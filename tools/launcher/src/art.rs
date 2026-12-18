@@ -68,63 +68,103 @@ fn star(x: f32, y: f32, r: f32) -> String {
     )
 }
 
-/// A mountain range at dusk with one three-peaked mountain in front, its peaks capped with snow,
-/// ending in `ground` at the bottom so it runs into the page under it.
-pub fn mountains(ground: Color) -> Shape {
-    let stars = [
-        (92.0, 22.0, 1.3),
-        (188.0, 54.0, 0.9),
-        (262.0, 16.0, 1.1),
-        (356.0, 38.0, 0.8),
-        (432.0, 12.0, 1.2),
-        (515.0, 44.0, 0.9),
-        (868.0, 20.0, 1.1),
-        (936.0, 48.0, 0.8),
-        (972.0, 14.0, 1.0),
-        (604.0, 18.0, 0.8),
-    ]
-    .iter()
-    .fold(String::new(), |mut d, &(x, y, r)| {
-        d.push_str(&star(x, y, r));
-        d
-    });
-    Shape::new()
-        .fill_svg(&stars, oklcha(0.97, 0.02, 240.0, 0.55))
-        // Distant range, hazy in the glow.
+/// The colours of the header's scene: dusk or daytime.
+pub struct Scenery {
+    pub stars: Option<Color>,
+    pub far: Color,
+    pub mountain: Color,
+    pub shade: Color,
+    pub ridges: Color,
+    pub snow: Color,
+    pub snow_low: Color,
+    /// The page's colour, which the near ridge runs into.
+    pub ground: Color,
+}
+
+impl Scenery {
+    pub fn new(dark: bool, ground: Color) -> Self {
+        if dark {
+            Self {
+                stars: Some(oklcha(0.97, 0.02, 240.0, 0.55)),
+                far: oklcha(0.47, 0.07, 280.0, 0.55),
+                mountain: oklch(0.31, 0.055, 262.0),
+                shade: oklcha(0.12, 0.04, 262.0, 0.42),
+                ridges: oklcha(0.85, 0.12, 60.0, 0.35),
+                snow: oklch(0.96, 0.02, 240.0),
+                snow_low: oklch(0.93, 0.025, 240.0),
+                ground,
+            }
+        } else {
+            Self {
+                stars: None,
+                far: oklcha(0.8, 0.045, 235.0, 0.75),
+                mountain: oklch(0.56, 0.075, 248.0),
+                shade: oklcha(0.28, 0.07, 255.0, 0.28),
+                ridges: oklcha(1.0, 0.0, 0.0, 0.55),
+                snow: oklch(0.995, 0.004, 240.0),
+                snow_low: oklch(0.97, 0.01, 240.0),
+                ground,
+            }
+        }
+    }
+}
+
+/// A mountain range with one three-peaked mountain in front, its peaks capped with snow, ending
+/// in the page's colour at the bottom so it runs into the page under it.
+pub fn mountains(c: &Scenery) -> Shape {
+    let mut shape = Shape::new();
+    if let Some(color) = c.stars {
+        let stars = [
+            (92.0, 22.0, 1.3),
+            (188.0, 54.0, 0.9),
+            (262.0, 16.0, 1.1),
+            (356.0, 38.0, 0.8),
+            (432.0, 12.0, 1.2),
+            (515.0, 44.0, 0.9),
+            (868.0, 20.0, 1.1),
+            (936.0, 48.0, 0.8),
+            (972.0, 14.0, 1.0),
+            (604.0, 18.0, 0.8),
+        ]
+        .iter()
+        .fold(String::new(), |mut d, &(x, y, r)| {
+            d.push_str(&star(x, y, r));
+            d
+        });
+        shape = shape.fill_svg(&stars, color);
+    }
+    shape
+        // Distant range, hazy.
         .fill_svg(
             "M0 150L70 126L140 138L230 104L300 128L390 108L452 124L540 98L618 120L700 104L780 128\
              L868 106L940 124L1000 116L1000 200L0 200Z",
-            oklcha(0.47, 0.07, 280.0, 0.55),
+            c.far,
         )
         // The mountain and its three peaks.
         .fill_svg(
             "M380 200L540 120L590 86L622 106L680 38L738 96L790 74L840 112L912 150L1000 172L1000 200Z",
-            oklch(0.31, 0.055, 262.0),
+            c.mountain,
         )
-        // The eastern faces, turned from the glow.
+        // The eastern faces, turned from the light.
         .fill_svg(
             "M590 86L622 106L610 140L596 128ZM680 38L738 96L768 150L700 156ZM790 74L840 112L880 156L806 140Z",
-            oklcha(0.12, 0.04, 262.0, 0.42),
+            c.shade,
         )
-        // Glow on the western ridges.
-        .stroke_svg("M540 120L590 86M622 106L680 38M738 96L790 74", 1.2, rune::LineCap::Round, oklcha(0.85, 0.12, 60.0, 0.35))
+        // Light on the western ridges.
+        .stroke_svg(
+            "M540 120L590 86M622 106L680 38M738 96L790 74",
+            1.2,
+            rune::LineCap::Round,
+            c.ridges,
+        )
         // Snow caps.
-        .fill_svg(
-            "M680 38L704 62L695 58L688 66L679 58L670 64L660 62Z",
-            oklch(0.96, 0.02, 240.0),
-        )
-        .fill_svg(
-            "M590 86L612 100L604 97L598 102L590 96L582 101L569 100Z",
-            oklch(0.93, 0.025, 240.0),
-        )
-        .fill_svg(
-            "M790 74L808 88L800 85L793 90L784 84L774 89L757 88Z",
-            oklch(0.93, 0.025, 240.0),
-        )
-        // The near ridge, in the page's colour.
+        .fill_svg("M680 38L704 62L695 58L688 66L679 58L670 64L660 62Z", c.snow)
+        .fill_svg("M590 86L612 100L604 97L598 102L590 96L582 101L569 100Z", c.snow_low)
+        .fill_svg("M790 74L808 88L800 85L793 90L784 84L774 89L757 88Z", c.snow_low)
+        // The near ridge.
         .fill_svg(
             "M0 200L0 166L120 150L230 172L330 158L460 180L560 166L700 186L820 170L1000 182L1000 200Z",
-            ground,
+            c.ground,
         )
         .view_box(VIEW.0, VIEW.1)
 }

@@ -1,5 +1,5 @@
-//! What the launcher looks like: a dusk sky over a three-peaked mountain, icy glass panels and
-//! hot orange for the one thing to do next.
+//! What the launcher looks like: a three-peaked mountain under a dusk sky (dark) or a bright day
+//! on the snow (light), glass panels and hot orange for the one thing to do next.
 
 use std::f32::consts::PI;
 
@@ -12,50 +12,132 @@ use crate::app::{Event, Game, Phase, Rust, Tone};
 use crate::art;
 use crate::{State, dispatch};
 
-mod pal {
-    use rune::{Color, oklch, oklcha};
+/// The launcher's colours in one appearance: dusk when dark, a bright day on the snow when light.
+pub struct Palette {
+    pub dark: bool,
+    pub page: Color,
+    pub footer: Color,
+    pub text: Color,
+    pub muted: Color,
+    pub faint: Color,
+    pub accent: Color,
+    pub orange: Color,
+    pub amber: Color,
+    pub ink: Color,
+    pub good: Color,
+    pub bad: Color,
+    pub glass: Color,
+    pub rim_top: Color,
+    pub rim_bottom: Color,
+    pub card_shadow: Color,
+    /// Hairlines: dividers, the footer's top edge, quiet borders.
+    pub line: Color,
+    /// A neutral control's fill, and the overlay drawn while hovering one.
+    pub control: Color,
+    pub hover: Color,
+    pub log: Color,
+    pub log_text: Color,
+    pub sky: [Color; 3],
+    pub glow: [Color; 3],
+    pub title: Color,
+    pub title_glow: Color,
+    pub subtitle: Color,
+    pub pill: Color,
+    pub pill_border: Color,
+    pub pill_text: Color,
+}
 
-    pub fn night() -> Color {
-        oklch(0.165, 0.035, 262.0)
+impl Palette {
+    pub fn new(dark: bool) -> Self {
+        let orange = oklch(0.71, 0.19, 45.0);
+        let amber = oklch(0.83, 0.16, 78.0);
+        let ink = oklch(0.2, 0.05, 40.0);
+        if dark {
+            Self {
+                dark,
+                page: oklch(0.165, 0.035, 262.0),
+                footer: oklch(0.13, 0.03, 262.0),
+                text: oklch(0.97, 0.008, 240.0),
+                muted: oklch(0.74, 0.03, 250.0),
+                faint: oklch(0.56, 0.03, 255.0),
+                accent: oklch(0.83, 0.11, 215.0),
+                orange,
+                amber,
+                ink,
+                good: oklch(0.82, 0.14, 165.0),
+                bad: oklch(0.71, 0.17, 25.0),
+                glass: oklcha(0.32, 0.05, 255.0, 0.34),
+                rim_top: oklcha(1.0, 0.0, 0.0, 0.16),
+                rim_bottom: oklcha(1.0, 0.0, 0.0, 0.04),
+                card_shadow: oklcha(0.05, 0.02, 262.0, 0.45),
+                line: oklcha(1.0, 0.0, 0.0, 0.07),
+                control: oklcha(1.0, 0.0, 0.0, 0.05),
+                hover: oklcha(1.0, 0.0, 0.0, 0.09),
+                log: oklcha(0.09, 0.02, 262.0, 0.7),
+                log_text: oklch(0.78, 0.03, 240.0),
+                sky: [
+                    oklch(0.21, 0.06, 268.0),
+                    oklch(0.31, 0.08, 292.0),
+                    oklch(0.42, 0.11, 330.0),
+                ],
+                glow: [
+                    oklcha(0.8, 0.17, 58.0, 0.95),
+                    oklcha(0.7, 0.17, 38.0, 0.4),
+                    oklcha(0.6, 0.15, 30.0, 0.0),
+                ],
+                title: oklch(0.97, 0.008, 240.0),
+                title_glow: Color { a: 0.55, ..orange },
+                subtitle: oklch(0.83, 0.11, 215.0),
+                pill: oklcha(0.13, 0.03, 262.0, 0.5),
+                pill_border: oklcha(1.0, 0.0, 0.0, 0.12),
+                pill_text: oklch(0.97, 0.008, 240.0),
+            }
+        } else {
+            let navy = |a: f32| oklcha(0.25, 0.05, 258.0, a);
+            Self {
+                dark,
+                page: oklch(0.968, 0.008, 238.0),
+                footer: oklch(0.985, 0.004, 238.0),
+                text: oklch(0.24, 0.05, 258.0),
+                muted: oklch(0.47, 0.04, 255.0),
+                faint: oklch(0.6, 0.03, 255.0),
+                accent: oklch(0.55, 0.14, 238.0),
+                orange,
+                amber,
+                ink,
+                good: oklch(0.6, 0.14, 158.0),
+                bad: oklch(0.56, 0.19, 27.0),
+                glass: oklcha(1.0, 0.0, 0.0, 0.86),
+                rim_top: oklcha(1.0, 0.0, 0.0, 1.0),
+                rim_bottom: navy(0.1),
+                card_shadow: navy(0.14),
+                line: navy(0.09),
+                control: navy(0.045),
+                hover: navy(0.06),
+                log: oklcha(1.0, 0.0, 0.0, 0.75),
+                log_text: oklch(0.36, 0.04, 255.0),
+                sky: [
+                    oklch(0.6, 0.14, 245.0),
+                    oklch(0.8, 0.08, 228.0),
+                    oklch(0.93, 0.04, 85.0),
+                ],
+                glow: [
+                    oklcha(0.99, 0.04, 90.0, 0.9),
+                    oklcha(0.95, 0.07, 80.0, 0.35),
+                    oklcha(0.95, 0.05, 80.0, 0.0),
+                ],
+                title: oklch(0.995, 0.003, 240.0),
+                title_glow: oklcha(0.3, 0.1, 255.0, 0.45),
+                subtitle: oklch(0.99, 0.01, 230.0),
+                pill: oklcha(1.0, 0.0, 0.0, 0.6),
+                pill_border: oklcha(1.0, 0.0, 0.0, 0.85),
+                pill_text: oklch(0.24, 0.05, 258.0),
+            }
+        }
     }
-    pub fn deep() -> Color {
-        oklch(0.13, 0.03, 262.0)
-    }
-    pub fn snow() -> Color {
-        oklch(0.97, 0.008, 240.0)
-    }
-    pub fn mist() -> Color {
-        oklch(0.74, 0.03, 250.0)
-    }
-    pub fn faint() -> Color {
-        oklch(0.56, 0.03, 255.0)
-    }
-    pub fn ice() -> Color {
-        oklch(0.83, 0.11, 215.0)
-    }
-    pub fn orange() -> Color {
-        oklch(0.71, 0.19, 45.0)
-    }
-    pub fn amber() -> Color {
-        oklch(0.83, 0.16, 78.0)
-    }
-    pub fn good() -> Color {
-        oklch(0.82, 0.14, 165.0)
-    }
-    pub fn bad() -> Color {
-        oklch(0.71, 0.17, 25.0)
-    }
-    pub fn glass() -> Color {
-        oklcha(0.32, 0.05, 255.0, 0.34)
-    }
-    pub fn rim_top() -> Color {
-        oklcha(1.0, 0.0, 0.0, 0.16)
-    }
-    pub fn rim_bottom() -> Color {
-        oklcha(1.0, 0.0, 0.0, 0.04)
-    }
-    pub fn ink() -> Color {
-        oklch(0.2, 0.05, 40.0)
+
+    fn hairline(&self) -> Color {
+        self.line
     }
 }
 
@@ -83,7 +165,14 @@ enum Kind {
     Ghost,
 }
 
-fn button(key: &str, label: &str, glyph: &'static Icon, kind: Kind, on: Option<Action>) -> El {
+fn button(
+    p: &Palette,
+    key: &str,
+    label: &str,
+    glyph: &'static Icon,
+    kind: Kind,
+    on: Option<Action>,
+) -> El {
     let enabled = on.is_some();
     // One height for every footer button.
     let h = 40.0;
@@ -93,10 +182,10 @@ fn button(key: &str, label: &str, glyph: &'static Icon, kind: Kind, on: Option<A
         Kind::Ghost => (16.0, 13.0),
     };
     let ink = match (kind, enabled) {
-        (_, false) => with_alpha(pal::mist(), 0.45),
-        (Kind::Primary, true) => pal::ink(),
-        (Kind::Secondary, true) => pal::ice(),
-        (Kind::Ghost, true) => pal::mist(),
+        (_, false) => with_alpha(p.muted, 0.5),
+        (Kind::Primary, true) => p.ink,
+        (Kind::Secondary, true) => p.accent,
+        (Kind::Ghost, true) => p.muted,
     };
     let label = if kind == Kind::Primary {
         text(label.to_uppercase()).font(style(size, 800.0).tracking(1.6))
@@ -117,24 +206,24 @@ fn button(key: &str, label: &str, glyph: &'static Icon, kind: Kind, on: Option<A
         .child(label.color(ink));
     b = match (kind, enabled) {
         (Kind::Primary, true) => b
-            .linear_gradient(PI / 2.0, [(0.0, pal::orange()), (1.0, pal::amber())])
+            .linear_gradient(PI / 2.0, [(0.0, p.orange), (1.0, p.amber)])
             .border_gradient(1.0, oklcha(1.0, 0.0, 0.0, 0.45), oklcha(1.0, 0.0, 0.0, 0.0))
-            .shadow(6.0, 20.0, with_alpha(pal::orange(), 0.42)),
+            .shadow(
+                6.0,
+                20.0,
+                with_alpha(p.orange, if p.dark { 0.42 } else { 0.32 }),
+            ),
         (Kind::Secondary, true) => b
-            .fill(oklcha(0.83, 0.11, 215.0, 0.10))
-            .border(1.0, oklcha(0.83, 0.11, 215.0, 0.55)),
-        (Kind::Ghost, true) => b
-            .fill(oklcha(1.0, 0.0, 0.0, 0.04))
-            .border(1.0, pal::rim_bottom()),
-        (_, false) => b
-            .fill(oklcha(1.0, 0.0, 0.0, 0.035))
-            .border(1.0, pal::rim_bottom()),
+            .fill(with_alpha(p.accent, 0.09))
+            .border(1.0, with_alpha(p.accent, 0.55)),
+        (Kind::Ghost, true) => b.fill(p.control).border(1.0, p.hairline()),
+        (_, false) => b.fill(p.control).border(1.0, p.hairline()),
     };
     match on {
         Some(action) => b
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .hover(oklcha(1.0, 0.0, 0.0, 0.10))
+            .hover(p.hover)
             .press_scale(0.96)
             .on_press(move |s: &mut State, tx: &mut Tx| dispatch(s, tx, action.event())),
         None => b.disabled(true),
@@ -169,29 +258,29 @@ fn spinner(color: Color) -> El {
         .looping(LoopSpec::rotation(0.9))
 }
 
-fn header(s: &State) -> El {
+fn header(p: &Palette, s: &State) -> El {
     let l = &s.launcher;
     let title = col()
         .gap(2.0)
         .child(
             text("SSX 3")
                 .font(style(46.0, 850.0).italic().tracking(-1.2))
-                .color(pal::snow())
-                .text_shadow(0.0, 2.0, 14.0, with_alpha(pal::orange(), 0.55)),
+                .color(p.title)
+                .text_shadow(0.0, 2.0, 14.0, p.title_glow),
         )
         .child(
             text("LAUNCHER")
                 .font(style(11.0, 700.0).tracking(5.0))
-                .color(pal::ice()),
+                .color(p.subtitle),
         );
     let (dot, label) = match (&l.latest, l.phase) {
         (_, Phase::Checking) => (None, "Checking for updates…".to_owned()),
         (Some(r), _) => match l.game_state() {
-            Game::Current(_) => (Some(pal::good()), format!("{} · Up to date", r.tag)),
-            Game::Outdated { .. } => (Some(pal::orange()), format!("{} available", r.tag)),
-            _ => (Some(pal::ice()), format!("Latest {}", r.tag)),
+            Game::Current(_) => (Some(p.good), format!("{} · Up to date", r.tag)),
+            Game::Outdated { .. } => (Some(p.orange), format!("{} available", r.tag)),
+            _ => (Some(p.accent), format!("Latest {}", r.tag)),
         },
-        (None, _) => (Some(pal::faint()), "Offline".to_owned()),
+        (None, _) => (Some(p.faint), "Offline".to_owned()),
     };
     let lead = match dot {
         Some(c) => el()
@@ -199,7 +288,7 @@ fn header(s: &State) -> El {
             .radius(4.0)
             .fill(c)
             .shadow(0.0, 8.0, with_alpha(c, 0.8)),
-        None => spinner(pal::ice()),
+        None => spinner(p.accent),
     };
     let pill = row()
         .key("version")
@@ -208,32 +297,21 @@ fn header(s: &State) -> El {
         .gap(8.0)
         .items_center()
         .radius(15.0)
-        .fill(oklcha(0.13, 0.03, 262.0, 0.5))
-        .border(1.0, oklcha(1.0, 0.0, 0.0, 0.12))
+        .fill(p.pill)
+        .border(1.0, p.pill_border)
         .child(lead)
-        .child(text(label).font(style(12.0, 600.0)).color(pal::snow()));
+        .child(text(label).font(style(12.0, 600.0)).color(p.pill_text));
     el().h(HEADER)
         .w_full()
         .window_drag()
-        .linear_gradient(
-            PI,
-            [
-                (0.0, oklch(0.21, 0.06, 268.0)),
-                (0.55, oklch(0.31, 0.08, 292.0)),
-                (1.0, oklch(0.42, 0.11, 330.0)),
-            ],
-        )
+        .linear_gradient(PI, [(0.0, p.sky[0]), (0.55, p.sky[1]), (1.0, p.sky[2])])
         .child(el().absolute(0.0, 0.0).w_full().h_full().radial_gradient(
             [0.7, 0.7],
             [360.0, 130.0],
-            [
-                (0.0, oklcha(0.8, 0.17, 58.0, 0.95)),
-                (0.4, oklcha(0.7, 0.17, 38.0, 0.4)),
-                (1.0, oklcha(0.6, 0.15, 30.0, 0.0)),
-            ],
+            [(0.0, p.glow[0]), (0.4, p.glow[1]), (1.0, p.glow[2])],
         ))
         .child(
-            canvas(art::mountains(pal::night()))
+            canvas(art::mountains(&art::Scenery::new(p.dark, p.page)))
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full(),
@@ -250,11 +328,11 @@ fn header(s: &State) -> El {
         )
 }
 
-fn badge(state: Tone, glyph: &'static Icon) -> El {
+fn badge(p: &Palette, state: Tone, glyph: &'static Icon) -> El {
     let c = match state {
-        Tone::Good => pal::good(),
-        Tone::Bad => pal::orange(),
-        Tone::Info => pal::ice(),
+        Tone::Good => p.good,
+        Tone::Bad => p.orange,
+        Tone::Info => p.accent,
     };
     el().size(30.0, 30.0)
         .radius(15.0)
@@ -264,7 +342,7 @@ fn badge(state: Tone, glyph: &'static Icon) -> El {
         .child(icon(glyph, 15.0).color(c))
 }
 
-fn step(key: &str, lead: El, title: &str, detail: El, action: Option<El>) -> El {
+fn step(p: &Palette, key: &str, lead: El, title: &str, detail: El, action: Option<El>) -> El {
     let mut r = row()
         .key(key)
         .h(62.0)
@@ -277,7 +355,7 @@ fn step(key: &str, lead: El, title: &str, detail: El, action: Option<El>) -> El 
                 .grow(1.0)
                 .shrink()
                 .gap(3.0)
-                .child(text(title).font(style(14.0, 650.0)).color(pal::snow()))
+                .child(text(title).font(style(14.0, 650.0)).color(p.text))
                 .child(detail),
         );
     if let Some(action) = action {
@@ -286,15 +364,15 @@ fn step(key: &str, lead: El, title: &str, detail: El, action: Option<El>) -> El 
     r
 }
 
-fn detail(s: impl Into<String>) -> El {
+fn detail(p: &Palette, s: impl Into<String>) -> El {
     text(s.into())
         .font(style(12.0, 450.0))
-        .color(pal::mist())
+        .color(p.muted)
         .truncate_middle()
         .w_full()
 }
 
-fn small(key: &str, label: &str, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+fn small(p: &Palette, key: &str, label: &str, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     row()
         .key(key)
         .role("button")
@@ -303,54 +381,62 @@ fn small(key: &str, label: &str, on: impl Fn(&mut State, &mut Tx) + 'static) -> 
         .px(13.0)
         .items_center()
         .radius(15.0)
-        .fill(oklcha(1.0, 0.0, 0.0, 0.06))
-        .border(1.0, oklcha(1.0, 0.0, 0.0, 0.12))
+        .fill(p.control)
+        .border(1.0, with_alpha(p.line, 1.6))
         .focusable(true)
         .cursor(Cursor::Pointer)
-        .hover(oklcha(1.0, 0.0, 0.0, 0.08))
+        .hover(p.hover)
         .press_scale(0.96)
         .on_press(on)
-        .child(text(label).font(style(12.0, 600.0)).color(pal::snow()))
+        .child(text(label).font(style(12.0, 600.0)).color(p.text))
 }
 
-fn divider() -> El {
-    el().h(1.0).mx(16.0).fill(oklcha(1.0, 0.0, 0.0, 0.07))
+fn divider(p: &Palette) -> El {
+    el().h(1.0).mx(16.0).fill(p.line)
 }
 
-fn checklist(s: &State) -> El {
+fn checklist(p: &Palette, s: &State) -> El {
     let l = &s.launcher;
     let checking = l.phase == Phase::Checking;
     let rust = match &l.rust {
         Rust::Unknown if checking => step(
+            p,
             "rust",
-            badge(Tone::Info, &art::WRENCH),
+            badge(p, Tone::Info, &art::WRENCH),
             "Rust toolchain",
-            detail("Looking for cargo and rustc…"),
+            detail(p, "Looking for cargo and rustc…"),
             None,
         ),
         Rust::Unknown => step(
+            p,
             "rust",
-            badge(Tone::Info, &art::WRENCH),
+            badge(p, Tone::Info, &art::WRENCH),
             "Rust toolchain",
-            detail("Not checked yet"),
+            detail(p, "Not checked yet"),
             None,
         ),
         Rust::Ready => step(
+            p,
             "rust",
-            badge(Tone::Good, &art::CHECK),
+            badge(p, Tone::Good, &art::CHECK),
             "Rust toolchain",
-            detail("cargo and rustc are ready"),
+            detail(p, "cargo and rustc are ready"),
             None,
         ),
         Rust::Missing(tools) => step(
+            p,
             "rust",
-            badge(Tone::Bad, &art::ALERT),
+            badge(p, Tone::Bad, &art::ALERT),
             "Rust toolchain",
-            detail(format!(
-                "{} missing or not working. Install stable Rust, then check again.",
-                tools.join(" and ")
-            )),
+            detail(
+                p,
+                format!(
+                    "{} missing or not working. Install stable Rust, then check again.",
+                    tools.join(" and ")
+                ),
+            ),
             Some(small(
+                p,
                 "get-rust",
                 "Get Rust",
                 |_: &mut State, tx: &mut Tx| {
@@ -361,60 +447,67 @@ fn checklist(s: &State) -> El {
     };
     let disc = if l.has_disc() {
         step(
+            p,
             "disc",
-            badge(Tone::Good, &art::DISC),
+            badge(p, Tone::Good, &art::DISC),
             "Disc image",
-            detail(l.iso.display().to_string()),
-            Some(small("choose-iso", "Change…", choose_disc)),
+            detail(p, l.iso.display().to_string()),
+            Some(small(p, "choose-iso", "Change…", choose_disc)),
         )
     } else {
         step(
+            p,
             "disc",
-            badge(Tone::Bad, &art::DISC),
+            badge(p, Tone::Bad, &art::DISC),
             "Disc image",
-            detail("Choose your own SSX 3 (USA) disc image"),
-            Some(small("choose-iso", "Choose ISO…", choose_disc)),
+            detail(p, "Choose your own SSX 3 (USA) disc image"),
+            Some(small(p, "choose-iso", "Choose ISO…", choose_disc)),
         )
     };
     let game = match l.game_state() {
         Game::Unknown => step(
+            p,
             "game",
-            badge(Tone::Info, &art::MOUNTAIN),
+            badge(p, Tone::Info, &art::MOUNTAIN),
             "Game",
-            detail("Looking for a build…"),
+            detail(p, "Looking for a build…"),
             None,
         ),
         Game::NotBuilt { latest: Some(tag) } => step(
+            p,
             "game",
-            badge(Tone::Info, &art::MOUNTAIN),
+            badge(p, Tone::Info, &art::MOUNTAIN),
             "Game",
-            detail(format!("Not built yet. Update and build {tag} to play.")),
+            detail(p, format!("Not built yet. Update and build {tag} to play.")),
             None,
         ),
         Game::NotBuilt { latest: None } => step(
+            p,
             "game",
-            badge(Tone::Info, &art::MOUNTAIN),
+            badge(p, Tone::Info, &art::MOUNTAIN),
             "Game",
-            detail("Not built yet"),
+            detail(p, "Not built yet"),
             None,
         ),
         Game::Current(tag) => step(
+            p,
             "game",
-            badge(Tone::Good, &art::MOUNTAIN),
+            badge(p, Tone::Good, &art::MOUNTAIN),
             "Game",
-            detail(format!("{tag} is built and ready to ride")),
+            detail(p, format!("{tag} is built and ready to ride")),
             None,
         ),
         Game::Outdated { installed, latest } => step(
+            p,
             "game",
-            badge(Tone::Bad, &art::MOUNTAIN),
+            badge(p, Tone::Bad, &art::MOUNTAIN),
             "Game",
-            detail(format!("{installed} is built; {latest} is out")),
+            detail(p, format!("{installed} is built; {latest} is out")),
             None,
         ),
     };
     let game = if l.phase == Phase::Building {
-        game.child(spinner(pal::amber()))
+        game.child(spinner(p.amber))
     } else {
         game
     };
@@ -422,13 +515,13 @@ fn checklist(s: &State) -> El {
         .key("checklist")
         .w_full()
         .radius(16.0)
-        .fill(pal::glass())
-        .border_gradient(1.0, pal::rim_top(), pal::rim_bottom())
-        .shadow(10.0, 30.0, oklcha(0.05, 0.02, 262.0, 0.45))
+        .fill(p.glass)
+        .border_gradient(1.0, p.rim_top, p.rim_bottom)
+        .shadow(10.0, 30.0, p.card_shadow)
         .child(rust)
-        .child(divider())
+        .child(divider(p))
         .child(disc)
-        .child(divider())
+        .child(divider(p))
         .child(game)
 }
 
@@ -449,7 +542,7 @@ fn choose_disc(_: &mut State, tx: &mut Tx) {
     });
 }
 
-fn launcher_banner(tag: &str) -> El {
+fn launcher_banner(p: &Palette, tag: &str) -> El {
     row()
         .key("launcher-update")
         .w_full()
@@ -467,27 +560,28 @@ fn launcher_banner(tag: &str) -> El {
             ],
         )
         .border(1.0, oklcha(0.75, 0.17, 55.0, 0.5))
-        .child(icon(&art::ROCKET, 15.0).color(pal::amber()))
+        .child(icon(&art::ROCKET, 15.0).color(if p.dark { p.amber } else { p.orange }))
         .child(
             text(format!("A new launcher, {tag}, is available."))
                 .font(style(13.0, 600.0))
-                .color(pal::snow())
+                .color(p.text)
                 .grow(1.0)
                 .shrink()
                 .truncate(),
         )
         .child(small(
+            p,
             "update-launcher",
             "Update launcher",
             send(|| Event::UpdateLauncher),
         ))
 }
 
-fn notice(tone: Tone, body: &str) -> El {
+fn notice(p: &Palette, tone: Tone, body: &str) -> El {
     let (c, glyph) = match tone {
-        Tone::Good => (pal::good(), &art::CHECK),
-        Tone::Bad => (pal::bad(), &art::ALERT),
-        Tone::Info => (pal::ice(), &art::ROCKET),
+        Tone::Good => (p.good, &art::CHECK),
+        Tone::Bad => (p.bad, &art::ALERT),
+        Tone::Info => (p.accent, &art::ROCKET),
     };
     row()
         .key("notice")
@@ -498,19 +592,19 @@ fn notice(tone: Tone, body: &str) -> El {
         .child(
             text(body.to_owned())
                 .font(style(12.5, 500.0))
-                .color(if tone == Tone::Bad { c } else { pal::mist() })
+                .color(if tone == Tone::Bad { c } else { p.muted })
                 .wrap()
                 .grow(1.0)
                 .shrink(),
         )
 }
 
-fn progress() -> El {
+fn progress(p: &Palette) -> El {
     el().key("progress")
         .w_full()
         .h(3.0)
         .radius(1.5)
-        .fill(oklcha(1.0, 0.0, 0.0, 0.06))
+        .fill(p.control)
         .clip_rounded(1.5)
         .child(
             el().absolute(0.0, 0.0)
@@ -519,37 +613,46 @@ fn progress() -> El {
                 .linear_gradient(
                     PI / 2.0,
                     [
-                        (0.0, oklcha(0.83, 0.11, 215.0, 0.0)),
-                        (0.5, pal::ice()),
-                        (1.0, pal::orange()),
+                        (0.0, with_alpha(p.accent, 0.0)),
+                        (0.5, p.accent),
+                        (1.0, p.orange),
                     ],
                 )
                 .looping(LoopSpec::slide(1.6, [-160.0, 0.0], [900.0, 0.0])),
         )
 }
 
-fn log_panel(body: String) -> El {
+fn log_panel(p: &Palette, body: String) -> El {
+    // The panel pads and clips; the column inside it scrolls, following the newest output.
     col()
         .key("log")
         .w_full()
         .grow(1.0)
         .min_h(84.0)
         .radius(12.0)
-        .fill(oklcha(0.09, 0.02, 262.0, 0.7))
-        .border(1.0, oklcha(1.0, 0.0, 0.0, 0.07))
-        .padding(12.0)
+        .fill(p.log)
+        .border(1.0, p.line)
         .clip_rounded(12.0)
-        .scroll(ScrollSpec { stick_bottom: true })
         .child(
-            text(body)
-                .font(style(11.5, 450.0).mono().lh(16.0))
-                .color(oklch(0.78, 0.03, 240.0))
-                .wrap()
-                .w_full(),
+            col()
+                .key("log-lines")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(12.0)
+                .scroll(ScrollSpec { stick_bottom: true })
+                .child(
+                    text(body)
+                        .font(style(11.5, 450.0).mono().lh(16.0))
+                        .color(p.log_text)
+                        .wrap()
+                        .w_full()
+                        .py(10.0),
+                ),
         )
 }
 
-fn footnote(s: &State) -> El {
+fn footnote(p: &Palette, s: &State) -> El {
     let home = &s.launcher.home;
     text(format!(
         "Your disc stays on this computer. Builds and logs live in {}.",
@@ -557,15 +660,16 @@ fn footnote(s: &State) -> El {
     ))
     .key("footnote")
     .font(style(11.5, 450.0))
-    .color(pal::faint())
+    .color(p.faint)
     .wrap()
     .w_full()
     .px(4.0)
 }
 
-fn footer(s: &State) -> El {
+fn footer(p: &Palette, s: &State) -> El {
     let l = &s.launcher;
     let check = button(
+        p,
         "check-for-updates",
         if l.phase == Phase::Checking {
             "Checking…"
@@ -577,6 +681,7 @@ fn footer(s: &State) -> El {
         (l.phase == Phase::Idle).then_some(Action::Check),
     );
     let build = button(
+        p,
         "update-and-build",
         if l.phase == Phase::Building {
             "Building…"
@@ -588,6 +693,7 @@ fn footer(s: &State) -> El {
         l.can_build().then_some(Action::Build),
     );
     let play = button(
+        p,
         "play",
         "Play",
         &art::PLAY,
@@ -601,15 +707,16 @@ fn footer(s: &State) -> El {
         .pb(20.0)
         .gap(10.0)
         .items_center()
-        .border_sides([1.0, 0.0, 0.0, 0.0], oklcha(1.0, 0.0, 0.0, 0.06))
-        .fill(pal::deep())
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .fill(p.footer)
         .child(check)
         .child(el().grow(1.0))
         .child(build)
         .child(play)
 }
 
-pub fn view(s: &State, _: &mut Cx<State>) -> El {
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let p = &Palette::new(cx.system_dark());
     let l = &s.launcher;
     let mut body = col()
         .w_full()
@@ -619,25 +726,25 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
         .pb(16.0)
         .gap(14.0)
         .mt(-18.0)
-        .child(checklist(s));
+        .child(checklist(p, s));
     if let Some((tag, _)) = l.launcher_update().filter(|_| l.phase == Phase::Idle) {
-        body = body.child(launcher_banner(tag));
+        body = body.child(launcher_banner(p, tag));
     }
     if l.phase == Phase::Building || l.phase == Phase::UpdatingLauncher {
-        body = body.child(progress());
+        body = body.child(progress(p));
     }
     if let Some(n) = &l.notice {
-        body = body.child(notice(n.tone, &n.text));
+        body = body.child(notice(p, n.tone, &n.text));
     }
     match &l.log {
-        Some(log) => body = body.child(log_panel(log.display())),
-        None => body = body.child(el().grow(1.0)).child(footnote(s)),
+        Some(log) => body = body.child(log_panel(p, log.display())),
+        None => body = body.child(el().grow(1.0)).child(footnote(p, s)),
     }
     col()
         .w_full()
         .h_full()
-        .fill(pal::night())
-        .child(header(s))
+        .fill(p.page)
+        .child(header(p, s))
         .child(body)
-        .child(footer(s))
+        .child(footer(p, s))
 }
