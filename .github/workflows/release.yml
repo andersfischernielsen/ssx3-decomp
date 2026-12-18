@@ -90,7 +90,7 @@ jobs:
       - name: Linux window libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev xvfb xauth
-      - name: Build and test Iced launcher
+      - name: Build and test launcher
         working-directory: tools/launcher
         env:
           # Baked in so a released launcher can tell when a newer one is out.
