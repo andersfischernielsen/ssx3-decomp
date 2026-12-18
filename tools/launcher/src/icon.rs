@@ -118,7 +118,8 @@ fn desktop_entry(exe: &Path) -> String {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 /// `path` as one argument of a desktop entry's `Exec` key: double-quoted with `"`, `` ` ``, `$`
-/// and `\` escaped, then `%` doubled and `\` escaped again for the string value it sits in.
+/// and `\` escaped, then `%` doubled and `\` escaped again for the string value it sits in. The
+/// spec reads the string value first, so a literal `$` is `\\$` and a literal `\` is `\\\\`.
 fn exec_quoted(path: &Path) -> String {
     let mut quoted = String::from("\"");
     for c in path.to_string_lossy().chars() {
@@ -137,9 +138,12 @@ mod tests {
 
     #[test]
     fn the_desktop_entry_quotes_the_executable_and_names_the_app_id() {
-        let entry = desktop_entry(Path::new("/home/me/My Games/100% $sx\"3/ssx3-launcher"));
+        // What GLib reads back from this line is the path itself.
+        let entry = desktop_entry(Path::new("/home/me/My Games/100% $sx\"3\\/ssx3-launcher"));
         assert!(
-            entry.contains("\nExec=\"/home/me/My Games/100%% \\\\$sx\\\\\"3/ssx3-launcher\"\n")
+            entry.contains(
+                "\nExec=\"/home/me/My Games/100%% \\\\$sx\\\\\"3\\\\\\\\/ssx3-launcher\"\n"
+            )
         );
         assert!(entry.contains("\nIcon=ssx3-launcher\n"));
         assert!(entry.contains("\nStartupWMClass=ssx3-launcher\n"));
