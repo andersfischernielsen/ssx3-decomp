@@ -3,6 +3,7 @@
 mod app;
 mod art;
 mod build_log;
+mod icon;
 mod install;
 mod release;
 mod self_update;
@@ -200,6 +201,7 @@ mod scenes {
 fn main() {
     let smoke = std::env::args_os().nth(1).as_deref() == Some("--smoke-test".as_ref());
     self_update::clean_up();
+    icon::install_desktop_entry();
     let spec = AppSpec::<State> {
         scenes: &[
             ("ready", scenes::ready),
@@ -219,6 +221,8 @@ fn main() {
     };
     let app = App::new(spec)
         .titlebar(Titlebar::new(ui::TITLEBAR))
+        .app_id(icon::APP_ID)
+        .on_window(icon::on_window)
         .on_close_request(on_close_request);
     let handle = app.handle();
     let ready = handle.clone();
@@ -230,11 +234,7 @@ fn main() {
         if smoke {
             ready.quit();
         } else {
-            ready.update(|s, tx| {
-                if !s.launcher.home.as_os_str().is_empty() {
-                    dispatch(s, tx, Event::Check);
-                }
-            });
+            ready.update(|s, tx| dispatch(s, tx, Event::Start));
         }
     })
     .run();

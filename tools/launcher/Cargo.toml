@@ -3,6 +3,7 @@ name = "ssx3-launcher"
 version = "0.1.0"
 edition = "2024"
 publish = false
+build = "build.rs"
 
 [workspace]
 
@@ -11,7 +12,7 @@ anyhow = "1"
 dirs = "7"
 flate2 = "1"
 # Only what the launcher draws with: no media, PDF, spellcheck or image codecs.
-rune = { git = "https://github.com/anomalyco/rune", rev = "c25d689be17d5986b8deb147d9b82d6893fcdbf6", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "551fe4ead7d3e9e4a626a727af4891e187729690", default-features = false, features = [
     "a11y-tree",
     "accessibility",
     "cpu-boot",
@@ -43,12 +44,12 @@ tar = "0.4"
 tempfile = "3"
 ureq = { version = "3", features = ["json"] }
 
+[build-dependencies]
+embed-resource = "3"
+
 [features]
 # Rune's headless tools (`--snap out.png --scene ready`, `--tree`), for looking at the launcher.
 snapshots = ["rune/devtools"]
 
 [profile.release]
 strip = true
-lto = true
-codegen-units = 1
-opt-level = "s"
