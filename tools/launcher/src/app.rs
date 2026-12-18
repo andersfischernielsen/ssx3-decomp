@@ -194,6 +194,8 @@ impl Launcher {
                 }
                 Effect::None
             }
+            // A build or update keeps the disc it started with.
+            Event::DiscChosen(_) if self.busy() => Effect::None,
             Event::DiscChosen(path) => Effect::SaveDisc(path),
             Event::DiscSaved(Ok(path)) => {
                 self.iso = path;
@@ -322,6 +324,21 @@ mod tests {
         };
         assert_eq!(launcher.step(found), Effect::FetchLatest);
         assert_eq!(launcher.step(Event::Latest(latest)), Effect::None);
+    }
+
+    #[test]
+    fn a_build_or_update_keeps_its_disc() {
+        let mut launcher = Launcher::new(PathBuf::new(), PathBuf::from("old.iso"), None);
+        let chosen = || Event::DiscChosen(PathBuf::from("new.iso"));
+        for phase in [Phase::Building, Phase::UpdatingLauncher] {
+            launcher.phase = phase;
+            assert_eq!(launcher.step(chosen()), Effect::None, "{phase:?}");
+        }
+        launcher.phase = Phase::Idle;
+        assert_eq!(
+            launcher.step(chosen()),
+            Effect::SaveDisc(PathBuf::from("new.iso"))
+        );
     }
 
     #[test]

@@ -373,6 +373,20 @@ fn detail(p: &Palette, s: impl Into<String>) -> El {
 }
 
 fn small(p: &Palette, key: &str, label: &str, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    small_base(p, key, label, p.text)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover(p.hover)
+        .press_scale(0.96)
+        .on_press(on)
+}
+
+/// A small button that cannot be pressed right now.
+fn small_disabled(p: &Palette, key: &str, label: &str) -> El {
+    small_base(p, key, label, with_alpha(p.muted, 0.5)).disabled(true)
+}
+
+fn small_base(p: &Palette, key: &str, label: &str, ink: Color) -> El {
     row()
         .key(key)
         .role("button")
@@ -383,12 +397,16 @@ fn small(p: &Palette, key: &str, label: &str, on: impl Fn(&mut State, &mut Tx) +
         .radius(15.0)
         .fill(p.control)
         .border(1.0, with_alpha(p.line, 1.6))
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .hover(p.hover)
-        .press_scale(0.96)
-        .on_press(on)
-        .child(text(label).font(style(12.0, 600.0)).color(p.text))
+        .child(text(label).font(style(12.0, 600.0)).color(ink))
+}
+
+/// The disc chooser, which a build or launcher update keeps closed.
+fn disc_button(p: &Palette, busy: bool, label: &str) -> El {
+    if busy {
+        small_disabled(p, "choose-iso", label)
+    } else {
+        small(p, "choose-iso", label, choose_disc)
+    }
 }
 
 fn divider(p: &Palette) -> El {
@@ -452,7 +470,7 @@ fn checklist(p: &Palette, s: &State) -> El {
             badge(p, Tone::Good, &art::DISC),
             "Disc image",
             detail(p, l.iso.display().to_string()),
-            Some(small(p, "choose-iso", "Change…", choose_disc)),
+            Some(disc_button(p, l.busy(), "Change…")),
         )
     } else {
         step(
@@ -461,7 +479,7 @@ fn checklist(p: &Palette, s: &State) -> El {
             badge(p, Tone::Bad, &art::DISC),
             "Disc image",
             detail(p, "Choose your own SSX 3 (USA) disc image"),
-            Some(small(p, "choose-iso", "Choose ISO…", choose_disc)),
+            Some(disc_button(p, l.busy(), "Choose ISO…")),
         )
     };
     let game = match l.game_state() {
