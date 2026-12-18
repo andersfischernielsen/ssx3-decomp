@@ -502,7 +502,7 @@ fn checklist(p: &Palette, s: &State) -> El {
             "game",
             badge(p, Tone::Bad, &art::MOUNTAIN),
             "Game",
-            detail(p, format!("{installed} is built; {latest} is out")),
+            detail(p, format!("{installed} is built. {latest} is out.")),
             None,
         ),
     };
