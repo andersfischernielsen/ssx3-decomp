@@ -1,4 +1,4 @@
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -119,9 +119,9 @@ pub fn disc(home: &Path) -> Result<PathBuf> {
         .unwrap_or_else(|| home.join("SSX 3 (USA).iso")))
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Install {
-    slot: bool,
+    pub slot: bool,
     pub revision: String,
     pub bundle: PathBuf,
 }

@@ -1,4 +1,4 @@
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -206,15 +206,21 @@ mod tests {
         let release = parse_release(api("v0.1.7", Some(&digest)), linux)?;
         assert_eq!(release.version, Version(0, 1, 7));
         assert_eq!(release.launcher.unwrap().sha256, [0xab; 32]);
-        assert!(parse_release(api("v0.1.7", Some(&digest)), None)?
-            .launcher
-            .is_none());
-        assert!(parse_release(api("v0.1.7", None), linux)?
-            .launcher
-            .is_none());
-        assert!(parse_release(api("v0.1.7", Some("sha256:ab")), linux)?
-            .launcher
-            .is_none());
+        assert!(
+            parse_release(api("v0.1.7", Some(&digest)), None)?
+                .launcher
+                .is_none()
+        );
+        assert!(
+            parse_release(api("v0.1.7", None), linux)?
+                .launcher
+                .is_none()
+        );
+        assert!(
+            parse_release(api("v0.1.7", Some("sha256:ab")), linux)?
+                .launcher
+                .is_none()
+        );
         let mut moved = api("v0.1.7", Some(&digest));
         moved.assets[0].browser_download_url = "https://example.com/x".into();
         assert!(parse_release(moved, linux)?.launcher.is_none());
