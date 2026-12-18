@@ -73,8 +73,6 @@ jobs:
         include:
           - os: macos-15
             platform: macos-arm64
-          - os: macos-15-intel
-            platform: macos-x64
           - os: ubuntu-22.04
             platform: linux-x64
           - os: windows-latest
