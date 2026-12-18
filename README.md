@@ -69,6 +69,12 @@ The build can take a while. The launcher shows live output in a three-line
 scrollable panel; scroll up for recent output or open `build.log` for the full log. **Play** runs the last successful bundle,
 even offline or without the ISO and toolchain.
 
+When a newer launcher is published, the launcher offers **Update launcher**:
+it downloads the new launcher from the release, checks it against the digest
+GitHub publishes for it, replaces itself in place and restarts. It needs write
+access to the folder it runs from (on macOS, move the app out of Downloads,
+e.g. to Applications, first). Launchers built from source do not update themselves.
+
 The launcher is not a game installer and does not download the disc.
 
 The builds, ISO path and `build.log` are under `ssx3-launcher` in
