@@ -607,3 +607,8 @@ kernel services the function no longer uses, and anything uncertain.
   `check_paths` totals count the cycle charges of its callees; once those callees are installed typed
   (zero cycle charges), update the old test's expected totals (e.g. `AV_Player_Start`'s 760/762 become
   772) while the held body itself stays.
+- **Host hooks keep root integration code alive.** When a typed area replaces an old body that
+  called crate-private host hooks (e.g. `cUIGroup_Render` calling `menu_layout::part` and
+  `menu_flakes::icon` in `ssx3-game`), expose a hook from the area crate (`OnceLock` setter) and
+  install it from `ssx3_game::install()`. Otherwise dead-code cleanup sees the root helpers as
+  unused and deletes them, silently regressing dynamic-mode menus.

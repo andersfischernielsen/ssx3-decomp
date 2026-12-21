@@ -235,6 +235,14 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v
 }
 
+/// Per-child menu draw hook: maps the child's draws to its dynamic-layout part and
+/// extends the path of a snowflake while the child renders.
+fn menu_group_child(c: &mut ssx3_ee_rt::Cpu, node: u32, x: f32, y: f32) -> Box<dyn std::any::Any> {
+    let part = menu_layout::part(c, node);
+    let flake = menu_flakes::icon(c, node, (x, y));
+    Box::new((part, flake))
+}
+
 /// Install the replacements (call once at boot, before guest code runs).
 /// `SSX3_NO_OVERRIDES=1` keeps the generated bodies everywhere (A/B checks);
 /// `SSX3_OVERRIDES=addr,addr` installs only the listed ones,
@@ -278,6 +286,7 @@ pub fn install() -> usize {
         n += 1;
     }
     ssx3_game_main::gameload::set_fade_cover(menu_layout::fade);
+    ssx3_game_ui::uiengine::set_group_child_hook(menu_group_child);
     n
 }
 
