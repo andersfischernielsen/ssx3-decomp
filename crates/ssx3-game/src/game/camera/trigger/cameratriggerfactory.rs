@@ -130,11 +130,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "AlgorithmicScriptCameraAlgo_dtor",
     ),
     (
-        0x0017_6808,
-        camera_point_bound_obj_clamp_point,
-        "CameraPointBoundObj_ClampPoint",
-    ),
-    (
         0x0017_6840,
         camera_trigger_array_45c1d0_v01,
         "CameraTriggerArray_45c1d0_v01",
@@ -363,31 +358,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         0x0017_30d0,
         camera_trigger_read_box_trigger_data_2,
         "CameraTrigger_ReadBoxTriggerData",
-    ),
-    (
-        0x0017_6440,
-        camera_bound_obj_get_position,
-        "CameraBoundObj_GetPosition",
-    ),
-    (
-        0x0017_6458,
-        camera_bound_obj_get_field14,
-        "CameraBoundObj_GetField14",
-    ),
-    (
-        0x0017_6460,
-        camera_bound_obj_get_scale,
-        "CameraBoundObj_GetScale",
-    ),
-    (
-        0x0017_6448,
-        camera_bound_obj_get_rot_x,
-        "CameraBoundObj_GetRotX",
-    ),
-    (
-        0x0017_6450,
-        camera_bound_obj_get_rot_y,
-        "CameraBoundObj_GetRotY",
     ),
     (
         0x0017_6da8,
@@ -1461,28 +1431,6 @@ pub fn script_camera_algo_get_look_at(c: &mut Cpu) {
     c.lq(3, p_3(src, 0x20));
     c.g[V0][0] = c.g[A0][0];
     c.sq(3, self_);
-    abi::ret(c);
-}
-
-/// `CameraPointBoundObj_ClampPoint` (0x00176808): `*out = {in->x, in->y,
-/// in->z, 1.0}` through the stack, returning the out pointer.
-pub fn camera_point_bound_obj_clamp_point(c: &mut Cpu) {
-    c.cycles += 14;
-    let v = abi::arg(c, 0);
-    let out = abi::arg(c, 1);
-    c.lwc1(2, p_3(v, 8));
-    c.g[SP][0] = sx(r(c, SP).wrapping_sub(0x10));
-    c.lwc1(1, p_3(v, 4));
-    c.lwc1(0, v);
-    c.g[AT][0] = 0x3f80_0000;
-    c.mtc1(1, 3); // f3 = 1.0
-    c.swc1(0, r(c, SP));
-    c.swc1(1, p_3(r(c, SP), 4));
-    c.swc1(2, p_3(r(c, SP), 8));
-    c.swc1(3, p_3(r(c, SP), 0xc));
-    c.lq(2, r(c, SP));
-    c.sq(2, out);
-    c.g[SP][0] = sx(r(c, SP).wrapping_add(0x10));
     abi::ret(c);
 }
 
@@ -6162,50 +6110,6 @@ pub fn camera_trigger_read_box_trigger_data_2(c: &mut Cpu) {
         c.pc = t;
         Ok(())
     })
-}
-
-/// `t3Vector& CameraBoundObj_GetPosition(CameraBoundObj* self)` (0x176440,
-/// `cCTObject::pos`): the position vector is the object's first member, so
-/// it returns `self`.
-pub fn camera_bound_obj_get_position(c: &mut Cpu) {
-    c.cycles += 2;
-    let ra = c.g[RA][0] as u32;
-    c.g[V0][0] = c.g[A0][0];
-    c.pc = ra;
-}
-
-/// `void* CameraBoundObj_GetScale(CameraBoundObj* self)` (0x00176460):
-/// the address of the scale field (`self + 0x18`).
-pub fn camera_bound_obj_get_scale(c: &mut Cpu) {
-    c.cycles += 2;
-    let ra = c.g[RA][0] as u32;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x18));
-    c.pc = ra;
-}
-
-/// `void* CameraBoundObj_GetField14(CameraBoundObj* self)` (0x00176458):
-/// the address of the field at `self + 0x14`.
-pub fn camera_bound_obj_get_field14(c: &mut Cpu) {
-    c.cycles += 2;
-    let ra = c.g[RA][0] as u32;
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x14));
-    c.pc = ra;
-}
-
-/// `float& cCTObject::heading()` / `CameraBoundObj_GetRotX` (0x176448):
-/// returns `this + 0xc`.
-pub fn camera_bound_obj_get_rot_x(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx(r32(c, A0).wrapping_add(0xc));
-    ret(c);
-}
-
-/// `float& cCTObject::pitch()` / `CameraBoundObj_GetRotY` (0x176450):
-/// returns `this + 0x10`.
-pub fn camera_bound_obj_get_rot_y(c: &mut Cpu) {
-    c.cycles += 2;
-    c.g[V0][0] = sx(r32(c, A0).wrapping_add(0x10));
-    ret(c);
 }
 
 /// `void Default_3ChaseCameraAlgorithm_dtor(self)` (0x176da8): sets the
@@ -15263,26 +15167,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn camera_point_bound_obj_clamp_point_matches() {
-        check(
-            ssx3_ee::s02::f_00176808__generated,
-            camera_point_bound_obj_clamp_point,
-            200,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x10);
-                c.g[A0][0] = (DATA + 0x100) as u64;
-                c.g[A1][0] = (DATA + 0x400) as u64;
-                for i in 0..3 {
-                    c.bus.write32(DATA + 0x100 + 4 * i, r.edge_f32());
-                }
-                for i in 0..4 {
-                    c.bus.write32(DATA + 0x3fc + 4 * i, r.next_u32());
-                }
-            },
-        );
-    }
-
     /// A `gp`-relative global word.
     pub(crate) fn gpf(c: &mut Cpu, off: i32, v: u32) {
         c.bus.write32(GAME_GP.wrapping_add(off as u32), v);
@@ -17013,69 +16897,6 @@ pub(crate) mod tests {
                 c.bus.write32(obj + 0x28, r.next_u32());
                 c.g[A0][0] = sx(reader);
                 c.g[A1][0] = sx(obj);
-            },
-        );
-    }
-
-    /// `CameraBoundObj_GetPosition` returns its argument.
-    #[test]
-    fn camera_bound_obj_get_position_matches() {
-        check(
-            ee::s02::f_00176440__generated,
-            camera_bound_obj_get_position,
-            20,
-            &|c, seed| {
-                let mut r = Rng(0x17_6440 ^ seed as u64);
-                scramble(c, &mut r);
-                c.pc = 0x0017_6440;
-            },
-        );
-    }
-
-    #[test]
-    fn camera_bound_obj_get_scale_matches() {
-        check(
-            ee::s02::f_00176460__generated,
-            camera_bound_obj_get_scale,
-            100,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x176460, 0);
-                c.pc = 0x0017_6460;
-            },
-        );
-    }
-
-    #[test]
-    fn camera_bound_obj_get_field14_matches() {
-        check(
-            ee::s02::f_00176458__generated,
-            camera_bound_obj_get_field14,
-            100,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x176458, 0);
-                c.pc = 0x0017_6458;
-            },
-        );
-    }
-
-    #[test]
-    fn camera_bound_obj_get_rot_matches() {
-        check(
-            ee::s02::f_00176448__generated,
-            camera_bound_obj_get_rot_x,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x176448 ^ seed as u64);
-                scramble(c, &mut r);
-            },
-        );
-        check(
-            ee::s02::f_00176450__generated,
-            camera_bound_obj_get_rot_y,
-            100,
-            &|c, seed| {
-                let mut r = Rng(0x176450 ^ seed as u64);
-                scramble(c, &mut r);
             },
         );
     }

@@ -235,13 +235,6 @@ pub(crate) mod ret {
     pub const ROT_Y: u32 = 0x368;
 
     pub const TO_POS_QUAT: u32 = 0x4a4;
-
-    /// The two line-bound functions' call returns.
-    pub const LINE_ROT_X: u32 = 0xac;
-
-    pub const LINE_ROT_Z: u32 = 0x1f4;
-
-    pub const LINE_ROT_Y: u32 = 0x33c;
 }
 
 /// Fields of the script camera both code paths read.
