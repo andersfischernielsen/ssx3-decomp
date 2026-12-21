@@ -167,11 +167,6 @@ pub(crate) mod callee {
 
     // Graphics (shard 12).
 
-    pub const CUT_SCENE_TRANSITION_SAVE_VIEWPORT: Callee = Callee {
-        addr: 0x002e_aa28,
-        f: ee::s09::cCutSceneTransitionMan_SaveViewport,
-    };
-
     pub const BUILTIN_DELETE_4: Callee = Callee {
         addr: 0x0031_7e50,
         f: ee::s10::__builtin_delete,
@@ -229,14 +224,7 @@ pub(crate) mod callee {
 // Lights.
 
 /// Point light fields read by `WorldLightMan_LightDistance`.
-pub(crate) mod light {
-
-    pub const RADIUS: u32 = 0x1c;
-
-    pub const DIR: u32 = 0x2c;
-
-    pub const POS: u32 = 0x38;
-}
+pub(crate) mod light {}
 
 // ---------------------------------------------------------------------------
 // Dynamic emitters.
@@ -276,19 +264,7 @@ pub(crate) mod dyn_light {
 // Layout of the graphics manager (`PS2GraphicsMan`, the particle/view
 // manager these functions belong to).
 
-pub(crate) mod man {
-    /// Pointer to the camera matrix the view matrices are built from.
-    #[cfg(test)]
-    pub const CAMERA: u32 = 0x13e4;
-
-    /// The defer manager (scissor and matrix records).
-    #[cfg(test)]
-    pub const DEFER: u32 = 0x18f0;
-
-    /// World matrix (projection `WORLD * CAMERA` goes to `VIEW_PROJ`).
-    #[cfg(test)]
-    pub const WORLD: u32 = 0x6af0;
-}
+pub(crate) mod man {}
 
 /// One saved view (`sPtView`).
 pub(crate) mod vw {}
@@ -1191,11 +1167,6 @@ pub(crate) mod gfx {}
 
 pub(crate) mod clip {}
 
-pub(crate) const UPDATE_VIEW_MATRICES: Callee = Callee {
-    addr: 0x0037_d968,
-    f: ee::s12::PS2GraphicsMan_UpdateViewMatrices,
-};
-
 // ------------------------------------------------------------ __fixunssfdi
 
 // ------------------------------------------ PS2GraphicsMan_SetTexFunction
@@ -1204,16 +1175,6 @@ pub(crate) mod patch_cache {}
 
 // ---------------------------------------------------------------------------
 // DynamicEmitter_Render (0x371380)
-
-/// The particle context (`gp+0x2a90` holds the pointer): texture-id table,
-/// render-state stack top (0x14-byte entries) and the renderer's vtable.
-pub(crate) const PT_CTX: u32 = 0x2a90;
-
-pub(crate) const PT_RS_TOP: u32 = 0xe84;
-
-pub(crate) const PT_VTABLE: u32 = 0x10d8;
-
-pub(crate) const RS_SIZE: u32 = 0x14;
 
 // ---------------------------------------------------------------------------
 // BezierPatchCache_TessUVs (0x374298)

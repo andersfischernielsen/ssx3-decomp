@@ -594,3 +594,8 @@ kernel services the function no longer uses, and anything uncertain.
   `DATA + offset` must stay below `0x200_0000` (`offset < 0x180_0000`). When a cluster runs past that
   boundary, use valid absolute RAM addresses (or the shared safe slot below `SP = 0x1f0_0000`); each
   boundary test runs on its own fresh machine, so reusing a safe range across modules is harmless.
+- **Cross-module test macros and constants can disappear with an area prune.** `cleanup_warnings.py`
+  removes file-local `macro_rules!` definitions and macro-generated constants whose remaining users are
+  `pub(crate) use` re-exports in other modules; after the test compile, restore the macro definition or
+  delete the now-dangling re-export imports (and any orphaned `#[cfg(test)]` attribute above them). The
+  same applies to `#[cfg(test)]` on a production `Callee` import used by `oc435_callee!`.

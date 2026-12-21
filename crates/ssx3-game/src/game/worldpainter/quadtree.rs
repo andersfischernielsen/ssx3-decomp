@@ -83,12 +83,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::bankmonitor::callee::USTR_TO_ASCII;
 
-    /// The engine's named-block allocator (`cMemMan_alloc`).
-    pub const EA_MEM_ALLOC: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::EA_MemAllocNamed,
-    };
-
     pub const SONG_GET_STREAM_STATUS: Callee = Callee {
         addr: 0x002b_2578,
         f: ee::s08::SongInstance_GetStreamStatus,
@@ -100,16 +94,6 @@ pub(crate) mod callee {
     pub const MEM_CARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::cPS2MemCard_SetState,
-    };
-
-    pub const AI_VFX_MAN_CTOR: Callee = Callee {
-        addr: 0x002f_03c8,
-        f: ee::s09::PS2AIVisualEffectsMan_ctor,
-    };
-
-    pub const VFX_MAN_CTOR: Callee = Callee {
-        addr: 0x002f_0548,
-        f: ee::s09::PS2VisualEffectsMan_ctor,
     };
 
     pub(crate) const U_STR_LEN: Callee = Callee {
@@ -210,34 +194,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Allocating constructors.
-
-/// `new (size, name, flags)` then construct: the shape of every `Create` in
-/// this module (`EA_MemAllocNamed` then the class constructor).
-pub(crate) fn create_with<F>(
-    c: &mut Cpu,
-    size: u32,
-    name: u32,
-    flags: u32,
-    ret: u32,
-    ctor: F,
-) -> Flow
-where
-    F: FnOnce(&mut Cpu, u32) -> Flow,
-{
-    c.cycles += 13;
-    let frame = Frame::open(c, 0x10);
-    frame.save_ra(c, 0);
-    c.g[A1][0] = sx(name);
-    c.g[A2][0] = sx(flags);
-    c.g[A3][0] = 0;
-    c.g[A0][0] = sx(size);
-    callee::EA_MEM_ALLOC.call(c, ret)?;
-    c.g[A0][0] = c.g[V0][0];
-    ctor(c, ret.wrapping_add(8))?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // cPS2MemCard.
@@ -4553,15 +4509,6 @@ pub(crate) mod tests {
             ee::s10::DLHeap_InitArena,
             &[MEM_HEAP as u64, (DATA + 0x40000) as u64, 0x40000],
         );
-    }
-
-    /// A machine for functions that allocate: fake callees for the misses,
-    /// the pool free lists and a real heap arena.
-    pub(crate) fn alloc_machine(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = machine(c, seed, salt, 0);
-        pool_allocator(c);
-        heap_init(c);
-        r
     }
 
     /// A vtable at a fixed test address with `{delta, fake}` at each slot.

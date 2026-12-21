@@ -7,7 +7,7 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::tail_wrapper;
 use crate::call::Callee;
-use crate::call::Flow;
+
 use crate::call::Frame;
 use crate::call::Target;
 use crate::events::back_edge_unwinds;
@@ -73,9 +73,7 @@ pub(crate) mod callee {
 
 pub(crate) mod in_seq_curve {}
 
-pub(crate) mod table_callee {
-    pub(crate) use crate::game::be::bedbreward::table_callee::OPERATOR_DELETE;
-}
+pub(crate) mod table_callee {}
 
 pub(crate) mod table {}
 
@@ -105,23 +103,6 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Deleting destructors.
-
-/// The shared body of the `(flags & 1)` deleting destructors: delete `this`
-/// when the low bit of `a1` is set (the frame is still opened either way).
-pub(crate) fn destroy_if_flag(c: &mut Cpu, ret: u32) -> Flow {
-    c.cycles += 4;
-    let frame = Frame::open(c, 0x10);
-    c.g[A1][0] &= 1;
-    frame.save_ra(c, 0);
-    if c.g[A1][0] != 0 {
-        c.cycles += 2;
-        call_ptr(c, table_callee::OPERATOR_DELETE, ret)?;
-    }
-    c.cycles += 3;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Sequence / audio / object helpers.
@@ -1482,21 +1463,9 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::difftest::fakes::ptr;
-
-    pub(crate) use crate::game::bx::bxstringctor::tests::game;
-
     use ssx3_ee as ee;
 
     // ------------------------------------------------------------ destructors
-
-    /// `flags = seed % 2` so both paths run; on the deleting path `this` is a
-    /// plain data pointer (the allocator tolerates it, as in its own test).
-    pub(crate) fn dtor_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = game(c, seed, salt, 6);
-        c.g[A0][0] = if seed % 8 == 0 { 0 } else { ptr(&mut r) as u64 };
-        c.g[A1][0] = (seed % 2) as u64;
-    }
 
     // ----------------------------------------------- sequence / audio helpers
 

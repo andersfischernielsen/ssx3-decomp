@@ -963,10 +963,6 @@ pub fn ini_parser_read_int(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // IniParser_NextSection
 
-pub(crate) fn s0_addr(c: &Cpu) -> u32 {
-    c.g[S0][0] as u32
-}
-
 /// `IniParser::SkipWhitespace` (0x2a78f8).
 pub(crate) const OC752_INI_SKIP_WS: Callee = Callee {
     addr: 0x002a_78f8,
@@ -5521,127 +5517,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// The gate word of this module's fakes (in each machine's own RAM).
-    pub(crate) const OC756_CTRL: u32 = DATA + 0x2f_0000;
-
-    pub(crate) const OC756_MAGIC: u32 = 0x0756_0756;
-
-    /// Base of the fixtures' data (clear of the fakes' call log at DATA+0x100000).
-    pub(crate) const OC756_BASE: u32 = DATA + 0x21_0000;
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then, unless it
-    /// unwound, returns `mail - 1` when the fixture put `mail` (non-zero) in
-    /// the mailbox of this fake (so a fake can return 0).
-    pub(crate) fn oc756_fake_call(c: &mut Cpu, addr: u32, idx: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(OC756_CTRL + 0x10 + 4 * idx);
-        fakes::fake(c, addr, ra);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = (mail - 1) as u64;
-        }
-    }
-
-    macro_rules! oc756_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr, $idx:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC756_CTRL) != OC756_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc756_fake_call(c, $addr, $idx);
-                }
-            )*
-            pub(crate) fn oc756_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc756_fakes!(
-        (
-            oc756_fake_set_ascii,
-            OC756_PREV_SET_ASCII,
-            ee::s13::OVERRIDE_003A0C70,
-            ee::s13::f_003a0c70__generated,
-            0x003a_0c70,
-            0
-        ),
-        (
-            oc756_fake_is_tracked,
-            OC756_PREV_IS_TRACKED,
-            ee::s08::OVERRIDE_00295028,
-            ee::s08::f_00295028__generated,
-            0x0029_5028,
-            0
-        ),
-        (
-            oc756_fake_memset,
-            OC756_PREV_MEMSET,
-            ee::s15::OVERRIDE_00416210,
-            ee::s15::f_00416210__generated,
-            0x0041_6210,
-            1
-        ),
-        (
-            oc756_fake_gain_ptr,
-            OC756_PREV_GAIN_PTR,
-            ee::s07::OVERRIDE_00287968,
-            ee::s07::f_00287968__generated,
-            0x0028_7968,
-            2
-        ),
-        (
-            oc756_fake_listener,
-            OC756_PREV_LISTENER,
-            ee::s07::OVERRIDE_00288A20,
-            ee::s07::f_00288a20__generated,
-            0x0028_8a20,
-            3
-        ),
-        (
-            oc756_fake_pushed,
-            OC756_PREV_PUSHED,
-            ee::s07::OVERRIDE_002906B8,
-            ee::s07::f_002906b8__generated,
-            0x0029_06b8,
-            4
-        ),
-        (
-            oc756_fake_track,
-            OC756_PREV_TRACK,
-            ee::s08::OVERRIDE_00295628,
-            ee::s08::f_00295628__generated,
-            0x0029_5628,
-            5
-        ),
-        (
-            oc756_fake_rider_ctor,
-            OC756_PREV_RIDER_CTOR,
-            ee::s00::OVERRIDE_0011B698,
-            ee::s00::f_0011b698__generated,
-            0x0011_b698,
-            6
-        ),
-        (
-            oc756_fake_new_named,
-            OC756_PREV_NEW_NAMED,
-            ee::s10::OVERRIDE_00317E30,
-            ee::s10::f_00317e30__generated,
-            0x0031_7e30,
-            7
-        ),
-        (
-            oc756_fake_reset,
-            OC756_PREV_RESET,
-            ee::s09::OVERRIDE_002E6640,
-            ee::s09::f_002e6640__generated,
-            0x002e_6640,
-            8
-        ),
-    );
-
     // -- SSXAudioSystem_OnStartGateOpen ---------------------------------------
 
     /// The fakes' gate word (+4: make `EAFile_LoadFile` return 0; +8: `v1`
@@ -5788,16 +5663,6 @@ pub(crate) mod tests {
                 c.g[A3][0] = [0u64, 1, 3][(seed % 3) as usize];
             },
         );
-    }
-
-    /// The word that arms oc780's callee fakes in a machine's RAM.
-    pub(crate) const OC780_CTRL: u32 = DATA + 0x40_0000;
-
-    pub(crate) const OC780_MAGIC: u32 = 0x0780_f4ce;
-
-    /// Arm the gated fakes in this machine.
-    pub(crate) fn oc780_arm(c: &mut Cpu) {
-        c.bus.write32(OC780_CTRL, OC780_MAGIC);
     }
 
     // Fixture objects, all in DATA+0x200000 and up: clear of the fake log
@@ -6562,10 +6427,6 @@ pub(crate) mod tests {
             &|c, seed| stream_setup(c, seed, 0x2a3aa0),
         );
     }
-
-    pub(crate) const OC1075_THIS: u32 = DATA + 0x1000;
-
-    pub(crate) const OC1075_BASE: u32 = DATA + 0x2000;
 
     // SSXAudioSystem_RiderSay20BC: the speech callees, and the table entry the
     // tail call goes through (0x4000 is outside the function table: a miss).

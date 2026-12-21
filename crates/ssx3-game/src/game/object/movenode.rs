@@ -621,9 +621,6 @@ pub const MODIFIER_BLOCK_SET_TRANSFORM_RADIUS: Callee = Callee {
 
 // ------------------------------------------------- ModObj_AddHaloModifier
 
-/// `cGraphicsMan_TheGraphicsMan` (`gp + 0x2a90`).
-pub(crate) const AVALANCHE_GRMAN_GP: u32 = 0x2a90;
-
 // ---------------------------------------------------------------------------
 // ParentModifier_UpdateTransform (0x357108)
 

@@ -94,13 +94,6 @@ pub(crate) mod tests {
 
     // ----------------------------------------------------------- front end
 
-    /// `n` random bytes at `a`.
-    pub(crate) fn fillb(c: &mut Cpu, r: &mut Rng, a: u32, n: u32) {
-        for i in 0..n {
-            c.bus.write8(a + i, r.next_u32() as u8);
-        }
-    }
-
     // ------------------------------------------------------------------
     // Beast character controller.
 

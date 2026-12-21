@@ -49,11 +49,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_DTOR_BODY;
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const C_TRANSITION_MAN_START: Callee = Callee {
-        addr: 0x002e_4370,
-        f: ee::s09::cTransitionMan_Start,
-    };
-
     pub const C_BX_STRING_COPY_BEFORE_WRITE: Callee = Callee {
         addr: 0x0031_8120,
         f: ee::s10::cBXString_CopyBeforeWrite,
@@ -122,11 +117,6 @@ pub(crate) mod callee {
     pub const CBX_STRING_DTOR: Callee = Callee {
         addr: 0x0031_8260,
         f: ee::s10::f_00318260,
-    };
-
-    pub const ATTACHED_DYNAMIC_EMITTER_CREATE: Callee = Callee {
-        addr: 0x002f_2130,
-        f: ee::s09::f_002f2130,
     };
 
     pub const REPLAY_STREAM_REWIND_READ: Callee = Callee {
@@ -2179,24 +2169,6 @@ pub(crate) fn remove_cam_entry(c: &mut Cpu) -> Flow {
     Addr(slot).sw(c, 0);
     c.g[V0][0] = 1;
     Ok(())
-}
-
-/// The destructors that only forward to the base `ScriptObj` destructor
-/// (0x284a28, 0x284aa8), with a 0x10 frame holding `ra`.
-pub(crate) fn script_obj_base_dtor_forward(c: &mut Cpu, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        Callee {
-            addr: 0x0028_3228,
-            f: ee::s07::f_00283228,
-        }
-        .call(c, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
 }
 
 /// `ScriptEngine_EvalChoiceParams` (0x0027bdb8): the normal entry, converted from the generated body

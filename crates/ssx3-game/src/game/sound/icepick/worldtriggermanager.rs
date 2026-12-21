@@ -104,9 +104,6 @@ pub(crate) mod callee {
 
     /// `StreamBuffer_GetStatus`.
     pub const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
-
-    /// `IrradianceRef_GetEntry`.
-    pub const IRRADIANCE_REF_GET_ENTRY: u32 = 0x002e_e010;
 }
 
 /// Cross-shard calls the generator emitted as `call_indirect(c, addr)`: they

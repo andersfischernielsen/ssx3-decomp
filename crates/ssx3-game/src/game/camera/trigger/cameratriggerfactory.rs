@@ -713,11 +713,6 @@ pub(crate) mod callee {
         f: ee::s00::f_0011fe98,
     };
 
-    pub const SNOW_BOX_DTOR: Callee = Callee {
-        addr: 0x002e_4f28,
-        f: ee::s09::f_002e4f28,
-    };
-
     pub const UI_ANIM_CTOR: Callee = Callee {
         addr: 0x0039_72a0,
         f: ee::s13::f_003972a0,
@@ -758,11 +753,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00397718,
     };
 
-    pub const GAME_PROCESS_DTOR: Callee = Callee {
-        addr: 0x0035_46c8,
-        f: ee::s11::f_003546c8,
-    };
-
     pub const LOBBY_GET_ROOM_NAME: Callee = Callee {
         addr: 0x0025_f150,
         f: ee::s06::f_0025f150,
@@ -782,8 +772,6 @@ pub(crate) mod callee {
     pub const USTR_CPY: u32 = 0x003d_be20;
 
     pub const LOBBY_API_SEND: u32 = 0x003e_8b10;
-
-    pub const MEM_REPORT_STATS_LOCKED: u32 = 0x0031_9cc8;
 
     pub const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 

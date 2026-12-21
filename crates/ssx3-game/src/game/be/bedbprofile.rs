@@ -6,8 +6,6 @@ use crate::call::Callee;
 use ssx3_ee as ee;
 
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -42,25 +40,6 @@ pub(crate) const OC631_LOCATION_DB: u32 = 0x0043_d950;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
-    /// A strict differential run: every GPR (including caller-saved scratch),
-    /// every FPR and LO/HI must match. Call sites are visible to the fake
-    /// callees, so scratch registers matter even where `check` would ignore
-    /// them.
-    pub(crate) fn strict(
-        generated: GuestFn,
-        hand: GuestFn,
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        for seed in 0..seeds {
-            let r = crate::difftest::compare(generated, hand, &|c| setup(c, seed));
-            assert!(r.hard.is_empty(), "seed {seed} hard: {:#?}", r.hard);
-            assert!(r.soft.is_empty(), "seed {seed} soft: {:#?}", r.soft);
-            assert!(r.lohi.is_empty(), "seed {seed} lohi: {:#?}", r.lohi);
-        }
-    }
 
     // --------------------------------------------------- profile flags
 }

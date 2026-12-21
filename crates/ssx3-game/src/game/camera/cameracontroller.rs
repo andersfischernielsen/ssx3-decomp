@@ -49,14 +49,11 @@ pub(crate) mod tests {
     use crate::difftest::fakes::FAKE;
 
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::be::bedbreward::tests::call_setup;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::slot_5 as slot_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::w;
-
-    pub(crate) use crate::game::fe::festateloadhint::tests::w32;
 
     // -----------------------------------------------------------------------
     // Camera controller / algorithm constructors.
@@ -79,32 +76,6 @@ pub(crate) mod tests {
         for (i, &off) in slots.iter().enumerate() {
             c.bus.write16(at + off, 0);
             c.bus.write32(at + off + 4, FAKE + 0x10 * i as u32);
-        }
-    }
-
-    /// The engine's size-class pool allocator, as in `oc106`: the "pools
-    /// ready" flag plus eight free nodes per size class.
-    pub(crate) fn pool(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w32(c, GAME_GP.wrapping_add(0xdd8), 1);
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let pool = DATA + 0x40_0000 + 0x4_0000 * i;
-            let base = DATA + 0x80_0000 + 0x4000 * i;
-            for n in 0..8u32 {
-                let node = base + 0x400 * n;
-                w32(c, node, if n == 7 { 0 } else { node + 0x400 });
-            }
-            w32(c, pool + head, base);
-            w32(c, GAME_GP + slot, pool);
         }
     }
 

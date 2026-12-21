@@ -78,11 +78,6 @@ pub(crate) mod callee {
         f: ee::s09::World_GetNash,
     };
 
-    pub const LIGHT_CONTRIBUTION: Callee = Callee {
-        addr: 0x002f_5d30,
-        f: ee::s09::WorldLightMan_LightContribution,
-    };
-
     pub const SPATIAL_HASH_UPDATE: Callee = Callee {
         addr: 0x0032_91e0,
         f: ee::s10::SpatialHash_Update,

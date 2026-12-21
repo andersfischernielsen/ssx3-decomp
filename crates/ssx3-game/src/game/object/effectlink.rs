@@ -256,21 +256,9 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::run_4 as run;
-
     use ssx3_ee as ee;
 
     // ------------------------------------------------------- effects / modifiers
-
-    /// A real heap block of `size` bytes.
-    pub(crate) fn alloc(c: &mut Cpu, size: u32) -> u32 {
-        run(
-            c,
-            0x0031_7d70,
-            ee::s10::f_00317d70,
-            &[size as u64, 0x0048_0000, 0, 0],
-        ) as u32
-    }
 
     pub(crate) fn rng_word(seed: u32) -> u32 {
         0x9e37_79b9u32.wrapping_mul(seed.wrapping_add(1))

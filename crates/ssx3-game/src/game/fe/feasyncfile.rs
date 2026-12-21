@@ -497,16 +497,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00318040,
     };
 
-    pub const BOLT_ON_FX_INIT_HANDLE: Callee = Callee {
-        addr: 0x002e_c9d0,
-        f: ee::s09::f_002ec9d0,
-    };
-
-    pub const BOLT_ON_FX_CLEAR_EMITTERS: Callee = Callee {
-        addr: 0x002e_caf0,
-        f: ee::s09::f_002ecaf0,
-    };
-
     pub const WORLD_BLOCK_POOL_INIT: Callee = Callee {
         addr: 0x003a_7598,
         f: ee::s13::f_003a7598,
@@ -591,11 +581,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317e98,
     };
 
-    pub const TRANSITION_EFFECT_CTOR: Callee = Callee {
-        addr: 0x002e_4d70,
-        f: ee::s09::f_002e4d70,
-    };
-
     pub const LOBBY_MAN_SEND_DECLINE: Callee = Callee {
         addr: 0x0025_fc28,
         f: ee::s06::f_0025fc28,
@@ -606,24 +591,9 @@ pub(crate) mod callee {
         f: ee::s08::f_002b24c0,
     };
 
-    pub const SPRAY_CONFIGURE_FOR_RIDER: Callee = Callee {
-        addr: 0x002e_26b8,
-        f: ee::s09::f_002e26b8,
-    };
-
-    pub const SPRAY_UPDATE_EMITTER_ENABLES: Callee = Callee {
-        addr: 0x002e_2550,
-        f: ee::s09::f_002e2550,
-    };
-
     pub const WORLD_TRIGGER_IS_FLAG4: Callee = Callee {
         addr: 0x002b_67d8,
         f: ee::s08::f_002b67d8,
-    };
-
-    pub const AVALANCHE_DESTROY_ALL: Callee = Callee {
-        addr: 0x002d_9b40,
-        f: ee::s09::f_002d9b40,
     };
 
     pub const WORLD_CACHE_IS_HULL_FREE: Callee = Callee {
@@ -634,11 +604,6 @@ pub(crate) mod callee {
     pub const UI_LIST_FIRST_6: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
-    };
-
-    pub const TRANSITION_EFFECT_DRAW_RECT: Callee = Callee {
-        addr: 0x002e_b938,
-        f: ee::s09::f_002eb938,
     };
 
     // `call_indirect` targets the generator left as table calls.
@@ -653,8 +618,6 @@ pub(crate) mod callee {
     pub const AUDIO_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 
     pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
-
-    pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
 
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
         addr: 0x0014_a080,
@@ -754,16 +717,6 @@ pub(crate) mod callee {
     pub const UI_STATE_MGR_SWITCH_STATE: Callee = Callee {
         addr: 0x0039_f400,
         f: ee::s13::UIStateMgr_SwitchState,
-    };
-
-    pub const SCRIPT_ENGINE_GET_TRANSITION_TARGET: Callee = Callee {
-        addr: 0x0027_a4a0,
-        f: ee::s07::ScriptEngine_GetTransitionTarget,
-    };
-
-    pub const C_TRANSITION_MAN_START_CAPTURED: Callee = Callee {
-        addr: 0x002e_4540,
-        f: ee::s09::cTransitionMan_StartCaptured,
     };
 
     pub const UI_OBJECT_LOAD: Callee = Callee {
@@ -1153,12 +1106,6 @@ pub(crate) fn lw_at_2(c: &mut Cpu, base: u32, off: u32) -> u64 {
 #[inline(always)]
 pub(crate) fn at_2(c: &Cpu, reg: usize, off: u32) -> u32 {
     (c.g[reg][0] as u32).wrapping_add(off)
-}
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gpr(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
 }
 
 // ---------------------------------------------------------------------------

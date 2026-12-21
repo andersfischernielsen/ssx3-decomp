@@ -324,7 +324,6 @@ pub(crate) trait RegMem {
     fn ldhu_2(&mut self, base: usize, off: i32) -> u64;
     fn ldb(&mut self, base: usize, off: i32) -> u64;
     fn ldbu(&mut self, base: usize, off: i32) -> u64;
-    fn stw_2(&mut self, base: usize, off: i32, v: u64);
     fn sth_2(&mut self, base: usize, off: i32, v: u64);
     fn stb(&mut self, base: usize, off: i32, v: u64);
 }
@@ -358,11 +357,6 @@ impl RegMem for Cpu {
     fn ldbu(&mut self, base: usize, off: i32) -> u64 {
         let a = self.pa(base, off);
         Addr(a).lbu(self)
-    }
-    #[inline(always)]
-    fn stw_2(&mut self, base: usize, off: i32, v: u64) {
-        let a = self.pa(base, off);
-        Addr(a).sw(self, v)
     }
     #[inline(always)]
     fn sth_2(&mut self, base: usize, off: i32, v: u64) {

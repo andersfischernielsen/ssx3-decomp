@@ -506,21 +506,9 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::RCMP_DECODER_RELEASE_CODEC;
 
-    pub(crate) use crate::game::sound::bankmonitor::callee::SCRIPT_ENGINE_GET_INSTANCE;
-
     pub(crate) use crate::game::sound::bankmonitor::callee::STREAM_FILE_RELEASE_CHUNK;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
-
-    pub const CUT_SCENE_TRANSITION_MAN_BASE_CTOR: Callee = Callee {
-        addr: 0x0035_4648,
-        f: ee::s11::f_00354648,
-    };
-
-    pub const CUT_SCENE_TRANSITION_MAN_INIT: Callee = Callee {
-        addr: 0x002e_aa28,
-        f: ee::s09::f_002eaa28,
-    };
 
     pub const UI_ANIM_APPLY: Callee = Callee {
         addr: 0x0039_75e0,

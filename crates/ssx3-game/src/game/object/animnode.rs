@@ -687,10 +687,6 @@ pub(crate) mod tests {
         ) as u32
     }
 
-    pub(crate) fn fb(x: f32) -> u32 {
-        x.to_bits()
-    }
-
     use crate::difftest::fakes;
 
     pub(crate) use crate::game::ai::rider::tests::w32_2 as w32;

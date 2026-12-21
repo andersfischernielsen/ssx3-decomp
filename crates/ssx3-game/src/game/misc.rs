@@ -4298,12 +4298,6 @@ pub fn computer_actor_rider_update_spin_plan(c: &mut Cpu) {
     }
 }
 
-/// `gp - off` (the small-data constants).
-#[inline(always)]
-pub(crate) fn gp_lit(c: &Cpu, off: u32) -> u32 {
-    r32(c, GP).wrapping_sub(off)
-}
-
 // ---------------------------------------------------------------------------
 // __ieee754_logf (0x40e550, newlib e_logf.c).
 

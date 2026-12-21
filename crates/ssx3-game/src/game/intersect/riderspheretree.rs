@@ -61,12 +61,6 @@ pub(crate) mod table {}
 // ---------------------------------------------------------------------------
 // Sphere tree helpers.
 
-/// `base + off` (32-bit address arithmetic).
-#[inline(always)]
-pub(crate) fn p_2(base: u32, off: u32) -> u32 {
-    base.wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // Collision.
 

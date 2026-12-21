@@ -2935,21 +2935,6 @@ pub(crate) mod callee {
     /// `sceMpegAddCallback` (`0x00402c08`), through the function table.
     pub(crate) const SCE_MPEG_ADD_CALLBACK: u32 = 0x0040_2c08;
 
-    /// `VisualEffectsMan_ctor` (`0x002eff98`).
-    pub(crate) const VISUAL_EFFECTS_MAN_CTOR: Callee = Callee {
-        addr: 0x002e_ff98,
-        f: ee::s09::VisualEffectsMan_ctor,
-    };
-
-    /// `EA_MemAllocNamed` (`0x00317d70`), through the function table.
-    pub(crate) const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
-
-    /// `DetailSystem_ctor` (`0x003759e8`), through the function table.
-    pub(crate) const DETAIL_SYSTEM_CTOR: u32 = 0x0037_59e8;
-
-    /// `PathArrow_ctor` (`0x00372aa0`), through the function table.
-    pub(crate) const PATH_ARROW_CTOR: u32 = 0x0037_2aa0;
-
     /// `DLHeap_Malloc` (`0x0031e818`).
     pub(crate) const DLHEAP_MALLOC: Callee = Callee {
         addr: 0x0031_e818,

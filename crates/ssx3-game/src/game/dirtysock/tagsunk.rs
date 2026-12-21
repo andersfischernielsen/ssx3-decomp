@@ -442,11 +442,6 @@ pub(crate) mod callee {
 
     pub const LOBBY_API_ADD_REQUEST: u32 = 0x003e_8b10;
 
-    pub const DYNAMIC_EMITTER_FREE_DATA: Callee = Callee {
-        addr: 0x0037_0cf8,
-        f: ee::s12::f_00370cf8,
-    };
-
     pub const RCMP_DECODE_FRAME: Callee = Callee {
         addr: 0x003b_0600,
         f: ee::s13::f_003b0600,
@@ -461,8 +456,6 @@ pub(crate) mod callee {
         addr: 0x0025_b800,
         f: ee::s06::f_0025b800,
     };
-
-    pub const EA_MEM_FREE_3: u32 = 0x0031_7e98;
 
     pub const FLOAT_TO_UINT: u32 = 0x0041_39f8;
 
@@ -503,11 +496,6 @@ pub(crate) mod callee {
     };
 
     // s09
-
-    pub const SNOW_BOX_RESET: Callee = Callee {
-        addr: 0x002e_4f10,
-        f: ee::s09::f_002e4f10,
-    };
 
     // s10
     pub const MEM_REPORT_POOL_STAT0: Callee = Callee {
@@ -1422,12 +1410,6 @@ pub fn net_event_clone(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// A `gp_9`-relative global.
-#[inline(always)]
-pub(crate) fn gp_9(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
 }
 
 /// `lw` (sign-extended).
@@ -11565,31 +11547,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = (DATA + 0x900) as u64;
             },
         );
-    }
-
-    /// The engine's size-class pool allocator: the "pools ready" flag, seven
-    /// class regions with a free-list head past their blocks, and a short
-    /// free chain inside each region.
-    pub(crate) fn pool8(c: &mut Cpu, _hint: u32) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        for (i, (slot_8, head)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x40_0000 + 0x4_0000 * i as u32;
-            for n in 0..7u32 {
-                let node = pool + 0x100 + 0x100 * n;
-                c.bus.write32(node, if n == 6 { 0 } else { node + 0x100 });
-            }
-            c.bus.write32(pool + head, pool + 0x100);
-            c.bus.write32(GAME_GP + slot_8, pool);
-        }
     }
 
     pub(crate) fn slot_8(c: &mut Cpu, vt: u32, off: u32, f: u32) {

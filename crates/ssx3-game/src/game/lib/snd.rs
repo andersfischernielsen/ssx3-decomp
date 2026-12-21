@@ -3,6 +3,7 @@
 
 use crate::call::Callee;
 
+#[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -43,12 +44,6 @@ pub(crate) mod release {
     // Voice status block fields.
 
     // Status table entries.
-}
-
-/// `addu`-style 32-bit add of a register and a value, sign-extended.
-#[inline(always)]
-pub(crate) fn add(a: u64, b: u64) -> u64 {
-    sx((a as u32).wrapping_add(b as u32))
 }
 
 // ---------------------------------------------------------------------------

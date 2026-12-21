@@ -11640,11 +11640,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Float bits at `a`.
-    pub(crate) fn f_2(c: &mut Cpu, a: u32, bits: u32) {
-        c.bus.write32(a, bits);
-    }
-
     pub(crate) const BEL: u32 = DATA + 0x10_0000;
 
     pub(crate) const WORLD_4: u32 = DATA + 0x11_0000;

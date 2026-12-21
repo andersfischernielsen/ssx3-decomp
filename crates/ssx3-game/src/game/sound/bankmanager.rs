@@ -423,12 +423,6 @@ pub(crate) mod tests {
         c.bus.write32(fakes::LOG_RESULTS + 4 * n, value);
     }
 
-    pub(crate) fn oc817_leaf_setup(c: &mut Cpu, seed: u32) {
-        let mut r = machine(c, seed, 0x817, 0);
-        c.g[A0][0] = sx(fakes::ptr(&mut r));
-        c.g[RA][0] = sx(0x0020_0000 + 0x10 * seed);
-    }
-
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
 

@@ -40,11 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const AVALANCHE_BAKE_NODE_HISTORY: Callee = Callee {
-        addr: 0x002d_66a0,
-        f: ee::s09::Avalanche_BakeNodeHistory,
-    };
-
     pub const UI_OBJECT_GET_STATE_DATA: Callee = Callee {
         addr: 0x0039_ff50,
         f: ee::s13::UIObject_GetStateData,

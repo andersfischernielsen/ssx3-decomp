@@ -25,11 +25,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 /// Cross-shard calls the generator emitted as `call_indirect(c, addr)`: they
 /// resolve through the function table like the original's `jal`.
-pub(crate) mod table_callee {
-
-    /// `operator delete(p)` (`__builtin_delete`).
-    pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
-}
+pub(crate) mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // Callees.

@@ -1341,8 +1341,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::dirtysock::tagsunk::tests::SEEDS_7 as SEEDS_3;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot_3 as slot;
-
     pub(crate) use crate::game::fe::festatetrophyroom::tests::belib;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
     pub(crate) use crate::game::fe::festatetrophyroom::tests::SEEDS as SEEDS_2;
@@ -1518,13 +1516,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = 0x40000 - (seed as u64 % 0x40) * 16;
             },
         );
-    }
-
-    /// A vtable dispatch target: object `obj` with vtable `vt` whose slot `off`
-    /// is a fake callee.
-    pub(crate) fn fake_slot(c: &mut Cpu, obj: u32, vt: u32, off: u32) {
-        w(c, obj, vt);
-        slot(c, vt, off, 0, FAKE);
     }
 
     // ------------------------------------------------------------- VU0 unit

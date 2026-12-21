@@ -4234,35 +4234,6 @@ pub(crate) mod wipeout_input {}
 // ---------------------------------------------------------------------------
 // RiderSpinSub_TryReverse (0x135be0)
 
-/// The shape of the small `SaveState` methods: `s->Write(this + off, size)`
-/// through the stream's vtable (+8), from a 0x10 frame returning to `ret`.
-/// 13 cycles.
-pub(crate) fn stream_write_member(c: &mut Cpu, off: u32, size: u64, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x10);
-        let stream = c.g[A1][0];
-        c.g[A3][0] = stream;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = if off == 0 {
-            c.g[A0][0]
-        } else {
-            sx((c.g[A0][0] as u32).wrapping_add(off))
-        };
-        c.g[A2][0] = size;
-        let vt = c.lw(stream as u32);
-        c.g[V1][0] = vt;
-        let delta = c.lh((vt as u32).wrapping_add(0x8));
-        let write = c.lw((vt as u32).wrapping_add(0xc));
-        c.g[V0][0] = write;
-        c.g[A0][0] = sx((stream as u32).wrapping_add(delta as u32));
-        call_ptr(c, write as u32, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // RiderSpinSub_Enter (0x133128)
 
@@ -5236,8 +5207,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
-
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -5273,24 +5242,6 @@ pub(crate) mod tests {
 
     pub(crate) fn rng(seed: u32, salt: u64) -> Rng {
         Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64) << 8) ^ salt)
-    }
-
-    /// Scrambled registers, game `gp`, a zeroed data area, and four pointers
-    /// into it. Enough for the pure leaves (loads/stores within `DATA`).
-    pub(crate) fn leaf_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = rng(seed, salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        for i in 0..0x400 {
-            c.bus.write32(DATA + i * 4, r.next_u32());
-        }
-        for i in 0..4 {
-            c.g[[A0, A1, A2, A3][i]][0] = (DATA + (r.next_u32() & 0x3f0)) as u64;
-        }
-    }
-
-    pub(crate) fn leaf(gen: GuestFn, hand: GuestFn, salt: u64) {
-        check(gen, hand, SEEDS, &|c, seed| leaf_setup(c, seed, salt));
     }
 
     /// A test machine with fake call/jump-out/syscall hooks.
@@ -5361,32 +5312,9 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------ rider wipeout
 
-    pub(crate) fn oc258_w32(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
-    }
-
     // (fakes imported above)
 
     // --------------------------------------------------- RiderSpinSub_TryReverse
-
-    /// A stream whose vtable `Write` (+8) is a fake (logs the registers,
-    /// sometimes unwinds); `this` comes with junk upper bits on some seeds.
-    pub(crate) fn stream_save_setup(c: &mut Cpu, seed: u32, entry: u32) {
-        const ME: u32 = DATA;
-        const STREAM: u32 = DATA + 0x100;
-        const VT: u32 = DATA + 0x200;
-        let mut r = machine(c, seed, entry as u64, 1);
-        c.pc = entry;
-        c.bus.write32(STREAM, VT);
-        c.bus.write16(VT + 8, (r.next_u32() % 0x20) as u16 & !3);
-        c.bus.write32(VT + 0xc, FAKE);
-        c.g[A0][0] = if seed % 4 == 0 {
-            (r.next_u32() as u64) << 32 | ME as u64
-        } else {
-            sx(ME)
-        };
-        c.g[A1][0] = sx(STREAM);
-    }
 
     use std::ptr::addr_of_mut;
 

@@ -40,12 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `cTransitionMan_Start` (0x2e4370).
-    pub const TRANSITION_MAN_START: Callee = Callee {
-        addr: 0x002e_4370,
-        f: ee::s09::f_002e4370,
-    };
-
     /// `ChaseCameraAlgorithm_ctor` (0x162318).
     pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
         addr: 0x0016_2318,

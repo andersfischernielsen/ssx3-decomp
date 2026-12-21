@@ -1,13 +1,11 @@
 //! `src/intersect/worldsphtree.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
-use crate::call::Flow;
+
 use crate::call::Frame;
-use crate::call::VSlot;
+
 use crate::events;
 
 use crate::guest::Addr;
@@ -243,36 +241,6 @@ pub fn overlap_list_find_nearest_rail(c: &mut Cpu) {
 // Vtable forwarders: `obj->slot(a1, a2)` where the vtable pointer is the
 // first word of the argument object.
 
-/// Forward to slot `slot` of the vtable found at the first word of `a1`.
-/// `a1_off` selects `a1 = self + off` (else `a1 = self`).
-pub(crate) fn forward_to_arg_vtable(
-    c: &mut Cpu,
-    ret: u32,
-    slot: u32,
-    a2: u32,
-    a1_off: Option<u32>,
-) -> Flow {
-    c.cycles += 13;
-    let frame = Frame::open(c, 0x10);
-    let target = c.g[A1][0];
-    c.g[A3][0] = target;
-    frame.save_ra(c, 0);
-    c.g[A1][0] = match a1_off {
-        Some(off) => sx(r32(c, A0).wrapping_add(off)),
-        None => c.g[A0][0],
-    };
-    c.g[A2][0] = sx(a2);
-    let vt = Addr(target as u32).lw(c);
-    c.g[V1][0] = vt;
-    let m = VSlot::read(c, vt, slot);
-    c.g[V0][0] = m.func;
-    c.g[A0][0] = m.this(target);
-    call_ptr(c, m.func as u32, ret)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // World object save family.
 
@@ -364,12 +332,8 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fill;
-
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-
-    pub(crate) use crate::game::worldpainter::quadtree::tests::put_vtable;
 
     use ssx3_ee as ee;
 
@@ -424,20 +388,6 @@ pub(crate) mod tests {
     }
 
     // -------------------------------------------------- vtable forwarders
-
-    /// The wrappers whose vtable comes from the argument object.
-    pub(crate) fn forward_setup(c: &mut Cpu, seed: u32, salt: u64, slot: u32) {
-        let mut r = machine(c, seed, salt, 0);
-        let obj = DATA + 0x100;
-        let arg = DATA + 0x300;
-        let vt = put_vtable(c, &mut r, DATA + 0x800, &[slot]);
-        c.bus.write32(arg, vt);
-        c.g[A0][0] = sx(obj);
-        c.g[A1][0] = sx(arg);
-        c.g[A2][0] = sx(r.next_u32());
-        c.g[A3][0] = sx(r.next_u32());
-        fill(c, &mut r, obj, 8);
-    }
 
     // ------------------------------------------------------------------
     // World object save family.

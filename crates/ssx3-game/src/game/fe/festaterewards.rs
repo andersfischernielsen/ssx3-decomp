@@ -82,11 +82,6 @@ pub(crate) mod callee {
         f: ee::s07::f_002772c0,
     };
 
-    pub const AI_VISUAL_EFFECTS_MAN_CTOR: Callee = Callee {
-        addr: 0x002f_0368,
-        f: ee::s09::f_002f0368,
-    };
-
     pub const TAG_FIELD_COPY_TAG: Callee = Callee {
         addr: 0x003e_b198,
         f: ee::s14::TagFieldCopyTag,

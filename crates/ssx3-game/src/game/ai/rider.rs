@@ -1447,14 +1447,6 @@ pub(crate) mod tests {
 
     pub(crate) const MODEL_2: u32 = DATA + 0x40_0000;
 
-    /// Point the world chain at dummies: `gp-0x848 -> +0x84` (race manager)
-    /// `-> +0xc` (its object). Returns the world address.
-    pub(crate) fn put_world_2(c: &mut Cpu, world: u32, man: u32, ctx: u32) {
-        c.bus.write32(GAME_GP - 0x848, world);
-        c.bus.write32(world + 0x84, man);
-        c.bus.write32(man + 0xc, ctx);
-    }
-
     // ------------------------------------------------------------------
     // Riders, camera and the front end.
 
