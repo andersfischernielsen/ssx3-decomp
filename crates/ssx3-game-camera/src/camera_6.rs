@@ -36,7 +36,7 @@ type R<T> = Result<T, Unwound>;
 const NO_ARGS: [u32; 0] = [];
 
 /// Four VU lanes (x, y, z, w).
-type V4 = [VuF32; 4];
+pub(crate) type V4 = [VuF32; 4];
 
 /// Load the float registers a register-level callee reads (`f12`..`f19`): the values are all
 /// computed before the first register is written.
@@ -158,16 +158,16 @@ fn fc(x: f32) -> FpuF32 {
 }
 
 /// A VU result as an FPU value (the bits move through `cfc2` / `mtc1`) and back.
-fn fp(v: VuF32) -> FpuF32 {
+pub(crate) fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)
 }
 
-fn vu(f: FpuF32) -> VuF32 {
+pub(crate) fn vu(f: FpuF32) -> VuF32 {
     VuF32(f.0)
 }
 
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
+pub(crate) fn rdq(c: &mut Cpu, a: u32) -> V4 {
     let q = c.bus.read128(a);
     [
         VuF32(q as u32),
@@ -177,29 +177,29 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
+pub(crate) fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
-fn vadd(a: V4, b: V4) -> V4 {
+pub(crate) fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
 }
 
-fn vsub(a: V4, b: V4) -> V4 {
+pub(crate) fn vsub(a: V4, b: V4) -> V4 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
 }
 
 /// `vmulx.xyzw` / `vmulq`: every lane times a scalar.
-fn vscale(a: V4, s: VuF32) -> V4 {
+pub(crate) fn vscale(a: V4, s: VuF32) -> V4 {
     [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
 }
 
 /// The four-lane dot product the old bodies build in `vf4.x`: `vmul`, then `adda.x` (lane x plus
 /// lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
-fn vdot(a: V4, b: V4) -> VuF32 {
+pub(crate) fn vdot(a: V4, b: V4) -> VuF32 {
     let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
@@ -223,7 +223,7 @@ fn cross3(a: &V4, b: &V4) -> [VuF32; 3] {
 
 /// `mula` / `madda` / `madd` with the broadcast lanes of `v`: `rows[0] * v.x + rows[1] * v.y +
 /// rows[2] * v.z + rows[3] * v.w`, lane by lane.
-fn vecmat(rows: &[V4; 4], v: V4) -> V4 {
+pub(crate) fn vecmat(rows: &[V4; 4], v: V4) -> V4 {
     let mut out = [VuF32::ZERO; 4];
     for (i, o) in out.iter_mut().enumerate() {
         let acc = rows[0][i] * v[0];
@@ -405,7 +405,13 @@ pub fn chase_camera_apply_fixed_direction(c: &mut Cpu, this: u32, ang: FpuF32) -
 /// `(t x x + cos, t y x - s z, t z x + s y)`, row 1 `(t x y + s z, t y y + cos, t z y - s x)`,
 /// row 2 `(t x z - s y, t y z + s x, t z z + cos)`, row 3 `(0, 0, 0, 1)` with `t = 1 - cos`; the
 /// w lanes are zero.
-fn rotation_matrix(sin: FpuF32, cos: FpuF32, ax: FpuF32, ay: FpuF32, az: FpuF32) -> [V4; 4] {
+pub(crate) fn rotation_matrix(
+    sin: FpuF32,
+    cos: FpuF32,
+    ax: FpuF32,
+    ay: FpuF32,
+    az: FpuF32,
+) -> [V4; 4] {
     let t = FpuF32::ONE - cos;
     let tz = t * az;
     let tx = t * ax;
@@ -434,7 +440,7 @@ fn rotation_matrix(sin: FpuF32, cos: FpuF32, ax: FpuF32, ay: FpuF32, az: FpuF32)
 
 /// The rows of `m` transformed by every row of `rot` (the matrix product the old body builds with
 /// `mula` / `madda` / `madd`).
-fn rotate_matrix(m: &[V4; 4], rot: &[V4; 4]) -> [V4; 4] {
+pub(crate) fn rotate_matrix(m: &[V4; 4], rot: &[V4; 4]) -> [V4; 4] {
     [
         vecmat(m, rot[0]),
         vecmat(m, rot[1]),
