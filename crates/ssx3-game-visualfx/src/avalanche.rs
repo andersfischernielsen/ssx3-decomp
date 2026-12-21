@@ -1,0 +1,2318 @@
+//! `avalanche` (visual effects), native (`docs/plans/single-loop.md`, cluster n27, list
+//! `list-n27-visualfx-avalanche-1`): the avalanche vfx destructor/init, vector clamp, instance
+//! fade, release/active-node array, active update, bake group, node event, history teardown,
+//! object matrix query, history data install and the destroy-all thunk.
+//!
+//! Guest globals, the active-node arrays, the spawn record and the gp-relative controls stay in
+//! guest RAM at their real addresses and layouts, reached through named offsets and constants.
+//! Calls into code that is still register-level stay whole-64-bit `call_full` calls by address
+//! (same-unit calls included), so the call logs match the generated bodies'. The spawn-position
+//! copy of `Avalanche_UpdateActive` is a body-filled, one-call `with_stack` bridge (the old
+//! `sp+0x10` buffer, 16 bytes handed to the audio stub). The VU0 vector work of
+//! `Avalanche_ClampVector` and `Avalanche_GetObjectMatrix` runs on the machine's VU0 in the old
+//! instruction order; only the stale non-x lanes of VF3 left by the old `qmtc2` scratch move
+//! (`mfc1` of a scale/limit) are not reproduced. Floats use `FpuF32` in the old FPU operation
+//! order; the update's rate conversion is `per_tick_60` (exact at 60 Hz).
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, incidental
+//! `v0` of void bodies (except the destroy-all thunk's pass-through), stale argument registers
+//! for callees that ignore them, the stale non-x VF3 lanes above, and event back-edge delivery
+//! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
+//! Kernel services: none.
+
+use crate::abi::{arg, arg64, farg, set_fcc};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const AVALANCHE_DESTROY_ALL: u32 = 0x002d_9b40;
+const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+const MEMSET: u32 = 0x0041_6210;
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const AVALANCHE_UPDATE_INSTANCE: u32 = 0x002d_7ca8;
+const AVALANCHE_STOP: u32 = 0x002d_81b0;
+const C_MEMMAN_ALLOC: u32 = 0x0031_7d70;
+const ANIM_OBJECT_CTOR: u32 = 0x0034_1aa0;
+const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+const AUDIO_AVALANCHE_STUB: u32 = 0x0029_e560;
+const AVALANCHE_BAKE_NODE_HISTORY: u32 = 0x002d_66a0;
+const C_MEMMAN_FREE: u32 = 0x0031_7e98;
+const AVALANCHE_APPLY_HISTORY_DATA: u32 = 0x002d_a028;
+const EMITTER_RESET: u32 = 0x0037_1600;
+
+// --- Guest data, layouts and constants. --------------------------------------------------------
+
+const VFX_AVALANCHE_VTABLE_1: u32 = 0x0048_8648;
+const VFX_AVALANCHE_VTABLE_2: u32 = 0x0048_8680;
+
+/// `D_004D5B70` / `D_004EDB70`: the particle and trail arrays cleared by `VfxAvalanche_Init`.
+const AVALANCHE_PARTICLES: u32 = 0x004d_5b70;
+const AVALANCHE_TRAILS: u32 = 0x004e_db70;
+const AVALANCHE_TRAILS_END: u32 = 0x004e_e170;
+
+/// `D_004EE840` and its end for the 64 reset-one entries of the vfx destructor.
+const VFX_AVALANCHE_ENTRIES: u32 = 0x004e_e840;
+const VFX_AVALANCHE_ENTRIES_END: u32 = 0x004f_a440;
+const VFX_AVALANCHE_ENTRY_STRIDE: u32 = 0x2f0;
+
+/// `D_004EE770` active-node array queried by `Avalanche_GetObjectMatrix`.
+const ACTIVE_NODES: u32 = 0x004e_e770;
+const ACTIVE_NODES_END: u32 = 0x004f_a370;
+const ACTIVE_NODE_STRIDE: u32 = 0x2f0;
+
+/// `D_00538938`: the 16 active-avalanche slots released by `Avalanche_FreeHistories`.
+const AVALANCHE_SLOTS: u32 = 0x0053_8938;
+const AVALANCHE_SLOTS_END: u32 = 0x0053_8af8;
+const AVALANCHE_SLOT_STRIDE: u32 = 0x1c;
+
+/// The shared spawn record (`D_004D5770`) and its guard (`gp+0x23d8`, `D_004A54C8`).
+const SPAWN_RECORD: u32 = 0x004d_5770;
+const GP_SPAWN_RECORD_READY: u32 = 0x23d8;
+const GP_TIME_STEP: u32 = 0x974;
+const GP_HISTORY_DATA: u32 = 0x9c4;
+const GP_HISTORY_DELETEABLE: u32 = 0x9c8;
+const GP_GROUPS: u32 = 0x9c0;
+const GP_BAD_COOKIE: u32 = 0x9d4;
+const GP_CLAMP_LIMIT: u32 = 0x9a4;
+const GP_AVALANCHE_FREE_FLAG: u32 = 0x9d0;
+
+/// `Avalanche` fields.
+const AVA_DEF: u32 = 0x00;
+const AVA_INSTANCES: u32 = 0x04;
+const AVA_NODES: u32 = 0x08;
+const AVA_SPAWN_CURSOR: u32 = 0x10;
+const AVA_CUE_CURSOR: u32 = 0x14;
+const AVA_TIME: u32 = 0x18;
+
+/// Instance/emitter fields.
+const INSTANCE_NEXT: u32 = 0x2e4;
+const INSTANCE_EMITTER: u32 = 0x2e0;
+const EMITTER_TYPE: u32 = 0xf0;
+const EMITTER_NEXT: u32 = 0xf8;
+const EMITTER_SUB: u32 = 0x0c;
+const EMITTER_FLAG_114: u32 = 0x114;
+const EMITTER_COLOUR: u32 = 0xd0;
+
+/// Instance fade fields.
+const FADE_INSTANCE: u32 = 0x2e0;
+const FADE_LIFETIME: u32 = 0x104;
+const FADE_END: u32 = 0x100;
+const FADE_TAIL: u32 = 0x108;
+const FADE_TYPE: u32 = 0xf0;
+const FADE_RAMP: u32 = 0xb0;
+const FADE_FRACTION: u32 = 0xb4;
+
+/// Definition record fields.
+const DEF_KEY_COUNT: u32 = 0x0c;
+const DEF_CUE_COUNT: u32 = 0x0e;
+const DEF_KEYS: u32 = 0x10;
+const DEF_CUES: u32 = 0x110;
+const KEY_OBJECT: u32 = 0x14;
+const OBJECT_SPAWNED: u32 = 0x0c;
+const OBJECT_SOUND_POS: u32 = 0x40;
+const SOUND_NODE_OFFSET: u32 = 0x60;
+
+/// History group/node fields.
+const GROUP_NODES: u32 = 0x04;
+const GROUP_NEXT: u32 = 0x08;
+const NODE_OWNED: u32 = 0xf3;
+const NODE_NEXT: u32 = 0xf4;
+const NODE_HISTORY: u32 = 0xfc;
+const NODE_INSTANCE: u32 = 0xf8;
+const NODE_OBJECT_SCALE: u32 = 0xb0;
+const NODE_ROTATION: u32 = 0x70;
+const NODE_POSITION: u32 = 0x60;
+
+/// Magic cookie of a history data block.
+const HISTORY_MAGIC: u64 = 0x02be_ef00;
+const ONE_F32_BITS: u32 = 0x3f80_0000;
+const THIRTY_F32_BITS: u32 = 0x41f0_0000;
+const NEG_ONE_F32_BITS: u32 = 0xbf80_0000;
+const ALLOC_TAG: u32 = 0x0048_7548;
+const SPAWN_ALLOC_TAG: u32 = 0x0048_7558;
+const ANIM_OBJECT_SIZE: u32 = 0x6c;
+const ANIM_OBJECT_ALLOC_FLAGS: u32 = 0x2000_0000;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.bus.read32(a))
+}
+
+#[inline]
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    c.bus.write32(a, v.0);
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.bus.write32(a, v);
+}
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// A one-call stack buffer bridge: `bytes` below `sp` (16-byte aligned), restored afterwards.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(buffer);
+    let result = f(c, buffer);
+    if result.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    result
+}
+
+/// An amount per 60 Hz tick as the amount per tick at the game's rate (exact at 60).
+fn per_tick_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
+    let hz = ssx3_game_base::tick::rate(c);
+    if hz == 60 {
+        x
+    } else {
+        x * FpuF32::from_f32(60.0f32 / hz as f32)
+    }
+}
+
+// --- VfxAvalanche_dtor (0x2d6378). -------------------------------------------------------------
+
+/// `VfxAvalanche_dtor(self, flags)` (0x2d6378): publish the base vtable, destroy all avalanches,
+/// reset the 64 effect entries through `Avalanche_ResetOne`, publish the next vtable and free
+/// `self` when bit 0 of `flags` is set.
+pub fn vfx_avalanche_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
+    let this = this_full as u32;
+    wr32(c, this, VFX_AVALANCHE_VTABLE_1);
+    call_full(c, AVALANCHE_DESTROY_ALL, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let mut slot = VFX_AVALANCHE_ENTRIES;
+    while slot < VFX_AVALANCHE_ENTRIES_END {
+        call_full(
+            c,
+            AVALANCHE_RESET_ONE,
+            [sx(slot) as u64, 1, 0, 0, 0, 0, 0, 0],
+        )?;
+        slot = sx(slot.wrapping_add(VFX_AVALANCHE_ENTRY_STRIDE)) as u32;
+        if slot >= VFX_AVALANCHE_ENTRIES_END {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x002d_63c0);
+        }
+    }
+    wr32(c, this, VFX_AVALANCHE_VTABLE_2);
+    if flags & 1 != 0 {
+        call_full(c, BUILTIN_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- VfxAvalanche_Init (0x2d6410). -------------------------------------------------------------
+
+/// `VfxAvalanche_Init(void)` (0x2d6410): clear the 2048 particle entries and the 32 trail
+/// entries, clear the avalanche state flag and `memset(ctx, 0, 0x400)`.
+pub fn vfx_avalanche_init(c: &mut Cpu) -> R<()> {
+    let mut at = AVALANCHE_PARTICLES;
+    let mut i = 0u32;
+    loop {
+        let c_chan = if i & 1 != 0 { 0xff } else { 0 };
+        wr32(c, at.wrapping_add(0x1c), 0xff);
+        wr32(c, at.wrapping_add(0x18), c_chan);
+        wr32(c, at.wrapping_add(0x10), c_chan);
+        wr32(c, at.wrapping_add(0x14), c_chan);
+        wr32(c, at.wrapping_add(0x08), ONE_F32_BITS);
+        wr32(c, at.wrapping_add(0x0c), 0);
+        wr32(c, at, 0);
+        wr32(c, at.wrapping_add(0x04), 0);
+        i = i.wrapping_add(1);
+        at = sx(at.wrapping_add(0x30)) as u32;
+        if i >= 2048 {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x002d_6430);
+        }
+    }
+
+    let mut at = AVALANCHE_TRAILS;
+    wr32(c, at.wrapping_add(0x1c), 0xff);
+    loop {
+        wr32(c, at.wrapping_add(0x10), 0xff);
+        wr32(c, at.wrapping_add(0x14), 0xff);
+        wr32(c, at.wrapping_add(0x18), 0);
+        wr32(c, at.wrapping_add(0x08), ONE_F32_BITS);
+        wr32(c, at.wrapping_add(0x0c), 0);
+        wr32(c, at, 0);
+        wr32(c, at.wrapping_add(0x04), 0);
+        at = sx(at.wrapping_add(0x30)) as u32;
+        if at >= AVALANCHE_TRAILS_END {
+            break;
+        }
+        wr32(c, at.wrapping_add(0x1c), 0xff);
+        if event_due(c) {
+            deliver_event_here(c, 0x002d_6488);
+        }
+    }
+
+    let gp = c.g[GP][0] as u32;
+    wr32(c, gp.wrapping_add(GP_AVALANCHE_FREE_FLAG), 0);
+    call_full(c, MEMSET, [0x0053_8450, 0, 0x400, 0, 0, 0, 0, 0])?;
+    Ok(())
+}
+
+// --- Avalanche_ClampVector (0x2d64d8). ---------------------------------------------------------
+
+/// `void Avalanche_ClampVector(void* self, Vec4* v)` (0x2d64d8): if `|v| > limit` replace `v`
+/// by `v / |v| * limit`, then replace `v` by `(10, 10, 10, 0)` when a component is one of the
+/// four PS2 inf/NaN bit patterns.
+pub fn avalanche_clamp_vector(c: &mut Cpu, v: u32) {
+    let gp = c.g[GP][0] as u32;
+    let limit = rdf(c, gp.wrapping_add(GP_CLAMP_LIMIT));
+    c.f[0] = limit.0;
+    let clamp = vu_length(c, v);
+    c.f[1] = clamp.0;
+    let scale = limit.lt(clamp);
+    set_fcc(c, scale);
+    if scale {
+        c.lqc2(3, v);
+        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+        c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
+        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+        c.vu0().rsqrt(0, 3, 4, 0);
+        c.vu0().waitq();
+        c.vu0().mul(0b1111, 5, 3, Src::Q);
+        let norm = c.vu0().vf(5);
+        c.vu0().set_vf(4, norm);
+        let sign_ext = if limit.0 & 0x8000_0000 != 0 {
+            0xffff_ffff
+        } else {
+            0
+        };
+        c.vu0().set_vf(3, [limit.0, sign_ext, 0, 0]);
+        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+        c.sqc2(5, v);
+    }
+    let bad = [0u32, 4, 8, 0x0c].iter().any(|&off| {
+        matches!(
+            c.bus.read32(v.wrapping_add(off)),
+            0x7f80_0000 | 0x7fc0_0000 | 0xff80_0000 | 0xffc0_0000
+        )
+    });
+    if bad {
+        let ten = 0x4120_0000u128;
+        let q = ten | (ten << 32) | (ten << 64);
+        c.bus.write128(v, q);
+    }
+}
+
+/// The old `add/mul/adda/madda/madd/sqrt/waitq` length sequence; returns the Q length and leaves
+/// VF3/VF4/VF6/ACC/Q as the old code did.
+fn vu_length(c: &mut Cpu, v: u32) -> FpuF32 {
+    c.lqc2(3, v);
+    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+    c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
+    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+    c.vu0().sqrt(4, 0);
+    c.vu0().waitq();
+    FpuF32(c.vu0().read_ctrl(22))
+}
+
+// --- Avalanche_ComputeInstanceFade (0x2d7c00). -------------------------------------------------
+
+/// `void Avalanche_ComputeInstanceFade(void* self, float dt)` (0x2d7c00): advance the 30 Hz
+/// fade of the particle instance at `self+0x2e0`, writing the ramp at `self+0xb0` and the fade
+/// fraction at `self+0xb4`.
+pub fn avalanche_compute_instance_fade(c: &mut Cpu, this: u32, t: FpuF32) {
+    let x = t * FpuF32(THIRTY_F32_BITS);
+    let inst = c.bus.read32(this.wrapping_add(FADE_INSTANCE));
+    let lifetime = rdf(c, inst.wrapping_add(FADE_LIFETIME));
+    if x.lt(lifetime) {
+        wrf(c, this.wrapping_add(FADE_RAMP), FpuF32::ONE);
+        wrf(c, this.wrapping_add(FADE_FRACTION), x.div(lifetime));
+        return;
+    }
+    let f100 = rdf(c, inst.wrapping_add(FADE_END));
+    let f108 = rdf(c, inst.wrapping_add(FADE_TAIL));
+    let end = f100 - f108;
+    if x.lt(end) {
+        wrf(c, this.wrapping_add(FADE_RAMP), FpuF32::ONE);
+        wrf(c, this.wrapping_add(FADE_FRACTION), FpuF32::ONE);
+        return;
+    }
+    let ty = c.bus.read16(inst.wrapping_add(FADE_TYPE)) as u32;
+    if ty == 2 {
+        return;
+    }
+    let v = (f100 - x).div(f108);
+    wrf(c, this.wrapping_add(FADE_FRACTION), v);
+    wrf(c, this.wrapping_add(FADE_RAMP), v);
+    if FpuF32::ZERO.lt(v) {
+        wrf(c, this.wrapping_add(FADE_RAMP), v.sqrt());
+    }
+}
+
+// --- Avalanche_ReleaseInstance (0x2d7dd8). -----------------------------------------------------
+
+/// `void Avalanche_ReleaseInstance(Avalanche* self, int force)` (0x2d7dd8): pick the live (or
+/// first, when forced) emitter, release its sub-emitter through vtable slot 1, clear the
+/// instance fields and reset the avalanche's colours.
+pub fn avalanche_release_instance(c: &mut Cpu, this_full: u64, force: u64) -> R<()> {
+    let this = this_full as u32;
+    let inst = c.bus.read32(this.wrapping_add(INSTANCE_EMITTER));
+    if inst == 0 {
+        return Ok(());
+    }
+    let emitter = if force != 0 {
+        c.bus.read32(inst.wrapping_add(EMITTER_NEXT))
+    } else if c.bus.read16(inst.wrapping_add(EMITTER_TYPE)) as u32 == 2 {
+        return Ok(());
+    } else {
+        c.bus.read32(inst.wrapping_add(EMITTER_NEXT))
+    };
+    if emitter != 0 {
+        let sub = c.bus.read32(emitter.wrapping_add(EMITTER_SUB));
+        if sub != 0 {
+            let vt = c.bus.read32(sub.wrapping_add(EMITTER_SUB));
+            let delta = c.lh(vt.wrapping_add(0x08)) as u32;
+            let target = c.bus.read32(vt.wrapping_add(0x0c));
+            let this_sub = sx(sub.wrapping_add(delta)) as u64;
+            let _ = call_full(c, target, [this_sub, 3, 0, 0, 0, 0, 0, 0])?;
+        }
+    }
+    let inst_now = c.bus.read32(this.wrapping_add(INSTANCE_EMITTER));
+    wr32(c, inst_now.wrapping_add(EMITTER_FLAG_114), 0);
+    wr32(c, this.wrapping_add(INSTANCE_EMITTER), 0);
+    call_full(
+        c,
+        EMITTER_RESET,
+        [
+            sx(this.wrapping_add(EMITTER_COLOUR)) as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
+}
+
+// --- Avalanche_BuildActiveNodeArray (0x2d7e60). -----------------------------------------------
+
+/// `void Avalanche_BuildActiveNodeArray(Avalanche* ava)` (0x2d7e60): count the nodes linked
+/// through `ava->nodes(+4) -> +0x2e4`, allocate `count*4` bytes and fill the array of node
+/// pointers stored at `ava+8`.
+pub fn avalanche_build_active_node_array(c: &mut Cpu, this: u32) -> R<()> {
+    let mut link = c.lw(this.wrapping_add(AVA_INSTANCES));
+    let mut count = 0u32;
+    if link != 0 {
+        loop {
+            link = c.lw((link as u32).wrapping_add(INSTANCE_NEXT));
+            count = count.wrapping_add(1);
+            if link == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x002d_7e80);
+            }
+        }
+    }
+    let array = call_full(
+        c,
+        OPERATOR_NEW_NAMED,
+        [
+            sx(count.wrapping_shl(2)) as u64,
+            ALLOC_TAG as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let mut link = c.lw(this.wrapping_add(AVA_INSTANCES));
+    wr32(c, this.wrapping_add(AVA_NODES), array as u32);
+    if link != 0 {
+        let mut i = 0u32;
+        loop {
+            let base = c.bus.read32(this.wrapping_add(AVA_NODES));
+            let at = i.wrapping_shl(2).wrapping_add(base);
+            wr32(c, at, link as u32);
+            link = c.lw((link as u32).wrapping_add(INSTANCE_NEXT));
+            i = i.wrapping_add(1);
+            if link == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x002d_7ec8);
+            }
+        }
+    }
+    Ok(())
+}
+
+// --- Avalanche_UpdateActive (0x2d7ef8). --------------------------------------------------------
+
+/// One due spawn key of `Avalanche_UpdateActive`: allocate/construct its anim object when the
+/// key's object has not spawned yet, create the shared spawn record once, and pass the object's
+/// 16-byte sound position to the audio stub.
+fn spawn_key(c: &mut Cpu, this: u32, cursor: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let def = c.bus.read32(this.wrapping_add(AVA_DEF));
+    let key = def.wrapping_add(cursor.wrapping_shl(3));
+    let obj = c.lw(key.wrapping_add(KEY_OBJECT));
+    let spawned = c.lw((obj as u32).wrapping_add(OBJECT_SPAWNED));
+    let has_object = spawned != 0;
+    let guard = c.lw(gp.wrapping_add(GP_SPAWN_RECORD_READY));
+    if !has_object {
+        if guard == 0 {
+            let rec = SPAWN_RECORD;
+            let byte28 = c.bus.read8(rec.wrapping_add(0x28));
+            wr32(c, rec.wrapping_add(0x04), 1);
+            wr32(c, rec, 0xffff_ffff);
+            c.bus.write8(rec.wrapping_add(0x28), byte28);
+            wr32(c, rec.wrapping_add(0x08), 0);
+            wr32(c, rec.wrapping_add(0x0c), NEG_ONE_F32_BITS);
+            wr32(c, rec.wrapping_add(0x10), NEG_ONE_F32_BITS);
+            wr32(c, rec.wrapping_add(0x14), THIRTY_F32_BITS);
+            wr32(c, rec.wrapping_add(0x18), 0);
+            wr32(c, rec.wrapping_add(0x1c), NEG_ONE_F32_BITS);
+            wr32(c, rec.wrapping_add(0x20), 0);
+            wr32(c, rec.wrapping_add(0x24), 1);
+            wr32(c, gp.wrapping_add(GP_SPAWN_RECORD_READY), 1);
+        }
+        let alloc = call_full(
+            c,
+            C_MEMMAN_ALLOC,
+            [
+                ANIM_OBJECT_SIZE as u64,
+                SPAWN_ALLOC_TAG as u64,
+                ANIM_OBJECT_ALLOC_FLAGS as u64,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        let now_cursor = c.bus.read32(this.wrapping_add(AVA_SPAWN_CURSOR));
+        let now_def = c.bus.read32(this.wrapping_add(AVA_DEF));
+        let key2 = now_def.wrapping_add(now_cursor.wrapping_shl(3));
+        let obj2 = c.lw(key2.wrapping_add(KEY_OBJECT));
+        call_full(
+            c,
+            ANIM_OBJECT_CTOR,
+            [alloc, 1, 1, obj2, SPAWN_RECORD as u64, 0, 0, 0],
+        )?;
+    }
+    let audio = call_full(c, AUDIO_GET_INSTANCE, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    let now_cursor = c.bus.read32(this.wrapping_add(AVA_SPAWN_CURSOR));
+    let now_def = c.bus.read32(this.wrapping_add(AVA_DEF));
+    let shift = now_cursor.wrapping_shl(3);
+    let a2 = sx(now_def.wrapping_add(shift)) as u64;
+    let a3 = sx(shift) as u64;
+    let key3 = now_def.wrapping_add(shift);
+    let obj3 = c.lw(key3.wrapping_add(KEY_OBJECT));
+    let quad = c.bus.read128((obj3 as u32).wrapping_add(OBJECT_SOUND_POS));
+    with_stack(c, 0x20, |c, base| -> R<()> {
+        c.bus.write128(base, quad);
+        call_full(
+            c,
+            AUDIO_AVALANCHE_STUB,
+            [audio, sx(base) as u64, a2, a3, 0, 0, 0, 0],
+        )?;
+        Ok(())
+    })
+}
+
+/// `void Avalanche_UpdateActive(Avalanche* self)` (0x2d7ef8): one tick of a playing avalanche:
+/// advance the time, update the live instances, spawn the due anim objects, fire the due sound
+/// cues and stop the avalanche when none is alive.
+pub fn avalanche_update_active(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    if c.lw(this.wrapping_add(AVA_DEF)) == 0 {
+        return Ok(());
+    }
+    let mut alive = false;
+    let time = rdf(c, this.wrapping_add(AVA_TIME));
+    let gp = c.g[GP][0] as u32;
+    let time_step = rdf(c, gp.wrapping_add(GP_TIME_STEP));
+    let step = per_tick_60(c, time_step);
+    wrf(c, this.wrapping_add(AVA_TIME), time + step);
+
+    let mut node = c.lw(this.wrapping_add(AVA_INSTANCES));
+    let mut index = 0u32;
+    if node != 0 {
+        loop {
+            let now = rdf(c, this.wrapping_add(AVA_TIME));
+            c.f[12] = now.0;
+            let res = call_full(c, AVALANCHE_UPDATE_INSTANCE, [node, 0, 0, 0, 0, 0, 0, 0])?;
+            if res != 0 {
+                alive = true;
+            }
+            if res == 0 {
+                let nodes = c.bus.read32(this.wrapping_add(AVA_NODES));
+                let at = sx(index.wrapping_shl(2).wrapping_add(nodes)) as u32;
+                wr32(c, at, 0);
+            }
+            node = c.lw((node as u32).wrapping_add(INSTANCE_NEXT));
+            index = sx(index.wrapping_add(1)) as u32;
+            if node == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x002d_7f50);
+            }
+        }
+    }
+
+    let def = c.lw(this.wrapping_add(AVA_DEF));
+    let cursor = c.lw(this.wrapping_add(AVA_SPAWN_CURSOR));
+    let count = c.bus.read16((def as u32).wrapping_add(DEF_KEY_COUNT)) as u64;
+    if (cursor as i64) < (count as i64) {
+        let time = rdf(c, this.wrapping_add(AVA_TIME));
+        let key_at = (def as u32).wrapping_add((cursor as u32).wrapping_shl(3));
+        let key_time = rdf(c, key_at.wrapping_add(DEF_KEYS));
+        if key_time.le(time) {
+            loop {
+                let spawn_cursor = c.bus.read32(this.wrapping_add(AVA_SPAWN_CURSOR));
+                spawn_key(c, this, spawn_cursor)?;
+                let cur_now = c.lw(this.wrapping_add(AVA_SPAWN_CURSOR));
+                let def_now = c.lw(this.wrapping_add(AVA_DEF));
+                let next = sx((cur_now as u32).wrapping_add(1)) as u64;
+                wr32(c, this.wrapping_add(AVA_SPAWN_CURSOR), next as u32);
+                let n = c.bus.read16((def_now as u32).wrapping_add(DEF_KEY_COUNT)) as u64;
+                if !((next as i64) < (n as i64)) {
+                    break;
+                }
+                let time = rdf(c, this.wrapping_add(AVA_TIME));
+                let key_at = (def_now as u32).wrapping_add((next as u32).wrapping_shl(3));
+                let key_time = rdf(c, key_at.wrapping_add(DEF_KEYS));
+                if !key_time.le(time) {
+                    break;
+                }
+                if event_due(c) {
+                    deliver_event_here(c, 0x002d_7fd8);
+                }
+            }
+        }
+    }
+
+    let mut def = c.lw(this.wrapping_add(AVA_DEF));
+    let mut cursor = c.lw(this.wrapping_add(AVA_CUE_CURSOR));
+    loop {
+        let count = c.bus.read16((def as u32).wrapping_add(DEF_CUE_COUNT)) as u64;
+        if !((cursor as i64) < (count as i64)) {
+            break;
+        }
+        let cue_at = (def as u32).wrapping_add((cursor as u32).wrapping_shl(2));
+        let time = rdf(c, this.wrapping_add(AVA_TIME));
+        let frame = c.bus.read16(cue_at.wrapping_add(DEF_CUES)) as u32;
+        let time30 = time * FpuF32(THIRTY_F32_BITS);
+        let frame_f = FpuF32::from_i32(frame as i32);
+        if !frame_f.le(time30) {
+            break;
+        }
+        let node_index = c.bus.read16(cue_at.wrapping_add(DEF_CUES + 2)) as u32;
+        if event_due(c) {
+            deliver_event_here(c, 0x002d_80f8);
+        }
+        let nodes = c.bus.read32(this.wrapping_add(AVA_NODES));
+        let slot = node_index.wrapping_shl(2).wrapping_add(nodes);
+        let node_full = c.lw(slot);
+        if node_full != 0 {
+            let audio = call_full(c, AUDIO_GET_INSTANCE, [0, 0, 0, 0, 0, 0, 0, 0])?;
+            let a1 = sx((node_full as u32).wrapping_add(SOUND_NODE_OFFSET)) as u64;
+            call_full(c, AUDIO_AVALANCHE_STUB, [audio, a1, 0, 0, 0, 0, 0, 0])?;
+        }
+        let cur_now = c.lw(this.wrapping_add(AVA_CUE_CURSOR));
+        let def_now = c.lw(this.wrapping_add(AVA_DEF));
+        let next = sx((cur_now as u32).wrapping_add(1)) as u64;
+        wr32(c, this.wrapping_add(AVA_CUE_CURSOR), next as u32);
+        cursor = next;
+        def = def_now;
+    }
+
+    if !alive {
+        call_full(c, AVALANCHE_STOP, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- Avalanche_BakeGroup (0x2d9660). -----------------------------------------------------------
+
+/// `void Avalanche_BakeGroup(AvalancheGroup* self)` (0x2d9660): bake the history of every node
+/// linked from `+0x4` through `+0xf4`, passing the group as the second argument.
+pub fn avalanche_bake_group(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let mut node = c.lw(this.wrapping_add(GROUP_NODES));
+    if node != 0 {
+        loop {
+            call_full(
+                c,
+                AVALANCHE_BAKE_NODE_HISTORY,
+                [node, this_full, 0, 0, 0, 0, 0, 0],
+            )?;
+            node = c.lw((node as u32).wrapping_add(NODE_NEXT));
+            if node == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x002d_9688);
+            }
+        }
+    }
+    Ok(())
+}
+
+// --- Avalanche_AddNodeEvent (0x2d9738). --------------------------------------------------------
+
+/// `void Avalanche_AddNodeEvent(Avalanche* ava, int event, int node)` (0x2d9738): append the
+/// event/node pair to the 64-entry tables when the count is below 0x40, recording the node's
+/// chain depth (or the chain length when absent).
+pub fn avalanche_add_node_event(c: &mut Cpu, ava: u32, event: u64, node: u64) {
+    let count = c.bus.read16(ava.wrapping_add(0x0e)) as u32;
+    if count >= 0x40 {
+        return;
+    }
+    let mut depth = 0u32;
+    let mut link = c.lw(ava.wrapping_add(0x04));
+    if link != 0 && link != node {
+        link = c.lw((link as u32).wrapping_add(NODE_NEXT));
+        loop {
+            let end = link == 0;
+            depth = depth.wrapping_add(1);
+            if end {
+                break;
+            }
+            if link == node {
+                break;
+            }
+            link = c.lw((link as u32).wrapping_add(NODE_NEXT));
+            if event_due(c) {
+                deliver_event_here(c, 0x002d_9768);
+            }
+        }
+    }
+    let entry = ava.wrapping_add(0x110).wrapping_add(count.wrapping_shl(2));
+    c.bus.write16(entry, event as u16);
+    let node_entry = ava.wrapping_add(0x112).wrapping_add(count.wrapping_shl(2));
+    c.bus.write16(node_entry, depth as u16);
+    c.bus
+        .write16(ava.wrapping_add(0x0e), count.wrapping_add(1) as u16);
+}
+
+// --- Avalanche_FreeHistories (0x2d9a80). -------------------------------------------------------
+
+/// `void Avalanche_FreeHistories(void)` (0x2d9a80): stop the 16 active-avalanche slots that are
+/// populated and, when the loaded history is deleteable, free every owned node history and clear
+/// its node fields.
+pub fn avalanche_free_histories(c: &mut Cpu) -> R<()> {
+    let mut slot = AVALANCHE_SLOTS;
+    let mut first = c.lw(slot);
+    loop {
+        if first != 0 {
+            call_full(c, AVALANCHE_STOP, [sx(slot) as u64, 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        slot = sx(slot.wrapping_add(AVALANCHE_SLOT_STRIDE)) as u32;
+        if slot >= AVALANCHE_SLOTS_END {
+            break;
+        }
+        first = c.lw(slot);
+        if event_due(c) {
+            deliver_event_here(c, 0x002d_9aa8);
+        }
+    }
+
+    let gp = c.g[GP][0] as u32;
+    if c.lw(gp.wrapping_add(GP_HISTORY_DELETEABLE)) == 0 {
+        return Ok(());
+    }
+    let mut group = c.lw(gp.wrapping_add(GP_GROUPS));
+    if group == 0 {
+        return Ok(());
+    }
+    let mut node = c.lw((group as u32).wrapping_add(GROUP_NODES));
+    loop {
+        while node != 0 {
+            let owned = c.bus.read8((node as u32).wrapping_add(NODE_OWNED));
+            if owned != 0 {
+                let ptr = c.lw((node as u32).wrapping_add(NODE_HISTORY));
+                if ptr != 0 {
+                    call_full(c, C_MEMMAN_FREE, [ptr, 0, 0, 0, 0, 0, 0, 0])?;
+                }
+            }
+            c.bus.write8((node as u32).wrapping_add(NODE_OWNED), 0);
+            wr32(c, (node as u32).wrapping_add(NODE_HISTORY), 0);
+            node = c.lw((node as u32).wrapping_add(NODE_NEXT));
+            if node == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x002d_9af0);
+            }
+        }
+        group = c.lw((group as u32).wrapping_add(GROUP_NEXT));
+        if group == 0 {
+            break;
+        }
+        node = c.lw((group as u32).wrapping_add(GROUP_NODES));
+        if event_due(c) {
+            deliver_event_here(c, 0x002d_9ae0);
+        }
+    }
+    Ok(())
+}
+
+// --- Avalanche_GetObjectMatrix (0x2d9c00). -----------------------------------------------------
+
+/// `void Avalanche_GetObjectMatrix(unsigned id, Mat4* out)` (0x2d9c00): find the active node
+/// whose node object's instance id matches `id`, copy its rotation matrix, scale all four rows by
+/// the node's object scale through VU0 and overwrite the last row with the node's position.
+pub fn avalanche_get_object_matrix(c: &mut Cpu, id: u64, out: u32) {
+    let mut node_base = ACTIVE_NODES;
+    loop {
+        let node = c.lw(node_base.wrapping_add(INSTANCE_EMITTER));
+        let matched = if node == 0 {
+            false
+        } else {
+            c.lw((node as u32).wrapping_add(NODE_INSTANCE)) == id
+        };
+        if matched {
+            let matrix = node_base.wrapping_add(NODE_ROTATION);
+            c.lqc2(1, matrix);
+            c.lqc2(2, matrix.wrapping_add(0x10));
+            c.lqc2(3, matrix.wrapping_add(0x20));
+            c.lqc2(4, matrix.wrapping_add(0x30));
+            c.sqc2(1, out);
+            c.sqc2(2, out.wrapping_add(0x10));
+            c.sqc2(3, out.wrapping_add(0x20));
+            c.sqc2(4, out.wrapping_add(0x30));
+            let scale = c.bus.read32(node_base.wrapping_add(NODE_OBJECT_SCALE));
+            c.f[0] = scale;
+            let sign_ext = if scale & 0x8000_0000 != 0 {
+                0xffff_ffff
+            } else {
+                0
+            };
+            c.vu0().set_vf(3, [scale, sign_ext, 0, 0]);
+            c.lqc2(4, out);
+            c.lqc2(5, out.wrapping_add(0x10));
+            c.lqc2(6, out.wrapping_add(0x20));
+            c.lqc2(7, out.wrapping_add(0x30));
+            c.vu0().mul(0b1111, 8, 4, Src::Bc(3, X));
+            c.vu0().mul(0b1111, 9, 5, Src::Bc(3, X));
+            c.vu0().mul(0b1111, 10, 6, Src::Bc(3, X));
+            c.vu0().mul(0b1111, 11, 7, Src::Bc(3, X));
+            c.sqc2(8, out);
+            c.sqc2(9, out.wrapping_add(0x10));
+            c.sqc2(10, out.wrapping_add(0x20));
+            c.sqc2(11, out.wrapping_add(0x30));
+            let pos = c.bus.read128(node_base.wrapping_add(NODE_POSITION));
+            c.bus.write128(out.wrapping_add(0x30), pos);
+            return;
+        }
+        node_base = sx(node_base.wrapping_add(ACTIVE_NODE_STRIDE)) as u32;
+        if node_base >= ACTIVE_NODES_END {
+            return;
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x002d_9c18);
+        }
+    }
+}
+
+// --- Avalanche_SetHistoryData (0x2d9fb8). ------------------------------------------------------
+
+/// `void Avalanche_SetHistoryData(void* data)` (0x2d9fb8): destroy the current avalanche state,
+/// install `data` as the loaded history (freeing a deleteable old block), and apply it only when
+/// its first word carries the history magic.
+pub fn avalanche_set_history_data(c: &mut Cpu, data: u32) -> R<()> {
+    call_full(c, AVALANCHE_DESTROY_ALL, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    let gp = c.g[GP][0] as u32;
+    let old = c.lw(gp.wrapping_add(GP_HISTORY_DATA));
+    let deleteable = c.lw(gp.wrapping_add(GP_HISTORY_DELETEABLE));
+    if old != 0 && deleteable != 0 {
+        call_full(c, C_MEMMAN_FREE, [old, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    wr32(c, gp.wrapping_add(GP_HISTORY_DATA), data);
+    wr32(c, gp.wrapping_add(GP_HISTORY_DELETEABLE), 0);
+    if c.lw(data) == HISTORY_MAGIC {
+        wr32(c, gp.wrapping_add(GP_BAD_COOKIE), 0);
+        call_full(c, AVALANCHE_APPLY_HISTORY_DATA, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    } else {
+        wr32(c, gp.wrapping_add(GP_HISTORY_DATA), 0);
+        wr32(c, gp.wrapping_add(GP_BAD_COOKIE), 1);
+    }
+    Ok(())
+}
+
+// --- Avalanche_DestroyAllThunk (0x2f7e70). -----------------------------------------------------
+
+/// `void Avalanche_DestroyAllThunk(void)` (0x2f7e70): tail call to `Avalanche_DestroyAll`,
+/// leaving its whole 64-bit `v0`.
+pub fn avalanche_destroy_all_thunk(c: &mut Cpu) -> R<()> {
+    call_full(c, AVALANCHE_DESTROY_ALL, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_vfx_avalanche_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = vfx_avalanche_dtor(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_vfx_avalanche_init(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = vfx_avalanche_init(c);
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_clamp_vector(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    avalanche_clamp_vector(c, arg(c, 1));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_avalanche_compute_instance_fade(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    avalanche_compute_instance_fade(c, arg(c, 0), farg(c, 0));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_avalanche_release_instance(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_release_instance(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_build_active_node_array(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_build_active_node_array(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_update_active(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_update_active(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_bake_group(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_bake_group(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_add_node_event(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    avalanche_add_node_event(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_avalanche_free_histories(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_free_histories(c);
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_get_object_matrix(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    avalanche_get_object_matrix(c, arg64(c, 0), arg(c, 1));
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn a_avalanche_set_history_data(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_set_history_data(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_destroy_all_thunk(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_destroy_all_thunk(c);
+    done_void(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x002d_6378, a_vfx_avalanche_dtor, "VfxAvalanche_dtor"),
+    (0x002d_6410, a_vfx_avalanche_init, "VfxAvalanche_Init"),
+    (
+        0x002d_64d8,
+        a_avalanche_clamp_vector,
+        "Avalanche_ClampVector",
+    ),
+    (
+        0x002d_7c00,
+        a_avalanche_compute_instance_fade,
+        "Avalanche_ComputeInstanceFade",
+    ),
+    (
+        0x002d_7dd8,
+        a_avalanche_release_instance,
+        "Avalanche_ReleaseInstance",
+    ),
+    (
+        0x002d_7e60,
+        a_avalanche_build_active_node_array,
+        "Avalanche_BuildActiveNodeArray",
+    ),
+    (
+        0x002d_7ef8,
+        a_avalanche_update_active,
+        "Avalanche_UpdateActive",
+    ),
+    (0x002d_9660, a_avalanche_bake_group, "Avalanche_BakeGroup"),
+    (
+        0x002d_9738,
+        a_avalanche_add_node_event,
+        "Avalanche_AddNodeEvent",
+    ),
+    (
+        0x002d_9a80,
+        a_avalanche_free_histories,
+        "Avalanche_FreeHistories",
+    ),
+    (
+        0x002d_9c00,
+        a_avalanche_get_object_matrix,
+        "Avalanche_GetObjectMatrix",
+    ),
+    (
+        0x002d_9fb8,
+        a_avalanche_set_history_data,
+        "Avalanche_SetHistoryData",
+    ),
+    (
+        0x002f_7e70,
+        a_avalanche_destroy_all_thunk,
+        "Avalanche_DestroyAllThunk",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `avalanche`).
+    const GATE: u32 = DATA + 0x3cb0;
+    const MAGIC: u32 = 0x5e27_0003;
+
+    // Fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.
+    const FIX: u32 = DATA + 0x174_0000;
+    const RESULT: u32 = FIX;
+    const CFG: u32 = FIX + 0x100;
+    const JOURNAL: u32 = FIX + 0x300;
+    const SELF: u32 = FIX + 0x1000;
+    const INST: u32 = FIX + 0x1400;
+    const EMITTER: u32 = FIX + 0x1600;
+    const SUB: u32 = FIX + 0x1700;
+    const VT: u32 = FIX + 0x1800;
+    const VEC: u32 = FIX + 0x2000;
+    const OUT: u32 = FIX + 0x2100;
+    const DEF: u32 = FIX + 0x3000;
+    const OBJECT_AREA: u32 = FIX + 0x4000;
+    const NODE_AREA: u32 = FIX + 0x6000;
+    const ARRAY: u32 = FIX + 0x7000;
+
+    // CFG words.
+    const CFG_RET0: u32 = CFG + 0x00;
+    const CFG_RET1: u32 = CFG + 0x08;
+    const CFG_RET2: u32 = CFG + 0x10;
+    const CFG_AUDIO_PTR: u32 = CFG + 0x18;
+    const CFG_LIVE_RESULTS: u32 = CFG + 0x20;
+    const CFG_LIVE_COUNT: u32 = CFG + 0x40;
+    const CFG_JOURNAL_N: u32 = CFG + 0x44;
+
+    // Real globals used by the fixtures.
+    const GP_AVA_TIME_STEP: u32 = GAME_GP + 0x974;
+    const GP_AVA_SPAWN_READY: u32 = GAME_GP + 0x23d8;
+    const GP_AVA_DATA: u32 = GAME_GP + 0x9c4;
+    const GP_AVA_DELETEABLE: u32 = GAME_GP + 0x9c8;
+    const GP_AVA_GROUPS: u32 = GAME_GP + 0x9c0;
+    const GP_AVA_BAD_COOKIE: u32 = GAME_GP + 0x9d4;
+    const GP_AVA_LIMIT: u32 = GAME_GP + 0x9a4;
+
+    fn put8(c: &mut Cpu, a: u32, v: u8) {
+        c.bus.write8(a, v);
+    }
+
+    fn put16(c: &mut Cpu, a: u32, v: u16) {
+        c.bus.write16(a, v);
+    }
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn put64(c: &mut Cpu, a: u32, v: u64) {
+        c.bus.write64(a, v);
+    }
+
+    fn put_quad(c: &mut Cpu, a: u32, w: [u32; 4]) {
+        for (i, v) in w.into_iter().enumerate() {
+            put32(c, a.wrapping_add(4 * i as u32), v);
+        }
+    }
+
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => full64(r) & 0xffff_ffff_0000_0000,
+        }
+    }
+
+    fn journal(c: &mut Cpu, words: &[u64]) {
+        let n = c.bus.read32(CFG_JOURNAL_N);
+        if n < 64 {
+            let base = JOURNAL + n * 0x30;
+            for (i, w) in words.iter().enumerate() {
+                c.bus.write64(base + 8 * i as u32, *w);
+            }
+        }
+        c.bus.write32(CFG_JOURNAL_N, n.wrapping_add(1));
+    }
+
+    // --- Gated fake callees. -------------------------------------------------------------------
+
+    fn fake_destroy_all(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_destroy_all),
+                ssx3_ee::s09::f_002d9b40__generated,
+            );
+        }
+        c.g[V0][0] = c.bus.read64(CFG_RET0);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_reset_one(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_reset_one),
+                ssx3_ee::s12::f_003715b0__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_builtin_delete(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_builtin_delete),
+                ssx3_ee::s10::f_00317e50__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_memset(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_memset),
+                ssx3_ee::s15::f_00416210__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_operator_new(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_operator_new),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        c.g[V0][0] = c.bus.read64(CFG_RET1);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_update_instance(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_update_instance),
+                ssx3_ee::s09::f_002d7ca8__generated,
+            );
+        }
+        let n = c.bus.read32(CFG_LIVE_COUNT);
+        let idx = n.min(7);
+        let v = c.bus.read32(CFG_LIVE_RESULTS + 4 * idx);
+        c.bus.write32(CFG_LIVE_COUNT, n.wrapping_add(1));
+        c.g[V0][0] = v as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_stop(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_stop), ssx3_ee::s09::f_002d81b0__generated);
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_mem_alloc(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_mem_alloc),
+                ssx3_ee::s10::f_00317d70__generated,
+            );
+        }
+        c.g[V0][0] = c.bus.read64(CFG_RET2);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_anim_ctor(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_anim_ctor),
+                ssx3_ee::s11::f_00341aa0__generated,
+            );
+        }
+        journal(
+            c,
+            &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]],
+        );
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_audio_get_instance(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_audio_get_instance),
+                ssx3_ee::s07::f_0028b180__generated,
+            );
+        }
+        c.g[V0][0] = c.bus.read64(CFG_AUDIO_PTR);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_audio_stub(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_audio_stub),
+                ssx3_ee::s08::f_0029e560__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_bake_node_history(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_bake_node_history),
+                ssx3_ee::s09::f_002d66a0__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_mem_free(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_mem_free),
+                ssx3_ee::s10::f_00317e98__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_apply_history_data(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_apply_history_data),
+                ssx3_ee::s09::f_002da028__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_emitter_reset(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_emitter_reset),
+                ssx3_ee::s12::f_00371600__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn arm(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D9B40),
+                fake_destroy_all,
+                prev_cell(fake_destroy_all),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003715B0),
+                fake_reset_one,
+                prev_cell(fake_reset_one),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                fake_builtin_delete,
+                prev_cell(fake_builtin_delete),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
+                fake_memset,
+                prev_cell(fake_memset),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                fake_operator_new,
+                prev_cell(fake_operator_new),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D7CA8),
+                fake_update_instance,
+                prev_cell(fake_update_instance),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D81B0),
+                fake_stop,
+                prev_cell(fake_stop),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                fake_mem_alloc,
+                prev_cell(fake_mem_alloc),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00341AA0),
+                fake_anim_ctor,
+                prev_cell(fake_anim_ctor),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
+                fake_audio_get_instance,
+                prev_cell(fake_audio_get_instance),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029E560),
+                fake_audio_stub,
+                prev_cell(fake_audio_stub),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D66A0),
+                fake_bake_node_history,
+                prev_cell(fake_bake_node_history),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_mem_free,
+                prev_cell(fake_mem_free),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA028),
+                fake_apply_history_data,
+                prev_cell(fake_apply_history_data),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371600),
+                fake_emitter_reset,
+                prev_cell(fake_emitter_reset),
+            );
+        });
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        for i in 0..(0x1000u32 / 4) {
+            c.bus.write32(FIX + 4 * i, 0);
+        }
+        arm(c);
+        r
+    }
+
+    macro_rules! pair {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    macro_rules! pair_void {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+            }
+        };
+    }
+
+    // --- VfxAvalanche_dtor. --------------------------------------------------------------------
+    // Branches: both vtable writes, DestroyAll, the fixed 64-call ResetOne loop, and the
+    // flags-bit-0 free call (even flags skip, odd flags call) with high bits on `self`.
+
+    pair_void!(
+        old_dtor,
+        new_dtor,
+        ssx3_ee::s09::f_002d6378__generated,
+        a_vfx_avalanche_dtor
+    );
+
+    #[test]
+    fn vfx_avalanche_dtor_boundary() {
+        fakes::boundary(old_dtor, new_dtor, 8, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_6378);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            let flags: u64 = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_ffff_fffe,
+                _ => 0x8000_0000_0000_0001,
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- VfxAvalanche_Init. --------------------------------------------------------------------
+    // No branches beyond the fixed 2048-particle and 32-trail fill loops (alternating colour
+    // channels), the state clear and the memset call.
+
+    pair_void!(
+        old_init,
+        new_init,
+        ssx3_ee::s09::f_002d6410__generated,
+        a_vfx_avalanche_init
+    );
+
+    #[test]
+    fn vfx_avalanche_init_boundary() {
+        fakes::boundary(old_init, new_init, 4, &|c, seed| {
+            let _ = prepare(c, seed, 0x002d_6410);
+            c.g[GP][0] = GAME_GP as u64;
+        });
+    }
+
+    // --- Avalanche_ClampVector. ----------------------------------------------------------------
+    // Leaf. Branches: |v| <= limit (no write), |v| > limit (normalize and scale by limit), and
+    // each of the four inf/NaN patterns at each of the four components forcing (10, 10, 10, 0).
+    // The bad-component cases use the max float as the limit so the clamp is skipped and the
+    // original bad bits survive to the check.
+
+    pair_void!(
+        old_clamp,
+        new_clamp,
+        ssx3_ee::s09::f_002d64d8__generated,
+        a_avalanche_clamp_vector
+    );
+
+    #[test]
+    fn avalanche_clamp_vector_boundary() {
+        fakes::boundary_mapped(
+            old_clamp,
+            new_clamp,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_64d8);
+                let bad = [0x7f80_0000u32, 0x7fc0_0000, 0xff80_0000, 0xffc0_0000];
+                let (limit, v) = match seed % 16 {
+                    0 => (
+                        10.0f32.to_bits(),
+                        [
+                            1.0f32.to_bits(),
+                            2.0f32.to_bits(),
+                            3.0f32.to_bits(),
+                            4.0f32.to_bits(),
+                        ],
+                    ),
+                    1 => (2.0f32.to_bits(), [3.0f32.to_bits(), 4.0f32.to_bits(), 0, 0]),
+                    2 => (
+                        (-1.0f32).to_bits(),
+                        [3.0f32.to_bits(), 4.0f32.to_bits(), 0, 0],
+                    ),
+                    3 => (0.0f32.to_bits(), [0, 0, 0, 0]),
+                    4 => (0x7f7f_ffff, [bad[0], 0, 0, 0]),
+                    5 => (0x7f7f_ffff, [0, bad[1], 0, 0]),
+                    6 => (0x7f7f_ffff, [0, 0, bad[2], 0]),
+                    7 => (0x7f7f_ffff, [0, 0, 0, bad[3]]),
+                    8 => (
+                        10.0f32.to_bits(),
+                        [bad[0], 1.0f32.to_bits(), 1.0f32.to_bits(), 1.0f32.to_bits()],
+                    ),
+                    9 => (10.0f32.to_bits(), [0, 0, 0, bad[2]]),
+                    10 => (2.0f32.to_bits(), [0, 0, 0, 5.0f32.to_bits()]),
+                    11 => (
+                        1.0f32.to_bits(),
+                        [0.0f32.to_bits(), (-3.0f32).to_bits(), 4.0f32.to_bits(), 0],
+                    ),
+                    12 => (0x0000_0001, [1.0f32.to_bits(), 0, 0, 0]),
+                    13 => (10.0f32.to_bits(), [0x0000_0001, 0, 0, 0]),
+                    14 => (0x7f80_0000, [0, 0, 0, 0]),
+                    _ => (10.0f32.to_bits(), [1.0f32.to_bits(), 0, 0, 0]),
+                };
+                put32(c, GP_AVA_LIMIT, limit);
+                put_quad(c, VEC, v);
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = VEC as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Avalanche_ComputeInstanceFade. --------------------------------------------------------
+    // Branches: x < lifetime (ramp = 1, fraction = x/lifetime); lifetime <= x < f100-f108 (both
+    // 1); x >= end with type == 2 (no writes); x >= end with type != 2 and v > 0 (sqrt ramp),
+    // v == 0 and v < 0 (no sqrt); negative t and PS2 float edge cases.
+
+    pair_void!(
+        old_fade,
+        new_fade,
+        ssx3_ee::s09::f_002d7c00__generated,
+        a_avalanche_compute_instance_fade
+    );
+
+    #[test]
+    fn avalanche_compute_instance_fade_boundary() {
+        fakes::boundary_mapped(
+            old_fade,
+            new_fade,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_7c00);
+                fill(c, &mut r, SELF, 0x300 / 4);
+                fill(c, &mut r, INST, 0x110 / 4);
+                put32(c, SELF + 0x2e0, INST);
+                let cases: [(u32, u32, u32, u32, u32); 12] = [
+                    (
+                        60.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        0,
+                        1.0f32.to_bits(),
+                    ),
+                    (
+                        30.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        0,
+                        1.0f32.to_bits(),
+                    ),
+                    (
+                        30.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        0,
+                        2.0f32.to_bits(),
+                    ),
+                    (
+                        30.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        1,
+                        3.0f32.to_bits(),
+                    ),
+                    (
+                        30.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        1,
+                        3.5f32.to_bits(),
+                    ),
+                    (
+                        30.0f32.to_bits(),
+                        90.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        1,
+                        3.0f32.to_bits(),
+                    ),
+                    (
+                        30.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        2,
+                        3.0f32.to_bits(),
+                    ),
+                    (
+                        60.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        1,
+                        (-1.0f32).to_bits(),
+                    ),
+                    (
+                        0.0f32.to_bits(),
+                        0.0f32.to_bits(),
+                        1.0f32.to_bits(),
+                        0,
+                        0.0f32.to_bits(),
+                    ),
+                    (
+                        0x0000_0001,
+                        100.0f32.to_bits(),
+                        200.0f32.to_bits(),
+                        1,
+                        0.0f32.to_bits(),
+                    ),
+                    (
+                        30.0f32.to_bits(),
+                        100.0f32.to_bits(),
+                        200.0f32.to_bits(),
+                        1,
+                        1.0f32.to_bits(),
+                    ),
+                    (
+                        0x7fc0_0000,
+                        100.0f32.to_bits(),
+                        10.0f32.to_bits(),
+                        1,
+                        1.0f32.to_bits(),
+                    ),
+                ];
+                let (life, f100, f108, ty, t) = cases[(seed % 12) as usize];
+                put32(c, INST + 0x104, life);
+                put32(c, INST + 0x100, f100);
+                put32(c, INST + 0x108, f108);
+                put16(c, INST + 0xf0, ty as u16);
+                c.f[12] = t;
+                c.f[13] = r.next_u32();
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Avalanche_ReleaseInstance. ------------------------------------------------------------
+    // Branches: null instance; forced emitter with type 2; non-forced type 2 skip; non-forced
+    // type 1; null emitter; non-null emitter with null sub-object and with sub-object whose
+    // vtable slot 1 has zero, positive and negative signed deltas; whole 64-bit force word.
+
+    pair_void!(
+        old_release,
+        new_release,
+        ssx3_ee::s09::f_002d7dd8__generated,
+        a_avalanche_release_instance
+    );
+
+    #[test]
+    fn avalanche_release_instance_boundary() {
+        fakes::boundary(old_release, new_release, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_7dd8);
+            fill(c, &mut r, SELF, 0x300 / 4);
+            fill(c, &mut r, INST, 0x120 / 4);
+            fill(c, &mut r, EMITTER, 0x20 / 4);
+            fill(c, &mut r, SUB, 0x20 / 4);
+            fill(c, &mut r, VT, 0x20 / 4);
+            let case = seed % 8;
+            let inst = if case == 0 { 0 } else { INST };
+            let ty = if case == 1 { 2u16 } else { 1u16 };
+            let force = match (seed / 8) % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0xdead_beef_0000_0000,
+                _ => full64(&mut r) | 1,
+            };
+            let emitter = if matches!(case, 0 | 1 | 2 | 3) {
+                0
+            } else {
+                EMITTER
+            };
+            let sub = if case < 6 { 0 } else { SUB };
+            let delta: i16 = match seed % 3 {
+                0 => 0,
+                1 => 0x10,
+                _ => -0x10,
+            };
+            put32(c, SELF + 0x2e0, inst);
+            put32(c, INST + 0xf8, emitter);
+            put16(c, INST + 0xf0, ty);
+            put32(c, INST + 0x114, 0x1234_5678);
+            fill(c, &mut r, EMITTER, 0x20 / 4);
+            put32(c, EMITTER + 0x0c, sub);
+            put32(c, SUB + 0x0c, VT);
+            put16(c, VT + 0x08, delta as u16);
+            put32(c, VT + 0x0c, fakes::FAKE);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = force;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- Avalanche_BuildActiveNodeArray. -------------------------------------------------------
+    // Branches: empty chain; chains of 1, 2 and 3 nodes; the count/allocate call with the exact
+    // size and tag, storing the allocated pointer and filling each array slot.
+
+    pair_void!(
+        old_build_array,
+        new_build_array,
+        ssx3_ee::s09::f_002d7e60__generated,
+        a_avalanche_build_active_node_array
+    );
+
+    #[test]
+    fn avalanche_build_active_node_array_boundary() {
+        fakes::boundary(old_build_array, new_build_array, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_7e60);
+            let n0 = NODE_AREA;
+            let n1 = NODE_AREA + 0x300;
+            let n2 = NODE_AREA + 0x600;
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, n0, 0x300 / 4);
+            fill(c, &mut r, n1, 0x300 / 4);
+            fill(c, &mut r, n2, 0x300 / 4);
+            let len = seed % 4;
+            let head = match len {
+                0 => 0,
+                1 => {
+                    put32(c, n0 + 0x2e4, 0);
+                    n0
+                }
+                2 => {
+                    put32(c, n0 + 0x2e4, n1);
+                    put32(c, n1 + 0x2e4, 0);
+                    n0
+                }
+                _ => {
+                    put32(c, n0 + 0x2e4, n1);
+                    put32(c, n1 + 0x2e4, n2);
+                    put32(c, n2 + 0x2e4, 0);
+                    n0
+                }
+            };
+            put32(c, SELF + 4, head);
+            let ret = high_bits(&mut r, seed) | ARRAY as u64;
+            put64(c, CFG_RET1, ret);
+            c.g[A0][0] = high_bits(&mut r, seed + 1) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- Avalanche_UpdateActive. ---------------------------------------------------------------
+    // Branches: data == 0 early return; data != 0 with no instances (Stop); 1..2 instances
+    // returning alive/dead results (node-slot clears, Stop only when none alive); spawn-key loop
+    // not due / due / cursor exhausted, has-object skip vs alloc+ctor, shared spawn-record init
+    // once vs guard already set; cue loop not due / due partial / due all with node sound and
+    // null node; final Stop call with the whole incoming self.
+
+    pair_void!(
+        old_update_active,
+        new_update_active,
+        ssx3_ee::s09::f_002d7ef8__generated,
+        a_avalanche_update_active
+    );
+
+    #[test]
+    fn avalanche_update_active_boundary() {
+        fakes::boundary(old_update_active, new_update_active, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_7ef8);
+            // Defaults for the real globals the update touches.
+            put32(c, GP_AVA_TIME_STEP, 1.0f32.to_bits());
+            put32(c, GP_AVA_SPAWN_READY, 0);
+            for i in 0..11u32 {
+                put32(c, SPAWN_RECORD + 4 * i, 0xabcd_0000u32.wrapping_add(i));
+            }
+            put8(c, SPAWN_RECORD + 0x28, (seed & 0xff) as u8);
+            put64(c, CFG_AUDIO_PTR, 0xdead_beef_0000_1234);
+            let alloc = 0xfeed_face_0000_0000u64 | (FIX + 0x3800) as u64;
+            put64(c, CFG_RET2, alloc);
+            put64(c, CFG_RET0, 0);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, DEF, 0x200 / 4);
+            let node0 = NODE_AREA + 0x0000;
+            let node1 = NODE_AREA + 0x0300;
+            let node2 = NODE_AREA + 0x0600;
+            let nodes_array = FIX + 0x2a00;
+            let obj0 = OBJECT_AREA;
+            let obj1 = OBJECT_AREA + 0x100;
+            put32(c, SELF + 0x08, nodes_array);
+            put32(c, nodes_array + 0, node0);
+            put32(c, nodes_array + 4, node1);
+            put32(c, nodes_array + 8, node2);
+            put32(c, nodes_array + 12, node2);
+            put32(c, SELF + 0x18, 0.0f32.to_bits());
+            put32(c, SELF + 0x10, 0);
+            put32(c, SELF + 0x14, 0);
+            let quad_a = [0x1111_0001, 0x1111_0002, 0x1111_0003, 0x1111_0004];
+            let quad_b = [0x2222_0001, 0x2222_0002, 0x2222_0003, 0x2222_0004];
+            put_quad(c, obj0 + 0x40, quad_a);
+            put_quad(c, obj1 + 0x40, quad_b);
+            let case = seed % 8;
+            let var = (seed / 8) % 4;
+
+            if case == 0 {
+                put32(c, SELF + 0x00, 0);
+            } else {
+                put32(c, SELF + 0x00, DEF);
+                put16(c, DEF + 0x0c, 0);
+                put16(c, DEF + 0x0e, 0);
+                match case {
+                    1 => {
+                        // No instances, no keys, no cues: Stop.
+                    }
+                    2 => {
+                        put32(c, SELF + 4, node0);
+                        put32(c, node0 + 0x2e4, 0);
+                        put32(c, CFG_LIVE_RESULTS, 1);
+                    }
+                    3 => {
+                        put32(c, SELF + 4, node0);
+                        put32(c, node0 + 0x2e4, node1);
+                        put32(c, node1 + 0x2e4, 0);
+                        let results = match var {
+                            0 => [1u32, 0],
+                            1 => [0, 0],
+                            2 => [0, 1],
+                            _ => [1, 1],
+                        };
+                        put32(c, CFG_LIVE_RESULTS, results[0]);
+                        put32(c, CFG_LIVE_RESULTS + 4, results[1]);
+                    }
+                    4 => {
+                        put16(c, DEF + 0x0c, 2);
+                        match var {
+                            0 => {
+                                put32(c, DEF + 0x10, 0.5f32.to_bits());
+                                put32(c, DEF + 0x14, obj0);
+                                put32(c, DEF + 0x18, 1.0f32.to_bits());
+                                put32(c, DEF + 0x1c, obj1);
+                                put32(c, obj0 + 0x0c, 0);
+                                put32(c, obj1 + 0x0c, 0);
+                                put32(c, GP_AVA_SPAWN_READY, 0);
+                            }
+                            1 => {
+                                put32(c, DEF + 0x10, 0.5f32.to_bits());
+                                put32(c, DEF + 0x14, obj0);
+                                put32(c, DEF + 0x18, 1.5f32.to_bits());
+                                put32(c, DEF + 0x1c, obj1);
+                                put32(c, obj0 + 0x0c, 0);
+                                put32(c, GP_AVA_SPAWN_READY, 1);
+                            }
+                            2 => {
+                                put16(c, DEF + 0x0c, 1);
+                                put32(c, DEF + 0x10, 1.5f32.to_bits());
+                                put32(c, DEF + 0x14, obj0);
+                                put32(c, obj0 + 0x0c, 0);
+                                put32(c, GP_AVA_SPAWN_READY, 0);
+                            }
+                            _ => {
+                                put16(c, DEF + 0x0c, 1);
+                                put32(c, DEF + 0x10, 0.5f32.to_bits());
+                                put32(c, DEF + 0x14, obj0);
+                                put32(c, obj0 + 0x0c, 0x55);
+                                put32(c, GP_AVA_SPAWN_READY, 0);
+                            }
+                        }
+                    }
+                    5 => {
+                        put32(c, SELF + 4, node0);
+                        put32(c, node0 + 0x2e4, 0);
+                        put32(c, CFG_LIVE_RESULTS, 1);
+                        put16(c, DEF + 0x0c, 1);
+                        put32(c, DEF + 0x10, 0.5f32.to_bits());
+                        put32(c, DEF + 0x14, obj0);
+                        put32(c, obj0 + 0x0c, 0x77);
+                        put32(c, GP_AVA_SPAWN_READY, var & 1);
+                        if var >= 2 {
+                            put32(c, SELF + 0x10, 1);
+                        }
+                    }
+                    6 => {
+                        put16(c, DEF + 0x0e, 2);
+                        match var {
+                            0 => {
+                                put16(c, DEF + 0x110, 15);
+                                put16(c, DEF + 0x112, 0);
+                                put16(c, DEF + 0x114, 30);
+                                put16(c, DEF + 0x116, 1);
+                                put32(c, nodes_array, node0);
+                                put32(c, nodes_array + 4, 0);
+                            }
+                            1 => {
+                                put16(c, DEF + 0x110, 30);
+                                put16(c, DEF + 0x112, 0);
+                                put16(c, DEF + 0x114, 31);
+                                put16(c, DEF + 0x116, 0);
+                                put32(c, nodes_array, node0);
+                            }
+                            2 => {
+                                put16(c, DEF + 0x0e, 1);
+                                put16(c, DEF + 0x110, 31);
+                                put16(c, DEF + 0x112, 0);
+                            }
+                            _ => {
+                                put16(c, DEF + 0x0e, 1);
+                                put16(c, DEF + 0x110, 0);
+                                put16(c, DEF + 0x112, 2);
+                                put32(c, nodes_array + 8, node2);
+                            }
+                        }
+                    }
+                    _ => {
+                        put32(c, SELF + 4, node0);
+                        put32(c, node0 + 0x2e4, 0);
+                        put32(c, CFG_LIVE_RESULTS, 1);
+                        put16(c, DEF + 0x0c, 1);
+                        put32(c, DEF + 0x10, 0.5f32.to_bits());
+                        put32(c, DEF + 0x14, obj0);
+                        put32(c, obj0 + 0x0c, 0);
+                        put32(c, GP_AVA_SPAWN_READY, var & 1);
+                        put16(c, DEF + 0x0e, 1);
+                        put16(c, DEF + 0x110, 30);
+                        put16(c, DEF + 0x112, 1);
+                        if var >= 2 {
+                            put32(c, nodes_array + 4, 0);
+                        }
+                    }
+                }
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
+    }
+
+    // --- Avalanche_BakeGroup. ------------------------------------------------------------------
+    // Branches: empty node list; chains of 1, 2 and 3 nodes; each call gets the whole node
+    // pointer and the whole incoming group pointer.
+
+    pair_void!(
+        old_bake_group,
+        new_bake_group,
+        ssx3_ee::s09::f_002d9660__generated,
+        a_avalanche_bake_group
+    );
+
+    #[test]
+    fn avalanche_bake_group_boundary() {
+        fakes::boundary(old_bake_group, new_bake_group, 8, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_9660);
+            let n0 = NODE_AREA;
+            let n1 = NODE_AREA + 0x200;
+            let n2 = NODE_AREA + 0x400;
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, n0, 0x100 / 4);
+            fill(c, &mut r, n1, 0x100 / 4);
+            fill(c, &mut r, n2, 0x100 / 4);
+            let len = seed % 4;
+            let head = match len {
+                0 => 0,
+                1 => {
+                    put32(c, n0 + 0xf4, 0);
+                    n0
+                }
+                2 => {
+                    put32(c, n0 + 0xf4, n1);
+                    put32(c, n1 + 0xf4, 0);
+                    n0
+                }
+                _ => {
+                    put32(c, n0 + 0xf4, n1);
+                    put32(c, n1 + 0xf4, n2);
+                    put32(c, n2 + 0xf4, 0);
+                    n0
+                }
+            };
+            put32(c, SELF + 4, head);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- Avalanche_AddNodeEvent. ---------------------------------------------------------------
+    // Leaf. Branches: count 0/1/63/64/0xffff; empty chain, chain of 1..3 nodes; target at head,
+    // at a later node, absent, and with non-canonical high bits (whole-64 compare); event low16
+    // truncation.
+
+    pair_void!(
+        old_add_node_event,
+        new_add_node_event,
+        ssx3_ee::s09::f_002d9738__generated,
+        a_avalanche_add_node_event
+    );
+
+    #[test]
+    fn avalanche_add_node_event_boundary() {
+        fakes::boundary_mapped(
+            old_add_node_event,
+            new_add_node_event,
+            80,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_9738);
+                let n0 = NODE_AREA;
+                let n1 = NODE_AREA + 0x100;
+                let n2 = NODE_AREA + 0x200;
+                let absent = NODE_AREA + 0x300;
+                fill(c, &mut r, SELF, 0x220 / 4);
+                fill(c, &mut r, n0, 0x100 / 4);
+                fill(c, &mut r, n1, 0x100 / 4);
+                fill(c, &mut r, n2, 0x100 / 4);
+                let count = [0u32, 1, 63, 64, 0xffff][(seed % 5) as usize];
+                put16(c, SELF + 0x0e, count as u16);
+                let len = (seed / 5) % 4;
+                let head = match len {
+                    0 => 0,
+                    1 => {
+                        put32(c, n0 + 0xf4, 0);
+                        n0
+                    }
+                    2 => {
+                        put32(c, n0 + 0xf4, n1);
+                        put32(c, n1 + 0xf4, 0);
+                        n0
+                    }
+                    _ => {
+                        put32(c, n0 + 0xf4, n1);
+                        put32(c, n1 + 0xf4, n2);
+                        put32(c, n2 + 0xf4, 0);
+                        n0
+                    }
+                };
+                put32(c, SELF + 4, head);
+                let variant = (seed / 20) % 4;
+                let node = match variant {
+                    0 => n0 as u64,
+                    1 => n1 as u64,
+                    2 => absent as u64,
+                    _ => high_bits(&mut r, seed) | n0 as u64,
+                };
+                let event = full64(&mut r) | 0xabcd;
+                c.g[A0][0] = high_bits(&mut r, seed + 3) | SELF as u64;
+                c.g[A1][0] = event;
+                c.g[A2][0] = node;
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Avalanche_FreeHistories. --------------------------------------------------------------
+    // Branches: the 16 active-avalanche slots (some null, some Stop-called); gp+9c8 == 0,
+    // gp+9c0 == 0, and the group/node walk with empty groups, several groups, owned/unowned
+    // nodes, null/non-null history pointers and each free call.
+
+    pair_void!(
+        old_free_histories,
+        new_free_histories,
+        ssx3_ee::s09::f_002d9a80__generated,
+        a_avalanche_free_histories
+    );
+
+    #[test]
+    fn avalanche_free_histories_boundary() {
+        fakes::boundary(old_free_histories, new_free_histories, 36, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_9a80);
+            let active = (seed % 5) as u32;
+            for i in 0..active.min(16) {
+                let at = AVALANCHE_SLOTS + i * 0x1c;
+                put32(c, at, 0x1111_0000u32.wrapping_add(i));
+            }
+            let gcount = [0u32, 0, 1, 1, 2, 3][(seed % 6) as usize];
+            let deleteable = if seed % 3 == 0 { 0u32 } else { 1u32 };
+            put32(c, GP_AVA_DELETEABLE, deleteable);
+            put32(c, GP_AVA_GROUPS, if gcount == 0 { 0 } else { FIX + 0x2000 });
+            for gi in 0..3u32 {
+                let g = FIX + 0x2000 + gi * 0x100;
+                let present = gi < gcount;
+                let next = if present && gi + 1 < gcount {
+                    FIX + 0x2000 + (gi + 1) * 0x100
+                } else {
+                    0
+                };
+                put32(c, g + 0x08, next);
+                let ncount = if present { ((seed / 6) + gi) % 4 } else { 0 };
+                let first = if ncount == 0 {
+                    0
+                } else {
+                    FIX + 0x3000 + (gi * 4) * 0x100
+                };
+                put32(c, g + 0x04, first);
+                for ni in 0..ncount {
+                    let n = FIX + 0x3000 + (gi * 4 + ni) * 0x100;
+                    let next_n = if ni + 1 < ncount { n + 0x100 } else { 0 };
+                    put32(c, n + 0xf4, next_n);
+                    let owned = if (seed + gi * 2 + ni) % 2 == 0 {
+                        1u8
+                    } else {
+                        0
+                    };
+                    put8(c, n + 0xf3, owned);
+                    let ptr = if (seed + gi + ni * 2) % 3 == 0 {
+                        0
+                    } else {
+                        FIX + 0x4000 + (gi * 4 + ni) * 0x10
+                    };
+                    put32(c, n + 0xfc, ptr);
+                }
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- Avalanche_GetObjectMatrix. ------------------------------------------------------------
+    // Leaf. Branches: no active node matches (null node pointers, wrong instance id, non-canonical
+    // id high word, all 64 slots scanned), match at index 0/2/5/63, sign-extended negative id,
+    // and positive/negative/zero scale values; the matrix copy, VU scale and position row.
+
+    pair_void!(
+        old_get_matrix,
+        new_get_matrix,
+        ssx3_ee::s09::f_002d9c00__generated,
+        a_avalanche_get_object_matrix
+    );
+
+    #[test]
+    fn avalanche_get_object_matrix_boundary() {
+        fakes::boundary_mapped(
+            old_get_matrix,
+            new_get_matrix,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_9c00);
+                fill(c, &mut r, OUT, 0x40 / 4);
+                let variant = seed % 8;
+                let (idx, matched_id) = match variant {
+                    0 => (0u32, 0x1122_3344u32),
+                    1 => (2, 0x5566_7788u32),
+                    2 => (63, 0x1122_3344u32),
+                    3 => (0, 0x1122_3344u32),
+                    4 => (0, 0x1122_3344u32),
+                    5 => (1, 0x5566_7788u32),
+                    6 => (5, 0xffff_fffc),
+                    _ => (2, 0x8000_0000),
+                };
+                if variant == 1 || variant == 5 || variant == 7 {
+                    let other = FIX + 0x1800;
+                    let oentry = ACTIVE_NODES;
+                    put32(c, oentry + 0x2e0, other);
+                    put32(c, other + 0xf8, 0x0bad_0001);
+                }
+                let entry = ACTIVE_NODES + idx * ACTIVE_NODE_STRIDE;
+                let node = FIX + 0x1900;
+                put32(c, entry + 0x2e0, node);
+                let stored_id = if variant == 3 {
+                    matched_id
+                } else if variant == 7 {
+                    matched_id
+                } else if variant == 6 {
+                    matched_id
+                } else if variant == 4 {
+                    0x0bad_0002
+                } else if variant == 5 {
+                    0x0bad_0003
+                } else {
+                    matched_id
+                };
+                put32(c, node + 0xf8, stored_id);
+                put_quad(
+                    c,
+                    entry + 0x60,
+                    [0x0101_0101, 0x0202_0202, 0x0303_0303, 0x3f80_0000],
+                );
+                put_quad(c, entry + 0x70, [0x3f80_0000, 0, 0, 0]);
+                put_quad(c, entry + 0x80, [0, 0x3f80_0000, 0, 0]);
+                put_quad(c, entry + 0x90, [0, 0, 0x3f80_0000, 0]);
+                put_quad(c, entry + 0xa0, [0, 0, 0, 0x3f80_0000]);
+                let scale = match seed % 4 {
+                    0 => 2.0f32.to_bits(),
+                    1 => (-0.5f32).to_bits(),
+                    2 => 0.0f32.to_bits(),
+                    _ => 0x0000_0001,
+                };
+                put32(c, entry + 0xb0, scale);
+                let id_arg: u64 = match variant {
+                    3 => 0xdead_beef_0000_0000u64 | matched_id as u64,
+                    6 => 0xffff_ffff_ffff_fffc,
+                    7 => 0xffff_ffff_8000_0000,
+                    _ => matched_id as u64,
+                };
+                c.g[A0][0] = id_arg;
+                c.g[A1][0] = high_bits(&mut r, seed) | OUT as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Avalanche_SetHistoryData. -------------------------------------------------------------
+    // Branches: old data null / non-null with deleteable 0 / non-null with deleteable 1 (free),
+    // magic match (ApplyHistoryData, bad cookie cleared) vs mismatch (data cleared, bad cookie
+    // set), and a sign-extended old history word forwarded whole to the free call.
+
+    pair_void!(
+        old_set_history,
+        new_set_history,
+        ssx3_ee::s09::f_002d9fb8__generated,
+        a_avalanche_set_history_data
+    );
+
+    #[test]
+    fn avalanche_set_history_data_boundary() {
+        fakes::boundary(old_set_history, new_set_history, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_9fb8);
+            let data = FIX + 0x2000;
+            let old_block = FIX + 0x3000;
+            let old_state = seed % 3;
+            let deleteable = ((seed / 3) % 2) as u32;
+            let magic = (seed / 6) % 2 == 0;
+            put32(
+                c,
+                data,
+                if magic {
+                    HISTORY_MAGIC as u32
+                } else {
+                    0x02be_ef01
+                },
+            );
+            match old_state {
+                0 => {
+                    put32(c, GP_AVA_DATA, 0);
+                    put32(c, GP_AVA_DELETEABLE, deleteable);
+                }
+                1 => {
+                    put32(c, GP_AVA_DATA, old_block);
+                    put32(c, GP_AVA_DELETEABLE, 0);
+                }
+                _ => {
+                    let old_word = if seed % 4 == 0 {
+                        0x8000_1234u32
+                    } else {
+                        old_block
+                    };
+                    put32(c, GP_AVA_DATA, old_word);
+                    put32(c, GP_AVA_DELETEABLE, 1);
+                }
+            }
+            put32(c, GP_AVA_BAD_COOKIE, 0x7777_7777);
+            c.g[A0][0] = high_bits(&mut r, seed) | data as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- Avalanche_DestroyAllThunk. ------------------------------------------------------------
+    // A single tail call to Avalanche_DestroyAll; the whole 64-bit v0 the callee returns is
+    // written to RESULT for the RAM comparison.
+
+    pair!(
+        old_destroy_thunk,
+        new_destroy_thunk,
+        ssx3_ee::s09::f_002f7e70__generated,
+        a_avalanche_destroy_all_thunk
+    );
+
+    #[test]
+    fn avalanche_destroy_all_thunk_boundary() {
+        fakes::boundary(old_destroy_thunk, new_destroy_thunk, 8, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002f_7e70);
+            let v = match seed % 4 {
+                0 => 0u64,
+                1 => 0xdead_beef_1234_5678u64,
+                2 => 0x0000_0001_0000_0000u64,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG_RET0, v);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+}

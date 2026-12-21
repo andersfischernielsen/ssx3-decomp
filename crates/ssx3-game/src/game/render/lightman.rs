@@ -1,7 +1,6 @@
 //! `src/render/lightman.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 
 use crate::call::call_ptr;
@@ -76,11 +75,6 @@ pub(crate) mod callee {
     pub const WORLD_GET_NASH: Callee = Callee {
         addr: 0x002d_1be0,
         f: ee::s09::World_GetNash,
-    };
-
-    pub const LIGHT_CONTRIBUTION: Callee = Callee {
-        addr: 0x002f_5d30,
-        f: ee::s09::WorldLightMan_LightContribution,
     };
 
     pub const SPATIAL_HASH_UPDATE: Callee = Callee {
@@ -2121,22 +2115,6 @@ pub fn tex_man_swizzle_t8(c: &mut Cpu) {
     })
 }
 
-/// `c.lwc1 f<fd>, 0(addr)`: loads a float into FPU register `fd` and returns it.
-#[inline]
-pub(crate) fn load_fpr(c: &mut Cpu, fd: usize, addr: u32) -> FpuF32 {
-    let v = Addr(addr).read_fpu(c);
-    abi::set_fpr(c, fd, v);
-    v
-}
-
-/// `c.eq.s a, b`: the compare result, latched in the FCC bit.
-#[inline]
-pub(crate) fn eq_s_latched(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
-    let eq = a.eq_s(b);
-    abi::set_fcc(c, eq);
-    eq
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -2162,23 +2140,6 @@ pub(crate) mod tests {
     use ssx3_ee as ee;
 
     // ------------------------------------------------------------- cameras
-
-    /// EAFile's request and file-handle pools (counts `0x519ab0`/`0x519ab4`,
-    /// tables `0x519ad8`/`0x519adc`, entries 0x30/0x110 bytes): with no free
-    /// entry the allocators spin forever (`0x3de768`).
-    pub(crate) fn eafile_pools(c: &mut Cpu) {
-        for (count, table, at_3, size) in [
-            (0x0051_9ab0, 0x0051_9ad8, 0xf_0000, 0x30),
-            (0x0051_9ab4, 0x0051_9adc, 0xf_1000, 0x110),
-        ] {
-            let base_2 = DATA + at_3;
-            c.bus.write32(count, 4);
-            c.bus.write32(table, base_2);
-            for i in 0..size {
-                c.bus.write32(base_2 + 4 * i, 0);
-            }
-        }
-    }
 
     // ------------------------------------------------------------ VU0
 

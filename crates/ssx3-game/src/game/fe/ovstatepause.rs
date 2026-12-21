@@ -78,21 +78,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const MPEG2_SHOW_BITS: Callee = Callee {
-        addr: 0x003b_1258,
-        f: ee::s13::MPEG2_Show_Bits,
-    };
-
-    pub const MPEG2_FLUSH_BUFFER: Callee = Callee {
-        addr: 0x003b_1290,
-        f: ee::s13::MPEG2_Flush_Buffer,
-    };
-
-    pub const EA_MEM_SET: Callee = Callee {
-        addr: 0x003e_6448,
-        f: ee::s14::EA_MemSet,
-    };
-
     pub const MC_MANAGER_GET: Callee = Callee {
         addr: 0x0022_7f80,
         f: ee::s05::MCManager_Get,
@@ -101,11 +86,6 @@ pub(crate) mod callee {
     pub const STR_HASH: Callee = Callee {
         addr: 0x0031_7670,
         f: ee::s10::StrHash,
-    };
-
-    pub const UI_TEXTURE_SET_FIND: Callee = Callee {
-        addr: 0x0039_8380,
-        f: ee::s13::UITextureSet_Find,
     };
 }
 
@@ -122,12 +102,6 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Memory card manager.
-
-/// `lw` at `base + off` (sign-extended), the generators' most common load.
-#[inline(always)]
-pub(crate) fn lw(c: &mut Cpu, base: u32, off: u32) -> u64 {
-    Addr(base.wrapping_add(off)).lw(c)
-}
 
 /// `a + off`.
 #[inline(always)]

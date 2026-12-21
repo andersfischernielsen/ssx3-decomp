@@ -1,11 +1,11 @@
 //! `src/fe/ovstates.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
+
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -28,25 +28,6 @@ pub(crate) mod table {}
 // ---------------------------------------------------------------------------
 // Front-end state changes.
 
-/// `a + off`.
-#[inline(always)]
-pub(crate) fn at(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
-
-/// `addiu sp, sp, -n`.
-#[inline(always)]
-pub(crate) fn open(c: &mut Cpu, n: u32) {
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(n));
-}
-
-/// `addiu sp, sp, n; jr ra` (`ra` already reloaded by the caller).
-#[inline(always)]
-pub(crate) fn close(c: &mut Cpu, n: u32) {
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(n));
-    abi::ret(c);
-}
-
 // ---------------------------------------------------------------------------
 // FE widget messages.
 
@@ -56,8 +37,6 @@ pub(crate) fn close(c: &mut Cpu, n: u32) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-
-    use crate::difftest::DATA;
 
     use ssx3_ee as ee;
     // gp - 0x428c
@@ -72,205 +51,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
     use std::sync::atomic::AtomicUsize;
-
-    /// The word that arms oc783's callee fakes in a machine's RAM.
-    pub(crate) const OC783_CTRL: u32 = DATA + 0x30_0010;
-
-    pub(crate) const OC783_MAGIC: u32 = 0x0783_f4ce;
-
-    /// The mailbox word of the fake for `addr` (0: the fake's own pointer).
-    pub(crate) fn oc783_mail(addr: u32) -> u32 {
-        DATA + 0x30_2000 + (addr & 0xffc)
-    }
-
-    /// Arm the gated fakes in this machine.
-    pub(crate) fn oc783_arm(c: &mut Cpu) {
-        c.bus.write32(OC783_CTRL, OC783_MAGIC);
-    }
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns the
-    /// forced result of its mailbox unless it unwound.
-    pub(crate) fn oc783_fake_call(c: &mut Cpu, addr: u32) {
-        let a0 = c.g[A0][0];
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(oc783_mail(addr));
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = match mail {
-                1 => 0,
-                2 => a0,
-                m => (m - 3) as u64,
-            };
-        }
-    }
-
-    macro_rules! oc783_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC783_CTRL) != OC783_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc783_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc783_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc783_fakes!(
-        (
-            oc783_fk_3e18c8,
-            OC783_PREV_3E18C8,
-            ee::s14::OVERRIDE_003E18C8,
-            ee::s14::f_003e18c8__generated,
-            0x003e_18c8
-        ),
-        (
-            oc783_fk_3b39b8,
-            OC783_PREV_3B39B8,
-            ee::s13::OVERRIDE_003B39B8,
-            ee::s13::f_003b39b8__generated,
-            0x003b_39b8
-        ),
-        (
-            oc783_fk_317670,
-            OC783_PREV_317670,
-            ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
-            0x0031_7670
-        ),
-        (
-            oc783_fk_397cc0,
-            OC783_PREV_397CC0,
-            ee::s13::OVERRIDE_00397CC0,
-            ee::s13::f_00397cc0__generated,
-            0x0039_7cc0
-        ),
-        (
-            oc783_fk_39c870,
-            OC783_PREV_39C870,
-            ee::s13::OVERRIDE_0039C870,
-            ee::s13::f_0039c870__generated,
-            0x0039_c870
-        ),
-        (
-            oc783_fk_3e6448,
-            OC783_PREV_3E6448,
-            ee::s14::OVERRIDE_003E6448,
-            ee::s14::f_003e6448__generated,
-            0x003e_6448
-        ),
-        (
-            oc783_fk_266cd8,
-            OC783_PREV_266CD8,
-            ee::s07::OVERRIDE_00266CD8,
-            ee::s07::f_00266cd8__generated,
-            0x0026_6cd8
-        ),
-        (
-            oc783_fk_261008,
-            OC783_PREV_261008,
-            ee::s06::OVERRIDE_00261008,
-            ee::s06::f_00261008__generated,
-            0x0026_1008
-        ),
-        (
-            oc783_fk_25b688,
-            OC783_PREV_25B688,
-            ee::s06::OVERRIDE_0025B688,
-            ee::s06::f_0025b688__generated,
-            0x0025_b688
-        ),
-        (
-            oc783_fk_14dd58,
-            OC783_PREV_14DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58
-        ),
-        (
-            oc783_fk_28b180,
-            OC783_PREV_28B180,
-            ee::s07::OVERRIDE_0028B180,
-            ee::s07::f_0028b180__generated,
-            0x0028_b180
-        ),
-        (
-            oc783_fk_2b0da0,
-            OC783_PREV_2B0DA0,
-            ee::s08::OVERRIDE_002B0DA0,
-            ee::s08::f_002b0da0__generated,
-            0x002b_0da0
-        ),
-        (
-            oc783_fk_3dedc0,
-            OC783_PREV_3DEDC0,
-            ee::s14::OVERRIDE_003DEDC0,
-            ee::s14::f_003dedc0__generated,
-            0x003d_edc0
-        ),
-        (
-            oc783_fk_317f38,
-            OC783_PREV_317F38,
-            ee::s10::OVERRIDE_00317F38,
-            ee::s10::f_00317f38__generated,
-            0x0031_7f38
-        ),
-        (
-            oc783_fk_3ded50,
-            OC783_PREV_3DED50,
-            ee::s14::OVERRIDE_003DED50,
-            ee::s14::f_003ded50__generated,
-            0x003d_ed50
-        ),
-        (
-            oc783_fk_287968,
-            OC783_PREV_287968,
-            ee::s07::OVERRIDE_00287968,
-            ee::s07::f_00287968__generated,
-            0x0028_7968
-        ),
-        (
-            oc783_fk_2b0e60,
-            OC783_PREV_2B0E60,
-            ee::s08::OVERRIDE_002B0E60,
-            ee::s08::f_002b0e60__generated,
-            0x002b_0e60
-        ),
-        (
-            oc783_fk_14dc80,
-            OC783_PREV_14DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80
-        ),
-        (
-            oc783_fk_2adf60,
-            OC783_PREV_2ADF60,
-            ee::s08::OVERRIDE_002ADF60,
-            ee::s08::f_002adf60__generated,
-            0x002a_df60
-        ),
-        (
-            oc783_fk_2b9100,
-            OC783_PREV_2B9100,
-            ee::s08::OVERRIDE_002B9100,
-            ee::s08::f_002b9100__generated,
-            0x002b_9100
-        ),
-        (
-            oc783_fk_252fa0,
-            OC783_PREV_252FA0,
-            ee::s06::OVERRIDE_00252FA0,
-            ee::s06::f_00252fa0__generated,
-            0x0025_2fa0
-        ),
-    );
 
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::OC800_CTRL;
     pub(crate) use crate::game::camera::trigger::cameratriggerfactory::tests::OC800_MAGIC;

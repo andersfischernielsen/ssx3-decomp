@@ -83,12 +83,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::bankmonitor::callee::USTR_TO_ASCII;
 
-    /// The engine's named-block allocator (`cMemMan_alloc`).
-    pub const EA_MEM_ALLOC: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::EA_MemAllocNamed,
-    };
-
     pub const SONG_GET_STREAM_STATUS: Callee = Callee {
         addr: 0x002b_2578,
         f: ee::s08::SongInstance_GetStreamStatus,
@@ -100,16 +94,6 @@ pub(crate) mod callee {
     pub const MEM_CARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::cPS2MemCard_SetState,
-    };
-
-    pub const AI_VFX_MAN_CTOR: Callee = Callee {
-        addr: 0x002f_03c8,
-        f: ee::s09::PS2AIVisualEffectsMan_ctor,
-    };
-
-    pub const VFX_MAN_CTOR: Callee = Callee {
-        addr: 0x002f_0548,
-        f: ee::s09::PS2VisualEffectsMan_ctor,
     };
 
     pub(crate) const U_STR_LEN: Callee = Callee {
@@ -210,34 +194,6 @@ pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Allocating constructors.
-
-/// `new (size, name, flags)` then construct: the shape of every `Create` in
-/// this module (`EA_MemAllocNamed` then the class constructor).
-pub(crate) fn create_with<F>(
-    c: &mut Cpu,
-    size: u32,
-    name: u32,
-    flags: u32,
-    ret: u32,
-    ctor: F,
-) -> Flow
-where
-    F: FnOnce(&mut Cpu, u32) -> Flow,
-{
-    c.cycles += 13;
-    let frame = Frame::open(c, 0x10);
-    frame.save_ra(c, 0);
-    c.g[A1][0] = sx(name);
-    c.g[A2][0] = sx(flags);
-    c.g[A3][0] = 0;
-    c.g[A0][0] = sx(size);
-    callee::EA_MEM_ALLOC.call(c, ret)?;
-    c.g[A0][0] = c.g[V0][0];
-    ctor(c, ret.wrapping_add(8))?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // cPS2MemCard.
@@ -4555,15 +4511,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// A machine for functions that allocate: fake callees for the misses,
-    /// the pool free lists and a real heap arena.
-    pub(crate) fn alloc_machine(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = machine(c, seed, salt, 0);
-        pool_allocator(c);
-        heap_init(c);
-        r
-    }
-
     /// A vtable at a fixed test address with `{delta, fake}` at each slot.
     pub(crate) fn put_vtable(c: &mut Cpu, r: &mut Rng, at: u32, slots: &[u32]) -> u32 {
         for (i, &off) in slots.iter().enumerate() {
@@ -6414,111 +6361,6 @@ pub(crate) mod tests {
 
     // -----------------------------------------------------------------------
     // cPS2MemCard_DoDeleteSave
-
-    pub(crate) use crate::game::sound::soundsys::tests::OC769_CTRL;
-    pub(crate) use crate::game::sound::soundsys::tests::OC769_MAGIC;
-
-    /// Gated fakes for the callees that have an override slot (allocators,
-    /// file loaders, the sound and song callees). `strlen`, `strcmp`,
-    /// `strncmp`, `memset`, `UI_AsciiToWide`, `LocStringTable_GetInfo`,
-    /// `SongInstance_Create`/`_ctor` and the syscall wrapper run for real.
-    macro_rules! oc769_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC769_CTRL) != OC769_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    fakes::fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc769_install_plain_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc769_fakes!(
-        (
-            oc769_fake_2ade88,
-            OC769_PREV_2ADE88,
-            ee::s08::OVERRIDE_002ADE88,
-            ee::s08::f_002ade88__generated,
-            0x002a_de88
-        ),
-        (
-            oc769_fake_317e30,
-            OC769_PREV_317E30,
-            ee::s10::OVERRIDE_00317E30,
-            ee::s10::f_00317e30__generated,
-            0x0031_7e30
-        ),
-        (
-            oc769_fake_317d70,
-            OC769_PREV_317D70,
-            ee::s10::OVERRIDE_00317D70,
-            ee::s10::f_00317d70__generated,
-            0x0031_7d70
-        ),
-        (
-            oc769_fake_3ba020,
-            OC769_PREV_3BA020,
-            ee::s13::OVERRIDE_003BA020,
-            ee::s13::f_003ba020__generated,
-            0x003b_a020
-        ),
-        (
-            oc769_fake_2c6dc0,
-            OC769_PREV_2C6DC0,
-            ee::s08::OVERRIDE_002C6DC0,
-            ee::s08::f_002c6dc0__generated,
-            0x002c_6dc0
-        ),
-        (
-            oc769_fake_2b3ac0,
-            OC769_PREV_2B3AC0,
-            ee::s08::OVERRIDE_002B3AC0,
-            ee::s08::f_002b3ac0__generated,
-            0x002b_3ac0
-        ),
-        (
-            oc769_fake_417828,
-            OC769_PREV_417828,
-            ee::s15::OVERRIDE_00417828,
-            ee::s15::f_00417828__generated,
-            0x0041_7828
-        ),
-        (
-            oc769_fake_2b4a20,
-            OC769_PREV_2B4A20,
-            ee::s08::OVERRIDE_002B4A20,
-            ee::s08::f_002b4a20__generated,
-            0x002b_4a20
-        ),
-        (
-            oc769_fake_2b21e0,
-            OC769_PREV_2B21E0,
-            ee::s08::OVERRIDE_002B21E0,
-            ee::s08::f_002b21e0__generated,
-            0x002b_21e0
-        ),
-        (
-            oc769_fake_2b43d8,
-            OC769_PREV_2B43D8,
-            ee::s08::OVERRIDE_002B43D8,
-            ee::s08::f_002b43d8__generated,
-            0x002b_43d8
-        ),
-        (
-            oc769_fake_2ae478,
-            OC769_PREV_2AE478,
-            ee::s08::OVERRIDE_002AE478,
-            ee::s08::f_002ae478__generated,
-            0x002a_e478
-        ),
-    );
 
     pub(crate) use crate::game::sound::bankmonitor::tests::oc1043_box_r;
     pub(crate) use crate::game::sound::bankmonitor::tests::oc1043_box_w;

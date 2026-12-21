@@ -13,7 +13,6 @@ pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
 pub(crate) use crate::game::fe::feasyncfile::p;
 pub(crate) use crate::game::fe::festaterewards::r;
-pub(crate) use crate::game::main::gamemode::low;
 
 use crate::guest::Addr;
 use ssx3_ee_rt::cpu::reg::*;
@@ -150,12 +149,6 @@ const EPOCH_YEAR: u32 = 1970;
 
 // ---------------------------------------------------------------------------
 // Dirtysock tag fields.
-
-/// `lb off(reg)` (zero-extended).
-#[inline]
-pub(crate) fn lbu_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr(low(c, reg).wrapping_add(off)).lbu(c)
-}
 
 // ---------------------------------------------------------------------------
 // Tag fields.

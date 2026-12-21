@@ -67,32 +67,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
-    use std::sync::atomic::AtomicUsize;
-
-    /// Gate word of the allocator fake (in each machine's own RAM).
-    pub(crate) const OC795_CTRL: u32 = DATA + 0x20_0010;
-
-    pub(crate) const OC795_MAGIC: u32 = 0x0795_f4c3;
-
-    pub(crate) static OC795_PREV_ALLOC: AtomicUsize = AtomicUsize::new(0);
-
-    /// Gated fake of the allocator (`0x317d70`): logs the call like
-    /// `fakes::fake_call`, may unwind, returns a pointer into the data area.
-    pub(crate) fn oc795_fake_alloc(c: &mut Cpu) {
-        if c.bus.read32(OC795_CTRL) != OC795_MAGIC {
-            return fakes::fall_back(c, &OC795_PREV_ALLOC, ee::s10::f_00317d70__generated);
-        }
-        fakes::fake_call(c, 0x0031_7d70);
-    }
-
-    pub(crate) fn oc795_hook() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00317D70),
-            oc795_fake_alloc,
-            &OC795_PREV_ALLOC,
-        );
-    }
-
     use std::ptr::addr_of_mut;
 
     // ------------------------------------------------ PS2BezierMan_EmitPatchType1

@@ -81,32 +81,8 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO;
 
-    /// `PathData_ReadFloat`.
-    pub const PATH_DATA_READ_FLOAT: u32 = 0x0026_ba88;
-
-    /// `EA_MemCopy`.
-    pub const EA_MEM_COPY: u32 = 0x003e_6574;
-
-    /// `UIStateMgr_RenderStub`.
-    pub const UI_STATE_MGR_RENDER_STUB: u32 = 0x0039_eca8;
-
-    /// `UIList_PushBack`.
-    pub const UI_LIST_PUSH_BACK: u32 = 0x0039_7910;
-
-    /// `UIList_First`.
-    pub const UI_LIST_FIRST: u32 = 0x0039_7840;
-
-    /// `UIListNode_Unlink`.
-    pub const UI_LIST_NODE_UNLINK: u32 = 0x0039_7740;
-
-    /// `World_ResetSections`.
-    pub const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
-
     /// `StreamBuffer_GetStatus`.
     pub const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
-
-    /// `IrradianceRef_GetEntry`.
-    pub const IRRADIANCE_REF_GET_ENTRY: u32 = 0x002e_e010;
 }
 
 /// Cross-shard calls the generator emitted as `call_indirect(c, addr)`: they
@@ -126,31 +102,6 @@ pub(crate) mod table_callee {}
 #[inline(always)]
 pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
-/// The shared shape of a one-call forwarding wrapper: charge `cycles`, open a
-/// `size`-byte frame with `ra` saved at `size - 0x10`, run `adjust` (the
-/// argument fix-ups the original does after the frame is open), call `target`
-/// and return to `return_to`, then the epilogue. The callee's `v0` is the
-/// result, as in the original.
-pub(crate) fn forward(
-    c: &mut Cpu,
-    cycles: u64,
-    size: u32,
-    adjust: impl FnOnce(&mut Cpu),
-    target: u32,
-    return_to: u32,
-) {
-    guest(c, |c| {
-        c.cycles += cycles;
-        let frame = Frame::open(c, size);
-        frame.save_ra(c, size - 0x10);
-        adjust(c);
-        call_ptr(c, target, return_to)?;
-        frame.restore_ra(c, size - 0x10);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------

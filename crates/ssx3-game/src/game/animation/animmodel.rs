@@ -4128,8 +4128,6 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------------
     // RiderModel_LoadState.
 
-    pub(crate) const SEEDS_4: u32 = 60;
-
     // Fixture objects, all inside RAM below the test stack.
     pub(crate) const MODEL_2: u32 = DATA;
     // the rider model

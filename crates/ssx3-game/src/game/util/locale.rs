@@ -94,26 +94,5 @@ pub fn fe_locale_load_table(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    /// Gate word value: a test's fakes run only while their gate word holds it.
-    pub(crate) const OC1498_MAGIC: u32 = 0x1498_c0de;
-
-    /// A gated fake of one callee's override slot. With its gate word set, it
-    /// logs the call to `target` (returning to `ra`) and returns the word at
-    /// `gate + mail` in v0; with the gate off it runs the body the slot held
-    /// before.
-    macro_rules! oc1498_gated_fake {
-        ($fake:ident, $prev:ident, $gate:expr, $mail:expr, $gen:path, $target:expr) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $fake(c: &mut Cpu) {
-                if c.bus.read32($gate) != OC1498_MAGIC {
-                    return fakes::fall_back(c, &$prev, $gen);
-                }
-                fakes::fake_call(c, $target);
-                c.g[V0][0] = c.bus.read32($gate + $mail) as u64;
-            }
-        };
-    }
-    pub(crate) use oc1498_gated_fake;
-
     // FELocale_v03: callees UnloadAllTables, LoadTable, LoadFETables, LoadGameTables.
 }

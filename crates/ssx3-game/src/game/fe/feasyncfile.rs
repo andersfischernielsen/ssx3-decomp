@@ -416,8 +416,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::ovstatepause::callee::STR_HASH;
 
-    pub(crate) use crate::game::fe::ovstatepause::callee::UI_TEXTURE_SET_FIND;
-
     pub(crate) use crate::game::main::gamemode::callee::BE_GET_RIDER_PROFILE;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::NET_FE_STATE_DTOR_3;
@@ -447,11 +445,6 @@ pub(crate) mod callee {
 
     // Menu items (shard 9).
 
-    pub const OPERATOR_NEW_NAMED: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::f_00317e30,
-    };
-
     pub const CBX_STRING_ALLOC_COPY: Callee = Callee {
         addr: 0x0031_81e8,
         f: ee::s10::f_003181e8,
@@ -465,76 +458,6 @@ pub(crate) mod callee {
     pub const CBX_STRING_DTOR: Callee = Callee {
         addr: 0x0031_8260,
         f: ee::s10::f_00318260,
-    };
-
-    pub const WORLD_CHUNK_RESOLVE_HOOK: Callee = Callee {
-        addr: 0x003a_d230,
-        f: ee::s13::f_003ad230,
-    };
-
-    pub const UI_OBJECT_UPDATE_ANIM: Callee = Callee {
-        addr: 0x003a_0000,
-        f: ee::s13::f_003a0000,
-    };
-
-    pub const UI_SCREEN_FIND_OBJECT_2: Callee = Callee {
-        addr: 0x0039_d860,
-        f: ee::s13::f_0039d860,
-    };
-
-    pub const UI_ANIM_SET_CREATE_ANIM: Callee = Callee {
-        addr: 0x0039_7140,
-        f: ee::s13::f_00397140,
-    };
-
-    pub const UI_OBJECT_SET_ANIM: Callee = Callee {
-        addr: 0x0039_fcc8,
-        f: ee::s13::f_0039fcc8,
-    };
-
-    pub const BX_STRING_ALLOC_BUFFER: Callee = Callee {
-        addr: 0x0031_8040,
-        f: ee::s10::f_00318040,
-    };
-
-    pub const BOLT_ON_FX_INIT_HANDLE: Callee = Callee {
-        addr: 0x002e_c9d0,
-        f: ee::s09::f_002ec9d0,
-    };
-
-    pub const BOLT_ON_FX_CLEAR_EMITTERS: Callee = Callee {
-        addr: 0x002e_caf0,
-        f: ee::s09::f_002ecaf0,
-    };
-
-    pub const WORLD_BLOCK_POOL_INIT: Callee = Callee {
-        addr: 0x003a_7598,
-        f: ee::s13::f_003a7598,
-    };
-
-    pub const WORLD_MEMMAN_CREATE_SECTION_ALLOCATOR: Callee = Callee {
-        addr: 0x003a_7b18,
-        f: ee::s13::f_003a7b18,
-    };
-
-    pub const SECTION_TABLE_CTOR: Callee = Callee {
-        addr: 0x003a_7c88,
-        f: ee::s13::f_003a7c88,
-    };
-
-    pub const UI_LIST_FIRST_4: Callee = Callee {
-        addr: 0x0039_7840,
-        f: ee::s13::f_00397840,
-    };
-
-    pub const UI_OBJECT_UPDATE_ANIM_2: Callee = Callee {
-        addr: 0x003a_0000,
-        f: ee::s13::f_003a0000,
-    };
-
-    pub const UI_OBJECT_DTOR: Callee = Callee {
-        addr: 0x0039_fc48,
-        f: ee::s13::f_0039fc48,
     };
 
     pub const CAMERA_TRIGGER_LIST_CTOR: Callee = Callee {
@@ -565,36 +488,7 @@ pub(crate) mod callee {
 
     pub const STRCMP: u32 = 0x0041_65a8;
 
-    pub const CUI_TEXT_SCROLL_CLEAR_LINES: u32 = 0x003a_18c0;
-
-    pub const UI_LIST_DELETE_ALL_2: u32 = 0x0039_7948;
-
-    pub const UI_LIST_NODE_DTOR_BODY_3: u32 = 0x003a_4868;
-
-    pub const UI_OBJECT_DTOR_2: u32 = 0x0039_fc48;
-
-    pub const WORLD_CACHE_STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
-
-    pub const UI_ANIM_APPLY: u32 = 0x0039_75e0;
-
-    pub const UI_ANIM_ADVANCE: u32 = 0x0039_74b0;
-
     pub const VSPRINTF: u32 = 0x0041_86c8;
-
-    pub const BUILTIN_DELETE_6: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
-
-    pub const EA_MEM_FREE_4: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::f_00317e98,
-    };
-
-    pub const TRANSITION_EFFECT_CTOR: Callee = Callee {
-        addr: 0x002e_4d70,
-        f: ee::s09::f_002e4d70,
-    };
 
     pub const LOBBY_MAN_SEND_DECLINE: Callee = Callee {
         addr: 0x0025_fc28,
@@ -606,39 +500,9 @@ pub(crate) mod callee {
         f: ee::s08::f_002b24c0,
     };
 
-    pub const SPRAY_CONFIGURE_FOR_RIDER: Callee = Callee {
-        addr: 0x002e_26b8,
-        f: ee::s09::f_002e26b8,
-    };
-
-    pub const SPRAY_UPDATE_EMITTER_ENABLES: Callee = Callee {
-        addr: 0x002e_2550,
-        f: ee::s09::f_002e2550,
-    };
-
     pub const WORLD_TRIGGER_IS_FLAG4: Callee = Callee {
         addr: 0x002b_67d8,
         f: ee::s08::f_002b67d8,
-    };
-
-    pub const AVALANCHE_DESTROY_ALL: Callee = Callee {
-        addr: 0x002d_9b40,
-        f: ee::s09::f_002d9b40,
-    };
-
-    pub const WORLD_CACHE_IS_HULL_FREE: Callee = Callee {
-        addr: 0x003a_8638,
-        f: ee::s13::f_003a8638,
-    };
-
-    pub const UI_LIST_FIRST_6: Callee = Callee {
-        addr: 0x0039_7840,
-        f: ee::s13::f_00397840,
-    };
-
-    pub const TRANSITION_EFFECT_DRAW_RECT: Callee = Callee {
-        addr: 0x002e_b938,
-        f: ee::s09::f_002eb938,
     };
 
     // `call_indirect` targets the generator left as table calls.
@@ -653,8 +517,6 @@ pub(crate) mod callee {
     pub const AUDIO_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 
     pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
-
-    pub const AVALANCHE_RESET_ONE: u32 = 0x0037_15b0;
 
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
         addr: 0x0014_a080,
@@ -681,11 +543,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0015a818,
     };
 
-    pub const UI_OBJECT_CTOR_3: Callee = Callee {
-        addr: 0x0039_fb30,
-        f: ee::s13::f_0039fb30,
-    };
-
     pub const DEBUG_MENU_DISPATCH_ITEM_OP: Callee = Callee {
         addr: 0x0017_a158,
         f: ee::s02::f_0017a158,
@@ -696,22 +553,9 @@ pub(crate) mod callee {
         f: ee::s15::f_004187c0,
     };
 
-    /// The engine allocator (`cMemMan_alloc`), reached as a table call.
-    pub const MALLOC: u32 = 0x0031_7d70;
-
     pub const VEC3_MAX_COMPONENT: Callee = Callee {
         addr: 0x0017_31c0,
         f: ee::s02::Vec3_MaxComponent,
-    };
-
-    pub const WORLD_CACHE_CTOR: Callee = Callee {
-        addr: 0x003a_7dd0,
-        f: ee::s13::cWorldCache_ctor,
-    };
-
-    pub const WSCRIPT_CACHE_CTOR: Callee = Callee {
-        addr: 0x003a_c7c8,
-        f: ee::s13::cWScriptCache_ctor,
     };
 
     pub const CAMERA_TRIGGER_MAN_FREE_TRIGGERS: Callee = Callee {
@@ -754,21 +598,6 @@ pub(crate) mod callee {
     pub const UI_STATE_MGR_SWITCH_STATE: Callee = Callee {
         addr: 0x0039_f400,
         f: ee::s13::UIStateMgr_SwitchState,
-    };
-
-    pub const SCRIPT_ENGINE_GET_TRANSITION_TARGET: Callee = Callee {
-        addr: 0x0027_a4a0,
-        f: ee::s07::ScriptEngine_GetTransitionTarget,
-    };
-
-    pub const C_TRANSITION_MAN_START_CAPTURED: Callee = Callee {
-        addr: 0x002e_4540,
-        f: ee::s09::cTransitionMan_StartCaptured,
-    };
-
-    pub const UI_OBJECT_LOAD: Callee = Callee {
-        addr: 0x0039_fe00,
-        f: ee::s13::UIObject_Load,
     };
 
     pub const MC_MANAGER_FORMAT_SLOT_NAME: Callee = Callee {
@@ -838,17 +667,11 @@ pub(crate) mod table {
 
     pub const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 
-    pub const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
-
     pub const UI_LIST_FIRST: u32 = 0x0039_7840;
 
     pub const UI_LIST_NODE_IS_SENTINEL: u32 = 0x0039_7718;
 
     pub const UI_TEXT_SET_WIDE_STRING: u32 = 0x003a_0e90;
-
-    pub const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
-
-    pub const EAC_UNPACK: u32 = 0x003b_47f8;
 
     pub const STR_CASECMP: u32 = 0x0041_aa88;
 }
@@ -1155,12 +978,6 @@ pub(crate) fn at_2(c: &Cpu, reg: usize, off: u32) -> u32 {
     (c.g[reg][0] as u32).wrapping_add(off)
 }
 
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gpr(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Front-end states.
 
@@ -1179,24 +996,11 @@ pub(crate) fn lw_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
     Addr(low_2(c, reg).wrapping_add(off)).lw(c)
 }
 
-/// `lh off(reg)` (sign-extended).
-#[inline]
-pub(crate) fn lh_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr(low_2(c, reg).wrapping_add(off)).lh(c)
-}
-
 /// `sw off(reg)`.
 #[inline]
 pub(crate) fn sw_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
     let a = low_2(c, reg).wrapping_add(off);
     c.sw(a, v);
-}
-
-/// `sb off(reg)`.
-#[inline]
-pub(crate) fn sb_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
-    let a = low_2(c, reg).wrapping_add(off);
-    c.sb(a, v);
 }
 
 // ---------------------------------------------------------------------------
@@ -1292,12 +1096,6 @@ pub fn cfe_state_net_config_init(c: &mut Cpu) {
 #[inline(always)]
 pub(crate) fn shl32(x: u64, n: u32) -> u64 {
     sx((x as u32) << n)
-}
-
-/// `sra x, n`.
-#[inline(always)]
-pub(crate) fn sra32(x: u64, n: u32) -> u64 {
-    sx(((x as u32) as i32 >> n) as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -2044,12 +1842,6 @@ pub(crate) fn p_6(a: u64, off: u32) -> u32 {
 // ---------------------------------------------------------------------------
 // Network front-end state machines.
 
-/// `addiu a, b, off` on a 64-bit register.
-#[inline(always)]
-pub(crate) fn sub(a: u64, off: u32) -> u64 {
-    sx((a as u32).wrapping_sub(off))
-}
-
 // ---------------------------------------------------------------------------
 // cFEStateLobbyMenu_EnterRoom (0x00001bd460).
 
@@ -2160,12 +1952,6 @@ pub fn ps2_sound_manager_init(c: &mut Cpu) {
 #[inline(always)]
 pub(crate) fn p_7(a: u64, off: u32) -> u32 {
     (a as u32).wrapping_add(off)
-}
-
-/// `self->field` for a word field.
-#[inline(always)]
-pub(crate) fn lw_9(c: &mut Cpu, base: u64, off: u32) -> u64 {
-    Addr(p_7(base, off)).lw(c)
 }
 
 /// `self->field = v` for a word field.
@@ -36363,91 +36149,9 @@ pub(crate) mod tests {
 
     // ---------------------------------------------------------------- front end
 
-    /// The test world / race manager / BE_2 singleton live high in `DATA`.
-    pub(crate) const W: u32 = DATA + 0x3d_0000;
-
-    pub(crate) const RM: u32 = DATA + 0x3d_0100;
-
-    pub(crate) const BE_2: u32 = DATA + 0x3d_2000;
-
-    pub(crate) fn run_4(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = SENTINEL_RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, SENTINEL_RA, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
-
-    pub(crate) fn heap_init_4(c: &mut Cpu) {
-        c.g[GP][0] = GAME_GP as u64;
-        run_4(
-            c,
-            0x0031_ff60,
-            ee::s10::DLHeap_InitArena,
-            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
-        );
-    }
-
-    /// The engine's size-class pool allocator, enabled through `gp + 0xdd8`.
-    pub(crate) fn pool_allocator_7(c: &mut Cpu) {
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 8),
-            (0x2a60, 0x2000, 0x10),
-            (0x2a6c, 0x32000, 0x20),
-            (0x2a7c, 0x25800, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut nodes = DATA + 0x24_000;
-        for (i, (slot, head, block)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            let base_4 = nodes;
-            for n in 0..16u32 {
-                let node = base_4 + block * n;
-                c.bus.write32(node, if n == 15 { 0 } else { node + block });
-            }
-            c.bus.write32(pool + head, base_4);
-            c.bus.write32(GAME_GP + slot, pool);
-            nodes += block * 16;
-        }
-    }
-
-    /// A machine with a plausible game `gp`: the BE_2 singleton, the world,
-    /// race manager and frame counter.
-    pub(crate) fn base_4(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = machine(c, seed, salt, 0);
-        c.bus.write32(GAME_GP - 0x1f04, BE_2);
-        c.bus.write32(GAME_GP - 0x1efc, 0);
-        c.bus.write32(GAME_GP - 0x848, W);
-        c.bus.write32(W + 0x84, RM);
-        c.bus.write32(RM + 0xc, DATA + 0x3d_0200);
-        c.bus.write32(DATA + 0x3d_0200 + 8, r.next_u32());
-        c.bus.write32(RM + 0x7c, 0);
-        c.bus.write32(RM + 0x64, 0);
-        c.bus.write32(RM + 0x84, 0);
-        r
-    }
-
-    /// [`base_4`] plus a working pool allocator and dlmalloc arena.
-    pub(crate) fn alloc_base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = base_4(c, seed, salt);
-        pool_allocator_7(c);
-        heap_init_4(c);
-        r
-    }
-
     // ---------------------------------------------------------- front-end states
 
     pub(crate) const SEEDS_8: u32 = 64;
-
-    pub(crate) fn h(c: &mut Cpu, a: u32, v: u16) {
-        c.bus.write16(a, v);
-    }
 
     pub(crate) fn b(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);
@@ -36481,12 +36185,6 @@ pub(crate) mod tests {
         c.pc = 0x0031_ff60;
         ee::s10::DLHeap_InitArena(c);
         assert_eq!(c.pc, TEST_RA as u32, "DLHeap_InitArena did not return");
-    }
-
-    /// A vtable slot_3 `{delta, fn}` at `vt + off`.
-    pub(crate) fn slot_3(c: &mut Cpu, vt: u32, off: u32, delta: i16, f: u32) {
-        h(c, vt + off, delta as u16);
-        w(c, vt + off + 4, f);
     }
 
     /// A NUL-terminated string_2 at `a`.
@@ -36573,12 +36271,6 @@ pub(crate) mod tests {
     // Net/online front-end states.
 
     pub(crate) const SEEDS_11: u32 = 40;
-
-    /// A vtable slot_5 `{delta, fn}` at `vt + off`.
-    pub(crate) fn slot_5(c: &mut Cpu, vt: u32, off: u32, delta: i16, f: u32) {
-        h(c, vt + off, delta as u16);
-        w(c, vt + off + 4, f);
-    }
 
     /// The zeroed BE-library singleton at `gp_11-0x1f04` (else the FE helpers walk
     /// into the lazy disc load).
@@ -36900,8 +36592,6 @@ pub(crate) mod tests {
     pub(crate) const OBJ_3: u32 = DATA;
 
     pub(crate) const OBJ2_3: u32 = DATA + 0x800;
-
-    pub(crate) const CHILD: u32 = DATA + 0x11000;
 
     pub(crate) const WORLD_5: u32 = DATA + 0x8_0000;
 

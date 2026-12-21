@@ -37,30 +37,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `cWorldCache_Free` (0x3a7e98).
-    pub const WORLD_CACHE_FREE: Callee = Callee {
-        addr: 0x003a_7e98,
-        f: ee::s13::f_003a7e98,
-    };
-
-    /// `MPEG2_Flush_Buffer` (0x3b1290).
-    pub const MPEG2_FLUSH_BUFFER: Callee = Callee {
-        addr: 0x003b_1290,
-        f: ee::s13::f_003b1290,
-    };
-
-    /// `MPEG2_Show_Bits` (0x3b1258).
-    pub const MPEG2_SHOW_BITS: Callee = Callee {
-        addr: 0x003b_1258,
-        f: ee::s13::f_003b1258,
-    };
-
-    /// `MPEG2_Flush_Buffer32` (0x3b1340).
-    pub const MPEG2_FLUSH_BUFFER32: Callee = Callee {
-        addr: 0x003b_1340,
-        f: ee::s13::f_003b1340,
-    };
-
     pub const SPCH_FIND_BANK_TYPE: Callee = Callee {
         addr: 0x003d_8330,
         f: ee::s14::SPCH_FindBankType,
@@ -4234,35 +4210,6 @@ pub(crate) mod wipeout_input {}
 // ---------------------------------------------------------------------------
 // RiderSpinSub_TryReverse (0x135be0)
 
-/// The shape of the small `SaveState` methods: `s->Write(this + off, size)`
-/// through the stream's vtable (+8), from a 0x10 frame returning to `ret`.
-/// 13 cycles.
-pub(crate) fn stream_write_member(c: &mut Cpu, off: u32, size: u64, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 13;
-        let frame = Frame::open(c, 0x10);
-        let stream = c.g[A1][0];
-        c.g[A3][0] = stream;
-        frame.save_ra(c, 0);
-        c.g[A1][0] = if off == 0 {
-            c.g[A0][0]
-        } else {
-            sx((c.g[A0][0] as u32).wrapping_add(off))
-        };
-        c.g[A2][0] = size;
-        let vt = c.lw(stream as u32);
-        c.g[V1][0] = vt;
-        let delta = c.lh((vt as u32).wrapping_add(0x8));
-        let write = c.lw((vt as u32).wrapping_add(0xc));
-        c.g[V0][0] = write;
-        c.g[A0][0] = sx((stream as u32).wrapping_add(delta as u32));
-        call_ptr(c, write as u32, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // RiderSpinSub_Enter (0x133128)
 
@@ -5236,8 +5183,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
-
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -5252,11 +5197,6 @@ pub(crate) mod tests {
 
     // ---------------------------------------------------- AI setup/teardown
 
-    /// The song instance / process / block a wrapper loads from its object.
-    pub(crate) const CHILD: u32 = DATA + 0x1000;
-
-    pub(crate) const SEEDS_2: u32 = 40;
-
     /// The lazily built BELibrary singleton (`gp - 0x1f04`): a zeroed dummy so
     /// the file/allocator paths fail fast instead of waiting on the disc.
     pub(crate) fn be_library(c: &mut Cpu) {
@@ -5270,28 +5210,6 @@ pub(crate) mod tests {
     // ------------------------------------------------- rider metrics and AI
 
     // ----------------------------------------------------------- rider gate
-
-    pub(crate) fn rng(seed: u32, salt: u64) -> Rng {
-        Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64) << 8) ^ salt)
-    }
-
-    /// Scrambled registers, game `gp`, a zeroed data area, and four pointers
-    /// into it. Enough for the pure leaves (loads/stores within `DATA`).
-    pub(crate) fn leaf_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = rng(seed, salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        for i in 0..0x400 {
-            c.bus.write32(DATA + i * 4, r.next_u32());
-        }
-        for i in 0..4 {
-            c.g[[A0, A1, A2, A3][i]][0] = (DATA + (r.next_u32() & 0x3f0)) as u64;
-        }
-    }
-
-    pub(crate) fn leaf(gen: GuestFn, hand: GuestFn, salt: u64) {
-        check(gen, hand, SEEDS, &|c, seed| leaf_setup(c, seed, salt));
-    }
 
     /// A test machine with fake call/jump-out/syscall hooks.
     pub(crate) fn fake_check(
@@ -5308,10 +5226,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------ RiderWipeoutSub anim selectors
 
-    pub(crate) fn w16(c: &mut Cpu, a: u32, v: u16) {
-        c.bus.write16(a, v);
-    }
-
     // ------------------------------------------------------------------
     // Wave 36, batch 2.
 
@@ -5324,11 +5238,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------ rider finish line
 
     // --------------------------------------------------- rider wipeout phase
-
-    /// A float bit pattern in [-range, range).
-    pub(crate) fn uf(r: &mut Rng, range: f32) -> u32 {
-        r.f32(range)
-    }
 
     /// Every compared state must match: hard, caller-saved (`soft`) and LO/HI.
     pub(crate) fn strict(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
@@ -5361,34 +5270,9 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------ rider wipeout
 
-    pub(crate) fn oc258_w32(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
-    }
-
     // (fakes imported above)
 
     // --------------------------------------------------- RiderSpinSub_TryReverse
-
-    /// A stream whose vtable `Write` (+8) is a fake (logs the registers,
-    /// sometimes unwinds); `this` comes with junk upper bits on some seeds.
-    pub(crate) fn stream_save_setup(c: &mut Cpu, seed: u32, entry: u32) {
-        const ME: u32 = DATA;
-        const STREAM: u32 = DATA + 0x100;
-        const VT: u32 = DATA + 0x200;
-        let mut r = machine(c, seed, entry as u64, 1);
-        c.pc = entry;
-        c.bus.write32(STREAM, VT);
-        c.bus.write16(VT + 8, (r.next_u32() % 0x20) as u16 & !3);
-        c.bus.write32(VT + 0xc, FAKE);
-        c.g[A0][0] = if seed % 4 == 0 {
-            (r.next_u32() as u64) << 32 | ME as u64
-        } else {
-            sx(ME)
-        };
-        c.g[A1][0] = sx(STREAM);
-    }
-
-    use std::ptr::addr_of_mut;
 
     // ------------------------------------------- ModObj_AddParticleModifier
 
@@ -5607,123 +5491,6 @@ pub(crate) mod tests {
         };
     }
     pub(crate) use oc432_fake;
-
-    /// Control words of the callee fakes, in the test machine's own RAM: the gate
-    /// (a fake does nothing unless the fixture wrote the magic), the bump allocator.
-    pub(crate) const OC434_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC434_MAGIC: u32 = 0x0c43_4a11;
-
-    /// Next address the allocator fakes hand out (word at `OC434_CTRL + 8`, 0: the start).
-    pub(crate) const OC434_HEAP: u32 = DATA + 0x30_0000;
-
-    /// Bit mask of the sections `cWorldCache_StreamerIsSectionUnloaded` calls unloaded.
-    pub(crate) const OC434_UNLOADED: u32 = OC434_CTRL + 0x10;
-
-    /// Post-call hooks of the fakes: `(machine, return address, a0, a1)` before the
-    /// fake clobbered the argument registers.
-    pub(crate) fn oc434_plain(_c: &mut Cpu, _ra: u32, _a0: u32, _a1: u32) {}
-
-    /// An allocator: a fresh zeroed block from the bump heap (a0 = size).
-    pub(crate) fn oc434_bump(c: &mut Cpu, ra: u32, size: u32, _a1: u32) {
-        if c.pc != ra {
-            return;
-        }
-        let mut p = c.bus.read32(OC434_CTRL + 8);
-        if p == 0 {
-            p = OC434_HEAP;
-        }
-        c.g[V0][0] = p as u64;
-        let size = (size.min(0x10_0000) + 0xff) & !0xff;
-        c.bus.write32(OC434_CTRL + 8, p + size.max(0x100));
-    }
-
-    /// A call that fails (returns 0).
-    pub(crate) fn oc434_zero(c: &mut Cpu, ra: u32, _a0: u32, _a1: u32) {
-        if c.pc == ra {
-            c.g[V0][0] = 0;
-        }
-    }
-
-    /// `StreamerIsSectionUnloaded(table, i)`: bit `i` of the fixture's mask.
-    pub(crate) fn oc434_unloaded(c: &mut Cpu, ra: u32, _a0: u32, section: u32) {
-        if c.pc == ra {
-            c.g[V0][0] = ((c.bus.read32(OC434_UNLOADED) >> (section & 31)) & 1) as u64;
-        }
-    }
-
-    /// Gated fakes in the override slots of callees that already have a hand port
-    /// (each logs its call like `difftest::fakes::fake`; the gate is off in every
-    /// other test of the binary, where the slot runs what it held before).
-    macro_rules! oc434_gated {
-        ($($fake:ident => $addr:literal, $slot:path, $generated:path, $post:path;)*) => {
-            $(
-                pub(crate) fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC434_CTRL) != OC434_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $generated);
-                    }
-                    let ra = c.g[RA][0] as u32;
-                    let (a0, a1) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
-                    fakes::fake(c, $addr, ra);
-                    $post(c, ra, a0, a1);
-                }
-            )*
-
-            pub(crate) fn oc434_install_fakes() {
-                $( fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake)); )*
-            }
-        };
-    }
-
-    oc434_gated! {
-        oc434_fake_new => 0x0031_7e30, ee::s10::OVERRIDE_00317E30, ee::s10::f_00317e30__generated, oc434_bump;
-        oc434_fake_alloc => 0x0031_7d70, ee::s10::OVERRIDE_00317D70, ee::s10::f_00317d70__generated, oc434_bump;
-        oc434_fake_free => 0x0031_7e98, ee::s10::OVERRIDE_00317E98, ee::s10::f_00317e98__generated, oc434_plain;
-        oc434_fake_be_instance => 0x0014_dc80, ee::s01::OVERRIDE_0014DC80, ee::s01::f_0014dc80__generated, oc434_plain;
-        oc434_fake_be_interface => 0x0014_dd58, ee::s01::OVERRIDE_0014DD58, ee::s01::f_0014dd58__generated, oc434_plain;
-        oc434_fake_human_rider => 0x0014_6e98, ee::s01::OVERRIDE_00146E98, ee::s01::f_00146e98__generated, oc434_plain;
-        oc434_fake_character => 0x0014_7398, ee::s01::OVERRIDE_00147398, ee::s01::f_00147398__generated, oc434_plain;
-        oc434_fake_alt_character => 0x0014_7410, ee::s01::OVERRIDE_00147410, ee::s01::f_00147410__generated, oc434_plain;
-        oc434_fake_clear_new_rewards => 0x0015_a510, ee::s01::OVERRIDE_0015A510, ee::s01::f_0015a510__generated, oc434_plain;
-        oc434_fake_find_rider => 0x0014_a130, ee::s01::OVERRIDE_0014A130, ee::s01::f_0014a130__generated, oc434_plain;
-        oc434_fake_rider_character => 0x0014_a080, ee::s01::OVERRIDE_0014A080, ee::s01::f_0014a080__generated, oc434_plain;
-        oc434_fake_next_points => 0x0015_8be0, ee::s01::OVERRIDE_00158BE0, ee::s01::f_00158be0__generated, oc434_plain;
-        oc434_fake_next_collectible => 0x0015_8c80, ee::s01::OVERRIDE_00158C80, ee::s01::f_00158c80__generated, oc434_plain;
-        oc434_fake_next_mission => 0x0015_8d58, ee::s01::OVERRIDE_00158D58, ee::s01::f_00158d58__generated, oc434_plain;
-        oc434_fake_layer_anim => 0x0031_2aa0, ee::s10::OVERRIDE_00312AA0, ee::s10::f_00312aa0__generated, oc434_plain;
-        oc434_fake_play_anim => 0x0031_28e8, ee::s10::OVERRIDE_003128E8, ee::s10::f_003128e8__generated, oc434_plain;
-        oc434_fake_hud_number => 0x0011_7b88, ee::s00::OVERRIDE_00117B88, ee::s00::f_00117b88__generated, oc434_plain;
-        oc434_fake_update_anim_speed => 0x0012_e528, ee::s00::OVERRIDE_0012E528, ee::s00::f_0012e528__generated, oc434_plain;
-        oc434_fake_crowd_reset => 0x0022_92e0, ee::s05::OVERRIDE_002292E0, ee::s05::f_002292e0__generated, oc434_plain;
-        oc434_fake_world_state_stream => 0x0026_d5e8, ee::s07::OVERRIDE_0026D5E8, ee::s07::f_0026d5e8__generated, oc434_plain;
-        oc434_fake_snapshot_list => 0x0026_e5a8, ee::s07::OVERRIDE_0026E5A8, ee::s07::f_0026e5a8__generated, oc434_plain;
-        oc434_fake_highlight_slot => 0x0027_2288, ee::s07::OVERRIDE_00272288, ee::s07::f_00272288__generated, oc434_plain;
-        oc434_fake_replay_state => 0x0026_f4a0, ee::s07::OVERRIDE_0026F4A0, ee::s07::f_0026f4a0__generated, oc434_plain;
-        oc434_fake_free_info => 0x0027_5cd0, ee::s07::OVERRIDE_00275CD0, ee::s07::f_00275cd0__generated, oc434_plain;
-        oc434_fake_find_bank => 0x0028_36d8, ee::s07::OVERRIDE_002836D8, ee::s07::f_002836d8__generated, oc434_plain;
-        oc434_fake_parser_ctor => 0x0032_1428, ee::s10::OVERRIDE_00321428, ee::s10::f_00321428__generated, oc434_plain;
-        oc434_fake_stream_reset => 0x003a_6ed8, ee::s13::OVERRIDE_003A6ED8, ee::s13::f_003a6ed8__generated, oc434_plain;
-        oc434_fake_section_table_dtor => 0x003a_7d80, ee::s13::OVERRIDE_003A7D80, ee::s13::f_003a7d80__generated, oc434_plain;
-        oc434_fake_section_unloaded => 0x003a_9890, ee::s13::OVERRIDE_003A9890, ee::s13::f_003a9890__generated, oc434_unloaded;
-        oc434_fake_world_memman_dtor => 0x003a_7aa8, ee::s13::OVERRIDE_003A7AA8, ee::s13::f_003a7aa8__generated, oc434_plain;
-        oc434_fake_free_section_allocator => 0x003a_7b98, ee::s13::OVERRIDE_003A7B98, ee::s13::f_003a7b98__generated, oc434_plain;
-        oc434_fake_queue_close => 0x003d_d5a0, ee::s14::OVERRIDE_003DD5A0, ee::s14::f_003dd5a0__generated, oc434_zero;
-        oc434_fake_queue_open => 0x003d_d4e8, ee::s14::OVERRIDE_003DD4E8, ee::s14::f_003dd4e8__generated, oc434_zero;
-    }
-
-    pub(crate) fn oc434_w(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(addr, v);
-    }
-
-    /// Scrambled machine with the fakes on, `pc` at the function's entry; at most
-    /// `calls` fake calls, one of which may unwind.
-    pub(crate) fn oc434_setup(c: &mut Cpu, seed: u32, salt: u64, calls: u32, entry: u32) -> Rng {
-        oc434_install_fakes();
-        let r = machine(c, seed, salt, calls);
-        c.bus.write32(OC434_CTRL, OC434_MAGIC);
-        c.pc = entry;
-        r
-    }
 
     fn ai_create_players_typed(c: &mut Cpu) {
         let this = c.g[A0][0] as u32;

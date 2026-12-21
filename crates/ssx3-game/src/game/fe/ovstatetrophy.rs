@@ -2500,7 +2500,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::LOG_RESULTS;
     use crate::difftest::fill;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
@@ -2629,15 +2628,6 @@ pub(crate) mod tests {
     // RaceProgress_UpdateRider -------------------------------------------
 
     // -------------------------------------------------------- lobby pages
-
-    /// A float word for `HUDMeter_SetRect`'s inputs: edge cases and ordinary values.
-    pub(crate) fn oc770_float(r: &mut Rng) -> u32 {
-        if r.next_u32() % 3 == 0 {
-            r.edge_f32()
-        } else {
-            r.f32(300.0)
-        }
-    }
 
     #[test]
     fn ov_screen_read_private_message_set_message_text_matches() {

@@ -90,21 +90,6 @@ pub(crate) mod tests {
 
     pub(crate) const SEEDS: u32 = 120;
 
-    /// A per-function RNG (the address keeps the functions' seeds apart).
-    pub(crate) fn rng(tag: u32, seed: u32) -> Rng {
-        Rng(0x9e37_79b9_7f4a_7c15 ^ ((tag as u64) << 20) ^ seed as u64)
-    }
-
-    /// A 64-bit value whose low half is small (indices, ids) and whose upper
-    /// half is junk on odd seeds, so 64-bit compares are exercised.
-    pub(crate) fn mixed(r: &mut Rng, seed: u32, low: u32) -> u64 {
-        if seed % 2 == 0 {
-            low as u64
-        } else {
-            ((r.next_u32() as u64) << 32) | low as u64
-        }
-    }
-
     // ---------------------------------------------------------------- sound
 
     // ---------------------------------------------------------------- sound
@@ -421,12 +406,6 @@ pub(crate) mod tests {
     /// Forces the result of the `n`th fake call.
     pub(crate) fn oc782_force(c: &mut Cpu, n: u32, value: u32) {
         c.bus.write32(fakes::LOG_RESULTS + 4 * n, value);
-    }
-
-    pub(crate) fn oc817_leaf_setup(c: &mut Cpu, seed: u32) {
-        let mut r = machine(c, seed, 0x817, 0);
-        c.g[A0][0] = sx(fakes::ptr(&mut r));
-        c.g[RA][0] = sx(0x0020_0000 + 0x10 * seed);
     }
 
     use crate::difftest::fresh;
