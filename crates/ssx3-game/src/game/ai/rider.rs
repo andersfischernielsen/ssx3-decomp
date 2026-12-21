@@ -98,19 +98,9 @@ pub(crate) mod callee {
         f: ee::s07::BuddyMan_GetRosterEntry,
     };
 
-    pub const CODEC_POP_FREE_FRAME: Callee = Callee {
-        addr: 0x003b_10d0,
-        f: ee::s13::PS2_SONY_CODEC_INTERNAL_PopFreeFrame,
-    };
-
     pub const MPEG2_GET_BITS: Callee = Callee {
         addr: 0x003b_1300,
         f: ee::s13::MPEG2_Get_Bits,
-    };
-
-    pub const MPEG2_MARKER_BIT: Callee = Callee {
-        addr: 0x003b_2360,
-        f: ee::s13::MPEG2_marker_bit,
     };
 
     pub const WORLD_CACHE_RESET: Callee = Callee {

@@ -2745,11 +2745,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------- memcard
 
-    /// A real function that returns 0 when its `+4` word is 0
-    /// (`LocStringTable_ResolveString` over a zeroed object): used as a vtable
-    /// slot_4 when a zero result drives a branch.
-    pub(crate) const RET0: u32 = 0x002c_6dc0;
-
     // -------------------------------------------- memory-card format states
 
     // ------------------------------------------------------ song allocation

@@ -175,16 +175,6 @@ pub(crate) mod callee {
         addr: 0x002c_2580,
         f: ee::s08::f_002c2580,
     };
-
-    pub const SECTION_ALLOCATOR_DTOR: Callee = Callee {
-        addr: 0x003a_77d0,
-        f: ee::s13::f_003a77d0,
-    };
-
-    pub const STREAM_FILE_RELEASE_CHUNK: Callee = Callee {
-        addr: 0x003e_13e8,
-        f: ee::s14::f_003e13e8,
-    };
 }
 
 /// The monitor slots `PATH_PlatRefreshStatus` walks (`D_004D3E98`, 24

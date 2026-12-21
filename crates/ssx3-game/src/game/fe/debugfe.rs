@@ -5604,10 +5604,6 @@ pub(crate) mod tests {
     /// The object most fixtures live at.
     pub(crate) const OBJ: u32 = DATA + 0x1000;
 
-    pub(crate) fn w(c: &mut Cpu, at: u32, v: u32) {
-        c.bus.write32(at, v);
-    }
-
     // ------------------------------------------------------------- keyboard
 
     // ------------------------------------------------------- menus / audio

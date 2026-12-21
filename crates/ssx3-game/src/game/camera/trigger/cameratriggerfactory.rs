@@ -740,8 +740,6 @@ pub(crate) mod callee {
 
     // Cross-shard calls the generator emitted through the function table.
 
-    pub const STREAM_FILE_QUEUE_RANGE: u32 = 0x003e_0c88;
-
     pub const LOBBY_API_SEND: u32 = 0x003e_8b10;
 
     pub const SERIALIZE_READ_U32: u32 = 0x002d_2510;

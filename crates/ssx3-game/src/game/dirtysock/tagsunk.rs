@@ -398,11 +398,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317d70,
     };
 
-    pub const CW_SCRIPT_CACHE_ALLOC: Callee = Callee {
-        addr: 0x003a_c800,
-        f: ee::s13::f_003ac800,
-    };
-
     pub const CSETUP_MAN_SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
         f: ee::s07::f_00264be8,
@@ -436,16 +431,6 @@ pub(crate) mod callee {
     // Called through the function table (`call_indirect` in the original).
 
     pub const LOBBY_API_ADD_REQUEST: u32 = 0x003e_8b10;
-
-    pub const RCMP_DECODE_FRAME: Callee = Callee {
-        addr: 0x003b_0600,
-        f: ee::s13::f_003b0600,
-    };
-
-    pub const RCMP_FRAME_NUMBER: Callee = Callee {
-        addr: 0x003b_0580,
-        f: ee::s13::f_003b0580,
-    };
 
     pub const LOBBY_MAN_DISCONNECT: Callee = Callee {
         addr: 0x0025_b800,
@@ -11388,8 +11373,6 @@ pub(crate) mod tests {
         }
         c.bus.write8(at_3 + text.len() as u32, 0);
     }
-
-    pub(crate) const DST: u32 = DATA + 0x5000;
 
     pub(crate) const LIST: u32 = DATA + 0x7000;
 

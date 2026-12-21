@@ -44,11 +44,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const RCMP_DECODER_RELEASE_CODEC: Callee = Callee {
-        addr: 0x003b_0538,
-        f: ee::s13::RCMP_DECODER_ReleaseCodec,
-    };
-
     pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {
         addr: 0x0016_c628,
         f: ee::s02::ActiveCameraTriggerList_Clear,
@@ -4534,17 +4529,6 @@ pub(crate) mod tests {
 
     pub(crate) fn oc433_slot(addr: u32) -> u32 {
         OC433_FORCE + ((addr >> 2) % 0x3fd) * 0x40
-    }
-
-    /// Force the results (`v0`, sign-extended) of the successive calls of fake
-    /// callee `addr` (the last value repeats).
-    pub(crate) fn oc433_force(c: &mut Cpu, addr: u32, vals: &[i32]) {
-        let s = oc433_slot(addr);
-        c.bus.write32(s, vals.len() as u32);
-        c.bus.write32(s + 4, 0);
-        for (i, v) in vals.iter().enumerate() {
-            c.bus.write32(s + 8 + 4 * i as u32, *v as u32);
-        }
     }
 
     /// A fake callee: log (`fakes::fake`), then the forced result if any.

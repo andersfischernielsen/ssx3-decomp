@@ -770,34 +770,8 @@ pub(crate) mod tests {
     pub(crate) use crate::game::wscript::wscriptman::tests::w as w_7;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // ------------------------------------------------------- strings
-
-    /// Call a generated helper as a setup step (arguments in a0..t1).
-    pub(crate) fn step(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = TEST_RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, TEST_RA, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
-
-    /// The main heap's arena over 256 KiB of test RAM.
-    pub(crate) fn alloc_ready(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        c.g[GP][0] = GAME_GP as u64;
-        step(
-            c,
-            0x0031_ff60,
-            ssx3_ee::s10::f_0031ff60,
-            &[MEM_HEAP as u64, (DATA + 0x1_0000) as u64, 0x4_0000],
-        );
-        c.bus.write32(GAME_GP + 0xdd8, 1); // size-class pools ready
-    }
 
     // ------------------------------------------------------------------
     // Bx strings and spheres.

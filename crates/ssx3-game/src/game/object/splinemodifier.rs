@@ -12,7 +12,6 @@ use crate::call::Frame;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 
 pub(crate) use crate::game::render::lightman::addu;
 pub(crate) use crate::game::render::lightman::gp;
@@ -381,20 +380,6 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // MultiSplineModifier_Update.
-
-/// `lwc1 f, off(reg)`.
-#[inline]
-pub(crate) fn lwc1_r(c: &mut Cpu, f: usize, reg: usize, off: u32) {
-    let a = low(c, reg).wrapping_add(off);
-    c.lwc1(f, a);
-}
-
-/// `swc1 f, off(reg)`.
-#[inline]
-pub(crate) fn swc1_r(c: &mut Cpu, f: usize, reg: usize, off: u32) {
-    let a = low(c, reg).wrapping_add(off);
-    c.swc1(f, a);
-}
 
 // ---------------------------------------------------------------------------
 // Spline modifier.

@@ -10,16 +10,11 @@ use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::Src;
-use ssx3_ee_rt::vu0::W;
 
-use ssx3_ee_rt::vu0::Y;
-use ssx3_ee_rt::vu0::Z;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -48,11 +43,6 @@ pub(crate) mod callee {
     pub const MULTIPARTICLE_CTOR: Callee = Callee {
         addr: 0x0035_7e80,
         f: ee::s11::f_00357e80,
-    };
-
-    pub const CHUNK_RESOLVE_RELOCATE_DMA: Callee = Callee {
-        addr: 0x003a_c358,
-        f: ee::s13::f_003ac358,
     };
 
     pub const PATH_DATA_READ_FLOAT_3: Callee = Callee {
@@ -85,31 +75,7 @@ pub(crate) mod path {}
 
 pub(crate) mod cursor {}
 
-pub(crate) mod addr {
-
-    /// `operator delete`.
-    pub const MEM_MAN_FREE: u32 = 0x0031_7e50;
-
-    /// `cMemMan_free`.
-    pub const MEM_MAN_FREE_NOSIZE: u32 = 0x0031_7e98;
-}
-
-/// The inlined 4-component dot product: `lqc2 vf3, a; lqc2 vf5, b;
-/// vaddw.x vf6, vf0, vf0w (1); vmul vf4, vf3, vf5; vaddy.x/vmaddz.x/
-/// vmaddw.x` (x + y + z + w into vf4.x); `qmfc2 rt, vf4`. Returns the dot
-/// (x lane) bits as left in `rt`.
-#[inline(always)]
-pub(crate) fn vdot4(c: &mut Cpu, a: u32, b: u32, rt: usize) -> FpuF32 {
-    c.lqc2(3, a);
-    c.lqc2(5, b);
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    c.qmfc2(rt, 4);
-    FpuF32(c.g[rt][0] as u32)
-}
+pub(crate) mod addr {}
 
 // ---------------------------------------------------------------------------
 // Path_QueryEvents.

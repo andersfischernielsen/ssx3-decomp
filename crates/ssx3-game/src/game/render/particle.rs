@@ -61,26 +61,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const POINT_BOX_DISTANCE: Callee = Callee {
-        addr: 0x003a_9e50,
-        f: ee::s13::cWorldCache_PointBoxDistance,
-    };
-
-    pub const IS_HULL_RESIDENT: Callee = Callee {
-        addr: 0x003a_8618,
-        f: ee::s13::cWorldCache_IsHullResident,
-    };
-
-    pub const REQUEST_HULL: Callee = Callee {
-        addr: 0x003a_8448,
-        f: ee::s13::cWorldCache_RequestHull,
-    };
-
-    pub const STREAMER_UPDATE_VIEW_NODE: Callee = Callee {
-        addr: 0x003a_a028,
-        f: ee::s13::cWorldCache_StreamerUpdateViewNode,
-    };
-
     pub const HUD_DRAW_PANEL_SEGMENT: Callee = Callee {
         addr: 0x0021_ea00,
         f: ee::s05::HUD_DrawPanelSegment,
@@ -166,16 +146,6 @@ pub(crate) mod callee {
     pub const IRRADIANCE_ADD: u32 = 0x0038_9730;
 
     // Graphics (shard 12).
-
-    pub const BUILTIN_DELETE_4: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::__builtin_delete,
-    };
-
-    pub const CPS2_CHUNK_RESOLVE_DTOR_STUB: Callee = Callee {
-        addr: 0x003a_ae60,
-        f: ee::s13::cPS2ChunkResolve_DtorStub,
-    };
 
     pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
         addr: 0x0016_2318,
@@ -8075,7 +8045,7 @@ pub(crate) mod tests {
     use crate::difftest::fill;
 
     use crate::difftest::put_words;
-    use crate::difftest::scramble;
+
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -8104,14 +8074,6 @@ pub(crate) mod tests {
     /// A float in [lo, hi).
     pub(crate) fn uf(r: &mut Rng, lo: f32, hi: f32) -> f32 {
         lo + (r.next_u32() as f32 / u32::MAX as f32) * (hi - lo)
-    }
-
-    /// Scrambled registers and the game's gp.
-    pub(crate) fn base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64) << 8 ^ salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        r
     }
 
     pub(crate) fn put_vec3(c: &mut Cpu, r: &mut Rng, at: u32, lo: f32, hi: f32) {

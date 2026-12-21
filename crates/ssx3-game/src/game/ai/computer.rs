@@ -76,11 +76,7 @@ pub(crate) mod g {}
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
 pub(crate) mod table {
 
-    pub const DELETE: u32 = 0x0031_7e50;
-
     pub const EA_MEM_FREE: u32 = 0x0031_7e98;
-
-    pub const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 
     pub const STR_HASH: u32 = 0x0031_7670;
 }

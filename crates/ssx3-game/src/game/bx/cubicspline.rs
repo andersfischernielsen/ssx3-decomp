@@ -89,33 +89,6 @@ pub(crate) mod callee {
         addr: 0x0031_fc20,
         f: ee::s10::DLHeap_Mallinfo,
     };
-
-    /// `MPEG2_Initialize_Buffer` (`0x003b1228`).
-    pub(crate) const MPEG2_INITIALIZE_BUFFER: Callee = Callee {
-        addr: 0x003b_1228,
-        f: ee::s13::MPEG2_Initialize_Buffer,
-    };
-
-    /// `MPEG2_Get_Hdr` (`0x003b13d8`).
-    pub(crate) const MPEG2_GET_HDR: Callee = Callee {
-        addr: 0x003b_13d8,
-        f: ee::s13::MPEG2_Get_Hdr,
-    };
-
-    /// `PS2_SONY_CODEC_INTERNAL_InitFrame` (`0x003b07f8`).
-    pub(crate) const SONY_CODEC_INIT_FRAME: Callee = Callee {
-        addr: 0x003b_07f8,
-        f: ee::s13::PS2_SONY_CODEC_INTERNAL_InitFrame,
-    };
-
-    /// `sceMpegInit` (`0x00402708`), through the function table.
-    pub(crate) const SCE_MPEG_INIT: u32 = 0x0040_2708;
-
-    /// `sceMpegCreate` (`0x004027b8`), through the function table.
-    pub(crate) const SCE_MPEG_CREATE: u32 = 0x0040_27b8;
-
-    /// `sceMpegAddCallback` (`0x00402c08`), through the function table.
-    pub(crate) const SCE_MPEG_ADD_CALLBACK: u32 = 0x0040_2c08;
 }
 
 // ---------------------------------------------------------------------------
@@ -520,12 +493,6 @@ pub(crate) mod tests {
 
     driven!(gen_init_pool512, ee::s10::f_00320270__generated);
 
-    /// Matches-test setup: `seed % 9` the mode, `seed / 9 % 2` the heap
-    /// word source, `seed / 18 % 2` the lock bit. All four walk
-    /// directions, the FP-plain arm, split/no-split, the empty walk and
-    /// the negative size.
-    use crate::difftest::fakes::FAKE;
-
     driven!(gen_mem_heap_alloc_aligned, ee::s06::f_00252a10__generated);
 
     use crate::difftest::elf_image;
@@ -561,61 +528,6 @@ pub(crate) mod tests {
     // ----- DLHeap_Mallinfo ---------------------------------------------------
 
     driven!(dlheap_mallinfo_gen, ee::s10::f_0031fc20__generated);
-
-    /// The video free hook the dtor calls through (`0x510000 - 0x6bcc`).
-    pub(crate) const DTOR_FREE_HOOK: u32 = 0x0050_9434;
-
-    /// Link `n` nodes (0x40 apart from `first`) into the circular list
-    /// whose head is `head`; each node's frame word at -4 is null so the
-    /// real `FreeFrame` skips its SHP free.
-    pub(crate) fn dtor_list(c: &mut Cpu, head: u32, first: u32, n: u32) {
-        let nodes: Vec<u32> = (0..n).map(|i| first + 0x40 * i).collect();
-        let ring: Vec<u32> = std::iter::once(head).chain(nodes.iter().copied()).collect();
-        for (i, &x) in ring.iter().enumerate() {
-            let next = if i + 1 < ring.len() {
-                ring[i + 1]
-            } else {
-                head
-            };
-            let prev = if i == 0 {
-                *ring.last().unwrap()
-            } else {
-                ring[i - 1]
-            };
-            c.bus.write32(x, next);
-            c.bus.write32(x + 4, prev);
-        }
-        for &x in &nodes {
-            c.bus.write32(x - 4, 0);
-        }
-    }
-
-    /// The dtor fixture: the `+0x2c` buffer and `+0x78` IPU words (null or
-    /// live, freed through the hook), the self-free flag in `a1`, and 0-2
-    /// live nodes on each of the `+0x18` and `+0x20` frame lists, all
-    /// chosen by separate seed digits.
-    pub(crate) fn dtor_fixture(c: &mut Cpu, seed: u32) {
-        const CTX: u32 = DATA + 0x100;
-        for i in 0..0x30u32 {
-            c.bus.write32(CTX + 4 * i, 0x5555_0000 + i);
-        }
-        c.bus
-            .write32(CTX + 0x2c, if seed % 2 == 0 { 0 } else { DATA + 0x3000 });
-        c.bus.write32(
-            CTX + 0x78,
-            if (seed / 2) % 2 == 0 {
-                0
-            } else {
-                DATA + 0x3100
-            },
-        );
-        dtor_list(c, CTX + 0x18, DATA + 0x1000, (seed / 8) % 3);
-        dtor_list(c, CTX + 0x20, DATA + 0x1800, (seed / 24) % 3);
-        c.bus.write32(DTOR_FREE_HOOK, FAKE);
-        c.g[A0][0] = CTX as u64;
-        c.g[A1][0] = ((seed / 4) % 2) as u64;
-        c.pc = 0x003b_09a0;
-    }
 
     driven!(init_gen, ee::s10::f_0031e260__generated);
 
