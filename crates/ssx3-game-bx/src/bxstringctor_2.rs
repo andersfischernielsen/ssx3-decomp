@@ -1,0 +1,1795 @@
+//! `bxstringctor_2` (BX library), native (`docs/plans/single-loop.md`, cluster n29, list
+//! `list-n29-bx-bxstringctor-2`): the message-11/12/13 setup-man posters, the two net-event
+//! clone nodes, the path field readers, the marker-boundary clamp, the reversed event queries,
+//! the path direction/closest-point/bounds helpers and the segment reader.
+//!
+//! Guest layouts stay at their original addresses and offsets: the setup manager at
+//! `gp - 0xc8` with its list head at `+0xf0`, the message/list nodes allocated by
+//! `cMemMan_alloc`, the path records (`+8` count, `+0xc/+0x10/+0x14` start, `+0x18` segments,
+//! `+0x38` base time), the marker list (`+0` count, `+4` entries of 0x10 bytes) and the
+//! `.lit4` constants (`gp - 0x4a58`, `gp - 0x4a54`, `gp - 0x4a50`). Calls into code that is
+//! still register-level stay `call_full` calls by address with whole 64-bit argument lanes
+//! (same-unit callees included) so the call logs match the generated twins'.
+//!
+//! Floats: path arithmetic runs on [`FpuF32`] in the old FPU operation order; the closest-point
+//! vector math runs on [`VuF32`] lane by lane in the old VU0 macro order (the vector subtract,
+//! scale, add and the four-lane dot product). Not reproduced on purpose: cycle charges, guest
+//! stack frames and saved registers, incidental FPU/VU0 register leftovers, and stale argument
+//! registers for callees that ignore them. Kernel services: none.
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
+//! read back by typed code; the old register-level body stays in `ssx3-game`):
+//!
+//! - `Path_ReadEvent` (0x0026a378): its `0x40`-byte frame holds the 4-byte `key` at `frame+0`
+//!   written by legacy `PathData_ReadInt` (0x0026ba68) through `a0 = frame+0`, and the body
+//!   reads that word back for the 21-entry table lookup at `D_004453D0` (0x004453d0) before
+//!   reading the delta and two floats through `PathData_ReadInt`/`PathData_ReadFloat`. Frontier:
+//!   the 4-byte `key` at `frame+0`, between the first `PathData_ReadInt` call and the table
+//!   scan.
+
+use crate::abi::{arg, arg64, farg};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use crate::ps2f::{FpuF32, VuF32};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
+const PATH_DATA_READ_VEC3: u32 = 0x0026_ba48;
+const PATH_DATA_READ_INT: u32 = 0x0026_ba68;
+const PATH_DATA_READ_FLOAT: u32 = 0x0026_ba88;
+const PATH_QUERY_EVENTS: u32 = 0x0026_aa80;
+const PATH_GET_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
+const PATH_GET_LENGTH: u32 = 0x0026_ac48;
+const PATH_HAS_EVENT_IN_RANGE: u32 = 0x0026_ac88;
+
+// --- Guest data and field offsets. -------------------------------------------------------------
+
+/// `gp - 0xc8` holds the setup manager pointer; its list head is at `+0xf0`.
+const GP_SETUP_MANAGER_NEG: u32 = 0xc8;
+const MGR_LIST_HEAD: u32 = 0xf0;
+
+/// Setup-man message/list allocation names and shared flags.
+const ALLOC_FLAGS: u64 = 0x2000_0000;
+const ALLOC_MSG_NAME: u64 = 0x0048_0f18;
+const ALLOC_LIST_NAME: u64 = 0x0048_04a8;
+const ALLOC_NODE_NAME: u64 = 0x0048_0488;
+const ALLOC_MSG_SIZE: u32 = 0xc;
+const ALLOC_LIST_SIZE: u32 = 0xc;
+
+/// Message kinds and vtables.
+const MSG_KIND_FD: u64 = 0xfd;
+const MSG_KIND_FE: u64 = 0xfe;
+const VT_FD: u64 = 0x0048_13e0;
+const VT_FE: u64 = 0x0048_13c0;
+
+/// Path fields (`cTrackPath`/`cPath`).
+const PATH_COUNT: u32 = 0x08;
+const PATH_START_X: u32 = 0x0c;
+const PATH_START_Y: u32 = 0x10;
+const PATH_START_Z: u32 = 0x14;
+const PATH_SEGMENTS: u32 = 0x18;
+const PATH_BASE_TIME: u32 = 0x38;
+
+/// Marker/event range list (`{int count; Entry* entries}`; 0x10-byte entries).
+const RANGE_COUNT: u32 = 0x00;
+const RANGE_ENTRIES: u32 = 0x04;
+const RANGE_TYPE: u32 = 0x00;
+const RANGE_LO: u32 = 0x08;
+const RANGE_HI: u32 = 0x0c;
+const RANGE_STRIDE: u32 = 0x10;
+const PE_JUMP: u32 = 0x10;
+const PE_RESET_ZONE_START: u32 = 0x0c;
+const PE_RESET_ZONE_END: u32 = 0x0e;
+
+/// Path cursor (`Pos` quad at +0, `Param` at +0x10, `NodeID` at +0x14).
+const CURSOR_PARAM: u32 = 0x10;
+const CURSOR_NODE: u32 = 0x14;
+
+/// `.lit4` constants relative to `gp`.
+const GP_PATH_FAR: u32 = 0x4a58;
+const GP_PATH_FAR_FROM: u32 = 0x4a54;
+const GP_PATH_WINDOW: u32 = 0x4a50;
+
+/// Loop back-edge heads.
+const MARKER_LOOP_HEAD: u32 = 0x0026_9f60;
+const CLOSEST_POINT_LOOP_HEAD: u32 = 0x0026_a478;
+const CLOSEST_FROM_LOOP_HEAD: u32 = 0x0026_a6c8;
+const DIR_LOOP_HEAD: u32 = 0x0026_a8c0;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+#[inline]
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.lw(a) as u32)
+}
+
+#[inline]
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    c.sw(a, v.0 as u64);
+}
+
+fn rdq(c: &mut Cpu, a: u32) -> [VuF32; 4] {
+    let v = c.bus.read128(a);
+    [
+        VuF32(v as u32),
+        VuF32((v >> 32) as u32),
+        VuF32((v >> 64) as u32),
+        VuF32((v >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, q: [VuF32; 4]) {
+    let bits =
+        (q[0].0 as u128) | (q[1].0 as u128) << 32 | (q[2].0 as u128) << 64 | (q[3].0 as u128) << 96;
+    c.bus.write128(a, bits);
+}
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+fn vsub(a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+fn vadd(a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+/// `vmul` by a broadcast scalar.
+fn vscale(a: [VuF32; 4], s: VuF32) -> [VuF32; 4] {
+    [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
+}
+
+/// The old four-lane VU0 dot product: `vmul` product lanes, then `vaddy.x` into ACC,
+/// `vmaddz.x` with the `1.0` in vf6.x, and `vmaddw.x` into vf4.x.
+fn vdot4(a: [VuF32; 4], b: [VuF32; 4]) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+// --- cSetupMan_ClientRecvMsg11/12/13 (0x269b90 / 0x269c40 / 0x269cf0). -----------------------
+
+fn new_node(c: &mut Cpu, size: u32, name: u64) -> R<u32> {
+    let p = call_full(
+        c,
+        MEM_MAN_ALLOC,
+        [size as u64, name, ALLOC_FLAGS, 0, 0, 0, 0, 0],
+    )?;
+    Ok(p as u32)
+}
+
+/// Splice `list` after `head`, writing the message pointer at `list + 8`; returns the old
+/// body's final sign-extended `head` in `v0`.
+fn splice_after_head(c: &mut Cpu, head: u32, msg: u32, list: u32) -> R<u64> {
+    if list.wrapping_add(8) != 0 {
+        wr32(c, list.wrapping_add(8), msg);
+    }
+    wr32(c, list, head);
+    let next = rd32(c, head.wrapping_add(4));
+    wr32(c, list.wrapping_add(4), next);
+    let next_again = rd32(c, head.wrapping_add(4));
+    wr32(c, next_again, list);
+    wr32(c, head.wrapping_add(4), list);
+    Ok(sx(head))
+}
+
+/// Shared body of the three `cSetupMan_ClientRecvMsg1x` posters: write the payload into `*self`,
+/// allocate a `0xc`-byte `0xFD`/`0xFE` message, read the manager head, allocate the list node and
+/// splice it in. Returns `sx(head)`.
+fn client_recv_msg_node(
+    c: &mut Cpu,
+    self_ptr: u32,
+    payload: u32,
+    kind: u64,
+    vt: u64,
+    extra: u32,
+) -> R<u64> {
+    wr32(c, self_ptr, payload);
+    let msg = new_node(c, ALLOC_MSG_SIZE, ALLOC_MSG_NAME)?;
+    wr32(c, msg, kind as u32);
+    wr32(c, msg.wrapping_add(4), vt as u32);
+    wr32(c, msg.wrapping_add(8), extra);
+    let gp = c.g[GP][0] as u32;
+    let mgr = c.lw(gp.wrapping_sub(GP_SETUP_MANAGER_NEG)) as u32;
+    let head = c.lw(mgr.wrapping_add(MGR_LIST_HEAD)) as u32;
+    let list = new_node(c, ALLOC_LIST_SIZE, ALLOC_LIST_NAME)?;
+    splice_after_head(c, head, msg, list)
+}
+
+/// `void cSetupMan_ClientRecvMsg11(void* self, int payload)` (0x269b90): queue `0xFD` with
+/// `+8 = 0`.
+pub fn csetup_man_client_recv_msg11(c: &mut Cpu, self_ptr: u32, payload: u32) -> R<u64> {
+    client_recv_msg_node(c, self_ptr, payload, MSG_KIND_FD, VT_FD, 0)
+}
+
+/// `void cSetupMan_ClientRecvMsg12(void* self, int payload)` (0x269c40): queue `0xFE` with
+/// `+8 = 1`.
+pub fn csetup_man_client_recv_msg12(c: &mut Cpu, self_ptr: u32, payload: u32) -> R<u64> {
+    client_recv_msg_node(c, self_ptr, payload, MSG_KIND_FE, VT_FE, 1)
+}
+
+/// `void cSetupMan_ClientRecvMsg13(void* self, int payload)` (0x269cf0): queue `0xFE` with
+/// `+8 = 0`.
+pub fn csetup_man_client_recv_msg13(c: &mut Cpu, self_ptr: u32, payload: u32) -> R<u64> {
+    client_recv_msg_node(c, self_ptr, payload, MSG_KIND_FE, VT_FE, 0)
+}
+
+// --- NetEventFD_Clone / NetEventFE_Clone (0x269dc0 / 0x269e40). --------------------------------
+
+/// Shared clone body: allocate a `0xc`-byte node, read `self->value` at `+8` after the
+/// allocation, store kind/vtable/value and return the whole allocation pointer.
+fn net_event_clone(c: &mut Cpu, self_full: u64, kind: u64, vt: u64) -> R<u64> {
+    let node = call_full(
+        c,
+        MEM_MAN_ALLOC,
+        [
+            ALLOC_MSG_SIZE as u64,
+            ALLOC_NODE_NAME,
+            ALLOC_FLAGS,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let node_lo = node as u32;
+    let value = c.lw((self_full as u32).wrapping_add(8));
+    wr32(c, node_lo, kind as u32);
+    wr32(c, node_lo.wrapping_add(4), vt as u32);
+    c.sw(node_lo.wrapping_add(8), value);
+    Ok(node)
+}
+
+/// `sNode* NetEventFD_Clone(sNode* self)` (0x269dc0): a `0xFD` node carrying `self->value`.
+pub fn net_event_fd_clone(c: &mut Cpu, self_full: u64) -> R<u64> {
+    net_event_clone(c, self_full, MSG_KIND_FD, VT_FD)
+}
+
+/// `sNode* NetEventFE_Clone(sNode* self)` (0x269e40): a `0xFE` node carrying `self->value`.
+pub fn net_event_fe_clone(c: &mut Cpu, self_full: u64) -> R<u64> {
+    net_event_clone(c, self_full, MSG_KIND_FE, VT_FE)
+}
+
+// --- Path_ReadAIField (0x269ed8). -------------------------------------------------------------
+
+/// `void Path_ReadAIField(void* self, const void* src, int id)` (0x269ed8): read the int at
+/// `self + 0x38` for id 0x64 and at `self + 0x3c` for id 0x65; any other id does nothing and
+/// leaves `0x65` in `v0`. The call forwards the whole `src` lane and the incoming id.
+pub fn path_read_a_i_field(c: &mut Cpu, dst: u32, src_full: u64, id_full: u64) -> R<u64> {
+    if id_full == 0x64 {
+        let dst_addr = sx(dst.wrapping_add(0x38));
+        call_full(
+            c,
+            PATH_DATA_READ_INT,
+            [dst_addr, src_full, id_full, 0, 0, 0, 0, 0],
+        )
+    } else if id_full == 0x65 {
+        let dst_addr = sx(dst.wrapping_add(0x3c));
+        call_full(
+            c,
+            PATH_DATA_READ_INT,
+            [dst_addr, src_full, id_full, 0, 0, 0, 0, 0],
+        )
+    } else {
+        Ok(0x65)
+    }
+}
+
+// --- Path_FindMarkerBoundary (0x269f18). ------------------------------------------------------
+
+/// `Vec4* Path_FindMarkerBoundary(Vec4* out, void* path, const float* dist)` (0x269f18): scan
+/// the 0x10-byte event entries overlapping the current distance, update the upper/lower clamps
+/// for the jump/reset-zone types against `dist + 50.0f`, write the chosen distance back (the
+/// upper clamp when `lo == *dist`, otherwise `lo`), then evaluate the path with
+/// `Path_GetPointAtDistance(out, path, 0)` at that distance and return the whole `out`.
+pub fn path_find_marker_boundary(
+    c: &mut Cpu,
+    out_full: u64,
+    path_full: u64,
+    dist_ptr: u32,
+) -> R<u64> {
+    let path = path_full as u32;
+    let fifty = FpuF32(0x4248_0000);
+    let t_in = rdf(c, dist_ptr);
+    let count = c.lw(path.wrapping_add(RANGE_COUNT));
+    let mut upper = t_in + fifty;
+    let mut lower = upper;
+    if (count as i64) > 0 {
+        let mut entries = c.lw(path.wrapping_add(RANGE_ENTRIES)) as u32;
+        let mut remaining = count;
+        loop {
+            let lo = rdf(c, entries.wrapping_add(RANGE_LO));
+            if !t_in.lt(lo) {
+                let hi = rdf(c, entries.wrapping_add(RANGE_HI));
+                if !hi.lt(t_in) {
+                    let ty = rd32(c, entries.wrapping_add(RANGE_TYPE));
+                    if ty == PE_JUMP {
+                        upper = hi.max(upper);
+                    } else if ty == PE_RESET_ZONE_START {
+                        lower = lo.min(lower);
+                    } else if ty == PE_RESET_ZONE_END {
+                        lower = hi.max(lower);
+                    }
+                }
+            }
+            remaining = sx((remaining as u32).wrapping_sub(1));
+            entries = sx(entries.wrapping_add(RANGE_STRIDE)) as u32;
+            if remaining == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, MARKER_LOOP_HEAD);
+            }
+        }
+    }
+    let now = rdf(c, dist_ptr);
+    let chosen = if lower.eq_s(now) { upper } else { lower };
+    wrf(c, dist_ptr, chosen);
+    c.f[12] = chosen.0;
+    call_full(
+        c,
+        PATH_GET_POINT_AT_DISTANCE,
+        [out_full, path_full, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(out_full)
+}
+
+// --- Path_ReadTrackField (0x26a070). ----------------------------------------------------------
+
+/// `void Path_ReadTrackField(void* self, const void* src, int already_read)` (0x26a070): copy a
+/// float into `self + 0x38` unless the whole 64-bit flag is nonzero.
+pub fn path_read_track_field(c: &mut Cpu, this: u32, src_full: u64, supplied_full: u64) -> R<()> {
+    if supplied_full == 0 {
+        let dst = sx(this.wrapping_add(0x38));
+        call_full(c, PATH_DATA_READ_FLOAT, [dst, src_full, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- Path_QueryEventsReversed (0x26a090). -----------------------------------------------------
+
+/// `int Path_QueryEventsReversed(void* path, void* out, int max, float a, float b)`
+/// (0x26a090): query the events in `[base - a, base - b]` where `base = path->field_0x38`.
+pub fn path_query_events_reversed(
+    c: &mut Cpu,
+    path_full: u64,
+    out_full: u64,
+    max_full: u64,
+    a: FpuF32,
+    b: FpuF32,
+) -> R<u64> {
+    let base = rdf(c, (path_full as u32).wrapping_add(PATH_BASE_TIME));
+    let hi = base - b;
+    let lo = base - a;
+    c.f[13] = hi.0;
+    c.f[12] = lo.0;
+    call_full(
+        c,
+        PATH_QUERY_EVENTS,
+        [path_full, out_full, max_full, 0, 0, 0, 0, 0],
+    )
+}
+
+// --- Path_HasEventInRangeReversed (0x26a0b8). -------------------------------------------------
+
+/// `int Path_HasEventInRangeReversed(void* path, float a, float b)` (0x26a0b8): clamp the
+/// reversed range `[a >= 0 ? base - a : 0, b < 0 ? Path_GetLength(path) : base - b]` and ask
+/// `Path_HasEventInRange(path, lo, hi)`.
+pub fn path_has_event_in_range_reversed(
+    c: &mut Cpu,
+    path_full: u64,
+    a: FpuF32,
+    b: FpuF32,
+) -> R<u64> {
+    let path = path_full as u32;
+    let base = rdf(c, path.wrapping_add(PATH_BASE_TIME));
+    let lo = if FpuF32::ZERO.le(a) {
+        base - a
+    } else {
+        FpuF32::ZERO
+    };
+    let hi = if b.lt(FpuF32::ZERO) {
+        call_full(c, PATH_GET_LENGTH, [path_full, 0, 0, 0, 0, 0, 0, 0])?;
+        FpuF32(c.f[0])
+    } else {
+        base - b
+    };
+    c.f[12] = lo.0;
+    c.f[13] = hi.0;
+    call_full(c, PATH_HAS_EVENT_IN_RANGE, [path_full, 0, 0, 0, 0, 0, 0, 0])
+}
+
+// --- Path_ReadSegment (0x26a338). -------------------------------------------------------------
+
+/// `void Path_ReadSegment(void* unused, const void* src, void* dst)` (0x26a338): copy the
+/// segment's three direction floats and its length from `src` to `dst` through the two
+/// PathData_Read helpers; returns the second helper's whole `v0`.
+pub fn path_read_segment(c: &mut Cpu, src_full: u64, dst_full: u64) -> R<u64> {
+    call_full(
+        c,
+        PATH_DATA_READ_VEC3,
+        [dst_full, src_full, dst_full, 0, 0, 0, 0, 0],
+    )?;
+    let dst_len = sx((dst_full as u32).wrapping_add(0x0c));
+    let src_len = sx((src_full as u32).wrapping_add(0x0c));
+    call_full(
+        c,
+        PATH_DATA_READ_FLOAT,
+        [dst_len, src_len, dst_full, 0, 0, 0, 0, 0],
+    )
+}
+
+// --- Path_GetClosestPoint (0x26a428). ---------------------------------------------------------
+
+/// `float Path_GetClosestPoint(Path* path, Vec4* point, Vec4* out, float* dist, int flat)`
+/// (0x26a428): walk the path segments, projecting the point onto each (xy when the whole 64-bit
+/// `flat` lane is nonzero, otherwise the four-lane VU dot product), keep the nearest point and
+/// its distance along the path, write the point on each improvement and the distance at the
+/// end. Returns the best distance along the path in `f0` (and leaves it in `f1` with `*dist`).
+pub fn path_get_closest_point(
+    c: &mut Cpu,
+    path: u32,
+    point: u32,
+    out: u32,
+    dist_ptr: u32,
+    flat_full: u64,
+) -> FpuF32 {
+    let start_x = rdf(c, path.wrapping_add(PATH_START_X));
+    let start_y = rdf(c, path.wrapping_add(PATH_START_Y));
+    let start_z = rdf(c, path.wrapping_add(PATH_START_Z));
+    let mut pos = [
+        VuF32(start_x.0),
+        VuF32(start_y.0),
+        VuF32(start_z.0),
+        VuF32::ONE,
+    ];
+    let count0 = c.lw(path.wrapping_add(PATH_COUNT));
+    let far = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_FAR));
+    let mut index: u64 = 0;
+    let mut best_search = far;
+    let mut best_out = FpuF32::ZERO;
+    let mut best_t = FpuF32::ZERO;
+    let mut along = FpuF32::ZERO;
+    let zero = FpuF32::ZERO;
+    if (count0 as i64) > 0 {
+        let mut segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+        loop {
+            let seg = segments.wrapping_add((index as u32).wrapping_shl(4));
+            let dir = [
+                VuF32(rd32(c, seg)),
+                VuF32(rd32(c, seg.wrapping_add(4))),
+                VuF32(rd32(c, seg.wrapping_add(8))),
+                VuF32::ZERO,
+            ];
+            let len = rdf(c, seg.wrapping_add(0x0c));
+            let p = rdq(c, point);
+            let delta = vsub(p, pos);
+            let proj = if flat_full != 0 {
+                let ex = FpuF32(delta[0].0);
+                let gx = FpuF32(dir[0].0);
+                let ey = FpuF32(delta[1].0);
+                let gy = FpuF32(dir[1].0);
+                let a = ex * gx;
+                let b = ey * gy;
+                a + b
+            } else {
+                FpuF32(vdot4(delta, dir).0)
+            };
+            let t = if zero.le(proj) { proj.min(len) } else { zero };
+            let scaled = vscale(dir, VuF32(t.0));
+            let candidate = vadd(pos, scaled);
+            let delta2 = vsub(p, candidate);
+            let dist2 = if flat_full != 0 {
+                let rx = FpuF32(delta2[0].0);
+                let ry = FpuF32(delta2[1].0);
+                let rx2 = rx * rx;
+                let ry2 = ry * ry;
+                rx2 + ry2
+            } else {
+                FpuF32(vdot4(delta2, delta2).0)
+            };
+            if dist2.lt(best_search) {
+                best_search = dist2;
+                if flat_full != 0 {
+                    best_out = dist2;
+                } else {
+                    let rx = FpuF32(delta2[0].0);
+                    let ry = FpuF32(delta2[1].0);
+                    let rx2 = rx * rx;
+                    let ry2 = ry * ry;
+                    best_out = rx2 + ry2;
+                }
+                best_t = along + t;
+                wrq(c, out, candidate);
+            }
+            let scaled_len = vscale(dir, VuF32(len.0));
+            index = sx((index as u32).wrapping_add(1));
+            along = along + len;
+            pos = vadd(pos, scaled_len);
+            let count_now = c.lw(path.wrapping_add(PATH_COUNT));
+            let more = (index as i64) < (count_now as i64);
+            if !more {
+                break;
+            }
+            segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+            if event_due(c) {
+                deliver_event_here(c, CLOSEST_POINT_LOOP_HEAD);
+            }
+        }
+    }
+    let dist = best_out.sqrt();
+    c.f[1] = dist.0;
+    wrf(c, dist_ptr, dist);
+    best_t
+}
+
+// --- Path_GetClosestPointFrom (0x26a638). -----------------------------------------------------
+
+/// `float Path_GetClosestPointFrom(Path* path, Vec4* point, Vec4* out, float* dist,
+/// PathCursor* cursor, int flat)` (0x26a638): the cursor-aware closest-point search. A cursor
+/// with a nonnegative `NodeID` starts at that segment/Param with its saved Pos and a
+/// `Param + window` limit; otherwise the search starts at the path start. On each improvement,
+/// writes the candidate to `out` and the current segment start, Param and NodeID to `cursor`;
+/// stops early when a cached search hits an unclamped projection or passes the window.
+pub fn path_get_closest_point_from(
+    c: &mut Cpu,
+    path: u32,
+    point: u32,
+    out: u32,
+    dist_ptr: u32,
+    cursor: u32,
+    flat_full: u64,
+) -> FpuF32 {
+    let seg_in = c.lw(cursor.wrapping_add(CURSOR_NODE));
+    let far = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_FAR_FROM));
+    let cached = ((seg_in as u32) as i32) >= 0;
+    let mut best_t = FpuF32::ZERO;
+    let mut best_out = FpuF32::ZERO;
+    let mut best_search = far;
+    let zero = FpuF32::ZERO;
+    let mut along: FpuF32;
+    let limit: FpuF32;
+    let mut seg: u64;
+    let mut pos: [VuF32; 4];
+    if cached {
+        let param = rdf(c, cursor.wrapping_add(CURSOR_PARAM));
+        seg = seg_in;
+        pos = rdq(c, cursor);
+        let window = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_WINDOW));
+        along = param;
+        limit = param + window;
+    } else {
+        let sxv = rdf(c, path.wrapping_add(PATH_START_X));
+        seg = 0;
+        let syv = rdf(c, path.wrapping_add(PATH_START_Y));
+        along = best_t;
+        let szv = rdf(c, path.wrapping_add(PATH_START_Z));
+        limit = best_search;
+        pos = [VuF32(sxv.0), VuF32(syv.0), VuF32(szv.0), VuF32::ONE];
+    }
+    let count0 = c.lw(path.wrapping_add(PATH_COUNT));
+    if (seg as i64) < (count0 as i64) {
+        let mut segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+        loop {
+            let seg_addr = segments.wrapping_add((seg as u32).wrapping_shl(4));
+            let dir = [
+                VuF32(rd32(c, seg_addr)),
+                VuF32(rd32(c, seg_addr.wrapping_add(4))),
+                VuF32(rd32(c, seg_addr.wrapping_add(8))),
+                VuF32::ZERO,
+            ];
+            let len = rdf(c, seg_addr.wrapping_add(0x0c));
+            let p = rdq(c, point);
+            let delta = vsub(p, pos);
+            let proj = if flat_full != 0 {
+                let ex = FpuF32(delta[0].0);
+                let gx = FpuF32(dir[0].0);
+                let ey = FpuF32(delta[1].0);
+                let gy = FpuF32(dir[1].0);
+                let a = ex * gx;
+                let b = ey * gy;
+                a + b
+            } else {
+                FpuF32(vdot4(delta, dir).0)
+            };
+            let t = if zero.le(proj) { proj.min(len) } else { zero };
+            let scaled = vscale(dir, VuF32(t.0));
+            let candidate = vadd(pos, scaled);
+            let delta2 = vsub(p, candidate);
+            let dist2 = if flat_full != 0 {
+                let rx = FpuF32(delta2[0].0);
+                let ry = FpuF32(delta2[1].0);
+                let rx2 = rx * rx;
+                let ry2 = ry * ry;
+                rx2 + ry2
+            } else {
+                FpuF32(vdot4(delta2, delta2).0)
+            };
+            if dist2.lt(best_search) {
+                best_search = dist2;
+                if flat_full != 0 {
+                    best_out = dist2;
+                } else {
+                    let rx = FpuF32(delta2[0].0);
+                    let ry = FpuF32(delta2[1].0);
+                    let rx2 = rx * rx;
+                    let ry2 = ry * ry;
+                    best_out = rx2 + ry2;
+                }
+                best_t = along + t;
+                wrq(c, out, candidate);
+                wrq(c, cursor, pos);
+                wrf(c, cursor.wrapping_add(CURSOR_PARAM), along);
+                wr32(c, cursor.wrapping_add(CURSOR_NODE), seg as u32);
+                if cached && t.eq_s(proj) {
+                    break;
+                }
+            }
+            if limit.lt(along) {
+                break;
+            }
+            let scaled_len = vscale(dir, VuF32(len.0));
+            seg = sx((seg as u32).wrapping_add(1));
+            along = along + len;
+            pos = vadd(pos, scaled_len);
+            let count_now = c.lw(path.wrapping_add(PATH_COUNT));
+            let more = (seg as i64) < (count_now as i64);
+            if !more {
+                break;
+            }
+            segments = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+            if event_due(c) {
+                deliver_event_here(c, CLOSEST_FROM_LOOP_HEAD);
+            }
+        }
+    }
+    let dist = best_out.sqrt();
+    c.f[1] = dist.0;
+    wrf(c, dist_ptr, dist);
+    best_t
+}
+
+// --- Path_GetDirAtDistance (0x26a8b8). --------------------------------------------------------
+
+/// `Vec4* Path_GetDirAtDistance(Vec4* out, Path* path, float t)` (0x26a8b8): walk the segments
+/// subtracting each length from `t` until `t <= len` or the last segment is reached, copy that
+/// segment's direction into `out` with `w = 0`, and return the whole incoming `out`.
+pub fn path_get_dir_at_distance(c: &mut Cpu, out_full: u64, path: u32, t: FpuF32) -> u64 {
+    let out = out_full as u32;
+    let mut i: u32 = 0;
+    let mut t = t;
+    loop {
+        let segs = c.lw(path.wrapping_add(PATH_SEGMENTS)) as u32;
+        let count_minus_one = sx((c.lw(path.wrapping_add(PATH_COUNT)) as u32).wrapping_sub(1));
+        let last = sx(i) == count_minus_one;
+        let seg = segs.wrapping_add((sx(i) as u32).wrapping_shl(4));
+        let mut selected = last;
+        if !last {
+            let len = rdf(c, seg.wrapping_add(0x0c));
+            if t.le(len) {
+                selected = true;
+            } else {
+                t = t - len;
+            }
+        }
+        if selected {
+            let dx = rdf(c, seg);
+            wrf(c, out, dx);
+            let dy = rdf(c, seg.wrapping_add(0x04));
+            wrf(c, out.wrapping_add(0x04), dy);
+            let dz = rdf(c, seg.wrapping_add(0x08));
+            wr32(c, out.wrapping_add(0x0c), 0);
+            wrf(c, out.wrapping_add(0x08), dz);
+            break;
+        }
+        i = i.wrapping_add(1);
+        if event_due(c) {
+            deliver_event_here(c, DIR_LOOP_HEAD);
+        }
+    }
+    c.f[12] = t.0;
+    out_full
+}
+
+// --- Path_BoundsDistance (0x26a9b0). ----------------------------------------------------------
+
+/// `float Path_BoundsDistance(const Box* box, const Vec3* p)` (0x26a9b0): per-axis distance
+/// from `p` to the AABB (min xyz at `+0x1c/+0x20/+0x24`, max xyz at `+0x28/+0x2c/+0x30`),
+/// returning the largest of the three axis distances in `f0` (and leaving the last `p.z` in
+/// `f1`).
+pub fn path_bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
+    let box_addr = box_full as u32;
+    let p = p_full as u32;
+    let mut f3 = FpuF32::ZERO;
+    let mut f4 = FpuF32::ZERO;
+    let mut f0 = FpuF32::ZERO;
+    let mut f1 = rdf(c, p);
+    let mut f2 = rdf(c, box_addr.wrapping_add(0x1c));
+    if f1.lt(f2) {
+        f3 = f2 - f1;
+    } else {
+        f2 = rdf(c, box_addr.wrapping_add(0x28));
+        if f2.lt(f1) {
+            f3 = f1 - f2;
+        }
+    }
+    f1 = rdf(c, p.wrapping_add(0x04));
+    f2 = rdf(c, box_addr.wrapping_add(0x20));
+    if f1.lt(f2) {
+        f4 = f2 - f1;
+    } else {
+        f2 = rdf(c, box_addr.wrapping_add(0x2c));
+        if f2.lt(f1) {
+            f4 = f1 - f2;
+        }
+    }
+    f1 = rdf(c, p.wrapping_add(0x08));
+    f2 = rdf(c, box_addr.wrapping_add(0x24));
+    if f1.lt(f2) {
+        f0 = f2 - f1;
+    } else {
+        f2 = rdf(c, box_addr.wrapping_add(0x30));
+        if f2.lt(f1) {
+            f0 = f1 - f2;
+        }
+    }
+    if f4.lt(f3) {
+        if !f3.lt(f0) {
+            f0 = f3;
+        }
+    } else if !f4.lt(f0) {
+        f0 = f4;
+    }
+    c.f[1] = f1.0;
+    f0
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_f0(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
+    if let Ok(v) = r {
+        c.f[0] = v.0;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_csetup_man_client_recv_msg11(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = csetup_man_client_recv_msg11(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_csetup_man_client_recv_msg12(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = csetup_man_client_recv_msg12(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_csetup_man_client_recv_msg13(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = csetup_man_client_recv_msg13(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_net_event_fd_clone(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_event_fd_clone(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_net_event_fe_clone(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_event_fe_clone(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_path_read_a_i_field(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_read_a_i_field(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_path_find_marker_boundary(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_find_marker_boundary(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_path_read_track_field(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_read_track_field(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
+fn a_path_query_events_reversed(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_query_events_reversed(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        farg(c, 0),
+        farg(c, 1),
+    );
+    done_u64(c, ra, r);
+}
+
+fn a_path_has_event_in_range_reversed(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_has_event_in_range_reversed(c, arg64(c, 0), farg(c, 0), farg(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_path_read_segment(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_read_segment(c, arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_path_get_closest_point(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = path_get_closest_point(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg64(c, 4));
+    done_f0(c, ra, Ok(v));
+}
+
+fn a_path_get_closest_point_from(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = path_get_closest_point_from(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg64(c, 5),
+    );
+    done_f0(c, ra, Ok(v));
+}
+
+fn a_path_get_dir_at_distance(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = path_get_dir_at_distance(c, arg64(c, 0), arg(c, 1), farg(c, 0));
+    done_u64(c, ra, Ok(v));
+}
+
+fn a_path_bounds_distance(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = path_bounds_distance(c, arg64(c, 0), arg64(c, 1));
+    done_f0(c, ra, Ok(v));
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0026_9b90,
+        a_csetup_man_client_recv_msg11,
+        "cSetupMan_ClientRecvMsg11",
+    ),
+    (
+        0x0026_9c40,
+        a_csetup_man_client_recv_msg12,
+        "cSetupMan_ClientRecvMsg12",
+    ),
+    (
+        0x0026_9cf0,
+        a_csetup_man_client_recv_msg13,
+        "cSetupMan_ClientRecvMsg13",
+    ),
+    (0x0026_9dc0, a_net_event_fd_clone, "NetEventFD_Clone"),
+    (0x0026_9e40, a_net_event_fe_clone, "NetEventFE_Clone"),
+    (0x0026_9ed8, a_path_read_a_i_field, "Path_ReadAIField"),
+    (
+        0x0026_9f18,
+        a_path_find_marker_boundary,
+        "Path_FindMarkerBoundary",
+    ),
+    (0x0026_a070, a_path_read_track_field, "Path_ReadTrackField"),
+    (
+        0x0026_a090,
+        a_path_query_events_reversed,
+        "Path_QueryEventsReversed",
+    ),
+    (
+        0x0026_a0b8,
+        a_path_has_event_in_range_reversed,
+        "Path_HasEventInRangeReversed",
+    ),
+    (0x0026_a338, a_path_read_segment, "Path_ReadSegment"),
+    (
+        0x0026_a428,
+        a_path_get_closest_point,
+        "Path_GetClosestPoint",
+    ),
+    (
+        0x0026_a638,
+        a_path_get_closest_point_from,
+        "Path_GetClosestPointFrom",
+    ),
+    (
+        0x0026_a8b8,
+        a_path_get_dir_at_distance,
+        "Path_GetDirAtDistance",
+    ),
+    (0x0026_a9b0, a_path_bounds_distance, "Path_BoundsDistance"),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+
+    /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row
+    /// `bxstringctor_2`).
+    const GATE: u32 = DATA + 0x41c0;
+    const MAGIC: u32 = 0x5e29_0008;
+
+    /// This module's fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.
+    const F: u32 = DATA + 0x174_0000;
+    const RESULT: u32 = F;
+    const RET_CELL: u32 = F + 0x40;
+    const CFG: u32 = F + 0x80;
+    const LEN_CELL: u32 = F + 0x90;
+    const SELF: u32 = F + 0x100;
+    const SRC: u32 = F + 0x300;
+    const DST: u32 = F + 0x400;
+    const MGR: u32 = F + 0x500;
+    const MGR2: u32 = F + 0x600;
+    const HEAD: u32 = F + 0x800;
+    const NEXT: u32 = F + 0x900;
+    const HEAD2: u32 = F + 0xa00;
+    const NEXT2: u32 = F + 0xb00;
+    const HEAD3: u32 = F + 0xc00;
+    const NEXT3: u32 = F + 0xd00;
+    const ALLOC_COUNT: u32 = F + 0xe00;
+    const NODES: u32 = F + 0x2000;
+    const PATH: u32 = F + 0x4000;
+    const POINT: u32 = F + 0x4400;
+    const OUT: u32 = F + 0x4440;
+    const DIST: u32 = F + 0x4480;
+    const CURSOR: u32 = F + 0x4500;
+    const SEGS: u32 = F + 0x5000;
+    const ENTRIES: u32 = F + 0x6000;
+    const LIST: u32 = F + 0x6800;
+    const QUERY_OUT: u32 = F + 0x6900;
+    const BOX: u32 = F + 0x7000;
+    const PVEC: u32 = F + 0x7040;
+
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+
+    fn high_bits(r: &mut Rng) -> u64 {
+        (r.next_u32() as u64) << 32
+    }
+
+    fn answer(c: &mut Cpu, v: u64) {
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// Allocation fake: returns `NODES + 0x100 * (call & 7)` (optionally carrying random high
+    /// bits from RET_CELL when CFG bit 3 is set) and mutates the manager head / gp slot on call
+    /// 0 (or call 1 when CFG bit 2 is set) so read order shows in RAM.
+    fn fake_alloc_body(c: &mut Cpu) {
+        let n = c.bus.read32(ALLOC_COUNT);
+        c.bus.write32(ALLOC_COUNT, n.wrapping_add(1));
+        let cfg = c.bus.read32(CFG);
+        let when = if cfg & 4 != 0 { 1 } else { 0 };
+        if n == when {
+            if cfg & 1 != 0 {
+                let next_head = if cfg & 2 != 0 { HEAD3 } else { HEAD2 };
+                c.bus.write32(MGR.wrapping_add(MGR_LIST_HEAD), next_head);
+            }
+            if cfg & 2 != 0 {
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(GP_SETUP_MANAGER_NEG), MGR2);
+            }
+        }
+        let base = NODES.wrapping_add(0x100 * (n & 7));
+        let p = if cfg & 8 != 0 {
+            (c.bus.read64(RET_CELL) & 0xffff_ffff_0000_0000) | base as u64
+        } else {
+            sx(base)
+        };
+        answer(c, p);
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_alloc s10 OVERRIDE_00317D70 f_00317d70__generated |c| fake_alloc_body(c);
+        fake_read_vec3 s07 OVERRIDE_0026BA48 f_0026ba48__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
+        fake_read_int s07 OVERRIDE_0026BA68 f_0026ba68__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
+        fake_read_float s07 OVERRIDE_0026BA88 f_0026ba88__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
+        fake_query_events s07 OVERRIDE_0026AA80 f_0026aa80__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
+        fake_get_point s07 OVERRIDE_0026AB20 f_0026ab20__generated |c| {
+            let out = c.g[A0][0] as u32;
+            let v = c.bus.read64(RET_CELL);
+            c.bus.write64(out, v);
+            c.bus.write64(out.wrapping_add(8), v.rotate_left(17));
+            answer(c, c.g[A0][0])
+        };
+        fake_get_length s07 OVERRIDE_0026AC48 f_0026ac48__generated |c| {
+            c.f[0] = c.bus.read32(LEN_CELL);
+            let v = c.bus.read64(RET_CELL);
+            answer(c, v)
+        };
+        fake_has_event s07 OVERRIDE_0026AC88 f_0026ac88__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
+    }
+
+    macro_rules! pair {
+        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adapter(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    macro_rules! pair_f0 {
+        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                c.bus.write32(RESULT, c.f[0]);
+                c.bus.write32(RESULT + 4, c.f[1]);
+            }
+            fn $new(c: &mut Cpu) {
+                $adapter(c);
+                c.bus.write32(RESULT, c.f[0]);
+                c.bus.write32(RESULT + 4, c.f[1]);
+            }
+        };
+    }
+
+    fn setup_msg(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        arm(c);
+        fill(c, &mut r, SELF, 0x20);
+        fill(c, &mut r, SRC, 0x20);
+        fill(c, &mut r, MGR, 0x20);
+        fill(c, &mut r, MGR2, 0x20);
+        fill(c, &mut r, HEAD, 0x20);
+        fill(c, &mut r, NEXT, 0x20);
+        fill(c, &mut r, HEAD2, 0x20);
+        fill(c, &mut r, NEXT2, 0x20);
+        fill(c, &mut r, HEAD3, 0x20);
+        fill(c, &mut r, NEXT3, 0x20);
+        c.bus
+            .write32(GAME_GP.wrapping_sub(GP_SETUP_MANAGER_NEG), MGR);
+        c.bus.write32(MGR.wrapping_add(MGR_LIST_HEAD), HEAD);
+        c.bus.write32(MGR2.wrapping_add(MGR_LIST_HEAD), HEAD2);
+        c.bus.write32(HEAD.wrapping_add(4), NEXT);
+        c.bus.write32(HEAD2.wrapping_add(4), NEXT2);
+        c.bus.write32(HEAD3.wrapping_add(4), NEXT3);
+        c.bus.write32(ALLOC_COUNT, 0);
+        c.bus.write32(CFG, seed & 7);
+        c.bus.write64(RET_CELL, full64(&mut r));
+        c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        r
+    }
+
+    fn setup_clone(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        arm(c);
+        fill(c, &mut r, SELF, 0x20);
+        c.bus.write32(ALLOC_COUNT, 0);
+        c.bus.write32(CFG, 8);
+        let hi = if seed % 2 == 0 {
+            0xdead_beefu64 << 32
+        } else {
+            (r.next_u32() as u64) << 32
+        };
+        c.bus.write64(RET_CELL, hi | 0x1234_5678);
+        c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+        r
+    }
+
+    // --- cSetupMan_ClientRecvMsg11 (0x269b90). -------------------------------------------------
+    // Branches: two allocations (CFG modes 0..7 mutate the manager head / gp slot on call 0 or
+    // 1, head2/head3), whole-64 self high bits ignored, payload low word stored, message kind
+    // 0xfd / vtable 0x4813e0 / extra 0, list splice and returned sx(head).
+
+    pair!(
+        old_msg11,
+        new_msg11,
+        ssx3_ee::s07::f_00269b90__generated,
+        a_csetup_man_client_recv_msg11
+    );
+
+    #[test]
+    fn csetup_man_client_recv_msg11_boundary() {
+        fakes::boundary(old_msg11, new_msg11, 64, &|c, seed| {
+            setup_msg(c, seed, 0x0026_9b90);
+        });
+    }
+
+    // --- cSetupMan_ClientRecvMsg12 (0x269c40). -------------------------------------------------
+    // Same shared body with kind 0xfe, vtable 0x4813c0, extra 1.
+
+    pair!(
+        old_msg12,
+        new_msg12,
+        ssx3_ee::s07::f_00269c40__generated,
+        a_csetup_man_client_recv_msg12
+    );
+
+    #[test]
+    fn csetup_man_client_recv_msg12_boundary() {
+        fakes::boundary(old_msg12, new_msg12, 64, &|c, seed| {
+            setup_msg(c, seed, 0x0026_9c40);
+        });
+    }
+
+    // --- cSetupMan_ClientRecvMsg13 (0x269cf0). -------------------------------------------------
+    // Same shared body with kind 0xfe, vtable 0x4813c0, extra 0.
+
+    pair!(
+        old_msg13,
+        new_msg13,
+        ssx3_ee::s07::f_00269cf0__generated,
+        a_csetup_man_client_recv_msg13
+    );
+
+    #[test]
+    fn csetup_man_client_recv_msg13_boundary() {
+        fakes::boundary(old_msg13, new_msg13, 64, &|c, seed| {
+            setup_msg(c, seed, 0x0026_9cf0);
+        });
+    }
+
+    // --- NetEventFD_Clone (0x269dc0). ----------------------------------------------------------
+    // Branches: one allocation; whole-64 returned pointer high bits (CFG bit 3 from RET_CELL),
+    // `self->value` read at +8 after the allocation and copied to the new node; kind 0xfd,
+    // vtable 0x4813e0.
+
+    pair!(
+        old_net_fd,
+        new_net_fd,
+        ssx3_ee::s07::f_00269dc0__generated,
+        a_net_event_fd_clone
+    );
+
+    #[test]
+    fn net_event_fd_clone_boundary() {
+        fakes::boundary(old_net_fd, new_net_fd, 48, &|c, seed| {
+            setup_clone(c, seed, 0x0026_9dc0);
+        });
+    }
+
+    // --- NetEventFE_Clone (0x269e40). ----------------------------------------------------------
+    // Same clone body with kind 0xfe and vtable 0x4813c0.
+
+    pair!(
+        old_net_fe,
+        new_net_fe,
+        ssx3_ee::s07::f_00269e40__generated,
+        a_net_event_fe_clone
+    );
+
+    #[test]
+    fn net_event_fe_clone_boundary() {
+        fakes::boundary(old_net_fe, new_net_fe, 48, &|c, seed| {
+            setup_clone(c, seed, 0x0026_9e40);
+        });
+    }
+
+    // --- Path_ReadAIField (0x269ed8). ----------------------------------------------------------
+    // Branches: id 0x64 -> call with self+0x38, id 0x65 -> call with self+0x3c, other ids
+    // (including a whole-64 value whose low word is 0x64) -> no call and v0=0x65; whole src
+    // and id lanes forwarded; callee's whole v0 returned.
+
+    pair!(
+        old_read_ai,
+        new_read_ai,
+        ssx3_ee::s07::f_00269ed8__generated,
+        a_path_read_a_i_field
+    );
+
+    #[test]
+    fn path_read_a_i_field_boundary() {
+        fakes::boundary(old_read_ai, new_read_ai, 80, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9ed8, 0);
+            c.pc = 0x0026_9ed8;
+            arm(c);
+            fill(c, &mut r, SELF, 0x20);
+            fill(c, &mut r, SRC, 0x20);
+            c.bus.write64(RET_CELL, full64(&mut r));
+            let ids = [
+                0x64u64,
+                0x65,
+                0x63,
+                0x66,
+                0,
+                1,
+                0x8000_0000_0000_0064,
+                0x1_0000_0065,
+            ];
+            let id = ids[(seed % 8) as usize];
+            c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+            c.g[A1][0] = if seed % 3 == 0 {
+                full64(&mut r)
+            } else {
+                high_bits(&mut r) | SRC as u64
+            };
+            c.g[A2][0] = id;
+            c.g[A3][0] = 0;
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
+    }
+
+    // --- Path_FindMarkerBoundary (0x269f18). ---------------------------------------------------
+    // Branches: count <= 0 (-1, 0) skips the entry scan; positive counts scan 1..4 entries with
+    // skip-low, skip-high, jump (hi max), reset-start (lo min), reset-end (lo max) and unknown
+    // types; final lower == *dist (writes upper) vs not equal (writes lower); distance update
+    // and the Path_GetPointAtDistance call args (whole out/path, a2=0, f12=chosen, f13 kept).
+
+    pair!(
+        old_marker,
+        new_marker,
+        ssx3_ee::s07::f_00269f18__generated,
+        a_path_find_marker_boundary
+    );
+
+    #[test]
+    fn path_find_marker_boundary_boundary() {
+        fakes::boundary(old_marker, new_marker, 72, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9f18, 0);
+            c.pc = 0x0026_9f18;
+            arm(c);
+            fill(c, &mut r, PATH, 0x20);
+            fill(c, &mut r, ENTRIES, 0x40 / 4);
+            fill(c, &mut r, OUT, 0x10 / 4);
+            fill(c, &mut r, DIST, 0x08 / 4);
+            let t = 10.0f32.to_bits();
+            c.bus.write32(DIST, t);
+            let count: i32 = [-1, 0, 1, 2, 3, 4][(seed % 6) as usize];
+            c.bus.write32(PATH + RANGE_COUNT, count as u32);
+            c.bus.write32(PATH + RANGE_ENTRIES, ENTRIES);
+            // (type, lo, hi) bit patterns around t=10 and t+50=60.
+            let f = |x: f32| x.to_bits();
+            let patterns: [(u32, u32, u32); 8] = [
+                (PE_JUMP, f(0.0), f(80.0)),
+                (PE_RESET_ZONE_START, f(5.0), f(20.0)),
+                (PE_RESET_ZONE_END, f(0.0), f(70.0)),
+                (0x01, f(0.0), f(20.0)),
+                (PE_JUMP, f(20.0), f(80.0)),
+                (PE_RESET_ZONE_START, f(0.0), f(5.0)),
+                (PE_RESET_ZONE_START, f(10.0), f(20.0)),
+                (PE_JUMP, f(0.0), f(10.0)),
+            ];
+            for i in 0..(count.max(0) as u32) {
+                let p = patterns[((seed / 6) as usize + i as usize) % 8];
+                let at = ENTRIES.wrapping_add(i * RANGE_STRIDE);
+                c.bus.write32(at + RANGE_TYPE, p.0);
+                c.bus.write32(at + RANGE_LO, p.1);
+                c.bus.write32(at + RANGE_HI, p.2);
+            }
+            c.bus.write64(RET_CELL, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r) | OUT as u64;
+            c.g[A1][0] = high_bits(&mut r) | PATH as u64;
+            c.g[A2][0] = high_bits(&mut r) | DIST as u64;
+            c.g[A3][0] = 0;
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
+    }
+
+    // --- Path_ReadTrackField (0x26a070). -------------------------------------------------------
+    // Branches: whole-64 flag zero (call with sx(self+0x38), whole src, a2=0) vs nonzero (no
+    // call, v0 remains the caller's); callee v0 returned.
+
+    pair!(
+        old_read_track,
+        new_read_track,
+        ssx3_ee::s07::f_0026a070__generated,
+        a_path_read_track_field
+    );
+
+    #[test]
+    fn path_read_track_field_boundary() {
+        fakes::boundary(old_read_track, new_read_track, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a070, 0);
+            c.pc = 0x0026_a070;
+            arm(c);
+            fill(c, &mut r, SELF, 0x20);
+            fill(c, &mut r, SRC, 0x20);
+            c.bus.write64(RET_CELL, full64(&mut r));
+            let flags = [0u64, 1, 0x8000_0000_0000_0000, 0xffff_ffff_ffff_ffff, 0];
+            c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+            c.g[A1][0] = if seed % 3 == 0 {
+                high_bits(&mut r) | SRC as u64
+            } else {
+                full64(&mut r)
+            };
+            c.g[A2][0] = flags[(seed % 5) as usize];
+            c.g[A3][0] = 0;
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
+    }
+
+    // --- Path_QueryEventsReversed (0x26a090). --------------------------------------------------
+    // Straight-line: base at path+0x38 read, f13 = base - b then f12 = base - a in that order,
+    // whole path/out/max lanes forwarded, callee's whole v0 returned.
+
+    pair!(
+        old_query_rev,
+        new_query_rev,
+        ssx3_ee::s07::f_0026a090__generated,
+        a_path_query_events_reversed
+    );
+
+    #[test]
+    fn path_query_events_reversed_boundary() {
+        fakes::boundary(old_query_rev, new_query_rev, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a090, 0);
+            c.pc = 0x0026_a090;
+            arm(c);
+            fill(c, &mut r, PATH, 0x40 / 4);
+            fill(c, &mut r, LIST, 0x10 / 4);
+            fill(c, &mut r, QUERY_OUT, 0x20 / 4);
+            c.bus.write32(PATH + PATH_BASE_TIME, r.edge_f32());
+            c.bus.write64(RET_CELL, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r) | PATH as u64;
+            c.g[A1][0] = high_bits(&mut r) | QUERY_OUT as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = 0;
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
+    }
+
+    // --- Path_HasEventInRangeReversed (0x26a0b8). ---------------------------------------------
+    // Branches: a >= 0 (lo = base - a) vs a < 0 (lo = 0); b < 0 (Path_GetLength call, f0
+    // result) vs b >= 0 (hi = base - b); f12/f13 set to lo/hi for Path_HasEventInRange; whole
+    // path lane forwarded; whole callee v0 returned.
+
+    pair!(
+        old_has_rev,
+        new_has_rev,
+        ssx3_ee::s07::f_0026a0b8__generated,
+        a_path_has_event_in_range_reversed
+    );
+
+    #[test]
+    fn path_has_event_in_range_reversed_boundary() {
+        fakes::boundary(old_has_rev, new_has_rev, 80, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a0b8, 0);
+            c.pc = 0x0026_a0b8;
+            arm(c);
+            fill(c, &mut r, PATH, 0x40 / 4);
+            c.bus.write32(PATH + PATH_BASE_TIME, r.edge_f32());
+            c.bus.write32(LEN_CELL, r.edge_f32());
+            c.bus.write64(RET_CELL, full64(&mut r));
+            let vals = [
+                1.0f32.to_bits(),
+                (-1.0f32).to_bits(),
+                0,
+                0x8000_0000,
+                0x0000_0001,
+                0x7f7f_ffff,
+            ];
+            let a = vals[(seed % 6) as usize];
+            let b = vals[((seed / 6) % 6) as usize];
+            c.g[A0][0] = high_bits(&mut r) | PATH as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.f[12] = a;
+            c.f[13] = b;
+        });
+    }
+
+    // --- Path_ReadSegment (0x26a338). ----------------------------------------------------------
+    // Straight-line: PathData_ReadVec3 with whole dst/src and a2=dst, then PathData_ReadFloat
+    // with sx(dst+0xc)/sx(src+0xc) and the same whole a2; returns the second callee's whole v0.
+
+    pair!(
+        old_read_seg,
+        new_read_seg,
+        ssx3_ee::s07::f_0026a338__generated,
+        a_path_read_segment
+    );
+
+    #[test]
+    fn path_read_segment_boundary() {
+        fakes::boundary(old_read_seg, new_read_seg, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a338, 0);
+            c.pc = 0x0026_a338;
+            arm(c);
+            fill(c, &mut r, SRC, 0x20);
+            fill(c, &mut r, DST, 0x20);
+            c.bus.write64(RET_CELL, full64(&mut r));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = if seed % 2 == 0 {
+                high_bits(&mut r) | SRC as u64
+            } else {
+                full64(&mut r)
+            };
+            c.g[A2][0] = high_bits(&mut r) | DST as u64;
+            c.g[A3][0] = 0;
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
+    }
+
+    // --- Path_GetClosestPoint (0x26a428). ------------------------------------------------------
+    // No calls: boundary_mapped over the real leaf. Branches: count <= 0 (-1, 0) vs 1..4;
+    // flat flag 0, 1 and high-only nonzero; projection behind (t=0), inside (t=proj), beyond
+    // len (t=len); flat xy and four-lane VU dot paths; improvement true and false; out aliasing
+    // point on some seeds; whole f0/f1 result and out/dist RAM.
+
+    pair_f0!(
+        old_closest,
+        new_closest,
+        ssx3_ee::s07::f_0026a428__generated,
+        a_path_get_closest_point
+    );
+
+    #[test]
+    fn path_get_closest_point_boundary() {
+        fakes::boundary_mapped(
+            old_closest,
+            new_closest,
+            120,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a428, 0);
+                c.pc = 0x0026_a428;
+                fill(c, &mut r, PATH, 0x40 / 4);
+                fill(c, &mut r, SEGS, 0x80 / 4);
+                fill(c, &mut r, POINT, 0x10 / 4);
+                fill(c, &mut r, OUT, 0x10 / 4);
+                fill(c, &mut r, DIST, 0x08 / 4);
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(GP_PATH_FAR), 1.0e37f32.to_bits());
+                let count = [0i32, -1, 1, 2, 3, 4][(seed % 6) as usize];
+                c.bus.write32(PATH + PATH_COUNT, count as u32);
+                c.bus.write32(PATH + PATH_START_X, 0.0f32.to_bits());
+                c.bus.write32(PATH + PATH_START_Y, 0.0f32.to_bits());
+                c.bus.write32(PATH + PATH_START_Z, 0.0f32.to_bits());
+                c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
+                for i in 0..6u32 {
+                    let seg = SEGS.wrapping_add(i * 16);
+                    c.bus.write32(seg, 1.0f32.to_bits());
+                    c.bus.write32(seg + 4, 0);
+                    c.bus.write32(seg + 8, 0);
+                    c.bus.write32(seg + 12, 1.0f32.to_bits());
+                }
+                let mode = (seed / 6) % 5;
+                let px = match mode {
+                    0 => -1.0f32,
+                    1 => 0.5,
+                    2 => 2.5,
+                    3 => 10.0,
+                    _ => 2.5,
+                };
+                c.bus.write32(POINT, px.to_bits());
+                c.bus.write32(POINT + 4, 1.0f32.to_bits());
+                c.bus.write32(POINT + 8, 2.0f32.to_bits());
+                c.bus.write32(POINT + 12, 3.0f32.to_bits());
+                let out_ptr = if seed % 7 == 0 { POINT } else { OUT };
+                let flat = match seed % 3 {
+                    0 => 0u64,
+                    1 => 1,
+                    _ => 0x8000_0000_0000_0000,
+                };
+                c.g[A0][0] = high_bits(&mut r) | PATH as u64;
+                c.g[A1][0] = high_bits(&mut r) | POINT as u64;
+                c.g[A2][0] = high_bits(&mut r) | out_ptr as u64;
+                c.g[A3][0] = high_bits(&mut r) | DIST as u64;
+                c.g[T0][0] = flat;
+                c.g[T1][0] = full64(&mut r);
+                c.f[12] = r.next_u32();
+                c.f[13] = r.next_u32();
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Path_GetClosestPointFrom (0x26a638). --------------------------------------------------
+    // No calls: boundary_mapped. Branches: cached (NodeID >= 0) vs uncached (negative,
+    // including 0x8000_0000); count <= 0 vs 1..4; flat flag 0/1/high-only; projection behind,
+    // inside (cached equality break), beyond len; limit < along window break; improvement true
+    // and false; out aliasing cursor/point on some seeds; whole f0/f1 result and out/cursor/dist
+    // RAM.
+
+    pair_f0!(
+        old_closest_from,
+        new_closest_from,
+        ssx3_ee::s07::f_0026a638__generated,
+        a_path_get_closest_point_from
+    );
+
+    #[test]
+    fn path_get_closest_point_from_boundary() {
+        fakes::boundary_mapped(
+            old_closest_from,
+            new_closest_from,
+            120,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a638, 0);
+                c.pc = 0x0026_a638;
+                fill(c, &mut r, PATH, 0x40 / 4);
+                fill(c, &mut r, SEGS, 0x80 / 4);
+                fill(c, &mut r, POINT, 0x10 / 4);
+                fill(c, &mut r, OUT, 0x10 / 4);
+                fill(c, &mut r, DIST, 0x08 / 4);
+                fill(c, &mut r, CURSOR, 0x20 / 4);
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(GP_PATH_FAR_FROM), 1.0e37f32.to_bits());
+                let windows = [0.5f32, 2.0, 3000.0, 0.0];
+                c.bus.write32(
+                    GAME_GP.wrapping_sub(GP_PATH_WINDOW),
+                    windows[((seed / 7) % 4) as usize].to_bits(),
+                );
+                let count = [0i32, -1, 1, 2, 3, 4][((seed / 13) % 6) as usize];
+                c.bus.write32(PATH + PATH_COUNT, count as u32);
+                c.bus.write32(PATH + PATH_START_X, 0.0f32.to_bits());
+                c.bus.write32(PATH + PATH_START_Y, 0.0f32.to_bits());
+                c.bus.write32(PATH + PATH_START_Z, 0.0f32.to_bits());
+                c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
+                for i in 0..6u32 {
+                    let seg = SEGS.wrapping_add(i * 16);
+                    c.bus.write32(seg, 1.0f32.to_bits());
+                    c.bus.write32(seg + 4, 0);
+                    c.bus.write32(seg + 8, 0);
+                    c.bus.write32(seg + 12, 1.0f32.to_bits());
+                }
+                let mode = (seed / 11) % 4;
+                let px = match mode {
+                    0 => 0.5f32,
+                    1 => 2.5,
+                    2 => -1.0,
+                    _ => 10.0,
+                };
+                c.bus.write32(POINT, px.to_bits());
+                c.bus.write32(POINT + 4, 1.0f32.to_bits());
+                c.bus.write32(POINT + 8, 2.0f32.to_bits());
+                c.bus.write32(POINT + 12, 3.0f32.to_bits());
+                let cached = seed % 3 != 0;
+                if cached {
+                    c.bus.write32(CURSOR, 0);
+                    c.bus.write32(CURSOR + 4, 0);
+                    c.bus.write32(CURSOR + 8, 0);
+                    c.bus.write32(CURSOR + 12, 1.0f32.to_bits());
+                    let params = [0.0f32, 0.5, 2.0, -1.0];
+                    c.bus.write32(
+                        CURSOR + CURSOR_PARAM,
+                        params[((seed / 5) % 4) as usize].to_bits(),
+                    );
+                    c.bus.write32(CURSOR + CURSOR_NODE, ((seed / 3) % 3) as u32);
+                } else {
+                    let node = if seed % 11 == 0 {
+                        0x8000_0000u32
+                    } else {
+                        0xffff_ffff
+                    };
+                    c.bus.write32(CURSOR + CURSOR_PARAM, r.edge_f32());
+                    c.bus.write32(CURSOR + CURSOR_NODE, node);
+                }
+                let out_ptr = if seed % 9 == 0 {
+                    CURSOR
+                } else if seed % 13 == 0 {
+                    POINT
+                } else {
+                    OUT
+                };
+                let flat = match seed % 4 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 0x8000_0000_0000_0000,
+                    _ => 0xdead_beef_0000_0000,
+                };
+                c.g[A0][0] = high_bits(&mut r) | PATH as u64;
+                c.g[A1][0] = high_bits(&mut r) | POINT as u64;
+                c.g[A2][0] = high_bits(&mut r) | out_ptr as u64;
+                c.g[A3][0] = high_bits(&mut r) | DIST as u64;
+                c.g[T0][0] = high_bits(&mut r) | CURSOR as u64;
+                c.g[T1][0] = flat;
+                c.f[12] = r.next_u32();
+                c.f[13] = r.next_u32();
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Path_GetDirAtDistance (0x26a8b8). -----------------------------------------------------
+    // No calls: boundary_mapped. Branches: t <= len selects early, repeated subtract advances
+    // through 1..5 segments, t past the end selects the last segment; output dir xyz + w=0 and
+    // whole-64 out return; high path bits ignored.
+
+    pair!(
+        old_dir,
+        new_dir,
+        ssx3_ee::s07::f_0026a8b8__generated,
+        a_path_get_dir_at_distance
+    );
+
+    #[test]
+    fn path_get_dir_at_distance_boundary() {
+        fakes::boundary_mapped(
+            old_dir,
+            new_dir,
+            64,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a8b8, 0);
+                c.pc = 0x0026_a8b8;
+                fill(c, &mut r, PATH, 0x40 / 4);
+                fill(c, &mut r, SEGS, 0x100 / 4);
+                fill(c, &mut r, OUT, 0x10 / 4);
+                let count = [1u32, 2, 3, 4, 5][(seed % 5) as usize];
+                c.bus.write32(PATH + PATH_COUNT, count);
+                c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
+                for i in 0..5u32 {
+                    let seg = SEGS.wrapping_add(i * 16);
+                    c.bus.write32(seg, r.edge_f32());
+                    c.bus.write32(seg + 4, r.edge_f32());
+                    c.bus.write32(seg + 8, r.edge_f32());
+                    c.bus.write32(seg + 12, 1.0f32.to_bits());
+                }
+                let ts = [
+                    0.0f32.to_bits(),
+                    0.5f32.to_bits(),
+                    1.0f32.to_bits(),
+                    1.5f32.to_bits(),
+                    2.5f32.to_bits(),
+                    10.0f32.to_bits(),
+                    (-1.0f32).to_bits(),
+                    0x0000_0001,
+                ];
+                c.g[A0][0] = high_bits(&mut r) | OUT as u64;
+                c.g[A1][0] = high_bits(&mut r) | PATH as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+                c.f[12] = ts[(seed % 8) as usize];
+                c.f[13] = r.next_u32();
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Path_BoundsDistance (0x26a9b0). -------------------------------------------------------
+    // No calls: boundary_mapped. Branches: each axis point below min, above max or inside; the
+    // largest-axis combine both branch orders (y < x vs not, and the z comparison); structured
+    // seeds cover all 27 axis combinations, later seeds use PS2 edge floats.
+
+    pair_f0!(
+        old_bounds,
+        new_bounds,
+        ssx3_ee::s07::f_0026a9b0__generated,
+        a_path_bounds_distance
+    );
+
+    #[test]
+    fn path_bounds_distance_boundary() {
+        fakes::boundary_mapped(
+            old_bounds,
+            new_bounds,
+            72,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a9b0, 0);
+                c.pc = 0x0026_a9b0;
+                fill(c, &mut r, BOX, 0x40 / 4);
+                fill(c, &mut r, PVEC, 0x10 / 4);
+                if seed < 27 {
+                    let mins = [0.0f32, 0.0, 0.0];
+                    let maxs = [10.0f32, 10.0, 10.0];
+                    for a in 0..3usize {
+                        c.bus.write32(BOX + 0x1c + 4 * a as u32, mins[a].to_bits());
+                        c.bus.write32(BOX + 0x28 + 4 * a as u32, maxs[a].to_bits());
+                    }
+                    let mag = [3.0f32, 2.0, 1.0];
+                    for a in 0..3usize {
+                        let m = (seed / [1u32, 3, 9][a]) % 3;
+                        let v = match m {
+                            0 => -mag[a],
+                            1 => 10.0 + mag[a],
+                            _ => 5.0,
+                        };
+                        c.bus.write32(PVEC + 4 * a as u32, v.to_bits());
+                    }
+                } else {
+                    for i in 0..3u32 {
+                        let lo = r.edge_f32();
+                        let hi = r.edge_f32();
+                        c.bus.write32(BOX + 0x1c + 4 * i, lo);
+                        c.bus.write32(BOX + 0x28 + 4 * i, hi);
+                        c.bus.write32(PVEC + 4 * i, r.edge_f32());
+                    }
+                }
+                c.g[A0][0] = high_bits(&mut r) | BOX as u64;
+                c.g[A1][0] = high_bits(&mut r) | PVEC as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+                c.f[12] = r.next_u32();
+                c.f[13] = r.next_u32();
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

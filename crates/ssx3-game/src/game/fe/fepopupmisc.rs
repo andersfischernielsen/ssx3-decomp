@@ -566,12 +566,6 @@ pub fn ov_screen_finish_ov_update(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Message center.
 
-/// A `gp_6`-relative global.
-#[inline(always)]
-pub(crate) fn gp_6(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Functions.
 

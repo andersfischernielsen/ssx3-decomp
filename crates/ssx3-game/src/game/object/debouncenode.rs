@@ -39,14 +39,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // dispatches through the override slot) and as cross-shard `call_indirect`s.
 
 pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    /// `void cTransitionMan_Stop(cTransitionMan*)` (0x2e4578): ends the fade.
-    pub const TRANSITION_MAN_STOP: Callee = Callee {
-        addr: 0x002e_4578,
-        f: ee::s09::cTransitionMan_Stop,
-    };
 
     // Crowd / modifier nodes (shard 11).
 }
@@ -64,9 +56,6 @@ pub(crate) mod table {}
 // Stages of `SplineModifier_EvalPathAtDistance` (the generated dispatcher's
 // block labels; the two loop heads are re-entry points after an unwind).
 
-/// The board-wake effect world (`D_004A5B80`, `gp+0x2a90`).
-pub(crate) const BOARD_WAKE_WORLD: i32 = 0x2a90;
-
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
 
@@ -74,12 +63,6 @@ pub(crate) const BOARD_WAKE_WORLD: i32 = 0x2a90;
 #[inline(always)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
-}
-
-/// A `lw` result as an address/value.
-#[inline(always)]
-pub(crate) fn lw32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
 }
 
 // ---------------------------------------------------------------------------

@@ -16,26 +16,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // World streamer.
 
 /// Streamer view records: 0x50 bytes each at `wc + 0x250`.
-pub(crate) mod view {
-
-    pub const STRIDE: u32 = 0x50;
-
-    pub const EYE: u32 = 0x250;
-
-    /// View box (min, max).
-    pub const BOX: u32 = 0x260;
-
-    /// Child-plane points for the two children.
-    pub const LEFT_POINT: u32 = 0x260;
-
-    pub const RIGHT_POINT: u32 = 0x270;
-
-    pub const HULL_RANGE: u32 = 0x280;
-
-    pub const HULL_DIST: u32 = 0x284;
-
-    pub const NEAREST: u32 = 0x288;
-}
+pub(crate) mod view {}
 
 // ---------------------------------------------------------------------------
 // Callees.

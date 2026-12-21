@@ -1,8 +1,6 @@
 //! `src/fe/festateoptions.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-
 use crate::call::call_ptr;
 use crate::call::guest;
 
@@ -66,12 +64,6 @@ pub(crate) mod table_callee {}
 
 // ---------------------------------------------------------------------------
 // Small helpers.
-
-/// A `gp`-relative global address.
-#[inline(always)]
-pub(crate) fn gpa(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Front-end option screens (fe/feoptions.cpp).

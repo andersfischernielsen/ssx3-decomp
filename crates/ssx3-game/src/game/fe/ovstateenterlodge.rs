@@ -1273,22 +1273,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
 
-    /// Runs a generated function to completion as a setup step.
-    pub(crate) fn run(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = crate::difftest::RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(
-            c.pc,
-            crate::difftest::RA,
-            "setup call {addr:#x} did not return"
-        );
-        c.g[V0][0]
-    }
-
     // ---------------------------------------------------------- misc FE widgets
 
     pub(crate) use crate::game::fe::ovtemplatepausemenu::tests::oc982_machine;

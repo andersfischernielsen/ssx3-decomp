@@ -256,66 +256,13 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::run_4 as run;
-
     use ssx3_ee as ee;
 
     // ------------------------------------------------------- effects / modifiers
 
-    /// A real heap block of `size` bytes.
-    pub(crate) fn alloc(c: &mut Cpu, size: u32) -> u32 {
-        run(
-            c,
-            0x0031_7d70,
-            ee::s10::f_00317d70,
-            &[size as u64, 0x0048_0000, 0, 0],
-        ) as u32
-    }
-
-    pub(crate) fn rng_word(seed: u32) -> u32 {
-        0x9e37_79b9u32.wrapping_mul(seed.wrapping_add(1))
-    }
-
     use ssx3_ee_rt::Cpu;
 
     // ------------------------------------------ DynamicParticleModifier_Render
-
-    /// An emitter at `emitter` and its definition at `def` that the real
-    /// `Emitter_InitDescriptor`/`Emitter_BuildDescriptor` handle quickly:
-    /// random fields, start time negative, zero or positive, small grid
-    /// sizes, rates; the default GS state, the random generator state and
-    /// the gp-relative table `Emitter_BuildDescriptor` reads.
-    pub(crate) fn emitter_def_setup(c: &mut Cpu, r: &mut Rng, seed: u32, emitter: u32, def: u32) {
-        use crate::difftest::fill;
-        const RAND_STATE: u32 = 0x0050_0000 - 0xfe8;
-        for i in 0..0x190 / 4 {
-            c.bus.write32(emitter + 4 * i, r.f32(50.0));
-        }
-        for i in 0..0xd8 / 4 {
-            c.bus.write32(def + 4 * i, r.f32(20.0));
-        }
-        fill(c, r, 0x004f_f120, 4); // default GS state
-                                    // Grid sizes.
-        c.bus.write32(def, r.next_u32() % 8 + 1);
-        c.bus.write32(def + 0x4, r.next_u32() % 8 + 1);
-        let start = match seed % 4 {
-            0 => 0.0f32.to_bits(),
-            1 => r.f32(5.0) | 0x8000_0000,
-            _ => r.f32(5.0) & 0x7fff_ffff,
-        };
-        c.bus.write32(def + 0x8, start);
-        if seed % 5 != 0 {
-            c.bus.write32(def + 0xc, 1.5f32.to_bits());
-            c.bus.write32(emitter + 0x10 + 0x4c, 0.25f32.to_bits());
-        }
-        for i in 0..6 {
-            c.bus.write32(RAND_STATE + 4 * i, r.next_u32());
-        }
-        let base = (GAME_GP as i32 - 0x2868) as u32;
-        for i in 0..24 {
-            c.bus.write32(base + 4 * i, r.f32(10.0));
-        }
-    }
 
     // -- 0x00345c90 DynamicParticleModifier_ctor ------------------------------
 

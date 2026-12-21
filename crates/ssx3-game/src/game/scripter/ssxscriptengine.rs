@@ -3,8 +3,7 @@
 
 use crate::abi;
 use crate::abi::r32;
-#[cfg(test)]
-use crate::abi::ret;
+
 use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
@@ -37,38 +36,13 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_LIST_ADD;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_OBJECT_DTOR;
-
     pub(crate) use crate::game::fe::festaterewards::callee::GET_SEQ_PROCESS_ID;
 
     pub(crate) use crate::game::fe::festaterewards::callee::SCRIPT_LIST_ON_SEQ_START;
 
     pub(crate) use crate::game::fe::festaterewards::callee::SEQ_LISTENER_ON_START;
 
-    pub(crate) use crate::game::main::gamemode::callee::UI_LIST_DELETE_ALL;
-
-    pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_DTOR_BODY;
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
-
-    pub const C_TRANSITION_MAN_START: Callee = Callee {
-        addr: 0x002e_4370,
-        f: ee::s09::cTransitionMan_Start,
-    };
-
-    pub const C_BX_STRING_COPY_BEFORE_WRITE: Callee = Callee {
-        addr: 0x0031_8120,
-        f: ee::s10::cBXString_CopyBeforeWrite,
-    };
-
-    pub const DYNAMIC_EMITTER_FREE_DATA_2: Callee = Callee {
-        addr: 0x0037_0cf8,
-        f: ee::s12::DynamicEmitter_FreeData,
-    };
-
-    pub const RCMP_DECODER_RELEASE_CODEC: Callee = Callee {
-        addr: 0x003b_0538,
-        f: ee::s13::RCMP_DECODER_ReleaseCodec,
-    };
 
     pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {
         addr: 0x0016_c628,
@@ -130,11 +104,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00318260,
     };
 
-    pub const ATTACHED_DYNAMIC_EMITTER_CREATE: Callee = Callee {
-        addr: 0x002f_2130,
-        f: ee::s09::f_002f2130,
-    };
-
     pub const REPLAY_STREAM_REWIND_READ: Callee = Callee {
         addr: 0x0026_e9b0,
         f: ee::s07::f_0026e9b0,
@@ -170,12 +139,7 @@ pub(crate) mod callee {
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
-pub(crate) mod addr {
-
-    pub const STRLEN: u32 = 0x0041_6810;
-
-    pub const MEMSET: u32 = 0x003e_6448;
-}
+pub(crate) mod addr {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
@@ -294,25 +258,6 @@ pub fn script_engine_on_seq_start(c: &mut Cpu) {
         c.pc = ra;
         Ok(())
     });
-}
-
-/// `lw` at `reg + off`.
-#[inline(always)]
-pub(crate) fn lw_at_2(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr(r32(c, reg).wrapping_add(off)).lw(c)
-}
-
-/// `sw` at `reg + off`.
-#[inline(always)]
-pub(crate) fn sw_at(c: &mut Cpu, reg: usize, off: u32, v: u64) {
-    let a = r32(c, reg).wrapping_add(off);
-    c.sw(a, v);
-}
-
-/// `sx(x as u32)` of a register's low word.
-#[inline(always)]
-pub(crate) fn low(c: &Cpu, reg: usize) -> u64 {
-    sx(r32(c, reg))
 }
 
 // ---------------------------------------------------------------------------
@@ -2189,24 +2134,6 @@ pub(crate) fn remove_cam_entry(c: &mut Cpu) -> Flow {
     Ok(())
 }
 
-/// The destructors that only forward to the base `ScriptObj` destructor
-/// (0x284a28, 0x284aa8), with a 0x10 frame holding `ra`.
-pub(crate) fn script_obj_base_dtor_forward(c: &mut Cpu, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        Callee {
-            addr: 0x0028_3228,
-            f: ee::s07::f_00283228,
-        }
-        .call(c, ret)?;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 /// `ScriptEngine_EvalChoiceParams` (0x0027bdb8): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -4032,8 +3959,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Script engine.
 
-    pub(crate) const SEEDS_4: u32 = 150;
-
     /// Scrambled registers, the game's `gp`, the fake call hooks (for calls
     /// through pointer slots) and no forced unwind.
     pub(crate) fn base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
@@ -4099,8 +4024,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------- script
 
     // -------------------------------------------------------------- audio
-
-    pub(crate) const SEEDS_10: u32 = 20;
 
     // ------------------------------------------------------------ script engine
 
@@ -4291,8 +4214,6 @@ pub(crate) mod tests {
     // ---------------------------------------------- ScriptEngine_PollAsyncLoads
 
     use std::ptr::addr_of_mut;
-
-    use std::sync::atomic::AtomicUsize;
 
     // ----------------------------------------------------------------------
     // ScriptEngine_GetTargetPose
@@ -4610,17 +4531,6 @@ pub(crate) mod tests {
         OC433_FORCE + ((addr >> 2) % 0x3fd) * 0x40
     }
 
-    /// Force the results (`v0`, sign-extended) of the successive calls of fake
-    /// callee `addr` (the last value repeats).
-    pub(crate) fn oc433_force(c: &mut Cpu, addr: u32, vals: &[i32]) {
-        let s = oc433_slot(addr);
-        c.bus.write32(s, vals.len() as u32);
-        c.bus.write32(s + 4, 0);
-        for (i, v) in vals.iter().enumerate() {
-            c.bus.write32(s + 8 + 4 * i as u32, *v as u32);
-        }
-    }
-
     /// A fake callee: log (`fakes::fake`), then the forced result if any.
     pub(crate) fn oc433_fake_call(c: &mut Cpu, addr: u32, ra: u32) {
         fakes::fake(c, addr, ra);
@@ -4757,253 +4667,6 @@ pub(crate) mod tests {
     // -- trivial leaves ----------------------------------------------------------
 
     // ---------------------------------------------------- ScriptEngine_*.
-
-    /// Fixture gate: the fakes below run their own code only when this word
-    /// holds [`OC554_MAGIC`] in the test machine; otherwise they run the body
-    /// they replaced (shared test binary).
-    pub(crate) const OC554_GATE: u32 = DATA + 0xf_0000;
-
-    /// The process handle lookup fake returns this pointer (0 for none).
-    pub(crate) const OC554_CELL: u32 = DATA + 0xf_0004;
-
-    pub(crate) const OC554_MAGIC: u32 = 0x0554_0ca5;
-
-    /// A gated fake: logs the call through the difftest fakes (arguments and
-    /// registers reach the RAM log) when the gate is on.
-    macro_rules! oc554_gated {
-        ($fake:ident, $prev:ident, $install:ident, $slot:path, $generated:path, $target:expr) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $fake(c: &mut Cpu) {
-                if c.bus.read32(OC554_GATE) != OC554_MAGIC {
-                    return fakes::fall_back(c, &$prev, $generated);
-                }
-                let ra = c.g[RA][0] as u32;
-                fakes::fake(c, $target, ra);
-            }
-            fn $install() {
-                fakes::hook(addr_of_mut!($slot), $fake, &$prev);
-            }
-        };
-    }
-
-    oc554_gated!(
-        oc554_fake_set_binding,
-        OC554_PREV_SET_BINDING,
-        oc554_install_set_binding,
-        ee::s07::OVERRIDE_0027D688,
-        ee::s07::f_0027d688__generated,
-        0x0027_d688
-    );
-
-    oc554_gated!(
-        oc554_fake_set_owner,
-        OC554_PREV_SET_OWNER,
-        oc554_install_set_owner,
-        ee::s07::OVERRIDE_0027D680,
-        ee::s07::f_0027d680__generated,
-        0x0027_d680
-    );
-
-    oc554_gated!(
-        oc554_fake_stop_all,
-        OC554_PREV_STOP_ALL,
-        oc554_install_stop_all,
-        ee::s07::OVERRIDE_00282390,
-        ee::s07::f_00282390__generated,
-        0x0028_2390
-    );
-
-    oc554_gated!(
-        oc554_fake_kill_all,
-        OC554_PREV_KILL_ALL,
-        oc554_install_kill_all,
-        ee::s07::OVERRIDE_002823F0,
-        ee::s07::f_002823f0__generated,
-        0x0028_23f0
-    );
-
-    oc554_gated!(
-        oc554_fake_remove_all,
-        OC554_PREV_REMOVE_ALL,
-        oc554_install_remove_all,
-        ee::s07::OVERRIDE_0027D050,
-        ee::s07::f_0027d050__generated,
-        0x0027_d050
-    );
-
-    oc554_gated!(
-        oc554_fake_in_seq_dtor,
-        OC554_PREV_IN_SEQ_DTOR,
-        oc554_install_in_seq_dtor,
-        ee::s07::OVERRIDE_002728D0,
-        ee::s07::f_002728d0__generated,
-        0x0027_28d0
-    );
-
-    oc554_gated!(
-        oc554_fake_reset_table,
-        OC554_PREV_RESET_TABLE,
-        oc554_install_reset_table,
-        ee::s07::OVERRIDE_002828B8,
-        ee::s07::f_002828b8__generated,
-        0x0028_28b8
-    );
-
-    oc554_gated!(
-        oc554_fake_mem_free,
-        OC554_PREV_MEM_FREE,
-        oc554_install_mem_free,
-        ee::s10::OVERRIDE_00317E98,
-        ee::s10::f_00317e98__generated,
-        0x0031_7e98
-    );
-
-    oc554_gated!(
-        oc554_fake_delete,
-        OC554_PREV_DELETE,
-        oc554_install_delete,
-        ee::s10::OVERRIDE_00317E50,
-        ee::s10::f_00317e50__generated,
-        0x0031_7e50
-    );
-
-    oc554_gated!(
-        oc554_fake_script_obj_dtor,
-        OC554_PREV_SCRIPT_OBJ_DTOR,
-        oc554_install_script_obj_dtor,
-        ee::s07::OVERRIDE_00283228,
-        ee::s07::f_00283228__generated,
-        0x0028_3228
-    );
-
-    oc554_gated!(
-        oc554_fake_pause_all,
-        OC554_PREV_PAUSE_ALL,
-        oc554_install_pause_all,
-        ee::s07::OVERRIDE_00272BF8,
-        ee::s07::f_00272bf8__generated,
-        0x0027_2bf8
-    );
-
-    oc554_gated!(
-        oc554_fake_resume_all,
-        OC554_PREV_RESUME_ALL,
-        oc554_install_resume_all,
-        ee::s07::OVERRIDE_00272C70,
-        ee::s07::f_00272c70__generated,
-        0x0027_2c70
-    );
-
-    oc554_gated!(
-        oc554_fake_set_speed,
-        OC554_PREV_SET_SPEED,
-        oc554_install_set_speed,
-        ee::s07::OVERRIDE_00274808,
-        ee::s07::f_00274808__generated,
-        0x0027_4808
-    );
-
-    oc554_gated!(
-        oc554_fake_async_play,
-        OC554_PREV_ASYNC_PLAY,
-        oc554_install_async_play,
-        ee::s06::OVERRIDE_00253860,
-        ee::s06::f_00253860__generated,
-        0x0025_3860
-    );
-
-    oc554_gated!(
-        oc554_fake_force_off,
-        OC554_PREV_FORCE_OFF,
-        oc554_install_force_off,
-        ee::s09::OVERRIDE_002EA820,
-        ee::s09::f_002ea820__generated,
-        0x002e_a820
-    );
-
-    oc554_gated!(
-        oc554_fake_pause_sfx,
-        OC554_PREV_PAUSE_SFX,
-        oc554_install_pause_sfx,
-        ee::s08::OVERRIDE_0029CE28,
-        ee::s08::f_0029ce28__generated,
-        0x0029_ce28
-    );
-
-    oc554_gated!(
-        oc554_fake_audio_instance,
-        OC554_PREV_AUDIO_INSTANCE,
-        oc554_install_audio_instance,
-        ee::s07::OVERRIDE_0028B180,
-        ee::s07::f_0028b180__generated,
-        0x0028_b180
-    );
-
-    oc554_gated!(
-        oc554_fake_ticks,
-        OC554_PREV_TICKS,
-        oc554_install_ticks,
-        ee::s14::OVERRIDE_003E4E98,
-        ee::s14::f_003e4e98__generated,
-        0x003e_4e98
-    );
-
-    oc554_gated!(
-        oc554_fake_operator_new,
-        OC554_PREV_OPERATOR_NEW,
-        oc554_install_operator_new,
-        ee::s10::OVERRIDE_00317E30,
-        ee::s10::f_00317e30__generated,
-        0x0031_7e30
-    );
-
-    /// `ScriptEngine_GetProcess` (0x282cb0) returns the process named by the
-    /// fixture's cell when the gate is on.
-    pub(crate) static OC554_PREV_GET_PROCESS: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn oc554_fake_get_process(c: &mut Cpu) {
-        if c.bus.read32(OC554_GATE) != OC554_MAGIC {
-            return fakes::fall_back(c, &OC554_PREV_GET_PROCESS, ee::s07::f_00282cb0__generated);
-        }
-        c.g[V0][0] = c.bus.read32(OC554_CELL) as u64;
-        ret(c);
-    }
-
-    /// Hooks every gated fake of this module (idempotent).
-    pub(crate) fn oc554_install_fakes() {
-        oc554_install_set_binding();
-        oc554_install_set_owner();
-        oc554_install_stop_all();
-        oc554_install_kill_all();
-        oc554_install_remove_all();
-        oc554_install_in_seq_dtor();
-        oc554_install_reset_table();
-        oc554_install_mem_free();
-        oc554_install_delete();
-        oc554_install_script_obj_dtor();
-        oc554_install_pause_all();
-        oc554_install_resume_all();
-        oc554_install_set_speed();
-        oc554_install_async_play();
-        oc554_install_force_off();
-        oc554_install_pause_sfx();
-        oc554_install_audio_instance();
-        oc554_install_ticks();
-        oc554_install_operator_new();
-        fakes::hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00282CB0),
-            oc554_fake_get_process,
-            &OC554_PREV_GET_PROCESS,
-        );
-    }
-
-    /// The machine with the fakes on, and the sound-bank fixture.
-    pub(crate) fn oc554_gate_on(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        oc554_install_fakes();
-        let r = fakes::machine(c, seed, salt, 0);
-        c.bus.write32(OC554_GATE, OC554_MAGIC);
-        r
-    }
 
     /// An edge-case 64-bit register value (0, 1, -1, small, random).
     #[allow(dead_code)]

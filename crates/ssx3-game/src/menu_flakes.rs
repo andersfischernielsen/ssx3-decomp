@@ -19,9 +19,9 @@
 //! from the screen's script and animations; nothing is written, so a run is
 //! the same whatever the window's shape.
 
-use crate::game::ui::uiscreen::timeline_thread;
 use ssx3_core::view::MenuAspect;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_ui::uiscreen::timeline_thread;
 use ssx3_render::direct::{self, Sprite};
 
 /// The flakes' object ids (`+0x38`).

@@ -1,10 +1,6 @@
 //! `src/fe/festateload.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Callee;
-
-use ssx3_ee as ee;
-
 use ssx3_ee_rt::funcs::GuestFn;
 #[cfg(test)]
 use ssx3_ee_rt::Cpu;
@@ -17,20 +13,11 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // their override slot exactly as the generated `jal`/`call_indirect` does).
 
 pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const WSCRIPT_CACHE_SET_DATA: Callee = Callee {
-        addr: 0x003a_cc50,
-        f: ee::s13::tWScriptCache_SetData,
-    };
 
     // Cross-shard calls the generator emitted as `call_indirect` (libc and
     // the frontend base states).
-    pub const STRLEN_COPY: u32 = 0x0041_66f4;
-    // strcpy (newlib)
 
-    pub const EA_MEM_FREE: u32 = 0x0031_7e98;
+    // strcpy (newlib)
 }
 
 /// `gp`-relative globals used here.

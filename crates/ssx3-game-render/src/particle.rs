@@ -1,0 +1,1646 @@
+//! `particle` (renderer), native (`docs/plans/single-loop.md`, cluster n25, list
+//! `list-n25-render-particle-1`): the dynamic-colour emitter's spawn, constructor, destructor,
+//! particle reset, render, spawn-at and the small `mEmitter`/`RailTube`/`PathArrow`/`Bezier`/
+//! `BoaderShadow` lifecycle helpers.
+//!
+//! Emitters, colour/position/velocity rings, render-state stack and globals stay in guest RAM at
+//! their original layouts, reached through the named offsets below. Calls into code that is still
+//! register-level (including same-unit calls) stay `call_full` calls by address with whole 64-bit
+//! argument lanes, so the call logs match the generated twins' calls through the shard wrappers.
+//!
+//! Floats: `DynamicEmitter_Spawn` advances its rate/time on [`FpuF32`] in the old `mul.s`/`add.s`
+//! and `cvt.w.s` order, and the jitter age runs `(r - 1) + 1` as the old `sub.s`/`add.s` pair;
+//! `DynamicEmitter_SpawnAt` clamps its four colour channels through [`FpuF32`] (`mul.s`, the
+//! total-order `c.le.s`, `min.s` and `cvt.w.s`). `mEmitter_Render` only truncates its frame
+//! counter. The render-state copies keep the old unaligned qword pairs and aligned-down word.
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
+//! read back by the body; the old register-level body stays in `ssx3-game`):
+//! - `DynamicEmitter_Load` (0x0037_1318): the vtable call at `vt+0x10/+0x14` writes its 0x14-byte
+//!   stream record at `frame+0..frame+0x13`; the body reads `frame+0`, `+4`, `+8`, `+0xc` and
+//!   `+0x10` back and stores them at `self+0`, `self+0x28`, `self+0x174`, `self+0x170` and
+//!   `self+0x17c`. Frontier: `frame+0..frame+0x13`.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, the `mult` LO/HI leftovers of
+//! `BezierPatchCache_MarkUsed`, incidental `v0`/FPU leftovers, and event back-edge delivery timing
+//! in loops (native code charges no cycles, so the 60 Hz boundary fixtures never make an event
+//! due; the old event checks stay at the same back edges). Kernel services: none.
+
+use crate::abi::{arg, arg64, farg, ret};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+/// `randUnit`'s float source (0x0031_77f0).
+const RANDOM: u32 = 0x0031_77f0;
+/// `DynamicEmitter_Spawn(Emitter*, const Vec4*, const Vec4*, int, float)` (0x0037_10d0).
+const DYNAMIC_EMITTER_SPAWN: u32 = 0x0037_10d0;
+/// `DynamicEmitter_ctor(Emitter*)` (0x0037_0b60).
+const DYNAMIC_EMITTER_CTOR: u32 = 0x0037_0b60;
+/// `mEmitter_FreeData(mEmitter*, int)` (0x0037_15b0).
+const MEMITTER_FREE_DATA: u32 = 0x0037_15b0;
+/// `DynamicEmitter_dtor(Emitter*, int)` (0x0037_0c08).
+const DYNAMIC_EMITTER_DTOR: u32 = 0x0037_0c08;
+/// `DynamicEmitter_ResetParticles(Emitter*)` (0x0037_0d60).
+const DYNAMIC_EMITTER_RESET: u32 = 0x0037_0d60;
+/// `cMemMan_free(void*)` (0x0031_7e98).
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+/// `operator delete(void*)` (0x0031_7e50).
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
+
+// --- Guest data, layouts and constants. --------------------------------------------------------
+
+/// `Emitter` / `mEmitter` fields.
+const EMITTER_PERIOD: u32 = 0x0c;
+const EMITTER_TIME: u32 = 0x10;
+const EMITTER_RATE: u32 = 0x14;
+const EMITTER_VTABLE: u32 = 0x1f8;
+const EMITTER_RENDER_STATE: u32 = 0x1e4;
+const EMITTER_ENABLED: u32 = 0x174;
+const EMITTER_CAPACITY: u32 = 0x178;
+const EMITTER_CURSOR: u32 = 0x17c;
+const EMITTER_POSITIONS: u32 = 0x1a0;
+const EMITTER_VELOCITIES: u32 = 0x1a4;
+const EMITTER_DEFAULT_POS: u32 = 0x1b0;
+const EMITTER_DEFAULT_VEL: u32 = 0x1c0;
+const EMITTER_DEFAULT_COLOUR: u32 = 0x1d0;
+const EMITTER_LAYERED: u32 = 0x1e0;
+const EMITTER_LIVE: u32 = 0x1e0;
+const EMITTER_BASE: u32 = 0x04;
+const EMITTER_KIND: u32 = 0x08;
+const EMITTER_FLAGS_A: u32 = 0x1e8;
+const EMITTER_FLAGS_B: u32 = 0x1ec;
+const EMITTER_TEX: u32 = 0x1f4;
+const EMITTER_COLOURS: u32 = 0x204;
+const M_EMITTER_VTABLE: u32 = 0x4930d0;
+const M_EMITTER_TAG: u32 = 0x0049_30d0;
+const RAIL_TUBE_VTABLE: u32 = 0x0049_3068;
+const RAIL_TUBE_BASE_VTABLE: u32 = 0x0048_8680;
+const RAIL_TUBE_BUFFER: u32 = 0x08;
+
+/// `PS2GraphicsMan` context fields reached through `gp + 0x2a90`.
+const GFX_MAN_GP: u32 = 0x2a90;
+const CTX_VTABLE: u32 = 0x10d8;
+const CTX_TOP: u32 = 0xe84;
+const CTX_TEX_IDS: u32 = 0xf50;
+const DRAW_ME_SLOT: u32 = 0x2a0;
+const RENDER_STATE_SIZE: u32 = 0x14;
+const RENDER_STATE_WORD: u32 = 0x10;
+const EMITTER_BLEND_TABLE: u32 = 0x0044_b420;
+
+/// `PathArrow` vtable, global initialisation flag and the eight-entry arrow record table.
+const PATH_ARROW_VTABLE: u32 = 0x0049_3038;
+const PATH_ARROW_READY_GP: u32 = 0x114c;
+const PATH_ARROW_FIELD_GP: [u32; 4] = [0x1118, 0x111c, 0x1120, 0x1124];
+const PATH_ARROW_TABLE: u32 = 0x0050_4560;
+const PATH_ARROW_STRIDE: u32 = 0x30;
+const PATH_ARROW_END: u32 = 0x0050_46e0;
+const PATH_ARROW_HALFWORD_ONE: u32 = 0x3f80_0000;
+
+/// `BezierPatchCache` list-table base (`+0x18 + idx*4`) and list entry stride.
+const BEZIER_LISTS: u32 = 0x18;
+const BEZIER_ITEM_STRIDE: u32 = 0x10;
+const BEZIER_ITEM_INDEX: u32 = 0x0c;
+const BEZIER_BLOCK_STRIDE: u32 = 0x0c;
+const BEZIER_BLOCK_FLAGS: u32 = 0x04;
+const BEZIER_MASK_LOW: u32 = 0x0c;
+
+/// `BezierManBase` vtable and singleton global (`gp+0x1158`, `D_004A4248`).
+const BEZIER_MAN_VTABLE: u32 = 0x0049_3820;
+const BEZIER_MAN_VTABLE_SLOT: u32 = 0x04;
+const BEZIER_MAN_GLOBAL_GP: u32 = 0x1158;
+
+/// `BoaderShadow_SetParams` fields stored in order.
+const SHADOW_PARAM_D: u32 = 0x190;
+const SHADOW_PARAMS: [u32; 5] = [0x17c, 0x180, 0x184, 0x188, 0x18c];
+
+/// `gp + 0x28a8..` scratch colour word and its initialised flag (`D_004A5998..D_004A599C`).
+const SCRATCH_COLOUR_GP: u32 = 0x28a8;
+const SCRATCH_COLOUR_READY_GP: u32 = 0x28ac;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+#[inline]
+fn gp_addr(c: &Cpu, off: u32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(off)
+}
+
+/// An unaligned 32-bit load as `lwl a+3; lwr a` performs it.
+fn read_u32_unaligned(c: &mut Cpu, a: u32) -> u32 {
+    let s = a & 3;
+    let hi_word = c.bus.read32(a.wrapping_add(3) & !3);
+    let lo_word = c.bus.read32(a & !3);
+    if s == 0 {
+        lo_word
+    } else {
+        (lo_word >> (s * 8)) | (hi_word << ((4 - s) * 8))
+    }
+}
+
+/// An unaligned 32-bit store as `swl a+3; swr a` performs it (two read-modify-writes, at `a+3`
+/// then `a`).
+fn write_u32_unaligned(c: &mut Cpu, a: u32, v: u32) {
+    const SWL_MASK: [u32; 4] = [0xffff_ff00, 0xffff_0000, 0xff00_0000, 0];
+    const SWL_SHIFT: [u32; 4] = [24, 16, 8, 0];
+    const SWR_MASK: [u32; 4] = [0, 0x0000_00ff, 0x0000_ffff, 0x00ff_ffff];
+    const SWR_SHIFT: [u32; 4] = [0, 8, 16, 24];
+    let hi_a = a.wrapping_add(3);
+    let s = (hi_a & 3) as usize;
+    let mem = c.bus.read32(hi_a & !3);
+    let w = (mem & SWL_MASK[s]) | (v >> SWL_SHIFT[s]);
+    c.bus.write32(hi_a & !3, w);
+    let s = (a & 3) as usize;
+    let mem = c.bus.read32(a & !3);
+    let w = (mem & SWR_MASK[s]) | (v << SWR_SHIFT[s]);
+    c.bus.write32(a & !3, w);
+}
+
+/// Read eight bytes without alignment requirements (the old `ldl`/`ldr` pair).
+fn rd64_unaligned(c: &mut Cpu, a: u32) -> u64 {
+    let mut b = [0u8; 8];
+    for (i, byte) in b.iter_mut().enumerate() {
+        *byte = c.bus.read8(a.wrapping_add(i as u32));
+    }
+    u64::from_le_bytes(b)
+}
+
+/// Write eight bytes without alignment requirements (the old `sdl`/`sdr` pair).
+fn wr64_unaligned(c: &mut Cpu, a: u32, v: u64) {
+    let b = v.to_le_bytes();
+    for (i, byte) in b.into_iter().enumerate() {
+        c.bus.write8(a.wrapping_add(i as u32), byte);
+    }
+}
+
+/// The 20-byte render-state copy the old bodies emit: two unaligned qword pairs and one word,
+/// stored at `dst + 0x14` (the word read/store are the compiler's plain aligned-down `lw`/`sw`).
+fn copy_render_state(c: &mut Cpu, src: u32, dst: u32) {
+    let q0 = rd64_unaligned(c, src);
+    let q1 = rd64_unaligned(c, src.wrapping_add(8));
+    let w = c.lw(src.wrapping_add(RENDER_STATE_WORD));
+    wr64_unaligned(c, dst.wrapping_add(RENDER_STATE_SIZE), q0);
+    wr64_unaligned(c, dst.wrapping_add(RENDER_STATE_SIZE + 8), q1);
+    c.sw(dst.wrapping_add(RENDER_STATE_SIZE + RENDER_STATE_WORD), w);
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- DynamicEmitter_Spawn (0x3710d0). ----------------------------------------------------------
+
+/// `void DynamicEmitter_Spawn(Emitter* e, const Vec4* pos, const Vec4* vel, int jitter,
+/// float dt /*f12*/)` (0x0037_10d0): if enabled, write the particle at the ring cursor (position,
+/// velocity with w = 0 or a random `[1, 2)` when `jitter`), keep the live count, move the cursor
+/// back and advance the emitter's clock.
+pub fn dynamic_emitter_spawn(
+    c: &mut Cpu,
+    e_full: u64,
+    pos_in: u64,
+    vel_in: u64,
+    jitter_lane: u64,
+    dt: FpuF32,
+) -> R<()> {
+    let e = e_full as u32;
+    if c.lw(e.wrapping_add(EMITTER_ENABLED)) == 0 {
+        return Ok(());
+    }
+
+    // Was the slot's previous particle alive (velocity w > 0)?
+    let cursor = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let velocities = c.lw(e.wrapping_add(EMITTER_VELOCITIES)) as u32;
+    let vel_addr = cursor.wrapping_shl(4).wrapping_add(velocities);
+    let age = FpuF32(c.bus.read32(vel_addr.wrapping_add(0xc)));
+    let alive = FpuF32::ZERO.lt(age);
+    let alive_flag = if alive { 1u64 } else { 0u64 };
+
+    // Live count: a reused live slot without jitter -1, a dead slot with
+    // jitter +1.
+    let mut store_live = false;
+    let mut live = 0u32;
+    if alive_flag != 0 {
+        if jitter_lane == 0 {
+            live = (c.lw(e.wrapping_add(EMITTER_LIVE)) as u32).wrapping_sub(1);
+            store_live = true;
+        }
+    } else if jitter_lane != 0 {
+        live = (c.lw(e.wrapping_add(EMITTER_LIVE)) as u32).wrapping_add(1);
+        store_live = true;
+    }
+    if store_live {
+        c.sw(e.wrapping_add(EMITTER_LIVE), live as u64);
+    }
+
+    // Default position / velocity, or copy the given ones as the defaults.
+    let mut pos_lane = pos_in;
+    if pos_lane == 0 {
+        pos_lane = sx(e.wrapping_add(EMITTER_DEFAULT_POS));
+    } else {
+        let q = c.bus.read128(pos_lane as u32);
+        c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_POS), q);
+    }
+    let mut vel_lane = vel_in;
+    if vel_lane == 0 {
+        vel_lane = sx(e.wrapping_add(EMITTER_DEFAULT_VEL));
+    } else {
+        let q = c.bus.read128(vel_lane as u32);
+        c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_VEL), q);
+    }
+
+    // positions[cursor] = pos, w = 0; velocities[cursor] = vel.
+    let cursor1 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let positions = c.lw(e.wrapping_add(EMITTER_POSITIONS)) as u32;
+    let pos_slot = cursor1.wrapping_shl(4).wrapping_add(positions);
+    let qp = c.bus.read128(pos_lane as u32);
+    c.bus.write128(pos_slot, qp);
+
+    let cursor2 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let positions2 = c.lw(e.wrapping_add(EMITTER_POSITIONS)) as u32;
+    let pos_slot2 = cursor2.wrapping_shl(4).wrapping_add(positions2);
+    c.sw(pos_slot2.wrapping_add(0xc), 0);
+
+    let cursor3 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let velocities3 = c.lw(e.wrapping_add(EMITTER_VELOCITIES)) as u32;
+    let vel_slot = cursor3.wrapping_shl(4).wrapping_add(velocities3);
+    let qv = c.bus.read128(vel_lane as u32);
+    c.bus.write128(vel_slot, qv);
+
+    let cursor4 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let velocities4 = c.lw(e.wrapping_add(EMITTER_VELOCITIES)) as u32;
+    let vel_slot2 = cursor4.wrapping_shl(4).wrapping_add(velocities4);
+
+    if jitter_lane != 0 {
+        // The old `lq 4, vel` leaves the velocity quad's low word in a0; a1 still holds pos.
+        let vel_q0 = qv as u64;
+        let raw = call_full(
+            c,
+            RANDOM,
+            [vel_q0, pos_lane, vel_lane, jitter_lane, 0, 0, 0, 0],
+        )? as u32;
+        let r_bits = (raw & 0x007f_ffff) | 0x3f80_0000;
+        let one = FpuF32::ONE;
+        let age = (FpuF32(r_bits) - one) + one;
+        c.sw(vel_slot2.wrapping_add(0xc), age.0 as u64);
+    } else {
+        c.sw(vel_slot2.wrapping_add(0xc), 0);
+    }
+
+    // cursor-- (wrap to capacity - 1).
+    let next_cursor = (c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32).wrapping_sub(1);
+    c.sw(e.wrapping_add(EMITTER_CURSOR), next_cursor as u64);
+    if (next_cursor as i32) < 0 {
+        let cap = c.lw(e.wrapping_add(EMITTER_CAPACITY)) as u32;
+        c.sw(e.wrapping_add(EMITTER_CURSOR), cap.wrapping_sub(1) as u64);
+    }
+
+    // time += rate * dt, back to 0 once (int)time reaches the period.
+    let rate = FpuF32(c.bus.read32(e.wrapping_add(EMITTER_RATE)));
+    let time = FpuF32(c.bus.read32(e.wrapping_add(EMITTER_TIME)));
+    let step = rate * dt;
+    let period = c.lw(e.wrapping_add(EMITTER_PERIOD));
+    let new_time = time + step;
+    let keep = (new_time.to_i32() as i64) < (period as i64);
+    c.sw(e.wrapping_add(EMITTER_TIME), new_time.0 as u64);
+    if !keep {
+        c.sw(e.wrapping_add(EMITTER_TIME), 0);
+    }
+    Ok(())
+}
+
+// --- mEmitter_ctor (0x3714b8). -----------------------------------------------------------------
+
+/// `mEmitter* mEmitter_ctor(mEmitter* self)` (0x0037_14b8): construct the dynamic-emitter base,
+/// install the `mEmitter` vtable at `+0x1f8`, clear the two particle list pointers and return
+/// `self`.
+pub fn emitter_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    call_full(c, DYNAMIC_EMITTER_CTOR, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(0x200), 0);
+    c.sw(this.wrapping_add(EMITTER_VTABLE), M_EMITTER_VTABLE as u64);
+    c.sw(this.wrapping_add(EMITTER_COLOURS), 0);
+    Ok(this_full)
+}
+
+// --- mEmitter_dtor (0x3714f8). -----------------------------------------------------------------
+
+/// `void mEmitter_dtor(mEmitter* self, int flags)` (0x0037_14f8): install the `mEmitter` vtable,
+/// release the emitter's data and destroy the dynamic-emitter base.
+pub fn memitter_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(EMITTER_VTABLE), M_EMITTER_TAG as u64);
+    call_full(c, MEMITTER_FREE_DATA, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        DYNAMIC_EMITTER_DTOR,
+        [this_full, flags_full, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+// --- mEmitter_ResetParticles (0x371600). ------------------------------------------------------
+
+/// `void mEmitter_ResetParticles(mEmitter* self)` (0x0037_1600): reset the base emitter, then
+/// clear the packed colour of every particle (the scratch colour word at `gp+0x28a8` is copied
+/// unaligned into each particle slot, initialising it to zero once when its flag is clear).
+pub fn memitter_reset_particles(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    call_full(c, DYNAMIC_EMITTER_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let count = c.lw(this.wrapping_add(EMITTER_CAPACITY)) as i64;
+    if count <= 0 {
+        return Ok(());
+    }
+    let mut i: u32 = 0;
+    let mut flag = c.lw(gp_addr(c, SCRATCH_COLOUR_READY_GP));
+    loop {
+        if flag == 0 {
+            let g = gp_addr(c, SCRATCH_COLOUR_GP);
+            c.sb(g, 0);
+            c.sb(g.wrapping_add(1), 0);
+            c.sb(g.wrapping_add(2), 0);
+            c.sb(g.wrapping_add(3), 0);
+            c.sw(gp_addr(c, SCRATCH_COLOUR_READY_GP), 1);
+        }
+        let colours = c.lw(this.wrapping_add(EMITTER_COLOURS)) as u32;
+        let dst = i.wrapping_shl(2).wrapping_add(colours);
+        i = i.wrapping_add(1);
+        let src = gp_addr(c, SCRATCH_COLOUR_GP);
+        let v = read_u32_unaligned(c, src);
+        write_u32_unaligned(c, dst, v);
+        let count2 = c.lw(this.wrapping_add(EMITTER_CAPACITY)) as i64;
+        let more = (sx(i) as i64) < count2;
+        flag = c.lw(gp_addr(c, SCRATCH_COLOUR_READY_GP));
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x0037_1628);
+        }
+    }
+    Ok(())
+}
+
+// --- mEmitter_Render (0x371688). ---------------------------------------------------------------
+
+/// `void mEmitter_Render(mEmitter* e, int blend)` (0x0037_1688): if the emitter is visible,
+/// layered and its texture id is valid, patch its render state's blend/layer bits and texture,
+/// push a copy on the render-state stack and draw it through vtable slot 84.
+pub fn m_emitter_render(c: &mut Cpu, e_full: u64, blend: u32) -> R<()> {
+    let e = e_full as u32;
+    if c.lw(e.wrapping_add(EMITTER_ENABLED)) == 0 {
+        return Ok(());
+    }
+    let layered = c.lw(e.wrapping_add(EMITTER_LAYERED));
+    let ctx = c.lw(gp_addr(c, GFX_MAN_GP)) as u32;
+    if layered == 0 {
+        return Ok(());
+    }
+    let frame = FpuF32(c.bus.read32(e.wrapping_add(EMITTER_TIME))).to_i32() as u32;
+    let base = c.lw(e.wrapping_add(EMITTER_BASE)) as u32;
+    let index = base.wrapping_add(frame);
+    let tex = c.lw(ctx
+        .wrapping_add(CTX_TEX_IDS)
+        .wrapping_add(index.wrapping_shl(2)));
+    if (tex as i64) < 0 {
+        return Ok(());
+    }
+    let kind = c.lw(e.wrapping_add(EMITTER_KIND)) as u32;
+    let layer = c.lw(EMITTER_BLEND_TABLE.wrapping_add(kind.wrapping_shl(2))) as u32;
+    let flags_a = c.lw(e.wrapping_add(EMITTER_FLAGS_A)) as u32;
+    let flags_b = c.lw(e.wrapping_add(EMITTER_FLAGS_B)) as u32;
+    let new_a = (flags_a & !0x7c) | (layer.wrapping_shl(2) & 0x7c);
+    let new_b = (flags_b & !0x3e0) | (blend.wrapping_shl(5) & 0x3e0);
+    c.sw(e.wrapping_add(EMITTER_FLAGS_A), new_a as u64);
+    c.sw(e.wrapping_add(EMITTER_FLAGS_B), new_b as u64);
+    c.sh(e.wrapping_add(EMITTER_TEX), tex as u64);
+
+    let top = c.lw(ctx.wrapping_add(CTX_TOP)) as u32;
+    copy_render_state(c, top, top);
+    let top2 = c.lw(ctx.wrapping_add(CTX_TOP)) as u32;
+    let new_top = top2.wrapping_add(RENDER_STATE_SIZE);
+    c.sw(ctx.wrapping_add(CTX_TOP), new_top as u64);
+    copy_render_state(c, e.wrapping_add(EMITTER_RENDER_STATE), top2);
+
+    let vt = c.lw(ctx.wrapping_add(CTX_VTABLE)) as u32;
+    let delta = c.lh(vt.wrapping_add(DRAW_ME_SLOT)) as u32;
+    let target = c.lw(vt.wrapping_add(DRAW_ME_SLOT + 4)) as u32;
+    let receiver = ctx.wrapping_add(delta);
+    call_full(c, target, [sx(receiver), e_full, 0, 0, 0, 0, 0, 0])?;
+    let top3 = c.lw(ctx.wrapping_add(CTX_TOP));
+    let new_top3 = (top3 as u32).wrapping_sub(RENDER_STATE_SIZE);
+    c.sw(ctx.wrapping_add(CTX_TOP), new_top3 as u64);
+    Ok(())
+}
+
+// --- DynamicEmitter_SpawnAt (0x3717c0). --------------------------------------------------------
+
+/// Clamp one colour channel (`v * 255`, `0 <= x ? min(x, 255) : 0`, `cvt.w.s`).
+fn clamp_colour_channel(c: &mut Cpu, addr: u32) -> u32 {
+    let limit = FpuF32(0x437f_0000);
+    let zero = FpuF32::ZERO;
+    let scaled = FpuF32(c.bus.read32(addr)) * limit;
+    if zero.le(scaled) {
+        scaled.min(limit).to_i32() as u32
+    } else {
+        0
+    }
+}
+
+/// `void DynamicEmitter_SpawnAt(Emitter* e, const Vec4* pos, const Vec4* vel,
+/// const Vec4* colour, int flag, float dt)` (0x0037_17c0): optionally copy the colour into the
+/// emitter's default colour, write the four clamped RGBA bytes into the current particle's colour
+/// slot and spawn it.
+pub fn dynamic_emitter_spawn_at(
+    c: &mut Cpu,
+    e_full: u64,
+    pos_lane: u64,
+    vel_lane: u64,
+    colour_lane: u64,
+    flag_lane: u64,
+    dt: FpuF32,
+) -> R<()> {
+    let e = e_full as u32;
+    let colour_ptr = if colour_lane == 0 {
+        e.wrapping_add(EMITTER_DEFAULT_COLOUR)
+    } else {
+        let q = c.bus.read128(colour_lane as u32);
+        c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_COLOUR), q);
+        colour_lane as u32
+    };
+
+    // Alpha -> slot byte 3.
+    let alpha = clamp_colour_channel(c, colour_ptr.wrapping_add(0xc));
+    let cursor1 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let colours1 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
+    let slot1 = cursor1.wrapping_shl(2).wrapping_add(colours1);
+    c.sb(slot1.wrapping_add(3), alpha as u64);
+
+    // Red -> slot byte 0.
+    let red = clamp_colour_channel(c, colour_ptr);
+    let cursor2 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let colours2 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
+    let slot2 = cursor2.wrapping_shl(2).wrapping_add(colours2);
+    c.sb(slot2, red as u64);
+
+    // Green -> slot byte 1.
+    let green = clamp_colour_channel(c, colour_ptr.wrapping_add(4));
+    let cursor3 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let colours3 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
+    let slot3 = cursor3.wrapping_shl(2).wrapping_add(colours3);
+    c.sb(slot3.wrapping_add(1), green as u64);
+
+    // Blue -> slot byte 2, then spawn with the stored flag.
+    let blue = clamp_colour_channel(c, colour_ptr.wrapping_add(8));
+    let cursor4 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
+    let colours4 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
+    let slot4 = cursor4.wrapping_shl(2).wrapping_add(colours4);
+    c.sb(slot4.wrapping_add(2), blue as u64);
+    c.f[12] = dt.0;
+    call_full(
+        c,
+        DYNAMIC_EMITTER_SPAWN,
+        [e_full, pos_lane, vel_lane, flag_lane, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+// --- RailTube_dtor (0x372660). -----------------------------------------------------------------
+
+/// `void RailTube_dtor(RailTube* self, int flags)` (0x0037_2660): install the class and base
+/// vtables, free the `+8` buffer when non-null and delete `self` when `flags & 1`.
+pub fn rail_tube_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let this = this_full as u32;
+    c.sw(this, RAIL_TUBE_VTABLE as u64);
+    let buffer = c.lw(this.wrapping_add(RAIL_TUBE_BUFFER)) as u32;
+    if buffer != 0 {
+        call_full(c, EA_MEM_FREE, [sx(buffer), 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    c.sw(this, RAIL_TUBE_BASE_VTABLE as u64);
+    if (flags_full & 1) != 0 {
+        call_full(c, OPERATOR_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- PathArrow_ctor (0x372aa0). ----------------------------------------------------------------
+
+/// `void* PathArrow_ctor(PathArrow* self)` (0x0037_2aa0): install the arrow vtable and, once,
+/// initialise the eight-entry global arrow table.
+pub fn path_arrow_ctor(c: &mut Cpu, this_full: u64) -> u64 {
+    c.sw(this_full as u32, PATH_ARROW_VTABLE as u64);
+    if c.lw(gp_addr(c, PATH_ARROW_READY_GP)) != 0 {
+        return this_full;
+    }
+    let field_a = c.lw(gp_addr(c, PATH_ARROW_FIELD_GP[3]));
+    let field_r = c.lw(gp_addr(c, PATH_ARROW_FIELD_GP[0]));
+    let field_g = c.lw(gp_addr(c, PATH_ARROW_FIELD_GP[1]));
+    let field_b = c.lw(gp_addr(c, PATH_ARROW_FIELD_GP[2]));
+    let mut ptr = PATH_ARROW_TABLE;
+    let end = PATH_ARROW_END;
+    c.sw(ptr.wrapping_add(0x1c), field_a);
+    loop {
+        c.sw(ptr.wrapping_add(0x10), field_r);
+        c.sw(ptr.wrapping_add(0x14), field_g);
+        c.sw(ptr.wrapping_add(0x18), field_b);
+        c.sw(ptr.wrapping_add(0x8), PATH_ARROW_HALFWORD_ONE as u64);
+        c.sw(ptr.wrapping_add(0xc), 0);
+        c.sw(ptr, 0);
+        c.sw(ptr.wrapping_add(0x4), 0);
+        ptr = ptr.wrapping_add(PATH_ARROW_STRIDE);
+        let more = (sx(ptr) as i64) < (sx(end) as i64);
+        if !more {
+            c.sw(gp_addr(c, PATH_ARROW_READY_GP), 1);
+            break;
+        }
+        c.sw(ptr.wrapping_add(0x1c), field_a);
+        if event_due(c) {
+            deliver_event_here(c, 0x0037_2ae0);
+        }
+    }
+    this_full
+}
+
+// --- BezierPatchCache_ctor (0x372b30). --------------------------------------------------------
+
+/// `BezierPatchCache* BezierPatchCache_ctor(BezierPatchCache* self)` (0x0037_2b30): clear the
+/// three-word list at `+0xc` and return `self`.
+pub fn bezier_patch_cache_ctor(c: &mut Cpu, this_full: u64) -> u64 {
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(0xc), 0);
+    c.sw(this.wrapping_add(0x10), 0);
+    c.sw(this.wrapping_add(0x14), 0);
+    this_full
+}
+
+// --- BezierPatchCache_MarkUsed (0x374a88). ----------------------------------------------------
+
+/// `void BezierPatchCache_MarkUsed(Cache* self, int count, Item* items, int idx, int bit)`
+/// (0x0037_4a88): set `bit` and the two low bits in the `+4` word of each item's block in
+/// `self->lists[idx]`, skipping items whose short index at `+0xc` is negative.
+pub fn bezier_patch_cache_mark_used(
+    c: &mut Cpu,
+    this: u32,
+    count_full: u64,
+    items: u32,
+    idx: u32,
+    bit: u32,
+) {
+    let mask = (1u32 << (bit & 31)) | BEZIER_MASK_LOW;
+    if (count_full as i64) <= 0 {
+        return;
+    }
+    let list_slot = this
+        .wrapping_add(BEZIER_LISTS)
+        .wrapping_add(idx.wrapping_shl(2));
+    let mut count = count_full;
+    let mut item = items;
+    loop {
+        let index = c.lh(item.wrapping_add(BEZIER_ITEM_INDEX)) as i16;
+        if index >= 0 {
+            let offset = (index as u32).wrapping_mul(BEZIER_BLOCK_STRIDE);
+            let list = c.lw(list_slot) as u32;
+            let block = list.wrapping_add(offset);
+            let old = c.lw(block.wrapping_add(BEZIER_BLOCK_FLAGS)) as u32;
+            c.sw(block.wrapping_add(BEZIER_BLOCK_FLAGS), (old | mask) as u64);
+        }
+        count = sx((count as u32).wrapping_sub(1));
+        let more = count != 0;
+        item = item.wrapping_add(BEZIER_ITEM_STRIDE);
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x0037_4aa8);
+        }
+    }
+}
+
+// --- BezierManBase_ctor (0x374c90). -----------------------------------------------------------
+
+/// `BezierManBase* BezierManBase_ctor(BezierManBase* self)` (0x0037_4c90): install the vtable at
+/// `+4`, publish `self` in the global slot and return `self`.
+pub fn bezier_man_base_ctor(c: &mut Cpu, this_full: u64) -> u64 {
+    let this = this_full as u32;
+    c.sw(
+        this.wrapping_add(BEZIER_MAN_VTABLE_SLOT),
+        BEZIER_MAN_VTABLE as u64,
+    );
+    c.sw(gp_addr(c, BEZIER_MAN_GLOBAL_GP), this_full as u32 as u64);
+    this_full
+}
+
+// --- BezierManBase_dtor (0x374ca8). -----------------------------------------------------------
+
+/// `void BezierManBase_dtor(BezierManBase* self, int flags)` (0x0037_4ca8): install the vtable,
+/// clear the global singleton and delete `self` when `flags & 1`.
+pub fn bezier_man_base_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let this = this_full as u32;
+    c.sw(
+        this.wrapping_add(BEZIER_MAN_VTABLE_SLOT),
+        BEZIER_MAN_VTABLE as u64,
+    );
+    let masked = flags_full & 1;
+    c.sw(gp_addr(c, BEZIER_MAN_GLOBAL_GP), 0);
+    if masked != 0 {
+        call_full(c, OPERATOR_DELETE, [this_full, masked, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
+// --- BoaderShadow_SetParams (0x374ce0). -------------------------------------------------------
+
+/// `void BoaderShadow_SetParams(s, a, b, c, d, e, f)` (0x0037_4ce0): store the six words at
+/// `+0x190` (last argument) and `+0x17c..+0x18c`.
+pub fn boader_shadow_set_params(
+    c: &mut Cpu,
+    this: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+    a5: u32,
+    a6: u32,
+) {
+    c.sw(this.wrapping_add(SHADOW_PARAM_D), a6 as u64);
+    c.sw(this.wrapping_add(SHADOW_PARAMS[0]), a1 as u64);
+    c.sw(this.wrapping_add(SHADOW_PARAMS[1]), a2 as u64);
+    c.sw(this.wrapping_add(SHADOW_PARAMS[2]), a3 as u64);
+    c.sw(this.wrapping_add(SHADOW_PARAMS[3]), a4 as u64);
+    c.sw(this.wrapping_add(SHADOW_PARAMS[4]), a5 as u64);
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn a_dynamic_emitter_spawn(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dynamic_emitter_spawn(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        arg64(c, 3),
+        farg(c, 0),
+    );
+    done_void(c, ra, r);
+}
+
+fn a_emitter_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = emitter_ctor(c, arg64(c, 0));
+    done_ret(c, ra, r);
+}
+
+fn a_memitter_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = memitter_dtor(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_memitter_reset_particles(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = memitter_reset_particles(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_m_emitter_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = m_emitter_render(c, arg64(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_dynamic_emitter_spawn_at(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dynamic_emitter_spawn_at(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        arg64(c, 3),
+        arg64(c, 4),
+        farg(c, 0),
+    );
+    done_void(c, ra, r);
+}
+
+fn a_rail_tube_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rail_tube_dtor(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_path_arrow_ctor(c: &mut Cpu) {
+    let v = path_arrow_ctor(c, arg64(c, 0));
+    c.g[V0][0] = v;
+    ret(c);
+}
+
+fn a_bezier_patch_cache_ctor(c: &mut Cpu) {
+    let v = bezier_patch_cache_ctor(c, arg64(c, 0));
+    c.g[V0][0] = v;
+    ret(c);
+}
+
+fn a_bezier_patch_cache_mark_used(c: &mut Cpu) {
+    bezier_patch_cache_mark_used(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
+    ret(c);
+}
+
+fn a_bezier_man_base_ctor(c: &mut Cpu) {
+    let v = bezier_man_base_ctor(c, arg64(c, 0));
+    c.g[V0][0] = v;
+    ret(c);
+}
+
+fn a_bezier_man_base_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bezier_man_base_dtor(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_boader_shadow_set_params(c: &mut Cpu) {
+    boader_shadow_set_params(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+        arg(c, 6),
+    );
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0037_10d0, a_dynamic_emitter_spawn, "DynamicEmitter_Spawn"),
+    (0x0037_14b8, a_emitter_ctor, "mEmitter_ctor"),
+    (0x0037_14f8, a_memitter_dtor, "mEmitter_dtor"),
+    (
+        0x0037_1600,
+        a_memitter_reset_particles,
+        "mEmitter_ResetParticles",
+    ),
+    (0x0037_1688, a_m_emitter_render, "mEmitter_Render"),
+    (
+        0x0037_17c0,
+        a_dynamic_emitter_spawn_at,
+        "DynamicEmitter_SpawnAt",
+    ),
+    (0x0037_2660, a_rail_tube_dtor, "RailTube_dtor"),
+    (0x0037_2aa0, a_path_arrow_ctor, "PathArrow_ctor"),
+    (
+        0x0037_2b30,
+        a_bezier_patch_cache_ctor,
+        "BezierPatchCache_ctor",
+    ),
+    (
+        0x0037_4a88,
+        a_bezier_patch_cache_mark_used,
+        "BezierPatchCache_MarkUsed",
+    ),
+    (0x0037_4c90, a_bezier_man_base_ctor, "BezierManBase_ctor"),
+    (0x0037_4ca8, a_bezier_man_base_dtor, "BezierManBase_dtor"),
+    (
+        0x0037_4ce0,
+        a_boader_shadow_set_params,
+        "BoaderShadow_SetParams",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ps2f::FpuF32;
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::sx;
+    use ssx3_ee_rt::Cpu;
+    use std::ptr::addr_of_mut;
+
+    /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle`).
+    const GATE: u32 = DATA + 0x38a0;
+    const MAGIC: u32 = 0x5e25_001b;
+
+    /// This module's private fixture block: `DATA+0xd8_0000..DATA+0xdc_0000`.
+    const F: u32 = DATA + 0xd8_0000;
+    const RESULT: u32 = F;
+
+    /// `sPtVec4c` particle position/velocity ring stride.
+    const PARTICLE_STRIDE: u32 = 0x10;
+
+    const RANDOM_ADDR: u32 = 0x0031_77f0;
+    const SPAWN_ADDR: u32 = 0x0037_10d0;
+    const EMITTER_CTOR_ADDR: u32 = 0x0037_0b60;
+    const MEMITTER_FREE_ADDR: u32 = 0x0037_15b0;
+    const EMITTER_DTOR_ADDR: u32 = 0x0037_0c08;
+    const EMITTER_RESET_ADDR: u32 = 0x0037_0d60;
+    const EA_MEM_FREE_ADDR: u32 = 0x0031_7e98;
+    const OPERATOR_DELETE_ADDR: u32 = 0x0031_7e50;
+
+    fn fbits(x: f32) -> u32 {
+        x.to_bits()
+    }
+
+    fn uf(r: &mut Rng, lo: f32, hi: f32) -> u32 {
+        fbits(lo + (r.next_u32() as f32 / u32::MAX as f32) * (hi - lo))
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
+        let r = fakes::machine(c, seed, salt, 0);
+        c.bus.write32(GATE, MAGIC);
+        r
+    }
+
+    // --- Gated fakes. -------------------------------------------------------------------------
+
+    fn fake_random(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_random),
+                ssx3_ee::s10::f_003177f0__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, RANDOM_ADDR, ra);
+    }
+
+    fn fake_spawn(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_spawn),
+                ssx3_ee::s12::f_003710d0__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, SPAWN_ADDR, ra);
+    }
+
+    fn fake_emitter_ctor(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_emitter_ctor),
+                ssx3_ee::s12::f_00370b60__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, EMITTER_CTOR_ADDR, ra);
+    }
+
+    fn fake_memitter_free(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_memitter_free),
+                ssx3_ee::s12::f_003715b0__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, MEMITTER_FREE_ADDR, ra);
+    }
+
+    fn fake_emitter_dtor(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_emitter_dtor),
+                ssx3_ee::s12::f_00370c08__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, EMITTER_DTOR_ADDR, ra);
+    }
+
+    fn fake_emitter_reset(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_emitter_reset),
+                ssx3_ee::s12::f_00370d60__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, EMITTER_RESET_ADDR, ra);
+    }
+
+    fn fake_mem_free(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_mem_free),
+                ssx3_ee::s10::f_00317e98__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, EA_MEM_FREE_ADDR, ra);
+    }
+
+    fn fake_operator_delete(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_operator_delete),
+                ssx3_ee::s10::f_00317e50__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, OPERATOR_DELETE_ADDR, ra);
+    }
+
+    fn install_fakes() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
+                fake_random,
+                prev_cell(fake_random),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003710D0),
+                fake_spawn,
+                prev_cell(fake_spawn),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370B60),
+                fake_emitter_ctor,
+                prev_cell(fake_emitter_ctor),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003715B0),
+                fake_memitter_free,
+                prev_cell(fake_memitter_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370C08),
+                fake_emitter_dtor,
+                prev_cell(fake_emitter_dtor),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370D60),
+                fake_emitter_reset,
+                prev_cell(fake_emitter_reset),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_mem_free,
+                prev_cell(fake_mem_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                fake_operator_delete,
+                prev_cell(fake_operator_delete),
+            );
+        });
+    }
+
+    // --- DynamicEmitter_Spawn. ----------------------------------------------------------------
+    // Branches: enabled zero (no-op) and non-zero; old slot alive/dead crossed with jitter-0 /
+    // jitter-non-zero (live count -1, +1 or unchanged); null and non-null pos/vel (copy defaults);
+    // cursor 0 wrapping to capacity-1 and cursor 1..3; jitter random age; time keep and reset;
+    // RANDOM called and not called.
+
+    #[test]
+    fn dynamic_emitter_spawn_boundary() {
+        install_fakes();
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_003710d0__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_dynamic_emitter_spawn(c);
+        }
+        fakes::boundary(old_entry, new_entry, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3710_d0);
+            let e = F + 0x1000;
+            let pos_arg = F + 0x100;
+            let vel_arg = F + 0x110;
+            c.bus.write32(GATE, MAGIC);
+            c.bus
+                .write32(e + EMITTER_ENABLED, if seed % 8 == 0 { 0 } else { 1 });
+            c.bus.write32(e + EMITTER_CAPACITY, 4);
+            let cursor = if seed % 16 == 1 { 0 } else { r.next_u32() % 4 };
+            c.bus.write32(e + EMITTER_CURSOR, cursor);
+            c.bus.write32(e + EMITTER_POSITIONS, F + 0x2000);
+            c.bus.write32(e + EMITTER_VELOCITIES, F + 0x3000);
+            c.bus.write32(e + EMITTER_COLOURS, F + 0x4000);
+            let period = match (seed / 16) % 4 {
+                0 => 0u32,
+                1 => 1u32,
+                2 => 4u32,
+                _ => 0xffff_ffffu32,
+            };
+            c.bus.write32(e + EMITTER_PERIOD, period);
+            c.bus.write32(e + EMITTER_TIME, uf(&mut r, 0.0, 4.0));
+            c.bus.write32(e + EMITTER_RATE, uf(&mut r, 0.0, 2.0));
+            c.bus.write32(e + EMITTER_LIVE, r.next_u32() % 8);
+            fill(c, &mut r, e + EMITTER_DEFAULT_POS, 8);
+            fill(c, &mut r, F + 0x2000, 0x40 / 4);
+            fill(c, &mut r, F + 0x3000, 0x40 / 4);
+            for k in 0..4u32 {
+                c.bus.write32(
+                    F + 0x3000 + PARTICLE_STRIDE * k + 0xc,
+                    if (seed / 2 + k) % 2 == 0 {
+                        fbits(1.0)
+                    } else {
+                        fbits(-1.0)
+                    },
+                );
+            }
+            fill(c, &mut r, pos_arg, 4);
+            fill(c, &mut r, vel_arg, 4);
+            let pos_lane = match seed % 3 {
+                0 => 0u64,
+                1 => pos_arg as u64,
+                _ => (0x1234_5678u64 << 32) | pos_arg as u64,
+            };
+            let vel_lane = match seed % 5 {
+                0 => 0u64,
+                1 => vel_arg as u64,
+                _ => (0xdead_beefu64 << 32) | vel_arg as u64,
+            };
+            let jitter_lane = match seed % 4 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => (0xdead_beefu64 << 32) | 1,
+                _ => (0x1234_5678u64 << 32) | 0x9abc_def0,
+            };
+            let e_full = match seed % 7 {
+                0 => (0x00ab_cdefu64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = pos_lane;
+            c.g[A2][0] = vel_lane;
+            c.g[A3][0] = jitter_lane;
+            c.f[12] = uf(&mut r, 0.0, 3.0);
+            c.bus.write64(RESULT, 0);
+        });
+    }
+
+    // --- mEmitter_ctor. -----------------------------------------------------------------------
+    // Branches: single path; returns the whole 64-bit self lane.
+
+    #[test]
+    fn emitter_ctor_boundary() {
+        install_fakes();
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_003714b8__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_emitter_ctor(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary(old_entry, new_entry, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3714_b8);
+            let e = F + 0x1000;
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, e, 0x220 / 4);
+            let e_full = match seed % 3 {
+                0 => (0xabcd_0000u64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- mEmitter_dtor. -----------------------------------------------------------------------
+    // Branches: flag lanes with low word 0/1 and non-zero upper halves; both cleanup calls.
+
+    #[test]
+    fn memitter_dtor_boundary() {
+        install_fakes();
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_003714f8__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_memitter_dtor(c);
+        }
+        fakes::boundary(old_entry, new_entry, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3714_f8);
+            let e = F + 0x1000;
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, e, 0x220 / 4);
+            let e_full = match seed % 3 {
+                0 => (0xabcd_0000u64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            let flags = match seed % 4 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => (0xdead_beefu64 << 32) | 0xffff_fffe,
+                _ => ((r.next_u32() as u64) << 32) | 1,
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- mEmitter_ResetParticles. -------------------------------------------------------------
+    // Branches: count 0, negative and 1..4; scratch-colour flag clear (clear bytes, set flag) and
+    // set (copy existing bytes); unaligned colour slot writes.
+
+    #[test]
+    fn memitter_reset_particles_boundary() {
+        install_fakes();
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00371600__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_memitter_reset_particles(c);
+        }
+        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3716_00);
+            let e = F + 0x1000;
+            let colours = F + 0x2000;
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, e, 0x220 / 4);
+            let count = match seed % 8 {
+                0 => 0u32,
+                1 => 0xffff_ffff,
+                k => 1 + ((seed as u32 + k) % 4),
+            };
+            c.bus.write32(e + EMITTER_CAPACITY, count);
+            c.bus.write32(e + EMITTER_COLOURS, colours);
+            fill(c, &mut r, colours, 8);
+            c.bus.write32(
+                GAME_GP.wrapping_add(SCRATCH_COLOUR_GP),
+                r.next_u32() | 0x0101_0101,
+            );
+            c.bus.write32(
+                GAME_GP.wrapping_add(SCRATCH_COLOUR_READY_GP),
+                if seed % 3 == 0 { 0 } else { 1 },
+            );
+            let e_full = match seed % 5 {
+                0 => (0xabcd_0000u64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- mEmitter_Render. ---------------------------------------------------------------------
+    // Branches: visible flag zero; layered flag zero; negative texture id; valid texture with
+    // aligned and unaligned render-state top, kinds 0..7, blend low/high bits, nonzero a0 upper
+    // half, delta positive/negative, and the vtable slot-84 call.
+
+    #[test]
+    fn m_emitter_render_boundary() {
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00371688__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_m_emitter_render(c);
+        }
+        fakes::boundary(old_entry, new_entry, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3716_88);
+            let ctx = F + 0x2000;
+            let vt = F + 0x5000;
+            let e = F + 0x9000;
+            c.pc = 0x0037_1688;
+            fill(c, &mut r, ctx, 0x800 / 4);
+            fill(c, &mut r, vt, 0x2b0 / 4);
+            fill(c, &mut r, F + 0x6f00, 0xc00 / 4);
+            fill(c, &mut r, e, 0x220 / 4);
+            // The read-only blend table the old body indexes by kind.
+            for k in 0..8u32 {
+                c.bus.write32(EMITTER_BLEND_TABLE + 4 * k, r.next_u32());
+            }
+            let cls = seed % 12;
+            let base = 8 + (seed % 4);
+            let frame_bits = match (seed / 4) % 5 {
+                0 => fbits(0.0),
+                1 => fbits(1.5),
+                2 => fbits(-2.9),
+                3 => fbits(0.9),
+                _ => fbits(-0.9),
+            };
+            let index = base.wrapping_add(FpuF32(frame_bits).to_i32() as u32);
+            let tex = if cls == 2 {
+                r.next_u32() | 0x8000_0000
+            } else {
+                r.next_u32() & 0x7fff_ffff
+            };
+            c.bus.write32(
+                ctx.wrapping_add(CTX_TEX_IDS)
+                    .wrapping_add(index.wrapping_shl(2)),
+                tex,
+            );
+            c.bus.write32(GAME_GP.wrapping_add(GFX_MAN_GP), ctx);
+            c.bus.write32(ctx.wrapping_add(CTX_VTABLE), vt);
+            let top = F + 0x7000 + (seed % 5);
+            c.bus.write32(ctx.wrapping_add(CTX_TOP), top);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            c.bus.write16(vt.wrapping_add(DRAW_ME_SLOT), delta as u16);
+            c.bus.write32(vt.wrapping_add(DRAW_ME_SLOT + 4), FAKE);
+            c.bus
+                .write32(e + EMITTER_ENABLED, if cls == 0 { 0 } else { 1 });
+            c.bus
+                .write32(e + EMITTER_LAYERED, if cls == 1 { 0 } else { 1 });
+            c.bus.write32(e + EMITTER_BASE, base);
+            c.bus.write32(e + EMITTER_KIND, r.next_u32() % 8);
+            c.bus.write32(e + EMITTER_TIME, frame_bits);
+            c.bus.write32(e + EMITTER_FLAGS_A, r.next_u32());
+            c.bus.write32(e + EMITTER_FLAGS_B, r.next_u32());
+            for k in 0..5u32 {
+                c.bus
+                    .write32(e + EMITTER_RENDER_STATE + 4 * k, r.next_u32());
+            }
+            let e_full = match seed % 3 {
+                0 => (0xabcd_0000u64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | (r.next_u32() as u64);
+        });
+    }
+
+    // --- DynamicEmitter_SpawnAt. --------------------------------------------------------------
+    // Branches: colour pointer null (default colour) and non-null (copy default, read from the
+    // argument); each channel clamps negative to 0, mid to scaled, >255 to 255; the final spawn
+    // call forwards all four argument lanes.
+
+    #[test]
+    fn dynamic_emitter_spawn_at_boundary() {
+        install_fakes();
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_003717c0__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_dynamic_emitter_spawn_at(c);
+        }
+        fakes::boundary(old_entry, new_entry, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3717_c0);
+            let e = F + 0x1000;
+            let colours = F + 0x2000;
+            let pos_arg = F + 0x300;
+            let vel_arg = F + 0x400;
+            let colour_arg = F + 0x200;
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, e, 0x220 / 4);
+            fill(c, &mut r, colours, 0x20 / 4);
+            let e_full = match seed % 7 {
+                0 => (0xabcd_0000u64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            c.bus.write32(e + EMITTER_CURSOR, r.next_u32() % 4);
+            c.bus.write32(e + EMITTER_COLOURS, colours);
+            let mode = (seed / 3) % 4;
+            let comps: [(u32, u32, u32, u32); 4] = [
+                (fbits(-1.0), fbits(-0.5), fbits(-100.0), fbits(-0.001)),
+                (fbits(0.0), fbits(0.5), fbits(0.25), fbits(0.125)),
+                (fbits(2.0), fbits(1000.0), fbits(1.0), fbits(1.5)),
+                (fbits(-0.5), fbits(0.5), fbits(2.0), 0x0000_0001),
+            ];
+            let (rr, gg, bb, aa) = comps[mode as usize];
+            for (k, v) in [rr, gg, bb, aa].into_iter().enumerate() {
+                c.bus.write32(e + EMITTER_DEFAULT_COLOUR + 4 * k as u32, v);
+            }
+            for (k, v) in [rr, gg, bb, aa].into_iter().enumerate() {
+                c.bus.write32(colour_arg + 4 * k as u32, v);
+            }
+            let colour_lane = match seed % 3 {
+                0 => 0u64,
+                1 => colour_arg as u64,
+                _ => (0xdead_beefu64 << 32) | colour_arg as u64,
+            };
+            let pos_lane = match seed % 4 {
+                0 => 0u64,
+                1 => pos_arg as u64,
+                _ => (0x1234_5678u64 << 32) | pos_arg as u64,
+            };
+            let vel_lane = match seed % 5 {
+                0 => 0u64,
+                1 => vel_arg as u64,
+                _ => (0x00ff_00ffu64 << 32) | vel_arg as u64,
+            };
+            let flag_lane = match seed % 4 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => (0xfeed_faceu64 << 32) | 1,
+                _ => (0xcafe_babeu64 << 32) | 0x7fff_ffff,
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = pos_lane;
+            c.g[A2][0] = vel_lane;
+            c.g[A3][0] = colour_lane;
+            c.g[T0][0] = flag_lane;
+            c.f[12] = uf(&mut r, 0.0, 3.0);
+        });
+    }
+
+    // --- RailTube_dtor. ----------------------------------------------------------------------
+    // Branches: buffer pointer zero/non-zero (free call); flags low bit clear/set (delete call);
+    // non-zero upper flag and self halves.
+
+    #[test]
+    fn rail_tube_dtor_boundary() {
+        install_fakes();
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00372660__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_rail_tube_dtor(c);
+        }
+        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3726_60);
+            let e = F + 0x1000;
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, e, 0x40 / 4);
+            let buffer = match seed % 4 {
+                0 => 0u32,
+                1 => F + 0x2000,
+                2 => 0xdead_0000,
+                _ => r.next_u32() | 0x8000_0001,
+            };
+            c.bus.write32(e + RAIL_TUBE_BUFFER, buffer);
+            let e_full = match seed % 5 {
+                0 => (0xabcd_0000u64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            let flags = match seed % 4 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => (0xdead_beefu64 << 32) | 0xffff_fffe,
+                _ => ((r.next_u32() as u64) << 32) | 1,
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- PathArrow_ctor. ---------------------------------------------------------------------
+    // Branches: global ready flag non-zero (skip table init) and zero (initialise all eight
+    // entries and set the flag); returns the whole 64-bit self lane.
+
+    #[test]
+    fn path_arrow_ctor_boundary() {
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00372aa0__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_path_arrow_ctor(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(
+            old_entry,
+            new_entry,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x372a_a0);
+                let e = F + 0x1000;
+                fill(c, &mut r, e, 0x20 / 4);
+                for (i, off) in PATH_ARROW_FIELD_GP.into_iter().enumerate() {
+                    c.bus.write32(
+                        GAME_GP.wrapping_add(off),
+                        0x0011_0000 + i as u32 + (r.next_u32() & 0xff),
+                    );
+                }
+                c.bus.write32(
+                    GAME_GP.wrapping_add(PATH_ARROW_READY_GP),
+                    if seed % 4 == 0 { r.next_u32() | 1 } else { 0 },
+                );
+                let e_full = match seed % 3 {
+                    0 => (0xabcd_0000u64 << 32) | e as u64,
+                    _ => sx(e),
+                };
+                c.g[A0][0] = e_full;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- BezierPatchCache_ctor. --------------------------------------------------------------
+    // Branch: single path; whole 64-bit self returned.
+
+    #[test]
+    fn bezier_patch_cache_ctor_boundary() {
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00372b30__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_bezier_patch_cache_ctor(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(
+            old_entry,
+            new_entry,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x372b_30);
+                let e = F + 0x1000;
+                fill(c, &mut r, e, 0x40 / 4);
+                let e_full = match seed % 3 {
+                    0 => (0xabcd_0000u64 << 32) | e as u64,
+                    _ => sx(e),
+                };
+                c.g[A0][0] = e_full;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- BezierPatchCache_MarkUsed. ----------------------------------------------------------
+    // Branches: count zero, negative low/upper lanes, positive 1..4; item short index negative
+    // (skip) and non-negative (OR mask into block+4); bit low bits >= 32 wrap; list pointer
+    // reloaded per item.
+
+    #[test]
+    fn bezier_patch_cache_mark_used_boundary() {
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00374a88__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_bezier_patch_cache_mark_used(c);
+        }
+        fakes::boundary_mapped(
+            old_entry,
+            new_entry,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x374a_88);
+                let cache = F + 0x1000;
+                let items = F + 0x2000;
+                let lists = F + 0x3000;
+                fill(c, &mut r, cache, 0x40 / 4);
+                fill(c, &mut r, items, 0x80 / 4);
+                fill(c, &mut r, lists, 0x60 / 4);
+                let idx = r.next_u32() % 4;
+                c.bus.write32(cache + BEZIER_LISTS + idx * 4, lists);
+                let count: u64 = match seed % 8 {
+                    0 => 0,
+                    1 => sx(0xffff_ffff),
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    5 => 4,
+                    6 => 0xdead_beef_0000_0002,
+                    _ => sx(1 + (seed % 4)),
+                };
+                for i in 0..4u32 {
+                    let v: i16 = match (seed + i) % 4 {
+                        0 => 0,
+                        1 => -((r.next_u32() % 4) as i16) - 1,
+                        2 => 3 + (r.next_u32() % 4) as i16,
+                        _ => (r.next_u32() % 7) as i16,
+                    };
+                    c.bus.write16(items + i * 0x10 + 0xc, v as u16);
+                }
+                let bit = r.next_u32() | (((r.next_u32() & 0xffff) as u32) << 16);
+                c.g[A0][0] = (r.next_u32() as u64) << 32 | cache as u64;
+                c.g[A1][0] = count;
+                c.g[A2][0] = (r.next_u32() as u64) << 32 | items as u64;
+                c.g[A3][0] = (r.next_u32() as u64) << 32 | idx as u64;
+                c.g[T0][0] = (r.next_u32() as u64) << 32 | bit as u64;
+                c.g[T1][0] = 0xc;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- BezierManBase_ctor. -----------------------------------------------------------------
+    // Branch: single path; whole 64-bit self returned.
+
+    #[test]
+    fn bezier_man_base_ctor_boundary() {
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00374c90__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_bezier_man_base_ctor(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(
+            old_entry,
+            new_entry,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x374c_90);
+                let e = F + 0x1000;
+                fill(c, &mut r, e, 0x20 / 4);
+                c.bus.write32(0x004a_4248, r.next_u32());
+                let e_full = match seed % 3 {
+                    0 => (0xabcd_0000u64 << 32) | e as u64,
+                    _ => sx(e),
+                };
+                c.g[A0][0] = e_full;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- BezierManBase_dtor. -----------------------------------------------------------------
+    // Branches: flags low bit clear (no delete) and set (operator delete with whole self and
+    // masked flag lanes); non-zero upper flag bits.
+
+    #[test]
+    fn bezier_man_base_dtor_boundary() {
+        install_fakes();
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00374ca8__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_bezier_man_base_dtor(c);
+        }
+        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x374c_a8);
+            let e = F + 0x1000;
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, e, 0x20 / 4);
+            c.bus.write32(0x004a_4248, r.next_u32());
+            let e_full = match seed % 5 {
+                0 => (0xabcd_0000u64 << 32) | e as u64,
+                _ => sx(e),
+            };
+            let flags = match seed % 4 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => (0xdead_beefu64 << 32) | 0xffff_fffe,
+                _ => ((r.next_u32() as u64) << 32) | 1,
+            };
+            c.g[A0][0] = e_full;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // --- BoaderShadow_SetParams. -------------------------------------------------------------
+    // Branch: single path; six low-word stores at +0x190 then +0x17c..+0x18c.
+
+    #[test]
+    fn boader_shadow_set_params_boundary() {
+        fn old_entry(c: &mut Cpu) {
+            ssx3_ee::s12::f_00374ce0__generated(c);
+        }
+        fn new_entry(c: &mut Cpu) {
+            a_boader_shadow_set_params(c);
+        }
+        fakes::boundary_mapped(
+            old_entry,
+            new_entry,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x374c_e0);
+                let s = F + 0x1000;
+                fill(c, &mut r, s, 0x1a0 / 4);
+                c.g[A0][0] = (r.next_u32() as u64) << 32 | s as u64;
+                for reg in [A1, A2, A3, T0, T1, T2] {
+                    c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+                }
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}
