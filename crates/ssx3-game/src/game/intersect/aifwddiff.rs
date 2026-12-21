@@ -2,7 +2,7 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi::r32;
-use ssx3_ee_rt::cpu::reg::*;
+
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -20,12 +20,6 @@ pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Assorted leaves and leaf loops.
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
 
 // ---------------------------------------------------------------------------
 // Spatial keys.

@@ -31,11 +31,6 @@ pub(crate) mod callee {
         addr: 0x002c_2540,
         f: ee::s08::UStr_FromAscii_2,
     };
-
-    pub const WORLD_PAINTER_GET_IRRADIANCE_NAME2: Callee = Callee {
-        addr: 0x002e_f198,
-        f: ee::s09::WorldPainter_GetIrradianceName2,
-    };
 }
 
 /// `gp`-relative globals used here.

@@ -361,26 +361,6 @@ pub(crate) mod callee {
         addr: 0x0038f668,
         f: ee::s12::SprStream_EndBlockAligned,
     };
-
-    pub const C0039C870: Callee = Callee {
-        addr: 0x0039c870,
-        f: ee::s13::UIScreen_StartThread,
-    };
-
-    pub const C0039FF78: Callee = Callee {
-        addr: 0x0039ff78,
-        f: ee::s13::UIObject_GetEventThread,
-    };
-
-    pub const C003B1300: Callee = Callee {
-        addr: 0x003b1300,
-        f: ee::s13::MPEG2_Get_Bits,
-    };
-
-    pub const C003B2360: Callee = Callee {
-        addr: 0x003b2360,
-        f: ee::s13::MPEG2_marker_bit,
-    };
 }
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
@@ -1516,12 +1496,6 @@ pub fn cfe_popup_confirm_transition_in(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// The guest address `c.g[reg] + off` (the generated
-/// `(c.g[reg][0] as u32).wrapping_add(off)`).
-pub(crate) fn oc508_at(c: &Cpu, reg: usize, off: u32) -> u32 {
-    (c.g[reg][0] as u32).wrapping_add(off)
 }
 
 /// `void cKeyboardPopup_PressKey(cKeyboardPopup* self, int flag)` (0x1cc1e0): the
@@ -11363,8 +11337,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
-
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -11387,11 +11359,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-    /// A byte of test data.
-    pub(crate) fn b(c: &mut Cpu, a: u32, v: u8) {
-        c.bus.write8(a, v);
-    }
 
     // ------------------------------------------------------------ v24 popups
 
@@ -11640,11 +11607,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Float bits at `a`.
-    pub(crate) fn f_2(c: &mut Cpu, a: u32, bits: u32) {
-        c.bus.write32(a, bits);
-    }
-
     pub(crate) const BEL: u32 = DATA + 0x10_0000;
 
     pub(crate) const WORLD_4: u32 = DATA + 0x11_0000;
@@ -11869,16 +11831,6 @@ pub(crate) mod tests {
             let k = hz / 60;
             assert!(n >= 24 * k - (k - 1) && n <= 25 * k, "{hz} Hz: {n} calls");
         }
-    }
-
-    /// Random registers, the game's gp, and the object (`this`) at
-    /// `DATA + 0x1000` in a0. The object's memory stays zero.
-    pub(crate) fn oc508_setup(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64) << 8) ^ salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        c.g[A0][0] = sx(DATA + 0x1000);
-        r
     }
 
     use crate::difftest::elf_image;

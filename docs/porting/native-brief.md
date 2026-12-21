@@ -590,3 +590,25 @@ kernel services the function no longer uses, and anything uncertain.
   `vcallmsr` (e.g. `PS2GraphicsMan_ClipTestBox`'s `box_clip` at `0x570`) must install
   `vu0.fallback = Some(ssx3_ps2::vu::vu0lib::run)`; without it the old machine halts with "no translated
   microcode". Also keep fixture loop counts bounded: large per-seed counts can exceed the 50M-cycle budget.
+- **Fixture offsets near the top of RAM can overflow 32 MiB.** `DATA` is `0x80_0000`, so
+  `DATA + offset` must stay below `0x200_0000` (`offset < 0x180_0000`). When a cluster runs past that
+  boundary, use valid absolute RAM addresses (or the shared safe slot below `SP = 0x1f0_0000`); each
+  boundary test runs on its own fresh machine, so reusing a safe range across modules is harmless.
+- **Cross-module test macros and constants can disappear with an area prune.** `cleanup_warnings.py`
+  removes file-local `macro_rules!` definitions and macro-generated constants whose remaining users are
+  `pub(crate) use` re-exports in other modules; after the test compile, restore the macro definition or
+  delete the now-dangling re-export imports (and any orphaned `#[cfg(test)]` attribute above them). The
+  same applies to `#[cfg(test)]` on a production `Callee` import used by `oc435_callee!`.
+- **Jump-table continuation fragments are holds too.** Multi-entry dispatchers split across jump
+  tables leave partial "functions" (e.g. `UIObject_AnimLoopTail` 0x003a0274 and
+  `UIVector_SetAnimParams` 0x003a3808); record the continuation address and jump-table handlers
+  as the exact frontier rather than installing a partial body.
+- **Held old-body path tests shift when sibling callees become native.** A held legacy function's
+  `check_paths` totals count the cycle charges of its callees; once those callees are installed typed
+  (zero cycle charges), update the old test's expected totals (e.g. `AV_Player_Start`'s 760/762 become
+  772) while the held body itself stays.
+- **Host hooks keep root integration code alive.** When a typed area replaces an old body that
+  called crate-private host hooks (e.g. `cUIGroup_Render` calling `menu_layout::part` and
+  `menu_flakes::icon` in `ssx3-game`), expose a hook from the area crate (`OnceLock` setter) and
+  install it from `ssx3_game::install()`. Otherwise dead-code cleanup sees the root helpers as
+  unused and deletes them, silently regressing dynamic-mode menus.

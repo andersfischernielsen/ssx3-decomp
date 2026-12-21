@@ -1,0 +1,16 @@
+entry	name	unit	blocker
+003af7f0	AV_ParseSubtitles	wscriptcache_11	Rule 4: AV_FindToken/AV_ParseIntField write scan records frame+0x80..frame+0x117 (outputs at frame+0x88 and 11 out words), read back and forwarded to setters. Frontier: frame+0x80..frame+0x117.
+003a6ae0	World_Load	world	Rule 4: legacy cBXString_ctor_cstr writes 4-byte cBXString text pointer frame+0..frame+3, passed to cBXString_dtor. Frontier: frame+0..frame+3.
+003a6948	World_SdbHasSections	world	Rule 4: three cBXString temporaries frame+0/frame+0x10/frame+0x20 written by ctor_cstr/OpPlusCStrStr/OpPlusStrCStr, text pointer at frame+0 read and passed to FILE_loadz, all destroyed. Frontier: frame+0..frame+0x2f.
+003aed40	AV_Audio_Init	wscriptcache	Rule 4: SND_InitPlayParams writes 0x18-byte SNDPLAYOPTS descriptor frame+0..frame+0x17, passed as a1 to SNDSTRM_OpenEx. Frontier: frame+0..frame+0x17.
+003b06b0	RCMP_DECODER_GetChunk	wscriptcache_2	Rule 4: decoder function writes 4-byte out word at sp+0 via a2=sp, read back and returned. Frontier: frame+0..frame+3.
+003a7fc0	cWorldCache_Load	worldcache_3	Rule 4: cBXString_cBXString2/OpPlusCStrStr/OpPlusStrCStr write three cBXString objects frame+0/frame+0x10/frame+0x20; path.p read at frame+0 for FILE_load and all destroyed. Frontier: frame+0..frame+0x2f.
+003a9258	cWorldCache_StreamerUpdate	worldcache_2	Rule 4: body passes a2=sp and cWorldCache_StreamerAreNodeHullsFree writes in/out ok flag frame+0..frame+3, read back to free section table. Frontier: frame+0..frame+3.
+003acad0	tWScriptCache_PollLoad	wscriptcache_4	Rule 4: AsyncFile_GetResult writes two-word out-pair frame+0..frame+7 (data ptr, pack size), read back and passed on. Frontier: frame+0..frame+7.
+003acbb8	tWScriptCache_Load	wscriptcache_4	Rule 4: cBXString_OpPlusCStrStr/OpPlusStrCStr write two cBXString temporaries frame+0..frame+0x1f; a.p read at frame+0 for AsyncFile_Load and both destroyed. Frontier: frame+0..frame+0x1f.
+003b2a68	SHP_Create	wscriptcache_6	Rule 4: legacy sprintf writes 16-byte allocation-name buffer frame+0..frame+0xf passed as a0 to allocator hook D_0044C454. Frontier: frame+0..frame+0xf.
+003aae68	cPS2ChunkResolve_Resolve	worldview_2	Rule 4: SpatialKey_FromAABB writes 16-byte key frame+0x20..frame+0x2f, read back and passed as a3 to SpatialHash_Insert; spatial box frame+0..frame+0x1f lent as a1. Frontier: frame+0..frame+0x2f.
+003b3bb0	SHP_GetBlockSize	wscriptcache_7	Rule 4: RefPack_GetSizes writes 4-byte packed_size out-word frame+0..frame+3 through a1, read back to add 16. Frontier: frame+0..frame+3.
+003ae450	AV_Player_Start	wscriptcache_9	Rule 4: RCMP_MakeCallbacks writes 16-byte key frame+0..frame+0xf passed to RCMP_DECODER_ctor; AsyncFile_GetResult writes out-words frame+0x10..frame+0x17 read back for StreamFile_QueueFile. Frontier: frame+0..frame+0x17.
+003ae9a0	AV_Player_GetTimeMs	wscriptcache_9	Rule 4: SNDSTRM_GetStatus writes status record frame+0x10..frame+0x1f; SNDSTRM_GetRequestStatus writes request record frame+0..frame+0xf; body reads frame+0x04/frame+0x14. Frontier: frame+0..frame+0x1f.
+003ab498	cPS2ChunkResolve_Release	worldview_3	Rule 4: box frame+0x00..frame+0x1f lent to SpatialKey_FromAABB/SpatialHash_Remove; key written frame+0x20..frame+0x2f read back and passed to SpatialHash_Remove. Frontier: frame+0x00..frame+0x2f.

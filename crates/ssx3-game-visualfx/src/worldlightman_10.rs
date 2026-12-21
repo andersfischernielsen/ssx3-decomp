@@ -1,0 +1,820 @@
+//! `worldlightman_10` (visualfx), native (`docs/plans/single-loop.md`, cluster n27, list
+//! `list-n27-visualfx-worldlightman-10`): the attached-emitter colour static initialiser and
+//! its global constructor, the rider attack-FX constructor/destructor/reset and the world light
+//! manager constructor from `src/visualfx/worldlightman.cpp`.
+//!
+//! `AttachedEmitterTypeData_StaticInit2` writes the 56 16-byte `sColor` records at
+//! `0x004f_b010..0x004f_b390`; the compiler unrolled the stores and read each float from the
+//! `.lit4` pool, so the typed body embeds the exact words and stores them in record order.
+//! `AttachedEmitterTypeData_GlobalCtors2` calls it natively for `(1, 0xffff)` and passes its
+//! live `v0` through.
+//!
+//! `RiderBase_CtorAttackFX` and `RiderBase_DtorAttackFX` keep their guest object layout (`*this`
+//! base pointer, table words at `+0x6e8`/`+0x6d0`/`+0x6c0`, rider sub-object at `+0xb0`). When
+//! the argument/flags word is zero they copy the two static table images (`0x0048_87d8`,
+//! 0x48 bytes, and `0x0048_8820`, 0xb0 bytes) into a `with_stack` frame the size of the old one
+//! and patch their entry-8 halfwords with the sign-extended delta; the object fields then point
+//! at the frame. Calls into code that is still register-level go by address through
+//! [`call_full`] with whole 64-bit lanes, so the call logs match the generated bodies'.
+//! `RiderBase_ResetAttackFX` clears the attack-FX state word at `+0xa0`. `WorldLightMan_ctor`
+//! marks the 8 region records (`0x10` stride `0x40`) and 32 light-cache records (`0x210` stride
+//! `0x180`) with -1, stores `pNash`, calls `WorldLightMan_AllocOverlapList`, then walks the
+//! world/painter/query chain at `gp - 0x848` to call `WorldPainterMan_getQuery`.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames/saved registers outside the
+//! copied tables, event delivery at loop back edges (native code charges no cycles; the 60 Hz
+//! boundary fixtures never make an event due), stale argument lanes for callees that ignore
+//! them, and the old body's incidental scratch registers (live `v0` of the void/constructor
+//! paths that callers consume is returned explicitly). Kernel services: none.
+
+use crate::abi::{arg, arg64, ret};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+/// `RiderBase` sub-object constructor `0x0011_b698`.
+const RIDER_CTOR: u32 = 0x0011_b698;
+/// `RiderBase` destructor `0x0011_b978`.
+const RIDER_DTOR: u32 = 0x0011_b978;
+/// `operator delete(void*)` at `0x0031_7e50`.
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
+/// `RiderBase_ResetAttackFX` at `0x002f_1148`.
+const ATTACK_FX_RESET: u32 = 0x002f_1148;
+/// `WorldLightMan_AllocOverlapList` at `0x002f_5298`.
+const ALLOC_OVERLAP_LIST: u32 = 0x002f_5298;
+/// `cWorldPainterMan::getQuery` at `0x002c_0a58`.
+const WORLD_PAINTER_GET_QUERY: u32 = 0x002c_0a58;
+
+// --- Guest data, tables and offsets. -----------------------------------------------------------
+
+/// `AttachedEmitterTypeData_StaticInit2`: the 56 `sColor` records written at
+/// `0x004f_b010..0x004f_b390`. Each row is one record's four float bit patterns; the compiler
+/// loaded them from the `.lit4` pool in the old body, and zeros were stored as integer words.
+const EMITTER_TYPE_DATA: u32 = 0x004f_b010;
+const EMITTER_TYPE_RECORDS: [[u32; 4]; 56] = [
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f000000],
+    [0x3effeeb3, 0x3f800000, 0x3f800000, 0x00000000],
+    [0x3e04a01b, 0x3f800000, 0x3f800000, 0x00000000],
+    [0x3e65a6c6, 0x3f70b2fb, 0x3f0ae1ac, 0x39d349bf],
+    [0x3eee2fbe, 0x3ea4b685, 0x3f7e8d54, 0x00000000],
+    [0x3e36323c, 0x3f800000, 0x3f800000, 0x00000000],
+    [0x3ee1e18f, 0x3ed3e8de, 0x3ea46aa1, 0x3ee1309c],
+    [0x3f004157, 0x3e7e75bc, 0x3f800000, 0x3f800000],
+    [0x3e8dc24c, 0x3f23ba56, 0x3e0975f3, 0x00000000],
+    [0x3f64c5da, 0x3f06bead, 0x3f01512f, 0x3f5e6517],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x00000000, 0x00000000, 0x00000000],
+    [0x3f800000, 0x3f0ccccd, 0x3f08f5c3, 0x3f0ccccd],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x00000000, 0x00000000, 0x00000000],
+    [0x3f800000, 0x00000000, 0x00000000, 0x00000000],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3f000000, 0x3f800000, 0x3f000000],
+    [0x3f800000, 0x3f000000, 0x3f800000, 0x3f000000],
+    [0x3f800000, 0x3f000000, 0x3f800000, 0x3f000000],
+    [0x3f800000, 0x3f48665e, 0x3d7ccd10, 0x3d233376],
+    [0x3f800000, 0x3f800000, 0x3f4c7fdc, 0x00000000],
+    [0x3f7d198b, 0x3f6c4d01, 0x3eafad08, 0x00000000],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3f800000, 0x3f4c3255, 0x00000000],
+    [0x3f800000, 0x3f6c19b1, 0x3eaf0004, 0x00000000],
+    [0x3f800000, 0x3f48e64b, 0x3d780022, 0x3d266666],
+    [0x3f800000, 0x3f4ccccd, 0x3ee66666, 0x3f800000],
+    [0x3f800000, 0x3ea80022, 0x3f800000, 0x3eb5332b],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3f5c800f, 0x3ec332f0, 0x00000000],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3ea61cbd, 0x3f800000, 0x00000000],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3f800000, 0x00000000, 0x00000000],
+    [0x3f336178, 0x00000000, 0x00000000, 0x00000000],
+    [0x3f800000, 0x3f48690e, 0x3d7b84dc, 0x3d29d51b],
+    [0x3f800000, 0x3ea65626, 0x3f800000, 0x3eb4a255],
+    [0x3f800000, 0x3f800000, 0x3f4c386d, 0x00000000],
+    [0x3f800000, 0x3efcccab, 0x3f800000, 0x3efbccd1],
+    [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000],
+    [0x3f800000, 0x3f4ccccd, 0x3f800000, 0x3f4ccccd],
+    [0x3f800000, 0x3f800000, 0x00000000, 0x00000000],
+    [0x3f800000, 0x3f800000, 0x00000000, 0x00000000],
+    [0x3f800000, 0x3f800000, 0x00000000, 0x00000000],
+    [0x3f800000, 0x3ea7995f, 0x3f800000, 0x3eb53309],
+    [0x3f800000, 0x3f800000, 0x3d79db23, 0x3d1fbe77],
+    [0x3f800000, 0x3f800000, 0x3f4cccab, 0x00000000],
+    [0x3f800000, 0x3f757ffa, 0x3f1d47f1, 0x00000000],
+    [0x3f800000, 0x3f6db329, 0x3eae1262, 0x00000000],
+    [0x3f800000, 0x3f5fb2ff, 0x3e7f4cf5, 0x3c8fffbd],
+    [0x3f800000, 0x3f48ccbc, 0x3d7b3312, 0x3d219978],
+    [0x3f800000, 0x00000000, 0x3f800000, 0x00000000],
+    [0x3f800000, 0x3f800000, 0x00000000, 0x00000000],
+];
+/// The `v0` the old static-init body leaves when it skips the stores (the `0xffff` mask word).
+const STATIC_INIT2_SKIP_V0: u32 = 0xffff;
+/// The `v0` the old static-init body leaves after writing the records (the last address it
+/// computes in `v0`, `0x4fb2d0`).
+const STATIC_INIT2_DONE_V0: u32 = 0x004f_b2d0;
+
+/// `RiderBase` attack-FX layout.
+const ATTACK_FX_SUB_OFF: u32 = 0xb0;
+const ATTACK_FX_FIELD_TABLE_1: u32 = 0x6e8;
+const ATTACK_FX_FIELD_TABLE_OTHER: u32 = 0x6d0;
+const ATTACK_FX_FIELD_TABLE_2: u32 = 0x6c0;
+const ATTACK_FX_RESET_FIELD: u32 = 0xa0;
+/// The two table images copied to the stack and the shared third table pointer.
+const TABLE_1: u32 = 0x0048_87d8;
+const TABLE_2: u32 = 0x0048_8820;
+const TABLE_OTHER: u32 = 0x0045_9b90;
+
+/// `WorldLightMan` fields and layout.
+const WLM_NASH: u32 = 0x00;
+const WLM_QUERY_PTR: u32 = 0x04;
+const WLM_REGION_ARRAY: u32 = 0x10;
+const WLM_REGION_STRIDE: u32 = 0x40;
+const WLM_REGION_COUNT: u32 = 8;
+const WLM_CACHE_ARRAY: u32 = 0x210;
+const WLM_CACHE_STRIDE: u32 = 0x180;
+const WLM_CACHE_COUNT: u32 = 32;
+
+/// `gp`-relative world/painter chain used by `WorldLightMan_ctor`.
+const GP_WORLD: u32 = 0x848;
+const GP_PAINTER_ARG: u32 = 0x24a8;
+const WORLD_PAINTER: u32 = 0x84;
+const PAINTER_QUERY_ROOT: u32 = 0x10;
+const QUERY_OBJECT: u32 = 0x08;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// A frame the size of the old one: `size` bytes below `sp`; restored only on success so an
+/// unwound callee leaves the frame open as the register-level body did.
+fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let base = (c.g[SP][0] as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(base);
+    let result = f(c, base);
+    if result.is_ok() {
+        c.g[SP][0] = sx(base.wrapping_add(size));
+    }
+    result
+}
+
+/// Copy `chunks` 0x20-byte rows from `src` to `dst` with 64-bit loads/stores, as the old copy
+/// loops do.
+fn copy_table_chunks(c: &mut Cpu, src: u32, dst: u32, chunks: u32) {
+    for k in 0..chunks {
+        let s = src.wrapping_add(0x20 * k);
+        let d = dst.wrapping_add(0x20 * k);
+        for j in 0..4u32 {
+            let v = c.bus.read64(s.wrapping_add(8 * j));
+            c.bus.write64(d.wrapping_add(8 * j), v);
+        }
+    }
+}
+
+// --- AttachedEmitterTypeData_StaticInit2 (0x2fa640). -------------------------------------------
+
+/// `void AttachedEmitterTypeData_StaticInit2(int init, uint mask)` (0x2fa640): when the whole
+/// 64-bit `mask` is `0xffff` and `init` is nonzero, write the 56 `sColor` records at
+/// `0x004f_b010..0x004f_b390`; otherwise do nothing. Returns the `v0` the old body leaves
+/// (`0xffff` on the skip paths, `0x4fb2d0` after the writes).
+pub fn attached_emitter_type_data_static_init2(c: &mut Cpu, init: u64, mask: u64) -> u32 {
+    if mask != 0xffff {
+        return STATIC_INIT2_SKIP_V0;
+    }
+    if init == 0 {
+        return STATIC_INIT2_SKIP_V0;
+    }
+    for (i, record) in EMITTER_TYPE_RECORDS.iter().enumerate() {
+        let at = EMITTER_TYPE_DATA.wrapping_add(16 * i as u32);
+        for (j, &word) in record.iter().enumerate() {
+            c.sw(at.wrapping_add(4 * j as u32), word as u64);
+        }
+    }
+    STATIC_INIT2_DONE_V0
+}
+
+/// `void AttachedEmitterTypeData_GlobalCtors2()` (0x2fae18):
+/// `AttachedEmitterTypeData_StaticInit2(1, 0xffff)`, passing its live `v0` through.
+pub fn attached_emitter_type_data_global_ctors2(c: &mut Cpu) -> u32 {
+    attached_emitter_type_data_static_init2(c, 1, 0xffff)
+}
+
+// --- RiderBase attack FX. ----------------------------------------------------------------------
+
+/// `RiderBase* RiderBase_CtorAttackFX(RiderBase* this, int arg)` (0x2f0e88): when the whole
+/// 64-bit `arg` is nonzero, build the sub-object at `this + 0xb0`, store its pointer at `*this`
+/// and call `RiderBase` ctor; install the three table words; for a zero `arg` copy the two
+/// tables into the old-size stack frame, point the object fields at them and patch their entry-8
+/// halfwords with the delta; then call `RiderBase_ResetAttackFX` and return the whole incoming
+/// `this`.
+pub fn rider_base_ctor_attack_fx(c: &mut Cpu, this_full: u64, arg_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    with_stack(c, 0x130, |c, frame| {
+        if arg_full != 0 {
+            let sub = this.wrapping_add(ATTACK_FX_SUB_OFF);
+            c.sw(this, sx(sub));
+            let _ = call_full(c, RIDER_CTOR, [sx(sub), 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        let vbase = c.lw(this) as u32;
+        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), TABLE_1 as u64);
+        let vbase = c.lw(this) as u32;
+        c.sw(
+            vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_OTHER),
+            TABLE_OTHER as u64,
+        );
+        let vbase = c.lw(this) as u32;
+        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_2), TABLE_2 as u64);
+        if arg_full == 0 {
+            copy_table_chunks(c, TABLE_1, frame, 2);
+            let vbase = c.lw(this) as u32;
+            let tail = c.bus.read64(TABLE_1.wrapping_add(0x40));
+            c.bus.write64(frame.wrapping_add(0x40), tail);
+            c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), frame as u64);
+            let vbase2 = c.lw(this) as u32;
+            let delta = this.wrapping_sub(vbase2.wrapping_sub(ATTACK_FX_SUB_OFF));
+            let patched = (c.lhu(TABLE_1.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
+            c.sh(frame.wrapping_add(8), patched as u64);
+            copy_table_chunks(c, TABLE_2, frame.wrapping_add(0x50), 5);
+            let vbase3 = c.lw(this) as u32;
+            let tail0 = c.bus.read64(TABLE_2.wrapping_add(0xa0));
+            let tail1 = c.bus.read64(TABLE_2.wrapping_add(0xa8));
+            c.bus.write64(frame.wrapping_add(0xf0), tail0);
+            c.bus.write64(frame.wrapping_add(0xf8), tail1);
+            let patched2 = (c.lhu(TABLE_2.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
+            c.sw(
+                vbase3.wrapping_add(ATTACK_FX_FIELD_TABLE_2),
+                frame.wrapping_add(0x50) as u64,
+            );
+            c.sh(frame.wrapping_add(0x58), patched2 as u64);
+        }
+        let _ = call_full(c, ATTACK_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        Ok(this_full)
+    })
+}
+
+/// `void RiderBase_DtorAttackFX(RiderBase* this, int flags)` (0x2f0fe8): install the three
+/// object table words; for a whole-64-bit-zero `flags` copy the tables into the old-size stack
+/// frame and patch their entry-8 halfwords; if bit 1 of `flags` is set destroy the base rider
+/// at `*this`; if bit 0 is set delete `this`; returns the delete callee's `v0` or zero.
+pub fn rider_base_dtor_attack_fx(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    with_stack(c, 0x130, |c, frame| {
+        let vbase = c.lw(this) as u32;
+        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), TABLE_1 as u64);
+        let vbase = c.lw(this) as u32;
+        c.sw(
+            vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_OTHER),
+            TABLE_OTHER as u64,
+        );
+        let vbase = c.lw(this) as u32;
+        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_2), TABLE_2 as u64);
+        if flags_full == 0 {
+            copy_table_chunks(c, TABLE_1, frame, 2);
+            let vbase = c.lw(this) as u32;
+            let tail = c.bus.read64(TABLE_1.wrapping_add(0x40));
+            c.bus.write64(frame.wrapping_add(0x40), tail);
+            c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), frame as u64);
+            let vbase2 = c.lw(this) as u32;
+            let delta = this.wrapping_sub(vbase2.wrapping_sub(ATTACK_FX_SUB_OFF));
+            let patched = (c.lhu(TABLE_1.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
+            c.sh(frame.wrapping_add(8), patched as u64);
+            copy_table_chunks(c, TABLE_2, frame.wrapping_add(0x50), 5);
+            let vbase3 = c.lw(this) as u32;
+            let tail0 = c.bus.read64(TABLE_2.wrapping_add(0xa0));
+            let tail1 = c.bus.read64(TABLE_2.wrapping_add(0xa8));
+            c.bus.write64(frame.wrapping_add(0xf0), tail0);
+            c.bus.write64(frame.wrapping_add(0xf8), tail1);
+            let patched2 = (c.lhu(TABLE_2.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
+            c.sw(
+                vbase3.wrapping_add(ATTACK_FX_FIELD_TABLE_2),
+                frame.wrapping_add(0x50) as u64,
+            );
+            c.sh(frame.wrapping_add(0x58), patched2 as u64);
+        }
+        if flags_full & 2 != 0 {
+            let vbase = c.lw(this);
+            let _ = call_full(c, RIDER_DTOR, [vbase, 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        if flags_full & 1 == 0 {
+            return Ok(0);
+        }
+        call_full(c, OPERATOR_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])
+    })
+}
+
+/// `void RiderBase_ResetAttackFX(RiderBase* self)` (0x002f_1148): clear the attack-FX state
+/// word at `self + 0xa0`.
+pub fn rider_base_reset_attack_fx(c: &mut Cpu, this: u32) {
+    c.sw(this.wrapping_add(ATTACK_FX_RESET_FIELD), 0);
+}
+
+// --- WorldLightMan_ctor (0x2f5180). ------------------------------------------------------------
+
+/// `cWorldLightMan* cWorldLightMan(cWorldLightMan* this, cBXNash* pNash)` (0x2f5180): mark the
+/// eight region records and 32 cache records with -1, store `pNash`, allocate the overlap lists,
+/// then resolve the painter query object through `gp - 0x848` and store the query result at
+/// `this + 4`. Returns the whole incoming `this`.
+pub fn world_light_man_ctor(c: &mut Cpu, this_full: u64, p_nash: u32) -> R<u64> {
+    let this = this_full as u32;
+    for k in 0..WLM_REGION_COUNT {
+        c.sw(
+            this.wrapping_add(WLM_REGION_ARRAY)
+                .wrapping_add(WLM_REGION_STRIDE * k),
+            0xffff_ffff,
+        );
+    }
+    for k in 0..WLM_CACHE_COUNT {
+        c.sw(
+            this.wrapping_add(WLM_CACHE_ARRAY)
+                .wrapping_add(WLM_CACHE_STRIDE * k),
+            0xffff_ffff,
+        );
+    }
+    c.sw(this.wrapping_add(WLM_NASH), p_nash as u64);
+    let _ = call_full(c, ALLOC_OVERLAP_LIST, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let gp = c.g[GP][0] as u32;
+    let world = c.lw(gp.wrapping_sub(GP_WORLD)) as u32;
+    let a1 = sx(gp.wrapping_add(GP_PAINTER_ARG));
+    let painter = c.lw(world.wrapping_add(WORLD_PAINTER)) as u32;
+    let a2 = c.lw(painter.wrapping_add(PAINTER_QUERY_ROOT));
+    let a0 = c.lw((a2 as u32).wrapping_add(QUERY_OBJECT));
+    let v0 = call_full(c, WORLD_PAINTER_GET_QUERY, [a0, a1, a2, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(WLM_QUERY_PTR), v0);
+    Ok(this_full)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
+    c.g[V0][0] = sx(v);
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_attached_emitter_type_data_static_init2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = attached_emitter_type_data_static_init2(c, arg64(c, 0), arg64(c, 1));
+    done_u32(c, ra, v);
+}
+
+fn a_attached_emitter_type_data_global_ctors2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = attached_emitter_type_data_global_ctors2(c);
+    done_u32(c, ra, v);
+}
+
+fn a_rider_base_ctor_attack_fx(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_base_ctor_attack_fx(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_rider_base_dtor_attack_fx(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rider_base_dtor_attack_fx(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_rider_base_reset_attack_fx(c: &mut Cpu) {
+    rider_base_reset_attack_fx(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_world_light_man_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_light_man_ctor(c, arg64(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002f_a640,
+        a_attached_emitter_type_data_static_init2,
+        "AttachedEmitterTypeData_StaticInit2",
+    ),
+    (
+        0x002f_ae18,
+        a_attached_emitter_type_data_global_ctors2,
+        "AttachedEmitterTypeData_GlobalCtors2",
+    ),
+    (
+        0x002f_0e88,
+        a_rider_base_ctor_attack_fx,
+        "RiderBase_CtorAttackFX",
+    ),
+    (
+        0x002f_0fe8,
+        a_rider_base_dtor_attack_fx,
+        "RiderBase_DtorAttackFX",
+    ),
+    (
+        0x002f_1148,
+        a_rider_base_reset_attack_fx,
+        "RiderBase_ResetAttackFX",
+    ),
+    (0x002f_5180, a_world_light_man_ctor, "WorldLightMan_ctor"),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+    use std::ptr::addr_of_mut;
+
+    /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
+    /// `worldlightman_10`).
+    const GATE: u32 = DATA + 0x3fc0;
+    const MAGIC: u32 = 0x5e27_0034;
+    /// Private fixture range `DATA + 0x174_0000 .. DATA + 0x178_0000`.
+    const F: u32 = DATA + 0x174_0000;
+    const RESULT: u32 = F + 0x3_ff00;
+
+    const ENTRY_INIT2: u32 = 0x002f_a640;
+    const ENTRY_CTORS2: u32 = 0x002f_ae18;
+    const ENTRY_CTOR_FX: u32 = 0x002f_0e88;
+    const ENTRY_DTOR_FX: u32 = 0x002f_0fe8;
+    const ENTRY_RESET_FX: u32 = 0x002f_1148;
+    const ENTRY_WLM_CTOR: u32 = 0x002f_5180;
+
+    /// Fixture object layouts.
+    const FX_THIS: u32 = F + 0x100;
+    const FX_VBASE: u32 = F + 0x4000;
+    const WLM_THIS: u32 = F + 0x1000;
+    const WORLD: u32 = F + 0x8000;
+    const PAINTER: u32 = F + 0x8100;
+    const QUERY_ROOT: u32 = F + 0x8200;
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.bus.write64(RESULT, 0);
+        arm(c);
+        r
+    }
+
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => (r.next_u32() as u64) << 32,
+        }
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident, $addr:expr, $slot:path, $gen:path;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name), $gen);
+                    }
+                    let ra = c.g[RA][0] as u32;
+                    fakes::fake(c, $addr, ra);
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                });
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_0011b698, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_ee::s00::f_0011b698__generated;
+        fake_0011b978, 0x0011_b978, ssx3_ee::s00::OVERRIDE_0011B978, ssx3_ee::s00::f_0011b978__generated;
+        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated;
+        fake_002f1148, 0x002f_1148, ssx3_ee::s09::OVERRIDE_002F1148, ssx3_ee::s09::f_002f1148__generated;
+        fake_002f5298, 0x002f_5298, ssx3_ee::s09::OVERRIDE_002F5298, ssx3_ee::s09::f_002f5298__generated;
+        fake_002c0a58, 0x002c_0a58, ssx3_ee::s08::OVERRIDE_002C0A58, ssx3_ee::s08::f_002c0a58__generated;
+    }
+
+    macro_rules! pair_u32 {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+        };
+    }
+
+    macro_rules! pair_u64 {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                c.bus.write64(RESULT, c.g[V0][0]);
+            }
+        };
+    }
+
+    // --- AttachedEmitterTypeData_StaticInit2 (0x2fa640). ---------------------------------------
+    // Branches reached: mask != 0xffff (low-word values and high-word-only/64-bit mismatches) ->
+    // skip; mask == 0xffff with init == 0 -> skip; mask == 0xffff with nonzero init (low-word
+    // nonzero, high-word-only nonzero, all-ones) -> write all 56 records. The fixture loads the
+    // ELF image for the gp-relative literal pool the old body reads, and fills the destination
+    // records randomly so every store is observed.
+
+    pair_u32!(
+        old_static_init2,
+        new_static_init2,
+        ssx3_ee::s10::f_002fa640__generated,
+        a_attached_emitter_type_data_static_init2
+    );
+
+    fn static_init2_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_INIT2);
+        elf_image(c);
+        c.g[GP][0] = GAME_GP as u64;
+        fill(c, &mut r, EMITTER_TYPE_DATA, 56 * 4);
+        let (init, mask) = match seed % 8 {
+            0 => (0u64, 0xffffu64),
+            1 => (0x1_0000_0000u64, 0xffff),
+            2 => (1u64, 0xffff),
+            3 => (0xffff_ffff_ffff_ffffu64, 0xffff),
+            4 => (1u64, 0xfffe),
+            5 => (0u64, 0),
+            6 => (0xdead_beef_0000_0001u64, 0x1_0000_ffff),
+            _ => ((r.next_u32() as u64) | 1, 0xffff),
+        };
+        c.g[A0][0] = init;
+        c.g[A1][0] = mask;
+    }
+
+    #[test]
+    fn attached_emitter_type_data_static_init2_boundary() {
+        fakes::boundary_mapped(
+            old_static_init2,
+            new_static_init2,
+            32,
+            &|c, seed| static_init2_fixture(c, seed),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- AttachedEmitterTypeData_GlobalCtors2 (0x2fae18). --------------------------------------
+    // Single straight path: overwrites incoming a0/a1 with 1/0xffff, calls 0x2fa640 and passes
+    // its live v0 through. The mapped boundary drops only the old body's internal 0x2fa640 call
+    // record (the typed body calls the typed static-init directly); the image fixtures the
+    // literal pool and the destination records start random so the writes are compared.
+
+    fn ctors2_map(_c: &mut Cpu, rec: &[u64; 7]) -> fakes::Map {
+        if rec[0] as u32 == ENTRY_INIT2 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    pair_u32!(
+        old_ctors2,
+        new_ctors2,
+        ssx3_ee::s10::f_002fae18__generated,
+        a_attached_emitter_type_data_global_ctors2
+    );
+
+    fn ctors2_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_CTORS2);
+        elf_image(c);
+        c.g[GP][0] = GAME_GP as u64;
+        fill(c, &mut r, EMITTER_TYPE_DATA, 56 * 4);
+        c.g[A0][0] = r.next_u32() as u64;
+        c.g[A1][0] = r.next_u32() as u64;
+        c.g[A2][0] = (r.next_u32() as u64) << 32;
+        c.g[A3][0] = r.next_u32() as u64;
+    }
+
+    #[test]
+    fn attached_emitter_type_data_global_ctors2_boundary() {
+        fakes::boundary_mapped(
+            old_ctors2,
+            new_ctors2,
+            12,
+            &|c, seed| ctors2_fixture(c, seed),
+            ctors2_map,
+            &[],
+        );
+    }
+
+    // --- RiderBase_CtorAttackFX (0x2f0e88). ----------------------------------------------------
+    // Branches reached: whole 64-bit arg zero -> table copy path (both chunks, extra 8/16-byte
+    // tails, entry-8 delta patches with varied/negative deltas, frame-pointed object fields);
+    // arg nonzero (1, random, high-word-only, all ones) -> sub-object store at *this, Rider ctor
+    // call with the sign-extended this+0xb0 pointer, no copy; table word writes; ResetAttackFX
+    // call with the whole incoming this; whole-64-bit pointer upper words preserved.
+
+    pair_u64!(
+        old_ctor_fx,
+        new_ctor_fx,
+        ssx3_ee::s09::f_002f0e88__generated,
+        a_rider_base_ctor_attack_fx
+    );
+
+    fn ctor_fx_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_CTOR_FX);
+        fill(c, &mut r, TABLE_1, 0x48 / 4);
+        fill(c, &mut r, TABLE_2, 0xb0 / 4);
+        fill(c, &mut r, FX_VBASE, 0x1000 / 4);
+        let this = FX_THIS + 0x40 * (seed % 4) as u32;
+        fill(c, &mut r, this, 0x800 / 4);
+        let vbase = FX_VBASE + 0x100 * ((seed / 4) % 4) as u32;
+        c.bus.write32(this, vbase);
+        let arg = match seed % 8 {
+            0 => 0u64,
+            1 => 1u64,
+            2 => 0xdead_beef_0000_0000u64,
+            3 => 1u64 << 32,
+            4 => 0xffff_ffff_ffff_ffffu64,
+            _ => (r.next_u32() as u64) | 1,
+        };
+        c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+        c.g[A1][0] = arg;
+        c.g[A2][0] = r.next_u32() as u64;
+        c.g[A3][0] = r.next_u32() as u64;
+    }
+
+    #[test]
+    fn rider_base_ctor_attack_fx_boundary() {
+        fakes::boundary_mapped(
+            old_ctor_fx,
+            new_ctor_fx,
+            32,
+            &|c, seed| ctor_fx_fixture(c, seed),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RiderBase_DtorAttackFX (0x2f0fe8). ----------------------------------------------------
+    // Branches reached: whole 64-bit flags zero -> table copy path with patches; flags nonzero
+    // (bit 1 only, bit 0 only, both, high-word-only, random) -> table stores only; bit 1 calls
+    // Rider dtor with the sign-extended *this pointer and a1 = 0; bit 0 deletes the whole
+    // incoming this; live v0 (delete callee's result, or zero) returned.
+
+    pair_u64!(
+        old_dtor_fx,
+        new_dtor_fx,
+        ssx3_ee::s09::f_002f0fe8__generated,
+        a_rider_base_dtor_attack_fx
+    );
+
+    fn dtor_fx_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_DTOR_FX);
+        fill(c, &mut r, TABLE_1, 0x48 / 4);
+        fill(c, &mut r, TABLE_2, 0xb0 / 4);
+        fill(c, &mut r, FX_VBASE, 0x1000 / 4);
+        let this = FX_THIS + 0x40 * (seed % 4) as u32;
+        fill(c, &mut r, this, 0x100 / 4);
+        let vbase = FX_VBASE + 0x100 * ((seed / 4) % 4) as u32;
+        c.bus.write32(this, vbase);
+        let flags = match seed % 8 {
+            0 => 0u64,
+            1 => 1u64,
+            2 => 2u64,
+            3 => 3u64,
+            4 => 0x1_0000_0000u64,
+            5 => 0xdead_beef_0000_0002u64,
+            6 => 0xdead_beef_0000_0001u64,
+            _ => ((r.next_u32() as u64) << 32) | (r.next_u32() as u64),
+        };
+        c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+        c.g[A1][0] = flags;
+        c.g[A2][0] = r.next_u32() as u64;
+        c.g[A3][0] = r.next_u32() as u64;
+    }
+
+    #[test]
+    fn rider_base_dtor_attack_fx_boundary() {
+        fakes::boundary_mapped(
+            old_dtor_fx,
+            new_dtor_fx,
+            32,
+            &|c, seed| dtor_fx_fixture(c, seed),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- RiderBase_ResetAttackFX (0x002f1148). -------------------------------------------------
+    // Leaf: no branches; clears the aligned word at this+0xa0 to zero, ignores upper pointer
+    // words and a1..a3, leaves v0 untouched.
+
+    #[test]
+    fn rider_base_reset_attack_fx_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s09::f_002f1148__generated,
+            a_rider_base_reset_attack_fx,
+            24,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_RESET_FX);
+                let this = FX_THIS + 4 * (seed % 16) as u32;
+                fill(c, &mut r, this, 0x120 / 4);
+                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                c.g[A1][0] = r.next_u32() as u64;
+                c.g[A2][0] = r.next_u32() as u64;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- WorldLightMan_ctor (0x2f5180). --------------------------------------------------------
+    // Straight-line fixed loops (8 and 32 records): marks the region and cache records -1, stores
+    // the low word of pNash at +0, calls AllocOverlapList with the whole incoming this, resolves
+    // world -> painter -> query-root -> query object through gp-0x848 and stores the query result
+    // at +4; returns the whole incoming this. The two calls are gated fakes; the fixture varies
+    // pNash (zero, pointer, high-word-only, random), this upper words, and the query object word.
+
+    pair_u64!(
+        old_wlm_ctor,
+        new_wlm_ctor,
+        ssx3_ee::s09::f_002f5180__generated,
+        a_world_light_man_ctor
+    );
+
+    fn wlm_ctor_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_WLM_CTOR);
+        c.g[GP][0] = GAME_GP as u64;
+        fill(c, &mut r, WLM_THIS, 0x3200 / 4);
+        fill(c, &mut r, WORLD, 0x40 / 4);
+        fill(c, &mut r, PAINTER, 0x40 / 4);
+        fill(c, &mut r, QUERY_ROOT, 0x40 / 4);
+        c.bus.write32(GAME_GP - GP_WORLD, WORLD);
+        c.bus.write32(WORLD + WORLD_PAINTER, PAINTER);
+        c.bus.write32(PAINTER + PAINTER_QUERY_ROOT, QUERY_ROOT);
+        let query_obj = match seed % 4 {
+            0 => 0u32,
+            1 => F + 0x8400,
+            2 => 0x8000_0000u32 | (r.next_u32() & 0xffff),
+            _ => r.next_u32(),
+        };
+        c.bus.write32(QUERY_ROOT + QUERY_OBJECT, query_obj);
+        let p_nash = match seed % 4 {
+            0 => 0u32,
+            1 => F + 0x9000,
+            2 => (r.next_u32() & 0xffff) | 0x8000_0000,
+            _ => r.next_u32(),
+        };
+        c.g[A0][0] = high_bits(&mut r, seed) | WLM_THIS as u64;
+        c.g[A1][0] = match seed % 8 {
+            0 => 0u64,
+            1 => 1u64 << 32,
+            2 => 0xdead_beef_0000_0000u64 | p_nash as u64,
+            _ => p_nash as u64,
+        };
+    }
+
+    #[test]
+    fn world_light_man_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_wlm_ctor,
+            new_wlm_ctor,
+            32,
+            &|c, seed| wlm_ctor_fixture(c, seed),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

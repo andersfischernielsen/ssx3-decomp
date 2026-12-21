@@ -1,0 +1,2429 @@
+//! `worldcache` (world state), native (`docs/plans/single-loop.md`, cluster n30, list
+//! `list-n30-world-worldcache-1`): the world block pools, section allocators, the world memory
+//! manager, the hull page and section-table objects, and the world cache's hull slots and
+//! streamer entry points.
+//!
+//! Guest state stays in RAM at its original addresses and layouts (block pool fields, section
+//! allocator fields, world memory manager slot array, hull page and section table, cache hull
+//! slots and streamer fields), reached through the named offsets below. Calls into code that is
+//! still register-level stay `gcall` calls by address; same-unit calls are included so the call
+//! logs match the generated bodies'. Floats: only the raw `f12` priority word stored by
+//! `cWorldCache_RequestHull` and the zero `f12` passed by `cWorldCache_StreamerReset` are
+//! touched; `RequestHull` takes the 32-bit patterns as a Rust `u32`.
+//!
+//! Not reproduced on purpose: cycle charges, event back-edge delivery, guest stack frames and
+//! saved registers, stale argument registers for callees that ignore them, and volatile register
+//! leftovers. Kernel services: none.
+
+use crate::abi::arg;
+use crate::abi::arg64;
+use crate::call::gcall;
+use crate::call::Unwound;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const DELETE: u32 = 0x0031_7e50;
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+const MEMSET: u32 = 0x0041_6210;
+
+const WORLD_BLOCK_POOL_INIT: u32 = 0x003a_7598;
+const WORLD_BLOCK_POOL_DTOR: u32 = 0x003a_76c0;
+const SECTION_ALLOCATOR_CTOR: u32 = 0x003a_77b0;
+const SECTION_ALLOCATOR_DTOR: u32 = 0x003a_77d0;
+const SECTION_ALLOCATOR_FREE_ALL: u32 = 0x003a_7818;
+const WORLD_MEMMAN_CREATE_SECTION_ALLOCATOR: u32 = 0x003a_7b18;
+const HULL_PAGE_DTOR: u32 = 0x003a_7c30;
+const SECTION_TABLE_CTOR: u32 = 0x003a_7c88;
+const WORLD_CACHE_FREE: u32 = 0x003a_7e98;
+const STREAM_MAN_DTOR: u32 = 0x003a_6e20;
+const WORLD_CACHE_RELEASE_RESOURCE: u32 = 0x003a_8e20;
+const WORLD_CACHE_STREAMER_DTOR: u32 = 0x003a_8fb8;
+const WORLD_CACHE_STREAMER_DTOR_STUB: u32 = 0x003a_9180;
+const WORLD_CACHE_EXPIRE_HULL: u32 = 0x003a_84c8;
+const WORLD_CACHE_STREAMER_RELEASE_NODE_HULLS: u32 = 0x003a_9558;
+const WORLD_CACHE_STREAMER_SET_VIEW: u32 = 0x003a_9658;
+const WORLD_CACHE_STREAMER_GET_HULL_COUNT: u32 = 0x003a_9ab0;
+
+// --- Guest data and offsets. -------------------------------------------------------------------
+
+/// `gp`-relative world clock singleton slot (`gp + 0x2a74`), whose `+0x1c` is the frame counter.
+const GP_CLOCK: u32 = 0x2a74;
+const CLOCK_FRAME: u32 = 0x1c;
+
+/// Table of world block-pool descriptors read by `WorldMemman_ctor` (`D_0044C1E0`).
+const MEMMAN_POOL_TABLE: u32 = 0x0044_c1e0;
+#[cfg(all(test, feature = "ee-reference"))]
+const MEMMAN_POOL_ENTRY: u32 = 0x0c;
+
+/// The 16-byte vector copied into both streamer views by `cWorldCache_StreamerReset`.
+const STREAMER_VIEW_SOURCE: u32 = 0x004f_f130;
+
+/// `WorldBlockPool` fields and its `0x18`-byte blocks.
+const POOL_COUNT: u32 = 0x04;
+const POOL_FREE_COUNT: u32 = 0x08;
+const POOL_BLOCKS: u32 = 0x0c;
+const POOL_FREE_HEAD: u32 = 0x10;
+const BLOCK_STRIDE: u32 = 0x18;
+const BLOCK_DATA: u32 = 0x00;
+const BLOCK_SIZE: u32 = 0x04;
+const BLOCK_FLAG8: u32 = 0x08;
+const BLOCK_FLAG_C: u32 = 0x0c;
+const BLOCK_USED: u32 = 0x10;
+const BLOCK_NEXT: u32 = 0x14;
+
+/// `SectionAllocator` fields (`0x14` bytes).
+const ALLOC_BEGIN: u32 = 0x00;
+const ALLOC_END: u32 = 0x04;
+const ALLOC_CUR: u32 = 0x08;
+const ALLOC_A: u32 = 0x0c;
+const ALLOC_B: u32 = 0x10;
+const ALLOC_SIZE: u32 = 0x14;
+
+/// `WorldMemman` fields: three block pools followed by 64 allocator pointers.
+const MEMMAN_POOL_STRIDE: u32 = ALLOC_SIZE;
+const MEMMAN_ALLOCATORS: u32 = 0x3c;
+const MEMMAN_SLOTS: u32 = 64;
+
+/// `cHullPage` fields.
+const HULL_DATA: u32 = 0x00;
+const HULL_COUNT: u32 = 0x04;
+const HULL_UNKNOWN: u32 = 0x08;
+const HULL_BUFFER: u32 = 0x0c;
+
+/// `cWorldCacheTable` (section table) fields.
+const SECTION_TABLE_POOL: u32 = 0x00;
+const SECTION_TABLE_ENTRIES: u32 = 0x04;
+const SECTION_TABLE_CLASSES: u32 = 28;
+const SECTION_TABLE_STRIDE: u32 = 8;
+const SECTION_TABLE_ENTRY_PTR: u32 = 0x00;
+const SECTION_TABLE_ENTRY_COUNT: u32 = 0x04;
+const SECTION_TABLE_SIZES: u32 = 0xe4;
+const SECTION_TABLE_COUNT_BYTES: u32 = 0xe0;
+
+/// `cWorldCache` fields.
+const WC_WORLD: u32 = 0x00;
+const WC_LISTS: u32 = 0x08;
+const WC_MEMMAN: u32 = 0x0c;
+const WC_STREAMER: u32 = 0x10;
+const WC_STREAM_MAN: u32 = 0x300;
+const WC_HULL_PAGE: u32 = 0x3e8;
+const WC_SLOT_COUNT: u32 = 0x3ec;
+const WC_SLOTS: u32 = 0x3f0;
+const WC_EXPIRY: u32 = 0x1bf0;
+
+/// Hull slot fields (`0x18` bytes each).
+const SLOT_SIZE: u32 = 0x18;
+const SLOT_STATE: u32 = 0x00;
+const SLOT_LOCKED: u32 = 0x04;
+const SLOT_PAGE: u32 = 0x08;
+const SLOT_PRIORITY: u32 = 0x0c;
+const SLOT_TIME: u32 = 0x10;
+const SLOT_STAMP: u32 = 0x14;
+
+/// Section table stride in the world's section description array.
+const SECTION_DESC_STRIDE: u32 = 0x58;
+const SECTION_DESC_COUNT: u32 = 0x22;
+
+/// Section object list/entry layouts used by `FlagSectionObjects`.
+const LIST_ENTRIES: u32 = 0x0c;
+const FLAG_BIT: u16 = 0x40;
+
+/// Streamer view fields.
+const STREAMER_VIEW0: u32 = 0x240;
+const STREAMER_VIEW_SIZE: u32 = 0x50;
+const STREAMER_RESIDENT: u32 = 0x2e0;
+const STREAMER_FADING: u32 = 0x2e4;
+
+/// Streamer node fields.
+const NODE_LEFT: u32 = 0x50;
+const NODE_RIGHT: u32 = 0x54;
+const NODE_SECTION: u32 = 0x58;
+const SECTION_INDEX: u32 = 2;
+
+// --- World block pool. -------------------------------------------------------------------------
+
+/// `void* WorldBlockPool_Init(WorldBlockPool* self, int count, int blockSize)` (0x3a7598):
+/// allocate the block array and every block's buffer, then link the blocks into a free list at
+/// `+0x10`. Returns the block array pointer (left in `v0`).
+pub fn world_block_pool_init(c: &mut Cpu, this: u32, count: u32, block_size: u32) -> R<u32> {
+    c.sw(this, block_size as u64);
+    c.sw(this.wrapping_add(POOL_COUNT), count as u64);
+    c.sw(this.wrapping_add(POOL_FREE_COUNT), count as u64);
+
+    let bytes = count.wrapping_mul(BLOCK_STRIDE);
+    let blocks = gcall(c, OPERATOR_NEW_NAMED, [bytes, 0x0049_4dc0, 0x2000_0000, 0])?;
+    c.sw(this.wrapping_add(POOL_BLOCKS), blocks as u64);
+
+    if c.lw(this.wrapping_add(POOL_COUNT)) != 0 {
+        let mut i: u64 = 0;
+        let mut offset: u32 = 0;
+        loop {
+            let block = blocks.wrapping_add(offset);
+            c.sw(block.wrapping_add(BLOCK_USED), 0);
+            let size = c.lw(this) as u32;
+            c.sw(block.wrapping_add(BLOCK_SIZE), size as u64);
+            c.sw(block.wrapping_add(BLOCK_FLAG8), 0);
+            c.sw(block.wrapping_add(BLOCK_FLAG_C), 0);
+            let data = gcall(c, OPERATOR_NEW_NAMED, [size, 0x0049_4dd8, 0x2500_0000, 0])?;
+            c.sw(block.wrapping_add(BLOCK_DATA), data as u64);
+
+            let last = (c.lw(this.wrapping_add(POOL_COUNT)) as u32).wrapping_sub(1);
+            let last = sx(last);
+            let next = if i < last {
+                blocks.wrapping_add(offset.wrapping_add(BLOCK_STRIDE))
+            } else {
+                0
+            };
+            c.sw(block.wrapping_add(BLOCK_NEXT), next as u64);
+
+            i = sx((i as u32).wrapping_add(1));
+            offset = offset.wrapping_add(BLOCK_STRIDE);
+            if i >= c.lw(this.wrapping_add(POOL_COUNT)) {
+                break;
+            }
+        }
+    }
+
+    let array = c.lw(this.wrapping_add(POOL_BLOCKS)) as u32;
+    c.sw(this.wrapping_add(POOL_FREE_HEAD), array as u64);
+    Ok(array)
+}
+
+/// `void WorldBlockPool_dtor(WorldBlockPool* self, int flags)` (0x3a76c0): free each block's
+/// buffer, the block array, and (when `flags & 1`) the pool itself.
+pub fn world_block_pool_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
+    let count = c.lw(this.wrapping_add(POOL_COUNT));
+    if count != 0 {
+        let mut i: u64 = 0;
+        let mut offset: u32 = 0;
+        loop {
+            let blocks = c.lw(this.wrapping_add(POOL_BLOCKS)) as u32;
+            let block = blocks.wrapping_add(offset);
+            let data = c.lw(block) as u32;
+            if data != 0 {
+                let _ = gcall(c, EA_MEM_FREE, [data])?;
+            }
+            i = sx((i as u32).wrapping_add(1));
+            if i >= c.lw(this.wrapping_add(POOL_COUNT)) {
+                break;
+            }
+            offset = offset.wrapping_add(BLOCK_STRIDE);
+        }
+    }
+
+    let array = c.lw(this.wrapping_add(POOL_BLOCKS));
+    if array != 0 {
+        let _ = gcall(c, EA_MEM_FREE, [array as u32])?;
+    }
+    let flag = flags & 1;
+    if flag == 0 {
+        return Ok(flag);
+    }
+    gcall(c, DELETE, [this])
+}
+
+/// `void* WorldBlockPool_AllocBlock(WorldBlockPool* self)` (0x3a7768): pop a block from the
+/// free list, decrement the free count, mark it used, and return it.
+pub fn world_block_pool_alloc_block(c: &mut Cpu, this: u32) -> R<u32> {
+    let head = c.lw(this.wrapping_add(POOL_FREE_HEAD));
+    let count = c.lw(this.wrapping_add(POOL_FREE_COUNT));
+    let next = c.lw((head as u32).wrapping_add(BLOCK_NEXT));
+    c.sw(
+        this.wrapping_add(POOL_FREE_COUNT),
+        sx((count as u32).wrapping_sub(1)),
+    );
+    c.sw(this.wrapping_add(POOL_FREE_HEAD), next);
+    c.sw((head as u32).wrapping_add(BLOCK_USED), 1);
+    Ok(head as u32)
+}
+
+/// `void WorldBlockPool_FreeBlock(WorldBlockPool* self, void* block)` (0x3a7790): push a block
+/// onto the free list, bump the free count, and return the new count.
+pub fn world_block_pool_free_block(c: &mut Cpu, this: u32, block: u32) -> R<u32> {
+    c.sw(block.wrapping_add(BLOCK_USED), 0);
+    let old_head = c.lw(this.wrapping_add(POOL_FREE_HEAD));
+    c.sw(block.wrapping_add(BLOCK_NEXT), old_head);
+    c.sw(this.wrapping_add(POOL_FREE_HEAD), block as u64);
+    let count = (c.lw(this.wrapping_add(POOL_FREE_COUNT)) as u32).wrapping_add(1);
+    c.sw(this.wrapping_add(POOL_FREE_COUNT), sx(count));
+    Ok(count)
+}
+
+// --- Section allocator. ------------------------------------------------------------------------
+
+/// `SectionAllocator* SectionAllocator_ctor(SectionAllocator* self, void* begin, void* end)`
+/// (0x3a77b0): store begin/end and clear the cursor and counters; return the whole incoming
+/// `self` register.
+pub fn section_allocator_ctor(c: &mut Cpu, this_full: u64, begin: u32, end: u32) -> R<u64> {
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(ALLOC_END), end as u64);
+    c.sw(this.wrapping_add(ALLOC_BEGIN), begin as u64);
+    c.sw(this.wrapping_add(ALLOC_CUR), 0);
+    c.sw(this.wrapping_add(ALLOC_A), 0);
+    c.sw(this.wrapping_add(ALLOC_B), 0);
+    Ok(this_full)
+}
+
+/// `void SectionAllocator_dtor(SectionAllocator* self, int flags)` (0x3a77d0): free all blocks
+/// and, for `flags & 1`, delete the allocator.
+pub fn section_allocator_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
+    let base = gcall(c, SECTION_ALLOCATOR_FREE_ALL, [this, flags])?;
+    if flags & 1 == 0 {
+        return Ok(base);
+    }
+    gcall(c, DELETE, [this])
+}
+
+// --- World memory manager. ---------------------------------------------------------------------
+
+/// `void* WorldMemman_ctor(WorldMemman* self)` (0x3a7a20): initialise the three block pools
+/// from `D_0044C1E0`, clear the 64 allocator slots, and return the whole incoming `self`.
+pub fn world_memman_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let table = MEMMAN_POOL_TABLE;
+
+    let a1 = c.lw(table.wrapping_add(4)) as u32;
+    let a2 = c.lw(table.wrapping_add(8)) as u32;
+    let _ = gcall(c, WORLD_BLOCK_POOL_INIT, [this, a1, a2])?;
+
+    let a1 = c.lw(table.wrapping_add(0x10)) as u32;
+    let a2 = c.lw(table.wrapping_add(0x14)) as u32;
+    let _ = gcall(
+        c,
+        WORLD_BLOCK_POOL_INIT,
+        [this.wrapping_add(MEMMAN_POOL_STRIDE), a1, a2],
+    )?;
+
+    let a1 = c.lw(table.wrapping_add(0x1c)) as u32;
+    let a2 = c.lw(table.wrapping_add(0x20)) as u32;
+    let _ = gcall(
+        c,
+        WORLD_BLOCK_POOL_INIT,
+        [this.wrapping_add(2 * MEMMAN_POOL_STRIDE), a1, a2],
+    )?;
+
+    let mut at = this.wrapping_add(MEMMAN_ALLOCATORS + (MEMMAN_SLOTS as u32 - 1) * 4);
+    // The old loop starts at self+0x138 and clears 64 words down to self+0x3c.
+    let mut n: i32 = MEMMAN_SLOTS as i32;
+    while n > 0 {
+        c.sw(at, 0);
+        n -= 1;
+        at = at.wrapping_sub(4);
+    }
+    Ok(this_full)
+}
+
+/// `void WorldMemman_dtor(WorldMemman* self, int flags)` (0x3a7aa8): destroy the three block
+/// pools and (when `flags & 1`) delete the manager.
+pub fn world_memman_dtor(c: &mut Cpu, self_full: u64, flags: u32) -> R<u32> {
+    if self_full != 0 {
+        let this = self_full as u32;
+        let start = sx(this.wrapping_add(MEMMAN_ALLOCATORS));
+        if self_full != start {
+            let mut cur = (start as u32).wrapping_sub(MEMMAN_POOL_STRIDE);
+            loop {
+                let _ = gcall(c, WORLD_BLOCK_POOL_DTOR, [cur, 0])?;
+                let more = self_full != sx(cur);
+                cur = sx(cur.wrapping_sub(MEMMAN_POOL_STRIDE)) as u32;
+                if !more {
+                    break;
+                }
+            }
+        }
+    }
+    let flag = flags & 1;
+    if flag == 0 {
+        return Ok(0);
+    }
+    gcall(c, DELETE, [self_full as u32])
+}
+
+/// `void WorldMemman_CreateSectionAllocator(self, int index, int section)` (0x3a7b18):
+/// allocate an allocator, construct it, and store it in the slot array at `+0x3c + index*4`.
+pub fn worldmemman_create_section_allocator(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    section: u32,
+) -> R<u32> {
+    let ptr = gcall(
+        c,
+        EA_MEM_ALLOC_NAMED,
+        [ALLOC_SIZE, 0x0049_4de8, 0x2000_0000, 0],
+    )?;
+    let begin = this.wrapping_add(section.wrapping_mul(ALLOC_SIZE));
+    let alloc = gcall(c, SECTION_ALLOCATOR_CTOR, [ptr, begin, index])?;
+    let slot = this
+        .wrapping_add(MEMMAN_ALLOCATORS)
+        .wrapping_add(index.wrapping_mul(4));
+    c.sw(slot, alloc as u64);
+    Ok(alloc)
+}
+
+/// `void WorldMemman_FreeSectionAllocator(self, int index)` (0x3a7b98): destroy and clear the
+/// allocator in slot `index`, if present.
+pub fn world_memman_free_section_allocator(c: &mut Cpu, this: u32, index: u32) -> R<()> {
+    let slot = this
+        .wrapping_add(MEMMAN_ALLOCATORS)
+        .wrapping_add(index.wrapping_mul(4));
+    let ptr = c.lw(slot);
+    if ptr == 0 {
+        c.sw(slot, 0);
+    } else {
+        let _ = gcall(c, SECTION_ALLOCATOR_DTOR, [ptr as u32, 3])?;
+        c.sw(slot, 0);
+    }
+    Ok(())
+}
+
+// --- Hull page and section table. --------------------------------------------------------------
+
+/// `cHullPage* cHullPage_ctor(cHullPage* self, u16* data)` (0x3a7bd8): record the data pointer,
+/// its first u16 count, allocate the count*4 buffer, and return the whole incoming `self`.
+pub fn c_hull_page_ctor(c: &mut Cpu, this_full: u64, data: u32) -> R<u64> {
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(HULL_DATA), data as u64);
+    let count = c.lhu(data) as u32;
+    c.sw(this.wrapping_add(HULL_UNKNOWN), 0);
+    c.sw(this.wrapping_add(HULL_COUNT), count as u64);
+    let buffer = gcall(
+        c,
+        OPERATOR_NEW_NAMED,
+        [count.wrapping_mul(4), 0x0049_4e00, 0x2000_0000, 0],
+    )?;
+    c.sw(this.wrapping_add(HULL_BUFFER), buffer as u64);
+    Ok(this_full)
+}
+
+/// `void cHullPage_dtor(cHullPage* self, int flags)` (0x3a7c30): clear the count, free the
+/// buffer, and (when `flags & 1`) delete the page.
+pub fn c_hull_page_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
+    c.sw(this.wrapping_add(HULL_COUNT), 0);
+    let buffer = c.lw(this.wrapping_add(HULL_BUFFER));
+    if buffer != 0 {
+        let _ = gcall(c, EA_MEM_FREE, [buffer as u32])?;
+    }
+    let flag = flags & 1;
+    if flag == 0 {
+        return Ok(flag);
+    }
+    gcall(c, DELETE, [this])
+}
+
+/// `SectionTable* SectionTable_ctor(SectionTable* self, void* sizes)` (0x3a7c88): read the 28
+/// signed 16-bit class counts, allocate and zero the pool, then lay out each non-empty class's
+/// pointer. Returns the whole incoming `self`.
+pub fn section_table_ctor(c: &mut Cpu, this_full: u64, sizes: u32) -> R<u64> {
+    let this = this_full as u32;
+    c.sw(this.wrapping_add(SECTION_TABLE_SIZES), sizes as u64);
+    let _ = gcall(
+        c,
+        MEMSET,
+        [
+            this.wrapping_add(SECTION_TABLE_ENTRIES),
+            0,
+            SECTION_TABLE_COUNT_BYTES,
+        ],
+    )?;
+
+    let mut total: u32 = 0;
+    for i in 0..SECTION_TABLE_CLASSES {
+        let table = c.lw(this.wrapping_add(SECTION_TABLE_SIZES)) as u32;
+        let src = table.wrapping_add(i.wrapping_mul(2));
+        let count = c.lh(src);
+        let at = this
+            .wrapping_add(SECTION_TABLE_ENTRIES + SECTION_TABLE_ENTRY_COUNT)
+            .wrapping_add(i.wrapping_mul(SECTION_TABLE_STRIDE));
+        c.sw(at, count);
+        total = total.wrapping_add(count as u32);
+    }
+
+    let size = total.wrapping_mul(4);
+    let pool = gcall(c, OPERATOR_NEW_NAMED, [size, 0x0049_4e18, 0, 0])?;
+    c.sw(this.wrapping_add(SECTION_TABLE_POOL), pool as u64);
+    let _ = gcall(c, MEMSET, [pool, 0, size])?;
+
+    let pool = c.lw(this.wrapping_add(SECTION_TABLE_POOL)) as u32;
+    let mut offset: u32 = 0;
+    for i in 0..SECTION_TABLE_CLASSES {
+        let count_at = this
+            .wrapping_add(SECTION_TABLE_ENTRIES + SECTION_TABLE_ENTRY_COUNT)
+            .wrapping_add(i.wrapping_mul(SECTION_TABLE_STRIDE));
+        let ptr_at = this
+            .wrapping_add(SECTION_TABLE_ENTRIES + SECTION_TABLE_ENTRY_PTR)
+            .wrapping_add(i.wrapping_mul(SECTION_TABLE_STRIDE));
+        let count = c.lw(count_at);
+        if count != 0 {
+            let ptr = pool.wrapping_add(offset.wrapping_mul(4));
+            c.sw(ptr_at, ptr as u64);
+            offset = offset.wrapping_add(c.lw(count_at) as u32);
+        }
+    }
+    Ok(this_full)
+}
+
+/// `void SectionTable_dtor(SectionTable* self, int flags)` (0x3a7d80): free the pool and
+/// (when `flags & 1`) delete the table.
+pub fn section_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
+    let pool = c.lw(this.wrapping_add(SECTION_TABLE_POOL));
+    if pool != 0 {
+        let _ = gcall(c, EA_MEM_FREE, [pool as u32])?;
+    }
+    let flag = flags & 1;
+    if flag == 0 {
+        return Ok(flag);
+    }
+    gcall(c, DELETE, [this])
+}
+
+// --- World cache lifetime. ---------------------------------------------------------------------
+
+/// `void cWorldCache_dtor(cWorldCache* self, int flags)` (0x3a7e38): free the cache data, the
+/// stream manager and the streamer, then optionally delete the cache.
+pub fn world_cache_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
+    let _ = gcall(c, WORLD_CACHE_FREE, [this])?;
+    let _ = gcall(c, STREAM_MAN_DTOR, [this.wrapping_add(WC_STREAM_MAN), 2])?;
+    let last = gcall(
+        c,
+        WORLD_CACHE_STREAMER_DTOR,
+        [this.wrapping_add(WC_STREAMER), 2],
+    )?;
+    if flags & 1 == 0 {
+        return Ok(last);
+    }
+    gcall(c, DELETE, [this])
+}
+
+/// `void cWorldCache_Reset(cWorldCache* self)` (0x3a7f90): free the cache and clear the hull
+/// page pointer, world pointer and hull count.
+pub fn c_world_cache_reset(c: &mut Cpu, this: u32) -> R<u32> {
+    let last = gcall(c, WORLD_CACHE_FREE, [this])?;
+    c.sw(this.wrapping_add(WC_HULL_PAGE), 0);
+    c.sw(this.wrapping_add(WC_WORLD), 0);
+    c.sw(this.wrapping_add(WC_SLOT_COUNT), 0);
+    Ok(last)
+}
+
+/// `void cWorldCache_CreateSectionTable(cWorldCache* self, int index, int section)`
+/// (0x3a81a8): create the section allocator, allocate a section table and store it in
+/// `sections[index]`.
+pub fn c_world_cache_create_section_table(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    section: u32,
+) -> R<u32> {
+    let memman = c.lw(this.wrapping_add(WC_MEMMAN)) as u32;
+    let _ = gcall(
+        c,
+        WORLD_MEMMAN_CREATE_SECTION_ALLOCATOR,
+        [memman, index, section],
+    )?;
+    let sections = c.lw(this.wrapping_add(WC_LISTS)) as u32;
+    let slot = sections.wrapping_add(index.wrapping_mul(4));
+    let obj = gcall(c, EA_MEM_ALLOC_NAMED, [0xe8, 0x0049_4e60, 0, 0])?;
+    let world = c.lw(this.wrapping_add(WC_WORLD)) as u32;
+    let table = c.lw(world.wrapping_add(0x14)) as u32;
+    let entry = table
+        .wrapping_add(index.wrapping_mul(SECTION_DESC_STRIDE))
+        .wrapping_add(0x20);
+    let created = gcall(c, SECTION_TABLE_CTOR, [obj, entry])?;
+    c.sw(slot, created as u64);
+    Ok(created)
+}
+
+// --- Hull slots. -------------------------------------------------------------------------------
+
+/// `void cWorldCache_InitHullSlots(cWorldCache* self)` (0x3a82c8): fetch the hull count from the
+/// streamer and clear that many hull slots.
+pub fn c_world_cache_init_hull_slots(c: &mut Cpu, this: u32) -> R<u32> {
+    let count = gcall(
+        c,
+        WORLD_CACHE_STREAMER_GET_HULL_COUNT,
+        [this.wrapping_add(WC_STREAMER)],
+    )?;
+    c.sw(this.wrapping_add(WC_SLOT_COUNT), count as u64);
+    if count != 0 {
+        let mut i: u32 = 0;
+        let mut at = this.wrapping_add(WC_SLOTS);
+        loop {
+            c.sw(at, 0);
+            c.sw(at.wrapping_add(4), 0);
+            c.sw(at.wrapping_add(8), 0);
+            c.sw(at.wrapping_add(SLOT_STAMP), 0);
+            c.sw(at.wrapping_add(SLOT_PRIORITY), 0);
+            c.sw(at.wrapping_add(SLOT_TIME), 0);
+            i = i.wrapping_add(1);
+            let stored = c.lw(this.wrapping_add(WC_SLOT_COUNT));
+            let more = sx(i) < stored;
+            at = at.wrapping_add(SLOT_SIZE);
+            if !more {
+                break;
+            }
+        }
+    }
+    Ok(0)
+}
+
+/// `void cWorldCache_RequestHull(cWorldCache* self, int index)` (0x3a8448): stamp the slot with
+/// the clock frame, priority and lock clear, and advance its state (free 0 -> 1, 4 -> 3).
+pub fn c_world_cache_request_hull(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    priority_bits: u32,
+) -> R<u32> {
+    let offset = index.wrapping_mul(SLOT_SIZE);
+    let gp = c.g[GP][0] as u32;
+    let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
+    let stamp = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
+    let base = this.wrapping_add(offset);
+    let slot = this.wrapping_add(WC_SLOTS).wrapping_add(offset);
+    c.sw(base.wrapping_add(WC_SLOTS + SLOT_TIME), stamp as u64);
+    c.sw(
+        base.wrapping_add(WC_SLOTS + SLOT_PRIORITY),
+        priority_bits as u64,
+    );
+    c.sw(base.wrapping_add(WC_SLOTS + SLOT_LOCKED), 0);
+    let state = c.lw(slot) as i64;
+    if state < 4 {
+        if state <= 0 && state == 0 {
+            c.sw(slot, 1);
+        }
+        Ok(1)
+    } else {
+        if state == 4 {
+            c.sw(slot, 3);
+        }
+        Ok(3)
+    }
+}
+
+/// `void cWorldCache_ExpireHull(cWorldCache* self, int index)` (0x3a84c8): clear the slot lock
+/// and set its time stamp to the clock frame minus the cache expiry.
+pub fn c_world_cache_expire_hull(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
+    let offset = index.wrapping_mul(SLOT_SIZE);
+    let gp = c.g[GP][0] as u32;
+    let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
+    let base = this.wrapping_add(offset);
+    c.sw(base.wrapping_add(WC_SLOTS + SLOT_LOCKED), 0);
+    let now = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
+    let expiry = c.lw(this.wrapping_add(WC_EXPIRY)) as u32;
+    let diff = now.wrapping_sub(expiry);
+    c.sw(base.wrapping_add(WC_SLOTS + SLOT_TIME), diff as u64);
+    Ok(diff)
+}
+
+/// `void cWorldCache_SetHullPinned(cWorldCache* self, int index, int pinned)` (0x3a84f8):
+/// store the pinned word in the slot lock field; returns the 0x18 constant left in `v0`.
+pub fn c_world_cache_set_hull_pinned(c: &mut Cpu, this: u32, index: u32, pinned: u32) -> R<u32> {
+    let slot = this.wrapping_add(index.wrapping_mul(SLOT_SIZE));
+    c.sw(slot.wrapping_add(WC_SLOTS + SLOT_LOCKED), pinned as u64);
+    Ok(0x18)
+}
+
+/// `void cWorldCache_FreeHullPage(cWorldCache* self, int page)` (0x3a8528): release every
+/// resource of the slot's hull page, destroy the page, and clear the slot's page/state words.
+pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
+    let offset = page.wrapping_mul(SLOT_SIZE);
+    let page_field = this.wrapping_add(offset).wrapping_add(WC_SLOTS + SLOT_PAGE);
+    let page_ptr = c.lw(page_field) as u32;
+    let count = c.lw(page_ptr.wrapping_add(8)) as u32;
+    let mut idx = count.wrapping_sub(1);
+    if (idx as i32) >= 0 {
+        loop {
+            let array = c.lw(page_ptr.wrapping_add(0xc)) as u32;
+            let entry = array.wrapping_add(idx.wrapping_mul(4));
+            let b1 = c.lbu(entry.wrapping_add(1)) as u32;
+            let upper = c.lhu(entry.wrapping_add(2)) as u32;
+            let b0 = c.lbu(entry) as u32;
+            let id = b1 | (upper << 8);
+            idx = idx.wrapping_sub(1);
+            let _ = gcall(c, WORLD_CACHE_RELEASE_RESOURCE, [this, page, b0, id])?;
+            if (idx as i32) < 0 {
+                break;
+            }
+        }
+    }
+
+    let page_field = this
+        .wrapping_add(WC_SLOTS + SLOT_PAGE)
+        .wrapping_add(page.wrapping_mul(SLOT_SIZE));
+    let base = this.wrapping_add(page.wrapping_mul(SLOT_SIZE));
+    let page_ptr = c.lw(page_field);
+    if page_ptr != 0 {
+        let _ = gcall(c, HULL_PAGE_DTOR, [page_ptr as u32, 3])?;
+    }
+    c.sw(page_field, 0);
+    c.sw(base.wrapping_add(WC_SLOTS + SLOT_STATE), 0);
+    Ok(base)
+}
+
+/// `int cWorldCache_IsHullResident(cWorldCache* self, int index)` (0x3a8618): true when the
+/// slot state is 3.
+pub fn c_world_cache_is_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
+    let slot = this
+        .wrapping_add(WC_SLOTS)
+        .wrapping_add(index.wrapping_mul(SLOT_SIZE));
+    let state = c.lw(slot.wrapping_add(SLOT_STATE));
+    Ok(((state ^ 3) < 1) as u32)
+}
+
+/// `int cWorldCache_IsHullFree(cWorldCache* self, int index)` (0x3a8638): true when the slot
+/// state is 0.
+pub fn c_world_cache_is_hull_free(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
+    let slot = this
+        .wrapping_add(WC_SLOTS)
+        .wrapping_add(index.wrapping_mul(SLOT_SIZE));
+    let state = c.lw(slot.wrapping_add(SLOT_STATE));
+    Ok((state < 1) as u32)
+}
+
+/// `void cWorldCache_SetHullResident(cWorldCache* self, int index)` (0x3a8650): set the slot
+/// state to 3; returns the 0x18 constant left in `v0`.
+pub fn c_world_cache_set_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
+    let slot = this
+        .wrapping_add(WC_SLOTS)
+        .wrapping_add(index.wrapping_mul(SLOT_SIZE));
+    c.sw(slot.wrapping_add(SLOT_STATE), 3);
+    Ok(0x18)
+}
+
+// --- Section flags and streamer. ---------------------------------------------------------------
+
+/// `void cWorldCache_FlagSectionObjects(cWorldCache* self, int section)` (0x3a8f10): OR the
+/// `0x40` flag into every section object's `+0xa` word.
+pub fn c_world_cache_flag_section_objects(c: &mut Cpu, this: u32, section: u32) -> R<u32> {
+    let owner = c.lw(this) as u32;
+    let lists = c.lw(this.wrapping_add(WC_LISTS)) as u32;
+    let table_base = c.lw(owner.wrapping_add(0x14)) as u32;
+    let entry = table_base.wrapping_add(section.wrapping_mul(SECTION_DESC_STRIDE));
+    let count = c.lh(entry.wrapping_add(SECTION_DESC_COUNT));
+    let list = c.lw(lists.wrapping_add(section.wrapping_mul(4))) as u32;
+    if count == 0 {
+        return Ok(entry);
+    }
+    let mut i: u64 = 0;
+    let mut last: u32;
+    loop {
+        let entries = c.lw(list.wrapping_add(LIST_ENTRIES)) as u32;
+        let entry_at = entries.wrapping_add((i as u32).wrapping_mul(4));
+        let word = c.lw(entry_at) as u32;
+        let shifted = word >> 8;
+        let target = if shifted != 0 {
+            shifted.wrapping_mul(4)
+        } else {
+            0
+        };
+        let value = ((c.lhu(target.wrapping_add(0xa)) as u32) | (FLAG_BIT as u32)) as u32;
+        i = i.wrapping_add(1);
+        let more = i < count;
+        c.sh(target.wrapping_add(0xa), value as u64);
+        last = value;
+        if !more {
+            break;
+        }
+    }
+    Ok(last)
+}
+
+/// `void cWorldCache_StreamerDtor(cWorldCache_Streamer* self, int flags)` (0x3a8fb8):
+/// forward to the streamer destructor stub and optionally delete the streamer.
+pub fn c_world_cache_streamer_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    let _ = gcall(c, WORLD_CACHE_STREAMER_DTOR_STUB, [this, flags])?;
+    if flags & 1 != 0 {
+        let _ = gcall(c, DELETE, [this])?;
+    }
+    Ok(())
+}
+
+/// `void cWorldCache_StreamerReset(cWorldCache_Streamer* self)` (0x3a9188): clear the streamer
+/// state and its slot arrays, copy the view vector, and reset both view objects.
+pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
+    c.sw(this, 0);
+    c.sw(this.wrapping_add(4), 0);
+    c.sw(this.wrapping_add(8), 0);
+    c.sw(this.wrapping_add(0x0c), 0);
+    c.sw(this.wrapping_add(0x10), 0);
+
+    let q1 = c.bus.read128(STREAMER_VIEW_SOURCE);
+    c.bus.write128(this.wrapping_add(0x220), q1);
+    let q2 = c.bus.read128(STREAMER_VIEW_SOURCE);
+    c.bus.write128(this.wrapping_add(0x230), q2);
+
+    for i in 0..128u32 {
+        c.sw(this.wrapping_add(0x14).wrapping_add(i.wrapping_mul(4)), 0);
+    }
+
+    for i in 0..2u32 {
+        c.sw(
+            this.wrapping_add(STREAMER_VIEW0)
+                .wrapping_add(i.wrapping_mul(STREAMER_VIEW_SIZE)),
+            0,
+        );
+        c.f[12] = 0;
+        let _ = gcall(
+            c,
+            WORLD_CACHE_STREAMER_SET_VIEW,
+            [this, i, STREAMER_VIEW_SOURCE],
+        )?;
+    }
+
+    c.sw(this.wrapping_add(STREAMER_FADING), 0);
+    c.sw(this.wrapping_add(STREAMER_RESIDENT), 0);
+    Ok(0)
+}
+
+/// `void cWorldCache_StreamerReleaseNodeHulls(cWorldCache** self, Node* node)` (0x3a9558):
+/// recursively expire the node's section hull and release its left and right subtrees.
+pub fn c_world_cache_streamer_release_node_hulls(c: &mut Cpu, this: u32, node: u32) -> R<u32> {
+    let mut last: u32 = 0;
+    let section = c.lw(node.wrapping_add(NODE_SECTION)) as u32;
+    if section != 0 {
+        let index = c.lhu(section.wrapping_add(SECTION_INDEX)) as u32;
+        let cache = c.lw(this) as u32;
+        last = gcall(c, WORLD_CACHE_EXPIRE_HULL, [cache, index])?;
+    }
+    let left = c.lw(node.wrapping_add(NODE_LEFT)) as u32;
+    if left != 0 {
+        last = gcall(c, WORLD_CACHE_STREAMER_RELEASE_NODE_HULLS, [this, left])?;
+    }
+    let right = c.lw(node.wrapping_add(NODE_RIGHT)) as u32;
+    if right != 0 {
+        last = gcall(c, WORLD_CACHE_STREAMER_RELEASE_NODE_HULLS, [this, right])?;
+    }
+    Ok(last)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = sx(v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_world_block_pool_init(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_block_pool_init(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_u32(c, ra, r);
+}
+
+fn a_world_block_pool_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_block_pool_dtor(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_world_block_pool_alloc_block(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_block_pool_alloc_block(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_world_block_pool_free_block(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_block_pool_free_block(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_section_allocator_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = section_allocator_ctor(c, arg64(c, 0), arg(c, 1), arg(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_section_allocator_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = section_allocator_dtor(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_world_memman_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_memman_ctor(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_world_memman_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_memman_dtor(c, arg64(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_worldmemman_create_section_allocator(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = worldmemman_create_section_allocator(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_u32(c, ra, r);
+}
+
+fn a_world_memman_free_section_allocator(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_memman_free_section_allocator(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_c_hull_page_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_hull_page_ctor(c, arg64(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_c_hull_page_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_hull_page_dtor(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_section_table_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = section_table_ctor(c, arg64(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_section_table_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = section_table_dtor(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_world_cache_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_cache_dtor(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_reset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_reset(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_create_section_table(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_create_section_table(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_init_hull_slots(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_init_hull_slots(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_request_hull(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let priority = c.f[12];
+    let r = c_world_cache_request_hull(c, arg(c, 0), arg(c, 1), priority);
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_expire_hull(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_expire_hull(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_set_hull_pinned(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_set_hull_pinned(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_u32(c, ra, r);
+}
+
+fn a_cworldcache_free_hull_page(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cworldcache_free_hull_page(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_is_hull_resident(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_is_hull_resident(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_is_hull_free(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_is_hull_free(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_set_hull_resident(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_set_hull_resident(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_flag_section_objects(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_flag_section_objects(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_streamer_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_streamer_dtor(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_cworldcache_streamer_reset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cworldcache_streamer_reset(c, arg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_c_world_cache_streamer_release_node_hulls(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_world_cache_streamer_release_node_hulls(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003a_7598, a_world_block_pool_init, "WorldBlockPool_Init"),
+    (0x003a_76c0, a_world_block_pool_dtor, "WorldBlockPool_dtor"),
+    (
+        0x003a_7768,
+        a_world_block_pool_alloc_block,
+        "WorldBlockPool_AllocBlock",
+    ),
+    (
+        0x003a_7790,
+        a_world_block_pool_free_block,
+        "WorldBlockPool_FreeBlock",
+    ),
+    (
+        0x003a_77b0,
+        a_section_allocator_ctor,
+        "SectionAllocator_ctor",
+    ),
+    (
+        0x003a_77d0,
+        a_section_allocator_dtor,
+        "SectionAllocator_dtor",
+    ),
+    (0x003a_7a20, a_world_memman_ctor, "WorldMemman_ctor"),
+    (0x003a_7aa8, a_world_memman_dtor, "WorldMemman_dtor"),
+    (
+        0x003a_7b18,
+        a_worldmemman_create_section_allocator,
+        "WorldMemman_CreateSectionAllocator",
+    ),
+    (
+        0x003a_7b98,
+        a_world_memman_free_section_allocator,
+        "WorldMemman_FreeSectionAllocator",
+    ),
+    (0x003a_7bd8, a_c_hull_page_ctor, "cHullPage_ctor"),
+    (0x003a_7c30, a_c_hull_page_dtor, "cHullPage_dtor"),
+    (0x003a_7c88, a_section_table_ctor, "SectionTable_ctor"),
+    (0x003a_7d80, a_section_table_dtor, "SectionTable_dtor"),
+    (0x003a_7e38, a_world_cache_dtor, "cWorldCache_dtor"),
+    (0x003a_7f90, a_c_world_cache_reset, "cWorldCache_Reset"),
+    (
+        0x003a_81a8,
+        a_c_world_cache_create_section_table,
+        "cWorldCache_CreateSectionTable",
+    ),
+    (
+        0x003a_82c8,
+        a_c_world_cache_init_hull_slots,
+        "cWorldCache_InitHullSlots",
+    ),
+    (
+        0x003a_8448,
+        a_c_world_cache_request_hull,
+        "cWorldCache_RequestHull",
+    ),
+    (
+        0x003a_84c8,
+        a_c_world_cache_expire_hull,
+        "cWorldCache_ExpireHull",
+    ),
+    (
+        0x003a_84f8,
+        a_c_world_cache_set_hull_pinned,
+        "cWorldCache_SetHullPinned",
+    ),
+    (
+        0x003a_8528,
+        a_cworldcache_free_hull_page,
+        "cWorldCache_FreeHullPage",
+    ),
+    (
+        0x003a_8618,
+        a_c_world_cache_is_hull_resident,
+        "cWorldCache_IsHullResident",
+    ),
+    (
+        0x003a_8638,
+        a_c_world_cache_is_hull_free,
+        "cWorldCache_IsHullFree",
+    ),
+    (
+        0x003a_8650,
+        a_c_world_cache_set_hull_resident,
+        "cWorldCache_SetHullResident",
+    ),
+    (
+        0x003a_8f10,
+        a_c_world_cache_flag_section_objects,
+        "cWorldCache_FlagSectionObjects",
+    ),
+    (
+        0x003a_8fb8,
+        a_c_world_cache_streamer_dtor,
+        "cWorldCache_StreamerDtor",
+    ),
+    (
+        0x003a_9188,
+        a_cworldcache_streamer_reset,
+        "cWorldCache_StreamerReset",
+    ),
+    (
+        0x003a_9558,
+        a_c_world_cache_streamer_release_node_hulls,
+        "cWorldCache_StreamerReleaseNodeHulls",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    const GATE: u32 = DATA + 0x42e0;
+    const MAGIC: u32 = 0x5e30_0003;
+
+    const BASE: u32 = DATA + 0x174_0000;
+    const RESULT: u32 = BASE + 0x0000;
+    const CFG: u32 = BASE + 0x0040;
+    const ALLOC_NEXT: u32 = BASE + 0x0100;
+    const OBJ: u32 = BASE + 0x1000;
+    const AUX: u32 = BASE + 0x8000;
+    const BUF: u32 = BASE + 0x8000 + 0x8000;
+    const ALLOC_STEP: u32 = 0x1000;
+
+    const CFG_WORLD_CACHE_FREE: u32 = 0x00;
+    const CFG_STREAM_MAN_DTOR: u32 = 0x04;
+    const CFG_STREAMER_DTOR: u32 = 0x08;
+    const CFG_DELETE: u32 = 0x0c;
+    const CFG_EA_MEM_FREE: u32 = 0x10;
+    const CFG_WORLD_BLOCK_POOL_INIT: u32 = 0x14;
+    const CFG_WORLD_BLOCK_POOL_DTOR: u32 = 0x18;
+    const CFG_SECTION_ALLOCATOR_CTOR: u32 = 0x1c;
+    const CFG_SECTION_ALLOCATOR_DTOR: u32 = 0x20;
+    const CFG_SECTION_ALLOCATOR_FREE_ALL: u32 = 0x24;
+    const CFG_WORLD_MEMMAN_CREATE: u32 = 0x28;
+    const CFG_HULL_PAGE_DTOR: u32 = 0x2c;
+    const CFG_SECTION_TABLE_CTOR: u32 = 0x30;
+    const CFG_RELEASE_RESOURCE: u32 = 0x34;
+    const CFG_GET_HULL_COUNT: u32 = 0x38;
+    const CFG_SET_VIEW: u32 = 0x3c;
+    const CFG_EXPIRE_HULL: u32 = 0x40;
+    const CFG_RELEASE_NODE_HULLS: u32 = 0x44;
+
+    const ENTRY_INIT: u32 = 0x003a_7598;
+    const ENTRY_DTOR: u32 = 0x003a_76c0;
+    const ENTRY_ALLOC_BLOCK: u32 = 0x003a_7768;
+    const ENTRY_FREE_BLOCK: u32 = 0x003a_7790;
+    const ENTRY_ALLOC_CTOR: u32 = 0x003a_77b0;
+    const ENTRY_ALLOC_DTOR: u32 = 0x003a_77d0;
+    const ENTRY_MEMMAN_CTOR: u32 = 0x003a_7a20;
+    const ENTRY_MEMMAN_DTOR: u32 = 0x003a_7aa8;
+    const ENTRY_CREATE_ALLOC: u32 = 0x003a_7b18;
+    const ENTRY_FREE_ALLOC: u32 = 0x003a_7b98;
+    const ENTRY_HULL_CTOR: u32 = 0x003a_7bd8;
+    const ENTRY_HULL_DTOR: u32 = 0x003a_7c30;
+    const ENTRY_TABLE_CTOR: u32 = 0x003a_7c88;
+    const ENTRY_TABLE_DTOR: u32 = 0x003a_7d80;
+    const ENTRY_CACHE_DTOR: u32 = 0x003a_7e38;
+    const ENTRY_RESET: u32 = 0x003a_7f90;
+    const ENTRY_CREATE_TABLE: u32 = 0x003a_81a8;
+    const ENTRY_INIT_SLOTS: u32 = 0x003a_82c8;
+    const ENTRY_REQUEST_HULL: u32 = 0x003a_8448;
+    const ENTRY_EXPIRE_HULL: u32 = 0x003a_84c8;
+    const ENTRY_SET_PINNED: u32 = 0x003a_84f8;
+    const ENTRY_FREE_PAGE: u32 = 0x003a_8528;
+    const ENTRY_IS_RESIDENT: u32 = 0x003a_8618;
+    const ENTRY_IS_FREE: u32 = 0x003a_8638;
+    const ENTRY_SET_RESIDENT: u32 = 0x003a_8650;
+    const ENTRY_FLAG_SECTION: u32 = 0x003a_8f10;
+    const ENTRY_STREAMER_DTOR: u32 = 0x003a_8fb8;
+    const ENTRY_STREAMER_RESET: u32 = 0x003a_9188;
+    const ENTRY_RELEASE_NODE: u32 = 0x003a_9558;
+
+    fn put16(c: &mut Cpu, a: u32, v: u16) {
+        c.bus.write16(a, v);
+    }
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+    fn put64(c: &mut Cpu, a: u32, v: u64) {
+        c.bus.write64(a, v);
+    }
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => full64(r) & 0xffff_ffff_0000_0000,
+        }
+    }
+    fn armed(c: &mut Cpu) -> bool {
+        c.bus.read32(GATE) == MAGIC
+    }
+    fn cfg(c: &mut Cpu, off: u32) -> u32 {
+        c.bus.read32(CFG + off)
+    }
+    fn bump(c: &mut Cpu) -> u32 {
+        let p = c.bus.read32(ALLOC_NEXT);
+        c.bus.write32(ALLOC_NEXT, p.wrapping_add(ALLOC_STEP));
+        p
+    }
+    fn ret_cfg(c: &mut Cpu, off: u32) {
+        let v = cfg(c, off);
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    // --- Gated fake callees. -------------------------------------------------------------------
+
+    fn fake_operator_new_named(c: &mut Cpu) {
+        if !armed(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_operator_new_named),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        let p = bump(c);
+        c.g[V0][0] = sx(p);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_ea_mem_alloc_named(c: &mut Cpu) {
+        if !armed(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_ea_mem_alloc_named),
+                ssx3_ee::s10::f_00317d70__generated,
+            );
+        }
+        let p = bump(c);
+        c.g[V0][0] = sx(p);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_delete(c: &mut Cpu) {
+        if !armed(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_delete),
+                ssx3_ee::s10::f_00317e50__generated,
+            );
+        }
+        ret_cfg(c, CFG_DELETE);
+    }
+
+    fn fake_ea_mem_free(c: &mut Cpu) {
+        if !armed(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_ea_mem_free),
+                ssx3_ee::s10::f_00317e98__generated,
+            );
+        }
+        ret_cfg(c, CFG_EA_MEM_FREE);
+    }
+
+    fn fake_memset(c: &mut Cpu) {
+        if !armed(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_memset),
+                ssx3_ee::s15::f_00416210__generated,
+            );
+        }
+        let dst = c.g[A0][0] as u32;
+        let len = c.g[A2][0] as u32;
+        let mut i = 0u32;
+        while i < len {
+            c.bus.write8(dst.wrapping_add(i), 0);
+            i = i.wrapping_add(1);
+        }
+        c.g[V0][0] = sx(dst);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! fake_simple {
+        ($name:ident, $cfg:expr, $gen:path) => {
+            fn $name(c: &mut Cpu) {
+                if !armed(c) {
+                    return fall_back(c, prev_cell($name), $gen);
+                }
+                ret_cfg(c, $cfg);
+            }
+        };
+    }
+
+    fake_simple!(
+        fake_world_block_pool_init,
+        CFG_WORLD_BLOCK_POOL_INIT,
+        ssx3_ee::s13::f_003a7598__generated
+    );
+    fake_simple!(
+        fake_world_block_pool_dtor,
+        CFG_WORLD_BLOCK_POOL_DTOR,
+        ssx3_ee::s13::f_003a76c0__generated
+    );
+    fake_simple!(
+        fake_section_allocator_ctor,
+        CFG_SECTION_ALLOCATOR_CTOR,
+        ssx3_ee::s13::f_003a77b0__generated
+    );
+    fake_simple!(
+        fake_section_allocator_dtor,
+        CFG_SECTION_ALLOCATOR_DTOR,
+        ssx3_ee::s13::f_003a77d0__generated
+    );
+    fake_simple!(
+        fake_section_allocator_free_all,
+        CFG_SECTION_ALLOCATOR_FREE_ALL,
+        ssx3_ee::s13::f_003a7818__generated
+    );
+    fake_simple!(
+        fake_world_memman_create_section_allocator,
+        CFG_WORLD_MEMMAN_CREATE,
+        ssx3_ee::s13::f_003a7b18__generated
+    );
+    fake_simple!(
+        fake_hull_page_dtor,
+        CFG_HULL_PAGE_DTOR,
+        ssx3_ee::s13::f_003a7c30__generated
+    );
+    fake_simple!(
+        fake_section_table_ctor,
+        CFG_SECTION_TABLE_CTOR,
+        ssx3_ee::s13::f_003a7c88__generated
+    );
+    fake_simple!(
+        fake_world_cache_free,
+        CFG_WORLD_CACHE_FREE,
+        ssx3_ee::s13::f_003a7e98__generated
+    );
+    fake_simple!(
+        fake_stream_man_dtor,
+        CFG_STREAM_MAN_DTOR,
+        ssx3_ee::s13::f_003a6e20__generated
+    );
+    fake_simple!(
+        fake_world_cache_release_resource,
+        CFG_RELEASE_RESOURCE,
+        ssx3_ee::s13::f_003a8e20__generated
+    );
+    fake_simple!(
+        fake_world_cache_streamer_dtor,
+        CFG_STREAMER_DTOR,
+        ssx3_ee::s13::f_003a8fb8__generated
+    );
+    fake_simple!(
+        fake_world_cache_streamer_get_hull_count,
+        CFG_GET_HULL_COUNT,
+        ssx3_ee::s13::f_003a9ab0__generated
+    );
+    fake_simple!(
+        fake_world_cache_streamer_set_view,
+        CFG_SET_VIEW,
+        ssx3_ee::s13::f_003a9658__generated
+    );
+    fake_simple!(
+        fake_world_cache_expire_hull,
+        CFG_EXPIRE_HULL,
+        ssx3_ee::s13::f_003a84c8__generated
+    );
+    fake_simple!(
+        fake_world_cache_streamer_release_node_hulls,
+        CFG_RELEASE_NODE_HULLS,
+        ssx3_ee::s13::f_003a9558__generated
+    );
+
+    fn arm(c: &mut Cpu) {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            fake_operator_new_named,
+            prev_cell(fake_operator_new_named),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+            fake_ea_mem_alloc_named,
+            prev_cell(fake_ea_mem_alloc_named),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            fake_delete,
+            prev_cell(fake_delete),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+            fake_ea_mem_free,
+            prev_cell(fake_ea_mem_free),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
+            fake_memset,
+            prev_cell(fake_memset),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7598),
+            fake_world_block_pool_init,
+            prev_cell(fake_world_block_pool_init),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A76C0),
+            fake_world_block_pool_dtor,
+            prev_cell(fake_world_block_pool_dtor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A77B0),
+            fake_section_allocator_ctor,
+            prev_cell(fake_section_allocator_ctor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A77D0),
+            fake_section_allocator_dtor,
+            prev_cell(fake_section_allocator_dtor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7818),
+            fake_section_allocator_free_all,
+            prev_cell(fake_section_allocator_free_all),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7B18),
+            fake_world_memman_create_section_allocator,
+            prev_cell(fake_world_memman_create_section_allocator),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C30),
+            fake_hull_page_dtor,
+            prev_cell(fake_hull_page_dtor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C88),
+            fake_section_table_ctor,
+            prev_cell(fake_section_table_ctor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7E98),
+            fake_world_cache_free,
+            prev_cell(fake_world_cache_free),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6E20),
+            fake_stream_man_dtor,
+            prev_cell(fake_stream_man_dtor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8E20),
+            fake_world_cache_release_resource,
+            prev_cell(fake_world_cache_release_resource),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8FB8),
+            fake_world_cache_streamer_dtor,
+            prev_cell(fake_world_cache_streamer_dtor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9AB0),
+            fake_world_cache_streamer_get_hull_count,
+            prev_cell(fake_world_cache_streamer_get_hull_count),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9658),
+            fake_world_cache_streamer_set_view,
+            prev_cell(fake_world_cache_streamer_set_view),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A84C8),
+            fake_world_cache_expire_hull,
+            prev_cell(fake_world_cache_expire_hull),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9558),
+            fake_world_cache_streamer_release_node_hulls,
+            prev_cell(fake_world_cache_streamer_release_node_hulls),
+        );
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        put64(c, RESULT, 0);
+        put32(c, ALLOC_NEXT, BUF);
+        for i in 0..32u32 {
+            put32(c, CFG + 4 * i, 0);
+        }
+        arm(c);
+        r
+    }
+
+    macro_rules! pair {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    // --- 1. WorldBlockPool_Init. ----------------------------------------------------------------
+    // Branches: count 0 (skips the block loop; still allocates a zero-sized array) and 1..3 (block
+    // loop with intermediate next links and final null link); the block size field is distinct
+    // from the fixed 0x18 array stride. All branches reached.
+
+    pair!(
+        old_init,
+        new_init,
+        ssx3_ee::s13::f_003a7598__generated,
+        a_world_block_pool_init
+    );
+
+    #[test]
+    fn world_block_pool_init_boundary() {
+        fakes::boundary(old_init, new_init, 16, &|c, seed| {
+            let _r = prepare(c, seed, ENTRY_INIT);
+            let count = (seed % 4) as u32;
+            let size = 0x20 + (seed % 3) * 8;
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = count as u64;
+            c.g[A2][0] = size as u64;
+        });
+    }
+
+    // --- 2. WorldBlockPool_dtor. -----------------------------------------------------------------
+    // Branches: count 0 (empty loop), count 1..3, array null vs present, block data null vs
+    // nonnull, flags bit 0 set vs clear. All branches reached.
+
+    pair!(
+        old_dtor,
+        new_dtor,
+        ssx3_ee::s13::f_003a76c0__generated,
+        a_world_block_pool_dtor
+    );
+
+    #[test]
+    fn world_block_pool_dtor_boundary() {
+        fakes::boundary(old_dtor, new_dtor, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_DTOR);
+            put32(c, CFG + CFG_EA_MEM_FREE, 0x1111);
+            put32(c, CFG + CFG_DELETE, 0x2222);
+            let array = AUX;
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            fill(c, &mut r, array, 0x60 / 4);
+            let (count, array_ptr) = if seed % 8 == 0 {
+                (0u32, 0u32)
+            } else {
+                (1 + (seed % 3) as u32, array)
+            };
+            put32(c, OBJ + POOL_COUNT, count);
+            put32(c, OBJ + POOL_BLOCKS, array_ptr);
+            for i in 0..3u32 {
+                let block = array + i * BLOCK_STRIDE;
+                let data = if (seed / 3 + i as u32) % 2 == 0 {
+                    0
+                } else {
+                    BUF + i * 0x100
+                };
+                put32(c, block + BLOCK_DATA, data);
+            }
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = (seed % 2) as u64;
+        });
+    }
+
+    // --- 3. WorldBlockPool_AllocBlock. -----------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; exercises
+    // free-list pop, next head update, count decrement and used flag. All paths reached.
+
+    pair!(
+        old_alloc_block,
+        new_alloc_block,
+        ssx3_ee::s13::f_003a7768__generated,
+        a_world_block_pool_alloc_block
+    );
+
+    #[test]
+    fn world_block_pool_alloc_block_boundary() {
+        fakes::boundary_mapped(
+            old_alloc_block,
+            new_alloc_block,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_ALLOC_BLOCK);
+                let pool = OBJ;
+                let block = AUX;
+                fill(c, &mut r, pool, 0x20 / 4);
+                fill(c, &mut r, block, 0x20 / 4);
+                put32(c, pool + POOL_FREE_HEAD, block);
+                put32(c, pool + POOL_FREE_COUNT, r.next_u32());
+                put32(c, block + BLOCK_NEXT, r.next_u32());
+                put32(c, block + BLOCK_USED, r.next_u32());
+                c.g[A0][0] = sx(pool);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 4. WorldBlockPool_FreeBlock. ------------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; exercises
+    // push onto the free list, count increment and the store-before-read order (including aliased
+    // pool/block seeds where the block clear zeroes the pool head first). All paths reached.
+
+    pair!(
+        old_free_block,
+        new_free_block,
+        ssx3_ee::s13::f_003a7790__generated,
+        a_world_block_pool_free_block
+    );
+
+    #[test]
+    fn world_block_pool_free_block_boundary() {
+        fakes::boundary_mapped(
+            old_free_block,
+            new_free_block,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_FREE_BLOCK);
+                let (pool, block) = if seed % 4 == 0 {
+                    (OBJ, OBJ)
+                } else {
+                    (OBJ, AUX)
+                };
+                fill(c, &mut r, OBJ, 0x40 / 4);
+                put32(c, pool + POOL_FREE_HEAD, r.next_u32());
+                put32(c, pool + POOL_FREE_COUNT, r.next_u32());
+                put32(c, block + BLOCK_USED, r.next_u32());
+                c.g[A0][0] = sx(pool);
+                c.g[A1][0] = sx(block);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 5. SectionAllocator_ctor. ---------------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; whole
+    // incoming self is returned unchanged (high-word seeds included), begin/end are stored low.
+
+    pair!(
+        old_alloc_ctor,
+        new_alloc_ctor,
+        ssx3_ee::s13::f_003a77b0__generated,
+        a_section_allocator_ctor
+    );
+
+    #[test]
+    fn section_allocator_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_alloc_ctor,
+            new_alloc_ctor,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_ALLOC_CTOR);
+                fill(c, &mut r, OBJ, 0x20 / 4);
+                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 6. SectionAllocator_dtor. ---------------------------------------------------------------
+    // Branches: flags bit 0 clear (only FreeAll, returned v0 kept) and set (also delete, returned
+    // v0 is delete's); flags forwarded to FreeAll. All branches reached.
+
+    pair!(
+        old_alloc_dtor,
+        new_alloc_dtor,
+        ssx3_ee::s13::f_003a77d0__generated,
+        a_section_allocator_dtor
+    );
+
+    #[test]
+    fn section_allocator_dtor_boundary() {
+        fakes::boundary(old_alloc_dtor, new_alloc_dtor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_ALLOC_DTOR);
+            put32(c, CFG + CFG_SECTION_ALLOCATOR_FREE_ALL, 0x3333);
+            put32(c, CFG + CFG_DELETE, 0x4444);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = high_bits(&mut r, seed) | (seed % 2) as u64;
+        });
+    }
+
+    // --- 7. WorldMemman_ctor. --------------------------------------------------------------------
+    // Branches: the three block-pool initialiser calls with the table's size/count pairs and the
+    // fixed 64-word clear; all seeds take every path. Whole incoming self returned.
+
+    pair!(
+        old_memman_ctor,
+        new_memman_ctor,
+        ssx3_ee::s13::f_003a7a20__generated,
+        a_world_memman_ctor
+    );
+
+    #[test]
+    fn world_memman_ctor_boundary() {
+        fakes::boundary(old_memman_ctor, new_memman_ctor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_MEMMAN_CTOR);
+            for i in 0..3u32 {
+                put32(
+                    c,
+                    MEMMAN_POOL_TABLE + i * MEMMAN_POOL_ENTRY + 4,
+                    0x10 + i * 0x10,
+                );
+                put32(
+                    c,
+                    MEMMAN_POOL_TABLE + i * MEMMAN_POOL_ENTRY + 8,
+                    r.next_u32() % 4,
+                );
+            }
+            fill(c, &mut r, OBJ, 0x140 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+        });
+    }
+
+    // --- 8. WorldMemman_dtor. --------------------------------------------------------------------
+    // Branches: self null (skips pools), self present (three pool destructions), flags bit 0
+    // clear vs set (delete). The single-pool wrap branch `self == self+0x3c` is unreachable for
+    // 32-bit addresses; all reached branches listed above.
+
+    pair!(
+        old_memman_dtor,
+        new_memman_dtor,
+        ssx3_ee::s13::f_003a7aa8__generated,
+        a_world_memman_dtor
+    );
+
+    #[test]
+    fn world_memman_dtor_boundary() {
+        fakes::boundary(old_memman_dtor, new_memman_dtor, 16, &|c, seed| {
+            let _r = prepare(c, seed, ENTRY_MEMMAN_DTOR);
+            put32(c, CFG + CFG_WORLD_BLOCK_POOL_DTOR, 0x6666);
+            put32(c, CFG + CFG_DELETE, 0x5555);
+            let self_ptr = if seed % 4 == 0 { 0 } else { OBJ };
+            c.g[A0][0] = self_ptr as u64;
+            c.g[A1][0] = (seed % 2) as u64;
+        });
+    }
+
+    // --- 9. WorldMemman_CreateSectionAllocator. --------------------------------------------------
+    // Branches: none; allocation, ctor call with (ptr, self+section*0x14, index), slot store and
+    // returned ctor value. All paths reached.
+
+    pair!(
+        old_create_alloc,
+        new_create_alloc,
+        ssx3_ee::s13::f_003a7b18__generated,
+        a_worldmemman_create_section_allocator
+    );
+
+    #[test]
+    fn worldmemman_create_section_allocator_boundary() {
+        fakes::boundary(old_create_alloc, new_create_alloc, 12, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_CREATE_ALLOC);
+            put32(c, CFG + CFG_SECTION_ALLOCATOR_CTOR, 0x1122_3344);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            let index = (seed % 4) as u32;
+            let section = ((seed / 4) % 3) as u32;
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = index as u64;
+            c.g[A2][0] = section as u64;
+        });
+    }
+
+    // --- 10. WorldMemman_FreeSectionAllocator. ---------------------------------------------------
+    // Branches: target slot null (writes 0, no call, v0 untouched) and nonnull (dtor with a1=3,
+    // then clears slot). Both branches reached.
+
+    pair!(
+        old_free_alloc,
+        new_free_alloc,
+        ssx3_ee::s13::f_003a7b98__generated,
+        a_world_memman_free_section_allocator
+    );
+
+    #[test]
+    fn world_memman_free_section_allocator_boundary() {
+        fakes::boundary(old_free_alloc, new_free_alloc, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_FREE_ALLOC);
+            put32(c, CFG + CFG_SECTION_ALLOCATOR_DTOR, 0x2222);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            let index = (seed % 4) as u32;
+            let slot = OBJ + MEMMAN_ALLOCATORS + index * 4;
+            let ptr = if seed % 3 == 0 {
+                0
+            } else {
+                AUX + 0x100 * index
+            };
+            put32(c, slot, ptr);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = index as u64;
+        });
+    }
+
+    // --- 11. cHullPage_ctor. ---------------------------------------------------------------------
+    // Branches: none; count values 0, 1, 0x81 and random, allocation size count*4, whole incoming
+    // self returned. All paths reached.
+
+    pair!(
+        old_hull_ctor,
+        new_hull_ctor,
+        ssx3_ee::s13::f_003a7bd8__generated,
+        a_c_hull_page_ctor
+    );
+
+    #[test]
+    fn c_hull_page_ctor_boundary() {
+        fakes::boundary(old_hull_ctor, new_hull_ctor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_HULL_CTOR);
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            let n = match seed % 4 {
+                0 => 0u16,
+                1 => 1,
+                2 => 0x81,
+                _ => (r.next_u32() & 0x1fff) as u16,
+            };
+            put16(c, AUX, n);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = sx(AUX);
+        });
+    }
+
+    // --- 12. cHullPage_dtor. ---------------------------------------------------------------------
+    // Branches: buffer null vs nonnull (free call), flags bit 0 clear vs set (delete). All
+    // branches reached.
+
+    pair!(
+        old_hull_dtor,
+        new_hull_dtor,
+        ssx3_ee::s13::f_003a7c30__generated,
+        a_c_hull_page_dtor
+    );
+
+    #[test]
+    fn c_hull_page_dtor_boundary() {
+        fakes::boundary(old_hull_dtor, new_hull_dtor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_HULL_DTOR);
+            put32(c, CFG + CFG_EA_MEM_FREE, 0x1111);
+            put32(c, CFG + CFG_DELETE, 0x2222);
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            put32(c, OBJ + HULL_BUFFER, if seed % 2 == 0 { 0 } else { AUX });
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = ((seed / 2) % 2) as u64;
+        });
+    }
+
+    // --- 13. SectionTable_ctor. ------------------------------------------------------------------
+    // Branches: the 28-class count loop and pool layout loop, including empty classes (zero ptr
+    // left by memset) and non-empty classes, plus an all-zero count table (size 0). All branches
+    // reached.
+
+    pair!(
+        old_table_ctor,
+        new_table_ctor,
+        ssx3_ee::s13::f_003a7c88__generated,
+        a_section_table_ctor
+    );
+
+    #[test]
+    fn section_table_ctor_boundary() {
+        fakes::boundary(old_table_ctor, new_table_ctor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_TABLE_CTOR);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            fill(c, &mut r, BUF, 0x200 / 4);
+            let all_zero = seed % 8 == 0;
+            for i in 0..SECTION_TABLE_CLASSES {
+                let n = if all_zero || (seed + i) % 5 == 0 {
+                    0u16
+                } else {
+                    (1 + (r.next_u32() % 3)) as u16
+                };
+                put16(c, AUX + 2 * i, n);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = sx(AUX);
+        });
+    }
+
+    // --- 14. SectionTable_dtor. ------------------------------------------------------------------
+    // Branches: pool null vs present (free call), flags bit 0 clear vs set (delete). All branches
+    // reached.
+
+    pair!(
+        old_table_dtor,
+        new_table_dtor,
+        ssx3_ee::s13::f_003a7d80__generated,
+        a_section_table_dtor
+    );
+
+    #[test]
+    fn section_table_dtor_boundary() {
+        fakes::boundary(old_table_dtor, new_table_dtor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_TABLE_DTOR);
+            put32(c, CFG + CFG_EA_MEM_FREE, 0x1111);
+            put32(c, CFG + CFG_DELETE, 0x2222);
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            put32(
+                c,
+                OBJ + SECTION_TABLE_POOL,
+                if seed % 2 == 0 { 0 } else { AUX },
+            );
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = ((seed / 2) % 2) as u64;
+        });
+    }
+
+    // --- 15. cWorldCache_dtor. -------------------------------------------------------------------
+    // Branches: flags bit 0 clear (keeps streamer dtor's v0) vs set (delete's v0), with the
+    // three sub-destructor calls made with their adjusted pointers. Both branches reached.
+
+    pair!(
+        old_cache_dtor,
+        new_cache_dtor,
+        ssx3_ee::s13::f_003a7e38__generated,
+        a_world_cache_dtor
+    );
+
+    #[test]
+    fn world_cache_dtor_boundary() {
+        fakes::boundary(old_cache_dtor, new_cache_dtor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_CACHE_DTOR);
+            put32(c, CFG + CFG_WORLD_CACHE_FREE, 0x3333);
+            put32(c, CFG + CFG_STREAM_MAN_DTOR, 0x4444);
+            put32(c, CFG + CFG_STREAMER_DTOR, 0x5555);
+            put32(c, CFG + CFG_DELETE, 0x6666);
+            fill(c, &mut r, OBJ, 0x400 / 4);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = (seed % 2) as u64;
+        });
+    }
+
+    // --- 16. cWorldCache_Reset. ------------------------------------------------------------------
+    // Branches: none; calls Free, then clears the page pointer, world pointer and slot count.
+    // All paths reached.
+
+    pair!(
+        old_reset,
+        new_reset,
+        ssx3_ee::s13::f_003a7f90__generated,
+        a_c_world_cache_reset
+    );
+
+    #[test]
+    fn c_world_cache_reset_boundary() {
+        fakes::boundary(old_reset, new_reset, 8, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_RESET);
+            put32(c, CFG + CFG_WORLD_CACHE_FREE, 0x1234);
+            fill(c, &mut r, OBJ, 0x400 / 4);
+            c.g[A0][0] = sx(OBJ);
+        });
+    }
+
+    // --- 17. cWorldCache_CreateSectionTable. -----------------------------------------------------
+    // Branches: none; forwards (memman, index, section), stores the section table at
+    // sections[index], and returns the constructor's value. All paths reached.
+
+    pair!(
+        old_create_table,
+        new_create_table,
+        ssx3_ee::s13::f_003a81a8__generated,
+        a_c_world_cache_create_section_table
+    );
+
+    #[test]
+    fn c_world_cache_create_section_table_boundary() {
+        fakes::boundary(old_create_table, new_create_table, 12, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_CREATE_TABLE);
+            put32(c, CFG + CFG_WORLD_MEMMAN_CREATE, 0x7777);
+            put32(c, CFG + CFG_SECTION_TABLE_CTOR, 0x1234_5678);
+            let world = BASE + 0x4000;
+            let sections = BASE + 0x5000;
+            let memman = BASE + 0x6000;
+            let table = BASE + 0x10000;
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, world, 0x40 / 4);
+            fill(c, &mut r, sections, 0x40 / 4);
+            put32(c, OBJ + WC_WORLD, world);
+            put32(c, OBJ + WC_LISTS, sections);
+            put32(c, OBJ + WC_MEMMAN, memman);
+            put32(c, world + 0x14, table);
+            let index = (seed % 4) as u32;
+            let section = ((seed / 4) % 3) as u32;
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = index as u64;
+            c.g[A2][0] = section as u64;
+        });
+    }
+
+    // --- 18. cWorldCache_InitHullSlots. ----------------------------------------------------------
+    // Branches: hull count 0 (skips the slot loop) and 1..3 (clears that many slots). Both
+    // branches reached.
+
+    pair!(
+        old_init_slots,
+        new_init_slots,
+        ssx3_ee::s13::f_003a82c8__generated,
+        a_c_world_cache_init_hull_slots
+    );
+
+    #[test]
+    fn c_world_cache_init_hull_slots_boundary() {
+        fakes::boundary(old_init_slots, new_init_slots, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_INIT_SLOTS);
+            put32(c, CFG + CFG_GET_HULL_COUNT, (seed % 4) as u32);
+            fill(c, &mut r, OBJ, 0x480 / 4);
+            c.g[A0][0] = sx(OBJ);
+        });
+    }
+
+    // --- 19. cWorldCache_RequestHull. ------------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: state < 4 with
+    // >0 (1, 3), ==0 (store 1), <0 (no store); state >= 4 with ==4 (store 3) and >4 (no store).
+    // All branches reached.
+
+    pair!(
+        old_request_hull,
+        new_request_hull,
+        ssx3_ee::s13::f_003a8448__generated,
+        a_c_world_cache_request_hull
+    );
+
+    #[test]
+    fn c_world_cache_request_hull_boundary() {
+        fakes::boundary_mapped(
+            old_request_hull,
+            new_request_hull,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_REQUEST_HULL);
+                fill(c, &mut r, OBJ, 0x480 / 4);
+                let clock = AUX + 0x100;
+                put32(c, GAME_GP + GP_CLOCK, clock);
+                put32(c, clock + CLOCK_FRAME, r.next_u32());
+                let index = (seed % 6) as u32;
+                let states = [0xffff_ffffu32, 0, 1, 3, 4, 5, 0x7fff_ffff, 0x8000_0000];
+                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                put32(c, slot + SLOT_STATE, states[(seed % 8) as usize]);
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = index as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+                c.f[12] = r.edge_f32();
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 20. cWorldCache_ExpireHull. -------------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; includes
+    // aliased clock/expiry word seeds so the lock-clear store is observed before the frame read.
+    // All paths reached.
+
+    pair!(
+        old_expire_hull,
+        new_expire_hull,
+        ssx3_ee::s13::f_003a84c8__generated,
+        a_c_world_cache_expire_hull
+    );
+
+    #[test]
+    fn c_world_cache_expire_hull_boundary() {
+        fakes::boundary_mapped(
+            old_expire_hull,
+            new_expire_hull,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_EXPIRE_HULL);
+                let index = (seed % 4) as u32;
+                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                fill(c, &mut r, slot, 0x20 / 4);
+                let expiry = r.next_u32();
+                put32(c, OBJ + WC_EXPIRY, expiry);
+                let clock = if seed % 4 == 0 {
+                    slot + SLOT_LOCKED - CLOCK_FRAME
+                } else {
+                    AUX + 0x100
+                };
+                put32(c, clock + CLOCK_FRAME, r.next_u32());
+                put32(c, GAME_GP + GP_CLOCK, clock);
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = index as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 21. cWorldCache_SetHullPinned. ----------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; stores
+    // the low word at slot+4 and returns 0x18. All paths reached.
+
+    pair!(
+        old_set_pinned,
+        new_set_pinned,
+        ssx3_ee::s13::f_003a84f8__generated,
+        a_c_world_cache_set_hull_pinned
+    );
+
+    #[test]
+    fn c_world_cache_set_hull_pinned_boundary() {
+        fakes::boundary_mapped(
+            old_set_pinned,
+            new_set_pinned,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_SET_PINNED);
+                fill(c, &mut r, OBJ, 0x480 / 4);
+                let index = (seed % 6) as u32;
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = index as u64;
+                c.g[A2][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 22. cWorldCache_FreeHullPage. -----------------------------------------------------------
+    // Branches: page pointer null (skips loop and page dtor), page pointer present with resource
+    // count 0 (skips loop, runs dtor), count 1..3 (release loop descending); all combinations of
+    // slot index and count reached (seed%3 * mode).
+
+    pair!(
+        old_free_page,
+        new_free_page,
+        ssx3_ee::s13::f_003a8528__generated,
+        a_cworldcache_free_hull_page
+    );
+
+    #[test]
+    fn cworldcache_free_hull_page_boundary() {
+        fakes::boundary(old_free_page, new_free_page, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_FREE_PAGE);
+            put32(c, CFG + CFG_RELEASE_RESOURCE, 0);
+            put32(c, CFG + CFG_HULL_PAGE_DTOR, 0);
+            fill(c, &mut r, OBJ, 0x500 / 4);
+            let page = (seed % 3) as u32;
+            let mode = ((seed / 3) % 3) as u32;
+            let slot_page_field = OBJ + WC_SLOTS + page * SLOT_SIZE + SLOT_PAGE;
+            let page_addr = BASE + 0x18000;
+            let res_addr = BASE + 0x19000;
+            if mode == 0 {
+                put32(c, slot_page_field, 0);
+            } else {
+                put32(c, slot_page_field, page_addr);
+                let count = if mode == 1 { 0 } else { 1 + (seed % 3) as u32 };
+                put32(c, page_addr + 8, count);
+                put32(c, page_addr + 0xc, res_addr);
+                for i in 0..count {
+                    put32(c, res_addr + 4 * i, r.next_u32());
+                }
+                put32(c, page_addr, r.next_u32());
+                put32(c, page_addr + 4, r.next_u32());
+                put32(c, page_addr + 0x10, r.next_u32());
+            }
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = page as u64;
+        });
+    }
+
+    // --- 23. cWorldCache_IsHullResident. ---------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: state == 3 vs
+    // all other states (zero, positive, negative, high-bit values). Both outcomes reached.
+
+    pair!(
+        old_is_resident,
+        new_is_resident,
+        ssx3_ee::s13::f_003a8618__generated,
+        a_c_world_cache_is_hull_resident
+    );
+
+    #[test]
+    fn c_world_cache_is_hull_resident_boundary() {
+        fakes::boundary_mapped(
+            old_is_resident,
+            new_is_resident,
+            22,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_IS_RESIDENT);
+                fill(c, &mut r, OBJ, 0x480 / 4);
+                let index = (seed % 6) as u32;
+                let states = [
+                    0u32,
+                    1,
+                    2,
+                    3,
+                    4,
+                    0xffff_ffff,
+                    0x8000_0000,
+                    0x7fff_ffff,
+                    5,
+                    0x0001_0003,
+                ];
+                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                put32(c, slot + SLOT_STATE, states[(seed as usize) % states.len()]);
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = index as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 24. cWorldCache_IsHullFree. -------------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: state == 0 vs
+    // non-zero (including negative/high-bit values). Both outcomes reached.
+
+    pair!(
+        old_is_free,
+        new_is_free,
+        ssx3_ee::s13::f_003a8638__generated,
+        a_c_world_cache_is_hull_free
+    );
+
+    #[test]
+    fn c_world_cache_is_hull_free_boundary() {
+        fakes::boundary_mapped(
+            old_is_free,
+            new_is_free,
+            22,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_IS_FREE);
+                fill(c, &mut r, OBJ, 0x480 / 4);
+                let index = (seed % 6) as u32;
+                let states = [0u32, 1, 2, 3, 0xffff_ffff, 0x8000_0000];
+                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                put32(c, slot + SLOT_STATE, states[(seed as usize) % states.len()]);
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = index as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 25. cWorldCache_SetHullResident. --------------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; writes 3
+    // to the slot state and returns 0x18. All paths reached.
+
+    pair!(
+        old_set_resident,
+        new_set_resident,
+        ssx3_ee::s13::f_003a8650__generated,
+        a_c_world_cache_set_hull_resident
+    );
+
+    #[test]
+    fn c_world_cache_set_hull_resident_boundary() {
+        fakes::boundary_mapped(
+            old_set_resident,
+            new_set_resident,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_SET_RESIDENT);
+                fill(c, &mut r, OBJ, 0x480 / 4);
+                let index = (seed % 6) as u32;
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = index as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 26. cWorldCache_FlagSectionObjects. -----------------------------------------------------
+    // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: class count 0
+    // (returns the table entry address) vs >0; entry with zero target (A0 forced 0) vs nonzero
+    // target; multi-entry loops with the 0x40 flag OR'd into +0xa. All branches reached.
+
+    pair!(
+        old_flag_section,
+        new_flag_section,
+        ssx3_ee::s13::f_003a8f10__generated,
+        a_c_world_cache_flag_section_objects
+    );
+
+    #[test]
+    fn c_world_cache_flag_section_objects_boundary() {
+        fakes::boundary_mapped(
+            old_flag_section,
+            new_flag_section,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_FLAG_SECTION);
+                let world = BASE + 0x4000;
+                let lists = BASE + 0x5000;
+                let table = BASE + 0x10000;
+                let list = BASE + 0x6000;
+                let entries = BASE + 0x7000;
+                let index = (seed % 3) as u32;
+                put32(c, OBJ, world);
+                put32(c, OBJ + WC_LISTS, lists);
+                put32(c, world + 0x14, table);
+                let count = [0u16, 1, 2, 3][(seed % 4) as usize];
+                put16(
+                    c,
+                    table + index * SECTION_DESC_STRIDE + SECTION_DESC_COUNT,
+                    count,
+                );
+                put32(c, lists + index * 4, list);
+                put32(c, list + LIST_ENTRIES, entries);
+                for i in 0..4u32 {
+                    let target = if i == 1 { 0 } else { BASE + 0x20000 + 4 * i };
+                    let low = r.next_u32() & 0xff;
+                    let word = ((target >> 2) << 8) | low;
+                    put32(c, entries + 4 * i, word);
+                    if target != 0 {
+                        put16(c, target + 0xa, r.next_u32() as u16);
+                    }
+                }
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = index as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 27. cWorldCache_StreamerDtor. -----------------------------------------------------------
+    // Branches: flags bit 0 clear (stub call only, v0 untouched) vs set (also delete). Both
+    // branches reached; the stub is the real no-op body.
+
+    pair!(
+        old_streamer_dtor,
+        new_streamer_dtor,
+        ssx3_ee::s13::f_003a8fb8__generated,
+        a_c_world_cache_streamer_dtor
+    );
+
+    #[test]
+    fn c_world_cache_streamer_dtor_boundary() {
+        fakes::boundary(old_streamer_dtor, new_streamer_dtor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_STREAMER_DTOR);
+            put32(c, CFG + CFG_DELETE, 0x2222);
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = (seed % 2) as u64;
+        });
+    }
+
+    // --- 28. cWorldCache_StreamerReset. ----------------------------------------------------------
+    // Branches: none; clears fields 0..0x10 and 0x14..0x210, copies the 16-byte view source into
+    // +0x220 and +0x230, clears +0x240/+0x290 and calls SetView twice with f12=0, then clears
+    // +0x2e4/+0x2e0. All paths reached.
+
+    pair!(
+        old_streamer_reset,
+        new_streamer_reset,
+        ssx3_ee::s13::f_003a9188__generated,
+        a_cworldcache_streamer_reset
+    );
+
+    #[test]
+    fn cworldcache_streamer_reset_boundary() {
+        fakes::boundary(old_streamer_reset, new_streamer_reset, 8, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_STREAMER_RESET);
+            put32(c, CFG + CFG_SET_VIEW, 0x4444);
+            fill(c, &mut r, OBJ, 0x300 / 4);
+            for i in 0..4u32 {
+                put32(c, STREAMER_VIEW_SOURCE + 4 * i, r.next_u32());
+            }
+            c.g[A0][0] = sx(OBJ);
+        });
+    }
+
+    // --- 29. cWorldCache_StreamerReleaseNodeHulls. -----------------------------------------------
+    // Branches: section present/absent (ExpireHull call), left child present/absent, right child
+    // present/absent; all 8 combinations reached (seed bits 0..2). The recursive call is faked
+    // for both sides so the log compares each subtree call's arguments.
+
+    pair!(
+        old_release_node,
+        new_release_node,
+        ssx3_ee::s13::f_003a9558__generated,
+        a_c_world_cache_streamer_release_node_hulls
+    );
+
+    #[test]
+    fn c_world_cache_streamer_release_node_hulls_boundary() {
+        fakes::boundary(old_release_node, new_release_node, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_RELEASE_NODE);
+            put32(c, CFG + CFG_EXPIRE_HULL, 0x1111);
+            put32(c, CFG + CFG_RELEASE_NODE_HULLS, 0x2222);
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            fill(c, &mut r, AUX, 0x60 / 4);
+            let cache = BASE + 0x5000;
+            put32(c, OBJ, cache);
+            let has_section = seed & 1 != 0;
+            let has_left = seed & 2 != 0;
+            let has_right = seed & 4 != 0;
+            let section = AUX + 0x200;
+            if has_section {
+                put32(c, AUX + NODE_SECTION, section);
+                put16(c, section + SECTION_INDEX, ((seed / 8) % 4) as u16);
+            } else {
+                put32(c, AUX + NODE_SECTION, 0);
+            }
+            put32(c, AUX + NODE_LEFT, if has_left { AUX + 0x300 } else { 0 });
+            put32(c, AUX + NODE_RIGHT, if has_right { AUX + 0x400 } else { 0 });
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(AUX);
+        });
+    }
+}

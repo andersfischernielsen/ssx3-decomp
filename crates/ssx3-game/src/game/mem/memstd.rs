@@ -50,18 +50,6 @@ pub(crate) mod callee {
         f: ee::s10::MD5_Transform,
     };
 
-    /// `DLHeap_MoreCore` (`0x0031ffd8`).
-    pub(crate) const DLHEAP_MORE_CORE: Callee = Callee {
-        addr: 0x0031_ffd8,
-        f: ee::s10::DLHeap_MoreCore,
-    };
-
-    /// `PS2_SONY_CODEC_INTERNAL_FreeFrame` (`0x003b08e0`).
-    pub(crate) const SONY_CODEC_FREE_FRAME: Callee = Callee {
-        addr: 0x003b_08e0,
-        f: ee::s13::f_003b08e0,
-    };
-
     /// `MD5_HashString64` (`0x00317690`).
     pub(crate) const MD5_HASH_STRING64: Callee = Callee {
         addr: 0x0031_7690,
@@ -72,12 +60,6 @@ pub(crate) mod callee {
     pub(crate) const MD5_HASH_STRING: Callee = Callee {
         addr: 0x0031_7710,
         f: ee::s10::f_00317710,
-    };
-
-    /// `DLHeap_IAlloc` (`0x0031f858`).
-    pub(crate) const DLHEAP_IALLOC: Callee = Callee {
-        addr: 0x0031_f858,
-        f: ee::s10::f_0031f858,
     };
 
     pub(crate) const C_BUILTIN_DELETE: Callee = Callee {

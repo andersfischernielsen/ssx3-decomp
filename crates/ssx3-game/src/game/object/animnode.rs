@@ -646,8 +646,6 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
 
-    pub(crate) use crate::game::wscript::wscriptman::tests::load;
-
     use ssx3_ee as ee;
 
     #[test]
@@ -674,21 +672,6 @@ pub(crate) mod tests {
                 c.bus.write32(obj + 0x20, vt);
             },
         );
-    }
-
-    /// A block from the test heap (`alloc_ready` must have run first).
-    pub(crate) fn heap_block(c: &mut Cpu, size: u32) -> u32 {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        load(
-            c,
-            0x0032_0058,
-            ssx3_ee::s10::f_00320058,
-            &[MEM_HEAP as u64, 16, size as u64],
-        ) as u32
-    }
-
-    pub(crate) fn fb(x: f32) -> u32 {
-        x.to_bits()
     }
 
     use crate::difftest::fakes;

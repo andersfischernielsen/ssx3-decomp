@@ -122,8 +122,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::ai::callee::SPCH_FIND_BANK_TYPE;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_OBJECT_LOAD;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::SND_BANK_LOAD as SND_BANK_LOAD_2;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_PICK_RANDOM_LOOP;
@@ -168,21 +166,6 @@ pub(crate) mod callee {
         f: ee::s07::f_0026ba68,
     };
 
-    pub const PATH_DATA_READ_VEC3: Callee = Callee {
-        addr: 0x0026_ba48,
-        f: ee::s07::f_0026ba48,
-    };
-
-    pub const PATH_DATA_READ_FLOAT_2: Callee = Callee {
-        addr: 0x0026_ba88,
-        f: ee::s07::f_0026ba88,
-    };
-
-    pub const SCRIPT_ENGINE_GET_INSTANCE: Callee = Callee {
-        addr: 0x0027_d2e8,
-        f: ee::s07::f_0027d2e8,
-    };
-
     pub const SONG_INSTANCE_GET_REQUEST_STATUS: Callee = Callee {
         addr: 0x002b_25c8,
         f: ee::s08::f_002b25c8,
@@ -191,26 +174,6 @@ pub(crate) mod callee {
     pub const USTR_TO_ASCII: Callee = Callee {
         addr: 0x002c_2580,
         f: ee::s08::f_002c2580,
-    };
-
-    pub const UI_LIST_COUNT: Callee = Callee {
-        addr: 0x0039_79c0,
-        f: ee::s13::f_003979c0,
-    };
-
-    pub const UI_MENU_SET_NAV_BUTTONS: Callee = Callee {
-        addr: 0x0039_ab00,
-        f: ee::s13::f_0039ab00,
-    };
-
-    pub const SECTION_ALLOCATOR_DTOR: Callee = Callee {
-        addr: 0x003a_77d0,
-        f: ee::s13::f_003a77d0,
-    };
-
-    pub const STREAM_FILE_RELEASE_CHUNK: Callee = Callee {
-        addr: 0x003e_13e8,
-        f: ee::s14::f_003e13e8,
     };
 }
 
@@ -15538,11 +15501,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// The `gp` value the tests run with (`machine` sets it).
-    pub(crate) fn difftest_gp() -> u32 {
-        crate::difftest::GAME_GP
-    }
-
     // -----------------------------------------------------------------
     // Music player.
 
@@ -15850,13 +15808,6 @@ pub(crate) mod tests {
     }
 
     // --------------------------------- SpeechSystem_ApplyEventContext
-
-    /// Gated slot replacements (the suite runs tests in parallel): a fake
-    /// runs only while this magic is in the machine's RAM, else the generated
-    /// body (the slot's default: the tests do not install the ports).
-    pub(crate) const OC329_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC329_MAGIC: u32 = 0x0c32_9f01;
 
     // -- BankMonitor_TimerKill -------------------------------------------
 
@@ -16708,191 +16659,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-    /// The word that arms oc789's callee fakes in a machine's RAM.
-    pub(crate) const OC789_CTRL: u32 = DATA + 0x30_0000;
-
-    pub(crate) const OC789_MAGIC: u32 = 0x0789_f4ce;
-
-    /// Per-callee queues of forced results (`+0` next index, `+4..` values).
-    pub(crate) const OC789_QUEUE: u32 = DATA + 0x31_0000;
-
-    /// Arm the gated fakes in this machine.
-    pub(crate) fn oc789_arm(c: &mut Cpu) {
-        c.bus.write32(OC789_CTRL, OC789_MAGIC);
-    }
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns the
-    /// next queued result of its address unless it unwound.
-    pub(crate) fn oc789_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let q = OC789_QUEUE + (addr & 0xfff) * 0x40;
-        let k = c.bus.read32(q);
-        let word = if k < 8 {
-            c.bus.read32(q + 4 + 4 * k)
-        } else {
-            0
-        };
-        c.bus.write32(q, k + 1);
-        fakes::fake_call(c, addr);
-        if c.pc == ra && word != 0 {
-            c.g[V0][0] = sx(word.wrapping_sub(3));
-        }
-    }
-
-    macro_rules! oc789_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC789_CTRL) != OC789_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc789_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc789_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc789_fakes!(
-        (
-            oc789_fk_28b180,
-            OC789_PREV_28B180,
-            ee::s07::OVERRIDE_0028B180,
-            ee::s07::f_0028b180__generated,
-            0x0028_b180
-        ),
-        (
-            oc789_fk_416210,
-            OC789_PREV_416210,
-            ee::s15::OVERRIDE_00416210,
-            ee::s15::f_00416210__generated,
-            0x0041_6210
-        ),
-        (
-            oc789_fk_2ae230,
-            OC789_PREV_2AE230,
-            ee::s08::OVERRIDE_002AE230,
-            ee::s08::f_002ae230__generated,
-            0x002a_e230
-        ),
-        (
-            oc789_fk_2ae1f0,
-            OC789_PREV_2AE1F0,
-            ee::s08::OVERRIDE_002AE1F0,
-            ee::s08::f_002ae1f0__generated,
-            0x002a_e1f0
-        ),
-        (
-            oc789_fk_2ae188,
-            OC789_PREV_2AE188,
-            ee::s08::OVERRIDE_002AE188,
-            ee::s08::f_002ae188__generated,
-            0x002a_e188
-        ),
-        (
-            oc789_fk_29f160,
-            OC789_PREV_29F160,
-            ee::s08::OVERRIDE_0029F160,
-            ee::s08::f_0029f160__generated,
-            0x0029_f160
-        ),
-        (
-            oc789_fk_288ae0,
-            OC789_PREV_288AE0,
-            ee::s07::OVERRIDE_00288AE0,
-            ee::s07::f_00288ae0__generated,
-            0x0028_8ae0
-        ),
-        (
-            oc789_fk_2b1458,
-            OC789_PREV_2B1458,
-            ee::s08::OVERRIDE_002B1458,
-            ee::s08::f_002b1458__generated,
-            0x002b_1458
-        ),
-        (
-            oc789_fk_3d8008,
-            OC789_PREV_3D8008,
-            ee::s14::OVERRIDE_003D8008,
-            ee::s14::f_003d8008__generated,
-            0x003d_8008
-        ),
-        (
-            oc789_fk_3e18c8,
-            OC789_PREV_3E18C8,
-            ee::s14::OVERRIDE_003E18C8,
-            ee::s14::f_003e18c8__generated,
-            0x003e_18c8
-        ),
-        (
-            oc789_fk_231cd0,
-            OC789_PREV_231CD0,
-            ee::s06::OVERRIDE_00231CD0,
-            ee::s06::f_00231cd0__generated,
-            0x0023_1cd0
-        ),
-        (
-            oc789_fk_2523a8,
-            OC789_PREV_2523A8,
-            ee::s06::OVERRIDE_002523A8,
-            ee::s06::f_002523a8__generated,
-            0x0025_23a8
-        ),
-        (
-            oc789_fk_15d698,
-            OC789_PREV_15D698,
-            ee::s01::OVERRIDE_0015D698,
-            ee::s01::f_0015d698__generated,
-            0x0015_d698
-        ),
-        (
-            oc789_fk_15d700,
-            OC789_PREV_15D700,
-            ee::s01::OVERRIDE_0015D700,
-            ee::s01::f_0015d700__generated,
-            0x0015_d700
-        ),
-        (
-            oc789_fk_1a03c0,
-            OC789_PREV_1A03C0,
-            ee::s03::OVERRIDE_001A03C0,
-            ee::s03::f_001a03c0__generated,
-            0x001a_03c0
-        ),
-        (
-            oc789_fk_19cdf0,
-            OC789_PREV_19CDF0,
-            ee::s03::OVERRIDE_0019CDF0,
-            ee::s03::f_0019cdf0__generated,
-            0x0019_cdf0
-        ),
-        (
-            oc789_fk_317d70,
-            OC789_PREV_317D70,
-            ee::s10::OVERRIDE_00317D70,
-            ee::s10::f_00317d70__generated,
-            0x0031_7d70
-        ),
-        (
-            oc789_fk_397b08,
-            OC789_PREV_397B08,
-            ee::s13::OVERRIDE_00397B08,
-            ee::s13::f_00397b08__generated,
-            0x0039_7b08
-        ),
-        (
-            oc789_fk_3b3900,
-            OC789_PREV_3B3900,
-            ee::s13::OVERRIDE_003B3900,
-            ee::s13::f_003b3900__generated,
-            0x003b_3900
-        ),
-    );
 
     use crate::difftest::fresh;
     use crate::difftest::run_generated;

@@ -33,11 +33,7 @@ pub(crate) mod addr {}
 pub(crate) mod mx {}
 
 /// Cross-shard calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-
-    /// `func_00312aa0(anim, int)` (0x312aa0): play an animation.
-    pub const PLAY_ANIM: u32 = 0x0031_2aa0;
-}
+pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // RiderMetrix_Update.
@@ -166,18 +162,10 @@ pub(crate) mod tests {
 
     use crate::game::ai::rider::smoothing_60;
 
-    use crate::difftest::DATA;
-
     // ------------------------------------------------------------------
     // Rider metrics / BE.
 
     // ---------------------------------------------------------- rider metrics
-
-    /// The metrix, its rider and the objects the HUD callees walk through.
-    pub(crate) const M: u32 = DATA + 0x4000;
-
-    /// The BE-library singleton and the audio system the HUD calls into.
-    pub(crate) const BELIB: u32 = DATA + 0x30000;
 
     /// The trick HUD's two hand-converted per-tick quantities: the banner's
     /// tracking step (a `1/30` `.lit4` entry: two 60 Hz frames of progress per

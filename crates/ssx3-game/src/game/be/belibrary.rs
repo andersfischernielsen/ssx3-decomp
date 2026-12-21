@@ -64,38 +64,6 @@ pub(crate) mod bolts {}
 // ---------------------------------------------------------------------------
 // Bolt database.
 
-/// The shared body of `Bolts_GetCharBolts`/`_2`: if the character's bolt count
-/// is positive, resolve the bolt array at `record + 0xa4` through its stride
-/// (0x38) and add the base read at `db + 4`; otherwise return 0.
-pub(crate) fn char_bolts_pointer(c: &mut Cpu) {
-    c.cycles += 5;
-    c.g[A1][0] = sx(abi::arg(c, 1) << 2);
-    let record = abi::arg(c, 0).wrapping_add(c.g[A1][0] as u32);
-    c.g[V0][0] = sx(record);
-    let count = Addr(record).off(0x2c).lw(c);
-    c.g[V1][0] = c.g[V0][0];
-    if (count as i64) <= 0 {
-        c.cycles += 2;
-        c.g[V0][0] = 0;
-        abi::ret(c);
-        return;
-    }
-    c.cycles += 6;
-    c.g[A1][0] = 0x38;
-    c.g[V0][0] = Addr(record).off(0xa4).lw(c);
-    c.g[A0][0] = Addr(abi::arg(c, 0)).off(0x4).lw(c);
-    let index = abi::mult(c, c.g[V0][0] as u32, 0x38);
-    c.g[V0][0] = sx(index);
-    c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-    abi::ret(c);
-}
-
-/// The base of the per-bolt record table.
-pub(crate) const BOLT_RECORDS: u32 = 0x004a_0000;
-
-/// Offset of the per-bolt record table within its base.
-pub(crate) const BOLT_RECORDS_OFF: u32 = 0x6ca8;
-
 /// `BELibrary_GetInstance` (0x14dc80, `cBE_getBE`): the lazily built BE library
 /// singleton at `gp-0x1f04`. Once built (the hot path) it saves `s0`/`s1`/`ra`
 /// in its 0x30 frame, reloads the slot and returns it; the one-time
@@ -701,37 +669,6 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
-
-    /// Call a generated helper as a setup step (arguments in a0..t1).
-    pub(crate) fn load(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = crate::difftest::RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(
-            c.pc,
-            crate::difftest::RA,
-            "setup call {addr:#x} did not return"
-        );
-        c.g[V0][0]
-    }
-
-    /// The main heap's arena over 256 KiB of test RAM, so constructors and
-    /// destructors that allocate or free take their normal path.
-    pub(crate) fn alloc_ready(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        c.g[GP][0] = GAME_GP as u64;
-        load(
-            c,
-            0x0031_ff60,
-            ssx3_ee::s10::f_0031ff60,
-            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
-        );
-        c.bus.write32(GAME_GP + 0xdd8, 1); // size-class pools ready
-    }
 
     // ---------------------------------------------------------------- tables
 

@@ -63,11 +63,6 @@ pub(crate) mod callee {
         f: ee::s00::Rider_SetTimedEvent,
     };
 
-    pub const MATH_DET3X3: Callee = Callee {
-        addr: 0x0031_b098,
-        f: ee::s10::Math_Det3x3,
-    };
-
     pub const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 
     pub const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -121,26 +116,6 @@ pub(crate) mod callee {
     pub const BX_STRING_DTOR: Callee = Callee {
         addr: 0x0031_8260,
         f: ee::s10::f_00318260,
-    };
-
-    pub const SPRINTF_2: Callee = Callee {
-        addr: 0x0041_7828,
-        f: ee::s15::f_00417828,
-    };
-
-    pub const FILE_LOAD: Callee = Callee {
-        addr: 0x003e_18c8,
-        f: ee::s14::f_003e18c8,
-    };
-
-    pub const UI_ENGINE_STORE_WORD: Callee = Callee {
-        addr: 0x0039_7138,
-        f: ee::s13::f_00397138,
-    };
-
-    pub const UI_ENGINE_LOAD_TEXTURES: Callee = Callee {
-        addr: 0x0039_8138,
-        f: ee::s13::f_00398138,
     };
 
     pub const MC_MANAGER_READ_CURRENT_DIR_INFO: Callee = Callee {
@@ -216,12 +191,6 @@ pub(crate) mod table {}
 #[inline(always)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
-}
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -2775,11 +2744,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------- memcard
-
-    /// A real function that returns 0 when its `+4` word is 0
-    /// (`LocStringTable_ResolveString` over a zeroed object): used as a vtable
-    /// slot_4 when a zero result drives a branch.
-    pub(crate) const RET0: u32 = 0x002c_6dc0;
 
     // -------------------------------------------- memory-card format states
 

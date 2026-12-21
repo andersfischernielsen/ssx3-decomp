@@ -398,16 +398,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317d70,
     };
 
-    pub const UI_OBJECT_LOAD: Callee = Callee {
-        addr: 0x0039_fe00,
-        f: ee::s13::f_0039fe00,
-    };
-
-    pub const CW_SCRIPT_CACHE_ALLOC: Callee = Callee {
-        addr: 0x003a_c800,
-        f: ee::s13::f_003ac800,
-    };
-
     pub const CSETUP_MAN_SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
         f: ee::s07::f_00264be8,
@@ -442,27 +432,10 @@ pub(crate) mod callee {
 
     pub const LOBBY_API_ADD_REQUEST: u32 = 0x003e_8b10;
 
-    pub const DYNAMIC_EMITTER_FREE_DATA: Callee = Callee {
-        addr: 0x0037_0cf8,
-        f: ee::s12::f_00370cf8,
-    };
-
-    pub const RCMP_DECODE_FRAME: Callee = Callee {
-        addr: 0x003b_0600,
-        f: ee::s13::f_003b0600,
-    };
-
-    pub const RCMP_FRAME_NUMBER: Callee = Callee {
-        addr: 0x003b_0580,
-        f: ee::s13::f_003b0580,
-    };
-
     pub const LOBBY_MAN_DISCONNECT: Callee = Callee {
         addr: 0x0025_b800,
         f: ee::s06::f_0025b800,
     };
-
-    pub const EA_MEM_FREE_3: u32 = 0x0031_7e98;
 
     pub const FLOAT_TO_UINT: u32 = 0x0041_39f8;
 
@@ -492,16 +465,6 @@ pub(crate) mod callee {
 
     // s08
 
-    pub const MEM_CARD_ASCII_CHAR_TO_SJIS: Callee = Callee {
-        addr: 0x002c_2338,
-        f: ee::s08::f_002c2338,
-    };
-
-    pub const C_PS2_MEM_CARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::f_002c48c0,
-    };
-
     pub const C_PS2_MEM_CARD_GET_SAVE_NAME: Callee = Callee {
         addr: 0x002c_54d0,
         f: ee::s08::f_002c54d0,
@@ -514,46 +477,7 @@ pub(crate) mod callee {
 
     // s09
 
-    pub const SNOW_BOX_RESET: Callee = Callee {
-        addr: 0x002e_4f10,
-        f: ee::s09::f_002e4f10,
-    };
-
     // s10
-    pub const MEM_REPORT_POOL_STAT0: Callee = Callee {
-        addr: 0x0032_0518,
-        f: ee::s10::f_00320518,
-    };
-
-    pub const MEM_REPORT_POOL_STAT1: Callee = Callee {
-        addr: 0x0032_0520,
-        f: ee::s10::f_00320520,
-    };
-
-    pub const MEM_REPORT_POOL_STAT2: Callee = Callee {
-        addr: 0x0032_0528,
-        f: ee::s10::f_00320528,
-    };
-
-    pub const MEM_REPORT_POOL_STAT3: Callee = Callee {
-        addr: 0x0032_0530,
-        f: ee::s10::f_00320530,
-    };
-
-    pub const MEM_REPORT_POOL_STAT4: Callee = Callee {
-        addr: 0x0032_0538,
-        f: ee::s10::f_00320538,
-    };
-
-    pub const MEM_REPORT_POOL_STAT5: Callee = Callee {
-        addr: 0x0032_0540,
-        f: ee::s10::f_00320540,
-    };
-
-    pub const MEM_REPORT_POOL_STAT6: Callee = Callee {
-        addr: 0x0032_0548,
-        f: ee::s10::f_00320548,
-    };
 
     // Fixed cross-shard `call_indirect` targets.
 
@@ -562,8 +486,6 @@ pub(crate) mod callee {
     pub const C_BX_STRING_DTOR: u32 = 0x0031_8260;
 
     pub const LOBBY_LIST_GET_AT_3: u32 = 0x003e_e560;
-
-    pub const SCE_MC_FORMAT: u32 = 0x0040_a998;
 
     pub const SPRINTF_2: u32 = 0x0041_7828;
 
@@ -1108,11 +1030,6 @@ pub(crate) mod callee {
         addr: 0x002c_2508,
         f: ee::s08::f_002c2508,
     };
-
-    pub const NET_EVENT_DTOR: Callee = Callee {
-        addr: 0x0026_7e18,
-        f: ee::s07::f_00267e18,
-    };
 }
 
 // ---------------------------------------------------------------------------
@@ -1434,12 +1351,6 @@ pub fn net_event_clone(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// A `gp_9`-relative global.
-#[inline(always)]
-pub(crate) fn gp_9(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
 }
 
 /// `lw` (sign-extended).
@@ -11029,16 +10940,6 @@ pub(crate) mod tests {
         r
     }
 
-    /// A vtable at_3 `at_3` whose entries are `{delta, fake}` for each slot offset.
-    pub(crate) fn put_vtable(c: &mut Cpu, r: &mut Rng, at_3: u32, slots: &[u32]) -> u32 {
-        for (i, &off) in slots.iter().enumerate() {
-            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-            c.bus.write16(at_3 + off, delta as u16);
-            c.bus.write32(at_3 + off + 4, FAKE + 0x10 * i as u32);
-        }
-        at_3
-    }
-
     /// The main heap (0x4ff250) over 256 KiB of test RAM, so `EA_MemAllocNamed`
     /// has a real arena.
     pub(crate) fn put_arena(c: &mut Cpu) {
@@ -11276,18 +11177,6 @@ pub(crate) mod tests {
         );
     }
 
-    pub(crate) fn bb(c: &mut Cpu, a: u32, v: u8) {
-        c.bus.write8(a, v);
-    }
-
-    /// A NUL-terminated string at_3 `a`.
-    pub(crate) fn string(c: &mut Cpu, a: u32, s: &str) {
-        for (i, ch) in s.bytes().enumerate() {
-            bb(c, a + i as u32, ch);
-        }
-        bb(c, a + s.len() as u32, 0);
-    }
-
     #[test]
     fn c_shared_login_man_mc_open_matches() {
         check(
@@ -11485,8 +11374,6 @@ pub(crate) mod tests {
         c.bus.write8(at_3 + text.len() as u32, 0);
     }
 
-    pub(crate) const DST: u32 = DATA + 0x5000;
-
     pub(crate) const LIST: u32 = DATA + 0x7000;
 
     pub(crate) const LISTARR: u32 = DATA + 0x7100;
@@ -11589,36 +11476,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = (DATA + 0x900) as u64;
             },
         );
-    }
-
-    /// The engine's size-class pool allocator: the "pools ready" flag, seven
-    /// class regions with a free-list head past their blocks, and a short
-    /// free chain inside each region.
-    pub(crate) fn pool8(c: &mut Cpu, _hint: u32) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        for (i, (slot_8, head)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x40_0000 + 0x4_0000 * i as u32;
-            for n in 0..7u32 {
-                let node = pool + 0x100 + 0x100 * n;
-                c.bus.write32(node, if n == 6 { 0 } else { node + 0x100 });
-            }
-            c.bus.write32(pool + head, pool + 0x100);
-            c.bus.write32(GAME_GP + slot_8, pool);
-        }
-    }
-
-    pub(crate) fn slot_8(c: &mut Cpu, vt: u32, off: u32, f: u32) {
-        c.bus.write16(vt + off, 0);
-        c.bus.write32(vt + off + 4, f);
     }
 
     #[test]
