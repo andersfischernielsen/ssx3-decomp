@@ -22,6 +22,7 @@ pub mod camera_8;
 pub mod cameraalgolist;
 pub mod cameraalgorithms;
 pub mod cameracontroller;
+pub mod cameratriggerman;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -30,6 +31,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         cameraalgolist::TYPED,
         cameraalgorithms::TYPED,
         cameracontroller::TYPED,
+        cameratriggerman::TYPED,
         camera_5::TYPED,
         camera_6::TYPED,
         camera_7::TYPED,
