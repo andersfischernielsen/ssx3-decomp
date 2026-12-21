@@ -1,17 +1,15 @@
 //! `src/intersect/worldsphtree.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::Callee;
-use crate::call::Flow;
+
 use crate::call::Frame;
-use crate::call::VSlot;
+
 use crate::events;
 
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -29,16 +27,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const WORLD_PAINTER_LOOKUP_CELL: Callee = Callee {
-        addr: 0x002c_0a10,
-        f: ee::s08::WorldPainterQuery_LookupCell,
-    };
-
-    pub const WP_DATA_FIND_CELL_INDEX: Callee = Callee {
-        addr: 0x002b_af90,
-        f: ee::s08::WPData_FindCellIndex,
-    };
-
     pub const RAIL_MODIFIER_FIND_CLOSEST_POINT: Callee = Callee {
         addr: 0x0035_c698,
         f: ee::s11::RailModifier_FindClosestPoint,
@@ -52,16 +40,6 @@ pub(crate) mod callee {
     pub const RAIL_FIND_NEAREST_POINT: Callee = Callee {
         addr: 0x0033_5128,
         f: ee::s11::Rail_FindNearestPoint,
-    };
-
-    pub const MEMCARD_SJIS_CHAR_TO_ASCII: Callee = Callee {
-        addr: 0x002c_2430,
-        f: ee::s08::f_002c2430,
-    };
-
-    pub const PS2_MEMCARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::f_002c48c0,
     };
 }
 
@@ -91,53 +69,10 @@ pub(crate) mod gather_callee {}
 // ---------------------------------------------------------------------------
 // Small register helpers.
 
-/// `lw` through the CPU load path (sign-extended).
-#[inline(always)]
-pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
-    c.lw(a)
-}
-
-/// The address `reg + off` (32-bit address arithmetic).
-#[inline(always)]
-pub(crate) fn at(c: &Cpu, reg: usize, off: u32) -> u32 {
-    r32(c, reg).wrapping_add(off)
-}
-
-/// `lwc1`.
-#[inline(always)]
-pub(crate) fn fpu(c: &mut Cpu, a: u32) -> FpuF32 {
-    Addr(a).read_fpu(c)
-}
-
-/// `swc1` of FPU register `f`.
-#[inline(always)]
-pub(crate) fn store_fpr(c: &mut Cpu, f: usize, a: u32) {
-    let v = FpuF32(c.f[f]);
-    Addr(a).write_fpu(c, v);
-}
-
 /// `p + off`.
 #[inline(always)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
-}
-
-/// A gcc 2.9x virtual call `vt[slot](obj + delta)`: reads the slot (`lh`
-/// delta, `lw` function), leaves the function in `func_reg` and the
-/// adjusted `this` in a0, and calls through the function table.
-#[inline]
-pub(crate) fn virtual_call(
-    c: &mut Cpu,
-    obj: u64,
-    vt: u64,
-    slot: u32,
-    func_reg: usize,
-    ret: u32,
-) -> Flow {
-    let m = VSlot::read(c, vt, slot);
-    c.g[func_reg][0] = m.func;
-    c.g[A0][0] = m.this(obj);
-    call_ptr(c, m.func as u32, ret)
 }
 
 // ---------------------------------------------------------------------------
@@ -306,36 +241,6 @@ pub fn overlap_list_find_nearest_rail(c: &mut Cpu) {
 // Vtable forwarders: `obj->slot(a1, a2)` where the vtable pointer is the
 // first word of the argument object.
 
-/// Forward to slot `slot` of the vtable found at the first word of `a1`.
-/// `a1_off` selects `a1 = self + off` (else `a1 = self`).
-pub(crate) fn forward_to_arg_vtable(
-    c: &mut Cpu,
-    ret: u32,
-    slot: u32,
-    a2: u32,
-    a1_off: Option<u32>,
-) -> Flow {
-    c.cycles += 13;
-    let frame = Frame::open(c, 0x10);
-    let target = c.g[A1][0];
-    c.g[A3][0] = target;
-    frame.save_ra(c, 0);
-    c.g[A1][0] = match a1_off {
-        Some(off) => sx(r32(c, A0).wrapping_add(off)),
-        None => c.g[A0][0],
-    };
-    c.g[A2][0] = sx(a2);
-    let vt = Addr(target as u32).lw(c);
-    c.g[V1][0] = vt;
-    let m = VSlot::read(c, vt, slot);
-    c.g[V0][0] = m.func;
-    c.g[A0][0] = m.this(target);
-    call_ptr(c, m.func as u32, ret)?;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // World object save family.
 
@@ -425,82 +330,15 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-    use crate::difftest::fakes::fake_call;
     use crate::difftest::fakes::machine;
-
-    use crate::difftest::fakes::FAKE;
-
-    use crate::difftest::fill;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
 
-    pub(crate) use crate::game::worldpainter::quadtree::tests::put_vtable;
-
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 250;
 
     pub(crate) fn f(x: f32) -> u32 {
         x.to_bits()
-    }
-
-    /// A float in [lo, hi).
-    pub(crate) fn uf(r: &mut Rng, lo: f32, hi: f32) -> f32 {
-        lo + (r.next_u32() as f32 / u32::MAX as f32) * (hi - lo)
-    }
-
-    /// Sub-object vtable: 0x130/0x138 (`Collide_VolumeObject` delegate),
-    /// 0x160 (active), 0x168 (box); volume vtable: 0x20 (triangle test);
-    /// painter vtable: 0x210, 0x220, 0x228.
-    pub(crate) const VT_SUB: u32 = DATA + 0x3_0000;
-
-    pub(crate) const VT_VOL: u32 = DATA + 0x3_0400;
-
-    pub(crate) const VT_PAINTER: u32 = DATA + 0x3_0600;
-
-    /// The box the fake 0x168 returns.
-    pub(crate) const BOX2: u32 = DATA + 0x3_0800;
-
-    pub(crate) fn put_vtables(c: &mut Cpu, r: &mut Rng) {
-        for (i, off) in [0x130u32, 0x138, 0x160, 0x168].into_iter().enumerate() {
-            c.bus.write16(VT_SUB + off, 0);
-            c.bus.write32(VT_SUB + off + 4, FAKE + 0x10 * i as u32);
-        }
-        c.bus.write16(VT_VOL + 0x20, 0);
-        c.bus.write32(VT_VOL + 0x24, FAKE + 0x40);
-        for (i, off) in [0x210u32, 0x220, 0x228].into_iter().enumerate() {
-            c.bus.write16(VT_PAINTER + off, 0);
-            c.bus
-                .write32(VT_PAINTER + off + 4, FAKE + 0x50 + 0x10 * i as u32);
-        }
-        // BOX2: min at +0, max at +0x10.
-        for k in 0..3 {
-            let lo = uf(r, -5.0, 5.0);
-            c.bus.write32(BOX2 + 4 * k, f(lo));
-            c.bus.write32(BOX2 + 0x10 + 4 * k, f(lo + uf(r, 0.0, 3.0)));
-        }
-    }
-
-    /// `fakes::fake_call`, then a result that depends on the method.
-    pub(crate) fn fake_varied(c: &mut Cpu, target: u32) {
-        fake_call(c, target);
-        let h = c.g[V1][0];
-        match target.wrapping_sub(FAKE) {
-            0x00 => {}                                              // delegate (non-null)
-            0x10 => c.g[V0][0] = h & 3,                             // contacts added
-            0x20 => c.g[V0][0] = ((h >> 8) & 3 != 0) as u64,        // active
-            0x30 => c.g[V0][0] = BOX2 as u64,                       // box
-            0x40 | 0x60 => c.g[V0][0] = ((h >> 4) & 3 != 0) as u64, // hit / entered
-            _ => {}
-        }
-    }
-
-    pub(crate) fn setup_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let mut r = machine(c, seed, salt, calls);
-        c.hooks.miss = fake_varied;
-        put_vtables(c, &mut r);
-        r
     }
 
     pub(crate) const SEEDS_2: u32 = 200;
@@ -550,20 +388,6 @@ pub(crate) mod tests {
     }
 
     // -------------------------------------------------- vtable forwarders
-
-    /// The wrappers whose vtable comes from the argument object.
-    pub(crate) fn forward_setup(c: &mut Cpu, seed: u32, salt: u64, slot: u32) {
-        let mut r = machine(c, seed, salt, 0);
-        let obj = DATA + 0x100;
-        let arg = DATA + 0x300;
-        let vt = put_vtable(c, &mut r, DATA + 0x800, &[slot]);
-        c.bus.write32(arg, vt);
-        c.g[A0][0] = sx(obj);
-        c.g[A1][0] = sx(arg);
-        c.g[A2][0] = sx(r.next_u32());
-        c.g[A3][0] = sx(r.next_u32());
-        fill(c, &mut r, obj, 8);
-    }
 
     // ------------------------------------------------------------------
     // World object save family.

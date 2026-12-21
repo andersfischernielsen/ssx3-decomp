@@ -52,12 +52,6 @@ mod es {}
 // EventSelect_RefreshPeakList (`cUITemplate_MAP_setupPeakInfo`).
 
 #[cfg(test)]
-pub(crate) const OC758_CTRL: u32 = crate::difftest::DATA + 0x20_0000;
-
-#[cfg(test)]
-pub(crate) const OC758_MAGIC: u32 = 0x0758_c0de;
-
-#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 

@@ -2,10 +2,7 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::call::guest;
-use crate::call::Callee;
 
-use crate::guest::Addr;
-use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -34,16 +31,7 @@ pub(crate) mod hint {}
 pub(crate) mod volume {}
 
 /// Direct-call targets (dossier callees, found by address in `generated/ee`).
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    /// `Dma_FromScratchpad` (0x371dd8): programs a scratchpad → RAM transfer.
-    pub const DMA_FROM_SCRATCHPAD: Callee = Callee {
-        addr: 0x0037_1dd8,
-        f: ee::s12::f_00371dd8,
-    };
-}
+pub(crate) mod callee {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
 pub(crate) mod table {}
@@ -71,12 +59,6 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Sphere tree helpers.
-
-/// `base + off` (32-bit address arithmetic).
-#[inline(always)]
-pub(crate) fn p_2(base: u32, off: u32) -> u32 {
-    base.wrapping_add(off)
-}
 
 // ---------------------------------------------------------------------------
 // Collision.
@@ -121,13 +103,6 @@ pub(crate) mod leaf {}
 
 // ---------------------------------------------------------------------------
 // RiderSphereTree_Scale (0x329b90)
-
-/// `sw reg, addr`.
-#[inline]
-pub(crate) fn sw_reg(c: &mut Cpu, addr: u32, reg: usize) {
-    let v = c.g[reg][0];
-    Addr(addr).sw(c, v);
-}
 
 // ---------------------------------------------------------------------------
 // CollHull_CollideTriangle (0x32f8f0)

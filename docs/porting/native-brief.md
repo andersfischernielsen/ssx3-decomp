@@ -581,3 +581,34 @@ kernel services the function no longer uses, and anything uncertain.
 - **`cleanup_warnings.py` leaves unused macros and their test helpers.** After pruning object units, stale `macro_rules!` invocations and `asl_gated!`/`oc318_gated` fakes in other modules were reported as unused macros/functions; remove the whole stale macro block and its shared gate constants, then re-run the lib and lib-test warning passes.
 - **Grouped unused imports and macro-site `Callee` imports need manual cleanup.** `cleanup_warnings.py` aborts on `warning: unused imports: `a` and `b`` from grouped lines such as `use crate::difftest::fakes::{covered, FAKE};`; remove those lines first. It also deletes `use crate::call::Callee;` at a module that invokes `oc435_callee!` because the macro body hides the use; restore the import at the call site after the final cleanup pass.
 - **Pruning one area can delete shared test helpers used by other units.** After the main prune, `cleanup_warnings.py` removed old cross-module test fakes/constants (e.g. the `oc432_fake!` macro, `oc427`/`oc1543` gate constants) because their remaining users were unused re-export imports or stale tests; the next lib-test compile failed on missing imports/macro-generated names. Restore the shared macro/constant definitions (or delete genuinely dead re-export imports) and rerun cleanup until the lib-test log is silent.
+- **Test-only constants shared with `ee-reference` boundary modules need the same gate.** A constant kept
+  only for boundary tests must be `#[cfg(all(test, feature = "ee-reference"))]`, not `#[cfg(test)]`; otherwise
+  the default test build (without `ee-reference`) reports it dead. Likewise, lib-only cleanup must not delete a
+  library import whose only users are `#[cfg(all(test, feature = "ee-reference"))]` tests; restore it (with the
+  matching gate) and recheck both default and `ee-reference` test builds.
+- **Fixture machines need the VU0 fallback for microprogram calls.** A boundary fixture whose old twin calls
+  `vcallmsr` (e.g. `PS2GraphicsMan_ClipTestBox`'s `box_clip` at `0x570`) must install
+  `vu0.fallback = Some(ssx3_ps2::vu::vu0lib::run)`; without it the old machine halts with "no translated
+  microcode". Also keep fixture loop counts bounded: large per-seed counts can exceed the 50M-cycle budget.
+- **Fixture offsets near the top of RAM can overflow 32 MiB.** `DATA` is `0x80_0000`, so
+  `DATA + offset` must stay below `0x200_0000` (`offset < 0x180_0000`). When a cluster runs past that
+  boundary, use valid absolute RAM addresses (or the shared safe slot below `SP = 0x1f0_0000`); each
+  boundary test runs on its own fresh machine, so reusing a safe range across modules is harmless.
+- **Cross-module test macros and constants can disappear with an area prune.** `cleanup_warnings.py`
+  removes file-local `macro_rules!` definitions and macro-generated constants whose remaining users are
+  `pub(crate) use` re-exports in other modules; after the test compile, restore the macro definition or
+  delete the now-dangling re-export imports (and any orphaned `#[cfg(test)]` attribute above them). The
+  same applies to `#[cfg(test)]` on a production `Callee` import used by `oc435_callee!`.
+- **Jump-table continuation fragments are holds too.** Multi-entry dispatchers split across jump
+  tables leave partial "functions" (e.g. `UIObject_AnimLoopTail` 0x003a0274 and
+  `UIVector_SetAnimParams` 0x003a3808); record the continuation address and jump-table handlers
+  as the exact frontier rather than installing a partial body.
+- **Held old-body path tests shift when sibling callees become native.** A held legacy function's
+  `check_paths` totals count the cycle charges of its callees; once those callees are installed typed
+  (zero cycle charges), update the old test's expected totals (e.g. `AV_Player_Start`'s 760/762 become
+  772) while the held body itself stays.
+- **Host hooks keep root integration code alive.** When a typed area replaces an old body that
+  called crate-private host hooks (e.g. `cUIGroup_Render` calling `menu_layout::part` and
+  `menu_flakes::icon` in `ssx3-game`), expose a hook from the area crate (`OnceLock` setter) and
+  install it from `ssx3_game::install()`. Otherwise dead-code cleanup sees the root helpers as
+  unused and deletes them, silently regressing dynamic-mode menus.

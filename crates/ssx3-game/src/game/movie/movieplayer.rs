@@ -63,16 +63,6 @@ pub(crate) mod callee {
         f: ee::s00::Rider_SetTimedEvent,
     };
 
-    pub const PACK_POSITION: Callee = Callee {
-        addr: 0x0038_5a38,
-        f: ee::s12::cPS2GridMesh_PackPosition,
-    };
-
-    pub const MATH_DET3X3: Callee = Callee {
-        addr: 0x0031_b098,
-        f: ee::s10::Math_Det3x3,
-    };
-
     pub const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 
     pub const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -91,11 +81,6 @@ pub(crate) mod callee {
     pub const STRCPY_2: Callee = Callee {
         addr: 0x0041_66f4,
         f: ee::s15::f_004166f4,
-    };
-
-    pub const MEM_FREE: Callee = Callee {
-        addr: 0x0025_23a8,
-        f: ee::s06::f_002523a8,
     };
 
     pub const MC_MANAGER_GET_PRODUCT_CODE: Callee = Callee {
@@ -118,16 +103,6 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_RefreshSlot,
     };
 
-    pub const MEM_ALLOC_NAMED: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::f_00317d70,
-    };
-
-    pub const MEM_FREE_2: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::f_00317e98,
-    };
-
     pub const BX_STRING_ALLOC_COPY: Callee = Callee {
         addr: 0x0031_81e8,
         f: ee::s10::f_003181e8,
@@ -141,31 +116,6 @@ pub(crate) mod callee {
     pub const BX_STRING_DTOR: Callee = Callee {
         addr: 0x0031_8260,
         f: ee::s10::f_00318260,
-    };
-
-    pub const FONT_PARSE_GLYPHS: Callee = Callee {
-        addr: 0x0039_1788,
-        f: ee::s12::f_00391788,
-    };
-
-    pub const SPRINTF_2: Callee = Callee {
-        addr: 0x0041_7828,
-        f: ee::s15::f_00417828,
-    };
-
-    pub const FILE_LOAD: Callee = Callee {
-        addr: 0x003e_18c8,
-        f: ee::s14::f_003e18c8,
-    };
-
-    pub const UI_ENGINE_STORE_WORD: Callee = Callee {
-        addr: 0x0039_7138,
-        f: ee::s13::f_00397138,
-    };
-
-    pub const UI_ENGINE_LOAD_TEXTURES: Callee = Callee {
-        addr: 0x0039_8138,
-        f: ee::s13::f_00398138,
     };
 
     pub const MC_MANAGER_READ_CURRENT_DIR_INFO: Callee = Callee {
@@ -241,12 +191,6 @@ pub(crate) mod table {}
 #[inline(always)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
-}
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -401,12 +345,6 @@ fn mc_manager_update_step(c: &mut Cpu) {
 #[inline(always)]
 pub(crate) fn word(c: &Cpu, reg: usize) -> u32 {
     r32(c, reg)
-}
-
-/// `addu dst, a, b` of two low words, sign-extended.
-#[inline(always)]
-pub(crate) fn add32(a: u32, b: u32) -> u64 {
-    sx(a.wrapping_add(b))
 }
 
 // ---------------------------------------------------------------------------
@@ -2806,11 +2744,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------- memcard
-
-    /// A real function that returns 0 when its `+4` word is 0
-    /// (`LocStringTable_ResolveString` over a zeroed object): used as a vtable
-    /// slot_4 when a zero result drives a branch.
-    pub(crate) const RET0: u32 = 0x002c_6dc0;
 
     // -------------------------------------------- memory-card format states
 

@@ -1,0 +1,1119 @@
+//! `boardwakefx_14` (visualfx), native (`docs/plans/single-loop.md`, cluster n27, list
+//! `list-n27-visualfx-boardwakefx-14`): the transition script destructor, the board-wake reset
+//! and head reset, the spray bone lookup and rider tuning, the flare constructor stub, the
+//! board-wake constructor and the lens-effect manager constructor.
+//!
+//! Guest objects and tables stay in guest RAM at their real addresses and layouts, reached through
+//! the named offsets below. Calls into code that is still register-level stay whole-64-bit calls
+//! by address (`call_full` / `gcall`, same-unit calls included), so the call logs match the
+//! generated bodies'. `cBoardWakeFX_Reset` computes the white colour block and its column tables
+//! with [`FpuF32`] in the old FPU operation order and reads the gp-relative literals from their
+//! real words. The constructor's zero-flag path publishes the addresses of its two copied vtable
+//! tables into the owner's `+0x6e8`/`+0x6c0` fields; those copies live in the old body's `0x160`-byte
+//! stack scratch frame, which stays live across the following calls as in the old frame.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
+//! the vtable-table scratch above), event delivery at loop back edges (no cycles are charged, so
+//! the 60 Hz boundary fixtures never make an event due), stale argument registers for callees
+//! that ignore them, and the void functions' incidental `v0` (except `cBoardWakeFX_ResetHead`,
+//! whose last quadword load leaves its low word in `v0`, and `cDynamicSprayFX_FindBones`, whose
+//! body sets `v0 = 1`). Kernel services: none.
+
+use crate::abi::{arg, arg64, ret};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const SCRIPT_OBJ_DTOR: u32 = 0x0028_3228;
+const BOARD_WAKE_RESET_HEAD: u32 = 0x002d_e368;
+const BOARD_WAKE_RESET: u32 = 0x002d_cf28;
+const GET_BONE_SKEL_INDEX: u32 = 0x0031_0c48;
+const RIDER_CTOR: u32 = 0x0011_b698;
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const LENS_FX_FLARE_CTOR_STUB: u32 = 0x002e_2860;
+const LENS_FX_INIT_FLARE_SET: u32 = 0x002f_4380;
+
+// --- Guest data, layouts and constants. --------------------------------------------------------
+
+/// `cBoardWakeFX` fields.
+const BWFX_COLUMNS: u32 = 0xb4;
+const BWFX_COLUMN_B8: u32 = 0xb8;
+const BWFX_FACTOR_BC: u32 = 0xbc;
+const BWFX_WHITE_A0: u32 = 0xa0;
+const BWFX_SUB_PARAMS: u32 = 0x60;
+const BWFX_ROW_POINTERS: u32 = 0x10;
+const BWFX_VALUES: u32 = 0x24;
+const BWFX_STRIPS: u32 = 0x0c;
+const BWFX_ROWS: u32 = 0x10;
+const BWFX_RIDER_OFFSET: u32 = 0xc0;
+const BWFX_ROW_STRIDE: u32 = 0x30;
+const BWFX_ROW_COUNT: u32 = 32;
+const BWFX_COLUMN_COUNT: u32 = 5;
+const BWFX_ROWS_STRIDE: u32 = 0x600;
+const BWFX_ROW_POOL_SIZE: u32 = 0x1e00;
+const BWFX_STRIP_POOL_SIZE: u32 = 0xe00;
+
+/// `cBoardWakeFX` vtable/owner hook fields and the copied table images.
+const OWNER_HOOK_6E8: u32 = 0x6e8;
+const OWNER_HOOK_6D0: u32 = 0x6d0;
+const OWNER_HOOK_6C0: u32 = 0x6c0;
+const BOARD_WAKE_STATIC_6D0: u32 = 0x0045_9b90;
+const BOARD_WAKE_TABLE_A: u32 = 0x0048_8da8;
+const BOARD_WAKE_TABLE_B: u32 = 0x0048_8df0;
+const BOARD_WAKE_FRAME: u32 = 0x160;
+const BWFX_STRIPS_NAME: u32 = 0x0048_7968;
+const BWFX_ROWS_NAME: u32 = 0x0048_7980;
+
+/// Board view index and gp-relative `.lit4` constants of `cBoardWakeFX_Reset`.
+const BOARD_VIEW_INDEX: u32 = 0x870;
+const GP_FACTOR_AI: i32 = -0x3c44;
+const GP_FACTOR_STEP: i32 = -0x3c40;
+const GP_FACTOR_TOP: i32 = -0x3c3c;
+const GP_VALUE_SCALE: i32 = -0x3c38;
+
+/// The white colour component (1.0f).
+const ONE_F32: u32 = 0x3f80_0000;
+/// The player column factor (1.25f).
+const PLAYER_FACTOR_F32: u32 = 0x3fa0_0000;
+
+/// `cBoardWakeFX_ResetHead`'s default vector (`0x500000 - 0xee0`).
+const WAKE_HEAD_DEFAULT: u32 = 0x004f_f120;
+
+/// `cDynamicSprayFX` fields and the 30 bone-name string literals.
+const SPRAY_EMITTERS: u32 = 0x28;
+const SPRAY_PARAMS: u32 = 0x2c;
+const SPRAY_BONES: u32 = 0x7c;
+const SPRAY_READY: u32 = 0x80;
+const SPRAY_IS_PLAYER: u32 = 0x124;
+const RIDER_VIEW_INDEX: u32 = 0x870;
+const RIDER_ANIM_MODEL: u32 = 0x780;
+const SPRAY_TUNING: [(u32, u32); 6] = [
+    (0x498, 0),
+    (0x4a0, 1),
+    (0x554, 2),
+    (0x580, 3),
+    (0x588, 4),
+    (0x63c, 5),
+];
+const SPRAY_PLAYER_VALUES: [u32; 6] = [
+    0x425c_0000, // 55.0
+    0x41c8_0000, // 25.0
+    0x432a_0000, // 170.0
+    0x41f0_0000, // 30.0
+    0x41a0_0000, // 20.0
+    0x4270_0000, // 60.0
+];
+const SPRAY_AI_VALUES: [u32; 6] = [
+    0x41c6_0000, // 24.75
+    0x40a0_0000, // 5.0
+    0x4299_0000, // 76.5
+    0x419c_0000, // 19.5
+    0x4100_0000, // 8.0
+    0x421c_0000, // 39.0
+];
+const SPRAY_EMITTER5_VTABLE: u32 = 0xc48;
+const SPRAY_EMITTER5_OBJ: u32 = 0xa50;
+const SPRAY_EMITTER5_PARAMS: u32 = 0x488;
+const SPRAY_EMITTER5_F12: u32 = 0xaa8;
+const SPRAY_EMITTER6_VTABLE: u32 = 0xe58;
+const SPRAY_EMITTER6_OBJ: u32 = 0xc60;
+const SPRAY_EMITTER6_PARAMS: u32 = 0x570;
+const SPRAY_EMITTER6_F12: u32 = 0xcb8;
+const VSLOT_DELTA: u32 = 0x18;
+const VSLOT_FUNC: u32 = 0x1c;
+const SPRAY_BONE_NAMES: [u32; 30] = [
+    0x0048_79d8,
+    0x0048_79e8,
+    0x0048_79f8,
+    0x0048_7a08,
+    0x0048_7a18,
+    0x0048_7a28,
+    0x004a_3b00,
+    0x0048_7a38,
+    0x0048_7a48,
+    0x0048_7a58,
+    0x004a_3b08,
+    0x0048_7a68,
+    0x0048_7a78,
+    0x0048_7a88,
+    0x0048_7a98,
+    0x0048_79d8,
+    0x0048_79e8,
+    0x0048_79f8,
+    0x0048_7a08,
+    0x0048_7a18,
+    0x0048_7a28,
+    0x004a_3b00,
+    0x0048_7a38,
+    0x0048_7a48,
+    0x0048_7aa8,
+    0x0048_7ab8,
+    0x0048_7ac8,
+    0x0048_7ad8,
+    0x0048_7ae8,
+    0x0048_7af8,
+];
+
+/// `cLensFxMan` fields, table constants and callback registration.
+const LENS_VTABLE_OFF: u32 = 0x649c;
+const LENS_VTABLE: u32 = 0x0048_86b0;
+const LENS_LOCKED: u32 = 0x6494;
+const LENS_PAIR_A: u32 = 0x60;
+const LENS_PAIR_B: u32 = 0x64;
+const LENS_HALO_BASE: u32 = 0x68;
+const LENS_HALO_STRIDE: u32 = 0x30;
+const LENS_HALO_BLOCKS: u32 = 2;
+const LENS_HALO_PER_BLOCK: u32 = 256;
+const LENS_HALO_BLOCK_STRIDE: u32 = 0x3000;
+const LENS_SET_BASE: u32 = 0x6070;
+const LENS_SET_STRIDE: u32 = 0x210;
+const LENS_SET_COUNT: u32 = 2;
+const GP_EFFECT_CONTEXT: u32 = 0x2a90;
+const CTX_VTABLE: u32 = 0x10d8;
+const SLOT_REGISTER_DRAW: u32 = 0x3a8;
+const LENS_DRAW_CALLBACK: u32 = 0x002e_3110;
+const GP_DRAW_SUN: u32 = 0xa28;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+/// `gp + off` (a 32-bit guest address).
+#[inline]
+fn gp_at(gp: u32, off: i32) -> u32 {
+    gp.wrapping_add(off as u32)
+}
+
+/// A 64-bit unaligned store (`sdl`/`sdr` pair semantics).
+#[inline]
+fn store_u64_unaligned(c: &mut Cpu, a: u32, v: u64) {
+    for i in 0..8u32 {
+        c.bus.write8(a.wrapping_add(i), (v >> (8 * i)) as u8);
+    }
+}
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+#[inline]
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+// --- cTransitionMan_ScriptDtor (0x284aa8). -----------------------------------------------------
+
+/// `void cTransitionMan_ScriptDtor(cTransitionMan* this, int flags)` (0x284aa8): forwards the
+/// whole 64-bit `this` and `flags` lanes to `ScriptObj_dtor` (0x283228).
+pub fn c_transition_man_script_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
+    let _ = call_full(
+        c,
+        SCRIPT_OBJ_DTOR,
+        [this_full, flags_full, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+// --- cBoardWakeFX_Reset (0x2dcf28). ------------------------------------------------------------
+
+/// `void cBoardWakeFX_reset(cBoardWakeFX* this)` (0x2dcf28): choose 4 or 5 columns from the
+/// board's view index, write the column count/factor and the white colour, clear the fields and
+/// call `cBoardWakeFX_ResetHead(this + 0x60)`; when the count changed, rebuild the five columns'
+/// 32-entry tables and the five value words.
+pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
+    let obj = c.bus.read32(this);
+    let view = c.bus.read32(obj.wrapping_add(BOARD_VIEW_INDEX));
+    let old_count = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+    let (count, b8, factor) = if (view as i32) < 0 {
+        let gp = c.g[GP][0] as u32;
+        (4u32, 0x16u32, FpuF32(c.bus.read32(gp_at(gp, GP_FACTOR_AI))))
+    } else {
+        (5u32, 0x20u32, FpuF32(PLAYER_FACTOR_F32))
+    };
+
+    c.bus.write32(this.wrapping_add(BWFX_COLUMNS), count);
+    c.bus.write32(this.wrapping_add(BWFX_COLUMN_B8), b8);
+    c.bus.write32(this.wrapping_add(BWFX_FACTOR_BC), factor.0);
+    let white = (ONE_F32 as u64) | ((ONE_F32 as u64) << 32);
+    store_u64_unaligned(c, this.wrapping_add(BWFX_WHITE_A0), white);
+    store_u64_unaligned(c, this.wrapping_add(BWFX_WHITE_A0 + 8), white);
+    for off in [0x38u32, 0x04, 0x08, 0x3c, 0x40] {
+        c.bus.write32(this.wrapping_add(off), 0);
+    }
+    let _ = call_full(
+        c,
+        BOARD_WAKE_RESET_HEAD,
+        [sx(this.wrapping_add(BWFX_SUB_PARAMS)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+
+    let new_count = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+    if new_count != old_count {
+        let gp = c.g[GP][0] as u32;
+        let step = FpuF32(c.bus.read32(gp_at(gp, GP_FACTOR_STEP)));
+        let top = FpuF32(c.bus.read32(gp_at(gp, GP_FACTOR_TOP)));
+        let scale = FpuF32(c.bus.read32(gp_at(gp, GP_VALUE_SCALE)));
+        let one = FpuF32(ONE_F32);
+        for i in 0..BWFX_COLUMN_COUNT {
+            let count_now = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+            let denom = FpuF32::from_i32(count_now.wrapping_sub(1) as i32);
+            let fi = FpuF32::from_i32(i as i32);
+            let height = top - (fi * step.div(denom));
+            let rows_slot = this
+                .wrapping_add(BWFX_ROW_POINTERS)
+                .wrapping_add(i.wrapping_shl(2));
+            let mut offset = 0u32;
+            for _ in 0..BWFX_ROW_COUNT {
+                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                c.bus.write32(at, 0);
+                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                c.bus.write32(at.wrapping_add(4), height.0);
+                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                c.bus.write32(at.wrapping_add(8), one.0);
+                let at = offset.wrapping_add(c.bus.read32(rows_slot));
+                c.bus.write32(at.wrapping_add(0xc), 0);
+                offset = offset.wrapping_add(BWFX_ROW_STRIDE);
+            }
+            let count_v = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
+            let denom_v = FpuF32::from_i32(count_v.wrapping_sub(1) as i32);
+            let value = fi.div(denom_v) * scale;
+            let vals_slot = this
+                .wrapping_add(BWFX_VALUES)
+                .wrapping_add(i.wrapping_shl(2));
+            c.bus.write32(vals_slot, value.0);
+        }
+    }
+    Ok(())
+}
+
+// --- cDynamicSprayFX_FindBones (0x2df4d0). -----------------------------------------------------
+
+/// `void cDynamicSprayFX_FindBones(cDynamicSprayFX* this)` (0x2df4d0): call
+/// `getBoneSkelIndex(rider->mAnimModel, 0, name)` for the 30 bone names, store the results in
+/// the `mBoneIndicies` array at `this->+0x7c`, and set the ready word at `this+0x80`; returns 1.
+pub fn cdynamic_spray_fx_find_bones(c: &mut Cpu, this: u32) -> R<u64> {
+    for (i, &name) in SPRAY_BONE_NAMES.iter().enumerate() {
+        let rider = c.bus.read32(this);
+        let model = c.bus.read32(rider.wrapping_add(RIDER_ANIM_MODEL));
+        let bone = gcall(c, GET_BONE_SKEL_INDEX, [model, 0, name])?;
+        let out = c.bus.read32(this.wrapping_add(SPRAY_BONES));
+        c.bus.write32(out.wrapping_add(4 * i as u32), bone);
+    }
+    c.bus.write32(this.wrapping_add(SPRAY_READY), 1);
+    Ok(1)
+}
+
+// --- LensFX_FlareCtorStub (0x2e2860). ----------------------------------------------------------
+
+/// `void* LensFX_FlareCtorStub(void* this)` (0x2e2860): does nothing and returns the whole
+/// incoming `this` lane.
+pub fn lensfx_flare_ctor_stub(_c: &mut Cpu, this_full: u64) -> u64 {
+    this_full
+}
+
+// --- cBoardWakeFX_ctor (0x2dcb88). -------------------------------------------------------------
+
+/// `cBoardWakeFX* cBoardWakeFX_ctor(cBoardWakeFX* this, int fromDerived)` (0x2dcb88): construct
+/// the embedded rider when `fromDerived` is nonzero (or copy the two static vtable tables into
+/// the old stack scratch frame and repoint the owner hooks at the copies), allocate the strip and
+/// row buffers, link the four row slices, clear the column count and call
+/// `cBoardWakeFX_Reset(this)`. Returns the whole incoming `this`.
+pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<u64> {
+    let this = this_full as u32;
+    if from_derived != 0 {
+        let rider = this.wrapping_add(BWFX_RIDER_OFFSET);
+        c.bus.write32(this, rider);
+        let _ = gcall(c, RIDER_CTOR, [rider])?;
+    }
+
+    let saved_sp = c.g[SP][0];
+    let zero = from_derived == 0;
+    let base = (saved_sp as u32).wrapping_sub(BOARD_WAKE_FRAME);
+    if zero {
+        c.g[SP][0] = sx(base);
+    }
+    let body = (|| -> R<()> {
+        let owner = c.bus.read32(this);
+        c.bus
+            .write32(owner.wrapping_add(OWNER_HOOK_6E8), BOARD_WAKE_TABLE_A);
+        let owner = c.bus.read32(this);
+        c.bus
+            .write32(owner.wrapping_add(OWNER_HOOK_6D0), BOARD_WAKE_STATIC_6D0);
+        let owner = c.bus.read32(this);
+        c.bus
+            .write32(owner.wrapping_add(OWNER_HOOK_6C0), BOARD_WAKE_TABLE_B);
+
+        if zero {
+            // First table: 0x40-byte loop plus one trailing 8-byte word.
+            let mut src = BOARD_WAKE_TABLE_A;
+            let end = src.wrapping_add(0x40);
+            let mut dst = base;
+            while src != end {
+                for k in 0..4u32 {
+                    let q = c.bus.read64(src.wrapping_add(8 * k));
+                    c.bus.write64(dst.wrapping_add(8 * k), q);
+                }
+                src = src.wrapping_add(0x20);
+                dst = dst.wrapping_add(0x20);
+            }
+            let owner_a = c.bus.read32(this);
+            let tail = c.bus.read64(src);
+            c.bus.write64(dst, tail);
+            c.bus.write32(owner_a.wrapping_add(OWNER_HOOK_6E8), base);
+            let rider = c.bus.read32(this);
+            let offset = this.wrapping_sub(rider.wrapping_sub(BWFX_RIDER_OFFSET));
+            let patch1 =
+                (c.bus.read16(BOARD_WAKE_TABLE_A.wrapping_add(8)) as u32).wrapping_add(offset);
+            c.bus.write16(base.wrapping_add(8), patch1 as u16);
+
+            // Second table: 0xa0-byte loop plus two trailing 8-byte words at frame+0x50.
+            let mut src = BOARD_WAKE_TABLE_B;
+            let end = src.wrapping_add(0xa0);
+            let mut dst = base.wrapping_add(0x50);
+            while src != end {
+                for k in 0..4u32 {
+                    let q = c.bus.read64(src.wrapping_add(8 * k));
+                    c.bus.write64(dst.wrapping_add(8 * k), q);
+                }
+                src = src.wrapping_add(0x20);
+                dst = dst.wrapping_add(0x20);
+            }
+            let owner_b = c.bus.read32(this);
+            let patch_base = c.bus.read16(BOARD_WAKE_TABLE_B.wrapping_add(8)) as u32;
+            let e0 = c.bus.read64(src);
+            let e1 = c.bus.read64(src.wrapping_add(8));
+            c.bus.write64(dst, e0);
+            c.bus.write64(dst.wrapping_add(8), e1);
+            let patch2 = patch_base.wrapping_add(offset);
+            c.bus.write32(
+                owner_b.wrapping_add(OWNER_HOOK_6C0),
+                base.wrapping_add(0x50),
+            );
+            c.bus.write16(base.wrapping_add(0x58), patch2 as u16);
+        }
+
+        let first = gcall(
+            c,
+            OPERATOR_NEW_NAMED,
+            [BWFX_STRIP_POOL_SIZE, BWFX_STRIPS_NAME],
+        )?;
+        c.bus.write32(this.wrapping_add(BWFX_STRIPS), first);
+        let second = gcall(c, OPERATOR_NEW_NAMED, [BWFX_ROW_POOL_SIZE, BWFX_ROWS_NAME])?;
+        c.bus.write32(this.wrapping_add(BWFX_ROWS), second);
+        for i in 1..=4u32 {
+            let rows = c.bus.read32(this.wrapping_add(BWFX_ROWS));
+            let row = rows.wrapping_add(BWFX_ROWS_STRIDE.wrapping_mul(i));
+            c.bus.write32(this.wrapping_add(BWFX_ROWS + 4 * i), row);
+        }
+        c.bus.write32(this.wrapping_add(BWFX_COLUMNS), 0xffff_ffff);
+        let _ = call_full(c, BOARD_WAKE_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    })();
+    if let Err(e) = body {
+        return Err(e);
+    }
+    if zero {
+        c.g[SP][0] = saved_sp;
+    }
+    Ok(this_full)
+}
+
+// --- cBoardWakeFX_ResetHead (0x2de368). --------------------------------------------------------
+
+/// `void cBoardWakeFX_ResetHead(sWake* this)` (0x2de368): clear the two head words (+0x30,
+/// +0x34) and write the 16-byte default vector at `0x4ff120` to `this+0`, `this+0x20` and
+/// `this+0x10`, re-reading the source before each store. Returns the low word of the last
+/// quadword load in `v0` as the old body left it.
+pub fn c_board_wake_fx_reset_head(c: &mut Cpu, this: u32) -> u64 {
+    c.bus.write32(this.wrapping_add(0x34), 0);
+    c.bus.write32(this.wrapping_add(0x30), 0);
+    let q0 = c.bus.read128(WAKE_HEAD_DEFAULT);
+    c.bus.write128(this, q0);
+    let q1 = c.bus.read128(WAKE_HEAD_DEFAULT);
+    c.bus.write128(this.wrapping_add(0x20), q1);
+    let q2 = c.bus.read128(WAKE_HEAD_DEFAULT);
+    c.bus.write128(this.wrapping_add(0x10), q2);
+    q2 as u64
+}
+
+// --- cDynamicSprayFX_ConfigureForRider (0x2e26b8). ---------------------------------------------
+
+/// Write one spray tuning word, reloading the parameter block pointer as the old body does.
+#[inline]
+fn spray_store(c: &mut Cpu, this: u32, off: u32, bits: u32) {
+    let params = c.bus.read32(this.wrapping_add(SPRAY_PARAMS));
+    c.bus.write32(params.wrapping_add(off), bits);
+}
+
+/// `void cDynamicSprayFX_ConfigureForRider(cDynamicSprayFX* this)` (0x2e26b8): set
+/// `mIsPlayer` from the rider's signed view index, write either tuning's six floats to the
+/// parameter block (reloading its pointer before each store), then notify emitters 5 and 6
+/// through vtable slot 3 with their parameter slices and f12.
+pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
+    let rider = c.bus.read32(this);
+    let view = c.bus.read32(rider.wrapping_add(RIDER_VIEW_INDEX));
+    let is_player = (view as i32) >= 0;
+    let flag = is_player as u32;
+    c.bus.write32(this.wrapping_add(SPRAY_IS_PLAYER), flag);
+    let values = if is_player {
+        &SPRAY_PLAYER_VALUES
+    } else {
+        &SPRAY_AI_VALUES
+    };
+    for &(off, idx) in SPRAY_TUNING.iter() {
+        spray_store(c, this, off, values[idx as usize]);
+    }
+
+    let emitters = c.bus.read32(this.wrapping_add(SPRAY_EMITTERS));
+    let params = c.bus.read32(this.wrapping_add(SPRAY_PARAMS));
+    let vt = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER5_VTABLE));
+    let obj = emitters.wrapping_add(SPRAY_EMITTER5_OBJ);
+    let f12 = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER5_F12));
+    let a1 = params.wrapping_add(SPRAY_EMITTER5_PARAMS);
+    let delta = c.bus.read16(vt.wrapping_add(VSLOT_DELTA)) as i16 as i32 as u32;
+    let func = c.bus.read32(vt.wrapping_add(VSLOT_FUNC));
+    c.f[12] = f12;
+    let a0 = obj.wrapping_add(delta);
+    let _ = gcall(c, func, [a0, a1])?;
+
+    let emitters = c.bus.read32(this.wrapping_add(SPRAY_EMITTERS));
+    let params = c.bus.read32(this.wrapping_add(SPRAY_PARAMS));
+    let vt = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER6_VTABLE));
+    let obj = emitters.wrapping_add(SPRAY_EMITTER6_OBJ);
+    let f12 = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER6_F12));
+    let a1 = params.wrapping_add(SPRAY_EMITTER6_PARAMS);
+    let delta = c.bus.read16(vt.wrapping_add(VSLOT_DELTA)) as i16 as i32 as u32;
+    let func = c.bus.read32(vt.wrapping_add(VSLOT_FUNC));
+    c.f[12] = f12;
+    let a0 = obj.wrapping_add(delta);
+    let _ = gcall(c, func, [a0, a1])?;
+    Ok(())
+}
+
+// --- LensFXBase_ctor (0x2e2e18). ---------------------------------------------------------------
+
+/// `cLensFxMan* LensFXBase_ctor(cLensFxMan* this)` (0x2e2e18): install the vtable word at
+/// `+0x649c`, run `LensFX_FlareCtorStub` over 2 x 256 halo records from `+0x68`,
+/// `LensFX_InitFlareSet` over the two sun-halo sets from `+0x6070`, set `mbLocked`, clear the
+/// wake pair at `+0x60`/`+0x64`, register the draw callback through the graphics manager's
+/// vtable slot 117 and set `gp+0xa28`; returns the whole incoming `this`.
+pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    c.bus
+        .write32(this.wrapping_add(LENS_VTABLE_OFF), LENS_VTABLE);
+    for block in 0..LENS_HALO_BLOCKS {
+        for item in 0..LENS_HALO_PER_BLOCK {
+            let addr = this
+                .wrapping_add(LENS_HALO_BASE)
+                .wrapping_add(block.wrapping_mul(LENS_HALO_BLOCK_STRIDE))
+                .wrapping_add(item.wrapping_mul(LENS_HALO_STRIDE));
+            let _ = gcall(c, LENS_FX_FLARE_CTOR_STUB, [addr])?;
+        }
+    }
+    for i in 0..LENS_SET_COUNT {
+        let addr = this
+            .wrapping_add(LENS_SET_BASE)
+            .wrapping_add(i.wrapping_mul(LENS_SET_STRIDE));
+        let _ = gcall(c, LENS_FX_INIT_FLARE_SET, [addr])?;
+    }
+    c.bus.write32(this.wrapping_add(LENS_LOCKED), 1);
+    c.bus.write32(this.wrapping_add(LENS_PAIR_A), 0);
+    c.bus.write32(this.wrapping_add(LENS_PAIR_B), 0);
+
+    let gp = c.g[GP][0] as u32;
+    let manager = c.bus.read32(gp_at(gp, GP_EFFECT_CONTEXT as i32));
+    let vt = c.bus.read32(manager.wrapping_add(CTX_VTABLE));
+    let delta = c.bus.read16(vt.wrapping_add(SLOT_REGISTER_DRAW)) as i16 as i32 as u32;
+    let func = c.bus.read32(vt.wrapping_add(SLOT_REGISTER_DRAW + 4));
+    let a0 = manager.wrapping_add(delta);
+    let _ = call_full(
+        c,
+        func,
+        [sx(a0), sx(LENS_DRAW_CALLBACK), this_full, 0, 0, 0, 0, 0],
+    )?;
+    let gp = c.g[GP][0] as u32;
+    c.bus.write32(gp_at(gp, GP_DRAW_SUN as i32), 1);
+    Ok(this_full)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_c_transition_man_script_dtor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_transition_man_script_dtor(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_cboardwakefx_reset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cboardwakefx_reset(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_cdynamic_spray_fx_find_bones(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cdynamic_spray_fx_find_bones(c, arg(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_lensfx_flare_ctor_stub(c: &mut Cpu) {
+    let v = lensfx_flare_ctor_stub(c, arg64(c, 0));
+    c.g[V0][0] = v;
+    ret(c);
+}
+
+fn a_cboard_wake_fx_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cboard_wake_fx_ctor(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_c_board_wake_fx_reset_head(c: &mut Cpu) {
+    let v = c_board_wake_fx_reset_head(c, arg(c, 0));
+    c.g[V0][0] = v;
+    ret(c);
+}
+
+fn a_spray_fx_configure_for_rider(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = spray_fx_configure_for_rider(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_lens_fx_base_ctor(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lens_fx_base_ctor(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0028_4aa8,
+        a_c_transition_man_script_dtor,
+        "cTransitionMan_ScriptDtor",
+    ),
+    (0x002d_cf28, a_cboardwakefx_reset, "cBoardWakeFX_Reset"),
+    (
+        0x002d_f4d0,
+        a_cdynamic_spray_fx_find_bones,
+        "cDynamicSprayFX_FindBones",
+    ),
+    (
+        0x002e_2860,
+        a_lensfx_flare_ctor_stub,
+        "LensFX_FlareCtorStub",
+    ),
+    (0x002d_cb88, a_cboard_wake_fx_ctor, "cBoardWakeFX_ctor"),
+    (
+        0x002d_e368,
+        a_c_board_wake_fx_reset_head,
+        "cBoardWakeFX_ResetHead",
+    ),
+    (
+        0x002e_26b8,
+        a_spray_fx_configure_for_rider,
+        "cDynamicSprayFX_ConfigureForRider",
+    ),
+    (0x002e_2e18, a_lens_fx_base_ctor, "LensFXBase_ctor"),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
+    /// `boardwakefx_14`).
+    const GATE: u32 = DATA + 0x3e60;
+    const MAGIC: u32 = 0x5e27_001e;
+    /// Return-value word compared outside the stack window.
+    const RESULT: u32 = DATA + 0x174_0000;
+    /// Private fixture range `DATA + 0x174_0000 .. DATA + 0x178_0000`.
+    const F: u32 = DATA + 0x174_0000;
+
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => full64(r) & 0xffff_ffff_0000_0000,
+        }
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.g[GP][0] = GAME_GP as u64;
+        c.bus.write64(RESULT, 0);
+        arm(c);
+        r
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident, $addr:expr, $slot:path, $gen:path;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name), $gen);
+                    }
+                    let ra = c.g[RA][0] as u32;
+                    fakes::fake(c, $addr, ra);
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    use std::ptr::addr_of_mut;
+                    $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                });
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_script_obj_dtor, 0x0028_3228, ssx3_ee::s07::OVERRIDE_00283228, ssx3_ee::s07::f_00283228__generated;
+        fake_reset_head, 0x002d_e368, ssx3_ee::s09::OVERRIDE_002DE368, ssx3_ee::s09::f_002de368__generated;
+        fake_get_bone_index, 0x0031_0c48, ssx3_ee::s10::OVERRIDE_00310C48, ssx3_ee::s10::f_00310c48__generated;
+        fake_rider_ctor, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_ee::s00::f_0011b698__generated;
+        fake_operator_new_named, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated;
+        fake_board_wake_reset, 0x002d_cf28, ssx3_ee::s09::OVERRIDE_002DCF28, ssx3_ee::s09::f_002dcf28__generated;
+        fake_flare_ctor_stub, 0x002e_2860, ssx3_ee::s09::OVERRIDE_002E2860, ssx3_ee::s09::f_002e2860__generated;
+        fake_init_flare_set, 0x002f_4380, ssx3_ee::s09::OVERRIDE_002F4380, ssx3_ee::s09::f_002f4380__generated;
+    }
+
+    macro_rules! pair_void {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+            }
+        };
+    }
+
+    macro_rules! pair_u64 {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    // --- cTransitionMan_ScriptDtor. ------------------------------------------------------------
+    // Branch: straight-line forward; fixture covers zero/1/2/3 flags, high-word-only flags and
+    // noncanonical upper words of both `this` and `flags`. The callee unwind early return is not
+    // reached by the boundary fakes.
+
+    pair_void!(
+        old_script_dtor,
+        new_script_dtor,
+        ssx3_ee::s07::f_00284aa8__generated,
+        a_c_transition_man_script_dtor
+    );
+
+    #[test]
+    fn c_transition_man_script_dtor_boundary() {
+        fakes::boundary_mapped(
+            old_script_dtor,
+            new_script_dtor,
+            24,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0028_4aa8);
+                let this = F + 0x1000 + 0x10 * (seed % 8);
+                fill(c, &mut r, this, 0x20 / 4);
+                let flags = match seed % 8 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => high_bits(&mut r, seed / 2),
+                    5 => 1u64 << 32,
+                    6 => 0xdead_beef_0000_0001,
+                    _ => full64(&mut r),
+                };
+                let high = high_bits(&mut r, seed);
+                c.g[A0][0] = (high & 0xffff_ffff_0000_0000) | this as u64;
+                c.g[A1][0] = flags;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cBoardWakeFX_Reset. -------------------------------------------------------------------
+    // Branches: view < 0 (4 columns, AI factor from gp-0x3c44) and view >= 0 (5 columns, 1.25);
+    // old count equal (no rebuild) and changed (rebuild, including 4->5, 5->4, 1->4/5 and
+    // 0->4/5). The fixed 5 x 32 table loop and 5 value words are fully run.
+
+    pair_void!(
+        old_wake_reset,
+        new_wake_reset,
+        ssx3_ee::s09::f_002dcf28__generated,
+        a_cboardwakefx_reset
+    );
+
+    #[test]
+    fn cboardwakefx_reset_boundary() {
+        fakes::boundary_mapped(
+            old_wake_reset,
+            new_wake_reset,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_cf28);
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(0x3c44), 0.8f32.to_bits());
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(0x3c40), 0.98f32.to_bits());
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(0x3c3c), 0.99f32.to_bits());
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(0x3c38), (-25.0f32).to_bits());
+                fill(c, &mut r, F + 0x1000, 0x200 / 4);
+                fill(c, &mut r, F + 0x10000, 0x2800 / 4);
+                let this = F + 0x1000 + 0x10 * (seed % 4);
+                let obj = F + 0x4000;
+                let neg = seed % 2 == 0;
+                let views: [u32; 3] = if neg {
+                    [0xffff_ffff, 0x8000_0000, 0xdead_beef]
+                } else {
+                    [0, 0x7fff_ffff, 0x1234]
+                };
+                let view = views[((seed / 2) % 3) as usize];
+                let new_count = if neg { 4u32 } else { 5u32 };
+                let old_count = match (seed / 6) % 4 {
+                    0 => new_count,
+                    1 => {
+                        if neg {
+                            5
+                        } else {
+                            4
+                        }
+                    }
+                    2 => 1,
+                    _ => 0,
+                };
+                c.bus.write32(this, obj);
+                c.bus.write32(obj.wrapping_add(BOARD_VIEW_INDEX), view);
+                c.bus.write32(this.wrapping_add(BWFX_COLUMNS), old_count);
+                for i in 0..5u32 {
+                    c.bus.write32(
+                        this.wrapping_add(BWFX_ROW_POINTERS + 4 * i),
+                        F + 0x10000 + i * 0x800,
+                    );
+                }
+                c.g[A0][0] = sx(this);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cDynamicSprayFX_FindBones. ------------------------------------------------------------
+    // Branch: straight-line 30-call lookup; the model pointer fixture alternates a normal and a
+    // high-bit-set word so the sign-extended `a0` lane is exercised. Callee unwind not reached.
+
+    pair_u64!(
+        old_find_bones,
+        new_find_bones,
+        ssx3_ee::s09::f_002df4d0__generated,
+        a_cdynamic_spray_fx_find_bones
+    );
+
+    #[test]
+    fn cdynamic_spray_fx_find_bones_boundary() {
+        fakes::boundary_mapped(
+            old_find_bones,
+            new_find_bones,
+            8,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_f4d0);
+                let this = F + 0x1000;
+                let rider = F + 0x2000;
+                let out = F + 0x3000;
+                fill(c, &mut r, this, 0x100 / 4);
+                fill(c, &mut r, out, 0x100 / 4);
+                let model = if seed % 2 == 0 {
+                    F + 0x4000
+                } else {
+                    0x8000_0000u32 | seed.wrapping_mul(4)
+                };
+                c.bus.write32(this, rider);
+                c.bus.write32(this.wrapping_add(SPRAY_BONES), out);
+                c.bus.write32(this.wrapping_add(SPRAY_READY), r.next_u32());
+                c.bus.write32(rider.wrapping_add(RIDER_ANIM_MODEL), model);
+                c.g[A0][0] = sx(this);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- LensFX_FlareCtorStub. -----------------------------------------------------------------
+    // Leaf, no branches: returns the whole incoming `this` (zero, canonical and noncanonical
+    // upper words).
+
+    pair_u64!(
+        old_flare_stub,
+        new_flare_stub,
+        ssx3_ee::s09::f_002e2860__generated,
+        a_lensfx_flare_ctor_stub
+    );
+
+    #[test]
+    fn lensfx_flare_ctor_stub_boundary() {
+        fakes::boundary_mapped(
+            old_flare_stub,
+            new_flare_stub,
+            16,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002e_2860);
+                let this = F + 0x1000 + 0x10 * (seed % 8);
+                let this_full = match seed % 4 {
+                    0 => 0,
+                    1 => this as u64,
+                    2 => 0xdead_beef_0000_0000 | this as u64,
+                    _ => full64(&mut r),
+                };
+                c.g[A0][0] = this_full;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cBoardWakeFX_ctor. --------------------------------------------------------------------
+    // Branches: `fromDerived` zero (stack vtable-table copies with zero/nonzero virtual-base
+    // offsets) and nonzero (calls `Rider_ctor`), whole-64-bit compares (high-word-only values),
+    // both allocations, the four row-slice stores and the `Reset` tail. Unwinds of the three
+    // faked calls are not reached by the boundary fakes.
+
+    pair_u64!(
+        old_wake_ctor,
+        new_wake_ctor,
+        ssx3_ee::s09::f_002dcb88__generated,
+        a_cboard_wake_fx_ctor
+    );
+
+    #[test]
+    fn cboardwakefx_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_wake_ctor,
+            new_wake_ctor,
+            16,
+            &|c, seed| {
+                elf_image(c);
+                let mut r = prepare(c, seed, 0x002d_cb88);
+                let this = F + 0x1000;
+                let rider = match seed % 4 {
+                    0 => this + BWFX_RIDER_OFFSET,
+                    1 => F + 0x3000,
+                    _ => F + 0x2000 + 0x100 * (seed % 4),
+                };
+                fill(c, &mut r, F + 0x1000, 0x3000 / 4);
+                c.bus.write32(this, rider);
+                let from_derived = match seed % 8 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 0xffff_ffff_ffff_ffff,
+                    4 => 1u64 << 32,
+                    5 => 0xdead_beef_0000_0002,
+                    6 => 0,
+                    _ => full64(&mut r) | 1,
+                };
+                let high = high_bits(&mut r, seed);
+                c.g[A0][0] = (high & 0xffff_ffff_0000_0000) | this as u64;
+                c.g[A1][0] = from_derived;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cBoardWakeFX_ResetHead. ---------------------------------------------------------------
+    // Leaf, no branches: random default vector at 0x4ff120, random object words, and the low
+    // word of the last 16-byte load compared through RESULT.
+
+    pair_u64!(
+        old_reset_head,
+        new_reset_head,
+        ssx3_ee::s09::f_002de368__generated,
+        a_c_board_wake_fx_reset_head
+    );
+
+    #[test]
+    fn c_board_wake_fx_reset_head_boundary() {
+        fakes::boundary_mapped(
+            old_reset_head,
+            new_reset_head,
+            24,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_e368);
+                fill(c, &mut r, WAKE_HEAD_DEFAULT, 4);
+                let this = F + 0x1000 + 0x10 * (seed % 8);
+                fill(c, &mut r, this, 0x40 / 4);
+                c.g[A0][0] = sx(this);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cDynamicSprayFX_ConfigureForRider. ----------------------------------------------------
+    // Branches: view index >= 0 (player tuning, flag 1) and < 0 (AI tuning, flag 0), including
+    // 0x7fffffff/0x80000000 boundaries; both emitter vtable slot-3 calls with signed delta
+    // variants and separate f12 literals. Emitter unwind not reached.
+
+    pair_void!(
+        old_spray,
+        new_spray,
+        ssx3_ee::s09::f_002e26b8__generated,
+        a_spray_fx_configure_for_rider
+    );
+
+    #[test]
+    fn spray_fx_configure_for_rider_boundary() {
+        fakes::boundary_mapped(
+            old_spray,
+            new_spray,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002e_26b8);
+                let this = F + 0x5000;
+                let rider = F + 0x6000;
+                let params = F + 0x7000;
+                let emitters = F + 0x8000;
+                let t5 = F + 0x9000;
+                let t6 = F + 0x9100;
+                fill(c, &mut r, this, 0x140 / 4);
+                fill(c, &mut r, params, 0x650 / 4);
+                fill(c, &mut r, emitters, 0x1000 / 4);
+                let view = if seed % 2 == 0 {
+                    [0u32, 0x7fff_ffff, 0x1234_5678][((seed / 2) % 3) as usize]
+                } else {
+                    [0xffff_ffff, 0x8000_0000, 0xdead_beef][((seed / 2) % 3) as usize]
+                };
+                c.bus.write32(this, rider);
+                c.bus.write32(this.wrapping_add(SPRAY_EMITTERS), emitters);
+                c.bus.write32(this.wrapping_add(SPRAY_PARAMS), params);
+                c.bus.write32(rider.wrapping_add(RIDER_VIEW_INDEX), view);
+                c.bus
+                    .write32(emitters.wrapping_add(SPRAY_EMITTER5_VTABLE), t5);
+                c.bus
+                    .write32(emitters.wrapping_add(SPRAY_EMITTER6_VTABLE), t6);
+                c.bus
+                    .write32(emitters.wrapping_add(SPRAY_EMITTER5_F12), r.next_u32());
+                c.bus
+                    .write32(emitters.wrapping_add(SPRAY_EMITTER6_F12), r.next_u32());
+                c.bus
+                    .write16(t5.wrapping_add(VSLOT_DELTA), 0x8000 | (seed as u16));
+                c.bus.write32(t5.wrapping_add(VSLOT_FUNC), fakes::FAKE);
+                c.bus
+                    .write16(t6.wrapping_add(VSLOT_DELTA), (r.next_u32() as u16) & 0x7fff);
+                c.bus
+                    .write32(t6.wrapping_add(VSLOT_FUNC), fakes::FAKE + 0x10);
+                c.g[A0][0] = sx(this);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- LensFXBase_ctor. ----------------------------------------------------------------------
+    // Branches: fixed 2 x 256 stub calls, two init-flare-set calls, pair clear, vtable callback
+    // registration with four delta sign patterns and four synthetic callback targets, high-word
+    // `this` variants and the final gp+0xa28 flag. Callee unwind not reached.
+
+    pair_u64!(
+        old_lens_base,
+        new_lens_base,
+        ssx3_ee::s09::f_002e2e18__generated,
+        a_lens_fx_base_ctor
+    );
+
+    #[test]
+    fn lens_fx_base_ctor_boundary() {
+        fakes::boundary_mapped(
+            old_lens_base,
+            new_lens_base,
+            8,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002e_2e18);
+                let this = F + 0x4000;
+                let manager = F + 0x30000;
+                let vt = F + 0x30100;
+                fill(c, &mut r, this, 0x6500 / 4);
+                c.bus
+                    .write32(GAME_GP.wrapping_add(GP_EFFECT_CONTEXT), manager);
+                c.bus.write32(GAME_GP.wrapping_add(GP_DRAW_SUN), 0);
+                c.bus.write32(manager.wrapping_add(CTX_VTABLE), vt);
+                let delta = match seed % 4 {
+                    0 => 0u16,
+                    1 => 0xffff,
+                    2 => 0x8000,
+                    _ => r.next_u32() as u16,
+                };
+                c.bus.write16(vt.wrapping_add(SLOT_REGISTER_DRAW), delta);
+                let target = fakes::FAKE + 0x10 * (seed % 4) as u32;
+                c.bus
+                    .write32(vt.wrapping_add(SLOT_REGISTER_DRAW + 4), target);
+                let high = high_bits(&mut r, seed);
+                c.g[A0][0] = (high & 0xffff_ffff_0000_0000) | this as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

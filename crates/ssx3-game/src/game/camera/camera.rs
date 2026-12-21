@@ -40,18 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `cPS2MemCard_SetState` (0x2c48c0): the card state machine.
-    pub const MEMCARD_SET_STATE: Callee = Callee {
-        addr: 0x002c_48c0,
-        f: ee::s08::f_002c48c0,
-    };
-
-    /// `cTransitionMan_Start` (0x2e4370).
-    pub const TRANSITION_MAN_START: Callee = Callee {
-        addr: 0x002e_4370,
-        f: ee::s09::f_002e4370,
-    };
-
     /// `ChaseCameraAlgorithm_ctor` (0x162318).
     pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
         addr: 0x0016_2318,
@@ -62,12 +50,6 @@ pub(crate) mod callee {
     pub const CAMERA_TRIGGER_FREE_TRIGGERS: Callee = Callee {
         addr: 0x0016_bf40,
         f: ee::s02::f_0016bf40,
-    };
-
-    /// `UITextureSet_Find` (0x398380).
-    pub const UI_TEXTURE_SET_FIND: Callee = Callee {
-        addr: 0x0039_8380,
-        f: ee::s13::f_00398380,
     };
 }
 

@@ -249,22 +249,8 @@ pub(crate) const COMPILE_BINDINGS: [(u32, u32, &str); 205] = [
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::run_7 as run;
-
-    use ssx3_ee as ee;
-
     pub(crate) fn put_f32(c: &mut Cpu, a: u32, bits: u32) {
         c.bus.write32(a, bits);
-    }
-
-    /// A real heap block of `size` bytes.
-    pub(crate) fn alloc(c: &mut Cpu, size: u32) -> u32 {
-        run(
-            c,
-            0x0031_7d70,
-            ee::s10::f_00317d70,
-            &[size as u64, 0x0048_0000, 0, 0],
-        ) as u32
     }
 
     // ------------------------------------------------------------------ input map

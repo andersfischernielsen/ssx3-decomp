@@ -2,8 +2,6 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 #[cfg(test)]
-use ssx3_ee as ee;
-#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 #[cfg(test)]
@@ -42,8 +40,6 @@ pub(crate) mod tests {
     /// One forced result word per fake.
     pub(crate) const OC327_RET: u32 = DATA + 0x3e_0010;
 
-    pub(crate) const RET_REFPACK: u32 = 0;
-
     /// A logging fake when this module's control word is set, otherwise
     /// whatever was installed before (chained, as `oc318` does).
     pub(crate) fn oc327_fake_gated(
@@ -75,20 +71,4 @@ pub(crate) mod tests {
         };
     }
     pub(crate) use oc327_hook;
-
-    oc327_hook!(
-        oc327_fake_refpack,
-        OC327_PREV_REFPACK,
-        0x003b_4740,
-        RET_REFPACK,
-        ee::s13::f_003b4740__generated
-    );
-
-    pub(crate) fn oc327_install_refpack() {
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s13::OVERRIDE_003B4740),
-            oc327_fake_refpack,
-            &OC327_PREV_REFPACK,
-        );
-    }
 }

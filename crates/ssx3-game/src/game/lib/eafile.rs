@@ -37,25 +37,9 @@ pub(crate) mod callee {
         f: ee::s14::EATimer_ServiceCallbacks,
     };
 
-    pub(crate) const BIG_FILE_GET_TYPE: Callee = Callee {
-        addr: 0x003e_2500,
-        f: ee::s14::BigFile_GetType,
-    };
-
     pub(crate) const EA_FILE_BIG_FIND_ENTRY: Callee = Callee {
         addr: 0x003e_2768,
         f: ee::s14::EAFile_BigFindEntry,
-    };
-
-    /// `strchr` (newlib), called through the function table.
-    pub(crate) const STRCHR: u32 = 0x0041_6404;
-
-    /// `strcpy` (newlib), called through the function table.
-    pub(crate) const STRCPY: u32 = 0x0041_66f4;
-
-    pub(crate) const EA_MEM_COPY: Callee = Callee {
-        addr: 0x003e_6574,
-        f: ee::s14::EA_MemCopy,
     };
 
     pub(crate) const BIG_FILE_GET_FOOTER: Callee = Callee {
@@ -66,21 +50,6 @@ pub(crate) mod callee {
     pub(crate) const BIG_FILE_FIND_ENTRY: Callee = Callee {
         addr: 0x003e_2ce0,
         f: ee::s14::BigFile_FindEntry,
-    };
-
-    pub(crate) const BIG_FILE_GET_ENTRY_OFFSET: Callee = Callee {
-        addr: 0x003e_2d00,
-        f: ee::s14::BigFile_GetEntryOffset,
-    };
-
-    pub(crate) const BIG_FILE_GET_ENTRY_OFFSET_2: Callee = Callee {
-        addr: 0x003e_2d30,
-        f: ee::s14::BigFile_GetEntryOffset_2,
-    };
-
-    pub(crate) const BIG_FILE_GET_ENTRY_DATA: Callee = Callee {
-        addr: 0x003e_2df0,
-        f: ee::s14::BigFile_GetEntryData,
     };
 }
 
@@ -160,11 +129,6 @@ pub(crate) mod tests {
         c.bus.write8(addr + s.len() as u32, 0);
     }
 
-    /// The request hash table: every top byte selects `DATA + 0x1000`.
-    pub(crate) fn table_setup(c: &mut Cpu) {
-        c.bus.write32(0x0051_9ad8, DATA + 0x1000);
-    }
-
     /// The EA file test fakes: one gated fake per override slot, shared by
     /// every EA file, async file and stream test (`ea_install_fakes`). Each
     /// answers from its own result cell, so a fixture can make one callee
@@ -216,11 +180,6 @@ pub(crate) mod tests {
         c.hooks.jump_out = ea_fixed_jump_out;
     }
 
-    /// The request and file-handle blocks `ea_fixed_results` hands out.
-    pub(crate) const EAF_REQ: u32 = DATA + 0x2000;
-
-    pub(crate) const EAF_HANDLE: u32 = DATA + 0x3000;
-
     /// Result cells, one per faked callee.
     pub(crate) const EAF_RET_RELEASE: u32 = DATA + 0x2_0010;
 
@@ -263,22 +222,6 @@ pub(crate) mod tests {
     /// Nonzero: the service-queue fake returns its argument instead of
     /// `EAF_RET_SVCQ`.
     pub(crate) const EAF_SVCQ_ECHO: u32 = DATA + 0x2_005c;
-
-    /// The cells of the three allocators (request, file handle, stream
-    /// request).
-    pub(crate) fn ea_set_alloc_rets(c: &mut Cpu, v: u32) {
-        for cell in [EAF_RET_ALLOC, EAF_RET_HANDLE, EAF_RET_SALLOC] {
-            c.bus.write32(cell, v);
-        }
-    }
-
-    /// The request allocator hands out `EAF_REQ`, the handle allocator
-    /// `EAF_HANDLE`, and the service queue echoes its request.
-    pub(crate) fn ea_fixed_results(c: &mut Cpu) {
-        ea_set_alloc_rets(c, EAF_REQ);
-        c.bus.write32(EAF_RET_HANDLE, EAF_HANDLE);
-        c.bus.write32(EAF_SVCQ_ECHO, 1);
-    }
 
     macro_rules! ea_fake_ret {
         ($name:ident, $gen:expr, $cell:expr, $id:expr) => {
@@ -518,34 +461,6 @@ pub(crate) mod tests {
             const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     }
 
-    pub(crate) fn ea_note_entry(c: &Cpu) {
-        EAF_ENTRIES.with(|e| *e.borrow_mut().entry(c.pc).or_default() += 1);
-    }
-
-    /// Assert the hand side was entered at every head in `heads` since the
-    /// last call, and clear the counts.
-    pub(crate) fn ea_assert_entered(heads: &[u32]) {
-        let seen = EAF_ENTRIES.with(|e| std::mem::take(&mut *e.borrow_mut()));
-        for h in heads {
-            assert!(
-                seen.get(h).copied().unwrap_or(0) > 0,
-                "hand side never resumed at {h:#x} (entries {seen:x?})"
-            );
-        }
-    }
-
-    /// `fn $name(c)`: note the entry `pc`, then run `$f` (wrap it in
-    /// `driven!` for `check_events`).
-    macro_rules! ea_counted {
-        ($name:ident, $f:path) => {
-            fn $name(c: &mut Cpu) {
-                $crate::game::lib::eafile::tests::ea_note_entry(c);
-                $f(c)
-            }
-        };
-    }
-    pub(crate) use ea_counted;
-
     /// Hook every EA file test fake (once per process; one fake per slot,
     /// so the order tests run in does not matter).
     pub(crate) fn ea_install_fakes() {
@@ -633,287 +548,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Gate of the load-worker fakes (`ea_install_worker_fakes`):
-    /// `EAF_MAGIC` arms them. A gate of its own, so the tests of the real Open, Read and
-    /// Close bodies (which arm `EAF_CTRL`) still reach those bodies.
-    pub(crate) const EAF_WORKER: u32 = DATA + 0x2_0060;
-
-    /// Result of the `EAFile_Open` fake.
-    pub(crate) const EAF_RET_OPEN: u32 = DATA + 0x2_0064;
-
-    /// The word the `EAFile_Open` fake stores through its out pointer (A3).
-    pub(crate) const EAF_OPEN_OUT: u32 = DATA + 0x2_0068;
-
-    /// Result of the `EAFile_Read` fake.
-    pub(crate) const EAF_RET_READ: u32 = DATA + 0x2_006c;
-
-    /// Result of the `EAFile_Close` fake.
-    pub(crate) const EAF_RET_CLOSE: u32 = DATA + 0x2_0070;
-
-    /// Index of the next `EAF_SEQ` cell the allocator-callback fake answers.
-    pub(crate) const EAF_SEQ_NEXT: u32 = DATA + 0x2_0074;
-
-    /// Eight results the allocator-callback fake answers in call order (a
-    /// zero cell is a failed allocation).
-    pub(crate) const EAF_SEQ: u32 = DATA + 0x2_0080;
-
-    /// The address a fixture stores as the allocator callback
-    /// (`[0x450c14]`) to reach the sequence fake: the slot of the 2-cycle
-    /// `EAFile_QueueSignalStub`, which the fake takes over while
-    /// `EAF_WORKER` is armed (so a fixture that arms it must not reach
-    /// `EAFile_QueueExists`, the stub's caller).
-    pub(crate) const EAF_SEQ_FN: u32 = 0x003d_e668;
-
-    macro_rules! ea_worker_fake {
-        ($name:ident, $gen:expr, $id:expr, $body:expr) => {
-            pub(crate) fn $name(c: &mut Cpu) {
-                if c.bus.read32(EAF_WORKER) != EAF_MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), $gen);
-                }
-                let ra = c.g[RA][0] as u32;
-                let args = [A0, A1, A2, A3].map(|r| c.g[r][0] as u32);
-                let sp = c.g[SP][0] as u32;
-                let before = c.cycles;
-                fakes::fake(c, $id, ra);
-                ea_fake_cost(c, before);
-                let body: fn(&mut Cpu, [u32; 4], u32) = $body;
-                body(c, args, sp);
-            }
-        };
-    }
-
-    ea_worker_fake!(
-        ea_fake_open,
-        ee::s14::f_003debf0__generated,
-        0xeaf0_1020,
-        |c, args, _| {
-            let out = args[3];
-            let v = c.bus.read32(EAF_RET_OPEN);
-            c.g[V0][0] = v as u64;
-            let w = if v != 0 {
-                c.bus.read32(EAF_OPEN_OUT)
-            } else {
-                0
-            };
-            c.bus.write32(out, w);
-        }
-    );
-
-    ea_worker_fake!(
-        ea_fake_read,
-        ee::s14::f_003dec60__generated,
-        0xeaf0_1021,
-        |c, _, _| c.g[V0][0] = c.bus.read32(EAF_RET_READ) as u64
-    );
-
-    ea_worker_fake!(
-        ea_fake_close,
-        ee::s14::f_003deca0__generated,
-        0xeaf0_1022,
-        |c, _, _| c.g[V0][0] = c.bus.read32(EAF_RET_CLOSE) as u64
-    );
-
-    ea_worker_fake!(
-        ea_fake_alloc_seq,
-        ee::s14::f_003de668__generated,
-        0xeaf0_1023,
-        |c, _, _| {
-            c.g[V0][0] = ea_seq_next(c) as u64;
-        }
-    );
-
-    /// The next `EAF_SEQ` result (0 past the eighth).
-    pub(crate) fn ea_seq_next(c: &mut Cpu) -> u32 {
-        let i = c.bus.read32(EAF_SEQ_NEXT);
-        c.bus.write32(EAF_SEQ_NEXT, i + 1);
-        if i < 8 {
-            c.bus.read32(EAF_SEQ + 4 * i)
-        } else {
-            0
-        }
-    }
-
-    /// The word the `EAFile_LoadFileGetSize` fake stores through its size
-    /// pointer (A1) when it hands out a buffer.
-    pub(crate) const EAF_GETSIZE_OUT: u32 = DATA + 0x2_007c;
-
-    /// Passes left before the `EAFile_WaitRequest` fake ends a chunked
-    /// transfer: 2 clears the caller's remaining-bytes word (`[sp+0xc]`),
-    /// 1 also its current request (`[sp+0x20]`), as the chunk callback
-    /// does when the last chunk lands. 0: the fake only returns.
-    pub(crate) const EAF_WAIT_LEFT: u32 = DATA + 0x2_00a0;
-
-    /// Result of the queue-call fakes (`EAFile_QueueGetSize`,
-    /// `QueueMountBig`, `QueueUnmountBig`, `QueueExists`): the request, or
-    /// 0 when nothing could be queued.
-    pub(crate) const EAF_RET_QUEUE: u32 = DATA + 0x2_00a8;
-
-    ea_worker_fake!(
-        ea_fake_queue_get_size,
-        ee::s14::f_003dd7e0__generated,
-        0xeaf0_1028,
-        |c, _, _| c.g[V0][0] = c.bus.read32(EAF_RET_QUEUE) as u64
-    );
-
-    ea_worker_fake!(
-        ea_fake_queue_mount_big,
-        ee::s14::f_003ddac0__generated,
-        0xeaf0_1029,
-        |c, _, _| c.g[V0][0] = c.bus.read32(EAF_RET_QUEUE) as u64
-    );
-
-    ea_worker_fake!(
-        ea_fake_queue_unmount_big,
-        ee::s14::f_003ddc30__generated,
-        0xeaf0_102a,
-        |c, _, _| c.g[V0][0] = c.bus.read32(EAF_RET_QUEUE) as u64
-    );
-
-    ea_worker_fake!(
-        ea_fake_queue_exists,
-        ee::s14::f_003dd438__generated,
-        0xeaf0_102b,
-        |c, _, _| c.g[V0][0] = c.bus.read32(EAF_RET_QUEUE) as u64
-    );
-
-    /// The 16 bytes the `EAFile_LoadFileInto` fake copies into its buffer
-    /// (A1) when its `EAF_SEQ` result is nonzero.
-    pub(crate) const EAF_INTO_BYTES: u32 = DATA + 0x2_00b0;
-
-    ea_worker_fake!(
-        ea_fake_load_file_into,
-        ee::s14::f_003e1bb8__generated,
-        0xeaf0_102c,
-        |c, args, _| {
-            let v = ea_seq_next(c);
-            if v != 0 {
-                for i in 0..16 {
-                    let b = c.bus.read8(EAF_INTO_BYTES + i);
-                    c.bus.write8(args[1] + i, b);
-                }
-            }
-            c.g[V0][0] = v as u64;
-        }
-    );
-
-    /// Result of the `EAFile_GetSize` fake.
-    pub(crate) const EAF_RET_GETSIZE: u32 = DATA + 0x2_00a4;
-
-    ea_worker_fake!(
-        ea_fake_get_size,
-        ee::s14::f_003decf8__generated,
-        0xeaf0_1027,
-        |c, _, _| c.g[V0][0] = c.bus.read32(EAF_RET_GETSIZE) as u64
-    );
-
-    ea_worker_fake!(
-        ea_fake_load_file,
-        ee::s14::f_003e1908__generated,
-        0xeaf0_1024,
-        |c, _, _| {
-            c.g[V0][0] = ea_seq_next(c) as u64;
-        }
-    );
-
-    ea_worker_fake!(
-        ea_fake_load_file_get_size,
-        ee::s14::f_003e1a70__generated,
-        0xeaf0_1025,
-        |c, args, _| {
-            let v = ea_seq_next(c);
-            if v != 0 {
-                let size = c.bus.read32(EAF_GETSIZE_OUT);
-                c.bus.write32(args[1], size);
-            }
-            c.g[V0][0] = v as u64;
-        }
-    );
-
-    ea_worker_fake!(
-        ea_fake_wait_request,
-        ee::s14::f_003dd1d8__generated,
-        0xeaf0_1026,
-        |c, _, sp| {
-            let n = c.bus.read32(EAF_WAIT_LEFT);
-            if n != 0 {
-                c.bus.write32(EAF_WAIT_LEFT, n - 1);
-                if n <= 2 {
-                    c.bus.write32(sp + 0xc, 0);
-                }
-                if n == 1 {
-                    c.bus.write32(sp + 0x20, 0);
-                }
-            }
-            c.g[V0][0] = 0;
-        }
-    );
-
-    /// Hook the load-worker fakes (`EAF_WORKER`): the four queue calls
-    /// (`EAF_RET_QUEUE`), Open, GetSize, Read, Close,
-    /// WaitRequest, LoadFile, LoadFileGetSize and the sequence allocator at
-    /// `EAF_SEQ_FN` (LoadFile, LoadFileGetSize, LoadFileInto and the
-    /// allocator answer `EAF_SEQ` in call order).
-    pub(crate) fn ea_install_worker_fakes() {
-        use std::ptr::addr_of_mut;
-        let hooks: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 13] = [
-            (
-                addr_of_mut!(ee::s14::OVERRIDE_003E1BB8),
-                ea_fake_load_file_into,
-            ),
-            (
-                addr_of_mut!(ee::s14::OVERRIDE_003DD7E0),
-                ea_fake_queue_get_size,
-            ),
-            (
-                addr_of_mut!(ee::s14::OVERRIDE_003DDAC0),
-                ea_fake_queue_mount_big,
-            ),
-            (
-                addr_of_mut!(ee::s14::OVERRIDE_003DDC30),
-                ea_fake_queue_unmount_big,
-            ),
-            (
-                addr_of_mut!(ee::s14::OVERRIDE_003DD438),
-                ea_fake_queue_exists,
-            ),
-            (addr_of_mut!(ee::s14::OVERRIDE_003DECF8), ea_fake_get_size),
-            (addr_of_mut!(ee::s14::OVERRIDE_003E1908), ea_fake_load_file),
-            (
-                addr_of_mut!(ee::s14::OVERRIDE_003E1A70),
-                ea_fake_load_file_get_size,
-            ),
-            (
-                addr_of_mut!(ee::s14::OVERRIDE_003DD1D8),
-                ea_fake_wait_request,
-            ),
-            (addr_of_mut!(ee::s14::OVERRIDE_003DEBF0), ea_fake_open),
-            (addr_of_mut!(ee::s14::OVERRIDE_003DEC60), ea_fake_read),
-            (addr_of_mut!(ee::s14::OVERRIDE_003DECA0), ea_fake_close),
-            (addr_of_mut!(ee::s14::OVERRIDE_003DE668), ea_fake_alloc_seq),
-        ];
-        for (slot, fake) in hooks {
-            fakes::hook(slot, fake, fakes::prev_cell(fake));
-        }
-    }
-
-    /// Arm the load-worker fakes with the allocator answering `seq` in
-    /// order, and point the allocator callback (`[0x450c14]`) at it; the
-    /// free callback (`[0x450c18]`) stays a plain faked call.
-    pub(crate) fn ea_worker_fixture(c: &mut Cpu, seq: &[u32]) {
-        ea_install_fakes();
-        ea_install_worker_fakes();
-        c.bus.write32(EAF_CTRL, EAF_MAGIC);
-        c.bus.write32(EAF_WORKER, EAF_MAGIC);
-        c.bus.write32(EAF_SEQ_NEXT, 0);
-        for i in 0..8u32 {
-            let v = seq.get(i as usize).copied().unwrap_or(0);
-            c.bus.write32(EAF_SEQ + 4 * i, v);
-        }
-        c.bus.write32(0x0045_0c10, 0);
-        c.bus.write32(0x0045_0c14, EAF_SEQ_FN);
-        c.bus.write32(0x0045_0c18, 0x00c0_0010);
-    }
-
     /// Debug aid for finding `check_paths` totals: panics with each
     /// (label, total) the generated side takes, its seed count and first
     /// seed. `label` names the arm from the final machine (`None`: the
@@ -950,16 +584,6 @@ pub(crate) mod tests {
             .map(|((l, k), (n, s))| format!("{k}: n={n} seed={s} {l}"))
             .collect();
         panic!("probe paths:\n{}", lines.join("\n"));
-    }
-
-    /// A zeroed request block plus the table entry selecting it.
-    pub(crate) fn req_fixture(c: &mut Cpu) {
-        for i in 0..12u32 {
-            c.bus.write32(EAF_REQ + 4 * i, 0);
-        }
-        c.bus.write32(EAF_CTRL, EAF_MAGIC);
-        ea_fixed_results(c);
-        table_setup(c);
     }
 
     /// A zeroed stream block with selectable header fields.

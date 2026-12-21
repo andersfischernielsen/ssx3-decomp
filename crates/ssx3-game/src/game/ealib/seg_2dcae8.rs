@@ -1,7 +1,7 @@
 //! `src/ealib/seg_2dcae8.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Callee;
+#[cfg(test)]
 use ssx3_ee as ee;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
@@ -39,11 +39,6 @@ pub(crate) mod big_find_entry_callee {}
 // ---------------------------------------------------------------------------
 // StreamFile_IssueRead
 // ---------------------------------------------------------------------------
-
-pub(crate) const SFIR_MEM_COPY: Callee = Callee {
-    addr: 0x003e_6574,
-    f: ee::s14::f_003e6574,
-};
 
 // ---------------------------------------------------------------------------
 // EAThread_Yield (0x3e5398)

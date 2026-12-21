@@ -73,16 +73,6 @@ pub(crate) mod callee {
 
     pub const BE_CHAR_ATTRIB5_FACTOR: u32 = 0x0014_9038;
 
-    pub const EMITTER_UPDATE_DESCRIPTOR: Callee = Callee {
-        addr: 0x0036_d428,
-        f: ee::s12::Emitter_UpdateDescriptor,
-    };
-
-    pub const EMITTER_ADVANCE_DESC_TIME: Callee = Callee {
-        addr: 0x0036_d3e8,
-        f: ee::s12::Emitter_AdvanceDescTime,
-    };
-
     pub const START_CARD_SCAN: Callee = Callee {
         addr: 0x001b_5268,
         f: ee::s03::cFEStateNetConfig_StartCardScan,
@@ -108,19 +98,9 @@ pub(crate) mod callee {
         f: ee::s07::BuddyMan_GetRosterEntry,
     };
 
-    pub const CODEC_POP_FREE_FRAME: Callee = Callee {
-        addr: 0x003b_10d0,
-        f: ee::s13::PS2_SONY_CODEC_INTERNAL_PopFreeFrame,
-    };
-
     pub const MPEG2_GET_BITS: Callee = Callee {
         addr: 0x003b_1300,
         f: ee::s13::MPEG2_Get_Bits,
-    };
-
-    pub const MPEG2_MARKER_BIT: Callee = Callee {
-        addr: 0x003b_2360,
-        f: ee::s13::MPEG2_marker_bit,
     };
 
     pub const WORLD_CACHE_RESET: Callee = Callee {
@@ -1067,12 +1047,6 @@ pub(crate) mod air_reverse {}
 
 // --------------------------------------------------- Rider_GetTrickSkillFactor
 
-/// `gp`-relative global address.
-#[inline]
-pub(crate) fn gp_at(c: &Cpu, off: i32) -> Addr {
-    Addr((c.g[GP][0] as u32).wrapping_add(off as u32))
-}
-
 // ---------------------------------------------------------------------------
 // Rider_IsOnGround_Wrapper (0x122cd0)
 
@@ -1456,14 +1430,6 @@ pub(crate) mod tests {
     }
 
     pub(crate) const MODEL_2: u32 = DATA + 0x40_0000;
-
-    /// Point the world chain at dummies: `gp-0x848 -> +0x84` (race manager)
-    /// `-> +0xc` (its object). Returns the world address.
-    pub(crate) fn put_world_2(c: &mut Cpu, world: u32, man: u32, ctx: u32) {
-        c.bus.write32(GAME_GP - 0x848, world);
-        c.bus.write32(world + 0x84, man);
-        c.bus.write32(man + 0xc, ctx);
-    }
 
     // ------------------------------------------------------------------
     // Riders, camera and the front end.

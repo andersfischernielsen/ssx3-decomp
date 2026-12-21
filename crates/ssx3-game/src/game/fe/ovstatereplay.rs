@@ -995,12 +995,6 @@ pub(crate) mod tests {
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
-    /// Gate for the fakes below: they run only when the machine holds this
-    /// word, so other tests reaching the same slots run the real bodies.
-    pub(crate) const OC715_GATE: u32 = DATA + 0x200000;
-
-    pub(crate) const OC715_MAGIC: u32 = 0x715c_0de5;
-
     use crate::difftest::elf_image;
     use crate::difftest::fakes::covered;
 

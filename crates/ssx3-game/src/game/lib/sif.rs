@@ -21,12 +21,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// Memory set. (`0x0041_6210`).
-    pub(crate) const MEMSET: Callee = Callee {
-        addr: 0x0041_6210,
-        f: ee::s15::f_00416210,
-    };
-
     /// `DisableDmac` (`0x0042_4950`).
     pub(crate) const DISABLE_DMAC: Callee = Callee {
         addr: 0x0042_4950,
