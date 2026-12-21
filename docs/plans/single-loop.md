@@ -122,6 +122,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | World first chunk (n30a) | The complete `world` area as a new crate `ssx3-game-world` (23 writer lists across 5 old units: streamman, world, worldcache, worldview, wscriptcache): 266 of 281 assigned entries installed, each with a strict boundary test against its generated twin. The 15 held entries are in `docs/porting/world-held.tsv` (`AV_ParseSubtitles`, `World_Load`, `World_SdbHasSections`, `AV_Audio_Init`, `RCMP_DECODER_GetChunk`, `cWorldCache_Load`, `cWorldCache_StreamerUpdate`, `tWScriptCache_PollLoad`, `tWScriptCache_Load`, `SHP_Create`, `cPS2ChunkResolve_Resolve`, `SHP_GetBlockSize`, `AV_Player_Start`, `AV_Player_GetTimeMs`, `cPS2ChunkResolve_Release`); their old bodies stay. Deleted 266 replaced old bodies and 51 dead helpers plus dead constants, imports, statics and test fixtures across the old world units. | Complete: 271 world crate tests pass with the dropped-argument audit; 2,284 root tests pass; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 425,083 bytes differ from `ds1-n30-before.bin` across 77,755 ranges between 0x44e178 and 0x1ffe629 (world cache, section and heap/stack state). Dropped-argument audit: 477 unique pairs, 309 scanner `no`, all 168 non-`no` pairs closed in `docs/porting/world-dropped-args.tsv` (5 fixture-target, 152 manual NO-READ, 11 variadic save-area/dead-branch READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Camera bound volumes (camera-1) | 12 entries (11,684 MIPS bytes) in `ssx3-game-camera`: the box, ellipse, line and point clamps (VU0 macro code as typed functions with the same arithmetic), the world-point getters and the bound object field getters, each with a strict boundary test against its generated twin. `SpokeChaseCameraAlgorithm_Update` and `SpokeChaseCameraAlgorithm_ComputeDesiredEye` are held in `docs/porting/camera-held.tsv`; their old bodies and rate tests stay. Deleted 12 replaced old bodies and 7 helpers only they used, then 27 imports, 17 constants and one test helper in the old camera units. | Complete: 191 camera crate tests and 205 root camera tests pass with strict arguments; default and reference root test builds, the camera crate test build and production binaries are warning-free. Nine events, eight scenarios and the 6000-frame replay pass; the gate RAM is identical to the baseline (no re-baseline). Dropped-argument audit: the 12 entries' tests record no pair. No scripted run is known to reach the clamps or the world-point getters: they rest on their tests. No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -322,7 +324,8 @@ the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
 Remaining counts for the requested areas (installed-table inventory after n26a):
 fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 20, worldpainter 12,
-visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
+visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0;
+camera 196 after camera-1.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
 `native-rendering.md` N6) comes last. Lists are cut by MIPS byte budget (about 3000 bytes per

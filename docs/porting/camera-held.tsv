@@ -1,0 +1,3 @@
+entry	name	unit	blocker
+00177fc0	SpokeChaseCameraAlgorithm_ComputeDesiredEye	cameratriggerfactory	Rule 4: legacy SpokeChaseCameraAlgorithm_GetFocusPoint (0x00177ef8) writes the 16-byte focus point through a0=frame+0x40, read back to place the eye. Frontier: frame+0x40..frame+0x4f.
+00178208	SpokeChaseCameraAlgorithm_Update	cameratriggerfactory	Rule 4: legacy ChaseCameraAlgorithm_GatherRiderState (0x00162568) writes the travel info at frame+0..frame+0x67, whose direction at frame+0x20..frame+0x2f is passed as a2 to ComputeDesiredEye; held ComputeDesiredEye writes the desired eye frame+0xa0..frame+0xaf and legacy GetFocusPoint the focus point frame+0x80..frame+0x8f, both read back. Frontier: frame+0..frame+0x67, frame+0x80..frame+0x8f and frame+0xa0..frame+0xaf.
