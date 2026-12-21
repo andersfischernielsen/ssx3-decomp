@@ -1,8 +1,9 @@
 [package]
 name = "ssx3-launcher"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 publish = false
+build = "build.rs"
 
 [workspace]
 
@@ -10,13 +11,45 @@ publish = false
 anyhow = "1"
 dirs = "7"
 flate2 = "1"
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool", "x11", "wayland"] }
-rfd = "0.18"
+# Only what the launcher draws with: no media, PDF, spellcheck or image codecs.
+rune = { git = "https://github.com/anomalyco/rune", rev = "551fe4ead7d3e9e4a626a727af4891e187729690", default-features = false, features = [
+    "a11y-tree",
+    "accessibility",
+    "cpu-boot",
+    "dbus",
+    "desktop-shell",
+    "embedded-fonts",
+    "full-runtime",
+    "icons",
+    "layer-effects",
+    "macos-standard-menus",
+    "metal-backend",
+    "metal-wgsl-compiler",
+    "native-file-dialog",
+    "partial-damage",
+    "retained-paint",
+    "svg",
+    "svg-raster",
+    "text-edit",
+    "text-full",
+    "uber-shaders",
+    "wayland-csd-frame",
+    "wayland-csd-title",
+    "wgsl-compiler",
+    "x11",
+] }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
 tar = "0.4"
 tempfile = "3"
 ureq = { version = "3", features = ["json"] }
-webbrowser = "1"
+
+[build-dependencies]
+embed-resource = "3"
+
+[features]
+# Rune's headless tools (`--snap out.png --scene ready`, `--tree`), for looking at the launcher.
+snapshots = ["rune/devtools"]
 
 [profile.release]
 strip = true

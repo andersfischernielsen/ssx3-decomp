@@ -5,6 +5,7 @@
   <key>CFBundleIdentifier</key><string>local.ssx3.launcher</string>
   <key>CFBundleExecutable</key><string>ssx3-launcher</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
