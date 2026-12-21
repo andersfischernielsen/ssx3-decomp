@@ -5276,11 +5276,6 @@ pub(crate) mod tests {
 
     // --------------------------------------------------- rider wipeout phase
 
-    /// A float bit pattern in [-range, range).
-    pub(crate) fn uf(r: &mut Rng, range: f32) -> u32 {
-        r.f32(range)
-    }
-
     /// Every compared state must match: hard, caller-saved (`soft`) and LO/HI.
     pub(crate) fn strict(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
         for seed in 0..seeds {

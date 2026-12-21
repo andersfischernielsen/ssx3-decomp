@@ -1728,6 +1728,4 @@ pub(crate) mod tests {
     fn ssx_load_net_modules_matches() {
         oc429_in_child("ssx_load_net_modules_matches", oc429_lnm_checked);
     }
-
-    pub(crate) const OC1577_SEEDS: u32 = 150;
 }

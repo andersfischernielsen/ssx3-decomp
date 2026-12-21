@@ -1,8 +1,6 @@
 //! `src/lib/snd.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Callee;
-
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -55,15 +53,7 @@ pub(crate) mod release {
 // ---------------------------------------------------------------------------
 // SND_ChannelApplyLowpass (0x3c3178)
 
-pub(crate) mod callee {
-    use super::Callee;
-    use ssx3_ee as ee;
-
-    pub const MEM_POOL_ALLOC: Callee = Callee {
-        addr: 0x0031_9e48,
-        f: ee::s10::MEM_PoolAlloc,
-    };
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // SNDSTRM_SetPan (0x3b7f60)

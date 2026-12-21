@@ -54,11 +54,6 @@ pub(crate) mod callee {
 
     // s10
 
-    pub const CBX_STRING_ALLOC_BUFFER: Callee = Callee {
-        addr: 0x0031_8040,
-        f: ee::s10::f_00318040,
-    };
-
     pub const EA_MEM_FREE: Callee = Callee {
         addr: 0x0031_7e98,
         f: ee::s10::f_00317e98,
@@ -109,16 +104,6 @@ pub(crate) fn low(c: &Cpu, reg: usize) -> u32 {
 #[inline]
 pub(crate) fn sp_2(c: &Cpu) -> u32 {
     c.g[SP][0] as u32
-}
-
-/// `gp + off` for a `gp`-relative global (the game's `gp` is in `c.g[GP]`).
-#[inline]
-pub(crate) fn gpo(c: &Cpu, off: i32) -> u32 {
-    if off >= 0 {
-        low(c, GP).wrapping_add(off as u32)
-    } else {
-        low(c, GP).wrapping_sub((-off) as u32)
-    }
 }
 
 /// `lw off(reg)`.

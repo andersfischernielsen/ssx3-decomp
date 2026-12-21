@@ -63,11 +63,6 @@ pub(crate) mod callee {
         f: ee::s00::Rider_SetTimedEvent,
     };
 
-    pub const MATH_DET3X3: Callee = Callee {
-        addr: 0x0031_b098,
-        f: ee::s10::Math_Det3x3,
-    };
-
     pub const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 
     pub const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -196,12 +191,6 @@ pub(crate) mod table {}
 #[inline(always)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
-}
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
 }
 
 // ---------------------------------------------------------------------------

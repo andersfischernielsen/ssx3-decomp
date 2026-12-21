@@ -44,11 +44,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const C_BX_STRING_COPY_BEFORE_WRITE: Callee = Callee {
-        addr: 0x0031_8120,
-        f: ee::s10::cBXString_CopyBeforeWrite,
-    };
-
     pub const RCMP_DECODER_RELEASE_CODEC: Callee = Callee {
         addr: 0x003b_0538,
         f: ee::s13::RCMP_DECODER_ReleaseCodec,
@@ -149,10 +144,7 @@ pub(crate) mod callee {
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
-pub(crate) mod addr {
-
-    pub const MEMSET: u32 = 0x003e_6448;
-}
+pub(crate) mod addr {}
 
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
@@ -271,25 +263,6 @@ pub fn script_engine_on_seq_start(c: &mut Cpu) {
         c.pc = ra;
         Ok(())
     });
-}
-
-/// `lw` at `reg + off`.
-#[inline(always)]
-pub(crate) fn lw_at_2(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr(r32(c, reg).wrapping_add(off)).lw(c)
-}
-
-/// `sw` at `reg + off`.
-#[inline(always)]
-pub(crate) fn sw_at(c: &mut Cpu, reg: usize, off: u32, v: u64) {
-    let a = r32(c, reg).wrapping_add(off);
-    c.sw(a, v);
-}
-
-/// `sx(x as u32)` of a register's low word.
-#[inline(always)]
-pub(crate) fn low(c: &Cpu, reg: usize) -> u64 {
-    sx(r32(c, reg))
 }
 
 // ---------------------------------------------------------------------------
@@ -3991,8 +3964,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Script engine.
 
-    pub(crate) const SEEDS_4: u32 = 150;
-
     /// Scrambled registers, the game's `gp`, the fake call hooks (for calls
     /// through pointer slots) and no forced unwind.
     pub(crate) fn base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
@@ -4058,8 +4029,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------- script
 
     // -------------------------------------------------------------- audio
-
-    pub(crate) const SEEDS_10: u32 = 20;
 
     // ------------------------------------------------------------ script engine
 

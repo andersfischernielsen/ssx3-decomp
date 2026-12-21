@@ -1057,12 +1057,6 @@ pub(crate) mod air_reverse {}
 
 // --------------------------------------------------- Rider_GetTrickSkillFactor
 
-/// `gp`-relative global address.
-#[inline]
-pub(crate) fn gp_at(c: &Cpu, off: i32) -> Addr {
-    Addr((c.g[GP][0] as u32).wrapping_add(off as u32))
-}
-
 // ---------------------------------------------------------------------------
 // Rider_IsOnGround_Wrapper (0x122cd0)
 

@@ -182,16 +182,6 @@ pub(crate) mod callee {
         f: ee::s01::ChaseCameraAlgorithm_ctor,
     };
 
-    pub const BXSTRING_ASSIGN_CSTR: Callee = Callee {
-        addr: 0x0031_84e8,
-        f: ee::s10::cBXString_assign_cstr,
-    };
-
-    pub const BXSTRING_CONCAT_IN_PLACE: Callee = Callee {
-        addr: 0x0031_8830,
-        f: ee::s10::cBXString_ConcatInPlace,
-    };
-
     /// Library entry points reached through the function table.
     pub const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 
@@ -206,8 +196,6 @@ pub(crate) mod callee {
     pub const SCE_MC_MKDIR: u32 = 0x0040_9e38;
 
     pub const SCE_MC_DELETE: u32 = 0x0040_aa68;
-
-    pub const STRLEN: u32 = 0x0041_6810;
 
     pub(crate) const PS2_GRAPHICS_MAN_EMIT_MODEL_MATRIX2: Callee = Callee {
         addr: 0x0037_e040,
@@ -405,40 +393,6 @@ pub(crate) fn sra32(x: u64, n: u32) -> u64 {
 #[inline(always)]
 pub(crate) fn srl32(x: u64, n: u32) -> u64 {
     sx((x as u32) >> n)
-}
-
-/// `lq gpr, from; sq gpr, to` (a quadword moved through a GPR).
-#[inline(always)]
-pub(crate) fn copy_q(c: &mut Cpu, gpr: usize, from: u32, to: u32) {
-    c.lq(gpr, from);
-    c.sq(gpr, to);
-}
-
-/// `lqc2 vf3, a; lqc2 vf4, b; vadd vf5, vf3, vf4; sqc2 vf5, out`.
-#[inline(always)]
-pub(crate) fn vadd(c: &mut Cpu, a: u32, b: u32, out: u32) {
-    c.lqc2(3, a);
-    c.lqc2(4, b);
-    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, out);
-}
-
-/// `lqc2 vf4, v; qmtc2 rt, vf3; vmulx vf5, vf4, vf3x; sqc2 vf5, out`:
-/// a vector scaled by the float bits the original left in GPR `rt`.
-#[inline(always)]
-pub(crate) fn vscale(c: &mut Cpu, v: u32, rt: usize, out: u32) {
-    c.lqc2(4, v);
-    c.qmtc2(rt, 3);
-    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-    c.sqc2(5, out);
-}
-
-/// The common epilogue tail: `addiu sp, sp, size; jr ra` with `ra` as it is.
-#[inline(always)]
-pub(crate) fn leave(c: &mut Cpu, size: u32) {
-    let ra = r32(c, RA);
-    c.g[SP][0] = sx(sp(c).wrapping_add(size));
-    c.pc = ra;
 }
 
 // ---------------------------------------------------------------------------
@@ -1084,12 +1038,6 @@ pub(crate) fn ir_point(c: &mut Cpu, frame: Frame) -> Flow {
 
 // ---------------------------------------------------------------------------
 // Emitter teardown.
-
-/// `addu reg, delta`: a vtable's adjusted `this`.
-#[inline(always)]
-pub(crate) fn this_with_delta(obj: u64, delta: u64) -> u64 {
-    abi::addu(obj, delta)
-}
 
 // ---------------------------------------------------------------------------
 // Graphics manager.
@@ -8267,14 +8215,6 @@ pub(crate) mod tests {
         clear(c, DATA + 0xb000, 0x100);
         c.bus.write32(gp_at(-0x1f04), DATA + 0xb000);
         r
-    }
-
-    /// A vtable_2 whose chosen slots are `{delta, FAKE+k}` entries.
-    pub(crate) fn vtable_2(c: &mut Cpu, at: u32, slots: &[(u32, i16, u32)]) {
-        for &(off, delta, target) in slots {
-            c.bus.write16(at + off, delta as u16);
-            c.bus.write32(at + off + 4, target);
-        }
     }
 
     // -------------------------------------------------- graphics manager

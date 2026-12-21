@@ -5604,38 +5604,8 @@ pub(crate) mod tests {
     /// The object most fixtures live at.
     pub(crate) const OBJ: u32 = DATA + 0x1000;
 
-    pub(crate) const OBJ2: u32 = DATA + 0x2000;
-
     pub(crate) fn w(c: &mut Cpu, at: u32, v: u32) {
         c.bus.write32(at, v);
-    }
-
-    /// The engine's size-class pool allocator: blocks up to 0x400 bytes come
-    /// from per-size free lists hanging off `gp + 0x2a60..0x2a84` when the
-    /// pools-ready flag at `gp + 0xdd8` is set.
-    pub(crate) fn pool_allocator(c: &mut Cpu) {
-        w(c, GAME_GP + 0xdd8, 0); // (re-written below as 1)
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),   // 8-byte blocks
-            (0x2a60, 0x2000),  // 16
-            (0x2a6c, 0x32000), // 32
-            (0x2a7c, 0x25800), // 64
-            (0x2a84, 0x25800), // 128
-            (0x2a78, 0x20000), // 256
-            (0x2a68, 0x20000), // 512
-        ];
-        let nodes = DATA + 0x28_000;
-        for (i, (slot_off, head)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            let base = nodes + 0x100 * i as u32;
-            for n in 0..4u32 {
-                let node = base + 0x40 * n;
-                w(c, node, if n == 3 { 0 } else { node + 0x40 });
-            }
-            c.bus.write32(pool + head, base);
-            w(c, GAME_GP + slot_off, pool);
-        }
     }
 
     // ------------------------------------------------------------- keyboard

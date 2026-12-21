@@ -93,34 +93,9 @@ pub(crate) mod callee {
         f: ee::s08::WorldTriggerManager_GetTriggerInfo,
     };
 
-    pub const MEM_GET_POOL_BLOCK_SIZE: Callee = Callee {
-        addr: 0x0031_a130,
-        f: ee::s10::MEM_GetPoolBlockSize,
-    };
-
-    pub const DL_HEAP_USABLE_SIZE: Callee = Callee {
-        addr: 0x0031_fbb8,
-        f: ee::s10::DLHeap_UsableSize,
-    };
-
-    pub const MEM_REPORT_POOL_STATS: Callee = Callee {
-        addr: 0x0031_a200,
-        f: ee::s10::MEM_ReportPoolStats,
-    };
-
     pub const TWSCRIPT_CACHE_RELOCATE: Callee = Callee {
         addr: 0x003a_ccd8,
         f: ee::s13::tWScriptCache_Relocate,
-    };
-
-    pub const EA_MUTEX_LOCK: Callee = Callee {
-        addr: 0x003e_5700,
-        f: ee::s14::EAMutex_Lock,
-    };
-
-    pub const EA_MUTEX_UNLOCK: Callee = Callee {
-        addr: 0x003e_5760,
-        f: ee::s14::EAMutex_Unlock,
     };
 
     pub const MEMSET: Callee = Callee {

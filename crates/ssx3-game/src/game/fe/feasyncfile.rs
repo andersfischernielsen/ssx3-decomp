@@ -445,11 +445,6 @@ pub(crate) mod callee {
 
     // Menu items (shard 9).
 
-    pub const OPERATOR_NEW_NAMED: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::f_00317e30,
-    };
-
     pub const CBX_STRING_ALLOC_COPY: Callee = Callee {
         addr: 0x0031_81e8,
         f: ee::s10::f_003181e8,
@@ -468,11 +463,6 @@ pub(crate) mod callee {
     pub const WORLD_CHUNK_RESOLVE_HOOK: Callee = Callee {
         addr: 0x003a_d230,
         f: ee::s13::f_003ad230,
-    };
-
-    pub const BX_STRING_ALLOC_BUFFER: Callee = Callee {
-        addr: 0x0031_8040,
-        f: ee::s10::f_00318040,
     };
 
     pub const WORLD_BLOCK_POOL_INIT: Callee = Callee {
@@ -1051,13 +1041,6 @@ pub(crate) fn lw_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
 pub(crate) fn sw_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
     let a = low_2(c, reg).wrapping_add(off);
     c.sw(a, v);
-}
-
-/// `sb off(reg)`.
-#[inline]
-pub(crate) fn sb_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
-    let a = low_2(c, reg).wrapping_add(off);
-    c.sb(a, v);
 }
 
 // ---------------------------------------------------------------------------
@@ -1898,12 +1881,6 @@ pub(crate) fn p_6(a: u64, off: u32) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Network front-end state machines.
-
-/// `addiu a, b, off` on a 64-bit register.
-#[inline(always)]
-pub(crate) fn sub(a: u64, off: u32) -> u64 {
-    sx((a as u32).wrapping_sub(off))
-}
 
 // ---------------------------------------------------------------------------
 // cFEStateLobbyMenu_EnterRoom (0x00001bd460).
@@ -36217,29 +36194,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- front end
-
-    /// The test world / race manager / BE_2 singleton live high in `DATA`.
-    pub(crate) const W: u32 = DATA + 0x3d_0000;
-
-    pub(crate) const RM: u32 = DATA + 0x3d_0100;
-
-    pub(crate) const BE_2: u32 = DATA + 0x3d_2000;
-
-    /// A machine with a plausible game `gp`: the BE_2 singleton, the world,
-    /// race manager and frame counter.
-    pub(crate) fn base_4(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = machine(c, seed, salt, 0);
-        c.bus.write32(GAME_GP - 0x1f04, BE_2);
-        c.bus.write32(GAME_GP - 0x1efc, 0);
-        c.bus.write32(GAME_GP - 0x848, W);
-        c.bus.write32(W + 0x84, RM);
-        c.bus.write32(RM + 0xc, DATA + 0x3d_0200);
-        c.bus.write32(DATA + 0x3d_0200 + 8, r.next_u32());
-        c.bus.write32(RM + 0x7c, 0);
-        c.bus.write32(RM + 0x64, 0);
-        c.bus.write32(RM + 0x84, 0);
-        r
-    }
 
     // ---------------------------------------------------------- front-end states
 

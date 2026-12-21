@@ -166,16 +166,6 @@ pub(crate) mod callee {
         f: ee::s07::f_0026ba68,
     };
 
-    pub const PATH_DATA_READ_VEC3: Callee = Callee {
-        addr: 0x0026_ba48,
-        f: ee::s07::f_0026ba48,
-    };
-
-    pub const PATH_DATA_READ_FLOAT_2: Callee = Callee {
-        addr: 0x0026_ba88,
-        f: ee::s07::f_0026ba88,
-    };
-
     pub const SONG_INSTANCE_GET_REQUEST_STATUS: Callee = Callee {
         addr: 0x002b_25c8,
         f: ee::s08::f_002b25c8,
@@ -15828,13 +15818,6 @@ pub(crate) mod tests {
     }
 
     // --------------------------------- SpeechSystem_ApplyEventContext
-
-    /// Gated slot replacements (the suite runs tests in parallel): a fake
-    /// runs only while this magic is in the machine's RAM, else the generated
-    /// body (the slot's default: the tests do not install the ports).
-    pub(crate) const OC329_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC329_MAGIC: u32 = 0x0c32_9f01;
 
     // -- BankMonitor_TimerKill -------------------------------------------
 

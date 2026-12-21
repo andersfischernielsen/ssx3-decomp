@@ -81,12 +81,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO;
 
-    /// `PathData_ReadFloat`.
-    pub const PATH_DATA_READ_FLOAT: u32 = 0x0026_ba88;
-
-    /// `EA_MemCopy`.
-    pub const EA_MEM_COPY: u32 = 0x003e_6574;
-
     /// `World_ResetSections`.
     pub const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
 

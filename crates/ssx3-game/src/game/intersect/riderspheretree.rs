@@ -3,7 +3,6 @@
 
 use crate::call::guest;
 
-use crate::guest::Addr;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -104,13 +103,6 @@ pub(crate) mod leaf {}
 
 // ---------------------------------------------------------------------------
 // RiderSphereTree_Scale (0x329b90)
-
-/// `sw reg, addr`.
-#[inline]
-pub(crate) fn sw_reg(c: &mut Cpu, addr: u32, reg: usize) {
-    let v = c.g[reg][0];
-    Addr(addr).sw(c, v);
-}
 
 // ---------------------------------------------------------------------------
 // CollHull_CollideTriangle (0x32f8f0)

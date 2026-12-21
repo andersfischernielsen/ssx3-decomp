@@ -3049,7 +3049,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::input::inputmap::tests::put_f32;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     #[test]
     fn multi_spline_modifier_v24_matches() {
@@ -3135,19 +3134,6 @@ pub(crate) mod tests {
     }
 
     // -------------------------------------------------- MultiSplineModifier_Update
-
-    /// Runs a guest function to completion as a setup step (returns v0).
-    pub(crate) fn oc259_run(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        const BACK: u32 = 0x0000_7770;
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3][i]][0] = *a;
-        }
-        c.g[RA][0] = BACK as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, BACK, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
 
     // ------------------------------------------------------ SplineModifier_Save
 

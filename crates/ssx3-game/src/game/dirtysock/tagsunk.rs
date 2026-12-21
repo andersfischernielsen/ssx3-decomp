@@ -493,40 +493,6 @@ pub(crate) mod callee {
     // s09
 
     // s10
-    pub const MEM_REPORT_POOL_STAT0: Callee = Callee {
-        addr: 0x0032_0518,
-        f: ee::s10::f_00320518,
-    };
-
-    pub const MEM_REPORT_POOL_STAT1: Callee = Callee {
-        addr: 0x0032_0520,
-        f: ee::s10::f_00320520,
-    };
-
-    pub const MEM_REPORT_POOL_STAT2: Callee = Callee {
-        addr: 0x0032_0528,
-        f: ee::s10::f_00320528,
-    };
-
-    pub const MEM_REPORT_POOL_STAT3: Callee = Callee {
-        addr: 0x0032_0530,
-        f: ee::s10::f_00320530,
-    };
-
-    pub const MEM_REPORT_POOL_STAT4: Callee = Callee {
-        addr: 0x0032_0538,
-        f: ee::s10::f_00320538,
-    };
-
-    pub const MEM_REPORT_POOL_STAT5: Callee = Callee {
-        addr: 0x0032_0540,
-        f: ee::s10::f_00320540,
-    };
-
-    pub const MEM_REPORT_POOL_STAT6: Callee = Callee {
-        addr: 0x0032_0548,
-        f: ee::s10::f_00320548,
-    };
 
     // Fixed cross-shard `call_indirect` targets.
 
@@ -1078,11 +1044,6 @@ pub(crate) mod callee {
     pub const USTR_COPY: Callee = Callee {
         addr: 0x002c_2508,
         f: ee::s08::f_002c2508,
-    };
-
-    pub const NET_EVENT_DTOR: Callee = Callee {
-        addr: 0x0026_7e18,
-        f: ee::s07::f_00267e18,
     };
 }
 
