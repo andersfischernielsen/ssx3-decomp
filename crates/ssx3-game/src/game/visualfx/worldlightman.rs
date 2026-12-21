@@ -830,7 +830,6 @@ pub(crate) mod tests {
     use crate::difftest::check;
 
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::ptr;
 
     use crate::difftest::fill;
     use crate::difftest::put_vec;
@@ -840,23 +839,9 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::ai::aianimeventmap::tests::alloc_setup;
-
     use ssx3_ee as ee;
 
     // ------------------------------------------------------------ lights
-
-    /// A deleting-destructor case: a random object pointer, both values of the
-    /// delete flag, and a real `operator delete` (with the allocator mutex
-    /// taken) that may unwind at the fake's call index.
-    pub(crate) fn dtor_case(generated: GuestFn, hand: GuestFn, salt: u64) {
-        check(generated, hand, 40, &|c, seed| {
-            let mut r = machine(c, seed, salt, 1);
-            alloc_setup(c, &mut r);
-            c.g[A0][0] = ptr(&mut r) as u64;
-            c.g[A1][0] = (seed % 2) as u64;
-        });
-    }
 
     // ------------------------------------------------------------- leaves
 

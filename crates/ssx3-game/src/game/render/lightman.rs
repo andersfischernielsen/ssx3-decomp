@@ -1,7 +1,6 @@
 //! `src/render/lightman.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 
 use crate::call::call_ptr;
@@ -2114,22 +2113,6 @@ pub fn tex_man_swizzle_t8(c: &mut Cpu) {
         c.pc = t;
         return Ok(());
     })
-}
-
-/// `c.lwc1 f<fd>, 0(addr)`: loads a float into FPU register `fd` and returns it.
-#[inline]
-pub(crate) fn load_fpr(c: &mut Cpu, fd: usize, addr: u32) -> FpuF32 {
-    let v = Addr(addr).read_fpu(c);
-    abi::set_fpr(c, fd, v);
-    v
-}
-
-/// `c.eq.s a, b`: the compare result, latched in the FCC bit.
-#[inline]
-pub(crate) fn eq_s_latched(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
-    let eq = a.eq_s(b);
-    abi::set_fcc(c, eq);
-    eq
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ pub(crate) use crate::game::ai::rider::p;
 pub(crate) use crate::game::visualfx::boardtrailfx::add32 as add32_2;
 pub(crate) use crate::game::visualfx::boardtrailfx::shl32_2;
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -76,11 +76,7 @@ pub(crate) mod g {}
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
 pub(crate) mod table {
 
-    pub const DELETE: u32 = 0x0031_7e50;
-
     pub const EA_MEM_FREE: u32 = 0x0031_7e98;
-
-    pub const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 
     pub const STR_HASH: u32 = 0x0031_7670;
 }
@@ -137,19 +133,6 @@ pub(crate) mod cruise {
 
 // ---------------------------------------------------------------------------
 // AI path progress.
-
-/// FPU register `n`.
-#[inline(always)]
-pub(crate) fn fr_2(c: &Cpu, n: usize) -> FpuF32 {
-    FpuF32(c.f[n])
-}
-
-/// `fN = v`.
-#[inline(always)]
-pub(crate) fn setf_2(c: &mut Cpu, n: usize, v: FpuF32) -> FpuF32 {
-    c.f[n] = v.0;
-    v
-}
 
 // 6.2831855
 

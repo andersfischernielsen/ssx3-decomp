@@ -26,6 +26,17 @@ use ssx3_ee_rt::Cpu;
 
 type R<T> = Result<T, Unwound>;
 
+/// Host hook around one child's render (`menu_layout::part` + `menu_flakes::icon`
+/// in `ssx3-game`): the returned guard lives while the child draws.
+pub type GroupChildHook = fn(&mut Cpu, u32, f32, f32) -> Box<dyn std::any::Any>;
+
+static GROUP_CHILD_HOOK: std::sync::OnceLock<GroupChildHook> = std::sync::OnceLock::new();
+
+/// Installs the [`GroupChildHook`] (once; later calls are ignored).
+pub fn set_group_child_hook(hook: GroupChildHook) {
+    let _ = GROUP_CHILD_HOOK.set(hook);
+}
+
 // --- Guest functions still called by address. --------------------------------------------------
 
 /// `UIList_ctor(list)`.
@@ -875,6 +886,7 @@ pub fn c_ui_group_render(c: &mut Cpu, this: u32, x: FpuF32, y: FpuF32) -> R<()> 
     if node == 0 {
         return Ok(());
     }
+    let hook = GROUP_CHILD_HOOK.get().copied();
     loop {
         let flags = c.lw((node as u32).wrapping_add(OBJ_FLAGS14)) as u32;
         if (flags >> 6) & 1 != 0 {
@@ -887,6 +899,7 @@ pub fn c_ui_group_render(c: &mut Cpu, this: u32, x: FpuF32, y: FpuF32) -> R<()> 
             let func = c.lw(vt.wrapping_add(VT_RENDER_2D + 4)) as u32;
             c.f[12] = fx.0;
             c.f[13] = fy.0;
+            let _hook = hook.map(|hook| hook(c, node as u32, fx.to_f32(), fy.to_f32()));
             call_guest(c, func, &[addr_arg((node as u32).wrapping_add(delta))])?;
         }
         node = c.lw((node as u32).wrapping_add(0x4));

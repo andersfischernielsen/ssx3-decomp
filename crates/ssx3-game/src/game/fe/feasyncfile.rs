@@ -445,11 +445,6 @@ pub(crate) mod callee {
 
     // Menu items (shard 9).
 
-    pub const OPERATOR_NEW_NAMED: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::f_00317e30,
-    };
-
     pub const CBX_STRING_ALLOC_COPY: Callee = Callee {
         addr: 0x0031_81e8,
         f: ee::s10::f_003181e8,
@@ -463,31 +458,6 @@ pub(crate) mod callee {
     pub const CBX_STRING_DTOR: Callee = Callee {
         addr: 0x0031_8260,
         f: ee::s10::f_00318260,
-    };
-
-    pub const WORLD_CHUNK_RESOLVE_HOOK: Callee = Callee {
-        addr: 0x003a_d230,
-        f: ee::s13::f_003ad230,
-    };
-
-    pub const BX_STRING_ALLOC_BUFFER: Callee = Callee {
-        addr: 0x0031_8040,
-        f: ee::s10::f_00318040,
-    };
-
-    pub const WORLD_BLOCK_POOL_INIT: Callee = Callee {
-        addr: 0x003a_7598,
-        f: ee::s13::f_003a7598,
-    };
-
-    pub const WORLD_MEMMAN_CREATE_SECTION_ALLOCATOR: Callee = Callee {
-        addr: 0x003a_7b18,
-        f: ee::s13::f_003a7b18,
-    };
-
-    pub const SECTION_TABLE_CTOR: Callee = Callee {
-        addr: 0x003a_7c88,
-        f: ee::s13::f_003a7c88,
     };
 
     pub const CAMERA_TRIGGER_LIST_CTOR: Callee = Callee {
@@ -518,8 +488,6 @@ pub(crate) mod callee {
 
     pub const STRCMP: u32 = 0x0041_65a8;
 
-    pub const WORLD_CACHE_STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
-
     pub const VSPRINTF: u32 = 0x0041_86c8;
 
     pub const LOBBY_MAN_SEND_DECLINE: Callee = Callee {
@@ -535,11 +503,6 @@ pub(crate) mod callee {
     pub const WORLD_TRIGGER_IS_FLAG4: Callee = Callee {
         addr: 0x002b_67d8,
         f: ee::s08::f_002b67d8,
-    };
-
-    pub const WORLD_CACHE_IS_HULL_FREE: Callee = Callee {
-        addr: 0x003a_8638,
-        f: ee::s13::f_003a8638,
     };
 
     // `call_indirect` targets the generator left as table calls.
@@ -590,22 +553,9 @@ pub(crate) mod callee {
         f: ee::s15::f_004187c0,
     };
 
-    /// The engine allocator (`cMemMan_alloc`), reached as a table call.
-    pub const MALLOC: u32 = 0x0031_7d70;
-
     pub const VEC3_MAX_COMPONENT: Callee = Callee {
         addr: 0x0017_31c0,
         f: ee::s02::Vec3_MaxComponent,
-    };
-
-    pub const WORLD_CACHE_CTOR: Callee = Callee {
-        addr: 0x003a_7dd0,
-        f: ee::s13::cWorldCache_ctor,
-    };
-
-    pub const WSCRIPT_CACHE_CTOR: Callee = Callee {
-        addr: 0x003a_c7c8,
-        f: ee::s13::cWScriptCache_ctor,
     };
 
     pub const CAMERA_TRIGGER_MAN_FREE_TRIGGERS: Callee = Callee {
@@ -1051,13 +1001,6 @@ pub(crate) fn lw_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
 pub(crate) fn sw_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
     let a = low_2(c, reg).wrapping_add(off);
     c.sw(a, v);
-}
-
-/// `sb off(reg)`.
-#[inline]
-pub(crate) fn sb_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
-    let a = low_2(c, reg).wrapping_add(off);
-    c.sb(a, v);
 }
 
 // ---------------------------------------------------------------------------
@@ -1899,12 +1842,6 @@ pub(crate) fn p_6(a: u64, off: u32) -> u32 {
 // ---------------------------------------------------------------------------
 // Network front-end state machines.
 
-/// `addiu a, b, off` on a 64-bit register.
-#[inline(always)]
-pub(crate) fn sub(a: u64, off: u32) -> u64 {
-    sx((a as u32).wrapping_sub(off))
-}
-
 // ---------------------------------------------------------------------------
 // cFEStateLobbyMenu_EnterRoom (0x00001bd460).
 
@@ -2015,12 +1952,6 @@ pub fn ps2_sound_manager_init(c: &mut Cpu) {
 #[inline(always)]
 pub(crate) fn p_7(a: u64, off: u32) -> u32 {
     (a as u32).wrapping_add(off)
-}
-
-/// `self->field` for a word field.
-#[inline(always)]
-pub(crate) fn lw_9(c: &mut Cpu, base: u64, off: u32) -> u64 {
-    Addr(p_7(base, off)).lw(c)
 }
 
 /// `self->field = v` for a word field.
@@ -36217,29 +36148,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- front end
-
-    /// The test world / race manager / BE_2 singleton live high in `DATA`.
-    pub(crate) const W: u32 = DATA + 0x3d_0000;
-
-    pub(crate) const RM: u32 = DATA + 0x3d_0100;
-
-    pub(crate) const BE_2: u32 = DATA + 0x3d_2000;
-
-    /// A machine with a plausible game `gp`: the BE_2 singleton, the world,
-    /// race manager and frame counter.
-    pub(crate) fn base_4(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = machine(c, seed, salt, 0);
-        c.bus.write32(GAME_GP - 0x1f04, BE_2);
-        c.bus.write32(GAME_GP - 0x1efc, 0);
-        c.bus.write32(GAME_GP - 0x848, W);
-        c.bus.write32(W + 0x84, RM);
-        c.bus.write32(RM + 0xc, DATA + 0x3d_0200);
-        c.bus.write32(DATA + 0x3d_0200 + 8, r.next_u32());
-        c.bus.write32(RM + 0x7c, 0);
-        c.bus.write32(RM + 0x64, 0);
-        c.bus.write32(RM + 0x84, 0);
-        r
-    }
 
     // ---------------------------------------------------------- front-end states
 

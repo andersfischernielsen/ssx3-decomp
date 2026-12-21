@@ -1,35 +1,13 @@
 //! `src/be/bedbprofile.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Callee;
-
-use ssx3_ee as ee;
-
 use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 /// Direct-call targets (dossier callees, found by address in `generated/ee`).
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const SHP_NORMALIZE_BPP: Callee = Callee {
-        addr: 0x003b_2528,
-        f: ee::s13::SHP_NormalizeBpp,
-    };
-
-    pub const SHP_CALC_IMAGE_SIZE: Callee = Callee {
-        addr: 0x003b_2558,
-        f: ee::s13::SHP_CalcImageSize,
-    };
-
-    pub const SHP_PALETTE_ENTRIES_FOR_BPP: Callee = Callee {
-        addr: 0x003b_2688,
-        f: ee::s13::SHP_PaletteEntriesForBpp,
-    };
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // BE_TestCharProfileFlag (bedbprofile.cpp).

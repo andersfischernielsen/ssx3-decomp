@@ -36,22 +36,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 // Callees.
 
 pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const SECTION_ALLOCATOR_CTOR: Callee = Callee {
-        addr: 0x003a_77b0,
-        f: ee::s13::SectionAllocator_ctor,
-    };
-
-    pub const RIDER_CLEAR_NEARBY_LIGHTS: Callee = Callee {
-        addr: 0x0012_2658,
-        f: ee::s00::Rider_ClearNearbyLights,
-    };
 
     // Cross-shard calls the generator emitted as `call_indirect` (direct
     // `jal`s whose target lives in another shard).
-    pub const EA_MEM_ALLOC_NAMED_3: u32 = 0x0031_7d70;
 
     pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
 
@@ -85,12 +72,6 @@ pub(crate) mod addr {}
 #[inline(always)]
 pub(crate) fn gw(c: &Cpu, off: i32) -> u32 {
     abi::r32(c, GP).wrapping_add(off as u32)
-}
-
-/// `lw` (sign-extended) from a 32-bit address.
-#[inline(always)]
-pub(crate) fn lw_at_3(c: &mut Cpu, a: u32) -> u64 {
-    Addr(a).lw(c)
 }
 
 // ---------------------------------------------------------------------------
@@ -387,19 +368,6 @@ pub(crate) mod tests {
     // Game state / mode dispatch.
 
     // -------------------------------------------------------- game states
-
-    pub(crate) const SEEDS_5: u32 = 100;
-
-    /// Scrambled machine with the two singletons every game path expects: a
-    /// non-null BELibrary (so it never builds itself) and a dummy world.
-    pub(crate) fn base_3(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let mut r = machine(c, seed, salt, calls);
-        c.bus.write32(GAME_GP - 0x1f04, DATA + 0xa000);
-        c.bus.write32(GAME_GP - 0x848, DATA + 0x9000);
-        c.bus.write32(DATA + 0x9000 + 0x84, DATA + 0x9400);
-        r.next_u32();
-        r
-    }
 
     // ------------------------------------------------------------------
     // Game state / world.

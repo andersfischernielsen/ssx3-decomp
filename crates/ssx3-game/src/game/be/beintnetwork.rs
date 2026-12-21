@@ -1,10 +1,6 @@
 //! `src/be/beintnetwork.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Callee;
-
-use ssx3_ee as ee;
-
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -14,15 +10,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Callees (direct calls, same shard or cross-shard through the table).
 
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const PATH_QUERY_EVENTS: Callee = Callee {
-        addr: 0x0026_aa80,
-        f: ee::s07::Path_QueryEvents,
-    };
-}
+pub(crate) mod callee {}
 
 // D_0045A280
 

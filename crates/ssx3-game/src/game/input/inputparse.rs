@@ -90,13 +90,6 @@ pub(crate) fn o406_lw(c: &mut Cpu, reg: usize, off: u32) -> u64 {
     c.lw(a)
 }
 
-/// `sw` through a register: `*(reg + off) = val_reg`.
-pub(crate) fn o406_sw(c: &mut Cpu, reg: usize, off: u32, val_reg: usize) {
-    let a = (c.g[reg][0] as u32).wrapping_add(off);
-    let v = c.g[val_reg][0];
-    c.sw(a, v);
-}
-
 // ----------------------------------------------- InputParser_ParseLogicalAnd
 
 // ------------------------------------------------ InputParser_ParseLogicalOr

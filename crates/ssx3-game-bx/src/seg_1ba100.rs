@@ -1,0 +1,1511 @@
+//! `seg_1ba100` (BX library), native: the audio log stub, the two speech-host getters, the
+//! world-painter data relocation and section resolve, the in-game data equality compares, and
+//! the lighting/weather default initialisers.
+//!
+//! The world-painter records and `cWorldPainterSection` stay in guest RAM at their real layouts
+//! and are reached through the named offsets below (mirroring the C++ field names). Calls into
+//! code that is still register-level (`QuadTree_InitFreeList`, `WPData_Relocate`, `EA_MemFree`)
+//! stay `gcall` calls by address with whole 64-bit argument lanes, so the call logs match the
+//! generated bodies' (same-unit calls included). Floats compare through [`FpuF32::eq_s`] in the
+//! PS2 `c.eq.s` total order; the default initialisers store the literal bit patterns.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (including
+//! `Audio_DebugPrintf`'s private 0x80-byte spill frame, whose only writes are to its own dead
+//! frame), stale argument registers for callees that ignore them, and stale FPU/FCC leftovers.
+//! Kernel services: none.
+
+use crate::abi::{arg, ret, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+/// `QuadTree_InitFreeList(tree)` (0x2c17c0).
+const QUAD_TREE_INIT_FREE_LIST: u32 = 0x002c_17c0;
+/// `WPData_Relocate(data)` (0x2baf08, same unit; called by address).
+const WP_DATA_RELOCATE: u32 = 0x002b_af08;
+/// `EA_MemFree(ptr)` (0x317e98).
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+
+// --- Guest data and offsets. -------------------------------------------------------------------
+
+/// `tWPInGameData` base word (`m_wpTravelDistance`).
+const WPIGD_BASE_WORD: u32 = 0x00;
+
+/// `cWorldPainterSection` fields: state halfword at +0, streamed/keep halfword at +2, header
+/// pointer at +8. The header starts with its magic (0x10), record count and offset array.
+const WP_STATE: u32 = 0x00;
+const WP_STREAMED: u32 = 0x02;
+const WP_HEADER: u32 = 0x08;
+const WP_HEADER_MAGIC: u32 = 0x10;
+const WP_HEADER_COUNT: u32 = 0x04;
+const WP_HEADER_ENTRIES: u32 = 0x08;
+const WP_ENTRY_STRIDE: u32 = 4;
+const SECTION_RESOLVED: u64 = 3;
+
+/// `WPData_Relocate` record: head offset at +0, record count at +4, record-array offset at +8;
+/// the array is a sequence of 8-byte records whose word at +4 is a -1 sentinel or an offset.
+const WP_RELOC_HEAD: u32 = 0x00;
+const WP_RELOC_COUNT: u32 = 0x04;
+const WP_RELOC_ARRAY: u32 = 0x08;
+const WP_RELOC_WORD: u32 = 0x04;
+const WP_RELOC_STRIDE: u32 = 8;
+
+/// `tWPInGameData_MusicTrigger` and `tWPData_MusicTrigger`.
+const IG_MUSIC_TRIGGER_TYPE: u32 = 0x08;
+const IG_MUSIC_TRIGGER_VALUE: u32 = 0x10;
+const DATA_MUSIC_TRIGGER_TYPE: u32 = 0x04;
+const DATA_MUSIC_TRIGGER_VALUE: u32 = 0x08;
+
+/// `tWPInGameData_Camera` and `tWPData_Camera`.
+const IG_CAMERA_DRAW_DISTANCE: u32 = 0x08;
+const DATA_CAMERA_DRAW_DISTANCE: u32 = 0x04;
+
+/// `tWPInGameData_Fog` and `tWPData_Fog`.
+const IG_FOG_DENSITY: u32 = 0x08;
+const IG_FOG_NEAR: u32 = 0x10;
+const IG_FOG_FAR: u32 = 0x18;
+const IG_FOG_COLOUR_R: u32 = 0x20;
+const IG_FOG_COLOUR_G: u32 = 0x28;
+const IG_FOG_COLOUR_B: u32 = 0x30;
+const DATA_FOG_DENSITY: u32 = 0x04;
+const DATA_FOG_NEAR: u32 = 0x08;
+const DATA_FOG_FAR: u32 = 0x0c;
+const DATA_FOG_COLOUR_R: u32 = 0x10;
+const DATA_FOG_COLOUR_G: u32 = 0x14;
+const DATA_FOG_COLOUR_B: u32 = 0x18;
+
+/// `tWPInGameData_LightGlow` and `tWPData_LightGlow`.
+const IG_LIGHT_GLOW_CUTOFF: u32 = 0x08;
+const IG_LIGHT_GLOW_CUTOFF_SCALE: u32 = 0x10;
+const IG_LIGHT_GLOW_COPY_INTENSITY: u32 = 0x18;
+const IG_LIGHT_GLOW_SOURCE_INTENSITY: u32 = 0x20;
+const IG_LIGHT_GLOW_FRAME_INTENSITY: u32 = 0x28;
+const IG_LIGHT_GLOW_BLEND2: u32 = 0x30;
+const IG_LIGHT_GLOW_BLEND3: u32 = 0x38;
+const DATA_LIGHT_GLOW_CUTOFF: u32 = 0x04;
+const DATA_LIGHT_GLOW_CUTOFF_SCALE: u32 = 0x08;
+const DATA_LIGHT_GLOW_COPY_INTENSITY: u32 = 0x0c;
+const DATA_LIGHT_GLOW_SOURCE_INTENSITY: u32 = 0x10;
+const DATA_LIGHT_GLOW_FRAME_INTENSITY: u32 = 0x14;
+const DATA_LIGHT_GLOW_BLEND2: u32 = 0x18;
+const DATA_LIGHT_GLOW_BLEND3: u32 = 0x1c;
+
+/// `tWPInGameData_ScreenTint` and `tWPData_ScreenTint`.
+const IG_SCREEN_TINT_SCALE_R: u32 = 0x08;
+const IG_SCREEN_TINT_SCALE_G: u32 = 0x10;
+const IG_SCREEN_TINT_SCALE_B: u32 = 0x18;
+const IG_SCREEN_TINT_OFFSET_R: u32 = 0x20;
+const IG_SCREEN_TINT_OFFSET_G: u32 = 0x28;
+const IG_SCREEN_TINT_OFFSET_B: u32 = 0x30;
+const DATA_SCREEN_TINT_SCALE_R: u32 = 0x04;
+const DATA_SCREEN_TINT_SCALE_G: u32 = 0x08;
+const DATA_SCREEN_TINT_SCALE_B: u32 = 0x0c;
+const DATA_SCREEN_TINT_OFFSET_R: u32 = 0x10;
+const DATA_SCREEN_TINT_OFFSET_G: u32 = 0x14;
+const DATA_SCREEN_TINT_OFFSET_B: u32 = 0x18;
+
+/// `tWPInGameData_SkyBox` and `tWPData_SkyBox`.
+const IG_SKY_BOX_ROTATION: u32 = 0x08;
+const DATA_SKY_BOX_ROTATION: u32 = 0x04;
+
+/// `tWPInGameData_Sun` and `tWPData_Sun`.
+const IG_SUN_PITCH_OFFSET: u32 = 0x08;
+const IG_SUN_YAW_OFFSET: u32 = 0x10;
+const IG_SUN_COLOUR_R: u32 = 0x18;
+const IG_SUN_COLOUR_G: u32 = 0x20;
+const IG_SUN_COLOUR_B: u32 = 0x28;
+const IG_SUN_INTENSITY: u32 = 0x30;
+const IG_SUN_TYPE: u32 = 0x38;
+const IG_SUN_LENS_INTENSITY: u32 = 0x40;
+const IG_SUN_RADIUS: u32 = 0x48;
+const DATA_SUN_PITCH_OFFSET: u32 = 0x04;
+const DATA_SUN_YAW_OFFSET: u32 = 0x08;
+const DATA_SUN_COLOUR_R: u32 = 0x0c;
+const DATA_SUN_COLOUR_G: u32 = 0x10;
+const DATA_SUN_COLOUR_B: u32 = 0x14;
+const DATA_SUN_INTENSITY: u32 = 0x18;
+const DATA_SUN_TYPE: u32 = 0x1c;
+const DATA_SUN_LENS_INTENSITY: u32 = 0x20;
+const DATA_SUN_RADIUS: u32 = 0x24;
+
+/// `tWPInGameData_Surface` and `tWPData_Surface`.
+const IG_SURFACE_DENSITY: u32 = 0x08;
+const DATA_SURFACE_DENSITY: u32 = 0x04;
+
+/// `tWPInGameData_Weather` and `tWPData_Weather`.
+const IG_WEATHER_SNOW_INTENSITY: u32 = 0x08;
+const IG_WEATHER_FLAKE_SIZE: u32 = 0x10;
+const IG_WEATHER_WIND_INTENSITY: u32 = 0x18;
+const IG_WEATHER_WIND_ROTATION: u32 = 0x20;
+const IG_WEATHER_PLAYER_WIND_INTENSITY: u32 = 0x28;
+const IG_WEATHER_TEMPERATURE: u32 = 0x30;
+const IG_WEATHER_SNOW_FLURRIES: u32 = 0x38;
+const IG_WEATHER_SNOW_GRAVITY: u32 = 0x40;
+const IG_WEATHER_SNOW_FLUFF_INTENSITY: u32 = 0x48;
+const IG_WEATHER_SNOW_FLUFF_WIND_INTENSITY: u32 = 0x50;
+const IG_WEATHER_LIGHTNING_CHANCE: u32 = 0x58;
+const IG_WEATHER_SNOW_FLAKE_COLOUR_A: u32 = 0x60;
+const IG_WEATHER_SNOW_FLAKE_COLOUR_R: u32 = 0x68;
+const IG_WEATHER_SNOW_FLAKE_COLOUR_G: u32 = 0x70;
+const IG_WEATHER_SNOW_FLAKE_COLOUR_B: u32 = 0x78;
+const IG_WEATHER_SNOW_FLUFF_COLOUR_A: u32 = 0x80;
+const IG_WEATHER_SNOW_FLUFF_COLOUR_R: u32 = 0x88;
+const IG_WEATHER_SNOW_FLUFF_COLOUR_G: u32 = 0x90;
+const IG_WEATHER_SNOW_FLUFF_COLOUR_B: u32 = 0x98;
+const DATA_WEATHER_SNOW_INTENSITY: u32 = 0x04;
+const DATA_WEATHER_FLAKE_SIZE: u32 = 0x08;
+const DATA_WEATHER_WIND_INTENSITY: u32 = 0x0c;
+const DATA_WEATHER_WIND_ROTATION: u32 = 0x10;
+const DATA_WEATHER_PLAYER_WIND_INTENSITY: u32 = 0x14;
+const DATA_WEATHER_TEMPERATURE: u32 = 0x18;
+const DATA_WEATHER_SNOW_FLURRIES: u32 = 0x1c;
+const DATA_WEATHER_SNOW_GRAVITY: u32 = 0x20;
+const DATA_WEATHER_SNOW_FLUFF_INTENSITY: u32 = 0x24;
+const DATA_WEATHER_SNOW_FLUFF_WIND_INTENSITY: u32 = 0x28;
+const DATA_WEATHER_LIGHTNING_CHANCE: u32 = 0x2c;
+const DATA_WEATHER_SNOW_FLAKE_COLOUR_A: u32 = 0x30;
+const DATA_WEATHER_SNOW_FLAKE_COLOUR_R: u32 = 0x34;
+const DATA_WEATHER_SNOW_FLAKE_COLOUR_G: u32 = 0x38;
+const DATA_WEATHER_SNOW_FLAKE_COLOUR_B: u32 = 0x3c;
+const DATA_WEATHER_SNOW_FLUFF_COLOUR_A: u32 = 0x40;
+const DATA_WEATHER_SNOW_FLUFF_COLOUR_R: u32 = 0x44;
+const DATA_WEATHER_SNOW_FLUFF_COLOUR_G: u32 = 0x48;
+const DATA_WEATHER_SNOW_FLUFF_COLOUR_B: u32 = 0x4c;
+
+/// `tWPInGameData_Danger` and `tWPData_Danger`.
+const IG_DANGER_LEVEL: u32 = 0x08;
+const IG_DANGER_POINT_RATE: u32 = 0x10;
+const DATA_DANGER_LEVEL: u32 = 0x04;
+const DATA_DANGER_POINT_RATE: u32 = 0x08;
+
+/// `tWPInGameData_Lighting` name fields, scalar fields, the gp-relative null name at
+/// `D_004A53D0` (`gp + 0x22e0`, generated as `ldl/ldr` at +0x22e7/+0x22e0) and the literal
+/// constants.
+const LIGHTING_LIGHT_NAME: u32 = 0x08;
+const LIGHTING_SHADOW_NAME: u32 = 0x18;
+const LIGHTING_TUNNEL_NAME: u32 = 0x28;
+const LIGHTING_OBJECT_NAME: u32 = 0x38;
+const LIGHTING_AMBIENT_OFFSET: u32 = 0x48;
+const LIGHTING_RIM_OFFSET: u32 = 0x50;
+const GP_NULL_NAME: u32 = 0x22e0;
+const F32_0_75: u32 = 0x3f40_0000;
+
+/// `tWPInGameData_Weather` gp-relative fog default (`gp - 0x4290`) and literal constants.
+const GP_WEATHER_FOG_LITERAL: u32 = 0x4290;
+const F32_6: u32 = 0x40c0_0000;
+const F32_10: u32 = 0x4120_0000;
+
+/// A compared field: either a PS2 float compare (`c.eq.s`) or a word compare, with the
+/// `tWPInGameData_*` offset first and the `tWPData_*` offset second.
+#[derive(Clone, Copy)]
+enum CompareField {
+    Float(u32, u32),
+    Word(u32, u32),
+}
+
+use CompareField::{Float, Word};
+
+const MUSIC_TRIGGER_FIELDS: [CompareField; 2] = [
+    Word(IG_MUSIC_TRIGGER_TYPE, DATA_MUSIC_TRIGGER_TYPE),
+    Word(IG_MUSIC_TRIGGER_VALUE, DATA_MUSIC_TRIGGER_VALUE),
+];
+
+const CAMERA_FIELDS: [CompareField; 1] =
+    [Float(IG_CAMERA_DRAW_DISTANCE, DATA_CAMERA_DRAW_DISTANCE)];
+
+const FOG_FIELDS: [CompareField; 6] = [
+    Float(IG_FOG_DENSITY, DATA_FOG_DENSITY),
+    Float(IG_FOG_NEAR, DATA_FOG_NEAR),
+    Float(IG_FOG_FAR, DATA_FOG_FAR),
+    Float(IG_FOG_COLOUR_R, DATA_FOG_COLOUR_R),
+    Float(IG_FOG_COLOUR_G, DATA_FOG_COLOUR_G),
+    Float(IG_FOG_COLOUR_B, DATA_FOG_COLOUR_B),
+];
+
+const LIGHT_GLOW_FIELDS: [CompareField; 7] = [
+    Float(IG_LIGHT_GLOW_CUTOFF, DATA_LIGHT_GLOW_CUTOFF),
+    Float(IG_LIGHT_GLOW_CUTOFF_SCALE, DATA_LIGHT_GLOW_CUTOFF_SCALE),
+    Float(IG_LIGHT_GLOW_COPY_INTENSITY, DATA_LIGHT_GLOW_COPY_INTENSITY),
+    Float(
+        IG_LIGHT_GLOW_SOURCE_INTENSITY,
+        DATA_LIGHT_GLOW_SOURCE_INTENSITY,
+    ),
+    Float(
+        IG_LIGHT_GLOW_FRAME_INTENSITY,
+        DATA_LIGHT_GLOW_FRAME_INTENSITY,
+    ),
+    Float(IG_LIGHT_GLOW_BLEND2, DATA_LIGHT_GLOW_BLEND2),
+    Float(IG_LIGHT_GLOW_BLEND3, DATA_LIGHT_GLOW_BLEND3),
+];
+
+const SCREEN_TINT_FIELDS: [CompareField; 6] = [
+    Float(IG_SCREEN_TINT_SCALE_R, DATA_SCREEN_TINT_SCALE_R),
+    Float(IG_SCREEN_TINT_SCALE_G, DATA_SCREEN_TINT_SCALE_G),
+    Float(IG_SCREEN_TINT_SCALE_B, DATA_SCREEN_TINT_SCALE_B),
+    Float(IG_SCREEN_TINT_OFFSET_R, DATA_SCREEN_TINT_OFFSET_R),
+    Float(IG_SCREEN_TINT_OFFSET_G, DATA_SCREEN_TINT_OFFSET_G),
+    Float(IG_SCREEN_TINT_OFFSET_B, DATA_SCREEN_TINT_OFFSET_B),
+];
+
+const SKY_BOX_FIELDS: [CompareField; 1] = [Float(IG_SKY_BOX_ROTATION, DATA_SKY_BOX_ROTATION)];
+
+const SUN_FIELDS: [CompareField; 9] = [
+    Float(IG_SUN_PITCH_OFFSET, DATA_SUN_PITCH_OFFSET),
+    Float(IG_SUN_YAW_OFFSET, DATA_SUN_YAW_OFFSET),
+    Float(IG_SUN_COLOUR_R, DATA_SUN_COLOUR_R),
+    Float(IG_SUN_COLOUR_G, DATA_SUN_COLOUR_G),
+    Float(IG_SUN_COLOUR_B, DATA_SUN_COLOUR_B),
+    Float(IG_SUN_INTENSITY, DATA_SUN_INTENSITY),
+    Word(IG_SUN_TYPE, DATA_SUN_TYPE),
+    Float(IG_SUN_LENS_INTENSITY, DATA_SUN_LENS_INTENSITY),
+    Float(IG_SUN_RADIUS, DATA_SUN_RADIUS),
+];
+
+const SURFACE_FIELDS: [CompareField; 1] = [Float(IG_SURFACE_DENSITY, DATA_SURFACE_DENSITY)];
+
+const WEATHER_FIELDS: [CompareField; 19] = [
+    Float(IG_WEATHER_SNOW_INTENSITY, DATA_WEATHER_SNOW_INTENSITY),
+    Float(IG_WEATHER_FLAKE_SIZE, DATA_WEATHER_FLAKE_SIZE),
+    Float(IG_WEATHER_WIND_INTENSITY, DATA_WEATHER_WIND_INTENSITY),
+    Float(IG_WEATHER_WIND_ROTATION, DATA_WEATHER_WIND_ROTATION),
+    Float(
+        IG_WEATHER_PLAYER_WIND_INTENSITY,
+        DATA_WEATHER_PLAYER_WIND_INTENSITY,
+    ),
+    Float(IG_WEATHER_TEMPERATURE, DATA_WEATHER_TEMPERATURE),
+    Float(IG_WEATHER_SNOW_FLURRIES, DATA_WEATHER_SNOW_FLURRIES),
+    Float(IG_WEATHER_SNOW_GRAVITY, DATA_WEATHER_SNOW_GRAVITY),
+    Float(
+        IG_WEATHER_SNOW_FLUFF_INTENSITY,
+        DATA_WEATHER_SNOW_FLUFF_INTENSITY,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLUFF_WIND_INTENSITY,
+        DATA_WEATHER_SNOW_FLUFF_WIND_INTENSITY,
+    ),
+    Float(IG_WEATHER_LIGHTNING_CHANCE, DATA_WEATHER_LIGHTNING_CHANCE),
+    Float(
+        IG_WEATHER_SNOW_FLAKE_COLOUR_A,
+        DATA_WEATHER_SNOW_FLAKE_COLOUR_A,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLAKE_COLOUR_R,
+        DATA_WEATHER_SNOW_FLAKE_COLOUR_R,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLAKE_COLOUR_G,
+        DATA_WEATHER_SNOW_FLAKE_COLOUR_G,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLAKE_COLOUR_B,
+        DATA_WEATHER_SNOW_FLAKE_COLOUR_B,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLUFF_COLOUR_A,
+        DATA_WEATHER_SNOW_FLUFF_COLOUR_A,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLUFF_COLOUR_R,
+        DATA_WEATHER_SNOW_FLUFF_COLOUR_R,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLUFF_COLOUR_G,
+        DATA_WEATHER_SNOW_FLUFF_COLOUR_G,
+    ),
+    Float(
+        IG_WEATHER_SNOW_FLUFF_COLOUR_B,
+        DATA_WEATHER_SNOW_FLUFF_COLOUR_B,
+    ),
+];
+
+const DANGER_FIELDS: [CompareField; 2] = [
+    Word(IG_DANGER_LEVEL, DATA_DANGER_LEVEL),
+    Float(IG_DANGER_POINT_RATE, DATA_DANGER_POINT_RATE),
+];
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.bus.read32(a)
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.bus.write32(a, v);
+}
+
+#[inline]
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+#[inline]
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+/// Compare the record fields in order, stopping at the first mismatch (the generated unrolled
+/// `lwc1`/`c.eq.s` and `lw` compares).
+fn record_equal(c: &mut Cpu, this: u32, data: u32, fields: &[CompareField]) -> u32 {
+    for &field in fields {
+        match field {
+            Float(oa, ob) => {
+                let x = rdf(c, this.wrapping_add(oa));
+                let y = rdf(c, data.wrapping_add(ob));
+                if !x.eq_s(y) {
+                    return 0;
+                }
+            }
+            Word(oa, ob) => {
+                let x = rd32(c, this.wrapping_add(oa));
+                let y = rd32(c, data.wrapping_add(ob));
+                if x != y {
+                    return 0;
+                }
+            }
+        }
+    }
+    1
+}
+
+// --- Audio_DebugPrintf (0x2b9100). -------------------------------------------------------------
+
+/// `void Audio_DebugPrintf(int unused, ...)` (0x2b9100): the old body spills its register and
+/// float arguments into a private 0x80-byte stack frame (`sp-0x80..sp`) and returns; nothing
+/// reads them, so the native body is empty.
+pub fn audio_debug_printf() {}
+
+// --- SpeechHostBase getters (0x2bacf0, 0x2bacf8). -----------------------------------------------
+
+/// `int SpeechHostBase_GetSpeechCategory()` (0x2bacf0): constant -1 (whole 64-bit word).
+pub fn speech_host_base_get_speech_category_002bacf0() -> u64 {
+    u64::MAX
+}
+
+/// `float* SpeechHostBase_GetSpeechCategoryVolume()` (0x2bacf8): constant 0.
+pub fn speech_host_base_get_speech_category_volume_002bacf8() -> u64 {
+    0
+}
+
+// --- WPData_Relocate (0x2baf08). ---------------------------------------------------------------
+
+/// `void WPData_Relocate(WPData* data)` (0x2baf08): rebase the head offset at `+0` and pass it
+/// to `QuadTree_InitFreeList`, rebase the record-array offset at `+8`, then walk the signed
+/// count at `+4` records of 8 bytes: a -1 word at `+4` becomes 0, any other word becomes
+/// `data + word` (sign-extended). Returns the old body's leftover `v0` (the rebased array base
+/// when the count is non-positive, 0 after a completed walk). The count and the array pointer
+/// are re-read from guest memory at each step, after the call and between records, as the
+/// generated body does.
+pub fn wp_data_relocate(c: &mut Cpu, this: u32) -> R<u64> {
+    let head_off = rd32(c, this.wrapping_add(WP_RELOC_HEAD));
+    let head = sx(this.wrapping_add(head_off));
+    c.sw(this.wrapping_add(WP_RELOC_HEAD), head);
+    gcall(c, QUAD_TREE_INIT_FREE_LIST, [head as u32])?;
+
+    let array_off = rd32(c, this.wrapping_add(WP_RELOC_ARRAY));
+    let count = c.lw(this.wrapping_add(WP_RELOC_COUNT));
+    let base = sx(this.wrapping_add(array_off));
+    c.sw(this.wrapping_add(WP_RELOC_ARRAY), base);
+    if (count as i64) <= 0 {
+        return Ok(base);
+    }
+    let mut record = base as u32;
+    let mut i: i32 = 0;
+    loop {
+        let word = c.lw(record.wrapping_add(WP_RELOC_WORD));
+        if word == u64::MAX {
+            c.sw(record.wrapping_add(WP_RELOC_WORD), 0);
+        } else {
+            let value = sx(this.wrapping_add(word as u32));
+            c.sw(record.wrapping_add(WP_RELOC_WORD), value);
+        }
+        let count_now = c.lw(this.wrapping_add(WP_RELOC_COUNT));
+        i = (i as u32).wrapping_add(1) as i32;
+        let more = (i as i64) < (count_now as i64);
+        record = record.wrapping_add(WP_RELOC_STRIDE);
+        if !more {
+            return Ok(0);
+        }
+    }
+}
+
+// --- cWorldPainterSection_resolve (0x2bb5f0). --------------------------------------------------
+
+/// `void cWorldPainterSection::resolve(self)` (0x2bb5f0, the old `wp_file_relocate` name): when
+/// the header pointer at `self+8` is non-null and its magic word at `+0` is 0x10, keep it;
+/// otherwise free it with `EA_MemFree` when the keep/streamed halfword at `+2` is zero, clear
+/// the header pointer, and stop. With a header, walk its signed count at `+4`: each -1 entry
+/// at `+8+4i` becomes 0, any other entry becomes `header + entry` and is passed to
+/// `WPData_Relocate`. The header pointer and count are re-read from guest memory at their
+/// original points (before rebasing, after the call, and for the loop test). Ends by storing
+/// 3 as the state halfword at `self+0` and leaves 3 in `v0`.
+pub fn wp_file_relocate(c: &mut Cpu, this: u32) -> R<u64> {
+    let data = rd32(c, this.wrapping_add(WP_HEADER));
+    if data != 0 {
+        let magic = rd32(c, data);
+        let mut current = data;
+        if magic != WP_HEADER_MAGIC {
+            if c.lh(this.wrapping_add(WP_STREAMED)) == 0 {
+                gcall(c, EA_MEM_FREE, [data])?;
+            }
+            c.sw(this.wrapping_add(WP_HEADER), 0);
+            current = 0;
+        }
+        if current != 0 {
+            let count = c.lw(current.wrapping_add(WP_HEADER_COUNT));
+            let mut entry = current.wrapping_add(WP_HEADER_ENTRIES);
+            if (count as i64) > 0 {
+                let mut i: i32 = 0;
+                loop {
+                    let word = c.lw(entry);
+                    if word != u64::MAX {
+                        let data_now = rd32(c, this.wrapping_add(WP_HEADER));
+                        let rebased = sx(data_now.wrapping_add(word as u32));
+                        c.sw(entry, rebased);
+                        gcall(c, WP_DATA_RELOCATE, [rebased as u32])?;
+                    } else {
+                        c.sw(entry, 0);
+                    }
+                    let data_now = rd32(c, this.wrapping_add(WP_HEADER));
+                    i = (i as u32).wrapping_add(1) as i32;
+                    let count_now = c.lw(data_now.wrapping_add(WP_HEADER_COUNT));
+                    let more = (i as i64) < (count_now as i64);
+                    entry = entry.wrapping_add(WP_ENTRY_STRIDE);
+                    if !more {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    c.sh(this.wrapping_add(WP_STATE), SECTION_RESOLVED);
+    Ok(SECTION_RESOLVED)
+}
+
+// --- IsEqual compares (0x2bda98 .. 0x2be078). --------------------------------------------------
+
+/// `bool tWPInGameData_MusicTrigger_isEqual(this, data)` (0x2bda98): the type word and the
+/// value word match.
+pub fn wp_igd_music_trigger_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &MUSIC_TRIGGER_FIELDS)
+}
+
+/// `bool tWPInGameData_Camera_isEqual(this, data)` (0x2bdb10): the draw-distance float matches.
+pub fn camera_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &CAMERA_FIELDS)
+}
+
+/// `bool tWPInGameData_Fog_isEqual(this, data)` (0x2bdb38): the six fog floats match.
+pub fn twpin_fog_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &FOG_FIELDS)
+}
+
+/// `bool tWPInGameData_LightGlow_isEqual(this, data)` (0x2bdbd0): the seven light-glow floats
+/// match.
+pub fn light_glow_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &LIGHT_GLOW_FIELDS)
+}
+
+/// `bool tWPInGameData_ScreenTint_isEqual(this, data)` (0x2bdc78): the six screen-tint floats
+/// match.
+pub fn twpin_screen_tint_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &SCREEN_TINT_FIELDS)
+}
+
+/// `bool tWPInGameData_SkyBox_isEqual(this, data)` (0x2bdd10): the rotation float matches.
+pub fn sky_box_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &SKY_BOX_FIELDS)
+}
+
+/// `bool tWPInGameData_Sun_isEqual(this, data)` (0x2bdd38): the six colour/intensity floats,
+/// the integer sun type, and the lens intensity and radius floats match.
+pub fn twpin_sun_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &SUN_FIELDS)
+}
+
+/// `bool tWPInGameData_Surface_isEqual(this, data)` (0x2bde08): the snow-sparkle density float
+/// matches.
+pub fn surface_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &SURFACE_FIELDS)
+}
+
+/// `bool tWPInGameData_Weather_isEqual(this, data)` (0x2bdee0): the nineteen weather floats
+/// match.
+pub fn twpin_weather_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &WEATHER_FIELDS)
+}
+
+/// `bool tWPInGameData_Danger_isEqual(this, data)` (0x2be078): the level word and the point-rate
+/// float match.
+pub fn wp_igd_danger_is_equal(c: &mut Cpu, this: u32, data: u32) -> u32 {
+    record_equal(c, this, data, &DANGER_FIELDS)
+}
+
+// --- setDefaults (0x2be1f8, 0x2be258). ---------------------------------------------------------
+
+/// Copy the unaligned 8-byte null name at `gp + 0x22e0` (`ldl gp+0x22e7; ldr gp+0x22e0`) to
+/// `this + off` (`sdl this+off+7; sdr this+off`), re-reading the source for every copy and
+/// returning the loaded value (the `ldl`/`ldr` pair leaves it in `v0`).
+fn copy_lighting_name(c: &mut Cpu, this: u32, off: u32) -> u64 {
+    let gp = c.g[GP][0] as u32;
+    let name = Addr(gp.wrapping_add(GP_NULL_NAME)).read_u64_unaligned(c);
+    Addr(this.wrapping_add(off)).write_u64_unaligned(c, name);
+    name
+}
+
+/// `void tWPInGameData_Lighting::setDefaults(this)` (0x2be1f8): four unaligned 8-byte copies of
+/// the gp null name at `+8`, `+0x18`, `+0x28` and `+0x38`; the ambient offset `+0x48` set to 1.0
+/// and the rim offset `+0x50` to 0.75; and the base word at `+0` cleared. Returns the old body's
+/// leftover `v0`: the null name loaded by the fourth `ldl`/`ldr` pair.
+pub fn tw_ingame_lighting_set_defaults(c: &mut Cpu, this: u32) -> u64 {
+    let mut v0 = 0;
+    for off in [
+        LIGHTING_LIGHT_NAME,
+        LIGHTING_SHADOW_NAME,
+        LIGHTING_TUNNEL_NAME,
+        LIGHTING_OBJECT_NAME,
+    ] {
+        v0 = copy_lighting_name(c, this, off);
+    }
+    wrf(c, this.wrapping_add(LIGHTING_AMBIENT_OFFSET), FpuF32::ONE);
+    wrf(c, this.wrapping_add(LIGHTING_RIM_OFFSET), FpuF32(F32_0_75));
+    wr32(c, this.wrapping_add(WPIGD_BASE_WORD), 0);
+    v0
+}
+
+/// `void tWPInGameData_Weather_setDefaults(this)` (0x2be258): store the weather defaults in the
+/// record at `this`: 6.0 at `+0x10`, 10.0 at `+0x30`, the gp literal at `gp - 0x4290` at `+0x80`,
+/// 1.0 at the twelve scalar/colour fields, and zero at the base word and five integer fields.
+pub fn wp_in_game_weather_set_defaults(c: &mut Cpu, this: u32) {
+    let gp = c.g[GP][0] as u32;
+    let fog = rdf(c, gp.wrapping_sub(GP_WEATHER_FOG_LITERAL));
+    let one = FpuF32::ONE;
+    let six = FpuF32(F32_6);
+    let ten = FpuF32(F32_10);
+    wrf(c, this.wrapping_add(IG_WEATHER_FLAKE_SIZE), six);
+    wrf(c, this.wrapping_add(IG_WEATHER_TEMPERATURE), ten);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_A), fog);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_B), one);
+    wr32(c, this.wrapping_add(WPIGD_BASE_WORD), 0);
+    wr32(c, this.wrapping_add(IG_WEATHER_SNOW_INTENSITY), 0);
+    wr32(c, this.wrapping_add(IG_WEATHER_WIND_INTENSITY), 0);
+    wr32(c, this.wrapping_add(IG_WEATHER_WIND_ROTATION), 0);
+    wr32(c, this.wrapping_add(IG_WEATHER_PLAYER_WIND_INTENSITY), 0);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLURRIES), one);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_GRAVITY), one);
+    wr32(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_INTENSITY), 0);
+    wr32(
+        c,
+        this.wrapping_add(IG_WEATHER_SNOW_FLUFF_WIND_INTENSITY),
+        0,
+    );
+    wr32(c, this.wrapping_add(IG_WEATHER_LIGHTNING_CHANCE), 0);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_A), one);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_R), one);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_G), one);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLAKE_COLOUR_B), one);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_R), one);
+    wrf(c, this.wrapping_add(IG_WEATHER_SNOW_FLUFF_COLOUR_G), one);
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_audio_debug_printf(c: &mut Cpu) {
+    audio_debug_printf();
+    ret(c);
+}
+
+fn a_speech_host_base_get_speech_category_002bacf0(c: &mut Cpu) {
+    c.g[V0][0] = speech_host_base_get_speech_category_002bacf0();
+    ret(c);
+}
+
+fn a_speech_host_base_get_speech_category_volume_002bacf8(c: &mut Cpu) {
+    c.g[V0][0] = speech_host_base_get_speech_category_volume_002bacf8();
+    ret(c);
+}
+
+fn a_wp_data_relocate(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = wp_data_relocate(c, arg(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_wp_file_relocate(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = wp_file_relocate(c, arg(c, 0));
+    done_u64(c, ra, r);
+}
+
+macro_rules! equal_adapter {
+    ($adapter:ident, $typed:ident) => {
+        fn $adapter(c: &mut Cpu) {
+            let v = $typed(c, arg(c, 0), arg(c, 1));
+            set_ret(c, v);
+            ret(c);
+        }
+    };
+}
+
+equal_adapter!(
+    a_wp_igd_music_trigger_is_equal,
+    wp_igd_music_trigger_is_equal
+);
+equal_adapter!(a_camera_is_equal, camera_is_equal);
+equal_adapter!(a_twpin_fog_is_equal, twpin_fog_is_equal);
+equal_adapter!(a_light_glow_is_equal, light_glow_is_equal);
+equal_adapter!(a_twpin_screen_tint_is_equal, twpin_screen_tint_is_equal);
+equal_adapter!(a_sky_box_is_equal, sky_box_is_equal);
+equal_adapter!(a_twpin_sun_is_equal, twpin_sun_is_equal);
+equal_adapter!(a_surface_is_equal, surface_is_equal);
+equal_adapter!(a_twpin_weather_is_equal, twpin_weather_is_equal);
+equal_adapter!(a_wp_igd_danger_is_equal, wp_igd_danger_is_equal);
+
+fn a_tw_ingame_lighting_set_defaults(c: &mut Cpu) {
+    c.g[V0][0] = tw_ingame_lighting_set_defaults(c, arg(c, 0));
+    ret(c);
+}
+
+fn a_wp_in_game_weather_set_defaults(c: &mut Cpu) {
+    wp_in_game_weather_set_defaults(c, arg(c, 0));
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x002b_9100, a_audio_debug_printf, "Audio_DebugPrintf"),
+    (
+        0x002b_acf0,
+        a_speech_host_base_get_speech_category_002bacf0,
+        "SpeechHostBase_GetSpeechCategory",
+    ),
+    (
+        0x002b_acf8,
+        a_speech_host_base_get_speech_category_volume_002bacf8,
+        "SpeechHostBase_GetSpeechCategoryVolume",
+    ),
+    (0x002b_af08, a_wp_data_relocate, "WPData_Relocate"),
+    (
+        0x002b_b5f0,
+        a_wp_file_relocate,
+        "cWorldPainterSection_resolve",
+    ),
+    (
+        0x002b_da98,
+        a_wp_igd_music_trigger_is_equal,
+        "tWPInGameData_MusicTrigger_isEqual",
+    ),
+    (
+        0x002b_db10,
+        a_camera_is_equal,
+        "tWPInGameData_Camera_isEqual",
+    ),
+    (
+        0x002b_db38,
+        a_twpin_fog_is_equal,
+        "tWPInGameData_Fog_isEqual",
+    ),
+    (
+        0x002b_dbd0,
+        a_light_glow_is_equal,
+        "tWPInGameData_LightGlow_isEqual",
+    ),
+    (
+        0x002b_dc78,
+        a_twpin_screen_tint_is_equal,
+        "tWPInGameData_ScreenTint_isEqual",
+    ),
+    (
+        0x002b_dd10,
+        a_sky_box_is_equal,
+        "tWPInGameData_SkyBox_isEqual",
+    ),
+    (
+        0x002b_dd38,
+        a_twpin_sun_is_equal,
+        "tWPInGameData_Sun_isEqual",
+    ),
+    (
+        0x002b_de08,
+        a_surface_is_equal,
+        "tWPInGameData_Surface_isEqual",
+    ),
+    (
+        0x002b_dee0,
+        a_twpin_weather_is_equal,
+        "tWPInGameData_Weather_isEqual",
+    ),
+    (
+        0x002b_e078,
+        a_wp_igd_danger_is_equal,
+        "tWPInGameData_Danger_isEqual",
+    ),
+    (
+        0x002b_e1f8,
+        a_tw_ingame_lighting_set_defaults,
+        "tWPInGameData_Lighting_setDefaults",
+    ),
+    (
+        0x002b_e258,
+        a_wp_in_game_weather_set_defaults,
+        "tWPInGameData_Weather_setDefaults",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ps2f::FpuF32;
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+
+    /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `seg_1ba100`).
+    const GATE: u32 = DATA + 0x42b0;
+    const MAGIC: u32 = 0x5e29_0017;
+
+    /// Private fixture range: `DATA + 0x174_0000 .. DATA + 0x178_0000`.
+    const FIX: u32 = DATA + 0x174_0000;
+    const RESULT: u32 = FIX;
+    const CTRL: u32 = FIX + 0x100;
+    const CTRL_COUNT: u32 = CTRL;
+    const CTRL_UNWIND: u32 = CTRL + 4;
+    const CTRL_MUT_AT: u32 = CTRL + 8;
+    const CTRL_MUT_ADDR: u32 = CTRL + 12;
+    const CTRL_MUT_VAL: u32 = CTRL + 16;
+    const A: u32 = FIX + 0x1000;
+    const B: u32 = FIX + 0x2000;
+    const UNWIND_PC: u32 = 0x00de_ad00;
+
+    fn fake_quad_init(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_quad_init),
+                ssx3_ee::s08::f_002c17c0__generated,
+            );
+        }
+        let n = c.bus.read32(CTRL_COUNT);
+        c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
+        if c.bus.read32(CTRL_MUT_AT) == n {
+            let addr = c.bus.read32(CTRL_MUT_ADDR);
+            let val = c.bus.read32(CTRL_MUT_VAL);
+            if addr != 0 {
+                c.bus.write32(addr, val);
+            }
+        }
+        if c.bus.read32(CTRL_UNWIND) == n {
+            c.g[V0][0] = 0x00de_ad00_0000_0000 ^ (c.g[A0][0] & 0xffff_ffff);
+            c.pc = UNWIND_PC;
+            return;
+        }
+        ssx3_ee::s08::f_002c17c0__generated(c);
+    }
+
+    fn fake_wp_data_relocate(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_wp_data_relocate),
+                ssx3_ee::s08::f_002baf08__generated,
+            );
+        }
+        let n = c.bus.read32(CTRL_COUNT);
+        c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
+        if c.bus.read32(CTRL_MUT_AT) == n {
+            let addr = c.bus.read32(CTRL_MUT_ADDR);
+            let val = c.bus.read32(CTRL_MUT_VAL);
+            if addr != 0 {
+                c.bus.write32(addr, val);
+            }
+        }
+        if c.bus.read32(CTRL_UNWIND) == n {
+            c.g[V0][0] = 0x00fe_ed00_0000_0000 ^ (c.g[A0][0] & 0xffff_ffff);
+            c.pc = UNWIND_PC;
+            return;
+        }
+        c.g[V0][0] = c.g[A0][0] ^ 0x5a5a_5a5a;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_ea_mem_free(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ea_mem_free),
+                ssx3_ee::s10::f_00317e98__generated,
+            );
+        }
+        let n = c.bus.read32(CTRL_COUNT);
+        c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
+        if c.bus.read32(CTRL_MUT_AT) == n {
+            let addr = c.bus.read32(CTRL_MUT_ADDR);
+            let val = c.bus.read32(CTRL_MUT_VAL);
+            if addr != 0 {
+                c.bus.write32(addr, val);
+            }
+        }
+        if c.bus.read32(CTRL_UNWIND) == n {
+            c.g[V0][0] = 0x00ba_d000_0000_0000 ^ (c.g[A0][0] & 0xffff_ffff);
+            c.pc = UNWIND_PC;
+            return;
+        }
+        c.g[V0][0] = c.g[A0][0] ^ 0x1111_1111;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn arm() {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C17C0),
+            fake_quad_init,
+            prev_cell(fake_quad_init),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BAF08),
+            fake_wp_data_relocate,
+            prev_cell(fake_wp_data_relocate),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+            fake_ea_mem_free,
+            prev_cell(fake_ea_mem_free),
+        );
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = 0x0040_0000u64.wrapping_add(8 * seed as u64);
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write64(RESULT, 0);
+        c.bus.write32(CTRL_COUNT, 0);
+        c.bus.write32(CTRL_UNWIND, u32::MAX);
+        c.bus.write32(CTRL_MUT_AT, u32::MAX);
+        c.bus.write32(CTRL_MUT_ADDR, 0);
+        c.bus.write32(CTRL_MUT_VAL, 0);
+        r
+    }
+
+    fn full64(r: &mut Rng) -> u64 {
+        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+    }
+
+    fn high_bits(r: &mut Rng, seed: u32) -> u64 {
+        match seed % 4 {
+            0 => 0,
+            1 => 0xdead_beef_0000_0000,
+            2 => 0xffff_ffff_0000_0000,
+            _ => (r.next_u32() as u64) << 32,
+        }
+    }
+
+    macro_rules! pair_u64 {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+            }
+        };
+    }
+
+    fn edge_float(r: &mut Rng) -> u32 {
+        match r.next_u32() % 15 {
+            0 => 0x0000_0000,
+            1 => 0x8000_0000,
+            2 => 0x0000_0001,
+            3 => 0x8000_0001,
+            4 => 0x3f80_0000,
+            5 => 0xbf80_0000,
+            6 => 0x7fc0_0000,
+            7 => 0x7f80_0000,
+            8 => 0xff80_0000,
+            9 => 0x7f7f_ffff,
+            _ => r.edge_f32(),
+        }
+    }
+
+    fn differing_float(x: u32) -> u32 {
+        let alt = x ^ 0x8000_0000;
+        if FpuF32(x).eq_s(FpuF32(alt)) {
+            0x3f80_0000
+        } else {
+            alt
+        }
+    }
+
+    /// Two records (`A`, `B`) with matching fields; for `seed % (len + 1) == k < len`, field `k`
+    /// of `B` differs, and `k == len` is the full match, so every early exit and the success
+    /// return are reached.
+    fn record_setup(c: &mut Cpu, seed: u32, fields: &[CompareField], entry: u32) {
+        let mut r = prepare(c, seed, entry);
+        fill(c, &mut r, A, 0x100 / 4);
+        fill(c, &mut r, B, 0x100 / 4);
+        let n = fields.len() as u32;
+        let fail = seed % (n + 1);
+        for (i, field) in fields.iter().enumerate() {
+            let (is_float, oa, ob) = match *field {
+                CompareField::Float(oa, ob) => (true, oa, ob),
+                CompareField::Word(oa, ob) => (false, oa, ob),
+            };
+            let x = if is_float {
+                edge_float(&mut r)
+            } else {
+                r.next_u32()
+            };
+            let y = if i as u32 == fail {
+                if is_float {
+                    differing_float(x)
+                } else {
+                    x ^ 1
+                }
+            } else {
+                x
+            };
+            c.bus.write32(A + oa, x);
+            c.bus.write32(B + ob, y);
+        }
+        c.g[A0][0] = high_bits(&mut r, seed) | A as u64;
+        c.g[A1][0] = high_bits(&mut r, seed / 2) | B as u64;
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+    }
+
+    // --- Audio_DebugPrintf. -------------------------------------------------------------------
+    // Straight line; the old body writes only its own 0x80-byte frame below `sp` (excluded from
+    // the RAM comparison) and leaves `v0` untouched.
+
+    pair_u64!(
+        old_audio_debug_printf,
+        new_audio_debug_printf,
+        ssx3_ee::s08::f_002b9100__generated,
+        a_audio_debug_printf
+    );
+
+    #[test]
+    fn audio_debug_printf_boundary() {
+        fakes::boundary_mapped(
+            old_audio_debug_printf,
+            new_audio_debug_printf,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_9100);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+                c.f[12] = r.edge_f32();
+                c.f[14] = r.edge_f32();
+                c.f[16] = r.edge_f32();
+                c.f[18] = r.edge_f32();
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- SpeechHostBase getters. --------------------------------------------------------------
+    // Straight-line leaves returning the full 64-bit constant; no branches, random arguments
+    // ignored, high halves of the incoming registers irrelevant.
+
+    pair_u64!(
+        old_speech_category,
+        new_speech_category,
+        ssx3_ee::s08::f_002bacf0__generated,
+        a_speech_host_base_get_speech_category_002bacf0
+    );
+
+    #[test]
+    fn speech_host_base_get_speech_category_002bacf0_boundary() {
+        fakes::boundary_mapped(
+            old_speech_category,
+            new_speech_category,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_acf0);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_speech_volume,
+        new_speech_volume,
+        ssx3_ee::s08::f_002bacf8__generated,
+        a_speech_host_base_get_speech_category_volume_002bacf8
+    );
+
+    #[test]
+    fn speech_host_base_get_speech_category_volume_002bacf8_boundary() {
+        fakes::boundary_mapped(
+            old_speech_volume,
+            new_speech_volume,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_acf8);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- WPData_Relocate. ---------------------------------------------------------------------
+    // Branches reached: head offset zero/positive/wrapping-negative; count negative, zero, and
+    // 1..5; each record word -1 (cleared) or an offset (rebased); count mutated to zero by the
+    // callee so the post-call re-read is exercised; callee unwind (seed % 7 == 1) returning
+    // early with the head already stored and the array not yet stored. Not reached: the old
+    // loop's cycle-driven event back edge (60 Hz fixtures never make an event due).
+
+    pair_u64!(
+        old_wp_data_relocate,
+        new_wp_data_relocate,
+        ssx3_ee::s08::f_002baf08__generated,
+        a_wp_data_relocate
+    );
+
+    #[test]
+    fn wp_data_relocate_boundary() {
+        arm();
+        fakes::boundary_mapped(
+            old_wp_data_relocate,
+            new_wp_data_relocate,
+            140,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_af08);
+                let this = FIX + 0x1000;
+                fill(c, &mut r, this, 0x100 / 4);
+                let head_off = match seed % 5 {
+                    0 => 0,
+                    1 => 0x40,
+                    2 => 0xffff_fff0,
+                    3 => 0xffff_ffc0,
+                    _ => 0x80,
+                };
+                c.bus.write32(this, head_off);
+                let count: i32 = match seed % 8 {
+                    0 => -1,
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    5 => 4,
+                    _ => 5,
+                };
+                c.bus.write32(this + 4, count as u32);
+                c.bus.write32(this + 8, 0x400);
+                let base = this + 0x400;
+                for i in 0..6u32 {
+                    let rec = base + 8 * i;
+                    c.bus.write32(rec, r.next_u32());
+                    let word = match (seed + i) % 4 {
+                        0 => 0xffff_ffff,
+                        1 => 0,
+                        2 => 0x10 * (i + 1),
+                        _ => r.next_u32() % 0x100,
+                    };
+                    c.bus.write32(rec + 4, word);
+                }
+                if seed % 7 == 0 {
+                    c.bus.write32(CTRL_MUT_AT, 0);
+                    c.bus.write32(CTRL_MUT_ADDR, this + 4);
+                    c.bus.write32(CTRL_MUT_VAL, 0);
+                } else if seed % 7 == 1 {
+                    c.bus.write32(CTRL_UNWIND, 0);
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cWorldPainterSection_resolve. --------------------------------------------------------
+    // Branches reached: null header; header magic 0x10; mismatch with keep/streamed halfword
+    // zero (calls EA_MemFree) or nonzero (no call); count negative/zero/positive; -1 and offset
+    // entries mixed; the header pointer mutated to a one-record object by the first relocation
+    // call so the post-call re-read ends the loop; unwind from EA_MemFree and from
+    // WPData_Relocate (both return before the state-3 store). Not reached: the old loop's
+    // cycle-driven event back edge (60 Hz fixtures never make an event due).
+
+    pair_u64!(
+        old_wp_file_relocate,
+        new_wp_file_relocate,
+        ssx3_ee::s08::f_002bb5f0__generated,
+        a_wp_file_relocate
+    );
+
+    #[test]
+    fn wp_file_relocate_boundary() {
+        arm();
+        fakes::boundary_mapped(
+            old_wp_file_relocate,
+            new_wp_file_relocate,
+            280,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_b5f0);
+                let section = FIX + 0x1000;
+                let obj = FIX + 0x2000;
+                let alt = FIX + 0x3000;
+                fill(c, &mut r, section, 0x10 / 4);
+                let keep: u16 = match (seed / 3) % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0xffff,
+                    _ => 0x0080,
+                };
+                c.bus.write16(section + 2, keep);
+                let data_null = seed % 8 == 0;
+                let magic: u32 = match seed % 3 {
+                    0 => 0x10,
+                    1 => 0x11,
+                    _ => 0,
+                };
+                let count: i32 = match seed % 6 {
+                    0 => -1,
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    _ => 4,
+                };
+                for i in 0..8u32 {
+                    c.bus.write32(obj + 4 * i, r.next_u32());
+                    c.bus.write32(alt + 4 * i, r.next_u32());
+                }
+                c.bus.write32(obj, magic);
+                c.bus.write32(obj + 4, count as u32);
+                c.bus.write32(alt, 0x10);
+                c.bus.write32(alt + 4, 1);
+                c.bus.write32(section + 8, if data_null { 0 } else { obj });
+                for i in 0..4u32 {
+                    let e = if (seed / 5 + i) % 2 == 0 {
+                        0xffff_ffff
+                    } else {
+                        0x20 * (i + 1)
+                    };
+                    c.bus.write32(obj + 8 + 4 * i, e);
+                    c.bus.write32(alt + 8 + 4 * i, 0xffff_ffff);
+                }
+                if magic == 0x10 && !data_null && count > 1 && seed % 11 == 3 {
+                    c.bus.write32(CTRL_MUT_AT, 0);
+                    c.bus.write32(CTRL_MUT_ADDR, section + 8);
+                    c.bus.write32(CTRL_MUT_VAL, alt);
+                }
+                if magic != 0x10 && !data_null && keep == 0 && seed % 7 == 2 {
+                    c.bus.write32(CTRL_UNWIND, 0);
+                } else if magic == 0x10 && !data_null && count > 0 && seed % 13 == 5 {
+                    c.bus.write32(CTRL_UNWIND, 0);
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | section as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- IsEqual compares. --------------------------------------------------------------------
+    // Each fixture reaches every early-exit pair (a mismatch at field k) and the full match
+    // (seed % (fields + 1) == fields), with edge floats (zeros, denormals, exponent 255, NaN,
+    // max), word edge values, and noncanonical pointer high halves ignored.
+
+    pair_u64!(
+        old_music_trigger_is_equal,
+        new_music_trigger_is_equal,
+        ssx3_ee::s08::f_002bda98__generated,
+        a_wp_igd_music_trigger_is_equal
+    );
+
+    #[test]
+    fn wp_igd_music_trigger_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_music_trigger_is_equal,
+            new_music_trigger_is_equal,
+            96,
+            &|c, seed| record_setup(c, seed, &MUSIC_TRIGGER_FIELDS, 0x002b_da98),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_camera_is_equal,
+        new_camera_is_equal,
+        ssx3_ee::s08::f_002bdb10__generated,
+        a_camera_is_equal
+    );
+
+    #[test]
+    fn camera_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_camera_is_equal,
+            new_camera_is_equal,
+            96,
+            &|c, seed| record_setup(c, seed, &CAMERA_FIELDS, 0x002b_db10),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_fog_is_equal,
+        new_fog_is_equal,
+        ssx3_ee::s08::f_002bdb38__generated,
+        a_twpin_fog_is_equal
+    );
+
+    #[test]
+    fn twpin_fog_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_fog_is_equal,
+            new_fog_is_equal,
+            168,
+            &|c, seed| record_setup(c, seed, &FOG_FIELDS, 0x002b_db38),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_light_glow_is_equal,
+        new_light_glow_is_equal,
+        ssx3_ee::s08::f_002bdbd0__generated,
+        a_light_glow_is_equal
+    );
+
+    #[test]
+    fn light_glow_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_light_glow_is_equal,
+            new_light_glow_is_equal,
+            160,
+            &|c, seed| record_setup(c, seed, &LIGHT_GLOW_FIELDS, 0x002b_dbd0),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_screen_tint_is_equal,
+        new_screen_tint_is_equal,
+        ssx3_ee::s08::f_002bdc78__generated,
+        a_twpin_screen_tint_is_equal
+    );
+
+    #[test]
+    fn twpin_screen_tint_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_screen_tint_is_equal,
+            new_screen_tint_is_equal,
+            168,
+            &|c, seed| record_setup(c, seed, &SCREEN_TINT_FIELDS, 0x002b_dc78),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_sky_box_is_equal,
+        new_sky_box_is_equal,
+        ssx3_ee::s08::f_002bdd10__generated,
+        a_sky_box_is_equal
+    );
+
+    #[test]
+    fn sky_box_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_sky_box_is_equal,
+            new_sky_box_is_equal,
+            96,
+            &|c, seed| record_setup(c, seed, &SKY_BOX_FIELDS, 0x002b_dd10),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_sun_is_equal,
+        new_sun_is_equal,
+        ssx3_ee::s08::f_002bdd38__generated,
+        a_twpin_sun_is_equal
+    );
+
+    #[test]
+    fn twpin_sun_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_sun_is_equal,
+            new_sun_is_equal,
+            220,
+            &|c, seed| record_setup(c, seed, &SUN_FIELDS, 0x002b_dd38),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_surface_is_equal,
+        new_surface_is_equal,
+        ssx3_ee::s08::f_002bde08__generated,
+        a_surface_is_equal
+    );
+
+    #[test]
+    fn surface_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_surface_is_equal,
+            new_surface_is_equal,
+            96,
+            &|c, seed| record_setup(c, seed, &SURFACE_FIELDS, 0x002b_de08),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_weather_is_equal,
+        new_weather_is_equal,
+        ssx3_ee::s08::f_002bdee0__generated,
+        a_twpin_weather_is_equal
+    );
+
+    #[test]
+    fn twpin_weather_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_weather_is_equal,
+            new_weather_is_equal,
+            400,
+            &|c, seed| record_setup(c, seed, &WEATHER_FIELDS, 0x002b_dee0),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    pair_u64!(
+        old_danger_is_equal,
+        new_danger_is_equal,
+        ssx3_ee::s08::f_002be078__generated,
+        a_wp_igd_danger_is_equal
+    );
+
+    #[test]
+    fn wp_igd_danger_is_equal_boundary() {
+        fakes::boundary_mapped(
+            old_danger_is_equal,
+            new_danger_is_equal,
+            96,
+            &|c, seed| record_setup(c, seed, &DANGER_FIELDS, 0x002b_e078),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- tWPInGameData_Lighting_setDefaults. --------------------------------------------------
+    // Straight line; the four unaligned 8-byte name copies re-read `gp + 0x22e0`, the record
+    // base is 4-byte aligned in both modulo-8 alignments (exercising the sdl/sdr path and the
+    // aligned plain swc1/sw stores), and high pointer halves are ignored.
+
+    pair_u64!(
+        old_lighting_set_defaults,
+        new_lighting_set_defaults,
+        ssx3_ee::s08::f_002be1f8__generated,
+        a_tw_ingame_lighting_set_defaults
+    );
+
+    #[test]
+    fn tw_ingame_lighting_set_defaults_boundary() {
+        fakes::boundary_mapped(
+            old_lighting_set_defaults,
+            new_lighting_set_defaults,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_e1f8);
+                c.bus.write32(GAME_GP + 0x22e0, r.next_u32());
+                c.bus.write32(GAME_GP + 0x22e4, r.next_u32());
+                let this = FIX + 0x1000 + 4 * (seed % 8);
+                for i in 0..0x100 / 4 {
+                    c.bus.write32(this + 4 * i, r.next_u32());
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- tWPInGameData_Weather_setDefaults. ---------------------------------------------------
+    // Straight line; the gp literal at `gp - 0x4290` is read before the stores, every field
+    // target is seeded with random words, the base is 4-byte aligned in both modulo-8
+    // alignments, and high pointer halves are ignored.
+
+    pair_u64!(
+        old_weather_set_defaults,
+        new_weather_set_defaults,
+        ssx3_ee::s08::f_002be258__generated,
+        a_wp_in_game_weather_set_defaults
+    );
+
+    #[test]
+    fn wp_in_game_weather_set_defaults_boundary() {
+        fakes::boundary_mapped(
+            old_weather_set_defaults,
+            new_weather_set_defaults,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_e258);
+                let lit = edge_float(&mut r);
+                c.bus.write32(GAME_GP.wrapping_sub(0x4290), lit);
+                let this = FIX + 0x1000 + 4 * (seed % 8);
+                for i in 0..0x100 / 4 {
+                    c.bus.write32(this + 4 * i, r.next_u32());
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

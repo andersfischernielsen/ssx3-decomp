@@ -117,8 +117,6 @@ pub(crate) mod table_callee {
 
     pub const BUDDY_PRODUCT_COMPARE: u32 = 0x0041_65a8;
 
-    pub const CODEC_DECODE_FRAME: u32 = 0x0040_2a10;
-
     pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
 
     pub const BXSTRING_DTOR: u32 = 0x0031_8260;

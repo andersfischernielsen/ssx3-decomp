@@ -40,16 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const CPS2_CHUNK_RESOLVE_CTOR: Callee = Callee {
-        addr: 0x003a_a2f0,
-        f: ee::s13::cPS2ChunkResolve_ctor,
-    };
-
-    pub const AV_PLAYER_INIT: Callee = Callee {
-        addr: 0x003a_dec8,
-        f: ee::s13::AV_Player_Init,
-    };
-
     pub const APP_MODULE_UPDATE_FADE: Callee = Callee {
         addr: 0x0023_1d18,
         f: ee::s06::AppModule_UpdateFade,
@@ -59,11 +49,6 @@ pub(crate) mod callee {
         addr: 0x0017_f2d0,
         f: ee::s02::DebugMenuModule_UpdateCursorTrail,
     };
-
-    pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::EA_MemAllocNamed,
-    };
 }
 
 /// `gp`-relative globals used here.
@@ -72,17 +57,11 @@ pub(crate) mod g {}
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
 pub(crate) mod table {
 
-    pub const BUILTIN_DELETE: u32 = 0x0031_7e50;
-
-    pub const BUILTIN_VEC_DELETE: u32 = 0x0031_7e98;
-
     pub const MEM_FREE: u32 = 0x0025_23a8;
 
     pub const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 
     pub const SERIALIZE_READ_U32_2: u32 = 0x002d_2558;
-
-    pub const STREAM_FILE_DESTROY: u32 = 0x003e_0a28;
 }
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
@@ -1728,6 +1707,4 @@ pub(crate) mod tests {
     fn ssx_load_net_modules_matches() {
         oc429_in_child("ssx_load_net_modules_matches", oc429_lnm_checked);
     }
-
-    pub(crate) const OC1577_SEEDS: u32 = 150;
 }

@@ -2,8 +2,6 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::call::Frame;
-pub(crate) use crate::game::ai::computer::fr_2 as fr;
-pub(crate) use crate::game::ai::computer::setf_2 as setf;
 #[cfg(test)]
 use crate::ps2f::FpuF32;
 #[cfg(test)]
@@ -339,10 +337,6 @@ pub(crate) mod tests {
             let s = FpuF32::from_f32(s);
             assert_eq!(air_last_turn_fraction(&mut c, s, fallback), s * fallback);
         }
-    }
-
-    pub(crate) fn put(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
     }
 
     // ------------------------------------------------------------------

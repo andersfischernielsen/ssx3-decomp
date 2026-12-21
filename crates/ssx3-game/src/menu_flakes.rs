@@ -19,37 +19,110 @@
 //! from the screen's script and animations; nothing is written, so a run is
 //! the same whatever the window's shape.
 
-#[cfg(test)]
+use ssx3_core::view::MenuAspect;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_ui::uiscreen::timeline_thread;
+use ssx3_render::direct::{self, Sprite};
+
+/// The flakes' object ids (`+0x38`).
+const FLAKES: [u32; 20] = [
+    0x0204_2071,
+    0x0204_2072,
+    0x0204_2073,
+    0x0204_2074,
+    0x0204_2075,
+    0x0204_2076,
+    0x0204_2077,
+    0x0204_2078,
+    0x0204_2079,
+    0x077e_e852,
+    0x077e_e853,
+    0x077e_e854,
+    0x077e_e855,
+    0x077e_e856,
+    0x077e_e857,
+    0x077e_e858,
+    0x077e_e859,
+    0x0e77_ee96,
+    0x07ee_85a0,
+    0x0042_0700,
+];
+
+/// UI object fields: its animation, flags (alignment in bits 13-18), id
+/// and screen.
+const ANIM: u32 = 0xc;
+const FLAGS: u32 = 0x14;
+const ID: u32 = 0x38;
+const SCREEN: u32 = 0x5c;
+
+/// How far before a window edge a flake starts to fade out (view units).
+const RAMP: f32 = 120.0;
+
+/// Over how many frames a flake past the layout's edge fades out before the
+/// cycle starts again (right) or in after it did (left).
+const FADE: f32 = 30.0;
 
 /// Script commands, by opcode (`UIScreen_RunThreadFrame`'s table at
 /// 0x493e20): `UIScreen_CmdPlayAnim` (animation id `+4`, object id `+8`)
 /// and `UIScreen_CmdGotoLabel` (label `+4`).
-#[cfg(test)]
 const PLAY_ANIM: u8 = 0x20;
-#[cfg(test)]
 const GOTO_LABEL: u8 = 0x11;
 
-#[cfg(test)]
+/// `UIIcon_Render`'s base matrix (3 × 3, rows).
+const BASE_MATRIX: u32 = crate::game::ui::uiengine::UI_ICON_RENDER_BASE_MATRIX;
+
 fn word(c: &Cpu, a: u32) -> u32 {
     c.bus.ram_u32(a)
 }
 
-#[cfg(test)]
 fn half(c: &Cpu, a: u32) -> u16 {
     (c.bus.ram_u32(a & !3) >> (8 * (a & 2))) as u16
 }
 
-#[cfg(test)]
 fn byte(c: &Cpu, a: u32) -> u8 {
     (c.bus.ram_u32(a & !3) >> (8 * (a & 3))) as u8
+}
+
+fn float(c: &Cpu, a: u32) -> f32 {
+    f32::from_bits(c.bus.ram_u32(a))
+}
+
+/// Puts the draws back as the game draws them when the flake's render
+/// returns or unwinds.
+pub(crate) struct SpriteGuard(bool);
+
+impl Drop for SpriteGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            direct::set_sprite(None);
+        }
+    }
+}
+
+/// `cUIGroup_Render` is about to render the child `obj` at `at` (the
+/// group's offset): when it is a flake and a laid-out menu is drawn, draw
+/// it on past its path while the guard lives.
+pub(crate) fn icon(c: &mut Cpu, obj: u32, at: (f32, f32)) -> SpriteGuard {
+    if !FLAKES.contains(&word(c, obj.wrapping_add(ID)))
+        || ssx3_core::view::menu_aspect() != MenuAspect::Dynamic
+        || !direct::active()
+        || !direct::menu_drawn()
+    {
+        return SpriteGuard(false);
+    }
+    match sprite(c, obj, at) {
+        Some(s) => {
+            direct::set_sprite(Some(s));
+            SpriteGuard(true)
+        }
+        None => SpriteGuard(false),
+    }
 }
 
 /// What a flake's screen script does with it: the frame its path starts
 /// at (`start`, the animation `anim`), and the cycle: the frame `end` goes
 /// back to the label at frame `label`.
 #[derive(Debug, PartialEq)]
-#[cfg(test)]
 struct Cue {
     start: u32,
     anim: u32,
@@ -61,7 +134,6 @@ struct Cue {
 /// (`UIScreen_FindKeyframe`: a count, then entries {label `+0`, stride
 /// `+4`, frame `+8` (u16), command count `+0xa` (u16), the commands from
 /// `+0xc`: opcode `+0`, size `+2` (u16)}).
-#[cfg(test)]
 fn cue(c: &Cpu, screen: u32, id: u32) -> Option<Cue> {
     let list = word(c, screen.wrapping_add(0x34));
     let count = word(c, list);
@@ -105,7 +177,6 @@ fn cue(c: &Cpu, screen: u32, id: u32) -> Option<Cue> {
 /// The description of animation `id` in the screen's set
 /// (`UIScreen_CmdPlayAnim`'s set, searched as `UIAnimSet_CreateAnim` does
 /// without making one: a count, then entries {id `+8`, stride `+0xc`}).
-#[cfg(test)]
 fn anim_desc(c: &Cpu, screen: u32, id: u32) -> Option<u32> {
     let owner = word(c, screen.wrapping_add(0xd0));
     if owner == 0 {
@@ -131,7 +202,6 @@ fn anim_desc(c: &Cpu, screen: u32, id: u32) -> Option<u32> {
 /// One channel of an animation description: its value at frame 0 and its
 /// first and last segments' slopes (per frame).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg(test)]
 struct Channel {
     first: f32,
     slope_in: f32,
@@ -145,7 +215,6 @@ struct Channel {
 /// `+0x10` {parameter `+2`, size `+4`, key count `+6` (u16s), value at
 /// frame 0 `+0xa` (i16), then the keys from `+0xc`: frames since the last
 /// (u16) and value (i16)}, linear between keys (`UIAnim_EvalChannel`).
-#[cfg(test)]
 fn channels(c: &Cpu, desc: u32) -> [Option<Channel>; 17] {
     let mut out = [None; 17];
     let mut ch = desc.wrapping_add(0x10);
@@ -180,11 +249,124 @@ fn channels(c: &Cpu, desc: u32) -> [Option<Channel>; 17] {
     out
 }
 
+/// The flake `obj`'s edit this frame, `None` while it plays something else
+/// than its path (the sweep at a screen change).
+fn sprite(c: &mut Cpu, obj: u32, at: (f32, f32)) -> Option<Sprite> {
+    let squeeze = ssx3_core::view::layout_squeeze();
+    let edge = f32::from_bits(crate::ui::HUD_ORTHO_W) / 2.0 * (1.0 / squeeze - 1.0);
+    if edge.is_nan() || edge <= 0.0 {
+        return None;
+    }
+    let screen = word(c, obj.wrapping_add(SCREEN));
+    let id = word(c, obj.wrapping_add(ID));
+    let cue = cue(c, screen, id)?;
+    let desc = anim_desc(c, screen, cue.anim)?;
+    let thread = timeline_thread(c, screen);
+    if thread == 0 {
+        return None;
+    }
+    // The frame the script ran last: the one before its next (`+0xc`), or
+    // the goto's when that sent it back to the label.
+    let next = half(c, thread.wrapping_add(0xc)) as u32;
+    let ran = if next == cue.label {
+        cue.end
+    } else {
+        next.checked_sub(1)?
+    };
+    let phase = crate::tick::frame60_phase(c, thread, next) as f32 / crate::tick::rate(c) as f32;
+    let now = ran as f32 + phase;
+    let ch = channels(c, desc);
+    let path = |p: usize| ch[p].unwrap_or_default();
+    let t = now - cue.start as f32;
+    let anim = word(c, obj.wrapping_add(ANIM));
+    let (quad, rgba, shift) = if anim != 0 && word(c, anim) == desc {
+        // On its path; past the end (held at the last frame) it goes on.
+        // Above 60 Hz the path keeps a clock of its own (`UIAnim_Advance`),
+        // which takes its first step on the tick it starts: it is a tick,
+        // `1 - 60 / rate` of a frame, ahead of the script's.
+        let last = half(c, desc.wrapping_add(2)).saturating_sub(1);
+        let ahead = 1.0 - 60.0 / crate::tick::rate(c).max(60) as f32;
+        let on = if half(c, anim.wrapping_add(8)) >= last {
+            (t + ahead - last as f32).max(0.0)
+        } else {
+            0.0
+        };
+        (None, None, [path(0).slope_out * on, path(1).slope_out * on])
+    } else if anim == 0 && t < 0.0 {
+        // Waiting: its path's first pose, coming in along its first segment.
+        let (quad, rgba) = start_pose(c, obj, &ch, at)?;
+        (
+            Some(quad),
+            Some(rgba),
+            [path(0).slope_in * t, path(1).slope_in * t],
+        )
+    } else {
+        return None;
+    };
+    Some(Sprite {
+        quad,
+        shift,
+        rgba,
+        past: [
+            (now - cue.label as f32) / FADE,
+            (cue.end as f32 - now) / FADE,
+        ],
+        edges: [-edge, f32::from_bits(crate::ui::HUD_ORTHO_W) + edge],
+        ramp: RAMP.min(edge),
+    })
+}
+
+/// The quad (`Sprite::quad`) and colour (0 to 128) of the flake at its
+/// path's frame 0, while it waits for the path: the first keys' position,
+/// size, scale and angles through `UIIcon_Render`'s corners and the
+/// object's alignment (`UIObject_ApplyAlignment`).
+fn start_pose(
+    c: &Cpu,
+    obj: u32,
+    ch: &[Option<Channel>; 17],
+    at: (f32, f32),
+) -> Option<([[f32; 2]; 3], [u32; 4])> {
+    let field = |off: u32| float(c, obj.wrapping_add(off));
+    // An angle the path does not key stays the object's, which may still be
+    // its last cycle's: only one the path sets is known.
+    if [(3, 0x2c), (4, 0x30), (5, 0x34)]
+        .into_iter()
+        .any(|(p, o)| ch[p].is_none() && field(o) != 0.0)
+    {
+        return None;
+    }
+    let first = |p: usize, k: f32, or: f32| ch[p].map_or(or, |ch| ch.first * k);
+    let pos = [first(0, 1.0, field(0x44)), first(1, 1.0, field(0x48))];
+    let size = [
+        first(6, 1.0, field(0x60)) * first(9, 0.01, field(0x50)),
+        first(7, 1.0, field(0x64)) * first(10, 0.01, field(0x54)),
+    ];
+    let deg = std::f32::consts::PI / 180.0;
+    let angles = [first(3, deg, 0.0), first(4, deg, 0.0), first(5, deg, 0.0)];
+    let mut base = [0.0; 9];
+    for (i, m) in base.iter_mut().enumerate() {
+        *m = float(c, BASE_MATRIX + 4 * i as u32);
+    }
+    // (The alignment: the path's channel 12, else the object's, bits 13-18
+    // of its flags word.)
+    let align = ch[12].map_or(word(c, obj.wrapping_add(FLAGS)) >> 13, |ch| ch.first as u32) & 0x3f;
+    let quad = corners(align, pos, size, angles, base, at);
+    let colour = |p: usize, off: u32| (first(p, 1.0 / 255.0, field(off)) * 128.0) as u32;
+    Some((
+        quad,
+        [
+            colour(14, 0x20),
+            colour(15, 0x24),
+            colour(16, 0x28),
+            colour(13, 0x1c),
+        ],
+    ))
+}
+
 /// `UIIcon_Render`'s quad as `o + s * u + t * v` (`s`, `t` 0 or 1): the
 /// position aligned by `align` (`UIObject_ApplyAlignment`), offset by `at`, and the
 /// corners turned about the position by `m` = Rz Ry Rx `base` (x, y and z
 /// angles in radians, each about its unit axis).
-#[cfg(test)]
 fn corners(
     align: u32,
     pos: [f32; 2],

@@ -398,11 +398,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317d70,
     };
 
-    pub const CW_SCRIPT_CACHE_ALLOC: Callee = Callee {
-        addr: 0x003a_c800,
-        f: ee::s13::f_003ac800,
-    };
-
     pub const CSETUP_MAN_SEND_PACKET: Callee = Callee {
         addr: 0x0026_4be8,
         f: ee::s07::f_00264be8,
@@ -436,16 +431,6 @@ pub(crate) mod callee {
     // Called through the function table (`call_indirect` in the original).
 
     pub const LOBBY_API_ADD_REQUEST: u32 = 0x003e_8b10;
-
-    pub const RCMP_DECODE_FRAME: Callee = Callee {
-        addr: 0x003b_0600,
-        f: ee::s13::f_003b0600,
-    };
-
-    pub const RCMP_FRAME_NUMBER: Callee = Callee {
-        addr: 0x003b_0580,
-        f: ee::s13::f_003b0580,
-    };
 
     pub const LOBBY_MAN_DISCONNECT: Callee = Callee {
         addr: 0x0025_b800,
@@ -493,40 +478,6 @@ pub(crate) mod callee {
     // s09
 
     // s10
-    pub const MEM_REPORT_POOL_STAT0: Callee = Callee {
-        addr: 0x0032_0518,
-        f: ee::s10::f_00320518,
-    };
-
-    pub const MEM_REPORT_POOL_STAT1: Callee = Callee {
-        addr: 0x0032_0520,
-        f: ee::s10::f_00320520,
-    };
-
-    pub const MEM_REPORT_POOL_STAT2: Callee = Callee {
-        addr: 0x0032_0528,
-        f: ee::s10::f_00320528,
-    };
-
-    pub const MEM_REPORT_POOL_STAT3: Callee = Callee {
-        addr: 0x0032_0530,
-        f: ee::s10::f_00320530,
-    };
-
-    pub const MEM_REPORT_POOL_STAT4: Callee = Callee {
-        addr: 0x0032_0538,
-        f: ee::s10::f_00320538,
-    };
-
-    pub const MEM_REPORT_POOL_STAT5: Callee = Callee {
-        addr: 0x0032_0540,
-        f: ee::s10::f_00320540,
-    };
-
-    pub const MEM_REPORT_POOL_STAT6: Callee = Callee {
-        addr: 0x0032_0548,
-        f: ee::s10::f_00320548,
-    };
 
     // Fixed cross-shard `call_indirect` targets.
 
@@ -1078,11 +1029,6 @@ pub(crate) mod callee {
     pub const USTR_COPY: Callee = Callee {
         addr: 0x002c_2508,
         f: ee::s08::f_002c2508,
-    };
-
-    pub const NET_EVENT_DTOR: Callee = Callee {
-        addr: 0x0026_7e18,
-        f: ee::s07::f_00267e18,
     };
 }
 
@@ -11427,8 +11373,6 @@ pub(crate) mod tests {
         }
         c.bus.write8(at_3 + text.len() as u32, 0);
     }
-
-    pub(crate) const DST: u32 = DATA + 0x5000;
 
     pub(crate) const LIST: u32 = DATA + 0x7000;
 

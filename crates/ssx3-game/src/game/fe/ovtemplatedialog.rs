@@ -2138,8 +2138,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
 
-    /// Tiny generated leaves used as deterministic vtable targets.
-    pub(crate) const ZERO_STUB: u32 = 0x0020_2768;
     // `EventSelect_HandleInput`: returns 0
 
     use crate::difftest::fakes::FAKE;
