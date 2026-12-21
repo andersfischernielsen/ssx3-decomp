@@ -657,7 +657,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::vtable;
-    use crate::difftest::fakes::FAKE;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
@@ -673,13 +672,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::WORLD_7 as WORLD_4;
 
     use ssx3_ee as ee;
-
-    /// Write `{delta, fake}` at `at + off` (a gcc vtable slot).
-    pub(crate) fn put_slot(c: &mut Cpu, r: &mut Rng, at: u32, off: u32) {
-        let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-        c.bus.write16(at + off, delta as u16);
-        c.bus.write32(at + off + 4, FAKE);
-    }
 
     // -----------------------------------------------------------------------
     // 0x186f40 cFEStateMemCard_IsScanDoneWithCard.

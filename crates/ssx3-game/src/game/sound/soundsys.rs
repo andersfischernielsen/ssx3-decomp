@@ -3787,8 +3787,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::ui::uimenu::tests::oc754_install_fakes;
 
-    pub(crate) use crate::game::worldpainter::quadtree::tests::oc769_install_plain_fakes;
-
     use crate::difftest::elf_image;
 
     use crate::difftest::fakes;
@@ -5325,115 +5323,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_OBJ;
 
-    /// Control word of this module's gated fakes (the fakes only act when
-    /// the machine's RAM holds the magic here).
-    pub(crate) const OC752_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC752_MAGIC: u32 = 0x4f43_3752;
-
-    /// Per-callee forced results: one word per fake.
-    pub(crate) const OC752_FORCE: u32 = DATA + 0x30_0000;
-
-    pub(crate) fn oc752_mail(addr: u32) -> u32 {
-        OC752_FORCE + (addr & 0xf_fffc)
-    }
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns
-    /// the forced result of its mailbox (0 = the fake's own pointer) unless
-    /// it unwound.
-    pub(crate) fn oc752_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let mail = c.bus.read32(oc752_mail(addr));
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = (mail - 3) as u64;
-        }
-    }
-
-    macro_rules! oc752_fakes {
-        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC752_CTRL) != OC752_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc752_fake_call(c, $addr);
-                }
-            )*
-            pub(crate) fn oc752_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc752_fakes!(
-        (
-            oc752_fake_39fe00,
-            OC752_PREV_39FE00,
-            ee::s13::OVERRIDE_0039FE00,
-            ee::s13::f_0039fe00__generated,
-            0x0039_fe00
-        ),
-        (
-            oc752_fake_14dc80,
-            OC752_PREV_14DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80
-        ),
-        (
-            oc752_fake_14dd58,
-            OC752_PREV_14DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58
-        ),
-        (
-            oc752_fake_288ae0,
-            OC752_PREV_288AE0,
-            ee::s07::OVERRIDE_00288AE0,
-            ee::s07::f_00288ae0__generated,
-            0x0028_8ae0
-        ),
-        (
-            oc752_fake_287968,
-            OC752_PREV_287968,
-            ee::s07::OVERRIDE_00287968,
-            ee::s07::f_00287968__generated,
-            0x0028_7968
-        ),
-        (
-            oc752_fake_2906b8,
-            OC752_PREV_2906B8,
-            ee::s07::OVERRIDE_002906B8,
-            ee::s07::f_002906b8__generated,
-            0x0029_06b8
-        ),
-        (
-            oc752_fake_2b49e0,
-            OC752_PREV_2B49E0,
-            ee::s08::OVERRIDE_002B49E0,
-            ee::s08::f_002b49e0__generated,
-            0x002b_49e0
-        ),
-        (
-            oc752_fake_2b3d48,
-            OC752_PREV_2B3D48,
-            ee::s08::OVERRIDE_002B3D48,
-            ee::s08::f_002b3d48__generated,
-            0x002b_3d48
-        ),
-        (
-            oc752_fake_416210,
-            OC752_PREV_416210,
-            ee::s15::OVERRIDE_00416210,
-            ee::s15::f_00416210__generated,
-            0x0041_6210
-        ),
-    );
-
     /// `IniParser_ReadFloat`: the cursor (self+8) points at text with 0-3
     /// leading blanks, an optional sign, digits, a point and digits; the
     /// real `SkipWhitespace`, `ReadToken` and `sscanf` run.
@@ -5518,72 +5407,6 @@ pub(crate) mod tests {
     }
 
     // -- SSXAudioSystem_OnStartGateOpen ---------------------------------------
-
-    /// The fakes' gate word (+4: make `EAFile_LoadFile` return 0; +8: `v1`
-    /// after the `EAFile_LoadFileEx` fake) and the fixture objects, clear of
-    /// the fakes' call log (`DATA + 0x10_0000`) and pointer range
-    /// (`0x80_0000..0x84_0000`).
-    pub(crate) const OC769_CTRL: u32 = DATA + 0x2f_0000;
-
-    pub(crate) const OC769_MAGIC: u32 = 0x4f43_3736 + 9;
-
-    pub(crate) const OC769_THIS: u32 = DATA + 0x20_0000;
-
-    /// `EAFile_LoadFile` (0x3e1908): the plain fake, but with the control word
-    /// at +4 set the file does not load and returns 0.
-    pub(crate) static OC769_PREV_3E1908: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn oc769_fake_3e1908(c: &mut Cpu) {
-        if c.bus.read32(OC769_CTRL) != OC769_MAGIC {
-            return fakes::fall_back(c, &OC769_PREV_3E1908, ee::s14::f_003e1908__generated);
-        }
-        let ret = c.g[RA][0] as u32;
-        fakes::fake_call(c, 0x003e_1908);
-        if c.pc == ret && c.bus.read32(OC769_CTRL + 4) != 0 {
-            c.g[V0][0] = 0;
-        }
-    }
-
-    /// `EAFile_LoadFileEx` (0x3e18c8): the plain fake (its v0 is forced to
-    /// the fixture file by the first `LOG_RESULTS` word), with `v1` set to
-    /// the control word at +8: `LocStringTable_GetInfo` returns it as the
-    /// string count (it reads v1 without setting it).
-    pub(crate) static OC769_PREV_3E18C8: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) fn oc769_fake_3e18c8(c: &mut Cpu) {
-        if c.bus.read32(OC769_CTRL) != OC769_MAGIC {
-            return fakes::fall_back(c, &OC769_PREV_3E18C8, ee::s14::f_003e18c8__generated);
-        }
-        let ret = c.g[RA][0] as u32;
-        fakes::fake_call(c, 0x003e_18c8);
-        if c.pc == ret {
-            c.g[V1][0] = c.bus.read32(OC769_CTRL + 8) as u64;
-        }
-    }
-
-    pub(crate) fn oc769_install_fakes() {
-        use std::ptr::addr_of_mut;
-        oc769_install_plain_fakes();
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E1908),
-            oc769_fake_3e1908,
-            &OC769_PREV_3E1908,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E18C8),
-            oc769_fake_3e18c8,
-            &OC769_PREV_3E18C8,
-        );
-    }
-
-    /// Common start of a fixture: scrambled registers, the fake hooks, the
-    /// gate word and the game's gp.
-    pub(crate) fn oc769_machine(c: &mut Cpu, seed: u32, calls: u32) -> crate::difftest::Rng {
-        let r = machine(c, seed, 0x769, calls);
-        c.bus.write32(OC769_CTRL, OC769_MAGIC);
-        c.g[GP][0] = GAME_GP as u64;
-        r
-    }
 
     /// The channel-volume jump table (0x482900, game data) that
     /// `SSXAudioSystem_SetChannelVolume` dispatches on.

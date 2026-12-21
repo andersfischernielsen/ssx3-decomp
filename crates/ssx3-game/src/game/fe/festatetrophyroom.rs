@@ -108,16 +108,6 @@ pub(crate) mod callee {
         f: ee::s10::MEM_ReportPoolStats,
     };
 
-    pub const UI_TEXT_SCROLL_CLEAR_LINES: Callee = Callee {
-        addr: 0x003a_18c0,
-        f: ee::s13::cUITextScroll_ClearLines,
-    };
-
-    pub const UI_TEXT_SCROLL_SET_WIDE_STRING: Callee = Callee {
-        addr: 0x003a_1d30,
-        f: ee::s13::cUITextScroll_SetWideString,
-    };
-
     pub const TWSCRIPT_CACHE_RELOCATE: Callee = Callee {
         addr: 0x003a_ccd8,
         f: ee::s13::tWScriptCache_Relocate,

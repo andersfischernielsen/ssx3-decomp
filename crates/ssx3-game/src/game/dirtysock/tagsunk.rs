@@ -398,11 +398,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00317d70,
     };
 
-    pub const UI_OBJECT_LOAD: Callee = Callee {
-        addr: 0x0039_fe00,
-        f: ee::s13::f_0039fe00,
-    };
-
     pub const CW_SCRIPT_CACHE_ALLOC: Callee = Callee {
         addr: 0x003a_c800,
         f: ee::s13::f_003ac800,
@@ -10999,16 +10994,6 @@ pub(crate) mod tests {
         r
     }
 
-    /// A vtable at_3 `at_3` whose entries are `{delta, fake}` for each slot offset.
-    pub(crate) fn put_vtable(c: &mut Cpu, r: &mut Rng, at_3: u32, slots: &[u32]) -> u32 {
-        for (i, &off) in slots.iter().enumerate() {
-            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-            c.bus.write16(at_3 + off, delta as u16);
-            c.bus.write32(at_3 + off + 4, FAKE + 0x10 * i as u32);
-        }
-        at_3
-    }
-
     /// The main heap (0x4ff250) over 256 KiB of test RAM, so `EA_MemAllocNamed`
     /// has a real arena.
     pub(crate) fn put_arena(c: &mut Cpu) {
@@ -11547,11 +11532,6 @@ pub(crate) mod tests {
                 c.g[A1][0] = (DATA + 0x900) as u64;
             },
         );
-    }
-
-    pub(crate) fn slot_8(c: &mut Cpu, vt: u32, off: u32, f: u32) {
-        c.bus.write16(vt + off, 0);
-        c.bus.write32(vt + off + 4, f);
     }
 
     #[test]

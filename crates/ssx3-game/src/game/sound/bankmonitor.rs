@@ -122,8 +122,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::ai::callee::SPCH_FIND_BANK_TYPE;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::UI_OBJECT_LOAD;
-
     pub(crate) use crate::game::fe::feasyncfile::callee::SND_BANK_LOAD as SND_BANK_LOAD_2;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::SONG_INSTANCE_PICK_RANDOM_LOOP;
@@ -186,16 +184,6 @@ pub(crate) mod callee {
     pub const USTR_TO_ASCII: Callee = Callee {
         addr: 0x002c_2580,
         f: ee::s08::f_002c2580,
-    };
-
-    pub const UI_LIST_COUNT: Callee = Callee {
-        addr: 0x0039_79c0,
-        f: ee::s13::f_003979c0,
-    };
-
-    pub const UI_MENU_SET_NAV_BUTTONS: Callee = Callee {
-        addr: 0x0039_ab00,
-        f: ee::s13::f_0039ab00,
     };
 
     pub const SECTION_ALLOCATOR_DTOR: Callee = Callee {

@@ -5606,8 +5606,6 @@ pub(crate) mod tests {
 
     pub(crate) const OBJ2: u32 = DATA + 0x2000;
 
-    pub(crate) const OBJ3: u32 = DATA + 0x3000;
-
     pub(crate) fn w(c: &mut Cpu, at: u32, v: u32) {
         c.bus.write32(at, v);
     }

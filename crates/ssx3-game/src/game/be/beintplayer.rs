@@ -78,7 +78,6 @@ pub(crate) fn mul32(c: &mut Cpu, rd: usize, rs: usize, rt: usize) {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::compare;
     use crate::difftest::fakes::machine;
 
     use crate::difftest::Rng;
@@ -86,8 +85,6 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::main::gamemode::tests::w;
-
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // -----------------------------------------------------------------------
     // BE getters/setters.
@@ -97,27 +94,7 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Beast character controller.
 
-    pub(crate) fn r_u32(seed: u32, salt: u32) -> u32 {
-        let mut x = seed.wrapping_mul(0x9e37_79b9) ^ salt;
-        x ^= x >> 13;
-        x.wrapping_mul(0x85eb_ca6b)
-    }
-
     pub(crate) const SEEDS_7: u32 = 200;
-
-    /// Every compared state must match: hard, caller-saved (`soft`) and LO/HI.
-    pub(crate) fn strict(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        for seed in 0..seeds {
-            let r = compare(g, h, &|c| setup(c, seed));
-            assert!(
-                r.hard.is_empty() && r.soft.is_empty() && r.lohi.is_empty(),
-                "seed {seed}: hard={:#?} soft={:#?} lohi={:#?}",
-                r.hard,
-                r.soft,
-                r.lohi
-            );
-        }
-    }
 
     /// The `BELibrary` singleton (`gp - 0x1f04`) and the world (`gp - 0x848`).
     pub(crate) fn globals_5(c: &mut Cpu) {

@@ -30,9 +30,6 @@ use ssx3_render::frame::gm;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-/// A UI object's id (`+0x38`): what the tables below name it by.
-const OBJECT_ID: u32 = 0x38;
-
 /// A UI object (by its id, [`OBJECT_ID`]) and the window edges its two ends
 /// follow: -1 the left edge, +1 the right edge, 0 the 4:3 layout (in
 /// between: that share of the way). Equal ends shift the part; different
@@ -1561,6 +1558,7 @@ fn find(parts: &[&'static [Part]], id: u32) -> Option<&'static Part> {
 
 /// The template drawing now.
 struct Active {
+    #[allow(dead_code)]
     template: &'static Template,
     /// How far its parts spread ([`Menu::spread`]).
     spread: f32,
@@ -1801,29 +1799,6 @@ impl Drop for PartGuard {
             direct::set_x_map(outer);
         }
     }
-}
-
-/// `cUIGroup_Render` is about to render the child at list node `node`: map
-/// its draws while the guard lives when the state drawing has an entry for
-/// it.
-pub(crate) fn part(c: &mut Cpu, node: u32) -> PartGuard {
-    if !ON.load(Ordering::Relaxed) {
-        return PartGuard(None);
-    }
-    let active = ACTIVE.lock().unwrap();
-    let Some(a) = active.as_ref() else {
-        return PartGuard(None);
-    };
-    let id = c.bus.ram_u32(node.wrapping_add(OBJECT_ID));
-    let Some(part) = find(a.template.parts, id) else {
-        return PartGuard(None);
-    };
-    let Some((origin, per_unit)) = view_x(c) else {
-        return PartGuard(None);
-    };
-    PartGuard(Some(direct::set_x_map(Some(
-        a.x_map(part, origin, per_unit),
-    ))))
 }
 
 /// `AppModule_RenderFade` is about to draw its black rectangle: cover the

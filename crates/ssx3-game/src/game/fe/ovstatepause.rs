@@ -102,11 +102,6 @@ pub(crate) mod callee {
         addr: 0x0031_7670,
         f: ee::s10::StrHash,
     };
-
-    pub const UI_TEXTURE_SET_FIND: Callee = Callee {
-        addr: 0x0039_8380,
-        f: ee::s13::UITextureSet_Find,
-    };
 }
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's

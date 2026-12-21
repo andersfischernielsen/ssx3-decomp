@@ -713,11 +713,6 @@ pub(crate) mod callee {
         f: ee::s00::f_0011fe98,
     };
 
-    pub const UI_ANIM_CTOR: Callee = Callee {
-        addr: 0x0039_72a0,
-        f: ee::s13::f_003972a0,
-    };
-
     pub const TAG_FIELD_COPY: Callee = Callee {
         addr: 0x003e_b198,
         f: ee::s14::f_003eb198,
@@ -728,29 +723,9 @@ pub(crate) mod callee {
         f: ee::s14::f_003eb1e0,
     };
 
-    pub const GROW_LINES: Callee = Callee {
-        addr: 0x003a_1958,
-        f: ee::s13::f_003a1958,
-    };
-
     pub const LOAD_INDICATOR_RENDER: Callee = Callee {
         addr: 0x0023_1fc0,
         f: ee::s06::f_00231fc0,
-    };
-
-    pub const UI_OBJECT_FIND_BY_ID: Callee = Callee {
-        addr: 0x0039_ff60,
-        f: ee::s13::f_0039ff60,
-    };
-
-    pub const UI_LIST_FIRST: Callee = Callee {
-        addr: 0x0039_7840,
-        f: ee::s13::f_00397840,
-    };
-
-    pub const UI_LIST_NODE_SENTINEL: Callee = Callee {
-        addr: 0x0039_7718,
-        f: ee::s13::f_00397718,
     };
 
     pub const LOBBY_GET_ROOM_NAME: Callee = Callee {
@@ -767,15 +742,7 @@ pub(crate) mod callee {
 
     pub const STREAM_FILE_QUEUE_RANGE: u32 = 0x003e_0c88;
 
-    pub const USTR_LEN: u32 = 0x003d_bca0;
-
-    pub const USTR_CPY: u32 = 0x003d_be20;
-
     pub const LOBBY_API_SEND: u32 = 0x003e_8b10;
-
-    pub const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-
-    pub const EA_MEM_ALLOC_NAMED_2: u32 = 0x0031_7d70;
 
     pub const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 }

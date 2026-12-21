@@ -2158,23 +2158,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------- cameras
 
-    /// EAFile's request and file-handle pools (counts `0x519ab0`/`0x519ab4`,
-    /// tables `0x519ad8`/`0x519adc`, entries 0x30/0x110 bytes): with no free
-    /// entry the allocators spin forever (`0x3de768`).
-    pub(crate) fn eafile_pools(c: &mut Cpu) {
-        for (count, table, at_3, size) in [
-            (0x0051_9ab0, 0x0051_9ad8, 0xf_0000, 0x30),
-            (0x0051_9ab4, 0x0051_9adc, 0xf_1000, 0x110),
-        ] {
-            let base_2 = DATA + at_3;
-            c.bus.write32(count, 4);
-            c.bus.write32(table, base_2);
-            for i in 0..size {
-                c.bus.write32(base_2 + 4 * i, 0);
-            }
-        }
-    }
-
     // ------------------------------------------------------------ VU0
 
     // ------------------------------------------------- screen tint at a rate

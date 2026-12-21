@@ -87,18 +87,6 @@ pub(crate) mod callee {
     /// `EA_MemCopy`.
     pub const EA_MEM_COPY: u32 = 0x003e_6574;
 
-    /// `UIStateMgr_RenderStub`.
-    pub const UI_STATE_MGR_RENDER_STUB: u32 = 0x0039_eca8;
-
-    /// `UIList_PushBack`.
-    pub const UI_LIST_PUSH_BACK: u32 = 0x0039_7910;
-
-    /// `UIList_First`.
-    pub const UI_LIST_FIRST: u32 = 0x0039_7840;
-
-    /// `UIListNode_Unlink`.
-    pub const UI_LIST_NODE_UNLINK: u32 = 0x0039_7740;
-
     /// `World_ResetSections`.
     pub const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
 

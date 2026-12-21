@@ -77,21 +77,6 @@ pub(crate) mod callee {
         f: ee::s13::f_00397718,
     };
 
-    pub const UI_LIST_DELETE_ALL: Callee = Callee {
-        addr: 0x0039_7948,
-        f: ee::s13::f_00397948,
-    };
-
-    pub const UI_LIST_ACCEPT_VISITOR: Callee = Callee {
-        addr: 0x0039_79f8,
-        f: ee::s13::f_003979f8,
-    };
-
-    pub const UI_LIST_NODE_DTOR_BODY: Callee = Callee {
-        addr: 0x003a_4868,
-        f: ee::s13::f_003a4868,
-    };
-
     pub const CSTREAM_MAN_RESET: Callee = Callee {
         addr: 0x003a_6ed8,
         f: ee::s13::f_003a6ed8,
@@ -140,13 +125,6 @@ pub(crate) fn gpo(c: &Cpu, off: i32) -> u32 {
 #[inline]
 pub(crate) fn lw_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
     Addr(low(c, reg).wrapping_add(off)).lw(c)
-}
-
-/// `sw off(reg)`.
-#[inline]
-pub(crate) fn sw_r(c: &mut Cpu, reg: usize, off: u32, v: u64) {
-    let a = low(c, reg).wrapping_add(off);
-    c.sw(a, v);
 }
 
 // ---------------------------------------------------------------------------

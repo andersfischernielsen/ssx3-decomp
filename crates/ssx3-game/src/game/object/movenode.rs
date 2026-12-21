@@ -809,8 +809,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- objects and audio
 
-    pub(crate) const OBJ4: u32 = DATA + 0x4000;
-
     // ------------------------------------------------------------- objects
 
     // -------------------------------------------------------------- modifiers
@@ -874,13 +872,4 @@ pub(crate) mod tests {
         };
     }
     pub(crate) use oc338_fake;
-
-    /// A vtable at `at` whose slots `off` are `{small delta, fake i}`.
-    pub(crate) fn oc383_vtable(c: &mut Cpu, r: &mut Rng, at: u32, slots: &[u32]) {
-        use crate::difftest::fakes::FAKE;
-        for (i, &off) in slots.iter().enumerate() {
-            c.bus.write16(at + off, (r.next_u32() & 0x7c) as u16);
-            c.bus.write32(at + off + 4, FAKE + 0x10 * i as u32);
-        }
-    }
 }

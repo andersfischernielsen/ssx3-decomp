@@ -599,3 +599,7 @@ kernel services the function no longer uses, and anything uncertain.
   `pub(crate) use` re-exports in other modules; after the test compile, restore the macro definition or
   delete the now-dangling re-export imports (and any orphaned `#[cfg(test)]` attribute above them). The
   same applies to `#[cfg(test)]` on a production `Callee` import used by `oc435_callee!`.
+- **Jump-table continuation fragments are holds too.** Multi-entry dispatchers split across jump
+  tables leave partial "functions" (e.g. `UIObject_AnimLoopTail` 0x003a0274 and
+  `UIVector_SetAnimParams` 0x003a3808); record the continuation address and jump-table handlers
+  as the exact frontier rather than installing a partial body.

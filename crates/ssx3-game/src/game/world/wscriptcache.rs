@@ -510,16 +510,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::wscript::wscriptman::callee::AV_PLAYER_INIT;
 
-    pub const UI_ANIM_APPLY: Callee = Callee {
-        addr: 0x0039_75e0,
-        f: ee::s13::f_003975e0,
-    };
-
-    pub const UI_ANIM_ADVANCE: Callee = Callee {
-        addr: 0x0039_74b0,
-        f: ee::s13::f_003974b0,
-    };
-
     pub const SECTION_ALLOCATOR_FREE_ALL: Callee = Callee {
         addr: 0x003a_7818,
         f: ee::s13::f_003a7818,

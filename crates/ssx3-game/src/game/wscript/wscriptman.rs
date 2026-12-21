@@ -40,16 +40,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const UI_OBJECT_GET_STATE_DATA: Callee = Callee {
-        addr: 0x0039_ff50,
-        f: ee::s13::UIObject_GetStateData,
-    };
-
-    pub const UI_LIST_NODE_DTOR_BODY: Callee = Callee {
-        addr: 0x003a_4868,
-        f: ee::s13::UIListNode_dtorBody,
-    };
-
     pub const CPS2_CHUNK_RESOLVE_CTOR: Callee = Callee {
         addr: 0x003a_a2f0,
         f: ee::s13::cPS2ChunkResolve_ctor,

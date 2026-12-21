@@ -36,17 +36,12 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::SCRIPT_LIST_ADD;
 
-    pub(crate) use crate::game::fe::feasyncfile::callee::UI_OBJECT_DTOR;
-
     pub(crate) use crate::game::fe::festaterewards::callee::GET_SEQ_PROCESS_ID;
 
     pub(crate) use crate::game::fe::festaterewards::callee::SCRIPT_LIST_ON_SEQ_START;
 
     pub(crate) use crate::game::fe::festaterewards::callee::SEQ_LISTENER_ON_START;
 
-    pub(crate) use crate::game::main::gamemode::callee::UI_LIST_DELETE_ALL;
-
-    pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_DTOR_BODY;
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
     pub const C_BX_STRING_COPY_BEFORE_WRITE: Callee = Callee {

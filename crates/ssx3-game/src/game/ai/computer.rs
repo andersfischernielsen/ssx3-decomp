@@ -1334,13 +1334,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------- ComputerActorRider_ScorePathBranch
 
-    /// The engine's size-class pool allocator (enabled through `gp + 0xdd8`)
-    /// plus the dlmalloc arena the sub-constructors' allocations fall back
-    /// to (the heap at 0x4ff250, backed by `DATA+0x40000..+0x80000`).
-    pub(crate) fn rbc_test_allocator(c: &mut Cpu) {
-        crate::difftest::fakes::test_allocator(c);
-    }
-
     // -- Rider FX passes -------------------------------------------------------------
 
     // -- RiderBase_LoadState ---------------------------------------------------------------------

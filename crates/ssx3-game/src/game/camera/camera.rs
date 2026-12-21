@@ -51,12 +51,6 @@ pub(crate) mod callee {
         addr: 0x0016_bf40,
         f: ee::s02::f_0016bf40,
     };
-
-    /// `UITextureSet_Find` (0x398380).
-    pub const UI_TEXTURE_SET_FIND: Callee = Callee {
-        addr: 0x0039_8380,
-        f: ee::s13::f_00398380,
-    };
 }
 
 /// `gp`-relative globals used here.

@@ -315,61 +315,6 @@ pub fn emitter_load(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Memory accessors: the original's `lw rt, off(base)` and friends.
 
-/// Register-relative guest memory, for the accessors below: the base is read
-/// from the register file each time, as the compiled code does.
-pub(crate) trait RegMem {
-    fn pa(&self, base: usize, off: i32) -> u32;
-    fn ldw_2(&mut self, base: usize, off: i32) -> u64;
-    fn ldh_2(&mut self, base: usize, off: i32) -> u64;
-    fn ldhu_2(&mut self, base: usize, off: i32) -> u64;
-    fn ldb(&mut self, base: usize, off: i32) -> u64;
-    fn ldbu(&mut self, base: usize, off: i32) -> u64;
-    fn sth_2(&mut self, base: usize, off: i32, v: u64);
-    fn stb(&mut self, base: usize, off: i32, v: u64);
-}
-
-impl RegMem for Cpu {
-    #[inline(always)]
-    fn pa(&self, base: usize, off: i32) -> u32 {
-        r32(self, base).wrapping_add(off as u32)
-    }
-    #[inline(always)]
-    fn ldw_2(&mut self, base: usize, off: i32) -> u64 {
-        let a = self.pa(base, off);
-        Addr(a).lw(self)
-    }
-    #[inline(always)]
-    fn ldh_2(&mut self, base: usize, off: i32) -> u64 {
-        let a = self.pa(base, off);
-        Addr(a).lh(self)
-    }
-    #[inline(always)]
-    fn ldhu_2(&mut self, base: usize, off: i32) -> u64 {
-        let a = self.pa(base, off);
-        Addr(a).lhu(self)
-    }
-    #[inline(always)]
-    fn ldb(&mut self, base: usize, off: i32) -> u64 {
-        let a = self.pa(base, off);
-        Addr(a).lb(self)
-    }
-    #[inline(always)]
-    fn ldbu(&mut self, base: usize, off: i32) -> u64 {
-        let a = self.pa(base, off);
-        Addr(a).lbu(self)
-    }
-    #[inline(always)]
-    fn sth_2(&mut self, base: usize, off: i32, v: u64) {
-        let a = self.pa(base, off);
-        Addr(a).sh(self, v)
-    }
-    #[inline(always)]
-    fn stb(&mut self, base: usize, off: i32, v: u64) {
-        let a = self.pa(base, off);
-        Addr(a).sb(self, v)
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Functions.
 
@@ -683,8 +628,6 @@ pub(crate) mod tests {
     #[allow(unused_imports)]
     use crate::game::seg::seg_1dcd10::tests::oc1483_hook;
 
-    use crate::difftest::compare;
-
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::vtable;
@@ -769,22 +712,6 @@ pub(crate) mod tests {
     }
 
     // --------------------------------------------------------- memory card
-
-    /// Compare every observable: hard registers, caller-saved temporaries,
-    /// LO/HI, cycles, pc and memory.
-    pub(crate) fn same(
-        generated: GuestFn,
-        hand: GuestFn,
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        for seed in 0..seeds {
-            let r = compare(generated, hand, &|c| setup(c, seed));
-            assert!(r.hard.is_empty(), "seed {seed} hard: {:#?}", r.hard);
-            assert!(r.soft.is_empty(), "seed {seed} soft: {:#?}", r.soft);
-            assert!(r.lohi.is_empty(), "seed {seed} lohi: {:#?}", r.lohi);
-        }
-    }
 
     use crate::difftest::fakes;
 

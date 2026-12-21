@@ -260,10 +260,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------- effects / modifiers
 
-    pub(crate) fn rng_word(seed: u32) -> u32 {
-        0x9e37_79b9u32.wrapping_mul(seed.wrapping_add(1))
-    }
-
     use ssx3_ee_rt::Cpu;
 
     // ------------------------------------------ DynamicParticleModifier_Render

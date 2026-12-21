@@ -49,21 +49,6 @@ pub(crate) mod callee {
         f: ee::s00::Rider_ClearNearbyLights,
     };
 
-    pub const BUILTIN_DELETE_4: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::__builtin_delete,
-    };
-
-    pub const UI_LIST_FIRST_2: Callee = Callee {
-        addr: 0x0039_7840,
-        f: ee::s13::UIList_First,
-    };
-
-    pub const UI_LIST_NODE_DTOR_BODY: Callee = Callee {
-        addr: 0x003a_4868,
-        f: ee::s13::UIListNode_dtorBody,
-    };
-
     // Cross-shard calls the generator emitted as `call_indirect` (direct
     // `jal`s whose target lives in another shard).
     pub const EA_MEM_ALLOC_NAMED_3: u32 = 0x0031_7d70;
@@ -96,12 +81,6 @@ pub(crate) mod addr {}
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
 
-/// `a + off` (32-bit pointer arithmetic).
-#[inline(always)]
-pub(crate) fn p_2(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
-
 /// A `gp`-relative global.
 #[inline(always)]
 pub(crate) fn gw(c: &Cpu, off: i32) -> u32 {
@@ -112,19 +91,6 @@ pub(crate) fn gw(c: &Cpu, off: i32) -> u32 {
 #[inline(always)]
 pub(crate) fn lw_at_3(c: &mut Cpu, a: u32) -> u64 {
     Addr(a).lw(c)
-}
-
-/// The two-instruction virtual-method read the originals use:
-/// `a0 = lh(vt+off)`, `func = lw(vt+off+4)`. The original leaves `func` in
-/// `vreg` (v0 or v1 depending on the site), which callers can see, so the
-/// register is written here too. Returns `func` for the `call_ptr`.
-#[inline(always)]
-pub(crate) fn vslot(c: &mut Cpu, vt: u64, off: u32, vreg: usize) -> u32 {
-    let base = (vt as u32).wrapping_add(off);
-    c.g[A0][0] = Addr(base).lh(c);
-    let func = Addr(base.wrapping_add(4)).lw(c);
-    c.g[vreg][0] = func;
-    func as u32
 }
 
 // ---------------------------------------------------------------------------
@@ -433,12 +399,6 @@ pub(crate) mod tests {
         c.bus.write32(DATA + 0x9000 + 0x84, DATA + 0x9400);
         r.next_u32();
         r
-    }
-
-    /// A `{ short delta; void* fn; }` vtable slot_2 with a chosen delta.
-    pub(crate) fn slot_2(c: &mut Cpu, vt: u32, off: u32, delta: u16, func: u32) {
-        c.bus.write16(vt + off, delta);
-        c.bus.write32(vt + off + 4, func);
     }
 
     // ------------------------------------------------------------------

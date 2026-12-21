@@ -123,26 +123,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00318260,
     };
 
-    pub const SPRINTF_2: Callee = Callee {
-        addr: 0x0041_7828,
-        f: ee::s15::f_00417828,
-    };
-
-    pub const FILE_LOAD: Callee = Callee {
-        addr: 0x003e_18c8,
-        f: ee::s14::f_003e18c8,
-    };
-
-    pub const UI_ENGINE_STORE_WORD: Callee = Callee {
-        addr: 0x0039_7138,
-        f: ee::s13::f_00397138,
-    };
-
-    pub const UI_ENGINE_LOAD_TEXTURES: Callee = Callee {
-        addr: 0x0039_8138,
-        f: ee::s13::f_00398138,
-    };
-
     pub const MC_MANAGER_READ_CURRENT_DIR_INFO: Callee = Callee {
         addr: 0x0024_1fb0,
         f: ee::s06::f_00241fb0,

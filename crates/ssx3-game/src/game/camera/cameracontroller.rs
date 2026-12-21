@@ -1,14 +1,11 @@
 //! `src/camera/cameracontroller.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-use crate::call::call_ptr;
-use crate::call::Flow;
-pub(crate) use crate::game::wscript::wscriptman::p;
-use crate::guest::Addr;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
+
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -25,19 +22,6 @@ pub(crate) mod callee {}
 // ---------------------------------------------------------------------------
 // Camera controller / algorithm constructors.
 
-/// The `sDeleteTarget` sequence of the UI destructors: `v0 = lw(a2+slot)`,
-/// `delta = lh(v0+8)`, `fn = lw(v0+0xc)`, `a0 = a2 + delta`, `jalr fn`. `a1`
-/// (the delete kind, 3) must already be set.
-pub(crate) fn delete_owner(c: &mut Cpu, slot: u32, ret: u32) -> Flow {
-    c.g[V0][0] = Addr(p(r32(c, A2), slot)).lw(c);
-    c.g[A0][0] = Addr(p(r32(c, V0), 8)).lh(c);
-    c.g[V1][0] = Addr(p(r32(c, V0), 0xc)).lw(c);
-    let target = r32(c, V1);
-    c.g[RA][0] = sx(ret);
-    c.g[A0][0] = sx(p(r32(c, A2), r32(c, A0)));
-    call_ptr(c, target, ret)
-}
-
 // ---------------------------------------------------------------------------
 // Camera controllers.
 
@@ -46,14 +30,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-    use crate::difftest::fakes::FAKE;
-
-    use crate::difftest::DATA;
-
     pub(crate) use crate::game::be::bedbreward::tests::call_setup;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::slot_5 as slot_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::w;
 
     // -----------------------------------------------------------------------
     // Camera controller / algorithm constructors.
@@ -69,24 +46,6 @@ pub(crate) mod tests {
             ssx3_ee::s10::f_00320058,
             &[MEM_HEAP as u64, 16, size as u64],
         ) as u32
-    }
-
-    /// A v-table at `at` with `{delta = 0, fake}` at each slot.
-    pub(crate) fn put_vtable(c: &mut Cpu, at: u32, slots: &[u32]) {
-        for (i, &off) in slots.iter().enumerate() {
-            c.bus.write16(at + off, 0);
-            c.bus.write32(at + off + 4, FAKE + 0x10 * i as u32);
-        }
-    }
-
-    /// A child object `obj+field` whose vtable (at `child+vt_field`) dispatches
-    /// slot_2 8 to a fake.
-    pub(crate) fn fake_child(c: &mut Cpu, obj: u32, field: u32, vt_field: u32, n: u32) {
-        let child = DATA + 0x400 + 0x40 * n;
-        let vt = DATA + 0x800 + 0x40 * n;
-        w(c, obj + field, child);
-        w(c, child + vt_field, vt);
-        slot_2(c, vt, 8, 0, FAKE + 0x10 * n);
     }
 
     use crate::difftest::fakes::ptr;
