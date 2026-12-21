@@ -1590,17 +1590,6 @@ pub(crate) mod tests {
         f_00355978__generated
     );
 
-    oc420_fake!(
-        oc420_fake_mem_free,
-        OC420_PREV_MEM_FREE,
-        oc420_hook_mem_free,
-        0x0031_7e98,
-        32,
-        s10,
-        OVERRIDE_00317E98,
-        f_00317e98__generated
-    );
-
     // ------------------------------------------------------- InSeq_ChannelStart
 
     // The save-buffer free and the replay reset are gated log-only fakes

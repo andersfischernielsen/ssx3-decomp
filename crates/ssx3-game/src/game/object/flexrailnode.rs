@@ -46,18 +46,6 @@ pub(crate) mod callee {}
 // ---------------------------------------------------------------------------
 // Helpers.
 
-/// A 32-bit register value.
-#[inline(always)]
-pub(crate) fn r32v(c: &Cpu, reg: usize) -> u32 {
-    c.g[reg][0] as u32
-}
-
-/// `off(sp)`.
-#[inline(always)]
-pub(crate) fn spa(c: &Cpu, off: u32) -> u32 {
-    r32v(c, SP).wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // Rails.
 
@@ -529,51 +517,16 @@ fn flex_rail_unregister_space_node_resume(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::compare;
-
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
-    use crate::difftest::seed_count;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // ------------------------------------------------------------------- rails
-
-    /// Scrambled registers and a game-like `gp`.
-    pub(crate) fn base_3(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x143_0000 ^ ((seed as u64) << 11) ^ salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        r
-    }
-
-    /// Compare hard state, caller-saved "soft" state and LO/HI for every seed.
-    pub(crate) fn check_all(
-        generated: GuestFn,
-        hand: GuestFn,
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        for seed in 0..seed_count(seeds) {
-            let r = compare(generated, hand, &|c| setup(c, seed));
-            assert!(r.hard.is_empty(), "seed {seed} hard: {:#?}", r.hard);
-            assert!(r.soft.is_empty(), "seed {seed} soft: {:#?}", r.soft);
-            assert!(r.lohi.is_empty(), "seed {seed} lohi: {:#?}", r.lohi);
-        }
-    }
-
-    pub(crate) fn floats(c: &mut Cpu, r: &mut Rng, addr: u32, words: u32) {
-        for i in 0..words {
-            c.bus.write32(addr + 4 * i, r.edge_f32());
-        }
-    }
 
     // -----------------------------------------------------------------------
 

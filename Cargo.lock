@@ -2186,6 +2186,7 @@ dependencies = [
  "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-game-be",
+ "ssx3-game-bx",
  "ssx3-game-camera",
  "ssx3-game-dirtysock",
  "ssx3-game-fe",
@@ -2203,8 +2204,10 @@ dependencies = [
  "ssx3-game-scripter",
  "ssx3-game-sound",
  "ssx3-game-sys",
+ "ssx3-game-ui",
  "ssx3-game-util",
  "ssx3-game-visualfx",
+ "ssx3-game-world",
  "ssx3-game-worldpainter",
  "ssx3-game-wscript",
  "ssx3-mpeg",
@@ -2248,6 +2251,17 @@ dependencies = [
 
 [[package]]
 name = "ssx3-game-be"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-bx"
 version = "0.1.0"
 dependencies = [
  "ssx3-core",
@@ -2450,6 +2464,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx3-game-ui"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
 name = "ssx3-game-util"
 version = "0.1.0"
 dependencies = [
@@ -2462,6 +2487,17 @@ dependencies = [
 
 [[package]]
 name = "ssx3-game-visualfx"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-world"
 version = "0.1.0"
 dependencies = [
  "ssx3-core",

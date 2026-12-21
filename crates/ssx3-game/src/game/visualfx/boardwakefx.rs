@@ -3013,12 +3013,6 @@ pub(crate) fn spray_emitter1_edge_velocity(c: &mut Cpu) -> crate::call::Flow {
 // ---------------------------------------------------------------------------
 // cBoardWakeFX_Reset
 
-/// `base + off` (a 32-bit guest address).
-#[inline(always)]
-pub(crate) fn at759(base: u64, off: u32) -> u32 {
-    (base as u32).wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // cDynamicSprayFX_ConfigureForRider (0x2e26b8)
 
@@ -4004,63 +3998,6 @@ pub(crate) mod tests {
                 c.g[A0][0] = sx(fx);
             },
         );
-    }
-
-    use std::ptr::addr_of_mut;
-    use std::sync::atomic::AtomicUsize;
-
-    /// Gate of this module's callee fakes: the magic word at `OC759_CTRL`
-    /// (in the machine's own RAM, so other tests' machines are unaffected).
-    pub(crate) const OC759_CTRL: u32 = DATA + 0xf_e000;
-
-    pub(crate) const OC759_MAGIC: u32 = 0x7590_44c3;
-
-    /// A gated fake call: logs and clobbers like `fakes::fake`; `zero`
-    /// callees then return 0 in `v0`.
-    pub(crate) fn oc759_fake_body(c: &mut Cpu, addr: u32, zero: bool) {
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, addr, ra);
-        if zero && c.pc == ra {
-            c.g[V0][0] = 0;
-        }
-    }
-
-    macro_rules! oc759_fakes {
-        ($($fake:ident, $prev:ident, $addr:literal, $slot:path, $gen:path, $zero:literal;)*) => {
-            $(
-                static $prev: AtomicUsize = AtomicUsize::new(0);
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC759_CTRL) != OC759_MAGIC {
-                        return fakes::fall_back(c, &$prev, $gen);
-                    }
-                    oc759_fake_body(c, $addr, $zero)
-                }
-            )*
-            pub(crate) fn oc759_install_fakes() {
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
-        };
-    }
-
-    oc759_fakes! {
-        oc759_fake_0011b698, OC759_PREV_0011B698, 0x0011_b698, ee::s00::OVERRIDE_0011B698, ee::s00::f_0011b698__generated, false;
-        oc759_fake_00287968, OC759_PREV_00287968, 0x0028_7968, ee::s07::OVERRIDE_00287968, ee::s07::f_00287968__generated, false;
-        oc759_fake_002906b8, OC759_PREV_002906B8, 0x0029_06b8, ee::s07::OVERRIDE_002906B8, ee::s07::f_002906b8__generated, false;
-        oc759_fake_0029f160, OC759_PREV_0029F160, 0x0029_f160, ee::s08::OVERRIDE_0029F160, ee::s08::f_0029f160__generated, true;
-        oc759_fake_002e3930, OC759_PREV_002E3930, 0x002e_3930, ee::s09::OVERRIDE_002E3930, ee::s09::f_002e3930__generated, false;
-        oc759_fake_0039fb30, OC759_PREV_0039FB30, 0x0039_fb30, ee::s13::OVERRIDE_0039FB30, ee::s13::f_0039fb30__generated, false;
-        oc759_fake_0041605c, OC759_PREV_0041605C, 0x0041_605c, ee::s15::OVERRIDE_0041605C, ee::s15::f_0041605c__generated, false;
-        oc759_fake_00416210, OC759_PREV_00416210, 0x0041_6210, ee::s15::OVERRIDE_00416210, ee::s15::f_00416210__generated, false;
-    }
-
-    /// A scrambled machine with the gated fakes on, `pc` at the entry, and an
-    /// unwind at one of `calls` fake calls.
-    pub(crate) fn oc759_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32, entry: u32) -> Rng {
-        oc759_install_fakes();
-        let r = fakes::machine(c, seed, salt, calls);
-        c.pc = entry;
-        c.bus.write32(OC759_CTRL, OC759_MAGIC);
-        r
     }
 
     use crate::difftest::fresh;

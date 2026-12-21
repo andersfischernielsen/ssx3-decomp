@@ -12,7 +12,6 @@ use crate::call::Frame;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
 
 pub(crate) use crate::game::render::lightman::addu;
 pub(crate) use crate::game::render::lightman::gp;
@@ -381,20 +380,6 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // MultiSplineModifier_Update.
-
-/// `lwc1 f, off(reg)`.
-#[inline]
-pub(crate) fn lwc1_r(c: &mut Cpu, f: usize, reg: usize, off: u32) {
-    let a = low(c, reg).wrapping_add(off);
-    c.lwc1(f, a);
-}
-
-/// `swc1 f, off(reg)`.
-#[inline]
-pub(crate) fn swc1_r(c: &mut Cpu, f: usize, reg: usize, off: u32) {
-    let a = low(c, reg).wrapping_add(off);
-    c.swc1(f, a);
-}
 
 // ---------------------------------------------------------------------------
 // Spline modifier.
@@ -3049,7 +3034,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::input::inputmap::tests::put_f32;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     #[test]
     fn multi_spline_modifier_v24_matches() {
@@ -3135,19 +3119,6 @@ pub(crate) mod tests {
     }
 
     // -------------------------------------------------- MultiSplineModifier_Update
-
-    /// Runs a guest function to completion as a setup step (returns v0).
-    pub(crate) fn oc259_run(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        const BACK: u32 = 0x0000_7770;
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3][i]][0] = *a;
-        }
-        c.g[RA][0] = BACK as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, BACK, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
 
     // ------------------------------------------------------ SplineModifier_Save
 

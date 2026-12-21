@@ -117,8 +117,6 @@ pub(crate) mod table_callee {
 
     pub const BUDDY_PRODUCT_COMPARE: u32 = 0x0041_65a8;
 
-    pub const CODEC_DECODE_FRAME: u32 = 0x0040_2a10;
-
     pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
 
     pub const BXSTRING_DTOR: u32 = 0x0031_8260;
@@ -662,8 +660,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::ai::ai::tests::w16;
-
     pub(crate) use crate::game::fe::feasyncfile::tests::base_17 as base_7;
 
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
@@ -720,12 +716,6 @@ pub(crate) mod tests {
     // -------------------------------------------------------- video and misc
 
     // ---------------------------------------------------------------- gallery
-
-    /// A `{ short delta; short; void (*fn)(); }` slot_2 at_4 `vt + off`.
-    pub(crate) fn slot_2(c: &mut Cpu, vt: u32, off: u32, delta: i16, func: u32) {
-        w16(c, vt + off, delta as u16);
-        w(c, vt + off + 4, func);
-    }
 
     /// The BELibrary singleton (`gp - 0x1f04`, a zeroed dummy so nothing reads
     /// the disc) and the world (`gp - 0x848`, with no riders).

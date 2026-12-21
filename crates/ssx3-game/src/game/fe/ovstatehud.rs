@@ -22564,11 +22564,6 @@ pub(crate) mod tests {
         c.bus.write32(OC754_CTRL, OC754_MAGIC);
     }
 
-    /// Make the fake for `addr` return `v` in `v0` (stored +3).
-    pub(crate) fn oc754_force(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(oc754_mail(addr), v.wrapping_add(3));
-    }
-
     /// Make the fake for `addr` return 0.
     pub(crate) fn oc754_force_zero(c: &mut Cpu, addr: u32) {
         c.bus.write32(oc754_mail(addr), 1);

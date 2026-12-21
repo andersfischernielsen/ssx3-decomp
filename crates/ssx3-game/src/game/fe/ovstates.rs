@@ -1,11 +1,11 @@
 //! `src/fe/ovstates.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
+
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -27,25 +27,6 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Front-end state changes.
-
-/// `a + off`.
-#[inline(always)]
-pub(crate) fn at(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
-
-/// `addiu sp, sp, -n`.
-#[inline(always)]
-pub(crate) fn open(c: &mut Cpu, n: u32) {
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(n));
-}
-
-/// `addiu sp, sp, n; jr ra` (`ra` already reloaded by the caller).
-#[inline(always)]
-pub(crate) fn close(c: &mut Cpu, n: u32) {
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(n));
-    abi::ret(c);
-}
 
 // ---------------------------------------------------------------------------
 // FE widget messages.

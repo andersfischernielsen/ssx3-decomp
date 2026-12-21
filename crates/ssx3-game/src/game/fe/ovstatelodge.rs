@@ -165,22 +165,11 @@ pub(crate) mod tests {
     use crate::difftest::check;
     pub(crate) use crate::game::fe::festaterewards::tests::oc942_install;
 
-    use crate::difftest::fakes;
-
     use crate::difftest::fakes::FAKE;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
-
-    /// A fake vtable page.
-    pub(crate) const VT: u32 = DATA + 0x8000;
-
-    /// A vtable slot `{ short delta; short; fn }` at `vt + off`.
-    pub(crate) fn slot(c: &mut Cpu, vt: u32, off: u32, delta: i16) {
-        c.bus.write16(vt + off, delta as u16);
-        c.bus.write32(vt + off + 4, fakes::FAKE);
-    }
 
     use crate::difftest::fakes::machine_rt;
 

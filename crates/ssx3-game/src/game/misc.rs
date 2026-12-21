@@ -37357,8 +37357,7 @@ pub(crate) mod tests {
     use crate::difftest::check_lohi;
 
     use crate::game::bx::cubicspline::tests::heap_alloc_machine;
-    use crate::game::bx::cubicspline::tests::heap_slot;
-    use crate::game::bx::cubicspline::tests::write_filled;
+
     use crate::game::fe::festatetrophyroom::tests::belib;
     use crate::game::misc::HUFF_CODE;
     use crate::game::misc::HUFF_CODE_LEN;
@@ -37944,125 +37943,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Heap class under test (below the arena/Log regions; every word has
-    /// a nonzero low byte).
-    pub(crate) const HEAP_ALLOC_CLS: u32 = DATA + 0x2010;
-
-    /// Free-list nodes N1..N4 (ends 0x40/0x50/size/0x100) and the mutex.
-    pub(crate) const HEAP_ALLOC_N1: u32 = DATA + 0x3010;
-
-    pub(crate) const HEAP_ALLOC_N2: u32 = DATA + 0x3110;
-
-    pub(crate) const HEAP_ALLOC_N3: u32 = DATA + 0x3210;
-
-    pub(crate) const HEAP_ALLOC_N4: u32 = DATA + 0x3310;
-
-    pub(crate) const HEAP_ALLOC_MUTEX: u32 = DATA + 0x2410;
-
-    /// Long insert-chain nodes above the split point (events test only).
-    pub(crate) const HEAP_ALLOC_H1: u32 = DATA + 0x9010;
-
-    pub(crate) const HEAP_ALLOC_H2: u32 = DATA + 0x9110;
-
-    /// High found block for the forward-long insert variant.
-    pub(crate) const HEAP_ALLOC_N3H: u32 = DATA + 0x8010;
-
-    /// Heap table slot used by every seed.
-    pub(crate) const HEAP_ALLOC_SLOT: u32 = 2;
-
-    /// Build the heap fixture for `mode` (0..8). `t0src` selects the heap
-    /// word source (T0 vs `GP-0x278`); `locked` sets the class lock bit
-    /// (through the real mutexes). Returns S6.
-    pub(crate) fn mem_heap_alloc_aligned_build(
-        c: &mut Cpu,
-        mode: u32,
-        t0src: bool,
-        locked: bool,
-    ) -> u32 {
-        // Hard pre-fill: every word the port reads or writes is nonzero.
-        for w in 0..0x40u32 {
-            write_filled(c, HEAP_ALLOC_N1 + 4 * w, 0x1000 + w);
-            write_filled(c, HEAP_ALLOC_N2 + 4 * w, 0x2000 + w);
-            write_filled(c, HEAP_ALLOC_N3 + 4 * w, 0x3000 + w);
-            write_filled(c, HEAP_ALLOC_N4 + 4 * w, 0x4000 + w);
-            write_filled(c, HEAP_ALLOC_CLS + 4 * w, 0x5000 + w);
-        }
-        let n3size = match mode {
-            3 | 4 => 0x80,
-            8 => 0xd0,
-            _ => 0xc0,
-        };
-        // Node tags and ends (the walk compares +4 against the rounded
-        // size and stops at the 0x4253 sentinel).
-        c.bus.write16(HEAP_ALLOC_N1, 0x4246);
-        c.bus.write32(HEAP_ALLOC_N1 + 0x4, 0x40);
-        c.bus.write32(HEAP_ALLOC_N1 + 0x10, HEAP_ALLOC_N2);
-        c.bus.write32(HEAP_ALLOC_N1 + 0x14, 0);
-        c.bus.write16(HEAP_ALLOC_N2, 0x4246);
-        c.bus.write32(HEAP_ALLOC_N2 + 0x4, 0x50);
-        c.bus.write32(HEAP_ALLOC_N2 + 0x10, HEAP_ALLOC_N3);
-        c.bus.write32(HEAP_ALLOC_N2 + 0x14, HEAP_ALLOC_N1);
-        c.bus.write16(HEAP_ALLOC_N3, 0x4246);
-        c.bus.write32(HEAP_ALLOC_N3 + 0x4, n3size);
-        c.bus.write32(HEAP_ALLOC_N3 + 0x10, HEAP_ALLOC_N4);
-        c.bus.write32(HEAP_ALLOC_N3 + 0x14, HEAP_ALLOC_N2);
-        c.bus.write16(HEAP_ALLOC_N4, 0x4253);
-        c.bus.write32(HEAP_ALLOC_N4 + 0x4, 0x100);
-        c.bus.write32(HEAP_ALLOC_N4 + 0x10, 0);
-        c.bus.write32(HEAP_ALLOC_N4 + 0x14, HEAP_ALLOC_N3);
-        // Class words: heads, quantum, align, overhead, lock, mutex.
-        c.bus.write32(
-            HEAP_ALLOC_CLS + 0x20,
-            if mode == 1 {
-                HEAP_ALLOC_N4
-            } else {
-                HEAP_ALLOC_N1
-            },
-        );
-        c.bus.write32(
-            HEAP_ALLOC_CLS + 0x24,
-            if mode == 2 || mode == 7 {
-                // Backward-walk tail: starting from the head runs the
-                // generated walk off the list (prev 0) into a spin.
-                HEAP_ALLOC_N4
-            } else {
-                HEAP_ALLOC_N1
-            },
-        );
-        c.bus.write32(HEAP_ALLOC_CLS + 0x28, 0x10);
-        c.bus.write32(HEAP_ALLOC_CLS + 0x2c, 0x20);
-        c.bus.write32(HEAP_ALLOC_CLS + 0x30, 0x10);
-        c.bus.write32(HEAP_ALLOC_CLS + 0x38, locked as u32);
-        c.bus.write32(HEAP_ALLOC_CLS + 0x3c, HEAP_ALLOC_MUTEX);
-        c.bus.write32(heap_slot(HEAP_ALLOC_SLOT), HEAP_ALLOC_CLS);
-        let flags = match mode {
-            0 | 1 | 3 | 4 | 6 => 0x200,
-            2 => 0x100,
-            5 => 0x000,
-            7 => 0x300,
-            _ => 0x600,
-        };
-        let s6 = HEAP_ALLOC_SLOT | flags;
-        c.bus.write32(GAME_GP - 0x278, s6);
-        c.bus.write32(GAME_GP - 0x274, 0);
-        c.g[T0][0] = if t0src { s6 as u64 } else { 0 };
-        // S1 is entry garbage the plain-scan FP variant compares against:
-        // 0 ends its walk at once (a longer walk would chase garbage
-        // links, so that arm stays uncovered).
-        c.g[S1][0] = 0;
-        // The entry name is never read; the entry A3 offsets the aligned
-        // address and must keep the block stores inside the span.
-        c.g[A0][0] = (DATA + 0x910) as u64;
-        c.g[A1][0] = if mode == 0 {
-            0xffff_ffff_ffff_ffff
-        } else {
-            0x40
-        };
-        c.g[A2][0] = if mode == 4 || mode == 8 { 0 } else { 8 };
-        c.g[A3][0] = 0x20;
-        s6
-    }
-
     /// Sync lock: straight-line lock/unlock of the global mutex through
     /// the real mutex code; single arm.
     #[test]
@@ -38147,87 +38027,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------- cBXString_FormatV.
-
-    /// Fixture addresses (all with nonzero low bytes).
-    pub(crate) const FV_THIS: u32 = crate::difftest::DATA + 0x104;
-
-    pub(crate) const FV_BUF: u32 = crate::difftest::DATA + 0x1304;
-
-    pub(crate) const FV_FMT: u32 = crate::difftest::DATA + 0x2104;
-
-    pub(crate) const FV_ARGS: u32 = crate::difftest::DATA + 0x2204;
-
-    pub(crate) const FV_SARG: u32 = crate::difftest::DATA + 0x2304;
-
-    pub(crate) const FV_SARG2: u32 = crate::difftest::DATA + 0x2310;
-
-    pub(crate) const FV_NPTR: u32 = crate::difftest::DATA + 0x2410;
-
-    /// Slot values for the format at `which`: every specifier the format
-    /// consumes finds a valid argument (strings for `%s`, 1.0 for floats,
-    /// small widths for `'*'`, a writable word for `%n`). Ints vary on
-    /// `seed / 45`, the empty/nonempty string choice on `seed / 9`.
-    pub(crate) fn fv_slots(c: &mut Cpu, seed: u32, which: usize) {
-        let d1 = [0u64, 1, 42, 0xffff_ffff, 123456][seed as usize / 45 % 5];
-        let d2 = (seed % 100) as u64;
-        let d3 = ((seed * 7) % 100) as u64;
-        let dw = (1 + seed % 6) as u64;
-        const ONE: u64 = 0x3ff0_0000_0000_0000;
-        let (s0, s1) = match which {
-            8 | 9 | 24 | 25 | 26 | 27 => (FV_SARG as u64, d2),
-            10 | 11 | 12 | 13 => (ONE, d2),
-            28 | 29 => (dw, d1),
-            15 => (d1, FV_NPTR as u64),
-            35 | 36 | 37 => (d1, [FV_SARG as u64, FV_SARG2 as u64][seed as usize / 9 % 2]),
-            38 => (d1, d2),
-            _ => (d1, d2),
-        };
-        c.bus.write64(FV_ARGS, s0);
-        c.bus.write64(FV_ARGS + 8, s1);
-        c.bus.write64(FV_ARGS + 16, d3);
-    }
-
-    /// The shared FormatV fixture: the game image first (the two jump
-    /// tables the generated side dispatches through), then a heap-backed
-    /// string object, the format and its argument slots, float and scratch
-    /// registers, and the entry state. `which` selects the slot layout for
-    /// `fmt` (an index into [`FV_FMTS`] for the same shape).
-    pub(crate) fn fv_fixture(c: &mut Cpu, seed: u32, fmt: &[u8], which: usize) {
-        use crate::difftest::{elf_image, fill};
-        use crate::game::bx::bxstring::tests::string_obj;
-        use crate::game::bx::cubicspline::tests::heap_alloc_machine;
-        use crate::game::misc::tests::put_cstr;
-        elf_image(c);
-        assert_eq!(
-            c.bus.read32(0x0048_d860),
-            0x0031_9354,
-            "format table missing"
-        );
-        let mut r = heap_alloc_machine(c, seed, 0x3191_c0);
-        string_obj(c, FV_THIS, FV_BUF, 1, 5, 0x100);
-        put_cstr(c, FV_BUF, b"hello");
-        fill(c, &mut r, FV_BUF + 8, 4);
-        put_cstr(c, FV_SARG, b"w\xe9rld");
-        put_cstr(c, FV_SARG2, b"");
-        c.bus.write32(FV_NPTR, 0);
-        put_cstr(c, FV_FMT, fmt);
-        // A trailing '%' scans one past the NUL: keep the guard zeroed so it
-        // terminates deterministically.
-        for i in 1..64u32 {
-            c.bus.write8(FV_FMT + fmt.len() as u32 + i, 0);
-        }
-        fv_slots(c, seed, which);
-        for (i, f) in [12, 14, 16, 18].into_iter().enumerate() {
-            c.f[f] = 0x3f80_0000 + 0x0011_0000 * i as u32 + seed;
-        }
-        for (i, t) in [T0, T1, T2, T3].into_iter().enumerate() {
-            c.g[t][0] = 0x1357_0000_0000_0100 * (i as u64 + 1) + seed as u64;
-        }
-        c.pc = 0x0031_91c0;
-        c.g[A0][0] = FV_THIS as u64;
-        c.g[A1][0] = FV_FMT as u64;
-        c.g[A2][0] = FV_ARGS as u64;
-    }
 
     // ------------------------------------------------- EAC_GetUnpackedSize.
 
@@ -40405,12 +40204,6 @@ pub(crate) mod callee {
         f: ee::s15::fflush,
     };
 
-    /// `long strtol(const char*, char**, int)` (0x41e9e0).
-    pub const STRTOL: Callee = Callee {
-        addr: 0x0041_e9e0,
-        f: ee::s15::strtol,
-    };
-
     /// `void *_malloc_r(reent*, size_t)` (excluded big function; generated).
     pub const MALLOC_R: Callee = Callee {
         addr: 0x0041_dbf8,
@@ -40542,16 +40335,6 @@ pub(crate) mod callee {
         f: ee::s09::f_002c9f60,
     };
 
-    pub(crate) const BIG_FILE_MOUNT: Callee = Callee {
-        addr: 0x0031_6978,
-        f: ee::s10::f_00316978,
-    };
-
-    pub(crate) const BIG_FILE_UNMOUNT: Callee = Callee {
-        addr: 0x0031_6930,
-        f: ee::s10::f_00316930,
-    };
-
     pub(crate) const EA_MEM_FREE: Callee = Callee {
         addr: 0x0031_7e98,
         f: ee::s10::EA_MemFree,
@@ -40634,12 +40417,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00319cc8,
     };
 
-    /// `void cBXString_ReleaseBuffer(cBXString* self, int n)` (0x318a88).
-    pub(crate) const CBX_STRING_RELEASE_BUFFER: Callee = Callee {
-        addr: 0x0031_8a88,
-        f: ee::s10::cBXString_ReleaseBuffer,
-    };
-
     /// `void EA_RunFatalHandlers(void)` (0x3e49b8).
     pub(crate) const EA_RUN_FATAL_HANDLERS: Callee = Callee {
         addr: 0x003e_49b8,
@@ -40697,22 +40474,10 @@ pub(crate) mod callee {
         f: ee::s10::MD5_Final,
     };
 
-    /// `DLHeap_Memalign` (`0x0031f2c8`).
-    pub(crate) const DLHEAP_MEMALIGN: Callee = Callee {
-        addr: 0x0031_f2c8,
-        f: ee::s10::DLHeap_Memalign,
-    };
-
     /// `Serialize_WriteU32` (`0x002d21d0`).
     pub(crate) const SERIALIZE_WRITE_U32: Callee = Callee {
         addr: 0x002d_21d0,
         f: ee::s09::Serialize_WriteU32,
-    };
-
-    /// `DLHeap_SysTrim` (`0x0031e6d8`).
-    pub(crate) const DLHEAP_SYSTRIM: Callee = Callee {
-        addr: 0x0031_e6d8,
-        f: ee::s10::DLHeap_SysTrim,
     };
 
     pub(crate) use crate::game::mem::memstd::callee::C_BUILTIN_DELETE;
