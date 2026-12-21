@@ -130,13 +130,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------- InputParser_ParseUnary
 
-    /// The libc character-class table `tolower` reads (bit 0: uppercase).
-    pub(crate) fn oc396_ctype_upper(c: &mut Cpu) {
-        for ch in b'A'..=b'Z' {
-            c.bus.write8(0x0049_9c81 + ch as u32, 1);
-        }
-    }
-
     // ------------------------------------------------- expression parser
 
     use std::ptr::addr_of_mut;

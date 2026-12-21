@@ -1,0 +1,8 @@
+entry	name	unit	blocker
+00408df0	libmpeg_IpuCscDma	seg_2fe810_10	Rule 4: libmpeg_IpuFromDmaHandler writes 0x14-byte transfer state frame+0x20..frame+0x33 (cnt/stop/size/addr/n), read back after DispatchCallback and passed to Error. Frontier: frame+0x20..frame+0x33.
+00403470	libmpeg_Errorf	seg_2fe810_3	Rule 4: legacy sprintf writes 0x100-byte message buffer frame+0..frame+0xff with forwarded varargs, passed as a1 to libmpeg_Error. Frontier: frame+0..frame+0xff.
+00407520	libmpeg_GetHeader	seg_2fe810_11	Rule 4: libmpeg_DispatchCallback writes callback event output sp+8..sp+0x17 (l1/l2), read back into decState+0x828/+0x830. Frontier: callback-owned 0x18-byte event block; callback-written sp+8..sp+0x17.
+00406318	libmpeg_DecodeSlice	seg_2fe810_7	Rule 4: output words frame+0x00..frame+0x53 (pmv/fieldSelect/dmVector/mbAddress/mbIncrement/mbType/motionType/dctType) written/read across SliceHeader/DecodeMacroblock/SkippedMacroblock/SetupMacroblock calls. Frontier: frame+0x00..frame+0x53.
+0040ec58	__kernel_rem_pio2f	seg_2fe810_2	Rule 4: adjacent frame arrays iq/f/fq/q and below-frame reads (frame-0x0c..frame-0x04) on init_jk<=0/jz<0 paths depend on private stack prefill. Frontier: private frame frame+0x00..frame+0x13f and below-frame words.
+00255a20	cCommSystem_Update	seg_156860	Rule 4: cCommSystem_GetLocalAddr writes 4-byte local address word frame+0..frame+3 through a1, read back after call. Frontier: frame+0..frame+3.
+00417ab8	__svfscanf	seg_316fb8_2	Rule 4: __sccl writes 256-byte class table frame+0x00..frame+0xff; _mbtowc_r writes wc frame+0x260..frame+0x261 and mbstate frame+0x264..frame+0x267. Frontier: frame+0x00..frame+0xff and frame+0x260..frame+0x267.

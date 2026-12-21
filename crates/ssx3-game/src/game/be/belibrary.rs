@@ -1734,7 +1734,4 @@ pub(crate) mod tests {
     }
 
     // ---- Bolts_BuildChildTables ------------------------------------------
-
-    /// Magic word a gate holds while its fake is on (the machine's RAM).
-    pub(crate) const OC1535_MAGIC: u32 = 0x1535_c0de;
 }

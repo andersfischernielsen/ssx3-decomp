@@ -202,15 +202,6 @@ pub(crate) mod tests {
     /// Client struct for the SIF manager tests (`sceSifMCallRpc` et al.).
     pub(crate) const SIF_CLIENT: u32 = DATA + 0x100;
 
-    /// Request-owner struct for the `libmrpc_RequestEnd` test.
-    pub(crate) const RPC_OWNER: u32 = DATA + 0x300;
-
-    /// Freed packet for the `libmrpc_RequestEnd` tail.
-    pub(crate) const RPC_PACKET: u32 = DATA + 0x500;
-
-    /// Request struct for the `libmrpc_RequestEnd` test.
-    pub(crate) const RPC_REQUEST: u32 = DATA + 0x200;
-
     /// Scratch packet used to back crafted `libmrpc_GetPacket` pools.
     pub(crate) const SIF_PACKET: u32 = DATA + 0x400;
 

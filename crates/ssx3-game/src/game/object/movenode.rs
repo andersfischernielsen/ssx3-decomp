@@ -850,26 +850,4 @@ pub(crate) mod tests {
     // position-modifier constructor has no override slot (it is generated or
     // the port itself), so only the allocator and the transform setter are
     // faked.
-
-    /// Magic word that turns this module's gated fakes on, in each test
-    /// machine's own RAM (other tests reach the bodies the slots held).
-    pub(crate) const OC338_CTRL: u32 = DATA + 0x0e_3380;
-
-    pub(crate) const OC338_MAGIC: u32 = 0x4f43_3338;
-
-    /// A gated logging fake for an override slot: logs the caller's
-    /// registers and returns a pointer (or unwinds at the setup's index).
-    macro_rules! oc338_fake {
-        ($name:ident, $prev:ident, $addr:expr, $gen:path) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC338_CTRL) != OC338_MAGIC {
-                    return fall_back(c, &$prev, $gen);
-                }
-                let ra = c.g[RA][0] as u32;
-                fake(c, $addr, ra);
-            }
-        };
-    }
-    pub(crate) use oc338_fake;
 }

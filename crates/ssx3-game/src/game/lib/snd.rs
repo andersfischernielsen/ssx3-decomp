@@ -938,8 +938,6 @@ pub(crate) mod tests {
 
     driven!(oc696_gen_mix_scaled, ee::s14::f_003cbb78__generated);
 
-    pub(crate) use crate::game::ui::uivector::tests::SEEDS_7 as SEEDS;
-
     crate::difftest::events::driven!(oc1132_gen_set_lowpass, ee::s13::f_003b8978__generated);
 
     // ---- gated callee fakes (own gate word and mailboxes in machine RAM) --
