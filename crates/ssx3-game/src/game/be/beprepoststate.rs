@@ -15,8 +15,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) const SEEDS: u32 = 40;
-
     pub(crate) fn w(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
     }
@@ -26,12 +24,6 @@ pub(crate) mod tests {
 
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
-
-/// `base + off` as an effective address (`addu` of the low 32 bits).
-#[inline(always)]
-pub(crate) fn ea(base: u64, off: u32) -> u32 {
-    (base as u32).wrapping_add(off)
-}
 
 // ---------------------------------------------------------------------------
 // Pre/post-race visibility flags.

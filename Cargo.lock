@@ -2207,6 +2207,7 @@ dependencies = [
  "ssx3-game-ui",
  "ssx3-game-util",
  "ssx3-game-visualfx",
+ "ssx3-game-world",
  "ssx3-game-worldpainter",
  "ssx3-game-wscript",
  "ssx3-mpeg",
@@ -2486,6 +2487,17 @@ dependencies = [
 
 [[package]]
 name = "ssx3-game-visualfx"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-world"
 version = "0.1.0"
 dependencies = [
  "ssx3-core",

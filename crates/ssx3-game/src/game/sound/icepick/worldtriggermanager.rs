@@ -81,9 +81,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO;
 
-    /// `World_ResetSections`.
-    pub const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
-
     /// `StreamBuffer_GetStatus`.
     pub const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
 }
@@ -105,31 +102,6 @@ pub(crate) mod table_callee {}
 #[inline(always)]
 pub(crate) fn gp_2(c: &Cpu, off: i32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
-/// The shared shape of a one-call forwarding wrapper: charge `cycles`, open a
-/// `size`-byte frame with `ra` saved at `size - 0x10`, run `adjust` (the
-/// argument fix-ups the original does after the frame is open), call `target`
-/// and return to `return_to`, then the epilogue. The callee's `v0` is the
-/// result, as in the original.
-pub(crate) fn forward(
-    c: &mut Cpu,
-    cycles: u64,
-    size: u32,
-    adjust: impl FnOnce(&mut Cpu),
-    target: u32,
-    return_to: u32,
-) {
-    guest(c, |c| {
-        c.cycles += cycles;
-        let frame = Frame::open(c, size);
-        frame.save_ra(c, size - 0x10);
-        adjust(c);
-        call_ptr(c, target, return_to)?;
-        frame.restore_ra(c, size - 0x10);
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------

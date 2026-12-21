@@ -93,11 +93,6 @@ pub(crate) mod callee {
         f: ee::s08::WorldTriggerManager_GetTriggerInfo,
     };
 
-    pub const TWSCRIPT_CACHE_RELOCATE: Callee = Callee {
-        addr: 0x003a_ccd8,
-        f: ee::s13::tWScriptCache_Relocate,
-    };
-
     pub const MEMSET: Callee = Callee {
         addr: 0x0041_6210,
         f: ee::s15::memset,
@@ -130,20 +125,12 @@ pub(crate) fn r(c: &Cpu, reg: usize) -> u32 {
 pub(crate) trait Ops {
     /// `lw reg, [a]`, leaving the sign-extended value in the register.
     fn lw_r_2(&mut self, reg: usize, a: u32) -> u64;
-    /// `lh reg, [a]`.
-    fn lh_r(&mut self, reg: usize, a: u32) -> u64;
 }
 
 impl Ops for Cpu {
     #[inline(always)]
     fn lw_r_2(&mut self, reg: usize, a: u32) -> u64 {
         let v = self.lw(a);
-        self.g[reg][0] = v;
-        v
-    }
-    #[inline(always)]
-    fn lh_r(&mut self, reg: usize, a: u32) -> u64 {
-        let v = self.lh(a);
         self.g[reg][0] = v;
         v
     }
@@ -2290,8 +2277,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::sound::icepick::worldtriggermanager::tests::oc770_install_fakes;
 
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 100;
 
     /// A 32-bit word of test data.
     pub(crate) fn w(c: &mut Cpu, a: u32, v: u32) {

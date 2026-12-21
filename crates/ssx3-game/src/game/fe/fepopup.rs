@@ -361,16 +361,6 @@ pub(crate) mod callee {
         addr: 0x0038f668,
         f: ee::s12::SprStream_EndBlockAligned,
     };
-
-    pub const C003B1300: Callee = Callee {
-        addr: 0x003b1300,
-        f: ee::s13::MPEG2_Get_Bits,
-    };
-
-    pub const C003B2360: Callee = Callee {
-        addr: 0x003b2360,
-        f: ee::s13::MPEG2_marker_bit,
-    };
 }
 
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
@@ -11369,11 +11359,6 @@ pub(crate) mod tests {
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-    /// A byte of test data.
-    pub(crate) fn b(c: &mut Cpu, a: u32, v: u8) {
-        c.bus.write8(a, v);
-    }
 
     // ------------------------------------------------------------ v24 popups
 

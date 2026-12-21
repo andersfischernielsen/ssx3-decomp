@@ -13,7 +13,6 @@ use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -54,32 +53,12 @@ pub(crate) mod callee {
 
     // s10
 
-    pub const EA_MEM_FREE: Callee = Callee {
-        addr: 0x0031_7e98,
-        f: ee::s10::f_00317e98,
-    };
-
-    pub const BUILTIN_DELETE: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::f_00317e50,
-    };
-
     // s12
 
     // s13
     pub const UI_LIST_NODE_IS_SENTINEL: Callee = Callee {
         addr: 0x0039_7718,
         f: ee::s13::f_00397718,
-    };
-
-    pub const CSTREAM_MAN_RESET: Callee = Callee {
-        addr: 0x003a_6ed8,
-        f: ee::s13::f_003a6ed8,
-    };
-
-    pub const CSTREAM_MAN_FREE_BUFFERS: Callee = Callee {
-        addr: 0x003a_6f38,
-        f: ee::s13::f_003a6f38,
     };
 
     // Cross-shard calls the generator wrote as `call_indirect`.
@@ -93,24 +72,6 @@ pub(crate) mod callee {
 
 // ---------------------------------------------------------------------------
 // Helpers.
-
-/// The low 32 bits of a register (an object pointer or a 32-bit value).
-#[inline]
-pub(crate) fn low(c: &Cpu, reg: usize) -> u32 {
-    c.g[reg][0] as u32
-}
-
-/// The current stack pointer.
-#[inline]
-pub(crate) fn sp_2(c: &Cpu) -> u32 {
-    c.g[SP][0] as u32
-}
-
-/// `lw off(reg)`.
-#[inline]
-pub(crate) fn lw_r(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr(low(c, reg).wrapping_add(off)).lw(c)
-}
 
 // ---------------------------------------------------------------------------
 // `GMHandler_Start` (0x238c80): reset the game-mode singleton's fields, clear
@@ -303,7 +264,6 @@ pub(crate) mod tests {
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     use ssx3_ee as ee;
 
@@ -312,20 +272,12 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // GM save/load handlers.
 
-    pub(crate) const SEEDS_2: u32 = 24;
-
     pub(crate) fn w(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
     }
 
     pub(crate) fn h(c: &mut Cpu, a: u32, v: u16) {
         c.bus.write16(a, v);
-    }
-
-    /// The zeroed BE-library singleton at `gp-0x1f04` (else the FE helpers walk
-    /// into the lazy disc load).
-    pub(crate) fn be_library(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), DATA + 0x30_0000);
     }
 
     /// `{delta, fn}` at `vt + off`.

@@ -50,12 +50,6 @@ pub(crate) mod callee {
         f: ee::s10::MD5_Transform,
     };
 
-    /// `PS2_SONY_CODEC_INTERNAL_FreeFrame` (`0x003b08e0`).
-    pub(crate) const SONY_CODEC_FREE_FRAME: Callee = Callee {
-        addr: 0x003b_08e0,
-        f: ee::s13::f_003b08e0,
-    };
-
     /// `MD5_HashString64` (`0x00317690`).
     pub(crate) const MD5_HASH_STRING64: Callee = Callee {
         addr: 0x0031_7690,

@@ -42,11 +42,6 @@ pub(crate) mod callee {
         f: ee::s14::EAFile_BigFindEntry,
     };
 
-    pub(crate) const EA_MEM_COPY: Callee = Callee {
-        addr: 0x003e_6574,
-        f: ee::s14::EA_MemCopy,
-    };
-
     pub(crate) const BIG_FILE_GET_FOOTER: Callee = Callee {
         addr: 0x003e_2610,
         f: ee::s14::BigFile_GetFooter,

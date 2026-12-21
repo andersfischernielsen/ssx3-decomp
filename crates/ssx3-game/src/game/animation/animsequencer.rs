@@ -1,12 +1,10 @@
 //! `src/animation/animsequencer.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Callee;
-use crate::call::Flow;
-use crate::call::Frame;
-pub(crate) use crate::game::world::wscriptcache::DELETE_2 as DELETE;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -29,37 +27,6 @@ pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // AnimSeqList.
-
-/// `void Foo_dtor(void* self, int flags)` (0x30 frame): run the destructor
-/// `base`, then `__builtin_delete(self)` when bit 0 of `flags` is set.
-///
-/// The original reloads `s0` (`lq 16, 0x20(sp)`) *before* the delete branch, so
-/// the delete call already sees the caller's `s0` — and so does its own frame
-/// save. Reproduce that order.
-pub(crate) fn dtor(c: &mut Cpu, base: Callee, ret_base: u32, ret_delete: u32) -> Flow {
-    c.cycles += 10;
-    let frame = Frame::open(c, 0x30);
-    frame.save(c, S1, 0x10);
-    frame.save(c, S0, 0x20);
-    c.g[S1][0] = c.g[A0][0];
-    frame.save_ra(c, 0);
-    c.g[S0][0] = c.g[A1][0];
-    base.call(c, ret_base)?;
-    c.g[S0][0] &= 1;
-    let keep = c.g[S0][0] == 0;
-    frame.restore(c, S0, 0x20);
-    if !keep {
-        c.cycles += 3;
-        c.g[A0][0] = c.g[S1][0];
-        DELETE.call(c, ret_delete)?;
-        frame.restore(c, S0, 0x20);
-    }
-    frame.restore(c, S1, 0x10);
-    frame.restore_ra(c, 0);
-    c.cycles += 4;
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Destructor thunks and vtable forwarders.
