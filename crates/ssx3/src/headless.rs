@@ -443,6 +443,8 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     if let Some(log) = state_log.take() {
         log.finish();
     }
+    // The census tables, also when a halt ended the frames before the census window did.
+    ssx3_ee_rt::census::finish();
     // Debug: SSX3_RAM_DUMP=path writes the 32 MiB of EE RAM at exit (compare
     // with a PCSX2 dump via tools/pine.py).
     if let Some(path) = ssx3_core::config::var("SSX3_RAM_DUMP") {

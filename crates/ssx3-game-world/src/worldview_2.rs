@@ -69,9 +69,6 @@ const ENTRY_STRIDE: u32 = 0x10;
 const ENTRY_OBJ: u32 = 0x04;
 const OBJ_INSTANCE_COUNT: u32 = 0x1c;
 
-// Script cache constructor fields.
-const SCRIPT_CACHE_WORLD: u32 = 0x00;
-const SCRIPT_CACHE_ENTRIES: u32 = 0x04;
 const SCRIPT_CACHE_INITIAL_COUNT: u64 = 1;
 
 // Resolve-node clear / value fields written by the instance resolver.
@@ -299,8 +296,9 @@ pub fn cps2chunkresolve_relocate_instance_dma(c: &mut Cpu, this: u64, chunk: u64
 /// `cWScriptCache_Alloc(self, 1)`; returns the whole incoming `self`.
 pub fn cw_script_cache_ctor(c: &mut Cpu, this: u64, world: u64) -> R<u64> {
     let this_lo = this as u32;
-    wr32(c, this_lo.wrapping_add(SCRIPT_CACHE_WORLD), world as u32);
-    wr32(c, this_lo.wrapping_add(SCRIPT_CACHE_ENTRIES), 0);
+    let cache = crate::wscriptcache::cache(c, this_lo);
+    cache.world = world as u32;
+    cache.entries = 0;
     let _ = call_full(
         c,
         CW_SCRIPT_CACHE_ALLOC,

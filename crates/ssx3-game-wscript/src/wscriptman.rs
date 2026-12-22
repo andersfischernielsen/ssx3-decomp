@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -130,6 +131,7 @@ const CLASS_SCRIPT1: u32 = 1;
 const CLASS_KILL: u32 = 4;
 const NO_SCRIPT: u64 = u64::MAX;
 const CACHE_TABLE: u32 = 0x4;
+#[cfg(all(test, feature = "ee-reference"))]
 const TABLE_RECORDS: u32 = 0x4;
 const RECORD_SIZE: u32 = 12;
 const RECORD_TYPE_SCRIPTED: u32 = 3;
@@ -476,7 +478,7 @@ pub fn wscript_man_is_scripted_instance(c: &mut Cpu, man: u32, obj: u32) -> R<bo
     let cache = rd32(c, man + WM_CACHE);
     let id = c.lbu(obj + OBJ_SCRIPT_ID) as u32;
     let scripts = rd32(c, cache + CACHE_TABLE);
-    let records = rd32(c, scripts + TABLE_RECORDS);
+    let records = read_cache(c, scripts).entries;
     let record = records.wrapping_add(id.wrapping_mul(RECORD_SIZE));
     if c.lh(record) as u32 != RECORD_TYPE_SCRIPTED {
         return Ok(false);
@@ -1590,7 +1592,7 @@ pub fn wscript_man_focus_enter(c: &mut Cpu, man: u32, obj: u32) -> R<()> {
     let cache = rd32(c, man + WM_CACHE);
     let id = c.lbu(obj + OBJ_SCRIPT_ID) as u32;
     let scripts = rd32(c, cache + CACHE_TABLE);
-    let records = rd32(c, scripts + TABLE_RECORDS);
+    let records = read_cache(c, scripts).entries;
     let record = records.wrapping_add(id.wrapping_mul(RECORD_SIZE));
     if c.lh(record) as u32 != RECORD_TYPE_SCRIPTED {
         return Ok(());
@@ -1788,7 +1790,7 @@ pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
         loop {
             let world = rd32(c, this + WM_CACHE);
             let scripts = rd32(c, world + CACHE_TABLE);
-            let records = rd32(c, scripts + TABLE_RECORDS);
+            let records = read_cache(c, scripts).entries;
             let record = records.wrapping_add((i as u32).wrapping_mul(RECORD_SIZE));
             if c.lh(record) as u32 == SECTION_TYPE_SHUTDOWN {
                 let funcs = gcall(c, SECTION_SHUTDOWN_FUNCS, [world, i as u32])?;

@@ -54,9 +54,11 @@ const NO_SLOT: u32 = u32::MAX;
 
 /// The world's section script-cache table.
 const WORLD_SCRIPTS: u32 = 0x4;
-/// The table's array of section caches.
+/// The table's array of section caches (`WScriptCache::entries`; fixtures only).
+#[cfg(all(test, feature = "ee-reference"))]
 const SCRIPTS_CACHES: u32 = 0x4;
-/// The size of a section cache.
+/// The size of a section cache (fixtures only).
+#[cfg(all(test, feature = "ee-reference"))]
 const CACHE_SIZE: u32 = 0xc;
 
 // --- Helpers. --------------------------------------------------------------------------------
@@ -101,8 +103,7 @@ pub fn wscript_cache_get_object_slot(c: &mut Cpu, entry: u32, obj: u32, class: u
 pub fn world_get_section_script_func(c: &mut Cpu, world: u32, handle: u32) -> R<u64> {
     let cell = rd32(c, handle);
     let scripts = rd32(c, world.wrapping_add(WORLD_SCRIPTS));
-    let caches = rd32(c, scripts.wrapping_add(SCRIPTS_CACHES));
-    let cache = caches.wrapping_add((cell & 0xff) * CACHE_SIZE);
+    let cache = ssx3_game_world::wscriptcache::read_cache(c, scripts).entry_addr(cell & 0xff);
     gcall64(c, GET_TABLE_ENTRY, [cache, cell >> 8])
 }
 

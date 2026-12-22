@@ -34,7 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,13 +76,66 @@ const FREE_NODE: u32 = 0x0032_1638;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-// The map (`cInputMap`).
+// The map's guest layout (`cInputMap`; [`InputMap`] is its typed state). Only the fixtures and
+// the view use it.
 const IM_COUNT: u32 = 0x0;
 const IM_OFFSETS: u32 = 0x4;
 const IM_PARSER: u32 = 0x8;
 const IM_CAP: u32 = 0xc;
 const IM_USED: u32 = 0x10;
 const IM_CODE: u32 = 0x14;
+
+/// `cInputMap` as typed state (`docs/plans/typed-state.md`): the statement count, the guest
+/// offsets table (one word per statement: its first code word, -1 when not compiled), the parser
+/// while the map file is read, and the compiled code buffer (capacity and words used). The
+/// tables stay guest buffers (the input VM reads the code); the header is a Rust value per map,
+/// its guest block (0x18 bytes, tag "InputMap") the handle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputMap {
+    pub count: u32,
+    pub offsets: u32,
+    pub parser: u32,
+    pub cap: u32,
+    pub used: u32,
+    pub code: u32,
+}
+
+impl GuestObject for InputMap {
+    fn load(bus: &mut Bus, addr: u32) -> Self {
+        let w = |bus: &mut Bus, o: u32| bus.read32(addr.wrapping_add(o));
+        InputMap {
+            count: w(bus, IM_COUNT),
+            offsets: w(bus, IM_OFFSETS),
+            parser: w(bus, IM_PARSER),
+            cap: w(bus, IM_CAP),
+            used: w(bus, IM_USED),
+            code: w(bus, IM_CODE),
+        }
+    }
+
+    fn store(&self, bus: &mut Bus, addr: u32) {
+        for (o, v) in [
+            (IM_COUNT, self.count),
+            (IM_OFFSETS, self.offsets),
+            (IM_PARSER, self.parser),
+            (IM_CAP, self.cap),
+            (IM_USED, self.used),
+            (IM_CODE, self.code),
+        ] {
+            bus.write32(addr.wrapping_add(o), v);
+        }
+    }
+}
+
+/// The map at `addr`, to change (loaded from its block the first time).
+fn map(c: &mut Cpu, addr: u32) -> &mut InputMap {
+    c.object::<InputMap>(addr)
+}
+
+/// The map at `addr`, read (a block no typed code has written is read as it is).
+fn read_map(c: &mut Cpu, addr: u32) -> InputMap {
+    c.read_object::<InputMap, _>(addr, |m| *m)
+}
 
 // The pad's guest layout (`cInputPad`, `crate::pad` is its typed state): the button count, then
 // the buttons. Only the fixtures write it.
@@ -195,18 +248,20 @@ use ssx3_game_base::tick::ticks_from_frames60;
 /// `void cInputMap::init(int count)` (0x320ca0, `InputMap_Init`): size the map, allocate the
 /// `count` word offsets table and fill it with -1; no parser, no statements, no code buffer.
 pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
-    wr32(c, this + IM_COUNT, count);
+    map(c, this).count = count;
     let offsets = gcall(
         c,
         OPERATOR_NEW_NAMED,
         [count.wrapping_shl(2), TAG_OFFSETS, 0, 0],
     )?;
-    wr32(c, this + IM_OFFSETS, offsets);
-    let bytes = rd32(c, this + IM_COUNT).wrapping_shl(2);
+    let m = map(c, this);
+    m.offsets = offsets;
+    let bytes = m.count.wrapping_shl(2);
     gcall(c, EA_MEM_SET, [offsets, 0xffff_ffff, bytes])?;
-    wr32(c, this + IM_USED, 0);
-    wr32(c, this + IM_CODE, 0);
-    wr32(c, this + IM_CAP, 0);
+    let m = map(c, this);
+    m.used = 0;
+    m.code = 0;
+    m.cap = 0;
     Ok(())
 }
 
@@ -214,36 +269,34 @@ pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
 /// copy the `used` words of the code buffer into a buffer of exactly that size, free the old
 /// buffer and set the capacity to `used`.
 pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
-    let parser = rd32(c, this + IM_PARSER);
+    let parser = map(c, this).parser;
     if parser != 0 {
         gcall(c, BUILTIN_DELETE, [parser])?;
     }
-    let used = rd32(c, this + IM_USED);
-    wr32(c, this + IM_PARSER, 0);
+    let m = map(c, this);
+    m.parser = 0;
+    let used = m.used;
     let copy = gcall(
         c,
         OPERATOR_NEW_NAMED,
         [used.wrapping_shl(2), TAG_OPCODES, 0, 0],
     )?;
-    let bytes = rd32(c, this + IM_USED).wrapping_shl(2);
-    let src = rd32(c, this + IM_CODE);
-    gcall(c, EA_MEM_COPY, [copy, src, bytes])?;
-    let old = rd32(c, this + IM_CODE);
-    if old != 0 {
-        gcall(c, EA_MEM_FREE, [old])?;
+    let m = *map(c, this);
+    gcall(c, EA_MEM_COPY, [copy, m.code, m.used.wrapping_shl(2)])?;
+    if m.code != 0 {
+        gcall(c, EA_MEM_FREE, [m.code])?;
     }
-    let used = rd32(c, this + IM_USED);
-    wr32(c, this + IM_CODE, copy);
-    wr32(c, this + IM_CAP, used);
+    let m = map(c, this);
+    m.code = copy;
+    m.cap = m.used;
     Ok(())
 }
 
 /// The statement `id`'s code: `code + 4 * offsets[id]`.
 fn statement_code(c: &mut Cpu, this: u32, id: u32) -> u32 {
-    let table = rd32(c, this + IM_OFFSETS);
-    let code = rd32(c, this + IM_CODE);
-    let offset = rd32(c, table.wrapping_add(id.wrapping_shl(2)));
-    code.wrapping_add(offset.wrapping_shl(2))
+    let m = read_map(c, this);
+    let offset = rd32(c, m.offsets.wrapping_add(id.wrapping_shl(2)));
+    m.code.wrapping_add(offset.wrapping_shl(2))
 }
 
 /// `float cInputMap::getValue(cInputPad* pad, int id)` (0x320fa8, `InputMap_EvalFloat`): run a
@@ -299,52 +352,44 @@ pub fn eval_bool_args(c: &mut Cpu, this: u32, pad: u32, id: u32, modifier: u32) 
 /// record the current `used` as `offsets[idx]`, compile the statement at the end of the buffer
 /// and add the words it produced to `used`.
 pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
-    let cap = rd32(c, this + IM_CAP);
-    let used = rd32(c, this + IM_USED);
-    if (cap.wrapping_sub(used) as i32) < 0x100 {
-        let new_cap = cap.wrapping_add(0x400);
+    let m = *map(c, this);
+    if (m.cap.wrapping_sub(m.used) as i32) < 0x100 {
+        let new_cap = m.cap.wrapping_add(0x400);
         let buf = gcall(
             c,
             OPERATOR_NEW_NAMED,
             [new_cap.wrapping_shl(2), TAG_CODE, 0x100, 0],
         )?;
-        let old = rd32(c, this + IM_CODE);
-        if old != 0 {
-            let bytes = rd32(c, this + IM_CAP).wrapping_shl(2);
-            gcall(c, EA_MEM_COPY, [buf, old, bytes])?;
-            let old = rd32(c, this + IM_CODE);
-            if old != 0 {
-                gcall(c, EA_MEM_FREE, [old])?;
-            }
+        let m = *map(c, this);
+        if m.code != 0 {
+            gcall(c, EA_MEM_COPY, [buf, m.code, m.cap.wrapping_shl(2)])?;
+            gcall(c, EA_MEM_FREE, [m.code])?;
         }
-        wr32(c, this + IM_CODE, buf);
-        wr32(c, this + IM_CAP, new_cap);
+        let m = map(c, this);
+        m.code = buf;
+        m.cap = new_cap;
     }
-    let table = rd32(c, this + IM_OFFSETS);
-    let used = rd32(c, this + IM_USED);
-    wr32(c, table.wrapping_add(idx.wrapping_shl(2)), used);
-    let used = rd32(c, this + IM_USED);
-    let room = rd32(c, this + IM_CAP).wrapping_sub(used);
-    let code = rd32(c, this + IM_CODE).wrapping_add(used.wrapping_shl(2));
-    let parser = rd32(c, this + IM_PARSER);
+    let m = *map(c, this);
+    wr32(c, m.offsets.wrapping_add(idx.wrapping_shl(2)), m.used);
+    let room = m.cap.wrapping_sub(m.used);
+    let code = m.code.wrapping_add(m.used.wrapping_shl(2));
     // The fifth argument (the statement kind) goes in `t0`.
     c.g[T0][0] = TOKEN_SEMICOLON as u64;
-    let words = gcall(c, COMPILE_IDENTIFIER, [parser, src, code, room])?;
-    let used = rd32(c, this + IM_USED);
-    wr32(c, this + IM_USED, used.wrapping_add(words));
+    let words = gcall(c, COMPILE_IDENTIFIER, [m.parser, src, code, room])?;
+    let m = map(c, this);
+    m.used = m.used.wrapping_add(words);
     Ok(())
 }
 
 /// `void cInputMap::free()` (0x320d08, `InputMap_Free`): frees the offsets table (`+4`) and the
 /// code buffer (`+0x14`), each only when set.
 pub fn free(c: &mut Cpu, this: u32) -> R<()> {
-    let offsets = rd32(c, this + IM_OFFSETS);
-    if offsets != 0 {
-        gcall(c, EA_MEM_FREE, [offsets])?;
+    let m = read_map(c, this);
+    if m.offsets != 0 {
+        gcall(c, EA_MEM_FREE, [m.offsets])?;
     }
-    let code = rd32(c, this + IM_CODE);
-    if code != 0 {
-        gcall(c, EA_MEM_FREE, [code])?;
+    if m.code != 0 {
+        gcall(c, EA_MEM_FREE, [m.code])?;
     }
     Ok(())
 }
@@ -355,7 +400,7 @@ pub fn free(c: &mut Cpu, this: u32) -> R<()> {
 pub fn create_parser(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<()> {
     let parser = gcall(c, EA_MEM_ALLOC_NAMED, [PARSER_SIZE, TAG_PARSER, 0x100])?;
     let parser = gcall(c, PARSER_CTOR, [parser, file, length])?;
-    wr32(c, this + IM_PARSER, parser);
+    map(c, this).parser = parser;
     Ok(())
 }
 

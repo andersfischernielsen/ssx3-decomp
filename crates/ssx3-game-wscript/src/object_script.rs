@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,10 +57,8 @@ const GET_OBJECT_SLOT: u32 = 0x003a_d120;
 const WM_CACHE: u32 = 0x28c;
 /// The object the running script belongs to (zero when none runs).
 const WM_RUNNING_ID: u32 = 0x290;
-/// The cache's script table.
+/// The world's script cache (`WScriptCache`, whose entries are the script records).
 const CACHE_SCRIPTS: u32 = 4;
-/// The table's array of script records.
-const SCRIPTS_RECORDS: u32 = 4;
 /// The size of a script record.
 const RECORD_SIZE: u32 = 12;
 /// The object's script id (a byte).
@@ -105,7 +104,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 pub fn world_get_object_script_func(c: &mut Cpu, cache: u32, obj: u32, class: u32) -> R<u64> {
     let id = c.lbu(obj.wrapping_add(OBJ_SCRIPT_ID)) as u32;
     let scripts = rd32(c, cache.wrapping_add(CACHE_SCRIPTS));
-    let records = rd32(c, scripts.wrapping_add(SCRIPTS_RECORDS));
+    let records = read_cache(c, scripts).entries;
     let entry = records.wrapping_add(id.wrapping_mul(RECORD_SIZE));
     gcall64(c, GET_OBJECT_SLOT, [entry, obj, class, RECORD_SIZE])
 }

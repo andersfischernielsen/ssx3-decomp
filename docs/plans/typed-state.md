@@ -45,8 +45,11 @@ python3 tools/census.py $C/replay $C/ev-ARA1 --tag InputPad   # one struct: acce
 - Feature `census` (`crates/ssx3-ee-rt/src/census.rs`, `SSX3_CENSUS=<prefix>:<from>:<to>`): every
   slot wrapper of the function table pushes its entry address for the call, the bus and the
   `Cpu` fast paths count reads and writes per (entry, 16-byte line), and `EA_MemAllocNamed`
-  records (pointer, size, tag) from boot. Without the feature every hook is an empty inline
-  function.
+  records (pointer, size, tag) from boot. The tables are written at the window's last frame or
+  at exit, whichever comes first (a halt still leaves its census). Without the feature every
+  hook is an empty inline function.
+- After a conversion, a census of one run on the converted build is the check that no raw reader
+  is left: under the struct's tag only the creator and the allocator still touch its lines.
 - Classes: `typed` (an installed `TYPED` entry), `held` (a held row), `root` (a crate-root
   register-level port), `legacy` (another register-level port), `job` (no dispatched function:
   native job-level code).
@@ -119,6 +122,20 @@ The view (`GuestObject::store`) is written back only at:
 | struct | owner | accessors switched | notes |
 | --- | --- | --- | --- |
 | `cInputPad` (App P1/P2, replay, online synced pads) | `ssx3_game_input::pad` | `InputPad_Update`, `InputVM_ReadPadChannel`, `cFEStateTitle_Update`, `FEUIInput_HasBinding`, `GameModule_CheckPauseRequest`, `ScriptEngine_Update`, `InputSync_Update`, the four creators (`SSXApp_Init`, `PlaybackMan_ctor`, both `InputSync` pad adds), `PlaybackMan_ReadInputFrame` | `EA_MemSet` of new buttons became a Rust clear; replay RAM identical |
+| `cInputMap` (the map header: count, offsets table, parser, code buffer) | `ssx3_game_input::inputmap::InputMap` | `InputMap_Init`, `_CreateParser`, `_CompileEntry`, `_FinalizeOpcodes`, `_Free`, the four `Eval*` | the offsets table and the code buffer stay guest buffers (the VM reads the code) |
+| `cLunoTable` (a script table's header: refcount, modulus, node array) | `ssx3_game_luno::lunovm::LunoTable` | every `cLunoTable_*`, `LunoTable_dtor` | the node array (`TableData`) stays guest: the VM writes values through pointers into it; the replay stream reads and writes the header's first 8 bytes, so `Write`/`Read` release the object around the stream call |
+| `cWScriptCache` (the world's section-script cache header) | `ssx3_game_world::wscriptcache::WScriptCache` | `cWScriptCache_ctor`, `_Alloc`, `_SetData`, `_GetData`, `_dtor`, `_Update`, `_Load`, the six `World_GetSection*`, `World_GetObjectScriptFunc`, `WScriptMan_IsScriptedInstance`/`FocusEnter`/shutdown, `WScriptMan_CreateLocalTables`, `UnloadSectionAndFree`, `GameModule_CreateSectionScriptTable` | the 0xc-byte entry array stays guest |
+
+## Blocked (as of the census)
+
+| struct | blocker |
+| --- | --- |
+| `InputBinding` (tag "Input") | written only by the generic `ValuePair_SetFirst/SetSecond` (also used on `BuddyMan` message pairs); the App's bindings are created by `SSXApp_BootLoad`, a crate-root register-level port |
+| `MultiParticleMan` | `MultiParticleMan_Load` is held (rule 4) and register-level, `Update`/`EmitAll`/`Save` have no typed port yet (`crates/ssx3-game/src/game/object/movenode.rs`) |
+| `GameAnimMap` | `AnimController_PlayAnim` reads the handle table and is still in `ssx3-game` (`native_audit_animation.rs`); the name index is sorted by the generic `qsort` with a comparator that orders equal hashes, so the typed sort must port EA's `qsort` exactly |
+| `ModelVariant` | not a struct: the variable-length LOD-ref arrays of `cAnimModel` parts; they move with `cAnimModel` |
+
+Census lesson: a tag names an allocation, not a class. Arrays (`ModelVariant`, `TableData`) move with their owner, and lines read by fonts, graphics or `memcpy` under a struct's tag are usually a block freed and reused under another owner.
 
 ## Order
 

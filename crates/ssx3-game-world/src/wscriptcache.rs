@@ -33,7 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,10 +87,66 @@ const RCMP_FREE_FUNC_PTR: u32 = 0x0050_9434;
 /// The libc ctype table `_ctype_ + 1`.
 const CTYPE_BASE: u32 = 0x0049_9c81;
 
-/// `tWScriptCache` fields.
+/// `cWScriptCache` fields (the guest layout, only the view and the fixtures use it).
+const WSCRIPT_CACHE_WORLD: u32 = 0x00;
 const WSCRIPT_CACHE_BASE: u32 = 0x04;
 const WSCRIPT_CACHE_COUNT: u32 = 0x08;
 const WSCRIPT_CACHE_CURRENT: u32 = 0x0c;
+/// `tWScriptCacheEntry::mAsyncHandle`.
+const WSCRIPT_ENTRY_HANDLE: u32 = 0x04;
+/// `cWScriptCache` (`world+4`, 0x10 bytes, tag "cWScriptCache") as typed state
+/// (`docs/plans/typed-state.md`): the world, the section entries (a guest array of `0xc`-byte
+/// entries behind a `0x10`-byte count header) and the section count, and the loading count the
+/// game never sets. The block is the handle; its guest bytes are written by [`GuestObject::store`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WScriptCache {
+    pub world: u32,
+    pub entries: u32,
+    pub count: u32,
+    pub loading: u32,
+}
+
+impl GuestObject for WScriptCache {
+    fn load(bus: &mut Bus, addr: u32) -> Self {
+        let w = |bus: &mut Bus, o: u32| bus.read32(addr.wrapping_add(o));
+        WScriptCache {
+            world: w(bus, WSCRIPT_CACHE_WORLD),
+            entries: w(bus, WSCRIPT_CACHE_BASE),
+            count: w(bus, WSCRIPT_CACHE_COUNT),
+            loading: w(bus, WSCRIPT_CACHE_CURRENT),
+        }
+    }
+
+    fn store(&self, bus: &mut Bus, addr: u32) {
+        for (o, v) in [
+            (WSCRIPT_CACHE_WORLD, self.world),
+            (WSCRIPT_CACHE_BASE, self.entries),
+            (WSCRIPT_CACHE_COUNT, self.count),
+            (WSCRIPT_CACHE_CURRENT, self.loading),
+        ] {
+            bus.write32(addr.wrapping_add(o), v);
+        }
+    }
+}
+
+impl WScriptCache {
+    /// The address of section entry `index` (32-bit product, wrapping).
+    pub fn entry_addr(&self, index: u32) -> u32 {
+        self.entries
+            .wrapping_add(index.wrapping_mul(WSCRIPT_ENTRY_STRIDE))
+    }
+}
+
+/// The cache at `addr`, to change (loaded from its block the first time).
+pub fn cache(c: &mut Cpu, addr: u32) -> &mut WScriptCache {
+    c.object::<WScriptCache>(addr)
+}
+
+/// The cache at `addr`, read (a block no typed code has written is read as it is).
+pub fn read_cache(c: &mut Cpu, addr: u32) -> WScriptCache {
+    c.read_object::<WScriptCache, _>(addr, |w| *w)
+}
+
 /// A `0xc`-byte cache entry.
 const WSCRIPT_ENTRY_STRIDE: u32 = 0x0c;
 const WSCRIPT_ENTRY_TYPE: u32 = 0x00;
@@ -293,34 +349,34 @@ pub fn ps2_sony_codec_internal_feed_bitstream(
 /// `void cWScriptCache_Alloc(self, count)` (0x3ac800).
 pub fn cwscriptcache_alloc(c: &mut Cpu, self_full: u64, count_full: u64) -> R<()> {
     let me = self_full as u32;
-    let old = c.lw(me.wrapping_add(WSCRIPT_CACHE_BASE));
+    let old = read_cache(c, me).entries;
     if old != 0 {
-        let old_count = c.lw((old as u32).wrapping_sub(WSCRIPT_ENTRY_HEADER));
-        let prod = sx((old_count as u32).wrapping_mul(WSCRIPT_ENTRY_STRIDE));
-        let mut p = sx((old as u32).wrapping_add(prod as u32));
+        let old_count = c.lw(old.wrapping_sub(WSCRIPT_ENTRY_HEADER));
+        let prod = (old_count as u32).wrapping_mul(WSCRIPT_ENTRY_STRIDE);
+        let mut p = old.wrapping_add(prod);
         if old != p {
-            p = sx((p as u32).wrapping_sub(WSCRIPT_ENTRY_STRIDE));
+            p = p.wrapping_sub(WSCRIPT_ENTRY_STRIDE);
             loop {
-                let _ = call_full(c, T_WSCRIPT_CACHE_DTOR, [p, 0, 0, 0, 0, 0, 0, 0])?;
-                let base = c.lw(me.wrapping_add(WSCRIPT_CACHE_BASE));
+                let _ = call_full(c, T_WSCRIPT_CACHE_DTOR, [sx(p), 0, 0, 0, 0, 0, 0, 0])?;
+                let base = read_cache(c, me).entries;
                 if base != p {
-                    p = sx((p as u32).wrapping_sub(WSCRIPT_ENTRY_STRIDE));
+                    p = p.wrapping_sub(WSCRIPT_ENTRY_STRIDE);
                     if event_due(c) {
                         deliver_event_here(c, 0x003a_c850);
                     }
                     continue;
                 }
-                let free_ptr = sx((base as u32).wrapping_sub(WSCRIPT_ENTRY_HEADER));
+                let free_ptr = sx(base.wrapping_sub(WSCRIPT_ENTRY_HEADER));
                 let _ = call_full(c, EA_MEM_FREE, [free_ptr, 0, 0, 0, 0, 0, 0, 0])?;
                 break;
             }
         } else {
-            let free_ptr = sx((old as u32).wrapping_sub(WSCRIPT_ENTRY_HEADER));
+            let free_ptr = sx(old.wrapping_sub(WSCRIPT_ENTRY_HEADER));
             let _ = call_full(c, EA_MEM_FREE, [free_ptr, 0, 0, 0, 0, 0, 0, 0])?;
         }
     }
     let count = count_full as u32;
-    c.sw(me.wrapping_add(WSCRIPT_CACHE_COUNT), count_full);
+    cache(c, me).count = count;
     let size = sx(count
         .wrapping_mul(WSCRIPT_ENTRY_STRIDE)
         .wrapping_add(WSCRIPT_ENTRY_HEADER));
@@ -356,8 +412,9 @@ pub fn cwscriptcache_alloc(c: &mut Cpu, self_full: u64, count_full: u64) -> R<()
             }
         }
     }
-    c.sw(me.wrapping_add(WSCRIPT_CACHE_BASE), arr);
-    c.sw(me.wrapping_add(WSCRIPT_CACHE_CURRENT), 0);
+    let w = cache(c, me);
+    w.entries = arr as u32;
+    w.loading = 0;
     Ok(())
 }
 
@@ -370,9 +427,7 @@ pub fn cwscript_cache_set_data(
     index_full: u64,
     value_full: u64,
 ) -> R<()> {
-    let base = c.lw((self_full as u32).wrapping_add(WSCRIPT_CACHE_BASE));
-    let prod = (index_full as u32).wrapping_mul(WSCRIPT_ENTRY_STRIDE);
-    let item = sx((base as u32).wrapping_add(prod));
+    let item = sx(read_cache(c, self_full as u32).entry_addr(index_full as u32));
     let _ = call_full(
         c,
         T_WSCRIPT_CACHE_SET_DATA,
@@ -385,9 +440,7 @@ pub fn cwscript_cache_set_data(
 
 /// `int cWScriptCache_GetData(self, index)` (0x3aca38).
 pub fn c_wscript_cache_get_data(c: &mut Cpu, self_full: u64, index_full: u64) -> u32 {
-    let base = c.lw((self_full as u32).wrapping_add(WSCRIPT_CACHE_BASE));
-    let offset = (index_full as u32).wrapping_mul(WSCRIPT_ENTRY_STRIDE);
-    let entry = (base as u32).wrapping_add(offset);
+    let entry = read_cache(c, self_full as u32).entry_addr(index_full as u32);
     rd32(c, entry.wrapping_add(WSCRIPT_ENTRY_DATA))
 }
 
@@ -397,7 +450,7 @@ pub fn c_wscript_cache_get_data(c: &mut Cpu, self_full: u64, index_full: u64) ->
 pub fn t_wscript_cache_ctor(c: &mut Cpu, self_full: u64) -> u64 {
     let this = self_full as u32;
     c.sh(this.wrapping_add(WSCRIPT_ENTRY_TYPE), 0);
-    c.sw(this.wrapping_add(WSCRIPT_CACHE_BASE), 0xffff_ffff);
+    c.sw(this.wrapping_add(WSCRIPT_ENTRY_HANDLE), 0xffff_ffff);
     c.sw(this.wrapping_add(WSCRIPT_ENTRY_DATA), 0);
     c.sh(this.wrapping_add(WSCRIPT_ENTRY_OWNED), 0);
     self_full
@@ -532,7 +585,7 @@ fn wscript_cache_field(c: &mut Cpu, self_full: u64, offset: u32) -> u32 {
     if c.lh(me) != 3 {
         return 0;
     }
-    let data = c.lw(me.wrapping_add(WSCRIPT_CACHE_COUNT));
+    let data = c.lw(me.wrapping_add(WSCRIPT_ENTRY_DATA));
     if data == 0 {
         return 0;
     }
@@ -1789,6 +1842,35 @@ mod tests {
     );
 
     #[test]
+    fn wscript_cache_view_round_trips() {
+        use ssx3_ee_rt::GuestObject;
+        let mut c = Cpu::detached();
+        let addr = 0x20_0000;
+        for k in 0..4u32 {
+            c.bus.write32(addr + 4 * k, 0x1111_0001 * (k + 1));
+        }
+        let w = WScriptCache::load(&mut c.bus, addr);
+        assert_eq!(
+            w,
+            WScriptCache {
+                world: 0x1111_0001,
+                entries: 0x2222_0002,
+                count: 0x3333_0003,
+                loading: 0x4444_0004
+            }
+        );
+        for k in 0..4u32 {
+            c.bus.write32(addr + 4 * k, 0);
+        }
+        w.store(&mut c.bus, addr);
+        for k in 0..4u32 {
+            assert_eq!(c.bus.read32(addr + 4 * k), 0x1111_0001 * (k + 1));
+        }
+        assert_eq!(w.entry_addr(3), 0x2222_0002 + 36);
+        assert_eq!(w.entry_addr(u32::MAX), 0x2222_0002u32.wrapping_sub(12));
+    }
+
+    #[test]
     fn cwscriptcache_alloc_boundary() {
         fakes::boundary(old_wscript_alloc, new_wscript_alloc, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_c800);
@@ -2149,7 +2231,7 @@ mod tests {
         }
         put32(
             c,
-            me + WSCRIPT_CACHE_COUNT,
+            me + WSCRIPT_ENTRY_DATA,
             if seed % 4 == 0 { 0 } else { data },
         );
         for off in [0x20u32, 0x24, 0x28, 0x2c] {

@@ -31,7 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 
 type R<T> = Result<T, Unwound>;
 
@@ -136,6 +136,81 @@ const SLOT_WRITE: u32 = 1;
 const SLOT_READ: u32 = 2;
 /// A node's (and entry's) destructor slot.
 const SLOT_DTOR: u32 = 1;
+
+/// The guest size of a table object (`cLunoTableData`, tag "LunoTable").
+pub const TABLE_SIZE: u32 = 0x14;
+
+/// `cLunoTableData` as typed state (`docs/plans/typed-state.md`): the shared hash table a counted
+/// reference (`cLunoTableRef`, the word0 of a type-4 value) points at. The guest block (0x14
+/// bytes, tag "LunoTable") is the handle; its old layout is this type's [`GuestObject`] view.
+/// The two words at `+0` are the base state the replay stream reads and writes whole (kept raw;
+/// [`table_write`] and [`table_read`] release the object around those stream calls so the
+/// stream sees the guest bytes). The node array (`nodes`, tag "TableData") stays guest memory:
+/// the interpreter and the lookups hand out pointers into it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LunoTable {
+    /// The two words at `+0` (no retail access besides the replay stream).
+    pub base: [u32; 2],
+    /// The number of references (a table is freed when it reaches 0).
+    pub refcount: u32,
+    /// The bucket count minus one.
+    pub modulus: u32,
+    /// The node array (guest pointer: a count word 0x10 bytes before it, 0x20-byte nodes).
+    pub nodes: u32,
+}
+
+impl GuestObject for LunoTable {
+    fn load(bus: &mut Bus, addr: u32) -> Self {
+        let w = |bus: &mut Bus, o: u32| bus.read32(addr.wrapping_add(o));
+        LunoTable {
+            base: [w(bus, 0), w(bus, 4)],
+            refcount: w(bus, TB_REFCOUNT),
+            modulus: w(bus, TB_MODULUS),
+            nodes: w(bus, TB_NODES),
+        }
+    }
+
+    fn store(&self, bus: &mut Bus, addr: u32) {
+        for (o, v) in [
+            (0, self.base[0]),
+            (4, self.base[1]),
+            (TB_REFCOUNT, self.refcount),
+            (TB_MODULUS, self.modulus),
+            (TB_NODES, self.nodes),
+        ] {
+            bus.write32(addr.wrapping_add(o), v);
+        }
+    }
+}
+
+impl LunoTable {
+    /// The first node of the bucket of the key word `word` (`nodes[word % modulus]`; the
+    /// hardware's answer for a zero modulus).
+    pub fn bucket_node(&self, word: u32) -> u32 {
+        self.nodes.wrapping_add(divu_rem(word, self.modulus) << 5)
+    }
+
+    /// One reference less; whether none are left.
+    pub fn release_ref(&mut self) -> bool {
+        self.refcount = self.refcount.wrapping_sub(1);
+        self.refcount == 0
+    }
+
+    /// One reference more.
+    pub fn add_ref(&mut self) {
+        self.refcount = self.refcount.wrapping_add(1);
+    }
+}
+
+/// The table at `addr`, to change (loaded from its block the first time).
+fn table_mut(c: &mut Cpu, addr: u32) -> &mut LunoTable {
+    c.object::<LunoTable>(addr)
+}
+
+/// The table at `addr`, read (a block no typed code has written is read as it is).
+fn table_at(c: &mut Cpu, addr: u32) -> LunoTable {
+    c.read_object::<LunoTable, _>(addr, |t| *t)
+}
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -319,7 +394,7 @@ pub fn table_entry_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// at `+0x10` (0x20 bytes each, the count at block-0x10) through its vtable, last to first, free
 /// the block, and delete the table when `flags & 1`.
 pub fn luno_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    let nodes = rd32(c, this.wrapping_add(TB_NODES));
+    let nodes = table_at(c, this).nodes;
     if nodes != 0 {
         let count = rd32(c, nodes.wrapping_sub(0x10));
         let end = nodes.wrapping_add(count << 5);
@@ -327,14 +402,14 @@ pub fn luno_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             let mut e = end.wrapping_sub(ND_SIZE);
             loop {
                 gvcall(c, e, ND_VTABLE, SLOT_DTOR, &[0])?;
-                let more = rd32(c, this.wrapping_add(TB_NODES)) != e;
+                let more = table_at(c, this).nodes != e;
                 e = e.wrapping_sub(ND_SIZE);
                 if !more {
                     break;
                 }
             }
         }
-        let block = rd32(c, this.wrapping_add(TB_NODES)).wrapping_sub(0x10);
+        let block = table_at(c, this).nodes.wrapping_sub(0x10);
         gcall(c, MEM_FREE, [block])?;
     }
     if flags & 1 != 0 {
@@ -348,9 +423,7 @@ pub fn luno_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `flags & 1` also deletes the reference itself.
 pub fn table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let table = rd32(c, this);
-    let refs = rd32(c, table.wrapping_add(TB_REFCOUNT)).wrapping_sub(1);
-    wr32(c, table.wrapping_add(TB_REFCOUNT), refs);
-    if refs == 0 {
+    if table_mut(c, table).release_ref() {
         gcall(c, TABLE_FREE_DATA, [this])?;
     }
     if flags & 1 != 0 {
@@ -367,16 +440,13 @@ pub fn table_assign(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
     let new = rd32(c, other);
     if old != new {
         if old != 0 {
-            let refs = rd32(c, old.wrapping_add(TB_REFCOUNT)).wrapping_sub(1);
-            wr32(c, old.wrapping_add(TB_REFCOUNT), refs);
-            if refs == 0 {
+            if table_mut(c, old).release_ref() {
                 gcall(c, TABLE_FREE_DATA, [this])?;
             }
         }
         let new = rd32(c, other);
         wr32(c, this, new);
-        let n = rd32(c, new.wrapping_add(TB_REFCOUNT)).wrapping_add(1);
-        wr32(c, new.wrapping_add(TB_REFCOUNT), n);
+        table_mut(c, new).add_ref();
     }
     Ok(this)
 }
@@ -388,9 +458,12 @@ pub fn table_assign(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
 pub fn table_alloc(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
     let table = gcall(c, MEM_ALLOC_NAMED, [0x14, NAME_TABLE, FLAGS_A, 0])?;
     wr32(c, this, table);
-    wr32(c, table.wrapping_add(TB_NODES), 0);
-    wr32(c, table.wrapping_add(TB_REFCOUNT), 0);
-    wr32(c, table.wrapping_add(TB_MODULUS), 0);
+    {
+        let t = table_mut(c, table);
+        t.nodes = 0;
+        t.refcount = 0;
+        t.modulus = 0;
+    }
     let size = (n << 5) | 0x10;
     let block = gcall(c, NEW_NAMED, [size, NAME_NODES, FLAGS_A, 0])?;
     wr32(c, block, n);
@@ -406,10 +479,10 @@ pub fn table_alloc(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
         node = node.wrapping_add(ND_SIZE);
     }
     let t = rd32(c, this);
-    wr32(c, table.wrapping_add(TB_NODES), nodes);
-    wr32(c, t.wrapping_add(TB_MODULUS), n.wrapping_sub(1));
+    table_mut(c, table).nodes = nodes;
+    table_mut(c, t).modulus = n.wrapping_sub(1);
     let t = rd32(c, this);
-    wr32(c, t.wrapping_add(TB_REFCOUNT), 1);
+    table_mut(c, t).refcount = 1;
     Ok(table)
 }
 
@@ -424,11 +497,8 @@ pub fn table_set(c: &mut Cpu, this: u32, key: u32, val: u32) -> R<()> {
         return Ok(());
     }
     let table = rd32(c, this);
-    let modulus = rd32(c, table.wrapping_add(TB_MODULUS));
     let kw = rd32(c, key);
-    let bucket = divu_rem(kw, modulus);
-    let nodes = rd32(c, table.wrapping_add(TB_NODES));
-    let n = nodes.wrapping_add(bucket << 5);
+    let n = table_at(c, table).bucket_node(kw);
     if rd32(c, n.wrapping_add(ND_VALUE_TYPE)) == 0 {
         assign_value(c, n, key)?;
         assign_value(c, n.wrapping_add(ND_VALUE), val)?;
@@ -570,12 +640,15 @@ fn write_entry(c: &mut Cpu, buf: u32, key: u32, value: u32, stream: u32, base: u
 pub fn table_write(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
     framed(c, 0x10, |c, buf| {
         let table = rd32(c, this);
+        // The stream copies the table's first 8 bytes from guest memory.
+        c.release_object(table);
         gvcall(c, stream, 0, SLOT_WRITE, &[table, 8])?;
         // Count the live entries.
         wr32(c, buf, 0);
-        let t = rd32(c, this);
-        let modulus = rd32(c, t.wrapping_add(TB_MODULUS)) as i32;
-        let mut node = rd32(c, t.wrapping_add(TB_NODES));
+        let tp = rd32(c, this);
+        let t = table_at(c, tp);
+        let modulus = t.modulus as i32;
+        let mut node = t.nodes;
         if modulus >= 0 {
             let mut count = 0u32;
             let mut i = 0i32;
@@ -602,9 +675,10 @@ pub fn table_write(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
         gvcall(c, stream, 0, SLOT_WRITE, &[buf, 4])?;
         // Write them.
         if (rd32(c, buf) as i32) > 0 {
-            let t = rd32(c, this);
-            let modulus = rd32(c, t.wrapping_add(TB_MODULUS)) as i32;
-            let mut node = rd32(c, t.wrapping_add(TB_NODES));
+            let tp = rd32(c, this);
+            let t = table_at(c, tp);
+            let modulus = t.modulus as i32;
+            let mut node = t.nodes;
             if modulus >= 0 {
                 let mut i = 0i32;
                 loop {
@@ -620,8 +694,8 @@ pub fn table_write(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
                         }
                         link = rd32(c, link.wrapping_add(ND_NEXT));
                     }
-                    let t = rd32(c, this);
-                    let m = rd32(c, t.wrapping_add(TB_MODULUS)) as i32;
+                    let tp = rd32(c, this);
+                    let m = table_at(c, tp).modulus as i32;
                     node = next;
                     if m < i {
                         break;
@@ -1534,11 +1608,8 @@ pub fn return_zero() -> u32 {
 /// `gLunoNil`.
 pub fn table_find(c: &mut Cpu, this: u32, key: u32) -> u32 {
     let table = rd32(c, this);
-    let modulus = rd32(c, table.wrapping_add(TB_MODULUS));
     let word = rd32(c, key);
-    let bucket = divu_rem(word, modulus);
-    let nodes = rd32(c, table.wrapping_add(TB_NODES));
-    let mut node = nodes.wrapping_add(bucket << 5);
+    let mut node = table_at(c, table).bucket_node(word);
     if rd32(c, node.wrapping_add(ND_VALUE_TYPE)) == 0 {
         return NIL;
     }
@@ -1559,10 +1630,7 @@ pub fn table_find(c: &mut Cpu, this: u32, key: u32) -> u32 {
 /// id with the same word. Returns the node's value slot or `gLunoNil`.
 pub fn table_find_int(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
     let table = rd32(c, this);
-    let modulus = rd32(c, table.wrapping_add(TB_MODULUS));
-    let bucket = divu_rem(key, modulus);
-    let nodes = rd32(c, table.wrapping_add(TB_NODES));
-    let mut node = nodes.wrapping_add(bucket << 5);
+    let mut node = table_at(c, table).bucket_node(key);
     if rd32(c, node.wrapping_add(ND_VALUE_TYPE)) == 0 {
         return Ok(NIL);
     }
@@ -1589,7 +1657,7 @@ pub fn table_find_int(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
 /// nothing for a table without a node block.
 fn free_nodes(c: &mut Cpu, this: u32) -> R<()> {
     let table = rd32(c, this);
-    let nodes = rd32(c, table.wrapping_add(TB_NODES));
+    let nodes = table_at(c, table).nodes;
     if nodes == 0 {
         return Ok(());
     }
@@ -1600,7 +1668,7 @@ fn free_nodes(c: &mut Cpu, this: u32) -> R<()> {
         loop {
             gvcall(c, e, ND_VTABLE, SLOT_DTOR, &[0])?;
             let table = rd32(c, this);
-            let more = rd32(c, table.wrapping_add(TB_NODES)) != e;
+            let more = table_at(c, table).nodes != e;
             e = e.wrapping_sub(ND_SIZE);
             if !more {
                 break;
@@ -1608,7 +1676,7 @@ fn free_nodes(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     let table = rd32(c, this);
-    let block = rd32(c, table.wrapping_add(TB_NODES)).wrapping_sub(0x10);
+    let block = table_at(c, table).nodes.wrapping_sub(0x10);
     gcall(c, MEM_FREE, [block])?;
     Ok(())
 }
@@ -1616,7 +1684,7 @@ fn free_nodes(c: &mut Cpu, this: u32) -> R<()> {
 /// A node array for `modulus + 1` nodes (count word, 0x20-byte nodes cleared and given their
 /// vtable word) becomes the table's `nodes`. A modulus of -1 gives an empty array.
 fn alloc_nodes(c: &mut Cpu, table: u32) -> R<()> {
-    let modulus = rd32(c, table.wrapping_add(TB_MODULUS));
+    let modulus = table_at(c, table).modulus;
     let count = modulus.wrapping_add(1);
     let size = (count << 5) | 0x10;
     let block = gcall(c, NEW_NAMED, [size, NAME_NODES, FLAGS_A, 0])?;
@@ -1632,7 +1700,7 @@ fn alloc_nodes(c: &mut Cpu, table: u32) -> R<()> {
         wr32(c, node.wrapping_add(ND_NEXT), 0);
         node = node.wrapping_add(ND_SIZE);
     }
-    wr32(c, table.wrapping_add(TB_NODES), nodes);
+    table_mut(c, table).nodes = nodes;
     Ok(())
 }
 
@@ -1652,9 +1720,14 @@ pub fn table_clear(c: &mut Cpu, this: u32) -> R<()> {
 pub fn table_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
     free_nodes(c, this)?;
     let table = rd32(c, this);
+    // The stream fills the table's first 8 bytes in guest memory: the object is written back
+    // and dropped, and loaded again afterwards.
+    c.release_object(table);
     gvcall(c, stream, 0, SLOT_READ, &[table, 8])?;
     let table = rd32(c, this);
     alloc_nodes(c, table)?;
+    // `Set` below goes through guest calls: the table's new node array is written back first.
+    c.release_object(table);
     // The key at `+0`, the value at `+0x10`, the entry count at `+0x20`.
     framed(c, 0x30, |c, tmp| {
         let (key, val, cnt) = (tmp, tmp.wrapping_add(0x10), tmp.wrapping_add(0x20));
@@ -3294,5 +3367,56 @@ mod tests {
                 args(c, &[out, state, arg, value, DATA + 0x1500]);
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod table_view_tests {
+    use super::*;
+
+    /// The view round-trips the whole 0x14-byte block, the two raw words included.
+    #[test]
+    fn table_view_round_trips() {
+        let mut c = Cpu::detached();
+        let at = 0x10_0000;
+        for i in 0..TABLE_SIZE / 4 {
+            c.bus.write32(at + 4 * i, 0x1111_1111 * (i + 1));
+        }
+        let loaded = LunoTable::load(&mut c.bus, at);
+        assert_eq!(
+            loaded,
+            LunoTable {
+                base: [0x1111_1111, 0x2222_2222],
+                refcount: 0x3333_3333,
+                modulus: 0x4444_4444,
+                nodes: 0x5555_5555,
+            }
+        );
+        for i in 0..TABLE_SIZE / 4 {
+            c.bus.write32(at + 4 * i, 0);
+        }
+        loaded.store(&mut c.bus, at);
+        for i in 0..TABLE_SIZE / 4 {
+            assert_eq!(c.bus.read32(at + 4 * i), 0x1111_1111 * (i + 1));
+        }
+    }
+
+    /// The bucket is `word % modulus` (a zero modulus leaves the word), 0x20 bytes per node; the
+    /// last reference release reports zero.
+    #[test]
+    fn table_methods() {
+        let mut t = LunoTable {
+            modulus: 7,
+            nodes: 0x1000,
+            refcount: 2,
+            ..LunoTable::default()
+        };
+        assert_eq!(t.bucket_node(10), 0x1000 + 3 * 0x20);
+        t.modulus = 0;
+        assert_eq!(t.bucket_node(2), 0x1000 + 2 * 0x20);
+        assert!(!t.release_ref());
+        assert!(t.release_ref());
+        t.add_ref();
+        assert_eq!(t.refcount, 1);
     }
 }

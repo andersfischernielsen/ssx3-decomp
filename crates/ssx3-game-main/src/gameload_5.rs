@@ -32,6 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -126,7 +127,9 @@ const METRIX_STATS_END: u32 = 0x19c;
 
 /// `World` / `cWScriptCache` fields for the section-script table.
 const WORLD_SCRIPT_CACHE: u32 = 4;
+#[cfg(all(test, feature = "ee-reference"))]
 const SCRIPT_CACHE_SECTION_ENTRIES: u32 = 4;
+#[cfg(all(test, feature = "ee-reference"))]
 const SCRIPT_ENTRY_SIZE: u32 = 0x0c;
 const SCRIPT_ENTRY_COUNT: u32 = 8;
 
@@ -341,9 +344,7 @@ fn renderer_call(c: &mut Cpu, slot: u32, extra: &[u32]) -> R<()> {
 pub fn game_module_create_section_script_table(c: &mut Cpu, section_id: u64) -> R<u64> {
     let world = lw(c, gp_at(c, GP_WORLD));
     let script_cache = lw(c, world.wrapping_add(WORLD_SCRIPT_CACHE));
-    let entries = lw(c, script_cache.wrapping_add(SCRIPT_CACHE_SECTION_ENTRIES));
-    let index = (section_id as u32).wrapping_mul(SCRIPT_ENTRY_SIZE);
-    let entry = entries.wrapping_add(index);
+    let entry = read_cache(c, script_cache).entry_addr(section_id as u32);
     let kind = c.lh(entry);
     if (kind as i64) < 2 {
         return Ok(1);
