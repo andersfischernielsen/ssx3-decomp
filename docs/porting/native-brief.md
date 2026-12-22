@@ -635,3 +635,12 @@ kernel services the function no longer uses, and anything uncertain.
   adds its full length to the count; a conversion that starts with no room left ends the format (no `%n` store); after
   a conversion with room left the count grows by `max(field, width)`, otherwise it becomes the room. Use
   `ssx3_printf::format_bounded` instead of modelling this by hand.
+- **The UTF-16 formatter is owned.** Typed callers of `UStr_Sprintf`, `UStr_sprintf` or `UStr_SprintfAsciiFmt(_2)` use
+  `ssx3_game_sys::wprintf` (`ustr_sprintf_units`, `ustr_sprintf_guest_format`, `ustr_sprintf_ascii_units`, or the
+  `_checked` variants) and get a `Vec<u16>`; nothing is formatted into a guest buffer. Remember its quirks when reading
+  old callers: `.0` is not a precision (the `0` is the conversion), `%u`/`%x` of a negative int print `0`, `%e`/`%g`
+  print the truncated integer, and `%c` of 0 writes a NUL inside the text.
+- **Read an entry's output by its returned end, not up to the first NUL.** A formatter can write NUL units inside its
+  text; comparing `until_nul` on both sides hides or invents differences. Use the end address (`v0`) the old body
+  returns.
+
