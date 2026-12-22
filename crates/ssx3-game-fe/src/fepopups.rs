@@ -3433,6 +3433,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFEPopupConfirm_ctor_2",
     ),
     (0x001d_deb8, popup_confirm_dtor_a, "cFEPopupConfirm_dtor"),
+    (0x001c80e8, popup_confirm_desc_to_string_a, "cFEPopupConfirm_DescToString"),
+    (0x001c8320, popup_confirm_measure_desc_a, "cFEPopupConfirm_MeasureDesc"),
+    (0x001c8ef0, popup_confirm_measure_desc_box_a, "cFEPopupConfirm_MeasureDescBox"),
+    (0x001c93b0, popup_confirm_get_desc_line_wrap_size_a, "cFEPopupConfirm_GetDescLineWrapSize"),
+    (0x001c97e0, popup_confirm_set_wrapped_text_a, "cFEPopupConfirm_SetWrappedText"),
 ];
 
 #[cfg(test)]

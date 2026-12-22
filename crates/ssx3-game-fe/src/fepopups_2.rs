@@ -2722,6 +2722,12 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         keyboard_popup_set_key_42_enabled_a,
         "cKeyboardPopup_SetKey42Enabled",
     ),
+    (0x001cc1e0, keyboard_popup_press_key_a, "cKeyboardPopup_PressKey"),
+    (0x001cd0d8, keyboard_popup_get_key_widget_name_a, "cKeyboardPopup_GetKeyWidgetName"),
+    (0x001cd348, keyboard_popup_transition_in_a, "cKeyboardPopup_TransitionIn"),
+    (0x001cd708, keyboard_popup_refresh_keys_a, "cKeyboardPopup_RefreshKeys"),
+    (0x001cd9a0, keyboard_popup_set_special_key_label_a, "cKeyboardPopup_SetSpecialKeyLabel"),
+    (0x001cdb98, keyboard_popup_handle_input_a, "cKeyboardPopup_HandleInput"),
 ];
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]

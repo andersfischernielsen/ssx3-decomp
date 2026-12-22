@@ -1931,7 +1931,6 @@ adapter_void!(
     a | net_fe_state_update_message_hints(c, a[0])
 );
 // CANDIDATE 0x001aab68 net_fe_state_update_message_count_a NetFEState_UpdateMessageCount
-#[cfg(test)]
 adapter_void!(
     net_fe_state_update_message_count_a | c,
     a | net_fe_state_update_message_count(c, a[0])
@@ -3392,7 +3391,6 @@ adapter_void!(
     a | fe_state_online_agreement_init(c, a[0])
 );
 // CANDIDATE 0x001c0540 c_fe_state_online_agreement_load_terms_text_a cFEStateOnlineAgreement_LoadTermsText
-#[cfg(test)]
 adapter_void!(
     c_fe_state_online_agreement_load_terms_text_a | c,
     a | c_fe_state_online_agreement_load_terms_text(c, a[0])
@@ -3723,6 +3721,8 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001d_e868, net_fe_state_v25_a, "NetFEState_v25"),
     (0x001d_e870, net_fe_state_v29_a, "NetFEState_v29"),
     (0x001d_e8a8, net_fe_state_v30_a, "NetFEState_v30"),
+    (0x001aab68, net_fe_state_update_message_count_a, "NetFEState_UpdateMessageCount"),
+    (0x001c0540, c_fe_state_online_agreement_load_terms_text_a, "cFEStateOnlineAgreement_LoadTermsText"),
 ];
 
 /// Authored adapters under test (not installed).
