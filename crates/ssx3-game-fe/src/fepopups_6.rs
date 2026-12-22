@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1249,6 +1250,85 @@ pub fn view_popup_set_subject(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
 value_adapter!(
     view_popup_set_subject_a,
     view_popup_set_subject,
+    this = 0,
+    id = 1
+);
+
+const GET_GROUP_VARIANT: u32 = 0x001e_5aa0;
+const FIND_MESSAGE: u32 = 0x001e_3388;
+const GET_MESSAGE_VARIANT: u32 = 0x001e_3650;
+const IS_MESSAGE_OF_TYPE: u32 = 0x001e_2d58;
+/// `D_004A20C4` (`gp - 0x102c`): non-zero when the group variant is available.
+const GROUP_VARIANT_FLAG: i32 = -0x102c;
+/// The subject-key formats: `%d` is the message's variant. Result of the back-country
+/// finish (odd ids lose, even ids win), aggression, foreshadow and beat-the-peak messages.
+const SUBJECT_FORMAT_LOSE: u32 = la(0x0047_0000, -0x1ec0);
+const SUBJECT_FORMAT_WIN: u32 = la(0x0047_0000, -0x1ea0);
+const SUBJECT_FORMAT_AGGRESSION: u32 = la(0x0047_0000, -0x1e80);
+const SUBJECT_FORMAT_FORESHADOW: u32 = la(0x0047_0000, -0x1e60);
+const SUBJECT_FORMAT_BEAT_THE_PEAK: u32 = la(0x0047_0000, -0x1e40);
+
+/// The subject key of message `id` for its category (`None` when no format applies: the old
+/// body then hashed whatever its 32-byte stack buffer held, which no callee wrote; see the
+/// halt in `view_popup_set_variant_subject`).
+fn variant_subject_key(c: &mut Cpu, id: u64, variant: u64) -> R<Option<Vec<u8>>> {
+    let format = if call(c, IS_MESSAGE_OF_TYPE, &[3, id])? != 0 {
+        // The jump table: ids 0x73..0x8a alternate lose/win, anything else formats nothing.
+        let index = sx((id as u32).wrapping_sub(0x73));
+        if index >= 0x18 {
+            None
+        } else if index & 1 == 0 {
+            Some(SUBJECT_FORMAT_LOSE)
+        } else {
+            Some(SUBJECT_FORMAT_WIN)
+        }
+    } else if call(c, IS_MESSAGE_OF_TYPE, &[5, id])? != 0 {
+        Some(SUBJECT_FORMAT_AGGRESSION)
+    } else if call(c, IS_MESSAGE_OF_TYPE, &[4, id])? != 0 {
+        Some(SUBJECT_FORMAT_FORESHADOW)
+    } else if call(c, IS_MESSAGE_OF_TYPE, &[8, id])? != 0 {
+        Some(SUBJECT_FORMAT_BEAT_THE_PEAK)
+    } else {
+        None
+    };
+    Ok(format.map(|format| sprintf_guest_format(c, format, &[Arg::Int(variant)])))
+}
+
+/// `cOVState_ViewPopup_SetVariantSubject(this, id)` (0x1e5638): the subject widget shows the
+/// text of the message's variant key (`kT_MSGSubject...%d`). Returns the widget setter's
+/// answer, or 0 without a subject widget.
+///
+/// Not reproduced: when no category format applies the old body hashed the stale words of its
+/// 32-byte stack buffer; no callee is proved to write them, so this halts there instead of
+/// inventing a hash (the function stays uninstalled until that path is proved unreachable).
+pub fn view_popup_set_variant_subject(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
+    let enabled = gpw(c, GROUP_VARIANT_FLAG);
+    let variant = if enabled != 0 {
+        call(c, GET_GROUP_VARIANT, &[this, id])?
+    } else {
+        let message = call(c, FIND_MESSAGE, &[id])?;
+        call(c, GET_MESSAGE_VARIANT, &[message])?
+    };
+    let key = variant_subject_key(c, id, variant)?;
+    let widget = rd(c, this, vp::SUBJECT_TEXT);
+    if widget == 0 {
+        return Ok(0);
+    }
+    let Some(key) = key else {
+        (c.hooks.fatal)(
+            c,
+            SET_VARIANT_SUBJECT,
+            "SetVariantSubject: no subject format for the message category",
+        );
+        return Err(Unwound);
+    };
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(&key));
+    let widget = rd(c, this, vp::SUBJECT_TEXT);
+    call(c, SET_STRING_ID, &[widget, hash])
+}
+value_adapter!(
+    view_popup_set_variant_subject_a,
+    view_popup_set_variant_subject,
     this = 0,
     id = 1
 );
@@ -3089,6 +3169,168 @@ mod tests {
                 );
             }
         };
+    }
+
+    // SetVariantSubject: its own gate word and fakes. The variant getters and the text-id setter
+    // are faked (journalled); `IsMessageOfType`, `sprintf` and `StrHash` run for real on the old
+    // side (the typed side folds the last two into Rust values).
+    const VARIANT_GATE: u32 = DATA + 0xf100;
+    const VARIANT_MAGIC: u32 = 0x4e31_3607;
+    const VARIANT_SEED: u32 = DATA + 0x4820;
+    const VARIANT_THIS: u32 = DATA + 0x5000;
+    const VARIANT_WIDGET: u32 = DATA + 0x5200;
+    const GET_GROUP_VARIANT_T: u32 = 0x001e_5aa0;
+    const FIND_MESSAGE_T: u32 = 0x001e_3388;
+    const GET_MESSAGE_VARIANT_T: u32 = 0x001e_3650;
+    const SET_TEXT_ID_T: u32 = 0x003a_1000;
+
+    /// The variant answers fit an unsigned byte (the callees' contract): the old 32-byte
+    /// buffer would overflow into its saved `ra` otherwise.
+    fn variant_fake(c: &mut Cpu, target: u32) {
+        match target {
+            0x0041_7828 => return fakes::fold(c, ee::s15::f_00417828__generated),
+            STR_HASH => return fakes::fold(c, ee::s10::f_00317670__generated),
+            _ => {}
+        }
+        // Lanes the callee does not take are cleared (and so neither journalled nor mixed
+        // into answers): FindMessage and GetMessageVariant take only a0; GetGroupVariant and
+        // SetTextId take (this, id).
+        let taken = if matches!(target, FIND_MESSAGE_T | GET_MESSAGE_VARIANT_T) {
+            1
+        } else {
+            2
+        };
+        for lane in taken..4 {
+            c.g[A0 + lane][0] = 0;
+        }
+        let (a0, a1) = (c.g[A0][0], c.g[A1][0]);
+        let seed = c.bus.read32(VARIANT_SEED) as u64;
+        fakes::fake_call(c, target);
+        let mix = (a0 ^ a1.rotate_left(7) ^ seed.wrapping_mul(0x9e37_79b9) ^ target as u64) >> 2;
+        c.g[V0][0] = match target {
+            GET_GROUP_VARIANT_T | GET_MESSAGE_VARIANT_T => {
+                [0, 1, 2, 9, 10, 99, 100, 0xff][(mix % 8) as usize]
+            }
+            FIND_MESSAGE_T => [0, 1, 5, 0xffff_ffff_ffff_ffff, 0x1_0000_0003][(mix % 5) as usize],
+            _ => [0, 1, 0x1234_5678_9abc_def0, 0xffff_ffff_8000_0000][(mix % 4) as usize],
+        };
+    }
+
+    macro_rules! variant_fakes {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident, $target:expr)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(VARIANT_GATE) != VARIANT_MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                    }
+                    variant_fake(c, $target);
+                }
+            )*
+
+            fn install_variant_fakes() {
+                $(fakes::hook(addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    variant_fakes!(
+        (
+            variant_fake_group,
+            s04,
+            OVERRIDE_001E5AA0,
+            f_001e5aa0__generated,
+            GET_GROUP_VARIANT_T
+        ),
+        (
+            variant_fake_find,
+            s04,
+            OVERRIDE_001E3388,
+            f_001e3388__generated,
+            FIND_MESSAGE_T
+        ),
+        (
+            variant_fake_get,
+            s04,
+            OVERRIDE_001E3650,
+            f_001e3650__generated,
+            GET_MESSAGE_VARIANT_T
+        ),
+        (
+            variant_fake_sprintf,
+            s15,
+            OVERRIDE_00417828,
+            f_00417828__generated,
+            0x0041_7828
+        ),
+        (
+            variant_fake_hash,
+            s10,
+            OVERRIDE_00317670,
+            f_00317670__generated,
+            STR_HASH
+        ),
+        (
+            variant_fake_text_id,
+            s13,
+            OVERRIDE_003A1000,
+            f_003a1000__generated,
+            SET_TEXT_ID_T
+        ),
+    );
+
+    fn variant_setup(c: &mut Cpu, seed: u32) {
+        let mut rng = fakes::machine(c, seed, 0x4e31_3607_0000_0000, 0);
+        difftest::elf_image(c);
+        install_variant_fakes();
+        c.bus.write32(GATE, 0);
+        c.bus.write32(VARIANT_GATE, VARIANT_MAGIC);
+        c.bus.write32(VARIANT_SEED, seed);
+        c.pc = 0x001e_5638;
+        fill_random(c, &mut rng, VARIANT_THIS, 0x100);
+        // The message: ids 0x73..=0x8a (every back-country slot), plus ids outside it that
+        // only the other categories use. The category follows the seed; a category with no
+        // format (and the type-3 ids outside the table) is not reachable by the typed body.
+        let in_range = seed % 27 < 24;
+        let id = if in_range {
+            0x73 + seed % 27
+        } else {
+            [0x10, 0x20, 0x70][(seed % 27 - 24) as usize]
+        };
+        let mut category = [3u32, 5, 4, 8][(seed / 27) as usize % 4];
+        if !in_range && category == 3 {
+            category = 5;
+        }
+        let record = MESSAGE_RECORDS + 0x18 * id;
+        let definition = (seed / 7) % 4;
+        c.bus.write32(record + 4, definition);
+        for k in 0..4u32 {
+            let at = POPUP_DEFINITIONS + 0x14 * k;
+            c.bus.write32(at + 0xc, 0x20 + k);
+        }
+        c.bus
+            .write32(POPUP_DEFINITIONS + 0x14 * definition + 0xc, category);
+        c.bus.write32(gp_word(GROUP_VARIANT_FLAG), seed % 2);
+        let widget = if seed % 5 == 0 { 0 } else { VARIANT_WIDGET };
+        c.bus.write32(VARIANT_THIS + vp::SUBJECT_TEXT, widget);
+        c.g[A0][0] = wide(VARIANT_THIS, seed);
+        c.g[A1][0] = wide(id, seed + 1);
+    }
+
+    /// Branches: both variant sources (group variant / list lookup), the lose and win formats
+    /// for all 24 back-country ids, the aggression, foreshadow and beat-the-peak formats, and
+    /// the missing subject widget. Not reached (the typed body halts): a category without a
+    /// format and a type-3 id outside 0x73..0x8a.
+    #[test]
+    fn view_popup_set_variant_subject_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s04::f_001e5638__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new(c: &mut Cpu) {
+            view_popup_set_variant_subject_a(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(old, new, 216, &variant_setup, keep, &[]);
     }
 
     // Branch coverage per candidate: the fixture picks the widget names, cursors, message kinds,
