@@ -94,57 +94,6 @@ pub(crate) mod callee {
         f: ee::s12::Irradiance_AddDirectional,
     };
 
-    pub const SAMPLE_SURFACE_COLOURS: Callee = Callee {
-        addr: 0x002e_db20,
-        f: ee::s09::WorldPainter_SampleSurfaceColours,
-    };
-
-    pub const LERP_VIEW_COLOURS: Callee = Callee {
-        addr: 0x002e_d338,
-        f: ee::s09::WorldPainter_LerpViewColours,
-    };
-
-    pub const BLEND_VIEW_COLOURS: Callee = Callee {
-        addr: 0x002e_d1d0,
-        f: ee::s09::WorldPainter_BlendViewColours,
-    };
-
-    pub const GET_IRRADIANCE0: Callee = Callee {
-        addr: 0x002e_e318,
-        f: ee::s09::WorldPainter_GetIrradiance0,
-    };
-
-    pub const GET_IRRADIANCE1: Callee = Callee {
-        addr: 0x002e_e340,
-        f: ee::s09::WorldPainter_GetIrradiance1,
-    };
-
-    pub const GET_IRRADIANCE2: Callee = Callee {
-        addr: 0x002e_e368,
-        f: ee::s09::WorldPainter_GetIrradiance2,
-    };
-
-    pub const COMPUTE_COLOUR_FACTOR: Callee = Callee {
-        addr: 0x002e_df00,
-        f: ee::s09::WorldPainter_ComputeColourFactor,
-    };
-
-    pub const GET_LIGHTING28: Callee = Callee {
-        addr: 0x002e_eff0,
-        f: ee::s09::WorldPainter_GetLighting28,
-    };
-
-    /// Cross-shard (function table).
-    pub const SECTION_GET_EVENT_WORLD_SECTION: u32 = 0x0022_e098;
-
-    pub const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-
-    pub const IRRADIANCE_SCALE: u32 = 0x0038_97a0;
-
-    pub const IRRADIANCE_SCALE_IN_PLACE: u32 = 0x0038_9810;
-
-    pub const IRRADIANCE_ADD: u32 = 0x0038_9730;
-
     // Graphics (shard 12).
 
     pub const SCE_MC_READ: u32 = 0x0040_a090;
@@ -345,12 +294,6 @@ pub(crate) fn shl32(x: u64, n: u32) -> u64 {
 #[inline(always)]
 pub(crate) fn sra32(x: u64, n: u32) -> u64 {
     sx(((x as u32) as i32 >> n) as u32)
-}
-
-/// `srl x, n`.
-#[inline(always)]
-pub(crate) fn srl32(x: u64, n: u32) -> u64 {
-    sx((x as u32) >> n)
 }
 
 // ---------------------------------------------------------------------------
