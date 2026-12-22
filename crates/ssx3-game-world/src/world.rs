@@ -38,6 +38,7 @@
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
 use crate::events::{back_edge_unwinds, event_due};
+use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -89,7 +90,9 @@ const OBJECT_MODEL: u32 = 0x88;
 const MODEL_SECTION_INFO: u32 = 0x0c;
 const SECTION_DATA: u32 = 0x08;
 
+#[cfg(all(test, feature = "ee-reference"))]
 const SCRIPT_CACHE_ENTRIES: u32 = 0x04;
+#[cfg(all(test, feature = "ee-reference"))]
 const SCRIPT_ENTRY_STRIDE: u32 = 0xc;
 
 const VIEW_MAP: u32 = 0x00;
@@ -244,10 +247,8 @@ pub fn world_get_table_entry(c: &mut Cpu, table_full: u64, index_full: u64) -> u
 /// sign-extended pointer).
 fn section_entry_call(c: &mut Cpu, world_full: u64, index_full: u64, callee: u32) -> R<u64> {
     let world = world_full as u32;
-    let offset = (index_full as u32).wrapping_mul(SCRIPT_ENTRY_STRIDE);
     let cache = c.lw(world.wrapping_add(WORLD_WSCRIPT_CACHE)) as u32;
-    let entries = c.lw(cache.wrapping_add(SCRIPT_CACHE_ENTRIES)) as u32;
-    let entry = entries.wrapping_add(offset);
+    let entry = read_cache(c, cache).entry_addr(index_full as u32);
     call_full(c, callee, [sx(entry), 0, 0, 0, 0, 0, 0, 0])
 }
 

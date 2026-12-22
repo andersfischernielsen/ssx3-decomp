@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -824,7 +825,7 @@ fn section_count(c: &mut Cpu, man: u32) -> R<i32> {
 fn section_has_table(c: &mut Cpu, man: u32, i: i32) -> bool {
     let world = rd32(c, man + WM_WORLD);
     let cache = rd32(c, world + WORLD_SCRIPT_CACHE);
-    let sections = rd32(c, cache + 4);
+    let sections = read_cache(c, cache).entries;
     let d = sections.wrapping_add((i as u32).wrapping_mul(SECTION_SIZE));
     (c.lh(d) as i64) >= 2 && rd32(c, d + 8) != 0
 }
@@ -887,7 +888,7 @@ pub fn man_unload_section_and_free(c: &mut Cpu, this: u32, section: u32) -> R<()
     gcall(c, MAN_UNLOAD_SECTION, [this, section])?;
     let world = rd32(c, this + WM_WORLD);
     let cache = rd32(c, world + WORLD_SCRIPT_CACHE);
-    let sections = rd32(c, cache + 4);
+    let sections = read_cache(c, cache).entries;
     gcall(
         c,
         CACHE_FREE,

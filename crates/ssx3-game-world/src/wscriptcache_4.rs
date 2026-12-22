@@ -44,6 +44,7 @@
 use crate::abi::{arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -85,8 +86,11 @@ const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
-/// `cWScriptCache` fields.
+/// `cWScriptCache` is `crate::wscriptcache::WScriptCache` (typed state); its guest layout is
+/// only written by the fixtures.
+#[cfg(all(test, feature = "ee-reference"))]
 const WSC_CACHE_ENTRIES: u32 = 0x04;
+#[cfg(all(test, feature = "ee-reference"))]
 const WSC_CACHE_COUNT: u32 = 0x08;
 /// `tWScriptCacheEntry` fields and array cookie.
 const WSC_ENTRY_STATE: u32 = 0x00;
@@ -479,17 +483,17 @@ pub fn w_script_cache_get_globals(c: &mut Cpu, self_full: u64) -> u32 {
 /// `flags & 1`.
 pub fn cwscript_cache_dtor(c: &mut Cpu, self_full: u64, flags_full: u64) -> R<()> {
     let this = self_full as u32;
-    let array = c.lw(this.wrapping_add(WSC_CACHE_ENTRIES));
+    let array = read_cache(c, this).entries;
     if array != 0 {
-        let count = c.lw((array as u32).wrapping_sub(WSC_ARRAY_COOKIE));
+        let count = c.lw(array.wrapping_sub(WSC_ARRAY_COOKIE));
         let prod = (count as u32).wrapping_mul(WSC_ENTRY_STRIDE);
-        let end = (array as u32).wrapping_add(prod);
-        if array as u32 != end {
+        let end = array.wrapping_add(prod);
+        if array != end {
             let mut p = end.wrapping_sub(WSC_ENTRY_STRIDE);
             loop {
                 let _ = call_full(c, T_WSCRIPT_CACHE_DTOR, [sx(p), 0, 0, 0, 0, 0, 0, 0])?;
-                let cur = c.lw(this.wrapping_add(WSC_CACHE_ENTRIES));
-                let more = cur != sx(p);
+                let cur = read_cache(c, this).entries;
+                let more = cur != p;
                 p = p.wrapping_sub(WSC_ENTRY_STRIDE);
                 if !more {
                     break;
@@ -499,8 +503,8 @@ pub fn cwscript_cache_dtor(c: &mut Cpu, self_full: u64, flags_full: u64) -> R<()
                 }
             }
         }
-        let array_now = c.lw(this.wrapping_add(WSC_CACHE_ENTRIES));
-        let block = sx((array_now as u32).wrapping_sub(WSC_ARRAY_COOKIE));
+        let array_now = read_cache(c, this).entries;
+        let block = sx(array_now.wrapping_sub(WSC_ARRAY_COOKIE));
         let _ = call_full(c, EA_MEM_FREE, [block, 0, 0, 0, 0, 0, 0, 0])?;
     }
     c.sw((c.g[GP][0] as u32).wrapping_add(GP_WSCRIPT_CACHE_GLOBAL), 0);
@@ -517,17 +521,17 @@ pub fn cwscript_cache_dtor(c: &mut Cpu, self_full: u64, flags_full: u64) -> R<()
 /// points (`self+4`, `self+8`) around each call, entry stride `0xc`.
 pub fn cwscript_cache_update(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
-    if c.lw(this.wrapping_add(WSC_CACHE_COUNT)) == 0 {
+    if read_cache(c, this).count == 0 {
         return Ok(());
     }
     let mut i: u64 = 0;
     let mut offset: u32 = 0;
     loop {
-        let base = rd32(c, this.wrapping_add(WSC_CACHE_ENTRIES));
+        let base = read_cache(c, this).entries;
         i = sx((i as u32).wrapping_add(1));
         let entry = sx(base.wrapping_add(offset));
         let _ = call_full(c, T_WSCRIPT_CACHE_POLL_LOAD, [entry, 0, 0, 0, 0, 0, 0, 0])?;
-        let count = c.lw(this.wrapping_add(WSC_CACHE_COUNT));
+        let count = sx(read_cache(c, this).count);
         let more = i < count;
         offset = offset.wrapping_add(WSC_ENTRY_STRIDE);
         if !more {
@@ -547,9 +551,7 @@ pub fn cwscript_cache_update(c: &mut Cpu, self_full: u64) -> R<()> {
 /// `tWScriptCache_Load` (0x3acbb8).
 pub fn cwscript_cache_load(c: &mut Cpu, self_full: u64, index_full: u64, file_full: u64) -> R<()> {
     let this = self_full as u32;
-    let offset = (index_full as u32).wrapping_mul(WSC_ENTRY_STRIDE);
-    let array = c.lw(this.wrapping_add(WSC_CACHE_ENTRIES));
-    let entry = sx((array as u32).wrapping_add(offset));
+    let entry = sx(read_cache(c, this).entry_addr(index_full as u32));
     let _ = call_full(
         c,
         T_WSCRIPT_CACHE_LOAD,

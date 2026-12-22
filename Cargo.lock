@@ -2365,6 +2365,7 @@ dependencies = [
  "ssx3-ee-rt",
  "ssx3-game-base",
  "ssx3-game-input",
+ "ssx3-game-world",
  "ssx3-ps2",
  "ssx3-vu",
 ]
@@ -2558,6 +2559,7 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-base",
+ "ssx3-game-world",
  "ssx3-ps2",
 ]
 
