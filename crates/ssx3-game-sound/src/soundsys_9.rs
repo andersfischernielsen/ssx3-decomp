@@ -27,6 +27,7 @@
 //! (the sound lock calls are guest calls).
 
 use crate::abi::{arg, arg64};
+use crate::board_loops::LoopOutput;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
@@ -159,8 +160,8 @@ const WALLHIT_RADIUS: u32 = 0x42c8_0000; // 100.0f
 const WALLHIT_TRACK_MS: u32 = 0x3e8;
 
 /// Surface-loop curve tables (`.rodata`) and threshold (`gp - 0x45c0`).
-const SURFACE_PITCH_CURVE: u32 = 0x0048_2bc8;
-const SURFACE_VOLUME_CURVE: u32 = 0x0048_2bf0;
+const SURFACE_VOLUME_CURVE: u32 = 0x0048_2bc8;
+const SURFACE_PITCH_CURVE: u32 = 0x0048_2bf0;
 const SURFACE_THRESHOLD_GP: u32 = 0x45c0;
 const F_QUARTER: FpuF32 = FpuF32(0x3e80_0000);
 const F_TEN: FpuF32 = FpuF32(0x4120_0000);
@@ -626,62 +627,78 @@ pub fn crowd_audio_get_instance_reaction(c: &mut Cpu, this: u32, i: u64) -> R<u6
 
 // --- SSXAudioSystem_CalcSurfaceLoopGroup1 (0x293740). ------------------------------------------
 
-/// `void SSXAudioSystem_CalcSurfaceLoopGroup1(SSXAudioSystem* self, Rider* rider, int* pitch,
-/// int* volume)` (0x293740): compute the smoothed board-surface loop level (speed factor,
+/// `void SSXAudioSystem_CalcSurfaceLoopGroup1(SSXAudioSystem* self, Rider* rider, int* volume,
+/// int* pitch)` (0x293740): compute the smoothed board-surface loop level (speed factor,
 /// sub-surface boost, quarter-way smoothing toward the surface's previous level), store it and
-/// evaluate the pitch and scaled-volume curves through `Audio_EvalCurve5`.
+/// evaluate the volume and scaled-pitch curves through `Audio_EvalCurve5`.
 pub fn ssx_audio_system_calc_surface_loop_group1(
     c: &mut Cpu,
     this: u32,
     rider: u32,
-    pitch_out: u32,
     volume_out: u32,
+    pitch_out: u32,
 ) -> R<()> {
-    let gp = c.g[GP][0] as u32;
-    let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(SURFACE_THRESHOLD_GP)));
-    let f754 = FpuF32(c.bus.read32(rider.wrapping_add(0x754)));
-    let f750 = FpuF32(c.bus.read32(rider.wrapping_add(0x750)));
-    let f75c = FpuF32(c.bus.read32(rider.wrapping_add(0x75c)));
-    let sum = f754 + f750;
-    let speed = FpuF32(c.bus.read32(rider.wrapping_add(0x758)));
-    let boost = f75c.lt(threshold);
-    let factor = FpuF32::ONE - sum;
-    let mut level = speed * factor;
-    if boost {
-        level = (level * f75c) * F_TEN;
-    }
-    let base = rider.wrapping_add(RIDER_CONTROLLER);
-    let vt = rd32(c, base);
-    let (adj, func) = virtual_slot(c, vt, base, CONTROLLER_AI_INDEX_SLOT);
-    c.f[12] = f75c.0;
-    let slot = call_words(
-        c,
-        func,
-        &[sx(adj), sx(base), sx(pitch_out), sx(volume_out), 0, 0, 0, 0],
-    )?;
-    let surface = slot as u32;
-    let levels = this.wrapping_add(SYS_LEVELS);
-    let prev_at = levels.wrapping_add(surface.wrapping_shl(2));
-    let prev = FpuF32(c.bus.read32(prev_at));
-    let diff = prev - level;
-    let abs_diff = diff.abs();
-    if threshold.lt(abs_diff) {
-        if level.lt(prev) {
-            let q = diff * F_QUARTER;
-            level = prev - q;
-        } else if prev.lt(level) {
-            let q = (level - prev) * F_QUARTER;
-            level = prev + q;
+    let mut out = LoopOutput::words(volume_out, pitch_out);
+    surface_loop_group1(c, this, rider, &mut out)
+}
+
+/// The stack frame of the original, which it opens before anything else.
+const SURFACE_LOOP_FRAME: u32 = 0xb0;
+
+/// The body of [`ssx_audio_system_calc_surface_loop_group1`] over either kind of output,
+/// in its own stack frame.
+pub(crate) fn surface_loop_group1(
+    c: &mut Cpu,
+    this: u32,
+    rider: u32,
+    out: &mut LoopOutput<'_>,
+) -> R<()> {
+    with_stack(c, SURFACE_LOOP_FRAME, |c, frame| {
+        let gp = c.g[GP][0] as u32;
+        let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(SURFACE_THRESHOLD_GP)));
+        let f754 = FpuF32(c.bus.read32(rider.wrapping_add(0x754)));
+        let f750 = FpuF32(c.bus.read32(rider.wrapping_add(0x750)));
+        let f75c = FpuF32(c.bus.read32(rider.wrapping_add(0x75c)));
+        let sum = f754 + f750;
+        let speed = FpuF32(c.bus.read32(rider.wrapping_add(0x758)));
+        let boost = f75c.lt(threshold);
+        let factor = FpuF32::ONE - sum;
+        let mut level = speed * factor;
+        if boost {
+            level = (level * f75c) * F_TEN;
         }
-    }
-    let level_at = levels.wrapping_add(surface.wrapping_shl(2));
-    with_stack(c, 0xb0, |c, frame| {
+        let base = rider.wrapping_add(RIDER_CONTROLLER);
+        let vt = rd32(c, base);
+        let (adj, func) = virtual_slot(c, vt, base, CONTROLLER_AI_INDEX_SLOT);
+        c.f[12] = f75c.0;
+        let [volume_out, pitch_out] = out.pointers();
+        let slot = call_words(
+            c,
+            func,
+            &[sx(adj), sx(base), volume_out, pitch_out, 0, 0, 0, 0],
+        )?;
+        let surface = slot as u32;
+        let levels = this.wrapping_add(SYS_LEVELS);
+        let prev_at = levels.wrapping_add(surface.wrapping_shl(2));
+        let prev = FpuF32(c.bus.read32(prev_at));
+        let diff = prev - level;
+        let abs_diff = diff.abs();
+        if threshold.lt(abs_diff) {
+            if level.lt(prev) {
+                let q = diff * F_QUARTER;
+                level = prev - q;
+            } else if prev.lt(level) {
+                let q = (level - prev) * F_QUARTER;
+                level = prev + q;
+            }
+        }
+        let level_at = levels.wrapping_add(surface.wrapping_shl(2));
         for (i, reg) in [4usize, 6, 7, 4, 6].into_iter().enumerate() {
             let o = 8 * i as u32;
             copy_dword(
                 c,
                 reg,
-                SURFACE_PITCH_CURVE.wrapping_add(o),
+                SURFACE_VOLUME_CURVE.wrapping_add(o),
                 frame.wrapping_add(o),
             );
         }
@@ -691,19 +708,19 @@ pub fn ssx_audio_system_calc_surface_loop_group1(
             copy_dword(
                 c,
                 reg,
-                SURFACE_VOLUME_CURVE.wrapping_add(o),
+                SURFACE_PITCH_CURVE.wrapping_add(o),
                 frame.wrapping_add(0x30 + o),
             );
         }
         c.f[12] = level.0;
         call_words(c, AUDIO_EVAL_CURVE5, &[sx(frame)])?;
-        let pitch_bits = FpuF32(c.f[0]).to_i32() as u32;
-        wr32(c, pitch_out, pitch_bits);
+        let volume_bits = FpuF32(c.f[0]).to_i32() as u32;
+        out.set_volume(c, volume_bits);
         c.f[12] = level.0;
         call_words(c, AUDIO_EVAL_CURVE5, &[sx(frame.wrapping_add(0x30))])?;
-        let volume_f = FpuF32(c.f[0]) * F_4096;
-        let volume_bits = volume_f.to_i32() as u32;
-        wr32(c, volume_out, volume_bits);
+        let pitch_f = FpuF32(c.f[0]) * F_4096;
+        let pitch_bits = pitch_f.to_i32() as u32;
+        out.set_pitch(c, pitch_bits);
         Ok(())
     })
 }
