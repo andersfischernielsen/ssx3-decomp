@@ -84,3 +84,6 @@ halt you added, any fixture you changed and why, anything uncertain.
   (`tIntHint` for the line, wall and camera hints) or one kind among siblings that share a base
   header and generic helpers (the 14 world-painter query-data kinds). A generic accessor blocks
   the single tag; the family moves together, in one batch, with every owner's tag on the list.
+- A variable-length array is a `GuestArray` (`load(bus, addr, len)`, `len` from the allocation:
+  `c.array`/`c.read_array`); every fixture that builds one calls `c.note_block(block, len)`. A hot
+  reader takes the array once per call (`BoneChannelIndex` in `RiderModel_BlendAnimPose`).

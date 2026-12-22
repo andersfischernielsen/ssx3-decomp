@@ -7,6 +7,8 @@
 //! survives only as the type's [`GuestObject`] view, written back into the block when RAM is
 //! dumped ([`Cpu::flush_objects`]), when the block is freed ([`Cpu::release_object`]) and after
 //! each side of a boundary test, so the gate and the oracles keep comparing the moved state.
+//! A guest array ([`Cpu::array`]) is loaded with the bytes left in its allocation: the machine
+//! keeps every live block's size ([`Cpu::note_block`], from the allocator).
 //! (`docs/plans/typed-state.md`.)
 
 use std::any::{Any, TypeId};
@@ -21,26 +23,59 @@ pub trait GuestObject: 'static {
     fn store(&self, bus: &mut Bus, addr: u32);
 }
 
+/// A guest array kept as a Rust value: like [`GuestObject`], but `load` also gets `len`, the
+/// bytes from `addr` to the end of its allocation (the array's length lives nowhere else).
+pub trait GuestArray: 'static {
+    fn load(bus: &mut Bus, addr: u32, len: u32) -> Self;
+    fn store(&self, bus: &mut Bus, addr: u32);
+}
+
+/// What a table needs of its values: write the old layout back.
+trait Store: 'static {
+    fn put(&self, bus: &mut Bus, addr: u32);
+}
+
+/// A [`GuestObject`] in a table.
+struct Obj<T>(T);
+/// A [`GuestArray`] in a table.
+struct Arr<T>(T);
+
+impl<T: GuestObject> Store for Obj<T> {
+    fn put(&self, bus: &mut Bus, addr: u32) {
+        self.0.store(bus, addr);
+    }
+}
+
+impl<T: GuestArray> Store for Arr<T> {
+    fn put(&self, bus: &mut Bus, addr: u32) {
+        self.0.store(bus, addr);
+    }
+}
+
 /// The objects of one type, by block address.
 trait Table: Any {
     fn flush(&self, bus: &mut Bus);
-    fn release(&mut self, bus: &mut Bus, addr: u32);
+    /// Write back and drop the objects in `[start, end)`.
+    fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
     fn forget(&mut self, start: u32, end: u32);
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
-struct Objects<T>(BTreeMap<u32, T>);
+struct Objects<S>(BTreeMap<u32, S>);
 
-impl<T: GuestObject> Table for Objects<T> {
+impl<S: Store> Table for Objects<S> {
     fn flush(&self, bus: &mut Bus) {
         for (&addr, v) in &self.0 {
-            v.store(bus, addr);
+            v.put(bus, addr);
         }
     }
 
-    fn release(&mut self, bus: &mut Bus, addr: u32) {
-        if let Some(v) = self.0.remove(&addr) {
-            v.store(bus, addr);
+    fn release(&mut self, bus: &mut Bus, start: u32, end: u32) {
+        let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
+        for a in gone {
+            if let Some(v) = self.0.remove(&a) {
+                v.put(bus, a);
+            }
         }
     }
 
@@ -60,6 +95,8 @@ impl<T: GuestObject> Table for Objects<T> {
 pub struct State {
     map: HashMap<TypeId, Box<dyn Any>>,
     objects: HashMap<TypeId, Box<dyn Table>>,
+    /// Every live allocation: start address to size.
+    blocks: BTreeMap<u32, u32>,
     /// Bumped by [`Cpu::wake`]: the frame driver polls the jobs again while it changes.
     pub wakes: u64,
 }
@@ -75,32 +112,104 @@ impl Cpu {
             .expect("state of its own type")
     }
 
-    /// The guest object of type `T` at `addr`, loaded from its block the first time.
-    pub fn object<T: GuestObject>(&mut self, addr: u32) -> &mut T {
-        let table = self
+    fn table<S: Store>(&mut self) -> &mut BTreeMap<u32, S> {
+        &mut self
             .state
             .objects
-            .entry(TypeId::of::<T>())
-            .or_insert_with(|| Box::new(Objects::<T>(BTreeMap::new())))
+            .entry(TypeId::of::<S>())
+            .or_insert_with(|| Box::new(Objects::<S>(BTreeMap::new())))
             .as_any_mut()
-            .downcast_mut::<Objects<T>>()
-            .expect("objects of their own type");
-        let bus = &mut self.bus;
-        table.0.entry(addr).or_insert_with(|| T::load(bus, addr))
+            .downcast_mut::<Objects<S>>()
+            .expect("objects of their own type")
+            .0
+    }
+
+    fn live<S: Store>(&mut self, addr: u32) -> Option<&S> {
+        self.state
+            .objects
+            .get_mut(&TypeId::of::<S>())
+            .and_then(|t| t.as_any_mut().downcast_mut::<Objects<S>>())
+            .and_then(|t| t.0.get(&addr))
+    }
+
+    /// The guest object of type `T` at `addr`, loaded from its block the first time.
+    pub fn object<T: GuestObject>(&mut self, addr: u32) -> &mut T {
+        if !self.table::<Obj<T>>().contains_key(&addr) {
+            let v = Obj(T::load(&mut self.bus, addr));
+            self.table::<Obj<T>>().insert(addr, v);
+        }
+        &mut self
+            .table::<Obj<T>>()
+            .get_mut(&addr)
+            .expect("just loaded")
+            .0
     }
 
     /// Read the guest object of type `T` at `addr`: the typed object when one lives there, else
     /// a value loaded from the block for this read only (a reader does not adopt a block).
     pub fn read_object<T: GuestObject, R>(&mut self, addr: u32, f: impl FnOnce(&T) -> R) -> R {
-        let live = self
-            .state
-            .objects
-            .get_mut(&TypeId::of::<T>())
-            .and_then(|t| t.as_any_mut().downcast_mut::<Objects<T>>())
-            .and_then(|t| t.0.get(&addr));
-        match live {
-            Some(v) => f(v),
+        match self.live::<Obj<T>>(addr) {
+            Some(v) => f(&v.0),
             None => f(&T::load(&mut self.bus, addr)),
+        }
+    }
+
+    /// The guest array of type `T` at `addr`, loaded the first time with the bytes left in its
+    /// allocation; `None` when `addr` is in no live block (the caller halts).
+    pub fn array<T: GuestArray>(&mut self, addr: u32) -> Option<&mut T> {
+        if !self.table::<Arr<T>>().contains_key(&addr) {
+            let len = self.block_len(addr)?;
+            let v = Arr(T::load(&mut self.bus, addr, len));
+            self.table::<Arr<T>>().insert(addr, v);
+        }
+        Some(
+            &mut self
+                .table::<Arr<T>>()
+                .get_mut(&addr)
+                .expect("just loaded")
+                .0,
+        )
+    }
+
+    /// Read the guest array of type `T` at `addr` (the typed array, else one loaded for this read
+    /// only); `None` when `addr` is in no live block.
+    pub fn read_array<T: GuestArray, R>(
+        &mut self,
+        addr: u32,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        if let Some(v) = self.live::<Arr<T>>(addr) {
+            return Some(f(&v.0));
+        }
+        let len = self.block_len(addr)?;
+        Some(f(&T::load(&mut self.bus, addr, len)))
+    }
+
+    /// The allocator handed out `[start, start + len)`: no object lives there any more, and
+    /// arrays in it learn their length from it.
+    pub fn note_block(&mut self, start: u32, len: u32) {
+        self.forget_objects(start, len);
+        self.state.blocks.insert(start, len);
+    }
+
+    /// The bytes from `addr` to the end of the live block that holds it.
+    pub fn block_len(&self, addr: u32) -> Option<u32> {
+        let (&start, &len) = self.state.blocks.range(..=addr).next_back()?;
+        let end = start.wrapping_add(len);
+        (addr < end).then(|| end - addr)
+    }
+
+    /// The block at `start` is being freed: every object in it is written back and dropped, and
+    /// the block is no longer live.
+    pub fn free_block(&mut self, start: u32) {
+        match self.state.blocks.remove(&start) {
+            Some(len) => {
+                let end = start.saturating_add(len.max(1));
+                for t in self.state.objects.values_mut() {
+                    t.release(&mut self.bus, start, end);
+                }
+            }
+            None => self.release_object(start),
         }
     }
 
@@ -112,10 +221,11 @@ impl Cpu {
         }
     }
 
-    /// The block at `addr` is being freed: write its object's view back and drop it.
+    /// Write the view of the object at `addr` back and drop it (before a guest callee reads or
+    /// writes the block itself; the next typed access loads it again).
     pub fn release_object(&mut self, addr: u32) {
         for t in self.state.objects.values_mut() {
-            t.release(&mut self.bus, addr);
+            t.release(&mut self.bus, addr, addr.saturating_add(1));
         }
     }
 
@@ -183,6 +293,55 @@ mod tests {
             c.bus.read32(0x10_0000),
             2,
             "forgotten objects are not written"
+        );
+    }
+
+    /// Words to the end of the block.
+    struct Words(Vec<u32>);
+
+    impl super::GuestArray for Words {
+        fn load(bus: &mut Bus, addr: u32, len: u32) -> Self {
+            Words((0..len / 4).map(|i| bus.read32(addr + 4 * i)).collect())
+        }
+        fn store(&self, bus: &mut Bus, addr: u32) {
+            for (i, &w) in self.0.iter().enumerate() {
+                bus.write32(addr + 4 * i as u32, w);
+            }
+        }
+    }
+
+    #[test]
+    fn arrays_take_their_length_from_the_block() {
+        let mut c = Cpu::detached();
+        let block = 0x10_0000;
+        assert!(c.array::<Words>(block + 0x10).is_none(), "no live block");
+        c.note_block(block, 0x20);
+        for i in 0..8 {
+            c.bus.write32(block + 4 * i, i);
+        }
+        // An array behind a 16-byte cookie: the four words after it.
+        assert_eq!(c.array::<Words>(block + 0x10).unwrap().0, [4, 5, 6, 7]);
+        assert_eq!(
+            c.read_array::<Words, _>(block + 0x18, |w| w.0.clone()),
+            Some(vec![6, 7])
+        );
+        c.array::<Words>(block + 0x10).unwrap().0[0] = 40;
+        c.object::<Word>(block).0 = 10;
+        assert_eq!(c.bus.read32(block + 0x10), 4, "stale until written back");
+        c.free_block(block);
+        assert_eq!(
+            c.bus.read32(block),
+            10,
+            "a free writes every object in the block back"
+        );
+        assert_eq!(c.bus.read32(block + 0x10), 40);
+        assert_eq!(c.block_len(block), None);
+        c.bus.write32(block + 0x10, 1);
+        c.note_block(block, 0x14);
+        assert_eq!(
+            c.array::<Words>(block + 0x10).unwrap().0,
+            [1],
+            "loaded afresh"
         );
     }
 
