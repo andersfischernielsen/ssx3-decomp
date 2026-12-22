@@ -55,6 +55,11 @@ pub mod belibrary_5;
 pub mod belibrary_6;
 pub mod beprepoststate;
 pub mod bestate;
+mod guest_calls;
+pub mod player_queries;
+pub mod player_slots;
+pub mod rider_attributes;
+pub mod singletons;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -100,6 +105,10 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         belibrary_6::TYPED,
         beprepoststate::TYPED,
         bestate::TYPED,
+        player_queries::TYPED,
+        player_slots::TYPED,
+        rider_attributes::TYPED,
+        singletons::TYPED,
     ]
     .concat()
 }

@@ -76,6 +76,7 @@ pub mod particle_6;
 pub mod particle_7;
 pub mod particle_8;
 pub mod particle_9;
+pub mod projection;
 pub mod ps2bezierman;
 pub mod ps2graphicsman;
 pub mod ps2graphicsman_2;
@@ -151,6 +152,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         particle_32::TYPED,
         particle_33::TYPED,
         particle_34::TYPED,
+        projection::TYPED,
         ps2bezierman::TYPED,
         ps2graphicsman::TYPED,
         ps2graphicsman_2::TYPED,

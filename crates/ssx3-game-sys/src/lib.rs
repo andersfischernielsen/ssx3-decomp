@@ -24,6 +24,7 @@ pub mod deci2;
 pub mod dirtyrpc;
 pub mod dma;
 pub mod dtoa;
+pub mod ea_stream_file;
 pub mod eafile;
 pub mod ealib;
 pub mod eh;
@@ -32,6 +33,7 @@ pub mod frame_state;
 pub mod fs;
 pub mod gfxman;
 pub mod graph;
+mod guest_call;
 pub mod kernel;
 pub mod malloc;
 pub mod mc;
@@ -47,6 +49,9 @@ pub mod snd_dec;
 pub mod snd_dsp;
 pub mod snd_ee;
 pub mod snd_fx;
+pub mod snd_handles;
+pub mod snd_lookup;
+pub mod snd_memory;
 pub mod snd_util;
 pub mod sndenc;
 pub mod sndstrm;
@@ -66,6 +71,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         dirtyrpc::TYPED,
         dma::TYPED,
         dtoa::TYPED,
+        ea_stream_file::TYPED,
         eafile::TYPED,
         ealib::TYPED,
         eh::TYPED,
@@ -89,6 +95,9 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         snd_chan::TYPED,
         snd_ee::TYPED,
         snd_fx::TYPED,
+        snd_handles::TYPED,
+        snd_lookup::TYPED,
+        snd_memory::TYPED,
         snd_util::TYPED,
         sndenc::TYPED,
         sndstrm::TYPED,
