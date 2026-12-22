@@ -58,6 +58,7 @@ pub mod loadscreens_prestart;
 pub mod loadscreens_prestart_2;
 pub mod nash_culling;
 pub mod racestate;
+pub mod render_passes;
 pub mod sectionman;
 pub mod ssxapp;
 pub mod ssxapp_2;
@@ -117,6 +118,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         loadscreens_prestart::TYPED,
         loadscreens_prestart_2::TYPED,
         racestate::TYPED,
+        render_passes::TYPED,
         sectionman::TYPED,
         ssxapp::TYPED,
         nash_culling::TYPED,

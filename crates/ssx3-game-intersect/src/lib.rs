@@ -17,6 +17,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 pub mod aifwddiff;
 pub mod aifwddiff_2;
 pub mod aifwddiff_3;
+pub mod anim_object_state;
 pub mod object_actions;
 pub mod object_base;
 pub mod object_bounds;
@@ -81,6 +82,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         aifwddiff::TYPED,
         aifwddiff_2::TYPED,
         aifwddiff_3::TYPED,
+        anim_object_state::TYPED,
         object_actions::TYPED,
         object_base::TYPED,
         object_bounds::TYPED,

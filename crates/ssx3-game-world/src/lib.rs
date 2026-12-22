@@ -15,8 +15,10 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod streamman;
+pub mod view_streaming;
 pub mod world;
 pub mod world_queries;
+pub mod world_update;
 pub mod worldcache;
 pub mod worldcache_2;
 pub mod worldcache_3;
@@ -44,7 +46,9 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         world_queries::TYPED,
         streamman::TYPED,
+        view_streaming::TYPED,
         world::TYPED,
+        world_update::TYPED,
         worldcache::TYPED,
         worldcache_2::TYPED,
         worldcache_3::TYPED,

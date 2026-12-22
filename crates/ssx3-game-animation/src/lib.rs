@@ -21,6 +21,7 @@ pub mod gameanimmap;
 pub mod mdfarchive;
 pub mod rideranim;
 pub mod rideranimbase;
+pub mod root_rotation;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -32,6 +33,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         mdfarchive::TYPED,
         rideranim::TYPED,
         rideranimbase::TYPED,
+        root_rotation::TYPED,
     ]
     .concat()
 }
