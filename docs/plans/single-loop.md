@@ -122,6 +122,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 
 | World first chunk (n30a) | The complete `world` area as a new crate `ssx3-game-world` (23 writer lists across 5 old units: streamman, world, worldcache, worldview, wscriptcache): 266 of 281 assigned entries installed, each with a strict boundary test against its generated twin. The 15 held entries are in `docs/porting/world-held.tsv` (`AV_ParseSubtitles`, `World_Load`, `World_SdbHasSections`, `AV_Audio_Init`, `RCMP_DECODER_GetChunk`, `cWorldCache_Load`, `cWorldCache_StreamerUpdate`, `tWScriptCache_PollLoad`, `tWScriptCache_Load`, `SHP_Create`, `cPS2ChunkResolve_Resolve`, `SHP_GetBlockSize`, `AV_Player_Start`, `AV_Player_GetTimeMs`, `cPS2ChunkResolve_Release`); their old bodies stay. Deleted 266 replaced old bodies and 51 dead helpers plus dead constants, imports, statics and test fixtures across the old world units. | Complete: 271 world crate tests pass with the dropped-argument audit; 2,284 root tests pass; default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 425,083 bytes differ from `ds1-n30-before.bin` across 77,755 ranges between 0x44e178 and 0x1ffe629 (world cache, section and heap/stack state). Dropped-argument audit: 477 unique pairs, 309 scanner `no`, all 168 non-`no` pairs closed in `docs/porting/world-dropped-args.tsv` (5 fixture-target, 152 manual NO-READ, 11 variadic save-area/dead-branch READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
 
+| Segment loader first chunk (n31a) | The complete `seg` area as a new crate `ssx3-game-seg` (40 writer lists across 11 old units: seg_14b10, seg_156860, seg_1d3510, seg_1dcd10, seg_1f1548, seg_1fbe38, seg_21e5a8, seg_2fe810, seg_316fb8, seg_3249a0, seg_325220): 252 of 259 assigned entries installed, each with a strict boundary test against its generated twin. The 7 held entries are in `docs/porting/seg-held.tsv` (`libmpeg_IpuCscDma`, `libmpeg_Errorf`, `libmpeg_GetHeader`, `libmpeg_DecodeSlice`, `__kernel_rem_pio2f`, `cCommSystem_Update`, `__svfscanf`); their old bodies stay. Deleted 252 replaced old bodies and 219 dead helpers plus dead constants, imports, statics and test fixtures across the old seg units. | Complete: 254 seg crate tests pass with the dropped-argument audit; 2,030 root tests pass (1 ignored); default root test compile and lib check, reference crate test build and production binaries are warning-free; batch files formatted. Nine events, eight scenarios and the 6000-frame replay pass; the gate re-baselined: 14,019 bytes differ from `ds1-n31-before.bin` across 3,096 ranges between 0x44c468 and 0x18da675 (segment-loader and heap/stack state). Dropped-argument audit: 415 unique pairs, 253 scanner `no`, all 162 non-`no` pairs closed in `docs/porting/seg-dropped-args.tsv` (56 fixture-target, 106 manual NO-READ, including 24 variadic save-area/dead-branch READ false positives). No kernel service changed; no syscall-count reduction is claimed. |
+
 The saved-profile 120 Hz menu replay subsequently exposed two gaps in that
 no-halt-only verification: registered IRQs inherited idle-host `gp=0`, and
 `gcall` silently dropped arguments five through eight. The former stopped game
@@ -313,6 +315,11 @@ Its 32 MiB successor is
 `e441b292373c674941aa57ab15a169dc6536dbcc5fc0ae5a58d8a524c808741b`.
 425,083 bytes differ intentionally across 77,755 ranges between 0x44e178 and 0x1ffe629.
 
+The n31a baseline keeps the passing n30a dump as `ds1-n31-before.bin`.
+Its 32 MiB successor is
+`37d83702dddb62972e2617926c7a833d11b3da19f1826849eab4812ff47fa7ba`.
+14,019 bytes differ intentionally across 3,096 ranges between 0x44c468 and 0x18da675.
+
 ## Areas left
 
 By area, largest-first starting with fe, one area finished before the next.
@@ -320,9 +327,10 @@ Each area has one crate (`ssx3-game-<area>`); verified chunks are separate stack
 The previous AI/library/intersection stack (#190, #191, #193) is merged;
 the front-end successor starts from main.
 PS2 floats stay exact (VU0 becomes typed functions with the same arithmetic).
-Remaining counts for the requested areas (installed-table inventory after n26a):
+Remaining counts for the requested areas (installed-table inventory after n31a):
 fe 278, sound 64, dirtysock 141, object 35, be 9, main 15, render 20, worldpainter 12,
-visualfx 351, ui 289, bx 325, world 281, seg 259, intersect 0.
+visualfx 17, ui 10, bx 20, world 15, seg 7, intersect 0. Next: camera 208, misc 222,
+small leftovers 19, then the held entries in `docs/porting/*-held.tsv`.
 The two library EH fragments remain open above.
 Hardware state (DMAC/INTC/timers/VIF,
 `native-rendering.md` N6) comes last. Lists are cut by MIPS byte budget (about 3000 bytes per

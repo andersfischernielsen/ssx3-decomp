@@ -5360,15 +5360,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------ fake callees
 
-    /// Control word of this module's gated fakes (in the machine's RAM, so it
-    /// never leaks into another test even when tests share a process).
-    pub(crate) const OC420_CTRL: u32 = DATA + 0x3f_0000;
-
-    pub(crate) const OC420_MAGIC: u32 = 0x0420_f00d;
-
-    /// One forced result word per fake (`ret_idx`).
-    pub(crate) const OC420_RET: u32 = DATA + 0x3f_0010;
-
     // ------------------------------------------------- AI_SetTrackPathsBuffer
 
     /// Scrambled machine with the fake hooks and this module's gate set.
