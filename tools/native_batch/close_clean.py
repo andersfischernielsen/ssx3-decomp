@@ -26,10 +26,9 @@ FIXTURE_TARGETS = {"00200ac0", "0020a4e0"}   # the miss hook's stand-in target: 
 bad_tests = {c for p, cs in pair_cases.items() if scanned[p] != "no" or p.split()[0] in FIXTURE_TARGETS for c in cs}
 forced = set(json.loads((out / "forced-holds.json").read_text())) if (out / "forced-holds.json").exists() else set()
 SCRATCH = re.compile(r"callee.written|private guest.stack|guest.stack scratch|out.word|out.vector|out vector|scratch|with_buffer|with_stack", re.I)
-PROOF = ("strict audit (individual runs): no omitted-register pair recorded for this entry; the oracle compares "
-         "a0..a3 at every call including virtual calls, and journals t0..t3 where the typed side prepares them. "
-         "Writer frontiers (audit pending, virtual receivers, stale lanes) resolved by that audit; coverage is the "
-         "fixture branches listed in report.txt.")
+PROOF = ("On the fixture branches in report.txt, no pair attributed to this test was selected for review. "
+         "Skipped sites establish neither argument preparation nor absence of a callee read. "
+         "Known arguments and stand-in receivers need separate evidence.")
 closed = 0
 flagged = []
 for unit in sorted({e["unit"] for e in entries}):
