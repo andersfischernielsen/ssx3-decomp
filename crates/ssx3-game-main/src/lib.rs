@@ -57,6 +57,7 @@ pub mod loadscreens_2;
 pub mod loadscreens_prestart;
 pub mod loadscreens_prestart_2;
 pub mod overlay_request;
+pub mod nash_culling;
 pub mod racestate;
 pub mod section_queue;
 pub mod sectionman;
@@ -122,6 +123,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         section_queue::TYPED,
         sectionman::TYPED,
         ssxapp::TYPED,
+        nash_culling::TYPED,
         ssxapp_2::TYPED,
         ssxapp_3::TYPED,
         ssxapp_4::TYPED,
