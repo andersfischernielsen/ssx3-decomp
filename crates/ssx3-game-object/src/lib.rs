@@ -43,6 +43,7 @@ pub mod instanceman;
 pub mod instanceman_2;
 pub mod instanceman_3;
 pub mod instancenode;
+pub mod modifier_passes;
 pub mod modifierblock;
 pub mod movenode;
 pub mod movenode_2;
@@ -51,6 +52,7 @@ pub mod movenode_4;
 pub mod multiparticle;
 pub mod multiparticle_2;
 pub mod objnode;
+pub mod process_passes;
 pub mod railmodifier;
 pub mod railmodifier_10;
 pub mod railmodifier_11;
@@ -107,6 +109,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         instanceman_2::TYPED,
         instanceman_3::TYPED,
         instancenode::TYPED,
+        modifier_passes::TYPED,
         modifierblock::TYPED,
         movenode::TYPED,
         movenode_2::TYPED,
@@ -115,6 +118,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         multiparticle::TYPED,
         multiparticle_2::TYPED,
         objnode::TYPED,
+        process_passes::TYPED,
         railmodifier::TYPED,
         railmodifier_2::TYPED,
         railmodifier_3::TYPED,

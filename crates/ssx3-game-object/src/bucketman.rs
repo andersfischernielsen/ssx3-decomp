@@ -114,14 +114,12 @@ fn bucket_at(c: &mut Cpu, list: u32, index: u32) -> u32 {
 }
 
 /// Load a link word (`lw`, sign-extended) and turn the list's sentinel address into null.
+/// Also returns the difference of the two, which the originals leave in `a1`.
 #[inline]
-fn link_or_null(c: &mut Cpu, addr: u32, sentinel: u32) -> u64 {
+fn link_or_null(c: &mut Cpu, addr: u32, sentinel: u32) -> (u64, u64) {
     let v = c.lw(addr);
-    if v == sx(sentinel) {
-        0
-    } else {
-        v
-    }
+    let difference = v ^ sx(sentinel);
+    (if difference == 0 { 0 } else { v }, difference)
 }
 
 // --- ProcessList_Shutdown. ---------------------------------------------------------------------
@@ -214,23 +212,31 @@ pub fn process_list_remove(c: &mut Cpu, entry: u32) -> R<Option<u64>> {
 /// `void* ProcessList_First(ProcessList* list, uint index)` (0x354ea8): the active-list tail of
 /// bucket `index`, or null at the `l1` sentinel.
 pub fn process_list_first(c: &mut Cpu, list: u32, index: u32) -> R<u64> {
+    Ok(first_link(c, list, index).0)
+}
+
+fn first_link(c: &mut Cpu, list: u32, index: u32) -> (u64, u64) {
     let slot = bucket_at(c, list, index);
-    Ok(link_or_null(
+    link_or_null(
         c,
         slot.wrapping_add(BUCKET_L0 + LIST_PREV),
         slot.wrapping_add(BUCKET_L1),
-    ))
+    )
 }
 
 /// `void* ProcessList_Last(ProcessList* list, uint index)` (0x354ed0): the active-list head of
 /// bucket `index`, or null at the `l0` sentinel.
 pub fn process_list_last(c: &mut Cpu, list: u32, index: u32) -> R<u64> {
+    Ok(last_link(c, list, index).0)
+}
+
+fn last_link(c: &mut Cpu, list: u32, index: u32) -> (u64, u64) {
     let slot = bucket_at(c, list, index);
-    Ok(link_or_null(
+    link_or_null(
         c,
         slot.wrapping_add(BUCKET_L1 + LIST_NEXT),
         slot.wrapping_add(BUCKET_L0),
-    ))
+    )
 }
 
 /// `void* ProcessList_Prev(ProcessList* list, void* entry, uint index)` (0x354f20): the next link
@@ -569,27 +575,42 @@ fn a_process_list_remove(c: &mut Cpu) {
     done_opt_u64(c, ra, r);
 }
 
+/// Return a link, with the difference in `a1`: the next callee can see it.
+fn done_link(c: &mut Cpu, ra: u64, (link, difference): (u64, u64)) {
+    c.g[A1][0] = difference;
+    done_u64(c, ra, Ok(link));
+}
+
 fn a_process_list_first(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = process_list_first(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    let r = first_link(c, arg(c, 0), arg(c, 1));
+    done_link(c, ra, r);
 }
 
 fn a_process_list_last(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = process_list_last(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    let r = last_link(c, arg(c, 0), arg(c, 1));
+    done_link(c, ra, r);
+}
+
+/// The original works out the bucket's offset in `a2`, and the next callee can see it.
+fn leave_bucket_offset(c: &mut Cpu, index: u32) {
+    c.g[A2][0] = sx(index.wrapping_mul(BUCKET_SIZE));
 }
 
 fn a_process_list_prev(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = process_list_prev(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    let index = arg(c, 2);
+    let r = process_list_prev(c, arg(c, 0), arg(c, 1), index);
+    leave_bucket_offset(c, index);
     done_u64(c, ra, r);
 }
 
 fn a_process_list_pending_next(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = process_list_pending_next(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    let index = arg(c, 2);
+    let r = process_list_pending_next(c, arg(c, 0), arg(c, 1), index);
+    leave_bucket_offset(c, index);
     done_u64(c, ra, r);
 }
 
@@ -825,6 +846,27 @@ mod tests {
         };
     }
 
+    /// [`pair!`] for the getters, which also leave something in `a1` or `a2`.
+    macro_rules! getter_pair {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                journal_getter(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                journal_getter(c);
+            }
+        };
+    }
+
+    fn journal_getter(c: &mut Cpu) {
+        for (i, r) in (0..).zip([V0, A1, A2]) {
+            let v = c.g[r][0];
+            c.bus.write64(RESULT + 8 * i, v);
+        }
+    }
+
     fn setup_bucket(c: &mut Cpu, r: &mut Rng, index: u32) -> u32 {
         fill(c, r, PL, 8);
         fill(c, r, BUCKETS, (4 * BUCKET_SIZE) / 4);
@@ -921,7 +963,7 @@ mod tests {
     // Branches: head == l1 sentinel (returns 0), head != sentinel (returns the sign-extended
     // loaded word, including a negative-looking pointer).
 
-    pair!(
+    getter_pair!(
         old_first,
         new_first,
         ssx3_ee::s11::f_00354ea8__generated,
@@ -939,8 +981,9 @@ mod tests {
                 let index = (seed % 4) as u32;
                 let slot = setup_bucket(c, &mut r, index);
                 let sentinel = slot + BUCKET_L1;
-                let v = match seed % 4 {
+                let v = match seed % 5 {
                     0 => sentinel,
+                    4 => 0,
                     1 => 0x8000_0000 | (NODE_B & 0xffff),
                     2 => NODE_C,
                     _ => r.next_u32(),
@@ -957,7 +1000,7 @@ mod tests {
     // --- ProcessList_Last. --------------------------------------------------------------------
     // Branches: tail == l0 sentinel (returns 0), tail != sentinel (sign-extended word).
 
-    pair!(
+    getter_pair!(
         old_last,
         new_last,
         ssx3_ee::s11::f_00354ed0__generated,
@@ -975,8 +1018,9 @@ mod tests {
                 let index = (seed % 4) as u32;
                 let slot = setup_bucket(c, &mut r, index);
                 let sentinel = slot + BUCKET_L0;
-                let v = match seed % 4 {
+                let v = match seed % 5 {
                     0 => sentinel,
+                    4 => 0,
                     1 => 0xffff_ffff,
                     2 => NODE_B,
                     _ => r.next_u32(),
@@ -993,7 +1037,7 @@ mod tests {
     // --- ProcessList_Prev. --------------------------------------------------------------------
     // Branches: node + 8 == l0 sentinel (returns 0), otherwise sign-extended node + 8.
 
-    pair!(
+    getter_pair!(
         old_prev,
         new_prev,
         ssx3_ee::s11::f_00354f20__generated,
@@ -1031,7 +1075,7 @@ mod tests {
     // --- ProcessList_PendingNext. -------------------------------------------------------------
     // Branches: node + 4 == l3 sentinel (returns 0), otherwise the sign-extended node + 4.
 
-    pair!(
+    getter_pair!(
         old_pending_next,
         new_pending_next,
         ssx3_ee::s11::f_00354f70__generated,
@@ -1064,6 +1108,25 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// Only the adapters touch the argument registers, so Rust callers keep theirs.
+    #[test]
+    fn getters_leave_the_argument_registers_alone() {
+        let getters: [fn(&mut Cpu) -> R<u64>; 4] = [
+            |c| process_list_first(c, PL, 1),
+            |c| process_list_last(c, PL, 1),
+            |c| process_list_prev(c, PL, NODE_A, 1),
+            |c| process_list_pending_next(c, PL, NODE_A, 1),
+        ];
+        for (seed, getter) in (0..).zip(getters) {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, seed, 0x0035_4ea8);
+            setup_bucket(&mut c, &mut r, 1);
+            let before = c.g;
+            assert!(getter(&mut c).is_ok());
+            assert!(before == c.g, "getter {seed}");
+        }
     }
 
     // --- ProcessList_DeletePriority. ----------------------------------------------------------

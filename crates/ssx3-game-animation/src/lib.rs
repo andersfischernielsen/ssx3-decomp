@@ -21,6 +21,7 @@ pub mod gameanimmap;
 pub mod mdfarchive;
 pub mod rideranim;
 pub mod rideranimbase;
+pub mod root_rotation;
 pub mod skeleton;
 pub mod track_blend;
 
@@ -34,6 +35,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         mdfarchive::TYPED,
         rideranim::TYPED,
         rideranimbase::TYPED,
+        root_rotation::TYPED,
         skeleton::TYPED,
         track_blend::TYPED,
     ]
