@@ -1,0 +1,301 @@
+//! Questions about the race as a whole: its clock, and whether every rider is loaded or finished.
+
+use crate::abi::{arg, ret};
+use crate::guest_calls::{answer, call, in_frame, R};
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0012_98c8, frame_counter, "AI_GetFrameCounter"),
+    (0x0012_a180, all_riders_loaded, "AI_AreAllRidersLoaded"),
+    (0x0012_a250, all_players_finished, "AI_AllPlayersFinished"),
+];
+
+/// `Rider_IsLoaded(rider)`.
+const RIDER_IS_LOADED: u32 = 0x0011_d640;
+
+const APP_GP: u32 = 0x848;
+const APP_GAME_MODULE: u32 = 0x84;
+const GAME_MODULE_AI: u32 = 0xc;
+
+/// The AI manager.
+const AI_FRAME: u32 = 0x8;
+const AI_RIDERS: u32 = 0x28;
+const AI_PLAYERS: u32 = 0x40;
+const AI_RIDER_COUNT: u32 = 0x78;
+const AI_PLAYER_COUNT: u32 = 0x7c;
+
+const PLAYER_RIDER: u32 = 0x18;
+/// Negative until the rider crosses the line.
+const RIDER_FINISH_TIME: u32 = 0x470;
+
+fn ai_get_frame_counter(c: &mut Cpu, gp: u32) -> u64 {
+    let app = c.lw(gp.wrapping_sub(APP_GP)) as u32;
+    let module = c.lw(app.wrapping_add(APP_GAME_MODULE)) as u32;
+    let ai = c.lw(module.wrapping_add(GAME_MODULE_AI)) as u32;
+    c.lw(ai.wrapping_add(AI_FRAME))
+}
+
+/// Every rider is asked, even after one that is not loaded. The count is read again each time: a
+/// call can change it.
+fn ai_are_all_riders_loaded(c: &mut Cpu, ai: u32) -> R<bool> {
+    in_frame(c, 0x50, |c| {
+        let mut all = true;
+        let mut slot = ai.wrapping_add(AI_RIDERS);
+        let count = ai.wrapping_add(AI_RIDER_COUNT);
+        c.g[V0][0] = c.lw(count);
+        let mut more = c.g[V0][0] as i64 > 0;
+        let mut asked = 0;
+        while more {
+            let rider = c.lw(slot);
+            all &= call(c, RIDER_IS_LOADED, &[(A0, rider)])? != 0;
+            slot = slot.wrapping_add(4);
+            asked += 1;
+            more = asked < c.lw(count) as i64;
+            c.g[V1][0] = more as u64;
+        }
+        Ok(all)
+    })
+}
+
+fn ai_all_players_finished(c: &mut Cpu, ai: u32) -> bool {
+    let count = c.lw(ai.wrapping_add(AI_PLAYER_COUNT)) as i32;
+    let players = ai.wrapping_add(AI_PLAYERS);
+    (0..count).all(|i| {
+        let player = c.lw(players.wrapping_add(4 * i as u32)) as u32;
+        let rider = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
+        let time = FpuF32(c.bus.read32(rider.wrapping_add(RIDER_FINISH_TIME)));
+        FpuF32::ZERO.le(time)
+    })
+}
+
+fn frame_counter(c: &mut Cpu) {
+    c.g[V0][0] = ai_get_frame_counter(c, c.g[GP][0] as u32);
+    ret(c);
+}
+
+fn all_riders_loaded(c: &mut Cpu) {
+    let ai = arg(c, 0);
+    answer(c, |c| Ok(ai_are_all_riders_loaded(c, ai)? as u64));
+}
+
+fn all_players_finished(c: &mut Cpu) {
+    c.g[V0][0] = ai_all_players_finished(c, arg(c, 0)) as u64;
+    ret(c);
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, GAME_GP, RA as CALLER};
+
+    /// The fake runs while this word holds `MAGIC`; the real body runs otherwise.
+    const GATE: u32 = DATA + 0x100;
+    const MAGIC: u32 = 0x51e6_0129;
+    const CALLS: u32 = DATA + 0x104;
+    const EXPECTED: u32 = DATA + 0x108;
+    /// The call that unwinds, or `NEVER`.
+    const STOP_AT: u32 = DATA + 0x10c;
+    const NEVER: u32 = u32::MAX;
+    /// Set when the calls leave `v0` alone.
+    const QUIET: u32 = DATA + 0x110;
+    /// What each call answers, and the rider count it leaves.
+    const ANSWERS: u32 = DATA + 0x120;
+    const COUNTS: u32 = DATA + 0x160;
+    const SEEN: u32 = DATA + 0x200;
+    const RESULT: u32 = DATA + 0x400;
+    const AI: u32 = DATA + 0x1000;
+    const PLAYER: u32 = DATA + 0x2000;
+    const RIDER: u32 = DATA + 0x4000;
+    const UNWOUND: u32 = 0xdead_0000;
+
+    fn fake_is_loaded(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            let body = ssx3_ee::s00::f_0011d640__generated;
+            return fall_back(c, prev_cell(fake_is_loaded), body);
+        }
+        let k = c.bus.read32(CALLS);
+        c.bus.write32(CALLS, k + 1);
+        for (i, r) in [A0, A1, A2, A3, SP, V0, V1].into_iter().enumerate() {
+            c.bus.write64(SEEN + 0x40 * k + 8 * i as u32, c.g[r][0]);
+        }
+        let count = c.bus.read32(COUNTS + 4 * k);
+        c.bus.write32(AI + 0x78, count);
+        // The next rider is only right from now on.
+        c.bus.write32(AI + 0x28 + 4 * (k + 1), 0x9000_0000 + k);
+        if c.bus.read32(QUIET) == 0 {
+            c.g[V0][0] = c.bus.read64(ANSWERS + 8 * k);
+        }
+        // No caller may count on an argument register after a call.
+        c.g[A0][0] = 0x5a5a_5a5a_0bad_0000 | k as u64;
+        c.pc = if k == c.bus.read32(STOP_AT) {
+            UNWOUND | k
+        } else {
+            c.g[RA][0] as u32
+        };
+    }
+
+    fn journal(c: &mut Cpu) {
+        let (calls, stop) = (c.bus.read32(CALLS), c.bus.read32(STOP_AT));
+        let expected = c.bus.read32(EXPECTED);
+        if stop < expected {
+            assert_eq!((c.pc, calls), (UNWOUND | stop, stop + 1));
+        } else {
+            assert_eq!((c.pc, calls), (CALLER, expected));
+            c.bus.write64(RESULT + 0x18, c.g[RA][0]);
+        }
+        c.bus.write64(RESULT, c.g[V0][0]);
+        c.bus.write64(RESULT + 8, c.g[SP][0]);
+    }
+
+    fn check(
+        old: GuestFn,
+        typed: GuestFn,
+        entry: u32,
+        seeds: u32,
+        fixture: &dyn Fn(&mut Cpu, u32),
+    ) {
+        let setup = |c: &mut Cpu, seed: u32| {
+            fakes::machine(c, seed, 0x4129, 0);
+            c.pc = entry;
+            c.bus.write32(STOP_AT, NEVER);
+            c.g[A0][0] = AI as u64;
+            fixture(c, seed);
+        };
+        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
+    }
+
+    #[test]
+    fn ai_get_frame_counter_boundary() {
+        const FRAMES: [u32; 4] = [0, 1, 0x7fff_ffff, 0x8000_0000];
+        check(
+            |c| {
+                ssx3_ee::s00::f_001298c8__generated(c);
+                journal(c)
+            },
+            |c| {
+                frame_counter(c);
+                journal(c)
+            },
+            0x0012_98c8,
+            4,
+            &|c, seed| {
+                // Another manager in a0, which the function does not take.
+                c.g[A0][0] = PLAYER as u64 + 0x100;
+                c.bus.write32(PLAYER + 0x108, !FRAMES[seed as usize]);
+                c.bus.write32(GAME_GP - 0x848, PLAYER);
+                c.bus.write32(PLAYER + 0x84, RIDER);
+                c.bus.write32(RIDER + 0xc, AI);
+                c.bus.write32(AI + 8, FRAMES[seed as usize]);
+            },
+        );
+    }
+
+    /// Steady, growing, shrinking and emptied counts, each with every rider loaded and with each
+    /// one missing, then with calls that have no result; then every call of the longest one
+    /// unwinding, with and without a result.
+    #[test]
+    fn ai_are_all_riders_loaded_boundary() {
+        /// The count at the start, the counts the calls leave, and how many calls that makes.
+        const COUNTS_LEFT: [(u32, [u32; 6], u32); 8] = [
+            (0, [9; 6], 0),
+            (u32::MAX, [9; 6], 0),
+            (1, [1; 6], 1),
+            (6, [6; 6], 6),
+            (1, [2, 3, 3, 3, 3, 3], 3),
+            (6, [6, 3, 3, 3, 3, 3], 3),
+            (4, [0; 6], 1),
+            (4, [4, 0x8000_0000, 4, 4, 4, 4], 2),
+        ];
+        const LOADED: [u64; 4] = [1, 0x5a5a_0000_0000_0000, u64::MAX, 0x8000_0000];
+        let run = |seeds, stop| {
+            check(
+                |c| {
+                    ssx3_ee::s00::f_0012a180__generated(c);
+                    journal(c)
+                },
+                |c| {
+                    all_riders_loaded(c);
+                    journal(c)
+                },
+                0x0012_a180,
+                seeds,
+                &|c, seed| {
+                    hook(
+                        std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011D640),
+                        fake_is_loaded,
+                        prev_cell(fake_is_loaded),
+                    );
+                    c.bus.write32(GATE, MAGIC);
+                    c.bus.write32(STOP_AT, stop);
+                    // The longest one first, for the unwinds.
+                    let (count, left, calls) = COUNTS_LEFT[(seed as usize + 3) % 8];
+                    c.bus.write32(EXPECTED, calls);
+                    c.bus.write32(AI + 0x78, count);
+                    let missing = seed / 8;
+                    c.bus.write32(QUIET, (missing == 7) as u32);
+                    for k in 0..6 {
+                        let answer = LOADED[(seed + k) as usize % 4];
+                        let answer = if k == missing { 0 } else { answer };
+                        c.bus.write64(ANSWERS + 8 * k, answer);
+                        c.bus.write32(COUNTS + 4 * k, left[k as usize]);
+                        c.bus.write32(AI + 0x28 + 4 * k, 0x0bad_0000 + k);
+                    }
+                },
+            );
+        };
+        run(64, NEVER);
+        for stop in 0..6 {
+            run(57, stop);
+        }
+    }
+
+    /// Every finish time for each player, the others having finished at zero.
+    #[test]
+    fn ai_all_players_finished_boundary() {
+        /// Zeros, denormals (zero on the PS2), one step either side of them, one, infinities and
+        /// NaN patterns (ordinary numbers on the PS2).
+        const TIMES: [u32; 14] = [
+            0,
+            0x8000_0000,
+            0x0000_0001,
+            0x807f_ffff,
+            0x0080_0000,
+            0x8080_0000,
+            0x3f80_0000,
+            0xbf80_0000,
+            0x7f80_0000,
+            0xff80_0000,
+            0x7fc0_0000,
+            0xffc0_0000,
+            0x7fff_ffff,
+            0xffff_ffff,
+        ];
+        const COUNTS: [u32; 5] = [6, 2, 1, 0, u32::MAX];
+        check(
+            |c| {
+                ssx3_ee::s00::f_0012a250__generated(c);
+                journal(c)
+            },
+            |c| {
+                all_players_finished(c);
+                journal(c)
+            },
+            0x0012_a250,
+            14 * 6 * 5,
+            &|c, seed| {
+                let (time, player) = (TIMES[seed as usize % 14], seed / 14 % 6);
+                c.bus.write32(AI + 0x7c, COUNTS[seed as usize / 84]);
+                for i in 0..6 {
+                    c.bus.write32(AI + 0x40 + 4 * i, PLAYER + 0x100 * i);
+                    c.bus.write32(PLAYER + 0x100 * i + 0x18, RIDER + 0x1000 * i);
+                    let time = if i == player { time } else { 0 };
+                    c.bus.write32(RIDER + 0x1000 * i + 0x470, time);
+                }
+            },
+        );
+    }
+}
