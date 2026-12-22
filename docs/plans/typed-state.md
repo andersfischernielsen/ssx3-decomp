@@ -134,6 +134,7 @@ The view (`GuestObject::store`) is written back only at:
 | `cWScriptCache` (the world's section-script cache header) | `ssx3_game_world::wscriptcache::WScriptCache` | `cWScriptCache_ctor`, `_Alloc`, `_SetData`, `_GetData`, `_dtor`, `_Update`, `_Load`, the six `World_GetSection*`, `World_GetSectionScriptFunc`, `World_GetObjectScriptFunc`, `WScriptMan_IsScriptedInstance`/`FocusEnter`/shutdown, `WScriptMan_CreateLocalTables`, `UnloadSectionAndFree`, `GameModule_CreateSectionScriptTable` | the 0xc-byte entry array stays guest |
 | `cHullPage` (a world-cache slot's page of pending stream entries) | `ssx3_game_world::worldcache::HullPage` | `cHullPage_ctor`, `_dtor`, `cWorldCache_FreeHullPage`, `cWorldCache_AllocResource`, `cWorldCache_ResolveResource` (one `append_page_entry`) | the entry buffer stays guest |
 | `BoneChannelOffset` (`cAnimModel::boneChannelIndex`, one word per bone) | `ssx3_game_animation::animmodel::BoneChannelIndex` (`GuestArray`) | `RiderModel_Setup` (writer), `RiderModel_BlendAnimPose` (one read per call, 1.86M raw reads per census run before), `RiderModel_SamplePartTransform` | the pointer at `cAnimModel+0x20` stays a guest word |
+| `BoneOffset`, `BoneQuaternion` (`cAnimModel::localPos`, `localRot`: the local pose, one 16-byte entry per bone) | `ssx3_game_animation::animmodel::BonePose` (`GuestArray`, `local_pose_entry`/`set_local_pose_entry`) | `RiderModel_BlendAnimPose` (the writer: both arrays taken once per call and stored back at the end), `RiderModel_ApplyPose`, `Rider_UpdateSkeleton`, `Rider_SolveLegIK`, `Rider_UpdateBoardLean`, `RiderSpinSub_ApplyPoseRotation`, `Rider_StartWipeout`, `RiderWipeoutSub_StartGetUp`, `Rider_TryAirReverse`, `Rider_ApplyScriptTrack`, `FEModule_RiderPreviewApplyTransform` | 13.7M raw accesses per census run before; the pointers at `+0x24`/`+0x28` stay guest words; `RiderModel_ApplyPose` reads without adopting (its fixtures alias the arrays with the bones); replay RAM identical |
 
 ## Blocked (as of the census)
 
@@ -157,6 +158,12 @@ Census lesson: a tag names an allocation, not a class. Arrays (`ModelVariant`, `
    `IdleLists`, `GameAnimMap`, `BERace`, `TableData`, ...), by traffic.
 4. Structs with held accessors only (59 tags): type the held functions, then move the struct.
 5. The race objects after the crate-root ports are typed (coordinated with that work).
+
+After the crate-root batches (census of the merged `main`): 396 tags have only typed accessors,
+137 only typed and held, 68 still crate-root ones. The race objects (`Player`, `ComputerRider`,
+`GameModule`, `AI`) are 86-98% typed but wait for 29 held and 8 crate-root functions and touch
+hundreds of functions each; the rider model's arrays come first (`BoneChannelOffset`, then the
+local pose), then `SkelPoses`/`SkelMatrices` (read by about a dozen effect, script and FE units).
 
 Each struct: census and static pass (the reference C++ users of the class, the Rust readers of
 its offsets), the typed struct and its view, the accessors switched to it, the boundary tests
