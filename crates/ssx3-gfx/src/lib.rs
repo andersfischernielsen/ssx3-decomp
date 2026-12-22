@@ -3641,6 +3641,7 @@ impl Build {
             }
             vu.finish(&plan, &mut b.vu);
         });
+        b.gs.gpu.index_triangles();
         // Whatever is left runs before the next frame.
         label(&mut b.gs, "path3".into());
         while let Some(pk) = p3.pop_front() {
@@ -3935,6 +3936,188 @@ mod tests {
                 .all(|start| start.lock().unwrap().is_some()),
             "the receiver reran a prefetched chunk"
         );
+    }
+
+    struct EmptyFrameMem;
+    impl Mem for EmptyFrameMem {
+        fn qword(&self, _: u32) -> u128 {
+            0
+        }
+    }
+
+    #[test]
+    fn frame_build_indexes_native_strips() {
+        use ssx3_render::direct::{Cmd, Recorded};
+
+        // Two untextured strips at the centre of the clip volume (w = 1).
+        let mut frame = frame::build(&EmptyFrameMem, 0, &Default::default());
+        let mut header = [0; 6];
+        header[3] = (1.0f32.to_bits() as u128) << 96;
+        for n in [4, 3] {
+            let index = frame.direct.len() as u32;
+            Arc::make_mut(&mut frame.direct).push(Recorded {
+                start: 0,
+                end: 0,
+                first_tag: 0,
+                cmd: Cmd::Strip {
+                    entry: 0x12b8,
+                    prim: 0x4c,
+                    verts: vec![[0, 0, header[3]]; n],
+                },
+            });
+            frame.events.push((
+                Owner::Unattributed,
+                Event::Native {
+                    index,
+                    regs: ssx3_render::vif::VifRegs {
+                        tops: 0x10,
+                        ..Default::default()
+                    },
+                    header,
+                },
+            ));
+        }
+        let (dev, queue) = wgpu::Device::noop(&Default::default());
+        let mut b = Renderer::new(dev, queue).0.lock().unwrap().take_build();
+        Build::run(&mut b, &frame, &EmptyFrameMem);
+        let g = &b.gs.gpu;
+        assert_eq!((g.call_start[0], g.verts), (2, 9));
+        assert_eq!(&g.call_start[1 + 5 * 2..], &[0, 0, 1]);
+    }
+
+    // The old lookup picked the last call starting at or before the vertex.
+    fn triangle_owners(gs: &mut gs::Gs, short: bool) -> Vec<u32> {
+        use ssx3_render::gpu::{tri_mode, GpuCall, Link, Program, UNIFORM_QWORDS};
+
+        gs.begin((64, 64), 0, 0);
+        let mut draw = |program, indices, index_mode| {
+            gs.gpu_draw(GpuCall {
+                program,
+                pre: vec![],
+                tag: 0,
+                uniforms: [[0; 4]; UNIFORM_QWORDS],
+                data: vec![],
+                indices,
+                index_mode,
+                alpha_max: 128.0,
+                link: Link::None,
+                split: None,
+                mesh_key: None,
+            })
+        };
+        // A degenerate triangle, a skipped strip vertex and an empty call.
+        draw(Program::Mat3Mesh, vec![0, 0, 1, 3, 4, 5], 0);
+        draw(Program::Bezier, vec![], tri_mode(3, 2));
+        if !short {
+            draw(Program::Bezier, vec![2], tri_mode(21, 5));
+        }
+        draw(Program::Bezier, vec![5], tri_mode(3, 2));
+        let g = &mut gs.gpu;
+        let starts: &[u32] = if short { &[0, 6] } else { &[0, 6, 27] };
+        assert_eq!(g.verts, if short { 9 } else { 30 });
+        assert_eq!(g.call_start[0] as usize, starts.len());
+        let records = g.call_start.clone();
+        for (record, &start) in records[1..].chunks_exact(5).zip(starts) {
+            assert_eq!(record[0], start);
+        }
+        g.index_triangles();
+        let (prefix, owners) = g.call_start.split_at(records.len());
+        assert_eq!(prefix, records);
+        assert_eq!(owners.len() * 3, g.verts as usize);
+        (0..g.verts)
+            .map(|k| {
+                let want = starts.iter().rposition(|&start| start <= k).unwrap() as u32;
+                assert_eq!(owners[k as usize / 3], want, "vertex {k}");
+                want
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_triangle_names_its_call() {
+        let mut gs = gs::Gs::new();
+        triangle_owners(&mut gs, false);
+        let storage = gs.gpu.call_start.as_ptr();
+        triangle_owners(&mut gs, true);
+        assert_eq!(gs.gpu.call_start.as_ptr(), storage);
+    }
+
+    /// Run separately: creating the shared device counts as a device wait
+    /// in depth_thread_without_device_waits. The noop device cannot run WGSL.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn shader_reads_uploaded_triangle_owners() {
+        let gpu = ssx3_ps2::gpu::context().expect("GPU adapter");
+        let (dev, queue) = (&gpu.device, &gpu.queue);
+        let renderer = Renderer::new(dev.clone(), queue.clone());
+        let mut inner = renderer.0.lock().unwrap();
+
+        // Run the vertex helper once per vertex against draw_built's buffer.
+        let (lookup, _) = include_str!("gpuvu.wgsl")
+            .split_once("fn call_index(")
+            .unwrap();
+        let src = lookup.to_owned()
+            + "
+            @group(0) @binding(0) var<storage, read_write> owners: array<u32>;
+            @compute @workgroup_size(1)
+            fn probe(@builtin(global_invocation_id) id: vec3<u32>) {
+                owners[id.x] = call_of(id.x);
+            }";
+        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        });
+        let pipe = dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("probe"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let group = |index, binding, buf: &wgpu::Buffer| {
+            dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipe.get_bind_group_layout(index),
+                entries: &[wgpu::BindGroupEntry {
+                    binding,
+                    resource: buf.as_entire_binding(),
+                }],
+            })
+        };
+        for short in [false, true] {
+            let want = triangle_owners(&mut inner.gs, short);
+            // Only upload the calls. The fixture has no vertex attributes.
+            inner.gs.batches.clear();
+            inner.draw_built(&EmptyFrameMem);
+            let table = group(1, 3, inner.gbuf[3].as_ref().unwrap());
+            let out = dev.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: std::mem::size_of_val(want.as_slice()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let mut enc = dev.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&pipe);
+                pass.set_bind_group(0, &group(0, 0, &out), &[]);
+                pass.set_bind_group(1, &table, &[]);
+                pass.dispatch_workgroups(inner.gs.gpu.verts, 1, 1);
+            }
+            queue.submit([enc.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            wgpu::util::DownloadBuffer::read_buffer(dev, queue, &out.slice(..), move |result| {
+                tx.send(result).unwrap();
+            });
+            dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let bytes = rx.recv().unwrap().unwrap();
+            let got: Vec<_> = bytes
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            assert_eq!(got, want);
+        }
     }
 
     #[test]
