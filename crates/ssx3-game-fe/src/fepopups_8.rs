@@ -514,16 +514,16 @@ leaf_value_adapter!(
     port = 1
 );
 
-/// `FEUIInput_HasBinding(this)` (0x180498): whether the binding's map holds a non-zero count.
-/// The old compare is `sltu zero, count`: any non-zero word, negative ones included.
+/// `FEUIInput_HasBinding(this)` (0x180498): whether the binding's pad has buttons (a connected
+/// controller). The old compare is `sltu zero, count`: any non-zero count, negative ones included.
 pub fn feui_input_has_binding(c: &mut Cpu, this: u64) -> u64 {
     let binding = rd(c, this, input::BINDING);
     if binding == 0 {
         return 0;
     }
-    let map = rd(c, binding, 0);
-    let count = rd(c, map, 0);
-    (count != 0) as u64
+    // The binding's pad (`cInput::Pad`, `+0`) has buttons.
+    let pad = rd(c, binding, 0) as u32;
+    ssx3_game_input::pad::read(c, pad, |p| p.count != 0) as u64
 }
 leaf_value_adapter!(feui_input_has_binding_a, feui_input_has_binding, this = 0);
 

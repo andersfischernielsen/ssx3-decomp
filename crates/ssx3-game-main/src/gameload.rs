@@ -503,10 +503,11 @@ fn pause_player_obj(c: &mut Cpu, p: u32) -> u64 {
     c.lw(slot)
 }
 
-/// `int IsReady_1840(void** o)`: `*o && *(int*)*o` (zero means not ready).
+/// `int IsReady_1840(cInput* o)`: the input has a pad and the pad has buttons (a connected
+/// controller).
 fn pause_is_ready(c: &mut Cpu, o: u64) -> bool {
-    let inner = c.lw(o as u32);
-    inner != 0 && c.lw(inner as u32) != 0
+    let pad = c.lw(o as u32) as u32;
+    pad != 0 && ssx3_game_input::pad::read(c, pad, |p| p.count != 0)
 }
 
 /// `int GameModule_CheckPauseRequest(GameModule* g)` (0x231840): decides which player the

@@ -548,7 +548,7 @@ pub fn input_sync_add_remote_pad(c: &mut Cpu, this: u64, input_map: u64) -> R<u6
         [PAD_TARGET_SIZE as u64, TAG_SYNCED_PAD, 0, 0, 0, 0, 0, 0],
     )?;
     c.sw(record.wrapping_add(PAD_TARGET), target);
-    c.sw(target as u32, 0);
+    ssx3_game_input::pad::pad(c, target as u32).count = 0;
     let object = call_full(
         c,
         MEM_ALLOC_NAMED,

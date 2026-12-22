@@ -171,8 +171,11 @@ const RC_CAPACITY: i32 = 4096;
 const RC_BUFFER_SIZE: u32 = 0x8000;
 const REPEAT_MASK: u32 = 0xfff;
 
-// The pad: the channel count at `+0x0`, the channels (`0x1c` bytes, the value at `+0x4`).
+// The pad's guest layout, for the fixtures (`ssx3_game_input::pad`): the count at `+0x0`, the
+// buttons (`0x1c` bytes, the value at `+0x4` from the button before).
+#[cfg(all(test, feature = "ee-reference"))]
 const PAD_CHANNEL_SIZE: u32 = 0x1c;
+#[cfg(all(test, feature = "ee-reference"))]
 const PAD_VALUE: u32 = 0x4;
 
 // The process list: a node's object (`+0x18`, the id at `+0x78` of it), its vtable (`+0xc`, the
@@ -371,22 +374,21 @@ pub fn playback_man_read_input_frame(c: &mut Cpu, this: u32) -> R<u32> {
         if (pos as i32) >= (capacity.wrapping_sub(0x18) as i32) {
             return Ok(1);
         }
+        // The live pad's count and button values.
         let pad = rd32(c, this + PBM_LIVE_PAD);
-        let n = rd32(c, pad);
+        let (n, live) = ssx3_game_input::pad::read(c, pad, |p| {
+            let values: Vec<FpuF32> = (0..p.count.max(0))
+                .map(|i| p.button(i).map_or(FpuF32(0), |b| b.value))
+                .collect();
+            (p.count as u32, values)
+        });
         let mut at = block.wrapping_add(pos).wrapping_add(STREAM_BYTES);
         c.sb(at, n as u64);
         at = at.wrapping_add(1);
         framed(c, 0x400, |c, values| {
             if (n as i32) > 0 {
                 let scale = FpuF32(rd32(c, RECORD_SCALE));
-                for i in 0..n {
-                    let pad = rd32(c, this + PBM_LIVE_PAD);
-                    let count = rd32(c, pad);
-                    let value = if (i as i32) < (count as i32) {
-                        FpuF32(rd32(c, pad + PAD_CHANNEL_SIZE * i + PAD_VALUE))
-                    } else {
-                        FpuF32(0)
-                    };
+                for (i, value) in (0u32..).zip(live) {
                     let byte = (value * FpuF32(F255)).to_i32();
                     c.sb(at, byte as u64);
                     at = at.wrapping_add(1);
@@ -1321,7 +1323,7 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
         [PAD_WORDS_SIZE, PAD_NAME, 0x2000_0000, 0],
     )?;
     wr32(c, this.wrapping_add(PBM_OUT_PAD), out);
-    wr32(c, out, 0);
+    ssx3_game_input::pad::pad(c, out).count = 0;
     let pair = gcall(c, MEM_ALLOC_NAMED, [PAIR_SIZE, PAIR_NAME, 0x2000_0000, 0])?;
     let first = rd32(c, this.wrapping_add(PBM_OUT_PAD));
     gcall(c, VALUE_PAIR_SET_FIRST, [pair, first])?;

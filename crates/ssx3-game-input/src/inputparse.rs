@@ -1015,14 +1015,10 @@ const LP_REQ_STATE: u32 = 0x71;
 const LP_DATA_LEN: u32 = 0x60;
 const LP_HALF: u32 = 0x80;
 
-// The pad channel list (`InputVM`): the default kind at `+0`, the list at `+4`
-// (`{ int count; Entry e[]; }`, 0x1c-byte entries, the float value at `+4`).
+// The `InputVM`: the default channel kind at `+0`, the pad it reads at `+4` (a `cInputPad`,
+// `crate::pad`).
 const VM_DEF_KIND: u32 = 0x0;
 const VM_LIST: u32 = 0x4;
-const PADCH_SIZE: u32 = 0x1c;
-const PADCH_VALUE: u32 = 0x4;
-/// The word each channel kind 1..=4 reads.
-const PADCH_WORD: [u32; 5] = [0, 0x10, 0x8, 0xc, 0x14];
 
 // The parser's expression-level fields.
 const P_TOKEN: u32 = 0x98;
@@ -1605,10 +1601,10 @@ fn word_to_float(word: u32) -> FpuF32 {
     }
 }
 
-/// `float InputVM_ReadPadChannel(InputVM* vm, int idx, int kind)` (0x3252f8): the value of channel
-/// `idx` of the pad channel list. Kind 0 is the entry's float, kinds 1..=4 one of its unsigned words
-/// (as a float), kind 5 retries with the VM's default kind; an index past the count (or an unknown
-/// kind) gives 0.0.
+/// `float InputVM_ReadPadChannel(InputVM* vm, int idx, int kind)` (0x3252f8): button `idx` of the
+/// VM's pad (`crate::pad`). Kind 0 is its value, kinds 1..=4 its held, pressed, released or repeat
+/// word (as a float), kind 5 retries with the VM's default kind; a button past the count (or an
+/// unknown kind) gives 0.0.
 pub fn input_vm_read_pad_channel(c: &mut Cpu, vm: u32, idx: i32, kind: u32) -> R<FpuF32> {
     let mut kind = kind;
     let mut retried = false;
@@ -1627,23 +1623,19 @@ pub fn input_vm_read_pad_channel(c: &mut Cpu, vm: u32, idx: i32, kind: u32) -> R
             kind = rd32(c, vm + VM_DEF_KIND);
             continue;
         }
-        let list = rd32(c, vm + VM_LIST);
-        let count = rd32(c, list) as i32;
-        let in_range = idx < count;
-        let entry = list.wrapping_add((idx as u32).wrapping_mul(PADCH_SIZE));
-        if kind == 0 {
-            return Ok(if in_range {
-                FpuF32(rd32(c, entry + PADCH_VALUE))
-            } else {
-                FpuF32::ZERO
-            });
+        if idx < 0 {
+            // Channel operands are 0x60.. (`InputParser_PadChannelOperand`): the old body would
+            // read before the pad.
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, &format!("InputVM_ReadPadChannel: channel {idx}"));
+            return Err(Unwound);
         }
-        let word = if in_range {
-            rd32(c, entry + PADCH_WORD[kind as usize])
-        } else {
-            0
-        };
-        return Ok(word_to_float(word));
+        let list = rd32(c, vm + VM_LIST);
+        return Ok(crate::pad::read(c, list, |p| match p.button(idx) {
+            None => FpuF32::ZERO,
+            Some(b) if kind == 0 => b.value,
+            Some(b) => word_to_float(b.word(kind)),
+        }));
     }
 }
 
@@ -5439,7 +5431,7 @@ mod tests {
 
     /// The channel list: kinds 0..4 (the float, the unsigned words with and without the top bit),
     /// 5 (the default kind, never 5 itself), 6 and above (0.0); indices inside, at and past the
-    /// count, and negative.
+    /// count.
     #[test]
     fn input_vm_read_pad_channel_boundary() {
         store_f0!(o, ssx3_ee::s10::f_003252f8__generated);
@@ -5459,7 +5451,8 @@ mod tests {
                 };
                 put32(c, LIST + 4 + 4 * i, v);
             }
-            let idx = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 100]);
+            // Channel operands are never negative (the typed pad halts on one).
+            let idx = pick_of(r, &[0, 1, 2, 3, 4, 100]);
             let kind = pick_of(r, &[0, 1, 2, 3, 4, 5, 6, 0x8000_0000, 0xffff_ffff]);
             args(c, &[VM, idx, kind]);
         });
