@@ -1,0 +1,28 @@
+callee	register	scanner	status	entries	proof
+000040c0	a2	?	CLOSED-N37-NO-READ	001be540	Fixture stand-in FAKE+0xc0 in feasyncfile_6 lobby_menu_fill_player_list_boundary = UIText_SetWideStringInternal 0x3a0eb0 (ra 0x3a0ef8) calling vslot at vtable+0xc0 (slot 24, setUnicode(1)); real receiver cUIText/cUITextScroll::setUnicode(int enable) is a one-flag setter (a1 only).
+000040c0	a3	?	CLOSED-N37-NO-READ	001be540	Same site: cUIText_setUnicode / cUITextScroll_setUnicode (uivector.cpp) store `enable != 0` into one attribute bit; a3 never read.
+00145750	a2	?	CLOSED-N37-NO-READ	n37	cBENewRaceInterface_getRival(this): reads a0 only; GetInstance 0x145970 zeroes a2/a3 before the allocator 0x317d70, helper callees 144c78/146e98/147398/147798 read a0/a1 only (also CLOSED-N20/N23/N24 in earlier ledgers).
+00145750	a3	?	CLOSED-N37-NO-READ	n37	Same as a2: getRival takes only `this`; a3 is overwritten (daddu a3,zero,zero at 0x145990) before any callee could read it.
+001545f8	a2	?	CLOSED-N37-NO-READ	n37	cBEMissionInterface_getNumberSessionsOnTrack: leaf table-scan loop, no calls, body reads a0/a1 only (generated body has no A2 reference).
+001545f8	a3	?	CLOSED-N37-NO-READ	n37	Same leaf: no reference to a3 anywhere in the body and no callees.
+00155130	a3	?	CLOSED-N37-NO-READ	001f7958	cBEScoreInterface_getCurrentHighScore(this, x): a3 never touched; callees GetInstance 0x14dc80 (zeroes a2/a3), GetInterface 0x14dd58 (CLOSED-N15/N19 a3 NO-READ, BE phase state vtable slot 8 getters), GetHighScoreTable 0x14ab20/0x14ab68 (a3 = fresh loop counter set to 0 at 0x14ab9c) read no incoming a3.
+00155190	a3	?	CLOSED-N37-NO-READ	001f7958	cBEScoreInterface_getCurrentHighScoreCharacter: same closure as 0x155130 (a3 not read; GetHighScoreTable initialises a3 itself).
+00155208	a3	?	CLOSED-N37-NO-READ	001f7958	cBEScoreInterface_getCurrentHighScoreName: same closure as 0x155130 (a3 not read); writer's a1-only claim confirmed.
+001fd190	a1	?	CLOSED-N37-NO-READ	001f7958	getPeakChallengeEventName(kind): a0-only jump-table switch; a1 is set from v0 in the delay slot before the FELocale slot 0x20 call (0x195eb8 reads a0,a1) and StrHash kills it first (CLOSED-N16/N17).
+001fd190	a2	?	CLOSED-N37-NO-READ	001f7958	No a2 reference in the body; callee 0x195eb8 reads a0/a1 and its helper 0x2c6de0 writes a2 (sra t0,1) before reading it; StrHash 0x317670 -> 0x317618 writes a2 before use.
+001fd190	a3	?	CLOSED-N37-NO-READ	001f7958	No a3 reference in the body; 0x2c6de0 writes a3 (move a3,t1) before reading it; 0x317618 writes a3 (0xf0000000 mask) before reading it.
+0020a1a8	a3	?	CLOSED-N37-NO-READ	001f7958	formatMinutesSeconds reads a0 only (generated body: s0=a0, then GetInstance + GetInterface(a1=4)); a3 never read, only callees are the BE getters (CLOSED-N16/N18).
+0026b680	a2	?	CLOSED-N37-NO-READ	002087f0	cPathSys_getNearestSessionPoint(list, pos) takes two args (pathsys.cpp:270); the only a2/a3 occurrences in the body are writes before the isSessionPoint call (0x26b71c/0x26b718).
+0026b680	a3	?	CLOSED-N37-NO-READ	002087f0	Same: a3 is only written (lw a3,0x78(v1)) before use; a position-vector pointer is a1, a2/a3 are not inputs.
+002c2540	a3	?	CLOSED-N37-NO-READ	n37	UStr_FromAscii_2 (strcpy3-shaped): leaf, reads a0/a1, copies a0 into a2 as a write; no a3 reference in the body (CLOSED-N17/N24/N26/N32).
+002c48c0	a2	?	CLOSED-N37-NO-READ	n37	cPS2MemCard_enterState(self, state): body reads a0/a1 only, no A2 reference; sole callee is MEM_free 0x2523a8 (a0 only, closure reads no a2).
+002c48c0	a3	?	CLOSED-N37-NO-READ	n37	Same: no A3 reference in the body, MEM_free reads no a3.
+002c5278	a3	?	CLOSED-N37-NO-READ	n37	cPS2MemCard_clearDirData(this): three memset calls (0x3e6448) with a1/a2 set explicitly, then tail call to 0x2c52d8; no a3 reference.
+002c52d8	a3	?	CLOSED-N37-NO-READ	n37	cPS2MemCard_clearFileDirEntry(this): one memset with a1=0,a2=0x40 set explicitly; no a3 reference.
+00317618	t0	?	CLOSED-N37-NO-READ	001b47c0,001f7958	StrHashElf(out, text) is a leaf using a0/a1 with a2/a3/v0/v1 as scratch (written before read); the body never references t0..t3 and is not variadic.
+00317618	t1	?	CLOSED-N37-NO-READ	001b47c0,001f7958	Same leaf body: no t1 reference.
+00317618	t2	?	CLOSED-N37-NO-READ	001b47c0,001f7958	Same leaf body: no t2 reference.
+00317618	t3	?	CLOSED-N37-NO-READ	001b47c0,001f7958	Same leaf body: no t3 reference.
+003a0b38	a2	?	CLOSED-N37-NO-READ	n37	cUIText_deleteText(this): clears +0xa8 and frees +0xac/+0xb4 through 0x317e98; reuse of CLOSED-N35 (fe-text-args.tsv) path-complete closure: no a2 read.
+003a0b38	a3	?	CLOSED-N37-NO-READ	n37	Same closure as a2 (fe-text-args.tsv CLOSED-N35-NO-READ, ui-dropped-args.tsv 0x317e98 CLOSED-N28): no a3 read.
+0040a360	a3	?	CLOSED-N37-NO-READ	n37	sceMcSync(mode, cmd*, result*): reads a0/a1/a2 (moved to s regs), callees sceSifCheckStatRpc/libmc_DelayThread/SignalSema (a0 only; 0x40a328 sets a0..a2 itself); no A3 reference in body (CLOSED-N26).
