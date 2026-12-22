@@ -133,6 +133,9 @@ const RACE_OBJECT_SLOT: u32 = 0x28 / 8;
 const PATCH_FRAME_BYTES: u32 = 0x50;
 
 const NEG_ONE: VuF32 = VuF32(0xbf80_0000);
+/// The limits of the patch levels, 1 and 3.
+const BEZIER_NEAR: FpuF32 = FpuF32(0x3f80_0000);
+const BEZIER_FAR: FpuF32 = FpuF32(0x4040_0000);
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -173,49 +176,81 @@ fn framed<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> 
     r
 }
 
+/// What `GameModule_BeginBezierPass` works out for the patches of one pass.
+pub(crate) struct BezierPass {
+    /// The camera pointer as `lw` leaves it.
+    pub(crate) camera: u64,
+    eye: [FpuF32; 3],
+    depth_k: FpuF32,
+    depth_c: FpuF32,
+    near: FpuF32,
+    far: FpuF32,
+}
+
+impl BezierPass {
+    fn load(c: &mut Cpu, ctx: u32) -> BezierPass {
+        let mut float = |at: u32| rdf(c, ctx.wrapping_add(at));
+        let eye = [float(CTX_EYE), float(CTX_EYE + 4), float(CTX_EYE + 8)];
+        let (depth_k, depth_c) = (float(CTX_DEPTH_K), float(CTX_DEPTH_C));
+        let (near, far) = (float(CTX_NEAR), float(CTX_FAR));
+        BezierPass {
+            camera: c.lw(ctx.wrapping_add(CTX_CAMERA)),
+            eye,
+            depth_k,
+            depth_c,
+            near,
+            far,
+        }
+    }
+}
+
 // --- GameModule_DrawBezierPatch (0x22c410). ----------------------------------------------------
 
-/// `void GameModule_DrawBezierPatch(Patch* patch, View* view, void* a2)` (0x22c410): tessellate
-/// each of the four patch edges from the squared distances between the patch centre (+0x10)
-/// and the four view corner points (+0x170..+0x19c), `bias + k * (d_a + d_b)`, clamped to
-/// `[lod_min, lod_max]` (+0x28, +0x2c), map the four integer levels through the byte table at
-/// `gp - 0x6e0`, and call the patch object's vtable slot 0xa8 with `(this, view, levels, halfwords)`
-/// (the two view halfwords at +0x1a0/+0x1a2 travel with the levels).
-pub fn game_module_draw_bezier_patch(c: &mut Cpu, patch: u32, view: u64, arg2: u64) -> R<()> {
-    let view_lo = view as u32;
-    let lod_min = rdf(c, patch.wrapping_add(0x28));
-    let cx = rdf(c, patch.wrapping_add(0x10));
-    let cy = rdf(c, patch.wrapping_add(0x14));
+/// `void GameModule_DrawBezierPatch(Context* context, Record* record, int list)` (0x22c410):
+/// draw one patch of a pass. Each of its four edges gets a level from the squared distances of
+/// the edge's two corners (+0x170..+0x19c) to the pass's eye, `depth_c + depth_k * (d_a + d_b)`,
+/// kept between the pass's near and far. The byte table at `gp - 0x6e0` turns the levels into
+/// the four bytes the manager's draw method takes, beside the record's halfwords at
+/// +0x1a0 and +0x1a2.
+pub fn game_module_draw_bezier_patch(c: &mut Cpu, context: u32, record: u64, list: u64) -> R<()> {
+    let pass = BezierPass::load(c, context);
+    draw_bezier_patch(c, &pass, record, list)
+}
+
+/// [`game_module_draw_bezier_patch`] for a pass the caller owns.
+pub(crate) fn draw_bezier_patch(c: &mut Cpu, pass: &BezierPass, record: u64, list: u64) -> R<()> {
+    let at = record as u32;
+    let [cx, cy, cz] = pass.eye;
+    let lod_min = pass.near;
     let mut level01 = lod_min;
-    let ax = rdf(c, view_lo.wrapping_add(0x170));
-    let ay = rdf(c, view_lo.wrapping_add(0x174));
+    let ax = rdf(c, at.wrapping_add(0x170));
+    let ay = rdf(c, at.wrapping_add(0x174));
     let dx0 = cx - ax;
-    let cz = rdf(c, patch.wrapping_add(0x18));
     let dy0 = cy - ay;
-    let az = rdf(c, view_lo.wrapping_add(0x178));
-    let bx = rdf(c, view_lo.wrapping_add(0x17c));
-    let by = rdf(c, view_lo.wrapping_add(0x180));
+    let az = rdf(c, at.wrapping_add(0x178));
+    let bx = rdf(c, at.wrapping_add(0x17c));
+    let by = rdf(c, at.wrapping_add(0x180));
     let dz0 = cz - az;
     let dx0sq = dx0 * dx0;
-    let bz = rdf(c, view_lo.wrapping_add(0x184));
+    let bz = rdf(c, at.wrapping_add(0x184));
     let dy0sq = dy0 * dy0;
-    let ex = rdf(c, view_lo.wrapping_add(0x188));
+    let ex = rdf(c, at.wrapping_add(0x188));
     let dx1 = cx - bx;
-    let ey = rdf(c, view_lo.wrapping_add(0x18c));
+    let ey = rdf(c, at.wrapping_add(0x18c));
     let dy1 = cy - by;
-    let ez = rdf(c, view_lo.wrapping_add(0x190));
+    let ez = rdf(c, at.wrapping_add(0x190));
     let dz0sq = dz0 * dz0;
-    let gx = rdf(c, view_lo.wrapping_add(0x194));
+    let gx = rdf(c, at.wrapping_add(0x194));
     let dz1 = cz - bz;
-    let gy = rdf(c, view_lo.wrapping_add(0x198));
+    let gy = rdf(c, at.wrapping_add(0x198));
     let dy1sq = dy1 * dy1;
-    let gz = rdf(c, view_lo.wrapping_add(0x19c));
+    let gz = rdf(c, at.wrapping_add(0x19c));
     let dx1sq = dx1 * dx1;
-    let k = rdf(c, patch.wrapping_add(0x20));
+    let k = pass.depth_k;
     let dx2 = cx - ex;
-    let bias = rdf(c, patch.wrapping_add(0x24));
+    let bias = pass.depth_c;
     let dy2 = cy - ey;
-    let lod_max = rdf(c, patch.wrapping_add(0x2c));
+    let lod_max = pass.far;
     let dz1sq = dz1 * dz1;
     let dz2 = cz - ez;
     let dx2sq = dx2 * dx2;
@@ -276,8 +311,8 @@ pub fn game_module_draw_bezier_patch(c: &mut Cpu, patch: u32, view: u64, arg2: u
     let level13_i = level13.to_i32();
     let gp = c.g[GP][0] as u32;
     let table = gp.wrapping_sub(GP_BEZIER_TABLE);
-    let t3 = c.lh(view_lo.wrapping_add(0x1a0));
-    let t2 = c.lh(view_lo.wrapping_add(0x1a2));
+    let t3 = c.lh(at.wrapping_add(0x1a0));
+    let t2 = c.lh(at.wrapping_add(0x1a2));
     let byte01 = c.lbu(table.wrapping_add(lvl01_i as u32));
     let byte23 = c.lbu(table.wrapping_add(lvl23_i as u32));
     let byte13 = c.lbu(table.wrapping_add(level13_i as u32));
@@ -291,7 +326,7 @@ pub fn game_module_draw_bezier_patch(c: &mut Cpu, patch: u32, view: u64, arg2: u
         c.sw(buf.wrapping_add(0x14), t2);
         c.sb(buf.wrapping_add(2), byte02);
 
-        let obj_lw = c.lw(patch);
+        let obj_lw = pass.camera;
         let obj = obj_lw as u32;
         let vt = c.lw(obj.wrapping_add(PATCH_VTABLE)) as u32;
         let delta = c.lh(vt.wrapping_add(PATCH_DRAW_DELTA));
@@ -305,10 +340,10 @@ pub fn game_module_draw_bezier_patch(c: &mut Cpu, patch: u32, view: u64, arg2: u
             target,
             [
                 this,
-                view,
+                record,
                 sx(buf),
                 sx(buf.wrapping_add(0x10)),
-                arg2,
+                list,
                 obj_lw,
                 t2,
                 t3,
@@ -527,132 +562,106 @@ pub fn game_module_begin_bezier_pass(c: &mut Cpu, ctx: u64) -> R<u64> {
     let camera0 = c.lw(gp.wrapping_add(GP_CAMERA));
     c.sw(ctx_lo.wrapping_add(CTX_CAMERA), camera0);
 
-    let renderer = c.lw(gp.wrapping_sub(GP_RENDERER)) as u32;
-    let matrix0 = gvcall(
-        c,
-        renderer,
-        RENDERER_VTABLE,
-        RENDERER_SLOT_VIEW_MATRIX,
-        &[renderer],
-    )? as u32;
-    let q = c.bus.read128(matrix0.wrapping_add(MATRIX_TRANSLATION));
-    let v = Vec4::from_bits(q);
-    let neg = [v.x * NEG_ONE, v.y * NEG_ONE, v.z * NEG_ONE, v.w * NEG_ONE];
-    c.bus.write128(
-        ctx_lo.wrapping_add(CTX_EYE),
-        quad([neg[0].0, neg[1].0, neg[2].0, neg[3].0]),
-    );
+    let matrix = view_matrix(c)?;
+    let eye = negated_translation(c, matrix);
+    let eye_at = ctx_lo.wrapping_add(CTX_EYE);
+    c.bus.write128(eye_at, quad(eye.map(|v| v.0)));
 
-    let renderer = c.lw(gp.wrapping_sub(GP_RENDERER)) as u32;
-    let m = gvcall(
-        c,
-        renderer,
-        RENDERER_VTABLE,
-        RENDERER_SLOT_VIEW_MATRIX,
-        &[renderer],
-    )? as u32;
+    let matrix = view_matrix(c)?;
+    let eye = [0, 4, 8, 0xc].map(|lane| rdf(c, eye_at.wrapping_add(lane)));
+    let [x, y, z] = eye_in_view(c, eye, matrix);
+    wrf(c, ctx_lo.wrapping_add(CTX_NEAR), BEZIER_NEAR);
+    let camera = c.lw(ctx_lo);
+    wrf(c, ctx_lo.wrapping_add(CTX_FAR), BEZIER_FAR);
+    c.bus.write128(eye_at, quad([x.0, y.0, z.0, FpuF32::ONE.0]));
 
-    // Eye transform, in the old body's exact load/operation order.
-    let ex = rdf(c, ctx_lo.wrapping_add(CTX_EYE));
-    let m0 = rdf(c, m);
-    let m1 = rdf(c, m.wrapping_add(0x04));
-    let m4 = rdf(c, m.wrapping_add(0x10));
-    let p5 = ex * m0;
-    let m5 = rdf(c, m.wrapping_add(0x14));
-    let m8 = rdf(c, m.wrapping_add(0x20));
-    let p4 = ex * m4;
-    let m13 = rdf(c, m.wrapping_add(0x34));
-    let ey = rdf(c, ctx_lo.wrapping_add(CTX_EYE + 4));
-    let p3 = ex * m8;
-    let m9 = rdf(c, m.wrapping_add(0x24));
-    let m12 = rdf(c, m.wrapping_add(0x30));
-    let q6 = ey * m13;
-    let q8 = ey * m1;
-    let m2 = rdf(c, m.wrapping_add(0x08));
-    let q7 = ey * m5;
-    let m6 = rdf(c, m.wrapping_add(0x18));
-    let q0 = ey * m9;
-    let m14 = rdf(c, m.wrapping_add(0x38));
-    let p1 = ex * m12;
-    let m10 = rdf(c, m.wrapping_add(0x28));
-    let ez = rdf(c, ctx_lo.wrapping_add(CTX_EYE + 8));
-    let a5 = p5 + q8;
-    let a4 = p4 + q7;
-    let m15 = rdf(c, m.wrapping_add(0x3c));
-    let e9 = ez * m14;
-    let m3 = rdf(c, m.wrapping_add(0x0c));
-    let e10 = ez * m2;
-    let m7 = rdf(c, m.wrapping_add(0x1c));
-    let e11 = ez * m6;
-    let m11 = rdf(c, m.wrapping_add(0x2c));
-    let a3 = p3 + q0;
-    let one = FpuF32(0x3f80_0000);
-    c.f[13] = one.0;
-    let ew = rdf(c, ctx_lo.wrapping_add(CTX_EYE + 0xc));
-    let e2 = ez * m10;
-    let a1 = p1 + q6;
-    wrf(c, ctx_lo.wrapping_add(CTX_NEAR), one);
-    let e12 = ew * m15;
-    c.f[12] = e12.0;
-    let three = FpuF32(0x4040_0000);
-    let e8 = ew * m3;
+    let near = camera_plane(c, camera, CAMERA_SLOT_NEAR)?;
     let camera = c.lw(ctx_lo);
-    let e7 = ew * m7;
-    wrf(c, ctx_lo.wrapping_add(CTX_FAR), three);
-    let a5b = a5 + e10;
-    let a4b = a4 + e11;
-    let a1b = a1 + e9;
-    let e0 = ew * m11;
-    let a3b = a3 + e2;
-    let a1c = a1b + e12;
-    let a5c = a5b + e8;
-    let a4c = a4b + e7;
-    let a3c = a3b + e0;
-    let _ = a1c; // the old body's w lane is overwritten by 1.0 below
-
-    c.bus.write128(
-        ctx_lo.wrapping_add(CTX_EYE),
-        quad([a5c.0, a4c.0, a3c.0, one.0]),
-    );
-    gvcall(
-        c,
-        camera as u32,
-        CAMERA_VTABLE,
-        CAMERA_SLOT_NEAR,
-        &[camera as u32],
-    )?;
-    let near = FpuF32(c.f[0]);
+    let far = camera_plane(c, camera, CAMERA_SLOT_FAR)?;
+    let limits = [CTX_NEAR, CTX_FAR].map(|at| rdf(c, ctx_lo.wrapping_add(at)));
     let camera = c.lw(ctx_lo);
-    gvcall(
-        c,
-        camera as u32,
-        CAMERA_VTABLE,
-        CAMERA_SLOT_FAR,
-        &[camera as u32],
-    )?;
-    let far = FpuF32(c.f[0]);
-    let near2 = near * near;
-    let far_c = rdf(c, ctx_lo.wrapping_add(CTX_FAR));
-    let far_c2 = far * far;
-    let near_c = rdf(c, ctx_lo.wrapping_add(CTX_NEAR));
-    let camera = c.lw(ctx_lo);
-    let two_near2 = near2 + near2;
-    let two_far2 = far_c2 + far_c2;
-    let diff = near_c - far_c;
-    let denom = two_far2 - two_near2;
-    let k = diff.div(denom);
-    let kn2 = k * two_near2;
+    let (k, bias) = depth_fit(near, far, limits);
     wrf(c, ctx_lo.wrapping_add(CTX_DEPTH_K), k);
-    let cval = far_c - kn2;
-    wrf(c, ctx_lo.wrapping_add(CTX_DEPTH_C), cval);
-    gvcall(
-        c,
-        camera as u32,
-        CAMERA_VTABLE,
-        CAMERA_SLOT_BEGIN,
-        &[camera as u32],
-    )?;
+    wrf(c, ctx_lo.wrapping_add(CTX_DEPTH_C), bias);
+    begin_camera_pass(c, camera)?;
     Ok(ctx)
+}
+
+/// [`game_module_begin_bezier_pass`] for a caller that owns the pass.
+pub(crate) fn begin_bezier_pass(c: &mut Cpu) -> R<BezierPass> {
+    let gp = c.g[GP][0] as u32;
+    let camera = c.lw(gp.wrapping_add(GP_CAMERA));
+    let matrix = view_matrix(c)?;
+    let eye = negated_translation(c, matrix);
+    let matrix = view_matrix(c)?;
+    let eye = eye_in_view(c, eye, matrix);
+    let near = camera_plane(c, camera, CAMERA_SLOT_NEAR)?;
+    let far = camera_plane(c, camera, CAMERA_SLOT_FAR)?;
+    let (depth_k, depth_c) = depth_fit(near, far, [BEZIER_NEAR, BEZIER_FAR]);
+    begin_camera_pass(c, camera)?;
+    Ok(BezierPass {
+        camera,
+        eye,
+        depth_k,
+        depth_c,
+        near: BEZIER_NEAR,
+        far: BEZIER_FAR,
+    })
+}
+
+/// The renderer's current view matrix.
+fn view_matrix(c: &mut Cpu) -> R<u32> {
+    let gp = c.g[GP][0] as u32;
+    let renderer = c.lw(gp.wrapping_sub(GP_RENDERER)) as u32;
+    let matrix = gvcall(
+        c,
+        renderer,
+        RENDERER_VTABLE,
+        RENDERER_SLOT_VIEW_MATRIX,
+        &[renderer],
+    )?;
+    Ok(matrix as u32)
+}
+
+/// The matrix's translation row times -1, as the original's VU0 multiply leaves it.
+fn negated_translation(c: &mut Cpu, matrix: u32) -> [FpuF32; 4] {
+    let q = c.bus.read128(matrix.wrapping_add(MATRIX_TRANSLATION));
+    let v = Vec4::from_bits(q);
+    [v.x, v.y, v.z, v.w].map(|lane| FpuF32((lane * NEG_ONE).0))
+}
+
+/// `eye` through the view matrix, summed in the original's order. Also sets `f12` and `f13`,
+/// which the original leaves at the calls that follow.
+fn eye_in_view(c: &mut Cpu, eye: [FpuF32; 4], matrix: u32) -> [FpuF32; 3] {
+    let [x, y, z, w] = eye;
+    let view = [0, 0x10, 0x20].map(|row| {
+        let [m0, m1, m2, m3] = [0, 4, 8, 0xc].map(|at| rdf(c, matrix.wrapping_add(row + at)));
+        ((x * m0 + y * m1) + z * m2) + w * m3
+    });
+    c.f[12] = (w * rdf(c, matrix.wrapping_add(0x3c))).0;
+    c.f[13] = FpuF32::ONE.0;
+    view
+}
+
+/// Ask the camera for one of its clip planes.
+fn camera_plane(c: &mut Cpu, camera: u64, slot: u32) -> R<FpuF32> {
+    gvcall(c, camera as u32, CAMERA_VTABLE, slot, &[camera as u32])?;
+    Ok(FpuF32(c.f[0]))
+}
+
+fn begin_camera_pass(c: &mut Cpu, camera: u64) -> R<()> {
+    let camera = camera as u32;
+    gvcall(c, camera, CAMERA_VTABLE, CAMERA_SLOT_BEGIN, &[camera])?;
+    Ok(())
+}
+
+/// `k` and `c` of the fit `level = c + k * squared distance` between the two planes.
+fn depth_fit(near: FpuF32, far: FpuF32, limits: [FpuF32; 2]) -> (FpuF32, FpuF32) {
+    let near2 = near * near;
+    let far2 = far * far;
+    let two_near2 = near2 + near2;
+    let k = (limits[0] - limits[1]).div((far2 + far2) - two_near2);
+    (k, limits[1] - k * two_near2)
 }
 
 // --- GameModule_RenderFogParticles (0x22c708). ------------------------------------------------

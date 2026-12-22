@@ -62,6 +62,7 @@ pub mod module_requests;
 pub mod nash_culling;
 pub mod overlay_request;
 pub mod racestate;
+pub mod render_passes;
 pub mod section_queue;
 pub mod sectionman;
 pub mod ssxapp;
@@ -127,6 +128,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         module_requests::TYPED,
         overlay_request::TYPED,
         racestate::TYPED,
+        render_passes::TYPED,
         section_queue::TYPED,
         sectionman::TYPED,
         ssxapp::TYPED,

@@ -1021,7 +1021,7 @@ mod tests {
     const GATE: u32 = DATA + 0x5000;
     const COUNTER: u32 = DATA + 0x5004;
     const SC_BITS: u32 = DATA + 0x5008;
-    const MAGIC: u32 = 0x5d00_0002;
+    const MAGIC: u32 = 0x5d00_0003;
     /// The memory the faked allocator hands out (0x40 bytes a call).
     const ALLOC_MEM: u32 = DATA + 0x8000;
     /// The list, the sequences (0x100 apart), the trigger nodes (0x10 apart), the sample buffer,
