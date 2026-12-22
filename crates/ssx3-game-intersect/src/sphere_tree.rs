@@ -1,0 +1,394 @@
+//! Rider collision spheres follow bone translations. World-object sphere trees
+//! instead combine a definition's offset and radius with a position and scale.
+
+use crate::abi;
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::cpu::reg::{V0, V1};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::vu0::{Src, Vu0};
+use ssx3_ee_rt::Cpu;
+
+// RiderSphereTree. A bone transform consists of a position and a quaternion.
+const BONES: u32 = 0;
+const ROOT_POSITION: u32 = 0x10;
+const ROOT_BONE: u32 = 0x24;
+const BONE_28: u32 = 0x28;
+const COUNT: u32 = 0x2c;
+const SPHERES: u32 = 0x30;
+const SPHERE_STRIDE: u32 = 0x20;
+const SPHERE_BONE: u32 = 0x14;
+const BONE_STRIDE: u32 = 0x20;
+
+fn rider_sphere_tree_ctor(c: &mut Cpu, tree: Addr) {
+    tree.off(ROOT_BONE).write_u32(c, u32::MAX);
+    tree.off(BONE_28).write_u32(c, u32::MAX);
+}
+
+fn a_rider_sphere_tree_ctor(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    rider_sphere_tree_ctor(c, Addr(this as u32));
+    abi::set_reg(c, V0, this);
+    abi::set_reg(c, V1, u64::MAX);
+    abi::ret(c);
+}
+
+struct BoneUpdate {
+    root: Addr,
+    position: Vec4,
+    last: Option<Vec4>,
+}
+
+/// Read each bone after the preceding position store. A quadword store rounds
+/// down to a 16-byte boundary and can overwrite the count or root index.
+fn rider_sphere_tree_update_from_bones(c: &mut Cpu, tree: Addr) -> BoneUpdate {
+    let mut copied = 0u32;
+    let mut last = None;
+    while (copied as i32) < tree.off(COUNT).read_u32(c) as i32 {
+        let sphere = tree.off(SPHERES).off(copied.wrapping_mul(SPHERE_STRIDE));
+        let index = sphere.off(SPHERE_BONE).read_u32(c);
+        let bones = Addr(tree.off(BONES).read_u32(c));
+        let position = bones.off(index.wrapping_mul(BONE_STRIDE)).read_vec4(c);
+        sphere.write_vec4(c, position);
+        last = Some(position);
+        copied += 1;
+    }
+
+    // The root is copied even for an empty tree and for index -1.
+    let index = tree.off(ROOT_BONE).read_u32(c);
+    let bones = Addr(tree.off(BONES).read_u32(c));
+    let root = bones.off(index.wrapping_mul(BONE_STRIDE));
+    let position = root.read_vec4(c);
+    tree.off(ROOT_POSITION).write_vec4(c, position);
+    BoneUpdate {
+        root,
+        position,
+        last,
+    }
+}
+
+fn a_rider_sphere_tree_update_from_bones(c: &mut Cpu) {
+    let tree = Addr(abi::arg(c, 0));
+    let update = rider_sphere_tree_update_from_bones(c, tree);
+    // The root address replaces only the low half of the last position copy.
+    if let Some(last) = update.last {
+        abi::set_gpr128(c, V0, last.to_bits());
+    }
+    abi::set_ret(c, update.root.0);
+    abi::set_gpr128(c, V1, update.position.to_bits());
+    abi::ret(c);
+}
+
+// SphereTree and its shared definition.
+const POSITION: u32 = 0x80;
+const SCALE: u32 = 0x90;
+const DEFINITION: u32 = 0x98;
+const OFFSET: u32 = 0x14;
+const RADIUS_PTR: u32 = 0x20;
+
+fn sphere_tree_get_radius(c: &mut Cpu, tree: Addr) -> (FpuF32, Addr, Addr) {
+    let definition = Addr(tree.off(DEFINITION).read_u32(c));
+    let scale = tree.off(SCALE).read_fpu(c);
+    let radius = Addr(definition.off(RADIUS_PTR).read_u32(c));
+    (radius.read_fpu(c) * scale, radius, definition)
+}
+
+fn a_sphere_tree_get_radius(c: &mut Cpu) {
+    let tree = Addr(abi::arg(c, 0));
+    let (scaled, radius, definition) = sphere_tree_get_radius(c, tree);
+    abi::set_ret(c, radius.0);
+    abi::set_word(c, V1, definition.0);
+    abi::set_fret(c, scaled);
+    abi::ret(c);
+}
+
+/// Add all four lanes on VU0. Context saves observe both operands and the
+/// sum, as well as status and the read-only MAC flags.
+fn add_position(vu: &mut dyn Vu0, base: Vec4, delta: Vec4) -> Vec4 {
+    vu.set_vf(3, [base.x.0, base.y.0, base.z.0, base.w.0]);
+    vu.set_vf(4, [delta.x.0, delta.y.0, delta.z.0, delta.w.0]);
+    vu.add(0b1111, 5, 3, Src::Vec(4));
+    let [x, y, z, w] = vu.vf(5);
+    Vec4 {
+        x: VuF32(x),
+        y: VuF32(y),
+        z: VuF32(z),
+        w: VuF32(w),
+    }
+}
+
+fn sphere_tree_set_position(c: &mut Cpu, tree: Addr, input: Addr) -> Vec4 {
+    let definition = Addr(tree.off(DEFINITION).read_u32(c));
+    let xyz = definition.off(OFFSET);
+    let offset = Vec4 {
+        x: xyz.read_f32(c),
+        y: xyz.off(4).read_f32(c),
+        z: xyz.off(8).read_f32(c),
+        w: VuF32::ONE,
+    };
+    let position = input.read_vec4(c);
+    let sum = add_position(c.vu0(), offset, position);
+    tree.off(POSITION).write_vec4(c, sum);
+    sum
+}
+
+fn a_sphere_tree_set_position(c: &mut Cpu) {
+    let tree = Addr(abi::arg(c, 0));
+    let input = Addr(abi::arg(c, 1));
+    let sum = sphere_tree_set_position(c, tree, input);
+    abi::set_gpr128(c, V0, sum.to_bits());
+    abi::ret(c);
+}
+
+fn sphere_tree_translate(c: &mut Cpu, tree: Addr, delta: Addr) {
+    let position = tree.off(POSITION);
+    let current = position.read_vec4(c);
+    let movement = delta.read_vec4(c);
+    let sum = add_position(c.vu0(), current, movement);
+    position.write_vec4(c, sum);
+}
+
+fn a_sphere_tree_translate(c: &mut Cpu) {
+    let tree = Addr(abi::arg(c, 0));
+    let delta = Addr(abi::arg(c, 1));
+    sphere_tree_translate(c, tree, delta);
+    abi::ret(c);
+}
+
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0032_9910,
+        a_rider_sphere_tree_ctor,
+        "RiderSphereTree_ctor",
+    ),
+    (
+        0x0032_9ae0,
+        a_rider_sphere_tree_update_from_bones,
+        "RiderSphereTree_UpdateFromBones",
+    ),
+    (
+        0x0032_c590,
+        a_sphere_tree_get_radius,
+        "SphereTree_GetRadius",
+    ),
+    (
+        0x0032_c5e0,
+        a_sphere_tree_set_position,
+        "SphereTree_SetPosition",
+    ),
+    (0x0032_c630, a_sphere_tree_translate, "SphereTree_Translate"),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::difftest::{self, fakes, Rng, DATA};
+    use crate::ssx3_ee::s10;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, RA, SP};
+
+    const TREE: u32 = DATA + 0x32_9940;
+    const TRANSFORMS: u32 = TREE + 0x200;
+    const DEF: u32 = TREE + 0x300;
+    const INPUT: u32 = TREE + 0x400;
+    const JOURNAL: u32 = TREE + 0x800;
+
+    fn setup(c: &mut Cpu, seed: u32, entry: u32, tree: u32) -> Rng {
+        let mut r = fakes::machine(c, seed, entry as u64, 0);
+        c.pc = entry;
+        c.g[A0][0] = 0xface_600d_0000_0000 | u64::from(tree);
+        c.g[SP][1] = 0xfeed_8765_0123_4321;
+        // Dirty the root, all child destinations and the surrounding words.
+        difftest::fill(c, &mut r, TREE, 0x110);
+        // machine scrambles both halves of the GPRs, FPRs, VF and ACC.
+        // Seed MAC via arithmetic because VI17 ignores control writes.
+        let saved = c.vu0().vf(31);
+        c.vu0().sub(0b1111, 31, 31, Src::Vec(31));
+        c.vu0().set_vf(31, saved);
+        for reg in (1..=16).chain([18, 20, 21, 22, 27]) {
+            c.vu0().write_ctrl(reg, r.next_u32());
+        }
+        r
+    }
+
+    fn run(c: &mut Cpu, f: GuestFn) {
+        let entry = c.pc;
+        f(c);
+        assert_eq!(c.pc, difftest::RA);
+        assert_eq!(c.g[SP][0], u64::from(difftest::SP));
+        for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+            let addr = JOURNAL + 16 * i as u32;
+            c.sd(addr, c.g[reg][0]);
+            c.sd(addr + 8, c.g[reg][1]);
+        }
+        c.bus.write32(JOURNAL + 0x90, c.pc);
+        if entry == 0x0032_c590 {
+            c.bus.write32(JOURNAL + 0x94, c.f[0]);
+        }
+        for reg in 1..32 {
+            let vf = c.vu0().vf(reg);
+            difftest::put_words(c, JOURNAL + 0x100 + 16 * reg as u32, &vf);
+        }
+        let acc = c.vu0().acc();
+        difftest::put_words(c, JOURNAL + 0x300, &acc);
+        for reg in (1..=23).chain([27]) {
+            let bits = c.vu0().read_ctrl(reg);
+            c.bus.write32(JOURNAL + 0x310 + 4 * reg, bits);
+        }
+    }
+
+    // No branches. Both fields start dirty and the whole incoming pointer is returned.
+    #[test]
+    fn rider_sphere_tree_ctor_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s10::f_00329910__generated),
+            |c| run(c, a_rider_sphere_tree_ctor),
+            8,
+            &|c, seed| {
+                let alias = if seed & 1 == 0 { 0 } else { 0xa000_0000 };
+                setup(c, seed, 0x0032_9910, TREE | alias);
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+
+    // Negative, zero, one and multiple spheres. Last-copy high bits survive
+    // only when the loop runs. Exercise index -1 in both the root and a child.
+    #[test]
+    fn rider_sphere_tree_update_from_bones_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s10::f_00329ae0__generated),
+            |c| run(c, a_rider_sphere_tree_update_from_bones),
+            32,
+            &|c, seed| {
+                // Start with a positive count so a reversed comparison exits immediately.
+                let mode = (seed + 4) % 8;
+                let tree = if mode >= 6 { TREE + 12 } else { TREE };
+                let alias = if seed & 8 == 0 { 0 } else { 0xa000_0000 };
+                setup(c, seed, 0x0032_9ae0, tree | alias);
+                let count = [u32::MAX, 0, 1, 3, 4, 3, 3, 1][mode as usize];
+                // Bounded values on either side of count, including the dirty first position.
+                c.bus.write32(tree + 0x28, 2);
+                c.bus.write32(tree + 0x30, 3);
+                let root = [0, -1, 2, -1, 1, 1, 1, 1][mode as usize];
+                // Sphere 0 replaces the source of sphere 1, which in turn
+                // replaces the source of the last sphere and the root.
+                let transforms = if mode == 5 { TREE + 0x30 } else { TRANSFORMS };
+                c.bus.write32(tree, transforms | alias);
+                c.bus.write32(tree + 0x24, root as u32);
+                c.bus.write32(tree + 0x2c, count);
+                for (i, index) in [2, 0, 1, -1].into_iter().enumerate() {
+                    c.bus.write32(tree + 0x44 + 0x20 * i as u32, index as u32);
+                }
+                if mode >= 6 {
+                    // The first position store covers root and count, shortening
+                    // the loop to one sphere or extending it from one to three.
+                    c.bus.write32(TRANSFORMS + 0x40, u32::MAX);
+                    c.bus
+                        .write32(TRANSFORMS + 0x48, if mode == 6 { 1 } else { 3 });
+                }
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+
+    // Straight-line COP1 multiply. Sign-extend each pointer independently.
+    // The radius can share storage with the scale.
+    #[test]
+    fn sphere_tree_get_radius_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s10::f_0032c590__generated),
+            |c| run(c, a_sphere_tree_get_radius),
+            32,
+            &|c, seed| {
+                let mut r = setup(c, seed, 0x0032_c590, TREE);
+                let def = if seed & 1 == 0 {
+                    DEF
+                } else {
+                    DEF | 0xa000_0000
+                };
+                let radius = if seed & 4 == 0 { INPUT } else { TREE + 0x90 };
+                let alias = if seed & 2 == 0 { 0 } else { 0x8000_0000 };
+                c.bus.write32(TREE + 0x98, def);
+                c.bus.write32(DEF + 0x20, radius | alias);
+                let (scale, value) = match seed / 8 {
+                    0 => (0xbf40_0000, 0x4050_0000),
+                    1 => (0x8000_0000, 0x0000_0001),
+                    2 => (0x4000_0000, 0xffff_ffff),
+                    _ => (r.edge_f32(), r.edge_f32()),
+                };
+                c.bus.write32(TREE + 0x90, scale);
+                c.bus.write32(radius, value);
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+
+    fn vectors(r: &mut Rng, mode: u32) -> ([u32; 4], [u32; 4]) {
+        match mode % 4 {
+            0 => (
+                [0x3f80_0000, 0xc000_0000, 0x4060_0000, 0xbf00_0000],
+                [0xbf80_0000, 0x3f00_0000, 0xc060_0000, 0x40a0_0000],
+            ),
+            1 => (
+                [0x8000_0000, 1, 0x7fff_ffff, 0xffff_ffff],
+                [0x8000_0000, 0x8000_0001, 0x7fff_ffff, 0xffff_ffff],
+            ),
+            2 => (
+                std::array::from_fn(|_| r.edge_f32()),
+                std::array::from_fn(|_| r.edge_f32()),
+            ),
+            _ => (
+                std::array::from_fn(|_| r.f32(100.0)),
+                std::array::from_fn(|_| r.f32(100.0)),
+            ),
+        }
+    }
+
+    // All four alias combinations of offset and input with the destination.
+    // The fourth offset lane is a literal +1 even when adjacent RAM differs.
+    #[test]
+    fn sphere_tree_set_position_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s10::f_0032c5e0__generated),
+            |c| run(c, a_sphere_tree_set_position),
+            32,
+            &|c, seed| {
+                let mut r = setup(c, seed, 0x0032_c5e0, TREE);
+                let def = if seed & 1 == 0 { DEF } else { TREE + 0x6c };
+                let input = if seed & 2 == 0 { INPUT } else { TREE + 0x80 };
+                let (offset, position) = vectors(&mut r, seed / 4);
+                c.bus.write32(TREE + 0x98, def);
+                difftest::put_words(c, def + 0x14, &offset);
+                difftest::put_words(c, input, &position);
+                c.g[A1][0] = 0xabcd_9876_0000_0000 | u64::from(input);
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+
+    // No branches. Test a separate displacement and self-add, including
+    // cancellation, negative zero, denormals and saturated lanes.
+    #[test]
+    fn sphere_tree_translate_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s10::f_0032c630__generated),
+            |c| run(c, a_sphere_tree_translate),
+            24,
+            &|c, seed| {
+                let mut r = setup(c, seed, 0x0032_c630, TREE);
+                let delta = if seed & 1 == 0 { INPUT } else { TREE + 0x80 };
+                let (current, movement) = vectors(&mut r, seed / 2);
+                difftest::put_words(c, delta, &movement);
+                difftest::put_words(c, TREE + 0x80, &current);
+                c.g[A1][0] = 0x8765_abcd_0000_0000 | u64::from(delta);
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+}

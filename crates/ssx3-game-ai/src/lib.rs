@@ -98,6 +98,7 @@ pub mod rider_6;
 pub mod rider_7;
 pub mod rider_8;
 pub mod rider_9;
+pub mod rider_orientation;
 pub mod ridermetrix;
 pub mod ridermetrix_2;
 pub mod ridermetrix_3;
@@ -198,6 +199,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         rider_7::TYPED,
         rider_8::TYPED,
         rider_9::TYPED,
+        rider_orientation::TYPED,
         ridermetrix::TYPED,
         ridermetrix_2::TYPED,
         ridermetrix_3::TYPED,
