@@ -17,6 +17,7 @@ mod mbtowc;
 mod soft;
 #[cfg(test)]
 mod tests;
+pub mod wide;
 
 /// How `_mbtowc_r` decodes the literal runs of a format (from the reent's locale name).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
