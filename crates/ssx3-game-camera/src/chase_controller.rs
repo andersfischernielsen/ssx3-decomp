@@ -676,11 +676,16 @@ mod tests {
         fakes::boundary_mapped(
             |c| run(c, s01::f_00162060__generated),
             |c| run(c, a_set_override_algorithm),
-            60,
+            75,
             &|c, seed| {
                 setup(c, 0x162060, seed);
                 let case = seed / 5;
-                let script = if case % 4 == 3 { 0x5d } else { 0x3c };
+                // Only the low half of the wide id equals the timed script.
+                let script = match case {
+                    14 => 0x8000_005d,
+                    _ if case % 4 == 3 => 0x5d,
+                    _ => 0x3c,
+                };
                 c.bus.write32(CTL + 0x30, 0x8000_0100 | case % 4);
                 c.bus.write32(CTL + 0x2c, script);
                 c.bus.write32(CTL + 0x24, 0x8123_4567);
@@ -719,8 +724,16 @@ mod tests {
         slot(c, table + 0x10, -0x6c0, 0x140910, false);
         c.bus.write32(CHANGE, case % 2);
         let default = case % 3 == 0;
-        c.bus
-            .write32(CTL + 0x1c, if case % 3 == 2 { 0x3d } else { 0x80 });
+        c.bus.write32(
+            CTL + 0x1c,
+            if case == 12 {
+                0x8000_003d
+            } else if case % 3 == 2 {
+                0x3d
+            } else {
+                0x80
+            },
+        );
         c.bus
             .write32(CTL + 0x18, if case % 3 == 1 { 0x4a } else { 0x8000_0041 });
         let (spoke, state, v, factor, switch) = match case {
@@ -767,7 +780,7 @@ mod tests {
         fakes::boundary_mapped(
             |c| run(c, s01::f_00161ab0__generated),
             |c| run(c, a_update_auto_mode),
-            140,
+            182,
             &|c, seed| auto_setup(c, seed / 14, seed % 14),
             // The reference alone calls the target adapter for the stack
             // result. Both sides call the real rider interface slot.
@@ -816,11 +829,18 @@ mod tests {
                 4 => 10,
                 7 => u32::MAX,
                 8 => 9,
+                18 => 0x1_0001,
                 _ => 1,
             },
         );
-        c.bus
-            .write32(race + 0x484, u32::from(!matches!(case, 9 | 10)));
+        c.bus.write32(
+            race + 0x484,
+            match case {
+                9 | 10 => 0,
+                19 => 0x1_0000,
+                _ => 1,
+            },
+        );
         c.bus.write32(CTL + 8, ALGORITHMS);
         c.bus.write32(ALGORITHMS, HEAD);
         let delta = [0, -8, 12][(case % 3) as usize];
@@ -829,7 +849,7 @@ mod tests {
         let head = [0.75f32, 1.25, 1.75, 0.374_023_44, -2.0, 1.0][(case % 6) as usize];
         let fading = [0.25f32, -0.25, 0.75, 1.75, 2.0, -2.0, 1.0, 0.1][(case % 8) as usize];
         let count = match case {
-            2 | 4 | 11 => 1,
+            2 | 4 | 11 | 20 => 1,
             6 | 7 | 14 => 2,
             _ => 3,
         };
@@ -847,14 +867,25 @@ mod tests {
             c.bus.write32(node + 0xc, 0x8976_5432);
             c.bus
                 .write32(node + 0x14, if i + 1 < count { next } else { 0 });
-            c.bus
-                .write32(algo + 0xc, if i == 1 && case == 6 { 0x4a } else { 0x3c });
+            c.bus.write32(
+                algo + 0xc,
+                match (i, case) {
+                    (1, 6) => 0x4a,
+                    (1, 18) => 0x8000_004a,
+                    _ => 0x3c,
+                },
+            );
             c.bus.write32(algo + 0x10, METHODS);
             // When Remove preserves v0, the old algorithm itself becomes
             // the next node. Give it a live algorithm and a terminating link.
             c.bus.write32(algo, ALGO);
             c.bus.write32(algo + 4, 0.75f32.to_bits());
             c.bus.write32(algo + 0x14, 0);
+        }
+        if case == 20 {
+            // At 1 + rate, subtracting the rate rounds one bit below one.
+            c.bus.write32(HEAD + 4, 0x3fa6_6666);
+            c.bus.write32(HEAD + 8, 0x3e99_999a);
         }
         c.bus.write32(CHANGE, u32::from(case == 11));
         let calls = if frozen { 0 } else { count as u32 + 1 };
@@ -873,7 +904,7 @@ mod tests {
         fakes::boundary_mapped(
             |c| run(c, s01::f_00161bb8__generated),
             |c| run(c, a_chase_cam_controller_update),
-            17 * 18,
+            17 * 21,
             &|c, seed| update_setup(c, seed / 17, seed % 17),
             fakes::kernel_map,
             &[],

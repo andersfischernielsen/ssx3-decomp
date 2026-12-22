@@ -252,7 +252,7 @@ mod tests {
             c.bus.write32(camera + 0xb4, 0x17_0000 + call);
             if call == 1 {
                 match c.bus.read32(SHAPE) {
-                    4 => c.bus.write32(MANAGER + 0x10, 1),
+                    4 | 14 => c.bus.write32(MANAGER + 0x10, 1),
                     5 => {
                         c.bus.write32(MANAGER + 0x10, 3);
                         c.bus.write32(MANAGER + 8, ALTERNATE);
@@ -357,7 +357,7 @@ mod tests {
         );
 
         // Initial count and calls after callbacks or events have run.
-        let shapes: [(u32, u32); 14] = [
+        let shapes: [(u32, u32); 15] = [
             (3, 3),
             (0, 0),
             (1, 1),
@@ -372,6 +372,7 @@ mod tests {
             (0x8000_0001, 2), // sign-extended count, matched on the second iteration
             (3, 3),           // event changes the slot after its pointer was loaded
             (2, 2),           // sign-extended receiver and vtable
+            (0x1_0000, 1),    // a nonzero count with a zero low half, then shrink
         ];
         let cases: Vec<_> = shapes
             .into_iter()

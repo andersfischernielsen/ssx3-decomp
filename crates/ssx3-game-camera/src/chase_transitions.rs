@@ -438,7 +438,16 @@ mod tests {
         c.bus.write32(CAMERA + 0x30, OBJECT);
         c.bus.write32(OBJECT, TABLE);
         c.bus.write32(OBJECT + 4, RIDER);
-        let shape = seed / 8 % 16;
+        let shape = seed / 8 % 18;
+        if shape == 17 {
+            // Also pass through an adjusted receiver. Use the original
+            // getter at the original slot, with a separate test table.
+            let table = OBJECT + 0x100;
+            c.bus.write32(OBJECT, table);
+            c.bus.write32(OBJECT + 0x14, RIDER);
+            c.bus.write16(table + 0x48, 16);
+            c.bus.write32(table + 0x4c, 0x0015_f668);
+        }
         let normal_z = match shape {
             8 => 0.125f32,
             9 => 0.25,
@@ -472,8 +481,16 @@ mod tests {
         c.bus.write32(GAME_GP - 0x6aec, 0.125f32.to_bits());
         c.bus.write32(state + 0x44, speed.to_bits());
         put_vec(c, state + 0x20, velocity.map(f32::to_bits));
-        c.bus
-            .write32(state + 0x60, if shape < 2 { 0 } else { 0x8000_0007 });
+        c.bus.write32(
+            state + 0x60,
+            if shape < 2 {
+                0
+            } else if shape == 16 {
+                0x1_0000
+            } else {
+                0x8000_0007
+            },
+        );
         c.bus.write32(
             CAMERA + 0x2d4,
             if matches!(shape, 1 | 2) {
@@ -490,7 +507,11 @@ mod tests {
                 0
             },
         );
-        let frame: u32 = if shape == 12 { 7 } else { 1000 };
+        let frame: u32 = match shape {
+            12 => 7,
+            16 => 0x1_0000,
+            _ => 1000,
+        };
         let elapsed = match shape {
             3 | 14 => 30,
             4 | 12 => 31,
@@ -532,7 +553,7 @@ mod tests {
         fakes::boundary_mapped(
             |c| run(c, s01::f_00162a20__generated),
             |c| run(c, a_update_air_transitions),
-            16 * 8,
+            18 * 8,
             &air_setup,
             |_, r| {
                 if r[0] == 0x0015_f668 {

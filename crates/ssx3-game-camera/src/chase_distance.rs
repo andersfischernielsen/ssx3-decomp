@@ -600,8 +600,10 @@ mod tests {
         };
         float(c, ALGO, -1.5);
         float(c, ALGO + 0x1dc, 1.125);
-        c.bus
-            .write32(state + 0x40, [0, 1, 2, 0xffff_ffff, 0][shape as usize]);
+        c.bus.write32(
+            state + 0x40,
+            [0, 1, 2, 0xffff_ffff, 0, 0x8000_0001][shape as usize],
+        );
         float(c, state + 0x44, -2305.0);
         float(c, state + 0x4c, 0.625);
         c.f[15] = 0.8125_f32.to_bits();
@@ -614,7 +616,7 @@ mod tests {
             0x0016_33b0,
             s01::f_001633b0__generated,
             a_apply_fov,
-            5,
+            6,
             fov_inputs,
         );
     }

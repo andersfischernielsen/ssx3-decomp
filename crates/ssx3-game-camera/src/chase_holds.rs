@@ -564,7 +564,9 @@ mod tests {
         }
         c.bus.write32(
             rider + 0x5c,
-            if matches!(shape, 0 | 8) {
+            if shape == 11 {
+                0x1_0000
+            } else if matches!(shape, 0 | 8) {
                 0x8000_0003
             } else {
                 0
@@ -578,7 +580,7 @@ mod tests {
             0x0016_3450,
             s01::f_00163450__generated,
             a_apply_handplant_hold,
-            11,
+            12,
             plant_setup,
         );
     }
@@ -627,6 +629,11 @@ mod tests {
             }
             3 => put(c, 0x004f_f160, [0.25, 0.375, -1.0, 2.0]),
             4 => c.bus.write32(ALGO + 0x214, 0),
+            6 => {
+                // The squared length is positive even with a zero Y product.
+                put(c, ALGO + 0x40, [1.0, 3.0, 3.0, 0.75]);
+                put(c, 0x004f_f160, [0.0, 0.0, 1.0, 0.0]);
+            }
             5 => {
                 // VF6.yzw and the products in VF4 are overwritten after
                 // normalization. Widening its X-only MADDA or MADD would
@@ -647,7 +654,7 @@ mod tests {
             0x0016_41c0,
             s01::f_001641c0__generated,
             a_apply_rail_pullback,
-            12,
+            14,
             pull_setup,
         );
     }
@@ -682,7 +689,9 @@ mod tests {
             31 => (3, 0, 0.375), // capture into rider position
             32 => (2, 0, 1.0),   // zero blended displacement
             33 => (2, 1, 0.875), // release on the first step
-            _ => (2, 0, 0.5),    // position aliases look-at
+            34 => (2, 0, 0.5),   // position aliases look-at
+            35 => (2, 3, 0.5),
+            _ => (2, 4, 0.5),
         };
         let rider = match shape {
             31 => ALGO + 0x190,
@@ -698,10 +707,26 @@ mod tests {
             _ => 8.0,
         };
         c.bus.write32(rider + 0x44, speed.to_bits());
-        c.bus
-            .write32(rider + 0x60, if condition == 3 { 0x8000_0001 } else { 0 });
-        c.bus
-            .write32(rider + 0x5c, if condition == 4 { 7 } else { 0 });
+        c.bus.write32(
+            rider + 0x60,
+            if shape == 35 {
+                0x8000_0000
+            } else if condition == 3 {
+                0x8000_0001
+            } else {
+                0
+            },
+        );
+        c.bus.write32(
+            rider + 0x5c,
+            if shape == 36 {
+                0x1_0000
+            } else if condition == 4 {
+                7
+            } else {
+                0
+            },
+        );
         c.bus.write32(ALGO + 0x300, phase);
         c.bus.write32(ALGO + 0x248, weight.to_bits());
         let offset = if shape == 32 {
@@ -723,7 +748,7 @@ mod tests {
             0x0016_43a8,
             s01::f_001643a8__generated,
             a_apply_low_speed_hold,
-            35,
+            37,
             low_setup,
         );
     }
@@ -773,11 +798,20 @@ mod tests {
         let speed = match shape / 2 {
             0 => 0.0f32,
             1 => -1.5,
+            7 => 0.5,
             _ => 3.0,
         };
         c.bus.write32(rider + 0x44, speed.to_bits());
-        c.bus
-            .write32(rider + 0x64, if shape & 1 == 0 { 0 } else { 0x8000_0021 });
+        c.bus.write32(
+            rider + 0x64,
+            if shape == 12 {
+                0x1_0000
+            } else if shape & 1 == 0 {
+                0
+            } else {
+                0x8000_0021
+            },
+        );
         let keep = if shape / 2 == 4 { 0.173 } else { 0.0625 };
         c.f[12..14].copy_from_slice(&[1.125f32, keep].map(f32::to_bits));
     }
@@ -790,7 +824,7 @@ mod tests {
             0x0016_46a0,
             s01::f_001646a0__generated,
             a_apply_rail_align,
-            12,
+            16,
             align_setup,
         );
     }

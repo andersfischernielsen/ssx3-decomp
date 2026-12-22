@@ -491,14 +491,14 @@ pub(crate) mod tests {
     const VELOCITY: u32 = GATE + 0x8000;
 
     fn journal(c: &mut Cpu, at: u32) {
-        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3, V0, V1, SP, RA]
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3, V0, V1, AT, SP, RA]
             .into_iter()
             .enumerate()
         {
             c.bus.write128(at + i as u32 * 16, abi::gpr128(c, reg));
         }
-        for i in [0, 12, 13, 14, 15, 16, 17, 18, 19] {
-            c.bus.write32(at + 0xc0 + 4 * i as u32, c.f[i]);
+        for i in 0..20 {
+            c.bus.write32(at + 0xd0 + 4 * i as u32, c.f[i]);
         }
         c.bus.write32(at + 0x120, c.fcr31);
         c.bus.write32(at + 0x124, c.pc);
@@ -701,6 +701,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn original_rate_preserves_coefficient_bits() {
+        let mut c = fresh();
+        tick::set_for_test(&mut c, 60);
+        // No multiply or host powf on the original path, including EE
+        // words that host arithmetic would flush or treat as NaNs.
+        for bits in [1, 0x7f80_0001, 0x8000_0000, 0x3f40_0000] {
+            assert_eq!(per_tick_factor(&mut c, FpuF32(bits)).0, bits);
+            assert_eq!(per_tick_step(&mut c, FpuF32(bits)).0, bits);
+        }
+    }
+
+    #[test]
     fn hips_matches_rider_get_hips_position() {
         for index in [0, 1, 7, 19] {
             let mut c = fresh();
@@ -806,7 +818,7 @@ pub(crate) mod tests {
             0x166640,
             s02::f_00166640__generated,
             a_compute_angles,
-            11,
+            13,
             |shape| if shape < 3 { 1 } else { 2 },
             |c, shape| {
                 let [x, y] = [
@@ -821,6 +833,10 @@ pub(crate) mod tests {
                     [-3., 4.],
                     [3., -4.],
                     [-3., -4.],
+                    // Saturation of the squared length puts the quotient
+                    // below -1 in both halves of the circle.
+                    [-1e25, 1.],
+                    [-1e25, -1.],
                 ][shape as usize];
                 put_vec(c, ALGO + LOOK, [x, y, 2.5, 1.].map(f32::to_bits));
                 put_vec(c, ALGO + EYE, [0, 0, 0, ONE.0]);
@@ -871,10 +887,21 @@ pub(crate) mod tests {
                 put_vec(c, VELOCITY + 16, [speed.to_bits(), 0, 0, 0]);
                 c.bus.write128(VELOCITY, u128::MAX);
                 c.bus.write32(ALGO + PRESET, 0);
-                c.bus.write32(ALGO + REQUEST, u32::from(shape != 0));
+                c.bus.write32(
+                    ALGO + REQUEST,
+                    if shape == 1 {
+                        0x1_0000
+                    } else {
+                        u32::from(shape != 0)
+                    },
+                );
                 c.bus.write32(
                     ALGO + LAST_REQUEST,
-                    u32::from(matches!(shape, 2 | 3 | 6 | 9)),
+                    if shape == 2 {
+                        0x1_0000
+                    } else {
+                        u32::from(matches!(shape, 3 | 6 | 9))
+                    },
                 );
                 for i in 0..4 {
                     c.bus
