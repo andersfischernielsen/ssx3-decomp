@@ -20,6 +20,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1393,6 +1394,7 @@ const NEW_ARRAY: u32 = 0x0031_7e30;
 const FREE_BLOCK: u32 = 0x0031_7e98;
 const WIDE_TO_ASCII: u32 = 0x002c_2580;
 const BX_STRING_CTOR4: u32 = 0x0031_84e8;
+#[cfg(all(test, feature = "ee-reference"))]
 const SPRINTF: u32 = 0x0041_7828;
 const GET_FONT: u32 = 0x003a_04f0;
 const MEASURE_ASCII: u32 = 0x0039_1fb0;
@@ -1411,6 +1413,26 @@ const STRINGS_GP: i32 = -0x848;
 const STRINGS_MANAGER: u32 = 0x8c;
 const STRINGS_VTABLE: u32 = 4;
 const STRINGS_SLOT_GET: u32 = 0x20;
+
+/// The text `sprintf(buffer, "String %08x", id)` made for a locale string that is missing
+/// (`FORMAT_STRING_ID`), formatted by the owned printf engine into a Rust value and lent,
+/// NUL-terminated, on `0x40` bytes of scratch (the old frame's buffer) to the one register-level
+/// callee that reads it. The private `sprintf` call is gone; nothing of the scratch is read back.
+fn with_missing_string_text<T>(
+    c: &mut Cpu,
+    id: u64,
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
+    let mut text = sprintf_guest_format(c, FORMAT_STRING_ID, &[Arg::Int(u64::from(id as u32))]);
+    text.push(0);
+    let size = (text.len() as u32).max(0x40);
+    with_stack(c, size, |c, buffer| {
+        for (i, byte) in text.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), u64::from(*byte));
+        }
+        f(c, buffer)
+    })
+}
 
 /// A wide string copied to a freshly allocated ASCII buffer, handed to `cBXString(dst, buf)` and
 /// freed. `reload` is the info record whose word `+4` the old body read again after the
@@ -1465,8 +1487,7 @@ pub fn popup_confirm_desc_to_string(c: &mut Cpu, dst: u64, info: u64) -> Flow {
                 ascii_string_from_wide(c, dst, found, ALLOC_NAME_DESC, None)?;
             } else {
                 let id = rd(c, info, 4);
-                with_stack(c, 0x40, |c, text| {
-                    call(c, SPRINTF, &[sx(text), sx(FORMAT_STRING_ID), id])?;
+                with_missing_string_text(c, id, |c, text| {
                     call(c, BX_STRING_CTOR4, &[dst, sx(text)])
                 })?;
             }
@@ -1618,9 +1639,8 @@ pub fn popup_confirm_measure_desc(c: &mut Cpu, text: u64, info: u64, out: u64) -
             if found != 0 {
                 measure_font(c, text, Measured::Value(found), out, MEASURE_WIDE)
             } else {
-                with_stack(c, 0x40, |c, buffer| {
-                    let id = rd(c, info, 4);
-                    call(c, SPRINTF, &[sx(buffer), sx(FORMAT_STRING_ID), id])?;
+                let id = rd(c, info, 4);
+                with_missing_string_text(c, id, |c, buffer| {
                     measure_font(c, text, Measured::Value(sx(buffer)), out, MEASURE_ASCII)
                 })
             }
@@ -1902,8 +1922,7 @@ pub fn popup_confirm_measure_desc_box(
                 true
             } else {
                 let id = rd(c, info, 4);
-                with_stack(c, 0x40, |c, buffer| {
-                    call(c, SPRINTF, &[sx(buffer), sx(FORMAT_STRING_ID), id])?;
+                with_missing_string_text(c, id, |c, buffer| {
                     call(c, GET_TEXT_BOX_SIZE, &[this, text, sx(buffer), size])
                 })?;
                 false
@@ -2107,8 +2126,7 @@ pub fn popup_confirm_get_desc_line_wrap_size(c: &mut Cpu, this: u64, msg: u64, o
                 call(c, GET_MESSAGE_LINE_WRAP_SIZE_W, &[this, text, found, out])?;
             } else {
                 let id = rd(c, msg, 4);
-                with_stack(c, 0x40, |c, buffer| {
-                    call(c, SPRINTF, &[sx(buffer), sx(FORMAT_STRING_ID), id])?;
+                with_missing_string_text(c, id, |c, buffer| {
                     let text = rd(c, this, pf::TEXT_74);
                     call(
                         c,
@@ -2343,8 +2361,7 @@ pub fn popup_confirm_set_wrapped_text(
                 true
             } else {
                 let id = rd(c, info, 4);
-                with_stack(c, 0x40, |c, buffer| {
-                    call(c, SPRINTF, &[sx(buffer), sx(FORMAT_STRING_ID), id])?;
+                with_missing_string_text(c, id, |c, buffer| {
                     call(c, SET_TEXT_MEASURED, &[this, text, sx(buffer), out])
                 })?;
                 false
@@ -3416,6 +3433,31 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFEPopupConfirm_ctor_2",
     ),
     (0x001d_deb8, popup_confirm_dtor_a, "cFEPopupConfirm_dtor"),
+    (
+        0x001c80e8,
+        popup_confirm_desc_to_string_a,
+        "cFEPopupConfirm_DescToString",
+    ),
+    (
+        0x001c8320,
+        popup_confirm_measure_desc_a,
+        "cFEPopupConfirm_MeasureDesc",
+    ),
+    (
+        0x001c8ef0,
+        popup_confirm_measure_desc_box_a,
+        "cFEPopupConfirm_MeasureDescBox",
+    ),
+    (
+        0x001c93b0,
+        popup_confirm_get_desc_line_wrap_size_a,
+        "cFEPopupConfirm_GetDescLineWrapSize",
+    ),
+    (
+        0x001c97e0,
+        popup_confirm_set_wrapped_text_a,
+        "cFEPopupConfirm_SetWrappedText",
+    ),
 ];
 
 #[cfg(test)]
@@ -4488,6 +4530,18 @@ mod tests {
         c.g[V0][0] = result;
     }
 
+    /// Entries whose old body formats (and hashes) private text on its own stack: the typed
+    /// side formats natively (`FindWidgets`' `Option%d`; the `String %08x` text of a missing
+    /// locale string in the description functions, lent to one callee).
+    const PRIVATE_TEXT_ENTRIES: [u32; 6] = [
+        0x001c_6230,
+        0x001c_80e8,
+        0x001c_8320,
+        0x001c_8ef0,
+        0x001c_93b0,
+        0x001c_97e0,
+    ];
+
     fn find_map(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
         let target = record[0] as u32;
         if (target == SPRINTF || target == STR_HASH) && stacky(record[1]) {
@@ -4520,6 +4574,22 @@ mod tests {
             }
             t if t == slot_fake(1, SLOT_SET_COLOUR) => words(c, 0, a[1], 4),
             t if t == slot_fake(1, SLOT_SET_SIZE) => words(c, 0, a[1], 2),
+            // The `String %08x` text of a missing locale string, lent on scratch below `sp`:
+            // its bytes (at most 15 and the NUL, then zeros) are what the callee consumes.
+            BX_STRING_CTOR4
+            | MEASURE_ASCII
+            | GET_TEXT_BOX_SIZE
+            | GET_MESSAGE_LINE_WRAP_SIZE
+            | SET_TEXT_MEASURED => {
+                let pointer = match target {
+                    BX_STRING_CTOR4 | MEASURE_ASCII => a[1],
+                    _ => a[2],
+                };
+                if stacky(pointer) && PRIVATE_TEXT_ENTRIES[1..].contains(&c.bus.read32(ENTRY_WORD))
+                {
+                    words(c, 0, pointer, 4);
+                }
+            }
             _ => {}
         }
     }
@@ -4671,7 +4741,7 @@ mod tests {
     // pointer arguments and the consumed `t0` in the RAM journal), answer from the scripted
     // table, clobber the caller-saved registers, and optionally unwind.
     fn fake(c: &mut Cpu, target: u32) {
-        if c.bus.read32(ENTRY_WORD) == 0x001c_6230
+        if PRIVATE_TEXT_ENTRIES.contains(&c.bus.read32(ENTRY_WORD))
             && (target == SPRINTF || target == STR_HASH)
             && stacky(c.g[A0][0])
         {
@@ -5497,7 +5567,7 @@ mod tests {
 
     #[test]
     fn t_001c80e8_cfepopupconfirmdesctostring() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c80e8__generated,
             popup_confirm_desc_to_string_a,
             0x001c_80e8,
@@ -5517,7 +5587,7 @@ mod tests {
 
     #[test]
     fn t_001c8320_cfepopupconfirmmeasuredesc() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c8320__generated,
             popup_confirm_measure_desc_a,
             0x001c_8320,
@@ -5607,7 +5677,7 @@ mod tests {
 
     #[test]
     fn t_001c8ef0_cfepopupconfirmmeasuredescbox() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c8ef0__generated,
             popup_confirm_measure_desc_box_a,
             0x001c_8ef0,
@@ -5637,7 +5707,7 @@ mod tests {
 
     #[test]
     fn t_001c93b0_cfepopupconfirmgetdesclinewrapsize() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c93b0__generated,
             popup_confirm_get_desc_line_wrap_size_a,
             0x001c_93b0,
@@ -5667,7 +5737,7 @@ mod tests {
 
     #[test]
     fn t_001c97e0_cfepopupconfirmsetwrappedtext() {
-        boundary(
+        boundary_find(
             ssx3_ee::s03::f_001c97e0__generated,
             popup_confirm_set_wrapped_text_a,
             0x001c_97e0,

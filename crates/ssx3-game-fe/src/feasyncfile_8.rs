@@ -13,6 +13,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 /// No function of this unit is installed yet.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
@@ -290,6 +291,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x001d_e908, account_mem_v29_a, "cFEStateNetAccountMem_v29"),
     (0x001d_e910, account_mem_v32_a, "cFEStateNetAccountMem_v32"),
+    (
+        0x001c2298,
+        quick_messages_on_widget_created_a,
+        "cFEStateNetQuickMessages_OnWidgetCreated",
+    ),
 ];
 
 // ---------------------------------------------------------------- shared plumbing
@@ -2596,20 +2602,20 @@ pub fn quick_messages_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> 
         wr(c, widget, 0x14, flags | 1);
         return Ok(());
     }
-    with_buffer(c, 0x20, |c, name| {
-        for row in 0..10u64 {
-            call(c, SPRINTF, &[sx(name), 0x0046_5bb0, row])?;
-            let id = rd(c, widget, 0x38);
-            let hash = call(c, STR_HASH, &[sx(name)])?;
-            if id == hash {
-                call(c, UI_TEXT_SET_STRING, &[widget, 0x004a_1390])?;
-                widget_call(c, widget, 72, 1)?;
-                wr(c, widget, 0x18, row);
-                wr(c, this, quick::ROWS + 4 * row as u32, widget);
-            }
+    // Each row name (`sprintf` of the row number) is an owned value hashed natively; no guest
+    // buffer is involved.
+    for row in 0..10u64 {
+        let name = sprintf_guest_format(c, 0x0046_5bb0, &[Arg::Int(row)]);
+        let id = rd(c, widget, 0x38);
+        let hash = sx(crate::ui_boundaries::str_hash_bytes(&name));
+        if id == hash {
+            call(c, UI_TEXT_SET_STRING, &[widget, 0x004a_1390])?;
+            widget_call(c, widget, 72, 1)?;
+            wr(c, widget, 0x18, row);
+            wr(c, this, quick::ROWS + 4 * row as u32, widget);
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 pub fn quick_messages_transition_in(c: &mut Cpu, this: u64, active: u64) -> Result<u64, Unwound> {
@@ -3663,6 +3669,8 @@ mod tests {
     const UNWIND_AT: u32 = DATA8 + 0xb004;
     const BOX_WIDTH: u32 = DATA8 + 0xb008;
     const FOUND_INDEX: u32 = DATA8 + 0xb00c;
+    /// The entry under test (the fake treats `OnWidgetCreated`'s private text differently).
+    const ENTRY_WORD: u32 = DATA8 + 0xb010;
     const SENTINEL_VALUE: u32 = 0x1357_9bdf;
     /// The synthetic target of widget slot 20 (`getSize`): the fixture table maps every slot
     /// at offset `n` to `fakes::FAKE + n`.
@@ -3701,15 +3709,7 @@ mod tests {
     }
 
     fn text_hash(text: &[u8]) -> u32 {
-        let mut hash = 0x811c_9dc5u32;
-        for &byte in text {
-            hash = (hash ^ byte as u32).wrapping_mul(0x0100_0193);
-        }
-        if hash == 0 {
-            1
-        } else {
-            hash
-        }
+        crate::ui_boundaries::str_hash_bytes(text)
     }
 
     /// What the fake `StrHash` answers for the string at `address`.
@@ -3784,7 +3784,22 @@ mod tests {
         }
     }
 
+    fn private_stack(pointer: u32) -> bool {
+        (difftest::SP - 0x4000..difftest::SP).contains(&pointer)
+    }
+
     fn fake(c: &mut Cpu, target: u32) {
+        // `OnWidgetCreated` formats each row name privately and hashes it: the old body's
+        // `sprintf` and the `StrHash` of that stack text run as the real generated bodies (they
+        // take no call index, answer or unwind point; the typed side formats and hashes natively).
+        if r32(c, ENTRY_WORD) == 0x001c_2298 {
+            if target == SPRINTF {
+                return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            }
+            if target == STR_HASH && private_stack(c.g[A0][0] as u32) {
+                return fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+            }
+        }
         let n = r32(c, CALL_COUNT);
         assert!(n < 96, "unbounded front-end fixture");
         w32(c, CALL_COUNT, n + 1);
@@ -4727,6 +4742,7 @@ mod tests {
         w32(c, GATE, MAGIC);
         c.pc = entry;
         w32(c, CALL_COUNT, 0);
+        w32(c, ENTRY_WORD, entry);
         // A quarter of the fixtures unwind at one of the first calls.
         let unwind = if seed % 4 == 3 {
             (seed / 4) % 10
@@ -5517,7 +5533,7 @@ mod tests {
         let id = match which {
             0 => hash_string(c, 0x0046_5ba0),
             1 => hash_string(c, 0x004a_1398),
-            2..=11 => text_hash(format!("row{}", which - 2).as_bytes()),
+            2..=11 => text_hash(format!("message{:02}", which - 2).as_bytes()),
             _ => 0x4444,
         };
         w32(c, WIDGET + 0x38, id);

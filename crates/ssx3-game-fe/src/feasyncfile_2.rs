@@ -11,6 +11,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 /// A typed body's result: `Err(Unwound)` when a callee did not return (host-thread unwind).
 type Res<T> = Result<T, Unwound>;
@@ -1702,6 +1703,104 @@ pub fn net_fe_state_update_message_hints(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
+/// Last clock tick `UpdateMessageCount` polled the messenger at.
+const NETFE_LAST_POLL: u32 = 0x4c;
+/// `BuddyMan_GetUnreadMessageCount(manager)` (0x262938).
+const BUDDY_MAN_UNREAD_COUNT: u32 = 0x0026_2938;
+/// `UIText_SetString(text, string)` (0x3a0c50).
+const UI_TEXT_SET_STRING: u32 = 0x003a_0c50;
+/// The buddy manager's pending-challenge list (`begin`/`end` words of its vector).
+const BUDDY_CHALLENGES_BEGIN: u32 = 0xbc;
+const BUDDY_CHALLENGES_END: u32 = 0xc0;
+/// `"TextMessageCount"` and the `"%d"` format of its text.
+const NETFE_COUNT_TEXT_NAME: u32 = 0x0046_2650;
+const NETFE_COUNT_FORMAT: u32 = 0x004a_12c0;
+
+/// The messenger session check `UpdateMessageCount` runs twice: create the buddy manager when it
+/// was `missing`, reconnect it when it is not connected and disconnect the lobby when there is
+/// still no manager. The manager word is read again at every step, as the old body did.
+fn p6_ensure_buddy_session(c: &mut Cpu, missing: bool) -> Flow {
+    if missing {
+        call(c, BUDDY_MAN_CREATE, &[])?;
+    }
+    let manager = c.lw(global(c, BUDDY_MANAGER_GP));
+    let connected = call(c, BUDDY_MAN_IS_CONNECTED, &[manager])?;
+    let mut manager = c.lw(global(c, BUDDY_MANAGER_GP));
+    if connected == 0 {
+        let current = c.lw(global(c, BUDDY_MANAGER_GP));
+        call(c, BUDDY_MAN_RECONNECT, &[current])?;
+        manager = c.lw(global(c, BUDDY_MANAGER_GP));
+    }
+    if manager == 0 {
+        let lobby = c.lw(global(c, LOBBY_MANAGER_GP));
+        call(c, LOBBY_MAN_DISCONNECT, &[lobby])?;
+    }
+    Ok(())
+}
+
+/// `NetFEState::UpdateMessageCount(this)` (0x1aab68): once a second while the state is shown,
+/// poll the messenger. Remember when unread messages (`+0x50`) and pending challenges (`+0x54`)
+/// first appeared, and show the unread count in the `TextMessageCount` text (hidden, with the
+/// one-space text, when there is none). The count text is an owned value formatted by the
+/// printf engine and set natively, not a guest stack buffer.
+pub fn net_fe_state_update_message_count(c: &mut Cpu, this: u64) -> Flow {
+    if c.lw(field(this, NETFE_SCREEN)) == 0 {
+        return Ok(());
+    }
+    if p1_virtual(c, this, NETFE_VTABLE, UI_SLOT_V29, &[])? == 0 {
+        return Ok(());
+    }
+    let clock = c.lw(global(c, 0x2a74));
+    let now = c.lw(field(clock, 0x18));
+    let last = c.lw(field(this, NETFE_LAST_POLL)) as u32;
+    // Polled less than a second ago (the difference 1..=59 ticks).
+    if (now as u32).wrapping_sub(last).wrapping_sub(1) < 0x3b {
+        return Ok(());
+    }
+    let had_manager = c.lw(global(c, BUDDY_MANAGER_GP)) != 0;
+    c.sw(field(this, NETFE_LAST_POLL), now);
+    p6_ensure_buddy_session(c, !had_manager)?;
+    let manager = c.lw(global(c, BUDDY_MANAGER_GP));
+    let count = call(c, BUDDY_MAN_UNREAD_COUNT, &[manager])? as i64;
+    if c.lw(field(this, NETFE_MESSAGE_STAMP)) == 0 {
+        if count > 0 {
+            c.sw(field(this, NETFE_MESSAGE_STAMP), now);
+        }
+    } else if count <= 0 {
+        c.sw(field(this, NETFE_MESSAGE_STAMP), 0);
+    }
+    let missing = c.lw(global(c, BUDDY_MANAGER_GP)) == 0;
+    p6_ensure_buddy_session(c, missing)?;
+    let buddy = c.lw(global(c, BUDDY_MANAGER_GP));
+    let stamp = c.lw(field(this, NETFE_CHALLENGE_STAMP));
+    let begin = c.lw(field(buddy, BUDDY_CHALLENGES_BEGIN)) as u32;
+    let end = c.lw(field(buddy, BUDDY_CHALLENGES_END)) as u32;
+    // `sltu zero, words`: any non-zero word count, also a negative one, is a pending challenge.
+    let pending = (end.wrapping_sub(begin) as i32 >> 2) != 0;
+    if stamp == 0 {
+        if pending {
+            c.sw(field(this, NETFE_CHALLENGE_STAMP), now);
+        }
+    } else if !pending {
+        c.sw(field(this, NETFE_CHALLENGE_STAMP), 0);
+    }
+    let name = hash(c, NETFE_COUNT_TEXT_NAME)?;
+    let screen = c.lw(field(this, NETFE_SCREEN));
+    let text = call(c, UI_SCREEN_FIND_OBJECT, &[screen, name])?;
+    if text == 0 {
+        return Ok(());
+    }
+    if count > 0 {
+        p2_set_visible(c, text, true)?;
+        let digits = sprintf_guest_format(c, NETFE_COUNT_FORMAT, &[Arg::Int(count as u64)]);
+        crate::text_support::set_string_bytes(c, text, &digits)?;
+    } else {
+        p2_set_visible(c, text, false)?;
+        call(c, UI_TEXT_SET_STRING, &[text, u64::from(NETFE_EMPTY_NAME)])?;
+    }
+    Ok(())
+}
+
 /// `NetFEState::ShowWaitPlayerPopup(this)` (0x1ab108): the "waiting for the other player" popup.
 pub fn net_fe_state_show_wait_player_popup(c: &mut Cpu, this: u64) -> Flow {
     let popup = call(c, NET_FE_STATE_GET_POPUP, &[this])?;
@@ -1830,6 +1929,11 @@ adapter_ret!(
 adapter_void!(
     net_fe_state_update_message_hints_a | c,
     a | net_fe_state_update_message_hints(c, a[0])
+);
+// CANDIDATE 0x001aab68 net_fe_state_update_message_count_a NetFEState_UpdateMessageCount
+adapter_void!(
+    net_fe_state_update_message_count_a | c,
+    a | net_fe_state_update_message_count(c, a[0])
 );
 // CANDIDATE 0x001ab108 net_fe_state_show_wait_player_popup_a NetFEState_ShowWaitPlayerPopup
 adapter_void!(
@@ -3287,7 +3391,6 @@ adapter_void!(
     a | fe_state_online_agreement_init(c, a[0])
 );
 // CANDIDATE 0x001c0540 c_fe_state_online_agreement_load_terms_text_a cFEStateOnlineAgreement_LoadTermsText
-#[cfg(test)]
 adapter_void!(
     c_fe_state_online_agreement_load_terms_text_a | c,
     a | c_fe_state_online_agreement_load_terms_text(c, a[0])
@@ -3618,6 +3721,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001d_e868, net_fe_state_v25_a, "NetFEState_v25"),
     (0x001d_e870, net_fe_state_v29_a, "NetFEState_v29"),
     (0x001d_e8a8, net_fe_state_v30_a, "NetFEState_v30"),
+    (
+        0x001aab68,
+        net_fe_state_update_message_count_a,
+        "NetFEState_UpdateMessageCount",
+    ),
+    (
+        0x001c0540,
+        c_fe_state_online_agreement_load_terms_text_a,
+        "cFEStateOnlineAgreement_LoadTermsText",
+    ),
 ];
 
 /// Authored adapters under test (not installed).
@@ -3823,6 +3936,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x001aa9b0,
         net_fe_state_update_message_hints_a,
         "NetFEState_UpdateMessageHints",
+    ),
+    (
+        0x001aab68,
+        net_fe_state_update_message_count_a,
+        "NetFEState_UpdateMessageCount",
     ),
     (
         0x001ab108,
@@ -6427,6 +6545,230 @@ mod t2 {
         );
     }
 
+    // ---- UpdateMessageCount ----
+
+    const COUNT_VT: u32 = FIXTURE + 0x2700;
+    const COUNT_TEXT: u32 = FIXTURE + 0x2800;
+    const COUNT_BUDDY_A: u32 = FIXTURE + 0x2900;
+    const COUNT_BUDDY_B: u32 = FIXTURE + 0x2a00;
+    const COUNT_LOBBY: u32 = FIXTURE + 0x2b00;
+    /// Gate word and magic of the real text chain (`arm_real`).
+    const REAL_GATE: u32 = BASE + 0xe010;
+    const REAL_MAGIC: u32 = 0x4e31_3563;
+
+    // The old body's private text chain runs as the real generated bodies, on top of the unit's
+    // fakes: `sprintf` (0x417828), `UIText_SetString` (0x3a0c50) and, inside it, `strlen`
+    // (0x416810), the string copy (0x4166f4) and the wide-string length (0x3dbca0). Their calls take no call index, answer or
+    // unwind point and are not logged (the typed side formats the count and sets the text
+    // natively); the callbacks, the free, the allocation and the converted text stay compared.
+    macro_rules! real_slots {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(REAL_GATE) != REAL_MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$module::$old);
+                    }
+                    ssx3_ee::$module::$old(c);
+                }
+            )*
+
+            fn arm_real(c: &mut Cpu) {
+                fakes::hook(
+                    std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                    real_sprintf,
+                    fakes::prev_cell(real_sprintf),
+                );
+                $(fakes::hook(
+                    std::ptr::addr_of_mut!(ssx3_ee::$module::$slot),
+                    $name,
+                    fakes::prev_cell($name),
+                );)*
+                c.bus.write32(REAL_GATE, REAL_MAGIC);
+            }
+        };
+    }
+
+    fn real_sprintf(c: &mut Cpu) {
+        if c.bus.read32(REAL_GATE) != REAL_MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(real_sprintf),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+    }
+
+    /// The setter's internal calls the native owner does in Rust (`UIText_SetString`, its
+    /// `SetAsciiString`, the ASCII conversion, `SetWideString`, the wide length and copies and
+    /// `strlen`); the callbacks, free, allocation and line count stay compared.
+    fn count_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x003a_0c50 | 0x003a_0c70 | 0x0039_7ad8 | 0x003a_0eb0 | 0x003d_bca0 | 0x003d_be20
+            | 0x003d_be40 | 0x0041_6810 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, call),
+        }
+    }
+
+    real_slots!(
+        (
+            real_set_string,
+            s13,
+            OVERRIDE_003A0C50,
+            f_003a0c50__generated
+        ),
+        (real_strlen, s15, OVERRIDE_00416810, f_00416810__generated),
+        (real_copy, s15, OVERRIDE_004166F4, f_004166f4__generated),
+        (
+            real_wide_length,
+            s14,
+            OVERRIDE_003DBCA0,
+            f_003dbca0__generated
+        ),
+    );
+
+    // UpdateMessageCount. Every exit and branch of the old body, from one fixture:
+    // - no screen (1 in 29), the visibility method answering zero / non-zero / upper-word-only;
+    // - the last poll 0, 1, 30, 59 (skip), 60, 61, long ago and in the future (poll) ticks back,
+    //   the clock small, large and near the wrap;
+    // - the buddy manager absent or present at first, `Create` leaving it or not, `IsConnected`
+    //   answering zero / one / upper-word-only and clearing the manager, `Reconnect` leaving
+    //   another manager or none (then the lobby is disconnected), twice (before and after the
+    //   count);
+    // - the unread count 0, 1, 7, negative, upper-word-only, and the message stamp zero or set
+    //   (started when messages appear, cleared when none are left);
+    // - the pending-challenge list empty, with 1 or 16 entries, negative, and a size under one
+    //   word, and the challenge stamp zero or set;
+    // - the text object absent, or present with its string and line words null or not: the count
+    //   shown (setVisible(1), the formatted count set natively) or hidden with the one-space
+    //   text (SetString on the constant), the setVisible delta 0 / 0x10 / -8.
+    // Every call can unwind. Not reached: nothing.
+    #[test]
+    fn net_fe_state_update_message_count_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001aab68__generated,
+            net_fe_state_update_message_count_a,
+            300,
+            &|c, seed| {
+                machine(c, seed, 0x001a_ab68);
+                arm_real(c);
+                scene(c, seed);
+                for (target, mask) in [
+                    (BUDDY_MAN_CREATE, 0x00),
+                    (BUDDY_MAN_IS_CONNECTED, 0x01),
+                    (BUDDY_MAN_RECONNECT, 0x01),
+                    (BUDDY_MAN_UNREAD_COUNT, 0x01),
+                    (LOBBY_MAN_DISCONNECT, 0x01),
+                    (STR_HASH, 0x01),
+                    (UI_SCREEN_FIND_OBJECT, 0x03),
+                    (EA_MEM_FREE, 0x01),
+                    (OPERATOR_NEW_NAMED, 0x0f),
+                ] {
+                    read_mask(c, target, mask);
+                }
+                let pick = |divisor: u32, modulus: u32| (seed / divisor % modulus) as usize;
+                // The screen word, the visibility method and the clock.
+                c.bus.write32(
+                    THIS + NETFE_SCREEN,
+                    if pick(1, 29) == 0 { 0 } else { SCREEN },
+                );
+                let visible = vslot(
+                    c,
+                    THIS_VT,
+                    UI_SLOT_V29,
+                    [0, 0x20, -0x10][pick(2, 3)],
+                    5,
+                    0x01,
+                );
+                answer(c, visible, 0, [1, 0x1_0000_0000, 1, 1, 0, 1, 1][pick(3, 7)]);
+                let now = [1000u32, 0xffff_ffe0, 59, 0x8000_0010][pick(2, 4)];
+                c.bus.write32(GAME_GP + 0x2a74, CLOCK);
+                c.bus.write32(CLOCK + 0x18, now);
+                let elapsed = [0u32, 1, 59, 60, 61, 30, 1000, 0xffff_fffb, 500, 60][pick(11, 10)];
+                c.bus
+                    .write32(THIS + NETFE_LAST_POLL, now.wrapping_sub(elapsed));
+                // The buddy and lobby managers.
+                c.bus.write32(GAME_GP - 0xc8, COUNT_LOBBY);
+                fill_object(c, COUNT_BUDDY_A, 0x100, seed);
+                fill_object(c, COUNT_BUDDY_B, 0x100, seed + 1);
+                let begin = [0x1000u32, 0x8000_1000, 0xffff_fff0][pick(73, 3)];
+                let span = [0u32, 4, 0x40, 0xffff_fffc, 0xffff_ffc0, 2][pick(43, 6)];
+                for buddy in [COUNT_BUDDY_A, COUNT_BUDDY_B] {
+                    c.bus.write32(buddy + BUDDY_CHALLENGES_BEGIN, begin);
+                    c.bus
+                        .write32(buddy + BUDDY_CHALLENGES_END, begin.wrapping_add(span));
+                }
+                let buddy_gp = GAME_GP + 0x238;
+                c.bus
+                    .write32(buddy_gp, if pick(7, 2) == 0 { 0 } else { COUNT_BUDDY_A });
+                let manager = |bit: usize| if bit == 0 { 0 } else { COUNT_BUDDY_B };
+                effect(c, BUDDY_MAN_CREATE, 0, buddy_gp, manager(pick(13, 2)));
+                effect(c, BUDDY_MAN_CREATE, 1, buddy_gp, manager(pick(47, 2)));
+                let connected = [0u64, 1, 0x1_0000_0000];
+                answer(c, BUDDY_MAN_IS_CONNECTED, 0, connected[pick(17, 3)]);
+                answer(c, BUDDY_MAN_IS_CONNECTED, 1, connected[pick(53, 3)]);
+                if pick(19, 5) == 0 {
+                    effect(c, BUDDY_MAN_IS_CONNECTED, 0, buddy_gp, 0);
+                }
+                if pick(59, 5) == 0 {
+                    effect(c, BUDDY_MAN_IS_CONNECTED, 1, buddy_gp, 0);
+                }
+                for (nth, divisor) in [(0, 23), (1, 61)] {
+                    match pick(divisor, 3) {
+                        1 => effect(c, BUDDY_MAN_RECONNECT, nth, buddy_gp, COUNT_BUDDY_A),
+                        2 => effect(c, BUDDY_MAN_RECONNECT, nth, buddy_gp, 0),
+                        _ => {}
+                    }
+                }
+                if pick(79, 4) == 0 {
+                    effect(c, LOBBY_MAN_DISCONNECT, 0, buddy_gp, COUNT_BUDDY_A);
+                }
+                let counts = [
+                    0u64,
+                    1,
+                    7,
+                    0xffff_ffff_ffff_fffd,
+                    0x1_0000_0000,
+                    0xffff_ffff_8000_0000,
+                    0x1_0000_0001,
+                ];
+                answer(c, BUDDY_MAN_UNREAD_COUNT, 0, counts[pick(31, 7)]);
+                let stamps = [0u32, 0x777, 0x8000_0001];
+                c.bus
+                    .write32(THIS + NETFE_MESSAGE_STAMP, stamps[pick(37, 3)]);
+                c.bus
+                    .write32(THIS + NETFE_CHALLENGE_STAMP, stamps[pick(41, 3)]);
+                // The count text object and its virtual methods (visible, dirty, style).
+                fill_object(c, COUNT_TEXT, 0x100, seed);
+                c.bus.write32(COUNT_TEXT + 8, COUNT_VT);
+                if pick(71, 3) == 0 {
+                    c.bus.write32(COUNT_TEXT + 0xac, 0);
+                    c.bus.write32(COUNT_TEXT + 0xb4, 0);
+                }
+                vslot(
+                    c,
+                    COUNT_VT,
+                    UI_SLOT_SET_VISIBLE,
+                    [0, 0x10, -8][pick(67, 3)],
+                    2,
+                    0x03,
+                );
+                vslot(c, COUNT_VT, 0x28, 0, 3, 0x03);
+                vslot(c, COUNT_VT, 0xc0, 0, 4, 0x03);
+                let found = if pick(83, 5) == 0 {
+                    0
+                } else {
+                    u64::from(COUNT_TEXT)
+                };
+                answer(c, UI_SCREEN_FIND_OBJECT, 0, found);
+                c.g[A0][0] = wide(seed, THIS);
+                unwind_some(c, seed, 12);
+            },
+            count_map,
+            &[],
+        );
+    }
+
     // ShowWaitPlayerPopup: the popup answer (fixture popup, second popup), the fixed field stores
     // in their order, the hashed text id stored, ShowPopup (masked to a0, a1) with this and the
     // popup. The three calls can unwind.
@@ -7459,7 +7801,7 @@ mod t5 {
     use super::harness::*;
     use super::*;
     use crate::difftest::fakes;
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, RA};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
 
     use std::sync::atomic::AtomicUsize;
 
@@ -7599,46 +7941,62 @@ mod t5 {
         );
     }
 
-    // The two private strings the old body formats and hashes natively now: `GetHashValue32` and
-    // `sprintf` answer from the formatted text (the same function the typed side uses) and are not
-    // compared (the typed side no longer calls them); the old stack buffer is outside the compared
-    // window. `EA_MemFree` and `operator new` are the calls left.
+    // The two private strings the old body formats and hashes natively now: the old side runs the
+    // real `sprintf` (0x417828) and `StrHash` (0x317670) generated bodies on its stack buffer, so the
+    // test proves `ui_boundaries::str_hash(_bytes)` equals the guest hash for every name; their
+    // records (and the inner chain's) are not compared (the typed side no longer calls them), their
+    // RAM effect stays in the whole-RAM diff outside the stack window. `EA_MemFree` and
+    // `operator new` are the calls left.
     const TERMS_GATE: u32 = BASE + 0xe000;
     const TERMS_MAGIC: u32 = 0x4e31_3552;
     /// `sprintf`, only the old body calls it (the typed side formats natively).
     const TERMS_SPRINTF: u32 = 0x0041_7828;
+    /// The inner chain of `sprintf` and `StrHash`.
+    const TERMS_INNER: [u32; 5] = [
+        0x0041_b658,
+        0x0041_b728,
+        0x0041_ca70,
+        0x0041_8958,
+        0x0031_7618,
+    ];
     static PREV_TERMS_HASH: AtomicUsize = AtomicUsize::new(0);
     static PREV_TERMS_SPRINTF: AtomicUsize = AtomicUsize::new(0);
+    static PREV_TERMS_STRLEN: AtomicUsize = AtomicUsize::new(0);
+    static PREV_TERMS_COPY: AtomicUsize = AtomicUsize::new(0);
+
+    /// The libc leaves the real `sprintf` chain calls (the unit's fakes would log them).
+    fn terms_strlen(c: &mut Cpu) {
+        if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
+            return fakes::fall_back(c, &PREV_TERMS_STRLEN, ssx3_ee::s15::f_00416810__generated);
+        }
+        ssx3_ee::s15::f_00416810__generated(c)
+    }
+
+    fn terms_copy(c: &mut Cpu) {
+        if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
+            return fakes::fall_back(c, &PREV_TERMS_COPY, ssx3_ee::s15::f_004166f4__generated);
+        }
+        ssx3_ee::s15::f_004166f4__generated(c)
+    }
 
     fn terms_hash(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
             return fakes::fall_back(c, &PREV_TERMS_HASH, ssx3_ee::s10::f_00317670__generated);
         }
-        let string = c.g[A0][0] as u32;
-        let id = crate::ui_boundaries::str_hash(c, string);
-        c.g[V0][0] = sx(id);
-        c.pc = c.g[RA][0] as u32;
+        fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
     }
 
     fn terms_sprintf(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
             return fakes::fall_back(c, &PREV_TERMS_SPRINTF, ssx3_ee::s15::f_00417828__generated);
         }
-        let destination = c.g[A0][0] as u32;
-        assert_eq!(c.g[A1][0] as u32, 0x0046_5590, "unexpected format string");
-        let number = c.g[A2][0] as u32 as i32;
-        let text = format!("kT_TOS{number:03}");
-        for (index, byte) in text.bytes().enumerate() {
-            c.sb(destination + index as u32, u64::from(byte));
-        }
-        c.sb(destination + text.len() as u32, 0);
-        c.g[V0][0] = text.len() as u64;
-        c.pc = c.g[RA][0] as u32;
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
     }
 
     fn terms_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
         match call[0] as u32 {
             STR_HASH | TERMS_SPRINTF => fakes::Map::Drop(0),
+            t if TERMS_INNER.contains(&t) => fakes::Map::Drop(0),
             _ => fakes::kernel_map(c, call),
         }
     }
@@ -7653,6 +8011,16 @@ mod t5 {
             std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
             terms_sprintf,
             &PREV_TERMS_SPRINTF,
+        );
+        fakes::hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+            terms_strlen,
+            &PREV_TERMS_STRLEN,
+        );
+        fakes::hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
+            terms_copy,
+            &PREV_TERMS_COPY,
         );
         c.bus.write32(TERMS_GATE, TERMS_MAGIC);
     }

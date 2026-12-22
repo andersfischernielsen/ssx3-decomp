@@ -19,6 +19,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A2, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -239,6 +240,7 @@ const STRCPY: u32 = 0x0041_66f4;
 const STRCAT: u32 = 0x0041_62d0;
 const STRNCPY: u32 = 0x0041_6ce0;
 const MEMSET: u32 = 0x0041_6210;
+#[cfg(all(test, feature = "ee-reference"))]
 const SPRINTF: u32 = 0x0041_7828;
 const MEASURE_TEXT: u32 = 0x0039_1fb0;
 const UI_TEXT_GET_FONT: u32 = 0x003a_04f0;
@@ -1438,60 +1440,126 @@ fn key_suffix(key: u32) -> Option<u64> {
     })
 }
 
+/// The bytes of a NUL-terminated guest string (rodata names and formats).
+fn guest_string(c: &mut Cpu, address: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut at = address;
+    loop {
+        let byte = c.lbu(at) as u8;
+        if byte == 0 {
+            return bytes;
+        }
+        bytes.push(byte);
+        at = at.wrapping_add(1);
+    }
+}
+
+/// The widget name of a key as `GetKeyWidgetName` composes it: the prefix words it stores at the
+/// start of the name buffer, and the part it appends behind the prefix string (`None` for a key
+/// without a widget, which keeps only the prefix).
+struct KeyName {
+    stored: Vec<u8>,
+    tail: Option<Vec<u8>>,
+}
+
+impl KeyName {
+    fn prefix(&self) -> &[u8] {
+        let end = self
+            .stored
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.stored.len());
+        &self.stored[..end]
+    }
+
+    /// The name string (prefix and tail), what the old body hashed out of its buffer.
+    fn text(&self) -> Vec<u8> {
+        let mut text = self.prefix().to_vec();
+        if let Some(tail) = &self.tail {
+            text.extend_from_slice(tail);
+        }
+        text
+    }
+}
+
+fn key_name(c: &mut Cpu, key: u64, shifted: bool) -> KeyName {
+    let (prefix, length) = if shifted {
+        (NAME_PREFIX_SHIFTED, 8)
+    } else {
+        (NAME_PREFIX, 10)
+    };
+    let stored: Vec<u8> = (0..length)
+        .map(|i| c.lbu(prefix.wrapping_add(i)) as u8)
+        .collect();
+    let mut name = KeyName { stored, tail: None };
+    if key < KEY_COUNT as u64 {
+        let key = key as u32;
+        if let Some(suffix) = key_suffix(key) {
+            name.tail = Some(guest_string(c, suffix as u32));
+            return name;
+        }
+        if (4..=13).contains(&key) {
+            let number = sprintf_guest_format(
+                c,
+                NUMBER_FORMAT as u32,
+                &[Arg::Int(sx(key.wrapping_sub(3)))],
+            );
+            name.tail = Some(number);
+            return name;
+        }
+    }
+    // Any other key: its own glyph, unless the key does not exist.
+    let glyph_value = c.lb((key as u32).wrapping_add(GLYPHS));
+    if glyph_value == NO_KEY {
+        return name;
+    }
+    let shown = c.lbu((key as u32).wrapping_add(GLYPHS)) as u8;
+    name.tail = Some(if shown == 0 { Vec::new() } else { vec![shown] });
+    name
+}
+
 /// `cKeyboardPopup_GetKeyWidgetName(this, key, out, shifted)` (0x1cd0d8): write the name of the
 /// widget of `key` into the guest string `out` (the `keyboard_` / `cursor_` prefix and the key's
 /// suffix, `Q<n>` for the quick keys, the glyph for the others). Answers 0 for a key that has no
-/// widget (a `*` glyph), 1 otherwise. The string work stays in the libc callees.
+/// widget (a `*` glyph; `out` keeps the prefix), 1 otherwise. The name is a Rust value; only the
+/// guest output string is written, prefix first, then the tail and its NUL.
 pub fn keyboard_popup_get_key_widget_name(
     c: &mut Cpu,
     _this: u64,
     key: u64,
     out: u64,
     shifted: u64,
-) -> Result<u64, Unwound> {
-    if shifted != 0 {
-        let prefix = load64(c, NAME_PREFIX_SHIFTED);
-        store64(c, at(out, 0), prefix);
-    } else {
-        let prefix = load64(c, NAME_PREFIX);
-        let ninth = c.lb(NAME_PREFIX + 8);
-        let tenth = c.lb(NAME_PREFIX + 9);
-        store64(c, at(out, 0), prefix);
-        c.sb(at(out, 8), ninth);
-        c.sb(at(out, 9), tenth);
+) -> u64 {
+    let name = key_name(c, key, shifted != 0);
+    for (i, byte) in name.stored.iter().enumerate() {
+        c.sb(at(out, i as u32), u64::from(*byte));
     }
-    if key < KEY_COUNT as u64 {
-        let key = key as u32;
-        if let Some(suffix) = key_suffix(key) {
-            call(c, STRCAT, &[out, suffix])?;
-            return Ok(1);
+    let Some(tail) = &name.tail else {
+        return 0;
+    };
+    let base = name.prefix().len() as u32;
+    for (i, byte) in tail.iter().enumerate() {
+        c.sb(at(out, base + i as u32), u64::from(*byte));
+    }
+    c.sb(at(out, base + tail.len() as u32), 0);
+    1
+}
+
+/// Lend `bytes` (and a NUL) to a register-level callee that only reads the string: the typed
+/// code fills the scratch and it lives for that one call.
+fn with_c_string<R>(
+    c: &mut Cpu,
+    bytes: &[u8],
+    body: impl FnOnce(&mut Cpu, u32) -> Result<R, Unwound>,
+) -> Result<R, Unwound> {
+    let size = ((bytes.len() as u32 + 1) + 15) & !15;
+    with_buffer(c, size, |c, buffer| {
+        for (i, byte) in bytes.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), u64::from(*byte));
         }
-        if (4..=13).contains(&key) {
-            with_buffer(c, 0x10, |c, number| {
-                call(
-                    c,
-                    SPRINTF,
-                    &[sx(number), NUMBER_FORMAT, sx(key.wrapping_sub(3))],
-                )?;
-                call(c, STRCAT, &[out, sx(number)])?;
-                Ok(())
-            })?;
-            return Ok(1);
-        }
-    }
-    // Any other key: its own glyph, unless the key does not exist.
-    let glyph_value = c.lb((key as u32).wrapping_add(GLYPHS));
-    if glyph_value == NO_KEY {
-        return Ok(0);
-    }
-    let shown = c.lbu((key as u32).wrapping_add(GLYPHS));
-    with_buffer(c, 0x20, |c, buffer| {
-        c.sb(buffer.wrapping_add(0x10), shown);
-        c.sb(buffer.wrapping_add(0x11), 0);
-        call(c, STRCAT, &[out, sx(buffer.wrapping_add(0x10))])?;
-        Ok(())
-    })?;
-    Ok(1)
+        c.sb(buffer.wrapping_add(bytes.len() as u32), 0);
+        body(c, buffer)
+    })
 }
 
 /// Tint `widget` (`UIObject` slot 0x58: `SetColor(const float[4])`) with `{first, 0, 0, 0}`; the
@@ -1507,9 +1575,10 @@ fn tint_widget(c: &mut Cpu, widget: u64, first: u32) -> Flow {
     })
 }
 
-/// The text label of a widget by hash: `hash = StrHash(name); UIText_SetTextId(text, hash)`.
-fn set_label(c: &mut Cpu, text: u64, name: u64) -> Flow {
-    let hash = call(c, STR_HASH, &[name])?;
+/// The text label of a widget by hash: `hash = StrHash(name); UIText_SetTextId(text, hash)`
+/// (`name` is a guest string).
+fn set_label(c: &mut Cpu, text: u64, name: u32) -> Flow {
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(&guest_string(c, name)));
     call(c, UI_TEXT_SET_TEXT_ID, &[text, hash])?;
     Ok(())
 }
@@ -1557,13 +1626,13 @@ pub fn keyboard_popup_set_special_key_label(c: &mut Cpu, this: u64, text: u64, k
         4..=13 => {
             let layout = rd(c, this, f::LAYOUT);
             vcall(c, text, 0x48, &[if layout == 1 { 0 } else { 1 }])?;
-            with_buffer(c, 0x10, |c, number| {
-                call(
-                    c,
-                    SPRINTF,
-                    &[sx(number), NUMBER_FORMAT, sx(key.wrapping_sub(3))],
-                )?;
-                call(c, UI_TEXT_SET_STRING, &[text, sx(number)])?;
+            let number = sprintf_guest_format(
+                c,
+                NUMBER_FORMAT as u32,
+                &[Arg::Int(sx(key.wrapping_sub(3)))],
+            );
+            with_c_string(c, &number, |c, buffer| {
+                call(c, UI_TEXT_SET_STRING, &[text, sx(buffer)])?;
                 Ok(())
             })?;
         }
@@ -1573,10 +1642,10 @@ pub fn keyboard_popup_set_special_key_label(c: &mut Cpu, this: u64, text: u64, k
 }
 
 /// The widget behind the key `key`'s name (`shifted` selects the `cursor_` prefix); 0 when the
-/// key has no widget. `name` is the guest buffer the name is built in.
-fn key_widget(c: &mut Cpu, this: u64, key: u64, name: u64, shifted: u64) -> Result<u64, Unwound> {
-    keyboard_popup_get_key_widget_name(c, this, key, name, shifted)?;
-    let hash = call(c, STR_HASH, &[name])?;
+/// key has no widget. The name is a Rust value (a key without a widget hashes its prefix).
+fn key_widget(c: &mut Cpu, this: u64, key: u64, shifted: bool) -> Result<u64, Unwound> {
+    let name = key_name(c, key, shifted);
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(&name.text()));
     let screen = rd(c, this, f::SCREEN);
     call(c, FIND_OBJECT, &[screen, hash])
 }
@@ -1588,58 +1657,55 @@ pub fn keyboard_popup_refresh_keys(c: &mut Cpu, this: u64) -> Flow {
     if rd(c, this, f::SCREEN) == 0 {
         return Ok(());
     }
-    // The key's widget name at +0 (0x20 bytes) and its one-character caption at +0x20.
-    with_buffer(c, 0x30, |c, base| {
-        let name = sx(base);
-        let caption = base.wrapping_add(0x20);
-        c.sb(caption.wrapping_add(1), 0);
-        for key in 0..KEY_COUNT {
-            if keyboard_popup_get_key_widget_name(c, this, key as u64, name, 0)? == 0 {
-                continue;
-            }
-            let hash = call(c, STR_HASH, &[name])?;
-            let screen = rd(c, this, f::SCREEN);
-            let text = call(c, FIND_OBJECT, &[screen, hash])?;
-            let own = glyph(c, GLYPHS, key);
-            if own == 0x40 || own == 0x20 {
-                keyboard_popup_set_special_key_label(c, this, text, key as u64)?;
+    for key in 0..KEY_COUNT {
+        let name = key_name(c, key as u64, false);
+        if name.tail.is_none() {
+            continue;
+        }
+        let hash = sx(crate::ui_boundaries::str_hash_bytes(&name.text()));
+        let screen = rd(c, this, f::SCREEN);
+        let text = call(c, FIND_OBJECT, &[screen, hash])?;
+        let own = glyph(c, GLYPHS, key);
+        if own == 0x40 || own == 0x20 {
+            keyboard_popup_set_special_key_label(c, this, text, key as u64)?;
+        } else {
+            let selector = key_selector(c, this, key);
+            keyboard_popup_ensure_cursor_on_enabled_key(c, this);
+            let shown = if selector != 0 {
+                c.lbu(GLYPHS.wrapping_add(key))
             } else {
-                let selector = key_selector(c, this, key);
-                keyboard_popup_ensure_cursor_on_enabled_key(c, this);
-                let shown = if selector != 0 {
-                    c.lbu(GLYPHS.wrapping_add(key))
-                } else {
-                    c.lbu(GLYPHS_SHIFTED.wrapping_add(key))
-                };
-                c.sb(caption, shown);
-                if text != 0 {
+                c.lbu(GLYPHS_SHIFTED.wrapping_add(key))
+            };
+            if text != 0 {
+                with_c_string(c, &[shown as u8], |c, caption| {
                     call(c, UI_TEXT_SET_STRING, &[text, sx(caption)])?;
-                    let (enabled, _) = key_enabled(c, this, key, false);
-                    let color = if enabled == 0 {
-                        COLOR_DISABLED
-                    } else {
-                        COLOR_ENABLED
-                    };
-                    vcall(c, text, 0x58, &[color])?;
-                }
-            }
-            let frame = key_widget(c, this, key as u64, name, 1)?;
-            if frame != 0 {
-                if rd(c, this, f::LAYOUT) == 1 {
-                    vcall(c, frame, 0x48, &[if key < 0xe { 0 } else { 1 }])?;
+                    Ok(())
+                })?;
+                let (enabled, _) = key_enabled(c, this, key, false);
+                let color = if enabled == 0 {
+                    COLOR_DISABLED
                 } else {
-                    vcall(c, frame, 0x58, &[COLOR_ITEM])?;
-                    vcall(c, frame, 0x48, &[1])?;
-                }
+                    COLOR_ENABLED
+                };
+                vcall(c, text, 0x58, &[color])?;
             }
         }
-        let key = rd(c, this, f::KEY);
-        let highlight = key_widget(c, this, key, name, 1)?;
-        if highlight != 0 {
-            vcall(c, highlight, 0x58, &[COLOR_HIGHLIGHT])?;
+        let frame = key_widget(c, this, key as u64, true)?;
+        if frame != 0 {
+            if rd(c, this, f::LAYOUT) == 1 {
+                vcall(c, frame, 0x48, &[if key < 0xe { 0 } else { 1 }])?;
+            } else {
+                vcall(c, frame, 0x58, &[COLOR_ITEM])?;
+                vcall(c, frame, 0x48, &[1])?;
+            }
         }
-        Ok(())
-    })
+    }
+    let key = rd(c, this, f::KEY);
+    let highlight = key_widget(c, this, key, true)?;
+    if highlight != 0 {
+        vcall(c, highlight, 0x58, &[COLOR_HIGHLIGHT])?;
+    }
+    Ok(())
 }
 
 /// `cKeyboardPopup_TransitionIn(this, first)` (0x1cd348): on the first transition reset the entry
@@ -1647,12 +1713,12 @@ pub fn keyboard_popup_refresh_keys(c: &mut Cpu, this: u64) -> Flow {
 /// hand the pending static text (an id, a wide copy or the string) to the text widget. Always 1.
 pub fn keyboard_popup_transition_in(c: &mut Cpu, this: u64, first: u64) -> Result<u64, Unwound> {
     if first != 0 {
-        with_buffer(c, 0x20, |c, label| transition_first(c, this, sx(label)))?;
+        transition_first(c, this)?;
     }
     Ok(1)
 }
 
-fn transition_first(c: &mut Cpu, this: u64, label: u64) -> Flow {
+fn transition_first(c: &mut Cpu, this: u64) -> Flow {
     wr(c, this, f::ENTRY_WIDGET, 1);
     wr(c, this, f::CAPS, 1);
     let app = c.lw(global(c, 0x300));
@@ -1676,7 +1742,7 @@ fn transition_first(c: &mut Cpu, this: u64, label: u64) -> Flow {
         2 => (0, 1, 0, 0x0046_6700u64),
         _ => (1, 0, 0, 0x004a_1cd8u64),
     };
-    call(c, SPRINTF, &[label, format])?;
+    let label = sprintf_guest_format(c, format as u32, &[]);
     for (field, visible) in [
         (f::PANEL_48, panel_a),
         (f::PANEL_50, panel_b),
@@ -1687,7 +1753,7 @@ fn transition_first(c: &mut Cpu, this: u64, label: u64) -> Flow {
             vcall(c, panel, 0x48, &[visible])?;
         }
     }
-    let hash = call(c, STR_HASH, &[label])?;
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(&label));
     let screen = rd(c, this, f::SCREEN);
     let frame = call(c, LOOKUP_VALUE, &[screen, hash])?;
     if frame != 0xffff {
@@ -1871,14 +1937,11 @@ pub fn keyboard_popup_press_key(c: &mut Cpu, this: u64, flag: u64) -> Flow {
     set_one_key_enabled(c, this, 0x37, enabled);
     keyboard_popup_refresh_keys(c, this)?;
     if redo {
-        with_buffer(c, 0x30, |c, base| {
-            let widget = key_widget(c, this, 0x46, sx(base), 1)?;
-            if widget != 0 {
-                let first = float_at(c, global(c, -0x58fc));
-                tint_widget(c, widget, first.0)?;
-            }
-            Ok(())
-        })?;
+        let widget = key_widget(c, this, 0x46, true)?;
+        if widget != 0 {
+            let first = float_at(c, global(c, -0x58fc));
+            tint_widget(c, widget, first.0)?;
+        }
     }
     Ok(())
 }
@@ -2051,20 +2114,15 @@ pub fn keyboard_popup_handle_input(c: &mut Cpu, this: u64, input: u64) -> Result
     if vcall(c, input, 0x40, &[])? != 0 {
         return Ok(1);
     }
-    // The key's widget name at +0 (0x20 bytes) and the colour record at +0x20.
-    with_buffer(c, 0x40, |c, base| handle_input_events(c, this, input, base))?;
+    handle_input_events(c, this, input)?;
     Ok(1)
 }
 
-fn handle_input_events(c: &mut Cpu, this: u64, input: u64, base: u32) -> Flow {
-    let name = sx(base);
+fn handle_input_events(c: &mut Cpu, this: u64, input: u64) -> Flow {
     let key = rd(c, this, f::KEY);
-    keyboard_popup_get_key_widget_name(c, this, key, name, 1)?;
     let mut changed = false;
     let mut sound = 1u64;
-    let hash = call(c, STR_HASH, &[name])?;
-    let screen = rd(c, this, f::SCREEN);
-    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    let widget = key_widget(c, this, key, true)?;
     if widget != 0 {
         let first = float_at(c, global(c, -0x58f8));
         tint_widget(c, widget, first.0)?;
@@ -2143,10 +2201,7 @@ fn handle_input_events(c: &mut Cpu, this: u64, input: u64, base: u32) -> Flow {
         }
     }
     let key = rd(c, this, f::KEY);
-    keyboard_popup_get_key_widget_name(c, this, key, name, 1)?;
-    let hash = call(c, STR_HASH, &[name])?;
-    let screen = rd(c, this, f::SCREEN);
-    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    let widget = key_widget(c, this, key, true)?;
     if widget != 0 {
         tint_widget(c, widget, 0x3f80_0000)?;
     }
@@ -2370,7 +2425,7 @@ pure_unit_adapter!(
     this = 0,
     minimum = 1
 );
-value_adapter!(
+pure_value_adapter!(
     keyboard_popup_get_key_widget_name_a,
     keyboard_popup_get_key_widget_name,
     this = 0,
@@ -2667,6 +2722,36 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         keyboard_popup_set_key_42_enabled_a,
         "cKeyboardPopup_SetKey42Enabled",
     ),
+    (
+        0x001cc1e0,
+        keyboard_popup_press_key_a,
+        "cKeyboardPopup_PressKey",
+    ),
+    (
+        0x001cd0d8,
+        keyboard_popup_get_key_widget_name_a,
+        "cKeyboardPopup_GetKeyWidgetName",
+    ),
+    (
+        0x001cd348,
+        keyboard_popup_transition_in_a,
+        "cKeyboardPopup_TransitionIn",
+    ),
+    (
+        0x001cd708,
+        keyboard_popup_refresh_keys_a,
+        "cKeyboardPopup_RefreshKeys",
+    ),
+    (
+        0x001cd9a0,
+        keyboard_popup_set_special_key_label_a,
+        "cKeyboardPopup_SetSpecialKeyLabel",
+    ),
+    (
+        0x001cdb98,
+        keyboard_popup_handle_input_a,
+        "cKeyboardPopup_HandleInput",
+    ),
 ];
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
 #[cfg(test)]
@@ -2956,6 +3041,11 @@ mod tests {
     const UNWIND_AT: u32 = DATA + 0x5008;
     const INPUT_CASE: u32 = DATA + 0x500c;
     const RESULT: u32 = DATA + 0x5010;
+    /// The entry the machine runs (the folding of private text work depends on it) and the
+    /// journal of the strings lent to `UIText_SetString` (count, then a hash per call).
+    const ENTRY_WORD: u32 = DATA + 0x5018;
+    const JLOG_COUNT: u32 = DATA + 0x5020;
+    const JLOG: u32 = DATA + 0x5100;
 
     // Virtual-slot targets: one unhooked fake address per class and slot (the `miss` hook).
     const CLASS_WIDGET: u32 = 0x6000;
@@ -3002,6 +3092,54 @@ mod tests {
         0x001c_e560,
         0x001c_e5e0,
     ];
+
+    /// The entries whose private text work (`sprintf`, `strcat`, `StrHash` on scratch) the typed
+    /// side does as Rust values: the old body's calls for it are folded away, the text they
+    /// produce stays visible through the hashes and strings the typed side hands on.
+    const FOLDED_ENTRIES: [u32; 6] = [
+        0x001c_c1e0,
+        0x001c_d0d8,
+        0x001c_d348,
+        0x001c_d708,
+        0x001c_d9a0,
+        0x001c_db98,
+    ];
+    /// `sprintf` and its inner chain (`vfprintf`, ...).
+    const SPRINTF_CHAIN: [u32; 5] = [SPRINTF, 0x0041_b658, 0x0041_b728, 0x0041_ca70, 0x0041_8958];
+    const STR_HASH_ELF: u32 = 0x0031_7618;
+    /// The constant label names `SetSpecialKeyLabel` hashes.
+    const LABELS: [u32; 8] = [
+        0x0046_6720,
+        0x0046_6740,
+        0x0046_6760,
+        0x0046_6778,
+        0x0046_6790,
+        0x0046_67a8,
+        0x0046_67c0,
+        0x0046_67d8,
+    ];
+
+    fn in_stack(address: u32) -> bool {
+        (difftest::SP.wrapping_sub(0x4000)..difftest::SP).contains(&address)
+    }
+
+    /// A call of the old body that only fed private scratch: a `sprintf`, a `StrHash` of a stack
+    /// name or a constant label, a `strcat` onto a stack name (or onto the output string of
+    /// `GetKeyWidgetName`, which the typed adapter writes directly).
+    fn folded(c: &mut Cpu, target: u32, a0: u32) -> bool {
+        let entry = c.bus.read32(ENTRY_WORD);
+        if !FOLDED_ENTRIES.contains(&entry) {
+            return false;
+        }
+        if SPRINTF_CHAIN.contains(&target) {
+            return true;
+        }
+        match target {
+            STR_HASH | STR_HASH_ELF => in_stack(a0) || LABELS.contains(&a0),
+            STRCAT => in_stack(a0) || entry == 0x001c_d0d8,
+            _ => false,
+        }
+    }
 
     fn map(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
         if INTERNAL.contains(&(call[0] as u32)) {
@@ -3263,6 +3401,13 @@ mod tests {
             0x003d_cb20
         ),
         (
+            fake_004162d0,
+            s15,
+            OVERRIDE_004162D0,
+            f_004162d0__generated,
+            0x0041_62d0
+        ),
+        (
             fake_00417828,
             s15,
             OVERRIDE_00417828,
@@ -3320,12 +3465,63 @@ mod tests {
             .collect()
     }
 
+    /// `%d` of the third argument; the other formats are plain text.
+    fn fake_format(c: &mut Cpu, a0: u64, a1: u64, a2: u64) {
+        let mut format = Vec::new();
+        let mut cursor = a1 as u32;
+        while c.bus.read8(cursor) != 0 {
+            format.push(c.bus.read8(cursor));
+            cursor += 1;
+            assert!(format.len() < 0x40, "unterminated format");
+        }
+        let mut text = Vec::new();
+        let mut i = 0;
+        while i < format.len() {
+            if format[i] == b'%' && format.get(i + 1) == Some(&b'd') {
+                text.extend((a2 as u32 as i32).to_string().bytes());
+                i += 2;
+            } else {
+                text.push(format[i]);
+                i += 1;
+            }
+        }
+        text.push(0);
+        put_bytes(c, a0 as u32, &text);
+    }
+
     fn fake(c: &mut Cpu, target: u32) {
+        let (a0, a1, a2) = (c.g[A0][0], c.g[A1][0], c.g[A2][0]);
+        if folded(c, target, a0 as u32) {
+            // Private text work of the typed side's Rust values: the real producer runs and its
+            // whole call subtree is left out of the journal; no call index, no unwind point.
+            match target {
+                STR_HASH => fakes::fold(c, ee::s10::f_00317670__generated),
+                STRCAT => fakes::fold(c, ee::s15::f_004162d0__generated),
+                _ => fakes::fold(c, ee::s15::f_00417828__generated),
+            }
+            return;
+        }
+        if target == STRCAT {
+            // Text work the typed side still does through the call: the real body, compared.
+            ee::s15::f_004162d0__generated(c);
+            return;
+        }
+        if target == UI_TEXT_SET_STRING
+            && FOLDED_ENTRIES.contains(&c.bus.read32(ENTRY_WORD))
+            && in_stack(a1 as u32)
+        {
+            // The text the typed side lent to the setter must equal the old body's buffer.
+            let hash = hash_of(c, a1 as u32);
+            let count = c.bus.read32(JLOG_COUNT);
+            if count < 64 {
+                c.bus.write32(JLOG + 4 * count, hash);
+            }
+            c.bus.write32(JLOG_COUNT, count + 1);
+        }
         let n = c.bus.read32(COUNT);
         assert!(n < 4096, "unbounded popup fixture");
         c.bus.write32(COUNT, n + 1);
         let seed = c.bus.read32(SEED);
-        let (a0, a1, a2) = (c.g[A0][0], c.g[A1][0], c.g[A2][0]);
         let hash = if target == STR_HASH {
             sx(hash_of(c, a0 as u32))
         } else {
@@ -3341,29 +3537,7 @@ mod tests {
                 c.bus.write32(a2 as u32 + 8, width);
                 c.bus.write32(a2 as u32 + 12, 12.0f32.to_bits());
             }
-            SPRINTF => {
-                // `%d` of the third argument; the other formats are plain text.
-                let mut format = Vec::new();
-                let mut cursor = a1 as u32;
-                while c.bus.read8(cursor) != 0 {
-                    format.push(c.bus.read8(cursor));
-                    cursor += 1;
-                    assert!(format.len() < 0x40, "unterminated format");
-                }
-                let mut text = Vec::new();
-                let mut i = 0;
-                while i < format.len() {
-                    if format[i] == b'%' && format.get(i + 1) == Some(&b'd') {
-                        text.extend((a2 as u32 as i32).to_string().bytes());
-                        i += 2;
-                    } else {
-                        text.push(format[i]);
-                        i += 1;
-                    }
-                }
-                text.push(0);
-                put_bytes(c, a0 as u32, &text);
-            }
+            SPRINTF => fake_format(c, a0, a1, a2),
             USTR_TO_ASCII => {
                 let mut text = Vec::new();
                 for i in 0..3 {
@@ -3656,6 +3830,11 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
         c.pc = entry;
         c.bus.write32(COUNT, 0);
+        c.bus.write32(ENTRY_WORD, entry);
+        c.bus.write32(JLOG_COUNT, 0);
+        for word in 0..64u32 {
+            c.bus.write32(JLOG + 4 * word, 0);
+        }
         c.bus.write32(SEED, seed);
         c.bus
             .write32(UNWIND_AT, if seed < 24 { u32::MAX } else { seed % 10 });

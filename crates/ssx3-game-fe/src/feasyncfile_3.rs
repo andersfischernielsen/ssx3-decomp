@@ -18,6 +18,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -2708,6 +2709,62 @@ value_adapter!(
     kind = 2
 );
 
+// `cFEStateCreateDuplicate_OnWidgetCreated(this, item)` (0x1bbe00): the screen's name text
+// selects the account-name widget by the hash of its name. The `SelectName%d` names are formatted
+// by the owned printf engine into a Rust value (no guest scratch), hashed natively and handed to
+// the text setter by value.
+const DUP_NAME_SELECT_NEW: u32 = 0x0046_4c68; // "SelectNew"
+const DUP_NAME_TEXT_TITLE: u32 = 0x0046_1520; // "TextTitle"
+const DUP_ID_TITLE: u32 = 0x0046_4c78; // "kT_TITLEDuplicateUser"
+const DUP_NAME_STATIC_MENU: u32 = 0x0046_4c90; // "StaticMenuName"
+const DUP_ID_SUGGESTED: u32 = 0x0046_4ca0; // "kT_212SuggestedUser"
+const DUP_FORMAT_SELECT_NAME: u32 = 0x0046_4cb8; // "SelectName%d"
+/// `UIObject`'s hash of its own name, and the slot the choice is stored in.
+const ITEM_NAME_HASH: u32 = 0x38;
+const ITEM_CHOICE: u32 = 0x18;
+
+/// `cFEStateCreateDuplicate_OnWidgetCreated(this, item)`: "SelectNew" gets choice 4; with no
+/// existing account "TextTitle" and "StaticMenuName" get their locale text ids; otherwise the
+/// widget named `SelectName0..3` stores that number as its choice and takes its own name as text.
+pub fn dup_on_widget_created(c: &mut Cpu, this: u64, item: u64) -> Flow {
+    let name = rd(c, item, ITEM_NAME_HASH) as u32;
+    if name == crate::ui_boundaries::str_hash(c, DUP_NAME_SELECT_NEW) {
+        wr(c, item, ITEM_CHOICE, 4);
+        return Ok(());
+    }
+    // The account word is read again after the first hash compare, as the old body did.
+    if rd(c, this, dup::EXISTING) == 0 {
+        let name = rd(c, item, ITEM_NAME_HASH) as u32;
+        if name == crate::ui_boundaries::str_hash(c, DUP_NAME_TEXT_TITLE) {
+            let id = crate::ui_boundaries::str_hash(c, DUP_ID_TITLE);
+            return crate::text_support::set_text_id(c, item, u64::from(id));
+        }
+        if rd(c, this, dup::EXISTING) == 0 {
+            let name = rd(c, item, ITEM_NAME_HASH) as u32;
+            if name == crate::ui_boundaries::str_hash(c, DUP_NAME_STATIC_MENU) {
+                let id = crate::ui_boundaries::str_hash(c, DUP_ID_SUGGESTED);
+                return crate::text_support::set_text_id(c, item, u64::from(id));
+            }
+        }
+    }
+    for choice in 0..4u64 {
+        let text = sprintf_guest_format(c, DUP_FORMAT_SELECT_NAME, &[Arg::Int(choice)]);
+        let name = rd(c, item, ITEM_NAME_HASH) as u32;
+        if name == crate::ui_boundaries::str_hash_bytes(&text) {
+            crate::text_support::set_string_bytes(c, item, &text)?;
+            wr(c, item, ITEM_CHOICE, choice);
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+flow_adapter!(
+    dup_on_widget_created_a,
+    dup_on_widget_created,
+    this = 0,
+    item = 1
+);
+
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
@@ -2931,6 +2988,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x003d_f9d8, async_file_get_result_a, "AsyncFile_GetResult"),
     (0x003d_faf0, async_file_cancel_a, "AsyncFile_Cancel"),
+    (
+        0x001bbe00,
+        dup_on_widget_created_a,
+        "cFEStateCreateDuplicate_OnWidgetCreated",
+    ),
 ];
 
 #[cfg(test)]
@@ -3103,6 +3165,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
     (0x001b_bd08, dup_ctor_a, "cFEStateCreateDuplicate_ctor"),
     (0x001b_bd60, dup_init_a, "cFEStateCreateDuplicate_Init"),
     (0x001b_bde0, dup_update_a, "cFEStateCreateDuplicate_Update"),
+    (
+        0x001b_be00,
+        dup_on_widget_created_a,
+        "cFEStateCreateDuplicate_OnWidgetCreated",
+    ),
     (
         0x001b_bf18,
         dup_on_widget_action_a,
@@ -5443,5 +5510,222 @@ mod tests {
     #[test]
     fn t_003dfaf0_asyncfilecancel() {
         boundary(old_003dfaf0, new_003dfaf0, 0x003d_faf0, 64);
+    }
+}
+
+/// `cFEStateCreateDuplicate_OnWidgetCreated` (0x1bbe00) against its generated twin. The old side
+/// runs the real `sprintf` and `StrHash` bodies on its stack buffer; its text setters
+/// (`UIText_SetString`, `UIText_SetTextId`) run the installed typed setters of `text_support`
+/// (their own boundary tests prove them against the old bodies), and the setters' guest callees
+/// (`FreeText`, `Allocate`, `CountLines`) are the standard fakes on both sides. Dropped records:
+/// the libc chain of `sprintf` and `StrHash` and the setters' entries and `strlen`, which only the
+/// old side calls; their RAM effect stays in the whole-RAM diff (except the stack window and the
+/// printf chain's own statics).
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod widget_created_tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee_rt::cpu::reg::A1;
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    // Fixture map: the tail of this unit's assigned range 0x0108_0000..0x010c_0000, own gate.
+    const BASE: u32 = 0x010b_c000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x4e31_3535;
+    const THIS: u32 = BASE + 0x1000;
+    const ITEM: u32 = BASE + 0x2000;
+    const TABLE: u32 = BASE + 0x2400;
+    const ENTRY: u32 = 0x001b_be00;
+    const SETTER_DIRTY_SLOT: u32 = 0x28;
+    const SETTER_STYLE_SLOT: u32 = 0xc0;
+
+    const SET_STRING: u32 = 0x003a_0c50;
+    const SET_TEXT_ID: u32 = 0x003a_1000;
+    const FREE_TEXT: u32 = 0x003a_0b38;
+    const ALLOCATE: u32 = 0x0031_7e30;
+    const COUNT_LINES: u32 = 0x003a_0b90;
+    const ASCII_LENGTH: u32 = 0x0041_6810;
+    const STR_HASH: u32 = 0x0031_7670;
+    const STR_HASH_ELF: u32 = 0x0031_7618;
+    /// The libc range `sprintf` runs through on the old side.
+    const LIBC: std::ops::Range<u32> = 0x0041_5000..0x0043_0000;
+    /// Statics only the old `sprintf` chain writes (`FloatToStr` digits and both iov blocks).
+    const PRINTF_STATICS: std::ops::Range<u32> = 0x0052_adf0..0x0052_afa0;
+
+    static PREV_SET_STRING: AtomicUsize = AtomicUsize::new(0);
+    static PREV_SET_TEXT_ID: AtomicUsize = AtomicUsize::new(0);
+    static PREV_FREE_TEXT: AtomicUsize = AtomicUsize::new(0);
+    static PREV_ALLOCATE: AtomicUsize = AtomicUsize::new(0);
+    static PREV_COUNT_LINES: AtomicUsize = AtomicUsize::new(0);
+
+    fn set_string_old(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_SET_STRING, ssx3_ee::s13::f_003a0c50__generated);
+        }
+        let (this, text, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
+        if crate::text_support::set_string(c, this, text).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    }
+
+    fn set_text_id_old(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_SET_TEXT_ID, ssx3_ee::s13::f_003a1000__generated);
+        }
+        let (this, id, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
+        if crate::text_support::set_text_id(c, this, id).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    }
+
+    fn free_text(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_FREE_TEXT, ssx3_ee::s13::f_003a0b38__generated);
+        }
+        fakes::fake_call(c, FREE_TEXT);
+    }
+
+    fn allocate(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_ALLOCATE, ssx3_ee::s10::f_00317e30__generated);
+        }
+        fakes::fake_call(c, ALLOCATE);
+    }
+
+    fn count_lines(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_COUNT_LINES, ssx3_ee::s13::f_003a0b90__generated);
+        }
+        fakes::fake_call(c, COUNT_LINES);
+    }
+
+    fn install() {
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0C50),
+            set_string_old,
+            &PREV_SET_STRING,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1000),
+            set_text_id_old,
+            &PREV_SET_TEXT_ID,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0B38),
+            free_text,
+            &PREV_FREE_TEXT,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            allocate,
+            &PREV_ALLOCATE,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0B90),
+            count_lines,
+            &PREV_COUNT_LINES,
+        );
+    }
+
+    fn created_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        let target = call[0] as u32;
+        if LIBC.contains(&target)
+            || matches!(
+                target,
+                SET_STRING | SET_TEXT_ID | ASCII_LENGTH | STR_HASH | STR_HASH_ELF
+            )
+        {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, call)
+    }
+
+    fn wide(seed: u32, low: u32) -> u64 {
+        u64::from(low)
+            | match seed % 3 {
+                0 => 0,
+                1 => 0x1234_5678_0000_0000,
+                _ => 0xffff_ffff_0000_0000,
+            }
+    }
+
+    fn hash(name: &[u8]) -> u32 {
+        crate::ui_boundaries::str_hash_bytes(name)
+    }
+
+    fn setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x4e31_3535_0000_0000, 14);
+        difftest::elf_image(c);
+        install();
+        c.bus.write32(GATE, MAGIC);
+        c.pc = ENTRY;
+        for offset in (0..0x800).step_by(4) {
+            c.bus.write32(THIS + offset, r.next_u32());
+        }
+        for offset in (0..0x100).step_by(4) {
+            c.bus.write32(ITEM + offset, r.next_u32());
+        }
+        c.bus.write16(TABLE + SETTER_DIRTY_SLOT, 8);
+        c.bus
+            .write32(TABLE + SETTER_DIRTY_SLOT + 4, fakes::FAKE + 0x10);
+        c.bus.write16(TABLE + SETTER_STYLE_SLOT, 0xfff8);
+        c.bus
+            .write32(TABLE + SETTER_STYLE_SLOT + 4, fakes::FAKE + 0x20);
+        c.bus.write32(ITEM + 8, TABLE);
+        // Name of the widget and whether an account exists (the word is a whole `lw`, so a
+        // negative value and one with only the sign bit count as existing too).
+        let existing = [0, 1, 0x8000_0000, 0xffff_ffff][(seed / 10) as usize % 4];
+        let (name, existing): (Vec<u8>, u32) = match seed % 10 {
+            // "SelectNew" wins before the account is looked at.
+            0 => (b"SelectNew".to_vec(), existing),
+            // The two named text widgets need no account.
+            1 => (b"TextTitle".to_vec(), 0),
+            2 => (b"StaticMenuName".to_vec(), 0),
+            // With an account the two fall through to the loop and match nothing.
+            3 => (b"TextTitle".to_vec(), existing | 1),
+            4 => (b"StaticMenuName".to_vec(), existing | 1),
+            // The numbered widgets, with and without an account.
+            5 => (b"SelectName0".to_vec(), 0),
+            6 => (b"SelectName1".to_vec(), existing | 1),
+            7 => (b"SelectName2".to_vec(), 0),
+            8 => (b"SelectName3".to_vec(), existing | 1),
+            // A name nothing matches (neither SelectName4 nor a random hash).
+            _ => (
+                if seed % 20 < 10 {
+                    b"SelectName4".to_vec()
+                } else {
+                    b"Unrelated".to_vec()
+                },
+                0,
+            ),
+        };
+        c.bus.write32(ITEM + ITEM_NAME_HASH, hash(&name));
+        c.bus.write32(THIS + dup::EXISTING, existing);
+        c.bus.write32(ITEM + ITEM_CHOICE, r.next_u32() | 0x100);
+        c.g[A0][0] = wide(seed, THIS);
+        c.g[A1][0] = wide(seed + 1, ITEM);
+    }
+
+    // Branches reached: "SelectNew" (choice 4); "TextTitle" and "StaticMenuName" without an
+    // account (text ids through UIText_SetTextId); both names with an account (they fall to the
+    // loop and match nothing); "SelectName0..3" with and without an account (UIText_SetString,
+    // then the choice store); a name no branch matches (all four loop rounds). The account word is
+    // zero, 1, the sign bit or -1; every fake call (the setters' virtual slots, `FreeText`,
+    // `Allocate`, `CountLines`) can unwind in turn. Not reached: an account word that changes
+    // between the compares (no callee between them writes it).
+    #[test]
+    fn dup_on_widget_created_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001bbe00__generated,
+            dup_on_widget_created_a,
+            60,
+            &setup,
+            created_map,
+            &[PRINTF_STATICS],
+        );
     }
 }

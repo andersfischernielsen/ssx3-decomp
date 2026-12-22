@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -269,7 +270,6 @@ mod callee {
     pub const STRING_ASSIGN_CHARS: u32 = 0x0031_8448;
     pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
     pub const ALLOC_NAMED: u32 = 0x0031_7d70;
-    pub const SPRINTF: u32 = 0x0041_7828;
     pub const STRCMP: u32 = 0x0041_65a8;
     pub const PAGE_LOGIN_METHOD_CTOR: u32 = 0x001d_a988;
     pub const PAGE_PERSONA_CTOR: u32 = 0x001d_acb8;
@@ -934,19 +934,25 @@ pub fn lobby_menu_start_net_race(c: &mut Cpu, this: u64) -> Flow {
     } else {
         rd(c, net, net::MY_IP)
     }) as u32;
-    let channel = with_stack(c, 0x100, |c, text| {
-        call(
-            c,
-            callee::SPRINTF,
-            &[
-                sx(text),
-                STR_IP_FORMAT,
-                (address >> 24) as u64,
-                ((address >> 16) & 0xff) as u64,
-                ((address >> 8) & 0xff) as u64,
-                (address & 0xff) as u64,
-            ],
-        )?;
+    // The host address text is an owned value; it is lent, NUL-terminated, on the old frame's
+    // 0x100 bytes of scratch to the one register-level callee that reads it.
+    let mut text = sprintf_guest_format(
+        c,
+        STR_IP_FORMAT as u32,
+        &[
+            Arg::Int(u64::from(address >> 24)),
+            Arg::Int(u64::from((address >> 16) & 0xff)),
+            Arg::Int(u64::from((address >> 8) & 0xff)),
+            Arg::Int(u64::from(address & 0xff)),
+        ],
+    );
+    text.push(0);
+    let size = (text.len() as u32).max(0x100);
+    let channel = with_stack(c, size, |c, text_address| {
+        for (i, byte) in text.iter().enumerate() {
+            c.sb(text_address.wrapping_add(i as u32), u64::from(*byte));
+        }
+        let text = text_address;
         let comm = gp_word(c, GP_COMM);
         let host = c.lw(NET_CONFIG_HOST);
         let port = c.lhu(NET_CONFIG_PORT);
@@ -2395,6 +2401,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         lobby_menu_destroy_abort_page_a,
         "LobbyMenu_DestroyAbortPage",
     ),
+    (
+        0x0017de70,
+        lobby_menu_start_net_race_a,
+        "LobbyMenu_StartNetRace",
+    ),
 ];
 
 #[cfg(test)]
@@ -2636,6 +2647,8 @@ mod tests {
     const ENTRY_WORD: u32 = CTRL + 4;
     const UNWIND_AT: u32 = CTRL + 8;
     const SEED_WORD: u32 = CTRL + 0xc;
+    /// Set while the real `sprintf` runs for `StartNetRace`'s old body.
+    const INSIDE_SPRINTF: u32 = CTRL + 0x14;
     const RESULT: u32 = CTRL + 0x10;
     const JOURNAL: u32 = CTRL + 0x1000;
     const MAX_CALLS: u32 = 160;
@@ -3391,6 +3404,21 @@ mod tests {
     // `sprintf` family), answer from the call index, apply the few effects the real callee has
     // on guest memory, clobber the caller-saved registers, and optionally unwind.
     fn fake(c: &mut Cpu, target: u32) {
+        // `StartNetRace` formats the host address text privately: the old body's `sprintf` runs
+        // as the real generated body (and its `strcmp` inside it too). Neither takes a call
+        // index, answer or unwind point (the typed side formats natively, and its text is
+        // compared where it is read, at `OpenChannel`).
+        if c.bus.read32(ENTRY_WORD) == 0x0017_de70 {
+            if target == 0x0041_7828 {
+                c.bus.write32(INSIDE_SPRINTF, 1);
+                fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+                c.bus.write32(INSIDE_SPRINTF, 0);
+                return;
+            }
+            if target == 0x0041_65a8 && c.bus.read32(INSIDE_SPRINTF) != 0 {
+                return ssx3_ee::s15::f_004165a8__generated(c);
+            }
+        }
         let n = c.bus.read32(CALL_COUNT);
         assert!(n < MAX_CALLS, "unbounded front-end fixture");
         c.bus.write32(CALL_COUNT, n + 1);
@@ -3405,6 +3433,23 @@ mod tests {
         };
         for (i, reg) in [T0, T1].into_iter().take(t_count).enumerate() {
             c.bus.write64(record + 8 + 8 * i as u32, c.g[reg][0]);
+        }
+        // `OpenChannel` reads the host address text: journal its bytes (a stack buffer's
+        // address is not comparable, its text is).
+        if target == 0x0025_5bf8 && entry == 0x0017_de70 {
+            let mut text = Vec::new();
+            while text.len() < 0x100 {
+                let byte = c.bus.read8(a1 + text.len() as u32);
+                if byte == 0 {
+                    break;
+                }
+                text.push(byte);
+            }
+            let digest = text.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
+            c.bus.write64(record + 8, digest);
+            c.bus.write64(record + 16, text.len() as u64);
         }
         fakes::fake_call(c, target);
         let answer = answer(c, entry, target, n);
