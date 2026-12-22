@@ -1,0 +1,15 @@
+callee	register	scanner	status	entries	proof
+0022a5a0	a3	?	CLOSED-NO-READ	0022a5a0	Loaded from the section holder before the section test.
+0022a5a0	f14	?	CLOSED-NO-READ	0022a5a0	No read in the generated leaf.
+0022a5a0	f15	?	CLOSED-NO-READ	0022a5a0	No read in the generated leaf.
+0022a5a0	t1	?	CLOSED-NO-READ	0022a5a0	Loaded from the pair mask on each iteration.
+0022a5a0	t2	?	CLOSED-NO-READ	0022a5a0	Computed from the instance array base on a nonempty chain.
+0022a830	a3	?	CLOSED-NO-READ	0022a830	Set from the cell, occlusion manager or depth limit before use. Children take only a0 through a2.
+0022a830	f14	?	CLOSED-NO-READ	0022a830	No read in the generated body or its recursive calls.
+0022a830	f15	?	CLOSED-NO-READ	0022a830	No read in the generated body or its recursive calls.
+0022a830	t2	?	CLOSED-NO-READ	0022a830	Loaded with the plane test address divided by eight before the CMSAR0 write.
+002c1cd8	f14	?	CLOSED-NO-READ	002c1cd8	No read in the generated leaf.
+002c1cd8	f15	?	CLOSED-NO-READ	002c1cd8	No read in the generated leaf.
+002c1cd8	t1	?	CLOSED-NO-READ	002c1cd8	No read in the generated leaf.
+002c1cd8	t2	?	CLOSED-NO-READ	002c1cd8	No read in the generated leaf.
+002c1cd8	t3	?	CLOSED-NO-READ	002c1cd8	No read in the generated leaf.

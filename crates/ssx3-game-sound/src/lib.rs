@@ -48,6 +48,7 @@ pub mod bankmonitor_8;
 pub mod bankmonitor_9;
 pub mod board_loops;
 mod guest_call;
+pub mod path_events;
 pub mod path_platform;
 pub mod ps2soundman;
 pub mod soundsys;
@@ -143,6 +144,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         bankmonitor_19::TYPED,
         bankmonitor_20::TYPED,
         board_loops::TYPED,
+        path_events::TYPED,
         path_platform::TYPED,
         ps2soundman::TYPED,
         soundsys::TYPED,
