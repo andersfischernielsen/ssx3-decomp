@@ -28,7 +28,7 @@
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{madd4, mul4, FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -165,12 +165,10 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
 }
 
 fn row_combine(rows: &Mat4, v: V4) -> V4 {
-    let acc: V4 = std::array::from_fn(|l| {
-        let a0 = rows[0][l] * v[0];
-        let a1 = VuF32::madd(a0, rows[1][l], v[1]);
-        VuF32::madd(a1, rows[2][l], v[2])
-    });
-    std::array::from_fn(|l| VuF32::madd(acc[l], rows[3][l], v[3]))
+    let acc = mul4(rows[0], vbc(v, 0));
+    let acc = madd4(acc, rows[1], vbc(v, 1));
+    let acc = madd4(acc, rows[2], vbc(v, 2));
+    madd4(acc, rows[3], vbc(v, 3))
 }
 
 fn mat_mul(a: &Mat4, b: &Mat4) -> Mat4 {
@@ -209,14 +207,6 @@ fn vbc(v: V4, lane: usize) -> V4 {
     [v[lane]; 4]
 }
 
-fn vmul4(a: V4, b: V4) -> V4 {
-    std::array::from_fn(|i| a[i] * b[i])
-}
-
-fn vmadd4(acc: V4, a: V4, b: V4) -> V4 {
-    std::array::from_fn(|i| VuF32::madd(acc[i], a[i], b[i]))
-}
-
 /// The VU `CLIP` judgement bits of `s.xyz` against `|w|` (`fast::clip`).
 fn vu_clip(s: V4, w: u32) -> u32 {
     use ssx3_ee_rt::float::norm_in;
@@ -249,11 +239,11 @@ fn box_clip(lo: V4, hi: V4, m: [V4; 4], vf0: V4, clip: u32) -> ([V4; 8], V4, [u3
         .into_iter()
         .enumerate()
     {
-        acc = vmul4(mt, vbc(vf0, 3));
-        acc = vmadd4(acc, mz, vbc(z, 2));
-        acc = vmadd4(acc, my, vbc(y, 1));
-        corners[2 * k] = vmadd4(acc, mx, vbc(lo, 0));
-        corners[2 * k + 1] = vmadd4(acc, mx, vbc(hi, 0));
+        acc = mul4(mt, vbc(vf0, 3));
+        acc = madd4(acc, mz, vbc(z, 2));
+        acc = madd4(acc, my, vbc(y, 1));
+        corners[2 * k] = madd4(acc, mx, vbc(lo, 0));
+        corners[2 * k + 1] = madd4(acc, mx, vbc(hi, 0));
     }
     let (mut clip_val, mut any, mut all, mut reads) = (clip, 0u16, 63u16, [0u16; 8]);
     for (k, p) in corners.iter().enumerate() {

@@ -14,6 +14,8 @@
 //! `ps2-web-recomp` (`runtime/include/ps2/fpu.hpp`, MIT licence,
 //! https://github.com/snuri00/ps2-web-recomp), adapted to report flags.
 
+#[cfg(target_arch = "aarch64")]
+mod lanes;
 pub mod value;
 
 pub const SIGN: u32 = 0x8000_0000;
