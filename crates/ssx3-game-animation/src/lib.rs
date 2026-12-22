@@ -22,6 +22,7 @@ pub mod mdfarchive;
 pub mod rideranim;
 pub mod rideranimbase;
 pub mod skeleton;
+pub mod track_blend;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -34,6 +35,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         rideranim::TYPED,
         rideranimbase::TYPED,
         skeleton::TYPED,
+        track_blend::TYPED,
     ]
     .concat()
 }
