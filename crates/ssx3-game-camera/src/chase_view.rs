@@ -1,0 +1,889 @@
+//! The chase view, from the rider's heading to camera pitch and yaw.
+//! The game's VU0 instructions keep the partial products, accumulator and
+//! flags visible to the next user of the vector unit.
+
+use crate::abi;
+use crate::call::{call_ptr, Flow, VSlot};
+use crate::camera::target_quad;
+use crate::camera_dispatch::{velocity_value, with_frame};
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, SP, V0, V1};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
+use ssx3_ee_rt::Cpu;
+use ssx3_game_base::tick;
+
+pub(crate) const WORLD_UP: Addr = Addr(0x004f_f160);
+pub(crate) const CHECK_DISTANCE: u32 = 0x0016_8150;
+const FORWARD: u32 = 0x1b0;
+const TARGET_PTR: u32 = 0x30;
+const LOOK: u32 = 0x20;
+const EYE: u32 = 0x40;
+const ASIN: u32 = 0x0031_c128;
+const ATAN: u32 = 0x0031_c228;
+const ZERO: FpuF32 = FpuF32::ZERO;
+const ONE: FpuF32 = FpuF32::ONE;
+
+pub(crate) fn gp_float(c: &mut Cpu, below: u32) -> FpuF32 {
+    Addr(abi::r32(c, GP).wrapping_sub(below)).read_fpu(c)
+}
+
+/// Preserve the same fraction of the old value per second.
+pub(crate) fn per_tick_factor(c: &mut Cpu, keep: FpuF32) -> FpuF32 {
+    let hz = tick::rate(c);
+    if hz == 60 {
+        keep
+    } else {
+        FpuF32(f32::from_bits(keep.0).powf(60.0 / hz as f32).to_bits())
+    }
+}
+
+pub(crate) fn per_tick_step(c: &mut Cpu, step: FpuF32) -> FpuF32 {
+    let hz = tick::rate(c);
+    if hz == 60 {
+        step
+    } else {
+        step * FpuF32((60.0 / hz as f32).to_bits())
+    }
+}
+
+pub(crate) fn set_vec(c: &mut Cpu, reg: usize, v: Vec4) {
+    c.vu0().set_vf(reg, [v.x.0, v.y.0, v.z.0, v.w.0]);
+}
+
+pub(crate) fn vector(c: &mut Cpu, reg: usize) -> Vec4 {
+    let [x, y, z, w] = c.vu0().vf(reg).map(VuF32);
+    Vec4 { x, y, z, w }
+}
+
+pub(crate) fn add(c: &mut Cpu, a: Vec4, b: Vec4) -> Vec4 {
+    set_vec(c, 3, a);
+    set_vec(c, 4, b);
+    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+    vector(c, 5)
+}
+
+pub(crate) fn sub(c: &mut Cpu, a: Vec4, b: Vec4) -> Vec4 {
+    set_vec(c, 3, a);
+    set_vec(c, 4, b);
+    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+    vector(c, 5)
+}
+
+pub(crate) fn scale(c: &mut Cpu, v: Vec4, k: FpuF32) -> Vec4 {
+    set_vec(c, 4, v);
+    set_vec(c, 3, Vec4::from_bits(abi::mfc1(k).into()));
+    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+    vector(c, 5)
+}
+
+/// Sum all four products in x. The other three lanes retain their products.
+pub(crate) fn products(c: &mut Cpu, rhs: Src) {
+    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+    c.vu0().mul(0b1111, 4, 3, rhs);
+    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+}
+
+pub(crate) fn length(c: &mut Cpu, v: Vec4) -> VuF32 {
+    set_vec(c, 3, v);
+    products(c, Src::Vec(3));
+    c.vu0().sqrt(4, 0);
+    c.vu0().waitq();
+    VuF32(c.vu0().read_ctrl(22))
+}
+
+fn dot(c: &mut Cpu, a: Vec4, b: Vec4, dest: usize) -> FpuF32 {
+    set_vec(c, 3, a);
+    set_vec(c, 5, b);
+    products(c, Src::Vec(5));
+    let result = vector(c, 4);
+    abi::set_gpr128(c, dest, result.to_bits());
+    FpuF32(result.x.0)
+}
+
+/// The second axis of the camera's orientation quaternion.
+fn pitch(c: &mut Cpu, orientation: Vec4) -> Flow {
+    abi::set_word(c, AT, ONE.0);
+    let [x, y, z, w] =
+        [orientation.x, orientation.y, orientation.z, orientation.w].map(|v| FpuF32(v.0));
+    let side = y * x - w * z;
+    let back = z * z + x * x;
+    let up = y * z + w * x;
+    let axis = Vec4 {
+        x: VuF32((side + side).0),
+        y: VuF32((ONE - (back + back)).0),
+        z: VuF32((up + up).0),
+        w: VuF32(0),
+    };
+    let size = length(c, axis);
+    abi::set_word(c, V0, size.0);
+    c.f[0] = axis.x.0;
+    c.f[1] = axis.z.0;
+    c.f[2] = x.0;
+    c.f[3] = (w * z).0;
+    c.f[4] = (back + back).0;
+    c.f[5] = z.0;
+    c.f[6] = (w * x).0;
+    c.f[7] = axis.y.0;
+    c.f[8] = (x * x).0;
+    c.f[12] = FpuF32(axis.z.0).div(FpuF32(size.0)).0;
+    call_ptr(c, ASIN, 0x0015_d918)
+}
+
+fn a_get_pitch(c: &mut Cpu) {
+    let orientation = Addr(abi::arg(c, 0)).off(0x30).read_vec4(c);
+    with_frame(c, 0x20, |c| pitch(c, orientation));
+}
+
+fn a_reset_default_chase(c: &mut Cpu) {
+    let algorithm = Addr(abi::arg(c, 0)).off(0xc0);
+    with_frame(c, 0x10, |c| {
+        abi::set_word(c, A0, algorithm.0);
+        call_ptr(c, 0x0016_6f28, 0x0015_e040)
+    });
+}
+
+/// Rider_GetHipsPosition, expressed as a value so the caller doesn't
+/// depend on a guest writing into its frame. The translation is the first
+/// quadword in a 32-byte bone record. The target getters read by value
+/// share table 0x45b7a8 with zero receiver adjustments.
+fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
+    let pose = Addr(rider.off(0x780).read_u32(c));
+    let index = rider.off(0x89c).read_u32(c);
+    let bones = pose.off(0x2c).lw(c);
+    let hip = Addr(bones as u32).off(index << 5);
+    abi::set_reg(c, A1, bones);
+    abi::set_word(c, A2, hip.0);
+    hip.read_vec4(c)
+}
+
+fn view_direction(c: &mut Cpu, algorithm: Addr) -> Vec4 {
+    let look = algorithm.off(LOOK).read_vec4(c);
+    let eye = algorithm.off(EYE).read_vec4(c);
+    let direction = sub(c, look, eye);
+    abi::set_gpr128(c, V0, direction.to_bits());
+    direction
+}
+
+fn check_distance(c: &mut Cpu, algorithm: Addr) {
+    abi::set_word(c, AT, 20f32.to_bits());
+    let direction = view_direction(c, algorithm);
+    let distance = FpuF32(length(c, direction).0);
+    abi::set_word(c, V1, distance.0);
+    c.f[1] = distance.0;
+    if !abi::c_lt_s(c, distance, FpuF32(20f32.to_bits())) {
+        let max = gp_float(c, 0x6778);
+        c.f[0] = max.0;
+        if !abi::c_lt_s(c, max, distance) {
+            return;
+        }
+    }
+    let target = algorithm.off(TARGET_PTR).read_u32(c);
+    let forward = target_quad(c, target, FORWARD);
+    let rider = Addr(Addr(target).off(4).read_u32(c));
+    let position = hips(c, rider);
+    let behind = scale(c, forward, FpuF32(200f32.to_bits()));
+    let base = sub(c, position, behind);
+    let up = WORLD_UP.read_vec4(c);
+    abi::set_word(c, AT, 50f32.to_bits());
+    let lift = scale(c, up, FpuF32(50f32.to_bits()));
+    let eye = add(c, base, lift);
+    algorithm.off(0x2f0).write_u32(c, 1);
+    algorithm.off(EYE).write_vec4(c, eye);
+    algorithm.off(LOOK).write_vec4(c, position);
+    abi::set_word(c, A0, 1);
+    abi::set_gpr128(c, V0, position.to_bits());
+    abi::set_gpr128(c, V1, eye.to_bits());
+    c.f[0] = 200f32.to_bits();
+    c.f[1] = 50f32.to_bits();
+}
+
+fn a_check_distance(c: &mut Cpu) {
+    let algorithm = Addr(abi::arg(c, 0));
+    check_distance(c, algorithm);
+    abi::ret(c);
+}
+
+fn init_from_rider(c: &mut Cpu, algorithm: Addr, forward: Vec4, reach: FpuF32, drop: FpuF32) {
+    let horizontal = scale(c, forward, reach);
+    let heading = algorithm.off(0x80);
+    heading.write_vec4(c, horizontal);
+    let up = WORLD_UP.read_vec4(c);
+    let vertical = scale(c, up, drop);
+    let direction = sub(c, horizontal, vertical);
+    let size = length(c, direction);
+    // The scalar moves retain the high halves of the last two quad loads.
+    abi::set_gpr128(c, V0, vertical.to_bits());
+    abi::set_gpr128(c, V1, forward.to_bits());
+    abi::set_word(c, V0, size.0);
+    abi::set_word(c, V1, size.0);
+    c.f[0] = size.0;
+    set_vec(c, 3, Vec4::from_bits(abi::gpr128(c, V1)));
+    c.vu0().div(0, 3, 3, 0);
+    set_vec(c, 4, direction);
+    c.vu0().waitq();
+    c.vu0().mul(0b1111, 5, 4, Src::Q);
+    let unit = vector(c, 5);
+    heading.write_vec4(c, unit);
+}
+
+fn a_init_from_rider(c: &mut Cpu) {
+    let algorithm = Addr(abi::arg(c, 0));
+    let target = algorithm.off(TARGET_PTR).lw(c);
+    let rider = Addr(target as u32).off(4).lw(c);
+    let forward = target_quad(c, target as u32, FORWARD);
+    let reach = FpuF32(c.f[12]);
+    abi::set_reg(c, A1, target);
+    abi::set_reg(c, A2, rider);
+    abi::set_reg(c, A0, abi::mfc1(reach));
+    init_from_rider(c, algorithm, forward, reach, FpuF32(c.f[13]));
+    abi::ret(c);
+}
+
+/// Heading is measured from the first reference axis. The second chooses
+/// the half of the circle, including which epsilon and half-pi to use.
+fn heading(c: &mut Cpu, flat: Vec4) -> Flow {
+    let side = Addr(0x004f_f150).read_vec4(c);
+    let projection = dot(c, flat, side, V0);
+    let positive = abi::c_lt_s(c, ZERO, projection);
+    abi::set_word(c, A0, 0x0050_0000);
+    let axis = Addr(0x004f_f140).read_vec4(c);
+    let distance_sq = dot(c, flat, flat, V0);
+    let axis_sq = dot(c, axis, axis, V1);
+    let denominator = (distance_sq * axis_sq).sqrt();
+    let epsilon = gp_float(c, if positive { 0x68b4 } else { 0x68ac });
+    c.f[2] = epsilon.0;
+    let angle = if abi::c_lt_s(c, denominator, epsilon) {
+        if positive {
+            c.f[1] = denominator.0;
+        }
+        ZERO
+    } else {
+        let along = dot(c, flat, axis, V0);
+        let cos = along.div(denominator);
+        let lo = -ONE;
+        c.f[0] = along.0;
+        c.f[1] = denominator.0;
+        c.f[2] = lo.0;
+        let within = lo.le(cos);
+        abi::set_fcc(c, within);
+        c.f[12] = if within {
+            abi::set_word(c, AT, ONE.0);
+            c.f[0] = ONE.0;
+            cos.min(ONE).0
+        } else {
+            abi::set_word(c, AT, lo.0);
+            lo.0
+        };
+        call_ptr(c, ASIN, if positive { 0x0016_67bc } else { 0x0016_6884 })?;
+        let quarter = gp_float(c, if positive { 0x68b0 } else { 0x68a8 });
+        if positive {
+            c.f[1] = quarter.0;
+        }
+        quarter - FpuF32(c.f[0])
+    };
+    c.f[0] = if positive {
+        angle.0
+    } else {
+        c.f[1] = angle.0;
+        (gp_float(c, 0x68a4) - angle).0
+    };
+    Ok(())
+}
+
+fn compute_angles(c: &mut Cpu, algorithm: Addr) -> Flow {
+    let mut flat = view_direction(c, algorithm);
+    let height = FpuF32(flat.z.0);
+    flat.z = VuF32(0);
+    let span = FpuF32(length(c, flat).0);
+    abi::set_word(c, V0, span.0);
+    c.f[12] = height.div(span).0;
+    call_ptr(c, ATAN, 0x0016_66b0)?;
+    c.f[3] = 0;
+    c.f[0] = (-FpuF32(c.f[0])).0;
+    algorithm.off(0x54).write_u32(c, c.f[0]);
+    let yaw = if abi::c_lt_s(c, ZERO, span) {
+        heading(c, flat)?;
+        c.f[0]
+    } else {
+        0
+    };
+    algorithm.off(0x50).write_u32(c, yaw);
+    Ok(())
+}
+
+fn a_compute_angles(c: &mut Cpu) {
+    let algorithm = Addr(abi::arg(c, 0));
+    with_frame(c, 0x60, |c| compute_angles(c, algorithm));
+}
+
+const PRESETS: Addr = Addr(0x004c_53e0);
+const FLAGS: Addr = Addr(0x004c_5430);
+const PRESET: u32 = 0x450;
+const STRENGTH: u32 = 0x454;
+const REQUEST: u32 = 0x458;
+const LAST_REQUEST: u32 = 0x45c;
+
+/// Ramp from zero at 60 to full strength at 120.
+fn speed_factor(c: &mut Cpu, velocity: Vec4) -> FpuF32 {
+    let magnitude = length(c, velocity);
+    abi::set_word(c, V0, magnitude.0);
+    let speed = FpuF32(magnitude.0) * gp_float(c, 0x6c7c);
+    c.f[1] = speed.0;
+    let start = FpuF32(60f32.to_bits());
+    let full = FpuF32(120f32.to_bits());
+    if !start.le(speed) {
+        abi::set_word(c, AT, start.0);
+        ZERO
+    } else if speed.le(full) {
+        abi::set_word(c, AT, full.0);
+        (speed - start).div(start)
+    } else {
+        abi::set_word(c, AT, ONE.0);
+        ONE
+    }
+}
+
+fn request_shake(c: &mut Cpu, camera: u64, target: Addr, boost: FpuF32) -> Flow {
+    // Fold the target's slot 3, keeping its frame for the rider interface.
+    let frame = abi::r32(c, SP);
+    abi::set_word(c, SP, frame.wrapping_sub(0x20));
+    let velocity = velocity_value(c, target)?;
+    abi::set_word(c, SP, frame);
+    let strength = speed_factor(c, velocity);
+    let high = gp_float(c, 0x6c78);
+    c.f[0] = high.0;
+    let (preset, resume) = if abi::c_lt_s(c, high, boost) {
+        (3, 0x0015_e578)
+    } else {
+        let medium = gp_float(c, 0x6c74);
+        c.f[0] = medium.0;
+        if abi::c_lt_s(c, medium, boost) {
+            (2, 0x0015_e5a0)
+        } else {
+            (1, 0x0015_e5b4)
+        }
+    };
+    abi::set_reg(c, A0, camera);
+    abi::set_word(c, A1, preset);
+    c.f[12] = strength.0;
+    c.f[13] = 0;
+    call_ptr(c, 0x0015_e360, resume)
+}
+
+fn update_shake(c: &mut Cpu, camera: u64) -> Flow {
+    let cam = Addr(camera as u32);
+    let controller = Addr(cam.off(0xa8).read_u32(c));
+    let target = controller.off(0x20).lw(c);
+    let table = Addr(target as u32).lw(c);
+    let method = VSlot::read(c, table, 0x88);
+    abi::set_reg(c, V1, table);
+    abi::set_reg(c, V0, method.func);
+    abi::set_reg(c, A0, method.this(target));
+    call_ptr(c, method.func as u32, 0x0015_e4a0)?;
+    let boost = FpuF32(c.f[0]);
+    let disabled = Addr(abi::r32(c, GP).wrapping_sub(0x6a0)).read_u32(c) & 1;
+    if disabled == 0 {
+        let minimum = gp_float(c, 0x6c80);
+        c.f[0] = minimum.0;
+        if abi::c_lt_s(c, minimum, boost) {
+            request_shake(c, camera, Addr(target as u32), boost)?;
+        }
+    }
+    let preset = cam.off(PRESET).read_u32(c);
+    let flag_at = FLAGS.off(preset << 2);
+    let flag = flag_at.lw(c);
+    let settings = PRESETS.off(preset << 4);
+    let parameters = [
+        settings.read_u32(c),
+        settings.off(4).read_u32(c),
+        cam.off(STRENGTH).read_u32(c),
+    ];
+    let algorithm = cam.off(0xc0);
+    let request = cam.off(REQUEST);
+    let current = request.lw(c);
+    abi::set_word(c, V1, flag_at.0);
+    abi::set_reg(c, V0, current);
+    if current != 0 {
+        let previous = cam.off(LAST_REQUEST).lw(c);
+        abi::set_reg(c, V0, previous);
+        if previous == 0 {
+            abi::set_word(c, A0, algorithm.0);
+            abi::set_word(c, A1, PRESETS.0);
+            abi::set_word(c, A2, settings.0);
+            c.f[12..15].copy_from_slice(&parameters);
+            call_ptr(c, 0x0016_56b0, 0x0015_e618)?;
+        }
+    }
+    let active = request.lw(c);
+    abi::set_word(c, A0, algorithm.0);
+    abi::set_reg(c, A1, active);
+    abi::set_reg(c, A2, flag);
+    c.f[12..15].copy_from_slice(&parameters);
+    call_ptr(c, 0x0016_5938, 0x0015_e634)?;
+    let last = request.lw(c);
+    abi::set_reg(c, V0, last);
+    cam.off(STRENGTH).write_u32(c, 0);
+    cam.off(LAST_REQUEST).sw(c, last);
+    request.write_u32(c, 0);
+    Ok(())
+}
+
+fn a_update_shake(c: &mut Cpu) {
+    let camera = abi::arg64(c, 0);
+    with_frame(c, 0x70, |c| update_shake(c, camera));
+}
+
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0015_d880, a_get_pitch, "CameraBase_GetPitch"),
+    (
+        0x0015_e030,
+        a_reset_default_chase,
+        "GameCamera_ResetDefaultChase",
+    ),
+    (0x0015_e460, a_update_shake, "GameCamera_UpdateShake"),
+    (
+        0x0016_6550,
+        a_init_from_rider,
+        "ChaseCameraAlgorithm_InitFromRider",
+    ),
+    (
+        0x0016_6640,
+        a_compute_angles,
+        "ChaseCameraAlgorithm_ComputeAngles",
+    ),
+    (
+        CHECK_DISTANCE,
+        a_check_distance,
+        "ChaseCameraAlgorithm_CheckDistanceReset",
+    ),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+pub(crate) mod tests {
+    use super::*;
+    use crate::difftest::{elf_image, fakes, fill, fresh, put_vec, DATA, GAME_GP, RA as CALLER};
+    use crate::ssx3_ee::{s00, s01, s02, s10};
+    use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
+    use std::cell::Cell;
+    use std::ptr::addr_of_mut;
+
+    const GATE: u32 = DATA + 0x72_0000;
+    const MAGIC: u32 = 0x1681_505a;
+    const CALLS: u32 = GATE + 4;
+    const EXPECT: u32 = GATE + 8;
+    const STOP: u32 = GATE + 12;
+    const EARLY: u32 = GATE + 16;
+    const PRESERVE: u32 = GATE + 20;
+    const BOOST: u32 = GATE + 24;
+    pub(crate) const RAIL: u32 = GATE + 28;
+    const RESULT: u32 = GATE + 0x1800;
+    pub(crate) const ALGO: u32 = GATE + 0x2000;
+    pub(crate) const STATE: u32 = GATE + 0x3000;
+    const TARGET: u32 = GATE + 0x4000;
+    const RIDER: u32 = GATE + 0x5000;
+    const POSE: u32 = GATE + 0x6000;
+    const BONES: u32 = GATE + 0x7000;
+    const VELOCITY: u32 = GATE + 0x8000;
+
+    fn journal(c: &mut Cpu, at: u32) {
+        for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3, V0, V1, SP, RA]
+            .into_iter()
+            .enumerate()
+        {
+            c.bus.write128(at + i as u32 * 16, abi::gpr128(c, reg));
+        }
+        for i in [0, 12, 13, 14, 15, 16, 17, 18, 19] {
+            c.bus.write32(at + 0xc0 + 4 * i as u32, c.f[i]);
+        }
+        c.bus.write32(at + 0x120, c.fcr31);
+        c.bus.write32(at + 0x124, c.pc);
+        for i in 1..32 {
+            let quad = c.vu0().vf(i);
+            put_vec(c, at + 0x140 + 16 * i as u32, quad);
+        }
+        let acc = c.vu0().acc();
+        put_vec(c, at + 0x340, acc);
+        for i in (1..=23).chain([27]) {
+            let value = c.vu0().read_ctrl(i);
+            c.bus.write32(at + 0x350 + 4 * i, value);
+        }
+    }
+
+    fn callee(c: &mut Cpu, pc: u32) {
+        assert_eq!(c.pc, pc);
+        let n = c.bus.read32(CALLS) + 1;
+        assert!(n <= 5);
+        c.bus.write32(CALLS, n);
+        journal(c, GATE + n * 0x400);
+        let stop = c.bus.read32(STOP) == n;
+        if !stop || c.bus.read32(EARLY) == 0 {
+            let keep = c.bus.read32(PRESERVE) != 0;
+            let mut result = 0xfedc_ba98_7000_0000 | u64::from(n);
+            match pc {
+                0x15f908 => result = u64::from(c.bus.read32(RAIL)),
+                0x15f700 => c.f[0] = c.bus.read32(BOOST),
+                0x140910 => {
+                    let ptr = if keep { pc } else { VELOCITY };
+                    let velocity = c.bus.read128(VELOCITY + 16);
+                    c.bus.write128(ptr, velocity);
+                    result = ptr.into();
+                }
+                0x15e360 => {
+                    let camera = abi::arg(c, 0);
+                    c.bus.write32(camera + PRESET, abi::arg(c, 1));
+                    c.bus.write32(camera + STRENGTH, c.f[12]);
+                    c.bus.write32(camera + REQUEST, 0x8023_1234);
+                }
+                0x1656b0 | 0x165938 => {
+                    let camera = abi::arg(c, 0).wrapping_sub(0xc0);
+                    c.bus.write32(camera + REQUEST, 0x8712_0000 + n);
+                    c.bus.write32(camera + STRENGTH, 0x4567_1234);
+                }
+                ASIN | ATAN => c.f[0] = (0.3125 * n as f32).to_bits(),
+                _ => {}
+            }
+            if !keep {
+                abi::set_reg(c, V0, result);
+                abi::set_reg(c, V1, !result);
+            }
+        }
+        if stop {
+            c.pc = 0xdead_0000 + 16 * n;
+        } else {
+            abi::ret(c);
+        }
+    }
+
+    macro_rules! callees {
+        ($($name:ident $shard:ident $slot:ident $body:ident $pc:expr;)*)=>{
+            $(fn $name(c:&mut Cpu) {
+                if c.bus.read32(GATE)!=MAGIC {
+                    return fakes::fall_back(c,fakes::prev_cell($name),$shard::$body);
+                }
+                callee(c,$pc);
+            })*
+            fn hook() {
+                $(fakes::hook(addr_of_mut!($shard::$slot),$name,fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    callees! {
+        distance s02 OVERRIDE_00168150 f_00168150__generated CHECK_DISTANCE;
+        rail s01 OVERRIDE_0015F908 f_0015f908__generated 0x15f908;
+        boost s01 OVERRIDE_0015F700 f_0015f700__generated 0x15f700;
+        velocity s01 OVERRIDE_00140910 f_00140910__generated 0x140910;
+        request s01 OVERRIDE_0015E360 f_0015e360__generated 0x15e360;
+        start s01 OVERRIDE_001656B0 f_001656b0__generated 0x1656b0;
+        apply s01 OVERRIDE_00165938 f_00165938__generated 0x165938;
+        reset s02 OVERRIDE_00166F28 f_00166f28__generated 0x166f28;
+        asin s10 OVERRIDE_0031C128 f_0031c128__generated ASIN;
+        atan s10 OVERRIDE_0031C228 f_0031c228__generated ATAN;
+    }
+
+    pub(crate) fn apply_machine(c: &mut Cpu, entry: u32, seed: u32) {
+        hook();
+        let mut rng = fakes::machine(c, seed, entry.into(), 0);
+        elf_image(c);
+        tick::set_for_test(c, 60);
+        c.pc = entry;
+        c.g[RA][0] |= 0xaec0_1234_0000_0000;
+        for i in (1..=16).chain([18, 20, 21, 22, 27]) {
+            c.vu0().write_ctrl(
+                i,
+                if i == 16 && seed % 2 == 0 {
+                    0
+                } else {
+                    rng.next_u32()
+                },
+            );
+        }
+        fill(c, &mut rng, ALGO, 0x120);
+        fill(c, &mut rng, STATE, 0x40);
+        c.bus.write32(GATE, MAGIC);
+        abi::set_word(c, A0, ALGO);
+        abi::set_word(c, A1, STATE);
+        c.bus.write32(ALGO + TARGET_PTR, TARGET);
+        c.bus.write32(TARGET, 0x45b7a8);
+        c.bus.write32(TARGET + 4, RIDER);
+        c.bus.write32(RIDER + 0x6c0, 0x459c18);
+        put_vec(c, 0x4ff120, [0; 4]);
+        put_vec(c, WORLD_UP.0, [0, 0, ONE.0, 0]);
+    }
+
+    fn folded(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] {
+            0x15f568 | 0x11ff48 | 0x15f5f8 | 0x15f5b0 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    // The boundary runner takes function pointers, so bind the two entries
+    // to this test thread while the same journal wraps each side.
+    thread_local! {
+        static ENTRIES:Cell<Option<[GuestFn;2]>>=const {Cell::new(None)};
+    }
+
+    fn run(c: &mut Cpu, side: usize) {
+        ENTRIES.with(|pair| pair.get().unwrap()[side])(c);
+        let stop = c.bus.read32(STOP);
+        let count = c.bus.read32(CALLS);
+        if stop == 0 {
+            assert_eq!(c.pc, CALLER);
+            assert_eq!(count, c.bus.read32(EXPECT));
+        } else {
+            assert_eq!(c.pc, 0xdead_0000 + 16 * stop);
+            assert_eq!(count, stop);
+        }
+        journal(c, RESULT);
+    }
+
+    fn boundary(
+        entry: u32,
+        old: GuestFn,
+        typed: GuestFn,
+        shapes: u32,
+        calls: fn(u32) -> u32,
+        setup: fn(&mut Cpu, u32),
+    ) {
+        let cases: Vec<_> = (0..shapes)
+            .flat_map(|shape| {
+                let n = calls(shape);
+                (0..if n == 0 { 1 } else { 2 + 3 * n }).map(move |variant| (shape, n, variant))
+            })
+            .collect();
+        ENTRIES.with(|pair| pair.set(Some([old, typed])));
+        fakes::boundary_mapped(
+            |c| run(c, 0),
+            |c| run(c, 1),
+            cases.len() as u32,
+            &|c, seed| {
+                let (shape, n, variant) = cases[seed as usize];
+                apply_machine(c, entry, seed);
+                c.bus.write32(EXPECT, n);
+                if variant >= 2 {
+                    c.bus.write32(STOP, 1 + (variant - 2) / 3);
+                    c.bus.write32(EARLY, u32::from(variant % 3 == 2));
+                }
+                c.bus.write32(PRESERVE, u32::from(variant % 3 == 1));
+                setup(c, shape);
+            },
+            folded,
+            &[],
+        );
+    }
+
+    pub(crate) fn apply_boundary(
+        entry: u32,
+        old: GuestFn,
+        typed: GuestFn,
+        shapes: u32,
+        setup: fn(&mut Cpu, u32),
+    ) {
+        let calls: fn(u32) -> u32 = if entry == 0x1641c0 { |_| 2 } else { |_| 1 };
+        boundary(entry, old, typed, shapes, calls, setup);
+    }
+
+    fn skeleton(c: &mut Cpu, index: u32) {
+        c.bus.write32(RIDER + 0x780, POSE);
+        c.bus.write32(RIDER + 0x89c, index);
+        c.bus.write32(POSE + 0x2c, BONES);
+        put_vec(
+            c,
+            BONES + 32 * index,
+            [1.25f32, -2.5, 3.75, 1.0].map(f32::to_bits),
+        );
+    }
+
+    #[test]
+    fn hips_matches_rider_get_hips_position() {
+        for index in [0, 1, 7, 19] {
+            let mut c = fresh();
+            apply_machine(&mut c, 0x11ff48, index);
+            skeleton(&mut c, index);
+            abi::set_reg(&mut c, A0, 0xaecd_abed_0000_0000 | u64::from(STATE));
+            abi::set_word(&mut c, A1, RIDER);
+            s00::f_0011ff48__generated(&mut c);
+            let expected = c.bus.read128(STATE);
+            let leftover = [abi::reg(&c, A1), abi::reg(&c, A2)];
+            abi::set_word(&mut c, A1, RIDER);
+            abi::set_word(&mut c, A2, 0x1234);
+            assert_eq!(hips(&mut c, Addr(RIDER)).to_bits(), expected);
+            assert_eq!([abi::reg(&c, A1), abi::reg(&c, A2)], leftover);
+        }
+    }
+
+    #[test]
+    fn check_distance_inclusive_limits_and_snap() {
+        boundary(
+            CHECK_DISTANCE,
+            s02::f_00168150__generated,
+            a_check_distance,
+            8,
+            |_| 0,
+            |c, shape| {
+                skeleton(c, shape + 1);
+                let x =
+                    [0f32, 19.999, 20.0, 20.001, 249.999, 250.0, 250.001, 400.0][shape as usize];
+                c.bus.write32(GAME_GP - 0x6778, 250f32.to_bits());
+                put_vec(c, ALGO + LOOK, [x, 0., 0., 1.].map(f32::to_bits));
+                put_vec(c, ALGO + EYE, [0, 0, 0, ONE.0]);
+                put_vec(
+                    c,
+                    RIDER + FORWARD,
+                    [0.5f32, -0.25, 0.75, -1.0].map(f32::to_bits),
+                );
+                if shape == 7 {
+                    c.bus.write32(POSE + 0x2c, ALGO + LOOK - 32 * (shape + 1));
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn init_heading_and_zero_length() {
+        boundary(
+            0x166550,
+            s02::f_00166550__generated,
+            a_init_from_rider,
+            5,
+            |_| 0,
+            |c, shape| {
+                let forward = match shape {
+                    0 => [0f32; 4],
+                    1 => [1., 0., 0., 0.],
+                    2 => [0., 0., 1., 0.],
+                    3 => [0.75, -1.5, 0.25, 0.125],
+                    _ => [0.5, 0.5, 0.5, -0.5],
+                };
+                put_vec(c, RIDER + FORWARD, forward.map(f32::to_bits));
+                c.f[12] = (-2.5f32).to_bits();
+                c.f[13] = [0f32, -0.5, -2.5, 2.0, 0.25][shape as usize].to_bits();
+            },
+        );
+    }
+
+    #[test]
+    fn pitch_axis_and_asin() {
+        boundary(
+            0x15d880,
+            s01::f_0015d880__generated,
+            a_get_pitch,
+            4,
+            |_| 1,
+            |c, shape| {
+                let orientation = match shape {
+                    0 => [0f32, 0., 0., 1.],
+                    1 => [0.5, 0.5, 0.5, 0.5],
+                    2 => [0.25, -0.75, 0.625, -0.5],
+                    _ => [-1.75, 0.0625, -0.5, 0.25],
+                };
+                put_vec(c, ALGO + 0x30, orientation.map(f32::to_bits));
+            },
+        );
+    }
+
+    #[test]
+    fn reset_embedded_algorithm() {
+        boundary(
+            0x15e030,
+            s01::f_0015e030__generated,
+            a_reset_default_chase,
+            1,
+            |_| 1,
+            |_, _| {},
+        );
+    }
+
+    #[test]
+    fn angles_vertical_epsilon_and_both_half_circles() {
+        boundary(
+            0x166640,
+            s02::f_00166640__generated,
+            a_compute_angles,
+            11,
+            |shape| if shape < 3 { 1 } else { 2 },
+            |c, shape| {
+                let [x, y] = [
+                    [0f32, 0.],
+                    [0., 0.25],
+                    [0., -0.25],
+                    [0., 0.5],
+                    [0., -0.75],
+                    [1., 0.],
+                    [-1., 0.],
+                    [3., 4.],
+                    [-3., 4.],
+                    [3., -4.],
+                    [-3., -4.],
+                ][shape as usize];
+                put_vec(c, ALGO + LOOK, [x, y, 2.5, 1.].map(f32::to_bits));
+                put_vec(c, ALGO + EYE, [0, 0, 0, ONE.0]);
+                put_vec(c, 0x4ff140, [ONE.0, 0, 0, 0]);
+                put_vec(c, 0x4ff150, [0, ONE.0, 0, 0]);
+                for (off, k) in [
+                    (0x68b4, 0.5f32),
+                    (0x68b0, 1.5625),
+                    (0x68ac, 0.75),
+                    (0x68a8, 1.53125),
+                    (0x68a4, 6.25),
+                ] {
+                    c.bus.write32(GAME_GP - off, k.to_bits());
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn shake_thresholds_and_request_reloads() {
+        boundary(
+            0x15e460,
+            s01::f_0015e460__generated,
+            a_update_shake,
+            10,
+            |shape| match shape {
+                0 | 2 => 2,
+                1 => 3,
+                3 | 6 | 9 => 4,
+                _ => 5,
+            },
+            |c, shape| {
+                c.bus.write32(ALGO + 0xa8, STATE);
+                c.bus.write32(STATE + 0x20, TARGET);
+                c.bus.write32(GAME_GP - 0x6a0, 2 + u32::from(shape == 0));
+                for (off, k) in [
+                    (0x6c80, 0.125f32),
+                    (0x6c7c, 2.0),
+                    (0x6c78, 0.75),
+                    (0x6c74, 0.5),
+                ] {
+                    c.bus.write32(GAME_GP - off, k.to_bits());
+                }
+                let boost =
+                    [1f32, 0.125, 0., 0.25, 0.5, 0.625, 0.75, 0.875, 1., 1.25][shape as usize];
+                c.bus.write32(BOOST, boost.to_bits());
+                let speed = [20f32, 30., 45., 60., 70.][shape as usize % 5];
+                put_vec(c, VELOCITY + 16, [speed.to_bits(), 0, 0, 0]);
+                c.bus.write128(VELOCITY, u128::MAX);
+                c.bus.write32(ALGO + PRESET, 0);
+                c.bus.write32(ALGO + REQUEST, u32::from(shape != 0));
+                c.bus.write32(
+                    ALGO + LAST_REQUEST,
+                    u32::from(matches!(shape, 2 | 3 | 6 | 9)),
+                );
+                for i in 0..4 {
+                    c.bus
+                        .write32(PRESETS.0 + 16 * i, (1.25 + i as f32).to_bits());
+                    c.bus
+                        .write32(PRESETS.0 + 16 * i + 4, (6.5 + i as f32).to_bits());
+                    c.bus.write32(FLAGS.0 + 4 * i, 0xfabc_0001 + i);
+                }
+            },
+        );
+    }
+}

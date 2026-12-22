@@ -161,8 +161,11 @@ fn a_target_position(c: &mut Cpu) {
     });
 }
 
-/// Copy the velocity the rider's interface points to into `out`.
-fn target_velocity(c: &mut Cpu, out: Addr, target: Addr) -> Flow {
+/// Read the velocity before another call can change the rider.
+pub(crate) fn velocity_value(
+    c: &mut Cpu,
+    target: Addr,
+) -> Result<crate::ps2f::Vec4, crate::call::Unwound> {
     let rider = target.off(TARGET_RIDER).lw(c);
     let interface = abi::addu(rider, RIDER_INTERFACE);
     let table = Addr(interface as u32).lw(c);
@@ -174,16 +177,16 @@ fn target_velocity(c: &mut Cpu, out: Addr, target: Addr) -> Flow {
     call_ptr(c, method.func as u32, 0x0015_f5dc)?;
 
     let velocity = Addr(abi::r32(c, V0)).read_vec4(c);
-    out.write_vec4(c, velocity);
     abi::set_gpr128(c, V1, velocity.to_bits());
-    Ok(())
+    Ok(velocity)
 }
 
 fn a_target_velocity(c: &mut Cpu) {
     let out = abi::arg64(c, 0);
     let target = Addr(abi::arg(c, 1));
     with_frame(c, 0x20, |c| {
-        target_velocity(c, Addr(out as u32), target)?;
+        let velocity = velocity_value(c, target)?;
+        Addr(out as u32).write_vec4(c, velocity);
         abi::set_reg(c, V0, out);
         Ok(())
     });

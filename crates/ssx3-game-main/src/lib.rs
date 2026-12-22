@@ -75,6 +75,7 @@ pub mod ssxappdtor;
 pub mod ssxappdtor_2;
 pub mod ssxappdtor_3;
 pub mod streampause;
+pub mod view_cameras;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -140,6 +141,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         ssxappdtor_2::TYPED,
         ssxappdtor_3::TYPED,
         streampause::TYPED,
+        view_cameras::TYPED,
     ]
     .concat()
 }
