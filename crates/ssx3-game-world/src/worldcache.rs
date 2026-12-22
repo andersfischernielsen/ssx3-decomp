@@ -21,7 +21,7 @@ use crate::call::gcall;
 use crate::call::Unwound;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,6 +96,65 @@ const HULL_DATA: u32 = 0x00;
 const HULL_COUNT: u32 = 0x04;
 const HULL_UNKNOWN: u32 = 0x08;
 const HULL_BUFFER: u32 = 0x0c;
+
+/// `cHullPage` (`0x10` bytes, tag "cHullPage", one per streamed hull page; the slot's page
+/// pointer at `+0x8` of the cache's hull slot is its handle) as typed state
+/// (`docs/plans/typed-state.md`): the hull data pointer, the entry capacity (the hull's first
+/// `u16`), the number of entries added so far and the guest buffer of 4-byte
+/// `{type, section, guid}` entries (`capacity * 4` bytes, read by `FreeHullPage`). The block is
+/// the handle; its guest bytes are written by [`GuestObject::store`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HullPage {
+    pub data: u32,
+    pub count: u32,
+    pub current: u32,
+    pub entries: u32,
+}
+
+impl GuestObject for HullPage {
+    fn load(bus: &mut Bus, addr: u32) -> Self {
+        let w = |bus: &mut Bus, o: u32| bus.read32(addr.wrapping_add(o));
+        HullPage {
+            data: w(bus, HULL_DATA),
+            count: w(bus, HULL_COUNT),
+            current: w(bus, HULL_UNKNOWN),
+            entries: w(bus, HULL_BUFFER),
+        }
+    }
+
+    fn store(&self, bus: &mut Bus, addr: u32) {
+        for (o, v) in [
+            (HULL_DATA, self.data),
+            (HULL_COUNT, self.count),
+            (HULL_UNKNOWN, self.current),
+            (HULL_BUFFER, self.entries),
+        ] {
+            bus.write32(addr.wrapping_add(o), v);
+        }
+    }
+}
+
+impl HullPage {
+    /// The address of the next free entry (`current * 4` into the entry buffer, wrapping).
+    pub fn next_entry_addr(&self) -> u32 {
+        self.current.wrapping_shl(2).wrapping_add(self.entries)
+    }
+
+    /// The address of entry `index`.
+    pub fn entry_addr(&self, index: u32) -> u32 {
+        index.wrapping_shl(2).wrapping_add(self.entries)
+    }
+}
+
+/// The hull page at `addr`, to change (loaded from its block the first time).
+pub fn hull_page(c: &mut Cpu, addr: u32) -> &mut HullPage {
+    c.object::<HullPage>(addr)
+}
+
+/// The hull page at `addr`, read (a block no typed code has written is read as it is).
+pub fn read_hull_page(c: &mut Cpu, addr: u32) -> HullPage {
+    c.read_object::<HullPage, _>(addr, |p| *p)
+}
 
 /// `cWorldCacheTable` (section table) fields.
 const SECTION_TABLE_POOL: u32 = 0x00;
@@ -389,31 +448,34 @@ pub fn world_memman_free_section_allocator(c: &mut Cpu, this: u32, index: u32) -
 /// its first u16 count, allocate the count*4 buffer, and return the whole incoming `self`.
 pub fn c_hull_page_ctor(c: &mut Cpu, this_full: u64, data: u32) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(HULL_DATA), data as u64);
     let count = c.lhu(data) as u32;
-    c.sw(this.wrapping_add(HULL_UNKNOWN), 0);
-    c.sw(this.wrapping_add(HULL_COUNT), count as u64);
+    let page = hull_page(c, this);
+    page.data = data;
+    page.current = 0;
+    page.count = count;
     let buffer = gcall(
         c,
         OPERATOR_NEW_NAMED,
         [count.wrapping_mul(4), 0x0049_4e00, 0x2000_0000, 0],
     )?;
-    c.sw(this.wrapping_add(HULL_BUFFER), buffer as u64);
+    hull_page(c, this).entries = buffer as u32;
     Ok(this_full)
 }
 
 /// `void cHullPage_dtor(cHullPage* self, int flags)` (0x3a7c30): clear the count, free the
 /// buffer, and (when `flags & 1`) delete the page.
 pub fn c_hull_page_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    c.sw(this.wrapping_add(HULL_COUNT), 0);
-    let buffer = c.lw(this.wrapping_add(HULL_BUFFER));
+    let page = hull_page(c, this);
+    page.count = 0;
+    let buffer = page.entries;
     if buffer != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [buffer as u32])?;
+        let _ = gcall(c, EA_MEM_FREE, [buffer])?;
     }
     let flag = flags & 1;
     if flag == 0 {
         return Ok(flag);
     }
+    c.release_object(this);
     gcall(c, DELETE, [this])
 }
 
@@ -635,12 +697,11 @@ pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
     let offset = page.wrapping_mul(SLOT_SIZE);
     let page_field = this.wrapping_add(offset).wrapping_add(WC_SLOTS + SLOT_PAGE);
     let page_ptr = c.lw(page_field) as u32;
-    let count = c.lw(page_ptr.wrapping_add(8)) as u32;
+    let count = read_hull_page(c, page_ptr).current;
     let mut idx = count.wrapping_sub(1);
     if (idx as i32) >= 0 {
         loop {
-            let array = c.lw(page_ptr.wrapping_add(0xc)) as u32;
-            let entry = array.wrapping_add(idx.wrapping_mul(4));
+            let entry = read_hull_page(c, page_ptr).entry_addr(idx);
             let b1 = c.lbu(entry.wrapping_add(1)) as u32;
             let upper = c.lhu(entry.wrapping_add(2)) as u32;
             let b0 = c.lbu(entry) as u32;
@@ -1814,6 +1875,38 @@ mod tests {
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = index as u64;
         });
+    }
+
+    #[test]
+    fn hull_page_view_round_trips() {
+        let mut c = Cpu::detached();
+        let addr = 0x20_0000;
+        for k in 0..4u32 {
+            c.bus.write32(addr + 4 * k, 0x1111_0001 * (k + 1));
+        }
+        let p = HullPage::load(&mut c.bus, addr);
+        assert_eq!(
+            p,
+            HullPage {
+                data: 0x1111_0001,
+                count: 0x2222_0002,
+                current: 0x3333_0003,
+                entries: 0x4444_0004
+            }
+        );
+        for k in 0..4u32 {
+            c.bus.write32(addr + 4 * k, 0);
+        }
+        p.store(&mut c.bus, addr);
+        for k in 0..4u32 {
+            assert_eq!(c.bus.read32(addr + 4 * k), 0x1111_0001 * (k + 1));
+        }
+        assert_eq!(
+            p.next_entry_addr(),
+            0x4444_0004 + 0x3333_0003u32.wrapping_mul(4)
+        );
+        assert_eq!(p.entry_addr(2), 0x4444_0004 + 8);
+        assert_eq!(p.entry_addr(u32::MAX), 0x4444_0004u32.wrapping_sub(4));
     }
 
     // --- 11. cHullPage_ctor. ---------------------------------------------------------------------

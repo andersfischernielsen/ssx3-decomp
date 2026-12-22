@@ -29,6 +29,7 @@ use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::worldcache::hull_page;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -114,7 +115,9 @@ const CACHE_SLOT_LISTS: u32 = 0x3f8;
 const CACHE_SLOT_SIZE: u32 = 0x18;
 const SECTION_ALLOCATOR: u32 = 0x3c;
 const BANK_TYPES: u32 = 0x4;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIST_COUNT: u32 = 0x8;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIST_ITEMS: u32 = 0xc;
 const GLOBAL_BANK: u64 = 0xff;
 const NAME_SHAREDMEM: u32 = 0x0049_4d40;
@@ -163,11 +166,15 @@ fn vtable_slot(c: &mut Cpu, vt: u32, off: u32, obj: u32) -> (u64, u32) {
     (sx(obj.wrapping_add(delta)), target)
 }
 
-/// The next pending-list entry address (`count << 2 + items`), reading both words now.
-fn list_entry(c: &mut Cpu, list: u32) -> u32 {
-    let count = rd32(c, list.wrapping_add(LIST_COUNT));
-    let items = rd32(c, list.wrapping_add(LIST_ITEMS));
-    count.wrapping_shl(2).wrapping_add(items)
+/// Append `{type, key & 0xff, guid}` to the hull page's entry buffer and count it
+/// (`cHullPage::addEntry`, inline in the C++).
+fn append_page_entry(c: &mut Cpu, page: u32, ty: u64, key: u64, guid: u64) {
+    let p = hull_page(c, page);
+    let at = p.next_entry_addr();
+    p.current = p.current.wrapping_add(1);
+    c.sb(at, ty);
+    c.sb(at.wrapping_add(1), key);
+    c.sh(at.wrapping_add(2), guid);
 }
 
 /// The render frame number from the camera's `GetFrame` virtual slot (`vt + 0x390`).
@@ -431,15 +438,8 @@ pub fn c_world_cache_alloc_resource(
     if referenced {
         let slot = slot_full as u32;
         let slot_off = slot.wrapping_mul(CACHE_SLOT_SIZE);
-        let list = c.lw(cache.wrapping_add(slot_off).wrapping_add(CACHE_SLOT_LISTS)) as u32;
-        let at = list_entry(c, list);
-        c.sb(at, type_full);
-        let at = list_entry(c, list);
-        c.sb(at.wrapping_add(1), key_full);
-        let at = list_entry(c, list);
-        c.sh(at.wrapping_add(2), id);
-        let n = sx(rd32(c, list.wrapping_add(LIST_COUNT)).wrapping_add(1));
-        c.sw(list.wrapping_add(LIST_COUNT), n);
+        let page = c.lw(cache.wrapping_add(slot_off).wrapping_add(CACHE_SLOT_LISTS)) as u32;
+        append_page_entry(c, page, type_full, key_full, id);
         return Ok(0);
     }
     if size == 0 {
@@ -517,15 +517,8 @@ pub fn world_cache_resolve_resource(
     let no_handle = handle_full == sentinel;
     let group = group_full as u32;
     let group_off = group.wrapping_mul(GROUP_STRIDE);
-    let list = c.lw(this.wrapping_add(group_off).wrapping_add(WC_GROUPS)) as u32;
-    let at = list_entry(c, list);
-    c.sb(at, id_full);
-    let at = list_entry(c, list);
-    c.sb(at.wrapping_add(1), key_full);
-    let at = list_entry(c, list);
-    c.sh(at.wrapping_add(2), key_hi);
-    let n = sx(rd32(c, list.wrapping_add(LIST_COUNT)).wrapping_add(1));
-    c.sw(list.wrapping_add(LIST_COUNT), n);
+    let page = c.lw(this.wrapping_add(group_off).wrapping_add(WC_GROUPS)) as u32;
+    append_page_entry(c, page, id_full, key_full, key_hi);
     let loader = c.lw(this.wrapping_add(WC_LOADER));
     let vt = c.lw((loader as u32).wrapping_add(8)) as u32;
     let (this_obj, target) = vtable_slot(c, vt, LOADER_RESOLVE_SLOT, loader as u32);
