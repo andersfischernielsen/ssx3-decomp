@@ -1,5 +1,4 @@
-//! Tier B1: memory and string utilities with loops (`memset`, `memcpy`,
-//! `EA_MemCopy`, `EA_MemSet`, `str*`, the UTF-16 `UStr_*` helpers;
+//! Memory and string loops (`memset`, `strcpy`, `strcmp`,
 //! `eaaa404^:docs/investigation/phase2-candidates.md`).
 //!
 //! These are leaves, but unlike Tier A they loop, and a loop is where the
@@ -27,59 +26,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0041_6ce0, strncpy, "strncpy"),
-    (0x002c_2508, ustr_copy, "UStr_Copy"),
-    (0x0037_1d10, dma_to_scratchpad, "Dma_ToScratchpad"),
-    (0x0037_1dd8, dma_from_scratchpad, "Dma_FromScratchpad"),
-];
-
-// ---------------------------------------------------------------------------
-// UTF-16 strings.
-
-/// `UStr_Copy(dst, src)` (0x2c2508): copies the UTF-16 string at `src`,
-/// terminator included, and returns `dst`.
-///
-/// Leaves a0/a1 at the terminators and the (zero) last unit in v1.
-pub fn ustr_copy(c: &mut Cpu) {
-    const HEAD: u32 = 0x002c_2518;
-    c.cycles += 3;
-    let mut ch = c.lhu(r32(c, A1));
-    c.g[V1][0] = ch;
-    c.g[V0][0] = c.g[A0][0];
-    if ch != 0 {
-        c.cycles += 1;
-        let (mut dst, mut src) = (r32(c, A0), r32(c, A1));
-        loop {
-            c.cycles += 7;
-            c.sh(dst, ch);
-            src = src.wrapping_add(2);
-            ch = c.lhu(src);
-            dst = dst.wrapping_add(2);
-            if ch == 0 {
-                break;
-            }
-            if event_due(c) {
-                set_word(c, A0, dst);
-                set_word(c, A1, src);
-                c.g[V1][0] = ch;
-                deliver_event_here(c, HEAD);
-                dst = r32(c, A0);
-                src = r32(c, A1);
-                ch = c.g[V1][0];
-            }
-        }
-        set_word(c, A0, dst);
-        set_word(c, A1, src);
-        c.g[V1][0] = ch;
-    }
-    c.cycles += 2;
-    c.sh(r32(c, A0), 0);
-    ret(c);
-}
-
-// ---------------------------------------------------------------------------
-// memcpy / EA_MemCopy.
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // memset / EA_MemSet (dispatcher shape: resumable at their loop heads).
@@ -273,121 +220,6 @@ fn memset_bytes(c: &mut Cpu, resume: bool) -> Resume<MemsetStage> {
 }
 
 // ---------------------------------------------------------------------------
-// Scratchpad DMA (channels 8 = fromSPR at 0x1000d000, 9 = toSPR at 0x1000d400).
-
-/// `CHCR.STR`: the channel is busy.
-const CHCR_STR: u64 = 0x100;
-/// The `flags` argument: wait for the channel before starting / after.
-const SPR_WAIT_BEFORE: u64 = 4;
-const SPR_WAIT_AFTER: u64 = 2;
-
-/// One scratchpad DMA channel's registers and the loop heads of its
-/// function's two busy-wait loops.
-struct SprChannel {
-    chcr: u32,
-    madr: u32,
-    qwc: u32,
-    sadr: u32,
-    wait_before_head: u32,
-    wait_after_head: u32,
-}
-
-/// Spin while `CHCR.STR` is set (v1 = the CHCR address, v0 = the busy
-/// bit). The poll goes through `Cpu::lw`, so the DMA model sees the same
-/// cycle counts as with the original; the iteration count is whatever the
-/// model makes it.
-fn spr_spin(c: &mut Cpu, ch: &SprChannel, head: u32) {
-    c.g[V1][0] = ch.chcr as u64;
-    loop {
-        c.cycles += 7;
-        let busy = c.lw(ch.chcr) & CHCR_STR;
-        c.g[V0][0] = busy;
-        if busy == 0 {
-            return;
-        }
-        if event_due(c) {
-            deliver_event_here(c, head);
-        }
-    }
-}
-
-/// The shared body of `Dma_ToScratchpad` / `Dma_FromScratchpad` after the
-/// first block: optionally wait for the channel, program MADR/SADR/QWC,
-/// start it, optionally wait for completion.
-///
-/// `mem` is the main-memory address and `spr` the scratchpad offset; the
-/// original keeps `spr & 0x3fff` in a0.
-fn spr_transfer(c: &mut Cpu, ch: &SprChannel, wait_cycles: (u64, u64), mem: u64, spr: u64) {
-    if c.g[A3][0] & SPR_WAIT_BEFORE != 0 {
-        c.cycles += wait_cycles.0;
-        let busy = c.lw(ch.chcr) & CHCR_STR;
-        c.g[V0][0] = ch.chcr as u64;
-        c.g[V1][0] = 0x1000_0000;
-        if busy != 0 {
-            c.cycles += wait_cycles.1;
-            spr_spin(c, ch, ch.wait_before_head);
-        }
-    }
-    c.cycles += 17;
-    c.g[A0][0] = spr & 0x3fff;
-    c.sw(ch.madr, mem);
-    c.sw(ch.sadr, c.g[A0][0]);
-    c.sw(ch.qwc, c.g[A2][0]);
-    c.sw(ch.chcr, CHCR_STR);
-    c.g[V0][0] = CHCR_STR;
-    c.g[V1][0] = ch.chcr as u64;
-    c.g[A0][0] = c.g[A3][0] & SPR_WAIT_AFTER;
-    if c.g[A0][0] != 0 {
-        c.cycles += 5;
-        let busy = c.lw(ch.chcr) & CHCR_STR;
-        c.g[V0][0] = busy;
-        c.g[V1][0] = 0x1000_0000;
-        if busy != 0 {
-            c.cycles += 1;
-            spr_spin(c, ch, ch.wait_after_head);
-        }
-    }
-    c.cycles += 2;
-    ret(c);
-}
-
-/// `Dma_ToScratchpad(mem, spr, qwc, flags)` (0x371d10): copies `qwc`
-/// quadwords from main memory to scratchpad offset `spr` with DMA channel 9.
-/// `flags & 4`: first wait until the channel is idle; `flags & 2`: wait for
-/// the transfer to finish.
-pub fn dma_to_scratchpad(c: &mut Cpu) {
-    const CH: SprChannel = SprChannel {
-        chcr: 0x1000_d400,
-        madr: 0x1000_d410,
-        qwc: 0x1000_d420,
-        sadr: 0x1000_d480,
-        wait_before_head: 0x0037_1d38,
-        wait_after_head: 0x0037_1db0,
-    };
-    c.cycles += 3;
-    c.g[V0][0] = c.g[A3][0] & SPR_WAIT_BEFORE;
-    c.g[T0][0] = c.g[A0][0];
-    spr_transfer(c, &CH, (6, 1), c.g[T0][0], c.g[A1][0]);
-}
-
-/// `Dma_FromScratchpad(spr, mem, qwc, flags)` (0x371dd8): copies `qwc`
-/// quadwords from scratchpad offset `spr` to main memory with DMA channel 8.
-/// Flags as for [`dma_to_scratchpad`].
-pub fn dma_from_scratchpad(c: &mut Cpu) {
-    const CH: SprChannel = SprChannel {
-        chcr: 0x1000_d000,
-        madr: 0x1000_d010,
-        qwc: 0x1000_d020,
-        sadr: 0x1000_d080,
-        wait_before_head: 0x0037_1e00,
-        wait_after_head: 0x0037_1e78,
-    };
-    c.cycles += 3;
-    c.g[V0][0] = 0x1000_0000;
-    spr_transfer(c, &CH, (5, 2), c.g[A1][0], c.g[A0][0]);
-}
-
-// ---------------------------------------------------------------------------
 // Strings: newlib's word-at-a-time scans.
 //
 // A byte is zero iff the high bit of `(b - 1) & !b` is set; newlib tests
@@ -512,177 +344,6 @@ pub fn strcpy(c: &mut Cpu) {
     }
     c.cycles += 2;
     c.g[V0][0] = c.g[A3][0];
-    ret(c);
-}
-
-/// `strncpy(dst, src, n)` (0x416ce0, newlib): copies at most `n` bytes of
-/// `src`, then pads with zeros up to `n`; returns `dst`.
-///
-/// When both pointers are 8-byte aligned and enough bytes remain it copies
-/// blocks that hold no zero byte: if both are 16-byte aligned and `n >= 16`
-/// one 16-byte block first (see the note below), then 8 bytes per iteration
-/// while `n >= 8`. The rest goes byte by byte, then the zero padding.
-///
-/// Note: the 16-byte test applies the zero-byte formula to the complemented
-/// block (`(!x - 1) & !x`, i.e. it looks for 0xff bytes), so a first block
-/// with a NUL can be copied whole; this port keeps that behaviour.
-pub fn strncpy(c: &mut Cpu) {
-    const DOUBLE_HEAD: u32 = 0x0041_6e20;
-    const BYTE_HEAD: u32 = 0x0041_6e58;
-    const PAD_HEAD: u32 = 0x0041_6e88;
-    c.cycles += 7;
-    c.g[T0][0] = c.g[A0][0];
-    c.g[A3][0] = c.g[A1][0] | c.g[A0][0];
-    c.g[T2][0] = 0x10;
-    c.g[V0][0] = c.g[A3][0] & 7;
-    c.g[T1][0] = 8;
-    let unaligned = c.g[V0][0] != 0;
-    c.g[V0][0] = c.g[A3][0] & 0xf;
-    // The wide paths leave a0 = dst, a1 = src for the byte loop.
-    'bytes: {
-        if unaligned {
-            break 'bytes;
-        }
-        // Block size: 16 if both are 16-byte aligned, else 8.
-        c.cycles += 3;
-        if c.g[V0][0] == 0 {
-            c.g[T1][0] = c.g[T2][0];
-        }
-        let quad = c.g[V0][0] == 0;
-        c.g[V0][0] = (c.g[A2][0] < c.g[T1][0]) as u64;
-        'doubles: {
-            if quad {
-                c.cycles += 2;
-                if c.g[V0][0] != 0 {
-                    break 'bytes;
-                }
-                c.cycles += 25;
-                c.g[A3][0] = ONES;
-                c.g[V1] = lq(c, r32(c, A1));
-                c.g[T1] = pcpyld(c.g[A3], c.g[A3]);
-                c.g[V1] = pnot(c.g[V1]);
-                c.g[A3][0] = HIGHS;
-                c.g[V0] = psubb(c.g[V1], c.g[T1]);
-                c.g[T2] = pcpyld(c.g[A3], c.g[A3]);
-                c.g[V0] = pand(pand(c.g[V0], c.g[V1]), c.g[T2]);
-                c.g[V1] = pcpyud(c.g[V0], c.g[A0]);
-                c.g[V1][0] |= c.g[V0][0];
-                c.g[A3][0] = c.g[T0][0];
-                if c.g[V1][0] != 0 {
-                    break 'doubles;
-                }
-                // Copy the first 16 bytes.
-                c.cycles += 7;
-                c.g[V1] = lq(c, r32(c, A1));
-                bump(c, A2, -0x10);
-                bump(c, A1, 0x10);
-                c.g[V0][0] = (c.g[A2][0] < 0x10) as u64;
-                c.sq(V1, r32(c, A3));
-                bump(c, A3, 0x10);
-                if c.g[V0][0] != 0 {
-                    break 'doubles;
-                }
-                // Test the next 16 (correctly this time).
-                c.cycles += 9;
-                let x = lq(c, r32(c, A1));
-                c.g[V1] = pnot(x);
-                c.g[V0] = pand(pand(psubb(x, c.g[T1]), c.g[V1]), c.g[T2]);
-                c.g[V1] = pcpyud(c.g[V0], c.g[A0]);
-                c.g[V0][0] |= c.g[V1][0];
-                if c.g[V0][0] != 0 {
-                    c.cycles += 2;
-                    c.g[A0][0] = c.g[A3][0];
-                    break 'bytes;
-                }
-                c.g[V1] = lq(c, r32(c, A1));
-            } else {
-                c.cycles += 2;
-                if c.g[V0][0] != 0 {
-                    break 'bytes;
-                }
-                // Test the first 8 bytes.
-                c.cycles += 21;
-                let x = c.ld(r32(c, A1));
-                c.g[T1][0] = ONES;
-                c.g[T2][0] = HIGHS;
-                c.g[V1][0] = !x;
-                c.g[V0][0] = x.wrapping_sub(ONES) & !x & HIGHS;
-                c.g[A3][0] = c.g[T0][0];
-                if c.g[V0][0] != 0 {
-                    break 'doubles;
-                }
-                c.cycles += 2;
-                c.g[V1][0] = c.ld(r32(c, A1));
-            }
-            // 8 bytes per iteration: store the tested block (v1), test the next.
-            loop {
-                c.cycles += 6;
-                bump(c, A2, -8);
-                bump(c, A1, 8);
-                c.g[V0][0] = (c.g[A2][0] < 8) as u64;
-                c.sd(r32(c, A3), c.g[V1][0]);
-                bump(c, A3, 8);
-                if c.g[V0][0] != 0 {
-                    break;
-                }
-                c.cycles += 7;
-                let x = c.ld(r32(c, A1));
-                c.g[V1][0] = !x;
-                c.g[V0][0] = x.wrapping_sub(c.g[T1][0]) & !x & c.g[T2][0];
-                if c.g[V0][0] != 0 {
-                    break;
-                }
-                c.g[V1][0] = c.ld(r32(c, A1));
-                if event_due(c) {
-                    deliver_event_here(c, DOUBLE_HEAD);
-                }
-            }
-        }
-        c.cycles += 1;
-        c.g[A0][0] = c.g[A3][0];
-    }
-    // Byte by byte until the NUL or n, then zeros up to n.
-    loop {
-        c.cycles += 2;
-        c.g[V0][0] = c.g[A2][0];
-        if c.g[A2][0] == 0 {
-            break;
-        }
-        c.cycles += 7;
-        let b = c.lbu(r32(c, A1));
-        bump(c, A2, -1);
-        bump(c, A1, 1);
-        c.sb(r32(c, A0), b);
-        c.g[V0][0] = sx((b as u32) << 24);
-        bump(c, A0, 1);
-        if b != 0 {
-            if event_due(c) {
-                deliver_event_here(c, BYTE_HEAD);
-            }
-            continue;
-        }
-        c.cycles += 3;
-        c.g[V0][0] = c.g[A2][0];
-        bump(c, A2, -1);
-        if c.g[V0][0] != 0 {
-            loop {
-                c.cycles += 7;
-                c.sb(r32(c, A0), 0);
-                c.g[V0][0] = c.g[A2][0];
-                bump(c, A0, 1);
-                bump(c, A2, -1);
-                if c.g[V0][0] == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, PAD_HEAD);
-                }
-            }
-        }
-        break;
-    }
-    c.cycles += 2;
-    c.g[V0][0] = c.g[T0][0];
     ret(c);
 }
 
@@ -895,7 +556,7 @@ fn strcmp_diff(c: &mut Cpu) -> Resume<StrcmpStage> {
 mod tests {
     use super::*;
     use crate::difftest::events::{check_events, driven, schedule};
-    use crate::difftest::{compare, fill, scramble, Rng, DATA};
+    use crate::difftest::{fill, scramble, Rng, DATA};
 
     /// A length biased toward the edges of each chunking stage.
     fn pick_len(r: &mut Rng) -> u32 {
@@ -936,34 +597,7 @@ mod tests {
 
     driven!(gen_ea_mem_copy, ssx3_ee::s14::f_003e6574__generated);
 
-    /// A UTF-16 string of `len` non-zero units at `at`, then the terminator.
-    fn put_ustr(c: &mut Cpu, r: &mut Rng, at: u32, len: u32) {
-        for i in 0..len {
-            c.bus.write16(at + 2 * i, (r.next_u32() as u16).max(1));
-        }
-        c.bus.write16(at + 2 * len, 0);
-    }
-
     driven!(gen_ustr_len, ssx3_ee::s14::f_003dbca0__generated);
-
-    driven!(gen_ustr_copy, ssx3_ee::s08::f_002c2508__generated);
-    driven!(hand_ustr_copy, ustr_copy);
-
-    #[test]
-    fn ustr_copy_matches() {
-        check_events(gen_ustr_copy, hand_ustr_copy, 300, &|c, seed| {
-            let mut r = Rng(0x7573_6370_79 ^ (seed as u64) << 20);
-            scramble(c, &mut r);
-            fill(c, &mut r, DATA, 0x4000);
-            let src = DATA + 2 * (r.next_u32() % 64);
-            let dst = DATA + 0x2000 + 2 * (r.next_u32() % 64);
-            let len = pick_len(&mut r) % 3000;
-            put_ustr(c, &mut r, src, len);
-            c.g[A0][0] = sx(dst);
-            c.g[A1][0] = sx(src);
-            schedule(c, &mut r, seed, 0x002c_2508)
-        });
-    }
 
     driven!(gen_memset, ssx3_ee::s15::f_00416210__generated);
     driven!(hand_memset, memset);
@@ -979,61 +613,6 @@ mod tests {
             c.g[A2][0] = sx(n);
             schedule(c, &mut r, seed, 0x0041_6210)
         });
-    }
-
-    driven!(gen_dma_to_spr, ssx3_ee::s12::f_00371d10__generated);
-    driven!(hand_dma_to_spr, dma_to_scratchpad);
-    driven!(gen_dma_from_spr, ssx3_ee::s12::f_00371dd8__generated);
-    driven!(hand_dma_from_spr, dma_from_scratchpad);
-
-    /// Random RAM and scratchpad contents and transfer arguments
-    /// (mem, spr offset, qwc, flags). Returns (main-memory address, SPR offset).
-    fn spr_setup(c: &mut Cpu, r: &mut Rng) -> (u32, u32) {
-        fill(c, r, DATA, 0x2000);
-        for i in 0..0x1000 {
-            c.bus.spr[i * 4..i * 4 + 4].copy_from_slice(&r.next_u32().to_le_bytes());
-        }
-        let mem = DATA + 0x10 * (r.next_u32() % 0x100);
-        let spr = (r.next_u32() & 0xfff0) | (r.next_u32() % 2) << 14;
-        c.g[A2][0] = sx(r.next_u32() % 64);
-        c.g[A3][0] = sx(r.next_u32() % 8 | r.next_u32() & 0xff00);
-        (mem, spr)
-    }
-
-    #[test]
-    fn dma_to_scratchpad_matches() {
-        for seed in 0..300 {
-            let r = compare(gen_dma_to_spr, hand_dma_to_spr, &|c| {
-                let mut r = Rng(0x746f_7370_72 ^ (seed as u64) << 20);
-                scramble(c, &mut r);
-                let (mem, spr) = spr_setup(c, &mut r);
-                c.g[A0][0] = sx(mem);
-                c.g[A1][0] = sx(spr);
-                schedule(c, &mut r, seed, 0x0037_1d10);
-            });
-            assert!(
-                r.hard.is_empty() && r.soft.is_empty(),
-                "seed {seed}: {r:#?}"
-            );
-        }
-    }
-
-    #[test]
-    fn dma_from_scratchpad_matches() {
-        for seed in 0..300 {
-            let r = compare(gen_dma_from_spr, hand_dma_from_spr, &|c| {
-                let mut r = Rng(0x6672_7370_72 ^ (seed as u64) << 20);
-                scramble(c, &mut r);
-                let (mem, spr) = spr_setup(c, &mut r);
-                c.g[A0][0] = sx(spr);
-                c.g[A1][0] = sx(mem);
-                schedule(c, &mut r, seed, 0x0037_1dd8);
-            });
-            assert!(
-                r.hard.is_empty() && r.soft.is_empty(),
-                "seed {seed}: {r:#?}"
-            );
-        }
     }
 
     /// A string of `len` non-zero bytes (biased toward 0x01, 0x7f, 0x80, 0xff,
@@ -1071,8 +650,7 @@ mod tests {
 
     driven!(gen_strcpy, ssx3_ee::s15::f_004166f4__generated);
     driven!(hand_strcpy, strcpy);
-    driven!(gen_strncpy, ssx3_ee::s15::f_00416ce0__generated);
-    driven!(hand_strncpy, strncpy);
+
     driven!(gen_strcmp, ssx3_ee::s15::f_004165a8__generated);
     driven!(hand_strcmp, strcmp);
 
@@ -1088,28 +666,6 @@ mod tests {
             c.g[A0][0] = sx(dst);
             c.g[A1][0] = sx(src);
             schedule(c, &mut r, seed, 0x0041_66f4)
-        });
-    }
-
-    #[test]
-    fn strncpy_matches() {
-        check_events(gen_strncpy, hand_strncpy, 600, &|c, seed| {
-            let mut r = Rng(0x7374_726e_6370 ^ (seed as u64) << 20);
-            scramble(c, &mut r);
-            fill(c, &mut r, DATA, 0x2000);
-            let (src, dst) = str_ptrs(&mut r);
-            let len = pick_len(&mut r) % 3000;
-            put_str(c, &mut r, src, len);
-            let n = match r.next_u32() % 4 {
-                0 => len,
-                1 => len + 1 + r.next_u32() % 64,
-                2 => len.saturating_sub(r.next_u32() % 40),
-                _ => pick_len(&mut r) % 3000,
-            };
-            c.g[A0][0] = sx(dst);
-            c.g[A1][0] = sx(src);
-            c.g[A2][0] = sx(n);
-            schedule(c, &mut r, seed, 0x0041_6ce0)
         });
     }
 

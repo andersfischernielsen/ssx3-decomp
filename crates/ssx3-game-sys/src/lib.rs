@@ -32,6 +32,7 @@ pub mod ealib;
 pub mod eh;
 pub mod execman;
 pub mod float_bits;
+pub mod frame_state;
 pub mod fs;
 pub mod gfxman;
 pub mod graph;
@@ -81,6 +82,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         ealib::TYPED,
         eh::TYPED,
         execman::TYPED,
+        frame_state::TYPED,
         float_bits::TYPED,
         fs::TYPED,
         gfxman::TYPED,
