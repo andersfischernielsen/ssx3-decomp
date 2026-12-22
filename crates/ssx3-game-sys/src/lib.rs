@@ -44,6 +44,7 @@ pub mod mc;
 pub mod mpeg;
 pub mod pad;
 pub mod printf;
+pub mod request_callback;
 pub mod rtti;
 pub mod scf;
 pub mod sif;
@@ -95,6 +96,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         mc::TYPED,
         mpeg::TYPED,
         pad::TYPED,
+        request_callback::TYPED,
         rtti::TYPED,
         scf::TYPED,
         sif::TYPED,
