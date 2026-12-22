@@ -80,3 +80,7 @@ halt you added, any fixture you changed and why, anything uncertain.
   of one run on the converted build: only the creator's first `load` and allocator rows may
   still read the struct's lines raw. The census writes its tables at exit too, so a run that
   halts still has one.
+- Look for the family before the struct: a census tag is often one of several owners of one class
+  (`tIntHint` for the line, wall and camera hints) or one kind among siblings that share a base
+  header and generic helpers (the 14 world-painter query-data kinds). A generic accessor blocks
+  the single tag; the family moves together, in one batch, with every owner's tag on the list.
