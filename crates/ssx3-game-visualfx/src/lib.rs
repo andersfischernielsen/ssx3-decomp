@@ -48,6 +48,7 @@ pub mod boardwakefx_7;
 pub mod boardwakefx_8;
 pub mod boardwakefx_9;
 pub mod crowdrender2d;
+pub mod hud_messages;
 pub mod hudfx;
 pub mod lensfx;
 pub mod lensfx_2;
@@ -105,6 +106,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         boardwakefx_16::TYPED,
         boardwakefx_17::TYPED,
         crowdrender2d::TYPED,
+        hud_messages::TYPED,
         hudfx::TYPED,
         lensfx::TYPED,
         lensfx_2::TYPED,

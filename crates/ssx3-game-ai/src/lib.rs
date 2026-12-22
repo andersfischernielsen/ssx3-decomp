@@ -69,6 +69,7 @@ pub mod handplantcontrol_6;
 pub mod handplantcontrol_7;
 pub mod handplantcontrol_8;
 pub mod handplantcontrol_9;
+pub mod hud_number;
 pub mod rider;
 pub mod rider_10;
 pub mod rider_11;
@@ -169,6 +170,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         handplantcontrol_7::TYPED,
         handplantcontrol_8::TYPED,
         handplantcontrol_9::TYPED,
+        hud_number::TYPED,
         rider::TYPED,
         rider_10::TYPED,
         rider_11::TYPED,
