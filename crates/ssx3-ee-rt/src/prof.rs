@@ -35,9 +35,45 @@ pub mod trace {
 
     /// (callee, a0, a1, a2, a3, f12, f13)
     pub type Call = [u64; 7];
+    const TRACE_LIMIT: usize = 4096;
+
+    /// A boundary call also retains the volatile argument lanes and the old
+    /// return address for attributing differences. Maps still see just `args`.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct BoundaryCall {
+        pub args: Call,
+        /// t0..t3, f14 and f15 (raw bits).
+        pub extra: [u64; 6],
+        pub ra: u32,
+    }
+
+    impl BoundaryCall {
+        pub fn capture(c: &Cpu, target: u32) -> Self {
+            Self {
+                args: [
+                    target as u64,
+                    c.g[4][0],
+                    c.g[5][0],
+                    c.g[6][0],
+                    c.g[7][0],
+                    c.f[12] as u64,
+                    c.f[13] as u64,
+                ],
+                extra: [
+                    c.g[8][0],
+                    c.g[9][0],
+                    c.g[10][0],
+                    c.g[11][0],
+                    c.f[14] as u64,
+                    c.f[15] as u64,
+                ],
+                ra: c.g[31][0] as u32,
+            }
+        }
+    }
 
     thread_local! {
-        static T: RefCell<Option<Vec<Call>>> = const { RefCell::new(None) };
+        static T: RefCell<Option<Vec<BoundaryCall>>> = const { RefCell::new(None) };
         /// `c.cycles` at each recorded call (same index as `T`).
         static CYC: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     }
@@ -56,23 +92,28 @@ pub mod trace {
 
     /// Stop recording; the calls since [`start`].
     pub fn take() -> Vec<Call> {
+        drain().into_iter().map(|call| call.args).collect()
+    }
+
+    /// Stop recording and keep the extended arguments for the boundary oracle.
+    pub fn take_boundary() -> Vec<BoundaryCall> {
+        let calls = drain();
+        if calls.len() == TRACE_LIMIT {
+            eprintln!("boundary trace reached {TRACE_LIMIT} calls, coverage may be truncated");
+        }
+        calls
+    }
+
+    fn drain() -> Vec<BoundaryCall> {
         T.with(|t| t.borrow_mut().take().unwrap_or_default())
     }
 
     pub(super) fn enter(c: &Cpu, start: u32) {
         T.with(|t| {
             if let Some(v) = t.borrow_mut().as_mut() {
-                if v.len() < 4096 {
+                if v.len() < TRACE_LIMIT {
                     CYC.with(|y| y.borrow_mut().push(c.cycles));
-                    v.push([
-                        start as u64,
-                        c.g[4][0],
-                        c.g[5][0],
-                        c.g[6][0],
-                        c.g[7][0],
-                        c.f[12] as u64,
-                        c.f[13] as u64,
-                    ]);
+                    v.push(BoundaryCall::capture(c, start));
                 }
             }
         });
