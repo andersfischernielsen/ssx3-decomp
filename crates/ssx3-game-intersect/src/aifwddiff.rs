@@ -42,6 +42,10 @@
 //! only the level (modulo 512, the exponent field of the size) matters after 31 steps, so a
 //! key that does not hold within `FROM_AABB_STEPS` never does, and that halts with a message.
 //!
+//! `spatial_key_from_aabb_value` is the same computation on a box held as Rust values with the
+//! key as an owned result (`Key`, public with `Key::signs`): typed callers that build the box
+//! themselves (`cPS2ChunkResolve_Resolve`) use it instead of lending a box and a key frame.
+//!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, the old stack
 //! frames and the registers they saved, the VU0 register file and accumulator, the FPU
 //! condition bit and scratch float registers, `lo`/`hi` of the hash division, the copies of the
@@ -404,17 +408,17 @@ fn sphere_tree_collide_triangle2_sided(c: &mut Cpu, args: [u64; 7]) -> R<u64> {
 // --- SpatialKey / SpatialHash. -----------------------------------------------------------------
 
 /// A cell key: the level (the cell size is `2^level` units) and the cell.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Key {
-    level: i32,
-    x: i32,
-    y: i32,
-    z: i32,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub level: i32,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
 }
 
 impl Key {
     /// The sign bits of the cell: which of the eight roots holds it.
-    fn signs(self) -> [u32; 3] {
+    pub fn signs(self) -> [u32; 3] {
         [
             (self.x as u32) >> 31,
             (self.y as u32) >> 31,
@@ -559,6 +563,63 @@ fn spatial_key_from_aabb(c: &mut Cpu, key: u32, aabb: u32) -> R<()> {
         };
         put_key(c, key, k);
     }
+}
+
+/// `SpatialKey_FromAABB` for a box held as Rust values (the minimum and maximum corners, the
+/// `w` lanes are not used): the key as an owned result, no guest memory but the two `gp` floats
+/// (the size factor and the margin). The arithmetic is [`spatial_key_from_aabb`]'s, in the same
+/// order and units; there is no key or box in guest memory that a store could alias, so the
+/// box is read once. A box no key holds stops the machine, as there.
+pub fn spatial_key_from_aabb_value(c: &mut Cpu, min: [u32; 3], max: [u32; 3]) -> R<Key> {
+    let quad = |v: [u32; 3]| [VuF32(v[0]), VuF32(v[1]), VuF32(v[2]), VuF32::ONE];
+    let (min_q, max_q) = (quad(min), quad(max));
+    let ext = vsub(max_q, min_q);
+    let centre = vadd(min_q, vscale(ext, HALF));
+    let (ex, ey, ez) = (FpuF32(ext[0].0), FpuF32(ext[1].0), FpuF32(ext[2].0));
+    let mut longest = ex;
+    if longest.lt(ey) {
+        longest = ey;
+    }
+    if longest.lt(ez) {
+        longest = ez;
+    }
+    let g = gp(c);
+    let size = longest * rdf(c, g.wrapping_sub(GP_KEY_SCALE));
+    let level = ((((size.0 as i32) >> 23) & 0xff) - 0x7f).max(KEY_MIN_LEVEL);
+    let scale = cell_size(level);
+    let cell = |v: VuF32| -> i32 {
+        let q = FpuF32(v.0).div(scale);
+        let t = q.to_i32();
+        if q.lt(FpuF32::from_i32(t)) {
+            t.wrapping_sub(1)
+        } else {
+            t
+        }
+    };
+    let (x, y) = (cell(centre[0]), cell(centre[1]));
+    let margin = rdf(c, g.wrapping_sub(GP_KEY_MARGIN));
+    let z = cell(centre[2]);
+    let mut k = Key { level, x, y, z };
+    let lo = [FpuF32(min[0]), FpuF32(min[1]), FpuF32(min[2])];
+    let hi = [FpuF32(max[0]), FpuF32(max[1]), FpuF32(max[2])];
+    let mut grown = 0;
+    while !key_holds(k, margin, lo, hi) {
+        grown += 1;
+        if grown > FROM_AABB_STEPS {
+            return Err(halt(
+                c,
+                SPATIAL_KEY_FROM_AABB,
+                "SpatialKey_FromAABB: no key holds the box",
+            ));
+        }
+        k = Key {
+            level: k.level.wrapping_add(1),
+            x: k.x >> 1,
+            y: k.y >> 1,
+            z: k.z >> 1,
+        };
+    }
+    Ok(k)
 }
 
 /// The root of the spatial hash for the sign bits of a key.
@@ -1371,6 +1432,58 @@ mod tests {
                     c.g[A0][0] = wide(key, r);
                     c.g[A1][0] = wide(aabb, r);
                 }
+            },
+        );
+    }
+
+    /// The adapter's twin on Rust values: the box read from memory into the value core, the key
+    /// stored as the old body does when nothing aliases (level, x, y, z).
+    fn a_spatial_key_from_aabb_value(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let (key, aabb) = (arg(c, 0), arg(c, 1));
+        let min = [0, 4, 8].map(|o| rd32(c, aabb.wrapping_add(o)));
+        let max = [BOX_MAX, BOX_MAX_Y, BOX_MAX_Z].map(|o| rd32(c, aabb.wrapping_add(o)));
+        let r = spatial_key_from_aabb_value(c, min, max);
+        if let Ok(k) = &r {
+            put_key(c, key, *k);
+        }
+        done(c, ra, r.map(|_| None));
+    }
+
+    /// The value core against the generated body (the same boxes and factors as the adapter's
+    /// test, no aliasing): the same key words in guest memory and no guest calls.
+    #[test]
+    fn spatial_key_from_aabb_value_boundary() {
+        run(
+            ssx3_ee::s10::f_00328f28__generated,
+            a_spatial_key_from_aabb_value,
+            0x0032_8f28,
+            SEEDS,
+            fakes::kernel_map,
+            &|c, r, seed| {
+                let key = DATA + 0x1_0000;
+                let aabb = DATA + 0x1_0100;
+                fill(c, r, key, 8);
+                let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
+                let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
+                c.bus.write32(GAME_GP - GP_KEY_SCALE, factor.to_bits());
+                c.bus.write32(GAME_GP - GP_KEY_MARGIN, margin.to_bits());
+                let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+                for i in 0..3u32 {
+                    let lo = f32::from_bits(r.f32(span));
+                    let ext = match r.next_u32() % 6 {
+                        0 => 0.0,
+                        1 => f32::from_bits(r.f32(5.0)).abs(),
+                        2 => -f32::from_bits(r.f32(span)).abs(),
+                        _ => f32::from_bits(r.f32(span)).abs(),
+                    };
+                    c.bus.write32(aabb + 4 * i, lo.to_bits());
+                    c.bus.write32(aabb + BOX_MAX + 4 * i, (lo + ext).to_bits());
+                }
+                c.bus.write32(aabb + 0xc, r.next_u32());
+                c.bus.write32(aabb + 0x1c, r.next_u32());
+                c.g[A0][0] = sx(key);
+                c.g[A1][0] = sx(aabb);
             },
         );
     }

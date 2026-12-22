@@ -30,18 +30,26 @@
 //!   0x20-byte box at frame+0x00..frame+0x1f, passed on to `SpatialKey_FromAABB`, which writes
 //!   the 16-byte key at frame+0x20..frame+0x2f; the key words are read back for the node choice
 //!   and the key is passed on to `SpatialHash_Remove`. Frontier: frame+0x00..frame+0x2f.
-//! - `CameraTriggerMan_UpdateTriggers` (0x16cf48): the bounds virtual method writes the box at
-//!   frame+0x00..frame+0x1f, passed on to `SpatialKey_FromAABB`, which writes the key at
-//!   frame+0x20..frame+0x2f; the key words are read back for the node choice and the key is
-//!   passed on to `SpatialHash_Insert` / `SpatialHash_Remove`. Frontier: frame+0x00..frame+0x2f.
+//!
+//! `CameraTriggerMan_UpdateTriggers` (0x16cf48) is typed (n43; a candidate, not installed: see
+//! `CANDIDATES`): the volume's slot-6 `boundBox` virtual has two possible targets, the sphere and
+//! box getters, so it dispatches to `cameratriggerfactory::camera_trigger_get_bounds_value` and
+//! any other target halts with a message; the key comes from
+//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value` as a Rust value, lent to
+//! `SpatialHash_Insert` / `SpatialHash_Remove` (still called by address) in a one-call
+//! `with_stack` buffer; the empty-node check and the free stay in Rust over guest RAM. Not
+//! reproduced: event delivery on the loop's back edge and the stale argument registers.
+//!
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::cameratriggerfactory::camera_trigger_get_bounds_value;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,6 +101,38 @@ const TRIGGER_MASK: u32 = 0x20;
 /// `CameraTriggerStack`: the count (+0) and the last-enter-played word (+4).
 const STACK_NUM_TRIGGERS: u32 = 0x0;
 const STACK_LAST_ENTER_PLAYED: u32 = 0x4;
+
+// --- CameraTriggerMan_UpdateTriggers: guest data. ---------------------------------------------
+
+/// `SpatialHash_Insert(root, kind, item, key)`, `SpatialHash_Remove(node, kind, item, key,
+/// root)` and `__builtin_delete(ptr)`, still register-level.
+const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
+const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
+/// The two `boundBox` virtuals (slot 6) a trigger volume can have, and the value core of both.
+const SPHERE_GET_BOUNDS: u32 = 0x0017_21c0;
+const BOX_GET_BOUNDS: u32 = 0x0017_2840;
+/// `SSXApp` is at `gp - 0x848`; `SSXApp->Game` at +0x84; the game's spatial hash (`BXNash`) at
+/// +0x20.
+const GP_APP: u32 = 0x848;
+const APP_GAME: u32 = 0x84;
+const GAME_HASH: u32 = 0x20;
+/// The hash's update counter, bumped by a removal.
+const HASH_UPDATES: u32 = 0xa0;
+/// The eight roots are 0x14-byte records, picked by the signs of the key (x: four records, y:
+/// two, z: one); the node pointer is at +0x10.
+const ROOT_STRIDE: u32 = 0x14;
+const ROOT_NODE: u32 = 0x10;
+/// The trigger: game-mode mask (+4), volume (+8), space node (+0x14), registered word (+0x20).
+const TRIGGER_GAME_MODE: u32 = 0x4;
+const TRIGGER_VOLUME: u32 = 0x8;
+const TRIGGER_SPACE_NODE: u32 = 0x14;
+const TRIGGER_REGISTERED: u32 = 0x20;
+/// A volume: its method table (+0x24); `boundBox` is slot 6: `this` delta (i16) at +0x30,
+/// function at +0x34.
+const VOLUME_VTABLE: u32 = 0x24;
+const VT_BOUND_BOX: u32 = 0x30;
+const VT_BOUND_BOX_FN: u32 = 0x34;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -383,6 +423,145 @@ pub fn camera_trigger_man_update_triggers_mask2(c: &mut Cpu, man: u64) -> R<()> 
     Ok(())
 }
 
+// --- CameraTriggerMan_UpdateTriggers (0x16cf48). ----------------------------------------------
+
+/// Run `f` with a scratch frame of `bytes` below `sp` (the buffer a typed body fills and lends
+/// to one register-level call); restored only on normal return, as an epilogue does.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = sx((old as u32).wrapping_sub(bytes));
+    c.g[SP][0] = base;
+    let r = f(c, base as u32);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+/// The trigger's volume bounds as eight words `(min xyz, 1.0, max xyz, 1.0)`, and the game's
+/// spatial hash. The volume's `boundBox` virtual (slot 6) has exactly two targets: the vtables
+/// in `orig/SLUS_207.72` are `cCTVolumeEllipse_vtbl` (0x45c350, slot 6 =
+/// `CameraSphereTrigger_GetBounds` 0x1721c0), `cCTVolumeBox_vtbl` (0x45c300, slot 6 =
+/// `CameraBoxTrigger_GetBounds` 0x172840) and the abstract `cCTVolume_vtbl` (0x45c3a0, an empty
+/// stub at 0x411530; nothing constructs it), and the trigger factory builds only the first two.
+/// Both known targets are the same body, [`camera_trigger_get_bounds_value`], so the virtual call
+/// is a direct call of the core; any other target is not data this port knows and halts.
+fn trigger_bounds(c: &mut Cpu, trigger: u32) -> R<(u32, [u32; 8])> {
+    let volume = rd32(c, trigger.wrapping_add(TRIGGER_VOLUME));
+    let gp = c.g[GP][0] as u32;
+    let app = rd32(c, gp.wrapping_sub(GP_APP));
+    let vt = rd32(c, volume.wrapping_add(VOLUME_VTABLE));
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let delta = c.lh(vt.wrapping_add(VT_BOUND_BOX)) as u32;
+    let target = rd32(c, vt.wrapping_add(VT_BOUND_BOX_FN));
+    let hash = rd32(c, game.wrapping_add(GAME_HASH));
+    if target != SPHERE_GET_BOUNDS && target != BOX_GET_BOUNDS {
+        (c.hooks.fatal)(
+            c,
+            CTM_UPDATE_TRIGGERS,
+            &format!(
+                "CameraTriggerMan_UpdateTriggers: trigger {trigger:#x} has a volume whose boundBox is {target:#x}, not a sphere or box getter"
+            ),
+        );
+        return Err(Unwound);
+    }
+    let bounds = camera_trigger_get_bounds_value(c, volume.wrapping_add(delta))?;
+    Ok((hash, bounds))
+}
+
+/// The key of a bounds box.
+fn bounds_key(c: &mut Cpu, b: [u32; 8]) -> R<Key> {
+    spatial_key_from_aabb_value(c, [b[0], b[1], b[2]], [b[4], b[5], b[6]])
+}
+
+/// The hash root that holds `key`: by the signs of its cell.
+fn hash_root(hash: u32, key: Key) -> u32 {
+    let [sx_, sy_, sz_] = key.signs();
+    hash.wrapping_add(sx_.wrapping_mul(4 * ROOT_STRIDE))
+        .wrapping_add(sy_.wrapping_mul(2 * ROOT_STRIDE))
+        .wrapping_add(sz_.wrapping_mul(ROOT_STRIDE))
+}
+
+/// `key` in a scratch buffer lent to one register-level call (`level`, x, y, z).
+fn with_key<T>(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    with_stack(c, 0x10, |c, buf| {
+        wr32(c, buf, key.level as u32);
+        wr32(c, buf.wrapping_add(4), key.x as u32);
+        wr32(c, buf.wrapping_add(8), key.y as u32);
+        wr32(c, buf.wrapping_add(12), key.z as u32);
+        f(c, buf)
+    })
+}
+
+/// True when the hash node has none of its eight child words (`+0..+0x1c`) and its three list
+/// words (`+0x20..+0x28`) set.
+fn node_is_empty(c: &mut Cpu, node: u32) -> bool {
+    (0..8u32).all(|i| rd32(c, node.wrapping_add(4 * i)) == 0)
+        && (0..3u32).all(|j| rd32(c, node.wrapping_add(0x20 + 4 * j)) == 0)
+}
+
+/// Register a trigger: mark it, key its volume's bounds and `SpatialHash_Insert` its space node.
+fn register_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
+    wr32(c, trigger.wrapping_add(TRIGGER_REGISTERED), trigger);
+    let item = trigger.wrapping_add(TRIGGER_SPACE_NODE);
+    let (hash, bounds) = trigger_bounds(c, trigger)?;
+    let key = bounds_key(c, bounds)?;
+    let root = hash_root(hash, key);
+    with_key(c, key, |c, buf| {
+        gcall(c, SPATIAL_HASH_INSERT, [root, 2, item, buf]).map(|_| ())
+    })
+}
+
+/// Unregister a trigger: count the removal, key its volume's bounds, `SpatialHash_Remove` its
+/// space node, free the root's node when it is left empty and clear the registered word.
+fn unregister_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
+    let item = trigger.wrapping_add(TRIGGER_SPACE_NODE);
+    let (hash, bounds) = trigger_bounds(c, trigger)?;
+    let updates = rd32(c, hash.wrapping_add(HASH_UPDATES)).wrapping_add(1);
+    wr32(c, hash.wrapping_add(HASH_UPDATES), updates);
+    let key = bounds_key(c, bounds)?;
+    let root = hash_root(hash, key);
+    let node = rd32(c, root.wrapping_add(ROOT_NODE));
+    with_key(c, key, |c, buf| {
+        gcall(c, SPATIAL_HASH_REMOVE, [node, 2, item, buf, root]).map(|_| ())
+    })?;
+    let node = rd32(c, root.wrapping_add(ROOT_NODE));
+    if node_is_empty(c, node) {
+        gcall(c, BUILTIN_DELETE, [node])?;
+        wr32(c, root.wrapping_add(ROOT_NODE), 0);
+    }
+    wr32(c, trigger.wrapping_add(TRIGGER_REGISTERED), 0);
+    Ok(())
+}
+
+/// `void CameraTriggerMan_UpdateTriggers(CameraTriggerMan* man, uint mask)` (0x16cf48): walk the
+/// trigger list (array at +0, count at +4, both re-read every round). A trigger whose game-mode
+/// word, sign-extended, shares a bit with the whole 64-bit `mask` is registered in the game's
+/// spatial hash if it is not yet ([`register_trigger`]); one that does not share a bit is
+/// removed if it is registered ([`unregister_trigger`]).
+///
+/// The volume's bounds come from [`camera_trigger_get_bounds_value`] as a Rust value, the key
+/// from `spatial_key_from_aabb_value`; the key is lent to `SpatialHash_Insert` / `Remove` in a
+/// scratch buffer. Not reproduced: event delivery on the loop's back edge.
+pub fn camera_trigger_man_update_triggers(c: &mut Cpu, man: u32, mask: u64) -> R<()> {
+    let mut i: i32 = 0;
+    while (i as i64) < (c.lw(man.wrapping_add(CTM_COUNT)) as i64) {
+        let array = rd32(c, man.wrapping_add(CTM_TRIGGERS));
+        let trigger = rd32(c, array.wrapping_add((i as u32) << 2));
+        let game_mode = sx(rd32(c, trigger.wrapping_add(TRIGGER_GAME_MODE)));
+        let registered = rd32(c, trigger.wrapping_add(TRIGGER_REGISTERED)) != 0;
+        if game_mode & mask != 0 {
+            if !registered {
+                register_trigger(c, trigger)?;
+            }
+        } else if registered {
+            unregister_trigger(c, trigger)?;
+        }
+        i = i.wrapping_add(1);
+    }
+    Ok(())
+}
+
 // --- CameraTriggerStack_Clear (0x16d200). -----------------------------------------------------
 
 /// `void CameraTriggerStack_Clear(CameraTriggerStack* stack)` (0x16d200): zero the count (+0)
@@ -444,6 +623,12 @@ fn a_camera_trigger_man_update_triggers_mask2(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_camera_trigger_man_update_triggers(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = camera_trigger_man_update_triggers(c, arg(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
 fn a_camera_trigger_stack_clear(c: &mut Cpu) {
     camera_trigger_stack_clear(c, arg(c, 0));
     ret(c);
@@ -488,14 +673,24 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_camera_trigger_stack_clear,
         "CameraTriggerStack_Clear",
     ),
+    (
+        0x0016_cf48,
+        a_camera_trigger_man_update_triggers,
+        "CameraTriggerMan_UpdateTriggers",
+    ),
 ];
+
+/// The typed functions written but not installed yet (the boundary tests run them; the
+/// orchestrator moves a row to [`TYPED`] once the gate passes).
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{put_vec, Rng, DATA};
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
     const SEEDS: u32 = 96;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row
@@ -581,6 +776,28 @@ mod tests {
         fake_ctm_reload_if s02 OVERRIDE_0016CEF0 f_0016cef0__generated |c| answer(c, 0);
         fake_ctm_update_triggers s02 OVERRIDE_0016CF48 f_0016cf48__generated |c| answer(c, 0);
         fake_ctm_update_mask2 s02 OVERRIDE_0016D1B8 f_0016d1b8__generated |c| answer(c, 0);
+        // UpdateTriggers: the bounds getters run real code, but their own entry is not compared
+        // (the typed side calls the value core in Rust; the `Vec3_MaxComponent` call inside is).
+        fake_sphere_bounds s02 OVERRIDE_001721C0 f_001721c0__generated |c| {
+            let _ = ssx3_ee_rt::prof::trace::pop_last();
+            ssx3_ee::s02::f_001721c0__generated(c)
+        };
+        fake_box_bounds s02 OVERRIDE_00172840 f_00172840__generated |c| {
+            let _ = ssx3_ee_rt::prof::trace::pop_last();
+            ssx3_ee::s02::f_00172840__generated(c)
+        };
+        fake_key s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
+            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+        };
+        fake_hash_insert s10 OVERRIDE_00328C20 f_00328c20__generated |c| {
+            log_hash_call(c, false);
+            answer(c, 0)
+        };
+        fake_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
+            log_hash_call(c, true);
+            answer(c, 0)
+        };
+        fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
     }
 
     fn run(
@@ -890,5 +1107,183 @@ mod tests {
             ENTRY_STACK_CLEAR,
             &|c, r, seed| stack_clear_fixture(c, r, seed),
         );
+    }
+    // --- CameraTriggerMan_UpdateTriggers -------------------------------------------------------
+
+    const UT_MAN: u32 = FIX + 0x4000;
+    const UT_ARRAY: u32 = FIX + 0x4100;
+    const UT_TRIGGERS: u32 = FIX + 0x4200;
+    const UT_VOLUMES: u32 = FIX + 0x4600;
+    const UT_VTABLES: u32 = FIX + 0x5800;
+    const UT_APP: u32 = FIX + 0x5a00;
+    const UT_GAME: u32 = FIX + 0x5b00;
+    const UT_HASH: u32 = FIX + 0x5c00;
+    const UT_LOG: u32 = FIX + 0x5e00;
+    const UT_NODES: u32 = FIX + 0x6000;
+
+    /// The register-level hash calls, logged with the key words the lent buffer holds and `t0`.
+    fn log_hash_call(c: &mut Cpu, remove: bool) {
+        let n = c.bus.read32(UT_LOG);
+        c.bus.write32(UT_LOG, n + 1);
+        let at = UT_LOG + 0x10 + 0x30 * n;
+        let key = c.g[A3][0] as u32;
+        c.bus.write32(at, remove as u32);
+        for i in 0..4 {
+            let v = c.bus.read32(key.wrapping_add(4 * i));
+            c.bus.write32(at + 4 + 4 * i, v);
+        }
+        // `SpatialHash_Remove` takes the root in t0; the old insert leaves a stale t0.
+        if remove {
+            c.bus.write64(at + 0x18, c.g[T0][0]);
+        }
+    }
+
+    /// A void function: `v0` is not compared (the old body leaves its last callee's answer, the
+    /// typed side leaves what it had), so neither wrapper stores it.
+    fn old_update_triggers(c: &mut Cpu) {
+        ssx3_ee::s02::f_0016cf48__generated(c);
+    }
+
+    fn typed_update_triggers(c: &mut Cpu) {
+        a_camera_trigger_man_update_triggers(c);
+    }
+
+    /// The trigger man, `n` triggers, their volumes (sphere or box vtable, a `this` delta each,
+    /// centre and scale words at `volume + delta`), the game, its eight roots and their nodes.
+    /// `target` replaces the second slot-6 target when given.
+    fn update_triggers_world(c: &mut Cpu, r: &mut Rng, seed: u32, count: u32, target: Option<u32>) {
+        arm(c);
+        let gp = crate::difftest::GAME_GP;
+        let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
+        let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
+        put32(c, gp.wrapping_sub(0x2df8), factor.to_bits());
+        put32(c, gp.wrapping_sub(0x2df4), margin.to_bits());
+        put32(c, gp.wrapping_sub(GP_APP), UT_APP);
+        put32(c, UT_APP + APP_GAME, UT_GAME);
+        put32(c, UT_GAME + GAME_HASH, UT_HASH);
+        put32(c, UT_HASH + HASH_UPDATES, r.next_u32());
+        for k in 0..8u32 {
+            // Root k: bit 2 = x negative (0x50), bit 1 = y (0x28), bit 0 = z (0x14).
+            let root = UT_HASH + (k >> 2) * 0x50 + ((k >> 1) & 1) * 0x28 + (k & 1) * 0x14;
+            let node = UT_NODES + 0x100 * k;
+            put32(c, root + ROOT_NODE, node);
+            for w in 0..11u32 {
+                put32(c, node + 4 * w, 0);
+            }
+            // Empty, or one nonzero word: a child, the last child, or one of the list words.
+            let at = match (seed + k) % 6 {
+                0 => None,
+                1 => Some(0),
+                2 => Some(7),
+                3 => Some(8),
+                4 => Some(10),
+                _ => Some(9),
+            };
+            if let Some(w) = at {
+                put32(c, node + 4 * w, 0x1000 + w);
+            }
+        }
+        put32(c, UT_MAN, UT_ARRAY);
+        put32(c, UT_MAN + CTM_COUNT, count);
+        const MODES: [u32; 7] = [1, 2, 3, 4, 0x8000_0000, 0x8000_0001, 0];
+        for i in 0..4u32 {
+            let trigger = UT_TRIGGERS + 0x40 * i;
+            let volume = UT_VOLUMES + 0x400 * i + 0x200;
+            let vt = UT_VTABLES + 0x80 * i;
+            let delta: i16 = [0x80, -0x100, 0x100, 0x40][((seed / 3 + i) % 4) as usize];
+            let sphere = (seed + i) % 2 == 0;
+            let mut fun = if sphere { 0x0017_21c0 } else { 0x0017_2840 };
+            if i == 1 {
+                if let Some(t) = target {
+                    fun = t;
+                }
+            }
+            put32(c, UT_ARRAY + 4 * i, trigger);
+            put32(c, trigger + 4, MODES[(r.next_u32() % 7) as usize]);
+            put32(c, trigger + 8, volume);
+            put32(
+                c,
+                trigger + TRIGGER_REGISTERED,
+                [0, 0x1234_5678][(r.next_u32() % 2) as usize],
+            );
+            put32(c, volume + 0x24, vt);
+            c.bus.write16(vt + 0x30, delta as u16);
+            put32(c, vt + 0x34, fun);
+            // The box: a centre with the signs of this trigger, a scale (the radius is its
+            // largest component).
+            let src = volume.wrapping_add(delta as i32 as u32);
+            let signs = (seed + 5 * i) % 8;
+            for a in 0..3u32 {
+                let mag = 50.0 + (r.next_u32() % 3000) as f32;
+                let centre = if signs >> a & 1 != 0 { -mag } else { mag };
+                put32(c, src + 4 * a, centre.to_bits());
+                put32(
+                    c,
+                    src + 0x18 + 4 * a,
+                    (1.0 + (r.next_u32() % 300) as f32).to_bits(),
+                );
+            }
+        }
+    }
+
+    fn update_triggers_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let count = [0u32, 0xffff_ffff, 1, 2, 3, 4, 4, 4][(seed % 8) as usize];
+        update_triggers_world(c, r, seed, count, None);
+        // The whole 64-bit mask: low bits, a high word that only a negative mode word reaches,
+        // and noncanonical man.
+        let mask: u64 = [1, 2, (1 << 32) | 2, 0xffff_ffff_0000_0001][((seed / 8) % 4) as usize];
+        c.g[A0][0] = ((seed as u64 + 1) << 32) | UT_MAN as u64;
+        c.g[A1][0] = mask;
+    }
+
+    /// `CameraTriggerMan_UpdateTriggers` against the generated body, with the real bounds
+    /// getters, the real `SpatialKey_FromAABB` (folded on the old side) and gated hash fakes
+    /// that log the key words they are lent.
+    ///
+    /// Branches reached: count zero / negative / 1..4 (the count and array are re-read each
+    /// round), all four (matched, registered) states, sphere and box getters with every `this`
+    /// delta sign, all eight hash roots, every empty-node position (a child, the last child, the
+    /// three list words, none: free and clear the root's node), the sign-extended game-mode word
+    /// against the whole mask. Unreached: the back-edge event unwind (the fakes always return).
+    #[test]
+    fn camera_trigger_man_update_triggers_boundary() {
+        fakes::boundary_mapped(
+            old_update_triggers,
+            typed_update_triggers,
+            192,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x16cf48, 0);
+                c.pc = 0x0016_cf48;
+                update_triggers_fixture(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn halting(_: &mut Cpu, pc: u32, _: &str) {
+        FATAL_PC.with(|p| p.set(pc));
+    }
+
+    thread_local! {
+        static FATAL_PC: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A volume whose `boundBox` is neither getter (the abstract volume's empty stub) halts.
+    #[test]
+    fn camera_trigger_man_update_triggers_halts_on_an_unknown_bounds_target() {
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 0, 0x16cf48, 0);
+        update_triggers_world(&mut c, &mut r, 0, 2, Some(0x0041_1530));
+        // Trigger 1 must be one that registers: unregistered and matching.
+        put32(&mut c, UT_TRIGGERS + 0x40 + 4, 1);
+        put32(&mut c, UT_TRIGGERS + 0x40 + TRIGGER_REGISTERED, 0);
+        put32(&mut c, UT_TRIGGERS + 4, 0);
+        put32(&mut c, UT_TRIGGERS + TRIGGER_REGISTERED, 0);
+        c.hooks.fatal = halting;
+        FATAL_PC.with(|p| p.set(0));
+        let r = camera_trigger_man_update_triggers(&mut c, UT_MAN, 1);
+        assert!(r.is_err());
+        assert_eq!(FATAL_PC.with(|p| p.get()), 0x0016_cf48);
     }
 }
