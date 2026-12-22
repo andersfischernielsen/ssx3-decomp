@@ -35,7 +35,7 @@ pub mod vu0;
 pub use bus::Bus;
 pub use cpu::{Cpu, Hooks};
 pub use platform::Platform;
-pub use state::GuestObject;
+pub use state::{GuestArray, GuestObject};
 
 /// One 128-bit quadword as moved by DMA, GIF and VIF.
 pub type Qword = u128;

@@ -82,6 +82,10 @@ pub fn ea_mem_alloc_named(c: &mut Cpu, size: u64, flags: u64, extra: u64) -> Res
     call_wide(c, EA_MUTEX_LOCK, [MEM_MUTEX, 0, 0, 0])?;
     let block = call_wide(c, MEM_ALLOC_INTERNAL, [size, align, flags, extra])?;
     call_wide(c, EA_MUTEX_UNLOCK, [MEM_MUTEX, 0, 0, 0])?;
+    // A new block: no typed object lives in it, and typed arrays in it learn their length here.
+    if block != 0 {
+        c.note_block(block as u32, size as u32);
+    }
     Ok(block)
 }
 
@@ -103,8 +107,8 @@ pub fn mem_free_internal(c: &mut Cpu, block: u64) -> Flow {
     if block == 0 {
         return Ok(());
     }
-    // A typed guest object living in the block goes back into it first.
-    c.release_object(block as u32);
+    // Typed guest objects living in the block go back into it first.
+    c.free_block(block as u32);
     if call_wide(c, MEM_IS_POOL_POINTER, [block, 0, 0, 0])? != 0 {
         call_wide(c, MEM_POOL_FREE, [block, 0, 0, 0])?;
     } else {
@@ -122,7 +126,6 @@ fn ea_mem_alloc_named_a(c: &mut Cpu) {
     let name = abi::arg64(c, 1) as u32;
     let ra = c.g[RA][0];
     if let Ok(block) = ea_mem_alloc_named(c, size, flags, extra) {
-        c.forget_objects(block as u32, size as u32);
         if ssx3_ee_rt::census::recording() {
             let tag = if name == 0 {
                 String::new()
