@@ -2486,6 +2486,7 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-base",
+ "ssx3-printf",
  "ssx3-ps2",
 ]
 
@@ -2616,6 +2617,10 @@ version = "0.1.0"
 dependencies = [
  "ssx3-plugin",
 ]
+
+[[package]]
+name = "ssx3-printf"
+version = "0.1.0"
 
 [[package]]
 name = "ssx3-ps2"

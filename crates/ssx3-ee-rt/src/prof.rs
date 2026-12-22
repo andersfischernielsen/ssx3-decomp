@@ -76,6 +76,29 @@ pub mod trace {
         static T: RefCell<Option<Vec<BoundaryCall>>> = const { RefCell::new(None) };
         /// `c.cycles` at each recorded call (same index as `T`).
         static CYC: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+        /// Nesting depth of [`pause`]: calls made while it is above zero are not recorded.
+        static PAUSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Stop recording calls until the matching [`resume`] (nests). The boundary oracle uses it
+    /// for a callee the typed side folds into Rust: its whole call subtree is left out.
+    pub fn pause() {
+        PAUSED.with(|p| p.set(p.get() + 1));
+    }
+
+    /// Remove and return the most recent recorded call (the entry of a callee a test fake is
+    /// about to fold: the trace records a call before its override runs).
+    pub fn pop_last() -> Option<BoundaryCall> {
+        let call = T.with(|t| t.borrow_mut().as_mut().and_then(|v| v.pop()));
+        if call.is_some() {
+            CYC.with(|y| y.borrow_mut().pop());
+        }
+        call
+    }
+
+    /// End the innermost [`pause`].
+    pub fn resume() {
+        PAUSED.with(|p| p.set(p.get().checked_sub(1).expect("resume without pause")));
     }
 
     /// Start recording on this thread.
@@ -109,6 +132,9 @@ pub mod trace {
     }
 
     pub(super) fn enter(c: &Cpu, start: u32) {
+        if PAUSED.with(|p| p.get()) > 0 {
+            return;
+        }
         T.with(|t| {
             if let Some(v) = t.borrow_mut().as_mut() {
                 if v.len() < TRACE_LIMIT {

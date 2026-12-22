@@ -207,7 +207,44 @@ thread_local! {
     static DET: std::cell::RefCell<Option<Vec<BoundaryCall>>> = const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// Nesting depth of [`fold`].
+    static FOLDING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Run a producer the typed side folds into Rust (`sprintf`, `StrHash` on private text,
+/// `strcat`, ...) for real, from a test's fake on the old side, and leave its whole call subtree
+/// out of the boundary comparison: neither its own entry (recorded just before the override ran,
+/// and removed here) nor anything it calls is recorded.
+/// Its RAM effects stay in the RAM diff. Every callee inside must run real code: reaching a fake
+/// from inside a fold panics, because its answer would differ from the producer the typed side
+/// runs natively.
+pub fn fold(c: &mut Cpu, body: fn(&mut Cpu)) {
+    // The trace recorded the producer's entry before the override that called us ran: drop it.
+    // In boundary mode only (outside it the trace is not recording); it must be this call.
+    if DET.with(|d| d.borrow().is_some()) {
+        let ra = c.g[RA][0] as u32;
+        if let Some(entry) = ssx3_ee_rt::prof::trace::pop_last() {
+            assert!(
+                entry.ra == ra,
+                "fold: the last recorded call ({:#x}, ra {:#x}) is not the folded call (ra {ra:#x})",
+                entry.args[0],
+                entry.ra
+            );
+        }
+    }
+    FOLDING.with(|f| f.set(f.get() + 1));
+    ssx3_ee_rt::prof::trace::pause();
+    body(c);
+    ssx3_ee_rt::prof::trace::resume();
+    FOLDING.with(|f| f.set(f.get() - 1));
+}
+
 fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
+    assert!(
+        FOLDING.with(|f| f.get()) == 0,
+        "fake reached at {target:#x} inside a folded producer: let it run real code"
+    );
     if DET.with(|d| d.borrow().is_none()) {
         return false;
     }

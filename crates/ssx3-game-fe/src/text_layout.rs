@@ -1,9 +1,9 @@
 //! Font bounds and the ordinary newlib sprintf ABI.
 
 use crate::abi;
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::cpu::reg::{A2, A3, SP, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -246,90 +246,35 @@ fn font_measure_text_w_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
-mod string_file {
-    pub const ABI_SIZE: u32 = 0xe0;
-    pub const CURRENT: u32 = 0;
-    pub const WRITE_SPACE: u32 = 8;
-    pub const FLAGS: u32 = 0x0c;
-    pub const BASE: u32 = 0x10;
-    pub const SIZE: u32 = 0x14;
-    pub const REENT: u32 = 0x54;
-    pub const FLOAT_ARGUMENTS: u32 = 0xa0;
-    pub const INTEGER_ARGUMENTS: u32 = 0xb0;
-    pub const WRITE_STRING: u16 = 0x208;
-}
-
-const IMPURE_PTR: u32 = 0x0045_4944;
-const VFPRINTF: u32 = 0x0041_b658;
-
-/// The ordinary sprintf wrapper's register arguments, before newlib's va_list bridge.
-/// Integer words are a2, a3, t0..t3; floating words are f12, f14, f16, f18.
+/// The ordinary sprintf wrapper's register arguments. Integer words are a2, a3, t0..t3; the
+/// floating words (f12, f14, f16, f18) are carried for the callers but never read: the engine
+/// takes a double from its integer slot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SprintfArguments {
     pub integer: [u64; 6],
     pub floating: [FpuF32; 4],
 }
 
-/// Format through the existing native stdio implementation, retaining the complete ABI result.
-/// Arguments beyond the six register words remain in the legacy caller's argument area.
+/// `sprintf(destination, format, ...)` (0x417828) over the native printf engine
+/// (`ssx3_game_sys::printf`): the output and its NUL are stored at `destination`, the result is
+/// the old body's `v0` (sign-extended). Arguments beyond the six register words are read from
+/// the caller's argument area at `sp`, as the old body's va_list continued there. Not
+/// reproduced: the stack `FILE` and va_list spill below `sp`.
 pub fn sprintf(
     c: &mut Cpu,
     destination: u32,
     format: u64,
     arguments: SprintfArguments,
 ) -> Result<u64, Unwound> {
-    sprintf_consumer_abi(c, destination, format, arguments)
-}
-
-// Only this bridge owns guest scratch: newlib consumes FILE* and va_list pointers. The
-// 0xe0-byte layout puts register varargs immediately before the caller's stack arguments.
-// The FILE end pointer is live across the call; neither the result nor Rust locals live here.
-fn sprintf_consumer_abi(
-    c: &mut Cpu,
-    destination: u32,
-    format: u64,
-    arguments: SprintfArguments,
-) -> Result<u64, Unwound> {
     let caller_stack = c.g[SP][0] as u32;
-    let file = caller_stack.wrapping_sub(string_file::ABI_SIZE);
-    c.g[SP][0] = sx(file);
-    let reent = c.lw(IMPURE_PTR);
-    c.sd(
-        file.wrapping_add(string_file::INTEGER_ARGUMENTS),
-        arguments.integer[0],
+    let result = ssx3_game_sys::printf::sprintf_entry(
+        c,
+        destination,
+        format as u32,
+        &arguments.integer,
+        caller_stack,
     );
-    c.sw(file.wrapping_add(string_file::SIZE), 0x7fff_ffff);
-    c.sw(file.wrapping_add(string_file::WRITE_SPACE), 0x7fff_ffff);
-    for (i, &word) in arguments.integer.iter().enumerate().skip(1) {
-        c.sd(
-            file.wrapping_add(string_file::INTEGER_ARGUMENTS + 8 * i as u32),
-            word,
-        );
-    }
-    for (i, &word) in arguments.floating.iter().enumerate() {
-        c.sw(
-            file.wrapping_add(string_file::FLOAT_ARGUMENTS + 4 * i as u32),
-            word.0 as u64,
-        );
-    }
-    c.sh(
-        file.wrapping_add(string_file::FLAGS),
-        string_file::WRITE_STRING as u64,
-    );
-    c.sw(file.wrapping_add(string_file::BASE), destination as u64);
-    c.sw(file.wrapping_add(string_file::REENT), reent);
-    c.sw(file.wrapping_add(string_file::CURRENT), destination as u64);
-
-    c.g[A0][0] = sx(file);
-    c.g[A1][0] = format;
-    c.g[A2][0] = sx(file.wrapping_add(string_file::INTEGER_ARGUMENTS));
-    // Keep the external vfprintf call, including its journal and installed native override.
-    call_ptr(c, VFPRINTF, JOB_RA)?;
-    let result = c.g[V0][0];
-    let end = c.lw(file.wrapping_add(string_file::CURRENT)) as u32;
-    c.sb(end, 0);
-    c.g[SP][0] = sx(caller_stack);
-    Ok(result)
+    Ok(sx(result))
 }
 
 fn sprintf_a(c: &mut Cpu) {
@@ -337,12 +282,10 @@ fn sprintf_a(c: &mut Cpu) {
     let format = abi::arg64(c, 1);
     let arguments = SprintfArguments {
         integer: [A2, A3, T0, T1, T2, T3].map(|register| c.g[register][0]),
-        floating: [12, 14, 16, 18].map(|register| FpuF32(c.f[register])),
+        ..Default::default()
     };
-    let return_address = c.g[RA][0];
     if let Ok(result) = sprintf(c, destination, format, arguments) {
         c.g[V0][0] = result;
-        c.g[RA][0] = return_address;
         abi::ret(c);
     }
 }
@@ -356,9 +299,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::{self, fakes, DATA};
-    use std::ptr::addr_of_mut;
-    use std::sync::atomic::AtomicUsize;
+    use crate::difftest::{self, fakes, ram_diff_skipping, Rng, DATA};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
 
     const GATE: u32 = DATA + 0x3f060;
     const MAGIC: u32 = 0x6e12_000d;
@@ -367,15 +309,6 @@ mod tests {
     const TEXT: u32 = DATA + 0xa0800;
     const RECTANGLE: u32 = DATA + 0xa1000;
     const RESULT: u32 = DATA + 0xa2000;
-    const FORMAT: u32 = DATA + 0xa2200;
-    const OUTPUT: u32 = DATA + 0xa2400;
-    const ALTERNATE_END: u32 = DATA + 0xa2500;
-    const JOURNAL: u32 = DATA + 0xa2800;
-    const CONTROL: u32 = DATA + 0xa3000;
-    const END_MODE: u32 = CONTROL;
-    const UNWIND: u32 = CONTROL + 4;
-    const PRINT_RESULT: u32 = CONTROL + 8;
-    static PREVIOUS_VFPRINTF: AtomicUsize = AtomicUsize::new(0);
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         difftest::elf_image(c);
@@ -469,125 +402,322 @@ mod tests {
         );
     }
 
-    fn fake_vfprintf(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREVIOUS_VFPRINTF, ssx3_ee::s15::f_0041b658__generated);
-        }
-        let file = c.g[A0][0] as u32;
-        let format = c.g[A1][0] as u32;
-        let arguments = c.g[A2][0] as u32;
-        for (i, field) in [
-            string_file::CURRENT,
-            string_file::WRITE_SPACE,
-            string_file::BASE,
-            string_file::SIZE,
-            string_file::REENT,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let value = c.bus.read32(file + field);
-            c.bus.write32(JOURNAL + 4 * i as u32, value);
-        }
-        let flags = c.bus.read16(file + string_file::FLAGS);
-        c.bus.write16(JOURNAL + 0x14, flags);
-        // The six full-width words include every consumed t0-t3. The four floating
-        // spills include f14; f13/f15 are not spilled or consumed by this wrapper.
-        for i in 0..8 {
-            let word = c.bus.read64(arguments + 8 * i);
-            c.bus.write64(JOURNAL + 0x20 + 8 * i, word);
-        }
-        for i in 0..4 {
-            let word = c.bus.read32(arguments - 0x10 + 4 * i);
-            c.bus.write32(JOURNAL + 0x60 + 4 * i, word);
-        }
-        for i in 0..0x40 {
-            let byte = c.bus.read8(format + i);
-            c.bus.write8(JOURNAL + 0x80 + i, byte);
-        }
+    // --- `sprintf` against the generated twin (the whole old chain as real code). ---
 
-        let output = c.bus.read32(file + string_file::CURRENT);
-        for (i, byte) in b"abc".iter().enumerate() {
-            c.bus.write8(output + i as u32, *byte);
+    const SPRINTF_PC: u32 = 0x0041_7828;
+    const SALT: u64 = 0x6e12_5072_0000_0000;
+    /// The fixture range: the reent, locale names, format, `%s` arguments, `%n` targets and the
+    /// destination (with guard bytes after it).
+    const FIX: u32 = DATA + 0xc0000;
+    const REENT: u32 = FIX + 0x100;
+    const NAME_C: u32 = FIX + 0x600;
+    const FORMAT: u32 = FIX + 0x800;
+    const STRS: u32 = FIX + 0x1000;
+    const COUNTS: u32 = FIX + 0x1800;
+    const DEST: u32 = FIX + 0x2000;
+    const DEST_LEN: u32 = 0x1000;
+    /// Slots after the case's own (zero on both sides).
+    const SPARE_SLOTS: usize = 8;
+    /// The globals the old formatter reads: `_impure_ptr`, `MB_CUR_MAX`, the locale names.
+    const IMPURE_PTR: u32 = 0x0045_4944;
+    const MB_LEN: u32 = 0x0045_5140;
+    const LOCALE_NAMES: [u32; 3] = [0x0049_a200, 0x0049_a208, 0x0049_a210];
+
+    #[derive(Clone, Debug)]
+    enum Slot {
+        Int(u64),
+        Dbl(u64),
+        Str(Option<Vec<u8>>),
+        Cnt,
+    }
+
+    #[derive(Clone, Debug)]
+    struct Case {
+        format: Vec<u8>,
+        slots: Vec<Slot>,
+        /// 0: null locale name, 1: `"C"`, 2..=4: the three multibyte names.
+        locale: usize,
+        mb: u32,
+    }
+
+    impl Case {
+        fn words(&self) -> Vec<u64> {
+            let (mut strs, mut cnts) = (0u32, 0u32);
+            self.slots
+                .iter()
+                .map(|s| match s {
+                    Slot::Int(v) | Slot::Dbl(v) => *v,
+                    Slot::Str(None) => 0,
+                    Slot::Str(Some(_)) => {
+                        strs += 1;
+                        (STRS + 0x100 * (strs - 1)) as u64
+                    }
+                    Slot::Cnt => {
+                        cnts += 1;
+                        (COUNTS + 0x10 * (cnts - 1)) as u64
+                    }
+                })
+                .collect()
         }
-        let end = match c.bus.read32(END_MODE) {
-            0 => output + 3,
-            1 => ALTERNATE_END,
-            _ => format + 5,
+    }
+
+    fn put_cstr(c: &mut Cpu, at: u32, bytes: &[u8]) {
+        for (k, &b) in bytes.iter().enumerate() {
+            c.bus.write8(at + k as u32, b);
+        }
+        c.bus.write8(at + bytes.len() as u32, 0);
+    }
+
+    /// A machine for `case`: the game image, the reent with the case's locale, the format, the
+    /// strings, `%n` targets, the destination, and the stack arguments from slot 6 at `sp`.
+    fn sprintf_world(case: &Case, seed: u32) -> Box<Cpu> {
+        let mut c = difftest::fresh();
+        fakes::machine(&mut c, seed, SALT, 0);
+        difftest::elf_image(&mut c);
+        for k in 0..0x100 {
+            c.bus.write32(REENT + 4 * k, 0);
+        }
+        c.bus.write32(IMPURE_PTR, REENT);
+        let name = match case.locale {
+            0 => 0,
+            1 => NAME_C,
+            n => LOCALE_NAMES[n - 2],
         };
-        c.bus.write32(file + string_file::CURRENT, end);
-        let return_address = c.g[RA][0] as u32;
-        fakes::fake(c, VFPRINTF, return_address);
-        c.g[V0][0] = c.bus.read64(PRINT_RESULT);
-        for (i, register) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
-            c.g[register][0] = fakes::mix(VFPRINTF as u64 ^ i as u64);
+        c.bus.write32(REENT + 0x34, name);
+        c.bus.write32(MB_LEN, case.mb);
+        put_cstr(&mut c, NAME_C, b"C");
+        put_cstr(&mut c, FORMAT, &case.format);
+        for k in 0..DEST_LEN {
+            c.bus.write8(DEST + k, 0xcc);
         }
-        for register in 12..20 {
-            c.f[register] = fakes::mix(VFPRINTF as u64 ^ register as u64) as u32;
+        for k in 0..0x100 {
+            c.bus.write8(COUNTS + k, 0x5a);
         }
-        if c.bus.read32(UNWIND) != 0 {
-            c.pc = 0xdead_120d;
+        let mut strs = 0;
+        for slot in &case.slots {
+            if let Slot::Str(Some(bytes)) = slot {
+                put_cstr(&mut c, STRS + 0x100 * strs, bytes);
+                strs += 1;
+            }
+        }
+        let mut words = case.words();
+        words.extend(std::iter::repeat(0).take(SPARE_SLOTS));
+        for (k, w) in words.iter().enumerate().skip(6) {
+            c.bus.write64(difftest::SP + 8 * (k as u32 - 6), *w);
+        }
+        c.g[RA][0] = difftest::RA as u64;
+        c.g[A0][0] = DEST as u64;
+        // The upper half of the format register is garbage on purpose: the pointer is 32 bits.
+        c.g[A1][0] = 0x1234_5678_0000_0000 | FORMAT as u64;
+        for (k, reg) in [A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[reg][0] = words[k];
+        }
+        c.pc = SPRINTF_PC;
+        c
+    }
+
+    fn until_nul(c: &mut Cpu, at: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        for k in 0..DEST_LEN {
+            let b = c.bus.read8(at + k);
+            if b == 0 {
+                break;
+            }
+            out.push(b);
+        }
+        out
+    }
+
+    /// The stack window below `sp` (the old stack `FILE`, frames and va_list spill) and the old
+    /// chain's own statics, which only it writes and reads: `vfprintf_FloatToStr`'s digit buffer
+    /// and the two `BufferedWrite` iov blocks (0x52adf0..0x52afa0).
+    fn skips() -> [std::ops::Range<u32>; 4] {
+        [
+            difftest::SP - 0x4000..difftest::SP,
+            0x0052_adf0..0x0052_ae98,
+            0x0052_ae98..0x0052_af18,
+            0x0052_af18..0x0052_afa0,
+        ]
+    }
+
+    fn check_sprintf(case: &Case, seed: u32) {
+        let what = format!("seed {seed}: {case:?}");
+        let mut a = sprintf_world(case, seed);
+        difftest::events::drive(&mut a, ssx3_ee::s15::f_00417828__generated);
+        let mut b = sprintf_world(case, seed);
+        sprintf_a(&mut b);
+        assert_eq!(b.pc, difftest::RA, "{what}\nreturn address");
+        let (old, new) = (until_nul(&mut a, DEST), until_nul(&mut b, DEST));
+        assert!(
+            old == new,
+            "{what}\nbytes: \"{}\" vs \"{}\"",
+            old.escape_ascii(),
+            new.escape_ascii()
+        );
+        assert!(
+            a.g[V0][0] == b.g[V0][0],
+            "{what}\nv0: {:#x} vs {:#x}",
+            a.g[V0][0],
+            b.g[V0][0]
+        );
+        let diff = ram_diff_skipping(&a, &b, &skips());
+        assert!(diff.is_empty(), "{what}\nram: {diff:#?}");
+    }
+
+    fn pick<T: Clone>(r: &mut Rng, xs: &[T]) -> T {
+        xs[r.next_u32() as usize % xs.len()].clone()
+    }
+
+    fn double_bits(r: &mut Rng) -> u64 {
+        let f = |v: f64| v.to_bits();
+        pick(
+            r,
+            &[
+                f(0.0),
+                f(-0.0),
+                f(1.5),
+                f(-2.5e-3),
+                f(3.14159),
+                f(123456.789),
+                f(1e9),
+                f(1e-7),
+                f(f64::INFINITY),
+                f(f64::NAN),
+                f(0.1),
+                f(99.995),
+            ],
+        )
+    }
+
+    fn int_bits(r: &mut Rng) -> u64 {
+        match r.next_u32() % 6 {
+            0 => 0,
+            1 => u64::MAX,
+            2 => (r.next_u32() % 1000) as u64,
+            3 => r.next_u32() as u64,
+            4 => (r.next_u32() as i32) as i64 as u64,
+            _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
         }
     }
 
-    fn capture_sprintf(c: &mut Cpu) {
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(RESULT + 8, c.pc);
+    /// Literal text, conversions of every argument kind (integers, strings, a null string,
+    /// floats, `%c`, `%p`, `*`, `%n`, `%%`) in random order and number (up to nine, so the stack
+    /// slots from slot 6 are read), every locale name.
+    fn random_case(r: &mut Rng) -> Case {
+        let mut format = Vec::new();
+        let mut slots = Vec::new();
+        for _ in 0..r.next_u32() % 10 {
+            let lit: &[&[u8]] = &[b"", b"ab", b" x:", b"|", b"\x81\x40", b"\xa1\xa1", b"\xb1"];
+            format.extend_from_slice(&pick(r, lit));
+            match r.next_u32() % 16 {
+                0 => {
+                    format.extend_from_slice(&pick(r, &[&b"%d"[..], b"%u", b"%x", b"%o", b"%ld"]));
+                    slots.push(Slot::Int(int_bits(r)));
+                }
+                1 => {
+                    format.extend_from_slice(&pick(r, &[&b"%5d|"[..], b"%-6u|", b"%08x", b"%+d"]));
+                    slots.push(Slot::Int(int_bits(r)));
+                }
+                2 => {
+                    format.extend_from_slice(&pick(r, &[&b"%lld"[..], b"%llu", b"%llx", b"%qd"]));
+                    slots.push(Slot::Int(int_bits(r)));
+                }
+                3 => {
+                    format.extend_from_slice(&pick(r, &[&b"%c"[..], b"%3c|", b"%p"]));
+                    slots.push(Slot::Int(int_bits(r)));
+                }
+                4 | 5 => {
+                    format.extend_from_slice(&pick(
+                        r,
+                        &[&b"%s"[..], b"%10s|", b"%-8s|", b"%.3s", b"%5.2s|"],
+                    ));
+                    let len = r.next_u32() % 20;
+                    slots.push(Slot::Str(if r.next_u32() % 6 == 0 {
+                        None
+                    } else {
+                        Some(
+                            (0..len)
+                                .map(|_| 0x20 + (r.next_u32() % 0x5f) as u8)
+                                .collect(),
+                        )
+                    }));
+                }
+                6..=8 => {
+                    format.extend_from_slice(&pick(
+                        r,
+                        &[
+                            &b"%f"[..],
+                            b"%.1f",
+                            b"%8.3f|",
+                            b"%e",
+                            b"%.2E",
+                            b"%g",
+                            b"%G",
+                            b"%#.3g",
+                        ],
+                    ));
+                    slots.push(Slot::Dbl(double_bits(r)));
+                }
+                9 => {
+                    format.extend_from_slice(&pick(r, &[&b"%*d|"[..], b"%-*d|"]));
+                    slots.push(Slot::Int((r.next_u32() % 20) as u64));
+                    slots.push(Slot::Int(int_bits(r)));
+                }
+                10 => {
+                    format.extend_from_slice(&pick(r, &[&b"%n"[..], b"%hn", b"%ln"]));
+                    slots.push(Slot::Cnt);
+                }
+                11 => format.extend_from_slice(b"%%"),
+                _ => {
+                    format.extend_from_slice(b"%d");
+                    slots.push(Slot::Int(int_bits(r)));
+                }
+            }
+        }
+        let locale = r.next_u32() as usize % 5;
+        Case {
+            format,
+            slots,
+            locale,
+            mb: 1 + r.next_u32() % 3,
+        }
     }
 
-    fn old_sprintf(c: &mut Cpu) {
-        ssx3_ee::s15::f_00417828__generated(c);
-        capture_sprintf(c);
-    }
-
-    fn new_sprintf(c: &mut Cpu) {
-        sprintf_a(c);
-        capture_sprintf(c);
-    }
-
-    // Empty, integer, wide and floating formats; every register spill and the following
-    // stack arguments; output/format aliasing; relocated FILE end pointers; negative/wide
-    // results and callee clobbers. Unwinding must omit the final NUL and normal return.
+    // Random formats and argument lists under every locale name, with registers a2..t3 and
+    // the stack slots from slot 6: the destination bytes through the NUL, all of `v0`, the
+    // return address and all RAM outside the stack window and the old chain's statics (see
+    // `skips`) must match the generated twin.
     #[test]
     fn sprintf_boundary() {
-        fakes::boundary(old_sprintf, new_sprintf, 48, &|c, seed| {
-            setup(c, seed, 0x0041_7828);
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041B658),
-                fake_vfprintf,
-                &PREVIOUS_VFPRINTF,
-            );
-            for offset in 0..0x100 {
-                c.bus.write8(FORMAT + offset, 0);
-                c.bus.write8(OUTPUT + offset, 0xcc);
-                c.bus.write8(ALTERNATE_END + offset, 0xdd);
-            }
-            let formats: [&[u8]; 4] = [b"", b"%d", b"%lld:%llu", b"%*.*f:%g:%x"];
-            for (i, &byte) in formats[(seed % 4) as usize].iter().enumerate() {
-                c.bus.write8(FORMAT + i as u32, byte);
-            }
-            c.bus.write32(END_MODE, seed / 4 % 3);
-            c.bus.write32(UNWIND, seed / 12 % 2);
-            c.bus.write64(
-                PRINT_RESULT,
-                [0, 3, u64::MAX, 0x1234_5678_8000_0001][(seed % 4) as usize],
-            );
-            c.g[A0][0] = if seed / 4 % 2 == 0 { OUTPUT } else { FORMAT } as u64;
-            c.g[A1][0] = 0x1234_5678_0000_0000 | FORMAT as u64;
-            for (i, register) in [A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
-                c.g[register][0] = match (seed + i as u32) % 4 {
-                    0 => 0,
-                    1 => 0xffff_ffff_8123_4567,
-                    2 => 0x1234_5678_9abc_def0,
-                    _ => (1.25f64 + i as f64).to_bits(),
-                };
-            }
-            for (i, register) in [12, 14, 16, 18].into_iter().enumerate() {
-                c.f[register] = [0x3f80_0001, 0xbfa0_0001, 1, 0x7f7f_ffff][(seed as usize + i) % 4];
-            }
-            let stack = c.g[SP][0] as u32;
-            c.bus.write64(stack, 0x7654_3210_0123_4567);
-            c.bus.write64(stack + 8, (-3.75f64).to_bits());
-        });
+        let mut r = Rng(0x6e12_5072_696e_7400);
+        for seed in 0..difftest::seed_count(2_500) {
+            check_sprintf(&random_case(&mut r), seed);
+        }
+    }
+
+    // Nine arguments of mixed kinds: the last three come from the caller's stack.
+    #[test]
+    fn sprintf_reads_the_stack_slots() {
+        let slots = vec![
+            Slot::Int(1),
+            Slot::Int(2),
+            Slot::Int(3),
+            Slot::Int(4),
+            Slot::Int(5),
+            Slot::Int(6),
+            Slot::Int(7),
+            Slot::Str(Some(b"seven".to_vec())),
+            Slot::Dbl(8.5f64.to_bits()),
+            Slot::Cnt,
+        ];
+        for seed in 0..4 {
+            let case = Case {
+                format: b"%d %d %d %d %d %d %d %s %.1f %n".to_vec(),
+                slots: slots.clone(),
+                locale: seed as usize,
+                mb: 1,
+            };
+            check_sprintf(&case, seed);
+        }
     }
 }

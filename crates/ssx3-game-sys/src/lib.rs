@@ -43,6 +43,7 @@ pub mod malloc;
 pub mod mc;
 pub mod mpeg;
 pub mod pad;
+pub mod printf;
 pub mod rtti;
 pub mod scf;
 pub mod sif;

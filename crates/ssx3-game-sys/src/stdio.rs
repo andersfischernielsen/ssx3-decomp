@@ -1236,74 +1236,33 @@ fn lbs(c: &mut Cpu, a: u32) -> i32 {
     c.lb(a) as i8 as i32
 }
 
-/// `int sprintf_r(struct _reent *, char *buf, const char *fmt, ...)` (0x4177b0): a stack `FILE`
-/// (`__SWR|__SSTR`, room `INT_MAX`) over `buf`, formatted by `vfprintf`; the terminator is
-/// stored where the stream ended. `va` are the register varargs (`a3`, `t0`..`t3`) and `fregs`
-/// `f12`..`f18`, spilled into the guest va_list as the old body did.
+/// `int sprintf_r(struct _reent *, char *buf, const char *fmt, ...)` (0x4177b0): the string
+/// stream's whole output at `buf`, then the NUL, formatted by the native printf engine under the
+/// global locale (the old body's `vfprintf` ignores `reent`; `crate::printf`). `va` are the register varargs (`a3`, `t0`..`t3`), the
+/// next slots are the caller's stack arguments from `stack_args` (its `sp`). Not reproduced:
+/// the stack `FILE` and va_list spill the old body built, `f12`..`f18`.
 pub fn sprintf_r(
     c: &mut Cpu,
-    reent: u32,
+    _reent: u32,
     buf: u32,
     fmt: u32,
     va: [u64; 5],
-    fregs: [u32; 4],
-) -> R<u32> {
-    with_frame(c, 0xe0, |c, f| {
-        sw(c, f + FP_DATA, reent);
-        sh(c, f + FP_FLAGS, SSTR | 0x8);
-        sw(c, f + FP_BF_BASE, buf);
-        sw(c, f + FP_BF_SIZE, 0x7fff_ffff);
-        sw(c, f + FP_P, buf);
-        sw(c, f + FP_W, 0x7fff_ffff);
-        for (i, v) in va.iter().enumerate() {
-            c.sd(f + 0xb8 + 8 * i as u32, *v);
-        }
-        for (i, v) in fregs.iter().enumerate() {
-            sw(c, f + 0xa8 + 4 * i as u32, *v);
-        }
-        let r = gcall(c, VFPRINTF_DISPATCH, [f, fmt, f + 0xb8])?;
-        let end = lw(c, f + FP_P);
-        sb(c, end, 0);
-        Ok(r)
-    })
+    stack_args: u32,
+) -> u32 {
+    crate::printf::sprintf_entry(c, buf, fmt, &va, stack_args)
 }
 
 /// `int vsprintf(char *buf, const char *fmt, va_list ap)` (0x4186c8): as [`sprintf_r`] with the
 /// global reent and the caller's va_list.
-pub fn vsprintf(c: &mut Cpu, buf: u32, fmt: u32, ap: u32) -> R<u32> {
-    with_frame(c, 0x70, |c, f| {
-        let reent = lw(c, REENT_PTR);
-        sw(c, f + FP_BF_SIZE, 0x7fff_ffff);
-        sw(c, f + FP_W, 0x7fff_ffff);
-        sh(c, f + FP_FLAGS, SSTR | 0x8);
-        sw(c, f + FP_BF_BASE, buf);
-        sw(c, f + FP_DATA, reent);
-        sw(c, f + FP_P, buf);
-        let r = gcall(c, VFPRINTF_DISPATCH, [f, fmt, ap])?;
-        let end = lw(c, f + FP_P);
-        sb(c, end, 0);
-        Ok(r)
-    })
+pub fn vsprintf(c: &mut Cpu, buf: u32, fmt: u32, ap: u32) -> u32 {
+    crate::printf::sprintf_entry(c, buf, fmt, &[], ap)
 }
 
-/// `int vsnprintf(char *buf, size_t n, const char *fmt, va_list ap)` (0x418720): room `n`;
-/// -1 when the count the formatter returned exceeds `n` (unsigned, on the sign-extended words);
-/// the terminator is stored where the stream ended.
-pub fn vsnprintf(c: &mut Cpu, buf: u32, n: u32, fmt: u32, ap: u32) -> R<u32> {
-    with_frame(c, 0x80, |c, f| {
-        let reent = lw(c, REENT_PTR);
-        sw(c, f + FP_BF_BASE, buf);
-        sw(c, f + FP_P, buf);
-        sw(c, f + FP_W, n);
-        sw(c, f + FP_BF_SIZE, n);
-        sh(c, f + FP_FLAGS, SSTR | 0x8);
-        sw(c, f + FP_DATA, reent);
-        let r = gcall(c, VFPRINTF_DISPATCH, [f, fmt, ap])?;
-        let too_long = (n as i32 as i64 as u64) < (r as i32 as i64 as u64);
-        let end = lw(c, f + FP_P);
-        sb(c, end, 0);
-        Ok(if too_long { u32::MAX } else { r })
-    })
+/// `int vsnprintf(char *buf, size_t n, const char *fmt, va_list ap)` (0x418720): room `n`; the
+/// bytes that fit, the NUL where the stream ended (`buf + n` when cut), the old stream's count
+/// of a cut format, and -1 when that count exceeds `n` (see `crate::printf::vsnprintf_entry`).
+pub fn vsnprintf(c: &mut Cpu, buf: u32, n: u32, fmt: u32, ap: u32) -> u32 {
+    crate::printf::vsnprintf_entry(c, buf, n, fmt, ap)
 }
 
 /// `int printf(const char *fmt, ...)` (0x4175c8): the global reent's stdout is wired to the reent
@@ -3206,12 +3165,12 @@ fn a_printf_r(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-fn a_sprintf_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+pub(crate) fn a_sprintf_r(c: &mut Cpu) {
     let va = [c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0], c.g[T3][0]];
-    let fregs = [c.f[12], c.f[14], c.f[16], c.f[18]];
-    let r = sprintf_r(c, arg(c, 0), arg(c, 1), arg(c, 2), va, fregs);
-    done(c, ra, r);
+    let stack = c.g[SP][0] as u32;
+    let r = sprintf_r(c, arg(c, 0), arg(c, 1), arg(c, 2), va, stack);
+    set_ret(c, r);
+    ret(c);
 }
 
 fn a_strtoul_r(c: &mut Cpu) {
@@ -3312,16 +3271,16 @@ fn a_sccl(c: &mut Cpu) {
     ret(c);
 }
 
-fn a_vsprintf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+pub(crate) fn a_vsprintf(c: &mut Cpu) {
     let r = vsprintf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    set_ret(c, r);
+    ret(c);
 }
 
-fn a_vsnprintf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+pub(crate) fn a_vsnprintf(c: &mut Cpu) {
     let r = vsnprintf(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    set_ret(c, r);
+    ret(c);
 }
 
 fn a_vfiprintf_buffered_write(c: &mut Cpu) {
@@ -4428,8 +4387,6 @@ mod tests {
         );
     }
 
-    store_v0!(x_o_sprintf_r, ssx3_ee::s15::f_004177b0__generated);
-    store_v0!(x_t_sprintf_r, a_sprintf_r);
     store_v0_64!(x_o_strtoul_r, ssx3_ee::s15::f_0041a840__generated);
     store_v0_64!(x_t_strtoul_r, a_strtoul_r);
     store_v0!(x_o_str_reverse, ssx3_ee::s15::f_0041ae70__generated);
@@ -4458,10 +4415,6 @@ mod tests {
     store_v0!(x_t_sscanf, a_sscanf);
     store_v0!(x_o_sccl, ssx3_ee::s15::f_004185d0__generated);
     store_v0!(x_t_sccl, a_sccl);
-    store_v0!(x_o_vsprintf, ssx3_ee::s15::f_004186c8__generated);
-    store_v0!(x_t_vsprintf, a_vsprintf);
-    store_v0!(x_o_vsnprintf, ssx3_ee::s15::f_00418720__generated);
-    store_v0!(x_t_vsnprintf, a_vsnprintf);
     store_v0!(x_o_vibw, ssx3_ee::s15::f_0041c938__generated);
     store_v0!(x_t_vibw, a_vfiprintf_buffered_write);
     store_v0!(x_o_vfiprintf, ssx3_ee::s15::f_0041ca40__generated);
@@ -4471,62 +4424,6 @@ mod tests {
     /// than a small room, -1, and a count with the sign bit set).
     fn x_count(r: &mut Rng) -> u32 {
         [0u32, 3, 7, 100, 0xffff_ffff, 0x8000_0000][r.next_u32() as usize % 6]
-    }
-
-    /// `_sprintf_r`: the spill of `a3`/`t0`..`t3`/`f12`..`f18`, the stack `FILE`, the stream's
-    /// end (the terminator lands 0..7 bytes in), the result passed through.
-    #[test]
-    fn sprintf_r_boundary() {
-        x_run(
-            x_o_sprintf_r,
-            x_t_sprintf_r,
-            0x0041_77b0,
-            SEEDS,
-            &|c, r, _| {
-                x_put(c, TXT, b"v=%d %s\0");
-                let n = x_count(r);
-                c.bus.write32(ANS + 4 * 10, n);
-                set_args(c, [REENT, BUF, TXT, r.next_u32(), r.next_u32()]);
-            },
-        );
-    }
-
-    /// `vsprintf`: as `_sprintf_r` with the global reent and the caller's va_list.
-    #[test]
-    fn vsprintf_boundary() {
-        x_run(
-            x_o_vsprintf,
-            x_t_vsprintf,
-            0x0041_86c8,
-            SEEDS,
-            &|c, r, _| {
-                x_put(c, TXT, b"%d\0");
-                let n = x_count(r);
-                c.bus.write32(ANS + 4 * 10, n);
-                c.bus.write32(REENT_PTR, REENT);
-                set_args(c, [BUF, TXT, ARGS, 0, 0]);
-            },
-        );
-    }
-
-    /// `vsnprintf`: rooms 0, 1, 5 and 100 against counts 0, 3, 7, 100, -1 and 0x80000000: both
-    /// the truncated (-1) and the plain result.
-    #[test]
-    fn vsnprintf_boundary() {
-        x_run(
-            x_o_vsnprintf,
-            x_t_vsnprintf,
-            0x0041_8720,
-            SEEDS,
-            &|c, r, _| {
-                x_put(c, TXT, b"%d\0");
-                let n = x_count(r);
-                c.bus.write32(ANS + 4 * 10, n);
-                c.bus.write32(REENT_PTR, REENT);
-                let room = [0u32, 1, 5, 100][r.next_u32() as usize % 4];
-                set_args(c, [BUF, room, TXT, ARGS, 0]);
-            },
-        );
     }
 
     /// `printf`: the reent's stdout gets the reent, the spill block starts at `a1`.
