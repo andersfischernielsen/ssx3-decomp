@@ -546,3 +546,78 @@ callee	register	scanner	status	entries	proof
 0041aa88	a2	?	CLOSED-N20-NO-READ	00287fc8	a2 NO-READ: prior ledger rows docs/porting/fe-async-args.tsv 0041aa88 a2/a3 (CLOSED-N15-NO-READ) and fe-states/fe-misc: strcasecmp 0041aa88 path-complete closure finds no a2/a3 read on any path; returns live at jr ra 0x41aafc/0x41ea30 (caller consumers are separate call pairs).
 0041aa88	a3	?	CLOSED-N20-NO-READ	00287fc8	a3 NO-READ: prior ledger rows docs/porting/fe-async-args.tsv 0041aa88 a2/a3 (CLOSED-N15-NO-READ) and fe-states/fe-misc: strcasecmp 0041aa88 path-complete closure finds no a2/a3 read on any path; returns live at jr ra 0x41aafc/0x41ea30 (caller consumers are separate call pairs).
 0041ad80	a2	?	CLOSED-N20-NO-READ	002b3ee8	old twin 0x41ad80 strstr reads a0/a1 only; A2 is written as a byte temp inside the matching loop before any read (at adc8) and never used as an input; path ends ret-live@41ad90, kill@41adcc, ret-live@41adf4, ret-live@41ad98; no a2 read.
+00285f48	a3	?	OPEN-INDIRECT	indirect or an older module	Could be read only behind 2a7784(CrowdAudio_StopAll),3b58b0(SND_Lock); the call comes from an older module or through a pointer, not followed.
+00285f80	a3	?	CLOSED-NO-READ	indirect or an older module	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+00287c48	a1	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00287c48	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00287c48	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00289688	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00289688	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00289c18	a3	?	CLOSED-NO-READ	0028f000	Whole-program liveness (live.py): no path reads it before a write.
+0028c8c8	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0028c8c8	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0028e100	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0028e100	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0028e548	a3	?	CLOSED-NO-READ	indirect or an older module	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+0028f000	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0028f000	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00291438	a1	?	CLOSED-NO-READ	00285bf8	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+00291438	a2	?	CLOSED-NO-READ	00285bf8	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+00291438	a3	?	CLOSED-NO-READ	00285bf8	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+00292da0	a3	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+00293018	a3	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+002934d0	a3	?	CLOSED-NO-READ	00292da0,00293018,00293290,00293350,00293410	The generated body never names a3; its only callee 11fe98 reads neither.
+002947b0	a1	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+002947b0	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+002947b0	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00295208	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00295208	a3	?	CLOSED-NO-READ	00285bf8	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+00297fa0	a1	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+00297fa0	a2	?	OPEN-INDIRECT	00285bf8	Could be read only behind 298020(SSXAudioSystem_UpdateObjectLoops),298038(SSXAudioSystem_UpdateObjectLoops); the callers listed never write it.
+00297fa0	a3	?	OPEN-INDIRECT	00285bf8	Could be read only behind 298020(SSXAudioSystem_UpdateObjectLoops),298038(SSXAudioSystem_UpdateObjectLoops),3b58b0(SND_Lock); the callers listed never write it.
+0029ab40	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0029b738	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0029b738	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0029cca8	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0029d290	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0029d290	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+0029d610	a1	?	CLOSED-NO-READ	00285bf8	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+0029d610	a2	?	CLOSED-NO-READ	00285bf8	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+0029d610	a3	?	CLOSED-NO-READ	00285bf8	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+0029e4a0	a3	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+002a77a8	a3	?	CLOSED-NO-READ	indirect or an older module	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002a9ed8	a3	?	CLOSED-NO-READ	002abd90	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002a9f38	a2	?	CLOSED-NO-READ	002abe78	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002a9f38	a3	?	CLOSED-NO-READ	002abe78	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002ab6b0	a2	?	CLOSED-NO-READ	002ab7a0	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002ab6b0	a3	?	CLOSED-NO-READ	002ab7a0	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002ab7a0	a3	?	CLOSED-NO-READ	indirect or an older module	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002ab8e8	a2	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+002ab8e8	a3	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+002ab958	a1	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+002ab958	a2	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+002ab958	a3	?	CLOSED-NO-READ	00285bf8	Whole-program liveness (live.py): no path reads it before a write.
+002aba40	a1	?	CLOSED-NO-READ	002abb80	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002aba40	a2	?	CLOSED-NO-READ	002abb80	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002aba40	a3	?	CLOSED-NO-READ	002abb80	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002ac868	a2	?	CLOSED-NO-READ	002ab6b0	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002ac868	a3	?	OPEN-INDIRECT	002ab6b0	Could be read only behind 2ac904(BankMonitorInstance_Update3D),3b58b0(SND_Lock); the callers listed never write it.
+002adc30	a2	?	CLOSED-NO-READ	002adca0	Whole-program liveness (live.py): no path reads it before a write.
+002adc30	a3	?	CLOSED-NO-READ	002adca0	Whole-program liveness (live.py): no path reads it before a write.
+002b1348	a3	?	CLOSED-NO-READ	indirect or an older module	Only the SND_Lock hook could read it; the hook word 0x44c46c has no writer and holds 3b5860, which reads no argument.
+002b4540	a3	?	OPEN-INDIRECT	indirect or an older module	Could be read only behind 2b4554(MusicPlayer_TimerForwardSlot1); the call comes from an older module or through a pointer, not followed.
+003b55f0	a0	?	CLOSED-NO-READ	003b5540	Whole-program liveness (live.py): no path reads it before a write.
+003b55f0	a1	?	CLOSED-NO-READ	003b5540	Whole-program liveness (live.py): no path reads it before a write.
+003b55f0	a2	?	CLOSED-NO-READ	003b5540	Whole-program liveness (live.py): no path reads it before a write.
+003b55f0	a3	?	CLOSED-NO-READ	003b5540	Whole-program liveness (live.py): no path reads it before a write.
+003b7a70	a1	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+003b7a70	a2	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+003b7a70	a3	?	CLOSED-NO-READ	indirect or an older module	Whole-program liveness (live.py): no path reads it before a write.
+003ba888	a1	?	CLOSED-NO-READ	003ba938	Whole-program liveness (live.py): no path reads it before a write.
+003c2440	a3	?	OPEN-INDIRECT	003b89e0	Could be read only behind 3c8528(SND_EeVoiceStop); the callers listed never write it.
+003d7ec8	a2	?	OPEN-INDIRECT	002afc88	Could be read only behind 3db9b8(SPCH_GetTime); the callers listed never write it.
+003d7ec8	a3	?	OPEN-INDIRECT	002afc88	Could be read only behind 3db9b8(SPCH_GetTime); the callers listed never write it.
+003d8040	a3	?	CLOSED-NO-READ	002afc88	Whole-program liveness (live.py): no path reads it before a write.
+003dd310	a2	?	CLOSED-NO-READ	003e00d8	Whole-program liveness (live.py): no path reads it before a write.
+003dd310	a3	?	CLOSED-NO-READ	003e00d8	Whole-program liveness (live.py): no path reads it before a write.
+003e03d0	a3	?	CLOSED-NO-READ	003e00d8	Whole-program liveness (live.py): no path reads it before a write.

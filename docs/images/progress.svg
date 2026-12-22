@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="93" viewBox="0 0 800 93" role="img"
-     aria-label="Ported to Rust: 13305 of 13306 functions">
+     aria-label="Ported to Rust: 13302 of 13306 functions">
   <style>
     .track { fill: #8b949e; fill-opacity: 0.3; }
     .fill { fill: #1e90e0; }
@@ -14,7 +14,7 @@
   <rect x="160" y="3" width="490" height="14" rx="2" class="track"/>
   <rect x="160" y="3" width="490" height="14" rx="2" class="fill"/>
   <text x="658" y="14" class="pct">100%</text>
-  <text x="800" y="10" text-anchor="end" class="sub">13,305 / 13,306 functions</text>
+  <text x="800" y="10" text-anchor="end" class="sub">13,302 / 13,306 functions</text>
   <text x="800" y="19" text-anchor="end" class="mb">3.25 / 3.26 MB</text>
   <text x="0" y="38" class="label">Game logic</text>
   <rect x="160" y="27" width="490" height="14" rx="2" class="track"/>
@@ -26,7 +26,7 @@
   <rect x="160" y="51" width="490" height="14" rx="2" class="track"/>
   <rect x="160" y="51" width="490" height="14" rx="2" class="fill"/>
   <text x="658" y="62" class="pct">100%</text>
-  <text x="800" y="58" text-anchor="end" class="sub">5,212 / 5,212 functions</text>
+  <text x="800" y="58" text-anchor="end" class="sub">5,209 / 5,212 functions</text>
   <text x="800" y="67" text-anchor="end" class="mb">1.43 / 1.43 MB</text>
   <text x="0" y="86" class="label">Engine, libraries, online</text>
   <rect x="160" y="75" width="490" height="14" rx="2" class="track"/>

@@ -18,6 +18,7 @@ pub mod fractal_noise;
 pub mod list;
 pub mod list_node;
 pub mod locale;
+pub mod math_arc;
 pub mod math_sincos;
 pub mod menu;
 pub mod menu_10;
@@ -27,6 +28,7 @@ pub mod menu_9;
 pub mod menu_state;
 pub mod objectinterface;
 pub mod statemachine;
+pub mod value_noise;
 pub mod vu_cache;
 
 /// Every replacement of this crate: (address, function, name).
@@ -36,6 +38,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         list::TYPED,
         list_node::TYPED,
         locale::TYPED,
+        math_arc::TYPED,
         math_sincos::TYPED,
         menu::TYPED,
         menu_state::TYPED,
@@ -45,6 +48,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         menu_9::TYPED,
         menu_10::TYPED,
         menu_11::TYPED,
+        value_noise::TYPED,
         vu_cache::TYPED,
     ]
     .concat()

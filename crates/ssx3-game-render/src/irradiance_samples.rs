@@ -1,0 +1,497 @@
+//! Irradiance sample arithmetic and lookup in the renderer's lighting database.
+//! The sound mixer saves VU0 state to memory, including the arithmetic flags.
+
+use crate::abi;
+use crate::call::{call_ptr, Flow, Unwound};
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::scratchpad::with_stack;
+use ssx3_ee_rt::cpu::reg::{A0, A1, V0, V1};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::vu0::{Src, X};
+use ssx3_ee_rt::Cpu;
+
+const ADD_DIRECTIONAL_SCALED: u32 = 0x0038_9308;
+const AFTER_DIRECTIONAL: u32 = 0x0038_9548;
+const STRCMP: u32 = 0x0041_65a8;
+const AFTER_COMPARE: u32 = 0x0038_ac90;
+
+const DB_COUNT: u32 = 4;
+const DB_SAMPLES: u32 = 8;
+const DB_NAMES: u32 = 0xc;
+const NAME_SIZE: u32 = 8;
+const QUADS: usize = 10;
+const QUAD_SIZE: u32 = 16;
+const SAMPLE_SIZE: u32 = QUADS as u32 * QUAD_SIZE;
+const XYZW: u8 = 0b1111;
+
+/// Accumulate one directional light with unit intensity.
+fn add_directional(c: &mut Cpu, direction: u64, rgb: u64) -> Flow {
+    let dir = Addr(direction as u32);
+    let z = dir.off(8).read_fpu(c);
+    let x = dir.read_fpu(c);
+    let y = dir.off(4).read_fpu(c);
+    // The scaled routine may return without setting a result.
+    abi::set_reg(c, V0, direction);
+    // The sample pointer passes through unchanged in a0.
+    abi::set_reg(c, A1, rgb);
+    c.f[12..16].copy_from_slice(&[FpuF32::ONE.0, x.0, y.0, z.0]);
+    call_ptr(c, ADD_DIRECTIONAL_SCALED, AFTER_DIRECTIONAL)
+}
+
+fn a_add_directional(c: &mut Cpu) {
+    let direction = abi::arg64(c, 1);
+    let rgb = abi::arg64(c, 2);
+    with_stack(c, 0x10, |c| add_directional(c, direction, rgb));
+}
+
+fn lanes(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
+
+/// Sum two complete samples before storing any coefficient. The destination
+/// can overlap either input by a fraction of a sample.
+fn add(c: &mut Cpu, out: Addr, lhs: Addr, rhs: Addr) -> Vec4 {
+    let mut sums = [Vec4::default(); QUADS];
+    for (i, sum) in sums.iter_mut().enumerate() {
+        let offset = i as u32 * QUAD_SIZE;
+        let a = lhs.off(offset).read_vec4(c);
+        let b = rhs.off(offset).read_vec4(c);
+        let vu = c.vu0();
+        vu.set_vf(3, lanes(a));
+        vu.set_vf(4, lanes(b));
+        vu.add(XYZW, 5, 3, Src::Vec(4));
+        let [x, y, z, w] = vu.vf(5).map(VuF32);
+        *sum = Vec4 { x, y, z, w };
+    }
+    for (i, sum) in sums.iter().enumerate() {
+        out.off(i as u32 * QUAD_SIZE).write_vec4(c, *sum);
+    }
+    sums[QUADS - 1]
+}
+
+fn a_add(c: &mut Cpu) {
+    let out = abi::arg64(c, 0);
+    let lhs = Addr(abi::arg(c, 1));
+    let rhs = Addr(abi::arg(c, 2));
+    let last = add(c, Addr(out as u32), lhs, rhs);
+    // The pointer return replaces only the lower half of the final sum.
+    abi::set_gpr128(c, V0, last.to_bits());
+    abi::set_reg(c, V0, out);
+    abi::set_word(c, V1, (out as u32).wrapping_add(SAMPLE_SIZE));
+    abi::ret(c);
+}
+
+/// Scale all ten coefficient vectors by the same factor, including w.
+fn scale_in_place(c: &mut Cpu, sample: Addr, factor: FpuF32, upper: u64) {
+    // The scalar transfer sign-extends into y and leaves zw intact.
+    let sign = (factor.0 as i32 >> 31) as u32;
+    let scale = [factor.0, sign, upper as u32, (upper >> 32) as u32];
+    for i in 0..QUADS {
+        let at = sample.off(i as u32 * QUAD_SIZE);
+        let value = at.read_vec4(c);
+        let vu = c.vu0();
+        vu.set_vf(4, lanes(value));
+        vu.set_vf(3, scale);
+        vu.mul(XYZW, 5, 4, Src::Bc(3, X));
+        let [x, y, z, w] = vu.vf(5).map(VuF32);
+        at.write_vec4(c, Vec4 { x, y, z, w });
+    }
+}
+
+fn a_scale_in_place(c: &mut Cpu) {
+    let sample = abi::arg64(c, 0);
+    let factor = abi::farg(c, 0);
+    let upper = (abi::gpr128(c, V0) >> 64) as u64;
+    scale_in_place(c, Addr(sample as u32), factor, upper);
+    abi::set_reg(c, V0, sample);
+    abi::set_word(c, V1, (sample as u32).wrapping_add(SAMPLE_SIZE));
+    abi::ret(c);
+}
+
+/// Return the requested sample or the last one for an index at or above
+/// the count. The signed comparison sees all 64 bits, the offset only 32.
+fn get_entry(c: &mut Cpu, database: Addr, index: i64) -> (Addr, u32) {
+    let count = database.off(DB_COUNT).read_u32(c) as i32;
+    let samples = Addr(database.off(DB_SAMPLES).read_u32(c));
+    let selected = if index < i64::from(count) {
+        index as u32
+    } else {
+        count.wrapping_sub(1) as u32
+    };
+    let offset = abi::mult(c, selected, SAMPLE_SIZE);
+    (samples.off(offset), offset)
+}
+
+fn a_get_entry(c: &mut Cpu) {
+    let database = Addr(abi::arg(c, 0));
+    let index = abi::arg64(c, 1) as i64;
+    let (entry, offset) = get_entry(c, database, index);
+    abi::set_ret(c, entry.0);
+    abi::set_word(c, V1, offset);
+    abi::ret(c);
+}
+
+/// Search the database's eight-byte names. A missing name selects sample zero.
+fn find_index(c: &mut Cpu, database: Addr, name: u64) -> Result<u32, Unwound> {
+    let mut index = 0u32;
+    // The comparison can change both the count and the name array.
+    while (index as i32) < database.off(DB_COUNT).read_u32(c) as i32 {
+        let names = database.off(DB_NAMES).read_u32(c);
+        let candidate = names.wrapping_add(index.wrapping_mul(NAME_SIZE));
+        abi::set_ret(c, names);
+        abi::set_reg(c, A0, name);
+        abi::set_word(c, A1, candidate);
+        call_ptr(c, STRCMP, AFTER_COMPARE)?;
+        if abi::reg(c, V0) == 0 {
+            return Ok(index);
+        }
+        index += 1;
+    }
+    Ok(0)
+}
+
+fn a_find_index(c: &mut Cpu) {
+    let database = Addr(abi::arg(c, 0));
+    let name = abi::arg64(c, 1);
+    with_stack(c, 0x40, |c| {
+        let index = find_index(c, database, name)?;
+        abi::set_ret(c, index);
+        Ok(())
+    });
+}
+
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0038_9520, a_add_directional, "Irradiance_AddDirectional"),
+    (0x0038_9730, a_add, "Irradiance_Add"),
+    (0x0038_9810, a_scale_in_place, "Irradiance_ScaleInPlace"),
+    (0x0038_abf8, a_get_entry, "Irradiance_GetEntry"),
+    (0x0038_ac50, a_find_index, "Irradiance_FindIndex"),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::difftest::{fakes, fill, put_vec, Rng, DATA, SP as STACK};
+    use crate::ssx3_ee::{s12, s15};
+    use ssx3_ee_rt::cpu::reg::{A2, RA, SP};
+    use std::ptr::addr_of_mut;
+
+    const GATE: u32 = DATA + 0x69_1000;
+    const MAGIC: u32 = 0x3895_ac50;
+    const CALLS: u32 = GATE + 4;
+    const STOP: u32 = GATE + 8;
+    const PRESERVE: u32 = GATE + 12;
+    const MATCH: u32 = GATE + 16;
+    const NEW_COUNT: u32 = GATE + 20;
+    const LEFT: u32 = GATE + 0x140;
+    const RIGHT: u32 = GATE + 0x270;
+    const DEST: u32 = GATE + 0x3c0;
+    const DB: u32 = GATE + 0x4d0;
+    const NAMES: u32 = GATE + 0x530;
+    const SECOND: u32 = GATE + 0x618;
+    const KEY: u32 = GATE + 0x688;
+    const LOG: u32 = GATE + 0x700;
+    const RESULT: u32 = GATE + 0xa00;
+
+    fn setup(c: &mut Cpu, entry: u32, seed: u32) -> Rng {
+        let mut r = fakes::machine(c, seed, u64::from(entry), 0);
+        c.pc = entry;
+        c.g[RA][0] |= 0xaced_0123_0000_0000;
+        c.g[SP][1] = 0xabcd_ef01_9876_5432;
+        c.g[V0][1] = 0x1357_9abc_2468_def0;
+        c.vu0().sub(0b1111, 0, 0, Src::Vec(0));
+        for vi in (1..=16).chain([18, 20, 21, 22, 27]) {
+            c.vu0().write_ctrl(vi, r.next_u32());
+        }
+        r
+    }
+
+    fn run(c: &mut Cpu, entry: GuestFn) {
+        entry(c);
+        for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+            c.bus.write128(RESULT + 16 * i as u32, abi::gpr128(c, reg));
+        }
+        c.bus.write32(RESULT + 0x40, c.pc);
+        c.bus.write32(RESULT + 0x44, c.f[0]);
+        c.bus.write64(RESULT + 0x48, c.lo[0]);
+        c.bus.write64(RESULT + 0x50, c.hi[0]);
+        for reg in 1..32 {
+            let value = c.vu0().vf(reg);
+            put_vec(c, RESULT + 0x80 + 16 * reg as u32, value);
+        }
+        let acc = c.vu0().acc();
+        put_vec(c, RESULT + 0x280, acc);
+        for vi in (1..=23).chain([27]) {
+            let value = c.vu0().read_ctrl(vi);
+            c.bus.write32(RESULT + 0x290 + 4 * vi, value);
+        }
+        let stop = c.bus.read32(STOP);
+        if stop != 0 {
+            assert_eq!(c.bus.read32(CALLS), stop);
+            assert_eq!(c.pc, 0xdead_0000 + stop * 16);
+        }
+    }
+
+    fn record(c: &mut Cpu, target: u32, frame: u32) -> u32 {
+        assert_eq!(c.pc, target);
+        assert_eq!(abi::reg(c, SP), u64::from(STACK - frame));
+        let n = c.bus.read32(CALLS);
+        assert!(n < 5);
+        c.bus.write32(CALLS, n + 1);
+        let at = LOG + n * 0x80;
+        for i in 0..8 {
+            c.bus.write64(at + 8 * i as u32, abi::arg64(c, i));
+        }
+        for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+            c.bus.write64(at + 0x40 + 8 * i as u32, abi::reg(c, reg));
+        }
+        for i in 0..4 {
+            c.bus.write32(at + 0x60 + 4 * i as u32, c.f[12 + i]);
+        }
+        n + 1
+    }
+
+    fn finish(c: &mut Cpu, call: u32) {
+        c.g[V1] = [
+            0x6789_abcd_1234_0000 + u64::from(call),
+            0x9876_5432_1012_3456,
+        ];
+        c.f[0] = 0xbf00_0000 + call;
+        if c.bus.read32(STOP) == call {
+            c.pc = 0xdead_0000 + 16 * call;
+        } else {
+            abi::ret(c);
+        }
+    }
+
+    fn fake_directional(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_directional),
+                s12::f_00389308__generated,
+            );
+        }
+        let call = record(c, 0x0038_9308, 0x10);
+        let sample = abi::arg(c, 0);
+        let rgb = abi::arg(c, 1);
+        let red = c.bus.read32(rgb);
+        c.bus.write32(sample, red ^ c.f[13]);
+        if c.bus.read32(PRESERVE) == 0 {
+            c.g[V0] = [0xfeed_beef_1357_9abc, 0x01cd_23ef_4567_89ab];
+        }
+        finish(c, call);
+    }
+
+    // Full-width arguments, distinct xyz lanes and in-place direction or colour.
+    // The only call both returns and unwinds with and without a v0 result.
+    #[test]
+    fn irradiance_add_directional_boundary() {
+        fakes::hook(
+            addr_of_mut!(s12::OVERRIDE_00389308),
+            fake_directional,
+            fakes::prev_cell(fake_directional),
+        );
+        fakes::boundary(
+            |c| run(c, s12::f_00389520__generated),
+            |c| run(c, a_add_directional),
+            24,
+            &|c, seed| {
+                let mut r = setup(c, 0x0038_9520, seed);
+                c.bus.write32(GATE, MAGIC);
+                c.bus.write32(STOP, seed % 2);
+                c.bus.write32(PRESERVE, seed / 2 % 2);
+                for base in [DEST, LEFT, RIGHT] {
+                    fill(c, &mut r, base, 40);
+                }
+                let out = [DEST, LEFT, RIGHT][(seed / 4 % 3) as usize];
+                c.g[A0][0] = 0xabc1_3210_0000_0000 | u64::from(out);
+                c.g[A1][0] = 0x9876_fedc_0000_0000 | u64::from(LEFT);
+                c.g[A2][0] = 0x5432_1abc_0000_0000 | u64::from(RIGHT);
+            },
+        );
+    }
+
+    // Both sources can alias the result exactly or overlap it by one vector.
+    // Check cancellation, signed zero, overflow, denormals and raw lane bits.
+    #[test]
+    fn irradiance_add_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s12::f_00389730__generated),
+            |c| run(c, a_add),
+            48,
+            &|c, seed| {
+                let mut r = setup(c, 0x0038_9730, seed);
+                let shape = seed % 8;
+                let out = [
+                    DEST,
+                    LEFT,
+                    RIGHT,
+                    LEFT + 16,
+                    RIGHT + 16,
+                    LEFT - 16,
+                    RIGHT - 16,
+                    LEFT,
+                ][shape as usize];
+                for base in [LEFT, RIGHT, DEST] {
+                    fill(c, &mut r, base - 16, 48);
+                }
+                for i in 0..40 {
+                    let a = r.f32(16.0);
+                    let (lhs, rhs) = match seed / 8 {
+                        0 => (a, r.f32(4.0)),
+                        1 => (a, a ^ 0x8000_0000),
+                        2 => (r.edge_f32(), r.edge_f32()),
+                        3 => (0x7fff_ffff, 0x7fff_ffff),
+                        4 => (0x8000_0000, (i % 2) << 31),
+                        _ => (r.next_u32(), r.next_u32()),
+                    };
+                    c.bus.write32(LEFT + i * 4, lhs);
+                    c.bus.write32(RIGHT + i * 4, rhs);
+                }
+                c.g[A0][0] = 0xbad1_cafe_0000_0000 | u64::from(out);
+                c.g[A1][0] = 0x1789_2468_0000_0000 | u64::from(LEFT);
+                c.g[A2][0] =
+                    0xacab_0123_0000_0000 | u64::from(if shape == 7 { LEFT } else { RIGHT });
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+
+    // The full vector containing the broadcast survives, including the sign
+    // word and the untouched upper half. Vary every lane of all ten inputs.
+    #[test]
+    fn irradiance_scale_in_place_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s12::f_00389810__generated),
+            |c| run(c, a_scale_in_place),
+            32,
+            &|c, seed| {
+                let mut r = setup(c, 0x0038_9810, seed);
+                c.g[A0][0] = 0xfeed_abcd_0000_0000 | u64::from(DEST);
+                c.f[12] = [
+                    0,
+                    0x8000_0000,
+                    0x3fc0_0000,
+                    0xbe80_0000,
+                    1,
+                    0x7fff_ffff,
+                    0xff80_0001,
+                    r.next_u32(),
+                ][(seed % 8) as usize];
+                for i in 0..40 {
+                    let bits = match seed / 8 {
+                        0 => r.f32(4.0),
+                        1 => r.edge_f32(),
+                        2 => 0x0080_0000 + i,
+                        _ => r.next_u32(),
+                    };
+                    c.bus.write32(DEST + i * 4, bits);
+                }
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+
+    // Above, below and exactly on the count, negative and empty databases,
+    // wide inputs whose signed word would compare the other way, offset wrap.
+    #[test]
+    fn irradiance_get_entry_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s12::f_0038abf8__generated),
+            |c| run(c, a_get_entry),
+            48,
+            &|c, seed| {
+                let mut r = setup(c, 0x0038_abf8, seed);
+                let count = [4i32, 0, -3, i32::MIN, i32::MAX, 0x1234_5678][(seed / 8) as usize];
+                let n = i64::from(count);
+                let index = [n - 1, n, n + 1, -2, 0, 1, 0x1_0000_0001, -0x1_0000_0000 + 7]
+                    [(seed % 8) as usize];
+                fill(c, &mut r, DB, 4);
+                c.bus.write32(DB + 4, count as u32);
+                c.bus
+                    .write32(DB + 8, if seed % 2 == 0 { LEFT } else { 0xffff_ffe0 });
+                c.g[A0][0] = 0x1357_9abc_0000_0000 | u64::from(DB);
+                c.g[A1][0] = index as u64;
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
+    }
+
+    fn fake_compare(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_compare),
+                s15::f_004165a8__generated,
+            );
+        }
+        let call = record(c, 0x0041_65a8, 0x40);
+        if call == 1 {
+            let count = c.bus.read32(NEW_COUNT);
+            c.bus.write32(DB + 4, count);
+            c.bus.write32(DB + 12, SECOND | 0xa000_0000);
+        }
+        if c.bus.read32(MATCH) == call {
+            c.g[V0][0] = 0;
+        } else if c.bus.read32(PRESERVE) == 0 {
+            // Nonzero even though the low word is zero.
+            c.g[V0][0] = 0x1234_5678_0000_0000;
+        }
+        c.g[A0][0] = 0;
+        c.g[A1][0] = 0;
+        finish(c, call);
+    }
+
+    // Empty and negative counts, match at each position, miss, grow, shrink
+    // and replace the name array. Stop on the first or third comparison.
+    #[test]
+    fn irradiance_find_index_boundary() {
+        fakes::hook(
+            addr_of_mut!(s15::OVERRIDE_004165A8),
+            fake_compare,
+            fakes::prev_cell(fake_compare),
+        );
+        fakes::boundary(
+            |c| run(c, s12::f_0038ac50__generated),
+            |c| run(c, a_find_index),
+            40,
+            &|c, seed| {
+                let mut r = setup(c, 0x0038_ac50, seed);
+                let (count, updated, hit, stop) = match seed % 10 {
+                    0 => (0, 0, 0, 0),
+                    1 => (u32::MAX, 0, 0, 0),
+                    2 => (3, 3, 1, 0),
+                    3 => (3, 3, 2, 0),
+                    4 => (3, 3, 3, 0),
+                    5 => (3, 3, 0, 0),
+                    6 => (4, 1, 0, 0),
+                    7 => (1, 4, 4, 0),
+                    8 => (3, 3, 0, 1),
+                    _ => (3, 3, 0, 3),
+                };
+                fill(c, &mut r, DB, 4);
+                c.bus.write32(DB + 4, count);
+                c.bus.write32(DB + 12, NAMES);
+                c.bus.write32(GATE, MAGIC);
+                c.bus.write32(STOP, stop);
+                c.bus.write32(PRESERVE, seed / 10 % 2);
+                c.bus.write32(MATCH, hit);
+                c.bus.write32(NEW_COUNT, updated);
+                for i in 0..4 {
+                    c.bus.write64(NAMES + 8 * i, 0x1234 + u64::from(i));
+                    c.bus.write64(SECOND + 8 * i, 0x4321 + u64::from(i));
+                }
+                c.bus.write64(KEY, 0x1234);
+                c.g[A0][0] = 0x6789_abcd_0000_0000 | u64::from(DB);
+                c.g[A1][0] =
+                    0x4567_89ab_0000_0000 | u64::from(if seed >= 20 { NAMES } else { KEY });
+            },
+        );
+    }
+}

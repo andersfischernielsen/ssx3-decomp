@@ -103,11 +103,7 @@ pub mod tick;
 /// Detail distance (terrain grids, rider LOD).
 
 /// Replacements outside the work-package modules: (address, function, name).
-const CORE: &[(u32, GuestFn, &str)] = &[(
-    0x0011_e098,
-    rider::build_world_matrix,
-    "Rider_BuildWorldMatrix",
-)];
+const CORE: &[(u32, GuestFn, &str)] = &[];
 
 /// Every installed replacement (core + enabled work packages). Each package
 /// module exports its own `OVERRIDES`; all of them must be listed in
@@ -289,6 +285,8 @@ pub fn install() -> usize {
     }
     ssx3_game_main::gameload::set_fade_cover(menu_layout::fade);
     ssx3_game_ui::uiengine::set_group_child_hook(menu_group_child);
+    #[cfg(feature = "render")]
+    ssx3_game_object::draw_packets::set_packet_link(render::record_link);
     n
 }
 
@@ -332,37 +330,5 @@ mod tests {
                 "{name} ({a:#x}) is not listed in overrides.txt"
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod rider_matrix_test {
-    use crate::difftest::*;
-
-    #[test]
-    fn rider_build_world_matrix() {
-        check(
-            ssx3_ee::s00::f_0011e098__generated,
-            crate::rider::build_world_matrix,
-            300,
-            &|c, seed| {
-                let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ seed as u64);
-                c.g[4][0] = DATA as u64;
-                put_vec(
-                    c,
-                    DATA + 0x110,
-                    [r.f32(1e5), r.f32(1e5), r.f32(1e5), r.f32(2.0)],
-                );
-                put_vec(
-                    c,
-                    DATA + 0x120,
-                    [r.f32(1.0), r.f32(1.0), r.f32(1.0), r.f32(1.0)],
-                );
-                for reg in 1..32 {
-                    let v = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                    c.bus.plat.set_vf(reg, v);
-                }
-            },
-        );
     }
 }

@@ -84,6 +84,7 @@ pub mod festatesskip_9;
 pub mod festatestore;
 pub mod festatetransition;
 pub mod festatetrophyroom;
+pub mod hud_elements;
 pub mod input_contract_support;
 pub mod input_tree_support;
 pub mod input_visitor_support;
@@ -198,6 +199,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         festatesskip_9::TYPED,
         festatetransition::TYPED,
         festatetrophyroom::TYPED,
+        hud_elements::TYPED,
         input_contract_support::TYPED,
         input_tree_support::TYPED,
         input_visitor_support::TYPED,

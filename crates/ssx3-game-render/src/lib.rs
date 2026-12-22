@@ -34,12 +34,14 @@ pub mod graphicsman_7;
 pub mod graphicsman_8;
 pub mod graphicsman_9;
 pub mod irradiance;
+pub mod irradiance_samples;
 pub mod lightman;
 pub mod lightman_2;
 pub mod lightman_3;
 pub mod lightman_4;
 pub mod lightman_5;
 pub mod lightman_6;
+pub mod model_view;
 pub mod particle;
 pub mod particle_10;
 pub mod particle_11;
@@ -74,13 +76,17 @@ pub mod particle_6;
 pub mod particle_7;
 pub mod particle_8;
 pub mod particle_9;
+pub mod projection;
 pub mod ps2bezierman;
 pub mod ps2graphicsman;
 pub mod ps2graphicsman_2;
 pub mod ps2graphicsman_3;
 pub mod ps2graphicsman_4;
 pub mod ps2lightman;
+pub mod scratchpad;
 pub mod shps;
+pub mod text_draw;
+pub mod texture_packets;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -105,12 +111,14 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         graphicsman_8::TYPED,
         graphicsman_9::TYPED,
         irradiance::TYPED,
+        irradiance_samples::TYPED,
         lightman::TYPED,
         lightman_2::TYPED,
         lightman_3::TYPED,
         lightman_4::TYPED,
         lightman_5::TYPED,
         lightman_6::TYPED,
+        model_view::TYPED,
         particle::TYPED,
         particle_2::TYPED,
         particle_3::TYPED,
@@ -145,13 +153,17 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         particle_32::TYPED,
         particle_33::TYPED,
         particle_34::TYPED,
+        projection::TYPED,
         ps2bezierman::TYPED,
         ps2graphicsman::TYPED,
         ps2graphicsman_2::TYPED,
         ps2graphicsman_3::TYPED,
         ps2graphicsman_4::TYPED,
         ps2lightman::TYPED,
+        scratchpad::TYPED,
         shps::TYPED,
+        texture_packets::TYPED,
+        text_draw::TYPED,
     ]
     .concat()
 }

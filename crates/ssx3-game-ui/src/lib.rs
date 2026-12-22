@@ -14,7 +14,9 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod engine_render;
 pub mod focusman;
+pub mod state_passes;
 pub mod uianimation;
 pub mod uiengine;
 pub mod uiengine_2;
@@ -41,7 +43,9 @@ pub mod uivector_3;
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
+        engine_render::TYPED,
         focusman::TYPED,
+        state_passes::TYPED,
         uianimation::TYPED,
         uiengine::TYPED,
         uiengine_2::TYPED,
