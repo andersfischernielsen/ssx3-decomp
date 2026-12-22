@@ -57,11 +57,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         lobby_menu_update_state,
         "LobbyMenu_UpdateState",
     ),
-    (
-        0x0017_de70,
-        lobby_menu_start_net_race,
-        "LobbyMenu_StartNetRace",
-    ),
     (0x0017_e5c8, lobby_menu_render, "LobbyMenu_Render"),
     (
         0x0017_fe34,
@@ -2712,147 +2707,6 @@ fn lobby_menu_update_state_resume(c: &mut Cpu) {
             }
         }
     });
-}
-
-/// `void LobbyMenu_StartNetRace(LobbyMenu* self)` (0x17de70): configure the
-/// new-race interface (net game, mode 4, no AI), the player interface
-/// (players 0 and 1, riders 2..5 cleared) and the network interface (host or
-/// guest from the lobby manager), open the game channel to the opponent's
-/// address and enter state 16.
-pub fn lobby_menu_start_net_race(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 40;
-        let frame = Frame::open(c, 0x160);
-        frame.save(c, S4, 0x110);
-        frame.save(c, S0, 0x150);
-        c.g[S4][0] = c.g[A0][0];
-        frame.save(c, S1, 0x140);
-        frame.save(c, S2, 0x130);
-        frame.save(c, S3, 0x120);
-        c.g[S2][0] = 2;
-        frame.save_ra(c, 0x100);
-        c.g[S3][0] = 0x53_0000;
-        call_ptr(c, 0x0014_dc80, 0x0017_de9c)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 0;
-        call_ptr(c, 0x0014_dd58, 0x0017_dea8)?;
-        c.g[S0][0] = c.g[V0][0];
-        c.g[A1][0] = 1;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0014_5108, 0x0017_deb8)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 4;
-        call_ptr(c, 0x0014_4df0, 0x0017_dec4)?;
-        c.g[A1][0] = 0;
-        c.g[A0][0] = c.g[S0][0];
-        call_ptr(c, 0x0014_4d98, 0x0017_ded0)?;
-        c.g[V1][0] = 0x53_0000;
-        c.g[A0][0] = 1;
-        c.sw(r32(c, V1).wrapping_add(0x5c08), 0);
-        c.sw(r32(c, GP).wrapping_sub(0x1f38), c.g[A0][0]);
-        oc818_start_net_race_vcall(c, S0, 0x0017_def4)?;
-        call_ptr(c, 0x0014_dc80, 0x0017_defc)?;
-        c.g[A0][0] = c.g[V0][0];
-        c.g[A1][0] = 1;
-        call_ptr(c, 0x0014_dd58, 0x0017_df08)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[A1][0] = c.g[S2][0];
-        loop {
-            c.cycles += 11;
-            c.g[A0][0] = c.g[S1][0];
-            c.g[A2][0] = u64::MAX;
-            call_ptr(c, 0x0014_7220, 0x0017_df1c)?;
-            c.g[A1][0] = c.g[S2][0];
-            c.g[A0][0] = c.g[S1][0];
-            c.g[A2][0] = 0;
-            c.g[S2][0] = sx(r32(c, S2).wrapping_add(1));
-            call_ptr(c, 0x0014_7338, 0x0017_df30)?;
-            c.g[V0][0] = ((c.g[S2][0] as i64) < 6) as u64;
-            let again = c.g[V0][0] != 0;
-            c.g[A1][0] = c.g[S2][0];
-            if !again {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0017_df10);
-            }
-        }
-        c.cycles += 31;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = 0;
-        c.g[A2][0] = 0;
-        oc818_lea(c, S0, S3, 0x4b30);
-        call_ptr(c, 0x0014_72c8, 0x0017_df50)?;
-        c.g[A2][0] = u64::MAX;
-        c.g[A1][0] = 1;
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, 0x0014_72c8, 0x0017_df60)?;
-        oc818_start_net_race_vcall(c, S1, 0x0017_df74)?;
-        c.g[V0][0] = c.lw(r32(c, GP).wrapping_sub(0x848));
-        c.g[A1][0] = 7;
-        c.g[A0][0] = c.lw(r32(c, V0).wrapping_add(0x78));
-        call_ptr(c, 0x0014_dd58, 0x0017_df84)?;
-        c.g[V1][0] = 1;
-        c.g[A0][0] = c.lw(r32(c, GP).wrapping_sub(0xc8));
-        c.sw(r32(c, S3).wrapping_add(0x4b30), c.g[V1][0]);
-        c.g[V1][0] = c.lw(r32(c, A0).wrapping_add(0xb4));
-        c.sw(r32(c, S0).wrapping_add(8), c.g[V1][0]);
-        c.g[A1][0] = c.lw(r32(c, V0).wrapping_add(0xc));
-        c.g[A0][0] = c.lh(r32(c, A1).wrapping_add(8));
-        c.g[V1][0] = c.lw(r32(c, A1).wrapping_add(0xc));
-        let target = r32(c, V1);
-        c.g[A0][0] = sx(r32(c, V0).wrapping_add(r32(c, A0)));
-        call_ptr(c, target, 0x0017_dfac)?;
-        c.g[V0][0] = c.lw(r32(c, S0).wrapping_add(8));
-        let host = c.g[V0][0] == 0;
-        c.g[V0][0] = c.lw(r32(c, GP).wrapping_sub(0xc8));
-        if host {
-            c.cycles += 1;
-            c.g[A2][0] = c.lw(r32(c, V0).wrapping_add(0xa8));
-        } else {
-            c.cycles += 2;
-            c.g[A2][0] = c.lw(r32(c, V0).wrapping_add(0xac));
-        }
-        c.cycles += 27;
-        c.g[T1][0] = c.g[A2][0] & 0xff;
-        c.g[A3][0] = sx(r32(c, A2) >> 16);
-        c.g[T0][0] = sx(r32(c, A2) >> 8);
-        c.g[A1][0] = 0x46_0000;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[T0][0] &= 0xff;
-        c.g[A1][0] = sx(r32(c, A1).wrapping_sub(0x3068));
-        c.g[A3][0] &= 0xff;
-        c.g[A2][0] = sx(r32(c, A2) >> 24);
-        call_ptr(c, 0x0041_7828, 0x0017_dfec)?;
-        oc818_lea(c, V1, S3, 0x4b30);
-        c.g[A0][0] = c.lw(r32(c, GP).wrapping_sub(0x238));
-        c.g[A3][0] = c.lw(r32(c, V1).wrapping_add(8));
-        c.g[A1][0] = c.g[SP][0];
-        c.g[A2][0] = c.lhu(r32(c, V1).wrapping_add(0xc));
-        call_ptr(c, 0x0025_5bf8, 0x0017_e004)?;
-        c.g[V1][0] = 0x10;
-        c.sw(r32(c, S4).wrapping_add(0x1c10), c.g[V0][0]);
-        c.sw(r32(c, S4).wrapping_add(4), c.g[V1][0]);
-        frame.restore(c, S0, 0x150);
-        frame.restore(c, S1, 0x140);
-        frame.restore(c, S2, 0x130);
-        frame.restore(c, S3, 0x120);
-        frame.restore(c, S4, 0x110);
-        frame.restore_ra(c, 0x100);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// A virtual call on the object at `*(reg + 0xc)`: `a0 = reg + vtable->delta`
-/// (halfword at `vtable + 8`), target at `vtable + 0xc`, returning to `ret`.
-pub(crate) fn oc818_start_net_race_vcall(c: &mut Cpu, reg: usize, ret: u32) -> Flow {
-    c.g[V0][0] = c.lw(r32(c, reg).wrapping_add(0xc));
-    c.g[A0][0] = c.lh(r32(c, V0).wrapping_add(8));
-    c.g[V1][0] = c.lw(r32(c, V0).wrapping_add(0xc));
-    let target = r32(c, V1);
-    c.g[A0][0] = sx(r32(c, reg).wrapping_add(r32(c, A0)));
-    call_ptr(c, target, ret)
 }
 
 /// `LobbyMenu_Render` (0x0017e5c8, cDebugLobbyScreen_draw): the debug lobby screen.
@@ -6335,26 +6189,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `LobbyMenu_StartNetRace`: host and guest, with a comm system whose
-    /// only channel slot is taken so `cCommSystem_openDSockChannel` returns -1.
-    #[test]
-    fn lobby_menu_start_net_race_matches() {
-        oc818_install_fakes();
-        check(
-            ee::s02::f_0017de70__generated,
-            lobby_menu_start_net_race,
-            20,
-            &|c, seed| {
-                oc818_machine(c, seed, 0x17de70, 0x0017_de70);
-                oc818_w(c, OC818_COMM, 0x0090_1230);
-                oc818_w(c, OC818_WORLD + 0x78, 0x1234);
-                oc818_w(c, OC818_LOBBY_MAN + 0xb4, seed & 1);
-                oc818_w(c, OC818_LOBBY_MAN + 0xa8, 0xc0a8_0001 ^ seed);
-                oc818_w(c, OC818_LOBBY_MAN + 0xac, 0x0a00_00fe ^ (seed << 8));
-            },
-        );
-    }
-
     // Fixture objects, in DATA+0x200000 and up (clear of the fakes' call log at
     // DATA+0x100000 and of the pointers the fakes return).
     pub(crate) const OC819_CTRL: u32 = DATA + 0x20_0000;
@@ -6516,7 +6350,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::FAKE_MAGIC_U4;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_19;
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_21;
 
     driven!(lobby_menu_dtor_generated, ee::s02::f_0017d3b0__generated);
@@ -6589,42 +6422,7 @@ pub(crate) mod tests {
         ee::s02::f_0017de70__generated
     );
 
-    driven!(lobby_menu_start_net_race_hand, lobby_menu_start_net_race);
-
-    /// `LobbyMenu_StartNetRace`: the backend race/player interfaces are
-    /// built through the BELibrary dummy (vtable calls land on `FAKE`),
-    /// pads and characters are assigned to the six slots, and the room's
-    /// channel is opened. The fixed `0x530000` table and the room block
-    /// are fixture memory.
-
     // --------------------------------------------------------------- lobby
-
-    #[test]
-    fn lobby_menu_start_net_race_events_match() {
-        check_events(
-            lobby_menu_start_net_race_generated,
-            lobby_menu_start_net_race_hand,
-            SEEDS_19,
-            &|c, seed| {
-                let mut r = base_machine_unwind(c, seed, 0x0017_de70, 0);
-                clear_words(c, SELF, 0x710);
-                comms(c);
-                clear_words(c, COMMS_A, 0x100);
-                clear_words(c, COMMS_B, 0x100);
-                clear_words(c, LOBBY, 0x100);
-                c.bus.write32(GAME_GP + 0x304, FIX + 0x2600);
-                // The room slot and flag word in the fixed table.
-                c.bus.write32(0x0053_0000 + 0x4b30, FIX + 0x2400);
-                c.bus.write32(0x0053_0000 + 0x5c08, 0);
-                c.bus.write32(FIX + 0x2400 + 8, FIX + 0x2500);
-                c.bus.write32(FIX + 0x2400 + 0xc, 0x0400 + seed % 2);
-                c.bus.write32(FIX + 0x2600, seed % 2);
-                c.g[A0][0] = SELF as u64;
-                c.g[RA][0] = SENTINEL_RA as u64;
-                schedule(c, &mut r, seed, 0x0017_de70)
-            },
-        );
-    }
 
     driven!(
         lobby_menu_init_delete_persona_page_generated,
