@@ -56,6 +56,7 @@ pub mod scriptcontroller_3;
 pub mod scriptcontroller_4;
 pub mod scriptcontroller_5;
 pub mod triggeralgorithms;
+pub mod wrap_angle;
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
@@ -100,6 +101,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         cameratriggerman_8::TYPED,
         cameratriggervolumes::TYPED,
         triggeralgorithms::TYPED,
+        wrap_angle::TYPED,
     ]
     .concat()
 }
