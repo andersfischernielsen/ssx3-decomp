@@ -49,6 +49,7 @@ pub mod riderspheretree_6;
 pub mod riderspheretree_7;
 pub mod riderspheretree_8;
 pub mod riderspheretree_9;
+pub mod sphere_tree;
 pub mod worldsphtree;
 pub mod worldsphtree_10;
 pub mod worldsphtree_11;
@@ -113,6 +114,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         riderspheretree_7::TYPED,
         riderspheretree_8::TYPED,
         riderspheretree_9::TYPED,
+        sphere_tree::TYPED,
         worldsphtree::TYPED,
         worldsphtree_10::TYPED,
         worldsphtree_11::TYPED,

@@ -72,6 +72,7 @@ pub mod splinemodifier_2;
 pub mod splinemodifier_3;
 pub mod splinemodifier_4;
 pub mod spring;
+pub mod vram_heap;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -134,6 +135,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         splinemodifier_3::TYPED,
         splinemodifier_4::TYPED,
         spring::TYPED,
+        vram_heap::TYPED,
     ]
     .concat()
 }

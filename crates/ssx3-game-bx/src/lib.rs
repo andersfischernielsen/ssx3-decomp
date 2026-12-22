@@ -33,9 +33,11 @@ pub mod cubicspline_6;
 pub mod cubicspline_7;
 pub mod cubicspline_8;
 pub mod execman;
+pub mod matrix_math;
 pub mod memblockman;
 pub mod memblockman_2;
 pub mod ps2main;
+pub mod random_state;
 pub mod seg_1ba100;
 
 /// Every replacement of this crate: (address, function, name).
@@ -60,9 +62,11 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         cubicspline_7::TYPED,
         cubicspline_8::TYPED,
         execman::TYPED,
+        matrix_math::TYPED,
         memblockman::TYPED,
         memblockman_2::TYPED,
         ps2main::TYPED,
+        random_state::TYPED,
         seg_1ba100::TYPED,
     ]
     .concat()

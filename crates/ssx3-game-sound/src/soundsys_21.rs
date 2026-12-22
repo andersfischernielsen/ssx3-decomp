@@ -20,6 +20,7 @@
 //! registers left for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
+use crate::board_loops::LoopOutput;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -581,44 +582,59 @@ pub fn ssx_audio_system_calc_edge_loop_group2(
     volume64: u64,
     pitch64: u64,
 ) -> R<()> {
-    let this = this64 as u32;
-    let rider = rider64 as u32;
-    let volume = volume64 as u32;
-    let pitch = pitch64 as u32;
-    let base = rider.wrapping_add(RIDER_CONTROLLER);
-    let speed = Addr(rider.wrapping_add(RIDER_F_758)).read_fpu(c);
-    let f754 = Addr(rider.wrapping_add(RIDER_F_754)).read_fpu(c);
-    let f750 = Addr(rider.wrapping_add(RIDER_F_750)).read_fpu(c);
-    let vt = rd32(c, base);
-    let delta = c.lh(vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT)) as u32;
-    let target = rd32(c, vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT + 4));
-    let level_sum = f754 + f750;
-    let adj = base.wrapping_add(delta);
-    let index64 = call_words(c, target, &[sx(adj), sx(base), volume64, pitch64])?;
-    let index = index64 as u32;
-    let gp = gp32(c);
-    let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_DEADZONE_GP)));
-    let prev_at = this
-        .wrapping_add(EDGE_LEVELS)
-        .wrapping_add(index.wrapping_shl(2));
-    let prev = Addr(prev_at).read_fpu(c);
-    let diff = prev - level_sum;
-    let abs_diff = diff.abs();
-    let mut level = level_sum;
-    if threshold.lt(abs_diff) {
-        if level.lt(prev) {
-            level = prev - diff * F_HALF;
-        } else if prev.lt(level) {
-            level = prev + (level - prev) * F_EIGHTH;
+    let mut out = LoopOutput::Guest {
+        volume: volume64,
+        pitch: pitch64,
+    };
+    edge_loop_group2(c, this64 as u32, rider64 as u32, &mut out)
+}
+
+/// The stack frame of the original, which it opens before anything else.
+const EDGE_LOOP_FRAME: u32 = 0x90;
+
+/// The body of [`ssx_audio_system_calc_edge_loop_group2`] over either kind of output,
+/// in its own stack frame.
+pub(crate) fn edge_loop_group2(
+    c: &mut Cpu,
+    this: u32,
+    rider: u32,
+    out: &mut LoopOutput<'_>,
+) -> R<()> {
+    with_stack(c, EDGE_LOOP_FRAME, |c, frame| {
+        let base = rider.wrapping_add(RIDER_CONTROLLER);
+        let speed = Addr(rider.wrapping_add(RIDER_F_758)).read_fpu(c);
+        let f754 = Addr(rider.wrapping_add(RIDER_F_754)).read_fpu(c);
+        let f750 = Addr(rider.wrapping_add(RIDER_F_750)).read_fpu(c);
+        let vt = rd32(c, base);
+        let delta = c.lh(vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT)) as u32;
+        let target = rd32(c, vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT + 4));
+        let level_sum = f754 + f750;
+        let adj = base.wrapping_add(delta);
+        let [volume64, pitch64] = out.pointers();
+        let index64 = call_words(c, target, &[sx(adj), sx(base), volume64, pitch64])?;
+        let index = index64 as u32;
+        let gp = gp32(c);
+        let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_DEADZONE_GP)));
+        let prev_at = this
+            .wrapping_add(EDGE_LEVELS)
+            .wrapping_add(index.wrapping_shl(2));
+        let prev = Addr(prev_at).read_fpu(c);
+        let diff = prev - level_sum;
+        let abs_diff = diff.abs();
+        let mut level = level_sum;
+        if threshold.lt(abs_diff) {
+            if level.lt(prev) {
+                level = prev - diff * F_HALF;
+            } else if prev.lt(level) {
+                level = prev + (level - prev) * F_EIGHTH;
+            }
         }
-    }
-    let level_at = this
-        .wrapping_add(EDGE_LEVELS)
-        .wrapping_add(index.wrapping_shl(2));
-    Addr(level_at).write_fpu(c, level);
-    c.f[12] = speed.0;
-    wr32(c, volume, 0x7f);
-    with_stack(c, 0x90, |c, frame| {
+        let level_at = this
+            .wrapping_add(EDGE_LEVELS)
+            .wrapping_add(index.wrapping_shl(2));
+        Addr(level_at).write_fpu(c, level);
+        c.f[12] = speed.0;
+        out.set_volume(c, 0x7f);
         // The old unaligned ldl/ldr then sdl/sdr copies of the 40-byte curve table.
         for i in 0..5u32 {
             let off = i.wrapping_mul(8);
@@ -634,13 +650,13 @@ pub fn ssx_audio_system_calc_edge_loop_group2(
         let gp = gp32(c);
         let speed_threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_SPEED_GP)));
         let scaled = curve * F_4096;
-        Addr(pitch).write_u32(c, scaled.to_i32() as u32);
+        out.set_pitch(c, scaled.to_i32() as u32);
         let speed_low = Addr(rider.wrapping_add(RIDER_F_75C)).read_fpu(c);
         if speed_low.lt(speed_threshold) {
-            let vol_bits = Addr(volume).read_u32(c);
+            let vol_bits = out.volume(c);
             let vol_f = FpuF32::from_i32(vol_bits as i32);
             let result = (vol_f * speed_low) * F_TEN;
-            Addr(volume).write_u32(c, result.to_i32() as u32);
+            out.set_volume(c, result.to_i32() as u32);
         }
         Ok(())
     })
