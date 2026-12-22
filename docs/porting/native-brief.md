@@ -145,8 +145,8 @@ kernel services the function no longer uses, and anything uncertain.
 - **An argument the old body passes through in a register is a real argument.** A wrapper
   that calls on without touching `a1`..`a3` hands its own arguments to the callee
   (`SNDSTRM_CalcMemSizeEx` passes the chunk count on to `SNDSTRM_CalcMemSize`). `gcall` zeroes
-  what it is not given, and the oracle ignores trailing zero arguments, so a faked callee does
-  not catch the loss: read the old body's call sites and pass every register it leaves set.
+  omitted `a0`..`a3` and preserves omitted `t0`..`t3`. The audit checks trailing arguments.
+  Read the old body's call sites and pass every argument it forwards.
   Ghidra can infer a unary forwarding wrapper even when it preserves `a1` deletion flags
   for its destructor target (`0x001d5428`); follow the target's reads, not just the header.
 - **A wait on the machine advances to the next event, at most a scanline.** A fixed scanline
@@ -172,10 +172,16 @@ kernel services the function no longer uses, and anything uncertain.
   the callee's last word lands on the caller's saved `ra` (`ScriptMovie_Open` gave
   `Player_InitOpenParams` 0x20 bytes, which writes `1.0f` at `+0x20`: the job returned to
   0x3f800000). Take the size from the old body's frame (`sp` up to its lowest register save).
-- **Orchestrator audit for dropped arguments:** run a crate's tests with
-  `SSX3_DIFF_ARGS_AUDIT=<file>` (every call where the old body left a nonzero `a1`..`a3` the
-  typed side did not pass), then check which of those callees really read the register
-  (disassembly, or Ghidra's parameter list; varargs functions read what the format asks for).
+- **Orchestrator audit for dropped arguments.** Run tests with `SSX3_DIFF_STRICT=args` and
+  `SSX3_DIFF_ARGS_AUDIT="$audit"`. Use a fresh absolute path per binary. Writes append and
+  now fail the test on error. The audit records nonzero trailing `a0`..`a3` and mismatches
+  in `t0`..`t3` and `f14`..`f15`, including zero. Strict mode alone misses the six extra lanes.
+  Pass `--show-output` to the test binary (after `--` with Cargo) to see trace warnings on success.
+  Run `python3 tools/argreads.py orig/SLUS_207.72 "$audit" > argreads.tsv 2> sites.tsv`.
+  Join site actions to full rows by target, lane and old RA before assigning entry decisions.
+  Review every `READ` regardless of origin. Check `SAVE` against the variadic consumer and
+  `?` by hand. In the [late argument ledger](late-args.tsv), each listed lane applies to
+  each listed call PC (old RA minus eight). Recheck new sites, formats and receivers.
 - **A forwarding thunk is not always a pass-through.** `MenuSysGroupItem_PageForwardV03` loads
   its target object into `a3` before the call and `V04` into `a2`: the callee gets the object there,
   not the caller's register. Read the thunk's instructions, not only its name.
@@ -187,13 +193,17 @@ kernel services the function no longer uses, and anything uncertain.
   dropped part of a range (the plugin's 2000-instruction page) left two long functions without
   their tails until it was fixed. When the old body stops in the middle of straight-line code,
   check the real instructions after it.
-- **Arguments five to eight (`t0`..`t3`) and delay-slot arguments.** The oracle does not compare
-  `t0`..`t3`: a fake for a callee that takes them records them into RAM. The old register-level
+- **Arguments five to eight and delay slots.** For late-lane saves and unknowns the tool
+  selects fresh writes (`SET`, including null checks) and forwards (`INCOMING`) supported by
+  a local read or direct parent setup. A local copy can hide a real argument as `LEFTOVER`.
+  A caller `?` means the site could not be resolved. Pair `no` means no review was selected.
+  A skipped site closes nothing and cannot replace a targeted fake. Check indirect receivers,
+  tail calls and trace-limit warnings separately. The old register-level
   Rust sometimes dropped an argument the call's delay slot sets (`RiderMetrix` passes `a3 = 4`
   to `ShowHUDText` there): read the instruction after each `jal`, not only the ones before it.
-- **The oracle compares `f12` and `f13` only.** A callee that takes three or more floats
-  (`cTransitionMan_Start(in, hold, out)`) needs `f14`.. set too, and its fake should record them
-  into RAM; `ScriptList_Start` left `f14` stale and the event's fade from black ran for seconds.
+- **The oracle compares `f12` and `f13` directly and audits `f14` and `f15`.** A callee that takes
+  three or more floats (`cTransitionMan_Start(in, hold, out)`) needs `f14`.. set too.
+  `ScriptList_Start` left `f14` stale and the event's fade from black ran for seconds.
 - **The old hand-written Rust can be wrong where the generated twin is right.** It dropped
   delay-slot instructions (`RiderMetrix_UpdateTrickHUD` lost the `addiu a3, zero, 4` in the
   delay slot of a `jal`, so `ShowHUDText` got a stale `a3`) and early `move aN, aM`
@@ -322,8 +332,7 @@ kernel services the function no longer uses, and anything uncertain.
   `gcall` used to accept longer slices but forward only four words. A lost fifth
   collision-hint argument retained an octree pointer; remembering a hit corrupted
   the tree and made focus traversal recurse forever. The helper now forwards eight,
-  and the ground-probe fake records its consumed `t0` into RAM. The general oracle's
-  `t0`-`t3`/`f14`-`f15` gap remains open; do not rely on its seven-word call log alone.
+  and the ground-probe fake records its consumed `t0` into RAM.
 - **Scratch collections are Rust values, live fields are still live.** Compose the
   real old collectors, sort and copy in the boundary rather than manufacturing a
   native guest frame. Keep the manager's layout for remaining readers and re-read
@@ -441,9 +450,9 @@ kernel services the function no longer uses, and anything uncertain.
 - **Accepted assumptions are recorded.** A pair that no scan can close but every enumerated receiver family
   (and the ABI: a `(this, flags)` destructor reads no a3) agrees on is accepted once, with its proof and
   assumption, in `docs/porting/native-accepted-decisions.tsv`; it is not re-decided per unit.
-- **`same_call` compares every lane up to the last nonzero lane the typed side passes.** Passing an incoming a3
-  makes a1 and a2 part of the comparison too: forward every defined lane of the call, not one. (Log columns are
-  `[target, a0, a1, a2, a3, f12, f13]`: read them in that order.)
+- **`same_call` compares through the last nonzero typed `a` lane.** Passing a3 includes a1 and a2.
+  Extra-lane rows contain `target lane old typed old-ra seed call-index test` (addresses and values in hex).
+  Site diagnostics contain `target lane old-ra origin callee-verdict check|skip`.
 - **A stacked series refreshes its baseline.** The installed set a batch compares against is the live `TYPED`
   tables at that moment (`register_qualified.py` reads them), not the file written when the batch was prepared.
 - **Dead-code cleanup is per build target.** After a prune: `cargo check --tests` and delete what it flags (repeat),
