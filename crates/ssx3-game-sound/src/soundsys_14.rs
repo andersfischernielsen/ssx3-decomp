@@ -24,6 +24,7 @@
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
+use crate::board_loops::LoopOutput;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -271,41 +272,57 @@ pub fn ssx_audio_system_calc_edge_loop_group1(
     volume: u32,
     pitch: u32,
 ) -> R<()> {
-    let g = gp(c);
-    let threshold = rdf(c, g.wrapping_sub(GP_EDGE_THRESHOLD));
-    let speed = rdf(c, rider.wrapping_add(RIDER_SPEED));
-    let level_b = rdf(c, rider.wrapping_add(RIDER_LEVEL_B));
-    let level_a = rdf(c, rider.wrapping_add(RIDER_LEVEL_A));
-    let quiet = speed.lt(threshold);
-    let mut level = level_b + level_a;
-    if quiet {
-        let scaled = level * speed;
-        level = scaled * FpuF32(0x4120_0000);
-    }
-    let pressure = rdf(c, rider.wrapping_add(RIDER_PRESSURE));
-    let audio = rider.wrapping_add(RIDER_AUDIO);
-    let vt = rd32(c, audio);
-    let delta = c.lh(vt.wrapping_add(0x38)) as u32;
-    let func = rd32(c, vt.wrapping_add(0x3c));
-    let recv = audio.wrapping_add(delta);
-    c.f[12] = speed.0;
-    let index = gcall(c, func, [recv, audio, volume, pitch])?;
-    let levels_at = this
-        .wrapping_add(EDGE_LEVELS)
-        .wrapping_add(index.wrapping_shl(2));
-    let prev = rdf(c, levels_at);
-    let diff = prev - level;
-    let dist = diff.abs();
-    if threshold.lt(dist) {
-        if level.lt(prev) {
-            let step = (prev - level) * FpuF32(0x3f00_0000);
-            level = prev - step;
-        } else if prev.lt(level) {
-            let step = (level - prev) * FpuF32(0x3e00_0000);
-            level = prev + step;
+    let mut out = LoopOutput::words(volume, pitch);
+    edge_loop_group1(c, this, rider, &mut out)
+}
+
+/// The stack frame of the original, which it opens before anything else.
+const EDGE_LOOP_FRAME: u32 = 0xc0;
+
+/// The body of [`ssx_audio_system_calc_edge_loop_group1`] over either kind of output,
+/// in its own stack frame.
+pub(crate) fn edge_loop_group1(
+    c: &mut Cpu,
+    this: u32,
+    rider: u32,
+    out: &mut LoopOutput<'_>,
+) -> R<()> {
+    with_stack(c, EDGE_LOOP_FRAME, |c, base| -> R<()> {
+        let g = gp(c);
+        let threshold = rdf(c, g.wrapping_sub(GP_EDGE_THRESHOLD));
+        let speed = rdf(c, rider.wrapping_add(RIDER_SPEED));
+        let level_b = rdf(c, rider.wrapping_add(RIDER_LEVEL_B));
+        let level_a = rdf(c, rider.wrapping_add(RIDER_LEVEL_A));
+        let quiet = speed.lt(threshold);
+        let mut level = level_b + level_a;
+        if quiet {
+            let scaled = level * speed;
+            level = scaled * FpuF32(0x4120_0000);
         }
-    }
-    with_stack(c, 0x60, |c, base| -> R<()> {
+        let pressure = rdf(c, rider.wrapping_add(RIDER_PRESSURE));
+        let audio = rider.wrapping_add(RIDER_AUDIO);
+        let vt = rd32(c, audio);
+        let delta = c.lh(vt.wrapping_add(0x38)) as u32;
+        let func = rd32(c, vt.wrapping_add(0x3c));
+        let recv = audio.wrapping_add(delta);
+        c.f[12] = speed.0;
+        let [volume, pitch] = out.pointers();
+        let index = gcall(c, func, [recv, audio, volume as u32, pitch as u32])?;
+        let levels_at = this
+            .wrapping_add(EDGE_LEVELS)
+            .wrapping_add(index.wrapping_shl(2));
+        let prev = rdf(c, levels_at);
+        let diff = prev - level;
+        let dist = diff.abs();
+        if threshold.lt(dist) {
+            if level.lt(prev) {
+                let step = (prev - level) * FpuF32(0x3f00_0000);
+                level = prev - step;
+            } else if prev.lt(level) {
+                let step = (level - prev) * FpuF32(0x3e00_0000);
+                level = prev + step;
+            }
+        }
         for i in 0..5u32 {
             let off = 8 * i;
             let v = Addr(EDGE_VOLUME_CURVE.wrapping_add(off)).read_u64_unaligned(c);
@@ -318,6 +335,8 @@ pub fn ssx_audio_system_calc_edge_loop_group1(
             Addr(base.wrapping_add(0x30 + off)).write_u64_unaligned(c, v);
         }
         let a2_lane = Addr(EDGE_PITCH_CURVE.wrapping_add(0x10)).read_u64_unaligned(c);
+        // The game copies the curve's fourth doubleword through `v0`, which the evaluator leaves.
+        c.g[V0][0] = Addr(EDGE_PITCH_CURVE.wrapping_add(0x18)).read_u64_unaligned(c);
         c.f[12] = level.0;
         call_full(
             c,
@@ -325,7 +344,7 @@ pub fn ssx_audio_system_calc_edge_loop_group1(
             [base as u64, 0x0048_0000, a2_lane, 0x0048_2ce0],
         )?;
         let vol = FpuF32(c.f[0]).to_i32() as u32;
-        c.bus.write32(volume, vol);
+        out.set_volume(c, vol);
         let pitch_table = base.wrapping_add(0x30);
         c.f[12] = pressure.0;
         call_full(
@@ -336,7 +355,7 @@ pub fn ssx_audio_system_calc_edge_loop_group1(
         let scaled = FpuF32(c.f[0]) * FpuF32(0x4580_0000);
         c.f[0] = scaled.0;
         let pitch_value = scaled.to_i32() as u32;
-        c.bus.write32(pitch, pitch_value);
+        out.set_pitch(c, pitch_value);
         Ok(())
     })
 }
