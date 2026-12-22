@@ -44,6 +44,7 @@ pub mod bankmonitor_7;
 pub mod bankmonitor_8;
 pub mod bankmonitor_9;
 pub mod ps2soundman;
+pub mod song_tempo;
 pub mod soundsys;
 pub mod soundsys_10;
 pub mod soundsys_11;
@@ -134,6 +135,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         bankmonitor_19::TYPED,
         bankmonitor_20::TYPED,
         ps2soundman::TYPED,
+        song_tempo::TYPED,
         soundsys::TYPED,
         soundsys_2::TYPED,
         soundsys_3::TYPED,

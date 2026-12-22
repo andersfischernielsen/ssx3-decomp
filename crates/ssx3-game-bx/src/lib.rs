@@ -36,6 +36,7 @@ pub mod execman;
 pub mod memblockman;
 pub mod memblockman_2;
 pub mod ps2main;
+pub mod random_state;
 pub mod seg_1ba100;
 
 /// Every replacement of this crate: (address, function, name).
@@ -63,6 +64,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         memblockman::TYPED,
         memblockman_2::TYPED,
         ps2main::TYPED,
+        random_state::TYPED,
         seg_1ba100::TYPED,
     ]
     .concat()

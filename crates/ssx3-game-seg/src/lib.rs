@@ -14,6 +14,7 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod cubic_segment;
 pub mod seg_14b10;
 pub mod seg_156860;
 pub mod seg_1d3510;
@@ -58,6 +59,7 @@ pub mod seg_325220;
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
+        cubic_segment::TYPED,
         seg_14b10::TYPED,
         seg_156860::TYPED,
         seg_1d3510::TYPED,
