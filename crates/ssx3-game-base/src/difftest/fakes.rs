@@ -14,6 +14,7 @@
 
 use super::{check, fill, scramble, Rng, DATA, GAME_GP, SP};
 use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::prof::trace::BoundaryCall;
 use ssx3_ee_rt::Cpu;
 
 pub const LOG: u32 = 0x0090_0000;
@@ -92,15 +93,15 @@ fn boundary_inner(
             MAP.with(|m| m.set(None));
             let mut log = DET.with(|d| d.borrow_mut().take()).unwrap();
             // Calls that ran real code (recorded by the generated entries), mapped as well.
-            for t in ssx3_ee_rt::prof::trace::take() {
+            for t in ssx3_ee_rt::prof::trace::take_boundary() {
                 // A stub that ran is compared by its syscall (mapped above), not its entry.
-                if map.is_some() && stub_name(t[0] as u32).is_some() {
+                if map.is_some() && stub_name(t.args[0] as u32).is_some() {
                     continue;
                 }
-                match map.map_or(Map::Keep, |m| m(&mut c, &t)) {
+                match map.map_or(Map::Keep, |m| m(&mut c, &t.args)) {
                     Map::Keep => log.push(t),
                     Map::Drop(_) => {}
-                    Map::As(r) | Map::AsWith(r, _) => log.push(r),
+                    Map::As(r) | Map::AsWith(r, _) => log.push(mapped(t, r)),
                 }
             }
             (c, log, sp)
@@ -114,8 +115,8 @@ fn boundary_inner(
             "seed {seed}: number of calls {} vs {}\nold:   {:x?}\ntyped: {:x?}",
             log_a.len(),
             log_b.len(),
-            log_a.iter().map(|k| k[0]).collect::<Vec<_>>(),
-            log_b.iter().map(|k| k[0]).collect::<Vec<_>>()
+            log_a.iter().map(|k| k.args[0]).collect::<Vec<_>>(),
+            log_b.iter().map(|k| k.args[0]).collect::<Vec<_>>()
         );
         for (i, (x, y)) in log_a.iter().zip(&log_b).enumerate() {
             // Pointers into the stack below the fixture's `sp` (buffers the two sides lay out
@@ -123,14 +124,20 @@ fn boundary_inner(
             let stacky = |v: u64| (sp.wrapping_sub(0x4000)..sp).contains(&(v as u32));
             let mut y = *y;
             for i in 1..5 {
-                if stacky(x[i]) && stacky(y[i]) {
-                    y[i] = x[i];
+                if stacky(x.args[i]) && stacky(y.args[i]) {
+                    y.args[i] = x.args[i];
+                }
+            }
+            for j in 0..4 {
+                if stacky(x.extra[j]) && stacky(y.extra[j]) {
+                    y.extra[j] = x.extra[j];
                 }
             }
             assert!(
-                super::same_call(x, &y),
-                "seed {seed}: call {i} (target, a0-a3, f12, f13): {x:x?} vs {y:x?}"
+                super::same_call(&x.args, &y.args),
+                "seed {seed}: call {i}: {x:x?} vs {y:x?}"
             );
+            super::audit_extended(x, &y, seed, i);
         }
         let mut ranges = vec![sp.wrapping_sub(0x1000)..sp];
         ranges.extend(skip.iter().cloned());
@@ -196,40 +203,32 @@ pub fn fake_syscall(c: &mut Cpu, at: u32) {
 
 thread_local! {
     /// Boundary mode (`boundary`): the fakes answer from the call index and target alone and
-    /// record `(target, a0..a3, f12, f13)` here instead of in RAM.
-    static DET: std::cell::RefCell<Option<Vec<[u64; 7]>>> = const { std::cell::RefCell::new(None) };
+    /// record the boundary arguments here instead of in RAM.
+    static DET: std::cell::RefCell<Option<Vec<BoundaryCall>>> = const { std::cell::RefCell::new(None) };
 }
 
 fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
     if DET.with(|d| d.borrow().is_none()) {
         return false;
     }
-    let mut rec = [
-        target as u64,
-        c.g[A0][0],
-        c.g[A1][0],
-        c.g[A2][0],
-        c.g[A3][0],
-        c.f[12] as u64,
-        c.f[13] as u64,
-    ];
+    let mut rec = BoundaryCall::capture(c, target);
     let mut forced = None;
     if let Some(map) = MAP.with(|m| m.get()) {
-        match map(c, &rec) {
+        match map(c, &rec.args) {
             Map::Keep => {}
             Map::Drop(v0) => {
                 c.g[V0][0] = v0;
                 c.pc = ret;
                 return true;
             }
-            Map::As(r) => rec = r,
+            Map::As(r) => rec = mapped(rec, r),
             Map::AsWith(r, v0) => {
-                rec = r;
+                rec = mapped(rec, r);
                 forced = Some(v0);
             }
         }
     }
-    let target = rec[0] as u32;
+    let target = rec.args[0] as u32;
     DET.with(|d| {
         let mut d = d.borrow_mut();
         let Some(log) = d.as_mut() else { return false };
@@ -246,6 +245,16 @@ fn fake_det(c: &mut Cpu, target: u32, ret: u32) -> bool {
         c.pc = ret;
         true
     })
+}
+
+// Normalizing arguments of the same guest call preserves the other lanes.
+// A replacement target (e.g. a host hook) has only its mapped arguments.
+fn mapped(mut call: BoundaryCall, args: [u64; 7]) -> BoundaryCall {
+    if args[0] != call.args[0] {
+        call.extra = [0; 6];
+    }
+    call.args = args;
+    call
 }
 
 /// How [`boundary_mapped`] treats a call of the old body (`(target, a0..a3, f12, f13)`; a
@@ -291,7 +300,10 @@ fn record_hook(c: &mut Cpu, rec: [u64; 7]) -> u64 {
         let mut d = d.borrow_mut();
         let log = d.as_mut().expect("hook recorders run in boundary mode");
         let n = log.len() as u64;
-        log.push(rec);
+        log.push(BoundaryCall {
+            args: rec,
+            ..Default::default()
+        });
         let _ = c;
         0x0080_0000 + (mix(n << 32 ^ rec[0]) & 0x3fff0)
     })
@@ -757,5 +769,74 @@ mod machine_rt_tests {
             0,
             "size-class pool installed"
         );
+    }
+
+    #[test]
+    fn extended_arguments_reach_the_audit_from_both_recorders() {
+        use ssx3_ee_rt::prof::enter;
+        use std::{env, fs, process};
+        // A second exact filter marks the child independently of the inherited environment.
+        const CHILD: &str = "__boundary_audit_child__";
+        if !env::args_os().any(|arg| arg == CHILD) {
+            let mut n = 0;
+            let path = loop {
+                let path = env::temp_dir().join(format!("boundary-{}-{n}.audit", process::id()));
+                match fs::File::create_new(&path) {
+                    Ok(_) => break path,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                    Err(e) => panic!("cannot create {}: {e}", path.display()),
+                }
+            };
+            let thread = std::thread::current();
+            let name = thread.name().unwrap();
+            let status = process::Command::new(env::current_exe().unwrap())
+                .args(["--exact", name, CHILD])
+                .env("SSX3_DIFF_ARGS_AUDIT", &path)
+                .status();
+            let rows = fs::read_to_string(&path);
+            fs::remove_file(path).unwrap();
+            assert!(status.unwrap().success());
+            let rows = rows.unwrap();
+            assert_eq!(rows, format!("00002000 t0 5 6 00001020 0 0 {name}\n00003000 f14 3f800000 0 00001030 0 0 {name}\n"));
+            return;
+        }
+        boundary_inner(
+            |c| {
+                c.g[RA][0] = 0x1020;
+                c.g[A0][0] = 1;
+                c.g[T0][0] = 5;
+                c.g[T1][0] = c.g[29][0] - 16;
+                fake_call(c, 0x2000);
+            },
+            |c| {
+                c.g[T0][0] = 6;
+                c.g[T1][0] = c.g[29][0] - 32;
+                enter(c, 0x2000);
+            },
+            1,
+            &|_, _| {},
+            Some(|_, args| {
+                let mut mapped = *args;
+                mapped[1] = 0;
+                Map::As(mapped)
+            }),
+            &[],
+            1,
+        );
+        let diffs = super::super::compare_boundary(
+            |c| {
+                c.g[A0][0] = 1;
+                c.g[RA][0] = 0x1030;
+                c.f[14] = 1.0f32.to_bits();
+                enter(c, 0x3000);
+            },
+            |c| {
+                c.g[A0][0] = 1;
+                enter(c, 0x3000);
+            },
+            &|c| c.g[A0][0] = 0,
+            0..0,
+        );
+        assert!(diffs.is_empty(), "{diffs:?}");
     }
 }
