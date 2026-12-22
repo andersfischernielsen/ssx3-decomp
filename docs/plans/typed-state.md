@@ -89,10 +89,17 @@ layout). The machine keeps one table per type, keyed by block address
   along exactly). `c.read_object::<T, _>(addr, |t| ...)` reads the typed object when there is
   one, else a value loaded for that read only, so a pointer nothing has written as a `T`
   (a null input, a fixture) is never adopted and never written back.
-- **The allocator keeps the tables honest.** `MEM_FreeInternal` writes a freed block's object
-  back and drops it (`release_object`); `EA_MemAllocNamed` drops any object in the block it
-  hands out (`forget_objects`). So the guest bytes of a freed block are what they would have
-  been, and a reused block is never mistaken for its old object.
+- **The allocator keeps the tables honest.** `EA_MemAllocNamed` records every block it hands
+  out (`note_block`: start and size) and drops any object in it; `MEM_FreeInternal` writes back
+  and drops every object inside the freed block and forgets the block (`free_block`). So the
+  guest bytes of a freed block are what they would have been, and a reused block is never
+  mistaken for its old object.
+- **Arrays get their length from the allocation.** A variable-length array (one word per bone, a
+  table sized at run time) implements `GuestArray`: `load(bus, addr, len)` gets the bytes from
+  `addr` to the end of the block holding it, so an array behind a `new[]` cookie works too.
+  `c.array::<T>(addr)` and `c.read_array::<T, _>(addr, f)` return `None` for an address in no
+  live block (the accessor halts). Boundary fixtures do not run the allocator: they call
+  `c.note_block(block, len)` for each array block.
 - **No guest storage while the struct is typed.** Between flushes the guest bytes are stale by
   design; nothing reads them, because every accessor is typed.
 - **Exact values.** Fields keep the guest words where the old code compares raw words (flag
@@ -126,6 +133,7 @@ The view (`GuestObject::store`) is written back only at:
 | `cLunoTable` (a script table's header: refcount, modulus, node array) | `ssx3_game_luno::lunovm::LunoTable` | every `cLunoTable_*`, `LunoTable_dtor` | the node array (`TableData`) stays guest: the VM writes values through pointers into it; the replay stream reads and writes the header's first 8 bytes, so `Write`/`Read` release the object around the stream call |
 | `cWScriptCache` (the world's section-script cache header) | `ssx3_game_world::wscriptcache::WScriptCache` | `cWScriptCache_ctor`, `_Alloc`, `_SetData`, `_GetData`, `_dtor`, `_Update`, `_Load`, the six `World_GetSection*`, `World_GetSectionScriptFunc`, `World_GetObjectScriptFunc`, `WScriptMan_IsScriptedInstance`/`FocusEnter`/shutdown, `WScriptMan_CreateLocalTables`, `UnloadSectionAndFree`, `GameModule_CreateSectionScriptTable` | the 0xc-byte entry array stays guest |
 | `cHullPage` (a world-cache slot's page of pending stream entries) | `ssx3_game_world::worldcache::HullPage` | `cHullPage_ctor`, `_dtor`, `cWorldCache_FreeHullPage`, `cWorldCache_AllocResource`, `cWorldCache_ResolveResource` (one `append_page_entry`) | the entry buffer stays guest |
+| `BoneChannelOffset` (`cAnimModel::boneChannelIndex`, one word per bone) | `ssx3_game_animation::animmodel::BoneChannelIndex` (`GuestArray`) | `RiderModel_Setup` (writer), `RiderModel_BlendAnimPose` (one read per call, 1.86M raw reads per census run before), `RiderModel_SamplePartTransform` | the pointer at `cAnimModel+0x20` stays a guest word |
 
 ## Blocked (as of the census)
 
@@ -134,9 +142,8 @@ The view (`GuestObject::store`) is written back only at:
 | `InputBinding` (tag "Input") | written only by the generic `ValuePair_SetFirst/SetSecond` (also used on `BuddyMan` message pairs); the App's bindings are created by `SSXApp_BootLoad`, a crate-root register-level port |
 | `MultiParticleMan` | `MultiParticleMan_Load` is held (rule 4) and register-level, `Update`/`EmitAll`/`Save` have no typed port yet (`crates/ssx3-game/src/game/object/movenode.rs`) |
 | `GameAnimMap` | `AnimController_PlayAnim` reads the handle table and is still in `ssx3-game` (`native_audit_animation.rs`); the name index is sorted by the generic `qsort` with a comparator that orders equal hashes, so the typed sort must port EA's `qsort` exactly |
-| `BoneChannelOffset` | not a struct: `cAnimModel::boneChannelIndex`, one `int` per bone, sized by the model's bone count; no length at `load`, so it moves with `cAnimModel` (readers `RiderModel_BlendAnimPose`, `RiderModel_SamplePartTransform`, writer `RiderModel_Setup`) |
 | `tWPIGD_ScreenTint`, `tWPIGD_Surface` (and the other 12 world-painter query-data kinds) | one family: all 14 share a base header (`+0` travel distance, `+4` vtable) that the generic `WorldPainterQuery_UpdateAtPos` and `WorldPainterQuery_ResetList` read and write raw on every kind, and the virtual getters (`tWPIGD_*_Get*`) return field addresses that `WorldPainter_Get*` (visualfx) load from, a protocol shared with fog, lighting and sun. Order: a base view for all kinds with those two functions on it, getters that return values, then the 14 kinds together |
-| `Line Intersect Hint` (`tIntHint`, 0x10) with `Wall Intersect Hint` and the camera's hint; `AI path intersect info` (`tPathIntersectInfo`, 0x20) with `Track path intersect info` | two types, four tags, one batch: `AIFwdDiffCache_CollideEntry` and the terrain-intersect chain (`worldsphtree`, camera, `bxnash`) take the hint as a plain pointer for every owner, `Path_GetClosestPointFrom` serves both path blocks; the rider's create/destroy (`rider_24`, `rider_25`), save/load state (stream calls on the blocks) and replay-frame handlers are accessors too, and the crate-root `ssx3-game/src/game/ai/rider.rs` writes the hint field |
+| `Line Intersect Hint` (`tIntHint`, 0x10) with `Wall Intersect Hint` and the camera's hint; `AI path intersect info` (`tPathIntersectInfo`, 0x20) with `Track path intersect info` | two types, four tags, one batch: `AIFwdDiffCache_CollideEntry` and the terrain-intersect chain (`worldsphtree`, camera, `bxnash`) take the hint as a plain pointer for every owner, `Path_GetClosestPointFrom` serves both path blocks; the rider's create/destroy (`rider_24`, `rider_25`), save/load state (stream calls on the blocks) and replay-frame handlers are accessors too, and the register-level `ssx3-game/src/game/ai/rider.rs` (ours, not the claimed crate root) writes the hint field |
 | `ModelVariant` | not a struct: the variable-length LOD-ref arrays of `cAnimModel` parts; they move with `cAnimModel` |
 
 Census lesson: a tag names an allocation, not a class. Arrays (`ModelVariant`, `TableData`) move with their owner, and lines read by fonts, graphics or `memcpy` under a struct's tag are usually a block freed and reused under another owner.
