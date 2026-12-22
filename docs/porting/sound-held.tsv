@@ -63,3 +63,4 @@ entry	name	unit	blocker
 0029def0	SSXAudioSystem_SetAvalancheSound	soundsys_31	Legacy cAvalanche_getAvalancheDataByPosition writes a private guest-stack out-record that typed code reads back and copies into self+0x6050.
 0029e4a0	SSXAudioSystem_AvalancheSoundCallback	soundsys_32	Legacy Avalanche_GetProximityInfo writes a 32-byte private guest-stack out-record read back and stored into self+0x6050/0x6060.
 002a3aa0	SSXAudioSystem_CrowdStreamDoneCallback	soundsys_34	Legacy SNDSTRM_GetRequestStatus writes a private guest-stack status out-record whose state word typed code reads back.
+002ac868	BankMonitorInstance_Update3D	audio_system	Virtual listener slot +0x30 (bm+0x8d8) writes a record at sp+0x10 that is read back (pan, spread).
