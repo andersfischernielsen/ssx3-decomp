@@ -16,6 +16,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod fractal_noise;
 pub mod list;
+pub mod list_node;
 pub mod locale;
 pub mod math_sincos;
 pub mod menu;
@@ -23,6 +24,7 @@ pub mod menu_10;
 pub mod menu_11;
 pub mod menu_8;
 pub mod menu_9;
+pub mod menu_state;
 pub mod objectinterface;
 pub mod statemachine;
 pub mod vu_cache;
@@ -32,9 +34,11 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         fractal_noise::TYPED,
         list::TYPED,
+        list_node::TYPED,
         locale::TYPED,
         math_sincos::TYPED,
         menu::TYPED,
+        menu_state::TYPED,
         objectinterface::TYPED,
         statemachine::TYPED,
         menu_8::TYPED,

@@ -1,0 +1,401 @@
+//! Small rider queries and resets: loading and state checks, the hips
+//! position, the boost meter, the camera's focus box, trick score tiers and
+//! the animation event table.
+
+use crate::abi::{arg, arg64, ret, set_ret};
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4};
+use ssx3_ee_rt::{
+    cpu::reg::{A0, V0},
+    funcs::GuestFn,
+    Cpu,
+};
+
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0011_9310, get_score_tier, "RiderMetrix_GetScoreTier"),
+    (0x0011_d640, is_loaded, "Rider_IsLoaded"),
+    (0x0011_fe98, get_main_state, "Rider_GetMainState"),
+    (0x0011_fee8, get_sub_state, "Rider_GetSubState"),
+    (0x0011_ff48, get_hips_position, "Rider_GetHipsPosition"),
+    (0x0012_0d58, reset_boost_meter, "Rider_ResetBoostMeter"),
+    (0x0012_0e30, update_focus_box, "Rider_UpdateFocusBox"),
+    (0x0031_15c8, get_anim_table_entry, "AnimTable_GetEntry"),
+];
+
+// The rider.
+const POSITION: u32 = 0x110;
+const BOOST_METER: u32 = 0x2f8;
+const BOOST_MODE: u32 = 0x304;
+const OWNER: u32 = 0x77c;
+const MODEL: u32 = 0x780;
+const FOCUS_BOX: u32 = 0x78c;
+const LOAD_STEP: u32 = 0x880;
+const HIPS_BONE: u32 = 0x89c;
+const BOOST_METER_START: u32 = 0xb24;
+
+// The player or computer rider that owns it and runs its states.
+const OWNER_MAIN_STATE: u32 = 0xde0;
+const OWNER_SUB_STATE: u32 = 0xde4;
+
+/// The tier of a trick score, 0 to 5.
+fn score_tier(score: i64) -> u64 {
+    const THRESHOLDS: [i64; 5] = [1000, 2500, 4000, 7500, 11500];
+    THRESHOLDS.partition_point(|&threshold| threshold <= score) as u64
+}
+
+fn get_score_tier(c: &mut Cpu) {
+    c.g[V0][0] = score_tier(arg64(c, 1) as i64);
+    ret(c);
+}
+
+/// Whether the rider's step-by-step loading has finished.
+fn rider_is_loaded(c: &mut Cpu, rider: u32) -> bool {
+    const LOADED: u32 = 7;
+    Addr(rider).off(LOAD_STEP).read_u32(c) == LOADED
+}
+
+fn is_loaded(c: &mut Cpu) {
+    c.g[V0][0] = rider_is_loaded(c, arg(c, 0)) as u64;
+    ret(c);
+}
+
+fn rider_main_state(c: &mut Cpu, rider: u32) -> u32 {
+    let owner = Addr(Addr(rider).off(OWNER).read_u32(c));
+    owner.off(OWNER_MAIN_STATE).read_u32(c)
+}
+
+fn get_main_state(c: &mut Cpu) {
+    let state = rider_main_state(c, arg(c, 0));
+    set_ret(c, state);
+    ret(c);
+}
+
+fn rider_sub_state(c: &mut Cpu, rider: u32) -> u32 {
+    let owner = Addr(Addr(rider).off(OWNER).read_u32(c));
+    owner.off(OWNER_SUB_STATE).read_u32(c)
+}
+
+fn get_sub_state(c: &mut Cpu) {
+    let state = rider_sub_state(c, arg(c, 0));
+    set_ret(c, state);
+    ret(c);
+}
+
+/// The translation of the hips bone, all four lanes.
+pub(crate) fn rider_hips_position(c: &mut Cpu, rider: u32) -> Vec4 {
+    const MODEL_BONES: u32 = 0x2c;
+    const BONE_SIZE_LOG2: u32 = 5;
+    let rider = Addr(rider);
+    let model = Addr(rider.off(MODEL).read_u32(c));
+    let hips = rider.off(HIPS_BONE).read_u32(c);
+    let bones = Addr(model.off(MODEL_BONES).read_u32(c));
+    bones.off(hips << BONE_SIZE_LOG2).read_vec4(c)
+}
+
+fn get_hips_position(c: &mut Cpu) {
+    let position = rider_hips_position(c, arg(c, 1));
+    Addr(arg(c, 0)).write_vec4(c, position);
+    c.g[V0][0] = c.g[A0][0];
+    ret(c);
+}
+
+const BOOST_UNLIMITED: u32 = 0;
+const BOOST_DISABLED: u32 = 3;
+
+/// Start the boost meter at the rider's configured level, except empty when
+/// boost is disabled and full when it is unlimited.
+fn rider_reset_boost_meter(c: &mut Cpu, rider: u32) {
+    let rider = Addr(rider);
+    let start = rider.off(BOOST_METER_START).read_fpu(c);
+    let level = match rider.off(BOOST_MODE).read_u32(c) {
+        BOOST_UNLIMITED => FpuF32::ONE,
+        BOOST_DISABLED => FpuF32::ZERO,
+        _ => start,
+    };
+    rider.off(BOOST_METER).write_fpu(c, level);
+}
+
+fn reset_boost_meter(c: &mut Cpu) {
+    rider_reset_boost_meter(c, arg(c, 0));
+    // Compiled code leaves the mode it compares with here, whatever the arm.
+    c.g[V0][0] = BOOST_DISABLED as u64;
+    ret(c);
+}
+
+/// Copy the rider's position to its camera focus box and return it. A rider
+/// without a box does nothing.
+fn rider_update_focus_box(c: &mut Cpu, rider: u32) -> Option<Vec4> {
+    let rider = Addr(rider);
+    let focus_box = rider.off(FOCUS_BOX).read_u32(c);
+    if focus_box == 0 {
+        return None;
+    }
+    let position = rider.off(POSITION).read_vec4(c);
+    Addr(focus_box).write_vec4(c, position);
+    Some(position)
+}
+
+fn update_focus_box(c: &mut Cpu) {
+    if let Some(position) = rider_update_focus_box(c, arg(c, 0)) {
+        c.g[V0][0] = position.to_bits() as u64;
+    }
+    ret(c);
+}
+
+/// The address of an entry of the static animation event table.
+fn anim_table_entry(index: u32) -> u32 {
+    const TABLE: u32 = 0x0044_6990;
+    const ENTRY_SIZE: u32 = 0x1c;
+    TABLE.wrapping_add(index.wrapping_mul(ENTRY_SIZE))
+}
+
+fn get_anim_table_entry(c: &mut Cpu) {
+    set_ret(c, anim_table_entry(arg(c, 0)));
+    ret(c);
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::{fakes, fill, fresh, require_paths, Rng, DATA};
+    use ssx3_ee_rt::cpu::reg::{A1, SP};
+    use std::collections::BTreeSet;
+
+    const RIDER: u32 = DATA + 0x1_0000;
+    const OTHER: u32 = DATA + 0x2_0000;
+    const BONES: u32 = DATA + 0x3_0000;
+    const RESULT: u32 = DATA + 0x30_0000;
+
+    fn start(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, 0xacce_5500, 0);
+        c.pc = entry;
+        r
+    }
+
+    /// Set the low word of a register and keep the noise above it.
+    fn set_low(c: &mut Cpu, reg: usize, value: u32) {
+        c.g[reg][0] = (c.g[reg][0] & !0xffff_ffff) | value as u64;
+    }
+
+    fn journal(c: &mut Cpu) {
+        c.bus.write64(RESULT, c.g[V0][0]);
+        c.bus.write64(RESULT + 8, c.g[SP][0]);
+        c.bus.write32(RESULT + 16, c.pc);
+    }
+
+    macro_rules! boundary {
+        ($shard:ident::$twin:ident, $typed:ident, $seeds:expr, $setup:expr) => {
+            fakes::boundary_mapped(
+                |c| {
+                    ssx3_ee::$shard::$twin(c);
+                    journal(c)
+                },
+                |c| {
+                    $typed(c);
+                    journal(c)
+                },
+                $seeds,
+                $setup,
+                fakes::kernel_map,
+                &[],
+            )
+        };
+    }
+
+    /// Every `v0` the generated body answers over the seeds.
+    fn answers(twin: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) -> BTreeSet<u64> {
+        (0..seeds)
+            .map(|seed| {
+                let mut c = fresh();
+                setup(&mut c, seed);
+                twin(&mut c);
+                c.g[V0][0]
+            })
+            .collect()
+    }
+
+    // Each threshold and its neighbours, the 64-bit extremes, and words
+    // whose low half alone would give another tier.
+    #[test]
+    fn score_tier_boundary() {
+        let mut scores = vec![
+            0,
+            -1,
+            i64::MIN,
+            i64::MAX,
+            1i64 << 32,
+            (1i64 << 32) | 1000,
+            (-1i64 << 32) | 5000,
+            0x8000_0000,
+            -0x8000_0000,
+        ];
+        for threshold in [1000, 2500, 4000, 7500, 11500] {
+            scores.extend([threshold - 1, threshold, threshold + 1]);
+        }
+        let setup = |c: &mut Cpu, seed: u32| {
+            start(c, seed, 0x11_9310);
+            c.g[A1][0] = scores[seed as usize] as u64;
+        };
+        let seeds = scores.len() as u32;
+        boundary!(s00::f_00119310__generated, get_score_tier, seeds, &setup);
+        assert_eq!(
+            answers(ssx3_ee::s00::f_00119310__generated, seeds, &setup),
+            BTreeSet::from([0, 1, 2, 3, 4, 5])
+        );
+    }
+
+    #[test]
+    fn rider_is_loaded_boundary() {
+        const STEPS: [u32; 9] = [0, 1, 6, 7, 8, 15, 0x1_0007, 0x8000_0007, u32::MAX];
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = start(c, seed, 0x11_d640);
+            fill(c, &mut r, RIDER + LOAD_STEP - 8, 5);
+            set_low(c, A0, RIDER);
+            c.bus.write32(RIDER + LOAD_STEP, STEPS[seed as usize]);
+        };
+        let seeds = STEPS.len() as u32;
+        boundary!(s00::f_0011d640__generated, is_loaded, seeds, &setup);
+        assert_eq!(
+            answers(ssx3_ee::s00::f_0011d640__generated, seeds, &setup),
+            BTreeSet::from([0, 1])
+        );
+    }
+
+    /// The state word at `field` of the owner, among noise. Odd seeds let the
+    /// rider own itself.
+    fn state_fixture(c: &mut Cpu, seed: u32, entry: u32, field: u32) {
+        const STATES: [u32; 5] = [0, 6, 14, 0x8000_0000, u32::MAX];
+        let mut r = start(c, seed, entry);
+        let owner = if seed & 1 == 0 { OTHER } else { RIDER };
+        fill(c, &mut r, owner + OWNER_MAIN_STATE - 8, 6);
+        set_low(c, A0, RIDER);
+        c.bus.write32(RIDER + OWNER, owner);
+        c.bus.write32(owner + field, STATES[seed as usize / 2]);
+    }
+
+    #[test]
+    fn rider_main_state_boundary() {
+        let setup = |c: &mut Cpu, seed: u32| state_fixture(c, seed, 0x11_fe98, OWNER_MAIN_STATE);
+        boundary!(s00::f_0011fe98__generated, get_main_state, 10, &setup);
+        assert_eq!(
+            answers(ssx3_ee::s00::f_0011fe98__generated, 10, &setup),
+            BTreeSet::from([0, 6, 14, 0xffff_ffff_8000_0000, u64::MAX])
+        );
+    }
+
+    #[test]
+    fn rider_sub_state_boundary() {
+        let setup = |c: &mut Cpu, seed: u32| state_fixture(c, seed, 0x11_fee8, OWNER_SUB_STATE);
+        boundary!(s00::f_0011fee8__generated, get_sub_state, 10, &setup);
+        assert_eq!(
+            answers(ssx3_ee::s00::f_0011fee8__generated, 10, &setup),
+            BTreeSet::from([0, 6, 14, 0xffff_ffff_8000_0000, u64::MAX])
+        );
+    }
+
+    // A negative bone, one whose high bits the shift drops, a bone array off
+    // its alignment, and outputs that cover the bone, the pointers to it or
+    // an unaligned address.
+    #[test]
+    fn rider_hips_position_boundary() {
+        const HIPS: [u32; 6] = [0, 1, 31, 63, u32::MAX, 0x0800_0002];
+        const OUTS: [u32; 7] = [
+            RESULT + 0x100,
+            RESULT + 0x104,
+            RESULT + 0x10f,
+            BONES + 0x20,
+            OTHER + 0x20,
+            RIDER + MODEL,
+            RIDER + HIPS_BONE,
+        ];
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = start(c, seed, 0x11_ff48);
+            fill(c, &mut r, BONES - 0x40, 0x220);
+            fill(c, &mut r, RIDER + MODEL, 0x50);
+            fill(c, &mut r, OTHER, 0x10);
+            let bones = if seed % 5 == 4 { BONES + 8 } else { BONES };
+            c.bus.write32(RIDER + MODEL, OTHER);
+            c.bus.write32(OTHER + 0x2c, bones);
+            c.bus.write32(RIDER + HIPS_BONE, HIPS[seed as usize % 6]);
+            set_low(c, A0, OUTS[seed as usize / 6]);
+            set_low(c, A1, RIDER);
+        };
+        let seeds = (HIPS.len() * OUTS.len()) as u32;
+        boundary!(s00::f_0011ff48__generated, get_hips_position, seeds, &setup);
+        // Whole addresses come back, noise included.
+        assert_eq!(
+            answers(ssx3_ee::s00::f_0011ff48__generated, seeds, &setup).len(),
+            seeds as usize
+        );
+    }
+
+    // Every mode, and values whose low bits or sign alone would match one,
+    // with start levels the copy must not normalise.
+    #[test]
+    fn rider_reset_boost_meter_boundary() {
+        const MODES: [u32; 7] = [0, 1, 2, 3, 4, 0x8000_0003, u32::MAX];
+        const STARTS: [u32; 5] = [0x3f00_0000, 0x8000_0000, 1, 0x7fc0_0001, 0xff80_0000];
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = start(c, seed, 0x12_0d58);
+            fill(c, &mut r, RIDER + BOOST_METER - 8, 8);
+            set_low(c, A0, RIDER);
+            c.bus.write32(RIDER + BOOST_MODE, MODES[seed as usize % 7]);
+            c.bus
+                .write32(RIDER + BOOST_METER_START, STARTS[seed as usize / 7]);
+        };
+        boundary!(s00::f_00120d58__generated, reset_boost_meter, 35, &setup);
+        // Disabled, the plain copy and unlimited.
+        require_paths(ssx3_ee::s00::f_00120d58__generated, 35, &[7, 9, 12], &setup);
+    }
+
+    // No box, a separate one, unaligned ones, the position itself, and one
+    // that covers the box pointer.
+    #[test]
+    fn rider_update_focus_box_boundary() {
+        const BOXES: [u32; 7] = [
+            0,
+            OTHER,
+            OTHER + 4,
+            OTHER + 15,
+            RIDER + POSITION,
+            RIDER + POSITION - 16,
+            RIDER + FOCUS_BOX,
+        ];
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = start(c, seed, 0x12_0e30);
+            fill(c, &mut r, RIDER + POSITION - 0x20, 0x18);
+            fill(c, &mut r, RIDER + FOCUS_BOX - 0x10, 0x10);
+            // An unaligned rider still loads the quadword around its position.
+            let rider = RIDER + 8 * (seed / 7);
+            set_low(c, A0, rider);
+            c.bus.write32(rider + FOCUS_BOX, BOXES[seed as usize % 7]);
+        };
+        boundary!(s00::f_00120e30__generated, update_focus_box, 14, &setup);
+        require_paths(ssx3_ee::s00::f_00120e30__generated, 14, &[5, 7], &setup);
+    }
+
+    // The ends of the table, a negative index and products that wrap.
+    #[test]
+    fn anim_table_entry_boundary() {
+        const INDICES: [u32; 8] = [
+            0,
+            1,
+            5,
+            599,
+            u32::MAX,
+            0x8000_0000,
+            0x0924_9249,
+            0x0500_0000,
+        ];
+        let setup = |c: &mut Cpu, seed: u32| {
+            start(c, seed, 0x31_15c8);
+            set_low(c, A0, INDICES[seed as usize]);
+        };
+        boundary!(s10::f_003115c8__generated, get_anim_table_entry, 8, &setup);
+        // Index 0x80000000 wraps back to the first entry and 0x05000000
+        // gives a negative address.
+        let answers = answers(ssx3_ee::s10::f_003115c8__generated, 8, &setup);
+        assert_eq!(answers.len(), 7);
+        assert!(answers.iter().any(|&entry| (entry as i64) < 0));
+    }
+}
