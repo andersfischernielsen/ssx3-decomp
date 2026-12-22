@@ -199,9 +199,11 @@ pub fn compare_with(
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
     generated(&mut a);
+    a.flush_objects();
     let mut calls_a = ssx3_ee_rt::prof::trace::take();
     ssx3_ee_rt::prof::trace::start();
     hand(&mut b);
+    b.flush_objects();
     let mut calls_b = ssx3_ee_rt::prof::trace::take();
     let mut hard = Vec::new();
     let mut soft = Vec::new();
@@ -638,9 +640,11 @@ pub fn compare_boundary(
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
     old(&mut a);
+    a.flush_objects();
     let mut calls_a = ssx3_ee_rt::prof::trace::take_boundary();
     ssx3_ee_rt::prof::trace::start();
     typed(&mut b);
+    b.flush_objects();
     let mut calls_b = ssx3_ee_rt::prof::trace::take_boundary();
     let me = [&calls_a, &calls_b].iter().find_map(|v| {
         v.first()
