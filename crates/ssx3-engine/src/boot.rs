@@ -99,7 +99,8 @@ pub(crate) fn boot(
         eprintln!("[ssx3-game] draw capture off");
     }
     // Phase 3: files from the host instead of the emulated CD.
-    if ssx3_game::native_files::install() {
+    let native_files = ssx3_game::native_files::install();
+    if native_files {
         eprintln!("[ssx3-game] native files on");
     }
     // The plugins' peaks and events on the Select Peak screen (nothing without them).
@@ -135,6 +136,16 @@ pub(crate) fn boot(
         repo_root().join("SSX 3 (USA).iso"),
     );
     if let Err(e) = ssx3_ps2::m!(c).sif.open_disc(iso.clone()) {
+        // Without the disc and without native files nothing can serve the game's files: the
+        // boot would wait on the CD forever.
+        if !native_files && !cfg!(target_arch = "wasm32") {
+            eprintln!(
+                "error: cannot open disc image {}: {e}; set SSX3_ISO to the game's disc image \
+                 (or SSX3_DATA_DIR to its extracted files)",
+                iso.display()
+            );
+            std::process::exit(1);
+        }
         eprintln!("warning: cannot open disc image {}: {e}", iso.display());
     }
     let elf = read_elf(&mut c);
