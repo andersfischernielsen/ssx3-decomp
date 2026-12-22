@@ -4,32 +4,16 @@
 //!
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes, so the call logs match the generated bodies' (same-unit calls
-//! included). `UStr_sprintf` keeps the old `0x80`-byte varargs frame as an accepted `with_stack`
-//! bridge: the typed body fills the spilled register/FPU save area and lends it to one
-//! `UStr_vsprintf` call (no read-back). `UStr_NCmp` is dispatcher-shaped in the original; its
-//! adapter accepts the entry and the loop-head resume address `0x003dbde8` and hands any other
-//! resume `pc` to the generated body through `jump_out`.
+//! included). `UStr_NCmp` is dispatcher-shaped in the original; its adapter accepts the entry and
+//! the loop-head resume address `0x003dbde8` and hands any other resume `pc` to the generated
+//! body through `jump_out`.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back / passed on across calls; implemented and boundary-tested here for the record, the
-//! old register-level bodies stay in `ssx3-game`):
+//! The UTF-16 formatter (`UStr_vsprintf`, the `UStr_sprintf`/`UStr_Sprintf`/
+//! `UStr_SprintfAsciiFmt` wrappers and the number field) lives in `ssx3_game_sys::wprintf` on
+//! `ssx3_printf::wide`; `UStr_FormatUInt`/`UStr_FormatInt` stay here.
 //!
-//! - `UStr_FormatFloat` (0x003d_c068): its `0x70`-byte frame holds the 32-bit `exp` word at
-//!   `frame+0` and the `sign` word at `frame+4`, written by legacy `fcvt` (0x0041_8d48) through
-//!   `a2 = frame+0` and `a3 = frame|4`; the body reads `exp` back (`lw(sp)`) after the `strlen`
-//!   (0x0041_6810) call. Exact frontier: the two-word out-pair `frame+0..frame+7` /
-//!   `fcvt` (0x0041_8d48), read at `frame+0` after 0x0041_6810.
-//! - `UStr_FormatNumberField` (0x003d_c148): its `0x1a0`-byte frame holds the `0x100`-byte UTF-16
-//!   digit buffer at `frame+0..frame+0xff` (text pointer starts at `frame+0xfe`). Legacy
-//!   `UStr_FormatUInt` (0x003d_bfd8), `UStr_FormatInt` (0x003d_c038) or `UStr_FormatFloat`
-//!   (0x003d_c068) write the digits backwards through `a0 = text`; the body then reads the buffer
-//!   back through legacy `UStr_Len` (0x003d_bca0) and copies it with legacy `UStr_Cpy`
-//!   (0x003d_be20) before updating `*cursor`. Exact frontier: the callee-written digit buffer
-//!   `frame+0..frame+0xff` between the format call and the `UStr_Len`/`UStr_Cpy` calls.
-//!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (except the
-//! accepted `UStr_sprintf` varargs bridge and the held scratch above), stale argument registers
-//! for callees that ignore them, event back-edge delivery timing (native code charges no cycles,
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, event back-edge delivery timing (native code charges no cycles,
 //! so the 60 Hz boundary fixtures never make an event due), and incidental leftover registers of
 //! the void entry (the deterministic trailing `v0 = 0` of the escaping/conversion helpers is
 //! kept). Kernel services: none.
@@ -51,7 +35,6 @@ const USTR_CPY: u32 = 0x003d_be20;
 const USTR_NCPY: u32 = 0x003d_be40;
 const USTR_SUBSTITUTE_ARGS: u32 = 0x003d_bef0;
 const USTR_FORMAT_UINT: u32 = 0x003d_bfd8;
-const USTR_VSPRINTF: u32 = 0x003d_c450;
 const SPRINTF: u32 = 0x0041_7828;
 
 const GAME_LINK_ALLOC: u32 = 0x002c_28c0;
@@ -97,19 +80,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with `sp` lowered by `size` bytes (the old frame base); restore `sp` only when the
-/// body returns normally, as the generated prologue/epilogue does.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(size));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 fn divu(n: u32, d: u32) -> (u32, u32) {
@@ -444,37 +414,6 @@ pub fn u_str_format_int(
     )
 }
 
-// --- UStr_sprintf (0x003dc9f8). ----------------------------------------------------------------
-
-/// `u16* UStr_sprintf(u16* dst, const u16* fmt, ...)` (0x003dc9f8): spill the six register
-/// varargs and the four saved floating-point words into the old `0x50`-relative varargs save area
-/// of a `0x80`-byte stack frame and call `UStr_vsprintf(dst, fmt, va_list)`; returns its whole
-/// `v0`.
-pub fn u_str_sprintf(
-    c: &mut Cpu,
-    dst_full: u64,
-    fmt_full: u64,
-    args: [u64; 6],
-    floats: [u32; 4],
-) -> R<u64> {
-    with_stack(c, 0x80, |c, frame| {
-        for (i, &w) in args.iter().enumerate() {
-            c.bus.write64(
-                (frame as u32).wrapping_add(0x50u32.wrapping_add(8 * i as u32)),
-                w,
-            );
-        }
-        for (i, &f) in floats.iter().enumerate() {
-            c.bus.write32(
-                (frame as u32).wrapping_add(0x40u32.wrapping_add(4 * i as u32)),
-                f,
-            );
-        }
-        let va = sx((frame as u32).wrapping_add(0x50)) as u64;
-        call_full(c, USTR_VSPRINTF, [dst_full, fmt_full, va, 0, 0, 0, 0, 0])
-    })
-}
-
 // --- UStr_FromEscapedAscii (0x003dca40). -------------------------------------------------------
 
 /// `u16* UStr_FromEscapedAscii(u16* dst, const char* src)` (0x003dca40): widen ASCII to UTF-16,
@@ -758,256 +697,6 @@ pub fn game_link_create_mutex(c: &mut Cpu) -> R<u64> {
     Ok(block)
 }
 
-// --- Held functions (Rule 4; implemented and tested for the frontier record). ------------------
-
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::*;
-
-    const FCVT: u32 = 0x0041_8d48;
-    const STRLEN: u32 = 0x0041_6810;
-    const CMPDF2: u32 = 0x0041_2500;
-    const FIXUNSDFSI: u32 = 0x0041_26a0;
-    const FIXDFSI: u32 = 0x0041_2608;
-    const USTR_FORMAT_FLOAT: u32 = 0x003d_c068;
-    const USTR_FORMAT_INT: u32 = 0x003d_c038;
-
-    const FLOAT_LOOP_HEAD: u32 = 0x003d_c0d8;
-    const NUMBER_ZERO_HEAD: u32 = 0x003d_c268;
-    const NUMBER_SPACE_HEAD: u32 = 0x003d_c3a8;
-    const NUMBER_RIGHT_HEAD: u32 = 0x003d_c3f8;
-
-    /// `u16* UStr_FormatFloat(u16* dst, float bits, int precision)` (0x003d_c068). Held under
-    /// Rule 4: the legacy `fcvt` writes `exp`/`sign` into the private `0x70` frame; the body
-    /// reads `exp` back after the `strlen` call. Frontier: the out-pair `frame+0..frame+7`.
-    pub fn u_str_format_float(
-        c: &mut Cpu,
-        dst_full: u64,
-        bits_full: u64,
-        prec_full: u64,
-    ) -> R<u64> {
-        with_stack(c, 0x70, |c, frame| {
-            let frame_full = sx(frame) as u64;
-            let digits = call_full(
-                c,
-                FCVT,
-                [bits_full, prec_full, frame_full, frame_full | 4, 0, 0, 0, 0],
-            )?;
-            let len = call_full(c, STRLEN, [digits, 0, 0, 0, 0, 0, 0, 0])?;
-            let exp = c.lw(frame);
-            let total = sx((exp as u32).wrapping_add(prec_full as u32)) as u64;
-            let count = sx((total as u32).wrapping_add(1)) as u64;
-            if count == 0 {
-                return Ok(dst_full);
-            }
-            let mut dst = dst_full;
-            let mut i: u64 = 0;
-            let mut k: u32 = 0;
-            loop {
-                if i == prec_full {
-                    dst = sx((dst as u32).wrapping_sub(2)) as u64;
-                    c.sh(dst as u32, 0x2e);
-                } else {
-                    let v1 = sx((total as u32).wrapping_sub(k)) as u64;
-                    let no_more = !((len as i64) < (v1 as i64));
-                    let at = sx((v1 as u32).wrapping_add(digits as u32)) as u64;
-                    if no_more {
-                        dst = sx((dst as u32).wrapping_sub(2)) as u64;
-                        let byte = c.bus.read8((at as u32).wrapping_sub(1)) as u8;
-                        let val = (byte as i8 as i64) as u64;
-                        c.sh(dst as u32, val);
-                    } else {
-                        dst = sx((dst as u32).wrapping_sub(2)) as u64;
-                        c.sh(dst as u32, 0x30);
-                    }
-                    k = k.wrapping_add(1);
-                }
-                i = sx((i as u32).wrapping_add(1)) as u64;
-                if i == count {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, FLOAT_LOOP_HEAD);
-                }
-            }
-            Ok(dst)
-        })
-    }
-
-    /// `int UStr_FormatNumberField(u16** cursor, double value, int base, int flags, int width,
-    /// int prec, const u16* digits)` (0x003d_c148). Held under Rule 4: the legacy format call
-    /// writes the private `0x100`-byte digit buffer at `frame+0..frame+0xff`; the body then reads
-    /// it through `UStr_Len`/`UStr_Cpy` and updates `*cursor`. Frontier: that digit buffer.
-    pub fn u_str_format_number_field(
-        c: &mut Cpu,
-        cursor_full: u64,
-        value_full: u64,
-        base_full: u64,
-        flags_full: u64,
-        width_full: u64,
-        prec_full: u64,
-        digits_full: u64,
-    ) -> R<u64> {
-        with_stack(c, 0x1a0, |c, frame| {
-            let mut s1 = sx((frame as u32).wrapping_add(0xfe)) as u64;
-            let s2 = value_full;
-            let s4_digits = digits_full;
-            let s5_width = width_full;
-            let s6_base = base_full;
-            let fp = cursor_full;
-            let prec = prec_full;
-            let mut s3 = c.lw(fp as u32);
-            c.sh((frame as u32).wrapping_add(0xfe), 0);
-            if (flags_full & 0x40) == 0 {
-                if (flags_full & 0x20) != 0 {
-                    let conv = call_full(c, FIXUNSDFSI, [s2, 0, 0, 0, 0, 0, 0, 0])?;
-                    s1 = call_full(
-                        c,
-                        USTR_FORMAT_UINT,
-                        [s1, conv, s6_base, s4_digits, 0, 0, 0, 0],
-                    )?;
-                } else {
-                    let conv = call_full(c, FIXDFSI, [s2, 0, 0, 0, 0, 0, 0, 0])?;
-                    s1 = call_full(
-                        c,
-                        USTR_FORMAT_INT,
-                        [s1, conv, s6_base, s4_digits, 0, 0, 0, 0],
-                    )?;
-                }
-            } else if (flags_full & 0x80) != 0 {
-                s1 = call_full(c, USTR_FORMAT_FLOAT, [s1, s2, prec, 0, 0, 0, 0, 0])?;
-            } else if (flags_full & 0x100) != 0 {
-                s1 = call_full(c, USTR_FORMAT_FLOAT, [s1, s2, prec, 0, 0, 0, 0, 0])?;
-            } else {
-                s1 = call_full(c, USTR_FORMAT_FLOAT, [s1, s2, prec, 0, 0, 0, 0, 0])?;
-            }
-            let s7 = flags_full & 0x10;
-            if (flags_full & 0x18) == 0x08 {
-                let v1 = call_full(c, USTR_LEN, [s1, 0, 0, 0, 0, 0, 0, 0])?;
-                if (v1 as i64) < (s5_width as i64) {
-                    let mut cnt = sx((s5_width as u32).wrapping_sub(v1 as u32)) as u64;
-                    loop {
-                        s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                        cnt = sx((cnt as u32).wrapping_sub(1)) as u64;
-                        let more = cnt != 0;
-                        c.sh(s1 as u32, 0x30);
-                        if !more {
-                            break;
-                        }
-                        if event_due(c) {
-                            deliver_event_here(c, NUMBER_ZERO_HEAD);
-                        }
-                    }
-                }
-            }
-            if s6_base == 0xa && (flags_full & 0x20) == 0 {
-                let r1 = call_full(c, CMPDF2, [s2, 0, 0, 0, 0, 0, 0, 0])?;
-                if (r1 as i64) < 0 {
-                    s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                    c.sh(s1 as u32, 0x2d);
-                }
-                let r2 = call_full(c, CMPDF2, [s2, 0, 0, 0, 0, 0, 0, 0])?;
-                if (r2 as i64) > 0 && (flags_full & 1) != 0 {
-                    s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                    c.sh(s1 as u32, 0x2b);
-                }
-                let r3 = call_full(c, CMPDF2, [s2, 0, 0, 0, 0, 0, 0, 0])?;
-                if r3 == 0 && (flags_full & 1) != 0 {
-                    s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                    c.sh(s1 as u32, 0x20);
-                }
-                let r4 = call_full(c, CMPDF2, [s2, 0, 0, 0, 0, 0, 0, 0])?;
-                if (r4 as i64) >= 0 && (flags_full & 0x5) == 0x4 {
-                    s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                    c.sh(s1 as u32, 0x20);
-                }
-            }
-            if s6_base == 0x8 && (flags_full & 0x2) != 0 {
-                s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                c.sh(s1 as u32, 0x30);
-            }
-            if s6_base == 0x10 && (flags_full & 0x2) != 0 {
-                s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                c.sh(s1 as u32, 0x78);
-                s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                c.sh(s1 as u32, 0x30);
-            }
-            if s7 == 0 {
-                let pad: u64 = if (flags_full & 0x8) != 0 { 0x30 } else { 0x20 };
-                let v1 = call_full(c, USTR_LEN, [s1, 0, 0, 0, 0, 0, 0, 0])?;
-                if (v1 as i64) < (s5_width as i64) {
-                    let mut cnt = sx((s5_width as u32).wrapping_sub(v1 as u32)) as u64;
-                    loop {
-                        s1 = sx((s1 as u32).wrapping_sub(2)) as u64;
-                        cnt = sx((cnt as u32).wrapping_sub(1)) as u64;
-                        let more = cnt != 0;
-                        c.sh(s1 as u32, pad);
-                        if !more {
-                            break;
-                        }
-                        if event_due(c) {
-                            deliver_event_here(c, NUMBER_SPACE_HEAD);
-                        }
-                    }
-                }
-            }
-            let len = call_full(c, USTR_LEN, [s1, 0, 0, 0, 0, 0, 0, 0])?;
-            let mut s0_ret = len;
-            let _ = call_full(c, USTR_CPY, [s3, s1, 0, 0, 0, 0, 0, 0])?;
-            let shift = sx((s0_ret as u32).wrapping_shl(1)) as u64;
-            s3 = sx((s3 as u32).wrapping_add(shift as u32)) as u64;
-            if s7 != 0 && (s0_ret as i64) < (s5_width as i64) {
-                let mut cnt = sx((s5_width as u32).wrapping_sub(s0_ret as u32)) as u64;
-                loop {
-                    c.sh(s3 as u32, 0x20);
-                    cnt = sx((cnt as u32).wrapping_sub(1)) as u64;
-                    let more = cnt != 0;
-                    s3 = sx((s3 as u32).wrapping_add(2)) as u64;
-                    if !more {
-                        s0_ret = s5_width;
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, NUMBER_RIGHT_HEAD);
-                    }
-                }
-            }
-            c.sw(fp as u32, s3);
-            Ok(s0_ret)
-        })
-    }
-
-    pub fn a_u_str_format_float(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let a0 = arg64(c, 0);
-        let a1 = arg64(c, 1);
-        let a2 = arg64(c, 2);
-        let r = u_str_format_float(c, a0, a1, a2);
-        if let Ok(v) = r {
-            c.g[V0][0] = v;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    }
-
-    pub fn a_u_str_format_number_field(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let a0 = arg64(c, 0);
-        let a1 = arg64(c, 1);
-        let a2 = arg64(c, 2);
-        let a3 = arg64(c, 3);
-        let a4 = arg64(c, 4);
-        let a5 = arg64(c, 5);
-        let a6 = arg64(c, 6);
-        let r = u_str_format_number_field(c, a0, a1, a2, a3, a4, a5, a6);
-        if let Ok(v) = r {
-            c.g[V0][0] = v;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    }
-}
-
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -1123,23 +812,6 @@ fn a_u_str_format_int(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-fn a_u_str_sprintf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let args = [
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    ];
-    let floats = [c.f[12], c.f[14], c.f[16], c.f[18]];
-    let r = u_str_sprintf(c, a0, a1, args, floats);
-    done_u64(c, ra, r);
-}
-
 fn a_u_str_from_escaped_ascii(c: &mut Cpu) {
     let a0 = arg64(c, 0);
     let a1 = arg64(c, 1);
@@ -1240,10 +912,6 @@ fn ret_ra(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `UStr_FormatFloat` (0x003d_c068) and `UStr_FormatNumberField` (0x003d_c148) are held out
-/// under Rule 4 (legacy-written private stack scratch; see the module header); their old bodies
-/// stay installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003d_bd18, a_u_str_find, "UStr_Find"),
     (0x003d_bdb0, a_u_str_cmp, "UStr_Cmp"),
@@ -1310,21 +978,15 @@ mod tests {
     const SRC: u32 = F + 0x0800;
     const DST: u32 = F + 0x1000;
     const DIGITS: u32 = F + 0x1800;
-    const FLOAT_DIGITS: u32 = F + 0x1c00;
     const ARG1: u32 = F + 0x2800;
     const ARG2: u32 = F + 0x2c00;
     const FMT: u32 = F + 0x3000;
-    const CURSOR: u32 = F + 0x3400;
     const CFG: u32 = F + 0x3500;
     const SELF: u32 = F + 0x3c00;
     const JOURNAL: u32 = F + 0x1_0000;
 
     const J_NCMP: u32 = JOURNAL + 0x0000;
-    const J_VSPRINTF: u32 = JOURNAL + 0x0800;
     const J_SPRINTF: u32 = JOURNAL + 0x1000;
-    const J_FCVT: u32 = JOURNAL + 0x1800;
-    const J_CMP: u32 = JOURNAL + 0x2000;
-    const J_FIX: u32 = JOURNAL + 0x2800;
     const J_ALLOC: u32 = JOURNAL + 0x3000;
     const J_FREE: u32 = JOURNAL + 0x3800;
     const J_NEW: u32 = JOURNAL + 0x3c00;
@@ -1339,11 +1001,6 @@ mod tests {
     const CFG_ALLOC_RET: u32 = CFG + 0x00;
     const CFG_ALLOC_N: u32 = CFG + 0x80;
     const CFG_RET: u32 = CFG + 0x100;
-    const CFG_CMP_ANS: u32 = CFG + 0x200;
-    const CFG_CMP_N: u32 = CFG + 0x280;
-    const CFG_EXP: u32 = CFG + 0x300;
-    const CFG_SIGN: u32 = CFG + 0x304;
-    const CFG_FIX: u32 = CFG + 0x310;
 
     const ENTRY_FIND: u32 = 0x003d_bd18;
     const ENTRY_CMP: u32 = 0x003d_bdb0;
@@ -1355,9 +1012,6 @@ mod tests {
     const ENTRY_SUB: u32 = 0x003d_bef0;
     const ENTRY_FMT_UINT: u32 = 0x003d_bfd8;
     const ENTRY_FMT_INT: u32 = 0x003d_c038;
-    const ENTRY_FMT_FLOAT: u32 = 0x003d_c068;
-    const ENTRY_FMT_FIELD: u32 = 0x003d_c148;
-    const ENTRY_SPRINTF: u32 = 0x003d_c9f8;
     const ENTRY_FROM_ESC: u32 = 0x003d_ca40;
     const ENTRY_TO_ESC: u32 = 0x003d_cb20;
     const ENTRY_GET_TICKS: u32 = 0x002c_28a0;
@@ -1387,13 +1041,6 @@ mod tests {
             c.bus.write16(at + 2 * i as u32, u);
         }
         c.bus.write16(at + 2 * s.len() as u32, 0);
-    }
-
-    fn put_ascii(c: &mut Cpu, at: u32, s: &str) {
-        for (i, &b) in s.as_bytes().iter().enumerate() {
-            c.bus.write8(at + i as u32, b);
-        }
-        c.bus.write8(at + s.len() as u32, 0);
     }
 
     fn put_digits(c: &mut Cpu) {
@@ -1452,128 +1099,6 @@ mod tests {
             i += 1;
         }
         c.g[V0][0] = sx(diff as u32) as u64;
-        c.g[V1][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_fcvt(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fcvt), ssx3_ee::s15::f_00418d48__generated);
-        }
-        let a0 = c.g[A0][0];
-        let a1 = c.g[A1][0];
-        note(c, J_FCVT, &[a0, a1]);
-        let dst_exp = c.g[A2][0] as u32;
-        let dst_sign = c.g[A3][0] as u32;
-        let exp = c.bus.read32(CFG_EXP);
-        let sign = c.bus.read32(CFG_SIGN);
-        c.bus.write32(dst_exp, exp);
-        c.bus.write32(dst_sign, sign);
-        c.g[V0][0] = sx(FLOAT_DIGITS) as u64;
-        c.g[V1][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_strlen(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
-        }
-        let a0 = c.g[A0][0] as u32;
-        let mut len = 0u32;
-        while len < 64 && c.bus.read8(a0.wrapping_add(len)) != 0 {
-            len += 1;
-        }
-        c.g[V0][0] = sx(len) as u64;
-        c.g[V1][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_fix(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return;
-        }
-        let a0 = c.g[A0][0];
-        note(c, J_FIX, &[a0]);
-        let ret = c.bus.read32(CFG_FIX);
-        c.g[V0][0] = sx(ret) as u64;
-        c.g[V1][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_fixunsdfsi(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fixunsdfsi),
-                ssx3_ee::s15::f_004126a0__generated,
-            );
-        }
-        fake_fix(c);
-    }
-
-    fn fake_fixdfsi(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fixdfsi),
-                ssx3_ee::s15::f_00412608__generated,
-            );
-        }
-        fake_fix(c);
-    }
-
-    fn fake_cmpdf2(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cmpdf2),
-                ssx3_ee::s15::f_00412500__generated,
-            );
-        }
-        let a0 = c.g[A0][0];
-        let a1 = c.g[A1][0];
-        note(c, J_CMP, &[a0, a1]);
-        let n = c.bus.read32(CFG_CMP_N);
-        let ans = c
-            .bus
-            .read32(CFG_CMP_ANS.wrapping_add((n % 8).wrapping_mul(4)));
-        c.bus.write32(CFG_CMP_N, n.wrapping_add(1));
-        c.g[V0][0] = sx(ans) as u64;
-        c.g[V1][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_ustr_vsprintf(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ustr_vsprintf),
-                ssx3_ee::s14::f_003dc450__generated,
-            );
-        }
-        let a0 = c.g[A0][0];
-        let a1 = c.g[A1][0];
-        let va = c.g[A2][0] as u32;
-        let f0 = c.bus.read32(va.wrapping_sub(16)) as u64;
-        let f1 = c.bus.read32(va.wrapping_sub(12)) as u64;
-        let f2 = c.bus.read32(va.wrapping_sub(8)) as u64;
-        let f3 = c.bus.read32(va.wrapping_sub(4)) as u64;
-        let q0 = c.bus.read64(va);
-        let q1 = c.bus.read64(va.wrapping_add(8));
-        let q2 = c.bus.read64(va.wrapping_add(16));
-        let q3 = c.bus.read64(va.wrapping_add(24));
-        let q4 = c.bus.read64(va.wrapping_add(32));
-        let q5 = c.bus.read64(va.wrapping_add(40));
-        note(
-            c,
-            J_VSPRINTF,
-            &[a0, a1, f0, f1, f2, f3, q0, q1, q2, q3, q4, q5],
-        );
-        c.g[V0][0] = 0xfeed_face_0000_0000u64 | (a0 as u32) as u64;
         c.g[V1][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
@@ -1811,36 +1336,6 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DBDD0),
                 fake_ustr_n_cmp,
                 prev_cell(fake_ustr_n_cmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418D48),
-                fake_fcvt,
-                prev_cell(fake_fcvt),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004126A0),
-                fake_fixunsdfsi,
-                prev_cell(fake_fixunsdfsi),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412608),
-                fake_fixdfsi,
-                prev_cell(fake_fixdfsi),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412500),
-                fake_cmpdf2,
-                prev_cell(fake_cmpdf2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DC450),
-                fake_ustr_vsprintf,
-                prev_cell(fake_ustr_vsprintf),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
@@ -2354,215 +1849,6 @@ mod tests {
             c.g[A1][0] = value;
             c.g[A2][0] = 10;
             c.g[A3][0] = high_bits(&mut r, seed / 3) | DIGITS as u64;
-        });
-    }
-
-    // --- UStr_FormatFloat (held). --------------------------------------------------------------
-    // Branches: early total+1 == 0 return; dot insertion at i == prec; zero-padding when
-    // len < digitPos; digit copy when len >= digitPos; signed digit bytes; prec > total (no
-    // dot), negative precision high lanes, event back edge. FCVT/STRLEN gated fakes write the
-    // private exp/sign words and scan the digit string.
-
-    pair_u64!(
-        old_fmt_float,
-        new_fmt_float,
-        ssx3_ee::s14::f_003dc068__generated,
-        held::a_u_str_format_float
-    );
-
-    #[test]
-    fn u_str_format_float_boundary() {
-        fakes::boundary(old_fmt_float, new_fmt_float, 64, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_FMT_FLOAT);
-            let texts = ["11945", "1", "42", "0", "987654321", "17", "555"];
-            let text = texts[seed as usize % texts.len()].as_bytes();
-            for (i, &b) in text.iter().enumerate() {
-                c.bus.write8(FLOAT_DIGITS + i as u32, b);
-            }
-            c.bus.write8(FLOAT_DIGITS + text.len() as u32, 0);
-            let prec_low = (seed % 6) as i32;
-            let prec: u64 = (prec_low as u64)
-                | if (seed / 12) % 4 == 3 {
-                    0x0000_0001_0000_0000
-                } else {
-                    0
-                };
-            let exp: u32 = match (seed / 6) % 6 {
-                0 => (-prec_low - 1) as u32,
-                1 => 0,
-                2 => 1,
-                3 => (prec_low - 1) as u32,
-                4 => (prec_low + 2) as u32,
-                _ => 5,
-            };
-            put32(c, CFG_EXP, exp);
-            put32(c, CFG_SIGN, seed & 1);
-            for i in 0..64u32 {
-                put16(c, DST + 0x80 + 2 * i, 0xbeef);
-            }
-            c.g[A0][0] = high_bits(&mut r, seed) | (DST + 0x100) as u64;
-            c.g[A1][0] = full64(&mut r);
-            c.g[A2][0] = prec;
-            c.g[A3][0] = full64(&mut r);
-        });
-    }
-
-    // --- UStr_FormatNumberField (held). --------------------------------------------------------
-    // Branches: int signed/unsigned, float 0x80/0x100/default arms; zero padding (flags & 0x18
-    // == 8) short/long; base 10 signed four CMPDF2 branches (minus/plus/zero space/alt space),
-    // base 8 zero prefix, base 16 0x prefix; space padding and right padding (flags & 0x10),
-    // width smaller/larger, whole width returned by right pad; cursor update; FCVT/FIX/CMP
-    // gated fakes.
-
-    pair_u64!(
-        old_fmt_field,
-        new_fmt_field,
-        ssx3_ee::s14::f_003dc148__generated,
-        held::a_u_str_format_number_field
-    );
-
-    #[test]
-    fn u_str_format_number_field_boundary() {
-        fakes::boundary(old_fmt_field, new_fmt_field, 96, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_FMT_FIELD);
-            put_digits(c);
-            let text = b"11945";
-            for (i, &b) in text.iter().enumerate() {
-                c.bus.write8(FLOAT_DIGITS + i as u32, b);
-            }
-            c.bus.write8(FLOAT_DIGITS + text.len() as u32, 0);
-            let mut flags = [
-                0x00u32,
-                0x20,
-                0x08,
-                0x20 | 0x08,
-                0x01,
-                0x04,
-                0x05,
-                0x02,
-                0x20 | 0x02,
-                0x10,
-                0x10 | 0x20,
-                0x00,
-                0x00,
-                0x00,
-            ][seed as usize % 14];
-            flags = match (seed / 14) % 16 {
-                0 => flags | 0x40,
-                1 => flags | 0x40 | 0x80,
-                2 => flags | 0x40 | 0x100,
-                _ => flags,
-            };
-            let base: u64 = match (seed / 5) % 4 {
-                0 => 8,
-                1 => 10,
-                2 => 16,
-                _ => 10,
-            };
-            let mut width: u64 = match (seed / 3) % 8 {
-                0 => 0,
-                1 => 3,
-                2 => 12,
-                3 => 6,
-                4 => 2,
-                5 => 20,
-                6 => 7,
-                _ => 9,
-            };
-            // Noncanonical high width: only on right-pad seeds, so both sides finish the
-            // single padding loop and return the whole width word.
-            if (seed / 3) % 8 == 7 {
-                flags |= 0x10;
-                width = 0x0000_0001_0000_0014;
-            }
-            let prec: u64 = (seed % 5) as u64;
-            let exp: u32 = match seed % 4 {
-                0 => (-(prec as i32) - 1) as u32,
-                1 => 0,
-                2 => 2,
-                _ => 4,
-            };
-            put32(c, CFG_EXP, exp);
-            put32(c, CFG_SIGN, seed & 1);
-            put32(
-                c,
-                CFG_FIX,
-                match seed % 5 {
-                    0 => 0,
-                    1 => 7,
-                    2 => (-9i32) as u32,
-                    3 => 1234,
-                    _ => 0xffff_fffb,
-                },
-            );
-            let cmp_patterns: [[u32; 4]; 8] = [
-                [0xffff_ffff, 1, 0, 0],
-                [0, 0, 0, 0],
-                [1, 1, 1, 1],
-                [0xffff_ffff, 0, 1, 0xffff_ffff],
-                [0, 1, 0, 1],
-                [1, 0, 0, 0],
-                [0xffff_ffff, 0xffff_ffff, 0, 0],
-                [0, 1, 1, 0],
-            ];
-            let pat = cmp_patterns[((seed / 7) % 8) as usize];
-            for i in 0..4u32 {
-                put32(c, CFG_CMP_ANS + 4 * i, pat[i as usize]);
-            }
-            put32(c, CFG_CMP_N, 0);
-            for i in 0..64u32 {
-                put16(c, DST + 0x80 + 2 * i, 0xbeef);
-                c.bus.write8(DST + i, 0xa5);
-            }
-            put32(c, CURSOR, DST + 0x100);
-            c.g[A0][0] = high_bits(&mut r, seed) | CURSOR as u64;
-            c.g[A1][0] = full64(&mut r);
-            c.g[A2][0] = base
-                | (if (seed / 11) % 5 == 4 {
-                    0x0000_0001_0000_0000
-                } else {
-                    0
-                });
-            c.g[A3][0] = flags as u64;
-            c.g[T0][0] = width;
-            c.g[T1][0] = prec;
-            c.g[T2][0] = high_bits(&mut r, seed / 3) | DIGITS as u64;
-        });
-    }
-
-    // --- UStr_sprintf. -------------------------------------------------------------------------
-    // Branches: none (single UStr_vsprintf call); six 64-bit register varargs spilled at
-    // frame+0x50.. and four saved floating-point words at frame+0x40..; whole incoming dst/fmt
-    // lanes and whole v0 pass-through. The gated fake reads the save area back.
-
-    pair_u64!(
-        old_sprintf,
-        new_sprintf,
-        ssx3_ee::s14::f_003dc9f8__generated,
-        a_u_str_sprintf
-    );
-
-    #[test]
-    fn u_str_sprintf_boundary() {
-        fakes::boundary(old_sprintf, new_sprintf, 32, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_SPRINTF);
-            put_ascii(c, FMT, "fmt");
-            c.g[A0][0] = high_bits(&mut r, seed) | DST as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 3) | FMT as u64;
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-            c.g[T0][0] = full64(&mut r);
-            c.g[T1][0] = full64(&mut r);
-            c.g[T2][0] = full64(&mut r);
-            c.g[T3][0] = full64(&mut r);
-            c.f[12] = r.next_u32();
-            c.f[13] = r.next_u32();
-            c.f[14] = r.next_u32();
-            c.f[15] = r.next_u32();
-            c.f[16] = r.next_u32();
-            c.f[17] = r.next_u32();
-            c.f[18] = r.next_u32();
-            c.f[19] = r.next_u32();
         });
     }
 

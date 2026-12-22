@@ -1,7 +1,7 @@
 //! n18 writer 1: the `FEModule` rider previews (`feridermanager.cpp`), the `FEModule` screen
 //! itself (`fereal.cpp`), `cFEStateRewardsRoom`, the `LobbyMenu` page initialisers,
 //! `cFEStateLodge_Init`, the `OVScreenBCStart` / `OVScreenTopTimes` overlay screens,
-//! `cFELoadHintState`, `UStr_Sprintf` and `WScriptMan_IsMissionType2Active`.
+//! `cFELoadHintState` and `WScriptMan_IsMissionType2Active`.
 //!
 //! Persistent guest layouts (the rider preview objects, the states, the screens, the widgets and
 //! the gp-relative globals) keep their addresses and field offsets and are reached through named
@@ -15,6 +15,10 @@
 //!
 //! Left legacy (reasons in `target/gate/native/n18/festatesmisc/report.txt`): the functions whose
 //! callees write a stack buffer that later calls read back.
+//!
+//! The UTF-16 formatter (`UStr_vsprintf`, the `UStr_sprintf`/`UStr_Sprintf`/
+//! `UStr_SprintfAsciiFmt` wrappers and the number field) lives in `ssx3_game_sys::wprintf` on
+//! `ssx3_printf::wide`.
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
 //! are listed in the test-only `CANDIDATES`.
@@ -2065,7 +2069,6 @@ const WSCRIPT_REQUEST_MISSION_CANCEL: u32 = 0x0030_b658;
 const WSCRIPT_REQUEST_MISSION_RESTART: u32 = 0x0030_b6f8;
 const AUDIO_SET_MISSION_MENU_FLAG: u32 = 0x0029_d6d0;
 const UI_STATE_ON_ACTIVATE: u32 = 0x0039_e4c0;
-const USTR_VSPRINTF: u32 = 0x003d_c450;
 
 /// `cFEStateLodge_Init` (0x1f3790): create and start the `"28lodge"` screen, look up the alternate
 /// character of the state's player (the interface-1 slot query), clear a lodge static, point the
@@ -2246,53 +2249,6 @@ option_adapter!(
     widget = 1,
     action = 2
 );
-
-/// `UStr_Sprintf` (0x2c26d0): the variadic wrapper: spills the register arguments (`a2`, `a3`,
-/// `t0`..`t3`, and `f12`/`f14`/`f16`/`f18` below them) into a va save area, lent as scratch for the
-/// call, and calls `UStr_vsprintf(dst, format, va_list)`. Returns its answer.
-pub fn ustr_sprintf(
-    c: &mut Cpu,
-    destination: u64,
-    format: u64,
-    words: [u64; 6],
-    floats: [u32; 4],
-) -> R<u64> {
-    with_stack(c, 0x40, |c, area| {
-        for (i, &word) in floats.iter().enumerate() {
-            c.sw(area + 4 * i as u32, word as u64);
-        }
-        for (i, &word) in words.iter().enumerate() {
-            c.sd(area + 0x10 + 8 * i as u32, word);
-        }
-        call(
-            c,
-            USTR_VSPRINTF,
-            &[destination, format, sx(area + 0x10), words[1]],
-        )
-    })
-}
-
-/// The adapter reads the integer registers `a0`..`a3`, `t0`..`t3` and the float registers `f12`,
-/// `f14`, `f16` and `f18`.
-pub fn ustr_sprintf_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let destination = abi::arg64(c, 0);
-    let format = abi::arg64(c, 1);
-    let words = [
-        abi::arg64(c, 2),
-        abi::arg64(c, 3),
-        abi::arg64(c, 4),
-        abi::arg64(c, 5),
-        abi::arg64(c, 6),
-        abi::arg64(c, 7),
-    ];
-    let floats = [c.f[12], c.f[14], c.f[16], c.f[18]];
-    if let Ok(value) = ustr_sprintf(c, destination, format, words, floats) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
-}
 
 /// `cFELoadHintState_Init` (0x245950): create and start the hint screen, pick the next hint
 /// number (the byte counter at `gp - 0x4b8`: skipped past 11, wrapped at 15), put the
@@ -2871,7 +2827,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         load_hint_transition_in_a,
         "cFELoadHintState_TransitionIn",
     ),
-    (0x002c_26d0, ustr_sprintf_a, "UStr_Sprintf"),
     (
         0x0030_b8c0,
         wscript_is_mission_type2_active_a,
@@ -4012,12 +3967,11 @@ mod tests {
 
     /// What the fake sees at pointer `address` when a consumer is called: the record for call `n`.
     fn journal(c: &mut Cpu, n: u32, target: u32) {
-        let (a1, a2) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let a1 = c.g[A1][0] as u32;
         let record = JOURNAL + 0x80 * n;
         c.bus.write32(record, target);
         let (source, bytes, text) = match target {
             RIDER_MODEL_APPLY_POSE => (a1, 0x40, false),
-            USTR_VSPRINTF => (a2.wrapping_sub(0x10), 0x40, false),
             OVERLAY_PLAY_OBJECT_ANIM | UI_TEXT_SET_STRING | UI_TEXT_SET_WIDE_STRING
                 if on_stack(a1) =>
             {
@@ -4895,20 +4849,6 @@ mod tests {
                 );
             }
             c.g[A0][0] = wide(THIS, seed);
-        }
-    );
-    boundary_test!(
-        ustr_sprintf_boundary,
-        0x002c_26d0,
-        ee::s08::f_002c26d0__generated,
-        ustr_sprintf_a,
-        64,
-        |c, seed, rng| {
-            c.f[14] = rng.next_u32();
-            c.f[16] = rng.next_u32();
-            c.f[18] = rng.next_u32();
-            c.g[A0][0] = wide(pool(seed), seed);
-            c.g[A1][0] = wide(widget(seed), seed / 2);
         }
     );
 

@@ -237,7 +237,22 @@ fn a_ustr_sprintf_ascii(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// `UStr_FormatFloat` (0x3dc068) and `UStr_FormatNumberField` (0x3dc148): only the old
+/// `UStr_vsprintf` called them, and it runs on the engine now; a call halts with a message.
+fn number_field_removed_a(c: &mut Cpu) {
+    halt(
+        c,
+        "a UStr number-field call: UStr_vsprintf formats with ssx3_printf::wide",
+    );
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003d_c068, number_field_removed_a, "UStr_FormatFloat"),
+    (
+        0x003d_c148,
+        number_field_removed_a,
+        "UStr_FormatNumberField",
+    ),
     (0x003d_c450, a_ustr_vsprintf, "UStr_vsprintf"),
     (0x003d_c9f8, a_ustr_sprintf, "UStr_sprintf"),
     (0x002c_26d0, a_ustr_sprintf, "UStr_Sprintf"),
