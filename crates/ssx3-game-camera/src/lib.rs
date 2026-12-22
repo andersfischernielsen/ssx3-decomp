@@ -19,6 +19,10 @@ pub mod camera_5;
 pub mod camera_6;
 pub mod camera_7;
 pub mod camera_8;
+pub mod camera_base;
+pub mod camera_dispatch;
+pub mod camera_fields;
+pub mod camera_shake;
 pub mod cameraalgolist;
 pub mod cameraalgorithms;
 pub mod cameracontroller;
@@ -68,6 +72,10 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         camera_6::TYPED,
         camera_7::TYPED,
         camera_8::TYPED,
+        camera_base::TYPED,
+        camera_dispatch::TYPED,
+        camera_fields::TYPED,
+        camera_shake::TYPED,
         scriptcontroller::TYPED,
         scriptcontroller_2::TYPED,
         scriptcontroller_3::TYPED,

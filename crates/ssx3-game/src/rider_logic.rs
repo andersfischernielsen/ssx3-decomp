@@ -5,8 +5,7 @@
 //! state dispatchers (Update / PostUpdate of the main state, HandleInput of
 //! the sub state), the frame prologue (`Rider_BeginFrame`), target speed and
 //! boost, slew targets, race and AI-path progress, the finish check, the
-//! light set and model render, the animation sequence updater, and the
-//! `RiderMetrix` helpers (HUD messages, trick reset).
+//! light set and model render, and the animation sequence updater.
 //!
 //! Every replacement follows the call protocol of [`crate::call`] (the same
 //! stack frame, the registers at each call, the unwind check, cycles block
@@ -26,18 +25,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this package: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x002f_6ac8,
-        rider_base_record_cheat_code_input,
-        "RiderBase_RecordCheatCodeInput",
-    ),
-    (
-        0x0011_7400,
-        rider_metrix_is_hud_message_active,
-        "RiderMetrix_IsHUDMessageActive",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Field offsets.
@@ -83,22 +71,6 @@ mod base {
     pub const SUB_STATE: u32 = 0xde4;
     /// `+0xd20` the cheat-code detector (`cCheatCodeDetector`).
     pub const CHEAT_DETECTOR: u32 = 0xd20;
-}
-
-/// `RiderMetrix` fields.
-mod metrix {
-
-    /// `+0x1b0` the active HUD messages (0x9c-byte records, first word =
-    /// message id), `+0x1b4` their count, `+0x1b8` a bit set of the active
-    /// ids (rebuilt when `+0x1c0` is set).
-    pub const HUD_MESSAGES: u32 = 0x1b0;
-    pub const HUD_MESSAGE_COUNT: u32 = 0x1b4;
-    pub const HUD_ACTIVE_BITS: u32 = 0x1b8;
-    pub const HUD_BITS_DIRTY: u32 = 0x1c0;
-    /// Size of one HUD message record.
-    pub const HUD_MESSAGE_SIZE: u32 = 0x9c;
-    /// The id of a message that never counts as active.
-    pub const HUD_MESSAGE_IGNORED: u64 = 0x34;
 }
 
 /// `lw base+off` (sign-extended, through the CPU load path).
@@ -359,139 +331,6 @@ pub fn rider_base_handle_sub_state_input(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Small leaves.
-
-/// `cCheatCodeDetector_PostEvent(detector, event)` (0x2f6ac8, called
-/// `RiderBase_RecordCheatCodeInput`): record an input event in the
-/// detector's event byte (+7): 0 = boost press (bit 0x10), 1 = jump press
-/// (0x20), 2 = 0x40; other events are ignored.
-pub fn rider_base_record_cheat_code_input(c: &mut Cpu) {
-    let detector = c.g[A0][0];
-    let event = c.g[A1][0];
-    let events = Addr((detector as u32).wrapping_add(7));
-    c.cycles += 3;
-    let bit = if event == 1 {
-        c.cycles += 4;
-        Some(0x20)
-    } else {
-        c.cycles += 2;
-        // Leftover: `slti v0, a1, 2`, then the compare constant.
-        c.g[V0][0] = ((event as i64) < 2) as u64;
-        c.cycles += 2;
-        if (event as i64) < 2 {
-            if event == 0 {
-                c.cycles += 3;
-                Some(0x10)
-            } else {
-                c.cycles += 2;
-                None
-            }
-        } else {
-            c.g[V0][0] = 2;
-            if event == 2 {
-                c.cycles += 3;
-                Some(0x40)
-            } else {
-                c.cycles += 2;
-                None
-            }
-        }
-    };
-    if let Some(bit) = bit {
-        let v = events.lbu(c) | bit;
-        c.g[V0][0] = v;
-        events.sb(c, v);
-    }
-    crate::abi::ret(c);
-}
-
-/// `RiderMetrix_IsHUDMessageActive(metrix, id)` (0x117400): whether HUD
-/// message `id` is showing. Without a message list: false. When the list
-/// changed (+0x1c0), first OR the ids of all listed messages (except 0x34)
-/// into the active-bit set and clear the flag; then test bit `id`.
-pub fn rider_metrix_is_hud_message_active(c: &mut Cpu) {
-    let m = c.g[A0][0];
-    c.g[A2][0] = m;
-    c.cycles += 4;
-    let list = lw(c, m, metrix::HUD_MESSAGES);
-    c.g[V0][0] = list;
-    if list == 0 {
-        c.cycles += 2;
-        c.g[V0][0] = 0;
-        crate::abi::ret(c);
-        return;
-    }
-    let dirty = lw(c, m, metrix::HUD_BITS_DIRTY);
-    c.g[V0][0] = dirty;
-    c.cycles += 2;
-    let bits = ptr_add(m, metrix::HUD_ACTIVE_BITS);
-    c.g[T2][0] = bits;
-    if dirty != 0 {
-        c.cycles += 3;
-        let count = lw(c, m, metrix::HUD_MESSAGE_COUNT);
-        c.g[V0][0] = count;
-        c.g[A3][0] = 0;
-        if count as i64 > 0 {
-            c.cycles += 5;
-            c.g[T5][0] = metrix::HUD_MESSAGE_IGNORED;
-            c.g[T4][0] = sx(!31);
-            c.g[T1][0] = bits;
-            c.g[T3][0] = 1;
-            c.g[T0][0] = 0;
-            let (mut i, mut rec) = (0u64, 0u64);
-            loop {
-                // Registers: a3 = i, t0 = i * 0x9c.
-                c.cycles += 5;
-                let (m, bits) = (c.g[A2][0], c.g[T1][0]);
-                let list = lw(c, m, metrix::HUD_MESSAGES);
-                let at = sx((rec as u32).wrapping_add(list as u32));
-                let msg = Addr(at as u32).lw(c);
-                c.g[V1][0] = msg;
-                c.g[V0][0] = msg & sx(!31);
-                if msg != metrix::HUD_MESSAGE_IGNORED {
-                    c.cycles += 6;
-                    let mask = sx(1u32 << (msg as u32 & 31));
-                    c.g[A0][0] = mask;
-                    let word =
-                        sx((bits as u32).wrapping_add(((msg as u32 & !31) as i32 >> 3) as u32));
-                    c.g[V0][0] = word;
-                    let v = Addr(word as u32).lw(c) | mask;
-                    c.g[V1][0] = v;
-                    Addr(word as u32).sw(c, v);
-                }
-                c.cycles += 5;
-                let count = lw(c, m, metrix::HUD_MESSAGE_COUNT);
-                i = sx((i as u32).wrapping_add(1));
-                c.g[A3][0] = i;
-                let more = (i as i64) < (count as i64);
-                c.g[V0][0] = more as u64;
-                rec = sx((rec as u32).wrapping_add(metrix::HUD_MESSAGE_SIZE));
-                c.g[T0][0] = rec;
-                if !more {
-                    break;
-                }
-                if crate::events::event_due(c) {
-                    crate::events::deliver_event_here(c, 0x0011_7440);
-                    // The generated loop reads its state from the registers.
-                    i = c.g[A3][0];
-                    rec = c.g[T0][0];
-                }
-            }
-        }
-        c.cycles += 1;
-        sw(c, c.g[A2][0], metrix::HUD_BITS_DIRTY, 0);
-    }
-    let bits = c.g[T2][0];
-    let id = c.g[A1][0];
-    c.cycles += 10;
-    c.g[V1][0] = id & sx(!31);
-    let mask = sx(1u32 << (id as u32 & 31));
-    c.g[A0][0] = mask;
-    let word = sx((bits as u32).wrapping_add(((id as u32 & !31) as i32 >> 3) as u32));
-    c.g[V1][0] = word;
-    let v = Addr(word as u32).lw(c) & mask;
-    c.g[V0][0] = (v != 0) as u64;
-    crate::abi::ret(c);
-}
 
 /// `RiderModel_FindBone(model, set, name)` (0x310c48): the index of the
 /// bone called `name` in bone set `set` (the set's first bone index plus
@@ -1302,7 +1141,7 @@ mod tests {
     //! are chosen by the seed so every path is taken.
     use crate::difftest::events::{check_events, schedule};
     use crate::difftest::fakes::*;
-    use crate::difftest::{check, check_paths, elf_image, fresh, put_words, Rng, GAME_GP, RA};
+    use crate::difftest::{check, elf_image, fresh, put_words, Rng, GAME_GP, RA};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::Cpu;
 
@@ -1470,68 +1309,6 @@ mod tests {
                     0x0045_6b50,
                     &[[0x0011_1440, 0x0011_1442, 0x0011_1448, 0x0011_1450][(seed % 4) as usize]; 6],
                 );
-            },
-        );
-    }
-
-    #[test]
-    fn record_cheat_code_input() {
-        check_paths(
-            ssx3_ee::s09::f_002f6ac8,
-            super::rider_base_record_cheat_code_input,
-            SEEDS,
-            &[7, 9, 10],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x13, 0);
-                let d = ptr(&mut r);
-                c.g[A0][0] = d as u64;
-                c.bus.write8(d + 7, r.next_u32() as u8);
-                c.g[A1][0] = match seed % 6 {
-                    k @ 0..=2 => k as u64,
-                    3 => (r.next_u32() % 100) as u64 + 3,
-                    4 => (r.next_u32() as u64) << 32 | 1,
-                    _ => (-(r.next_u32() as i64 % 100) - 1) as u64,
-                };
-            },
-        );
-    }
-
-    #[test]
-    fn hud_message_active() {
-        check_events(
-            ssx3_ee::s00::f_00117400,
-            super::rider_metrix_is_hud_message_active,
-            SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x14, 0);
-                let m = ptr(&mut r);
-                let mode = schedule(c, &mut r, seed, 0x0011_7400);
-                c.g[A0][0] = m as u64;
-                c.g[A1][0] = (r.next_u32() % 64) as u64;
-                let n = if seed % 7 == 0 { 0 } else { r.next_u32() % 12 };
-                let list = if seed % 11 == 0 { 0 } else { ptr(&mut r) };
-                c.bus.write32(m + 0x1b0, list);
-                c.bus.write32(
-                    m + 0x1b4,
-                    if seed % 13 == 0 {
-                        (r.next_u32() | 0x8000_0000) & !0xff
-                    } else {
-                        n
-                    },
-                );
-                c.bus.write32(m + 0x1b8, r.next_u32() & r.next_u32());
-                c.bus.write32(m + 0x1bc, r.next_u32() & r.next_u32());
-                c.bus
-                    .write32(m + 0x1c0, if seed % 5 == 0 { 0 } else { r.next_u32() | 1 });
-                for i in 0..n {
-                    let id = if r.next_u32() % 4 == 0 {
-                        0x34
-                    } else {
-                        r.next_u32() % 64
-                    };
-                    c.bus.write32(list + 0x9c * i, id);
-                }
-                mode
             },
         );
     }

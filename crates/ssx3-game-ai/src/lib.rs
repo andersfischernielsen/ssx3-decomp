@@ -72,6 +72,7 @@ pub mod handplantcontrol_6;
 pub mod handplantcontrol_7;
 pub mod handplantcontrol_8;
 pub mod handplantcontrol_9;
+pub mod hud_message_bits;
 pub mod hud_number;
 pub mod motion_steps;
 pub mod rider;
@@ -115,6 +116,7 @@ pub mod ridermetrix_4;
 pub mod ridermetrix_5;
 pub mod ridermetrix_6;
 pub mod ridermetrix_7;
+pub mod static_state_update;
 pub mod trick;
 pub mod wipeoutmotion;
 pub mod wipeoutmotion_2;
@@ -181,6 +183,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         handplantcontrol_7::TYPED,
         handplantcontrol_8::TYPED,
         handplantcontrol_9::TYPED,
+        hud_message_bits::TYPED,
         hud_number::TYPED,
         motion_steps::TYPED,
         rider::TYPED,
@@ -224,6 +227,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         ridermetrix_5::TYPED,
         ridermetrix_6::TYPED,
         ridermetrix_7::TYPED,
+        static_state_update::TYPED,
         trick::TYPED,
         wipeoutmotion::TYPED,
         wipeoutmotion_2::TYPED,

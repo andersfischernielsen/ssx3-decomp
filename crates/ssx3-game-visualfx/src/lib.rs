@@ -47,6 +47,7 @@ pub mod boardwakefx_6;
 pub mod boardwakefx_7;
 pub mod boardwakefx_8;
 pub mod boardwakefx_9;
+pub mod cheat_input;
 pub mod crowdrender2d;
 pub mod effect_state;
 pub mod hud_messages;
@@ -107,6 +108,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         boardwakefx_15::TYPED,
         boardwakefx_16::TYPED,
         boardwakefx_17::TYPED,
+        cheat_input::TYPED,
         crowdrender2d::TYPED,
         effect_state::TYPED,
         hud_messages::TYPED,

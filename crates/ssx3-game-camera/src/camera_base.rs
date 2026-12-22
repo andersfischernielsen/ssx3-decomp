@@ -1,0 +1,422 @@
+//! The camera base class: construction, yaw and the world-to-camera matrix.
+//! The sound mixer saves VU0 state to memory, so the matrix code runs the
+//! game's own VU0 operations and leaves the same registers and flags.
+
+use crate::abi;
+use crate::call::{call_ptr, Unwound};
+use crate::camera_dispatch::with_frame;
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4, VuF32};
+use ssx3_ee_rt::cpu::reg::{A1, A2, A3, AT, GP, V0, V1};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
+use ssx3_ee_rt::Cpu;
+
+const VTABLE: u32 = 0x0045_b8b0;
+const EYE: u32 = 0x20;
+const ROTATION: u32 = 0x30;
+const VIEW: u32 = 0x40;
+const VIEW_TRANSLATION: u32 = 0x70;
+const FORWARD: u32 = 0x80;
+const VTABLE_FIELD: u32 = 0x90;
+
+const DEFAULT_FORWARD: Addr = Addr(0x004f_f140);
+/// The world (Z up) to camera axis permutation, built at boot.
+const AXIS_REMAP: Addr = Addr(0x004c_53a0);
+
+const ATAN: u32 = 0x0031_c228;
+const UPDATE_MATRICES: u32 = 0x0015_d928;
+
+/// Yaw when the ratio has no denominator, by the sign of the numerator.
+const GP_YAW_NEGATIVE: u32 = 0x6cc0;
+const GP_YAW_POSITIVE: u32 = 0x6cbc;
+/// Quadrant corrections: added for a positive numerator, else subtracted.
+const GP_TURN_POSITIVE: u32 = 0x6cb8;
+const GP_TURN_NEGATIVE: u32 = 0x6cb4;
+
+const XYZW: u8 = 0b1111;
+const XYZ: u8 = 0b1110;
+const ONLY_X: u8 = 0b1000;
+const ONLY_Y: u8 = 0b0100;
+const ONLY_Z: u8 = 0b0010;
+const ONLY_W: u8 = 0b0001;
+
+/// Reset the eye, rotation and forward direction. Returns the three vectors.
+fn construct(c: &mut Cpu, camera: Addr) -> [Vec4; 3] {
+    let eye = Vec4::default();
+    let rotation = Vec4 {
+        x: VuF32::ZERO,
+        y: VuF32::ONE,
+        z: VuF32::ZERO,
+        w: VuF32::ONE,
+    };
+    camera.off(VTABLE_FIELD).write_u32(c, VTABLE);
+    camera.off(EYE).write_vec4(c, eye);
+    camera.off(ROTATION).write_vec4(c, rotation);
+    let forward = DEFAULT_FORWARD.read_vec4(c);
+    camera.off(FORWARD).write_vec4(c, forward);
+    [eye, rotation, forward]
+}
+
+fn a_construct(c: &mut Cpu) {
+    let camera = abi::arg64(c, 0);
+    let [eye, rotation, forward] = construct(c, Addr(camera as u32));
+    abi::set_reg(c, V0, camera);
+    abi::set_gpr128(c, V1, forward.to_bits());
+    abi::set_gpr128(c, A1, rotation.to_bits());
+    abi::set_word(c, A2, DEFAULT_FORWARD.0);
+    abi::set_gpr128(c, A3, eye.to_bits());
+    abi::set_word(c, AT, FpuF32::ONE.0);
+    abi::set_fret(c, FpuF32::ONE);
+    abi::ret(c);
+}
+
+fn gp_float(c: &mut Cpu, below: u32) -> FpuF32 {
+    Addr(abi::r32(c, GP).wrapping_sub(below)).read_fpu(c)
+}
+
+/// Yaw of the camera's rotation quaternion, in radians.
+fn yaw(c: &mut Cpu, camera: Addr) -> Result<FpuF32, Unwound> {
+    let q = camera.off(ROTATION);
+    let [x, y, z, w] = [0, 4, 8, 12].map(|lane| q.off(lane).read_fpu(c));
+    let (xx, zz) = (x * x, z * z);
+    let (wx, wz) = (w * x, w * z);
+    let half = y * x - wz;
+    let squares = zz + xx;
+    let twice = squares + squares;
+    let sine = half + half;
+    let cosine = FpuF32::ONE - twice;
+    let half_tilt = y * z + wx;
+    let tilt = half_tilt + half_tilt;
+    // The arctangent and, without it, the caller see the products.
+    let products = [tilt, twice, half, z, x, wx, xx, wz, FpuF32::ONE];
+    c.f[..9].copy_from_slice(&products.map(|v| v.0));
+    abi::set_word(c, AT, FpuF32::ONE.0);
+
+    if sine.eq_s(FpuF32::ZERO) {
+        if cosine.eq_s(FpuF32::ZERO) {
+            abi::set_fcc(c, true);
+            return Ok(cosine);
+        }
+        let positive = FpuF32::ZERO.le(cosine);
+        abi::set_fcc(c, positive);
+        let constant = if positive {
+            GP_YAW_POSITIVE
+        } else {
+            GP_YAW_NEGATIVE
+        };
+        return Ok(gp_float(c, constant));
+    }
+
+    abi::set_fcc(c, false);
+    c.f[12] = cosine.div(sine).0;
+    call_ptr(c, ATAN, 0x0015_d834)?;
+    let mut yaw = FpuF32(c.f[0]);
+    if abi::c_lt_s(c, sine, FpuF32::ZERO) {
+        yaw = if abi::c_lt_s(c, FpuF32::ZERO, cosine) {
+            yaw + gp_float(c, GP_TURN_POSITIVE)
+        } else {
+            yaw - gp_float(c, GP_TURN_NEGATIVE)
+        };
+    }
+    abi::set_fpr(c, 8, yaw);
+    Ok(yaw)
+}
+
+fn a_yaw(c: &mut Cpu) {
+    let camera = Addr(abi::arg(c, 0));
+    with_frame(c, 0x40, |c| {
+        let yaw = yaw(c, camera)?;
+        abi::set_fret(c, yaw);
+        Ok(())
+    });
+}
+
+fn load_matrix(c: &mut Cpu, first: usize, at: Addr) {
+    for i in 0..4 {
+        c.lqc2(first + i, at.off(16 * i as u32).0);
+    }
+}
+
+fn store_matrix(c: &mut Cpu, first: usize, at: Addr) {
+    for i in 0..4 {
+        c.sqc2(first + i, at.off(16 * i as u32).0);
+    }
+}
+
+/// Rotation rows of the quaternion in VF4, into the xyz of VF10 to VF12. VF1
+/// becomes one, VF6 the doubled squares, VF7 the doubled products with w and
+/// VF8 the doubled products of two axes. A wider mask writes only lanes that are
+/// replaced later, but it can still set a sticky status flag.
+fn rotation_rows(vu: &mut dyn Vu0) {
+    vu.add(XYZ, 1, 0, Src::Bc(0, W));
+    vu.add(XYZ, 5, 4, Src::Vec(4));
+    for row in 10..13 {
+        vu.sub(ONLY_W, row, row, Src::Vec(row));
+    }
+    vu.mul(XYZ, 6, 5, Src::Vec(4));
+    vu.mul(XYZ, 7, 5, Src::Bc(4, W));
+    vu.opmula(5, 4);
+    vu.madd(XYZ, 8, 0, Src::Vec(0));
+    // One minus two doubled squares on the diagonal.
+    vu.suba(ONLY_X, 1, Src::Bc(6, Y));
+    vu.msub(ONLY_X, 10, 1, Src::Bc(6, Z));
+    vu.suba(ONLY_Y, 1, Src::Bc(6, Z));
+    vu.msub(ONLY_Y, 11, 1, Src::Bc(6, X));
+    vu.suba(ONLY_Z, 1, Src::Bc(6, X));
+    vu.msub(ONLY_Z, 12, 1, Src::Bc(6, Y));
+    // Sums and differences of the products off it.
+    vu.adda(ONLY_Y, 0, Src::Bc(8, Z));
+    vu.madd(ONLY_Y, 10, 1, Src::Bc(7, Z));
+    vu.adda(ONLY_Z, 0, Src::Bc(8, X));
+    vu.madd(ONLY_Z, 11, 1, Src::Bc(7, X));
+    vu.adda(ONLY_Y, 0, Src::Bc(8, X));
+    vu.msub(ONLY_Y, 12, 1, Src::Bc(7, X));
+    vu.adda(ONLY_Z, 0, Src::Bc(8, Y));
+    vu.msub(ONLY_Z, 10, 1, Src::Bc(7, Y));
+    vu.adda(ONLY_X, 0, Src::Bc(8, Z));
+    vu.msub(ONLY_X, 11, 1, Src::Bc(7, Z));
+    vu.adda(ONLY_X, 0, Src::Bc(8, Y));
+    vu.madd(ONLY_X, 12, 1, Src::Bc(7, Y));
+}
+
+/// VF`out` = VF`row` times the matrix in VF4 to VF7.
+fn transform(vu: &mut dyn Vu0, out: u8, row: u8) {
+    vu.mula(XYZW, 4, Src::Bc(row, X));
+    vu.madda(XYZW, 5, Src::Bc(row, Y));
+    vu.madda(XYZW, 6, Src::Bc(row, Z));
+    vu.madd(XYZW, out, 7, Src::Bc(row, W));
+}
+
+/// Rebuild the view matrix: the rotation times the axis permutation, then the
+/// negated eye transformed by that for the translation. Returns the eye.
+fn update_matrices(c: &mut Cpu, camera: Addr) -> [FpuF32; 3] {
+    let view = camera.off(VIEW);
+    load_matrix(c, 1, AXIS_REMAP);
+    store_matrix(c, 1, view);
+    c.lqc2(4, camera.off(ROTATION).0);
+    rotation_rows(c.vu0());
+
+    load_matrix(c, 4, view);
+    let vu = c.vu0();
+    // The rows and the constant VF0 as the last row move to VF8 to VF11.
+    let rows = [10, 11, 12, 0].map(|r| vu.vf(r));
+    for (i, row) in rows.into_iter().enumerate() {
+        vu.set_vf(8 + i, row);
+    }
+    for i in 0..4 {
+        transform(vu, 12 + i, 8 + i);
+    }
+    store_matrix(c, 12, view);
+
+    let eye = [0, 4, 8].map(|lane| camera.off(EYE + lane).read_fpu(c));
+    load_matrix(c, 4, view);
+    let [x, y, z] = eye.map(|v| (-v).0);
+    let vu = c.vu0();
+    vu.set_vf(8, [x, y, z, FpuF32::ONE.0]);
+    transform(vu, 12, 8);
+    c.sqc2(12, camera.off(VIEW_TRANSLATION).0);
+    eye
+}
+
+fn a_update_matrices(c: &mut Cpu) {
+    let camera = Addr(abi::arg(c, 0));
+    let [x, y, z] = update_matrices(c, camera);
+    let left = [x, FpuF32::ONE, -y, y, -x, z, -z];
+    c.f[..7].copy_from_slice(&left.map(|v| v.0));
+    abi::set_word(c, V0, AXIS_REMAP.0);
+    abi::set_word(c, V1, camera.off(VIEW).0);
+    abi::set_word(c, AT, FpuF32::ONE.0);
+    abi::ret(c);
+}
+
+/// The base class update only rebuilds the matrices.
+fn a_update(c: &mut Cpu) {
+    with_frame(c, 0x10, |c| call_ptr(c, UPDATE_MATRICES, 0x0016_8070));
+}
+
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0015_d698, a_construct, "CameraBase_ctor"),
+    (0x0015_d780, a_yaw, "CameraBase_GetYaw"),
+    (0x0015_d928, a_update_matrices, "CameraBase_UpdateMatrices"),
+    (0x0016_8060, a_update, "CameraBase_Update"),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::camera_dispatch::tests::{
+        callee, camera_fakes, run, setup, variants, wide, GATE, MAGIC,
+    };
+    use crate::difftest::{fakes, fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee::{s01, s02, s10};
+    use ssx3_ee_rt::cpu::reg::A0;
+    use std::ptr::addr_of_mut;
+
+    const CAMERA: u32 = DATA + 0x5000;
+
+    camera_fakes! {
+        fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated 0x0031_c228 |_, _| {};
+        fake_matrices s01 OVERRIDE_0015D928 f_0015d928__generated 0x0015_d928 |_, _| {};
+    }
+
+    // The default direction is read last: a camera over it sees its own rotation
+    // or vtable pointer there.
+    #[test]
+    fn camera_base_ctor_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s01::f_0015d698__generated),
+            |c| run(c, a_construct),
+            12,
+            &|c, seed| {
+                let mut r = setup(c, 0x0015_d698, seed);
+                let camera = [CAMERA, 0x004f_f110, 0x004f_f0b0][(seed % 3) as usize];
+                fill(c, &mut r, camera, 0x30);
+                fill(c, &mut r, DEFAULT_FORWARD.0, 4);
+                c.g[A0][0] = wide(&mut r, camera);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // Both constants and the zero for a zero sine, then the arctangent with each
+    // sign of the sine and cosine.
+    #[test]
+    fn camera_base_get_yaw_boundary() {
+        hook_fakes();
+        const DIRECT: [[f32; 4]; 6] = [
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.5, 0.5, 0.5, 0.5],
+            [0.5, 0.0, 0.5, 0.0],
+            [0.0, 0.7, 0.8, 0.0],
+            [0.6, 0.0, 0.0, 0.8],
+        ];
+        const THROUGH_ATAN: [[f32; 4]; 7] = [
+            [0.25, 0.75, 0.125, 0.5],
+            [0.25, -0.75, 0.125, 0.5],
+            [0.75, 0.5, 0.5, -0.25],
+            [0.75, -0.5, 0.5, 0.25],
+            [0.5, 0.0, 0.5, 0.75],
+            [0.5, 0.75, 0.5, 0.0],
+            [3.0, -2.0, 0.0, 7.0],
+        ];
+        fakes::boundary_mapped(
+            |c| run(c, s01::f_0015d780__generated),
+            |c| run(c, a_yaw),
+            12 + 5 * 14,
+            &|c, seed| {
+                let mut r = setup(c, 0x0015_d780, seed);
+                let q = if seed < 12 {
+                    DIRECT[(seed % 6) as usize].map(f32::to_bits)
+                } else {
+                    let shape = variants(c, seed - 12, 1);
+                    if shape < 7 {
+                        THROUGH_ATAN[shape as usize].map(f32::to_bits)
+                    } else {
+                        [(); 4].map(|()| r.f32(1.0))
+                    }
+                };
+                put_vec(c, CAMERA + 0x30, q);
+                for (i, at) in [0x6cc0, 0x6cbc, 0x6cb8, 0x6cb4].into_iter().enumerate() {
+                    c.bus
+                        .write32(GAME_GP - at, (1.25 + 0.5 * i as f32).to_bits());
+                }
+                c.g[A0][0] = wide(&mut r, CAMERA);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // Arbitrary rotations, extreme values, the game's permutation and
+    // arbitrary matrices, and a view matrix that overlaps the permutation.
+    #[test]
+    fn camera_base_update_matrices_boundary() {
+        fakes::boundary_mapped(
+            |c| run(c, s01::f_0015d928__generated),
+            |c| run(c, a_update_matrices),
+            60,
+            &|c, seed| {
+                let mut r = setup(c, 0x0015_d928, seed);
+                let camera = if seed % 5 == 4 { 0x004c_5370 } else { CAMERA };
+                fill(c, &mut r, camera, 0x30);
+                let word = |r: &mut Rng| match seed / 15 {
+                    0 | 1 => r.f32(1.0),
+                    2 => r.edge_f32(),
+                    _ => r.next_u32(),
+                };
+                for i in 0..8 {
+                    let bits = word(&mut r);
+                    c.bus.write32(camera + 0x20 + 4 * i, bits);
+                }
+                for i in 0..16u32 {
+                    let bits = if seed < 15 {
+                        [0, 0x3f80_0000][usize::from([1, 6, 8, 15].contains(&i))]
+                    } else {
+                        word(&mut r)
+                    };
+                    c.bus.write32(AXIS_REMAP.0 + 4 * i, bits);
+                }
+                c.g[A0][0] = wide(&mut r, camera);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // Lanes the masks leave alone hold values that would set the sticky sign or
+    // overflow flag. The game's own operations set only the sticky zero flag.
+    #[test]
+    fn camera_base_update_matrices_sticky_flags_boundary() {
+        fn run_flags(c: &mut Cpu, entry: GuestFn) {
+            run(c, entry);
+            assert_eq!(c.vu0().read_ctrl(16) & 0xfc0, 0x40);
+        }
+        fakes::boundary_mapped(
+            |c| run_flags(c, s01::f_0015d928__generated),
+            |c| run_flags(c, a_update_matrices),
+            2,
+            &|c, seed| {
+                let mut r = setup(c, 0x0015_d928, seed);
+                let rotation = [[0x3f00_0000; 4], [0, 0, 0, 0x7f7f_ffff]][seed as usize];
+                put_vec(c, CAMERA + 0x20, [(-1.0f32).to_bits(); 4]);
+                put_vec(c, CAMERA + 0x30, rotation);
+                for i in 0..16u32 {
+                    let one = [1, 6, 8, 15].contains(&i);
+                    c.bus
+                        .write32(AXIS_REMAP.0 + 4 * i, u32::from(one) * 0x3f80_0000);
+                }
+                let vu = c.vu0();
+                for row in 10..13 {
+                    vu.set_vf(row, [0; 4]);
+                }
+                vu.set_vf(5, [0, 0, 0, (-1.0f32).to_bits()]);
+                vu.set_acc([0, 0, 0, (-2.0f32).to_bits()]);
+                vu.write_ctrl(16, 0);
+                c.g[A0][0] = wide(&mut r, CAMERA);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn camera_base_update_boundary() {
+        hook_fakes();
+        fakes::boundary_mapped(
+            |c| run(c, s02::f_00168060__generated),
+            |c| run(c, a_update),
+            10,
+            &|c, seed| {
+                let mut r = setup(c, 0x0016_8060, seed);
+                variants(c, seed, 1);
+                c.g[A0][0] = wide(&mut r, CAMERA);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}
