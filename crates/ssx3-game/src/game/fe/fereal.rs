@@ -1,7 +1,6 @@
 //! `src/fe/fereal.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 
 use crate::call::call_ptr;
@@ -31,19 +30,6 @@ pub(crate) mod callee {}
 #[inline(always)]
 pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
-/// `addiu sp, sp, -n`.
-#[inline(always)]
-pub(crate) fn open(c: &mut Cpu, n: u32) {
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(n));
-}
-
-/// `addiu sp, sp, n; jr ra` (with `ra` already reloaded by the caller).
-#[inline(always)]
-pub(crate) fn close(c: &mut Cpu, n: u32) {
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(n));
-    abi::ret(c);
 }
 
 // ---------------------------------------------------------------------------
@@ -636,23 +622,11 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
-
-    /// Scrambled registers with a game-like `gp` (no fake call hooks: these
-    /// tests only use callees that are already ported or reach no unknown
-    /// code).
-    pub(crate) fn base(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x31_0102 ^ ((seed as u64) << 9) ^ salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        r
-    }
 
     /// With no movie playing the wrapper is the original; while a logo plays
     /// it is marked skippable. (`+0xb5adc` set: the update returns at once,

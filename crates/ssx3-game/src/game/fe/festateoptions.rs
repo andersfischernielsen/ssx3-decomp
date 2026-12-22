@@ -3274,7 +3274,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -3285,22 +3284,6 @@ pub(crate) mod tests {
     // cFEState constructors.
 
     // --------------------------------------------------------- state ctors
-
-    /// Scratch objects, tables and hit records.
-    pub(crate) const AUX: u32 = DATA + 0x1000;
-
-    pub(crate) fn rng(seed: u32, salt: u64) -> Rng {
-        Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64) << 8) ^ salt)
-    }
-
-    /// Scrambled registers (so incidental leftovers are compared) and the
-    /// game's `gp`.
-    pub(crate) fn setup(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = rng(seed, salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        r
-    }
 
     // ------------------------------------------------------------------
     // Front-end option screens.

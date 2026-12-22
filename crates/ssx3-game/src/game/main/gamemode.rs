@@ -272,20 +272,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // GM save/load handlers.
 
-    pub(crate) fn w(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
-    }
-
-    pub(crate) fn h(c: &mut Cpu, a: u32, v: u16) {
-        c.bus.write16(a, v);
-    }
-
-    /// `{delta, fn}` at `vt + off`.
-    pub(crate) fn slot(c: &mut Cpu, vt: u32, off: u32, delta: i16, f: u32) {
-        h(c, vt + off, delta as u16);
-        w(c, vt + off + 4, f);
-    }
-
     // ------------------------------------------------------------------
     // Game-mode resets and deadlines (tick rate).
 

@@ -1,7 +1,6 @@
 //! `src/camera/camera.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
@@ -16,7 +15,7 @@ pub(crate) use crate::game::camera::trigger::cameratriggerfactory::BackHeight;
 pub(crate) use crate::game::fe::feasyncfile::sw_7 as sw_2;
 pub(crate) use crate::game::fe::ovstatepause::p;
 pub(crate) use crate::game::render::lightman::gp_2 as gp;
-pub(crate) use crate::game::ui::uivector::r;
+
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
@@ -36,22 +35,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    /// `ChaseCameraAlgorithm_ctor` (0x162318).
-    pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
-        addr: 0x0016_2318,
-        f: ee::s01::f_00162318,
-    };
-
-    /// `CameraTriggerMan_FreeTriggers` (0x16bf40).
-    pub const CAMERA_TRIGGER_FREE_TRIGGERS: Callee = Callee {
-        addr: 0x0016_bf40,
-        f: ee::s02::f_0016bf40,
-    };
-}
+pub(crate) mod callee {}
 
 /// `gp`-relative globals used here.
 pub(crate) mod g {}
@@ -154,32 +138,6 @@ fn keep_per_tick(c: &mut Cpu, k: FpuF32) -> FpuF32 {
 // ---------------------------------------------------------------------------
 // Camera.
 
-/// The shared shape of the camera-algorithm constructors: 15 cycles, a `0x20`
-/// frame saving `s0` and `ra`, the base constructor, then the algorithm tag at
-/// `+0xc` and the class vtable at `+0x10`; returns `self`.
-pub(crate) fn camera_algorithm_ctor(c: &mut Cpu, base: Callee, tag: u64, vtable: u32, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let this = c.g[A0][0];
-        c.g[S0][0] = this;
-        base.call(c, ret)?;
-        c.g[V0][0] = tag;
-        c.g[V1][0] = 0x0046_0000;
-        c.sw((this as u32).wrapping_add(0xc), tag);
-        c.g[V1][0] = sx(vtable);
-        let vt = c.g[V1][0];
-        c.sw((this as u32).wrapping_add(0x10), vt);
-        c.g[V0][0] = this;
-        frame.restore(c, S0, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // ChaseCamController_ExitSpokeMode.
 
@@ -212,32 +170,8 @@ pub(crate) fn blend_rate_60(c: &mut Cpu, raw: FpuF32) -> FpuF32 {
 // ---------------------------------------------------------------------------
 // Camera getters.
 
-/// A `gp_4`-relative global.
-#[inline(always)]
-pub(crate) fn gp_4(c: &Cpu, off: i32) -> u32 {
-    r(c, GP).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Camera tuning blocks.
-
-/// The four tuning floats and the `1` flag block at `gp_4 + base`:
-/// `y, x, w, z` in address order, written to `out + 4, 0, 0xc, 8`, plus the
-/// `1` at `out + 0x10`.
-pub(crate) fn write_tuning(c: &mut Cpu, out: u32, base: i32) {
-    c.cycles += 11;
-    c.lwc1(3, gp_4(c, base));
-    c.g[V0][0] = 1;
-    c.lwc1(2, gp_4(c, base + 4));
-    c.lwc1(0, gp_4(c, base + 8));
-    c.lwc1(1, gp_4(c, base + 0xc));
-    c.sw(p(out, 0x10), 1);
-    c.swc1(3, p(out, 4));
-    c.swc1(2, out);
-    c.swc1(0, p(out, 0xc));
-    c.swc1(1, p(out, 8));
-    abi::ret(c);
-}
 
 // ---------------------------------------------------------------------------
 // Camera.
@@ -1785,29 +1719,6 @@ pub(crate) mod shake {}
 // ---------------------------------------------------------------------------
 // ChaseCameraAlgorithm_GatherRiderState (0x162568).
 
-/// `vf4.w = vf3 . vf(b)` (xyz), the compiler's VU0 dot-product idiom
-/// (`vf6.w` as the 1.0 multiplier through ACC).
-#[inline]
-pub(crate) fn vu0_dot3(c: &mut Cpu, b: u8) {
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(b));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-}
-
-/// `|v|` of the vector at `addr` into Q (`sqrt Q, vf4.w`), then `cfc2 rt, Q`
-/// and `mtc1 rt, f`.
-#[inline]
-pub(crate) fn vu0_length(c: &mut Cpu, addr: u32, f: usize) {
-    c.lqc2(3, addr);
-    vu0_dot3(c, 3);
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-    c.cfc2(2, 22);
-    c.mtc1(2, f);
-}
-
 // ---------------------------------------------------------------------------
 // ChaseCameraAlgorithm_UpdateChaseHeading (0x162c78).
 
@@ -2284,25 +2195,6 @@ pub(crate) const APPLY_FIXED_DIR_AXIS: u32 = 0x004f_f140;
 #[allow(dead_code)]
 pub(crate) const APPLY_FIXED_DIR_ROT: u32 = 0x004f_f160;
 
-/// `off(sp)` as an address (read from `sp` each time, as the generated code does).
-#[inline(always)]
-pub(crate) fn camera_frame_at(c: &Cpu, off: u32) -> u32 {
-    sp(c).wrapping_add(off)
-}
-
-/// The address `GP - off` (the game's gp-relative data).
-#[inline(always)]
-pub(crate) fn camera_gp_addr(c: &Cpu, off: u32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_sub(off)
-}
-
-/// `lwc1 f<reg>, GP - off`: a float constant or global from the gp data.
-#[inline(always)]
-pub(crate) fn camera_gp_f32(c: &mut Cpu, reg: usize, off: u32) {
-    let a = camera_gp_addr(c, off);
-    c.lwc1(reg, a);
-}
-
 /// `ManualChaseCameraAlgorithm_ResetForRider` (0x001606d8): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -2457,11 +2349,7 @@ fn manual_chase_camera_algorithm_reset_for_rider_resume(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::fakes;
-
     use crate::difftest::fakes::machine;
-
-    use crate::difftest::scramble;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
@@ -2533,19 +2421,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A zeroed algorithm object at `DATA`; all the vtable slots the base
-    /// constructors reach are real functions.
-    pub(crate) fn algo_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let mut r = machine(c, seed, salt, 0);
-        c.g[A0][0] = DATA as u64;
-        for i in 0..0x100u32 {
-            c.bus.write32(DATA + i * 4, r.next_u32());
-        }
-        for i in 0..0x100u32 {
-            c.bus.write32(DATA + 0x400 + i * 4, r.next_u32());
-        }
-    }
-
     // -----------------------------------------------------------------------
     // ChaseCamController_ExitSpokeMode.
 
@@ -2555,30 +2430,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------ camera controller
 
     // ------------------------------------------------------------- camera
-
-    pub(crate) fn camera_chain(c: &mut Cpu, seed: u32) {
-        let world = DATA + 0x100;
-        let cam = DATA + 0x200;
-        let chase = DATA + 0x300;
-        let (o1, ctrl1) = (DATA + 0x400, DATA + 0x500);
-        let (o2, ctrl2) = (DATA + 0x600, DATA + 0x700);
-        let have = seed % 4 != 0;
-        c.bus.write32(GAME_GP - 0x848, world);
-        c.bus.write32(world + 0x84, cam);
-        c.bus.write32(cam + 0x84, if have { chase } else { 0 });
-        c.bus.write32(chase + 4, o1);
-        c.bus.write32(o1 + 0xa8, ctrl1);
-        c.bus.write32(chase + 8, o2);
-        c.bus.write32(o2 + 0xa8, ctrl2);
-        c.bus.write32(
-            chase,
-            match seed % 3 {
-                0 => 1,
-                1 => 2,
-                _ => 0,
-            },
-        );
-    }
 
     // ------------------------------------------------------ camera tuning
 
@@ -2685,80 +2536,7 @@ pub(crate) mod tests {
 
     // -- 0x00166530 ChaseCameraAlgorithm_CheckDistanceReset_Wrapper ------------
 
-    use std::sync::atomic::AtomicUsize;
-
     // -------------------------------------------- CameraWobble_UpdateTarget
-
-    pub(crate) const SEEDS_5: u32 = 200;
-
-    use std::ptr::addr_of_mut;
-
-    /// Gate word: the fakes below answer only when this is in the machine's
-    /// RAM, so other tests in the process see the real callees.
-    pub(crate) const OC492_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC492_MAGIC: u32 = 0x0492_0492;
-
-    pub(crate) static OC492_PREV_FREE: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC492_PREV_BASE: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static OC492_PREV_LOAD_FILE: AtomicUsize = AtomicUsize::new(0);
-
-    /// `operator delete` with the gate on: return at once, nothing freed.
-    pub(crate) fn oc492_free_fake(c: &mut Cpu) {
-        if c.bus.read32(OC492_CTRL) != OC492_MAGIC {
-            return fakes::fall_back(c, &OC492_PREV_FREE, ee::s10::f_00317e50__generated);
-        }
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    /// The chase base destructor with the gate on: return at once.
-    pub(crate) fn oc492_base_fake(c: &mut Cpu) {
-        if c.bus.read32(OC492_CTRL) != OC492_MAGIC {
-            return fakes::fall_back(c, &OC492_PREV_BASE, ee::s01::f_00162458__generated);
-        }
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    /// `CameraTriggerMan_LoadFile` with the gate on: returns the result the
-    /// setup wrote at `OC492_CTRL + 4`.
-    pub(crate) fn oc492_load_file_fake(c: &mut Cpu) {
-        if c.bus.read32(OC492_CTRL) != OC492_MAGIC {
-            return fakes::fall_back(c, &OC492_PREV_LOAD_FILE, ee::s02::f_0016c170__generated);
-        }
-        c.g[V0][0] = c.bus.read32(OC492_CTRL + 4) as u64;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    pub(crate) fn oc492_hooks() {
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E50),
-            oc492_free_fake,
-            &OC492_PREV_FREE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_00162458),
-            oc492_base_fake,
-            &OC492_PREV_BASE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s02::OVERRIDE_0016C170),
-            oc492_load_file_fake,
-            &OC492_PREV_LOAD_FILE,
-        );
-    }
-
-    /// Destructor fixture: `this` at DATA, the delete flag from the seed's
-    /// low bit (the other bits random), the gate on.
-    pub(crate) fn oc492_dtor_setup(c: &mut Cpu, seed: u32, entry: u32) {
-        let mut r = Rng(0x492_0000 ^ seed as u64);
-        scramble(c, &mut r);
-        c.pc = entry;
-        c.bus.write32(OC492_CTRL, OC492_MAGIC);
-        c.g[A0][0] = sx(DATA);
-        c.g[A1][0] = (r.next_u32() as u64 & !1) | (seed as u64 & 1);
-    }
 
     /// Fill `size` bytes at `start` with zero / small / random words, or, when
     /// `chase` is set, with pointers (16-byte aligned) into `ptr_lo..ptr_lo + 0x200`.

@@ -400,8 +400,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::rider::callee::START_CARD_SCAN;
 
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::OPERATOR_DELETE;
-
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_EDIT_DONE_POPUP_EVENT;
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_CREATE_STEP1_ON_SAVE_ACCOUNT_ANSWER;
     pub(crate) use crate::game::fe::fepopupmisc::callee::CFE_STATE_LOBBY_MENU_ON_CREATE_ROOM_POPUP_EVENT;
@@ -423,16 +421,6 @@ pub(crate) mod callee {
     // Front-end state machine (shard 3).
 
     // Memory card / app modules (shard 6).
-
-    pub const MC_MANAGER_UPDATE_STATES: Callee = Callee {
-        addr: 0x0023_d7d8,
-        f: ee::s06::f_0023d7d8,
-    };
-
-    pub const MC_MANAGER_UPDATE_MODE1: Callee = Callee {
-        addr: 0x0023_d660,
-        f: ee::s06::f_0023d660,
-    };
 
     // Replay / script engine (shard 7).
 
@@ -458,21 +446,6 @@ pub(crate) mod callee {
     pub const CBX_STRING_DTOR: Callee = Callee {
         addr: 0x0031_8260,
         f: ee::s10::f_00318260,
-    };
-
-    pub const CAMERA_TRIGGER_LIST_CTOR: Callee = Callee {
-        addr: 0x0016_bee8,
-        f: ee::s02::f_0016bee8,
-    };
-
-    pub const ACTIVE_CAMERA_TRIGGER_LIST_CTOR: Callee = Callee {
-        addr: 0x0016_c5d0,
-        f: ee::s02::f_0016c5d0,
-    };
-
-    pub const CAMERA_TRIGGER_STACK_CTOR: Callee = Callee {
-        addr: 0x0016_d210,
-        f: ee::s02::f_0016d210,
     };
 
     pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
@@ -523,11 +496,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0014a080,
     };
 
-    pub const MC_MANAGER_ON_CARD_SCANNED: Callee = Callee {
-        addr: 0x0024_1fd0,
-        f: ee::s06::f_00241fd0,
-    };
-
     pub const GAME_LOAD_UPDATE_PLAYER_RANKING: Callee = Callee {
         addr: 0x0024_6cf8,
         f: ee::s06::f_00246cf8,
@@ -543,29 +511,9 @@ pub(crate) mod callee {
         f: ee::s01::f_0015a818,
     };
 
-    pub const DEBUG_MENU_DISPATCH_ITEM_OP: Callee = Callee {
-        addr: 0x0017_a158,
-        f: ee::s02::f_0017a158,
-    };
-
     pub const ATOI: Callee = Callee {
         addr: 0x0041_87c0,
         f: ee::s15::f_004187c0,
-    };
-
-    pub const VEC3_MAX_COMPONENT: Callee = Callee {
-        addr: 0x0017_31c0,
-        f: ee::s02::Vec3_MaxComponent,
-    };
-
-    pub const CAMERA_TRIGGER_MAN_FREE_TRIGGERS: Callee = Callee {
-        addr: 0x0016_bf40,
-        f: ee::s02::CameraTriggerMan_FreeTriggers,
-    };
-
-    pub const CAMERA_TRIGGER_MAN_PARSE_2: Callee = Callee {
-        addr: 0x0016_c228,
-        f: ee::s02::CameraTriggerMan_Parse,
     };
 
     pub const BXSTRING_CTOR_COPY: Callee = Callee {
@@ -648,11 +596,6 @@ pub(crate) mod callee {
     pub(crate) const ASYNC_FILE_CANCEL: Callee = Callee {
         addr: 0x003d_faf0,
         f: ee::s14::AsyncFile_Cancel,
-    };
-
-    pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::f_00317d70,
     };
 }
 
@@ -1332,12 +1275,6 @@ pub(crate) fn sp_of(c: &Cpu) -> u64 {
 
 // ---------------------------------------------------------------------------
 // FE state constructors.
-
-/// `lw_7` (sign-extended) of `a + off`.
-#[inline(always)]
-pub(crate) fn lw_7(c: &mut Cpu, a: u32, off: u32) -> u64 {
-    Addr(p(a, off)).lw(c)
-}
 
 // ---------------------------------------------------------------------------
 // `NetFEState_OnSessionLostPopupEvent` (0x001a9578).
@@ -36816,10 +36753,6 @@ pub(crate) mod tests {
 
     pub(crate) const OBJ2_4: u32 = DATA + 0x800;
 
-    pub(crate) const OBJ3_2: u32 = DATA + 0x1000;
-
-    pub(crate) const OBJ4_2: u32 = DATA + 0x1800;
-
     pub(crate) const WORLD_6: u32 = DATA + 0x8_0000;
 
     /// The BELibrary singleton (`gp - 0x1f04`, zeroed so nothing waits for
@@ -36868,8 +36801,6 @@ pub(crate) mod tests {
     }
 
     // ---------------------------------------------------------------- front end
-
-    pub(crate) const SEEDS_15: u32 = 120;
 
     /// The zeroed BELibrary dummy and the world singleton.
     pub(crate) const BE_8: u32 = DATA + 0x1_0000;

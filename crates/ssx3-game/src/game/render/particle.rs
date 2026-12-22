@@ -147,18 +147,6 @@ pub(crate) mod callee {
 
     // Graphics (shard 12).
 
-    pub const CHASE_CAMERA_ALGORITHM_CTOR: Callee = Callee {
-        addr: 0x0016_2318,
-        f: ee::s01::ChaseCameraAlgorithm_ctor,
-    };
-
-    /// Library entry points reached through the function table.
-    pub const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-
-    pub const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-
-    pub const BENEW_RACE_INT_IS_STATION_TRACK_BY_INDEX: u32 = 0x0014_4cc0;
-
     pub const SCE_MC_READ: u32 = 0x0040_a090;
 
     pub const SCE_MC_WRITE: u32 = 0x0040_a1a8;
@@ -8061,8 +8049,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::VT;
 
-    pub(crate) use crate::game::wscript::wscriptman::tests::clear_3 as clear;
-
     use ssx3_ee as ee;
 
     pub(crate) const SEEDS: u32 = 250;
@@ -8168,16 +8154,6 @@ pub(crate) mod tests {
     // 0x389118 PS2GraphicsMan_RemoveInterruptHandlers.
 
     // ------------------------------------------------------------- emitters
-
-    pub(crate) const SEEDS_7: u32 = 100;
-
-    /// Scrambled state, fake hooks, a zeroed BELibrary dummy at `gp-0x1f04`.
-    pub(crate) fn common(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = machine(c, seed, salt, calls);
-        clear(c, DATA + 0xb000, 0x100);
-        c.bus.write32(gp_at(-0x1f04), DATA + 0xb000);
-        r
-    }
 
     // -------------------------------------------------- graphics manager
 

@@ -103,12 +103,6 @@ pub(crate) mod ui_state {}
 
 pub(crate) mod ui_callee {}
 
-/// `reg + off` (a field of the object in `reg`).
-#[inline(always)]
-pub(crate) fn oc224_at(c: &Cpu, reg: usize, off: u32) -> u32 {
-    (c.g[reg][0] as u32).wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // UIStateMgr_RenderStub
 

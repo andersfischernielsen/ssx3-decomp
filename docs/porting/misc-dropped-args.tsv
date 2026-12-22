@@ -1,0 +1,333 @@
+callee	register	scanner	status	entries	proof
+00004000	a1	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002dbf98,002f0a98,002f0cd0,002fe2c0,00302490	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004000	a2	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002dbf98,002f0a98,002f0cd0,002fe2c0,00302490	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004000	a3	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002dbf98,002f0a98,002f0cd0,002fe2c0,00302490	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004010	a1	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004010	a2	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004010	a3	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004020	a1	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004020	a2	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0a98,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004020	a3	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0a98,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004030	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004030	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004030	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004040	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004040	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004040	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004050	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004050	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004050	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004060	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004060	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004060	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004070	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004070	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004070	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004080	a1	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004080	a2	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004080	a3	?	CLOSED-N32-FIXTURE-TARGET	001057b8,002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004090	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004090	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004090	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040a0	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040a0	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040a0	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040b0	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040b0	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040b0	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040c0	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040c0	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040c0	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040d0	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040d0	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040d0	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040e0	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040e0	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040e0	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040f0	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040f0	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+000040f0	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004100	a1	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004100	a2	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00004100	a3	?	CLOSED-N32-FIXTURE-TARGET	002f0cd0	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+00105d98	a3	?	CLOSED-N32-NO-READ	001057b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00106538	a3	?	CLOSED-N32-NO-READ	001057b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+001065b0	a2	?	CLOSED-N32-NO-READ	001057b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+001065b0	a3	?	CLOSED-N32-NO-READ	001057b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00108388	a3	?	CLOSED-N32-NO-READ	001057b8,00105d98	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00113b10	a3	?	CLOSED-N32-NO-READ	00113db0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00115168	a2	?	CLOSED-N32-NO-READ	00114cc0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00115168	a3	?	CLOSED-N32-NO-READ	00114cc0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00116120	a3	?	CLOSED-N32-NO-READ	00105d98	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0011fec8	a3	?	CLOSED-N32-NO-READ	001161d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00135cb0	a3	?	CLOSED-N32-NO-READ	0010b0e8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00135db0	a3	?	CLOSED-N32-NO-READ	0010b0e8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0014dd58	a3	?	CLOSED-N32-NO-READ	0010c258	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0021ea00	a3	?	CLOSED-N32-NO-READ	0021e7e0	NO-READ: twin f_0021ea00 (HUD_DrawPanelSegment) overwrites a3 via mfc1(7,1) from the converted colour component before storing the vertex colour word at sp+0x10; argreads ? due the vertex loops.
+00224df0	a2	?	CLOSED-N32-NO-READ	0030a460	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00224df0	a3	?	CLOSED-N32-NO-READ	0030a460	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00225b90	a2	?	CLOSED-N32-NO-READ	0030a460	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00225b90	a3	?	CLOSED-N32-NO-READ	0030a460	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0023cdb0	a3	READ	CLOSED-N32-NO-READ	0023cf38	NO-READ: twin f_0023cdb0 never references a3; scanner READ descends through MCManager_FormatSaveDesc 0x0023cc78, which overwrites a3 with S3+1 (0x0023ccf8/0x0023cd8c) before returning, into UStr_Sprintf 0x002c26d0's variadic a3 save at 0x002c26e0; incoming a3 is never consumed.
+0023cf38	a2	?	CLOSED-N32-NO-READ	002402d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0023cf38	a3	?	CLOSED-N32-NO-READ	002402d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0023eb50	a3	?	CLOSED-N32-NO-READ	0023f698	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0023fb20	a3	?	CLOSED-N32-NO-READ	0023cf38	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00241aa0	a3	?	CLOSED-N32-NO-READ	0023cf38	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00241cd8	a1	READ	CLOSED-N32-NO-READ	0023f698	NO-READ: twin f_00241cd8 has no a1 reference; its callee MCManager_ReadCardStatus 0x00241b20 reloads a1 from this+0x434 at 0x00241b48 (likely-branch delay slot) before the card-vtable read at 0x00241b58, and the other arm jumps to the return path at 0x00241b4c; scanner READ follows the un-reloaded arm.
+00241cd8	a2	?	CLOSED-N32-NO-READ	0023f698	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00241cd8	a3	?	CLOSED-N32-NO-READ	0023f698	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00241fd0	a1	?	CLOSED-N32-NO-READ	002402d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00242050	a2	?	CLOSED-N32-NO-READ	0023f698	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00242050	a3	?	CLOSED-N32-NO-READ	0023f698	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002559b0	a2	?	CLOSED-N32-NO-READ	00255898	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002559b0	a3	?	CLOSED-N32-NO-READ	00255898	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002566e8	a2	?	CLOSED-N32-NO-READ	00255cc8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002566e8	a3	?	CLOSED-N32-NO-READ	00255cc8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002974a0	a3	?	CLOSED-N32-NO-READ	002fff00	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002aebd0	a1	?	CLOSED-N32-NO-READ	003d4f10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002af428	a1	?	CLOSED-N32-NO-READ	003d4f10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002af6c0	a2	?	CLOSED-N32-NO-READ	003d62c8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002af6c0	a3	?	CLOSED-N32-NO-READ	003d62c8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c2540	a3	?	CLOSED-N32-NO-READ	0023cf38	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c4480	a1	READ	CLOSED-N32-FIXTURE-TARGET	0023cf38,0023f698	Fixture-only virtual stand-in: real cPS2MemCard_RequestGetInfo 0x002c4480 is hooked as all card vtable slots in the held MCManager_v01/State07 fixtures; its direct a1 read is its own card-record argument while the fixture's no-arg slot calls leave stale a1, not a real slot target.
+002c4480	a2	?	CLOSED-N32-NO-READ	0023cf38,0023f698	Checked against generated twin: f_002c4480 never references a2 and its only indirect call is the card vtable slot 0x58 with only this in a0; argreads ? due indirect call.
+002c4480	a3	?	CLOSED-N32-NO-READ	0023cf38,0023f698	Checked against generated twin: f_002c4480 never references a3 and its only indirect call is the card vtable slot 0x58 with only this in a0; argreads ? due indirect call.
+002c5528	a2	?	CLOSED-N32-NO-READ	002402d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c6128	a3	?	CLOSED-N32-NO-READ	0023cf38,0023f698,002402d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c8468	a3	?	CLOSED-N32-NO-READ	002c84a0,002c8550	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c86f8	a3	?	CLOSED-N32-NO-READ	002c86f8,002c8770	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c8970	a3	?	CLOSED-N32-NO-READ	002c8970,002c8e48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c8a78	a3	?	CLOSED-N32-NO-READ	002c8c30,002c9a48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c8cf8	a2	?	CLOSED-N32-NO-READ	002c9f60	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002c8e48	a3	?	CLOSED-N32-NO-READ	002c9f60	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002ee100	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002ee148	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002ee190	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002ee1d8	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002ee220	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002ee2b0	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002f00a0	a2	?	CLOSED-N32-NO-READ	002f0a98	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002f00a0	a3	?	CLOSED-N32-NO-READ	002f0a98	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002f4690	a2	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002f4690	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002f5400	a3	?	CLOSED-N32-NO-READ	002f5148	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002fae38	a3	?	CLOSED-N32-NO-READ	002fbcb8,002fc0d0,002fc420	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+002fc2c0	a3	?	CLOSED-N32-NO-READ	002fc420	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00311b20	a2	?	CLOSED-N32-NO-READ	00108a48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00311b20	a3	?	CLOSED-N32-NO-READ	00108a48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00311b48	a2	?	CLOSED-N32-NO-READ	00115640	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00311b48	a3	?	CLOSED-N32-NO-READ	00115640	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003128e8	a3	?	CLOSED-N32-NO-READ	00115640,001161d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00312ab0	a2	?	CLOSED-N32-NO-READ	001057b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00312ab0	a3	?	CLOSED-N32-NO-READ	001057b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00317e50	a2	?	CLOSED-N32-NO-READ	002559b0,002ca100,002fee98,0031ff38	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00317e50	a3	?	CLOSED-N32-NO-READ	002559b0,002ca100,002fee98,0031ff38	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00317e98	a2	?	CLOSED-N32-NO-READ	002559b0,002ca100,0030dbd0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00317e98	a3	?	CLOSED-N32-NO-READ	002559b0,002ca100,0030dbd0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0031af80	a2	READ	CLOSED-N32-NO-READ	00100008	NO-READ: twin f_0031af80 never reads incoming a2; it overwrites a2/a3 with 0 for EA_MemAllocNamed before any direct use; scanner READ descends through ssx_SystemInit -> ssx_IopInit -> ssx_IopReboot -> sceCdSyncS 0x00401488 into scePrintf 0x00425c60 variadic save-area spill (0x00425c8c/0x00425c90) whose fixed string at 0x00497ac8 is 'S cmd wait\n' with no conversions; a2 is never consumed.
+0031af80	a3	READ	CLOSED-N32-NO-READ	00100008	NO-READ: twin f_0031af80 never reads incoming a3; it overwrites a2/a3 with 0 for EA_MemAllocNamed before any direct use; scanner READ descends through ssx_SystemInit -> ssx_IopInit -> ssx_IopReboot -> sceCdSyncS 0x00401488 into scePrintf 0x00425c60 variadic save-area spill (0x00425c8c/0x00425c90) whose fixed string at 0x00497ac8 is 'S cmd wait\n' with no conversions; a3 is never consumed.
+0031d3a8	a3	?	CLOSED-N32-NO-READ	00317690,00317710,0031d4d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0031d4d0	a3	?	CLOSED-N32-NO-READ	00317690,00317710	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00320550	a2	?	CLOSED-N32-NO-READ	00320b28,00320b48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00320550	a3	?	CLOSED-N32-NO-READ	00320b28,00320b48	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00353228	a2	?	CLOSED-N32-NO-READ	00302490	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00353228	a3	?	CLOSED-N32-NO-READ	00302490	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00353278	a1	?	CLOSED-N32-NO-READ	00302490	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00353278	a2	?	CLOSED-N32-NO-READ	00302490	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00353278	a3	?	CLOSED-N32-NO-READ	00302490	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003696c8	a2	?	CLOSED-N32-NO-READ	0030dbd0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003696c8	a3	?	CLOSED-N32-NO-READ	0030dbd0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003698a0	a2	?	CLOSED-N32-NO-READ	0030dbd0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003698a0	a3	?	CLOSED-N32-NO-READ	0030dbd0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00377458	a3	?	CLOSED-N32-NO-READ	002f4a08	Checked against generated twin: f_00377458 never references a3; its only indirect calls are the renderer viewport getter slots with this in a0; argreads ? due indirect calls.
+003b8de8	a1	?	CLOSED-N32-NO-READ	003b96b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003b8de8	a2	?	CLOSED-N32-NO-READ	003b96b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003b8de8	a3	?	CLOSED-N32-NO-READ	003b96b8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003d1e80	a0	READ	CLOSED-N32-NO-READ	003d4f10	NO-READ: twin f_003d1e80 (PATH_ServiceQueues) overwrites a0 from the queue slot table at 0x003d1f48 before its only read at 0x003d1ec4 (entry jumps to 0x003d1f20 and returns without touching a0 when no slot is present); scanner READ follows the dispatcher loop without the kill.
+003d1e80	a1	?	CLOSED-N32-NO-READ	003d4f10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003dd310	a2	?	CLOSED-N32-NO-READ	003e0170	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003dd310	a3	?	CLOSED-N32-NO-READ	003e0170	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003dd5a0	a3	?	CLOSED-N32-NO-READ	003e0270	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003dfed0	a3	?	CLOSED-N32-NO-READ	003e0170	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e0270	a2	?	CLOSED-N32-NO-READ	003e0170	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e0270	a3	?	CLOSED-N32-NO-READ	003e0170	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e03d0	a3	?	CLOSED-N32-NO-READ	003e0170,003e0270	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e49b8	a0	?	CLOSED-N32-NO-READ	003e4a10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e49b8	a1	?	CLOSED-N32-NO-READ	003e4a10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e49b8	a2	?	CLOSED-N32-NO-READ	003e4a10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e49b8	a3	?	CLOSED-N32-NO-READ	003e4a10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e6448	a3	?	CLOSED-N32-NO-READ	002558c0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003e6574	a3	?	CLOSED-N32-NO-READ	002fbcb8,002fc0d0,002fc420,002fe2c0,003000a8,00302490,00303ba0,00372198,00372348,003e6188	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003f3cc0	a3	?	CLOSED-N32-NO-READ	00256038	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003ff390	a2	READ	CLOSED-N32-NO-READ	00400190	NO-READ: scanner READ descends from libpad_SendActDma 0x003ff390 into scePrintf 0x00425c60 variadic save-area spill (0x00425c8c/0x00425c90); the busy-path string at 0x00497888 'libpad: sceSifSetDma faild\n' has no conversions, and the normal path overwrites a2/a3 before use; a2 is never consumed.
+003ff390	a3	READ	CLOSED-N32-NO-READ	00400190	NO-READ: scanner READ descends from libpad_SendActDma 0x003ff390 into scePrintf 0x00425c60 variadic save-area spill (0x00425c8c/0x00425c90); the busy-path string at 0x00497888 'libpad: sceSifSetDma faild\n' has no conversions, and the normal path overwrites a2/a3 before use; a3 is never consumed.
+003ff5e8	a1	?	CLOSED-N32-NO-READ	003ff4a8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003ff5e8	a3	?	CLOSED-N32-NO-READ	003ff4a8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003ff9a8	a2	?	CLOSED-N32-NO-READ	00400190	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+003ff9a8	a3	?	CLOSED-N32-NO-READ	00400190	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0040db58	a3	?	CLOSED-N32-NO-READ	0040d610	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0040f878	a3	?	CLOSED-N32-NO-READ	0040d610,0040d8d0,0040da10	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00410f48	a0	?	CLOSED-N32-NO-READ	00412d08,00412d88	NO-READ: twin f_00410f48 (__throw) never reads incoming a0; its entry calls get_eh_context 0x004104b8 -> eh_context_static 0x004104e0 (no arguments used), then overwrites a1/a2/a3/a0 before the next use; argreads ? due the indirect hook call.
+00410f48	a1	?	CLOSED-N32-NO-READ	00412d08,00412d88	NO-READ: twin f_00410f48 (__throw) never reads incoming a1; its entry calls get_eh_context 0x004104b8 -> eh_context_static 0x004104e0 (no arguments used), then overwrites a1/a2/a3/a0 before the next use; argreads ? due the indirect hook call.
+00410f48	a2	?	CLOSED-N32-NO-READ	00412d08,00412d88	NO-READ: twin f_00410f48 (__throw) never reads incoming a2; its entry calls get_eh_context 0x004104b8 -> eh_context_static 0x004104e0 (no arguments used), then overwrites a1/a2/a3/a0 before the next use; argreads ? due the indirect hook call.
+00410f48	a3	?	CLOSED-N32-NO-READ	00412d08,00412d88	NO-READ: twin f_00410f48 (__throw) never reads incoming a3; its entry calls get_eh_context 0x004104b8 -> eh_context_static 0x004104e0 (no arguments used), then overwrites a1/a2/a3/a0 before the next use; argreads ? due the indirect hook call.
+00412998	a3	READ	CLOSED-N32-NO-READ	00412d08,00412d88	NO-READ: twin f_00412998 (__cp_push_exception) never reads incoming a3; scanner READ descends through __eh_alloc 0x004128e0 -> malloc 0x004188c0 into _malloc_r 0x0041dbf8 where the only a3 read at 0x0041dd30 is an unreachable dead arm behind the constant-true branch at 0x0041dd28.
+00412d08	a0	?	CLOSED-N32-NO-READ	00412d08	NO-READ: twin f_00412d08 uses only s-registers; its type-info getter 0x001406c0 ignores arguments, __throw 0x00410f48 ignores a0, and __cp_push_exception receives a0=s0 explicitly; argreads ? due the indirect getter/call chain.
+00412d08	a2	?	CLOSED-N32-NO-READ	00412d08	NO-READ: twin f_00412d08 overwrites a2 with 0x00415120 before __cp_push_exception and never reads incoming a2; argreads ? due the indirect getter/tail chain.
+00412d08	a3	READ	CLOSED-N32-NO-READ	00412d08	NO-READ: twin f_f_00412d08 never reads incoming a3; scanner READ descends through __cp_push_exception 0x00412998 -> __eh_alloc 0x004128e0 -> malloc 0x004188c0 into _malloc_r 0x0041dbf8 where the only a3 read at 0x0041dd30 is an unreachable dead arm behind the constant-true branch at 0x0041dd28.
+00412d4c	a0	?	CLOSED-N32-NO-READ	00412d08	NO-READ: twin f_00412d4c never references a0; its only tail jump 0x00412d10 sets ra and calls __throw 0x00410f48, whose entry get_eh_context chain takes no arguments and which overwrites a0..a3 before use; argreads ? due the indirect tail.
+00412d4c	a2	?	CLOSED-N32-NO-READ	00412d08	NO-READ: twin f_00412d4c never references a2; its only tail jump 0x00412d10 sets ra and calls __throw 0x00410f48, whose entry get_eh_context chain takes no arguments and which overwrites a0..a3 before use; argreads ? due the indirect tail.
+00412d4c	a3	READ	CLOSED-N32-NO-READ	00412d08	NO-READ: twin f_00412d4c never references a3; its tail jump 0x00412d10 enters the throw handler whose only a3 read comes through __cp_push_exception 0x00412998 -> __eh_alloc 0x004128e0 -> malloc 0x004188c0 -> _malloc_r 0x0041dbf8 dead arm at 0x0041dd30 behind the constant-true branch at 0x0041dd28; __throw ignores incoming a0..a3.
+00412d88	a0	?	CLOSED-N32-NO-READ	00412d88	NO-READ: twin f_00412d88 uses only s-registers; its type-info getter 0x001406c0 ignores arguments, __throw 0x00410f48 ignores a0, and __cp_push_exception receives a0=s0 explicitly; argreads ? due the indirect getter/call chain.
+00412d88	a2	?	CLOSED-N32-NO-READ	00412d88	NO-READ: twin f_00412d88 overwrites a2 with 0x00415088 before __cp_push_exception and never reads incoming a2; argreads ? due the indirect getter/tail chain.
+00412d88	a3	READ	CLOSED-N32-NO-READ	00412d88	NO-READ: twin f_f_00412d88 never reads incoming a3; scanner READ descends through __cp_push_exception 0x00412998 -> __eh_alloc 0x004128e0 -> malloc 0x004188c0 into _malloc_r 0x0041dbf8 where the only a3 read at 0x0041dd30 is an unreachable dead arm behind the constant-true branch at 0x0041dd28.
+00412dcc	a0	?	CLOSED-N32-NO-READ	00412d88	NO-READ: twin f_00412dcc never references a0; its only tail jump 0x00412d90 sets ra and calls __throw 0x00410f48, whose entry get_eh_context chain takes no arguments and which overwrites a0..a3 before use; argreads ? due the indirect tail.
+00412dcc	a2	?	CLOSED-N32-NO-READ	00412d88	NO-READ: twin f_00412dcc never references a2; its only tail jump 0x00412d90 sets ra and calls __throw 0x00410f48, whose entry get_eh_context chain takes no arguments and which overwrites a0..a3 before use; argreads ? due the indirect tail.
+00412dcc	a3	?	CLOSED-N32-NO-READ	00412d88	NO-READ: twin f_00412dcc never references a3; its only tail jump 0x00412d90 sets ra and calls __throw 0x00410f48, whose entry get_eh_context chain takes no arguments and which overwrites a0..a3 before use; argreads ? due the indirect tail.
+0041605c	a3	?	CLOSED-N32-NO-READ	00317690,00317710,0031d3a8,0031d4d0	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+004165a8	a2	?	CLOSED-N32-NO-READ	003e0270,00414230	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+004165a8	a3	?	CLOSED-N32-NO-READ	003e0270,00414230	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+004166f4	a2	?	CLOSED-N32-NO-READ	003e0270	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00416810	a1	?	CLOSED-N32-NO-READ	002d23e8,00317690,00317710,00414230	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00416810	a2	?	CLOSED-N32-NO-READ	002d23e8,00317690,00317710,00414230	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00418790	a3	?	CLOSED-N32-NO-READ	00414338	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+004188c0	a2	?	CLOSED-N32-NO-READ	00414338	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+004188c0	a3	READ	CLOSED-N32-NO-READ	00414338	NO-READ: twin f_004188c0 (malloc) never reads incoming a3; scanner READ descends through (direct) into _malloc_r 0x0041dbf8 where the only a3 read at 0x0041dd30 is an unreachable dead arm behind the constant-true branch at 0x0041dd28.
+00424698	a2	?	CLOSED-N32-NO-READ	003ff390	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00424698	a3	?	CLOSED-N32-NO-READ	003ff390	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00425638	a2	?	CLOSED-N32-NO-READ	00425c60	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00425638	a3	?	CLOSED-N32-NO-READ	00425c60	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+00425c60	a1	READ	CLOSED-N32-NO-READ	003ff390,003ff4a8	NO-READ: scePrintf 0x00425c60 stores a1/a2/a3 into the variadic register save area at sp+0x78/0x80/0x88 for libkernl_vprintf; the libpad_SendActDma 0x003ff390 busy message and scePadInit 0x003ff4a8 mismatch message have no format conversions, and the detail format's four varargs (a1=4, a2=0, a3=model, t0=low) are all forwarded by the typed call; a1 is never consumed.
+00425c60	a2	READ	CLOSED-N32-NO-READ	003ff390	NO-READ: scePrintf 0x00425c60 stores a1/a2/a3 into the variadic register save area for libkernl_vprintf; the libpad_SendActDma 0x003ff390 busy message at 0x00497888 has no conversions; a2 is never consumed.
+00425c60	a3	READ	CLOSED-N32-NO-READ	003ff390,003ff4a8	NO-READ: scePrintf 0x00425c60 stores a1/a2/a3 into the variadic register save area for libkernl_vprintf; the libpad_SendActDma 0x003ff390 busy message and scePadInit 0x003ff4a8 mismatch message have no format conversions, and the detail format's a3=model is forwarded by the typed call; a3 is never consumed.
+00426b48	a3	?	CLOSED-N32-NO-READ	003ff4a8	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+0042c300	a3	?	CLOSED-N32-NO-READ	00100008	Checked against generated twin: never reads this lane before overwriting it and its callee chain reads no argument on it; argreads ? due loops/indirect calls.
+01f44000	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44000	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44000	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44000	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44010	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44010	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44010	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44010	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44020	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44020	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44020	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44020	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44030	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44030	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44030	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44030	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44040	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44040	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44040	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44040	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44050	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44050	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44050	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44050	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44060	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44060	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44060	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44060	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44070	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44070	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44070	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44070	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44080	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44080	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44080	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44080	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44090	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44090	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44090	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44090	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440a0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440a0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440a0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440a0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440b0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440b0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440b0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440b0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440c0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440c0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440c0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440c0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440d0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440d0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440d0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440d0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440e0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440e0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440e0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440e0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440f0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440f0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440f0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f440f0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44200	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44200	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44200	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44200	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44210	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44210	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44210	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44210	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44220	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44220	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44220	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44220	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44230	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44230	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44230	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44230	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44240	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44240	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44240	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44240	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44250	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44250	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44250	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44250	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44260	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44260	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44260	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44260	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44270	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44270	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44270	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44270	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44280	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44280	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44280	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44280	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44290	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44290	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44290	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f44290	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442a0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442a0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442a0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442a0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442b0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442b0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442b0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442b0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442c0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442c0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442c0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442c0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442d0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442d0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442d0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442d0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442e0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442e0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442e0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442e0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442f0	a0	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442f0	a1	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442f0	a2	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.
+01f442f0	a3	?	CLOSED-N32-FIXTURE-TARGET	003e49b8	Synthetic fixture target used for virtual slots/stand-ins in misc boundary fixtures; not a real game function.

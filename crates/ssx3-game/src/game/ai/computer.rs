@@ -833,29 +833,8 @@ pub(crate) fn rider_add_boost_finish(c: &mut Cpu, frame: &Frame) {
     frame.close(c);
 }
 
-/// `__builtin_delete` (operator delete, 0x317e50): the destructors call it
-/// through the function table.
-pub(crate) const DELETE: u32 = 0x0031_7e50;
-
 // ---------------------------------------------------------------------------
 // Destructors sharing the `if (flags & 1) delete this` shape.
-
-/// `if (flags & 1) operator delete(this)` — the four destructors below.
-pub(crate) fn delete_if_flag(c: &mut Cpu, ret: u32) -> Flow {
-    c.cycles += 4;
-    let frame = Frame::open(c, 0x10);
-    c.g[A1][0] = c.g[A1][0] & 0x1;
-    let free = c.g[A1][0] != 0;
-    frame.save_ra(c, 0);
-    if free {
-        c.cycles += 2;
-        call_ptr(c, DELETE, ret)?;
-    }
-    c.cycles += 3;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Rider, AI, flags, BE singletons.

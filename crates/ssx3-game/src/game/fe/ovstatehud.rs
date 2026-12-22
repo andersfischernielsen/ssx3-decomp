@@ -13473,37 +13473,12 @@ pub fn c_ov_state_hud1p_update(c: &mut Cpu) {
     })
 }
 
-pub(crate) mod renderer {
-
-    pub const STATE: u32 = 0xe84;
-
-    pub const VTABLE: u32 = 0x10d8;
-}
+pub(crate) mod renderer {}
 
 pub(crate) mod load_indicator {}
 
 // ---------------------------------------------------------------------------
 // Shared register-level helpers.
-
-/// `gp + off` (a global).
-#[inline(always)]
-pub(crate) fn oc224_gp(c: &Cpu, off: i32) -> u32 {
-    (c.g[GP][0] as u32).wrapping_add(off as u32)
-}
-
-/// `ldl/ldr reg, a` (an unaligned doubleword load).
-#[inline(always)]
-pub(crate) fn oc224_ld_u(c: &mut Cpu, reg: usize, a: u32) {
-    c.ldl(reg, a.wrapping_add(7));
-    c.ldr(reg, a);
-}
-
-/// `sdl/sdr reg, a` (an unaligned doubleword store).
-#[inline(always)]
-pub(crate) fn oc224_sd_u(c: &mut Cpu, reg: usize, a: u32) {
-    c.sdl(reg, a.wrapping_add(7));
-    c.sdr(reg, a);
-}
 
 pub(crate) mod hud_text {
 
@@ -21149,11 +21124,6 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::fakes::covered;
-
-    /// `gp + off` on the test machine.
-    pub(crate) fn gpa(off: i32) -> u32 {
-        GAME_GP.wrapping_add(off as u32)
-    }
 
     /// A guest function that returns `*(u32*)a0` (`lw v0, 0(a0); jr ra`):
     /// a real vtable target for results a fake cannot give (negative

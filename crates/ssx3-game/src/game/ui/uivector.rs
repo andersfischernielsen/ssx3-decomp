@@ -5,8 +5,6 @@ use crate::call::guest;
 
 pub(crate) use crate::game::object::railmodifier::reset_vtable_and_delete;
 
-pub(crate) use crate::game::wscript::wscriptman::p;
-
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -38,12 +36,6 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Field offsets.
-
-/// The low 32 bits of a register (a pointer).
-#[inline(always)]
-pub(crate) fn r(c: &Cpu, reg: usize) -> u32 {
-    c.g[reg][0] as u32
-}
 
 // ---------------------------------------------------------------------------
 // UI widget flags.
@@ -263,10 +255,8 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
 
-    use crate::difftest::scramble;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     pub(crate) use crate::game::object::railmodifier::tests::destructor_setup;
 
@@ -274,14 +264,6 @@ pub(crate) mod tests {
 
     // -----------------------------------------------------------------------
     // 0x3a54b8 UIPair_dtor / 0x3a5658 UIListBox_dtor / 0x3a5da8 UIText_dtor.
-
-    /// A fixture with `gp` set to the game's value and scrambled registers.
-    pub(crate) fn start(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x2545_f491_4f6c_dd1d ^ (seed as u64) << 4 ^ salt);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        r
-    }
 
     // -------------------------------------------------------------- UI flags
 

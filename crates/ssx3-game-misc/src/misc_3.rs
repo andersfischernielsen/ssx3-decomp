@@ -1,0 +1,1063 @@
+//! `src/misc.cpp`, native (cluster n32, list `list-n32-misc-misc-3`): the lens-flare sun
+//! sprite, the per-tick PATH voice service, the interrupt-disable leaf and the two held bodies.
+//!
+//! Guest objects stay in guest RAM where the register-level code reads them, through named
+//! offsets: the lens FX, the viewport, the renderer (`*(gp + 0x2a90)`, its method table at
+//! `+0x10d8`, render-state stack pointer at `+0xe84` and texture table at `+0xf50`), the PATH
+//! player state (pointer at `0x44f420`, mode byte `0x44f434`, time `0x44f438`) and its 24 voice
+//! slots. Calls into code that is still register-level (the world-painter sun getters, the
+//! renderer's virtual slots, the PATH fades and platform streams, the track helpers, the
+//! flare-set draw) stay `gcall`s by address, so the call logs match the old bodies'. The
+//! renderer's virtual slots use their real implementations' addresses (`0x3765b8` push view,
+//! `0x377458` view setup, `0x3956e8` push matrix, `0x395c38` load matrix, `0x377cf0` DrawSprite3D,
+//! `0x395730` pop matrix, `0x376768` pop view). `LensFX_DrawSun` fills its position, size, UV and
+//! colour vectors on a one-call stack bridge and lends them to DrawSprite3D; the render-state
+//! stack record (20 bytes, possibly 4-byte aligned) is copied and patched at its real guest
+//! addresses with the old unaligned load/store pairs. `PATH_UpdateTracks` keeps the old register
+//! ordering across calls: the state pointer is re-read after every voice, the voice fields are
+//! re-read at each step, and the 64-bit sign-extended compares keep their exact widths.
+//!
+//! Floats: `LensFX_DrawSun` uses [`FpuF32`] for the alpha multiply, the size == 1.0 compare and
+//! the alpha <= 0.0 visibility test, in the old operation order; the flat-width host adjustment
+//! (`ssx3_core::view::flat_width`, a no-op at 4:3/headless) scales the first size word as the old
+//! body did. `DIntr` masks COP0 Status with EIE and repeats `di`/status read until EIE clears
+//! (the event check is kept at the loop back edge, though `di` always clears EIE).
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and callee-saved spills, event
+//! back-edge delivery timing (native code charges no cycles, so the 60 Hz fixtures never make an
+//! event due), and stale argument registers for callees that ignore them. Kernel services: none.
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
+//! read back / passed on by the caller; the old register-level bodies stay in `ssx3-game`):
+//!
+//! - `HUD_DrawSpeedometer` (0x002200c0): the 0x3d0-byte frame receives legacy callee outputs:
+//!   `HUD_GetElemPos` (0x001e91f8) writes the 8-byte `elemPos` at frame+0x290..0x297,
+//!   `HUD_GetElemScale` (0x001e9290) the 8-byte `sc` at frame+0x2a0..0x2a7, `HUD_GetElemColor`
+//!   (0x001e91a8) the 16-byte `col` at frame+0x2b0..0x2bf, `Font_MeasureText` (0x00391fb0) the
+//!   16-byte `rect` at frame+0x2c0..0x2cf (read at +0x2c8/+0x2cc for the label size),
+//!   `HUD_AlignElemPos` (0x001f10f8) the 8-byte `drawPos` at frame+0x2d0..0x2d7 through its
+//!   out-pointer, and legacy `sprintf` (0x00417828) the 8-byte `buf` number string at
+//!   frame+0x2f0..0x2f7 read back by `strlen` and the font draws. Exact frontier:
+//!   frame+0x290..0x297, frame+0x2a0..0x2a7, frame+0x2b0..0x2bf, frame+0x2c0..0x2cf,
+//!   frame+0x2d0..0x2d7 and frame+0x2f0..0x2f7.
+//! - `StreamFile_GetChunk` (0x003e12e0): legacy `StreamFile_Validate` (0x003dfbd0) writes the
+//!   4-byte stream manager pointer at frame+0x00..0x03 and the 4-byte tap/handle pointer at
+//!   frame+0x04..0x07 through its two out-pointers; both are read back, the manager is passed to
+//!   the mutex lock/unlock calls and the handle is passed on to `EA_MUTEX_*` and used for the
+//!   ring fields. Exact frontier: frame+0x00..frame+0x07.
+
+use crate::abi::{arg, arg64, ret, set_ret};
+use crate::call::{gcall, Unwound};
+use crate::events::{deliver_event_here, event_due};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Guest data and layouts. ------------------------------------------------------------------
+
+/// `gp` base the game runs with.
+const GP_BASE: u32 = 0x004a_30f0;
+
+const NO_ARGS: [u32; 0] = [];
+
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+/// Call `target` with `args`, returning its whole 64-bit `v0`.
+fn call_u64(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
+    gcall(c, target, args)?;
+    Ok(c.g[V0][0])
+}
+
+/// A one-call stack buffer bridge: `bytes` below `sp`, 16-byte aligned, restored on success.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(buffer);
+    let result = f(c, buffer);
+    if result.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    result
+}
+
+// --- LensFX_DrawSun (0x002f4a08). --------------------------------------------------------------
+
+/// LensFX fields.
+const FX_VISIBLE: u32 = 0x2c;
+const FX_SUN_X: u32 = 0x1f0;
+const FX_SUN_Y: u32 = 0x1f4;
+const FX_INTENSITY: u32 = 0x204;
+
+/// WorldPainter sun getters and LensFX_DrawFlareSet.
+const SUN_RED: u32 = 0x002e_e100;
+const SUN_GREEN: u32 = 0x002e_e148;
+const SUN_BLUE: u32 = 0x002e_e190;
+const SUN_INTENSITY: u32 = 0x002e_e1d8;
+const SUN_SIZE: u32 = 0x002e_e2b0;
+const SUN_TEXTURE: u32 = 0x002e_e220;
+const DRAW_FLARE_SET: u32 = 0x002f_4690;
+
+/// Renderer fields (`*(gp + 0x2a90)`).
+const RENDERER_GP: u32 = 0x2a90;
+const RENDER_STATE: u32 = 0xe84;
+const RENDER_VTABLE: u32 = 0x10d8;
+const RENDER_TEX_TABLE: u32 = 0xf50;
+const RENDER_TEX_BIAS: u32 = 0x33;
+const DEFAULT_RENDER_STATE: u32 = 0x0050_1420;
+const STATE_RECORD_BYTES: u32 = 0x14;
+
+/// Renderer method-table byte offsets.
+const SLOT_PUSH_VIEW: u32 = 0xa8;
+const SLOT_POP_VIEW: u32 = 0xb0;
+const SLOT_VIEW_SETUP: u32 = 0xd0;
+const SLOT_PUSH_MATRIX: u32 = 0xf8;
+const SLOT_POP_MATRIX: u32 = 0x100;
+const SLOT_LOAD_MATRIX: u32 = 0x110;
+const SLOT_DRAW_SPRITE: u32 = 0x270;
+const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
+
+const SIZE_320: u32 = 0x43a0_0000;
+
+/// A renderer vtable entry `{i16 delta; i16; u32 fn}` at `vt + slot`.
+fn vslot(c: &mut Cpu, vt: u32, slot: u32) -> (u32, u32) {
+    let delta = c.lh(vt.wrapping_add(slot)) as u32;
+    let target = c.lw(vt.wrapping_add(slot.wrapping_add(4))) as u32;
+    (delta, target)
+}
+
+fn sun_getter(c: &mut Cpu, target: u32, view: u32) -> R<FpuF32> {
+    gcall(c, target, [view])?;
+    Ok(FpuF32(c.f[0]))
+}
+
+/// `void LensFX_DrawSun(LensFX* fx, Viewport* vp, int second_view)` (0x2f4a08): when the sun is
+/// visible, read its colour, intensity, size and texture through the world painter (view 7 for a
+/// nonzero `second_view`, else 6); scale the alpha by the sun and FX intensities, turn a size of
+/// 1.0 into 320.0, and when the alpha is positive push the render state, set the view/matrices,
+/// draw the sun sprite and its flare set, then pop the state.
+pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()> {
+    if c.lhu(fx.wrapping_add(FX_VISIBLE)) != 0 {
+        let view = if second_view == 0 { 6 } else { 7 };
+        let red = sun_getter(c, SUN_RED, view)?;
+        let green = sun_getter(c, SUN_GREEN, view)?;
+        let blue = sun_getter(c, SUN_BLUE, view)?;
+
+        let sun_intensity = sun_getter(c, SUN_INTENSITY, view)?;
+        let fx_intensity = FpuF32(rd32(c, fx.wrapping_add(FX_INTENSITY)));
+        let combined = fx_intensity * sun_intensity;
+        let alpha = FpuF32::ONE * combined;
+
+        let size_got = sun_getter(c, SUN_SIZE, view)?;
+        let tex = gcall(c, SUN_TEXTURE, [view])?;
+        let size = if size_got.eq_s(FpuF32::ONE) {
+            FpuF32(SIZE_320)
+        } else {
+            size_got
+        };
+        if alpha.le(FpuF32::ZERO) {
+            return Ok(());
+        }
+
+        let rend = rd32(c, GP_BASE.wrapping_add(RENDERER_GP));
+        // Push the draw state: copy the 20-byte record to the new top, advance the stack pointer,
+        // then copy the default 2D record over the new top.
+        let st_old = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let rec0 = Addr(st_old).read_u64_unaligned(c);
+        let rec1 = Addr(st_old.wrapping_add(8)).read_u64_unaligned(c);
+        let rec2 = rd32(c, st_old.wrapping_add(0x10));
+        Addr(st_old.wrapping_add(0x14)).write_u64_unaligned(c, rec0);
+        Addr(st_old.wrapping_add(0x1c)).write_u64_unaligned(c, rec1);
+        wr32(c, st_old.wrapping_add(0x24), rec2);
+        let st_reload = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let new_top = st_reload.wrapping_add(STATE_RECORD_BYTES);
+        wr32(c, rend.wrapping_add(RENDER_STATE), new_top);
+        let def0 = Addr(DEFAULT_RENDER_STATE).read_u64_unaligned(c);
+        let def1 = Addr(DEFAULT_RENDER_STATE.wrapping_add(8)).read_u64_unaligned(c);
+        let def2 = rd32(c, DEFAULT_RENDER_STATE.wrapping_add(0x10));
+        Addr(st_reload.wrapping_add(0x14)).write_u64_unaligned(c, def0);
+        Addr(st_reload.wrapping_add(0x1c)).write_u64_unaligned(c, def1);
+        wr32(c, st_reload.wrapping_add(0x24), def2);
+
+        // PushView (slot 0xa8).
+        let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
+        let (delta, target) = vslot(c, vt, SLOT_PUSH_VIEW);
+        gcall(c, target, [rend.wrapping_add(delta)])?;
+
+        // View setup (slot 0xd0): viewport floats in f12..f15 and 0.0/1.0 in f16/f17.
+        let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
+        let vx = FpuF32(rd32(c, vp));
+        let delta = c.lh(vt.wrapping_add(SLOT_VIEW_SETUP)) as u32;
+        let vy = FpuF32(rd32(c, vp.wrapping_add(4)));
+        let vz = FpuF32(rd32(c, vp.wrapping_add(8)));
+        let target = c.lw(vt.wrapping_add(SLOT_VIEW_SETUP.wrapping_add(4))) as u32;
+        let vw = FpuF32(rd32(c, vp.wrapping_add(0xc)));
+        c.f[12] = vx.0;
+        c.f[13] = vy.0;
+        c.f[14] = vz.0;
+        c.f[15] = vw.0;
+        c.f[16] = FpuF32::ZERO.0;
+        c.f[17] = FpuF32::ONE.0;
+        gcall(c, target, [rend.wrapping_add(delta), 1, 0])?;
+
+        // PushMatrix (slot 0xf8) and LoadMatrix(identity) (slot 0x110).
+        let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
+        let (delta, target) = vslot(c, vt, SLOT_PUSH_MATRIX);
+        gcall(c, target, [rend.wrapping_add(delta)])?;
+        let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
+        let (delta, target) = vslot(c, vt, SLOT_LOAD_MATRIX);
+        gcall(c, target, [rend.wrapping_add(delta), IDENTITY_MATRIX])?;
+
+        // Patch the new state record's blend/test fields (each read reloads the state pointer).
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(4));
+        wr32(c, st.wrapping_add(4), (w & 0xffbf_ffff) | 0x0040_0000);
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(4));
+        wr32(c, st.wrapping_add(4), (w & 0xfe7f_ffff) | 0x0100_0000);
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(4));
+        wr32(c, st.wrapping_add(4), w & 0xffcf_ffff);
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(4));
+        wr32(c, st.wrapping_add(4), (w & 0xfff0_0fff) | 0x0001_4000);
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(4));
+        wr32(c, st.wrapping_add(4), w & 0xffff_fffc);
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(8));
+        wr32(c, st.wrapping_add(8), w & 0xe000_03ff);
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(4));
+        wr32(c, st.wrapping_add(4), (w & 0xffff_ff83) | 0x0000_001c);
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let w = rd32(c, st.wrapping_add(8));
+        wr32(c, st.wrapping_add(8), (w & 0xffff_fc1f) | 0x0000_0100);
+
+        // The texture id from the renderer table into the state halfword.
+        let tex_addr = rend.wrapping_add(tex.wrapping_add(RENDER_TEX_BIAS).wrapping_shl(2));
+        let tex_id = rd32(c, tex_addr.wrapping_add(RENDER_TEX_TABLE));
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        c.sh(st.wrapping_add(0x10), tex_id as u64);
+
+        // DrawSprite((x, y, 0, 1), (size, size), (0, 0), (1, 1), colour).
+        with_stack(c, 0x50, |c, buf| -> R<()> {
+            wr32(c, buf, alpha.0);
+            wr32(c, buf.wrapping_add(4), red.0);
+            wr32(c, buf.wrapping_add(8), green.0);
+            wr32(c, buf.wrapping_add(0xc), blue.0);
+
+            let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
+            let delta = c.lh(vt.wrapping_add(SLOT_DRAW_SPRITE)) as u32;
+            let sun_x = FpuF32(rd32(c, fx.wrapping_add(FX_SUN_X)));
+            let sun_y = FpuF32(rd32(c, fx.wrapping_add(FX_SUN_Y)));
+            wr32(c, buf.wrapping_add(0x10), sun_x.0);
+            wr32(c, buf.wrapping_add(0x14), sun_y.0);
+            wr32(c, buf.wrapping_add(0x18), FpuF32::ZERO.0);
+            wr32(c, buf.wrapping_add(0x1c), FpuF32::ONE.0);
+
+            let mut size_x = size.0;
+            let flat = ssx3_core::view::flat_width();
+            if flat != 1.0 {
+                size_x = (f32::from_bits(size_x) * flat).to_bits();
+            }
+            wr32(c, buf.wrapping_add(0x20), size_x);
+            wr32(c, buf.wrapping_add(0x24), size.0);
+            wr32(c, buf.wrapping_add(0x30), FpuF32::ZERO.0);
+            wr32(c, buf.wrapping_add(0x34), FpuF32::ZERO.0);
+            wr32(c, buf.wrapping_add(0x40), FpuF32::ONE.0);
+            wr32(c, buf.wrapping_add(0x44), FpuF32::ONE.0);
+
+            let target = c.lw(vt.wrapping_add(SLOT_DRAW_SPRITE).wrapping_add(4)) as u32;
+            gcall(
+                c,
+                target,
+                [
+                    rend.wrapping_add(delta),
+                    buf.wrapping_add(0x10),
+                    buf.wrapping_add(0x20),
+                    buf.wrapping_add(0x30),
+                    buf.wrapping_add(0x40),
+                    buf,
+                ],
+            )?;
+            Ok(())
+        })?;
+
+        gcall(c, DRAW_FLARE_SET, [fx, vp])?;
+
+        // Pop the state; PopMatrix (slot 0x100), PopView (slot 0xb0).
+        let st = rd32(c, rend.wrapping_add(RENDER_STATE));
+        let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
+        wr32(
+            c,
+            rend.wrapping_add(RENDER_STATE),
+            st.wrapping_sub(STATE_RECORD_BYTES),
+        );
+        let (delta, target) = vslot(c, vt, SLOT_POP_MATRIX);
+        gcall(c, target, [rend.wrapping_add(delta)])?;
+        let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
+        let (delta, target) = vslot(c, vt, SLOT_POP_VIEW);
+        gcall(c, target, [rend.wrapping_add(delta)])?;
+    }
+    Ok(())
+}
+
+// --- PATH_UpdateTracks (0x003d4f10). -----------------------------------------------------------
+
+const PATH_STATE: u32 = 0x0044_f420;
+const PATH_MODE: u32 = 0x0044_f434;
+const PATH_TIME: u32 = 0x0044_f438;
+const PATH_TRACKS: u32 = 24;
+const PATH_SLOT0: u32 = 0x58;
+const PATH_TICK_NORMAL: u32 = 0x0c;
+const PATH_TICK_STREAMED: u32 = 0x10;
+
+const TRACK_BUSY: u32 = 0x03;
+const TRACK_VOLUME_FADE: u32 = 0x0d;
+const TRACK_PLAY_STATE: u32 = 0x0e;
+const TRACK_AUX_FADE: u32 = 0x15;
+const TRACK_FADE3: u32 = 0x1d;
+const TRACK_LEAD: u32 = 0x24;
+const TRACK_STREAMED: u32 = 0x2f;
+const TRACK_ACTIVE: u32 = 0x30;
+const TRACK_NODE: u32 = 0x36;
+const TRACK_DEADLINE: u32 = 0x48;
+const TRACK_STOP_AT: u32 = 0x4c;
+const TRACK_HANDLE: u32 = 0x54;
+
+const PATH_SERVICE_QUEUES: u32 = 0x003d_1e80;
+const PATH_VOLUME_FADE: u32 = 0x003d_5a98;
+const PATH_AUX_FADE: u32 = 0x003d_5cc0;
+const PATH_FADE3: u32 = 0x003d_5ee8;
+const PATH_QUEUED_COUNT: u32 = 0x003d_4950;
+const PATH_TRACK_ADVANCE: u32 = 0x003d_3d20;
+const PATH_RELEASE_HOLD: u32 = 0x002a_e9f8;
+const PATH_IS_BUSY: u32 = 0x002a_ebd0;
+const PATH_GET_VOLUME: u32 = 0x002a_f428;
+
+const TRACK_LOOP_HEAD: u32 = 0x003d_4f90;
+const DRAIN_LOOP_HEAD: u32 = 0x003d_50e0;
+
+/// One idle PATH voice slot `idx` at `t` (the inlined `path_update_track` of the old body).
+fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, half: u64) -> R<()> {
+    let lead = c.lw(t.wrapping_add(TRACK_LEAD));
+    let time = c.lw(PATH_TIME);
+    let mut s1 = sx((time as u32).wrapping_add(lead as u32));
+    let node = c.lh(t.wrapping_add(TRACK_NODE)) as i64;
+    let active = if node >= 0 {
+        c.lw(t.wrapping_add(TRACK_ACTIVE)) != 0
+    } else {
+        false
+    };
+    if active {
+        if (c.lb(t.wrapping_add(TRACK_VOLUME_FADE)) as i64) >= 0 {
+            gcall(c, PATH_VOLUME_FADE, [t])?;
+        }
+        if (c.lb(t.wrapping_add(TRACK_AUX_FADE)) as i64) >= 0 {
+            gcall(c, PATH_AUX_FADE, [t])?;
+        }
+        if (c.lb(t.wrapping_add(TRACK_FADE3)) as i64) >= 0 {
+            gcall(c, PATH_FADE3, [t])?;
+        }
+    }
+    let track_streamed = c.lbu(t.wrapping_add(TRACK_STREAMED)) != 0;
+    if track_streamed != streamed {
+        return Ok(());
+    }
+    if !active {
+        return Ok(());
+    }
+
+    let stop_at = c.lw(t.wrapping_add(TRACK_STOP_AT));
+    let now = c.lw(PATH_TIME);
+    if stop_at != 0 {
+        let sum = sx((now as u32).wrapping_add(half as u32));
+        if sum < stop_at {
+            return Ok(());
+        }
+        let handle = c.lw(t.wrapping_add(TRACK_HANDLE)) as u32;
+        gcall(c, PATH_RELEASE_HOLD, [handle, 0])?;
+        wr32(c, t.wrapping_add(TRACK_STOP_AT), 0);
+        return Ok(());
+    }
+
+    let handle = c.lw(t.wrapping_add(TRACK_HANDLE)) as u32;
+    if call_u64(c, PATH_IS_BUSY, &[handle])? == 0 {
+        return Ok(());
+    }
+    let queued = call_u64(c, PATH_QUEUED_COUNT, &[t])?;
+    let deadline = c.lw(t.wrapping_add(TRACK_DEADLINE));
+    s1 = sx((s1 as u32).wrapping_add(tick as u32));
+    let not_yet = if deadline != 0 {
+        s1 < deadline
+    } else {
+        let lead_now = c.lw(t.wrapping_add(TRACK_LEAD));
+        (lead_now as i64) < (queued as i64)
+    };
+    if not_yet {
+        return Ok(());
+    }
+    if c.lb(t.wrapping_add(TRACK_PLAY_STATE)) == 0 {
+        let handle = c.lw(t.wrapping_add(TRACK_HANDLE)) as u32;
+        if call_u64(c, PATH_GET_VOLUME, &[handle])? == 0 {
+            c.sb(t.wrapping_add(TRACK_PLAY_STATE), u64::MAX);
+        }
+    }
+    gcall(c, PATH_TRACK_ADVANCE, [idx])?;
+    Ok(())
+}
+
+/// `void PATH_UpdateTracks(void)` (0x3d4f10): the per-tick service of the PATH interactive-music
+/// player. Unless in streamed (`'B'`) mode, service the event queues first. For each of the 24
+/// track slots that is in use and idle run its active fades, then (matching the track's streamed
+/// flag and active state) stop a voice whose stop time has come, or advance a playing voice once
+/// its queue runs low. Finally (normal mode) drain the event queues. Returns the old body's final
+/// `v0`: the last state pointer in streamed mode, else 0 (the last empty queue-service answer).
+pub fn path_update_tracks(c: &mut Cpu) -> R<u64> {
+    let streamed = c.lbu(PATH_MODE) == 0x42;
+    let state = c.lw(PATH_STATE);
+    let tick_off = if streamed {
+        PATH_TICK_STREAMED
+    } else {
+        PATH_TICK_NORMAL
+    };
+    let tick = c.lw((state as u32).wrapping_add(tick_off));
+    if !streamed {
+        let _ = call_u64(c, PATH_SERVICE_QUEUES, &NO_ARGS)?;
+    }
+    let half = sx((tick as u32) >> 1);
+    let mut i: u32 = 0;
+    let mut state_ptr = c.lw(PATH_STATE);
+    let mut final_state = state_ptr;
+    let _ = final_state;
+    loop {
+        let slot_addr = (state_ptr as u32)
+            .wrapping_add(i.wrapping_shl(2))
+            .wrapping_add(PATH_SLOT0);
+        let t = c.lw(slot_addr);
+        if t != 0 {
+            let t32 = t as u32;
+            if c.lbu(t32.wrapping_add(TRACK_BUSY)) == 0 {
+                path_update_track(c, t32, i, streamed, tick, half)?;
+            }
+        }
+        i = i.wrapping_add(1);
+        let more = i < PATH_TRACKS;
+        state_ptr = c.lw(PATH_STATE);
+        final_state = state_ptr;
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, TRACK_LOOP_HEAD);
+        }
+    }
+    if !streamed {
+        loop {
+            let r = call_u64(c, PATH_SERVICE_QUEUES, &NO_ARGS)?;
+            if r == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, DRAIN_LOOP_HEAD);
+            }
+        }
+        Ok(0)
+    } else {
+        Ok(final_state)
+    }
+}
+
+// --- DIntr (0x0042c078). -----------------------------------------------------------------------
+
+/// COP0 Status bit EIE (interrupts enabled).
+const STATUS_EIE: u32 = 0x0001_0000;
+
+/// `int DIntr(void)` (0x42c078): disable interrupts; returns 1 when Status.EIE was set. The
+/// `di`/status loop repeats until EIE reads clear (the event check stays at its old loop head).
+pub fn d_intr(c: &mut Cpu) -> u32 {
+    let status = c.cop0[12];
+    let was_on = status & STATUS_EIE != 0;
+    if was_on {
+        loop {
+            c.di();
+            if c.cop0[12] & STATUS_EIE == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x0042_c090);
+            }
+        }
+        1
+    } else {
+        0
+    }
+}
+
+// --- Register adapters. ------------------------------------------------------------------------
+
+fn a_lens_fx_draw_sun(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lens_fx_draw_sun(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
+fn a_path_update_tracks(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = path_update_tracks(c) {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
+fn a_d_intr(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = d_intr(c);
+    set_ret(c, v);
+    c.g[RA][0] = ra;
+    ret(c);
+}
+
+/// The replacements of this unit: (address, adapter, name). `HUD_DrawSpeedometer` and
+/// `StreamFile_GetChunk` are held out under Rule 4 (see the module header).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x002f_4a08, a_lens_fx_draw_sun, "LensFX_DrawSun"),
+    (0x003d_4f10, a_path_update_tracks, "PATH_UpdateTracks"),
+    (0x0042_c078, a_d_intr, "DIntr"),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use std::ptr::addr_of_mut;
+
+    /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_3`).
+    const GATE: u32 = DATA + 0x4930;
+    const MAGIC: u32 = 0x5e32_0024;
+    /// Private fixture range: `DATA + 0x174_0000 .. DATA + 0x178_0000`.
+    const F: u32 = DATA + 0x174_0000;
+
+    // --- Shared fixture and fakes. -------------------------------------------------------------
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(
+                        hook(
+                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            $name,
+                            prev_cell($name),
+                        );
+                    )*
+                });
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    // LensFX fixture layout.
+    const JRN: u32 = F + 0x0000;
+    const SUN_CFG: u32 = F + 0x0400;
+    const REND: u32 = F + 0x1000;
+    const RVT: u32 = F + 0x4000;
+    const REND_STATE: u32 = F + 0x5000;
+    const FX: u32 = F + 0x6000;
+    const VP: u32 = F + 0x6100;
+
+    const PUSH_VIEW_ADDR: u32 = 0x0037_65b8;
+    const POP_VIEW_ADDR: u32 = 0x0037_6768;
+    const VIEW_SETUP_ADDR: u32 = 0x0037_7458;
+    const PUSH_MATRIX_ADDR: u32 = 0x0039_56e8;
+    const POP_MATRIX_ADDR: u32 = 0x0039_5730;
+    const LOAD_MATRIX_ADDR: u32 = 0x0039_5c38;
+    const DRAW_SPRITE_ADDR: u32 = 0x0037_7cf0;
+
+    const LENS_ENTRY: u32 = 0x002f_4a08;
+
+    fn lens_cfg(c: &mut Cpu, view: u32, off: u32) -> u32 {
+        let idx = if view == 7 { 1 } else { 0 };
+        c.bus.read32(SUN_CFG + idx * 0x20 + off)
+    }
+
+    gated_fakes! {
+        fake_sun_red s09 OVERRIDE_002EE100 f_002ee100__generated |c| {
+            let view = c.g[A0][0] as u32;
+            c.f[0] = lens_cfg(c, view, 0x00);
+            answer(c, 0);
+        };
+        fake_sun_green s09 OVERRIDE_002EE148 f_002ee148__generated |c| {
+            let view = c.g[A0][0] as u32;
+            c.f[0] = lens_cfg(c, view, 0x04);
+            answer(c, 0);
+        };
+        fake_sun_blue s09 OVERRIDE_002EE190 f_002ee190__generated |c| {
+            let view = c.g[A0][0] as u32;
+            c.f[0] = lens_cfg(c, view, 0x08);
+            answer(c, 0);
+        };
+        fake_sun_intensity s09 OVERRIDE_002EE1D8 f_002ee1d8__generated |c| {
+            let view = c.g[A0][0] as u32;
+            c.f[0] = lens_cfg(c, view, 0x0c);
+            answer(c, 0);
+        };
+        fake_sun_size s09 OVERRIDE_002EE2B0 f_002ee2b0__generated |c| {
+            let view = c.g[A0][0] as u32;
+            c.f[0] = lens_cfg(c, view, 0x10);
+            answer(c, 0);
+        };
+        fake_sun_texture s09 OVERRIDE_002EE220 f_002ee220__generated |c| {
+            let view = c.g[A0][0] as u32;
+            let tex = lens_cfg(c, view, 0x14);
+            answer(c, tex);
+        };
+        fake_draw_flare_set s09 OVERRIDE_002F4690 f_002f4690__generated |c| {
+            answer(c, 0);
+        };
+        fake_push_view s12 OVERRIDE_003765B8 f_003765b8__generated |c| {
+            answer(c, 0);
+        };
+        fake_pop_view s12 OVERRIDE_00376768 f_00376768__generated |c| {
+            answer(c, 0);
+        };
+        fake_view_setup s12 OVERRIDE_00377458 f_00377458__generated |c| {
+            for i in 0..6u32 {
+                c.bus.write32(JRN + 4 * i, c.f[12 + i as usize]);
+            }
+            answer(c, 0);
+        };
+        fake_push_matrix s13 OVERRIDE_003956E8 f_003956e8__generated |c| {
+            answer(c, 0);
+        };
+        fake_pop_matrix s13 OVERRIDE_00395730 f_00395730__generated |c| {
+            answer(c, 0);
+        };
+        fake_load_matrix s13 OVERRIDE_00395C38 f_00395c38__generated |c| {
+            answer(c, 0);
+        };
+        fake_draw_sprite s12 OVERRIDE_00377CF0 f_00377cf0__generated |c| {
+            let pos = c.g[A1][0] as u32;
+            let size = c.g[A2][0] as u32;
+            let uv0 = c.g[A3][0] as u32;
+            let uv1 = c.g[T0][0] as u32;
+            let col = c.g[T1][0] as u32;
+            let base = JRN + 0x20;
+            for w in 0..4u32 {
+                let v = c.bus.read32(pos.wrapping_add(4 * w));
+                c.bus.write32(base + 4 * w, v);
+            }
+            for w in 0..2u32 {
+                let v = c.bus.read32(size.wrapping_add(4 * w));
+                c.bus.write32(base + 0x10 + 4 * w, v);
+                let v = c.bus.read32(uv0.wrapping_add(4 * w));
+                c.bus.write32(base + 0x18 + 4 * w, v);
+                let v = c.bus.read32(uv1.wrapping_add(4 * w));
+                c.bus.write32(base + 0x20 + 4 * w, v);
+            }
+            for w in 0..4u32 {
+                let v = c.bus.read32(col.wrapping_add(4 * w));
+                c.bus.write32(base + 0x28 + 4 * w, v);
+            }
+            answer(c, 0);
+        };
+        fake_path_service s14 OVERRIDE_003D1E80 f_003d1e80__generated |c| {
+            let n = c.bus.read32(PATH_SQ_CTL);
+            c.bus.write32(PATH_SQ_CTL, n.wrapping_add(1));
+            let v = if n < 8 {
+                c.bus.read32(PATH_SQ_CTL + 0x10 + 4 * n)
+            } else {
+                0
+            };
+            answer(c, v);
+        };
+        fake_path_volume_fade s14 OVERRIDE_003D5A98 f_003d5a98__generated |c| {
+            answer(c, 0);
+        };
+        fake_path_aux_fade s14 OVERRIDE_003D5CC0 f_003d5cc0__generated |c| {
+            answer(c, 0);
+        };
+        fake_path_fade3 s14 OVERRIDE_003D5EE8 f_003d5ee8__generated |c| {
+            answer(c, 0);
+        };
+        fake_path_queued s14 OVERRIDE_003D4950 f_003d4950__generated |c| {
+            let t = c.g[A0][0] as u32;
+            let idx = if t >= PATH_TRACK_BASE
+                && t < PATH_TRACK_BASE.wrapping_add(PATH_TRACKS * 0x100)
+            {
+                (t - PATH_TRACK_BASE) >> 8
+            } else {
+                PATH_TRACKS
+            };
+            let v = c.bus.read32(PATH_QUEUED_TBL + 4 * idx);
+            answer(c, v);
+        };
+        fake_path_advance s14 OVERRIDE_003D3D20 f_003d3d20__generated |c| {
+            answer(c, 0);
+        };
+        fake_path_release s08 OVERRIDE_002AE9F8 f_002ae9f8__generated |c| {
+            answer(c, 0);
+        };
+        fake_path_busy s08 OVERRIDE_002AEBD0 f_002aebd0__generated |c| {
+            let h = c.g[A0][0] as u32;
+            let v = c.bus.read32(PATH_BUSY_TBL + 4 * (h & 7));
+            answer(c, v);
+        };
+        fake_path_volume s08 OVERRIDE_002AF428 f_002af428__generated |c| {
+            let h = c.g[A0][0] as u32;
+            let v = c.bus.read32(PATH_VOL_TBL + 4 * (h & 7));
+            answer(c, v);
+        };
+    }
+
+    const PATH_ENTRY: u32 = 0x003d_4f10;
+    const PATH_STATE_OBJ: u32 = F + 0x1000;
+    const PATH_TRACK_BASE: u32 = F + 0x2000;
+    const PATH_BUSY_TBL: u32 = F + 0x4000;
+    const PATH_VOL_TBL: u32 = F + 0x4040;
+    const PATH_QUEUED_TBL: u32 = F + 0x4100;
+    const PATH_SQ_CTL: u32 = F + 0x4300;
+
+    fn lens_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ LENS_ENTRY as u64, 0);
+        c.pc = LENS_ENTRY;
+        arm(c);
+        for i in 0..0x40u32 {
+            c.bus.write32(JRN + 4 * i, 0);
+        }
+        for idx in 0..2u32 {
+            let base = SUN_CFG + idx * 0x20;
+            c.bus.write32(base, r.f32(1.0));
+            c.bus.write32(base + 4, r.f32(1.0));
+            c.bus.write32(base + 8, r.f32(1.0));
+            let intensity = if seed % 4 == 3 { 0 } else { r.f32(2.0) };
+            c.bus.write32(base + 0x0c, intensity);
+            let size = if seed % 3 == 0 {
+                0x3f80_0000
+            } else {
+                r.f32(400.0)
+            };
+            c.bus.write32(base + 0x10, size);
+            c.bus.write32(base + 0x14, r.next_u32() % 8);
+        }
+        c.bus.write16(
+            FX.wrapping_add(FX_VISIBLE),
+            if seed % 9 == 0 { 0 } else { 1 },
+        );
+        c.bus.write32(FX.wrapping_add(FX_SUN_X), r.f32(600.0));
+        c.bus.write32(FX.wrapping_add(FX_SUN_Y), r.f32(400.0));
+        c.bus.write32(
+            FX.wrapping_add(FX_INTENSITY),
+            if seed % 5 == 2 { 0 } else { r.f32(1.0) },
+        );
+        for i in 0..4u32 {
+            let bits = if seed % 7 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(640.0)
+            };
+            c.bus.write32(VP + 4 * i, bits);
+        }
+        c.bus.write32(GAME_GP.wrapping_add(RENDERER_GP), REND);
+        fill(c, &mut r, REND, 0x1200 / 4);
+        let st = REND_STATE + 4 * (seed % 4);
+        c.bus.write32(REND.wrapping_add(RENDER_STATE), st);
+        fill(c, &mut r, REND_STATE, 0x80 / 4);
+        for i in 0..5u32 {
+            c.bus.write32(DEFAULT_RENDER_STATE + 4 * i, r.next_u32());
+        }
+        c.bus.write32(REND.wrapping_add(RENDER_VTABLE), RVT);
+        fill(c, &mut r, RVT, 0x300 / 4);
+        for (off, target) in [
+            (SLOT_PUSH_VIEW, PUSH_VIEW_ADDR),
+            (SLOT_POP_VIEW, POP_VIEW_ADDR),
+            (SLOT_VIEW_SETUP, VIEW_SETUP_ADDR),
+            (SLOT_PUSH_MATRIX, PUSH_MATRIX_ADDR),
+            (SLOT_POP_MATRIX, POP_MATRIX_ADDR),
+            (SLOT_LOAD_MATRIX, LOAD_MATRIX_ADDR),
+            (SLOT_DRAW_SPRITE, DRAW_SPRITE_ADDR),
+        ] {
+            let delta = (r.next_u32() as i16) as u16;
+            c.bus.write16(RVT + off, delta);
+            c.bus.write32(RVT + off + 4, target);
+        }
+        c.g[A0][0] = sx(FX);
+        c.g[A1][0] = sx(VP);
+        c.g[A2][0] = match seed % 3 {
+            0 => 0,
+            1 => sx(1),
+            _ => ((r.next_u32() as u64) << 32) | 0x0000_0001,
+        };
+    }
+
+    fn old_lens(c: &mut Cpu) {
+        ssx3_ee::s09::f_002f4a08__generated(c);
+    }
+
+    fn new_lens(c: &mut Cpu) {
+        a_lens_fx_draw_sun(c);
+    }
+
+    /// `LensFX_DrawSun` against the generated body.
+    ///
+    /// Branches reached: sun not visible (early exit, no calls); visible with view 6 (`a2 == 0`)
+    /// and view 7 (`a2` nonzero, including nonzero high word); size == 1.0 (widened to 320.0) and
+    /// other sizes; alpha <= 0.0 (hidden after the texture getter) and positive (full draw).
+    /// The full draw reaches all seven renderer slots through their real implementation
+    /// addresses with zero/positive/negative deltas, the unaligned state-record copy and each
+    /// state mask/store (old record copy vs default record at `0x501420` and the blend/test bits),
+    /// the texture-table halfword store, DrawSprite3D with the typed-filled pos/size/UV/colour
+    /// buffers (journalled into fixture RAM), the flare-set call, state pop and both pop calls.
+    #[test]
+    fn lens_fx_draw_sun_boundary() {
+        fakes::boundary(old_lens, new_lens, 160, &|c, seed| {
+            lens_setup(c, seed);
+        });
+    }
+
+    fn path_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ PATH_ENTRY as u64, 0);
+        c.pc = PATH_ENTRY;
+        arm(c);
+        for reg in [A0, A1, A2, A3] {
+            c.g[reg][0] = 0;
+        }
+        let streamed = seed % 2 == 0;
+        let mode = if streamed {
+            b'B'
+        } else if seed % 4 == 0 {
+            0
+        } else {
+            b'A'
+        };
+        c.bus.write8(PATH_MODE, mode);
+        c.bus.write32(PATH_STATE, PATH_STATE_OBJ);
+        let time = if seed % 11 == 0 {
+            r.next_u32()
+        } else {
+            0x1000 + r.next_u32() % 0x1_0000
+        };
+        c.bus.write32(PATH_TIME, time);
+        let tick_pool = [0u32, 1, 2, 0x100, 0x1000, 0xffff_ffff, 0x8000_0000];
+        let tick_n = if seed % 13 == 0 {
+            tick_pool[(seed as usize / 13) % tick_pool.len()]
+        } else {
+            1 + r.next_u32() % 0x1000
+        };
+        let tick_s = if seed % 17 == 0 {
+            tick_pool[(seed as usize / 17) % tick_pool.len()]
+        } else {
+            1 + r.next_u32() % 0x1000
+        };
+        c.bus.write32(PATH_STATE_OBJ + PATH_TICK_NORMAL, tick_n);
+        c.bus.write32(PATH_STATE_OBJ + PATH_TICK_STREAMED, tick_s);
+        fill(c, &mut r, PATH_STATE_OBJ + 0x58, 24);
+
+        let step = if streamed { tick_s } else { tick_n };
+        let half = step >> 1;
+        for i in 0..24u32 {
+            let t = PATH_TRACK_BASE + i * 0x100;
+            let used = r.next_u32() % 6 != 0;
+            c.bus
+                .write32(PATH_STATE_OBJ + 0x58 + 4 * i, if used { t } else { 0 });
+            let queued = match r.next_u32() % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 5,
+                3 => 100,
+                _ => 0xffff_ffff,
+            };
+            c.bus.write32(PATH_QUEUED_TBL + 4 * i, queued);
+            if !used {
+                continue;
+            }
+            fill(c, &mut r, t, 0x60 / 4);
+            let busy = if r.next_u32() % 5 == 0 {
+                (1 + r.next_u32() % 3) as u8
+            } else {
+                0
+            };
+            c.bus.write8(t + TRACK_BUSY, busy);
+            let node = if r.next_u32() % 4 == 0 {
+                0xffffu16
+            } else {
+                (r.next_u32() % 12) as u16
+            };
+            c.bus.write16(t + TRACK_NODE, node);
+            c.bus.write32(
+                t + TRACK_ACTIVE,
+                if r.next_u32() % 5 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32()
+                },
+            );
+            for f in [TRACK_VOLUME_FADE, TRACK_AUX_FADE, TRACK_FADE3] {
+                let v = if r.next_u32() % 3 == 0 {
+                    (r.next_u32() % 0x80) as u8
+                } else {
+                    0xff
+                };
+                c.bus.write8(t + f, v);
+            }
+            let sflag = if r.next_u32() % 4 == 0 {
+                2
+            } else {
+                (r.next_u32() % 2) as u8
+            };
+            c.bus.write8(t + TRACK_STREAMED, sflag);
+            let handle = (1 + r.next_u32() % 4) as u32;
+            c.bus.write32(t + TRACK_HANDLE, handle);
+            let lead = match r.next_u32() % 5 {
+                0 => -0x100i32,
+                1 => -1,
+                2 => 0,
+                3 => 1,
+                _ => (r.next_u32() % 0x200) as i32 - 0x100,
+            };
+            c.bus.write32(t + TRACK_LEAD, lead as u32);
+            let stop_at = match i % 3 {
+                0 => {
+                    let sum = time.wrapping_add(half);
+                    sum.wrapping_sub(1 + r.next_u32() % 3)
+                }
+                1 => {
+                    let sum = time.wrapping_add(half);
+                    sum.wrapping_add(1 + r.next_u32() % 3)
+                }
+                _ => 0,
+            };
+            c.bus.write32(t + TRACK_STOP_AT, stop_at);
+            let deadline = if i % 2 == 0 {
+                0
+            } else {
+                let base = time.wrapping_add(lead as u32).wrapping_add(step);
+                let delta = (r.next_u32() % 5) as i32 - 2;
+                base.wrapping_add(delta as u32)
+            };
+            c.bus.write32(t + TRACK_DEADLINE, deadline);
+            if i % 2 == 0 {
+                c.bus.write8(t + TRACK_PLAY_STATE, 0);
+            } else {
+                c.bus
+                    .write8(t + TRACK_PLAY_STATE, (1 + r.next_u32() % 3) as u8);
+            }
+        }
+        c.bus.write32(PATH_QUEUED_TBL + 4 * PATH_TRACKS, 0);
+        for h in 0..8u32 {
+            c.bus.write32(PATH_BUSY_TBL + 4 * h, (h + seed) % 2);
+            c.bus.write32(PATH_VOL_TBL + 4 * h, (h + seed / 2) % 2);
+        }
+        let sched = match seed % 4 {
+            0 => [0u32, 0, 0, 0, 0, 0, 0, 0],
+            1 => [0, 1, 0, 0, 0, 0, 0, 0],
+            2 => [1, 0, 1, 0, 0, 0, 0, 0],
+            _ => [0, 1, 1, 0, 0, 0, 0, 0],
+        };
+        c.bus.write32(PATH_SQ_CTL, 0);
+        for i in 0..8u32 {
+            c.bus.write32(PATH_SQ_CTL + 0x10 + 4 * i, sched[i as usize]);
+        }
+    }
+
+    fn old_path(c: &mut Cpu) {
+        ssx3_ee::s14::f_003d4f10__generated(c);
+    }
+
+    fn new_path(c: &mut Cpu) {
+        a_path_update_tracks(c);
+    }
+
+    /// `PATH_UpdateTracks` against the generated body.
+    ///
+    /// Branches reached: normal (`'A'`/other) and streamed (`'B'`) mode; used/idle/busy slots;
+    /// negative/zero/positive node halfword; active/inactive voices; each of the three fade bytes
+    /// on and off; matching/mismatching streamed flag; pending stop before and at its time
+    /// (release, clear stop); platform not busy/busy; queued counts above/below the lead with and
+    /// without a deadline (nonzero and zero); play-state clear/playing; getVolume zero/nonzero;
+    /// track advance; the initial queue service in normal mode and drain loops of one, two and
+    /// three calls. The event back-edge delivery (head `0x3d4f90`/`0x3d50e0`) is not reached by the
+    /// 60 Hz fixtures (no cycles are charged natively, so no event is due).
+    #[test]
+    fn path_update_tracks_boundary() {
+        fakes::boundary(old_path, new_path, 160, &|c, seed| {
+            path_setup(c, seed);
+        });
+    }
+
+    // DIntr test.
+    const D_INTR_ENTRY: u32 = 0x0042_c078;
+    const D_INTR_RESULT: u32 = F + 0x7000;
+
+    fn old_d_intr(c: &mut Cpu) {
+        ssx3_ee::s15::f_0042c078__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(D_INTR_RESULT, v);
+    }
+
+    fn new_d_intr(c: &mut Cpu) {
+        a_d_intr(c);
+        let v = c.g[V0][0];
+        c.bus.write64(D_INTR_RESULT, v);
+    }
+
+    /// `DIntr` against the generated body: Status.EIE clear (returns 0 without `di`) and set
+    /// (returns 1 after one `di`; the repeated-EIE/event branch is unreachable because `di`
+    /// always clears EIE in this machine), with random other Status bits.
+    #[test]
+    fn d_intr_boundary() {
+        fakes::boundary_mapped(
+            old_d_intr,
+            new_d_intr,
+            64,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ D_INTR_ENTRY as u64, 0);
+                c.pc = D_INTR_ENTRY;
+                c.bus.write32(GATE, MAGIC);
+                c.bus.write64(D_INTR_RESULT, 0);
+                let status = r.next_u32() & !STATUS_EIE;
+                c.cop0[12] = if seed % 2 == 0 {
+                    status
+                } else {
+                    status | STATUS_EIE
+                };
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+}

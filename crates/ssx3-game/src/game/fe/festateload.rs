@@ -2,8 +2,6 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use ssx3_ee_rt::funcs::GuestFn;
-#[cfg(test)]
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -32,32 +30,13 @@ pub(crate) mod g {}
 // ---------------------------------------------------------------------------
 // Helpers.
 
-/// `a + off` (32-bit address arithmetic).
-#[inline(always)]
-pub(crate) fn at(a: u32, off: u32) -> u32 {
-    a.wrapping_add(off)
-}
-
 // ---------------------------------------------------------------------------
 // Widget actions.
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
-    use crate::difftest::DATA;
 
     // ------------------------------------------------------------- front end
-
-    /// Where test objects live (all within [`DATA`]).
-    pub(crate) const OBJ: u32 = DATA;
-
-    /// Zero `n` words from the object page, so no callee reads a stale value.
-    pub(crate) fn clear(c: &mut Cpu, base: u32, words: u32) {
-        for i in 0..words {
-            c.bus.write32(base + 4 * i, 0);
-        }
-    }
 
     // -----------------------------------------------------------------------
     // 0x1867a8 cFEStateEventSelect_OnWidgetAction.

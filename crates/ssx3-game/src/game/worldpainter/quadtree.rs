@@ -4451,66 +4451,6 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------
     // MemCard and menus.
 
-    /// The engine's size-class pools (`MEM_PoolAlloc`): allocations up to
-    /// 0x200 bytes are popped from per-class free lists hanging off
-    /// `gp + 0x2a60..`, but only when the "pools ready" flag at `gp + 0xdd8`
-    /// is set; otherwise `MEM_PoolAlloc` forwards to `MEM_AllocInternal`, which
-    /// asks the pools again — an endless recursion on a fresh test machine.
-    pub(crate) fn pool_allocator(c: &mut Cpu) {
-        c.bus.write32(GAME_GP + 0xdd8, 1); // pools ready
-                                           // (pool pointer global, free-list head offset within the pool object,
-                                           // block size of the class)
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 8),     // 8-byte blocks
-            (0x2a60, 0x2000, 0x10), // 16
-            (0x2a6c, 0x32000, 0x20),
-            (0x2a7c, 0x25800, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut nodes = DATA + 0x24_000;
-        for (i, (slot, head, block)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            let base = nodes;
-            // 16 free nodes per class, spaced by the block size (the head is
-            // updated on pop, so only an unpopped node's next pointer matters).
-            for n in 0..16u32 {
-                let node = base + block * n;
-                c.bus.write32(node, if n == 15 { 0 } else { node + block });
-            }
-            c.bus.write32(pool + head, base);
-            c.bus.write32(GAME_GP + slot, pool);
-            nodes += block * 16;
-        }
-    }
-
-    /// The main heap's dlmalloc arena over 256 KiB of test RAM, as
-    /// `containers.rs`/`oc59` set up for the allocator tests: allocations
-    /// larger than 0x200 bytes come from here.
-    pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
-
-    pub(crate) fn run(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = SENTINEL_RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, SENTINEL_RA, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
-
-    pub(crate) fn heap_init(c: &mut Cpu) {
-        c.g[GP][0] = GAME_GP as u64;
-        run(
-            c,
-            0x0031_ff60,
-            ee::s10::DLHeap_InitArena,
-            &[MEM_HEAP as u64, (DATA + 0x40000) as u64, 0x40000],
-        );
-    }
-
     /// A vtable at a fixed test address with `{delta, fake}` at each slot.
     pub(crate) fn put_vtable(c: &mut Cpu, r: &mut Rng, at: u32, slots: &[u32]) -> u32 {
         for (i, &off) in slots.iter().enumerate() {

@@ -90,8 +90,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::wscript::wscriptman::callee::APP_MODULE_UPDATE_FADE;
 
     pub(crate) use crate::game::wscript::wscriptman::callee::DEBUG_MENU_MODULE_UPDATE_CURSOR_TRAIL;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::EA_MEM_ALLOC_NAMED;
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
@@ -142,18 +140,6 @@ pub fn debug_menu_module_v06(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Small helpers.
-
-/// `reg + off` (32-bit address arithmetic).
-#[inline(always)]
-pub(crate) fn at(c: &Cpu, r: usize, off: u32) -> u32 {
-    (c.g[r][0] as u32).wrapping_add(off)
-}
-
-/// The low 32 bits of a register.
-#[inline(always)]
-pub(crate) fn r32_2(c: &Cpu, r: usize) -> u32 {
-    c.g[r][0] as u32
-}
 
 // ---------------------------------------------------------------------------
 // Menus.
@@ -472,11 +458,6 @@ pub fn fe_ui_input_dtor(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `sx((base as u32) + off)`: the 32-bit address arithmetic of the generated code.
-pub(crate) fn menu_sx_add(base: u64, off: u32) -> u64 {
-    sx((base as u32).wrapping_add(off))
 }
 
 /// `void DebugMenu_Render(cDebugMenuScreen *self)` (0x17c5f8): draws the debug
@@ -5541,7 +5522,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::vtable;
-    use crate::difftest::fakes::FAKE;
 
     use crate::difftest::fill;
 
@@ -5600,9 +5580,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // Front-end input.
-
-    /// The object most fixtures live at.
-    pub(crate) const OBJ: u32 = DATA + 0x1000;
 
     // ------------------------------------------------------------- keyboard
 
@@ -5683,134 +5660,7 @@ pub(crate) mod tests {
         );
     }
 
-    use std::ptr::addr_of_mut;
-
-    use crate::difftest::fakes::fake_call;
-    use crate::difftest::fakes::fall_back;
-    use crate::difftest::fakes::hook;
     use std::sync::atomic::AtomicUsize;
-
-    /// Gate: the fakes below only log when this word is set in the machine's RAM.
-    pub(crate) const OC506_GATE: u32 = DATA + 0x0020_0000;
-
-    pub(crate) const OC506_MAGIC: u32 = 0x0c0c_506a;
-
-    /// The fixture object (a page) and the vtable its list entries point at.
-    pub(crate) const OC506_THIS: u32 = DATA + 0x0020_0100;
-
-    pub(crate) const OC506_VT: u32 = DATA + 0x0020_0800;
-
-    /// A gated fake for a callee in the function table: logs the call with
-    /// [`fake_call`] when armed, otherwise runs what the slot held before.
-    macro_rules! oc506_fake {
-        ($fake:ident, $prev:ident, $target:expr, $generated:path) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $fake(c: &mut Cpu) {
-                if c.bus.read32(OC506_GATE) != OC506_MAGIC {
-                    return fall_back(c, &$prev, $generated);
-                }
-                fake_call(c, $target);
-            }
-        };
-    }
-
-    oc506_fake!(
-        oc506_fake_item,
-        OC506_PREV_ITEM,
-        0x002c_a280,
-        ee::s09::f_002ca280__generated
-    );
-
-    oc506_fake!(
-        oc506_fake_page,
-        OC506_PREV_PAGE,
-        0x002c_aa80,
-        ee::s09::f_002caa80__generated
-    );
-
-    oc506_fake!(
-        oc506_fake_delete,
-        OC506_PREV_DELETE,
-        0x0031_7e50,
-        ee::s10::f_00317e50__generated
-    );
-
-    oc506_fake!(
-        oc506_fake_flag27,
-        OC506_PREV_FLAG27,
-        0x001e_1090,
-        ee::s04::f_001e1090__generated
-    );
-
-    oc506_fake!(
-        oc506_fake_free_backgrounds,
-        OC506_PREV_FREE_BG,
-        0x0017_abe0,
-        ee::s02::f_0017abe0__generated
-    );
-
-    oc506_fake!(
-        oc506_fake_get_human,
-        OC506_PREV_GET_HUMAN,
-        0x001a_0538,
-        ee::s03::f_001a0538__generated
-    );
-
-    oc506_fake!(
-        oc506_fake_get_human1,
-        OC506_PREV_GET_HUMAN1,
-        0x001a_0548,
-        ee::s03::f_001a0548__generated
-    );
-
-    /// Install the fakes in their override slots (once per process).
-    pub(crate) fn oc506_hook_all() {
-        hook(
-            addr_of_mut!(ee::s09::OVERRIDE_002CA280),
-            oc506_fake_item,
-            &OC506_PREV_ITEM,
-        );
-        hook(
-            addr_of_mut!(ee::s09::OVERRIDE_002CAA80),
-            oc506_fake_page,
-            &OC506_PREV_PAGE,
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E50),
-            oc506_fake_delete,
-            &OC506_PREV_DELETE,
-        );
-        hook(
-            addr_of_mut!(ee::s04::OVERRIDE_001E1090),
-            oc506_fake_flag27,
-            &OC506_PREV_FLAG27,
-        );
-        hook(
-            addr_of_mut!(ee::s02::OVERRIDE_0017ABE0),
-            oc506_fake_free_backgrounds,
-            &OC506_PREV_FREE_BG,
-        );
-        hook(
-            addr_of_mut!(ee::s03::OVERRIDE_001A0538),
-            oc506_fake_get_human,
-            &OC506_PREV_GET_HUMAN,
-        );
-        hook(
-            addr_of_mut!(ee::s03::OVERRIDE_001A0548),
-            oc506_fake_get_human1,
-            &OC506_PREV_GET_HUMAN1,
-        );
-    }
-
-    /// Scrambled machine, the gate armed, and a vtable whose function is the
-    /// log fake ([`FAKE`]) for the list entries' destructors.
-    pub(crate) fn oc506_arm(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = machine(c, seed, salt, calls);
-        c.bus.write32(OC506_GATE, OC506_MAGIC);
-        c.bus.write32(OC506_VT + 0x8, 0);
-        c.bus.write32(OC506_VT + 0xc, FAKE);
-        r
-    }
 
     use crate::difftest::elf_image;
 
@@ -7303,12 +7153,6 @@ pub(crate) mod tests {
             &|c, seed| init_chat_fixture(c, seed, 0x001d_b028),
         );
     }
-
-    pub(crate) const FAKE_FLAG_ID: u32 = FIX + 0xC04;
-
-    pub(crate) const FAKE_CHAR: u32 = FIX + 0xC0C;
-
-    pub(crate) const FAKE_INBOX: u32 = FIX + 0x3400;
 
     pub(crate) fn base_machine_cleared(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
         let mut r = alloc_base_bx(c, seed, salt);

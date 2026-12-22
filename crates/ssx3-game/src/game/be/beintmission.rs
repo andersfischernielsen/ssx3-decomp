@@ -308,7 +308,4 @@ pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
 // BEMissionInt_SaveState (0x1547e8)
 
 #[cfg(test)]
-pub(crate) mod tests {
-
-    pub(crate) const SEEDS: u32 = 60;
-}
+pub(crate) mod tests {}

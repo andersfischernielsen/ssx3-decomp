@@ -1,49 +1,26 @@
 //! `src/lib/gcc.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::sp;
+#[cfg(test)]
 use crate::call::Callee;
 use crate::call::Frame;
 use crate::guest::Addr;
+#[cfg(test)]
 use ssx3_ee as ee;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::funcs::call_indirect;
+
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0041_2d4c,
-        eh_store_typeinfo_412d4c,
-        "eh_store_typeinfo_412d4c",
-    ),
-    (
-        0x0041_2dcc,
-        eh_store_typeinfo_412dcc,
-        "eh_store_typeinfo_412dcc",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Direct-call targets (the readable aliases, which dispatch through the
 // generated override slots).
-
-pub(crate) const ABORT: Callee = Callee {
-    addr: 0x0041_8790,
-    f: ssx3_ee::s15::abort,
-};
-
-pub(crate) const MALLOC: Callee = Callee {
-    addr: 0x0041_88c0,
-    f: ssx3_ee::s15::malloc,
-};
-
-pub(crate) const FREE: Callee = Callee {
-    addr: 0x0041_8910,
-    f: ssx3_ee::s15::free,
-};
 
 // ---------------------------------------------------------------------------
 // Frame helpers (the generator emits a mix of `sd`/`ld` and `sq`/`lq`).
@@ -94,29 +71,7 @@ pub(crate) const IEEE_LOG_DIVDF3: Callee = Callee {
     f: ee::s15::__divdf3,
 };
 
-pub(crate) mod callee {
-
-    /// `__throw` (generated; the slot runs the hand port after install).
-    pub(crate) const THROW: Callee = Callee {
-        addr: 0x0041_0f48,
-        f: ee::s15::f_00410f48,
-    };
-
-    /// `__cp_push_exception` (installed slot).
-    pub(crate) const CP_PUSH_EXCEPTION: Callee = Callee {
-        addr: 0x0041_2998,
-        f: ee::s15::f_00412998,
-    };
-
-    /// `decode_uleb128` (installed slot).
-    pub(crate) const DECODE_ULEB128: Callee = Callee {
-        addr: 0x0041_3b38,
-        f: ee::s15::f_00413b38,
-    };
-
-    use super::ee;
-    use super::Callee;
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // __dynamic_cast (0x00415840)
@@ -151,33 +106,10 @@ pub(crate) const IEEE_LOG_ONE: u64 = 0x3ff0_0000_0000_0000;
 /// The .lit word holding -inf (`-two54 / zero`, folded by the compiler).
 pub(crate) const IEEE_LOG_2_NEG_INF: u32 = 0x004a_0000 - 0x5790;
 
-/// Stores the type-info word `S2 - 0x6748` at the stack slot and tail-jumps
-/// to `target` through the function table (the bodies of 0x412d4c and
-/// 0x412dcc differ only in that target).
-pub(crate) fn eh_store_typeinfo_and_call(c: &mut Cpu, target: u32) {
-    c.cycles += 3;
-    let info = sx((c.g[S2][0] as u32).wrapping_sub(0x6748));
-    c.g[V0][0] = info;
-    let slot = sp(c);
-    c.sw(slot, info);
-    c.pc = target;
-    call_indirect(c, target);
-}
-
-/// Store the type-info word, then tail-jump to the throw in 0x412d08 (0x412d4c).
-pub fn eh_store_typeinfo_412d4c(c: &mut Cpu) {
-    eh_store_typeinfo_and_call(c, 0x0041_2d10);
-}
-
-/// Store the type-info word, then tail-jump to the throw in 0x412d88 (0x412dcc).
-pub fn eh_store_typeinfo_412dcc(c: &mut Cpu) {
-    eh_store_typeinfo_and_call(c, 0x0041_2d90);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
+
     use crate::difftest::events::check_events;
     use crate::difftest::events::schedule;
 
@@ -569,189 +501,6 @@ pub(crate) mod tests {
             IEEE_LOG_2_SEEDS,
             &IEEE_LOG_2_TEST_PATHS,
             &|c, seed| ieee_log_2_setup(c, seed, true),
-        );
-    }
-
-    /// Gate words of the test fakes (each in the machine's own RAM).
-    pub(crate) const OC1593_POP_GATE: u32 = DATA + 0x3b_0000;
-
-    pub(crate) const OC1593_THROW_GATE: u32 = DATA + 0x3b_0010;
-
-    pub(crate) const OC1593_TERM_GATE: u32 = DATA + 0x3b_0020;
-
-    pub(crate) const OC1593_BAD_CAST_GATE: u32 = DATA + 0x3b_0030;
-
-    pub(crate) const OC1593_PRINT_GATE: u32 = DATA + 0x3b_0040;
-
-    pub(crate) const OC1593_POP_MAGIC: u32 = 0x1593_0001;
-
-    pub(crate) const OC1593_THROW_MAGIC: u32 = 0x1593_0002;
-
-    pub(crate) const OC1593_TERM_MAGIC: u32 = 0x1593_0003;
-
-    pub(crate) const OC1593_BAD_CAST_MAGIC: u32 = 0x1593_0004;
-
-    pub(crate) const OC1593_PRINT_MAGIC: u32 = 0x1593_0005;
-
-    /// A pc that is not a return address: the callee unwinds.
-    pub(crate) const OC1593_UNWIND_PC: u32 = 0xdead_0040;
-
-    /// Logs a call to `target` and returns to `ra`, or unwinds when the
-    /// mailbox at `gate + 4` is set. With the gate off it runs what the slot
-    /// held before the test hooked it.
-    pub(crate) fn oc1593_return_fake(
-        c: &mut Cpu,
-        gate: u32,
-        magic: u32,
-        target: u32,
-        me: fn(&mut Cpu),
-        generated: fn(&mut Cpu),
-    ) {
-        if c.bus.read32(gate) != magic {
-            return fakes::fall_back(c, fakes::prev_cell(me), generated);
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, target, ra);
-        if c.bus.read32(gate + 4) != 0 {
-            c.pc = OC1593_UNWIND_PC;
-        }
-    }
-
-    /// Gated fake of `__cp_pop_exception` (0x412a28).
-    pub(crate) fn oc1593_fake_pop(c: &mut Cpu) {
-        oc1593_return_fake(
-            c,
-            OC1593_POP_GATE,
-            OC1593_POP_MAGIC,
-            0x0041_2a28,
-            oc1593_fake_pop,
-            ee::s15::f_00412a28__generated,
-        )
-    }
-
-    /// Gated fake of `terminate` (0x412800).
-    pub(crate) fn oc1593_fake_term(c: &mut Cpu) {
-        oc1593_return_fake(
-            c,
-            OC1593_TERM_GATE,
-            OC1593_TERM_MAGIC,
-            0x0041_2800,
-            oc1593_fake_term,
-            ee::s15::f_00412800__generated,
-        )
-    }
-
-    /// Gated fake of `__throw_bad_cast` (0x412cd8).
-    pub(crate) fn oc1593_fake_bad_cast(c: &mut Cpu) {
-        oc1593_return_fake(
-            c,
-            OC1593_BAD_CAST_GATE,
-            OC1593_BAD_CAST_MAGIC,
-            0x0041_2cd8,
-            oc1593_fake_bad_cast,
-            ee::s15::f_00412cd8__generated,
-        )
-    }
-
-    /// Gated fake of `print_f` (0x421530).
-    pub(crate) fn oc1593_fake_print(c: &mut Cpu) {
-        oc1593_return_fake(
-            c,
-            OC1593_PRINT_GATE,
-            OC1593_PRINT_MAGIC,
-            0x0042_1530,
-            oc1593_fake_print,
-            ee::s15::f_00421530__generated,
-        )
-    }
-
-    /// Gated fake of `__throw` (0x410f48): always unwinds, so the dispatcher
-    /// resumes of the landing pads return at their first throw.
-    pub(crate) fn oc1593_fake_throw(c: &mut Cpu) {
-        if c.bus.read32(OC1593_THROW_GATE) != OC1593_THROW_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(oc1593_fake_throw),
-                ee::s15::f_00410f48__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, 0x0041_0f48, ra);
-        c.pc = OC1593_UNWIND_PC;
-    }
-
-    pub(crate) fn oc1593_hook_all() {
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00412A28),
-            oc1593_fake_pop,
-            fakes::prev_cell(oc1593_fake_pop),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00412800),
-            oc1593_fake_term,
-            fakes::prev_cell(oc1593_fake_term),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00412CD8),
-            oc1593_fake_bad_cast,
-            fakes::prev_cell(oc1593_fake_bad_cast),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00421530),
-            oc1593_fake_print,
-            fakes::prev_cell(oc1593_fake_print),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00410F48),
-            oc1593_fake_throw,
-            fakes::prev_cell(oc1593_fake_throw),
-        );
-    }
-
-    /// Arms the gates; `unwind` makes the pop, terminate and print fakes unwind.
-    pub(crate) fn oc1593_arm(c: &mut Cpu, unwind: bool) {
-        for (gate, magic) in [
-            (OC1593_POP_GATE, OC1593_POP_MAGIC),
-            (OC1593_THROW_GATE, OC1593_THROW_MAGIC),
-            (OC1593_TERM_GATE, OC1593_TERM_MAGIC),
-            (OC1593_BAD_CAST_GATE, OC1593_BAD_CAST_MAGIC),
-            (OC1593_PRINT_GATE, OC1593_PRINT_MAGIC),
-        ] {
-            c.bus.write32(gate, magic);
-            c.bus.write32(gate + 4, unwind as u32);
-        }
-    }
-
-    /// The store of the type-info word and the tail jump into the throw of
-    /// 0x412d08 (resumed at 0x412d10, unwinding).
-    #[test]
-    fn eh_store_typeinfo_412d4c_matches() {
-        oc1593_hook_all();
-        check(
-            ee::s15::f_00412d4c__generated,
-            eh_store_typeinfo_412d4c,
-            150,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x0041_2d4c, 0);
-                c.pc = 0x0041_2d4c;
-                oc1593_arm(c, false);
-            },
-        );
-    }
-
-    /// The same shape, tail-jumping into the throw of 0x412d88 (at 0x412d90).
-    #[test]
-    fn eh_store_typeinfo_412dcc_matches() {
-        oc1593_hook_all();
-        check(
-            ee::s15::f_00412dcc__generated,
-            eh_store_typeinfo_412dcc,
-            150,
-            &|c, seed| {
-                let _ = machine(c, seed, 0x0041_2dcc, 0);
-                c.pc = 0x0041_2dcc;
-                oc1593_arm(c, false);
-            },
         );
     }
 }
