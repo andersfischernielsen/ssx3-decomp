@@ -600,6 +600,19 @@ pub fn computer_actor_rider_is_rival_target(c: &mut Cpu, this: u32, id: u32) -> 
 /// Tick rate: the cooldown is `ticks_from_frames60(120)` ticks (exact at 60). The `% 6` spreads
 /// the search over ticks and stays in ticks.
 pub fn computer_actor_rider_find_attack_target(c: &mut Cpu, ai: u32, side: u32) -> R<u32> {
+    search_attack_target(c, ai, &mut |c: &mut Cpu, right| wr32(c, side, right as u32))
+}
+
+/// [`computer_actor_rider_find_attack_target`] for typed callers: whether the target is on the
+/// right, if there is one.
+pub(crate) fn computer_actor_rider_find_attack_side(c: &mut Cpu, ai: u32) -> R<Option<bool>> {
+    let mut side = None;
+    search_attack_target(c, ai, &mut |_: &mut Cpu, right| side = Some(right))?;
+    Ok(side)
+}
+
+/// The search. `publish` gets the side before the attack time is asked for.
+fn search_attack_target(c: &mut Cpu, ai: u32, publish: &mut impl FnMut(&mut Cpu, bool)) -> R<u32> {
     let now = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)? as i32;
     if rem_s(now, 6) != 0 {
         return Ok(0);
@@ -615,7 +628,7 @@ pub fn computer_actor_rider_find_attack_target(c: &mut Cpu, ai: u32, side: u32) 
     let hi = lit(c, 0x7cd8);
     let mut i: i32 = 0;
     loop {
-        if attack_candidate(c, ai, side, i as u32, lo, hi)? {
+        if attack_candidate(c, ai, publish, i as u32, lo, hi)? {
             return Ok(1);
         }
         i = i.wrapping_add(1);
@@ -626,9 +639,16 @@ pub fn computer_actor_rider_find_attack_target(c: &mut Cpu, ai: u32, side: u32) 
     }
 }
 
-/// One rider `i` of `FindAttackTarget`: true when it is the target (`*side` and the attack time
-/// are written), false to go on with the next one.
-fn attack_candidate(c: &mut Cpu, ai: u32, side: u32, i: u32, lo: FpuF32, hi: FpuF32) -> R<bool> {
+/// One rider `i` of `FindAttackTarget`: true when it is the target (the side is published and the
+/// attack time written), false to go on with the next one.
+fn attack_candidate(
+    c: &mut Cpu,
+    ai: u32,
+    publish: &mut impl FnMut(&mut Cpu, bool),
+    i: u32,
+    lo: FpuF32,
+    hi: FpuF32,
+) -> R<bool> {
     // Not ourselves.
     let own = ai_index(c, ai)? as u32;
     if own == i {
@@ -684,8 +704,8 @@ fn attack_candidate(c: &mut Cpu, ai: u32, side: u32, i: u32, lo: FpuF32, hi: Fpu
         return Ok(false);
     }
 
-    // Attack: *side = d > 0; stamp the time.
-    wr32(c, side, FpuF32::ZERO.lt(d) as u32);
+    // Attack: the side is d > 0; stamp the time.
+    publish(c, FpuF32::ZERO.lt(d));
     let stamp = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
     let rider = rd32(c, ai.wrapping_add(AI_RIDER));
     wr32(c, rider.wrapping_add(R_LAST_ATTACK), stamp);
@@ -1499,6 +1519,38 @@ mod tests {
         run(o, t, 0x0010_dbf0, 3000, &|c, r, _| attack_fixture(c, r));
     }
 
+    /// Two riders, the first a target on the right at tick 1200, unless the last
+    /// attack, at `last`, is too recent.
+    fn target_fixture(c: &mut Cpu, r: &mut Rng, last: u32) {
+        attack_fixture(c, r);
+        put32(c, ARRAY + ARRAY_COUNT, 2);
+        for i in 0..LINKS {
+            put32(c, RIDER + i * LINK_SIZE + LINK_DIST, 100.0f32.to_bits());
+            put32(c, RIDER + i * LINK_SIZE + LINK_ANGLE, (-0.75f32).to_bits());
+        }
+        put32(c, RIDER + R_LAST_ATTACK, last);
+        put_vec(c, RIDER + R_VELOCITY, [1.0f32.to_bits(), 0, 0, 0]);
+        for i in 0..3 {
+            put32(c, T_FC + 4 * i, 1200);
+        }
+        for i in 0..4 {
+            put32(c, T_LVL + 4 * i, 3);
+            put32(c, T_IDX + 4 * i, 5);
+        }
+        let lits: [(u32, u32); 7] = [
+            (0x7ce0, 0x4049_0fdb),
+            (0x7cdc, 0x3f06_0a92),
+            (0x7cd8, 0x4027_8d36),
+            (0x7cd4, 0xbfc9_0fdb),
+            (0x7cd0, 0x3fc9_0fdb),
+            (0x7ccc, 0x3e22_f983),
+            (0x7cc8, 0x40c9_0fdb),
+        ];
+        for (off, bits) in lits {
+            put_lit(c, off, bits);
+        }
+    }
+
     /// Typed only, at 120 Hz: the cooldown is 240 ticks. With the last attack at 1000 and the
     /// clock at 1200 a 60 Hz run attacks (1120 < 1200) and a 120 Hz run does not (1240).
     #[test]
@@ -1506,44 +1558,68 @@ mod tests {
         for (hz, attacks) in [(60u32, true), (120, false)] {
             let mut c = crate::difftest::fresh();
             let mut r = Rng(0x5e07_2803);
-            attack_fixture(&mut c, &mut r);
+            target_fixture(&mut c, &mut r, 1000);
             tick::set_for_test(&mut c, hz);
-            put32(&mut c, ARRAY + ARRAY_COUNT, 2);
-            for i in 0..LINKS {
-                put32(
-                    &mut c,
-                    RIDER + i * LINK_SIZE + LINK_DIST,
-                    100.0f32.to_bits(),
-                );
-                put32(
-                    &mut c,
-                    RIDER + i * LINK_SIZE + LINK_ANGLE,
-                    (-0.75f32).to_bits(),
-                );
-            }
-            put32(&mut c, RIDER + R_LAST_ATTACK, 1000);
-            put_vec(&mut c, RIDER + R_VELOCITY, [1.0f32.to_bits(), 0, 0, 0]);
-            for i in 0..3 {
-                put32(&mut c, T_FC + 4 * i, 1200);
-            }
-            for i in 0..4 {
-                put32(&mut c, T_LVL + 4 * i, 3);
-                put32(&mut c, T_IDX + 4 * i, 5);
-            }
-            let lits: [(u32, u32); 7] = [
-                (0x7ce0, 0x4049_0fdb),
-                (0x7cdc, 0x3f06_0a92),
-                (0x7cd8, 0x4027_8d36),
-                (0x7cd4, 0xbfc9_0fdb),
-                (0x7cd0, 0x3fc9_0fdb),
-                (0x7ccc, 0x3e22_f983),
-                (0x7cc8, 0x40c9_0fdb),
-            ];
-            for (off, bits) in lits {
-                put_lit(&mut c, off, bits);
-            }
             let res = computer_actor_rider_find_attack_target(&mut c, AI, OUT);
             assert_eq!(res.ok(), Some(attacks as u32), "rate {hz}");
+        }
+    }
+
+    /// The last tick of the cooldown and the first one after it, with the side stored on its own and
+    /// on the attack time, which is written later and stays.
+    #[test]
+    fn find_attack_target_cooldown_and_alias() {
+        const CASES: [(u32, u32, u32); 4] = [
+            (1079, OUT, 1),
+            (1080, OUT, 0),
+            (1079, RIDER + R_LAST_ATTACK, 1),
+            (1080, RIDER + R_LAST_ATTACK, 0),
+        ];
+        store_v0!(o, ssx3_ee::s00::f_0010dbf0__generated);
+        store_v0!(t, a_computer_actor_rider_find_attack_target);
+        let fixture = |c: &mut Cpu, r: &mut Rng, seed: u32| {
+            let (last, side, _) = CASES[seed as usize];
+            target_fixture(c, r, last);
+            args(c, &[AI, side]);
+        };
+        run(o, t, 0x0010_dbf0, CASES.len() as u32, &fixture);
+        for (seed, (last, _, attacks)) in CASES.into_iter().enumerate() {
+            let mut c = crate::difftest::fresh();
+            fixture(&mut c, &mut Rng(0x5e07_2804), seed as u32);
+            t(&mut c);
+            assert_eq!(c.g[V0][0], attacks as u64, "case {seed}");
+            let stamp = if attacks == 1 { 1200 } else { last };
+            assert_eq!(c.bus.read32(RIDER + R_LAST_ATTACK), stamp, "case {seed}");
+        }
+    }
+
+    /// The angle error exactly at the upper limit is no attack, on either side; one step inside it is.
+    #[test]
+    fn find_attack_target_angle_limit() {
+        const LIMIT: u32 = 0x4027_8d36;
+        const SIGN: u32 = 0x8000_0000;
+        const CASES: [(u32, u32); 4] = [
+            (LIMIT, 0),
+            (LIMIT - 1, 1),
+            (LIMIT | SIGN, 0),
+            ((LIMIT - 1) | SIGN, 1),
+        ];
+        store_v0!(o, ssx3_ee::s00::f_0010dbf0__generated);
+        store_v0!(t, a_computer_actor_rider_find_attack_target);
+        let fixture = |c: &mut Cpu, r: &mut Rng, seed: u32| {
+            target_fixture(c, r, 0);
+            // Our own direction is the arctangent fake's answer for 0; the difference is exact.
+            let other = fc(0.25) - FpuF32(CASES[seed as usize].0);
+            for i in 0..LINKS {
+                put32(c, RIDER + i * LINK_SIZE + LINK_ANGLE, other.0);
+            }
+        };
+        run(o, t, 0x0010_dbf0, CASES.len() as u32, &fixture);
+        for (seed, (error, attacks)) in CASES.into_iter().enumerate() {
+            let mut c = crate::difftest::fresh();
+            fixture(&mut c, &mut Rng(0x5e07_2805), seed as u32);
+            t(&mut c);
+            assert_eq!(c.g[V0][0], attacks as u64, "error {error:08x}");
         }
     }
 

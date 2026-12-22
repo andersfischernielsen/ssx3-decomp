@@ -37,6 +37,7 @@ pub mod flexrailnode_3;
 pub mod flexrailnode_4;
 pub mod floatingnode;
 pub mod floatingnode_2;
+pub mod instance_links;
 pub mod instanceman;
 pub mod instanceman_2;
 pub mod instanceman_3;
@@ -99,6 +100,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         flexrailnode_4::TYPED,
         floatingnode::TYPED,
         floatingnode_2::TYPED,
+        instance_links::TYPED,
         instanceman::TYPED,
         instanceman_2::TYPED,
         instanceman_3::TYPED,

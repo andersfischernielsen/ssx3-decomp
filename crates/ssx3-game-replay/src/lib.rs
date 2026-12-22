@@ -17,6 +17,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 pub mod frameptr;
 pub mod playbackman;
 pub mod replay;
+pub mod replay_stream;
 pub mod replaycache;
 pub mod replaycache_6;
 pub mod replaycache_7;
@@ -31,6 +32,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         frameptr::TYPED,
         playbackman::TYPED,
         replay::TYPED,
+        replay_stream::TYPED,
         replaycache::TYPED,
         replaycache_6::TYPED,
         replaycache_7::TYPED,
