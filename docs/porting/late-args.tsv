@@ -57,7 +57,9 @@ target	name	lane	status	sites	evidence
 00289df0	SndLoadQueue_FinishCurrent	t3	OPEN	0028a778	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 9 unresolved PCs.
 0028a298	SndLoadQueue_StartNext	t3	OPEN	0028a02c,0028aae0	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 6 unresolved PCs.
 0028a298	SndLoadQueue_StartNext	t0,t1,t2	OPEN	0028aae0	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 3 unresolved PCs.
+00290b58	Audio_EvalCurve5	t0	HARMLESS	00293244	No read before return 00290bb8,00290bd0,00290c00,00290c08.
 00290fd0	SSXAudioSystem_v02	t1,t3	HARMLESS	002a5a98	No read before return 002910d8.
+002934d0	SSXAudioSystem_GetSurfaceGroup	t0	HARMLESS	002932c0,00293380,00293440	No read before return 00293530. Its only call, Rider_GetMainState 0011fe98, reads a0 alone.
 002a8140	MIDIBanks_ctor	t0	OPEN	002a6a08	Live at indirect call 002adec8 in SoundManagerRef_ctor. 3 unresolved PCs.
 002aad78	StreamArray_Queue	t1,t2,t3	OPEN	00285554	Live at indirect call 003b58b0 in SND_Lock. 5 unresolved PCs.
 002ab1a0	SpeechSystem_ClearPrebufferCallback	t0	OPEN	002b1250	Live at indirect call 003b58b0 in SND_Lock. 2 unresolved PCs.
