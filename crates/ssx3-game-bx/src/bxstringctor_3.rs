@@ -217,6 +217,45 @@ pub fn path_query_events(
     lo: FpuF32,
     hi: FpuF32,
 ) -> u32 {
+    let mut out_cur = out;
+    query_events_with(c, list, max_full, lo, hi, |c, item| {
+        copy16(c, item, out_cur);
+        out_cur = out_cur.wrapping_add(RANGE_SIZE);
+    })
+}
+
+/// The owned core of `Path_QueryEvents`: the overlapping records as `[type, value, lo, hi]`
+/// words (what the adapter copies into the caller's buffer), at most `max` of them. Pure: it
+/// writes nothing, so (unlike the adapter) it has no aliasing between the list and an output.
+pub fn path_query_events_value(
+    c: &mut Cpu,
+    list: u32,
+    max_full: u64,
+    lo: FpuF32,
+    hi: FpuF32,
+) -> Vec<[u32; 4]> {
+    let mut records = Vec::new();
+    query_events_with(c, list, max_full, lo, hi, |c, item| {
+        records.push([
+            rd_raw(c, item),
+            rd_raw(c, item.wrapping_add(4)),
+            rd_raw(c, item.wrapping_add(RANGE_MIN)),
+            rd_raw(c, item.wrapping_add(RANGE_MAX)),
+        ]);
+    });
+    records
+}
+
+/// The scan of `Path_QueryEvents`; `emit(c, item)` takes each overlapping record in order, at
+/// the point the old body copied it.
+fn query_events_with(
+    c: &mut Cpu,
+    list: u32,
+    max_full: u64,
+    lo: FpuF32,
+    hi: FpuF32,
+    mut emit: impl FnMut(&mut Cpu, u32),
+) -> u32 {
     if hi.lt(lo) {
         return 0;
     }
@@ -226,7 +265,6 @@ pub fn path_query_events(
     }
     let mut i: u32 = 0;
     let mut copied: u32 = 0;
-    let mut out_cur = out;
     let mut items = c.lw(list.wrapping_add(RANGE_ITEMS)) as u32;
     let mut count = count0;
     loop {
@@ -241,9 +279,8 @@ pub fn path_query_events(
         if skip {
             count = c.lw(list.wrapping_add(RANGE_COUNT));
         } else {
-            copy16(c, item, out_cur);
+            emit(c, item);
             copied = copied.wrapping_add(1);
-            out_cur = out_cur.wrapping_add(RANGE_SIZE);
             if sx(copied) == max_full {
                 finished = true;
             } else {
@@ -1779,6 +1816,68 @@ mod tests {
                 };
                 c.g[A0][0] = list;
                 c.g[A1][0] = out as u64;
+                c.g[A2][0] = max_full;
+                c.f[12] = lo.to_bits();
+                c.f[13] = hi.to_bits();
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- 1b. Path_QueryEvents, the owned core (`path_query_events_value`). ---------------------
+    // The same fixture without the aliasing seeds (the core writes nothing, so the list cannot
+    // alias an output): the adapter shape "core, then store the records at `out`" must leave the
+    // same RAM and result as the old body. Branches: as 1 (hi < lo, counts 0..4, skipped and
+    // copied ranges, max 0/1/2/3 and whole-64 garbage).
+    fn new_path_query_events_value(c: &mut Cpu) {
+        let (list, out) = (arg64(c, 0) as u32, arg64(c, 1) as u32);
+        let records = path_query_events_value(c, list, arg64(c, 2), farg(c, 0), farg(c, 1));
+        for (n, rec) in records.iter().enumerate() {
+            for (j, w) in rec.iter().enumerate() {
+                wr32(c, out.wrapping_add(16 * n as u32 + 4 * j as u32), *w);
+            }
+        }
+        set_ret(c, records.len() as u32);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    #[test]
+    fn path_query_events_value_boundary() {
+        fakes::boundary_mapped(
+            old_path_query_events,
+            new_path_query_events_value,
+            80,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_aa81, 0);
+                c.pc = 0x0026_aa80;
+                fill(c, &mut r, QUERY_RANGES, 0x40);
+                put32(c, QUERY_LIST, seed % 5);
+                put32(c, QUERY_LIST + 4, QUERY_RANGES);
+                let lo = (seed % 9) as f32 - 4.0;
+                let hi = if seed % 13 == 0 { lo - 1.0 } else { lo + 3.0 };
+                for i in 0..5u32 {
+                    let item = QUERY_RANGES + 16 * i;
+                    let (min, max) = match (seed + 3 * i) % 5 {
+                        0 => (hi + 1.0, hi + 2.0),
+                        1 => (lo - 4.0, lo - 1.0),
+                        2 => (lo - 1.0, hi + 1.0),
+                        3 => (hi, hi + 1.0),
+                        _ => (lo - 1.0, lo),
+                    };
+                    put32(c, item + 8, min.to_bits());
+                    put32(c, item + 12, max.to_bits());
+                }
+                let max_full = match seed / 5 % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    _ => 0xdead_beef_0000_0002,
+                };
+                c.g[A0][0] = QUERY_LIST as u64;
+                c.g[A1][0] = QUERY_OUT as u64;
                 c.g[A2][0] = max_full;
                 c.f[12] = lo.to_bits();
                 c.f[13] = hi.to_bits();

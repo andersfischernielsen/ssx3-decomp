@@ -18,10 +18,12 @@
 //! `ModObj_AddUVScrollModifier` is filled by the typed code itself (a `with_stack` buffer lent to
 //! that one call).
 //!
-//! Held out of `TYPED`: `ComputerActorRider_ThinkNaturalAir` (0x0010_b590). Rule 4:
-//! `ComputerActorRider_GetSteerTarget` (0x0010_0610) writes the 16-byte steer-target vector at
-//! the old frame's `frame+0x00..frame+0x0f`, which is passed on to
-//! `ComputerActorRider_ComputeSteer` (0x0010_0348). Frontier: `frame+0x00..frame+0x0f`.
+//! `ComputerActorRider_ThinkNaturalAir` (0x0010_b590) is typed (test-only `CANDIDATES`, not yet in
+//! `TYPED`): the steering target is an owned value (`ssx3_game_ai::computer_think::
+//! steer_target_value`) handed straight to `ssx3_game_ai::computer::
+//! computer_actor_rider_compute_steer_value`, no guest vector in between. Its boundary test drops
+//! the two old call records (`GetSteerTarget` 0x100610, `ComputeSteer` 0x100348) and keeps every
+//! call they make (the two virtual slots, `Math_Atan`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the typed-owned scratch buffers above), event delivery in loops, FPU/VU register leftovers,
@@ -621,6 +623,117 @@ pub fn wscript_fn_add_uv_scroll_modifier(
     Ok(result_full)
 }
 
+// --- ComputerActorRider_ThinkNaturalAir (0x0010b590). -------------------------------------------
+
+/// `Rand_NextGame` (the AI's random generator).
+const NA_RAND: u32 = 0x0031_7810;
+const NA_NO_ARGS: [u32; 0] = [];
+
+/// The AI actor: its rider, the trick slot (a byte at the pad's `+2`), the "tricking" word, the two
+/// plan words the step resets, the spin and flip directions.
+const NA_AI_RIDER: u32 = 0x18;
+const NA_AI_TRICK: u32 = 0xe0c;
+const NA_AI_IN_TRICK: u32 = 0xe10;
+const NA_AI_E14: u32 = 0xe14;
+const NA_AI_E18: u32 = 0xe18;
+const NA_AI_E20: u32 = 0xe20;
+const NA_AI_SPIN_DIR: u32 = 0xe38;
+const NA_AI_FLIP_DIR: u32 = 0xe3c;
+/// The rider's air predictor, and its height above the landing (`+0x98` minus ground `+0xa0`) and
+/// state (`+0xac`: 1 and 3 have a landing).
+const NA_RIDER_AIR: u32 = 0x788;
+const NA_AIR_HEIGHT: u32 = 0x98;
+const NA_AIR_GROUND: u32 = 0xa0;
+const NA_AIR_STATE: u32 = 0xac;
+
+fn na_rd(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn na_wr(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn na_rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(na_rd(c, a))
+}
+
+/// After `Rand_NextGame`: an odd result negates the direction at `at`.
+fn natural_air_random_sign(c: &mut Cpu, rand: u32, at: u32) {
+    if rand & 1 != 0 {
+        let dir = na_rdf(c, at);
+        na_wr(c, at, (-dir).0);
+    }
+}
+
+/// `void ComputerActorRider_ThinkNaturalAir(ComputerActorRider *self, Pad *pad)` (0x10b590): the
+/// AI's "natural" air (no trick planned). With the air predictor in state 1 or 3 the height above
+/// the landing decides: above 1 unit it spins (random direction), above 3 it also flips; below
+/// 0.5 with neither it steers toward the path target (`-ComputeSteer * 31` into the pad's stick
+/// bits 24..29). The trick slot (`self + 0xe0c`, -1) goes to pad byte 2. Answers the trick byte
+/// (the old body's last `v0`).
+pub fn computer_actor_rider_think_natural_air(c: &mut Cpu, ai: u32, pad: u32) -> R<u32> {
+    let rider = na_rd(c, ai.wrapping_add(NA_AI_RIDER));
+    let air = na_rd(c, rider.wrapping_add(NA_RIDER_AIR));
+    let state = na_rd(c, air.wrapping_add(NA_AIR_STATE));
+    let height = if state == 1 || state == 3 {
+        let ground = na_rdf(c, air.wrapping_add(NA_AIR_GROUND));
+        let h = na_rdf(c, air.wrapping_add(NA_AIR_HEIGHT));
+        h - ground
+    } else {
+        FpuF32::ZERO
+    };
+
+    // Defaults: no trick, no spin or flip.
+    na_wr(c, ai.wrapping_add(NA_AI_IN_TRICK), 0);
+    let spin = FpuF32::ONE.lt(height);
+    na_wr(c, ai.wrapping_add(NA_AI_TRICK), u32::MAX);
+    na_wr(c, ai.wrapping_add(NA_AI_E14), 0);
+    na_wr(c, ai.wrapping_add(NA_AI_E18), 1);
+    na_wr(c, ai.wrapping_add(NA_AI_E20), 0);
+    if spin {
+        na_wr(c, ai.wrapping_add(NA_AI_IN_TRICK), 1);
+        na_wr(c, ai.wrapping_add(NA_AI_SPIN_DIR), FpuF32::ONE.0);
+        let rand = gcall(c, NA_RAND, NA_NO_ARGS)?;
+        natural_air_random_sign(c, rand, ai.wrapping_add(NA_AI_SPIN_DIR));
+    } else {
+        na_wr(c, ai.wrapping_add(NA_AI_SPIN_DIR), 0);
+    }
+    let flip = FpuF32::from_f32(3.0).lt(height);
+    if flip {
+        na_wr(c, ai.wrapping_add(NA_AI_IN_TRICK), 1);
+        na_wr(c, ai.wrapping_add(NA_AI_FLIP_DIR), FpuF32::ONE.0);
+        let rand = gcall(c, NA_RAND, NA_NO_ARGS)?;
+        natural_air_random_sign(c, rand, ai.wrapping_add(NA_AI_FLIP_DIR));
+    } else {
+        na_wr(c, ai.wrapping_add(NA_AI_FLIP_DIR), 0);
+    }
+
+    // Low and neither spinning nor flipping: steer toward the path.
+    if height.lt(FpuF32::from_f32(0.5)) {
+        let flip_dir = na_rdf(c, ai.wrapping_add(NA_AI_FLIP_DIR));
+        if flip_dir.eq_s(FpuF32::ZERO) {
+            let spin_dir = na_rdf(c, ai.wrapping_add(NA_AI_SPIN_DIR));
+            if spin_dir.eq_s(FpuF32::ZERO) {
+                let gp = c.g[GP][0] as u32;
+                let (target, _) = ssx3_game_ai::computer_think::steer_target_value(c, ai, gp);
+                let angle = ssx3_game_ai::computer::computer_actor_rider_compute_steer_value(
+                    c, ai, target,
+                )?;
+                let steer = -angle;
+                let word = na_rd(c, pad);
+                let stick = steer * FpuF32::from_f32(31.0);
+                let field = (stick.to_i32() as u32 & 0x3f) << 24;
+                na_wr(c, pad, word & 0xc0ff_ffff | field);
+                na_wr(c, ai.wrapping_add(NA_AI_TRICK), u32::MAX);
+            }
+        }
+    }
+    let trick = c.lbu(ai.wrapping_add(NA_AI_TRICK));
+    c.sb(pad.wrapping_add(2), trick);
+    Ok(trick as u32)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_wscript_fn_crowd2d_control(c: &mut Cpu) {
@@ -674,6 +787,15 @@ fn a_wscript_fn_add_uv_scroll_modifier(c: &mut Cpu) {
     }
 }
 
+fn a_computer_actor_rider_think_natural_air(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = computer_actor_rider_think_natural_air(c, arg(c, 0), arg(c, 1)) {
+        c.g[V0][0] = v as u64;
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -701,7 +823,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_wscript_fn_add_uv_scroll_modifier,
         "WScriptFn_AddUVScrollModifier",
     ),
+    (
+        0x0010_b590,
+        a_computer_actor_rider_think_natural_air,
+        "ComputerActorRider_ThinkNaturalAir",
+    ),
 ];
+
+/// Typed and tested, not yet installed (the orchestrator moves a row into `TYPED` after the
+/// strict tests pass).
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -1495,5 +1627,166 @@ mod tests {
             }) | args as u64;
             c.g[A3][0] = r.next_u32() as u64;
         });
+    }
+}
+
+/// `ComputerActorRider_ThinkNaturalAir` against its generated twin. The old twin runs the real
+/// `Rand_NextGame`, `GetSteerTarget` and `ComputeSteer`; the typed body calls the owned cores, so
+/// the two old call records (0x100610, 0x100348) are folded away (a gated fake pops the entry
+/// and runs the real producer) and everything those two call (the motion object's two virtual
+/// slots, `Math_Atan`) stays compared.
+///
+/// Branches reached: predictor state 1, 3 (landing, height from the predictor) and 0, 2 (height
+/// 0); heights -1 .. 5 around the 0.5 / 1 / 3 thresholds (no spin, spin, spin and flip, steer);
+/// both parities of the random generator for the spin and the flip direction; the steer branch
+/// with the up axis's z positive and not; a virtual call that unwinds (seeds with an unwind
+/// index below 2).
+#[cfg(all(test, feature = "ee-reference"))]
+mod natural_air_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, Map, FAKE};
+    use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, fill, put_words, Rng, DATA};
+    use crate::ssx3_ee;
+    use std::ptr::addr_of_mut;
+
+    const RESULT: u32 = DATA + 0x7_0000;
+    const GATE: u32 = DATA + 0x4a80;
+    const MAGIC: u32 = 0x5e43_0c02;
+
+    /// The producers the typed side folds into Rust: pop the entry the trace recorded for the
+    /// call and run the real body (its own callees stay recorded).
+    fn fake_get_steer_target(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_get_steer_target),
+                ssx3_ee::s00::f_00100610__generated,
+            );
+        }
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s00::f_00100610__generated(c);
+    }
+
+    fn fake_compute_steer(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_compute_steer),
+                ssx3_ee::s00::f_00100348__generated,
+            );
+        }
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s00::f_00100348__generated(c);
+    }
+
+    fn arm(c: &mut Cpu) {
+        hook(
+            addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100610),
+            fake_get_steer_target,
+            prev_cell(fake_get_steer_target),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100348),
+            fake_compute_steer,
+            prev_cell(fake_compute_steer),
+        );
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn put_f32s(c: &mut Cpu, a: u32, v: [f32; 4]) {
+        put_words(c, a, &v.map(f32::to_bits));
+    }
+
+    fn keep(_c: &mut Cpu, _r: &[u64; 7]) -> Map {
+        Map::Keep
+    }
+
+    fn old_natural_air(c: &mut Cpu) {
+        ssx3_ee::s00::f_0010b590__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new_natural_air(c: &mut Cpu) {
+        a_computer_actor_rider_think_natural_air(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    #[test]
+    fn computer_actor_rider_think_natural_air_boundary() {
+        fakes::boundary_mapped(
+            old_natural_air,
+            new_natural_air,
+            240,
+            &|c, seed| {
+                elf_image(c);
+                let mut r: Rng = fakes::machine(c, seed, 0x0010_b590, 2);
+                c.pc = 0x0010_b590;
+                // The boundary fakes answer a hashed pointer into the first 0x40000 bytes of the
+                // test data: random quads for the two virtual slots to return.
+                fill(c, &mut r, DATA, 0x1_0000);
+                let ai = DATA + 0x8_0000;
+                let rider = DATA + 0x9_0000;
+                let air = DATA + 0xa_0000;
+                let vt = DATA + 0xb_0000;
+                let pad = DATA + 0xd_0000;
+                c.g[A0][0] = sx(ai);
+                c.g[A1][0] = sx(pad);
+                c.bus.write64(RESULT, 0);
+                fill(c, &mut r, pad, 4);
+                // The game's random generator state (both parities).
+                fill(c, &mut r, 0x004f_f030, 6);
+                fill(c, &mut r, ai + 0xe00, 0x10);
+                c.bus.write32(ai + NA_AI_RIDER, rider);
+                c.bus.write32(rider + NA_RIDER_AIR, air);
+                c.bus
+                    .write32(air + NA_AIR_STATE, [1u32, 3, 0, 2][(seed % 4) as usize]);
+                let heights = [-1.0f32, 0.0, 0.2, 0.5, 0.7, 1.0, 2.0, 3.0, 5.0];
+                let h = heights[((seed / 4) as usize) % heights.len()];
+                let ground = f32::from_bits(r.f32(10.0));
+                c.bus.write32(air + NA_AIR_GROUND, ground.to_bits());
+                c.bus.write32(air + NA_AIR_HEIGHT, (ground + h).to_bits());
+                // GetSteerTarget's inputs.
+                for off in [0x110u32, 0x490, 0x4b0] {
+                    put_f32s(
+                        c,
+                        rider + off,
+                        [
+                            f32::from_bits(r.f32(2.0)),
+                            f32::from_bits(r.f32(2.0)),
+                            0.0,
+                            0.0,
+                        ],
+                    );
+                }
+                // ComputeSteer: model axis, two virtual calls (fakes).
+                c.bus.write32(rider + 0x6c0, vt);
+                c.bus
+                    .write16(vt + 0x10, (r.next_u32() as i16 as i32 & !3) as u16);
+                c.bus.write32(vt + 0x14, FAKE);
+                c.bus
+                    .write16(vt + 0x28, (r.next_u32() as i16 as i32 & !3) as u16);
+                c.bus.write32(vt + 0x2c, FAKE + 0x10);
+                put_f32s(
+                    c,
+                    rider + 0x1c0,
+                    [
+                        f32::from_bits(r.f32(2.0)),
+                        f32::from_bits(r.f32(2.0)),
+                        if seed % 3 == 0 {
+                            1.0
+                        } else {
+                            -f32::from_bits(r.f32(1.0))
+                        },
+                        0.0,
+                    ],
+                );
+                arm(c);
+            },
+            keep,
+            &[],
+        );
     }
 }

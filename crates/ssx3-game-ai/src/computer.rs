@@ -27,7 +27,7 @@
 
 use crate::abi::{arg, set_fret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -297,6 +297,29 @@ fn steer_bits(x: FpuF32) -> u32 {
 /// The two virtual methods are slots `+0x10` (forward) and `+0x28` (basis) of the motion object at
 /// `rider->+0x18 + 0x6c0`; each answers a pointer to a quad. The result is in `f0`.
 pub fn computer_actor_rider_compute_steer(c: &mut Cpu, rider: u32, velocity: u32) -> R<FpuF32> {
+    compute_steer(c, rider, Velocity::Guest(velocity))
+}
+
+/// `ComputeSteer` with the velocity as an owned value (what `GetSteerTarget` answered), for typed
+/// callers: the same two virtual calls and `Math_Atan` call, in the same order, with no guest
+/// vector in between.
+pub fn computer_actor_rider_compute_steer_value(
+    c: &mut Cpu,
+    rider: u32,
+    velocity: Vec4,
+) -> R<FpuF32> {
+    let v = [velocity.x, velocity.y, velocity.z, velocity.w];
+    compute_steer(c, rider, Velocity::Value(v))
+}
+
+/// Where `ComputeSteer` takes the velocity from: a guest vector (read after the first two virtual
+/// calls, as the old body did) or an owned value.
+enum Velocity {
+    Guest(u32),
+    Value(V4),
+}
+
+fn compute_steer(c: &mut Cpu, rider: u32, velocity: Velocity) -> R<FpuF32> {
     // The up axis: the rider object's, or the world's when its z is not positive.
     let model = rd32(c, rider + R_MODEL);
     let mut up = rdq(c, model.wrapping_add(M_UP));
@@ -313,7 +336,11 @@ pub fn computer_actor_rider_compute_steer(c: &mut Cpu, rider: u32, velocity: u32
     // The motion basis; the velocity relative to it, flattened (z = 0), normalised.
     let model = rd32(c, rider + R_MODEL);
     let basis_ptr = gvcall(c, model.wrapping_add(M_MOTION), 0, SLOT_BASIS, &[])?;
-    let v = rdq(c, velocity);
+    let guest = matches!(velocity, Velocity::Guest(_));
+    let v = match velocity {
+        Velocity::Guest(at) => rdq(c, at),
+        Velocity::Value(v) => v,
+    };
     let basis = rdq(c, basis_ptr);
     let mut rel = vsub(v, basis);
     rel[2] = VuF32::ZERO;
@@ -353,6 +380,11 @@ pub fn computer_actor_rider_compute_steer(c: &mut Cpu, rider: u32, velocity: u32
         }
     };
 
+    // The old body keeps the angle in f12: register residue that register-level callers keep
+    // seeing (typed callers, `Velocity::Value`, do not).
+    if guest {
+        c.f[12] = angle.0;
+    }
     // Scale to the 0..0.98 steering range and restore the sign.
     let scale = lit(c, 0x7fdc);
     let dead_zone = lit(c, 0x7fd8);

@@ -394,6 +394,46 @@ pub fn hud_align_x(align_full: u64, flags: u32, x: FpuF32, width: FpuF32, scale:
 /// finish; otherwise, every 12th AI frame and while within 540 units of the finish, pick the
 /// best-scoring rider within 700 units. Returns whether there is a target.
 pub fn computer_actor_rider_select_target_rider(c: &mut Cpu, actor: u32, rival_out: u32) -> R<u32> {
+    let mut out = RivalOut {
+        guest: Some(rival_out),
+        value: 0,
+    };
+    select_target_rider(c, actor, &mut out)
+}
+
+/// `SelectTargetRider` for typed callers: whether there is a target, and the rival word the
+/// search stores when it picks a new best rider (`initial` when it picks none, the value the
+/// caller had put in the out word before the call).
+pub fn computer_actor_rider_select_target_rider_value(
+    c: &mut Cpu,
+    actor: u32,
+    initial: u32,
+) -> R<(u32, u32)> {
+    let mut out = RivalOut {
+        guest: None,
+        value: initial,
+    };
+    let selected = select_target_rider(c, actor, &mut out)?;
+    Ok((selected, out.value))
+}
+
+/// The rival word: stored in guest memory when a register-level caller gave a pointer, and kept
+/// as a value either way.
+struct RivalOut {
+    guest: Option<u32>,
+    value: u32,
+}
+
+impl RivalOut {
+    fn set(&mut self, c: &mut Cpu, v: u32) {
+        self.value = v;
+        if let Some(at) = self.guest {
+            wr32(c, at, v);
+        }
+    }
+}
+
+fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
     let current = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
     if current >= 0 {
         let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
@@ -491,7 +531,7 @@ pub fn computer_actor_rider_select_target_rider(c: &mut Cpu, actor: u32, rival_o
                 if score.le(best) {
                     wr32(c, actor.wrapping_add(ACTOR_TARGET), index);
                     best = score;
-                    wr32(c, rival_out, rival);
+                    out.set(c, rival);
                 }
             }
         }

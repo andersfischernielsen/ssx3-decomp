@@ -5,6 +5,11 @@
 //! (`RiderSpinSub_GetSpinFactor`, 0x135180, `_GetFlipProgress`, 0x135cb0, `_GetSpinProgress`,
 //! 0x135db0) and the wipeout sub-state's input (`RiderWipeoutSub_HandleInput`, 0x12cb68).
 //!
+//! `RiderSpinSub_GetFlipProgress`/`_GetSpinProgress` also have owned cores,
+//! `rider_spin_sub_get_flip_progress_value`/`..._spin_progress_value` (`(done, full)` as values;
+//! typed callers such as `ComputerActorRider_UpdateSpinPlan` use them); the adapters keep the
+//! guest-pointer body, so two aliasing output pointers behave as before.
+//!
 //! The sub-states, the riders and the pad stay in guest RAM where the register-level code still
 //! reads them, through the named offsets below. Calls into code that is still register-level
 //! (`Math_Atan`, the animation controller, the behaviour engine, the audio system, the wipeout
@@ -372,11 +377,45 @@ fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
     Ok(FpuF32(c.f[0]))
 }
 
-/// The progress of the current turn in ticks (`*done`: `|angle - start|`, less a full turn when
-/// past one, over the rate) and the ticks a full turn takes (`*full`: the turn over the rate);
+/// The progress of the current turn in ticks (`done`: `|angle - start|`, less a full turn when
+/// past one, over the rate) and the ticks a full turn takes (`full`: the turn over the rate);
 /// both slowed by the boost scale when positive; then both divided by `1 + attribute * scale`
-/// of the character's spin attribute.
-fn progress(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progress) -> R<()> {
+/// of the character's spin attribute. Returned as `(done, full)`.
+fn progress(c: &mut Cpu, sub: u32, p: &Progress) -> R<(FpuF32, FpuF32)> {
+    let turn = lit(c, p.full_turn);
+    let start = rdf(c, sub + p.start);
+    let angle = rdf(c, sub + p.angle);
+    let mut turned = (angle - start).abs();
+    if turn.lt(turned) {
+        turned = turned - turn;
+    }
+    let rate = rdf(c, sub + p.rate);
+    let mut done = turned.div(rate);
+    let rate = rdf(c, sub + p.rate);
+    let mut full = turn.div(rate);
+    let rider = rd32(c, sub + SPIN_RIDER);
+    let boost = rdf(c, rider + R_BOOST_SCALE);
+    if ZERO.lt(boost) {
+        let slow = lit(c, p.boosted);
+        full = full * slow;
+        done = done * slow;
+    }
+
+    // The character's spin attribute.
+    let rider = rd32(c, sub + SPIN_RIDER);
+    let attrib = attrib4(c, rider)?;
+    let scale = lit(c, p.attrib_scale);
+    let divisor = attrib * scale + FpuF32::ONE;
+    let k = FpuF32::ONE.div(divisor);
+    full = full * k;
+    done = done * k;
+    Ok((done, full))
+}
+
+/// The register-level shape of [`progress`], for the adapters: the old body, which writes `*done`
+/// and `*full` at its original points and reads them back, so two output pointers that alias
+/// behave as before. Same arithmetic as [`progress`].
+fn progress_to_guest(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progress) -> R<()> {
     let turn = lit(c, p.full_turn);
     let start = rdf(c, sub + p.start);
     let angle = rdf(c, sub + p.angle);
@@ -411,14 +450,25 @@ fn progress(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progress) -> R<()> 
     Ok(())
 }
 
+/// The owned core of `RiderSpinSub_GetFlipProgress`: `(done, full)` (what the adapter stores at
+/// `*done` and `*full` when they do not alias).
+pub fn rider_spin_sub_get_flip_progress_value(c: &mut Cpu, sub: u32) -> R<(FpuF32, FpuF32)> {
+    progress(c, sub, &FLIP_PROGRESS)
+}
+
+/// The owned core of `RiderSpinSub_GetSpinProgress`: `(done, full)`.
+pub fn rider_spin_sub_get_spin_progress_value(c: &mut Cpu, sub: u32) -> R<(FpuF32, FpuF32)> {
+    progress(c, sub, &SPIN_PROGRESS)
+}
+
 /// `void RiderSpinSub_GetFlipProgress(sub, float* done, float* full)` (0x135cb0).
 pub fn rider_spin_sub_get_flip_progress(c: &mut Cpu, sub: u32, done: u32, full: u32) -> R<()> {
-    progress(c, sub, done, full, &FLIP_PROGRESS)
+    progress_to_guest(c, sub, done, full, &FLIP_PROGRESS)
 }
 
 /// `void RiderSpinSub_GetSpinProgress(sub, float* done, float* full)` (0x135db0).
 pub fn rider_spin_sub_get_spin_progress(c: &mut Cpu, sub: u32, done: u32, full: u32) -> R<()> {
-    progress(c, sub, done, full, &SPIN_PROGRESS)
+    progress_to_guest(c, sub, done, full, &SPIN_PROGRESS)
 }
 
 // --- RiderWipeoutSub_HandleInput. --------------------------------------------------------------
@@ -968,6 +1018,56 @@ mod tests {
             0x0013_5db0,
             SEEDS,
             &|c, r| progress_fixture(c, r),
+        );
+    }
+
+    // The owned cores: "core, then store `done` and `full`" must leave what the old body left
+    // when the two output pointers differ (the same fixture without the aliasing seeds).
+    fn distinct_outputs(c: &mut Cpu, r: &mut Rng) {
+        progress_fixture(c, r);
+        arg_regs(c, &[SELF, DONE, FULL]);
+    }
+
+    fn store_pair(c: &mut Cpu, pair: R<(FpuF32, FpuF32)>) {
+        let ra = c.g[RA][0];
+        if let Ok((d, f)) = pair {
+            wr32(c, DONE, d.0);
+            wr32(c, FULL, f.0);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    }
+
+    fn a_flip_value(c: &mut Cpu) {
+        let r = rider_spin_sub_get_flip_progress_value(c, arg(c, 0));
+        store_pair(c, r);
+    }
+
+    fn a_spin_value(c: &mut Cpu) {
+        let r = rider_spin_sub_get_spin_progress_value(c, arg(c, 0));
+        store_pair(c, r);
+    }
+
+    // Branches: as the flip and spin progress adapters, without the aliasing outputs.
+    #[test]
+    fn rider_spin_sub_get_flip_progress_value_boundary() {
+        run(
+            ssx3_ee::s01::f_00135cb0__generated,
+            a_flip_value,
+            0x0013_5cb0,
+            SEEDS,
+            &|c, r| distinct_outputs(c, r),
+        );
+    }
+
+    #[test]
+    fn rider_spin_sub_get_spin_progress_value_boundary() {
+        run(
+            ssx3_ee::s01::f_00135db0__generated,
+            a_spin_value,
+            0x0013_5db0,
+            SEEDS,
+            &|c, r| distinct_outputs(c, r),
         );
     }
 

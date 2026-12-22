@@ -378,7 +378,39 @@ pub fn overlap_list_find_nearest_rail(
     mask: u64,
     r: FpuF32,
 ) -> R<u64> {
+    nearest_rail(c, list, pos, out, mask, r)
+}
+
+/// The size of the rail hit record the rail point searches fill (`out`).
+const RAIL_HIT_SIZE: u32 = 0x80;
+
+/// `OverlapList_FindNearestRail` for typed callers (`Rider_ProbeRail`): the contact count and the
+/// nearest rail point, the first four lanes of the hit record, as owned values. The record the
+/// register-level rail searches fill is this function's own scratch (cleared first; the lanes are
+/// only meaningful when the count is not zero, which is when a search stored a point). `pos` is a
+/// vector the searches read, lent by the caller.
+pub fn overlap_list_find_nearest_rail_hit(
+    c: &mut Cpu,
+    list: u64,
+    pos: u64,
+    mask: u64,
+    r: FpuF32,
+) -> R<(u64, V4)> {
+    framed(c, RAIL_HIT_SIZE, |c, hit| {
+        for off in (0..RAIL_HIT_SIZE).step_by(4) {
+            wr32(c, hit.wrapping_add(off), 0);
+        }
+        let count = nearest_rail(c, list, pos, sx(hit), mask, r)?;
+        let point = rdq(c, hit);
+        Ok((count, point))
+    })
+}
+
+fn nearest_rail(c: &mut Cpu, list: u64, pos: u64, out: u64, mask: u64, r: FpuF32) -> R<u64> {
     let list_at = list as u32;
+    // The radius stays in f12 across the per-object calls, as the old body left it (the callees
+    // read it).
+    c.f[12] = r.0;
     framed(c, 0xe0, |c, frame| {
         let (min, max, ext) = (
             frame.wrapping_add(Q_BOX_MIN),

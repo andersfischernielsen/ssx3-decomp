@@ -12,23 +12,21 @@
 //! [`VuF32`] in the old `vmul`/`vadda`/`vmadd` and `vopmula`/`vopmsub`/`vmula`/`vmadda`
 //! order; `Rider_TryEnterBoardPress`'s `mul_s` uses [`FpuF32`]; every other float word moves
 //! raw through the bus (no arithmetic). Not reproduced on purpose: cycle charges, guest
-//! stack frames and saved registers (apart from the held functions' test-only frames and the
-//! render-state push/pop which is guest memory), stale argument registers for callees that
+//! stack frames and saved registers (apart from the render-state push/pop which is guest memory), stale argument registers for callees that
 //! ignore them, VU0/FPU register leftovers, and event back-edge delivery timing (native code
 //! charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`; the
-//! typed bodies and boundary tests live in `held`/`tests` for the record):
-//! - `ComputerActorRider_UpdateSpinPlan` (0x0010_b0e8): passes the old frame's four progress
-//!   output words (`frame+0..frame+0xc`) to `RiderSpinSub_GetFlipProgress` (0x0013_5cb0) and
-//!   `RiderSpinSub_GetSpinProgress` (0x0013_5db0) and reads the floats back for the drop
-//!   decisions. Exact frontier: the two callees' written outputs at `frame+0..frame+0xf`.
-//! - `ComputerActorRider_FindSpeedMarker` (0x0010_bb18): passes the old frame's 0xc0-byte hit
-//!   buffer (`frame+0..frame+0xbf`) to the rider track query's virtual method and walks the
-//!   returned records (`type`, `value`, `distance`). Exact frontier: the query-written hit
-//!   buffer at `frame+0..frame+0xbf` (twelve 0x10-byte records).
+//! `ComputerActorRider_UpdateSpinPlan` (0x0010_b0e8) and `ComputerActorRider_FindSpeedMarker`
+//! (0x0010_bb18) are typed with owned callee results and listed in the test-only `CANDIDATES`
+//! (not `TYPED`: the orchestrator installs them after the strict tests):
+//! - `UpdateSpinPlan` takes the two progress pairs `(done, full)` from
+//!   `ssx3_game_ai::ai_9::rider_spin_sub_{flip,spin}_progress_value` instead of a guest frame.
+//! - `FindSpeedMarker` takes the marker records of the rider's course query as an owned
+//!   `Vec<[u32; 4]>` from [`track_marker_records`] (shared with `misc_5`'s
+//!   `FindBoardPressMarker`): the virtual call `rider+0xab8 -> vtable(+0x34) -> slot 1` has two
+//!   possible targets, both typed in `ssx3-game-bx` and called as owned cores, see there.
 //!
-//! Kernel services: none. No installed function is held out.
+//! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, VSlot, JOB_RA};
@@ -668,10 +666,7 @@ fn a_sndmidi_service(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 ///
-/// `ComputerActorRider_UpdateSpinPlan` (0x0010_b0e8) and
-/// `ComputerActorRider_FindSpeedMarker` (0x0010_bb18) are held out under Rule 4 (their
-/// register-level callees write private guest-stack scratch that the old bodies read back;
-/// see the module docs); their old bodies stay installed.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0011_4cc0,
@@ -699,212 +694,223 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "PS2VisualEffectsMan_Render",
     ),
     (0x003b_96b8, a_sndmidi_service, "SNDMIDI_Service"),
+    (
+        0x0010_b0e8,
+        a_computer_actor_rider_update_spin_plan,
+        "ComputerActorRider_UpdateSpinPlan",
+    ),
+    (
+        0x0010_bb18,
+        a_computer_actor_rider_find_speed_marker,
+        "ComputerActorRider_FindSpeedMarker",
+    ),
 ];
 
-// --- Held typed bodies (Rule 4; test-only for the record). -------------------------------------
+// --- ComputerActorRider_UpdateSpinPlan (0x0010_b0e8). ------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::{call_full, with_frame, R};
-    use crate::abi::{arg, arg64, set_ret};
-    use crate::events::{deliver_event_here, event_due};
-    use crate::ps2f::FpuF32;
-    use ssx3_ee_rt::cpu::{reg::*, sx};
-    use ssx3_ee_rt::Cpu;
+const AI_RIDER: u32 = 0x18;
+const AI_PLANNING: u32 = 0xe10;
+const AI_MUST_LAND: u32 = 0xe20;
+const AI_FLIP: u32 = 0xe38;
+const AI_SPIN: u32 = 0xe3c;
+const RIDER_STATE: u32 = 0x77c;
+const SPIN_SUB: u32 = 0x230;
+const GP_MARGIN_FLIP_NEED: u32 = 0x7e20;
+const GP_MARGIN_FLIP_MORE: u32 = 0x7e1c;
+const GP_MARGIN_SPIN_NEED: u32 = 0x7e18;
+const GP_MARGIN_SPIN_MORE: u32 = 0x7e14;
 
-    // ComputerActorRider_UpdateSpinPlan (0x0010_b0e8).
-    const AI_RIDER: u32 = 0x18;
-    const AI_PLANNING: u32 = 0xe10;
-    const AI_MUST_LAND: u32 = 0xe20;
-    const AI_FLIP: u32 = 0xe38;
-    const AI_SPIN: u32 = 0xe3c;
-    const RIDER_STATE: u32 = 0x77c;
-    const SPIN_SUB: u32 = 0x230;
-    const GP_MARGIN_FLIP_NEED: u32 = 0x7e20;
-    const GP_MARGIN_FLIP_MORE: u32 = 0x7e1c;
-    const GP_MARGIN_SPIN_NEED: u32 = 0x7e18;
-    const GP_MARGIN_SPIN_MORE: u32 = 0x7e14;
-    const RIDER_SPIN_GET_FLIP_PROGRESS: u32 = 0x0013_5cb0;
-    const RIDER_SPIN_GET_SPIN_PROGRESS: u32 = 0x0013_5db0;
+/// The spin sub-state of the AI's rider (`ai->rider->state + 0x230`).
+fn ai_spin_sub(c: &mut Cpu, ai: u32) -> u32 {
+    let rider = c.lw(ai.wrapping_add(AI_RIDER)) as u32;
+    let state = c.lw(rider.wrapping_add(RIDER_STATE)) as u32;
+    state.wrapping_add(SPIN_SUB)
+}
 
-    /// `void ComputerActorRider_UpdateSpinPlan(ComputerActorRider* ai, float height)`
-    /// (0x10b0e8). Held under Rule 4: the progress callees write the four floats at
-    /// `frame+0..frame+0xf`, read back for the plan decisions.
-    pub(crate) fn computer_actor_rider_update_spin_plan(
-        c: &mut Cpu,
-        ai_full: u64,
-        height: FpuF32,
-    ) -> R<()> {
-        let ai = ai_full as u32;
-        with_frame(c, 0x40, |c, _| {
-            let sp = c.g[SP][0];
-            let rider = c.lw(ai.wrapping_add(AI_RIDER)) as u32;
-            let state = c.lw(rider.wrapping_add(RIDER_STATE)) as u32;
-            let sub = sx(state.wrapping_add(SPIN_SUB));
-            call_full(
-                c,
-                RIDER_SPIN_GET_FLIP_PROGRESS,
-                [sub, sp, sp | 4, 0, 0, 0, 0, 0],
-            )?;
-            // The old body reloads ai->rider->state after the first call.
-            let rider = c.lw(ai.wrapping_add(AI_RIDER)) as u32;
-            let state = c.lw(rider.wrapping_add(RIDER_STATE)) as u32;
-            let sub = sx(state.wrapping_add(SPIN_SUB));
-            call_full(
-                c,
-                RIDER_SPIN_GET_SPIN_PROGRESS,
-                [sub, sp | 8, sp | 0xc, 0, 0, 0, 0, 0],
-            )?;
-            let s = sp as u32;
-            let must_land = c.lw(ai.wrapping_add(AI_MUST_LAND));
-            if must_land != 0 && height.lt(FpuF32::ONE) {
-                c.sw(ai.wrapping_add(AI_FLIP), 0);
-                c.sw(ai.wrapping_add(AI_SPIN), 0);
-                return Ok(());
-            }
-            if c.lw(ai.wrapping_add(AI_PLANNING)) == 0 {
-                return Ok(());
-            }
-            let gp = c.g[GP][0] as u32;
-            let flip = FpuF32(c.lw(ai.wrapping_add(AI_FLIP)) as u32);
-            if !flip.eq_s(FpuF32::ZERO) {
-                let k0 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_FLIP_NEED)) as u32);
-                let a = FpuF32(c.lw(s) as u32);
-                let lim = height + k0;
-                if lim.lt(a) {
-                    c.sw(ai.wrapping_add(AI_FLIP), 0);
-                } else {
-                    let b = FpuF32(c.lw(s.wrapping_add(4)) as u32);
-                    if lim.lt(b) {
-                        let k1 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_FLIP_MORE)) as u32);
-                        if (a - k1).lt(FpuF32::ZERO) {
-                            c.sw(ai.wrapping_add(AI_FLIP), 0);
-                        }
-                    }
-                }
-            }
-            let spin = FpuF32(c.lw(ai.wrapping_add(AI_SPIN)) as u32);
-            if !spin.eq_s(FpuF32::ZERO) {
-                let k2 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_SPIN_NEED)) as u32);
-                let cc = FpuF32(c.lw(s.wrapping_add(8)) as u32);
-                let lim = height + k2;
-                let drop = if lim.lt(cc) {
-                    true
-                } else {
-                    let d = FpuF32(c.lw(s.wrapping_add(0xc)) as u32);
-                    if lim.lt(d) {
-                        let k3 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_SPIN_MORE)) as u32);
-                        (cc - k3).lt(FpuF32::ZERO)
-                    } else {
-                        false
-                    }
-                };
-                if drop {
-                    c.sw(ai.wrapping_add(AI_FLIP), 0);
-                    c.sw(ai.wrapping_add(AI_SPIN), 0);
-                }
-            }
-            Ok(())
-        })
+/// `void ComputerActorRider_UpdateSpinPlan(ComputerActorRider* ai, float height)` (0x10b0e8):
+/// drop the planned flip and/or spin when the rider cannot finish it before landing. The progress
+/// of the flip and of the spin (`done`, `full`) come as owned pairs from the spin sub-state's
+/// cores (the old body lent four floats of its frame to the two register-level getters and read
+/// them back). Like the old body it asks both before looking at the plan, and reloads
+/// `ai->rider->state` between them. Not reproduced: the loop-less body's event check (none).
+pub fn computer_actor_rider_update_spin_plan(c: &mut Cpu, ai_full: u64, height: FpuF32) -> R<()> {
+    let ai = ai_full as u32;
+    let sub = ai_spin_sub(c, ai);
+    let (flip_done, flip_full) =
+        ssx3_game_ai::ai_9::rider_spin_sub_get_flip_progress_value(c, sub)?;
+    // The old body reloads ai->rider->state after the first call.
+    let sub = ai_spin_sub(c, ai);
+    let (spin_done, spin_full) =
+        ssx3_game_ai::ai_9::rider_spin_sub_get_spin_progress_value(c, sub)?;
+    let must_land = c.lw(ai.wrapping_add(AI_MUST_LAND));
+    if must_land != 0 && height.lt(FpuF32::ONE) {
+        c.sw(ai.wrapping_add(AI_FLIP), 0);
+        c.sw(ai.wrapping_add(AI_SPIN), 0);
+        return Ok(());
     }
-
-    pub(crate) fn a_computer_actor_rider_update_spin_plan(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = computer_actor_rider_update_spin_plan(c, arg64(c, 0), FpuF32(c.f[12]));
-        if r.is_ok() {
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
+    if c.lw(ai.wrapping_add(AI_PLANNING)) == 0 {
+        return Ok(());
+    }
+    let gp = c.g[GP][0] as u32;
+    let flip = FpuF32(c.lw(ai.wrapping_add(AI_FLIP)) as u32);
+    if !flip.eq_s(FpuF32::ZERO) {
+        let k0 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_FLIP_NEED)) as u32);
+        let lim = height + k0;
+        if lim.lt(flip_done) {
+            c.sw(ai.wrapping_add(AI_FLIP), 0);
+        } else if lim.lt(flip_full) {
+            let k1 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_FLIP_MORE)) as u32);
+            if (flip_done - k1).lt(FpuF32::ZERO) {
+                c.sw(ai.wrapping_add(AI_FLIP), 0);
+            }
         }
     }
-
-    // ComputerActorRider_FindSpeedMarker (0x0010_bb18).
-    const ACTOR_RIDER: u32 = 0x18;
-    const RIDER_TRACK_QUERY: u32 = 0xab8;
-    const QUERY_VTABLE: u32 = 0x34;
-    const QUERY_SLOT: u32 = 0x8;
-    const RIDER_TRACK_POS: u32 = 0x4c0;
-    const RIDER_TRACK_DIST: u32 = 0x4c4;
-    const SPEED_MARKER_TYPE: u64 = 0x11;
-    const GP_SPEED_SCALE: u32 = 0x7e04;
-    const FIND_MARKER_LOOP_HEAD: u32 = 0x0010_bb88;
-
-    /// `bool ComputerActorRider_FindSpeedMarker(ComputerActorRider* actor, float* speed,
-    /// int* reached)` (0x10bb18). Held under Rule 4: the track query writes the twelve hit
-    /// records at `frame+0..frame+0xbf`, walked for the first speed marker.
-    pub(crate) fn computer_actor_rider_find_speed_marker(
-        c: &mut Cpu,
-        actor_full: u64,
-        speed_ptr: u32,
-        reached_ptr: u32,
-    ) -> R<bool> {
-        let actor = actor_full as u32;
-        with_frame(c, 0x100, |c, _| {
-            let sp_full = c.g[SP][0];
-            let rider = c.lw(actor.wrapping_add(ACTOR_RIDER)) as u32;
-            let query = c.lw(rider.wrapping_add(RIDER_TRACK_QUERY)) as u32;
-            let vt = c.lw(query.wrapping_add(QUERY_VTABLE)) as u32;
-            let delta = c.lh(vt.wrapping_add(QUERY_SLOT)) as u32;
-            let target = c.lw(vt.wrapping_add(QUERY_SLOT.wrapping_add(4))) as u32;
-            let this = sx(query.wrapping_add(delta));
-            let pos_bits = c.lw(rider.wrapping_add(RIDER_TRACK_POS)) as u32;
-            let dist_bits = c.lw(rider.wrapping_add(RIDER_TRACK_DIST)) as u32;
-            let limit_bits = (FpuF32(dist_bits) + FpuF32(0x4416_0000)).0;
-            c.f[12] = pos_bits;
-            c.f[13] = limit_bits;
-            let count = call_full(c, target, [this, sp_full, 0xc, 0, 0, 0, 0, 0])?;
-            if (count as i64) <= 0 {
-                return Ok(false);
-            }
-            let gp = c.g[GP][0] as u32;
-            let scale = FpuF32(c.lw(gp.wrapping_sub(GP_SPEED_SCALE)) as u32);
-            let mut index: i32 = 0;
-            let mut rec = sp_full as u32;
-            loop {
-                if c.lw(rec) == SPEED_MARKER_TYPE {
-                    let raw = c.lw(rec.wrapping_add(4)) as u32;
-                    let value = FpuF32::from_i32(raw as i32);
-                    let limit = FpuF32(c.lw(rec.wrapping_add(8)) as u32);
-                    let speed = value * scale;
-                    c.sw(speed_ptr, speed.0 as u64);
-                    // The old body reloads actor->rider after storing the speed.
-                    let rider2 = c.lw(actor.wrapping_add(ACTOR_RIDER)) as u32;
-                    let rider_dist = FpuF32(c.lw(rider2.wrapping_add(RIDER_TRACK_DIST)) as u32);
-                    let reached = limit.le(rider_dist);
-                    c.sw(reached_ptr, if reached { 1 } else { 0 });
-                    return Ok(true);
-                }
-                index = index.wrapping_add(1);
-                let more = (index as i64) < (count as i64);
-                rec = rec.wrapping_add(0x10);
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, FIND_MARKER_LOOP_HEAD);
-                }
-            }
-            Ok(false)
-        })
+    let spin = FpuF32(c.lw(ai.wrapping_add(AI_SPIN)) as u32);
+    if !spin.eq_s(FpuF32::ZERO) {
+        let k2 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_SPIN_NEED)) as u32);
+        let lim = height + k2;
+        let drop = if lim.lt(spin_done) {
+            true
+        } else if lim.lt(spin_full) {
+            let k3 = FpuF32(c.lw(gp.wrapping_sub(GP_MARGIN_SPIN_MORE)) as u32);
+            (spin_done - k3).lt(FpuF32::ZERO)
+        } else {
+            false
+        };
+        if drop {
+            c.sw(ai.wrapping_add(AI_FLIP), 0);
+            c.sw(ai.wrapping_add(AI_SPIN), 0);
+        }
     }
+    Ok(())
+}
 
-    pub(crate) fn a_computer_actor_rider_find_speed_marker(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        match computer_actor_rider_find_speed_marker(c, arg64(c, 0), arg(c, 1), arg(c, 2)) {
-            Ok(v) => {
-                set_ret(c, v as u32);
-                c.g[RA][0] = ra;
-                c.pc = ra as u32;
-            }
-            Err(_) => {}
+fn a_computer_actor_rider_update_spin_plan(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_update_spin_plan(c, arg64(c, 0), FpuF32(c.f[12]));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- The rider's course query (shared with misc_5's FindBoardPressMarker). ----------------------
+
+const RIDER_TRACK_QUERY: u32 = 0xab8;
+const QUERY_VTABLE: u32 = 0x34;
+const QUERY_SLOT: u32 = 0x8;
+const RIDER_TRACK_POS: u32 = 0x4c0;
+const RIDER_TRACK_DIST: u32 = 0x4c4;
+/// The query takes at most this many records (the old frame's buffer held twelve).
+const QUERY_MAX: u64 = 12;
+/// `Path_QueryEvents(list, out, max, lo, hi)`, the slot-1 target of the AI paths' vtable
+/// (0x481478).
+const PATH_QUERY_EVENTS: u32 = 0x0026_aa80;
+/// `Path_QueryEventsReversed(path, out, max, a, b)`, the slot-1 target of the track paths'
+/// vtable (0x481448): the same query over `[base - a, base - b]`.
+const PATH_QUERY_EVENTS_REVERSED: u32 = 0x0026_a090;
+
+/// The marker records (`[type, value, lo, hi]` words) of the rider's course query over
+/// `[pos, dist + extent]` (`pos` = `rider+0x4c0`, `dist` = `rider+0x4c4`), as an owned value.
+///
+/// The query object is `rider+0xab8`, a path: its vtable at `+0x34`, slot 1 (`{delta, fn}` at
+/// `+8`/`+0xc`) with `this = object + delta`. The closed set of targets: the only objects the
+/// game stores there are path records built by `cPathSys_resolvePaths` (0x26b310 area, vtable
+/// 0x481448, slot 1 = `Path_QueryEventsReversed`) and `PathData` AI paths (0x26b410, vtable
+/// 0x481478, slot 1 = `Path_QueryEvents`); both are typed in `ssx3-game-bx` with owned cores.
+/// Any other target halts with a message.
+pub(crate) fn track_marker_records(c: &mut Cpu, rider: u32, extent: FpuF32) -> R<Vec<[u32; 4]>> {
+    let query = c.lw(rider.wrapping_add(RIDER_TRACK_QUERY)) as u32;
+    let vt = c.lw(query.wrapping_add(QUERY_VTABLE)) as u32;
+    let delta = c.lh(vt.wrapping_add(QUERY_SLOT)) as u32;
+    let target = c.lw(vt.wrapping_add(QUERY_SLOT.wrapping_add(4))) as u32;
+    let this = query.wrapping_add(delta);
+    let pos = FpuF32(c.lw(rider.wrapping_add(RIDER_TRACK_POS)) as u32);
+    let dist = FpuF32(c.lw(rider.wrapping_add(RIDER_TRACK_DIST)) as u32);
+    let limit = dist + extent;
+    match target {
+        PATH_QUERY_EVENTS => Ok(ssx3_game_bx::bxstringctor_3::path_query_events_value(
+            c, this, QUERY_MAX, pos, limit,
+        )),
+        PATH_QUERY_EVENTS_REVERSED => Ok(
+            ssx3_game_bx::bxstringctor_2::path_query_events_reversed_value(
+                c, this, QUERY_MAX, pos, limit,
+            ),
+        ),
+        _ => {
+            (c.hooks.fatal)(
+                c,
+                0x0010_bb18,
+                "the rider's course query is neither Path_QueryEvents nor Path_QueryEventsReversed",
+            );
+            Ok(Vec::new())
         }
     }
 }
+
+// --- ComputerActorRider_FindSpeedMarker (0x0010_bb18). -----------------------------------------
+
+const ACTOR_RIDER: u32 = 0x18;
+const SPEED_MARKER_TYPE: u32 = 0x11;
+/// The query reaches 600.0 (`0x44160000`) ahead of the rider's distance.
+const SPEED_QUERY_EXTENT: FpuF32 = FpuF32(0x4416_0000);
+const GP_SPEED_SCALE: u32 = 0x7e04;
+
+/// `bool ComputerActorRider_FindSpeedMarker(ComputerActorRider* actor, float* speed,
+/// int* reached)` (0x10bb18): the first speed marker (type 0x11) among the course query's
+/// records: its value (an integer) times the speed scale goes to `*speed`, and `*reached`
+/// tells whether the rider's distance has passed the marker's start. The records are an owned
+/// value ([`track_marker_records`]), not a guest frame.
+pub fn computer_actor_rider_find_speed_marker(
+    c: &mut Cpu,
+    actor_full: u64,
+    speed_ptr: u32,
+    reached_ptr: u32,
+) -> R<bool> {
+    let actor = actor_full as u32;
+    let rider = c.lw(actor.wrapping_add(ACTOR_RIDER)) as u32;
+    let records = track_marker_records(c, rider, SPEED_QUERY_EXTENT)?;
+    if records.is_empty() {
+        return Ok(false);
+    }
+    let gp = c.g[GP][0] as u32;
+    let scale = FpuF32(c.lw(gp.wrapping_sub(GP_SPEED_SCALE)) as u32);
+    for rec in &records {
+        if rec[0] == SPEED_MARKER_TYPE {
+            let value = FpuF32::from_i32(rec[1] as i32);
+            let limit = FpuF32(rec[2]);
+            let speed = value * scale;
+            c.sw(speed_ptr, speed.0 as u64);
+            // The old body reloads actor->rider after storing the speed (the store may alias
+            // the rider's distance).
+            let rider2 = c.lw(actor.wrapping_add(ACTOR_RIDER)) as u32;
+            let rider_dist = FpuF32(c.lw(rider2.wrapping_add(RIDER_TRACK_DIST)) as u32);
+            let reached = limit.le(rider_dist);
+            c.sw(reached_ptr, if reached { 1 } else { 0 });
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn a_computer_actor_rider_find_speed_marker(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = computer_actor_rider_find_speed_marker(c, arg64(c, 0), arg(c, 1), arg(c, 2)) {
+        set_ret(c, v as u32);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// Typed and tested, not yet installed (the orchestrator moves a row into `TYPED` after the
+/// strict tests pass).
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
     use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
@@ -923,27 +929,25 @@ mod tests {
     const RESULT_PC: u32 = F + 8;
     const CFG: u32 = F + 0x100;
 
-    // Held UpdateSpinPlan config.
-    const SPIN_FLIP_A: u32 = CFG;
-    const SPIN_FLIP_B: u32 = CFG + 4;
-    const SPIN_SPIN_C: u32 = CFG + 8;
-    const SPIN_SPIN_D: u32 = CFG + 12;
-    const SPIN_MUTATE_ADDR: u32 = CFG + 16;
-    const SPIN_MUTATE_VAL: u32 = CFG + 20;
+    // UpdateSpinPlan fixture: the AI, its rider, the rider's state with the spin sub-state at
+    // `+0x230`, and the rider the sub-state points to (boost, player, character).
     const SPIN_AI: u32 = F + 0x1000;
     const SPIN_RIDER: u32 = F + 0x2000;
     const SPIN_STATE: u32 = F + 0x3000;
-    const SPIN_ALT_STATE: u32 = F + 0x3400;
+    const SPIN_SUB_RIDER: u32 = F + 0x4000;
+    /// The attribute the faked `BECharInt_GetAttrib4Factor` answers from (0: attribute 0.0).
+    const ATTRIB_CFG: u32 = CFG + 0x40;
 
-    // Held FindSpeedMarker config.
-    const QUERY_COUNT: u32 = CFG;
-    const SPEED_HITS: u32 = F + 0x4000;
+    // FindSpeedMarker fixture.
+    const SPEED_ITEMS: u32 = F + 0x5000;
     const SPEED_ACTOR: u32 = F + 0x1000;
     const SPEED_RIDER: u32 = F + 0x2000;
     const SPEED_QUERY: u32 = F + 0x3000;
     const SPEED_VT: u32 = F + 0x3100;
     const SPEED_OUT: u32 = F + 0x3200;
     const SPEED_REACHED: u32 = F + 0x3210;
+    /// Set while a folded `Path_QueryEventsReversed` runs (its inner query must not fold again).
+    const IN_FOLD: u32 = CFG + 0x44;
 
     // Board press config.
     const MAIN_STATE_CFG: u32 = CFG;
@@ -977,6 +981,8 @@ mod tests {
 
     // --- Gated fake callees. -------------------------------------------------------------------
 
+    /// The spin sub-state's progress getters run for real; only their own entry record is dropped
+    /// (the typed side runs the owned cores instead), their behaviour-engine calls stay compared.
     fn fake_flip_progress(c: &mut Cpu) {
         if !gated(c) {
             return fall_back(
@@ -985,19 +991,10 @@ mod tests {
                 ssx3_ee::s01::f_00135cb0__generated,
             );
         }
-        let p1 = c.g[A1][0] as u32;
-        let p2 = c.g[A2][0] as u32;
-        let v = c.bus.read32(SPIN_FLIP_A) as u64;
-        c.sw(p1, v);
-        let v = c.bus.read32(SPIN_FLIP_B) as u64;
-        c.sw(p2, v);
-        let addr = c.bus.read32(SPIN_MUTATE_ADDR);
-        if addr != 0 {
-            let val = c.bus.read32(SPIN_MUTATE_VAL);
-            c.sw(addr, val as u64);
-        }
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
+        // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
+        // in the trace, like the typed core's.
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s01::f_00135cb0__generated(c);
     }
 
     fn fake_spin_progress(c: &mut Cpu) {
@@ -1008,33 +1005,90 @@ mod tests {
                 ssx3_ee::s01::f_00135db0__generated,
             );
         }
-        let p1 = c.g[A1][0] as u32;
-        let p2 = c.g[A2][0] as u32;
-        let v = c.bus.read32(SPIN_SPIN_C) as u64;
-        c.sw(p1, v);
-        let v = c.bus.read32(SPIN_SPIN_D) as u64;
-        c.sw(p2, v);
+        // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
+        // in the trace, like the typed core's.
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s01::f_00135db0__generated(c);
+    }
+
+    // The behaviour engine under the getters, answered the same on both sides (the trace records
+    // the calls on both; the answers do not log through `fake`).
+    fn fake_be_instance(c: &mut Cpu) {
+        if !gated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_be_instance),
+                ssx3_ee::s01::f_0014dc80__generated,
+            );
+        }
+        c.g[V0][0] = 0x1234_5000;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_be_interface(c: &mut Cpu) {
+        if !gated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_be_interface),
+                ssx3_ee::s01::f_0014dd58__generated,
+            );
+        }
+        c.g[V0][0] = sx((c.g[A0][0] as u32) ^ (c.g[A1][0] as u32).wrapping_mul(0x40));
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The attribute: 0.0 when the fixture asks for it (the progress is then exactly the sub
+    /// state's angles), else a normal float from the player and character ids and the word.
+    fn fake_be_attrib(c: &mut Cpu) {
+        if !gated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_be_attrib),
+                ssx3_ee::s01::f_001495a8__generated,
+            );
+        }
+        let cfg = c.bus.read32(ATTRIB_CFG);
+        c.f[0] = if cfg == 0 {
+            0
+        } else {
+            let w = cfg
+                ^ (c.g[A1][0] as u32).wrapping_mul(0x9e37_79b1)
+                ^ (c.g[A2][0] as u32).rotate_left(11);
+            0x3f00_0000 | (w & 0x8000_0000) | (w & 0x007f_ffff)
+        };
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn fake_query_track(c: &mut Cpu) {
+    /// `Path_QueryEvents`, real and folded.
+    fn fake_path_query_events(c: &mut Cpu) {
         if !gated(c) {
             return fall_back(
                 c,
-                prev_cell(fake_query_track),
-                ssx3_ee::s01::f_001406c0__generated,
+                prev_cell(fake_path_query_events),
+                ssx3_ee::s07::f_0026aa80__generated,
             );
         }
-        let buf = c.g[A1][0] as u32;
-        for i in 0..12u32 {
-            for j in 0..4u32 {
-                let w = c.bus.read32(SPEED_HITS.wrapping_add(16 * i + 4 * j));
-                c.sw(buf.wrapping_add(16 * i + 4 * j), w as u64);
-            }
+        if c.bus.read32(IN_FOLD) != 0 {
+            // Reached from inside the folded reversed query: plain real code.
+            return ssx3_ee::s07::f_0026aa80__generated(c);
         }
-        c.g[V0][0] = c.bus.read64(QUERY_COUNT);
-        c.pc = c.g[RA][0] as u32;
+        fakes::fold(c, ssx3_ee::s07::f_0026aa80__generated);
+    }
+
+    /// `Path_QueryEventsReversed`, real and folded (its inner `Path_QueryEvents` runs unfolded
+    /// inside, see [`fake_path_query_events`]).
+    fn fake_path_query_events_reversed(c: &mut Cpu) {
+        if !gated(c) {
+            return fall_back(
+                c,
+                prev_cell(fake_path_query_events_reversed),
+                ssx3_ee::s07::f_0026a090__generated,
+            );
+        }
+        c.bus.write32(IN_FOLD, 1);
+        fakes::fold(c, ssx3_ee::s07::f_0026a090__generated);
+        c.bus.write32(IN_FOLD, 0);
     }
 
     fn fake_get_main_state(c: &mut Cpu) {
@@ -1169,9 +1223,29 @@ mod tests {
                 prev_cell(fake_spin_progress),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_query_track,
-                prev_cell(fake_query_track),
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                fake_be_instance,
+                prev_cell(fake_be_instance),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                fake_be_interface,
+                prev_cell(fake_be_interface),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001495A8),
+                fake_be_attrib,
+                prev_cell(fake_be_attrib),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AA80),
+                fake_path_query_events,
+                prev_cell(fake_path_query_events),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A090),
+                fake_path_query_events_reversed,
+                prev_cell(fake_path_query_events_reversed),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
@@ -1262,14 +1336,18 @@ mod tests {
         };
     }
 
-    // --- Held ComputerActorRider_UpdateSpinPlan. -----------------------------------------------
+    // --- ComputerActorRider_UpdateSpinPlan. ----------------------------------------------------
+    // Old body: the generated one, its two progress getters run for real and folded (their
+    // behaviour-engine callees answered by the gated fakes, compared on both sides); typed: the cores of
+    // `ssx3_game_ai::ai_9`. The scenarios choose the four progress floats through the spin
+    // sub-state (rate 1, boost 0, attribute 0, turn literal = `full`, angle = `done`, plus the
+    // turn when `done` is above it), so the decisions are reached as intended.
     // Branches reached: must-land stop (height < 1) and the continue path; planning 0 skip;
-    // flip zero skip; flip drop by height + k0 < a; flip drop by height + k0 < b with
-    // a - k1 < 0; flip kept (a - k1 >= 0 and lim >= b); spin zero skip; spin drop by
-    // height + k2 < c; spin drop by height + k2 < d with c - k3 < 0; spin kept; both flip and
-    // spin cleared; the first callee mutating rider->state so the second call uses the
-    // reloaded state. Frontier: the four floats written by the progress callees at
-    // frame+0..frame+0xf. Not reached: event back-edge delivery.
+    // flip zero skip; flip drop by height + k0 < done; flip drop by height + k0 < full with
+    // done - k1 < 0; flip kept; spin zero skip; spin drop by height + k2 < done; spin drop by
+    // height + k2 < full with done - k3 < 0; spin kept; both cleared; boosted rider (boost scale
+    // positive) and a nonzero attribute on some seeds. Not reached: a getter changing
+    // `rider->state` between the two calls (the real getters write nothing), event back-edges.
 
     pair_void!(
         old_spin_plan,
@@ -1279,83 +1357,106 @@ mod tests {
     );
 
     #[test]
-    fn computer_actor_rider_update_spin_plan_held_boundary() {
-        fakes::boundary(old_spin_plan, new_spin_plan, 256, &|c, seed| {
-            let mut r = prepare(c, seed, 0x10b0e8, 0x0010_b0e8);
-            fill(c, &mut r, SPIN_AI, 0x100 / 4);
-            fill(c, &mut r, SPIN_RIDER, 0x10 / 4);
-            put32(c, SPIN_AI + 0x18, SPIN_RIDER);
-            put32(c, SPIN_RIDER + 0x77c, SPIN_STATE);
-            let scenario = seed % 16;
-            // (must_land, planning, flip, spin, height, k0, k1, k2, k3, a, b, c, d)
-            let vals: (
-                u32,
-                u32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-            ) = match scenario {
-                0 => (1, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-                1 => (1, 0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-                2 => (0, 0, 1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0),
-                3 => (0, 1, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-                4 => (0, 1, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0),
-                5 => (0, 1, 1.0, 0.0, 0.5, 0.0, 2.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0),
-                6 => (0, 1, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0),
-                7 => (0, 1, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.25, 0.0, 0.0),
-                8 => (0, 1, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0),
-                9 => (0, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 2.0, 2.0, 0.0, 0.5, 2.0),
-                10 => (0, 1, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0),
-                11 => (0, 1, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.25),
-                12 => (0, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 0.5, 0.25),
-                13 => (0, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.5, 0.25),
-                14 => (
-                    0, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -3.0, 4.0, -3.0, 4.0,
-                ),
-                _ => (1, 1, 1.0, 1.0, -3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            };
-            let (must_land, planning, flip, spin, height, k0, k1, k2, k3, a, b, cc, d) = vals;
-            put32(c, SPIN_AI + 0xe20, must_land);
-            put32(c, SPIN_AI + 0xe10, planning);
-            put32(c, SPIN_AI + 0xe38, fbits(flip));
-            put32(c, SPIN_AI + 0xe3c, fbits(spin));
-            c.f[12] = fbits(height);
-            put32(c, GAME_GP - 0x7e20, fbits(k0));
-            put32(c, GAME_GP - 0x7e1c, fbits(k1));
-            put32(c, GAME_GP - 0x7e18, fbits(k2));
-            put32(c, GAME_GP - 0x7e14, fbits(k3));
-            put32(c, SPIN_FLIP_A, fbits(a));
-            put32(c, SPIN_FLIP_B, fbits(b));
-            put32(c, SPIN_SPIN_C, fbits(cc));
-            put32(c, SPIN_SPIN_D, fbits(d));
-            if seed % 5 == 0 {
-                put32(c, SPIN_MUTATE_ADDR, SPIN_RIDER + 0x77c);
-                put32(c, SPIN_MUTATE_VAL, SPIN_ALT_STATE);
-            } else {
-                put32(c, SPIN_MUTATE_ADDR, 0);
-                put32(c, SPIN_MUTATE_VAL, 0);
-            }
-            let high = ((r.next_u32() as u64) << 32) & 0xffff_ffff_0000_0000;
-            c.g[A0][0] = high | SPIN_AI as u64;
-        });
+    fn computer_actor_rider_update_spin_plan_boundary() {
+        fakes::boundary_mapped(
+            old_spin_plan,
+            new_spin_plan,
+            256,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x10b0e8, 0x0010_b0e8);
+                fill(c, &mut r, SPIN_AI, 0x100 / 4);
+                put32(c, SPIN_AI + 0x18, SPIN_RIDER);
+                put32(c, SPIN_RIDER + 0x77c, SPIN_STATE);
+                let sub = SPIN_STATE + 0x230;
+                put32(c, sub + 0x58, SPIN_SUB_RIDER);
+                let scenario = seed % 16;
+                // (must_land, planning, flip, spin, height, k0, k1, k2, k3, a, b, c, d)
+                let vals: (
+                    u32,
+                    u32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                ) = match scenario {
+                    0 => (1, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    1 => (1, 0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    2 => (0, 0, 1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0),
+                    3 => (0, 1, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    4 => (0, 1, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0),
+                    5 => (0, 1, 1.0, 0.0, 0.5, 0.0, 2.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0),
+                    6 => (0, 1, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0),
+                    7 => (0, 1, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.25, 0.0, 0.0),
+                    8 => (0, 1, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0),
+                    9 => (0, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 2.0, 2.0, 0.0, 0.5, 2.0),
+                    10 => (0, 1, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0),
+                    11 => (0, 1, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.25),
+                    12 => (0, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 0.5, 0.25),
+                    13 => (0, 1, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.5, 0.25),
+                    14 => (0, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0, 4.0, 3.0, 4.0),
+                    _ => (1, 1, 1.0, 1.0, -3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                };
+                let (must_land, planning, flip, spin, height, k0, k1, k2, k3, a, b, cc, d) = vals;
+                put32(c, SPIN_AI + 0xe20, must_land);
+                put32(c, SPIN_AI + 0xe10, planning);
+                put32(c, SPIN_AI + 0xe38, fbits(flip));
+                put32(c, SPIN_AI + 0xe3c, fbits(spin));
+                c.f[12] = fbits(height);
+                put32(c, GAME_GP - 0x7e20, fbits(k0));
+                put32(c, GAME_GP - 0x7e1c, fbits(k1));
+                put32(c, GAME_GP - 0x7e18, fbits(k2));
+                put32(c, GAME_GP - 0x7e14, fbits(k3));
+                // The sub-state: start 0, angle so that `done` comes out, rate 1; the turn is
+                // the `full` literal; the boosted slowdown and the attribute scale are 1.0.
+                let angle = |done: f32, turn: f32| if done > turn { done + turn } else { done };
+                put32(c, sub + 0x14, 0);
+                put32(c, sub + 0x1c, fbits(angle(a, b)));
+                put32(c, sub + 0x38, fbits(1.0));
+                put32(c, sub + 0x10, 0);
+                put32(c, sub + 0x18, fbits(angle(cc, d)));
+                put32(c, sub + 0x3c, fbits(1.0));
+                put32(c, GAME_GP - 0x7330, fbits(b));
+                put32(c, GAME_GP - 0x732c, fbits(1.0));
+                put32(c, GAME_GP - 0x7328, fbits(1.0));
+                put32(c, GAME_GP - 0x7324, fbits(d));
+                put32(c, GAME_GP - 0x7320, fbits(1.0));
+                put32(c, GAME_GP - 0x731c, fbits(1.0));
+                put32(
+                    c,
+                    SPIN_SUB_RIDER + 0x2ec,
+                    fbits(if seed % 7 == 0 { 1.0 } else { 0.0 }),
+                );
+                put32(
+                    c,
+                    ATTRIB_CFG,
+                    if seed % 4 == 3 { r.next_u32() | 1 } else { 0 },
+                );
+                let high = ((r.next_u32() as u64) << 32) & 0xffff_ffff_0000_0000;
+                c.g[A0][0] = high | SPIN_AI as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
     }
 
-    // --- Held ComputerActorRider_FindSpeedMarker. ----------------------------------------------
-    // Branches reached: count 0, -1, i64::MIN (no loop), counts 1..12; speed marker at first,
-    // middle and last record, and no marker (all non-0x11, including 0x80000011); type
-    // values positive and sign-extended; value words positive, negative, zero and edges;
-    // limit <= rider distance and > (including equal); speed output aliasing the rider's
-    // track distance so the later reload sees the written speed; whole 64-bit count and
-    // speed/reached low-word stores. Frontier: the twelve hit records written by the query
-    // callee at frame+0..frame+0xbf. Not reached: event back-edge delivery.
+    // --- ComputerActorRider_FindSpeedMarker. ---------------------------------------------------
+    // Old body: the generated one with the course query (`Path_QueryEvents` or
+    // `Path_QueryEventsReversed`, chosen by the seed through the object's vtable) run for real and
+    // folded; typed: the owned cores of `ssx3-game-bx`. The query's list has 0..14 items (also a
+    // negative count), items overlapping the range or not; the speed marker sits at the first,
+    // middle, last or no record.
+    // Branches reached: count <= 0; no speed marker (types 0x80000011, 0x12, ...); marker at
+    // first / middle / last / beyond the 12-record cap; skipped (non-overlapping) items; positive,
+    // negative, zero and edge values; limit <= and > rider distance (including equal); speed
+    // output aliasing the rider's track distance (the reload sees the written speed); both vtable
+    // targets with signed deltas. Not reached: a third (unknown) target, which halts.
 
     pair_bool!(
         old_find_speed_marker,
@@ -1365,56 +1466,57 @@ mod tests {
     );
 
     #[test]
-    fn computer_actor_rider_find_speed_marker_held_boundary() {
-        fakes::boundary(
+    fn computer_actor_rider_find_speed_marker_boundary() {
+        fakes::boundary_mapped(
             old_find_speed_marker,
             new_find_speed_marker,
-            256,
+            384,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x10bb18, 0x0010_bb18);
                 put32(c, SPEED_ACTOR + 0x18, SPEED_RIDER);
                 put32(c, SPEED_RIDER + 0xab8, SPEED_QUERY);
                 put32(c, SPEED_QUERY + 0x34, SPEED_VT);
-                let delta = [0i16, 4, -4, 0x10, i16::MIN][(seed as usize) % 5];
+                let delta = [0i16, 0x10, -0x10, 0x40, -0x40][(seed as usize / 2) % 5];
+                let reversed = seed % 2 == 1;
                 put16(c, SPEED_VT + 8, delta as u16);
-                put32(c, SPEED_VT + 0xc, 0x0014_06c0);
-                let count: u64 = match seed % 15 {
-                    0 => 0,
-                    1 => u64::MAX,
-                    2 => 0x8000_0000_0000_0000,
-                    _ => ((seed % 12) + 1) as u64,
-                };
-                put64(c, QUERY_COUNT, count);
-                let dist = match (seed / 15) % 4 {
-                    0 => 1000.0f32,
-                    1 => 0.5,
-                    2 => -3.0,
-                    _ => 250.0,
-                };
-                let dist_bits = fbits(dist);
                 put32(
                     c,
-                    SPEED_RIDER + 0x4c0,
-                    fbits(match seed % 3 {
-                        0 => 1000.0,
-                        1 => -2.5,
-                        _ => dist,
-                    }),
+                    SPEED_VT + 0xc,
+                    if reversed { 0x0026_a090 } else { 0x0026_aa80 },
                 );
-                put32(c, SPEED_RIDER + 0x4c4, dist_bits);
-                let scale = match (seed / 7) % 5 {
-                    0 => 27.777_78f32,
-                    1 => 1.0,
-                    2 => -1.0,
-                    3 => 0.0,
-                    _ => 0.25,
+                // The path object the query sees: `{count, items}` at `this`, base time at +0x38.
+                let this = SPEED_QUERY.wrapping_add(delta as i32 as u32);
+                let count: u32 = match seed % 17 {
+                    0 => 0,
+                    1 => u32::MAX,
+                    _ => (seed % 15) + 1,
                 };
+                put32(c, this, count);
+                put32(c, this + 4, SPEED_ITEMS);
+                let base = [1000.0f32, 0.5, 300.0, 700.0][(seed as usize / 3) % 4];
+                put32(c, this + 0x38, fbits(base));
+                let dist = [1000.0f32, 0.5, -3.0, 250.0][(seed as usize / 5) % 4];
+                // Query bounds: `[pos, dist + 600]`; reversed: `[base - pos, base - dist - 600]`
+                // with `pos` above `dist + 600` so the reversed range is not empty.
+                let pos = if reversed {
+                    dist + 700.0
+                } else {
+                    [1000.0f32, -2.5, dist, 0.0][(seed as usize / 7) % 4]
+                };
+                put32(c, SPEED_RIDER + 0x4c0, fbits(pos));
+                put32(c, SPEED_RIDER + 0x4c4, fbits(dist));
+                let (range_lo, range_hi) = if reversed {
+                    (base - pos, base - (dist + 600.0))
+                } else {
+                    (pos, dist + 600.0)
+                };
+                let scale = [27.777_78f32, 1.0, -1.0, 0.0, 0.25][(seed as usize / 11) % 5];
                 put32(c, GAME_GP - 0x7e04, fbits(scale));
-                let marker: Option<usize> = if count == 0 || seed % 15 < 3 {
+                let marker: Option<usize> = if count == 0 || count == u32::MAX {
                     None
                 } else {
                     let n = count as usize;
-                    match (seed / 15) % 6 {
+                    match (seed / 4) % 6 {
                         0 => None,
                         1 => Some(0),
                         2 => Some(n - 1),
@@ -1424,9 +1526,9 @@ mod tests {
                 };
                 let types: [u32; 6] = [0x8000_0011, 0x12, 0x01, 0x91, 0x0000_0000, 0xffff_ffff];
                 let values: [u32; 6] = [0, 1, 0xffff_ffff, 100, 0x7fff_ffff, 0x8000_0000];
-                let limits: [f32; 6] = [dist, dist - 1.0, dist + 1.0, 0.0, -0.0, 1.0e-30];
-                for i in 0..12usize {
-                    let rec = SPEED_HITS + 16 * i as u32;
+                let mins: [f32; 6] = [dist, range_hi, range_hi - 1.0, range_lo, -0.0, 1.0e-30];
+                for i in 0..15usize {
+                    let rec = SPEED_ITEMS + 16 * i as u32;
                     let ty = if marker == Some(i) {
                         0x11
                     } else {
@@ -1434,13 +1536,20 @@ mod tests {
                     };
                     put32(c, rec, ty);
                     put32(c, rec + 4, values[(i * 3 + seed as usize) % values.len()]);
-                    let limb = if marker == Some(i) {
-                        limits[(r.next_u32() as usize) % limits.len()]
+                    // The marker's start: random among the table, never past the range's end.
+                    let min = if marker == Some(i) {
+                        mins[(r.next_u32() as usize) % mins.len()].min(range_hi)
                     } else {
-                        limits[(i + seed as usize + 1) % limits.len()]
+                        mins[(i + seed as usize + 1) % mins.len()]
                     };
-                    put32(c, rec + 8, fbits(limb));
-                    put32(c, rec + 12, r.next_u32());
+                    put32(c, rec + 8, fbits(min));
+                    // Every fourth record ends before the range starts: skipped by the query.
+                    let max = if i % 4 == 3 && marker != Some(i) {
+                        range_lo - 10.0
+                    } else {
+                        1.0e30
+                    };
+                    put32(c, rec + 12, fbits(max));
                 }
                 let speed_ptr = if seed % 4 == 0 {
                     SPEED_RIDER + 0x4c4
@@ -1454,6 +1563,8 @@ mod tests {
                 c.g[A1][0] = speed_ptr as u64;
                 c.g[A2][0] = SPEED_REACHED as u64;
             },
+            fakes::kernel_map,
+            &[],
         );
     }
 

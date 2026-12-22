@@ -59,9 +59,11 @@ fn lanes(a: Vec4, b: Vec4, op: fn(VuF32, VuF32) -> VuF32) -> Vec4 {
     }
 }
 
-/// Store the path point ahead, moved by a share of the way from the rider to the nearest path
-/// point. Returns that share, which stays in `f0`; `vf3` to `vf5` keep the vectors.
-fn computer_actor_rider_get_steer_target(c: &mut Cpu, out: u32, ai: u32, gp: u32) -> VuF32 {
+/// The path point ahead, moved by a share of the way from the rider to the nearest path point,
+/// and that share (what stays in `f0`): `ComputerActorRider_GetSteerTarget`'s result as an owned
+/// value. `vf3` to `vf5` keep the vectors, as the old body left them. Typed callers (the cruise
+/// and air steps) hand the target straight to `compute_steer_value` instead of a guest vector.
+pub fn steer_target_value(c: &mut Cpu, ai: u32, gp: u32) -> (Vec4, VuF32) {
     let mut quad = |offset| {
         let rider = c.bus.read32(ai.wrapping_add(AI_RIDER));
         Addr(rider.wrapping_add(offset)).read_vec4(c)
@@ -75,6 +77,13 @@ fn computer_actor_rider_get_steer_target(c: &mut Cpu, out: u32, ai: u32, gp: u32
     for (register, value) in [(3, ahead), (4, shift), (5, target)] {
         set_vf(c, register, 0b1111, value);
     }
+    (target, blend)
+}
+
+/// Store the path point ahead, moved by a share of the way from the rider to the nearest path
+/// point. Returns that share, which stays in `f0`; `vf3` to `vf5` keep the vectors.
+fn computer_actor_rider_get_steer_target(c: &mut Cpu, out: u32, ai: u32, gp: u32) -> VuF32 {
+    let (target, blend) = steer_target_value(c, ai, gp);
     Addr(out).write_vec4(c, target);
     blend
 }
