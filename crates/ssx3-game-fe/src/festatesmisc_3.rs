@@ -19,10 +19,15 @@
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::ps2f::FpuF32;
+use crate::text_support::{
+    set_string, set_string_bytes, state_hide_object_bytes, state_show_object_bytes,
+};
+use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -774,6 +779,292 @@ value_adapter!(
 );
 
 // ---------------------------------------------------------------------------------------------
+// The freestyle and records pages (n35). Every widget name and text these pages build with
+// `sprintf` into a private stack buffer is an owned `Vec<u8>`: the name is hashed from its bytes,
+// the text goes to the widget through the owned setters (`set_string_bytes`, `state_*_object_bytes`)
+// and no guest stack buffer exists. Calls to code that stays register-level are `call`s by
+// address in the old order.
+
+/// The constant strings of the pages (guest `.rodata`; the formats, widget names and fallback
+/// texts the old bodies load with `lui`/`addiu`).
+const FMT_INT: u32 = la(0x004a_0000, 0x2138);
+const FMT_SEC: u32 = la(0x004a_0000, 0x23c8);
+const FMT_BRACKET: u32 = la(0x004a_0000, 0x23c0);
+const FMT_JAM: u32 = la(0x004a_0000, 0x23b0);
+const FMT_COUNT: u32 = la(0x004a_0000, 0x2398);
+const FMT_METERS: u32 = la(0x0047_0000, -0xbb0);
+const TEXT_DASH: u32 = la(0x004a_0000, 0x2108);
+const TEXT_NO_EVENT: u32 = la(0x004a_0000, 0x2168);
+const FS_ARROW_UP: u32 = la(0x0047_0000, -0xcb8);
+const FS_ARROW_DOWN: u32 = la(0x0047_0000, -0xca8);
+const FS_HEADER: u32 = la(0x0047_0000, -0xc98);
+const FS_FORMAT_PEAK: u32 = la(0x0047_0000, -0xc88);
+const FS_FORMAT_TRACK: u32 = la(0x0047_0000, -0xc78);
+const FS_FORMAT_POINTS: u32 = la(0x0047_0000, -0xc68);
+const FS_FORMAT_MEDAL: u32 = la(0x0047_0000, -0xc58);
+const REC_FAVORITE_LABEL: u32 = la(0x0047_0000, -0xb70);
+const REC_FAVORITE_TEXT_ID: u32 = la(0x0047_0000, -0xb58);
+const REC_FAVORITE_TEXT: u32 = la(0x0047_0000, -0xb40);
+/// The widget-name pairs (count text, event name) of the seven record rows, the formats of their
+/// counts and the offsets of their count and event words in the 0x54-byte record block.
+const REC_ROWS: [(u32, u32, u32, u32, u32); 7] = [
+    (
+        0x00,
+        0x04,
+        FMT_INT,
+        la(0x004a_0000, 0x23b8),
+        la(0x0047_0000, -0xc48),
+    ),
+    (
+        0x28,
+        0x2c,
+        FMT_SEC,
+        la(0x0047_0000, -0xc38),
+        la(0x0047_0000, -0xc28),
+    ),
+    (
+        0x08,
+        0x0c,
+        FMT_INT,
+        la(0x004a_0000, 0x23d0),
+        la(0x0047_0000, -0xc10),
+    ),
+    (
+        0x10,
+        0x14,
+        FMT_INT,
+        la(0x0047_0000, -0xc00),
+        la(0x0047_0000, -0xbf0),
+    ),
+    (
+        0x18,
+        0x1c,
+        FMT_INT,
+        la(0x0047_0000, -0xbd8),
+        la(0x0047_0000, -0xbc8),
+    ),
+    (
+        0x30,
+        0x34,
+        FMT_METERS,
+        la(0x0047_0000, -0xba0),
+        la(0x0047_0000, -0xb90),
+    ),
+    (
+        0x38,
+        0x3c,
+        FMT_SEC,
+        la(0x004a_0000, 0x23d8),
+        la(0x0047_0000, -0xb80),
+    ),
+];
+/// `BENewRaceInt_GetTrackNameByIndex`, `BENewRaceInt_GetEventRecordTarget`,
+/// `cBELibrary_getCharacterID`, `BEScoreInt_GetBestRecords`, `__extendsfdf2` and
+/// `UIText_SetUnicodeStringByID`.
+const GET_TRACK_NAME: u32 = 0x0014_4c60;
+const GET_EVENT_RECORD: u32 = 0x0014_56a0;
+const GET_CHARACTER_ID: u32 = 0x0014_a080;
+const GET_BEST_RECORDS: u32 = 0x0015_5288;
+const EXTEND_SF_DF: u32 = 0x0041_3af8;
+const SET_TEXT_BY_ID: u32 = 0x003a_1000;
+/// The `gp`-relative float the percent row multiplies by (`gp - 0x5548`).
+const GP_PERCENT_SCALE: i32 = -0x5548;
+/// The size of the record block the page copies off the heap before it calls anything else.
+const RECORD_BLOCK: u32 = 0x54;
+
+/// `sprintf(buf, format, args)` as an owned value (the formatted bytes, no NUL).
+fn text_of(c: &mut Cpu, format: u32, args: &[Arg]) -> Vec<u8> {
+    sprintf_guest_format(c, format, args)
+}
+
+/// `UIScreen_FindObject(state.screen, StrHash(name))` for a Rust-owned name: the hash is a pure
+/// function of the bytes, the screen word is read after it.
+fn find_named_bytes(c: &mut Cpu, this: u64, name: &[u8]) -> R<u64> {
+    let hash = sx(str_hash_bytes(name));
+    let screen = rd(c, this, SCREEN);
+    call(c, FIND_OBJECT, &[screen, hash])
+}
+
+/// `cFEStateCareerStats_SetText` with an owned text: the constant widget name is hashed by the
+/// guest `StrHash`, a widget that exists gets the text.
+fn set_page_text(c: &mut Cpu, this: u64, name: u32, text: &[u8]) -> R<()> {
+    let hash = call(c, STR_HASH, &[name as u64])?;
+    let screen = rd(c, this, SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    if widget != 0 {
+        set_string_bytes(c, widget, text)?;
+    }
+    Ok(())
+}
+
+/// `cFEStateCareerStats_SetText` with a constant guest text (the pointer goes to the setter).
+fn set_page_constant(c: &mut Cpu, this: u64, name: u32, text: u32) -> R<()> {
+    let hash = call(c, STR_HASH, &[name as u64])?;
+    let screen = rd(c, this, SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    if widget != 0 {
+        set_string(c, widget, text as u64)?;
+    }
+    Ok(())
+}
+
+/// `cFEStateCareerStats_ShowFreestylePage` (0x1f6490): the up/down arrows, the `medals / count`
+/// header and five rows of peak number, track (a jam's name every fourth row), points and medal
+/// marker; rows past the count are hidden. Every name and text is an owned value. Returns 0
+/// (the loop's last compare).
+pub fn career_stats_show_freestyle_page(c: &mut Cpu, this: u64) -> R<u64> {
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    // The old body keeps the interface in a stack word (`sw`/`lw`): its upper half is clean.
+    let race = sx(call(c, BE_GET_INTERFACE, &[library, 0])? as u32);
+    let scroll = rd(c, this, CS_FREESTYLE_ROW) as i64;
+    let target = if scroll > 0 { SHOW_OBJECT } else { HIDE_OBJECT };
+    call(c, target, &[this, FS_ARROW_UP as u64])?;
+    let scroll = rd(c, this, CS_FREESTYLE_ROW) as u32;
+    let rows = rd(c, this, CS_FREESTYLE_ROWS) as u32 as i32;
+    let target = if (scroll.wrapping_add(5) as i32) < rows {
+        SHOW_OBJECT
+    } else {
+        HIDE_OBJECT
+    };
+    call(c, target, &[this, FS_ARROW_DOWN as u64])?;
+    let hash = call(c, STR_HASH, &[FS_HEADER as u64])?;
+    let screen = rd(c, this, SCREEN);
+    let header = call(c, FIND_OBJECT, &[screen, hash])?;
+    let rows = rd(c, this, CS_FREESTYLE_ROWS);
+    let medals = rd(c, this, CS_FREESTYLE_MEDALS);
+    let text = text_of(c, FMT_COUNT, &[Arg::Int(medals), Arg::Int(rows)]);
+    set_string_bytes(c, header, &text)?;
+    for slot in 0..5u32 {
+        let scroll = rd(c, this, CS_FREESTYLE_ROW) as u32;
+        let rows = rd(c, this, CS_FREESTYLE_ROWS) as u32 as i32;
+        let index = scroll.wrapping_add(slot) as i32;
+        let slot_arg = Arg::Int(u64::from(slot));
+        if index < rows {
+            let level = index / 4;
+            let name = text_of(c, FS_FORMAT_PEAK, &[slot_arg]);
+            let widget = find_named_bytes(c, this, &name)?;
+            let text = text_of(c, FMT_INT, &[Arg::Int(sx(level.wrapping_add(1) as u32))]);
+            set_string_bytes(c, widget, &text)?;
+            let name = text_of(c, FS_FORMAT_TRACK, &[slot_arg]);
+            let widget = find_named_bytes(c, this, &name)?;
+            let event_at = FREESTYLE_EVENTS.wrapping_add((index as u32) << 2);
+            let record;
+            if index & 3 != 0 {
+                let event = c.lw(event_at);
+                let track = call(c, GET_TRACK_NAME, &[race, event])?;
+                set_string(c, widget, track)?;
+                let event = c.lw(event_at);
+                let kind = call(c, MAP_EVENT_TYPE, &[race, event])?;
+                let event = c.lw(event_at);
+                record = call(c, GET_EVENT_RECORD, &[race, event, kind])?;
+            } else {
+                let event = c.lw(event_at);
+                let track = call(c, GET_TRACK_NAME, &[race, event])?;
+                let text = text_of(c, FMT_JAM, &[Arg::GuestStr(track as u32)]);
+                set_string_bytes(c, widget, &text)?;
+                let event = c.lw(event_at);
+                record = call(c, GET_EVENT_RECORD, &[race, event, 5])?;
+            }
+            let text = text_of(c, FMT_INT, &[Arg::Int(record)]);
+            let name = text_of(c, FS_FORMAT_POINTS, &[slot_arg]);
+            let widget = find_named_bytes(c, this, &name)?;
+            set_string_bytes(c, widget, &text)?;
+            let name = text_of(c, FS_FORMAT_MEDAL, &[slot_arg]);
+            let mask = rd(c, this, CS_FREESTYLE_MASK) as u32;
+            if mask & 1u32.wrapping_shl(index as u32 & 31) != 0 {
+                state_show_object_bytes(c, this, &name)?;
+            } else {
+                state_hide_object_bytes(c, this, &name)?;
+            }
+        } else {
+            for format in [
+                FS_FORMAT_PEAK,
+                FS_FORMAT_TRACK,
+                FS_FORMAT_POINTS,
+                FS_FORMAT_MEDAL,
+            ] {
+                let name = text_of(c, format, &[slot_arg]);
+                state_hide_object_bytes(c, this, &name)?;
+            }
+        }
+    }
+    Ok(0)
+}
+value_adapter!(
+    career_stats_show_freestyle_page_a,
+    career_stats_show_freestyle_page,
+    this = 0
+);
+
+/// `cFEStateCareerStats_ShowRecordsPage` (0x1f6890): copies the rider's 0x54-byte record block
+/// (`BEScoreInt_GetBestRecords`) into a Rust array, fills seven count/event rows from it
+/// (`-` and `- - -` for a row with no count), the favourite-event label and the favourite-event
+/// count. Returns 0: the old body leaves the last setter's stale `v0`, which no caller reads.
+pub fn career_stats_show_records_page(c: &mut Cpu, this: u64) -> R<u64> {
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let race = call(c, BE_GET_INTERFACE, &[library, 0])?;
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let score = call(c, BE_GET_INTERFACE, &[library, 8])?;
+    let character = call(c, GET_CHARACTER_ID, &[0])?;
+    let block = call(c, GET_BEST_RECORDS, &[score, 0, character])?;
+    let mut record = [0u8; RECORD_BLOCK as usize];
+    for (offset, byte) in record.iter_mut().enumerate() {
+        *byte = c.lbu((block as u32).wrapping_add(offset as u32)) as u8;
+    }
+    let word = |offset: u32| {
+        let at = offset as usize;
+        u32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]])
+    };
+    for (count_at, event_at, format, count_name, event_name) in REC_ROWS {
+        let count = word(count_at);
+        let event = sx(word(event_at));
+        if (count as i32) > 0 {
+            let arg = if format == FMT_METERS {
+                // `n * 0.01f` widened to a double by the soft-float helper.
+                let scale = FpuF32(c.lwu(gp_at(c, GP_PERCENT_SCALE)) as u32);
+                c.f[12] = (FpuF32::from_i32(count as i32) * scale).0;
+                let wide = call(c, EXTEND_SF_DF, &[])?;
+                Arg::Double(f64::from_bits(wide))
+            } else {
+                Arg::Int(sx(count))
+            };
+            let text = text_of(c, format, &[arg]);
+            set_page_text(c, this, count_name, &text)?;
+            let track = call(c, GET_TRACK_NAME, &[race, event])?;
+            let text = text_of(c, FMT_BRACKET, &[Arg::GuestStr(track as u32)]);
+            set_page_text(c, this, event_name, &text)?;
+        } else {
+            set_page_constant(c, this, count_name, TEXT_DASH)?;
+            set_page_constant(c, this, event_name, TEXT_NO_EVENT)?;
+        }
+    }
+    let hash = call(c, STR_HASH, &[REC_FAVORITE_LABEL as u64])?;
+    let screen = rd(c, this, SCREEN);
+    let label = call(c, FIND_OBJECT, &[screen, hash])?;
+    let text_id = call(c, STR_HASH, &[REC_FAVORITE_TEXT_ID as u64])?;
+    call(c, SET_TEXT_BY_ID, &[label, text_id])?;
+    let favorite = word(0x20);
+    let text = if (favorite as i32) > 0 {
+        text_of(c, FMT_INT, &[Arg::Int(sx(favorite))])
+    } else {
+        // `sh(buf, lhu(dash))`: the first two bytes of the dash text, read as a C string.
+        let pair = c.lhu(TEXT_DASH) as u16;
+        let mut bytes = pair.to_le_bytes().to_vec();
+        if let Some(end) = bytes.iter().position(|&b| b == 0) {
+            bytes.truncate(end);
+        }
+        bytes
+    };
+    set_page_text(c, this, REC_FAVORITE_TEXT, &text)?;
+    Ok(0)
+}
+value_adapter!(
+    career_stats_show_records_page_a,
+    career_stats_show_records_page,
+    this = 0
+);
+
+// ---------------------------------------------------------------------------------------------
 // HUDMeter (ovstatetrophy.cpp): a screen-space bar whose rectangle block lives at the start of
 // the object.
 
@@ -1129,6 +1420,16 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x0024_5cd0,
         load_state_on_widget_created_a,
         "cFELoadState_OnWidgetCreated",
+    ),
+    (
+        0x001f_6490,
+        career_stats_show_freestyle_page_a,
+        "cFEStateCareerStats_ShowFreestylePage",
+    ),
+    (
+        0x001f_6890,
+        career_stats_show_records_page_a,
+        "cFEStateCareerStats_ShowRecordsPage",
     ),
 ];
 
@@ -1992,4 +2293,463 @@ mod tests {
             );
         }
     );
+}
+
+/// Boundary tests of the freestyle and records pages (n35 writer E). The old side is the
+/// generated twin running the real `sprintf`, `StrHash`, `UIState_HideObject`/`ShowObject` and
+/// `UIText_SetString` chains; the typed side folds all of them into owned values. The map drops
+/// exactly the records of those folded producers: the whole subtree of `sprintf` and of a
+/// `StrHash` of a stack name, the entry record of a Hide/Show of a stack name and of every
+/// `UIText_SetString`, and the text chain's internal callees (conversion, wide length/copy,
+/// `UIText_SetAsciiString`, and `strlen` of a stack buffer). Everything else (list walk, widget
+/// lookups, dirty/style callbacks, allocation, line counting) stays compared.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod n35_pages {
+    use super::*;
+    use crate::difftest::{self, fakes, DATA};
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const SPRINTF: u32 = 0x0041_7828;
+    const FREE_TEXT: u32 = 0x003a_0b38;
+    const COUNT_LINES: u32 = 0x003a_0b90;
+    const ALLOCATE: u32 = 0x0031_7e30;
+    const FREE: u32 = 0x0031_7e98;
+    const ASCII_LENGTH: u32 = 0x0041_6810;
+    const SET_ASCII: u32 = 0x003a_0c70;
+    const ASCII_TO_WIDE: u32 = 0x0039_7ad8;
+    const SET_WIDE_STRING: u32 = 0x003a_0eb0;
+    const WIDE_LENGTH: u32 = 0x003d_bca0;
+    const WIDE_COPY: u32 = 0x003d_be20;
+    const WIDE_NCOPY: u32 = 0x003d_be40;
+
+    // This module's private range, gate word and magic.
+    const BASE: u32 = DATA + 0x90_0000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x6e35_0e01;
+    const ENTRY: u32 = BASE + 4;
+    const SEED: u32 = BASE + 8;
+    const COUNT: u32 = BASE + 0x0c;
+    const UNWIND_AT: u32 = BASE + 0x10;
+    const ALLOCATED: u32 = BASE + 0x14;
+    const RESULT: u32 = BASE + 0x18;
+    const STATE: u32 = BASE + 0x100;
+    const NODE: u32 = BASE + 0x300;
+    const NODE2: u32 = BASE + 0x340;
+    const APP: u32 = BASE + 0x400;
+    const RACE_IF: u32 = BASE + 0x500;
+    const SCORE_IF: u32 = BASE + 0x600;
+    const RECORDS: u32 = BASE + 0x700;
+    const NAMES: u32 = BASE + 0x800;
+    const SCREEN_OBJ: u32 = BASE + 0xa00;
+    const GVT: u32 = BASE + 0x1000;
+    const GVT_BYTES: u32 = 0x200;
+    const WIDGETS: u32 = BASE + 0x2000;
+    const ARENA: u32 = BASE + 0x4000;
+    const ZEROED: u32 = 0x2_0000;
+
+    fn widget(k: u32) -> u32 {
+        WIDGETS + 0x100 * (k % 16)
+    }
+
+    fn wide(seed: u32, pointer: u32) -> u64 {
+        match seed % 3 {
+            0 => pointer as u64,
+            1 => 0x1234_5678_0000_0000 | pointer as u64,
+            _ => 0xffff_ffff_0000_0000 | pointer as u64,
+        }
+    }
+
+    fn in_stack(address: u64) -> bool {
+        (difftest::SP - 0x4000..difftest::SP).contains(&(address as u32))
+    }
+
+    fn next(c: &mut Cpu, address: u32) -> u32 {
+        let value = c.bus.read32(address);
+        c.bus.write32(address, value + 1);
+        value
+    }
+
+    fn run_generated(c: &mut Cpu, target: u32) {
+        match target {
+            HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
+            SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
+            SET_STRING => ee::s13::f_003a0c50__generated(c),
+            _ => unreachable!(),
+        }
+    }
+
+    /// The records the typed side's native owners make no call for: the setter and its internals,
+    /// `SetText`, and Hide/Show of a stack name (their callees stay compared).
+    fn map_producers(_: &mut Cpu, rec: &[u64; 7]) -> fakes::Map {
+        let drop = match rec[0] as u32 {
+            SET_STRING | 0x001f_6840 | SET_ASCII | ASCII_TO_WIDE | SET_WIDE_STRING
+            | WIDE_LENGTH | WIDE_COPY | WIDE_NCOPY => true,
+            ASCII_LENGTH => in_stack(rec[1]),
+            HIDE_OBJECT | SHOW_OBJECT => in_stack(rec[2]),
+            _ => false,
+        };
+        if drop {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    fn fake_miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    fn fake(c: &mut Cpu, target: u32) {
+        let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
+        match target {
+            SPRINTF => return fakes::fold(c, ee::s15::f_00417828__generated),
+            STR_HASH => {
+                if in_stack(args[0]) {
+                    return fakes::fold(c, ee::s10::f_00317670__generated);
+                }
+                return ee::s10::f_00317670__generated(c);
+            }
+            HIDE_OBJECT | SHOW_OBJECT | SET_STRING => return run_generated(c, target),
+            _ => {}
+        }
+        let seed = c.bus.read32(SEED);
+        let n = next(c, COUNT);
+        assert!(n < 400, "unbounded fixture at {target:#x}");
+        fakes::fake_call(c, target);
+        for (i, register) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[register][0] = fakes::mix(target as u64 ^ (n as u64) << 32 ^ i as u64);
+        }
+        let answer = match target {
+            BE_GET_INSTANCE => wide(seed, APP),
+            BE_GET_INTERFACE => {
+                if args[1] as u32 == 8 {
+                    wide(seed + 1, SCORE_IF)
+                } else {
+                    wide(seed + 2, RACE_IF)
+                }
+            }
+            GET_CHARACTER_ID => wide(seed, seed % 5),
+            GET_BEST_RECORDS => wide(seed, RECORDS + [0, 4, 2][(seed % 3) as usize]),
+            GET_TRACK_NAME => wide(seed + n, NAMES + 0x20 * (args[1] as u32 % 8)),
+            MAP_EVENT_TYPE => args[1] % 6,
+            GET_EVENT_RECORD => {
+                [0, 7, 1234, u64::MAX, 0x1_0000_0063, 59, 0x8000_0000][((seed + n) % 7) as usize]
+            }
+            FIND_OBJECT => {
+                // A list walk (`Hide`/`Show`) misses now and then and goes on to the next node.
+                if args[0] as u32 == NODE && (seed + n) % 3 == 0 {
+                    0
+                } else {
+                    wide(seed + n, widget(n))
+                }
+            }
+            LIST_FIRST => {
+                if seed % 4 == 0 {
+                    0
+                } else {
+                    wide(seed, NODE)
+                }
+            }
+            ALLOCATE => {
+                let k = next(c, ALLOCATED);
+                wide(seed, ARENA + 0x400 * (k % 24))
+            }
+            COUNT_LINES => 1,
+            _ => 0,
+        };
+        c.g[V0][0] = answer;
+        if n == c.bus.read32(UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    macro_rules! gated {
+        ($(($name:ident, $previous:ident, $slot:path, $generated:path, $target:expr)),* $(,)?) => {
+            $(
+                static $previous: AtomicUsize = AtomicUsize::new(0);
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, &$previous, $generated);
+                    }
+                    fake(c, $target);
+                }
+            )*
+            fn install() {
+                $(fakes::hook(addr_of_mut!($slot), $name, &$previous);)*
+            }
+        };
+    }
+
+    gated!(
+        (
+            hash,
+            P_HASH,
+            ee::s10::OVERRIDE_00317670,
+            ee::s10::f_00317670__generated,
+            STR_HASH
+        ),
+        (
+            sprintf_hook,
+            P_FORMAT,
+            ee::s15::OVERRIDE_00417828,
+            ee::s15::f_00417828__generated,
+            SPRINTF
+        ),
+        (
+            hide,
+            P_HIDE,
+            ee::s13::OVERRIDE_0039E8B8,
+            ee::s13::f_0039e8b8__generated,
+            HIDE_OBJECT
+        ),
+        (
+            show,
+            P_SHOW,
+            ee::s13::OVERRIDE_0039E948,
+            ee::s13::f_0039e948__generated,
+            SHOW_OBJECT
+        ),
+        (
+            set_string_hook,
+            P_SET_STRING,
+            ee::s13::OVERRIDE_003A0C50,
+            ee::s13::f_003a0c50__generated,
+            SET_STRING
+        ),
+        (
+            first,
+            P_FIRST,
+            ee::s13::OVERRIDE_00397840,
+            ee::s13::f_00397840__generated,
+            LIST_FIRST
+        ),
+        (
+            find,
+            P_FIND,
+            ee::s13::OVERRIDE_0039D860,
+            ee::s13::f_0039d860__generated,
+            FIND_OBJECT
+        ),
+        (
+            backend,
+            P_BACKEND,
+            ee::s01::OVERRIDE_0014DC80,
+            ee::s01::f_0014dc80__generated,
+            BE_GET_INSTANCE
+        ),
+        (
+            interface,
+            P_INTERFACE,
+            ee::s01::OVERRIDE_0014DD58,
+            ee::s01::f_0014dd58__generated,
+            BE_GET_INTERFACE
+        ),
+        (
+            character,
+            P_CHARACTER,
+            ee::s01::OVERRIDE_0014A080,
+            ee::s01::f_0014a080__generated,
+            GET_CHARACTER_ID
+        ),
+        (
+            best,
+            P_BEST,
+            ee::s01::OVERRIDE_00155288,
+            ee::s01::f_00155288__generated,
+            GET_BEST_RECORDS
+        ),
+        (
+            track,
+            P_TRACK,
+            ee::s01::OVERRIDE_00144C60,
+            ee::s01::f_00144c60__generated,
+            GET_TRACK_NAME
+        ),
+        (
+            kind,
+            P_KIND,
+            ee::s01::OVERRIDE_00145870,
+            ee::s01::f_00145870__generated,
+            MAP_EVENT_TYPE
+        ),
+        (
+            record,
+            P_RECORD,
+            ee::s01::OVERRIDE_001456A0,
+            ee::s01::f_001456a0__generated,
+            GET_EVENT_RECORD
+        ),
+        (
+            allocate,
+            P_ALLOCATE,
+            ee::s10::OVERRIDE_00317E30,
+            ee::s10::f_00317e30__generated,
+            ALLOCATE
+        ),
+        (
+            free,
+            P_FREE,
+            ee::s10::OVERRIDE_00317E98,
+            ee::s10::f_00317e98__generated,
+            FREE
+        ),
+        (
+            free_text,
+            P_FREE_TEXT,
+            ee::s13::OVERRIDE_003A0B38,
+            ee::s13::f_003a0b38__generated,
+            FREE_TEXT
+        ),
+        (
+            count_lines,
+            P_COUNT_LINES,
+            ee::s13::OVERRIDE_003A0B90,
+            ee::s13::f_003a0b90__generated,
+            COUNT_LINES
+        ),
+        (
+            text_id,
+            P_TEXT_ID,
+            ee::s13::OVERRIDE_003A1000,
+            ee::s13::f_003a1000__generated,
+            SET_TEXT_BY_ID
+        ),
+    );
+
+    /// The machine both pages start from: a state with its screen, a one-node screen list, the
+    /// widgets (zeroed text fields, the generic vtable), the interfaces and the name table.
+    fn setup(c: &mut Cpu, seed: u32, entry: u32) -> difftest::Rng {
+        let mut rng = fakes::machine(c, seed, 0x6e35_0e00_0000_0000 ^ entry as u64, 0);
+        difftest::elf_image(c);
+        install();
+        c.hooks.miss = fake_miss;
+        c.pc = entry;
+        for offset in (0..ZEROED).step_by(4) {
+            c.bus.write32(BASE + offset, 0);
+        }
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(ENTRY, entry);
+        c.bus.write32(SEED, seed);
+        c.bus.write32(
+            UNWIND_AT,
+            if seed < 24 {
+                u32::MAX
+            } else {
+                (seed * 7) % 160
+            },
+        );
+        for entry_index in 0..GVT_BYTES / 8 {
+            let delta = (rng.next_u32() % 9) * 4;
+            c.bus.write16(GVT + 8 * entry_index, delta as u16);
+            c.bus.write32(
+                GVT + 8 * entry_index + 4,
+                fakes::FAKE + 0x10 * (entry_index % 0x100),
+            );
+        }
+        for k in 0..16 {
+            c.bus.write32(widget(k) + VTABLE, GVT);
+        }
+        c.bus.write32(NODE + 4, NODE2);
+        c.bus.write32(NODE2, NODE2);
+        c.bus.write32(NODE2 + 4, NODE2);
+        c.bus.write32(STATE + SCREEN, SCREEN_OBJ);
+        for k in 0..8u32 {
+            let name = format!("Track {k}");
+            for (i, byte) in name.bytes().chain([0]).enumerate() {
+                c.bus.write8(NAMES + 0x20 * k + i as u32, byte);
+            }
+        }
+        c.g[A0][0] = wide(seed, STATE);
+        rng
+    }
+
+    /// What the old chain writes and the owned engine does not: the stack below the fixture's
+    /// frame (the `sprintf` and text frames) and `vfprintf`'s own statics (the float digit
+    /// buffer and the two buffered-write iov blocks).
+    fn skips() -> [std::ops::Range<u32>; 2] {
+        [
+            difftest::SP - 0x4000..difftest::SP,
+            0x0052_adf0..0x0052_afa0,
+        ]
+    }
+
+    fn old_freestyle(c: &mut Cpu) {
+        ee::s04::f_001f6490__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_freestyle(c: &mut Cpu) {
+        career_stats_show_freestyle_page_a(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    // Branch coverage (96 seeds): scroll -3, 0, 1, 2, 4, 7, 8, 11 (both arrows on and off, rows
+    // whose index is negative, a multiple of four and not), row counts 0..14 on both sides of
+    // the visible window, the medal mask random in every bit, a rider-less list (`LIST_FIRST`
+    // answers zero on every fourth seed), a Hide/Show list walk that misses and finds, and
+    // unwinds at calls 0..159 from seed 24 (inside producers and at every fake).
+    #[test]
+    fn show_freestyle_page_boundary() {
+        fakes::boundary_mapped(
+            old_freestyle,
+            new_freestyle,
+            96,
+            &|c, seed| {
+                let mut rng = setup(c, seed, 0x001f_6490);
+                let scroll = [0i32, 1, 2, 4, 7, 8, 11, -3, 0][(seed % 9) as usize];
+                let rows = [0i32, 1, 5, 8, 12, 12, 3, 12, 14][((seed / 3 + seed) % 9) as usize];
+                c.bus.write32(STATE + CS_FREESTYLE_ROW, scroll as u32);
+                c.bus.write32(STATE + CS_FREESTYLE_ROWS, rows as u32);
+                c.bus
+                    .write32(STATE + CS_FREESTYLE_MEDALS, rng.next_u32() % 20);
+                c.bus.write32(STATE + CS_FREESTYLE_MASK, rng.next_u32());
+            },
+            map_producers,
+            &skips(),
+        );
+    }
+
+    fn old_records(c: &mut Cpu) {
+        ee::s04::f_001f6890__generated(c);
+    }
+
+    fn new_records(c: &mut Cpu) {
+        career_stats_show_records_page_a(c);
+    }
+
+    // Branch coverage (96 seeds): the record block at an 8-aligned, a 4-aligned and a 2-aligned
+    // address (both copy loops of the old body), every count field zero, one, small, negative
+    // (-1 and 0x80000000), large; the `%d`, `%d sec.` and `%0.1f m.` rows each with a count above
+    // and at or below zero (the dash texts), the favourite count above zero and not, `LIST_FIRST`
+    // answering zero or a node, and unwinds from seed 24.
+    #[test]
+    fn show_records_page_boundary() {
+        fakes::boundary_mapped(
+            old_records,
+            new_records,
+            96,
+            &|c, seed| {
+                let mut rng = setup(c, seed, 0x001f_6890);
+                let block = RECORDS + [0, 4, 2][(seed % 3) as usize];
+                for offset in (0..RECORD_BLOCK).step_by(4) {
+                    let value = if offset & 4 == 0 {
+                        [0, 1, 7, 0xffff_ffff, 123, 0x8000_0000, 59, 1000]
+                            [(rng.next_u32() % 8) as usize]
+                    } else {
+                        rng.next_u32() % 8
+                    };
+                    // The block may start at a 2-aligned address: store bytes.
+                    for (i, byte) in value.to_le_bytes().into_iter().enumerate() {
+                        c.bus.write8(block + offset + i as u32, byte);
+                    }
+                }
+            },
+            map_producers,
+            &skips(),
+        );
+    }
 }
