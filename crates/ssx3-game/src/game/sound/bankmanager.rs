@@ -1,14 +1,13 @@
 //! `src/sound/bankmanager.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::ps2f::FpuF32;
-
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -53,12 +52,6 @@ pub(crate) mod audio_sys {}
 pub(crate) mod audio_callee {}
 
 pub(crate) mod music {}
-
-/// An FPU register as a float.
-#[inline]
-pub(crate) fn fpr(c: &Cpu, n: usize) -> FpuF32 {
-    FpuF32(c.f[n])
-}
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_IsTrackGroup4 (0x2a3fe8)

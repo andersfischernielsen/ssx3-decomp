@@ -23,6 +23,39 @@ pub mod cameraalgolist;
 pub mod cameraalgorithms;
 pub mod cameracontroller;
 
+pub mod cameratriggerfactory;
+pub mod cameratriggerfactory_10;
+pub mod cameratriggerfactory_11;
+pub mod cameratriggerfactory_12;
+pub mod cameratriggerfactory_13;
+pub mod cameratriggerfactory_14;
+pub mod cameratriggerfactory_15;
+pub mod cameratriggerfactory_16;
+pub mod cameratriggerfactory_17;
+pub mod cameratriggerfactory_2;
+pub mod cameratriggerfactory_3;
+pub mod cameratriggerfactory_4;
+pub mod cameratriggerfactory_5;
+pub mod cameratriggerfactory_6;
+pub mod cameratriggerfactory_7;
+pub mod cameratriggerfactory_8;
+pub mod cameratriggerfactory_9;
+pub mod cameratriggerlist;
+pub mod cameratriggerman;
+pub mod cameratriggerman_2;
+pub mod cameratriggerman_3;
+pub mod cameratriggerman_4;
+pub mod cameratriggerman_5;
+pub mod cameratriggerman_6;
+pub mod cameratriggerman_7;
+pub mod cameratriggerman_8;
+pub mod cameratriggervolumes;
+pub mod scriptcontroller;
+pub mod scriptcontroller_2;
+pub mod scriptcontroller_3;
+pub mod scriptcontroller_4;
+pub mod scriptcontroller_5;
+pub mod triggeralgorithms;
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
@@ -34,6 +67,39 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         camera_6::TYPED,
         camera_7::TYPED,
         camera_8::TYPED,
+        scriptcontroller::TYPED,
+        scriptcontroller_2::TYPED,
+        scriptcontroller_3::TYPED,
+        scriptcontroller_4::TYPED,
+        scriptcontroller_5::TYPED,
+        cameratriggerfactory::TYPED,
+        cameratriggerfactory_2::TYPED,
+        cameratriggerfactory_3::TYPED,
+        cameratriggerfactory_4::TYPED,
+        cameratriggerfactory_5::TYPED,
+        cameratriggerfactory_6::TYPED,
+        cameratriggerfactory_7::TYPED,
+        cameratriggerfactory_8::TYPED,
+        cameratriggerfactory_9::TYPED,
+        cameratriggerfactory_10::TYPED,
+        cameratriggerfactory_11::TYPED,
+        cameratriggerfactory_12::TYPED,
+        cameratriggerfactory_13::TYPED,
+        cameratriggerfactory_14::TYPED,
+        cameratriggerfactory_15::TYPED,
+        cameratriggerfactory_16::TYPED,
+        cameratriggerfactory_17::TYPED,
+        cameratriggerlist::TYPED,
+        cameratriggerman::TYPED,
+        cameratriggerman_2::TYPED,
+        cameratriggerman_3::TYPED,
+        cameratriggerman_4::TYPED,
+        cameratriggerman_5::TYPED,
+        cameratriggerman_6::TYPED,
+        cameratriggerman_7::TYPED,
+        cameratriggerman_8::TYPED,
+        cameratriggervolumes::TYPED,
+        triggeralgorithms::TYPED,
     ]
     .concat()
 }

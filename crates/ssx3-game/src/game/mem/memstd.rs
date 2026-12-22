@@ -26,12 +26,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    /// `Serialize_ReadU32_2` (`0x002d2558`).
-    pub(crate) const SERIALIZE_READ_U32_2: Callee = Callee {
-        addr: 0x002d_2558,
-        f: ee::s09::Serialize_ReadU32_2,
-    };
-
     /// `Serialize_ReadU8` (`0x002d2790`).
     pub(crate) const SERIALIZE_READ_U8: Callee = Callee {
         addr: 0x002d_2790,
@@ -42,29 +36,6 @@ pub(crate) mod callee {
     pub(crate) const MD5_UPDATE: Callee = Callee {
         addr: 0x0031_d3a8,
         f: ee::s10::MD5_Update,
-    };
-
-    /// `MD5_Transform` (`0x0031c350`).
-    pub(crate) const MD5_TRANSFORM: Callee = Callee {
-        addr: 0x0031_c350,
-        f: ee::s10::MD5_Transform,
-    };
-
-    /// `MD5_HashString64` (`0x00317690`).
-    pub(crate) const MD5_HASH_STRING64: Callee = Callee {
-        addr: 0x0031_7690,
-        f: ee::s10::f_00317690,
-    };
-
-    /// `MD5_HashString` (`0x00317710`).
-    pub(crate) const MD5_HASH_STRING: Callee = Callee {
-        addr: 0x0031_7710,
-        f: ee::s10::f_00317710,
-    };
-
-    pub(crate) const C_BUILTIN_DELETE: Callee = Callee {
-        addr: 0x0031_7e50,
-        f: ee::s10::__builtin_delete,
     };
 }
 
@@ -217,8 +188,6 @@ pub fn mem_validate_block(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
 
-    use crate::difftest::DATA;
-
     use ssx3_ee as ee;
 
     // -------------------------------------------------------------- memory
@@ -244,131 +213,10 @@ pub(crate) mod tests {
     driven!(upl_gen, ee::s06::f_00254c48__generated);
 
     use crate::difftest::events::driven;
-    use crate::difftest::fakes::fall_back;
-    use crate::difftest::fakes::hook;
-    use crate::difftest::fakes::prev_cell;
 
     pub(crate) fn gated(c: &mut Cpu, gate: u32, magic: u32) -> bool {
         c.bus.read32(gate) == magic
     }
 
     driven!(recv_generated, ee::s06::f_00256730__generated);
-
-    /// Fake-control block for this module's DirtySock fakes.
-    pub(crate) const LIFECYCLE_FAKE_BASE: u32 = DATA + 0x6_0000;
-
-    pub(crate) const LIFECYCLE_DESTROY_GATE: u32 = LIFECYCLE_FAKE_BASE;
-
-    pub(crate) const LIFECYCLE_UTILDESTROY_GATE: u32 = LIFECYCLE_FAKE_BASE + 4;
-
-    pub(crate) const LIFECYCLE_COMPLETE_GATE: u32 = LIFECYCLE_FAKE_BASE + 8;
-
-    pub(crate) const LIFECYCLE_COMPLETE_RESULT: u32 = LIFECYCLE_FAKE_BASE + 12;
-
-    pub(crate) const LIFECYCLE_LINKCREATE_GATE: u32 = LIFECYCLE_FAKE_BASE + 16;
-
-    pub(crate) const LIFECYCLE_LINKCREATE_RESULT: u32 = LIFECYCLE_FAKE_BASE + 20;
-
-    pub(crate) const LIFECYCLE_DELETE_GATE: u32 = LIFECYCLE_FAKE_BASE + 24;
-
-    pub(crate) const LIFECYCLE_FAKE_MAGIC: u32 = 0x5eed_0003;
-
-    /// `__builtin_delete`: fixed-cost stand-in (the real allocator walk
-    /// needs a heap block the fixture does not build).
-    pub(crate) fn lifecycle_delete_fake(c: &mut Cpu) {
-        if !gated(c, LIFECYCLE_DELETE_GATE, LIFECYCLE_FAKE_MAGIC) {
-            return fall_back(
-                c,
-                prev_cell(lifecycle_delete_fake),
-                ee::s10::f_00317e50__generated,
-            );
-        }
-        c.g[V0][0] = 0;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    /// `NetGameLinkDestroy`: result unused; fixed cost.
-    pub(crate) fn lifecycle_destroy_fake(c: &mut Cpu) {
-        if !gated(c, LIFECYCLE_DESTROY_GATE, LIFECYCLE_FAKE_MAGIC) {
-            return fall_back(
-                c,
-                prev_cell(lifecycle_destroy_fake),
-                ee::s14::f_003e67f8__generated,
-            );
-        }
-        c.g[V0][0] = 0;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    /// `NetGameUtilDestroy`: result unused; fixed cost.
-    pub(crate) fn lifecycle_utildestroy_fake(c: &mut Cpu) {
-        if !gated(c, LIFECYCLE_UTILDESTROY_GATE, LIFECYCLE_FAKE_MAGIC) {
-            return fall_back(
-                c,
-                prev_cell(lifecycle_utildestroy_fake),
-                ee::s14::f_003e6e70__generated,
-            );
-        }
-        c.g[V0][0] = 0;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    /// `NetGameUtilComplete`: pending-connect poll; forced completion.
-    pub(crate) fn lifecycle_complete_fake(c: &mut Cpu) {
-        if !gated(c, LIFECYCLE_COMPLETE_GATE, LIFECYCLE_FAKE_MAGIC) {
-            return fall_back(
-                c,
-                prev_cell(lifecycle_complete_fake),
-                ee::s14::f_003e6fc8__generated,
-            );
-        }
-        c.g[V0][0] = c.bus.read32(LIFECYCLE_COMPLETE_RESULT) as u64;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    /// `NetGameLinkCreate`: link creation; forced handle.
-    pub(crate) fn lifecycle_linkcreate_fake(c: &mut Cpu) {
-        if !gated(c, LIFECYCLE_LINKCREATE_GATE, LIFECYCLE_FAKE_MAGIC) {
-            return fall_back(
-                c,
-                prev_cell(lifecycle_linkcreate_fake),
-                ee::s14::f_003e66f0__generated,
-            );
-        }
-        c.g[V0][0] = c.bus.read32(LIFECYCLE_LINKCREATE_RESULT) as u64;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    pub(crate) fn install_lifecycle_fakes() {
-        hook(
-            std::ptr::addr_of_mut!(ee::s14::OVERRIDE_003E67F8),
-            lifecycle_destroy_fake,
-            prev_cell(lifecycle_destroy_fake),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s14::OVERRIDE_003E6E70),
-            lifecycle_utildestroy_fake,
-            prev_cell(lifecycle_utildestroy_fake),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s14::OVERRIDE_003E6FC8),
-            lifecycle_complete_fake,
-            prev_cell(lifecycle_complete_fake),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s14::OVERRIDE_003E66F0),
-            lifecycle_linkcreate_fake,
-            prev_cell(lifecycle_linkcreate_fake),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00317E50),
-            lifecycle_delete_fake,
-            prev_cell(lifecycle_delete_fake),
-        );
-    }
 }

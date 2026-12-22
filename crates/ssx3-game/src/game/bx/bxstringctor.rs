@@ -49,26 +49,6 @@ pub(crate) mod callee {
         addr: 0x0026_ba88,
         f: ee::s07::f_0026ba88,
     };
-
-    pub const SUPERPIPE_COMPUTE_DESIRED_EYE: Callee = Callee {
-        addr: 0x0017_85f0,
-        f: ee::s02::f_001785f0,
-    };
-
-    pub const SUPERPIPE_COMPUTE_LOOK_AT: Callee = Callee {
-        addr: 0x0017_8758,
-        f: ee::s02::f_00178758,
-    };
-
-    pub const CHASE_CAMERA_RESET_FOR_RIDER: Callee = Callee {
-        addr: 0x0016_6c60,
-        f: ee::s02::f_00166c60,
-    };
-
-    pub const CHASE_CAMERA_INIT_FROM_RIDER: Callee = Callee {
-        addr: 0x0016_6550,
-        f: ee::s02::f_00166550,
-    };
 }
 
 pub(crate) mod path {}

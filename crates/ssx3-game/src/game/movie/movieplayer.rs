@@ -1,7 +1,6 @@
 //! `src/movie/movieplayer.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
 use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
@@ -10,13 +9,13 @@ use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 use crate::call::Unwound;
-use crate::events::back_edge_unwinds;
+
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 pub(crate) use crate::game::dirtysock::tagsunk::at_3 as at;
 use crate::game::fe::fememcardcallbacks::MEMCARD_CARD_VT_SAVE_SIZE;
 use crate::game::fe::fememcardcallbacks::MEMCARD_CARD_VT_SLOT_NAME;
-pub(crate) use crate::game::fe::festatetrophyroom::r;
+
 use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -32,11 +31,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         mc_manager_state07_check,
         "MCManager_State07_Check",
     ),
-    (
-        0x0024_02d0,
-        mc_manager_state1d_check,
-        "MCManager_State1D_Check",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -47,10 +41,6 @@ pub(crate) mod callee {
     use super::Callee;
 
     pub(crate) use crate::game::dirtysock::tagsunk::callee::MC_MANAGER_REQUEST_CARD_INFO;
-
-    pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_ON_CARD_SCANNED;
-    pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_UPDATE_MODE1;
-    pub(crate) use crate::game::fe::feasyncfile::callee::MC_MANAGER_UPDATE_STATES;
 
     pub(crate) use crate::game::fe::fepopupmisc::callee::MC_MANAGER_SET_MODE;
 
@@ -91,16 +81,6 @@ pub(crate) mod callee {
     pub const MC_MANAGER_GET_SAVE_TYPE_TAG: Callee = Callee {
         addr: 0x0024_1d40,
         f: ee::s06::MCManager_GetSaveTypeTag,
-    };
-
-    pub const MC_MANAGER_SET_SLOT: Callee = Callee {
-        addr: 0x0023_fb18,
-        f: ee::s06::MCManager_SetSlot,
-    };
-
-    pub const MC_MANAGER_REFRESH_SLOT: Callee = Callee {
-        addr: 0x0023_fae0,
-        f: ee::s06::MCManager_RefreshSlot,
     };
 
     pub const BX_STRING_ALLOC_COPY: Callee = Callee {
@@ -149,19 +129,6 @@ pub(crate) mod callee {
         f: ee::s06::f_00242050,
     };
 
-    /// `MCManager_FinishLoad(self)`: card driver slot 0x108, post 0x24, then
-    /// the hook at `+0x2c`.
-    pub const MC_MANAGER_FINISH_LOAD: Callee = Callee {
-        addr: 0x0024_1240,
-        f: ee::s06::f_00241240,
-    };
-
-    /// `MCManager_CardSetState1E(self)`: card driver slot 0x100.
-    pub const MC_MANAGER_CARD_SET_STATE_1E: Callee = Callee {
-        addr: 0x0023_ca70,
-        f: ee::s06::f_0023ca70,
-    };
-
     /// `UStr_Cmp(a, b)` (through the function table).
     pub const USTR_CMP: u32 = 0x003d_bdb0;
 }
@@ -202,45 +169,45 @@ pub(crate) fn p(a: u32, off: u32) -> u32 {
 /// `MCManager` fields read by the short card screens option.
 mod mc {
     /// Selects the update step; the state machine runs while it is 0.
+    #[cfg(test)]
     pub const UPDATE_STEP: u32 = 0xb8;
     /// The manager's general state timer, in updates.
     pub const WAIT: u32 = 0x108;
     /// Current state of the state machine.
+    #[cfg(test)]
     pub const STATE: u32 = 0x130;
 
     /// The states the option caps.
     pub mod state {
         /// `MCManager_State02` (0x23e4f8): waits 90 updates, then enters state
         /// 3, which runs the real card check.
+        #[cfg(test)]
         pub const PRE_CHECK_WAIT: u32 = 0x02;
         /// `MCManager_State06_Check` (0x23ec00): after the countdown it
         /// inherited, polls the card list that SetState(6) requested, then
         /// acts on it.
+        #[cfg(test)]
         pub const LIST_DIR: u32 = 0x06;
         /// `MCManager_State12_Save` (0x23fbb8): waits for the card to go idle
         /// and for the rest of the 60-update hold state 0x11 started, then
         /// enters state 0x13.
+        #[cfg(test)]
         pub const SAVE_FINISH: u32 = 0x12;
         /// `MCManager_State21_Load` (0x2405d0): waits for the card to go idle
         /// and for the rest of the 60-update hold state 0x20 started, then
         /// enters state 0x22.
+        #[cfg(test)]
         pub const LOAD_FINISH: u32 = 0x21;
     }
 }
 
 /// The longest these states wait with the option on: 0.25 s of updates.
+#[cfg(test)]
 const SHORT_CARD_WAIT_UPDATES: i32 = 15;
-
-fn short_card_screens() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        ssx3_core::config::var("SSX3_SHORT_MEMCARD_SCREENS")
-            .is_some_and(|v| !v.is_empty() && v != "0")
-    })
-}
 
 /// The wait to use in `state`: capped in four of the states, unchanged
 /// elsewhere. Negative: already expired, leave it.
+#[cfg(test)]
 fn short_card_wait(state: u32, count: i32) -> i32 {
     if matches!(
         state,
@@ -256,6 +223,7 @@ fn short_card_wait(state: u32, count: i32) -> i32 {
 }
 
 /// Cap the manager's wait for the option, while the state machine is running.
+#[cfg(test)]
 fn shorten_card_wait(c: &mut Cpu, manager: Addr) {
     if manager.off(mc::UPDATE_STEP).lw(c) != 0 {
         return;
@@ -266,70 +234,6 @@ fn shorten_card_wait(c: &mut Cpu, manager: Addr) {
     if shortened != wait {
         manager.off(mc::WAIT).sw(c, shortened as u64);
     }
-}
-
-/// `void MCManager_Update(self)` (0x23d618): the memory card manager's
-/// per-frame update; `+0xb8` selects the update step (0: the state machine,
-/// 1: mode 1, anything else: nothing).
-///
-/// The states wait in 60 Hz frames (`+0x108`: 60, 90, 120 set by
-/// `MCManager_v01`, counted down or up by the state handlers), so above 60 Hz
-/// the update runs once per `rate / 60` ticks (`tick::frame60_due`, one clock
-/// per manager): the boot "Checking for memory card" screen and the save and
-/// load messages stay up as long as at 60. Every call runs at 60.
-///
-/// With `SSX3_SHORT_MEMCARD_SCREENS=1` (the engine's default; the headless
-/// runner and the tests leave it off), states 0x02/0x06/0x12/0x21 wait at
-/// most 15 more updates (about 0.25 s); the handlers still wait for the card
-/// where they do card I/O.
-pub fn mc_manager_update(c: &mut Cpu) {
-    let self_ = abi::r32(c, A0);
-    if !crate::tick::frame60_due(c, self_, 0) {
-        abi::ret(c);
-        return;
-    }
-    if short_card_screens() {
-        shorten_card_wait(c, Addr(self_));
-    }
-    mc_manager_update_step(c);
-}
-
-/// The step of [`mc_manager_update`] (the original).
-fn mc_manager_update_step(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 5;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        let self_ = abi::r32(c, A0);
-        c.g[V1][0] = Addr(self_.wrapping_add(0xb8)).lw(c);
-        let step0 = c.g[V1][0] == 0;
-        c.g[V0][0] = 1;
-        if step0 {
-            c.cycles += 4;
-            callee::MC_MANAGER_UPDATE_STATES.call(c, 0x0023_d644)?;
-            frame.restore_ra(c, 0);
-            c.cycles += 2;
-            frame.close(c);
-            return Ok(());
-        }
-        let step1 = c.g[V1][0] == c.g[V0][0];
-        c.cycles += 2;
-        frame.restore_ra(c, 0);
-        if !step1 {
-            // The unknown-step block charges 2 cycles and then breaks out of
-            // the outer label, which lands on the epilogue's own charge: it
-            // pays both.
-            c.cycles += 4;
-            frame.close(c);
-            return Ok(());
-        }
-        c.cycles += 3;
-        callee::MC_MANAGER_UPDATE_MODE1.call(c, 0x0023_d654)?;
-        frame.restore_ra(c, 0);
-        c.cycles += 2;
-        frame.close(c);
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -364,87 +268,6 @@ pub(crate) fn word(c: &Cpu, reg: usize) -> u32 {
 
 // ---------------------------------------------------------------------------
 // Media control manager state transitions.
-
-/// `void MCManager_State12_Save(MCManager* m)` (0x23fbb8): drop the pending
-/// action count, ask the device whether it is busy and otherwise mark the
-/// save finished.
-pub fn mc_manager_state12_save(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 15;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        let this = r(c, A0);
-        c.g[S0][0] = sx(this);
-        c.g[V0][0] = Addr(p(this, 0x108)).lw(c);
-        c.g[A1][0] = Addr(p(this, 0x434)).lw(c);
-        c.g[V0][0] = sx(r(c, V0).wrapping_sub(1));
-        Addr(p(this, 0x108)).sw(c, c.g[V0][0]);
-        c.g[V1][0] = Addr(r(c, A1)).lw(c);
-        c.g[A0][0] = Addr(p(r(c, V1), 0x58)).lh(c);
-        c.g[V0][0] = Addr(p(r(c, V1), 0x5c)).lw(c);
-        let target = r(c, V0);
-        c.g[RA][0] = sx(0x0023_fbec);
-        c.g[A0][0] = sx(r(c, A1).wrapping_add(r(c, A0)));
-        call_ptr(c, target, 0x0023_fbec)?;
-        'outer: {
-            if c.g[V0][0] != 0 {
-                frame.restore(c, 16, 0x10);
-                break 'outer;
-            }
-            'busy: {
-                c.cycles += 8;
-                c.g[A1][0] = Addr(p(r(c, S0), 0x434)).lw(c);
-                c.g[V1][0] = Addr(r(c, A1)).lw(c);
-                c.g[A0][0] = Addr(p(r(c, V1), 0x248)).lh(c);
-                c.g[V0][0] = Addr(p(r(c, V1), 0x24c)).lw(c);
-                let target = r(c, V0);
-                c.g[RA][0] = sx(0x0023_fc0c);
-                c.g[A0][0] = sx(r(c, A1).wrapping_add(r(c, A0)));
-                call_ptr(c, target, 0x0023_fc0c)?;
-                let idle = c.g[V0][0] == 0;
-                c.g[A1][0] = 0x14;
-                if idle {
-                    break 'busy;
-                }
-                c.cycles += 7;
-                c.g[V0][0] = Addr(p(r(c, S0), 0x748)).lw(c);
-                c.g[A0][0] = Addr(p(r(c, V0), 8)).lh(c);
-                c.g[V1][0] = Addr(p(r(c, V0), 0xc)).lw(c);
-                let target = r(c, V1);
-                c.g[RA][0] = sx(0x0023_fc28);
-                c.g[A0][0] = sx(p(r(c, S0), r(c, A0)));
-                call_ptr(c, target, 0x0023_fc28)?;
-                frame.restore(c, 16, 0x10);
-                break 'outer;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = Addr(p(r(c, S0), 0x108)).lw(c);
-            if (c.g[V0][0] as i64) > 0 {
-                frame.restore(c, 16, 0x10);
-                break 'outer;
-            }
-            c.cycles += 10;
-            c.g[V0][0] = Addr(p(r(c, S0), 0xc)).lw(c);
-            let target = r(c, V0);
-            c.g[RA][0] = sx(0x0023_fc48);
-            call_ptr(c, target, 0x0023_fc48)?;
-            c.g[V1][0] = Addr(p(r(c, S0), 0x748)).lw(c);
-            c.g[A1][0] = 0x13;
-            c.g[A0][0] = Addr(p(r(c, V1), 8)).lh(c);
-            c.g[V0][0] = Addr(p(r(c, V1), 0xc)).lw(c);
-            let target = r(c, V0);
-            c.g[RA][0] = sx(0x0023_fc60);
-            c.g[A0][0] = sx(p(r(c, S0), r(c, A0)));
-            call_ptr(c, target, 0x0023_fc60)?;
-            frame.restore(c, 16, 0x10);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // `MCManager_OnOperationDone` (0x0023ea90).
@@ -482,12 +305,7 @@ pub(crate) mod mcus {
     /// `mSaveOk`, `mLoadOk`, `mDeleteOk`, `mCancelOk`: what the screen offers.
     pub const SAVE_OK: u32 = 0xcc;
 
-    pub const LOAD_OK: u32 = 0xd0;
-
     pub const DELETE_OK: u32 = 0xd4;
-
-    #[cfg(test)]
-    pub const CANCEL_OK: u32 = 0xd8;
 
     /// `mCardChanged`.
     pub const CARD_CHANGED: u32 = 0xc8;
@@ -515,6 +333,7 @@ pub(crate) mod mcus {
 
     pub const CB_DELETE_PRESSED: u32 = 0x68;
 
+    #[cfg(test)]
     pub const CB_LOAD_PRESSED: u32 = 0x78;
 
     /// `mCheckCard`, `mCheckDeviceTicks`: the periodic card poll.
@@ -531,9 +350,6 @@ pub(crate) mod mcus {
     pub const SELECTED: u32 = 0x428;
 
     pub const CURR_CHECK: u32 = 0x42c;
-
-    #[cfg(test)]
-    pub const LAST_CHECK: u32 = 0x430;
 
     /// `mpMemCard`: the card driver object (its vtable holds
     /// `{short delta; fn}` slots).
@@ -559,13 +375,6 @@ pub(crate) mod mcus {
     /// A count compared with the space a new save needs; kept in
     /// `DEVICE_FREE_SPACE` for the current slot.
     pub const VT_FREE_SPACE: u32 = 0xa0;
-
-    /// The status flag slots of `MCManager_ReadCardStatus`: bit 0 is the low
-    /// bit of `VT_STATUS_BIT0`, bit 1 is set when `VT_STATUS_BIT1_A` or
-    /// `VT_STATUS_BIT1_B` is true, bit 4 when `VT_CAN_LOAD` or
-    /// `VT_STATUS_BIT4` is false.
-    #[cfg(test)]
-    pub const VT_STATUS_BIT0: u32 = 0x188;
 
     pub const VT_STATUS_BIT1_A: u32 = 0x198;
 
@@ -606,383 +415,6 @@ pub(crate) fn mcus_card_call(
 #[inline]
 pub(crate) fn mcus_load_card(c: &mut Cpu, m: u32, reg: usize) {
     c.g[reg][0] = mcus_at(m, mcus::CARD).lw(c);
-}
-
-/// Reload s1..s3 and `ra`, pop the 0x50 frame and return.
-pub(crate) fn mcus_epilogue(c: &mut Cpu, frame: Frame) {
-    c.cycles += 6;
-    frame.restore(c, S1, 0x30);
-    frame.restore(c, S2, 0x20);
-    frame.restore(c, S3, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-}
-
-/// `void MCManager_NextSlot(MCManager *self)` (0x241400): step the chapter
-/// at `+0x428` forward to the next chapter that has content (wrapping past
-/// the end back to the current one), then record it and refresh the slot.
-/// The back edge re-enters at 0x241430, so that address is an entry too.
-pub fn mc_manager_next_slot(c: &mut Cpu) {
-    // The frame size must equal the size `Frame::open` uses on the entry arm.
-    let frame = Frame { size: 0x30 };
-    // Entry, or re-entry at the loop head after a back-edge unwind (the
-    // loop state is in the registers and the saved frame).
-    let mut first = false;
-    match c.pc {
-        0x0024_1400 => {
-            c.cycles += 9;
-            Frame::open(c, 0x30);
-            c.g[V0][0] = 0xffff_ffff_ffff_ffff;
-            frame.save(c, S1, 0x10);
-            frame.save(c, S0, 0x20);
-            c.g[S1][0] = c.g[A0][0];
-            frame.save_ra(c, 0);
-            c.g[V1][0] = Addr(c.g[S1][0] as u32).off(0x424).lw(c);
-            let no_slot = c.g[V1][0] == c.g[V0][0];
-            c.g[S0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-            if no_slot {
-                c.cycles += 5;
-                frame.restore(c, S0, 0x20);
-                frame.restore(c, S1, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return;
-            }
-            c.cycles += 2;
-            c.g[A0][0] = c.g[V1][0];
-            first = true;
-        }
-        0x0024_1430 => {}
-        pc => {
-            c.jump_out(pc, 0x0024_1400, 0x0024_1540);
-            return;
-        }
-    }
-    // Scan forward from the candidate in s0 until a chapter has content.
-    'scan: loop {
-        if first {
-            first = false;
-            c.cycles += 1;
-            c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_sub(1));
-        } else {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-            let mut probe = false;
-            if c.g[S0][0] == c.g[V0][0] {
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-                probe = true;
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-                let list_done = c.g[V0][0] == 0;
-                c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_sub(1));
-                if !list_done {
-                    c.cycles += 1;
-                    c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-                    probe = true;
-                }
-            }
-            if probe {
-                c.cycles += 2;
-                let wrapped = c.g[S0][0] == c.g[V0][0];
-                c.g[V0][0] = 1;
-                if wrapped {
-                    c.cycles += 1;
-                    c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-                    break 'scan;
-                }
-                c.cycles += 3;
-                c.g[V1][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-                if c.g[V1][0] != c.g[V0][0] {
-                    c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-                    break 'scan;
-                }
-                c.cycles += 1;
-                c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_sub(1));
-            }
-        }
-        c.cycles += 3;
-        c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[V0][0] as i64)) as u64;
-        if c.g[V0][0] == 0 {
-            c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-            c.cycles += 1;
-            if c.g[V0][0] != 0 {
-                c.g[S0][0] = 0;
-            }
-        } else {
-            c.cycles += 2;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(1));
-        }
-        c.cycles += 9;
-        c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-        c.g[A1][0] = c.g[S0][0];
-        c.g[V1][0] = Addr(c.g[A2][0] as u32).lw(c);
-        c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x1a0).lh(c);
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x1a4).lw(c);
-        let target = r32(c, V0);
-        c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        if call_ptr(c, target, 0x0024_149c).is_err() {
-            return;
-        }
-        if c.g[V0][0] != 0 {
-            c.cycles += 1;
-            c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-            break 'scan;
-        }
-        c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x424).lw(c);
-        if back_edge_unwinds(c, 0x0024_1430) {
-            return;
-        }
-    }
-    c.cycles += 2;
-    if c.g[V0][0] != 0 {
-        c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-    } else {
-        c.cycles += 4;
-        c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x424).lw(c);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-        if c.g[S0][0] != c.g[V0][0] {
-            c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-        } else {
-            c.cycles += 9;
-            c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-            c.g[A1][0] = c.g[S0][0];
-            c.g[V1][0] = Addr(c.g[A2][0] as u32).lw(c);
-            c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x1a0).lh(c);
-            c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x1a4).lw(c);
-            let target = r32(c, V0);
-            c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            if call_ptr(c, target, 0x0024_14dc).is_err() {
-                return;
-            }
-            if c.g[V0][0] != 0 {
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-            } else {
-                c.cycles += 10;
-                c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-                c.g[S0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-                c.g[V1][0] = Addr(c.g[A2][0] as u32).lw(c);
-                c.g[A1][0] = c.g[S0][0];
-                c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x1a0).lh(c);
-                c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x1a4).lw(c);
-                let target = r32(c, V0);
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                if call_ptr(c, target, 0x0024_1504).is_err() {
-                    return;
-                }
-                if c.g[V0][0] == 0 {
-                    c.g[S0][0] = 0;
-                }
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-            }
-        }
-    }
-    c.cycles += 2;
-    if c.g[V0][0] == c.g[S0][0] {
-        Addr(c.g[S1][0] as u32).off(0xe0).sw(c, 0);
-    } else {
-        c.cycles += 6;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S0][0];
-        if callee::MC_MANAGER_SET_SLOT.call(c, 0x0024_1520).is_err() {
-            return;
-        }
-        c.g[A0][0] = c.g[S1][0];
-        if callee::MC_MANAGER_REFRESH_SLOT
-            .call(c, 0x0024_1528)
-            .is_err()
-        {
-            return;
-        }
-        Addr(c.g[S1][0] as u32).off(0xe0).sw(c, 0);
-    }
-    c.cycles += 5;
-    frame.restore(c, S0, 0x20);
-    frame.restore(c, S1, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
-}
-
-/// `void MCManager_PrevSlot(MCManager *self)` (0x241540): step the chapter
-/// at `+0x428` back to the previous chapter that has content (wrapping
-/// past the start back to the current one), then record it and refresh
-/// the slot. The back edge re-enters at 0x241570, so that address is an
-/// entry too.
-pub fn mc_manager_prev_slot(c: &mut Cpu) {
-    // The frame size must equal the size `Frame::open` uses on the entry arm.
-    let frame = Frame { size: 0x40 };
-    // Entry, or re-entry at the loop head after a back-edge unwind (the
-    // loop state is in the registers and the saved frame).
-    let mut first = false;
-    match c.pc {
-        0x0024_1540 => {
-            c.cycles += 10;
-            Frame::open(c, 0x40);
-            c.g[V1][0] = 0xffff_ffff_ffff_ffff;
-            frame.save(c, S1, 0x20);
-            frame.save(c, S0, 0x30);
-            c.g[S1][0] = c.g[A0][0];
-            frame.save(c, S2, 0x10);
-            frame.save_ra(c, 0);
-            c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x424).lw(c);
-            let no_slot = c.g[V0][0] == c.g[V1][0];
-            c.g[S0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-            if no_slot {
-                c.cycles += 6;
-                frame.restore(c, S0, 0x30);
-                frame.restore(c, S1, 0x20);
-                frame.restore(c, S2, 0x10);
-                frame.restore_ra(c, 0);
-                frame.close(c);
-                return;
-            }
-            c.cycles += 2;
-            c.g[S2][0] = 1;
-            first = true;
-        }
-        0x0024_1570 => {}
-        pc => {
-            c.jump_out(pc, 0x0024_1540, 0x0024_1674);
-            return;
-        }
-    }
-    // Scan backward from the candidate in s0 until a chapter has content.
-    'scan: loop {
-        if first {
-            first = false;
-        } else {
-            c.cycles += 2;
-            let mut probe = false;
-            if c.g[S0][0] == 0 {
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-                probe = true;
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-                if c.g[V0][0] != 0 {
-                    c.cycles += 1;
-                    c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-                    probe = true;
-                }
-            }
-            if probe {
-                c.cycles += 2;
-                let wrapped = c.g[S0][0] == c.g[V0][0];
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-                if wrapped {
-                    break 'scan;
-                }
-                c.cycles += 2;
-                if c.g[V0][0] != c.g[S2][0] {
-                    break 'scan;
-                }
-            }
-        }
-        c.cycles += 2;
-        if (c.g[S0][0] as i64) <= 0 {
-            c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-            c.cycles += 2;
-            if c.g[V0][0] == 0 {
-                c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-            } else {
-                c.cycles += 2;
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x424).lw(c);
-                c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_sub(1));
-                c.cycles += 1;
-                c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-            }
-        } else {
-            c.cycles += 2;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(1));
-            c.cycles += 1;
-            c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-        }
-        c.cycles += 8;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[V1][0] = Addr(c.g[A2][0] as u32).lw(c);
-        c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x1a0).lh(c);
-        c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x1a4).lw(c);
-        let target = r32(c, V0);
-        c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        if call_ptr(c, target, 0x0024_15d4).is_err() {
-            return;
-        }
-        if c.g[V0][0] != 0 {
-            c.cycles += 1;
-            c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x100).lw(c);
-            break 'scan;
-        }
-        if back_edge_unwinds(c, 0x0024_1570) {
-            return;
-        }
-    }
-    c.cycles += 2;
-    if c.g[V0][0] != 0 {
-        c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-    } else {
-        c.cycles += 2;
-        if c.g[S0][0] != 0 {
-            c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-        } else {
-            c.cycles += 9;
-            c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-            c.g[A1][0] = 0;
-            c.g[V1][0] = Addr(c.g[A2][0] as u32).lw(c);
-            c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x1a0).lh(c);
-            c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x1a4).lw(c);
-            let target = r32(c, V0);
-            c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            if call_ptr(c, target, 0x0024_160c).is_err() {
-                return;
-            }
-            if c.g[V0][0] != 0 {
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-            } else {
-                c.cycles += 10;
-                c.g[A2][0] = Addr(c.g[S1][0] as u32).off(0x434).lw(c);
-                c.g[S0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-                c.g[V1][0] = Addr(c.g[A2][0] as u32).lw(c);
-                c.g[A1][0] = c.g[S0][0];
-                c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0x1a0).lh(c);
-                c.g[V0][0] = Addr(c.g[V1][0] as u32).off(0x1a4).lw(c);
-                let target = r32(c, V0);
-                c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                if call_ptr(c, target, 0x0024_1634).is_err() {
-                    return;
-                }
-                if c.g[V0][0] == 0 {
-                    c.g[S0][0] = 0;
-                }
-                c.g[V0][0] = Addr(c.g[S1][0] as u32).off(0x428).lw(c);
-            }
-        }
-    }
-    c.cycles += 2;
-    if c.g[V0][0] == c.g[S0][0] {
-        Addr(c.g[S1][0] as u32).off(0xe0).sw(c, 0);
-    } else {
-        c.cycles += 6;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[S0][0];
-        if callee::MC_MANAGER_SET_SLOT.call(c, 0x0024_1650).is_err() {
-            return;
-        }
-        c.g[A0][0] = c.g[S1][0];
-        if callee::MC_MANAGER_REFRESH_SLOT
-            .call(c, 0x0024_1658)
-            .is_err()
-        {
-            return;
-        }
-        Addr(c.g[S1][0] as u32).off(0xe0).sw(c, 0);
-    }
-    c.cycles += 6;
-    frame.restore(c, S0, 0x30);
-    frame.restore(c, S1, 0x20);
-    frame.restore(c, S2, 0x10);
-    frame.restore_ra(c, 0);
-    frame.close(c);
 }
 
 pub(crate) mod mc_v01 {
@@ -2152,424 +1584,9 @@ pub(crate) fn mc_state07_body(c: &mut Cpu, frame: Frame) -> Result<State07End, U
     Ok(State07End::Report)
 }
 
-/// `void MCManager_State20_Load(MCManager *self)` (0x240130): one step of a
-/// load. Counts the wait at `+0x108` down and stores the progress fraction at
-/// `+0x10c`; then either the load is done (post 0x24, hook at `+0x2c`), or
-/// the hooks at `+0x1c`/`+0x20` read the rest and `MCManager_FinishLoad`
-/// follows, or it fails into `MCManager_CardSetState1E` and post 0x21.
-pub fn mc_manager_state20_load(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 27;
-        let frame = Frame::open(c, 0x20);
-        frame.save(c, S0, 0x10);
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let wait = mcus_at(r32(c, S0), mc::WAIT);
-        c.g[V0][0] = wait.lw(c);
-        mcus_load_card(c, r32(c, S0), A1);
-        c.g[V0][0] = sx(r32(c, V0).wrapping_sub(1));
-        let left = c.g[V0][0];
-        wait.sw(c, left);
-        mcus_card_call(c, A1, V1, V0, 0x90, 0x0024_0164)?;
-        // Progress = slot 0x90 / +0xf0.
-        c.mtc1(V0, 0);
-        c.cvt_s_w(0, 0);
-        mcus_load_card(c, r32(c, S0), A1);
-        c.lwc1(1, r32(c, S0).wrapping_add(0xf0));
-        c.cvt_s_w(1, 1);
-        c.div_s(0, 0, 1);
-        c.swc1(0, r32(c, S0).wrapping_add(0x10c));
-        mcus_card_call(c, A1, V1, V0, 0x248, 0x0024_0194)?;
-        let finished = c.g[V0][0] != 0;
-        c.g[A1][0] = 0x24;
-        if finished {
-            c.cycles += 10;
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::MSG).lw(c);
-            mc_check_report(c, S0, 0x0024_01b0)?;
-            c.g[V0][0] = mcus_at(r32(c, S0), 0x2c).lw(c);
-            let hook = r32(c, V0);
-            call_ptr(c, hook, 0x0024_01bc)?;
-        } else {
-            'other: {
-                c.cycles += 9;
-                mcus_load_card(c, r32(c, S0), A1);
-                mcus_card_call(c, A1, V1, V0, 0xf8, 0x0024_01dc)?;
-                c.g[V1][0] = 1;
-                if c.g[V0][0] != c.g[V1][0] {
-                    mcus_load_card(c, r32(c, S0), A1);
-                    break 'other;
-                }
-                'set_1e: {
-                    'finish: {
-                        c.cycles += 5;
-                        c.g[V1][0] = mcus_at(r32(c, S0), 0xe8).lw(c);
-                        c.g[A0][0] = mcus_at(r32(c, S0), 0xf0).lw(c);
-                        c.g[V0][0] = ((c.g[V1][0] as i64) < (c.g[A0][0] as i64)) as u64;
-                        if c.g[V0][0] != 0 {
-                            c.cycles += 5;
-                            c.g[V0][0] = mcus_at(r32(c, S0), 0x1c).lw(c);
-                            c.g[A0][0] = sx(r32(c, A0).wrapping_sub(r32(c, V1)));
-                            let hook = r32(c, V0);
-                            call_ptr(c, hook, 0x0024_0208)?;
-                            if c.g[V0][0] != 0 {
-                                frame.restore(c, S0, 0x10);
-                                mc_state20_epilogue(c, frame);
-                                return Ok(());
-                            }
-                            c.cycles += 2;
-                            break 'finish;
-                        }
-                        c.g[V0][0] = mcus_at(r32(c, S0), 0x20).lw(c);
-                        c.cycles += 4;
-                        let hook = r32(c, V0);
-                        call_ptr(c, hook, 0x0024_0220)?;
-                        if c.g[V0][0] != 0 {
-                            break 'set_1e;
-                        }
-                        c.cycles += 7;
-                        mcus_load_card(c, r32(c, S0), A2);
-                        c.g[A1][0] = mcus_at(r32(c, S0), mcus::FILE_CURSOR).lw(c);
-                        mcus_card_call(c, A2, V0, V1, 0x140, 0x0024_0244)?;
-                    }
-                    c.cycles += 4;
-                    c.g[A0][0] = c.g[S0][0];
-                    callee::MC_MANAGER_FINISH_LOAD.call(c, 0x0024_024c)?;
-                    frame.restore(c, S0, 0x10);
-                    mc_state20_epilogue(c, frame);
-                    return Ok(());
-                }
-                c.cycles += 10;
-                c.g[A0][0] = c.g[S0][0];
-                callee::MC_MANAGER_CARD_SET_STATE_1E.call(c, 0x0024_025c)?;
-                c.g[V0][0] = mcus_at(r32(c, S0), mcus::MSG).lw(c);
-                c.g[A1][0] = 0x21;
-                mc_check_report(c, S0, 0x0024_0274)?;
-                frame.restore(c, S0, 0x10);
-                mc_state20_epilogue(c, frame);
-                return Ok(());
-            }
-            // a1 = the backend: finished by now?
-            c.cycles += 7;
-            mcus_card_call(c, A1, V1, V0, 0x248, 0x0024_0290)?;
-            if c.g[V0][0] != 0 {
-                c.cycles += 10;
-                c.g[V0][0] = mcus_at(r32(c, S0), 0x2c).lw(c);
-                let hook = r32(c, V0);
-                call_ptr(c, hook, 0x0024_02a4)?;
-                c.g[V1][0] = mcus_at(r32(c, S0), mcus::MSG).lw(c);
-                c.g[A1][0] = 0x24;
-                c.g[A0][0] = Addr(r32(c, V1).wrapping_add(8)).lh(c);
-                c.g[V0][0] = Addr(r32(c, V1).wrapping_add(0xc)).lw(c);
-                let target = r32(c, V0);
-                c.g[A0][0] = sx(r32(c, S0).wrapping_add(r32(c, A0)));
-                call_ptr(c, target, 0x0024_02bc)?;
-            }
-        }
-        frame.restore(c, S0, 0x10);
-        mc_state20_epilogue(c, frame);
-        Ok(())
-    })
-}
-
-/// [`mc_manager_state20_load`]'s epilogue: `ra`, pop the 0x20 frame, return.
-pub(crate) fn mc_state20_epilogue(c: &mut Cpu, frame: Frame) {
-    c.cycles += 3;
-    frame.restore_ra(c, 0);
-    frame.close(c);
-}
-
-/// Reload `s0` and leave through the 0x50 frame's shared epilogue.
-pub(crate) fn mc_state1d_leave(c: &mut Cpu, frame: Frame) -> Flow {
-    frame.restore(c, S0, 0x40);
-    mcus_epilogue(c, frame);
-    Ok(())
-}
-
-/// The shared report tail (0x240578): charge `cycles` for the branch that
-/// got here, load the sink from `mcus::MSG`, post `a1` and leave.
-pub(crate) fn mc_state1d_report(c: &mut Cpu, frame: Frame, cycles: u64) -> Flow {
-    c.cycles += cycles;
-    c.g[V0][0] = mcus_at(r32(c, S0), mcus::MSG).lw(c);
-    c.cycles += 6;
-    mc_check_report(c, S0, 0x0024_0588)?;
-    mc_state1d_leave(c, frame)
-}
-
-/// `void MCManager_State1D_Check(MCManager *self)` (0x2402d0): the card check
-/// of state 0x1d. Nothing while the periodic card poll (`mcus::CHECK_CARD`)
-/// runs. Otherwise it reacts to the card status (the no-card state, a rescan,
-/// or posts 0x27, 5, 0x17) and a changed card, runs the hook at `+0xa4` and,
-/// still in 0x1d, handles load pressed (0x1f, 0x24 or 0x25), delete pressed
-/// (post 0x18) and the hook at `+0x6c` (post 1).
-pub fn mc_manager_state1d_check(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x40);
-        frame.save(c, S1, 0x30);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x20);
-        frame.save(c, S3, 0x10);
-        frame.save_ra(c, 0);
-        c.g[V0][0] = mcus_at(r32(c, S0), mcus::CHECK_CARD).lw(c);
-        if c.g[V0][0] != 0 {
-            return mc_state1d_leave(c, frame);
-        }
-
-        // s2: quit. `+0xbc` and the hook set it in one shared block, `+0xc0`
-        // in its branch's delay slot.
-        c.cycles += 3;
-        c.g[V0][0] = mcus_at(r32(c, S0), mcus::SAVE).lw(c);
-        c.g[S2][0] = 0;
-        let mut shared_set = c.g[V0][0] != 0;
-        let mut quit = shared_set;
-        if !quit {
-            c.cycles += 3;
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::DELETE).lw(c);
-            if c.g[V0][0] != 0 {
-                c.g[S2][0] = 1;
-                quit = true;
-            } else {
-                c.cycles += 5;
-                c.g[V0][0] = mcus_at(r32(c, S0), mcus::CB_LOAD_PRESSED).lw(c);
-                call_ptr(c, r32(c, V0), 0x0024_031c)?;
-                shared_set = c.g[V0][0] != 0;
-                quit = shared_set;
-            }
-        }
-        if shared_set {
-            c.cycles += 1;
-            c.g[S2][0] = 1;
-        }
-        if quit {
-            c.cycles += 1;
-        }
-        c.g[S3][0] = mcus_at(r32(c, S0), mcus::CARD_STATUS).lw(c);
-
-        // s1: the card is ready.
-        c.cycles += 8;
-        c.g[A0][0] = c.g[S0][0];
-        callee::MC_MANAGER_POLL_CARD_STATUS.call(c, 0x0024_0334)?;
-        c.g[S1][0] = c.g[V0][0];
-        c.g[V0][0] = mcus_at(r32(c, S0), mcus::CB_LOAD_PRESSED).lw(c);
-        call_ptr(c, r32(c, V0), 0x0024_0344)?;
-        'card: {
-            if c.g[V0][0] != 0 {
-                break 'card;
-            }
-            c.cycles += 2;
-            if c.g[S1][0] == 0 {
-                break 'card;
-            }
-            c.cycles += 5;
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::CARD_STATUS).lw(c);
-            c.g[V1][0] = c.g[V0][0];
-            c.g[V0][0] &= 8;
-            if c.g[V0][0] != 0 {
-                // Flag 8: no card, unless nothing asks for the no-card state.
-                c.cycles += 3;
-                c.g[V0][0] = mcus_at(r32(c, S0), 0x124).lw(c);
-                let mut no_card = c.g[V0][0] != 0;
-                if !no_card {
-                    c.cycles += 5;
-                    c.g[V0][0] = mcus_at(r32(c, S0), mcus::CB_LOAD_PRESSED).lw(c);
-                    call_ptr(c, r32(c, V0), 0x0024_0380)?;
-                    no_card = c.g[V0][0] != 0;
-                }
-                if !no_card {
-                    c.cycles += 5;
-                    c.g[V0][0] = mcus_at(r32(c, S0), mcus::CB_DELETE_PRESSED).lw(c);
-                    call_ptr(c, r32(c, V0), 0x0024_0394)?;
-                    no_card = c.g[V0][0] != 0;
-                }
-                if !no_card {
-                    c.cycles += 2;
-                    no_card = c.g[S2][0] != 0;
-                    if !no_card {
-                        c.g[V0][0] = mcus_at(r32(c, S0), mcus::CARD_STATUS).lw(c);
-                    }
-                }
-                if no_card {
-                    c.cycles += 4;
-                    c.g[A0][0] = c.g[S0][0];
-                    callee::MC_MANAGER_SET_STATE_NO_CARD.call(c, 0x0024_03ac)?;
-                    return mc_state1d_leave(c, frame);
-                }
-            } else {
-                c.g[V0][0] = mcus_at(r32(c, S0), 0x120).lw(c);
-                // Word +0x120 and flag 0x10: post 0x27.
-                c.cycles += 2;
-                let off = c.g[V0][0] == 0;
-                c.g[V0][0] = c.g[V1][0] & 0x10;
-                if !off {
-                    c.cycles += 2;
-                    let clear = c.g[V0][0] == 0;
-                    c.g[A1][0] = 0x27;
-                    if !clear {
-                        return mc_state1d_report(c, frame, 2);
-                    }
-                }
-                // Flag 1: post 5.
-                c.cycles += 3;
-                c.g[V0][0] = c.g[V1][0] & 1;
-                let clear = c.g[V0][0] == 0;
-                c.g[A1][0] = 5;
-                if !clear {
-                    return mc_state1d_report(c, frame, 2);
-                }
-                // Word +0x11c and flag 4: post 0x17.
-                c.cycles += 3;
-                c.g[V0][0] = mcus_at(r32(c, S0), 0x11c).lw(c);
-                let off = c.g[V0][0] == 0;
-                c.g[V0][0] = c.g[V1][0] & 4;
-                if !off {
-                    c.cycles += 2;
-                    let clear = c.g[V0][0] == 0;
-                    c.g[A1][0] = 0x17;
-                    if !clear {
-                        return mc_state1d_report(c, frame, 2);
-                    }
-                }
-                c.cycles += 1;
-                c.g[V0][0] = mcus_at(r32(c, S0), mcus::CARD_STATUS).lw(c);
-            }
-
-            // Rescan when flag 8 went away during the poll, or when the flags
-            // are now 0 and the old ones had a flag other than 4.
-            c.cycles += 4;
-            c.g[V1][0] = c.g[V0][0];
-            let no_card_now = c.g[V0][0] & 8 != 0;
-            c.g[V0][0] = 0xffff_ffff_ffff_fffb;
-            let mut rescan = false;
-            if !no_card_now {
-                c.cycles += 3;
-                rescan = c.g[S3][0] & 8 != 0;
-            }
-            if !rescan {
-                c.cycles += 2;
-                let flags_set = c.g[V1][0] != 0;
-                c.g[V0][0] = c.g[S3][0] & c.g[V0][0];
-                if flags_set {
-                    break 'card;
-                }
-                c.cycles += 2;
-                if c.g[V0][0] == 0 {
-                    break 'card;
-                }
-            }
-            c.cycles += 4;
-            c.g[A0][0] = c.g[S0][0];
-            callee::MC_MANAGER_ON_CARD_SCANNED.call(c, 0x0024_0434)?;
-            return mc_state1d_leave(c, frame);
-        }
-
-        c.cycles += 2;
-        if c.g[S2][0] == 0 {
-            c.cycles += 3;
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::CARD_CHANGED).lw(c);
-            if c.g[V0][0] != 0 {
-                // The card changed: back to the slot state.
-                c.cycles += 4;
-                mcus_at(r32(c, S0), mcus::CARD_CHANGED).sw(c, 0);
-                c.g[A0][0] = c.g[S0][0];
-                callee::MC_MANAGER_RETURN_TO_SLOT_STATE.call(c, 0x0024_045c)?;
-            }
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::CARD_STATUS).lw(c);
-            c.cycles += 3;
-            c.g[V0][0] &= 8;
-            let clear = c.g[V0][0] == 0;
-            c.g[A1][0] = 0x31;
-            if !clear {
-                return mc_state1d_report(c, frame, 2);
-            }
-            c.cycles += 1;
-        }
-        c.g[V1][0] = mcus_at(r32(c, S0), 0xa4).lw(c);
-        c.cycles += 6;
-        call_ptr(c, r32(c, V1), 0x0024_0480)?;
-        c.g[V0][0] = mcus_at(r32(c, S0), mcus::STATE).lw(c) ^ 0x1d;
-        if c.g[V0][0] != 0 {
-            return mc_state1d_leave(c, frame);
-        }
-
-        c.cycles += 5;
-        c.g[V0][0] = mcus_at(r32(c, S0), mcus::CB_LOAD_PRESSED).lw(c);
-        call_ptr(c, r32(c, V0), 0x0024_049c)?;
-        if c.g[V0][0] != 0 {
-            c.cycles += 3;
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::LOAD_OK).lw(c);
-            let clear = c.g[V0][0] == 0;
-            c.g[A1][0] = 0x1f;
-            if !clear {
-                return mc_state1d_report(c, frame, 2);
-            }
-            c.cycles += 8;
-            c.g[A1][0] = mcus_at(r32(c, S0), mcus::CARD).lw(c);
-            mcus_card_call(c, A1, V1, V0, mcus::VT_CAN_SAVE, 0x0024_04d0)?;
-            if c.g[V0][0] == 0 {
-                c.g[A1][0] = 0x24;
-                return mc_state1d_report(c, frame, 3);
-            }
-            c.g[A2][0] = mcus_at(r32(c, S0), mcus::CARD).lw(c);
-            c.cycles += 8;
-            c.g[A1][0] = mcus_at(r32(c, S0), mcus::FILE_CURSOR).lw(c);
-            mcus_card_call(c, A2, V1, V0, mcus::VT_FILE_EXISTS, 0x0024_04fc)?;
-            if c.g[V0][0] == 0 {
-                c.g[A1][0] = 0x25;
-                return mc_state1d_report(c, frame, 3);
-            }
-            c.g[A2][0] = mcus_at(r32(c, S0), mcus::CARD).lw(c);
-            c.cycles += 8;
-            c.g[A1][0] = mcus_at(r32(c, S0), mcus::FILE_CURSOR).lw(c);
-            mcus_card_call(c, A2, V1, V0, 0x208, 0x0024_0528)?;
-            let clear = c.g[V0][0] == 0;
-            c.g[A1][0] = 0x25;
-            if clear {
-                c.cycles += 1;
-                return mc_state1d_leave(c, frame);
-            }
-            return mc_state1d_report(c, frame, 2);
-        }
-
-        c.g[V0][0] = mcus_at(r32(c, S0), mcus::CB_DELETE_PRESSED).lw(c);
-        c.cycles += 4;
-        call_ptr(c, r32(c, V0), 0x0024_0540)?;
-        if c.g[V0][0] != 0 {
-            c.cycles += 3;
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::DELETE_OK).lw(c);
-            let clear = c.g[V0][0] == 0;
-            c.g[A2][0] = sx(r32(c, S0).wrapping_add(0x234));
-            if clear {
-                c.cycles += 1;
-                return mc_state1d_leave(c, frame);
-            }
-            c.cycles += 9;
-            c.g[A3][0] = mcus_at(r32(c, S0), mcus::CARD).lw(c);
-            c.g[A1][0] = mcus_at(r32(c, S0), mcus::FILE_CURSOR).lw(c);
-            mcus_card_call(c, A3, V0, V1, MEMCARD_CARD_VT_SLOT_NAME, 0x0024_0570)?;
-            c.g[A1][0] = 0x18;
-            return mc_state1d_report(c, frame, 0);
-        }
-
-        c.g[V0][0] = mcus_at(r32(c, S0), 0x6c).lw(c);
-        c.cycles += 4;
-        call_ptr(c, r32(c, V0), 0x0024_0598)?;
-        let clear = c.g[V0][0] == 0;
-        c.g[A1][0] = 1;
-        if !clear {
-            c.cycles += 5;
-            c.g[V0][0] = mcus_at(r32(c, S0), mcus::MSG).lw(c);
-            mc_check_report(c, S0, 0x0024_05b4)?;
-        }
-        c.cycles += 1;
-        mc_state1d_leave(c, frame)
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::game::fe::fememcardcallbacks::MEMCARD_CARD_VT_SAVE_COUNT;
 
     use crate::difftest::fakes;
 
@@ -2778,92 +1795,12 @@ pub(crate) mod tests {
     }
 
     driven!(gen_prev_slot, ee::s06::f_00241540__generated);
-    driven!(hand_prev_slot, mc_manager_prev_slot);
-
-    #[test]
-    fn mc_manager_prev_slot_matches() {
-        check_events(gen_prev_slot, hand_prev_slot, 60, &|c, seed| {
-            let mut r = machine(c, seed, 0x41540, 0);
-            globals(c);
-            let this = DATA + 0x400;
-            zero(c, this, 0x800);
-            let holder = DATA + 0x1000;
-            let vt = DATA + 0x1100;
-            w32(c, this + 0x434, holder);
-            w32(c, holder, vt);
-            // (idx, count, list) restricted to combos that terminate under an
-            // always-zero hasChapter (verified with a stage-level simulator;
-            // other combos spin forever even in the generated body).
-            // hasChapter returns 0 on even seeds (loop + events) and FAKE on
-            // odd seeds (immediate exit).
-            let (idx, count, list) = match seed % 8 {
-                0 => (0, -1, 0),
-                1 => (0, 2, 1),
-                2 => (1, 2, 0),
-                3 => (0, 3, 1),
-                4 => (1, 4, 0),
-                5 => (2, 4, 0),
-                6 => (3, 4, 0),
-                _ => (1, 3, 1),
-            };
-            ret_slot(c, vt, 0x1a0, if seed % 2 == 0 { RET_ZERO } else { FAKE });
-            w32(c, this + 0x428, idx as u32);
-            w32(
-                c,
-                this + 0x424,
-                if count < 0 { 0xffff_ffff } else { count as u32 },
-            );
-            w32(c, this + 0x100, list as u32);
-            c.g[A0][0] = sx(this);
-            schedule(c, &mut r, seed, 0x0024_1540)
-        });
-    }
 
     driven!(gen_next_slot, ee::s06::f_00241400__generated);
-    driven!(hand_next_slot, mc_manager_next_slot);
-
-    #[test]
-    fn mc_manager_next_slot_matches() {
-        check_events(gen_next_slot, hand_next_slot, 60, &|c, seed| {
-            let mut r = machine(c, seed, 0x41400, 0);
-            globals(c);
-            let this = DATA + 0x400;
-            zero(c, this, 0x800);
-            let holder = DATA + 0x1000;
-            let vt = DATA + 0x1100;
-            w32(c, this + 0x434, holder);
-            w32(c, holder, vt);
-            // (idx, count, list) restricted to combos that terminate under an
-            // always-zero hasChapter (verified with a stage-level simulator;
-            // other combos spin forever even in the generated body).
-            // hasChapter returns 0 on even seeds (loop + events) and FAKE on
-            // odd seeds (immediate exit).
-            let (idx, count, list) = match seed % 8 {
-                0 => (0, -1, 0),
-                1 => (0, 2, 1),
-                2 => (1, 2, 0),
-                3 => (0, 3, 1),
-                4 => (1, 4, 0),
-                5 => (2, 4, 0),
-                6 => (3, 4, 0),
-                _ => (1, 3, 1),
-            };
-            ret_slot(c, vt, 0x1a0, if seed % 2 == 0 { RET_ZERO } else { FAKE });
-            w32(c, this + 0x428, idx as u32);
-            w32(
-                c,
-                this + 0x424,
-                if count < 0 { 0xffff_ffff } else { count as u32 },
-            );
-            w32(c, this + 0x100, list as u32);
-            c.g[A0][0] = sx(this);
-            schedule(c, &mut r, seed, 0x0024_1400)
-        });
-    }
 
     use crate::difftest::check_paths_lohi;
     use crate::difftest::elf_image;
-    use crate::difftest::fakes::fake_call;
+
     use crate::difftest::fakes::LOG_UNWIND_AT;
 
     /// Extra `(state, variant)` cases after states 0..=0x39 (variant 0): the
@@ -3303,449 +2240,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------- MCManager_State1D_Check
-
-    /// Stand-in ids: stand-in `k` is the call target `FAKE + 0x10 * k`.
-    pub(crate) const STATE1D_CB78: usize = 0;
-
-    pub(crate) const STATE1D_CB68: usize = 1;
-
-    pub(crate) const STATE1D_CB6C: usize = 2;
-
-    pub(crate) const STATE1D_TICK: usize = 3;
-
-    pub(crate) const STATE1D_STATUS: usize = 4;
-
-    pub(crate) const STATE1D_SCANNED: usize = 5;
-
-    pub(crate) const STATE1D_SINK: usize = 6;
-
-    pub(crate) const STATE1D_BUSY: usize = 7;
-
-    pub(crate) const STATE1D_VT1A8: usize = 8;
-
-    pub(crate) const STATE1D_VT218: usize = 9;
-
-    pub(crate) const STATE1D_VT208: usize = 10;
-
-    pub(crate) const STATE1D_VT70: usize = 11;
-
-    /// `MCManager_ReadCardStatus`'s backend slots 0x188, 0x198, 0x1d8,
-    /// 0x68, 0xa0, 0xb8, 0x1b8, 0x1d0 (its 0x1a8 is `STATE1D_VT1A8`).
-    pub(crate) const STATE1D_RCS: usize = 12;
-
-    pub(crate) const STATE1D_STAND_INS: usize = 20;
-
-    /// The backend vtable slots and their stand-ins.
-    pub(crate) const STATE1D_SLOTS: [(u32, usize); 13] = [
-        (mcus::VT_BUSY, STATE1D_BUSY),
-        (mcus::VT_CAN_SAVE, STATE1D_VT1A8),
-        (mcus::VT_FILE_EXISTS, STATE1D_VT218),
-        (0x208, STATE1D_VT208),
-        (MEMCARD_CARD_VT_SLOT_NAME, STATE1D_VT70),
-        (mcus::VT_STATUS_BIT0, STATE1D_RCS),
-        (mcus::VT_STATUS_BIT1_A, STATE1D_RCS + 1),
-        (mcus::VT_STATUS_BIT1_B, STATE1D_RCS + 2),
-        (MEMCARD_CARD_VT_SAVE_COUNT, STATE1D_RCS + 3),
-        (mcus::VT_FREE_SPACE, STATE1D_RCS + 4),
-        (MEMCARD_CARD_VT_SAVE_SIZE, STATE1D_RCS + 5),
-        (mcus::VT_CAN_LOAD, STATE1D_RCS + 6),
-        (mcus::VT_STATUS_BIT4, STATE1D_RCS + 7),
-    ];
-
-    /// `[script, calls]` per stand-in, at `STATE1D_SCRIPTS + 8 * k`.
-    pub(crate) const STATE1D_SCRIPTS: u32 = DATA + 0x3000;
-
-    /// Cycles every stand-in call costs.
-    pub(crate) const STATE1D_CALL_COST: u64 = 4;
-
-    /// The miss hook of this fixture: logs the call like [`fake_call`], then
-    /// gives stand-in `k` a fixed cost and answers its n-th call with bit n
-    /// of its script word, so every arm has one cycle total.
-    pub(crate) fn state1d_stand_in(c: &mut Cpu, target: u32) {
-        let at = c.cycles;
-        fake_call(c, target);
-        c.cycles = at + STATE1D_CALL_COST;
-        let k = target.wrapping_sub(FAKE) / 0x10;
-        if (k as usize) < STATE1D_STAND_INS {
-            let word = STATE1D_SCRIPTS + 8 * k;
-            let n = c.bus.read32(word + 4);
-            c.bus.write32(word + 4, n + 1);
-            c.g[V0][0] = ((c.bus.read32(word) >> n.min(31)) & 1) as u64;
-        }
-    }
-
-    /// One arm: the manager words it needs (0 elsewhere), the hooks' and
-    /// backend slots' script words (bit n: the n-th call's result) and the
-    /// generated body's cycle total for it.
-    #[derive(Clone, Copy)]
-    pub(crate) struct State1dCase {
-        /// `+0x338`, `+0xbc`, `+0xc0`.
-        check: u32,
-        save: u32,
-        del: u32,
-        /// Scripts of the `+0x78`, `+0x68` and `+0x6c` hooks.
-        cb78: u32,
-        cb68: u32,
-        cb6c: u32,
-        /// `+0x43c` before the poll; how the poll reads the card: 0 does not
-        /// (`+0x42c != +0x428`, the flags stay), 1 reads flags 0x12, 2 reads 0.
-        held: u32,
-        card: u32,
-        /// `+0x440` (non-zero: the card is not ready unless the flags change).
-        status: u32,
-        w11c: u32,
-        w120: u32,
-        w124: u32,
-        /// `+0xc8`, `+0x130`, `+0xd0`, `+0xd4`.
-        changed: u32,
-        state: u32,
-        d0: u32,
-        d4: u32,
-        /// Scripts of backend slots 0x1a8, 0x218 and 0x208.
-        vt1a8: u32,
-        vt218: u32,
-        vt208: u32,
-        cycles: u64,
-    }
-
-    pub(crate) const STATE1D_NONE: State1dCase = State1dCase {
-        check: 0,
-        save: 0,
-        del: 0,
-        cb78: 0,
-        cb68: 0,
-        cb6c: 0,
-        held: 0,
-        card: 0,
-        status: 0,
-        w11c: 0,
-        w120: 0,
-        w124: 0,
-        changed: 0,
-        state: 0,
-        d0: 0,
-        d4: 0,
-        vt1a8: 0,
-        vt218: 0,
-        vt208: 0,
-        cycles: 0,
-    };
-
-    pub(crate) const STATE1D_ALL: u32 = 0xffff_ffff;
-
-    /// Every arm, by `seed % 28`.
-    pub(crate) const STATE1D_CASES: [State1dCase; 28] = [
-        // 0: the periodic check is running.
-        State1dCase {
-            check: 1,
-            cycles: 16,
-            ..STATE1D_NONE
-        },
-        // 1-4: flag 8, no card by +0x124, the second +0x78 call, +0x68, quit.
-        State1dCase {
-            held: 8,
-            w124: 1,
-            cycles: 111,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            held: 8,
-            cb78: 0b100,
-            cycles: 120,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            held: 8,
-            cb68: 1,
-            cycles: 129,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            held: 8,
-            save: 1,
-            cycles: 121,
-            ..STATE1D_NONE
-        },
-        // 5-6: flag 8 kept: post 0x31 (6: after a card change).
-        State1dCase {
-            held: 8,
-            cycles: 138,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            held: 8,
-            changed: 1,
-            cycles: 173,
-            ..STATE1D_NONE
-        },
-        // 7-10: posts 0x27, 5 (+0x120 set and not), 0x17.
-        State1dCase {
-            held: 0x10,
-            w120: 1,
-            cycles: 105,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            held: 1,
-            w120: 1,
-            cycles: 108,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            held: 1,
-            cycles: 106,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            held: 4,
-            w11c: 1,
-            w120: 1,
-            cycles: 113,
-            ..STATE1D_NONE
-        },
-        // 11: flags set, +0x11c without flag 4: no rescan.
-        State1dCase {
-            held: 0x10,
-            w11c: 1,
-            cycles: 128,
-            ..STATE1D_NONE
-        },
-        // 12: flags 0 before and after: no rescan, then a card change.
-        State1dCase {
-            changed: 1,
-            cycles: 163,
-            ..STATE1D_NONE
-        },
-        // 13: flag 8 went away (8 -> 0x12): rescan.
-        State1dCase {
-            held: 8,
-            card: 1,
-            cycles: 228,
-            ..STATE1D_NONE
-        },
-        // 14: flags dropped to 0 (2 -> 0): rescan.
-        State1dCase {
-            held: 2,
-            card: 2,
-            cycles: 254,
-            ..STATE1D_NONE
-        },
-        // 15: the card is not ready.
-        State1dCase {
-            status: 1,
-            cycles: 101,
-            ..STATE1D_NONE
-        },
-        // 16: +0xc0 pending and the +0x78 hook fires: quit, the state moved on.
-        State1dCase {
-            del: 1,
-            cb78: 1,
-            cycles: 86,
-            ..STATE1D_NONE
-        },
-        // 17-21: still state 0x1d with the +0x78 hook firing: post 0x1f,
-        // 0x24, 0x25 (slot 0x218), nothing (slot 0x208), 0x25.
-        State1dCase {
-            del: 1,
-            cb78: STATE1D_ALL,
-            state: 0x1d,
-            d0: 1,
-            cycles: 110,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            cb78: STATE1D_ALL,
-            state: 0x1d,
-            cycles: 133,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            cb78: STATE1D_ALL,
-            state: 0x1d,
-            vt1a8: 1,
-            cycles: 145,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            del: 1,
-            cb78: STATE1D_ALL,
-            state: 0x1d,
-            vt1a8: 1,
-            vt218: 1,
-            cycles: 135,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            cb78: STATE1D_ALL,
-            state: 0x1d,
-            vt1a8: 1,
-            vt218: 1,
-            vt208: 1,
-            cycles: 156,
-            ..STATE1D_NONE
-        },
-        // 22-25: state 0x1d, +0x78 quiet: +0x68 without and with +0xd4 (slot
-        // 0x70, post 0x18), +0x6c (post 1), nothing.
-        State1dCase {
-            del: 1,
-            status: 1,
-            cb68: 1,
-            state: 0x1d,
-            cycles: 107,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            save: 1,
-            status: 1,
-            cb68: 1,
-            state: 0x1d,
-            d4: 1,
-            cycles: 127,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            save: 1,
-            status: 1,
-            cb6c: 1,
-            state: 0x1d,
-            cycles: 119,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            del: 1,
-            status: 1,
-            state: 0x1d,
-            cycles: 112,
-            ..STATE1D_NONE
-        },
-        // 26-27: no quit, state 0x1d: nothing fires; +0x78 fires from its
-        // second call on (post 0x1f).
-        State1dCase {
-            state: 0x1d,
-            cycles: 154,
-            ..STATE1D_NONE
-        },
-        State1dCase {
-            cb78: 0b110,
-            state: 0x1d,
-            d0: 1,
-            cycles: 125,
-            ..STATE1D_NONE
-        },
-    ];
-
-    /// The manager at `DATA+0x400` (the `mgr` fixture) with every hook and
-    /// backend slot a scripted stand-in, set up for arm `seed % 28`;
-    /// `seed / 28 % 2` adds `this` deltas to the backend and sink slots and
-    /// moves the file cursor; `seed / 56` is no unwind (0) or the stand-in
-    /// call that unwinds (1..=3: call 0..=2; the stand-ins log and unwind
-    /// through [`fake_call`]).
-    pub(crate) fn state1d_fixture(c: &mut Cpu, seed: u32) {
-        let n = STATE1D_CASES.len() as u32;
-        let case = STATE1D_CASES[(seed % n) as usize];
-        let variant = seed / n % 2;
-        let unwind = seed / (2 * n);
-        let mut r = mgr(c, seed, 0x2402d0, FAKE);
-        w32(
-            c,
-            LOG_UNWIND_AT,
-            if unwind == 0 { u32::MAX } else { unwind - 1 },
-        );
-        c.hooks.miss = state1d_stand_in;
-        let stand_in = |k: usize| FAKE + 0x10 * k as u32;
-        let this = MC_FIXTURE_THIS;
-        let vt = MC_FIXTURE_CARD_VT;
-        let sink = DATA + 0x1200;
-        // Words neither the state nor the callees it reaches read, non-zero
-        // so a store at a wrong offset shows.
-        for off in [
-            mcus::SAVE_MODE,
-            mc::UPDATE_STEP,
-            mcus::SAVE_OK,
-            mcus::CANCEL_OK,
-            mc::WAIT,
-            0x10c,
-            mcus::RAMP,
-            mcus::RAMP_STEP,
-            mcus::LAST_CHECK,
-        ] {
-            w32(c, this + off, r.next_u32() | 2);
-        }
-        for (off, k) in [
-            (mcus::CB_LOAD_PRESSED, STATE1D_CB78),
-            (mcus::CB_DELETE_PRESSED, STATE1D_CB68),
-            (0x6c, STATE1D_CB6C),
-            (0xa4, STATE1D_TICK),
-            (0xb0, STATE1D_STATUS),
-            (0xac, STATE1D_SCANNED),
-        ] {
-            c.bus.write32(this + off, stand_in(k));
-        }
-        for (off, k) in STATE1D_SLOTS {
-            c.bus.write16(vt + off, (variant * 8) as u16);
-            c.bus.write32(vt + off + 4, stand_in(k));
-        }
-        c.bus.write16(sink + 8, (variant * 0x10) as u16);
-        c.bus.write32(sink + 0xc, stand_in(STATE1D_SINK));
-
-        let mut script = [0u32; STATE1D_STAND_INS];
-        script[STATE1D_CB78] = case.cb78;
-        script[STATE1D_CB68] = case.cb68;
-        script[STATE1D_CB6C] = case.cb6c;
-        // The card read's own 0x1a8 call comes first (bit 0 = 1: flag 8 clear).
-        script[STATE1D_VT1A8] = case.vt1a8 | (case.card != 0) as u32;
-        script[STATE1D_VT218] = case.vt218;
-        script[STATE1D_VT208] = case.vt208;
-        // The card read: flag 1 = 0x188, flag 2 = 0x198 || 0x1d8, flag 4 =
-        // !0x68 && 0xa0 < 0xb8, flag 0x10 = !0x1b8 || !0x1d0. Case 1 gives
-        // 0x12, case 2 gives 0.
-        script[STATE1D_RCS + 1] = (case.card == 1) as u32;
-        script[STATE1D_RCS + 3] = 1;
-        script[STATE1D_RCS + 6] = (case.card == 2) as u32;
-        script[STATE1D_RCS + 7] = 1;
-        for (k, bits) in script.iter().enumerate() {
-            c.bus.write32(STATE1D_SCRIPTS + 8 * k as u32, *bits);
-            c.bus.write32(STATE1D_SCRIPTS + 8 * k as u32 + 4, 0);
-        }
-
-        for (off, v) in [
-            (mcus::CHECK_CARD, case.check),
-            (mcus::SAVE, case.save),
-            (mcus::DELETE, case.del),
-            (mcus::CARD_STATUS, case.held),
-            (mcus::CURR_CHECK, (case.card == 0) as u32),
-            (0x440, case.status),
-            (0x11c, case.w11c),
-            (0x120, case.w120),
-            (0x124, case.w124),
-            (mcus::CARD_CHANGED, case.changed),
-            (mcus::STATE, case.state),
-            (mcus::LOAD_OK, case.d0),
-            (mcus::DELETE_OK, case.d4),
-            (mcus::FILE_CURSOR, 2 + variant),
-        ] {
-            c.bus.write32(this + off, v);
-        }
-        c.pc = 0x0024_02d0;
-    }
-
-    /// Both variants of every arm with no unwind and with an unwind at the
-    /// first three stand-in calls; each arm's total on its own seeds (no
-    /// unwind).
-    #[test]
-    fn mc_manager_state1d_check_matches() {
-        let n = STATE1D_CASES.len() as u32;
-        fakes::covered(
-            ee::s06::f_002402d0__generated,
-            mc_manager_state1d_check,
-            8 * n,
-            &state1d_fixture,
-        );
-        let arms: Vec<(u32, u64)> = (0..2 * n)
-            .map(|seed| (seed, STATE1D_CASES[(seed % n) as usize].cycles))
-            .collect();
-        mc_require_arms(ee::s06::f_002402d0__generated, &arms, &state1d_fixture);
-    }
 
     // --------------------------------------------------------- MCManager_ctor
 }

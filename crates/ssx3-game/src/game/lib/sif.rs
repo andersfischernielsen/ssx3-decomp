@@ -2,9 +2,10 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi;
-use crate::call::Callee;
+
 use crate::events::deliver_event_here;
 use crate::events::event_due;
+#[cfg(test)]
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -17,34 +18,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Shared direct-call targets (address, readable alias in the generated shard).
 
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    /// `DisableDmac` (`0x0042_4950`).
-    pub(crate) const DISABLE_DMAC: Callee = Callee {
-        addr: 0x0042_4950,
-        f: ee::s15::f_00424950,
-    };
-
-    /// `RemoveDmacHandler` (`0x0042_3ad0`).
-    pub(crate) const REMOVE_DMAC_HANDLER: Callee = Callee {
-        addr: 0x0042_3ad0,
-        f: ee::s15::f_00423ad0,
-    };
-
-    /// `AddDmacHandler` (`0x00423ab0`).
-    pub(crate) const ADD_DMAC_HANDLER: Callee = Callee {
-        addr: 0x0042_3ab0,
-        f: ee::s15::f_00423ab0,
-    };
-
-    /// `EnableDmac` (`0x004249b8`, the interrupt-saving wrapper).
-    pub(crate) const ENABLE_DMAC: Callee = Callee {
-        addr: 0x0042_49b8,
-        f: ee::s15::f_004249b8,
-    };
-}
+pub(crate) mod callee {}
 
 /// The `syscall` trap: `pc = ret`, invoke the hook at `at`; `false` when the
 /// hook unwound (a thread switch mid-syscall).

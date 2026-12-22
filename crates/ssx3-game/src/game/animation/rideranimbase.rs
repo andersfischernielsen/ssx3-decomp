@@ -3,8 +3,7 @@
 
 use crate::call::call_ptr;
 use crate::call::guest;
-pub(crate) use crate::game::visualfx::boardwakefx::p;
-use crate::guest::Addr;
+
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -42,12 +41,6 @@ pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // AnimController_DispatchEndEvents (0x312490).
-
-/// `sw v` to `a + off`.
-#[inline(always)]
-pub(crate) fn sw(c: &mut Cpu, a: u32, off: u32, v: u64) {
-    Addr(p(a, off)).sw(c, v);
-}
 
 // ---------------------------------------------------------------------------
 // `AnimController_PlayAnimDirect` (0x003129e0).
@@ -135,8 +128,4 @@ pub fn anim_controller_play_anim_direct(c: &mut Cpu) {
 // AnimController_PlayAnimImpl (0x311f00)
 
 #[cfg(test)]
-pub(crate) mod tests {
-    /// Gate and mailbox words of the fakes below (one gate word per test,
-    /// each in the machine's own RAM, beyond the fakes' call log).
-    pub(crate) const OC1495_MAGIC: u32 = 0x1495_0001;
-}
+pub(crate) mod tests {}

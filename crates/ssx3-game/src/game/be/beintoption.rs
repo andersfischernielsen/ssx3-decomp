@@ -71,11 +71,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
 
-    use crate::difftest::fakes::FAKE;
-
     use crate::difftest::scramble;
     use crate::difftest::Rng;
-    use crate::difftest::DATA;
+
     use crate::difftest::GAME_GP;
 
     #[test]
@@ -102,15 +100,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------ option / reward
-
-    /// A vtable the object points at.
-    pub(crate) const VT: u32 = DATA + 0x8000;
-
-    /// A `{ short delta; short; void (*fn)(); }` slot pointing at [`FAKE`].
-    pub(crate) fn slot(c: &mut Cpu, vt: u32, off: u32) {
-        c.bus.write16(vt + off, 0);
-        c.bus.write32(vt + off + 4, FAKE);
-    }
 
     // ------------------------------------------------------------- option swap
 }

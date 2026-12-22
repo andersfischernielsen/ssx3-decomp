@@ -2196,6 +2196,7 @@ dependencies = [
  "ssx3-game-luno",
  "ssx3-game-main",
  "ssx3-game-mem",
+ "ssx3-game-misc",
  "ssx3-game-movie",
  "ssx3-game-object",
  "ssx3-game-path",
@@ -2367,6 +2368,17 @@ dependencies = [
 
 [[package]]
 name = "ssx3-game-mem"
+version = "0.1.0"
+dependencies = [
+ "ssx3-core",
+ "ssx3-ee",
+ "ssx3-ee-rt",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
+name = "ssx3-game-misc"
 version = "0.1.0"
 dependencies = [
  "ssx3-core",

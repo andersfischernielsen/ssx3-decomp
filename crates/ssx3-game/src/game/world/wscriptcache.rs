@@ -50,21 +50,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::ai::rider::callee::MPEG2_GET_BITS;
 
-    pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {
-        addr: 0x0016_c628,
-        f: ee::s02::f_0016c628,
-    };
-
-    pub const CAMERA_TRIGGER_STACK_CLEAR: Callee = Callee {
-        addr: 0x0016_d200,
-        f: ee::s02::f_0016d200,
-    };
-
-    pub const CAMERA_RESET_CHASE_CONTROLLER_SWITCHES: Callee = Callee {
-        addr: 0x0015_dc18,
-        f: ee::s01::f_0015dc18,
-    };
-
     pub(crate) use crate::game::fe::festatetrophyroom::callee::SPRINTF;
 
     pub(crate) use crate::game::lib::libc::callee::STRLEN;
@@ -2948,8 +2933,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 300;
 
     // ------------------------------------------------------ AV player/audio
 

@@ -6,6 +6,7 @@ use crate::call::guest;
 use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
+#[cfg(test)]
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -14,10 +15,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x0010_0000, oc1600_crt0_jump, "lbl_00100000"),
-    (0x0010_0008, crt_entry, "entry"),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 /// `entry` (0x00100008): the program entry. Clears the BSS (0x4a4c00..0x53f115, 16 bytes
 /// at a time, with a back-edge event check), sets up the main thread (syscall 0x3c: gp, stack,
@@ -215,14 +213,6 @@ pub fn crt_entry(c: &mut Cpu) {
     });
 }
 
-/// `lbl_00100000` (0x00100000): the 8-byte stub in front of the program entry: charges two
-/// cycles and jumps (tail call, no frame) to `entry` (0x00100008).
-pub fn oc1600_crt0_jump(c: &mut Cpu) {
-    c.cycles += 2;
-    c.pc = 0x0010_0008;
-    ee::s00::f_00100008(c);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -235,7 +225,6 @@ pub(crate) mod tests {
     use crate::game::fe::ovstatereplay::tests::oc1526_hook;
     pub(crate) use crate::game::fe::ovstatereplay::tests::OC1526_CTRL;
     pub(crate) use crate::game::fe::ovstatereplay::tests::OC1526_MAGIC;
-    pub(crate) use crate::game::sound::soundsys::tests::oc1600_machine;
 
     /// Fixture for `entry`: the init calls, the main call and `exit` are fakes, the two
     /// kernel syscalls go to the fake syscall hook; the function takes no inputs.
@@ -284,18 +273,5 @@ pub(crate) mod tests {
                 }
             });
         }
-    }
-
-    /// `lbl_00100000`: the tail jump to the program entry (2 cycles, `pc = 0x100008`).
-    #[test]
-    fn oc1600_crt0_jump_matches() {
-        check(
-            ee::s00::f_00100000__generated,
-            oc1600_crt0_jump,
-            8,
-            &|c, seed| {
-                oc1600_machine(c, seed, 0x1600_0, 1);
-            },
-        );
     }
 }

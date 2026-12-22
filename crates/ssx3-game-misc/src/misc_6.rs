@@ -1,0 +1,1678 @@
+//! `misc_6` (misc), native (cluster n32, list `list-n32-misc-misc-6`): `logf`, `EIntr`,
+//! `memcmp`, `RaceStateRace_Update`, `HUD_DrawStretchedPanel`, `WorldLightMan_LightInstanceCB`,
+//! `PATH_TrackSetVolume` and `StreamFile_ConsumeBytes`.
+//!
+//! Guest objects and globals stay in guest RAM at their real layouts, reached through the named
+//! offsets below. Calls into code that is still register-level stay `gcall` / `call_full` calls
+//! by address, so the call logs match the generated twins'. Whole 64-bit lanes are preserved
+//! where the old bodies pass or return them (`logf`'s soft-double/float arguments and results,
+//! `RaceStateRace_Update`'s incoming AI pointer and whole `v0` comparison of
+//! `AI_AllPlayersFinished`, `WorldLightMan_LightInstanceCB`'s incoming instance pointer,
+//! `PATH_TrackSetVolume`'s whole `v0` passthrough, and `StreamFile_ConsumeBytes`'s whole `v0`).
+//!
+//! Floats: `logf` passes the raw `FpuF32` bits and calls the libm helpers with the exact `f12`
+//! lane; `HUD_DrawStretchedPanel` uses [`FpuF32`] arithmetic in the old operation order and sets
+//! `f12`..`f17` at each `HUD_DrawPanelSegment` call. `logf`'s exception record is a typed-owned
+//! `0x70`-byte scratch frame filled by the typed code and lent to the one `matherr` call (which
+//! reads only `EXC_ARG1` and never writes the record; the old body's `EXC_ERR` readback is a
+//! local zero and `EXC_RETVAL` is carried in Rust because the callee does not write them).
+//! `HUD_DrawStretchedPanel` likewise fills its
+//! `0x80`-byte frame's 16-byte colour buffer and lends it to the read-only `HUD_DrawPanelSegment`
+//! colour argument.
+//!
+//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a callee and read
+//! back / passed on; the old register-level bodies stay in `ssx3-game`):
+//! - `Rider_ProbeRail` (0x001086b8): the 16-byte `sHit_86B8 hit.pos` at frame+0x70..frame+0x7f
+//!   (out pointer `a2`) is written by `OverlapList_FindNearestRail` (0x00334680) and read back
+//!   from `frame+0x70` for the final distance comparison. Frontier: frame+0x70..frame+0x7f.
+//! - `StreamFile_ReleaseChunk` (0x003e13e8): the `StreamFile_Validate` (0x003dfbd0) out-words at
+//!   frame+0x00..frame+0x07 (`a1=frame`, `a2=frame+4`); the stream header at frame+0x00..+0x03
+//!   is read back and passed on to `StreamFile_ConsumeBytes` (0x3dfc48), `EAMutex_Lock` /
+//!   `EAMutex_Unlock` (0x3e5700 / 0x3e5760) and `StreamFile_IssueRead` (0x3e03d0). Frontier:
+//!   frame+0x00..frame+0x07.
+//! - `ComputerActorRider_CruiseApproachJump` (0x001009e0): the 16-byte `GetSteerTarget`
+//!   (0x00100610) out vector at frame+0x00..frame+0x0f is passed on as `a1` to `ComputeSteer`
+//!   (0x00100348); `FindJumpMarker` (0x0010b980) fills the five out-words at frame+0x10..+0x23
+//!   (`a2`, `a3`, `t0`, `t1`, `t2`), read back and passed on to `PlanAirTricks` (0x0010bfa8).
+//!   Frontier: frame+0x00..frame+0x0f and frame+0x10..frame+0x23.
+//!
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
+//! the read-only scratch frames above and the held bodies), event back-edge delivery timing in
+//! `memcmp` (native code charges no cycles, so the 60 Hz boundary fixtures never make an event
+//! due), incidental register/LO/HI leftovers (except the computed `mult`/`div` LO/HI in
+//! `PATH_TrackSetVolume`), and stale argument registers for callees that ignore them. Kernel
+//! services: none.
+
+use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+// --- Helpers. ----------------------------------------------------------------------------------
+
+/// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
+/// whole 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// Run `f` on a scratch frame of `bytes` bytes below `sp`, restored on normal completion (the
+/// old body's frame stays lowered when a callee unwinds).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+// --- Guest functions still called by address. --------------------------------------------------
+
+const IEEE754_LOGF: u32 = 0x0040_e550;
+const ISNANF: u32 = 0x0040_f9d0;
+const EXTENDSFDF2: u32 = 0x0041_3af8;
+const SUBDF3: u32 = 0x0041_1f70;
+const GETREENT: u32 = 0x0041_5fb8;
+const MATHERR: u32 = 0x0040_f878;
+const TRUNCDFSF2: u32 = 0x0041_27a8;
+
+const AI_ALL_PLAYERS_FINISHED: u32 = 0x0012_a250;
+const AI_SET_RACE_STATE: u32 = 0x0011_3b10;
+const GAME_MODULE_REQUEST_STATE: u32 = 0x0023_1250;
+
+const HUD_DRAW_PANEL_SEGMENT: u32 = 0x0021_ea00;
+
+const WORLD_LIGHT_MAN_GET_INSTANCE_LIGHTING: u32 = 0x002f_5400;
+
+const PATH_PLAT_SET_VOLUME: u32 = 0x002a_f6c0;
+
+const EA_MUTEX_LOCK: u32 = 0x003e_5700;
+const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
+const EA_FILE_SET_REQUEST_PRIORITY: u32 = 0x003d_cfc0;
+
+// --- Guest data and named offsets. -------------------------------------------------------------
+
+/// `logf`: `_LIB_VERSION` and the libm doubles/string (`0x4a0000 - offset`).
+const LOGF_HI: u32 = 0x004a_0000;
+const LOG_VERSION: u32 = LOGF_HI - 0x6978;
+const LOG_MINUS_HUGE: u32 = LOGF_HI - 0x6f50;
+const LOG_HUGE_VAL: u32 = LOGF_HI - 0x6980;
+const LOG_NAME: u32 = LOGF_HI - 0x6f58;
+const LOG_IEEE: u64 = u64::MAX;
+const LOG_SVID: u64 = 0;
+const LOG_POSIX: u64 = 2;
+const LOG_EXC_TYPE: u32 = 0x00;
+const LOG_EXC_NAME: u32 = 0x04;
+const LOG_EXC_ARG1: u32 = 0x08;
+const LOG_EXC_ARG2: u32 = 0x10;
+const LOG_EXC_RETVAL: u32 = 0x18;
+const LOG_EXC_ERR: u32 = 0x20;
+const LOG_DOMAIN: u32 = 1;
+const LOG_SING: u32 = 2;
+const LOG_EDOM: u32 = 0x21;
+const LOG_ERANGE: u32 = 0x22;
+
+/// `memcmp`'s loop back-edge heads (a due event is delivered there).
+const MEMCMP_QUAD_LOOP: u32 = 0x0041_5fe0;
+const MEMCMP_BYTE_LOOP: u32 = 0x0041_6030;
+
+/// `EIntr`: the COP0 Status interrupt-enable bit.
+const STATUS_EIE: u32 = 0x0001_0000;
+
+/// `RaceStateRace_Update`: AI frame counter (`+0xc`), the world (`gp-0x848`) and game module
+/// (`+0x84`), the finished AI state (6) and the end-of-race module state (5).
+const RACE_STATE_FRAMES: u32 = 0x0c;
+const RACE_WORLD_GP: u32 = 0x848;
+const RACE_WORLD_GAME_MODULE: u32 = 0x84;
+const RACE_AI_STATE_FINISHED: u64 = 6;
+const RACE_MODULE_STATE_END_RACE: u32 = 5;
+
+/// `HUD_DrawStretchedPanel`: HUD texture fields, the world (`gp-0x854`) -> draw state (`+0xe84`)
+/// texture slot, and the panel constants (36.0 cap, 72.0 wide threshold, 0.5, 1.0, 2.0).
+const HUD_TEXTURE_ID: u32 = 0x474;
+const HUD_TEX_V0: u32 = 0x480;
+const HUD_TEX_U0: u32 = 0x484;
+const HUD_TEX_U1: u32 = 0x488;
+const HUD_TEX_V1: u32 = 0x48c;
+const HUD_WORLD_GP: u32 = 0x854;
+const HUD_WORLD_DRAW_STATE: u32 = 0xe84;
+const HUD_DRAW_STATE_TEXTURE: u32 = 0x10;
+const HUD_CAP: u32 = 0x4210_0000;
+const HUD_WIDE: u32 = 0x4290_0000;
+const HUD_HALF: u32 = 0x3f00_0000;
+const HUD_TWO: u32 = 0x4000_0000;
+
+/// `WorldLightMan_LightInstanceCB`: world (`gp-0x848`), game module (`+0x84`), light manager
+/// (`+0x90`) and the instance flags word (`+0x8`).
+const LIGHT_WORLD_GP: u32 = 0x848;
+const LIGHT_GAME_MODULE: u32 = 0x84;
+const LIGHT_MAN: u32 = 0x90;
+const INSTANCE_FLAGS: u32 = 0x08;
+
+/// `PATH_TrackSetVolume`: track volume (`+0x4`), status (`+0xe`), scale (`+0x34`), platform
+/// voice (`+0x54`), and the streaming mode's refill priority/handle on a stream file.
+const TRACK_VOLUME: u32 = 0x04;
+const TRACK_STATUS: u32 = 0x0e;
+const TRACK_SCALE: u32 = 0x34;
+const TRACK_PLAT: u32 = 0x54;
+
+/// `StreamFile_ConsumeBytes`: stream file fields.
+const SF_MUTEX: u32 = 0x04;
+const SF_MODE: u32 = 0x38;
+const SF_PRIORITY: u32 = 0x40;
+const SF_LOW_WATER: u32 = 0x44;
+const SF_NEEDS_REFILL: u32 = 0x48;
+const SF_BUFFERED: u32 = 0x4c;
+const SF_HANDLE: u32 = 0x174;
+const SF_MODE_STREAMING: u64 = 1;
+
+// --- logf (0x40da10). --------------------------------------------------------------------------
+
+/// `float logf(float x)` (0x40da10): the SVID/POSIX wrapper around `__ieee754_logf`. With
+/// `_LIB_VERSION == _IEEE_` (-1) the kernel result is returned directly; otherwise a NaN passes
+/// through, a positive value returns the kernel result, and zero/negative inputs fill the
+/// `struct exception`, compute the SVID (`-HUGE`) or POSIX (`-HUGE_VAL`) result, classify
+/// zero as `SING` / other as `DOMAIN`, ask `matherr` (unless `_POSIX_`), set `errno` and return
+/// the exception's result as a float.
+pub fn logf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
+    with_stack(c, 0x70, |c, frame| {
+        c.f[12] = x.0;
+        call_full(c, IEEE754_LOGF, [0; 8])?;
+        let result = FpuF32(c.f[0]);
+        c.f[0] = result.0;
+        let version = c.lw(LOG_VERSION);
+        if version == LOG_IEEE {
+            return Ok(result);
+        }
+        c.f[12] = x.0;
+        call_full(c, ISNANF, [0; 8])?;
+        c.f[0] = result.0;
+        if c.g[V0][0] != 0 {
+            return Ok(result);
+        }
+        c.f[0] = 0;
+        let positive = crate::abi::c_lt_s(c, FpuF32::ZERO, x);
+        if positive {
+            return Ok(result);
+        }
+
+        // Fill the exception record on the scratch frame.
+        c.sw(frame.wrapping_add(LOG_EXC_ERR), 0);
+        let name = LOG_NAME;
+        c.f[12] = x.0;
+        c.sw(frame.wrapping_add(LOG_EXC_NAME), name as u64);
+        let doubled = call_full(c, EXTENDSFDF2, [0; 8])?;
+        c.sd(frame.wrapping_add(LOG_EXC_ARG1), doubled);
+        c.sd(frame.wrapping_add(LOG_EXC_ARG2), doubled);
+        let retval = if version == LOG_SVID {
+            c.ld(LOG_MINUS_HUGE)
+        } else {
+            let huge = c.ld(LOG_HUGE_VAL);
+            call_full(c, SUBDF3, [0, huge, 0, 0, 0, 0, 0, 0])?
+        };
+        c.sd(frame.wrapping_add(LOG_EXC_RETVAL), retval);
+
+        // Classify and set errno.
+        c.f[0] = 0;
+        let zero = x.eq_s(FpuF32::ZERO);
+        crate::abi::set_fcc(c, zero);
+        let mut errno_value: u32 = 0;
+        let mut ask_matherr = false;
+        let mut reent: Option<u32> = None;
+        if zero {
+            let v = c.lw(LOG_VERSION);
+            c.sw(frame.wrapping_add(LOG_EXC_TYPE), LOG_SING as u64);
+            if v != LOG_POSIX {
+                ask_matherr = true;
+            } else {
+                call_full(c, GETREENT, [0; 8])?;
+                reent = Some(c.g[V0][0] as u32);
+                errno_value = LOG_ERANGE;
+            }
+        } else {
+            let v = c.lw(LOG_VERSION);
+            c.sw(frame.wrapping_add(LOG_EXC_TYPE), LOG_DOMAIN as u64);
+            ask_matherr = v != LOG_POSIX;
+            errno_value = LOG_EDOM;
+        }
+        let mut set_errno = !ask_matherr || errno_value == LOG_ERANGE;
+        if ask_matherr {
+            call_full(c, MATHERR, [sx(frame), 0, 0, 0, 0, 0, 0, 0])?;
+            let handled = c.g[V0][0] != 0;
+            set_errno = !handled;
+        }
+        if set_errno {
+            let code = if errno_value == LOG_ERANGE {
+                LOG_ERANGE
+            } else {
+                call_full(c, GETREENT, [0; 8])?;
+                reent = Some(c.g[V0][0] as u32);
+                LOG_EDOM
+            };
+            if let Some(p) = reent {
+                c.sw(p, code as u64);
+            }
+        }
+        // `matherr` (0x40f878) returns 0 without writing `EXC_ERR` or `EXC_RETVAL`; the old
+        // body's readback of the zero `EXC_ERR` is a local zero, and `retval` is carried in
+        // Rust (written to the exception record for `matherr`'s `a0` layout).
+        let err: u32 = 0;
+        if err != 0 {
+            call_full(c, GETREENT, [0; 8])?;
+            let p = c.g[V0][0] as u32;
+            c.sw(p, err as u64);
+        }
+        call_full(c, TRUNCDFSF2, [retval, 0, 0, 0, 0, 0, 0, 0])?;
+        Ok(FpuF32(c.f[0]))
+    })
+}
+
+// --- EIntr (0x42c0c0). -------------------------------------------------------------------------
+
+/// `int EIntr(void)` (0x42c0c0): read the COP0 Status `EIE` bit, enable interrupts and answer
+/// whether the bit had been set.
+pub fn e_intr(c: &mut Cpu) -> bool {
+    let enabled = c.cop0[12] & STATUS_EIE != 0;
+    c.ei();
+    enabled
+}
+
+// --- memcmp (0x415fc8). ------------------------------------------------------------------------
+
+/// `int memcmp(const void* a, const void* b, size_t n)` (0x415fc8): when `n >= 16` and both
+/// pointers are 16-byte aligned, compare quadwords while they match; the remaining bytes (or
+/// the first differing quadword's bytes) are compared byte by byte and the first differing
+/// unsigned byte difference (`a - b`, sign-extended 32-bit) is returned, else 0.
+pub fn memcmp(c: &mut Cpu, a: u32, b: u32, n: u64) -> u64 {
+    let mut pa = a;
+    let mut pb = b;
+    let mut rem = n;
+    if !(rem < 0x10 || (a | b) & 0xf != 0) {
+        loop {
+            let aq = c.bus.read128(pa);
+            let bq = c.bus.read128(pb);
+            let last = (rem < 0x20) as u64;
+            pa = pa.wrapping_add(0x10);
+            pb = pb.wrapping_add(0x10);
+            if aq != bq {
+                pa = pa.wrapping_sub(0x10);
+                pb = pb.wrapping_sub(0x10);
+                break;
+            }
+            rem = sx((rem as u32).wrapping_sub(0x10));
+            if last != 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, MEMCMP_QUAD_LOOP);
+            }
+        }
+    }
+    rem = sx((rem as u32).wrapping_sub(1));
+    if rem != u64::MAX {
+        loop {
+            let av = c.lbu(pa);
+            let bv = c.lbu(pb);
+            pa = pa.wrapping_add(1);
+            if av != bv {
+                return sx((av as u32).wrapping_sub(bv as u32));
+            }
+            rem = sx((rem as u32).wrapping_sub(1));
+            if rem != u64::MAX {
+                pb = pb.wrapping_add(1);
+                if event_due(c) {
+                    deliver_event_here(c, MEMCMP_BYTE_LOOP);
+                }
+                continue;
+            }
+            break;
+        }
+    }
+    0
+}
+
+// --- RaceStateRace_Update (0x113db0). ----------------------------------------------------------
+
+/// `void RaceStateRace_Update(void* state, AI* ai)` (0x113db0): count the state's frame
+/// (`ai + 0xc`); when every player has finished (whole `v0 == 1`), set the AI's race state to
+/// 6 and request the game module's end-of-race state (`world->module, 5, 0, 0`).
+pub fn race_state_race_update(c: &mut Cpu, ai: u64) -> R<()> {
+    let addr = ai as u32;
+    let frames = (c.lw(addr.wrapping_add(RACE_STATE_FRAMES)) as u32).wrapping_add(1);
+    c.sw(addr.wrapping_add(RACE_STATE_FRAMES), frames as u64);
+    let finished = call_full(c, AI_ALL_PLAYERS_FINISHED, [ai, 0, 0, 0, 0, 0, 0, 0])?;
+    if finished != 1 {
+        return Ok(());
+    }
+    call_full(
+        c,
+        AI_SET_RACE_STATE,
+        [ai, RACE_AI_STATE_FINISHED, 0, 0, 0, 0, 0, 0],
+    )?;
+    let gp = c.g[GP][0] as u32;
+    let world = c.lw(gp.wrapping_sub(RACE_WORLD_GP)) as u32;
+    let game_module = c.lw(world.wrapping_add(RACE_WORLD_GAME_MODULE)) as u32;
+    gcall(
+        c,
+        GAME_MODULE_REQUEST_STATE,
+        [game_module, RACE_MODULE_STATE_END_RACE, 0, 0],
+    )?;
+    Ok(())
+}
+
+// --- HUD_DrawStretchedPanel (0x21e7e0). --------------------------------------------------------
+
+/// Call `HUD_DrawPanelSegment(hud, colour, pos)` with the six float arguments in `f12..f17`.
+fn hud_segment(c: &mut Cpu, hud: u32, colour: u32, pos: u32, f: [FpuF32; 6]) -> R<()> {
+    for (i, v) in f.into_iter().enumerate() {
+        c.f[12 + i] = v.0;
+    }
+    gcall(c, HUD_DRAW_PANEL_SEGMENT, [hud, colour, pos])?;
+    Ok(())
+}
+
+/// `void HUD_DrawStretchedPanel(HUD* self, const Color* colour, float pos[2], float size[2],
+/// float t, float scale_x, float scale_y, float alpha_min, float alpha_max)` (0x21e7e0): scale
+/// the panel about its centre (`pos` and `size` updated in place), with the colour's red scaled
+/// by a triangle wave of `t` between `alpha_min` and `alpha_max`; widths above 72 are drawn as
+/// three 36-wide/`width-72` segments, others as one segment.
+#[allow(clippy::too_many_arguments)]
+pub fn hud_draw_stretched_panel(
+    c: &mut Cpu,
+    hud: u32,
+    colour: u32,
+    pos: u32,
+    size: u32,
+    t: FpuF32,
+    scale_x: FpuF32,
+    scale_y: FpuF32,
+    alpha_min: FpuF32,
+    alpha_max: FpuF32,
+) -> R<()> {
+    with_stack(c, 0x80, |c, frame| -> R<()> {
+        let one = FpuF32::ONE;
+        let two = FpuF32(HUD_TWO);
+        let half = FpuF32(HUD_HALF);
+        let cap = FpuF32(HUD_CAP);
+        let wide_limit = FpuF32(HUD_WIDE);
+
+        let lo = Addr(colour).read_u64_unaligned(c);
+        let hi = Addr(colour.wrapping_add(8)).read_u64_unaligned(c);
+        c.sd(frame, lo);
+        c.sd(frame.wrapping_add(8), hi);
+        let red = FpuF32(lo as u32);
+
+        let past_peak = crate::abi::c_lt_s(c, one, t);
+        let range = alpha_max - alpha_min;
+        let wave = if past_peak {
+            range * (two - t)
+        } else {
+            range * t
+        };
+        let scaled_red = red * (alpha_min + wave);
+
+        let width0 = Addr(size).read_fpu(c);
+        let height0 = Addr(size.wrapping_add(4)).read_fpu(c);
+        let x0 = Addr(pos).read_fpu(c);
+        let y0 = Addr(pos.wrapping_add(4)).read_fpu(c);
+        let grow_h = height0 * (scale_y - one);
+        let grow_w = width0 * (scale_x - one);
+        c.sw(frame, u64::from(scaled_red.0));
+        let half_h = grow_h * half;
+        let half_w = grow_w * half;
+        let y = y0 - half_h;
+        let x = x0 - half_w;
+        Addr(pos.wrapping_add(4)).write_fpu(c, y);
+        Addr(pos).write_fpu(c, x);
+
+        let w1 = Addr(size).read_fpu(c);
+        let h1 = Addr(size.wrapping_add(4)).read_fpu(c);
+        let width = w1 + grow_w;
+        let height = h1 + grow_h;
+        Addr(size).write_fpu(c, width);
+        Addr(size.wrapping_add(4)).write_fpu(c, height);
+
+        let gp = c.g[GP][0] as u32;
+        let world = c.lw(gp.wrapping_sub(HUD_WORLD_GP)) as u32;
+        let texture = c.lw(hud.wrapping_add(HUD_TEXTURE_ID)) as u32;
+        let draw_state = c.lw(world.wrapping_add(HUD_WORLD_DRAW_STATE)) as u32;
+        c.sh(
+            draw_state.wrapping_add(HUD_DRAW_STATE_TEXTURE),
+            texture as u64,
+        );
+
+        let width = Addr(size).read_fpu(c);
+        let wide = crate::abi::c_lt_s(c, wide_limit, width);
+        if wide {
+            let u0 = Addr(hud.wrapping_add(HUD_TEX_U0)).read_fpu(c);
+            let u1 = Addr(hud.wrapping_add(HUD_TEX_U1)).read_fpu(c);
+            let height = Addr(size.wrapping_add(4)).read_fpu(c);
+            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
+            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            let mid = (u0 + u1) * half;
+            hud_segment(c, hud, frame, pos, [cap, height, u0, v0, mid, v1])?;
+
+            let px = Addr(pos).read_fpu(c) + cap;
+            Addr(pos).write_fpu(c, px);
+            let width = Addr(size).read_fpu(c);
+            let height = Addr(size.wrapping_add(4)).read_fpu(c);
+            let middle = width - wide_limit;
+            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
+            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            hud_segment(c, hud, frame, pos, [middle, height, mid, v0, mid, v1])?;
+
+            let width = Addr(size).read_fpu(c);
+            let px = Addr(pos).read_fpu(c);
+            let middle = width - wide_limit;
+            let x = px + middle;
+            Addr(pos).write_fpu(c, x);
+            let height = Addr(size.wrapping_add(4)).read_fpu(c);
+            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
+            let u1 = Addr(hud.wrapping_add(HUD_TEX_U1)).read_fpu(c);
+            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            hud_segment(c, hud, frame, pos, [cap, height, mid, v0, u1, v1])?;
+        } else {
+            let height = Addr(size.wrapping_add(4)).read_fpu(c);
+            let u0 = Addr(hud.wrapping_add(HUD_TEX_U0)).read_fpu(c);
+            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
+            let u1 = Addr(hud.wrapping_add(HUD_TEX_U1)).read_fpu(c);
+            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            hud_segment(c, hud, frame, pos, [width, height, u0, v0, u1, v1])?;
+        }
+        Ok(())
+    })
+}
+
+// --- WorldLightMan_LightInstanceCB (0x2f5148). -------------------------------------------------
+
+/// `void WorldLightMan_LightInstanceCB(Instance* inst)` (0x2f5148): the world's per-instance
+/// lighting callback; looks up the light manager in `world->game_module->light_man`, forcing a
+/// re-light check when bit 12 of the instance's flags (`+8`) is set.
+pub fn world_light_man_light_instance_cb(c: &mut Cpu, inst: u64) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let world = c.lw(gp.wrapping_sub(LIGHT_WORLD_GP)) as u32;
+    let game = c.lw(world.wrapping_add(LIGHT_GAME_MODULE)) as u32;
+    let light_man = c.lw(game.wrapping_add(LIGHT_MAN)) as u32;
+    let flags = c.lw((inst as u32).wrapping_add(INSTANCE_FLAGS)) as u32;
+    let force = ((flags as i32) >> 12) as u32 & 1;
+    call_full(
+        c,
+        WORLD_LIGHT_MAN_GET_INSTANCE_LIGHTING,
+        [sx(light_man), inst, sx(force), 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+// --- PATH_TrackSetVolume (0x3d62c8). -----------------------------------------------------------
+
+/// `void PATH_TrackSetVolume(PathTrack* track, int volume)` (0x3d62c8): store the volume as a
+/// signed byte; while the track is playing (negative status byte at `+0xe`), apply
+/// `scale * volume / 100` to its platform voice and answer the callee's whole `v0`, otherwise
+/// answer the sign-extended status byte.
+pub fn path_track_set_volume(c: &mut Cpu, track: u32, volume: u32) -> R<u64> {
+    let signed_volume = ((volume << 24) as i32 >> 24) as u32;
+    c.sb(track.wrapping_add(TRACK_VOLUME), signed_volume as u64);
+    let status = c.lb(track.wrapping_add(TRACK_STATUS));
+    if (status as i64) >= 0 {
+        return Ok(status);
+    }
+    let scale = c.lb(track.wrapping_add(TRACK_SCALE)) as u32;
+    let product = crate::abi::mult(c, scale, signed_volume);
+    let (q, _) = crate::abi::div(c, product, 100);
+    let plat = c.lw(track.wrapping_add(TRACK_PLAT)) as u32;
+    gcall(c, PATH_PLAT_SET_VOLUME, [plat, q])?;
+    Ok(c.g[V0][0])
+}
+
+// --- StreamFile_ConsumeBytes (0x3dfc48). -------------------------------------------------------
+
+/// `void StreamFile_ConsumeBytes(StreamFile* st, int n)` (0x3dfc48): take `n` bytes off the
+/// buffered count under the stream's mutex; when the count crosses the low-water mark, flag a
+/// refill and, for streaming mode (`mode == 1`), reprioritise the file handle. Answers the old
+/// body's whole `v0`: the low-water word on the early return, 1 otherwise, or the priority
+/// call's `v0`.
+pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
+    let mutex = st.wrapping_add(SF_MUTEX);
+    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    let old_word = c.lw(st.wrapping_add(SF_BUFFERED)) as u32;
+    let old = old_word as i32;
+    let new_word = old_word.wrapping_sub(n);
+    c.sw(st.wrapping_add(SF_BUFFERED), new_word as u64);
+    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    let low_word = c.lw(st.wrapping_add(SF_LOW_WATER)) as u32;
+    let low = low_word as i32;
+    if old < low {
+        return Ok(sx(low_word));
+    }
+    let new = new_word as i32;
+    let crossed = new < low;
+    if crossed {
+        let mode = c.lw(st.wrapping_add(SF_MODE));
+        c.sw(st.wrapping_add(SF_NEEDS_REFILL), 1);
+        if mode == SF_MODE_STREAMING {
+            let priority = c.lw(st.wrapping_add(SF_PRIORITY)) as u32;
+            let handle = c.lw(st.wrapping_add(SF_HANDLE)) as u32;
+            gcall(c, EA_FILE_SET_REQUEST_PRIORITY, [handle, priority])?;
+            return Ok(c.g[V0][0]);
+        }
+    }
+    Ok(1)
+}
+
+// --- Adapters. ---------------------------------------------------------------------------------
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_logf(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let x = farg(c, 0);
+    match logf(c, x) {
+        Ok(v) => {
+            set_fret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+        Err(_) => {}
+    }
+}
+
+fn a_e_intr(c: &mut Cpu) {
+    let v = e_intr(c);
+    set_ret(c, v as u32);
+    ret(c);
+}
+
+fn a_memcmp(c: &mut Cpu) {
+    let a = arg(c, 0);
+    let b = arg(c, 1);
+    let n = arg64(c, 2);
+    let v = memcmp(c, a, b, n);
+    c.g[V0][0] = v;
+    ret(c);
+}
+
+fn a_race_state_race_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let ai = arg64(c, 1);
+    let r = race_state_race_update(c, ai);
+    done_void(c, ra, r);
+}
+
+fn a_hud_draw_stretched_panel(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let hud = arg(c, 0);
+    let colour = arg(c, 1);
+    let pos = arg(c, 2);
+    let size = arg(c, 3);
+    let f = [farg(c, 0), farg(c, 1), farg(c, 2), farg(c, 3), farg(c, 4)];
+    let r = hud_draw_stretched_panel(c, hud, colour, pos, size, f[0], f[1], f[2], f[3], f[4]);
+    done_void(c, ra, r);
+}
+
+fn a_world_light_man_light_instance_cb(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let inst = arg64(c, 0);
+    let r = world_light_man_light_instance_cb(c, inst);
+    done_void(c, ra, r);
+}
+
+fn a_path_track_set_volume(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let track = arg(c, 0);
+    let volume = arg(c, 1);
+    let r = path_track_set_volume(c, track, volume);
+    done_u64(c, ra, r);
+}
+
+fn a_stream_file_consume_bytes(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let st = arg(c, 0);
+    let n = arg(c, 1);
+    let r = stream_file_consume_bytes(c, st, n);
+    done_u64(c, ra, r);
+}
+
+/// The replacements of this unit: (address, adapter, name). The three held functions above are
+/// not installed; the old register-level bodies stay in `ssx3-game`.
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0040_da10, a_logf, "logf"),
+    (0x0042_c0c0, a_e_intr, "EIntr"),
+    (0x0041_5fc8, a_memcmp, "memcmp"),
+    (
+        0x0011_3db0,
+        a_race_state_race_update,
+        "RaceStateRace_Update",
+    ),
+    (
+        0x0021_e7e0,
+        a_hud_draw_stretched_panel,
+        "HUD_DrawStretchedPanel",
+    ),
+    (
+        0x002f_5148,
+        a_world_light_man_light_instance_cb,
+        "WorldLightMan_LightInstanceCB",
+    ),
+    (0x003d_62c8, a_path_track_set_volume, "PATH_TrackSetVolume"),
+    (
+        0x003d_fc48,
+        a_stream_file_consume_bytes,
+        "StreamFile_ConsumeBytes",
+    ),
+];
+
+// --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+
+    /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_6`).
+    const GATE: u32 = DATA + 0x4960;
+    const MAGIC: u32 = 0x5e32_0027;
+    /// Private fixture range: `DATA + 0x174_0000 .. DATA + 0x178_0000`.
+    const F: u32 = DATA + 0x174_0000;
+    const RESULT: u32 = F;
+    const RESULT2: u32 = F + 8;
+    const CFG: u32 = F + 0x10;
+
+    const ENTRIES: [u32; 8] = [
+        0x0040_da10,
+        0x0042_c0c0,
+        0x0041_5fc8,
+        0x0011_3db0,
+        0x0021_e7e0,
+        0x002f_5148,
+        0x003d_62c8,
+        0x003d_fc48,
+    ];
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = ssx3_ee_rt::cpu::sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.bus.write64(RESULT, 0);
+        c.bus.write64(RESULT2, 0);
+        r
+    }
+
+    fn unit(r: &mut Rng, lo: f32, hi: f32) -> u32 {
+        let u = r.next_u32() as f32 / u32::MAX as f32;
+        (lo + (hi - lo) * u).to_bits()
+    }
+
+    fn arm_gate(c: &mut Cpu) {
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // logf boundary.
+
+    const LOGF_REENT: u32 = F + 0x100;
+    const LOGF_UNWIND: u32 = CFG;
+    const LOGF_HANDLED: u32 = CFG + 4;
+
+    fn logf_fake_ret(c: &mut Cpu, idx: u32) {
+        if c.bus.read32(LOGF_UNWIND) == idx {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn fake_ieee754_logf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ieee754_logf),
+                ssx3_ee::s15::f_0040e550__generated,
+            );
+        }
+        let x = FpuF32(c.f[12]);
+        let v = x * FpuF32(0x3f00_0000) + FpuF32(0x3f80_0000);
+        c.f[0] = v.0;
+        logf_fake_ret(c, 1);
+    }
+
+    fn fake_isnanf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_isnanf),
+                ssx3_ee::s15::f_0040f9d0__generated,
+            );
+        }
+        let mag = c.f[12] & 0x7fff_ffff;
+        let nan = (mag > 0x7f80_0000) as u32;
+        c.g[V0][0] = ssx3_ee_rt::cpu::sx(nan);
+        logf_fake_ret(c, 2);
+    }
+
+    fn fake_extendsfdf2(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_extendsfdf2),
+                ssx3_ee::s15::f_00413af8__generated,
+            );
+        }
+        let x = c.f[12] as u64;
+        let handled = (c.bus.read32(LOGF_HANDLED) & 1) as u64;
+        let v = ((x << 32) ^ (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) & !1u64)) | handled;
+        c.g[V0][0] = v;
+        logf_fake_ret(c, 3);
+    }
+
+    fn fake_subdf3(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_subdf3),
+                ssx3_ee::s15::f_00411f70__generated,
+            );
+        }
+        let a = c.g[A0][0];
+        let b = c.g[A1][0];
+        c.g[V0][0] = a.wrapping_sub(b) ^ 0x5555_5555_5555_5555;
+        logf_fake_ret(c, 4);
+    }
+
+    fn fake_getreent(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_getreent),
+                ssx3_ee::s15::f_00415fb8__generated,
+            );
+        }
+        c.g[V0][0] = LOGF_REENT as u64;
+        logf_fake_ret(c, 5);
+    }
+
+    fn fake_matherr(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_matherr),
+                ssx3_ee::s15::f_0040f878__generated,
+            );
+        }
+        let p = c.g[A0][0] as u32;
+        let arg1 = c.ld(p.wrapping_add(8));
+        let handled = (arg1 & 1) as u64;
+        c.g[V0][0] = handled;
+        logf_fake_ret(c, 6);
+    }
+
+    fn fake_truncdfsf2(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_truncdfsf2),
+                ssx3_ee::s15::f_004127a8__generated,
+            );
+        }
+        let d = c.g[A0][0];
+        let bits = (d as u32) ^ ((d >> 32) as u32) ^ 0x3f80_0000;
+        c.f[0] = bits;
+        logf_fake_ret(c, 7);
+    }
+
+    fn arm_logf(c: &mut Cpu) {
+        arm_gate(c);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040E550),
+            fake_ieee754_logf,
+            prev_cell(fake_ieee754_logf),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F9D0),
+            fake_isnanf,
+            prev_cell(fake_isnanf),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
+            fake_extendsfdf2,
+            prev_cell(fake_extendsfdf2),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00411F70),
+            fake_subdf3,
+            prev_cell(fake_subdf3),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
+            fake_getreent,
+            prev_cell(fake_getreent),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F878),
+            fake_matherr,
+            prev_cell(fake_matherr),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004127A8),
+            fake_truncdfsf2,
+            prev_cell(fake_truncdfsf2),
+        );
+    }
+
+    fn old_logf(c: &mut Cpu) {
+        ssx3_ee::s15::f_0040da10__generated(c);
+        c.bus.write32(RESULT, c.f[0]);
+    }
+
+    fn new_logf(c: &mut Cpu) {
+        a_logf(c);
+        c.bus.write32(RESULT, c.f[0]);
+    }
+
+    /// `logf` boundary: 384 seeds cycle every `_LIB_VERSION` (-1 `_IEEE_`, 0 `_SVID_`, 2
+    /// `_POSIX_`, 1 `_XOPEN_`), positive/zero/negative/NaN/+inf/edge inputs, `matherr` handled
+    /// and declined, and each of the seven callee unwinds (seed % 8). Branches reached: all
+    /// version/NaN/positive/error branches, SVID `-HUGE` and POSIX `-HUGE_VAL`, zero `SING` vs
+    /// nonzero `DOMAIN`, `matherr` handled/declined, `_POSIX_` direct `ERANGE`, `EDOM` paths,
+    /// errno writes through `__getreent`, and the unwind early returns. Not reached: the final
+    /// `EXC_ERR != 0` branch (the real `matherr` returns 0 and never writes `EXC_ERR`).
+    #[test]
+    fn logf_boundary() {
+        fakes::boundary(old_logf, new_logf, 384, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRIES[0]);
+            arm_logf(c);
+            let version = match (seed / 16) % 4 {
+                0 => u32::MAX,
+                1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+            c.bus.write32(LOG_VERSION, version);
+            let mut minus = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            if minus == 0 {
+                minus = 1;
+            }
+            let mut huge = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            if huge == 0 {
+                huge = 0x3ff0_0000_0000_0000;
+            }
+            c.bus.write64(LOG_MINUS_HUGE, minus);
+            c.bus.write64(LOG_HUGE_VAL, huge);
+            c.bus.write32(LOGF_HANDLED, ((seed / 8) % 2) as u32);
+            c.bus.write32(LOGF_UNWIND, seed % 8);
+            let x = match (seed / 64) % 6 {
+                0 => r.f32(1000.0) & 0x7fff_ffff,
+                1 => {
+                    if (seed / 8) % 2 == 0 {
+                        0
+                    } else {
+                        0x8000_0000
+                    }
+                }
+                2 => r.f32(1000.0) | 0x8000_0000,
+                3 => 0x7fc0_0000 | (r.next_u32() & 0x803f_ffff),
+                4 => 0x7f80_0000,
+                _ => r.edge_f32(),
+            };
+            c.f[12] = x;
+            c.f[13] = r.next_u32();
+            c.g[A0][0] = r.next_u32() as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // EIntr boundary.
+
+    fn old_e_intr(c: &mut Cpu) {
+        ssx3_ee::s15::f_0042c0c0__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+        c.bus.write32(RESULT2, c.cop0[12]);
+    }
+
+    fn new_e_intr(c: &mut Cpu) {
+        a_e_intr(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+        c.bus.write32(RESULT2, c.cop0[12]);
+    }
+
+    /// `EIntr` boundary: leaf; Status `EIE` bit clear and set with random other bits; checks
+    /// `v0` and the post-call Status (`ei` sets `EIE`). Branches reached: both.
+    #[test]
+    fn e_intr_boundary() {
+        fakes::boundary_mapped(
+            old_e_intr,
+            new_e_intr,
+            32,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRIES[1]);
+                let status = r.next_u32() & !STATUS_EIE;
+                c.cop0[12] = status | if seed % 2 == 0 { STATUS_EIE } else { 0 };
+                c.cycles = 0;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // memcmp boundary.
+
+    const MEM_A: u32 = F + 0x1000;
+    const MEM_B: u32 = F + 0x2000;
+
+    fn old_memcmp(c: &mut Cpu) {
+        ssx3_ee::s15::f_00415fc8__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new_memcmp(c: &mut Cpu) {
+        a_memcmp(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    /// `memcmp` boundary: leaf; lengths 0..80, aligned/misaligned pointers, equal buffers and a
+    /// differing byte inside or past `n`; a high-32-bit `n` with a first-quad mismatch. Branches
+    /// reached: short/misaligned byte path, aligned quad loop equal-and-continue and
+    /// equal-and-stop, quad mismatch falling to bytes, byte loop equal/exit and differing-byte
+    /// return. Not reached: the event back edges (native code charges no cycles; fixtures never
+    /// make an event due).
+    #[test]
+    fn memcmp_boundary() {
+        fakes::boundary_mapped(
+            old_memcmp,
+            new_memcmp,
+            192,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRIES[2]);
+                let (oa, ob) = match seed % 4 {
+                    0 | 1 => (0u32, 0u32),
+                    2 => (r.next_u32() % 16, 0),
+                    _ => ((r.next_u32() % 2) * 0x10, r.next_u32() % 16),
+                };
+                let a = MEM_A + oa;
+                let b = MEM_B + ob;
+                let mut bytes = [0u8; 0x100];
+                for v in bytes.iter_mut() {
+                    *v = r.next_u32() as u8;
+                }
+                for (i, v) in bytes.iter().enumerate() {
+                    c.bus.write8(a + i as u32, *v);
+                    c.bus.write8(b + i as u32, *v);
+                }
+                let high = seed % 16 == 0;
+                let n: u64 = if high {
+                    (1u64 << 32) | (5 + r.next_u32() % 8) as u64
+                } else {
+                    match seed % 8 {
+                        0 => (r.next_u32() % 16) as u64,
+                        1 => (16 + r.next_u32() % 16) as u64,
+                        2 => (32 + r.next_u32() % 32) as u64,
+                        3 => (64 + r.next_u32() % 32) as u64,
+                        4 => 0,
+                        5 => 15,
+                        6 => 17,
+                        _ => (r.next_u32() % 80) as u64,
+                    }
+                };
+                if high || seed % 3 != 0 {
+                    let flip = if high {
+                        (r.next_u32() % 16) as usize
+                    } else {
+                        (r.next_u32() % (n as u32 + 4)) as usize % 0x100
+                    };
+                    let old = c.bus.read8(b + flip as u32);
+                    c.bus
+                        .write8(b + flip as u32, old ^ (1 + (r.next_u32() % 255)) as u8);
+                }
+                c.g[A0][0] = ssx3_ee_rt::cpu::sx(a);
+                c.g[A1][0] = ssx3_ee_rt::cpu::sx(b);
+                c.g[A2][0] = n;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // RaceStateRace_Update boundary.
+
+    const RACE_UNWIND: u32 = CFG + 0x10;
+    const RACE_AI: u32 = F + 0x100;
+    const RACE_WORLD: u32 = F + 0x200;
+    const RACE_MODULE: u32 = F + 0x300;
+
+    fn race_fake_ret(c: &mut Cpu, idx: u32, v0: u64) {
+        c.g[V0][0] = v0;
+        if c.bus.read32(RACE_UNWIND) == idx {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn fake_ai_all_players_finished(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ai_all_players_finished),
+                ssx3_ee::s00::f_0012a250__generated,
+            );
+        }
+        let finished = (c.bus.read32(CFG + 0x14) != 0) as u64;
+        let high = (c.bus.read32(CFG + 0x18) & 1) as u64;
+        let answer = if finished != 0 {
+            1u64 | (high << 32)
+        } else {
+            high << 32
+        };
+        race_fake_ret(c, 1, answer);
+    }
+
+    fn fake_ai_set_race_state(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ai_set_race_state),
+                ssx3_ee::s00::f_00113b10__generated,
+            );
+        }
+        race_fake_ret(c, 2, 0x1111_2222_3333_4444);
+    }
+
+    fn fake_game_module_request_state(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_game_module_request_state),
+                ssx3_ee::s06::f_00231250__generated,
+            );
+        }
+        race_fake_ret(c, 3, 0xaaaa_bbbb_cccc_dddd);
+    }
+
+    fn arm_race(c: &mut Cpu) {
+        arm_gate(c);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012A250),
+            fake_ai_all_players_finished,
+            prev_cell(fake_ai_all_players_finished),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00113B10),
+            fake_ai_set_race_state,
+            prev_cell(fake_ai_set_race_state),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231250),
+            fake_game_module_request_state,
+            prev_cell(fake_game_module_request_state),
+        );
+    }
+
+    fn old_race_state(c: &mut Cpu) {
+        ssx3_ee::s00::f_00113db0__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_race_state(c: &mut Cpu) {
+        a_race_state_race_update(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    /// `RaceStateRace_Update` boundary: random frame counter; `AI_AllPlayersFinished` answers
+    /// 0, 1 or 1 with a noncanonical high word; the AI pointer in `a1` carries random high bits
+    /// (forwarded whole to both AI calls); `gp-0x848 -> world -> +0x84` module; each of the three
+    /// calls unwinds on selected seeds. Branches reached: finished != 1 (whole compare), finished
+    /// == 1 with state/module calls, and unwind early returns.
+    #[test]
+    fn race_state_race_update_boundary() {
+        fakes::boundary(old_race_state, new_race_state, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRIES[3]);
+            arm_race(c);
+            c.bus.write32(RACE_AI + RACE_STATE_FRAMES, r.next_u32());
+            c.bus.write32(CFG + 0x14, (seed % 3 == 0) as u32);
+            c.bus.write32(CFG + 0x18, ((seed / 3) % 2) as u32);
+            c.bus.write32(
+                RACE_UNWIND,
+                match seed % 9 {
+                    0 => 1,
+                    1 => 2,
+                    2 => 3,
+                    _ => 0,
+                },
+            );
+            c.bus.write32(GAME_GP - RACE_WORLD_GP, RACE_WORLD);
+            c.bus
+                .write32(RACE_WORLD + RACE_WORLD_GAME_MODULE, RACE_MODULE);
+            let ai = match seed % 4 {
+                0 => RACE_AI as u64,
+                1 => 0xdead_beef_0000_0000u64 | RACE_AI as u64,
+                2 => 0xffff_ffff_0000_0000u64 | RACE_AI as u64,
+                _ => ((r.next_u32() as u64) << 32) | RACE_AI as u64,
+            };
+            c.g[A0][0] = r.next_u32() as u64;
+            c.g[A1][0] = ai;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // HUD_DrawStretchedPanel boundary.
+
+    const HUD_SELF: u32 = F + 0x1000;
+    const HUD_COLOUR: u32 = F + 0x2000;
+    const HUD_POS: u32 = F + 0x3000;
+    const HUD_SIZE: u32 = F + 0x3200;
+    const HUD_WORLD: u32 = F + 0x3400;
+    const HUD_DRAW_STATE: u32 = F + 0x3500;
+    const HUD_JLOG: u32 = F + 0x4000;
+    const HUD_JCOUNT: u32 = F + 0x40c0;
+    const HUD_UNWIND: u32 = CFG + 0x20;
+
+    fn fake_hud_panel_segment(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_hud_panel_segment),
+                ssx3_ee::s05::f_0021ea00__generated,
+            );
+        }
+        let n = c.bus.read32(HUD_JCOUNT);
+        c.bus.write32(HUD_JCOUNT, n.wrapping_add(1));
+        let rec = HUD_JLOG + 0x40 * n;
+        for i in 0..6u32 {
+            c.bus.write32(rec + 4 * i, c.f[12 + i as usize]);
+        }
+        let colour = c.g[A1][0] as u32;
+        for i in 0..4u32 {
+            let w = c.bus.read32(colour + 4 * i);
+            c.bus.write32(rec + 0x20 + 4 * i, w);
+        }
+        let pos = c.g[A2][0] as u32;
+        for i in 0..2u32 {
+            let w = c.bus.read32(pos + 4 * i);
+            c.bus.write32(rec + 0x30 + 4 * i, w);
+        }
+        c.bus.write32(rec + 0x38, c.g[A0][0] as u32);
+        let h = fakes::mix(
+            (n as u64) << 32
+                ^ 0x21e7_e000
+                ^ c.f[12] as u64
+                ^ ((c.f[13] as u64) << 16)
+                ^ ((c.g[A0][0] as u32 as u64) << 4),
+        );
+        c.g[V0][0] = h;
+        let unwind = c.bus.read32(HUD_UNWIND);
+        if unwind != 0 && n.wrapping_add(1) == unwind {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn arm_hud(c: &mut Cpu) {
+        arm_gate(c);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021EA00),
+            fake_hud_panel_segment,
+            prev_cell(fake_hud_panel_segment),
+        );
+    }
+
+    fn old_hud(c: &mut Cpu) {
+        ssx3_ee::s05::f_0021e7e0__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_hud(c: &mut Cpu) {
+        a_hud_draw_stretched_panel(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    /// `HUD_DrawStretchedPanel` boundary: widths below, exactly at and above 72 (single segment
+    /// and three-segment paths), triangle wave both sides of the peak, `pos == size` and
+    /// `colour == pos` aliases, unaligned colour, and an unwind at each of the three segment
+    /// calls. The fake journals `f12`..`f17`, the colour words, the position and `a0` per call.
+    /// Branches reached: past-peak/rising wave, narrow/wide panel, all three wide segments, and
+    /// unwinding early returns. Not reached: events (no loops here).
+    #[test]
+    fn hud_draw_stretched_panel_boundary() {
+        fakes::boundary(old_hud, new_hud, 120, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRIES[4]);
+            arm_hud(c);
+            fill(c, &mut r, HUD_SELF, 0x4a0 / 4);
+            c.bus.write32(HUD_SELF + HUD_TEXTURE_ID, r.next_u32());
+            for off in [HUD_TEX_V0, HUD_TEX_U0, HUD_TEX_U1, HUD_TEX_V1] {
+                c.bus.write32(HUD_SELF + off, r.edge_f32());
+            }
+            let width = match seed % 6 {
+                0 => unit(&mut r, 10.0, 70.0),
+                1 => 72.0f32.to_bits(),
+                2 => unit(&mut r, 73.0, 260.0),
+                3 => 72.5f32.to_bits(),
+                4 => 0,
+                _ => unit(&mut r, -80.0, -1.0),
+            };
+            let height = unit(&mut r, 5.0, 120.0);
+            let size = if seed % 13 == 0 { HUD_POS } else { HUD_SIZE };
+            let pos = HUD_POS;
+            let colour = match seed % 11 {
+                0 => pos,
+                1 => size,
+                _ => HUD_COLOUR + (seed % 4),
+            };
+            for i in 0..24u32 {
+                c.bus.write8(colour + i, r.next_u32() as u8);
+            }
+            c.bus.write32(pos, r.f32(400.0));
+            c.bus.write32(pos + 4, r.f32(300.0));
+            c.bus.write32(size, width);
+            c.bus.write32(size + 4, height);
+            let t = match seed % 5 {
+                0 => 1.0f32.to_bits(),
+                1 => 0.0f32.to_bits(),
+                2 => 2.0f32.to_bits(),
+                3 => unit(&mut r, 0.0, 1.0),
+                _ => unit(&mut r, 1.0, 2.0),
+            };
+            let sx = if seed % 7 == 0 {
+                1.0f32.to_bits()
+            } else {
+                unit(&mut r, 0.5, 1.5)
+            };
+            let sy = if seed % 9 == 0 {
+                1.0f32.to_bits()
+            } else {
+                unit(&mut r, 0.5, 1.5)
+            };
+            let amin = unit(&mut r, -1.0, 1.0);
+            let amax = if seed % 6 == 0 {
+                amin
+            } else {
+                unit(&mut r, -1.0, 1.0)
+            };
+            c.f[12] = t;
+            c.f[13] = sx;
+            c.f[14] = sy;
+            c.f[15] = amin;
+            c.f[16] = amax;
+            c.bus.write32(GAME_GP - HUD_WORLD_GP, HUD_WORLD);
+            c.bus
+                .write32(HUD_WORLD + HUD_WORLD_DRAW_STATE, HUD_DRAW_STATE);
+            c.bus.write32(HUD_UNWIND, seed % 4);
+            c.bus.write32(HUD_JCOUNT, 0);
+            c.g[A0][0] = HUD_SELF as u64;
+            c.g[A1][0] = colour as u64;
+            c.g[A2][0] = pos as u64;
+            c.g[A3][0] = size as u64;
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // WorldLightMan_LightInstanceCB boundary.
+
+    const LIGHT_UNWIND: u32 = CFG + 0x30;
+    const LIGHT_WORLD_F: u32 = F + 0x100;
+    const LIGHT_GAME_F: u32 = F + 0x200;
+    const LIGHT_MAN_F: u32 = F + 0x300;
+    const LIGHT_INST_F: u32 = F + 0x400;
+
+    fn fake_get_instance_lighting(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_get_instance_lighting),
+                ssx3_ee::s09::f_002f5400__generated,
+            );
+        }
+        let a0 = c.g[A0][0];
+        let a1 = c.g[A1][0];
+        let a2 = c.g[A2][0];
+        let h = fakes::mix(a0 ^ a1.rotate_left(17) ^ (a2 << 40));
+        c.g[V0][0] = h;
+        if c.bus.read32(LIGHT_UNWIND) != 0 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn arm_light(c: &mut Cpu) {
+        arm_gate(c);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5400),
+            fake_get_instance_lighting,
+            prev_cell(fake_get_instance_lighting),
+        );
+    }
+
+    fn old_light(c: &mut Cpu) {
+        ssx3_ee::s09::f_002f5148__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_light(c: &mut Cpu) {
+        a_world_light_man_light_instance_cb(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    /// `WorldLightMan_LightInstanceCB` boundary: `gp-0x848 -> world -> +0x84 -> light man`,
+    /// instance flags with bit 12 set and clear, incoming `a0` canonical/sign-extended/random
+    /// high bits (forwarded whole as `a1`), random `f12`/`f13`, and an unwinding callee. Branches
+    /// reached: force bit clear/set and both call outcomes.
+    #[test]
+    fn world_light_man_light_instance_cb_boundary() {
+        fakes::boundary(old_light, new_light, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRIES[5]);
+            arm_light(c);
+            c.bus.write32(GAME_GP - LIGHT_WORLD_GP, LIGHT_WORLD_F);
+            c.bus
+                .write32(LIGHT_WORLD_F + LIGHT_GAME_MODULE, LIGHT_GAME_F);
+            c.bus.write32(LIGHT_GAME_F + LIGHT_MAN, LIGHT_MAN_F);
+            let flags = r.next_u32();
+            let flags = if seed % 2 == 0 {
+                flags | 0x1000
+            } else {
+                flags & !0x1000
+            };
+            c.bus.write32(LIGHT_INST_F + INSTANCE_FLAGS, flags);
+            let inst = match seed % 4 {
+                0 => LIGHT_INST_F as u64,
+                1 => 0xdead_beef_0000_0000u64 | LIGHT_INST_F as u64,
+                2 => 0xffff_ffff_0000_0000u64 | LIGHT_INST_F as u64,
+                _ => ((r.next_u32() as u64) << 32) | LIGHT_INST_F as u64,
+            };
+            c.bus.write32(LIGHT_UNWIND, (seed % 8 == 0) as u32);
+            c.g[A0][0] = inst;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // PATH_TrackSetVolume boundary.
+
+    const TRACK_UNWIND: u32 = CFG + 0x40;
+    const TRACK_F: u32 = F + 0x100;
+
+    fn fake_plat_set_volume(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_plat_set_volume),
+                ssx3_ee::s08::f_002af6c0__generated,
+            );
+        }
+        let a0 = c.g[A0][0];
+        let a1 = c.g[A1][0];
+        let h = ((a0 as u32 as u64) << 32) ^ (a1 as u32 as u64) ^ 0x55aa_55aa_55aa_55aa;
+        c.g[V0][0] = fakes::mix(h);
+        if c.bus.read32(TRACK_UNWIND) != 0 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn arm_track(c: &mut Cpu) {
+        arm_gate(c);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF6C0),
+            fake_plat_set_volume,
+            prev_cell(fake_plat_set_volume),
+        );
+    }
+
+    fn old_track(c: &mut Cpu) {
+        ssx3_ee::s14::f_003d62c8__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_track(c: &mut Cpu) {
+        a_path_track_set_volume(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    /// `PATH_TrackSetVolume` boundary: status negative (playing) and non-negative, random
+    /// signed volume/scale bytes, high incoming `a1` bits ignored, and the callee unwinding.
+    /// Branches reached: non-playing early return (v0 status byte), playing multiply/divide and
+    /// `PATH_PlatSetVolume` call, and the unwind early return.
+    #[test]
+    fn path_track_set_volume_boundary() {
+        fakes::boundary(old_track, new_track, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRIES[6]);
+            arm_track(c);
+            let status = r.next_u32() as u8;
+            let status = if seed % 2 == 0 {
+                status | 0x80
+            } else {
+                status & 0x7f
+            };
+            c.bus.write8(TRACK_F + TRACK_STATUS, status);
+            c.bus.write8(TRACK_F + TRACK_VOLUME, r.next_u32() as u8);
+            c.bus.write8(TRACK_F + TRACK_SCALE, r.next_u32() as u8);
+            c.bus.write32(TRACK_F + TRACK_PLAT, r.next_u32());
+            c.bus.write32(TRACK_UNWIND, (seed % 8 == 0) as u32);
+            let vol = match seed % 4 {
+                0 => r.next_u32(),
+                1 => (r.next_u32() % 101) as u32,
+                2 => 0x80,
+                _ => 0xff,
+            };
+            c.g[A0][0] = match seed % 5 {
+                0 => 0xdead_beef_0000_0000u64 | TRACK_F as u64,
+                _ => TRACK_F as u64,
+            };
+            c.g[A1][0] = match seed % 3 {
+                0 => ((r.next_u32() as u64) << 32) | vol as u64,
+                _ => ssx3_ee_rt::cpu::sx(vol),
+            };
+        });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // StreamFile_ConsumeBytes boundary.
+
+    const SF_MUTATE: u32 = CFG + 0x50;
+    const SF_UNWIND: u32 = CFG + 0x54;
+    const SF_ST: u32 = F + 0x100;
+
+    fn fake_ea_mutex_lock(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ea_mutex_lock),
+                ssx3_ee::s14::f_003e5700__generated,
+            );
+        }
+        let a0 = c.g[A0][0] as u32;
+        let st = a0.wrapping_sub(SF_MUTEX);
+        if c.bus.read32(SF_MUTATE) != 0 {
+            let v = c.bus.read32(st + SF_BUFFERED).wrapping_add(7);
+            c.bus.write32(st + SF_BUFFERED, v);
+        }
+        c.g[V0][0] = fakes::mix(a0 as u64 ^ 0x1111_2222_3333_4444);
+        if c.bus.read32(SF_UNWIND) == 1 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn fake_ea_mutex_unlock(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ea_mutex_unlock),
+                ssx3_ee::s14::f_003e5760__generated,
+            );
+        }
+        let a0 = c.g[A0][0] as u32;
+        let st = a0.wrapping_sub(SF_MUTEX);
+        if c.bus.read32(SF_MUTATE) != 0 {
+            let low = c.bus.read32(st + SF_LOW_WATER).wrapping_sub(1);
+            c.bus.write32(st + SF_LOW_WATER, low);
+            let mode = c.bus.read32(st + SF_MODE) ^ 1;
+            c.bus.write32(st + SF_MODE, mode);
+            let prio = c.bus.read32(st + SF_PRIORITY).wrapping_add(0x100);
+            c.bus.write32(st + SF_PRIORITY, prio);
+            let handle = c.bus.read32(st + SF_HANDLE).wrapping_add(1);
+            c.bus.write32(st + SF_HANDLE, handle);
+        }
+        c.g[V0][0] = fakes::mix(a0 as u64 ^ 0x9999_8888_7777_6666);
+        if c.bus.read32(SF_UNWIND) == 2 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn fake_ea_file_set_request_priority(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ea_file_set_request_priority),
+                ssx3_ee::s14::f_003dcfc0__generated,
+            );
+        }
+        let a0 = c.g[A0][0] as u64;
+        let a1 = c.g[A1][0] as u64;
+        c.g[V0][0] = fakes::mix(a0.rotate_left(9) ^ a1 ^ 0xabcd_ef01_2345_6789);
+        if c.bus.read32(SF_UNWIND) == 3 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn arm_stream(c: &mut Cpu) {
+        arm_gate(c);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
+            fake_ea_mutex_lock,
+            prev_cell(fake_ea_mutex_lock),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
+            fake_ea_mutex_unlock,
+            prev_cell(fake_ea_mutex_unlock),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DCFC0),
+            fake_ea_file_set_request_priority,
+            prev_cell(fake_ea_file_set_request_priority),
+        );
+    }
+
+    fn old_stream(c: &mut Cpu) {
+        ssx3_ee::s14::f_003dfc48__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_stream(c: &mut Cpu) {
+        a_stream_file_consume_bytes(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    /// `StreamFile_ConsumeBytes` boundary: buffered count already below / staying above /
+    /// crossing the low-water mark, streaming and non-streaming modes, fake mutex lock/unlock
+    /// that also mutate the stream fields between the body's reads, and each call unwinding.
+    /// Branches reached: early below-low-water return, no-crossing return, crossing without
+    /// reprioritisation, crossing with `EAFile_SetRequestPriority`, and all three unwind early
+    /// returns.
+    #[test]
+    fn stream_file_consume_bytes_boundary() {
+        fakes::boundary(old_stream, new_stream, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRIES[7]);
+            arm_stream(c);
+            fill(c, &mut r, SF_ST, 0x200 / 4);
+            let case = seed % 4;
+            let low = (r.next_u32() % 0x2000) as i32;
+            let (old, n) = match case {
+                0 => (
+                    low - 1 - (r.next_u32() % 100) as i32,
+                    (r.next_u32() % 0x80) as u32,
+                ),
+                1 => (
+                    low + 100 + (r.next_u32() % 0x800) as i32,
+                    (r.next_u32() % 0x40) as u32,
+                ),
+                2 => (low + 100, 150),
+                _ => (
+                    low + 200 + (r.next_u32() % 0x200) as i32,
+                    (r.next_u32() % 0x4ff) as u32,
+                ),
+            };
+            c.bus.write32(SF_ST + SF_BUFFERED, old as u32);
+            c.bus.write32(SF_ST + SF_LOW_WATER, low as u32);
+            c.bus.write32(
+                SF_ST + SF_MODE,
+                match seed % 3 {
+                    0 => 1,
+                    1 => 0,
+                    _ => (r.next_u32() % 3) as u32,
+                },
+            );
+            c.bus.write32(SF_ST + SF_PRIORITY, r.next_u32() % 8);
+            c.bus.write32(
+                SF_ST + SF_HANDLE,
+                match seed % 5 {
+                    0 => 0,
+                    1 => 0x8000_0000 | r.next_u32(),
+                    _ => r.next_u32(),
+                },
+            );
+            c.bus.write32(SF_ST + SF_NEEDS_REFILL, r.next_u32());
+            c.bus.write32(SF_MUTATE, (seed % 2) as u32);
+            c.bus.write32(
+                SF_UNWIND,
+                match seed % 16 {
+                    0 => 1,
+                    1 => 2,
+                    2 => 3,
+                    _ => 0,
+                },
+            );
+            c.g[A0][0] = ssx3_ee_rt::cpu::sx(SF_ST);
+            c.g[A1][0] = ssx3_ee_rt::cpu::sx(n);
+        });
+    }
+}

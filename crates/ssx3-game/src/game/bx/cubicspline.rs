@@ -324,22 +324,6 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    /// Runs a generated function to completion as a setup step.
-    pub(crate) fn oc238_run(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3][i]][0] = *a;
-        }
-        c.g[RA][0] = crate::difftest::RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(
-            c.pc,
-            crate::difftest::RA,
-            "setup call {addr:#x} did not return"
-        );
-        c.g[V0][0]
-    }
-
     // --------------------------------------------------------- DLHeap_Memalign
 
     // -- cCSICubicSpline_Free --------------------------------------------

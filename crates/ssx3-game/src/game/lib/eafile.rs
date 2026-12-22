@@ -154,32 +154,6 @@ pub(crate) mod tests {
         }
     }
 
-    fn ea_fixed_miss(c: &mut Cpu, target: u32) {
-        let before = c.cycles;
-        fakes::fake_call(c, target);
-        ea_fake_cost(c, before);
-    }
-
-    fn ea_fixed_syscall(c: &mut Cpu, at: u32) {
-        let before = c.cycles;
-        fakes::fake_syscall(c, at);
-        ea_fake_cost(c, before);
-    }
-
-    fn ea_fixed_jump_out(c: &mut Cpu, pc: u32, start: u32, end: u32) {
-        let before = c.cycles;
-        fakes::fake_jump_out(c, pc, start, end);
-        ea_fake_cost(c, before);
-    }
-
-    /// Fixed 3-cycle fakes (`EAF_COST`): call after `machine`.
-    pub(crate) fn ea_fixed_costs(c: &mut Cpu) {
-        c.bus.write32(EAF_COST, EAF_COST_TAG | 3);
-        c.hooks.miss = ea_fixed_miss;
-        c.hooks.syscall = ea_fixed_syscall;
-        c.hooks.jump_out = ea_fixed_jump_out;
-    }
-
     /// Result cells, one per faked callee.
     pub(crate) const EAF_RET_RELEASE: u32 = DATA + 0x2_0010;
 

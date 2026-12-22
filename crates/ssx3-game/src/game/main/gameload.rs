@@ -12,7 +12,7 @@ use crate::call::Flow;
 use crate::call::Frame;
 
 use crate::call::Unwound;
-use crate::call::VSlot;
+
 use crate::events::back_edge_unwinds;
 
 pub(crate) use crate::game::fe::feasyncfile::lw_5 as lw;
@@ -132,31 +132,9 @@ pub fn game_module_enter(c: &mut Cpu) {
 // ModifierBlock_Save (0x353448)
 // ---------------------------------------------------------------------------
 
-/// `this = obj + vt[off].delta; v[func_reg] = vt[off].func; call` (the
-/// game's virtual-call sequence: `lh a0`, `lw func`, `addu a0`, `jalr`).
-pub(crate) fn vcall(
-    c: &mut Cpu,
-    obj: u64,
-    vt: u64,
-    off: u32,
-    func_reg: usize,
-    ret: u32,
-) -> crate::call::Flow {
-    let slot = VSlot::read(c, vt, off);
-    c.g[func_reg][0] = slot.func;
-    c.g[A0][0] = slot.this(obj);
-    call_ptr(c, slot.func as u32, ret)
-}
-
 // ---------------------------------------------------------------------------
 // AppModule_RenderFade (0x231d60)
 // ---------------------------------------------------------------------------
-
-/// The 2D render context (`*(gp - 0x854)`): its render-state stack pointer
-/// (0x14-byte entries) and its vtable (+0x10d8).
-pub(crate) const R2D_CTX_GP: u32 = 0x854;
-
-pub(crate) const R2D_STATE_TOP: u32 = 0xe84;
 
 // ---------------------------------------------------------------------------
 // 0x00231348 GameModule_SaveState

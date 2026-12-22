@@ -152,11 +152,6 @@ pub(crate) const MEMCARD_CARD_VT_SLOT_NAME: u32 = 0x70;
 
 // Message ids the callbacks store at [`MEMCARD_FE_MESSAGE`].
 
-/// Card vtable slots: the number of saves on the card, and the space (in KB)
-/// a new save needs.
-#[cfg(test)]
-pub(crate) const MEMCARD_CARD_VT_SAVE_COUNT: u32 = 0x68;
-
 pub(crate) const MEMCARD_CARD_VT_SAVE_SIZE: u32 = 0xb8;
 
 // cFEPopupConfirm: the option list at `+0xbc` (its count there, the first

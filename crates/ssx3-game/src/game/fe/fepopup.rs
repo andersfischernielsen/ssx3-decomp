@@ -202,21 +202,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::KEYBOARD_POPUP_UPDATE_CURSOR_2;
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::KEYBOARD_POPUP_UPDATE_SCROLL_WINDOW;
 
-    pub const C0016C6B0: Callee = Callee {
-        addr: 0x0016c6b0,
-        f: ee::s02::ActiveCameraTriggerList_Find,
-    };
-
-    pub const C0016C718: Callee = Callee {
-        addr: 0x0016c718,
-        f: ee::s02::ActiveCameraTriggerList_Add,
-    };
-
-    pub const C00176890: Callee = Callee {
-        addr: 0x00176890,
-        f: ee::s02::CameraTriggerMan_CollectOctreeNodeTriggers,
-    };
-
     pub const C0017F500: Callee = Callee {
         addr: 0x0017f500,
         f: ee::s02::DebugMenuModule_DrawCursorTrail,

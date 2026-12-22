@@ -44,26 +44,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: Callee = Callee {
-        addr: 0x0016_c628,
-        f: ee::s02::ActiveCameraTriggerList_Clear,
-    };
-
-    pub const CAMERA_TRIGGER_STACK_CLEAR_2: Callee = Callee {
-        addr: 0x0016_d200,
-        f: ee::s02::CameraTriggerStack_Clear,
-    };
-
-    pub const CAMERA_TRIGGER_MAN_REMOVE_ALL_TRIGGERS: Callee = Callee {
-        addr: 0x0016_cbe0,
-        f: ee::s02::CameraTriggerMan_RemoveAllTriggers,
-    };
-
-    pub const CAMERA_TRIGGER_MAN_CLEAR_DATA: Callee = Callee {
-        addr: 0x0016_bf20,
-        f: ee::s02::CameraTriggerMan_ClearData,
-    };
-
     pub const NET_FE_STATE_DTOR_3: Callee = Callee {
         addr: 0x001a_85d0,
         f: ee::s03::NetFEState_dtor,
@@ -109,11 +89,6 @@ pub(crate) mod callee {
         f: ee::s07::f_0026e9b0,
     };
 
-    pub const CAMERA_ALGORITHM_DEFAULT_FOV: Callee = Callee {
-        addr: 0x0016_7e30,
-        f: ee::s02::f_00167e30,
-    };
-
     pub const UI_LIST_FIRST_5: Callee = Callee {
         addr: 0x0039_7840,
         f: ee::s13::f_00397840,
@@ -128,12 +103,6 @@ pub(crate) mod callee {
     pub const IN_SEQ_CHANNEL_GET_TRACK: Callee = Callee {
         addr: 0x0027_42c8,
         f: ee::s07::f_002742c8,
-    };
-
-    /// `void RiderCameraAlgorithm_ctor(RiderCameraAlgorithm*)`.
-    pub const RIDER_CAMERA_ALGORITHM_CTOR: Callee = Callee {
-        addr: 0x0016_22b0,
-        f: ee::s01::f_001622b0,
     };
 }
 
@@ -3922,7 +3891,6 @@ pub(crate) mod tests {
 
     use super::*;
 
-    use crate::difftest::elf_image;
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
     use crate::difftest::events::schedule;
@@ -3930,8 +3898,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes;
 
     use crate::difftest::fakes::machine;
-
-    use crate::difftest::scramble;
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
@@ -3947,7 +3913,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::festatetrophyroom::tests::w;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // ------------------------------------------------------- ScriptViewObj_Update
 
@@ -4055,33 +4020,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------ binding filter
 
     // --------------------------------------------------------- script engine
-
-    pub(crate) const BE_DUMMY: u32 = DATA + 0x7_0000;
-
-    pub(crate) const WORLD_4: u32 = DATA + 0x1_0000;
-
-    /// Scrambled machine with the game image loaded, the BELibrary singleton
-    /// and the world pointer installed (real callees otherwise take long or
-    /// runaway paths).
-    pub(crate) fn base_14(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(salt ^ 0x9e37_79b9_7f4a_7c15 ^ seed as u64);
-        scramble(c, &mut r);
-        elf_image(c);
-        c.g[GP][0] = GAME_GP as u64;
-        c.bus.write32(GAME_GP - 0x1f04, BE_DUMMY);
-        c.bus.write32(GAME_GP - 0x848, WORLD_4);
-        r
-    }
-
-    /// Compare hard state, caller-saved state and LO/HI.
-    pub(crate) fn check3(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        for seed in 0..crate::difftest::seed_count(seeds) {
-            let r = crate::difftest::compare(g, h, &|c| setup(c, seed));
-            assert!(r.hard.is_empty(), "seed {seed} hard: {:#?}", r.hard);
-            assert!(r.soft.is_empty(), "seed {seed} soft: {:#?}", r.soft);
-            assert!(r.lohi.is_empty(), "seed {seed} lohi: {:#?}", r.lohi);
-        }
-    }
 
     // ------------------------------------------------------------------
     // Script engine update.

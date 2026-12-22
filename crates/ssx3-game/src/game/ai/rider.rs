@@ -631,12 +631,14 @@ pub(crate) fn rider_pair_knock_down(c: &mut Cpu) -> crate::call::Flow {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn fr_2(c: &Cpu, f: usize) -> FpuF32 {
     FpuF32(c.f[f])
 }
 
 /// Set FPU register `f`.
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn setf_2(c: &mut Cpu, f: usize, v: FpuF32) {
     c.f[f] = v.0;
 }
@@ -775,6 +777,7 @@ pub(crate) fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
 
 /// [`rate_step_60`] for the value in `f{r}` (nothing changes at 60).
 #[inline]
+#[cfg(test)]
 pub(crate) fn per_tick_60(c: &mut Cpu, r: usize) {
     let x = fr_2(c, r);
     let y = rate_step_60(c, x);
@@ -1098,10 +1101,7 @@ pub(crate) mod rrc {}
 
 // ---------------------------------------------------------------------------
 // Rider_ctor.
-#[cfg(test)]
 
-/// `Rider.loadState` (+0x880): 7 when the rider is fully loaded.
-pub(crate) const OC436_RIDER_LOAD_STATE: u32 = 0x880;
 // -- Rider wrappers -------------------------------------------------------------
 // -- Rider_dtor ------------------------------------------------------------------------------
 
@@ -1428,8 +1428,6 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) const MODEL_2: u32 = DATA + 0x40_0000;
-
     // ------------------------------------------------------------------
     // Riders, camera and the front end.
 
@@ -1612,11 +1610,6 @@ pub(crate) mod tests {
 
     // ----------------------------------------------------- Player_SaveState
 
-    use std::sync::atomic::AtomicUsize;
-
-    use crate::difftest::fakes::fall_back;
-    use crate::difftest::fakes::hook;
-
     use crate::difftest::fakes::fake;
     use crate::difftest::fakes::LOG_COUNT;
 
@@ -1653,18 +1646,11 @@ pub(crate) mod tests {
     }
     pub(crate) use oc396_fake;
 
-    pub(crate) use crate::game::seg::seg_1fbe38::tests::OC417_CTRL;
-
     // Fixture layout (all inside DATA..DATA+0xfffff, fake allocations from
     // LS_ALLOC, the control words at DATA+0x200000).
 
     pub(crate) fn w32_2(c: &mut Cpu, addr: u32, v: u32) {
         c.bus.write32(addr, v);
-    }
-
-    /// Force the result of fake `id`.
-    pub(crate) fn oc417_force(c: &mut Cpu, id: u32, v: u32) {
-        c.bus.write32(OC417_CTRL + 0x10 + 4 * id, v);
     }
 
     // ----------------------------------------------------------------------
@@ -1675,286 +1661,6 @@ pub(crate) mod tests {
     // ------------------------------------------ Rider_AddBoltFilesToLoadList
 
     // ---------------------------------------------------------------- Rider_ctor
-
-    /// The gate of this module's callee fakes (a word in the test machine's
-    /// RAM): with it off, the slots run what they held before.
-    pub(crate) const OC436_CTRL: u32 = DATA + 0xf_fe00;
-
-    pub(crate) const OC436_MAGIC: u32 = 0x6f63_3436;
-
-    /// What the `FindBankSlotById` fake returns (sign-extended).
-    pub(crate) const OC436_BANK_RESULT: u32 = DATA + 0xf_fe10;
-
-    /// A gated logging fake for the callee at `$addr` (`$gen`: its body).
-    macro_rules! oc436_gated {
-        ($name:ident, $prev:ident, $addr:expr, $gen:path) => {
-            pub(crate) static $prev: AtomicUsize = AtomicUsize::new(0);
-            pub(crate) fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC436_CTRL) == OC436_MAGIC {
-                    let ra = c.g[RA][0] as u32;
-                    return fake(c, $addr, ra);
-                }
-                fall_back(c, &$prev, $gen)
-            }
-        };
-    }
-
-    oc436_gated!(
-        oc436_fake_unload,
-        OC436_PREV_UNLOAD,
-        0x0016_c9b0,
-        ee::s02::f_0016c9b0__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_parse,
-        OC436_PREV_PARSE,
-        0x0016_c228,
-        ee::s02::f_0016c228__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_update_triggers,
-        OC436_PREV_UPDATE_TRIGGERS,
-        0x0016_cf48,
-        ee::s02::f_0016cf48__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_reset_chase,
-        OC436_PREV_RESET_CHASE,
-        0x0015_e030,
-        ee::s01::f_0015e030__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_unload_bank,
-        OC436_PREV_UNLOAD_BANK,
-        0x0027_b410,
-        ee::s07::f_0027b410__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_stream_man_ctor,
-        OC436_PREV_STREAM_MAN_CTOR,
-        0x003a_6d50,
-        ee::s13::f_003a6d50__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_streamer_reset,
-        OC436_PREV_STREAMER_RESET,
-        0x003a_9188,
-        ee::s13::f_003a9188__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_set_data,
-        OC436_PREV_SET_DATA,
-        0x0031_1290,
-        ee::s10::f_00311290__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_binding_unbind,
-        OC436_PREV_BINDING_UNBIND,
-        0x0028_3000,
-        ee::s07::f_00283000__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_heap_new,
-        OC436_PREV_HEAP_NEW,
-        0x0027_2488,
-        ee::s07::f_00272488__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_reset_riders,
-        OC436_PREV_RESET_RIDERS,
-        0x0012_97c8,
-        ee::s00::f_001297c8__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_world_obj_dtor,
-        OC436_PREV_WORLD_OBJ_DTOR,
-        0x0034_fbf0,
-        ee::s11::f_0034fbf0__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_obj_trigger_hook,
-        OC436_PREV_OBJ_TRIGGER_HOOK,
-        0x002d_19b8,
-        ee::s09::f_002d19b8__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_reset_header,
-        OC436_PREV_RESET_HEADER,
-        0x0016_c390,
-        ee::s02::f_0016c390__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_create_local_table,
-        OC436_PREV_CREATE_LOCAL_TABLE,
-        0x0030_8b78,
-        ee::s10::f_00308b78__generated
-    );
-
-    oc436_gated!(
-        oc436_fake_set_spin_amount,
-        OC436_PREV_SET_SPIN_AMOUNT,
-        0x0011_9898,
-        ee::s00::f_00119898__generated
-    );
-
-    pub(crate) static OC436_PREV_FIND_BANK: AtomicUsize = AtomicUsize::new(0);
-
-    /// `FindBankSlotById`: a logged fake whose result the test forces
-    /// (negative included).
-    pub(crate) fn oc436_fake_find_bank(c: &mut Cpu) {
-        if c.bus.read32(OC436_CTRL) == OC436_MAGIC {
-            let ra = c.g[RA][0] as u32;
-            fake(c, 0x0027_b578, ra);
-            c.g[V0][0] = sx(c.bus.read32(OC436_BANK_RESULT));
-            return;
-        }
-        fall_back(c, &OC436_PREV_FIND_BANK, ee::s07::f_0027b578__generated)
-    }
-
-    /// Test-private rider field: `Rider_LoadStep` calls left before the
-    /// fake sets the load state to 7.
-    pub(crate) const OC436_RIDER_STEPS: u32 = 0x884;
-
-    pub(crate) static OC436_PREV_LOAD_STEP: AtomicUsize = AtomicUsize::new(0);
-
-    /// `Rider_LoadStep`: a logged fake that finishes the load after the
-    /// rider's step counter runs out.
-    pub(crate) fn oc436_fake_load_step(c: &mut Cpu) {
-        if c.bus.read32(OC436_CTRL) == OC436_MAGIC {
-            let rider = c.g[A0][0] as u32;
-            let steps = c.bus.read32(rider + OC436_RIDER_STEPS);
-            if steps > 0 {
-                c.bus.write32(rider + OC436_RIDER_STEPS, steps - 1);
-                if steps == 1 {
-                    c.bus.write32(rider + OC436_RIDER_LOAD_STATE, 7);
-                }
-            }
-            let ra = c.g[RA][0] as u32;
-            return fake(c, 0x0011_c298, ra);
-        }
-        fall_back(c, &OC436_PREV_LOAD_STEP, ee::s00::f_0011c298__generated)
-    }
-
-    #[allow(unused_unsafe)]
-    pub(crate) fn oc436_install_fakes() {
-        use std::ptr::addr_of_mut;
-        unsafe {
-            hook(
-                addr_of_mut!(ee::s02::OVERRIDE_0016C9B0),
-                oc436_fake_unload,
-                &OC436_PREV_UNLOAD,
-            );
-            hook(
-                addr_of_mut!(ee::s02::OVERRIDE_0016C228),
-                oc436_fake_parse,
-                &OC436_PREV_PARSE,
-            );
-            hook(
-                addr_of_mut!(ee::s02::OVERRIDE_0016CF48),
-                oc436_fake_update_triggers,
-                &OC436_PREV_UPDATE_TRIGGERS,
-            );
-            hook(
-                addr_of_mut!(ee::s01::OVERRIDE_0015E030),
-                oc436_fake_reset_chase,
-                &OC436_PREV_RESET_CHASE,
-            );
-            hook(
-                addr_of_mut!(ee::s07::OVERRIDE_0027B578),
-                oc436_fake_find_bank,
-                &OC436_PREV_FIND_BANK,
-            );
-            hook(
-                addr_of_mut!(ee::s07::OVERRIDE_0027B410),
-                oc436_fake_unload_bank,
-                &OC436_PREV_UNLOAD_BANK,
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003A6D50),
-                oc436_fake_stream_man_ctor,
-                &OC436_PREV_STREAM_MAN_CTOR,
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003A9188),
-                oc436_fake_streamer_reset,
-                &OC436_PREV_STREAMER_RESET,
-            );
-            hook(
-                addr_of_mut!(ee::s00::OVERRIDE_0011C298),
-                oc436_fake_load_step,
-                &OC436_PREV_LOAD_STEP,
-            );
-            hook(
-                addr_of_mut!(ee::s10::OVERRIDE_00311290),
-                oc436_fake_set_data,
-                &OC436_PREV_SET_DATA,
-            );
-            hook(
-                addr_of_mut!(ee::s07::OVERRIDE_00283000),
-                oc436_fake_binding_unbind,
-                &OC436_PREV_BINDING_UNBIND,
-            );
-            hook(
-                addr_of_mut!(ee::s07::OVERRIDE_00272488),
-                oc436_fake_heap_new,
-                &OC436_PREV_HEAP_NEW,
-            );
-            hook(
-                addr_of_mut!(ee::s00::OVERRIDE_001297C8),
-                oc436_fake_reset_riders,
-                &OC436_PREV_RESET_RIDERS,
-            );
-            hook(
-                addr_of_mut!(ee::s11::OVERRIDE_0034FBF0),
-                oc436_fake_world_obj_dtor,
-                &OC436_PREV_WORLD_OBJ_DTOR,
-            );
-            hook(
-                addr_of_mut!(ee::s09::OVERRIDE_002D19B8),
-                oc436_fake_obj_trigger_hook,
-                &OC436_PREV_OBJ_TRIGGER_HOOK,
-            );
-            hook(
-                addr_of_mut!(ee::s02::OVERRIDE_0016C390),
-                oc436_fake_reset_header,
-                &OC436_PREV_RESET_HEADER,
-            );
-            hook(
-                addr_of_mut!(ee::s10::OVERRIDE_00308B78),
-                oc436_fake_create_local_table,
-                &OC436_PREV_CREATE_LOCAL_TABLE,
-            );
-            hook(
-                addr_of_mut!(ee::s00::OVERRIDE_00119898),
-                oc436_fake_set_spin_amount,
-                &OC436_PREV_SET_SPIN_AMOUNT,
-            );
-        }
-    }
-
-    /// A machine with scrambled registers, the fake hooks, a game-like gp,
-    /// the callee fakes switched on and an unwind at a random call below
-    /// `calls`.
-    pub(crate) fn oc436_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        oc436_install_fakes();
-        let r = machine(c, seed, salt, calls);
-        c.bus.write32(OC436_CTRL, OC436_MAGIC);
-        r
-    }
 
     // -- Rider wrappers ------------------------------------------------------------
 

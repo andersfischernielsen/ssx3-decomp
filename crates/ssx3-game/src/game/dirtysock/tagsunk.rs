@@ -348,18 +348,10 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::bankmonitor::callee::SLOGIN_MC_GET_PORT_SLOT;
     pub(crate) use crate::game::sound::bankmonitor::callee::STR_CASE_CMP;
 
-    pub const CAMERA_TRIGGER_STACK_CLEAR: Callee = Callee {
-        addr: 0x0016_d200,
-        f: ee::s02::CameraTriggerStack_Clear,
-    };
-
     pub const LOBBY_MAN_SEND_LOCK_CHAL: Callee = Callee {
         addr: 0x0025_fc70,
         f: ee::s06::LobbyMan_SendLockChal,
     };
-
-    /// Cross-shard targets (`call_indirect` in the generated body).
-    pub const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
     pub const STRCPY_2: u32 = 0x0041_66f4;
 
@@ -406,11 +398,6 @@ pub(crate) mod callee {
     pub const MC_MANAGER_REQUEST_CARD_INFO: Callee = Callee {
         addr: 0x0023_fb20,
         f: ee::s06::f_0023fb20,
-    };
-
-    pub const BOUNDED_CAMERA_ALGORITHM_BASE_CTOR: Callee = Callee {
-        addr: 0x0017_3208,
-        f: ee::s02::BoundedCameraAlgorithmBase_ctor,
     };
 
     pub const NET_FE_STATE_ON_CHILD_EVENT_2: Callee = Callee {
@@ -1184,12 +1171,6 @@ pub fn buddy_man_map_presence_state(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Small register helpers.
 
-/// A 32-bit guest pointer argument.
-#[inline(always)]
-pub(crate) fn arg(c: &Cpu, i: usize) -> u32 {
-    abi::arg(c, i)
-}
-
 // ---------------------------------------------------------------------------
 // Lobby.
 
@@ -1290,13 +1271,6 @@ pub(crate) fn gp_5(c: &Cpu, off: i32) -> u32 {
 #[inline(always)]
 pub(crate) fn sw(c: &mut Cpu, base: u32, off: u32, v: u64) {
     c.sw(p_2(base, off), v)
-}
-
-/// The constant an original builds with `lui reg, hi; addiu reg, reg, lo`
-/// (the vtables): its 32-bit value, sign-extended.
-#[inline(always)]
-pub(crate) fn const_reg(c: &mut Cpu, reg: usize, hi: u32, lo: i32) {
-    c.g[reg][0] = sx(hi.wrapping_add(lo as u32));
 }
 
 // ---------------------------------------------------------------------------
@@ -10781,10 +10755,6 @@ pub(crate) mod tests {
         );
     }
 
-    pub(crate) fn rng_2(seed: u32, salt: u64) -> Rng {
-        Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64) << 8 ^ salt)
-    }
-
     // ---------------------------------------------------------------- lobby
 
     // ------------------------------------------------------------ singletons
@@ -10818,16 +10788,6 @@ pub(crate) mod tests {
             ssx3_ee::s10::DLHeap_InitArena,
             &[MEM_HEAP as u64, (DATA + 0x40000) as u64, 0x40000],
         );
-    }
-
-    pub(crate) fn heap_block(c: &mut Cpu, size: u32) -> u32 {
-        heap_init(c);
-        run(
-            c,
-            0x0032_0058,
-            ssx3_ee::s10::MEM_HeapMemalign,
-            &[MEM_HEAP as u64, 16, size as u64],
-        ) as u32
     }
 
     // ------------------------------------------------------------ destructors
@@ -10923,12 +10883,6 @@ pub(crate) mod tests {
                 c.bus.write32(GAME_GP + 0x2e8, DATA + 0x400);
             },
         );
-    }
-
-    /// `BELibrary_GetInstance`'s fast path: a non-null singleton, so the game
-    /// never lazily allocates it and reads the rewards file off the disc.
-    pub(crate) fn be_library_2(c: &mut Cpu) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x3_0000);
     }
 
     /// Scrambled registers, the game's `gp_8`, the fake-call hooks and a zeroed

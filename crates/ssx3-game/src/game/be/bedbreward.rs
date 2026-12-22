@@ -4,8 +4,9 @@
 use crate::abi::r32;
 
 use crate::call::call_ptr;
-use crate::call::guest;
 use crate::call::Callee;
+
+use crate::call::guest;
 
 use crate::call::Frame;
 
@@ -36,9 +37,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::REWARDS_FILE_PARSE;
 }
-
-/// `__builtin_delete(0x317e50)`, cross-shard (through the function table).
-pub(crate) const BUILTIN_DELETE_ADDR: u32 = 0x0031_7e50;
 
 // ---------------------------------------------------------------------------
 // More back-end singletons, character profiles and economy.
@@ -188,33 +186,6 @@ pub(crate) mod tests {
     use super::*;
 
     use crate::difftest::Rng;
-    use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
-
-    pub(crate) fn call_setup(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        const RET: u64 = 0x0012_3450;
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = RET;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, RET as u32, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
-
-    /// The main heap's arena over 256 KiB of test RAM.
-    pub(crate) fn alloc_ready(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        c.g[GP][0] = GAME_GP as u64;
-        call_setup(
-            c,
-            0x0031_ff60,
-            ssx3_ee::s10::f_0031ff60,
-            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
-        );
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-    }
 
     /// An edge-case 64-bit register value (0, 1, -1, small, random).
     #[allow(dead_code)]
