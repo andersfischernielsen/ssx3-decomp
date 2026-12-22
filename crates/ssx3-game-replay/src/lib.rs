@@ -22,6 +22,7 @@ pub mod replaycache_6;
 pub mod replaycache_7;
 pub mod replaycache_8;
 pub mod replaycache_9;
+pub mod snapshot_control;
 pub mod stream_copy;
 
 /// Every replacement of this crate: (address, function, name).
@@ -35,6 +36,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         replaycache_7::TYPED,
         replaycache_8::TYPED,
         replaycache_9::TYPED,
+        snapshot_control::TYPED,
         stream_copy::TYPED,
     ]
     .concat()
