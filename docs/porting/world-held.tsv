@@ -9,7 +9,6 @@ entry	name	unit	blocker
 003acad0	tWScriptCache_PollLoad	wscriptcache_4	Rule 4: AsyncFile_GetResult writes two-word out-pair frame+0..frame+7 (data ptr, pack size), read back and passed on. Frontier: frame+0..frame+7.
 003acbb8	tWScriptCache_Load	wscriptcache_4	Rule 4: cBXString_OpPlusCStrStr/OpPlusStrCStr write two cBXString temporaries frame+0..frame+0x1f; a.p read at frame+0 for AsyncFile_Load and both destroyed. Frontier: frame+0..frame+0x1f.
 003b2a68	SHP_Create	wscriptcache_6	Rule 4: legacy sprintf writes 16-byte allocation-name buffer frame+0..frame+0xf passed as a0 to allocator hook D_0044C454. Frontier: frame+0..frame+0xf.
-003aae68	cPS2ChunkResolve_Resolve	worldview_2	Rule 4: SpatialKey_FromAABB writes 16-byte key frame+0x20..frame+0x2f, read back and passed as a3 to SpatialHash_Insert; spatial box frame+0..frame+0x1f lent as a1. Frontier: frame+0..frame+0x2f.
 003b3bb0	SHP_GetBlockSize	wscriptcache_7	Rule 4: RefPack_GetSizes writes 4-byte packed_size out-word frame+0..frame+3 through a1, read back to add 16. Frontier: frame+0..frame+3.
 003ae450	AV_Player_Start	wscriptcache_9	Rule 4: RCMP_MakeCallbacks writes 16-byte key frame+0..frame+0xf passed to RCMP_DECODER_ctor; AsyncFile_GetResult writes out-words frame+0x10..frame+0x17 read back for StreamFile_QueueFile. Frontier: frame+0..frame+0x17.
 003ae9a0	AV_Player_GetTimeMs	wscriptcache_9	Rule 4: SNDSTRM_GetStatus writes status record frame+0x10..frame+0x1f; SNDSTRM_GetRequestStatus writes request record frame+0..frame+0xf; body reads frame+0x04/frame+0x14. Frontier: frame+0..frame+0x1f.

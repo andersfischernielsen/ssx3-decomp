@@ -17,6 +17,16 @@
 //! `BigFile_Mount` (0x316978), `World_Load` (0x3a6ae0), `CameraTriggerMan_EmptyHook` (0x16ca10)
 //! and `cBXString_dtor` (0x318260). Frontier: `frame+0x00..frame+0x6f`.
 //!
+//! n43 status: still held. The producers are not owned-result yet: `cBXString_OpPlusCStrStr`
+//! (0x3186d0) and `cBXString_OpPlusStrCStr` (0x318630) are themselves held in `bxstring.rs`
+//! (Rule 4: their `ConcatCopy` temporary lives in their own frame) and have no typed port or
+//! owned-text core; `cBXString_ctor_cstr`/`assign`/`dtor` are typed but only as guest-object
+//! operations (text pointer in the object, refcounted buffer in the guest heap), and the callees
+//! (`BigFile_Mount`, `World_Load`, `CameraTriggerMan_EmptyHook`) take the `cBXString` by guest
+//! pointer. Needed first: owned `OpPlusCStrStr`/`OpPlusStrCStr` cores in `bxstring.rs`
+//! (concatenation of a C string and a string to a Rust value, with the guest buffer built only
+//! when lent) and a pointer-lending form for the three consumers.
+//!
 //! The unload copies (aligned `ld`/`sd`, unaligned `ldl`/`ldr`/`sdl`/`sdr`) keep the old
 //! 32-byte all-loads-before-stores grouping and the 12-byte tail; the opponent-stats aligned
 //! branch is statically unreachable because its destination (`0x534f0c`) is not 8-byte aligned.

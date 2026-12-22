@@ -26,6 +26,16 @@
 //! `frame+0x8310..frame+0x831b` (render-state masks and the hidden out-pointer) are private
 //! typed scratch, not part of the frontier. No typed body or boundary test is installed here.
 //!
+//! n43 status: still held. `Mat4_Inverse` now has an owned core
+//! (`ssx3_game_bx::matrix_math::mat4_inverse_value`, rows in, rows out), so the `frame+0x60`
+//! matrix is no longer a blocker by itself. What is left: (1) the graphics view matrix from the
+//! slot-43 virtual (`frame+0x20`, hidden out pointer; needs an owned `_value` core of its
+//! implementers in the graphics area), and (2) the 0x81d0-byte `sWorld` that the still
+//! register-level `Nash_GatherVisible` (`ssxapp_2.rs`, itself held) fills and that is then
+//! passed across calls to the four typed render passes (`render_passes.rs`, `game.rs`), which
+//! take it as a guest pointer. Typing `Nash_GatherVisible` with an owned `sWorld` and giving
+//! the four passes a Rust-side world is the prerequisite; this function follows.
+//!
 //! Kernel services: none. Not installed in `TYPED`.
 
 use ssx3_ee_rt::funcs::GuestFn;
