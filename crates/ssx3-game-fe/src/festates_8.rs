@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::wprintf::{ustr_sprintf_checked, ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1595,6 +1596,308 @@ pub fn rival_pre_on_widget_action(
 }
 
 // ---------------------------------------------------------------------------------------------
+// `OVScreenRivalPre_TransitionIn`: the rival pre-event texts. Every wide text is an owned Rust
+// value (`UStr_FromAscii_2`, `UStr_Sprintf` and the `StrHash`-keyed localisation strings run in
+// Rust); the two text setters that stay register-level (`UIText_SetWideString`,
+// `UIText_SetUnicodeStringWrap`) are lent the text in scratch below the stack pointer.
+
+const RP_GET_TITLE: u32 = 0x0014_4bf0;
+const RP_GET_KIND: u32 = 0x0014_4be0;
+const RP_GET_NAME_ID: u32 = 0x0014_5750;
+const RP_GET_CHALLENGE_ID: u32 = 0x0014_6e98;
+const RP_GET_STRING: u32 = 0x0014_ee58;
+const RP_GET_NAME: u32 = 0x0014_eec8;
+const RP_CHARACTER_ID: u32 = 0x0014_a080;
+const RP_IS_UNLOCKED: u32 = 0x0014_6a70;
+const RP_GOAL_BEATEN: u32 = 0x0015_7b08;
+const RP_MODE_TEXT: u32 = 0x001f_d190;
+const RP_FLOAT_TO_UINT: u32 = 0x0041_39f8;
+const RP_FORMAT_MIN_SEC: u32 = 0x0020_a1a8;
+const UI_TEXT_SET_WIDE: u32 = 0x003a_0e90;
+const UI_TEXT_SET_WIDE_WRAP: u32 = 0x003a_0d00;
+/// The `gp` word of the per-tick step (`1/60` as a float, a `.lit4` entry).
+const GP_TICK_STEP: i32 = -0x5540;
+
+/// Names (`.rodata`): the line text, the two titles, the two status texts, the two bullets.
+const RP_NAME_LINE: u32 = 0x004a_2520;
+const RP_NAME_TITLE2: u32 = 0x004a_21b8;
+const RP_NAME_TITLE1: u32 = 0x004a_21b0;
+const RP_NAME_OBJ1: u32 = 0x004a_2528;
+const RP_NAME_OBJ2: u32 = 0x004a_2530;
+const RP_NAME_BULLET2: u32 = 0x004a_2538;
+const RP_NAME_HEADER: u32 = below_470000(0x30);
+/// The ASCII formats `"%s - %s"`, `"%s - Jam"`, `"%s %s"`, `"%s %d"`.
+const RP_FORMAT_RACE: u32 = 0x004a_2140;
+const RP_FORMAT_JAM: u32 = below_470000(0x1aa8);
+const RP_FORMAT_TIME: u32 = 0x004a_2550;
+const RP_FORMAT_SCORE: u32 = 0x004a_2558;
+/// Localisation keys.
+const RP_KEY_RACE: u32 = below_470000(0x1ab8);
+const RP_KEY_RIVAL: u32 = below_470000(0x1a10);
+const RP_KEY_CHALLENGE_BY: u32 = below_470000(0x98);
+const RP_KEY_PEAK_RACE: u32 = below_470000(0x80);
+const RP_KEY_PEAK_JAM: u32 = below_470000(0x68);
+const RP_KEY_TIME_TO_BEAT: u32 = below_470000(0x16e8);
+const RP_KEY_SCORE_TO_BEAT: u32 = below_470000(0x16b0);
+
+/// `UStr_FromAscii_2` into an owned value: each byte of the C string at `at`, sign-extended.
+fn wide_from_ascii(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    let mut address = at;
+    loop {
+        let byte = c.lbu(address) as u8;
+        if byte == 0 {
+            return units;
+        }
+        units.push(byte as i8 as i16 as u16);
+        address = address.wrapping_add(1);
+    }
+}
+
+/// The wide string a `%s` argument points at (`None`: a null pointer).
+fn guest_wide(c: &mut Cpu, pointer: u64) -> Option<Vec<u16>> {
+    let mut address = pointer as u32;
+    if address == 0 {
+        return None;
+    }
+    let mut units = Vec::new();
+    loop {
+        let unit = c.lhu(address) as u16;
+        if unit == 0 {
+            return Some(units);
+        }
+        units.push(unit);
+        address = address.wrapping_add(2);
+    }
+}
+
+/// `UStr_Sprintf` into an owned value; a format fault halts the machine with a message.
+fn wide_format(c: &mut Cpu, format: &[u16], args: &[WArg]) -> Vec<u16> {
+    match ustr_sprintf_checked(format, args) {
+        Ok(units) => units,
+        Err(fault) => {
+            let pc = c.pc;
+            c.fatal(pc, &format!("UStr_Sprintf: {fault:?}"));
+            Vec::new()
+        }
+    }
+}
+
+/// Lends `units` (NUL-terminated) in scratch below the stack pointer to one register-level callee.
+fn lend_wide<T>(c: &mut Cpu, units: &[u16], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    with_stack(c, (units.len() as u32 + 1) * 2 + 16, |c, buffer| {
+        for (i, unit) in units.iter().enumerate() {
+            c.sh(buffer + 2 * i as u32, u64::from(*unit));
+        }
+        c.sh(buffer + 2 * units.len() as u32, 0);
+        f(c, buffer)
+    })
+}
+
+/// The localised string for `key` (the application's string manager, slot at `+0x24` of its
+/// table, `this = manager + delta`): a guest pointer to wide text.
+fn lookup_string(c: &mut Cpu, key: u32) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let manager = rd(c, app, 0x8c);
+    let table = rd(c, manager, 4);
+    let delta = c.lh(at(table, 0x20));
+    let receiver = addu(manager, delta);
+    let hash = call(c, STR_HASH, &[sx(key)])?;
+    let method = c.lw(at(table, 0x24)) as u32;
+    call(c, method, &[receiver, hash])
+}
+
+/// Mode 4 and 5 hide the second objective and its bullet when the lock byte is 1 or when the
+/// event kind (`0xe`, `0xf`, `0x10`) is not yet owned (`first`, `first + 1`, `first + 2`), then
+/// always the header object.
+fn rival_pre_hide_objectives(
+    c: &mut Cpu,
+    this: u64,
+    iface0: u64,
+    iface1: u64,
+    first: u64,
+) -> R<()> {
+    let mut hide = c.lb(OPTIONS_BYTES + OPTIONS_BYTE_LOCK) == 1;
+    if !hide {
+        for (step, kind) in [(0u64, 0xe_u64), (1, 0xf), (2, 0x10)] {
+            if call(c, RP_GET_KIND, &[iface0])? == kind {
+                let character = call(c, RP_CHARACTER_ID, &[0])?;
+                if call(c, RP_IS_UNLOCKED, &[iface1, 0, character, first + step])? == 0 {
+                    hide = true;
+                    break;
+                }
+            }
+        }
+    }
+    if hide {
+        call(c, UI_HIDE_OBJECT, &[this, sx(RP_NAME_OBJ2)])?;
+        call(c, UI_HIDE_OBJECT, &[this, sx(RP_NAME_BULLET2)])?;
+    }
+    call(c, UI_HIDE_OBJECT, &[this, sx(RP_NAME_HEADER)])?;
+    Ok(())
+}
+
+/// Modes 6..8 and 9..11 pick the unlocked goal text for the last mode of their range, and for the
+/// two before it when the goal of that peak is not beaten yet (`last - 1`: kind 2, `last - 2`:
+/// kind 1).
+fn rival_pre_goal_open(c: &mut Cpu, iface13: u64, mode: u64, last: u64) -> R<bool> {
+    if mode == last {
+        return Ok(true);
+    }
+    if mode == last - 1 && call(c, RP_GOAL_BEATEN, &[iface13, 0, 2])? == 0 {
+        return Ok(true);
+    }
+    if mode == last - 2 && call(c, RP_GOAL_BEATEN, &[iface13, 0, 1])? == 0 {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// `OVScreenRivalPre_TransitionIn(this, msg)` (0x1fd320): for a non-zero `msg`, fills the rival
+/// pre-event overlay from the event type byte (`0x535bc8 + 0x4a`): the rider line, the race title
+/// ("race - peak" for mode 4, "race - Jam" for 5, the mode text for 6..11), the rival and
+/// challenge lines, the two status texts, and the goal text (modes 6..8: time to beat through
+/// `FE_FormatMinSec`; 9..11: score to beat). Answers 0.
+pub fn rival_pre_transition_in(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
+    if msg == 0 {
+        return Ok(0);
+    }
+    let mut interfaces = [0u64; 4];
+    for (slot, index) in [1u64, 0, 2, 0xd].into_iter().enumerate() {
+        let be = call(c, BE_GET, &[])?;
+        interfaces[slot] = call(c, BE_INTERFACE, &[be, index])?;
+    }
+    let [iface1, iface0, iface2, iface13] = interfaces;
+    let app = gp_word(c, GP_APP);
+    let stats = rd(c, app, 0xc0);
+    let mode = c.lb(OPTIONS_BYTES + 0x4a);
+    let signed = mode as i64;
+
+    let line = find_widget(c, this, RP_NAME_LINE)?;
+    let challenge = call(c, RP_GET_CHALLENGE_ID, &[iface1, 0])?;
+    let text = call(c, RP_GET_STRING, &[iface2, challenge])?;
+    call(c, UI_TEXT_SET_STRING, &[line, text])?;
+
+    let title = find_widget(c, this, RP_NAME_TITLE2)?;
+    if signed == 4 || signed == 5 {
+        let kind = call(c, RP_GET_TITLE, &[iface0])?;
+        let race = wide_from_ascii(c, kind as u32);
+        let text = if signed == 4 {
+            let format = wide_from_ascii(c, RP_FORMAT_RACE);
+            let key = lookup_string(c, RP_KEY_RACE)?;
+            let key = guest_wide(c, key);
+            wide_format(
+                c,
+                &format,
+                &[WArg::Wide(Some(&race)), WArg::Wide(key.as_deref())],
+            )
+        } else {
+            let format = wide_from_ascii(c, RP_FORMAT_JAM);
+            wide_format(c, &format, &[WArg::Wide(Some(&race))])
+        };
+        lend_wide(c, &text, |c, buffer| {
+            call(c, UI_TEXT_SET_WIDE, &[title, sx(buffer)])
+        })?;
+    } else if (6..12).contains(&signed) {
+        let text = call(c, RP_MODE_TEXT, &[mode])?;
+        call(c, UI_TEXT_SET_WIDE, &[title, text])?;
+    }
+
+    let status_a = find_widget(c, this, RP_NAME_OBJ1)?;
+    let status_b = find_widget(c, this, RP_NAME_OBJ2)?;
+    let heading = find_widget(c, this, RP_NAME_TITLE1)?;
+    set_text_id(c, heading, RP_KEY_RIVAL)?;
+
+    let name_id = call(c, RP_GET_NAME_ID, &[iface0])?;
+    let name = call(c, RP_GET_NAME, &[iface2, name_id, 0])?;
+    let name = wide_from_ascii(c, name as u32);
+    let line_key = if (4..6).contains(&signed) {
+        RP_KEY_CHALLENGE_BY
+    } else if (6..9).contains(&signed) {
+        RP_KEY_PEAK_RACE
+    } else {
+        RP_KEY_PEAK_JAM
+    };
+    let format = lookup_string(c, line_key)?;
+    let text = ustr_sprintf_guest_format(c, format as u32, &[WArg::Wide(Some(&name))]);
+    let line = find_widget(c, this, RP_NAME_LINE)?;
+    lend_wide(c, &text, |c, buffer| {
+        call(c, UI_TEXT_SET_WIDE_WRAP, &[line, sx(buffer)])
+    })?;
+
+    match signed {
+        4 | 5 => {
+            let (key_a, key_b, first) = if signed == 4 {
+                (below_470000(0x1c8), below_470000(0x50), 6)
+            } else {
+                (below_470000(0x20), 0x0047_0000, 9)
+            };
+            set_text_id(c, status_a, key_a)?;
+            set_text_id(c, status_b, key_b)?;
+            rival_pre_hide_objectives(c, this, iface0, iface1, first)?;
+        }
+        6..=8 => {
+            let header = find_widget(c, this, RP_NAME_HEADER)?;
+            // The time to beat in seconds: the unsigned `stats + 0x78` converted as the old
+            // code did (`cvt.s.w`, halved with the sticky bit when it has the top bit), scaled by
+            // the per-tick step, and turned into a count by `fptoui`.
+            let ticks = rd(c, stats, 0x78);
+            if (ticks as i64) < 0 {
+                let low = ticks as u32;
+                c.f[0] = (low >> 1) | (low & 1);
+                c.cvt_s_w(0, 0);
+                c.add_s(0, 0, 0);
+            } else {
+                c.f[0] = ticks as u32;
+                c.cvt_s_w(0, 0);
+            }
+            let step = gp_addr(c, GP_TICK_STEP);
+            c.lwc1(12, step);
+            c.mul_s(12, 0, 12);
+            let seconds = call(c, RP_FLOAT_TO_UINT, &[])?;
+            let clock = call(c, RP_FORMAT_MIN_SEC, &[seconds])?;
+            let clock = wide_from_ascii(c, clock as u32);
+            let key = lookup_string(c, RP_KEY_TIME_TO_BEAT)?;
+            let key = guest_wide(c, key);
+            let format = wide_from_ascii(c, RP_FORMAT_TIME);
+            let text = wide_format(
+                c,
+                &format,
+                &[WArg::Wide(key.as_deref()), WArg::Wide(Some(&clock))],
+            );
+            lend_wide(c, &text, |c, buffer| {
+                call(c, UI_TEXT_SET_WIDE_WRAP, &[header, sx(buffer)])
+            })?;
+            set_text_id(c, status_a, 0x0047_0000 + 0x18)?;
+            let open = rival_pre_goal_open(c, iface13, mode, 8)?;
+            let key = if open { 0x30 } else { 0x48 };
+            set_text_id(c, status_b, 0x0047_0000 + key)?;
+        }
+        9..=11 => {
+            let score = rd(c, stats, 0x7c);
+            let key = lookup_string(c, RP_KEY_SCORE_TO_BEAT)?;
+            let key = guest_wide(c, key);
+            let format = wide_from_ascii(c, RP_FORMAT_SCORE);
+            let text = wide_format(
+                c,
+                &format,
+                &[WArg::Wide(key.as_deref()), WArg::Int(score as u32)],
+            );
+            let header = find_widget(c, this, RP_NAME_HEADER)?;
+            lend_wide(c, &text, |c, buffer| {
+                call(c, UI_TEXT_SET_WIDE_WRAP, &[header, sx(buffer)])
+            })?;
+            set_text_id(c, status_a, 0x0047_0000 + 0x68)?;
+            let open = rival_pre_goal_open(c, iface13, mode, 11)?;
+            let key = if open { 0x80 } else { 0x98 };
+            set_text_id(c, status_b, 0x0047_0000 + key)?;
+        }
+        _ => {}
+    }
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------------------------
 // `OVScreenSaveReplay`: the "save replay" screen of the pause overlay (a memory-card state), and
 // `Replay_EndPlayback`.
 
@@ -2605,6 +2908,12 @@ value_adapter!(
     highlighted = 1
 );
 value_adapter!(rival_pre_init_a, rival_pre_init, this = 0);
+value_adapter!(
+    rival_pre_transition_in_a,
+    rival_pre_transition_in,
+    this = 0,
+    msg = 1
+);
 pure_adapter!(
     rival_pre_on_widget_notify_a,
     rival_pre_on_widget_notify,
@@ -2952,6 +3261,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "OVScreenSaveReplay_ctor_2",
     ),
     (0x0026_f980, replay_end_playback_a, "Replay_EndPlayback"),
+    (
+        0x001f_d320,
+        rival_pre_transition_in_a,
+        "OVScreenRivalPre_TransitionIn",
+    ),
 ];
 
 /// Authored adapters, installed by tests only (address, adapter, name).
@@ -3260,6 +3574,9 @@ mod tests {
     const RESULT: u32 = AREA + 0x20;
     /// A word the fakes read to answer (set by a setup).
     const KNOB: u32 = AREA + 0x40;
+    /// The entry under test (the fakes of `TransitionIn` fold the owned text producers).
+    const ENTRY: u32 = AREA + 0x50;
+    const TRANSITION_IN: u32 = 0x001f_d320;
     const THIS: u32 = AREA + 0x1000; // a state object (0x1000 bytes)
     const OBJECTS: u32 = AREA + 0x2000; // eight objects of 0x400 bytes
     const VTABLES: u32 = AREA + 0x4000; // eight vtables of 0x300 bytes
@@ -3269,6 +3586,11 @@ mod tests {
     const BIG: u32 = AREA + 0x7800;
     const MANAGER: u32 = BIG;
     const MAX_CALLS: u32 = 128;
+    /// `TransitionIn` fixtures (inside `EXTRA`): the statistics object, the ASCII strings the
+    /// back end answers and the wide strings the localisation getter answers.
+    const STATS_OBJ: u32 = EXTRA;
+    const ASCII_POOL: u32 = EXTRA + 0x200;
+    const WIDE_POOL: u32 = EXTRA + 0x400;
     const FAKE_BASE: u32 = fakes::FAKE;
 
     /// An independent pseudo-random digit `< n` for choice `k` of fixture `seed`.
@@ -3376,6 +3698,15 @@ mod tests {
     }
 
     fn fake(c: &mut Cpu, target: u32) {
+        // `TransitionIn` owns its text producers: the old side runs the real `UStr_FromAscii_2`
+        // and `UStr_Sprintf` unrecorded (their effects stay in the RAM diff, in the stack window).
+        if c.bus.read32(ENTRY) == TRANSITION_IN {
+            match target {
+                0x002c_2540 => return fakes::fold(c, ssx3_ee::s08::f_002c2540__generated),
+                0x002c_26d0 => return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated),
+                _ => {}
+            }
+        }
         if folded(c, target) {
             return;
         }
@@ -3398,7 +3729,16 @@ mod tests {
         let h = fakes::mix(seed << 40 ^ (n as u64) << 20 ^ target as u64);
         let value = answer(c, target, n, h, regs);
         if n % 3 == 1 {
-            mutate(c, h);
+            if c.bus.read32(ENTRY) == TRANSITION_IN {
+                // Only the state object changes: the localisation chain and the statistics must
+                // stay well-formed text.
+                if (h >> 56) % 6 == 0 {
+                    c.bus
+                        .write32(THIS + 4 * ((h >> 8) as u32 % 0x400), word_of(h));
+                }
+            } else {
+                mutate(c, h);
+            }
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.g[reg][0] = fakes::mix((target as u64) << 32 ^ (n as u64) << 8 ^ i as u64);
@@ -4151,6 +4491,22 @@ mod tests {
     /// What a fake records of the call (arguments the oracle log does not carry), and what the real
     /// callee would change in the caller's objects.
     fn observe(c: &mut Cpu, target: u32, n: u32, regs: [u64; 8]) {
+        if matches!(target, UI_TEXT_SET_WIDE | UI_TEXT_SET_WIDE_WRAP)
+            && c.bus.read32(ENTRY) == TRANSITION_IN
+            && in_stack(regs[1])
+        {
+            // The lent text, by content (the buffer is stack scratch of either side).
+            let mut hash = 0u64;
+            for i in 0..0x200u32 {
+                let unit = c.bus.read16((regs[1] as u32).wrapping_add(2 * i));
+                if unit == 0 {
+                    break;
+                }
+                hash = hash.wrapping_mul(0x1_0000_01b3) ^ unit as u64 ^ (i as u64) << 40;
+            }
+            jw(c, n, 0, hash as u32);
+            jw(c, n, 1, (hash >> 32) as u32);
+        }
         if target == REPLAY_RESTORE_RESUME_SNAPSHOT {
             // The snapshot restore may leave an instant replay running.
             let knob = c.bus.read32(KNOB);
@@ -4179,6 +4535,21 @@ mod tests {
         let [a0, a1, _a2, _a3, _t0, _t1, _t2, _t3] = regs;
         let _ = n;
         let knob = c.bus.read32(KNOB);
+        if c.bus.read32(ENTRY) == TRANSITION_IN {
+            match target {
+                // Short ASCII strings (the old buffers hold 23..31 characters).
+                0x0014_4bf0 | 0x0014_eec8 | 0x0020_a1a8 => {
+                    return sx(ASCII_POOL + 0x20 * ((h >> 24) as u32 % 6));
+                }
+                0x0014_4be0 => return pick(h, &[0xe, 0xf, 0x10, 0xe, 0x1_0000_000e, 5, 0x10, 0xf]),
+                0x0014_6a70 | 0x0015_7b08 => return pick(h, &[0, 0, 1, 0x1_0000_0000, u64::MAX]),
+                // The localisation getter: wide text with at most one `%s`.
+                t if t == FAKE_BASE + 0x40 => {
+                    return sx(WIDE_POOL + 0x40 * ((h >> 28) as u32 % 4));
+                }
+                _ => {}
+            }
+        }
         match target {
             STR_HASH if in_stack(a0) => sx(crate::ui_boundaries::str_hash(c, a0 as u32)),
             STR_HASH => hash_of(a0 as u32),
@@ -4305,6 +4676,7 @@ mod tests {
         c.pc = entry;
         c.bus.write32(SEED, seed ^ entry);
         c.bus.write32(CALL_COUNT, 0);
+        c.bus.write32(ENTRY, entry);
         c.bus.write32(
             UNWIND_AT,
             if seed % 4 != 3 {
@@ -5345,6 +5717,104 @@ mod tests {
         screen_setup,
         result
     );
+    /// `TransitionIn`: every mode (3..12, negative, zero), a zero and a non-zero `msg`, the
+    /// lock byte, the unlock/goal answers, the statistics words (also with the top bit), several
+    /// tick steps, short ASCII strings (also with a high byte) and wide formats with one `%s`.
+    fn transition_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = base(c, seed, entry);
+        common_world(c, seed, &mut r);
+        put(c, obj(0) + 0xc0, STATS_OBJ);
+        put(c, obj(0) + 0x8c, obj(7));
+        put(
+            c,
+            obj(7) + 4,
+            vtable(sel(seed, 150, &[1, 2, 3, 4, 5, 6, 7])),
+        );
+        put(
+            c,
+            STATS_OBJ + 0x78,
+            sel(
+                seed,
+                151,
+                &[
+                    0u32,
+                    1,
+                    3600,
+                    0x7fff_ffff,
+                    0x8000_0000,
+                    0xffff_ffff,
+                    0x1234_5679,
+                    0xc000_0001,
+                    0x0100_0001,
+                ],
+            ),
+        );
+        put(
+            c,
+            STATS_OBJ + 0x7c,
+            sel(
+                seed,
+                152,
+                &[0u32, 1, 0xffff_fffb, 100_000, 0x7fff_ffff, 0x8000_0000],
+            ),
+        );
+        gpw(
+            c,
+            -0x5540,
+            sel(
+                seed,
+                153,
+                &[
+                    0x3c88_8889u32,
+                    0x3f80_0000,
+                    0x3f00_0000,
+                    0x3c08_8889,
+                    0x0000_0001,
+                    0xbf80_0000,
+                ],
+            ),
+        );
+        c.bus.write8(
+            OPTIONS_BYTES + 0x4a,
+            sel(
+                seed,
+                154,
+                &[
+                    4u8, 5, 6, 7, 8, 9, 10, 11, 4, 5, 6, 7, 8, 9, 10, 11, 3, 12, 0xff, 0x80, 0,
+                ],
+            ),
+        );
+        let strings: [&[u8]; 6] = [
+            b"Peak",
+            b"Big Mountain",
+            b"A",
+            b"\xe9tude",
+            b"",
+            b"ZZZZZZZZZZZZZZZZZZZZZZ",
+        ];
+        for (i, text) in strings.iter().enumerate() {
+            for (k, byte) in text.iter().chain(&[0u8]).enumerate() {
+                c.bus.write8(ASCII_POOL + 0x20 * i as u32 + k as u32, *byte);
+            }
+        }
+        let formats: [&[u16]; 4] = [
+            &[
+                0x43, 0x68, 0x61, 0x6c, 0x6c, 0x20, 0x62, 0x79, 0x20, 0x25, 0x73,
+            ],
+            &[0x25, 0x73],
+            &[0x4e, 0x6f, 0x20, 0x25, 0x25, 0x20, 0x3042],
+            &[0x54, 0x3a, 0x20, 0x25, 0x73, 0x21],
+        ];
+        for (i, text) in formats.iter().enumerate() {
+            for (k, unit) in text.iter().chain(&[0u16]).enumerate() {
+                c.bus
+                    .write16(WIDE_POOL + 0x40 * i as u32 + 2 * k as u32, *unit);
+            }
+        }
+        set_arg(c, 0, wide(THIS, seed, 1));
+        set_arg(c, 1, sel(seed, 155, &[1u64, 5, 0x1_0000_0000, 1, 1, 1, 0]));
+    }
+
     boundary_test!(
         rival_pre_init_boundary,
         0x001f_d268,
@@ -5352,6 +5822,16 @@ mod tests {
         rival_pre_init_a,
         32,
         screen_setup,
+        result
+    );
+    // Every mode, both `msg` kinds, the lock byte and the unlock/goal answers; unwinds.
+    boundary_test!(
+        rival_pre_transition_in_boundary,
+        0x001f_d320,
+        ssx3_ee::s05::f_001fd320__generated,
+        rival_pre_transition_in_a,
+        192,
+        transition_setup,
         result
     );
     leaf_test!(

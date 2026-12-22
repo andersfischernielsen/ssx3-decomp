@@ -6,10 +6,13 @@
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
 
 const VTABLE: u32 = 8;
 const STATE_ID: u32 = 0x0c;
@@ -432,8 +435,7 @@ pub fn memcard_shutdown(c: &mut Cpu, this: u64, globals: u32) -> Flow {
     Ok(())
 }
 
-// InstallCallbacks remains legacy pending owned file-name/product-code and
-// UTF-16 formatting producers (0x241d40, 0x241aa0, 0x2c2540, 0x2c26d0).
+// InstallCallbacks is `install_callbacks` below.
 
 pub fn trophy_activate(c: &mut Cpu, this: u64) -> Flow {
     call(c, STATE_ACTIVATE, &[this])?;
@@ -756,8 +758,8 @@ pub fn memcard_read_chunk(c: &mut Cpu, size: u64, globals: u32) -> Result<u32, U
 
 // WriteReplaySaveBlock remains legacy: Replay_GetSaveData's success/partial-write
 // contract must become an owned result in its existing owner, not a guest frame.
-// SetEventName and SetEventStatText remain legacy pending owned locale/UTF-16
-// formatting, including the former's uninitialized invalid-peak type-4 path.
+// SetEventName remains legacy pending owned locale/UTF-16 formatting, including its
+// uninitialized invalid-peak type-4 path. SetEventStatText is `set_event_stat_text` below.
 
 pub fn trophy_query_reward(
     c: &mut Cpu,
@@ -790,6 +792,307 @@ pub fn trophy_query_reward(
             call(c, 0x0015_8910, &[rewards, profile, character, event, track])
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// MemCardStateBase_InstallCallbacks and cFEStateTrophyRoom_SetEventStatText (n37, list D).
+
+const MC_CALLBACK_MANAGER_MODE: u32 = 0xb4;
+const MC_SAVE_NAME: u32 = 0x11c;
+const MC_FIELD_19C: u32 = 0x19c;
+const MC_FIELD_1C0: u32 = 0x1c0;
+const MC_FIELD_214: u32 = 0x214;
+const MC_FIELD_9C: u32 = 0x9c;
+/// `D_004A14C8`: `"%s-%s*"`, the save-name format (an ASCII string).
+const SAVE_NAME_FORMAT: u32 = 0x004a_14c8;
+/// `"BASLUS-20772"`: what `MCManager_GetProductCode` widens.
+const PRODUCT_CODE: u32 = 0x0047_c3a8;
+/// `"REP"`, `"GAM"`, `"SET"`: what `MCManager_GetSaveTypeTag` widens for mode 0, 1, 2.
+const SAVE_TAG_NEW: u32 = 0x004a_2ca8;
+const SAVE_TAG_CURRENT: u32 = 0x004a_2cb0;
+const SAVE_TAG_OTHER: u32 = 0x004a_2cb8;
+const MANAGER_REGISTER_CALLBACKS: u32 = 0x0023_d5a8;
+const MANAGER_SET_SIZE_A: u32 = 0x0023_cc58;
+const MANAGER_SET_SIZE_B: u32 = 0x0023_caa0;
+const MANAGER_SET_KIND: u32 = 0x0023_c8f0;
+const SYSTEM_SAVE_SIZE: u32 = 0x0015_2948;
+const PROFILE_SAVE_SIZE: u32 = 0x0015_2ba8;
+
+/// The callback table the old body writes into the card manager (`app`, offset, function), in its
+/// store order.
+const MC_CALLBACKS: [(u32, u32); 40] = [
+    (0x68, 0x001d_dd48),
+    (0x74, 0x001d_dd78),
+    (0x84, 0x001d_ddb8),
+    (0x44, 0x001d_68e8),
+    (0x08, 0x001d_5f38),
+    (0x40, 0x001d_7010),
+    (0x70, 0x001d_dd68),
+    (0x1c, 0x001d_5c28),
+    (0x78, 0x001d_dd38),
+    (0x88, 0x001d_dda8),
+    (0x48, 0x001d_7318),
+    (0x50, 0x001d_7420),
+    (0x4c, 0x001d_7548),
+    (0x54, 0x001d_7688),
+    (0x00, 0x001d_59a0),
+    (0x18, 0x001d_5df0),
+    (0x38, 0x001d_72a8),
+    (0x20, 0x001d_5f40),
+    (0x28, 0x001d_67c8),
+    (0x24, 0x001d_6ad0),
+    (0x64, 0x001d_dd28),
+    (0x6c, 0x001d_dd58),
+    (0x3c, 0x001d_6d88),
+    (0x04, 0x001d_5d78),
+    (0x7c, 0x001d_dd88),
+    (0x58, 0x001d_77e8),
+    (0x80, 0x001d_dd98),
+    (0x10, 0x001d_6c28),
+    (0x0c, 0x001d_66b0),
+    (0x60, 0x001d_7998),
+    (0x30, 0x001d_7ed0),
+    (0x34, 0x001d_8020),
+    (0x8c, 0x001d_7190),
+    (0x90, 0x001d_8160),
+    (0xa0, 0x001d_7c68),
+    (0x94, 0x001d_83a8),
+    (0x98, 0x001d_8358),
+    (0x9c, 0x001d_8240),
+    (0x5c, 0x001d_7b18),
+    (0xa8, 0x001d_7d70),
+];
+
+/// The words of the card state the old body clears, in its store order (after `+0x19c = 0x19`,
+/// `+0x1a8 = 0` and `+0x1bc = mode`).
+const MC_CLEARED: [u32; 31] = [
+    0x1ac, 0x1b0, 0x1b4, 0x1b8, 0x1c4, 0x1cc, 0x1d8, 0x1dc, 0x1e0, 0x1e4, 0x1e8, 0x1ec, 0x1f0,
+    0x1f4, 0x1f8, 0x1fc, 0x200, 0x204, 0x208, 0x20c, 0x210, 0x218, 0x21c, 0x1a0, 0x1a4, 0x220,
+    0x224, 0x228, 0x1d4, 0x1d0, 0x1c8,
+];
+
+/// The bytes of the guest C string at `at`, up to its NUL.
+fn ascii_at(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let byte = c.lbu(at.wrapping_add(out.len() as u32)) as u8;
+        if byte == 0 || out.len() >= 0x400 {
+            return out;
+        }
+        out.push(byte);
+    }
+}
+
+/// `MemCardStateBase_InstallCallbacks(this, mode)` (0x1d5488): make `this` the memory-card
+/// state (`gp - 0x10c8`), register the 40 card callbacks in the card manager, clear the state's
+/// words, size the card manager's save for `mode` (2: system save, 1: replay, else profile),
+/// and write the save name `"<product code>-<save type tag>*"` into `this + 0x11c`.
+///
+/// The name is a Rust value: `MCManager_GetSaveTypeTag` (0x241d40) and `MCManager_GetProductCode`
+/// (0x241aa0) widen constant ASCII text into the old stack buffers, and `UStr_Sprintf` formats
+/// them. A save-type mode outside 0..=2 leaves the old tag buffer uninitialised: halt.
+pub fn install_callbacks(c: &mut Cpu, this: u64, mode: u64, globals: u32) -> Flow {
+    let app = global(c, globals, APP_GLOBAL);
+    c.sw(globals.wrapping_sub(MEMCARD_GLOBAL), this);
+    c.sw(field(this, MC_FIELD_1C0), 0);
+    c.sw(field(this, MC_FIELD_214), 0);
+    let manager = call(c, GET_MANAGER, &[app])?;
+    for (offset, function) in MC_CALLBACKS {
+        c.sw(field(manager, offset), u64::from(function));
+    }
+    c.sw(field(this, MC_FIELD_19C), 0x19);
+    c.sw(field(this, 0x1a8), 0);
+    c.sw(field(this, MC_TYPE), mode);
+    for offset in MC_CLEARED {
+        c.sw(field(this, offset), 0);
+    }
+    c.sh(field(this, MC_FIELD_9C), 0);
+    call(c, MANAGER_REGISTER_CALLBACKS, &[manager])?;
+    interface(c, 5)?;
+    match c.lw(field(this, MC_TYPE)) as u32 {
+        2 => {
+            let size = call(c, SYSTEM_SAVE_SIZE, &[])?;
+            call(c, MANAGER_SET_SIZE_A, &[manager, size])?;
+            call(c, MANAGER_SET_SIZE_B, &[manager, size])?;
+            call(c, MANAGER_SET_KIND, &[manager, 2])?;
+        }
+        1 => {
+            call(c, MANAGER_SET_SIZE_A, &[manager, 0x80000])?;
+            call(c, MANAGER_SET_SIZE_B, &[manager, 0x80000])?;
+            call(c, MANAGER_SET_KIND, &[manager, 0])?;
+        }
+        _ => {
+            let size = call(c, PROFILE_SAVE_SIZE, &[])?;
+            call(c, MANAGER_SET_SIZE_A, &[manager, size])?;
+            call(c, MANAGER_SET_SIZE_B, &[manager, size])?;
+            call(c, MANAGER_SET_KIND, &[manager, 1])?;
+        }
+    }
+    let tag = match c.lw(field(manager, MC_CALLBACK_MANAGER_MODE)) as u32 as i32 {
+        0 => SAVE_TAG_NEW,
+        1 => SAVE_TAG_CURRENT,
+        2 => SAVE_TAG_OTHER,
+        _ => {
+            c.fatal(
+                0x001d_5488,
+                "MemCardStateBase_InstallCallbacks: no save type tag for the manager's mode",
+            );
+            return Ok(());
+        }
+    };
+    let tag = ascii_at(c, tag);
+    let product = ascii_at(c, PRODUCT_CODE);
+    let format = ascii_at(c, SAVE_NAME_FORMAT);
+    let tag = crate::ui_runtime_support::ui_ascii_to_wide_bytes(&tag);
+    let product = crate::ui_runtime_support::ui_ascii_to_wide_bytes(&product);
+    let name = ustr_sprintf_ascii_units(
+        &format,
+        &[
+            WArg::Wide(Some(product.as_slice())),
+            WArg::Wide(Some(tag.as_slice())),
+        ],
+    );
+    let destination = field(this, MC_SAVE_NAME);
+    for (k, &unit) in name.iter().enumerate() {
+        c.sh(destination.wrapping_add(2 * k as u32), u64::from(unit));
+    }
+    c.sh(destination.wrapping_add(2 * name.len() as u32), 0);
+    Ok(())
+}
+
+const STAT_ECONOMY_MONEY: u32 = 0x0015_09c0;
+const STAT_DOLLAR_STRING: u32 = 0x0019_8af0;
+const STAT_TOTAL_COLLECT: u32 = 0x0015_3390;
+const STAT_CURRENT_COLLECT: u32 = 0x0015_3688;
+const STAT_MISSION_COUNT: u32 = 0x0015_4368;
+const STAT_MISSIONS_DONE: u32 = 0x0015_44d0;
+const STAT_TRACK_HIGH_SCORE: u32 = 0x0015_8960;
+const STAT_NAME_EARNED: u32 = 0x0046_6ce0;
+const STAT_NAME_COLLECT: u32 = 0x0046_6cf8;
+const STAT_NAME_CHALLENGES: u32 = 0x0046_6d10;
+const STAT_TIME_FORMAT: u32 = 0x0046_6d28;
+const STAT_NAME_TIME: u32 = 0x0046_6d38;
+const STAT_NAME_SCORE: u32 = 0x0046_6d50;
+/// `D_004A1EE0`: `"%S"`.
+const STAT_STRING_FORMAT: u32 = 0x004a_1ee0;
+const APP_LOCALE: u32 = 0x8c;
+const LOCALE_TABLE: u32 = 4;
+const LOCALE_STRING_SLOT: u32 = 0x20;
+
+/// The localised string `name` (`Loc(name)`): `StrHash(name)`, then the locale's string slot
+/// (the receiver is adjusted before the hash, the slot's function is read after it).
+fn localised(c: &mut Cpu, globals: u32, name: u32) -> Result<u64, Unwound> {
+    let app = global(c, globals, APP_GLOBAL);
+    let locale = c.lw(field(app, APP_LOCALE));
+    let table = c.lw(field(locale, LOCALE_TABLE));
+    let delta = c.lh(field(table, LOCALE_STRING_SLOT));
+    let receiver = sx((locale as u32).wrapping_add(delta as u32));
+    let hash = call(c, HASH, &[u64::from(name)])?;
+    let target = c.lw(field(table, LOCALE_STRING_SLOT + 4)) as u32;
+    call(c, target, &[receiver, hash])
+}
+
+/// `cFEStateTrophyRoom_SetEventStatText(text, profile, character, peak, kind, index)` (0x1ce9e0):
+/// set the text widget `text` to one event statistic, the localised line formatted with it.
+/// Kind 3: money earned (`%s` of the price string); kind 2: collectables (index 0) or missions
+/// completed (index != 0), `current` and `total`; kind 0: best time (`%S` of `mm:ss`); kind 1:
+/// best score. Any other kind only asks for the reward interface. A missing localised line
+/// leaves the widget alone.
+///
+/// The old private stack buffers (the formatted number, the line) are Rust values. The
+/// formatted time and the price are not the registers the old `UStr_Sprintf` read: they are
+/// handed over as `%S` (kind 0, an ASCII `sprintf` result) and `%s` (kind 3, a wide result), the
+/// way the localised lines use them; a line that reads them the other way halts with the
+/// formatter's message. A result that would overrun the old 0xd0-byte line buffer is not
+/// reproduced.
+#[allow(clippy::too_many_arguments)]
+pub fn set_event_stat_text(
+    c: &mut Cpu,
+    text: u64,
+    profile: u64,
+    character: u64,
+    peak: u64,
+    kind: u64,
+    index: u64,
+    globals: u32,
+) -> Flow {
+    let rewards = interface(c, 13)?;
+    let line: Vec<u16> = match kind {
+        3 => {
+            let economy = interface(c, 11)?;
+            let money = call(c, STAT_ECONOMY_MONEY, &[economy, profile, character])?;
+            let format = localised(c, globals, STAT_NAME_EARNED)?;
+            let price = call(c, STAT_DOLLAR_STRING, &[money])? as u32;
+            let price = (price != 0).then(|| ascii_at(c, price));
+            let string_format = ascii_at(c, STAT_STRING_FORMAT);
+            let amount = ustr_sprintf_ascii_units(&string_format, &[WArg::Ascii(price.as_deref())]);
+            if format == 0 {
+                return Ok(());
+            }
+            ustr_sprintf_guest_format(c, format as u32, &[WArg::Wide(Some(amount.as_slice()))])
+        }
+        2 => {
+            let missions = interface(c, 10)?;
+            let (current, total, name) = if index == 0 {
+                let total = call(c, STAT_TOTAL_COLLECT, &[missions, peak])?;
+                let current = call(
+                    c,
+                    STAT_CURRENT_COLLECT,
+                    &[missions, profile, character, peak],
+                )?;
+                (current, total, STAT_NAME_COLLECT)
+            } else {
+                let total = call(c, STAT_MISSION_COUNT, &[missions, peak])?;
+                let current = call(c, STAT_MISSIONS_DONE, &[missions, profile, character, peak])?;
+                (current, total, STAT_NAME_CHALLENGES)
+            };
+            let format = localised(c, globals, name)?;
+            if format == 0 {
+                return Ok(());
+            }
+            ustr_sprintf_guest_format(
+                c,
+                format as u32,
+                &[WArg::Int(current as u32), WArg::Int(total as u32)],
+            )
+        }
+        0 | 1 => {
+            let entry = MEDALS
+                .wrapping_add((peak as u32).wrapping_mul(40))
+                .wrapping_add((kind as u32).wrapping_mul(10))
+                .wrapping_add((index as u32) << 1);
+            let medal = c.lb(entry);
+            let track = c.lb(entry.wrapping_add(1));
+            let score = call(
+                c,
+                STAT_TRACK_HIGH_SCORE,
+                &[rewards, profile, character, medal, track],
+            )?;
+            if kind == 1 {
+                let format = localised(c, globals, STAT_NAME_SCORE)?;
+                if format == 0 {
+                    return Ok(());
+                }
+                ustr_sprintf_guest_format(c, format as u32, &[WArg::Int(score as u32)])
+            } else {
+                let time = score as u32;
+                let to_double =
+                    |value: u32| Arg::Double(f64::from(FpuF32::from_i32(value as i32).to_f32()));
+                let clock = sprintf_guest_format(
+                    c,
+                    STAT_TIME_FORMAT,
+                    &[to_double(time / 60), to_double(time % 60)],
+                );
+                let format = localised(c, globals, STAT_NAME_TIME)?;
+                if format == 0 {
+                    return Ok(());
+                }
+                ustr_sprintf_guest_format(c, format as u32, &[WArg::Ascii(Some(clock.as_slice()))])
+            }
+        }
+        _ => return Ok(()),
+    };
+    crate::ui_runtime_support::ui_text_set_wide_string(c, text, &line)
 }
 
 // Explicit adapters keep all argument extraction at the compatibility boundary.
@@ -863,6 +1166,8 @@ adapter!(rewards_widget_a, rewards_widget, [this:0, widget:1], void);
 adapter!(relogin_v31_a, relogin_v31, [this:0, event:1, payload:2], globals, wide);
 adapter!(memcard_read_chunk_a, memcard_read_chunk, [size:0], globals, word);
 adapter!(trophy_query_reward_a, trophy_query_reward, [profile:0, character:1, peak:2, kind:3, challenge:4], wide);
+adapter!(install_callbacks_a, install_callbacks, [this:0, mode:1], globals, void);
+adapter!(set_event_stat_text_a, set_event_stat_text, [text:0, profile:1, character:2, peak:3, kind:4, index:5], globals, void);
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (
@@ -880,6 +1185,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         memcard_notify_a,
         "MemCardStateBase_OnWidgetNotify",
     ),
+    (
+        0x001c_e9e0,
+        set_event_stat_text_a,
+        "cFEStateTrophyRoom_SetEventStatText",
+    ),
+    (
+        0x001d_5488,
+        install_callbacks_a,
+        "MemCardStateBase_InstallCallbacks",
+    ),
 ];
 
 /// Entries deliberately left on the existing implementation, without a partial
@@ -888,10 +1203,6 @@ pub const OPEN_OWNED_INTERFACES: &[(u32, &str)] = &[
     (
         0x001d_4f90,
         "SetCountText: compose sprintf and the complete owned UIText producer",
-    ),
-    (
-        0x001d_5488,
-        "InstallCallbacks: owned file name, product code, locale and UTF-16 formatting",
     ),
     (
         0x001d_5df0,
@@ -913,11 +1224,11 @@ pub const OPEN_OWNED_INTERFACES: &[(u32, &str)] = &[
         0x001c_e758,
         "SetEventName: owned UTF-16 locale formatting; invalid-peak type-4 initialization",
     ),
-    (
-        0x001c_e9e0,
-        "SetEventStatText: owned UTF-16 formatting and wide soft-float formatter inputs",
-    ),
 ];
+
+/// Rewritten in n37 (list D); the orchestrator installs them after the boundary tests pass.
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[];
 
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
@@ -2087,5 +2398,380 @@ mod tests {
                 0xf0 - seed as u8,
             );
         });
+    }
+}
+
+/// Boundary tests of the n37 list D rewrites against their generated twins. The old side runs the
+/// real formatter chains folded (`fakes::fold`: `UStr_Sprintf`, `UStr_SprintfAsciiFmt_2`,
+/// `sprintf`, `fptodp`; their RAM effect stays in the diff); the typed side formats natively. The
+/// old widening helpers (`MCManager_GetSaveTypeTag`, `GetProductCode`, `UStr_FromAscii`) and the
+/// real `UIText_SetWideString` chain run for real on the old side and their entries are dropped by
+/// `map`: the typed side does the same work in Rust (the text setter's outside calls, the dirty and
+/// style slots, `FreeText`, the allocation and `CountLines`, stay faked and compared).
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod n37_tests {
+    use super::*;
+    use crate::difftest::{self, fakes, GAME_GP};
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1};
+    use std::ptr::addr_of_mut;
+
+    const BASE: u32 = 0x0118_0000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x4e31_3737;
+    const COUNT: u32 = BASE + 4;
+    const UNWIND: u32 = BASE + 8;
+    const ANSWERS: u32 = BASE + 0x40;
+    const JOURNAL: u32 = BASE + 0x200;
+    const APP: u32 = BASE + 0x1000;
+    const LOCALE: u32 = BASE + 0x1100;
+    const TABLE: u32 = BASE + 0x1200;
+    const WIDGET: u32 = BASE + 0x2000;
+    const WIDGET_TABLE: u32 = BASE + 0x2400;
+    const TEXT: u32 = BASE + 0x3000;
+    const FORMATS: u32 = BASE + 0x4000;
+    const PRICES: u32 = BASE + 0x5000;
+    const MANAGER_OBJECT: u32 = BASE + 0x6000;
+    const STATE: u32 = BASE + 0x7000;
+    const REENT: u32 = BASE + 0x8000;
+    const SLOT_LOCALE: u32 = fakes::FAKE + 0x10;
+    const SLOT_DIRTY: u32 = fakes::FAKE + 0x20;
+    const SLOT_STYLE: u32 = fakes::FAKE + 0x30;
+    const REENT_PTR: u32 = 0x0045_4944;
+    const MB_LEN: u32 = 0x0045_5140;
+    /// `vfprintf_FloatToStr`'s digit buffer and the two buffered-write iov blocks: statics only
+    /// the old `sprintf` chain writes.
+    const OLD_PRINTF_STATICS: std::ops::Range<u32> = 0x0052_adf0..0x0052_afa0;
+
+    fn wide(seed: u32, low: u32) -> u64 {
+        u64::from(low) | [0, 0x8765_4321_0000_0000, 0xffff_ffff_0000_0000][seed as usize % 3]
+    }
+
+    fn answer_index(target: u32) -> Option<u32> {
+        Some(match target {
+            0x0019_8af0 => 0,
+            0x0015_3390 => 1,
+            0x0015_3688 => 2,
+            0x0015_4368 => 3,
+            0x0015_44d0 => 4,
+            0x0015_8960 => 5,
+            0x0031_7e30 => 6,
+            0x003a_0b90 => 7,
+            0x0022_7f80 => 8,
+            SLOT_LOCALE => 9,
+            _ => return None,
+        })
+    }
+
+    /// A fake callee: counted, answered from the fixture, and (at the seed's index) unwinding.
+    /// `GetTrackHighScore`'s fifth argument is journalled in RAM: the boundary record keeps
+    /// only `a0..a3`.
+    fn fake_body(c: &mut Cpu, target: u32) {
+        let t0 = c.g[T0][0];
+        let n = c.bus.read32(COUNT);
+        assert!(n < 64);
+        c.bus.write32(COUNT, n + 1);
+        if target == 0x0015_8960 {
+            c.bus.write64(JOURNAL + 8 * n, t0);
+        }
+        fakes::fake_call(c, target);
+        if let Some(k) = answer_index(target) {
+            c.g[V0][0] = c.bus.read64(ANSWERS + 8 * k);
+        }
+        if n == c.bus.read32(UNWIND) {
+            c.pc = 0xdead_0000 + 4 * n;
+        }
+    }
+
+    fn miss(c: &mut Cpu, target: u32) {
+        fake_body(c, target);
+    }
+
+    macro_rules! fakes_table {
+        ($($kind:ident $name:ident $shard:ident $slot:ident $generated:ident $target:expr;)*) => {
+            $(fakes_table!(@one $kind $name $shard $generated $target);)*
+            fn install() {
+                $(fakes::hook(
+                    addr_of_mut!(ee::$shard::$slot),
+                    $name,
+                    fakes::prev_cell($name),
+                );)*
+            }
+        };
+        (@one fake $name:ident $shard:ident $generated:ident $target:expr) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$generated);
+                }
+                fake_body(c, $target);
+            }
+        };
+        (@one fold $name:ident $shard:ident $generated:ident $target:expr) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$generated);
+                }
+                fakes::fold(c, ee::$shard::$generated);
+            }
+        };
+    }
+
+    fakes_table! {
+        fake get_be s01 OVERRIDE_0014DC80 f_0014dc80__generated 0x0014_dc80;
+        fake get_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated 0x0014_dd58;
+        fake money s01 OVERRIDE_001509C0 f_001509c0__generated 0x0015_09c0;
+        fake collect_total s01 OVERRIDE_00153390 f_00153390__generated 0x0015_3390;
+        fake collect_current s01 OVERRIDE_00153688 f_00153688__generated 0x0015_3688;
+        fake mission_count s01 OVERRIDE_00154368 f_00154368__generated 0x0015_4368;
+        fake missions_done s01 OVERRIDE_001544D0 f_001544d0__generated 0x0015_44d0;
+        fake high_score s01 OVERRIDE_00158960 f_00158960__generated 0x0015_8960;
+        fake system_size s01 OVERRIDE_00152948 f_00152948__generated 0x0015_2948;
+        fake profile_size s01 OVERRIDE_00152BA8 f_00152ba8__generated 0x0015_2ba8;
+        fake dollar_string s03 OVERRIDE_00198AF0 f_00198af0__generated 0x0019_8af0;
+        fake str_hash s10 OVERRIDE_00317670 f_00317670__generated 0x0031_7670;
+        fake allocate s10 OVERRIDE_00317E30 f_00317e30__generated 0x0031_7e30;
+        fake free_text s13 OVERRIDE_003A0B38 f_003a0b38__generated 0x003a_0b38;
+        fake count_lines s13 OVERRIDE_003A0B90 f_003a0b90__generated 0x003a_0b90;
+        fake get_manager s05 OVERRIDE_00227F80 f_00227f80__generated 0x0022_7f80;
+        fake register_callbacks s06 OVERRIDE_0023D5A8 f_0023d5a8__generated 0x0023_d5a8;
+        fake set_size_a s06 OVERRIDE_0023CC58 f_0023cc58__generated 0x0023_cc58;
+        fake set_size_b s06 OVERRIDE_0023CAA0 f_0023caa0__generated 0x0023_caa0;
+        fake set_kind s06 OVERRIDE_0023C8F0 f_0023c8f0__generated 0x0023_c8f0;
+        fold ascii_format_2 s08 OVERRIDE_002C27C0 f_002c27c0__generated 0x002c_27c0;
+        fold ustr_sprintf s08 OVERRIDE_002C26D0 f_002c26d0__generated 0x002c_26d0;
+        fold narrow_sprintf s15 OVERRIDE_00417828 f_00417828__generated 0x0041_7828;
+        fold float_to_double s15 OVERRIDE_00413AF8 f_00413af8__generated 0x0041_3af8;
+    }
+
+    /// The argument lanes the typed side prepares per callee; stale lanes past them, and the
+    /// float lanes (the old `UStr_Sprintf` path leaves `f12` behind), are not compared.
+    fn lanes(target: u32) -> Option<usize> {
+        Some(match target {
+            0x0014_dc80 | 0x0015_2948 | 0x0015_2ba8 => 0,
+            0x0019_8af0 | 0x0031_7670 | 0x003a_0b38 | 0x003a_0b90 | 0x0022_7f80 | 0x0023_d5a8 => 1,
+            0x0014_dd58 | 0x0015_3390 | 0x0015_4368 | SLOT_LOCALE | SLOT_DIRTY | SLOT_STYLE
+            | 0x0023_cc58 | 0x0023_caa0 | 0x0023_c8f0 => 2,
+            0x0015_09c0 => 3,
+            0x0015_3688 | 0x0015_44d0 | 0x0015_8960 | 0x0031_7e30 => 4,
+            _ => return None,
+        })
+    }
+
+    fn map(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        let target = record[0] as u32;
+        if matches!(
+            target,
+            0x003a_0e90
+                | 0x003a_0eb0
+                | 0x003d_bca0
+                | 0x003d_be20
+                | 0x003d_be40
+                | 0x0024_1d40
+                | 0x0024_1aa0
+                | 0x002c_2540
+        ) {
+            return fakes::Map::Drop(0);
+        }
+        let Some(count) = lanes(target) else {
+            return fakes::Map::Keep;
+        };
+        let mut call = *record;
+        call[1 + count..5].fill(0);
+        call[5] = 0;
+        call[6] = 0;
+        fakes::Map::As(call)
+    }
+
+    fn put16(c: &mut Cpu, at: u32, text: &str) {
+        let mut at = at;
+        for unit in text.encode_utf16() {
+            c.bus.write16(at, unit);
+            at += 2;
+        }
+        c.bus.write16(at, 0);
+    }
+
+    fn put8(c: &mut Cpu, at: u32, bytes: &[u8]) {
+        for (k, &byte) in bytes.iter().enumerate() {
+            c.bus.write8(at + k as u32, byte);
+        }
+        c.bus.write8(at + bytes.len() as u32, 0);
+    }
+
+    fn base(c: &mut Cpu, seed: u32, entry: u32) {
+        fakes::machine(c, seed, 0x4e31_3737_0000_0000 ^ u64::from(entry), 0);
+        difftest::elf_image(c);
+        install();
+        c.hooks.miss = miss;
+        c.pc = entry;
+        for offset in (0..0x1_0000).step_by(4) {
+            c.bus.write32(BASE + offset, 0);
+        }
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(UNWIND, u32::MAX);
+        c.bus.write32(GAME_GP - APP_GLOBAL, APP);
+        c.bus.write32(APP + APP_LOCALE, LOCALE);
+        c.bus.write32(LOCALE + LOCALE_TABLE, TABLE);
+        let delta = [0u16, 4, 0xfffc][seed as usize % 3];
+        c.bus.write16(TABLE + LOCALE_STRING_SLOT, delta);
+        c.bus.write32(TABLE + LOCALE_STRING_SLOT + 4, SLOT_LOCALE);
+        // The text widget: the dirty (0x28) and style (0xc0) slots, a stale text id.
+        c.bus.write32(WIDGET + 8, WIDGET_TABLE);
+        c.bus.write16(
+            WIDGET_TABLE + 0x28,
+            [0u16, 8, 0xfff8][(seed / 3) as usize % 3],
+        );
+        c.bus.write32(WIDGET_TABLE + 0x2c, SLOT_DIRTY);
+        c.bus.write16(
+            WIDGET_TABLE + 0xc0,
+            [0u16, 0xfff0, 16][(seed / 9) as usize % 3],
+        );
+        c.bus.write32(WIDGET_TABLE + 0xc4, SLOT_STYLE);
+        c.bus.write32(WIDGET + 0xb0, 0x1234);
+        // `sprintf`'s locale state, as `ssx3_game_sys::printf`'s own oracle sets it.
+        c.bus.write32(REENT_PTR, REENT);
+        c.bus.write32(REENT + 0x34, 0);
+        c.bus.write32(MB_LEN, 1);
+        // Fake answers every target may use.
+        c.bus.write64(ANSWERS + 8 * 6, u64::from(TEXT));
+        c.bus.write64(ANSWERS + 8 * 7, 1);
+    }
+
+    const KINDS: [u64; 8] = [3, 2, 2, 0, 1, 4, 0x1_0000_0003, u64::MAX];
+    const NUMBERS: [u64; 7] = [0, 1, 7, 100, 0xffff_fff0, 0x1_0000_0005, u64::MAX];
+    const TIMES: [u64; 10] = [
+        0,
+        59,
+        60,
+        61,
+        3599,
+        5999,
+        123_456,
+        1_006_632_967,
+        0xffff_ffff,
+        0x1_0000_0007,
+    ];
+    const PEAKS: [u64; 6] = [0, 1, 2, 3, 0x1_0000_0002, 5];
+    const MONEY_LINES: [&str; 5] = ["Earned %s", "%s", "no conversion", "[%12s]", "%-8s|"];
+    const COUNT_LINES: [&str; 5] = ["%d/%d", "Found %d of %d", "%d", "plain", "%5d of %-5d|"];
+    const TIME_LINES: [&str; 5] = ["Time %S", "%S", "none", "[%12S]", "%-9S|"];
+    const SCORE_LINES: [&str; 5] = ["Score %d", "%d", "x", "%08d", "%x"];
+
+    fn stat_setup(c: &mut Cpu, seed: u32) {
+        base(c, seed, 0x001c_e9e0);
+        let h = fakes::mix(u64::from(seed) ^ 0x3737);
+        let pick = |shift: u32, n: usize| ((h >> shift) as usize) % n;
+        let kind = KINDS[seed as usize % 8];
+        let variant = (seed as usize / 8) % 7;
+        let lines: &[&str] = match kind {
+            3 => &MONEY_LINES,
+            2 => &COUNT_LINES,
+            0 => &TIME_LINES,
+            1 => &SCORE_LINES,
+            _ => &[],
+        };
+        let format = if variant < lines.len() {
+            put16(c, FORMATS, lines[variant]);
+            wide(seed, FORMATS)
+        } else if variant == lines.len() {
+            0
+        } else {
+            0x1_0000_0000
+        };
+        c.bus.write64(ANSWERS + 8 * 9, format);
+        put8(c, PRICES, b"$12,345");
+        put8(c, PRICES + 0x40, b"");
+        put8(c, PRICES + 0x80, b"caf\xe9");
+        let price = [PRICES, PRICES + 0x40, PRICES + 0x80, 0][pick(8, 4)];
+        c.bus
+            .write64(ANSWERS, if price == 0 { 0 } else { wide(seed, price) });
+        for k in 1..5 {
+            c.bus
+                .write64(ANSWERS + 8 * k, NUMBERS[pick(12 + 4 * k as u32, 7)]);
+        }
+        c.bus.write64(ANSWERS + 8 * 5, TIMES[pick(40, 10)]);
+        let index = match kind {
+            2 => [0, 1, 5, 0x1_0000_0000, 0x8000_0000, 3][pick(20, 6)],
+            _ => [0, 1, 2, 3, 4, 0x1_0000_0001][pick(20, 6)],
+        };
+        if seed >= 168 {
+            c.bus.write32(UNWIND, (seed - 168) % 9);
+        }
+        c.g[A0][0] = wide(seed, WIDGET);
+        c.g[A1][0] = wide(seed + 1, 1 + pick(24, 3) as u32);
+        c.g[A2][0] = wide(seed + 2, 7 + pick(28, 3) as u32);
+        c.g[A3][0] = PEAKS[pick(32, 6)];
+        c.g[T0][0] = kind;
+        c.g[T1][0] = index;
+    }
+
+    // Kinds 3, 2 (collectables and challenges), 0, 1 and two that do nothing (4, a kind with high
+    // register bits, -1); per kind five localised lines (padded and justified fields, `%%`-free,
+    // no conversion), a missing line and a line pointer whose low word is zero; prices (plain, empty,
+    // a byte above 0x7f, null); times from 0 to 0xffffffff (minutes past the 24-bit float range
+    // truncate), peaks with high bits, and every call unwinding in turn. Not reached: a line the
+    // formatter faults on or whose conversions do not match its arguments (the typed side halts).
+    #[test]
+    fn set_event_stat_text_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001ce9e0__generated,
+            set_event_stat_text_a,
+            224,
+            &stat_setup,
+            map,
+            &[OLD_PRINTF_STATICS],
+        );
+    }
+
+    const MODES: [u64; 8] = [
+        0,
+        1,
+        2,
+        3,
+        0x1_0000_0002,
+        u64::MAX,
+        0x8000_0001,
+        0x1_0000_0001,
+    ];
+
+    fn callbacks_setup(c: &mut Cpu, seed: u32) {
+        base(c, seed, 0x001d_5488);
+        for offset in (0..0x230).step_by(4) {
+            c.bus.write32(
+                STATE + offset,
+                fakes::mix(u64::from(seed) << 16 ^ u64::from(offset)) as u32,
+            );
+        }
+        for offset in (0..0x100).step_by(4) {
+            c.bus.write32(
+                MANAGER_OBJECT + offset,
+                fakes::mix(u64::from(seed) << 24 ^ u64::from(offset) ^ 0x55) as u32,
+            );
+        }
+        c.bus.write32(MANAGER_OBJECT + 0xb4, (seed / 8) % 3);
+        c.bus.write64(ANSWERS + 8 * 8, wide(seed, MANAGER_OBJECT));
+        if seed >= 40 {
+            c.bus.write32(UNWIND, (seed - 40) % 9);
+        }
+        c.g[A0][0] = wide(seed, STATE);
+        c.g[A1][0] = MODES[seed as usize % 8];
+    }
+
+    // Modes 2, 1 and the rest (profile sizes), including high register bits and a mode whose
+    // low word is 2; the three save-type tags of the manager's mode (0, 1, 2); the whole card state
+    // and manager object start random, so every cleared word and callback slot is observed; every
+    // call unwinding in turn. Not reached: a manager mode outside 0..=2 (the old tag buffer is
+    // uninitialised stack; the typed side halts).
+    #[test]
+    fn install_callbacks_boundary() {
+        fakes::boundary_mapped(
+            ee::s04::f_001d5488__generated,
+            install_callbacks_a,
+            64,
+            &callbacks_setup,
+            map,
+            &[],
+        );
     }
 }

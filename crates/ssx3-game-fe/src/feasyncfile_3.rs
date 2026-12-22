@@ -19,6 +19,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_guest_format, WArg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -1473,6 +1474,59 @@ flow_adapter!(
     net_config_start_connect_a,
     net_config_start_connect,
     this = 0
+);
+
+/// The `"%d"` format (`D_004A12C0`) of the card number, an ASCII string.
+const CHECKING_CARD_NUMBER_FORMAT: u32 = 0x004a_12c0;
+/// `"kT_MEMFECheckingCardPS2"` (`D_00463F58`): the localised line, a wide format with one `%s`.
+const CHECKING_CARD_LINE: u32 = 0x0046_3f58;
+const CHECKING_CARD_POPUP_ID: u64 = 0x83f;
+
+/// `cFEStateNetConfig_ShowCheckingCardPopup(this, name)` (0x1b47c0): format the card number
+/// (`name`, `"%d"`) into a Rust value, put it into the localised "checking card" line and write
+/// that into the state's wide text buffer (`this + 0x71c`, which the popup keeps a pointer to),
+/// then show the 0x83f popup. Both formatting steps are the owned UTF-16 formatter: the old
+/// private 0x20-byte stack buffer between them is a `Vec<u16>`.
+pub fn net_config_show_checking_card_popup(c: &mut Cpu, this: u64, name: u64) -> Flow {
+    let mut number_format = Vec::new();
+    loop {
+        let byte = c.lbu(CHECKING_CARD_NUMBER_FORMAT + number_format.len() as u32) as u8;
+        if byte == 0 {
+            break;
+        }
+        number_format.push(byte);
+    }
+    let Ok(number) = ustr_sprintf_ascii_checked(&number_format, &[WArg::Int(name as u32)]) else {
+        c.fatal(
+            NET_CHECKING_POPUP,
+            "ShowCheckingCardPopup: card number format fault",
+        );
+        return Ok(());
+    };
+    let line = localised(c, CHECKING_CARD_LINE)?;
+    let text = ustr_sprintf_guest_format(c, line as u32, &[WArg::Wide(Some(number.as_slice()))]);
+    let text_address = at(this, net::TEXT);
+    for (k, &unit) in text.iter().enumerate() {
+        c.sh(text_address.wrapping_add(2 * k as u32), u64::from(unit));
+    }
+    c.sh(text_address.wrapping_add(2 * text.len() as u32), 0);
+
+    let popup = call(c, POPUP_BUILD, &[this])?;
+    wr(c, popup, 0xc4, sx(text_address));
+    wr(c, popup, 0x154, 1);
+    wr(c, popup, 0x150, CHECKING_CARD_POPUP_ID);
+    wr(c, popup, 0xbc, 0);
+    wr(c, popup, 0xc0, 1);
+    wr(c, popup, 0x164, 0);
+    wr(c, popup, 0x168, 0);
+    call(c, POPUP_SHOW, &[this, popup])?;
+    Ok(())
+}
+flow_adapter!(
+    net_config_show_checking_card_popup_a,
+    net_config_show_checking_card_popup,
+    this = 0,
+    name = 1
 );
 
 const BASE_POPUP_EVENT: u32 = 0x001a_97b8;
@@ -2992,6 +3046,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x001bbe00,
         dup_on_widget_created_a,
         "cFEStateCreateDuplicate_OnWidgetCreated",
+    ),
+    (
+        0x001b_47c0,
+        net_config_show_checking_card_popup_a,
+        "cFEStateNetConfig_ShowCheckingCardPopup",
     ),
 ];
 
@@ -5726,6 +5785,179 @@ mod widget_created_tests {
             &setup,
             created_map,
             &[PRINTF_STATICS],
+        );
+    }
+}
+
+/// `cFEStateNetConfig_ShowCheckingCardPopup` (0x1b47c0) against its generated twin. The old side
+/// runs the real `UStr_SprintfAsciiFmt` (0x2c2718) and `UStr_Sprintf` (0x2c26d0) chains on its
+/// private stack buffer, folded (`fakes::fold`: neither their entries nor their callees are
+/// recorded; their RAM effect, the text written at `this + 0x71c`, stays in the whole-RAM diff).
+/// `StrHash` runs real code on both sides. The popup builder and `Show` are fakes; the localised
+/// string slot is a fake that answers a wide format chosen by the seed.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod checking_card_tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee_rt::cpu::reg::A1;
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    // Fixture map: inside this unit's assigned range 0x0108_0000..0x010c_0000, own gate.
+    const BASE: u32 = 0x010b_8000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x4e31_3536;
+    const THIS: u32 = BASE + 0x1000;
+    const POPUP: u32 = BASE + 0x2000;
+    const OWNER: u32 = BASE + 0x2400;
+    const MANAGER: u32 = BASE + 0x2440;
+    const TABLE: u32 = BASE + 0x2480;
+    const FORMATS: u32 = BASE + 0x3000;
+    const SLOT_TARGET: u32 = fakes::FAKE + 0x10;
+    const ENTRY: u32 = 0x001b_47c0;
+
+    static PREV_BUILD: AtomicUsize = AtomicUsize::new(0);
+    static PREV_SHOW: AtomicUsize = AtomicUsize::new(0);
+    static PREV_FORMAT: AtomicUsize = AtomicUsize::new(0);
+    static PREV_ASCII: AtomicUsize = AtomicUsize::new(0);
+
+    fn build(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_BUILD, ssx3_ee::s03::f_001a9c50__generated);
+        }
+        fakes::fake_call(c, POPUP_BUILD);
+        c.g[V0][0] = u64::from(POPUP);
+    }
+
+    fn show(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_SHOW, ssx3_ee::s03::f_001a9bc0__generated);
+        }
+        fakes::fake_call(c, POPUP_SHOW);
+    }
+
+    fn format_old(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_FORMAT, ssx3_ee::s08::f_002c26d0__generated);
+        }
+        fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
+    }
+
+    fn ascii_old(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_ASCII, ssx3_ee::s08::f_002c2718__generated);
+        }
+        fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
+    }
+
+    fn install() {
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A9C50),
+            build,
+            &PREV_BUILD,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A9BC0),
+            show,
+            &PREV_SHOW,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0),
+            format_old,
+            &PREV_FORMAT,
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2718),
+            ascii_old,
+            &PREV_ASCII,
+        );
+    }
+
+    /// The localised line: the slot answers the wide format the seed selected.
+    fn miss(c: &mut Cpu, target: u32) {
+        fakes::fake_call(c, target);
+        if target == SLOT_TARGET {
+            let format = c.bus.read32(BASE + 4);
+            c.g[V0][0] = u64::from(format);
+        }
+    }
+
+    const LINES: [&str; 8] = [
+        "Checking card %s ...",
+        "%s",
+        "no conversion at all",
+        "[%10s]",
+        "%-12s|",
+        "%%%s%%",
+        "",
+        "x%sy",
+    ];
+    const NAMES: [u64; 8] = [
+        0,
+        1,
+        5,
+        123_456,
+        0xffff_ffff,
+        0x1_0000_0007,
+        0x8000_0000,
+        0xffff_ffff_ffff_fffe,
+    ];
+
+    fn wide(seed: u32, low: u32) -> u64 {
+        u64::from(low)
+            | match seed % 3 {
+                0 => 0,
+                1 => 0x1234_5678_0000_0000,
+                _ => 0xffff_ffff_0000_0000,
+            }
+    }
+
+    fn setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x4e31_3536_0000_0000, 3);
+        difftest::elf_image(c);
+        install();
+        c.hooks.miss = miss;
+        c.bus.write32(GATE, MAGIC);
+        c.pc = ENTRY;
+        for offset in (0..0x800).step_by(4) {
+            c.bus.write32(THIS + offset, r.next_u32());
+        }
+        for offset in (0..0x200).step_by(4) {
+            c.bus.write32(POPUP + offset, r.next_u32());
+        }
+        for (k, line) in LINES.iter().enumerate() {
+            let at = FORMATS + 0x100 * k as u32;
+            for (i, unit) in line.encode_utf16().enumerate() {
+                c.bus.write16(at + 2 * i as u32, unit);
+            }
+            c.bus
+                .write16(at + 2 * line.encode_utf16().count() as u32, 0);
+        }
+        c.bus.write32(BASE + 4, FORMATS + 0x100 * ((seed / 8) % 8));
+        let gp = c.g[GP][0] as u32;
+        c.bus.write32(gp.wrapping_sub(0x848), OWNER);
+        c.bus.write32(OWNER + 0x8c, MANAGER);
+        c.bus.write32(MANAGER + 4, TABLE);
+        c.bus
+            .write16(TABLE + 0x20, [0xfff8u16, 0, 8][(seed % 3) as usize]);
+        c.bus.write32(TABLE + 0x24, SLOT_TARGET);
+        c.g[A0][0] = wide(seed, THIS);
+        c.g[A1][0] = NAMES[(seed % 8) as usize];
+    }
+
+    // Branches reached: eight card numbers (zero, small, large, negative as 32-bit, with high
+    // register bits) against eight localised lines (one `%s`, padded and left-justified fields,
+    // `%%`, no conversion, empty, `x%sy`), three receiver deltas of the string slot, and every
+    // fake call (slot, builder, `Show`) unwinding in turn. Not reached: a card number or line
+    // the formatter faults on (the old body would overflow its 0x20-byte buffer).
+    #[test]
+    fn show_checking_card_popup_boundary() {
+        fakes::boundary(
+            ssx3_ee::s03::f_001b47c0__generated,
+            net_config_show_checking_card_popup_a,
+            64,
+            &setup,
         );
     }
 }
