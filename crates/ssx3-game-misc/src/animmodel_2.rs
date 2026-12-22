@@ -29,6 +29,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::BoneChannelIndex;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -598,14 +599,22 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                     loop {
                         let parts2 = rd32(c, this.wrapping_add(MODEL_PARTS));
                         let a2 = t1.wrapping_add(3);
-                        let bone_channel_arr = rd32(c, this.wrapping_add(MODEL_BONE_CHANNEL_INDEX));
                         let part2 = parts2.wrapping_add(part_idx_off);
                         let first_bone = rd32(c, part2.wrapping_add(PART_FIRST_BONE));
                         let idx = first_bone.wrapping_add(j);
-                        let dst = bone_channel_arr.wrapping_add(idx.wrapping_shl(2));
                         j = j.wrapping_add(1);
                         let more_bone = (sx(j) as i64) < num_bones;
-                        wr32(c, dst, t1);
+                        let stored = c
+                            .array::<BoneChannelIndex>(bone_channel)
+                            .map(|a| a.set(idx, t1));
+                        if stored != Some(true) {
+                            (c.hooks.fatal)(
+                                c,
+                                0x0030_dbd0,
+                                "RiderModel_Setup: bone channel offset past its block",
+                            );
+                            return Ok(());
+                        }
                         let flags = c.lhu(flags_ptr) as u32;
                         flags_ptr = flags_ptr.wrapping_add(NODE_STRIDE);
                         if (flags & 1) != 0 {
@@ -1184,6 +1193,9 @@ mod tests {
                     let next = p.wrapping_add(step);
                     assert!(next < JOURNAL, "fake heap overflow {next:#x}");
                     c.bus.write32(CTRL_HEAP, next);
+                    if a1 == TAG_BONE_CHANNEL_OFFSET {
+                        c.note_block(p, step);
+                    }
                     c.g[V0][0] = sx(p);
                 }
             }

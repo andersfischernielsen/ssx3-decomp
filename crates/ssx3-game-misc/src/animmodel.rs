@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::BoneChannelIndex;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -81,14 +82,17 @@ const BI_FLAGS: u32 = 0x14;
 const BI_ALT_SLOT: u32 = 0x16;
 const BI_SWIZZLE: u32 = 0x18;
 #[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const BI_POS: u32 = 0x20;
 #[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const BI_ROT: u32 = 0x30;
 const BI_SCALE: u32 = 0x40;
 
 /// An animation layer (`sAnimLayer`, 0x50 bytes).
 const L_SIZE: u32 = 0x50;
 #[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const L_ID: u32 = 0x00;
 const L_PRIORITY: u32 = 0x08;
 const L_WEIGHT: u32 = 0x0c;
@@ -374,6 +378,20 @@ impl Default for Group {
     }
 }
 
+/// The model's bone channel offsets, copied once per call (the array is not written while the
+/// pose is blended): `None` when `addr` is in no live block.
+fn bone_channels<'a>(
+    c: &mut Cpu,
+    cache: &'a mut Option<(u32, BoneChannelIndex)>,
+    addr: u32,
+) -> Option<&'a BoneChannelIndex> {
+    if cache.as_ref().map(|(a, _)| *a) != Some(addr) {
+        let v = c.read_array::<BoneChannelIndex, _>(addr, |t| t.clone())?;
+        *cache = Some((addr, v));
+    }
+    cache.as_ref().map(|(_, v)| v)
+}
+
 /// `void RiderModel_BlendAnimPose(cAnimModel* model, int nLayers, sAnimLayer* layers, int
 /// useMask2)` (`0x30f2b0`): blend the layers into the model's local poses (groups by bone mask,
 /// priority blend passes, morph sampling and bone sampling through `0x311318`), then fill the
@@ -415,6 +433,7 @@ fn blend_impl(
     let mut first = Group::default();
     first.mask = u64::MAX;
     groups.push(first);
+    let mut bci_cache: Option<(u32, BoneChannelIndex)> = None;
     let mut rot_done = [false; MAX_BONES];
     let mut pos_done = [false; MAX_BONES];
     let mut chan_done = [false; MAX_MORPHS];
@@ -703,25 +722,33 @@ fn blend_impl(
                                         if ((gm >> ((b as u32) & 63)) & 1) != 0 {
                                             let remap = rd_i32(c, layer.wrapping_add(L_REMAP));
                                             let bci = rd32(c, model.wrapping_add(AM_BONE_CHANNEL));
-                                            let raw = if remap != 0 {
+                                            let idx = if remap != 0 {
                                                 let slot = c.lh(info_ptr.wrapping_add(BI_ALT_SLOT))
                                                     as i16
                                                     as i32;
-                                                let idx =
-                                                    (slot as u32).wrapping_add(first_bone as u32);
-                                                rd_i32(c, bci.wrapping_add(idx.wrapping_shl(2)))
+                                                (slot as u32).wrapping_add(first_bone as u32)
                                             } else {
-                                                rd_i32(
-                                                    c,
-                                                    bci.wrapping_add((b as u32).wrapping_shl(2)),
-                                                )
+                                                b as u32
                                             };
-                                            let base_c = rd_i32(
-                                                c,
-                                                bci.wrapping_add(
-                                                    (first_bone as u32).wrapping_shl(2),
-                                                ),
-                                            );
+                                            let Some(view) = bone_channels(c, &mut bci_cache, bci)
+                                            else {
+                                                (c.hooks.fatal)(
+                                                    c,
+                                                    ENTRY,
+                                                    "RiderModel_BlendAnimPose: no bone channel offsets block",
+                                                );
+                                                return Ok(());
+                                            };
+                                            let (Some(raw), Some(base_c)) =
+                                                (view.get(idx), view.get(first_bone as u32))
+                                            else {
+                                                (c.hooks.fatal)(
+                                                    c,
+                                                    ENTRY,
+                                                    "RiderModel_BlendAnimPose: bone channel offset past its block",
+                                                );
+                                                return Ok(());
+                                            };
                                             let mut chan = (raw as u32).wrapping_sub(base_c as u32);
                                             let flags =
                                                 c.lhu(info_ptr.wrapping_add(BI_FLAGS)) as u32;
@@ -1257,6 +1284,7 @@ mod tests {
         put32(c, MODEL + AM_MAX_PART_INDEX, 3);
         put32(c, MODEL + AM_PART_INDEX, PART_INDEX);
         put32(c, MODEL + AM_BONE_CHANNEL, BONE_CHANNEL);
+        c.note_block(BONE_CHANNEL, 16 * 4);
         put32(c, MODEL + AM_LOCAL_POS, LOCAL_POS);
         put32(c, MODEL + AM_LOCAL_ROT, LOCAL_ROT);
         put32(c, MODEL + AM_MORPH_VALUES, MORPH_VALUES);

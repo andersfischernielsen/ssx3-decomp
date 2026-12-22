@@ -82,6 +82,67 @@ const AM_SCALE_Y: u32 = 0x144;
 const AM_MASK: u32 = 0x150;
 const AM_MIN_MASK: u32 = 0x158;
 
+/// The per-bone channel offsets (`boneChannelIndex`, allocation tag `BoneChannelOffset`): one
+/// word per bone, the index of the bone's first curve in the clip's channel data. The view is
+/// the whole allocation (from the pointer to the end of its block): `words` and, when the block
+/// is not a whole number of words, the `tail` bytes, so the round trip is exact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoneChannelIndex {
+    words: Vec<u32>,
+    tail: Vec<u8>,
+}
+
+impl BoneChannelIndex {
+    /// The offset of bone `i`; `None` past the block.
+    pub fn get(&self, i: u32) -> Option<u32> {
+        self.words.get(i as usize).copied()
+    }
+
+    /// Set the offset of bone `i`; `false` past the block.
+    pub fn set(&mut self, i: u32, v: u32) -> bool {
+        match self.words.get_mut(i as usize) {
+            Some(w) => {
+                *w = v;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The number of whole words in the block.
+    pub fn len(&self) -> u32 {
+        self.words.len() as u32
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+}
+
+impl ssx3_ee_rt::GuestArray for BoneChannelIndex {
+    fn load(bus: &mut ssx3_ee_rt::Bus, addr: u32, len: u32) -> Self {
+        let n = len / 4;
+        BoneChannelIndex {
+            words: (0..n)
+                .map(|i| bus.read32(addr.wrapping_add(4 * i)))
+                .collect(),
+            tail: (n * 4..len)
+                .map(|i| bus.read8(addr.wrapping_add(i)))
+                .collect(),
+        }
+    }
+
+    fn store(&self, bus: &mut ssx3_ee_rt::Bus, addr: u32) {
+        for (i, &w) in self.words.iter().enumerate() {
+            bus.write32(addr.wrapping_add(4 * i as u32), w);
+        }
+        let base = 4 * self.words.len() as u32;
+        for (i, &b) in self.tail.iter().enumerate() {
+            bus.write8(addr.wrapping_add(base + i as u32), b);
+        }
+    }
+}
+
 // A model part (`sAnimModelPart`, 0x58 bytes).
 const P_SIZE: u32 = 0x58;
 const P_ID: u32 = 0x0;
@@ -813,8 +874,18 @@ pub fn rider_model_sample_part_transform(
             curve_base.wrapping_add(slot << 2)
         };
         // The position: sampled from the curve slot's first curve onward.
-        let first_curve = rd32(c, slot_at);
-        let slot_base = rd32(c, curve_base.wrapping_add(slot << 2));
+        let at_idx = slot_at.wrapping_sub(curve_base) >> 2;
+        let Some((first_curve, slot_base)) = c
+            .read_array::<BoneChannelIndex, _>(curve_base, |t| Some((t.get(at_idx)?, t.get(slot)?)))
+            .flatten()
+        else {
+            (c.hooks.fatal)(
+                c,
+                0x0030_ecd8,
+                "RiderModel_SamplePartTransform: bone channel offsets out of their block",
+            );
+            return Ok(out);
+        };
         let first = first_curve.wrapping_sub(slot_base);
         let bank = c.lbu(st) as u32;
         let state_db = rd32(c, dbs.wrapping_add(bank << 2));
@@ -2373,6 +2444,7 @@ mod tests {
         put32(c, MODEL + AM_PARTS, SPARTS);
         put32(c, MODEL + AM_PART_INDEX, SPIDX);
         put32(c, MODEL + AM_CURVE_BASE, SCURVES);
+        c.note_block(SCURVES, 16 * 4);
         for p in 0..4 {
             let e = SPARTS + p * P_SIZE;
             fill(c, r, e, 22);
@@ -2409,6 +2481,30 @@ mod tests {
         fill(c, r, OUT, 8);
         let part = pick(r, &[0, 1, 2, 3, 7]);
         args(c, &[OUT, MODEL, ST, part]);
+    }
+
+    /// The view round-trips the whole block, including a tail that is not a whole word.
+    #[test]
+    fn bone_channel_index_view_round_trips() {
+        let mut c = Cpu::detached();
+        let block = 0x10_0000u32;
+        c.note_block(block, 0x1e);
+        for i in 0..0x1eu32 {
+            c.bus.write8(block + i, (i * 7 + 1) as u8);
+        }
+        let before: Vec<u8> = (0..0x1e).map(|i| c.bus.read8(block + i)).collect();
+        {
+            let a = c.array::<BoneChannelIndex>(block).expect("live block");
+            assert_eq!(a.len(), 7);
+            assert!(a.get(7).is_none());
+            assert_eq!(a.get(1), Some(u32::from_le_bytes([29, 36, 43, 50])));
+        }
+        for i in 0..0x1eu32 {
+            c.bus.write8(block + i, 0);
+        }
+        c.flush_objects();
+        let after: Vec<u8> = (0..0x1e).map(|i| c.bus.read8(block + i)).collect();
+        assert_eq!(before, after);
     }
 
     /// No channel for the part (the identity), a channel found first and later; a root and a
