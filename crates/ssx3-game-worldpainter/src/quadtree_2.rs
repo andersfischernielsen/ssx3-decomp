@@ -11,11 +11,8 @@
 //! included). The virtual calls of `cPS2MemCard_MarkSlotsWithoutSpace` read their gcc 2.9x slot
 //! (`{i16 delta; i16; u32 fn}`) fresh before each call and forward the slot-adjusted `this`.
 //!
-//! Held: `cPS2MemCard_GetSlotName` (0x002c63f8) is not installed. It fills two guest-stack wide
-//! buffers through `UStr_FromAscii_2`/`UStr_Sprintf` and passes them on to further calls
-//! (`sp` template through three calls, `sp+0x10` number buffer through two) before a virtual call
-//! reads the gp-relative device object; the scratch ownership cannot be bounded natively without
-//! reproducing those legacy stack buffers across calls.
+//! `cPS2MemCard_GetSlotName` (0x002c63f8) is rewritten with its two private wide buffers as Rust
+//! values (the owned UTF-16 formatter) and listed in the test-only `CANDIDATES`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument lanes for callees that ignore them, scratch GPR/LO/HI leftovers, and the old
@@ -24,11 +21,12 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, Unwound, VSlot};
+use crate::call::{call_ptr, gvcall, Unwound, VSlot};
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::wprintf::{self, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1450,7 +1448,99 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x002c_6d70, a_loc_string_table_dtor, "LocStringTable_dtor"),
     (0x002c_6de0, a_loc_string_table_find, "LocStringTable_Find"),
+    (
+        0x002c_63f8,
+        a_c_ps2_mem_card_get_slot_name,
+        "cPS2MemCard_GetSlotName",
+    ),
 ];
+
+// --- cPS2MemCard_GetSlotName (0x002c63f8). -----------------------------------------------------
+
+/// `D_004A3970`: the ASCII number format (`"%d"`-like) the name is built from.
+const SLOT_NUMBER_FORMAT: u32 = 0x004a_3970;
+/// `D_004A28A8` is gp-relative (`gp - 0x848`): the application object, whose `+0x8c` field is the
+/// localisation interface the name template comes from.
+const GP_APP: u32 = 0x848;
+const APP_LOC_INTERFACE: u32 = 0x8c;
+/// The interface's vtable pointer, and its slot 4 (`{delta, fn}` at `vt + 0x20`): the string by
+/// hash lookup.
+const IFACE_VTABLE: u32 = 0x04;
+const IFACE_GET_STRING_SLOT: u32 = 4;
+/// `D_004864E8`: the name whose hash selects the localised slot-name template.
+const SLOT_NAME_KEY: u32 = 0x0048_64e8;
+
+/// The guest bytes of the NUL-terminated string at `at` (the NUL excluded).
+fn guest_ascii(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut p = at;
+    loop {
+        let b = c.lb(p) as u8;
+        if b == 0 {
+            return out;
+        }
+        out.push(b);
+        p = p.wrapping_add(1);
+    }
+}
+
+/// `GetHashValue32(const char*)` (0x317670) over the bytes up to the NUL (each byte sign-extended).
+fn hash_value_32(bytes: &[u8]) -> u32 {
+    let mut hash = 0u32;
+    for &b in bytes {
+        hash = (hash << 4).wrapping_add(b as i8 as i32 as u32);
+        let top = hash & 0xf000_0000;
+        if top != 0 {
+            hash ^= (top >> 23) ^ top;
+        }
+    }
+    hash
+}
+
+/// `void cPS2MemCard::GetSlotName(this, int n, u16* dst)` (0x2c63f8): for a slot `0 <= n < 2`,
+/// the localised template for [`SLOT_NAME_KEY`] (virtual call on the application's localisation
+/// interface with the key's hash) formatted with the slot's number `n + 1` (as text) into `dst`.
+/// For any other `n` nothing is written. The two private wide buffers of the old body (the
+/// format and the number text) are Rust values; the old body's first `UStr_FromAscii_2` and
+/// `UStr_Sprintf` also run (for nothing) when `n` is out of range, which is not observable.
+pub fn c_ps2_mem_card_get_slot_name(c: &mut Cpu, n: u64, dst: u32) -> R<()> {
+    let n = n as i64;
+    if !(0..2).contains(&n) {
+        return Ok(());
+    }
+    let format = guest_ascii(c, SLOT_NUMBER_FORMAT);
+    let number = match wprintf::ustr_sprintf_ascii_checked(
+        &format,
+        &[WArg::Int((n as u32).wrapping_add(1))],
+    ) {
+        Ok(units) => units,
+        Err(_) => {
+            let pc = c.pc;
+            c.fatal(pc, "cPS2MemCard_GetSlotName: bad slot number format");
+            return Ok(());
+        }
+    };
+    let app = c.lw(gp_addr(c, 0u32.wrapping_sub(GP_APP))) as u32;
+    let iface = c.lw(app.wrapping_add(APP_LOC_INTERFACE)) as u32;
+    let key = hash_value_32(&guest_ascii(c, SLOT_NAME_KEY));
+    let template = gvcall(c, iface, IFACE_VTABLE, IFACE_GET_STRING_SLOT, &[key])?;
+    let units = wprintf::ustr_sprintf_guest_format(c, template, &[WArg::Wide(Some(&number))]);
+    for (k, &u) in units.iter().enumerate() {
+        c.sh(dst.wrapping_add(2 * k as u32), u as u64);
+    }
+    c.sh(dst.wrapping_add(2 * units.len() as u32), 0);
+    Ok(())
+}
+
+pub fn a_c_ps2_mem_card_get_slot_name(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_ps2_mem_card_get_slot_name(c, arg64(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
+/// The authored adapters (address, adapter, name): installed by tests only until qualified.
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -2680,7 +2770,7 @@ mod tests {
         );
     }
 
-    // --- cPS2MemCard_GetSlotName (0x002c63f8) is held; see the module header. -------------------
+    // --- cPS2MemCard_GetSlotName (0x002c63f8): see `slot_name_tests` below. ---------------------
 
     // --- cPS2MemCard_v15 / v16. ----------------------------------------------------------------
 
@@ -3763,6 +3853,166 @@ mod tests {
                 c.g[A0][0] = full64(&mut r);
                 c.g[A1][0] = key;
                 c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cPS2MemCard_GetSlotName (0x002c63f8). ---------------------------------------------------
+
+    /// Own gate word, magic and fixture range inside this module's `F` range.
+    const SN_GATE: u32 = DATA + 0x3b48;
+    const SN_MAGIC: u32 = 0x5e37_0002;
+    const SN_F: u32 = F + 0x8000;
+    const SN_CONTROL: u32 = SN_F; // +0: unwind flag, +4: template pointer, +8: high garbage
+    const SN_APP: u32 = SN_F + 0x100;
+    const SN_IFACE: u32 = SN_F + 0x200;
+    const SN_VT: u32 = SN_F + 0x300;
+    const SN_DST: u32 = SN_F + 0x400;
+    const SN_TEMPLATES: u32 = SN_F + 0x800;
+    const SN_FN: u32 = 0x002c_5168;
+
+    fn put_ascii(c: &mut Cpu, at: u32, s: &str) {
+        for (i, b) in s.bytes().chain(Some(0)).enumerate() {
+            put8(c, at + i as u32, b);
+        }
+    }
+
+    fn put_wide(c: &mut Cpu, at: u32, s: &str) {
+        for (i, u) in s.encode_utf16().chain(Some(0)).enumerate() {
+            put16(c, at + 2 * i as u32, u);
+        }
+    }
+
+    fn sn_on(c: &mut Cpu) -> bool {
+        c.bus.read32(SN_GATE) == SN_MAGIC
+    }
+
+    fn sn_from_ascii(c: &mut Cpu) {
+        if !sn_on(c) {
+            return fall_back(
+                c,
+                prev_cell(sn_from_ascii),
+                ssx3_ee::s08::f_002c2540__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s08::f_002c2540__generated)
+    }
+
+    fn sn_sprintf(c: &mut Cpu) {
+        if !sn_on(c) {
+            return fall_back(
+                c,
+                prev_cell(sn_sprintf),
+                ssx3_ee::s08::f_002c26d0__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated)
+    }
+
+    fn sn_hash(c: &mut Cpu) {
+        if !sn_on(c) {
+            return fall_back(c, prev_cell(sn_hash), ssx3_ee::s10::f_00317670__generated);
+        }
+        fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
+    }
+
+    /// The interface's string lookup (vtable slot 4): answers the fixture's template pointer
+    /// (with garbage in the high word), or unwinds.
+    fn sn_lookup(c: &mut Cpu) {
+        if !sn_on(c) {
+            return fall_back(c, prev_cell(sn_lookup), ssx3_ee::s08::f_002c5168__generated);
+        }
+        fakes::fake_call(c, SN_FN);
+        let ptr = c.bus.read32(SN_CONTROL + 4) as u64;
+        let high = c.bus.read32(SN_CONTROL + 8) as u64;
+        c.g[V0][0] = high << 32 | ptr;
+        if c.bus.read32(SN_CONTROL) != 0 {
+            c.pc = UNWIND_PC;
+        }
+    }
+
+    // A void function: `v0` is not compared (no `pair!` store of it).
+    fn old_get_slot_name(c: &mut Cpu) {
+        ssx3_ee::s08::f_002c63f8__generated(c);
+    }
+
+    fn new_get_slot_name(c: &mut Cpu) {
+        a_c_ps2_mem_card_get_slot_name(c);
+    }
+
+    /// Branches: `n` in 0 and 1 (the number text, the virtual lookup with a sign-extended or
+    /// garbage-high answer, the final format over four templates incl. one without `%s`, three
+    /// number formats, the NUL store), `n` = 2, 5, -1, -2^63 and values with the low word in
+    /// range and the high word set (all skipped: nothing written), and the lookup unwinding.
+    /// The vtable delta is non-zero (positive and negative) and the lookup's `a0`/`a1` are
+    /// compared (this + delta, the key hash).
+    #[test]
+    fn c_ps2_mem_card_get_slot_name_boundary() {
+        fakes::boundary_mapped(
+            old_get_slot_name,
+            new_get_slot_name,
+            120,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, (SN_MAGIC as u64) << 32 ^ 0x002c_63f8, 0);
+                crate::difftest::elf_image(c);
+                for (slot, f) in [
+                    (
+                        addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2540),
+                        sn_from_ascii as fn(&mut Cpu),
+                    ),
+                    (addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0), sn_sprintf),
+                    (addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670), sn_hash),
+                    (addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C5168), sn_lookup),
+                ] {
+                    hook(slot, f, prev_cell(f));
+                }
+                c.bus.write32(SN_GATE, SN_MAGIC);
+                c.pc = 0x002c_63f8;
+                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+                let ns: [u64; 10] = [
+                    0,
+                    1,
+                    1,
+                    0,
+                    2,
+                    5,
+                    u64::MAX,
+                    (-2i64) as u64,
+                    0x1_0000_0000,
+                    0x8000_0000_0000_0000,
+                ];
+                let n = ns[(seed % 10) as usize];
+                let tmpl = (seed / 10) % 4;
+                let fmt = (seed / 3) % 3;
+                let unwind = seed % 17 == 16;
+                put_ascii(c, 0x004a_3970, ["%d", "%03d", "No.%d"][fmt as usize]);
+                put_ascii(c, 0x0048_64e8, "SLOT_NAME_KEY");
+                put32(c, GAME_GP.wrapping_sub(0x848), SN_APP);
+                put32(c, SN_APP + 0x8c, SN_IFACE);
+                put32(c, SN_IFACE + 4, SN_VT);
+                let delta: i16 = [0x10, -0x8, 0x40][(seed % 3) as usize];
+                put16(c, SN_VT + 0x20, delta as u16);
+                put32(c, SN_VT + 0x24, SN_FN);
+                let templates = ["Slot %s", "%s:", "Memory card slot %s!", "No number"];
+                for (i, t) in templates.iter().enumerate() {
+                    put_wide(c, SN_TEMPLATES + 0x40 * i as u32, t);
+                }
+                put32(c, SN_CONTROL, unwind as u32);
+                put32(c, SN_CONTROL + 4, SN_TEMPLATES + 0x40 * tmpl);
+                put32(
+                    c,
+                    SN_CONTROL + 8,
+                    if seed % 2 == 0 { 0 } else { 0xffff_ffff },
+                );
+                for i in 0..16u32 {
+                    put16(c, SN_DST + 2 * i, 0xaaaa);
+                }
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = n;
+                c.g[A2][0] = ((r.next_u32() as u64) << 32) | SN_DST as u64;
                 c.g[A3][0] = full64(&mut r);
             },
             fakes::kernel_map,
