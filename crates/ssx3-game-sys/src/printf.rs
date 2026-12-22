@@ -275,12 +275,7 @@ pub fn sprintf_bytes(c: &mut Cpu, format: &[u8], args: &[Arg]) -> Vec<u8> {
         halted: false,
     };
     let out = ssx3_printf::format(&loc, &format[..end], &mut source);
-    if out.overrun {
-        halt(
-            source.c,
-            "printf: a multibyte character ran past the end of the format",
-        );
-    }
+    halt_on_flags(source.c, &out);
     out.bytes
 }
 
@@ -289,6 +284,128 @@ pub fn sprintf_bytes(c: &mut Cpu, format: &[u8], args: &[Arg]) -> Vec<u8> {
 pub fn sprintf_guest_format(c: &mut Cpu, format: u32, args: &[Arg]) -> Vec<u8> {
     let bytes = cstring(c, format);
     sprintf_bytes(c, &bytes, args)
+}
+
+// --- The guest entry points: `sprintf`, `_sprintf_r`, `vsprintf`, `vsnprintf`. ----------------
+
+const OVERRUN_MSG: &str = "printf: a multibyte character ran past the end of the format";
+const DIGIT_OVERFLOW_MSG: &str =
+    "printf: the old float digit buffer (0x52ae98..) would overflow into libkernl data";
+
+/// A [`Source`] over the argument slots of a guest varargs call: first the register slots
+/// `regs` (the spilled `a2`/`a3`/`t0`..`t3` words), then 8-byte slots in guest memory from `ap`
+/// (the caller's stack argument area). `%n` stores are made at once.
+pub struct SlotVa<'c, 'r> {
+    c: &'c mut Cpu,
+    regs: &'r [u64],
+    ap: u32,
+    next: usize,
+}
+
+impl<'c, 'r> SlotVa<'c, 'r> {
+    pub fn new(c: &'c mut Cpu, regs: &'r [u64], ap: u32) -> Self {
+        Self {
+            c,
+            regs,
+            ap,
+            next: 0,
+        }
+    }
+
+    /// The next whole 64-bit slot.
+    fn slot(&mut self) -> u64 {
+        let k = self.next;
+        self.next += 1;
+        match self.regs.get(k) {
+            Some(&v) => v,
+            None => {
+                let at = self.ap.wrapping_add(8 * (k - self.regs.len()) as u32);
+                self.c.ld(at)
+            }
+        }
+    }
+}
+
+impl Source for SlotVa<'_, '_> {
+    fn int(&mut self) -> u64 {
+        self.slot()
+    }
+
+    fn double(&mut self) -> u64 {
+        self.slot()
+    }
+
+    fn string(&mut self, max: Option<usize>) -> Option<Vec<u8>> {
+        let p = self.slot() as u32;
+        read_c_string(self.c, p, max)
+    }
+
+    fn store_count(&mut self, count: u32, size: CountSize) {
+        let at = self.slot() as u32;
+        store_count_at(self.c, at, count, size);
+    }
+}
+
+/// The first `landed` bytes of `bytes` at `dest`, then the terminating NUL.
+fn write_terminated(c: &mut Cpu, dest: u32, bytes: &[u8], landed: usize) {
+    for (k, &b) in bytes[..landed].iter().enumerate() {
+        c.sb(dest.wrapping_add(k as u32), b as u64);
+    }
+    c.sb(dest.wrapping_add(landed as u32), 0);
+}
+
+/// Halt for the two engine flags that have no guest equivalent.
+fn halt_on_flags(c: &mut Cpu, out: &ssx3_printf::Formatted) {
+    if out.overrun {
+        halt(c, OVERRUN_MSG);
+    }
+    if out.digit_overflow {
+        halt(c, DIGIT_OVERFLOW_MSG);
+    }
+}
+
+/// `sprintf`, `_sprintf_r` and `vsprintf` (0x417828, 0x4177b0, 0x4186c8): format the guest
+/// string at `fmt` into `dest` (a string stream with room `INT_MAX`: the whole output, then the
+/// NUL) and return the engine's result for `v0`. The old bodies call `vfprintf` (0x41b658),
+/// which formats under the global reent, so `_sprintf_r`'s reent argument is not read. The
+/// arguments are the register slots `regs`, then the 8-byte slots at `ap` (the caller's stack
+/// arguments, or the `va_list`). Not reproduced: the guest FILE and va_list spill, `f12`..`f18`,
+/// a format or `%s` argument that aliases `dest`.
+pub fn sprintf_entry(c: &mut Cpu, dest: u32, fmt: u32, regs: &[u64], ap: u32) -> u32 {
+    let loc = locale(c);
+    let format = cstring(c, fmt);
+    let out = {
+        let mut source = SlotVa::new(c, regs, ap);
+        ssx3_printf::format(&loc, &format, &mut source)
+    };
+    halt_on_flags(c, &out);
+    write_terminated(c, dest, &out.bytes, out.bytes.len());
+    out.result
+}
+
+/// `vsnprintf` (0x418720): the engine with room `n` ([`ssx3_printf::format_bounded`]): the
+/// bytes that land, then the NUL right after them (at `dest + n` when cut); `u32::MAX` when the
+/// old engine's count exceeds `n` (compared as sign-extended words). A room above `INT_MAX`
+/// (the old stream took it as negative and copied billions of bytes) halts with a message.
+pub fn vsnprintf_entry(c: &mut Cpu, dest: u32, n: u32, fmt: u32, ap: u32) -> u32 {
+    if n > i32::MAX as u32 {
+        halt(c, "vsnprintf: a room above INT_MAX is not modelled");
+        return 0;
+    }
+    let loc = locale(c);
+    let format = cstring(c, fmt);
+    let out = {
+        let mut source = SlotVa::new(c, &[], ap);
+        ssx3_printf::format_bounded(&loc, &format, &mut source, n)
+    };
+    halt_on_flags(c, &out);
+    write_terminated(c, dest, &out.bytes, out.bytes.len());
+    let written = out.result;
+    if (n as i32 as i64 as u64) < (written as i32 as i64 as u64) {
+        u32::MAX
+    } else {
+        written
+    }
 }
 
 /// The oracle: the engine and [`GuestVa`] against the generated `sprintf` (0x417828), which runs
@@ -301,8 +418,8 @@ pub fn sprintf_guest_format(c: &mut Cpu, format: u32, args: &[Arg]) -> Vec<u8> {
 ///
 /// Compared per case: the destination bytes through the NUL, `v0` (low 32 bits and its sign
 /// extension), and all guest RAM except the stack window below `sp` (the string FILE, the
-/// frames and the va_list spill) and `vfprintf_FloatToStr`'s static digit buffer at 0x52adf0
-/// (`FTS_BUF`, written by the old body only). `%n` stores and the guard bytes after the
+/// frames and the va_list spill) and the old chain's own statics (`FloatToStr`'s digit buffer at
+/// 0x52adf0 and the two `BufferedWrite` iov blocks, see `skips`). `%n` stores and the guard bytes after the
 /// destination are compared by the RAM diff. The `_dtoa_r`/`Balloc` words the spec expected to
 /// skip are never touched: the printf float path converts with `vfprintf_FloatToStr` (soft-float
 /// `fmod`/`floor`/`*10`), not with `_dtoa_r`; if a case ever reaches them the RAM diff names the
@@ -314,9 +431,14 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::*;
 
     const SPRINTF: u32 = 0x0041_7828;
-    /// `vfprintf_FloatToStr`'s static digit buffer, and how much of it the diff leaves out.
+    /// Statics only the old chain writes, and only it reads: `vfprintf_FloatToStr`'s digit
+    /// buffer (up to the next static), and the iov blocks of `vfprintf_BufferedWrite` and
+    /// `vfiprintf_BufferedWrite` (up to `libkernl`'s word at 0x52afa0). Their count words
+    /// (0x454cd8, 0x454ce0) end at zero again and stay compared.
     const FTS_BUF: u32 = 0x0052_adf0;
-    const FTS_BUF_SKIP: u32 = 0x400;
+    const BW_VFPRINTF_IOV: u32 = 0x0052_ae98;
+    const BW_VFIPRINTF_IOV: u32 = 0x0052_af18;
+    const STATICS_END: u32 = 0x0052_afa0;
     /// Salt of this module's machines (`fakes::machine`).
     const SALT: u64 = 0x6e34_0000;
 
@@ -540,10 +662,12 @@ mod tests {
         )
     }
 
-    fn skips() -> [std::ops::Range<u32>; 2] {
+    fn skips() -> [std::ops::Range<u32>; 4] {
         [
             difftest::SP - 0x4000..difftest::SP,
-            FTS_BUF..FTS_BUF + FTS_BUF_SKIP,
+            FTS_BUF..BW_VFPRINTF_IOV,
+            BW_VFPRINTF_IOV..BW_VFIPRINTF_IOV,
+            BW_VFIPRINTF_IOV..STATICS_END,
         ]
     }
 
@@ -553,6 +677,31 @@ mod tests {
     const LARGE_OUTPUT: usize = 0x3000;
     static SKIPPED_LARGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static OVERRUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    static DIGIT_OVERFLOWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// A case the engine flagged `digit_overflow` (the old `FloatToStr` would write past its
+    /// 168-byte static buffer into libkernl data, so the twin is not comparable): counted, not
+    /// compared. It must have a float conversion with a precision or magnitude the buffer cannot
+    /// hold: a `*`, a number of at least 100 in the format, or a double of 2^49 or more.
+    fn expect_float_overflow(case: &Case, seed: u32) {
+        let has_float = case.format.iter().any(|b| b"eEfgG".contains(b));
+        let big = case.format.contains(&b'*')
+            || case
+                .format
+                .windows(3)
+                .any(|w| w.iter().all(|b| b.is_ascii_digit()))
+            || case
+                .slots
+                .iter()
+                .any(|sl| matches!(sl, Slot::Dbl(v) if (v >> 52) & 0x7ff >= 0x430));
+        assert!(
+            has_float && big,
+            "{}\ndigit_overflow without a float conversion of large precision or magnitude",
+            describe(case, seed)
+        );
+        DIGIT_OVERFLOWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 
     /// One case against the twin; the failure message has the format, the slots and both
     /// outputs, `"old vs new"`.
@@ -568,6 +717,10 @@ mod tests {
                 describe(case, seed)
             );
             OVERRUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
+        if new.digit_overflow {
+            expect_float_overflow(case, seed);
             return;
         }
         if new.bytes.len() > LARGE_OUTPUT {
@@ -1340,6 +1493,290 @@ mod tests {
                 assert_eq!((l.charset, l.mb_cur_max), (charset, mb), "name {name}");
                 assert_eq!(l.decimal_point, b".".to_vec());
                 assert!(l.thousands_sep.is_empty() && l.grouping.is_empty());
+            }
+        }
+    }
+
+    // --- The guest entry points (`_sprintf_r`, `vsprintf`, `vsnprintf`) against their twins. ---
+
+    use ssx3_ee_rt::funcs::GuestFn;
+
+    /// The argument reent of `_sprintf_r`, which the old formatter does not read.
+    const REENT2: u32 = FIX + 0x1800;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Entry {
+        SprintfR,
+        Vsprintf,
+        /// The room `n`.
+        Vsnprintf(u32),
+    }
+
+    impl Entry {
+        fn pc(self) -> u32 {
+            match self {
+                Entry::SprintfR => 0x0041_77b0,
+                Entry::Vsprintf => 0x0041_86c8,
+                Entry::Vsnprintf(_) => 0x0041_8720,
+            }
+        }
+
+        fn twin(self) -> GuestFn {
+            match self {
+                Entry::SprintfR => ssx3_ee::s15::f_004177b0__generated,
+                Entry::Vsprintf => ssx3_ee::s15::f_004186c8__generated,
+                Entry::Vsnprintf(_) => ssx3_ee::s15::f_00418720__generated,
+            }
+        }
+
+        fn adapter(self) -> GuestFn {
+            match self {
+                Entry::SprintfR => crate::stdio::a_sprintf_r,
+                Entry::Vsprintf => crate::stdio::a_vsprintf,
+                Entry::Vsnprintf(_) => crate::stdio::a_vsnprintf,
+            }
+        }
+    }
+
+    /// [`world`] plus what the entry needs: `_sprintf_r` gets its own reent and its stack
+    /// arguments from slot 5 (the fifth register slot is the last).
+    fn entry_world(case: &Case, seed: u32, entry: Entry) -> Box<Cpu> {
+        let mut c = world(case, seed);
+        if let Entry::SprintfR = entry {
+            for k in 0..0x100 {
+                c.bus.write32(REENT2 + 4 * k, 0);
+            }
+            // The old body formats under the global reent: the case's locale is there, the
+            // argument reent carries a different one that must not be read.
+            c.bus.write32(
+                REENT2 + REENT_LOCALE,
+                name_ptr(case.name + 2 + seed as usize % 3),
+            );
+            let mut words = case.words();
+            words.extend(std::iter::repeat(0).take(SPARE_SLOTS));
+            for (k, w) in words.iter().enumerate().skip(5) {
+                c.bus.write64(difftest::SP + 8 * (k as u32 - 5), *w);
+            }
+        }
+        c
+    }
+
+    fn entry_regs(c: &mut Cpu, case: &Case, entry: Entry) {
+        let words = case.words();
+        c.g[RA][0] = difftest::RA as u64;
+        c.pc = entry.pc();
+        match entry {
+            Entry::SprintfR => {
+                c.g[A0][0] = REENT2 as u64;
+                c.g[A1][0] = DEST as u64;
+                c.g[A2][0] = FORMAT as u64;
+                for (k, reg) in [A3, T0, T1, T2, T3].into_iter().enumerate() {
+                    c.g[reg][0] = words.get(k).copied().unwrap_or(0);
+                }
+            }
+            Entry::Vsprintf => {
+                c.g[A0][0] = DEST as u64;
+                c.g[A1][0] = FORMAT as u64;
+                c.g[A2][0] = ap_block() as u64;
+            }
+            Entry::Vsnprintf(n) => {
+                c.g[A0][0] = DEST as u64;
+                c.g[A1][0] = n as u64;
+                c.g[A2][0] = FORMAT as u64;
+                c.g[A3][0] = ap_block() as u64;
+            }
+        }
+    }
+
+    /// The engine's output length for the case, or `None` when the case is not comparable (a
+    /// multibyte decode past the format's end, or an output too large for the old body).
+    fn comparable_len(case: &Case, seed: u32) -> Option<usize> {
+        let mut b = world(case, seed);
+        let new = run_new(&mut b, case);
+        if new.overrun {
+            OVERRUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return None;
+        }
+        if new.digit_overflow {
+            expect_float_overflow(case, seed);
+            return None;
+        }
+        if new.bytes.len() > LARGE_OUTPUT {
+            SKIPPED_LARGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return None;
+        }
+        Some(new.bytes.len())
+    }
+
+    /// One case through one entry: the twin (the whole old chain as real code) and the typed
+    /// adapter, compared on the destination bytes through the NUL, all of `v0`, the return
+    /// address and all RAM outside the stack window and the old chain's statics (`skips`).
+    fn check_entry(case: &Case, seed: u32, entry: Entry) {
+        let mut a = entry_world(case, seed, entry);
+        entry_regs(&mut a, case, entry);
+        difftest::events::drive(&mut a, entry.twin());
+        let mut b = entry_world(case, seed, entry);
+        entry_regs(&mut b, case, entry);
+        entry.adapter()(&mut b);
+        let what = format!("{entry:?}\n{}", describe(case, seed));
+        assert_eq!(b.pc, difftest::RA, "{what}\nreturn address");
+        let (old_bytes, new_bytes) = (until_nul(&mut a, DEST), until_nul(&mut b, DEST));
+        assert!(
+            old_bytes == new_bytes,
+            "{what}\nbytes: \"{}\" vs \"{}\"",
+            esc(&old_bytes),
+            esc(&new_bytes)
+        );
+        assert!(
+            a.g[V0][0] == b.g[V0][0],
+            "{what}\nv0: {:#x} vs {:#x}",
+            a.g[V0][0],
+            b.g[V0][0]
+        );
+        let diff = ram_diff_skipping(&a, &b, &skips());
+        assert!(diff.is_empty(), "{what}\nram: {diff:#?}");
+    }
+
+    /// The rooms a `vsnprintf` case runs with: 0, 1, 2, len-1, len, len+1, len+2, half, a
+    /// random one, a large one and `INT_MAX`.
+    fn rooms(len: usize, r: &mut Rng) -> Vec<u32> {
+        let len = len as u32;
+        vec![
+            0,
+            1,
+            2,
+            len.saturating_sub(1),
+            len,
+            len + 1,
+            len + 2,
+            len / 2,
+            r.next_u32() % (len + 4),
+            1000,
+            0x7fff_ffff,
+        ]
+    }
+
+    fn run_entry_cases(cases: impl Iterator<Item = (Case, u32)>, kind: u32) {
+        let mut r = Rng(0x6e34_656e_7472_7900 ^ kind as u64);
+        for (case, seed) in cases {
+            let Some(len) = comparable_len(&case, seed) else {
+                continue;
+            };
+            match kind {
+                0 => check_entry(&case, seed, Entry::SprintfR),
+                1 => check_entry(&case, seed, Entry::Vsprintf),
+                _ => {
+                    for n in rooms(len, &mut r) {
+                        check_entry(&case, seed, Entry::Vsnprintf(n));
+                    }
+                }
+            }
+        }
+    }
+
+    fn random_cases(salt: u64, n: u32) -> impl Iterator<Item = (Case, u32)> {
+        let mut r = Rng(0x6e34_7261_6e64_0000 ^ salt);
+        (0..n).map(move |seed| (random_case(&mut r), seed))
+    }
+
+    /// `_sprintf_r`: random formats, arguments (register slots, then the stack from slot 5) and
+    /// locales; the locale comes from the argument reent.
+    #[test]
+    fn sprintf_r_matches_the_twin() {
+        run_entry_cases(random_cases(1, difftest::seed_count(2_500)), 0);
+    }
+
+    /// `vsprintf`: the same over a `va_list`, the global reent.
+    #[test]
+    fn vsprintf_matches_the_twin() {
+        run_entry_cases(random_cases(2, difftest::seed_count(2_500)), 1);
+    }
+
+    /// `vsnprintf`: the same with eleven rooms per case (see [`rooms`]).
+    #[test]
+    fn vsnprintf_matches_the_twin() {
+        run_entry_cases(random_cases(3, difftest::seed_count(2_000)), 2);
+    }
+
+    fn t(format: &'static [u8], slots: Vec<Slot>) -> (&'static [u8], Vec<Slot>) {
+        (format, slots)
+    }
+
+    /// Formats built for truncation: a string, a number, text around them, padding, floats,
+    /// `%n` before and after the room runs out, several conversions, runs after a conversion
+    /// that cut, a format that only has text, and empty ones; under the C locale and each
+    /// multibyte one; every room of [`rooms`].
+    #[test]
+    fn vsnprintf_truncation_table_matches_the_twin() {
+        let long = vec![b'q'; 40];
+        let table: Vec<(&[u8], Vec<Slot>)> = vec![
+            t(b"", vec![]),
+            t(b"abc", vec![]),
+            t(b"abcdefghij", vec![]),
+            t(b"%s", vec![s(b"hello world")]),
+            t(b"%s", vec![s(&long)]),
+            t(b"%s|", vec![s(b"hello world")]),
+            t(b"%s|tail", vec![s(b"hello world")]),
+            t(b"%d", vec![i(123456)]),
+            t(b"%d", vec![i(-5i64 as u64)]),
+            t(b"ab%dcd", vec![i(12345)]),
+            t(b"ab%dcd%d", vec![i(12345), i(6789)]),
+            t(b"%5d|", vec![i(42)]),
+            t(b"%-8d|%s", vec![i(42), s(b"xyz")]),
+            t(b"%08.3f end", vec![d(3.14159)]),
+            t(b"%e", vec![d(1.5e300)]),
+            t(b"%s%s%s", vec![s(b"aa"), s(b"bb"), s(b"cc")]),
+            t(b"%%%%%%", vec![]),
+            t(b"x%ny%d", vec![Slot::Cnt, i(77)]),
+            t(b"%d%n%s", vec![i(1000), Slot::Cnt, s(b"zzzz")]),
+            t(b"%n%n", vec![Slot::Cnt, Slot::Cnt]),
+            t(b"%sabc%d", vec![s(b"ab"), i(5)]),
+            t(b"%c%c%c%c", vec![i(65), i(66), i(67), i(68)]),
+            t(b"%", vec![]),
+            t(b"abc%", vec![]),
+            t(b"%.0s%d", vec![s(b"gone"), i(1)]),
+            t(b"%10s|", vec![s(b"pad")]),
+        ];
+        let mut r = Rng(0x6e34_7472_756e_6300);
+        let mut k = 0u32;
+        for (fmt, slots) in &table {
+            for (name, mb) in [(0, 1), (1, 1), (2, 2), (3, 2), (4, 3), (5, 1)] {
+                let case = Case::new(fmt, slots.clone()).locale(name, mb);
+                k += 1;
+                let Some(len) = comparable_len(&case, k) else {
+                    continue;
+                };
+                for n in rooms(len, &mut r) {
+                    check_entry(&case, k, Entry::Vsnprintf(n));
+                }
+            }
+        }
+    }
+
+    /// More than six varargs, so `sprintf`'s stack slots (slot 6 up) and `_sprintf_r`'s (slot 5
+    /// up) are read; `%s` and `%n` among them.
+    #[test]
+    fn entries_read_the_stack_slots() {
+        let slots = vec![
+            i(1),
+            i(2),
+            i(3),
+            i(4),
+            i(5),
+            i(6),
+            i(7),
+            s(b"seven"),
+            d(8.5),
+            Slot::Cnt,
+            i(10),
+        ];
+        let case = Case::new(b"%d %d %d %d %d %d %d %s %.1f %n %d", slots);
+        for seed in 0..4 {
+            let len = comparable_len(&case, seed).expect("comparable");
+            check_entry(&case, seed, Entry::SprintfR);
+            check_entry(&case, seed, Entry::Vsprintf);
+            for n in [0, 5, len as u32, len as u32 + 3] {
+                check_entry(&case, seed, Entry::Vsnprintf(n));
             }
         }
     }
