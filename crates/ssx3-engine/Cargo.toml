@@ -9,6 +9,7 @@ license.workspace = true
 default = ["ee-threads"]
 # Dynamic call graph of the EE code (SSX3_CALLPROF=<out>:<from>:<to>).
 callprof = ["ssx3-ee-rt/callprof"]
+census = ["ssx3-ee-rt/census"]
 # The generated EE code (guest threads run nested on the frame driver's stack).
 ee-threads = ["dep:ssx3-ee-threads", "ssx3-game/ee-threads"]
 ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game/ee-reference"]

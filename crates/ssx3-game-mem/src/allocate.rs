@@ -117,8 +117,17 @@ pub fn mem_free_internal(c: &mut Cpu, block: u64) -> Flow {
 
 fn ea_mem_alloc_named_a(c: &mut Cpu) {
     let (size, flags, extra) = (abi::arg64(c, 0), abi::arg64(c, 2), abi::arg64(c, 3));
+    let name = abi::arg64(c, 1) as u32;
     let ra = c.g[RA][0];
     if let Ok(block) = ea_mem_alloc_named(c, size, flags, extra) {
+        if ssx3_ee_rt::census::recording() {
+            let tag = if name == 0 {
+                String::new()
+            } else {
+                c.bus.read_cstr(name)
+            };
+            ssx3_ee_rt::census::alloc(block as u32, size as u32, &tag);
+        }
         c.g[V0][0] = block;
         c.g[RA][0] = ra;
         abi::ret(c);

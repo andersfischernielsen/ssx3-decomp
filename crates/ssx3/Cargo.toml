@@ -22,6 +22,7 @@ path = "src/bin/ssx3_headless.rs"
 default = ["ee-threads"]
 # Dynamic call graph of the EE code (SSX3_CALLPROF=<out>:<from>:<to>).
 callprof = ["ssx3-engine/callprof"]
+census = ["ssx3-engine/census"]
 # The generated EE code.
 ee-threads = ["ssx3-engine/ee-threads"]
 # The real generated code instead of the skeleton (differential tests, SSX3_SHADOW).

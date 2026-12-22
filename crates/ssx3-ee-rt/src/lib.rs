@@ -18,6 +18,7 @@
 //! `docs/archive/crate-split.md`.
 
 pub mod bus;
+pub mod census;
 pub mod cop2;
 pub mod cpu;
 pub mod exec;

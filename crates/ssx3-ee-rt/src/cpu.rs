@@ -309,6 +309,7 @@ impl Cpu {
     pub fn lw(&mut self, a: u32) -> u64 {
         if a < 0x0200_0000 {
             let o = (a & !3) as usize;
+            crate::census::read(o, 4);
             return sx(u32::from_le_bytes(
                 self.bus.ram[o..o + 4].try_into().unwrap(),
             ));

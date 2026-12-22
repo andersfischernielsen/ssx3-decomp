@@ -63,7 +63,7 @@ fn skeleton(rows: &[Symbol]) -> String {
             if r.slot {
                 let _ = writeln!(
                     out,
-                    "    pub fn f_{a}(c: &mut Cpu) {{ unsafe {{ OVERRIDE_{up}(c) }} }}\n    \
+                    "    pub fn f_{a}(c: &mut Cpu) {{ ssx3_ee_rt::census::enter(0x{a}); unsafe {{ OVERRIDE_{up}(c) }}; ssx3_ee_rt::census::exit(); }}\n    \
                      pub fn f_{a}__generated(c: &mut Cpu) {{ absent(c) }}\n    \
                      pub static mut OVERRIDE_{up}: fn(&mut Cpu) = f_{a}__generated;"
                 );
