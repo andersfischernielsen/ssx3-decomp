@@ -37,6 +37,7 @@ pub mod ai_8;
 pub mod ai_9;
 pub mod aianimeventmap;
 pub mod airpredictor;
+pub mod airpredictor_launch;
 pub mod computer;
 pub mod computer_10;
 pub mod computer_11;
@@ -50,9 +51,11 @@ pub mod computer_6;
 pub mod computer_7;
 pub mod computer_8;
 pub mod computer_9;
+pub mod computer_think;
 pub mod dangerman;
 pub mod focus_nodes;
 pub mod focus_update;
+mod guest_calls;
 pub mod handplantcontrol;
 pub mod handplantcontrol_10;
 pub mod handplantcontrol_11;
@@ -70,6 +73,7 @@ pub mod handplantcontrol_7;
 pub mod handplantcontrol_8;
 pub mod handplantcontrol_9;
 pub mod hud_number;
+pub mod motion_steps;
 pub mod rider;
 pub mod rider_10;
 pub mod rider_11;
@@ -99,6 +103,10 @@ pub mod rider_6;
 pub mod rider_7;
 pub mod rider_8;
 pub mod rider_9;
+pub mod rider_accessors;
+pub mod rider_frame;
+pub mod rider_roster;
+pub mod rider_transitions;
 pub mod ridermetrix;
 pub mod ridermetrix_2;
 pub mod ridermetrix_3;
@@ -138,6 +146,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         ai_9::TYPED,
         aianimeventmap::TYPED,
         airpredictor::TYPED,
+        airpredictor_launch::TYPED,
         computer::TYPED,
         computer_10::TYPED,
         computer_11::TYPED,
@@ -151,6 +160,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         computer_7::TYPED,
         computer_8::TYPED,
         computer_9::TYPED,
+        computer_think::TYPED,
         dangerman::TYPED,
         focus_nodes::TYPED,
         focus_update::TYPED,
@@ -171,6 +181,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         handplantcontrol_8::TYPED,
         handplantcontrol_9::TYPED,
         hud_number::TYPED,
+        motion_steps::TYPED,
         rider::TYPED,
         rider_10::TYPED,
         rider_11::TYPED,
@@ -200,6 +211,10 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         rider_7::TYPED,
         rider_8::TYPED,
         rider_9::TYPED,
+        rider_accessors::TYPED,
+        rider_frame::TYPED,
+        rider_roster::TYPED,
+        rider_transitions::TYPED,
         ridermetrix::TYPED,
         ridermetrix_2::TYPED,
         ridermetrix_3::TYPED,

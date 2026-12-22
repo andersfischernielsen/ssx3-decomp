@@ -105,15 +105,15 @@ const NASH_EMITTER_COUNT: u32 = 0x78b4;
 const NASH_EMITTERS: u32 = 0x78b8;
 const NASH_LIGHT_COUNT: u32 = 0x7bc0;
 const NASH_LIGHTS: u32 = 0x7bc4;
-const NASH_SECTION_HOLDER: u32 = 0x90;
+pub(crate) const NASH_SECTION_HOLDER: u32 = 0x90;
 const NASH_PATCH_COUNT: u32 = 0x50a8;
 const NASH_PATCHES: u32 = 0x50ac;
 const NASH_INSTANCE_FLUSH: u32 = 0x50a4;
 const NASH_PATCH_FLUSH: u32 = 0x78b0;
 /// A visible/node pair: source pointer at +0, clip/frustum word at +4, `8` bytes apart.
-const PAIR_NODE: u32 = 0x00;
-const PAIR_CLIP: u32 = 0x04;
-const PAIR_SIZE: u32 = 0x08;
+pub(crate) const PAIR_NODE: u32 = 0x00;
+pub(crate) const PAIR_CLIP: u32 = 0x04;
+pub(crate) const PAIR_SIZE: u32 = 0x08;
 /// A world node: patch list head at +0x24, effect list head at +0x28.
 const NODE_PATCHES: u32 = 0x24;
 const NODE_EFFECTS: u32 = 0x28;
@@ -131,6 +131,10 @@ const PATCH_LOGICAL: u32 = 0x156;
 /// (`0x18` bytes) state at +0x3f0.
 const SECTION_STATE: u32 = 0x24;
 const LOGICAL_STATE: u32 = 0x3f0;
+const SECTION_ACTIVE: u32 = 6;
+const LOGICAL_ACTIVE: u32 = 3;
+const LOGICAL_STRIDE: u32 = 0x18;
+
 /// An item (8 bytes): model at +0, argument at +4; the model's node list head is at +0x28.
 const ITEM_MODEL: u32 = 0x00;
 const ITEM_ARG: u32 = 0x04;
@@ -141,7 +145,7 @@ const MODEL_NODE_HEAD: u32 = 0x28;
 const LIST_SRC: u32 = 0x00;
 const LIST_FRUSTUM: u32 = 0x04;
 const LIST_SIZE: u32 = 0x08;
-const SRC_INSTANCE_HEAD: u32 = 0x20;
+pub(crate) const SRC_INSTANCE_HEAD: u32 = 0x20;
 const SRC_PATCH_HEAD: u32 = 0x24;
 
 /// `Nash_ClassifyEffect` node box (`boxMin` at +0x68, `boxMax` at +0x74) and sphere at +0x50.
@@ -174,13 +178,29 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+/// Patches reject negative logical ids before this check. Instances use the
+/// signed offset and can also bypass both checks with section 0xff.
+pub(crate) fn section_active(
+    c: &mut Cpu,
+    tables: u32,
+    section: u32,
+    logical: impl FnOnce(&mut Cpu) -> i32,
+) -> bool {
+    let entry = tables.wrapping_add(section << 3);
+    if c.bus.read32(entry.wrapping_add(SECTION_STATE)) != SECTION_ACTIVE {
+        return false;
+    }
+    let logical_entry = tables.wrapping_add((logical(c) as u32).wrapping_mul(LOGICAL_STRIDE));
+    c.bus.read32(logical_entry.wrapping_add(LOGICAL_STATE)) == LOGICAL_ACTIVE
+}
+
 #[inline]
-fn write_vi(c: &mut Cpu, id: u32, v: u32) {
+pub(crate) fn write_vi(c: &mut Cpu, id: u32, v: u32) {
     c.bus.plat.write_ctrl(id, v);
 }
 
 #[inline]
-fn read_vi(c: &mut Cpu, id: u32) -> u32 {
+pub(crate) fn read_vi(c: &mut Cpu, id: u32) -> u32 {
     c.bus.plat.read_ctrl(id)
 }
 
@@ -319,14 +339,7 @@ pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
                 let clipped = c.lw(pair.wrapping_add(PAIR_CLIP));
                 let active = if logical >= 0 {
                     let section = c.lbu((patch as u32).wrapping_add(PATCH_SECTION)) as u32;
-                    let section_entry = tables.wrapping_add(section.wrapping_shl(3));
-                    if (c.lw(section_entry.wrapping_add(SECTION_STATE)) as u32) == 6 {
-                        let logical_entry =
-                            tables.wrapping_add((logical as u32).wrapping_mul(0x18));
-                        (c.lw(logical_entry.wrapping_add(LOGICAL_STATE)) as u32) == 3
-                    } else {
-                        false
-                    }
+                    section_active(c, tables, section, |_| logical as i32)
                 } else {
                     false
                 };

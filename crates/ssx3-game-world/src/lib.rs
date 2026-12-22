@@ -16,6 +16,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod streamman;
 pub mod world;
+pub mod world_queries;
 pub mod worldcache;
 pub mod worldcache_2;
 pub mod worldcache_3;
@@ -41,6 +42,7 @@ pub mod wscriptcache_9;
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
+        world_queries::TYPED,
         streamman::TYPED,
         world::TYPED,
         worldcache::TYPED,
