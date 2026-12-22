@@ -13,8 +13,9 @@
 //!
 //! Left legacy (reasons in `target/gate/native/n18/festatesmisc_7/report.txt`): the functions that
 //! keep a buffer a callee wrote on the old stack across several calls (the memory-card message
-//! functions, `StartProfileSearch`, the bragging-rights `Init` and `v31`, `OVScreenPDATemplate_
-//! Init`) and `GameStatePreRaceLoad_Update` (not attempted: budget).
+//! functions, `StartProfileSearch`, the bragging-rights `Init` and `v31`) and
+//! `GameStatePreRaceLoad_Update` (not attempted: budget). `OVScreenPDATemplate_Init` is typed
+//! on the owned UTF-16 formatter (n37).
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
 //! are listed in the test-only `CANDIDATES`.
@@ -25,6 +26,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -2351,6 +2353,62 @@ value_adapter!(
     a3 = 3
 );
 
+/// `OVScreenPDATemplate_Init(this)` (0x20a778): open the template's two pictures (the first is
+/// kept at `+0x40` and shown at frame 0, the second shown at frame 1), then label the first
+/// picture's text row: the localised format of the row's text id, filled with
+/// `-10 - (counter / 3600) % 15` and `0x43`, set as the row's wide string.
+///
+/// The old body formatted into a 48-unit buffer on its own stack frame; the formatted text is a
+/// Rust value here, handed to the owned `UIText_SetWideString`.
+pub fn ov_screen_pda_template_init(c: &mut Cpu, this: u64) -> R<()> {
+    wr(c, this, 0xc, 0x29);
+    for (name, frame, keep) in [
+        (la(0x0047_0000, 0x1a10), 0u64, true),
+        (la(0x004a_0000, 0x2718), 1, false),
+    ] {
+        let engine = rd(c, this, ENGINE);
+        let hash = call(c, STR_HASH, &[name as u64])?;
+        let screen = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
+        if keep {
+            wr(c, this, SCREEN, screen);
+        }
+        if screen != 0 {
+            call(c, START_SCREEN, &[screen, 0, frame])?;
+        }
+    }
+    let hash = call(c, STR_HASH, &[la(0x0047_0000, 0x1a20) as u64])?;
+    let root = rd(c, this, SCREEN);
+    let text = call(c, FIND_OBJECT, &[root, hash])?;
+    if text == 0 {
+        return Ok(());
+    }
+    let key = rd(c, text, 0xb0);
+    let locale = {
+        let app = gp_word(c, GP_APP);
+        rd(c, app, 0x8c)
+    };
+    let format = vcall(c, locale, 4, 0x20, &[key])?;
+    if format == 0 {
+        return Ok(());
+    }
+    let app = gp_word(c, GP_APP);
+    let counter = rd(c, app, 0x1c) as u32 as i32;
+    let hours = counter.wrapping_div(0xe10);
+    let a2 = (-10i32).wrapping_sub(hours.wrapping_rem(15)) as u32;
+    let units = ustr_sprintf_guest_format(c, format as u32, &[WArg::Int(a2), WArg::Int(0x43)]);
+    crate::ui_runtime_support::ui_text_set_wide_string(c, text, &units)
+}
+
+/// The thin adapter: `a0` is `this`, nothing is returned (`v0` stays whatever it was).
+pub fn ov_screen_pda_template_init_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    if ov_screen_pda_template_init(c, this).is_ok() {
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Candidates.
 
@@ -2600,6 +2658,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0028_9bb8,
         audio_system_resume_game_audio_a,
         "SSXAudioSystem_ResumeGameAudio",
+    ),
+    (
+        0x0020_a778,
+        ov_screen_pda_template_init_a,
+        "OVScreenPDATemplate_Init",
     ),
 ];
 
@@ -2896,6 +2959,16 @@ mod tests {
     const SEED: u32 = DATA + 0x5408;
     const RESULT: u32 = DATA + 0x5410;
     const NULL_OK: u32 = DATA + 0x5414;
+    /// Nonzero in the `OVScreenPDATemplate_Init` fixture: the string callees run on real text.
+    const PDA_REAL: u32 = DATA + 0x5418;
+    /// The localised format the fixture's locale call answers (a whole register).
+    const PDA_FORMAT_WORD: u32 = DATA + 0x5420;
+    /// Five wide format strings, `0x100` bytes apart.
+    const PDA_FORMATS: u32 = DATA + 0x1_0000;
+    /// Sixteen `0x100`-byte text allocations the allocator fake hands out.
+    const PDA_ALLOC: u32 = DATA + 0x1_1000;
+    /// The locale object's virtual call at table offset `0x20` (the generic table's entry 4).
+    const LOCALE_GET_TARGET: u32 = fakes::FAKE + 0x10 * 4;
     const JOURNAL: u32 = DATA + 0x6000;
     const SCRATCH: u32 = DATA + 0x8800;
     /// The generic vtable: every 8-byte entry is `{ i16 delta; i16; u32 fake target }`.
@@ -3768,6 +3841,17 @@ mod tests {
                 return;
             }
         }
+        // The wide-string length of the real text the typed side measures in Rust.
+        if target == WSTRLEN && c.bus.read32(PDA_REAL) != 0 {
+            let text = a0 as u32;
+            let mut length = 0u32;
+            while c.lhu(text.wrapping_add(2 * length)) != 0 {
+                length += 1;
+            }
+            c.g[V0][0] = length as u64;
+            c.pc = c.g[RA][0] as u32;
+            return;
+        }
         let n = c.bus.read32(COUNT);
         assert!(n < 128, "unbounded fixture");
         c.bus.write32(COUNT, n + 1);
@@ -3806,6 +3890,12 @@ mod tests {
             UI_FIND_TEXT_ENTRY => answer = ENTRY_OBJ as u64,
             PEAK_RECORD | PEAK_RECORD_ITEM => answer = RECORD_OBJ as u64,
             NETFE_CREATE_POPUP | MEM_ALLOC_NAMED => answer = POPUP_OBJ as u64,
+            MEM_ALLOC_ALIGNED if c.bus.read32(PDA_REAL) != 0 => {
+                answer = (PDA_ALLOC + 0x100 * (n % 16)) as u64
+            }
+            LOCALE_GET_TARGET if c.bus.read32(PDA_REAL) != 0 => {
+                answer = c.bus.read64(PDA_FORMAT_WORD)
+            }
             MEM_ALLOC_ALIGNED => answer = SCRATCH as u64,
             WSTRLEN => answer = [0, 1, 2, 5, u64::MAX - 7, 3][answer as usize % 6],
             TROPHY_COUNT_ENTRIES => {
@@ -3879,8 +3969,14 @@ mod tests {
         let mut rng = fakes::machine(c, seed, 0x4e31_3807_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
         install_fakes();
+        fakes::hook(
+            addr_of_mut!(ee::s08::OVERRIDE_002C26D0),
+            fake_002c26d0,
+            fakes::prev_cell(fake_002c26d0),
+        );
         c.hooks.miss = fake_miss;
         c.bus.write32(GATE, MAGIC);
+        c.bus.write32(PDA_REAL, 0);
         c.pc = entry;
         c.bus.write32(COUNT, 0);
         c.bus.write32(SEED, seed);
@@ -4028,6 +4124,7 @@ mod tests {
                 c.bus.write32(gp_addr(-0x9e4), slot);
                 c.bus.write32(NULL_OK, 1);
             }
+            0x0020_a778 => setup_pda_init(c, &mut rng, seed),
             0x0021_ca88 | 0x0021_caa8 => {}
             0x0028_9bb8 => {
                 regs[0] = wide(AUDIO_SYS, seed);
@@ -4329,6 +4426,92 @@ mod tests {
             }
             _ => {}
         }
+    }
+
+    /// `UStr_Sprintf` (0x2c26d0) on the old side: the real generated formatter, folded (its
+    /// whole call subtree is internal to the typed side's owned formatter). The gated fakes step
+    /// aside while it runs, so every callee inside is real code.
+    fn fake_002c26d0(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_002c26d0),
+                ee::s08::f_002c26d0__generated,
+            );
+        }
+        c.bus.write32(GATE, 0);
+        fakes::fold(c, ee::s08::f_002c26d0__generated);
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    /// `OVScreenPDATemplate_Init`: the pictures and text row the body reaches, the locale's
+    /// format (none, one of five, wide-register garbage above a valid pointer, a nonzero
+    /// register whose low word is zero), the world counter around the `/ 3600 % 15` edges, and
+    /// text widgets with empty text storage (the setter's callees run on real text).
+    fn setup_pda_init(c: &mut Cpu, rng: &mut difftest::Rng, seed: u32) {
+        c.bus.write32(PDA_REAL, 1);
+        c.bus.write32(NULL_OK, seed % 2);
+        let formats = ["%d/%d", "%d", "plain", "%4d|%-4d|", "%u:%x"];
+        for (k, text) in formats.iter().enumerate() {
+            let base = PDA_FORMATS + 0x100 * k as u32;
+            for (i, unit) in text.encode_utf16().chain(std::iter::once(0)).enumerate() {
+                c.bus.write16(base + 2 * i as u32, unit);
+            }
+        }
+        let format = match seed % 8 {
+            0 => 0,
+            k @ 1..=5 => (PDA_FORMATS + 0x100 * (k - 1)) as u64,
+            6 => wide(PDA_FORMATS, seed / 8),
+            _ => 0x1_0000_0000,
+        };
+        c.bus.write64(PDA_FORMAT_WORD, format);
+        let counter = match (seed / 8) % 12 {
+            0 => 0,
+            1 => 3599,
+            2 => 3600,
+            3 => 3600 * 14,
+            4 => 3600 * 15,
+            5 => 3600 * 16 + 7,
+            6 => u32::MAX,
+            7 => 0x8000_0000,
+            8 => 0x7fff_ffff,
+            9 => (-3600i32 * 14) as u32,
+            _ => rng.next_u32(),
+        };
+        c.bus.write32(APP_OBJ + 0x1c, counter);
+        for k in 0..16 {
+            let text = widget(k);
+            for field in [0xa8u32, 0xac, 0xb4, 0xb8] {
+                c.bus.write32(text + field, 0);
+            }
+        }
+    }
+
+    /// The map of the `OVScreenPDATemplate_Init` test: the owned setter does its length, copy
+    /// and internal entry in Rust.
+    fn pda_keep(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x003a_0e90 | 0x003a_0eb0 | WSTRLEN | 0x003d_be20 | 0x003d_be40 | 0x002c_26d0 => {
+                fakes::Map::Drop(0)
+            }
+            _ => keep(c, call),
+        }
+    }
+
+    // The text row is missing or found, the format absent or one of five, the counter walks the
+    // quotient/remainder edges (negative and wrapping included), a screen creation fails on some
+    // seeds, calls unwind from seed 12 on; the old formatter runs for real and its text and the
+    // setter's allocations are compared byte for byte in RAM.
+    #[test]
+    fn ov_screen_pda_template_init_boundary() {
+        fakes::boundary_mapped(
+            ee::s05::f_0020a778__generated,
+            ov_screen_pda_template_init_a,
+            128,
+            &|c, seed| setup(c, seed, 0x0020_a778),
+            pda_keep,
+            &[],
+        );
     }
 
     macro_rules! boundary_test {

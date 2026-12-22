@@ -643,4 +643,19 @@ kernel services the function no longer uses, and anything uncertain.
 - **Read an entry's output by its returned end, not up to the first NUL.** A formatter can write NUL units inside its
   text; comparing `until_nul` on both sides hides or invents differences. Use the end address (`v0`) the old body
   returns.
+- **A typed body zeroes the argument lanes it does not pass.** The oracle accepts a typed lane that is zero past the
+  last real argument (the old value goes to the audit), but a stale typed lane must equal the old one, and in a typed
+  body it never will: the old residue came from register-level code the typed side no longer runs. A file-local `call`
+  that forwards lanes on purpose (for callees that read a forwarded `a3`) is no reason to leave a new body's lanes
+  stale; give the new body a zeroing call and keep forwarding only where the callee's body reads the lane.
+- **Owned text setters on the old side.** When the typed side uses `ui_text_set_wide_string` or `text_support`'s
+  setters, run the old setter chain real and drop its records: `UIText_SetWideString` 0x3a0e90, its internal 0x3a0eb0,
+  the UTF-16 length/copy/compare helpers 0x3dbca0/0x3dbe20/0x3dbe40, and for `UIText_SetString` 0x3a0c50 with
+  0x3a0c70/0x397ad8. Their outer virtual calls (dirty/style slots, `FreeText`, allocate, `CountLines`) stay compared.
+- **The owned UTF-16 formatter halts where the old one read garbage.** An int passed where the format has `%s` (or a
+  missing argument) halts with a message. Before installing a caller that formats a localised line, read the key's
+  English text in the AMER `.LOC` files on the ISO (`DATA/LOCALE/`) and check the conversions against the arguments.
+- **Orchestrator: diff the audit against the base.** A whole-unit audit also lists pairs older clusters closed. Stash
+  the cluster's crate changes, run the same units' strict tests with a second audit file, restore, and review only the
+  pairs the cluster added.
 

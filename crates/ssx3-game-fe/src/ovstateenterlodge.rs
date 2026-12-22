@@ -5,10 +5,14 @@
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::text_support::{set_string, set_string_bytes};
+use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{self, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -278,11 +282,248 @@ pub fn top_times_widget_created(c: &mut Cpu, widget: u64, globals: u32) -> Flow 
 
 // 0x1f7f08 remains legacy: sprintf (0x417828) formats 0x4a2440/2428/2430/2438
 // into the names consumed by PlayObjectAnim (0x20a6f0, animation 0x46e4e8).
-// 0x1f7958 remains legacy: wide copy/conversion/formatting at
-// 0x2c2508/2c2540/2c26d0 feeds SetWide (0x3a0e90); sprintf (0x417828) feeds
-// Hash/FindObject (0x317670/39d860) and SetAscii (0x3a0c50).
-// These producer-consumer chains lack complete owned composition here. A guest
-// scratch buffer or fake-only formatter would not be a native conversion.
+
+const TT_SCREEN: u32 = 0x0046_f510;
+const TT_BACKDROP: u32 = 0x0046_e378;
+const TT_TITLE_WIDGET: u32 = 0x0046_f530;
+/// `.rodata` ASCII formats (`%S - Jam`, `%S - %s`) and the caption keys per mode.
+const TT_FORMAT_JAM: u32 = 0x0046_f520;
+const TT_FORMAT_NAMED: u32 = 0x004a_2400;
+const TT_CAPTION_RACE: u32 = 0x0046_e548;
+const TT_CAPTION_SLOPE: u32 = 0x0046_e398;
+const TT_CAPTION_BIG_AIR: u32 = 0x0046_e3a8;
+const TT_CAPTION_PIPE: u32 = 0x0046_e3c0;
+const TT_TIME: u32 = 0x004a_2408;
+const TT_POINTS: u32 = 0x004a_2410;
+const TT_TOP5_RECORD: u32 = 0x0046_f540;
+const TT_TOP5_SCORES: u32 = 0x0046_f550;
+const TT_HELP_1: u32 = 0x0046_e9f8;
+const TT_HELP_2: u32 = 0x0046_e9e8;
+const TT_SHOWN: [u32; 3] = [0x004a_2418, 0x004a_2420, 0x004a_2090];
+const TT_NAME_FORMAT: u32 = 0x004a_2428;
+const TT_WITH_FORMAT: u32 = 0x004a_2430;
+const TT_TIME_FORMAT: u32 = 0x004a_2438;
+const TT_INT_FORMAT: u32 = 0x004a_2138;
+/// The game-mode block: event kind (`+0x4a`) and board mode (`+0x48`), signed bytes.
+const TT_GAME_MODE: u32 = 0x0053_5bc8;
+const TT_EVENT: u32 = 0x4a;
+const TT_BOARD: u32 = 0x48;
+const FE_EVENT_NAME_TEXT: u32 = 0x001f_d190;
+const RACE_NAME: u32 = 0x0014_4bf0;
+const STAT_NAME: u32 = 0x0015_5208;
+const STAT_WITH: u32 = 0x0015_5190;
+const STAT_TIME: u32 = 0x0015_5130;
+const TIME_FORMAT_TEXT: u32 = 0x0020_a1a8;
+const HIDE_OBJECT: u32 = 0x0039_e8b8;
+const SHOW_OBJECT: u32 = 0x0039_e948;
+const AUDIO_PLAY: u32 = 0x0029_4f78;
+const LOC_INTERFACE: u32 = 0x8c;
+const LOC_VTABLE: u32 = 0x04;
+const LOC_GET_STRING: u32 = 0x20;
+
+/// The bytes of the NUL-terminated string at `at` (the NUL excluded).
+fn guest_bytes(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut p = at;
+    loop {
+        let b = c.lbu(p) as u8;
+        if b == 0 {
+            return out;
+        }
+        out.push(b);
+        p = p.wrapping_add(1);
+    }
+}
+
+/// The UTF-16 units of the NUL-terminated string at `at` (the NUL excluded).
+fn guest_units(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut out = Vec::new();
+    let mut p = at;
+    loop {
+        let u = c.lhu(p) as u16;
+        if u == 0 {
+            return out;
+        }
+        out.push(u);
+        p = p.wrapping_add(2);
+    }
+}
+
+/// The wide text `UStr_Sprintf` builds from an ASCII format (`UStr_FromAscii_2` then the
+/// formatter); a fault halts the machine and gives nothing.
+fn wide_format(c: &mut Cpu, format: u32, args: &[WArg]) -> Option<Vec<u16>> {
+    let bytes = guest_bytes(c, format);
+    match wprintf::ustr_sprintf_ascii_checked(&bytes, args) {
+        Ok(units) => Some(units),
+        Err(_) => {
+            let pc = c.pc;
+            c.fatal(pc, "OVScreenTopTimes_Init: bad caption format");
+            None
+        }
+    }
+}
+
+/// The ASCII name `RACE_NAME` (0x144bf0) answers for the race interface (`None` for a null
+/// pointer).
+fn race_name(c: &mut Cpu, race: u64) -> R<Option<Vec<u8>>> {
+    // 0x144bf0 reads none of its arguments (the old lanes held leftovers of the folded
+    // `UStr_FromAscii_2`/`StrHash`); the lanes are written as zero.
+    let pointer = call(c, RACE_NAME, &[race, 0, 0, 0])? as u32;
+    Ok(if pointer == 0 {
+        None
+    } else {
+        Some(guest_bytes(c, pointer))
+    })
+}
+
+/// `StrHash`'s result as the register value it leaves.
+fn hash_of(bytes: &[u8]) -> u64 {
+    sx(str_hash_bytes(bytes))
+}
+
+/// The localised caption for `key` (a constant `.rodata` name): the application's localisation
+/// interface, virtual slot 4, with the key's hash.
+/// `call` with every unpassed argument lane (a0..a3, t0..t3) written as zero: for callees that
+/// read only the lanes passed (the old leftovers came from register-level code no longer run).
+fn call_zeroed(c: &mut Cpu, target: u32, arguments: &[u64]) -> R<u64> {
+    assert!(arguments.len() <= 8);
+    for index in 0..8 {
+        c.g[A0 + index][0] = arguments.get(index).copied().unwrap_or(0);
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+fn localized_caption(c: &mut Cpu, globals: u32, key: u32) -> R<u64> {
+    let app = c.lw(global(globals, APP)) as u32;
+    let interface = c.lw(app.wrapping_add(LOC_INTERFACE)) as u32;
+    let table = c.lw(interface.wrapping_add(LOC_VTABLE)) as u32;
+    let delta = c.lh(table.wrapping_add(LOC_GET_STRING)) as u32;
+    let this = sx(interface.wrapping_add(delta));
+    let hash = call_zeroed(c, HASH, &[key as u64])?;
+    let function = c.lw(table.wrapping_add(LOC_GET_STRING + 4)) as u32;
+    call(c, function, &[this, hash])
+}
+
+/// `OVScreenTopTimes_Init` (0x1f7958): the top-times screens, the caption, the five name, "with"
+/// and time rows of the best-times board. The private wide and ASCII scratch buffers of the old
+/// body are Rust values; calls to code that is still register-level keep their order and lanes.
+pub fn top_times_init(c: &mut Cpu, this: u64, globals: u32) -> Flow {
+    c.sw(field(this, BUSY), 0);
+    let engine = c.lw(field(this, ENGINE));
+    let hash = call_zeroed(c, HASH, &[TT_SCREEN as u64])?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
+    c.sw(field(this, SCREEN), screen);
+    if screen != 0 {
+        call_zeroed(c, PLAY_FRAME, &[screen, 0, 0])?;
+    }
+    // The backdrop screen is created and played but its handle is not stored.
+    let engine = c.lw(field(this, ENGINE));
+    let hash = call_zeroed(c, HASH, &[TT_BACKDROP as u64])?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
+    if screen != 0 {
+        call_zeroed(c, PLAY_FRAME, &[screen, 0, 0])?;
+    }
+    let mut full = true;
+    call(c, OVERLAY_INIT, &[this])?;
+    let backend = call_zeroed(c, GET_BE, &[])?;
+    let race = call(c, GET_INTERFACE, &[backend, 0])?;
+    let backend = call_zeroed(c, GET_BE, &[])?;
+    let stats = call(c, GET_INTERFACE, &[backend, 8])?;
+    let event = c.lb(TT_GAME_MODE + TT_EVENT) as i64;
+    let mode = c.lb(TT_GAME_MODE + TT_BOARD) as i64 as u64;
+    let caption = if event == 5 {
+        let who = race_name(c, race)?;
+        wide_format(c, TT_FORMAT_JAM, &[WArg::Ascii(who.as_deref())])
+    } else if (6..12).contains(&event) {
+        let name = call_zeroed(c, FE_EVENT_NAME_TEXT, &[event as u64, mode])?;
+        Some(guest_units(c, name as u32))
+    } else {
+        let name = match mode {
+            0 | 5 => localized_caption(c, globals, TT_CAPTION_RACE)?,
+            1 => localized_caption(c, globals, TT_CAPTION_SLOPE)?,
+            2 => localized_caption(c, globals, TT_CAPTION_BIG_AIR)?,
+            3 => localized_caption(c, globals, TT_CAPTION_PIPE)?,
+            _ => 0,
+        };
+        let who = race_name(c, race)?;
+        let name = if name as u32 == 0 {
+            None
+        } else {
+            Some(guest_units(c, name as u32))
+        };
+        wide_format(
+            c,
+            TT_FORMAT_NAMED,
+            &[WArg::Ascii(who.as_deref()), WArg::Wide(name.as_deref())],
+        )
+    };
+    let Some(caption) = caption else {
+        return Ok(());
+    };
+    let hash = call_zeroed(c, HASH, &[TT_TITLE_WIDGET as u64])?;
+    let screen = c.lw(field(this, SCREEN));
+    let title = call_zeroed(c, FIND_OBJECT, &[screen, hash])?;
+    crate::ui_runtime_support::ui_text_set_wide_string(c, title, &caption)?;
+    // The mode byte is read again after the caption call.
+    let show_first = matches!(c.lb(TT_GAME_MODE + TT_BOARD) as i64, 0 | 5);
+    let rows = [
+        (TT_TIME, TT_POINTS),
+        (TT_TOP5_RECORD, TT_TOP5_SCORES),
+        (TT_HELP_1, TT_HELP_2),
+    ];
+    for (a, b) in rows {
+        if show_first {
+            call_zeroed(c, SHOW_OBJECT, &[this, a as u64])?;
+            call_zeroed(c, HIDE_OBJECT, &[this, b as u64])?;
+        } else {
+            call_zeroed(c, HIDE_OBJECT, &[this, a as u64])?;
+            call_zeroed(c, SHOW_OBJECT, &[this, b as u64])?;
+        }
+    }
+    if !show_first {
+        full = false;
+    }
+    for name in TT_SHOWN {
+        call_zeroed(c, SHOW_OBJECT, &[this, name as u64])?;
+    }
+    if c.lw(global(globals, ONLINE)) != 0 {
+        call_zeroed(c, HIDE_OBJECT, &[this, TT_HELP_1 as u64])?;
+        call_zeroed(c, HIDE_OBJECT, &[this, TT_HELP_2 as u64])?;
+    }
+    for row in 1..6u32 {
+        let index = sx(row - 1);
+        let name = sprintf_guest_format(c, TT_NAME_FORMAT, &[Arg::Int(row as u64)]);
+        let text = find_row_text(c, this, &name)?;
+        let value = call_zeroed(c, STAT_NAME, &[stats, index])?;
+        set_string(c, text, value)?;
+        let name = sprintf_guest_format(c, TT_WITH_FORMAT, &[Arg::Int(row as u64)]);
+        let text = find_row_text(c, this, &name)?;
+        let value = call_zeroed(c, STAT_WITH, &[stats, index])?;
+        set_string(c, text, value)?;
+        let name = sprintf_guest_format(c, TT_TIME_FORMAT, &[Arg::Int(row as u64)]);
+        let text = find_row_text(c, this, &name)?;
+        let time = call_zeroed(c, STAT_TIME, &[stats, index])?;
+        let line = if full {
+            let format = call_zeroed(c, TIME_FORMAT_TEXT, &[time])?;
+            sprintf_guest_format(c, format as u32, &[])
+        } else {
+            sprintf_guest_format(c, TT_INT_FORMAT, &[Arg::Int(time)])
+        };
+        set_string_bytes(c, text, &line)?;
+    }
+    let audio = call_zeroed(c, GET_AUDIO, &[])?;
+    call_zeroed(c, AUDIO_PLAY, &[audio, 0xe])?;
+    Ok(())
+}
+
+/// `UIScreen_FindObject(this.screen, StrHash(name))` for a row name the code formatted itself:
+/// the hash is a pure function of the bytes, the screen word is read after it.
+fn find_row_text(c: &mut Cpu, this: u64, name: &[u8]) -> R<u64> {
+    let hash = hash_of(name);
+    let screen = c.lw(field(this, SCREEN));
+    call_zeroed(c, FIND_OBJECT, &[screen, hash])
+}
 
 pub fn top_times_notify(notification: u64) -> u32 {
     if notification == 6 {
@@ -659,6 +900,7 @@ widget_adapter!(bc_fail_widget_created_a, bc_fail_widget_created);
 global_adapter!(bc_start_pop_event_arg_a, bc_start_pop_event_arg);
 global_adapter!(bc_fail_pop_event_arg_a, bc_fail_pop_event_arg);
 global_adapter!(overlay_shutdown_a, overlay_shutdown);
+global_adapter!(top_times_init_a, top_times_init);
 notify_adapter!(enter_lodge_notify_a, enter_lodge_notify);
 notify_adapter!(bc_start_notify_a, bc_start_notify);
 notify_adapter!(bc_fail_notify_a, bc_fail_notify);
@@ -824,6 +1066,7 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         enter_lodge_action_a,
         "OVScreenEnterLodge_OnWidgetAction",
     ),
+    (0x001f_7958, top_times_init_a, "OVScreenTopTimes_Init"),
 ];
 
 #[cfg(test)]
@@ -2204,4 +2447,578 @@ mod tests {
             },
         );
     }
+}
+
+/// Boundary test of `OVScreenTopTimes_Init` (n37 writer H). The old side is the generated twin
+/// running the real `StrHash`, `sprintf`, `UStr_FromAscii_2`/`UStr_Sprintf`/`UStr_Copy`,
+/// `UIState_HideObject`/`ShowObject`, `UIText_SetString` and `UIText_SetWideString` chains; the
+/// typed side folds the producers whose output is a private buffer into Rust values. The map
+/// drops exactly the records of those folded producers (the wide setter's entry, the string
+/// setter and the text chain's internal callees); everything else (screens, interfaces, the
+/// stat getters, the localisation lookup, list walks, widget callbacks) stays compared.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod n37_top_times {
+    use super::*;
+    use crate::difftest::{self, fakes, DATA};
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
+    use std::ptr::addr_of_mut;
+    use std::sync::atomic::AtomicUsize;
+
+    const SPRINTF: u32 = 0x0041_7828;
+    const FREE_TEXT: u32 = 0x003a_0b38;
+    const COUNT_LINES: u32 = 0x003a_0b90;
+    const ALLOCATE: u32 = 0x0031_7e30;
+    const FREE: u32 = 0x0031_7e98;
+    const ASCII_LENGTH: u32 = 0x0041_6810;
+    const SET_ASCII: u32 = 0x003a_0c70;
+    const ASCII_TO_WIDE: u32 = 0x0039_7ad8;
+    const SET_WIDE_STRING: u32 = 0x003a_0eb0;
+    const WIDE_LENGTH: u32 = 0x003d_bca0;
+    const WIDE_COPY: u32 = 0x003d_be20;
+    const WIDE_NCOPY: u32 = 0x003d_be40;
+    const LIST_FIRST: u32 = 0x0039_7840;
+    const SET_STRING: u32 = 0x003a_0c50;
+    const SET_WIDE_FN: u32 = 0x003a_0e90;
+    const FROM_ASCII: u32 = 0x002c_2540;
+    const USPRINTF: u32 = 0x002c_26d0;
+    const UCOPY: u32 = 0x002c_2508;
+    const LOC_FN: u32 = 0x002c_5168;
+
+    // This module's private range, gate word and magic.
+    const BASE: u32 = DATA + 0x91_0000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x6e37_0e01;
+    const SEED: u32 = BASE + 8;
+    const COUNT: u32 = BASE + 0x0c;
+    const UNWIND_AT: u32 = BASE + 0x10;
+    const ALLOCATED: u32 = BASE + 0x14;
+    const STATE: u32 = BASE + 0x100;
+    const NODE: u32 = BASE + 0x300;
+    const NODE2: u32 = BASE + 0x340;
+    const APP: u32 = BASE + 0x400;
+    const RACE_IF: u32 = BASE + 0x500;
+    const STATS_IF: u32 = BASE + 0x600;
+    const LOC_IF: u32 = BASE + 0x700;
+    const LOC_VT: u32 = BASE + 0x780;
+    const SCREEN_OBJ: u32 = BASE + 0xa00;
+    const STRINGS: u32 = BASE + 0xc00;
+    const GVT: u32 = BASE + 0x1400;
+    const GVT_BYTES: u32 = 0x200;
+    const WIDGETS: u32 = BASE + 0x2000;
+    const ARENA: u32 = BASE + 0x4000;
+    const ZEROED: u32 = 0x2_0000;
+
+    fn widget(k: u32) -> u32 {
+        WIDGETS + 0x100 * (k % 16)
+    }
+
+    fn wide(seed: u32, pointer: u32) -> u64 {
+        match seed % 3 {
+            0 => pointer as u64,
+            1 => 0x1234_5678_0000_0000 | pointer as u64,
+            _ => 0xffff_ffff_0000_0000 | pointer as u64,
+        }
+    }
+
+    fn in_stack(address: u64) -> bool {
+        (difftest::SP - 0x4000..difftest::SP).contains(&(address as u32))
+    }
+
+    fn next(c: &mut Cpu, address: u32) -> u32 {
+        let value = c.bus.read32(address);
+        c.bus.write32(address, value + 1);
+        value
+    }
+
+    fn run_generated(c: &mut Cpu, target: u32) {
+        match target {
+            HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
+            SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
+            SET_STRING => ee::s13::f_003a0c50__generated(c),
+            SET_WIDE_FN => ee::s13::f_003a0e90__generated(c),
+            _ => unreachable!(),
+        }
+    }
+
+    /// The records the typed side's native owners make no call for: the setters and their
+    /// internals, and the strlen of the stack line buffer. Hide/Show are all constant names.
+    fn map_producers(_: &mut Cpu, rec: &[u64; 7]) -> fakes::Map {
+        let drop = match rec[0] as u32 {
+            SET_STRING | SET_ASCII | ASCII_TO_WIDE | SET_WIDE_STRING | WIDE_LENGTH | WIDE_COPY
+            | WIDE_NCOPY | SET_WIDE_FN => true,
+            ASCII_LENGTH => in_stack(rec[1]),
+            _ => false,
+        };
+        if drop {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    fn fake_miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    /// Fixture text: NUL-terminated ASCII strings at `STRINGS + 0x40 * k`.
+    fn string(k: u32) -> u32 {
+        STRINGS + 0x40 * k
+    }
+
+    fn fake(c: &mut Cpu, target: u32) {
+        let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
+        match target {
+            SPRINTF => return fakes::fold(c, ee::s15::f_00417828__generated),
+            FROM_ASCII => return fakes::fold(c, ee::s08::f_002c2540__generated),
+            USPRINTF => return fakes::fold(c, ee::s08::f_002c26d0__generated),
+            UCOPY => return fakes::fold(c, ee::s08::f_002c2508__generated),
+            HASH => {
+                if in_stack(args[0]) {
+                    return fakes::fold(c, ee::s10::f_00317670__generated);
+                }
+                return ee::s10::f_00317670__generated(c);
+            }
+            HIDE_OBJECT | SHOW_OBJECT | SET_STRING | SET_WIDE_FN => {
+                return run_generated(c, target)
+            }
+            _ => {}
+        }
+        let seed = c.bus.read32(SEED);
+        let n = next(c, COUNT);
+        assert!(n < 400, "unbounded fixture at {target:#x}");
+        fakes::fake_call(c, target);
+        for (i, register) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            c.g[register][0] = fakes::mix(target as u64 ^ (n as u64) << 32 ^ i as u64);
+        }
+        let row = args[1] as u32 & 7;
+        let answer = match target {
+            GET_BE => wide(seed, APP),
+            GET_INTERFACE => {
+                if args[1] as u32 == 8 {
+                    wide(seed + 1, STATS_IF)
+                } else {
+                    wide(seed + 2, RACE_IF)
+                }
+            }
+            CREATE_SCREEN => {
+                if seed % 4 == 0 {
+                    0
+                } else {
+                    wide(seed, SCREEN_OBJ)
+                }
+            }
+            PLAY_FRAME | OVERLAY_INIT | AUDIO_PLAY => 0,
+            FE_EVENT_NAME_TEXT => wide(seed, string(8 + seed % 3)),
+            RACE_NAME => {
+                if seed % 11 == 10 {
+                    0
+                } else {
+                    wide(seed, string(seed % 4))
+                }
+            }
+            STAT_NAME => wide(seed, string(row % 5)),
+            STAT_WITH => wide(seed + 1, string(5 + row % 3)),
+            STAT_TIME => {
+                [0, 7, 1234, u64::MAX, 0x1_0000_0063, 59, 0x8000_0000][((seed + row) % 7) as usize]
+            }
+            TIME_FORMAT_TEXT => wide(seed, string(11 + (args[0] as u32 & 1))),
+            LOC_FN => match seed % 5 {
+                0 => 0,
+                k => wide(seed, string(12 + k)),
+            },
+            GET_AUDIO => wide(seed, APP),
+            FIND_OBJECT => {
+                // A list walk (`Hide`/`Show`) misses now and then and goes on to the next node.
+                if args[0] as u32 == NODE && (seed + n) % 3 == 0 {
+                    0
+                } else {
+                    wide(seed + n, widget(n))
+                }
+            }
+            LIST_FIRST => {
+                if seed % 4 == 0 {
+                    0
+                } else {
+                    wide(seed, NODE)
+                }
+            }
+            ALLOCATE => {
+                let k = next(c, ALLOCATED);
+                wide(seed, ARENA + 0x400 * (k % 24))
+            }
+            COUNT_LINES => 1,
+            _ => 0,
+        };
+        c.g[V0][0] = answer;
+        if n == c.bus.read32(UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    macro_rules! gated {
+        ($(($name:ident, $previous:ident, $slot:path, $generated:path, $target:expr)),* $(,)?) => {
+            $(
+                static $previous: AtomicUsize = AtomicUsize::new(0);
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, &$previous, $generated);
+                    }
+                    fake(c, $target);
+                }
+            )*
+            fn install() {
+                $(fakes::hook(addr_of_mut!($slot), $name, &$previous);)*
+            }
+        };
+    }
+
+    gated!(
+        (
+            hash,
+            P_HASH,
+            ee::s10::OVERRIDE_00317670,
+            ee::s10::f_00317670__generated,
+            HASH
+        ),
+        (
+            sprintf_hook,
+            P_FORMAT,
+            ee::s15::OVERRIDE_00417828,
+            ee::s15::f_00417828__generated,
+            SPRINTF
+        ),
+        (
+            from_ascii,
+            P_FROM,
+            ee::s08::OVERRIDE_002C2540,
+            ee::s08::f_002c2540__generated,
+            FROM_ASCII
+        ),
+        (
+            usprintf,
+            P_USPRINTF,
+            ee::s08::OVERRIDE_002C26D0,
+            ee::s08::f_002c26d0__generated,
+            USPRINTF
+        ),
+        (
+            ucopy,
+            P_UCOPY,
+            ee::s08::OVERRIDE_002C2508,
+            ee::s08::f_002c2508__generated,
+            UCOPY
+        ),
+        (
+            hide,
+            P_HIDE,
+            ee::s13::OVERRIDE_0039E8B8,
+            ee::s13::f_0039e8b8__generated,
+            HIDE_OBJECT
+        ),
+        (
+            show,
+            P_SHOW,
+            ee::s13::OVERRIDE_0039E948,
+            ee::s13::f_0039e948__generated,
+            SHOW_OBJECT
+        ),
+        (
+            set_string_hook,
+            P_SET_STRING,
+            ee::s13::OVERRIDE_003A0C50,
+            ee::s13::f_003a0c50__generated,
+            SET_STRING
+        ),
+        (
+            set_wide_hook,
+            P_SET_WIDE,
+            ee::s13::OVERRIDE_003A0E90,
+            ee::s13::f_003a0e90__generated,
+            SET_WIDE_FN
+        ),
+        (
+            first,
+            P_FIRST,
+            ee::s13::OVERRIDE_00397840,
+            ee::s13::f_00397840__generated,
+            LIST_FIRST
+        ),
+        (
+            find,
+            P_FIND,
+            ee::s13::OVERRIDE_0039D860,
+            ee::s13::f_0039d860__generated,
+            FIND_OBJECT
+        ),
+        (
+            create,
+            P_CREATE,
+            ee::s13::OVERRIDE_00397CC0,
+            ee::s13::f_00397cc0__generated,
+            CREATE_SCREEN
+        ),
+        (
+            play,
+            P_PLAY,
+            ee::s13::OVERRIDE_0039C870,
+            ee::s13::f_0039c870__generated,
+            PLAY_FRAME
+        ),
+        (
+            backend,
+            P_BACKEND,
+            ee::s01::OVERRIDE_0014DC80,
+            ee::s01::f_0014dc80__generated,
+            GET_BE
+        ),
+        (
+            interface,
+            P_INTERFACE,
+            ee::s01::OVERRIDE_0014DD58,
+            ee::s01::f_0014dd58__generated,
+            GET_INTERFACE
+        ),
+        (
+            overlay,
+            P_OVERLAY,
+            ee::s05::OVERRIDE_0020A380,
+            ee::s05::f_0020a380__generated,
+            OVERLAY_INIT
+        ),
+        (
+            event_name,
+            P_EVENT_NAME,
+            ee::s04::OVERRIDE_001FD190,
+            ee::s04::f_001fd190__generated,
+            FE_EVENT_NAME_TEXT
+        ),
+        (
+            race_name,
+            P_RACE_NAME,
+            ee::s01::OVERRIDE_00144BF0,
+            ee::s01::f_00144bf0__generated,
+            RACE_NAME
+        ),
+        (
+            stat_name,
+            P_STAT_NAME,
+            ee::s01::OVERRIDE_00155208,
+            ee::s01::f_00155208__generated,
+            STAT_NAME
+        ),
+        (
+            stat_with,
+            P_STAT_WITH,
+            ee::s01::OVERRIDE_00155190,
+            ee::s01::f_00155190__generated,
+            STAT_WITH
+        ),
+        (
+            stat_time,
+            P_STAT_TIME,
+            ee::s01::OVERRIDE_00155130,
+            ee::s01::f_00155130__generated,
+            STAT_TIME
+        ),
+        (
+            time_text,
+            P_TIME_TEXT,
+            ee::s05::OVERRIDE_0020A1A8,
+            ee::s05::f_0020a1a8__generated,
+            TIME_FORMAT_TEXT
+        ),
+        (
+            loc,
+            P_LOC,
+            ee::s08::OVERRIDE_002C5168,
+            ee::s08::f_002c5168__generated,
+            LOC_FN
+        ),
+        (
+            audio,
+            P_AUDIO,
+            ee::s07::OVERRIDE_0028B180,
+            ee::s07::f_0028b180__generated,
+            GET_AUDIO
+        ),
+        (
+            audio_play,
+            P_AUDIO_PLAY,
+            ee::s08::OVERRIDE_00294F78,
+            ee::s08::f_00294f78__generated,
+            AUDIO_PLAY
+        ),
+        (
+            allocate,
+            P_ALLOCATE,
+            ee::s10::OVERRIDE_00317E30,
+            ee::s10::f_00317e30__generated,
+            ALLOCATE
+        ),
+        (
+            free,
+            P_FREE,
+            ee::s10::OVERRIDE_00317E98,
+            ee::s10::f_00317e98__generated,
+            FREE
+        ),
+        (
+            free_text,
+            P_FREE_TEXT,
+            ee::s13::OVERRIDE_003A0B38,
+            ee::s13::f_003a0b38__generated,
+            FREE_TEXT
+        ),
+        (
+            count_lines,
+            P_COUNT_LINES,
+            ee::s13::OVERRIDE_003A0B90,
+            ee::s13::f_003a0b90__generated,
+            COUNT_LINES
+        ),
+    );
+
+    fn put_ascii(c: &mut Cpu, at: u32, text: &str) {
+        for (i, b) in text.bytes().chain([0]).enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+    }
+
+    fn put_wide(c: &mut Cpu, at: u32, text: &str) {
+        for (i, u) in text.encode_utf16().chain([0]).enumerate() {
+            c.bus.write16(at + 2 * i as u32, u);
+        }
+    }
+
+    /// The machine: the overlay state (engine, no screen yet), the screen list, text widgets
+    /// (zeroed text fields, the generic vtable), the interfaces, the localisation interface and
+    /// the fixture texts; the game-mode block and the online flag from the seed.
+    fn setup(c: &mut Cpu, seed: u32) -> difftest::Rng {
+        let entry = 0x001f_7958;
+        let mut rng = fakes::machine(c, seed, 0x6e37_0e00_0000_0000 ^ entry as u64, 0);
+        difftest::elf_image(c);
+        install();
+        c.hooks.miss = fake_miss;
+        c.pc = entry;
+        for offset in (0..ZEROED).step_by(4) {
+            c.bus.write32(BASE + offset, 0);
+        }
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(SEED, seed);
+        c.bus.write32(
+            UNWIND_AT,
+            if seed % 5 != 4 {
+                u32::MAX
+            } else {
+                (seed * 7) % 120
+            },
+        );
+        for index in 0..GVT_BYTES / 8 {
+            let delta = (rng.next_u32() % 9) * 4;
+            c.bus.write16(GVT + 8 * index, delta as u16);
+            c.bus
+                .write32(GVT + 8 * index + 4, fakes::FAKE + 0x10 * (index % 0x100));
+        }
+        for k in 0..16 {
+            c.bus.write32(widget(k) + VTABLE, GVT);
+        }
+        c.bus.write32(NODE + 4, NODE2);
+        c.bus.write32(NODE2, NODE2);
+        c.bus.write32(NODE2 + 4, NODE2);
+        c.bus.write32(STATE + ENGINE, SCREEN_OBJ + 0x80);
+        c.bus.write32(STATE + 0x24, SCREEN_OBJ);
+        // ASCII: 0..4 race names, 5..7 "with" texts, 11 and 12 time texts (no conversions).
+        let ascii = [
+            "Alpha",
+            "Bravo Charlie",
+            "",
+            "Zed",
+            "Mac",
+            "Rider One",
+            "Elise",
+            "Kaori",
+            "",
+            "",
+            "",
+            "1:23.45",
+            "0:59.00",
+        ];
+        for (k, text) in ascii.iter().enumerate() {
+            put_ascii(c, string(k as u32), text);
+        }
+        // Wide: 8..10 event names, 13..16 localised templates (with and without `%s`).
+        for (k, text) in ["Big Air", "Slopestyle Contest", "Fin"].iter().enumerate() {
+            put_wide(c, string(8 + k as u32), text);
+        }
+        for (k, text) in ["Race %s", "%s", "no argument", "[%s] %s"]
+            .iter()
+            .enumerate()
+        {
+            put_wide(c, string(13 + k as u32), text);
+        }
+        // `gp - 0x848` application with its localisation interface and vtable slot 4.
+        let gp = c.g[GP][0] as u32;
+        c.bus.write32(gp.wrapping_add_signed(APP_GP), APP);
+        c.bus.write32(APP + LOC_INTERFACE, LOC_IF);
+        c.bus.write32(LOC_IF + LOC_VTABLE, LOC_VT);
+        let delta: i16 = [0x10, -0x8, 0x40, 0][(seed % 4) as usize];
+        c.bus.write16(LOC_VT + LOC_GET_STRING, delta as u16);
+        c.bus.write32(LOC_VT + LOC_GET_STRING + 4, LOC_FN);
+        c.bus
+            .write32(gp.wrapping_add_signed(ONLINE), (seed >> 2) & 1);
+        let events: [i8; 14] = [0, 1, 2, 3, 4, 5, 5, 6, 8, 11, 12, -1, 127, 5];
+        let modes: [i8; 9] = [0, 1, 2, 3, 4, 5, 6, -1, 0];
+        c.bus
+            .write8(TT_GAME_MODE + TT_EVENT, events[(seed % 14) as usize] as u8);
+        c.bus.write8(
+            TT_GAME_MODE + TT_BOARD,
+            modes[((seed / 14 + seed) % 9) as usize] as u8,
+        );
+        c.g[A0][0] = wide(seed, STATE);
+        c.g[A1][0] = rng.next_u32() as u64;
+        rng
+    }
+
+    /// What the old chain writes and the owned engines do not: the stack below the fixture's
+    /// frame and `vfprintf`'s own statics.
+    fn skips() -> [std::ops::Range<u32>; 2] {
+        [
+            difftest::SP - 0x4000..difftest::SP,
+            0x0052_adf0..0x0052_afa0,
+        ]
+    }
+
+    fn old_init(c: &mut Cpu) {
+        ee::s04::f_001f7958__generated(c);
+    }
+
+    fn new_init(c: &mut Cpu) {
+        top_times_init_a(c);
+    }
+
+    // Branch coverage (210 seeds): event kinds 0..4 (name from the localisation interface for
+    // modes 0 and 5, 1, 2, 3, none for 4, 6 and -1), 5 (`%S - Jam`), 6, 8, 11 (the event-name
+    // text copy), 12, -1 and 127 (the default caption); a null and a non-null race name; every
+    // lookup answer (null template, `%s`, none, two `%s`) with positive, negative and zero vtable
+    // deltas; the modes 0/5 (time/records/help shown) against the others (points/scores/help2
+    // shown, the plain `%d` time rows); the online flag off and on; the backdrop screen
+    // created or not; high garbage in the pointer answers; and unwinds at calls 0..119 on every
+    // fifth seed (inside the stat getters, screens, the setters and every fake).
+    #[test]
+    fn top_times_init_boundary() {
+        fakes::boundary_mapped(
+            old_init,
+            new_init,
+            210,
+            &|c, seed| {
+                setup(c, seed);
+            },
+            map_producers,
+            &skips(),
+        );
+    }
+
+    const APP_GP: i32 = super::APP;
 }

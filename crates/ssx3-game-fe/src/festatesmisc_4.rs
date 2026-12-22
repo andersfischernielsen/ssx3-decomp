@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1352,6 +1353,281 @@ option_adapter!(
     a3 = 3
 );
 
+// ---------------------------------------------------------------------------------------------
+// OVScreenSession (ovstatemap.cpp): the map screen's transition-in and confirm popup. The wide
+// text the old bodies formatted into private stack buffers (`UStr_SprintfAsciiFmt_2`) is an
+// owned `Vec<u16>` handed straight to the text setter; the small ASCII buffers (`"SessionPoint%d"`,
+// `"$%d"`) are Rust strings.
+
+const SESSION_TYPE_COUNT: u32 = 0x0015_45f8;
+const PATH_FIND_NEAREST_MARKER: u32 = 0x0026_b680;
+const GET_CHARACTER_ID: u32 = 0x0014_a080;
+const GET_MONEY: u32 = 0x0015_0928;
+/// The path data the nearest marker is searched in.
+const PATH_DATA: u64 = 0x004d_33a0;
+/// The point flags the transition sets per map entry (`self + 0x9c`, eight words).
+const SS_POINT_FLAGS: u32 = 0x9c;
+/// The widget word the labels keep their entry number in.
+const WIDGET_ENTRY: u32 = 0x18;
+/// Widget slots: the vector setter used by the arrows (`vt[11]`), the enable/visible pair.
+const WIDGET_SET_ARROW: u32 = 0x58;
+/// `"kT_MAPSessionPt"`, `"kT_CMNTopOfRun"`, `"kT_CMNBottomOfRun"`, `"kT_CMNYes"` (text ids),
+/// `"ConfirmMenu"`'s popup names and the confirm widgets.
+const STR_MAP_SESSION_PT: u32 = la(0x0047_0000, 0x1818);
+const STR_CMN_TOP_OF_RUN: u32 = la(0x0047_0000, 0x1828);
+const STR_CMN_BOTTOM_OF_RUN: u32 = la(0x0047_0000, 0x1838);
+const STR_CMN_YES: u32 = la(0x0047_0000, 0xaa8);
+const STR_CONFIRM_YES: u32 = la(0x0047_0000, 0x6b8);
+const STR_CONFIRM_POPUP: u32 = la(0x0047_0000, 0xa60);
+const STR_POPUP1: u32 = la(0x004a_0000, 0x2638);
+const STR_POPUP2: u32 = la(0x004a_0000, 0x2640);
+const STR_POPUP_TITLE: u32 = la(0x0047_0000, 0x1890);
+const STR_CASH_AVAILABLE: u32 = la(0x0047_0000, 0x18a0);
+const STR_SESSION_COST: u32 = la(0x0047_0000, 0x18b8);
+const STR_EXTRA_TEXT: u32 = la(0x0047_0000, 0x18c8);
+const STR_SESS_AREA: u32 = la(0x0047_0000, 0x18d8);
+/// The vector word the arrows' setter is given (`0x4c8b58`).
+const ARROW_VECTOR: u64 = 0x004c_8b58;
+
+/// The UTF-16 units of the guest string at `pointer`, up to its NUL (the old formatter's `%s`).
+fn read_wide_units(c: &mut Cpu, pointer: u64) -> Vec<u16> {
+    let mut units = Vec::new();
+    let mut address = pointer as u32;
+    loop {
+        let unit = c.lhu(address) as u16;
+        if unit == 0 || units.len() >= 0x4000 {
+            return units;
+        }
+        units.push(unit);
+        address = address.wrapping_add(2);
+    }
+}
+
+/// The string manager's lookup (`app + 0x8c`, virtual slot `0x20`) of the text named at `name`:
+/// the table and its delta are read before the hash call, the function after it. Returns the
+/// text's pointer (0 when there is none).
+fn session_text_lookup(c: &mut Cpu, app: u64, name: u32) -> R<u64> {
+    let manager = rd(c, app, 0x8c);
+    let table = rd(c, manager, 4);
+    let delta = c.lh(at(table, 0x20));
+    let receiver = sx(at(manager, delta as u32));
+    let hash = hash_of(c, name)?;
+    let target = rd(c, table, 0x24) as u32;
+    call(c, target, &[receiver, hash])
+}
+
+/// `OVScreenSession_TransitionIn` (0x2087f0, `cOVState_MAP_onGainTransition`): with `on` set,
+/// labels the eight map entries (entries below the session count get their flag `+0x9c + 4i`
+/// set and a text: the first and the last (unless there are two) a text id, the others
+/// `"<name> <number>"`; the rest get the flag cleared and the label hidden and disabled),
+/// selects the current location of the rider's path in the menu, updates the indicators and
+/// sets the two confirm widgets' entry words and arrows. Returns `0`.
+///
+/// Not reproduced on purpose: the old stack buffers (a longer text than the old `0x28` units
+/// overflowed into the saved registers).
+pub fn session_transition_in(c: &mut Cpu, this: u64, on: u64) -> R<u64> {
+    if on == 0 {
+        return Ok(0);
+    }
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    let game_interface = call(c, BE_GET_INTERFACE, &[instance, 0])?;
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    let map_interface = call(c, BE_GET_INTERFACE, &[instance, 10])?;
+    let track = call(c, GET_TRACK_INFO, &[game_interface])?;
+    let track_word = rd(c, track, 0);
+    let count = call(c, SESSION_TYPE_COUNT, &[map_interface, track_word])?;
+    for i in 0..8u32 {
+        let name = format!("SessionPoint{i}");
+        let screen = rd(c, this, SS_SCREEN);
+        let widget = call(c, FIND_OBJECT, &[screen, hash_name(&name)])?;
+        if (i as i64) < (count as i64) {
+            let app = gpw(c, GP_APP);
+            wr(c, this, SS_POINT_FLAGS + 4 * i, 1);
+            let string = session_text_lookup(c, app, STR_MAP_SESSION_PT)?;
+            if string == 0 || widget == 0 {
+                continue;
+            }
+            let last = i as u64 == sub32(count, 1) && count != 2;
+            if i == 0 || last {
+                let id = if i == 0 {
+                    STR_CMN_TOP_OF_RUN
+                } else {
+                    STR_CMN_BOTTOM_OF_RUN
+                };
+                let hash = hash_of(c, id)?;
+                call(c, SET_TEXT_ID, &[widget, hash])?;
+            } else {
+                let units = read_wide_units(c, string);
+                let text = ustr_sprintf_ascii_units(
+                    b"%s %d",
+                    &[WArg::Wide(Some(&units)), WArg::Int(i + 1)],
+                );
+                crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text)?;
+            }
+            wr(c, widget, WIDGET_ENTRY, (i + 1) as u64);
+        } else {
+            wr(c, this, SS_POINT_FLAGS + 4 * i, 0);
+            wcall(c, widget, WIDGET_SET_VISIBLE, &[0])?;
+            wcall(c, widget, WIDGET_SET_SELECTABLE, &[1])?;
+        }
+    }
+    let hash = hash_of(c, STR_SESSION_VIEW_POINTS)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let menu = call(c, FIND_OBJECT, &[screen, hash])?;
+    let app = gpw(c, GP_APP);
+    let game = rd(c, app, APP_GAME_MODULE_OWNER);
+    if game != 0 {
+        let scene = rd(c, game, 0x0c);
+        let rider = rd(c, scene, 0x28);
+        let position = vcall(c, addi(rider, 0x6c0), 0, 0x28, &[])?;
+        // The position vector is copied word by word into a scratch the marker search reads
+        // (x, y and z only): the one stack buffer that stays, lent to that one call.
+        let quad = c.bus.read128(position as u32);
+        let components = [quad as u32, (quad >> 32) as u32, (quad >> 64) as u32];
+        let found = with_stack(c, 0x10, |c, vector| {
+            for (k, word) in components.iter().enumerate() {
+                c.sw(vector + 4 * k as u32, *word as u64);
+            }
+            call(c, PATH_FIND_NEAREST_MARKER, &[PATH_DATA, sx(vector)])
+        })?;
+        let index = if found == 0 {
+            0
+        } else {
+            sub32(found, 1) & 0xff
+        };
+        call(c, SET_SELECTION, &[menu, index])?;
+    }
+    call(c, SESSION_UPDATE_INDICATORS, &[this])?;
+    let hash = hash_of(c, STR_CONFIRM_YES)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    if widget != 0 {
+        wr(c, widget, WIDGET_ENTRY, 0);
+        wcall(c, widget, WIDGET_SET_ARROW, &[ARROW_VECTOR])?;
+    }
+    let hash = hash_of(c, STR_CONFIRM_NO)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    if widget != 0 {
+        wr(c, widget, WIDGET_ENTRY, 1);
+        wcall(c, widget, WIDGET_SET_ARROW, &[ARROW_VECTOR])?;
+    }
+    Ok(0)
+}
+value_adapter!(
+    session_transition_in_a,
+    session_transition_in,
+    this = 0,
+    on = 1
+);
+
+/// `OVScreenSession_UpdateConfirmPopup` (0x208f88, `cOVState_MAP_setupPopup`): with the confirm
+/// flag (`+0xbc`) set it shows the popup, selects the first menu entry, fills the title
+/// (`"<name>: <list entry + 1>"`), the cash and cost fields (`"$<money>"`, `"$500"`) and the
+/// confirm captions and shows the `"ConfirmMenu_No"` widget; otherwise it hides the popup and
+/// toggles the list and menu widgets. Returns the last call's `v0`.
+///
+/// Not reproduced on purpose: the old stack buffers (the title over `0x28` units and the money
+/// text over 16 bytes overflowed into the neighbouring buffer and the saved registers).
+pub fn session_update_confirm_popup(c: &mut Cpu, this: u64) -> R<u64> {
+    let hash = hash_of(c, STR_SESSION_PICTURE_ACTIVATE)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let menu = call(c, FIND_OBJECT, &[screen, hash])?;
+    let hash = hash_of(c, STR_SESSION_VIEW_POINTS)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let list = call(c, FIND_OBJECT, &[screen, hash])?;
+    let confirm = rd(c, this, SS_CONFIRM_FLAG);
+    if confirm == 0 {
+        let mut result = call(c, UISTATE_HIDE_OBJECT, &[this, STR_CONFIRM_POPUP as u64])?;
+        if list != 0 {
+            result = wcall(c, list, WIDGET_SET_FLAG, &[1])?;
+        }
+        if menu != 0 {
+            result = wcall(c, menu, WIDGET_SET_FLAG, &[0])?;
+        }
+        return Ok(result);
+    }
+    call(c, UISTATE_SHOW_OBJECT, &[this, STR_CONFIRM_POPUP as u64])?;
+    if menu != 0 {
+        call(c, SET_SELECTION, &[menu, 0])?;
+    }
+    let mut entries = 0u64;
+    call(c, UISTATE_SHOW_OBJECT, &[this, STR_POPUP1 as u64])?;
+    call(c, UISTATE_HIDE_OBJECT, &[this, STR_POPUP2 as u64])?;
+    if list != 0 {
+        wcall(c, list, WIDGET_SET_FLAG, &[0])?;
+        entries = c.lbu(at(list, 0x95));
+    }
+    if menu != 0 {
+        wcall(c, menu, WIDGET_SET_FLAG, &[1])?;
+        wcall(c, menu, WIDGET_SET_VISIBLE, &[1])?;
+    }
+    let app = gpw(c, GP_APP);
+    let string = session_text_lookup(c, app, STR_MAP_SESSION_PT)?;
+    if string != 0 {
+        let units = read_wide_units(c, string);
+        let text = ustr_sprintf_ascii_units(
+            b"%s: %d",
+            &[WArg::Wide(Some(&units)), WArg::Int(entries as u32 + 1)],
+        );
+        let hash = hash_of(c, STR_POPUP_TITLE)?;
+        let screen = rd(c, this, SS_SCREEN);
+        let title = call(c, FIND_OBJECT, &[screen, hash])?;
+        if title != 0 {
+            crate::ui_runtime_support::ui_text_set_wide_string(c, title, &text)?;
+        }
+    }
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    let interface = call(c, BE_GET_INTERFACE, &[instance, 0xb])?;
+    let character = call(c, GET_CHARACTER_ID, &[0])?;
+    let money = call(c, GET_MONEY, &[interface, 0, character])?;
+    let cash = format!("${}", money as u32 as i32);
+    let hash = hash_of(c, STR_CASH_AVAILABLE)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    if widget != 0 {
+        crate::text_support::set_string_bytes(c, widget, cash.as_bytes())?;
+    }
+    let hash = hash_of(c, STR_SESSION_COST)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    if widget != 0 {
+        crate::text_support::set_string_bytes(c, widget, b"$500")?;
+    }
+    let hash = hash_of(c, STR_EXTRA_TEXT)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    if widget != 0 {
+        let id = hash_of(c, STR_SESS_AREA)?;
+        call(c, SET_TEXT_ID, &[widget, id])?;
+    }
+    call(
+        c,
+        UISTATE_HIDE_OBJECT,
+        &[this, STR_CONFIRM_BUTTONS[1] as u64],
+    )?;
+    let hash = hash_of(c, STR_CONFIRM_YES)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let yes = call(c, FIND_OBJECT, &[screen, hash])?;
+    let hash = hash_of(c, STR_CONFIRM_NO)?;
+    let screen = rd(c, this, SS_SCREEN);
+    let no = call(c, FIND_OBJECT, &[screen, hash])?;
+    if yes != 0 {
+        let id = hash_of(c, STR_CMN_YES)?;
+        call(c, SET_TEXT_ID, &[yes, id])?;
+    }
+    if no != 0 {
+        wcall(c, no, WIDGET_SET_VISIBLE, &[1])?;
+        wcall(c, no, WIDGET_SET_SELECTABLE, &[0])?;
+    }
+    call(c, UISTATE_SHOW_OBJECT, &[this, STR_CONFIRM_NO as u64])
+}
+value_adapter!(
+    session_update_confirm_popup_a,
+    session_update_confirm_popup,
+    this = 0
+);
+
 /// The widget names `OVScreenReplayMenu_Init` hides and shows.
 const STR_REPLAY_SCREEN: u32 = la(0x0047_0000, 0x1a40);
 const STR_REPLAY_POPUP: u32 = la(0x0047_0000, 0x1ba0);
@@ -2124,6 +2400,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         read_message_dtor_a,
         "OVScreenReadPrivateMessage_dtor",
     ),
+    (
+        0x0020_87f0,
+        session_transition_in_a,
+        "OVScreenSession_TransitionIn",
+    ),
+    (
+        0x0020_8f88,
+        session_update_confirm_popup_a,
+        "OVScreenSession_UpdateConfirmPopup",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
@@ -2352,6 +2638,28 @@ mod tests {
     const LIST_OBJ: u32 = DATA + 0x6000;
     const LIST_NODES: u32 = DATA + 0x6100;
     const SPRINTF: u32 = 0x0041_7828;
+    /// The n37 fixtures (`session_transition_in`, `session_update_confirm_popup`): nonzero runs
+    /// the old body's wide formatter and text setter as real code (the typed side owns them) and
+    /// makes the string manager, the position getter and the text allocator answer usable
+    /// values.
+    const N37: u32 = DATA + 0x3f30;
+    const WIDE_A: u32 = DATA + 0x8e00;
+    const WIDE_B: u32 = DATA + 0x8e80;
+    const VEC_OBJ: u32 = DATA + 0x8f00;
+    const RIDER_OBJ: u32 = DATA + 0x9000;
+    const SCENE_OBJ: u32 = DATA + 0x9800;
+    const TEXT_ARENA: u32 = DATA + 0xa000;
+    const FORMAT_ASCII_2: u32 = 0x002c_27c0;
+    const FROM_ASCII_2: u32 = 0x002c_2540;
+    const TO_ASCII_2: u32 = 0x002c_2580;
+    const SET_WIDE: u32 = 0x003a_0e90;
+    const ASCII_LENGTH: u32 = 0x0041_6810;
+    const COUNT_LINES: u32 = 0x003a_0b90;
+    const TEXT_ALLOCATE: u32 = 0x0031_7e30;
+    /// The generic vtable targets the fixture's string manager lookup (slot `0x20`) and position
+    /// getter (slot `0x28`) land on.
+    const STRING_LOOKUP: u32 = fakes::FAKE + 0x10 * 4;
+    const POSITION_GETTER: u32 = fakes::FAKE + 0x10 * 5;
 
     fn widget(k: u32) -> u32 {
         WIDGETS + 0x100 * (k % 16)
@@ -3313,6 +3621,27 @@ mod tests {
             f_00417828__generated,
             0x0041_7828
         ),
+        (
+            fake_003a0b38,
+            s13,
+            OVERRIDE_003A0B38,
+            f_003a0b38__generated,
+            0x003a_0b38
+        ),
+        (
+            fake_003a0b90,
+            s13,
+            OVERRIDE_003A0B90,
+            f_003a0b90__generated,
+            0x003a_0b90
+        ),
+        (
+            fake_00317e30,
+            s10,
+            OVERRIDE_00317E30,
+            f_00317e30__generated,
+            0x0031_7e30
+        ),
     );
 
     /// The floats the fake float getters answer with (PS2-valid: no NaN or infinity).
@@ -3333,6 +3662,17 @@ mod tests {
 
     fn fake(c: &mut Cpu, target: u32) {
         let a0 = c.g[A0][0];
+        if c.bus.read32(N37) != 0 {
+            match target {
+                FORMAT_ASCII_2 => return ee::s08::f_002c27c0__generated(c),
+                FROM_ASCII_2 => return ee::s08::f_002c2540__generated(c),
+                TO_ASCII_2 => return ee::s08::f_002c2580__generated(c),
+                SET_WIDE => return ee::s13::f_003a0e90__generated(c),
+                SET_STRING => return ee::s13::f_003a0c50__generated(c),
+                ASCII_LENGTH => return ee::s15::f_00416810__generated(c),
+                _ => {}
+            }
+        }
         // Private stack buffers the typed side folds away: the old body's sprintf and hash of
         // them are answered here, uncounted.
         if on_stack(a0 as u32) && target == SPRINTF {
@@ -3417,6 +3757,18 @@ mod tests {
             }
             GET_ACTIVE_STATE => answer = ACTIVE_OBJ as u64,
             GET_TRACK_INFO => answer = TRACK_OBJ as u64,
+            STRING_LOOKUP if c.bus.read32(N37) != 0 => {
+                answer = match (seed + n) % 4 {
+                    0 => 0,
+                    1 | 3 => WIDE_A as u64,
+                    _ => WIDE_B as u64,
+                }
+            }
+            POSITION_GETTER if c.bus.read32(N37) != 0 => answer = VEC_OBJ as u64,
+            TEXT_ALLOCATE if c.bus.read32(N37) != 0 => {
+                answer = (TEXT_ARENA + 0x400 * (n % 4)) as u64
+            }
+            COUNT_LINES if c.bus.read32(N37) != 0 => answer = 1,
             KEYBOARD_POPUP_CTOR => answer = POPUP_OBJ as u64,
             MCMANAGER_GET => answer = MGR_OBJ as u64,
             _ => {}
@@ -4149,6 +4501,114 @@ mod tests {
             put(c, widget(k), 0x18, (seed + k) % 10);
         }
     }
+
+    // -----------------------------------------------------------------------------------------
+    // n37: `OVScreenSession_TransitionIn` and `_UpdateConfirmPopup`. The old bodies run the real
+    // wide formatter (`UStr_SprintfAsciiFmt_2`) and the real `UIText_SetWideString` chain; the
+    // typed side formats and sets the text natively, so the records of that chain (and the
+    // setter's) are dropped and its outer callbacks (dirty/style, free, allocate, count lines)
+    // are compared. The private `"SessionPoint%d"`/`"$%d"` buffers are answered as in the other
+    // fixtures of this module.
+
+    /// The records of the formatter and setter chain the typed side does in Rust.
+    fn n37_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            FORMAT_ASCII_2 | FROM_ASCII_2 | TO_ASCII_2 | SET_WIDE | SET_STRING | 0x003a_0c70
+            | 0x0039_7ad8 | 0x003a_0eb0 | ASCII_LENGTH | 0x003d_c450 | 0x003d_c148
+            | 0x003d_c038 | 0x003d_bfd8 | 0x003d_be90 | 0x003d_bca0 | 0x003d_be20 | 0x003d_be40
+            | 0x0041_2500 | 0x0041_2550 | 0x0041_2608 | 0x0041_26a0 | 0x0041_1b08 | 0x0041_1c38
+            | 0x0041_23e8 | 0x0041_6210 => fakes::Map::Drop(0),
+            _ => keep(c, record),
+        }
+    }
+
+    /// The fixture of the two session functions: the real text chain, usable string manager,
+    /// position and allocator answers, the rider chain behind the game module, the
+    /// session count (call 5 of the transition) and the confirm flag by seed.
+    fn n37_fixture(c: &mut Cpu, seed: u32) {
+        c.bus.write32(N37, 1);
+        for (base, text) in [(WIDE_A, "Run"), (WIDE_B, "Peak 12 Session")] {
+            let mut address = base;
+            for unit in text.encode_utf16() {
+                c.bus.write16(address, unit);
+                address += 2;
+            }
+            c.bus.write16(address, 0);
+        }
+        put(c, OWNER_OBJ, 0x0c, SCENE_OBJ);
+        put(c, SCENE_OBJ, 0x28, RIDER_OBJ);
+        put(c, RIDER_OBJ, 0x6c0, GVT);
+        for k in 0..4u32 {
+            put(c, VEC_OBJ, 4 * k, FLOATS[((seed + k) % 8) as usize]);
+        }
+        if seed % 5 == 0 {
+            // No game module: the location selection is skipped.
+            put(c, APP_OBJ, 0x84, 0);
+        }
+        c.bus.write32(ALWAYS, (seed % 3 != 0) as u32);
+        put(c, THIS, SS_CONFIRM_FLAG, (seed / 2) % 2);
+        let counts: [u64; 12] = [0, 1, 2, 3, 4, 8, 9, u64::MAX, 0x1_0000_0003, 5, 2, 7];
+        answer_at(c, 5, counts[(seed as usize / 3) % 12]);
+    }
+
+    macro_rules! n37_test {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
+            #[test]
+            fn $name() {
+                fn old(c: &mut Cpu) {
+                    $old(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fn new(c: &mut Cpu) {
+                    $new(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                let tweak: fn(&mut Cpu, u32) = $tweak;
+                fakes::boundary_mapped(
+                    old,
+                    new,
+                    $seeds,
+                    &|c, seed| {
+                        setup(c, seed, $entry);
+                        n37_fixture(c, seed);
+                        tweak(c, seed);
+                    },
+                    n37_map,
+                    &[],
+                );
+            }
+        };
+    }
+
+    // Branch coverage: `on` zero and set (a whole register with a stale upper half); the session
+    // count 0, 1, 2, 3, 4, 8, 9, negative one and a wide 3 (entries below and at the count,
+    // the first entry, the last of more than two and the last of two); the label missing and
+    // found; the text lookup answering null and a string; the game module absent and present
+    // (the position getter, the marker search answering 0, 1, negative one, wide and pointer
+    // words); the confirm widgets missing and found; unwinds from call 0 up.
+    n37_test!(
+        session_transition_in_boundary,
+        0x0020_87f0,
+        ee::s05::f_002087f0__generated,
+        session_transition_in_a,
+        480,
+        |c, seed| {
+            c.g[A1][0] = [1, 0, 7, 0x1_0000_0001, 1, 1, 0x8000_0000_0000_0000][seed as usize % 7];
+        }
+    );
+
+    // Branch coverage: the confirm flag clear (the popup hidden, the list and menu missing and
+    // found) and set (the menu, list, string lookup null and found, title widget missing and
+    // found, the cash, cost, extra text, yes and no widgets missing and found, the money words
+    // of every size); unwinds from call 0 up.
+    n37_test!(
+        session_update_confirm_popup_boundary,
+        0x0020_8f88,
+        ee::s05::f_00208f88__generated,
+        session_update_confirm_popup_a,
+        480,
+        |_c, _seed| {}
+    );
 
     boundary_test!(
         session_update_indicators_boundary,

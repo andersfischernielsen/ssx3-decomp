@@ -14,6 +14,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, OwnedFault, WArg};
 
 type Call<T> = Result<T, Unwound>;
 
@@ -1214,8 +1215,8 @@ pub fn net_config_auth_popup_v29() -> u32 {
 // cFEStateLobbyMenu.
 //
 // Left register-level (exact frontiers in the report): RefreshRoomLists (0x1be0a8, stack
-// cBXString objects), UpdatePlayersInRoom (0x1be3a8) and FillPlayerList (0x1be540), which format
-// the localized "players in room" text into a stack buffer for UIText_SetWideString.
+// cBXString objects). UpdatePlayersInRoom (0x1be3a8) and FillPlayerList (0x1be540) format the
+// localized "players in room" text into an owned value for the wide text setter.
 // ---------------------------------------------------------------------------------------------
 
 /// `cFEStateLobbyMenu` fields (after the `NetFEState` base).
@@ -1935,11 +1936,154 @@ pub fn lobby_menu_update_player_scroll_arrows(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
+/// `LobbyMan` players and the rows of the player list.
+const LOBBY_PLAYER_COUNT: u32 = 0x0025_f1b0;
+const LOBBY_PLAYER_NAME: u32 = 0x0025_f1e0;
+/// The key of the localized "%d in Room" format.
+const PLAYERS_IN_ROOM_KEY: u32 = 0x0046_51c8;
+/// The room menu's player-count byte.
+const MENU_PLAYER_COUNT: u32 = 0x96;
+/// A UI object's `setVisible(flag)` and `setStatic(flag)` virtual slots (`{delta, fn}` pairs).
+const SLOT_VISIBLE: u32 = 0x48;
+const SLOT_STATIC: u32 = 0x40;
+const SLOT_V25: u32 = 0xc8;
+/// Longest guest string the owned formatter reads (the old buffers were far smaller).
+const TEXT_LIMIT: u32 = 0x4000;
+
+/// The UTF-16 units of the guest string at `at`, up to its NUL.
+fn units_at(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    loop {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 || units.len() >= TEXT_LIMIT as usize {
+            return units;
+        }
+        units.push(unit);
+    }
+}
+
+/// The bytes of the guest C string at `at`, up to its NUL.
+fn bytes_at(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = c.lbu(at.wrapping_add(bytes.len() as u32)) as u8;
+        if byte == 0 || bytes.len() >= TEXT_LIMIT as usize {
+            return bytes;
+        }
+        bytes.push(byte);
+    }
+}
+
+/// An old-code fault of the owned formatter: halt with its message.
+fn text_fault<T>(c: &mut Cpu, pc: u32, fault: OwnedFault) -> Call<T> {
+    c.fatal(pc, &format!("UStr_Sprintf: {fault:?}"));
+    Err(Unwound)
+}
+
+/// `UStr_Sprintf(buffer, format, count)` on a private stack buffer: the localized "%d in Room"
+/// text (the guest format at `format`) as an owned value. The old buffer held 40 units; a longer
+/// text overran it and is not reproduced.
+fn count_text(c: &mut Cpu, pc: u32, format: u32, count: u32) -> Call<Vec<u16>> {
+    let format = units_at(c, format);
+    ustr_sprintf_checked(&format, &[WArg::Int(count)]).or_else(|fault| text_fault(c, pc, fault))
+}
+
+/// A player row's two flags: `setVisible(visible)` and `setStatic(other)`.
+fn row_flags(c: &mut Cpu, this: u64, index: u32, visible: u64, other: u64) -> Flow {
+    let row = element(c, this, lobby::ROWS, index);
+    vcall(c, row, state::VTABLE, SLOT_VISIBLE, &[visible, row])?;
+    let row = element(c, this, lobby::ROWS, index);
+    vcall(c, row, state::VTABLE, SLOT_STATIC, &[other, row])?;
+    Ok(())
+}
+
+/// `cFEStateLobbyMenu_UpdatePlayersInRoom(this, id)` (0x1be3a8): shows the empty-text object of
+/// every room list but the one whose id is `id` (hidden when the list is empty, else shown when
+/// the lobby flags its selected room), then refreshes the player list for the selected room; with
+/// no room selected the "%d in Room" text is formatted with 0 and the list is cleared (-1).
+pub fn lobby_menu_update_players_in_room(c: &mut Cpu, this: u64, id: u64) -> Flow {
+    let mut selected = u64::MAX;
+    for index in 0..lobby::LIST_COUNT {
+        let list_id = element(c, this, lobby::IDS, index);
+        if id != list_id {
+            let object = element(c, this, lobby::EMPTY_TEXT, index);
+            vcall(c, object, state::VTABLE, SLOT_VISIBLE, &[0, object])?;
+            continue;
+        }
+        let list = element(c, this, lobby::LISTS, index);
+        if c.lbu(at(list, lobby::BOX_ENTRIES)) == 0 {
+            continue;
+        }
+        selected = call(c, LIST_GET_VALUE, &[list])?;
+        let lobby_man = gp_word(c, GP_LOBBY_MAN);
+        let flagged = call(c, LOBBY_ROOM_FLAGGED, &[lobby_man, selected])?;
+        let object = element(c, this, lobby::EMPTY_TEXT, index);
+        vcall(c, object, state::VTABLE, SLOT_VISIBLE, &[flagged, object])?;
+    }
+    if selected != u64::MAX {
+        wr(c, this, lobby::ROOM_ID, selected);
+        wr(c, this, lobby::FIRST_PLAYER, 0);
+        call(c, LOBBY_REFRESH_PLAYERS, &[this, selected])?;
+        let lobby_man = gp_word(c, GP_LOBBY_MAN);
+        call(c, LOBBY_PEEK_ROOM, &[lobby_man, selected])?;
+    } else {
+        let format = localized(c, PLAYERS_IN_ROOM_KEY)?;
+        let text = count_text(c, LOBBY_UPDATE_PLAYERS, format as u32, 0)?;
+        let object = rd(c, this, lobby::COUNT_TEXT);
+        crate::ui_runtime_support::ui_text_set_wide_string(c, object, &text)?;
+        call(c, LOBBY_REFRESH_PLAYERS, &[this, u64::MAX])?;
+        let lobby_man = gp_word(c, GP_LOBBY_MAN);
+        call(c, LOBBY_PEEK_ROOM, &[lobby_man, u64::MAX])?;
+    }
+    Ok(())
+}
+
+/// `cFEStateLobbyMenu_FillPlayerList(this, room)` (0x1be540): with no room (-1) the player total
+/// is cleared and the ten rows hidden. Otherwise the total comes from the lobby manager, the
+/// "%d in Room" text is formatted with it, the menu keeps its low byte, and each row shows the
+/// player `first + index` (its name, its number in the widget id slot) or is hidden.
+pub fn lobby_menu_fill_player_list(c: &mut Cpu, this: u64, room: u64) -> Flow {
+    if room == u64::MAX {
+        wr(c, this, lobby::PLAYER_TOTAL, 0);
+        for index in 0..lobby::ROW_COUNT {
+            row_flags(c, this, index, 0, 1)?;
+        }
+        return Ok(());
+    }
+    let lobby_man = gp_word(c, GP_LOBBY_MAN);
+    let total = call(c, LOBBY_PLAYER_COUNT, &[lobby_man])?;
+    wr(c, this, lobby::PLAYER_TOTAL, total);
+    let format = localized(c, PLAYERS_IN_ROOM_KEY)?;
+    let count = rd(c, this, lobby::PLAYER_TOTAL);
+    let text = count_text(c, LOBBY_FILL_PLAYERS, format as u32, count as u32)?;
+    let object = rd(c, this, lobby::COUNT_TEXT);
+    crate::ui_runtime_support::ui_text_set_wide_string(c, object, &text)?;
+    let low = c.lbu(at(this, lobby::PLAYER_TOTAL));
+    let menu = rd(c, this, lobby::MENU);
+    c.sb(at(menu, MENU_PLAYER_COUNT), low);
+    for index in 0..lobby::ROW_COUNT {
+        let first = rd(c, this, lobby::FIRST_PLAYER);
+        let total = rd(c, this, lobby::PLAYER_TOTAL);
+        let player = sx((first as u32).wrapping_add(index));
+        if (player as i64) < (total as i64) {
+            let name = call(c, LOBBY_PLAYER_NAME, &[lobby_man, player])?;
+            let row = element(c, this, lobby::ROWS, index);
+            call(c, TEXT_SET_STRING, &[row, name])?;
+            let row = element(c, this, lobby::ROWS, index);
+            wr(c, row, WIDGET_ID, player);
+            row_flags(c, this, index, 1, 0)?;
+        } else {
+            row_flags(c, this, index, 0, 1)?;
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------
 // cFEStateLogin.
 //
-// OnWidgetCreated (0x1bef60) stays register-level: it formats the localized "name: account"
-// text with UStr_SprintfAsciiFmt into a stack buffer for UIText_SetWideString.
+// OnWidgetCreated (0x1bef60) formats the localized "name: account" text with the owned
+// UStr_SprintfAsciiFmt engine into a Rust value for the wide text setter.
 // ---------------------------------------------------------------------------------------------
 
 const LOGIN_VTABLE: u32 = 0x0046_8388;
@@ -2225,6 +2369,80 @@ fn login_account_popup(c: &mut Cpu, this: u64) -> Flow {
     wr(c, popup, popup::FLAG_168, 1);
     wr(c, popup, popup::EVENT, 0x848);
     show_popup(c, this, popup)?;
+    Ok(())
+}
+
+const LOGIN_ON_WIDGET_CREATED: u32 = 0x001b_ef60;
+
+/// `UStr_SprintfAsciiFmt(buffer, "%s %S", text, saved_account)` on a private stack buffer (the
+/// format is the literal at 0x4a1bf8): the localized label and the remembered account name as an
+/// owned value. The old buffer held 64 units; a longer text overran it and is not reproduced.
+fn account_text(c: &mut Cpu, text: u32) -> Call<Vec<u16>> {
+    let label = (text != 0).then(|| units_at(c, text));
+    let account = bytes_at(c, SAVED_ACCOUNT);
+    ustr_sprintf_ascii_checked(
+        b"%s %S",
+        &[
+            WArg::Wide(label.as_deref()),
+            WArg::Ascii(Some(account.as_slice())),
+        ],
+    )
+    .or_else(|fault| text_fault(c, LOGIN_ON_WIDGET_CREATED, fault))
+}
+
+/// The "label: account" text of the login widgets (the localized label `key`, the remembered
+/// account name), shown; with no remembered account the widget is made static and hidden again.
+fn login_account_text(c: &mut Cpu, widget: u64, key: u32) -> Flow {
+    let label = localized(c, key)?;
+    let text = account_text(c, label as u32)?;
+    crate::ui_runtime_support::ui_text_set_wide_string(c, widget, &text)?;
+    vcall(c, widget, state::VTABLE, SLOT_VISIBLE, &[1])?;
+    if call(c, STRLEN, &[SAVED_ACCOUNT as u64])? == 0 {
+        vcall(c, widget, state::VTABLE, SLOT_V25, &[1])?;
+        vcall(c, widget, state::VTABLE, SLOT_STATIC, &[1])?;
+        vcall(c, widget, state::VTABLE, SLOT_VISIBLE, &[0])?;
+    }
+    Ok(())
+}
+
+/// A login widget that is shown only while an account is remembered.
+fn login_account_visibility(c: &mut Cpu, widget: u64) -> Flow {
+    let remembered = call(c, STRLEN, &[SAVED_ACCOUNT as u64])? != 0;
+    vcall(c, widget, state::VTABLE, SLOT_VISIBLE, &[remembered as u64])?;
+    Ok(())
+}
+
+/// `cFEStateLogin_OnWidgetCreated(this, widget)` (0x1bef60): by the hash of the widget's name
+/// (+0x38): the account label (kind 0) and the delete label (kind 3) show "label account"; the
+/// two account fields show only with a remembered account; the three buttons get kinds 2, 1, 3
+/// and are shown. Each name is hashed after the widget's hash word was read, as the old body did.
+pub fn login_on_widget_created(c: &mut Cpu, _this: u64, widget: u64) -> Flow {
+    let name = rd(c, widget, WIDGET_HASH);
+    if name == hash(c, 0x0046_52c0)? {
+        wr(c, widget, WIDGET_ID, 0);
+        return login_account_text(c, widget, 0x0046_52d0);
+    }
+    let name = rd(c, widget, WIDGET_HASH);
+    if name == hash(c, 0x0046_52e0)? {
+        return login_account_visibility(c, widget);
+    }
+    let name = rd(c, widget, WIDGET_HASH);
+    if name == hash(c, 0x0046_52f0)? {
+        return login_account_visibility(c, widget);
+    }
+    for (name_key, kind) in [(0x0046_5300, 2), (0x0046_5318, 1)] {
+        let name = rd(c, widget, WIDGET_HASH);
+        if name == hash(c, name_key)? {
+            wr(c, widget, WIDGET_ID, kind);
+            vcall(c, widget, state::VTABLE, SLOT_VISIBLE, &[1])?;
+            return Ok(());
+        }
+    }
+    let name = rd(c, widget, WIDGET_HASH);
+    if name == hash(c, 0x0046_5330)? {
+        wr(c, widget, WIDGET_ID, 3);
+        return login_account_text(c, widget, 0x0046_2f08);
+    }
     Ok(())
 }
 
@@ -2690,6 +2908,24 @@ flow_adapter!(
     lobby_menu_update_player_scroll_arrows_a,
     lobby_menu_update_player_scroll_arrows,
     a0 = 0
+);
+flow_adapter!(
+    lobby_menu_update_players_in_room_a,
+    lobby_menu_update_players_in_room,
+    a0 = 0,
+    a1 = 1
+);
+flow_adapter!(
+    lobby_menu_fill_player_list_a,
+    lobby_menu_fill_player_list,
+    a0 = 0,
+    a1 = 1
+);
+flow_adapter!(
+    login_on_widget_created_a,
+    login_on_widget_created,
+    a0 = 0,
+    a1 = 1
 );
 lane_adapter!(login_ctor_a, login_ctor, a0 = 0, a1 = 1);
 flow_adapter!(login_dtor_a, login_dtor, a0 = 0, a1 = 1);
@@ -3367,6 +3603,21 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0026_9300,
         setup_man_client_recv_msg2_a,
         "cSetupMan_ClientRecvMsg2",
+    ),
+    (
+        0x001b_e3a8,
+        lobby_menu_update_players_in_room_a,
+        "cFEStateLobbyMenu_UpdatePlayersInRoom",
+    ),
+    (
+        0x001b_e540,
+        lobby_menu_fill_player_list_a,
+        "cFEStateLobbyMenu_FillPlayerList",
+    ),
+    (
+        0x001b_ef60,
+        login_on_widget_created_a,
+        "cFEStateLogin_OnWidgetCreated",
     ),
 ];
 
@@ -6031,4 +6282,486 @@ mod tests {
             );
         }
     );
+}
+
+/// The three entries that used to hold a private `UStr_Sprintf`/`UStr_SprintfAsciiFmt` buffer for
+/// the wide text setter (`UpdatePlayersInRoom` 0x1be3a8, `FillPlayerList` 0x1be540 and the login
+/// state's `OnWidgetCreated` 0x1bef60), against their generated twins. The old side runs the real
+/// formatter (`UStr_Sprintf`, `UStr_SprintfAsciiFmt`, folded: neither its entry nor its subtree
+/// is compared) and the real wide setter chain (`0x3a0e90`, `0x3a0eb0`, `UStr_Len`, `UStr_Copy`:
+/// their records are dropped, their RAM effect stays in the whole-RAM diff); the typed side formats
+/// into a Rust value and calls the owned setter, which makes the same outer calls (the dirty and
+/// style slots, `FreeText`, `Allocate`, `CountLines`). Every other callee is a gated fake
+/// answering from the call index; the localisation function answers the format or label at
+/// `LABEL`, `StrHash` answers the real hash and `strlen` the real length of the remembered
+/// account.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod text_tests {
+    use super::*;
+    use crate::difftest::{self, fakes, Rng};
+    use ssx3_ee_rt::cpu::reg::{A1, A2};
+    use std::ptr::addr_of_mut;
+
+    // The unit's second private range (0x01150000..0x01160000), own gate and magic.
+    const BASE: u32 = 0x0115_0000;
+    const GATE: u32 = BASE + 0xf000;
+    /// Non-zero while the old side's folded formatter runs: `strlen` is then the real body.
+    const REAL: u32 = GATE + 4;
+    const MAGIC: u32 = 0x4e33_3742;
+    const THIS: u32 = BASE;
+    const UI_VT: u32 = BASE + 0x1000;
+    const OBJECTS: u32 = BASE + 0x2000;
+    const BOXES: u32 = BASE + 0x6000;
+    const APP: u32 = BASE + 0x7000;
+    const STRINGS: u32 = BASE + 0x7100;
+    const STR_TABLE: u32 = BASE + 0x7200;
+    const LOBBY_MAN: u32 = BASE + 0x7300;
+    const LABEL: u32 = BASE + 0x7400;
+    const ANSWERS: u32 = BASE + 0x7800;
+
+    const FREE_TEXT: u32 = 0x003a_0b38;
+    const ALLOCATE: u32 = 0x0031_7e30;
+    const COUNT_LINES: u32 = 0x003a_0b90;
+    const SET_WIDE: u32 = 0x003a_0e90;
+    const SET_WIDE_INTERNAL: u32 = 0x003a_0eb0;
+    const UNICODE_LEN: u32 = 0x003d_bca0;
+    const UNICODE_COPY: u32 = 0x003d_be20;
+    const UNICODE_CMP: u32 = 0x003d_be40;
+    /// The localisation function the string table's slot 4 points at.
+    const LOCALE_GET: u32 = fakes::FAKE + 0x20;
+
+    macro_rules! hooks {
+        ($(($name:ident, $slot:path, $old:path, |$c:ident| $body:expr)),* $(,)?) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back($c, fakes::prev_cell($name), $old);
+                    }
+                    $body
+                }
+            )*
+
+            fn install() {
+                $(fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    hooks!(
+        (
+            hook_hash,
+            ssx3_ee::s10::OVERRIDE_00317670,
+            ssx3_ee::s10::f_00317670__generated,
+            |c| fake(c, STR_HASH)
+        ),
+        (
+            hook_strlen,
+            ssx3_ee::s15::OVERRIDE_00416810,
+            ssx3_ee::s15::f_00416810__generated,
+            |c| if c.bus.read32(REAL) != 0 {
+                ssx3_ee::s15::f_00416810__generated(c)
+            } else {
+                fake(c, STRLEN)
+            }
+        ),
+        (
+            hook_list_value,
+            ssx3_ee::s13::OVERRIDE_0039A738,
+            ssx3_ee::s13::f_0039a738__generated,
+            |c| fake(c, LIST_GET_VALUE)
+        ),
+        (
+            hook_room_flagged,
+            ssx3_ee::s06::OVERRIDE_0025F180,
+            ssx3_ee::s06::f_0025f180__generated,
+            |c| fake(c, LOBBY_ROOM_FLAGGED)
+        ),
+        (
+            hook_peek_room,
+            ssx3_ee::s06::OVERRIDE_0025D770,
+            ssx3_ee::s06::f_0025d770__generated,
+            |c| fake(c, LOBBY_PEEK_ROOM)
+        ),
+        (
+            hook_refresh,
+            ssx3_ee::s03::OVERRIDE_001BE510,
+            ssx3_ee::s03::f_001be510__generated,
+            |c| fake(c, LOBBY_REFRESH_PLAYERS)
+        ),
+        (
+            hook_player_count,
+            ssx3_ee::s06::OVERRIDE_0025F1B0,
+            ssx3_ee::s06::f_0025f1b0__generated,
+            |c| fake(c, LOBBY_PLAYER_COUNT)
+        ),
+        (
+            hook_player_name,
+            ssx3_ee::s06::OVERRIDE_0025F1E0,
+            ssx3_ee::s06::f_0025f1e0__generated,
+            |c| fake(c, LOBBY_PLAYER_NAME)
+        ),
+        (
+            hook_set_string,
+            ssx3_ee::s13::OVERRIDE_003A0C50,
+            ssx3_ee::s13::f_003a0c50__generated,
+            |c| fake(c, TEXT_SET_STRING)
+        ),
+        (
+            hook_free_text,
+            ssx3_ee::s13::OVERRIDE_003A0B38,
+            ssx3_ee::s13::f_003a0b38__generated,
+            |c| fake(c, FREE_TEXT)
+        ),
+        (
+            hook_allocate,
+            ssx3_ee::s10::OVERRIDE_00317E30,
+            ssx3_ee::s10::f_00317e30__generated,
+            |c| fake(c, ALLOCATE)
+        ),
+        (
+            hook_count_lines,
+            ssx3_ee::s13::OVERRIDE_003A0B90,
+            ssx3_ee::s13::f_003a0b90__generated,
+            |c| fake(c, COUNT_LINES)
+        ),
+        (
+            hook_set_wide,
+            ssx3_ee::s13::OVERRIDE_003A0E90,
+            ssx3_ee::s13::f_003a0e90__generated,
+            |c| ssx3_ee::s13::f_003a0e90__generated(c)
+        ),
+        (
+            hook_set_wide_internal,
+            ssx3_ee::s13::OVERRIDE_003A0EB0,
+            ssx3_ee::s13::f_003a0eb0__generated,
+            |c| ssx3_ee::s13::f_003a0eb0__generated(c)
+        ),
+        (
+            hook_unicode_len,
+            ssx3_ee::s14::OVERRIDE_003DBCA0,
+            ssx3_ee::s14::f_003dbca0__generated,
+            |c| ssx3_ee::s14::f_003dbca0__generated(c)
+        ),
+        (
+            hook_unicode_copy,
+            ssx3_ee::s14::OVERRIDE_003DBE20,
+            ssx3_ee::s14::f_003dbe20__generated,
+            |c| ssx3_ee::s14::f_003dbe20__generated(c)
+        ),
+        (
+            hook_sprintf,
+            ssx3_ee::s08::OVERRIDE_002C26D0,
+            ssx3_ee::s08::f_002c26d0__generated,
+            |c| {
+                c.bus.write32(REAL, 1);
+                fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
+                c.bus.write32(REAL, 0);
+            }
+        ),
+        (
+            hook_sprintf_ascii,
+            ssx3_ee::s08::OVERRIDE_002C2718,
+            ssx3_ee::s08::f_002c2718__generated,
+            |c| {
+                c.bus.write32(REAL, 1);
+                fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
+                c.bus.write32(REAL, 0);
+            }
+        ),
+    );
+
+    fn miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    /// Log the call, answer from the call index, then the fixture's special answers.
+    fn fake(c: &mut Cpu, target: u32) {
+        let a0 = c.g[A0][0];
+        fakes::fake_call(c, target);
+        match target {
+            STR_HASH => {
+                let value = crate::ui_boundaries::str_hash(c, a0 as u32);
+                c.g[V0][0] = sx(value);
+            }
+            STRLEN => c.g[V0][0] = bytes_at(c, a0 as u32).len() as u64,
+            COUNT_LINES => c.g[V0][0] = (c.g[V0][0] >> 4) % 4,
+            LOCALE_GET => c.g[V0][0] = LABEL as u64,
+            _ => {}
+        }
+        for k in 0..16 {
+            let entry = ANSWERS + 16 * k;
+            if c.bus.read32(entry) == target && c.bus.read32(entry + 4) != 0 {
+                c.g[V0][0] = c.bus.read64(entry + 8);
+            }
+        }
+    }
+
+    /// The old side's wide setter chain is real code whose records are not compared (the typed
+    /// side makes the owned setter's outer calls itself).
+    fn map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            SET_WIDE | SET_WIDE_INTERNAL | UNICODE_LEN | UNICODE_COPY | UNICODE_CMP => {
+                fakes::Map::Drop(0)
+            }
+            _ => fakes::kernel_map(c, call),
+        }
+    }
+
+    /// Whole-register pointer lanes: canonical, high-word garbage, or sign-extended high word.
+    fn wide(address: u32, seed: u32) -> u64 {
+        match seed % 3 {
+            0 => address as u64,
+            1 => 0x1234_5678_0000_0000 | address as u64,
+            _ => 0xffff_ffff_0000_0000 | address as u64,
+        }
+    }
+
+    fn put(c: &mut Cpu, address: u32, value: u32) {
+        c.bus.write32(address, value);
+    }
+
+    fn put_wide(c: &mut Cpu, at: u32, text: &str) {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        units.push(0);
+        for (i, unit) in units.iter().enumerate() {
+            c.bus.write16(at + 2 * i as u32, *unit);
+        }
+    }
+
+    fn put_ascii(c: &mut Cpu, at: u32, text: &[u8]) {
+        for (i, byte) in text.iter().chain(&[0]).enumerate() {
+            c.bus.write8(at + i as u32, *byte);
+        }
+    }
+
+    /// Force every answer of `target` (slot `k`).
+    fn force(c: &mut Cpu, k: u32, target: u32, value: u64) {
+        let entry = ANSWERS + 16 * k;
+        put(c, entry, target);
+        put(c, entry + 4, 1);
+        c.bus.write64(entry + 8, value);
+    }
+
+    fn obj(k: u32) -> u32 {
+        OBJECTS + 0x200 * (k % 32)
+    }
+
+    fn box_at(k: u32) -> u32 {
+        BOXES + 0x400 * (k % 4)
+    }
+
+    /// Random registers and objects, the game image, the gated fakes and the globals wired.
+    fn base(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let mut rng = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ entry as u64, 40);
+        difftest::elf_image(c);
+        c.hooks.miss = miss;
+        install();
+        put(c, GATE, MAGIC);
+        put(c, REAL, 0);
+        c.pc = entry;
+        for offset in (0..0x7000).step_by(4) {
+            put(c, BASE + offset, rng.next_u32());
+        }
+        for k in 0..16 {
+            put(c, ANSWERS + 16 * k + 4, 0);
+        }
+        // The UI vtable: every slot is `{delta, FAKE + slot}`.
+        for slot in (0..0x130).step_by(8) {
+            let delta = ((slot / 8) % 5) as i16 * 4 - 8;
+            c.bus.write16(UI_VT + slot, delta as u16);
+            put(c, UI_VT + slot + 4, fakes::FAKE + slot);
+        }
+        for k in 0..32 {
+            put(c, obj(k) + 8, UI_VT);
+        }
+        for k in 0..4 {
+            c.sb(box_at(k) + lobby::BOX_ENTRIES, (rng.next_u32() % 4) as u64);
+        }
+        // Globals: the lobby manager and the application's string table (slot 4 = `LOCALE_GET`).
+        let gp = difftest::GAME_GP;
+        put(c, gp.wrapping_sub(0xc8), LOBBY_MAN);
+        put(c, gp.wrapping_sub(0x848), APP);
+        put(c, APP + APP_STRING_TABLE, STRINGS);
+        put(c, STRINGS + 4, STR_TABLE);
+        c.bus.write16(STR_TABLE + 0x20, 12);
+        put(c, STR_TABLE + 0x24, LOCALE_GET);
+        rng
+    }
+
+    /// The lobby state's rows, count text, menu, room lists and their tab text objects.
+    fn wire_lobby(c: &mut Cpu) {
+        put(c, THIS + state::VTABLE, UI_VT);
+        put(c, THIS + lobby::MENU, obj(29));
+        put(c, THIS + lobby::COUNT_TEXT, obj(30));
+        for k in 0..lobby::ROW_COUNT {
+            put(c, THIS + lobby::ROWS + 4 * k, obj(10 + k));
+        }
+        for k in 0..lobby::LIST_COUNT {
+            put(c, THIS + lobby::LISTS + 4 * k, box_at(k));
+            put(c, THIS + lobby::IDS + 4 * k, 0x100 + k);
+            put(c, THIS + lobby::EMPTY_TEXT + 4 * k, obj(20 + k));
+        }
+    }
+
+    const FORMATS: [&str; 3] = ["%d in Room", "%d", "Room %d players"];
+
+    fn update_setup(c: &mut Cpu, seed: u32) {
+        let mut rng = base(c, seed, 0x001b_e3a8);
+        wire_lobby(c);
+        put_wide(c, LABEL, FORMATS[(seed / 7) as usize % 3]);
+        let case = seed % 7;
+        // Matching id (each list), no match, a wide id that only matches in its low word, and a
+        // sign-extended id; two lists with the same id; every list empty.
+        let id = match case {
+            0..=3 => 0x100 + case as u64,
+            4 => 0x1ff,
+            5 => 0x1_0000_0100,
+            _ => 0xffff_ffff_0000_0101,
+        };
+        if rng.next_u32() % 3 == 1 {
+            put(c, THIS + lobby::IDS + 8, 0x100);
+        }
+        if rng.next_u32() % 4 == 2 {
+            for k in 0..4 {
+                c.sb(box_at(k) + lobby::BOX_ENTRIES, 0);
+            }
+        } else {
+            for k in 0..4 {
+                c.sb(
+                    box_at(k) + lobby::BOX_ENTRIES,
+                    1 + (rng.next_u32() % 3) as u64,
+                );
+            }
+        }
+        match rng.next_u32() % 3 {
+            1 => force(c, 0, LIST_GET_VALUE, u64::MAX),
+            2 => force(c, 0, LIST_GET_VALUE, 0x1_0000_0003),
+            _ => {}
+        }
+        c.g[A0][0] = wide(THIS, seed);
+        c.g[A1][0] = id;
+    }
+
+    // Branches reached: a matching list with entries (value, flag, visibility, refresh and
+    // peek), a matching empty list (nothing, selected stays -1), the other lists hidden, two lists
+    // with the same id (the later value wins), no match (the "%d in Room" text with 0), a
+    // matching list whose value is -1 (the same else branch), a value that is not -1 in its low
+    // word only; three formats; every fake call (virtual slots, text setter, refresh) can unwind.
+    #[test]
+    fn lobby_menu_update_players_in_room_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001be3a8__generated,
+            lobby_menu_update_players_in_room_a,
+            168,
+            &update_setup,
+            map,
+            &[],
+        );
+    }
+
+    fn fill_setup(c: &mut Cpu, seed: u32) {
+        let mut rng = base(c, seed, 0x001b_e540);
+        wire_lobby(c);
+        put_wide(c, LABEL, FORMATS[(seed / 7) as usize % 3]);
+        // No room (-1), a room, -1 in the low word only, a wide room, room 0.
+        let room = [
+            u64::MAX,
+            3,
+            0xffff_ffff,
+            0x1_0000_0005,
+            0,
+            u64::MAX,
+            0xffff_fff0,
+        ][seed as usize % 7];
+        put(
+            c,
+            THIS + lobby::FIRST_PLAYER,
+            [0, 3, 8, 0xffff_fffe, 0x7fff_fff8][rng.next_u32() as usize % 5],
+        );
+        put(
+            c,
+            THIS + lobby::PLAYER_TOTAL,
+            seed.wrapping_mul(0x9e37_79b9),
+        );
+        force(
+            c,
+            0,
+            LOBBY_PLAYER_COUNT,
+            [0, 1, 5, 10, 13, 0x1_0000_0007, 0xffff_ffff, 0x1ff][rng.next_u32() as usize % 8],
+        );
+        c.g[A0][0] = wide(THIS, seed);
+        c.g[A1][0] = room;
+    }
+
+    // Branches reached: room -1 (total cleared, ten rows hidden and shown static), a room (total
+    // from the lobby manager, text, the menu byte, each row either a player or hidden: first player
+    // 0/3/8/negative/large against totals 0..13, a total whose low byte differs from its value),
+    // -1 in the low word only, a wide room; three formats; unwinds at every call.
+    #[test]
+    fn lobby_menu_fill_player_list_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001be540__generated,
+            lobby_menu_fill_player_list_a,
+            168,
+            &fill_setup,
+            map,
+            &[],
+        );
+    }
+
+    const LOGIN_NAMES: [u32; 6] = [
+        0x0046_52c0,
+        0x0046_52e0,
+        0x0046_52f0,
+        0x0046_5300,
+        0x0046_5318,
+        0x0046_5330,
+    ];
+
+    fn login_setup(c: &mut Cpu, seed: u32) {
+        let mut rng = base(c, seed, 0x001b_ef60);
+        let widget = obj(0);
+        let name = (seed % 9) as usize;
+        let hash = if name < 6 {
+            crate::ui_boundaries::str_hash(c, LOGIN_NAMES[name])
+        } else {
+            rng.next_u32()
+        };
+        put(c, widget + WIDGET_HASH, hash);
+        // No remembered account, a short one, and one filling the whole name field.
+        match rng.next_u32() % 3 {
+            0 => put_ascii(c, SAVED_ACCOUNT, b""),
+            1 => put_ascii(c, SAVED_ACCOUNT, b"Rider"),
+            _ => put_ascii(c, SAVED_ACCOUNT, b"AAAAAAAAAAAAAAAA"),
+        }
+        put_wide(
+            c,
+            LABEL,
+            ["Account", "Delete", ""][rng.next_u32() as usize % 3],
+        );
+        if rng.next_u32() % 4 == 3 {
+            // A null label (`%s` prints "(null)").
+            force(c, 0, LOCALE_GET, 0);
+        }
+        c.g[A0][0] = wide(THIS, seed);
+        c.g[A1][0] = wide(widget, seed + 1);
+        c.g[A2][0] = 0x55aa_55aa;
+    }
+
+    // Branches reached: all six name hashes and a name that matches none; the account label and
+    // the delete label with and without a remembered account (visible, then static and hidden);
+    // the two account fields with and without one; the three buttons; a null label; wide
+    // widget lanes; unwinds at every call.
+    #[test]
+    fn login_on_widget_created_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001bef60__generated,
+            login_on_widget_created_a,
+            144,
+            &login_setup,
+            map,
+            &[],
+        );
+    }
 }

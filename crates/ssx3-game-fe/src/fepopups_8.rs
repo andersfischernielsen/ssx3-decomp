@@ -18,10 +18,13 @@
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
 use crate::ps2f::FpuF32;
+use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -92,6 +95,21 @@ fn with_stack<T>(
         c.g[SP][0] = stack;
     }
     result
+}
+
+/// Lends `units` (NUL-terminated) in scratch below the stack pointer to one register-level callee.
+fn lend_wide<T>(
+    c: &mut Cpu,
+    units: &[u16],
+    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
+) -> Result<T, Unwound> {
+    with_stack(c, (units.len() as u32 + 1) * 2 + 16, |c, buffer| {
+        for (i, unit) in units.iter().enumerate() {
+            c.sh(buffer + 2 * i as u32, u64::from(*unit));
+        }
+        c.sh(buffer + 2 * units.len() as u32, 0);
+        f(c, buffer)
+    })
 }
 
 // Adapters: read the registers, run the typed function, write `v0` (where the old body leaves
@@ -1487,8 +1505,6 @@ leaf_value_adapter!(
 const OVERLAY_INIT: u32 = 0x0020_a380;
 const UI_HIDE_OBJECT: u32 = 0x0039_e8b8;
 const UI_SHOW_OBJECT: u32 = 0x0039_e948;
-const USTR_COPY: u32 = 0x002c_2508;
-const USTR_SPRINTF: u32 = 0x002c_26d0;
 const UI_TEXT_SET_WIDE: u32 = 0x003a_0e90;
 /// `"Menu0000"`, the four run banners (`"firstrun"`, `"secondrun"`, `"thirdrun"`, `"finalrun"`),
 /// the medals (`"platinum"`, `"gold"`, `"silver"`, `"bronze"`), `"place%d"`, `"place6"`, the
@@ -1550,9 +1566,8 @@ fn show_or_hide(c: &mut Cpu, this: u64, show: bool, name: u32) -> Result<(), Unw
 /// markers (visible only for the current one), the score text, the record marker and, for some
 /// events, hide the data objects. Ends with menu sound `0xe`.
 ///
-/// The place names and the two wide-string buffers (`UStr_Copy`, `UStr_Sprintf`) are written by
-/// legacy callees into guest scratch lent below the stack pointer (the old body's frame at
-/// `sp + 0x00 / 0x20 / 0xf0`); the old frame's three spill words are Rust locals.
+/// The place names (`sprintf`, `StrHash`) and the score text (`UStr_Copy`, `UStr_Sprintf`) are
+/// owned Rust values; the score text is lent to the still register-level `UIText_SetWideString`.
 pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     add_overlay_screen(c, this, FINISH_OV_NAME)?;
     call(c, OVERLAY_INIT, &[this])?;
@@ -1616,39 +1631,36 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     let rider4 = sx((rider as u32) << 2);
     let ranked = progress < 6;
     let current = sx((progress as u32).wrapping_add(1));
-    with_stack(c, 0x1c0, |c, base| {
-        let narrow = sx(base);
-        let wide_a = sx(base + 0x20);
-        let wide_b = sx(base + 0xf0);
-        for marker in 1..7u64 {
-            call(c, SPRINTF, &[narrow, sx(PLACE_FORMAT), marker])?;
-            let name = call(c, STR_HASH, &[narrow])?;
-            let screen = rd(c, this, overlay::SCREEN);
-            let object = call(c, UI_FIND_OBJECT, &[screen, name])?;
-            set_visible(c, object, 0)?;
-            if marker == current {
-                set_visible(c, object, 1)?;
-            }
-        }
-        if !ranked {
-            show_or_hide(c, this, true, PLACE_SIX)?;
-        }
-        let name = call(c, STR_HASH, &[sx(POINTS_TOTAL)])?;
+    for marker in 1..7u64 {
+        let narrow = sprintf_guest_format(c, PLACE_FORMAT, &[Arg::Int(marker)]);
+        let name = sx(str_hash_bytes(&narrow));
         let screen = rd(c, this, overlay::SCREEN);
-        let points = call(c, UI_FIND_OBJECT, &[screen, name])?;
-        let application = c.lw(global(c, APPLICATION_GP));
-        let manager = rd(c, application, 0x8c);
-        let table = rd(c, manager, 4);
-        let delta = c.lh(at(table, 0x20));
-        let receiver = ptr(manager, delta as u32);
-        let key = call(c, STR_HASH, &[sx(POINTS_KEY)])?;
-        let method = c.lw(at(table, 0x24)) as u32;
-        let text = call(c, method, &[receiver, key])?;
-        call(c, USTR_COPY, &[wide_a, text])?;
-        let score = rd(c, ptr(sx(RIDER_SCORE), rider4 as u32), 0);
-        call(c, USTR_SPRINTF, &[wide_b, wide_a, score])?;
-        call(c, UI_TEXT_SET_WIDE, &[points, wide_b])?;
-        Ok(())
+        let object = call(c, UI_FIND_OBJECT, &[screen, name])?;
+        set_visible(c, object, 0)?;
+        if marker == current {
+            set_visible(c, object, 1)?;
+        }
+    }
+    if !ranked {
+        show_or_hide(c, this, true, PLACE_SIX)?;
+    }
+    let name = call(c, STR_HASH, &[sx(POINTS_TOTAL)])?;
+    let screen = rd(c, this, overlay::SCREEN);
+    let points = call(c, UI_FIND_OBJECT, &[screen, name])?;
+    let application = c.lw(global(c, APPLICATION_GP));
+    let manager = rd(c, application, 0x8c);
+    let table = rd(c, manager, 4);
+    let delta = c.lh(at(table, 0x20));
+    let receiver = ptr(manager, delta as u32);
+    let key = call(c, STR_HASH, &[sx(POINTS_KEY)])?;
+    let method = c.lw(at(table, 0x24)) as u32;
+    let text = call(c, method, &[receiver, key])?;
+    let score = rd(c, ptr(sx(RIDER_SCORE), rider4 as u32), 0);
+    // The localised format is read where the method left it (the old `UStr_Copy` into a stack
+    // buffer is an internal copy); the formatted text is an owned value, lent to the setter.
+    let units = ustr_sprintf_guest_format(c, text as u32, &[WArg::Int(score as u32)]);
+    lend_wide(c, &units, |c, buffer| {
+        call(c, UI_TEXT_SET_WIDE, &[points, sx(buffer)])
     })?;
     let name = call(c, STR_HASH, &[sx(NEW_RECORD)])?;
     let screen = rd(c, this, overlay::SCREEN);
@@ -2006,6 +2018,7 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         multiplayer_standings_ctor_a,
         "OVScreenMultiplayerStandings_ctor",
     ),
+    (0x001e_8200, finish_ov2_init_a, "OVScreenFinishOv2_Init"),
 ];
 
 #[cfg(test)]
@@ -2269,7 +2282,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         "UICustomBase_CreateState",
     ),
     (0x001e_1100, ui_custom_base_v05_a, "UICustomBase_v05"),
-    (0x001e_8200, finish_ov2_init_a, "OVScreenFinishOv2_Init"),
     (
         0x001e_64a8,
         freestyle_standings_update_a,
@@ -2373,6 +2385,10 @@ mod tests {
     const LOCAL_ADDRESS_WORD: u32 = CTRL + 0x48;
     const VTABLE_SWAP: u32 = CTRL + 0x4c;
     const ANSWERS: u32 = CTRL + 0x100;
+    // `FinishOv2_Init`: the format text the localisation getter answers, and the journal of the
+    // texts handed to the setter (one word per call index).
+    const JOURNAL: u32 = CTRL + 0x800;
+    const FORMAT_TEXT: u32 = BASE + 0x1_a000;
     const MAX_CALLS: u32 = 160;
     // Guest objects the functions read.
     const APP: u32 = BASE + 0x1_2000;
@@ -2728,6 +2744,22 @@ mod tests {
     // from the scripted table (or what the callee really does to the caller's memory), clobber the
     // caller-saved registers, and optionally unwind.
     fn fake(c: &mut Cpu, target: u32) {
+        // `FinishOv2_Init`: the typed side owns the place-name and score-text producers, so the
+        // old side runs the real ones unrecorded (`sprintf`, `StrHash` on the stack name,
+        // `UStr_Copy`, `UStr_Sprintf`); their RAM effects stay in the diff.
+        if c.bus.read32(ENTRY_WORD) == 0x001e_8200 {
+            let a0 = c.g[A0][0] as u32;
+            let on_stack = a0 >= difftest::SP - 0x4000 && a0 < difftest::SP;
+            match target {
+                0x0041_7828 => return fakes::fold(c, ssx3_ee::s15::f_00417828__generated),
+                0x002c_2508 => return fakes::fold(c, ssx3_ee::s08::f_002c2508__generated),
+                0x002c_26d0 => return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated),
+                0x0031_7670 if on_stack => {
+                    return fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
+                }
+                _ => {}
+            }
+        }
         let n = c.bus.read32(CALL_COUNT);
         assert!(n < MAX_CALLS, "unbounded front-end fixture");
         c.bus.write32(CALL_COUNT, n + 1);
@@ -2750,6 +2782,22 @@ mod tests {
                 } as u64
             }
             0x0014_6e98 => answer = c.bus.read64(RIDER_ANSWER),
+            // `FinishOv2_Init`: the localisation getter answers the format text; the text
+            // setter's argument is journalled by content (the buffer is stack scratch).
+            t if t == fakes::FAKE + 0x130 && c.bus.read32(ENTRY_WORD) == 0x001e_8200 => {
+                answer = FORMAT_TEXT as u64;
+            }
+            0x003a_0e90 if c.bus.read32(ENTRY_WORD) == 0x001e_8200 => {
+                let mut hash = 0u64;
+                for i in 0..0x200u32 {
+                    let unit = c.bus.read16(a1 as u32 + 2 * i);
+                    if unit == 0 {
+                        break;
+                    }
+                    hash = hash.wrapping_mul(0x1_0000_01b3) ^ unit as u64 ^ (i as u64) << 40;
+                }
+                c.bus.write64(JOURNAL + 8 * n, hash);
+            }
             0x0039_d860 => answer = c.bus.read64(FIND_ANSWER),
             0x0039_7cc0 => answer = c.bus.read64(SCREEN_ANSWER),
             0x0025_6038 => {
@@ -3170,6 +3218,29 @@ mod tests {
                 c.bus
                     .write16(LTABLE + 0x20, ((((h >> 56) % 5) as i16 - 2) * 4) as u16);
                 c.bus.write32(LTABLE + 0x24, fakes::FAKE + 0x130);
+                // The score text format (every conversion the localisation uses and a few it
+                // could), and the per-rider scores it prints (also negative).
+                let formats: [&[u16]; 8] = [
+                    &[0x25, 0x64],
+                    &[0x25, 0x75, 0x20, 0x70, 0x74, 0x73],
+                    &[0x53, 0x63, 0x6f, 0x72, 0x65, 0x3a, 0x20, 0x25, 0x35, 0x64],
+                    &[0x25, 0x30, 0x38, 0x58, 0x20, 0x3042],
+                    &[0x25, 0x2d, 0x36, 0x64, 0x7c],
+                    &[0x31, 0x30, 0x30, 0x25, 0x25],
+                    &[0x70, 0x6c, 0x61, 0x69, 0x6e],
+                    &[0x25, 0x78, 0x20, 0x25, 0x25, 0x20, 0xe9],
+                ];
+                let format = formats[(h >> 8) as usize % formats.len()];
+                for (i, unit) in format.iter().chain(&[0u16]).enumerate() {
+                    c.bus.write16(FORMAT_TEXT + 2 * i as u32, *unit);
+                }
+                let values = [0u32, 1, 12345, 0xffff_ffff, 0x8000_0000, 99_999_999];
+                for rider in 0..4u32 {
+                    c.bus.write32(
+                        0x0053_6640 + 4 * rider,
+                        values[(h >> (36 + rider)) as usize % values.len()],
+                    );
+                }
             }
             _ => {}
         }

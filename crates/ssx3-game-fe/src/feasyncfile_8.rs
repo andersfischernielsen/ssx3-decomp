@@ -14,6 +14,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, OwnedFault, WArg};
 
 /// No function of this unit is installed yet.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
@@ -296,6 +297,26 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         quick_messages_on_widget_created_a,
         "cFEStateNetQuickMessages_OnWidgetCreated",
     ),
+    (
+        0x001b70d0,
+        account_mem_set_state_a,
+        "cFEStateNetAccountMem_SetState",
+    ),
+    (
+        0x001b7e40,
+        account_mem_show_error_popup_a,
+        "cFEStateNetAccountMem_ShowErrorPopup",
+    ),
+    (
+        0x001b8238,
+        account_mem_format_not_detected_text_a,
+        "cFEStateNetAccountMem_FormatNotDetectedText",
+    ),
+    (
+        0x001b83c0,
+        account_mem_format_failed_text_a,
+        "cFEStateNetAccountMem_FormatFailedText",
+    ),
 ];
 
 // ---------------------------------------------------------------- shared plumbing
@@ -381,6 +402,80 @@ fn localize(c: &mut Cpu, application: u64, key: u32) -> Result<u64, Unwound> {
     let receiver = sx(at(manager, delta as u32));
     let method = c.lw(table.wrapping_add(36)) as u32;
     call(c, method, &[receiver, hash])
+}
+
+/// The `char*` format of the slot-number text (`"%d"`).
+const SLOT_FORMAT: u32 = 0x004a_12c0;
+
+/// The UTF-16 units of the guest string at `at`, up to its NUL.
+fn units_at(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    loop {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 || units.len() >= 0x4000 {
+            return units;
+        }
+        units.push(unit);
+    }
+}
+
+/// An old-code fault of the owned formatter: halt with its message.
+fn format_fault<T>(c: &mut Cpu, pc: u32, fault: OwnedFault) -> Result<T, Unwound> {
+    c.fatal(pc, &format!("UStr_Sprintf: {fault:?}"));
+    Err(Unwound)
+}
+
+/// `UStr_SprintfAsciiFmt(buffer, "%d", 1)` on a private stack buffer: the slot-number text as an
+/// owned value.
+fn slot_text(c: &mut Cpu, pc: u32) -> Result<Vec<u16>, Unwound> {
+    let mut format = Vec::new();
+    loop {
+        let byte = c.lb(SLOT_FORMAT + format.len() as u32) as u8;
+        if byte == 0 || format.len() >= 0x400 {
+            break;
+        }
+        format.push(byte);
+    }
+    ustr_sprintf_ascii_checked(&format, &[WArg::Int(1)]).or_else(|fault| format_fault(c, pc, fault))
+}
+
+/// One `UStr_Sprintf` argument slot: an integer, the guest text a register-level callee
+/// answered (read when the old body's call read it), or text the caller owns.
+enum Slot<'a> {
+    Int(u32),
+    Guest(u64),
+    Units(&'a [u16]),
+}
+
+/// `UStr_Sprintf(this + TEXT, format, ...)`: the formatted units and their NUL stored in the
+/// state's popup text buffer. `format` is the guest address of the localized UTF-16 format.
+fn sprintf_text(c: &mut Cpu, pc: u32, this: u64, format: u64, slots: &[Slot]) -> Flow {
+    let format = units_at(c, format as u32);
+    let mut texts: Vec<Option<Vec<u16>>> = Vec::new();
+    for slot in slots {
+        texts.push(match slot {
+            Slot::Guest(pointer) if *pointer as u32 != 0 => Some(units_at(c, *pointer as u32)),
+            _ => None,
+        });
+    }
+    let mut args = Vec::new();
+    for (slot, text) in slots.iter().zip(&texts) {
+        args.push(match slot {
+            Slot::Int(value) => WArg::Int(*value),
+            Slot::Guest(_) => WArg::Wide(text.as_deref()),
+            Slot::Units(units) => WArg::Wide(Some(units)),
+        });
+    }
+    let units = match ustr_sprintf_checked(&format, &args) {
+        Ok(units) => units,
+        Err(fault) => return format_fault(c, pc, fault),
+    };
+    let dst = at(this, acct::TEXT);
+    for (index, unit) in units.iter().enumerate() {
+        c.sh(dst.wrapping_add(2 * index as u32), *unit as u64);
+    }
+    c.sh(dst.wrapping_add(2 * units.len() as u32), 0);
+    Ok(())
 }
 
 // ---------------------------------------------------------------- guest addresses
@@ -646,11 +741,11 @@ fn account_popup(
 }
 
 /// The popup with the localized `key` formatted around `argument` and no option texts.
-fn text_popup(c: &mut Cpu, this: u64, key: u32, argument: u64) -> Flow {
+fn text_popup(c: &mut Cpu, this: u64, key: u32, slot: &[u16]) -> Flow {
     let application = app(c);
     let text = sx(at(this, acct::TEXT));
     let localized = localize(c, application, key)?;
-    call(c, USTR_SPRINTF, &[text, localized, argument])?;
+    sprintf_text(c, 0x001b_70d0, this, localized, &[Slot::Units(slot)])?;
     account_popup(c, this, 0, 0, 0, 0, 0, text)
 }
 
@@ -662,25 +757,19 @@ fn choice_popup(c: &mut Cpu, this: u64, id: u64, text: u64) -> Flow {
 }
 
 /// The "create account" request and its popup (states 16 and 27).
-fn create_account(c: &mut Cpu, this: u64, buffer: u64) -> Flow {
+fn create_account(c: &mut Cpu, this: u64, slot: &[u16]) -> Flow {
     wr(c, this, acct::BUSY, 1);
     call(c, STORE_ACCOUNT_STRINGS, &[this])?;
     let manager = login_man(c);
     call(c, LOGIN_REQUEST_CREATE, &[manager])?;
-    text_popup(c, this, 0x0046_4310, buffer)
+    text_popup(c, this, 0x0046_4310, slot)
 }
 
 pub fn account_mem_set_state(c: &mut Cpu, this: u64, state: u64) -> Flow {
-    with_buffer(c, 0x20, |c, buffer| {
-        set_state_body(c, this, state, sx(buffer))
-    })
-}
-
-fn set_state_body(c: &mut Cpu, this: u64, state: u64, buffer: u64) -> Flow {
     let application = app(c);
     wr(c, this, acct::STATE, state);
     let initial = localize(c, application, 0x0046_42e0)?;
-    call(c, USTR_SPRINTF_ASCII_FMT, &[buffer, 0x004a_12c0, 1])?;
+    let slot = slot_text(c, 0x001b_70d0)?;
     if state >= 30 {
         return Ok(());
     }
@@ -692,7 +781,7 @@ fn set_state_body(c: &mut Cpu, this: u64, state: u64, buffer: u64) -> Flow {
             call(c, LOGIN_CARD_SLOT47, &[manager])?;
             let manager = login_man(c);
             call(c, LOGIN_REQUEST_LOAD, &[manager])?;
-            text_popup(c, this, 0x0046_3f58, buffer)
+            text_popup(c, this, 0x0046_3f58, &slot)
         }
         7 => {
             let manager = login_man(c);
@@ -701,7 +790,7 @@ fn set_state_body(c: &mut Cpu, this: u64, state: u64, buffer: u64) -> Flow {
             call(c, LOGIN_CARD_SLOT47, &[manager])?;
             let application = app(c);
             let localized = localize(c, application, 0x0046_42f8)?;
-            call(c, USTR_SPRINTF, &[text, localized, initial])?;
+            sprintf_text(c, 0x001b_70d0, this, localized, &[Slot::Guest(initial)])?;
             choice_popup(c, this, 8, text)
         }
         8 => {
@@ -713,7 +802,7 @@ fn set_state_body(c: &mut Cpu, this: u64, state: u64, buffer: u64) -> Flow {
             }
             let manager = login_man(c);
             call(c, LOGIN_REQUEST_UPDATE, &[manager])?;
-            text_popup(c, this, 0x0046_4310, buffer)
+            text_popup(c, this, 0x0046_4310, &slot)
         }
         13 => {
             let manager = login_man(c);
@@ -722,26 +811,26 @@ fn set_state_body(c: &mut Cpu, this: u64, state: u64, buffer: u64) -> Flow {
             call(c, LOGIN_CARD_SLOT47, &[manager])?;
             let application = app(c);
             let localized = localize(c, application, 0x0046_4330)?;
-            call(c, USTR_SPRINTF, &[text, localized, buffer])?;
+            sprintf_text(c, 0x001b_70d0, this, localized, &[Slot::Units(&slot)])?;
             choice_popup(c, this, 14, text)
         }
         14 => {
             let manager = login_man(c);
             wr(c, this, acct::BUSY, 1);
             call(c, LOGIN_REQUEST_FINISH, &[manager])?;
-            text_popup(c, this, 0x0046_4348, buffer)
+            text_popup(c, this, 0x0046_4348, &slot)
         }
         16 => {
             wr(c, this, acct::BUSY, 0);
             let manager = login_man(c);
-            let slot = call(c, LOGIN_CARD_SLOT20, &[manager])?;
-            if (slot as i64) < 17 {
+            let card_slot = call(c, LOGIN_CARD_SLOT20, &[manager])?;
+            if (card_slot as i64) < 17 {
                 wr(c, this, acct::KIND, 3);
                 return call0(c, SET_STATE, &[this, 17]);
             }
-            create_account(c, this, buffer)
+            create_account(c, this, &slot)
         }
-        27 => create_account(c, this, buffer),
+        27 => create_account(c, this, &slot),
         21 => {
             let manager = login_man(c);
             wr(c, this, acct::BUSY, 0);
@@ -772,7 +861,7 @@ fn set_state_body(c: &mut Cpu, this: u64, state: u64, buffer: u64) -> Flow {
             call(c, LOGIN_CARD_SLOT47, &[manager])?;
             let application = app(c);
             let localized = localize(c, application, 0x0046_4398)?;
-            call(c, USTR_SPRINTF, &[text, localized, buffer])?;
+            sprintf_text(c, 0x001b_70d0, this, localized, &[Slot::Units(&slot)])?;
             choice_popup(c, this, 26, text)
         }
         26 => {
@@ -783,7 +872,7 @@ fn set_state_body(c: &mut Cpu, this: u64, state: u64, buffer: u64) -> Flow {
             }
             let manager = login_man(c);
             call(c, LOGIN_REQUEST_DELETE, &[manager])?;
-            text_popup(c, this, 0x0046_4310, buffer)
+            text_popup(c, this, 0x0046_4310, &slot)
         }
         0 | 5 | 11 | 19 => {
             wr(c, this, acct::PENDING, 0);
@@ -1010,18 +1099,12 @@ fn error_hashes(c: &mut Cpu) -> Result<(u64, u64), Unwound> {
 }
 
 pub fn account_mem_show_error_popup(c: &mut Cpu, this: u64, kind: u64) -> Flow {
-    with_buffer(c, 0x20, |c, buffer| {
-        show_error_popup_body(c, this, kind, sx(buffer))
-    })
-}
-
-fn show_error_popup_body(c: &mut Cpu, this: u64, kind: u64, buffer: u64) -> Flow {
     let mut first = call(c, STR_HASH, &[0x0046_1618])?;
     let mut second = 0u64;
     let mut shown = 0u64;
     // The "plain" popups may still be replaced by the pending-error text below.
     let mut plain = true;
-    call(c, USTR_SPRINTF_ASCII_FMT, &[buffer, 0x004a_12c0, 1])?;
+    let slot = slot_text(c, 0x001b_7e40)?;
     let text = sx(at(this, acct::TEXT));
     if kind < 25 {
         match kind {
@@ -1032,7 +1115,7 @@ fn show_error_popup_body(c: &mut Cpu, this: u64, kind: u64, buffer: u64) -> Flow
                     if unformatted != 0 {
                         let application = app(c);
                         let localized = localize(c, application, 0x0045_dc90)?;
-                        call(c, USTR_SPRINTF, &[text, localized, buffer])?;
+                        sprintf_text(c, 0x001b_7e40, this, localized, &[Slot::Units(&slot)])?;
                     } else {
                         call(c, FORMAT_NOT_DETECTED_TEXT, &[this])?;
                     }
@@ -1046,7 +1129,13 @@ fn show_error_popup_body(c: &mut Cpu, this: u64, kind: u64, buffer: u64) -> Flow
             3 => {
                 let application = app(c);
                 let localized = localize(c, application, 0x0046_44a8)?;
-                call(c, USTR_SPRINTF, &[text, localized, buffer, 17])?;
+                sprintf_text(
+                    c,
+                    0x001b_7e40,
+                    this,
+                    localized,
+                    &[Slot::Units(&slot), Slot::Int(17)],
+                )?;
                 plain = false;
                 shown = text;
                 (first, second) = error_hashes(c)?;
@@ -1059,7 +1148,13 @@ fn show_error_popup_body(c: &mut Cpu, this: u64, kind: u64, buffer: u64) -> Flow
                     let name = localize(c, application, 0x0046_42e0)?;
                     let application = app(c);
                     let localized = localize(c, application, 0x0046_44c0)?;
-                    call(c, USTR_SPRINTF, &[text, localized, name, buffer])?;
+                    sprintf_text(
+                        c,
+                        0x001b_7e40,
+                        this,
+                        localized,
+                        &[Slot::Guest(name), Slot::Units(&slot)],
+                    )?;
                 } else {
                     call(c, FORMAT_FAILED_TEXT, &[this])?;
                 }
@@ -1078,7 +1173,7 @@ fn show_error_popup_body(c: &mut Cpu, this: u64, kind: u64, buffer: u64) -> Flow
                         0x0046_44f0
                     };
                     let localized = localize(c, application, key)?;
-                    call(c, USTR_SPRINTF, &[text, localized, buffer])?;
+                    sprintf_text(c, 0x001b_7e40, this, localized, &[Slot::Units(&slot)])?;
                     shown = text;
                     (first, second) = error_hashes(c)?;
                 }
@@ -1095,7 +1190,7 @@ fn show_error_popup_body(c: &mut Cpu, this: u64, kind: u64, buffer: u64) -> Flow
         let application = app(c);
         shown = text;
         let localized = localize(c, application, 0x0046_4508)?;
-        call(c, USTR_SPRINTF, &[text, localized, buffer])?;
+        sprintf_text(c, 0x001b_7e40, this, localized, &[Slot::Units(&slot)])?;
         (first, second) = error_hashes(c)?;
     }
     let state = rd(c, this, acct::STATE);
@@ -1110,51 +1205,45 @@ fn show_error_popup_body(c: &mut Cpu, this: u64, kind: u64, buffer: u64) -> Flow
 }
 
 /// Pick the localized text for the failed-card popup of the current state.
-fn state_text(c: &mut Cpu, this: u64, buffer: u64, key: u32) -> Flow {
+fn state_text(c: &mut Cpu, pc: u32, this: u64, slot: &[u16], key: u32) -> Flow {
     let application = app(c);
-    let text = sx(at(this, acct::TEXT));
     let localized = localize(c, application, key)?;
-    call0(c, USTR_SPRINTF, &[text, localized, buffer])
+    sprintf_text(c, pc, this, localized, &[Slot::Units(slot)])
 }
 
 pub fn account_mem_format_not_detected_text(c: &mut Cpu, this: u64) -> Flow {
-    with_buffer(c, 0x20, |c, buffer| {
-        let buffer = sx(buffer);
-        call(c, USTR_SPRINTF_ASCII_FMT, &[buffer, 0x004a_12c0, 1])?;
-        let state = rd(c, this, acct::STATE) as u32;
-        let text = sx(at(this, acct::TEXT));
-        match state {
-            3 | 23 => {
-                let application = app(c);
-                let name = localize(c, application, 0x0046_42e0)?;
-                let application = app(c);
-                let localized = localize(c, application, 0x0046_3f20)?;
-                call0(c, USTR_SPRINTF, &[text, localized, 1, name])
-            }
-            9 | 15 | 17 => {
-                let application = app(c);
-                let localized = localize(c, application, 0x0046_4588)?;
-                call0(c, USTR_SPRINTF, &[text, localized, 1, 17])
-            }
-            28 => state_text(c, this, buffer, 0x0046_44d8),
-            _ => Ok(()),
+    const PC: u32 = 0x001b_8238;
+    let slot = slot_text(c, PC)?;
+    let state = rd(c, this, acct::STATE) as u32;
+    match state {
+        3 | 23 => {
+            let application = app(c);
+            let name = localize(c, application, 0x0046_42e0)?;
+            let application = app(c);
+            let localized = localize(c, application, 0x0046_3f20)?;
+            sprintf_text(c, PC, this, localized, &[Slot::Int(1), Slot::Guest(name)])
         }
-    })
+        9 | 15 | 17 => {
+            let application = app(c);
+            let localized = localize(c, application, 0x0046_4588)?;
+            sprintf_text(c, PC, this, localized, &[Slot::Int(1), Slot::Int(17)])
+        }
+        28 => state_text(c, PC, this, &slot, 0x0046_44d8),
+        _ => Ok(()),
+    }
 }
 
 pub fn account_mem_format_failed_text(c: &mut Cpu, this: u64) -> Flow {
-    with_buffer(c, 0x20, |c, buffer| {
-        let buffer = sx(buffer);
-        call(c, USTR_SPRINTF_ASCII_FMT, &[buffer, 0x004a_12c0, 1])?;
-        let state = rd(c, this, acct::STATE) as u32;
-        match state {
-            3 => state_text(c, this, buffer, 0x0046_4608),
-            9 | 17 | 28 => state_text(c, this, buffer, 0x0046_4628),
-            23 => state_text(c, this, buffer, 0x0046_4640),
-            15 => state_text(c, this, buffer, 0x0046_44f0),
-            _ => Ok(()),
-        }
-    })
+    const PC: u32 = 0x001b_83c0;
+    let slot = slot_text(c, PC)?;
+    let state = rd(c, this, acct::STATE) as u32;
+    match state {
+        3 => state_text(c, PC, this, &slot, 0x0046_4608),
+        9 | 17 | 28 => state_text(c, PC, this, &slot, 0x0046_4628),
+        23 => state_text(c, PC, this, &slot, 0x0046_4640),
+        15 => state_text(c, PC, this, &slot, 0x0046_44f0),
+        _ => Ok(()),
+    }
 }
 
 /// The popup owner's vtable slot 17 (`{delta, fn}` at +136/+140): `fn(owner + delta, this, value,
@@ -3294,11 +3383,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateNetAccountMem_ClearAccountStrings",
     ),
     (
-        0x001b70d0,
-        account_mem_set_state_a,
-        "cFEStateNetAccountMem_SetState",
-    ),
-    (
         0x001b7650,
         account_mem_show_popup_a,
         "cFEStateNetAccountMem_ShowPopup",
@@ -3367,21 +3451,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x001b7cb8,
         account_mem_update_a,
         "cFEStateNetAccountMem_Update",
-    ),
-    (
-        0x001b7e40,
-        account_mem_show_error_popup_a,
-        "cFEStateNetAccountMem_ShowErrorPopup",
-    ),
-    (
-        0x001b8238,
-        account_mem_format_not_detected_text_a,
-        "cFEStateNetAccountMem_FormatNotDetectedText",
-    ),
-    (
-        0x001b83c0,
-        account_mem_format_failed_text_a,
-        "cFEStateNetAccountMem_FormatFailedText",
     ),
     (
         0x001b84d8,
@@ -3671,6 +3740,12 @@ mod tests {
     const FOUND_INDEX: u32 = DATA8 + 0xb00c;
     /// The entry under test (the fake treats `OnWidgetCreated`'s private text differently).
     const ENTRY_WORD: u32 = DATA8 + 0xb010;
+    /// Nonzero: the account-memory text fixture. `UStr_Sprintf` and `UStr_SprintfAsciiFmt` run
+    /// as the real generated bodies (folded: the typed side formats natively) and the
+    /// localization method answers real wide texts and formats.
+    const OWN_TEXT: u32 = DATA8 + 0xb014;
+    /// The wide texts of the account-memory fixture, 0x100 bytes each.
+    const LOC_TEXT: u32 = DATA8 + 0x4000;
     const SENTINEL_VALUE: u32 = 0x1357_9bdf;
     /// The synthetic target of widget slot 20 (`getSize`): the fixture table maps every slot
     /// at offset `n` to `fakes::FAKE + n`.
@@ -3710,6 +3785,59 @@ mod tests {
 
     fn text_hash(text: &[u8]) -> u32 {
         crate::ui_boundaries::str_hash_bytes(text)
+    }
+
+    fn put_wide(c: &mut Cpu, address: u32, text: &str) {
+        for (index, unit) in text.encode_utf16().enumerate() {
+            c.bus.write16(address + 2 * index as u32, unit);
+        }
+        c.bus
+            .write16(address + 2 * text.encode_utf16().count() as u32, 0);
+    }
+
+    /// The localized texts the account-memory fixture answers by key (the address of the key
+    /// string in the image): formats whose conversions match what each caller passes
+    /// (`%d` for the literal numbers, `%s` for the slot-number text and the names).
+    const LOC_KEYS: [(u32, &str); 21] = [
+        (0x0046_42e0, "Big Login"),
+        (0x0046_3f20, "slot %d: %s missing"),
+        (0x0046_4588, "%d of %d too small"),
+        (0x0046_44d8, "no card %s"),
+        (0x0046_4608, "load failed %s"),
+        (0x0046_4628, "save failed %s"),
+        (0x0046_4640, "delete failed %s"),
+        (0x0046_44f0, "format failed %s"),
+        (0x0046_3f58, "loading %s"),
+        (0x0046_42f8, "login %s?"),
+        (0x0046_4310, "working %s"),
+        (0x0046_4330, "format %s?"),
+        (0x0046_4348, "finishing %s"),
+        (0x0046_4360, "delete?"),
+        (0x0046_4380, "deleting"),
+        (0x0046_4398, "remove %s?"),
+        (0x0045_dc90, "unformatted %s"),
+        (0x0046_44a8, "%s too long (%d)"),
+        (0x0046_44c0, "%s: %s"),
+        (0x0046_4508, "pending %s"),
+        (0, "other"),
+    ];
+
+    /// The account-memory text fixture: real wide texts, folded producers.
+    fn own_text(c: &mut Cpu) {
+        w32(c, OWN_TEXT, 1);
+        for (index, (_, text)) in LOC_KEYS.iter().enumerate() {
+            put_wide(c, LOC_TEXT + 0x100 * index as u32, text);
+        }
+    }
+
+    /// The wide text answering the localization key with hash `hash`.
+    fn loc_answer(c: &mut Cpu, hash: u32) -> u32 {
+        for (index, (key, _)) in LOC_KEYS.iter().enumerate() {
+            if *key != 0 && hash_string(c, *key) == hash {
+                return LOC_TEXT + 0x100 * index as u32;
+            }
+        }
+        LOC_TEXT + 0x100 * (LOC_KEYS.len() as u32 - 1)
     }
 
     /// What the fake `StrHash` answers for the string at `address`.
@@ -3800,6 +3928,14 @@ mod tests {
                 return fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
             }
         }
+        if r32(c, OWN_TEXT) != 0 {
+            if target == USTR_SPRINTF {
+                return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
+            }
+            if target == USTR_SPRINTF_ASCII_FMT {
+                return fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
+            }
+        }
         let n = r32(c, CALL_COUNT);
         assert!(n < 96, "unbounded front-end fixture");
         w32(c, CALL_COUNT, n + 1);
@@ -3853,6 +3989,9 @@ mod tests {
         let mut answer = c.g[V0][0];
         match target {
             STR_HASH => answer = sx(hash_string(c, a0)),
+            t if t == fakes::FAKE + 32 && r32(c, OWN_TEXT) != 0 => {
+                answer = loc_answer(c, a1) as u64
+            }
             NET_FE_STATE_GET_POPUP => answer = POPUP as u64,
             UI_TEXT_GET_FONT => answer = FONT as u64,
             BE_LIBRARY_GET_INSTANCE => answer = INSTANCE as u64,
@@ -4743,6 +4882,7 @@ mod tests {
         c.pc = entry;
         w32(c, CALL_COUNT, 0);
         w32(c, ENTRY_WORD, entry);
+        w32(c, OWN_TEXT, 0);
         // A quarter of the fixtures unwind at one of the first calls.
         let unwind = if seed % 4 == 3 {
             (seed / 4) % 10
@@ -4909,6 +5049,7 @@ mod tests {
             &[pick(&[5u64, 20, u64::MAX, WIDE_NONZERO | 5], seed / 32), 20],
         );
         w32(c, ACCT_PENDING, (seed / 128) & 1);
+        own_text(c);
     }
 
     /// The step functions look at the manager's answer and the error kind.
@@ -4945,12 +5086,14 @@ mod tests {
         w32(c, ACCT_PENDING, (seed / 392) & 1);
         w32(c, MANAGER, pick(&[0x16u32, 0x16, 0x15], seed / 7));
         arguments(c, &[wide(THIS, seed), kind]);
+        own_text(c);
     }
 
     fn prep_acct_text(c: &mut Cpu, rng: &mut Rng, seed: u32) {
         acct_base(c, rng);
         w32(c, ACCT_STATE, seed % 34);
         arguments(c, &[wide(THIS, seed)]);
+        own_text(c);
     }
 
     fn prep_acct_child(c: &mut Cpu, rng: &mut Rng, seed: u32) {
