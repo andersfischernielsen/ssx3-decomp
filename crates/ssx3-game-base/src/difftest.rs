@@ -21,6 +21,7 @@ pub mod events;
 pub mod fakes;
 
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::prof::trace::BoundaryCall;
 use ssx3_ee_rt::Cpu;
 
 /// Where tests put their data (inside RAM, away from the stack).
@@ -637,26 +638,29 @@ pub fn compare_boundary(
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
     old(&mut a);
-    let mut calls_a = ssx3_ee_rt::prof::trace::take();
+    let mut calls_a = ssx3_ee_rt::prof::trace::take_boundary();
     ssx3_ee_rt::prof::trace::start();
     typed(&mut b);
-    let mut calls_b = ssx3_ee_rt::prof::trace::take();
-    let me = [&calls_a, &calls_b]
-        .iter()
-        .find_map(|v| v.first().filter(|k| k[1..5] == args).map(|k| k[0]));
+    let mut calls_b = ssx3_ee_rt::prof::trace::take_boundary();
+    let me = [&calls_a, &calls_b].iter().find_map(|v| {
+        v.first()
+            .filter(|k| k.args[1..5] == args)
+            .map(|k| k.args[0])
+    });
     if let Some(me) = me {
-        calls_a.retain(|k| k[0] != me);
-        calls_b.retain(|k| k[0] != me);
+        calls_a.retain(|k| k.args[0] != me);
+        calls_b.retain(|k| k.args[0] != me);
     }
     let mut out = Vec::new();
     if calls_a.len() != calls_b.len() {
         out.push(format!("calls: {} vs {}", calls_a.len(), calls_b.len()));
     }
     for (i, (x, y)) in calls_a.iter().zip(&calls_b).enumerate() {
-        if x != y {
+        if x.args != y.args {
             out.push(format!("call {i}: {x:x?} vs {y:x?}"));
             break;
         }
+        audit_extended(x, y, 0, i);
     }
     if a.g[2][0] != b.g[2][0] {
         out.push(format!("v0: {:x} vs {:x}", a.g[2][0], b.g[2][0]));
@@ -713,15 +717,9 @@ pub fn same_call(old: &[u64; 7], typed: &[u64; 7]) -> bool {
         .rev()
         .find(|&i| typed[i] as u32 != 0 || typed[i] != 0)
         .unwrap_or(0);
-    let same = |o: u64, t: u64| {
-        if t == t as u32 as i32 as i64 as u64 || t >> 32 == 0 {
-            o as u32 == t as u32
-        } else {
-            o == t
-        }
-    };
-    let ok =
-        old[0] == typed[0] && old[5..] == typed[5..] && (1..=used).all(|i| same(old[i], typed[i]));
+    let ok = old[0] == typed[0]
+        && old[5..] == typed[5..]
+        && (1..=used).all(|i| same_integer(old[i], typed[i]));
     if ok {
         audit_dropped_args(old, used);
     }
@@ -739,14 +737,59 @@ fn audit_dropped_args(old: &[u64; 7], used: usize) {
         .filter(|&i| old[i] as u32 != 0)
         .map(|i| format!("{:08x} a{} {:x}\n", old[0] as u32, i - 1, old[i] as u32))
         .collect();
+    append_audit(path, &lines);
+}
+
+fn append_audit(path: std::ffi::OsString, lines: &str) {
     if !lines.is_empty() {
         use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
+        std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
-        {
-            let _ = f.write_all(lines.as_bytes());
+            .and_then(|mut file| file.write_all(lines.as_bytes()))
+            .expect("write argument audit");
+    }
+}
+
+fn same_integer(old: u64, typed: u64) -> bool {
+    if typed == typed as u32 as i32 as i64 as u64 || typed >> 32 == 0 {
+        old as u32 == typed as u32
+    } else {
+        old == typed
+    }
+}
+
+/// gcall preserves unspecified temporaries and floats. Keep both values (even
+/// zero) and the old return address for the caller/callee check in argreads.py.
+fn audit_extended(old: &BoundaryCall, typed: &BoundaryCall, seed: u32, index: usize) {
+    if old.extra != typed.extra {
+        if let Some(path) = std::env::var_os("SSX3_DIFF_ARGS_AUDIT") {
+            append_audit(path, &extended_rows(old, typed, seed, index));
         }
     }
+}
+
+fn extended_rows(old: &BoundaryCall, typed: &BoundaryCall, seed: u32, index: usize) -> String {
+    use std::fmt::Write;
+    let target = old.args[0] as u32;
+    let thread = std::thread::current();
+    let test = thread.name().unwrap_or("-");
+    let mut rows = String::new();
+    for (i, name) in ["t0", "t1", "t2", "t3", "f14", "f15"]
+        .into_iter()
+        .enumerate()
+    {
+        let (x, y) = (old.extra[i], typed.extra[i]);
+        if x == y || (i < 4 && same_integer(x, y)) {
+            continue;
+        }
+        writeln!(
+            rows,
+            "{target:08x} {name} {x:x} {y:x} {:08x} {seed} {index} {test}",
+            old.ra
+        )
+        .unwrap();
+    }
+    rows
 }
