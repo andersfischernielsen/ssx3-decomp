@@ -193,8 +193,6 @@ pub(crate) mod tests {
 
     use crate::difftest::DATA;
 
-    use crate::difftest::fakes::FAKE;
-
     use crate::difftest::fill;
 
     use crate::difftest::Rng;
@@ -300,12 +298,6 @@ pub(crate) mod tests {
             &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
         );
         r
-    }
-
-    /// A `{delta = 0, fn = fake}` vtable pair at `off` in `vt`.
-    pub(crate) fn slot_2(c: &mut Cpu, vt: u32, off: u32, index: u32) {
-        c.bus.write16(vt + off, 0);
-        c.bus.write32(vt + off + 4, FAKE + 0x10 * index);
     }
 
     #[test]

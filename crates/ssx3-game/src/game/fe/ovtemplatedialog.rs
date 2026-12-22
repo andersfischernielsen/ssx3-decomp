@@ -5,11 +5,10 @@ use crate::call::call_ptr;
 use crate::call::guest;
 
 use crate::call::Callee;
-use crate::call::Frame;
+
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -17,18 +16,11 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0020_a778,
-        ovscreen_pda_template_init,
-        "OVScreenPDATemplate_Init",
-    ),
-    (
-        0x0020_d590,
-        ov_screen_yn_dialog_on_widget_action,
-        "OVScreenYNDialog_OnWidgetAction",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
+    0x0020_d590,
+    ov_screen_yn_dialog_on_widget_action,
+    "OVScreenYNDialog_OnWidgetAction",
+)];
 
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
@@ -2005,116 +1997,6 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
     });
 }
 
-/// `OVScreenPDATemplate_Init` (0x20a778): fills the PDA template screen `s1`
-/// (its picture handle at +0x40, its list at +0x10) and lays out its rows,
-/// each row sized by the template's widget at +0xb0 and the division of the
-/// world's counter by 0xe10 and 0xf.
-pub fn ovscreen_pda_template_init(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 18;
-        let frame = Frame::open(c, 0x60);
-        c.g[V0][0] = 0x29;
-        frame.save(c, S1, 0x40);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save_ra(c, 0x30);
-        frame.save(c, S0, 0x50);
-
-        // Block A: the title picture; a non-null handle is shown.
-        c.g[A0][0] = sx(0x0047_0000u32.wrapping_add(0x1a10));
-        c.g[S0][0] = Addr((c.g[S1][0] as u32).wrapping_add(0x10)).lw(c);
-        Addr((c.g[S1][0] as u32).wrapping_add(0xc)).sw(c, c.g[V0][0]);
-        call_ptr(c, 0x0031_7670, 0x0020_a7a4)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[V0][0];
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0039_7cc0, 0x0020_a7b8)?;
-        let t = c.g[V0][0] == 0;
-        Addr((c.g[S1][0] as u32).wrapping_add(0x40)).sw(c, c.g[V0][0]);
-        if !t {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A1][0] = 0;
-            c.g[A2][0] = 0;
-            call_ptr(c, 0x0039_c870, 0x0020_a7d0)?;
-        }
-
-        // Block B: the subtitle picture.
-        c.cycles += 11;
-        c.g[A0][0] = 0x004a_0000;
-        c.g[S0][0] = Addr((c.g[S1][0] as u32).wrapping_add(0x10)).lw(c);
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2718));
-        call_ptr(c, 0x0031_7670, 0x0020_a7e0)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[V0][0];
-        c.g[A1][0] = c.g[S1][0];
-        c.g[A3][0] = 0;
-        call_ptr(c, 0x0039_7cc0, 0x0020_a7f4)?;
-        let t = c.g[V0][0] == 0;
-        c.g[A1][0] = 0;
-        if !t {
-            c.cycles += 3;
-            c.g[A0][0] = c.g[V0][0];
-            c.g[A2][0] = 1;
-            call_ptr(c, 0x0039_c870, 0x0020_a808)?;
-        }
-
-        // Block C: the row list; each row's widget is resolved by the table and
-        // laid out by its own method.
-        c.cycles += 9;
-        c.g[A0][0] = 0x0047_0000;
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x1a20));
-        call_ptr(c, 0x0031_7670, 0x0020_a814)?;
-        c.g[A0][0] = Addr((c.g[S1][0] as u32).wrapping_add(0x40)).lw(c);
-        c.g[A1][0] = c.g[V0][0];
-        call_ptr(c, 0x0039_d860, 0x0020_a820)?;
-        c.g[S0][0] = c.g[V0][0];
-        let t = c.g[S0][0] == 0;
-        c.g[V0][0] = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
-        if !t {
-            c.cycles += 10;
-            c.g[A1][0] = Addr((c.g[S0][0] as u32).wrapping_add(0xb0)).lw(c);
-            c.g[A2][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x8c)).lw(c);
-            c.g[V1][0] = Addr((c.g[A2][0] as u32).wrapping_add(0x4)).lw(c);
-            c.g[A0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x20)).lh(c);
-            c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x24)).lw(c);
-            let target = c.g[V0][0] as u32;
-            c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-            call_ptr(c, target, 0x0020_a848)?;
-            c.g[A1][0] = c.g[V0][0];
-            let t = c.g[A1][0] == 0;
-            c.g[A0][0] = Addr((c.g[GP][0] as u32).wrapping_sub(0x848)).lw(c);
-            if !t {
-                // Block 860: the row height.
-                c.cycles += 3;
-                c.g[V1][0] = 0xe10;
-                c.cycles += 14;
-                c.g[T0][0] = 0xf;
-                c.g[V0][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x1c)).lw(c);
-                c.g[T1][0] = (-10i64) as u64;
-                c.g[A0][0] = c.g[SP][0];
-                c.div(0, 2, 3);
-                c.g[A3][0] = 0x43;
-                c.g[V0][0] = c.lo[0];
-                c.div(0, 2, 8);
-                c.g[A2][0] = c.hi[0];
-                c.g[A2][0] = sx((c.g[T1][0] as u32).wrapping_sub(c.g[A2][0] as u32));
-                call_ptr(c, 0x002c_26d0, 0x0020_a88c)?;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = c.g[SP][0];
-                call_ptr(c, 0x003a_0e90, 0x0020_a898)?;
-            }
-        }
-
-        c.cycles += 5;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    });
-}
-
 // ---------------------------------------------------------------- OVScreenReplayMenu_Init
 
 // The front-end screens and states below derive from the UI state base:
@@ -2126,7 +2008,6 @@ pub fn ovscreen_pda_template_init(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    pub(crate) use crate::game::fe::ovstatemap::tests::oc992_install_fakes;
 
     use crate::difftest::fakes;
 
@@ -2171,18 +2052,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::LOG_RESULTS;
     use crate::difftest::fresh;
     use crate::difftest::run_generated;
-
-    pub(crate) use crate::game::fe::ovstatemap::tests::oc992_base;
-    pub(crate) use crate::game::fe::ovstatemap::tests::oc992_force;
-
-    pub(crate) use crate::game::fe::ovstatemap::tests::OC992_CLS;
-
-    pub(crate) use crate::game::fe::ovstatemap::tests::OC992_O;
-    pub(crate) use crate::game::fe::ovstatemap::tests::OC992_P;
-    pub(crate) use crate::game::fe::ovstatemap::tests::OC992_Q;
-    pub(crate) use crate::game::fe::ovstatemap::tests::OC992_R;
-    pub(crate) use crate::game::fe::ovstatemap::tests::OC992_TGT;
-    pub(crate) use crate::game::fe::ovstatemap::tests::OC992_W;
 
     /// Gate word of this module's fakes (inside the machine's own RAM, away from
     /// the fakes' call log at `DATA + 0x100000`).
@@ -2367,33 +2236,5 @@ pub(crate) mod tests {
         );
         let n = oc983_paths(ee::s05::f_0020d590__generated, 300, &oc983_yn_action_setup);
         assert!(n >= 10, "only {n} distinct paths");
-    }
-
-    pub(crate) const OC992_S: u32 = DATA + 0x0023_2000;
-
-    #[test]
-    fn ovscreen_pda_template_init_matches() {
-        oc992_install_fakes();
-        check(
-            ee::s05::f_0020a778__generated,
-            ovscreen_pda_template_init,
-            200,
-            &|c, seed| {
-                let mut r = oc992_base(c, seed, 0x0992_a778);
-                c.pc = 0x0020_a778;
-                c.g[A0][0] = sx(OC992_O);
-                c.bus.write32(OC992_O + 0x10, OC992_P);
-                oc992_force(c, 0x0039_7cc0, if seed % 2 == 0 { 0 } else { OC992_Q });
-                oc992_force(c, 0x0039_d860, if seed % 3 == 0 { 0 } else { OC992_Q });
-                c.bus.write32(OC992_Q + 0xb0, r.next_u32());
-                c.bus.write32(OC992_Q + 8, OC992_CLS);
-                // The row widget's method table (+0x8c of the world, +4, +0x20/+0x24).
-                c.bus.write32(OC992_W + 0x8c, OC992_R);
-                c.bus.write32(OC992_R + 4, OC992_S);
-                c.bus.write16(OC992_S + 0x20, 0x10);
-                c.bus.write32(OC992_S + 0x24, OC992_TGT);
-                c.bus.write32(OC992_W + 0x1c, r.next_u32());
-            },
-        );
     }
 }
