@@ -2401,7 +2401,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         lobby_menu_destroy_abort_page_a,
         "LobbyMenu_DestroyAbortPage",
     ),
-    (0x0017de70, lobby_menu_start_net_race_a, "LobbyMenu_StartNetRace"),
+    (
+        0x0017de70,
+        lobby_menu_start_net_race_a,
+        "LobbyMenu_StartNetRace",
+    ),
 ];
 
 #[cfg(test)]

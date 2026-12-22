@@ -2604,8 +2604,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         sony_codec_init_frame_a,
         "PS2_SONY_CODEC_INTERNAL_InitFrame",
     ),
-    (0x001b0150, challenge_popup_on_widget_created_a, "cFEStateChallengeReceivedPopup_OnWidgetCreated"),
-    (0x001b0850, challenge_popup_fill_text_a, "cFEStateChallengeReceivedPopup_FillChallengeText"),
+    (
+        0x001b0150,
+        challenge_popup_on_widget_created_a,
+        "cFEStateChallengeReceivedPopup_OnWidgetCreated",
+    ),
+    (
+        0x001b0850,
+        challenge_popup_fill_text_a,
+        "cFEStateChallengeReceivedPopup_FillChallengeText",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.

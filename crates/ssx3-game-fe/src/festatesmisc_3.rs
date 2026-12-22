@@ -1347,8 +1347,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFELoadState_OnWidgetCreated",
     ),
     (0x0039_e4c0, ui_state_on_activate_a, "UIState_OnActivate"),
-    (0x001f6490, career_stats_show_freestyle_page_a, "cFEStateCareerStats_ShowFreestylePage"),
-    (0x001f6890, career_stats_show_records_page_a, "cFEStateCareerStats_ShowRecordsPage"),
+    (
+        0x001f6490,
+        career_stats_show_freestyle_page_a,
+        "cFEStateCareerStats_ShowFreestylePage",
+    ),
+    (
+        0x001f6890,
+        career_stats_show_records_page_a,
+        "cFEStateCareerStats_ShowRecordsPage",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.

@@ -291,7 +291,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x001d_e908, account_mem_v29_a, "cFEStateNetAccountMem_v29"),
     (0x001d_e910, account_mem_v32_a, "cFEStateNetAccountMem_v32"),
-    (0x001c2298, quick_messages_on_widget_created_a, "cFEStateNetQuickMessages_OnWidgetCreated"),
+    (
+        0x001c2298,
+        quick_messages_on_widget_created_a,
+        "cFEStateNetQuickMessages_OnWidgetCreated",
+    ),
 ];
 
 // ---------------------------------------------------------------- shared plumbing

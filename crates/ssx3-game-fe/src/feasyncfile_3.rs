@@ -2988,7 +2988,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x003d_f9d8, async_file_get_result_a, "AsyncFile_GetResult"),
     (0x003d_faf0, async_file_cancel_a, "AsyncFile_Cancel"),
-    (0x001bbe00, dup_on_widget_created_a, "cFEStateCreateDuplicate_OnWidgetCreated"),
+    (
+        0x001bbe00,
+        dup_on_widget_created_a,
+        "cFEStateCreateDuplicate_OnWidgetCreated",
+    ),
 ];
 
 #[cfg(test)]

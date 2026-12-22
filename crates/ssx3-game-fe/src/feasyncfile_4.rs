@@ -2898,8 +2898,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateStats_FocusPrevColumn",
     ),
     (0x001c_4f58, stats_format_time_a, "cFEStateStats_FormatTime"),
-    (0x001b1b98, online_select_show_char_stats_a, "cFEStateOnlineCharacterSelect_ShowCharStats"),
-    (0x001c2f00, stats_on_widget_created_a, "cFEStateStats_OnWidgetCreated"),
+    (
+        0x001b1b98,
+        online_select_show_char_stats_a,
+        "cFEStateOnlineCharacterSelect_ShowCharStats",
+    ),
+    (
+        0x001c2f00,
+        stats_on_widget_created_a,
+        "cFEStateStats_OnWidgetCreated",
+    ),
 ];
 
 /// Authored adapters, installed by tests only (address, adapter, name).
