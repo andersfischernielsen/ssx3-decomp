@@ -162,12 +162,12 @@ pub fn irradiance_get_override(c: &mut Cpu) -> R<u64> {
 
 // --- WorldPainter_GetIrradiance0/1/2 (0x2ee318/0x2ee340/0x2ee368). ----------------------------
 
-/// `Irradiance* WorldPainter_GetIrradiance0(void)`: resolve name 0, then look up its entry.
-pub fn world_painter_get_irradiance0(c: &mut Cpu) -> R<u64> {
+/// `Irradiance* WorldPainter_GetIrradiance0(int view)`: resolve name 0 for this view.
+pub fn world_painter_get_irradiance0(c: &mut Cpu, view: u64) -> R<u64> {
     let name_ref = call_full(
         c,
         WORLD_PAINTER_GET_IRRADIANCE_NAME0,
-        [0, 0, 0, 0, 0, 0, 0, 0],
+        [view, 0, 0, 0, 0, 0, 0, 0],
     )?;
     call_full(
         c,
@@ -176,12 +176,12 @@ pub fn world_painter_get_irradiance0(c: &mut Cpu) -> R<u64> {
     )
 }
 
-/// `Irradiance* WorldPainter_GetIrradiance1(void)`: resolve name 1, then look up its entry.
-pub fn world_painter_get_irradiance1(c: &mut Cpu) -> R<u64> {
+/// `Irradiance* WorldPainter_GetIrradiance1(int view)`: resolve name 1 for this view.
+pub fn world_painter_get_irradiance1(c: &mut Cpu, view: u64) -> R<u64> {
     let name_ref = call_full(
         c,
         WORLD_PAINTER_GET_IRRADIANCE_NAME1,
-        [0, 0, 0, 0, 0, 0, 0, 0],
+        [view, 0, 0, 0, 0, 0, 0, 0],
     )?;
     call_full(
         c,
@@ -190,12 +190,12 @@ pub fn world_painter_get_irradiance1(c: &mut Cpu) -> R<u64> {
     )
 }
 
-/// `Irradiance* WorldPainter_GetIrradiance2(void)`: resolve name 2, then look up its entry.
-pub fn world_painter_get_irradiance2(c: &mut Cpu) -> R<u64> {
+/// `Irradiance* WorldPainter_GetIrradiance2(int view)`: resolve name 2 for this view.
+pub fn world_painter_get_irradiance2(c: &mut Cpu, view: u64) -> R<u64> {
     let name_ref = call_full(
         c,
         WORLD_PAINTER_GET_IRRADIANCE_NAME2,
-        [0, 0, 0, 0, 0, 0, 0, 0],
+        [view, 0, 0, 0, 0, 0, 0, 0],
     )?;
     call_full(
         c,
@@ -402,19 +402,19 @@ fn a_irradiance_get_override(c: &mut Cpu) {
 
 fn a_world_painter_get_irradiance0(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance0(c);
+    let r = world_painter_get_irradiance0(c, arg64(c, 0));
     done_u64(c, ra, r);
 }
 
 fn a_world_painter_get_irradiance1(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance1(c);
+    let r = world_painter_get_irradiance1(c, arg64(c, 0));
     done_u64(c, ra, r);
 }
 
 fn a_world_painter_get_irradiance2(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = world_painter_get_irradiance2(c);
+    let r = world_painter_get_irradiance2(c, arg64(c, 0));
     done_u64(c, ra, r);
 }
 
@@ -778,6 +778,7 @@ mod tests {
     }
 
     fn fake_name(c: &mut Cpu, off: u32) {
+        journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = c.bus.read64(CFG + off);
         c.pc = c.g[RA][0] as u32;
     }
@@ -972,7 +973,7 @@ mod tests {
             high_bits(&mut r, seed) | r.next_u32() as u64,
         );
         put64(c, CFG + CFG_ENTRY_RET, full64(&mut r));
-        c.g[A0][0] = full64(&mut r);
+        c.g[A0][0] = high_bits(&mut r, seed) | u64::from(seed % 6);
         c.g[A1][0] = full64(&mut r);
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = full64(&mut r);

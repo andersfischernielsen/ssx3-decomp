@@ -181,30 +181,35 @@ pub fn cshared_login_man_mc_delete_path(c: &mut Cpu, name: u32, code: u32) -> R<
     })
 }
 
-fn login_mc_request(c: &mut Cpu, target: u32, status: u32) -> R<()> {
+fn login_mc_request(c: &mut Cpu, target: u32, status: u32, transfer: Option<(u32, u32)>) -> R<()> {
     let card_at = gp(c, GP_CARD_MANAGER);
     let card = rd32(c, card_at);
-    call(c, target, &[card])?;
+    if let Some((buffer, count)) = transfer {
+        call(c, target, &[card, buffer, count])?;
+    } else {
+        call(c, target, &[card])?;
+    }
     c.g[V0][0] = status as u64;
     let state_at = gp(c, GP_LOGIN_STATE);
     wr32(c, state_at, status);
     Ok(())
 }
 
-/// `void cSharedLoginMan_McRead(void)` (0x00266298): request a card read from the card manager
-/// at `gp+0x2e8` and record state 6 at `gp+0x2e4`.
-pub fn c_shared_login_man_mc_read(c: &mut Cpu) -> R<()> {
-    login_mc_request(c, MC_REQUEST_READ, 6)
+/// `cSharedLoginMan_McRead` (0x00266298): read count bytes into buffer
+/// and record login state 6.
+pub fn c_shared_login_man_mc_read(c: &mut Cpu, buffer: u32, count: u32) -> R<()> {
+    login_mc_request(c, MC_REQUEST_READ, 6, Some((buffer, count)))
 }
 
-/// `void cSharedLoginMan_McWrite(void)` (0x002662c0): request a card write and record state 0xe.
-pub fn c_shared_login_man_mc_write(c: &mut Cpu) -> R<()> {
-    login_mc_request(c, MC_REQUEST_WRITE, 0xe)
+/// `cSharedLoginMan_McWrite` (0x002662c0): write count bytes from buffer
+/// and record login state 0xe.
+pub fn c_shared_login_man_mc_write(c: &mut Cpu, buffer: u32, count: u32) -> R<()> {
+    login_mc_request(c, MC_REQUEST_WRITE, 0xe, Some((buffer, count)))
 }
 
 /// `void cSharedLoginMan_McFlush(void)` (0x00266320): request a card flush and record state 7.
 pub fn c_shared_login_man_mc_flush(c: &mut Cpu) -> R<()> {
-    login_mc_request(c, MC_REQUEST_FLUSH, 7)
+    login_mc_request(c, MC_REQUEST_FLUSH, 7, None)
 }
 
 /// `void cSharedLoginMan_McCb_State0F(void)` (0x00266348): set the login state word to 0xf.
@@ -797,13 +802,13 @@ fn a_cshared_login_man_mc_delete_path(c: &mut Cpu) {
 
 fn a_c_shared_login_man_mc_read(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_read(c);
+    let r = c_shared_login_man_mc_read(c, arg(c, 1), arg(c, 2));
     done_void(c, ra, r);
 }
 
 fn a_c_shared_login_man_mc_write(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_write(c);
+    let r = c_shared_login_man_mc_write(c, arg(c, 1), arg(c, 2));
     done_void(c, ra, r);
 }
 
@@ -1151,6 +1156,12 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    fn record_transfer(c: &mut Cpu) {
+        put32(c, JOURNAL, arg(c, 1));
+        put32(c, JOURNAL + 4, arg(c, 2));
+        answer(c, 0);
+    }
+
     fn answer64(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
@@ -1184,8 +1195,8 @@ mod tests {
         fake_port_slot s14 OVERRIDE_003FA1D0 f_003fa1d0__generated |c| answer(c, 0);
         fake_strcpy s15 OVERRIDE_004166F4 f_004166f4__generated |c| answer(c, 0);
         fake_card_error s08 OVERRIDE_002C6CE0 f_002c6ce0__generated |c| answer(c, 0);
-        fake_mc_read s08 OVERRIDE_002C6B50 f_002c6b50__generated |c| answer(c, 0);
-        fake_mc_write s08 OVERRIDE_002C6BD0 f_002c6bd0__generated |c| answer(c, 0);
+        fake_mc_read s08 OVERRIDE_002C6B50 f_002c6b50__generated |c| record_transfer(c);
+        fake_mc_write s08 OVERRIDE_002C6BD0 f_002c6bd0__generated |c| record_transfer(c);
         fake_mc_flush s08 OVERRIDE_002C6AE0 f_002c6ae0__generated |c| answer(c, 0);
         fake_alloc_named s10 OVERRIDE_00317D70 f_00317d70__generated |c| answer_cfg64(c, CFG_ANS_ALLOC);
         fake_new_named s10 OVERRIDE_00317E30 f_00317e30__generated |c| answer_cfg64(c, CFG_ANS_NEW);
@@ -1363,8 +1374,8 @@ mod tests {
             );
             put32(c, GAME_GP + GP_LOGIN_STATE, r.next_u32());
             c.g[A0][0] = sx(r.next_u32());
-            c.g[A1][0] = 0;
-            c.g[A2][0] = 0;
+            c.g[A1][0] = sx(MC_NAME + 4 * seed);
+            c.g[A2][0] = sx(17 + seed);
             c.g[A3][0] = 0;
         });
     }
@@ -1394,8 +1405,8 @@ mod tests {
                 );
                 put32(c, GAME_GP + GP_LOGIN_STATE, r.next_u32());
                 c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
+                c.g[A1][0] = sx(MC_NAME + 4 * seed);
+                c.g[A2][0] = sx(17 + seed);
                 c.g[A3][0] = 0;
             },
         );
