@@ -1,0 +1,8 @@
+[package]
+name = "ssx3-printf"
+description = "The printf engine of SSX 3's C library (newlib's vfprintf as the game links it) as pure Rust: format bytes and argument slots in, formatted bytes out."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/ssx3-core",
+    "crates/ssx3-printf",
     "crates/ssx3-ee-rt",
     "crates/ssx3-ee",
     "crates/ssx3-game-base",
