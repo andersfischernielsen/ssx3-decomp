@@ -9,6 +9,7 @@ license.workspace = true
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
+ssx3-game-util = { path = "../ssx3-game-util" }
 # The EE function table and slots (the crate root aliases it as `ssx3_ee`).
 ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 
