@@ -82,6 +82,7 @@ pub mod ps2graphicsman_3;
 pub mod ps2graphicsman_4;
 pub mod ps2lightman;
 pub mod shps;
+pub mod text_draw;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -154,6 +155,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         ps2graphicsman_4::TYPED,
         ps2lightman::TYPED,
         shps::TYPED,
+        text_draw::TYPED,
     ]
     .concat()
 }
