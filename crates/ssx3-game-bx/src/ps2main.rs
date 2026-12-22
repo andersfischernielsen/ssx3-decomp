@@ -169,7 +169,11 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 /// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return and
 /// left lowered on an unwind, as the old prologue/epilogue pair did.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+pub(crate) fn with_frame<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
     let old = c.g[SP][0];
     let base = sx((old as u32).wrapping_sub(bytes));
     c.g[SP][0] = base;
@@ -262,7 +266,7 @@ fn horner3(s: FpuF32, k: &[FpuF32; 4]) -> FpuF32 {
 }
 
 /// The pure `Math_SinCos` core (the same operation order as the game's leaf and typed owner).
-fn sin_cos(rad: FpuF32) -> (FpuF32, FpuF32) {
+pub(crate) fn sin_cos(rad: FpuF32) -> (FpuF32, FpuF32) {
     let (n, p) = quarter_turns(rad);
     let s = p * p;
     let factor = (horner3(s, &SIN_POLY) * s + SIN_POLY[3]) * s + FpuF32::ONE;

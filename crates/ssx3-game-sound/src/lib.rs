@@ -16,6 +16,9 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod asyncsys;
 pub mod asyncsys_2;
+pub mod audio_update;
+pub mod bank_instance;
+pub mod bank_timers;
 pub mod bankmanager;
 pub mod bankmanager_2;
 pub mod bankmanager_3;
@@ -43,7 +46,10 @@ pub mod bankmonitor_6;
 pub mod bankmonitor_7;
 pub mod bankmonitor_8;
 pub mod bankmonitor_9;
+pub mod board_loops;
+mod guest_call;
 pub mod path_events;
+pub mod path_platform;
 pub mod ps2soundman;
 pub mod song_tempo;
 pub mod soundsys;
@@ -108,6 +114,9 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         asyncsys::TYPED,
         asyncsys_2::TYPED,
+        audio_update::TYPED,
+        bank_instance::TYPED,
+        bank_timers::TYPED,
         bankmanager::TYPED,
         bankmanager_2::TYPED,
         bankmanager_3::TYPED,
@@ -135,7 +144,9 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         bankmonitor_18::TYPED,
         bankmonitor_19::TYPED,
         bankmonitor_20::TYPED,
+        board_loops::TYPED,
         path_events::TYPED,
+        path_platform::TYPED,
         ps2soundman::TYPED,
         song_tempo::TYPED,
         soundsys::TYPED,

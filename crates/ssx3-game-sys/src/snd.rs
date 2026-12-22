@@ -285,14 +285,26 @@ pub fn add_event_callback(c: &mut Cpu, cb: u32) {
 
 /// `void SND_MemClampBlock(uint* addr, uint* size)` (0x3b5ba0): clamp `*size` so that
 /// `*addr + *size` does not pass the heap's free end (`heap + 0xc`).
-pub fn mem_clamp_block(c: &mut Cpu, addr: u32, size: u32) {
-    let a = rd32(c, addr);
+pub fn mem_clamp_block(c: &mut Cpu, addr_at: u32, size_at: u32) {
+    let addr = rd32(c, addr_at);
     let heap = rd32(c, HEAP_PTR);
-    let s = rd32(c, size);
+    let size = rd32(c, size_at);
     let limit = rd32(c, heap.wrapping_add(0xc));
-    if limit < a.wrapping_add(s) {
-        wr32(c, size, limit.wrapping_sub(a));
+    if let Some(size) = clamped_size(addr, size, limit) {
+        wr32(c, size_at, size);
     }
+}
+
+/// [`mem_clamp_block`] for a block the caller holds: the size it leaves.
+pub(crate) fn mem_clamp_block_value(c: &mut Cpu, addr: u32, size: u32) -> u32 {
+    let heap = rd32(c, HEAP_PTR);
+    let limit = rd32(c, heap.wrapping_add(0xc));
+    clamped_size(addr, size, limit).unwrap_or(size)
+}
+
+/// The smaller size of a block that passes `limit`; `None` when it does not.
+fn clamped_size(addr: u32, size: u32, limit: u32) -> Option<u32> {
+    (limit < addr.wrapping_add(size)).then(|| limit.wrapping_sub(addr))
 }
 
 /// `void SND_MemInitHeap(uintptr_t base, uint size)` (0x3b5bd0): carve the heap state out of

@@ -1,0 +1,400 @@
+//! The interactive-music (PATH) platform layer's timer entry, clock and track-to-stream lookup.
+//!
+//! The PATH globals, the music tracks and the EA timer stay in guest memory. The three entries
+//! are typed functions behind the thin adapters of [`TYPED`]; their callees are called by address.
+//!
+//! Guest calls run with `sp` lowered by the old frame, restored on a normal return only, so a
+//! call that unwinds leaves `sp` and `pc` as the old bodies do. Cycle charges and the scratch
+//! registers `v1`, `at` and `f0`..`f1` are not reproduced.
+
+use crate::abi::{arg64, ret};
+use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::guest::Addr;
+use crate::ps2f::FpuF32;
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
+
+type R<T> = Result<T, Unwound>;
+
+const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
+const PATH_FIND_TRACK: u32 = 0x003d_5290;
+const FIXUNSSFSI: u32 = 0x0041_39f8;
+
+/// `pathxSND_syncCallback`, relative to the calling job's `gp`.
+const GP_SYNC_CALLBACK: u32 = 0x6a8;
+/// The EA timer's ticks per second (int).
+const EA_TIMER_RATE: u32 = 0x0045_0dc8;
+/// The music track's stream handle.
+const TRACK_STREAM: u32 = 0x54;
+
+const MS_PER_SECOND: FpuF32 = FpuF32(0x447a_0000);
+/// `PATH_GetTrackStream`: no such track.
+const NO_TRACK: u64 = -8i64 as u64;
+
+/// The stack frame each of the old bodies opens.
+const FRAME: u32 = 0x10;
+
+/// Run `f` with `sp` lowered by [`FRAME`]; `sp` comes back on a normal return only.
+fn in_frame<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu) -> R<T>) -> R<T> {
+    let sp = c.g[SP][0];
+    c.g[SP][0] = sx((sp as u32).wrapping_sub(FRAME));
+    let r = f(c)?;
+    c.g[SP][0] = sp;
+    Ok(r)
+}
+
+/// `int PATH_PlatTimerCallback(...)` (0x2ae020): the EA timer service's entry into the music
+/// player. Calls the registered sync callback, if there is one, and answers 0. The callback gets
+/// every argument register as the timer service set it.
+pub fn path_plat_timer_callback(c: &mut Cpu) -> R<u64> {
+    let callback = Addr((c.g[GP][0] as u32).wrapping_add(GP_SYNC_CALLBACK)).read_u32(c);
+    if callback != 0 {
+        in_frame(c, |c| call_ptr(c, callback, JOB_RA))?;
+    }
+    Ok(0)
+}
+
+/// `uint PATH_PlatGetTimeMs()` (0x2af370): the EA timer in milliseconds,
+/// `(float)ticks / (float)rate * 1000`, through the soft-float conversion to unsigned.
+pub fn path_plat_get_time_ms(c: &mut Cpu) -> R<u64> {
+    in_frame(c, |c| {
+        call_ptr(c, EA_TIMER_GET_TICKS, JOB_RA)?;
+        let ticks = FpuF32::from_i32(c.g[V0][0] as i32);
+        let rate = FpuF32::from_i32(Addr(EA_TIMER_RATE).read_u32(c) as i32);
+        let ms = ticks.div(rate) * MS_PER_SECOND;
+        c.f[12] = ms.0;
+        call_ptr(c, FIXUNSSFSI, JOB_RA)?;
+        Ok(c.g[V0][0])
+    })
+}
+
+/// `int PATH_GetTrackStream(int track)` (0x3d3030): the stream handle of a music track, or -8
+/// when there is no such track. `PATH_FindTrack` gets, and its answer is tested as, the whole
+/// register.
+pub fn path_get_track_stream(c: &mut Cpu, track: u64) -> R<u64> {
+    let found = in_frame(c, |c| {
+        c.g[A0][0] = track;
+        call_ptr(c, PATH_FIND_TRACK, JOB_RA)?;
+        Ok(c.g[V0][0])
+    })?;
+    if found == 0 {
+        return Ok(NO_TRACK);
+    }
+    Ok(sx(
+        Addr((found as u32).wrapping_add(TRACK_STREAM)).read_u32(c)
+    ))
+}
+
+/// Leave with the whole `v0`, returning to `ra`; nothing when a callee unwound.
+fn done(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
+fn a_path_plat_timer_callback(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_plat_timer_callback(c);
+    done(c, ra, r);
+}
+
+fn a_path_plat_get_time_ms(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_plat_get_time_ms(c);
+    done(c, ra, r);
+}
+
+fn a_path_get_track_stream(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let track = arg64(c, 0);
+    let r = path_get_track_stream(c, track);
+    done(c, ra, r);
+}
+
+/// Every replacement of this unit: (address, function, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002a_e020,
+        a_path_plat_timer_callback,
+        "PATH_PlatTimerCallback",
+    ),
+    (0x002a_f370, a_path_plat_get_time_ms, "PATH_PlatGetTimeMs"),
+    (0x003d_3030, a_path_get_track_stream, "PATH_GetTrackStream"),
+];
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{fresh, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use std::sync::atomic::AtomicUsize;
+
+    const SEEDS: u32 = 96;
+
+    /// This module's private fixture range.
+    const BASE: u32 = DATA + 0x66_0000;
+    const GATE: u32 = BASE;
+    const MAGIC: u32 = 0x5d10_0009;
+    const FAKE_N: u32 = BASE + 0x4;
+    const UNWIND_AT: u32 = BASE + 0x8;
+    const RESULT: u32 = BASE + 0x20;
+    /// Whole `v0` answers by call index.
+    const ANSWERS: u32 = BASE + 0x40;
+    /// The fakes' journal: 16 doublewords per call (the lanes, then the entry address).
+    const JOURNAL: u32 = BASE + 0x100;
+    const TRACK: u32 = BASE + 0x1000;
+    const SPAN: u32 = 0x2000;
+
+    /// A function with an override slot standing in for the registered sync callback.
+    const CALLBACK: u32 = 0x0011_de60;
+
+    fn fake_common(c: &mut Cpu, generated: fn(&mut Cpu), prev: &'static AtomicUsize, lanes: u32) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev, generated);
+        }
+        let n = c.bus.read32(FAKE_N);
+        c.bus.write32(FAKE_N, n + 1);
+        let at = JOURNAL + 0x80 * n;
+        c.bus.write32(at + 0x50, c.pc);
+        for (i, r) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
+            if lanes & 1 << i != 0 {
+                c.bus.write64(at + 8 * i as u32, c.g[r][0]);
+            }
+        }
+        for i in 0..4 {
+            if lanes & 0x100 << i != 0 {
+                c.bus.write32(at + 0x40 + 4 * i, c.f[12 + i as usize]);
+            }
+        }
+        for (i, r) in [AT, V1, A0, A1, A2, A3, T0, T1, T2, T3]
+            .into_iter()
+            .enumerate()
+        {
+            c.g[r][0] = 0x1111_0000_0000_1000 + 0x10 * n as u64 + i as u64;
+        }
+        for i in [0, 1, 12, 13] {
+            c.f[i] = 0x4100_0000 + n * 0x100 + i as u32;
+        }
+        c.g[V0][0] = c.bus.read64(ANSWERS + 8 * n);
+        c.pc = if n == c.bus.read32(UNWIND_AT) {
+            0xdead_0000 | n << 4
+        } else {
+            c.g[RA][0] as u32
+        };
+    }
+
+    macro_rules! gated_fakes {
+        ($(($fake:ident, $shard:ident, $generated:ident, $slot:ident, $lanes:expr)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    fake_common(c, ssx3_ee::$shard::$generated, prev_cell($fake), $lanes);
+                }
+            )*
+            fn arm(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    use std::ptr::addr_of_mut;
+                    $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $fake, prev_cell($fake));)*
+                });
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    // The callback stand-in journals all twelve argument lanes, the others the lane they read.
+    gated_fakes!(
+        (
+            fake_callback,
+            s00,
+            f_0011de60__generated,
+            OVERRIDE_0011DE60,
+            0xfff
+        ),
+        (
+            fake_get_ticks,
+            s14,
+            f_003e4e98__generated,
+            OVERRIDE_003E4E98,
+            0
+        ),
+        (
+            fake_find_track,
+            s14,
+            f_003d5290__generated,
+            OVERRIDE_003D5290,
+            1
+        ),
+        (
+            fake_fixunssfsi,
+            s15,
+            f_004139f8__generated,
+            OVERRIDE_004139F8,
+            0x100
+        ),
+    );
+
+    type Fix = dyn Fn(&mut Cpu, &mut Rng, u32);
+
+    fn setup(c: &mut Cpu, seed: u32, entry: u32, fix: &Fix) {
+        let mut r = fakes::machine(c, seed, entry as u64, 0);
+        arm(c);
+        c.bus.write32(UNWIND_AT, u32::MAX);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        for i in 0..4 {
+            c.f[12 + i] = r.next_u32();
+        }
+        for i in 0..4 {
+            // Whole registers: upper words zero, the sign or anything.
+            let low = r.next_u32();
+            let v = match r.next_u32() % 3 {
+                0 => low as u64,
+                1 => sx(low),
+                _ => (r.next_u32() as u64) << 32 | low as u64,
+            };
+            c.bus.write64(ANSWERS + 8 * i, v);
+        }
+        fix(c, &mut r, seed);
+    }
+
+    /// The whole `v0`, `pc` and `sp` as the body leaves them.
+    macro_rules! journalled {
+        ($name:ident, $f:expr) => {
+            fn $name(c: &mut Cpu) {
+                ($f)(c);
+                let (v0, sp) = (c.g[V0][0], c.g[SP][0]);
+                c.bus.write64(RESULT, v0);
+                c.bus.write32(RESULT + 8, c.pc);
+                c.bus.write64(RESULT + 0x10, sp);
+            }
+        };
+    }
+
+    fn snapshot(c: &mut Cpu) -> Vec<u32> {
+        (0..SPAN / 4).map(|i| c.bus.read32(BASE + 4 * i)).collect()
+    }
+
+    /// The boundary run, then a forced unwind at each call index below `calls`: no later call,
+    /// `pc` the unwind address, and the fixture range, `v0` and `sp` as the old body leaves them.
+    fn check(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &Fix) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            SEEDS,
+            &|c, seed| setup(c, seed, entry, fix),
+            fakes::kernel_map,
+            &[],
+        );
+        for n in 0..calls {
+            let mut reached = 0;
+            for seed in 0..SEEDS {
+                let end = |f: fn(&mut Cpu)| {
+                    let mut c = fresh();
+                    setup(&mut c, seed, entry, fix);
+                    c.bus.write32(UNWIND_AT, n);
+                    f(&mut c);
+                    (c.bus.read32(FAKE_N), c.pc, snapshot(&mut c))
+                };
+                let (a, b) = (end(old), end(typed));
+                assert!(a == b, "seed {seed}: unwind at call {n} differs");
+                if a.0 > n {
+                    assert_eq!((b.0, b.1), (n + 1, 0xdead_0000 | n << 4), "seed {seed}");
+                    reached += 1;
+                }
+            }
+            assert!(reached > 0, "no seed unwinds at call {n}");
+        }
+    }
+
+    journalled!(old_timer_callback, ssx3_ee::s08::f_002ae020__generated);
+    journalled!(new_timer_callback, a_path_plat_timer_callback);
+    journalled!(old_get_time_ms, ssx3_ee::s08::f_002af370__generated);
+    journalled!(new_get_time_ms, a_path_plat_get_time_ms);
+    journalled!(old_get_track_stream, ssx3_ee::s14::f_003d3030__generated);
+    journalled!(new_get_track_stream, a_path_get_track_stream);
+
+    /// No callback (one seed in four) and a callback; every argument register random.
+    #[test]
+    fn path_plat_timer_callback_boundary() {
+        check(
+            old_timer_callback,
+            new_timer_callback,
+            0x002a_e020,
+            1,
+            &|c, _, seed| {
+                let callback = if seed % 4 == 0 { 0 } else { CALLBACK };
+                c.bus.write32(GAME_GP + GP_SYNC_CALLBACK, callback);
+            },
+        );
+    }
+
+    /// The callback pointer comes from the calling job's `gp`.
+    #[test]
+    fn path_plat_timer_callback_uses_the_jobs_gp() {
+        check(
+            old_timer_callback,
+            new_timer_callback,
+            0x002a_e020,
+            1,
+            &|c, _, _| {
+                c.g[GP][0] = sx(TRACK);
+                c.bus.write32(GAME_GP + GP_SYNC_CALLBACK, 0);
+                c.bus.write32(TRACK + GP_SYNC_CALLBACK, CALLBACK);
+            },
+        );
+    }
+
+    /// Tick counts zero, small, large and negative; rates zero, the real 147456 and random.
+    #[test]
+    fn path_plat_get_time_ms_boundary() {
+        check(
+            old_get_time_ms,
+            new_get_time_ms,
+            0x002a_f370,
+            2,
+            &|c, r, seed| {
+                let rate = match seed % 3 {
+                    0 => 0,
+                    1 => 147_456,
+                    _ => r.next_u32(),
+                };
+                c.bus.write32(EA_TIMER_RATE, rate);
+                let ticks = match seed / 3 % 4 {
+                    0 => 0,
+                    1 => r.next_u32() % 1_000_000,
+                    2 => r.next_u32() >> 1,
+                    _ => r.next_u32() | 0x8000_0000,
+                };
+                c.bus.write64(ANSWERS, sx(ticks));
+            },
+        );
+    }
+
+    /// No track, a track (its handle positive or negative), and an answer whose low word alone
+    /// is zero, which still counts as a track (at address 0).
+    #[test]
+    fn path_get_track_stream_boundary() {
+        check(
+            old_get_track_stream,
+            new_get_track_stream,
+            0x003d_3030,
+            1,
+            &|c, r, seed| {
+                let found = match seed % 4 {
+                    0 => 0,
+                    1 => 0x0000_0001_0000_0000,
+                    _ => sx(TRACK),
+                };
+                c.bus.write64(ANSWERS, found);
+                c.bus.write32(TRACK_STREAM, r.next_u32());
+                c.bus.write32(TRACK + TRACK_STREAM, r.next_u32());
+                c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            },
+        );
+    }
+}
