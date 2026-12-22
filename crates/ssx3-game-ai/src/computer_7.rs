@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::local_pose_entry;
 
 type R<T> = Result<T, Unwound>;
 
@@ -597,19 +598,24 @@ pub fn rider_start_wipeout(
 
         // The model's quads for the rider's pose index.
         let model = rd32(c, rider + R_MODEL);
-        let index = rd32(c, rider + R_POSE_INDEX).wrapping_shl(4);
-        let array_a = rd32(c, model + MODEL_ARRAY_A);
-        let p = array_a.wrapping_add(index);
+        let index = rd32(c, rider + R_POSE_INDEX);
+        let (Some(p), Some(quat_b)) = (
+            local_pose_entry(c, model, MODEL_ARRAY_A, index),
+            local_pose_entry(c, model, MODEL_ARRAY_B, index),
+        ) else {
+            (c.hooks.fatal)(
+                c,
+                0x0010_eb30,
+                "Rider_StartWipeout: local pose arrays missing or pose index past their block",
+            );
+            return Ok(());
+        };
+        let quat_b = quat_b.map(VuF32);
         let m0 = rdf(c, model + MODEL_SCALE);
         let m1 = rdf(c, model + MODEL_SCALE + 4);
         let m2 = rdf(c, model + MODEL_SCALE + 8);
         let m3 = rdf(c, model + MODEL_SCALE + 12);
-        let (p0, p1, p2, p3) = (
-            rdf(c, p),
-            rdf(c, p.wrapping_add(4)),
-            rdf(c, p.wrapping_add(8)),
-            rdf(c, p.wrapping_add(12)),
-        );
+        let (p0, p1, p2, p3) = (FpuF32(p[0]), FpuF32(p[1]), FpuF32(p[2]), FpuF32(p[3]));
         let scaled: V4 = [
             VuF32((p0 * m0).0),
             VuF32((p1 * m1).0),
@@ -625,8 +631,6 @@ pub fn rider_start_wipeout(
             neg(part_quat[2]),
             part_quat[3],
         ];
-        let array_b = rd32(c, model + MODEL_ARRAY_B);
-        let quat_b = rdq(c, array_b.wrapping_add(index));
 
         // The part transform carried to the fallen model.
         let origin = rdq(c, ORIGIN);
@@ -1280,7 +1284,9 @@ mod tests {
                 fill(c, r, CTL, 0x40);
                 fill(c, r, MODEL, 0x80);
                 put32(c, MODEL + MODEL_ARRAY_A, ARRAY_A);
+                c.note_block(ARRAY_A, 16 * 4);
                 put32(c, MODEL + MODEL_ARRAY_B, ARRAY_B);
+                c.note_block(ARRAY_B, 16 * 4);
                 for k in 0..4 {
                     let v = rf(r);
                     put32(c, MODEL + MODEL_SCALE + 4 * k, v);

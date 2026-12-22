@@ -9,6 +9,7 @@ license.workspace = true
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
+ssx3-game-animation = { path = "../ssx3-game-animation", default-features = false }
 ssx3-game-camera = { path = "../ssx3-game-camera", default-features = false }
 ssx3-game-input = { path = "../ssx3-game-input", default-features = false }
 ssx3-game-mem = { path = "../ssx3-game-mem", default-features = false }

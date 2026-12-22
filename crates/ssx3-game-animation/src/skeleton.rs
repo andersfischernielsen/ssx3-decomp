@@ -3,10 +3,11 @@
 //! are values, with VU arithmetic in the original order for ACC, MAC and status.
 
 use crate::abi;
+use crate::animmodel::BonePose;
 use crate::bone_matrix::BoneTransform;
 use crate::call::{gcall, Unwound};
 use crate::guest::Addr;
-use crate::ps2f::{Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::reg::{RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
@@ -150,11 +151,31 @@ fn rotate_offset(vu: &mut dyn Vu0, scaled: Vec4, origin: Vec4, q: Vec4) -> Vec4 
     vector(vu, 8)
 }
 
+const APPLY_POSE: u32 = 0x0031_0200;
+
+/// Bone `bone`'s entry of the model's local pose array at `field` (`localPos` / `localRot`).
+/// The bone stores can land on the array's own block, so the array is read as it is when the
+/// bone is posed. A pointer in no live block, or a bone past the block, halts.
+fn pose_entry(c: &mut Cpu, model: Addr, field: u32, bone: u32) -> [u32; 4] {
+    let array = base(c, model, field).0;
+    match c.read_array::<BonePose, _>(array, |t| t.get(bone).copied()) {
+        Some(Some(entry)) => entry,
+        _ => {
+            (c.hooks.fatal)(
+                c,
+                APPLY_POSE,
+                "RiderModel_ApplyPose: local pose array missing or bone past its block",
+            );
+            [0; 4]
+        }
+    }
+}
+
 fn pose_bone(c: &mut Cpu, model: Addr, bone: u32, parent: Addr) -> BoneTransform {
-    let translation = base(c, model, TRANSLATIONS).off(bone << 4);
+    let translation = pose_entry(c, model, TRANSLATIONS, bone);
     let scale = model.off(SCALE);
     let [sx, sy, sz, sw] = [0, 4, 8, 12].map(|offset| scale.off(offset).read_fpu(c));
-    let [tx, ty, tz, tw] = [0, 4, 8, 12].map(|offset| translation.off(offset).read_fpu(c));
+    let [tx, ty, tz, tw] = translation.map(FpuF32);
     let [x, y, z, w] = [tx * sx, ty * sy, tz * sz, tw * sw];
     let scaled = Vec4 {
         x: VuF32(x.0),
@@ -162,7 +183,13 @@ fn pose_bone(c: &mut Cpu, model: Addr, bone: u32, parent: Addr) -> BoneTransform
         z: VuF32(z.0),
         w: VuF32(w.0),
     };
-    let local = base(c, model, ROTATIONS).off(bone << 4).read_vec4(c);
+    let [lx, ly, lz, lw] = pose_entry(c, model, ROTATIONS, bone).map(VuF32);
+    let local = Vec4 {
+        x: lx,
+        y: ly,
+        z: lz,
+        w: lw,
+    };
     let out = bone_at(c, model, bone);
     let q = parent.off(ROTATION).read_vec4(c);
     let rot = compose_rotation(c.vu0(), q, local);
@@ -477,6 +504,8 @@ mod tests {
                 }
             })
         };
+        c.note_block(TRANS, 16 * 16);
+        c.note_block(QUAT, 16 * 16);
         for (at, n) in [
             (ROOTS, 16),
             (POSE, 32),

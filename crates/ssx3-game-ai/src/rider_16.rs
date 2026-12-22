@@ -30,6 +30,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::local_pose_entry;
 
 type R<T> = Result<T, Unwound>;
 
@@ -421,17 +422,24 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
     let ch = rd32(c, rider.wrapping_add(R_CHARACTER));
     let bone_index = rd32(c, rider.wrapping_add(R_PIVOT_BONE));
     let bones = rd32(c, ch.wrapping_add(CH_BONES));
-    let bone = (bone_index << 4).wrapping_add(bones);
+    let Some(bone) = local_pose_entry(c, ch, CH_BONES, bone_index) else {
+        (c.hooks.fatal)(
+            c,
+            0x0011_4db8,
+            "Rider_TryAirReverse: bone offset array missing or pivot bone past its block",
+        );
+        return Ok(false);
+    };
     let scale_w = rdf(c, ch.wrapping_add(CH_SCALE_W));
     let scale_x = rdf(c, ch.wrapping_add(CH_SCALE_X));
-    let bw = rdf(c, bone.wrapping_add(0xc));
-    let bx = rdf(c, bone);
+    let bw = FpuF32(bone[3]);
+    let bx = FpuF32(bone[0]);
     let bw = bw * scale_w;
     let scale_y = rdf(c, ch.wrapping_add(CH_SCALE_Y));
     let bx = bx * scale_x;
-    let by = rdf(c, bone.wrapping_add(4));
+    let by = FpuF32(bone[1]);
     let scale_z = rdf(c, ch.wrapping_add(CH_SCALE_Z));
-    let bz = rdf(c, bone.wrapping_add(8));
+    let bz = FpuF32(bone[2]);
     let by = by * scale_y;
     let bz = bz * scale_z;
     let scaled = [VuF32(bx.0), VuF32(by.0), VuF32(bz.0), VuF32(bw.0)];
@@ -1612,6 +1620,7 @@ mod tests {
                 put32(c, RIDER + R_CHARACTER, CHAR);
                 put32(c, RIDER + R_PIVOT_BONE, r.next_u32() % 4);
                 put32(c, CHAR + CH_BONES, BONES);
+                c.note_block(BONES, 16 * 4);
                 for off in [CH_SCALE_X, CH_SCALE_Y, CH_SCALE_Z, CH_SCALE_W] {
                     let w = rf(r, 2.0);
                     put32(c, CHAR + off, w);

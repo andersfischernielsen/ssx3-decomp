@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::local_pose_entry;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -332,17 +333,26 @@ fn root_motion(c: &mut Cpu, fr: u32, rider: u32, s4: u32, t: FpuF32) -> R<()> {
 
     // The hips node: its local position scaled by the model's scale, its local rotation.
     let model = rd32(c, rider.wrapping_add(R_ANIM_MODEL));
-    let hips = rd32(c, rider.wrapping_add(R_BONE_HIPS)) << 4;
-    let local_pos = rd32(c, model.wrapping_add(M_LOCAL_POS)).wrapping_add(hips);
+    let hips = rd32(c, rider.wrapping_add(R_BONE_HIPS));
+    let (Some(local_pos), Some(local_rot)) = (
+        local_pose_entry(c, model, M_LOCAL_POS, hips),
+        local_pose_entry(c, model, M_LOCAL_ROT, hips),
+    ) else {
+        (c.hooks.fatal)(
+            c,
+            0x0011_a0d0,
+            "Rider_ApplyScriptTrack: local pose arrays missing or hips bone past their block",
+        );
+        return Ok(());
+    };
     let mut node_p = [VuF32::ZERO; 4];
     for (l, p) in node_p.iter_mut().enumerate() {
         let off = 4 * l as u32;
-        let v = rdf(c, local_pos.wrapping_add(off));
+        let v = FpuF32(local_pos[l]);
         let k = rdf(c, model.wrapping_add(M_SCALE + off));
         *p = VuF32((v * k).0);
     }
-    let local_rot = rd32(c, model.wrapping_add(M_LOCAL_ROT)).wrapping_add(hips);
-    let node_q = rdq(c, local_rot);
+    let node_q = local_rot.map(VuF32);
 
     // The sampled root transform and its inverse.
     let pose_p = rdq(c, fr.wrapping_add(FR_POSE));
@@ -914,6 +924,8 @@ mod tests {
                 for (o, v) in [(M_LOCAL_POS, LPOS), (M_LOCAL_ROT, LROT), (M_BONES, BONES)] {
                     c.bus.write32(MODEL + o, v);
                 }
+                c.note_block(LPOS, 0x10 * 4);
+                c.note_block(LROT, 0x10 * 4);
                 vec4(c, &mut r, MODEL + M_SCALE, 2.0);
                 for i in 0..4 {
                     vec4(c, &mut r, LPOS + 0x10 * i, 3.0);

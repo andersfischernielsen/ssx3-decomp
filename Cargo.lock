@@ -2226,6 +2226,7 @@ dependencies = [
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-ps2",
 ]
@@ -2303,6 +2304,7 @@ dependencies = [
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
+ "ssx3-game-animation",
  "ssx3-game-base",
  "ssx3-game-camera",
  "ssx3-game-input",
