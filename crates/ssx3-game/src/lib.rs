@@ -289,6 +289,8 @@ pub fn install() -> usize {
     }
     ssx3_game_main::gameload::set_fade_cover(menu_layout::fade);
     ssx3_game_ui::uiengine::set_group_child_hook(menu_group_child);
+    #[cfg(feature = "render")]
+    ssx3_game_object::draw_packets::set_packet_link(render::record_link);
     n
 }
 

@@ -30,6 +30,7 @@ pub mod debugmenu_6;
 pub mod debugmenu_7;
 pub mod debugmenu_8;
 pub mod debugmenu_9;
+pub mod fade_level;
 pub mod game;
 pub mod game_2;
 pub mod game_3;
@@ -89,6 +90,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         debugmenu_13::TYPED,
         debugmenu_14::TYPED,
         debugmenu_15::TYPED,
+        fade_level::TYPED,
         game::TYPED,
         game_2::TYPED,
         game_3::TYPED,

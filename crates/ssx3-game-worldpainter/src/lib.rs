@@ -24,6 +24,7 @@ pub mod quadtree_6;
 pub mod quadtree_7;
 pub mod quadtree_8;
 pub mod quadtree_9;
+pub mod view_blend;
 pub mod worldpainterman;
 pub mod worldpainterman_2;
 pub mod worldpaintermanquery;
@@ -50,6 +51,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         quadtree_8::TYPED,
         quadtree_9::TYPED,
         quadtree_10::TYPED,
+        view_blend::TYPED,
         worldpainterman::TYPED,
         worldpainterman_2::TYPED,
         worldpaintermanquery::TYPED,

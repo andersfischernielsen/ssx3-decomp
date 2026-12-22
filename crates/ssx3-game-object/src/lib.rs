@@ -21,6 +21,7 @@ pub mod debouncenode;
 pub mod debouncenode_2;
 pub mod debouncenode_3;
 pub mod debouncenode_4;
+pub mod draw_packets;
 pub mod effectlink;
 pub mod effectlink_2;
 pub mod flagset;
@@ -82,6 +83,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         debouncenode_2::TYPED,
         debouncenode_3::TYPED,
         debouncenode_4::TYPED,
+        draw_packets::TYPED,
         effectlink::TYPED,
         effectlink_2::TYPED,
         flagset::TYPED,
