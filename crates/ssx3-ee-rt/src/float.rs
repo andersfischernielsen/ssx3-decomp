@@ -14,6 +14,8 @@
 //! `ps2-web-recomp` (`runtime/include/ps2/fpu.hpp`, MIT licence,
 //! https://github.com/snuri00/ps2-web-recomp), adapted to report flags.
 
+pub mod value;
+
 pub const SIGN: u32 = 0x8000_0000;
 pub const ABS: u32 = 0x7fff_ffff;
 pub const MAX: u32 = 0x7f7f_ffff;
