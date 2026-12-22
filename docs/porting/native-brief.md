@@ -659,3 +659,11 @@ kernel services the function no longer uses, and anything uncertain.
   the cluster's crate changes, run the same units' strict tests with a second audit file, restore, and review only the
   pairs the cluster added.
 
+- **Typed guest objects (`docs/plans/typed-state.md`).** A struct that moved into Rust is reached
+  with `c.object::<T>(addr)` (writers: loads it from the block the first time) or
+  `c.read_object::<T, _>(addr, |t| ...)` (readers: never adopts a block). Never read or write its
+  guest offsets: the block is stale until a flush. The harnesses flush both machines after each
+  run, so the boundary test stays as it was; a fixture fake the old body needed and the typed side
+  no longer calls (`EA_MemSet` clearing new entries) is dropped with a map, and its fake must do
+  the real work so the old side's RAM matches. Give a fixture's creators distinct blocks: a flush
+  writes the whole object back over anything placed inside it.
