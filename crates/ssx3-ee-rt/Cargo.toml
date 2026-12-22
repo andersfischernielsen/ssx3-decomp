@@ -15,5 +15,8 @@ dirty-pages = []
 callprof = []
 # Record each call's arguments (differential tests only; see prof::trace).
 calltrace = []
+# Count guest-RAM accesses per dispatched function and record named allocations (SSX3_CENSUS;
+# see census.rs).
+census = []
 
 [dependencies]

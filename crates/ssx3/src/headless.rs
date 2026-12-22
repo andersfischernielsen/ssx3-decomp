@@ -193,6 +193,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
         }
         let alive = engine.step();
         ssx3_ee_rt::prof::frame(f);
+        ssx3_ee_rt::census::frame(f);
         if let Some((from, to)) = bench {
             if (from..=to).contains(&f) {
                 bench_ms.push(frame_start.elapsed().as_secs_f64() * 1000.0);

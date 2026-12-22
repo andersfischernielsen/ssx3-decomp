@@ -174,7 +174,9 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    hardware-setting syscalls (`single-loop.md`, "What is left of the kernel").
 2. **Guest RAM as storage.** Locals on guest stacks (`Frame::open`), mutex and queue structs in
    RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
-   only while a register-level reader remains. The AI cleanup removes 557 replaced bodies;
+   only while a register-level reader remains. Shared structs move into Rust one at a time once
+   every accessor is typed (held accessors are typed first), with their layout kept only as views
+   at real boundaries; the guest-RAM census picks them (`typed-state.md`). The AI cleanup removes 557 replaced bodies;
    nine remain for direct register-level callers. Rider placement keeps only pointer-taking
    callees' ABI buffers in its adapter, not its locals. The library follow-up removes 56
    replaced bodies and their dead helpers; two memory-card helpers, `memcpy` and `strlen`

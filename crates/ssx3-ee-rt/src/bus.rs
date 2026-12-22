@@ -127,7 +127,10 @@ impl Bus {
 
     pub fn read8(&mut self, addr: u32) -> u8 {
         match target(addr) {
-            Target::Ram(o) => self.ram[o],
+            Target::Ram(o) => {
+                crate::census::read(o, 1);
+                self.ram[o]
+            }
             Target::Spr(o) => self.spr[o],
             Target::Io(p) => (self.plat.read32(p & !3) >> ((p & 3) * 8)) as u8,
             Target::None => {
@@ -139,7 +142,10 @@ impl Bus {
 
     pub fn read16(&mut self, addr: u32) -> u16 {
         match target(addr & !1) {
-            Target::Ram(o) => rd!(self.ram, o, u16, 2),
+            Target::Ram(o) => {
+                crate::census::read(o, 2);
+                rd!(self.ram, o, u16, 2)
+            }
             Target::Spr(o) => rd!(self.spr, o, u16, 2),
             Target::Io(p) => (self.plat.read32(p & !3) >> ((p & 2) * 8)) as u16,
             Target::None => {
@@ -151,7 +157,10 @@ impl Bus {
 
     pub fn read32(&mut self, addr: u32) -> u32 {
         match target(addr & !3) {
-            Target::Ram(o) => rd!(self.ram, o, u32, 4),
+            Target::Ram(o) => {
+                crate::census::read(o, 4);
+                rd!(self.ram, o, u32, 4)
+            }
             Target::Spr(o) => rd!(self.spr, o, u32, 4),
             Target::Io(p) => self.plat.read32(p),
             Target::None => {
@@ -163,7 +172,10 @@ impl Bus {
 
     pub fn read64(&mut self, addr: u32) -> u64 {
         match target(addr & !7) {
-            Target::Ram(o) => rd!(self.ram, o, u64, 8),
+            Target::Ram(o) => {
+                crate::census::read(o, 8);
+                rd!(self.ram, o, u64, 8)
+            }
             Target::Spr(o) => rd!(self.spr, o, u64, 8),
             Target::Io(p) => self.plat.read64(p),
             Target::None => {
@@ -175,7 +187,10 @@ impl Bus {
 
     pub fn read128(&mut self, addr: u32) -> u128 {
         match target(addr & !15) {
-            Target::Ram(o) => rd!(self.ram, o, u128, 16),
+            Target::Ram(o) => {
+                crate::census::read(o, 16);
+                rd!(self.ram, o, u128, 16)
+            }
             Target::Spr(o) => rd!(self.spr, o, u128, 16),
             Target::Io(p) => self.plat.read128(p),
             Target::None => {
@@ -190,6 +205,7 @@ impl Bus {
     #[inline(always)]
     pub fn mark(&mut self, o: usize) {
         mark_written(o);
+        crate::census::write(o, 1);
         #[cfg(feature = "dirty-pages")]
         {
             let page = o >> 12;
