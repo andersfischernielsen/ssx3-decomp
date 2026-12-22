@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # argreads.py ELF AUDIT (or - for stdin). Stdout: target register READ|SAVE|no|?.
-# For extended audit rows, stderr: target register old-ra caller callee check|skip.
+# For extended audit rows, stderr: target register old-ra caller callee check|skip, and for a
+# check its status in docs/porting/late-args.tsv (or NEW) and the tests that made the call.
 # Review every READ. For SAVE and ?, use the old caller to prioritize likely arguments.
+# A pair printed as no had nothing selected for review. The callee may still read the register.
 # A SAVE is still a potential argument. Inspect the format or other vararg consumer.
 from functools import lru_cache
 from bisect import bisect_right
@@ -142,7 +144,7 @@ def effects(a, r, depth=0):
             if x in ('READ', 'SAVE'): return x, False
             if x == '?': answer = '?'
             returns_live |= survives
-            if r in dw and not branch_likely(w): return answer, returns_live
+            if always_taken(w) or (r in dw and not branch_likely(w)): return answer, returns_live
             pc += 8; continue
         if r in wr: return answer, returns_live
         pc += 4
@@ -152,6 +154,9 @@ def call(w):
 
 def jump(pc, w):
     return ((pc + 4) & 0xf0000000) | ((w & 0x3ffffff) << 2)
+
+def always_taken(w):  # beq/beql rX, rX: the assembler's plain b
+    return w >> 26 in (4, 0x14) and (w >> 21) & 31 == (w >> 16) & 31
 
 def branch_likely(w):
     op = w >> 26
@@ -218,7 +223,7 @@ def caller_flow(entry, r):
                 pending.extend((jump(pc, w), s) for s in after)
             elif is_branch(w):
                 if taken: pending.extend((target(pc, w), s) for s in after)
-                if not (equal and op in (4, 0x14)):
+                if not always_taken(w):
                     pending.extend((pc + 8, s) for s in ({current} if likely else after))
     return sites, used_input
 
@@ -301,13 +306,22 @@ for n, line in enumerate(source, 1):
     if len(p) < 2 or p[1] not in names:
         sys.exit(f"invalid argument audit row {n}")
     key = p[0], p[1]
-    sites = pairs.setdefault(key, set())
+    sites = pairs.setdefault(key, {})
     if len(p) == 2 or p[1][0] == 'a':
         queries.add(key)
     elif row.fullmatch(' '.join(p)):
-        sites.add(int(p[4], 16))
+        sites.setdefault(int(p[4], 16), set()).add(p[7])
     else:
         sys.exit(f"invalid extended audit row {n}")
+
+# Decisions already recorded, by (target, register, call PC).
+known = {}
+ledger = Path(__file__).resolve().parent.parent / 'docs/porting/late-args.tsv'
+if ledger.exists():
+    for line in ledger.read_text().splitlines()[1:]:
+        t, _, lanes, status, pcs, _ = line.split('\t')
+        known.update({(int(t, 16), lane, int(pc, 16)): status
+                      for lane in lanes.split(',') for pc in pcs.split(',')})
 
 for (t, reg), sites in sorted(pairs.items()):
     a, r = int(t, 16), names[reg]
@@ -316,7 +330,8 @@ for (t, reg), sites in sorted(pairs.items()):
     for ra in sorted(sites):
         kind, supported = origin(ra, a, r)
         check = verdict == 'READ' or (supported and verdict in ('SAVE', '?'))
-        print(t, reg, f'{ra:08x}', kind, verdict, 'check' if check else 'skip', file=sys.stderr)
+        action = f"check {known.get((a, reg, ra - 8), 'NEW')} {','.join(sorted(sites[ra]))}" if check else 'skip'
+        print(t, reg, f'{ra:08x}', kind, verdict, action, file=sys.stderr)
         review |= check
     # A skipped site proves nothing about the argument, even if the pair says no.
     print(t, reg, verdict if review else 'no')

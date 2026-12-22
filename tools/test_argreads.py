@@ -31,7 +31,7 @@ class ArgReadsTests(unittest.TestCase):
             )
             return result.stdout.split()[-1]
 
-    def site(self, caller, callee, lane="t0", index=1, parent=(), target=0x1080, actions=None):
+    def site(self, caller, callee, lane="t0", index=1, parent=(), target=0x1080, actions=None, ledger=""):
         """Build three miniature functions with their own symbol boundaries."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -42,6 +42,9 @@ class ArgReadsTests(unittest.TestCase):
             (root / "generated/ee-symbols.tsv").write_text(
                 "s00 00001000 00001040 o parent\ns00 00001040 00001080 o caller\n"
                 "s00 00001080 000010c0 o callee\n")
+            if ledger:
+                (root / "docs/porting").mkdir(parents=True)
+                (root / "docs/porting/late-args.tsv").write_text("header\n" + ledger)
             words = [0] * 48
             for offset, body in ((0, parent), (16, caller), (32, callee)):
                 words[offset:offset + len(body)] = body
@@ -55,10 +58,14 @@ class ArgReadsTests(unittest.TestCase):
             verdict = result.stdout.split()[2]
             sites = [line.split() for line in result.stderr.splitlines()]
             self.assertEqual([s[5] for s in sites], actions or ["skip" if verdict == "no" else "check"])
+            for s in sites:
+                self.assertEqual(s[6:], [] if s[5] == "skip" else ["OPEN" if ledger else "NEW", "fixture"])
             return verdict, sites[0][3]
 
     def test_wrong_fifth_argument_and_float(self):
         jal, ret = 0x0C000420, 0x03E00008
+        self.site([0x24080005, jal, 0], [ret, 0x01001021],
+                  ledger="00001080\tf\tt0,t1\tOPEN\t00001044,00002000\twhy\n")
         self.assertEqual(self.site([0x24080005, jal, 0], [ret, 0x01001021]), ("READ", "SET"))
         self.assertEqual(self.site([0, jal, 0x44827000], [ret, 0x44027000], "f14"),
                          ("READ", "SET"))
@@ -86,6 +93,11 @@ class ArgReadsTests(unittest.TestCase):
                 0x27BDFFC0, move, 0xFFA80020, 0xFFA90028,
                 0xFFAA0030, 0xFFAB0038, 0x03E00008, 0,
             ], "t0"), "READ")
+
+    def test_code_after_an_unconditional_branch_is_not_scanned(self):
+        for branch in (0x10000002, 0x50000002):  # b, plain and likely, over a read of t0
+            self.assertEqual(self.scan([branch, 0, 0x01001021, 0x24080000, 0x03E00008, 0], "t0"), "no")
+        self.assertEqual(self.scan([0x10400002, 0, 0x01001021, 0x24080000, 0x03E00008, 0], "t0"), "READ")
 
     def test_caller_control_flow_and_delay_slots(self):
         jal, ret, put, use = 0x0C000420, 0x03E00008, 0x24080005, 0x01001021

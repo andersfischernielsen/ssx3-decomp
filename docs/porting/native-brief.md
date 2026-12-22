@@ -145,8 +145,9 @@ kernel services the function no longer uses, and anything uncertain.
 - **An argument the old body passes through in a register is a real argument.** A wrapper
   that calls on without touching `a1`..`a3` hands its own arguments to the callee
   (`SNDSTRM_CalcMemSizeEx` passes the chunk count on to `SNDSTRM_CalcMemSize`). `gcall` zeroes
-  omitted `a0`..`a3` and preserves omitted `t0`..`t3`. The audit checks trailing arguments.
-  Read the old body's call sites and pass every argument it forwards.
+  omitted `a0`..`a3` and preserves omitted `t0`..`t3`, so a dropped fifth argument that the old body
+  only forwards compares equal and leaves no audit row. Read the old body's call sites and pass
+  every argument it forwards.
   Ghidra can infer a unary forwarding wrapper even when it preserves `a1` deletion flags
   for its destructor target (`0x001d5428`); follow the target's reads, not just the header.
 - **A wait on the machine advances to the next event, at most a scanline.** A fixed scanline
@@ -178,10 +179,10 @@ kernel services the function no longer uses, and anything uncertain.
   in `t0`..`t3` and `f14`..`f15`, including zero. Strict mode alone misses the six extra lanes.
   Pass `--show-output` to the test binary (after `--` with Cargo) to see trace warnings on success.
   Run `python3 tools/argreads.py orig/SLUS_207.72 "$audit" > argreads.tsv 2> sites.tsv`.
-  Join site actions to full rows by target, lane and old RA before assigning entry decisions.
-  Review every `READ` regardless of origin. Check `SAVE` against the variadic consumer and
-  `?` by hand. In the [late argument ledger](late-args.tsv), each listed lane applies to
-  each listed call PC (old RA minus eight). Recheck new sites, formats and receivers.
+  Each selected site names its tests and its status in the [late argument ledger](late-args.tsv):
+  look at the `NEW` ones. Review every `READ` regardless of origin. Check `SAVE` against the variadic consumer and
+  `?` by hand. In the ledger, each listed lane applies to each listed call PC (old RA minus eight).
+  Recheck a known site when its format or receiver changes.
 - **A forwarding thunk is not always a pass-through.** `MenuSysGroupItem_PageForwardV03` loads
   its target object into `a3` before the call and `V04` into `a2`: the callee gets the object there,
   not the caller's register. Read the thunk's instructions, not only its name.
@@ -452,7 +453,6 @@ kernel services the function no longer uses, and anything uncertain.
   assumption, in `docs/porting/native-accepted-decisions.tsv`; it is not re-decided per unit.
 - **`same_call` compares through the last nonzero typed `a` lane.** Passing a3 includes a1 and a2.
   Extra-lane rows contain `target lane old typed old-ra seed call-index test` (addresses and values in hex).
-  Site diagnostics contain `target lane old-ra origin callee-verdict check|skip`.
 - **A stacked series refreshes its baseline.** The installed set a batch compares against is the live `TYPED`
   tables at that moment (`register_qualified.py` reads them), not the file written when the batch was prepared.
 - **Dead-code cleanup is per build target.** After a prune: `cargo check --tests` and delete what it flags (repeat),

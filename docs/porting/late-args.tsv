@@ -3,7 +3,6 @@ target	name	lane	status	sites	evidence
 00108e88	ComputerActorRider_Init	t3	OPEN	00108e64	Live at indirect call 0010c79c in ComputerActorRider_InitDifficulty. 8 unresolved PCs.
 0010f3b8	AI_ResetRiderRelations	t1	OPEN	0010e740	Live at indirect call 0010f474 in AI_ResetRiderRelations.
 00116120	Rider_CheckResetPath	t0	OPEN	001385e0	Live at indirect call 0012e6c4 in RiderWipeoutSub_Exit. 17 unresolved PCs.
-00119d40	RiderMetrix_LandTrick	t2	HARMLESS	0010e980	001170ec formats one integer in a2 (004a1070).
 0011b978	Rider_dtor	t2	OPEN	0010a71c,001276a4,00136c10,00140eac,0014100c,0014116c,001412ec,0014144c,001416f4,00141854,001419b4,00141b14,00141c74,00141dd4,00141f34,00142094,001421f4,00142354,001425fc,0014275c,001428bc,00142a1c,002d4bb0,002dcef4,002df37c,002e38fc,002e8530,002ead8c,002ef670,002f1114,002f64b4	Live at indirect call 00292b10 in SSXAudioSystem_KillRiderTimers. 8 unresolved PCs.
 0011b978	Rider_dtor	t0	OPEN	0010a71c,001276a4,00143fa4,002f64b4	Live at indirect call 00292b10 in SSXAudioSystem_KillRiderTimers. 8 unresolved PCs.
 0011b978	Rider_dtor	t3	OPEN	0010a71c,001276a4,002df37c	Live at indirect call 00292b10 in SSXAudioSystem_KillRiderTimers. 8 unresolved PCs.
@@ -39,7 +38,6 @@ target	name	lane	status	sites	evidence
 00224df0	cLunoTable_dtor	t0	OPEN	002254f4,00225618	Live at indirect call 00224d50 in LunoTable_dtor.
 00225068	cLunoTable_Assign	t0	OPEN	00225514,00225638	Live at indirect call 00224d50 in LunoTable_dtor.
 00226768	cLunoTableEntry_dtor	t0	OPEN	0022569c	Live at indirect call 002267a4 in cLunoTableEntry_dtor. 2 unresolved PCs.
-002294c8	CrowdMan2d_Update	t2	HARMLESS	00245024	No read before return 00229524 or write 002dbb38.
 0022e298	SectionMan_QueueSection	t0	HARMLESS	0022d464,0022d628	No read before return 0022e33c.
 00237a98	InputSync_SendSample	t1	OPEN	002377c4	Live at indirect call 00255e28 in cCommSystem_ChannelSend.
 00238b70	GameModeMan_SortByScore	t0	OPEN	00239ca8	Live at indirect call 00419234 in qsort. 24 unresolved PCs.
@@ -47,47 +45,11 @@ target	name	lane	status	sites	evidence
 00258f20	cGameComm_SendSyncCheck	t0	HARMLESS	0012bdf4	No read before return 0025908c or write 00255e14,003e6574.
 00258f20	cGameComm_SendSyncCheck	t1	OPEN	0012bdf4	Live at indirect call 00255e28 in cCommSystem_ChannelSend.
 00259210	Lobby_MemFree	t0	HARMLESS	003e7a5c	No read before return 00259228 or write 0031ed7c.
-002598c8	LobbyMan_OnDisconnect	t1	OPEN	00268b68	Live at indirect call 00255cf8 in cCommSystem_CloseChannel. 2 unresolved PCs.
-00259b10	LobbyMan_OnMessage	t1	OPEN	00268b40	Live at indirect call 0025a92c in LobbyMan_DestroyLists.
-0025a1d0	LobbyMan_OnGameStart	t1	OPEN	00268b90	Live at indirect call 0014dd84 in BELibrary_GetInterface. 11 unresolved PCs.
-0025a948	LobbyMan_CreateLobbyApi	t1	HARMLESS	0025b6fc	0025a9a4 formats three strings through t0 (00480818), leaving t1 unused.
-0025b608	LobbyMan_SendRequest	t1	HARMLESS	0025d494,0025d8d8,0025df78,0025e550,0025e7d0,00260ba8	No read before return 0025b644 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416870.
 0025b800	LobbyMan_Disconnect	t1	OPEN	0025ad50	Live at indirect call 0025a92c in LobbyMan_DestroyLists.
-0025b848	LobbyMan_OnConnectReply	t1	HARMLESS	00268bb8	No read before return 0025b9c0 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416870.
-0025bc48	LobbyMan_ParseNameSuggestions	t1	HARMLESS	0025be60	No read before return 0025bd28 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,00416870.
-0025bd30	LobbyMan_OnCreateAccountReply	t1	HARMLESS	00268be0	No read before return 0025bf0c or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,00416870.
-0025c8a8	LobbyMan_OnLoginReply	t1	HARMLESS	00268c80	No read before return 0025cd20 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,003f23ec,00416870.
-0025ceb0	LobbyMan_OnSelectPersonaReply	t1	HARMLESS	00268ca8	No read before return 0025cfd4 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec238,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416870.
-0025d048	LobbyMan_OnOwnStatsReply	t2	HARMLESS	00268cd0	No read before return 0025d1b0 or write 0031eac0,0031eb68,0031ef30,003eb1e4,003eb788,003ed3f4,003ed3f8,003ed7a0,003ed8dc,0040fcb8.
-0025d048	LobbyMan_OnOwnStatsReply	t1	HARMLESS	00268cd0	No read before return 0025d1b0 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,003ed68c.
-0025d2d8	LobbyMan_OnCreatePersonaReply	t1	HARMLESS	00268cf8	No read before return 0025d41c or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,00416870.
-0025d8f8	LobbyMan_OnMoveToRoomReply	t1	HARMLESS	00268d48	No read before return 0025da84 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,00416870.
-0025db80	LobbyMan_OnCreateRoomReply	t1	HARMLESS	00268d70	No read before return 0025dcfc or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,00416870.
-0025dde0	LobbyMan_OnPingReply	t1	HARMLESS	00268d98	No read before return 0025def4 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,00416870.
-0025e138	LobbyMan_OnNewsReply	t1	HARMLESS	00268de8	No read before return 0025e340 or write 0025e290,0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,00416870.
-0025e420	LobbyMan_SendSnapshot	t1	HARMLESS	0025e3e8	No read before return 0025e584 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416228,00416870.
-0025e590	LobbyMan_OnSnapshotReply	t1	HARMLESS	00268e10	No read before return 0025e6c4 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c.
-0025e7f0	LobbyMan_OnLookupUserReply	t2	HARMLESS	00268e38	No read before return 0025ea94 or write 0031eac0,0031eb68,0031ef30,003eb788,003ed3f4,003ed3f8,003ed7a0,003ed8dc,0040fcb8.
-0025e7f0	LobbyMan_OnLookupUserReply	t1	HARMLESS	00268e38	No read before return 0025ea94 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,003ed68c.
-0025eb00	LobbyMan_OnUserStatsReply	t2	HARMLESS	00268e60	No read before return 0025ee14 or write 0031eac0,0031eb68,0031ef30,003eb788,003ed3f4,003ed3f8,003ed7a0,003ed8dc,0040fcb8,00416748,0041674c.
-0025eb00	LobbyMan_OnUserStatsReply	t1	HARMLESS	00268e60	No read before return 0025ee14 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb80c,003ed39c,003ed414,003ed47c,003ed68c.
-0025eed8	LobbyMan_CancelQuickPlay	t1	OPEN	0025b3a0	Live at indirect call 00255cf8 in cCommSystem_CloseChannel. 2 unresolved PCs.
-0025f628	LobbyMan_CancelChallenge	t1	HARMLESS	0025b2e4	No read before return 0025f738 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec238,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416870.
-0025f740	LobbyMan_ClearChallengeLock	t1	HARMLESS	0025f698,00265854	No read before return 0025f850 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec238,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416870.
-0025f8a0	LobbyMan_OnChalReply	t1	HARMLESS	00268eb0	No read before return 0025fa3c or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec238,003ec728,003ed39c,003ed414,003ed47c,003f5984,004165b8,00416870.
-0025fc48	LobbyMan_SendAbortChal	t1	HARMLESS	0025f66c	No read before return 0025fc64 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec238,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416870.
-002610d0	BuddyMan_AddMessageSendersToRoster	t1	OPEN	002617a4	Live at indirect call 0025a92c in LobbyMan_DestroyLists. 5 unresolved PCs.
 00261490	BuddyMan_Update	t1	HARMLESS	0025b54c	No local use. 002614ac and 002614c0 reach definitions at 00411540 and 0026142c.
 002614e8	BuddyMan_CreateApi	t0	HARMLESS	00261288	No read before return 00261528 or write 0031e260,0031e8fc,0031e9b8,0031e9f8,0031eab8,0031eb74,0031ed7c,0031ef60,0031f40c,0031f5d4,003f4ca4,00416230.
 002614e8	BuddyMan_CreateApi	t1	HARMLESS	00261288	No read before return 00261528 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003f4cac,00416228.
-002615c8	BuddyMan_OnConnectEvent	t1	HARMLESS	00268f28	No read before return 00261768 or write 002616ac,0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb218,003eb80c,003ec238,003f5984,00416228,00416870.
-00261770	BuddyMan_OnRosterEvent	t1	OPEN	00268f78	Live at indirect call 0025a92c in LobbyMan_DestroyLists. 5 unresolved PCs.
-00261a28	BuddyMan_OnMessageReceived	t1	HARMLESS	00268f50	No read before return 00261cc4 or write 00261b48,003eb80c,003ed39c,003ed414,003ed47c,004165b8,0041670c.
-00261ef8	BuddyMan_ChangeRosterEntry	t1	OPEN	002611d4	Live at indirect call 003eeccc in Lobby_HashFindStr. 4 unresolved PCs.
-002620d8	BuddyMan_AddRosterEntry	t1	OPEN	00261f50,00261fe0,0026200c,00262040,00262084	Live at indirect call 003eeccc in Lobby_HashFindStr. 2 unresolved PCs.
 00263018	BuddyMan_RemoveChallenger	t0	HARMLESS	002620a0	No read before return 0026311c or write 0025fbf4,003eb328,003eb744,003ec23c,00415ff0,0041605c,0041610c.
-00263018	BuddyMan_RemoveChallenger	t1	OPEN	0025b178,0026205c,002620a0	Live at indirect call 002630a8 in BuddyMan_RemoveChallenger. 3 unresolved PCs.
-00263ba8	Net_AbortGameSetup	t1	OPEN	00259994,0025b4e4	Live at indirect call 00255cf8 in cCommSystem_CloseChannel. 2 unresolved PCs.
 0026a9b0	Path_BoundsDistance	t0	HARMLESS	0026b038	No read before return 0026aa60,0026aa78.
 0026ab20	Path_GetPointAtDistance	t1	HARMLESS	00269fe0	No read before return 0026ac3c.
 00270070	Player_AllocReplayCache	t0	HARMLESS	00125e90	No read before return 002700d0 or write 0031e260,0031e8fc,0031e9b8,0031e9f8,0031eab8,0031eb74,0031ed7c,0031ef60,0031f40c,0031f5d4.
@@ -95,9 +57,7 @@ target	name	lane	status	sites	evidence
 00289df0	SndLoadQueue_FinishCurrent	t3	OPEN	0028a778	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 9 unresolved PCs.
 0028a298	SndLoadQueue_StartNext	t3	OPEN	0028a02c,0028aae0	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 6 unresolved PCs.
 0028a298	SndLoadQueue_StartNext	t0,t1,t2	OPEN	0028aae0	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 3 unresolved PCs.
-0028f700	SSXAudioSystem_LoadLoadingScreenBank	t1	OPEN	002851d4	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 13 unresolved PCs.
 00290fd0	SSXAudioSystem_v02	t1,t3	HARMLESS	002a5a98	No read before return 002910d8.
-002a5d08	CrowdAudio_InstanceAddSource	t0,t1,t2	HARMLESS	002a76c4	002a5d6c skips 002a5d74/78. Loop defines t0/t1 at 002a5e08/0c and t2 at 002a5d54.
 002a8140	MIDIBanks_ctor	t0	OPEN	002a6a08	Live at indirect call 002adec8 in SoundManagerRef_ctor. 3 unresolved PCs.
 002aad78	StreamArray_Queue	t1,t2,t3	OPEN	00285554	Live at indirect call 003b58b0 in SND_Lock. 5 unresolved PCs.
 002ab1a0	SpeechSystem_ClearPrebufferCallback	t0	OPEN	002b1250	Live at indirect call 003b58b0 in SND_Lock. 2 unresolved PCs.
@@ -107,7 +67,6 @@ target	name	lane	status	sites	evidence
 002ad5f0	BankMonitor_StopHandle	t1	OPEN	00295e98	Live at indirect call 003b58b0 in SND_Lock. 8 unresolved PCs.
 002ade88	SoundManagerRef_ctor	t0	OPEN	00284ccc,002a69e0,002b2920	Live at indirect call 002adec8 in SoundManagerRef_ctor.
 002ae230	PATH_PlatFindBankSlot	t1	HARMLESS	002ae834	No read before return 002ae250,002ae284.
-002afd10	SpeechInstance_CancelPending	t1	OPEN	002b176c	Live at indirect call 003db9b8 in SPCH_GetTime. 2 unresolved PCs.
 002b1248	SpeechSystem_ClearPrebuffer	t0	OPEN	002b1328	Live at indirect call 003b58b0 in SND_Lock. 2 unresolved PCs.
 002b5bc0	WorldTriggerManager_FindInstance	t0,t1,t2	HARMLESS	002b5cd0	No read before return 002b5c5c.
 002b6c90	cWorldSound_InsertEmitters	t3	HARMLESS	002b6c0c	No read before return 002b6cec or write 0031eacc,0031eb78,0031ef2c,0040ff88,0040ffac,0041021c.
@@ -120,7 +79,6 @@ target	name	lane	status	sites	evidence
 002c25b8	UStr_CopyN	t0	HARMLESS	002c701c,002c70e0	No read before return 002c25ec.
 002ca988	MenuSysItem_DrawRow	t1	OPEN	002cc79c	Live at indirect call 002caadc in MenuSysPage_ValidateSelection. 4 unresolved PCs.
 002ca988	MenuSysItem_DrawRow	t2	OPEN	002ccc84	Live at indirect call 002caadc in MenuSysPage_ValidateSelection. 4 unresolved PCs.
-002dbac0	cCrowdAnim2D_Update	t2	HARMLESS	002294d8	No read before return 002dbd04 or write 002dbb38.
 002e4578	cTransitionMan_Stop	t0,t1	OPEN	002e43c8	Live at indirect call 002e45b4 in cTransitionMan_Stop. 3 unresolved PCs.
 002ecc28	cBoltOnFXInterface_CreateEmitter	t0	OPEN	002ecc10	Live at indirect call 002f21c0 in cAttachedDynamicEmitter_Create. 2 unresolved PCs.
 002f2130	cAttachedDynamicEmitter_Create	t0	OPEN	002ecc6c	Live at indirect call 002f21c0 in cAttachedDynamicEmitter_Create. 2 unresolved PCs.
@@ -213,7 +171,6 @@ target	name	lane	status	sites	evidence
 00379860	PS2GraphicsMan_v71	t2	HARMLESS	00369e78,00369f9c	No read before return 00379bc8 or write 003649b4.
 0037a430	PS2GraphicsMan_EndTriStrip	t2	HARMLESS	002e81b4	No read before write 0037a45c.
 0037bd38	Gs_IsValidFramePsm	t0,t1,t2,t3	HARMLESS	0037bdf8	No read before return 0037bd74,0037bd8c.
-0037c720	PS2GraphicsMan_SetBrightnessAlpha	t1,t2	HARMLESS	002e65f4	No read before return 0037c768.
 0037d968	PS2GraphicsMan_UpdateViewMatrices	t0	HARMLESS	00377d30,003781f4,00379c44,0038843c	No read before return 0037dbdc or write 00364a90.
 0037d968	PS2GraphicsMan_UpdateViewMatrices	t2	HARMLESS	003781f4,00379c44	No read before write 003649b4.
 0037dd20	PS2GraphicsMan_v92	t2	HARMLESS	00378218	No read before return 0037de80 or write 003649b4.
@@ -240,15 +197,12 @@ target	name	lane	status	sites	evidence
 00392b40	Font_DrawTextRightF	t3	HARMLESS	001dcaac	fmod masks t3 to its low word at 0041f2cc and discards that word at 0041f2e4.
 00392b40	Font_DrawTextRightF	t1,t2	OPEN	001dcaac	Live at indirect call 00391e08 in Font_DrawText. 2 unresolved PCs.
 0039fd38	UIObject_ClearAnim	t0	OPEN	0039fcf8	Live at indirect call 0039fd60 in UIObject_ClearAnim.
-003a7878	SectionAllocator_Alloc	t0	HARMLESS	003a8c1c,003a8c78	003a7924 skips 003a7930. The back edge from 003a79b4 follows the load at 003a7984.
-003b2558	SHP_CalcImageSize	t0	HARMLESS	003b2714,003b286c	003b25e4 clears t0 in the branch slot before the loop.
+003a7878	SectionAllocator_Alloc	t0	HARMLESS	003a8c78	003a7924 skips 003a7930. The back edge from 003a79b4 follows the load at 003a7984.
 003b3308	SHP_DXTAlphaIsOpaque	t0	HARMLESS	003b3410	No read before return 003b335c,003b3364,003b33a4.
 003b58d8	SND_Unlock	t0	OPEN	003b5a04,003b5b04	Live at indirect call 003b58fc in SND_Unlock.
-003b6098	SND_BankAdd	t1	HARMLESS	0028ac68	No read before return 003b62f4 or write 003babc8,003c4480,003c4748,00416228,0042abe4.
 003b78d8	SNDSTRM_Queue	t1	OPEN	002ae958	Live at indirect call 003b58b0 in SND_Lock. 5 unresolved PCs.
 003b78f8	SNDSTRM_Stop	t1	OPEN	002ae8d4	Live at indirect call 003b58b0 in SND_Lock. 8 unresolved PCs.
 003b7e10	SNDSTRM_QueueFileOffset	t1	OPEN	002ae93c	Live at indirect call 003b58b0 in SND_Lock. 5 unresolved PCs.
-003b89e0	SND_Stop	t0	HARMLESS	003ba41c	No read before return 003b8a30 or write 003baa00.
 003b89e0	SND_Stop	t2,t3	OPEN	003ba41c	Live at indirect call 003c8528 in SND_EeVoiceStop.
 003c0e28	SND_ApplyConfig	t2	HARMLESS	003b50a0	No read before return 003c128c or write 003c2ad0,003c2d64.
 003c0e28	SND_ApplyConfig	t1	HARMLESS	003b50a0	No read before return 003c128c or write 003c2ad4,003c2d68,003c3794,003c37a8,003c37dc,003c37f0.
@@ -260,19 +214,14 @@ target	name	lane	status	sites	evidence
 003c6ab8	SNDSTRM_PushBlock	t1	HARMLESS	003b705c	No read before return 003c6c1c or write 003c6b4c.
 003c7388	SND_ParseNextTag	t0	HARMLESS	003bbf40	No read before return 003c7474 or write 003c7304.
 003cc938	SND_EaxaDecodeRawBlock	t2,t3	HARMLESS	003cca80	No read before return 003cc9fc.
-003d41a8	PATH_TrackSubmitQueue	t2	OPEN	003d00d0,003d3f58	Live at indirect call 003b58b0 in SND_Lock. 3 unresolved PCs.
 003d6d50	SPCH_FindBankById	t1,t2	HARMLESS	003d92b0,003d92e8	No read before return 003d6d90,003d6dac.
 003d72a0	SPCH_AllocQueueSlot	t0,t1,t2,t3	OPEN	003d7590	Live at indirect call 003db9b8 in SPCH_GetTime.
-003d7760	SPCH_SelectRequest	t1	OPEN	003d7b48,003d7b5c,003d7b78	Live at indirect call 003db9b8 in SPCH_GetTime.
 003d85c8	SPCH_MatchConditions	t2	HARMLESS	003d8a4c	No read before return 003d8778 or write 003d83c0.
 003d85c8	SPCH_MatchConditions	t3	HARMLESS	003d8a4c	No read before return 003d8778 or write 003d83c8.
 003d85c8	SPCH_MatchConditions	t1	HARMLESS	003d8a4c	No read before return 003d8778 or write 003d83cc.
 003d88c8	SPCH_ChooseSample	t1	HARMLESS	003d9340	No read before return 003d8ca8 or write 003d6e44,003d83cc,003d87d4,003d89bc,003d8b20,003d8c2c.
 003d88c8	SPCH_ChooseSample	t2	HARMLESS	003d9340	No read before return 003d8ca8 or write 003d83c0,003d8784,003d89b8,003d8c28.
 003d8e58	SPCH_BuildSentencePart	t0	HARMLESS	003d94d8	No read before return 003d907c or write 003d8f98,003db884.
-003d8e58	SPCH_BuildSentencePart	t1	HARMLESS	003d94d8	No read before return 003d907c or write 003d8f9c,003db888.
-003d95b8	SPCH_ResolveEventParts	t3	HARMLESS	003da32c	No read before return 003d9824 or write 003d83c8,003d8fa0,003db670,003db8a0.
-003d95b8	SPCH_ResolveEventParts	t1	HARMLESS	003da32c	No read before return 003d9824 or write 003d83cc,003d8f9c,003d94f0,003db4f0,003db888.
 003d9a40	SPCH_ResetSentence	t1	HARMLESS	003d9e90	No read before return 003d9abc.
 003db838	SPCH_DecodeSampleEntry	t3	HARMLESS	003d8f78	No read before return 003db970 or write 003db8a0.
 003db9a0	SPCH_GetTime	t0,t1,t2,t3	OPEN	003d7314	Live at indirect call 003db9b8 in SPCH_GetTime.
@@ -294,14 +243,10 @@ target	name	lane	status	sites	evidence
 003e6574	EA_MemCopy	t2	HARMLESS	003e057c,003e0630	No read before return 003e6654,003e6684 or write 003e65a4.
 003e76a8	LobbyApi_DebugPrintf	t0	HARMLESS	003e90e8,003e9108	Formats 00495f68 and 00495f78 have no conversions.
 003e7b00	LobbyApi_UpdateRoomCount	t0	HARMLESS	003ea44c	003e7b6c formats one integer in a2 (004a4870).
-003e8b10	LobbyApi_Send	t1	HARMLESS	0025b630,0025eae4	No read before return 003e8d68 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003e8c80,003eb218,003eb80c,003ec728,003ed39c,003ed414,003ed47c,003f5984,00416870.
-003e95c8	LobbyApi_Update	t1	HARMLESS	0025ac7c	No read before return 003eae5c or write 00411540.
-003eb6d8	TagFieldFind	t1	HARMLESS	0025d92c,0025dbb8,0025de04,0025de38,0025e1f4,0025e220,0025e240,0025e26c,0025e5c0,0025e5e0,0025e600,0025e82c,0025e858,0025e8bc,0025e8e4,0025e904,0025eb40,0025f8c4,003e9518,003f1714,003f1748,003f1bb8,003f1be0,003f20f0	003eb74c jumps to 003eb7ec. Both entries to 003eb758 follow 003eb80c defining t1.
+003eb6d8	TagFieldFind	t1	HARMLESS	003f20f0	003eb74c jumps to 003eb7ec. Both entries to 003eb758 follow 003eb80c defining t1.
 003eb6d8	TagFieldFind	t0	HARMLESS	003f1714	No read before return 003eb834 or write 003eb744.
 003ebb60	TagFieldStrnzcpy	t0,t1,t3	HARMLESS	003efe88	No read before return 003ebba0.
-003ec180	TagFieldSetString	t1	HARMLESS	002592d4,002592ec,0025d468,0025d894,0025d8b0,0025df30,0025df50,0025e7a0,0025eac4,0025ef50,0025f790,00260040,00260064,00260290,0026078c,003e8070,003f15b0,003f1648,003f1660	No read before return 003ec2f4 or write 003eb218,003eb80c,003ec238.
 003ec7e0	TagFieldSetDate	t3	HARMLESS	00260028	No read before return 003ec8ac or write 003eaf68,003ec858.
-003ed678	TagFieldGetBinary	t2	HARMLESS	0025e888	No read before return 003ed964 or write 003ed7a0,003ed8dc.
 003edb08	TagFieldGetDate	t0	HARMLESS	003eddb0	No read before return 003edd64 or write 003eaee4,00416230.
 003edb08	TagFieldGetDate	t1	HARMLESS	003eddb0	No read before return 003edd64 or write 003eaee8,00416228.
 003edb08	TagFieldGetDate	t2	HARMLESS	003eddb0	No read before return 003edd64 or write 003eaeec,0041622c.
@@ -310,10 +255,6 @@ target	name	lane	status	sites	evidence
 003ee620	Lobby_ListSort	t0	OPEN	003e93e4	Live at indirect call 003ee694 in Lobby_ListSort.
 003eeee8	Lobby_HashFindInt	t0	HARMLESS	003e7b28	No read before return 003eef30,003eef38.
 003efed0	BuddyApi_DebugPrintf	t0	HARMLESS	003f0060,003f0080,003f00a0,003f00b8	00496b70/80/90 have no conversions. 004a4ad0 uses one string in a2.
-003f02d0	BuddyApi_ParsePresence	t1	HARMLESS	003f1ee0	No read before return 003f055c or write 003eb80c,003ed39c,003ed414,003ed47c,003f03d8,003f044c,003f0518,004165b8.
-003f0568	BuddyApi_SendPresence	t1	HARMLESS	003f16a0	No read before write 003eb218,003eb80c,003ec238,003f5984,00416870.
-003f0c90	BuddyApi_GetRoster	t1	HARMLESS	00261670	No read before return 003f0e24 or write 0031eaec,0031eb40,0031eca8,0031ed18,0031edf0,0031ef44,003eb218,003eb80c,003ec238,003f5984,00416228,00416870.
-003f11f8	BuddyApi_Del	t1	OPEN	00261f80	Live at indirect call 003eeccc in Lobby_HashFindStr. 2 unresolved PCs.
 003f4c98	DirtyRpc_InitRequest	t2,t3	HARMLESS	003f5b10	No read before return 003f4cf4,003f4d08,003f4d5c.
 003f4de8	NetTick	t0	HARMLESS	003f5d90	No read before write 00411538.
 003f5a70	ProtoAriesPeek	t0	HARMLESS	003f5c5c	No read before return 003f5c30 or write 003f4ca4,003f5b60.
@@ -323,13 +264,9 @@ target	name	lane	status	sites	evidence
 003fba20	SLoginStore_FindRecord	t0	HARMLESS	003fc7f0	No read before return 003fba58,003fba70.
 00400190	scePadSetActDirect	t1,t2,t3	HARMLESS	00327710	003ff470 passes format 00497888 with no conversions to scePrintf.
 004027b8	sceMpegCreate	t0,t1,t2,t3	OPEN	003b0f4c	Live at indirect call 00402c64 in libmpeg_DispatchCallback.
-00402a10	sceMpegGetPicture	t0,t1,t2,t3	OPEN	003b1020	Live at indirect call 00402c64 in libmpeg_DispatchCallback. 2 unresolved PCs.
 00412500	__cmpdf2	t0	HARMLESS	0041b064,00421970,00422894	No read before return 00412544.
 00412500	__cmpdf2	t1	HARMLESS	00421be8,00422894	No read before return 00412544.
 00412500	__cmpdf2	t2	HARMLESS	00422894	No read before return 00412544.
-00412608	__fixdfsi	t0,t1,t2	HARMLESS	003dc218	No read before return 00412694.
-004126a0	__fixunsdfsi	t0,t1,t2	HARMLESS	003dc1f4	No read before return 00412738.
-004139f8	__fixunssfsi	t1,t2	HARMLESS	0037c754	No read before return 00413a88.
 00414b98	type_info_eq	t2	HARMLESS	00415428,004156e0	No read before return 00414bd0 or write 00416608.
 00415840	__dynamic_cast	t2	OPEN	0041531c,0041535c,004153a0,004153e4,00415530,00415574,0041564c,00415688	Live at indirect call 00415878 in __dynamic_cast. 4 unresolved PCs.
 00415fc8	memcmp	t0	HARMLESS	003eb4d4	No read before return 00416040,00416054 or write 00415ff0.
@@ -357,7 +294,6 @@ target	name	lane	status	sites	evidence
 00418ef8	qsort	t0	OPEN	00238bc4,002428e4	Live at indirect call 00419234 in qsort. 24 unresolved PCs.
 0041aa88	strcasecmp	t0,t1,t2,t3	HARMLESS	00322ae4	No read before return 0041aafc.
 0041ae70	vfprintf_StrReverse	t2	HARMLESS	0041af70	No read before return 0041aee0.
-0041af88	vfprintf_FloatToStr	t3	HARMLESS	0041bb70	fmod masks t3 to its low word at 0041f2cc and discards that word at 0041f2e4.
 0041b658	vfprintf_dispatch	t1	HARMLESS	0041788c	No read before return 0041b71c or write 00411d80,004165b8,00416870,00418ab8,0041aeec,0041c80c,0041c894,0041eccc,0041ef8c,0042dadc.
 0041b658	vfprintf_dispatch	t2	HARMLESS	0041788c	No read before return 0041b71c or write 00411da0,00416608,0041aef0,0041c808,0041c8a0,0041eca8,0041ef84,0042dae0.
 0041b658	vfprintf_dispatch	t3	HARMLESS	0041788c	fmod masks t3 to its low word at 0041f2cc and discards that word at 0041f2e4.
@@ -367,8 +303,6 @@ target	name	lane	status	sites	evidence
 0041e9e0	strtol	t1	HARMLESS	003192c0,0031930c,003af5f8	No read before write 0042dadc.
 0041ef50	__ieee754_fmod	t3	HARMLESS	0041b100	fmod masks t3 to its low word at 0041f2cc and discards that word at 0041f2e4.
 0041fd70	_sbrk_r	t3	HARMLESS	0041da34	No read before return 0041fdc4.
-00420510	_Balloc	t0	HARMLESS	0042068c,00420988,00420a10,00420d34,00420ecc,00420f04,004212ac,00422c64,004235b0	No read before return 004205b0 or write 00411538,00416230,0041dc64,0041dd1c,0041ddf8,0041de98,0041df20,0041e048,0041e3b8,0041e43c,0041e478,0041e494,0041e4f8,0041e580.
 00420e28	__mcmp	t0,t2	HARMLESS	00422694	No read before return 00420e3c,00420e4c,00420e88.
-004224a0	_calloc_r	t0	HARMLESS	00420578	No read before return 00422554 or write 00411538,00416230,0041dc64,0041dd1c,0041ddf8,0041de98,0041df20,0041e048,0041e3b8,0041e43c,0041e478,0041e494,0041e4f8,0041e580.
 004247d8	InvalidDCache	t1,t2,t3	HARMLESS	00365fb8	No read before return 0042484c,0042c0d0.
 00425638	libkernl_vprintf	t2,t3	OPEN	00425ca0	Live at indirect call 00425bc0 in libkernl_vprintf. 16 unresolved PCs.
