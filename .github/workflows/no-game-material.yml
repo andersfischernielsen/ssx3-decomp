@@ -21,9 +21,17 @@ jobs:
       - uses: actions/checkout@v7
       - name: Check that no disc, executable or translated code is tracked
         run: |
-          bad=$(git ls-files | grep -Ei '\.iso$|^orig/|^generated/(ee|ee-unwind|iop|vu)/|SLUS_207\.72|(^|/)(ram|vram)[^/]*\.bin$' || true)
+          bad=$(git ls-files | grep -Ei '\.iso$|^orig/|^generated/(ee|ee-unwind|iop|vu)/|SLUS_207\.72|(^|/)(ram|vram)[^/]*\.bin$|^scratchpad/' || true)
           if [ -n "$bad" ]; then
             echo "::error::These files come from the game and must not be committed:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: Check that no translated function body is tracked
+        run: |
+          bad=$(git grep -lE '^[[:space:]]*pub fn [A-Za-z0-9_]+__generated\(c: &mut Cpu\)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::These files hold translated game code and must not be committed:"
             echo "$bad"
             exit 1
           fi
