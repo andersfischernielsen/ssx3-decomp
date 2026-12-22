@@ -4245,56 +4245,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Control block of this module's gated callee fakes (in the machine's
-    /// own RAM, away from the pool and the fakes' call log at DATA+0x100000).
-    pub(crate) const OC739_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC739_MAGIC: u32 = 0x0739_0739;
-
-    /// Gated fakes for callees with override slots: with the magic word at
-    /// `OC739_CTRL` they return the word at `OC739_CTRL + off` in v0; with the
-    /// gate off they run what the slot held before.
-    macro_rules! oc739_fakes {
-        ($($fake:ident = $off:expr, $shard:ident :: $slot:ident / $gen:ident;)*) => {
-            $(
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(OC739_CTRL) != OC739_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), ee::$shard::$gen);
-                    }
-                    let v = c.bus.read32(OC739_CTRL + $off);
-                    c.g[V0][0] = sx(v);
-                    ret(c);
-                }
-            )*
-            pub(crate) fn oc739_install() {
-                $(
-                    fakes::hook(
-                        std::ptr::addr_of_mut!(ee::$shard::$slot),
-                        $fake,
-                        fakes::prev_cell($fake),
-                    );
-                )*
-            }
-        };
-    }
-
-    oc739_fakes! {
-        oc739_fake_find_rider = 0x04, s07::OVERRIDE_00285D98 / f_00285d98__generated;
-        oc739_fake_main_state = 0x08, s00::OVERRIDE_0011FE98 / f_0011fe98__generated;
-        oc739_fake_alloc = 0x10, s10::OVERRIDE_00317D70 / f_00317d70__generated;
-        oc739_fake_delta_ctor = 0x14, s11::OVERRIDE_00359228 / f_00359228__generated;
-        oc739_fake_attach = 0x18, s10::OVERRIDE_002FAE38 / f_002fae38__generated;
-        oc739_fake_async_cancel = 0x20, s14::OVERRIDE_003DFAF0 / f_003dfaf0__generated;
-        oc739_fake_async_result = 0x24, s14::OVERRIDE_003DF9D8 / f_003df9d8__generated;
-        oc739_fake_async_load_into = 0x28, s14::OVERRIDE_003DF748 / f_003df748__generated;
-        oc739_fake_async_load = 0x2c, s14::OVERRIDE_003DF690 / f_003df690__generated;
-        oc739_fake_strcpy = 0x30, s15::OVERRIDE_004166F4 / f_004166f4__generated;
-    }
-
-    pub(crate) fn oc739_gate(c: &mut Cpu) {
-        c.bus.write32(OC739_CTRL, OC739_MAGIC);
-    }
-
     /// Control block of this module's gated callee fakes (in the machine's own
     /// RAM, away from the pool and the fakes' call log at DATA+0x100000).
     pub(crate) const OC749_CTRL: u32 = DATA + 0x21_0000;

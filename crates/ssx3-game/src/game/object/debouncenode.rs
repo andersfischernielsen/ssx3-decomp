@@ -195,9 +195,6 @@ pub fn crowd_man3d_save_state(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Callees.
 
-/// `EA_MemAllocNamed` (0x317d70; the generator emitted `call_indirect`).
-pub(crate) const OC327_EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-
 // ---------------------------------------------------------------------------
 // Debounce nodes.
 
@@ -513,32 +510,6 @@ pub(crate) mod tests {
             &|c, seed| {
                 crowd_man3d_save_setup(c, seed, 10);
             },
-        );
-    }
-
-    pub(crate) use crate::game::ealib::seg_2b4578::tests::oc327_fake_gated;
-    pub(crate) use crate::game::ealib::seg_2b4578::tests::oc327_hook;
-
-    use std::sync::atomic::AtomicUsize;
-
-    pub(crate) const RET_ALLOC: u32 = 2;
-
-    pub(crate) const RET_BASE_CTOR: u32 = 4;
-
-    oc327_hook!(
-        oc327_fake_alloc,
-        OC327_PREV_ALLOC,
-        0x0031_7d70,
-        RET_ALLOC,
-        ee::s10::f_00317d70__generated
-    );
-
-    /// The allocator, shared by both create paths (installed once, chained).
-    pub(crate) fn oc327_install_alloc() {
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_00317D70),
-            oc327_fake_alloc,
-            &OC327_PREV_ALLOC,
         );
     }
 

@@ -305,8 +305,6 @@ pub(crate) mod tests {
 
     driven!(gen_ui_list_box_ctor_2, ee::s13::f_003a55d8__generated);
 
-    pub(crate) const SEEDS_7: u32 = 200;
-
     use crate::difftest::check_lohi;
     use crate::difftest::elf_image;
 
