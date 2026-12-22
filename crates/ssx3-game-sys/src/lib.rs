@@ -65,6 +65,7 @@ pub mod speech;
 pub mod stdio;
 pub mod string;
 pub mod usbkb;
+pub mod wprintf;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -115,6 +116,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         stdio::TYPED,
         string::TYPED,
         usbkb::TYPED,
+        wprintf::TYPED,
     ]
     .concat()
 }

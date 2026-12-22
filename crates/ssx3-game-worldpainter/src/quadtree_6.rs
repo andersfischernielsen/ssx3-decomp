@@ -1259,7 +1259,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003d_bef0, a_u_str_substitute_args, "UStr_SubstituteArgs"),
     (0x003d_bfd8, a_u_str_format_u_int, "UStr_FormatUInt"),
     (0x003d_c038, a_u_str_format_int, "UStr_FormatInt"),
-    (0x003d_c9f8, a_u_str_sprintf, "UStr_sprintf"),
     (
         0x003d_ca40,
         a_u_str_from_escaped_ascii,

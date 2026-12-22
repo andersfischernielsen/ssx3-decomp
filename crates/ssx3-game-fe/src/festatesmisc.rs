@@ -2656,7 +2656,6 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         load_hint_transition_in_a,
         "cFELoadHintState_TransitionIn",
     ),
-    (0x002c_26d0, ustr_sprintf_a, "UStr_Sprintf"),
     (
         0x0030_b8c0,
         wscript_is_mission_type2_active_a,
