@@ -455,6 +455,26 @@ pub(crate) fn fixdfsi(x: u64) -> i32 {
     }
 }
 
+/// `unsigned __fixunsdfsi(double x)` (0x4126a0): 0 for zero, NaN, negative numbers (the sign is
+/// tested, so `-1.0` is 0, not `0xffffffff`) and |x| < 1; `0xffffffff` for infinity and
+/// x >= 2^32; else the fraction shifted down to the integer part.
+pub(crate) fn fixunsdfsi(x: u64) -> u32 {
+    let fp = unpack_d(x);
+    if fp.class <= CLASS_ZERO || fp.sign != 0 {
+        return 0;
+    }
+    if fp.class == CLASS_INFINITY {
+        return u32::MAX;
+    }
+    if fp.exp < 0 {
+        return 0;
+    }
+    if fp.exp >= 32 {
+        return u32::MAX;
+    }
+    (fp.frac >> (60 - fp.exp as u32)) as u32
+}
+
 /// `double floor(double x)` (0x41ed60) for `x >= 1` (all `vfprintf_FloatToStr` calls it with):
 /// the fraction bits the exponent leaves are masked off (the old body's `huge + x > 0` nudge
 /// across the boundary is for negative `x` only), a large exponent is integral already.
