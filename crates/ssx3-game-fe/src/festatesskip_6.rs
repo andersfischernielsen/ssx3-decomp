@@ -1,7 +1,7 @@
 //! n19 writer 6: the two functions the n17 and n18 writers left legacy for budget:
 //! `cGameLoadState_UpdatePlayerRanking` (the multiplayer load screen's player stats panel) and
-//! `cOVStateHUD1P_Init` (the one-player HUD state initialiser). Both entries stay held on the
-//! rule-4 callee-written stack scratch frontier; their argument pairs are resolved NO-READ/FIXED.
+//! `cOVStateHUD1P_Init` (the one-player HUD state initialiser). Their argument pairs are resolved
+//! NO-READ/FIXED.
 //!
 //! Persistent guest layouts (the load-state object, the HUD state object, the game globals,
 //! the network options, the text buffers handed to register-level string/UI callees) keep their
@@ -9,10 +9,12 @@
 //! typed here stay address bridges that prepare every argument lane the old body defined. The
 //! stack buffers a chain of legacy string/UI callees fills and reads live in scratch below the
 //! stack pointer for the duration of the body (`with_stack`, the size and offsets of the old
-//! frame), never in a frame of this unit: the HUD getters (`HUD_GetElemPos`, `HUD_GetElemSize`,
-//! `HUD_GetElemScale`, `HUD_AlignElemPos`) are register-level hand ports in
-//! `ssx3-game/src/ui.rs`, which this crate cannot call, and their out-vectors are read back here
-//! (the bridge the n17 Draw* family and n19 writer 7 used; qualification records it as OPEN).
+//! frame), never in a frame of this unit. The HUD getters are owned results (n43):
+//! `cOVStateHUD1P_Init` calls the `hud_elements` cores (`elem_position_value`,
+//! `elem_size_value`, `elem_scale_value`, `align_elem_position_value`) and lends only finished
+//! rectangles to `LoadMeterAssets` and the two text buffers of the escaped-ASCII hint
+//! (`UStr_FromEscapedAscii` / `UStr_sprintf` are still register-level producers: that is what
+//! keeps its scratch frame).
 //! Cycle charges, saved registers and the old frames' spill slots are not reproduced.
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
@@ -20,6 +22,7 @@
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::hud_elements;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -396,9 +399,13 @@ const USTR_FROM_ESCAPED_ASCII: u32 = 0x003d_ca40;
 const USTR_SPRINTF_WIDE: u32 = 0x003d_c9f8;
 const HUD_SET_ICON_TEXT: u32 = 0x001e_94e0;
 const HUD_SET_ICON_TEXT_W: u32 = 0x001e_9540;
+#[cfg(test)]
 const HUD_GET_ELEM_POS: u32 = 0x001e_91f8;
+#[cfg(test)]
 const HUD_GET_ELEM_SIZE: u32 = 0x001e_9220;
+#[cfg(test)]
 const HUD_GET_ELEM_SCALE: u32 = 0x001e_9290;
+#[cfg(test)]
 const HUD_ALIGN_ELEM_POS: u32 = 0x001f_10f8;
 
 /// `gp - 0x854` (the renderer object whose `+0x10d8` table has the two metric getters).
@@ -495,6 +502,30 @@ fn count_from_size(c: &mut Cpu, this: u64, field: u32, size_y: FpuF32, recip_off
 fn ratio_from_size(size_y: FpuF32, count_word: u32) -> FpuF32 {
     let count = FpuF32::from_i32(count_word as i32);
     size_y.div(count * FL_23 + FL_54)
+}
+
+/// The layout element at `element`: its position, size times scale, and its two alignment bytes.
+#[allow(clippy::type_complexity)]
+fn layout(
+    c: &mut Cpu,
+    element: u32,
+    align_x: u32,
+    align_y: u32,
+) -> (([FpuF32; 2], [FpuF32; 2]), u64, u64) {
+    let pos = hud_elements::elem_position_value(c, element);
+    let size = hud_elements::elem_size_value(c, element, 0);
+    let scale = hud_elements::elem_scale_value(c, element);
+    let size = [size[0] * scale[0], size[1] * scale[1]];
+    let ax = c.lb(align_x);
+    let ay = c.lb(align_y);
+    ((pos, size), ax, ay)
+}
+
+/// A position and a size lent to `LOAD_METER_ASSETS` as one four-float rectangle at `at`.
+fn lend_rect(c: &mut Cpu, at: u32, pos: [FpuF32; 2], size: [FpuF32; 2]) {
+    for (i, v) in [pos[0], pos[1], size[0], size[1]].into_iter().enumerate() {
+        wrf(c, u64::from(at), 4 * i as u32, v);
+    }
 }
 
 /// `cOVStateHUD1P_Init(this)`: sets up the one-player HUD state (texture table refresh, layout
@@ -630,41 +661,18 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
         wr(c, sb_ptr, 0, 0);
         wr(c, sb_ptr, 4, 0);
         if a2 == 1 {
-            call(c, HUD_GET_ELEM_POS, &[sx(0x0047_7000), sx(sb + 0x20)])?;
-            call(c, HUD_GET_ELEM_SIZE, &[sx(0x0047_7000), sx(sb + 0x30), 0])?;
-            call(c, HUD_GET_ELEM_SCALE, &[sx(0x0047_7000), sx(sb + 0x40)])?;
-            let s0 = rdf(c, sb_ptr, 0x30) * rdf(c, sb_ptr, 0x40);
-            let s1 = rdf(c, sb_ptr, 0x34) * rdf(c, sb_ptr, 0x44);
-            wrf(c, sb_ptr, 0x30, s0);
-            wrf(c, sb_ptr, 0x34, s1);
-            wrf(c, sb_ptr, 0x50, FL_ONE);
-            wrf(c, sb_ptr, 0x54, FL_ONE);
-            wrf(c, sb_ptr, 0x40, FL_ONE);
-            wrf(c, sb_ptr, 0x44, FL_ONE);
-            let ax = c.lb(0x0047_7020);
-            let ay = c.lb(0x0047_7021);
-            call(
+            let (rect, ax, ay) = layout(c, 0x0047_7000, 0x0047_7020, 0x0047_7021);
+            let pos = hud_elements::align_elem_position_value(
                 c,
-                HUD_ALIGN_ELEM_POS,
-                &[
-                    this_whole,
-                    sx(sb + 0x50),
-                    sx(sb + 0x20),
-                    sx(sb + 0x30),
-                    sx(sb + 0x40),
-                    ax,
-                    ay,
-                    0,
-                ],
+                rect.0,
+                rect.1,
+                [FL_ONE, FL_ONE],
+                this_whole,
+                0,
+                ax,
+                ay,
             )?;
-            let p0 = rdf(c, sb_ptr, 0x50);
-            let p1 = rdf(c, sb_ptr, 0x54);
-            let s0 = rdf(c, sb_ptr, 0x30);
-            let s1 = rdf(c, sb_ptr, 0x34);
-            wrf(c, sb_ptr, 0x60, p0);
-            wrf(c, sb_ptr, 0x64, p1);
-            wrf(c, sb_ptr, 0x68, s0);
-            wrf(c, sb_ptr, 0x6c, s1);
+            lend_rect(c, sb + 0x60, pos, rect.1);
             call(
                 c,
                 LOAD_METER_ASSETS,
@@ -676,68 +684,34 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
                 &[tp(this, 0xdc), sx(sb), sx(sb + 0x60)],
             )?;
         } else {
-            call(c, HUD_GET_ELEM_POS, &[sx(0x0047_7b40), sx(sb + 0x20)])?;
-            call(c, HUD_GET_ELEM_SIZE, &[sx(0x0047_7b40), sx(sb + 0x30), 0])?;
-            call(c, HUD_GET_ELEM_SCALE, &[sx(0x0047_7b40), sx(sb + 0x40)])?;
-            let s0 = rdf(c, sb_ptr, 0x30) * rdf(c, sb_ptr, 0x40);
-            let s1 = rdf(c, sb_ptr, 0x34) * rdf(c, sb_ptr, 0x44);
-            wrf(c, sb_ptr, 0x30, s0);
-            wrf(c, sb_ptr, 0x34, s1);
-            wrf(c, sb_ptr, 0x70, FL_ONE);
-            wrf(c, sb_ptr, 0x74, FL_ONE);
-            wrf(c, sb_ptr, 0x40, FL_ONE);
-            wrf(c, sb_ptr, 0x44, FL_ONE);
-            let ax = c.lb(0x0047_7b60);
-            let ay = c.lb(0x0047_7b61);
-            call(
+            let (rect, ax, ay) = layout(c, 0x0047_7b40, 0x0047_7b60, 0x0047_7b61);
+            let pos = hud_elements::align_elem_position_value(
                 c,
-                HUD_ALIGN_ELEM_POS,
-                &[
-                    this_whole,
-                    sx(sb + 0x70),
-                    sx(sb + 0x20),
-                    sx(sb + 0x30),
-                    sx(sb + 0x40),
-                    ax,
-                    ay,
-                    0,
-                ],
+                rect.0,
+                rect.1,
+                [FL_ONE, FL_ONE],
+                this_whole,
+                0,
+                ax,
+                ay,
             )?;
-            let p0 = rdf(c, sb_ptr, 0x70);
-            let p1 = rdf(c, sb_ptr, 0x74);
-            let s0 = rdf(c, sb_ptr, 0x30);
-            let s1 = rdf(c, sb_ptr, 0x34);
-            wrf(c, sb_ptr, 0x80, p0);
-            wrf(c, sb_ptr, 0x84, p1);
-            wrf(c, sb_ptr, 0x88, s0);
-            wrf(c, sb_ptr, 0x8c, s1);
+            lend_rect(c, sb + 0x80, pos, rect.1);
             call(
                 c,
                 LOAD_METER_ASSETS,
                 &[tp(this, 0x50), sx(sb), sx(sb + 0x80)],
             )?;
-            call(
+            let pos = hud_elements::align_elem_position_value(
                 c,
-                HUD_ALIGN_ELEM_POS,
-                &[
-                    this_whole,
-                    sx(sb + 0x70),
-                    sx(sb + 0x20),
-                    sx(sb + 0x30),
-                    sx(sb + 0x40),
-                    ax,
-                    ay,
-                    1,
-                ],
+                rect.0,
+                rect.1,
+                [FL_ONE, FL_ONE],
+                this_whole,
+                1,
+                ax,
+                ay,
             )?;
-            let p0 = rdf(c, sb_ptr, 0x70);
-            let p1 = rdf(c, sb_ptr, 0x74);
-            let s0 = rdf(c, sb_ptr, 0x30);
-            let s1 = rdf(c, sb_ptr, 0x34);
-            wrf(c, sb_ptr, 0x90, p0);
-            wrf(c, sb_ptr, 0x94, p1);
-            wrf(c, sb_ptr, 0x98, s0);
-            wrf(c, sb_ptr, 0x9c, s1);
+            lend_rect(c, sb + 0x90, pos, rect.1);
             call(
                 c,
                 LOAD_METER_ASSETS,
@@ -827,20 +801,20 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
         let tex = lookup_texture(c, this, 0x004a_2268)?;
         wr(c, this, 0x538, tex);
 
-        call(c, HUD_GET_ELEM_SIZE, &[sx(0x0047_6940), sx(sb + 0x20), 0])?;
-        let size_y = rdf(c, sb_ptr, 0x24);
+        let size = hud_elements::elem_size_value(c, 0x0047_6940, 0);
+        let size_y = size[1];
         let count540 = count_from_size(c, this, 0x540, size_y, -0x577c);
         let ratio = ratio_from_size(size_y, count540);
         wrf(c, this, 0x53c, ratio);
 
-        call(c, HUD_GET_ELEM_SIZE, &[sx(0x0047_7480), sx(sb + 0x20), 0])?;
-        let size_y = rdf(c, sb_ptr, 0x24);
+        let size = hud_elements::elem_size_value(c, 0x0047_7480, 0);
+        let size_y = size[1];
         let count548 = count_from_size(c, this, 0x548, size_y, -0x5778);
         let ratio = ratio_from_size(size_y, count548);
         wrf(c, this, 0x544, ratio);
 
-        call(c, HUD_GET_ELEM_SIZE, &[sx(0x0047_7048), sx(sb + 0x20), 0])?;
-        let size_x = rdf(c, sb_ptr, 0x20);
+        let size = hud_elements::elem_size_value(c, 0x0047_7048, 0);
+        let size_x = size[0];
         let f1 = size_x - FL_23;
         let f0 = f1 - FL_18;
         if f0.lt(FL_ZERO) {
@@ -852,8 +826,8 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
             wrf(c, this, 0x54c, FL_ONE);
         }
 
-        call(c, HUD_GET_ELEM_SIZE, &[sx(0x0047_7b88), sx(sb + 0x20), 0])?;
-        let size_x = rdf(c, sb_ptr, 0x20);
+        let size = hud_elements::elem_size_value(c, 0x0047_7b88, 0);
+        let size_x = size[0];
         let f1 = size_x - FL_23;
         let f0 = f1 - FL_18;
         if f0.lt(FL_ZERO) {
@@ -865,12 +839,8 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
             wrf(c, this, 0x554, FL_ONE);
         }
 
-        // Copy the option block to the stack, then pick the separator by language bits 22..24.
-        for i in 0..0x51u32 {
-            let value = c.ld(OPTION_BLOCK.wrapping_add(8 * i));
-            c.sd(sb.wrapping_add(0xa0 + 8 * i), value);
-        }
-        let option_word = rd(c, sb_ptr, 0xa0);
+        // The language bits of the option block's first word pick the separator.
+        let option_word = c.lw(OPTION_BLOCK);
         let lang = ((option_word as u32) >> 22) & 7;
         match lang {
             0 | 2 => {
@@ -986,18 +956,16 @@ value_adapter!(c_ov_state_hud1p_init_a, c_ov_state_hud1p_init, this = 0);
 
 /// Authored adapters, installed by tests only (address, adapter, name).
 #[cfg(test)]
-pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
-    (
-        0x0024_6cf8,
-        game_load_state_update_player_ranking_a,
-        "cGameLoadState_UpdatePlayerRanking",
-    ),
-    (0x001e_9ad0, c_ov_state_hud1p_init_a, "cOVStateHUD1P_Init"),
-];
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[(
+    0x0024_6cf8,
+    game_load_state_update_player_ranking_a,
+    "cGameLoadState_UpdatePlayerRanking",
+)];
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] =
+    &[(0x001e_9ad0, c_ov_state_hud1p_init_a, "cOVStateHUD1P_Init")];
 
 // ---------------------------------------------------------------------------------------------
 // Boundary test for `cGameLoadState_UpdatePlayerRanking`: against its generated twin
@@ -1457,6 +1425,10 @@ mod tests {
         }
         c.f[12] = fakes::mix(target as u64 ^ n as u64) as u32;
         c.f[13] = fakes::mix(target as u64 ^ n as u64 ^ 0x1234) as u32;
+        // The alignment helpers answer a coordinate in `f0`.
+        if target == 0x0021_e750 || target == 0x0021_e7a8 {
+            c.f[0] = pick_f(h, &FLOAT_POOL).to_bits();
+        }
         c.g[V0][0] = value;
         if n == c.bus.read32(UNWIND_AT) {
             c.pc = 0xdead_0000 | n << 4;
@@ -1473,6 +1445,17 @@ mod tests {
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                    }
+                    // Mode 1 (the HUD init): the typed side calls the getters' cores, so the old
+                    // side folds the three getters and runs `HUD_AlignElemPos` for real.
+                    if c.bus.read32(MODE) == 1 {
+                        match $address {
+                            0x001e_91f8 | 0x001e_9220 | 0x001e_9290 => {
+                                return fakes::fold(c, $old);
+                            }
+                            0x001f_10f8 => return $old(c),
+                            _ => {}
+                        }
                     }
                     fake(c, $address);
                 }
@@ -1670,6 +1653,18 @@ mod tests {
             ssx3_ee::s04::OVERRIDE_001F10F8,
             ssx3_ee::s04::f_001f10f8__generated,
             0x001f_10f8
+        ),
+        (
+            fake_0021e750,
+            ssx3_ee::s05::OVERRIDE_0021E750,
+            ssx3_ee::s05::f_0021e750__generated,
+            0x0021_e750
+        ),
+        (
+            fake_0021e7a8,
+            ssx3_ee::s05::OVERRIDE_0021E7A8,
+            ssx3_ee::s05::f_0021e7a8__generated,
+            0x0021_e7a8
         ),
     );
 
@@ -1963,6 +1958,35 @@ mod tests {
             put(c, OPTION_BLOCK + 4 * i, r.next_u32());
         }
         set_arg(c, 0, wide(HUD_THIS, seed, 3));
+        layout_elements(c, seed);
+    }
+
+    /// The layout elements the typed body reads for real (the getters are not faked): the two
+    /// rider-panel layouts (position, size and scale, alignment bytes) and the four bar sizes
+    /// (halfwords picked so the 23/54 and 41/18 branches are all reached).
+    fn layout_elements(c: &mut Cpu, seed: u32) {
+        const SIZES: [i16; 14] = [50, 54, 77, 78, 100, 105, 120, 140, 23, 0, 96, -1, -5, 41];
+        const WIDTHS: [i16; 12] = [10, 30, 40, 41, 42, 60, -5, 0, 100, 23, 18, 200];
+        let pick = |k: u32, list: &[i16]| list[digit(seed, 700 + k, list.len())] as u16;
+        for (k, base) in [0x0047_7000u32, 0x0047_7b40].into_iter().enumerate() {
+            let k = k as u32 * 8;
+            c.bus.write16(base, pick(k, &SIZES));
+            c.bus.write16(base + 2, pick(k + 1, &SIZES));
+            c.bus.write16(base + 4, pick(k + 2, &WIDTHS));
+            c.bus.write16(base + 6, pick(k + 3, &SIZES));
+            let scale = [0.5f32, 1.0, 2.0, 0.0, -1.0, 1.5][digit(seed, 720 + k, 6)];
+            c.bus.write32(base + 8, scale.to_bits());
+            let scale = [0.5f32, 1.0, 2.0, 0.0, -1.0, 1.5][digit(seed, 721 + k, 6)];
+            c.bus.write32(base + 0xc, scale.to_bits());
+            c.bus.write8(base + 0x20, digit(seed, 730 + k, 4) as u8);
+            c.bus.write8(base + 0x21, digit(seed, 731 + k, 4) as u8);
+        }
+        for (k, base) in [0x0047_6940u32, 0x0047_7480].into_iter().enumerate() {
+            c.bus.write16(base + 6, pick(10 + k as u32, &SIZES));
+        }
+        for (k, base) in [0x0047_7048u32, 0x0047_7b88].into_iter().enumerate() {
+            c.bus.write16(base + 4, pick(20 + k as u32, &WIDTHS));
+        }
     }
 
     #[test]
@@ -1975,13 +1999,22 @@ mod tests {
             c_ov_state_hud1p_init_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
+        // The old body's `HUD_AlignElemPos` runs for real: its own entry is not compared, the
+        // alignment helpers it calls are.
+        fn map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+            if r[0] as u32 == 0x001f_10f8 {
+                fakes::Map::Drop(0)
+            } else {
+                fakes::kernel_map(c, r)
+            }
+        }
         let skip = [difftest::SP - 0x4000..difftest::SP - 0x1000];
         fakes::boundary_mapped(
             old,
             typed,
             360,
             &|c, seed| init_setup(c, seed, 0x001e_9ad0),
-            fakes::kernel_map,
+            map,
             &skip,
         );
     }

@@ -281,6 +281,53 @@ fn measure_text(
     bounds.get(c, X1)
 }
 
+/// `Font_MeasureText` (0x391fb0) with an owned rectangle: the bounds `[x0, y0, x1, y1]` of the
+/// guest text at `text`, and its right edge (`f0`).
+pub fn measure_text_value(
+    c: &mut Cpu,
+    font: u32,
+    text: u32,
+    fixed_advance: bool,
+    scale: [FpuF32; 2],
+) -> ([FpuF32; 4], FpuF32) {
+    let mut bounds = Bounds::Own([FpuF32::ZERO; 4]);
+    let right = measure_text(c, font, text, &mut bounds, fixed_advance, scale);
+    let Bounds::Own(edges) = bounds else {
+        unreachable!("an owned rectangle stays owned")
+    };
+    (edges, right)
+}
+
+/// [`measure_text_value`] of text the caller owns: the bytes up to the first NUL (or the end).
+pub fn measure_bytes_value(
+    c: &mut Cpu,
+    font: u32,
+    text: &[u8],
+    fixed_advance: bool,
+    scale: [FpuF32; 2],
+) -> ([FpuF32; 4], FpuF32) {
+    let mut bounds = Bounds::Own([FpuF32::ZERO; 4]);
+    let text = text.split(|&b| b == 0).next().unwrap_or(&[]);
+    let mut x = FpuF32::ZERO;
+    for &character in text {
+        let glyph = find_glyph(c, font, character as u32);
+        if glyph != 0 {
+            x = add_glyph(c, &mut bounds, glyph, fixed_advance, scale, x);
+        }
+    }
+    let (x0, y0) = (bounds.get(c, X0), bounds.get(c, Y0));
+    let (x1, y1) = (bounds.get(c, X1), bounds.get(c, Y1));
+    bounds.set(c, X1, x1 + x0);
+    bounds.set(c, Y1, y1 + y0);
+    add_shadow(c, &mut bounds, font.wrapping_add(font::SHADOW), X0, X1);
+    add_shadow(c, &mut bounds, font.wrapping_add(font::SHADOW + 4), Y0, Y1);
+    let right = bounds.get(c, X1);
+    let Bounds::Own(edges) = bounds else {
+        unreachable!("an owned rectangle stays owned")
+    };
+    (edges, right)
+}
+
 /// Draw `text` with its middle at `x`.
 fn draw_text_centered(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -> Flow {
     let scale = pair(c, (font as u32).wrapping_add(font::SCALE));
@@ -489,6 +536,45 @@ mod tests {
             c.g[A0][0] = (r.next_u32() as u64) << 32 | FONT as u64;
             [c.f[12], c.f[13]] = [r.f32(640.0), r.f32(480.0)];
         });
+    }
+
+    /// The owned-rectangle cores give the rectangle and the right edge the adapter writes.
+    #[test]
+    fn measure_cores_match_the_adapter() {
+        let texts: [&[u8]; 5] = [
+            b"",
+            b"\x20\x21\x22\x70\x90\xb0",
+            b"\x22\xb0\x80\xff\x23\x7f\x21",
+            b"\x01\x09\x1f",
+            b"\xb0",
+        ];
+        for seed in 0..128u32 {
+            let mut c = crate::difftest::fresh();
+            let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ seed as u64);
+            font_fixture(&mut c, &mut r);
+            let text = texts[seed as usize % texts.len()];
+            for i in 0..0x20 {
+                let b = text.get(i as usize).copied().unwrap_or(0);
+                c.bus.write8(TEXT + i, b);
+            }
+            let scales = [0x3f80_0000, 0x3f00_0001, 0xbf80_0000, 0, 1];
+            let scale = [
+                FpuF32(scales[r.next_u32() as usize % 5]),
+                FpuF32(scales[r.next_u32() as usize % 5]),
+            ];
+            let fixed = seed % 2 == 0;
+            let (edges, right) = measure_text_value(&mut c, FONT, TEXT, fixed, scale);
+            let (byte_edges, byte_right) = measure_bytes_value(&mut c, FONT, text, fixed, scale);
+            let mut bounds = Bounds::Guest(RECTANGLE);
+            let guest_right = measure_text(&mut c, FONT, TEXT, &mut bounds, fixed, scale);
+            assert_eq!(right.0, guest_right.0, "seed {seed}");
+            assert_eq!(byte_right.0, guest_right.0, "seed {seed}");
+            for i in 0..4u32 {
+                let stored = c.bus.read32(RECTANGLE + 4 * i);
+                assert_eq!(edges[i as usize].0, stored, "seed {seed} edge {i}");
+                assert_eq!(byte_edges[i as usize].0, stored, "seed {seed} edge {i}");
+            }
+        }
     }
 
     /// Characters 0x20 to 0x22 are in order; 0x70, 0x90 and 0xb0 are found by the search.

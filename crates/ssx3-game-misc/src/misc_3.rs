@@ -27,19 +27,17 @@
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz fixtures never make an
 //! event due), and stale argument registers for callees that ignore them. Kernel services: none.
 //!
+//! `HUD_DrawSpeedometer` (0x002200c0, n43) is typed (`hud_draw_speedometer`, adapter in
+//! `CANDIDATES`, not yet installed): the element getters, `Font_MeasureText`, the alignment core,
+//! `sprintf` and `strlen` are owned results (`ssx3_game_fe::hud_elements::*_value`,
+//! `ssx3_game_render::text_draw::measure_text_value`, `ssx3_game_sys::printf`), the speed is a
+//! Rust value (VU0 length as `VuF32` lanes), and only the number's text is lent on a one-call stack
+//! buffer to `Font_DrawTextCentered`. The font's colour and scale are written in guest RAM at the
+//! original points. Its boundary test folds the old side's getters, measure, `sprintf` and `strlen`.
+//!
 //! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
 //! read back / passed on by the caller; the old register-level bodies stay in `ssx3-game`):
 //!
-//! - `HUD_DrawSpeedometer` (0x002200c0): the 0x3d0-byte frame receives legacy callee outputs:
-//!   `HUD_GetElemPos` (0x001e91f8) writes the 8-byte `elemPos` at frame+0x290..0x297,
-//!   `HUD_GetElemScale` (0x001e9290) the 8-byte `sc` at frame+0x2a0..0x2a7, `HUD_GetElemColor`
-//!   (0x001e91a8) the 16-byte `col` at frame+0x2b0..0x2bf, `Font_MeasureText` (0x00391fb0) the
-//!   16-byte `rect` at frame+0x2c0..0x2cf (read at +0x2c8/+0x2cc for the label size),
-//!   `HUD_AlignElemPos` (0x001f10f8) the 8-byte `drawPos` at frame+0x2d0..0x2d7 through its
-//!   out-pointer, and legacy `sprintf` (0x00417828) the 8-byte `buf` number string at
-//!   frame+0x2f0..0x2f7 read back by `strlen` and the font draws. Exact frontier:
-//!   frame+0x290..0x297, frame+0x2a0..0x2a7, frame+0x2b0..0x2bf, frame+0x2c0..0x2cf,
-//!   frame+0x2d0..0x2d7 and frame+0x2f0..0x2f7.
 //! - `StreamFile_GetChunk` (0x003e12e0): legacy `StreamFile_Validate` (0x003dfbd0) writes the
 //!   4-byte stream manager pointer at frame+0x00..0x03 and the 4-byte tap/handle pointer at
 //!   frame+0x04..0x07 through its two out-pointers; both are read back, the manager is passed to
@@ -47,14 +45,19 @@
 //!   ring fields. Exact frontier: frame+0x00..frame+0x07.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{gcall, gvcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_fe::hud_elements::{
+    align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
+};
+use ssx3_game_render::text_draw::measure_text_value;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -533,13 +536,221 @@ fn a_d_intr(c: &mut Cpu) {
     ret(c);
 }
 
-/// The replacements of this unit: (address, adapter, name). `HUD_DrawSpeedometer` and
-/// `StreamFile_GetChunk` are held out under Rule 4 (see the module header).
+// --- HUD_DrawSpeedometer (0x002200c0). ---------------------------------------------------------
+
+/// The HUD settings word the units flag is in (the old body copied the whole block to its frame).
+const SPD_SETTINGS: u32 = 0x0053_5610;
+/// Settings word 0, bit 19: set = the first label and the plain factor, clear = the converted one.
+const SPD_UNITS_FLAG: u32 = 0x8_0000;
+/// The rider's velocity provider (an object whose vtable pointer is its first word) and its
+/// `GetVelocity` slot (`0x10` bytes: slot 2).
+const SPD_RIDER_VELOCITY: u32 = 0x6c0;
+const SPD_SLOT_GET_VELOCITY: u32 = 2;
+/// The speedometer's HUD element in the HUD elements array and its alignment bytes.
+const SPD_ELEM: u32 = 0x384;
+const SPD_ELEM_ALIGN_X: u32 = 0x3a4;
+const SPD_ELEM_ALIGN_Y: u32 = 0x3a5;
+/// The HUD's text object, and its fields (the font record: line height, base scale, scale, colour).
+const SPD_HUD_TEXT: u32 = 0x42c;
+const SPD_TEXT_LINE: u32 = 0x14;
+const SPD_TEXT_BASE_SCALE: u32 = 0x30;
+const SPD_TEXT_SCALE: u32 = 0x38;
+const SPD_TEXT_COLOUR: u32 = 0x40;
+/// The two unit labels (settings bit set / clear) and the number format.
+const SPD_LABEL_A: u32 = 0x004a_2308;
+const SPD_LABEL_B: u32 = 0x004a_2310;
+const SPD_NUMBER_FORMAT: u32 = 0x004a_2138;
+/// `gp - n` constants: the speed scale, the converted-units factor, the number's scale for
+/// fewer than three digits and for three or more, and the number's offset above the label.
+const SPD_GP_SPEED_SCALE: u32 = 0x5320;
+const SPD_GP_UNITS_FACTOR: u32 = 0x531c;
+const SPD_GP_SCALE_SHORT: u32 = 0x5318;
+const SPD_GP_SCALE_LONG: u32 = 0x5314;
+const SPD_GP_LABEL_OFFSET: u32 = 0x5310;
+/// Callees still register-level.
+const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
+const FONT_DRAW_TEXT_CENTERED: u32 = 0x0039_2908;
+
+const HALF: FpuF32 = FpuF32(0x3f00_0000);
+
+/// A `.lit4` constant at `gp - off`.
+fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    FpuF32(rd32(c, gp.wrapping_sub(off)))
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
+    wr32(c, a, v.0);
+}
+
+/// The length of the quadword at `a` as the old body computes it on VU0: `lqc2`, the product,
+/// `adda.x`/`madda.x`/`madd.x` with `vf6.x = 1` (x + y, then + z, then + w), `vsqrt`, `cfc2 Q`.
+fn quad_length(c: &mut Cpu, a: u32) -> FpuF32 {
+    let q = c.bus.read128(a);
+    let v = [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ];
+    let p = [v[0] * v[0], v[1] * v[1], v[2] * v[2], v[3] * v[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    let acc = VuF32::madd(acc, VuF32::ONE, p[3]);
+    FpuF32(VuF32::sqrt(acc).0)
+}
+
+/// `void HUD_DrawSpeedometer(Hud* hud, Elem* elems, Rider* rider, int x)` (0x2200c0): the speed
+/// readout. The rider's velocity length times the speed scale (times the units factor when
+/// settings bit 19 is clear) is the speed. The unit label is drawn at the speedometer element
+/// (position, scale and colour from the element getters, measured at the HUD font's scale,
+/// aligned with `HUD_AlignElemPos`'s core); the number (`sprintf("%d", speed + 0.5)`) is drawn
+/// centred over it, at a smaller scale for three or more digits. The font's scale ends at its
+/// base scale.
+///
+/// The getters, the measure, the alignment, `sprintf` and `strlen` are owned results; the draws
+/// read their text from guest memory, so the number is lent on a one-call stack buffer. The
+/// font's scale and colour are written where the draw calls read them (guest RAM), at the
+/// original points.
+///
+/// Not reproduced on purpose: the 0x288-byte copy of the settings block (only word 0 is read),
+/// the 8-byte `sprintf` buffer (a number of eight digits or more would have overrun it; the
+/// lent buffer holds sixteen bytes), cycle charges and the frame.
+pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u32) -> R<()> {
+    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    gcall(c, BE_GET_INTERFACE, [be, 4])?;
+    let settings = rd32(c, SPD_SETTINGS);
+
+    let velocity = gvcall(
+        c,
+        rider.wrapping_add(SPD_RIDER_VELOCITY),
+        0,
+        SPD_SLOT_GET_VELOCITY,
+        &[],
+    )?;
+    let length = quad_length(c, velocity);
+    let speed_scale = lit(c, SPD_GP_SPEED_SCALE);
+    let mut speed = length * speed_scale;
+    let mut label = SPD_LABEL_A;
+    if settings & SPD_UNITS_FLAG == 0 {
+        label = SPD_LABEL_B;
+        let factor = lit(c, SPD_GP_UNITS_FACTOR);
+        speed = speed * factor;
+    }
+
+    // The label: the element's position, scale and colour; the font takes colour and scale.
+    let elem = elems.wrapping_add(SPD_ELEM);
+    let position = elem_position_value(c, elem);
+    let mut scale = elem_scale_value(c, elem);
+    let colour = elem_colour_value(c, elem);
+    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    for (i, v) in colour.into_iter().enumerate() {
+        wrf(c, text.wrapping_add(SPD_TEXT_COLOUR + 4 * i as u32), v);
+    }
+    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let base = [
+        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE)),
+        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4)),
+    ];
+    let font_scale = [base[0] * scale[0], base[1] * scale[1]];
+    wrf(c, text.wrapping_add(SPD_TEXT_SCALE), font_scale[0]);
+    wrf(c, text.wrapping_add(SPD_TEXT_SCALE + 4), font_scale[1]);
+
+    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let (edges, _) = measure_text_value(c, text, label, false, font_scale);
+    let size = [edges[2], edges[3]];
+    let align_x = c.lb(elems.wrapping_add(SPD_ELEM_ALIGN_X));
+    let align_y = c.lb(elems.wrapping_add(SPD_ELEM_ALIGN_Y));
+    let mut label_pos = align_elem_position_value(
+        c,
+        position,
+        size,
+        [FpuF32::ONE, FpuF32::ONE],
+        sx(hud),
+        sx(x),
+        align_x,
+        align_y,
+    )?;
+    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    c.f[12] = label_pos[0].0;
+    c.f[13] = label_pos[1].0;
+    gcall(c, FONT_DRAW_TEXT, [text, label])?;
+
+    // The number: sprintf("%d", (int)(speed + 0.5)), smaller from three digits.
+    let number = (speed + HALF).to_i32();
+    let digits = sprintf_guest_format(c, SPD_NUMBER_FORMAT, &[Arg::Int(sx(number as u32))]);
+    let factor = if digits.len() < 3 {
+        lit(c, SPD_GP_SCALE_SHORT)
+    } else {
+        lit(c, SPD_GP_SCALE_LONG)
+    };
+    scale = [scale[0] * factor, scale[1] * factor];
+    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let base = [
+        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE)),
+        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4)),
+    ];
+    wrf(c, text.wrapping_add(SPD_TEXT_SCALE), base[0] * scale[0]);
+    wrf(c, text.wrapping_add(SPD_TEXT_SCALE + 4), base[1] * scale[1]);
+
+    // x = label x + width / 2; y = label y - (line * base.y * scale.y / 2 + offset).
+    let offset = lit(c, SPD_GP_LABEL_OFFSET);
+    label_pos[0] = label_pos[0] + size[0] * HALF;
+    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let line = FpuF32::from_i32(rd32(c, text.wrapping_add(SPD_TEXT_LINE)) as i32);
+    let base_y = rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4));
+    let above = line * base_y * scale[1] * HALF + offset;
+    label_pos[1] = label_pos[1] - above;
+    with_stack(c, 0x10, |c, buf| {
+        for (i, b) in digits.iter().chain(&[0u8]).enumerate() {
+            c.sb(buf.wrapping_add(i as u32), *b as u64);
+        }
+        c.f[12] = label_pos[0].0;
+        c.f[13] = label_pos[1].0;
+        gcall(c, FONT_DRAW_TEXT_CENTERED, [text, buf])
+    })?;
+
+    // The font's scale goes back to its base scale.
+    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let base_x = rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE));
+    let base_y = rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4));
+    wrf(c, text.wrapping_add(SPD_TEXT_SCALE), base_x);
+    wrf(
+        c,
+        text.wrapping_add(SPD_TEXT_SCALE + 4),
+        base_y * FpuF32::ONE,
+    );
+    Ok(())
+}
+
+fn a_hud_draw_speedometer(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = hud_draw_speedometer(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
+/// The replacements of this unit: (address, adapter, name). `StreamFile_GetChunk` is held out
+/// under Rule 4 (see the module header); `HUD_DrawSpeedometer` is typed and tested but not yet
+/// installed ([`CANDIDATES`]).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002f_4a08, a_lens_fx_draw_sun, "LensFX_DrawSun"),
     (0x003d_4f10, a_path_update_tracks, "PATH_UpdateTracks"),
     (0x0042_c078, a_d_intr, "DIntr"),
+    (0x0022_00c0, a_hud_draw_speedometer, "HUD_DrawSpeedometer"),
 ];
+
+/// Typed and tested, not yet installed (the orchestrator moves them into [`TYPED`]).
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -547,7 +758,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, DATA, GAME_GP};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use std::ptr::addr_of_mut;
 
@@ -1059,5 +1270,195 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- HUD_DrawSpeedometer. ------------------------------------------------------------------
+
+    const SPD_ENTRY: u32 = 0x0022_00c0;
+    const SPD_GATE: u32 = F + 0x3_0000;
+    const SPD_MAGIC: u32 = 0x5e43_0022;
+    const SPD_HUD: u32 = F + 0x1_0000;
+    const SPD_FONT: u32 = F + 0x1_1000;
+    const SPD_GLYPHS: u32 = F + 0x1_2000;
+    const SPD_ELEMS: u32 = F + 0x1_3000;
+    const SPD_RIDER: u32 = F + 0x1_4000;
+    const SPD_VT: u32 = F + 0x1_5000;
+    const SPD_VEC: u32 = F + 0x1_5100;
+
+    macro_rules! speedo_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(SPD_GATE) != SPD_MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm_speedo(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(
+                        hook(
+                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            $name,
+                            prev_cell($name),
+                        );
+                    )*
+                });
+                c.bus.write32(SPD_GATE, SPD_MAGIC);
+            }
+        };
+    }
+
+    /// An alignment helper answers a coordinate in `f0` that depends on its arguments (the vertical
+    /// helper has no `a2`: the real `HUD_AlignElemPos` leaves a stale one there).
+    fn align_answer(c: &mut Cpu, target: u32) {
+        let h = fakes::mix(
+            c.f[12] as u64
+                ^ (c.f[13] as u64) << 32
+                ^ (c.f[14] as u64).rotate_left(11)
+                ^ c.g[A0][0]
+                ^ c.g[A1][0].rotate_left(7)
+                ^ if target == 0x0021_e750 {
+                    c.g[A2][0].rotate_left(13)
+                } else {
+                    0
+                },
+        );
+        c.f[0] = (((h % 2001) as i32 - 1000) as f32).to_bits();
+        fakes::fake_call(c, target);
+    }
+
+    speedo_fakes! {
+        spd_be_get s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| fakes::fake_call(c, 0x0014_dc80);
+        spd_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| fakes::fake_call(c, 0x0014_dd58);
+        spd_draw_text s12 OVERRIDE_00391CB0 f_00391cb0__generated |c| fakes::fake_call(c, 0x0039_1cb0);
+        spd_draw_centered s12 OVERRIDE_00392908 f_00392908__generated |c| fakes::fake_call(c, 0x0039_2908);
+        spd_get_colour s04 OVERRIDE_001E91A8 f_001e91a8__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e91a8__generated);
+        spd_get_pos s04 OVERRIDE_001E91F8 f_001e91f8__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e91f8__generated);
+        spd_get_scale s04 OVERRIDE_001E9290 f_001e9290__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e9290__generated);
+        spd_measure s12 OVERRIDE_00391FB0 f_00391fb0__generated |c| fakes::fold(c, ssx3_ee::s12::f_00391fb0__generated);
+        spd_align s04 OVERRIDE_001F10F8 f_001f10f8__generated |c| ssx3_ee::s04::f_001f10f8__generated(c);
+        spd_align_x s05 OVERRIDE_0021E750 f_0021e750__generated |c| align_answer(c, 0x0021_e750);
+        spd_align_y s05 OVERRIDE_0021E7A8 f_0021e7a8__generated |c| align_answer(c, 0x0021_e7a8);
+        spd_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
+            // `sprintf` calls `strlen` inside: that one runs plain, inside this fold.
+            c.bus.write32(SPD_GATE + 4, 1);
+            fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            c.bus.write32(SPD_GATE + 4, 0);
+        };
+        spd_strlen s15 OVERRIDE_00416810 f_00416810__generated |c| {
+            if c.bus.read32(SPD_GATE + 4) != 0 {
+                ssx3_ee::s15::f_00416810__generated(c)
+            } else {
+                fakes::fold(c, ssx3_ee::s15::f_00416810__generated)
+            }
+        };
+    }
+
+    fn uf(r: &mut Rng, lo: f32, hi: f32) -> u32 {
+        (lo + (r.next_u32() as f32 / u32::MAX as f32) * (hi - lo)).to_bits()
+    }
+
+    fn speedo_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x5e43_0022_0000_0000, 0);
+        crate::difftest::elf_image(c);
+        arm_speedo(c);
+        c.pc = SPD_ENTRY;
+        // The HUD, its font (glyphs for 0x20..=0x7e in order, no shadow) and the elements.
+        c.bus.write32(SPD_HUD + SPD_HUD_TEXT, SPD_FONT);
+        for (field, v) in [
+            (0u32, 95u32),
+            (4, SPD_GLYPHS),
+            (8, 0),
+            (0xc, 0x20),
+            (0x10, 0x7e),
+        ] {
+            c.bus.write32(SPD_FONT + field, v);
+        }
+        c.bus
+            .write32(SPD_FONT + SPD_TEXT_LINE, 1 + r.next_u32() % 40);
+        for field in (0x18..0x28).step_by(4) {
+            let v = uf(&mut r, 0.0, 3.0);
+            c.bus.write32(SPD_FONT + field, v);
+        }
+        for k in 0..2 {
+            let v = uf(&mut r, 1.0, 20.0);
+            c.bus.write32(SPD_FONT + SPD_TEXT_BASE_SCALE + 4 * k, v);
+        }
+        fill(c, &mut r, SPD_GLYPHS, 95 * 3);
+        let elem = SPD_ELEMS + SPD_ELEM;
+        c.bus.write16(elem, (r.next_u32() % 640) as u16);
+        c.bus.write16(elem + 2, (r.next_u32() % 448) as u16);
+        for k in 0..2 {
+            let v = uf(&mut r, 0.2, 3.0);
+            c.bus.write32(elem + 8 + 4 * k, v);
+        }
+        for k in 0..4 {
+            let v = uf(&mut r, 0.0, 1.0);
+            c.bus.write32(elem + 0x10 + 4 * k, v);
+        }
+        c.bus
+            .write8(SPD_ELEMS + SPD_ELEM_ALIGN_X, (r.next_u32() % 3) as u8);
+        c.bus
+            .write8(SPD_ELEMS + SPD_ELEM_ALIGN_Y, (r.next_u32() % 3) as u8);
+        // The rider's velocity provider: a vtable slot with a small delta to the fake method,
+        // answering `SPD_VEC` (the test map), a vector of one to four digits of speed.
+        c.bus.write32(SPD_RIDER + SPD_RIDER_VELOCITY, SPD_VT);
+        let delta = (r.next_u32() % 0x20) as i32 * 4 - 0x40;
+        c.bus.write16(SPD_VT + 0x10, delta as i16 as u16);
+        c.bus.write32(SPD_VT + 0x14, fakes::FAKE);
+        let magnitude = [0.0, 20.0, 400.0, 1500.0, 3500.0][seed as usize % 5];
+        for k in 0..4 {
+            let v = r.f32(magnitude);
+            c.bus.write32(SPD_VEC + 4 * k, v);
+        }
+        // Settings word 0: the units flag both ways.
+        let w0 = c.bus.read32(SPD_SETTINGS) & !SPD_UNITS_FLAG;
+        let w0 = if (seed / 5) % 2 == 0 {
+            w0 | SPD_UNITS_FLAG
+        } else {
+            w0
+        };
+        c.bus.write32(SPD_SETTINGS, w0);
+        c.g[A0][0] = sx(SPD_HUD);
+        c.g[A1][0] = sx(SPD_ELEMS);
+        c.g[A2][0] = sx(SPD_RIDER);
+        c.g[A3][0] = sx(r.next_u32());
+    }
+
+    fn speedo_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            // The old body's `HUD_AlignElemPos` runs for real: its own entry is not compared, the
+            // alignment helpers it calls are.
+            0x001f_10f8 => fakes::Map::Drop(0),
+            // The velocity method of the fixture's provider answers the vector.
+            t if t == fakes::FAKE => fakes::Map::AsWith(*r, SPD_VEC as u64),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn old_speedo(c: &mut Cpu) {
+        ssx3_ee::s05::f_002200c0__generated(c);
+    }
+
+    fn new_speedo(c: &mut Cpu) {
+        a_hud_draw_speedometer(c);
+    }
+
+    /// `HUD_DrawSpeedometer` against the generated body, with the getters, the measure, `sprintf`
+    /// and `strlen` of the old side folded (their real bodies run, unrecorded) and the draws,
+    /// the BE calls and the alignment helpers answered deterministically.
+    ///
+    /// Branches reached: units flag set and clear (second label and factor); one, two and three
+    /// digits (the `strlen < 3` scale choice; magnitudes 0 to 3500 give 0 to about 250); the
+    /// alignment bytes 0 to 2 on both axes; a random flags argument; random element position,
+    /// scale, colour and font line/base scale; a velocity delta both signs. Not reached: negative
+    /// speeds (a length is never negative) and the NaN/inf paths (the PS2 has none).
+    #[test]
+    fn hud_draw_speedometer_boundary() {
+        fakes::boundary_mapped(old_speedo, new_speedo, 160, &speedo_setup, speedo_map, &[]);
     }
 }

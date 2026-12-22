@@ -15,11 +15,17 @@
 //! Left legacy (exact reasons in `target/gate/native/n18/festatesmisc_5/report.txt`):
 //! `cFEStateCharSelect_UpdateAttributeBars` and `_UpdateRiderPreview` (callee-written scratch read
 //! back: sprintf output, `Math_SinCos` out words; held typed prototypes exist in
-//! `festatecharselect.rs`), `cOVStateHUD1P_DrawProgressMeter` and `_DrawProgressMeterMP`
-//! (sprintf text buffer handed to a draw call, large float geometry), `cGameLoadState_SetupMPWidget`
+//! `festatecharselect.rs`), `cGameLoadState_SetupMPWidget`
 //! (200-byte stack string written by memset and `UStr_SprintfAsciiFmt_2`, read by
 //! `UIText_SetWideString`), `_SetupQPWidget` and `_UpdatePlayerRanking` (locale formats with
 //! varargs and no owned UTF-16 representation).
+//!
+//! `cOVStateHUD1P_DrawProgressMeter` (n43 writer F) is typed: the percentage text is formatted by
+//! the owned `sprintf` and lent below `sp` to the one `Font_DrawTextCentered` call that reads it;
+//! every strip's vertices are lent the same way to the one `DrawPrims` call; the vertex array, the
+//! position vectors and the text buffer of the old frame are Rust values. Its authored adapter is
+//! in `CANDIDATES` (boundary test `meter_tests`: the old body's real `sprintf` chain runs on the
+//! old side and its call records are dropped). `_DrawProgressMeterMP` lives in `festatesskip_9.rs`.
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
 //! are listed in the test-only `CANDIDATES`.
@@ -31,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1098,6 +1105,721 @@ pub fn autosave_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
 }
 value_adapter!(autosave_ctor_2_a, autosave_ctor_2, this = 0);
 
+// ---------------------------------------------------------------------------------------------
+// cOVStateHUD1P_DrawProgressMeter (0x0020eda0).
+
+/// `cOVStateHUD1P` fields the 1P progress meter reads: where the percentage text goes, the top
+/// and bottom `y` of the arrow rows, the track's centre `x`, its two ends and the `y` per course
+/// unit; and the rider slot it drew last.
+mod meter {
+    pub const TEXT_X: u32 = 0x00;
+    pub const TEXT_Y: u32 = 0x04;
+    pub const TOP: u32 = 0x08;
+    pub const BOTTOM: u32 = 0x0c;
+    pub const CENTRE_X: u32 = 0x10;
+    pub const BAR_BOTTOM: u32 = 0x14;
+    pub const BAR_TOP: u32 = 0x18;
+    pub const SCALE: u32 = 0x1c;
+    pub const LAST_RIDER: u32 = 0x34;
+}
+
+/// A race-progress record (`RACE_RECORDS`): course distance and position, the displayed offset
+/// and whether it is valid.
+mod racer_row {
+    pub const DIST: u32 = 0x08;
+    pub const POS: u32 = 0x0c;
+    pub const SHOWN: u32 = 0x10;
+    pub const VALID: u32 = 0x14;
+}
+
+/// A meter icon entry (`METER_TABLE`, 0x10 bytes): width, height, texture; and the texture
+/// record's handle and the four texture coordinates.
+mod icon {
+    pub const WIDTH: u32 = 0x04;
+    pub const HEIGHT: u32 = 0x08;
+    pub const TEXTURE: u32 = 0x0c;
+    pub const TEX_HANDLE: u32 = 0x00;
+    pub const TEX_V0: u32 = 0x0c;
+    pub const TEX_U0: u32 = 0x10;
+    pub const TEX_U1: u32 = 0x14;
+    pub const TEX_V1: u32 = 0x18;
+}
+
+/// The meter-enabled flag (`gp - 0x994`); `PROGRESS_RESET` (`gp - 0x990`) hides the HUD.
+const METER_ENABLED: i32 = -0x994;
+const RENDERER_GLOBAL: i32 = -0x854;
+/// The graphics manager's vtable pointer and its render-state stack pointer.
+const RENDERER_VTABLE: u32 = 0x10d8;
+const RENDERER_STATE: u32 = 0xe84;
+/// The default render-state record (0x14 bytes) in the game image.
+const DEFAULT_RENDER_STATE: u32 = 0x0050_1420;
+const PERCENT_FORMAT: u32 = 0x004a_2690;
+const METER_TEXTURE: u32 = 0x004f_f1a0;
+const DRAW_TEXT_CENTERED: u32 = 0x0039_2908;
+/// The percentage text's colour and shadow colour (four floats each), initialised on first use
+/// behind the flags `gp + 0x1dc4` and `gp + 0x1dc8`; its scale (two floats at `gp + 0x1dd0`,
+/// flag `gp + 0x1dd8`).
+const TEXT_COLOUR: u32 = 0x004c_6868;
+const TEXT_SHADOW_COLOUR: u32 = 0x004c_6878;
+const TEXT_COLOUR_READY: i32 = 0x1dc4;
+const TEXT_SHADOW_READY: i32 = 0x1dc8;
+const TEXT_SCALE_READY: i32 = 0x1dd8;
+const TEXT_SCALE: i32 = 0x1dd0;
+/// The HUD flags word whose bit 9 can hide the type-1 course markers.
+const SHOW_FLAGS: u32 = 0x0053_08d0;
+
+const HALF: FpuF32 = FpuF32(0x3f00_0000);
+const HUNDRED: FpuF32 = FpuF32(0x42c8_0000);
+const TWENTY: FpuF32 = FpuF32(0x41a0_0000);
+const TWO_THOUSAND: FpuF32 = FpuF32(0x44fa_0000);
+const NEG_TWO_THOUSAND: FpuF32 = FpuF32(0xc4fa_0000);
+
+/// `lwc1`.
+fn fl(c: &mut Cpu, address: u32) -> FpuF32 {
+    FpuF32(c.lw(address) as u32)
+}
+
+/// `swc1`.
+fn fw(c: &mut Cpu, address: u32, value: FpuF32) {
+    c.sw(address, value.0 as u64);
+}
+
+/// `lwc1 gp+offset` (a `.lit4` constant).
+fn gpf(c: &mut Cpu, offset: i32) -> FpuF32 {
+    let address = gp_at(c, offset);
+    fl(c, address)
+}
+
+/// `x` slid with the race HUD's edge (`hud_slide_x`): the meter draws outside the HUD element
+/// system, so `HUD_GetElemPos` never sees its `x`. The float is kept bit for bit when unmoved.
+fn slid(c: &Cpu, x: FpuF32) -> FpuF32 {
+    let before = x.to_f32();
+    let after = crate::hud_elements::hud_slide_x(c, before);
+    if after != before {
+        FpuF32::from_f32(after)
+    } else {
+        x
+    }
+}
+
+/// Copy `len` bytes (the old body's `ldl`/`ldr` + `sdl`/`sdr` pairs): all read before any write.
+fn copy_bytes(c: &mut Cpu, source: u32, destination: u32, len: u32) {
+    let bytes: Vec<u64> = (0..len).map(|i| c.lbu(source.wrapping_add(i))).collect();
+    for (i, byte) in bytes.into_iter().enumerate() {
+        c.sb(destination.wrapping_add(i as u32), byte);
+    }
+}
+
+/// Calls virtual slot `slot` (a byte offset into the table at `renderer + 0x10d8`) with `args`
+/// after the adjusted receiver.
+fn renderer_call(c: &mut Cpu, renderer: u64, slot: u32, args: &[u64]) -> R<u64> {
+    let (receiver, target, _) = vslot(c, renderer, RENDERER_VTABLE, slot);
+    let mut full = [0u64; 4];
+    full[0] = receiver;
+    full[1..=args.len()].copy_from_slice(args);
+    call(c, target, &full[..=args.len()])
+}
+
+/// Pushes the meter's render-state record: copy the current record 0x14 bytes up, move the stack
+/// pointer there, copy the default template over it and apply the four bit-field edits.
+fn push_meter_state(c: &mut Cpu) {
+    let renderer = gpw(c, RENDERER_GLOBAL);
+    let current = rd(c, renderer, RENDERER_STATE);
+    let next = addi(current, 0x14);
+    copy_bytes(c, current as u32, next as u32, 0x14);
+    wr(c, renderer, RENDERER_STATE, next);
+    let renderer = gpw(c, RENDERER_GLOBAL);
+    let top = rd(c, renderer, RENDERER_STATE);
+    copy_bytes(c, DEFAULT_RENDER_STATE, top as u32, 0x14);
+    let renderer = gpw(c, RENDERER_GLOBAL);
+    let edit = |c: &mut Cpu, keep: u32, set: u32| {
+        let record = rd(c, renderer, RENDERER_STATE);
+        let word = c.lw(at(record, 4)) as u32;
+        c.sw(at(record, 4), ((word & keep) | set) as u64);
+    };
+    edit(c, 0xfe7f_ffff, 0x0100_0000);
+    edit(c, 0xffcf_ffff, 0);
+    edit(c, 0xfff0_0fff, 0x0001_4000);
+    edit(c, 0xffff_ff83, 0x14);
+}
+
+/// One corner of a meter quad: texture coordinates and screen position.
+#[derive(Clone, Copy)]
+struct Corner {
+    u: FpuF32,
+    v: FpuF32,
+    x: FpuF32,
+    y: FpuF32,
+}
+
+/// The four corners of a strip: left-top, right-top, left-bottom, right-bottom (`ya`/`va` above
+/// `yb`/`vb`).
+fn corners(
+    (u0, u1): (FpuF32, FpuF32),
+    (va, vb): (FpuF32, FpuF32),
+    (x0, x1): (FpuF32, FpuF32),
+    (ya, yb): (FpuF32, FpuF32),
+) -> [Corner; 4] {
+    let corner = |u, v, x, y| Corner { u, v, x, y };
+    [
+        corner(u0, va, x0, ya),
+        corner(u1, va, x1, ya),
+        corner(u0, vb, x0, yb),
+        corner(u1, vb, x1, yb),
+    ]
+}
+
+/// A meter strip: the vertices (0x30 bytes each: u, v, 1.0, colour bytes `rgb` and alpha 0x80,
+/// position, 0.0, 1.0) are lent below `sp` for the draw call; sets the state's primitive field
+/// to `prim` and its texture handle to `handle`, then calls `PS2GraphicsMan::DrawPrims`
+/// (vtable slot `0x238`) as `(4, vertices, 0)`.
+fn draw_meter_quad(
+    c: &mut Cpu,
+    prim: u32,
+    rgb: [u32; 3],
+    handle: u64,
+    quad: [Corner; 4],
+) -> R<u64> {
+    with_stack(c, 0xc0, |c, buffer| {
+        for (k, corner) in quad.iter().enumerate() {
+            let vertex = buffer.wrapping_add(0x30 * k as u32);
+            c.sw(vertex, corner.u.0 as u64);
+            c.sw(vertex.wrapping_add(4), corner.v.0 as u64);
+            c.sw(vertex.wrapping_add(8), FpuF32::ONE.0 as u64);
+            c.sw(vertex.wrapping_add(0x10), rgb[0] as u64);
+            c.sw(vertex.wrapping_add(0x14), rgb[1] as u64);
+            c.sw(vertex.wrapping_add(0x18), rgb[2] as u64);
+            c.sw(vertex.wrapping_add(0x1c), 0x80);
+            c.sw(vertex.wrapping_add(0x20), corner.x.0 as u64);
+            c.sw(vertex.wrapping_add(0x24), corner.y.0 as u64);
+            c.sw(vertex.wrapping_add(0x28), 0);
+            c.sw(vertex.wrapping_add(0x2c), FpuF32::ONE.0 as u64);
+        }
+        let renderer = gpw(c, RENDERER_GLOBAL);
+        let state = rd(c, renderer, RENDERER_STATE);
+        let word = c.lw(at(state, 8)) as u32;
+        c.sw(at(state, 8), ((word & 0xffff_fc1f) | (prim << 5)) as u64);
+        let state = rd(c, renderer, RENDERER_STATE);
+        c.sh(at(state, 0x10), handle);
+        let renderer = gpw(c, RENDERER_GLOBAL);
+        renderer_call(c, renderer, 0x238, &[4, sx(buffer), 0])
+    })
+}
+
+/// The rider's racer slot: virtual `getAIIndex` (slot `0x38`/`0x3c`) of the being at `rider+0x6c0`.
+fn meter_rider_slot(c: &mut Cpu, rider: u64) -> R<u64> {
+    let being = addi(rider, 0x6c0);
+    let (receiver, target, _) = vslot(c, being, 0, 0x38);
+    call(c, target, &[receiver])
+}
+
+/// Whether the being of the rider pointer `rider` is human: virtual slot `0x40`/`0x44`.
+fn meter_rider_is_human(c: &mut Cpu, rider: u64) -> R<u64> {
+    let being = addi(rider, 0x6c0);
+    let (receiver, target, _) = vslot(c, being, 0, 0x40);
+    call(c, target, &[receiver])
+}
+
+/// Slews the six displayed offsets towards each racer's distance from the player's position
+/// (clamped to +-2000, limited to the `.lit4` step per call). The offsets are invalid when the
+/// player slot changed since the last draw; every racer below `count` ends valid.
+fn meter_slew_rows(c: &mut Cpu, this: u64, me: u64, count: u64, my_pos: FpuF32) {
+    let neg_step = gpf(c, -0x54ec);
+    for i in 0..6u32 {
+        let row = RACE_RECORDS.wrapping_add(RECORD_SIZE * i);
+        if rd(c, this, meter::LAST_RIDER) != me {
+            c.sw(row.wrapping_add(racer_row::VALID), 0);
+        }
+        if (i as i64) < (count as i64) {
+            let mut value = fl(c, row.wrapping_add(racer_row::POS)) - my_pos;
+            if value.lt(NEG_TWO_THOUSAND) {
+                value = NEG_TWO_THOUSAND;
+            } else if TWO_THOUSAND.lt(value) {
+                value = TWO_THOUSAND;
+            }
+            let shown = row.wrapping_add(racer_row::SHOWN);
+            if c.lw(row.wrapping_add(racer_row::VALID)) != 0 {
+                let before = fl(c, shown);
+                let step = gpf(c, -0x54e8);
+                let difference = value - before;
+                if step.lt(difference) {
+                    value = before + step;
+                } else if difference.lt(neg_step) {
+                    value = before - step;
+                }
+            }
+            fw(c, shown, value);
+            c.sw(row.wrapping_add(racer_row::VALID), 1);
+        }
+    }
+}
+
+/// First use of the percentage text's statics: white colour, red-with-zero-alpha shadow colour
+/// and a 2.0 x 2.0 scale, each behind its own flag.
+fn meter_init_text_statics(c: &mut Cpu) {
+    let ready = gp_at(c, TEXT_COLOUR_READY);
+    if c.lw(ready) == 0 {
+        for word in 0..4 {
+            fw(c, TEXT_COLOUR + 4 * word, FpuF32::ONE);
+        }
+        c.sw(ready, 1);
+    }
+    let ready = gp_at(c, TEXT_SHADOW_READY);
+    if c.lw(ready) == 0 {
+        fw(c, TEXT_SHADOW_COLOUR, FpuF32::ONE);
+        c.sw(ready, 1);
+        for word in 1..4 {
+            c.sw(TEXT_SHADOW_COLOUR + 4 * word, 0);
+        }
+    }
+    let ready = gp_at(c, TEXT_SCALE_READY);
+    if c.lw(ready) == 0 {
+        let two = FpuF32(0x4000_0000);
+        c.sw(ready, 1);
+        let scale = gp_at(c, TEXT_SCALE);
+        fw(c, scale + 4, two);
+        fw(c, scale, two);
+    }
+}
+
+/// Draws "N%" (the rounded course fraction) centred at the HUD's text position with the HUD
+/// font: colour, shadow colour and offset set, the font's scale at 0.6667 of its base and back to
+/// 1.0 afterwards, primitive 10. The text is formatted by the owned `sprintf` and lent to the
+/// draw call below `sp`.
+fn meter_draw_percent(c: &mut Cpu, this: u64, fraction: FpuF32) -> R<()> {
+    let percent = (fraction * HUNDRED + HALF).to_i32();
+    let text = sprintf_guest_format(c, PERCENT_FORMAT, &[Arg::Int(sx(percent as u32))]);
+    let font = gpw(c, METER_FONT);
+    let shrink = gpf(c, -0x54dc);
+    copy_bytes(c, TEXT_COLOUR, at(font, 0x40), 16);
+    let scale = [
+        fl(c, at(font, 0x30)) * shrink,
+        fl(c, at(font, 0x34)) * shrink,
+    ];
+    fw(c, at(font, 0x38), scale[0]);
+    fw(c, at(font, 0x3c), scale[1]);
+    copy_bytes(c, TEXT_SHADOW_COLOUR, at(font, 0x50), 16);
+    let offset = gp_at(c, TEXT_SCALE);
+    copy_bytes(c, offset, at(font, 0x28), 8);
+    let renderer = gpw(c, RENDERER_GLOBAL);
+    let state = rd(c, renderer, RENDERER_STATE);
+    let word = c.lw(at(state, 8)) as u32;
+    c.sw(at(state, 8), ((word & 0xffff_fc1f) | 0x140) as u64);
+    with_stack(c, 0x20, |c, buffer| {
+        for (i, &byte) in text.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), byte as u64);
+        }
+        c.sb(buffer.wrapping_add(text.len() as u32), 0);
+        let x = fl(c, at(this, meter::TEXT_X));
+        let x = slid(c, x);
+        let y = fl(c, at(this, meter::TEXT_Y));
+        c.f[12] = x.0;
+        c.f[13] = y.0;
+        call(c, DRAW_TEXT_CENTERED, &[font, sx(buffer)])
+    })?;
+    let font = gpw(c, METER_FONT);
+    let base = [fl(c, at(font, 0x30)), fl(c, at(font, 0x34))];
+    fw(c, at(font, 0x38), base[0]);
+    fw(c, at(font, 0x3c), base[1]);
+    Ok(())
+}
+
+/// Arrows at the track's ends for every racer outside the shown window (`lo..=hi`): the arrow
+/// icon (entry 4) at the racer's displayed offset, at the bottom row below the window and the top
+/// row above it (flipped).
+fn meter_draw_arrows(c: &mut Cpu, this: u64, count: u64, lo: FpuF32, hi: FpuF32) -> R<()> {
+    let arrow = icon_entry(4);
+    let texture = c.lw(arrow.wrapping_add(icon::TEXTURE)) as u32;
+    if (count as i64) <= 0 {
+        return Ok(());
+    }
+    for i in 0..count as i64 {
+        let row = record_address(i as u64);
+        let distance = fl(c, row.wrapping_add(racer_row::DIST));
+        if lo.le(distance) && distance.le(hi) {
+            continue;
+        }
+        let step = gpf(c, -0x54d8);
+        let mut va = fl(c, texture.wrapping_add(icon::TEX_V1));
+        let shown = fl(c, row.wrapping_add(racer_row::SHOWN));
+        let centre = fl(c, at(this, meter::CENTRE_X));
+        let centre = slid(c, centre);
+        let width = fl(c, arrow.wrapping_add(icon::WIDTH));
+        let mut vb = fl(c, texture.wrapping_add(icon::TEX_V0));
+        let mut y = fl(c, at(this, meter::BOTTOM));
+        let half_width = width * HALF;
+        let x = centre + (-shown) * step;
+        if hi.lt(distance) {
+            std::mem::swap(&mut va, &mut vb);
+            y = fl(c, at(this, meter::TOP));
+        }
+        let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
+        let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
+        let height = fl(c, arrow.wrapping_add(icon::HEIGHT));
+        let quad = corners(
+            (u0, u1),
+            (va, vb),
+            (x - half_width, x + half_width),
+            (y, y + height),
+        );
+        let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
+        draw_meter_quad(c, 10, [0x80; 3], handle, quad)?;
+    }
+    Ok(())
+}
+
+/// The track: the textured bar (icon 0, primitive 9, +-5.5 wide) from the top of the course
+/// (shifted down by `lo` when the window starts before 0) to its end (shifted by what the window
+/// shows past the course end), and the red fill (primitive 10, no texture, +-2.75 wide, the
+/// bar's texture coordinates) down to the player's fraction.
+fn meter_draw_track(
+    c: &mut Cpu,
+    this: u64,
+    course: u64,
+    lo: FpuF32,
+    hi: FpuF32,
+    fraction: FpuF32,
+) -> R<()> {
+    let length = fl(c, at(course, 0x10));
+    let texture = c.lw(METER_TABLE.wrapping_add(icon::TEXTURE)) as u32;
+    let mut top = fl(c, at(this, meter::BAR_TOP));
+    let mut bottom = fl(c, at(this, meter::BAR_BOTTOM));
+    if length.lt(hi) {
+        let scale = fl(c, at(this, meter::SCALE));
+        bottom = bottom + (hi - length) * scale;
+    }
+    if lo.lt(FpuF32::ZERO) {
+        let scale = fl(c, at(this, meter::SCALE));
+        top = top + lo * scale;
+    }
+    let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
+    let centre = fl(c, at(this, meter::CENTRE_X));
+    let centre = slid(c, centre);
+    let half = gpf(c, -0x54d4);
+    let v0 = fl(c, texture.wrapping_add(icon::TEX_V0));
+    let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
+    let v1 = fl(c, texture.wrapping_add(icon::TEX_V1));
+    let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
+    draw_meter_quad(
+        c,
+        9,
+        [0x80; 3],
+        handle,
+        corners(
+            (u0, u1),
+            (v0, v1),
+            (centre - half, centre + half),
+            (top, bottom),
+        ),
+    )?;
+    let centre = fl(c, at(this, meter::CENTRE_X));
+    let centre = slid(c, centre);
+    let half = gpf(c, -0x54d0);
+    let mark = top + (bottom - top) * fraction;
+    // The fill reuses the bar's texture coordinates (the old body left them in its vertices).
+    draw_meter_quad(
+        c,
+        10,
+        [0x80, 0, 0],
+        u64::MAX,
+        corners(
+            (u0, u1),
+            (v0, v1),
+            (centre - half, centre + half),
+            (top, mark),
+        ),
+    )?;
+    Ok(())
+}
+
+/// The icon entry `index` of the meter table.
+fn icon_entry(index: u32) -> u32 {
+    METER_TABLE.wrapping_add(index << 4)
+}
+
+/// An icon centred at `y` with `height`, clipped to the track between `bar_bottom` and `bar_top`
+/// by cutting the texture coordinates in proportion (`divisor` is the height the old body
+/// divides by). Returns `None` when it is outside the track: `(y0, y1, va, vb)` otherwise.
+fn clip_icon(
+    top_edge: FpuF32,
+    bottom_edge: FpuF32,
+    y: FpuF32,
+    half_height: FpuF32,
+    divisor: FpuF32,
+    (va, vb): (FpuF32, FpuF32),
+) -> Option<(FpuF32, FpuF32, FpuF32, FpuF32)> {
+    // `top_edge` is the track's larger-y end (`BAR_TOP`), `bottom_edge` the smaller (`BAR_BOTTOM`).
+    let y0 = y - half_height;
+    if top_edge.le(y0) {
+        return None;
+    }
+    let y1 = y + half_height;
+    if y1.le(bottom_edge) {
+        return None;
+    }
+    let (mut y0_out, mut y1_out, mut va_out, mut vb_out) = (y0, y1, va, vb);
+    if y0.lt(bottom_edge) {
+        y0_out = bottom_edge;
+        va_out = vb + ((va - vb) * (y1 - bottom_edge)).div(divisor);
+    } else if top_edge.lt(y1) {
+        y1_out = top_edge;
+        vb_out = va + ((vb - va) * (top_edge - y0)).div(divisor);
+    }
+    Some((y0_out, y1_out, va_out, vb_out))
+}
+
+/// One icon per racer inside the window widened by 20 screen units (`lo2..=hi2`): icon 1 for the
+/// player (primitive 12), 3 for other humans (13), 2 for the rest (14), the others shifted
+/// sideways by their displayed offset.
+#[allow(clippy::too_many_arguments)]
+fn meter_draw_racers(
+    c: &mut Cpu,
+    this: u64,
+    me: u64,
+    list: u64,
+    count: u64,
+    lo: FpuF32,
+    lo2: FpuF32,
+    hi2: FpuF32,
+) -> R<()> {
+    if (count as i64) <= 0 {
+        return Ok(());
+    }
+    for i in 0..count as i64 {
+        let row = record_address(i as u64);
+        let distance = fl(c, row.wrapping_add(racer_row::DIST));
+        if distance.lt(lo2) || hi2.lt(distance) {
+            continue;
+        }
+        let offset = distance - lo;
+        let scale = fl(c, at(this, meter::SCALE));
+        let bar_top = fl(c, at(this, meter::BAR_TOP));
+        let centre = fl(c, at(this, meter::CENTRE_X));
+        let mut centre = slid(c, centre);
+        let y = bar_top - offset * scale;
+        let mut top_edge = bar_top;
+        let (prim, entry) = if me == sx(i as u32) {
+            (0x0c, 1)
+        } else {
+            let slot = sx((list as u32).wrapping_add((i as u32) << 2));
+            let rider = rd(c, slot, 0x28);
+            let shown = fl(c, row.wrapping_add(racer_row::SHOWN));
+            let side = gpf(c, -0x54cc);
+            centre = centre - shown * side;
+            let human = meter_rider_is_human(c, rider)?;
+            top_edge = fl(c, at(this, meter::BAR_TOP));
+            if human == 0 {
+                (0x0e, 2)
+            } else {
+                (0x0d, 3)
+            }
+        };
+        let icon = icon_entry(entry);
+        let height = fl(c, icon.wrapping_add(icon::HEIGHT));
+        let texture = c.lw(icon.wrapping_add(icon::TEXTURE)) as u32;
+        let half_height = height * HALF;
+        let bar_bottom = fl(c, at(this, meter::BAR_BOTTOM));
+        let v0 = fl(c, texture.wrapping_add(icon::TEX_V0));
+        let v1 = fl(c, texture.wrapping_add(icon::TEX_V1));
+        let Some((y0, y1, va, vb)) = clip_icon(
+            top_edge,
+            bar_bottom,
+            y,
+            half_height,
+            half_height + half_height,
+            (v0, v1),
+        ) else {
+            continue;
+        };
+        let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
+        let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
+        let half_width = fl(c, icon.wrapping_add(icon::WIDTH)) * HALF;
+        let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
+        draw_meter_quad(
+            c,
+            prim,
+            [0x80; 3],
+            handle,
+            corners(
+                (u0, u1),
+                (va, vb),
+                (centre - half_width, centre + half_width),
+                (y0, y1),
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// One icon (entry `5 + type`, primitive 11) per course marker inside `lo2..=hi2`; type-1
+/// markers are hidden when bit 9 of the HUD flags is set and the game holder has `+0x88` set.
+fn meter_draw_markers(
+    c: &mut Cpu,
+    this: u64,
+    course: u64,
+    markers: u64,
+    lo: FpuF32,
+    lo2: FpuF32,
+    hi2: FpuF32,
+) -> R<()> {
+    let count = rd(c, course, 8);
+    if count == 0 {
+        return Ok(());
+    }
+    let flags = c.lw(SHOW_FLAGS);
+    let mut show = true;
+    if ((flags as u32 as i32) >> 9) & 1 != 0 {
+        let world = gpw(c, APP_GLOBAL);
+        let holder = rd(c, world, 0xc0);
+        if rd(c, holder, 0x88) != 0 {
+            show = false;
+        }
+    }
+    if (count as i64) <= 0 {
+        return Ok(());
+    }
+    let mut i = 0u32;
+    loop {
+        let marker = sx((markers as u32).wrapping_add(i << 3));
+        let distance = fl(c, at(marker, 4));
+        if !distance.lt(lo2) && !hi2.lt(distance) {
+            let kind = rd(c, marker, 0) as u32;
+            if kind != 1 || show {
+                if let Some((handle, quad)) = marker_quad(c, this, kind, distance, lo)? {
+                    draw_meter_quad(c, 0x0b, [0x80; 3], handle, quad)?;
+                }
+            }
+        }
+        i = i.wrapping_add(1);
+        let count = rd(c, course, 8);
+        if !((sx(i) as i64) < (count as i64)) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The clipped quad and texture handle of the marker of type `kind` at `distance`, `None` when
+/// it is off the track.
+fn marker_quad(
+    c: &mut Cpu,
+    this: u64,
+    kind: u32,
+    distance: FpuF32,
+    lo: FpuF32,
+) -> R<Option<(u64, [Corner; 4])>> {
+    let offset = distance - lo;
+    let scale = fl(c, at(this, meter::SCALE));
+    let top_edge = fl(c, at(this, meter::BAR_TOP));
+    let icon = icon_entry(5).wrapping_add(kind << 4);
+    let y = top_edge - offset * scale;
+    let height = fl(c, icon.wrapping_add(icon::HEIGHT));
+    let width = fl(c, icon.wrapping_add(icon::WIDTH));
+    let half_height = height * HALF;
+    let texture = c.lw(icon.wrapping_add(icon::TEXTURE)) as u32;
+    let half_width = width * HALF;
+    let bar_bottom = fl(c, at(this, meter::BAR_BOTTOM));
+    let v0 = fl(c, texture.wrapping_add(icon::TEX_V0));
+    let v1 = fl(c, texture.wrapping_add(icon::TEX_V1));
+    let Some((y0, y1, va, vb)) = clip_icon(top_edge, bar_bottom, y, half_height, height, (v0, v1))
+    else {
+        return Ok(None);
+    };
+    let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
+    let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
+    let centre = fl(c, at(this, meter::CENTRE_X));
+    let centre = slid(c, centre);
+    let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
+    Ok(Some((
+        handle,
+        corners(
+            (u0, u1),
+            (va, vb),
+            (centre - half_width, centre + half_width),
+            (y0, y1),
+        ),
+    )))
+}
+
+/// `void cOVStateHUD1P::DrawProgressMeter(this, Rider* player)` (0x20eda0, `ovstatetrophy.cpp`,
+/// assembly only in the reference): the race progress meter of the 1P HUD.
+///
+/// Skipped when the HUD is hidden (`gp-0x990`), the meter is off (`gp-0x994`), there is no
+/// player or no meter definition (`gp-0x9a0`). Otherwise it asks the player for its racer slot,
+/// slews each racer's displayed offset (table `RACE_RECORDS`), opens a 2D batch on the graphics
+/// manager (`gp-0x854`) with a pushed render state, draws the percentage text, an arrow for
+/// every racer outside the window (player distance -5000 .. +5000), the track, one icon per
+/// racer and per course marker (`gp-0x998`) inside the window widened by 20 screen units, pops
+/// the state and ends the batch, and remembers the player slot at `this+0x34`.
+///
+/// The temporaries of the old body (the vertex array, the position vectors, the text buffer)
+/// are Rust values; each strip's vertices are lent below `sp` to the one draw call that reads
+/// them and the percentage text, formatted by the owned `sprintf`, to the text draw. Every
+/// `x` of the meter's layout is slid with the race HUD's edge (`hud_slide_x`) where the old body
+/// did. Returns the `v0` the old body leaves: the early-out words or the final call's answer.
+pub fn hud1p_draw_progress_meter(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
+    let hidden = gpw(c, PROGRESS_RESET);
+    if hidden != 0 {
+        return Ok(hidden);
+    }
+    if gpw(c, METER_ENABLED) == 0 {
+        return Ok(0);
+    }
+    let markers = gpw(c, PATH_END);
+    if rider == 0 {
+        return Ok(markers);
+    }
+    let course = gpw(c, PATH);
+    if course == 0 {
+        return Ok(markers);
+    }
+    let me = meter_rider_slot(c, rider)?;
+    let world = gpw(c, APP_GLOBAL);
+    let race = rd(c, world, 0x84);
+    let list = rd(c, race, 0x0c);
+    let mine = record_address(me);
+    let my_dist = fl(c, mine.wrapping_add(racer_row::DIST));
+    let my_pos = fl(c, mine.wrapping_add(racer_row::POS));
+    let count = rd(c, list, 0x78);
+    meter_slew_rows(c, this, me, count, my_pos);
+
+    let renderer = gpw(c, RENDERER_GLOBAL);
+    renderer_call(c, renderer, 0xf8, &[])?;
+    push_meter_state(c);
+    let renderer = gpw(c, RENDERER_GLOBAL);
+    renderer_call(c, renderer, 0x110, &[METER_TEXTURE as u64])?;
+
+    let lo = my_dist - gpf(c, -0x54e4);
+    let span = gpf(c, -0x54e0);
+    let length = fl(c, at(course, 0x10));
+    let distance = fl(c, mine.wrapping_add(racer_row::DIST));
+    let fraction = distance.div(length);
+    let hi = lo + span;
+    meter_init_text_statics(c);
+    meter_draw_percent(c, this, fraction)?;
+    meter_draw_arrows(c, this, count, lo, hi)?;
+    meter_draw_track(c, this, course, lo, hi, fraction)?;
+    let scale = fl(c, at(this, meter::SCALE));
+    let margin = TWENTY.div(scale);
+    let hi2 = hi + margin;
+    let lo2 = lo - margin;
+    meter_draw_racers(c, this, me, list, count, lo, lo2, hi2)?;
+    meter_draw_markers(c, this, course, markers, lo, lo2, hi2)?;
+
+    let renderer = gpw(c, RENDERER_GLOBAL);
+    let state = rd(c, renderer, RENDERER_STATE);
+    wr(c, renderer, RENDERER_STATE, addi(state, -0x14));
+    let result = renderer_call(c, renderer, 0x100, &[])?;
+    wr(c, this, meter::LAST_RIDER, me);
+    Ok(result)
+}
+value_adapter!(
+    hud1p_draw_progress_meter_a,
+    hud1p_draw_progress_meter,
+    this = 0,
+    rider = 1
+);
+
 /// Nothing is installed yet: the orchestrator registers the proven entries of `CANDIDATES` after
 /// qualification.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
@@ -1200,6 +1922,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x0022_22b0, autosave_nop_a, "OVScreenAutosave_v37"),
     (0x0022_22b8, autosave_ctor_2_a, "OVScreenAutosave_ctor_2"),
+    (
+        0x0020_eda0,
+        hud1p_draw_progress_meter_a,
+        "cOVStateHUD1P_DrawProgressMeter",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
@@ -2396,4 +3123,456 @@ mod tests {
         autosave_ctor_2_a,
         24
     );
+}
+
+/// Boundary test of `cOVStateHUD1P_DrawProgressMeter` (its own fixture range, gate word and magic).
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod meter_tests {
+    use super::*;
+    use crate::difftest::{self, fakes, Rng};
+    use ssx3_ee_rt::cpu::reg::{A1, A2};
+    use std::ptr::addr_of_mut;
+
+    const DATA: u32 = 0x01b0_0000;
+    const GATE: u32 = 0x01b0_f000;
+    const MAGIC: u32 = 0x4e43_f008;
+    const COUNT: u32 = DATA;
+    const SEED: u32 = DATA + 4;
+    const RESULT: u32 = DATA + 0x10;
+    const STRIP_COUNT: u32 = DATA + 0x14;
+    const TEXT_COUNT: u32 = DATA + 0x18;
+    const ME_WORD: u32 = DATA + 0x20;
+    const HUMAN_COUNT: u32 = DATA + 0x24;
+    const JOURNAL: u32 = DATA + 0x100;
+    const STRIP_RECORD: u32 = 0xc0;
+    const MAX_STRIPS: u32 = 24;
+    const TEXT_JOURNAL: u32 = DATA + 0x1400;
+    const MAX_CALLS: u32 = 128;
+
+    const HUD: u32 = DATA + 0x2000;
+    const FONT: u32 = DATA + 0x2100;
+    const RIDER_VT: u32 = DATA + 0x2800;
+    const WORLD: u32 = DATA + 0x2900;
+    const RACE: u32 = DATA + 0x2a00;
+    const LIST: u32 = DATA + 0x2b00;
+    const HOLDER: u32 = DATA + 0x2c00;
+    const COURSE: u32 = DATA + 0x2d00;
+    const MARKERS: u32 = DATA + 0x2e00;
+    const RIDER: u32 = DATA + 0x3000;
+    const RENDERER: u32 = DATA + 0x4000;
+    const RVT: u32 = DATA + 0x5200;
+    const STATE: u32 = DATA + 0x5600;
+    const RIDERS: u32 = DATA + 0x6000;
+    const RIDER_VTS: u32 = DATA + 0x9000;
+    const TEX: u32 = DATA + 0xa000;
+    const TEX_STRIDE: u32 = 0x40;
+    const ICON_STRIDE: u32 = 0x10;
+
+    const PUSH_MATRIX: u32 = 0x0039_56e8;
+    const POP_MATRIX: u32 = 0x0039_5730;
+    const LOAD_MATRIX: u32 = 0x0039_5c38;
+    const DRAW_TRI_STRIP: u32 = 0x0037_9860;
+    const GET_AI_INDEX: u32 = 0x0014_06c0;
+    const IS_HUMAN: u32 = 0x0014_06c8;
+
+    fn digit(seed: u32, k: u32, n: usize) -> usize {
+        (fakes::mix((seed as u64) << 8 | k as u64) % n as u64) as usize
+    }
+
+    fn wide(address: u32, seed: u32, k: u32) -> u64 {
+        match digit(seed, k, 4) {
+            0 | 1 => sx(address),
+            2 => 0x1234_5678_0000_0000 | address as u64,
+            _ => 0xffff_ffff_0000_0000 | address as u64,
+        }
+    }
+
+    fn put_f(c: &mut Cpu, address: u32, value: f32) {
+        c.bus.write32(address, value.to_bits());
+    }
+
+    fn fill_random(c: &mut Cpu, r: &mut Rng, address: u32, bytes: u32) {
+        for k in (0..bytes).step_by(4) {
+            c.bus.write32(address + k, r.next_u32());
+        }
+    }
+
+    fn log_call(c: &mut Cpu, target: u32) {
+        let n = c.bus.read32(COUNT);
+        assert!(n < MAX_CALLS, "unbounded fixture");
+        c.bus.write32(COUNT, n + 1);
+        fakes::fake_call(c, target);
+    }
+
+    thread_local! {
+        static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn install_fakes() {
+        INSTALLED.with(|installed| {
+            if installed.get() {
+                return;
+            }
+            installed.set(true);
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
+                fake_get_ai,
+                fakes::prev_cell(fake_get_ai),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
+                fake_is_human,
+                fakes::prev_cell(fake_is_human),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379860),
+                fake_draw_tri_strip,
+                fakes::prev_cell(fake_draw_tri_strip),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00392908),
+                fake_draw_text,
+                fakes::prev_cell(fake_draw_text),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                fake_sprintf,
+                fakes::prev_cell(fake_sprintf),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003956E8),
+                fake_push_matrix,
+                fakes::prev_cell(fake_push_matrix),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395730),
+                fake_pop_matrix,
+                fakes::prev_cell(fake_pop_matrix),
+            );
+            fakes::hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395C38),
+                fake_load_matrix,
+                fakes::prev_cell(fake_load_matrix),
+            );
+        });
+    }
+
+    macro_rules! simple_fakes {
+        ($(($name:ident, $old:path, $address:expr)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), $old);
+                    }
+                    log_call(c, $address);
+                }
+            )*
+        };
+    }
+
+    simple_fakes!(
+        (
+            fake_push_matrix,
+            ssx3_ee::s13::f_003956e8__generated,
+            PUSH_MATRIX
+        ),
+        (
+            fake_pop_matrix,
+            ssx3_ee::s13::f_00395730__generated,
+            POP_MATRIX
+        ),
+        (
+            fake_load_matrix,
+            ssx3_ee::s13::f_00395c38__generated,
+            LOAD_MATRIX
+        ),
+    );
+
+    fn fake_get_ai(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_get_ai),
+                ssx3_ee::s01::f_001406c0__generated,
+            );
+        }
+        log_call(c, GET_AI_INDEX);
+        let me = c.bus.read32(ME_WORD);
+        c.g[V0][0] = sx(me);
+    }
+
+    fn fake_is_human(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_is_human),
+                ssx3_ee::s01::f_001406c8__generated,
+            );
+        }
+        let n = c.bus.read32(HUMAN_COUNT);
+        c.bus.write32(HUMAN_COUNT, n.wrapping_add(1));
+        log_call(c, IS_HUMAN);
+        let seed = c.bus.read32(SEED);
+        c.g[V0][0] = fakes::mix((seed as u64) << 8 | n as u64) & 1;
+    }
+
+    /// Journals the 44 words of the four vertices of every strip (u, v, 1.0, colour, position).
+    fn fake_draw_tri_strip(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_draw_tri_strip),
+                ssx3_ee::s12::f_00379860__generated,
+            );
+        }
+        let ptr = c.g[A2][0] as u32;
+        log_call(c, DRAW_TRI_STRIP);
+        let n = c.bus.read32(STRIP_COUNT);
+        c.bus.write32(STRIP_COUNT, n.wrapping_add(1));
+        assert!(n < MAX_STRIPS, "strip journal full");
+        let record = JOURNAL + n * STRIP_RECORD;
+        let fields = [0u32, 4, 8, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c];
+        for v in 0..4u32 {
+            let base = ptr.wrapping_add(0x30 * v);
+            for (k, off) in fields.iter().enumerate() {
+                let word = c.bus.read32(base.wrapping_add(*off));
+                c.bus.write32(record + 4 * (11 * v + k as u32), word);
+            }
+        }
+    }
+
+    /// The owned `sprintf` replaces the old side's real one: run it folded, so neither its entry
+    /// nor its inner calls are recorded and its RAM effects stay in the diff.
+    fn fake_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_sprintf),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+    }
+
+    /// Journals the text (up to 31 bytes) the draw reads at `a1`.
+    fn fake_draw_text(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_draw_text),
+                ssx3_ee::s12::f_00392908__generated,
+            );
+        }
+        let text = c.g[A1][0] as u32;
+        log_call(c, 0x0039_2908);
+        let n = c.bus.read32(TEXT_COUNT);
+        c.bus.write32(TEXT_COUNT, n.wrapping_add(1));
+        assert!(n < 8, "text journal full");
+        let record = TEXT_JOURNAL + 0x20 * n;
+        for k in 0..31u32 {
+            let byte = c.bus.read8(text.wrapping_add(k));
+            c.bus.write8(record + k, byte);
+            if byte == 0 {
+                break;
+            }
+        }
+    }
+
+    /// The formatting chain of `sprintf` runs real code on the old side and has no counterpart
+    /// on the typed side (owned `sprintf`): not compared.
+    fn drop_sprintf(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x0041_7828 | 0x0041_b658 | 0x0041_b728 | 0x0041_ca70 | 0x0041_8958 => {
+                fakes::Map::Drop(0)
+            }
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn machine(c: &mut Cpu, seed: u32) -> Rng {
+        let rng = fakes::machine(c, seed, 0x4e43_f008_0000_0000 ^ 0x20eda0, 0);
+        install_fakes();
+        c.bus.write32(GATE, MAGIC);
+        for k in (0..0x4000u32).step_by(4) {
+            c.bus.write32(difftest::SP - 0x4000 + k, 0);
+        }
+        for word in [COUNT, SEED, STRIP_COUNT, TEXT_COUNT, ME_WORD, HUMAN_COUNT] {
+            c.bus.write32(word, 0);
+        }
+        c.bus.write32(SEED, seed);
+        rng
+    }
+
+    /// The fixture of `cOVStateHUD1P_DrawProgressMeter`: every early out (seeds divisible by 29,
+    /// 23, 31 and 19), one to seven racers (so rows past the count stay untouched), racers
+    /// inside and just outside the window (arrows at both ends, icons clipped at either end),
+    /// the player's slot changing or not (the displayed offsets invalidated or slewed), windows
+    /// that start before the course and end after it, markers of the three types with the
+    /// type-1 hiding flag set and not, and each of the text statics initialised or not.
+    fn setup_meter(c: &mut Cpu, seed: u32) {
+        let mut r = machine(c, seed);
+        difftest::elf_image(c);
+        let gp = c.g[GP][0] as u32;
+        let at_gp = |offset: i32| gp.wrapping_add(offset as u32);
+        c.bus.write32(at_gp(-0x990), (seed % 29 == 0) as u32);
+        c.bus.write32(at_gp(-0x994), (seed % 23 != 0) as u32);
+        c.bus.write32(at_gp(-0x998), MARKERS);
+        c.bus
+            .write32(at_gp(-0x9a0), if seed % 19 == 0 { 0 } else { COURSE });
+        c.bus.write32(at_gp(-0x98c), FONT);
+        c.bus.write32(at_gp(-0x848), WORLD);
+        c.bus.write32(at_gp(-0x854), RENDERER);
+
+        // The HUD: text position, arrow rows, centre, track ends and scale, last rider.
+        let me = (seed / 2) % 6;
+        let y14 = 100.0 + (seed % 5) as f32 * 10.0;
+        let y18 = y14 + 250.0 + (seed % 3) as f32 * 20.0;
+        put_f(c, HUD, 120.0 + (seed % 5) as f32 * 80.0);
+        put_f(c, HUD + 4, 40.0);
+        put_f(c, HUD + 8, 70.0);
+        put_f(c, HUD + 0xc, 430.0);
+        put_f(c, HUD + 0x10, 40.0 + (seed % 7) as f32 * 90.0);
+        put_f(c, HUD + 0x14, y14);
+        put_f(c, HUD + 0x18, y18);
+        put_f(c, HUD + 0x1c, (y18 - y14) / 10000.0);
+        c.bus
+            .write32(HUD + 0x34, if seed % 3 == 0 { me } else { (me + 1) % 6 });
+
+        // The font: base scale, random colours and offsets elsewhere.
+        fill_random(c, &mut r, FONT, 0x80);
+        put_f(c, FONT + 0x30, 1.0);
+        put_f(c, FONT + 0x34, 1.25);
+        let text_flags = [0x1dc4, 0x1dc8, 0x1dd8];
+        for (k, offset) in text_flags.into_iter().enumerate() {
+            c.bus
+                .write32(at_gp(offset), ((seed >> k) & 1 ^ (k as u32 & 1)) as u32);
+        }
+        for k in 0..4u32 {
+            put_f(c, 0x004c_6868 + 4 * k, 0.25 * (k + 1) as f32);
+            put_f(c, 0x004c_6878 + 4 * k, 0.125 * (k + 2) as f32);
+        }
+        put_f(c, at_gp(0x1dd0), 3.0);
+        put_f(c, at_gp(0x1dd4), 3.5);
+
+        // The rider chain and the player's slot.
+        c.bus.write32(RIDER + 0x6c0, RIDER_VT);
+        c.bus.write16(RIDER_VT + 0x38, ((seed % 4) * 4) as u16);
+        c.bus.write32(RIDER_VT + 0x3c, GET_AI_INDEX);
+        c.bus.write32(ME_WORD, me);
+        let racer_count = seed % 8;
+        c.bus.write32(WORLD + 0x84, RACE);
+        c.bus.write32(RACE + 0x0c, LIST);
+        c.bus.write32(LIST + 0x78, racer_count);
+        c.bus.write32(WORLD + 0xc0, HOLDER);
+        c.bus.write32(HOLDER + 0x88, (seed % 3 == 0) as u32);
+        c.bus
+            .write32(SHOW_FLAGS, if seed % 2 == 0 { 1 << 9 } else { 0 });
+        for i in 0..6u32 {
+            let rider = RIDERS + 0x800 * i;
+            let vt = RIDER_VTS + 0x80 * i;
+            c.bus.write32(LIST + 0x28 + 4 * i, rider);
+            c.bus.write32(rider + 0x6c0, vt);
+            c.bus.write16(vt + 0x40, (((seed + i) % 4) * 4) as u16);
+            c.bus.write32(vt + 0x44, IS_HUMAN);
+        }
+
+        // The racer table: distances around the player's (inside the window, just inside and
+        // just outside either end, far outside), positions around the player's, displayed
+        // offsets and validity.
+        let my_dist =
+            3000.0 + (seed % 40) as f32 * 100.0 + if seed % 3 == 0 { 6000.0 } else { 0.0 };
+        let my_pos = 1000.0 + (seed % 30) as f32 * 100.0;
+        let offsets = [5100.0, -5100.0, 4900.0, -4900.0, 6000.0, -6000.0, 1000.0];
+        for i in 0..6u32 {
+            let row = RACE_RECORDS + RECORD_SIZE * i;
+            let (dist, pos) = if i == me {
+                (my_dist, my_pos)
+            } else {
+                (
+                    my_dist + offsets[((seed + i) % 7) as usize],
+                    my_pos + (((seed * 7 + i) % 9) as f32 - 4.0) * 600.0,
+                )
+            };
+            put_f(c, row + 8, dist);
+            put_f(c, row + 0xc, pos);
+            put_f(c, row + 0x10, (((seed + i) % 9) as f32 - 4.0) * 300.0);
+            c.bus.write32(row + 0x14, (seed + i) % 2);
+        }
+
+        // The icon table (eleven entries) and their texture records.
+        for k in 0..11u32 {
+            let entry = METER_TABLE + ICON_STRIDE * k;
+            let tex = TEX + TEX_STRIDE * k;
+            put_f(c, entry + 4, 6.0 + ((seed + k) % 8) as f32 * 1.5);
+            put_f(c, entry + 8, 8.0 + ((seed * 3 + k) % 9) as f32 * 1.5);
+            c.bus.write32(entry + 0xc, tex);
+            c.bus.write32(tex, (seed + k) % 64);
+            put_f(c, tex + 4, 0.5);
+            put_f(c, tex + 8, 0.75);
+            put_f(c, tex + 0xc, 0.0625 * ((seed + k) % 3) as f32);
+            put_f(c, tex + 0x10, 0.125 * (k % 4) as f32);
+            put_f(c, tex + 0x14, 0.5 + 0.125 * (k % 4) as f32);
+            put_f(c, tex + 0x18, 0.75 + 0.0625 * ((seed + k) % 4) as f32);
+        }
+
+        // The course: marker count, length, markers.
+        c.bus.write32(COURSE + 8, seed % 7);
+        put_f(c, COURSE + 0x10, 5000.0 + (seed % 25) as f32 * 1000.0);
+        for i in 0..6u32 {
+            c.bus.write32(MARKERS + 8 * i, (seed + i) % 3);
+            put_f(
+                c,
+                MARKERS + 8 * i + 4,
+                my_dist + offsets[((seed + 2 * i) % 7) as usize],
+            );
+        }
+
+        // The graphics manager: the state stack, the vtable (Begin2D, SetTexture, DrawPrims,
+        // End2D), the default state record.
+        c.bus.write32(RENDERER + RENDERER_STATE, STATE + 4);
+        fill_random(c, &mut r, STATE, 0x80);
+        c.bus.write32(RENDERER + RENDERER_VTABLE, RVT);
+        for (slot, target) in [
+            (0xf8u32, PUSH_MATRIX),
+            (0x110, LOAD_MATRIX),
+            (0x238, DRAW_TRI_STRIP),
+            (0x100, POP_MATRIX),
+        ] {
+            c.bus.write16(RVT + slot, ((seed % 4) * 4) as u16);
+            c.bus.write32(RVT + slot + 4, target);
+        }
+        for k in 0..5u32 {
+            c.bus.write32(DEFAULT_RENDER_STATE + 4 * k, r.next_u32());
+        }
+
+        c.g[A0][0] = wide(HUD, seed, 1);
+        c.g[A1][0] = if seed % 31 == 0 {
+            0
+        } else {
+            wide(RIDER, seed, 2)
+        };
+        c.pc = 0x0020_eda0;
+    }
+
+    /// Every early out, and the full meter (see [`setup_meter`]).
+    #[test]
+    fn hud1p_draw_progress_meter_boundary() {
+        fn old(c: &mut Cpu) {
+            ssx3_ee::s05::f_0020eda0__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn typed(c: &mut Cpu) {
+            hud1p_draw_progress_meter_a(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(
+            old,
+            typed,
+            192,
+            &|c, seed| setup_meter(c, seed),
+            drop_sprintf,
+            &[],
+        );
+    }
 }

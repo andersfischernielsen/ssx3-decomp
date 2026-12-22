@@ -2,9 +2,14 @@
 //!
 //! An element is a record of the HUD layout files. The functions here answer into the caller's
 //! memory, which can overlap the element.
+//!
+//! Each getter has an owned-result core (`elem_colour_value`, `elem_position_value`,
+//! `elem_size_value`, `elem_scale_value`, `align_elem_position_value`) that typed callers use
+//! without an out pointer; the adapters store the core's numbers, and fall back to storing number
+//! by number when the answer lands on what it is made from.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{sp, Flow};
+use crate::call::{sp, Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -159,6 +164,109 @@ fn copy_floats(c: &mut Cpu, from: u32, to: u32, count: u32) {
     }
 }
 
+/// The element's colour: four floats.
+pub fn elem_colour_value(c: &mut Cpu, element: u32) -> [FpuF32; 4] {
+    let at = element.wrapping_add(element::COLOUR);
+    [0, 4, 8, 12].map(|i| float(c, at.wrapping_add(i)))
+}
+
+/// The element's scale: two floats.
+pub fn elem_scale_value(c: &mut Cpu, element: u32) -> [FpuF32; 2] {
+    let at = element.wrapping_add(element::SCALE);
+    [0, 4].map(|i| float(c, at.wrapping_add(i)))
+}
+
+/// The element's position, `x` moved by the race HUD's edge.
+pub fn elem_position_value(c: &mut Cpu, element: u32) -> [FpuF32; 2] {
+    let at = element.wrapping_add(element::POSITION);
+    let x = c.lh(at) as i32 as f32;
+    let x = hud_slide_x(c, x);
+    let y = c.lh(at.wrapping_add(2));
+    [FpuF32::from_i32(x as i32), FpuF32::from_i32(y as i32)]
+}
+
+/// The element's size; in place of a negative one the texture's (0 without a texture).
+pub fn elem_size_value(c: &mut Cpu, element: u32, texture: u32) -> [FpuF32; 2] {
+    [0, 1].map(|i| {
+        let own = c.lh(element.wrapping_add(element::SIZE + 2 * i)) as i32;
+        if own < 0 && texture != 0 {
+            float(c, texture.wrapping_add(texture::SIZE + 4 * i))
+        } else {
+            FpuF32::from_i32(own.max(0))
+        }
+    })
+}
+
+/// Where an element starts (x, y): `place` gives the position, size and scale numbers of an axis,
+/// read when the axis is aligned (the second axis after the first call returned). With
+/// `clear_unused` the argument registers the helpers do not take are zeroed; otherwise they keep
+/// what the caller (the register-level `HUD_AlignElemPos`) had there.
+pub fn align_elem_position_with(
+    c: &mut Cpu,
+    place: &mut dyn FnMut(&mut Cpu, u32) -> [FpuF32; 3],
+    screen: u64,
+    flags: u64,
+    horizontal: u64,
+    vertical: u64,
+    clear_unused: bool,
+    store: &mut dyn FnMut(&mut Cpu, u32, FpuF32),
+) -> Result<[FpuF32; 2], Unwound> {
+    let mut out = [FpuF32::ZERO; 2];
+    for axis in 0..2u32 {
+        let numbers = place(c, axis);
+        for (i, v) in numbers.into_iter().enumerate() {
+            c.f[12 + i] = v.0;
+        }
+        if clear_unused {
+            // `a3` (and for the vertical helper `a2`) are not arguments.
+            let (a2, a3) = if axis == 0 { (flags, 0) } else { (0, 0) };
+            c.g[A2][0] = a2;
+            c.g[A3][0] = a3;
+        }
+        if axis == 0 {
+            call(c, ALIGN_X, &[screen, horizontal, flags])?;
+        } else {
+            call(c, ALIGN_Y, &[screen, vertical])?;
+        }
+        out[axis as usize] = FpuF32(c.f[0]);
+        // The caller stores each axis before the next is loaded.
+        store(c, axis, out[axis as usize]);
+    }
+    Ok(out)
+}
+
+/// Where an element with this position, size and scale starts (x, y).
+#[allow(clippy::too_many_arguments)]
+pub fn align_elem_position_value(
+    c: &mut Cpu,
+    position: [FpuF32; 2],
+    size: [FpuF32; 2],
+    scale: [FpuF32; 2],
+    screen: u64,
+    flags: u64,
+    horizontal: u64,
+    vertical: u64,
+) -> Result<[FpuF32; 2], Unwound> {
+    let mut place = |_: &mut Cpu, axis: u32| {
+        let i = axis as usize;
+        [position[i], size[i], scale[i]]
+    };
+    align_elem_position_with(
+        c,
+        &mut place,
+        screen,
+        flags,
+        horizontal,
+        vertical,
+        true,
+        &mut |_, _, _| {},
+    )
+}
+
+fn overlaps(a: u32, alen: u32, b: u32, blen: u32) -> bool {
+    a.wrapping_sub(b) < blen || b.wrapping_sub(a) < alen
+}
+
 /// Store the element's position, moved by the race HUD's edge, and answer its own `y`.
 fn position(c: &mut Cpu, element: u32, out: u32) -> u64 {
     let at = element.wrapping_add(element::POSITION);
@@ -194,29 +302,6 @@ struct Alignment {
     flags: u64,
     horizontal: u64,
     vertical: u64,
-}
-
-/// Store where an element with this position, size and scale starts.
-fn align_position(
-    c: &mut Cpu,
-    out: u32,
-    [position, size, scale]: [u32; 3],
-    how: Alignment,
-) -> Flow {
-    let load = |c: &mut Cpu, axis: u32| {
-        for (i, pair) in [position, size, scale].into_iter().enumerate() {
-            c.f[12 + i] = float(c, pair.wrapping_add(4 * axis)).0;
-        }
-    };
-    load(c, 0);
-    call(c, ALIGN_X, &[how.screen, how.horizontal, how.flags])?;
-    let x = FpuF32(c.f[0]);
-    put_float(c, out, x);
-    load(c, 1);
-    call(c, ALIGN_Y, &[how.screen, how.vertical])?;
-    let y = FpuF32(c.f[0]);
-    put_float(c, out.wrapping_add(4), y);
-    Ok(())
 }
 
 /// Draw a texture from `position`, `size` times `scale` large. The renderer gets the four
@@ -280,26 +365,63 @@ fn draw_sprite(c: &mut Cpu, texture: u32, [position, size, scale, colour]: [u32;
     Ok(())
 }
 
+// An answer that lands on what it is made from is written number by number, as the original
+// does (the later numbers are read after the earlier ones are stored).
 fn a_colour(c: &mut Cpu) {
-    let from = arg(c, 0).wrapping_add(element::COLOUR);
-    copy_floats(c, from, arg(c, 1), 4);
+    let (element, out) = (arg(c, 0), arg(c, 1));
+    if overlaps(out, 16, element.wrapping_add(element::COLOUR), 16) {
+        copy_floats(c, element.wrapping_add(element::COLOUR), out, 4);
+    } else {
+        let v = elem_colour_value(c, element);
+        for (i, v) in v.into_iter().enumerate() {
+            put_float(c, out.wrapping_add(4 * i as u32), v);
+        }
+    }
     ret(c);
 }
 
 fn a_scale(c: &mut Cpu) {
-    let from = arg(c, 0).wrapping_add(element::SCALE);
-    copy_floats(c, from, arg(c, 1), 2);
+    let (element, out) = (arg(c, 0), arg(c, 1));
+    if overlaps(out, 8, element.wrapping_add(element::SCALE), 8) {
+        copy_floats(c, element.wrapping_add(element::SCALE), out, 2);
+    } else {
+        let v = elem_scale_value(c, element);
+        for (i, v) in v.into_iter().enumerate() {
+            put_float(c, out.wrapping_add(4 * i as u32), v);
+        }
+    }
     ret(c);
 }
 
 // These two leave the last number they read in `v0`, as the original does.
 fn a_position(c: &mut Cpu) {
-    c.g[V0][0] = position(c, arg(c, 0), arg(c, 1));
+    let (element, out) = (arg(c, 0), arg(c, 1));
+    if overlaps(out, 8, element, 4) {
+        c.g[V0][0] = position(c, element, out);
+    } else {
+        let v = elem_position_value(c, element);
+        for (i, v) in v.into_iter().enumerate() {
+            put_float(c, out.wrapping_add(4 * i as u32), v);
+        }
+        c.g[V0][0] = c.lh(element.wrapping_add(element::POSITION + 2));
+    }
     ret(c);
 }
 
 fn a_size(c: &mut Cpu) {
-    c.g[V0][0] = size(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    let (element, out, texture) = (arg(c, 0), arg(c, 1), arg64(c, 2));
+    let from_texture =
+        texture != 0 && overlaps(out, 8, (texture as u32).wrapping_add(texture::SIZE), 8);
+    if overlaps(out, 8, element.wrapping_add(element::SIZE), 4) || from_texture {
+        c.g[V0][0] = size(c, element, out, texture);
+    } else {
+        let t = if texture != 0 { texture as u32 } else { 0 };
+        let v = elem_size_value(c, element, t);
+        for (i, v) in v.into_iter().enumerate() {
+            put_float(c, out.wrapping_add(4 * i as u32), v);
+        }
+        c.g[V0][0] = c.lh(element.wrapping_add(element::SIZE + 2));
+    }
     ret(c);
 }
 
@@ -312,7 +434,24 @@ fn a_align_position(c: &mut Cpu) {
         horizontal: c.g[T1][0],
         vertical: c.g[T2][0],
     };
-    enter(c, 0x70, |c| align_position(c, out, place, how));
+    enter(c, 0x70, |c| {
+        let mut numbers =
+            |c: &mut Cpu, axis: u32| place.map(|pair| float(c, pair.wrapping_add(4 * axis)));
+        // Each axis is stored before the next one's numbers are read: the answer can land on them.
+        let mut store =
+            |c: &mut Cpu, axis: u32, v: FpuF32| put_float(c, out.wrapping_add(4 * axis), v);
+        align_elem_position_with(
+            c,
+            &mut numbers,
+            how.screen,
+            how.flags,
+            how.horizontal,
+            how.vertical,
+            false,
+            &mut store,
+        )?;
+        Ok(())
+    });
 }
 
 fn a_draw_sprite(c: &mut Cpu) {
@@ -525,6 +664,99 @@ mod tests {
     #[test]
     fn element_scale_boundary() {
         check_element(old_scale, new_scale, 0x001e_9290);
+    }
+
+    /// Each core answers the numbers its adapter stores (no overlap).
+    #[test]
+    fn element_cores_match_their_adapters() {
+        for seed in 0..32u32 {
+            let mut c = crate::difftest::fresh();
+            c.g[GP][0] = GAME_GP as u64;
+            let mut r = machine(&mut c, GATE, seed, 0x001e_91a8, 0);
+            for at in (0..0x24).step_by(4) {
+                let v = r.edge_f32();
+                put(&mut c, ELEMENT + at, v);
+            }
+            for i in 0..4 {
+                let v = [0, 1, 0xffff, 0x8000, 0x7fff, 639][r.next_u32() as usize % 6];
+                c.bus.write16(ELEMENT + 2 * i, v);
+            }
+            for i in 0..2 {
+                let v = r.edge_f32();
+                put(&mut c, TEXTURE + texture::SIZE + 4 * i, v);
+            }
+            let bytes = |c: &mut Cpu, n: u32| {
+                (0..n)
+                    .map(|i| c.bus.read32(OUT + 4 * i))
+                    .collect::<Vec<_>>()
+            };
+            let words = |v: &[FpuF32]| v.iter().map(|f| f.0).collect::<Vec<_>>();
+            c.g[A0][0] = ELEMENT as u64;
+            c.g[A1][0] = OUT as u64;
+            a_colour(&mut c);
+            let adapter = bytes(&mut c, 4);
+            assert_eq!(words(&elem_colour_value(&mut c, ELEMENT)), adapter);
+            a_scale(&mut c);
+            let adapter = bytes(&mut c, 2);
+            assert_eq!(words(&elem_scale_value(&mut c, ELEMENT)), adapter);
+            a_position(&mut c);
+            let adapter = bytes(&mut c, 2);
+            assert_eq!(words(&elem_position_value(&mut c, ELEMENT)), adapter);
+            for texture in [0, TEXTURE] {
+                c.g[A2][0] = texture as u64;
+                a_size(&mut c);
+                let adapter = bytes(&mut c, 2);
+                assert_eq!(words(&elem_size_value(&mut c, ELEMENT, texture)), adapter);
+            }
+        }
+    }
+
+    /// The alignment core answers the numbers the adapter stores.
+    #[test]
+    fn align_core_matches_its_adapter() {
+        for seed in 0..24u32 {
+            let run = |adapter: bool| {
+                let mut c = crate::difftest::fresh();
+                let mut r = machine(&mut c, GATE, seed, 0x001f_10f8, 0);
+                arm();
+                for at in (0..0x60).step_by(4) {
+                    let v = r.edge_f32();
+                    put(&mut c, PLACE + at, v);
+                }
+                c.g[A0][0] = (BASE + 0x1500) as u64;
+                c.g[A1][0] = OUT as u64;
+                c.g[A2][0] = PLACE as u64;
+                c.g[A3][0] = (PLACE + 0x20) as u64;
+                c.g[T0][0] = (PLACE + 0x40) as u64;
+                c.g[T1][0] = (seed % 3) as u64;
+                c.g[T2][0] = (seed % 5) as u64;
+                c.g[T3][0] = (seed % 2) as u64;
+                if adapter {
+                    a_align_position(&mut c);
+                    [c.bus.read32(OUT), c.bus.read32(OUT + 4)]
+                } else {
+                    let pair = |c: &mut Cpu, at: u32| [float(c, at), float(c, at + 4)];
+                    let (p, s, k) = (
+                        pair(&mut c, PLACE),
+                        pair(&mut c, PLACE + 0x20),
+                        pair(&mut c, PLACE + 0x40),
+                    );
+                    let v = align_elem_position_value(
+                        &mut c,
+                        p,
+                        s,
+                        k,
+                        (BASE + 0x1500) as u64,
+                        (seed % 2) as u64,
+                        (seed % 3) as u64,
+                        (seed % 5) as u64,
+                    )
+                    .unwrap();
+                    v.map(|f| f.0)
+                }
+            };
+            assert_eq!(run(true), run(false), "seed {seed}");
+        }
     }
 
     /// The race HUD's edge moves `x` in the outer thirds of the screen, during a race only.

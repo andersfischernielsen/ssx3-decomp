@@ -16,9 +16,15 @@
 //! unchanged and sign-extended low words where it spilled the argument with `sw` and reloaded it
 //! with `lw`. Floats go through the PS2 float helpers (`FpuF32`; `VuF32` for the VU0 colour
 //! blend). Cycle charges, saved-register spills and the old frames are absent.
+//!
+//! `HUD_DrawRiderIndicator` (n43) takes the HUD getters as owned results (`hud_elements`:
+//! `elem_colour_value`, `elem_position_value`, `elem_size_value`, `elem_scale_value`,
+//! `align_elem_position_value`), so it lends no out-vector to them; the sprite and panel draws
+//! still get their input vectors lent for one call each.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::hud_elements;
 use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -307,6 +313,19 @@ fn align(
     x: u64,
 ) -> Res<[FpuF32; 2]> {
     align_scaled(c, hud, pos, size, None, h, v, x)
+}
+
+/// `HUD_AlignElemPos` with the unit scale, as an owned result (the typed core: no lent vectors).
+fn align_unit(
+    c: &mut Cpu,
+    hud: u64,
+    pos: [FpuF32; 2],
+    size: [FpuF32; 2],
+    h: u64,
+    v: u64,
+    x: u64,
+) -> Res<[FpuF32; 2]> {
+    hud_elements::align_elem_position_value(c, pos, size, [ONE, ONE], hud, x, h, v)
 }
 
 /// The font's effective scale (`+0x38`, `+0x3c`) from its base scale (`+0x30`, `+0x34`) times
@@ -1241,14 +1260,6 @@ pub const THREE: FpuF32 = FpuF32(0x4040_0000);
 pub const NINE: FpuF32 = FpuF32(0x4110_0000);
 pub const TWENTY: FpuF32 = FpuF32(0x41a0_0000);
 
-/// `HUD_GetElemSize(elem, out, texture)`: the element's size with a texture to take it from.
-fn elem_size_tex(c: &mut Cpu, elem: u64, texture: u64) -> Res<[FpuF32; 2]> {
-    with_stack(c, 0x10, |c, buf| {
-        call(c, HUD_GET_ELEM_SIZE, &[elem, sx(buf), texture])?;
-        Ok([rdf(c, sx(buf), 0), rdf(c, sx(buf), 4)])
-    })
-}
-
 /// `HUD_DrawIconText(text, pos, scale, colour, align_x, align_y)`: the pos, scale and colour
 /// vectors are lent to this one call.
 fn icon_text_call(
@@ -1614,7 +1625,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let slot = rd(c, slot_addr as u64, 0x28);
     let style = rd(c, slot, 0xec);
     let style_elem = element(HUD_RIDER_INDICATOR_ELEMS as u64, style);
-    let mut colour = elem_color(c, HUD_GET_ELEM_COLOR, style_elem)?;
+    let mut colour = hud_elements::elem_colour_value(c, style_elem as u32);
     let timer = rdf(c, rider, RIDER_TIMER);
     let running = FpuF32::ZERO.le(timer);
     abi::set_fcc(c, running);
@@ -1643,10 +1654,10 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
         }
     }
     let obj_elem = sub(obj, RIDER_OBJ_ELEM);
-    let sc = elem_scale(c, obj_elem)?;
-    let pos = elem_pos(c, obj_elem)?;
+    let sc = hud_elements::elem_scale_value(c, obj_elem as u32);
+    let pos = hud_elements::elem_position_value(c, obj_elem as u32);
     let elem6 = sx(HUD_RIDER_INDICATOR_ELEMS.wrapping_add(0xd8));
-    let raw1 = elem_size(c, elem6)?;
+    let raw1 = hud_elements::elem_size_value(c, elem6 as u32, 0);
     let mut size1 = [raw1[0] * sc[0], raw1[1] * sc[1]];
     let style_now = rd(c, slot, 0xec);
     let style_elem_now = element(HUD_RIDER_INDICATOR_ELEMS as u64, style_now);
@@ -1654,18 +1665,18 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
         .wrapping_add(0x444)
         .wrapping_add((style_now as u32) << 2));
     let texture_style = rd(c, tex_addr as u64, 0);
-    let raw2 = elem_size_tex(c, style_elem_now, texture_style)?;
+    let raw2 = hud_elements::elem_size_value(c, style_elem_now as u32, texture_style as u32);
     let mut size2 = [raw2[0] * sc[0], raw2[1] * sc[1]];
     let mut dim = [size2[0] + size1[0], size2[1]];
     let h_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_H);
     let v_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_V);
-    let mut p = align(c, hud, pos, dim, h_align, v_align, align_word)?;
+    let mut p = align_unit(c, hud, pos, dim, h_align, v_align, align_word)?;
     p = [p[0] + size2[0], p[1] + size1[1]];
     let row = elem_byte(c, obj, RIDER_OBJ_LAYER);
     set_draw_layer(c, row);
     let elem7 = sx(HUD_RIDER_INDICATOR_ELEMS.wrapping_add(0xfc));
-    let marker_colour = elem_color(c, HUD_GET_ELEM_COLOR, elem7)?;
-    let raw_marker = elem_size(c, elem7)?;
+    let marker_colour = hud_elements::elem_colour_value(c, elem7 as u32);
+    let raw_marker = hud_elements::elem_size_value(c, elem7 as u32, 0);
     let w3 = raw_marker[0] * sc[0];
     let h3 = raw_marker[1] * sc[1];
     let marker_size = [w3, h3];
@@ -1681,8 +1692,8 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     )?;
     p[0] = p[0] + w3;
     let elem8 = sx(HUD_RIDER_INDICATOR_ELEMS.wrapping_add(0x120));
-    let badge_colour = elem_color(c, HUD_GET_ELEM_COLOR, elem8)?;
-    let badge_size = elem_size(c, elem8)?;
+    let badge_colour = hud_elements::elem_colour_value(c, elem8 as u32);
+    let badge_size = hud_elements::elem_size_value(c, elem8 as u32, 0);
     let instance = call(c, BE_LIBRARY_GET_INSTANCE, &[])?;
     let _ = call(c, BE_LIBRARY_GET_INTERFACE, &[instance, 0])?;
     let badge = rd(c, HUD_RIDER_INDICATOR_BADGE as u64, 0);
@@ -1700,7 +1711,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     }
     let h_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_H);
     let v_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_V);
-    p = align(c, hud, pos, dim, h_align, v_align, align_word)?;
+    p = align_unit(c, hud, pos, dim, h_align, v_align, align_word)?;
     let row = elem_byte(c, obj, RIDER_OBJ_LAYER);
     set_draw_layer(c, row);
     let style_arrow = rd(c, slot, 0xec);
@@ -1896,7 +1907,11 @@ pub fn hud_draw_rider_indicator_a(c: &mut Cpu) {
 
 /// This unit's replacements: none yet. The orchestrator installs a candidate only after its
 /// boundary test, its argument audit and the runtime gate pass.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[(
+    0x0021_e1b0,
+    hud_draw_rider_indicator_a,
+    "HUD_DrawRiderIndicator",
+)];
 
 /// Authored adapters, installed by tests only (address, adapter, name).
 #[cfg(test)]
@@ -1911,11 +1926,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         "HUD_DrawWrappedTextW",
     ),
     (0x0021_d9a0, hud_draw_control_hint_a, "HUD_DrawControlHint"),
-    (
-        0x0021_e1b0,
-        hud_draw_rider_indicator_a,
-        "HUD_DrawRiderIndicator",
-    ),
     (
         0x0021_ea00,
         hud_draw_panel_segment_a,
@@ -1961,6 +1971,10 @@ mod tests {
     const VU: u32 = AREA + 0x30; // vf3..vf5 after the run (0x30 bytes)
     const FIND_COUNT: u32 = AREA + 0x60; // line-break calls so far
     const FIND_LIMIT: u32 = AREA + 0x64; // the call after which the text is done
+    /// `MAGIC` when the HUD getters run real code (the typed side calls their cores): the old
+    /// side folds the four getters and runs `HUD_AlignElemPos` for real, so only the alignment
+    /// helpers `0x21e750` / `0x21e7a8` are faked, on both sides.
+    const NATIVE: u32 = AREA + 0x68;
     const HUD: u32 = AREA + 0x1000; // the HUD state object (0x1000 bytes)
     const FONT: u32 = AREA + 0x2000; // two fonts of 0x100 bytes
     const FONT_2: u32 = AREA + 0x2100;
@@ -2359,6 +2373,10 @@ mod tests {
         if target == FONT_MEASURE_TEXT || target == FONT_MEASURE_TEXT_W {
             c.f[0] = nice(h, 7);
         }
+        // The alignment helpers answer a coordinate in `f0`.
+        if target == 0x0021_e750 || target == 0x0021_e7a8 {
+            c.f[0] = nice(h, 5);
+        }
         c.g[V0][0] = value;
         if n == c.bus.read32(UNWIND_AT) {
             c.pc = 0xdead_0000 | n << 4;
@@ -2375,6 +2393,15 @@ mod tests {
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                    }
+                    if c.bus.read32(NATIVE) == MAGIC {
+                        match $address {
+                            0x001e_91a8 | 0x001e_91f8 | 0x001e_9220 | 0x001e_9290 => {
+                                return fakes::fold(c, $old);
+                            }
+                            0x001f_10f8 => return $old(c),
+                            _ => {}
+                        }
                     }
                     fake(c, $address);
                 }
@@ -2500,6 +2527,18 @@ mod tests {
             ssx3_ee::s04::OVERRIDE_001F1338,
             ssx3_ee::s04::f_001f1338__generated,
             0x001f_1338,
+        ),
+        (
+            fake_0021e750,
+            ssx3_ee::s05::OVERRIDE_0021E750,
+            ssx3_ee::s05::f_0021e750__generated,
+            0x0021_e750,
+        ),
+        (
+            fake_0021e7a8,
+            ssx3_ee::s05::OVERRIDE_0021E7A8,
+            ssx3_ee::s05::f_0021e7a8__generated,
+            0x0021_e7a8,
         ),
         (
             fake_0021e7e0,
@@ -3096,11 +3135,36 @@ mod tests {
         hud_draw_control_hint_a,
         192
     );
-    boundary_test!(
-        hud_draw_rider_indicator_boundary,
-        0x0021_e1b0,
-        ssx3_ee::s05::f_0021e1b0__generated,
-        hud_draw_rider_indicator_a,
-        256
-    );
+    /// Against the old body with the HUD getters real: the typed side calls their cores (no
+    /// call, no scratch), the old side runs the four getters folded and `HUD_AlignElemPos`
+    /// for real (its own entry dropped), so the alignment helpers it calls are compared.
+    #[test]
+    fn hud_draw_rider_indicator_boundary() {
+        fn old(c: &mut Cpu) {
+            ssx3_ee::s05::f_0021e1b0__generated(c);
+            store_result(c);
+        }
+        fn typed(c: &mut Cpu) {
+            hud_draw_rider_indicator_a(c);
+            store_result(c);
+        }
+        fn map(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+            if call[0] == 0x001f_10f8 {
+                fakes::Map::Drop(0)
+            } else {
+                fakes::Map::Keep
+            }
+        }
+        fakes::boundary_mapped(
+            old,
+            typed,
+            256,
+            &|c, seed| {
+                setup(c, seed, 0x0021_e1b0);
+                c.bus.write32(NATIVE, MAGIC);
+            },
+            map,
+            &[],
+        );
+    }
 }

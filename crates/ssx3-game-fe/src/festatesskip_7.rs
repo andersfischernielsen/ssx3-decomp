@@ -24,6 +24,22 @@
 //! and its `font_setup` reversed the font shadow-colour/offset copies of 0x1ec9f0..0x1ecab0;
 //! it was withdrawn rather than completed without a bounded boundary fixture.
 //!
+//! n43 update: the getter blockers are gone (owned `hud_elements::elem_*_value`,
+//! `align_elem_position_value`, `text_draw::measure_text_value`, owned `printf`/`wprintf`), but the
+//! function stays HELD. Remaining frontier (counted from the old body, 8542 lines):
+//! - there is no C++ for `onRender2D` (`ovstatehud.cpp` has only `INCLUDE_ASM`) and no Ghidra
+//!   pseudo-C, so the structure (26 item arms, the after-items block 0x1efad4..0x1f07b0, the message
+//!   tail 0x1f07ec..0x1f1068) can only be recovered from the 386 PS2-float operations of the old body;
+//! - about 90 draw calls (`HUD_DrawTextElem` x22, `HUD_DrawSprite` x15, `HUD_DrawTextLerp` x6,
+//!   `FE_FormatMoney` x7, `HUD_DrawMeterBar`, `HUD_DrawPositionPanel`, `HUD_DrawStretchedPanel`,
+//!   `HUD_DrawPipMeter`, `HUD_DrawTime*`, `cOVStateHUD1P_Draw*`, ...) are still register-level and take
+//!   colour/position/size vectors by pointer that the body builds and modifies in its 0x470-byte frame
+//!   (no owned value-taking core exists for any of them);
+//! - 14 virtual calls, `BEI_GetInstance/GetInterface`, `Font_FindLineBreak`, `TrickBuildName`,
+//!   `WScriptMan_GetHudTargetHeight`, `HUD_AlignX/Y`, `HUD_GetElemColorRotated` have no owned result;
+//! - no fixture bounds its 533 branches (HUD modes x rider states x message states x race types).
+//! A blind rewrite without a compiler and fixtures would be unverifiable, so none is authored.
+//!
 //! No typed body is installed here. `TYPED` is empty on purpose and no adapter is authored.
 
 use ssx3_ee_rt::funcs::GuestFn;

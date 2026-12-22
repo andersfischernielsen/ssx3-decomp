@@ -687,20 +687,23 @@ pub fn ps2_graphics_man_set_viewport(
 
 // --- PS2GraphicsMan_GetViewport (0x00376b90). -------------------------------------------------
 
-/// `void* PS2GraphicsMan_GetViewport(out, gm)` (0x376b90): convert display mode `gm+0x10dc`'s
-/// four viewport floats to signed integers and back to floats into `out`; returns `out` whole.
-pub fn ps2_graphics_man_get_viewport(c: &mut Cpu, out_full: u64, this: u32) -> u64 {
-    let out = out_full as u32;
+/// Core of `PS2GraphicsMan_GetViewport`: display mode `gm+0x10dc`'s four viewport floats
+/// (x, y, z, w) converted to signed integers and back to floats.
+pub fn ps2_graphics_man_get_viewport_value(c: &mut Cpu, this: u32) -> [FpuF32; 4] {
     let mode = c.lw(this.wrapping_add(GM_VIEW_DEPTH)) as u32;
     let vp = view_at(this, mode);
     let w = rd32(c, vp.wrapping_add(0xc));
     let x = rd32(c, vp);
     let y = rd32(c, vp.wrapping_add(4));
     let z = rd32(c, vp.wrapping_add(8));
-    let xf = FpuF32::from_i32(FpuF32(x).to_i32());
-    let yf = FpuF32::from_i32(FpuF32(y).to_i32());
-    let zf = FpuF32::from_i32(FpuF32(z).to_i32());
-    let wf = FpuF32::from_i32(FpuF32(w).to_i32());
+    [x, y, z, w].map(|v| FpuF32::from_i32(FpuF32(v).to_i32()))
+}
+
+/// `void* PS2GraphicsMan_GetViewport(out, gm)` (0x376b90): store the viewport core's four floats
+/// into `out`; returns `out` whole.
+pub fn ps2_graphics_man_get_viewport(c: &mut Cpu, out_full: u64, this: u32) -> u64 {
+    let out = out_full as u32;
+    let [xf, yf, zf, wf] = ps2_graphics_man_get_viewport_value(c, this);
     wr32(c, out, xf.0);
     wr32(c, out.wrapping_add(4), yf.0);
     wr32(c, out.wrapping_add(8), zf.0);
@@ -2199,6 +2202,38 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    #[test]
+    fn ps2_graphics_man_get_viewport_value_matches_adapter() {
+        for seed in 0..32u32 {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, seed, 0x0037_6b90);
+            let gfx = OBJ;
+            fill(&mut c, &mut r, gfx, 0x8000 / 4);
+            let out = OBJ2;
+            let mode = seed % 4;
+            c.bus.write32(gfx + GM_VIEW_DEPTH, mode);
+            let vp = view_at(gfx, mode);
+            for i in 0..4u32 {
+                let v = if (seed + i) % 2 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.next_u32()
+                };
+                c.bus.write32(vp.wrapping_add(4 * i), v);
+            }
+            let value = ps2_graphics_man_get_viewport_value(&mut c, gfx);
+            let ret = ps2_graphics_man_get_viewport(&mut c, out as u64, gfx);
+            assert_eq!(ret, out as u64);
+            for (i, f) in value.iter().enumerate() {
+                assert_eq!(
+                    c.bus.read32(out + 4 * i as u32),
+                    f.0,
+                    "seed {seed} lane {i}"
+                );
+            }
+        }
     }
 
     // --- PS2GraphicsMan_GetFov. ---------------------------------------------------------------

@@ -3,6 +3,10 @@
 //! boot movies update (`ssx_BootMoviesUpdate`, left legacy: its tested candidate lives in
 //! `crate::fereal` and is held on dropped argument lanes).
 //!
+//! `cSplashManager_Render` takes the viewport origin from the graphics manager's owned-result
+//! core (`ps2_graphics_man_get_viewport_value`, needs the `ssx3-game-render` dependency), no guest
+//! out-rect.
+//!
 //! Persistent guest layouts (the HUD state, the splash manager, the graphics manager's render
 //! state stack, the rider list, the course markers and the static icon/racer tables) keep their
 //! addresses and field offsets and are reached through named offsets; every temporary is a Rust
@@ -508,6 +512,11 @@ fn remove_crystal(c: &mut Cpu, this: u64, offset: u32, count: u32) {
 /// 640x480 ortho (`0xd0`), PushMatrix (`0xf8`), LoadMatrix (`0x110`, identity 0x4ff1a0), push the
 /// render-state record and apply its masks, render every drop and crystal, pop the record,
 /// PopMatrix (`0x100`) and PopView (`0xb0`). Returns the `v0` the old body leaves.
+///
+/// Typed state (n43): the viewport origin comes from the owned-result core
+/// `ssx3_game_render::particle_3::ps2_graphics_man_get_viewport_value` (virtual slot `0xe0` is
+/// always that getter, see the comment at the call). The camera pair lent to
+/// `splash_render_drop`/`_crystal` stays a lent buffer (their cores take the pointer).
 pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
     if gpw(c, 0x115c) == 0 {
         return Ok(0);
@@ -533,14 +542,12 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
     }
     with_stack(c, 0x20, |c, buffer| {
         renderer_call(c, renderer, 0xa8, &[])?;
-        // GetViewport writes its three floats through a0 (the lent buffer); the receiver is a1.
-        let table = rd(c, renderer, RENDERER_VTABLE) as u32;
-        let delta = c.lh(table.wrapping_add(0xe0));
-        let target = rd(c, table as u64, 0xe4) as u32;
-        let receiver = sx((renderer as u32).wrapping_add(delta as u32));
-        call(c, target, &[sx(buffer), receiver])?;
-        let origin_x = FpuF32(c.lw(buffer) as u32);
-        let origin_y = FpuF32(c.lw(buffer.wrapping_add(4)) as u32);
+        // Virtual slot 0xe0 of the graphics manager is always `PS2GraphicsMan_GetViewport`:
+        // 0x376b90 occurs in exactly one vtable entry of the executable (this-adjust 0), and
+        // `gp+0x2a90` is the one PS2 graphics manager. So call its owned-result core directly
+        // instead of through a guest out-rect.
+        let [origin_x, origin_y, _, _] =
+            ssx3_game_render::particle_3::ps2_graphics_man_get_viewport_value(c, renderer as u32);
         c.sw(buffer.wrapping_add(0x10), origin_x.0 as u64);
         c.sw(buffer.wrapping_add(0x14), origin_y.0 as u64);
         c.f[12] = 0;
@@ -985,7 +992,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         "cOVStateHUD1P_DrawProgressMeterMP",
     ),
     (0x002f_39e0, splash_update_a, "cSplashManager_Update"),
-    (0x002f_3e28, splash_render_a, "cSplashManager_Render"),
 ];
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
@@ -997,6 +1003,7 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cOVStateHUD1P_DrawProgressMeterMP",
     ),
     (0x002f_39e0, splash_update_a, "cSplashManager_Update"),
+    (0x002f_3e28, splash_render_a, "cSplashManager_Render"),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -1315,14 +1322,9 @@ mod tests {
                 ssx3_ee::s12::f_00376b90__generated,
             );
         }
-        log_call(c, GET_VIEWPORT);
-        let out = c.g[A0][0] as u32;
-        let seed = c.bus.read32(SEED);
-        c.bus.write32(out, (10.0 + (seed % 7) as f32).to_bits());
-        c.bus
-            .write32(out.wrapping_add(4), (20.0 + (seed % 5) as f32).to_bits());
-        c.bus
-            .write32(out.wrapping_add(8), (30.0 + (seed % 3) as f32).to_bits());
+        // The typed body calls the owned-result core directly: run the real getter folded, so
+        // both sides do the same work and the RAM diff checks its effects.
+        fakes::fold(c, ssx3_ee::s12::f_00376b90__generated);
     }
 
     fn fake_draw_tri_strip(c: &mut Cpu) {
@@ -1729,6 +1731,20 @@ mod tests {
         c.bus.write32(RENDERER2 + 0xe84, STATE2 + 4);
         fill_random(c, &mut r, STATE2, 0x80);
         c.bus.write32(RENDERER2 + 0x10d8, RVT2);
+        // Display mode and the four view records' viewport floats (view records at +0x6d20,
+        // 0x230 apart), read by the getter's core.
+        c.bus.write32(RENDERER2 + 0x10dc, seed % 4);
+        for mode in 0..4u32 {
+            for lane in 0..4u32 {
+                let bits = match (seed + lane) % 3 {
+                    0 => ((r.next_u32() % 2000) as f32).to_bits(),
+                    1 => ((r.next_u32() % 2000) as f32 * 0.37).to_bits(),
+                    _ => r.next_u32(),
+                };
+                c.bus
+                    .write32(RENDERER2 + 0x6d20 + 0x230 * mode + 4 * lane, bits);
+            }
+        }
         for (slot, target) in [
             (0xa8u32, PUSH_VIEW),
             (0xb0, POP_VIEW),
@@ -1738,7 +1754,9 @@ mod tests {
             (0x100, POP_MATRIX),
             (0x110, LOAD_MATRIX),
         ] {
-            c.bus.write16(RVT2 + slot, ((seed % 4) * 4) as u16);
+            // The getter's slot has this-adjust 0 in the real vtable.
+            let delta = if slot == 0xe0 { 0 } else { (seed % 4) * 4 };
+            c.bus.write16(RVT2 + slot, delta as u16);
             c.bus.write32(RVT2 + slot + 4, target);
         }
         for k in 0..5u32 {

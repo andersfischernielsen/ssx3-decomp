@@ -13,6 +13,7 @@ ssx3-game-animation = { path = "../ssx3-game-animation", default-features = fals
 ssx3-game-camera = { path = "../ssx3-game-camera", default-features = false }
 ssx3-game-input = { path = "../ssx3-game-input", default-features = false }
 ssx3-game-mem = { path = "../ssx3-game-mem", default-features = false }
+ssx3-game-render = { path = "../ssx3-game-render", default-features = false }
 ssx3-game-sys = { path = "../ssx3-game-sys", default-features = false }
 ssx3-game-util = { path = "../ssx3-game-util", default-features = false }
 # The EE function table and slots (the crate root aliases it as `ssx3_ee`).
