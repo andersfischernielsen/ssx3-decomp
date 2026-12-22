@@ -206,6 +206,8 @@ pub struct Inner {
     /// holds.
     arena_buf: Option<wgpu::Buffer>,
     arena_epoch: u64,
+    /// Submits the frames (with a render thread of their own only).
+    submitter: Option<Submitter>,
 }
 
 /// The renderer; clone the handle to read images from another thread.
@@ -387,6 +389,64 @@ fn spawn_depth_thread(
     let _ = shared.depth_thread.set(t.thread().clone());
     tx
 }
+
+/// The renderer's submit thread, one for all its frames: `Queue::submit`
+/// keeps the driver busy for a good part of a frame, and the render thread
+/// builds the next frame meanwhile. Runs what it is handed in order.
+struct Submitter {
+    jobs: std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>,
+    /// One message per job run.
+    done: std::sync::mpsc::Receiver<()>,
+    /// Jobs handed over since the last `wait`.
+    handed: std::cell::Cell<usize>,
+}
+
+impl Submitter {
+    fn spawn() -> Submitter {
+        let (jobs, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("ssx3-gfx-submit".into())
+            .spawn(move || {
+                for job in rx {
+                    job();
+                    let _ = tx.send(());
+                }
+            })
+            .expect("submit thread");
+        Submitter {
+            jobs,
+            done,
+            handed: Default::default(),
+        }
+    }
+
+    fn run(&self, job: impl FnOnce() + Send + 'static) {
+        self.jobs.send(Box::new(job)).expect("submit thread");
+        self.handed.set(self.handed.get() + 1);
+    }
+
+    /// Wait until every job handed over has run. (A job that panics ends the
+    /// thread, and the next `run` or `wait` panics.)
+    fn wait(&self) {
+        for _ in 0..self.handed.take() {
+            self.done.recv().expect("submit thread");
+        }
+    }
+}
+
+/// Submit a frame's commands, timed.
+fn submit(queue: &wgpu::Queue, commands: wgpu::CommandBuffer) -> Option<wgpu::SubmissionIndex> {
+    let t = web_time::Instant::now();
+    let index = queue.submit(std::iter::once(commands));
+    SUBMIT_NS.fetch_add(
+        t.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    index
+}
+
+static SUBMIT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// How often the depth thread looks for a readback the GPU may have
 /// finished since the last submit, and how often it did.
@@ -576,6 +636,7 @@ impl Renderer {
                 arena_buf: None,
                 arena_epoch: u64::MAX,
                 ubuf: None,
+                submitter: None,
             })),
             shared,
         )
@@ -583,13 +644,20 @@ impl Renderer {
 
     /// Render on a thread of its own from now on: frames are rendered while
     /// the game goes on (at most one frame queued; the game waits if the
-    /// renderer falls further behind).
+    /// renderer falls further behind). Later calls do nothing.
     pub fn start_worker(&self) {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(1);
-        *self.1.tx.lock().unwrap() = Some(tx);
+        {
+            let mut running = self.1.tx.lock().unwrap();
+            if running.is_some() {
+                return;
+            }
+            *running = Some(tx);
+        }
         {
             let mut g = self.0.lock().unwrap();
             g.depth_tx = Some(spawn_depth_thread(g.dev.clone(), self.1.clone()));
+            g.submitter = Some(Submitter::spawn());
         }
         let (inner, shared) = (self.0.clone(), self.1.clone());
         std::thread::Builder::new()
@@ -609,8 +677,9 @@ impl Renderer {
             .expect("render thread");
     }
 
-    /// Wait until every frame handed over is rendered (and every frame
-    /// published is handed over: the frame sink's build thread).
+    /// Wait until every frame handed over is rendered and submitted (and
+    /// every frame published is handed over: the frame sink's build thread).
+    /// Takes the renderer's lock: not to be called while holding it.
     pub fn flush(&self) {
         gpu_wait::wait(Site::GfxFlush, || {
             ssx3_ps2::frame_sink::wait_built();
@@ -619,6 +688,7 @@ impl Renderer {
                 p = self.1.idle.wait(p).unwrap();
             }
         });
+        self.0.lock().unwrap().wait_submitted();
     }
 
     /// The image on screen as RGBA8 (GS alpha), read back (after the
@@ -756,10 +826,10 @@ impl ssx3_ps2::frame_sink::FrameSink for Renderer {
         q.drain(..).filter_map(|d| d.1).last()
     }
 
-    /// Frame `frame`'s depth, waiting for the render thread to read it back
-    /// (it does while rendering the frame after it): the light queries then
-    /// see the same depth whatever the threads' timing. Without a render
-    /// thread (the browser), the latest depth instead; after 10 s, none.
+    /// Frame `frame`'s depth for the light queries. With a render thread,
+    /// wait up to 10 s for that frame's (none after that, or if its readback
+    /// was given up: `DEPTH_GIVE_UP`). Without one (the browser), take the
+    /// latest there is.
     fn depth_of(&mut self, frame: u64) -> Option<ssx3_ps2::frame_sink::Depth> {
         if self.1.tx.lock().unwrap().is_none() {
             return self.depth();
@@ -877,6 +947,24 @@ fn menu_fill(gs: &mut gs::Gs, fill: &ssx3_render::direct::Fill, right: f32) {
 }
 
 impl Inner {
+    /// Wait until the frame before is submitted, with what was to follow it
+    /// (`after_submit`). Before any use of the queue: a frame's uploads
+    /// overwrite the buffers of the frame before.
+    fn wait_submitted(&self) {
+        if let Some(s) = &self.submitter {
+            gpu_wait::wait(Site::GfxSubmit, || s.wait());
+        }
+    }
+
+    /// Run `f` once this frame is submitted: on the submit thread, or now
+    /// without one (the frame is submitted already).
+    fn after_submit(&self, f: impl FnOnce() + Send + 'static) {
+        match &self.submitter {
+            Some(s) => s.run(f),
+            None => f(),
+        }
+    }
+
     /// This frame has no depth: hand that over (with the depth thread at
     /// once, else with the next frame's).
     fn post_none(&mut self) {
@@ -1239,6 +1327,7 @@ impl Inner {
         self.depth_parts = [0.0; 3];
         self.pass_counts = [0; 6];
         DEPTH_POLLS.store(0, std::sync::atomic::Ordering::Relaxed);
+        SUBMIT_NS.store(0, std::sync::atomic::Ordering::Relaxed);
         gpu_wait::reset();
     }
 
@@ -1246,9 +1335,10 @@ impl Inner {
     pub fn timing_report(&self) -> String {
         let n = self.timing.0.max(1) as f64;
         let t = &self.timing.1;
+        let submit = SUBMIT_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
         format!(
             "gfx per frame: build {:.2} ms, prepare {:.2} ms, encode+submit {:.2} ms, depth readback {:.2} ms (GPU wait {:.2}, copy {:.2}, buffer {:.2}) ({} frames)",
-            t[0] / n, t[1] / n, t[2] / n, t[3] / n,
+            t[0] / n, t[1] / n, (t[2] + submit) / n, t[3] / n,
             self.depth_parts[0] / n, self.depth_parts[1] / n, self.depth_parts[2] / n, self.timing.0
         ) + &format!(
             "; per frame: {:.1} passes, {:.1} colour snapshots, {:.1} depth snapshots, {:.1} target switches, {:.0} draws, {:.0}% of the frame copied to snapshots",
@@ -1311,11 +1401,11 @@ impl Inner {
         self.render_one(built, mem);
         self.pipes.flush_due();
         if !self.present.is_empty() {
-            *self.shared.present.lock().unwrap() = Some((
-                self.present.clone(),
-                web_time::Instant::now(),
-                built.menu.clone(),
-            ));
+            let (shared, images) = (self.shared.clone(), self.present.clone());
+            let menu = built.menu.clone();
+            self.after_submit(move || {
+                *shared.present.lock().unwrap() = Some((images, web_time::Instant::now(), menu));
+            });
         }
     }
 
@@ -1359,6 +1449,8 @@ impl Inner {
 
     /// Draw the geometry built last (`Build::run`).
     fn draw_built(&mut self, mem: &dyn Mem) {
+        // (Before the targets: new ones are cleared on the queue.)
+        self.wait_submitted();
         let t_built = web_time::Instant::now();
         self.timing.0 += 1;
         let p0 = (self.gs.prims, self.gs.dropped, self.gs.unknown_tex);
@@ -2965,9 +3057,19 @@ impl Inner {
             buf
         });
         self.depth_parts[2] += t_buf.elapsed().as_secs_f64() * 1e3;
-        let sub_idx = self.queue.submit(std::iter::once(enc.finish()));
+        let commands = enc.finish();
+        self.timing.1[2] += t_prepared.elapsed().as_secs_f64() * 1e3;
+        let sub_idx = match &self.submitter {
+            Some(s) => {
+                let queue = self.queue.clone();
+                s.run(move || {
+                    submit(&queue, commands);
+                });
+                None
+            }
+            None => submit(&self.queue, commands),
+        };
         let t_sub = web_time::Instant::now();
-        self.timing.1[2] += (t_sub - t_prepared).as_secs_f64() * 1e3;
         // Hand over the previous frame's depth (none if it had none; a
         // frame without depth still does, and its own none next frame).
         fn finish_depth(this: &mut Inner) {
@@ -3004,12 +3106,15 @@ impl Inner {
             // Frames rendered before the depth thread started left theirs
             // for the next frame to hand over: nothing else does now.
             finish_depth(self);
-            let _ = tx.send(DepthPost::Buf {
+            let post = DepthPost::Buf {
                 buf: buf.clone(),
                 zs: self.zscale,
                 w,
                 h,
                 frame: self.frames_in - 1,
+            };
+            self.after_submit(move || {
+                let _ = tx.send(post);
             });
             self.timing.1[3] += t_sub.elapsed().as_secs_f64() * 1e3;
         } else if let Some(buf) = depth_buf {
@@ -3023,6 +3128,7 @@ impl Inner {
             self.timing.1[3] += t_sub.elapsed().as_secs_f64() * 1e3;
         }
         if let Some(pb) = probe_buf {
+            self.wait_submitted();
             let slice = pb.slice(..);
             slice.map_async(wgpu::MapMode::Read, |_| {});
             wait_gpu(Site::GfxProbe, &self.dev, None);
@@ -3070,6 +3176,7 @@ impl Inner {
     }
 
     fn read_texture(&self, tex: &wgpu::Texture, w: u32, h: u32) -> (u32, u32, Vec<u32>) {
+        self.wait_submitted();
         struct T {
             w: u32,
             h: u32,
@@ -4127,6 +4234,200 @@ mod tests {
             assert_eq!(d.map(|d| d.w), Some(2));
         }
         assert_eq!(gpu_wait::device_waits(), 0);
+    }
+
+    struct NoMem;
+    impl Mem for NoMem {
+        fn qword(&self, _: u32) -> u128 {
+            0
+        }
+    }
+
+    /// The test in the submit thread's place: it runs the jobs one by one.
+    struct Held {
+        jobs: std::sync::mpsc::Receiver<Box<dyn FnOnce() + Send>>,
+        done: std::sync::mpsc::Sender<()>,
+    }
+
+    impl Held {
+        fn run_next(&self) {
+            self.jobs.try_recv().expect("a job")();
+            self.done.send(()).unwrap();
+        }
+    }
+
+    fn held_renderer() -> (Renderer, Held, std::sync::mpsc::Receiver<DepthPost>) {
+        let (dev, queue) = wgpu::Device::noop(&Default::default());
+        let r = Renderer::new(dev, queue);
+        let (tx, jobs) = std::sync::mpsc::channel();
+        let (done, rx) = std::sync::mpsc::channel();
+        let (depth_tx, depth) = std::sync::mpsc::channel();
+        let mut inner = r.0.lock().unwrap();
+        inner.submitter = Some(Submitter {
+            jobs: tx,
+            done: rx,
+            handed: Default::default(),
+        });
+        inner.depth_tx = Some(depth_tx);
+        inner.want_depth = true;
+        drop(inner);
+        (r, Held { jobs, done }, depth)
+    }
+
+    /// Render a `size`² px frame that shows `menu`: its fill is all there is
+    /// to draw (without a menu, nothing).
+    fn render(r: &Renderer, size: u32, menu: Option<&ssx3_render::direct::Menu>) {
+        let mut built = frame::build(&NoMem, 0, &Default::default());
+        built.frame.display.fb_width = size;
+        built.frame.display.fb_height = size;
+        built.menu = menu.cloned();
+        let mut inner = r.0.lock().unwrap();
+        inner.hud_squeeze = 0.5;
+        inner.frames_in += 1;
+        inner.render(&built, &NoMem);
+    }
+
+    fn menu() -> ssx3_render::direct::Menu {
+        ssx3_render::direct::Menu {
+            spread: 0.25,
+            fill: Some(ssx3_render::direct::Fill::COVERED),
+            boxed: Vec::new(),
+            open_left: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn depth_and_image_follow_the_submit() {
+        let (r, held, depth) = held_renderer();
+        // The menu published with the image, if one is.
+        let shown = || {
+            let p = r.1.present.lock().unwrap();
+            p.as_ref().map(|(images, _, menu)| {
+                assert!(!images.is_empty());
+                menu.clone()
+            })
+        };
+        render(&r, 64, Some(&menu()));
+        assert!(depth.try_recv().is_err() && shown().is_none());
+        held.run_next(); // The submit.
+        assert!(depth.try_recv().is_err() && shown().is_none());
+        held.run_next(); // The depth.
+        assert!(matches!(
+            depth.try_recv(),
+            Ok(DepthPost::Buf { frame: 0, .. })
+        ));
+        assert!(shown().is_none());
+        held.run_next(); // The image.
+        assert_eq!(shown(), Some(Some(menu())));
+        // An empty frame has no submit; its image still takes its turn.
+        render(&r, 64, None);
+        assert_eq!(shown(), Some(Some(menu())));
+        held.run_next();
+        assert_eq!(shown(), Some(None));
+        assert!(held.jobs.try_recv().is_err());
+    }
+
+    /// Whether `f` panics because it waits for jobs that will not finish.
+    fn waits_in_vain(f: impl FnOnce()) -> bool {
+        let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) else {
+            return false;
+        };
+        let text = e.downcast_ref::<String>().expect("a message");
+        assert!(text.starts_with("submit thread: RecvError"), "{text}");
+        true
+    }
+
+    fn width(r: &Renderer) -> u32 {
+        let inner = r.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.targets.as_ref().unwrap().w
+    }
+
+    #[test]
+    fn queue_uses_wait_for_the_submit() {
+        // Only the submit has run, and the thread is gone: a wait panics.
+        let use_queue = |f: &dyn Fn(&Renderer)| {
+            let (r, held, _depth) = held_renderer();
+            render(&r, 64, Some(&menu()));
+            held.run_next();
+            let Held { jobs: _jobs, done } = held;
+            drop(done);
+            assert!(waits_in_vain(|| f(&r)));
+            r
+        };
+        // A resize waits before it makes and clears the new targets.
+        let r = use_queue(&|r| render(r, 128, Some(&menu())));
+        assert_eq!(width(&r), 64);
+        use_queue(&|r| drop(r.0.lock().unwrap().read_image()));
+        use_queue(&|r| r.flush());
+    }
+
+    #[test]
+    fn resize_goes_on_after_the_submit() {
+        let (r, held, _depth) = held_renderer();
+        render(&r, 64, Some(&menu()));
+        std::thread::scope(|s| {
+            let resized = s.spawn(|| render(&r, 128, Some(&menu())));
+            for _ in 0..3 {
+                held.run_next(); // The first frame's.
+            }
+            resized.join().unwrap();
+        });
+        assert_eq!(width(&r), 128);
+    }
+
+    #[test]
+    fn pixel_probe_waits_for_the_submit() {
+        // The debug switches are read once: in a process of its own.
+        const PROBE: &str = "SSX3_GFX_PROBE";
+        if std::env::var_os(PROBE).is_some() {
+            let (r, held, _depth) = held_renderer();
+            let Held { jobs: _jobs, done } = held;
+            drop(done);
+            assert!(waits_in_vain(|| render(&r, 64, Some(&menu()))));
+            return;
+        }
+        let name = "tests::pixel_probe_waits_for_the_submit";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(PROBE, "1,1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    #[test]
+    fn second_start_keeps_the_submit_thread() {
+        let (dev, queue) = wgpu::Device::noop(&Default::default());
+        let r = Renderer::new(dev, queue);
+        r.start_worker();
+        let (started, running) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let (log, submitted) = std::sync::mpsc::channel();
+        r.0.lock().unwrap().after_submit(move || {
+            started.send(()).unwrap();
+            held.recv().unwrap();
+            log.send(()).unwrap();
+        });
+        running.recv().unwrap();
+        r.start_worker();
+        {
+            let inner = r.0.lock().unwrap();
+            let s = inner.submitter.as_ref().unwrap();
+            assert_eq!(s.handed.get(), 1);
+            assert!(s.done.try_recv().is_err());
+        }
+        release.send(()).unwrap();
+        r.flush();
+        assert!(submitted.try_recv().is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "submit thread")]
+    fn failed_submit_ends_the_wait() {
+        let s = Submitter::spawn();
+        s.run(|| panic!("a submit that fails"));
+        s.wait();
     }
 
     #[test]
