@@ -13,16 +13,11 @@
 //! renderer's `DrawRotatedSprites` slot (0x003781a0). Floats use [`FpuF32`] in the old
 //! operation order wherever a comparison or a guest value is produced.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee
-//! and passed on to another callee across calls; the old register-level body stays in
-//! `ssx3-game`):
-//!
-//! - `cDynamicSprayFX_UpdateEmitter8` (0x002e1f70): `cDynamicSprayFX_AddRandomVelocity`
-//!   (0x002de398) writes the 16-byte position at `frame+0x00..frame+0x0f`, and the same
-//!   pointer is passed as the position (`a1`) to `DynamicEmitter_SpawnAt` (0x003717c0) in
-//!   the spawn branch (the colour at `frame+0x10..0x1f` and velocity at
-//!   `frame+0x20..0x2f` are typed-filled and lent to the spawn call only). Frontier: the
-//!   AddRandomVelocity-written 16-byte position vector at `frame+0x00..frame+0x0f`.
+//! Typed, awaiting installation (test-only `CANDIDATES`): `cDynamicSprayFX_UpdateEmitter8`
+//! (0x002e1f70). The scatter offset is an owned value
+//! ([`crate::boardwakefx_2::scatter_emit_position_value`]) added to the position in Rust; the
+//! position, the colour (alpha in w) and the velocity it builds are lent, in a one-call
+//! `with_stack` frame, to `DynamicEmitter_SpawnAt` (0x003717c0, still reached by address).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
@@ -31,6 +26,7 @@
 //! incidental `v0` values. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
+use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
@@ -334,7 +330,178 @@ pub fn board_wake_fx_build_trail(c: &mut Cpu, wake: u32, pos: u32, width: FpuF32
     Ok(())
 }
 
-// --- cDynamicSprayFX_UpdateEmitter8 (0x002e1f70) is held out of TYPED (see the module doc). ---
+// --- cDynamicSprayFX_UpdateEmitter8 (0x002e1f70). ----------------------------------------------
+
+/// `DynamicEmitter_SpawnAt(emitter, pos, vel, colour, flag, dt)` (0x003717c0), `dt` in `f12`.
+const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
+
+/// `cDynamicSprayFX` fields the powder-trail update uses.
+const E8_OBJ: u32 = 0x00;
+const E8_LEVEL: u32 = 0x10;
+const E8_EMITTERS: u32 = 0x28;
+const E8_CURVES: u32 = 0x2c;
+const E8_DIR: u32 = 0x30;
+const E8_COLOUR: u32 = 0x90;
+const E8_POS: u32 = 0xa0;
+const E8_ACTIVE: u32 = 0xb0;
+const E8_SPEED: u32 = 0xbc;
+const E8_CFG: u32 = 0xd0;
+/// The emitter slot this update drives (`8 * 0x210`).
+const E8_SLOT: u32 = 0x1080;
+/// `cfg+0x5c`: the level's target.
+const E8_CFG_TARGET: u32 = 0x5c;
+/// Curve-table weights: velocity, direction, speed-scaled direction.
+const E8_CURVE_VEL: u32 = 0x818;
+const E8_CURVE_DIR: u32 = 0x81c;
+const E8_CURVE_DIR_SPEED: u32 = 0x820;
+/// The rider's `+0x6c0` sub-object; slot `+0x10` is the velocity getter.
+const E8_RIDER_VTABLE: u32 = 0x6c0;
+const E8_VT_VELOCITY: u32 = 0x10;
+/// z of the velocity vector the getter returns.
+const E8_VEL_Z: u32 = 0x8;
+
+/// The rider's velocity getter (virtual slot `+0x10` of `rider+0x6c0`): the address of the
+/// velocity vector. The rider and slot are re-read every call.
+fn e8_rider_velocity(c: &mut Cpu, fx: u32) -> R<u32> {
+    let rider = c.bus.read32(fx.wrapping_add(E8_OBJ));
+    let base = rider.wrapping_add(E8_RIDER_VTABLE);
+    let vt = c.bus.read32(base);
+    let (delta, func) = read_slot(c, vt, E8_VT_VELOCITY);
+    let v0 = call_full(c, func, [sx(base.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(v0 as u32)
+}
+
+#[inline]
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.bus.read32(a))
+}
+
+/// `void cDynamicSprayFX_UpdateEmitter8(cDynamicSprayFX* fx)` (0x2e1f70): a spray whose level
+/// fades in toward the configured target (`+0.01` per tick) while the effect is driven and the
+/// target is at least 0.01, and otherwise fades out (`-1/60` per tick, not below 0). The level
+/// drops to 0 at once when, undriven, the rider falls faster than 3333 (velocity z), or when the
+/// speed is below a limit. While fading out with a level left, one particle spawns in slot 8 at
+/// the position plus the scatter offset, alpha `min(1.25 level, 1)` (scaled down while falling),
+/// thrown along the rider's velocity and the direction (weighted by the curve table and the
+/// speed); the position, the colour (alpha in w) and the velocity are lent to the one spawn call
+/// in a scratch frame. Otherwise slot 8 is only kept alive at the position.
+pub fn dynamic_spray_fx_update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
+    let zero = FpuF32::ZERO;
+    let one = FpuF32::ONE;
+    let gp = c.g[GP][0] as u32;
+    let emitters = c.bus.read32(fx.wrapping_add(E8_EMITTERS));
+    let active = c.bus.read32(fx.wrapping_add(E8_ACTIVE));
+    let slot = sx(emitters.wrapping_add(E8_SLOT));
+
+    // Fade the level toward the target (driven) or away from it.
+    let mut target = None;
+    if active != 0 {
+        let cfg = c.bus.read32(fx.wrapping_add(E8_CFG));
+        let threshold = rdf(c, gp.wrapping_sub(0x3a6c));
+        let t = rdf(c, cfg.wrapping_add(E8_CFG_TARGET));
+        if !t.lt(threshold) {
+            target = Some(t);
+        }
+    }
+    let level = rdf(c, fx.wrapping_add(E8_LEVEL));
+    let faded = if let Some(t) = target {
+        let step = rdf(c, gp.wrapping_sub(0x3a64));
+        (level + step).min(t)
+    } else {
+        let fall = rdf(c, gp.wrapping_sub(0x3a68));
+        (level - fall).max(zero)
+    };
+    c.bus.write32(fx.wrapping_add(E8_LEVEL), faded.0);
+
+    // Cut the level when falling fast (undriven) or too slow.
+    let mut cut = false;
+    if active == 0 {
+        let velocity = e8_rider_velocity(c, fx)?;
+        let z = rdf(c, velocity.wrapping_add(E8_VEL_Z));
+        let limit = rdf(c, gp.wrapping_sub(0x3a60));
+        if z.lt(limit) {
+            c.bus.write32(fx.wrapping_add(E8_LEVEL), 0);
+            cut = true;
+        }
+    }
+    if !cut {
+        let limit = rdf(c, gp.wrapping_sub(0x3a5c));
+        let speed = rdf(c, fx.wrapping_add(E8_SPEED));
+        if speed.lt(limit) {
+            c.bus.write32(fx.wrapping_add(E8_LEVEL), 0);
+        }
+    }
+    let pos = rdq(c, fx.wrapping_add(E8_POS));
+
+    // Spawn only while fading out with a level left.
+    let spawn_level = if target.is_none() {
+        let level = rdf(c, fx.wrapping_add(E8_LEVEL));
+        zero.lt(level).then_some(level)
+    } else {
+        None
+    };
+    let Some(level) = spawn_level else {
+        let dt = rdf(c, gp.wrapping_sub(0x3a50));
+        c.f[12] = dt.0;
+        call_full(
+            c,
+            DYNAMIC_EMITTER_SPAWN_AT,
+            [slot, sx(fx.wrapping_add(E8_POS)), 0, 0, 0, 0, 0, 0],
+        )?;
+        return Ok(());
+    };
+
+    with_stack(c, 0xf0, |c, base| {
+        // alpha = clamp(1.25 level, 0, 1), scaled down while falling.
+        let raw = level * FpuF32(0x3fa0_0000);
+        let mut alpha = if zero.le(raw) { raw.min(one) } else { zero };
+        let velocity = e8_rider_velocity(c, fx)?;
+        if rdf(c, velocity.wrapping_add(E8_VEL_Z)).lt(zero) {
+            let velocity = e8_rider_velocity(c, fx)?;
+            let k = rdf(c, gp.wrapping_sub(0x3a58));
+            let ramp = (rdf(c, velocity.wrapping_add(E8_VEL_Z)) + k).div(k);
+            let ramp = if zero.le(ramp) { ramp.min(one) } else { zero };
+            alpha = alpha * ramp;
+        }
+        let mut colour = rdq(c, fx.wrapping_add(E8_COLOUR));
+        colour[3] = VuF32(alpha.0);
+
+        // velocity = trail * curve[0x818] + dir * curve[0x81c] + (dir * curve[0x820]) * speed.
+        let trail = e8_rider_velocity(c, fx)?;
+        let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
+        let w_vel = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_VEL)));
+        let along = vscale(rdq(c, trail), w_vel);
+        let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
+        let w_dir = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR)));
+        let sum = vadd(along, vscale(rdq(c, fx.wrapping_add(E8_DIR)), w_dir));
+        let curves = c.bus.read32(fx.wrapping_add(E8_CURVES));
+        let w_fast = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR_SPEED)));
+        let dir_fast = vscale(rdq(c, fx.wrapping_add(E8_DIR)), w_fast);
+        let speed = VuF32(c.bus.read32(fx.wrapping_add(E8_SPEED)));
+        let vel = vadd(sum, vscale(dir_fast, speed));
+
+        let pos = scatter_emit_position_value(c, fx, pos).pos;
+        wrq(c, base, pos);
+        wrq(c, base.wrapping_add(0x10), colour);
+        wrq(c, base.wrapping_add(0x20), vel);
+        c.f[12] = c.bus.read32(gp.wrapping_sub(0x3a54));
+        call_full(
+            c,
+            DYNAMIC_EMITTER_SPAWN_AT,
+            [
+                slot,
+                sx(base),
+                sx(base.wrapping_add(0x20)),
+                sx(base.wrapping_add(0x10)),
+                1,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        Ok(())
+    })
+}
 
 // --- LensFX_DrawFlareQuad (0x002e2868). --------------------------------------------------------
 
@@ -496,6 +663,17 @@ fn a_lens_fx_draw_flare_quad(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+pub fn a_dynamic_spray_fx_update_emitter8(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dynamic_spray_fx_update_emitter8(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+/// Authored adapters, installed by tests only (address, adapter, name); the orchestrator moves
+/// them to `TYPED` after the boundary tests pass.
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -507,6 +685,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002e_2868,
         a_lens_fx_draw_flare_quad,
         "LensFX_DrawFlareQuad",
+    ),
+    (
+        0x002e_1f70,
+        a_dynamic_spray_fx_update_emitter8,
+        "cDynamicSprayFX_UpdateEmitter8",
     ),
 ];
 
@@ -549,6 +732,10 @@ mod tests {
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
+    }
+
+    fn put64(c: &mut Cpu, a: u32, v: u64) {
+        c.bus.write64(a, v);
     }
 
     fn put16(c: &mut Cpu, a: u32, v: u16) {
@@ -833,6 +1020,241 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+        });
+    }
+    // --- cDynamicSprayFX_UpdateEmitter8. -------------------------------------------------------
+    // The old body runs for real; `DynamicEmitter_SpawnAt` and the rider's velocity getter are
+    // gated fakes (the spawn fake journals its lanes and the three vectors it is lent; the
+    // getter rewrites the fx position, colour, direction, speed and curve pointer differently on
+    // every call, so a value read before or after a call shows up), and `scatterEmitPosition`
+    // runs its real generated body folded into the old side's trace.
+    // Branches: driven with target < 0.01 (fade out) and >= 0.01 (fade in, no spawn); undriven
+    // and the rider falling below the cut limit (level zeroed, getter z) and not; speed below
+    // the limit (level zeroed) and not; spawn with the level fading out to zero (no spawn: idle
+    // call) and left (spawn); alpha raw below zero / in range / above one; falling (z < 0: second
+    // getter, ramp below zero, in range, above one) and not; signed v-table delta (-0x6c0,
+    // -0x700); getter unwind (each of the three getter sites through the seed) and spawn unwind;
+    // high words in `fx`.
+
+    const E_FX: u32 = F + 0x2_0000;
+    const E_OBJ: u32 = F + 0x2_1000;
+    const E_CFG: u32 = F + 0x2_2000;
+    const E_CURVE: u32 = F + 0x2_3000;
+    const E_CURVE2: u32 = F + 0x2_4000;
+    const E_EM: u32 = F + 0x2_5000;
+    const E_VT: u32 = F + 0x2_6000;
+    const E_TRAIL: u32 = F + 0x2_7000;
+    const E_CTL: u32 = F + 0x2_8000;
+    const E_LOG: u32 = F + 0x2_8100;
+    const E_CTL_RET: u32 = 0x00;
+    const E_CTL_SPAWN_UNWIND: u32 = 0x08;
+    const E_CTL_VEL_UNWIND_AT: u32 = 0x0c;
+    const E_CTL_CALLS: u32 = 0x10;
+    const GET_VELOCITY: u32 = 0x0014_0910;
+
+    fn uf(r: &mut Rng, lo: f32, hi: f32) -> u32 {
+        let u = r.next_u32() as f32 / u32::MAX as f32;
+        (lo + (hi - lo) * u).to_bits()
+    }
+
+    fn put_uvec(c: &mut Cpu, r: &mut Rng, a: u32, lo: f32, hi: f32) {
+        let v = [uf(r, lo, hi), uf(r, lo, hi), uf(r, lo, hi), uf(r, lo, hi)];
+        put_vec(c, a, v);
+    }
+
+    fn fake_spawn_at(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_spawn_at),
+                ssx3_ee::s12::f_003717c0__generated,
+            );
+        }
+        c.bus.write64(E_LOG, c.g[A0][0]);
+        c.bus.write64(E_LOG + 0x08, c.g[T0][0]);
+        c.bus.write32(E_LOG + 0x10, c.f[12]);
+        for (r, off) in [(A1, 0x20u32), (A2, 0x30), (A3, 0x40)] {
+            let ptr = c.g[r][0] as u32;
+            for w in 0..4u32 {
+                let v = if ptr == 0 {
+                    0
+                } else {
+                    c.bus.read32(ptr.wrapping_add(4 * w))
+                };
+                c.bus.write32(E_LOG + off + 4 * w, v);
+            }
+        }
+        c.g[V0][0] = c.bus.read64(E_CTL + E_CTL_RET);
+        if c.bus.read32(E_CTL + E_CTL_SPAWN_UNWIND) != 0 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn fake_get_velocity(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_get_velocity),
+                ssx3_ee::s01::f_00140910__generated,
+            );
+        }
+        let n = c.bus.read32(E_CTL + E_CTL_CALLS);
+        put32(c, E_CTL + E_CTL_CALLS, n + 1);
+        c.bus.write64(E_LOG + 0x60 + 8 * n.min(7), c.g[A0][0]);
+        // Rewrite what the caller may have read before this call.
+        let k = 0x3f80_0000u32 + 0x1_0000 * (n + 1);
+        put32(c, E_FX + 0xa0, k);
+        put32(c, E_FX + 0x90, k ^ 1);
+        put32(c, E_FX + 0x30, k ^ 2);
+        put32(c, E_FX + 0xbc, (0x3f00_0000u32 + 0x1_0000 * n) ^ 4);
+        put32(c, E_FX + 0x2c, if n % 2 == 0 { E_CURVE2 } else { E_CURVE });
+        c.g[V0][0] = sx(E_TRAIL);
+        if c.bus.read32(E_CTL + E_CTL_VEL_UNWIND_AT) == n + 1 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    /// The real scatter, folded: its calls and its subtree stay out of the old side's trace.
+    fn fake_scatter_fold(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_scatter_fold),
+                ssx3_ee::s09::f_002de398__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s09::f_002de398__generated)
+    }
+
+    fn arm_emitter8(c: &mut Cpu) {
+        use std::ptr::addr_of_mut;
+        hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
+            fake_spawn_at,
+            prev_cell(fake_spawn_at),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
+            fake_get_velocity,
+            prev_cell(fake_get_velocity),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DE398),
+            fake_scatter_fold,
+            prev_cell(fake_scatter_fold),
+        );
+        put32(c, GATE, MAGIC);
+    }
+
+    fn old_emitter8(c: &mut Cpu) {
+        ssx3_ee::s09::f_002e1f70__generated(c);
+    }
+
+    fn new_emitter8(c: &mut Cpu) {
+        a_dynamic_spray_fx_update_emitter8(c);
+    }
+
+    #[test]
+    fn dynamic_spray_fx_update_emitter8_boundary() {
+        fakes::boundary(old_emitter8, new_emitter8, 288, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002e_1f70, 0);
+            c.pc = 0x002e_1f70;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            let gp = GAME_GP;
+            for a in 0..0x40u32 {
+                put32(c, E_CTL + 4 * a, 0);
+                put32(c, E_LOG + 4 * a, 0);
+            }
+            put64(c, E_CTL + E_CTL_RET, full64(&mut r));
+            put32(c, E_CTL + E_CTL_SPAWN_UNWIND, (seed % 19 == 0) as u32);
+            put32(
+                c,
+                E_CTL + E_CTL_VEL_UNWIND_AT,
+                if seed % 23 == 0 {
+                    1 + (seed / 23) % 3
+                } else {
+                    0
+                },
+            );
+            fill(c, &mut r, E_FX, 0x200 / 4);
+            fill(c, &mut r, E_OBJ, 0x900 / 4);
+            fill(c, &mut r, E_CFG, 0x100 / 4);
+            fill(c, &mut r, E_CURVE, 0x900 / 4);
+            fill(c, &mut r, E_CURVE2, 0x900 / 4);
+            fill(c, &mut r, E_EM, 0x1400 / 4);
+            put_uvec(c, &mut r, E_TRAIL, -50.0, 50.0);
+            for base in [E_CURVE, E_CURVE2] {
+                for off in [0x818u32, 0x81c, 0x820] {
+                    put32(c, base + off, uf(&mut r, -3.0, 3.0));
+                }
+            }
+            let delta: i16 = if seed % 5 == 0 { -0x700 } else { -0x6c0 };
+            c.bus.write16(E_VT + 0x10, delta as u16);
+            put32(c, E_VT + 0x14, GET_VELOCITY);
+            put32(c, E_OBJ + 0x6c0, E_VT);
+
+            // Branch categories.
+            let driven = seed % 3 == 0;
+            let target = if seed % 6 == 0 { 0.001f32 } else { 0.5 };
+            let level = match seed % 5 {
+                0 => 0.001f32,
+                1 => 0.9,
+                2 => 0.4,
+                3 => 0.0,
+                _ => 2.0,
+            };
+            // z of the getter's vector: below / above the cut limit and the zero line.
+            let z = match (seed / 4) % 4 {
+                0 => -5000.0f32,
+                1 => -1000.0,
+                2 => -10.0,
+                _ => 10.0,
+            };
+            put32(c, E_TRAIL + 8, z.to_bits());
+            put32(c, E_FX + 0x00, E_OBJ);
+            put32(c, E_FX + 0x10, level.to_bits());
+            put32(c, E_FX + 0x28, E_EM);
+            put32(c, E_FX + 0x2c, E_CURVE);
+            put32(c, E_FX + 0xb0, driven as u32 * (1 + r.next_u32() % 4));
+            put32(c, E_FX + 0xd0, E_CFG);
+            put32(c, E_CFG + 0x5c, target.to_bits());
+            put32(
+                c,
+                E_FX + 0xbc,
+                if seed % 7 == 0 { 100.0f32 } else { 800.0 }.to_bits(),
+            );
+            for off in [0x30u32, 0x90, 0xa0] {
+                put_uvec(c, &mut r, E_FX + off, -2.0, 2.0);
+            }
+            // The scatter sources and the random state.
+            for off in [0x40u32, 0x50] {
+                put_uvec(c, &mut r, E_FX + off, -2.0, 2.0);
+            }
+            put32(c, E_FX + 0x12c, uf(&mut r, -1.0, 1.0));
+            put32(c, gp.wrapping_add(0xa0c), r.next_u32());
+            for (off, v) in [
+                (0x3a6cu32, 0.01f32),
+                (0x3a64, 0.01),
+                (0x3a68, 1.0 / 60.0),
+                (0x3a60, -3333.33),
+                (0x3a5c, 400.0),
+                (0x3a58, 3333.33),
+                (0x3a54, 1.0 / 50.0),
+                (0x3a50, 1.0 / 40.0),
+            ] {
+                put32(c, gp.wrapping_sub(off), v.to_bits());
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | E_FX as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+            arm_emitter8(c);
         });
     }
 }

@@ -17,18 +17,13 @@
 //! `sub.s`/`div.s`/`mul.s`/`c.le.s` chain is on [`FpuF32`] with the real 0.8 and 1.25 constants
 //! (the fixture seeds 0.8 at `gp-0x3be8` for the generated twin).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee across calls; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `cDynamicSprayFX_UpdateEmitter3` (0x002dfe88): `cDynamicSprayFX_scatterEmitPosition`
-//!   (0x002de398) writes the 16-byte emit position at `frame+0x00..0x0f`, and the same pointer is
-//!   passed as the position (`a1`) to `cDynamicColourEmitter_update` (0x003717c0) in the emit
-//!   branch. Frontier: the scatter-written 16-byte position vector at `frame+0x00..0x0f` (the
-//!   velocity vector at `frame+0x20..0x2f` is typed-filled and lent to the update only).
-//! - `cDynamicSprayFX_UpdateEmitter0` (0x002e0ee8): `cDynamicSprayFX_scatterEmitPosition`
-//!   (0x002de398) writes the 16-byte emit position at `frame+0x00..0x0f`, and the same pointer is
-//!   passed as the position (`a1`) to `cDynamicColourEmitter_update` (0x003717c0) in the emit
-//!   branch. Frontier: the scatter-written 16-byte position vector at `frame+0x00..0x0f`.
+//! Typed, awaiting installation (test-only `CANDIDATES`): `cDynamicSprayFX_UpdateEmitter0`
+//! (0x002e0ee8) and `cDynamicSprayFX_UpdateEmitter3` (0x002dfe88). The scatter offset is no longer a
+//! guest out-value: [`scatter_emit_position_value`] returns it as an owned vector, the emitters
+//! add it in Rust, and the position and velocity they build are lent, in a one-call `with_stack`
+//! frame, to `DynamicEmitter_SpawnAt` (0x003717c0, still reached by address). The register
+//! adapter `scatterEmitPosition` keeps its guest out pointer (a fixture aliases it with the
+//! sources and the random-state block, which a value core cannot reproduce).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
 //! VU0/FPU register and condition-bit leftovers, the old stack temporaries (the state copies are
@@ -340,6 +335,380 @@ pub fn scatter_emit_position(c: &mut Cpu, this: u32, out: u32) {
     c.g[V1][0] = sx(scale2.0);
 }
 
+/// The result of [`scatter_emit_position_value`] besides the position.
+///
+/// The old body leaves the scaled second vector in `v0` (`lq 2, sp+0x10`) and the sign-extended
+/// scale in `v1` (`mfc1 3, f0`); the register adapter keeps those, typed callers ignore them.
+pub struct Scatter {
+    /// `start` plus the two random vectors.
+    pub pos: V4,
+}
+
+/// `scatterEmitPosition` as an owned value: `start` plus a random vector along `self+0x50` (scaled
+/// by the lean side and a random spread) plus one along `self+0x40` (scaled by `rand * 20 - 10`),
+/// each advancing the GP random state. The register adapter
+/// ([`a_dynamic_spray_fx_add_random_velocity`]) keeps its guest out pointer (and its aliasing
+/// behaviour); the spray emitters call this with the position they built in Rust.
+pub fn scatter_emit_position_value(c: &mut Cpu, this: u32, start: V4) -> Scatter {
+    let gp = c.g[GP][0] as u32;
+    let state_at = gp.wrapping_add(GP_RANDOM_STATE);
+    let state0 = c.lw(state_at) as u32;
+    let bias = FpuF32(c.lw(this.wrapping_add(FX_LEAN_SIDE)) as u32);
+
+    let next1 = lcg(state0);
+    let v55 = FpuF32(0x425c_0000);
+    let spread = (FpuF32::ONE - bias.abs()) * v55;
+    let lo = -spread;
+    let biased = bias * v55;
+    c.sw(state_at, next1 as u64);
+    let rand0 = FpuF32(next1) - FpuF32::ONE;
+    let mid = lo + (spread - lo) * rand0;
+    let scale1 = biased + mid;
+    let forward = rdq(c, this.wrapping_add(FX_BOARD_FORWARD));
+    let pos = vadd(start, vscale(forward, VuF32(scale1.0)));
+
+    let state1 = c.lw(state_at) as u32;
+    let next2 = lcg(state1);
+    c.sw(state_at, next2 as u64);
+    let rand1 = FpuF32(next2) - FpuF32::ONE;
+    let scale2 = rand1 * FpuF32(0x41a0_0000) + FpuF32(0xc120_0000);
+    let side = rdq(c, this.wrapping_add(FX_BOARD_SIDE));
+    Scatter {
+        pos: vadd(pos, vscale(side, VuF32(scale2.0))),
+    }
+}
+
+/// One step of the GP random state: a float in [1, 2) as bits.
+#[inline]
+fn lcg(s: u32) -> u32 {
+    (s.wrapping_mul(0x0001_8fcd).wrapping_add(0x00e9_507c) & 0x007f_ffff) | 0x3f80_0000
+}
+
+// --- Spray emitters 0 and 3 (shared pieces). ---------------------------------------------------
+
+/// `DynamicEmitter_SpawnAt(emitter, pos, vel, colour, flag, dt)` (0x003717c0), `dt` in `f12`.
+const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
+
+/// More `cDynamicSprayFX` fields the emitter updates read.
+const FX_DIR: u32 = 0x30;
+const FX_POS: u32 = 0xa0;
+/// Emitter 0: non-zero when the spray has its dynamic emitter. Emitter 3: the spawn interval timer.
+const FX_B0: u32 = 0xb0;
+const FX_B4: u32 = 0xb4;
+const FX_B8: u32 = 0xb8;
+const FX_SPEED: u32 = 0xbc;
+const FX_FORWARD_C0: u32 = 0xc0;
+const FX_CFG: u32 = 0xd0;
+/// The emitter-3 slot inside the emitter block (`emitters + 0x630`).
+const EMITTER3_SLOT: u32 = 0x630;
+
+/// Curve-table (`self+0x2c`) words the emitters scale their velocity terms by.
+const CURVE_D8: u32 = 0xd8;
+const CURVE_DC: u32 = 0xdc;
+const CURVE_E0: u32 = 0xe0;
+const CURVE_390: u32 = 0x390;
+const CURVE_394: u32 = 0x394;
+const CURVE_398: u32 = 0x398;
+const CURVE_39C: u32 = 0x39c;
+
+/// Rider fields.
+const RIDER_EDGE_214: u32 = 0x214;
+const RIDER_UP: u32 = 0x370;
+const RIDER_AXIS: u32 = 0x3b0;
+const RIDER_VTABLE: u32 = 0x6c0;
+/// `{i16 delta; i16; u32 fn}` slot `+0x10` of the rider's `+0x6c0` sub-object: the trail point.
+const RIDER_VT_TRAIL: u32 = 0x10;
+/// The rider's spray flag chain `rider+0x88c -> +0xa0`.
+const RIDER_FLAG_PTR: u32 = 0x88c;
+const FLAG_WORD: u32 = 0xa0;
+
+/// Spray config: emitter 0 enable word, emitter 3 spawn-interval limit.
+const CFG_ENABLE_58: u32 = 0x58;
+const CFG_LIMIT_6C: u32 = 0x6c;
+
+#[inline]
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.bus.read32(a))
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
+/// so an unwound callee leaves the frame open as the old body did.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0] as u32;
+    let base = old.wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let result = f(c, base);
+    if result.is_ok() {
+        c.g[SP][0] = sx(base.wrapping_add(bytes));
+    }
+    result
+}
+
+/// VU0 four-lane dot product: componentwise products, then the x-lane FMAC
+/// `((p.x + p.y) + p.z) + p.w` in the old operation order.
+fn vu_dot(a: V4, b: V4) -> FpuF32 {
+    let mut p = [VuF32::ZERO; 4];
+    for l in 0..4 {
+        p[l] = a[l] * b[l];
+    }
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    let acc = VuF32::madd(acc, VuF32::ONE, p[3]);
+    FpuF32(acc.0)
+}
+
+/// The old `vopmula`/`vopmsub` cross product with the w lane cleared: `a x b`, `w = 0`.
+fn vu_cross(a: V4, b: V4) -> V4 {
+    let x = VuF32::msub(a[1] * b[2], b[1], a[2]);
+    let y = VuF32::msub(a[2] * b[0], b[2], a[0]);
+    let z = VuF32::msub(a[0] * b[1], b[0], a[1]);
+    [x, y, z, VuF32::ZERO]
+}
+
+/// The rider's trail-point getter (virtual slot `+0x10` of `rider+0x6c0`): the address of the
+/// trail vector. The slot is re-read from the rider every call.
+fn rider_trail_point(c: &mut Cpu, fx: u32) -> R<u32> {
+    let rider = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
+    let base = rider.wrapping_add(RIDER_VTABLE);
+    let vt = c.lw(base) as u32;
+    let delta = c.lh(vt.wrapping_add(RIDER_VT_TRAIL)) as u32;
+    let target = c.lw(vt.wrapping_add(RIDER_VT_TRAIL + 4)) as u32;
+    let v0 = call_full(
+        c,
+        target,
+        [sx(base.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(v0 as u32)
+}
+
+/// Spawn through `DynamicEmitter_SpawnAt` with the idle arguments (no velocity, no colour).
+fn spawn_idle(c: &mut Cpu, emitter: u64, fx: u32, dt: FpuF32) -> R<()> {
+    c.f[12] = dt.0;
+    call_full(
+        c,
+        DYNAMIC_EMITTER_SPAWN_AT,
+        [emitter, sx(fx.wrapping_add(FX_POS)), 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
+// --- cDynamicSprayFX_UpdateEmitter0 (0x002e0ee8). ----------------------------------------------
+
+/// `void cDynamicSprayFX_UpdateEmitter0(SprayFX* fx)` (0x2e0ee8): when the spray has an emitter
+/// (`fx+0xb0`), is faster than the speed limit, its config enables it (`cfg+0x58`) and the rider's
+/// flag word (`rider+0x88c -> +0xa0`) is clear, spawn one particle: the position is
+/// `fx.pos + fx.dir * 15` plus the scatter offset, the velocity is the rider's trail point times
+/// curve `+0xd8` plus the rider's up vector times `+0xdc` plus (up times `+0xe0`) times the speed,
+/// passed with the colour `fx+0x90` and flag 1; otherwise keep the emitter alive at `fx.pos`.
+/// The position and velocity are lent to the one spawn call in a scratch frame.
+pub fn dynamic_spray_fx_update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let rider = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
+    let has_emitter = c.lw(fx.wrapping_add(FX_B0)) as u32 != 0;
+    let emitter = c.lw(fx.wrapping_add(FX_EMITTERS));
+    let flag_ptr = c.lw(rider.wrapping_add(RIDER_FLAG_PTR)) as u32;
+    let flag = c.lw(flag_ptr.wrapping_add(FLAG_WORD)) as u32;
+
+    let mut spawn = false;
+    if has_emitter {
+        let limit = rdf(c, gp.wrapping_sub(0x3afc));
+        let speed = rdf(c, fx.wrapping_add(FX_SPEED));
+        if limit.lt(speed) {
+            let cfg = c.lw(fx.wrapping_add(FX_CFG)) as u32;
+            let enabled = c.lw(cfg.wrapping_add(CFG_ENABLE_58)) as u32 != 0;
+            spawn = enabled && flag == 0;
+        }
+    }
+    if !spawn {
+        let dt = rdf(c, gp.wrapping_sub(0x3af4));
+        return spawn_idle(c, emitter, fx, dt);
+    }
+
+    with_stack(c, 0xb0, |c, base| {
+        let dir = rdq(c, fx.wrapping_add(FX_DIR));
+        let start = vadd(
+            rdq(c, fx.wrapping_add(FX_POS)),
+            vscale(dir, VuF32(0x4170_0000)),
+        );
+        let pos = scatter_emit_position_value(c, fx, start).pos;
+
+        let trail = rider_trail_point(c, fx)?;
+        let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
+        let d8 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_D8)));
+        let trail_v = vscale(rdq(c, trail), d8);
+        let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
+        let dc = VuF32(c.bus.read32(curves.wrapping_add(CURVE_DC)));
+        let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
+        let up_dc = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), dc);
+        let sum = vadd(trail_v, up_dc);
+        let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
+        let e0 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_E0)));
+        let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
+        let up_e0 = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), e0);
+        let speed = VuF32(c.bus.read32(fx.wrapping_add(FX_SPEED)));
+        let vel = vadd(sum, vscale(up_e0, speed));
+
+        wrq(c, base, pos);
+        wrq(c, base.wrapping_add(0x10), vel);
+        c.f[12] = c.bus.read32(gp.wrapping_sub(0x3af8));
+        call_full(
+            c,
+            DYNAMIC_EMITTER_SPAWN_AT,
+            [
+                emitter,
+                sx(base),
+                sx(base.wrapping_add(0x10)),
+                sx(fx.wrapping_add(FX_COLOUR)),
+                1,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+// --- cDynamicSprayFX_UpdateEmitter3 (0x002dfe88). ----------------------------------------------
+
+/// `void cDynamicSprayFX_UpdateEmitter3(cDynamicSprayFX* fx)` (0x002dfe88): with the interval
+/// timer (`fx+0xb0`) set, advance the GP random state and, when the draw is below `cfg+0x6c`,
+/// spawn one carve-spray particle in emitter slot `emitters + 0x630`: the position is
+/// `fx.pos + fx.dir * 15` plus the scatter offset, the spawn flag comes from a second draw against
+/// the product of an alignment ramp (rider axis . `fx+0xc0`), an edge ramp (rider `+0x214`,
+/// `fx+0xb4`), a speed ramp (`fx+0xb8`) and the curve literals; the velocity is the trail point
+/// times curve `+0x390` plus the rider's up vector times `+0x394` plus (up times `+0x398`) times
+/// the speed plus (the side vector, forward x up flipped by `fx+0xb4 < 0`) times `+0x39c` times
+/// the speed. Otherwise the emitter is only kept alive at `fx.pos`. The position and velocity are
+/// lent to the one spawn call in a scratch frame.
+pub fn dynamic_spray_update_emitter3(c: &mut Cpu, fx: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let emitters = c.lw(fx.wrapping_add(FX_EMITTERS)) as u32;
+    let timer = c.lw(fx.wrapping_add(FX_B0)) as u32;
+    let slot = sx(emitters.wrapping_add(EMITTER3_SLOT));
+    if timer != 0 {
+        let state_at = gp.wrapping_add(GP_RANDOM_STATE);
+        let state0 = c.lw(state_at) as u32;
+        let cfg = c.lw(fx.wrapping_add(FX_CFG)) as u32;
+        let limit = rdf(c, cfg.wrapping_add(CFG_LIMIT_6C));
+        let state1 = lcg(state0);
+        c.sw(state_at, state1 as u64);
+        let draw = FpuF32(state1) - FpuF32::ONE;
+        if draw.lt(limit) {
+            return emitter3_spawn(c, gp, fx, slot);
+        }
+    }
+    let dt = rdf(c, gp.wrapping_sub(0x3b64));
+    spawn_idle(c, slot, fx, dt)
+}
+
+/// The spawn branch of [`dynamic_spray_update_emitter3`].
+fn emitter3_spawn(c: &mut Cpu, gp: u32, fx: u32, slot: u64) -> R<()> {
+    with_stack(c, 0x110, |c, base| {
+        let one = FpuF32::ONE;
+        let zero = FpuF32::ZERO;
+        let dir = rdq(c, fx.wrapping_add(FX_DIR));
+        let start = vadd(
+            rdq(c, fx.wrapping_add(FX_POS)),
+            vscale(dir, VuF32(0x4170_0000)),
+        );
+        let pos = scatter_emit_position_value(c, fx, start).pos;
+
+        // f6 = min(|axis . forward| * 1.5, 1): the alignment ramp.
+        let rider = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
+        let axis = rdq(c, rider.wrapping_add(RIDER_AXIS));
+        let forward_c0 = rdq(c, fx.wrapping_add(FX_FORWARD_C0));
+        let aligned = vu_dot(axis, forward_c0).abs() * FpuF32(0x3fc0_0000);
+        let f6 = if aligned.lt(one) { aligned } else { one };
+
+        // The spawn-interval ramps.
+        let l2 = rdf(c, gp.wrapping_sub(0x3b7c));
+        let l3 = rdf(c, gp.wrapping_sub(0x3b78));
+        let edge = (rdf(c, rider.wrapping_add(RIDER_EDGE_214)).abs() - l2) * FpuF32(0x4040_0000);
+        let l4 = rdf(c, gp.wrapping_sub(0x3b74));
+        let lean = (rdf(c, fx.wrapping_add(FX_B4)).abs() - l3) * l4;
+        let edge_ramp = if zero.le(edge) { edge.min(one) } else { zero };
+        let sum = lean + f6;
+        let l5 = rdf(c, gp.wrapping_sub(0x3b70));
+        let scaled = edge_ramp * l5;
+        let sum_ramp = if zero.le(sum) { sum.min(one) } else { zero };
+        let mut chance = if scaled.lt(sum_ramp) {
+            if zero.le(sum) {
+                sum.min(one)
+            } else {
+                zero
+            }
+        } else {
+            scaled
+        };
+        let l6 = rdf(c, gp.wrapping_sub(0x3b6c));
+        let speed_ramp = (rdf(c, fx.wrapping_add(FX_B8)) * l6 - FpuF32(0x41a0_0000))
+            * rdf(c, gp.wrapping_sub(0x3b68));
+        let speed_ramp = if zero.le(speed_ramp) {
+            speed_ramp.min(one)
+        } else {
+            zero
+        };
+        chance = chance * speed_ramp;
+
+        // The second draw decides the spawn flag (passed on as `t0`).
+        let state_at = gp.wrapping_add(GP_RANDOM_STATE);
+        let state = lcg(c.lw(state_at) as u32);
+        c.sw(state_at, state as u64);
+        let flag = (FpuF32(state) - one).lt(chance) as u64;
+
+        // The side vector: forward x up, flipped for a negative `fx+0xb4`.
+        let forward = rdq(c, fx.wrapping_add(FX_BOARD_FORWARD));
+        let up = rdq(c, rider.wrapping_add(RIDER_UP));
+        let cross = vu_cross(forward, up);
+        let side = if rdf(c, fx.wrapping_add(FX_B4)).lt(zero) {
+            vscale(cross, VuF32(0xbf80_0000))
+        } else {
+            cross
+        };
+
+        let trail = rider_trail_point(c, fx)?;
+        let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
+        let s390 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_390)));
+        let trail_v = vscale(rdq(c, trail), s390);
+        let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
+        let s394 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_394)));
+        let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
+        let up394 = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), s394);
+        let sum1 = vadd(trail_v, up394);
+        let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
+        let s398 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_398)));
+        let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
+        let up398 = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), s398);
+        let speed = VuF32(c.bus.read32(fx.wrapping_add(FX_SPEED)));
+        let sum2 = vadd(sum1, vscale(up398, speed));
+        let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
+        let s39c = VuF32(c.bus.read32(curves.wrapping_add(CURVE_39C)));
+        let speed = VuF32(c.bus.read32(fx.wrapping_add(FX_SPEED)));
+        let vel = vadd(sum2, vscale(vscale(side, s39c), speed));
+
+        wrq(c, base, pos);
+        wrq(c, base.wrapping_add(0x20), vel);
+        // `f12` is `f20`, the literal `gp-0x3b68` (the old body's last `lwc1 f20`).
+        c.f[12] = c.bus.read32(gp.wrapping_sub(0x3b68));
+        call_full(
+            c,
+            DYNAMIC_EMITTER_SPAWN_AT,
+            [
+                slot,
+                sx(base),
+                sx(base.wrapping_add(0x20)),
+                sx(fx.wrapping_add(FX_COLOUR)),
+                flag,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
 // --- cDynamicSprayFX_Reset (0x002df3b0). -------------------------------------------------------
 
 /// `void cDynamicSprayFX_Reset(SprayFX* self)` (0x002df3b0): clear the burst state, reset the
@@ -447,6 +816,23 @@ fn a_c_dynamic_spray_fx_setup_emitters(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+pub fn a_dynamic_spray_fx_update_emitter0(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dynamic_spray_fx_update_emitter0(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+pub fn a_dynamic_spray_update_emitter3(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dynamic_spray_update_emitter3(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
+/// Authored adapters, installed by tests only (address, adapter, name); the orchestrator moves
+/// them to `TYPED` after the boundary tests pass.
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002d_dab8, a_board_wake_fx_render, "cBoardWakeFX_Render"),
@@ -465,6 +851,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_c_dynamic_spray_fx_setup_emitters,
         "cDynamicSprayFX_SetupEmitters",
     ),
+    (
+        0x002e_0ee8,
+        a_dynamic_spray_fx_update_emitter0,
+        "cDynamicSprayFX_UpdateEmitter0",
+    ),
+    (
+        0x002d_fe88,
+        a_dynamic_spray_update_emitter3,
+        "cDynamicSprayFX_UpdateEmitter3",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -473,7 +869,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -884,6 +1280,286 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             arm(c);
+        });
+    }
+    // --- Spray emitters 0 and 3. --------------------------------------------------------------
+    // The old bodies run for real; `DynamicEmitter_SpawnAt` and the rider's velocity getter are
+    // gated fakes (the spawn fake journals its register lanes and the three vectors it is
+    // lent), and `scatterEmitPosition` runs its real generated body folded into the old side's
+    // trace (the typed side computes it in Rust).
+
+    const FXE: u32 = F + 0x2_0000;
+    const OBJE: u32 = F + 0x2_1000;
+    const NEW_OBJE: u32 = F + 0x2_2000;
+    const CFGE: u32 = F + 0x2_3000;
+    const CURVEE: u32 = F + 0x2_4000;
+    const NEW_CURVEE: u32 = F + 0x2_5000;
+    const FLAGE: u32 = F + 0x2_6000;
+    const EME: u32 = F + 0x2_7000;
+    const VTE: u32 = F + 0x2_8000;
+    const TRAILE: u32 = F + 0x2_9000;
+    const SPAWN_CTL: u32 = F + 0x2_a000;
+    const SPAWN_LOG: u32 = F + 0x2_a100;
+
+    const CTL_RET: u32 = 0x00;
+    const CTL_SPAWN_UNWIND: u32 = 0x08;
+    const CTL_VEL_UNWIND: u32 = 0x0c;
+    const CTL_MUTATE: u32 = 0x10;
+    const CTL_FX: u32 = 0x14;
+
+    const GET_VELOCITY: u32 = 0x0014_0910;
+
+    fn uf(r: &mut Rng, lo: f32, hi: f32) -> u32 {
+        let u = r.next_u32() as f32 / u32::MAX as f32;
+        (lo + (hi - lo) * u).to_bits()
+    }
+
+    fn put_uvec(c: &mut Cpu, r: &mut Rng, a: u32, lo: f32, hi: f32) {
+        let v = [uf(r, lo, hi), uf(r, lo, hi), uf(r, lo, hi), uf(r, lo, hi)];
+        put_vec(c, a, v);
+    }
+
+    fn fake_spawn_at(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_spawn_at),
+                ssx3_ee::s12::f_003717c0__generated,
+            );
+        }
+        c.bus.write64(SPAWN_LOG, c.g[A0][0]);
+        c.bus.write64(SPAWN_LOG + 0x08, c.g[T0][0]);
+        c.bus.write32(SPAWN_LOG + 0x10, c.f[12]);
+        for (r, off) in [(A1, 0x20u32), (A2, 0x30), (A3, 0x40)] {
+            let ptr = c.g[r][0] as u32;
+            for w in 0..4u32 {
+                let v = if ptr == 0 {
+                    0
+                } else {
+                    c.bus.read32(ptr.wrapping_add(4 * w))
+                };
+                c.bus.write32(SPAWN_LOG + off + 4 * w, v);
+            }
+        }
+        c.g[V0][0] = c.bus.read64(SPAWN_CTL + CTL_RET);
+        if c.bus.read32(SPAWN_CTL + CTL_SPAWN_UNWIND) != 0 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    fn fake_get_velocity(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_get_velocity),
+                ssx3_ee::s01::f_00140910__generated,
+            );
+        }
+        c.bus.write64(SPAWN_LOG + 0x60, c.g[A0][0]);
+        if c.bus.read32(SPAWN_CTL + CTL_MUTATE) != 0 {
+            let fx = c.bus.read32(SPAWN_CTL + CTL_FX);
+            put32(c, fx + FX_SPRAY_DATA, NEW_CURVEE);
+            put32(c, fx + FX_OBJ, NEW_OBJE);
+            let speed = c.bus.read32(NEW_CURVEE);
+            put32(c, fx + FX_SPEED, speed);
+        }
+        c.g[V0][0] = sx(TRAILE);
+        if c.bus.read32(SPAWN_CTL + CTL_VEL_UNWIND) != 0 {
+            c.pc = 0xdead_0000;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    /// The real scatter, folded: its calls and its subtree stay out of the old side's trace.
+    fn fake_scatter_fold(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_scatter_fold),
+                ssx3_ee::s09::f_002de398__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s09::f_002de398__generated)
+    }
+
+    fn arm_emitters(c: &mut Cpu) {
+        use std::ptr::addr_of_mut;
+        hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
+            fake_spawn_at,
+            prev_cell(fake_spawn_at),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
+            fake_get_velocity,
+            prev_cell(fake_get_velocity),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DE398),
+            fake_scatter_fold,
+            prev_cell(fake_scatter_fold),
+        );
+        put32(c, GATE, MAGIC);
+    }
+
+    /// Fields both emitters read, filled from `seed`; `kind` is the branch category.
+    fn emitter_fixture(c: &mut Cpu, seed: u32, entry: u32) -> (Rng, u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        let gp = GAME_GP;
+        for a in 0..0x40u32 {
+            put32(c, SPAWN_CTL + 4 * a, 0);
+            put32(c, SPAWN_LOG + 4 * a, 0);
+        }
+        put64(c, SPAWN_CTL + CTL_RET, full64(&mut r));
+        put32(c, SPAWN_CTL + CTL_SPAWN_UNWIND, (seed % 19 == 0) as u32);
+        put32(c, SPAWN_CTL + CTL_VEL_UNWIND, (seed % 23 == 0) as u32);
+        put32(c, SPAWN_CTL + CTL_MUTATE, (seed % 7 == 0) as u32);
+        put32(c, SPAWN_CTL + CTL_FX, FXE);
+
+        fill(c, &mut r, FXE, 0x200 / 4);
+        fill(c, &mut r, OBJE, 0x900 / 4);
+        fill(c, &mut r, NEW_OBJE, 0x900 / 4);
+        fill(c, &mut r, CFGE, 0x100 / 4);
+        fill(c, &mut r, CURVEE, 0x400 / 4);
+        fill(c, &mut r, NEW_CURVEE, 0x400 / 4);
+        fill(c, &mut r, FLAGE, 0x100 / 4);
+        fill(c, &mut r, EME, 0x800 / 4);
+        put_uvec(c, &mut r, TRAILE, -50.0, 50.0);
+
+        // The curve tables, the rider's vectors and the fx vectors.
+        for base in [CURVEE, NEW_CURVEE] {
+            for off in [0xd8u32, 0xdc, 0xe0, 0x390, 0x394, 0x398, 0x39c] {
+                put32(c, base + off, uf(&mut r, -3.0, 3.0));
+            }
+        }
+        // New curve word 0 doubles as the mutated speed.
+        put32(c, NEW_CURVEE, uf(&mut r, 0.0, 2.0));
+        for base in [OBJE, NEW_OBJE] {
+            put_uvec(c, &mut r, base + RIDER_UP, -2.0, 2.0);
+            put_uvec(c, &mut r, base + RIDER_AXIS, -1.0, 1.0);
+            put32(c, base + RIDER_EDGE_214, uf(&mut r, -1.0, 1.0));
+            put32(c, base + RIDER_VTABLE, VTE);
+            put32(c, base + RIDER_FLAG_PTR, FLAGE);
+        }
+        // A negative delta other than -0x6c0 on some seeds (the signed halfword).
+        let delta: i16 = if seed % 5 == 0 { -0x700 } else { -0x6c0 };
+        c.bus.write16(VTE + RIDER_VT_TRAIL, delta as u16);
+        put32(c, VTE + RIDER_VT_TRAIL + 4, GET_VELOCITY);
+
+        put32(c, FXE + FX_OBJ, OBJE);
+        put32(c, FXE + FX_EMITTERS, EME);
+        put32(c, FXE + FX_SPRAY_DATA, CURVEE);
+        put32(c, FXE + FX_CFG, CFGE);
+        for off in [
+            FX_DIR,
+            FX_BOARD_SIDE,
+            FX_BOARD_FORWARD,
+            FX_POS,
+            FX_COLOUR,
+            FX_FORWARD_C0,
+        ] {
+            put_uvec(c, &mut r, FXE + off, -2.0, 2.0);
+        }
+        put32(c, FXE + FX_LEAN_SIDE, uf(&mut r, -1.0, 1.0));
+        put32(c, FXE + FX_B4, uf(&mut r, -2.0, 2.0));
+        put32(c, FXE + FX_B8, uf(&mut r, 0.0, 4000.0));
+        put32(c, FXE + FX_SPEED, uf(&mut r, 0.0, 400.0));
+        put32(c, gp.wrapping_add(GP_RANDOM_STATE), r.next_u32());
+        // gp literals for both emitters (emitter 0: -0x3afc/-0x3af8/-0x3af4; emitter 3:
+        // -0x3b7c..-0x3b64).
+        for (off, v) in [
+            (0x3afcu32, 100.0f32),
+            (0x3af8, 1.0 / 60.0),
+            (0x3af4, 1.0 / 50.0),
+            (0x3b7c, 0.4),
+            (0x3b78, 0.5),
+            (0x3b74, 2.0),
+            (0x3b70, 1.5),
+            (0x3b6c, 0.1),
+            (0x3b68, 0.01),
+            (0x3b64, 1.0 / 45.0),
+        ] {
+            put32(c, gp.wrapping_sub(off), v.to_bits());
+        }
+        c.g[A0][0] = full64(&mut r) & 0xffff_ffff_0000_0000 | FXE as u64;
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+        c.f[12] = r.edge_f32();
+        c.f[13] = r.edge_f32();
+        (r, seed % 12)
+    }
+
+    fn old_emitter0(c: &mut Cpu) {
+        ssx3_ee::s09::f_002e0ee8__generated(c);
+    }
+
+    fn new_emitter0(c: &mut Cpu) {
+        a_dynamic_spray_fx_update_emitter0(c);
+    }
+
+    // cDynamicSprayFX_UpdateEmitter0. Branches: no emitter (kind 0), speed below the limit (1),
+    // config disabled (2), rider flag set (3) -- all four idle paths; the spawn path with the
+    // trail getter's signed v-table delta (-0x6c0 and -0x700), a getter that unwinds, a spawn
+    // that unwinds, and post-getter mutation of the curve table, the rider and the speed (the
+    // typed body must re-read them where the old one does); high words in `fx`.
+    #[test]
+    fn dynamic_spray_fx_update_emitter0_boundary() {
+        fakes::boundary(old_emitter0, new_emitter0, 192, &|c, seed| {
+            let (mut r, kind) = emitter_fixture(c, seed, 0x002e_0ee8);
+            put32(c, FXE + FX_B0, (kind != 0) as u32 * (1 + r.next_u32() % 5));
+            put32(c, CFGE + CFG_ENABLE_58, (kind != 2) as u32 * 7);
+            put32(c, FLAGE + FLAG_WORD, (kind == 3) as u32 * 3);
+            put32(
+                c,
+                FXE + FX_SPEED,
+                if kind == 1 { 50.0f32 } else { 300.0 }.to_bits(),
+            );
+            arm_emitters(c);
+        });
+    }
+
+    fn old_emitter3(c: &mut Cpu) {
+        ssx3_ee::s09::f_002dfe88__generated(c);
+    }
+
+    fn new_emitter3(c: &mut Cpu) {
+        a_dynamic_spray_update_emitter3(c);
+    }
+
+    // cDynamicSprayFX_UpdateEmitter3. Branches: timer zero (idle), timer set with the first draw
+    // at or above the limit (idle: limit 0) and below it (spawn); in the spawn path the alignment
+    // ramp below and above 1, the edge ramp negative/positive/above one, the lean ramp, both
+    // outcomes of the `scaled < sum_ramp` comparison, the speed ramp below zero / in range /
+    // above one, the spawn flag set and clear, the side vector flipped (`fx+0xb4 < 0`) and not,
+    // the trail getter with both v-table deltas, getter and spawn unwinds, and post-getter
+    // mutation of curve table, rider and speed.
+    #[test]
+    fn dynamic_spray_update_emitter3_boundary() {
+        fakes::boundary(old_emitter3, new_emitter3, 256, &|c, seed| {
+            let (mut r, kind) = emitter_fixture(c, seed, 0x002d_fe88);
+            put32(c, FXE + FX_B0, (kind != 0) as u32 * (1 + r.next_u32() % 5));
+            put32(
+                c,
+                CFGE + CFG_LIMIT_6C,
+                if kind == 1 { 0.0f32 } else { 1.0 }.to_bits(),
+            );
+            // Rider axis against `fx+0xc0` in both ramp regions; a wider speed range.
+            if seed % 3 == 0 {
+                put_vec(c, FXE + FX_FORWARD_C0, [1.0f32.to_bits(), 0, 0, 0]);
+                put_vec(c, OBJE + RIDER_AXIS, [0.2f32.to_bits(), 0, 0, 0]);
+            }
+            put32(
+                c,
+                FXE + FX_B8,
+                uf(&mut r, 0.0, if seed % 2 == 0 { 400.0 } else { 4000.0 }),
+            );
+            arm_emitters(c);
         });
     }
 }
