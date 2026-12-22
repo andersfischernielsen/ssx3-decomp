@@ -621,3 +621,17 @@ kernel services the function no longer uses, and anything uncertain.
   `menu_flakes::icon` in `ssx3-game`), expose a hook from the area crate (`OnceLock` setter) and
   install it from `ssx3_game::install()`. Otherwise dead-code cleanup sees the root helpers as
   unused and deletes them, silently regressing dynamic-mode menus.
+- **A real producer records its whole subtree.** When the typed side folds a producer into Rust (`sprintf`, `StrHash`
+  of private text, `strcat`, a text setter's internals) and the old side's fake runs the real producer, every call the
+  producer makes is recorded and the boundary comparison fails on calls the typed side never makes. Run the producer
+  with `fakes::fold(c, f_xxx)` from the fake: its entry record is popped and nothing inside it is recorded; its RAM
+  effects stay in the diff. A fake reached inside a fold panics, so everything the producer calls must run real code.
+- **A test fake zeroes the lanes its callee does not take.** A fake that answers from argument registers it does not
+  own (a stale `a1` left by an earlier call) makes the old side depend on residue the typed side never reproduces.
+  Read only the callee's real arguments; when the fake writes results through registers, write exactly the ones the
+  callee writes.
+- **printf facts.** `vfprintf_FloatToStr` (0x41af88) does not use `_dtoa_r`: it takes digits with soft-float floor,
+  `__ieee754_fmod` and `x10`, then `RoundDigits`, into the 168-byte static at 0x52adf0. In `vsnprintf` a literal run
+  adds its full length to the count; a conversion that starts with no room left ends the format (no `%n` store); after
+  a conversion with room left the count grows by `max(field, width)`, otherwise it becomes the room. Use
+  `ssx3_printf::format_bounded` instead of modelling this by hand.
