@@ -72,6 +72,12 @@ pub fn frame(n: u64) {
     let _ = n;
 }
 
+/// The run ends: write the tables if the last frame was not reached (a halt stops the frames).
+pub fn finish() {
+    #[cfg(feature = "census")]
+    imp::finish();
+}
+
 #[cfg(feature = "census")]
 mod imp {
     use std::cell::{Cell, RefCell};
@@ -152,9 +158,19 @@ mod imp {
         let Some(cf) = conf() else { return };
         FRAME.with(|f| f.set(n + 1));
         ON.with(|on| on.set(n + 1 >= cf.from && n < cf.to));
-        if n != cf.to {
-            return;
+        if n == cf.to {
+            write(cf);
         }
+    }
+
+    pub fn finish() {
+        let Some(cf) = conf() else { return };
+        if FRAME.with(|f| f.get()) <= cf.to {
+            write(cf);
+        }
+    }
+
+    fn write(cf: &Conf) {
         let mut access = String::from("# entry\tline\treads\twrites\n");
         COUNTS.with(|m| {
             let mut rows: Vec<_> = m.borrow().iter().map(|(&k, &v)| (k, v)).collect();
