@@ -103,6 +103,8 @@ pub fn mem_free_internal(c: &mut Cpu, block: u64) -> Flow {
     if block == 0 {
         return Ok(());
     }
+    // A typed guest object living in the block goes back into it first.
+    c.release_object(block as u32);
     if call_wide(c, MEM_IS_POOL_POINTER, [block, 0, 0, 0])? != 0 {
         call_wide(c, MEM_POOL_FREE, [block, 0, 0, 0])?;
     } else {
@@ -120,6 +122,7 @@ fn ea_mem_alloc_named_a(c: &mut Cpu) {
     let name = abi::arg64(c, 1) as u32;
     let ra = c.g[RA][0];
     if let Ok(block) = ea_mem_alloc_named(c, size, flags, extra) {
+        c.forget_objects(block as u32, size as u32);
         if ssx3_ee_rt::census::recording() {
             let tag = if name == 0 {
                 String::new()

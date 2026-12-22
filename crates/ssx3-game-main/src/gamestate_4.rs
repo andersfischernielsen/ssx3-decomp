@@ -116,6 +116,7 @@ const PAD_OBJECT: u32 = 0x14;
 const UPDATE_FRAME: u32 = 0x160;
 const SAMPLE_SIZE: u32 = 0x64;
 const COMPRESSED_SIZE: u32 = 0x1c;
+#[cfg(all(test, feature = "ee-reference"))]
 const BUTTON_STRIDE: u32 = 0x1c;
 const NORMAL_BUTTONS: u32 = 0x18;
 const SAMPLE_BUFFER: u32 = 0x00;
@@ -172,7 +173,6 @@ const UPD_HEAD_FILL: u32 = 0x0023_75f8;
 const UPD_HEAD_FILL_COPY: u32 = 0x0023_7610;
 const UPD_HEAD_FILL_COPY_UA: u32 = 0x0023_7644;
 const UPD_HEAD_FILL_COPY_AL: u32 = 0x0023_769c;
-const UPD_HEAD_BUTTONS: u32 = 0x0023_7790;
 const UPD_HEAD_LOCAL_COPY: u32 = 0x0023_77e8;
 const UPD_HEAD_LOCAL_COPY_UA: u32 = 0x0023_781c;
 const UPD_HEAD_LOCAL_COPY_AL: u32 = 0x0023_7874;
@@ -370,32 +370,19 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                         let (_, rem) = div(c, tick_next as u32, numsamples as u32);
                         wr32(c, this.wrapping_add(IS_TICK), tick_next as u32);
                         if rem == 0 {
+                            // The local sample: the source pad's count and button values
+                            // (`cInputPad::getNumButtons` / `getButtonValue`).
                             let source = rd32(c, pad.wrapping_add(PAD_SOURCEPAD));
-                            let count_word = c.lw(source);
-                            wr32(c, base.wrapping_add(LOCAL_SAMPLE), count_word as u32);
-                            if (count_word as i64) > 0 {
-                                let mut index: u32 = 0;
-                                let mut out = base.wrapping_add(LOCAL_SAMPLE + 4);
-                                let mut button = sx(source.wrapping_add(4)) as u32;
-                                loop {
-                                    let source_count = c.lw(source);
-                                    let bits = if (sx(index) as i64) < (source_count as i64) {
-                                        c.bus.read32(button)
-                                    } else {
-                                        0
-                                    };
-                                    c.bus.write32(out, bits);
-                                    let next_index = sx(index.wrapping_add(1));
-                                    index = next_index as u32;
-                                    out = out.wrapping_add(4);
-                                    let stack_count = c.lw(base.wrapping_add(LOCAL_SAMPLE));
-                                    let more = (next_index as i64) < (stack_count as i64);
-                                    button = sx(button.wrapping_add(BUTTON_STRIDE)) as u32;
-                                    if !more {
-                                        break;
-                                    }
-                                    back_edge(c, UPD_HEAD_BUTTONS);
-                                }
+                            let (count, values) = ssx3_game_input::pad::read(c, source, |p| {
+                                let values: Vec<u32> = (0..p.count.max(0))
+                                    .map(|i| p.button(i).map_or(0, |b| b.value.0))
+                                    .collect();
+                                (p.count, values)
+                            });
+                            wr32(c, base.wrapping_add(LOCAL_SAMPLE), count as u32);
+                            for (k, &v) in values.iter().enumerate() {
+                                c.bus
+                                    .write32(base.wrapping_add(LOCAL_SAMPLE + 4 + 4 * k as u32), v);
                             }
                             let local_sample = sx(base.wrapping_add(LOCAL_SAMPLE));
                             call_full(c, SEND_SAMPLE, [this_full, local_sample, 0, 0, 0, 0, 0, 0])?;
@@ -590,7 +577,7 @@ pub fn input_sync_add_local_pad(c: &mut Cpu, this: u32, src: u32) -> R<u64> {
         [PAD_TARGET_SIZE, TAG_PAD, 0, 0, 0, 0, 0, 0],
     )?;
     wr32(c, record.wrapping_add(PAD_TARGET), target as u32);
-    wr32(c, target as u32, 0);
+    ssx3_game_input::pad::pad(c, target as u32).count = 0;
     let object = call_full(c, OPERATOR_NEW, [OBJECT_SIZE, TAG_OBJECT, 0, 0, 0, 0, 0, 0])?;
     let first = c.lw(record.wrapping_add(PAD_TARGET));
     let second = c.lw(src.wrapping_add(4));

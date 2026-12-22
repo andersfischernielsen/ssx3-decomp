@@ -90,6 +90,7 @@ fn boundary_inner(
             MAP.with(|m| m.set(map));
             ssx3_ee_rt::prof::trace::start();
             f(&mut c);
+            c.flush_objects();
             MAP.with(|m| m.set(None));
             let mut log = DET.with(|d| d.borrow_mut().take()).unwrap();
             // Calls that ran real code (recorded by the generated entries), mapped as well.

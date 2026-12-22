@@ -656,8 +656,9 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
                 loop {
                     let rider = rd32(c, slot);
                     let input = rd32(c, rider.wrapping_add(RIDER_INPUT));
-                    let binding = rd32(c, input);
-                    let has_input = rd32(c, binding) != 0;
+                    // The binding's pad (`cInput::Pad`) has buttons.
+                    let pad = rd32(c, input);
+                    let has_input = ssx3_game_input::pad::read(c, pad, |p| p.count != 0);
                     let mut pressed = false;
                     if has_input && rd32(c, this.wrapping_add(E_SKIP_DELAY)) == 0 {
                         a1 = INPUT_SKIP;

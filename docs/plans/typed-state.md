@@ -74,34 +74,51 @@ typed tags are mostly world-painter patch caches and render data, and the input 
 
 ## Typed state
 
-A converted struct is a plain Rust type in its area crate, reached through `c.state::<T>()`
-(`crates/ssx3-ee-rt/src/state.rs`, one value per type, created on first use):
+A converted struct is a plain Rust type in the crate that owns it, implementing
+`ssx3_ee_rt::GuestObject` (`load` from its guest block, `store` back: its one view of the old
+layout). The machine keeps one table per type, keyed by block address
+(`crates/ssx3-ee-rt/src/state.rs`):
 
 - **Identity stays a guest address.** Guest code and other structs hold pointers to the object,
-  so the guest allocation stays allocated and its address is the handle: a per-type table
-  (`Vec<(u32, T)>` for a few objects, a map for many) keyed by that address. The constructor
-  inserts, the destructor or free removes.
-- **One lookup per function, not per field.** `c.state::<T>()` hashes a `TypeId`; a function
-  takes the struct once and works on `&mut T`. Hot state that many types share gets a direct
-  field later if the lookup shows up in a profile.
-- **No guest storage while the struct is typed.** Between boundary moments the guest bytes are
-  stale by design; nothing reads them, because every accessor is typed.
+  so the guest block stays allocated and its address is the handle.
+- **Writers adopt, readers do not.** `c.object::<T>(addr)` returns `&mut T`, loading it from
+  the block the first time (the constructor's own writes, and whatever the block held, come
+  along exactly). `c.read_object::<T, _>(addr, |t| ...)` reads the typed object when there is
+  one, else a value loaded for that read only, so a pointer nothing has written as a `T`
+  (a null input, a fixture) is never adopted and never written back.
+- **The allocator keeps the tables honest.** `MEM_FreeInternal` writes a freed block's object
+  back and drops it (`release_object`); `EA_MemAllocNamed` drops any object in the block it
+  hands out (`forget_objects`). So the guest bytes of a freed block are what they would have
+  been, and a reused block is never mistaken for its old object.
+- **No guest storage while the struct is typed.** Between flushes the guest bytes are stale by
+  design; nothing reads them, because every accessor is typed.
+- **Exact values.** Fields keep the guest words where the old code compares raw words (flag
+  words, signed counts); a state the game never reaches (a count past the array, a negative
+  index) halts with a message instead of reading past the object.
 
 ## Views at the boundaries
 
-Each converted struct has exactly one view of its old layout: `write_guest(&self, c, addr)` (and
-`read_guest` where a boundary produces it). Views are used only at:
+The view (`GuestObject::store`) is written back only at:
 
-1. **The gate's RAM dump.** `SSX3_RAM_DUMP` writes every registered view into its object's
-   guest block before writing RAM. With the struct typed and behaving the same, **the replay
-   RAM stays byte-identical to the baseline**: the gate keeps checking the moved state exactly,
-   and a conversion needs no re-baseline. A difference is a bug in the conversion (or a view).
-2. **The renderer's frame snapshot**, only for a struct the renderer reads (none of the first
-   candidates). Such a struct writes its view before the snapshot, or the renderer reads the
-   typed value.
-3. **Files and packets**: memory-card saves, replays (`PlaybackMan`), the online input sync
-   (`InputSync`'s `cGameComm` packets). The serializer reads or writes the view; the struct
-   itself never lives in guest RAM.
+1. **The gate's RAM dump.** `SSX3_RAM_DUMP` flushes every object (`Cpu::flush_objects`) before
+   writing RAM. With the struct typed and behaving the same, **the replay RAM stays
+   byte-identical to the baseline**: the gate keeps checking the moved state exactly, and a
+   conversion needs no re-baseline. A difference is a bug in the conversion (or a view).
+2. **Frees** (above).
+3. **Test runs.** Every harness (`fakes::boundary*`, `compare_with`, `compare_boundary`) flushes
+   both machines after the function ran, so each boundary test compares the typed side's view
+   with the old body's RAM on every seed. Fixtures still write guest bytes; the typed side loads
+   them on first use.
+4. **The renderer's frame snapshot**, only for a struct the renderer reads (none so far). Such
+   a struct flushes before the snapshot, or the renderer reads the typed value.
+5. **Files and packets**: memory-card saves, replays, the online input sync. The serializer
+   reads the typed value; the struct itself never lives in guest RAM.
+
+## Done
+
+| struct | owner | accessors switched | notes |
+| --- | --- | --- | --- |
+| `cInputPad` (App P1/P2, replay, online synced pads) | `ssx3_game_input::pad` | `InputPad_Update`, `InputVM_ReadPadChannel`, `cFEStateTitle_Update`, `FEUIInput_HasBinding`, `GameModule_CheckPauseRequest`, `ScriptEngine_Update`, `InputSync_Update`, the four creators (`SSXApp_Init`, `PlaybackMan_ctor`, both `InputSync` pad adds), `PlaybackMan_ReadInputFrame` | `EA_MemSet` of new buttons became a Rust clear; replay RAM identical |
 
 ## Order
 
@@ -113,12 +130,7 @@ Each converted struct has exactly one view of its old layout: `write_guest(&self
 4. Structs with held accessors only (59 tags): type the held functions, then move the struct.
 5. The race objects after the crate-root ports are typed (coordinated with that work).
 
-Each struct: census and static pass, the typed struct and its view, the accessors switched to
-it, the boundary tests updated, the nine events, eight scenarios and the replay gate, which must
-stay identical.
-
-**Boundary tests with typed state.** The fixture still builds guest bytes (the old body needs
-them). Before the typed side runs, `read_guest` loads the objects it touches into the typed
-table; after it runs, `write_guest` puts them back, and the oracle compares RAM as before. So
-`read_guest` exists for every converted struct, and the oracle checks the view in both
-directions on every seed.
+Each struct: census and static pass (the reference C++ users of the class, the Rust readers of
+its offsets), the typed struct and its view, the accessors switched to it, the boundary tests
+(they stay as they are; a fixture's fake that the typed side no longer calls is dropped from the
+comparison), the nine events, eight scenarios and the replay gate, which must stay identical.

@@ -446,6 +446,7 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     // Debug: SSX3_RAM_DUMP=path writes the 32 MiB of EE RAM at exit (compare
     // with a PCSX2 dump via tools/pine.py).
     if let Some(path) = ssx3_core::config::var("SSX3_RAM_DUMP") {
+        c.flush_objects();
         if let Err(e) = std::fs::write(&path, &c.bus.ram[..]) {
             eprintln!("SSX3_RAM_DUMP {path}: {e}");
         }

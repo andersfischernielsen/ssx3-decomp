@@ -33,10 +33,13 @@ const ENGINE_INPUT: u32 = 0x0c;
 const ENGINE_STATE_STACK: u32 = 0x18;
 const CUSTOM_VTABLE: u32 = 4;
 const INTERFACE_VTABLE: u32 = 0x0c;
-const APP_LISTS: u32 = 0xb0;
+/// `SSXApp::Inputs[2]` (`cInput*`, its pad at `+0`).
+const APP_INPUTS: u32 = 0xb0;
 const APP_LIBRARY: u32 = 0x78;
-const LIST_COUNT: u32 = 0;
+// The pad's guest layout, for the fixtures (`ssx3_game_input::pad`).
+#[cfg(all(test, feature = "ee-reference"))]
 const LIST_ITEM_STRIDE: u32 = 0x1c;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIST_ITEM_ACTIVE: u32 = 0x10;
 
 const TITLE_VTABLE: u32 = 0x0046_bab8;
@@ -181,29 +184,16 @@ pub fn title_update(c: &mut Cpu, this: u64) -> Flow {
         return Ok(());
     }
 
+    // Any button held on either player's pad keeps the title up.
     let app = c.lw(global(c, APP));
-    let lists = field(app, APP_LISTS);
-    let mut found = false;
-    for column in 0..2 {
-        let owner = c.lw(lists.wrapping_add(column * 4));
-        let list = c.lw(owner as u32);
-        let count = c.lw(field(list, LIST_COUNT)) as i64;
-        if count == 0 {
-            continue;
-        }
-        let mut index = 0u32;
-        while (index as i32 as i64) < count {
-            let current_count = c.lw(field(list, LIST_COUNT)) as i64;
-            if (index as i32 as i64) < current_count {
-                let entry = field(list, index.wrapping_mul(LIST_ITEM_STRIDE));
-                if c.lw(entry.wrapping_add(LIST_ITEM_ACTIVE)) != 0 {
-                    found = true;
-                    break;
-                }
-            }
-            index = index.wrapping_add(1);
-        }
-        if found {
+    let inputs = field(app, APP_INPUTS);
+    for player in 0..2 {
+        let input = c.lw(inputs.wrapping_add(player * 4));
+        let pad = c.lw(input as u32) as u32;
+        let held = ssx3_game_input::pad::read(c, pad, |p| {
+            (0..p.count).any(|i| p.button(i).is_some_and(|b| b.held != 0))
+        });
+        if held {
             c.sw(field(this, TITLE_TIMER), 0);
         }
     }
@@ -1203,7 +1193,7 @@ mod tests {
         c.bus.write32(APP_OBJECT + APP_LIBRARY, BASE + 0x1b00);
         for column in 0..2 {
             let owner = LISTS + column * 0x100;
-            c.bus.write32(APP_OBJECT + APP_LISTS + column * 4, owner);
+            c.bus.write32(APP_OBJECT + APP_INPUTS + column * 4, owner);
             c.bus.write32(owner, owner + 0x10);
         }
         c.bus.write32(WIDGET + WIDGET_VTABLE, TABLE);

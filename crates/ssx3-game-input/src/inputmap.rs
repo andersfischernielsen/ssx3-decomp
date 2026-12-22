@@ -27,8 +27,9 @@
 //! the callee-saved register spills and the scratch values (and FCC bits) the old bodies left
 //! in registers.
 
-use crate::abi::{arg, arg64, c_lt_s, ret, set_fret, set_ret};
+use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{gcall, Unwound};
+use crate::pad::{self, MAX_BUTTONS};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -83,18 +84,29 @@ const IM_CAP: u32 = 0xc;
 const IM_USED: u32 = 0x10;
 const IM_CODE: u32 = 0x14;
 
-// The pad (`cInputPad`): the button count, then the buttons.
+// The pad's guest layout (`cInputPad`, `crate::pad` is its typed state): the button count, then
+// the buttons. Only the fixtures write it.
+#[cfg(all(test, feature = "ee-reference"))]
 const PAD_COUNT: u32 = 0x0;
+#[cfg(test)]
 const PAD_BUTTONS: u32 = 0x4;
+#[cfg(all(test, feature = "ee-reference"))]
 const BUTTON_SIZE: u32 = 0x1c;
 // A button: the value, the pressed and released edges, the held state, the auto-repeat flag
 // and timer, and the frames since the last edge.
+#[cfg(test)]
 const B_VALUE: u32 = 0x0;
+#[cfg(test)]
 const B_PRESSED: u32 = 0x4;
+#[cfg(test)]
 const B_RELEASED: u32 = 0x8;
+#[cfg(test)]
 const B_HELD: u32 = 0xc;
+#[cfg(test)]
 const B_REPEAT: u32 = 0x10;
+#[cfg(test)]
 const B_TIMER: u32 = 0x14;
+#[cfg(test)]
 const B_SETTLE: u32 = 0x18;
 
 /// Frames after an edge during which a button's value is not compared, the first auto-repeat
@@ -364,72 +376,35 @@ pub fn parse_file(c: &mut Cpu, this: u32, path: u32) -> R<()> {
 
 // --- The pad. ----------------------------------------------------------------------------------
 
-/// `void cInputPad::update(int n, float* values)` (0x321298, `InputPad_Update`): resize the
-/// button array to `n` (clearing the new buttons), then per button store the value and run the
-/// debounce (no edge is looked for in the 3 frames after one), the pressed / released edges and
-/// the auto-repeat (first after 24 frames, then every 12; frame counts at 60 Hz, converted with
-/// the tick rate).
+/// `void cInputPad::update(int n, float* values)` (0x321298, `InputPad_Update`): the typed pad
+/// (`crate::pad`) takes the `n` values: it grows over cleared buttons, then runs each button's
+/// debounce (no edge in the 3 frames after one), edges and auto-repeat (first after 24 frames,
+/// then every 12; frame counts at 60 Hz, converted with the tick rate). The values stay a guest
+/// array (the pad queue's, the replay's and the online sample's).
 pub fn pad_update(c: &mut Cpu, this: u32, n: u32, values: u32) -> R<()> {
-    let count = rd32(c, this + PAD_COUNT) as i32;
-    let n = n as i32;
-    if count < n {
-        let from = (count.wrapping_mul(BUTTON_SIZE as i32) as u32)
-            .wrapping_add(PAD_BUTTONS)
-            .wrapping_add(this);
-        let bytes = n.wrapping_sub(count).wrapping_mul(BUTTON_SIZE as i32) as u32;
-        gcall(c, EA_MEM_SET, [from, 0, bytes])?;
-    }
-    wr32(c, this + PAD_COUNT, n as u32);
-    if n <= 0 {
+    if (n as i32) < 0 {
+        // The old body sets the count and returns (a smaller count would clear before the block).
+        let count = pad::pad(c, this).count;
+        if count < n as i32 {
+            let pc = c.pc;
+            let msg = format!("InputPad_Update({this:#x}, {}): count {count}", n as i32);
+            (c.hooks.fatal)(c, pc, &msg);
+            return Err(Unwound);
+        }
+        pad::pad(c, this).count = n as i32;
         return Ok(());
     }
+    let values: Vec<FpuF32> = (0..n.min(MAX_BUTTONS as u32 + 1))
+        .map(|i| FpuF32(rd32(c, values.wrapping_add(4 * i))))
+        .collect();
     let settle = ticks_from_frames60(c, SETTLE_FRAMES) as i64;
     let delay = ticks_from_frames60(c, REPEAT_DELAY_FRAMES);
     let period = ticks_from_frames60(c, REPEAT_PERIOD_FRAMES);
-    for i in 0..n as u32 {
-        let b = this
-            .wrapping_add(PAD_BUTTONS)
-            .wrapping_add(i.wrapping_mul(BUTTON_SIZE));
-        let value = rd32(c, values.wrapping_add(4 * i));
-        let since_edge = rd32(c, b + B_SETTLE) as i32;
-        wr32(c, b + B_VALUE, value);
-        if (since_edge as i64) < settle {
-            // Just after an edge: only count the frames.
-            wr32(c, b + B_PRESSED, 0);
-            wr32(c, b + B_SETTLE, since_edge.wrapping_add(1) as u32);
-            wr32(c, b + B_RELEASED, 0);
-        } else {
-            let on = c_lt_s(c, FpuF32::ZERO, FpuF32(value)) as u32;
-            if on != rd32(c, b + B_HELD) {
-                wr32(c, b + B_HELD, on);
-                wr32(c, b + B_PRESSED, on);
-                wr32(c, b + B_RELEASED, 1 - on);
-                wr32(c, b + B_SETTLE, 0);
-            } else {
-                wr32(c, b + B_PRESSED, 0);
-                wr32(c, b + B_RELEASED, 0);
-            }
-        }
-        // Auto-repeat.
-        if rd32(c, b + B_HELD) == 0 {
-            wr32(c, b + B_REPEAT, 0);
-            wr32(c, b + B_TIMER, 0);
-        } else {
-            let timer = rd32(c, b + B_TIMER);
-            if timer == 0 {
-                wr32(c, b + B_REPEAT, 1);
-                wr32(c, b + B_TIMER, delay);
-            } else {
-                let left = timer.wrapping_sub(1);
-                if (left as i32) > 0 {
-                    wr32(c, b + B_REPEAT, 0);
-                    wr32(c, b + B_TIMER, left);
-                } else {
-                    wr32(c, b + B_REPEAT, 1);
-                    wr32(c, b + B_TIMER, period);
-                }
-            }
-        }
+    let r = pad::pad(c, this).update(&values, settle, delay, period);
+    if let Err(e) = r {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, &format!("InputPad_Update({this:#x}, {n}): {e:?}"));
+        return Err(Unwound);
     }
     Ok(())
 }
@@ -772,10 +747,11 @@ mod rate_tests {
         let (mut pressed, mut repeats) = (Vec::new(), Vec::new());
         for t in 1..=ticks {
             assert!(pad_update(&mut c, pad, 1, vals).is_ok());
-            if c.bus.read32(b + B_PRESSED) != 0 {
+            let button = crate::pad::pad(&mut c, pad).buttons[0];
+            if button.pressed != 0 {
                 pressed.push(t);
             }
-            if c.bus.read32(b + B_REPEAT) != 0 {
+            if button.repeat != 0 {
                 repeats.push(t);
             }
         }
@@ -885,6 +861,17 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix)
+    }
+
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -900,7 +887,7 @@ mod tests {
                 put32(c, ANS_SPRINTF, 6 + seed % 4);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -934,7 +921,21 @@ mod tests {
         .bus
         .read32(ANS_ALLOC));
     gfake!(fake_copy, ssx3_ee::s14::f_003e6574__generated, |_c| 0);
-    gfake!(fake_ea_set, ssx3_ee::s14::f_003e6448__generated, |_c| 0);
+    /// `EA_MemSet(dst, byte, n)`: sets the bytes (the typed pad clears its new buttons itself).
+    fn fake_ea_set(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_ea_set),
+                ssx3_ee::s14::f_003e6448__generated,
+            );
+        }
+        let (dst, byte, n) = (c.g[A0][0] as u32, c.g[A1][0] as u8, c.g[A2][0] as u32);
+        for i in 0..n.min(0x1000) {
+            c.bus.write8(dst.wrapping_add(i), byte);
+        }
+        answer(c, 0);
+    }
     gfake!(fake_memset, ssx3_ee::s15::f_00416210__generated, |_c| 0);
     gfake!(fake_sprintf, ssx3_ee::s15::f_00417828__generated, |c| c
         .bus
@@ -1133,11 +1134,20 @@ mod tests {
     /// the same size; `n` 0).
     #[test]
     fn pad_update_boundary() {
-        run(
+        /// The old body clears the new buttons with `EA_MemSet`; the typed pad clears them.
+        fn map(c: &mut Cpu, a: &[u64; 7]) -> fakes::Map {
+            if a[0] as u32 == EA_MEM_SET {
+                fakes::Map::Drop(0)
+            } else {
+                fakes::kernel_map(c, a)
+            }
+        }
+        run_mapped(
             ssx3_ee::s10::f_00321298__generated,
             a_pad_update,
             0x0032_1298,
             400,
+            map,
             &|c, r, seed| {
                 let count = seed % 3;
                 let n = (seed / 3) % 5;

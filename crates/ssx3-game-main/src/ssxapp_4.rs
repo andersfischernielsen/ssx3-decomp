@@ -521,7 +521,7 @@ pub fn ssx_app_init_3(c: &mut Cpu, this: u64, argc: u64, argv: u64) -> R<()> {
         )?;
         let p = ptr as u32;
         wr32(c, me.wrapping_add(APP_INPUT_PADS + 4 * i), p);
-        wr32(c, p, 0);
+        ssx3_game_input::pad::pad(c, p).count = 0;
     }
 
     wr32(c, me.wrapping_add(APP_ZERO_84), 0);
