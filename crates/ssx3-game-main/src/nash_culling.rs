@@ -90,74 +90,130 @@ struct Context {
     inside: bool,
 }
 
-/// Clip eight corners against the view. A common outside plane rejects
-/// the cell. Otherwise only an empty union lets children skip this test.
-fn in_view(c: &mut Cpu, world: u32, cell: Cell) -> Option<bool> {
-    let [x, y, z] = cell.xyz;
-    let position = fast::itof4::<0>(&[x, y, z, 0]);
-    let size = [cell.size(); 4];
-    let origin = fast::mul4::<XYZ, true, true>(&position, &size).0;
-    let mut bound = |addr| fast::madd4::<XYZ, true, true, true>(&origin, &vector(c, addr), &size).0;
-    let mut lo = bound(MARGIN_LO);
-    let mut hi = bound(MARGIN_HI);
-    let matrix = std::array::from_fn(|i| vector(c, world.wrapping_add(VIEW + 16 * i as u32)));
-    let v = c.vu0();
-    lo[3] = v.vf(15)[3];
-    hi[3] = v.vf(16)[3];
-    let clip = v.read_ctrl(CLIP);
-    let result = vu0lib::box_clip_typed(lo, hi, matrix, v.vf(0), clip);
-    for (i, row) in matrix.into_iter().enumerate() {
-        v.set_vf(10 + i, row);
-    }
-    v.set_vf(15, lo);
-    v.set_vf(16, hi);
-    for (i, p) in result.corners.into_iter().enumerate() {
-        v.set_vf(1 + i, p);
-    }
-    v.set_acc(result.acc);
-    for (i, n) in result.vi.into_iter().enumerate() {
-        v.write_ctrl(1 + i as u32, n as u32);
-    }
-    v.write_ctrl(CLIP, result.clip);
-    (result.vi[1] == 0).then_some(result.vi[0] == 0)
+/// Both tests write overlapping registers. No guest code runs between
+/// nodes, so the last writer of each lane determines what the caller sees.
+/// Index VF and VI by register number, including the read-only zero slot.
+struct CullVu {
+    vf: [Vector; 9],
+    vi: [u16; 6],
+    acc: Vector,
+    clip: u32,
+    lo: Vector,
+    hi: Vector,
+    matrix: [Vector; 4],
+    tested_box: bool,
+    tested_planes: bool,
 }
 
-/// Reject a cell hidden by a volume. A volume clear of the sphere
-/// cannot hide a descendant, so remove its bit from the inherited mask.
-fn remaining_mask(c: &mut Cpu, ctx: Context, sphere: Vector) -> Option<u32> {
-    let mut mask = ctx.mask;
-    let count = c.bus.read32(ctx.occlusion.wrapping_add(OCCLUDER_COUNT)) as i32;
-    for i in 0..count {
-        let bit = 1u32.wrapping_shl(i as u32);
-        if mask & bit == 0 {
-            continue;
-        }
-        let entry = ctx
-            .occlusion
-            .wrapping_add(OCCLUDERS)
-            .wrapping_add((i as u32) << 3);
-        let volume = c.bus.read32(entry);
-        let planes =
-            std::array::from_fn(|k| vector(c, volume.wrapping_add(PLANES + 16 * k as u32)));
+impl CullVu {
+    fn load(c: &mut Cpu) -> Self {
         let v = c.vu0();
-        let r = vu0lib::sphere_against_planes_typed(planes, sphere, v.vf(7), v.acc(), v.vf(0));
-        v.write_ctrl(CMSAR0, PLANE_TEST >> 3);
-        for (k, p) in r.planes.into_iter().enumerate() {
-            v.set_vf(1 + k, p);
-        }
-        v.set_vf(6, sphere);
-        v.set_vf(7, r.vf7);
-        v.set_acc(r.acc);
-        for (k, value) in r.vi.into_iter().enumerate() {
-            v.write_ctrl(1 + k as u32, value as u32);
-        }
-        match r.vi[0] {
-            VOLUME_INSIDE => return None,
-            VOLUME_CROSSING => (),
-            _ => mask &= !bit, // Clear of this volume, including all descendants.
+        let mut vf = [[0; 4]; 9];
+        vf[0] = v.vf(0);
+        vf[7] = v.vf(7);
+        Self {
+            vf,
+            vi: [0; 6],
+            acc: v.acc(),
+            clip: v.read_ctrl(CLIP),
+            lo: v.vf(15),
+            hi: v.vf(16),
+            matrix: [[0; 4]; 4],
+            tested_box: false,
+            tested_planes: false,
         }
     }
-    Some(mask)
+
+    fn publish(self, c: &mut Cpu) {
+        if !self.tested_box && !self.tested_planes {
+            return;
+        }
+        let v = c.vu0();
+        // A plane test leaves VF8, VI4 and VI5 from the last box intact.
+        let (last_vf, last_vi) = if self.tested_box {
+            for (i, row) in self.matrix.into_iter().enumerate() {
+                v.set_vf(10 + i, row);
+            }
+            v.set_vf(15, self.lo);
+            v.set_vf(16, self.hi);
+            v.write_ctrl(CLIP, self.clip);
+            (8, 5)
+        } else {
+            (7, 3)
+        };
+        if self.tested_planes {
+            v.write_ctrl(CMSAR0, PLANE_TEST >> 3);
+        }
+        for i in 1..=last_vf {
+            v.set_vf(i, self.vf[i]);
+        }
+        for i in 1..=last_vi {
+            v.write_ctrl(i as u32, self.vi[i] as u32);
+        }
+        v.set_acc(self.acc);
+    }
+
+    /// Clip eight corners against the view. A common outside plane rejects
+    /// the cell. Otherwise only an empty union lets children skip this test.
+    fn in_view(&mut self, c: &mut Cpu, world: u32, cell: Cell) -> Option<bool> {
+        let [x, y, z] = cell.xyz;
+        let position = fast::itof4::<0>(&[x, y, z, 0]);
+        let size = [cell.size(); 4];
+        let origin = fast::mul4::<XYZ, true, true>(&position, &size).0;
+        let mut bound =
+            |addr| fast::madd4::<XYZ, true, true, true>(&origin, &vector(c, addr), &size).0;
+        let mut lo = bound(MARGIN_LO);
+        let mut hi = bound(MARGIN_HI);
+        let matrix = std::array::from_fn(|i| vector(c, world.wrapping_add(VIEW + 16 * i as u32)));
+        // The bounds are written with XYZ masks, so both W lanes survive.
+        lo[3] = self.lo[3];
+        hi[3] = self.hi[3];
+        let result = vu0lib::box_clip_typed(lo, hi, matrix, self.vf[0], self.clip);
+        self.tested_box = true;
+        self.matrix = matrix;
+        self.lo = lo;
+        self.hi = hi;
+        self.vf[1..=8].copy_from_slice(&result.corners);
+        self.vi[1..=5].copy_from_slice(&result.vi);
+        self.acc = result.acc;
+        self.clip = result.clip;
+        (result.vi[1] == 0).then_some(result.vi[0] == 0)
+    }
+
+    /// Reject a cell hidden by a volume. A volume clear of the sphere
+    /// cannot hide a descendant, so remove its bit from the inherited mask.
+    fn remaining_mask(&mut self, c: &mut Cpu, ctx: Context, sphere: Vector) -> Option<u32> {
+        let mut mask = ctx.mask;
+        let count = c.bus.read32(ctx.occlusion.wrapping_add(OCCLUDER_COUNT)) as i32;
+        for i in 0..count {
+            let bit = 1u32.wrapping_shl(i as u32);
+            if mask & bit == 0 {
+                continue;
+            }
+            let entry = ctx
+                .occlusion
+                .wrapping_add(OCCLUDERS)
+                .wrapping_add((i as u32) << 3);
+            let volume = c.bus.read32(entry);
+            let planes =
+                std::array::from_fn(|k| vector(c, volume.wrapping_add(PLANES + 16 * k as u32)));
+            let r = vu0lib::sphere_against_planes_typed(
+                planes, sphere, self.vf[7], self.acc, self.vf[0],
+            );
+            self.tested_planes = true;
+            self.vf[1..=5].copy_from_slice(&r.planes);
+            self.vf[6] = sphere;
+            self.vf[7] = r.vf7;
+            self.vi[1..=3].copy_from_slice(&r.vi);
+            self.acc = r.acc;
+            match r.vi[0] {
+                VOLUME_INSIDE => return None,
+                VOLUME_CROSSING => (),
+                _ => mask &= !bit, // Clear of this volume, including all descendants.
+            }
+        }
+        Some(mask)
+    }
 }
 
 struct Children {
@@ -185,13 +241,14 @@ impl Children {
 /// copies, just as each parent supplies a private context to its children.
 fn visit(
     c: &mut Cpu,
+    vu: &mut CullVu,
     mut ctx: Context,
     node: u32,
     mut cell: Cell,
     gp: u32,
     root: Option<(u32, u32)>,
 ) -> Option<Children> {
-    let inside = ctx.inside || in_view(c, ctx.world, cell)?;
+    let inside = ctx.inside || vu.in_view(c, ctx.world, cell)?;
     if ctx.mask != 0 {
         let scale = if ctx.inside {
             RADIUS_INSIDE_GP
@@ -199,7 +256,7 @@ fn visit(
             RADIUS_TESTED_GP
         };
         let radius = FpuF32(c.bus.read32(gp.wrapping_sub(scale)));
-        ctx.mask = remaining_mask(c, ctx, cell.sphere(radius))?;
+        ctx.mask = vu.remaining_mask(c, ctx, cell.sphere(radius))?;
     }
     ctx.inside = inside;
     let count = if inside { VISIBLE_COUNT } else { PARTIAL_COUNT };
@@ -240,19 +297,19 @@ fn nash_cull_node(c: &mut Cpu, context: u32, node: u32, coords: u32, gp: u32) {
         inside: c.bus.read32(context.wrapping_add(12)) != 0,
     };
     let cell = Cell::load(c, coords);
-    let Some(root) = visit(c, ctx, node, cell, gp, Some((context, coords))) else {
-        return;
-    };
-    let mut walk = vec![root];
+    let mut vu = CullVu::load(c);
+    let root = visit(c, &mut vu, ctx, node, cell, gp, Some((context, coords)));
+    let mut walk: Vec<_> = root.into_iter().collect();
     while let Some(parent) = walk.last_mut() {
         if let Some((child, cell)) = parent.next_child(c) {
-            if let Some(children) = visit(c, parent.context, child, cell, gp, None) {
+            if let Some(children) = visit(c, &mut vu, parent.context, child, cell, gp, None) {
                 walk.push(children);
             }
         } else {
             walk.pop();
         }
     }
+    vu.publish(c);
 }
 
 fn cull_node(c: &mut Cpu) {
