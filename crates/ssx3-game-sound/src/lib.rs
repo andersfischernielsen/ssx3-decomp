@@ -51,6 +51,7 @@ mod guest_call;
 pub mod path_events;
 pub mod path_platform;
 pub mod ps2soundman;
+pub mod song_tempo;
 pub mod soundsys;
 pub mod soundsys_10;
 pub mod soundsys_11;
@@ -147,6 +148,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         path_events::TYPED,
         path_platform::TYPED,
         ps2soundman::TYPED,
+        song_tempo::TYPED,
         soundsys::TYPED,
         soundsys_2::TYPED,
         soundsys_3::TYPED,

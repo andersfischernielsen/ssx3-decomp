@@ -85,6 +85,7 @@ pub mod ps2graphicsman_4;
 pub mod ps2lightman;
 pub mod scratchpad;
 pub mod shps;
+pub mod text_draw;
 pub mod texture_packets;
 
 /// Every replacement of this crate: (address, function, name).
@@ -162,6 +163,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         scratchpad::TYPED,
         shps::TYPED,
         texture_packets::TYPED,
+        text_draw::TYPED,
     ]
     .concat()
 }

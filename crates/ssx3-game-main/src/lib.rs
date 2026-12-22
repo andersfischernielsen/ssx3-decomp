@@ -53,10 +53,12 @@ pub mod gamestate_2;
 pub mod gamestate_3;
 pub mod gamestate_4;
 pub mod gamestate_5;
+pub mod load_indicator;
 pub mod loadscreens;
 pub mod loadscreens_2;
 pub mod loadscreens_prestart;
 pub mod loadscreens_prestart_2;
+pub mod module_requests;
 pub mod nash_culling;
 pub mod overlay_request;
 pub mod racestate;
@@ -116,10 +118,12 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         gamestate_3::TYPED,
         gamestate_4::TYPED,
         gamestate_5::TYPED,
+        load_indicator::TYPED,
         loadscreens::TYPED,
         loadscreens_2::TYPED,
         loadscreens_prestart::TYPED,
         loadscreens_prestart_2::TYPED,
+        module_requests::TYPED,
         overlay_request::TYPED,
         racestate::TYPED,
         section_queue::TYPED,

@@ -24,16 +24,20 @@ pub mod deci2;
 pub mod dirtyrpc;
 pub mod dma;
 pub mod dtoa;
+pub mod ea_mem_zero;
+pub mod ea_mutex;
 pub mod ea_stream_file;
 pub mod eafile;
 pub mod ealib;
 pub mod eh;
 pub mod execman;
+pub mod float_bits;
 pub mod frame_state;
 pub mod fs;
 pub mod gfxman;
 pub mod graph;
 mod guest_call;
+pub mod int64_multiply;
 pub mod kernel;
 pub mod malloc;
 pub mod mc;
@@ -71,15 +75,19 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         dirtyrpc::TYPED,
         dma::TYPED,
         dtoa::TYPED,
+        ea_mem_zero::TYPED,
+        ea_mutex::TYPED,
         ea_stream_file::TYPED,
         eafile::TYPED,
         ealib::TYPED,
         eh::TYPED,
         execman::TYPED,
         frame_state::TYPED,
+        float_bits::TYPED,
         fs::TYPED,
         gfxman::TYPED,
         graph::TYPED,
+        int64_multiply::TYPED,
         kernel::TYPED,
         malloc::TYPED,
         mc::TYPED,
