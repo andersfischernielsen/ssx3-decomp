@@ -1076,7 +1076,6 @@ mod tests {
     const FREE_TEXT: u32 = 0x003a_0b38;
     const ALLOCATE_TEXT: u32 = 0x0031_7e30;
     const COUNT_LINES: u32 = 0x003a_0b90;
-    const VFPRINTF: u32 = 0x0041_b658;
     const JOURNAL: u32 = BASE + 0x10000;
     const RECORD_BYTES: u32 = 0x100;
     const CAMERA_SNAP: u32 = 0x0015_e050;
@@ -1488,24 +1487,6 @@ mod tests {
         EXTEND_FLOAT, 0, |c, args, at| {
             c.g[V0][0] = (f32::from_bits(c.f[12]) as f64).to_bits();
         };
-        vfprintf_f s15 OVERRIDE_0041B658 f_0041b658__generated
-        VFPRINTF, 3, |c, args, at| {
-            let bits = c.bus.read64(args[2] as u32);
-            c.bus.write64(at + 0x20, bits);
-            for i in 0..8 {
-                let byte = c.bus.read8(args[1] as u32 + i);
-                c.bus.write8(at + 0x40 + i, byte);
-                if byte == 0 { break; }
-            }
-            let bytes = format!("{:.1}", f64::from_bits(bits)).into_bytes();
-            assert!(bytes.len() < 0x70);
-            let destination = c.bus.read32(args[0] as u32);
-            for (i, &byte) in bytes.iter().enumerate() {
-                c.bus.write8(destination + i as u32, byte);
-            }
-            c.bus.write32(args[0] as u32, destination + bytes.len() as u32);
-            c.g[V0][0] = wide(bytes.len() as u32, c.bus.read32(SEED));
-        };
         dirty_text_f s13 OVERRIDE_003A4A08 f_003a4a08__generated
         DIRTY_TEXT, 2, |c, args, at| {
             c.bus.write32(field(args[0], WIDGET_VTABLE), TEXT_TABLE2);
@@ -1556,6 +1537,15 @@ mod tests {
         snapshot(c, at + 0x20, WIDGET + WIDGET_ID, 1);
     }
 
+    /// The typed side formats with the owned engine, so the old `sprintf` runs for real with its
+    /// call subtree folded out of the comparison; its output stays in the RAM diff.
+    fn old_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(old_sprintf), ee::s15::f_00417828__generated);
+        }
+        fakes::fold(c, ee::s15::f_00417828__generated);
+    }
+
     macro_rules! composed {
         ($($name:ident $shard:ident $slot:ident $generated:ident;)*) => {
             $(
@@ -1568,6 +1558,11 @@ mod tests {
             )*
             fn install_producers() {
                 $(hook(std::ptr::addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name));)*
+                hook(
+                    std::ptr::addr_of_mut!(ee::s15::OVERRIDE_00417828),
+                    old_sprintf,
+                    prev_cell(old_sprintf),
+                );
             }
         };
     }
@@ -1577,7 +1572,6 @@ mod tests {
         old_board_transform s03 OVERRIDE_0019F548 f_0019f548__generated;
         old_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated;
         old_memset s15 OVERRIDE_00416210 f_00416210__generated;
-        old_sprintf s15 OVERRIDE_00417828 f_00417828__generated;
         old_ascii s13 OVERRIDE_003A0C70 f_003a0c70__generated;
         old_convert s13 OVERRIDE_00397AD8 f_00397ad8__generated;
         old_set_wide s13 OVERRIDE_003A0EB0 f_003a0eb0__generated;
@@ -2334,19 +2328,23 @@ mod tests {
         }
     }
 
+    /// The old printf chain's private statics: the `FloatToStr` digit buffer and the two
+    /// `BufferedWrite` iov blocks. The owned engine does not use them and nothing reads them back.
+    const PRINTF_STATICS: std::ops::Range<u32> = 0x0052_adf0..0x0052_afa0;
+
     #[test]
     fn update_attribute_bars_boundary() {
         // Seven signed-byte queries, missing either/both widgets, negative
         // clamping, wrapped totals and signed rounding, cached/fresh scales,
         // live screens/managers and the actual old formatter/text producers.
-        // The vfprintf double word and copied text are explicitly journaled.
+        // The old sprintf runs folded; only its private statics are not compared.
         fakes::boundary_mapped(
             old_attributes,
             new_attributes,
             40,
             &attribute_fixture,
             attribute_internal,
-            &[],
+            &[PRINTF_STATICS],
         );
         fakes::boundary_mapped(
             old_attributes,
@@ -2357,7 +2355,7 @@ mod tests {
                 c.bus.write32(UNWIND_AT, seed);
             },
             attribute_internal,
-            &[],
+            &[PRINTF_STATICS],
         );
     }
 
