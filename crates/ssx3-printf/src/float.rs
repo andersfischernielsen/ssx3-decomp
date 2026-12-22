@@ -23,7 +23,12 @@ const DOUBLE_MINUS_FOUR: u64 = 0xc010_0000_0000_0000;
 /// `s[-1]` (a one-digit buffer whose digit rounds up).
 struct Buf {
     v: Vec<u8>,
+    /// A byte outside the static buffer's `[0, 168)` was read or written.
+    oob: std::cell::Cell<bool>,
 }
+
+/// The size of `FTS_BUF` (0x52adf0..0x52ae98).
+const BUF_SIZE: i32 = 168;
 
 const BUF_FRONT: i32 = 4;
 
@@ -31,12 +36,19 @@ impl Buf {
     fn new() -> Buf {
         Buf {
             v: vec![0; BUF_FRONT as usize + 16],
+            oob: std::cell::Cell::new(false),
         }
     }
     fn get(&self, i: i32) -> u8 {
+        if !(0..BUF_SIZE).contains(&i) {
+            self.oob.set(true);
+        }
         self.v.get((i + BUF_FRONT) as usize).copied().unwrap_or(0)
     }
     fn set(&mut self, i: i32, b: u8) {
+        if !(0..BUF_SIZE).contains(&i) {
+            self.oob.set(true);
+        }
         let at = (i + BUF_FRONT) as usize;
         if at >= self.v.len() {
             self.v.resize(at + 16, 0);
@@ -145,6 +157,8 @@ fn int_to_str(b: &mut Buf, value: u32, at: i32) {
 pub(crate) struct FloatText {
     pub text: Vec<u8>,
     pub negative: bool,
+    /// The old body would have touched a byte outside the 168-byte static buffer.
+    pub overflow: bool,
 }
 
 /// `char *vfprintf_FloatToStr(double x, int prec, char style, int trim, char *sign)`
@@ -165,6 +179,7 @@ pub(crate) fn float_to_str(x: u64, prec: i32, style: i32, trim: bool) -> FloatTe
         return FloatText {
             text: text.to_vec(),
             negative: false,
+            overflow: false,
         };
     }
     let mut b = Buf::new();
@@ -320,6 +335,7 @@ pub(crate) fn float_to_str(x: u64, prec: i32, style: i32, trim: bool) -> FloatTe
         return FloatText {
             text: b.string(),
             negative,
+            overflow: b.oob.get(),
         };
     }
     s1 = s1.wrapping_add(1);
@@ -349,6 +365,7 @@ pub(crate) fn float_to_str(x: u64, prec: i32, style: i32, trim: bool) -> FloatTe
     FloatText {
         text: b.string(),
         negative,
+        overflow: b.oob.get(),
     }
 }
 

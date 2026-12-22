@@ -84,6 +84,11 @@ pub struct Formatted {
     /// cannot reproduce that, so the engine stops there (`bytes` and `result` hold what it had
     /// produced, the run clamped to the format) and sets this flag.
     pub overrun: bool,
+    /// `vfprintf_FloatToStr` would have touched a byte outside its 168-byte static buffer
+    /// (0x52adf0..0x52ae98: digits past it, or `s[-1]` in `RoundDigits`). The old body then
+    /// corrupts the statics that follow; the engine keeps formatting as if the buffer were
+    /// unbounded and production halts on this flag.
+    pub digit_overflow: bool,
 }
 
 /// Run the printf engine over `format` (the bytes up to, not including, its NUL).
@@ -98,5 +103,28 @@ pub struct Formatted {
 /// [`Formatted::overrun`] is set.
 pub fn format(locale: &Locale, format: &[u8], source: &mut dyn Source) -> Formatted {
     let float = engine::needs_float(format);
-    engine::run(locale, format, source, float)
+    engine::run(locale, format, source, float, None)
+}
+
+/// [`format`] into a string stream of `room` bytes (what `vsnprintf` gives the old engines:
+/// `FILE._w = _bf._size = room`, `__SSTR`). The rules, from `vfiprintf_body`/`vfprintf_r_body`:
+/// - Output lands in order until `room` bytes have; later bytes are dropped. `bytes` holds exactly
+///   what landed (at most `room`; a `room` of 2^31 or more counts as 0).
+/// - `result` counts a literal run in full, even when it does not fit.
+/// - Before each conversion (after its literal run) the engine checks the room left; with none
+///   left the format ends there: no slot is consumed, `%n` does not store, and `result` is what
+///   was counted so far.
+/// - A conversion that starts with room runs completely (it consumes its slots, `%n` stores);
+///   if, after its output, no room is left (including exactly filled), `result` becomes `room`
+///   instead of adding the conversion's own count. Otherwise the conversion adds
+///   `max(field, width)` as usual.
+/// - vsnprintf's own `-1` rule is not applied here.
+pub fn format_bounded(
+    locale: &Locale,
+    format: &[u8],
+    source: &mut dyn Source,
+    room: u32,
+) -> Formatted {
+    let float = engine::needs_float(format);
+    engine::run(locale, format, source, float, Some(room))
 }

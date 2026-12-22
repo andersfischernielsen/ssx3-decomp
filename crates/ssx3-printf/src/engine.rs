@@ -104,21 +104,34 @@ fn fetch(src: &mut dyn Source, flags: u32, signed: bool) -> u64 {
 }
 
 /// Run the engine. `float` selects `_vfprintf_r` over `_vfiprintf_r`.
-pub(crate) fn run(locale: &Locale, fmt: &[u8], src: &mut dyn Source, float: bool) -> Formatted {
+pub(crate) fn run(
+    locale: &Locale,
+    fmt: &[u8],
+    src: &mut dyn Source,
+    float: bool,
+    room: Option<u32>,
+) -> Formatted {
     let at = |i: usize| fmt.get(i).copied().unwrap_or(0);
     let mut out: Vec<u8> = Vec::new();
     let mut written = 0u32;
     let mut mb_state = 0u32;
     let mut pos = 0usize;
     let mut overrun = false;
+    let mut digit_overflow = false;
+    // Room left in the string stream (`FILE._w`) after `emitted` bytes.
+    let left = |emitted: usize| room.map(|r| (r as i32).max(0) as i64 - emitted as i64);
     macro_rules! finish {
-        () => {
+        () => {{
+            if let Some(r) = room {
+                out.truncate((r as i32).max(0) as usize);
+            }
             return Formatted {
                 bytes: out,
                 result: written,
                 overrun,
-            }
-        };
+                digit_overflow,
+            };
+        }};
     }
     'format: loop {
         // The literal run up to the next '%' (or the end), one multibyte character at a time.
@@ -150,7 +163,10 @@ pub(crate) fn run(locale: &Locale, fmt: &[u8], src: &mut dyn Source, float: bool
         if n <= 0 {
             finish!();
         }
-        // A conversion follows.
+        // A conversion follows. A string stream with no room left stops here.
+        if matches!(left(out.len()), Some(w) if w <= 0) {
+            finish!();
+        }
         let mut sign = 0u8;
         pos += 1;
 
@@ -256,6 +272,7 @@ pub(crate) fn run(locale: &Locale, fmt: &[u8], src: &mut dyn Source, float: bool
                 b'E' | b'G' | b'e' | b'f' | b'g' if float => {
                     let x = src.double();
                     let r = float_conversion(x, flags & ALT != 0, flags & GROUP != 0, prec, ch);
+                    digit_overflow |= r.overflow;
                     if r.negative {
                         sign = 0x2d;
                     }
@@ -441,6 +458,10 @@ pub(crate) fn run(locale: &Locale, fmt: &[u8], src: &mut dyn Source, float: bool
         }
         // The count: the field width.
         let advance = (if field < width { width } else { field }) as u32;
-        written = written.wrapping_add(advance);
+        // A conversion that leaves no room reports the buffer size instead of its own count.
+        match (room, left(out.len())) {
+            (Some(r), Some(w)) if w <= 0 => written = r,
+            _ => written = written.wrapping_add(advance),
+        }
     }
 }

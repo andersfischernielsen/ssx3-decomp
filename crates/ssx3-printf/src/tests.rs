@@ -6,7 +6,7 @@
 use crate::engine::needs_float;
 use crate::float::insert_thousands_sep;
 use crate::mbtowc::mbtowc;
-use crate::{format, Charset, CountSize, Locale, Source};
+use crate::{format, format_bounded, Charset, CountSize, Locale, Source};
 use std::collections::VecDeque;
 
 #[derive(Clone)]
@@ -400,4 +400,53 @@ fn overrun_past_the_format_end() {
     };
     let r = format(&sjis, &[b'a', 0x82], &mut s);
     assert!(!r.overrun);
+}
+
+fn bounded(f: &str, slots: Vec<Slot>, room: u32) -> (String, u32, usize) {
+    let mut s = Slots {
+        slots: slots.into(),
+        counts: Vec::new(),
+    };
+    let r = format_bounded(&loc(), f.as_bytes(), &mut s, room);
+    (String::from_utf8(r.bytes).unwrap(), r.result, s.slots.len())
+}
+
+#[test]
+fn bounded_room() {
+    // Plenty of room: as `format`.
+    assert_eq!(bounded("ab%d", vec![i(5)], 10), ("ab5".to_string(), 3, 0));
+    // A literal run counts in full; the conversion after it has no room: it ends the format and
+    // consumes nothing.
+    assert_eq!(
+        bounded("abcdef%d", vec![i(5)], 3),
+        ("abc".to_string(), 6, 1)
+    );
+    // A conversion that exactly fills the room reports the room, not its count.
+    assert_eq!(
+        bounded("%5d%d", vec![i(1), i(2)], 5),
+        ("    1".to_string(), 5, 1)
+    );
+    // A conversion that overflows the room reports the room.
+    assert_eq!(bounded("%10d", vec![i(1)], 4), ("    ".to_string(), 4, 0));
+    // Room 0: the first conversion ends the format.
+    assert_eq!(bounded("x%d", vec![i(1)], 0), (String::new(), 1, 1));
+    // Room left after a conversion: it counts normally.
+    assert_eq!(
+        bounded("%d%d", vec![i(1), i(2)], 3),
+        ("12".to_string(), 2, 0)
+    );
+}
+
+#[test]
+fn digit_overflow_flag() {
+    let mut s = Slots {
+        slots: vec![d(1.5)].into(),
+        counts: Vec::new(),
+    };
+    assert!(!format(&loc(), b"%f", &mut s).digit_overflow);
+    let mut s = Slots {
+        slots: vec![d(1.5)].into(),
+        counts: Vec::new(),
+    };
+    assert!(format(&loc(), b"%.200f", &mut s).digit_overflow);
 }
