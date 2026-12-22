@@ -206,13 +206,14 @@ pub fn song_instance_set_volume_percent(c: &mut Cpu, this: u32, percent: i8) -> 
     Ok(())
 }
 
-/// `void MusicPlayer_PathCmdA(MusicPlayer* self)` (0x2b3c28): when the player is active and
-/// has a song instance, forward PATH command A to it.
-pub fn music_player_path_cmd_a(c: &mut Cpu, this: u32) -> R<()> {
+/// `void MusicPlayer_PathCmdA(MusicPlayer* self, int value)` (0x2b3c28): when the player is active
+/// and has a song instance, forward PATH command A to it with `value`, the track control value
+/// that picks the music's branches.
+pub fn music_player_path_cmd_a(c: &mut Cpu, this: u32, value: u32) -> R<()> {
     if rd32(c, this.wrapping_add(MP_ACTIVE)) != 0 {
         let song = rd32(c, this.wrapping_add(MP_SONG));
         if song != 0 {
-            gcall(c, SONG_INSTANCE_PATH_CMD_A, [song])?;
+            gcall(c, SONG_INSTANCE_PATH_CMD_A, [song, value])?;
         }
     }
     Ok(())
@@ -893,7 +894,7 @@ fn a_song_instance_set_volume_percent(c: &mut Cpu) {
 
 fn a_music_player_path_cmd_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = music_player_path_cmd_a(c, arg(c, 0));
+    let r = music_player_path_cmd_a(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
@@ -1082,6 +1083,7 @@ mod tests {
     const J_PLAY_T2: u32 = FIX + 0x338;
     const J_PLAY_T3: u32 = FIX + 0x340;
     const J_PLAY_STACK: u32 = FIX + 0x348;
+    const J_TRACK_CONTROL: u32 = FIX + 0x350;
 
     // Objects.
     const SONG: u32 = FIX + 0x1000;
@@ -1170,7 +1172,10 @@ mod tests {
     }
 
     fake_fn!(fake_002b23e8, s08, f_002b23e8__generated, |c| 0);
-    fake_fn!(fake_002b2120, s08, f_002b2120__generated, |c| 0);
+    fake_fn!(fake_002b2120, s08, f_002b2120__generated, |c| {
+        put32(c, J_TRACK_CONTROL, arg(c, 1));
+        0
+    });
     fake_fn!(fake_003d5508, s14, f_003d5508__generated, |c| 0);
     fake_fn!(fake_003d5128, s14, f_003d5128__generated, |c| 0);
     fake_fn!(fake_002af6c0, s08, f_002af6c0__generated, |c| 0);
@@ -1599,7 +1604,8 @@ mod tests {
                 let mode = seed % 3;
                 put32(c, MUSIC + MP_ACTIVE, if mode == 0 { 0 } else { 1 });
                 put32(c, MUSIC + MP_SONG, if mode == 2 { FIX + 0x1000 } else { 0 });
-                args(c, &[MUSIC]);
+                let value = if seed % 2 == 0 { 127 } else { 1 + seed };
+                args(c, &[MUSIC, value]);
             },
         );
     }
