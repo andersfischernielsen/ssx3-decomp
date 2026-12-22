@@ -2607,9 +2607,9 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
-/// `challenge_popup_on_widget_created_a` and `challenge_popup_fill_text_a` are authored too but not
-/// listed: their sprintf + `UIText_SetString` arm needs the real text chain composed in a mapped
-/// boundary, which this module does not have.
+/// `challenge_popup_on_widget_created_a` and `challenge_popup_fill_text_a` run their sprintf +
+/// `UIText_SetString` arm against the real producers (the boundary tests compose the real
+/// `sprintf` and SetString chain on the old side).
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (
@@ -2631,6 +2631,16 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x001b_0130,
         challenge_popup_update_a,
         "cFEStateChallengeReceivedPopup_Update",
+    ),
+    (
+        0x001b_0150,
+        challenge_popup_on_widget_created_a,
+        "cFEStateChallengeReceivedPopup_OnWidgetCreated",
+    ),
+    (
+        0x001b_0850,
+        challenge_popup_fill_text_a,
+        "cFEStateChallengeReceivedPopup_FillChallengeText",
     ),
     (
         0x001b_0538,
@@ -2908,6 +2918,15 @@ mod tests {
     /// Every virtual slot of the fixture's tables points at this hooked, otherwise unused target.
     const VIRT: u32 = 0x0020_0ac0;
     const SPRINTF: u32 = 0x0041_7828;
+    /// Non-zero: the old body's private `sprintf` + `UIText_SetString` run for real (the text
+    /// producers composed on the old side) and the heap calls answer from `TEXT_BUF`.
+    const REAL_TEXT: u32 = DATA + 0x5414;
+    /// Non-zero while the real `sprintf` runs: the libc helpers it calls are real too.
+    const IN_LIBC: u32 = DATA + 0x5418;
+    const TEXT_BUF: u32 = DATA + 0x6000;
+    const ALLOCATE_TEXT: u32 = 0x0031_7e30;
+    const FREE_TEXT_OBJECT: u32 = 0x003a_0b38;
+    const COUNT_TEXT_LINES: u32 = 0x003a_0b90;
 
     fn wide(pointer: u32, seed: u32) -> u64 {
         match seed % 3 {
@@ -3720,6 +3739,27 @@ mod tests {
             0x0041_6810
         ),
         (
+            fake_00317e30,
+            s10,
+            OVERRIDE_00317E30,
+            f_00317e30__generated,
+            ALLOCATE_TEXT
+        ),
+        (
+            fake_003a0b38,
+            s13,
+            OVERRIDE_003A0B38,
+            f_003a0b38__generated,
+            FREE_TEXT_OBJECT
+        ),
+        (
+            fake_003a0b90,
+            s13,
+            OVERRIDE_003A0B90,
+            f_003a0b90__generated,
+            COUNT_TEXT_LINES
+        ),
+        (
             fake_virtual,
             s05,
             OVERRIDE_00200AC0,
@@ -3745,8 +3785,50 @@ mod tests {
         }
     }
 
+    /// `map` for the real-text tests: also drops the records of the old `UIText_SetString`
+    /// chain that `text_support::set_string_bytes` does in Rust (the heap and virtual calls
+    /// stay compared).
+    fn text_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            SET_STRING | 0x003a_0c70 | 0x0039_7ad8 | 0x003a_0eb0 | 0x003d_bca0 | 0x003d_be20
+            | 0x003d_be40 | STRLEN => fakes::Map::Drop(0),
+            _ => map(c, call),
+        }
+    }
+
+    fn real_sprintf(c: &mut Cpu) {
+        c.bus.write32(IN_LIBC, 1);
+        fakes::fold(c, ee::s15::f_00417828__generated);
+        c.bus.write32(IN_LIBC, 0);
+    }
+
+    /// The real body behind a hooked address, when the call is not one the fixture answers:
+    /// the text heap calls outside the real-text tests, and (in the real-text tests) the old
+    /// body's private `sprintf`, `UIText_SetString` and the libc helpers `sprintf` calls on its
+    /// stack buffer.
+    fn real_twin(c: &mut Cpu, target: u32, a0: u64, a1: u64) -> Option<fn(&mut Cpu)> {
+        let real = c.bus.read32(REAL_TEXT) != 0;
+        let libc = c.bus.read32(IN_LIBC) != 0;
+        match target {
+            ALLOCATE_TEXT if !real => Some(ee::s10::f_00317e30__generated),
+            FREE_TEXT_OBJECT if !real => Some(ee::s13::f_003a0b38__generated),
+            COUNT_TEXT_LINES if !real => Some(ee::s13::f_003a0b90__generated),
+            SPRINTF if real => Some(real_sprintf),
+            SET_STRING if real && private_stack(a1) => Some(ee::s13::f_003a0c50__generated),
+            0x0041_65a8 if real && (libc || private_stack(a0)) => {
+                Some(ee::s15::f_004165a8__generated)
+            }
+            STRCPY if real && (libc || private_stack(a0)) => Some(ee::s15::f_004166f4__generated),
+            STRLEN if real && (libc || private_stack(a0)) => Some(ee::s15::f_00416810__generated),
+            _ => None,
+        }
+    }
+
     fn fake(c: &mut Cpu, target: u32) {
         let (a0, a1, a2) = (c.g[A0][0], c.g[A1][0], c.g[A2][0]);
+        if let Some(twin) = real_twin(c, target, a0, a1) {
+            return twin(c);
+        }
         // The old body's private sprintf/StrHash pair (the typed side hashes natively) takes no
         // call index, answer-table slot or unwind point, so both sides see the same indices.
         let internal = target == SPRINTF || (target == STR_HASH && private_stack(a0));
@@ -3804,6 +3886,9 @@ mod tests {
             LOBBY_GET_ROOM_USER_NAME => {
                 answer = (if seed % 2 == 0 { NAME_A } else { NAME_B }) as u64
             }
+            ALLOCATE_TEXT => answer = (TEXT_BUF + 0x100 * (n % 16)) as u64,
+            COUNT_TEXT_LINES => answer = [1, 2, 0][seed as usize % 3],
+            FREE_TEXT_OBJECT => {}
             BE_GET_INTERFACE => answer = IFACE as u64,
             BE_GET_INSTANCE => answer = APP as u64,
             NETFE_GET_POPUP => answer = POPUP as u64,
@@ -3859,6 +3944,25 @@ mod tests {
     /// The string addresses an entry compares the widget's name hash against.
     fn names(entry: u32) -> Vec<u32> {
         match entry {
+            0x001b_0150 => vec![
+                STR_TEXT_TITLE,
+                STR_TEXT_ACCEPT,
+                STR_TEXT_DECLINE,
+                STR_TEXT_PLAYER_NAME,
+                STR_TEXT_SELECT_PEAK,
+                STR_PEAK_LABEL,
+                STR_COURSE_LABEL,
+                STR_EVENT_LABEL,
+                STR_TEXT_RANKED_GAME,
+                STR_RANKED_RESULT,
+                STR_CPU_RIDERS_RESULT,
+                STR_POWER_UPS_RESULT,
+                STR_MULTIPLIERS_RESULT,
+                STR_POINT_ICONS_RESULT,
+                STR_EVENT_RESULT,
+                STR_COURSE_RESULT,
+                STR_MENU_CHALLENGE,
+            ],
             0x001b_2eb8 => vec![
                 STR_ROOM_NAME,
                 STR_CHAT_TITLE,
@@ -3963,6 +4067,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
         c.pc = entry;
         c.bus.write32(COUNT, 0);
+        c.bus.write32(REAL_TEXT, 0);
+        c.bus.write32(IN_LIBC, 0);
         c.bus.write32(SEED, seed);
         c.bus
             .write32(UNWIND_AT, if seed < 16 { u32::MAX } else { seed % 12 });
@@ -4158,6 +4264,58 @@ mod tests {
         c.g[A2][0] = b2;
         c.g[A3][0] = b3;
         let _ = (A1, A2, A3, T1, T2, T3);
+    }
+
+    /// `setup` with the real text producers on the old side, the CPU rider count varied and (for
+    /// `FillChallengeText`) the race and screen arguments chosen from the seed.
+    fn setup_real_text(c: &mut Cpu, seed: u32, entry: u32) {
+        setup(c, seed, entry);
+        c.bus.write32(REAL_TEXT, 1);
+        c.bus.write32(
+            CHALLENGE_CPU_RIDERS,
+            [0, 1, 5, 0xffff_ffff, 12345, 0x8000_0000, 0x7fff_ffff, 100][(seed / 3) as usize % 8],
+        );
+        if entry == 0x001b_0850 {
+            c.g[A1][0] = if seed % 5 == 0 { 0 } else { wide(USER, seed) };
+            c.g[A2][0] = if seed % 11 == 0 {
+                0
+            } else {
+                wide(SCREEN, seed + 1)
+            };
+        }
+    }
+
+    /// Branches: every arm of `OnWidgetCreated` by the widget-name hash (title, accept, decline,
+    /// player name, peak, the three labels, ranked game/result, the CPU rider count with count 0
+    /// ("None" text id) and non-zero (the `%d` sprintf, the real `UIText_SetString` chain and
+    /// 0/1/2 lines from the heap fakes), power-ups, multipliers, point icons, event, course,
+    /// challenge menu, and no match); the Unwound path from seed 16 on. Not reached: counts over
+    /// 800 characters (a `%d` never formats that long).
+    #[test]
+    fn challenge_popup_on_widget_created_boundary() {
+        fakes::boundary_mapped(
+            ee::s03::f_001b0150__generated,
+            challenge_popup_on_widget_created_a,
+            228,
+            &|c, seed| setup_real_text(c, seed, 0x001b_0150),
+            text_map,
+            &[],
+        );
+    }
+
+    /// Branches: screen 0; every label found/not found (answer table); race 0 (blank text) and
+    /// non-zero; event/course getters; ranked yes/no; the three flag bits; CPU riders `<= 0`
+    /// (None text id) and `> 0` (the real sprintf + SetString chain).
+    #[test]
+    fn challenge_popup_fill_text_boundary() {
+        fakes::boundary_mapped(
+            ee::s03::f_001b0850__generated,
+            challenge_popup_fill_text_a,
+            192,
+            &|c, seed| setup_real_text(c, seed, 0x001b_0850),
+            text_map,
+            &[],
+        );
     }
 
     macro_rules! boundary_test {

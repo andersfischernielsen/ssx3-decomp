@@ -12,6 +12,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers (this file only).
@@ -1159,14 +1160,13 @@ pub fn online_select_show_char_stats(
     } else {
         0x004a_0000 + 0x1b20
     };
-    let id = with_stack(c, 0x30, |c, name| {
-        call(
-            c,
-            SPRINTF,
-            &[sx(name), 0x004a_0000 + 0x19f8, row, suffix as u64],
-        )?;
-        call(c, STR_HASH, &[sx(name)])
-    })?;
+    // "%s%s" of the row name and the side suffix: private text, hashed natively.
+    let name = sprintf_guest_format(
+        c,
+        0x004a_0000 + 0x19f8,
+        &[Arg::GuestStr(row as u32), Arg::GuestStr(suffix)],
+    );
+    let id = sx(crate::ui_boundaries::str_hash_bytes(&name));
     let screen = rd(c, this, state::SCREEN);
     let object = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
     if object != 0 {
@@ -1220,11 +1220,10 @@ pub fn online_select_show_char_stats(
         }
         let value = sx(stat);
         let tenth = sx(((stat as i32) / 5) as u32);
-        with_stack(c, 0x10, |c, text| {
-            call(c, SPRINTF, &[sx(text), 0x004a_0000 + 0x12c0, tenth])?;
-            set_visible(c, bar, 1)?;
-            call(c, TEXT_SET_ASCII, &[bar, sx(text)])
-        })?;
+        // "%d": private text for `UIText_SetString` (which clears the text id first).
+        let text = sprintf_guest_format(c, 0x004a_0000 + 0x12c0, &[Arg::Int(tenth)]);
+        set_visible(c, bar, 1)?;
+        crate::text_support::set_string_bytes(c, bar, &text)?;
         wr(c, number, 0x80, 0x37);
         call(c, STAT_VALUE_SET, &[number, value])?;
     }
@@ -1718,19 +1717,17 @@ pub fn stats_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> Flow {
         return Ok(());
     }
     // A numbered row/column widget: its name is one of three printf patterns with a digit.
-    with_stack(c, 0x20, |c, name| {
-        for digit in 0..10u64 {
-            for pattern in [0x5d60, 0x5d70, 0x5d80] {
-                call(c, SPRINTF, &[sx(name), 0x0046_0000 + pattern, digit])?;
-                let id = rd(c, widget, WIDGET_HASH);
-                if id == call(c, STR_HASH, &[sx(name)])? {
-                    set_visible(c, widget, 1)?;
-                    return Ok(());
-                }
+    for digit in 0..10u64 {
+        for pattern in [0x5d60, 0x5d70, 0x5d80] {
+            let name = sprintf_guest_format(c, 0x0046_0000 + pattern, &[Arg::Int(digit)]);
+            let id = rd(c, widget, WIDGET_HASH);
+            if id == sx(crate::ui_boundaries::str_hash_bytes(&name)) {
+                set_visible(c, widget, 1)?;
+                return Ok(());
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 /// `cFEStateStats_TransitionIn(this, active)`: runs the virtual `v32` (opening the net state)
@@ -3197,6 +3194,10 @@ mod tests {
     const CALL_COUNT: u32 = AREA + 0x14;
     const UNWIND_AT: u32 = AREA + 0x18;
     const RESULT: u32 = AREA + 0x20;
+    /// Set (to `MAGIC`) by the folded-text tests: the text producers the typed body folds into
+    /// native Rust (`sprintf`, `StrHash`, `UIText_SetString`, `strlen`) run as the real old
+    /// bodies instead of fakes, so both sides see the same private text.
+    const REAL_TEXT: u32 = AREA + 0x30;
     const THIS: u32 = AREA + 0x1000;
     const OBJECTS: u32 = AREA + 0x2000;
     const VTABLE: u32 = AREA + 0x6000;
@@ -3306,6 +3307,8 @@ mod tests {
                 8
             }
             STRLEN => pick(h, &[0, 1, 2, 3, 4, 0x1_0000_0000, u64::MAX, 7]),
+            // `UIText` line count of the string the setter just stored.
+            0x003a_0b90 => pick(h, &[0, 1, 1, 2, 3]),
             LIST_SELECTED_INDEX => pick(h, &[0, 1, 2, 3, 4, u64::MAX, 7, 0x1_0000_0001]),
             0x0025_f338 => pick(h, &[0, 1, 5, 10, 11, 12, 25, u64::MAX]),
             NET_STATE_QUERY | LOBBY_CHECK => pick(h, &[0, 1, 0x1_0000_0000, 1]),
@@ -3380,11 +3383,31 @@ mod tests {
         fake(c, target);
     }
 
+    /// The old producers of private text (`sprintf`, `StrHash`, `UIText_SetString`, `strlen`)
+    /// run for real in the folded-text tests.
+    fn real_producer(c: &mut Cpu, address: u32) -> bool {
+        matches!(address, 0x0041_7828 | STR_HASH | 0x003a_0c50 | 0x0041_6810)
+            && c.bus.read32(REAL_TEXT) == MAGIC
+    }
+
     macro_rules! gated_fakes {
         ($(($fake:ident, $slot:path, $old:path, $address:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                    }
+                    if real_producer(c, $address) {
+                        // The producers the typed side folds into Rust run for real with their
+                        // whole call subtree unrecorded; the rest run real and stay recorded.
+                        let private = match $address {
+                            0x0041_7828 => true,
+                            STR_HASH => in_stack(c.g[A0][0] as u32),
+                            _ => false,
+                        };
+                        if private {
+                            return fakes::fold(c, $old);
+                        }
                         return fakes::fall_back(c, fakes::prev_cell($fake), $old);
                     }
                     fake(c, $address);
@@ -4011,6 +4034,24 @@ mod tests {
             0x003a_1000
         ),
         (
+            fake_003a0b38,
+            ssx3_ee::s13::OVERRIDE_003A0B38,
+            ssx3_ee::s13::f_003a0b38__generated,
+            0x003a_0b38
+        ),
+        (
+            fake_003a0b90,
+            ssx3_ee::s13::OVERRIDE_003A0B90,
+            ssx3_ee::s13::f_003a0b90__generated,
+            0x003a_0b90
+        ),
+        (
+            fake_00317e30,
+            ssx3_ee::s10::OVERRIDE_00317E30,
+            ssx3_ee::s10::f_00317e30__generated,
+            0x0031_7e30
+        ),
+        (
             fake_00416810,
             ssx3_ee::s15::OVERRIDE_00416810,
             ssx3_ee::s15::f_00416810__generated,
@@ -4409,11 +4450,14 @@ mod tests {
                     0x0046_5d40,
                     0x0046_5d50,
                 ];
+                // Real hashes: this test runs the real `StrHash` and `sprintf` (`REAL_TEXT`).
                 let k = s as usize % 22;
                 let id = if k < 17 {
-                    hash_word(CHECKS[k])
+                    crate::ui_boundaries::str_hash(c, CHECKS[k])
                 } else if k < 20 {
-                    row_hash(0x0046_5d60 + 0x10 * (k as u32 - 17), digit(s, 5, 10) as u64)
+                    let format = 0x0046_5d60 + 0x10 * (k as u32 - 17);
+                    let name = sprintf_guest_format(c, format, &[Arg::Int(digit(s, 5, 10) as u64)]);
+                    crate::ui_boundaries::str_hash_bytes(&name)
                 } else {
                     0x77
                 };
@@ -4530,6 +4574,32 @@ mod tests {
             seeds,
             &|c, seed| setup(c, seed, entry),
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// The old side's `sprintf` and private-text `StrHash` run for real inside `fakes::fold`
+    /// (`REAL_TEXT`); only the setter's internal records are dropped here.
+    fn folded_text(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            // The setter's internals that `set_string_bytes` does in Rust (its outer calls:
+            // free, allocate, count lines, dirty/style callbacks, stay compared).
+            0x003a_0c50 | 0x003a_0c70 | 0x0039_7ad8 | 0x003a_0eb0 | 0x0041_6810 | 0x003d_bca0
+            | 0x003d_be20 | 0x003d_be40 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn run_folded(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| {
+                setup(c, seed, entry);
+                c.bus.write32(REAL_TEXT, MAGIC);
+            },
+            folded_text,
             &[],
         );
     }
@@ -4786,13 +4856,20 @@ mod tests {
         online_select_show_character_a,
         64
     );
-    boundary_test!(
-        online_select_show_char_stats_boundary,
-        0x001b_1b98,
-        ssx3_ee::s03::f_001b1b98__generated,
-        online_select_show_char_stats_a,
-        96
-    );
+    // Folded text: the "%s%s" name hashed natively; each stat's "%d" text set through the owned
+    // `UIText_SetString` path. Branches: index >= 31 (nothing), a missing object, hidden
+    // (`visible == 0`), own and opponent stats, the all-zero lobby (fixed 0x28 stats), missing
+    // bar/number objects, and a callee unwinding at each external call. Not reached: a `%s`
+    // row pointer that is null (the STAT_ROWS table is real `.data`).
+    #[test]
+    fn online_select_show_char_stats_boundary() {
+        run_folded(
+            0x001b_1b98,
+            ssx3_ee::s03::f_001b1b98__generated,
+            online_select_show_char_stats_a,
+            96,
+        );
+    }
     boundary_test!(
         online_select_on_child_event_boundary,
         0x001b_1ec0,
@@ -4915,13 +4992,17 @@ mod tests {
         48,
         result
     );
-    boundary_test!(
-        stats_on_widget_created_boundary,
-        0x001c_2f00,
-        ssx3_ee::s03::f_001c2f00__generated,
-        stats_on_widget_created_a,
-        128
-    );
+    // Folded text: the numbered row/column names ("%d" patterns) hashed natively. Branches: each
+    // of the seventeen fixed hashes, a row hash of each pattern (hit), and no match (0x77).
+    #[test]
+    fn stats_on_widget_created_boundary() {
+        run_folded(
+            0x001c_2f00,
+            ssx3_ee::s03::f_001c2f00__generated,
+            stats_on_widget_created_a,
+            128,
+        );
+    }
     boundary_test!(
         stats_transition_in_boundary,
         0x001c_32b8,
