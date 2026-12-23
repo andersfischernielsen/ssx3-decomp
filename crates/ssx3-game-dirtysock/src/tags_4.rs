@@ -153,19 +153,19 @@ fn parse_decimal_core(c: &mut Cpu, text: u32) -> (u32, u32) {
 
 /// A `sDsTmK2` record as `LobbyApi_secondsToCalendar` fills it (no weekday write).
 #[derive(Default, Clone, Copy)]
-struct Tm {
-    sec: u32,
-    min: u32,
-    hour: u32,
-    mday: u32,
-    mon: u32,
-    year: u32,
+pub(crate) struct Tm {
+    pub(crate) sec: u32,
+    pub(crate) min: u32,
+    pub(crate) hour: u32,
+    pub(crate) mday: u32,
+    pub(crate) mon: u32,
+    pub(crate) year: u32,
     yday: u32,
     isdst: u32,
 }
 
 /// The shared calendar converter (`LobbyApi_secondsToCalendar`, 0x3eaeb8).
-fn seconds_to_calendar(c: &mut Cpu, secs: u32) -> Tm {
+pub(crate) fn seconds_to_calendar(c: &mut Cpu, secs: u32) -> Tm {
     let days_u = secs / 86400;
     let rem = secs % 86400;
     let mut tm = Tm::default();
@@ -388,49 +388,7 @@ pub fn tag_field_get_binary(c: &mut Cpu, data: u64, buffer: u64, len: i64, tmpl:
                 _ => 0,
             };
             if size > 0 {
-                let orig_first = c.lb(data_ptr) as i64;
-                let data_plus_one = data_ptr.wrapping_add(1);
-                let negative = orig_first == b'-' as i64;
-                if negative {
-                    data_ptr = data_plus_one;
-                }
-                let mut value: u32 = 0;
-                let mut rem = size;
-                let first_signed = c.lb(data_ptr) as i64;
-                let mut byte_u = c.lbu(data_ptr);
-                if first_signed < 48 {
-                    if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
-                        data_ptr = data_ptr.wrapping_add(1);
-                    }
-                } else {
-                    loop {
-                        let signed_idx = ((byte_u as u8) as i8) as i32 as u32;
-                        let table_addr = HEX_DECODE_LO.wrapping_add(signed_idx);
-                        data_ptr = data_ptr.wrapping_add(1);
-                        rem = rem.wrapping_sub(1);
-                        let v = c.lbu(table_addr) as u32;
-                        value = value.wrapping_shl(4) | v;
-                        if rem <= 0 {
-                            break;
-                        }
-                        let next_signed = c.lb(data_ptr) as i64;
-                        byte_u = c.lbu(data_ptr);
-                        if next_signed < 48 {
-                            if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
-                                data_ptr = data_ptr.wrapping_add(1);
-                            }
-                            break;
-                        }
-                        if event_due(c) {
-                            deliver_event_here(c, GET_BINARY_HEAD_HEX);
-                        }
-                    }
-                }
-                let stored = if negative {
-                    0u32.wrapping_sub(value)
-                } else {
-                    value
-                };
+                let stored = read_number(c, &mut data_ptr, size);
                 if cur_s == b'b' as i64 {
                     c.sb(cursor, stored as u64);
                     cursor = cursor.wrapping_add(1);
@@ -508,6 +466,73 @@ pub fn tag_field_get_binary(c: &mut Cpu, data: u64, buffer: u64, len: i64, tmpl:
         }
         cursor.wrapping_sub(buf_base)
     })
+}
+
+/// The repeated long-word template used for rank entries and statistics.
+/// Even a missing value contributes a zero word for each requested slot.
+pub(crate) fn binary_words<const N: usize>(c: &mut Cpu, data: u64, tmpl: u64) -> [u32; N] {
+    let fmt = tmpl as u32;
+    assert_eq!(
+        (c.lbu(fmt), c.lbu(fmt.wrapping_add(1))),
+        (b'l' as u64, b'*' as u64)
+    );
+    let mut cursor = if data == 0 { EMPTY_NAME } else { data as u32 };
+    std::array::from_fn(|i| {
+        if i != 0 && event_due(c) {
+            deliver_event_here(c, GET_BINARY_HEAD_FMT);
+        }
+        read_number(c, &mut cursor, 8)
+    })
+}
+
+fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
+    let mut data_ptr = *cursor;
+    let orig_first = c.lb(data_ptr) as i64;
+    let data_plus_one = data_ptr.wrapping_add(1);
+    let negative = orig_first == b'-' as i64;
+    if negative {
+        data_ptr = data_plus_one;
+    }
+    let mut value: u32 = 0;
+    let mut rem = size;
+    let first_signed = c.lb(data_ptr) as i64;
+    let mut byte_u = c.lbu(data_ptr);
+    if first_signed < 48 {
+        if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
+            data_ptr = data_ptr.wrapping_add(1);
+        }
+    } else {
+        loop {
+            let signed_idx = ((byte_u as u8) as i8) as i32 as u32;
+            let table_addr = HEX_DECODE_LO.wrapping_add(signed_idx);
+            data_ptr = data_ptr.wrapping_add(1);
+            rem = rem.wrapping_sub(1);
+            let v = c.lbu(table_addr) as u32;
+            value = value.wrapping_shl(4) | v;
+            if rem <= 0 {
+                break;
+            }
+            let next_signed = c.lb(data_ptr) as i64;
+            byte_u = c.lbu(data_ptr);
+            if next_signed < 48 {
+                if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
+                    data_ptr = data_ptr.wrapping_add(1);
+                }
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, GET_BINARY_HEAD_HEX);
+            }
+        }
+    }
+    let stored = if negative {
+        0u32.wrapping_sub(value)
+    } else {
+        value
+    };
+
+    *cursor = data_ptr;
+    stored
 }
 
 fn fill_zero(c: &mut Cpu, cursor: u32, size_s: &mut u32, count_i: i64) {
@@ -1590,4 +1615,44 @@ mod tests {
             &[],
         );
     }
+}
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+#[test]
+fn binary_words_matches_pointer() {
+    use crate::difftest::{elf_image, fresh, DATA};
+    let mut c = fresh();
+    elf_image(&mut c);
+    let out = DATA + 0x6c;
+    let template = 0x004a_2f30;
+    for bytes in [
+        &b"7FFFFFFF80000000"[..],
+        b"-a,,f",
+        b"1,2",
+        b"",
+        b"123456789abcdef0",
+    ] {
+        for (i, byte) in bytes.iter().copied().chain([0]).enumerate() {
+            c.sb(DATA + 3 + i as u32, byte.into());
+        }
+        for i in 0..16 {
+            c.sb(out - 4 + i, 0xad);
+        }
+        let data = u64::from(DATA + 3);
+        let words = binary_words::<2>(&mut c, data, template);
+        assert_eq!(
+            tag_field_get_binary(&mut c, data, out.into(), 8, template),
+            8
+        );
+        assert_eq!([c.lw(out) as u32, c.lw(out + 4) as u32], words);
+        assert_eq!(c.lw(out + 8) as u32, 0xadadadad);
+    }
+    // Empty template is the no-write case, distinct from an empty value.
+    c.sw(out, 0xadadadad);
+    assert_eq!(
+        tag_field_get_binary(&mut c, 0, out.into(), 8, (DATA + 0x84).into()),
+        0
+    );
+    assert_eq!(c.lw(out) as u32, 0xadadadad);
 }

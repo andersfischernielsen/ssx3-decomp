@@ -596,32 +596,67 @@ pub fn tag_field_get_delim(
 /// -1 when there is no data and no default or on a copy with `iLength <= 0`; the `strlen`
 /// measurement answer keeps its full 64-bit register.
 pub fn tag_field_get_string(c: &mut Cpu, data: u32, buf: u32, len: i64, dflt: u32) -> R<u64> {
+    read_string(c, data, len, dflt, buf == 0, |c, offset, byte| {
+        c.sb(buf.wrapping_add(offset), byte);
+    })
+}
+
+/// Decoded field bytes, including the final NUL when one was written. Empty
+/// output distinguishes a missing field without a default from an empty string.
+pub struct FieldString {
+    pub bytes: Vec<u8>,
+    pub used_default: bool,
+    pub result: u64,
+}
+
+/// Copy a string value under the same length and default rules as TagFieldGetString.
+pub fn string_value(c: &mut Cpu, data: u32, len: i64, dflt: u32) -> FieldString {
+    let mut bytes = Vec::new();
+    let result = read_string(c, data, len, dflt, false, |_, _, byte| {
+        bytes.push(byte as u8)
+    })
+    .expect("only the measurement path calls strlen");
+    FieldString {
+        bytes,
+        used_default: data == 0 && dflt != 0,
+        result,
+    }
+}
+
+fn read_string(
+    c: &mut Cpu,
+    data: u32,
+    len: i64,
+    dflt: u32,
+    measure: bool,
+    mut write: impl FnMut(&mut Cpu, u32, u64),
+) -> R<u64> {
     if data == 0 {
         if dflt == 0 {
             return Ok(sx64(0xffff_ffff));
         }
-        if buf == 0 {
+        if measure {
             gcall(c, LIBC_STRLEN, [dflt])?;
             return Ok(c.g[V0][0]);
         }
         let mut t0: u64 = 1;
-        let mut t2 = buf;
+        let mut t2 = 0u32;
         let mut d = dflt;
         loop {
             if (t0 as i64) >= len {
-                c.sb(t2, 0);
+                write(c, t2, 0);
                 return Ok(sx64((t0 as u32).wrapping_sub(1)));
             }
             let ch = lb(c, d);
             let byte = lbu(c, d);
             if ch == 0 {
-                c.sb(t2, 0);
+                write(c, t2, 0);
                 return Ok(sx64((t0 as u32).wrapping_sub(1)));
             }
             if event_due(c) {
                 deliver_event_here(c, 0x003e_d3b0);
             }
-            c.sb(t2, byte as u64);
+            write(c, t2, byte as u64);
             t0 = sx64((t0 as u32).wrapping_add(1));
             d = d.wrapping_add(1);
             t2 = t2.wrapping_add(1);
@@ -639,21 +674,21 @@ pub fn tag_field_get_string(c: &mut Cpu, data: u32, buf: u32, len: i64, dflt: u3
     } else {
         quote = 0;
     }
-    if buf != 0 {
+    if !measure {
         // Copy path.
         if len <= 0 {
             return Ok(sx64(0xffff_ffff));
         }
         let mut t0: u64 = 1;
-        let mut t2 = buf;
+        let mut t2 = 0u32;
         if (t0 as i64) >= len {
-            c.sb(t2, 0);
+            write(c, t2, 0);
             return Ok(sx64((t0 as u32).wrapping_sub(1)));
         }
         let first_ch = lbu(c, a3);
         let first_v = first_ch & 0xff;
         if first_v == quote || first_v < 0x20 {
-            c.sb(t2, 0);
+            write(c, t2, 0);
             return Ok(sx64((t0 as u32).wrapping_sub(1)));
         }
         let mut v1 = first_v;
@@ -690,16 +725,16 @@ pub fn tag_field_get_string(c: &mut Cpu, data: u32, buf: u32, len: i64, dflt: u3
                     t0 = sx64((t0 as u32).wrapping_add(1));
                 }
             }
-            c.sb(t2, v0 as u64);
+            write(c, t2, v0 as u64);
             t2 = t2.wrapping_add(1);
             if (t0 as i64) >= len {
-                c.sb(t2, 0);
+                write(c, t2, 0);
                 return Ok(sx64((t0 as u32).wrapping_sub(1)));
             }
             let ch = lbu(c, a3);
             let v = ch & 0xff;
             if v == quote || v < 0x20 {
-                c.sb(t2, 0);
+                write(c, t2, 0);
                 return Ok(sx64((t0 as u32).wrapping_sub(1)));
             }
             v1 = v;
@@ -1528,5 +1563,39 @@ mod tests {
             c.g[A3][0] = sx(dflt);
             arm(c);
         });
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+#[test]
+fn string_value_matches_pointer() {
+    use crate::difftest::{elf_image, fresh, DATA};
+    let mut c = fresh();
+    elf_image(&mut c);
+    let text = DATA + 0x31;
+    let default = DATA + 0x71;
+    let out = DATA + 0x91;
+    for (addr, bytes) in [
+        (text, &b"\"A%20%%B%00C\"ignored\0"[..]),
+        (default, &b"default\0"[..]),
+    ] {
+        for (i, &ch) in bytes.iter().enumerate() {
+            c.sb(addr + i as u32, ch.into());
+        }
+    }
+    for (src, fallback) in [(text, default), (0, default), (0, 0), (text + 1, 0)] {
+        for len in [-1, 0, 1, 3, 32] {
+            for i in 0..34 {
+                c.sb(out - 1 + i, 0xad);
+            }
+            let value = string_value(&mut c, src, len, fallback);
+            let result = tag_field_get_string(&mut c, src, out, len, fallback).unwrap();
+            assert_eq!(value.result, result);
+            assert_eq!(value.used_default, src == 0 && fallback != 0);
+            let mut expected = [0xad; 34];
+            expected[1..1 + value.bytes.len()].copy_from_slice(&value.bytes);
+            assert_eq!(&c.bus.ram[out as usize - 1..out as usize + 33], &expected);
+        }
     }
 }

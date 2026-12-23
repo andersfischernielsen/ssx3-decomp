@@ -1,41 +1,15 @@
-//! `tags` (dirtysock, `src/dirtysock/tags.cpp`), native (`docs/plans/single-loop.md`, cluster
-//! n21, list `list-n21-dirtysock-tags-1`): the tag-field text primitives — append a field name,
-//! add/replace a `name=value` term, find a field, skip whitespace in a field, delete, rename,
-//! and bounded copy.
+//! DirtySock field names, text records and numeric writers.
 //!
-//! The tag records, character-class/fold tables and the gp-relative field divider stay in guest
-//! RAM at their real addresses and layouts. Calls to every other function (including the
-//! same-unit tag primitives and libc) stay `gcall` by address so the call logs match the old
-//! bodies'. The only stack scratch used anywhere in the typed bodies is the old outgoing-field
-//! buffer in the held functions below, not here.
+//! Guest records keep their addresses. A request constructed in Rust holds its bytes
+//! until the send. Both forms read the game's class, fold, flag and divider tables.
+//! The guest entry for each writer lends a complete field to TagFieldSetRaw.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed across calls; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `TagFieldFind2` (0x003eb840): its `0x130`-byte frame holds a `0x100`-byte name buffer at
-//!   `sp+0`, written by legacy `strcpy` (0x004166f4), extended by legacy `strcat` (0x004162d0),
-//!   and then passed to `TagFieldFind` (0x003eb6d8).
-//! - `TagFieldSetNumber` (0x003ebe40): its `0x160`-byte frame holds the `0x120`-byte field buffer
-//!   at `sp+0`; legacy `TagFieldCopyTag` (0x003eb198) writes `name=` into it, typed code appends
-//!   the decimal digits and terminates it, and the buffer is passed to `TagFieldSetRaw`
-//!   (0x003eb1e0).
-//! - `TagFieldSetFlags` (0x003ebf28): its `0x160`-byte frame holds the same `0x120`-byte field
-//!   buffer at `sp+0`; legacy `TagFieldCopyTag` writes the name prefix, typed code appends the
-//!   flag letters, and the buffer is passed to `TagFieldSetRaw`.
-//! - `TagFieldSetAddress` (0x003ebfc8): its `0x180`-byte frame holds the `0x120`-byte field
-//!   buffer at `sp+0x10` (and the four octet bytes at `sp+0`); legacy `TagFieldCopyTag` writes
-//!   the name prefix into `sp+0x10`, typed code appends the dotted-decimal address, and the
-//!   buffer is passed to `TagFieldSetRaw`.
-//!
-//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves,
-//! event delivery in the 60 Hz boundary fixtures (the native loops keep the old checks at the old
-//! heads and charge no cycles), and stale argument registers for callees that ignore them.
 //! `TagFieldRename`'s shrink-with-non-empty-tail path is the original's endless spin (it never
 //! advances its pointers); the typed body halts with a message there instead of spinning.
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -115,6 +89,7 @@ const SET_RAW_RECORD_END: u32 = 0x003e_b488;
 /// `int TagFieldSetRaw(char* record, int len, const char* temp)` (0x3eb1e0): add or replace the
 /// `name=value` term `temp` in `record`, returning the stored term length, 0 for an identical
 /// term, or -1 when the record or term is invalid or there is no room.
+/// Keep the owned edit in `store_field` in sync with this entry.
 pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32> {
     if record == 0 {
         return Ok(0xffff_ffff);
@@ -709,8 +684,22 @@ pub fn tag_field_rename(c: &mut Cpu, record: u32, len: u32, name: u32, value: u3
 /// `int TagFieldStrnzcpy(char* dst, int len, const char* src)` (0x3ebb60): copy at most
 /// `len-1` characters, NUL-terminate when `len > 0`, and return the number copied.
 pub fn tag_field_strnzcpy(c: &mut Cpu, dst: u32, len: u32, src: u32) -> u32 {
+    copy_text(c, len, src, |c, offset, b| {
+        c.sb(dst.wrapping_add(offset), b)
+    })
+}
+
+/// Return exactly the bytes a bounded copy would write, including its NUL.
+/// A nonpositive limit leaves the destination untouched.
+pub fn strnzcpy_value(c: &mut Cpu, len: u32, src: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    copy_text(c, len, src, |_, _, b| bytes.push(b as u8));
+    bytes
+}
+
+fn copy_text(c: &mut Cpu, len: u32, src: u32, mut write: impl FnMut(&mut Cpu, u32, u64)) -> u32 {
     let mut left = sx(len);
-    let mut d = dst;
+    let mut d = 0u32;
     let mut s = src;
     if (left as i64) >= 2 {
         loop {
@@ -721,7 +710,7 @@ pub fn tag_field_strnzcpy(c: &mut Cpu, dst: u32, len: u32, src: u32) -> u32 {
                 deliver_event_here(c, 0x003e_bb70);
             }
             let ch = c.lbu(s);
-            c.sb(d, ch);
+            write(c, d, ch);
             left = sx((left as u32).wrapping_sub(1));
             s = sx((s as u32).wrapping_add(1)) as u32;
             d = sx((d as u32).wrapping_add(1)) as u32;
@@ -731,9 +720,445 @@ pub fn tag_field_strnzcpy(c: &mut Cpu, dst: u32, len: u32, src: u32) -> u32 {
         }
     }
     if (left as i64) > 0 {
-        c.sb(d, 0);
+        write(c, d, 0);
     }
     len.wrapping_sub(left as u32)
+}
+
+// --- Tag records and field writers. ------------------------------------------------------------
+
+const TAG_FIELD_SET_RAW: u32 = 0x003e_b1e0;
+const TAG_FIELD_DELETE: u32 = 0x003e_b918;
+const FLAG_LETTERS: u32 = 0x0049_65c0;
+const FIND2_FRAME: u32 = 0x130;
+const NUMBER_FRAME: u32 = 0x160;
+const FLAGS_FRAME: u32 = 0x160;
+const ADDRESS_FRAME: u32 = 0x180;
+const DIVIDE_DIGITS: u32 = 0x003e_be98;
+const COPY_DIGITS: u32 = 0x003e_bee0;
+const FLAGS_SHIFT: u32 = 0x003e_bf70;
+const ADDRESS_OCTET: u32 = 0x003e_c030;
+
+/// The limit includes the terminating NUL. Owned bytes exclude it until the send.
+/// The owned editor accepts records built by the lobby setters with a nonzero divider.
+/// Delete takes a single-token name. It excludes records where '=' or ':' precedes
+/// a space, or where the separator starts a token (at the start or after a blank
+/// or control) and is followed by a control or NUL.
+/// The pointer entries keep the original search and deletion rules for those inputs.
+pub(crate) enum TagRecord {
+    Guest { address: u64, limit: u64 },
+    Owned { bytes: Vec<u8>, limit: usize },
+}
+
+fn append_text(c: &mut Cpu, bytes: &mut Vec<u8>, mut at: u32) {
+    loop {
+        let byte = c.lbu(at) as u8;
+        if byte == 0 {
+            break;
+        }
+        bytes.push(byte);
+        at = at.wrapping_add(1);
+    }
+}
+
+fn write_text(c: &mut Cpu, dst: u32, bytes: &[u8]) {
+    for (i, &byte) in bytes.iter().enumerate() {
+        c.sb(dst.wrapping_add(i as u32), byte.into());
+    }
+    c.sb(dst.wrapping_add(bytes.len() as u32), 0);
+}
+
+// Preserve the depth of the old call, growing the lend for unbounded names or values.
+fn lend_field(
+    c: &mut Cpu,
+    frame: u32,
+    offset: u32,
+    bytes: &[u8],
+    call: impl FnOnce(&mut Cpu, u32) -> R<u64>,
+) -> R<u64> {
+    let saved = c.g[SP][0];
+    let size = frame.max(offset + bytes.len() as u32 + 1);
+    let sp = (saved as u32).wrapping_sub(size) & !15;
+    c.g[SP][0] = sx(sp);
+    let at = sp.wrapping_add(offset);
+    write_text(c, at, bytes);
+    let result = call(c, at)?;
+    c.g[SP][0] = saved;
+    Ok(result)
+}
+
+fn field_call(c: &mut Cpu, target: u32, args: [u64; 3]) -> R<u64> {
+    for (r, value) in [A0, A1, A2, A3]
+        .into_iter()
+        .zip(args.into_iter().chain([0]))
+    {
+        c.g[r][0] = value;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+impl TagRecord {
+    pub(crate) fn new(limit: u32) -> Self {
+        Self::Owned {
+            bytes: Vec::new(),
+            limit: limit as usize,
+        }
+    }
+
+    pub(crate) fn guest(address: u64, limit: u64) -> Self {
+        Self::Guest { address, limit }
+    }
+
+    /// Publish the completed record in the outgoing call's frame.
+    pub(crate) fn lend(&self, c: &mut Cpu, sp: u32) {
+        match self {
+            Self::Owned { bytes, .. } => write_text(c, sp, bytes),
+            Self::Guest { .. } => unreachable!("guest records already have an address"),
+        }
+    }
+
+    pub(crate) fn prefix(&mut self, c: &mut Cpu, name: u64) -> Vec<u8> {
+        let mut text = Vec::new();
+        if name as u32 == 0 {
+            match self {
+                Self::Guest { address, .. } => c.sb(*address as u32, 0),
+                Self::Owned { bytes, .. } => bytes.clear(),
+            }
+        } else {
+            append_text(c, &mut text, name as u32);
+            text.push(b'=');
+        }
+        text
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        c: &mut Cpu,
+        field: Vec<u8>,
+        frame: u32,
+        offset: u32,
+        before: impl FnOnce(u32) -> u64,
+    ) -> R<u64> {
+        match self {
+            Self::Guest { address, limit } => lend_field(c, frame, offset, &field, |c, at| {
+                c.g[V0][0] = before(at);
+                field_call(c, TAG_FIELD_SET_RAW, [*address, *limit, sx(at)])
+            }),
+            Self::Owned { bytes, limit } => Ok(store_field(c, bytes, *limit, &field)),
+        }
+    }
+
+    pub(crate) fn delete(&mut self, c: &mut Cpu, name: u64, frame: u32) -> R<u64> {
+        match self {
+            Self::Guest { address, .. } => {
+                let saved = c.g[SP][0];
+                c.g[SP][0] = sx((saved as u32).wrapping_sub(frame));
+                field_call(c, TAG_FIELD_DELETE, [*address, name, 0])?;
+                c.g[SP][0] = saved;
+            }
+            Self::Owned { bytes, .. } if name as u32 != 0 => {
+                let mut key = Vec::new();
+                append_text(c, &mut key, name as u32);
+                if !key.is_empty() {
+                    for (pos, &sep) in bytes.iter().enumerate() {
+                        if !matches!(sep, b'=' | b':') || pos < key.len() {
+                            continue;
+                        }
+                        let begin = pos - key.len();
+                        if begin > 0 && bytes[begin - 1] >= 0x21 {
+                            continue;
+                        }
+                        if !bytes[begin..pos].iter().zip(&key).all(|(&a, &b)| {
+                            c.lbu(TAG_FOLD_TABLE + a as u32) == c.lbu(TAG_FOLD_TABLE + b as u32)
+                        }) {
+                            continue;
+                        }
+                        let mut end = pos + 1;
+                        while end < bytes.len() && bytes[end] >= 0x20 {
+                            end += 1;
+                        }
+                        while end < bytes.len() && bytes[end] < 0x20 {
+                            end += 1;
+                        }
+                        bytes.drain(begin..end);
+                        break;
+                    }
+                }
+            }
+            Self::Owned { .. } => {}
+        }
+        Ok(0)
+    }
+
+    /// `int TagFieldSetNumber(char* record, int len, const char* name, int value)` (0x3ebe40).
+    /// Append the decimal representation used by the lobby protocol. The sign
+    /// test is wide but negation and division operate on signed words.
+    pub(crate) fn set_number(&mut self, c: &mut Cpu, name: u64, value: u64) -> R<u64> {
+        let mut field = self.prefix(c, name);
+        let magnitude = if (value as i64) < 0 {
+            field.push(b'-');
+            i64::from((value as i32).wrapping_neg())
+        } else {
+            value as i64
+        };
+        let start = field.len();
+        let mut n = magnitude as i32;
+        if magnitude > 0 {
+            loop {
+                field.push((i32::from(b'0') + n % 10) as u8);
+                n /= 10;
+                if n <= 0 {
+                    break;
+                }
+            }
+            field[start..].reverse();
+        } else {
+            field.push(b'0');
+        }
+        let digits = field.len() - start;
+        self.number_field(c, field, digits - 1, digits - 1)
+    }
+
+    fn number_field(
+        &mut self,
+        c: &mut Cpu,
+        field: Vec<u8>,
+        mut divisions: usize,
+        mut copies: usize,
+    ) -> R<u64> {
+        // Both loops can yield. Keep the finished digits in Rust across a
+        // pointer entry's re-entry, including the unconsumed event checks.
+        while divisions + copies > 0 {
+            let head = if divisions != 0 {
+                divisions -= 1;
+                DIVIDE_DIGITS
+            } else {
+                copies -= 1;
+                COPY_DIGITS
+            };
+            if event_due(c) {
+                if let Self::Guest { address, limit } = *self {
+                    let sp = c.g[SP][0];
+                    let ra = c.g[RA][0];
+                    c.g[SP][0] = sx((sp as u32).wrapping_sub(NUMBER_FRAME));
+                    if crate::events::deliver_event(c, head) {
+                        c.state::<PendingNumbers>().0.push(PendingNumber {
+                            address,
+                            limit,
+                            sp,
+                            ra,
+                            field,
+                            divisions,
+                            copies,
+                        });
+                        return Err(Unwound);
+                    }
+                    c.g[SP][0] = sp;
+                } else {
+                    deliver_event_here(c, head);
+                }
+            }
+        }
+        self.finish(c, field, NUMBER_FRAME, 0, |_| 0)
+    }
+
+    /// `int TagFieldSetFlags(char* record, int len, const char* name, int flags)` (0x3ebf28).
+    /// Select flag letters in table order, continuing the arithmetic shift until the terminator.
+    pub(crate) fn set_flags(&mut self, c: &mut Cpu, name: u64, mut bits: u64) -> R<u64> {
+        let mut field = self.prefix(c, name);
+        let mut p = FLAG_LETTERS;
+        let mut before = None;
+        if bits != 0 {
+            let mut ch = c.lbu(p);
+            before = Some(0);
+            while ch != 0 {
+                if bits & 1 != 0 {
+                    field.push(ch as u8);
+                    before = Some(ch);
+                }
+                bits = ((bits as i32) >> 1) as i64 as u64;
+                if bits == 0 {
+                    break;
+                }
+                p = p.wrapping_add(1);
+                ch = c.lbu(p);
+                before = Some(bits & 1);
+                if ch != 0 && event_due(c) {
+                    deliver_event_here(c, FLAGS_SHIFT);
+                }
+            }
+        }
+        let end = field.len() as u32;
+        self.finish(c, field, FLAGS_FRAME, 0, |at| {
+            before.unwrap_or_else(|| sx(at.wrapping_add(end)))
+        })
+    }
+
+    /// `int TagFieldSetAddress(char* record, int len, const char* name, unsigned addr)` (0x3ebfc8).
+    /// Write the high octet first, without zero padding.
+    fn set_address(&mut self, c: &mut Cpu, name: u64, address: u64) -> R<u64> {
+        let mut field = self.prefix(c, name);
+        for (i, octet) in (address as u32).to_be_bytes().into_iter().enumerate() {
+            if i != 0 {
+                if event_due(c) {
+                    deliver_event_here(c, ADDRESS_OCTET);
+                }
+                field.push(b'.');
+            }
+            field.extend_from_slice(octet.to_string().as_bytes());
+        }
+        let last = u64::from(*field.last().unwrap());
+        self.finish(c, field, ADDRESS_FRAME, 0x10, |_| last)
+    }
+}
+
+struct PendingNumber {
+    address: u64,
+    limit: u64,
+    sp: u64,
+    ra: u64,
+    field: Vec<u8>,
+    divisions: usize,
+    copies: usize,
+}
+#[derive(Default)]
+struct PendingNumbers(Vec<PendingNumber>);
+
+/// Owned counterpart of `tag_field_set_raw`. Class 1 introduces the
+/// value. A tilde starts a block and always appends, even for a repeated key.
+fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field: &[u8]) -> u64 {
+    if field.first().copied().unwrap_or(0) < 0x21 {
+        return u64::MAX;
+    }
+    let divider = c.lbu(divider_ptr(c)) as u8;
+    let mut begin = 0;
+    let mut end = 0;
+    if field[0] == b'~' {
+        begin = bytes.len();
+    }
+    while begin < bytes.len() {
+        if bytes[begin] < 0x21 {
+            begin += 1;
+            continue;
+        }
+        end = begin;
+        if c.lbu(TAG_CLASS_TABLE + bytes[begin] as u32) == 1 {
+            break;
+        }
+        let mut i = 0;
+        let same = loop {
+            let a = bytes.get(begin + i).copied().unwrap_or(0);
+            let b = field.get(i).copied().unwrap_or(0);
+            let left = c.lbu(TAG_CLASS_TABLE + u32::from(a));
+            let right = c.lbu(TAG_CLASS_TABLE.wrapping_add(b as i8 as u32));
+            if left != right || left < 2 {
+                break left + right == 2;
+            }
+            i += 1;
+        };
+        while end < bytes.len() && bytes[end] >= 0x20 {
+            end += 1;
+        }
+        if end < bytes.len() {
+            end += 1;
+        }
+        if same {
+            break;
+        }
+        begin = end;
+    }
+    if begin == bytes.len() {
+        if let Some(&prev) = bytes.last() {
+            if prev >= 0x20
+                && i16::from(prev) != i16::from(divider as i8)
+                && begin + 1 < limit
+                && divider != 0
+            {
+                bytes.push(divider);
+                begin += 1;
+            }
+        }
+        end = begin;
+    }
+    let n = field.iter().take_while(|&&b| (b as i8) >= 32).count();
+    if bytes.len() - (end - begin) + n + 2 > limit {
+        return u64::MAX;
+    }
+    let mut term = field[..n].to_vec();
+    let next = field.get(n).copied().unwrap_or(0);
+    if end - begin == n + 1 && bytes[begin..end - 1] == term && bytes[end - 1] == next {
+        return 0;
+    }
+    if divider != 0 && (end < bytes.len() || divider == b'\n') {
+        term.push(divider);
+    }
+    bytes.splice(begin..end, term);
+    n as u64
+}
+
+/// `char* TagFieldFind2(char* record, const char* prefix, const char* name)` (0x3eb840).
+/// Find a field by two optional name components. Only the joined name needs a lend.
+fn tag_field_find2(c: &mut Cpu, record: u64, prefix: u64, name: u64) -> R<u64> {
+    if prefix == 0 || name == 0 {
+        let sp = c.g[SP][0];
+        c.g[SP][0] = sx((sp as u32).wrapping_sub(FIND2_FRAME));
+        let result = field_call(
+            c,
+            TAG_FIELD_FIND,
+            [record, if prefix == 0 { name } else { prefix }, 0],
+        )?;
+        c.g[SP][0] = sp;
+        return Ok(result);
+    }
+    let mut joined = Vec::new();
+    append_text(c, &mut joined, prefix as u32);
+    append_text(c, &mut joined, name as u32);
+    lend_field(c, FIND2_FRAME, 0, &joined, |c, at| {
+        c.g[V0][0] = sx(at);
+        field_call(c, TAG_FIELD_FIND, [record, sx(at), 0])
+    })
+}
+
+fn a_tag_field_find2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let result = tag_field_find2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, result);
+}
+fn a_tag_field_set_number(c: &mut Cpu) {
+    if matches!(c.pc, DIVIDE_DIGITS | COPY_DIGITS) {
+        let sp = c.g[SP][0] as u32;
+        let pending = &mut c.state::<PendingNumbers>().0;
+        let i = pending
+            .iter()
+            .rposition(|p| (p.sp as u32).wrapping_sub(NUMBER_FRAME) == sp)
+            .expect("resuming a suspended number");
+        let saved = pending.remove(i);
+        c.g[SP][0] = saved.sp;
+        let result = TagRecord::guest(saved.address, saved.limit).number_field(
+            c,
+            saved.field,
+            saved.divisions,
+            saved.copies,
+        );
+        done_u64(c, saved.ra, result);
+    } else {
+        let ra = c.g[RA][0];
+        let result =
+            TagRecord::guest(arg64(c, 0), arg64(c, 1)).set_number(c, arg64(c, 2), arg64(c, 3));
+        done_u64(c, ra, result);
+    }
+}
+fn a_tag_field_set_flags(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let result = TagRecord::guest(arg64(c, 0), arg64(c, 1)).set_flags(c, arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, result);
+}
+fn a_tag_field_set_address(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let result =
+        TagRecord::guest(arg64(c, 0), arg64(c, 1)).set_address(c, arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, result);
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -807,10 +1232,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_b198, a_tag_field_copy_tag, "TagFieldCopyTag"),
     (0x003e_b1e0, a_tag_field_set_raw, "TagFieldSetRaw"),
     (0x003e_b6d8, a_tag_field_find, "TagFieldFind"),
+    (0x003e_b840, a_tag_field_find2, "TagFieldFind2"),
     (0x003e_b8b8, a_tag_field_find_skip_ws, "TagFieldFindSkipWs"),
     (0x003e_b918, a_tag_field_delete, "TagFieldDelete"),
     (0x003e_b9e8, a_tag_field_rename, "TagFieldRename"),
     (0x003e_bb60, a_tag_field_strnzcpy, "TagFieldStrnzcpy"),
+    (0x003e_be40, a_tag_field_set_number, "TagFieldSetNumber"),
+    (0x003e_bf28, a_tag_field_set_flags, "TagFieldSetFlags"),
+    (0x003e_bfc8, a_tag_field_set_address, "TagFieldSetAddress"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -1697,5 +2126,395 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+pub(crate) use writer_tests::writer_fixture;
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod writer_tests {
+    use super::*;
+    use crate::difftest::{
+        elf_image,
+        fakes::{self, fall_back, hook, prev_cell},
+        fresh, DATA, GAME_GP,
+    };
+    use crate::ssx3_ee::s14;
+
+    const GATE: u32 = DATA + 0x2ba0;
+    const RECORD: u32 = DATA + 0x34138;
+    const NAME: u32 = DATA + 0x34507;
+    const VALUE: u32 = DATA + 0x34618;
+    const SENT: u32 = DATA + 0x34a10;
+    const RESULT: u32 = DATA + 0x34e00;
+    const MODE: u32 = RESULT + 0x50;
+    const BUILD: u32 = 0xda87_1312;
+    const INSPECT: u32 = 0x5abb_0031;
+
+    // Run the private writer once on the reference side of a request. The real
+    // installed record primitives below perform its edits, including replacements.
+    pub(crate) fn writer_fixture(c: &mut Cpu) {
+        macro_rules! intercept {
+            ($name:ident,$slot:ident,$old:ident,$body:expr) => {{
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != BUILD {
+                        return fall_back(c, prev_cell($name), s14::$old);
+                    }
+                    ($body)(c)
+                }
+                hook(std::ptr::addr_of_mut!(s14::$slot), $name, prev_cell($name));
+            }};
+        }
+        intercept!(number, OVERRIDE_003EBE40, f_003ebe40__generated, |c| {
+            fakes::fold(c, s14::f_003ebe40__generated)
+        });
+        intercept!(string, OVERRIDE_003EC180, f_003ec180__generated, |c| {
+            fakes::fold(c, s14::f_003ec180__generated)
+        });
+        intercept!(structure, OVERRIDE_003EC3C0, f_003ec3c0__generated, |c| {
+            fakes::fold(c, s14::f_003ec3c0__generated)
+        });
+        intercept!(flags, OVERRIDE_003EBF28, f_003ebf28__generated, |c| {
+            fakes::fold(c, s14::f_003ebf28__generated)
+        });
+        intercept!(binary, OVERRIDE_003ED678, f_003ed678__generated, |c| {
+            fakes::fold(c, installed_binary)
+        });
+        intercept!(
+            prefix,
+            OVERRIDE_003EB198,
+            f_003eb198__generated,
+            a_tag_field_copy_tag
+        );
+        intercept!(
+            store,
+            OVERRIDE_003EB1E0,
+            f_003eb1e0__generated,
+            a_tag_field_set_raw
+        );
+        intercept!(
+            delete,
+            OVERRIDE_003EB918,
+            f_003eb918__generated,
+            a_tag_field_delete
+        );
+        intercept!(
+            find,
+            OVERRIDE_003EB6D8,
+            f_003eb6d8__generated,
+            a_tag_field_find
+        );
+        c.bus.write32(GATE, BUILD);
+    }
+
+    fn installed_binary(c: &mut Cpu) {
+        let entry = crate::tags_4::TYPED
+            .iter()
+            .find(|row| row.0 == 0x003e_d678)
+            .unwrap();
+        (entry.1)(c)
+    }
+
+    fn journal_call(c: &mut Cpu, find: bool) {
+        let p = arg(c, if find { 1 } else { 2 });
+        c.sd(RESULT + 24, c.g[V0][0]);
+        c.sd(RESULT + 32, c.g[SP][0]);
+        c.sd(RESULT + 40, arg64(c, 0));
+        c.sd(RESULT + 48, arg64(c, 1));
+        if !find {
+            c.sd(RESULT + 56, arg64(c, 2));
+        }
+        if p != 0 {
+            let mut text = Vec::new();
+            append_text(c, &mut text, p);
+            assert!(text.len() < 0x380);
+            write_text(c, SENT, &text);
+            c.sw(RESULT + 64, text.len() as u64);
+        }
+        let mode = c.bus.read32(MODE);
+        if mode & 2 != 0 {
+            c.g[V0][0] = 0xfedc_ba98_8877_6655;
+        }
+        c.pc = if mode & 1 == 0 {
+            c.g[RA][0] as u32
+        } else {
+            0xdead_0100
+        };
+    }
+
+    fn raw_call(c: &mut Cpu) {
+        if c.bus.read32(GATE) != INSPECT {
+            return fall_back(c, prev_cell(raw_call), s14::f_003eb1e0__generated);
+        }
+        journal_call(c, false);
+    }
+    fn find_call(c: &mut Cpu) {
+        if c.bus.read32(GATE) != INSPECT {
+            return fall_back(c, prev_cell(find_call), s14::f_003eb6d8__generated);
+        }
+        journal_call(c, true);
+    }
+    fn setup(c: &mut Cpu, entry: u32, seed: u32) {
+        let mut rng = fakes::machine(c, seed, entry.into(), 0);
+        elf_image(c);
+        hook(
+            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB1E0),
+            raw_call,
+            prev_cell(raw_call),
+        );
+        hook(
+            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB6D8),
+            find_call,
+            prev_cell(find_call),
+        );
+        c.bus.write32(GATE, INSPECT);
+        c.bus.write32(MODE, seed % 4);
+        c.pc = entry;
+        c.g[V0][0] = 0x8765_4321_1248_3690;
+        c.g[A0][0] = 0x1234_0000_0000_0000 | sx(RECORD);
+        c.g[A1][0] = 0x2143_0000_0000_0100;
+        c.g[A2][0] = if seed / 4 % 2 == 0 { sx(NAME) } else { 0 };
+        write_text(c, RECORD, b"NAME=existing\n");
+        write_text(c, NAME, b"TAG");
+        write_text(c, VALUE, b"PART");
+        for i in 0..0x180 {
+            c.sb(crate::difftest::SP - 0x180 + i, 0xaa);
+        }
+        for i in (1..=16).chain([18, 22]) {
+            c.vu0().write_ctrl(i, rng.next_u32());
+        }
+    }
+
+    fn capture(c: &mut Cpu, f: GuestFn) {
+        f(c);
+        c.sd(RESULT, c.g[V0][0]);
+        c.sd(RESULT + 8, c.g[SP][0]);
+        c.sw(RESULT + 16, c.pc.into());
+        c.sw(RESULT + 20, c.f[0].into());
+        for i in 0..32 {
+            let v = c.vu0().vf(i);
+            crate::difftest::put_vec(c, RESULT + 0x100 + 16 * i as u32, v);
+        }
+        let acc = c.vu0().acc();
+        crate::difftest::put_vec(c, RESULT + 0x300, acc);
+        for i in (1..=18).chain([22]) {
+            let v = c.vu0().read_ctrl(i);
+            c.bus.write32(RESULT + 0x310 + 4 * i, v);
+        }
+    }
+    fn private_calls(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] {
+            0x003e_b198 | 0x0041_66f4 | 0x0041_62d0 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn tag_field_find2_boundary() {
+        fakes::boundary_mapped(
+            |c| capture(c, s14::f_003eb840__generated),
+            |c| capture(c, a_tag_field_find2),
+            32,
+            &|c, seed| {
+                setup(c, 0x003e_b840, seed);
+                c.g[A1][0] = if seed / 8 % 2 == 0 {
+                    0
+                } else {
+                    0x1111_0000_0000_0000 | sx(VALUE)
+                };
+                if seed >= 16 {
+                    write_text(c, VALUE, b"");
+                }
+            },
+            private_calls,
+            &[],
+        );
+    }
+
+    macro_rules! writer {
+        ($test:ident,$entry:expr,$old:ident,$new:ident,$cases:expr) => {
+            #[test]
+            fn $test() {
+                let cases: &[u64] = &$cases;
+                fakes::boundary_mapped(
+                    |c| capture(c, s14::$old),
+                    |c| capture(c, $new),
+                    8 * cases.len() as u32,
+                    &|c, seed| {
+                        setup(c, $entry, seed);
+                        c.g[A3][0] = cases[(seed / 8) as usize];
+                        if $entry == 0x003e_bf28 && seed / 8 == 2 {
+                            c.sb(FLAG_LETTERS, 0);
+                        }
+                    },
+                    private_calls,
+                    &[],
+                );
+            }
+        };
+    }
+    writer!(
+        tag_field_set_number_boundary,
+        0x003e_be40,
+        f_003ebe40__generated,
+        a_tag_field_set_number,
+        [
+            0,
+            1,
+            9,
+            10,
+            100,
+            123456789,
+            0x7fff_ffff,
+            0x8000_0000,
+            0x1_0000_0001,
+            u64::MAX,
+            sx(0x8000_0000),
+            sx(0x8000_0001),
+            sx(0xffff_ffff - 999)
+        ]
+    );
+    writer!(
+        tag_field_set_flags_boundary,
+        0x003e_bf28,
+        f_003ebf28__generated,
+        a_tag_field_set_flags,
+        [
+            0,
+            1,
+            1,
+            2,
+            5,
+            0x8000_0000,
+            0x1_0000_0000,
+            0xffff_ffff,
+            0x4000_4000
+        ]
+    );
+    writer!(
+        tag_field_set_address_boundary,
+        0x003e_bfc8,
+        f_003ebfc8__generated,
+        a_tag_field_set_address,
+        [0, 0x090a_6364, 0x647f_80ff, u64::MAX, 0x1234_5678_c0a8_0001]
+    );
+
+    #[test]
+    fn tag_field_set_number_events() {
+        use crate::difftest::events::{driven, take_resumes};
+        driven!(reference, s14::f_003ebe40__generated);
+        driven!(native, a_tag_field_set_number);
+        for head in [DIVIDE_DIGITS, COPY_DIGITS] {
+            let _ = take_resumes();
+            for run in [reference as GuestFn, native] {
+                let mut c = fresh();
+                setup(&mut c, 0x003e_be40, 0);
+                c.g[RA][0] = sx(crate::difftest::RA);
+                c.g[A3][0] = 12345;
+                c.next_event = 0;
+                c.bus.write32(MODE + 4, head);
+                c.hooks.event = |c| {
+                    if c.pc != c.bus.read32(MODE + 4) {
+                        return false;
+                    }
+                    c.next_event = u64::MAX;
+                    c.pc |= 1;
+                    true
+                };
+                run(&mut c);
+                assert_eq!(take_resumes().get(&head), Some(&1));
+                assert_eq!(c.g[SP][0], sx(crate::difftest::SP));
+                assert_eq!(
+                    &c.bus.ram[SENT as usize..SENT as usize + 10],
+                    b"TAG=12345\0"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn strnzcpy_value_matches_pointer() {
+        let mut c = fresh();
+        write_text(&mut c, NAME, b"abc");
+        for len in [u32::MAX, 0, 1, 2, 3, 4, 8] {
+            for i in 0..10 {
+                c.sb(VALUE - 1 + i, 0xab);
+            }
+            let bytes = strnzcpy_value(&mut c, len, NAME);
+            let n = tag_field_strnzcpy(&mut c, VALUE, len, NAME);
+            assert_eq!(n as usize, bytes.len().saturating_sub(1));
+            let mut expected = [0xab; 10];
+            expected[1..1 + bytes.len()].copy_from_slice(&bytes);
+            assert_eq!(
+                &c.bus.ram[VALUE as usize - 1..VALUE as usize + 9],
+                &expected
+            );
+        }
+    }
+
+    #[test]
+    fn tag_record_matches_pointer() {
+        for limit in [0x100u32, 0x200] {
+            let mut c = fresh();
+            elf_image(&mut c);
+            c.g[GP][0] = sx(GAME_GP);
+            writer_fixture(&mut c);
+            let mut record = TagRecord::new(limit);
+            let second = NAME + 0x20;
+            write_text(&mut c, NAME, b"NAME");
+            write_text(&mut c, second, b"DATA");
+            write_text(&mut c, VALUE, b"Double space:  50%");
+            for i in 0..limit + 2 {
+                c.sb(RECORD + i, 0xdd);
+            }
+            c.sb(RECORD, 0);
+            macro_rules! compare {
+                ($method:ident,$pc:expr,$key:expr,$($value:expr),+) => {{
+                    let key:u64=$key;
+                    let result=record.$method(&mut c,key,$($value),+).unwrap();
+                    c.pc=$pc;
+                    c.g[A0][0]=sx(RECORD);
+                    c.g[A1][0]=sx(limit);
+                    c.g[A2][0]=key;
+                    for (r,v) in [A3,T0,T1].into_iter().zip([$($value),+]) { c.g[r][0]=v; }
+                    let adapter=TYPED.iter().chain(crate::tags_2::TYPED).find(|row|row.0==$pc).unwrap().1;
+                    adapter(&mut c);
+                    assert_eq!(result,c.g[V0][0],stringify!($method));
+                    let mut actual=Vec::new();
+                    append_text(&mut c,&mut actual,RECORD);
+                    record.lend(&mut c,SENT);
+                    assert_eq!(&c.bus.ram[SENT as usize..SENT as usize+actual.len()],actual.as_slice(),stringify!($method));
+                    assert_eq!(c.lbu(SENT+actual.len() as u32),0);
+                    assert_eq!(c.lbu(RECORD+limit),0xdd);
+                }};
+            }
+            compare!(set_string, 0x003e_c180, sx(NAME), sx(VALUE));
+            compare!(set_number, 0x003e_be40, sx(second), sx(0x8000_0000));
+            compare!(set_flags, 0x003e_bf28, sx(NAME), 0x4000_4000);
+            compare!(set_address, 0x003e_bfc8, sx(NAME), 0xc0a8_0001);
+            compare!(set_token, 0x003e_c0f8, sx(second), 0x4142_4344);
+            compare!(set_binary, 0x003e_c300, sx(second), sx(VALUE), 5);
+            compare!(
+                set_structure,
+                0x003e_c3c0,
+                sx(second),
+                sx(VALUE),
+                8,
+                0x004a_2f30
+            );
+            compare!(set_encoded, 0x003e_c6d0, sx(NAME), 0, sx(VALUE));
+            compare!(set_date, 0x003e_c7e0, sx(second), 1234567);
+            compare!(set_string, 0x003e_c180, sx(NAME), 0);
+            compare!(set_number, 0x003e_be40, 0, 42);
+            compare!(set_string, 0x003e_c180, 0, 0);
+            for len in [limit - 7, limit - 6, limit + 1] {
+                write_text(&mut c, VALUE, &vec![b'x'; len as usize]);
+                compare!(set_string, 0x003e_c180, 0, sx(VALUE));
+                compare!(set_string, 0x003e_c180, sx(second), sx(VALUE));
+            }
+        }
     }
 }
