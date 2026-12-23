@@ -1,6 +1,7 @@
 //! `bankmonitor_7` (sound system, bank manager/monitor, audio and stream states), native
 //! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-bankmonitor-7`):
-//! `BankMonitor_ctor`, `BankMonitor_BaseCtor` and `BankMonitor_InstallTickCallback`.
+//! `BankMonitor_ctor`, `BankMonitor_BaseCtor`, `BankMonitor_InstallTickCallback`,
+//! `PATH_TrackSubmitQueue` and `SpeechBank_Load`.
 //!
 //! The `BankMonitor`/`cMonitor` objects stay in guest RAM at their addresses and layouts, through
 //! the named offsets below (vbase pointer at `+0`, counters, the 48 0x2c-byte timed callbacks at
@@ -14,27 +15,24 @@
 //! against the virtual base. This is the accepted stack-vtable-copy bridge (the typed code reads
 //! the four quadwords from `.rodata` and fills the scratch frame itself).
 //!
-//! Held (not in `TYPED`), Rule 4:
-//! - `PATH_TrackSubmitQueue` (0x3d41a8): its old frame's beat-position out-records are written by
-//!   legacy callees (`PATH_TrackGetBeatPos` at `0x3d32b8` into `frame+0x20..0x38`, and nested
-//!   inside `PATH_CalcNodeRepeatCount` at `0x3d3658` with `a2 = frame`, writing `frame+0..0x18`)
-//!   and read back by the typed body (`frame+0x4`, `frame+0x10`, `frame+0x24`, `frame+0x30`) after
-//!   the calls. The old body and its helpers stay in `crates/ssx3-game`.
-//! - `SpeechBank_Load` (0x2af960): `sprintf` (0x417828) writes the 80-byte path into the old
-//!   frame's scratch buffer (`frame+0`), which is then passed across calls to `BXFILE_exists`
-//!   (0x317f38) and `FILE_load` (0x3e18c8). The old body stays in `crates/ssx3-game`.
+//! `PATH_TrackSubmitQueue` takes the master track's position from [`beat_pos`] and
+//! [`repeat_count`] as values. `SpeechBank_Load` formats the file name in Rust and lends it on the
+//! stack to the two file calls.
 //!
 //! Floats: none computed here. Not reproduced on purpose: cycle charges, guest stack frames and
 //! saved registers (apart from the two vtable-copy scratch frames), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, arg64, divu, ret, set_ret};
+use crate::bankmonitor_17::{beat_pos, repeat_count, BeatPos};
 use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
+use crate::guest_call::{self, call_words};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -224,6 +222,470 @@ pub fn bank_monitor_install_tick_callback(c: &mut Cpu) -> R<()> {
     Ok(())
 }
 
+// --- PATH_TrackSubmitQueue. --------------------------------------------------------------------
+
+const PATH_PLAT_GET_REQUEST_POSITION: u32 = 0x002a_eaa8;
+const PATH_PLAT_QUEUE: u32 = 0x002a_e7a8;
+const PATH_PLAT_GET_TRACK_VOLUME: u32 = 0x002a_f428;
+const INT_TO_DOUBLE: u32 = 0x0041_2550;
+const DOUBLE_MUL: u32 = 0x0041_1fd8;
+const DOUBLE_TO_INT: u32 = 0x0041_2608;
+/// The double 0.01.
+const PERCENT: u32 = 0x0049_5b98;
+
+const PATH_CURRENT_MAP: u32 = 0x0044_f420;
+const PATH_TICK: u32 = 0x0044_f438;
+/// When a track last queued a node in step with the master track.
+const PATH_LAST_SYNC: u32 = 0x0044_f79c;
+
+const MAP_MASTER: u32 = 0;
+const MAP_NODES: u32 = 0x34;
+const MAP_NODE_OFFSETS: u32 = 0x38;
+const MAP_PATTERNS: u32 = 0x50;
+const MAP_TRACKS: u32 = 0x58;
+/// In the map's node data.
+const NODE_COUNT: u32 = 0x12;
+
+/// A node: its pattern, its grid (bits 20 to 23 rows, 24 to 27 beats in one), and a word with the
+/// next node (bits 20 to 31) and how that starts ([`SYNC_BEAT`] and so on).
+const NODE_GRID: u32 = 4;
+const NODE_NEXT: u32 = 8;
+const NODE_FLAGS: u32 = 0xc;
+const NODE_PLAYED_BY_BEAT: u32 = 2;
+const SYNC_MASK: u32 = 0x300;
+const SYNC_BEAT: u32 = 0x100;
+const SYNC_REPEAT: u32 = 0x200;
+const SYNC_BAR: u32 = 0x300;
+
+const TRACK_VOLUME: u32 = 4;
+/// Bits 4 to 8: how often the node still plays, signed. Bits 14 to 18 and 19 to 23: the size of
+/// the history and where its next entry goes.
+const TRACK_FLAGS: u32 = 0x20;
+const TRACK_PLAYS: u32 = 0x1f0;
+/// Set for a track that plays in step with the master track.
+const TRACK_IN_STEP: u32 = 0x2f;
+const TRACK_NEXT_NODE: u32 = 0x30;
+const TRACK_LEVEL: u32 = 0x34;
+const TRACK_NODE: u32 = 0x36;
+const TRACK_LENGTH_MS: u32 = 0x40;
+const TRACK_ROW_MS: u32 = 0x44;
+const TRACK_SYNC_TICK: u32 = 0x48;
+const TRACK_START_TICK: u32 = 0x4c;
+const TRACK_HANDLE: u32 = 0x54;
+const TRACK_QUEUED: u32 = 0x58;
+const TRACK_NAME: u32 = 0x5c;
+const TRACK_HISTORY: u32 = 0xfc;
+/// Not to be queued before this tick, unless 0.
+const TRACK_RETRY_TICK: u32 = 0x10c;
+
+/// The track must be submitted again later.
+const BUSY: i32 = -9999;
+/// How early, in milliseconds, a track may be queued before [`TRACK_RETRY_TICK`].
+const RETRY_LEAD_MS: u32 = 5;
+
+/// `int PATH_TrackSubmitQueue(PATHTrack* track)` (0x3d41a8): queues the node that `track` is in
+/// with the platform track, in step with the map's master track if it is to be, and notes it in
+/// the track's history. A track without a node stops. Returns the queued handle, negative on
+/// failure and [`BUSY`] when it is too early.
+pub fn path_track_submit_queue(c: &mut Cpu, track: u64) -> R<i32> {
+    guest_call::with_stack(c, 0xf0, |c| submit_queue(c, track))
+}
+
+/// Bits 4 to 8 of a track's flags.
+fn plays_of(flags: u32) -> i32 {
+    (flags << 23) as i32 >> 27
+}
+
+fn with_plays(flags: u32, plays: i32) -> u32 {
+    flags & !TRACK_PLAYS | (plays as u32 & 0x1f) << 4
+}
+
+fn node_record(c: &mut Cpu, node: u32) -> u32 {
+    let map = rd32(c, PATH_CURRENT_MAP);
+    let offsets = rd32(c, map.wrapping_add(MAP_NODE_OFFSETS));
+    let offset = c.lh(offsets.wrapping_add(node.wrapping_shl(1))) as u32;
+    rd32(c, map.wrapping_add(MAP_NODES)).wrapping_add(offset.wrapping_shl(2))
+}
+
+/// The two words of pattern `pattern`, from 1: its sound and its length in milliseconds.
+fn pattern_word(c: &mut Cpu, pattern: u32, word: u32) -> u32 {
+    let map = rd32(c, PATH_CURRENT_MAP);
+    let patterns = rd32(c, map.wrapping_add(MAP_PATTERNS));
+    let at = patterns.wrapping_add(pattern.wrapping_sub(1).wrapping_shl(3));
+    rd32(c, at.wrapping_add(4 * word))
+}
+
+fn submit_queue(c: &mut Cpu, track_register: u64) -> R<i32> {
+    let track = track_register as u32;
+    let at = |offset: u32| track.wrapping_add(offset);
+    let map = rd32(c, PATH_CURRENT_MAP);
+    let master = rd32(c, map.wrapping_add(MAP_MASTER));
+    let master = if (master as i32) < 0 {
+        0
+    } else {
+        let tracks = map.wrapping_add(MAP_TRACKS);
+        rd32(c, tracks.wrapping_add(master.wrapping_shl(2)))
+    };
+    if (c.lh(at(TRACK_NODE)) as i64) < 0 {
+        let flags = rd32(c, at(TRACK_FLAGS));
+        wr32(c, at(TRACK_NEXT_NODE), 0);
+        c.sh(at(TRACK_NODE), u64::MAX);
+        wr32(c, at(TRACK_FLAGS), with_plays(flags, 0));
+        wr32(c, at(TRACK_QUEUED), u32::MAX);
+        return Ok(0);
+    }
+
+    let queued_ms = queued_time(c, track)?;
+    let node = c.lh(at(TRACK_NODE)) as u32;
+    let record = node_record(c, node);
+    let mut in_step = c.lbu(at(TRACK_IN_STEP)) != 0;
+    let mut starts = false;
+    let mut counted = None;
+    if in_step {
+        if plays_of(rd32(c, at(TRACK_FLAGS))) <= 0 {
+            let (plays, position) = repeat_count(c, record, master)?;
+            let plays = (plays << 27) as i32 >> 27;
+            let flags = rd32(c, at(TRACK_FLAGS));
+            wr32(c, at(TRACK_FLAGS), with_plays(flags, plays.max(1)));
+            counted = Some((plays, MasterBeat::new(position.as_ref())));
+        }
+    } else {
+        if queued_ms <= 0 {
+            starts = true;
+            if rd32(c, at(TRACK_START_TICK)) == 0 {
+                let tick = rd32(c, PATH_TICK);
+                wr32(c, at(TRACK_START_TICK), tick);
+            }
+        }
+        let flags = rd32(c, at(TRACK_FLAGS));
+        wr32(c, at(TRACK_FLAGS), flags | TRACK_PLAYS);
+    }
+
+    let history_plays = plays_of(rd32(c, at(TRACK_FLAGS)));
+    let volume = track_volume(c, track)?;
+    let next = rd32(c, record.wrapping_add(NODE_NEXT)) >> 20;
+    let next = node_record(c, next);
+    wr32(c, at(TRACK_NEXT_NODE), next);
+    let pattern = c.lh(record) as u32;
+    let length = pattern_word(c, pattern, 1);
+    wr32(c, at(TRACK_LENGTH_MS), length);
+    wr32(c, at(TRACK_ROW_MS), length);
+    let node = node_of(c, track);
+    let request = Request {
+        starts,
+        sound: node_sound(c, node),
+        volume,
+    };
+
+    in_step = c.lbu(at(TRACK_IN_STEP)) != 0;
+    if in_step && master != 0 && sx(master) != track_register && sync_of(c, track) != 0 {
+        let row = rd32(c, record.wrapping_add(NODE_GRID)) >> 20 & 0xf;
+        if row != 0 {
+            let row_ms = rd32(c, at(TRACK_ROW_MS)) / row;
+            wr32(c, at(TRACK_ROW_MS), row_ms);
+        }
+        let grid = rd32(c, record.wrapping_add(NODE_GRID));
+        let (rows, beats) = (grid >> 20 & 0xf, grid >> 24 & 0xf);
+        if beats != 0 {
+            let length = rd32(c, at(TRACK_LENGTH_MS));
+            let (beat_ms, _) = divu(c, length, rows * beats);
+            wr32(c, at(TRACK_LENGTH_MS), beat_ms);
+        }
+        if !set_sync_tick(c, track, master, counted)? {
+            return Ok(BUSY);
+        }
+        let since = rd32(c, PATH_TICK).wrapping_sub(rd32(c, PATH_LAST_SYNC));
+        if since < rd32(c, at(TRACK_LENGTH_MS)) >> 1 {
+            wr32(c, at(TRACK_START_TICK), 0);
+        } else {
+            queue(c, track, &request)?;
+            let tick = rd32(c, PATH_TICK);
+            wr32(c, PATH_LAST_SYNC, tick);
+            wr32(c, at(TRACK_START_TICK), 0);
+            let flags = rd32(c, at(TRACK_FLAGS));
+            let plays = plays_of(flags);
+            let grid = rd32(c, record.wrapping_add(NODE_GRID));
+            let more = plays < ((grid >> 20 & 0xf) * (grid >> 24 & 0xf)) as i32
+                && rd32(c, record.wrapping_add(NODE_FLAGS)) & NODE_PLAYED_BY_BEAT != 0;
+            let plays = if more { plays + 1 } else { 0 };
+            wr32(c, at(TRACK_FLAGS), with_plays(flags, plays));
+        }
+    } else {
+        if in_step {
+            wr32(c, at(TRACK_SYNC_TICK), 0);
+        }
+        queue(c, track, &request)?;
+        if in_step {
+            wr32(c, at(TRACK_START_TICK), 0);
+        }
+    }
+
+    let handle = rd32(c, at(TRACK_QUEUED));
+    if handle as i32 >= 0 {
+        add_to_history(c, track, handle, history_plays);
+    }
+    Ok(rd32(c, at(TRACK_QUEUED)) as i32)
+}
+
+/// How long the platform track's requests still play, as many as the track's history holds.
+fn queued_time(c: &mut Cpu, track: u32) -> R<i32> {
+    let requests = |c: &mut Cpu| rd32(c, track.wrapping_add(TRACK_FLAGS)) >> 14 & 0x1f;
+    let mut total = 0i32;
+    let mut request = 0;
+    if requests(c) == 0 {
+        return Ok(0);
+    }
+    loop {
+        let handle = c.lw(track.wrapping_add(TRACK_HANDLE));
+        let ms = call_words(c, PATH_PLAT_GET_REQUEST_POSITION, &[handle, request.into()])?;
+        if ms as i64 >= 0 {
+            total = total.wrapping_add(ms as i32);
+        }
+        request += 1;
+        if request >= requests(c) {
+            return Ok(total);
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x003d_4228);
+        }
+    }
+}
+
+/// The track's level in percent of its volume, or the platform track's volume if that is negative.
+fn track_volume(c: &mut Cpu, track: u32) -> R<u32> {
+    let volume = c.lb(track.wrapping_add(TRACK_VOLUME));
+    let volume = call_words(c, INT_TO_DOUBLE, &[volume])?;
+    let percent = c.ld(PERCENT);
+    let scale = call_words(c, DOUBLE_MUL, &[volume, percent])?;
+    let level = c.lb(track.wrapping_add(TRACK_LEVEL));
+    let level = call_words(c, INT_TO_DOUBLE, &[level])?;
+    let volume = call_words(c, DOUBLE_MUL, &[scale, level])?;
+    let volume = call_words(c, DOUBLE_TO_INT, &[volume])?;
+    if volume as i64 >= 0 {
+        return Ok(volume as u32);
+    }
+    let handle = rd32(c, track.wrapping_add(TRACK_HANDLE));
+    gcall(c, PATH_PLAT_GET_TRACK_VOLUME, [handle])
+}
+
+fn node_of(c: &mut Cpu, track: u32) -> i32 {
+    c.lh(track.wrapping_add(TRACK_NODE)) as i32
+}
+
+/// The sound of a node's pattern, 0 without one.
+fn node_sound(c: &mut Cpu, node: i32) -> u32 {
+    let map = rd32(c, PATH_CURRENT_MAP);
+    let nodes = rd32(c, map.wrapping_add(MAP_NODES));
+    if node < 0 || node >= c.lhu(nodes.wrapping_add(NODE_COUNT)) as i32 {
+        return 0;
+    }
+    let record = node_record(c, node as u32);
+    let pattern = c.lh(record) as i32;
+    if pattern <= 0 {
+        return 0;
+    }
+    pattern_word(c, pattern as u32, 0)
+}
+
+fn sync_of(c: &mut Cpu, track: u32) -> u32 {
+    let next = rd32(c, track.wrapping_add(TRACK_NEXT_NODE));
+    rd32(c, next.wrapping_add(NODE_NEXT)) & SYNC_MASK
+}
+
+/// What a track in step needs of the master's position.
+#[derive(Clone, Copy)]
+struct MasterBeat {
+    beat_ms: u32,
+    to_beat_ms: u32,
+}
+
+impl MasterBeat {
+    /// Without a position the game takes 0 and -1 where it asks for one itself; where it goes by
+    /// what the repeat count left on its stack, and that did not ask, it reads stale words. They
+    /// are 0 and -1 here.
+    const UNKNOWN: Self = Self {
+        beat_ms: 0,
+        to_beat_ms: u32::MAX,
+    };
+
+    fn new(position: Option<&BeatPos>) -> Self {
+        position.map_or(Self::UNKNOWN, |position| Self {
+            beat_ms: position.beat_ms,
+            to_beat_ms: position.to_beat_ms,
+        })
+    }
+
+    fn of(c: &mut Cpu, master: u32) -> R<Self> {
+        let position = beat_pos(c, master)?;
+        Ok(Self::new(
+            Some(&position).filter(|position| position.beat >= 0),
+        ))
+    }
+
+    /// The time to the next beat, or to the one after if less than half of `beat_ms` is left.
+    fn to_beat_after(self, beat_ms: u32) -> u32 {
+        if (beat_ms as i32) / 2 < self.to_beat_ms as i32 {
+            self.to_beat_ms
+        } else {
+            self.to_beat_ms.wrapping_add(self.beat_ms)
+        }
+    }
+}
+
+/// Sets the tick at which the track starts in step with the master, or returns false if it must be
+/// submitted again later. `counted` is the repeat count of the node, if the track has just got it,
+/// and the position it is from.
+fn set_sync_tick(
+    c: &mut Cpu,
+    track: u32,
+    master: u32,
+    counted: Option<(i32, MasterBeat)>,
+) -> R<bool> {
+    let at = |offset: u32| track.wrapping_add(offset);
+    let wait_ms = if let Some((plays, beat)) = counted {
+        match sync_of(c, track) {
+            SYNC_BEAT | SYNC_BAR => {
+                let tick = beat.to_beat_ms.wrapping_add(rd32(c, PATH_TICK));
+                wr32(c, at(TRACK_SYNC_TICK), 0);
+                wr32(c, at(TRACK_RETRY_TICK), tick - tick % 10);
+                return Ok(false);
+            }
+            SYNC_REPEAT if plays < 0 => {
+                let beats_ms = beat.beat_ms.wrapping_mul(plays.unsigned_abs());
+                beat.to_beat_ms.wrapping_add(beats_ms)
+            }
+            SYNC_REPEAT => beat.to_beat_ms,
+            _ => return Ok(true),
+        }
+    } else {
+        let retry = rd32(c, at(TRACK_RETRY_TICK));
+        if retry != 0 {
+            if retry >= rd32(c, PATH_TICK).wrapping_add(RETRY_LEAD_MS) {
+                return Ok(false);
+            }
+            wr32(c, at(TRACK_RETRY_TICK), 0);
+            let beat = MasterBeat::of(c, master)?;
+            beat.to_beat_after(beat.beat_ms)
+        } else {
+            let beat = MasterBeat::of(c, master)?;
+            let length = rd32(c, at(TRACK_LENGTH_MS));
+            beat.to_beat_after(length)
+        }
+    };
+    let tick = rd32(c, PATH_TICK);
+    wr32(c, at(TRACK_SYNC_TICK), tick.wrapping_add(wait_ms));
+    Ok(true)
+}
+
+/// What the platform track gets besides what is in the track.
+struct Request {
+    starts: bool,
+    sound: u32,
+    volume: u32,
+}
+
+fn queue(c: &mut Cpu, track: u32, request: &Request) -> R<()> {
+    let at = |offset: u32| track.wrapping_add(offset);
+    let flags = rd32(c, at(TRACK_FLAGS));
+    let args = [
+        c.lw(at(TRACK_HANDLE)),
+        if request.starts { u64::MAX } else { 0 },
+        sx(at(TRACK_NAME)),
+        sx(request.sound),
+        c.lw(at(TRACK_LENGTH_MS)),
+        request.volume as i8 as u64,
+        plays_of(flags) as u64,
+        0,
+    ];
+    let handle = call_words(c, PATH_PLAT_QUEUE, &args)?;
+    wr32(c, at(TRACK_QUEUED), handle as u32);
+    Ok(())
+}
+
+/// Notes in the track's history that `handle` plays its node.
+fn add_to_history(c: &mut Cpu, track: u32, handle: u32, plays: i32) {
+    let at = |offset: u32| track.wrapping_add(offset);
+    let index = rd32(c, at(TRACK_FLAGS)) >> 19 & 0x1f;
+    let entry = rd32(c, at(TRACK_HISTORY)).wrapping_add(0x10 * index);
+    let node = node_of(c, track) as u32;
+    let record = node_record(c, node);
+    let pattern = c.lh(record) as u32;
+    let length = pattern_word(c, pattern, 1);
+    for (at, word) in (0..).step_by(4).zip([node, length, plays as u32, handle]) {
+        wr32(c, entry.wrapping_add(at), word);
+    }
+    let flags = rd32(c, at(TRACK_FLAGS));
+    let next = (flags >> 19).wrapping_add(1) & 0x1f;
+    let next = if next < (flags >> 14 & 0x1f) { next } else { 0 };
+    wr32(c, at(TRACK_FLAGS), flags & !(0x1f << 19) | next << 19);
+}
+
+// --- SpeechBank_Load. --------------------------------------------------------------------------
+
+const PATH_EXISTS: u32 = 0x0031_7f38;
+const LOAD_FILE_EX: u32 = 0x003e_18c8;
+const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
+const SPEECH_BANK_CTOR: u32 = 0x002a_f8e0;
+const SPCH_ADD_BANK: u32 = 0x003d_69f0;
+const STRCPY: u32 = 0x0041_66f4;
+const STRRCHR: u32 = 0x0041_acc0;
+
+/// `"%s.hdr"` and `"SpeechBank"`.
+const HDR_FORMAT: u32 = 0x004a_37c0;
+const STR_SPEECH_BANK: u32 = 0x0048_32b0;
+/// The game's buffer for the file name; its saved registers follow.
+const HDR_NAME_SIZE: usize = 0x50;
+
+const SPEECH_BANK_SIZE: u64 = 0x4c;
+const SB_NAME: u32 = 4;
+/// The part of the name after its last backslash.
+const SB_BASE_NAME: u32 = 0x40;
+const SB_DATA: u32 = 0x44;
+/// Whether the bank loaded the data itself.
+const SB_OWNS_DATA: u32 = 0x48;
+
+/// `SpeechBank* SpeechBank_Load(const char* name, int, void* data)` (0x2af960): a speech bank over
+/// `data`, or over the file `name` + ".hdr" if that is null. Null if the file does not exist.
+pub fn speech_bank_load(c: &mut Cpu, name: u64, data: u64) -> R<u64> {
+    guest_call::with_stack(c, 0xb0, |c| {
+        let path = c.g[SP][0];
+        let bytes = sprintf_guest_format(c, HDR_FORMAT, &[Arg::GuestStr(name as u32)]);
+        if bytes.len() >= HDR_NAME_SIZE {
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, "SpeechBank_Load: the file name overruns its buffer");
+            return Err(Unwound);
+        }
+        for (at, byte) in (path as u32..).zip(bytes.into_iter().chain([0])) {
+            c.sb(at, byte.into());
+        }
+        let mut contents = data;
+        if data == 0 {
+            if call_words(c, PATH_EXISTS, &[path])? == 0 {
+                return Ok(0);
+            }
+            contents = call_words(c, LOAD_FILE_EX, &[path, 0])?;
+        }
+        let bank = [SPEECH_BANK_SIZE, STR_SPEECH_BANK.into(), 0, 0];
+        let bank = call_words(c, MEM_MAN_ALLOC, &bank)?;
+        let bank = call_words(c, SPEECH_BANK_CTOR, &[bank])?;
+        let at = |offset: u32| (bank as u32).wrapping_add(offset);
+        wr32(c, at(SB_OWNS_DATA), (data == 0).into());
+        wr32(c, at(SB_DATA), contents as u32);
+        let handle = call_words(c, SPCH_ADD_BANK, &[contents])?;
+        wr32(c, at(0), handle as u32);
+        let own_name = at(SB_NAME);
+        call_words(c, STRCPY, &[sx(own_name), name])?;
+        let slash = call_words(c, STRRCHR, &[sx(own_name), b'\\'.into()])?;
+        let base_name = if slash != 0 {
+            (slash as u32).wrapping_add(1)
+        } else {
+            own_name
+        };
+        wr32(c, at(SB_BASE_NAME), base_name);
+        Ok(bank)
+    })
+}
+
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -259,6 +721,21 @@ fn a_bank_monitor_install_tick_callback(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_path_track_submit_queue(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_track_submit_queue(c, arg64(c, 0)).map(|handle| handle as u32);
+    done_u32(c, ra, r);
+}
+
+fn a_speech_bank_load(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(bank) = speech_bank_load(c, arg64(c, 0), arg64(c, 2)) {
+        c.g[RA][0] = ra;
+        c.g[V0][0] = bank;
+        ret(c);
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_cd08, a_bank_monitor_ctor, "BankMonitor_ctor"),
@@ -272,6 +749,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_bank_monitor_install_tick_callback,
         "BankMonitor_InstallTickCallback",
     ),
+    (
+        0x003d_41a8,
+        a_path_track_submit_queue,
+        "PATH_TrackSubmitQueue",
+    ),
+    (0x002a_f960, a_speech_bank_load, "SpeechBank_Load"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -280,7 +763,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{fill, Rng, DATA};
+    use crate::driver_fakes::{self, pick, rand64, Returns, Row, Script, OBJECT, OTHER};
+    use crate::path_fakes::{self, node_at, HISTORY, MAP, NODES, OTHER_TRACK, TRACK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
@@ -536,6 +1021,215 @@ mod tests {
                 .write32(CFG_UNWIND, if seed % 3 == 0 { 0 } else { u32::MAX });
             c.g[RA][0] = sx(0x0012_3450);
             c.pc = 0x002a_dbf0;
+        });
+    }
+
+    // --- PATH_TrackSubmitQueue. ----------------------------------------------------------------
+
+    const TICK: [u32; 4] = [0, 1000, 0x7fff_fff0, u32::MAX - 2];
+
+    /// A track in or out of step with a master that is missing, itself or another track in any
+    /// state, with every way to start the next node.
+    fn submit_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        path_fakes::map(c, r);
+        path_fakes::player(c, r, s, 5, seed % path_fakes::PLAYER_SHAPES);
+        put32(c, path_fakes::PLAYERS.start + 4 * 6, 0);
+        path_fakes::track(c, r, TRACK, 6);
+        path_fakes::track(c, r, OTHER_TRACK, 5);
+        c.bus.write64(PERCENT, 0.01f64.to_bits());
+        let slot = pick(r, &[3, 3, 3, 3, 0, u32::MAX]);
+        put32(c, MAP + MAP_MASTER, slot);
+        let master = pick(
+            r,
+            &[OTHER_TRACK, OTHER_TRACK, OTHER_TRACK, OTHER_TRACK, TRACK, 0],
+        );
+        for slot in [0, 3] {
+            put32(c, MAP + MAP_TRACKS + 4 * slot, master);
+        }
+        let next = pick(r, &[0, 1, 1, 1]);
+        put32(c, OTHER_TRACK + TRACK_NEXT_NODE, next);
+        let count = pick(r, &[0, 8, NODE_COUNT_ALL, u16::MAX.into()]);
+        c.bus.write16(NODES + NODE_COUNT, count as u16);
+        if r.next_u32() % 12 == 0 {
+            c.bus.write16(TRACK + TRACK_NODE, -3i16 as u16);
+        }
+        let node = u32::from(c.bus.read16(TRACK + TRACK_NODE)) % NODE_COUNT_ALL;
+        let record = node_at(c, node);
+        if r.next_u32() % 2 == 0 {
+            let sync = pick(r, &[SYNC_BEAT, SYNC_REPEAT, SYNC_BAR]);
+            for node in 0..NODE_COUNT_ALL {
+                let at = node_at(c, node) + NODE_NEXT;
+                let word = c.bus.read32(at) & !SYNC_MASK;
+                put32(c, at, word | sync);
+            }
+        }
+        if r.next_u32() % 8 == 0 {
+            c.bus.write16(record, pick(r, &[0, u16::MAX]));
+        }
+        c.bus
+            .write8(TRACK + TRACK_IN_STEP, pick(r, &[0, 1, 1, 0x80]));
+        let history = pick(r, &[0, 1, 3, 31]);
+        let index = r.next_u32() % 32;
+        let flags = c.bus.read32(TRACK + TRACK_FLAGS) & 0xff00_3fff;
+        put32(c, TRACK + TRACK_FLAGS, flags | history << 14 | index << 19);
+        put32(c, TRACK + TRACK_HISTORY, HISTORY);
+        fill(c, r, HISTORY, 0x80);
+        let tick = pick(r, &TICK);
+        put32(c, PATH_TICK, tick);
+        let lead = pick(r, &[0, 0, 0, 1, 4, 5, 6]);
+        let retry = if lead == 0 {
+            0
+        } else {
+            tick.wrapping_add(lead)
+        };
+        put32(c, TRACK + TRACK_RETRY_TICK, retry);
+        let start = pick(r, &[0, 77]);
+        put32(c, TRACK + TRACK_START_TICK, start);
+        let since = pick(r, &[0, 100, 4000, 0x7fff_ffff]);
+        put32(c, PATH_LAST_SYNC, tick.wrapping_sub(since));
+
+        let times: Vec<u64> = (0..32)
+            .map(|_| pick(r, &[0, 0, 3, 100, 0xffff_ff00, -1i64 as u64, 1 << 63 | 5]))
+            .collect();
+        s.answers(PATH_PLAT_GET_REQUEST_POSITION, &times);
+        s.always(
+            DOUBLE_TO_INT,
+            pick(r, &[50, 3, 0, 0x80, 1 << 32 | 5, u64::MAX]),
+        );
+        s.always(
+            PATH_PLAT_QUEUE,
+            pick(r, &[7, 3, 0, 0x7fff_ffff, -5i64 as u64]),
+        );
+        if r.next_u32() % 4 == 0 {
+            let at = pick(r, &[TRACK_FLAGS, TRACK_IN_STEP & !3, TRACK_LENGTH_MS]);
+            s.store_at(r.next_u32() % 40, TRACK + at, r.next_u32() & 0xff07_ffff);
+        }
+        // Where the repeat count did not ask for a position, the game goes by these: the length of
+        // a beat and the time to the next.
+        path_fakes::stale_word(c, 0xec, 0);
+        path_fakes::stale_word(c, 0xe0, u32::MAX);
+        c.g[A0][0] = driver_fakes::pointer(r, TRACK);
+    }
+
+    const NODE_COUNT_ALL: u32 = path_fakes::NODE_COUNT;
+
+    #[test]
+    fn path_track_submit_queue_boundary() {
+        const A: u32 = INT_TO_DOUBLE;
+        const B: u32 = DOUBLE_MUL;
+        const C: u32 = INT_TO_DOUBLE;
+        const D: u32 = DOUBLE_MUL;
+        const E: u32 = DOUBLE_TO_INT;
+        driver_fakes::check(Row {
+            entry: 0x003d_41a8,
+            old: ssx3_ee::s14::f_003d41a8__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 6000,
+            unwind_seeds: 200,
+            fixture: submit_fixture,
+            exits: &[
+                (&[], Some(0)),
+                (&[A, B, C, D, E, PATH_PLAT_QUEUE], Some(7)),
+                (&[A, B, C, D, E, PATH_PLAT_QUEUE], Some(-5i64 as u64)),
+                (&[A, B, C, D, E], Some(BUSY as i64 as u64)),
+                (
+                    &[
+                        PATH_PLAT_GET_REQUEST_POSITION,
+                        A,
+                        B,
+                        C,
+                        D,
+                        E,
+                        PATH_PLAT_QUEUE,
+                    ],
+                    None,
+                ),
+                (
+                    &[A, B, C, D, E, PATH_PLAT_GET_TRACK_VOLUME, PATH_PLAT_QUEUE],
+                    None,
+                ),
+            ],
+            kept: &[],
+            watch: &[
+                path_fakes::PLAYERS,
+                path_fakes::GLOBALS,
+                PATH_LAST_SYNC..PATH_LAST_SYNC + 4,
+            ],
+        });
+    }
+
+    // --- SpeechBank_Load. ----------------------------------------------------------------------
+
+    /// A name of up to `HDR_NAME_SIZE - 5` characters.
+    fn speech_bank_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        crate::difftest::elf_image(c);
+        fill(c, r, OBJECT, 0x20);
+        let length = pick(r, &[0, 1, 9, HDR_NAME_SIZE as u32 - 5]);
+        for i in 0..length {
+            let byte = pick(r, b"ab%\\.");
+            c.bus.write8(OTHER + i, byte);
+        }
+        c.bus.write8(OTHER + length, 0);
+        for target in [PATH_EXISTS, LOAD_FILE_EX] {
+            s.effect(target, |c, _| {
+                let path = c.g[A0][0] as u32;
+                let bytes = (path..).map(|at| u32::from(c.bus.read8(at)));
+                let name: Vec<u32> = bytes.take_while(|&byte| byte != 0).collect();
+                driver_fakes::record(name);
+            });
+        }
+        s.always(PATH_EXISTS, pick(r, &[0, 1, 1 << 32]));
+        s.always(MEM_MAN_ALLOC, rand64(r));
+        s.always(SPEECH_BANK_CTOR, driver_fakes::pointer(r, OBJECT));
+        let slash = rand64(r);
+        s.always(STRRCHR, pick(r, &[0, sx(OBJECT + 9), 1 << 32, slash]));
+        c.g[A0][0] = if seed % 16 == 0 {
+            0
+        } else {
+            driver_fakes::pointer(r, OTHER)
+        };
+        c.g[A1][0] = rand64(r);
+        let data = rand64(r);
+        c.g[A2][0] = pick(r, &[0, 0, 1 << 32, data]);
+    }
+
+    #[test]
+    fn speech_bank_load_boundary() {
+        const A: u32 = MEM_MAN_ALLOC;
+        const B: u32 = SPEECH_BANK_CTOR;
+        const C: u32 = SPCH_ADD_BANK;
+        const D: u32 = STRCPY;
+        const E: u32 = STRRCHR;
+        driver_fakes::check(Row {
+            entry: 0x002a_f960,
+            old: ssx3_ee::s08::f_002af960__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 300,
+            unwind_seeds: 24,
+            fixture: speech_bank_fixture,
+            exits: &[
+                (&[PATH_EXISTS], Some(0)),
+                (&[PATH_EXISTS, LOAD_FILE_EX, A, B, C, D, E], None),
+                (&[A, B, C, D, E], None),
+            ],
+            kept: &[],
+            watch: &[],
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "the file name overruns its buffer")]
+    fn speech_bank_load_halts_on_a_long_name() {
+        driver_fakes::run_typed(0x002a_f960, a_speech_bank_load, |c, _, _| {
+            crate::difftest::elf_image(c);
+            for i in 0..HDR_NAME_SIZE as u32 - 4 {
+                c.bus.write8(OTHER + i, b'a');
+            }
+            c.bus.write8(OTHER + HDR_NAME_SIZE as u32 - 4, 0);
+            c.g[A0][0] = sx(OTHER);
+            c.g[A2][0] = 0;
         });
     }
 }

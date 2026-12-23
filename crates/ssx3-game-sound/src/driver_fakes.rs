@@ -61,12 +61,16 @@ pub(crate) struct Script {
     floats: BTreeMap<(u32, u32), u32>,
     /// What a callee does to memory, given how often it was called before.
     effects: BTreeMap<u32, Effect>,
+    /// What an event does to memory, given how many came before it.
+    on_event: Option<Effect>,
     /// The call that also stores a word: its number, the address and the word.
     store: Option<(u32, u32, u32)>,
     unwind_at: Option<u32>,
     /// Callees that leave `v0` as they find it.
     keep_v0: BTreeSet<u32>,
     installed: bool,
+    /// Words where the game may leave an address of its stack, see [`Script::stack_addresses`].
+    stack_addresses: Vec<u32>,
     /// How many argument registers the target of a virtual call gets.
     lanes: BTreeMap<u32, usize>,
     times: BTreeMap<u32, u32>,
@@ -74,8 +78,8 @@ pub(crate) struct Script {
     /// The loop heads where the function under test delivered an event, each with the number of
     /// calls before it.
     events: Vec<(usize, u32)>,
-    /// The path, flag and alignment of each file load, from its request record.
-    records: Vec<[u32; 3]>,
+    /// What callees found in the memory lent to them ([`record`]).
+    records: Vec<Vec<u32>>,
     /// How far the producers now running are below the stack of the typed side.
     hidden: i32,
     /// The memory and `hidden` as the unwinding call left them.
@@ -105,9 +109,20 @@ impl Script {
         self.effects.insert(target, Box::new(effect));
     }
 
+    /// Every event at a loop head runs `effect`, which gets how many came before it.
+    pub(crate) fn on_event(&mut self, effect: impl Fn(&mut Cpu, u32) + 'static) {
+        self.on_event = Some(Box::new(effect));
+    }
+
     /// The virtual call's `target` gets `lanes` argument registers.
     pub(crate) fn virtual_lanes(&mut self, target: u32, lanes: usize) {
         self.lanes.insert(target, lanes);
+    }
+
+    /// The game may leave an address in its own stack frame in the words at `at`, which nobody
+    /// follows. The typed side has no such address and must store 0 instead.
+    pub(crate) fn stack_addresses(&mut self, at: &[u32]) {
+        self.stack_addresses.extend(at);
     }
 
     /// Call number `call` also stores `value` at `addr`: a callee that changes the caller's
@@ -115,6 +130,11 @@ impl Script {
     pub(crate) fn store_at(&mut self, call: u32, addr: u32, value: u32) {
         self.store = Some((call, addr, value));
     }
+}
+
+/// For effects: these words, from memory that the caller lent, must be the same on both sides.
+pub(crate) fn record(words: impl Into<Vec<u32>>) {
+    with_script(|s| s.records.push(words.into()));
 }
 
 /// What a function returns.
@@ -154,7 +174,7 @@ pub(crate) struct Row {
 struct Outcome {
     calls: Vec<Call>,
     events: Vec<(usize, u32)>,
-    records: Vec<[u32; 3]>,
+    records: Vec<Vec<u32>>,
     v0: u64,
     f0: u32,
     pc: u32,
@@ -198,6 +218,8 @@ fn snapshot(c: &mut Cpu) -> Vec<u32> {
 
 /// A fake for `target`, which reads `lanes` argument registers and `floats` of `f12` and `f13`.
 fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
+    // Every address inside a function leads to its slot.
+    assert_eq!(c.pc, target, "a call into {target:#x}");
     let mut call = Call {
         target,
         words: [0; 8],
@@ -259,10 +281,16 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
 fn loop_event(c: &mut Cpu) -> bool {
     let function = |pc| ssx3_ee_rt::funcs::lookup(pc).map(|f| f as usize);
     if active() && function(c.pc) == function(row().entry) {
-        with_script(|s| {
+        let (n, effect) = with_script(|s| {
+            let n = s.events.len() as u32;
             s.events.push((s.calls.len(), c.pc));
-            assert!(s.events.len() < 10_000, "a loop without an end");
+            assert!(n < 10_000, "a loop without an end");
+            (n, s.on_event.take())
         });
+        if let Some(effect) = effect {
+            effect(c, n);
+            with_script(|s| s.on_event = Some(effect));
+        }
     }
     false
 }
@@ -290,6 +318,7 @@ fn produce(
     if !active() {
         return fall_back(c, prev, generated);
     }
+    assert_eq!(c.pc, target, "a call into {target:#x}");
     let ra = c.g[RA][0] as u32;
     let installed = table.iter().find(|(at, ..)| *at == target);
     let (body, frame) = match installed {
@@ -307,6 +336,7 @@ fn produce(
 macro_rules! callees {
     (
         fakes { $($fake:ident $shard:ident $generated:ident $slot:ident $target:literal $lanes:literal $floats:literal;)* }
+        stand_ins { $($stand_in:ident $sshard:ident $sgenerated:ident $sslot:ident $starget:literal $body:ident;)* }
         producers { $($producer:ident $pshard:ident $pgenerated:ident $pslot:ident $ptarget:literal $frame:literal $table:expr;)* }
     ) => {
         $(fn $fake(c: &mut Cpu) {
@@ -314,6 +344,12 @@ macro_rules! callees {
                 return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
             }
             answer(c, $target, $lanes, $floats);
+        })*
+        $(fn $stand_in(c: &mut Cpu) {
+            if !active() {
+                return fall_back(c, prev_cell($stand_in), ssx3_ee::$sshard::$sgenerated);
+            }
+            $body(c);
         })*
         $(fn $producer(c: &mut Cpu) {
             produce(
@@ -325,12 +361,14 @@ macro_rules! callees {
                 $table,
             );
         })*
+        const STAND_INS: &[u32] = &[$($starget),*];
         const PRODUCERS: &[u32] = &[$($ptarget),*];
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
                 use std::ptr::addr_of_mut;
                 $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $fake, prev_cell($fake));)*
+                $(hook(addr_of_mut!(ssx3_ee::$sshard::$sslot), $stand_in, prev_cell($stand_in));)*
                 $(hook(addr_of_mut!(ssx3_ee::$pshard::$pslot), $producer, prev_cell($producer));)*
             });
         }
@@ -339,8 +377,8 @@ macro_rules! callees {
 
 // Each fake with the number of argument registers the real function reads, and how many floats
 // it takes; `SND_ParseStreamHeader` and `EAFile_CallWithPriority` without the addresses of their
-// records, which the value forms keep elsewhere. Each producer with how much lower its generated
-// body leaves `sp` than the value form when a call unwinds.
+// records, which the value forms keep elsewhere. Stand-ins are not journaled. Each producer with how
+// much lower its generated body leaves `sp` than the value form when a call unwinds.
 callees! {
     fakes {
         fake_lock s13 f_003b58a0__generated OVERRIDE_003B58A0 0x003b_58a0 0 0;
@@ -389,7 +427,54 @@ callees! {
         fake_get_falloff s08 f_002abc80__generated OVERRIDE_002ABC80 0x002a_bc80 2 2;
         fake_set_volume s08 f_002abf60__generated OVERRIDE_002ABF60 0x002a_bf60 2 0;
         fake_instance_done s08 f_002aba40__generated OVERRIDE_002ABA40 0x002a_ba40 1 0;
+        fake_memset s15 f_00416210__generated OVERRIDE_00416210 0x0041_6210 3 0;
+        fake_strrchr s15 f_0041acc0__generated OVERRIDE_0041ACC0 0x0041_acc0 2 0;
+        fake_mem_man_alloc s10 f_00317d70__generated OVERRIDE_00317D70 0x0031_7d70 4 0;
+        fake_path_exists s10 f_00317f38__generated OVERRIDE_00317F38 0x0031_7f38 1 0;
+        fake_load_file_ex s14 f_003e18c8__generated OVERRIDE_003E18C8 0x003e_18c8 2 0;
+        fake_speech_bank_ctor s08 f_002af8e0__generated OVERRIDE_002AF8E0 0x002a_f8e0 1 0;
+        fake_spch_add_bank s14 f_003d69f0__generated OVERRIDE_003D69F0 0x003d_69f0 1 0;
+        fake_path_find_track s14 f_003d5290__generated OVERRIDE_003D5290 0x003d_5290 1 0;
+        fake_path_track_get_status s14 f_003d0cc8__generated OVERRIDE_003D0CC8 0x003d_0cc8 1 0;
+        fake_path_debug_printf s14 f_003d1658__generated OVERRIDE_003D1658 0x003d_1658 2 0;
+        fake_path_queue_append s14 f_003d0b18__generated OVERRIDE_003D0B18 0x003d_0b18 2 0;
+        fake_path_copy_event s14 f_003d2068__generated OVERRIDE_003D2068 0x003d_2068 1 0;
+        fake_path_add_event s14 f_003d1f80__generated OVERRIDE_003D1F80 0x003d_1f80 2 0;
+        fake_path_skip_actions s14 f_003d0c20__generated OVERRIDE_003D0C20 0x003d_0c20 2 0;
+        fake_path_skip_block s14 f_003d0b78__generated OVERRIDE_003D0B78 0x003d_0b78 3 0;
+        fake_path_set_mark s14 f_003d21c0__generated OVERRIDE_003D21C0 0x003d_21c0 2 0;
+        fake_path_clear_marks s14 f_003d2218__generated OVERRIDE_003D2218 0x003d_2218 0 0;
+        fake_path_select_branch s14 f_003d37a0__generated OVERRIDE_003D37A0 0x003d_37a0 2 0;
+        fake_path_remap_node s14 f_003d3c90__generated OVERRIDE_003D3C90 0x003d_3c90 2 0;
+        fake_path_queue_node s14 f_003d3900__generated OVERRIDE_003D3900 0x003d_3900 3 0;
+        fake_path_post_events s14 f_003d4050__generated OVERRIDE_003D4050 0x003d_4050 1 0;
+        fake_path_submit_queue s14 f_003d41a8__generated OVERRIDE_003D41A8 0x003d_41a8 1 0;
+        fake_path_set_volume s14 f_003d62c8__generated OVERRIDE_003D62C8 0x003d_62c8 2 0;
+        fake_path_fade_volume s14 f_003d6378__generated OVERRIDE_003D6378 0x003d_6378 3 0;
+        fake_path_fade_send s14 f_003d63f8__generated OVERRIDE_003D63F8 0x003d_63f8 3 0;
+        fake_path_fade_3 s14 f_003d6448__generated OVERRIDE_003D6448 0x003d_6448 3 0;
+        fake_plat_refresh s08 f_002aec28__generated OVERRIDE_002AEC28 0x002a_ec28 1 0;
+        fake_plat_stop s08 f_002af838__generated OVERRIDE_002AF838 0x002a_f838 1 0;
+        fake_plat_pause s08 f_002af7a0__generated OVERRIDE_002AF7A0 0x002a_f7a0 2 0;
+        fake_plat_set_send s08 f_002af4e0__generated OVERRIDE_002AF4E0 0x002a_f4e0 3 0;
+        fake_plat_set_dry s08 f_002af580__generated OVERRIDE_002AF580 0x002a_f580 2 0;
+        fake_plat_get_send s08 f_002af4b0__generated OVERRIDE_002AF4B0 0x002a_f4b0 1 0;
+        fake_plat_get_dry s08 f_002af480__generated OVERRIDE_002AF480 0x002a_f480 1 0;
+        fake_int_to_double s15 f_00412550__generated OVERRIDE_00412550 0x0041_2550 1 0;
+        fake_double_mul s15 f_00411fd8__generated OVERRIDE_00411FD8 0x0041_1fd8 2 0;
+        fake_double_to_int s15 f_00412608__generated OVERRIDE_00412608 0x0041_2608 1 0;
+        fake_path_select_map s14 f_003d5450__generated OVERRIDE_003D5450 0x003d_5450 1 0;
+        fake_path_find_map s14 f_003d4bb0__generated OVERRIDE_003D4BB0 0x003d_4bb0 1 0;
+        fake_plat_refresh_status s08 f_002aefa8__generated OVERRIDE_002AEFA8 0x002a_efa8 1 0;
+        fake_plat_request_position s08 f_002aeaa8__generated OVERRIDE_002AEAA8 0x002a_eaa8 2 0;
+        fake_plat_queue s08 f_002ae7a8__generated OVERRIDE_002AE7A8 0x002a_e7a8 8 0;
+        fake_plat_get_volume s08 f_002af428__generated OVERRIDE_002AF428 0x002a_f428 1 0;
+        fake_song_stream_handle s08 f_002b2488__generated OVERRIDE_002B2488 0x002b_2488 1 0;
+        fake_song_phrase_ms s08 f_002b26b8__generated OVERRIDE_002B26B8 0x002b_26b8 1 0;
         fake_play_trick s08 f_002a73a8__generated OVERRIDE_002A73A8 0x002a_73a8 3 0;
+    }
+    stand_ins {
+        fake_sprintf s15 f_00417828__generated OVERRIDE_00417828 0x0041_7828 a_sprintf;
     }
     producers {
         stream_status s13 f_003b7b48__generated OVERRIDE_003B7B48 0x003b_7b48 0x50 ssx3_game_sys::sndstrm::TYPED;
@@ -400,9 +485,26 @@ callees! {
         load_file s14 f_003e1a70__generated OVERRIDE_003E1A70 0x003e_1a70 0x40 ssx3_game_sys::eafile::TYPED;
         async_result s14 f_003df9d8__generated OVERRIDE_003DF9D8 0x003d_f9d8 0 ssx3_game_sys::ea_stream_file::TYPED;
         compute_3d_pan s07 f_00285930__generated OVERRIDE_00285930 0x0028_5930 0xa0 crate::ssxaudio::TYPED;
+        track_status s08 f_002aec58__generated OVERRIDE_002AEC58 0x002a_ec58 0 crate::bankmonitor_14::TYPED;
+        plat_status s08 f_002af2f0__generated OVERRIDE_002AF2F0 0x002a_f2f0 0x40 crate::bankmonitor_2::TYPED;
+        path_status s14 f_003d11b8__generated OVERRIDE_003D11B8 0x003d_11b8 0x80 crate::bankmonitor_20::TYPED;
+        song_stream_status s08 f_002b2578__generated OVERRIDE_002B2578 0x002b_2578 0x30 crate::bankmonitor_15::TYPED;
+        song_request_status s08 f_002b25c8__generated OVERRIDE_002B25C8 0x002b_25c8 0x30 crate::bankmonitor_2::TYPED;
+        repeat_count s14 f_003d3658__generated OVERRIDE_003D3658 0x003d_3658 0x60 crate::bankmonitor_17::TYPED;
+        beat_pos s14 f_003d32b8__generated OVERRIDE_003D32B8 0x003d_32b8 0x70 crate::bankmonitor_17::TYPED;
         find_entry s14 f_003e2768__generated OVERRIDE_003E2768 0x003e_2768 0xe0 ssx3_game_sys::ealib::TYPED;
         find_entry_forward s14 f_003e2ce0__generated OVERRIDE_003E2CE0 0x003e_2ce0 0x10 ssx3_game_sys::ealib::TYPED;
     }
+}
+
+/// The native `sprintf`, for bodies that call it where the typed side formats the text itself.
+fn a_sprintf(c: &mut Cpu) {
+    let [dest, format] = [A0, A1].map(|reg| c.g[reg][0] as u32);
+    let regs = [A2, A3, T0, T1, T2, T3].map(|reg| c.g[reg][0]);
+    let rest = c.g[SP][0] as u32;
+    let length = ssx3_game_sys::printf::sprintf_entry(c, dest, format, &regs, rest);
+    c.g[V0][0] = sx(length);
+    c.pc = c.g[RA][0] as u32;
 }
 
 const GET_STREAM: u32 = 0x003b_6a38;
@@ -445,10 +547,12 @@ const INNER: [u32; 17] = [
     MATH_ATAN,
 ];
 
-/// A producer is a value on the typed side: its call is not compared, the calls it makes are.
+/// A producer is a value on the typed side: its call is not compared, the calls it makes are. A
+/// stand-in makes none.
 fn map(c: &mut Cpu, call: &[u64; 7]) -> Map {
     let target = call[0] as u32;
-    if PRODUCERS.contains(&target) && !row().kept.contains(&target) {
+    let replaced = PRODUCERS.contains(&target) || STAND_INS.contains(&target);
+    if replaced && !row().kept.contains(&target) {
         return Map::Drop(0);
     }
     if target == GET_GAME_MODULE {
@@ -523,8 +627,21 @@ fn run(c: &mut Cpu, body: GuestFn) -> (Outcome, Script) {
     (outcome, script)
 }
 
+/// Replaces the stack addresses that the game left in its objects, see
+/// [`Script::stack_addresses`].
+fn drop_stack_addresses(c: &mut Cpu, script: &Script) {
+    const DEPTH: u32 = 0x1000;
+    let stack = crate::difftest::SP;
+    for &at in &script.stack_addresses {
+        if (stack - DEPTH..stack).contains(&c.bus.read32(at)) {
+            c.bus.write32(at, 0);
+        }
+    }
+}
+
 fn old_side(c: &mut Cpu) {
-    let (outcome, _) = run(c, row().old);
+    let (outcome, script) = run(c, row().old);
+    drop_stack_addresses(c, &script);
     let outer = |k: &Call| (!INNER.contains(&k.target)).then_some(k.target);
     let calls = outcome.calls.iter().filter_map(outer).collect();
     EXITS.with(|e| e.borrow_mut().insert((calls, outcome.v0)));
@@ -533,18 +650,23 @@ fn old_side(c: &mut Cpu) {
 
 fn typed_side(c: &mut Cpu) {
     let row = row();
-    let (typed, _) = run(c, typed_entry(row.table, row.entry));
+    let (typed, script) = run(c, typed_entry(row.table, row.entry));
     let old = OLD.with(|o| o.take()).expect("the old side ran first");
-    assert_same_calls(&old.calls, &typed.calls, "");
-    assert_eq!(old.events, typed.events, "events");
-    assert_eq!(old.records, typed.records, "file requests");
-    assert_eq!(old.pc, typed.pc, "pc");
-    assert_eq!(old.sp, typed.sp, "sp");
+    let at = format!("seed {}", (script.salt ^ u64::from(row.entry)) >> 8);
+    assert_same_calls(&old.calls, &typed.calls, &at);
+    assert_eq!(old.events, typed.events, "{at}: events");
+    assert_eq!(old.records, typed.records, "{at}: lent memory");
+    assert_eq!(old.pc, typed.pc, "{at}: pc");
+    assert_eq!(old.sp, typed.sp, "{at}: sp");
     match row.returns {
-        Returns::Float => assert_eq!(old.f0, typed.f0, "f0"),
+        Returns::Float => assert_eq!(old.f0, typed.f0, "{at}: f0"),
         Returns::Nothing => {}
         Returns::Word | Returns::LastCall => {
-            assert_eq!(old.v0, typed.v0, "v0 {:#x} vs {:#x}", old.v0, typed.v0)
+            assert_eq!(
+                old.v0, typed.v0,
+                "{at}: v0 {:#x} vs {:#x}",
+                old.v0, typed.v0
+            )
         }
     }
 }
@@ -574,7 +696,7 @@ fn compare(mode: Mode) {
 fn unwinds(keep_v0: bool) {
     let row = row();
     let mut unwound = BTreeSet::new();
-    for seed in 0..row.unwind_seeds {
+    for seed in 0..crate::difftest::seed_count(row.unwind_seeds) {
         let end = |unwind_at: Option<u32>, body: GuestFn| {
             let mut c = crate::difftest::fresh();
             let mode = Mode {
@@ -586,22 +708,23 @@ fn unwinds(keep_v0: bool) {
             setup(&mut c, seed, mode);
             let (outcome, script) = run(&mut c, body);
             let memory = snapshot(&mut c);
-            (outcome, script, memory)
+            (outcome, script, memory, c)
         };
         let total = end(None, row.old).0.calls.len() as u32;
         for n in 0..total {
             let at = format!("seed {seed:#x}, call {n} of {total} unwinds");
-            let old = end(Some(n), row.old);
+            let mut old = end(Some(n), row.old);
             let typed = end(Some(n), typed_entry(row.table, row.entry));
-            for (side, (outcome, script, memory)) in [("old", &old), ("typed", &typed)] {
+            for (side, (outcome, script, memory, _)) in [("old", &old), ("typed", &typed)] {
                 assert_eq!(outcome.calls.len() as u32, n + 1, "{at}: {side} went on");
                 assert_eq!(outcome.pc, UNWOUND_PC | n << 4, "{at}: {side} pc");
                 let (then, _) = script.at_unwind.as_ref().expect("the unwinding call");
                 assert!(then == memory, "{at}: {side} stored after it");
             }
             assert_same_calls(&old.0.calls, &typed.0.calls, &at);
-            assert!(old.2 == typed.2, "{at}: memory differs");
-            let sp = |(outcome, script, _): &(Outcome, Script, _)| {
+            drop_stack_addresses(&mut old.3, &old.1);
+            assert!(snapshot(&mut old.3) == typed.2, "{at}: memory differs");
+            let sp = |(outcome, script, ..): &(Outcome, Script, _, _)| {
                 let hidden = script.at_unwind.as_ref().map_or(0, |(_, hidden)| *hidden);
                 (outcome.sp as u32).wrapping_add_signed(hidden)
             };
@@ -620,7 +743,9 @@ fn unwinds(keep_v0: bool) {
             unwound.insert(target);
         }
     }
-    for target in row.exits.iter().flat_map(|(calls, _)| *calls) {
+    let all_seeds = crate::difftest::seed_count(row.unwind_seeds) == row.unwind_seeds;
+    let exits = row.exits.iter().filter(|_| all_seeds);
+    for target in exits.flat_map(|(calls, _)| *calls) {
         assert!(unwound.contains(target), "{target:#x} never unwound");
     }
 }
@@ -631,7 +756,9 @@ pub(crate) fn check(row: Row) {
     EXITS.with(|e| e.borrow_mut().clear());
     compare(Mode::default());
     let seen = EXITS.with(|e| e.take());
-    for (calls, v0) in row.exits {
+    // Fewer seeds than the row wants (`SSX3_DIFF_SEEDS`) need not reach every exit.
+    let all_seeds = crate::difftest::seed_count(row.seeds) == row.seeds;
+    for (calls, v0) in row.exits.iter().filter(|_| all_seeds) {
         assert!(
             seen.iter()
                 .any(|(s, v)| s == calls && v0.is_none_or(|want| want == *v)),
@@ -648,6 +775,19 @@ pub(crate) fn check(row: Row) {
     }
     unwinds(false);
     unwinds(true);
+}
+
+/// Runs `f` on `row`'s fixture and returns what it answers, the calls it makes and the memory it
+/// leaves, to compare a value form with the pointer form it shares its body with.
+pub(crate) fn run_form<T>(row: Row, seed: u32, f: impl FnOnce(&mut Cpu) -> T) -> (T, String) {
+    ROW.with(|r| r.set(Some(row)));
+    let mut c = crate::difftest::fresh();
+    setup(&mut c, seed, Mode::default());
+    let answer = f(&mut c);
+    let script = SCRIPT.with(|s| s.take()).expect("a script");
+    drop_stack_addresses(&mut c, &script);
+    let memory = snapshot(&mut c);
+    (answer, format!("{:x?} {memory:x?}", script.calls))
 }
 
 /// Runs a typed function once on its own, for a test that expects it to halt: that panics here.
@@ -931,8 +1071,7 @@ pub(crate) fn loaded_file(s: &mut Script, buffer: u64, size: u32) {
     s.answers(CALL_WITH_PRIORITY, &[buffer]);
     s.effect(CALL_WITH_PRIORITY, move |c, _| {
         let request = c.g[A3][0] as u32;
-        let words = [0, 0xc, 0x10].map(|at| c.bus.read32(request + at));
-        with_script(|s| s.records.push(words));
+        record([0, 0xc, 0x10].map(|at| c.bus.read32(request + at)));
         if buffer != 0 {
             c.bus.write32(request + 8, size);
         }

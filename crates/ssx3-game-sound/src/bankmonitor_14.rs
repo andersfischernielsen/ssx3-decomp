@@ -13,13 +13,8 @@
 //! (`0x4838a0`, `0x4838c0`) in a scratch frame of the old size (`0x90`) when `flags == 0`, and
 //! stores those frame pointers into the objects.
 //!
-//! Held under Rule 4 (the old body stays): `PATH_PlatGetTrackStatus` (0x002aec58,
-//! `pathxSND_refreshPlayer`). Its old frame's private scratch is written by legacy callees and
-//! read back by typed code: `sp+0x20` (header rate), `sp+0x30` (0x70-byte buffer) and `sp+0xa0`
-//! (sample position) are written by `SNDBANK_readPatchHeader` (0x3b6670) and read back at
-//! `sp+0x20`/`sp+0xa0`; `sp+0x0` (`sStrmInfo.count`) is written by `SNDSTRM_status` (0x3b7b48)
-//! and read back; and `sp+0x10..0x1c` (`sStrmState`: state/a/b/c) is written by
-//! `SNDSTRM_requeststatus` (0x3b7c40) and read back by the switch and its stores.
+//! `PATH_PlatGetTrackStatus` holds the driver's answers as Rust values and has a value form,
+//! [`track_position`], for `PATH_TrackGetBeatPos`.
 //!
 //! Floats: `SpeechSystem_RequestEvent` compares its `f12` radius against `0.0` with the PS2 total
 //! order (`FpuF32::lt`) and stores the `f12` bits when positive. Not reproduced on purpose: cycle
@@ -31,11 +26,14 @@
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
+use crate::guest_call;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::snd_util::get_sound_info_value;
+use ssx3_game_sys::sndstrm::{get_request_status_value, get_status_value};
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,6 +43,9 @@ const SND_SYS_ENTER_CRITICAL: u32 = 0x003b_58a0;
 const SND_SYS_LEAVE_CRITICAL: u32 = 0x003b_58d8;
 const SND_SET_FX_LEVEL: u32 = 0x003b_88c8;
 const SNDSTRM_SET_FX_LEVEL: u32 = 0x003b_8050;
+const SND_TIME_REMAINING: u32 = 0x003b_8ad8;
+const SND_GET_VOLUME: u32 = 0x003b_86c0;
+const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
 
 const SPEECH_BANK_DTOR: u32 = 0x002a_f900;
 const MEM_FREE: u32 = 0x0025_23a8;
@@ -68,9 +69,41 @@ const SPCH_SERVICE_CHANNEL: u32 = 0x003d_8040;
 /// `pathxSND_players[24]` and the `tPathPlayer` fields used here.
 const PLAT_PLAYERS: u32 = 0x004d_3e98;
 const PL_HANDLE: u32 = 0x0;
+const PL_PATCH: u32 = 0x4;
+const PL_VOLUME: u32 = 0xc;
 const PL_FX_LEVEL: u32 = 0x10;
 const PL_DRY_LEVEL: u32 = 0x14;
+const PL_ELAPSED: u32 = 0x48;
+const PL_REMAINING: u32 = 0x4c;
+const PL_BUFFERED: u32 = 0x50;
+const PL_POS_TOTAL: u32 = 0x54;
+/// 1 while the player has nothing it could take a new request after.
+const PL_BUSY: u32 = 0x58;
+const PL_CURRENT: u32 = 0x5c;
+const PL_STATUS: u32 = 0x60;
 const PL_IS_BANK_PLAYER: u32 = 0x64;
+const PL_DIRTY: u32 = 0x65;
+const PL_REQUEST_COUNT: u32 = 0x66;
+const PL_REQUESTS: u32 = 0x6c;
+
+/// A player's request.
+const RQ_LENGTH: u32 = 0;
+const RQ_HANDLE: u32 = 4;
+const RQ_POSITION: u32 = 8;
+const RQ_STRIDE: u32 = 0xc;
+
+/// The states of a stream request.
+const STATE_INACTIVE: u32 = 0;
+const STATE_QUEUED: u32 = 1;
+const STATE_PLAYING: u32 = 2;
+
+const NO_HANDLE: u32 = u32::MAX;
+const ERR_NO_PLAYER: i32 = -1;
+const ERR_NO_STREAM: i32 = -2;
+const ERR_HANDLE: u32 = -8i32 as u32;
+
+const MS_PER_TICK: u32 = 10;
+const MS_PER_SECOND: u32 = 0x447a_0000;
 
 /// `gp` words: the speech system (`gc`), its bank count and its flush flag.
 const GP_SPEECH_SYSTEM: u32 = 0x6c4;
@@ -193,6 +226,250 @@ pub fn path_plat_set_aux_send_2(c: &mut Cpu, idx: u32, effect_bus: u32, send_lev
         wr32(c, player.wrapping_add(PL_FX_LEVEL), send_level);
     }
     Ok(result)
+}
+
+// --- PATH_PlatGetTrackStatus. ------------------------------------------------------------------
+
+/// Where a track is in what it plays, in milliseconds; both are 0 if nobody knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TrackPosition {
+    pub elapsed_ms: u32,
+    pub remaining_ms: u32,
+}
+
+/// Where [`track_status`] puts the position.
+enum PositionOutput<'a> {
+    Owned(&'a mut TrackPosition),
+    /// The addresses of the elapsed and the remaining time.
+    Guest([u32; 2]),
+}
+
+impl PositionOutput<'_> {
+    fn set_elapsed(&mut self, c: &mut Cpu, ms: u32) {
+        match self {
+            Self::Owned(position) => position.elapsed_ms = ms,
+            Self::Guest([elapsed, _]) => wr32(c, *elapsed, ms),
+        }
+    }
+
+    fn set_remaining(&mut self, c: &mut Cpu, ms: u32) {
+        match self {
+            Self::Owned(position) => position.remaining_ms = ms,
+            Self::Guest([_, remaining]) => wr32(c, *remaining, ms),
+        }
+    }
+
+    fn remaining(&self, c: &mut Cpu) -> u32 {
+        match self {
+            Self::Owned(position) => position.remaining_ms,
+            Self::Guest([_, remaining]) => rd32(c, *remaining),
+        }
+    }
+
+    /// Whether the caller wants neither time.
+    fn is_none(&self) -> bool {
+        matches!(self, Self::Guest([0, 0]))
+    }
+
+    /// What the player keeps: the game stores the two output addresses where
+    /// `PATH_PlatRefreshStatus` keeps milliseconds. An owned position has none: 0, the time the
+    /// game gives when it does not know one.
+    fn addresses(&self) -> [u32; 2] {
+        match self {
+            Self::Owned(_) => [0; 2],
+            Self::Guest(addresses) => *addresses,
+        }
+    }
+}
+
+/// `int PATH_PlatGetTrackStatus(int track, int* elapsed, int* remaining)` (0x2aec58): asks the
+/// sound driver what `track` plays, brings the player up to date and tells how far it is. -1
+/// without a player, -2 if the player has no sound, else 0.
+pub fn path_plat_get_track_status(c: &mut Cpu, track: u32, elapsed: u32, remaining: u32) -> R<i32> {
+    track_status(c, track, &mut PositionOutput::Guest([elapsed, remaining]))
+}
+
+/// [`path_plat_get_track_status`] for typed callers, without the code: the position is 0 when
+/// there is one.
+pub(crate) fn track_position(c: &mut Cpu, track: u32) -> R<TrackPosition> {
+    let mut position = TrackPosition::default();
+    track_status(c, track, &mut PositionOutput::Owned(&mut position))?;
+    Ok(position)
+}
+
+fn track_status(c: &mut Cpu, track: u32, out: &mut PositionOutput<'_>) -> R<i32> {
+    guest_call::with_stack(c, 0x130, |c| {
+        let player = rd32(c, PLAT_PLAYERS.wrapping_add(track.wrapping_shl(2)));
+        out.set_elapsed(c, 0);
+        out.set_remaining(c, 0);
+        if player == 0 {
+            return Ok(ERR_NO_PLAYER);
+        }
+        let handle = rd32(c, player.wrapping_add(PL_HANDLE));
+        wr32(c, player.wrapping_add(PL_BUSY), 1);
+        if (handle as i32) < 0 {
+            return Ok(ERR_NO_STREAM);
+        }
+        c.sb(player.wrapping_add(PL_DIRTY), 1);
+        gcall(c, SND_SYS_ENTER_CRITICAL, [])?;
+        let is_bank = c.lb(player.wrapping_add(PL_IS_BANK_PLAYER));
+        let (status, left) = if is_bank != 0 {
+            bank_track_status(c, player, is_bank, out)?
+        } else {
+            stream_track_status(c, player, out)?
+        };
+        let [elapsed, remaining] = out.addresses();
+        wr32(c, player.wrapping_add(PL_ELAPSED), elapsed);
+        wr32(c, player.wrapping_add(PL_REMAINING), remaining);
+        wr32(c, player.wrapping_add(PL_STATUS), status);
+        c.sb(player.wrapping_add(PL_DIRTY), 0);
+        c.g[V0][0] = left;
+        guest_call::call_words(c, SND_SYS_LEAVE_CRITICAL, &[])?;
+        Ok(0)
+    })
+}
+
+fn request(c: &mut Cpu, player: u32, idx: u32) -> u32 {
+    rd32(c, player.wrapping_add(PL_REQUESTS)).wrapping_add(idx.wrapping_mul(RQ_STRIDE))
+}
+
+/// A player of a bank's sound `PL_PATCH`, which it plays as its first request. Returns the
+/// player's new status and what the game has in `v0` then, `is_bank` at first.
+fn bank_track_status(
+    c: &mut Cpu,
+    player: u32,
+    is_bank: u64,
+    out: &mut PositionOutput<'_>,
+) -> R<(u32, u64)> {
+    let patch = rd32(c, player.wrapping_add(PL_PATCH));
+    if (patch as i32) < 0 {
+        return Ok((ERR_HANDLE, is_bank));
+    }
+    let first = request(c, player, 0);
+    if (rd32(c, first.wrapping_add(RQ_HANDLE)) as i32) < 0 {
+        return Ok((ERR_HANDLE, sx(first)));
+    }
+    let bank = rd32(c, player.wrapping_add(PL_HANDLE));
+    let sound = get_sound_info_value(c, bank, patch)?;
+    let status = sound.code as u32;
+    if sound.code >= 0 {
+        let first = request(c, player, 0);
+        let voice = c.lw(first.wrapping_add(RQ_HANDLE));
+        let ticks = guest_call::call_words(c, SND_TIME_REMAINING, &[voice])?;
+        if (ticks as i64) < 0 {
+            out.set_remaining(c, 0);
+            let first = request(c, player, 0);
+            wr32(c, first.wrapping_add(RQ_HANDLE), NO_HANDLE);
+            return Ok((status, sx(first)));
+        }
+        out.set_remaining(c, (ticks as u32).wrapping_mul(MS_PER_TICK));
+        let seconds = float_from_u32(sound.sample_count).div(FpuF32::from_i32(sound.rate.into()));
+        let length_ms = (seconds * FpuF32(MS_PER_SECOND)).to_i32() as u32;
+        let remaining = out.remaining(c);
+        out.set_elapsed(c, length_ms.wrapping_sub(remaining));
+    }
+    let remaining = out.remaining(c);
+    let first = request(c, player, 0);
+    wr32(c, first.wrapping_add(RQ_POSITION), remaining);
+    let first = request(c, player, 0);
+    let length = rd32(c, first.wrapping_add(RQ_LENGTH));
+    wr32(c, player.wrapping_add(PL_BUFFERED), length);
+    let voice = rd32(c, first.wrapping_add(RQ_HANDLE));
+    let volume = gcall(c, SND_GET_VOLUME, [voice])?;
+    wr32(c, player.wrapping_add(PL_VOLUME), volume);
+    let first = request(c, player, 0);
+    let voice = rd32(c, first.wrapping_add(RQ_HANDLE));
+    wr32(c, player.wrapping_add(PL_CURRENT), voice);
+    Ok((status, sx(first)))
+}
+
+/// A player of a stream: its position is that of the last request that is playing. Returns the
+/// player's new status and what the game has in `v0` then.
+fn stream_track_status(c: &mut Cpu, player: u32, out: &mut PositionOutput<'_>) -> R<(u32, u64)> {
+    let handle = rd32(c, player.wrapping_add(PL_HANDLE));
+    let stream = get_status_value(c, handle)?;
+    wr32(c, player.wrapping_add(PL_BUFFERED), 0);
+    if stream.state as i32 >= request_count(c, player) {
+        wr32(c, player.wrapping_add(PL_BUSY), 0);
+    }
+    let mut idx = 0;
+    let mut more = request_count(c, player) > 0;
+    while more {
+        update_request(c, player, idx, out)?;
+        idx += 1;
+        more = (idx as i32) < request_count(c, player);
+        if more && event_due(c) {
+            deliver_event_here(c, 0x002a_ee10);
+        }
+    }
+    let handle = c.lw(player.wrapping_add(PL_HANDLE));
+    let volume = guest_call::call_words(c, SNDSTRM_GET_VOLUME, &[handle])?;
+    wr32(c, player.wrapping_add(PL_VOLUME), volume as u32);
+    Ok((stream.code, volume))
+}
+
+fn request_count(c: &mut Cpu, player: u32) -> i32 {
+    c.lb(player.wrapping_add(PL_REQUEST_COUNT)) as i32
+}
+
+fn update_request(c: &mut Cpu, player: u32, idx: u32, out: &mut PositionOutput<'_>) -> R<()> {
+    let entry = request(c, player, idx);
+    wr32(c, entry.wrapping_add(RQ_POSITION), 0);
+    let entry = request(c, player, idx);
+    let handle = rd32(c, entry.wrapping_add(RQ_HANDLE));
+    if (handle as i32) < 0 {
+        return Ok(());
+    }
+    let status = get_request_status_value(c, handle)?;
+    let left_ms = match status.state {
+        STATE_QUEUED => {
+            let entry = request(c, player, idx);
+            rd32(c, entry.wrapping_add(RQ_LENGTH))
+        }
+        STATE_INACTIVE | STATE_PLAYING => {
+            out.set_elapsed(c, status.position_ms);
+            out.set_remaining(c, status.remaining_ms);
+            // The length of the request, for a caller that wants neither time.
+            if out.is_none() {
+                let entry = request(c, player, idx);
+                let length = rd32(c, entry.wrapping_add(RQ_LENGTH));
+                out.set_remaining(c, length);
+            }
+            out.remaining(c)
+        }
+        _ => {
+            let entry = request(c, player, idx);
+            wr32(c, entry.wrapping_add(RQ_HANDLE), NO_HANDLE);
+            return Ok(());
+        }
+    };
+    let entry = request(c, player, idx);
+    wr32(c, entry.wrapping_add(RQ_POSITION), left_ms);
+    add_to_word(c, player.wrapping_add(PL_POS_TOTAL), left_ms);
+    add_to_word(c, player.wrapping_add(PL_BUFFERED), status.outstanding_ms);
+    let more_to_load = (status.outstanding_ms as i32) < status.remaining_ms as i32;
+    if status.state == STATE_QUEUED || more_to_load {
+        wr32(c, player.wrapping_add(PL_BUSY), 0);
+    }
+    let handle = rd32(c, entry.wrapping_add(RQ_HANDLE));
+    wr32(c, player.wrapping_add(PL_CURRENT), handle);
+    Ok(())
+}
+
+fn add_to_word(c: &mut Cpu, addr: u32, amount: u32) {
+    let sum = rd32(c, addr).wrapping_add(amount);
+    wr32(c, addr, sum);
+}
+
+/// The compiler's unsigned conversion: a word with the top bit set is halved, rounding to odd,
+/// and the float doubled.
+pub(crate) fn float_from_u32(v: u32) -> FpuF32 {
+    if (v as i32) < 0 {
+        let half = FpuF32::from_i32((v >> 1 | v & 1) as i32);
+        half + half
+    } else {
+        FpuF32::from_i32(v as i32)
+    }
 }
 
 // --- Speech instances and system. --------------------------------------------------------------
@@ -549,6 +826,12 @@ fn a_path_plat_set_aux_send_2(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_path_plat_get_track_status(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_plat_get_track_status(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_u32(c, ra, r.map(|code| code as u32));
+}
+
 fn a_speech_instance_dtor(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = speech_instance_dtor(c, arg(c, 0), arg(c, 1));
@@ -624,6 +907,11 @@ fn a_speech_system_is_instance_playing(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
+        0x002a_ec58,
+        a_path_plat_get_track_status,
+        "PATH_PlatGetTrackStatus",
+    ),
+    (
         0x002a_f480,
         a_path_plat_get_track_handle,
         "PATH_PlatGetTrackHandle",
@@ -689,6 +977,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::driver_fakes::{self, Returns, Row, Script, BASE, LOCK, OBJECT, UNLOCK};
+    use crate::path_fakes;
     use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x2260;
@@ -928,6 +1218,98 @@ mod tests {
                 c.g[A2][0] = sx(r.next_u32());
             },
         );
+    }
+
+    // --- PATH_PlatGetTrackStatus. ------------------------------------------------------------
+
+    /// The output words, in fixture memory.
+    const TIMES: u32 = BASE + 0xf000;
+
+    /// Every player of [`path_fakes::player`]; the caller wants both times, or neither.
+    fn track_status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let track = driver_fakes::pick(r, &[0, 1, 23]);
+        path_fakes::player(c, r, s, track, seed % path_fakes::PLAYER_SHAPES);
+        fill(c, r, TIMES, 8);
+        fill(c, r, 0, 4);
+        let [elapsed, remaining] = driver_fakes::pick(
+            r,
+            &[
+                [TIMES, TIMES + 4],
+                [TIMES, TIMES + 4],
+                [TIMES, TIMES],
+                [0, TIMES],
+                [TIMES, 0],
+                [0, 0],
+            ],
+        );
+        c.g[A0][0] = driver_fakes::pointer(r, track);
+        c.g[A1][0] = sx(elapsed);
+        c.g[A2][0] = sx(remaining);
+    }
+
+    const TRACK_STATUS: Row = Row {
+        entry: 0x002a_ec58,
+        old: ssx3_ee::s08::f_002aec58__generated,
+        table: TYPED,
+        returns: Returns::Word,
+        seeds: 900,
+        unwind_seeds: 45,
+        fixture: track_status_fixture,
+        exits: &[
+            (&[], Some(-1i64 as u64)),
+            (&[], Some(-2i64 as u64)),
+            (&[LOCK, UNLOCK], Some(0)),
+            // A bank's sound that is unknown, one whose voice is gone, and one that plays.
+            (&[LOCK, SND_GET_VOLUME, UNLOCK], Some(0)),
+            (&[LOCK, LOCK, UNLOCK, SND_TIME_REMAINING, UNLOCK], Some(0)),
+            (
+                &[
+                    LOCK,
+                    LOCK,
+                    UNLOCK,
+                    SND_TIME_REMAINING,
+                    SND_GET_VOLUME,
+                    UNLOCK,
+                ],
+                Some(0),
+            ),
+            (&[LOCK, SNDSTRM_GET_VOLUME, UNLOCK], Some(0)),
+        ],
+        kept: &[],
+        watch: &[path_fakes::PLAYERS, 0..0x10],
+    };
+
+    #[test]
+    fn path_plat_get_track_status_boundary() {
+        driver_fakes::check(TRACK_STATUS);
+    }
+
+    #[test]
+    fn track_position_matches_pointer() {
+        // Outside the memory that is compared.
+        const OUT: [u32; 2] = [BASE + 0x1_0000, BASE + 0x1_0004];
+        for seed in 0..TRACK_STATUS.seeds {
+            let by_value = driver_fakes::run_form(TRACK_STATUS, seed, |c| {
+                let track = arg(c, 0);
+                let position = track_position(c, track).unwrap();
+                [position.elapsed_ms, position.remaining_ms]
+            });
+            let by_pointer = driver_fakes::run_form(TRACK_STATUS, seed, |c| {
+                for at in OUT {
+                    wr32(c, at, 0x5a5a_5a5a);
+                }
+                let track = arg(c, 0);
+                path_plat_get_track_status(c, track, OUT[0], OUT[1]).unwrap();
+                // The player keeps the addresses, for which the value form has 0.
+                for (at, out) in [PL_ELAPSED, PL_REMAINING].into_iter().zip(OUT) {
+                    if rd32(c, OBJECT + at) == out {
+                        wr32(c, OBJECT + at, 0);
+                    }
+                }
+                OUT.map(|at| rd32(c, at))
+            });
+            assert!(by_value == by_pointer, "seed {seed}");
+        }
     }
 
     // --- SpeechInstance_dtor. ------------------------------------------------------------------

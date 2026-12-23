@@ -1,7 +1,8 @@
 //! `bankmonitor_20` (sound system, bank manager/monitor, audio and stream states), native
 //! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-bankmonitor-20`): the encoder
-//! buffer setup, the PATH flag/version/callback/lookahead leaves, track preparation, the node and
-//! nearest-entry queries, and the small receive-block / copy / scan helpers.
+//! buffer setup, `PATH_status` (also as a value, [`path_track_status`]), the PATH
+//! flag/version/callback/lookahead leaves, track preparation, the node and nearest-entry queries,
+//! and the small receive-block / copy / scan helpers.
 //!
 //! Game state stays in guest RAM at its address and layout (the encoder buffer pointer at
 //! `0x50ac68`, the scale source/destination tables at `0x44c700`/`0x44ca40`, the PATH globals
@@ -15,22 +16,15 @@
 //! Floats: `func_003BED30` fills its 24-entry scale table with `div.s` through `FpuF32::div`,
 //! preserving the three quality brackets and their exact constant pairs.
 //!
-//! Held (Rule 4: private guest-stack out-record written by a legacy callee and read back by typed
-//! code; left in the old area, not in `TYPED`):
-//!
-//! - `PATH_status` (0x003d11b8): its `0x80`-byte old frame lends `sp+0` (`a1`) and `sp+4` (`a2`)
-//!   to `PATH_PlatGetStatus` (0x002af2f0); the callee writes the two status words there, the old
-//!   body loads `sp+4` immediately after the call (`0x3d1298`, to test the signed status) and
-//!   both `sp+0` and `sp+4` at `0x3d12a4` (stores them into the track record `+0x18`/`+0xc`).
-//!   The old body and its helpers stay in `crates/ssx3-game`.
-//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! delivery at loop back edges beyond the old checks, stale argument registers for callees that
 //! ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
+use crate::bankmonitor_2::plat_status;
 use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
+use crate::guest_call;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -53,6 +47,8 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 const PATH_SELECT_MAP: u32 = 0x003d_5450;
 const PATH_FIND_TRACK: u32 = 0x003d_5290;
+const PATH_FIND_MAP: u32 = 0x003d_4bb0;
+const PATH_DEBUG_PRINTF: u32 = 0x003d_1658;
 const PATH_FIND_TRACK_INFO: u32 = 0x003d_4a50;
 const PATH_TRACK_UNLOAD_BANK: u32 = 0x003d_3140;
 const PATH_PLAT_UNLOCK: u32 = 0x002a_e3a8;
@@ -315,6 +311,213 @@ pub fn path_set_user_callback(c: &mut Cpu, callback: u32, arg_value: u32) {
 /// `0x44ed48`.
 pub fn path_get_version_string(_c: &mut Cpu) -> u32 {
     PATH_VERSION_STRING
+}
+
+// --- PATH_status. ------------------------------------------------------------------------------
+
+/// PATH's debug flags; 0x100 prints a track whose history lacks the handle it plays, with
+/// `HANDLE_FORMAT`.
+const PATH_DEBUG_FLAGS: u32 = 0x0044_f43c;
+const DEBUG_STATUS: u32 = 0x100;
+const HANDLE_FORMAT: u32 = 0x0049_5b10;
+
+/// A track's fields used here; the history has `TRACK_FLAGS` bits 14 to 18 entries.
+const TRACK_FLAGS: u32 = 0x20;
+const TRACK_NODE: u32 = 0x36;
+const TRACK_NAME: u32 = 0xdc;
+const TRACK_HISTORY: u32 = 0xfc;
+/// A history entry: the node, its length, how often it was to be played, and the handle.
+const HISTORY_ENTRY_SIZE: u32 = 0x10;
+const HISTORY_PLAYS: u32 = 8;
+const HISTORY_HANDLE: u32 = 0xc;
+/// A node's grid: bits 20 to 23 are its rows, 24 to 27 the beats in one.
+const NODE_GRID: u32 = 4;
+
+const NOT_READY: i32 = -18;
+const NO_TRACK: i32 = -8;
+
+/// `PATH_status`'s record. Times are in milliseconds; the words at `+4` and `+0x28` stay -1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PathStatus {
+    /// The node of the sound that plays, from the track's history, and how often it is to play.
+    pub played_node: i32,
+    pub plays: i32,
+    pub length_ms: u32,
+    pub row_ms: u32,
+    pub beat_ms: u32,
+    pub remaining_ms: u32,
+    pub to_row_ms: u32,
+    pub to_beat_ms: u32,
+    /// The node the track is in.
+    pub node: i32,
+}
+
+impl PathStatus {
+    const NONE: Self = Self {
+        played_node: -1,
+        plays: -1,
+        length_ms: 0,
+        row_ms: 0,
+        beat_ms: 0,
+        remaining_ms: 0,
+        to_row_ms: 0,
+        to_beat_ms: 0,
+        node: -1,
+    };
+
+    fn store(&self, c: &mut Cpu, out: u32) {
+        let words = [
+            self.played_node as u32,
+            u32::MAX,
+            self.plays as u32,
+            self.length_ms,
+            self.row_ms,
+            self.beat_ms,
+            self.remaining_ms,
+            self.to_row_ms,
+            self.to_beat_ms,
+            self.node as u32,
+            u32::MAX,
+        ];
+        for (at, word) in (0..).step_by(4).zip(words) {
+            wr32(c, out.wrapping_add(at), word);
+        }
+    }
+}
+
+/// `int PATH_status(int id, PATHSTATUS* out)` (0x3d11b8): the handle that track `id` plays and
+/// where it is, or -8 without one. -18, with nothing in `out`, while PATH is off or works on a
+/// map.
+pub fn path_status(c: &mut Cpu, id: u64, out: u32) -> R<i32> {
+    guest_call::with_stack(c, 0x80, |c| {
+        if !select_first_map(c)? {
+            return Ok(NOT_READY);
+        }
+        PathStatus::NONE.store(c, out);
+        let found = find_status(c, id)?;
+        found.status.store(c, out);
+        end_status(c, &found)
+    })
+}
+
+/// [`path_status`] for typed callers, without the code: `None` where the game writes no record.
+pub(crate) fn path_track_status(c: &mut Cpu, id: u64) -> R<Option<PathStatus>> {
+    if !select_first_map(c)? {
+        return Ok(None);
+    }
+    let found = find_status(c, id)?;
+    end_status(c, &found)?;
+    Ok(Some(found.status))
+}
+
+fn select_first_map(c: &mut Cpu) -> R<bool> {
+    if c.lbu(PATH_ENABLED) == 0 || rd32(c, PATH_BUSY) != 0 {
+        return Ok(false);
+    }
+    Ok(guest_call::call_words(c, PATH_SELECT_MAP, &[u64::MAX])? != 0)
+}
+
+struct FoundStatus {
+    status: PathStatus,
+    code: i32,
+    /// The track, if its history lacks what it plays.
+    unknown_to: Option<u32>,
+}
+
+fn find_status(c: &mut Cpu, id: u64) -> R<FoundStatus> {
+    let mut found = FoundStatus {
+        status: PathStatus::NONE,
+        code: NO_TRACK,
+        unknown_to: None,
+    };
+    let track = guest_call::call_words(c, PATH_FIND_TRACK, &[id])?;
+    if track == 0 {
+        return Ok(found);
+    }
+    let track = track as u32;
+    if guest_call::call_words(c, PATH_FIND_MAP, &[id & 0xffff_ffff_ff00_0000])? == 0 {
+        return Ok(found);
+    }
+    let platform = rd32(c, track.wrapping_add(TRACK_HANDLE));
+    let Some(plays) = plat_status(c, platform)? else {
+        return Ok(found);
+    };
+    found.code = plays.handle;
+    if plays.handle < 0 {
+        return Ok(found);
+    }
+    let status = &mut found.status;
+    status.remaining_ms = plays.remaining_ms;
+    status.length_ms = plays.elapsed_ms.wrapping_add(plays.remaining_ms);
+    status.node = c.lh(track.wrapping_add(TRACK_NODE)) as i32;
+
+    let entries = |c: &mut Cpu| rd32(c, track.wrapping_add(TRACK_FLAGS)) >> 14 & 0x1f;
+    let history = |c: &mut Cpu| rd32(c, track.wrapping_add(TRACK_HISTORY));
+    let mut entry = 0;
+    let mut more = entries(c) != 0;
+    // Each turn goes by the map and the history from before its event.
+    let map = rd32(c, PATH_PLAYER);
+    let mut searched = history(c);
+    while more {
+        let offset = entry * HISTORY_ENTRY_SIZE;
+        let at = searched.wrapping_add(offset);
+        if rd32(c, at.wrapping_add(HISTORY_HANDLE)) as i32 == plays.handle {
+            status.played_node = rd32(c, at) as i32;
+            let at = history(c).wrapping_add(offset);
+            status.plays = rd32(c, at.wrapping_add(HISTORY_PLAYS)) as i32;
+            set_grid_times(c, map, status);
+            return Ok(found);
+        }
+        entry += 1;
+        more = entry < entries(c);
+        searched = history(c);
+        if more && event_due(c) {
+            deliver_event_here(c, 0x003d_12e8);
+        }
+    }
+    found.unknown_to = Some(track);
+    Ok(found)
+}
+
+/// Fills in the lengths of the rows and beats of the node that plays, and what is left of them.
+fn set_grid_times(c: &mut Cpu, map: u32, status: &mut PathStatus) {
+    let nodes = rd32(c, map.wrapping_add(PLAYER_NODES));
+    let node = c.lh(nodes.wrapping_add((status.played_node as u32).wrapping_shl(1))) as u32;
+    let node = rd32(c, map.wrapping_add(PLAYER_DATA)).wrapping_add(node.wrapping_shl(2));
+    let grid = rd32(c, node.wrapping_add(NODE_GRID));
+    let (rows, beats) = (grid >> 20 & 0xf, grid >> 24 & 0xf);
+    let (mut row_ms, mut beat_ms) = (status.length_ms, status.length_ms);
+    if rows != 0 {
+        row_ms = status.length_ms / rows;
+        status.row_ms = row_ms;
+        if beats != 0 {
+            beat_ms = status.length_ms / (rows * beats);
+            status.beat_ms = beat_ms;
+        }
+    }
+    status.to_row_ms = status.remaining_ms.checked_rem(row_ms).unwrap_or(0);
+    if beat_ms != 0 {
+        if event_due(c) {
+            deliver_event_here(c, 0x003d_1218);
+        }
+        status.to_beat_ms = status.remaining_ms % beat_ms;
+    }
+}
+
+fn end_status(c: &mut Cpu, found: &FoundStatus) -> R<i32> {
+    if let Some(track) = found.unknown_to {
+        if rd32(c, PATH_DEBUG_FLAGS) & DEBUG_STATUS != 0 {
+            let name = track.wrapping_add(TRACK_NAME);
+            gcall(
+                c,
+                PATH_DEBUG_PRINTF,
+                [HANDLE_FORMAT, name, found.code as u32],
+            )?;
+        }
+    }
+    wr32(c, PATH_BUSY, 0);
+    wr32(c, PATH_PLAYER, 0);
+    Ok(found.code)
 }
 
 // --- PATH node queries. ------------------------------------------------------------------------
@@ -797,6 +1000,15 @@ fn a_func_0042c360(c: &mut Cpu) {
     ret(c);
 }
 
+fn a_path_status(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(code) = path_status(c, arg64(c, 0), arg(c, 1)) {
+        c.g[RA][0] = ra;
+        set_ret(c, code as u32);
+        ret(c);
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_ed30, a_func_003bed30, "func_003BED30"),
@@ -805,6 +1017,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_path_set_flag_bit26_if_reached,
         "PATH_SetFlagBit26IfReached",
     ),
+    (0x003d_11b8, a_path_status, "PATH_status"),
     (
         0x003d_15c8,
         a_path_set_track_lookahead,
@@ -841,6 +1054,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
+    use crate::driver_fakes::{self, Returns, Row, Script, BASE};
+    use crate::path_fakes;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1505,5 +1720,110 @@ mod tests {
                 c.g[A2][0] = value;
             },
         );
+    }
+
+    // --- PATH_status. --------------------------------------------------------------------------
+
+    const STATUS_OUT: u32 = BASE + 0xf000;
+
+    fn path_status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+        path_fakes::status(c, r, s);
+        fill(c, r, STATUS_OUT, 0x10);
+        c.g[A0][0] = driver_fakes::rand64(r);
+        c.g[A1][0] = driver_fakes::pointer(r, STATUS_OUT);
+
+        // An event moves the track to its other history and PATH to another map, whose nodes are
+        // one further.
+        const OTHER_HISTORY: u32 = BASE + 0xe000;
+        const OTHER_MAP: u32 = BASE + 0xe200;
+        for entry in 0..32 {
+            for at in (0..HISTORY_ENTRY_SIZE).step_by(4) {
+                let next = (entry + 1) % 32 * HISTORY_ENTRY_SIZE;
+                let word = c.bus.read32(path_fakes::HISTORY + next + at);
+                put32(c, OTHER_HISTORY + entry * HISTORY_ENTRY_SIZE + at, word);
+            }
+        }
+        let offsets = c.bus.read32(path_fakes::MAP + PLAYER_NODES);
+        put32(c, OTHER_MAP + PLAYER_NODES, offsets);
+        put32(
+            c,
+            OTHER_MAP + PLAYER_DATA,
+            path_fakes::NODES + path_fakes::NODE_SIZE,
+        );
+        if r.next_u32() % 2 == 0 {
+            s.on_event(|c, n| {
+                let history = [OTHER_HISTORY, path_fakes::HISTORY][n as usize % 2];
+                put32(c, path_fakes::TRACK + TRACK_HISTORY, history);
+                put32(c, PATH_PLAYER, OTHER_MAP);
+            });
+        }
+    }
+
+    const STATUS: Row = Row {
+        entry: 0x003d_11b8,
+        old: ssx3_ee::s14::f_003d11b8__generated,
+        table: TYPED,
+        returns: Returns::Word,
+        seeds: 4800,
+        unwind_seeds: 120,
+        fixture: path_status_fixture,
+        exits: &[
+            (&[], Some(-18i64 as u64)),
+            (&[PATH_SELECT_MAP], Some(-18i64 as u64)),
+            (&[PATH_SELECT_MAP, PATH_FIND_TRACK], Some(-8i64 as u64)),
+            (
+                &[PATH_SELECT_MAP, PATH_FIND_TRACK, PATH_FIND_MAP],
+                Some(-8i64 as u64),
+            ),
+            (
+                &[PATH_SELECT_MAP, PATH_FIND_TRACK, PATH_FIND_MAP],
+                Some(-5i64 as u64),
+            ),
+            (&[PATH_SELECT_MAP, PATH_FIND_TRACK, PATH_FIND_MAP], Some(7)),
+            (
+                &[
+                    PATH_SELECT_MAP,
+                    PATH_FIND_TRACK,
+                    PATH_FIND_MAP,
+                    path_fakes::REFRESH,
+                    PATH_DEBUG_PRINTF,
+                ],
+                Some(7),
+            ),
+        ],
+        kept: &[],
+        watch: &[path_fakes::GLOBALS],
+    };
+
+    #[test]
+    fn path_status_boundary() {
+        driver_fakes::check(STATUS);
+    }
+
+    #[test]
+    fn path_track_status_matches_pointer() {
+        const OUT: u32 = BASE + 0x1_0000;
+        for seed in 0..STATUS.seeds {
+            let by_value = driver_fakes::run_form(STATUS, seed, |c| {
+                let id = arg64(c, 0);
+                let status = path_track_status(c, id).unwrap();
+                for at in 0..11 {
+                    put32(c, OUT + 4 * at, 0x5a5a_5a5a);
+                }
+                if let Some(status) = status {
+                    status.store(c, OUT);
+                }
+                (0..11).map(|at| rd32(c, OUT + 4 * at)).collect::<Vec<_>>()
+            });
+            let by_pointer = driver_fakes::run_form(STATUS, seed, |c| {
+                for at in 0..11 {
+                    put32(c, OUT + 4 * at, 0x5a5a_5a5a);
+                }
+                let id = arg64(c, 0);
+                path_status(c, id, OUT).unwrap();
+                (0..11).map(|at| rd32(c, OUT + 4 * at)).collect::<Vec<_>>()
+            });
+            assert!(by_value == by_pointer, "seed {seed}");
+        }
     }
 }

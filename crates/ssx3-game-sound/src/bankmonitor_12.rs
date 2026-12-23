@@ -8,15 +8,8 @@
 //! stays a call by address (`gcall`), so the call logs match the generated body's and the
 //! replacements installed over them are still reached.
 //!
-//! **Held (rule 4; not in `TYPED`).** Opcode 3 calls legacy `PATHI_getVoiceSegment`
-//! (`0x003d32b8`) with a guest-stack timing out-record and then reads three of its fields back
-//! (timing `+0x10`, `+0x14`, `+0x18`) to rewrite the action item's value and the event time; the
-//! old frame's private scratch at `sp+0x110..0x130` is `timing + 0x10/0x14/0x18`. Until
-//! `PATHI_getVoiceSegment` owns that result and the typed body can take it as a Rust value, the
-//! old body stays installed and this entry stays out of `TYPED`. The exact frontier is the
-//! `PATHI_getVoiceSegment` call and its out-record reads at `timing + 0x10/0x14/0x18` (the only
-//! callee-written guest-stack scratch in the function; the voice snapshot opcode 4 restores on a
-//! failed queue submit is kept as an owned Rust value).
+//! Opcode 3 takes the track's position from [`beat_pos`] as a value; the voice that opcode 4 saves
+//! before a queue submit and restores after a failed one is a Rust value too.
 //!
 //! The event/item flags word uses `0x0400_0000` as the skip bit, `0x0040_0000` as the condition
 //! flag, `0x0030_0000` as the opcode-1 block kind (0x10 if, 0x20 else, 0x30 end) and bits 23-25
@@ -31,9 +24,11 @@
 //! none.
 
 use crate::abi::{arg, set_ret};
+use crate::bankmonitor_17::beat_pos;
 use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
-use ssx3_ee_rt::cpu::reg::{RA, SP, T0};
+use crate::guest_call::{call_words, with_stack};
+use ssx3_ee_rt::cpu::reg::{RA, T0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -44,7 +39,6 @@ type R<T> = Result<T, Unwound>;
 
 const PATHI_FIND_VOICE: u32 = 0x003d_5290;
 const PATHX_SND_MARK_DIRTY: u32 = 0x002a_ec28;
-const PATHI_GET_VOICE_SEGMENT: u32 = 0x003d_32b8;
 const PATHI_DEBUG_PRINTF: u32 = 0x003d_1658;
 const PATHI_COMPUTE_VOICE_STATE: u32 = 0x003d_0cc8;
 const PATHX_SND_STOP: u32 = 0x002a_f838;
@@ -103,11 +97,6 @@ const VOICE_F4C: u32 = 0x4c;
 const VOICE_HANDLE: u32 = 0x54;
 const VOICE_STATE: u32 = 0x100;
 
-/// `PATHI_getVoiceSegment` timing out-record fields read by the interpreter.
-const TIMING_W10: u32 = 0x10;
-const TIMING_W14: u32 = 0x14;
-const TIMING_W18: u32 = 0x18;
-
 /// Action flags.
 const FLAG_SKIP: u32 = 0x0400_0000;
 const FLAG_MET: u32 = 0x0040_0000;
@@ -145,18 +134,6 @@ fn mark_skip(c: &mut Cpu, item: u32) {
     wr32(c, item.wrapping_add(ITEM_FLAGS), flags | FLAG_SKIP);
 }
 
-/// Open a scratch stack buffer of `bytes` bytes below `sp`, run `f`, restore `sp` on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 fn load_u64_unaligned(c: &mut Cpu, addr: u32) -> u64 {
     c.ldl(T0, addr.wrapping_add(7));
     c.ldr(T0, addr);
@@ -169,15 +146,16 @@ fn store_u64_unaligned(c: &mut Cpu, addr: u32, value: u64) {
     c.sdr(T0, addr);
 }
 
-struct VoiceSnapshot {
+/// A copy of a voice (a PATH track).
+pub(crate) struct VoiceSnapshot {
     blocks: [[u64; 4]; 8],
     tail: [u64; 2],
 }
 
-/// Save the 0x110-byte voice opcode 4 keeps for a failed queue submit (the old body's 0x100 in
+/// Save the 0x110-byte voice that a failed queue submit gets back (the old body's 0x100 in
 /// 0x20-byte blocks plus the 0x10 tail, aligned `ld`/`sd` when the pointer is 8-aligned else
-/// `ldl`/`ldr` pairs). The block loop keeps the old event checks.
-fn snapshot_voice(c: &mut Cpu, src: u32, aligned: bool) -> VoiceSnapshot {
+/// `ldl`/`ldr` pairs). The block loop keeps the old event checks, at `head`.
+pub(crate) fn snapshot_voice(c: &mut Cpu, src: u32, aligned: bool, head: u32) -> VoiceSnapshot {
     let mut snap = VoiceSnapshot {
         blocks: [[0; 4]; 8],
         tail: [0; 2],
@@ -194,7 +172,7 @@ fn snapshot_voice(c: &mut Cpu, src: u32, aligned: bool) -> VoiceSnapshot {
         }
         if block + 1 < 8 {
             if event_due(c) {
-                deliver_event_here(c, if aligned { 0x003c_feb8 } else { 0x003c_fe54 });
+                deliver_event_here(c, head);
             }
         }
     }
@@ -205,8 +183,9 @@ fn snapshot_voice(c: &mut Cpu, src: u32, aligned: bool) -> VoiceSnapshot {
     snap
 }
 
-/// Restore `snap` to the voice with the old body's aligned/unaligned block loops and event checks.
-fn restore_voice(c: &mut Cpu, dst: u32, aligned: bool, snap: &VoiceSnapshot) {
+/// Restore `snap` to the voice with the old body's aligned/unaligned block loops and event checks,
+/// at `head`.
+pub(crate) fn restore_voice(c: &mut Cpu, dst: u32, aligned: bool, head: u32, snap: &VoiceSnapshot) {
     for block in 0..8u32 {
         let base = dst.wrapping_add(block * 0x20);
         for k in 0..4u32 {
@@ -220,7 +199,7 @@ fn restore_voice(c: &mut Cpu, dst: u32, aligned: bool, snap: &VoiceSnapshot) {
         }
         if block + 1 < 8 {
             if event_due(c) {
-                deliver_event_here(c, if aligned { 0x003d_0168 } else { 0x003d_0110 });
+                deliver_event_here(c, head);
             }
         }
     }
@@ -271,7 +250,7 @@ fn finish(c: &mut Cpu, event: u32, item: u32, skip: bool) -> R<()> {
 // --- Opcode 1: conditions / block control. -----------------------------------------------------
 
 fn op1_sub1(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> R<()> {
-    let state = gcall(c, PATHI_COMPUTE_VOICE_STATE, [track])? as i32 as i64;
+    let state = call_words(c, PATHI_COMPUTE_VOICE_STATE, &[sx(track)])? as i64;
     let s4 = item_value as i32 as i64;
     if s4 == 5 {
         if state == 2 || s4 == state {
@@ -554,7 +533,7 @@ fn op1_sub3(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> 
 
 fn op1_sub4(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> R<()> {
     let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
-    let a1 = gcall(c, PATHX_SND_GET_FX_LEVEL, [handle])? as i32 as i64;
+    let a1 = call_words(c, PATHX_SND_GET_FX_LEVEL, &[sx(handle)])? as i64;
     let flags = rd32(c, item.wrapping_add(ITEM_FLAGS));
     let t1 = (flags >> 23) & 7;
     compare_table(c, event, item, t1, a1, item_value as i32 as i64)
@@ -562,7 +541,7 @@ fn op1_sub4(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> 
 
 fn op1_sub5(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> R<()> {
     let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
-    let a1 = gcall(c, PATHX_SND_GET_DRY_LEVEL, [handle])? as i32 as i64;
+    let a1 = call_words(c, PATHX_SND_GET_DRY_LEVEL, &[sx(handle)])? as i64;
     let flags = rd32(c, item.wrapping_add(ITEM_FLAGS));
     let t1 = (flags >> 23) & 7;
     compare_table(c, event, item, t1, a1, item_value as i32 as i64)
@@ -584,7 +563,7 @@ fn op1(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> R<()>
 
 // --- The action runner. ------------------------------------------------------------------------
 
-fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
+fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
     let mut item_value = rd32(c, item.wrapping_add(ITEM_VALUE));
     let saved_count = {
         let state = rd32(c, PATH_SELECTED_PLAYER);
@@ -635,20 +614,17 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
             3 => {
                 let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
                 gcall(c, PATHX_SND_MARK_DIRTY, [handle])?;
-                let seg = gcall(c, PATHI_GET_VOICE_SEGMENT, [track, timing])?;
-                if (seg as i32) >= 0 {
+                let position = beat_pos(c, track)?;
+                if position.beat >= 0 {
                     let t0 = rd32(c, item.wrapping_add(ITEM_VALUE));
                     c.sb(item.wrapping_add(ITEM_OPCODE), 2);
                     let a3 = (t0 >> 4) & 0xf;
                     if a3 == 1 {
-                        let v = rd32(c, timing.wrapping_add(TIMING_W14));
-                        wr32(c, item.wrapping_add(ITEM_VALUE), v);
+                        wr32(c, item.wrapping_add(ITEM_VALUE), position.to_bar_ms);
                     } else if a3 == 0 {
-                        let v = rd32(c, timing.wrapping_add(TIMING_W10));
-                        wr32(c, item.wrapping_add(ITEM_VALUE), v);
+                        wr32(c, item.wrapping_add(ITEM_VALUE), position.to_beat_ms);
                     } else if a3 == 2 {
-                        let v = rd32(c, timing.wrapping_add(TIMING_W18));
-                        wr32(c, item.wrapping_add(ITEM_VALUE), v);
+                        wr32(c, item.wrapping_add(ITEM_VALUE), position.remaining_ms);
                     } else if a3 == 3 {
                         let state = rd32(c, PATH_SELECTED_PLAYER);
                         let a2 = t0 & 0xf;
@@ -669,9 +645,8 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
                             c.sb(item.wrapping_add(ITEM_OPCODE), 3);
                         } else {
                             c.sb(item.wrapping_add(ITEM_OPCODE), 2);
-                            let v = rd32(c, timing.wrapping_add(TIMING_W18));
                             let tick = rd32(c, PATH_TICK);
-                            wr32(c, item.wrapping_add(ITEM_VALUE), v);
+                            wr32(c, item.wrapping_add(ITEM_VALUE), position.remaining_ms);
                             wr32(c, event.wrapping_add(EVENT_TIME), tick);
                         }
                     }
@@ -679,7 +654,8 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
             }
             4 => {
                 let aligned = (track & 7) == 0;
-                let snap = snapshot_voice(c, track, aligned);
+                let head = if aligned { 0x003c_feb8 } else { 0x003c_fe54 };
+                let snap = snapshot_voice(c, track, aligned, head);
                 let low16 = (item_value as u16 as i16) as i64;
                 let mut s0 = low16;
                 let mut s3 = (item_value >> 16) as u8 as i8 as i64;
@@ -714,9 +690,6 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
                             gcall(c, PATHI_DEBUG_PRINTF, [BAD_NODE_FMT, s0 as u32])?;
                         }
                         s0 = -1;
-                        t0_u16 = c.lhu(track.wrapping_add(VOICE_NODE)) as u32;
-                    } else if s0 == -33 {
-                        s0 = c.lh(track.wrapping_add(VOICE_NODE)) as i64;
                         t0_u16 = c.lhu(track.wrapping_add(VOICE_NODE)) as u32;
                     } else {
                         t0_u16 = c.lhu(track.wrapping_add(VOICE_NODE)) as u32;
@@ -787,7 +760,8 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
                     } else if last_result != -9999 {
                         let state = rd32(c, PATH_SELECTED_PLAYER);
                         wr32(c, state.wrapping_add(PATH_PENDING_COUNT), saved_count);
-                        restore_voice(c, track, aligned, &snap);
+                        let head = if aligned { 0x003d_0168 } else { 0x003d_0110 };
+                        restore_voice(c, track, aligned, head, &snap);
                     }
                 }
             }
@@ -866,10 +840,10 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
                 let hdr = rd32(c, state.wrapping_add(PATH_DATA));
                 let idx = c.lh(f40.wrapping_add(off)) as i32;
                 let defptr = hdr.wrapping_add(idx.wrapping_shl(2) as u32);
-                let copy = gcall(c, PATHI_COPY_EVENT, [defptr])?;
+                let copy = call_words(c, PATHI_COPY_EVENT, &[sx(defptr)])?;
                 let state = rd32(c, PATH_SELECTED_PLAYER);
                 let mask = rd32(c, state.wrapping_add(PATH_ID_MASK));
-                gcall(c, PATHI_QUEUE_EVENT, [mask, copy])?;
+                call_words(c, PATHI_QUEUE_EVENT, &[sx(mask), copy])?;
                 mark_skip(c, item);
             }
             13..=15 => {
@@ -909,15 +883,13 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32, timing: u32) -> R<u32> {
 }
 
 /// `PATH_ExecuteAction` (0x003cfc30): run one action item of a path event across the voices its
-/// mask names, dispatch by opcode, and return the item's skip bit. Held (not in `TYPED`): see the
-/// module note for the `PATHI_getVoiceSegment` out-record frontier.
+/// mask names, dispatch by opcode, and return the item's skip bit.
 pub fn path_execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
-    with_stack(c, 0x40, |c, timing| execute_action(c, event, item, timing))
+    with_stack(c, 0x1e0, |c| execute_action(c, event, item))
 }
 
-// --- Register adapter (test-only while held). ----------------------------------------------
+// --- Register adapter (the override table). ----------------------------------------------------
 
-#[allow(dead_code)]
 fn a_path_execute_action(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if let Ok(v) = path_execute_action(c, arg(c, 0), arg(c, 1)) {
@@ -927,35 +899,33 @@ fn a_path_execute_action(c: &mut Cpu) {
     }
 }
 
-/// The replacements of this unit: (address, adapter, name). `PATH_ExecuteAction` is held (rule 4:
-/// legacy `PATHI_getVoiceSegment` out-record read back), so no entry is installed yet.
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] =
+    &[(0x003c_fc30, a_path_execute_action, "PATH_ExecuteAction")];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{fill, Rng};
+    use crate::driver_fakes::{self, pick, rand64, Returns, Row, Script, BASE};
+    use crate::path_fakes;
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
-    use ssx3_ee_rt::cpu::sx;
+    use ssx3_ee_rt::cpu::reg::{A0, A1};
 
-    const GATE: u32 = DATA + 0x2240;
-    const MAGIC: u32 = 0x5e20_0015;
-
-    const FIX: u32 = DATA + 0x1_0000;
-    const RESULT: u32 = FIX;
-    const BOX: u32 = FIX + 0x100;
-    const EVENT: u32 = FIX + 0x1000;
-    const HDR: u32 = FIX + 0x2000;
-    const IDX_TABLE: u32 = FIX + 0x3000;
-    const IDX_TABLE2: u32 = FIX + 0x4000;
-    const TRACKS: u32 = FIX + 0x6000;
-    const TRACK_STRIDE: u32 = 0x200;
-    const STATE: u32 = FIX + 0xa000;
-    const COPY_AREA: u32 = FIX + 0xc000;
+    const EVENT: u32 = BASE + 0x8000;
+    /// The nodes, their offsets, the offsets of the events, and the map.
+    const HDR: u32 = BASE + 0x8400;
+    const IDX_TABLE: u32 = BASE + 0x8d00;
+    const IDX_TABLE2: u32 = BASE + 0x9400;
+    const STATE: u32 = BASE + 0x9900;
+    /// Every track the action finds is one of these.
+    const TRACKS: u32 = BASE + 0xb000;
+    const TRACK_STRIDE: u32 = 0x204;
+    const TRACK_COUNT: u32 = 4;
+    /// Their platform track.
+    const PLATFORM: u32 = 5;
 
     // Jump tables the generated body dispatches through (`.rodata`, zero in a fresh test
     // machine): opcode 1..16 at 0x495a30, opcode 1 sub 0..5 at 0x495a70, sub 2/3/4/5 tables
@@ -967,228 +937,12 @@ mod tests {
     const JT_SUB4: u32 = 0x0049_5ad0;
     const JT_SUB5: u32 = 0x0049_5af0;
 
-    const M_FIND_ZERO: u32 = BOX + 0x00;
-    const M_SEG_RET: u32 = BOX + 0x04;
-    const M_STATE: u32 = BOX + 0x08;
-    const M_FOLLOW: u32 = BOX + 0x0c;
-    const M_SUBMIT: u32 = BOX + 0x10;
-    const M_FX: u32 = BOX + 0x14;
-    const M_DRY: u32 = BOX + 0x18;
-    const M_COPY: u32 = BOX + 0x1c;
-    const M_SEG_DATA: u32 = BOX + 0x40;
-
-    const SEEDS: u32 = 400;
-
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
     }
 
     fn put16(c: &mut Cpu, a: u32, v: u16) {
         c.bus.write16(a, v);
-    }
-
-    fn pick(r: &mut Rng, xs: &[u32]) -> u32 {
-        xs[(r.next_u32() as usize) % xs.len()]
-    }
-
-    fn ret_sx(c: &mut Cpu, v: u32) {
-        c.g[V0][0] = sx(v);
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    macro_rules! fake_fn {
-        ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
-            fn $name($c: &mut Cpu) {
-                if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
-                }
-                let v: u32 = { $body };
-                ret_sx($c, v);
-            }
-        };
-    }
-
-    fake_fn!(fake_find_voice, s14, f_003d5290__generated, |c| {
-        let id = c.g[A0][0] as u32;
-        let low = id & 0x00ff_ffff;
-        if low == 0 {
-            0
-        } else {
-            let bit = low.trailing_zeros();
-            let mode = c.bus.read32(M_FIND_ZERO);
-            if mode != 0 && bit % mode == 0 {
-                0
-            } else {
-                TRACKS + bit * TRACK_STRIDE
-            }
-        }
-    });
-    fake_fn!(fake_mark_dirty, s08, f_002aec28__generated, |_c| 0);
-    fake_fn!(fake_get_voice_segment, s14, f_003d32b8__generated, |c| {
-        let a1 = c.g[A1][0] as u32;
-        for i in 0..8u32 {
-            let w = c.bus.read32(M_SEG_DATA + 4 * i);
-            c.bus.write32(a1.wrapping_add(4 * i), w);
-        }
-        c.bus.read32(M_SEG_RET)
-    });
-    fake_fn!(fake_debug_printf, s14, f_003d1658__generated, |_c| 0);
-    fake_fn!(fake_compute_voice_state, s14, f_003d0cc8__generated, |c| {
-        let track = c.g[A0][0] as u32;
-        let state = c.bus.read32(M_STATE);
-        c.bus.write32(track.wrapping_add(0x100), state);
-        state
-    });
-    fake_fn!(fake_snd_stop, s08, f_002af838__generated, |_c| 0);
-    fake_fn!(fake_follow_path, s14, f_003d3900__generated, |c| {
-        c.bus.read32(M_FOLLOW)
-    });
-    fake_fn!(fake_submit_queue, s14, f_003d41a8__generated, |c| {
-        c.bus.read32(M_SUBMIT)
-    });
-    fake_fn!(fake_skip_next_block, s14, f_003d0c20__generated, |_c| 0);
-    fake_fn!(fake_skip_block_end, s14, f_003d0b78__generated, |_c| 0);
-    fake_fn!(fake_set_paused, s08, f_002af7a0__generated, |_c| 0);
-    fake_fn!(fake_start_volume_ramp, s14, f_003d6378__generated, |_c| 0);
-    fake_fn!(fake_start_send_ramp, s14, f_003d63f8__generated, |_c| 0);
-    fake_fn!(fake_start_dry_ramp, s14, f_003d6448__generated, |_c| 0);
-    fake_fn!(fake_set_fx_level, s08, f_002af4e0__generated, |_c| 0);
-    fake_fn!(fake_set_dry_level, s08, f_002af580__generated, |_c| 0);
-    fake_fn!(fake_get_fx_level, s08, f_002af4b0__generated, |c| {
-        c.bus.read32(M_FX)
-    });
-    fake_fn!(fake_get_dry_level, s08, f_002af480__generated, |c| {
-        c.bus.read32(M_DRY)
-    });
-    fake_fn!(fake_copy_event, s14, f_003d2068__generated, |c| {
-        c.bus.read32(M_COPY)
-    });
-    fake_fn!(fake_queue_event, s14, f_003d1f80__generated, |_c| 0);
-    fake_fn!(fake_set_voice_level, s14, f_003d62c8__generated, |_c| 0);
-    fake_fn!(fake_set_event_disabled, s14, f_003d21c0__generated, |_c| 0);
-    fake_fn!(fake_enable_all_events, s14, f_003d2218__generated, |_c| 0);
-
-    fn arm(c: &mut Cpu) {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D5290),
-                fake_find_voice,
-                prev_cell(fake_find_voice),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AEC28),
-                fake_mark_dirty,
-                prev_cell(fake_mark_dirty),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D32B8),
-                fake_get_voice_segment,
-                prev_cell(fake_get_voice_segment),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D1658),
-                fake_debug_printf,
-                prev_cell(fake_debug_printf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D0CC8),
-                fake_compute_voice_state,
-                prev_cell(fake_compute_voice_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF838),
-                fake_snd_stop,
-                prev_cell(fake_snd_stop),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D3900),
-                fake_follow_path,
-                prev_cell(fake_follow_path),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D41A8),
-                fake_submit_queue,
-                prev_cell(fake_submit_queue),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D0C20),
-                fake_skip_next_block,
-                prev_cell(fake_skip_next_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D0B78),
-                fake_skip_block_end,
-                prev_cell(fake_skip_block_end),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF7A0),
-                fake_set_paused,
-                prev_cell(fake_set_paused),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D6378),
-                fake_start_volume_ramp,
-                prev_cell(fake_start_volume_ramp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D63F8),
-                fake_start_send_ramp,
-                prev_cell(fake_start_send_ramp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D6448),
-                fake_start_dry_ramp,
-                prev_cell(fake_start_dry_ramp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF4E0),
-                fake_set_fx_level,
-                prev_cell(fake_set_fx_level),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF580),
-                fake_set_dry_level,
-                prev_cell(fake_set_dry_level),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF4B0),
-                fake_get_fx_level,
-                prev_cell(fake_get_fx_level),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF480),
-                fake_get_dry_level,
-                prev_cell(fake_get_dry_level),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D2068),
-                fake_copy_event,
-                prev_cell(fake_copy_event),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D1F80),
-                fake_queue_event,
-                prev_cell(fake_queue_event),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D62C8),
-                fake_set_voice_level,
-                prev_cell(fake_set_voice_level),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D21C0),
-                fake_set_event_disabled,
-                prev_cell(fake_set_event_disabled),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D2218),
-                fake_enable_all_events,
-                prev_cell(fake_enable_all_events),
-            );
-        });
-        c.bus.write32(GATE, MAGIC);
     }
 
     fn install_jump_tables(c: &mut Cpu) {
@@ -1256,27 +1010,38 @@ mod tests {
         }
     }
 
-    fn setup(c: &mut Cpu, seed: u32) {
-        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x003c_fc30, 0);
-        c.pc = 0x003c_fc30;
-        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-        arm(c);
-        install_jump_tables(c);
-        c.bus.write64(RESULT, 0);
+    /// Nodes of a few kinds, most of them without a pattern: opcode 4 may ask for the nth such node
+    /// of a kind.
+    fn nodes_by_kind(c: &mut Cpu, r: &mut Rng) {
+        for i in (0..64).step_by(8) {
+            let word = c.bus.read32(HDR + 4 * i) & 0xf81f_0000;
+            let kind = pick(r, &[0, 1, 2, 3, 5]);
+            put32(c, HDR + 4 * i, word | kind << 21);
+        }
+        for i in 0..16 {
+            let random = r.next_u32() % 64;
+            let at = pick(r, &[random & !7, random & !7, random]);
+            put16(c, IDX_TABLE + 2 * i, at as u16);
+        }
+    }
 
-        // Fixture storage.
-        fill(c, &mut r, FIX, 0x1000 / 4);
-        c.bus.write64(RESULT, 0);
-        fill(c, &mut r, EVENT, 0x400 / 4);
-        fill(c, &mut r, TRACKS, 24 * TRACK_STRIDE / 4);
-        fill(c, &mut r, STATE, 0x1000 / 4);
-        fill(c, &mut r, COPY_AREA, 0x1000 / 4);
+    fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        install_jump_tables(c);
+        path_fakes::map(c, r);
+        let shape = r.next_u32() % path_fakes::PLAYER_SHAPES;
+        path_fakes::player(c, r, s, PLATFORM, shape);
+        let patterns = c.bus.read32(path_fakes::MAP + 0x50);
+        fill(c, r, EVENT, 0x400 / 4);
+        fill(c, r, TRACKS, TRACK_COUNT * TRACK_STRIDE / 4);
+        fill(c, r, STATE, 0x928 / 4);
+        put32(c, STATE + 0x50, patterns);
 
         // Header / node records: some zero low16 (lh(rec) == 0) and some zero high bits so
         // the equality and order comparisons in opcode 1's sub-selectors all occur.
         for i in 0..0x200u32 {
             let mut w = r.next_u32();
             if i % 8 == 0 {
+                // Patterns count from 1; a low half of 0 marks the nodes the comparisons take.
                 w &= 0xffff_0000;
             } else if i % 8 == 1 {
                 w &= 0x000f_ffff;
@@ -1293,7 +1058,7 @@ mod tests {
         }
 
         // Voices.
-        for j in 0..24u32 {
+        for j in 0..TRACK_COUNT {
             let t = TRACKS + j * TRACK_STRIDE;
             let f30 = if r.next_u32() % 5 == 0 {
                 0
@@ -1302,7 +1067,7 @@ mod tests {
             };
             put32(c, t + VOICE_F30, f30);
             put16(c, t + VOICE_NODE, (r.next_u32() % 40) as u16);
-            put32(c, t + VOICE_HANDLE, r.next_u32() % 6);
+            put32(c, t + VOICE_HANDLE, PLATFORM);
             c.bus.write8(t + VOICE_F2F, (r.next_u32() % 2) as u8);
             put32(c, t + VOICE_F4C, r.next_u32() % 2);
             c.bus.write8(t + VOICE_F34, r.next_u32() as u8);
@@ -1324,18 +1089,17 @@ mod tests {
         put32(c, state + PATH_EVENT_OFFSETS, IDX_TABLE2);
         put32(c, state + PATH_PENDING_COUNT, r.next_u32() % 12);
         put16(c, state + 0x12, (r.next_u32() % 10) as u16);
-        put16(c, state + PATH_STATE_FIELD8, r.next_u32() as u16);
+        let random = r.next_u32();
+        put32(c, state + PATH_STATE_FIELD8, pick(r, &[1, 2, 3, random]));
         for j in 0..16u32 {
-            put16(
-                c,
-                state + PATH_STATE_SHORTS + 2 * j,
-                (r.next_u32() % 12) as u16,
-            );
+            let small = r.next_u32() as i16 & 7;
+            let short = pick(r, &[small, small, small, small, -31, -32, -33]);
+            put16(c, state + PATH_STATE_SHORTS + 2 * j, short as u16);
         }
         put16(c, state + PATH_STATE_SHORTS, 0);
         put32(c, PATH_SELECTED_PLAYER, state);
         put32(c, PATH_TICK, r.next_u32() % 200);
-        put32(c, PATH_DEBUG_FLAGS, if seed % 7 == 0 { 0x20 } else { 0 });
+        put32(c, PATH_DEBUG_FLAGS, pick(r, &[0, 0x20, 0xffff_ffdf]));
         put16(c, HDR + 0x12, (r.next_u32() % 10) as u16);
 
         // Action item and event.
@@ -1399,11 +1163,50 @@ mod tests {
             f
         };
 
+        let time = r.next_u32() % 0x80;
+        let random = r.next_u32();
+        let item_value = match opcode {
+            // The first selector compares a track's status, from 1 to 7.
+            1 if c1 % 8 == 1 => pick(r, &[1, 2, 3, 5, 5, 6, 6, 7]),
+            // A wait: how long ago the event was, or near it.
+            2 => {
+                let past = c.bus.read32(PATH_TICK).wrapping_sub(time);
+                let near = [past, past.wrapping_add(1), past.wrapping_sub(1), item_value];
+                pick(r, &near)
+            }
+            // What to wait for, and in the low digit whether to note the node first.
+            3 => random & !0xff | pick(r, &[0, 1, 2, 3, 3, 3, 4]) << 4 | pick(r, &[0, 0, 1, 4]),
+            4 => {
+                nodes_by_kind(c, r);
+                let node = [
+                    1,
+                    2,
+                    3,
+                    0,
+                    1,
+                    2,
+                    -1,
+                    -15,
+                    -16,
+                    -17,
+                    -31,
+                    -32,
+                    -33,
+                    random as i16,
+                ];
+                let kind = [0, 1, 2, 3, 1, 2, -1, -15, -16, -31, -32, -128, random as i8];
+                let (node, kind) = (pick(r, &node) as u16, pick(r, &kind) as u8);
+                item_value & 0xff00_0000 | u32::from(kind) << 16 | u32::from(node)
+            }
+            10 => item_value & 0xff00_ffff | pick(r, &[random & 0xff, 0xf, 0x10, 0x13]) << 16,
+            _ => item_value,
+        };
+
         let ev = EVENT;
         let n = 2 + (r.next_u32() % 12) as u16;
         let hi = (r.next_u32() & 0xffc0) as u16;
         put16(c, ev + EVENT_ITEM_COUNT, hi | n);
-        put32(c, ev + EVENT_TIME, r.next_u32() % 0x80);
+        put32(c, ev + EVENT_TIME, time);
         let item = ev + 0x10 + 0x10 * (r.next_u32() % n as u32);
         let bits = match k % 5 {
             0 => 1u32 << (r.next_u32() % 24),
@@ -1412,104 +1215,115 @@ mod tests {
             3 => (r.next_u32() & 0x00ff_ffff) | 1,
             _ => (1u32 << (k % 24)) | (1u32 << ((k * 7 + 3) % 24)),
         };
-        let top = pick(&mut r, &[0xff, 0x11, 0x33, 0x0f, 0xf0, 0x01, 0x00]) << 24;
+        let top = pick(r, &[0xff, 0x11, 0x33, 0x0f, 0xf0, 0x01, 0x00]) << 24;
         let mask = top | bits;
         put32(c, item, mask);
         put32(c, item + 4, r.next_u32());
         put32(c, item + ITEM_FLAGS, flags);
         put32(c, item + ITEM_VALUE, item_value);
 
-        // Mailbox for the faked callees.
-        put32(c, M_FIND_ZERO, pick(&mut r, &[0, 0, 0, 2, 3, 5, 7, 31, 1]));
-        let seg_ret = if seed % 5 == 0 {
-            0xffff_fff0u32
-        } else {
-            r.next_u32() % 4
-        };
-        put32(c, M_SEG_RET, seg_ret);
-        for i in 0..8u32 {
-            put32(c, M_SEG_DATA + 4 * i, r.next_u32());
+        // The calls: tracks found or not, and answers near the values the item compares with.
+        let found: Vec<u64> = (0..24)
+            .map(|_| match r.next_u32() % 4 {
+                0 => 0,
+                _ => sx(TRACKS + r.next_u32() % TRACK_COUNT * TRACK_STRIDE),
+            })
+            .collect();
+        s.answers(PATHI_FIND_VOICE, &found);
+        let status = pick(r, &[2, 3, 5, 7, 2, 5, 0, 9]);
+        s.always(PATHI_COMPUTE_VOICE_STATE, status.into());
+        s.effect(PATHI_COMPUTE_VOICE_STATE, move |c, _| {
+            let track = c.g[A0][0] as u32;
+            put32(c, track + VOICE_STATE, status);
+        });
+        let node = rand64(r);
+        s.always(PATHI_FOLLOW_PATH, node);
+        let submitted = pick(r, &[1, u64::MAX, -9999i64 as u64, -3i64 as u64, 0]);
+        s.always(PATHI_TRACK_SUBMIT_QUEUE, submitted);
+        // What a failed submit changed in the track comes back.
+        let (at, word) = (4 * (r.next_u32() % 0x44), r.next_u32());
+        s.effect(PATHI_TRACK_SUBMIT_QUEUE, move |c, _| {
+            let track = c.g[A0][0] as u32;
+            put32(c, track + at, word);
+            put32(c, STATE + PATH_PENDING_COUNT, word);
+        });
+        for target in [PATHX_SND_GET_FX_LEVEL, PATHX_SND_GET_DRY_LEVEL] {
+            let wide = u64::from(item_value) | 1 << 32;
+            let value = sx(item_value);
+            let near = [value, value.wrapping_add(1), value.wrapping_sub(1), 0, wide];
+            s.always(target, pick(r, &near));
         }
-        put32(c, M_STATE, pick(&mut r, &[2, 3, 5, 7, 2, 5, 0, 9]));
-        put32(
-            c,
-            M_FOLLOW,
-            pick(&mut r, &[(-1i32) as u32, 0, 5, (-5i32) as u32]),
-        );
-        put32(
-            c,
-            M_SUBMIT,
-            pick(
-                &mut r,
-                &[1, (-1i32) as u32, (-9999i32) as u32, (-3i32) as u32, 0],
-            ),
-        );
-        let iv = item_value as i32;
-        put32(
-            c,
-            M_FX,
-            pick(
-                &mut r,
-                &[
-                    iv as u32,
-                    iv.wrapping_add(1) as u32,
-                    iv.wrapping_sub(1) as u32,
-                    (-1i32) as u32,
-                    0,
-                    100,
-                ],
-            ),
-        );
-        put32(
-            c,
-            M_DRY,
-            pick(
-                &mut r,
-                &[
-                    iv as u32,
-                    iv.wrapping_add(1) as u32,
-                    iv.wrapping_sub(1) as u32,
-                    (-1i32) as u32,
-                    0,
-                    100,
-                ],
-            ),
-        );
-        put32(
-            c,
-            M_COPY,
-            pick(&mut r, &[0, COPY_AREA, COPY_AREA + 0x10, COPY_AREA + 0x40]),
-        );
+        if r.next_u32() % 4 == 0 {
+            s.store_at(r.next_u32() % 6, item + ITEM_FLAGS, r.next_u32());
+        }
 
-        c.g[A0][0] = sx(ev);
+        c.g[A0][0] = driver_fakes::pointer(r, ev);
+        // One of the callees gets the whole register.
         c.g[A1][0] = sx(item);
     }
 
-    fn old_path_execute_action(c: &mut Cpu) {
-        ssx3_ee::s14::f_003cfc30__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn new_path_execute_action(c: &mut Cpu) {
-        a_path_execute_action(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    /// Boundary against the generated body: every opcode 0..17 (opcode 1 sub-selectors 0..7,
-    /// block kinds, met/skip bits, comparison selectors 0..7), condition/tail skip/block paths,
-    /// waits on both sides of the time compare, segment timing branches, snapshot/submit/
-    /// restore, event post/enable/mark branches, debug-print error path and both return values.
-    /// Unreached: the unaligned voice snapshot/restore copy branch (voice pointers are 8-aligned
-    /// in the fixture and the old body's plain voice loads/stores require alignment).
+    /// Every opcode 0..17 (opcode 1 with sub-selectors 0..7, block kinds, met and skip bits, and
+    /// comparison selectors 0..7), waits on both sides of the time compare, the wait computed from
+    /// a position or left alone without one, and submits that fail, over aligned and unaligned
+    /// tracks.
     #[test]
     fn path_execute_action_boundary() {
-        fakes::boundary(
-            old_path_execute_action,
-            new_path_execute_action,
-            SEEDS,
-            &|c, seed| setup(c, seed),
-        );
+        driver_fakes::check(Row {
+            entry: 0x003c_fc30,
+            old: ssx3_ee::s14::f_003cfc30__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 6000,
+            unwind_seeds: 120,
+            fixture,
+            exits: &[
+                (&[PATHI_FIND_VOICE], None),
+                (&[PATHI_FIND_VOICE, PATHX_SND_MARK_DIRTY], None),
+                (
+                    &[
+                        PATHI_FIND_VOICE,
+                        PATHX_SND_STOP,
+                        PATHI_FOLLOW_PATH,
+                        PATHI_TRACK_SUBMIT_QUEUE,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        PATHI_FIND_VOICE,
+                        PATHI_COMPUTE_VOICE_STATE,
+                        PATHI_FOLLOW_PATH,
+                        PATHI_TRACK_SUBMIT_QUEUE,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        PATHI_FIND_VOICE,
+                        PATHI_DEBUG_PRINTF,
+                        PATHI_FOLLOW_PATH,
+                        PATHI_TRACK_SUBMIT_QUEUE,
+                    ],
+                    None,
+                ),
+                (
+                    &[PATHI_FIND_VOICE, PATHI_COPY_EVENT, PATHI_QUEUE_EVENT],
+                    None,
+                ),
+                (&[PATHI_FIND_VOICE, PATHI_SKIP_TO_NEXT_BLOCK], None),
+                (&[PATHI_FIND_VOICE, PATHI_SKIP_TO_BLOCK_END], None),
+                (&[PATHI_FIND_VOICE, PATHX_SND_SET_PAUSED], None),
+                (&[PATHI_FIND_VOICE, PATHI_START_VOLUME_RAMP], None),
+                (&[PATHI_FIND_VOICE, PATHI_START_SEND_RAMP], None),
+                (&[PATHI_FIND_VOICE, PATHI_START_DRY_RAMP], None),
+                (&[PATHI_FIND_VOICE, PATHX_SND_SET_FX_LEVEL], None),
+                (&[PATHI_FIND_VOICE, PATHX_SND_SET_DRY_LEVEL], None),
+                (&[PATHI_FIND_VOICE, PATHI_SET_VOICE_LEVEL], None),
+                (&[PATHI_FIND_VOICE, PATHI_SET_EVENT_DISABLED], None),
+                (&[PATHI_FIND_VOICE, PATHI_ENABLE_ALL_EVENTS], None),
+            ],
+            kept: &[],
+            watch: &[path_fakes::PLAYERS, path_fakes::GLOBALS],
+        });
     }
 }

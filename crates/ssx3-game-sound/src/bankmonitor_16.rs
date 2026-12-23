@@ -9,11 +9,7 @@
 //! their game addresses and layouts, through the named offsets below. Calls to every other
 //! function stay `gcall`/`gcall_full` calls by address so the call logs match the generated bodies.
 //!
-//! Held (not in `TYPED`), Rule 4:
-//! - `PATH_TrackGetStatus` (0x003d0cc8): its old body passes its guest stack frame to the legacy
-//!   callee `PATH_TrackGetBeatPos` (0x003d32b8, `a1 = frame`), which writes out-records into the
-//!   frame (`frame+0..0x38`), and the typed body then reads `frame+0x18` back after the call. The
-//!   old body stays in `crates/ssx3-game`.
+//! `PATH_TrackGetStatus` takes the track's position from [`beat_pos`] as a value.
 //!
 //! `PATH_BroadcastEvent` builds the 16-byte event and the 16-byte queue header on a scratch frame
 //! of the old size (`0xb0`) at the old offsets (`header = frame+0x10`, `item = frame`); the typed
@@ -31,6 +27,7 @@
 //! none (the sound lock/unlock wrappers are still called by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
+use crate::bankmonitor_17::beat_pos;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::reg::*;
@@ -88,6 +85,7 @@ const TRACK_STREAM: u32 = 0x0;
 const PATH_STARTED: u32 = 0x0044_f42c;
 const PATH_SELECTED_ID: u32 = 0x0044_f430;
 const PATH_SELECTED_MAP: u32 = 0x0044_f420;
+const PATH_TICK: u32 = 0x0044_f438;
 const PATH_TIME_VALUE: u32 = 0x0044_f43c;
 
 /// PATH event map table: four maps of `0x928` bytes, flags at `+0x30`, loaded flag at `+0x34`,
@@ -95,6 +93,7 @@ const PATH_TIME_VALUE: u32 = 0x0044_f43c;
 /// `+0xdc` (16 pointers), group/player mask at `+0x30`, and event count at `+0x91c`.
 const PATH_MAPS: u32 = 0x0051_7610;
 const PATH_MAP_SIZE: u32 = 0x928;
+const MAP_LEAD_MS: u32 = 0xc;
 const MAP_FLAGS: u32 = 0x30;
 const MAP_LOADED: u32 = 0x34;
 const MAP_TABLE: u32 = 0x40;
@@ -286,6 +285,50 @@ pub fn path_get_track_status(c: &mut Cpu, id: u64) -> R<i32> {
     let track = gcall_full(c, PATH_FIND_TRACK, &[id])?;
     let status = gcall_full(c, PATH_TRACK_GET_STATUS, &[track])?;
     Ok(status as i32)
+}
+
+/// A PATH track.
+const PT_LEAD_MS: u32 = 0x24;
+const PT_NODE: u32 = 0x36;
+/// The tick to start at, or 0.
+const PT_START_TICK: u32 = 0x4c;
+const PT_STATUS: u32 = 0x100;
+
+const STATUS_NO_TRACK: i32 = 1;
+const STATUS_IDLE: u32 = 2;
+const STATUS_WAITING: u32 = 3;
+const STATUS_DUE: u32 = 4;
+const STATUS_ENDING: u32 = 5;
+const STATUS_PLAYING: u32 = 7;
+
+/// `int PATH_TrackGetStatus(PATHTrack* track)` (0x3d0cc8): what `track` is doing, which it also
+/// keeps in the track: waiting for its start tick, due to start, idle, playing a node, or so near
+/// the node's end that the next one must be queued. A track whose position is not known plays.
+pub fn path_track_get_status(c: &mut Cpu, track: u32) -> R<i32> {
+    crate::guest_call::with_stack(c, 0x40, |c| {
+        if track == 0 {
+            return Ok(STATUS_NO_TRACK);
+        }
+        let status = track.wrapping_add(PT_STATUS);
+        let start = rd32(c, track.wrapping_add(PT_START_TICK));
+        wr32(c, status, STATUS_IDLE);
+        if start != 0 {
+            let waits = rd32(c, PATH_TICK) < start;
+            wr32(c, status, if waits { STATUS_WAITING } else { STATUS_DUE });
+        } else if c.lh(track.wrapping_add(PT_NODE)) as i64 >= 0 {
+            wr32(c, status, STATUS_PLAYING);
+            let position = beat_pos(c, track)?;
+            if position.beat >= 0 {
+                let lead = rd32(c, track.wrapping_add(PT_LEAD_MS));
+                let map = rd32(c, PATH_SELECTED_MAP);
+                let lead = lead.wrapping_add(rd32(c, map.wrapping_add(MAP_LEAD_MS)));
+                if lead >= position.remaining_ms {
+                    wr32(c, status, STATUS_ENDING);
+                }
+            }
+        }
+        Ok(c.lw(status) as i32)
+    })
 }
 
 // --- PATH event broadcast and map lists. -------------------------------------------------------
@@ -692,6 +735,12 @@ fn a_path_get_track_status(c: &mut Cpu) {
     done_value(c, ra, r);
 }
 
+fn a_path_track_get_status(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_track_get_status(c, arg(c, 0));
+    done_value(c, ra, r);
+}
+
 fn a_path_broadcast_event(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = path_broadcast_event(c, arg64(c, 0), arg64(c, 1));
@@ -798,6 +847,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "PATH_PlatStopTrackSound",
     ),
     (0x003d_0b78, a_path_skip_cond_block, "PATH_SkipCondBlock"),
+    (0x003d_0cc8, a_path_track_get_status, "PATH_TrackGetStatus"),
     (0x003d_0ca0, a_path_get_track_status, "PATH_GetTrackStatus"),
     (0x003d_0ed0, a_path_broadcast_event, "PATH_BroadcastEvent"),
     (0x003d_1658, a_path_debug_printf, "PATH_DebugPrintf"),
@@ -847,6 +897,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
+    use crate::driver_fakes::{self, Returns, Row, Script, LOCK, UNLOCK};
+    use crate::path_fakes::{self, TRACK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 
@@ -1387,8 +1439,6 @@ mod tests {
             },
         );
     }
-
-    // (PATH_TrackGetStatus 0x3d0cc8 is held, see the module header: Rule 4.)
 
     // --- 7. PATH_BroadcastEvent. ---------------------------------------------------------------
     // Branches: started flag clear; selected id non-zero; PATH_SelectMap(-1) fails; success queue
@@ -1952,6 +2002,59 @@ mod tests {
             c.g[A0][0] = mask_arg;
             c.g[A1][0] = sx(r.next_u32());
             c.g[A2][0] = sx(r.next_u32());
+        });
+    }
+
+    // --- PATH_TrackGetStatus. ------------------------------------------------------------------
+
+    /// No track; one that waits for its start tick or is due, in none or in a node, with leads
+    /// around the time its position has left.
+    fn track_status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        path_fakes::map(c, r);
+        path_fakes::player(c, r, s, 5, seed % path_fakes::PLAYER_SHAPES);
+        path_fakes::track(c, r, TRACK, 5);
+        let tick = r.next_u32();
+        put32(c, PATH_TICK, tick);
+        let start = pick(
+            r,
+            &[0, 0, 0, 0, tick, tick.wrapping_add(1), tick.wrapping_sub(1)],
+        );
+        put32(c, TRACK + PT_START_TICK, start);
+        if r.next_u32() % 8 == 0 {
+            c.bus.write16(TRACK + PT_NODE, -2i16 as u16);
+        }
+        let random = r.next_u32() % 0x4000;
+        put32(c, TRACK + PT_LEAD_MS, pick(r, &[0, 100, random, u32::MAX]));
+        put32(c, path_fakes::MAP + MAP_LEAD_MS, pick(r, &[0, 1, 2000]));
+        c.g[A0][0] = if seed % 16 == 0 {
+            0
+        } else {
+            driver_fakes::pointer(r, TRACK)
+        };
+    }
+
+    #[test]
+    fn path_track_get_status_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x003d_0cc8,
+            old: ssx3_ee::s14::f_003d0cc8__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 2700,
+            unwind_seeds: 45,
+            fixture: track_status_fixture,
+            exits: &[
+                (&[], Some(1)),
+                (&[], Some(2)),
+                (&[], Some(3)),
+                (&[], Some(4)),
+                (&[], Some(5)),
+                (&[], Some(7)),
+                (&[LOCK, 0x003b_7f18, UNLOCK], Some(5)),
+                (&[LOCK, 0x003b_7f18, UNLOCK], Some(7)),
+            ],
+            kept: &[],
+            watch: &[path_fakes::PLAYERS, path_fakes::GLOBALS],
         });
     }
 }

@@ -71,14 +71,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::sound::bankmonitor::callee::USTR_TO_ASCII;
 
-    pub const SONG_GET_STREAM_STATUS: Callee = Callee {
-        addr: 0x002b_2578,
-        f: ee::s08::SongInstance_GetStreamStatus,
-    };
-
-    /// `SNDSTRM_GetRequestStatus` (0x3b7c40, another shard).
-    pub const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
-
     pub const MEM_CARD_SET_STATE: Callee = Callee {
         addr: 0x002c_48c0,
         f: ee::s08::cPS2MemCard_SetState,
