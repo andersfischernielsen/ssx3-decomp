@@ -268,6 +268,45 @@ fn binary_angle(c: &mut Cpu, angle: FpuF32, k: i32) -> i32 {
     scaled.to_i32()
 }
 
+/// The direction of a sound from its listener, as binary angles (0x10000 is a full turn).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pan3D {
+    pub azimuth: u16,
+    pub elevation: i16,
+}
+
+/// The answer of `SSXAudioSystem_Compute3DPan`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    /// The squared distance to the listener; 1.0 when no game module is loaded.
+    pub distance_squared: FpuF32,
+    /// `None` when no game module is loaded: the game then leaves its caller's record alone.
+    pub pan: Option<Pan3D>,
+}
+
+/// Where the pan goes.
+enum PanOutput<'a> {
+    Owned(&'a mut Option<Pan3D>),
+    /// A guest record with the azimuth at `+8` and the elevation at `+0xa`.
+    Guest(u32),
+}
+
+impl PanOutput<'_> {
+    fn azimuth(&mut self, c: &mut Cpu, angle: u32) {
+        match self {
+            Self::Owned(pan) => pan.get_or_insert_default().azimuth = angle as u16,
+            Self::Guest(out) => c.sh(out.wrapping_add(8), angle.into()),
+        }
+    }
+
+    fn elevation(&mut self, c: &mut Cpu, angle: u32) {
+        match self {
+            Self::Owned(pan) => pan.get_or_insert_default().elevation = angle as i16,
+            Self::Guest(out) => c.sh(out.wrapping_add(0xa), angle.into()),
+        }
+    }
+}
+
 /// `float SSXAudioSystem_Compute3DPan(SSXAudioSystem* this, Emitter* e, Pan3D* out)`
 /// (0x285930): the emitter position relative to its player's listener and the squared distance.
 pub fn ssx_audio_system_compute_3d_pan(
@@ -276,6 +315,20 @@ pub fn ssx_audio_system_compute_3d_pan(
     emitter: u32,
     out: u32,
 ) -> R<FpuF32> {
+    place_emitter(c, this, emitter, &mut PanOutput::Guest(out))
+}
+
+/// [`ssx_audio_system_compute_3d_pan`] for typed callers: the pan comes back by value.
+pub fn ssx_audio_system_compute_3d_pan_value(c: &mut Cpu, this: u32, emitter: u32) -> R<Placement> {
+    let mut pan = None;
+    let distance_squared = place_emitter(c, this, emitter, &mut PanOutput::Owned(&mut pan))?;
+    Ok(Placement {
+        distance_squared,
+        pan,
+    })
+}
+
+fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) -> R<FpuF32> {
     let app = call_v0(c, SSX_AUDIO_SYSTEM_GET_APP, &[this])? as u32;
     if rd32(c, app.wrapping_add(0x84)) == 0 {
         return Ok(FpuF32::ONE);
@@ -319,8 +372,8 @@ pub fn ssx_audio_system_compute_3d_pan(
     let ry = raised * scale;
     let rz = pulled * scale;
     if enabled == 0 {
-        c.sh(out.wrapping_add(0xa), 0);
-        c.sh(out.wrapping_add(8), 0);
+        out.elevation(c, 0);
+        out.azimuth(c, 0);
     } else {
         let fixed = rd32(c, emitter.wrapping_add(0xa0));
         let azimuth = if fixed != 0 {
@@ -334,13 +387,13 @@ pub fn ssx_audio_system_compute_3d_pan(
             let angle = pan_angle(c, rx, rz, [AZ_LEFT, AZ_RIGHT, AZ_PI_ADD, AZ_PI_SUB])?;
             binary_angle(c, angle, AZ_TO_ANGLE) as u32
         };
-        c.sh(out.wrapping_add(8), azimuth as u64);
+        out.azimuth(c, azimuth);
         let xx = rx * rx;
         let zz = rz * rz;
         let horiz = (xx + zz).sqrt();
         let angle = pan_angle(c, ry, horiz, [EL_DOWN, EL_UP, EL_PI_ADD, EL_PI_SUB])?;
         let elevation = binary_angle(c, angle, EL_TO_ANGLE) as u32;
-        c.sh(out.wrapping_add(0xa), elevation as u64);
+        out.elevation(c, elevation);
     }
     let xx = rx * rx;
     let yy = ry * ry;
@@ -1475,109 +1528,133 @@ mod tests {
             old_compute_3d_pan,
             new_compute_3d_pan,
             96,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0028_5930);
-                pan_lits(c);
-                fill(c, &mut r, OUT, 8);
-                fill(c, &mut r, EMIT, 0x100);
-                fill(c, &mut r, LISTENER, 0x100);
-                fill(c, &mut r, POS, 4);
-                let case = seed % 16;
-                let (module_ok, enabled, fixed, right, explicit): (
-                    bool,
-                    bool,
-                    u32,
-                    u32,
-                    Option<(f32, f32, f32)>,
-                ) = if seed < 64 {
-                    match case {
-                        0 => (false, (seed / 16) & 1 != 0, 0u32, 0u32, None),
-                        1 => (true, false, 0, 0, None),
-                        2 => (true, true, 1, 1, Some((10.0, 0.0, 0.0))),
-                        3 => (true, true, 1, 0, Some((-10.0, 0.0, 0.0))),
-                        4 => (true, true, 0, 0, Some((0.0, 50.0, 100.0))),
-                        5 => (true, true, 0, 0, Some((-10.0, 50.0, 100.0))),
-                        6 => (true, true, 0, 0, Some((10.0, -50.0, 100.0))),
-                        7 => (true, true, 0, 0, Some((0.0, -25.0, 100.0))),
-                        8 => (true, true, 0, 0, Some((10.0, -25.0, 200.0))),
-                        9 => (true, true, 0, 0, Some((-10.0, 0.0, 200.0))),
-                        10 => (true, true, 0, 0, Some((10.0, 0.0, 0.0))),
-                        11 => (true, true, 0, 0, Some((-10.0, -25.0, 0.0))),
-                        12 => (true, true, 0, 0, Some((0.0, 0.0, 0.0))),
-                        13 => (true, true, 0, 0, Some((0.0, 0.0, 200.0))),
-                        14 => (true, true, 0, 0, None),
-                        _ => (true, true, 0, 0, None),
-                    }
-                } else {
-                    (
-                        true,
-                        r.next_u32() % 4 != 0,
-                        (r.next_u32() % 4 == 0) as u32,
-                        r.next_u32() & 1,
-                        None,
-                    )
-                };
-                put32(c, APP + 0x84, if module_ok { MODULE } else { 0 });
-                put32(c, MODULE + 0x84, PLAYERS);
-                for i in 0..4u32 {
-                    put32(c, PLAYERS + 4 * i + 4, LISTENER);
-                }
-                let player = r.next_u32() % 4;
-                put32(c, EMIT + 0x84, player);
-                put32(c, EMIT + 0x68, POS);
-                put32(c, EMIT + 0xa0, fixed);
-                put32(c, EMIT + 0xa4, right);
-                put32(c, SELF + 0x62b0, enabled as u32);
-                set_ans(c, I_GET_APP, sx(APP) as u64, 0);
-                set_ans(c, I_GET_GAME_MODULE, sx(MODULE) as u64, 0);
-                let atan = if seed % 2 == 0 {
-                    0x3e99_999a
-                } else {
-                    r.f32(3.0)
-                };
-                set_ans(c, I_MATH_ATAN, 0, atan);
-                if let Some((px, py, pz)) = explicit {
-                    put_words(
-                        c,
-                        LISTENER + 0x40,
-                        &[
-                            1.0f32.to_bits(),
-                            0,
-                            0,
-                            0,
-                            0,
-                            1.0f32.to_bits(),
-                            0,
-                            0,
-                            0,
-                            0,
-                            1.0f32.to_bits(),
-                            0,
-                            0,
-                            0,
-                            0,
-                            1.0f32.to_bits(),
-                        ],
-                    );
-                    put_words(
-                        c,
-                        POS,
-                        &[px.to_bits(), py.to_bits(), pz.to_bits(), r.next_u32()],
-                    );
-                } else {
-                    for k in 0..16u32 {
-                        put32(c, LISTENER + 0x40 + 4 * k, r.edge_f32());
-                    }
-                    for k in 0..3u32 {
-                        put32(c, POS + 4 * k, r.edge_f32());
-                    }
-                    put32(c, POS + 12, r.next_u32());
-                }
-                set_args(c, &[SELF, EMIT, OUT]);
-            },
+            &pan_fixture,
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The cases of [`ssx_audio_system_compute_3d_pan_boundary`], by seed.
+    fn pan_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = base(c, seed, 0x0028_5930);
+        pan_lits(c);
+        fill(c, &mut r, OUT, 8);
+        fill(c, &mut r, EMIT, 0x100);
+        fill(c, &mut r, LISTENER, 0x100);
+        fill(c, &mut r, POS, 4);
+        let case = seed % 16;
+        let (module_ok, enabled, fixed, right, explicit): (
+            bool,
+            bool,
+            u32,
+            u32,
+            Option<(f32, f32, f32)>,
+        ) = if seed < 64 {
+            match case {
+                0 => (false, (seed / 16) & 1 != 0, 0u32, 0u32, None),
+                1 => (true, false, 0, 0, None),
+                2 => (true, true, 1, 1, Some((10.0, 0.0, 0.0))),
+                3 => (true, true, 1, 0, Some((-10.0, 0.0, 0.0))),
+                4 => (true, true, 0, 0, Some((0.0, 50.0, 100.0))),
+                5 => (true, true, 0, 0, Some((-10.0, 50.0, 100.0))),
+                6 => (true, true, 0, 0, Some((10.0, -50.0, 100.0))),
+                7 => (true, true, 0, 0, Some((0.0, -25.0, 100.0))),
+                8 => (true, true, 0, 0, Some((10.0, -25.0, 200.0))),
+                9 => (true, true, 0, 0, Some((-10.0, 0.0, 200.0))),
+                10 => (true, true, 0, 0, Some((10.0, 0.0, 0.0))),
+                11 => (true, true, 0, 0, Some((-10.0, -25.0, 0.0))),
+                12 => (true, true, 0, 0, Some((0.0, 0.0, 0.0))),
+                13 => (true, true, 0, 0, Some((0.0, 0.0, 200.0))),
+                14 => (true, true, 0, 0, Some((0.0, -50.0, 100.0))),
+                _ => (true, true, 0, 0, None),
+            }
+        } else {
+            (
+                true,
+                r.next_u32() % 4 != 0,
+                (r.next_u32() % 4 == 0) as u32,
+                r.next_u32() & 1,
+                None,
+            )
+        };
+        put32(c, APP + 0x84, if module_ok { MODULE } else { 0 });
+        put32(c, MODULE + 0x84, PLAYERS);
+        for i in 0..4u32 {
+            put32(c, PLAYERS + 4 * i + 4, LISTENER);
+        }
+        let player = r.next_u32() % 4;
+        put32(c, EMIT + 0x84, player);
+        put32(c, EMIT + 0x68, POS);
+        put32(c, EMIT + 0xa0, fixed);
+        put32(c, EMIT + 0xa4, right);
+        put32(c, SELF + 0x62b0, enabled as u32);
+        set_ans(c, I_GET_APP, sx(APP) as u64, 0);
+        set_ans(c, I_GET_GAME_MODULE, sx(MODULE) as u64, 0);
+        let atan = if seed % 2 == 0 {
+            0x3e99_999a
+        } else {
+            r.f32(3.0)
+        };
+        set_ans(c, I_MATH_ATAN, 0, atan);
+        if let Some((px, py, pz)) = explicit {
+            put_words(
+                c,
+                LISTENER + 0x40,
+                &[
+                    1.0f32.to_bits(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    1.0f32.to_bits(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    1.0f32.to_bits(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    1.0f32.to_bits(),
+                ],
+            );
+            put_words(
+                c,
+                POS,
+                &[px.to_bits(), py.to_bits(), pz.to_bits(), r.next_u32()],
+            );
+        } else {
+            for k in 0..16u32 {
+                put32(c, LISTENER + 0x40 + 4 * k, r.edge_f32());
+            }
+            for k in 0..3u32 {
+                put32(c, POS + 4 * k, r.edge_f32());
+            }
+            put32(c, POS + 12, r.next_u32());
+        }
+        set_args(c, &[SELF, EMIT, OUT]);
+    }
+
+    /// The value form against the pointer form, whose record starts out random: the same calls,
+    /// distance and angles, and `None` exactly where the pointer form leaves the record alone.
+    #[test]
+    fn compute_3d_pan_value_matches_pointer() {
+        fn pointer(c: &mut Cpu) {
+            let (this, emitter, out) = (arg(c, 0), arg(c, 1), arg(c, 2));
+            let distance = ssx_audio_system_compute_3d_pan(c, this, emitter, out).unwrap();
+            put32(c, RESULT, distance.0);
+        }
+        fn owned(c: &mut Cpu) {
+            let (this, emitter, out) = (arg(c, 0), arg(c, 1), arg(c, 2));
+            let placement = ssx_audio_system_compute_3d_pan_value(c, this, emitter).unwrap();
+            if let Some(pan) = placement.pan {
+                c.bus.write16(out + 8, pan.azimuth);
+                c.bus.write16(out + 0xa, pan.elevation as u16);
+            }
+            put32(c, RESULT, placement.distance_squared.0);
+        }
+        fakes::boundary_mapped(pointer, owned, 96, &pan_fixture, fakes::kernel_map, &[]);
     }
 
     // --- StopAllSounds / UnloadWorldBanks / LoadMemoryBank. --------------------------------

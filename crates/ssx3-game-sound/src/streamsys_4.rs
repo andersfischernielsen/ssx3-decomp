@@ -17,9 +17,7 @@
 //!
 //! Calls to every other function stay `gcall` by address so the call logs match the old bodies
 //! (same-unit calls included); arguments are passed explicitly where the old body sets them.
-//! `StreamArray_IsRequestDone`/`IsRequestPlaying` lend a small stack record to
-//! `SNDSTRM_GetRequestStatus` (the status out-vector is consumed only for its state word after
-//! the unlock). `StreamArray_dtor` and `SSXAudioSystem_BaseDtor` build their stack copies of the
+//! `StreamArray_dtor` and `SSXAudioSystem_BaseDtor` build their stack copies of the
 //! four vtable sets (`0x483998`/`0x4839b8` and `0x4837d8`/`0x483760`/`0x4837a0`) in a scratch
 //! frame below `sp` of the old size (`0xb0`/`0xf0`) when `flags == 0`, so the pointer words they
 //! store into the objects equal the old frame addresses.
@@ -31,10 +29,13 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{gcall, Unwound};
+use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::streamsys::{locked_request_status, STATE_PLAYING, STATE_UNKNOWN};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::sndstrm::RequestStatus;
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,7 +53,6 @@ const STREAM_BUFFER_SET_BASE_VOLUME: u32 = 0x002a_9f30;
 const STREAM_BUFFER_SET_STREAM_PARAM: u32 = 0x002a_a448;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
 const BANK_MONITOR_INSTANCE_POLL_FREE: u32 = 0x002a_bb80;
 const BANK_MONITOR_INSTANCE_SET_PITCH: u32 = 0x002a_be78;
 const BANK_MONITOR_INSTANCE_SET_VOLUME: u32 = 0x002a_bf60;
@@ -247,34 +247,28 @@ pub fn stream_array_is_request_pending(c: &mut Cpu, array: u32, index: u32) -> R
     Ok(c.g[V0][0])
 }
 
-/// `bool StreamArray_IsRequestDone(StreamArray* self, int handle)` (0x2aaf78): under the SND
-/// lock, query the request status into a stack record, unlock, then read the record's state:
-/// true when state is 3 (done) or the query's 64-bit result is negative.
-pub fn stream_array_is_request_done(c: &mut Cpu, handle: u32) -> R<u64> {
-    with_stack(c, 0x20, |c, local| {
+/// Ask the driver about a stream request under the sound lock.
+fn request_status(c: &mut Cpu, handle: u32) -> R<RequestStatus> {
+    guest_call::with_stack(c, 0x30, |c| {
         gcall(c, SND_LOCK, [])?;
-        let _ = gcall(c, SNDSTRM_GET_REQUEST_STATUS, [handle, local])?;
-        let code = c.g[V0][0];
+        let request = locked_request_status(c, handle)?;
         gcall(c, SND_UNLOCK, [])?;
-        let state = rd32(c, local);
-        Ok(((state == 3) || (code as i64) < 0) as u64)
+        Ok(request)
     })
 }
 
-/// `bool StreamArray_IsRequestPlaying(StreamArray* self, int handle)` (0x2aafd0): the same
-/// query, true when state is 2 (playing) and the 64-bit query result is non-negative.
-pub fn stream_array_is_request_playing(c: &mut Cpu, handle: u32) -> R<u64> {
-    with_stack(c, 0x20, |c, local| {
-        gcall(c, SND_LOCK, [])?;
-        let _ = gcall(c, SNDSTRM_GET_REQUEST_STATUS, [handle, local])?;
-        let code = c.g[V0][0];
-        gcall(c, SND_UNLOCK, [])?;
-        let state = rd32(c, local);
-        if state != 2 {
-            return Ok(0);
-        }
-        Ok(((code as i64) >= 0) as u64)
-    })
+/// `bool StreamArray_IsRequestDone(StreamArray* self, int handle)` (0x2aaf78): whether the driver
+/// no longer knows the request, or its stream.
+pub fn stream_array_is_request_done(c: &mut Cpu, handle: u32) -> R<bool> {
+    let request = request_status(c, handle)?;
+    Ok(request.state == STATE_UNKNOWN || (request.code as i32) < 0)
+}
+
+/// `bool StreamArray_IsRequestPlaying(StreamArray* self, int handle)` (0x2aafd0): whether the
+/// request is the one its stream is playing.
+pub fn stream_array_is_request_playing(c: &mut Cpu, handle: u32) -> R<bool> {
+    let request = request_status(c, handle)?;
+    Ok(request.state == STATE_PLAYING && (request.code as i32) >= 0)
 }
 
 /// `void StreamArray_ClearPrebuffer(StreamArray* self, int idx)` (0x2ab060): clear the
@@ -597,18 +591,16 @@ u64_adapter!(
     1
 );
 
-#[allow(dead_code)]
 fn a_stream_array_is_request_done(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_array_is_request_done(c, arg(c, 1));
-    done_u64(c, ra, r);
+    done_u64(c, ra, r.map(u64::from));
 }
 
-#[allow(dead_code)]
 fn a_stream_array_is_request_playing(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_array_is_request_playing(c, arg(c, 1));
-    done_u64(c, ra, r);
+    done_u64(c, ra, r.map(u64::from));
 }
 
 void_adapter!(
@@ -730,6 +722,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_ssx_audio_system_base_dtor,
         "SSXAudioSystem_BaseDtor",
     ),
+    (
+        0x002a_af78,
+        a_stream_array_is_request_done,
+        "StreamArray_IsRequestDone",
+    ),
+    (
+        0x002a_afd0,
+        a_stream_array_is_request_playing,
+        "StreamArray_IsRequestPlaying",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -739,6 +741,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
+    use crate::driver_fakes::{self, Returns, Row, Script, LOCK, REQUEST_SHAPES, UNLOCK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -751,15 +754,12 @@ mod tests {
     const RES: u32 = DATA + 0x10000;
     const COUNTER: u32 = DATA + 0x10004;
     const SCRIPT: u32 = DATA + 0x10040;
-    const STATUS_STATE_W: u32 = DATA + 0x10140;
-    const STATUS_CODE_W: u32 = DATA + 0x10144;
     const POLL_FREE_W: u32 = DATA + 0x10148;
 
     // Fixture objects: DATA + 0x20000 .. 0x30000 (the audio object spans up to +0x571c).
     const ARRAY: u32 = DATA + 0x20000;
     const TABLE: u32 = DATA + 0x20100;
     const STREAMS: u32 = DATA + 0x21000;
-    const OBJECT: u32 = DATA + 0x22000;
     const SA_SELF: u32 = DATA + 0x26000;
     const ROOT: u32 = DATA + 0x27000;
     const SUB: u32 = DATA + 0x28000;
@@ -929,26 +929,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    /// `SNDSTRM_GetRequestStatus`: fills the caller's four-word record and answers the code.
-    fn fake_003b7c40_status(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003b7c40_status),
-                ssx3_ee::s13::f_003b7c40__generated,
-            );
-        }
-        let out = c.g[A1][0] as u32;
-        let state = c.bus.read32(STATUS_STATE_W);
-        let code = c.bus.read32(STATUS_CODE_W);
-        c.sw(out, state as u64);
-        c.sw(out.wrapping_add(4), 0);
-        c.sw(out.wrapping_add(8), 0);
-        c.sw(out.wrapping_add(0xc), 0);
-        c.g[V0][0] = sx(code);
-        c.pc = c.g[RA][0] as u32;
-    }
-
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -1072,11 +1052,6 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8),
                 fake_003b58d8,
                 prev_cell(fake_003b58d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B7C40),
-                fake_003b7c40_status,
-                prev_cell(fake_003b7c40_status),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B9D00),
@@ -1312,62 +1287,45 @@ mod tests {
         );
     }
 
-    // --- StreamArray_IsRequestDone / IsRequestPlaying. -----------------------------------------
-    // Branches: state 3 / non-3 with both signs of the 64-bit query code; playing state 2 /
-    // non-2 with both signs; handles of both signs.
+    // --- StreamArray_IsRequestDone / IsRequestPlaying. ------------------------------------------
 
-    v0_pair!(
-        old_sa_is_request_done,
-        new_sa_is_request_done,
-        ssx3_ee::s08::f_002aaf78__generated,
-        a_stream_array_is_request_done
-    );
+    /// Every shape of a request; the handle is the second argument.
+    fn request_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let handle = driver_fakes::driver_stream(c, r, s, None, seed % REQUEST_SHAPES);
+        c.g[A0][0] = driver_fakes::rand64(r);
+        c.g[A1][0] = sx(handle);
+    }
 
     #[test]
     fn stream_array_is_request_done_boundary() {
-        run(
-            old_sa_is_request_done,
-            new_sa_is_request_done,
-            0x002a_af78,
-            80,
-            &|c, r, seed| {
-                let state = [3u32, 0, 1, 2][(seed % 4) as usize];
-                let code = [0u32, 1, 0xffff_ffff, 0x8000_0000][((seed / 4) % 4) as usize];
-                c.bus.write32(STATUS_STATE_W, state);
-                c.bus.write32(STATUS_CODE_W, code);
-                let handle = [0u32, 0x10, 0xffff_ffff, 0x7fff_ffff][((seed / 16) % 4) as usize];
-                c.g[A0][0] = sx(OBJECT);
-                c.g[A1][0] = sx(handle);
-                fill(c, r, OBJECT, 8);
-            },
-        );
+        driver_fakes::check(Row {
+            entry: 0x002a_af78,
+            old: ssx3_ee::s08::f_002aaf78__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 96,
+            unwind_seeds: 24,
+            fixture: request_fixture,
+            exits: &[(&[LOCK, UNLOCK], Some(0)), (&[LOCK, UNLOCK], Some(1))],
+            kept: &[],
+            watch: &[],
+        });
     }
-
-    v0_pair!(
-        old_sa_is_request_playing,
-        new_sa_is_request_playing,
-        ssx3_ee::s08::f_002aafd0__generated,
-        a_stream_array_is_request_playing
-    );
 
     #[test]
     fn stream_array_is_request_playing_boundary() {
-        run(
-            old_sa_is_request_playing,
-            new_sa_is_request_playing,
-            0x002a_afd0,
-            80,
-            &|c, r, seed| {
-                let state = [2u32, 0, 1, 3][(seed % 4) as usize];
-                let code = [0u32, 1, 0xffff_ffff, 0x8000_0000][((seed / 4) % 4) as usize];
-                c.bus.write32(STATUS_STATE_W, state);
-                c.bus.write32(STATUS_CODE_W, code);
-                let handle = [0u32, 0x10, 0xffff_ffff, 0x7fff_ffff][((seed / 16) % 4) as usize];
-                c.g[A0][0] = sx(OBJECT);
-                c.g[A1][0] = sx(handle);
-                fill(c, r, OBJECT, 8);
-            },
-        );
+        driver_fakes::check(Row {
+            entry: 0x002a_afd0,
+            old: ssx3_ee::s08::f_002aafd0__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 96,
+            unwind_seeds: 24,
+            fixture: request_fixture,
+            exits: &[(&[LOCK, UNLOCK], Some(0)), (&[LOCK, UNLOCK], Some(1))],
+            kept: &[],
+            watch: &[],
+        });
     }
 
     // --- StreamArray_ClearPrebuffer / ClearPrebufferHandle. ------------------------------------

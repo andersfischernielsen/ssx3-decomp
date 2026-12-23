@@ -47,6 +47,9 @@ pub mod bankmonitor_7;
 pub mod bankmonitor_8;
 pub mod bankmonitor_9;
 pub mod board_loops;
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod driver_fakes;
 mod guest_call;
 pub mod path_events;
 pub mod path_platform;

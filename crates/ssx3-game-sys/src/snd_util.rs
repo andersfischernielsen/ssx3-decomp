@@ -543,6 +543,42 @@ pub fn get_sound_info(c: &mut Cpu, bank: u32, a1: u32, info: u32, track: u32, t0
     Ok(0)
 }
 
+/// The stack [`get_sound_info_value`] lends the header parser: the header (`+0`), the patch
+/// parameters (`+0x10`) and the extra info (`+0x80`), whose first word is the sample count.
+const SOUND_INFO_STACK: u32 = 0xa0;
+const SOUND_INFO_TRACK: u32 = 0x10;
+const SOUND_INFO_EXTRA: u32 = 0x80;
+
+/// The format of a bank's sound, with the exact return code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundInfo {
+    /// 0, or -8 when the bank is invalid or has no such sound. The game then writes nothing; both
+    /// fields below are 0 here.
+    pub code: i32,
+    /// Samples per second.
+    pub rate: u16,
+    pub sample_count: u32,
+}
+
+/// [`get_sound_info`] for typed callers, who want the rate and the length only. The header parser
+/// still fills records in guest memory; they live here, on the stack below the caller.
+pub fn get_sound_info_value(c: &mut Cpu, bank: u32, sound: u32) -> R<SoundInfo> {
+    framed(c, SOUND_INFO_STACK, |c, info| {
+        let (track, extra) = (info + SOUND_INFO_TRACK, info + SOUND_INFO_EXTRA);
+        let code = get_sound_info(c, bank, sound, info, track, extra)?;
+        let (rate, sample_count) = if code < 0 {
+            (0, 0)
+        } else {
+            (c.lhu(info) as u16, rd32(c, extra))
+        };
+        Ok(SoundInfo {
+            code,
+            rate,
+            sample_count,
+        })
+    })
+}
+
 // --- Prime delays. -----------------------------------------------------------------------------
 
 /// `int SND_CalcPrimeDelay(int rate, int delayMs)` (0x3cfb38, `SNDI_findmult16`): the delay length
@@ -985,6 +1021,9 @@ mod tests {
     const SNAP: u32 = GATE + 0x240;
     const SEED_WORD: u32 = GATE + 0x330;
     const RES: u32 = GATE + 0x340;
+    /// Whether the header parser fills its three records, and the seed of the words it writes.
+    const PARSE_FILLS: u32 = GATE + 0x348;
+    const PARSE_SEED: u32 = GATE + 0x34c;
     /// Words of the options block the config fakes write and copy.
     const BLOCK_WORDS: u32 = 0x38;
 
@@ -1138,7 +1177,27 @@ mod tests {
     );
     fake_callee!(fake_is_done, K_IS_DONE, ssx3_ee::s13::f_003b8ab8__generated);
     fake_callee!(fake_patch, K_PATCH, ssx3_ee::s13::f_003c6540__generated);
-    fake_callee!(fake_parse, K_PARSE, ssx3_ee::s13::f_003bb820__generated);
+
+    /// `SND_ParseStreamHeader`. On request it fills the header, the patch parameters and the extra
+    /// info, each to its full size, as the real one does.
+    fn fake_parse(c: &mut Cpu) {
+        if c.bus.read32(GATE) == MAGIC && c.bus.read32(PARSE_FILLS) != 0 {
+            let mut r = Rng(u64::from(c.bus.read32(PARSE_SEED)));
+            for (record, size) in [(A2, 4), (A3, 0x68), (T0, 0x1c)] {
+                let at = c.g[record][0] as u32;
+                for i in 0..size / 4 {
+                    put32(c, at + 4 * i, r.next_u32());
+                }
+            }
+            // Up to six channels, whose buffers the caller frees.
+            let info = c.g[A2][0] as u32;
+            let channels = r.next_u32() % 7;
+            put8(c, info + 2, channels);
+        }
+        scripted_parse(c)
+    }
+
+    fake_callee!(scripted_parse, K_PARSE, ssx3_ee::s13::f_003bb820__generated);
     fake_callee!(fake_free, K_FREE, ssx3_ee::s13::f_003b5e98__generated);
     fake_callee!(
         fake_shutdown,
@@ -1770,6 +1829,52 @@ mod tests {
                 args(c, &[bank, a1, INFO, TRACK, t0]);
             },
         );
+    }
+
+    /// The value form against the pointer form with the parser filling its records: an invalid
+    /// bank, no patch, and sounds of zero to six channels. The pointer form's words start out
+    /// nonzero, and -8 leaves them alone.
+    #[test]
+    fn sound_info_value_matches_pointer() {
+        /// The code, and the rate and sample count where the function wrote them.
+        fn store(c: &mut Cpu, code: i32, rate: u32, samples: u32) {
+            put32(c, RES, code as u32);
+            if code >= 0 {
+                put32(c, OUT_A, rate);
+                put32(c, OUT_A + 4, samples);
+            }
+        }
+        fn pointer(c: &mut Cpu) {
+            let (bank, sound) = (arg(c, 0), arg(c, 1));
+            // On the stack like the value form's, where the oracle takes the addresses as equal.
+            let info = c.g[SP][0] as u32 - 0x200;
+            let (track, extra) = (info + 0x80, info + 0x100);
+            let code = get_sound_info(c, bank, sound, info, track, extra).unwrap();
+            let (rate, samples) = (c.lhu(info) as u32, rd32(c, extra));
+            store(c, code, rate, samples);
+        }
+        fn owned(c: &mut Cpu) {
+            let (bank, sound) = (arg(c, 0), arg(c, 1));
+            let info = get_sound_info_value(c, bank, sound).unwrap();
+            assert!(info.code == 0 || (info.rate, info.sample_count) == (0, 0));
+            store(c, info.code, info.rate.into(), info.sample_count);
+        }
+        let fix = |c: &mut Cpu, r: &mut Rng, _: u32| {
+            arm(c);
+            put32(c, STATE + ST_BANKS, BANKS);
+            for i in 0..0x20 {
+                put32(c, BANKS + 4 * i, r.next_u32());
+            }
+            put32(c, PARSE_FILLS, 1);
+            put32(c, PARSE_SEED, r.next_u32());
+            put32(c, OUT_A, r.next_u32() | 1);
+            put32(c, OUT_A + 4, r.next_u32() | 1);
+            let bad_bank = pick(r, &[0, 0, 0, 0xffff_fff8]);
+            ans(c, K_BANK_VALIDATE, [bad_bank; 4]);
+            ans(c, K_PATCH, [pick(r, &[0, 0x1234, 0x5678]); 4]);
+            args(c, &[r.next_u32() % 4, r.next_u32()]);
+        };
+        run(pointer, owned, 0x003b_6670, SEEDS, &fix);
     }
 
     /// Invalid and valid handles; zero to eight cursors; the four send slots; levels as

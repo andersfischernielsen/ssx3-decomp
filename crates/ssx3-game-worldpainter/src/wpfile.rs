@@ -14,9 +14,9 @@
 //! boundary-tested here for the record):
 //!
 //! - `WPFile_PollLoad` (0x002bb3f0): the old 0x40-byte frame holds two 32-bit out-words at
-//!   `frame+0` (the released pack-data pointer) and `frame+4` (its pack size). Legacy
-//!   `AsyncFile_GetResult` (0x003df9d8, whose installed native owner in `ssx3-game-fe` still has
-//!   a pointer-only out interface) writes both through the caller's pointers; the body reads
+//!   `frame+0` (the released pack-data pointer) and `frame+4` (its pack size).
+//!   `AsyncFile_GetResult` (0x003df9d8, `ssx3_game_sys::ea_stream_file`, which can also return
+//!   the two words by value) writes both through the caller's pointers; the body reads
 //!   them back (`null`/`<= 0` tests, allocation sizes, copy sizes) and passes `frame+0` on to
 //!   legacy `WPData_GetUnpackedSize` (0x003b4818), `WPData_Unpack` (0x003b47f8),
 //!   `EA_MemCopy` (0x003e6574) and `MEM_free` (0x002523a8). Exact frontier: the two-word
