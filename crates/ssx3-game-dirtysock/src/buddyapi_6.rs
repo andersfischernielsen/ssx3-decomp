@@ -6,17 +6,6 @@
 //! other function stay `gcall`s/`gcall_full`s by address, including same-unit functions, so the
 //! call logs match the old bodies'.
 //!
-//! Held out of `TYPED` under Rule 4 (the old body stays installed):
-//!
-//! - `UsbKb_LoadModules` (0x003f_5da8): its private `0x140`-byte stack path buffer at `sp+0` is
-//!   written by legacy `strcpy`/`strcat` (0x0041_66f4/0x0041_62d0), handed on to legacy
-//!   `sceSifLoadModule` (0x0042_ba68), filled again by `strcpy`/`strcat` and handed to
-//!   `sceSifLoadModule` a second time.
-//! - `UsbKb_IsKeyDown` (0x003f_6838): its `0x80`-byte frame holds the 4-byte result word at
-//!   `sp+0x10`, written by legacy `UsbKb_CheckModifierKey`/`UsbKb_CheckLedKey` and read back by
-//!   the typed body after each call, and the 1-byte key-code output at `sp`, written by legacy
-//!   `UsbKb_LookupKeyChar` and read back by the typed body.
-//!
 //! The discarded out-record of `sceSifStopModule` (`sp` passed as `a3`) and the discarded
 //! result buffers given to `sceUsbKbSync` (`a1 = sp`) are lent to one call each (the default
 //! connect callback gives its two possible sync calls distinct slots) and are never read back
@@ -29,8 +18,11 @@
 //! address).
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::buddyapi::guest_text;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::write_text;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -39,9 +31,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const STRCPY: u32 = 0x0041_66f4;
-const STRCAT: u32 = 0x0041_62d0;
-const STRLEN: u32 = 0x0041_6810;
 const SCE_SIF_LOAD_MODULE: u32 = 0x0042_ba68;
 const SCE_SIF_STOP_MODULE: u32 = 0x0042_b438;
 const SCE_SIF_UNLOAD_MODULE: u32 = 0x0042_b640;
@@ -70,8 +59,6 @@ const USB_KB_IS_CONNECTED: u32 = 0x003f_6520;
 const USB_KB_GET_KEYPAD_ENTRY: u32 = 0x003f_65a0;
 const USB_KB_LOOKUP_KEY_CHAR: u32 = 0x003f_65f8;
 const USB_KB_CONVERT_RAW_CODE: u32 = 0x003f_6670;
-const USB_KB_CHECK_MODIFIER_KEY: u32 = 0x003f_6700;
-const USB_KB_CHECK_LED_KEY: u32 = 0x003f_67e0;
 
 /// `UsbKb_Init`'s default callbacks (game addresses).
 const USB_KB_DEFAULT_CONNECT_CB: u32 = 0x003f_6358;
@@ -211,9 +198,10 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 // --- Modules. ----------------------------------------------------------------------------------
 
-/// `int UsbKb_LoadModules(const char *dir, const char *kb_args)` (0x003f_5da8). Held out of
-/// `TYPED` under Rule 4 (legacy stack path buffer across `strcpy`/`strcat`/`sceSifLoadModule`).
+/// `int UsbKb_LoadModules(const char *dir, const char *kb_args)` (0x003f_5da8): load the USB and
+/// keyboard drivers from `dir`, whose number each goes into the state; -1 when one does not load.
 pub fn usb_kb_load_modules(c: &mut Cpu, dir: u64, kb_args: u64) -> R<u32> {
+    const FRAME: u32 = 0x140;
     if dir == 0 {
         c.sw(USB_KB_STATE + USB_KB_USBD_ID, u64::MAX);
         c.sw(USB_KB_STATE + USB_KB_USBKB_ID, u64::MAX);
@@ -222,35 +210,29 @@ pub fn usb_kb_load_modules(c: &mut Cpu, dir: u64, kb_args: u64) -> R<u32> {
     if kb_args == 0 {
         return Ok(u32::MAX);
     }
-    with_stack(c, 0x140, |c, local| {
-        let path = sx(local) as u64;
-        gcall_full(c, STRCPY, [path, dir, 0, 0, 0, 0, 0, 0])?;
-        gcall_full(c, STRCAT, [path, USB_KB_USBD_IRX as u64, 0, 0, 0, 0, 0, 0])?;
-        let usbd = gcall_full(c, SCE_SIF_LOAD_MODULE, [path, 0, 0, 0, 0, 0, 0, 0])?;
+    request_frame(c, FRAME, |c, sp| {
+        lend_module_path(c, sp, dir as u32, USB_KB_USBD_IRX);
+        let usbd = call_wide(c, SCE_SIF_LOAD_MODULE, [sx(sp), 0, 0])?;
         c.sw(USB_KB_STATE + USB_KB_USBD_ID, usbd);
         if (usbd as i64) < 0 {
             return Ok(u32::MAX);
         }
-        gcall_full(c, STRCPY, [path, dir, 0, 0, 0, 0, 0, 0])?;
-        gcall_full(c, STRCAT, [path, USB_KB_USBKB_IRX as u64, 0, 0, 0, 0, 0, 0])?;
-        let len = gcall_full(
-            c,
-            STRLEN,
-            [kb_args, USB_KB_USBKB_IRX as u64, 0, 0, 0, 0, 0, 0],
-        )?;
-        let arglen = sx((len as u32).wrapping_add(1));
-        let usbkb = gcall_full(
-            c,
-            SCE_SIF_LOAD_MODULE,
-            [path, arglen, kb_args, 0, 0, 0, 0, 0],
-        )?;
+        lend_module_path(c, sp, dir as u32, USB_KB_USBKB_IRX);
+        let size = guest_text(c, kb_args as u32).len() as u64 + 1;
+        let usbkb = call_wide(c, SCE_SIF_LOAD_MODULE, [sx(sp), size, kb_args])?;
         c.sw(USB_KB_STATE + USB_KB_USBKB_ID, usbkb);
-        if (usbkb as i64) < 0 {
-            Ok(u32::MAX)
-        } else {
-            Ok(0)
-        }
+        Ok(if (usbkb as i64) < 0 { u32::MAX } else { 0 })
     })
+}
+
+/// Write the path of the file named at `name` in the directory `dir`. The original has no limit; a
+/// longer path is cut where its buffer ends.
+fn lend_module_path(c: &mut Cpu, at: u32, dir: u32, name: u32) {
+    const MAX_PATH: usize = 0xff;
+    let mut path = guest_text(c, dir);
+    path.extend(guest_text(c, name));
+    path.truncate(MAX_PATH);
+    write_text(c, at, &path);
 }
 
 /// `int UsbKb_UnloadModule(int id, int err)` (0x003f_5e90): stop and unload the IOP module
@@ -714,6 +696,13 @@ pub fn usb_kb_get_keypad_entry(_c: &mut Cpu, usage: u32) -> R<u32> {
 /// `void UsbKb_LookupKeyChar(u8 *out, const KbData *data, int layout, int usage)`
 /// (0x003f_65f8): the key code of `usage` into `*out`.
 pub fn usb_kb_lookup_key_char(c: &mut Cpu, out: u32, data: u32, layout: u64, usage: u32) -> R<u32> {
+    let byte = key_char(c, data, layout, usage)?;
+    c.sb(out, byte as u64);
+    Ok(byte)
+}
+
+/// The character that [`usb_kb_lookup_key_char`] stores.
+fn key_char(c: &mut Cpu, data: u32, layout: u64, usage: u32) -> R<u32> {
     let led = c.lw(data);
     let num_lock = (led & USB_KB_LED_NUM_LOCK) != 0;
     let mut addr: Option<u32> = None;
@@ -745,7 +734,6 @@ pub fn usb_kb_lookup_key_char(c: &mut Cpu, out: u32, data: u32, layout: u64, usa
         USB_KB_KEY_TABLE.wrapping_add(usage.wrapping_shl(1))
     };
     let byte = c.lbu(table.wrapping_add(1)) as u32;
-    c.sb(out, byte as u64);
     Ok(byte)
 }
 
@@ -793,80 +781,73 @@ pub fn usb_kb_convert_raw_code(
 
 /// `bool UsbKb_CheckModifierKey(u32 mkey, u32 key, u32 *down)` (0x003f_6700).
 pub fn usb_kb_check_modifier_key(c: &mut Cpu, mkey: u64, key: u64, down: u32) -> R<u64> {
-    let bits: Option<u64> = match key {
-        USB_KB_VK_LSHIFT => Some(USB_KB_MKEY_LSHIFT),
-        USB_KB_VK_MENU => Some(USB_KB_MKEY_LALT),
-        USB_KB_VK_SHIFT => Some(USB_KB_MKEY_LSHIFT),
-        USB_KB_VK_CONTROL => Some(USB_KB_MKEY_LCTRL | USB_KB_MKEY_RCTRL),
-        USB_KB_VK_LWIN => Some(USB_KB_MKEY_LWIN),
-        USB_KB_VK_RWIN => Some(USB_KB_MKEY_RWIN),
-        USB_KB_VK_RCONTROL => Some(USB_KB_MKEY_RCTRL),
-        USB_KB_VK_RSHIFT => Some(USB_KB_MKEY_RSHIFT),
-        USB_KB_VK_LCONTROL => Some(USB_KB_MKEY_LCTRL),
-        USB_KB_VK_LMENU => Some(USB_KB_MKEY_LALT),
-        USB_KB_VK_RMENU => Some(USB_KB_MKEY_RALT),
-        _ => None,
-    };
-    let found = bits.is_some() as u64;
-    let masked = bits.map_or(0, |b| mkey & b);
-    if found != 0 {
-        c.sw(down, masked);
+    let held = modifier_key(mkey, key);
+    if let Some(held) = held {
+        c.sw(down, held);
     }
-    Ok(found)
+    Ok(held.is_some() as u64)
+}
+
+/// The bits of `mkey` for `key`, if it is such a key.
+fn modifier_key(mkey: u64, key: u64) -> Option<u64> {
+    let bits = match key {
+        USB_KB_VK_LSHIFT => USB_KB_MKEY_LSHIFT,
+        USB_KB_VK_MENU => USB_KB_MKEY_LALT,
+        USB_KB_VK_SHIFT => USB_KB_MKEY_LSHIFT,
+        USB_KB_VK_CONTROL => USB_KB_MKEY_LCTRL | USB_KB_MKEY_RCTRL,
+        USB_KB_VK_LWIN => USB_KB_MKEY_LWIN,
+        USB_KB_VK_RWIN => USB_KB_MKEY_RWIN,
+        USB_KB_VK_RCONTROL => USB_KB_MKEY_RCTRL,
+        USB_KB_VK_RSHIFT => USB_KB_MKEY_RSHIFT,
+        USB_KB_VK_LCONTROL => USB_KB_MKEY_LCTRL,
+        USB_KB_VK_LMENU => USB_KB_MKEY_LALT,
+        USB_KB_VK_RMENU => USB_KB_MKEY_RALT,
+        _ => return None,
+    };
+    Some(mkey & bits)
 }
 
 /// `bool UsbKb_CheckLedKey(u32 led, u32 key, u32 *down)` (0x003f_67e0).
 pub fn usb_kb_check_led_key(c: &mut Cpu, led: u64, key: u64, down: u32) -> R<u64> {
-    let bits: Option<u64> = match key {
-        USB_KB_VK_NUMLOCK => Some(USB_KB_LED_NUM_LOCK),
-        USB_KB_VK_CAPITAL => Some(USB_KB_LED_CAPS_LOCK),
-        USB_KB_VK_SCROLL => Some(USB_KB_LED_SCROLL_LOCK),
-        _ => None,
-    };
-    let found = bits.is_some() as u64;
-    let masked = bits.map_or(0, |b| led & b);
-    if found != 0 {
-        c.sw(down, masked);
+    let held = led_key(led, key);
+    if let Some(held) = held {
+        c.sw(down, held);
     }
-    Ok(found)
+    Ok(held.is_some() as u64)
 }
 
-/// `bool UsbKb_IsKeyDown(const KbData *data, int layout, int index, u32 key)` (0x003f_6838).
-/// Held out of `TYPED` under Rule 4 (legacy callee out-records at `sp` and `sp+0x10`).
-pub fn usb_kb_is_key_down(c: &mut Cpu, data: u32, layout: u32, index: u32, key: u64) -> R<u64> {
-    with_stack(c, 0x80, |c, local| {
-        let result_ptr = local.wrapping_add(0x10);
-        c.sw(result_ptr, 0);
-        let key_addr = data
-            .wrapping_add(index.wrapping_shl(1))
-            .wrapping_add(USB_KB_DATA_KEYS);
-        let keycode = c.lhu(key_addr) as u32;
-        let mkey = c.lw(data.wrapping_add(USB_KB_DATA_MKEY));
-        let r1 = gcall_full(
-            c,
-            USB_KB_CHECK_MODIFIER_KEY,
-            [mkey, key, sx(result_ptr) as u64, key, 0, 0, 0, 0],
-        )?;
-        if r1 != 0 {
-            return Ok(c.lw(result_ptr));
-        }
-        let led = c.lw(data.wrapping_add(USB_KB_DATA_LED));
-        let r2 = gcall_full(
-            c,
-            USB_KB_CHECK_LED_KEY,
-            [led, key, sx(result_ptr) as u64, key, 0, 0, 0, 0],
-        )?;
-        if r2 != 0 {
-            return Ok(c.lw(result_ptr));
-        }
-        gcall(c, USB_KB_LOOKUP_KEY_CHAR, [local, data, layout, keycode])?;
-        let ch = c.lbu(local);
-        if ch != key {
-            return Ok(c.lw(result_ptr));
-        }
-        c.sw(result_ptr, 1);
-        Ok(c.lw(result_ptr))
-    })
+/// The bits of `led` for `key`, if it is such a key.
+fn led_key(led: u64, key: u64) -> Option<u64> {
+    let bits = match key {
+        USB_KB_VK_NUMLOCK => USB_KB_LED_NUM_LOCK,
+        USB_KB_VK_CAPITAL => USB_KB_LED_CAPS_LOCK,
+        USB_KB_VK_SCROLL => USB_KB_LED_SCROLL_LOCK,
+        _ => return None,
+    };
+    Some(led & bits)
+}
+
+/// `bool UsbKb_IsKeyDown(const KbData *data, int layout, int index, u32 key)` (0x003f_6838):
+/// whether `key` is held: by its bit for a modifier or a lock, else as the key number `index` of
+/// the data.
+pub fn usb_kb_is_key_down(c: &mut Cpu, data: u32, layout: u64, index: u32, key: u64) -> R<u64> {
+    const FRAME: u32 = 0x80;
+    const LOOKUP_FRAME: u32 = 0x20;
+    let modifiers = c.lw(data.wrapping_add(USB_KB_DATA_MKEY));
+    if let Some(held) = modifier_key(modifiers, key) {
+        return Ok(held);
+    }
+    let locks = c.lw(data.wrapping_add(USB_KB_DATA_LED));
+    if let Some(held) = led_key(locks, key) {
+        return Ok(held);
+    }
+    let usage = data.wrapping_add(index.wrapping_shl(1));
+    let usage = c.lhu(usage.wrapping_add(USB_KB_DATA_KEYS)) as u32;
+    // The key table is asked at the original's depth.
+    let char = request_frame(c, FRAME + LOOKUP_FRAME, |c, _| {
+        key_char(c, data, layout, usage)
+    })?;
+    Ok((char as u64 == key) as u64)
 }
 
 /// `const u8 *UsbKb_TranslateKey(const KbData *data, int arrangement, int index)`
@@ -919,7 +900,6 @@ fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
     }
 }
 
-#[cfg(test)]
 fn a_usb_kb_load_modules(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = usb_kb_load_modules(c, arg64(c, 0), arg64(c, 1));
@@ -1052,10 +1032,9 @@ fn a_usb_kb_check_led_key(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-#[cfg(test)]
 fn a_usb_kb_is_key_down(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = usb_kb_is_key_down(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
+    let r = usb_kb_is_key_down(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
     done_u64(c, ra, r);
 }
 
@@ -1065,9 +1044,9 @@ fn a_usb_kb_translate_key(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). `UsbKb_LoadModules` and
-/// `UsbKb_IsKeyDown` are held (Rule 4), so no entries are installed yet.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003f_5da8, a_usb_kb_load_modules, "UsbKb_LoadModules"),
     (0x003f_5e90, a_usb_kb_unload_module, "UsbKb_UnloadModule"),
     (0x003f_5f08, a_usb_kb_request_info, "UsbKb_RequestInfo"),
     (0x003f_5f88, a_usb_kb_sync_info, "UsbKb_SyncInfo"),
@@ -1107,6 +1086,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "UsbKb_CheckModifierKey",
     ),
     (0x003f_67e0, a_usb_kb_check_led_key, "UsbKb_CheckLedKey"),
+    (0x003f_6838, a_usb_kb_is_key_down, "UsbKb_IsKeyDown"),
     (0x003f_68f0, a_usb_kb_translate_key, "UsbKb_TranslateKey"),
 ];
 
@@ -1382,14 +1362,6 @@ mod tests {
         c.bus.write32(CFG + off, v);
     }
 
-    fn write_bytes(c: &mut Cpu, at: u32, len: u32, seed: u32) {
-        for i in 0..len {
-            let b = (0x41 + (i + seed * 3) % 26) as u8;
-            c.bus.write8(at + i, b);
-        }
-        c.bus.write8(at + len, 0);
-    }
-
     fn setup_tables(c: &mut Cpu, seed: u32) {
         for a in 0x0045_1300u32..0x0045_1600 {
             let v = (a.wrapping_mul(37).wrapping_add(seed.wrapping_mul(13)) & 0xff) as u8;
@@ -1453,53 +1425,6 @@ mod tests {
                 c.bus.write64(RESULT, v);
             }
         };
-    }
-
-    // --- UsbKb_LoadModules (held). -------------------------------------------------------------
-    // Branches: dir null (both ids -1), kb_args null, first load negative (incl. -1 and
-    // high-bit negatives), second load negative, both positive (incl. high-word-positive).
-
-    v0_pair!(
-        old_load_modules,
-        new_load_modules,
-        ssx3_ee::s14::f_003f5da8__generated,
-        a_usb_kb_load_modules
-    );
-
-    #[test]
-    fn usb_kb_load_modules_boundary() {
-        run(
-            old_load_modules,
-            new_load_modules,
-            0x003f_5da8,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                write_bytes(c, STR_DIR, 12, seed);
-                write_bytes(c, STR_ARGS, 7, seed);
-                set64(c, CFG_STRLEN, (2 + (seed % 4)) as u64);
-                let sc: [u64; 2] = match seed % 6 {
-                    0 => [(-5i64) as u64, 0],
-                    1 => [0, (-3i64) as u64],
-                    2 => [0, 0],
-                    3 => [u64::MAX, 0],
-                    4 => [0, u64::MAX],
-                    _ => [0, 0x0000_0001_0000_0000],
-                };
-                c.bus.write64(CFG + CFG_SIF_SCRIPT, sc[0]);
-                c.bus.write64(CFG + CFG_SIF_SCRIPT + 8, sc[1]);
-                c.bus.write64(CFG + CFG_SIF_SCRIPT + 16, 0);
-                c.bus.write64(CFG + CFG_SIF_SCRIPT + 24, 0);
-                let _ = r;
-                let dir = if seed % 5 == 0 { 0 } else { STR_DIR as u64 };
-                let args = if seed % 6 == 0 { 0 } else { STR_ARGS as u64 };
-                c.g[A0][0] = dir;
-                c.g[A1][0] = args;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.g[T0][0] = 0;
-            },
-        );
     }
 
     // --- UsbKb_UnloadModule. -------------------------------------------------------------------
@@ -2591,100 +2516,6 @@ mod tests {
         );
     }
 
-    // --- UsbKb_IsKeyDown (held). ---------------------------------------------------------------
-    // Branches: modifier handled (zero/non-zero full return, masked down word read back) vs
-    // not; lock handled vs not; lookup byte == key full 64-bit (sets result 1) vs != (incl.
-    // high-word key and byte != key).
-
-    v0_pair!(
-        old_is_key_down,
-        new_is_key_down,
-        ssx3_ee::s14::f_003f6838__generated,
-        a_usb_kb_is_key_down
-    );
-
-    #[test]
-    fn usb_kb_is_key_down_boundary() {
-        run(
-            old_is_key_down,
-            new_is_key_down,
-            0x003f_6838,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                fill(c, r, KB_DATA, 0x120);
-                let data = KB_DATA;
-                let index = (seed % 8) as u32;
-                let keycode = match seed % 5 {
-                    0 => 0u16,
-                    1 => 0x41,
-                    2 => 0xff,
-                    3 => 0x100,
-                    _ => (0x30 + (seed % 10)) as u16,
-                };
-                c.bus.write16(data + USB_KB_DATA_KEYS + index * 2, keycode);
-                c.bus
-                    .write32(data + USB_KB_DATA_MKEY, 0xff & seed.wrapping_mul(0x9e37));
-                c.bus.write32(data + USB_KB_DATA_LED, 7 & seed);
-                let key: u64 = match seed % 7 {
-                    0 => 0,
-                    1 => 0x41,
-                    2 => 0xff,
-                    3 => 0x100,
-                    4 => 0x0000_0001_0000_0041,
-                    5 => u64::MAX,
-                    _ => (seed % 256) as u64,
-                };
-                let layout: u32 = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => 3,
-                };
-                let handled_mod: u64 = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    3 => 0,
-                    4 => u64::MAX,
-                    _ => 0,
-                };
-                set64(c, CFG_HANDLED_MOD, handled_mod);
-                let down_mod: u64 = match seed % 4 {
-                    0 => 0,
-                    1 => 2,
-                    2 => 0xffff_ffff_8000_0000,
-                    _ => 3,
-                };
-                set64(c, CFG_DOWN_MOD, down_mod);
-                let handled_led: u64 = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    _ => 0,
-                };
-                set64(c, CFG_HANDLED_LED, handled_led);
-                let down_led: u64 = match seed % 3 {
-                    0 => 0,
-                    1 => 4,
-                    _ => 0x8000_0001,
-                };
-                set64(c, CFG_DOWN_LED, down_led);
-                let lookup_ch = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x41,
-                    2 => 0xff,
-                    _ => seed % 256,
-                };
-                set32(c, CFG_LOOKUP_CHAR, lookup_ch);
-                c.g[A0][0] = sx(data);
-                c.g[A1][0] = sx(layout);
-                c.g[A2][0] = sx(index);
-                c.g[A3][0] = key;
-            },
-        );
-    }
-
     // --- UsbKb_TranslateKey. -------------------------------------------------------------------
     // Branches: index shift into the key-code array; both calls receive the same pair pointer,
     // data, arrangement and key code; return value is the gp-relative pair pointer.
@@ -2725,5 +2556,144 @@ mod tests {
                 c.g[A3][0] = 0;
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod keyboard_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::login_fakes::*;
+    use crate::ssx3_ee::s14;
+
+    /// The longest directory that leaves room for `USBKB.IRX`, and for `USBD.IRX`.
+    const LONGEST: usize = 0xff - 9;
+
+    fn load_modules(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let length = [1, 0x20, LONGEST, 0, LONGEST + 1, 0x300][seed as usize / 6];
+        let dir = text(c, 0, &letters(length));
+        let with = text(c, 1, &b"maxkbd=2"[..seed as usize % 3 * 4]);
+        let mut words = [pointer(r, dir), pointer(r, with)];
+        let first = [0, 0, u64::MAX, 7, 1 << 31, 0][seed as usize % 6];
+        let second = [0, 1 << 63, 0, 9, 0, 0x7fff_ffff][seed as usize % 6];
+        s.answers(SCE_SIF_LOAD_MODULE, &[first, second]);
+        if seed == 6 {
+            words[1] = 0;
+        }
+        if matches!(seed, 7 | 8) {
+            words[0] = 0;
+            words[1] *= u64::from(seed - 7);
+        }
+        args(c, &words);
+    }
+
+    fn load_row(seeds: u32) -> Row {
+        const LOAD: u32 = SCE_SIF_LOAD_MODULE;
+        Row {
+            entry: 0x003f_5da8,
+            old: s14::f_003f5da8__generated,
+            table: TYPED,
+            seeds,
+            fixture: load_modules,
+            exits: &[
+                (&[], Some(0)),
+                (&[], Some(u64::MAX)),
+                (&[LOAD], Some(u64::MAX)),
+                (&[LOAD, LOAD], Some(0)),
+                (&[LOAD, LOAD], Some(u64::MAX)),
+            ],
+        }
+    }
+
+    #[test]
+    fn usb_kb_load_modules_boundary() {
+        check(load_row(24));
+    }
+
+    #[test]
+    fn a_long_module_path_is_cut() {
+        for seed in [24, 27, 30, 33] {
+            let (outcome, _) = alone(load_row(36), seed);
+            for call in &outcome.calls {
+                let mut path = letters([LONGEST + 1, 0x300][(seed as usize - 24) / 6]);
+                path.extend(if call.words[1] == 0 {
+                    &b"USBD.IRX"[..]
+                } else {
+                    b"USBKB.IRX"
+                });
+                path.truncate(0xff);
+                assert_eq!(call.lent[0], path);
+            }
+            assert_eq!(outcome.calls.len(), 2);
+        }
+    }
+
+    const DATA_AT: u32 = OBJECT;
+    /// Every modifier, every lock, neighbours of both, and characters.
+    const KEYS: [u64; 22] = [
+        0x10,
+        0x11,
+        0x12,
+        0x5b,
+        0x5c,
+        0xa0,
+        0xa1,
+        0xa2,
+        0xa3,
+        0xa4,
+        0xa5,
+        0x90,
+        0x14,
+        0x91,
+        0x0f,
+        0x13,
+        0x5a,
+        0x9f,
+        0xa6,
+        0x92,
+        0x1_0000_0010,
+        0x1_0000_0014,
+    ];
+
+    fn is_key_down(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let shape = seed / 22;
+        let bits = [0, 0xffff_ffff, r.next_u32()][shape as usize % 3];
+        c.bus.write32(DATA_AT + USB_KB_DATA_MKEY, bits);
+        c.bus.write32(DATA_AT + USB_KB_DATA_LED, bits);
+        let index = r.next_u32() % 8;
+        let usage = pick(r, &[4, 0x1d, 0x28, 0x59, 0x5a, 0x61, 0x62, 0x58, 0]);
+        c.bus.write16(DATA_AT + USB_KB_DATA_KEYS + 2 * index, usage);
+        // The table entry that the layout's lookup finds.
+        let char = r.next_u32() as u8;
+        c.bus.write8(SPARE + 1, char);
+        s.always(USB_KB_GET_KEYPAD_ENTRY, sx(SPARE));
+        let layout = [0, 1, 1 << 32][seed as usize % 3];
+        let mut key = KEYS[seed as usize % 22];
+        if shape >= 3 {
+            let at = USB_KB_KEY_TABLE + 2 * u32::from(usage) + 1;
+            let listed = c.bus.read8(at);
+            key = u64::from(if layout != 0 { char } else { listed });
+            key |= [0, 0, 1 << 32][shape as usize % 3];
+        }
+        args(c, &[pointer(r, DATA_AT), layout, u64::from(index), key]);
+    }
+
+    #[test]
+    fn usb_kb_is_key_down_boundary() {
+        check(Row {
+            entry: 0x003f_6838,
+            old: s14::f_003f6838__generated,
+            table: TYPED,
+            seeds: 198,
+            fixture: is_key_down,
+            exits: &[
+                (&[], Some(0)),
+                (&[], Some(1)),
+                (&[], Some(2)),
+                (&[], Some(4)),
+                (&[USB_KB_GET_KEYPAD_ENTRY], Some(0)),
+                (&[USB_KB_GET_KEYPAD_ENTRY], Some(1)),
+            ],
+        });
     }
 }

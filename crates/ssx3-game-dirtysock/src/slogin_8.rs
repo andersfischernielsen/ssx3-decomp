@@ -1,5 +1,5 @@
 //! `slogin_8` (dirtysock): the record store's close, read, count, record-size, info, set-icon,
-//! free-block and block-size entry points, plus the held write/poll/alloc-block bodies
+//! free-block and block-size entry points, write, poll and block-allocation functions
 //! (`docs/plans/single-loop.md`, cluster n21, list `list-n21-dirtysock-slogin-8`).
 //!
 //! The store state block (`*(gp+0x2a30)`) and the directory/record buffers stay in guest RAM at
@@ -7,30 +7,12 @@
 //! every other function stay `call_lanes` by address so the call logs match the generated twins'
 //! (same-unit and same-file functions included).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by typed code; the old bodies stay installed in `ssx3-game`):
-//!
-//! - `SLoginStore_Write` (0x003fc548): its `0x70`-byte frame's word at `frame+0` is handed as `a2`
-//!   to the legacy `SLoginStore_Hash` (0x003fbb50), which writes a pointer to the hash result
-//!   object there (through the hash interface's final method); typed code reads `lw(frame+0)`
-//!   and dereferences `+4` for the CRC word. Frontier: type `SLoginStore_Hash` (0x003fbb50) and
-//!   its hash interface `Final` method, or return the CRC word through a typed API.
-//! - `SLoginStore_Poll` (0x003fca40): its `0x50`-byte frame's word at `frame+0` is passed as `a0`
-//!   to the legacy `SLoginStore_HashDirectory` (0x003fbbe0), which writes the 4-byte directory
-//!   hash there; typed code reads `lw(frame+0)`, stores it into the state hash word or passes it
-//!   as `a0` to legacy `memcmp` (0x00415fc8). Frontier: type `SLoginStore_HashDirectory` with an
-//!   owned hash result (itself blocked on `SLoginStore_Hash`).
-//! - `SLoginStore_AllocBlock` (0x003fce10): its `0x60`-byte frame's words at `frame+0` and
-//!   `frame+4` are outputs of the legacy `SLoginStore_GetAlignment` (0x003fb858); typed code reads
-//!   `lw(frame+0)` and passes it as `a2` to `TibExtMemAlloc` (0x00266728). Frontier: type
-//!   `SLoginStore_GetAlignment` (returning its alignment/flag pair natively).
-//!
 //! The installed `SLoginStore_FreeBlock` calls `SLoginStore_GetAlignment` with the same
 //! `0x10`-byte local scratch (typed code fills `4`/`1` and lends it to that one call) but does not
 //! read it back; it omits the old dead `a3` load of the alignment word (the callee ignores it).
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers (apart from the scratch frames of the held functions and `FreeBlock`), event
+//! registers (apart from the scratch frame of `FreeBlock`), event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due), and stale argument lanes for callees that ignore them. Kernel
 //! services: none.
@@ -38,6 +20,8 @@
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::slogin_7::{directory_checksum, store_digest, ALIGNMENT_FIRST};
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -50,7 +34,6 @@ const SLOGIN_STORE_HASH_DIRECTORY: u32 = 0x003f_bbe0;
 const SLOGIN_MC_START_CLOSE: u32 = 0x003f_9b38;
 const SLOGIN_STORE_MAP_MC_ERROR: u32 = 0x003f_b810;
 const SLOGIN_STORE_FIND_RECORD: u32 = 0x003f_ba20;
-const SLOGIN_STORE_HASH: u32 = 0x003f_bb50;
 const SLOGIN_STORE_ADD_RECORD: u32 = 0x003f_bad0;
 const SLOGIN_STORE_SET_RECORD_CRC: u32 = 0x003f_ba78;
 const SLOGIN_MC_START_SEEK: u32 = 0x003f_9c48;
@@ -72,7 +55,6 @@ const SLOGIN_STORE_VERIFY_RECORD: u32 = 0x003f_bfe0;
 const SLOGIN_STORE_SEEK_TO_START: u32 = 0x003f_bdb8;
 const SLOGIN_STORE_READ_DIR_HEADER: u32 = 0x003f_bdf0;
 const SLOGIN_STORE_LOAD_DIR_ENTRY: u32 = 0x003f_be40;
-const LIBC_MEMCMP: u32 = 0x0041_5fc8;
 const SLOGIN_MC_GET_FILE_STATE: u32 = 0x003f_95e8;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -95,6 +77,29 @@ const ST_DATA_END: u32 = 0x98;
 const ST_RECORDS: u32 = 0x9c;
 const ST_SEEK_OFFSET: u32 = 0xa4;
 const ST_CREATED: u32 = 0xa8;
+
+/// Values of `ST_OPERATION`.
+const OP_CREATE: u64 = 1;
+const OP_OPEN: u64 = 4;
+/// As `OP_OPEN`, for a directory that was open before: it must not have changed.
+const OP_CHECK: u64 = 5;
+const OP_WRITE: u64 = 6;
+const OP_READ: u64 = 8;
+
+/// Values of `ST_STEP`: what the card is doing.
+const STEP_OPEN: u64 = 4;
+const STEP_SEEK: u64 = 5;
+const STEP_WRITE: u64 = 6;
+const STEP_READ_ENTRY: u64 = 7;
+const STEP_REWIND: u64 = 9;
+const STEP_READ: u64 = 0xa;
+
+/// What a poll stores at `status`.
+const BUSY: u64 = 1;
+const DONE: u64 = 2;
+
+/// The answer for a record of another size.
+const WRONG_SIZE: u64 = 0x6e;
 
 /// Directory header copy length (`dir..dir+0x60` plus the hash word at `+0x60`).
 const HEADER_BYTES: u32 = 0x60;
@@ -121,15 +126,6 @@ fn gp_state(c: &mut Cpu) -> u32 {
 fn gp_state_word(c: &mut Cpu) -> u64 {
     let slot = (c.g[GP][0] as u32).wrapping_add(STATE_GP);
     c.lw(slot)
-}
-
-/// Little-endian 4-byte load at any alignment (the old `lwl`/`lwr` pair).
-fn rd32u(c: &mut Cpu, a: u32) -> u32 {
-    let mut v = 0u32;
-    for i in 0..4u32 {
-        v |= (c.bus.read8(a.wrapping_add(i)) as u32) << (8 * i);
-    }
-    v
 }
 
 /// Little-endian 4-byte store at any alignment (the old `swl`/`swr` pair).
@@ -263,13 +259,9 @@ pub fn slogin_store_close(c: &mut Cpu, dir: u64) -> R<u64> {
     call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [result, 0, 0, 0])
 }
 
-// --- SLoginStore_Write (0x003fc548), held under Rule 4. ---------------------------------------
-
-/// `int SLoginStore_Write(Directory* dir, uint kind, uint occurrence, void* buffer, uint size)`
-/// (0x3fc548): copy the directory header, mark operations 6/5, remember the record buffer/size/
-/// kind, find or add the record, hash the payload, update the directory and its hash, then seek
-/// to the record. Held under Rule 4 (the legacy `SLoginStore_Hash` out-record at `frame+0`).
-#[allow(dead_code)]
+/// `int SLoginStore_Write(const void* dir, int kind, int occurrence, void* buffer, int size)`
+/// (0x3fc548): start writing a record: update the directory in the state block, a new entry
+/// included, and seek to the record. The poll does the rest.
 pub fn slogin_store_write(
     c: &mut Cpu,
     dir: u64,
@@ -278,60 +270,44 @@ pub fn slogin_store_write(
     buffer: u64,
     size: u64,
 ) -> R<u64> {
-    with_stack(c, 0x70, |c, base| {
-        let dir32 = dir as u32;
-        let state_w = gp_state_word(c);
-        let state = state_w as u32;
-        c.sw(base, 0);
-        c.sw(state.wrapping_add(ST_OPERATION), 6);
-        c.sw(state.wrapping_add(ST_STEP), 5);
-        let aligned = ((dir32 | state) & 7) == 0;
-        copy_header(c, dir32, state, aligned, 0x003fc600, 0x003fc5a4);
-        let state2 = gp_state(c);
-        c.sw(state2.wrapping_add(ST_RECORD_SIZE), size);
-        c.sw(state2.wrapping_add(ST_RECORD_BUFFER), buffer);
-        c.sw(state2.wrapping_add(ST_RECORD_KIND), kind);
-        let found = call_lanes(c, SLOGIN_STORE_FIND_RECORD, [kind, occurrence, 0, 0])?;
-        let state3 = gp_state(c);
-        let rec_size = c.lw(state3.wrapping_add(ST_RECORD_SIZE));
-        let rec_buf = c.lw(state3.wrapping_add(ST_RECORD_BUFFER));
-        let hash_res = call_lanes(
-            c,
-            SLOGIN_STORE_HASH,
-            [rec_buf, rec_size, sx(base) as u64, 0],
-        )?;
-        if hash_res != 0 {
-            return Ok(hash_res);
-        }
-        let desc = c.lw(base) as u32;
-        let crc_ptr = c.lw(desc.wrapping_add(4)) as u32;
-        let crc = rd32u(c, crc_ptr);
-        let state4 = gp_state(c);
-        wr32u(c, state4.wrapping_add(ST_RECORD_CRC), crc);
-        let state5 = gp_state(c);
-        let dir_hash_slot = sx(dir32.wrapping_add(ST_DIR_HASH)) as u64;
-        if found == 0 {
-            let state6 = gp_state(c);
-            let rec_size2 = c.lw(state6.wrapping_add(ST_RECORD_SIZE));
-            let crc_addr = sx(state6.wrapping_add(ST_RECORD_CRC)) as u64;
-            let data_end = c.lw(state6.wrapping_add(ST_DATA_END));
-            call_lanes(c, SLOGIN_STORE_ADD_RECORD, [kind, rec_size2, crc_addr, 0])?;
-            call_lanes(c, SLOGIN_STORE_HASH_DIRECTORY, [dir_hash_slot, 0, 0, 0])?;
-            let seek_res = call_lanes(c, SLOGIN_MC_START_SEEK, [dir, data_end, 0, 0])?;
-            call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [seek_res, 0, 0, 0])
+    const FRAME: u32 = 0x70;
+    request_frame(c, FRAME, |c, sp| {
+        let from = dir as u32;
+        let state = gp_state(c);
+        c.sw(state.wrapping_add(ST_OPERATION), OP_WRITE);
+        c.sw(state.wrapping_add(ST_STEP), STEP_SEEK);
+        let aligned = ((from | state) & 7) == 0;
+        copy_header(c, from, state, aligned, 0x003f_c600, 0x003f_c5a4);
+        let state = gp_state(c);
+        c.sw(state.wrapping_add(ST_RECORD_SIZE), size);
+        c.sw(state.wrapping_add(ST_RECORD_BUFFER), buffer);
+        c.sw(state.wrapping_add(ST_RECORD_KIND), kind);
+        let entry = call_wide(c, SLOGIN_STORE_FIND_RECORD, [kind, occurrence])?;
+        let state = gp_state(c);
+        let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
+        let buffer = c.lw(state.wrapping_add(ST_RECORD_BUFFER));
+        let checksum = match store_digest(c, buffer, size, sp)? {
+            Ok(digest) => digest.word(c),
+            Err(error) => return Ok(error),
+        };
+        let state = gp_state(c);
+        let kept = state.wrapping_add(ST_RECORD_CRC);
+        wr32u(c, kept, checksum);
+        let offset = if entry == 0 {
+            let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
+            let end = c.lw(state.wrapping_add(ST_DATA_END));
+            call_wide(c, SLOGIN_STORE_ADD_RECORD, [kind, size, sx(kept)])?;
+            end
         } else {
-            let found32 = found as u32;
-            let offset = c.lw(found32.wrapping_add(ENTRY_OFFSET));
-            let crc_addr = sx(state5.wrapping_add(ST_RECORD_CRC)) as u64;
-            call_lanes(
-                c,
-                SLOGIN_STORE_SET_RECORD_CRC,
-                [kind, occurrence, crc_addr, 0],
-            )?;
-            call_lanes(c, SLOGIN_STORE_HASH_DIRECTORY, [dir_hash_slot, 0, 0, 0])?;
-            let seek_res = call_lanes(c, SLOGIN_MC_START_SEEK, [dir, offset, 0, 0])?;
-            call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [seek_res, 0, 0, 0])
-        }
+            let offset = c.lw((entry as u32).wrapping_add(ENTRY_OFFSET));
+            let args = [kind, occurrence, sx(kept)];
+            call_wide(c, SLOGIN_STORE_SET_RECORD_CRC, args)?;
+            offset
+        };
+        let dir_hash = sx(from.wrapping_add(ST_DIR_HASH));
+        call_wide(c, SLOGIN_STORE_HASH_DIRECTORY, [dir_hash])?;
+        let error = call_wide(c, SLOGIN_MC_START_SEEK, [dir, offset, 0])?;
+        map_mc_error(c, error)
     })
 }
 
@@ -467,243 +443,198 @@ pub fn slogin_store_get_info(c: &mut Cpu, out: u64) -> R<u64> {
     Ok(0)
 }
 
-// --- SLoginStore_Poll (0x003fca40), held under Rule 4. ----------------------------------------
-
-/// `int SLoginStore_Poll(int* status, int* detail)` (0x3fca40): poll the memory card and finish
-/// the store operation named by the state's operation/step words (write/read/decrypt/verify
-/// records, directory header/entries, hash compare). Held under Rule 4 (the legacy
-/// `SLoginStore_HashDirectory` out-record at `frame+0`).
-#[allow(dead_code)]
+/// `int SLoginStore_Poll(int* status, int* detail)` (0x3fca40): poll the card and, when it is
+/// done, take the operation's next step, which sets `status` back to 1. The end of the operation
+/// leaves 2 there.
 pub fn slogin_store_poll(c: &mut Cpu, status_ptr: u64, detail_ptr: u64) -> R<u64> {
-    with_stack(c, 0x50, |c, base| {
-        let init = call_lanes(c, SLOGIN_STORE_IS_INITIALIZED, [status_ptr, 0, 0, 0])?;
-        if init == 0 {
-            return Ok(2);
+    const FRAME: u32 = 0x50;
+    const ERR_NOT_INITIALIZED: u64 = 2;
+    const ERR_NULL: u64 = 4;
+    const ERR_LOST: u64 = 8;
+    request_frame(c, FRAME, |c, _| {
+        if call_wide(c, SLOGIN_STORE_IS_INITIALIZED, [])? == 0 {
+            return Ok(ERR_NOT_INITIALIZED);
         }
-        if status_ptr == 0 {
-            return Ok(4);
+        if status_ptr == 0 || detail_ptr == 0 {
+            return Ok(ERR_NULL);
         }
-        if detail_ptr == 0 {
-            return Ok(4);
+        let (status, detail) = (status_ptr as u32, detail_ptr as u32);
+        let card = call_wide(c, SLOGIN_MC_POLL, [status_ptr, detail_ptr])?;
+        if c.lw(status) == 0 && operation(c) != 0 {
+            return Ok(ERR_LOST);
         }
-        let status = status_ptr as u32;
-        let detail = detail_ptr as u32;
-        let card_result = call_lanes(c, SLOGIN_MC_POLL, [status_ptr, detail_ptr, 0, 0])?;
-        let mut status_val = c.lw(status);
-        if status_val == 0 {
+        let opens = matches!(operation(c), OP_OPEN | OP_CHECK);
+        if c.lw(status) != DONE || card != 0 && !opens {
+            return map_mc_error(c, card);
+        }
+        note_created(c);
+        if operation(c) == OP_WRITE {
+            if let Some(answer) = poll_write(c, status, detail, card)? {
+                return Ok(answer);
+            }
+        }
+        if operation(c) == OP_READ {
+            if let Some(answer) = poll_read(c, status, detail)? {
+                return Ok(answer);
+            }
+        }
+        if matches!(operation(c), OP_OPEN | OP_CHECK) {
+            return poll_directory(c, status, card);
+        }
+        if c.lw(status) == DONE {
             let state = gp_state(c);
-            let op = c.lw(state.wrapping_add(ST_OPERATION));
-            if op != 0 {
-                return Ok(8);
-            }
-            status_val = c.lw(status);
+            c.sw(state.wrapping_add(ST_STEP), 0);
+            c.sw(state.wrapping_add(ST_OPERATION), 0);
         }
-        if status_val != 2 {
-            return call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [card_result, 0, 0, 0]);
-        }
-        let state_addr = gp_state(c);
-        if card_result != 0 {
-            let op = c.lw(state_addr.wrapping_add(ST_OPERATION));
-            if op != 4 && op != 5 {
-                return call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [card_result, 0, 0, 0]);
-            }
-        }
-        // Operation 1 sets the flag byte on success; every operation but 4 clears it otherwise.
-        {
-            let op = c.lw(state_addr.wrapping_add(ST_OPERATION));
-            let mut clear_flag = true;
-            if op != 1 {
-                let _ = gp_state(c);
-            } else {
-                if card_result == 0 {
-                    c.sb(state_addr.wrapping_add(ST_CREATED), 1u64);
-                }
-                let state = gp_state(c);
-                let op_again = c.lw(state.wrapping_add(ST_OPERATION));
-                let _ = gp_state(c);
-                if op_again == op {
-                    clear_flag = false;
-                }
-            }
-            if clear_flag {
-                let state = gp_state(c);
-                let op_now = c.lw(state.wrapping_add(ST_OPERATION));
-                if op_now != 4 {
-                    c.sb(state.wrapping_add(ST_CREATED), 0u64);
-                }
-            }
-        }
-        // Operation 6: write the record (step 5), or check the read record's size and decrypt it.
-        let state_op6 = gp_state(c);
-        let op_a1 = c.lw(state_op6.wrapping_add(ST_OPERATION));
-        let _ = gp_state(c);
-        let state_for_op8: u32;
-        if op_a1 != 6 {
-            state_for_op8 = gp_state(c);
-        } else {
-            let step = c.lw(state_op6.wrapping_add(ST_STEP));
-            if step == 5 {
-                c.sw(status, 1);
-                let r = call_lanes(c, SLOGIN_STORE_WRITE_RECORD, [0, 0, 0, 0])?;
-                return Ok(r);
-            }
-            if step != op_a1 {
-                state_for_op8 = gp_state(c);
-            } else {
-                let buffer = c.lw(state_op6.wrapping_add(ST_RECORD_BUFFER));
-                let header = call_lanes(c, SLOGIN_STORE_GET_BLOCK_HEADER, [buffer, 0, 0, 0])?;
-                call_lanes(c, SLOGIN_STORE_WRITE_SENTINEL, [header, 0, 0, 0])?;
-                let state = gp_state(c);
-                let rec_size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
-                let calc = call_lanes(c, SLOGIN_STORE_CALC_ALLOC_SIZE, [rec_size, 2, 0, 0])?;
-                let detail_val = c.lw(detail);
-                if calc != detail_val {
-                    return Ok(0x6e);
-                }
-                let state = gp_state(c);
-                let rec_size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
-                c.sw(detail, rec_size);
-                let state = gp_state(c);
-                let buffer = c.lw(state.wrapping_add(ST_RECORD_BUFFER));
-                let rec_size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
-                let dec = call_lanes(c, SLOGIN_STORE_DECRYPT, [buffer, rec_size, 0, 0])?;
-                if dec != 0 {
-                    return call_lanes(c, SLOGIN_STORE_MAP_CIPHER_ERROR, [dec, 0, 0, 0]);
-                }
-                if card_result != 0 {
-                    state_for_op8 = gp_state(c);
-                } else {
-                    let state = gp_state(c);
-                    call_lanes(
-                        c,
-                        SLOGIN_STORE_HASH_DIRECTORY,
-                        [sx(state.wrapping_add(ST_DIR_HASH)) as u64, 0, 0, 0],
-                    )?;
-                    state_for_op8 = gp_state(c);
-                }
-            }
-        }
-        // Operation 8: read the record (step 5), or check its size and verify it (step 10).
-        let state_p = state_for_op8;
-        let op8 = c.lw(state_p.wrapping_add(ST_OPERATION));
-        let op_after: u32;
-        if op8 != 8 {
-            op_after = c.lw(state_p.wrapping_add(ST_OPERATION)) as u32;
-        } else {
-            let step = c.lw(state_p.wrapping_add(ST_STEP));
-            if step == 5 {
-                c.sw(status, 1);
-                let r = call_lanes(c, SLOGIN_STORE_READ_RECORD, [0, 0, 0, 0])?;
-                return Ok(r);
-            }
-            if step != 0xa {
-                op_after = c.lw(state_p.wrapping_add(ST_OPERATION)) as u32;
-            } else {
-                let buffer = c.lw(state_p.wrapping_add(ST_RECORD_BUFFER));
-                let block_header = call_lanes(c, SLOGIN_STORE_GET_BLOCK_HEADER, [buffer, 0, 0, 0])?;
-                let state = gp_state(c);
-                let rec_size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
-                let calc = call_lanes(c, SLOGIN_STORE_CALC_ALLOC_SIZE, [rec_size, 1, 0, 0])?;
-                let detail_val = c.lw(detail);
-                let result;
-                if calc != detail_val {
-                    result = 0x6e;
-                } else {
-                    let state = gp_state(c);
-                    let rec_size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
-                    c.sw(detail, rec_size);
-                    result = call_lanes(c, SLOGIN_STORE_VERIFY_RECORD, [0, 0, 0, 0])?;
-                }
-                call_lanes(c, SLOGIN_STORE_WRITE_SENTINEL, [block_header, 0, 0, 0])?;
-                return Ok(result);
-            }
-        }
-        let sub = sx(op_after.wrapping_sub(4));
-        let directory_op = sub < 2;
-        if !directory_op {
-            let st = c.lw(status);
-            if st == 2 {
-                c.sw(state_p.wrapping_add(ST_STEP), 0);
-                c.sw(state_p.wrapping_add(ST_OPERATION), 0);
-            }
-            return call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [card_result, 0, 0, 0]);
-        }
-        let step = c.lw(state_p.wrapping_add(ST_STEP));
-        if step == 4 {
-            if card_result != 0 {
-                c.sb(state_p.wrapping_add(ST_CREATED), 0u64);
-                return call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [card_result, 0, 0, 0]);
-            }
-            call_lanes(c, SLOGIN_MC_GET_FILE_STATE, [sx(state_p) as u64, 0, 0, 0])?;
-            c.sw(status, 1);
-            let r = call_lanes(c, SLOGIN_STORE_SEEK_TO_START, [0, 0, 0, 0])?;
-            return Ok(r);
-        }
-        if step == 9 {
-            if card_result != 0 {
-                c.sb(state_p.wrapping_add(ST_CREATED), 0u64);
-                return call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [card_result, 0, 0, 0]);
-            }
-            let flag = c.lbu(state_p.wrapping_add(ST_CREATED));
-            if flag != 0 {
-                c.sb(state_p.wrapping_add(ST_CREATED), 0u64);
-                c.sw(status, 2);
-                return Ok(0);
-            }
-            c.sb(state_p.wrapping_add(ST_CREATED), 0u64);
-            c.sw(status, 1);
-            let r = call_lanes(c, SLOGIN_STORE_READ_DIR_HEADER, [0, 0, 0, 0])?;
-            return Ok(r);
-        }
-        if step == 7 {
-            let status_to_write: u64;
-            if card_result == 0 {
-                let capacity = c.lw(state_p.wrapping_add(ST_RECORD_CAPACITY));
-                let count = c.lw(state_p.wrapping_add(ST_RECORD_COUNT));
-                if count != capacity {
-                    status_to_write = 1;
-                    c.sw(status, status_to_write);
-                    let r = call_lanes(c, SLOGIN_STORE_LOAD_DIR_ENTRY, [0, 0, 0, 0])?;
-                    return Ok(r);
-                }
-                status_to_write = 2;
-            } else if card_result == 0xa {
-                status_to_write = 2;
-            } else {
-                c.sb(state_p.wrapping_add(ST_CREATED), 0u64);
-                return call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [card_result, 0, 0, 0]);
-            }
-            c.sw(status, status_to_write);
-            let state = gp_state(c);
-            let dir_buffer = c.lw(state.wrapping_add(ST_DIR_BUFFER));
-            call_lanes(c, SLOGIN_STORE_WRITE_SENTINEL, [dir_buffer, 0, 0, 0])?;
-            call_lanes(c, SLOGIN_STORE_HASH_DIRECTORY, [sx(base) as u64, 0, 0, 0])?;
-            let state = gp_state(c);
-            let op = c.lw(state.wrapping_add(ST_OPERATION));
-            let hash = c.lw(base);
-            if op != 5 {
-                c.sw(state.wrapping_add(ST_DIR_HASH), hash);
-                return Ok(0);
-            }
-            let cmp = call_lanes(
-                c,
-                LIBC_MEMCMP,
-                [
-                    sx(base) as u64,
-                    sx(state.wrapping_add(ST_DIR_HASH)) as u64,
-                    4,
-                    0,
-                ],
-            )?;
-            return Ok(if cmp == 0 { 0 } else { 9 });
-        }
-        if card_result != 0 {
-            return call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [card_result, 0, 0, 0]);
-        }
-        c.sw(status, 1);
-        let r = call_lanes(c, SLOGIN_STORE_READ_DIR_HEADER, [0, 0, 0, 0])?;
-        Ok(r)
+        map_mc_error(c, card)
     })
+}
+
+fn operation(c: &mut Cpu) -> u64 {
+    let state = gp_state(c);
+    c.lw(state.wrapping_add(ST_OPERATION))
+}
+
+fn map_mc_error(c: &mut Cpu, error: u64) -> R<u64> {
+    call_wide(c, SLOGIN_STORE_MAP_MC_ERROR, [error])
+}
+
+/// Remember that the directory is new, until it has been opened once.
+fn note_created(c: &mut Cpu) {
+    let state = gp_state(c);
+    match operation(c) {
+        OP_CREATE => c.sb(state.wrapping_add(ST_CREATED), 1),
+        OP_OPEN => {}
+        _ => c.sb(state.wrapping_add(ST_CREATED), 0),
+    }
+}
+
+/// [`slogin_store_poll`] for a write: start it after the seek; afterwards check the size and
+/// decrypt the caller's buffer again. `None` when the operation is over.
+fn poll_write(c: &mut Cpu, status: u32, detail: u32, card: u64) -> R<Option<u64>> {
+    const FORMAT: u64 = 2;
+    let state = gp_state(c);
+    let step = c.lw(state.wrapping_add(ST_STEP));
+    if step == STEP_SEEK {
+        c.sw(status, BUSY);
+        return Ok(Some(call_wide(c, SLOGIN_STORE_WRITE_RECORD, [])?));
+    }
+    if step != STEP_WRITE {
+        return Ok(None);
+    }
+    let buffer = c.lw(state.wrapping_add(ST_RECORD_BUFFER));
+    let header = call_wide(c, SLOGIN_STORE_GET_BLOCK_HEADER, [buffer, 0])?;
+    call_wide(c, SLOGIN_STORE_WRITE_SENTINEL, [header])?;
+    if !take_record_size(c, detail, FORMAT)? {
+        return Ok(Some(WRONG_SIZE));
+    }
+    let state = gp_state(c);
+    let buffer = c.lw(state.wrapping_add(ST_RECORD_BUFFER));
+    let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
+    let error = call_wide(c, SLOGIN_STORE_DECRYPT, [buffer, size])?;
+    if error != 0 {
+        return Ok(Some(call_wide(c, SLOGIN_STORE_MAP_CIPHER_ERROR, [error])?));
+    }
+    if card == 0 {
+        let hash = sx(gp_state(c).wrapping_add(ST_DIR_HASH));
+        call_wide(c, SLOGIN_STORE_HASH_DIRECTORY, [hash])?;
+    }
+    Ok(None)
+}
+
+/// [`slogin_store_poll`] for a read: start it after the seek; afterwards check the record. `None`
+/// in another step.
+fn poll_read(c: &mut Cpu, status: u32, detail: u32) -> R<Option<u64>> {
+    const FORMAT: u64 = 1;
+    let state = gp_state(c);
+    let step = c.lw(state.wrapping_add(ST_STEP));
+    if step == STEP_SEEK {
+        c.sw(status, BUSY);
+        return Ok(Some(call_wide(c, SLOGIN_STORE_READ_RECORD, [])?));
+    }
+    if step != STEP_READ {
+        return Ok(None);
+    }
+    let buffer = c.lw(state.wrapping_add(ST_RECORD_BUFFER));
+    let header = call_wide(c, SLOGIN_STORE_GET_BLOCK_HEADER, [buffer, 0])?;
+    let answer = if take_record_size(c, detail, FORMAT)? {
+        call_wide(c, SLOGIN_STORE_VERIFY_RECORD, [])?
+    } else {
+        WRONG_SIZE
+    };
+    call_wide(c, SLOGIN_STORE_WRITE_SENTINEL, [header])?;
+    Ok(Some(answer))
+}
+
+/// Whether the card moved as many bytes as the record's block has. If so, `detail` becomes the
+/// record's size.
+fn take_record_size(c: &mut Cpu, detail: u32, format: u64) -> R<bool> {
+    let state = gp_state(c);
+    let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
+    let block = call_wide(c, SLOGIN_STORE_CALC_ALLOC_SIZE, [size, format])?;
+    if block != c.lw(detail) {
+        return Ok(false);
+    }
+    let state = gp_state(c);
+    let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
+    c.sw(detail, size);
+    Ok(true)
+}
+
+/// [`slogin_store_poll`] for an open or a check: go to the start of the file, then read one entry
+/// header after the other. The last one, or the end of the file, ends the operation.
+fn poll_directory(c: &mut Cpu, status: u32, card: u64) -> R<u64> {
+    const END_OF_FILE: u64 = 0xa;
+    const ERR_CHANGED: u64 = 9;
+    let state = gp_state(c);
+    let step = c.lw(state.wrapping_add(ST_STEP));
+    let ends = step == STEP_READ_ENTRY && card == END_OF_FILE;
+    if card != 0 && !ends {
+        if matches!(step, STEP_OPEN | STEP_REWIND | STEP_READ_ENTRY) {
+            c.sb(state.wrapping_add(ST_CREATED), 0);
+        }
+        return map_mc_error(c, card);
+    }
+    match step {
+        STEP_OPEN => {
+            call_wide(c, SLOGIN_MC_GET_FILE_STATE, [sx(state)])?;
+            c.sw(status, BUSY);
+            call_wide(c, SLOGIN_STORE_SEEK_TO_START, [])
+        }
+        STEP_REWIND => {
+            let created = c.lbu(state.wrapping_add(ST_CREATED)) != 0;
+            c.sb(state.wrapping_add(ST_CREATED), 0);
+            if created {
+                c.sw(status, DONE);
+                return Ok(0);
+            }
+            c.sw(status, BUSY);
+            call_wide(c, SLOGIN_STORE_READ_DIR_HEADER, [])
+        }
+        STEP_READ_ENTRY => {
+            let capacity = c.lw(state.wrapping_add(ST_RECORD_CAPACITY));
+            if !ends && c.lw(state.wrapping_add(ST_RECORD_COUNT)) != capacity {
+                c.sw(status, BUSY);
+                return call_wide(c, SLOGIN_STORE_LOAD_DIR_ENTRY, []);
+            }
+            c.sw(status, DONE);
+            let buffer = c.lw(state.wrapping_add(ST_DIR_BUFFER));
+            call_wide(c, SLOGIN_STORE_WRITE_SENTINEL, [buffer])?;
+            let (checksum, _) = directory_checksum(c)?;
+            let state = gp_state(c);
+            let kept = state.wrapping_add(ST_DIR_HASH);
+            if c.lw(state.wrapping_add(ST_OPERATION)) != OP_CHECK {
+                c.sw(kept, checksum as u64);
+                return Ok(0);
+            }
+            let same = c.lw(kept) as u32 == checksum;
+            Ok(if same { 0 } else { ERR_CHANGED })
+        }
+        _ => {
+            c.sw(status, BUSY);
+            call_wide(c, SLOGIN_STORE_READ_DIR_HEADER, [])
+        }
+    }
 }
 
 // --- SLoginStore_SetIconSys (0x003fcdc8). ------------------------------------------------------
@@ -719,13 +650,8 @@ pub fn slogin_store_set_icon_sys(c: &mut Cpu, icon: u64) -> R<u64> {
     call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [code, 0, 0, 0])
 }
 
-// --- SLoginStore_AllocBlock (0x003fce10), held under Rule 4. ----------------------------------
-
-/// `int SLoginStore_AllocBlock(void** out, Heap* heap, uint payload_bytes, int format)`
-/// (0x3fce10): allocate a zeroed block, stamp the 12-byte sentinel at its start and store the
-/// payload pointer (`block + 12`) in `*out`. Held under Rule 4 (`SLoginStore_GetAlignment`'s
-/// out-record at `frame+0`).
-#[allow(dead_code)]
+/// `int SLoginStore_AllocBlock(void** out, void* heap, int size, int format)` (0x3fce10): a
+/// cleared block for `size` bytes behind a marked header; `*out` is after the header.
 pub fn slogin_store_alloc_block(
     c: &mut Cpu,
     out: u64,
@@ -733,35 +659,25 @@ pub fn slogin_store_alloc_block(
     payload_bytes: u64,
     format: u64,
 ) -> R<u64> {
-    with_stack(c, 0x10, |c, base| {
-        c.sw(base, 4);
-        c.sw(base.wrapping_add(4), 1);
-        call_lanes(
-            c,
-            SLOGIN_STORE_GET_ALIGNMENT,
-            [format, sx(base) as u64, sx(base | 4) as u64, 0],
-        )?;
-        let calc = call_lanes(
-            c,
-            SLOGIN_STORE_CALC_ALLOC_SIZE,
-            [payload_bytes, format, 0, 0],
-        )?;
+    const FRAME: u32 = 0x60;
+    const ERR_NULL: u64 = 4;
+    const ERR_NO_MEMORY: u64 = 6;
+    request_frame(c, FRAME, |c, _| {
+        let size = call_wide(c, SLOGIN_STORE_CALC_ALLOC_SIZE, [payload_bytes, format])?;
         if out == 0 {
-            return Ok(4);
+            return Ok(ERR_NULL);
         }
-        let align = c.lw(base);
-        let alloc = call_lanes(c, TIB_EXT_MEM_ALLOC, [heap, calc, align, 0])?;
-        c.sw(out as u32, alloc);
-        if alloc == 0 {
-            return Ok(6);
+        let block = call_wide(c, TIB_EXT_MEM_ALLOC, [heap, size, ALIGNMENT_FIRST as u64])?;
+        c.sw(out as u32, block);
+        if block == 0 {
+            return Ok(ERR_NO_MEMORY);
         }
-        call_lanes(c, LIBC_MEMSET, [alloc, 0, calc, 0])?;
+        call_wide(c, LIBC_MEMSET, [block, 0, size])?;
         let block = c.lw(out as u32) as u32;
         wr64u(c, block, BLOCK_MAGIC_QWORD);
         wr32u(c, block.wrapping_add(8), BLOCK_MAGIC_WORD);
-        let current = c.lw(out as u32) as u32;
-        let payload = sx(current.wrapping_add(BLOCK_HEADER_BYTES));
-        c.sw(out as u32, payload);
+        let block = c.lw(out as u32) as u32;
+        c.sw(out as u32, sx(block.wrapping_add(BLOCK_HEADER_BYTES)));
         Ok(0)
     })
 }
@@ -837,8 +753,6 @@ fn a_slogin_store_close(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `SLoginStore_Write` (Rule 4); used by the boundary test only.
-#[allow(dead_code)]
 fn a_slogin_store_write(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = slogin_store_write(
@@ -883,8 +797,6 @@ fn a_slogin_store_get_info(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `SLoginStore_Poll` (Rule 4); used by the boundary test only.
-#[allow(dead_code)]
 fn a_slogin_store_poll(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = slogin_store_poll(c, arg64(c, 0), arg64(c, 1));
@@ -897,8 +809,6 @@ fn a_slogin_store_set_icon_sys(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `SLoginStore_AllocBlock` (Rule 4); used by the boundary test only.
-#[allow(dead_code)]
 fn a_slogin_store_alloc_block(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = slogin_store_alloc_block(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
@@ -918,12 +828,9 @@ fn a_slogin_store_get_block_size(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `SLoginStore_Write` (0x003fc548), `SLoginStore_Poll` (0x003fca40) and
-/// `SLoginStore_AllocBlock` (0x003fce10) are held out under Rule 4 (legacy callee out-records in
-/// their private guest frames; see the module header); their old bodies stay installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_c4e8, a_slogin_store_close, "SLoginStore_Close"),
+    (0x003f_c548, a_slogin_store_write, "SLoginStore_Write"),
     (0x003f_c708, a_slogin_store_read, "SLoginStore_Read"),
     (
         0x003f_c850,
@@ -936,10 +843,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SLoginStore_GetRecordSize",
     ),
     (0x003f_c990, a_slogin_store_get_info, "SLoginStore_GetInfo"),
+    (0x003f_ca40, a_slogin_store_poll, "SLoginStore_Poll"),
     (
         0x003f_cdc8,
         a_slogin_store_set_icon_sys,
         "SLoginStore_SetIconSys",
+    ),
+    (
+        0x003f_ce10,
+        a_slogin_store_alloc_block,
+        "SLoginStore_AllocBlock",
     ),
     (
         0x003f_cf00,
@@ -1005,9 +918,6 @@ mod tests {
     const OUT_BUF: u32 = DATA + 0x18000;
     const DESC_BUF: u32 = DATA + 0x19000;
     const WORD_BUF: u32 = DATA + 0x19020;
-    const POLL_STATUS: u32 = DATA + 0x19030;
-    const POLL_DETAIL: u32 = DATA + 0x19034;
-    const BLOCK_BUF: u32 = DATA + 0x1a000;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1020,12 +930,6 @@ mod tests {
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);
         c.pc = c.g[RA][0] as u32;
-    }
-
-    fn write_magic_bytes(c: &mut Cpu) {
-        for (i, b) in b"TAG SENTINEL".iter().enumerate() {
-            c.bus.write8(0x0049_7550 + i as u32, *b);
-        }
     }
 
     fn defaults(c: &mut Cpu) {
@@ -1592,370 +1496,222 @@ mod tests {
             },
         );
     }
+}
 
-    // --- SLoginStore_Write (held under Rule 4). ------------------------------------------------
-    // Branches: aligned/unaligned header copies; hash error early return; record found (Update/
-    // SetRecordCrc path) vs absent (AddRecord path); directory rehash and seek mapped; the hash
-    // fake fills the stack out slot with a descriptor pointer whose CRC word is written unaligned
-    // into the state.
+#[cfg(all(test, feature = "ee-reference"))]
+mod store_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::login_fakes::*;
+    use crate::slogin_7::checksum_tests::checksum;
+    use crate::ssx3_ee::s15;
 
-    wrapped_pair!(
-        old_write,
-        new_write,
-        ssx3_ee::s15::f_003fc548__generated,
-        a_slogin_store_write
-    );
+    const RESET: u32 = CHECKSUM_RESET;
+    const UPDATE: u32 = CHECKSUM_UPDATE;
+    const FINAL: u32 = CHECKSUM_FINAL;
+    const HASH_DIRECTORY: u32 = SLOGIN_STORE_HASH_DIRECTORY;
+    const MAP: u32 = SLOGIN_STORE_MAP_MC_ERROR;
+
+    fn write(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const ENTRY: u32 = SPARE + 0x20;
+        // The caller's directory and the store's own at each alignment that the copy tells apart.
+        let (state, dir) = [
+            (STORE, OTHER),
+            (STORE, OTHER + 4),
+            (STORE + 4, OTHER),
+            (STORE + 4, OTHER + 4),
+        ][seed as usize % 4];
+        c.bus.write32(crate::difftest::GAME_GP + STATE_GP, state);
+        c.bus.write32(state + 0x70, CHECKSUM);
+        let found = [ENTRY, 0][seed as usize / 4 % 2];
+        s.always(SLOGIN_STORE_FIND_RECORD, sx(found));
+        checksum(c, s, seed / 8 % 9, r.next_u32());
+        dirty_stack(c);
+        let mut words = [0; 8];
+        words.fill_with(|| rand64(r));
+        words[0] = pointer(r, dir);
+        args(c, &words);
+    }
 
     #[test]
     fn slogin_store_write_boundary() {
-        run(old_write, new_write, 0x003f_c548, 120, &|c, r, seed| {
-            let dir = DIR_BUF + 4 * ((seed / 2) % 2);
-            let state = STATE_BUF + 4 * (seed % 2);
-            fill(c, r, DIR_BUF, 0x70 / 4);
-            fill(c, r, STATE_BUF, 0x100 / 4);
-            fill(c, r, RECORD_BUF, 0x10 / 4);
-            put32(c, GAME_GP + STATE_GP, state);
-            put32(c, RECORD_BUF + ENTRY_OFFSET, r.next_u32());
-            put32(c, DESC_BUF + 4, WORD_BUF);
-            put32(c, WORD_BUF, r.next_u32());
-            put32(c, CFG + CFG_DESC, DESC_BUF);
-            put32(c, CFG + CFG_HDIR, r.next_u32());
-            let hash_err = if seed % 7 == 0 {
-                match seed % 3 {
-                    0 => 1,
-                    1 => 0xffff_ffff,
-                    _ => r.next_u32() | 1,
-                }
-            } else {
-                0
-            };
-            put32(c, CFG + CFG_HASH, hash_err);
-            let found = if seed % 3 == 0 { 0 } else { RECORD_BUF };
-            put32(c, CFG + CFG_FIND, found);
-            let seek = match seed % 6 {
-                0 => 0,
-                1 => 0xffff_ffff,
-                _ => r.next_u32(),
-            };
-            put32(c, CFG + CFG_SEEK, seek);
-            put32(c, STATE_BUF + ST_DATA_END, r.next_u32());
-            let kind = r.next_u32();
-            let occurrence = r.next_u32();
-            let buffer = r.next_u32() & !3;
-            let size = r.next_u32();
-            c.g[A0][0] = sx(dir);
-            c.g[A1][0] = sx(kind);
-            c.g[A2][0] = sx(occurrence);
-            c.g[A3][0] = sx(buffer);
-            c.g[T0][0] = sx(size);
-            c.g[T1][0] = 0;
-            c.g[T2][0] = 0;
-            c.g[T3][0] = 0;
+        const FIND: u32 = SLOGIN_STORE_FIND_RECORD;
+        const ADD: u32 = SLOGIN_STORE_ADD_RECORD;
+        const SET: u32 = SLOGIN_STORE_SET_RECORD_CRC;
+        const SEEK: u32 = SLOGIN_MC_START_SEEK;
+        const MAP_HASH: u32 = 0x003f_b840;
+        check(Row {
+            entry: 0x003f_c548,
+            old: s15::f_003fc548__generated,
+            table: TYPED,
+            seeds: 144,
+            fixture: write,
+            exits: &[
+                (&[FIND, RESET, MAP_HASH], None),
+                (&[FIND, RESET, UPDATE, MAP_HASH], None),
+                (&[FIND, RESET, UPDATE, FINAL, MAP_HASH], None),
+                (
+                    &[FIND, RESET, UPDATE, FINAL, ADD, HASH_DIRECTORY, SEEK, MAP],
+                    None,
+                ),
+                (
+                    &[FIND, RESET, UPDATE, FINAL, SET, HASH_DIRECTORY, SEEK, MAP],
+                    None,
+                ),
+                (&[FIND, RESET, UPDATE, ADD, HASH_DIRECTORY, SEEK, MAP], None),
+            ],
         });
     }
 
-    // --- SLoginStore_AllocBlock (held under Rule 4). -------------------------------------------
-    // Branches: null out (returns 4 after the alignment/size calls); allocation failure (stores 0
-    // in *out, returns 6); allocation success (zero via fake memset, 12-byte sentinel stamped from
-    // the old frame's .rodata copy, payload pointer stored in *out, returns 0). The alignment fake
-    // fills frame+0/frame+4 and the typed body reads back frame+0 for TibExtMemAlloc's a2.
-
-    wrapped_pair!(
-        old_alloc_block,
-        new_alloc_block,
-        ssx3_ee::s15::f_003fce10__generated,
-        a_slogin_store_alloc_block
-    );
+    fn alloc_block(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const OUT: u32 = SPARE;
+        s.always(SLOGIN_STORE_CALC_ALLOC_SIZE, sx(r.next_u32()));
+        // The block at each alignment.
+        let block = [OBJECT, OBJECT + 1, OBJECT + 4, 0, 0][seed as usize % 5];
+        let block = if seed % 5 == 4 {
+            0x1_0000_0000
+        } else {
+            pointer(r, block)
+        };
+        s.always(TIB_EXT_MEM_ALLOC, if seed % 5 == 3 { 0 } else { block });
+        dirty_stack(c);
+        let out = [pointer(r, OUT), 0][usize::from(seed == 20)];
+        args(c, &[out, rand64(r), rand64(r), u64::from(seed % 7)]);
+    }
 
     #[test]
     fn slogin_store_alloc_block_boundary() {
-        run(
-            old_alloc_block,
-            new_alloc_block,
-            0x003f_ce10,
-            120,
-            &|c, r, seed| {
-                write_magic_bytes(c);
-                fill(c, r, BLOCK_BUF, 0x100 / 4);
-                put32(c, CFG + CFG_ALIGN_A, if seed % 2 == 0 { 4 } else { 8 });
-                put32(c, CFG + CFG_ALIGN_B, 1);
-                put32(c, CFG + CFG_CALC, 0x40 + 0x10 * (seed % 4));
-                let alloc = if seed % 5 == 0 { 0 } else { BLOCK_BUF };
-                put32(c, CFG + CFG_ALLOC, alloc);
-                let out = if seed % 7 == 0 { 0 } else { OUT_BUF };
-                if out != 0 {
-                    put32(c, OUT_BUF, r.next_u32());
-                }
-                let heap = DATA + 0x1b000;
-                let bytes = r.next_u32() | 1;
-                let format = (seed % 7) as u32;
-                c.g[A0][0] = sx(out);
-                c.g[A1][0] = sx(heap);
-                c.g[A2][0] = sx(bytes);
-                c.g[A3][0] = sx(format);
-            },
-        );
+        const SIZE: u32 = SLOGIN_STORE_CALC_ALLOC_SIZE;
+        check(Row {
+            entry: 0x003f_ce10,
+            old: s15::f_003fce10__generated,
+            table: TYPED,
+            seeds: 21,
+            fixture: alloc_block,
+            exits: &[
+                (&[SIZE], Some(4)),
+                (&[SIZE, TIB_EXT_MEM_ALLOC], Some(6)),
+                (&[SIZE, TIB_EXT_MEM_ALLOC, LIBC_MEMSET], Some(0)),
+            ],
+        });
     }
 
-    // --- SLoginStore_Poll (held under Rule 4). -------------------------------------------------
-    // Branches: uninitialised (2); null status (4); null detail (4); status 0 with busy store (8)
-    // and idle store (map); status != 2 (map); status 2 with card error and operation not 4/5
-    // (map); operation 1 flag set/kept; operation 6 step 5 write, step 6 decrypt success/size
-    // mismatch/cipher error, other step; operation 8 step 5 read, step 10 verify success/size
-    // mismatch, other step; operations 4/5 step 4 (card ok seek, card error), step 9 (flag set
-    // finish, flag clear header, card error), step 7 (more entry, hash store, card 10 no more,
-    // hash verify equal/different, card error), any other step (ok header, card error). The
-    // directory hash fake writes into the frame stack slot; the typed body reads it back.
+    const STATUS: u32 = SPARE;
+    const DETAIL: u32 = SPARE + 4;
+    const STEPS: u32 = 7;
+    const SHAPES: u32 = 12;
 
-    wrapped_pair!(
-        old_poll,
-        new_poll,
-        ssx3_ee::s15::f_003fca40__generated,
-        a_slogin_store_poll
-    );
+    fn poll(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let operation = [6, 8, 4, 5, 1, 2, 0][seed as usize / STEPS as usize % 7];
+        c.bus.write32(STORE + ST_OPERATION, operation);
+        let step = [5, 6, 0xa, 4, 9, 7, 0][seed as usize % STEPS as usize];
+        c.bus.write32(STORE + ST_STEP, step);
+        let shape = seed as usize / 49 % SHAPES as usize;
+        // The card is done without an error, in most of the cases.
+        let status = [2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 1, 0x8000_0002][shape];
+        let card = [0, 0, 0, 0, 3, 0xa, 0, 0xa, 0x1_0000_0000, 3, 5, 0][shape];
+        s.always(SLOGIN_MC_POLL, card);
+        let moved = r.next_u32();
+        s.effect(SLOGIN_MC_POLL, move |c, _| {
+            let [status_at, detail] = [A0, A1].map(|r| c.g[r][0] as u32);
+            c.bus.write32(status_at, status);
+            c.bus.write32(detail, moved);
+        });
+        s.always(
+            SLOGIN_STORE_CALC_ALLOC_SIZE,
+            sx(moved ^ u32::from(shape == 1)),
+        );
+        s.always(SLOGIN_STORE_DECRYPT, [0, 0, 5, 0x1_0000_0000][shape % 4]);
+        c.bus.write8(STORE + ST_CREATED, u8::from(shape % 2 == 1));
+        c.bus.write32(STORE + ST_RECORD_CAPACITY, 4);
+        let count = [4, 4, 4, 3, 0, 5, 4, 0, 1, 4, 4, 4][shape];
+        c.bus.write32(STORE + ST_RECORD_COUNT, count);
+        // The directory's checksum: the game's own or another one; the one from before, or not.
+        let value = r.next_u32();
+        checksum(c, s, 6 + u32::from(shape == 2), value);
+        let empty = c.bus.read32(STORE + ST_RECORD_COUNT) == 0;
+        let same = if empty { 0 } else { value };
+        c.bus
+            .write32(STORE + ST_DIR_HASH, same ^ [0, 0x100_0000, 1][shape % 3]);
+        s.always(SLOGIN_STORE_IS_INITIALIZED, 1);
+        clear_stack(c);
+        args(c, &[pointer(r, STATUS), pointer(r, DETAIL)]);
+        match seed.checked_sub(49 * SHAPES) {
+            Some(0) => s.always(SLOGIN_STORE_IS_INITIALIZED, 0),
+            Some(1) => c.g[A0][0] = 0,
+            Some(2) => c.g[A1][0] = 0,
+            Some(_) => s.always(SLOGIN_STORE_IS_INITIALIZED, 1 << 32),
+            None => {}
+        }
+    }
 
     #[test]
     fn slogin_store_poll_boundary() {
-        run(old_poll, new_poll, 0x003f_ca40, 280, &|c, r, seed| {
-            // 30 deterministic scenarios plus random variations in the same categories.
-            let scenario = seed % 30;
-            fill(c, r, STATE_BUF, 0x100 / 4);
-            fill(c, r, PAYLOAD_BUF, 0x100 / 4);
-            put32(c, GAME_GP + STATE_GP, STATE_BUF);
-            put32(c, STATE_BUF + ST_RECORD_BUFFER, PAYLOAD_BUF);
-            put32(c, STATE_BUF + ST_DIR_BUFFER, DATA + 0x1b000);
-            put32(c, STATE_BUF + ST_RECORD_SIZE, 0x40);
-            put32(c, STATE_BUF + ST_RECORD_CAPACITY, 4);
-            put32(c, STATE_BUF + ST_RECORD_COUNT, 4);
-            put32(c, STATE_BUF + ST_CREATED, 0);
-            put32(c, CFG + CFG_HDIR, r.next_u32());
-            put32(c, CFG + CFG_POLL_DETAIL, 0x40);
-            put32(c, CFG + CFG_CALC, 0x40);
-            put32(c, CFG + CFG_DECRYPT, 0);
-            put32(c, CFG + CFG_VERIFY, 0);
-            put32(c, CFG + CFG_MEMCMP, 0);
-            let mut status_ptr = POLL_STATUS;
-            let mut detail_ptr = POLL_DETAIL;
-            put32(c, POLL_STATUS, 0);
-            put32(c, POLL_DETAIL, 0x40);
-            match scenario {
-                0 => put32(c, CFG + CFG_INIT, 0),
-                1 => {
-                    put32(c, POLL_STATUS, 0);
-                    status_ptr = 0;
-                }
-                2 => detail_ptr = 0,
-                3 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 6);
-                    put32(c, CFG + CFG_POLL_CARD, 3);
-                }
-                4 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 1);
-                    put32(c, CFG + CFG_POLL_CARD, 3);
-                }
-                5 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 0);
-                    put32(c, CFG + CFG_POLL_CARD, 2);
-                }
-                6 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 3);
-                    put32(c, STATE_BUF + ST_OPERATION, 2);
-                }
-                7 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 4);
-                    put32(c, CFG + CFG_SEEK, 0x44);
-                }
-                8 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 3);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 4);
-                    put32(c, STATE_BUF + ST_CREATED, 1);
-                }
-                9 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 0);
-                    put32(c, CFG + CFG_READDIR, 0x55);
-                }
-                10 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 3);
-                    put32(c, STATE_BUF + ST_OPERATION, 5);
-                    put32(c, STATE_BUF + ST_STEP, 0);
-                }
-                11 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 9);
-                    put32(c, STATE_BUF + ST_CREATED, 1);
-                }
-                12 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 9);
-                    put32(c, STATE_BUF + ST_CREATED, 0);
-                    put32(c, CFG + CFG_READDIR, 0x56);
-                }
-                13 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 3);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 9);
-                    put32(c, STATE_BUF + ST_CREATED, 1);
-                }
-                14 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 7);
-                    put32(c, STATE_BUF + ST_RECORD_CAPACITY, 4);
-                    put32(c, STATE_BUF + ST_RECORD_COUNT, 1);
-                    put32(c, CFG + CFG_LOAD, 0x33);
-                }
-                15 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 7);
-                    put32(c, STATE_BUF + ST_RECORD_CAPACITY, 4);
-                    put32(c, STATE_BUF + ST_RECORD_COUNT, 4);
-                    put32(c, STATE_BUF + ST_DIR_HASH, 0xaaaa_bbbb);
-                }
-                16 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0xa);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 7);
-                    put32(c, STATE_BUF + ST_RECORD_CAPACITY, 4);
-                    put32(c, STATE_BUF + ST_RECORD_COUNT, 4);
-                    put32(c, STATE_BUF + ST_DIR_HASH, 0xcccc_dddd);
-                }
-                17 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 3);
-                    put32(c, STATE_BUF + ST_OPERATION, 4);
-                    put32(c, STATE_BUF + ST_STEP, 7);
-                    put32(c, STATE_BUF + ST_CREATED, 1);
-                }
-                18 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 5);
-                    put32(c, STATE_BUF + ST_STEP, 7);
-                    put32(c, STATE_BUF + ST_RECORD_CAPACITY, 4);
-                    put32(c, STATE_BUF + ST_RECORD_COUNT, 4);
-                    put32(c, CFG + CFG_MEMCMP, 0);
-                }
-                19 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 5);
-                    put32(c, STATE_BUF + ST_STEP, 7);
-                    put32(c, STATE_BUF + ST_RECORD_CAPACITY, 4);
-                    put32(c, STATE_BUF + ST_RECORD_COUNT, 4);
-                    put32(c, CFG + CFG_MEMCMP, 1);
-                }
-                20 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 6);
-                    put32(c, STATE_BUF + ST_STEP, 5);
-                    put32(c, CFG + CFG_WRITE_REC, 0x77);
-                }
-                21 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 6);
-                    put32(c, STATE_BUF + ST_STEP, 6);
-                    put32(c, CFG + CFG_POLL_DETAIL, 0x40);
-                    put32(c, CFG + CFG_CALC, 0x40);
-                    put32(c, CFG + CFG_DECRYPT, 0);
-                    put32(c, STATE_BUF + ST_RECORD_SIZE, 0x80);
-                }
-                22 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 6);
-                    put32(c, STATE_BUF + ST_STEP, 6);
-                    put32(c, CFG + CFG_POLL_DETAIL, 0x40);
-                    put32(c, CFG + CFG_CALC, 0x40);
-                    put32(c, CFG + CFG_DECRYPT, 5);
-                }
-                23 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 6);
-                    put32(c, STATE_BUF + ST_STEP, 6);
-                    put32(c, CFG + CFG_POLL_DETAIL, 0x40);
-                    put32(c, CFG + CFG_CALC, 0x50);
-                }
-                24 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 6);
-                    put32(c, STATE_BUF + ST_STEP, 4);
-                }
-                25 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 8);
-                    put32(c, STATE_BUF + ST_STEP, 5);
-                    put32(c, CFG + CFG_READ_REC, 0x88);
-                }
-                26 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 8);
-                    put32(c, STATE_BUF + ST_STEP, 10);
-                    put32(c, CFG + CFG_POLL_DETAIL, 0x40);
-                    put32(c, CFG + CFG_CALC, 0x40);
-                    put32(c, CFG + CFG_VERIFY, 7);
-                    put32(c, STATE_BUF + ST_RECORD_SIZE, 0x90);
-                }
-                27 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 8);
-                    put32(c, STATE_BUF + ST_STEP, 10);
-                    put32(c, CFG + CFG_POLL_DETAIL, 0x40);
-                    put32(c, CFG + CFG_CALC, 0x50);
-                }
-                28 => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(c, CFG + CFG_POLL_CARD, 0);
-                    put32(c, STATE_BUF + ST_OPERATION, 8);
-                    put32(c, STATE_BUF + ST_STEP, 9);
-                }
-                _ => {
-                    put32(c, CFG + CFG_POLL_STATUS, 2);
-                    put32(
-                        c,
-                        CFG + CFG_POLL_CARD,
-                        if (seed / 30) % 2 == 0 {
-                            0
-                        } else {
-                            r.next_u32() % 3 + 1
-                        },
-                    );
-                    put32(c, STATE_BUF + ST_OPERATION, 1);
-                    put32(c, STATE_BUF + ST_STEP, 5);
-                    put32(c, STATE_BUF + ST_CREATED, 0);
-                }
-            }
-            c.g[A0][0] = sx(status_ptr);
-            c.g[A1][0] = sx(detail_ptr);
-            c.g[A2][0] = 0;
-            c.g[A3][0] = 0;
+        const INIT: u32 = SLOGIN_STORE_IS_INITIALIZED;
+        const POLL: u32 = SLOGIN_MC_POLL;
+        const HEADER: u32 = SLOGIN_STORE_GET_BLOCK_HEADER;
+        const SENTINEL: u32 = SLOGIN_STORE_WRITE_SENTINEL;
+        const SIZE: u32 = SLOGIN_STORE_CALC_ALLOC_SIZE;
+        const DECRYPT: u32 = SLOGIN_STORE_DECRYPT;
+        const VERIFY: u32 = SLOGIN_STORE_VERIFY_RECORD;
+        check(Row {
+            entry: 0x003f_ca40,
+            old: s15::f_003fca40__generated,
+            table: TYPED,
+            seeds: 49 * SHAPES + 4,
+            fixture: poll,
+            exits: &[
+                (&[INIT], Some(2)),
+                (&[INIT], Some(4)),
+                (&[INIT, POLL], Some(8)),
+                (&[INIT, POLL, MAP], None),
+                (&[INIT, POLL, SLOGIN_STORE_WRITE_RECORD], None),
+                (&[INIT, POLL, SLOGIN_STORE_READ_RECORD], None),
+                (&[INIT, POLL, HEADER, SENTINEL, SIZE], Some(0x6e)),
+                (&[INIT, POLL, HEADER, SIZE, SENTINEL], Some(0x6e)),
+                (&[INIT, POLL, HEADER, SIZE, VERIFY, SENTINEL], None),
+                (
+                    &[
+                        INIT,
+                        POLL,
+                        HEADER,
+                        SENTINEL,
+                        SIZE,
+                        DECRYPT,
+                        SLOGIN_STORE_MAP_CIPHER_ERROR,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        INIT,
+                        POLL,
+                        HEADER,
+                        SENTINEL,
+                        SIZE,
+                        DECRYPT,
+                        HASH_DIRECTORY,
+                        MAP,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        INIT,
+                        POLL,
+                        SLOGIN_MC_GET_FILE_STATE,
+                        SLOGIN_STORE_SEEK_TO_START,
+                    ],
+                    None,
+                ),
+                (&[INIT, POLL], Some(0)),
+                (&[INIT, POLL, SLOGIN_STORE_READ_DIR_HEADER], None),
+                (&[INIT, POLL, SLOGIN_STORE_LOAD_DIR_ENTRY], None),
+                (&[INIT, POLL, SENTINEL], Some(0)),
+                (&[INIT, POLL, SENTINEL, RESET, UPDATE], Some(0)),
+                (&[INIT, POLL, SENTINEL, RESET, UPDATE, FINAL], Some(0)),
+                (&[INIT, POLL, SENTINEL, RESET, UPDATE, FINAL], Some(9)),
+            ],
         });
     }
 }

@@ -41,6 +41,10 @@ pub mod lobbyutil_4;
 pub mod lobbyutil_5;
 pub mod lobbyutil_6;
 #[cfg(all(test, feature = "ee-reference"))]
+mod login_card;
+#[cfg(all(test, feature = "ee-reference"))]
+mod login_fakes;
+#[cfg(all(test, feature = "ee-reference"))]
 mod row_fakes;
 pub mod slogin;
 pub mod slogin_10;

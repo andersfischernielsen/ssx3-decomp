@@ -8,12 +8,8 @@
 //! 64-bit lanes the old bodies forward are preserved in [`call_lanes`].
 //!
 //! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed across calls; the old bodies stay installed):
+//! passed across calls; the old body stays installed):
 //!
-//! - `cSharedLoginMan_McDeletePath` (0x00266240): its `0x90`-byte frame holds the `0x80`-byte path
-//!   buffer at `sp+0x10`, written by legacy `strcpy` (0x004166f4) and then passed to the legacy
-//!   card error reporter (0x002c6ce0); the `0x10`-byte port-slot record at `sp+0` is filled by the
-//!   legacy `SLoginMc_GetPortSlot` (0x003fa1d0) and never read back.
 //! - `ChatEvent_Clone` (0x002680a8): its `0x60`-byte frame holds two `0x10`-byte `C_BX_String`
 //!   temporaries at `sp+0` and `sp+0x10`, constructed by legacy `0x00317fe8`, then copied into the
 //!   new event by further `0x00317fe8` calls and destroyed by legacy `0x00318260`.
@@ -28,10 +24,13 @@
 //! functions).
 
 use crate::abi::{arg, arg64};
+use crate::buddyapi::guest_text;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::tags::write_text;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -162,22 +161,25 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 // --- Shared-login memory-card callbacks and requests. -----------------------------------------
 
-/// Held out of `TYPED` under Rule 4 (legacy `strcpy` writes the private stack path buffer and it
-/// is passed on to 0x002c6ce0; see the module header). Implemented and boundary-tested for the
-/// record.
-#[allow(dead_code)]
-pub fn cshared_login_man_mc_delete_path(c: &mut Cpu, name: u32, code: u32) -> R<()> {
-    with_stack(c, 0x90, |c, base| {
-        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[sx(code), sx(base)])?;
-        let buf = base.wrapping_add(0x10);
-        call_lanes(c, LIBC_STRCPY, &[sx(buf), sx(name)])?;
-        let card_at = gp(c, GP_CARD_MANAGER);
-        let card = c.lw(card_at);
-        call_lanes(c, PS2_MEMCARD_SET_STATE_ERROR, &[card, sx(buf)])?;
-        let state_at = gp(c, GP_LOGIN_STATE);
-        wr32(c, state_at, 0xd);
-        c.g[V0][0] = 0xd;
-        Ok(())
+/// `cSharedLoginMan_McDeletePath(const char* name, int code)` (0x00266240): have the card object
+/// delete the file `name`.
+pub fn cshared_login_man_mc_delete_path(c: &mut Cpu, name: u32, code: u64) -> R<u64> {
+    const FRAME: u32 = 0x90;
+    const PATH_AT: u32 = 0x10;
+    /// The original has no limit; a longer path is cut where its buffer ends.
+    const MAX_PATH: usize = 0x4f;
+    const STATE_DELETING: u64 = 0xd;
+    request_frame(c, FRAME, |c, sp| {
+        // Nobody reads the port and slot that this stores.
+        call_wide(c, SLOGIN_MC_GET_PORT_SLOT, [code, sx(sp)])?;
+        let mut path = guest_text(c, name);
+        path.truncate(MAX_PATH);
+        write_text(c, sp + PATH_AT, &path);
+        let card = c.lw(gp(c, GP_CARD_MANAGER));
+        call_wide(c, PS2_MEMCARD_SET_STATE_ERROR, [card, sx(sp + PATH_AT)])?;
+        let state = gp(c, GP_LOGIN_STATE);
+        c.sw(state, STATE_DELETING);
+        Ok(STATE_DELETING)
     })
 }
 
@@ -792,12 +794,10 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-/// Adapter of the held `cSharedLoginMan_McDeletePath` (Rule 4); boundary test only.
-#[allow(dead_code)]
 fn a_cshared_login_man_mc_delete_path(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = cshared_login_man_mc_delete_path(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    let r = cshared_login_man_mc_delete_path(c, arg(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
 }
 
 fn a_c_shared_login_man_mc_read(c: &mut Cpu) {
@@ -1004,9 +1004,14 @@ fn a_net_event_e2_dtor(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 ///
-/// Held out under Rule 4 (see the module header, the old bodies stay installed):
-/// `cSharedLoginMan_McDeletePath` (0x00266240) and `ChatEvent_Clone` (0x002680a8).
+/// Held out under Rule 4 (see the module header, the old body stays installed):
+/// `ChatEvent_Clone` (0x002680a8).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0026_6240,
+        a_cshared_login_man_mc_delete_path,
+        "cSharedLoginMan_McDeletePath",
+    ),
     (
         0x0026_6298,
         a_c_shared_login_man_mc_read,
@@ -1323,34 +1328,6 @@ mod tests {
             },
             fakes::kernel_map,
             &[],
-        );
-    }
-
-    // --- cSharedLoginMan_McDeletePath (held under Rule 4). -------------------------------------
-    // Branches: all three calls in straight-line order, with a null and a non-null card manager;
-    // the path buffer is the old frame's sp+0x10 and the state word becomes 0xd.
-
-    #[test]
-    fn cshared_login_man_mc_delete_path_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266240__generated,
-            a_cshared_login_man_mc_delete_path,
-            0x0026_6240,
-            12,
-            &|c, r, seed| {
-                fill(c, r, MC_NAME, 0x40 / 4);
-                c.bus.write8(MC_NAME.wrapping_add(0x3f), 0);
-                put32(
-                    c,
-                    GAME_GP + GP_CARD_MANAGER,
-                    if seed % 3 == 0 { 0 } else { MC_CARD },
-                );
-                put32(c, GAME_GP + GP_LOGIN_STATE, 0xdead_beef);
-                c.g[A0][0] = sx(MC_NAME);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
         );
     }
 
@@ -2482,5 +2459,48 @@ mod tests {
                 c.g[A3][0] = 0;
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod delete_path_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::login_fakes::*;
+    use crate::ssx3_ee::s07;
+
+    const LONGEST: usize = 0x4f;
+
+    fn delete_path(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        let length = [0, 1, 0x12, LONGEST, 0x50, 0x200][seed as usize];
+        let name = text(c, 0, &letters(length));
+        args(c, &[pointer(r, name), rand64(r)]);
+    }
+
+    fn row(seeds: u32) -> Row {
+        Row {
+            entry: 0x0026_6240,
+            old: s07::f_00266240__generated,
+            table: TYPED,
+            seeds,
+            fixture: delete_path,
+            exits: &[(
+                &[SLOGIN_MC_GET_PORT_SLOT, PS2_MEMCARD_SET_STATE_ERROR],
+                Some(0xd),
+            )],
+        }
+    }
+
+    #[test]
+    fn cshared_login_man_mc_delete_path_boundary() {
+        check(row(4));
+    }
+
+    #[test]
+    fn a_long_path_is_cut() {
+        for seed in [4, 5] {
+            let (outcome, _) = alone(row(6), seed);
+            assert_eq!(outcome.calls[1].lent, [letters(LONGEST)]);
+        }
     }
 }

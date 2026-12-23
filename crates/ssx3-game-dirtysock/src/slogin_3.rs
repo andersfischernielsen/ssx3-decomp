@@ -4,21 +4,10 @@
 //! `mcReq_current` (`gp+0x1ae8`) and `mcReq_driver` (`gp+0x1aec`) stay in guest RAM at their game
 //! addresses; their fields are reached through the named offsets below (`sMcReq` / `sMcDrv`).
 //! Calls to every other function stay `call_regs` calls by address (same-unit callees included)
-//! so the call logs match the old bodies' argument lanes. The two functions that hand a legacy
-//! callee's private stack scratch on to another call are held under Rule 4 (see below).
+//! so the call logs match the old bodies' argument lanes.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`):
-//! - `SLogin_SetupIconSys` (0x003f8258): its old `0x520`-byte frame holds the `0x40`-byte
-//!   `bgcolor` block at `sp+0x3d0`, zeroed by legacy `memset` (0x416210) and later read back
-//!   (together with the copied light tables at `sp+0x410..sp+0x480`) while the body assembles
-//!   the record; the `0x3c4`-byte `saveDesc.icon` at `sp+8` is zeroed by a second legacy
-//!   `memset`, has its title written by legacy `mcReq_asciiToSjis` (0x3fa380) at `sp+0xc8`, and
-//!   the assembled `sMcSaveParam` at `sp+0..sp+0x3d0` is passed (a0 = `sp`) to legacy
-//!   `saveRec_setSaveDescription` (0x3fcdc8), whose result goes to legacy
-//!   `slogin_mapSaveRecordError` (0x3f8178).
-//! - `SLoginMc_OpenStep` (0x003f8c38): its old `0xa0`-byte frame holds the 80-byte search
-//!   pattern at `sp+0`, written by legacy `mcReq_buildSearchPattern` (0x3fa7a0) and then passed as
-//!   the directory buffer to the card driver's `getDir` callback (slot `+0x04`).
+//! `SLogin_SetupIconSys` and `SLoginMc_OpenStep` build their records in Rust and lend them, in
+//! their frame, to the one call that reads them.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers,
 //! event back-edge delivery in the 60 Hz boundary fixtures (native code charges no cycles), and
@@ -27,6 +16,9 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::slogin_2::ICON_BYTES;
+use crate::slogin_5::{dir_path, sjis_text};
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -35,6 +27,10 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
+const NEXT_DEVICE_IN_MASK: u32 = 0x003f_85c0;
+const BUILD_FILE_PATHS: u32 = 0x003f_a818;
+const STORE_SET_ICON_SYS: u32 = 0x003f_cdc8;
+const MAP_STORE_ERROR: u32 = 0x003f_8178;
 const SET_ERROR: u32 = 0x003f_86f0;
 const GET_ERROR: u32 = 0x003f_8710;
 const ABORT_AT_FLUSH: u32 = 0x003f_8720;
@@ -61,6 +57,9 @@ const MC_EXPECTED: u32 = 0x70;
 const DRV_RELEASE_UNIT: u32 = 0x14;
 const DRV_CLOSE: u32 = 0x1c;
 const DRV_FLUSH: u32 = 0x38;
+
+/// Where [`slogin_mc_open_step`] goes back to for the next device.
+const OPEN_NEXT_DEVICE_HEAD: u32 = 0x003f_8d4c;
 
 /// The event back-edge addresses of the leaf loops.
 const FIRST_DEVICE_HEAD: u32 = 0x003f_8568;
@@ -470,6 +469,330 @@ pub fn slogin_mc_is_initialized(c: &mut Cpu) -> u32 {
     (c.lw(driver_at) != 0) as u32
 }
 
+// --- Card steps. -------------------------------------------------------------------------------
+
+/// The current request and the card driver, for the step functions. Both words are read again after
+/// every call, as in the original.
+pub(crate) mod card {
+    use super::*;
+
+    /// `sMcReq` fields for a step: its two file paths, the file or directory name and the direction
+    /// of the search for a device.
+    pub const PATH_A: u32 = 0x14;
+    pub const PATH_B: u32 = 0x34;
+    pub const NAME: u32 = 0x54;
+    pub const DIRECTION: u32 = 0x6c;
+
+    /// `sMcDrv`: the device mask, its functions, then the save: its icon, `icon.sys` and sizes.
+    pub const DEVICES: u32 = 0x0;
+    pub const FIND_DIR: u32 = 0x4;
+    pub const GET_FREE: u32 = 0x8;
+    pub const GET_ENTRIES: u32 = 0xc;
+    pub const GET_INFO: u32 = 0x10;
+    pub const FINISH: u32 = DRV_RELEASE_UNIT;
+    pub const OPEN: u32 = 0x18;
+    pub const CLOSE: u32 = DRV_CLOSE;
+    pub const MAKE_DIR: u32 = 0x20;
+    pub const DELETE: u32 = 0x24;
+    pub const DELETE_DIR: u32 = 0x28;
+    pub const WRITE: u32 = 0x30;
+    pub const FLUSH: u32 = DRV_FLUSH;
+    pub const GET_FOUND_NAME: u32 = 0x44;
+    pub const SAVE: u32 = 0x50;
+
+    /// Files in the save's directory: the icon and the browser's record.
+    pub const ICON_NAME: u32 = 0x0049_7410;
+    pub const ICON_SYS_NAME: u32 = 0x0049_7420;
+
+    /// Phases that all three operations have.
+    pub const PHASE_INFO: u64 = 1;
+    pub const PHASE_FIND_DIR: u64 = 2;
+    pub const PHASE_FINISH: u64 = 0x1a;
+
+    /// What a step stores at `out`: it waits for the driver, or it is over.
+    pub const WAITING: u64 = 1;
+    pub const OVER: u64 = 2;
+
+    /// Answers of the steps and of the driver.
+    pub const NO_CARD: u64 = 3;
+    pub const NOT_FOUND: u64 = 4;
+    pub const BAD_ANSWER: u64 = 0xa;
+    pub const BAD_STATE: u64 = 0x12;
+
+    pub fn request(c: &mut Cpu) -> u32 {
+        let at = gp(c, MC_REQ_CURRENT_GP);
+        c.lw(at) as u32
+    }
+
+    /// The word at this offset in the driver.
+    pub fn driver(c: &mut Cpu, offset: u32) -> u64 {
+        let at = gp(c, MC_REQ_DRIVER_GP);
+        let driver = c.lw(at) as u32;
+        c.lw(driver.wrapping_add(offset))
+    }
+
+    /// The address at this offset in the driver.
+    pub fn driver_at(c: &mut Cpu, offset: u32) -> u64 {
+        let at = gp(c, MC_REQ_DRIVER_GP);
+        let driver = c.lw(at) as u32;
+        sx(driver.wrapping_add(offset))
+    }
+
+    pub fn mode(c: &mut Cpu) -> u64 {
+        let request = request(c);
+        c.lw(request.wrapping_add(MC_OP))
+    }
+
+    pub fn phase(c: &mut Cpu) -> u64 {
+        let request = request(c);
+        c.lw(request.wrapping_add(MC_ST))
+    }
+
+    /// The number of the device in use.
+    pub fn device(c: &mut Cpu) -> u64 {
+        let request = request(c);
+        c.lw(request.wrapping_add(MC_SLOT))
+    }
+
+    /// The address of this field of the request.
+    pub fn field(c: &mut Cpu, offset: u32) -> u64 {
+        sx(request(c).wrapping_add(offset))
+    }
+
+    /// Enter `phase`, then have the driver do its work. The answer comes with the next poll.
+    pub fn start<const N: usize>(c: &mut Cpu, phase: u64, work: u32, args: [u64; N]) -> R<u64> {
+        let request = request(c);
+        c.sw(request.wrapping_add(MC_ST), phase);
+        let work = driver(c, work);
+        call_wide(c, work as u32, args)?;
+        Ok(0)
+    }
+
+    /// End the step with this answer.
+    pub fn over(c: &mut Cpu, out: u32, answer: u64) -> R<u64> {
+        c.sw(out, OVER);
+        Ok(answer)
+    }
+
+    /// End the step with the recorded error.
+    pub fn over_with_recorded(c: &mut Cpu, out: u32) -> R<u64> {
+        c.sw(out, OVER);
+        call_wide(c, GET_ERROR, [])
+    }
+
+    pub fn set_error(c: &mut Cpu, error: u64) -> R<()> {
+        call_wide(c, SET_ERROR, [error])?;
+        Ok(())
+    }
+
+    /// The recorded error.
+    pub fn recorded(c: &mut Cpu) -> R<u64> {
+        call_wide(c, GET_ERROR, [])
+    }
+
+    /// Record `error` and end the driver's work on the device.
+    pub fn fail(c: &mut Cpu, out: u64, error: u64) -> R<u64> {
+        set_error(c, error)?;
+        abort(c, out)
+    }
+
+    pub fn abort(c: &mut Cpu, out: u64) -> R<u64> {
+        let device = device(c);
+        call_wide(c, ABORT_AT_FINISH, [device, out])
+    }
+
+    /// As [`fail`], with a file to close first.
+    pub fn fail_and_close(c: &mut Cpu, out: u64, error: u64) -> R<u64> {
+        set_error(c, error)?;
+        let file = field(c, MC_PORT);
+        call_wide(c, ABORT_AT_CLOSE, [file, out])
+    }
+
+    /// As [`fail`], with a file to flush and close first.
+    pub fn fail_and_flush(c: &mut Cpu, out: u64, error: u64) -> R<u64> {
+        set_error(c, error)?;
+        let file = field(c, MC_PORT);
+        call_wide(c, ABORT_AT_FLUSH, [file, out])
+    }
+
+    pub fn finish(c: &mut Cpu) -> R<u64> {
+        let device = device(c);
+        start(c, PHASE_FINISH, FINISH, [device])
+    }
+
+    /// Keep the opened file's number.
+    pub fn keep_file(c: &mut Cpu, file: u64) {
+        let request = request(c);
+        c.sw(request.wrapping_add(MC_PORT), file);
+    }
+
+    pub fn open_file(c: &mut Cpu) -> u64 {
+        let request = request(c);
+        c.lw(request.wrapping_add(MC_PORT))
+    }
+
+    /// Look for the save's directory. `sp` has room for its path, which only the driver reads.
+    pub fn find_dir(c: &mut Cpu, sp: u32) -> R<u64> {
+        let name = field(c, NAME) as u32;
+        let path = dir_path(c, name);
+        for (at, byte) in (sp..).zip(path) {
+            c.sb(at, byte as u64);
+        }
+        let device = device(c);
+        start(c, PHASE_FIND_DIR, FIND_DIR, [sx(sp), device])
+    }
+
+    /// Build the paths of the save's directory and its data file from the save's name.
+    pub fn build_file_paths(c: &mut Cpu) -> R<()> {
+        let [a, b, name] = [PATH_A, PATH_B, NAME].map(|at| field(c, at));
+        let save = driver_at(c, SAVE);
+        call_wide(c, BUILD_FILE_PATHS, [a, b, save, name])?;
+        Ok(())
+    }
+
+    /// Go on to the next device of the mask, if there is one.
+    pub fn next_device(c: &mut Cpu) -> R<Option<u64>> {
+        const NONE: u64 = u64::MAX;
+        let mask = driver_at(c, DEVICES) as u32;
+        let mask = c.lhu(mask);
+        let direction = field(c, DIRECTION) as u32;
+        let direction = c.lw(direction);
+        let device = call_wide(c, NEXT_DEVICE_IN_MASK, [mask, direction])?;
+        let request = request(c);
+        c.sw(request.wrapping_add(MC_SLOT), device);
+        Ok((device != NONE).then_some(device))
+    }
+
+    /// Ask the driver about `device`.
+    pub fn start_device(c: &mut Cpu, device: u64) -> R<u64> {
+        start(c, PHASE_INFO, GET_INFO, [device])
+    }
+}
+
+/// `int SLoginMc_OpenStep(int result, int* out, const int* detail)` (0x3f8c38): one phase of
+/// opening the save on the first device that has it (mode 3) or on one device (mode 6). `result`
+/// and `detail` are the driver's answer to the last phase.
+pub fn slogin_mc_open_step(c: &mut Cpu, result: u64, out: u64, detail: u64) -> R<u64> {
+    use card::*;
+    const FRAME: u32 = 0xa0;
+    const OPEN_ANY: u64 = 3;
+    const OPEN_ONE: u64 = 6;
+    const PHASE_OPEN: u64 = 0x16;
+    const FOUND: u64 = 1;
+    const READ_WRITE: u64 = 3;
+    if out == 0 || detail == 0 || !matches!(mode(c), OPEN_ANY | OPEN_ONE) {
+        return Ok(BAD_STATE);
+    }
+    let at = out as u32;
+    c.sw(at, WAITING);
+    request_frame(c, FRAME, |c, sp| match phase(c) {
+        PHASE_INFO => match result {
+            0 => find_dir(c, sp),
+            NO_CARD if mode(c) == OPEN_ANY => match next_device(c)? {
+                Some(device) => start_device(c, device),
+                None => over(c, at, NO_CARD),
+            },
+            _ => over(c, at, result),
+        },
+        PHASE_FIND_DIR if result == 0 => match c.lw(detail as u32) {
+            FOUND => {
+                build_file_paths(c)?;
+                let [path, other] = [PATH_A, PATH_B].map(|at| field(c, at));
+                let device = device(c);
+                start(c, PHASE_OPEN, OPEN, [path, other, device, READ_WRITE])
+            }
+            0 => {
+                set_error(c, NOT_FOUND)?;
+                finish(c)
+            }
+            _ => over(c, at, BAD_ANSWER),
+        },
+        PHASE_OPEN if result == 0 => {
+            let file = c.lw(detail as u32);
+            keep_file(c, file);
+            over(c, at, if (file as i64) < 0 { BAD_ANSWER } else { 0 })
+        }
+        PHASE_FIND_DIR | PHASE_OPEN => fail(c, out, result),
+        PHASE_FINISH if result != 0 => over(c, at, result),
+        PHASE_FINISH => {
+            if mode(c) == OPEN_ANY {
+                if recorded(c)? == 0 {
+                    return over(c, at, 0);
+                }
+                if let Some(device) = next_device(c)? {
+                    if event_due(c) {
+                        deliver_event_here(c, OPEN_NEXT_DEVICE_HEAD);
+                    }
+                    return start_device(c, device);
+                }
+            }
+            over_with_recorded(c, at)
+        }
+        _ => over(c, at, BAD_STATE),
+    })
+}
+
+// --- Browser record. ---------------------------------------------------------------------------
+
+/// `int SLogin_SetupIconSys(const void* icon)` (0x3f8258): hand the store the save's icon and its
+/// `icon.sys`, the record that the console's browser reads.
+pub fn slogin_setup_icon_sys(c: &mut Cpu, icon: u64) -> R<u64> {
+    const FRAME: u32 = 0x520;
+    const NO_ICON: u64 = 7;
+    if icon == 0 {
+        return Ok(NO_ICON);
+    }
+    request_frame(c, FRAME, |c, sp| {
+        for (at, byte) in (sp..).zip(save_description(c, icon as u32)) {
+            c.sb(at, byte as u64);
+        }
+        let error = call_wide(c, STORE_SET_ICON_SYS, [sx(sp)])?;
+        call_wide(c, MAP_STORE_ERROR, [error])
+    })
+}
+
+/// The save's description: the icon, its size, `icon.sys` and the number of KiB for the icon.
+fn save_description(c: &mut Cpu, icon: u32) -> [u8; 0x3d0] {
+    /// `"PS2D"` and a NUL.
+    const MAGIC: u32 = 0x004a_4bd0;
+    /// Three light directions, three light colours and the ambient colour, each of four floats.
+    const LIGHTS: u32 = 0x0049_7320;
+    const LIGHTS_SIZE: u32 = 0x70;
+    const TITLE: u32 = 0x0049_7390;
+    const ICON_FILE: u32 = 0x0049_73a0;
+    const ICON_FILE_SIZE: u32 = 9;
+    const ICON_SYS: usize = 8;
+    /// Where the title's second line starts, in bytes.
+    const SECOND_LINE: u16 = 0x10;
+    const TRANSPARENCY: u32 = 0x60;
+    const BLUE: u32 = 0x80;
+    const ICON_KIB: u32 = 0x22;
+
+    let mut out = [0; 0x3d0];
+    let mut put = |at: usize, bytes: &[u8]| out[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0, &icon.to_le_bytes());
+    put(4, &(ICON_BYTES as u32).to_le_bytes());
+    put(0x3cc, &ICON_KIB.to_le_bytes());
+    // The rest is `icon.sys`.
+    put(ICON_SYS, &guest_bytes(c, MAGIC, 5));
+    put(ICON_SYS + 0x6, &SECOND_LINE.to_le_bytes());
+    put(ICON_SYS + 0xc, &TRANSPARENCY.to_le_bytes());
+    // Four background colours, the first two of them blue.
+    put(ICON_SYS + 0x18, &BLUE.to_le_bytes());
+    put(ICON_SYS + 0x28, &BLUE.to_le_bytes());
+    put(ICON_SYS + 0x50, &guest_bytes(c, LIGHTS, LIGHTS_SIZE));
+    put(ICON_SYS + 0xc0, &sjis_text(c, TITLE));
+    for icon_name in [0x104, 0x144, 0x184] {
+        let name = guest_bytes(c, ICON_FILE, ICON_FILE_SIZE);
+        put(ICON_SYS + icon_name, &name);
+    }
+    out
+}
+
+fn guest_bytes(c: &mut Cpu, at: u32, size: u32) -> Vec<u8> {
+    (at..at + size).map(|at| c.lbu(at) as u8).collect()
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
@@ -566,8 +889,21 @@ fn a_slogin_mc_is_initialized(c: &mut Cpu) {
     c.pc = c.g[RA][0] as u32;
 }
 
+fn a_slogin_setup_icon_sys(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = slogin_setup_icon_sys(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_slogin_mc_open_step(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = slogin_mc_open_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003f_8258, a_slogin_setup_icon_sys, "SLogin_SetupIconSys"),
     (
         0x003f_8550,
         a_slogin_mc_first_device_in_mask,
@@ -605,6 +941,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_slogin_mc_abort_at_finish,
         "SLoginMc_AbortAtFinish",
     ),
+    (0x003f_8c38, a_slogin_mc_open_step, "SLoginMc_OpenStep"),
     (0x003f_8ef8, a_slogin_mc_io_step, "SLoginMc_IoStep"),
     (0x003f_8ff0, a_slogin_mc_close_step, "SLoginMc_CloseStep"),
     (0x003f_9130, a_slogin_mc_abort_step, "SLoginMc_AbortStep"),
@@ -1726,5 +2063,120 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+pub(crate) mod step_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::login_fakes::{GET_ERROR, *};
+    use crate::ssx3_ee::s14;
+
+    const OUT: u32 = SPARE;
+    const DETAIL: u32 = SPARE + 0x10;
+    const INFO: u32 = DRIVER_CALL + card::GET_INFO;
+    const FIND_DIR: u32 = DRIVER_CALL + card::FIND_DIR;
+    const OPEN: u32 = DRIVER_CALL + card::OPEN;
+    const FINISH: u32 = DRIVER_CALL + card::FINISH;
+
+    /// The card's answers: none of the errors that a step looks for, then those.
+    const RESULTS: [u64; 6] = [0, 3, 4, 7, u64::MAX, 0x1_0000_0000];
+
+    pub(crate) const ANSWERS: u32 = 12;
+
+    /// One call of a step: the phase, the request's mode, the driver's answer and its detail, and
+    /// what `SLoginMc_GetError` and `SLoginMc_NextDeviceInMask` answer.
+    pub(crate) fn step(c: &mut Cpu, r: &mut Rng, s: &mut Script, phase: u32, mode: u32, n: u32) {
+        // Each answer comes with a next device and without one.
+        let (n, last) = (n % ANSWERS, n / ANSWERS % 2 == 1);
+        c.bus.write32(REQUEST + MC_OP, mode);
+        c.bus.write32(REQUEST + MC_ST, phase);
+        let direction = r.next_u32();
+        c.bus.write32(SPARE + 0x20, direction);
+        c.bus.write32(REQUEST + card::DIRECTION, SPARE + 0x20);
+        let details = [0, 1, 0xffff_ffff, 2, 0x7fff_ffff];
+        let (result, detail) = if n < 6 {
+            (RESULTS[n as usize], pick(r, &details))
+        } else {
+            (0, details[n as usize % 5])
+        };
+        c.bus.write32(DETAIL, detail);
+        s.always(GET_ERROR, [0, 5, 0x1_0000_0000][n as usize % 3]);
+        s.always(
+            NEXT_DEVICE_IN_MASK,
+            if last {
+                u64::MAX
+            } else {
+                [1, 0xffff_ffff][n as usize % 2]
+            },
+        );
+        dirty_stack(c);
+        args(c, &[result, pointer(r, OUT), pointer(r, DETAIL)]);
+    }
+
+    const CALLS: u32 = 16 * 2 * ANSWERS;
+    const NO_DETAIL: u32 = CALLS + 1;
+    const MODES: u32 = CALLS + 2;
+
+    fn open_step(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let phase = [1, 2, 0x16, 0x1a, 0, 3, 0x17, 0xffff_ffff][seed as usize % 8];
+        let mode = [3, 6][seed as usize / 8 % 2];
+        step(c, r, s, phase, mode, seed / 16);
+        match seed {
+            CALLS => c.g[A1][0] = 0,
+            NO_DETAIL => c.g[A2][0] = 0,
+            MODES.. => c.bus.write32(REQUEST + MC_OP, seed - MODES),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn slogin_mc_open_step_boundary() {
+        const NEXT: u32 = NEXT_DEVICE_IN_MASK;
+        check(Row {
+            entry: 0x003f_8c38,
+            old: s14::f_003f8c38__generated,
+            table: TYPED,
+            seeds: MODES + 10,
+            fixture: open_step,
+            exits: &[
+                (&[], Some(0x12)),
+                (&[], Some(3)),
+                (&[], Some(0)),
+                (&[], Some(0xa)),
+                (&[FIND_DIR], Some(0)),
+                (&[NEXT], Some(3)),
+                (&[NEXT, INFO], Some(0)),
+                (&[BUILD_FILE_PATHS, OPEN], Some(0)),
+                (&[SET_ERROR, FINISH], Some(0)),
+                (&[SET_ERROR, ABORT_AT_FINISH], None),
+                (&[GET_ERROR], Some(0)),
+                (&[GET_ERROR], Some(5)),
+                (&[GET_ERROR, NEXT, INFO], Some(0)),
+                (&[GET_ERROR, NEXT, GET_ERROR], None),
+            ],
+        });
+    }
+
+    fn setup_icon_sys(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        dirty_stack(c);
+        let icon = pointer(r, OBJECT);
+        args(c, &[[icon, 0, 0x1_0000_0000][seed as usize % 3]]);
+    }
+
+    #[test]
+    fn slogin_setup_icon_sys_boundary() {
+        check(Row {
+            entry: 0x003f_8258,
+            old: s14::f_003f8258__generated,
+            table: TYPED,
+            seeds: 6,
+            fixture: setup_icon_sys,
+            exits: &[
+                (&[], Some(7)),
+                (&[STORE_SET_ICON_SYS, MAP_STORE_ERROR], None),
+            ],
+        });
     }
 }

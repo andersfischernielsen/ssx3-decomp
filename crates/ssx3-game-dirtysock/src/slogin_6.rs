@@ -10,19 +10,8 @@
 //! `Crc32_BuildTable` -> `Crc32_TableEntry` calls inside this file, and the allocator/free
 //! calls).
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`):
-//! - `SLoginMc_CreateStep` (0x003fa8f8): its old `0x80`-byte frame lends the private 32-byte
-//!   path buffer at `sp+0` to legacy `SLoginMc_BuildDirPath` (0x003fa7a0), which clears and fills
-//!   it, and then passes the same `sp+0` pointer as `a0` to the card driver's `openDir` callback
-//!   (interface slot `+0x04`) while the buffer is still live. The exact frontier is the
-//!   `CreateStep` frame buffer `sp+0..sp+0x20` (the `BuildDirPath` call and the later callback
-//!   read). `SLoginMc_DeleteStep` shares the same phase-1 pattern.
-//! - `SLoginMc_DeleteStep` (0x003fae50): its old `0x80`-byte frame likewise has legacy
-//!   `SLoginMc_BuildDirPath` fill the 32-byte path buffer at `sp+0`, which is then passed as
-//!   `a0` to the card driver's `+0x04` callback. The exact frontier is the `DeleteStep` frame
-//!   buffer `sp+0..sp+0x20` (its `DeleteStep` phase-1 `BuildDirPath` call and the callback
-//!   read). Both remain open until `SLoginMc_BuildDirPath` is typed and can fill the buffer
-//!   natively.
+//! `SLoginMc_CreateStep` and `SLoginMc_DeleteStep` build the directory's path in Rust and lend it,
+//! in their frame, to the card driver's search.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers,
 //! the event back-edge delivery in the 60 Hz boundary fixtures (the loop heads are kept), and
@@ -33,6 +22,8 @@
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::slogin_3::card::*;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -65,6 +56,9 @@ const CRC32_TABLE_ALIGN: u64 = 4;
 
 /// The reflected CRC-32 polynomial (`lui`/`ori`, sign-extended as the old body leaves it).
 const CRC32_POLYNOMIAL: u32 = 0xedb8_8320;
+
+/// Where [`slogin_mc_delete_step`] goes back to for the next device.
+const DELETE_NEXT_DEVICE_HEAD: u32 = 0x003f_af60;
 
 /// `Crc32_TableEntry` back-edge head.
 const CRC32_TABLE_ENTRY_HEAD: u32 = 0x003f_b328;
@@ -284,6 +278,255 @@ pub fn slogin_store_map_cipher_error(error: u64) -> u64 {
     map_store_error(error, SLOGIN_STORE_CIPHER_ERROR_BASE)
 }
 
+// --- Card steps. -------------------------------------------------------------------------------
+
+/// `int SLoginMc_CreateStep(int result, int* out, const int* detail)` (0x3fa8f8): one phase of
+/// creating the save on the first device with room (mode 1) or on one device (mode 4): find that
+/// it is not there yet, check the space, make the directory and its empty data file, write the icon
+/// and `icon.sys`. `result` and `detail` are the driver's answer to the last phase.
+pub fn slogin_mc_create_step(c: &mut Cpu, result: u64, out: u64, detail: u64) -> R<u64> {
+    const FRAME: u32 = 0x80;
+    const CREATE_ANY: u64 = 1;
+    const CREATE_ONE: u64 = 4;
+    const PHASE_FREE: u64 = 3;
+    const PHASE_ENTRIES: u64 = 4;
+    const PHASE_MAKE_DIR: u64 = 5;
+    const PHASE_OPEN_ICON: u64 = 6;
+    const PHASE_WRITE_ICON: u64 = 7;
+    const PHASE_FLUSH_ICON: u64 = 8;
+    const PHASE_CLOSE_ICON: u64 = 9;
+    const PHASE_OPEN_ICON_SYS: u64 = 0xa;
+    const PHASE_WRITE_ICON_SYS: u64 = 0xb;
+    const PHASE_FLUSH_ICON_SYS: u64 = 0xc;
+    const PHASE_CLOSE_ICON_SYS: u64 = 0xd;
+    const PHASE_OPEN_DATA: u64 = 0xe;
+    const PHASE_FLUSH_DATA: u64 = 0x10;
+    const PHASE_CLOSE_DATA: u64 = 0x11;
+    const FOUND: u64 = 1;
+    const ALREADY_THERE: u64 = 8;
+    const NO_ROOM: u64 = 0xe;
+    /// Driver words: the icon's address and size, `icon.sys`, and what the save needs.
+    const ICON: u32 = SAVE;
+    const ICON_SIZE: u32 = SAVE + 4;
+    const ICON_SYS: u32 = SAVE + 8;
+    const ICON_SYS_BYTES: u64 = 0x3c4;
+    const BYTES_NEEDED: u32 = 0x420;
+    const ENTRIES_NEEDED: u32 = 0x424;
+
+    if out == 0 || detail == 0 || !matches!(mode(c), CREATE_ANY | CREATE_ONE) {
+        return Ok(BAD_STATE);
+    }
+    let at = out as u32;
+    c.sw(at, WAITING);
+    request_frame(c, FRAME, |c, sp| match (phase(c), result) {
+        (PHASE_INFO, 0) => find_dir(c, sp),
+        (PHASE_INFO, NO_CARD) if mode(c) == CREATE_ANY => match next_device(c)? {
+            Some(device) => start_device(c, device),
+            None => over_with_recorded(c, at),
+        },
+        (PHASE_FIND_DIR, 0) => match c.lw(detail as u32) {
+            0 => {
+                let device = device(c);
+                start(c, PHASE_FREE, GET_FREE, [device])
+            }
+            FOUND => {
+                set_error(c, ALREADY_THERE)?;
+                finish(c)
+            }
+            _ => over(c, at, BAD_ANSWER),
+        },
+        (PHASE_FREE | PHASE_ENTRIES, 0) => {
+            let checks_space = phase(c) == PHASE_FREE;
+            let free = c.lw(detail as u32);
+            if (free as i64) < 0 {
+                return over(c, at, BAD_ANSWER);
+            }
+            let needed = if checks_space {
+                BYTES_NEEDED
+            } else {
+                ENTRIES_NEEDED
+            };
+            if free < driver(c, needed) {
+                set_error(c, NO_ROOM)?;
+                return finish(c);
+            }
+            if checks_space {
+                let device = device(c);
+                return start(c, PHASE_ENTRIES, GET_ENTRIES, [device]);
+            }
+            build_file_paths(c)?;
+            let args = [field(c, PATH_A), driver(c, BYTES_NEEDED), device(c)];
+            start(c, PHASE_MAKE_DIR, MAKE_DIR, args)
+        }
+        (PHASE_MAKE_DIR, 0) => {
+            let name = field(c, PATH_A);
+            create_file(c, PHASE_OPEN_DATA, name)
+        }
+        (PHASE_OPEN_DATA, 0) => {
+            let file = c.lw(detail as u32);
+            if (file as i64) < 0 {
+                return fail_and_flush(c, out, 0);
+            }
+            keep_file(c, file);
+            flush_file(c, PHASE_FLUSH_DATA)
+        }
+        (PHASE_FLUSH_DATA, 0) => close_file(c, PHASE_CLOSE_DATA),
+        (PHASE_CLOSE_DATA, 0) => create_file(c, PHASE_OPEN_ICON, sx(ICON_NAME)),
+        (PHASE_OPEN_ICON, 0) => {
+            let file = c.lw(detail as u32);
+            keep_file(c, file);
+            let args = [file, driver(c, ICON), driver(c, ICON_SIZE)];
+            start(c, PHASE_WRITE_ICON, WRITE, args)
+        }
+        (PHASE_WRITE_ICON, 0) => flush_file(c, PHASE_FLUSH_ICON),
+        (PHASE_FLUSH_ICON, 0) => close_file(c, PHASE_CLOSE_ICON),
+        (PHASE_CLOSE_ICON, 0) => create_file(c, PHASE_OPEN_ICON_SYS, sx(ICON_SYS_NAME)),
+        (PHASE_OPEN_ICON_SYS, 0) => {
+            let file = c.lw(detail as u32);
+            keep_file(c, file);
+            let args = [file, driver_at(c, ICON_SYS), ICON_SYS_BYTES];
+            start(c, PHASE_WRITE_ICON_SYS, WRITE, args)
+        }
+        (PHASE_WRITE_ICON_SYS, 0) => flush_file(c, PHASE_FLUSH_ICON_SYS),
+        (PHASE_FLUSH_ICON_SYS, 0) => close_file(c, PHASE_CLOSE_ICON_SYS),
+        (PHASE_CLOSE_ICON_SYS, 0) => finish(c),
+        (PHASE_FINISH, 0) => {
+            if mode(c) != CREATE_ONE {
+                if recorded(c)? == 0 {
+                    return over(c, at, 0);
+                }
+                if let Some(device) = next_device(c)? {
+                    return start_device(c, device);
+                }
+            }
+            over_with_recorded(c, at)
+        }
+        (PHASE_INFO | PHASE_FINISH, _) => over(c, at, result),
+        (PHASE_WRITE_ICON | PHASE_WRITE_ICON_SYS | PHASE_OPEN_DATA, _) => {
+            fail_and_flush(c, out, result)
+        }
+        (PHASE_FLUSH_ICON | PHASE_FLUSH_ICON_SYS | PHASE_FLUSH_DATA, _) => {
+            fail_and_close(c, out, result)
+        }
+        (PHASE_FIND_DIR..=PHASE_OPEN_DATA | PHASE_CLOSE_DATA, _) => fail(c, out, result),
+        _ => over(c, at, BAD_STATE),
+    })
+}
+
+/// Create the file named at `name` in the save's directory.
+fn create_file(c: &mut Cpu, phase: u64, name: u64) -> R<u64> {
+    const CREATE_READ_WRITE: u64 = 0x203;
+    let args = [field(c, PATH_A), name, device(c), CREATE_READ_WRITE];
+    start(c, phase, OPEN, args)
+}
+
+fn flush_file(c: &mut Cpu, phase: u64) -> R<u64> {
+    let file = open_file(c);
+    start(c, phase, FLUSH, [file])
+}
+
+fn close_file(c: &mut Cpu, phase: u64) -> R<u64> {
+    let file = open_file(c);
+    start(c, phase, CLOSE, [file])
+}
+
+/// `int SLoginMc_DeleteStep(int result, int* out, const int* detail)` (0x3fae50): one phase of
+/// deleting the save from the first device that has it (mode 2) or from one device (mode 5):
+/// `icon.sys`, the icon and the data file, then the directory. `result` and `detail` are the
+/// driver's answer to the last phase.
+pub fn slogin_mc_delete_step(c: &mut Cpu, result: u64, out: u64, detail: u64) -> R<u64> {
+    const FRAME: u32 = 0x80;
+    const DELETE_ANY: u64 = 2;
+    const DELETE_ONE: u64 = 5;
+    const PHASE_DELETE_DIR: u64 = 0x12;
+    const PHASE_DELETE_ICON_SYS: u64 = 0x13;
+    const PHASE_DELETE_ICON: u64 = 0x14;
+    const PHASE_DELETE_DATA: u64 = 0x15;
+    const FOUND: u64 = 1;
+
+    if out == 0 || detail == 0 || !matches!(mode(c), DELETE_ANY | DELETE_ONE) {
+        return Ok(BAD_STATE);
+    }
+    let at = out as u32;
+    c.sw(at, WAITING);
+    request_frame(c, FRAME, |c, sp| match phase(c) {
+        PHASE_INFO => {
+            set_error(c, 0)?;
+            match result {
+                0 => find_dir(c, sp),
+                NO_CARD if mode(c) == DELETE_ANY => match next_device(c)? {
+                    Some(device) => start_device(c, device),
+                    None => over_with_recorded(c, at),
+                },
+                _ => over(c, at, result),
+            }
+        }
+        PHASE_FIND_DIR if result != 0 => fail(c, out, result),
+        PHASE_FIND_DIR => match c.lw(detail as u32) {
+            FOUND => {
+                let get_name = driver(c, GET_FOUND_NAME);
+                let path = field(c, PATH_A);
+                call_wide(c, get_name as u32, [path])?;
+                delete_file(c, PHASE_DELETE_ICON_SYS, sx(ICON_SYS_NAME))
+            }
+            0 => fail(c, out, NOT_FOUND),
+            _ => over(c, at, BAD_ANSWER),
+        },
+        deleted @ (PHASE_DELETE_ICON_SYS | PHASE_DELETE_ICON | PHASE_DELETE_DATA) => {
+            // A file that is not there is as good as deleted.
+            if result != NOT_FOUND && recorded(c)? == 0 {
+                set_error(c, result)?;
+            }
+            if result == NO_CARD {
+                return abort(c, out);
+            }
+            match deleted {
+                PHASE_DELETE_ICON_SYS => delete_file(c, PHASE_DELETE_ICON, sx(ICON_NAME)),
+                PHASE_DELETE_ICON => {
+                    let name = field(c, PATH_A);
+                    delete_file(c, PHASE_DELETE_DATA, name)
+                }
+                _ => {
+                    let args = [field(c, PATH_A), device(c)];
+                    start(c, PHASE_DELETE_DIR, DELETE_DIR, args)
+                }
+            }
+        }
+        PHASE_DELETE_DIR => {
+            if recorded(c)? == 0 {
+                set_error(c, result)?;
+            }
+            if result == 0 {
+                finish(c)
+            } else {
+                abort(c, out)
+            }
+        }
+        PHASE_FINISH if result != 0 => over(c, at, result),
+        PHASE_FINISH => {
+            if mode(c) != DELETE_ONE {
+                if recorded(c)? == 0 {
+                    return over(c, at, 0);
+                }
+                if let Some(device) = next_device(c)? {
+                    if event_due(c) {
+                        deliver_event_here(c, DELETE_NEXT_DEVICE_HEAD);
+                    }
+                    return start_device(c, device);
+                }
+            }
+            over_with_recorded(c, at)
+        }
+        _ => over(c, at, BAD_STATE),
+    })
+}
+
+/// Delete the file named at `name` in the save's directory.
+fn delete_file(c: &mut Cpu, phase: u64, name: u64) -> R<u64> {
+    let args = [field(c, PATH_A), name, device(c)];
+    start(c, phase, DELETE, args)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -380,12 +623,22 @@ fn a_slogin_store_map_cipher_error(c: &mut Cpu) {
     done_u64(c, ra, Ok(slogin_store_map_cipher_error(arg64(c, 0))));
 }
 
+fn a_slogin_mc_create_step(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = slogin_mc_create_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_slogin_mc_delete_step(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = slogin_mc_delete_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `SLoginMc_CreateStep` and `SLoginMc_DeleteStep` are held out under Rule 4 (private
-/// guest-stack path buffer written by legacy `SLoginMc_BuildDirPath` and passed on to the card
-/// driver callback; see the module header).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003f_a8f8, a_slogin_mc_create_step, "SLoginMc_CreateStep"),
+    (0x003f_ae50, a_slogin_mc_delete_step, "SLoginMc_DeleteStep"),
     (
         0x003f_b278,
         a_slogin_mc_is_available,
@@ -1035,5 +1288,131 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod step_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::login_fakes::*;
+    use crate::slogin_3::step_tests::{step, ANSWERS};
+    use crate::ssx3_ee::s14;
+
+    const NEXT: u32 = 0x003f_85c0;
+    const SET_ERROR: u32 = 0x003f_86f0;
+    const ABORT_AT_FLUSH: u32 = 0x003f_8720;
+    const ABORT_AT_CLOSE: u32 = 0x003f_8768;
+    const ABORT_AT_FINISH: u32 = 0x003f_87b0;
+    const FILE_PATHS: u32 = 0x003f_a818;
+    const INFO: u32 = DRIVER_CALL + GET_INFO;
+    const FIND: u32 = DRIVER_CALL + FIND_DIR;
+    const FREE: u32 = DRIVER_CALL + GET_FREE;
+    const ENTRIES: u32 = DRIVER_CALL + GET_ENTRIES;
+    const OPENS: u32 = DRIVER_CALL + OPEN;
+    const CLOSES: u32 = DRIVER_CALL + CLOSE;
+    const MAKES: u32 = DRIVER_CALL + MAKE_DIR;
+    const DELETES: u32 = DRIVER_CALL + DELETE;
+    const DELETES_DIR: u32 = DRIVER_CALL + DELETE_DIR;
+    const WRITES: u32 = DRIVER_CALL + WRITE;
+    const FLUSHES: u32 = DRIVER_CALL + FLUSH;
+    const FINISHES: u32 = DRIVER_CALL + FINISH;
+    const NAMES: u32 = DRIVER_CALL + GET_FOUND_NAME;
+
+    /// Calls the step for `phase` in one of `modes`, or, past `PHASES`, with bad arguments.
+    fn scenario(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32, modes: [u32; 2]) {
+        const PHASES: u32 = 0x1d;
+        let phase = seed % PHASES;
+        let phase = if phase == 0x1c { 0xffff_ffff } else { phase };
+        let turn = seed / PHASES;
+        step(c, r, s, phase, modes[turn as usize % 2], turn / 2);
+        // The space that the save needs: less than there is, just as much, more.
+        let free = c.bus.read32(SPARE + 0x10);
+        for limit in [0x420, 0x424] {
+            let needed = [0, free, free.wrapping_add(1)][turn as usize / 2 % 3];
+            c.bus.write32(DRIVER + limit, needed);
+        }
+        match seed {
+            0 => c.g[A1][0] = 0,
+            PHASES => c.g[A2][0] = 0,
+            _ if phase == 0 => c.bus.write32(REQUEST, turn / 2),
+            _ => {}
+        }
+    }
+
+    fn create_step(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        scenario(c, r, s, seed, [1, 4]);
+    }
+
+    fn delete_step(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        scenario(c, r, s, seed, [2, 5]);
+    }
+
+    const TURNS: u32 = 4 * ANSWERS;
+
+    #[test]
+    fn slogin_mc_create_step_boundary() {
+        check(Row {
+            entry: 0x003f_a8f8,
+            old: s14::f_003fa8f8__generated,
+            table: TYPED,
+            seeds: 0x1d * TURNS,
+            fixture: create_step,
+            exits: &[
+                (&[], Some(0x12)),
+                (&[], Some(0xa)),
+                (&[], Some(3)),
+                (&[FIND], Some(0)),
+                (&[NEXT, INFO], Some(0)),
+                (&[NEXT, GET_ERROR], None),
+                (&[FREE], Some(0)),
+                (&[SET_ERROR, FINISHES], Some(0)),
+                (&[ENTRIES], Some(0)),
+                (&[FILE_PATHS, MAKES], Some(0)),
+                (&[OPENS], Some(0)),
+                (&[WRITES], Some(0)),
+                (&[FLUSHES], Some(0)),
+                (&[CLOSES], Some(0)),
+                (&[FINISHES], Some(0)),
+                (&[SET_ERROR, ABORT_AT_FLUSH], None),
+                (&[SET_ERROR, ABORT_AT_CLOSE], None),
+                (&[SET_ERROR, ABORT_AT_FINISH], None),
+                (&[GET_ERROR], Some(0)),
+                (&[GET_ERROR, NEXT, INFO], Some(0)),
+                (&[GET_ERROR, NEXT, GET_ERROR], None),
+            ],
+        });
+    }
+
+    #[test]
+    fn slogin_mc_delete_step_boundary() {
+        check(Row {
+            entry: 0x003f_ae50,
+            old: s14::f_003fae50__generated,
+            table: TYPED,
+            seeds: 0x1d * TURNS,
+            fixture: delete_step,
+            exits: &[
+                (&[], Some(0x12)),
+                (&[], Some(0xa)),
+                (&[SET_ERROR], Some(3)),
+                (&[SET_ERROR, FIND], Some(0)),
+                (&[SET_ERROR, NEXT, INFO], Some(0)),
+                (&[SET_ERROR, NEXT, GET_ERROR], None),
+                (&[SET_ERROR, ABORT_AT_FINISH], None),
+                (&[NAMES, DELETES], Some(0)),
+                (&[DELETES], Some(0)),
+                (&[GET_ERROR, SET_ERROR, DELETES], Some(0)),
+                (&[GET_ERROR, DELETES], Some(0)),
+                (&[GET_ERROR, SET_ERROR, ABORT_AT_FINISH], None),
+                (&[GET_ERROR, ABORT_AT_FINISH], None),
+                (&[GET_ERROR, SET_ERROR, DELETES_DIR], Some(0)),
+                (&[GET_ERROR, SET_ERROR, FINISHES], Some(0)),
+                (&[GET_ERROR, FINISHES], Some(0)),
+                (&[GET_ERROR], Some(0)),
+                (&[GET_ERROR, NEXT, INFO], Some(0)),
+                (&[GET_ERROR, NEXT, GET_ERROR], None),
+            ],
+        });
     }
 }

@@ -1,0 +1,585 @@
+//! The login's save on a whole memory card: its create, load, update and delete run against a card
+//! in memory, once with the original functions and once with the typed ones.
+//!
+//! Both make the same driver calls with the same bytes, in the same order. So the power can go, or
+//! the card can fail, at any call: the card holds the same afterwards.
+
+use crate::difftest::fakes::{fall_back, hook, prev_cell, FAKE};
+use crate::difftest::{self, DATA, GAME_GP};
+use crate::ssx3_ee;
+use crate::{slogin, slogin_2, slogin_3, slogin_6, slogin_7, slogin_8};
+use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::funcs::call_indirect;
+use ssx3_ee_rt::Cpu;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+
+const LOGIN_INIT: u32 = 0x003f_7ee0;
+const LOGIN_CREATE: u32 = 0x003f_7f48;
+const LOGIN_LOAD: u32 = 0x003f_8000;
+const LOGIN_UPDATE: u32 = 0x003f_8048;
+const LOGIN_DELETE: u32 = 0x003f_80c0;
+const LOGIN_POLL: u32 = 0x003f_80e0;
+/// The game's icon for the save.
+const ICON: u32 = 0x0044_2a60;
+
+const BASE: u32 = DATA + 0x6e_0000;
+const SETTINGS: u32 = BASE;
+const DRIVER: u32 = BASE + 0x100;
+const STATE: u32 = BASE + 0x200;
+const NEW: u32 = BASE + 0x300;
+const LOADED: u32 = BASE + 0x400;
+const HEAP: u32 = BASE + 0x1000;
+const HEAP_SIZE: u32 = 0x2_0000;
+
+/// The driver's functions: this and their offset in its table.
+const DRIVER_CALL: u32 = 0x0100_0000 + FAKE + 0x800;
+const FUNCTIONS: u32 = 17;
+const RETURN: u32 = 0x0dea_d000;
+const POWER_CUT: u32 = 0xdead_0000;
+
+const ACCOUNTS: [&[u8; 34]; 2] = [
+    b"first.rider\0\0\0\0\0\0hunter2\0\0\0\0\0\0\0\0\0\0",
+    b"sixteen.letters.\0another-password\0",
+];
+
+/// Errors of the driver: no card, not found, full, an error that a step does not know.
+const ERRORS: [u32; 4] = [3, 4, 0xe, 0x33];
+const NOT_FOUND: u32 = 4;
+const END_OF_FILE: u32 = 0xa;
+const NOT_EMPTY: u32 = 6;
+/// The driver's functions that transfer bytes.
+const READ: u32 = 0x28;
+const WRITE: u32 = 0x2c;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    None,
+    /// The machine stops at this driver call.
+    PowerCut(usize),
+    /// The card answers this driver call with an error and does nothing.
+    Error(usize, u32),
+}
+
+/// A driver call: the function's offset, its numbers and its bytes.
+type Call = (u32, Vec<u32>, Vec<Vec<u8>>);
+type Files = BTreeMap<Vec<u8>, BTreeMap<Vec<u8>, Vec<u8>>>;
+
+/// What a driver call answers once the card is done.
+enum Work {
+    /// The error and the detail.
+    Done(u32, u32),
+    /// A read or a write of the open file: the function, the caller's buffer and its size. The
+    /// buffer stays the driver's until the card is done.
+    Transfer(u32, u32, u32),
+}
+
+struct Card {
+    files: Files,
+    /// The directory that the last search found.
+    found: Option<Vec<u8>>,
+    /// The open file and the position in it.
+    open: Option<(Vec<u8>, Vec<u8>, usize)>,
+    /// The last call's work, and whether the card was asked for it.
+    pending: Option<(Work, bool)>,
+    calls: Vec<Call>,
+    fault: Fault,
+}
+
+thread_local! {
+    static CARD: RefCell<Option<Card>> = const { RefCell::new(None) };
+    /// Whether the typed functions run.
+    static TYPED: Cell<bool> = const { Cell::new(false) };
+    static HEAP_USED: Cell<u32> = const { Cell::new(0) };
+}
+
+fn running() -> bool {
+    CARD.with(|card| card.borrow().is_some())
+}
+
+fn typed(c: &mut Cpu, target: u32) {
+    let tables = [
+        slogin::TYPED,
+        slogin_2::TYPED,
+        slogin_3::TYPED,
+        slogin_6::TYPED,
+        slogin_7::TYPED,
+        slogin_8::TYPED,
+    ];
+    let mut rows = tables.into_iter().flatten();
+    let row = rows.find(|(at, ..)| *at == target);
+    row.expect("the function is installed").1(c);
+}
+
+macro_rules! switched {
+    ($($name:ident $shard:ident $generated:ident $slot:ident $target:literal;)*) => {
+        $(fn $name(c: &mut Cpu) {
+            if running() && TYPED.get() {
+                return typed(c, $target);
+            }
+            fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+        })*
+        fn arm() {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                use std::ptr::addr_of_mut;
+                $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                hook(addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266728), alloc, prev_cell(alloc));
+                hook(addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266760), free, prev_cell(free));
+            });
+        }
+    };
+}
+
+switched! {
+    op_update s14 f_003f6ee0__generated OVERRIDE_003F6EE0 0x003f_6ee0;
+    step_update s14 f_003f6f68__generated OVERRIDE_003F6F68 0x003f_6f68;
+    step_poll s14 f_003f7708__generated OVERRIDE_003F7708 0x003f_7708;
+    verify_icon s14 f_003f7de0__generated OVERRIDE_003F7DE0 0x003f_7de0;
+    setup_icon_sys s14 f_003f8258__generated OVERRIDE_003F8258 0x003f_8258;
+    open_step s14 f_003f8c38__generated OVERRIDE_003F8C38 0x003f_8c38;
+    create_step s14 f_003fa8f8__generated OVERRIDE_003FA8F8 0x003f_a8f8;
+    delete_step s14 f_003fae50__generated OVERRIDE_003FAE50 0x003f_ae50;
+    hash_directory s15 f_003fbbe0__generated OVERRIDE_003FBBE0 0x003f_bbe0;
+    verify_record s15 f_003fbfe0__generated OVERRIDE_003FBFE0 0x003f_bfe0;
+    store_write s15 f_003fc548__generated OVERRIDE_003FC548 0x003f_c548;
+    store_poll s15 f_003fca40__generated OVERRIDE_003FCA40 0x003f_ca40;
+    alloc_block s15 f_003fce10__generated OVERRIDE_003FCE10 0x003f_ce10;
+}
+
+fn alloc(c: &mut Cpu) {
+    if !running() {
+        return fall_back(c, prev_cell(alloc), ssx3_ee::s07::f_00266728__generated);
+    }
+    let size = (c.g[A1][0] as u32).next_multiple_of(16);
+    let at = HEAP + HEAP_USED.get();
+    HEAP_USED.set(HEAP_USED.get() + size);
+    assert!(HEAP_USED.get() <= HEAP_SIZE);
+    c.g[V0][0] = sx(at);
+    c.pc = c.g[RA][0] as u32;
+}
+
+/// Freed memory changes at once, so a transfer from a freed buffer shows.
+fn free(c: &mut Cpu) {
+    if !running() {
+        return fall_back(c, prev_cell(free), ssx3_ee::s07::f_00266760__generated);
+    }
+    let [at, size] = [A1, A2].map(|r| c.g[r][0] as u32);
+    if at != 0 {
+        put(c, at, &vec![0xdd; size as usize]);
+    }
+    c.pc = c.g[RA][0] as u32;
+}
+
+fn text(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let bytes = (at..at + 0x40).map(|at| c.bus.read8(at));
+    bytes.take_while(|&byte| byte != 0).collect()
+}
+
+fn bytes(c: &mut Cpu, at: u32, size: u32) -> Vec<u8> {
+    (at..at + size).map(|at| c.bus.read8(at)).collect()
+}
+
+fn put(c: &mut Cpu, at: u32, bytes: &[u8]) {
+    for (at, &byte) in (at..).zip(bytes) {
+        c.bus.write8(at, byte);
+    }
+}
+
+fn driver(c: &mut Cpu, target: u32) {
+    let function = target.wrapping_sub(DRIVER_CALL);
+    assert!(function < 4 * FUNCTIONS, "a call to {target:#x}");
+    let a = [A0, A1, A2, A3].map(|r| c.g[r][0] as u32);
+    let mut card = CARD.take().expect("a card");
+    c.pc = c.g[RA][0] as u32;
+    c.g[V0][0] = if function == 0x3c {
+        sync(c, &mut card, a)
+    } else {
+        // Whether the caller cleared an unused argument register is not part of the call.
+        let lanes = [2, 1, 1, 1, 1, 4, 1, 3, 3, 2, 3, 3, 3, 1, 0, 0, 1][function as usize / 4];
+        let texts: &[usize] = match function {
+            0 | 0x1c | 0x24 | 0x40 => &[0],
+            0x14 | 0x20 => &[0, 1],
+            _ => &[],
+        };
+        let numbers = (0..lanes).filter(|i| !texts.contains(i) && !(*i == 1 && function == WRITE));
+        let mut lent: Vec<_> = texts.iter().map(|&i| text(c, a[i])).collect();
+        // A write's bytes at the request. The card takes them later, in `transfer`.
+        if function == WRITE {
+            lent.push(bytes(c, a[1], a[2]));
+        }
+        card.calls
+            .push((function, numbers.map(|i| a[i]).collect(), lent.clone()));
+        let n = card.calls.len() - 1;
+        match card.fault {
+            Fault::PowerCut(at) if at == n => c.pc = POWER_CUT,
+            Fault::Error(at, error) if at == n => {
+                card.pending = Some((Work::Done(error, 0), false))
+            }
+            _ if matches!(function, READ | WRITE) => {
+                card.pending = Some((Work::Transfer(function, a[1], a[2]), false));
+            }
+            _ => {
+                let (error, detail) = work(c, &mut card, function, a, lent);
+                card.pending = Some((Work::Done(error, detail), false));
+            }
+        }
+        // No caller reads the answer.
+        0x5a5a
+    };
+    CARD.with(|kept| *kept.borrow_mut() = Some(card));
+}
+
+/// The card's state: busy once, then done. A read or a write takes place at the end.
+fn sync(c: &mut Cpu, card: &mut Card, a: [u32; 4]) -> u64 {
+    let (status, detail, error) = match card.pending.take() {
+        None => (0, 0, 0),
+        Some((work, false)) => {
+            card.pending = Some((work, true));
+            (1, 0, 0)
+        }
+        Some((Work::Done(error, detail), true)) => (2, detail, error),
+        Some((Work::Transfer(function, at, size), true)) => {
+            let (error, detail) = transfer(c, card, function, at, size);
+            (2, detail, error)
+        }
+    };
+    c.bus.write32(a[0], status);
+    c.bus.write32(a[1], detail);
+    u64::from(error)
+}
+
+/// Read or write the open file: the error and the detail.
+fn transfer(c: &mut Cpu, card: &mut Card, function: u32, at: u32, size: u32) -> (u32, u32) {
+    let Some((dir, name, position)) = &mut card.open else {
+        return (NOT_FOUND, 0);
+    };
+    let files = card.files.get_mut(dir);
+    let file = files.and_then(|files| files.get_mut(name));
+    let file = file.expect("the open file");
+    let end = *position + size as usize;
+    if function == WRITE {
+        file.resize(file.len().max(end), 0);
+        file[*position..end].copy_from_slice(&bytes(c, at, size));
+        *position = end;
+        return (0, size);
+    }
+    let from = file.get(*position..).unwrap_or_default();
+    let from = &from[..from.len().min(size as usize)];
+    if from.is_empty() {
+        return (END_OF_FILE, 0);
+    }
+    put(c, at, from);
+    *position += from.len();
+    (0, from.len() as u32)
+}
+
+/// Do any other driver call: its error and its detail.
+fn work(
+    c: &mut Cpu,
+    card: &mut Card,
+    function: u32,
+    a: [u32; 4],
+    lent: Vec<Vec<u8>>,
+) -> (u32, u32) {
+    const HANDLE: u32 = 5;
+    const CREATES: u32 = 0x200;
+    let mut lent = lent.into_iter();
+    let mut next = || lent.next().expect("a text");
+    match function {
+        // Whether a directory's name ends as asked, after a `*`.
+        0 => {
+            let pattern = next();
+            let end = pattern.strip_prefix(b"*").expect("a pattern");
+            let mut names = card.files.keys();
+            card.found = names.find(|name| name.ends_with(end)).cloned();
+            (0, card.found.is_some().into())
+        }
+        // The free space in bytes, and the free entries.
+        0x4 => (0, 1000 << 10),
+        0x8 => (0, 1000),
+        0x14 => {
+            let [dir, name] = [next(), next()];
+            let Some(files) = card.files.get_mut(&dir) else {
+                return (NOT_FOUND, 0);
+            };
+            if a[3] & CREATES != 0 {
+                files.insert(name.clone(), Vec::new());
+            } else if !files.contains_key(&name) {
+                return (NOT_FOUND, 0);
+            }
+            card.open = Some((dir, name, 0));
+            (0, HANDLE)
+        }
+        0x18 => {
+            card.open = None;
+            (0, 0)
+        }
+        0x1c => {
+            card.files.entry(next()).or_default();
+            (0, 0)
+        }
+        0x20 => {
+            let [dir, name] = [next(), next()];
+            let found = card
+                .files
+                .get_mut(&dir)
+                .and_then(|files| files.remove(&name));
+            (if found.is_some() { 0 } else { NOT_FOUND }, 0)
+        }
+        // The name of the directory that was found.
+        0x40 => {
+            let name = card.found.clone().unwrap_or_default();
+            put(c, a[0], &[&name[..], b"\0"].concat());
+            (0, 0)
+        }
+        // A directory with files in it stays.
+        0x24 => {
+            let dir = next();
+            match card.files.get(&dir) {
+                None => (NOT_FOUND, 0),
+                Some(files) if !files.is_empty() => (NOT_EMPTY, 0),
+                Some(_) => {
+                    card.files.remove(&dir);
+                    (0, 0)
+                }
+            }
+        }
+        0x30 => match &mut card.open {
+            None => (NOT_FOUND, 0),
+            Some((.., position)) => {
+                *position = a[1] as usize;
+                (0, a[1])
+            }
+        },
+        _ => (0, 0),
+    }
+}
+
+/// What a run leaves: the driver's calls, the card, each operation's answers and what it loaded.
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    calls: Vec<Call>,
+    files: Files,
+    answers: Vec<Vec<(u64, u32)>>,
+    loaded: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, Copy)]
+enum Operation {
+    Create(usize),
+    Update(usize),
+    Load,
+    Delete,
+}
+use Operation::*;
+
+/// `target(a0, a1)`: its answer, or `None` if the power went.
+fn call(c: &mut Cpu, target: u32, args: [u32; 2]) -> Option<u64> {
+    for r in [A0, A1, A2, A3] {
+        c.g[r][0] = 0;
+    }
+    c.g[A0][0] = sx(args[0]);
+    c.g[A1][0] = sx(args[1]);
+    c.g[SP][0] = sx(difftest::SP);
+    c.g[RA][0] = sx(RETURN);
+    c.pc = target;
+    call_indirect(c, target);
+    if c.pc == POWER_CUT {
+        return None;
+    }
+    assert_eq!(c.pc, RETURN);
+    Some(c.g[V0][0])
+}
+
+fn play(operations: &[Operation], files: &Files, typed: bool, fault: Fault) -> Outcome {
+    let mut c = difftest::fresh();
+    difftest::elf_image(&mut c);
+    c.g[GP][0] = sx(GAME_GP);
+    c.hooks.miss = driver;
+    // Memory that nobody wrote has something in it.
+    for at in (HEAP..HEAP + HEAP_SIZE).step_by(4) {
+        c.bus.write32(at, 0xcdcd_cdcd);
+    }
+    for at in (difftest::SP - 0x4000..difftest::SP).step_by(4) {
+        c.bus.write32(at, 0xcdcd_cdcd);
+    }
+    for n in 0..FUNCTIONS {
+        c.bus.write32(DRIVER + 4 * n, DRIVER_CALL + 4 * n);
+    }
+    c.bus.write32(SETTINGS, DRIVER);
+    c.bus.write32(SETTINGS + 4, 1);
+    arm();
+    HEAP_USED.set(0);
+    TYPED.set(typed);
+    let card = Card {
+        files: files.clone(),
+        found: None,
+        open: None,
+        pending: None,
+        calls: Vec::new(),
+        fault,
+    };
+    CARD.with(|kept| *kept.borrow_mut() = Some(card));
+    let mut answers = Vec::new();
+    let mut loaded = Vec::new();
+    call(&mut c, LOGIN_INIT, [SETTINGS, 0]).expect("the start does not use the card");
+    for &operation in operations {
+        let Some(answer) = run(&mut c, operation) else {
+            break;
+        };
+        answers.push(answer);
+        loaded.push(bytes(&mut c, LOADED, 34));
+    }
+    let card = CARD.take().expect("a card");
+    Outcome {
+        calls: card.calls,
+        files: card.files,
+        answers,
+        loaded,
+    }
+}
+
+/// Start `operation` and poll it to its end, and once more. The answers and states, or `None` if
+/// the power went.
+fn run(c: &mut Cpu, operation: Operation) -> Option<Vec<(u64, u32)>> {
+    if let Create(n) | Update(n) = operation {
+        put(c, NEW, ACCOUNTS[n]);
+    }
+    put(c, LOADED, &[0; 34]);
+    let start = match operation {
+        Create(_) => call(c, LOGIN_CREATE, [ICON, NEW]),
+        Update(_) => call(c, LOGIN_UPDATE, [NEW, 0]),
+        Load => call(c, LOGIN_LOAD, [LOADED, 0]),
+        Delete => call(c, LOGIN_DELETE, [0, 0]),
+    };
+    let mut answers = vec![(start?, 0)];
+    for _ in 0..600 {
+        c.bus.write32(STATE, 0xcdcd_cdcd);
+        let answer = call(c, LOGIN_POLL, [STATE, 0])?;
+        let state = c.bus.read32(STATE);
+        answers.push((answer, state));
+        if answer != 0 || state != 1 && state != 0 {
+            let answer = call(c, LOGIN_POLL, [STATE, 0])?;
+            answers.push((answer, c.bus.read32(STATE)));
+            return Some(answers);
+        }
+    }
+    panic!("the operation does not end");
+}
+
+const EVERYTHING: &[Operation] = &[
+    Create(0),
+    Load,
+    Update(1),
+    Load,
+    Create(0),
+    Delete,
+    Load,
+    Delete,
+];
+
+fn both(operations: &[Operation], files: &Files, fault: Fault) -> Outcome {
+    let old = play(operations, files, false, fault);
+    let typed = play(operations, files, true, fault);
+    for (n, (old, typed)) in old.calls.iter().zip(&typed.calls).enumerate() {
+        assert_eq!(old, typed, "{fault:?}: call {n}");
+    }
+    assert_eq!(old, typed, "{fault:?}");
+    typed
+}
+
+/// The state of an operation that ended well.
+const FINISHED: (u64, u32) = (0, 2);
+
+fn ends(outcome: &Outcome) -> Vec<(u64, u32)> {
+    let ends = outcome.answers.iter();
+    ends.map(|answers| answers[answers.len() - 2]).collect()
+}
+
+#[test]
+fn a_save_from_create_to_delete() {
+    let done = both(EVERYTHING, &Files::new(), Fault::None);
+    let ends = ends(&done);
+    assert_eq!(ends[..4], [FINISHED; 4]);
+    assert_ne!(ends[4].0, 0, "the save is there already");
+    assert_eq!(ends[5], FINISHED);
+    assert_ne!(ends[6].0, 0, "the save is gone");
+    assert_ne!(ends[7].0, 0, "the save is gone");
+    assert_eq!(done.loaded[1], ACCOUNTS[0]);
+    assert_eq!(done.loaded[3], ACCOUNTS[1]);
+    assert_eq!(done.files, Files::new());
+
+    let created = both(&EVERYTHING[..1], &Files::new(), Fault::None).files;
+    let [(_, files)] = &Vec::from_iter(created)[..] else {
+        panic!("one directory");
+    };
+    let sizes = files.values().map(Vec::len);
+    assert_eq!(files.len(), 3);
+    assert!(sizes.clone().any(|size| size == 0x3c4), "icon.sys");
+    assert!(sizes.clone().any(|size| size == 0x296e), "view.ico");
+}
+
+/// Every call at which `fault` can strike, from each start.
+fn at_every_call(fault: impl Fn(usize) -> Fault) {
+    let total = play(EVERYTHING, &Files::new(), false, Fault::None)
+        .calls
+        .len();
+    assert!(total > 60, "{total} calls");
+    for n in 0..total {
+        let outcome = both(EVERYTHING, &Files::new(), fault(n));
+        assert!(outcome.calls.len() > n);
+    }
+}
+
+#[test]
+fn the_power_goes_at_every_call() {
+    at_every_call(Fault::PowerCut);
+}
+
+#[test]
+fn no_card_at_every_call() {
+    at_every_call(|n| Fault::Error(n, ERRORS[0]));
+}
+
+#[test]
+fn not_found_at_every_call() {
+    at_every_call(|n| Fault::Error(n, ERRORS[1]));
+}
+
+#[test]
+fn a_full_card_at_every_call() {
+    at_every_call(|n| Fault::Error(n, ERRORS[2]));
+}
+
+#[test]
+fn an_unknown_error_at_every_call() {
+    at_every_call(|n| Fault::Error(n, ERRORS[3]));
+}
+
+/// A save with one wrong byte, at each place in its data file.
+#[test]
+fn a_damaged_save() {
+    let files = play(&EVERYTHING[..1], &Files::new(), false, Fault::None).files;
+    let (dir, saved) = files.first_key_value().expect("a directory");
+    let data = saved
+        .keys()
+        .find(|name| *name == dir)
+        .expect("the data file");
+    for at in 0..saved[data].len() {
+        let mut files = files.clone();
+        files.get_mut(dir).unwrap().get_mut(data).unwrap()[at] ^= 0x10;
+        both(&[Load, Update(1), Load], &files, Fault::None);
+    }
+    // One that ends early.
+    for size in (0..saved[data].len()).step_by(4) {
+        let mut files = files.clone();
+        files
+            .get_mut(dir)
+            .unwrap()
+            .get_mut(data)
+            .unwrap()
+            .truncate(size);
+        both(&[Load, Update(1), Load], &files, Fault::None);
+    }
+}
