@@ -7,7 +7,8 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
-use crate::tags::{append_text, TagRecord};
+use crate::tags::{append_text, find_in_text, store_field, TagRecord};
+use crate::tags_3::string_in_text;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -98,6 +99,9 @@ const STRUCTURE_COUNT: u32 = 0x003e_c480;
 const STRUCTURE_DIGIT: u32 = 0x003e_c560;
 const STRUCTURE_COPY: u32 = 0x003e_c598;
 const STRUCTURE_STRING: u32 = 0x003e_c5e8;
+const MERGE_SPACE: u32 = 0x003e_cb84;
+const MERGE_FIELD: u32 = 0x003e_cb40;
+const MERGE_SKIP: u32 = 0x003e_cb68;
 
 /// Deliver an event that is due at the loop head `head`.
 pub(crate) fn poll(c: &mut Cpu, head: u32) {
@@ -592,6 +596,46 @@ pub fn tag_field_merge(c: &mut Cpu, record: u64, len: u64, data: u64) -> R<u32> 
         }
     }
     Ok(count)
+}
+
+impl TagRecord {
+    /// [`tag_field_merge`] into a record of the caller's own.
+    pub(crate) fn merge(&mut self, c: &mut Cpu, mut data: u32) {
+        let Self::Owned { bytes, limit } = self else {
+            unreachable!("a guest record is merged by the entry");
+        };
+        loop {
+            match c.lbu(data) as u8 {
+                0 | b'=' | b':' => return,
+                0x01..=b' ' => {
+                    data = data.wrapping_add(1);
+                    poll(c, MERGE_SPACE);
+                }
+                _ => {
+                    poll(c, MERGE_FIELD);
+                    let mut field = Vec::new();
+                    append_text(c, &mut field, data);
+                    store_field(c, bytes, *limit, &field);
+                    data = data.wrapping_add(1);
+                    while c.lbu(data) >= 0x20 {
+                        data = data.wrapping_add(1);
+                        poll(c, MERGE_SKIP);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The text of `name` in a record of the caller's own, in at most `size - 1` characters.
+    pub(crate) fn string(&self, c: &mut Cpu, name: &[u8], size: i64) -> Vec<u8> {
+        let Self::Owned { bytes, .. } = self else {
+            unreachable!("a guest record is read where it is");
+        };
+        match find_in_text(c, bytes, name) {
+            Some(at) => string_in_text(c, bytes, at, size).text().to_vec(),
+            None => Vec::new(),
+        }
+    }
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

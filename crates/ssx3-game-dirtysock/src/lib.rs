@@ -28,6 +28,8 @@ pub mod gamecomm;
 pub mod gamecomm_2;
 pub mod gamecomm_3;
 pub mod gamecomm_4;
+#[cfg(all(test, feature = "ee-reference"))]
+mod lobby_fakes;
 pub mod lobbyapi;
 pub mod lobbyapi_2;
 pub mod lobbyapi_3;

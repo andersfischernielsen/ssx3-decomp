@@ -1,1945 +1,1345 @@
-//! `lobbyapi_6` (dirtysock): `LobbyApi_Update` (0x003e95c8), the per-frame lobby pump.
+//! `lobbyapi_6` (dirtysock): `LobbyApi_Update` (0x003e95c8), which keeps the lobby connection
+//! going and handles the server's packets, native.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in `ssx3-game`; the
-//! typed body and boundary test are kept here for the record, not installed):
-//! - its private `0x420` frame holds the `ProtoAriesPeek` out-record at `frame+0x360`
-//!   (message tag), `frame+0x364` (payload word) and `frame+0x368` (message pointer/length),
-//!   written by legacy `ProtoAriesPeek` (0x003f5a70) and read back by typed code throughout
-//!   the dispatch loop, then passed across calls (`TagFieldFind`, `TagFieldGetString`,
-//!   `TagFieldGetNumber`, `ProtoAriesSend`, `LobbyApi_PopRequest`, `TagFieldSet*`);
-//! - the `0x40`-byte `LobbyApi_PopRequest` out-record at `frame+0x110`, written by legacy
-//!   `LobbyApi_PopRequest` (0x003e77f0), whose handler pointer at `frame+0x148` and argument
-//!   at `frame+0x14c` are read back by typed code and the handler is called;
-//! - the 0x200-byte string buffer at `frame+0x160`, written by legacy `TagFieldGetString`
-//!   (0x003ed378) and parsed byte-wise by typed code (`'+pop'` room-count list parsing);
-//! - the 0x100-byte tag record at `frame+0x000`, built across legacy `TagFieldStrnzcpy` /
-//!   `TagFieldSetNumber` / `TagFieldSetAddress` / `TagFieldSetBinary` calls and passed on to
-//!   legacy `ProtoAriesSend`;
-//! - the 4-word notification record at `frame+0x100`, filled by typed code and lent to the
-//!   generic callback, the terminate callback and the popped request handler.
+//! The `LobbyApi` object, its lists and their entries stay in guest RAM. So does the text of a
+//! packet, which is read where the connection received it.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, stack frames/saved registers
-//! (apart from the scratch frame the stack records live in), event back-edge timing (native
-//! code charges no cycles; the checks stay at the old loop heads), stale argument registers
-//! for callees that ignore them, and the dead `v0` leftovers of this void pump on its exits.
-//! Kernel services: none.
+//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers, stale
+//! argument registers for callees that ignore them. Kernel services: none.
 
+use crate::abi::arg64;
+use crate::buddyapi::guest_text;
+use crate::buddyapi_4::tag;
+use crate::call::Unwound;
+use crate::lobbyapi_2::set_room_count;
+use crate::lobbyapi_3::{notify, NO_TEXT};
+use crate::lobbyapi_4::{clear_list, SNAPSHOT_LISTS};
+use crate::tags::{strnzcpy_value, tag_field_find, write_text, TagRecord};
+use crate::tags_2::poll;
+use crate::tags_3::{
+    string_value, tag_field_decode_hex, tag_field_get_address, tag_field_get_flags,
+    tag_field_get_number, tag_field_get_string,
+};
+use crate::tags_4::tag_field_get_date;
+use crate::tagsunk_2::{call_wide, request_frame};
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::Cpu;
 
-/// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+type R<T> = Result<T, Unwound>;
 
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use crate::call::{call_ptr, Unwound, JOB_RA};
-    use crate::events::{deliver_event, event_due};
-    use crate::guest::Addr;
-    use ssx3_ee_rt::cpu::{reg::*, sx};
-    use ssx3_ee_rt::Cpu;
+// --- Guest functions still called by address. --------------------------------------------------
 
-    type R<T> = Result<T, Unwound>;
+const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
+const PROTO_ARIES_CONNECT: u32 = 0x003f_5638;
+const PROTO_ARIES_UNCONNECT: u32 = 0x003f_5738;
+const PROTO_ARIES_STATUS: u32 = 0x003f_57c8;
+const PROTO_ARIES_SEND: u32 = 0x003f_5910;
+const PROTO_ARIES_PEEK: u32 = 0x003f_5a70;
+const PROTO_ARIES_RECV: u32 = 0x003f_5c38;
+const LOBBY_API_DEBUG_PRINTF: u32 = 0x003e_76a8;
+const LOBBY_API_POP_REQUEST: u32 = 0x003e_77f0;
+const LOBBY_API_UPDATE_ROOM_COUNT: u32 = 0x003e_7b00;
+const LOBBY_API_SORT_LISTS: u32 = 0x003e_7ba0;
+const LOBBY_API_PROCESS_PINGS: u32 = 0x003e_7c40;
+const LOBBY_API_TERMINATE: u32 = 0x003e_7f70;
+const LOBBY_API_PING_SERVER: u32 = 0x003e_9590;
+const LOBBY_LIST_ADD: u32 = 0x003e_e320;
+const LOBBY_LIST_UPDATE: u32 = 0x003e_e3e0;
+const LOBBY_LIST_GET_DATA: u32 = 0x003e_e468;
+const LOBBY_LIST_REMOVE: u32 = 0x003e_e480;
+const LOBBY_HASH_ADD_STR: u32 = 0x003e_eb30;
+const LOBBY_HASH_FIND_STR: u32 = 0x003e_ec88;
+const LOBBY_HASH_DEL_STR: u32 = 0x003e_ed08;
+const LOBBY_HASH_ADD_INT: u32 = 0x003e_eda0;
+const LOBBY_HASH_FIND_INT: u32 = 0x003e_eee8;
+const LOBBY_HASH_DEL_INT: u32 = 0x003e_ef40;
+const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
+const LOBBY_MEM_FREE: u32 = 0x0025_9210;
+const MEMSET: u32 = 0x0041_6210;
 
-    // --- Guest functions still called by address. ----------------------------------------------
+// --- The lobby object. -------------------------------------------------------------------------
 
-    const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
-    const LOBBY_API_TERMINATE: u32 = 0x003e_7f70;
-    const LOBBY_API_PROCESS_PINGS: u32 = 0x003e_7c40;
-    const TAG_FIELD_STRNZCPY: u32 = 0x003e_bb60;
-    const TAG_FIELD_SET_NUMBER: u32 = 0x003e_be40;
-    const PROTO_ARIES_SEND: u32 = 0x003f_5910;
-    const LOBBY_API_POP_REQUEST: u32 = 0x003e_77f0;
-    const PROTO_ARIES_STATUS: u32 = 0x003f_57c8;
-    const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
-    const TAG_FIELD_GET_ADDRESS: u32 = 0x003e_cff8;
-    const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
-    const TAG_FIELD_GET_STRING: u32 = 0x003e_d378;
-    const PROTO_ARIES_UNCONNECT: u32 = 0x003f_5738;
-    const LOBBY_API_PING_SERVER: u32 = 0x003e_9590;
-    const LOBBY_API_DEBUG_PRINTF: u32 = 0x003e_76a8;
-    const PROTO_ARIES_CONNECT: u32 = 0x003f_5638;
-    const TAG_FIELD_SET_ADDRESS: u32 = 0x003e_bfc8;
-    const TAG_FIELD_SET_BINARY: u32 = 0x003e_c300;
-    const TAG_FIELD_DECODE_HEX: u32 = 0x003e_d578;
-    const TAG_FIELD_GET_FLAGS: u32 = 0x003e_cfb0;
-    const TAG_FIELD_GET_DATE: u32 = 0x003e_db08;
-    const LOBBY_API_UPDATE_ROOM_COUNT: u32 = 0x003e_7b00;
-    const LOBBY_LIST_REMOVE: u32 = 0x003e_e480;
-    const LOBBY_HASH_POP_ANY: u32 = 0x003e_e9a0;
-    const LOBBY_HASH_FIND_INT: u32 = 0x003e_eee8;
-    const LOBBY_LIST_GET_DATA: u32 = 0x003e_e468;
-    const LOBBY_LIST_UPDATE: u32 = 0x003e_e3e0;
-    const LOBBY_LIST_ADD: u32 = 0x003e_e320;
-    const LOBBY_HASH_ADD_INT: u32 = 0x003e_eda0;
-    const LOBBY_HASH_DEL_INT: u32 = 0x003e_ef40;
-    const LOBBY_HASH_FIND_STR: u32 = 0x003e_ec88;
-    const LOBBY_HASH_ADD_STR: u32 = 0x003e_eb30;
-    const LOBBY_HASH_DEL_STR: u32 = 0x003e_ed08;
-    const LOBBY_API_SORT_LISTS: u32 = 0x003e_7ba0;
-    const PROTO_ARIES_RECV: u32 = 0x003f_5c38;
-    const PROTO_ARIES_PEEK: u32 = 0x003f_5a70;
-    const MEMSET: u32 = 0x0041_6210;
-    const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
-    const LOBBY_MEM_FREE: u32 = 0x0025_9210;
-    const STRCPY: u32 = 0x0041_66f4;
-    const SPRINTF: u32 = 0x0041_7828;
+const CONNECTION: u32 = 0x00;
+/// What changed, for `LobbyApi_GetEvent`.
+const CHANGES: u32 = 0x08;
+const STATE: u32 = 0x0c;
+const DEADLINE: u32 = 0x10;
+const LAST_UPDATE: u32 = 0x14;
+/// When the server is pinged next, and what the last ping took, or -1.
+const NEXT_SERVER_PING: u32 = 0x18;
+const SERVER_PING: u32 = 0x1c;
+const SERVER_KEY: u32 = 0x24;
+const ACCOUNT_NAME: u32 = 0x134;
+const PERSONA_NAME: u32 = 0x174;
+const OWN_FLAGS: u32 = 0x1b4;
+const ROOM: u32 = 0x1b8;
+const ROOM_FLAGS: u32 = 0x1bc;
+const ROOM_NAME: u32 = 0x1c0;
+const SESSION: u32 = 0x200;
+/// The lists: a hash and a list each.
+const ROOM_LIST: u32 = 0x310;
+const USER_LIST: u32 = 0x324;
+const RANK_LIST: u32 = 0x338;
+const LIST_SIZE: u32 = 0x14;
+const PEER_PORT: u32 = 0x3b0;
+const PEER_ADDRESS: u32 = 0x3b4;
+const DOWN_TEXT: u32 = 0x3b8;
+const SESSION_NUMBER: u32 = 0x4b8;
+const MASK: u32 = 0x4bc;
+const OWN_ADDRESS: u32 = 0x4fc;
+const LOCAL_ADDRESS: u32 = 0x500;
+const MORE: u32 = 0x504;
+const SNAPSHOT_LIST: u32 = 0x508;
+const SNAPSHOTS: u32 = 0x50c;
+const SLOTS: u32 = 0x510;
+/// The callbacks, each with its argument behind it.
+const PACKET_CALLBACK: u32 = 0x514;
+const MESSAGE_CALLBACK: u32 = 0x51c;
+const STATE_CALLBACK: u32 = 0x52c;
+const PLAY_CALLBACK: u32 = 0x534;
 
-    // --- LobbyApi object fields. ---------------------------------------------------------------
+/// Bits of [`CHANGES`].
+const HAS_KEY: u32 = 0x1;
+const LOGGED_IN: u32 = 0x2;
+const ROOM_CHANGED: u32 = 0x8;
+const ROOMS_CHANGED: u32 = 0x20;
+const USERS_CHANGED: u32 = 0x40;
+const RANKS_CHANGED: u32 = 0x80;
+const PLAY_CHANGED: u32 = 0x200;
+const SERVER_DOWN: u32 = 0x400;
 
-    const F_ARIES: u32 = 0x00;
-    const F_EVENTS: u32 = 0x08;
-    const F_STATE: u32 = 0x0c;
-    const F_TICK: u32 = 0x10;
-    const F_TICK2: u32 = 0x14;
-    const F_SERVER_PING_A: u32 = 0x18;
-    const F_SERVER_PING_B: u32 = 0x1c;
-    const F_KEY: u32 = 0x24;
-    const F_NAME: u32 = 0x134;
-    const F_PERS_STR: u32 = 0x174;
-    const F_USER_RI: u32 = 0x1b4;
-    const F_ROOM: u32 = 0x1b8;
-    const F_USER_RF: u32 = 0x1bc;
-    const F_USER_STR: u32 = 0x1c0;
-    const F_TABLES: u32 = 0x310;
-    const F_TABLE_LIST0: u32 = 0x314;
-    const F_USER_HASH: u32 = 0x324;
-    const F_USER_LIST: u32 = 0x328;
-    const F_RANK_HASH: u32 = 0x338;
-    const F_RANK_LIST: u32 = 0x33c;
-    const F_PEER_PORT: u32 = 0x3b0;
-    const F_PEER_HOST: u32 = 0x3b4;
-    const F_DOWN_STR: u32 = 0x3b8;
-    const F_SESS: u32 = 0x4b8;
-    const F_PASS_CODE: u32 = 0x4bc;
-    const F_AUTH_FIELD: u32 = 0x4fc;
-    const F_DIRECT_ADDR: u32 = 0x500;
-    const F_CONNECT_WORD: u32 = 0x504;
-    const F_CHAN: u32 = 0x508;
-    const F_CONNECT_WORD2: u32 = 0x50c;
-    const F_SLOTS: u32 = 0x510;
-    const F_CB: u32 = 0x514;
-    const F_CB_ARG: u32 = 0x518;
-    const F_MSG_CB: u32 = 0x51c;
-    const F_MSG_ARG: u32 = 0x520;
-    const F_TERM_CB: u32 = 0x52c;
-    const F_TERM_ARG: u32 = 0x530;
-    const F_PLAY_CB: u32 = 0x534;
-    const F_PLAY_ARG: u32 = 0x538;
+/// How a terminated connection is reported, for `LobbyApi_Terminate`.
+const END_LOST: u64 = 0x800;
+const END_LOGIN: u64 = 0x2;
+/// The code of a connection that broke.
+const BROKEN: u32 = 0xfefe_fefe;
+/// The kind and the code of a connection that stands.
+const CONNECTED: u32 = u32::MAX;
 
-    // --- Tag keys, formats and four-character codes. ------------------------------------------
+const KEY_NAME: u32 = 0x004a_4880;
+const KEY_ADDR: u32 = 0x004a_4890;
+const KEY_MASK: u32 = 0x004a_48e0;
+const KEY_CHAN: u32 = 0x004a_48e8;
+const KEY_TIME: u32 = 0x004a_4908;
+const KEY_DIRECT: u32 = 0x004a_4910;
+const KEY_PORT: u32 = 0x004a_4918;
+const KEY_SESS: u32 = 0x004a_4920;
+const KEY_DOWN: u32 = 0x004a_4928;
+const KEY_SKEY: u32 = 0x004a_4930;
+const KEY_MORE: u32 = 0x004a_4938;
+const KEY_SLOTS: u32 = 0x004a_4940;
+const KEY_PERS: u32 = 0x004a_4948;
+const KEY_SELF: u32 = 0x004a_4950;
+const KEY_HOST: u32 = 0x004a_4958;
+const KEY_OPPO: u32 = 0x004a_4960;
+const KEY_P1: u32 = 0x004a_4968;
+const KEY_P2: u32 = 0x004a_4970;
+const KEY_P3: u32 = 0x004a_4978;
+const KEY_P4: u32 = 0x004a_4980;
+const KEY_AUTH: u32 = 0x004a_4988;
+const KEY_FROM: u32 = 0x004a_4990;
+const KEY_SEED: u32 = 0x004a_4998;
+const KEY_WHEN: u32 = 0x004a_49a0;
+const KEY_F: u32 = 0x004a_49a8;
+const KEY_N: u32 = 0x004a_49b0;
+const KEY_RI: u32 = 0x004a_49b8;
+const KEY_RT: u32 = 0x004a_49c0;
+const KEY_R: u32 = 0x004a_49c8;
+const KEY_RF: u32 = 0x004a_49d0;
+const KEY_I: u32 = 0x004a_49d8;
+const KEY_H: u32 = 0x004a_49e0;
+const KEY_A: u32 = 0x004a_49e8;
+const KEY_T: u32 = 0x004a_49f0;
+const KEY_L: u32 = 0x004a_49f8;
+const KEY_P: u32 = 0x004a_4a10;
+const KEY_Z: u32 = 0x004a_4a28;
+const KEY_S: u32 = 0x004a_4a30;
+const KEY_X: u32 = 0x004a_4a38;
+const KEY_D: u32 = 0x004a_4a40;
+const KEY_LIDENT: u32 = 0x004a_4a48;
+const KEY_LCOUNT: u32 = 0x004a_4a50;
+const KEY_IDENT: u32 = 0x004a_4a58;
+const KEY_COUNT: u32 = 0x004a_4a60;
+const KEY_FLAGS: u32 = 0x004a_4a68;
+const CONNECTING_FORMAT: u32 = 0x0049_5f30;
+const PUBLIC_KEY: u32 = 0x0049_5fb0;
 
-    const KEY_NAME: u64 = 0x004a_4880;
-    const KEY_EMPTY: u64 = 0x004a_4888;
-    const KEY_ADDR: u64 = 0x004a_4890;
-    const KEY_MASK: u64 = 0x004a_48e0;
-    const KEY_CHAN: u64 = 0x004a_48e8;
-    const KEY_TIME: u64 = 0x004a_4908;
-    const KEY_DIRECT: u64 = 0x004a_4910;
-    const KEY_PORT: u64 = 0x004a_4918;
-    const KEY_SESS: u64 = 0x004a_4920;
-    const KEY_DOWN: u64 = 0x004a_4928;
-    const KEY_SKEY: u64 = 0x004a_4930;
-    const KEY_MORE: u64 = 0x004a_4938;
-    const KEY_SLOTS: u64 = 0x004a_4940;
-    const KEY_PERS: u64 = 0x004a_4948;
-    const KEY_SELF: u64 = 0x004a_4950;
-    const KEY_HOST: u64 = 0x004a_4958;
-    const KEY_OPPO: u64 = 0x004a_4960;
-    const KEY_P1: u64 = 0x004a_4968;
-    const KEY_P2: u64 = 0x004a_4970;
-    const KEY_P3: u64 = 0x004a_4978;
-    const KEY_P4: u64 = 0x004a_4980;
-    const KEY_AUTH: u64 = 0x004a_4988;
-    const KEY_FROM: u64 = 0x004a_4990;
-    const KEY_SEED: u64 = 0x004a_4998;
-    const KEY_WHEN: u64 = 0x004a_49a0;
-    const KEY_F: u64 = 0x004a_49a8;
-    const KEY_N: u64 = 0x004a_49b0;
-    const KEY_RI: u64 = 0x004a_49b8;
-    const KEY_RT: u64 = 0x004a_49c0;
-    const KEY_R: u64 = 0x004a_49c8;
-    const KEY_RF: u64 = 0x004a_49d0;
-    const KEY_I: u64 = 0x004a_49d8;
-    const KEY_H: u64 = 0x004a_49e0;
-    const KEY_A: u64 = 0x004a_49e8;
-    const KEY_T: u64 = 0x004a_49f0;
-    const KEY_L: u64 = 0x004a_49f8;
-    const KEY_NO: u64 = 0x004a_4a00;
-    const KEY_YES: u64 = 0x004a_4a08;
-    const KEY_P: u64 = 0x004a_4a10;
-    const KEY_DASHES: u32 = 0x004a_4a18;
-    const FMT_DEC: u64 = 0x004a_4870;
-    const FMT_MS: u64 = 0x004a_4a20;
-    const KEY_Z: u64 = 0x004a_4a28;
-    const KEY_S: u64 = 0x004a_4a30;
-    const KEY_X: u64 = 0x004a_4a38;
-    const KEY_D: u64 = 0x004a_4a40;
-    const KEY_LIDENT: u64 = 0x004a_4a48;
-    const KEY_LCOUNT: u64 = 0x004a_4a50;
-    const KEY_IDENT: u64 = 0x004a_4a58;
-    const KEY_COUNT: u64 = 0x004a_4a60;
-    const KEY_FLAGS: u64 = 0x004a_4a68;
-    const FMT_CONNECTING: u64 = 0x0049_5f30;
-    const TEXT_PUBLIC_KEY: u64 = 0x0049_5fb0;
+// --- LobbyApi_Update. --------------------------------------------------------------------------
 
-    const TAG_OFFL: u64 = 0x6f66_666c;
-    const TAG_TERM: u64 = 0x7465_726d;
-    const TAG_RDIR: u64 = 0x7264_6972;
-    const TAG_ATDIR: u64 = 0x4064_6972;
-    const TAG_SKEY: u64 = 0x736b_6579;
-    const TAG_SELE: u64 = 0x7365_6c65;
-    const TAG_CONN: u64 = 0x636f_6e6e;
-    const TAG_IDLE: u64 = 0x6964_6c65;
-    const TAG_AUTH: u64 = 0x6175_7468;
-    const TAG_ACCT: u64 = 0x6163_6374;
-    const TAG_SNAP: u64 = 0x736e_6170;
-    const TAG_PERS: u64 = 0x7065_7273;
-    const TAG_PSES: u64 = 0x2b73_6573;
-    const TAG_PMSG: u64 = 0x2b6d_7367;
-    const TAG_PWHO: u64 = 0x2b77_686f;
-    const TAG_PROO: u64 = 0x2b72_6f6d;
-    const TAG_PPOP: u64 = 0x2b70_6f70;
-    const TAG_PUSR: u64 = 0x2b75_7372;
-    const TAG_PRNK: u64 = 0x2b72_6e6b;
-    const TAG_PSNP: u64 = 0x2b73_6e70;
-    const TAG_MOVE: u64 = 0x6d6f_7665;
-    const TAG_ROOM: u64 = 0x726f_6f6d;
-    const TAG_PNG: u64 = 0x7e70_6e67;
-    const TAG_TIME: u64 = 0x7469_6d65;
-    const TAG_ADDR: u64 = 0x6164_6472;
-    const TAG_CHAT: u64 = 0x6368_6174;
-    const TAG_CAST: u64 = 0x6361_7374;
-    const TAG_PRIV: u64 = 0x7072_6976;
-    const TAG_PLAY: u64 = 0x706c_6179;
-    const TAG_LPRT: u64 = 0x6c70_7274;
-    const TAG_LADR: u64 = 0x6c61_6472;
-    const FE_NOT_AUTH: u64 = 0xffff_ffff_fefe_fefe;
+/// Offsets in the frame of `LobbyApi_Update`.
+const FRAME: u32 = 0x420;
+const LENT_EVENT: u32 = 0x100;
+const LENT_REQUEST: u32 = 0x110;
+const LENT_PACKET: u32 = 0x360;
+const RECORD_SIZE: u32 = 0x100;
 
-    // --- Helpers. ------------------------------------------------------------------------------
-
-    fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-        let stack = c.g[SP][0];
-        let frame = (stack as u32).wrapping_sub(bytes);
-        c.g[SP][0] = sx(frame);
-        let r = f(c, frame);
-        if r.is_ok() {
-            c.g[SP][0] = stack;
+/// `void LobbyApi_Update(LobbyApi* api)` (0x3e95c8): end a connection whose time is up, handle
+/// the replies to pings and the server's packets, sort the lists and ping the server every 30 s.
+/// The return value is what the original leaves in `v0`.
+pub fn lobby_api_update(c: &mut Cpu, api: u64) -> R<u64> {
+    const PACKET_HEAD: u32 = 0x003e_96b0;
+    /// The ms that a server may stay silent, and between two pings.
+    const TIME_LIMIT: u32 = 60_000;
+    const PING_INTERVAL: u32 = 30_000;
+    /// A game that stood still for longer than this gets the time back.
+    const LONGEST_UPDATE: i64 = 5000;
+    let at = |offset: u32| (api as u32).wrapping_add(offset);
+    request_frame(c, FRAME, |c, sp| {
+        let connection = c.lw(at(CONNECTION));
+        if connection == 0 {
+            return Ok(c.g[V0][0]);
         }
-        r
-    }
-
-    /// Call `target` after writing only the registers the original sets.
-    fn call_regs(c: &mut Cpu, target: u32, regs: &[(usize, u64)]) -> R<u64> {
-        for &(r, v) in regs {
-            c.g[r][0] = v;
+        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+        if c.lw(at(STATE)) as u32 != tag(b"offl") {
+            let last = c.lw(at(LAST_UPDATE)) as u32;
+            let gap = (now as u32).wrapping_sub(last);
+            if last != 0 && sx(gap) as i64 > LONGEST_UPDATE {
+                let deadline = c.lw(at(DEADLINE)) as u32;
+                c.sw(at(DEADLINE), sx(deadline.wrapping_add(gap)));
+            }
+            let left = (c.lw(at(DEADLINE)) as u32).wrapping_sub(now as u32);
+            if (left as i32) < 0 {
+                let args = [api, sx(tag(b"time")), END_LOST];
+                call_wide(c, LOBBY_API_TERMINATE, args)?;
+            }
         }
-        call_ptr(c, target, JOB_RA)?;
-        Ok(c.g[V0][0])
+        c.sw(at(LAST_UPDATE), now);
+        let state = c.lw(at(STATE));
+        if [tag(b"term"), tag(b"offl")].contains(&(state as u32)) {
+            return Ok(state);
+        }
+
+        call_wide(c, LOBBY_API_PROCESS_PINGS, [api])?;
+        let lobby = Lobby { api, sp, now };
+        let packet_at = [0, 4, 8].map(|offset| sp + LENT_PACKET + offset);
+        loop {
+            let connection = c.lw(at(CONNECTION));
+            let [kind_at, code_at, text_at] = packet_at.map(sx);
+            let args = [connection, kind_at, code_at, text_at];
+            let size = call_wide(c, PROTO_ARIES_PEEK, args)?;
+            if (size as i64) < 0 {
+                break;
+            }
+            poll(c, PACKET_HEAD);
+            c.sw(at(DEADLINE), sx((now as u32).wrapping_add(TIME_LIMIT)));
+            let packet @ [kind, code, text] = packet_at.map(|at| c.lw(at) as u32);
+            if kind == tag(b"~png") {
+                lobby.answer_ping(c, packet, size)?;
+            } else if !lobby.handle(c, kind, code, text)? {
+                break;
+            }
+            let connection = c.lw(at(CONNECTION));
+            call_wide(c, PROTO_ARIES_RECV, [connection, 0, 0, 0, 0])?;
+        }
+
+        call_wide(c, LOBBY_API_SORT_LISTS, [api])?;
+        let next = c.lw(at(NEXT_SERVER_PING));
+        if next == 0 {
+            return Ok(0);
+        }
+        if now < next {
+            return Ok(1);
+        }
+        call_wide(c, LOBBY_API_PING_SERVER, [api])?;
+        let next = sx((now as u32).wrapping_add(PING_INTERVAL));
+        c.sw(at(NEXT_SERVER_PING), next);
+        Ok(next)
+    })
+}
+
+/// A lobby during an update: the object, the update's frame and its time.
+#[derive(Clone, Copy)]
+struct Lobby {
+    api: u64,
+    sp: u32,
+    now: u64,
+}
+
+fn number(c: &mut Cpu, text: u32, key: u32, default: u64) -> u64 {
+    let field = tag_field_find(c, text, key);
+    tag_field_get_number(c, field, default)
+}
+
+fn flags(c: &mut Cpu, text: u32, key: u32, default: u64) -> u64 {
+    let field = tag_field_find(c, text, key);
+    tag_field_get_flags(c, field, default)
+}
+
+fn address(c: &mut Cpu, text: u32, key: u32) -> u64 {
+    let field = tag_field_find(c, text, key);
+    tag_field_get_address(c, field, 0)
+}
+
+/// Store the text of `key`, or an empty one, in the `size` bytes at `to`.
+fn store_text(c: &mut Cpu, text: u32, key: u32, to: u32, size: i64) -> R<()> {
+    let field = tag_field_find(c, text, key);
+    tag_field_get_string(c, field, to, size, NO_TEXT)?;
+    Ok(())
+}
+
+impl Lobby {
+    fn at(self, offset: u32) -> u32 {
+        (self.api as u32).wrapping_add(offset)
     }
 
-    fn call_raw(c: &mut Cpu, target: u32) -> R<u64> {
-        call_regs(c, target, &[])
+    /// Note a change for the game to pick up.
+    fn changed(self, c: &mut Cpu, bits: u32) {
+        let old = c.lw(self.at(CHANGES)) as u32;
+        c.sw(self.at(CHANGES), sx(old | bits));
     }
 
-    fn call1(c: &mut Cpu, target: u32, a0: u64) -> R<u64> {
-        call_regs(c, target, &[(A0, a0)])
+    fn set_state(self, c: &mut Cpu, state: &[u8; 4]) {
+        c.sw(self.at(STATE), sx(tag(state)));
     }
 
-    fn call2(c: &mut Cpu, target: u32, a0: u64, a1: u64) -> R<u64> {
-        call_regs(c, target, &[(A0, a0), (A1, a1)])
-    }
-
-    fn call3(c: &mut Cpu, target: u32, a0: u64, a1: u64, a2: u64) -> R<u64> {
-        call_regs(c, target, &[(A0, a0), (A1, a1), (A2, a2)])
-    }
-
-    fn call4(c: &mut Cpu, target: u32, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
-        call_regs(c, target, &[(A0, a0), (A1, a1), (A2, a2), (A3, a3)])
-    }
-
-    fn tfind(c: &mut Cpu, a0: u64, key: u64) -> R<u64> {
-        call2(c, TAG_FIELD_FIND, a0, key)
-    }
-    fn tgetnum(c: &mut Cpu, a0: u64, a1: u64) -> R<u64> {
-        call2(c, TAG_FIELD_GET_NUMBER, a0, a1)
-    }
-    fn tgetaddr(c: &mut Cpu, a0: u64, a1: u64) -> R<u64> {
-        call2(c, TAG_FIELD_GET_ADDRESS, a0, a1)
-    }
-    fn tgetflags(c: &mut Cpu, a0: u64, a1: u64) -> R<u64> {
-        call2(c, TAG_FIELD_GET_FLAGS, a0, a1)
-    }
-    fn tgetdate(c: &mut Cpu, a0: u64, a1: u64) -> R<u64> {
-        call2(c, TAG_FIELD_GET_DATE, a0, a1)
-    }
-    fn tgetstr(c: &mut Cpu, a0: u64, dst: u64, len: u64, dflt: u64) -> R<u64> {
-        call4(c, TAG_FIELD_GET_STRING, a0, dst, len, dflt)
-    }
-
-    fn back_edge(c: &mut Cpu, head: u32) -> R<()> {
-        if event_due(c) && deliver_event(c, head) {
-            return Err(Unwound);
+    /// Give `event` to the callback at `field`, if there is one.
+    fn notify(self, c: &mut Cpu, field: u32, event: [u32; 4]) -> R<()> {
+        let callback = c.lw(self.at(field));
+        if callback != 0 {
+            let arg = c.lw(self.at(field + 4));
+            notify(c, self.api, self.sp + LENT_EVENT, event, callback, arg)?;
         }
         Ok(())
     }
 
-    /// Copy `bytes` (a multiple of 8) through the old ldl/ldr pair grouping.
-    fn copy_qwords(c: &mut Cpu, dst: u32, src: u32, bytes: u32) {
-        let mut off = 0u32;
-        while off < bytes {
-            let q = Addr(src.wrapping_add(off)).read_u64_unaligned(c);
-            Addr(dst.wrapping_add(off)).write_u64_unaligned(c, q);
-            off += 8;
+    fn send(self, c: &mut Cpu, kind: &[u8; 4], record: &TagRecord) -> R<()> {
+        record.lend(c, self.sp);
+        let connection = c.lw(self.at(CONNECTION));
+        let args = [connection, sx(tag(kind)), 0, sx(self.sp), u64::MAX];
+        call_wide(c, PROTO_ARIES_SEND, args)?;
+        Ok(())
+    }
+
+    fn terminate(self, c: &mut Cpu, reason: u32, how: u64) -> R<()> {
+        call_wide(c, LOBBY_API_TERMINATE, [self.api, sx(reason), how])?;
+        Ok(())
+    }
+
+    fn update_room_count(self, c: &mut Cpu, room: u64, count: u64) -> R<()> {
+        call_wide(c, LOBBY_API_UPDATE_ROOM_COUNT, [self.api, room, count])?;
+        Ok(())
+    }
+
+    /// The server's ping goes back to it, with what our last ping took if we know that.
+    fn answer_ping(self, c: &mut Cpu, [kind, code, text]: [u32; 3], size: u64) -> R<()> {
+        let [mut text, mut size] = [sx(text), size];
+        if c.lw(self.at(SERVER_PING)) != u64::MAX {
+            let mut bytes = strnzcpy_value(c, RECORD_SIZE, text as u32);
+            bytes.pop();
+            let mut record = TagRecord::Owned {
+                bytes,
+                limit: RECORD_SIZE as usize,
+            };
+            let time = c.lw(self.at(SERVER_PING));
+            record.set_number(c, KEY_TIME.into(), time)?;
+            record.lend(c, self.sp);
+            [text, size] = [sx(self.sp), u64::MAX];
         }
+        let connection = c.lw(self.at(CONNECTION));
+        let args = [connection, sx(kind), sx(code), text, size];
+        call_wide(c, PROTO_ARIES_SEND, args)?;
+        Ok(())
     }
 
-    /// Copy the 0x138-byte user record (`+usr`), leaving `A3` as the old aligned loop did.
-    fn copy_user_record(c: &mut Cpu, dst: u32, src: u32) {
-        let last_a3 = c.ld(src.wrapping_add(0x118));
-        copy_qwords(c, dst, src, 0x138);
-        c.g[A3][0] = last_a3;
-        c.g[A2][0] = sx(dst);
-    }
+    /// Handle a packet. False when a new connection takes the place of the one it came from.
+    fn handle(self, c: &mut Cpu, mut kind: u32, mut code: u32, text: u32) -> R<bool> {
+        let event = self.sp + LENT_EVENT;
+        let words = [0, kind, code, text];
+        for (word, at) in words.into_iter().zip((event..).step_by(4)) {
+            c.sw(at, sx(word));
+        }
+        let callback = c.lw(self.at(PACKET_CALLBACK));
+        if callback != 0 {
+            let arg = c.lw(self.at(PACKET_CALLBACK + 4));
+            call_wide(c, callback as u32, [self.api, sx(event), arg])?;
+        }
+        const REQUEST_CALLBACK: u32 = 0x38;
+        let request = self.sp + LENT_REQUEST;
+        let args = [self.api, sx(request), sx(kind)];
+        call_wide(c, LOBBY_API_POP_REQUEST, args)?;
+        let callback = c.lw(request + REQUEST_CALLBACK);
+        if callback != 0 {
+            let arg = c.lw(request + REQUEST_CALLBACK + 4);
+            call_wide(c, callback as u32, [self.api, sx(event), arg])?;
+        }
 
-    /// Copy the 0xa0+8-byte rank record (`+rnk`), leaving `A3` as the old loop/tail did.
-    fn copy_rank_record(c: &mut Cpu, dst: u32, src: u32) {
-        let last_a3 = c.ld(src.wrapping_add(0xa0));
-        copy_qwords(c, dst, src, 0xa0);
-        copy_qwords(c, dst.wrapping_add(0xa0), src.wrapping_add(0xa0), 8);
-        c.g[A3][0] = last_a3;
-        c.g[A2][0] = sx(dst);
-    }
-
-    /// Copy the 0xa0+8-byte snapshot record (`+snp`), leaving `A3` as the old loop did.
-    fn copy_snap_record(c: &mut Cpu, dst: u32, src: u32) {
-        let last_a3 = c.ld(src.wrapping_add(0x88));
-        copy_qwords(c, dst, src, 0xa0);
-        copy_qwords(c, dst.wrapping_add(0xa0), src.wrapping_add(0xa0), 8);
-        c.g[A3][0] = last_a3;
-        c.g[A2][0] = sx(dst);
-    }
-
-    enum Next {
-        RecvPeek,
-        Tail,
-    }
-
-    // --- LobbyApi_Update (0x003e95c8), held under Rule 4. --------------------------------------
-
-    /// `void LobbyApi_Update(LobbyApi* api)` (0x3e95c8). The old body is a dispatcher over
-    /// server messages; rewritten here as a structured message loop. Kept for the record and
-    /// left out of `TYPED` because of the stack out-records listed in the module docs.
-    pub fn lobby_api_update(c: &mut Cpu, this: u64) -> R<()> {
-        with_frame(c, 0x420, |c, frame| {
-            let api_full = this;
-            let api = this as u32;
-
-            // Entry 0x95c8: null transport returns at once.
-            c.g[A0][0] = c.lw(api.wrapping_add(F_ARIES));
-            if c.g[A0][0] == 0 {
-                return Ok(());
+        if c.lw(self.at(STATE)) as u32 == tag(b"rdir") {
+            if kind == tag(b"@dir") && self.redirect(c, text)? {
+                return Ok(false);
             }
-
-            // 0x9604: sample the tick, check the connect deadline.
-            let s7 = call_raw(c, PROTO_ARIES_TICK)?;
-            let mut state = c.lw(api.wrapping_add(F_STATE));
-            if state != TAG_OFFL {
-                let tick2 = c.lw(api.wrapping_add(F_TICK2));
-                let delta = sx((s7 as u32).wrapping_sub(tick2 as u32));
-                if tick2 != 0 && (delta as i64) > 5000 {
-                    let deadline = c.lw(api.wrapping_add(F_TICK));
-                    let sum = sx((deadline as u32).wrapping_add(delta as u32));
-                    c.sw(api.wrapping_add(F_TICK), sum);
-                }
-                let deadline = c.lw(api.wrapping_add(F_TICK));
-                let remain = sx((deadline as u32).wrapping_sub(s7 as u32));
-                if (remain as i64) < 0 {
-                    call3(c, LOBBY_API_TERMINATE, api_full, TAG_TIME, 0x800)?;
-                }
-                state = c.lw(api.wrapping_add(F_STATE));
+            kind = 0;
+        }
+        if [kind, code] == [CONNECTED; 2] {
+            const PUBLIC_KEY_SIZE: u64 = 10;
+            let mut record = TagRecord::new(RECORD_SIZE);
+            record.set_binary(c, KEY_SKEY.into(), PUBLIC_KEY.into(), PUBLIC_KEY_SIZE)?;
+            self.send(c, b"skey", &record)?;
+            c.sw(self.at(MORE), 1);
+            self.set_state(c, b"skey");
+            [kind, code] = [tag(b"conn"), 0];
+        }
+        let keyed = [tag(b"skey"), tag(b"sele")].contains(&kind) && code == 0;
+        if keyed && c.lw(self.at(STATE)) as u32 == tag(b"skey") {
+            if kind == tag(b"skey") {
+                let key = tag_field_find(c, text, KEY_SKEY);
+                tag_field_decode_hex(c, key, self.at(SERVER_KEY), 0x10);
             }
-            // 0x9670: store the sampled tick; `term` and `offl` leave.
-            c.sw(api.wrapping_add(F_TICK2), s7);
-            if state == TAG_TERM || state == TAG_OFFL {
-                return Ok(());
+            kind = tag(b"conn");
+            self.changed(c, HAS_KEY);
+            self.set_state(c, b"idle");
+            c.sw(self.at(NEXT_SERVER_PING), self.now);
+            self.notify(c, STATE_CALLBACK, [3, kind, 0, 0])?;
+        }
+        if [kind, code] == [CONNECTED, BROKEN] && c.lw(self.at(STATE)) as u32 != tag(b"conn") {
+            self.terminate(c, BROKEN, END_LOST)?;
+        }
+        if code == tag(b"auth") {
+            self.terminate(c, code, END_LOGIN)?;
+        }
+        self.dispatch(c, kind, code, text)?;
+        Ok(true)
+    }
+
+    /// The server names the one to use. False when it is down.
+    fn redirect(self, c: &mut Cpu, text: u32) -> R<bool> {
+        let status = |c: &mut Cpu, what: &[u8; 4]| {
+            let connection = c.lw(self.at(CONNECTION));
+            call_wide(c, PROTO_ARIES_STATUS, [connection, sx(tag(what))])
+        };
+        let port = status(c, b"lprt")?;
+        let own = status(c, b"ladr")?;
+        c.sw(self.at(LOCAL_ADDRESS), own);
+        // `DIRECT` stays with the server that we are connected to.
+        if tag_field_find(c, text, KEY_DIRECT) == 0 {
+            let to = address(c, text, KEY_ADDR);
+            c.sw(self.at(PEER_ADDRESS), to);
+            let to = number(c, text, KEY_PORT, 0);
+            c.sw(self.at(PEER_PORT), to);
+        }
+        let session = number(c, text, KEY_SESS, 0);
+        c.sw(self.at(SESSION_NUMBER), session);
+        store_text(c, text, KEY_MASK, self.at(MASK), 0x40)?;
+        let connection = c.lw(self.at(CONNECTION));
+        call_wide(c, PROTO_ARIES_UNCONNECT, [connection])?;
+        if c.lw(self.at(PEER_ADDRESS)) == 0 {
+            store_text(c, text, KEY_DOWN, self.at(DOWN_TEXT), 0x100)?;
+            self.changed(c, SERVER_DOWN);
+            return Ok(false);
+        }
+        self.set_state(c, b"conn");
+        call_wide(c, LOBBY_API_PING_SERVER, [self.api])?;
+        let peer = [PEER_ADDRESS, PEER_PORT].map(|field| c.lw(self.at(field)));
+        let args = [self.api, sx(CONNECTING_FORMAT), peer[0], peer[1]];
+        call_wide(c, LOBBY_API_DEBUG_PRINTF, args)?;
+        let peer = [PEER_ADDRESS, PEER_PORT].map(|field| c.lw(self.at(field)));
+        let connection = c.lw(self.at(CONNECTION));
+        call_wide(c, PROTO_ARIES_CONNECT, [connection, peer[0], peer[1]])?;
+        let own = c.lw(self.at(LOCAL_ADDRESS));
+        let mut record = TagRecord::new(RECORD_SIZE);
+        record.set_address(c, KEY_ADDR.into(), own)?;
+        record.set_number(c, KEY_PORT.into(), port)?;
+        self.send(c, b"addr", &record)?;
+        Ok(true)
+    }
+
+    fn dispatch(self, c: &mut Cpu, kind: u32, code: u32, text: u32) -> R<()> {
+        let kind = kind.to_be_bytes();
+        match &kind {
+            b"auth" if code == 0 => {
+                self.set_state(c, &kind);
+                self.changed(c, LOGGED_IN);
+                store_text(c, text, KEY_NAME, self.at(ACCOUNT_NAME), 0x40)?;
+                let own = address(c, text, KEY_ADDR);
+                c.sw(self.at(OWN_ADDRESS), own);
             }
-
-            // 0x968c: ping traffic, then the peek/dispatch loop.
-            call1(c, LOBBY_API_PROCESS_PINGS, api_full)?;
-            let handle = c.lw(api.wrapping_add(F_ARIES));
-            let a1 = sx(frame.wrapping_add(0x360));
-            let a2 = sx(frame.wrapping_add(0x364));
-            let a3 = sx(frame.wrapping_add(0x368));
-            let mut peek = call4(c, PROTO_ARIES_PEEK, handle, a1, a2, a3)?;
-            c.g[A2][0] = peek;
-
-            loop {
-                if (peek as i64) < 0 {
-                    break;
+            b"acct" if code == 0 => {
+                self.set_state(c, &kind);
+                self.changed(c, LOGGED_IN);
+            }
+            b"snap" => {
+                let due = (c.lw(self.at(SNAPSHOTS)) as u32).wrapping_sub(1);
+                c.sw(self.at(SNAPSHOTS), sx(due));
+                if due == 0 && code == 0 {
+                    let list = number(c, text, KEY_CHAN, 0);
+                    c.sw(self.at(SNAPSHOT_LIST), list);
                 }
-                back_edge(c, 0x003e_96b0)?;
-                // 0x96b0: re-arm the message deadline, test the ping response tag.
-                let tag = c.lw(frame.wrapping_add(0x360));
-                let timeout = sx((s7 as u32).wrapping_add(0xea60));
-                c.sw(api.wrapping_add(F_TICK), timeout);
-
-                let next = if tag == TAG_PNG {
-                    // 0x96c8: answer the server ping by echoing its payload with TIME.
-                    let last = c.lw(api.wrapping_add(F_SERVER_PING_B));
-                    let a2_val = if last == u64::MAX {
-                        peek
-                    } else {
-                        let src = c.lw(frame.wrapping_add(0x368));
-                        let f0 = sx(frame);
-                        call3(c, TAG_FIELD_STRNZCPY, f0, 0x100, src)?;
-                        let last2 = c.lw(api.wrapping_add(F_SERVER_PING_B));
-                        call4(c, TAG_FIELD_SET_NUMBER, sx(frame), 0x100, KEY_TIME, last2)?;
-                        c.sw(frame.wrapping_add(0x368), sx(frame));
-                        u64::MAX
-                    };
-                    let t0 = a2_val;
-                    let h = c.lw(api.wrapping_add(F_ARIES));
-                    let ttag = c.lw(frame.wrapping_add(0x360));
-                    let tmsg = c.lw(frame.wrapping_add(0x364));
-                    let tptr = c.lw(frame.wrapping_add(0x368));
-                    call_regs(
-                        c,
-                        PROTO_ARIES_SEND,
-                        &[(T0, t0), (A0, h), (A1, ttag), (A2, tmsg), (A3, tptr)],
-                    )?;
-                    Next::RecvPeek
-                } else {
-                    'dispatch: {
-                        // 0x9728: fill the notification record, notify the generic callback.
-                        let cb = c.lw(api.wrapping_add(F_CB));
-                        let tagv = c.lw(frame.wrapping_add(0x360));
-                        let m2 = c.lw(frame.wrapping_add(0x364));
-                        let m3 = c.lw(frame.wrapping_add(0x368));
-                        c.sw(frame.wrapping_add(0x104), tagv);
-                        c.sw(frame.wrapping_add(0x108), m2);
-                        c.sw(frame.wrapping_add(0x10c), m3);
-                        c.sw(frame.wrapping_add(0x100), 0);
-                        c.g[A3][0] = cb;
-                        if cb != 0 {
-                            let cb_arg = c.lw(api.wrapping_add(F_CB_ARG));
-                            let f0 = sx(frame.wrapping_add(0x100));
-                            call4(c, cb as u32, api_full, f0, cb_arg, cb)?;
-                        }
-                        // 0x9758: pop the request matching the tag and call its handler.
-                        let tagv = c.lw(frame.wrapping_add(0x360));
-                        let out = sx(frame.wrapping_add(0x110));
-                        call3(c, LOBBY_API_POP_REQUEST, api_full, out, tagv)?;
-                        let handler = c.lw(frame.wrapping_add(0x148));
-                        let harg = c.lw(frame.wrapping_add(0x14c));
-                        c.g[A2][0] = harg;
-                        if handler != 0 {
-                            let f0 = sx(frame.wrapping_add(0x100));
-                            call3(c, handler as u32, api_full, f0, harg)?;
-                        }
-
-                        // 0x9780: `rdir` state has a special `@dir` response.
-                        let state0 = c.lw(api.wrapping_add(F_STATE));
-                        let tagc = c.lw(frame.wrapping_add(0x360));
-                        if state0 == TAG_RDIR {
-                            if tagc == TAG_ATDIR {
-                                // 0x97a4: direct address response.
-                                let h = c.lw(api.wrapping_add(F_ARIES));
-                                let s1_stat = call2(c, PROTO_ARIES_STATUS, h, TAG_LPRT)?;
-                                let h = c.lw(api.wrapping_add(F_ARIES));
-                                let v_stat = call2(c, PROTO_ARIES_STATUS, h, TAG_LADR)?;
-                                c.sw(api.wrapping_add(F_DIRECT_ADDR), v_stat);
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_DIRECT)?;
-                                if f == 0 {
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let fa = tfind(c, out3, KEY_ADDR)?;
-                                    let addr = tgetaddr(c, fa, 0)?;
-                                    c.sw(api.wrapping_add(F_PEER_HOST), addr);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let fp = tfind(c, out3, KEY_PORT)?;
-                                    let port = tgetnum(c, fp, 0)?;
-                                    c.sw(api.wrapping_add(F_PEER_PORT), port);
-                                }
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let fs = tfind(c, out3, KEY_SESS)?;
-                                let sess = tgetnum(c, fs, 0)?;
-                                c.sw(api.wrapping_add(F_SESS), sess);
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let fm = tfind(c, out3, KEY_MASK)?;
-                                let dst = sx(api.wrapping_add(F_PASS_CODE));
-                                tgetstr(c, fm, dst, 0x40, KEY_EMPTY)?;
-                                let h = c.lw(api.wrapping_add(F_ARIES));
-                                call1(c, PROTO_ARIES_UNCONNECT, h)?;
-                                let host = c.lw(api.wrapping_add(F_PEER_HOST));
-                                if host == 0 {
-                                    // 0x9910: no host address: record the failure string.
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let fd = tfind(c, out3, KEY_DOWN)?;
-                                    let dst = sx(api.wrapping_add(F_DOWN_STR));
-                                    tgetstr(c, fd, dst, 0x100, KEY_EMPTY)?;
-                                    let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                    c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x400));
-                                    c.sw(frame.wrapping_add(0x360), 0);
-                                } else {
-                                    // 0x9880: connect to the direct address.
-                                    c.sw(api.wrapping_add(F_STATE), TAG_CONN);
-                                    call1(c, LOBBY_API_PING_SERVER, api_full)?;
-                                    let a3v = c.lw(api.wrapping_add(F_PEER_PORT));
-                                    let a2v = c.lw(api.wrapping_add(F_PEER_HOST));
-                                    call4(
-                                        c,
-                                        LOBBY_API_DEBUG_PRINTF,
-                                        api_full,
-                                        FMT_CONNECTING,
-                                        a2v,
-                                        a3v,
-                                    )?;
-                                    let h = c.lw(api.wrapping_add(F_ARIES));
-                                    let host2 = c.lw(api.wrapping_add(F_PEER_HOST));
-                                    let port2 = c.lw(api.wrapping_add(F_PEER_PORT));
-                                    call3(c, PROTO_ARIES_CONNECT, h, host2, port2)?;
-                                    // build the stack tag record: addr/SESS, port/lprt.
-                                    let a3s = c.lw(api.wrapping_add(F_DIRECT_ADDR));
-                                    c.sb(frame, 0);
-                                    call4(
-                                        c,
-                                        TAG_FIELD_SET_ADDRESS,
-                                        sx(frame),
-                                        0x100,
-                                        KEY_ADDR,
-                                        a3s,
-                                    )?;
-                                    let a3p = s1_stat;
-                                    call4(
-                                        c,
-                                        TAG_FIELD_SET_NUMBER,
-                                        sx(frame),
-                                        0x100,
-                                        KEY_PORT,
-                                        a3p,
-                                    )?;
-                                    let h = c.lw(api.wrapping_add(F_ARIES));
-                                    let f0 = sx(frame);
-                                    call_regs(
-                                        c,
-                                        PROTO_ARIES_SEND,
-                                        &[
-                                            (T0, u64::MAX),
-                                            (A0, h),
-                                            (A1, TAG_ADDR),
-                                            (A2, 0),
-                                            (A3, f0),
-                                        ],
-                                    )?;
-                                    break 'dispatch Next::Tail;
-                                }
-                            } else {
-                                c.sw(frame.wrapping_add(0x360), 0);
-                            }
-                        }
-
-                        // 0x9948: dispatch the peeked message tag chain.
-                        let v1 = c.lw(frame.wrapping_add(0x360));
-
-                        // Special tag -1 with out2 -1: request the session key.
-                        if v1 == u64::MAX && c.lw(frame.wrapping_add(0x364)) == u64::MAX {
-                            // 0x9960: build skey request with the Public Key.
-                            c.sb(frame, 0);
-                            call_regs(
-                                c,
-                                TAG_FIELD_SET_BINARY,
-                                &[
-                                    (T0, 0xa),
-                                    (A2, KEY_SKEY),
-                                    (A3, TEXT_PUBLIC_KEY),
-                                    (A0, sx(frame)),
-                                    (A1, 0x100),
-                                ],
-                            )?;
-                            let h = c.lw(api.wrapping_add(F_ARIES));
-                            let f0 = sx(frame);
-                            call_regs(
-                                c,
-                                PROTO_ARIES_SEND,
-                                &[(T0, u64::MAX), (A0, h), (A1, TAG_SKEY), (A2, 0), (A3, f0)],
-                            )?;
-                            c.sw(api.wrapping_add(F_CONNECT_WORD), 1);
-                            c.sw(api.wrapping_add(F_STATE), TAG_SKEY);
-                            c.sw(frame.wrapping_add(0x360), TAG_CONN);
-                            c.sw(frame.wrapping_add(0x364), 0);
-                        }
-
-                        // 0x99c8: key exchange / list selection responses.
-                        let mut tag = c.lw(frame.wrapping_add(0x360));
-                        let st = c.lw(api.wrapping_add(F_STATE));
-                        if st == TAG_SKEY
-                            && (tag == TAG_SKEY || tag == TAG_SELE)
-                            && c.lw(frame.wrapping_add(0x364)) == 0
-                        {
-                            if tag == st {
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let fk = tfind(c, out3, KEY_SKEY)?;
-                                let dst = sx(api.wrapping_add(F_KEY));
-                                call3(c, TAG_FIELD_DECODE_HEX, fk, dst, 0x10)?;
-                            }
-                            let v_events = c.lw(api.wrapping_add(F_EVENTS));
-                            // 0x9a24: state idle, notify terminate callback.
-                            let ev2 = sx((v_events as u32) | 1);
-                            let tcb = c.lw(api.wrapping_add(F_TERM_CB));
-                            c.g[A3][0] = tcb;
-                            c.sw(api.wrapping_add(F_EVENTS), ev2);
-                            c.sw(api.wrapping_add(F_STATE), TAG_IDLE);
-                            c.sw(frame.wrapping_add(0x360), TAG_CONN);
-                            c.sw(frame.wrapping_add(0x364), 0);
-                            c.sw(api.wrapping_add(F_SERVER_PING_A), s7);
-                            if tcb != 0 {
-                                let targ = c.lw(api.wrapping_add(F_TERM_ARG));
-                                c.sw(frame.wrapping_add(0x104), TAG_CONN);
-                                c.sw(frame.wrapping_add(0x100), 3);
-                                c.sw(frame.wrapping_add(0x108), 0);
-                                c.sw(frame.wrapping_add(0x10c), 0);
-                                let f0 = sx(frame.wrapping_add(0x100));
-                                call_regs(
-                                    c,
-                                    tcb as u32,
-                                    &[(A3, tcb), (A0, api_full), (A1, f0), (A2, targ)],
-                                )?;
-                            }
-                        }
-                        // 0x9a80: auth state check.
-                        tag = c.lw(frame.wrapping_add(0x360));
-                        let out2 = c.lw(frame.wrapping_add(0x364));
-                        if tag == u64::MAX {
-                            if out2 == FE_NOT_AUTH {
-                                let st = c.lw(api.wrapping_add(F_STATE));
-                                if st != TAG_CONN {
-                                    call3(c, LOBBY_API_TERMINATE, api_full, FE_NOT_AUTH, 0x800)?;
-                                }
-                            }
-                        }
-                        let v0_auth = c.lw(frame.wrapping_add(0x364));
-                        if v0_auth == TAG_AUTH {
-                            // 0x9ad4: terminate on auth error.
-                            call3(c, LOBBY_API_TERMINATE, api_full, TAG_AUTH, 2)?;
-                        }
-                        // 0x9aec: auth response.
-                        let mut v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_AUTH && c.lw(frame.wrapping_add(0x364)) == 0 {
-                            let ev = c.lw(api.wrapping_add(F_EVENTS));
-                            c.sw(api.wrapping_add(F_STATE), TAG_AUTH);
-                            c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 2));
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fnm = tfind(c, out3, KEY_NAME)?;
-                            let dst = sx(api.wrapping_add(F_NAME));
-                            tgetstr(c, fnm, dst, 0x40, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fa = tfind(c, out3, KEY_ADDR)?;
-                            let addr = tgetaddr(c, fa, 0)?;
-                            c.sw(api.wrapping_add(F_AUTH_FIELD), addr);
-                        }
-                        // 0x9b5c: account response.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_ACCT && c.lw(frame.wrapping_add(0x364)) == 0 {
-                            let ev = c.lw(api.wrapping_add(F_EVENTS));
-                            c.sw(api.wrapping_add(F_STATE), TAG_ACCT);
-                            c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 2));
-                        }
-                        // 0x9b90: snapshot response.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_SNAP {
-                            let ctr = c.lw(api.wrapping_add(F_CONNECT_WORD2));
-                            let dec = sx((ctr as u32).wrapping_sub(1));
-                            c.sw(api.wrapping_add(F_CONNECT_WORD2), dec);
-                            if dec == 0 && c.lw(frame.wrapping_add(0x364)) == 0 {
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let fc = tfind(c, out3, KEY_CHAN)?;
-                                let chan = tgetnum(c, fc, 0)?;
-                                c.sw(api.wrapping_add(F_CHAN), chan);
-                            }
-                        }
-                        // 0x9bdc: list selection response.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_SELE && c.lw(frame.wrapping_add(0x364)) == 0 {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fm = tfind(c, out3, KEY_MORE)?;
-                            let more = tgetnum(c, fm, 0)?;
-                            c.sw(api.wrapping_add(F_CONNECT_WORD), more);
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fsl = tfind(c, out3, KEY_SLOTS)?;
-                            let slots = tgetnum(c, fsl, 0)?;
-                            c.sw(api.wrapping_add(F_SLOTS), slots);
-                        }
-                        // 0x9c40: persistent channel response.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PERS && c.lw(frame.wrapping_add(0x364)) == 0 {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fp = tfind(c, out3, KEY_PERS)?;
-                            let dst = sx(api.wrapping_add(F_PERS_STR));
-                            tgetstr(c, fp, dst, 0x40, KEY_EMPTY)?;
-                            c.sw(api.wrapping_add(F_SERVER_PING_A), s7);
-                        }
-
-                        // 0x9c88: `+ses` session record.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PSES {
-                            let s1 = sx(api.wrapping_add(0x200));
-                            call3(c, MEMSET, s1, 0, 0x110)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_NAME)?;
-                            let dst = sx(api.wrapping_add(0x200));
-                            tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_SELF)?;
-                            let dst = sx(api.wrapping_add(0x220));
-                            tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_HOST)?;
-                            let dst = sx(api.wrapping_add(0x240));
-                            tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_OPPO)?;
-                            let dst = sx(api.wrapping_add(0x260));
-                            tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_P1)?;
-                            let dst = sx(api.wrapping_add(0x280));
-                            tgetstr(c, f, dst, 0x10, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_P2)?;
-                            let dst = sx(api.wrapping_add(0x290));
-                            tgetstr(c, f, dst, 0x10, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_P3)?;
-                            let dst = sx(api.wrapping_add(0x2a0));
-                            tgetstr(c, f, dst, 0x10, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_P4)?;
-                            let dst = sx(api.wrapping_add(0x2b0));
-                            tgetstr(c, f, dst, 0x10, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_AUTH)?;
-                            let dst = sx(api.wrapping_add(0x2d0));
-                            tgetstr(c, f, dst, 0x40, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_ADDR)?;
-                            let addr = tgetaddr(c, f, 0)?;
-                            c.sw(api.wrapping_add(0x2c0), addr);
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_FROM)?;
-                            let from = tgetaddr(c, f, 0)?;
-                            c.sw(api.wrapping_add(0x2c4), from);
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_SEED)?;
-                            let seed = tgetnum(c, f, 0)?;
-                            c.sw(api.wrapping_add(0x2c8), seed);
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_WHEN)?;
-                            let date = tgetdate(c, f, 0)?;
-                            c.sw(api.wrapping_add(0x2cc), date);
-                            let ev = c.lw(api.wrapping_add(F_EVENTS));
-                            c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x200));
-                            let pcb = c.lw(api.wrapping_add(F_PLAY_CB));
-                            if pcb != 0 {
-                                c.sw(frame.wrapping_add(0x100), 4);
-                                c.sw(frame.wrapping_add(0x104), TAG_PLAY);
-                                c.sw(frame.wrapping_add(0x108), 0);
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                c.sw(frame.wrapping_add(0x10c), out3);
-                                let parg = c.lw(api.wrapping_add(F_PLAY_ARG));
-                                let f0 = sx(frame.wrapping_add(0x100));
-                                call4(c, pcb as u32, api_full, f0, parg, out3)?;
-                            }
-                        }
-
-                        // 0x9ec4: `+msg` chat/cast/private message.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PMSG {
-                            let mcb = c.lw(api.wrapping_add(F_MSG_CB));
-                            if mcb != 0 {
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                c.g[A2][0] = out3;
-                                c.sw(frame.wrapping_add(0x100), 1);
-                                c.sw(frame.wrapping_add(0x104), TAG_CHAT);
-                                c.sw(frame.wrapping_add(0x108), 0);
-                                c.sw(frame.wrapping_add(0x10c), out3);
-                                let ff = tfind(c, out3, KEY_F)?;
-                                let flags = tgetflags(c, ff, 0)?;
-                                c.sw(frame.wrapping_add(0x108), flags);
-                                if (flags & 4) != 0 {
-                                    c.sw(frame.wrapping_add(0x104), TAG_CAST);
-                                }
-                                let fl = c.lw(frame.wrapping_add(0x108));
-                                if (fl & 0x10000) != 0 {
-                                    c.sw(frame.wrapping_add(0x104), TAG_PRIV);
-                                }
-                                let mcb2 = c.lw(api.wrapping_add(F_MSG_CB));
-                                let marg = c.lw(api.wrapping_add(F_MSG_ARG));
-                                let f0 = sx(frame.wrapping_add(0x100));
-                                call3(c, mcb2 as u32, api_full, f0, marg)?;
-                            }
-                        }
-
-                        // 0x9f64: `+who` user info.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PWHO {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_N)?;
-                            let dst = sx(api.wrapping_add(F_PERS_STR));
-                            tgetstr(c, f, dst, 0x40, KEY_EMPTY)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_F)?;
-                            let flags = tgetflags(c, f, 0)?;
-                            c.sw(api.wrapping_add(F_USER_RI), flags);
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_RI)?;
-                            let ri = tgetnum(c, f, 0)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_RT)?;
-                            let rt = tgetnum(c, f, 0)?;
-                            c.g[A2][0] = rt;
-                            c.g[A1][0] = ri;
-                            if ri != c.lw(api.wrapping_add(F_ROOM)) {
-                                c.sw(api.wrapping_add(F_ROOM), ri);
-                                call3(c, LOBBY_API_UPDATE_ROOM_COUNT, api_full, ri, rt)?;
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_R)?;
-                                let dst = sx(api.wrapping_add(F_USER_STR));
-                                tgetstr(c, f, dst, 0x40, KEY_EMPTY)?;
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_RF)?;
-                                let rf = tgetflags(c, f, 0)?;
-                                c.sw(api.wrapping_add(F_USER_RF), rf);
-                                let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 8));
-                                if c.lw(api.wrapping_add(F_USER_HASH)) != 0 {
-                                    loop {
-                                        let h = c.lw(api.wrapping_add(F_USER_HASH));
-                                        let s1 = call1(c, LOBBY_HASH_POP_ANY, h)?;
-                                        if s1 == 0 {
-                                            break;
-                                        }
-                                        let list = c.lw(api.wrapping_add(F_USER_LIST));
-                                        back_edge(c, 0x003e_a078)?;
-                                        let v = call2(c, LOBBY_LIST_REMOVE, list, s1)?;
-                                        call1(c, LOBBY_MEM_FREE, v)?;
-                                    }
-                                    let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                    c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x40));
-                                }
-                            }
-                        }
-
-                        // 0xa0b0: `+roo` room record.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PROO && c.lw(api.wrapping_add(F_TABLES)) != 0 {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fi = tfind(c, out3, KEY_I)?;
-                            let s2 = tgetnum(c, fi, u64::MAX)?;
-                            if (s2 as i64) >= 0 {
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let fnm = tfind(c, out3, KEY_N)?;
-                                if fnm == 0 {
-                                    let h = c.lw(api.wrapping_add(F_TABLES));
-                                    let s1 = call2(c, LOBBY_HASH_FIND_INT, h, s2)?;
-                                    if s1 != 0 {
-                                        let h = c.lw(api.wrapping_add(F_TABLES));
-                                        call2(c, LOBBY_HASH_DEL_INT, h, s2)?;
-                                        let l = c.lw(api.wrapping_add(F_TABLE_LIST0));
-                                        let v = call2(c, LOBBY_LIST_REMOVE, l, s1)?;
-                                        call1(c, LOBBY_MEM_FREE, v)?;
-                                        let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                        let x = sx((ev as u32) | 0x20);
-                                        c.sw(api.wrapping_add(F_EVENTS), x);
-                                        let _ = c.lw(api.wrapping_add(F_EVENTS));
-                                    }
-                                    let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                    c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x20));
-                                } else {
-                                    let s4 = call1(c, LOBBY_MEM_ALLOC, 0x68)?;
-                                    let s4u = s4 as u32;
-                                    call3(c, MEMSET, s4, 0, 0x68)?;
-                                    c.sw(s4u, s2);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_N)?;
-                                    let dst = sx(s4u.wrapping_add(0x1c));
-                                    tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_H)?;
-                                    let dst = sx(s4u.wrapping_add(0x3c));
-                                    tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_F)?;
-                                    let flags = tgetflags(c, f, u64::MAX)?;
-                                    c.sw(s4u.wrapping_add(8), flags);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_A)?;
-                                    let addr = tgetaddr(c, f, 0)?;
-                                    c.sw(s4u.wrapping_add(0x64), addr);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_T)?;
-                                    let tv = tgetnum(c, f, 0)?;
-                                    c.sw(s4u.wrapping_add(0x10), tv);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_L)?;
-                                    let lv = tgetnum(c, f, 0)?;
-                                    c.sw(s4u.wrapping_add(0xc), lv);
-                                    let tv = c.lw(s4u.wrapping_add(0x10));
-                                    let f0 = sx(s4u.wrapping_add(0x14));
-                                    call3(c, SPRINTF, f0, FMT_DEC, tv)?;
-                                    let flags = c.lw(s4u.wrapping_add(8));
-                                    let yes = if (flags & 0x10000) == 0 {
-                                        KEY_YES
-                                    } else {
-                                        KEY_NO
-                                    };
-                                    let f0 = sx(s4u.wrapping_add(0x18));
-                                    call2(c, STRCPY, f0, yes)?;
-                                    c.sb(s4u.wrapping_add(0x5c), 0);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let fp = tfind(c, out3, KEY_P)?;
-                                    let a2 = tgetnum(c, fp, u64::MAX)?;
-                                    c.g[A2][0] = a2;
-                                    if a2 == 0 {
-                                        let w = c.lw(KEY_DASHES) as u32;
-                                        c.sw(s4u.wrapping_add(0x5c), w as u64);
-                                    } else if (a2 as i64) > 0 {
-                                        let f0 = sx(s4u.wrapping_add(0x5c));
-                                        call3(c, SPRINTF, f0, FMT_MS, a2)?;
-                                    }
-                                    let h = c.lw(api.wrapping_add(F_TABLES));
-                                    let id = c.lw(s4u);
-                                    let s1 = call2(c, LOBBY_HASH_FIND_INT, h, id)?;
-                                    if s1 == 0 {
-                                        let l = c.lw(api.wrapping_add(F_TABLE_LIST0));
-                                        let node = call2(c, LOBBY_LIST_ADD, l, s4)?;
-                                        let h = c.lw(api.wrapping_add(F_TABLES));
-                                        let id = c.lw(s4u);
-                                        call3(c, LOBBY_HASH_ADD_INT, h, id, node)?;
-                                        let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                        c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x20));
-                                    } else {
-                                        let l = c.lw(api.wrapping_add(F_TABLE_LIST0));
-                                        let s0 = call2(c, LOBBY_LIST_GET_DATA, l, s1)?;
-                                        if s0 != 0 {
-                                            let ch = c.lb((s0 as u32).wrapping_add(0x5c));
-                                            if (ch as i64) >= 48 && (ch as i64) < 58 {
-                                                let f0 = sx(s4u.wrapping_add(0x5c));
-                                                let f1 = sx((s0 as u32).wrapping_add(0x5c));
-                                                call2(c, STRCPY, f0, f1)?;
-                                            }
-                                        }
-                                        call1(c, LOBBY_MEM_FREE, s0)?;
-                                        let l = c.lw(api.wrapping_add(F_TABLE_LIST0));
-                                        call3(c, LOBBY_LIST_UPDATE, l, s1, s4)?;
-                                        let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                        c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x20));
-                                    }
-                                }
-                            }
-                        }
-
-                        // 0xa35c: `+pop` room population list.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PPOP && c.lw(api.wrapping_add(F_TABLES)) != 0 {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fz = tfind(c, out3, KEY_Z)?;
-                            let buf = sx(frame.wrapping_add(0x160));
-                            tgetstr(c, fz, buf, 0x200, KEY_EMPTY)?;
-                            if c.lb(frame.wrapping_add(0x160)) != 0 {
-                                let mut p = frame.wrapping_add(0x160);
-                                loop {
-                                    let mut a2 = c.lbu(p);
-                                    let mut s2 = 0u64;
-                                    if ((a2.wrapping_sub(0x30)) as u32) < 0xa {
-                                        let a1 = 10u64;
-                                        loop {
-                                            let a0 = a2 & 0xf;
-                                            let v1 = sx((s2 as u32).wrapping_mul(a1 as u32));
-                                            p = p.wrapping_add(1);
-                                            a2 = c.lbu(p);
-                                            let more = ((a2.wrapping_sub(0x30)) as u32) < 0xa;
-                                            s2 = sx((v1 as u32).wrapping_add(a0 as u32));
-                                            if !more {
-                                                break;
-                                            }
-                                            back_edge(c, 0x003e_a3c8)?;
-                                        }
-                                    }
-                                    if s2 == 0 {
-                                        break;
-                                    }
-                                    let ch = c.lb(p);
-                                    if ch != 0 {
-                                        p = p.wrapping_add(1);
-                                    }
-                                    let mut a1b = c.lbu(p);
-                                    let mut a2v = 0u64;
-                                    let t0 = c.lw(api.wrapping_add(F_ROOM));
-                                    if ((a1b.wrapping_sub(0x30)) as u32) < 0xa {
-                                        let a3 = 10u64;
-                                        c.g[A3][0] = a3;
-                                        loop {
-                                            let a0 = a1b & 0xf;
-                                            let v1 = sx((a2v as u32).wrapping_mul(a3 as u32));
-                                            p = p.wrapping_add(1);
-                                            a1b = c.lbu(p);
-                                            let more = ((a1b.wrapping_sub(0x30)) as u32) < 0xa;
-                                            a2v = sx((v1 as u32).wrapping_add(a0 as u32));
-                                            if !more {
-                                                break;
-                                            }
-                                            back_edge(c, 0x003e_a418)?;
-                                        }
-                                    }
-                                    let ch2 = c.lb(p);
-                                    if ch2 != 0 {
-                                        p = p.wrapping_add(1);
-                                    }
-                                    if s2 != t0 {
-                                        call3(c, LOBBY_API_UPDATE_ROOM_COUNT, api_full, s2, a2v)?;
-                                    }
-                                    if c.lb(p) == 0 {
-                                        break;
-                                    }
-                                    let _ = c.lbu(p);
-                                    back_edge(c, 0x003e_a3b0)?;
-                                }
-                            }
-                        }
-
-                        // 0xa468: `+usr` user record.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PUSR && c.lw(api.wrapping_add(F_USER_HASH)) != 0 {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fi = tfind(c, out3, KEY_I)?;
-                            let s2 = tgetnum(c, fi, u64::MAX)?;
-                            if (s2 as i64) >= 0 {
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let fnm = tfind(c, out3, KEY_N)?;
-                                if fnm == 0 {
-                                    let h = c.lw(api.wrapping_add(F_USER_HASH));
-                                    let s1 = call2(c, LOBBY_HASH_FIND_INT, h, s2)?;
-                                    if s1 != 0 {
-                                        let h = c.lw(api.wrapping_add(F_USER_HASH));
-                                        call2(c, LOBBY_HASH_DEL_INT, h, s2)?;
-                                        let l = c.lw(api.wrapping_add(F_USER_LIST));
-                                        let v = call2(c, LOBBY_LIST_REMOVE, l, s1)?;
-                                        call1(c, LOBBY_MEM_FREE, v)?;
-                                    }
-                                } else {
-                                    let s4 = call1(c, LOBBY_MEM_ALLOC, 0x138)?;
-                                    let s4u = s4 as u32;
-                                    call3(c, MEMSET, s4, 0, 0x138)?;
-                                    c.sw(s4u, s2);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_N)?;
-                                    let dst = sx(s4u.wrapping_add(8));
-                                    tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_A)?;
-                                    let addr = tgetaddr(c, f, 0)?;
-                                    c.sw(s4u.wrapping_add(0x30), addr);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_P)?;
-                                    let dst = sx(s4u.wrapping_add(0x28));
-                                    tgetstr(c, f, dst, 8, KEY_EMPTY)?;
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_F)?;
-                                    let flags = tgetflags(c, f, 0)?;
-                                    c.sw(s4u.wrapping_add(4), flags);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_S)?;
-                                    let dst = sx(s4u.wrapping_add(0x38));
-                                    tgetstr(c, f, dst, 0x80, KEY_EMPTY)?;
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_R)?;
-                                    let rv = tgetnum(c, f, 0)?;
-                                    c.sw(s4u.wrapping_add(0x34), rv);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_X)?;
-                                    let dst = sx(s4u.wrapping_add(0xb8));
-                                    tgetstr(c, f, dst, 0x80, KEY_EMPTY)?;
-                                    let h = c.lw(api.wrapping_add(F_USER_HASH));
-                                    let id = c.lw(s4u);
-                                    let s1 = call2(c, LOBBY_HASH_FIND_INT, h, id)?;
-                                    let s4_final = if s1 == 0 {
-                                        let l = c.lw(api.wrapping_add(F_USER_LIST));
-                                        let node = call2(c, LOBBY_LIST_ADD, l, s4)?;
-                                        let h = c.lw(api.wrapping_add(F_USER_HASH));
-                                        let id = c.lw(s4u);
-                                        call3(c, LOBBY_HASH_ADD_INT, h, id, node)?;
-                                        s4u
-                                    } else {
-                                        let l = c.lw(api.wrapping_add(F_USER_LIST));
-                                        let s0 = call2(c, LOBBY_LIST_GET_DATA, l, s1)?;
-                                        copy_user_record(c, s0 as u32, s4u);
-                                        let l = c.lw(api.wrapping_add(F_USER_LIST));
-                                        call3(c, LOBBY_LIST_UPDATE, l, s1, s0)?;
-                                        call1(c, LOBBY_MEM_FREE, s4)?;
-                                        s0 as u32
-                                    };
-                                    let flags = c.lw((s4_final).wrapping_add(4));
-                                    if (flags & 0x200000) != 0 {
-                                        c.sw(api.wrapping_add(F_USER_RI), flags);
-                                    }
-                                }
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let ft = tfind(c, out3, KEY_T)?;
-                                let tv = tgetnum(c, ft, 0)?;
-                                let room = c.lw(api.wrapping_add(F_ROOM));
-                                call3(c, LOBBY_API_UPDATE_ROOM_COUNT, api_full, room, tv)?;
-                                let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x40));
-                            }
-                        }
-
-                        // 0xa790: `+rnk` rank record.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PRNK && c.lw(api.wrapping_add(F_RANK_HASH)) != 0 {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let fd = tfind(c, out3, KEY_D)?;
-                            let dval = tgetnum(c, fd, 0)?;
-                            if dval == u64::MAX - 1 {
-                                loop {
-                                    let h = c.lw(api.wrapping_add(F_RANK_HASH));
-                                    let s1 = call1(c, LOBBY_HASH_POP_ANY, h)?;
-                                    if s1 == 0 {
-                                        break;
-                                    }
-                                    let l = c.lw(api.wrapping_add(F_RANK_LIST));
-                                    back_edge(c, 0x003e_a7d8)?;
-                                    let v = call2(c, LOBBY_LIST_REMOVE, l, s1)?;
-                                    call1(c, LOBBY_MEM_FREE, v)?;
-                                }
-                                let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x80));
-                            } else {
-                                let s2 = call1(c, LOBBY_MEM_ALLOC, 0xa8)?;
-                                let s2u = s2 as u32;
-                                c.sw(s2u.wrapping_add(4), 0);
-                                let s4 = sx(s2u.wrapping_add(8));
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_A)?;
-                                let av = tgetnum(c, f, 0)?;
-                                c.sw(s2u, av);
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_N)?;
-                                tgetstr(c, f, s4, 0x20, KEY_EMPTY)?;
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_S)?;
-                                let dst = sx(s2u.wrapping_add(0x28));
-                                tgetstr(c, f, dst, 0x80, KEY_EMPTY)?;
-                                if (c.lw(s2u) as i64) >= 8192 {
-                                    c.sw(s2u, 0x1fff);
-                                }
-                                let h = c.lw(api.wrapping_add(F_RANK_HASH));
-                                let s1 = call2(c, LOBBY_HASH_FIND_STR, h, s4)?;
-                                if s1 != 0 {
-                                    if (c.lw(s2u) as i64) <= 0 {
-                                        let h = c.lw(api.wrapping_add(F_RANK_HASH));
-                                        let node = call2(c, LOBBY_HASH_DEL_STR, h, s4)?;
-                                        let l = c.lw(api.wrapping_add(F_RANK_LIST));
-                                        let v = call2(c, LOBBY_LIST_REMOVE, l, node)?;
-                                        call1(c, LOBBY_MEM_FREE, v)?;
-                                        call1(c, LOBBY_MEM_FREE, s2)?;
-                                        let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                        c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x80));
-                                    } else {
-                                        let l = c.lw(api.wrapping_add(F_RANK_LIST));
-                                        let a2 = call2(c, LOBBY_LIST_GET_DATA, l, s1)?;
-                                        c.g[A2][0] = a2;
-                                        copy_rank_record(c, a2 as u32, s2u);
-                                        let l = c.lw(api.wrapping_add(F_RANK_LIST));
-                                        call3(c, LOBBY_LIST_UPDATE, l, s1, a2)?;
-                                        call1(c, LOBBY_MEM_FREE, s2)?;
-                                        let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                        c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x80));
-                                    }
-                                } else if (c.lw(s2u) as i64) <= 0 {
-                                    call1(c, LOBBY_MEM_FREE, s2)?;
-                                    let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                    c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x80));
-                                } else {
-                                    let l = c.lw(api.wrapping_add(F_RANK_LIST));
-                                    let node = call2(c, LOBBY_LIST_ADD, l, s2)?;
-                                    let h = c.lw(api.wrapping_add(F_RANK_HASH));
-                                    call3(c, LOBBY_HASH_ADD_STR, h, s4, node)?;
-                                    let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                    c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x80));
-                                }
-                            }
-                        }
-
-                        // 0xaa04: `+snp` snapshot users into the selected channel.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_PSNP {
-                            let chan = c.lw(api.wrapping_add(F_CHAN));
-                            if (chan as i64) >= 4 && (chan as i64) < 8 {
-                                let s6 = 0x14u64;
-                                let s5 = sx(api.wrapping_add(F_TABLES));
-                                let off = sx((chan as u32).wrapping_mul(s6 as u32));
-                                let slot = sx((s5 as u32).wrapping_add(off as u32));
-                                let hash = c.lw(slot as u32);
-                                if hash != 0 {
-                                    let s2 = call1(c, LOBBY_MEM_ALLOC, 0xa8)?;
-                                    let s2u = s2 as u32;
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_R)?;
-                                    let rv = tgetnum(c, f, 0)?;
-                                    c.sw(s2u.wrapping_add(4), rv);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_P)?;
-                                    let pv = tgetnum(c, f, 0)?;
-                                    c.sw(s2u, pv);
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_N)?;
-                                    let dst = sx(s2u.wrapping_add(8));
-                                    tgetstr(c, f, dst, 0x20, KEY_EMPTY)?;
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let f = tfind(c, out3, KEY_S)?;
-                                    let dst = sx(s2u.wrapping_add(0x28));
-                                    tgetstr(c, f, dst, 0x80, KEY_EMPTY)?;
-                                    if (c.lw(s2u) as i64) >= 8192 {
-                                        c.sw(s2u, 0x1fff);
-                                    }
-                                    let chan2 = c.lw(api.wrapping_add(F_CHAN));
-                                    let off2 = sx((chan2 as u32).wrapping_mul(s6 as u32));
-                                    let slot2 = sx((s5 as u32).wrapping_add(off2 as u32));
-                                    let s4 = sx(s2u.wrapping_add(8));
-                                    let hash2 = c.lw(slot2 as u32);
-                                    let s1 = call2(c, LOBBY_HASH_FIND_STR, hash2, s4)?;
-                                    if s1 != 0 {
-                                        let s0base = sx(api.wrapping_add(F_TABLE_LIST0));
-                                        let chan3 = c.lw(api.wrapping_add(F_CHAN));
-                                        let off3 = sx((chan3 as u32).wrapping_mul(s6 as u32));
-                                        let list_at = sx((s0base as u32).wrapping_add(off3 as u32));
-                                        let list = c.lw(list_at as u32);
-                                        let a2 = call2(c, LOBBY_LIST_GET_DATA, list, s1)?;
-                                        c.g[A2][0] = a2;
-                                        copy_snap_record(c, a2 as u32, s2u);
-                                        let chan4 = c.lw(api.wrapping_add(F_CHAN));
-                                        let off4 = sx((chan4 as u32).wrapping_mul(s6 as u32));
-                                        let list_at2 =
-                                            sx((s0base as u32).wrapping_add(off4 as u32));
-                                        let list2 = c.lw(list_at2 as u32);
-                                        call3(c, LOBBY_LIST_UPDATE, list2, s1, a2)?;
-                                        call1(c, LOBBY_MEM_FREE, s2)?;
-                                        let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                        c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x80));
-                                    } else {
-                                        let chan5 = c.lw(api.wrapping_add(F_CHAN));
-                                        let off5 = sx((chan5 as u32).wrapping_mul(s6 as u32));
-                                        let slot3 = sx((s5 as u32).wrapping_add(off5 as u32));
-                                        let list = c.lw((slot3 as u32).wrapping_add(4));
-                                        let node = call2(c, LOBBY_LIST_ADD, list, s2)?;
-                                        let hash3 = c.lw(slot3 as u32);
-                                        call3(c, LOBBY_HASH_ADD_STR, hash3, s4, node)?;
-                                        let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                        c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x80));
-                                    }
-                                }
-                            }
-                        }
-
-                        // 0xac54: `move` / `room` identifiers.
-                        v1 = c.lw(frame.wrapping_add(0x360));
-                        if v1 == TAG_MOVE || v1 == TAG_ROOM {
-                            if c.lw(frame.wrapping_add(0x364)) == 0 {
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let fl = tfind(c, out3, KEY_LIDENT)?;
-                                let s0 = tgetnum(c, fl, u64::MAX)?;
-                                if (s0 as i64) >= 0 {
-                                    let out3 = c.lw(frame.wrapping_add(0x368));
-                                    let fc = tfind(c, out3, KEY_LCOUNT)?;
-                                    let count = tgetnum(c, fc, 0)?;
-                                    call3(c, LOBBY_API_UPDATE_ROOM_COUNT, api_full, s0, count)?;
-                                }
-                            }
-                        }
-                        if v1 == TAG_MOVE {
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_IDENT)?;
-                            let id = tgetnum(c, f, 0)?;
-                            let out3 = c.lw(frame.wrapping_add(0x368));
-                            let f = tfind(c, out3, KEY_COUNT)?;
-                            let count = tgetnum(c, f, 0)?;
-                            c.g[A2][0] = count;
-                            if id != c.lw(api.wrapping_add(F_ROOM)) {
-                                c.sw(api.wrapping_add(F_ROOM), id);
-                                call3(c, LOBBY_API_UPDATE_ROOM_COUNT, api_full, id, count)?;
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_NAME)?;
-                                let dst = sx(api.wrapping_add(F_USER_STR));
-                                tgetstr(c, f, dst, 0x40, KEY_EMPTY)?;
-                                let out3 = c.lw(frame.wrapping_add(0x368));
-                                let f = tfind(c, out3, KEY_FLAGS)?;
-                                let fl = tgetflags(c, f, 0)?;
-                                c.sw(api.wrapping_add(F_USER_RF), fl);
-                                let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 8));
-                                if c.lw(api.wrapping_add(F_USER_HASH)) != 0 {
-                                    loop {
-                                        let h = c.lw(api.wrapping_add(F_USER_HASH));
-                                        let s1 = call1(c, LOBBY_HASH_POP_ANY, h)?;
-                                        if s1 == 0 {
-                                            break;
-                                        }
-                                        let l = c.lw(api.wrapping_add(F_USER_LIST));
-                                        back_edge(c, 0x003e_ada0)?;
-                                        let v = call2(c, LOBBY_LIST_REMOVE, l, s1)?;
-                                        call1(c, LOBBY_MEM_FREE, v)?;
-                                    }
-                                    let ev = c.lw(api.wrapping_add(F_EVENTS));
-                                    c.sw(api.wrapping_add(F_EVENTS), sx((ev as u32) | 0x40));
-                                }
-                            }
-                        }
-                        Next::RecvPeek
+            }
+            b"sele" if code == 0 => {
+                let more = number(c, text, KEY_MORE, 0);
+                c.sw(self.at(MORE), more);
+                let slots = number(c, text, KEY_SLOTS, 0);
+                c.sw(self.at(SLOTS), slots);
+            }
+            b"pers" if code == 0 => {
+                store_text(c, text, KEY_PERS, self.at(PERSONA_NAME), 0x40)?;
+                c.sw(self.at(NEXT_SERVER_PING), self.now);
+            }
+            b"+ses" => self.session(c, text)?,
+            b"+msg" => self.message(c, text)?,
+            b"+who" => self.own_record(c, text)?,
+            b"+rom" => self.room(c, text)?,
+            b"+pop" => self.room_counts(c, text)?,
+            b"+usr" => self.user(c, text)?,
+            b"+rnk" => self.rank(c, text)?,
+            b"+snp" => self.snapshot(c, text)?,
+            b"move" | b"room" => {
+                if code == 0 {
+                    let left = number(c, text, KEY_LIDENT, u64::MAX);
+                    if left as i64 >= 0 {
+                        let count = number(c, text, KEY_LCOUNT, 0);
+                        self.update_room_count(c, left, count)?;
                     }
-                };
-
-                if let Next::Tail = next {
-                    break;
                 }
-                // 0xadd4/0xadd0: drain, then peek the next message.
-                let h = c.lw(api.wrapping_add(F_ARIES));
-                call_regs(
-                    c,
-                    PROTO_ARIES_RECV,
-                    &[(A0, h), (A1, 0), (A2, 0), (A3, 0), (T0, 0)],
-                )?;
-                let h = c.lw(api.wrapping_add(F_ARIES));
-                let a1 = sx(frame.wrapping_add(0x360));
-                let a2 = sx(frame.wrapping_add(0x364));
-                let a3 = sx(frame.wrapping_add(0x368));
-                peek = call4(c, PROTO_ARIES_PEEK, h, a1, a2, a3)?;
-                c.g[A2][0] = peek;
+                if &kind == b"move" {
+                    const POP_HEAD: u32 = 0x003e_ada0;
+                    let keys = [KEY_IDENT, KEY_COUNT, KEY_NAME, KEY_FLAGS];
+                    self.enter_room(c, text, keys, POP_HEAD)?;
+                }
             }
-
-            // 0xae08: sort lists; re-arm the server ping timer when due.
-            call1(c, LOBBY_API_SORT_LISTS, api_full)?;
-            let ping_a = c.lw(api.wrapping_add(F_SERVER_PING_A));
-            if ping_a == 0 {
-                return Ok(());
-            }
-            if s7 < ping_a {
-                return Ok(());
-            }
-            call1(c, LOBBY_API_PING_SERVER, api_full)?;
-            let next_ping = sx((s7 as u32).wrapping_add(0x7530));
-            c.sw(api.wrapping_add(F_SERVER_PING_A), next_ping);
-            Ok(())
-        })
+            _ => {}
+        }
+        Ok(())
     }
 
-    pub fn a_lobby_api_update(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = lobby_api_update(c, crate::abi::arg64(c, 0));
-        if r.is_ok() {
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
+    /// `+ses`: a race was set up.
+    fn session(self, c: &mut Cpu, text: u32) -> R<()> {
+        const SIZE: u64 = 0x110;
+        const TEXTS: [(u32, u32, i64); 9] = [
+            (KEY_NAME, 0x00, 0x20),
+            (KEY_SELF, 0x20, 0x20),
+            (KEY_HOST, 0x40, 0x20),
+            (KEY_OPPO, 0x60, 0x20),
+            (KEY_P1, 0x80, 0x10),
+            (KEY_P2, 0x90, 0x10),
+            (KEY_P3, 0xa0, 0x10),
+            (KEY_P4, 0xb0, 0x10),
+            (KEY_AUTH, 0xd0, 0x40),
+        ];
+        const ADDRESSES: [(u32, u32); 2] = [(KEY_ADDR, 0xc0), (KEY_FROM, 0xc4)];
+        const SEED: u32 = 0xc8;
+        const WHEN: u32 = 0xcc;
+        let session = self.at(SESSION);
+        call_wide(c, MEMSET, [sx(session), 0, SIZE])?;
+        for (key, offset, size) in TEXTS {
+            store_text(c, text, key, session.wrapping_add(offset), size)?;
         }
+        for (key, offset) in ADDRESSES {
+            let value = address(c, text, key);
+            c.sw(session.wrapping_add(offset), value);
+        }
+        let seed = number(c, text, KEY_SEED, 0);
+        c.sw(session.wrapping_add(SEED), seed);
+        let when = tag_field_find(c, text, KEY_WHEN);
+        let when = tag_field_get_date(c, sx(when), 0)?;
+        c.sw(session.wrapping_add(WHEN), when);
+        self.changed(c, PLAY_CHANGED);
+        self.notify(c, PLAY_CALLBACK, [4, tag(b"play"), 0, text])
+    }
+
+    /// `+msg`: a chat message.
+    fn message(self, c: &mut Cpu, text: u32) -> R<()> {
+        const PRIVATE: u32 = 0x10000;
+        const BROADCAST: u32 = 0x4;
+        if c.lw(self.at(MESSAGE_CALLBACK)) == 0 {
+            return Ok(());
+        }
+        let flags = flags(c, text, KEY_F, 0) as u32;
+        let kind = if flags & PRIVATE != 0 {
+            b"priv"
+        } else if flags & BROADCAST != 0 {
+            b"cast"
+        } else {
+            b"chat"
+        };
+        self.notify(c, MESSAGE_CALLBACK, [1, tag(kind), flags, text])
+    }
+
+    /// `+who`: the player's own record.
+    fn own_record(self, c: &mut Cpu, text: u32) -> R<()> {
+        const POP_HEAD: u32 = 0x003e_a078;
+        store_text(c, text, KEY_N, self.at(PERSONA_NAME), 0x40)?;
+        let own = flags(c, text, KEY_F, 0);
+        c.sw(self.at(OWN_FLAGS), own);
+        self.enter_room(c, text, [KEY_RI, KEY_RT, KEY_R, KEY_RF], POP_HEAD)
+    }
+
+    /// The player is in the room with this number, count, name and flags. In a new one, no other
+    /// player is known yet.
+    fn enter_room(self, c: &mut Cpu, text: u32, keys: [u32; 4], head: u32) -> R<()> {
+        let [ident, count, name, room_flags] = keys;
+        let room = number(c, text, ident, 0);
+        let count = number(c, text, count, 0);
+        if room == c.lw(self.at(ROOM)) {
+            return Ok(());
+        }
+        c.sw(self.at(ROOM), room);
+        self.update_room_count(c, room, count)?;
+        store_text(c, text, name, self.at(ROOM_NAME), 0x40)?;
+        let room_flags = flags(c, text, room_flags, 0);
+        c.sw(self.at(ROOM_FLAGS), room_flags);
+        self.changed(c, ROOM_CHANGED);
+        if c.lw(self.at(USER_LIST)) != 0 {
+            clear_list(c, self.at(USER_LIST), head)?;
+            self.changed(c, USERS_CHANGED);
+        }
+        Ok(())
+    }
+
+    /// The hash and the list at `list`.
+    fn list(self, c: &mut Cpu, list: u32) -> [u64; 2] {
+        [list, list + 4].map(|field| c.lw(self.at(field)))
+    }
+
+    /// Take the entry `number` out of the list at `list`, if it is there.
+    fn remove(self, c: &mut Cpu, list: u32, number: u64) -> R<()> {
+        let [hash, _] = self.list(c, list);
+        let node = call_wide(c, LOBBY_HASH_FIND_INT, [hash, number])?;
+        if node != 0 {
+            let [hash, _] = self.list(c, list);
+            call_wide(c, LOBBY_HASH_DEL_INT, [hash, number])?;
+            let [_, entries] = self.list(c, list);
+            let data = call_wide(c, LOBBY_LIST_REMOVE, [entries, node])?;
+            call_wide(c, LOBBY_MEM_FREE, [data])?;
+        }
+        Ok(())
+    }
+
+    /// `+rom`: a room, or without a name the number of one that is gone.
+    fn room(self, c: &mut Cpu, text: u32) -> R<()> {
+        const SIZE: u32 = 0x68;
+        const PASSWORD: u64 = 0x10000;
+        const FLAGS: u32 = 0x08;
+        const LIMIT: u32 = 0x0c;
+        const OPEN: u32 = 0x18;
+        const NAME: u32 = 0x1c;
+        const HOST_NAME: u32 = 0x3c;
+        const PING: u32 = 0x5c;
+        const HOST_ADDRESS: u32 = 0x64;
+        const UNKNOWN_PING: u32 = 0x004a_4a18; // "---"
+        if c.lw(self.at(ROOM_LIST)) == 0 {
+            return Ok(());
+        }
+        let ident = number(c, text, KEY_I, u64::MAX);
+        if (ident as i64) < 0 {
+            return Ok(());
+        }
+        if tag_field_find(c, text, KEY_N) == 0 {
+            self.remove(c, ROOM_LIST, ident)?;
+            self.changed(c, ROOMS_CHANGED);
+            return Ok(());
+        }
+        let room = call_wide(c, LOBBY_MEM_ALLOC, [SIZE.into()])?;
+        call_wide(c, MEMSET, [room, 0, SIZE.into()])?;
+        let at = |offset: u32| (room as u32).wrapping_add(offset);
+        c.sw(at(0), ident);
+        store_text(c, text, KEY_N, at(NAME), 0x20)?;
+        store_text(c, text, KEY_H, at(HOST_NAME), 0x20)?;
+        let room_flags = flags(c, text, KEY_F, u64::MAX);
+        c.sw(at(FLAGS), room_flags);
+        let host = address(c, text, KEY_A);
+        c.sw(at(HOST_ADDRESS), host);
+        let count = number(c, text, KEY_T, 0);
+        let limit = number(c, text, KEY_L, 0);
+        c.sw(at(LIMIT), limit);
+        set_room_count(c, room as u32, count as i32);
+        let open: &[u8] = if room_flags & PASSWORD != 0 {
+            b"No"
+        } else {
+            b"Yes"
+        };
+        write_text(c, at(OPEN), open);
+        let ping = number(c, text, KEY_P, u64::MAX) as i32;
+        if ping == 0 {
+            let unknown = c.lw(UNKNOWN_PING);
+            c.sw(at(PING), unknown);
+        } else if ping > 0 {
+            write_text(c, at(PING), format!("~{ping}ms").as_bytes());
+        }
+
+        let [hash, _] = self.list(c, ROOM_LIST);
+        let ident = c.lw(at(0));
+        let node = call_wide(c, LOBBY_HASH_FIND_INT, [hash, ident])?;
+        let [_, entries] = self.list(c, ROOM_LIST);
+        if node == 0 {
+            let node = call_wide(c, LOBBY_LIST_ADD, [entries, room])?;
+            let ident = c.lw(at(0));
+            let [hash, _] = self.list(c, ROOM_LIST);
+            call_wide(c, LOBBY_HASH_ADD_INT, [hash, ident, node])?;
+        } else {
+            let old = call_wide(c, LOBBY_LIST_GET_DATA, [entries, node])?;
+            if old != 0 {
+                // A time that we measured ourselves is better than the server's.
+                let shown = guest_text(c, (old as u32).wrapping_add(PING));
+                if shown.first().is_some_and(u8::is_ascii_digit) {
+                    write_text(c, at(PING), &shown);
+                }
+            }
+            call_wide(c, LOBBY_MEM_FREE, [old])?;
+            let [_, entries] = self.list(c, ROOM_LIST);
+            call_wide(c, LOBBY_LIST_UPDATE, [entries, node, room])?;
+        }
+        self.changed(c, ROOMS_CHANGED);
+        Ok(())
+    }
+
+    /// `+pop`: how many players rooms have, as `room:count` pairs.
+    fn room_counts(self, c: &mut Cpu, text: u32) -> R<()> {
+        const TEXT_SIZE: i64 = 0x200;
+        const PAIR_HEAD: u32 = 0x003e_a3b0;
+        const ROOM_HEAD: u32 = 0x003e_a3c8;
+        const COUNT_HEAD: u32 = 0x003e_a418;
+        fn digits(c: &mut Cpu, pairs: &mut &[u8], head: u32) -> u64 {
+            let mut number = 0u32;
+            while let [digit @ b'0'..=b'9', rest @ ..] = *pairs {
+                let digit = u32::from(digit & 0xf);
+                number = number.wrapping_mul(10).wrapping_add(digit);
+                *pairs = rest;
+                if rest.first().is_some_and(u8::is_ascii_digit) {
+                    poll(c, head);
+                }
+            }
+            sx(number)
+        }
+        if c.lw(self.at(ROOM_LIST)) == 0 {
+            return Ok(());
+        }
+        let field = tag_field_find(c, text, KEY_Z);
+        let pairs = string_value(c, field, TEXT_SIZE, NO_TEXT);
+        let mut pairs = pairs.text();
+        while !pairs.is_empty() {
+            let room = digits(c, &mut pairs, ROOM_HEAD);
+            if room == 0 {
+                break;
+            }
+            pairs = pairs.get(1..).unwrap_or_default();
+            // The count of the player's own room comes with other packets.
+            let own = c.lw(self.at(ROOM));
+            let count = digits(c, &mut pairs, COUNT_HEAD);
+            pairs = pairs.get(1..).unwrap_or_default();
+            if room != own {
+                self.update_room_count(c, room, count)?;
+            }
+            if !pairs.is_empty() {
+                poll(c, PAIR_HEAD);
+            }
+        }
+        Ok(())
+    }
+
+    /// `+usr`: a player in the room, or without a name the number of one who left.
+    fn user(self, c: &mut Cpu, text: u32) -> R<()> {
+        const SIZE: u32 = 0x138;
+        const SELF: u64 = 0x20_0000;
+        const COPY_HEADS: [u32; 2] = [0x003e_a66c, 0x003e_a610];
+        if c.lw(self.at(USER_LIST)) == 0 {
+            return Ok(());
+        }
+        let ident = number(c, text, KEY_I, u64::MAX);
+        if (ident as i64) < 0 {
+            return Ok(());
+        }
+        if tag_field_find(c, text, KEY_N) == 0 {
+            self.remove(c, USER_LIST, ident)?;
+        } else {
+            let user = call_wide(c, LOBBY_MEM_ALLOC, [SIZE.into()])?;
+            call_wide(c, MEMSET, [user, 0, SIZE.into()])?;
+            let at = |offset: u32| (user as u32).wrapping_add(offset);
+            c.sw(at(0), ident);
+            store_text(c, text, KEY_N, at(0x8), 0x20)?;
+            let from = address(c, text, KEY_A);
+            c.sw(at(0x30), from);
+            store_text(c, text, KEY_P, at(0x28), 8)?;
+            let user_flags = flags(c, text, KEY_F, 0);
+            c.sw(at(4), user_flags);
+            store_text(c, text, KEY_S, at(0x38), 0x80)?;
+            let rank = number(c, text, KEY_R, 0);
+            c.sw(at(0x34), rank);
+            store_text(c, text, KEY_X, at(0xb8), 0x80)?;
+
+            let [hash, _] = self.list(c, USER_LIST);
+            let ident = c.lw(at(0));
+            let node = call_wide(c, LOBBY_HASH_FIND_INT, [hash, ident])?;
+            let entry = if node == 0 {
+                let [_, entries] = self.list(c, USER_LIST);
+                let node = call_wide(c, LOBBY_LIST_ADD, [entries, user])?;
+                let [hash, _] = self.list(c, USER_LIST);
+                let ident = c.lw(at(0));
+                call_wide(c, LOBBY_HASH_ADD_INT, [hash, ident, node])?;
+                user
+            } else {
+                let old = self.replace(c, USER_LIST, node, user, SIZE, COPY_HEADS)?;
+                call_wide(c, LOBBY_MEM_FREE, [user])?;
+                old
+            };
+            let user_flags = c.lw((entry as u32).wrapping_add(4));
+            if user_flags & SELF != 0 {
+                c.sw(self.at(OWN_FLAGS), user_flags);
+            }
+        }
+        let count = number(c, text, KEY_T, 0);
+        let room = c.lw(self.at(ROOM));
+        self.update_room_count(c, room, count)?;
+        self.changed(c, USERS_CHANGED);
+        Ok(())
+    }
+
+    /// Copy the entry at `from` over the one at `node`, and return where that is.
+    fn replace(
+        self,
+        c: &mut Cpu,
+        list: u32,
+        node: u64,
+        from: u64,
+        size: u32,
+        heads: [u32; 2],
+    ) -> R<u64> {
+        let [_, entries] = self.list(c, list);
+        let old = call_wide(c, LOBBY_LIST_GET_DATA, [entries, node])?;
+        let [aligned, unaligned] = heads;
+        let head = if (from | old) & 7 == 0 {
+            aligned
+        } else {
+            unaligned
+        };
+        let bytes = read_record(c, from as u32, size, head);
+        for (byte, at) in bytes.into_iter().zip(old as u32..) {
+            c.sb(at, byte.into());
+        }
+        let [_, entries] = self.list(c, list);
+        call_wide(c, LOBBY_LIST_UPDATE, [entries, node, old])?;
+        Ok(old)
+    }
+
+    /// A line of a ranking. The original does not clear it, and the bytes behind the texts are
+    /// those of the last block in this place. Nothing reads them.
+    fn rank_line(self, c: &mut Cpu, text: u32, keys: [u32; 2]) -> R<u64> {
+        const MAX_RANK: i64 = 0x1fff;
+        let [rank, extra] = keys;
+        let line = call_wide(c, LOBBY_MEM_ALLOC, [RANK_SIZE.into()])?;
+        let at = |offset: u32| (line as u32).wrapping_add(offset);
+        let extra = if extra == 0 {
+            0
+        } else {
+            number(c, text, extra, 0)
+        };
+        c.sw(at(4), extra);
+        let rank = number(c, text, rank, 0);
+        c.sw(at(0), rank);
+        store_text(c, text, KEY_N, at(RANK_NAME), 0x20)?;
+        store_text(c, text, KEY_S, at(0x28), 0x80)?;
+        if c.lw(at(0)) as i64 > MAX_RANK {
+            c.sw(at(0), MAX_RANK as u64);
+        }
+        Ok(line)
+    }
+
+    /// Put `line` at the end of the list at `list`.
+    fn add_line(self, c: &mut Cpu, list: u32, line: u64) -> R<()> {
+        let [_, entries] = self.list(c, list);
+        let node = call_wide(c, LOBBY_LIST_ADD, [entries, line])?;
+        let [hash, _] = self.list(c, list);
+        let name = sx((line as u32).wrapping_add(RANK_NAME));
+        call_wide(c, LOBBY_HASH_ADD_STR, [hash, name, node])?;
+        Ok(())
+    }
+
+    /// `+rnk`: a line of the ranking, one without a rank that is gone, or the end of all.
+    fn rank(self, c: &mut Cpu, text: u32) -> R<()> {
+        const POP_HEAD: u32 = 0x003e_a7d8;
+        const COPY_HEADS: [u32; 2] = [0x003e_a96c, 0x003e_a914];
+        const CLEAR: u64 = -2i64 as u64;
+        if c.lw(self.at(RANK_LIST)) == 0 {
+            return Ok(());
+        }
+        if number(c, text, KEY_D, 0) == CLEAR {
+            clear_list(c, self.at(RANK_LIST), POP_HEAD)?;
+            self.changed(c, RANKS_CHANGED);
+            return Ok(());
+        }
+        let line = self.rank_line(c, text, [KEY_A, 0])?;
+        let name = sx((line as u32).wrapping_add(RANK_NAME));
+        let [hash, _] = self.list(c, RANK_LIST);
+        let node = call_wide(c, LOBBY_HASH_FIND_STR, [hash, name])?;
+        let ranked = c.lw(line as u32) as i64 > 0;
+        if node == 0 && ranked {
+            self.add_line(c, RANK_LIST, line)?;
+        } else {
+            if node != 0 && ranked {
+                self.replace(c, RANK_LIST, node, line, RANK_SIZE, COPY_HEADS)?;
+            } else if node != 0 {
+                let [hash, _] = self.list(c, RANK_LIST);
+                let node = call_wide(c, LOBBY_HASH_DEL_STR, [hash, name])?;
+                let [_, entries] = self.list(c, RANK_LIST);
+                let data = call_wide(c, LOBBY_LIST_REMOVE, [entries, node])?;
+                call_wide(c, LOBBY_MEM_FREE, [data])?;
+            }
+            call_wide(c, LOBBY_MEM_FREE, [line])?;
+        }
+        self.changed(c, RANKS_CHANGED);
+        Ok(())
+    }
+
+    /// `+snp`: a line of the part of a ranking that a `snap` packet asked for.
+    fn snapshot(self, c: &mut Cpu, text: u32) -> R<()> {
+        const COPY_HEADS: [u32; 2] = [0x003e_abe4, 0x003e_ab8c];
+        let number = c.lw(self.at(SNAPSHOT_LIST)) as u32;
+        let list = ROOM_LIST.wrapping_add(LIST_SIZE.wrapping_mul(number));
+        if !SNAPSHOT_LISTS.contains(&number) || c.lw(self.at(list)) == 0 {
+            return Ok(());
+        }
+        let line = self.rank_line(c, text, [KEY_P, KEY_R])?;
+        let name = sx((line as u32).wrapping_add(RANK_NAME));
+        let [hash, _] = self.list(c, list);
+        let node = call_wide(c, LOBBY_HASH_FIND_STR, [hash, name])?;
+        if node == 0 {
+            self.add_line(c, list, line)?;
+        } else {
+            self.replace(c, list, node, line, RANK_SIZE, COPY_HEADS)?;
+            call_wide(c, LOBBY_MEM_FREE, [line])?;
+        }
+        self.changed(c, RANKS_CHANGED);
+        Ok(())
     }
 }
 
+/// A line of a ranking: the rank, a number, the name and a text.
+const RANK_SIZE: u32 = 0xa8;
+const RANK_NAME: u32 = 0x8;
+
+/// The `size` bytes at `at`. The original copies them in blocks and polls between two of these.
+pub(crate) fn read_record(c: &mut Cpu, at: u32, size: u32, head: u32) -> Vec<u8> {
+    const BLOCK: u32 = 0x20;
+    let blocks = size / BLOCK;
+    let mut bytes = Vec::new();
+    for offset in 0..size {
+        if offset % BLOCK == 0 && (1..blocks).contains(&(offset / BLOCK)) {
+            poll(c, head);
+        }
+        bytes.push(c.lbu(at.wrapping_add(offset)) as u8);
+    }
+    bytes
+}
+
+// --- Adapter. ----------------------------------------------------------------------------------
+
+fn a_lobby_api_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = lobby_api_update(c, arg64(c, 0)) {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x003e_95c8, a_lobby_api_update, "LobbyApi_Update")];
+
 #[cfg(all(test, feature = "ee-reference"))]
-mod tests {
-    use super::held::a_lobby_api_update;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, DATA};
-    use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::{reg::*, sx};
-    use ssx3_ee_rt::Cpu;
+mod update_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::lobby_fakes::{CONNECTED, *};
+    use crate::ssx3_ee::s14;
 
-    const GATE: u32 = DATA + 0x2810;
-    const MAGIC: u32 = 0x5e21_0012;
-
-    const CFG: u32 = DATA + 0x10000;
-    const SCRIPT: u32 = DATA + 0x11000;
-    const JOURNAL: u32 = DATA + 0x13000;
-    const PAYLOAD: u32 = DATA + 0x13080;
-    const STR_BUF: u32 = DATA + 0x14000;
-    const API: u32 = DATA + 0x15000;
-    const ALLOC: u32 = DATA + 0x20000;
-    const NODES: u32 = DATA + 0x2c000;
-    const CB_TARGET: u32 = DATA + 0x3a000;
-    const POP_TARGET: u32 = DATA + 0x3a100;
-
-    const CFG_TICK: u32 = CFG + 0x00;
-    const CFG_FIND_SALT: u32 = CFG + 0x04;
-    const CFG_SCRIPT_LEN: u32 = CFG + 0x08;
-    const CFG_CNT_FIND: u32 = CFG + 0x10;
-    const CFG_CNT_NUM: u32 = CFG + 0x14;
-    const CFG_CNT_FLAGS: u32 = CFG + 0x18;
-    const CFG_CNT_ADDR: u32 = CFG + 0x1c;
-    const CFG_CNT_DATE: u32 = CFG + 0x20;
-    const CFG_CNT_STR: u32 = CFG + 0x24;
-    const CFG_CNT_PEEK: u32 = CFG + 0x28;
-    const CFG_CNT_POP: u32 = CFG + 0x2c;
-    const CFG_CNT_ALLOC: u32 = CFG + 0x30;
-    const CFG_CNT_HASHPOP: u32 = CFG + 0x34;
-    const CFG_CNT_FINDINT: u32 = CFG + 0x38;
-    const CFG_CNT_FINDSTR: u32 = CFG + 0x3c;
-    const CFG_CNT_LISTGET: u32 = CFG + 0x40;
-    const CFG_CNT_STATUS: u32 = CFG + 0x44;
-    const CFG_CNT_LISTADD: u32 = CFG + 0x48;
-    const CFG_CNT_LISTREM: u32 = CFG + 0x4c;
-
-    const CFG_NUM: u32 = CFG + 0x80;
-    const CFG_FLAGS: u32 = CFG + 0xa0;
-    const CFG_ADDR: u32 = CFG + 0xc0;
-    const CFG_DATE: u32 = CFG + 0xe0;
-    const CFG_STATUS: u32 = CFG + 0x100;
-    const CFG_POP_MODE: u32 = CFG + 0x120;
-    const CFG_POP_ARG: u32 = CFG + 0x140;
-
-    const F_ARIES: u32 = 0x00;
-    const F_STATE: u32 = 0x0c;
-    const F_TICK: u32 = 0x10;
-    const F_TICK2: u32 = 0x14;
-    const F_SERVER_PING_B: u32 = 0x1c;
-    const F_TABLES: u32 = 0x310;
-    const F_TABLE_LIST0: u32 = 0x314;
-    const F_USER_HASH: u32 = 0x324;
-    const F_USER_LIST: u32 = 0x328;
-    const F_RANK_HASH: u32 = 0x338;
-    const F_RANK_LIST: u32 = 0x33c;
-    const F_PEER_PORT: u32 = 0x3b0;
-    const F_PEER_HOST: u32 = 0x3b4;
-    const F_CHAN: u32 = 0x508;
-    const F_CONNECT_WORD2: u32 = 0x50c;
-    const F_CB: u32 = 0x514;
-    const F_CB_ARG: u32 = 0x518;
-    const F_MSG_CB: u32 = 0x51c;
-    const F_MSG_ARG: u32 = 0x520;
-    const F_TERM_CB: u32 = 0x52c;
-    const F_TERM_ARG: u32 = 0x530;
-    const F_PLAY_CB: u32 = 0x534;
-    const F_PLAY_ARG: u32 = 0x538;
-    const F_ROOM: u32 = 0x1b8;
-
-    const TAG_ATDIR: u64 = 0x4064_6972;
-    const TAG_SKEY: u64 = 0x736b_6579;
-    const TAG_SELE: u64 = 0x7365_6c65;
-    const TAG_AUTH: u64 = 0x6175_7468;
-    const TAG_ACCT: u64 = 0x6163_6374;
-    const TAG_SNAP: u64 = 0x736e_6170;
-    const TAG_PERS: u64 = 0x7065_7273;
-    const TAG_PSES: u64 = 0x2b73_6573;
-    const TAG_PMSG: u64 = 0x2b6d_7367;
-    const TAG_PWHO: u64 = 0x2b77_686f;
-    const TAG_PROO: u64 = 0x2b72_6f6d;
-    const TAG_PPOP: u64 = 0x2b70_6f70;
-    const TAG_PUSR: u64 = 0x2b75_7372;
-    const TAG_PRNK: u64 = 0x2b72_6e6b;
-    const TAG_PSNP: u64 = 0x2b73_6e70;
-    const TAG_MOVE: u64 = 0x6d6f_7665;
-    const TAG_ROOM: u64 = 0x726f_6f6d;
-    const TAG_PNG: u64 = 0x7e70_6e67;
-    const TAG_CONN: u64 = 0x636f_6e6e;
-    const TAG_TIME: u64 = 0x7469_6d65;
-    const TAG_OFFL: u64 = 0x6f66_666c;
-    const TAG_IDLE: u64 = 0x6964_6c65;
-    const TAG_RDIR: u64 = 0x7264_6972;
-    const TAG_TERM: u64 = 0x7465_726d;
-
-    const TAGS: [u64; 20] = [
-        TAG_PSES, TAG_PMSG, TAG_PWHO, TAG_PROO, TAG_PPOP, TAG_PUSR, TAG_PRNK, TAG_PSNP, TAG_MOVE,
-        TAG_ROOM, TAG_SKEY, TAG_SELE, TAG_AUTH, TAG_ACCT, TAG_SNAP, TAG_PERS, TAG_PNG, TAG_CONN,
-        TAG_TIME, TAG_OFFL,
+    const API: u32 = LOBBY;
+    const NOW: u32 = 0x10_0000;
+    const NODE: u32 = 0x2222_0000;
+    /// An entry that a list has already, at an even and at an odd place.
+    const ENTRIES: [u32; 2] = [OBJECT, OBJECT + 0x204];
+    const OWN_ROOM: u32 = 40;
+    const HEARD: [u32; 4] = [
+        super::PACKET_CALLBACK,
+        MESSAGE_CALLBACK,
+        STATE_CALLBACK,
+        PLAY_CALLBACK,
     ];
 
-    fn answer(c: &mut Cpu, v: u64) {
-        c.g[V0][0] = v;
+    /// Online, with every list and callback, no packets and nothing due.
+    fn online(c: &mut Cpu, r: &mut Rng, s: &mut Script) {
+        let words = [
+            (super::CONNECTION, r.next_u32() | 1),
+            (CHANGES, 0),
+            (STATE, tag(b"idle")),
+            (DEADLINE, NOW + 100),
+            (LAST_UPDATE, NOW - 16),
+            (NEXT_SERVER_PING, 0),
+            (SERVER_PING, u32::MAX),
+            (OWN_FLAGS, 0),
+            (ROOM, OWN_ROOM),
+            (PEER_ADDRESS, 0x0102_0304),
+            (PEER_PORT, 7),
+            (SNAPSHOT_LIST, 5),
+            (SNAPSHOTS, 1),
+        ];
+        put(c, API, &words);
+        for list in 0..8 {
+            let slot = ROOM_LIST + LIST_SIZE * list;
+            put(
+                c,
+                API,
+                &[(slot, 0x3333_0000 + list), (slot + 4, 0x4444_0000 + list)],
+            );
+        }
+        for callback in HEARD {
+            put(
+                c,
+                API,
+                &[(callback, CALLBACK), (callback + 4, r.next_u32())],
+            );
+        }
+        s.always(TICK, NOW.into());
+        s.effect(POP_REQUEST, |c, _| {
+            let request = c.g[A1][0] as u32;
+            put(c, request, &[(0x38, 0)]);
+        });
+        packets(c, s, &[]);
+        args(c, &[pointer(r, API)]);
     }
 
-    macro_rules! gated_fakes {
-        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
-            $(
-                fn $name($c: &mut Cpu) {
-                    if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
-                    }
-                    $body;
-                    $c.pc = $c.g[RA][0] as u32;
-                }
-            )*
-            fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
-                c.bus.write32(GATE, MAGIC);
-            }
-        };
+    fn update(seeds: u32, fixture: Fixture, exits: Exits) -> Row {
+        Row {
+            entry: 0x003e_95c8,
+            old: s14::f_003e95c8__generated,
+            table: TYPED,
+            seeds,
+            fixture,
+            exits,
+        }
     }
 
-    fn next_counter(c: &mut Cpu, at: u32) -> u32 {
-        let n = c.bus.read32(at);
-        c.bus.write32(at, n.wrapping_add(1));
-        n
-    }
+    // --- Times and states. ---
 
-    gated_fakes! {
-        fake_tick s14 OVERRIDE_003F5D88 f_003f5d88__generated |c| {
-            let v = c.bus.read32(CFG_TICK);
-            answer(c, sx(v));
-        };
-        fake_terminate s14 OVERRIDE_003E7F70 f_003e7f70__generated |c| answer(c, 0);
-        fake_process_pings s14 OVERRIDE_003E7C40 f_003e7c40__generated |c| answer(c, 0);
-        fake_strnzcpy s14 OVERRIDE_003EBB60 f_003ebb60__generated |c| answer(c, 0);
-        fake_set_number s14 OVERRIDE_003EBE40 f_003ebe40__generated |c| answer(c, 0);
-        fake_send s14 OVERRIDE_003F5910 f_003f5910__generated |c| {
-            c.bus.write64(JOURNAL, c.g[T0][0]);
-            answer(c, 0);
-        };
-        fake_pop_request s14 OVERRIDE_003E77F0 f_003e77f0__generated |c| {
-            let n = next_counter(c, CFG_CNT_POP);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            let mode = c.bus.read32(CFG_POP_MODE + 4 * ((n + salt) % 8));
-            let arg = c.bus.read32(CFG_POP_ARG + 4 * ((n + salt) % 8));
-            let out = c.g[A1][0] as u32;
-            let handler = if mode == 0 { 0 } else { POP_TARGET + 4 * ((n + salt) % 4) };
-            c.bus.write32(out.wrapping_add(0x38), handler);
-            c.bus.write32(out.wrapping_add(0x3c), arg);
-            answer(c, 0);
-        };
-        fake_status s14 OVERRIDE_003F57C8 f_003f57c8__generated |c| {
-            let n = next_counter(c, CFG_CNT_STATUS);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            let v = c.bus.read32(CFG_STATUS + 4 * ((n + salt) % 8));
-            answer(c, sx(v));
-        };
-        fake_find s14 OVERRIDE_003EB6D8 f_003eb6d8__generated |c| {
-            let n = next_counter(c, CFG_CNT_FIND);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            if (n.wrapping_add(salt) % 5) == 0 {
-                answer(c, 0);
-            } else {
-                answer(c, sx(DATA + 0x1a000 + 4 * (n % 64)));
-            }
-        };
-        fake_get_address s14 OVERRIDE_003ECFF8 f_003ecff8__generated |c| {
-            let n = next_counter(c, CFG_CNT_ADDR);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            let v = c.bus.read32(CFG_ADDR + 4 * ((n + salt) % 8));
-            answer(c, sx(v));
-        };
-        fake_get_number s14 OVERRIDE_003ECF30 f_003ecf30__generated |c| {
-            let n = next_counter(c, CFG_CNT_NUM);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            let v = c.bus.read32(CFG_NUM + 4 * ((n + salt) % 8));
-            answer(c, sx(v));
-        };
-        fake_get_string s14 OVERRIDE_003ED378 f_003ed378__generated |c| {
-            let n = next_counter(c, CFG_CNT_STR);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            let dst = c.g[A1][0] as u32;
-            let len = c.g[A2][0] as u32;
-            let pat: &[u8] = match (n + salt) % 8 {
-                5 => &b"x"[..],
-                6 | 7 => &b""[..],
-                _ => &b"12 34 56 78"[..],
-            };
-            if len > 0 && dst != 0 {
-                let max = (len - 1).min(15) as usize;
-                let k = pat.len().min(max);
-                for i in 0..k {
-                    c.bus.write8(dst + i as u32, pat[i]);
-                }
-                c.bus.write8(dst + k as u32, 0);
-            }
-            answer(c, 0);
-        };
-        fake_unconnect s14 OVERRIDE_003F5738 f_003f5738__generated |c| answer(c, 0);
-        fake_ping_server s14 OVERRIDE_003E9590 f_003e9590__generated |c| answer(c, 0);
-        fake_debug_printf s14 OVERRIDE_003E76A8 f_003e76a8__generated |c| answer(c, 0);
-        fake_connect s14 OVERRIDE_003F5638 f_003f5638__generated |c| answer(c, 0);
-        fake_set_address s14 OVERRIDE_003EBFC8 f_003ebfc8__generated |c| answer(c, 0);
-        fake_set_binary s14 OVERRIDE_003EC300 f_003ec300__generated |c| {
-            c.bus.write64(JOURNAL + 8, c.g[T0][0]);
-            answer(c, 0);
-        };
-        fake_decode_hex s14 OVERRIDE_003ED578 f_003ed578__generated |c| answer(c, 0);
-        fake_get_flags s14 OVERRIDE_003ECFB0 f_003ecfb0__generated |c| {
-            let n = next_counter(c, CFG_CNT_FLAGS);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            let v = c.bus.read32(CFG_FLAGS + 4 * ((n + salt) % 8));
-            answer(c, sx(v));
-        };
-        fake_get_date s14 OVERRIDE_003EDB08 f_003edb08__generated |c| {
-            let n = next_counter(c, CFG_CNT_DATE);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            let v = c.bus.read32(CFG_DATE + 4 * ((n + salt) % 8));
-            answer(c, sx(v));
-        };
-        fake_update_room_count s14 OVERRIDE_003E7B00 f_003e7b00__generated |c| answer(c, 0);
-        fake_list_remove s14 OVERRIDE_003EE480 f_003ee480__generated |c| {
-            let n = next_counter(c, CFG_CNT_LISTREM);
-            answer(c, sx(DATA + 0x1b000 + 4 * (n % 32)));
-        };
-        fake_hash_pop_any s14 OVERRIDE_003EE9A0 f_003ee9a0__generated |c| {
-            let n = next_counter(c, CFG_CNT_HASHPOP);
-            if n % 3 == 2 {
-                answer(c, 0);
-            } else {
-                answer(c, sx(DATA + 0x1c000 + 0x10 * (n % 8)));
-            }
-        };
-        fake_hash_find_int s14 OVERRIDE_003EEEE8 f_003eeee8__generated |c| {
-            let n = next_counter(c, CFG_CNT_FINDINT);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            if (n.wrapping_add(salt) % 5) == 0 {
-                answer(c, 0);
-            } else {
-                answer(c, sx(DATA + 0x1d000 + 0x10 * (n % 16)));
-            }
-        };
-        fake_list_get_data s14 OVERRIDE_003EE468 f_003ee468__generated |c| {
-            let n = next_counter(c, CFG_CNT_LISTGET);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            if (n.wrapping_add(salt) % 11) == 9 {
-                answer(c, 0);
-            } else {
-                let idx = (n + salt) % 8;
-                answer(c, sx(NODES + idx * 0x200));
-            }
-        };
-        fake_list_update s14 OVERRIDE_003EE3E0 f_003ee3e0__generated |c| answer(c, 0);
-        fake_list_add s14 OVERRIDE_003EE320 f_003ee320__generated |c| {
-            let n = next_counter(c, CFG_CNT_LISTADD);
-            answer(c, sx(DATA + 0x1e000 + 4 * (n % 32)));
-        };
-        fake_hash_add_int s14 OVERRIDE_003EEDA0 f_003eeda0__generated |c| answer(c, 0);
-        fake_hash_del_int s14 OVERRIDE_003EEF40 f_003eef40__generated |c| answer(c, 0);
-        fake_hash_find_str s14 OVERRIDE_003EEC88 f_003eec88__generated |c| {
-            let n = next_counter(c, CFG_CNT_FINDSTR);
-            let salt = c.bus.read32(CFG_FIND_SALT);
-            if (n.wrapping_add(salt) % 5) == 1 {
-                answer(c, 0);
-            } else {
-                answer(c, sx(DATA + 0x1d400 + 0x10 * (n % 16)));
-            }
-        };
-        fake_hash_add_str s14 OVERRIDE_003EEB30 f_003eeb30__generated |c| answer(c, 0);
-        fake_hash_del_str s14 OVERRIDE_003EED08 f_003eed08__generated |c| {
-            let n = next_counter(c, CFG_CNT_LISTREM);
-            answer(c, sx(DATA + 0x1b400 + 4 * (n % 32)));
-        };
-        fake_sort_lists s14 OVERRIDE_003E7BA0 f_003e7ba0__generated |c| answer(c, 0);
-        fake_recv s14 OVERRIDE_003F5C38 f_003f5c38__generated |c| answer(c, 0);
-        fake_peek s14 OVERRIDE_003F5A70 f_003f5a70__generated |c| {
-            let n = next_counter(c, CFG_CNT_PEEK);
-            let len = c.bus.read32(CFG_SCRIPT_LEN);
-            if n >= len {
-                answer(c, u64::MAX);
-            } else {
-                let e = SCRIPT + n * 16;
-                let tag = c.bus.read32(e);
-                let out2 = c.bus.read32(e + 4);
-                let out3 = c.bus.read32(e + 8);
-                let res = c.bus.read32(e + 12);
-                let a1 = c.g[A1][0] as u32;
-                let a2 = c.g[A2][0] as u32;
-                let a3 = c.g[A3][0] as u32;
-                c.bus.write32(a1, tag);
-                c.bus.write32(a2, out2);
-                c.bus.write32(a3, out3);
-                answer(c, sx(res));
-            }
-        };
-        fake_memset s15 OVERRIDE_00416210 f_00416210__generated |c| {
-            let dst = c.g[A0][0] as u32;
-            let val = c.g[A1][0] as u8;
-            let len = (c.g[A2][0] as u32).min(0x400);
-            for i in 0..len {
-                c.bus.write8(dst.wrapping_add(i), val);
-            }
-            answer(c, 0);
-        };
-        fake_alloc s06 OVERRIDE_002591E8 f_002591e8__generated |c| {
-            let n = next_counter(c, CFG_CNT_ALLOC);
-            answer(c, sx(ALLOC + 0x400 * (n % 12)));
-        };
-        fake_free s06 OVERRIDE_00259210 f_00259210__generated |c| answer(c, 0);
-        fake_strcpy s15 OVERRIDE_004166F4 f_004166f4__generated |c| {
-            let dst = c.g[A0][0] as u32;
-            let src = c.g[A1][0] as u32;
-            for i in 0..0x100u32 {
-                let b = c.bus.read8(src.wrapping_add(i));
-                c.bus.write8(dst.wrapping_add(i), b);
-                if b == 0 {
-                    break;
-                }
-            }
-            answer(c, 0);
-        };
-        fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
-            let dst = c.g[A0][0] as u32;
-            c.bus.write8(dst, b'0');
-            c.bus.write8(dst.wrapping_add(1), 0);
-            answer(c, 0);
-        };
-    }
-
-    fn put32(c: &mut Cpu, a: u32, v: u32) {
-        c.bus.write32(a, v);
-    }
-
-    fn setup(c: &mut Cpu, seed: u32) {
-        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x003e_95c8, 0);
-        c.pc = 0x003e_95c8;
-        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-        c.g[A0][0] = sx(API);
-
-        // Fixture data.
-        fill(c, &mut r, CFG, 0x200 / 4);
-        fill(c, &mut r, SCRIPT, 0x100 / 4);
-        fill(c, &mut r, JOURNAL, 0x40 / 4);
-        fill(c, &mut r, PAYLOAD, 0x80 / 4);
-        fill(c, &mut r, STR_BUF, 0x40 / 4);
-        fill(c, &mut r, API, 0x560 / 4);
-        fill(c, &mut r, ALLOC, 0x4000 / 4);
-        fill(c, &mut r, NODES, 0x1000 / 4);
-        for i in 0..8u32 {
-            let node = NODES + i * 0x200 + 0x5c;
-            if i % 2 == 0 {
-                c.bus.write8(node, b'1');
-                c.bus.write8(node + 1, b'2');
-                c.bus.write8(node + 2, 0);
-            } else {
-                c.bus.write8(node, b'x');
-                c.bus.write8(node + 1, 0);
-            }
+    fn times(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        online(c, r, s);
+        // Not updated yet, at the longest update, past it, long ago, and in the future.
+        let last = [0, NOW - 5000, NOW - 5001, NOW - 90_000, NOW + 9, NOW - 1][seed as usize % 6];
+        let deadline = [NOW, NOW - 1, NOW + 1, 0, NOW - 5001, NOW - 5002][seed as usize / 6 % 6];
+        let states = [b"idle", b"offl", b"term", b"conn"];
+        let next = [0, NOW, NOW + 1, NOW - 1, u32::MAX, 1][seed as usize % 6];
+        let words = [
+            (STATE, tag(states[(seed / 36 % 4) as usize])),
+            (LAST_UPDATE, last),
+            (DEADLINE, deadline),
+            (NEXT_SERVER_PING, next),
+        ];
+        put(c, API, &words);
+        if seed % 2 == 0 {
+            s.effect(TERMINATE, |c, _| put(c, API, &[(STATE, tag(b"term"))]));
         }
-        for (i, b) in b"payload\0".iter().enumerate() {
-            c.bus.write8(STR_BUF + i as u32, *b);
+        if seed / 36 == 4 {
+            put(c, API, &[(super::CONNECTION, 0)]);
         }
-
-        let tick = 10000 + (seed % 7) * 1000;
-        put32(c, CFG_TICK, tick);
-        put32(c, CFG_FIND_SALT, seed);
-        for i in 0..8u32 {
-            let j = ((i as usize) + (seed as usize)) % 8;
-            put32(
-                c,
-                CFG_NUM + 4 * i,
-                [0u32, 1, 0xffff_ffff, 2, 0x1fff, 0x2000, 0x64, 0xffff_fffe][j],
-            );
-            put32(
-                c,
-                CFG_FLAGS + 4 * i,
-                [
-                    0u32,
-                    4,
-                    0x10000,
-                    0x200000,
-                    0x10004,
-                    0x20,
-                    0xffff_ffff,
-                    0x200004,
-                ][j],
-            );
-            put32(
-                c,
-                CFG_ADDR + 4 * i,
-                [0u32, PAYLOAD, 0, STR_BUF, 0x1234, 0, API, 0][j],
-            );
-            put32(
-                c,
-                CFG_DATE + 4 * i,
-                [
-                    0u32,
-                    1,
-                    0xffff_ffff,
-                    0x7fff_ffff,
-                    0x8000_0000,
-                    0x1234_5678,
-                    0,
-                    2,
-                ][j],
-            );
-            put32(
-                c,
-                CFG_STATUS + 4 * i,
-                [0u32, 1, 0xffff_ffff, 0x1234, 0, 42, 0x8000_0000, 7][j],
-            );
-            put32(c, CFG_POP_MODE + 4 * i, [1u32, 0, 1, 1, 0, 1, 1, 0][j]);
-            put32(
-                c,
-                CFG_POP_ARG + 4 * i,
-                [
-                    0x1111u32,
-                    0x2222,
-                    0xffff_ffff,
-                    0x3333,
-                    0,
-                    0x4444,
-                    0x5555,
-                    0x6666,
-                ][j],
-            );
+        // A clock that has come round to negative numbers.
+        if seed / 36 == 5 {
+            s.always(TICK, sx(0x8000_0000 + NOW));
+            let words = [
+                (LAST_UPDATE, 0x8000_0000_u32.wrapping_add(last)),
+                (DEADLINE, 0x8000_0000_u32.wrapping_add(deadline)),
+                (NEXT_SERVER_PING, 0x8000_0000_u32.wrapping_add(next)),
+            ];
+            put(c, API, &words);
         }
-        for off in [
-            CFG_CNT_FIND,
-            CFG_CNT_NUM,
-            CFG_CNT_FLAGS,
-            CFG_CNT_ADDR,
-            CFG_CNT_DATE,
-            CFG_CNT_STR,
-            CFG_CNT_PEEK,
-            CFG_CNT_POP,
-            CFG_CNT_ALLOC,
-            CFG_CNT_HASHPOP,
-            CFG_CNT_FINDINT,
-            CFG_CNT_FINDSTR,
-            CFG_CNT_LISTGET,
-            CFG_CNT_STATUS,
-            CFG_CNT_LISTADD,
-            CFG_CNT_LISTREM,
-        ] {
-            put32(c, off, 0);
-        }
-
-        let state = match seed % 10 {
-            0 | 9 => TAG_RDIR,
-            1 | 8 => TAG_SKEY,
-            2 => TAG_OFFL,
-            3 => TAG_TERM,
-            4 => TAG_IDLE,
-            5 => TAG_CONN,
-            6 => TAG_AUTH,
-            _ => TAG_ACCT,
-        };
-        put32(c, API + F_STATE, state as u32);
-        put32(
-            c,
-            API + F_ARIES,
-            if seed % 13 == 0 {
-                0
-            } else {
-                0x0012_3456 + seed
-            },
-        );
-        match seed % 6 {
-            0 => {
-                put32(c, API + F_TICK2, 0);
-                put32(c, API + F_TICK, tick + 100);
-            }
-            1 => {
-                put32(c, API + F_TICK2, tick.wrapping_sub(10000));
-                put32(c, API + F_TICK, tick);
-            }
-            2 => {
-                put32(c, API + F_TICK2, tick.wrapping_sub(100));
-                put32(c, API + F_TICK, tick.wrapping_sub(5));
-            }
-            3 => {
-                put32(c, API + F_TICK2, tick.wrapping_add(100));
-                put32(c, API + F_TICK, tick.wrapping_add(50));
-            }
-            4 => {
-                put32(c, API + F_TICK2, tick.wrapping_sub(6000));
-                put32(c, API + F_TICK, tick.wrapping_sub(30000));
-            }
-            _ => {
-                put32(c, API + F_TICK2, 0);
-                put32(c, API + F_TICK, tick);
-            }
-        }
-        put32(
-            c,
-            API + F_SERVER_PING_B,
-            if seed % 4 == 0 { 0xffff_ffff } else { 0x1234 },
-        );
-        put32(c, API + F_TABLES, if seed % 7 == 0 { 0 } else { PAYLOAD });
-        put32(c, API + F_TABLE_LIST0, NODES);
-        put32(
-            c,
-            API + F_USER_HASH,
-            if seed % 9 == 0 { 0 } else { PAYLOAD },
-        );
-        put32(c, API + F_USER_LIST, NODES);
-        put32(
-            c,
-            API + F_RANK_HASH,
-            if seed % 8 == 0 { 0 } else { PAYLOAD },
-        );
-        put32(c, API + F_RANK_LIST, NODES);
-        let chan = [0u32, 1, 4, 5, 6, 7, 8, 3][(seed as usize) % 8];
-        put32(c, API + F_CHAN, chan);
-        put32(c, API + F_CONNECT_WORD2, (seed / 3) % 3);
-        put32(c, API + F_ROOM, (seed / 2) % 4);
-        put32(
-            c,
-            API + F_PEER_HOST,
-            if seed % 2 == 0 { 0 } else { 0x0a00_0001 + seed },
-        );
-        put32(c, API + F_PEER_PORT, 7000 + (seed % 100));
-        put32(c, API + F_CB, if seed % 2 == 0 { CB_TARGET } else { 0 });
-        put32(c, API + F_CB_ARG, 0x1000 + seed);
-        put32(
-            c,
-            API + F_MSG_CB,
-            if seed % 3 == 0 { CB_TARGET + 0x10 } else { 0 },
-        );
-        put32(c, API + F_MSG_ARG, 0x2000 + seed);
-        put32(
-            c,
-            API + F_TERM_CB,
-            if seed % 4 == 1 { CB_TARGET + 0x20 } else { 0 },
-        );
-        put32(c, API + F_TERM_ARG, 0x3000 + seed);
-        put32(
-            c,
-            API + F_PLAY_CB,
-            if seed % 5 == 2 { CB_TARGET + 0x30 } else { 0 },
-        );
-        put32(c, API + F_PLAY_ARG, 0x4000 + seed);
-        if (4..8).contains(&chan) && seed % 2 == 0 {
-            let slot = API + F_TABLES + chan * 0x14;
-            put32(c, slot, PAYLOAD);
-            put32(c, slot + 4, NODES);
-        }
-
-        // Message script.
-        let n_msgs = 3 + (seed % 4);
-        for i in 0..n_msgs {
-            let (tag, out2, out3, res) = if state == TAG_RDIR && i == 0 {
-                (TAG_ATDIR as u32, 0u32, PAYLOAD, 0u32)
-            } else if seed % 5 == 0 && i == n_msgs - 1 {
-                let out2 = if seed % 10 == 0 {
-                    0xffff_ffffu32
-                } else {
-                    0xfefe_fefeu32
-                };
-                (0xffff_ffffu32, out2, PAYLOAD, 0u32)
-            } else if seed % 3 == 0 && i == 1 {
-                (TAG_PNG as u32, 0u32, STR_BUF, 1u32)
-            } else {
-                let tag = TAGS[((seed as usize) * 5 + (i as usize) * 7) % TAGS.len()] as u32;
-                let out2 = match (seed + i) % 4 {
-                    0 => 0u32,
-                    1 => 1u32,
-                    2 => 0xffff_ffffu32,
-                    _ => 0xfefe_fefeu32,
-                };
-                (tag, out2, PAYLOAD, i % 2)
-            };
-            let e = SCRIPT + i * 16;
-            put32(c, e, tag);
-            put32(c, e + 4, out2);
-            put32(c, e + 8, out3);
-            put32(c, e + 12, res);
-        }
-        put32(c, CFG_SCRIPT_LEN, n_msgs);
-
-        arm(c);
     }
 
     #[test]
-    fn lobby_api_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003e95c8__generated,
-            a_lobby_api_update,
-            64,
-            &|c, seed| setup(c, seed),
-        );
+    fn lobby_api_update_keeps_time() {
+        const WHOLE: &[u32] = &[TICK, PROCESS_PINGS, PEEK, SORT_LISTS];
+        const PINGS: &[u32] = &[TICK, PROCESS_PINGS, PEEK, SORT_LISTS, PING_SERVER];
+        check(update(
+            216,
+            times,
+            &[
+                (&[], None),
+                (&[TICK], Some(0x6f66_666c)),
+                (&[TICK], Some(0x7465_726d)),
+                (&[TICK, TERMINATE], Some(0x7465_726d)),
+                (WHOLE, Some(0)),
+                (WHOLE, Some(1)),
+                (PINGS, Some(NOW as u64 + 30_000)),
+            ],
+        ));
+    }
+
+    // --- Connecting, logging in, and pings. ---
+
+    const BROKEN: u32 = super::BROKEN;
+    const LOGIN: [&[Packet]; 30] = [
+        &[
+            (CONNECTED, u32::MAX, b""),
+            (b"skey", 0, b"SKEY=$000102030405060708090a0b0c0d0e0f10"),
+        ],
+        &[(CONNECTED, u32::MAX, b""), (b"sele", 0, b"MORE=3 SLOTS=4")],
+        &[
+            (CONNECTED, u32::MAX, b""),
+            (b"skey", 1, b"SKEY=$aa"),
+            (b"sele", 1, b""),
+        ],
+        &[(CONNECTED, BROKEN, b"")],
+        &[(b"NONE", BROKEN, b"")],
+        &[(b"NONE", 0x6175_7468, b"")],
+        &[(CONNECTED, 0x6175_7468, b"")],
+        &[(b"auth", 0, b"NAME=mac ADDR=10.0.0.7")],
+        &[(b"auth", 0, b"")],
+        &[(b"auth", 9, b"NAME=mac")],
+        &[(b"acct", 0, b"NAME=mac")],
+        &[(b"acct", 2, b"")],
+        &[(b"snap", 0, b"CHAN=6"), (b"snap", 0, b"CHAN=7")],
+        &[(b"snap", 4, b"CHAN=6")],
+        &[(b"snap", 0, b"")],
+        &[(b"sele", 0, b"MORE=1 SLOTS=9")],
+        &[(b"sele", 3, b"MORE=1 SLOTS=9")],
+        &[(b"pers", 0, b"PERS=zoe")],
+        &[(b"pers", 1, b"PERS=zoe")],
+        &[(b"~png", 0, b"REF=1")],
+        &[(b"~png", 8, b"TIME=5 REF=1"), (b"~png", 0, b"")],
+        &[
+            (b"@dir", 0, b"ADDR=1.2.3.4 PORT=10900 SESS=77 MASK=0123abcd"),
+            (b"NONE", 0, b""),
+        ],
+        &[(b"@dir", 0, b"DIRECT=1 ADDR=1.2.3.4 PORT=10900 SESS=77")],
+        &[(b"@dir", 0, b"DOWN=\"back at noon\""), (b"auth", 0, b"")],
+        &[(b"auth", 0, b"NAME=mac"), (CONNECTED, u32::MAX, b"")],
+        &[(b"@dir", 0, b"DIRECT=1 DOWN=x")],
+        &[(b"skey", 0, b"SKEY=$aa")],
+        &[(b"room", 0, b"LIDENT=5 LCOUNT=3 IDENT=8")],
+        &[(b"room", 0, b""), (b"room", 1, b"LIDENT=5")],
+        &[(b"NONE", 0, b"text")],
+    ];
+
+    fn login(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        online(c, r, s);
+        packets(c, s, LOGIN[seed as usize % LOGIN.len()]);
+        let variant = seed / LOGIN.len() as u32;
+        let state = match variant {
+            0 => b"idle",
+            1 => b"rdir",
+            2 => b"conn",
+            3 => b"skey",
+            4 => b"rdir",
+            _ => b"auth",
+        };
+        put(c, API, &[(STATE, tag(state))]);
+        if variant % 2 == 1 {
+            // Nobody listens, but the last ping's time is known.
+            HEARD
+                .iter()
+                .for_each(|callback| put(c, API, &[(*callback, 0)]));
+            put(c, API, &[(SERVER_PING, [0, 123][seed as usize % 2])]);
+        }
+        if variant == 4 {
+            // No server to stay with.
+            put(c, API, &[(PEER_ADDRESS, 0), (PEER_PORT, 0)]);
+        }
+        if variant % 3 == 2 {
+            // Someone waits for this answer.
+            s.effect(POP_REQUEST, |c, time| {
+                let request = c.g[A1][0] as u32;
+                put(c, request, &[(0x38, CALLBACK), (0x3c, 0x77 + time)]);
+            });
+        }
+        s.answers(STATUS, &[3658, sx(0xc0a8_0102)]);
+        if variant == 5 {
+            // Terminate as it is, seen by the packet after it.
+            s.effect(TERMINATE, |c, _| put(c, API, &[(STATE, tag(b"term"))]));
+        }
+    }
+
+    #[test]
+    fn lobby_api_update_logs_in() {
+        const MOVED: &[u32] = &[
+            TICK,
+            PROCESS_PINGS,
+            PEEK,
+            POP_REQUEST,
+            STATUS,
+            STATUS,
+            UNCONNECT,
+            PING_SERVER,
+            PRINT,
+            CONNECT,
+            SEND,
+            SORT_LISTS,
+        ];
+        check(update(
+            180,
+            login,
+            &[
+                (MOVED, Some(0)),
+                (
+                    &[TICK, PROCESS_PINGS, PEEK, SEND, RECEIVE, PEEK, SORT_LISTS],
+                    Some(0),
+                ),
+            ],
+        ));
+    }
+
+    /// The answer to a ping, with and without room for the time.
+    #[test]
+    fn lobby_api_update_answers_long_pings() {
+        fn long(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            online(c, r, s);
+            put(c, API, &[(SERVER_PING, 123_456)]);
+            let body = letters([0xe0, 0xf0, 0xf5, 0xfe, 0xff, 0x100, 0x180][seed as usize]);
+            packets(c, s, &[(b"~png", seed, &body)]);
+        }
+        check(update(7, long, &[]));
+    }
+
+    // --- Rooms, players, rankings and races. ---
+
+    const NEWS: [&[Packet]; 48] = [
+        &[(b"+ses", 0, b"NAME=game SELF=mac HOST=zoe OPPO=kaori P1=a P2=b P3=c P4=d AUTH=xyz ADDR=1.2.3.4 FROM=5.6.7.8 SEED=99 WHEN=\"2003.10.21 13:05:09\"")],
+        &[(b"+ses", 0, b"P1=seventeen-letters P2=0123456789abcdefgh SELF=a-name-of-more-than-thirty-one-letters")],
+        &[(b"+ses", 0, b"")],
+        &[(b"+msg", 0, b"F=A T=hello"), (b"+msg", 0, b"F=B"), (b"+msg", 0, b"F=C")],
+        &[(b"+msg", 0, b"F=P"), (b"+msg", 0, b"F=Q"), (b"+msg", 0, b"F=R"), (b"+msg", 0, b"F=CQ")],
+        &[(b"+msg", 0, b"T=hello"), (b"+msg", 0, b"F=ABCDEFGHIJKLMNOPQRSTUVWXYZ")],
+        &[(b"+who", 0, b"N=mac F=AB RI=41 RT=12 R=lodge RF=C")],
+        &[(b"+who", 0, b"N=mac F=U RI=40 RT=12 R=lodge RF=C")],
+        &[(b"+who", 0, b"")],
+        &[(b"+rom", 0, b"I=3 N=lodge H=zoe F=A A=1.2.3.4 T=7 L=50 P=80")],
+        &[(b"+rom", 0, b"I=3 N=lodge F=Q T=999 P=0")],
+        &[(b"+rom", 0, b"I=3 N=\"a room name of more than thirty-one letters\" H=\"a host name of more than thirty-one letters\"")],
+        &[(b"+rom", 0, b"I=0 N=lodge F=AP T=-99 P=-1")],
+        &[(b"+rom", 0, b"I=3")],
+        &[(b"+rom", 0, b"N=lodge")],
+        &[(b"+rom", 0, b"I=-1 N=lodge")],
+        &[(b"+rom", 0, b"I=70000 N=\"\" P=9999")],
+        &[(b"+pop", 0, b"Z=12:3/40:5/13:0/14:12")],
+        &[(b"+pop", 0, b"Z=12:3/0:1/13:4")],
+        &[(b"+pop", 0, b"Z=12/13:4")],
+        &[(b"+pop", 0, b"Z=12:3//13:4")],
+        &[(b"+pop", 0, b"Z=70000:123/5000000000:9999999999/7")],
+        &[(b"+pop", 0, b"Z=x12:3")],
+        &[(b"+pop", 0, b"")],
+        &[(b"+usr", 0, b"I=6 N=zoe A=1.2.3.4 P=90ms F=A S=stats R=55 X=extra T=8")],
+        &[(b"+usr", 0, b"I=6 N=zoe F=V T=8"), (b"+usr", 0, b"I=7 N=mac F=ABV")],
+        &[(b"+usr", 0, b"I=0 N=zoe P=nine-letters")],
+        &[(b"+usr", 0, b"I=6 T=7")],
+        &[(b"+usr", 0, b"N=zoe T=7")],
+        &[(b"+usr", 0, b"I=-1 N=zoe T=7")],
+        &[(b"+rnk", 0, b"A=5 N=zoe S=stats")],
+        &[(b"+rnk", 0, b"A=0 N=zoe")],
+        &[(b"+rnk", 0, b"A=-4 N=zoe")],
+        &[(b"+rnk", 0, b"A=8191 N=zoe"), (b"+rnk", 0, b"A=8192 N=mac")],
+        &[(b"+rnk", 0, b"D=-2")],
+        &[(b"+rnk", 0, b"D=-1 A=1 N=\"\"")],
+        &[(b"+snp", 0, b"P=4 R=17 N=zoe S=stats")],
+        &[(b"+snp", 0, b"P=9000 N=zoe")],
+        &[(b"+snp", 0, b"R=1"), (b"+snp", 0, b"P=0 R=70000 N=mac")],
+        &[(b"move", 0, b"LIDENT=40 LCOUNT=2 IDENT=41 COUNT=6 NAME=lodge FLAGS=C")],
+        &[(b"move", 0, b"IDENT=40 COUNT=6")],
+        &[(b"move", 5, b"LIDENT=40 IDENT=41 COUNT=6 NAME=lodge")],
+        &[(b"move", 0, b"LIDENT=0 LCOUNT=1")],
+        &[(b"room", 0, b"LIDENT=-1 IDENT=41")],
+        &[(b"+usr", 3, b"I=6 N=zoe"), (b"+rom", 3, b"I=6")],
+        &[(b"+xyz", 0, b"I=6 N=zoe")],
+        &[(b"+usr", 0, b"I=70000 N=\"a rider name of more than thirty-one letters\" R=70000")],
+        &[(b"+rnk", 0, b"A=3 N=\"a rider name of more than thirty-one letters\"")],
+    ];
+
+    fn news(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        online(c, r, s);
+        packets(c, s, NEWS[seed as usize % NEWS.len()]);
+        let variant = seed / NEWS.len() as u32;
+        // Whether the lists have the entry already, and where.
+        let node = if variant % 2 == 0 { 0 } else { sx(NODE) };
+        s.always(HASH_FIND, node);
+        s.always(HASH_FIND_NAME, node);
+        let old = ENTRIES[(variant / 2 % 2) as usize];
+        // The time that the old room shows: our own, the server's, or none.
+        let shown: [&[u8]; 3] = [b"85ms", b"~70ms", b""];
+        put_text(c, old + 0x5c, shown[(seed % 3) as usize]);
+        s.always(LIST_DATA, sx(old));
+        s.answers(HASH_POP, &[rand64(r) | 1, rand64(r) | 1, 0]);
+        let list = [5, 4, 7, 5, 3, 8, 0, 5][(variant % 8) as usize];
+        put(c, API, &[(SNAPSHOT_LIST, list)]);
+        match variant {
+            // No lists.
+            6 => (0..8).for_each(|list| put(c, API, &[(ROOM_LIST + LIST_SIZE * list, 0)])),
+            7 => {
+                // Nobody listens, and an old room has no data.
+                HEARD
+                    .iter()
+                    .for_each(|callback| put(c, API, &[(*callback, 0)]));
+                let kind = NEWS[seed as usize % NEWS.len()][0].0;
+                if kind == b"+rom" {
+                    s.always(LIST_DATA, 0);
+                }
+                let list = ROOM_LIST + LIST_SIZE * 5;
+                put(c, API, &[(list, 0)]);
+            }
+            _ => {}
+        }
+        if variant == 3 {
+            // Places for new entries that are not at an even place either.
+            s.always(MEM_ALLOC, sx(NEW + 4));
+        }
+    }
+
+    #[test]
+    fn lobby_api_update_takes_news() {
+        const HEAD: [u32; 4] = [TICK, PROCESS_PINGS, PEEK, CALLBACK];
+        check(update(
+            384,
+            news,
+            &[
+                (
+                    &[
+                        HEAD[0],
+                        HEAD[1],
+                        HEAD[2],
+                        HEAD[3],
+                        POP_REQUEST,
+                        MEM_ALLOC,
+                        CLEAR,
+                        HASH_FIND,
+                        LIST_ADD,
+                        HASH_ADD,
+                        RECEIVE,
+                        PEEK,
+                        SORT_LISTS,
+                    ],
+                    Some(0),
+                ),
+                (
+                    &[
+                        TICK,
+                        PROCESS_PINGS,
+                        PEEK,
+                        CALLBACK,
+                        POP_REQUEST,
+                        HASH_FIND,
+                        HASH_DELETE,
+                        LIST_REMOVE,
+                        MEM_FREE,
+                        RECEIVE,
+                        PEEK,
+                        SORT_LISTS,
+                    ],
+                    Some(0),
+                ),
+                (
+                    &[
+                        TICK,
+                        PROCESS_PINGS,
+                        PEEK,
+                        CALLBACK,
+                        POP_REQUEST,
+                        MEM_ALLOC,
+                        HASH_FIND_NAME,
+                        HASH_DELETE_NAME,
+                        LIST_REMOVE,
+                        MEM_FREE,
+                        MEM_FREE,
+                        RECEIVE,
+                        PEEK,
+                        SORT_LISTS,
+                    ],
+                    Some(0),
+                ),
+            ],
+        ));
     }
 }

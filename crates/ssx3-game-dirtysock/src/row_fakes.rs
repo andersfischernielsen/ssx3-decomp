@@ -303,7 +303,10 @@ pub(crate) fn heap(c: &mut Cpu) -> bool {
 /// Event checks inside field writers and C string calls are not compared.
 fn loop_event(c: &mut Cpu) -> bool {
     const LIBC: u32 = 0x0041_0000;
-    if INSIDE.get() != Some(true) && c.pc < LIBC && !suite().silent.contains(&c.pc) {
+    if INSIDE.get() != Some(true)
+        && c.pc < LIBC
+        && !suite().silent.iter().any(|loops| loops.contains(&c.pc))
+    {
         let at = c.pc;
         with_script(|s| {
             s.events.push((s.calls.len(), at));
@@ -393,7 +396,7 @@ pub(crate) struct Suite {
     /// Whether the typed side makes the calls of this one (`(target, a0..a3, ..)`), but not it.
     pub produces: fn(&[u64; 7]) -> bool,
     /// Loop heads that are not compared.
-    pub silent: Range<u32>,
+    pub silent: &'static [Range<u32>],
     /// Callees whose typed caller lends them texts below its frame.
     pub lent_below: &'static [u32],
     /// Sets up the shared objects.
