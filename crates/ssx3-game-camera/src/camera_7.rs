@@ -25,6 +25,7 @@
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
+use crate::chase_post::{store_tuning, ChaseTuning};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -304,7 +305,13 @@ pub fn algorithm_get_eye_drop(_c: &mut Cpu, _this: u32) -> FpuF32 {
 /// `void GetTuning(this, out)` of the manual (0x1604b0), matrix (0x1607d8), relative (0x160bf0),
 /// spline (0x1613e8) and idle (0x161720) chase cameras: clears the word at `out + 0x10`.
 pub fn algorithm_get_tuning(c: &mut Cpu, _this: u32, out: u32) {
-    wr32(c, out.wrapping_add(0x10), 0);
+    store_tuning(c, out, algorithm_get_tuning_value());
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly):
+/// no tuning.
+pub fn algorithm_get_tuning_value() -> ChaseTuning {
+    None
 }
 
 /// `DebugPrintf_Stub_73b8(fmt, ...)` (0x1673b8): saves its register arguments in its own frame

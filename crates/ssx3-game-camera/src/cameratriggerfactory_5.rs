@@ -24,6 +24,7 @@
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::chase_post::{store_tuning, ChaseTuning};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -135,10 +136,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -297,16 +294,19 @@ pub fn superpipe_chase_camera_get_eye_drop(c: &mut Cpu) -> FpuF32 {
 /// four constants at `gp - 0x5dbc`, `- 0x5db8`, `- 0x5db4`, `- 0x5db0` go to
 /// `out + 0x4`, `out + 0`, `out + 0xc`, `out + 0x8`; `out + 0x10 = 1`. Returns 1.
 pub fn superpipe_chase_camera_get_tuning(c: &mut Cpu, out: u32) -> u32 {
-    let f3 = lit(c, 0x5dbc);
-    let f2 = lit(c, 0x5db8);
-    let f0 = lit(c, 0x5db4);
-    let f1 = lit(c, 0x5db0);
-    wr32(c, out.wrapping_add(0x10), 1);
-    wrf(c, out.wrapping_add(0x4), f3);
-    wrf(c, out, f2);
-    wrf(c, out.wrapping_add(0xc), f0);
-    wrf(c, out.wrapping_add(0x8), f1);
+    let t = superpipe_chase_camera_get_tuning_value(c);
+    store_tuning(c, out, t);
     1
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly):
+/// `(x, y, z, w)` = the constants at `gp - 0x5db8`, `- 0x5dbc`, `- 0x5db0`, `- 0x5db4`.
+pub fn superpipe_chase_camera_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
+    let y = lit(c, 0x5dbc);
+    let x = lit(c, 0x5db8);
+    let w = lit(c, 0x5db4);
+    let z = lit(c, 0x5db0);
+    Some([x, y, z, w])
 }
 
 /// `void SuperpipeChaseCameraAlgorithm_ResetForRider(this, int64 id)` (0x178938): when `id` is

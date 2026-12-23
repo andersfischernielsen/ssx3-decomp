@@ -33,6 +33,7 @@
 
 use crate::abi::{arg, arg64, ret, set_fret, set_gpr128, set_ret};
 use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::chase_post::{store_tuning, ChaseTuning};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -301,17 +302,20 @@ pub fn spoke_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 
 // --- Eye-drop and tuning getters. -----------------------------------------------------------------
 
-fn write_tuning(c: &mut Cpu, out: u32, base: i32) {
-    let y = rd32(c, gp_addr(c, base));
-    let x = rd32(c, gp_addr(c, base + 4));
-    let w = rd32(c, gp_addr(c, base + 8));
-    let z = rd32(c, gp_addr(c, base + 0xc));
+/// The tuning (x, y, z, w) of the default 2/3/4, direction-NE and spoke cameras: the four
+/// constants at `gp + base` (y), `+ 4` (x), `+ 8` (w) and `+ 0xc` (z), flag set.
+fn tuning_value(c: &mut Cpu, base: i32) -> ChaseTuning {
+    let y = gp_float(c, base);
+    let x = gp_float(c, base + 4);
+    let w = gp_float(c, base + 8);
+    let z = gp_float(c, base + 0xc);
+    Some([x, y, z, w])
+}
+
+/// The old bodies' output: `v0 = 1` and the record at `out`.
+fn write_tuning(c: &mut Cpu, out: u32, t: ChaseTuning) {
     set_ret(c, 1);
-    wr32(c, out.wrapping_add(0x10), 1);
-    wr32(c, out.wrapping_add(4), y);
-    wr32(c, out, x);
-    wr32(c, out.wrapping_add(0xc), w);
-    wr32(c, out.wrapping_add(8), z);
+    store_tuning(c, out, t);
 }
 
 /// `float Default_2ChaseCameraAlgorithm_GetEyeDrop(this)` (0x176ad0): `gp - 0x61ec`.
@@ -336,27 +340,57 @@ pub fn spoke_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) -> FpuF32 {
 
 /// `void Default_2ChaseCameraAlgorithm_GetTuning(this, out)` (0x176ae0): `gp - 0x61e8`.
 pub fn default_2_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
-    write_tuning(c, out, -0x61e8);
+    let t = default_2_chase_camera_algorithm_get_tuning_value(c);
+    write_tuning(c, out, t);
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly).
+pub fn default_2_chase_camera_algorithm_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
+    tuning_value(c, -0x61e8)
 }
 
 /// `void Default_3ChaseCameraAlgorithm_GetTuning(this, out)` (0x176de0): `gp - 0x6130`.
 pub fn default_3_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
-    write_tuning(c, out, -0x6130);
+    let t = default_3_chase_camera_algorithm_get_tuning_value(c);
+    write_tuning(c, out, t);
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly).
+pub fn default_3_chase_camera_algorithm_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
+    tuning_value(c, -0x6130)
 }
 
 /// `void Default_4ChaseCameraAlgorithm_GetTuning(this, out)` (0x1770e0): `gp - 0x6074`.
 pub fn default_4_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
-    write_tuning(c, out, -0x6074);
+    let t = default_4_chase_camera_algorithm_get_tuning_value(c);
+    write_tuning(c, out, t);
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly).
+pub fn default_4_chase_camera_algorithm_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
+    tuning_value(c, -0x6074)
 }
 
 /// `void DirectionNeChaseCameraAlgorithm_GetTuning(this, out)` (0x177558): `gp - 0x5f48`.
 pub fn direction_ne_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
-    write_tuning(c, out, -0x5f48);
+    let t = direction_ne_chase_camera_algorithm_get_tuning_value(c);
+    write_tuning(c, out, t);
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly).
+pub fn direction_ne_chase_camera_algorithm_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
+    tuning_value(c, -0x5f48)
 }
 
 /// `void SpokeChaseCameraAlgorithm_GetTuning(this, out)` (0x177ec8): `gp - 0x5e1c`.
 pub fn spoke_chase_camera_get_tuning(c: &mut Cpu, out: u32) {
-    write_tuning(c, out, -0x5e1c);
+    let t = spoke_chase_camera_get_tuning_value(c);
+    write_tuning(c, out, t);
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly).
+pub fn spoke_chase_camera_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
+    tuning_value(c, -0x5e1c)
 }
 
 // --- Chase-camera ResetForRider leaves. ----------------------------------------------------------

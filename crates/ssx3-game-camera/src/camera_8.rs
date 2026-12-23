@@ -8,13 +8,15 @@
 //! Not reproduced on purpose: cycle charges. Kernel services: none.
 
 use crate::abi::{arg, ret, set_fret, set_ret};
+use crate::chase_post::{store_tuning, ChaseTuning};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// `ChaseCameraAlgorithm::mResetFlag`.
 const CHASE_RESET_FLAG: u32 = 0x2f0;
-/// The word `GetTuning` clears in the tuning block.
+/// The word `GetTuning` clears in the tuning block (the fixtures read it).
+#[cfg(test)]
 const TUNING_CLEARED: u32 = 0x10;
 
 /// `CameraAlgorithm_Reset`: empty.
@@ -101,7 +103,13 @@ fn a_lazy_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
 
 /// `LazyChaseCameraAlgorithm_GetTuning`: clears the word at `out + 0x10`.
 fn lazy_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
-    c.sw(out.wrapping_add(TUNING_CLEARED), 0);
+    store_tuning(c, out, lazy_chase_camera_algorithm_get_tuning_value());
+}
+
+/// The owned core of the lazy getter (`ChaseCameraAlgorithm_PostUpdate` calls it directly): no
+/// tuning.
+pub fn lazy_chase_camera_algorithm_get_tuning_value() -> ChaseTuning {
+    None
 }
 
 fn a_lazy_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
@@ -123,7 +131,13 @@ fn a_look_back_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
 
 /// `LookBackChaseCameraAlgorithm_GetTuning`: clears the word at `out + 0x10`.
 fn look_back_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
-    c.sw(out.wrapping_add(TUNING_CLEARED), 0);
+    store_tuning(c, out, look_back_chase_camera_algorithm_get_tuning_value());
+}
+
+/// The owned core of the look-back getter (`ChaseCameraAlgorithm_PostUpdate` calls it
+/// directly): no tuning.
+pub fn look_back_chase_camera_algorithm_get_tuning_value() -> ChaseTuning {
+    None
 }
 
 fn a_look_back_chase_camera_algorithm_get_tuning(c: &mut Cpu) {

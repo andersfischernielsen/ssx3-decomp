@@ -31,6 +31,7 @@
 
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
+use crate::chase_post::{store_tuning, ChaseTuning};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -2204,15 +2205,18 @@ pub fn mid_right_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) -> FpuF32 {
 /// `gp - 0x66cc`, `- 0x66c8`, `- 0x66c4`, `- 0x66c0` go to `out + 4`, `+ 0`, `+ 0xc`, `+ 8`, and
 /// `out + 0x10 = 1`.
 pub fn mid_right_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
+    let t = mid_right_chase_camera_algorithm_get_tuning_value(c);
+    store_tuning(c, out, t);
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly):
+/// `(x, y, z, w)`, flag set.
+pub fn mid_right_chase_camera_algorithm_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
     let y = lit(c, 0x66cc);
     let x = lit(c, 0x66c8);
     let w = lit(c, 0x66c4);
     let z = lit(c, 0x66c0);
-    wr32(c, out + 0x10, 1);
-    wrf(c, out + 4, y);
-    wrf(c, out, x);
-    wrf(c, out + 0xc, w);
-    wrf(c, out + 8, z);
+    Some([x, y, z, w])
 }
 
 /// `float MidLeftChaseCameraAlgorithm_GetEyeDrop(this)` (0x168d40): the constant at
@@ -2391,15 +2395,18 @@ pub fn input_binding_eval_float(c: &mut Cpu, this: u32, a1: u32) -> R<FpuF32> {
 /// `gp - 0x6608`, `- 0x6604`, `- 0x6600`, `- 0x65fc` go to `out + 4`, `+ 0`, `+ 0xc`, `+ 8`, and
 /// `out + 0x10 = 1`.
 pub fn mid_left_chase_camera_algorithm_get_tuning(c: &mut Cpu, out: u32) {
+    let t = mid_left_chase_camera_algorithm_get_tuning_value(c);
+    store_tuning(c, out, t);
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly):
+/// `(x, y, z, w)`, flag set.
+pub fn mid_left_chase_camera_algorithm_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
     let y = lit(c, 0x6608);
     let x = lit(c, 0x6604);
     let w = lit(c, 0x6600);
     let z = lit(c, 0x65fc);
-    wr32(c, out + 0x10, 1);
-    wrf(c, out + 4, y);
-    wrf(c, out, x);
-    wrf(c, out + 0xc, w);
-    wrf(c, out + 8, z);
+    Some([x, y, z, w])
 }
 
 /// `MidLeftChaseCameraAlgorithm_ResetForRider(this, id)` (0x168f60): as the look-back and
