@@ -1,11 +1,11 @@
 //! Simple model submission and the graphics manager's cached view matrices.
 
 use crate::abi;
-use crate::call::{call_ptr, Flow, VSlot};
+use crate::call::{call_ptr, Flow, Unwound, VSlot};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::scratchpad::with_stack;
-use ssx3_ee_rt::cpu::reg::{A0, A2, A3, T0, T1, T2, T3, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -53,16 +53,32 @@ fn a_draw_model_simple(c: &mut Cpu) {
     });
 }
 
-fn get_world_to_clip_matrix(c: &mut Cpu, out: Addr, manager: u64) -> Flow {
-    abi::set_reg(c, A0, manager);
-    call_ptr(c, ENSURE_VIEW_MATRICES, AFTER_ENSURE)?;
+/// One matrix row as raw float words (x, y, z, w).
+pub type Row = [u32; 4];
 
-    // Snapshot the refreshed matrix before any overlapping store. The
-    // sound mixer's VU0 state save also exposes all four loaded vectors.
+/// `PS2GraphicsMan_GetWorldToClipMatrix` (graphics vtable slot 43, 0x3953b8) as an owned value:
+/// refresh the cached view matrices (`PS2GraphicsMan_EnsureViewMatrices`, called by address),
+/// then the four rows of the world-to-clip matrix at `manager + 0x58a0`. `manager` is the
+/// adjusted `this` of the virtual call; the ensure call gets it in `a0`, and in `a1` as the
+/// slot's body leaves it (the other lanes stay the caller's, as the slot's body left them).
+///
+/// The rows are read after the refresh and before the caller stores anything, so an output that
+/// overlaps the matrix still sees the refreshed rows. VF1..VF4 hold the rows afterwards, as the
+/// old copy left them (the sound mixer's VU0 state save exposes all four loaded vectors).
+pub fn world_to_clip_matrix_value(c: &mut Cpu, manager: u64) -> Result<[Row; 4], Unwound> {
+    abi::set_reg(c, A0, manager);
+    abi::set_reg(c, A1, manager);
+    call_ptr(c, ENSURE_VIEW_MATRICES, AFTER_ENSURE)?;
     let matrix = Addr(manager as u32).off(WORLD_TO_CLIP);
     for i in 0..4 {
         c.lqc2(i + 1, matrix.off(16 * i as u32).0);
     }
+    Ok(std::array::from_fn(|i| c.vu0().vf(i + 1)))
+}
+
+fn get_world_to_clip_matrix(c: &mut Cpu, out: Addr, manager: u64) -> Flow {
+    // The rows are left in VF1..VF4; store them from there.
+    world_to_clip_matrix_value(c, manager)?;
     for i in 0..4 {
         c.sqc2(i + 1, out.off(16 * i as u32).0);
     }

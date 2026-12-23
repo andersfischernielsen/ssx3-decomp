@@ -1,6 +1,7 @@
 //! `ssxapp_2` (main), native (`docs/plans/single-loop.md`, cluster n24, list
-//! `list-n24-main-ssxapp-2`): visibility classification/collection, the 2D crowd renderer, the
-//! replay save and instance binding, and the world-trigger manager teardown.
+//! `list-n24-main-ssxapp-2`; cluster n45 list E): the visible-set gather, visibility
+//! classification/collection, the 2D crowd renderer, the replay save and instance binding, and
+//! the world-trigger manager teardown.
 //!
 //! The Nash visibility state, the crowd manager, the graphics render context and stream/save
 //! objects stay in guest RAM at their real layouts and are reached through the named offsets
@@ -22,14 +23,13 @@
 //! cursor with the old unaligned word stores; the old dead copy of the previous packet to
 //! `cursor + 0x14` (immediately overwritten by the template) is omitted.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the body; the old register-level body stays in `ssx3-game`):
-//!
-//! - `Nash_GatherVisible` (0x0022add8): its `0x90`-byte frame holds the camera view matrix at
-//!   `frame+0x00..frame+0x3f`. The graphics camera interface virtual method (vtable slot 43 at
-//!   `vt+0x158`/`vt+0x15c`) receives `a0 = frame+0` and writes the 4x4 matrix there; the body then
-//!   copies it through VU0 (`lqc2`/`sqc2` from `frame+0`) to `self+0x10`. Frontier:
-//!   `frame+0x00..frame+0x3f` (camera view matrix).
+//! `Nash_GatherVisible` (0x0022add8, cluster n45 list E) fills the `sWorld` visible set that the
+//! typed `GameModule_Render` lends it. The camera matrix it used to receive through a hidden
+//! out-pointer into its frame (graphics vtable slot 43) is now an owned value
+//! (`world_to_clip_matrix`, over `ssx3_game_render::model_view::world_to_clip_matrix_value`);
+//! the only stack buffer left is the cull context it fills and lends, read-only, to
+//! `Nash_CullNode`. Its callees (the occlusion builder, the matrix upload, the cull, collect and
+//! classify passes) stay calls by address.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -39,12 +39,13 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
 use crate::guest::Addr;
 use crate::ps2f::{vu0_scratch, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_render::model_view::{world_to_clip_matrix_value, Row};
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,6 +57,18 @@ const CROWD_MAN2D_CLEAR_SLOT: u32 = 0x0022_9b90;
 const NASH_CLASSIFY_EFFECT: u32 = 0x0022_a270;
 const NASH_CLASSIFY_INSTANCE: u32 = 0x0022_9fc8;
 const NASH_CLASSIFY_PATCH: u32 = 0x0022_a128;
+const OCCLUSION_MAN_BUILD_VISIBLE: u32 = 0x0024_25c0;
+const VU0_UPLOAD_MATRIX_PAIR: u32 = 0x0022_9f30;
+const NASH_EMPTY_HOOK: u32 = 0x0022_9f80;
+const NASH_CULL_NODE: u32 = 0x0022_a830;
+const NASH_COLLECT_PATCHES: u32 = 0x0022_a698;
+const NASH_COLLECT_INSTANCES: u32 = 0x0022_a5a0;
+const NASH_COLLECT_EFFECTS: u32 = 0x0022_a770;
+const NASH_CLASSIFY_PATCHES: u32 = 0x0022_a408;
+const NASH_CLASSIFY_INSTANCES: u32 = 0x0022_a368;
+const NASH_CLASSIFY_EFFECTS: u32 = 0x0022_a4a8;
+/// `PS2GraphicsMan_GetWorldToClipMatrix`, the one implementation of graphics slot 43.
+const GET_WORLD_TO_CLIP_MATRIX: u32 = 0x0039_53b8;
 
 // --- Guest globals, data and field offsets. ----------------------------------------------------
 
@@ -63,6 +76,41 @@ const NASH_CLASSIFY_PATCH: u32 = 0x0022_a128;
 const GP_WORLD_TRIGGER_MANAGER: u32 = 0x21e4;
 /// `gp + 0x2a90`: the graphics render context.
 const GP_RENDER_CONTEXT: u32 = 0x2a90;
+/// `gp - 0x854` (`D_004A289C`): the graphics manager. Its vtable pointer is at `+0x10d8`
+/// (slot 43, the world-to-clip matrix, at `vt+0x158`), its world view matrix at `+0x5800`.
+pub(crate) const GP_GRAPHICS: u32 = 0x854;
+pub(crate) const GFX_VTABLE: u32 = 0x10d8;
+pub(crate) const GFX_SLOT_WORLD_TO_CLIP: u32 = 0x158;
+const GFX_WORLD_MATRIX: u32 = 0x5800;
+
+/// `Nash_GatherVisible`'s `sWorld` (the visible set): the occlusion manager, the hook argument,
+/// the camera (world-to-clip) and world matrices, the section tables (`NASH_SECTION_HOLDER`),
+/// the fully visible and partially visible node lists (a count, then node pairs), and every
+/// list count the pass clears, in the original store order.
+const NASH_OCCLUSION: u32 = 0x00;
+const NASH_HOOK_ARG: u32 = 0x04;
+const NASH_VIEW_MATRIX: u32 = 0x10;
+const NASH_WORLD_MATRIX: u32 = 0x50;
+const NASH_VISIBLE_COUNT: u32 = 0x94;
+const NASH_VISIBLE: u32 = 0x98;
+const NASH_PARTIAL_COUNT: u32 = 0x1098;
+const NASH_PARTIAL: u32 = 0x109c;
+const NASH_CLEARED: [u32; 13] = [
+    0x94, 0x1098, 0x209c, 0x40a0, 0x50a8, 0x70ac, 0x78b4, 0x7abc, 0x7bc0, 0x7fc4, 0x50a4, 0x78b0,
+    0x7ab8,
+];
+/// The occlusion manager's occluder mask.
+const OCC_MASK: u32 = 0x110;
+/// The eight octant roots: cell at +0, node at +0x10, `0x14` bytes apart.
+const ROOT_NODE: u32 = 0x10;
+const ROOT_SIZE: u32 = 0x14;
+const ROOT_COUNT: u32 = 8;
+/// The cull context lent to `Nash_CullNode`: `{world, occlusion, mask, inside}`.
+const CULL_CONTEXT_BYTES: u32 = 0x10;
+const CULL_WORLD: u32 = 0x0;
+const CULL_OCCLUSION: u32 = 0x4;
+const CULL_MASK: u32 = 0x8;
+const CULL_INSIDE: u32 = 0xc;
 
 /// The GS state template copied into each crowd sprite packet.
 const STATE_TEMPLATE: u32 = 0x0050_1420;
@@ -761,6 +809,154 @@ pub fn crowd_man2d_bind_instance_frame(c: &mut Cpu, handle: u32, part: u64, bone
     Ok(())
 }
 
+// --- The graphics view matrix (graphics vtable slot 43). ---------------------------------------
+
+/// The world-to-clip matrix of the graphics manager `gfx` (`gfx->v43()`): the slot's adjusted
+/// `this` goes to the owned core of its one implementation,
+/// `PS2GraphicsMan_GetWorldToClipMatrix` (the vtable at `gfx + 0x10d8` is the executable's
+/// read-only 0x493260 and the base class's slot is a pure virtual). Any other target halts with a
+/// message. The rows come back as Rust values (no out-matrix on the stack); VF1..VF4 hold them.
+pub(crate) fn world_to_clip_matrix(c: &mut Cpu, gfx: u32) -> R<[Row; 4]> {
+    let vt = c.lw(gfx.wrapping_add(GFX_VTABLE));
+    let slot = VSlot::read(c, vt, GFX_SLOT_WORLD_TO_CLIP);
+    if slot.func as u32 != GET_WORLD_TO_CLIP_MATRIX {
+        let pc = c.pc;
+        (c.hooks.fatal)(
+            c,
+            pc,
+            "graphics vtable slot 43 is not PS2GraphicsMan_GetWorldToClipMatrix",
+        );
+        return Err(Unwound);
+    }
+    world_to_clip_matrix_value(c, slot.this(sx(gfx)))
+}
+
+/// Store four matrix rows (16-byte stores, aligned down as `sqc2` does).
+fn write_rows(c: &mut Cpu, at: u32, rows: [Row; 4]) {
+    for (i, row) in rows.into_iter().enumerate() {
+        let q = row
+            .iter()
+            .enumerate()
+            .fold(0u128, |q, (k, &w)| q | (w as u128) << (32 * k));
+        c.bus.write128(at.wrapping_add(0x10 * i as u32), q);
+    }
+}
+
+/// Four matrix rows (16-byte loads, aligned down as `lqc2` does).
+fn read_rows(c: &mut Cpu, at: u32) -> [Row; 4] {
+    std::array::from_fn(|i| {
+        let q = c.bus.read128(at.wrapping_add(0x10 * i as u32));
+        std::array::from_fn(|k| (q >> (32 * k)) as u32)
+    })
+}
+
+// --- Nash_GatherVisible (0x0022add8). ----------------------------------------------------------
+
+/// `Nash* Nash_GatherVisible(Nash* this, NashRoot roots[8], OcclusionMan* occ, void* hook_arg,
+/// SectionTables* tables)` (0x22add8): the world pass that fills `this` (the `sWorld` visible
+/// set `GameModule_Render` lends it). Store the three arguments, clear every list count, copy
+/// the graphics world-to-clip matrix (slot 43, an owned value) to `+0x10` and the graphics world
+/// matrix (`gfx+0x5800`) to `+0x50`, build the occluder set, upload both matrices to VU0, call
+/// the empty hook, cull the eight octant roots (`roots` are 0x14 apart: cell at +0, node at
+/// +0x10) with the context `{this, occ, occ->mask, inside = 0}`, then collect from the fully
+/// visible node list and classify the partial one. The caller gets `this` back in `v0`.
+///
+/// The cull context is filled here and lent to the cull calls, which only read it (an accepted
+/// bridge). `this` is passed on whole (64 bits) where the old body passed its saved `a0`.
+pub fn nash_gather_visible(
+    c: &mut Cpu,
+    this64: u64,
+    roots64: u64,
+    occ: u64,
+    hook_arg: u64,
+    tables: u64,
+) -> R<()> {
+    let this = this64 as u32;
+    let roots = roots64 as u32;
+    let gp = c.g[GP][0] as u32;
+    let gfx = c.lw(gp.wrapping_sub(GP_GRAPHICS)) as u32;
+    c.sw(this.wrapping_add(NASH_OCCLUSION), occ);
+    c.sw(this.wrapping_add(NASH_HOOK_ARG), hook_arg);
+    c.sw(this.wrapping_add(NASH_SECTION_HOLDER), tables);
+    for off in NASH_CLEARED {
+        c.sw(this.wrapping_add(off), 0);
+    }
+
+    let view = world_to_clip_matrix(c, gfx)?;
+    write_rows(c, this.wrapping_add(NASH_VIEW_MATRIX), view);
+    let gfx = c.lw(gp.wrapping_sub(GP_GRAPHICS)) as u32;
+    let world = read_rows(c, gfx.wrapping_add(GFX_WORLD_MATRIX));
+    write_rows(c, this.wrapping_add(NASH_WORLD_MATRIX), world);
+    // The old copy went through VF1..VF4; the world matrix is what it left there.
+    for (i, row) in world.into_iter().enumerate() {
+        c.vu0().set_vf(1 + i, row);
+    }
+
+    let occ = c.lw(this.wrapping_add(NASH_OCCLUSION));
+    let hook = c.lw(this.wrapping_add(NASH_HOOK_ARG));
+    call_full(
+        c,
+        OCCLUSION_MAN_BUILD_VISIBLE,
+        [occ, hook, 0, 0, 0, 0, 0, 0],
+    )?;
+    let matrices = [
+        sx(this.wrapping_add(NASH_VIEW_MATRIX)),
+        sx(this.wrapping_add(NASH_WORLD_MATRIX)),
+    ];
+    call_full(
+        c,
+        VU0_UPLOAD_MATRIX_PAIR,
+        [matrices[0], matrices[1], 0, 0, 0, 0, 0, 0],
+    )?;
+    let hook = c.lw(this.wrapping_add(NASH_HOOK_ARG));
+    call_full(c, NASH_EMPTY_HOOK, [hook, 0, 0, 0, 0, 0, 0, 0])?;
+
+    let occ = c.lw(this.wrapping_add(NASH_OCCLUSION));
+    let first_node = c.lw(roots.wrapping_add(ROOT_NODE));
+    let mask = c.lw((occ as u32).wrapping_add(OCC_MASK));
+    with_stack(c, CULL_CONTEXT_BYTES, |c, ctx| {
+        c.sw(ctx.wrapping_add(CULL_OCCLUSION), occ);
+        c.sw(ctx.wrapping_add(CULL_MASK), mask);
+        c.sw(ctx.wrapping_add(CULL_WORLD), this64);
+        c.sw(ctx.wrapping_add(CULL_INSIDE), 0);
+        if first_node != 0 {
+            call_full(
+                c,
+                NASH_CULL_NODE,
+                [sx(ctx), first_node, roots64, 0, 0, 0, 0, 0],
+            )?;
+        }
+        for k in 1..ROOT_COUNT {
+            let root = roots.wrapping_add(ROOT_SIZE * k);
+            let node = c.lw(root.wrapping_add(ROOT_NODE));
+            if node != 0 {
+                call_full(c, NASH_CULL_NODE, [sx(ctx), node, sx(root), 0, 0, 0, 0, 0])?;
+            }
+        }
+        Ok(())
+    })?;
+
+    let visible = sx(this.wrapping_add(NASH_VISIBLE));
+    for collect in [
+        NASH_COLLECT_PATCHES,
+        NASH_COLLECT_INSTANCES,
+        NASH_COLLECT_EFFECTS,
+    ] {
+        let count = c.lw(this.wrapping_add(NASH_VISIBLE_COUNT));
+        call_full(c, collect, [this64, visible, count, 0, 0, 0, 0, 0])?;
+    }
+    let partial = sx(this.wrapping_add(NASH_PARTIAL));
+    for classify in [
+        NASH_CLASSIFY_PATCHES,
+        NASH_CLASSIFY_INSTANCES,
+        NASH_CLASSIFY_EFFECTS,
+    ] {
+        let count = c.lw(this.wrapping_add(NASH_PARTIAL_COUNT));
+        call_full(c, classify, [this64, partial, count, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -776,6 +972,13 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_nash_gather_visible(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = arg64(c, 0);
+    let r = nash_gather_visible(c, this, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
+    done_u64(c, ra, r.map(|()| this));
 }
 
 fn a_nash_classify_effect(c: &mut Cpu) {
@@ -857,6 +1060,7 @@ fn a_crowd_man2d_bind_instance_frame(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0022_add8, a_nash_gather_visible, "Nash_GatherVisible"),
     (0x0022_a270, a_nash_classify_effect, "Nash_ClassifyEffect"),
     (
         0x002b_4b48,
@@ -2004,5 +2208,313 @@ mod tests {
                 c.g[A3][0] = bone_arg;
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod gather_tests {
+    //! `Nash_GatherVisible` against the old body. Branches: the slot-43 receiver delta (0,
+    //! positive, negative), the refreshed matrix read after the ensure call (its fake rewrites a
+    //! matrix word), each octant root present or absent (root 0 with the caller's whole `a1`,
+    //! roots 1..7 rebuilt; a cull may clear the next root's node, which must be read afterwards),
+    //! the counts re-read before every collect/classify call (each fake bumps them), the hook
+    //! argument re-read after the matrix upload, the occluder mask read after the occlusion
+    //! build, and `this`/`roots` with high garbage. The cull fake journals the context it was
+    //! lent. Not reached: a slot-43 target other than `PS2GraphicsMan_GetWorldToClipMatrix`
+    //! (the typed side halts there), unwinding callees (DET fakes never unwind).
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
+    use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+
+    /// This module's gate word and magic.
+    const GATE: u32 = DATA + 0x3700;
+    const MAGIC: u32 = 0x5e45_e001;
+
+    /// Fixture layout (a fresh machine per seed).
+    const F: u32 = DATA + 0x0124_0000;
+    const RESULT: u32 = F + 0x100;
+    const ROOTS: u32 = F + 0x1000;
+    const OCC: u32 = F + 0x2000;
+    const VT: u32 = F + 0x3000;
+    const JOURNAL_COUNT: u32 = F + 0x3ff0;
+    const JOURNAL: u32 = F + 0x4000;
+    const WORLD: u32 = F + 0x10000;
+    const GFX: u32 = F + 0x20000;
+
+    const ENTRY: u32 = 0x0022_add8;
+    const ENSURE_VIEW_MATRICES: u32 = 0x0039_56b0;
+
+    fn put32(c: &mut Cpu, a: u32, v: u32) {
+        c.bus.write32(a, v);
+    }
+
+    fn gated(c: &mut Cpu, me: fn(&mut Cpu), generated: fn(&mut Cpu), target: u32) -> bool {
+        if c.bus.read32(GATE) != MAGIC {
+            fall_back(c, prev_cell(me), generated);
+            return false;
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, target, ra);
+        true
+    }
+
+    fn bump(c: &mut Cpu, at: u32) {
+        let v = c.bus.read32(at);
+        c.bus.write32(at, v.wrapping_add(1));
+    }
+
+    fn fake_ensure(c: &mut Cpu) {
+        let manager = c.g[A0][0] as u32;
+        if gated(
+            c,
+            fake_ensure,
+            ssx3_ee::s13::f_003956b0__generated,
+            ENSURE_VIEW_MATRICES,
+        ) {
+            // The refresh: the matrix is read after it.
+            let at = manager.wrapping_add(0x58a0 + 4);
+            let v = c.bus.read32(at);
+            c.bus.write32(at, v ^ 0x0101_0101);
+        }
+    }
+
+    fn fake_build_visible(c: &mut Cpu) {
+        if gated(
+            c,
+            fake_build_visible,
+            ssx3_ee::s06::f_002425c0__generated,
+            OCCLUSION_MAN_BUILD_VISIBLE,
+        ) {
+            bump(c, OCC + OCC_MASK);
+        }
+    }
+
+    fn fake_upload(c: &mut Cpu) {
+        let view = c.g[A0][0] as u32;
+        if gated(
+            c,
+            fake_upload,
+            ssx3_ee::s05::f_00229f30__generated,
+            VU0_UPLOAD_MATRIX_PAIR,
+        ) {
+            bump(c, view.wrapping_sub(NASH_VIEW_MATRIX) + NASH_HOOK_ARG);
+        }
+    }
+
+    fn fake_empty_hook(c: &mut Cpu) {
+        gated(
+            c,
+            fake_empty_hook,
+            ssx3_ee::s05::f_00229f80__generated,
+            NASH_EMPTY_HOOK,
+        );
+    }
+
+    fn fake_cull(c: &mut Cpu) {
+        let ctx = c.g[A0][0] as u32;
+        let cell = c.g[A2][0] as u32;
+        if gated(
+            c,
+            fake_cull,
+            ssx3_ee::s05::f_0022a830__generated,
+            NASH_CULL_NODE,
+        ) {
+            let n = c.bus.read32(JOURNAL_COUNT);
+            for k in 0..4 {
+                let w = c.bus.read32(ctx + 4 * k);
+                c.bus.write32(JOURNAL + 0x10 * n + 4 * k, w);
+            }
+            c.bus.write32(JOURNAL_COUNT, n + 1);
+            // Clear the next root's node on some seeds (the old body reads it afterwards).
+            let world = c.bus.read32(ctx);
+            if c.bus.read32(world.wrapping_add(NASH_HOOK_ARG)) & 1 != 0 {
+                c.bus.write32(cell.wrapping_add(ROOT_SIZE + ROOT_NODE), 0);
+            }
+            bump(c, world.wrapping_add(NASH_VISIBLE_COUNT));
+        }
+    }
+
+    macro_rules! list_fake {
+        ($name:ident, $target:expr, $gen:ident) => {
+            fn $name(c: &mut Cpu) {
+                let this = c.g[A0][0] as u32;
+                if gated(c, $name, ssx3_ee::s05::$gen, $target) {
+                    bump(c, this.wrapping_add(NASH_VISIBLE_COUNT));
+                    bump(c, this.wrapping_add(NASH_PARTIAL_COUNT));
+                }
+            }
+        };
+    }
+
+    list_fake!(
+        fake_collect_patches,
+        NASH_COLLECT_PATCHES,
+        f_0022a698__generated
+    );
+    list_fake!(
+        fake_collect_instances,
+        NASH_COLLECT_INSTANCES,
+        f_0022a5a0__generated
+    );
+    list_fake!(
+        fake_collect_effects,
+        NASH_COLLECT_EFFECTS,
+        f_0022a770__generated
+    );
+    list_fake!(
+        fake_classify_patches,
+        NASH_CLASSIFY_PATCHES,
+        f_0022a408__generated
+    );
+    list_fake!(
+        fake_classify_instances,
+        NASH_CLASSIFY_INSTANCES,
+        f_0022a368__generated
+    );
+    list_fake!(
+        fake_classify_effects,
+        NASH_CLASSIFY_EFFECTS,
+        f_0022a4a8__generated
+    );
+
+    fn install_fakes() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use std::ptr::addr_of_mut;
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003956B0),
+                fake_ensure,
+                prev_cell(fake_ensure),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002425C0),
+                fake_build_visible,
+                prev_cell(fake_build_visible),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229F30),
+                fake_upload,
+                prev_cell(fake_upload),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229F80),
+                fake_empty_hook,
+                prev_cell(fake_empty_hook),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A830),
+                fake_cull,
+                prev_cell(fake_cull),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A698),
+                fake_collect_patches,
+                prev_cell(fake_collect_patches),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A5A0),
+                fake_collect_instances,
+                prev_cell(fake_collect_instances),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A770),
+                fake_collect_effects,
+                prev_cell(fake_collect_effects),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A408),
+                fake_classify_patches,
+                prev_cell(fake_classify_patches),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A368),
+                fake_classify_instances,
+                prev_cell(fake_classify_instances),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A4A8),
+                fake_classify_effects,
+                prev_cell(fake_classify_effects),
+            );
+        });
+    }
+
+    /// The old body's call of the slot-43 method itself (the typed side calls its owned core):
+    /// not compared. Its ensure call is compared.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == GET_WORLD_TO_CLIP_MATRIX {
+            return Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    fn old(c: &mut Cpu) {
+        ssx3_ee::s05::f_0022add8__generated(c);
+        let v0 = c.g[V0][0];
+        c.bus.write64(RESULT, v0);
+    }
+
+    fn typed(c: &mut Cpu) {
+        a_nash_gather_visible(c);
+        let v0 = c.g[V0][0];
+        c.bus.write64(RESULT, v0);
+    }
+
+    fn setup(c: &mut Cpu, seed: u32) {
+        let mut r: Rng = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
+        c.pc = ENTRY;
+        c.g[GP][0] = GAME_GP as u64;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        install_fakes();
+        put32(c, GATE, MAGIC);
+
+        // The graphics manager, its vtable (slot 43 = the real method) and matrices.
+        put32(c, GAME_GP.wrapping_sub(GP_GRAPHICS), GFX);
+        put32(c, GFX + GFX_VTABLE, VT);
+        let delta: i16 = match seed % 4 {
+            0 => 0,
+            1 => 0x10,
+            2 => -0x40,
+            _ => 0x80,
+        };
+        c.bus.write16(VT + GFX_SLOT_WORLD_TO_CLIP, delta as u16);
+        put32(c, VT + GFX_SLOT_WORLD_TO_CLIP + 4, GET_WORLD_TO_CLIP_MATRIX);
+        fill(c, &mut r, GFX + 0x5780, 0x200 / 4);
+        for k in 0..4 {
+            let row = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
+            put_vec(c, GFX + GFX_WORLD_MATRIX + 0x10 * k, row);
+        }
+
+        // The visible set, the occlusion manager and the octant roots.
+        fill(c, &mut r, WORLD, 0x8200 / 4);
+        fill(c, &mut r, OCC, 0x200 / 4);
+        fill(c, &mut r, ROOTS, 0x100 / 4);
+        for k in 0..ROOT_COUNT {
+            let present = (seed >> (k % 6)) & 1 != 0 || k == seed % 8;
+            let node = if present { F + 0x8000 + 0x40 * k } else { 0 };
+            put32(c, ROOTS + ROOT_SIZE * k + ROOT_NODE, node);
+        }
+        put32(c, JOURNAL_COUNT, 0);
+
+        let high = |r: &mut Rng, v: u32, on: bool| {
+            if on {
+                (r.next_u32() as u64) << 32 | v as u64
+            } else {
+                v as u64
+            }
+        };
+        c.g[A0][0] = high(&mut r, WORLD, seed % 3 == 1);
+        c.g[A1][0] = high(&mut r, ROOTS, seed % 5 == 2);
+        c.g[A2][0] = high(&mut r, OCC, seed % 7 == 3);
+        let hook_arg = r.next_u32();
+        c.g[A3][0] = hook_arg as u64;
+        c.g[T0][0] = r.next_u32() as u64;
+    }
+
+    #[test]
+    fn nash_gather_visible_boundary() {
+        fakes::boundary_mapped(old, typed, 64, &setup, map, &[]);
     }
 }
