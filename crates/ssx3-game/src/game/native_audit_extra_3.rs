@@ -1,16 +1,15 @@
-//! Native versions of twelve callees of the third n8 dropped-argument audit
+//! Native versions of eleven callees of the third n8 dropped-argument audit
 //! (`target/gate/native/n8/audit-extra-3.tsv`): the world painter query reset, the anger effect
 //! reset, the path data buffer, length and first-event readers, the transition effect pool, the
-//! animation controller layer queries (`GetLayerSequence`, `Reset`, `FadeOutLayer`), the dynamic
-//! spray and board spark renderers and the avalanche proximity query. Their old bodies were
-//! register-level (`worldpainter/worldpainterman.rs`,
-//! `visualfx/{angerfx,boardwakefx,boardsparkfx,avalanche}.rs`, `bx/bxstringctor.rs`,
+//! animation controller layer queries (`GetLayerSequence`, `Reset`, `FadeOutLayer`), and the
+//! dynamic spray and board spark renderers. Their old bodies were register-level
+//! (`worldpainter/worldpainterman.rs`,
+//! `visualfx/{angerfx,boardwakefx,boardsparkfx}.rs`, `bx/bxstringctor.rs`,
 //! `skeleton.rs`, `world_cache.rs`, `fe/festatecharsetup.rs`); the generated twins are the oracle
 //! of the tests.
 //!
 //! The effect objects, the path tables, the animation controller and its sequence lists, the
-//! transition pool, the avalanche records and the graphics object with its render state stack stay
-//! in guest RAM where register-level code still reads them, through named offsets. Calls into code
+//! transition pool and the graphics object with its render state stack stay in guest RAM where register-level code still reads them, through named offsets. Calls into code
 //! that is still register-level (the list walkers, the emitters, `PathData_Parse`, the graphics
 //! object's methods) stay `gcall` / `gvcall` by address; the float and `t0` / `t1` arguments of
 //! those calls are set where the old body set them.
@@ -19,12 +18,11 @@
 //! only where a callee reads a buffer, at the old body's offset), the argument registers the old
 //! bodies left stale, the `v0` that `WorldPainterQuery_ResetAll` took over from its (void)
 //! callee, the `f1` that `Path_GetLength` leaves beside its result, the `AT` / `f0` scratch of
-//! the leaf bodies, the `LO` / `HI` of the index multiplies and the VU0 registers
-//! (`vf3`..`vf6`, `ACC`, `Q`) `Avalanche_GetProximityInfo` used as scratch.
+//! the leaf bodies and the `LO` / `HI` of the index multiplies.
 
 use crate::abi::{arg, ret, set_fret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -66,60 +64,12 @@ fn gp_wr(c: &mut Cpu, off: i32, v: u32) {
     wr32(c, GP_BASE.wrapping_add(off as u32), v);
 }
 
-/// The float literal at `gp + off`.
-fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
-    FpuF32(gp_rd(c, off))
-}
-
 fn vec_at(c: &mut Cpu, a: u32) -> Vec4 {
     Vec4::from_bits(c.bus.read128(a))
 }
 
 fn put_vec(c: &mut Cpu, a: u32, v: Vec4) {
     c.bus.write128(a, v.to_bits());
-}
-
-/// `a + b` lanewise (`vadd`).
-fn vadd(a: Vec4, b: Vec4) -> Vec4 {
-    Vec4 {
-        x: a.x + b.x,
-        y: a.y + b.y,
-        z: a.z + b.z,
-        w: a.w + b.w,
-    }
-}
-
-/// `a - b` lanewise (`vsub`).
-fn vsub(a: Vec4, b: Vec4) -> Vec4 {
-    Vec4 {
-        x: a.x - b.x,
-        y: a.y - b.y,
-        z: a.z - b.z,
-        w: a.w - b.w,
-    }
-}
-
-/// `v * k` lanewise (`vmulq`).
-fn vscale(v: Vec4, k: VuF32) -> Vec4 {
-    Vec4 {
-        x: v.x * k,
-        y: v.y * k,
-        z: v.z * k,
-        w: v.w * k,
-    }
-}
-
-/// The squared length the compiled code builds in the x lane: `x*x + y*y`, then the MADDs by
-/// `1.0` of `z*z` and `w*w`.
-fn dot_x(v: Vec4) -> VuF32 {
-    let acc = v.x * v.x + v.y * v.y;
-    let acc = VuF32::madd(acc, VuF32::ONE, v.z * v.z);
-    VuF32::madd(acc, VuF32::ONE, v.w * v.w)
-}
-
-/// The length (`vsqrt`), as the FPU sees it.
-fn vlen(v: Vec4) -> FpuF32 {
-    FpuF32(VuF32::sqrt(dot_x(v)).0)
 }
 
 /// Copy `N` bytes (the loads precede the stores, as with the old `ldl`/`ldr` pairs).
@@ -422,77 +372,6 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-// --- Avalanche proximity. ------------------------------------------------------------------------
-
-/// The 16 avalanche slots (0x1c bytes: the avalanche at `+0`, the head of its node list at `+4`),
-/// a node's position (`+0x60`), scale (`+0xb0`), data (`+0x2e0`) and next node (`+0x2e4`), the
-/// data's type (`+0xf0`, a halfword) and the zero quadword the position sum starts from.
-const AVALANCHE_SLOTS: u32 = 0x0053_8938;
-const AVALANCHE_SLOT_SIZE: u32 = 0x1c;
-const AVALANCHE_SLOT_COUNT: u32 = 16;
-const AVALANCHE_SUM_START: u32 = 0x004f_f120;
-const NODE_POSITION: u32 = 0x60;
-const NODE_SCALE: u32 = 0xb0;
-const NODE_DATA: u32 = 0x2e0;
-const NODE_NEXT: u32 = 0x2e4;
-const DATA_TYPE: u32 = 0xf0;
-const DATA_TYPE_DENSE: u64 = 2;
-
-/// `float4* Avalanche_GetProximityInfo(out, pos)` (0x2da1c0): over the nodes (those with data) of
-/// the 16 avalanches whose position is closer to `pos` than the limit (`gp - 0x3cb8`): sum the
-/// positions, the scales (`+0xb0`) and count them, keep the smallest distance (start `gp -
-/// 0x3cbc`) and remember whether a counted node's data has type 2. `out` receives the mean
-/// position (a quadword), then `{mean scale, nearest, count, flag}`; answers `out`.
-pub fn avalanche_proximity_info(c: &mut Cpu, out: u32, pos: u32) -> u32 {
-    let at = Vec4 {
-        x: VuF32(rd32(c, pos)),
-        y: VuF32(rd32(c, pos.wrapping_add(4))),
-        z: VuF32(rd32(c, pos.wrapping_add(8))),
-        w: VuF32::ONE,
-    };
-    let mut sum = vec_at(c, AVALANCHE_SUM_START);
-    let mut scale = FpuF32::ZERO;
-    let mut nearest = lit(c, -0x3cbc);
-    let mut count = 0u32;
-    let mut dense = 0u32;
-    for slot in 0..AVALANCHE_SLOT_COUNT {
-        let record = AVALANCHE_SLOTS.wrapping_add(slot * AVALANCHE_SLOT_SIZE);
-        if rd32(c, record) == 0 {
-            continue;
-        }
-        let mut node = rd32(c, record.wrapping_add(4));
-        if node == 0 {
-            continue;
-        }
-        let limit = lit(c, -0x3cb8);
-        while node != 0 {
-            let data = rd32(c, node.wrapping_add(NODE_DATA));
-            if data != 0 {
-                let position = vec_at(c, node.wrapping_add(NODE_POSITION));
-                let distance = vlen(vsub(at, position));
-                if distance.lt(limit) {
-                    sum = vadd(sum, position);
-                    scale = scale + FpuF32(rd32(c, node.wrapping_add(NODE_SCALE)));
-                    nearest = nearest.min(distance);
-                    count = count.wrapping_add(1);
-                    if c.lhu(data.wrapping_add(DATA_TYPE)) == DATA_TYPE_DENSE {
-                        dense = 1;
-                    }
-                }
-            }
-            node = rd32(c, node.wrapping_add(NODE_NEXT));
-        }
-    }
-    let n = FpuF32::from_i32(count as i32);
-    let mean = vscale(sum, VuF32::div(VuF32::ONE, VuF32(n.0)));
-    put_vec(c, out, mean);
-    wr32(c, out.wrapping_add(0x10), scale.div(n).0);
-    wr32(c, out.wrapping_add(0x14), nearest.0);
-    wr32(c, out.wrapping_add(0x18), count);
-    wr32(c, out.wrapping_add(0x1c), dense);
-    out
-}
-
 // --- Adapters. -----------------------------------------------------------------------------------
 
 /// Finish a function that made calls: put the caller's return address back (nothing if a callee
@@ -580,12 +459,6 @@ fn a_board_spark_render(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-fn a_avalanche_info(c: &mut Cpu) {
-    let out = avalanche_proximity_info(c, arg(c, 0), arg(c, 1));
-    set_ret(c, out);
-    ret(c);
-}
-
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_03e8, a_query_reset_all, "WorldPainterQuery_ResetAll"),
@@ -615,7 +488,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x002e_24d0, a_spray_render, "cDynamicSprayFX_Render"),
     (0x002d_b478, a_board_spark_render, "cBoardSparkFX_Render"),
-    (0x002d_a1c0, a_avalanche_info, "Avalanche_GetProximityInfo"),
 ];
 
 #[cfg(test)]
@@ -647,12 +519,7 @@ mod tests {
     const VT: u32 = DATA + 0x7_6400;
     const TOP: u32 = DATA + 0x7_6800;
     const CONFIG: u32 = DATA + 0x7_6a00;
-    const OUT: u32 = DATA + 0x7_6c00;
-    const POS: u32 = DATA + 0x7_6d00;
     const WAKES: u32 = DATA + 0x7_8000;
-    const NODES: u32 = DATA + 0x7_b000;
-    const NODE_STRIDE: u32 = 0x300;
-    const DATAS: u32 = DATA + 0x7_d000;
 
     /// The fakes at the virtual slots: `FAKE + 0x10 * i`.
     const V_DRAW: u32 = 0;
@@ -1073,72 +940,5 @@ mod tests {
                 args(c, &[OBJ]);
             },
         );
-    }
-
-    /// A fixture of up to eight nodes (acyclic chains), shared by the 16 slots (head and
-    /// avalanche pointer zero or not); nodes without data, near and far from the position (limits
-    /// from zero to huge), data of types 2, 0, 1 and 3 (the upper half of the word random),
-    /// nearest start values and the quadword the sum starts from random; the answer `out` is
-    /// stored, the output quadwords are RAM.
-    #[test]
-    fn avalanche_proximity_info_boundary() {
-        const SPOTS: [f32; 9] = [-100.0, -1.0, 0.0, 0.5, 1.0, 3.0, 25.0, 100.0, 1000.0];
-        store_v0!(o, ssx3_ee::s09::f_002da1c0__generated);
-        store_v0!(t, a_avalanche_info);
-        run(o, t, 0x002d_a1c0, &|c, r, seed| {
-            fill(c, r, OUT, 0x10);
-            fill(c, r, POS, 4);
-            for i in 0..3 {
-                let v = pickf(r, &SPOTS);
-                put32(c, POS + 4 * i, v);
-            }
-            let sum = [0.0f32, 1.0, -2.0, 0.5];
-            for (i, v) in sum.iter().enumerate() {
-                put32(c, 0x004f_f120 + 4 * i as u32, v.to_bits());
-            }
-            let nearest = pickf(r, &[50.0, 1000.0, 1.0e6, 1.0e30]);
-            put32(c, GAME_GP.wrapping_sub(0x3cbc), nearest);
-            let limit = pickf(r, &[10.0, 100.0, 1.0e4, 1.0e12, 0.0]);
-            put32(c, GAME_GP.wrapping_sub(0x3cb8), limit);
-            for k in 0..8 {
-                let node = NODES + NODE_STRIDE * k;
-                fill(c, r, node, 0xc0);
-                for i in 0..4 {
-                    let v = pickf(r, &SPOTS);
-                    put32(c, node + 0x60 + 4 * i, v);
-                }
-                let scale = pickf(r, &POOL);
-                put32(c, node + 0xb0, scale);
-                let data = if r.next_u32() % 4 == 0 {
-                    0
-                } else {
-                    DATAS + 0x100 * k
-                };
-                put32(c, node + 0x2e0, data);
-                let next = if k < 7 && r.next_u32() % 2 == 0 {
-                    NODES + NODE_STRIDE * (k + 1)
-                } else {
-                    0
-                };
-                put32(c, node + 0x2e4, next);
-                fill(c, r, DATAS + 0x100 * k, 0x40);
-                let kind = pick(r, &[2, 0, 1, 3, 2]);
-                let hi = r.next_u32() & 0xffff_0000;
-                put32(c, DATAS + 0x100 * k + 0xf0, hi | kind);
-            }
-            for slot in 0..16 {
-                let rec = 0x0053_8938 + 0x1c * slot;
-                fill(c, r, rec, 7);
-                let live = if seed % 7 == 0 { 0 } else { r.next_u32() % 4 };
-                put32(c, rec, if live == 0 { 0 } else { r.next_u32() | 1 });
-                let head = if r.next_u32() % 3 == 0 {
-                    0
-                } else {
-                    NODES + NODE_STRIDE * (r.next_u32() % 8)
-                };
-                put32(c, rec + 4, head);
-            }
-            args(c, &[OUT, POS]);
-        });
     }
 }

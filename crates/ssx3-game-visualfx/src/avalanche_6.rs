@@ -1,6 +1,7 @@
 //! `avalanche_6` (visualfx), native (`docs/plans/single-loop.md`, cluster n27, list
 //! `list-n27-visualfx-avalanche-6`): the avalanche node insertion and emitter-data copy, the
-//! history bake driver, avalanche start, and the history-data writer.
+//! history bake driver, avalanche start, the history-data writer, and the query for the avalanches
+//! near a point.
 //!
 //! Guest objects, the active-avalanche slots, the 64 active nodes and the gp-relative globals
 //! stay in guest RAM at their real addresses and layouts, reached through named offsets. Calls
@@ -34,7 +35,7 @@
 use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -117,6 +118,7 @@ const SLOT_TIME: u32 = 0x18;
 /// The 64 active nodes (`cAvalanche_m_activeNodes`, 0x2f0 bytes each).
 const ACTIVE_NODES: u32 = 0x004e_e770;
 const ACTIVE_NODE_SIZE: u32 = 0x2f0;
+const ACTIVE_SCALE: u32 = 0xb0;
 const ACTIVE_DATA: u32 = 0x2e0;
 const ACTIVE_NEXT: u32 = 0x2e4;
 const ACTIVE_STARTED: u32 = 0x00;
@@ -132,6 +134,14 @@ const ACTIVE_UPDATE_EMITTERS: u32 = 0x2ec;
 
 /// `t4mat_Identity` (`0x0050_0000 - 0xe60`).
 const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
+
+/// The proximity query: the quadword its position sum starts from, its largest distance and the
+/// distance it answers without a node (both `gp`-relative).
+const PROXIMITY_SUM_START: u32 = 0x004f_f120;
+const GP_PROXIMITY_LIMIT: u32 = 0x3cb8;
+const GP_PROXIMITY_FAR: u32 = 0x3cbc;
+/// The node type that the proximity query reports.
+const NODE_TYPE_DENSE: u64 = 2;
 
 /// The white colour quad (`t4VectorCtor(1.0f, 1.0f, 1.0f, 1.0f)`).
 const WHITE_QUAD: u128 = 0x3f80_0000_3f80_0000_3f80_0000_3f80_0000;
@@ -246,6 +256,27 @@ fn copy_chunk_unaligned(c: &mut Cpu, src: u32, dst: u32) {
     for (i, w) in words.into_iter().enumerate() {
         Addr(dst.wrapping_add(8 * i as u32)).write_u64_unaligned(c, w);
     }
+}
+
+fn vec_at(c: &mut Cpu, a: u32) -> Vec4 {
+    Vec4::from_bits(c.bus.read128(a))
+}
+
+/// `a` and `b` combined lane by lane.
+fn lanes(a: Vec4, b: Vec4, f: impl Fn(VuF32, VuF32) -> VuF32) -> Vec4 {
+    Vec4 {
+        x: f(a.x, b.x),
+        y: f(a.y, b.y),
+        z: f(a.z, b.z),
+        w: f(a.w, b.w),
+    }
+}
+
+/// The length over all four lanes, added in VU0's order.
+fn length(v: Vec4) -> FpuF32 {
+    let xy = v.x * v.x + v.y * v.y;
+    let xyz = VuF32::madd(xy, VuF32::ONE, v.z * v.z);
+    FpuF32(VuF32::sqrt(VuF32::madd(xyz, VuF32::ONE, v.w * v.w)).0)
 }
 
 // --- Avalanche_AddNode (0x002d_92d0). ----------------------------------------------------------
@@ -723,6 +754,96 @@ pub fn avalanche_write_data(
     Ok(size_lo)
 }
 
+// --- Avalanche_GetProximityInfo (0x002d_a1c0). -------------------------------------------------
+
+/// What [`proximity`] finds near a point: the mean position and scale of the avalanche nodes there
+/// (zeros divided by zero without any), the nearest one's distance, their count, and whether one
+/// of them is of type 2.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Proximity {
+    pub position: Vec4,
+    pub scale: FpuF32,
+    pub nearest: FpuF32,
+    pub count: u32,
+    pub dense: bool,
+}
+
+impl Proximity {
+    /// The record as the game lays it out: the position, then the other fields as words.
+    pub fn to_bits(self) -> [u128; 2] {
+        let words = [
+            self.scale.0,
+            self.nearest.0,
+            self.count,
+            u32::from(self.dense),
+        ];
+        let rest = (words.iter().rev()).fold(0, |bits, word| bits << 32 | u128::from(*word));
+        [self.position.to_bits(), rest]
+    }
+}
+
+/// The nodes with data of the active avalanches that are closer to the point at `pos` than the
+/// query's limit.
+pub fn proximity(c: &mut Cpu, pos: u32) -> Proximity {
+    let gp = c.g[GP][0] as u32;
+    let at = Vec4 {
+        x: VuF32(rd32(c, pos)),
+        y: VuF32(rd32(c, pos.wrapping_add(4))),
+        z: VuF32(rd32(c, pos.wrapping_add(8))),
+        w: VuF32::ONE,
+    };
+    let mut sum = vec_at(c, PROXIMITY_SUM_START);
+    let mut scale = FpuF32::ZERO;
+    let mut nearest = rdf(c, gp.wrapping_sub(GP_PROXIMITY_FAR));
+    let mut count = 0u32;
+    let mut dense = false;
+    for slot in (AVALANCHE_SLOTS..AVALANCHE_SLOTS_END).step_by(AVALANCHE_SLOT_SIZE as usize) {
+        if rd32(c, slot + SLOT_AVALANCHE) == 0 {
+            continue;
+        }
+        let mut node = rd32(c, slot + SLOT_ACTIVE_LIST);
+        let limit = rdf(c, gp.wrapping_sub(GP_PROXIMITY_LIMIT));
+        while node != 0 {
+            let data = rd32(c, node.wrapping_add(ACTIVE_DATA));
+            if data != 0 {
+                let position = vec_at(c, node.wrapping_add(ACTIVE_POSITION));
+                let distance = length(lanes(at, position, |a, b| a - b));
+                if distance.lt(limit) {
+                    sum = lanes(sum, position, |a, b| a + b);
+                    scale = scale + rdf(c, node.wrapping_add(ACTIVE_SCALE));
+                    nearest = nearest.min(distance);
+                    count = count.wrapping_add(1);
+                    dense |= c.lhu(data.wrapping_add(NODE_BASE_TYPE)) == NODE_TYPE_DENSE;
+                }
+            }
+            node = rd32(c, node.wrapping_add(ACTIVE_NEXT));
+        }
+    }
+    let n = FpuF32::from_i32(count as i32);
+    let share = VuF32::div(VuF32::ONE, VuF32(n.0));
+    Proximity {
+        position: Vec4 {
+            x: sum.x * share,
+            y: sum.y * share,
+            z: sum.z * share,
+            w: sum.w * share,
+        },
+        scale: scale.div(n),
+        nearest,
+        count,
+        dense,
+    }
+}
+
+/// `float4* Avalanche_GetProximityInfo(out, pos)` (0x2da1c0): stores what [`proximity`] finds
+/// near `pos` in the two quadwords at `out`, and answers `out`.
+pub fn avalanche_get_proximity_info(c: &mut Cpu, out: u32, pos: u32) -> u32 {
+    let [position, rest] = proximity(c, pos).to_bits();
+    c.bus.write128(out, position);
+    c.bus.write128(out.wrapping_add(0x10), rest);
+    out
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_avalanche_add_node(c: &mut Cpu) {
@@ -770,8 +891,19 @@ fn a_avalanche_write_data(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_avalanche_get_proximity_info(c: &mut Cpu) {
+    let out = avalanche_get_proximity_info(c, arg(c, 0), arg(c, 1));
+    c.g[V0][0] = sx(out);
+    ret(c);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002d_a1c0,
+        a_avalanche_get_proximity_info,
+        "Avalanche_GetProximityInfo",
+    ),
     (0x002d_92d0, a_avalanche_add_node, "Avalanche_AddNode"),
     (
         0x002d_9538,
@@ -1454,5 +1586,116 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- Avalanche_GetProximityInfo (0x2da1c0). ------------------------------------------------
+
+    pair_u64!(
+        old_avalanche_get_proximity_info,
+        new_avalanche_get_proximity_info,
+        ssx3_ee::s09::f_002da1c0__generated,
+        a_avalanche_get_proximity_info
+    );
+
+    const OUT: u32 = F + 0x100;
+    const POS: u32 = F + 0x200;
+    const NODES: u32 = F + 0x1000;
+    const NODE_STRIDE: u32 = 0x300;
+    const DATAS: u32 = F + 0x4000;
+
+    fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
+        of[r.next_u32() as usize % of.len()]
+    }
+
+    /// Up to eight nodes in chains that the 16 slots share, near to and far from the point, with
+    /// and without data, of several types; also random limits and starting sums.
+    fn proximity_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        const SPOTS: [f32; 9] = [-100.0, -1.0, 0.0, 0.5, 1.0, 3.0, 25.0, 100.0, 1000.0];
+        const SCALES: [f32; 10] = [
+            0.0, 1.0, -1.0, 0.5, 2.5, -7.25, 1500.0, 1e-3, 3.0e38, -3.0e38,
+        ];
+        fill(c, r, OUT, 0x10);
+        for i in 0..3 {
+            let v = pick(r, &SPOTS);
+            c.bus.write32(POS + 4 * i, v.to_bits());
+        }
+        for (i, v) in (0..).zip([0.0f32, 1.0, -2.0, 0.5]) {
+            c.bus.write32(0x004f_f120 + 4 * i, v.to_bits());
+        }
+        let far = pick(r, &[50.0f32, 1000.0, 1.0e6, 1.0e30]);
+        c.bus.write32(GAME_GP - 0x3cbc, far.to_bits());
+        let limit = pick(r, &[10.0f32, 100.0, 1.0e4, 1.0e12, 0.0]);
+        c.bus.write32(GAME_GP - 0x3cb8, limit.to_bits());
+        for k in 0..8 {
+            let (node, data) = (NODES + NODE_STRIDE * k, DATAS + 0x100 * k);
+            fill(c, r, node, 0xc0);
+            for i in 0..4 {
+                let v = pick(r, &SPOTS);
+                c.bus.write32(node + 0x60 + 4 * i, v.to_bits());
+            }
+            let scale = pick(r, &SCALES);
+            c.bus.write32(node + 0xb0, scale.to_bits());
+            let has_data = r.next_u32() % 4 != 0;
+            c.bus.write32(node + 0x2e0, if has_data { data } else { 0 });
+            let last = k == 7 || r.next_u32() % 2 == 0;
+            c.bus
+                .write32(node + 0x2e4, if last { 0 } else { node + NODE_STRIDE });
+            fill(c, r, data, 0x40);
+            let kind = pick(r, &[2, 0, 1, 3, 2]);
+            c.bus.write16(data + 0xf0, kind);
+        }
+        for slot in 0..16 {
+            let record = 0x0053_8938 + 0x1c * slot;
+            fill(c, r, record, 7);
+            let live = seed % 7 != 0 && r.next_u32() % 4 != 0;
+            let avalanche = r.next_u32() | 1;
+            c.bus.write32(record, if live { avalanche } else { 0 });
+            let head = NODES + NODE_STRIDE * (r.next_u32() % 8);
+            let empty = r.next_u32() % 3 == 0;
+            c.bus.write32(record + 4, if empty { 0 } else { head });
+        }
+        if seed % 7 == 0 {
+            // No avalanche, but a node at the point in the words after the last slot.
+            const END: u32 = 0x0053_8af8;
+            for i in 0..3 {
+                let lane = c.bus.read32(POS + 4 * i);
+                c.bus.write32(NODES + 0x60 + 4 * i, lane);
+            }
+            c.bus.write32(NODES + 0x2e0, DATAS);
+            c.bus.write32(GAME_GP - 0x3cb8, 100.0f32.to_bits());
+            c.bus.write32(END, 1);
+            c.bus.write32(END + 4, NODES);
+        }
+        c.g[A0][0] = sx(OUT);
+        c.g[A1][0] = sx(POS);
+    }
+
+    #[test]
+    fn avalanche_get_proximity_info_boundary() {
+        fakes::boundary_mapped(
+            old_avalanche_get_proximity_info,
+            new_avalanche_get_proximity_info,
+            200,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_a1c0);
+                proximity_fixture(c, &mut r, seed);
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// The value form answers what the generated body stores.
+    #[test]
+    fn proximity_matches_pointer() {
+        for seed in 0..200 {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, seed, 0x002d_a1c0);
+            proximity_fixture(&mut c, &mut r, seed);
+            let value = proximity(&mut c, POS).to_bits();
+            ssx3_ee::s09::f_002da1c0__generated(&mut c);
+            let stored = [OUT, OUT + 0x10].map(|at| c.bus.read128(at));
+            assert_eq!(value, stored, "seed {seed}");
+        }
     }
 }
