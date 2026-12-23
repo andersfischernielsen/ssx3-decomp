@@ -78,11 +78,6 @@ pub(crate) mod callee {
         f: ee::s03::cFEStateNetConfig_StartCardScan,
     };
 
-    pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
-        addr: 0x0025_b608,
-        f: ee::s06::LobbyMan_SendRequest,
-    };
-
     pub const LOBBY_MAN_GET_LANGUAGE: Callee = Callee {
         addr: 0x0025_9198,
         f: ee::s06::LobbyMan_GetLanguage,
