@@ -2149,6 +2149,24 @@ mod reply_tests {
         );
     }
 
+    #[test]
+    fn unescaped_string_matches_pointer() {
+        let mut c = fresh();
+        crate::difftest::elf_image(&mut c);
+        let buf = ROOM + 4;
+        for value in [&b""[..], b"`", b"abcde", b"`abcde", b"``abcde", b"%60abcde"] {
+            let data = text(&mut c, 0, value);
+            for (data, dflt) in [(data, 0), (0, data)] {
+                for size in 1..9 {
+                    tag_field_get_string_unescaped(&mut c, data, sx(buf), size, dflt);
+                    let copied = crate::buddyapi::guest_text(&mut c, buf);
+                    let owned = unescaped_string(&mut c, data, size, dflt);
+                    assert_eq!(owned, copied, "{value:?} in {size}");
+                }
+            }
+        }
+    }
+
     // Where the original leaves the buffer or reads its own stack.
     #[test]
     fn tag_field_get_string_unescaped_stays_in_its_buffer() {

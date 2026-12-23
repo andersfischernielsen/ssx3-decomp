@@ -785,7 +785,7 @@ const FLAGS_SHIFT: u32 = 0x003e_bf70;
 const ADDRESS_OCTET: u32 = 0x003e_c030;
 
 /// The limit includes the terminating NUL. Owned bytes exclude it until the send.
-/// The owned editor accepts records built by the lobby setters with a nonzero divider.
+/// The owned editor takes any record up to its first NUL, a server's too, with a nonzero divider.
 /// Delete takes a single-token name. It excludes records where '=' or ':' precedes
 /// a space, or where the separator starts a token (at the start or after a blank
 /// or control) and is followed by a control or NUL.

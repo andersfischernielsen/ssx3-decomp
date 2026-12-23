@@ -8,17 +8,7 @@
 //! twins' (same-unit functions included). Whole 64-bit lanes the old bodies forward (pointers,
 //! indices, loaded sign-extended words and incoming arguments) are preserved by [`call_lanes`].
 //!
-//! Held under Rule 4 (the old register-level bodies stay in `ssx3-game`; neither entry is in
-//! `TYPED`):
-//! - `BuddyMan_OnChallengeReceived` (0x00262af0): its `0xd0`-byte frame's word at `frame+0x20` is
-//!   the `int err` out-record written by legacy `BuddyMan_AddRosterEntry` (0x002620d8, `a3` at
-//!   0x262b84/0x262b98) and read back by typed code at 0x262ba0 (`lw v1, 0x20(sp)` compared with
-//!   2); the same pointer is also handed to the second `BuddyMan_AddRosterEntry` at 0x262be8. In
-//!   addition the old body reads its 9th..15th stack arguments from the caller frame at
-//!   `frame+0xd0..frame+0x100` (0x262d0c..0x262d34) into the `cChallenger` fields `+0x20`,
-//!   `+0x24`, `+0x28`, `+0x2c`, `+0x30`, `+0x34` and the second `C_BxString` constructor at
-//!   0x262cd0 (`lw a1, 0xe0(sp)`). Frontier: the `frame+0x20` status out-record and the
-//!   incoming stack-argument area `frame+0xd0..frame+0x100`.
+//! Held under Rule 4 (the old register-level body stays in `ssx3-game`, not in `TYPED`):
 //! - `BuddyMan_RemoveTempEntryAt` (0x00262ec0): its `0x40`-byte frame holds a `cBXString` object
 //!   at `frame+0` written by legacy `cBXString_cBXString2` (0x003182d8, called at 0x262ef4); its
 //!   data word is read back by typed code at 0x262f20, 0x262f30, 0x262f44, 0x262f68, 0x262f8c,
@@ -28,14 +18,17 @@
 //!   called on `frame+0` at 0x262ffe. Frontier: the `cBXString` object at `frame+0` (its first
 //!   word `name.Str`).
 //!
+//! The loops check for events. Only the tests of `BuddyMan_OnChallengeReceived` make one due.
+//!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves,
-//! event back-edge delivery in the loops (native code charges no cycles, so the 60 Hz boundary
-//! fixtures never make an event due), and stale argument registers for callees that ignore them.
-//! Kernel services: none.
+//! and stale argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags_2::poll;
+use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_23::{add_temporary_entry, lobby_manager, post_buddy_event, push_pointer};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -45,6 +38,14 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const BUDDY_MAN_GET_ROSTER_ENTRY: u32 = 0x0026_25c8;
+const BUDDY_MAN_IS_BLOCKED_AT: u32 = 0x0026_23e0;
+const BUDDY_MAN_FIND_ROSTER_ENTRY: u32 = 0x0026_2468;
+const BUDDY_MAN_REMOVE_CHALLENGER: u32 = 0x0026_3018;
+const BUDDY_MAN_HAS_CHALLENGER: u32 = 0x0026_3128;
+const CHALLENGER_VECTOR_INSERT: u32 = 0x0026_72c8;
+const EA_MEM_ALLOC: u32 = 0x0031_7d70;
+const CBXSTRING_CTOR_CSTR: u32 = 0x0031_82d8;
+const STRCASECMP: u32 = 0x0041_aa88;
 const BUDDY_MAN_GET_MESSAGE: u32 = 0x0026_3630;
 const STRCMP: u32 = 0x0041_65a8;
 const BE_LIBRARY_GET_BE: u32 = 0x0014_dc80;
@@ -72,6 +73,7 @@ const GP_APP_NEG: u32 = 0x848;
 /// resource string (`+0xec`).
 const BUDDY_MESSAGES_BEGIN: u32 = 0xac;
 const BUDDY_MESSAGES_END: u32 = 0xb0;
+const BUDDY_CHALLENGERS: u32 = 0xb8;
 const BUDDY_CHALLENGERS_BEGIN: u32 = 0xbc;
 const BUDDY_CHALLENGERS_CAP: u32 = 0xc4;
 const BUDDY_MESSAGES_CAP: u32 = 0xb4;
@@ -214,6 +216,87 @@ pub fn buddy_man_has_pending_challenge_from(
 }
 
 // --- LobbyMan_SetupNetRace. --------------------------------------------------------------------
+
+/// A challenge from another player: the words the game keeps, in the order of the call.
+pub struct Challenge {
+    pub name: u64,
+    /// `a2`, `a3` and `t0`..`t3`.
+    pub words: [u64; 6],
+    /// The caller's stack, with the text and the other words.
+    pub stack: u32,
+}
+
+/// `void BuddyMan_OnChallengeReceived(BuddyMan* self, const char* name, ...)` (0x262af0): keep a
+/// challenge in place of older ones by the same player, unless that player is blocked or this one.
+/// A challenger who is not on the roster goes on the temporary list.
+pub fn buddy_man_on_challenge_received(c: &mut Cpu, this: u64, challenge: &Challenge) -> R<u64> {
+    const FRAME: u32 = 0xd0;
+    const LENT_SLOT: u32 = 0x24;
+    const CHALLENGER_SIZE: u64 = 0x40;
+    const CHALLENGER_TAG: u64 = 0x0048_0ec0;
+    const CHALLENGER_VTABLE: u64 = 0x0048_10e0;
+    const ALLOC_FLAGS: u64 = 0x2000_0000;
+    const EVENT_CHALLENGE: u32 = 0xec;
+    const REMOVE_HEAD: u32 = 0x0026_2b58;
+    const TEMPORARY_HEAD: u32 = 0x0026_2bb8;
+    const STACK_TEXT: u32 = 0x10;
+    /// Where the words on the caller's stack go.
+    const STACK_WORDS: [(u32, u32); 6] = [
+        (0x00, 0x20),
+        (0x08, 0x24),
+        (0x18, 0x2c),
+        (0x20, 0x30),
+        (0x28, 0x34),
+        (0x30, 0x28),
+    ];
+    let name = challenge.name;
+    let stacked = |c: &mut Cpu, at: u32| c.lw(challenge.stack.wrapping_add(at));
+    request_frame(c, FRAME, |c, sp| {
+        let lobby = lobby_manager(c);
+        let own_name = c.lw((lobby as u32).wrapping_add(LOBBY_PERSONA));
+        c.g[V0][0] = lobby;
+        if call_wide(c, STRCASECMP, [own_name, name])? == 0 {
+            return Ok(0);
+        }
+        while call_wide(c, BUDDY_MAN_HAS_CHALLENGER, [this, name])? != 0 {
+            poll(c, REMOVE_HEAD);
+            call_wide(c, BUDDY_MAN_REMOVE_CHALLENGER, [this, name])?;
+        }
+        let known = call_wide(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
+        if known as i64 >= 0 {
+            let blocked = call_wide(c, BUDDY_MAN_IS_BLOCKED_AT, [this, known])?;
+            if blocked != 0 {
+                return Ok(blocked);
+            }
+        } else if !add_temporary_entry(c, this, name, TEMPORARY_HEAD, 2)? {
+            c.g[V0][0] = 2;
+        }
+
+        let args = [CHALLENGER_SIZE, CHALLENGER_TAG, ALLOC_FLAGS, 0];
+        let challenger = call_wide(c, EA_MEM_ALLOC, args)?;
+        let at = challenger as u32;
+        c.sw(at.wrapping_add(0x3c), CHALLENGER_VTABLE);
+        c.g[V0][0] = CHALLENGER_VTABLE;
+        call_wide(c, CBXSTRING_CTOR_CSTR, [challenger, name])?;
+        let text = stacked(c, STACK_TEXT);
+        call_wide(c, CBXSTRING_CTOR_CSTR, [sx(at.wrapping_add(4)), text])?;
+        for (to, word) in (at.wrapping_add(8)..).step_by(4).zip(challenge.words) {
+            c.sw(to, word);
+        }
+        for (from, to) in STACK_WORDS {
+            let word = stacked(c, from);
+            c.sw(at.wrapping_add(to), word);
+        }
+        let vector = (this as u32).wrapping_add(BUDDY_CHALLENGERS);
+        let slot = sp.wrapping_add(LENT_SLOT);
+        let end = push_pointer(c, vector, challenger, slot, CHALLENGER_VECTOR_INSERT, |c| {
+            stacked(c, 0x28)
+        })?;
+        let lobby = lobby_manager(c) as u32;
+        c.g[V0][0] = end;
+        post_buddy_event(c, lobby, EVENT_CHALLENGE)
+    })
+}
 
 /// `void LobbyMan_SetupNetRace(void* peerSession, int ctrlId, int cancelFlag)` (0x259098): pick
 /// the peer address (pending when active, current otherwise), resolve the BE interfaces,
@@ -449,6 +532,17 @@ fn a_buddy_man_has_pending_challenge_from(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_buddy_man_on_challenge_received(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let challenge = Challenge {
+        name: arg64(c, 1),
+        words: std::array::from_fn(|i| arg64(c, 2 + i)),
+        stack: c.g[SP][0] as u32,
+    };
+    let r = buddy_man_on_challenge_received(c, arg64(c, 0), &challenge);
+    done_u64(c, ra, r);
+}
+
 fn a_lobby_man_setup_net_race(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_setup_net_race(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
@@ -528,6 +622,11 @@ fn a_net_get_game_setup(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0026_2af0,
+        a_buddy_man_on_challenge_received,
+        "BuddyMan_OnChallengeReceived",
+    ),
     (
         0x0026_2950,
         a_buddy_man_count_messages_from_at,
@@ -1522,5 +1621,162 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod challenge_tests {
+    use super::*;
+    use crate::buddy_fakes::*;
+    use crate::difftest::Rng;
+    use crate::ssx3_ee::s07;
+
+    const MAN: u32 = OBJECT;
+    const CHALLENGER: u32 = OTHER;
+    const VECTOR: u32 = OTHER + 0x100;
+    const COUNT_TEMPORARY: u32 = 0x0026_22f0;
+    const ROSTER_COUNT: u32 = 0x0026_2598;
+    const IS_TEMP_AT: u32 = 0x0026_2400;
+    const REMOVE_TEMP_ENTRY_AT: u32 = 0x0026_2ec0;
+    const ADD: u32 = 0x003f_0e38;
+
+    fn challenge(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        clear_stack(c);
+        let product = text(c, 2, b"ssx3");
+        c.bus.write32(MAN + BUDDY_RESOURCE, product);
+        s.answers(EA_MEM_ALLOC, &[sx(CHALLENGER)]);
+        s.always(STRCASECMP, u64::from(seed != 0));
+        // Older challenges by the same player.
+        s.answers(
+            BUDDY_MAN_HAS_CHALLENGER,
+            &[1, 0x1_0000_0000][..seed as usize % 3],
+        );
+        s.always(BUDDY_MAN_HAS_CHALLENGER, 0);
+        let shape = seed / 3 % 8;
+        let found = [0, 7, -1i64 as u64, 1 << 31, 1 << 63][shape as usize % 5];
+        s.always(
+            BUDDY_MAN_FIND_ROSTER_ENTRY,
+            if shape >= 5 { u64::MAX } else { found },
+        );
+        s.always(
+            BUDDY_MAN_IS_BLOCKED_AT,
+            if shape == 1 { 0x1_0000_0000 } else { 0 },
+        );
+        s.answers(COUNT_TEMPORARY, &[if shape >= 5 { 10 } else { 0 }]);
+        s.always(COUNT_TEMPORARY, 9);
+        s.always(ROSTER_COUNT, 3);
+        match shape {
+            5 => s.answers(IS_TEMP_AT, &[1]),
+            6 => s.answers(IS_TEMP_AT, &[0, 1]),
+            _ => {}
+        }
+        s.always(IS_TEMP_AT, 0);
+        let (end, capacity) = match seed / 24 % 3 {
+            0 => (VECTOR + 8, VECTOR + 0x10),
+            1 => (VECTOR + 8, VECTOR + 8),
+            _ => (0, VECTOR),
+        };
+        c.bus.write32(MAN + BUDDY_CHALLENGERS + 8, end);
+        c.bus.write32(MAN + BUDDY_CHALLENGERS + 0xc, capacity);
+        let name = text(c, 0, b"rider");
+        let message = text(c, 1, b"race me");
+        let sp = c.g[SP][0] as u32;
+        for at in (0..0x40).step_by(8) {
+            c.bus.write64(sp + at, rand64(r));
+        }
+        c.bus.write64(sp + 0x10, sx(message));
+        let mut words = [0; 8];
+        words.fill_with(|| rand64(r));
+        words[0] = pointer(r, MAN);
+        words[1] = pointer(r, name);
+        args(c, &words);
+    }
+
+    const CTOR: u32 = CBXSTRING_CTOR_CSTR;
+    const HAS: u32 = BUDDY_MAN_HAS_CHALLENGER;
+
+    #[test]
+    fn buddy_man_on_challenge_received_boundary() {
+        check(Row {
+            entry: 0x0026_2af0,
+            old: s07::f_00262af0__generated,
+            table: TYPED,
+            seeds: 72,
+            fixture: challenge,
+            exits: &[
+                (&[STRCASECMP], Some(0)),
+                (
+                    &[
+                        STRCASECMP,
+                        HAS,
+                        BUDDY_MAN_FIND_ROSTER_ENTRY,
+                        BUDDY_MAN_IS_BLOCKED_AT,
+                    ],
+                    Some(0x1_0000_0000),
+                ),
+                (
+                    &[
+                        STRCASECMP,
+                        HAS,
+                        BUDDY_MAN_REMOVE_CHALLENGER,
+                        HAS,
+                        BUDDY_MAN_REMOVE_CHALLENGER,
+                        HAS,
+                        BUDDY_MAN_FIND_ROSTER_ENTRY,
+                        BUDDY_MAN_IS_BLOCKED_AT,
+                        EA_MEM_ALLOC,
+                        CTOR,
+                        CTOR,
+                        CHALLENGER_VECTOR_INSERT,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                    ],
+                    None,
+                ),
+                // A new player with room for one.
+                (
+                    &[
+                        STRCASECMP,
+                        HAS,
+                        BUDDY_MAN_FIND_ROSTER_ENTRY,
+                        STRCASECMP,
+                        COUNT_TEMPORARY,
+                        ADD,
+                        EA_MEM_ALLOC,
+                        CTOR,
+                        CTOR,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                    ],
+                    None,
+                ),
+                // The second entry makes room.
+                (
+                    &[
+                        STRCASECMP,
+                        HAS,
+                        BUDDY_MAN_FIND_ROSTER_ENTRY,
+                        STRCASECMP,
+                        COUNT_TEMPORARY,
+                        ROSTER_COUNT,
+                        IS_TEMP_AT,
+                        ROSTER_COUNT,
+                        IS_TEMP_AT,
+                        REMOVE_TEMP_ENTRY_AT,
+                        STRCASECMP,
+                        COUNT_TEMPORARY,
+                        ADD,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                        CTOR,
+                        CTOR,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                    ],
+                    None,
+                ),
+            ],
+        });
     }
 }

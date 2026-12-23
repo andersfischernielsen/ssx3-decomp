@@ -10,9 +10,6 @@
 //! `IsOnlineAt`, `RosterCompare`) use `call_full`, as do the comparisons of the old bodies.
 //!
 //! Held under Rule 4 (the old body stays, not in `TYPED`):
-//! - `BuddyMan_IsSameProductAt` (0x002633f8): its 0x10-byte guest-stack buffer at `sp+0` is
-//!   written by the legacy `TagFieldGetString` (0x003ed378) and then passed to `strcmp`
-//!   (0x004165a8) at 0x00263460; the buffer crosses two calls.
 //! - `BuddyMan_HasChallenger` (0x00263128): its 0x60-byte frame holds the temporary `cBXString`
 //!   object at `sp+0` constructed by the legacy `cBXString_ctor_cstr` (0x003182d8) at
 //!   0x00263194 and destroyed by `cBXString_dtor` (0x00318260) at 0x0026316c/0x002631b0; the
@@ -25,8 +22,12 @@
 //! functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::buddyapi::{guest_text, ENTRY_PRODUCT_TEXT};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::tag_field_find;
+use crate::tags_3::string_value;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -566,6 +567,33 @@ pub fn buddy_man_is_online(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     gcall(c, BUDDY_MAN_IS_ONLINE_AT, [this, index])
 }
 
+/// `int BuddyMan_IsSameProductAt(BuddyMan* self, int index)` (0x2633f8): whether a player's
+/// presence names this game.
+pub fn buddy_man_is_same_product_at(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
+    const FRAME: u32 = 0x40;
+    const KEY_PRODUCT: u32 = 0x004a_31f8; // "S"
+    const NO_TEXT: u32 = 0x004a_2f40;
+    const PRODUCT_SIZE: i64 = 0x10;
+    if (index as i64) < 0 {
+        return Ok(0);
+    }
+    request_frame(c, FRAME, |c, _| {
+        let count = call_wide(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])?;
+        c.g[V0][0] = 0;
+        if (count as i64) < index as i64 {
+            return Ok(0);
+        }
+        let entry = call_wide(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])? as u32;
+        if entry == 0 {
+            return Ok(0);
+        }
+        let field = tag_field_find(c, entry.wrapping_add(ENTRY_PRODUCT_TEXT), KEY_PRODUCT);
+        let theirs = string_value(c, field, PRODUCT_SIZE, NO_TEXT);
+        let ours = c.lw((this as u32).wrapping_add(BM_M_RESOURCE)) as u32;
+        Ok((guest_text(c, ours) == theirs.text()).into())
+    })
+}
+
 /// `int BuddyMan::isInSameGameByName(const char* name)` (0x263490): find the roster entry and
 /// test `isSameProductAt`.
 pub fn buddy_man_is_same_product(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
@@ -882,6 +910,20 @@ fn a_buddy_man_get_challenger(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_buddy_man_is_same_product_at(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_man_is_same_product_at(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
 fn a_buddy_man_is_online_at(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = buddy_man_is_online_at(c, arg(c, 0), arg64(c, 1) as i64);
@@ -1027,6 +1069,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0026_3338, a_buddy_man_is_online_at, "BuddyMan_IsOnlineAt"),
     (0x0026_33c8, a_buddy_man_is_online, "BuddyMan_IsOnline"),
+    (
+        0x0026_33f8,
+        a_buddy_man_is_same_product_at,
+        "BuddyMan_IsSameProductAt",
+    ),
     (
         0x0026_3490,
         a_buddy_man_is_same_product,
@@ -2587,5 +2634,66 @@ mod tests {
                 c.g[A1][0] = sx(packet);
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod product_tests {
+    use super::*;
+    use crate::buddy_fakes::*;
+    use crate::difftest::Rng;
+    use crate::ssx3_ee::s07;
+
+    fn same_product(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const OURS: &[u8] = b"PS2/ssx3";
+        // The field, this game's product, and whether they are the same.
+        let presences: [(&[u8], &[u8]); 8] = [
+            (b"S=PS2/ssx3\nLOCID=2", OURS),
+            (b"LOCID=2\nS=PS2%2fssx3", OURS),
+            (b"S=PS2/ssx", OURS),
+            (b"S=PS2/ssx3x", OURS),
+            (b"LOCID=2", OURS),
+            (b"", b""),
+            // Both are cut at 15 characters.
+            (b"S=abcdefghijklmnopq", b"abcdefghijklmno"),
+            (b"S=abcdefghijklmnopq", b"abcdefghijklmnop"),
+        ];
+        let (theirs, ours) = presences[seed as usize % 8];
+        put_text(c, OTHER + ENTRY_PRODUCT_TEXT, theirs);
+        // A null entry has no product.
+        put_text(c, ENTRY_PRODUCT_TEXT, theirs);
+        let ours = text(c, 0, ours);
+        c.bus.write32(OBJECT + BM_M_RESOURCE, ours);
+        let index = match seed / 8 {
+            0 => 3,
+            1 => -1i64 as u64,
+            2 => 5,
+            4 => 0,
+            _ => 4,
+        };
+        s.always(BUDDY_MAN_GET_ROSTER_COUNT, 4);
+        let entry = if seed >= 40 { 0 } else { sx(OTHER) };
+        s.always(BUDDY_MAN_GET_ROSTER_ENTRY, entry);
+        let words = [pointer(r, OBJECT), index];
+        args(c, &words);
+    }
+
+    #[test]
+    fn buddy_man_is_same_product_at_boundary() {
+        const COUNT: u32 = BUDDY_MAN_GET_ROSTER_COUNT;
+        const ENTRY: u32 = BUDDY_MAN_GET_ROSTER_ENTRY;
+        check(Row {
+            entry: 0x0026_33f8,
+            old: s07::f_002633f8__generated,
+            table: TYPED,
+            seeds: 48,
+            fixture: same_product,
+            exits: &[
+                (&[], Some(0)),
+                (&[COUNT], Some(0)),
+                (&[COUNT, ENTRY], Some(0)),
+                (&[COUNT, ENTRY], Some(1)),
+            ],
+        });
     }
 }

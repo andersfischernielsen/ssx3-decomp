@@ -11,43 +11,41 @@
 //! `SetState` build their packet / event records in the old frame sizes (`0x50` / `0x20`);
 //! these are typed-code-filled outgoing records lent to one call.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed across calls):
+//! Presence and message records and their texts are Rust values. A record is written to the old
+//! frame only for the calls that read it.
 //!
-//! - `BuddyApi_DebugPrintf` (0x003efed0): the legacy `vsprintf` (0x4186c8) writes its formatted
-//!   text into the private `0x1090`-byte frame at `sp+0`; the typed body would also build the
-//!   varargs save area there and pass that same buffer to the debug hook callback at
-//!   `self+0x508`.
-//! - `BuddyApi_DispatchMessage` (0x003f0198): the `0x800`-byte tags copy at `sp+0` is written by
-//!   legacy `TagFieldStrnzcpy`/`TagFieldDelete`/`TagFieldSetString` and passed across the tag
-//!   calls; the `0x100`-byte user buffer at `sp+0x800` is written by legacy `TagFieldGetString`
-//!   and handed to `strchr`; the message's `data` points at that private copy for the callback.
-//! - `BuddyApi_ParsePresence` (0x003f02d0): the `0x100`-byte text buffer at `sp+0x10` is written
-//!   by legacy `TagFieldGetString` and passed across `TagFieldFind`/`TagFieldGetString` calls;
-//!   the presence/status records are parsed across the dispatcher heads.
-//! - `BuddyApi_SendPresence` (0x003f0568): the `0x200`-byte packet record at `sp+0` is built by
-//!   legacy `TagFieldStrnzcpy`/`TagFieldSetString` and passed across calls to `SendPacket`.
+//! The loops check for events. Only the tests of `BuddyApi_ParsePresence` make one due.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the outgoing records/stack arguments the callees read), event delivery in the
-//! loops (the 60 Hz boundary fixtures never make an event due), stale argument registers for
-//! callees that ignore them, and the dead `v0` leftovers of void functions apart from the two
+//! (apart from the outgoing records/stack arguments the callees read), stale argument registers
+//! for callees that ignore them, and the dead `v0` leftovers of void functions apart from the two
 //! values the old epilogues leave live (`SetState`'s no-callback `0x636f0000` and
 //! `SetPendingOp`'s new op id). Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::{
+    append_text, find_in_text, strnzcpy_value, tag_field_delete, tag_field_find, write_text,
+    TagRecord,
+};
+use crate::tags_2::poll;
+use crate::tags_3::{string_in_text, string_value, tag_field_get_string, token_in_text};
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::sprintf_slots;
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
 const TAG_FIELD_STRNZCPY: u32 = 0x003e_bb60;
+const TAG_FIELD_SET_TOKEN: u32 = 0x003e_c0f8;
+const BUDDY_API_LOOKUP_PRODUCT: u32 = 0x003e_fe20;
+const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
 const BUDDY_API_DEBUG_PRINTF: u32 = 0x003e_fed0;
 const BUDDY_API_DEBUG_PACKET: u32 = 0x003e_ff40;
 const PROTO_ARIES_SEND: u32 = 0x003f_5910;
@@ -94,11 +92,17 @@ const BUDDY_STATE: u32 = 0x8;
 const BUDDY_OP_COUNTER: u32 = 0x14;
 const BUDDY_ACCEPT_DOTTED: u32 = 0x18;
 const BUDDY_PRODUCT: u32 = 0x1c;
+const BUDDY_PRESENCE_TEXT: u32 = 0x40;
+const BUDDY_STATUS: u32 = 0x140;
+const BUDDY_PRESENCE: u32 = 0x240;
+const BUDDY_PRESENCE_DUE: u32 = 0x2c0;
 const BUDDY_PRES: u32 = 0x2c8;
 const BUDDY_CODE_COUNT: u32 = 0x308;
 const BUDDY_CODES: u32 = 0x30c;
 const BUDDY_PRODUCT_NAME: u32 = 0x314;
 const BUDDY_VERSION: u32 = 0x354;
+const BUDDY_MESSAGE_ARG: u32 = 0x4ac;
+const BUDDY_MESSAGE_FN: u32 = 0x4b0;
 const BUDDY_STATE_ARG: u32 = 0x4c0;
 const BUDDY_STATE_FN: u32 = 0x4c4;
 const BUDDY_OPS: u32 = 0x4c8;
@@ -107,6 +111,7 @@ const BUDDY_OP_ID: u32 = 0x4;
 const BUDDY_OP_DEADLINE: u32 = 0x8;
 const BUDDY_OP_ARG: u32 = 0xc;
 const BUDDY_OP_FN: u32 = 0x10;
+const BUDDY_DEBUG_ARG: u32 = 0x504;
 const BUDDY_DEBUG_FN: u32 = 0x508;
 const BUDDY_SIZE: u32 = 0x50c;
 const BUDDY_STRING_SIZE: u32 = 0x40;
@@ -123,11 +128,42 @@ const BUDDY_PACKET_KIND: u32 = 0x4;
 const BUDDY_PACKET_CODE: u32 = 0x8;
 const BUDDY_PACKET_DATA: u32 = 0xc;
 
+/// Field names of the buddy server's records.
+pub(crate) const KEY_USER: u64 = 0x004a_4ae0;
+const KEY_DOMAIN: u64 = 0x004a_4af0; // "DOMN"
+const KEY_RESOURCE: u64 = 0x004a_4af8; // "RSRC"
+const KEY_SHOW: u32 = 0x004a_4b00;
+pub(crate) const KEY_PRODUCT: u64 = 0x004a_4b08; // "PROD"
+const KEY_STATUS: u64 = 0x004a_4b10; // "STAT"
+const KEY_PRODUCT_ID: u64 = 0x004a_4b18; // "P"
+const EMPTY_TEXT: u32 = 0x004a_4ae8;
+
+/// The size of the buffer for a name or status text.
+const TEXT_SIZE: i64 = 0x100;
+
 /// Loop back-edge heads.
 const BUDDY_LOOKUP_ENTRY_HEAD: u32 = 0x003e_fe58;
 const BUDDY_LOOKUP_CODE_HEAD: u32 = 0x003e_fe78;
 const BUDDY_DEBUG_PACKET_SCAN_HEAD: u32 = 0x003f_0010;
 const BUDDY_CONFIG_CODE_HEAD: u32 = 0x003f_0860;
+const PRESENCE_SHOW_HEAD: u32 = 0x003f_0350;
+const PRESENCE_FOUND_HEAD: u32 = 0x003f_03f8;
+const PRESENCE_CODE_HEAD: u32 = 0x003f_04b0;
+
+/// A roster entry (`0xb8` bytes): the player's name, the group, the product's name and text, the
+/// product's language code (two letters), its index in the server's list and the show number.
+pub(crate) const ROSTER_ENTRY_SIZE: usize = 0xb8;
+pub(crate) const ENTRY_GROUP: u32 = 0x20;
+pub(crate) const ENTRY_PRODUCT_NAME: u32 = 0x40;
+const ENTRY_PRODUCT_NAME_SIZE: u64 = 0x14;
+pub(crate) const ENTRY_PRODUCT_TEXT: u32 = 0x54;
+const ENTRY_PRODUCT_TEXT_SIZE: i64 = 0x50;
+pub(crate) const ENTRY_LANGUAGE: u32 = 0xa4;
+const ENTRY_LANGUAGE_LOW: u32 = 0xa5;
+const ENTRY_PRODUCT_INDEX: u32 = 0xa6;
+const ENTRY_SHOW: u32 = 0xa7;
+pub(crate) const ENTRY_FLAGS: u32 = 0xa8;
+const ENTRY_HAS_PRODUCT: u64 = 0x2000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -162,6 +198,249 @@ fn gcall_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0] as u32)
+}
+
+/// The text at `at`, up to its NUL.
+pub(crate) fn guest_text(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut text = Vec::new();
+    append_text(c, &mut text, at);
+    text
+}
+
+/// Send `record`, written at `sp`, as a packet of type `kind`.
+pub(crate) fn send_record(
+    c: &mut Cpu,
+    this: u64,
+    sp: u32,
+    kind: &[u8; 4],
+    record: &TagRecord,
+) -> R<u64> {
+    record.lend(c, sp);
+    let kind = sx(u32::from_be_bytes(*kind));
+    call_wide(c, BUDDY_API_SEND_PACKET, [this, kind, sx(sp)])
+}
+
+// --- BuddyApi_DebugPrintf. ---------------------------------------------------------------------
+
+/// `void BuddyApi_DebugPrintf(BuddyApi* self, const char* format, ...)` (0x3efed0): give the
+/// formatted text to the debug hook, if there is one. `regs` are the arguments in `a2`..`t3`; the
+/// rest are at `stack`. The original wrote over its return address from `0x1000` characters on.
+pub fn buddy_api_debug_printf(
+    c: &mut Cpu,
+    this: u32,
+    format: u32,
+    regs: [u64; 6],
+    stack: u32,
+) -> R<u64> {
+    const FRAME: u32 = 0x1090;
+    const MAX_TEXT: usize = 0xfff;
+    let mut text = sprintf_slots(c, format, &regs, stack);
+    text.truncate(MAX_TEXT);
+    let hook = c.lw(this.wrapping_add(BUDDY_DEBUG_FN));
+    if hook == 0 {
+        return Ok(0);
+    }
+    request_frame(c, FRAME, |c, sp| {
+        let arg = c.lw(this.wrapping_add(BUDDY_DEBUG_ARG));
+        write_text(c, sp, &text);
+        c.g[V0][0] = hook;
+        call_wide(c, hook as u32, [arg, sx(sp)])
+    })
+}
+
+// --- BuddyApi_DispatchMessage. -----------------------------------------------------------------
+
+/// `void BuddyApi_DispatchMessage(BuddyApi* self, Packet* msg)` (0x3f0198): split the sender
+/// `user@domain/resource` of a chat message into three fields and give the message to the
+/// callback. The message keeps a pointer to the record on this function's stack.
+pub fn buddy_api_dispatch_message(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
+    const FRAME: u32 = 0x960;
+    const RECORD_SIZE: u32 = 0x800;
+    let api = this as u32;
+    let packet = msg as u32;
+    request_frame(c, FRAME, |c, sp| {
+        let data = c.lw(packet.wrapping_add(BUDDY_PACKET_DATA)) as u32;
+        let copy = strnzcpy_value(c, RECORD_SIZE, data);
+        write_text(c, sp, &copy[..copy.len() - 1]);
+        let field = tag_field_find(c, sp, KEY_USER as u32);
+        let sender = string_value(c, field, TEXT_SIZE, EMPTY_TEXT);
+        // A server's record can hold what `TagRecord::delete` does not take.
+        tag_field_delete(c, sp, KEY_USER as u32)?;
+        let mut record = TagRecord::Owned {
+            bytes: guest_text(c, sp),
+            limit: RECORD_SIZE as usize,
+        };
+        let sender = sender.text();
+        let mut at = sender.splitn(2, |&byte| byte == b'@');
+        record.set_bytes(c, KEY_USER, at.next().unwrap_or_default())?;
+        if let Some(address) = at.next() {
+            let mut slash = address.splitn(2, |&byte| byte == b'/');
+            record.set_bytes(c, KEY_DOMAIN, slash.next().unwrap_or_default())?;
+            if let Some(resource) = slash.next() {
+                record.set_bytes(c, KEY_RESOURCE, resource)?;
+            }
+        }
+        record.lend(c, sp);
+        c.sw(packet.wrapping_add(BUDDY_PACKET_DATA), sp.into());
+        c.sw(packet, u32::from_be_bytes(*b"chat").into());
+        let callback = c.lw(api.wrapping_add(BUDDY_MESSAGE_FN));
+        let arg = c.lw(api.wrapping_add(BUDDY_MESSAGE_ARG));
+        c.g[V0][0] = callback;
+        call_wide(c, callback as u32, [this, msg, arg])
+    })
+}
+
+// --- BuddyApi_ParsePresence. -------------------------------------------------------------------
+
+/// `void BuddyApi_ParsePresence(BuddyApi* self, Packet* msg, RosterEntry* entry)` (0x3f02d0): what
+/// a player shows and which game they are in. The game comes as text (`PROD`), or as a product id
+/// and a list of languages, of which the first one this console also has is kept.
+pub fn buddy_api_parse_presence(c: &mut Cpu, this: u64, msg: u32, entry: u32) -> R<u64> {
+    const FRAME: u32 = 0x1b0;
+    const LENT_CODE: u32 = 0x110;
+    const SHOW_NAMES: u32 = 0x0045_12c0;
+    const SHOW_COUNT: u32 = 6;
+    let api = this as u32;
+    let field = |c: &mut Cpu, key: u32| {
+        let record = c.lw(msg.wrapping_add(BUDDY_PACKET_DATA)) as u32;
+        tag_field_find(c, record, key)
+    };
+    let product_name = sx(entry.wrapping_add(ENTRY_PRODUCT_NAME));
+    let product_text = entry.wrapping_add(ENTRY_PRODUCT_TEXT);
+    let own_codes = sx(api.wrapping_add(BUDDY_CODES));
+    let lookup = |c: &mut Cpu, product, codes, count| {
+        let args = [
+            this,
+            product,
+            codes,
+            count,
+            product_name,
+            ENTRY_PRODUCT_NAME_SIZE,
+        ];
+        call_wide(c, BUDDY_API_LOOKUP_PRODUCT, args)
+    };
+    request_frame(c, FRAME, |c, sp| {
+        for at in [
+            ENTRY_SHOW,
+            ENTRY_LANGUAGE,
+            ENTRY_PRODUCT_TEXT,
+            ENTRY_PRODUCT_NAME,
+        ] {
+            c.sb(entry.wrapping_add(at), 0);
+        }
+        let show = field(c, KEY_SHOW);
+        let show = string_value(c, show, TEXT_SIZE, EMPTY_TEXT);
+        for n in 0..SHOW_COUNT {
+            let name = c.lw(SHOW_NAMES + 4 * n) as u32;
+            if guest_text(c, name) == show.text() {
+                c.sb(entry.wrapping_add(ENTRY_SHOW), n.into());
+                break;
+            }
+            poll(c, PRESENCE_SHOW_HEAD);
+        }
+
+        let product = field(c, KEY_PRODUCT as u32);
+        if product != 0 {
+            let flags = c.lw(entry.wrapping_add(ENTRY_FLAGS));
+            c.sw(entry.wrapping_add(ENTRY_FLAGS), flags | ENTRY_HAS_PRODUCT);
+        }
+        let size = ENTRY_PRODUCT_TEXT_SIZE;
+        let length = tag_field_get_string(c, product, product_text, size, EMPTY_TEXT)?;
+        if c.lb(product_text) != 0 {
+            let product = c.lw(api.wrapping_add(BUDDY_PRODUCT));
+            c.g[V0][0] = length;
+            lookup(c, product, own_codes, 1)?;
+            let code = c.lhu(own_codes as u32);
+            c.sb(entry.wrapping_add(ENTRY_LANGUAGE), code >> 8);
+            c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
+            c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), code);
+            return Ok(c.lh(own_codes as u32));
+        }
+
+        let status = field(c, KEY_STATUS as u32);
+        let status = string_value(c, status, TEXT_SIZE, EMPTY_TEXT);
+        let status = status.text();
+        let product = match find_in_text(c, status, b"P") {
+            Some(at) => token_in_text(c, status, at),
+            None => 0,
+        };
+        let count = |c: &mut Cpu| c.lw(api.wrapping_add(BUDDY_CODE_COUNT));
+        let mut n = 0;
+        while n < count(c) as i64 {
+            if n > 0 {
+                poll(c, PRESENCE_CODE_HEAD);
+            }
+            let code = c.lhu((own_codes as u32).wrapping_add(2 * n as u32)) as u16;
+            let [high, low] = code.to_be_bytes();
+            let language = [high, low];
+            let end = language.iter().position(|&byte| byte == 0);
+            let language = &language[..end.unwrap_or(language.len())];
+            if let Some(at) = find_in_text(c, status, language) {
+                poll(c, PRESENCE_FOUND_HEAD);
+                let text = string_in_text(c, status, at, size);
+                write_text(c, product_text, &text.bytes[..text.bytes.len() - 1]);
+                c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), low.into());
+                c.sb(entry.wrapping_add(ENTRY_LANGUAGE), high.into());
+                c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
+                // The low letter is put in with its sign.
+                let code = i16::from(low as i8) | i16::from(high) << 8;
+                let lent = sp.wrapping_add(LENT_CODE);
+                c.sh(lent, code as u64);
+                c.g[V0][0] = code as u64;
+                lookup(c, product, sx(lent), 1)?;
+                break;
+            }
+            n += 1;
+        }
+        let language = c.lb(entry.wrapping_add(ENTRY_LANGUAGE));
+        if language != 0 {
+            return Ok(language);
+        }
+
+        let count = count(c);
+        c.g[V0][0] = 0;
+        let code = lookup(c, product, own_codes, count)? as u16;
+        let [high, low] = code.to_be_bytes();
+        c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
+        c.sb(entry.wrapping_add(ENTRY_LANGUAGE), high.into());
+        c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), low.into());
+        Ok(high as i8 as u64)
+    })
+}
+
+// --- BuddyApi_SendPresence. --------------------------------------------------------------------
+
+/// `void BuddyApi_SendPresence(BuddyApi* self)` (0x3f0568): send what this player shows, with the
+/// status and the product text if they are set, and clear the time at which it is due.
+pub fn buddy_api_send_presence(c: &mut Cpu, this: u64) -> R<u64> {
+    const FRAME: u32 = 0x220;
+    const RECORD_SIZE: u32 = 0x200;
+    const STATUS_SIZE: u64 = 0x100;
+    let api = this as u32;
+    let status = sx(api.wrapping_add(BUDDY_STATUS));
+    let product_text = sx(api.wrapping_add(BUDDY_PRESENCE_TEXT));
+    request_frame(c, FRAME, |c, sp| {
+        let product = c.lw(api.wrapping_add(BUDDY_PRODUCT));
+        if product != 0 {
+            let args = [status, STATUS_SIZE, KEY_PRODUCT_ID, product];
+            call_wide(c, TAG_FIELD_SET_TOKEN, args)?;
+        }
+        let mut bytes = strnzcpy_value(c, RECORD_SIZE, api.wrapping_add(BUDDY_PRESENCE));
+        bytes.pop();
+        let limit = RECORD_SIZE as usize;
+        let mut record = TagRecord::Owned { bytes, limit };
+        if c.lb(status as u32) != 0 {
+            record.set_string(c, KEY_STATUS, status)?;
+        }
+        c.g[V0][0] = if c.lb(product_text as u32) != 0 {
+            record.set_string(c, KEY_PRODUCT, product_text)?
+        } else {
+            0
+        };
+        let sent = send_record(c, this, sp, b"PSET", &record)?;
+        c.sw(api.wrapping_add(BUDDY_PRESENCE_DUE), 0);
+        Ok(sent)
+    })
 }
 
 // --- BuddyApi_LookupProduct. -------------------------------------------------------------------
@@ -617,8 +896,54 @@ fn a_buddy_api_config(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_buddy_api_debug_printf(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let regs = std::array::from_fn(|i| arg64(c, 2 + i));
+    let stack = c.g[SP][0] as u32;
+    let r = buddy_api_debug_printf(c, arg(c, 0), arg(c, 1), regs, stack);
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_api_dispatch_message(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_api_dispatch_message(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_api_parse_presence(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_api_parse_presence(c, arg64(c, 0), arg(c, 1), arg(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_api_send_presence(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_api_send_presence(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x003e_fed0,
+        a_buddy_api_debug_printf,
+        "BuddyApi_DebugPrintf",
+    ),
+    (
+        0x003f_0198,
+        a_buddy_api_dispatch_message,
+        "BuddyApi_DispatchMessage",
+    ),
+    (
+        0x003f_02d0,
+        a_buddy_api_parse_presence,
+        "BuddyApi_ParsePresence",
+    ),
+    (
+        0x003f_0568,
+        a_buddy_api_send_presence,
+        "BuddyApi_SendPresence",
+    ),
     (
         0x003e_fe20,
         a_buddy_api_lookup_product,
@@ -1443,5 +1768,291 @@ mod tests {
             c.g[A3][0] = sx(CODES);
             c.g[T0][0] = sx(r.next_u32());
         });
+    }
+}
+
+// The functions that keep a record or a text of their own.
+#[cfg(all(test, feature = "ee-reference"))]
+mod record_tests {
+    use super::*;
+    use crate::buddy_fakes::*;
+    use crate::difftest::Rng;
+    use crate::ssx3_ee::s14;
+
+    const API: u32 = OBJECT;
+    const ENTRY: u32 = OTHER;
+    const PACKET: u32 = OTHER + 0x100;
+
+    fn row(entry: u32, old: GuestFn, seeds: u32, fixture: Fixture, exits: Exits) -> Row {
+        Row {
+            entry,
+            old,
+            table: TYPED,
+            seeds,
+            fixture,
+            exits,
+        }
+    }
+
+    // --- DebugPrintf. ---
+
+    const FORMAT: u32 = 0;
+    const PRINTED: [usize; 4] = [0xffe, 0xfff, 0x1000, 0x1100];
+
+    fn debug_printf(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        c.bus
+            .write32(API + BUDDY_DEBUG_FN, if seed % 4 == 3 { 0 } else { HOOK });
+        let word = text(c, 1, b"rider");
+        let format = match seed {
+            0..=3 => text(c, FORMAT, b"%s %d %x %c %u %i|%d %s %x\n"),
+            4..=7 => text(c, FORMAT, b""),
+            // The longest texts, from a format or from an argument.
+            _ => {
+                let long = letters(PRINTED[(seed / 4 % 4) as usize ^ 2]);
+                text(c, 1, &long);
+                text(c, FORMAT, b"%s")
+            }
+        };
+        let mut words = [sx(API), pointer(r, format), sx(word), 0, 0, 0, 0, 0];
+        for word in &mut words[3..] {
+            *word = sx(r.next_u32());
+        }
+        args(c, &words);
+        let sp = c.g[SP][0] as u32;
+        for (at, value) in [(0, r.next_u32()), (8, word), (0x10, r.next_u32())] {
+            c.bus.write64(sp + at, sx(value));
+        }
+    }
+
+    const DEBUG_PRINTF: Row = Row {
+        entry: 0x003e_fed0,
+        old: s14::f_003efed0__generated,
+        table: TYPED,
+        // Up to the last length that the original has room for.
+        seeds: 16,
+        fixture: debug_printf,
+        exits: &[(&[HOOK], None), (&[], Some(0))],
+    };
+
+    #[test]
+    fn buddy_api_debug_printf_boundary() {
+        check(DEBUG_PRINTF);
+    }
+
+    /// Longer texts are cut where the original's buffer ends.
+    #[test]
+    fn buddy_api_debug_printf_cuts_long_text() {
+        for seed in [16, 17, 20, 21] {
+            let (outcome, _) = alone(DEBUG_PRINTF, seed);
+            assert_eq!(outcome.calls[0].lent, [letters(0xfff)]);
+        }
+    }
+
+    // --- DispatchMessage. ---
+
+    const CHATS: &[&[u8]] = &[
+        b"USER=rider@ea.com/ssx3\nTEXT=hi\n",
+        b"TEXT=hi\nUSER=rider\nLAST=1\n",
+        b"USER=rider@ea.com\n",
+        b"TEXT=hi\n",
+        b"USER=@/\n",
+        b"USER=a/b@c/d/e\n",
+        b"USER=a@b@c/d@e\n",
+        b"USER=/x\n",
+        b"USER=x@/y\n",
+        b"",
+        b"USER",
+        b"USER=",
+        b"user: Mixed@Case/R\r\nB=2\r\n",
+        b"A=1\n\n\nUSER=x@y\n\n\nB=2",
+        b"USER=\"q%40w@b%2fq\"/z\nB=2\n",
+        b"XUSER=no@one\nUSER=y@z/w\nUSER=again@z\n",
+        b"DOMN=old\nRSRC=old\nUSER=a@b/c\n",
+        b"USER=a b@c d/e f\n",
+    ];
+
+    fn dispatch_message(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        let count = CHATS.len() as u32;
+        let record = if seed < count {
+            CHATS[seed as usize].to_vec()
+        } else if seed < count + 24 {
+            // Up to and past the size of the original's record.
+            let filler = 0x7c8 + 3 * (seed - count) as usize;
+            [
+                b"USER=rider@ea.com/ssx3\nTEXT=",
+                &letters(filler)[..],
+                b"\n",
+            ]
+            .concat()
+        } else {
+            // Names up to and past the size of the original's name.
+            let name = letters(0xf0 + (seed - count - 24) as usize);
+            [b"USER=", &name[..], b"@domain/place\nB=1\n"].concat()
+        };
+        let record = text(c, 0, &record);
+        c.bus.write32(PACKET + BUDDY_PACKET_DATA, record);
+        c.bus.write32(API + BUDDY_MESSAGE_FN, CALLBACK);
+        let words = [pointer(r, API), pointer(r, PACKET)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn buddy_api_dispatch_message_boundary() {
+        check(row(
+            0x003f_0198,
+            s14::f_003f0198__generated,
+            CHATS.len() as u32 + 24 + 20,
+            dispatch_message,
+            &[(&[CALLBACK], None)],
+        ));
+    }
+
+    // --- ParsePresence. ---
+
+    const EN: u16 = u16::from_be_bytes(*b"en");
+    const FR: u16 = u16::from_be_bytes(*b"fr");
+    /// The console's languages. A low letter with its top bit set changes the lent code, and one
+    /// that is 0 ends the name early.
+    const CODES: &[&[u16]] = &[
+        &[EN],
+        &[FR, EN],
+        &[],
+        &[0x6400, EN],
+        &[0x65e9, EN],
+        &[0x0065, FR],
+        &[0xe965, 0x7a7a],
+        &[0x7a7a, 0x7979, EN],
+    ];
+    const STATUSES: &[&[u8]] = &[
+        b"P=ssx3\nen=Riding\nfr=En piste\n",
+        b"en=Riding hard\n",
+        b"P=ab\nd=Dee\n",
+        b"P=ssx3\ne\xe9=Low\n\xe9e=High\n",
+        b"P=ssx3\n",
+        b"",
+        b"en",
+        b"men=no\nEN: Yes %41%00%42\n",
+        b"P=\"ssx3\"\nfr=\"quoted\ntext\"\n",
+        b"\nen=after a blank\n",
+        b"P=\nen=no product\n",
+    ];
+
+    /// `text` as a field's value.
+    fn escaped(text: &[u8]) -> Vec<u8> {
+        let escape = |&byte: &u8| format!("%{byte:02x}").into_bytes();
+        text.iter().flat_map(escape).collect()
+    }
+
+    fn parse_presence(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let shape = seed as usize;
+        let mut record = Vec::new();
+        // Each name of the table, an unknown one, or none.
+        if let n @ 0..=6 = seed % 8 {
+            let name = c.bus.read32(0x0045_12c0 + 4 * n.min(5));
+            let name = guest_text(c, name);
+            record.extend_from_slice(b"SHOW=");
+            record.extend_from_slice(&name[..name.len() - usize::from(n == 6)]);
+            record.push(b'\n');
+        }
+        // The first round has every pair of codes and status, without the variants below.
+        let round = shape / CODES.len() / STATUSES.len();
+        match round {
+            0 => {}
+            1 => record.extend_from_slice(b"PROD=\n"),
+            n => {
+                let product = letters([4, 0x4e, 0x4f, 0x50, 0x60][(n - 2) % 5]);
+                record.extend_from_slice(&[b"PROD=", &product[..], b"\n"].concat());
+            }
+        }
+        let status = match shape % 23 {
+            _ if round == 0 => STATUSES[shape % STATUSES.len()].to_vec(),
+            20 => [b"en=", &letters(0x60)[..]].concat(),
+            21 => [b"P=ssx3\nzz=", &letters(0xf0)[..], b"\nen=cut"].concat(),
+            _ => STATUSES[shape % STATUSES.len()].to_vec(),
+        };
+        if round == 0 || shape % 11 != 10 {
+            record.extend_from_slice(&[b"STAT=", &escaped(&status)[..], b"\n"].concat());
+        }
+        let record = text(c, 0, &record);
+        c.bus.write32(PACKET + BUDDY_PACKET_DATA, record);
+        let codes = CODES[shape / STATUSES.len() % CODES.len()];
+        c.bus.write32(API + BUDDY_CODE_COUNT, codes.len() as u32);
+        for (at, &code) in (API + BUDDY_CODES..).step_by(2).zip(codes) {
+            c.bus.write16(at, code);
+        }
+        if seed % 2 == 0 {
+            // The language found last, with letters that sign-extend.
+            let code = pick(r, &[0xffff_ffff_8180u64, 0x7a00, 0xff80_0065]);
+            s.always(BUDDY_API_LOOKUP_PRODUCT, code);
+        }
+        if seed % 6 == 0 {
+            // A lookup that drops the language makes the function look for the product alone.
+            s.effect(BUDDY_API_LOOKUP_PRODUCT, |c, _| {
+                c.bus.write8(ENTRY + ENTRY_LANGUAGE, 0)
+            });
+        }
+        let words = [pointer(r, API), pointer(r, PACKET), pointer(r, ENTRY)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn buddy_api_parse_presence_boundary() {
+        check(row(
+            0x003f_02d0,
+            s14::f_003f02d0__generated,
+            (CODES.len() * STATUSES.len() * 7) as u32,
+            parse_presence,
+            &[
+                (&[BUDDY_API_LOOKUP_PRODUCT], Some(EN as u64)),
+                (&[BUDDY_API_LOOKUP_PRODUCT], Some(b'e' as u64)),
+                (&[BUDDY_API_LOOKUP_PRODUCT], Some(0x81u8 as i8 as u64)),
+                (&[BUDDY_API_LOOKUP_PRODUCT, BUDDY_API_LOOKUP_PRODUCT], None),
+            ],
+        ));
+    }
+
+    // --- SendPresence. ---
+
+    fn send_presence(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        put_text(c, API + BUDDY_PRESENCE, b"SHOW=CHAT\nATTR=x\n");
+        match seed {
+            8 => put_text(c, API + BUDDY_PRESENCE, b""),
+            9 => put_text(c, API + BUDDY_PRESENCE, &letters(0x7f)),
+            _ => {}
+        }
+        let status = if seed & 1 == 0 { 0 } else { 0xff };
+        put_text(c, API + BUDDY_STATUS, &letters(status));
+        let product = [0, 0xff][seed as usize / 2 % 2];
+        put_text(c, API + BUDDY_PRESENCE_TEXT, &letters(product));
+        if seed & 4 != 0 {
+            c.bus.write32(API + BUDDY_PRODUCT, 0);
+        }
+        if seed >= 10 {
+            // Around the length at which the last field no longer fits.
+            c.bus.write32(API + BUDDY_PRODUCT, 0);
+            put_text(c, API + BUDDY_STATUS, &letters(0xff));
+            let product = letters(0xce + seed as usize - 10);
+            put_text(c, API + BUDDY_PRESENCE_TEXT, &product);
+        }
+        // The product id makes an empty status one to send.
+        s.effect(TAG_FIELD_SET_TOKEN, |c, _| {
+            put_text(c, API + BUDDY_STATUS, b"P=ssx3 & more\n");
+        });
+        let words = [pointer(r, API)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn buddy_api_send_presence_boundary() {
+        check(row(
+            0x003f_0568,
+            s14::f_003f0568__generated,
+            10 + 0x1c,
+            send_presence,
+            &[
+                (&[TAG_FIELD_SET_TOKEN, BUDDY_API_SEND_PACKET], None),
+                (&[BUDDY_API_SEND_PACKET], None),
+            ],
+        ));
     }
 }
