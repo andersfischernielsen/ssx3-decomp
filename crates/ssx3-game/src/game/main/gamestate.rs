@@ -223,6 +223,8 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu) {
                     c.g[A1][0] = Addr((c.g[S4][0] as u32).wrapping_add(0x10)).lw(c);
                     c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x4)).lw(c);
                     c.g[S1][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x10)).lw(c);
+                    // The camera is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[V0][0] = Addr((c.g[V1][0] as u32).wrapping_add(0xb0)).lw(c);
                     let is_state1 = c.g[A1][0] == c.g[S3][0];
                     c.g[S0][0] = (c.g[V0][0] < 0x1u64) as u64;

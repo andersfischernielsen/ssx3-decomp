@@ -23,7 +23,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{ai_table_word, Ai, GameModule};
+use ssx3_game_base::race::{ai_table_word, Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,7 +87,6 @@ const GAME_WORLD: u32 = 0xc;
 #[cfg(test)]
 const GAME_VIEWS: u32 = 0x84;
 const VIEWS_FIRST: u32 = 0x4;
-const VIEW_CONTROLLER: u32 = 0xa8;
 const CONTROLLER_VTABLE: u32 = 0x14;
 const CONTROLLER_REDRAW_SLOT: u32 = 0x20;
 /// A rider object's replay part, and the offset the highlight calls take it at.
@@ -483,7 +482,7 @@ pub fn replay_step_frame(c: &mut Cpu, replay: u32, reset: u32) -> R<()> {
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let first = rd32(c, views.wrapping_add(VIEWS_FIRST));
-    let controller = rd32(c, first.wrapping_add(VIEW_CONTROLLER));
+    let controller = c.read_object::<GameCamera, _>(first, |g| g.chase_controller);
     gcall(c, CHASE_CLEAR_OVERRIDE, [controller])?;
     vcall(
         c,
@@ -827,7 +826,9 @@ mod tests {
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
+    const VIEW_CONTROLLER: u32 = 0xa8;
     const WORLD_OBJECTS: u32 = 0x28;
+
     const WORLD_RIDER_COUNT: u32 = 0x7c;
 
     const SEEDS: u32 = 100;

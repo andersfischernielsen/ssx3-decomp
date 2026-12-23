@@ -29,7 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -237,17 +237,19 @@ pub fn vfx_avalanche_render(c: &mut Cpu) -> R<()> {
     let matrix_this = sx(gfx.wrapping_add(matrix_delta as u32));
     let _ = call_full(c, matrix_fn, [matrix_this, sx(matrix), 1, 0, 0, 0, 0, 0])?;
 
-    // setPos(view[0..2]).
+    // setPos(fov, near, far).
     let vt_pos = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
-    c.f[12] = c.bus.read32(view);
+    let (fov, near, far) = c.read_object::<GameCamera, _>(view, |g| (g.fov, g.near, g.far));
+    c.f[12] = fov;
     let pos_delta = c.lh(vt_pos.wrapping_add(GFX_SET_POS_DELTA));
     let pos_fn = c.lw(vt_pos.wrapping_add(GFX_SET_POS_FN)) as u32;
-    c.f[13] = c.bus.read32(view.wrapping_add(4));
+    c.f[13] = near;
     let pos_this = sx(gfx.wrapping_add(pos_delta as u32));
-    c.f[14] = c.bus.read32(view.wrapping_add(8));
+    c.f[14] = far;
     let _ = call_full(c, pos_fn, [pos_this, 0, 0, 0, 0, 0, 0, 0])?;
 
-    // setRot(view + 0x10 floats).
+    // setRot(view + 0x10 floats): the callee reads the camera's matrix from its block.
+    c.release_object(view);
     let vt_rot = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
     let rot_ptr = view.wrapping_add(VIEW_ROTATION);
     let rot_delta = c.lh(vt_rot.wrapping_add(GFX_SET_ROT_DELTA));

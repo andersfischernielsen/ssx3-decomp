@@ -40,7 +40,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -119,10 +119,7 @@ const COMM_REMOTE_FINISHED: u32 = 0xa4;
 const LIST_FIRST: u32 = 4;
 /// The section manager's location id.
 const SECTION_LOCATION: u32 = 0x1bc;
-/// An entry's chase camera controller (`+0xa0`) and its physics base (`+0xa8`); the controller's
-/// vtable pointer is at `+0x14`.
-const ENTRY_CONTROLLER: u32 = 0xa0;
-const ENTRY_BASE: u32 = 0xa8;
+/// An entry is a `GameCamera`: the vtable pointer of its controller is at `+0x14`.
 const OBJ_VTABLE: u32 = 0x14;
 /// `Rider` fields.
 const R_POS: u32 = 0x110;
@@ -385,7 +382,7 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
         let entry = rd32(c, list.wrapping_add(view << 2).wrapping_add(LIST_FIRST));
-        let base = rd32(c, entry.wrapping_add(ENTRY_BASE));
+        let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
         gcall(c, CHASE_CAMERA_END_RACE, [base])?;
     }
 
@@ -548,7 +545,7 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
         let getter = rd32(c, vt.wrapping_add(INDEX_SLOT * 8 + 4));
         let entry = rd32(c, list.wrapping_add(LIST_FIRST));
-        let controller = rd32(c, entry.wrapping_add(ENTRY_CONTROLLER));
+        let controller = c.read_object::<GameCamera, _>(entry, |g| g.controller);
         let cvt = rd32(c, controller.wrapping_add(OBJ_VTABLE));
         let cdelta = c.lh(cvt.wrapping_add(CONTROLLER_SLOT * 8)) as u32;
         let index = gcall(c, getter, [index_obj.wrapping_add(delta)])?;
@@ -710,6 +707,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{put_vec, Rng, DATA, GAME_GP};
+
+    const ENTRY_CONTROLLER: u32 = 0xa0;
+    const ENTRY_BASE: u32 = 0xa8;
 
     const CLOCK_TICKS: u32 = 0xc;
 

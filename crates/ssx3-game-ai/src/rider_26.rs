@@ -23,7 +23,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,9 +58,8 @@ const WORLD_STAGE: u32 = 0x84;
 /// The stage is the `GameModule`; entry `i + 1` of its entry list (`view_man`) is at
 /// `+4 + 4 * i`.
 const LIST_FIRST: u32 = 4;
-/// An entry's physics base (`+0xa8`); the base's vtable pointer (`+0x14`), whose slot 4
+/// An entry is a `GameCamera`: its chase controller's vtable pointer (`+0x14`), whose slot 4
 /// (`{i16 delta; i16; u32 fn}` at `+0x20`) is called.
-const ENTRY_BASE: u32 = 0xa8;
 const BASE_VTABLE: u32 = 0x14;
 const BASE_SLOT: u32 = 0x20 / 8;
 /// The rider: replay key (`+0x86c`), index (`+0x870`), metrix (`+0x790`), the FX object
@@ -186,7 +185,7 @@ pub fn rider_place_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
             let st = stage(c);
             let list = c.read_object::<GameModule, _>(st, |g| g.view_man);
             let entry = rd32(c, list.wrapping_add(LIST_FIRST + index * 4));
-            let base = rd32(c, entry.wrapping_add(ENTRY_BASE));
+            let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
             gvcall(c, base, BASE_VTABLE, BASE_SLOT, &[base])?;
         }
         Ok(())
@@ -211,6 +210,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
+
+    const ENTRY_BASE: u32 = 0xa8;
 
     const STAGE_REPLAY: u32 = 0x28;
     const STAGE_LIST: u32 = 0x84;
