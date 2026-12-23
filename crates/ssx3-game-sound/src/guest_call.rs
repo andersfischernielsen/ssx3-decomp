@@ -3,6 +3,7 @@
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 /// Call `target` with whole 64-bit arguments in `a0..a3`, then `t0..t3`, and return its whole
 /// `v0`. As with [`gcall`](crate::call::gcall), `a0..a3` are zero where `args` ends, and
@@ -19,6 +20,27 @@ pub(crate) fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, 
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// Call a method of the object whose address is the first of `args`. Its entry in the table of
+/// methods, at `entry`, is a halfword to add to that address, and the function.
+pub(crate) fn call_method<const N: usize>(
+    c: &mut Cpu,
+    entry: u32,
+    mut args: [u64; N],
+) -> Result<u64, Unwound> {
+    let offset = c.lh(entry) as u32;
+    let function = c.lw(entry.wrapping_add(4)) as u32;
+    args[0] = sx((args[0] as u32).wrapping_add(offset));
+    call_words(c, function, &args)
+}
+
+/// Store what `sprintf` makes of the format at `format` and `args` at `to`, with its NUL.
+pub(crate) fn put_text(c: &mut Cpu, to: u32, format: u32, args: &[Arg]) {
+    let text = sprintf_guest_format(c, format, args);
+    for (i, byte) in (0..).zip(text.into_iter().chain([0])) {
+        c.sb(to.wrapping_add(i), byte.into());
+    }
 }
 
 /// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an

@@ -16,6 +16,9 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod asyncsys;
 pub mod asyncsys_2;
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod audio_fakes;
 pub mod audio_update;
 pub mod bank_instance;
 pub mod bank_timers;
