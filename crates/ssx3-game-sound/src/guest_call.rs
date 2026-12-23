@@ -55,6 +55,11 @@ pub(crate) fn text_at(c: &mut Cpu, at: u32, longest: usize) -> Vec<u8> {
     bytes.take_while(|&byte| byte != 0).collect()
 }
 
+/// The word at `offset` from `gp`, as `lw` loads it.
+pub(crate) fn gp_word(c: &mut Cpu, offset: u32) -> u64 {
+    c.lw((c.g[GP][0] as u32).wrapping_add(offset))
+}
+
 /// The event check of the game's loop at `head`. The caller goes on afterwards, also where the
 /// game would stop and resume at `head`: the frame driver never asks for that.
 pub(crate) fn loop_head(c: &mut Cpu, head: u32) {

@@ -559,6 +559,19 @@ callees! {
         fake_free s10 f_00317e98__generated OVERRIDE_00317E98 0x0031_7e98 1 0;
         fake_atof s15 f_004187a0__generated OVERRIDE_004187A0 0x0041_87a0 1 0;
         fake_strtol s15 f_0041e9e0__generated OVERRIDE_0041E9E0 0x0041_e9e0 3 0;
+        fake_default_config s13 f_003c0c90__generated OVERRIDE_003C0C90 0x003c_0c90 0 0;
+        fake_set_config s13 f_003b4fc0__generated OVERRIDE_003B4FC0 0x003b_4fc0 1 0;
+        fake_install_dts s13 f_003bc930__generated OVERRIDE_003BC930 0x003b_c930 0 0;
+        fake_load_file_at s14 f_003e1908__generated OVERRIDE_003E1908 0x003e_1908 2 0;
+        fake_archive_entry s14 f_003e2df0__generated OVERRIDE_003E2DF0 0x003e_2df0 2 0;
+        fake_archive_count s14 f_003e2ee0__generated OVERRIDE_003E2EE0 0x003e_2ee0 1 0;
+        fake_add_events s14 f_003d66c0__generated OVERRIDE_003D66C0 0x003d_66c0 2 0;
+        fake_add_speech_bank s08 f_002b0348__generated OVERRIDE_002B0348 0x002b_0348 4 0;
+        fake_set_stream_file s08 f_002aab98__generated OVERRIDE_002AAB98 0x002a_ab98 3 0;
+        fake_song_settings_ctor s08 f_002b1a98__generated OVERRIDE_002B1A98 0x002b_1a98 1 0;
+        fake_sound_ctor s08 f_002ade88__generated OVERRIDE_002ADE88 0x002a_de88 2 0;
+        fake_bank_man_ctor s07 f_0028b9b8__generated OVERRIDE_0028B9B8 0x0028_b9b8 4 0;
+        fake_stream_array_ctor s08 f_002aa490__generated OVERRIDE_002AA490 0x002a_a490 5 0;
     }
     stand_ins {
         fake_sprintf s15 f_00417828__generated OVERRIDE_00417828 0x0041_7828 a_sprintf;
@@ -584,6 +597,7 @@ callees! {
         parser_close s08 f_002a7890__generated OVERRIDE_002A7890 0x002a_7890 0 crate::bankmonitor::TYPED;
         parser_at_section_end s08 f_002a7f90__generated OVERRIDE_002A7F90 0x002a_7f90 0 crate::bankmonitor::TYPED;
         bank_type s14 f_003d8330__generated OVERRIDE_003D8330 0x003d_8330 0x10 ssx3_game_sys::speech::TYPED;
+        sound_config s13 f_003b4dd8__generated OVERRIDE_003B4DD8 0x003b_4dd8 0x50 ssx3_game_sys::snd::TYPED;
         avalanche_proximity s09 f_002da1c0__generated OVERRIDE_002DA1C0 0x002d_a1c0 0x60 ssx3_game_visualfx::avalanche_6::TYPED;
     }
 }

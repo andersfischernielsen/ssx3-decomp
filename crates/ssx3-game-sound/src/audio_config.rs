@@ -13,7 +13,9 @@
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::crowd_config::crowd_audio_load;
-use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
+use crate::guest_call::{
+    call_words, gp_word, loop_head, put_bytes, return_to, text_at, with_stack,
+};
 use crate::ini_parser::{cut, IniParser};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
@@ -110,11 +112,6 @@ const SONG_NAME_SIZE: usize = 0x40;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// The word at `offset` from `gp`, as `lw` loads it.
-fn gp_word(c: &mut Cpu, offset: u32) -> u64 {
-    c.lw((c.g[GP][0] as u32).wrapping_add(offset))
 }
 
 /// The audio system's bank manager.
