@@ -28,7 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_animation::animmodel::{local_pose_entry, skel_bone};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -528,14 +528,16 @@ fn follow_track(c: &mut Cpu, fr: u32, rider: u32, frame: u32, dt: FpuF32) -> R<(
 
     // The board-root bone before the animation tick.
     let model = rd32(c, rider.wrapping_add(R_ANIM_MODEL));
+    let board = rd32(c, rider.wrapping_add(R_BONE_BOARD_ROOT));
+    let before = bone_position(c, model, board);
+    // The animation tick and the skeleton update write the bones in guest memory.
     let bones = rd32(c, model.wrapping_add(M_BONES));
-    let board = bones.wrapping_add(rd32(c, rider.wrapping_add(R_BONE_BOARD_ROOT)) << 5);
-    let before = rdq(c, board);
+    c.release_object(bones);
     c.f[12] = dt.0;
     gcall(c, TICK_ANIMATION, [rider])?;
     gcall(c, UPDATE_SKELETON, [rider])?;
     if rd32(c, rider.wrapping_add(R_BONE_VELOCITY)) != 0 {
-        let now = rdq(c, board);
+        let now = bone_position(c, model, board);
         wrq(c, rider.wrapping_add(R_VEL), vsub(now, before));
     }
 
@@ -562,6 +564,22 @@ fn follow_track(c: &mut Cpu, fr: u32, rider: u32, frame: u32, dt: FpuF32) -> R<(
         gcall(c, EVENT_CLEAR, [events, 1])?;
     }
     Ok(())
+}
+
+/// Bone `bone`'s position quad of the model's skeleton; a pointer in no live block or a bone past
+/// the block halts.
+fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> [VuF32; 4] {
+    match skel_bone(c, model, bone) {
+        Some(r) => [VuF32(r[0]), VuF32(r[1]), VuF32(r[2]), VuF32(r[3])],
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0012_4788,
+                "Rider_ApplyScriptTrack: skeleton array missing or bone past its block",
+            );
+            [VuF32::ZERO; 4]
+        }
+    }
 }
 
 /// Event `n` is set and has just changed (`isSet1`, then `isJustChanged`).
@@ -614,9 +632,8 @@ pub fn rider_apply_script_track(
 
         // The bounds: the hips bone at the rider's height, then the sphere tree.
         let model = rd32(c, rider.wrapping_add(R_ANIM_MODEL));
-        let hips = rd32(c, rider.wrapping_add(R_BONE_HIPS)) << 5;
-        let bones = rd32(c, model.wrapping_add(M_BONES));
-        let mut p = rdq(c, bones.wrapping_add(hips));
+        let hips = rd32(c, rider.wrapping_add(R_BONE_HIPS));
+        let mut p = bone_position(c, model, hips);
         p[2] = VuF32(rd32(c, rider.wrapping_add(R_POS + 8)));
         wrq(c, fr.wrapping_add(FR_BOUNDS), p);
         gcall(c, UPDATE_BOUNDS, [rider, fr.wrapping_add(FR_BOUNDS)])?;
@@ -926,6 +943,7 @@ mod tests {
                 }
                 c.note_block(LPOS, 0x10 * 4);
                 c.note_block(LROT, 0x10 * 4);
+                c.note_block(BONES, 0x20 * 4);
                 vec4(c, &mut r, MODEL + M_SCALE, 2.0);
                 for i in 0..4 {
                     vec4(c, &mut r, LPOS + 0x10 * i, 3.0);

@@ -3,7 +3,9 @@
 //! are values, with VU arithmetic in the original order for ACC, MAC and status.
 
 use crate::abi;
-use crate::animmodel::BonePose;
+use crate::animmodel::{
+    set_skel_bone, set_skel_matrix, skel_bone, skel_matrix, BonePose, MODEL_SKEL, MODEL_SKEL_SCALED,
+};
 use crate::bone_matrix::BoneTransform;
 use crate::call::{gcall, Unwound};
 use crate::guest::Addr;
@@ -31,8 +33,6 @@ const BONE_COUNT: u32 = 0x10;
 const TRANSLATIONS: u32 = 0x24;
 const ROTATIONS: u32 = 0x28;
 const BONES: u32 = 0x2c;
-const LOCAL: u32 = 0x30;
-const SKIN: u32 = 0x34;
 const SCALE: u32 = 0x140;
 
 const SEGMENT_SIZE: u32 = 0x58;
@@ -42,15 +42,10 @@ const SEGMENT_BONES: u32 = 0x44;
 const DEF_SIZE: u32 = 0x50;
 const PARENT: u32 = 0x12;
 const ROTATION: u32 = 0x10;
-const MATRIX_POS: u32 = 0x30;
 const ORIGIN: Addr = Addr(0x004f_f130);
 
 fn base(c: &mut Cpu, object: Addr, field: u32) -> Addr {
     Addr(object.off(field).read_u32(c))
-}
-
-fn bone_at(c: &mut Cpu, model: Addr, index: u32) -> Addr {
-    base(c, model, BONES).off(index << 5)
 }
 
 /// A segment's definitions are fixed on entry. The pose and matrix stores can
@@ -152,6 +147,7 @@ fn rotate_offset(vu: &mut dyn Vu0, scaled: Vec4, origin: Vec4, q: Vec4) -> Vec4 
 }
 
 const APPLY_POSE: u32 = 0x0031_0200;
+const TRANSLATE: u32 = 0x0031_0530;
 
 /// Bone `bone`'s entry of the model's local pose array at `field` (`localPos` / `localRot`).
 /// The bone stores can land on the array's own block, so the array is read as it is when the
@@ -171,7 +167,40 @@ fn pose_entry(c: &mut Cpu, model: Addr, field: u32, bone: u32) -> [u32; 4] {
     }
 }
 
-fn pose_bone(c: &mut Cpu, model: Addr, bone: u32, parent: Addr) -> BoneTransform {
+/// The parent of a posed bone: a root transform in guest memory, or a bone of the model's own
+/// skeleton (a typed array).
+#[derive(Clone, Copy)]
+enum Parent {
+    Root(Addr),
+    Bone(u32),
+}
+
+/// Record index of a bone: `bone << 5` wraps in 32 bits on the old byte offset.
+fn skel_index(bone: u32) -> u32 {
+    (bone << 5) >> 5
+}
+
+/// Bone `bone`'s record of the skeleton; a missing array or a bone past it halts.
+fn skel_record(c: &mut Cpu, entry: u32, what: &'static str, model: Addr, bone: u32) -> [u32; 8] {
+    match skel_bone(c, model.0, skel_index(bone)) {
+        Some(rec) => rec,
+        None => {
+            (c.hooks.fatal)(c, entry, what);
+            [0; 8]
+        }
+    }
+}
+
+fn vec4_of(w: [u32; 4]) -> Vec4 {
+    Vec4 {
+        x: VuF32(w[0]),
+        y: VuF32(w[1]),
+        z: VuF32(w[2]),
+        w: VuF32(w[3]),
+    }
+}
+
+fn pose_bone(c: &mut Cpu, model: Addr, bone: u32, parent: Parent) -> BoneTransform {
     let translation = pose_entry(c, model, TRANSLATIONS, bone);
     let scale = model.off(SCALE);
     let [sx, sy, sz, sw] = [0, 4, 8, 12].map(|offset| scale.off(offset).read_fpu(c));
@@ -190,15 +219,31 @@ fn pose_bone(c: &mut Cpu, model: Addr, bone: u32, parent: Addr) -> BoneTransform
         z: lz,
         w: lw,
     };
-    let out = bone_at(c, model, bone);
-    let q = parent.off(ROTATION).read_vec4(c);
+    const MSG: &str = "RiderModel_ApplyPose: skeleton array missing or bone past its block";
+    // Nothing between the two parent reads writes the skeleton: read the parent once.
+    let (parent_pos, q) = match parent {
+        Parent::Root(root) => {
+            let q = root.off(ROTATION).read_vec4(c);
+            (root.read_vec4(c), q)
+        }
+        Parent::Bone(index) => {
+            let rec = skel_record(c, APPLY_POSE, MSG, model, index);
+            (
+                vec4_of([rec[0], rec[1], rec[2], rec[3]]),
+                vec4_of([rec[4], rec[5], rec[6], rec[7]]),
+            )
+        }
+    };
     let rot = compose_rotation(c.vu0(), q, local);
     let origin = ORIGIN.read_vec4(c);
     let displacement = rotate_offset(c.vu0(), scaled, origin, q);
-    let parent_pos = parent.read_vec4(c);
     let pos = add(c.vu0(), displacement, parent_pos);
-    out.write_vec4(c, pos);
-    out.off(ROTATION).write_vec4(c, rot);
+    let rec = [
+        pos.x.0, pos.y.0, pos.z.0, pos.w.0, rot.x.0, rot.y.0, rot.z.0, rot.w.0,
+    ];
+    if !set_skel_bone(c, model.0, skel_index(bone), rec) {
+        (c.hooks.fatal)(c, APPLY_POSE, MSG);
+    }
     BoneTransform { pos, rot }
 }
 
@@ -210,9 +255,9 @@ fn apply_pose(c: &mut Cpu, model: Addr, mut roots: Addr) -> (Walk, Option<BoneTr
         let parent = if parent_index < 0 {
             let root = roots;
             roots = roots.off(0x20);
-            root
+            Parent::Root(root)
         } else {
-            bone_at(c, model, parent_index as u32)
+            Parent::Bone(parent_index as u32)
         };
         last = Some(pose_bone(c, model, bone, parent));
     });
@@ -243,17 +288,31 @@ fn a_apply_pose(c: &mut Cpu) {
 fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
     let mut last = None;
     let walk = walk_bones::<false>(c, model, |c, bone, _| {
-        let pos = bone_at(c, model, bone);
-        let old = pos.read_vec4(c);
+        const MSG: &str =
+            "RiderModel_Translate: skeleton or matrix array missing or bone past its block";
+        let index = skel_index(bone);
+        let mut rec = skel_record(c, TRANSLATE, MSG, model, bone);
+        let old = vec4_of([rec[0], rec[1], rec[2], rec[3]]);
         let shift = delta.read_vec4(c);
         let sum = add(c.vu0(), old, shift);
-        pos.write_vec4(c, sum);
-        let row = (bone << 6).wrapping_add(MATRIX_POS);
-        for field in [LOCAL, SKIN] {
-            let old = base(c, model, field).off(row).read_vec4(c);
+        rec[..4].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
+        if !set_skel_bone(c, model.0, index, rec) {
+            (c.hooks.fatal)(c, TRANSLATE, MSG);
+        }
+        // The matrix row is the translation row (`+0x30`) of the bone's `bone << 6` matrix.
+        let mindex = (bone << 6) >> 6;
+        for field in [MODEL_SKEL, MODEL_SKEL_SCALED] {
+            let Some(mut m) = skel_matrix(c, model.0, field, mindex) else {
+                (c.hooks.fatal)(c, TRANSLATE, MSG);
+                continue;
+            };
+            let old = vec4_of([m[12], m[13], m[14], m[15]]);
             let shift = delta.read_vec4(c);
             let sum = add(c.vu0(), old, shift);
-            base(c, model, field).off(row).write_vec4(c, sum);
+            m[12..].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
+            if !set_skel_matrix(c, model.0, field, mindex, m) {
+                (c.hooks.fatal)(c, TRANSLATE, MSG);
+            }
             last = Some(sum);
         }
     });
@@ -506,6 +565,10 @@ mod tests {
         };
         c.note_block(TRANS, 16 * 16);
         c.note_block(QUAT, 16 * 16);
+        // The skeleton and the two matrix arrays are typed arrays of 16 bones, each its own block.
+        c.note_block(POSE, 16 * 0x20);
+        c.note_block(MAT, 16 * 0x40);
+        c.note_block(SCALED, 16 * 0x40);
         for (at, n) in [
             (ROOTS, 16),
             (POSE, 32),
@@ -540,41 +603,14 @@ mod tests {
             96,
             &|c, seed| {
                 model(c, seed, 0x0031_0200);
-                match seed % 12 {
-                    5 => c.bus.write32(MODEL + 0x2c, TRANS),
-                    6 => c.g[A1][0] = POSE as u64,
-                    8 => c.bus.write32(MODEL + 0x2c, 0x004f_f130),
-                    shape @ 9..=11 => {
-                        // Identity displacement so the first root can install exact
-                        // pointer bits. A second root with zero y also bounds the
-                        // count if its position overlaps segment+0x44.
-                        put_vec(c, 0x004f_f130, [0; 4]);
-                        put_vec(c, MODEL + 0x140, [0; 4]);
-                        put_vec(c, ROOTS + 0x20, [0; 4]);
-                        c.bus.write16(DEF + 0x62, u16::MAX);
-                        match shape {
-                            9 => {
-                                // First quaternion overwrites defs. Keep walking
-                                // the original definitions even after that write.
-                                c.bus.write32(MODEL + 0x2c, SEG + 0x20);
-                                put_vec(c, ROOTS + 0x10, [0; 4]);
-                            }
-                            10 => {
-                                // The position repoints model.bones for bone 1.
-                                c.bus.write32(MODEL + 0x2c, MODEL + 0x20);
-                                put_vec(c, ROOTS, [0, TRANS, QUAT, POSE]);
-                            }
-                            _ => {
-                                // Repoint model.segments to a second record whose
-                                // first bone differs, but whose defs must be ignored.
-                                c.bus.write32(MODEL + 0x2c, MODEL);
-                                put_vec(c, ROOTS, [0, 0, 0, SEG + 0x200]);
-                                c.bus.write32(SEG + 0x204, 3);
-                                c.bus.write32(SEG + 0x244, 2);
-                            }
-                        }
-                    }
-                    _ => {}
+                // The shapes that pointed the bones, the roots or a model field at another
+                // array (aliasing the typed skeleton with guest memory) are gone: the game never
+                // does that. Shapes 9..=11 keep the identity displacement (a zero pose offset).
+                if let 9..=11 = seed % 12 {
+                    put_vec(c, 0x004f_f130, [0; 4]);
+                    put_vec(c, MODEL + 0x140, [0; 4]);
+                    put_vec(c, ROOTS + 0x20, [0; 4]);
+                    c.bus.write16(DEF + 0x62, u16::MAX);
                 }
             },
             fakes::kernel_map,
@@ -582,8 +618,8 @@ mod tests {
         );
     }
 
-    // Delta aliases a bone, either matrix, or both. Stores can change the
-    // first index and loop bounds before the next bone.
+    // Delta in guest memory of its own, the matrix pointers distinct or one block; zero and
+    // negative counts.
     #[test]
     fn translate_boundary() {
         fn old(c: &mut Cpu) {
@@ -600,30 +636,11 @@ mod tests {
             96,
             &|c, seed| {
                 model(c, seed, 0x0031_0530);
-                match seed % 12 {
-                    4 | 6 => c.g[A1][0] = POSE as u64,
-                    5 => c.g[A1][0] = (MAT + 0x30) as u64,
-                    7 => c.g[A1][0] = (SCALED + 0x30) as u64,
-                    8 => c.bus.write32(MODEL + 0x2c, MAT + 0x30),
-                    9 => {
-                        // First bone changes first_bone to a word whose low
-                        // bits redirect the second bone (the shifts wrap).
-                        c.bus.write32(MODEL + 0x2c, SEG);
-                        put_vec(c, ROOTS, [0, 0xc000_0002, 0, 0]);
-                    }
-                    10 => {
-                        c.bus.write32(MODEL + 0x2c, SEG + 0x40);
-                        put_vec(c, ROOTS, [0, 0xbf80_0000, 0, 0]);
-                    }
-                    11 => {
-                        // A bone write changes both matrix pointers. Use the
-                        // uncached aliases so the sums are still RAM addresses.
-                        c.bus.write32(MODEL + 0x2c, MODEL + 0x30);
-                        c.bus.write32(MODEL + 0x30, MAT | 0x2000_0000);
-                        c.bus.write32(MODEL + 0x34, SCALED | 0x2000_0000);
-                        put_vec(c, ROOTS, [0x2080_0000, 0x2080_0000, 0, 0]);
-                    }
-                    _ => {}
+                // The deltas and bone pointers that aliased the typed arrays are gone; the delta
+                // is a guest vector of its own. Shape 6 keeps both matrix pointers on one
+                // block (the same typed array: each row receives both adds).
+                if let 4 | 5 | 7 = seed % 12 {
+                    c.g[A1][0] = (TRANS + 0x30) as u64;
                 }
             },
             fakes::kernel_map,

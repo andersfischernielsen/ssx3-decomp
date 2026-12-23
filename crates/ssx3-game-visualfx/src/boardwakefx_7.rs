@@ -24,6 +24,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -74,8 +75,7 @@ const BOOST_POINTS: u32 = 0x3ac;
 const RIDER_DIRECTION: u32 = 0x1a0;
 const RIDER_MODEL: u32 = 0x780;
 const RIDER_BONE: u32 = 0x89c;
-const MODEL_BONES: u32 = 0x30;
-const BONE_VECTOR: u32 = 0x30;
+const RENDER_ENTRY: u32 = 0x002e_7a10;
 
 /// Frame layout and streamer/flame geometry.
 const FRAME: u32 = 0x1090;
@@ -288,10 +288,19 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     let rider = rd32(c, fx.wrapping_add(BOOST_RIDER));
     let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
     let bone_idx = rd32(c, rider.wrapping_add(RIDER_BONE));
-    let bones = rd32(c, model.wrapping_add(MODEL_BONES));
-    let bone = bones.wrapping_add(bone_idx.wrapping_shl(6));
     let width_scale = FpuF32(rd32(c, gp.wrapping_sub(GP_WIDTH_SCALE)));
-    let bone_q = rdq(c, bone.wrapping_add(BONE_VECTOR));
+    // Row 3 (the position) of the bone's matrix.
+    let bone_q = match skel_matrix(c, model, MODEL_SKEL, bone_idx) {
+        Some(m) => [VuF32(m[12]), VuF32(m[13]), VuF32(m[14]), VuF32(m[15])],
+        None => {
+            (c.hooks.fatal)(
+                c,
+                RENDER_ENTRY,
+                "cSpeedBoostStreamerFX_Render: skeleton array missing or bone past its block",
+            );
+            [VuF32::ZERO; 4]
+        }
+    };
     let offset = vmul_broadcast(bone_q, width_scale.0);
     let cm1_sq_lo = {
         let cm1 = count.wrapping_sub(1);
@@ -794,7 +803,8 @@ mod tests {
             put32(c, RIDER + RIDER_MODEL, model);
             put32(c, RIDER + RIDER_BONE, r.next_u32() % 4);
             put32(c, RIDER + 0x8a4, r.next_u32() % 4);
-            put32(c, model + MODEL_BONES, bones);
+            c.note_block(bones, 0x100);
+            put32(c, model + MODEL_SKEL, bones);
             put32(c, model + 0x34, bones + 0x100);
             for i in 0..0x80u32 {
                 let v = if seed % 23 == 0 {

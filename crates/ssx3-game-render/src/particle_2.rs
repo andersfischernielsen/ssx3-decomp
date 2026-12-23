@@ -27,6 +27,9 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::SkelMatrices;
+
+const COMPUTE_PROJECTION_ENTRY: u32 = 0x0037_4d00;
 
 type Vec3 = [FpuF32; 3];
 type Row = [VuF32; 4];
@@ -376,12 +379,24 @@ pub fn boader_shadow_compute_projection(
     let neg_dot_dir = -dot_a_dir;
     for i in 0..6u32 {
         let idx = rd32(c, obj.wrapping_add(BONE_INDEX + 4 * i));
-        let entry = bones.wrapping_add(idx.wrapping_shl(6));
-        let q = c.bus.read128(entry.wrapping_add(0x30));
-        let r0 = FpuF32(q as u32);
-        let r1 = FpuF32((q >> 32) as u32);
-        let r2 = FpuF32((q >> 64) as u32);
-        let r3 = FpuF32((q >> 96) as u32);
+        // Row 3 (the position) of the bone's matrix, in the typed bone matrix array.
+        let row = match c.read_array::<SkelMatrices, _>(bones, |a| {
+            a.get(idx).map(|m| [m[12], m[13], m[14], m[15]])
+        }) {
+            Some(Some(row)) => row,
+            _ => {
+                (c.hooks.fatal)(
+                    c,
+                    COMPUTE_PROJECTION_ENTRY,
+                    "BoaderShadow_ComputeProjection: bone matrix array missing or bone past its block",
+                );
+                [0; 4]
+            }
+        };
+        let r0 = FpuF32(row[0]);
+        let r1 = FpuF32(row[1]);
+        let r2 = FpuF32(row[2]);
+        let r3 = FpuF32(row[3]);
         let res_x = {
             let p0 = r0 * c_x2;
             let p1 = r1 * c_y2;
@@ -709,7 +724,8 @@ mod tests {
                 put_vec3(c, B_VEC, b_v);
                 put_vec3(c, DIR_VEC, d_v);
 
-                // Bone rows (read at entry + 0x30).
+                // Bone rows (read at entry + 0x30): the table is the model's bone matrix array.
+                c.note_block(BONE_TABLE, 6 * 0x40);
                 if kind == 1 {
                     const ROW: [f32; 6] = [0.0, 5.0, -5.0, 5.0, -5.0, 0.0];
                     for (i, t) in ROW.into_iter().enumerate() {

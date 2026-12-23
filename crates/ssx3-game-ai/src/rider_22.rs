@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_bone, BoneRecord};
 
 type R<T> = Result<T, Unwound>;
 
@@ -356,20 +357,45 @@ fn gcall64(c: &mut Cpu, f: u32, a: [u32; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// The bone `index` of the model's bone table (`0x20` bytes a bone).
-fn bone(c: &mut Cpu, skel: u32, index: u32) -> u32 {
-    let table = rd32(c, skel.wrapping_add(SKEL_BONES));
-    table.wrapping_add(index << 5)
+/// The record of bone `index` of the model's skeleton (`0x20` bytes a bone); a pointer in no live
+/// block or a bone past the block halts.
+fn bone(c: &mut Cpu, skel: u32, index: u32) -> BoneRecord {
+    match skel_bone(c, skel, index) {
+        Some(r) => r,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0011_c298,
+                "Rider_LoadStep: skeleton array missing or bone past its block",
+            );
+            [0; 8]
+        }
+    }
+}
+
+/// A bone's position quad.
+fn bone_pos(b: &BoneRecord) -> V4 {
+    [VuF32(b[0]), VuF32(b[1]), VuF32(b[2]), VuF32(b[3])]
+}
+
+/// A bone's rotation quaternion.
+fn bone_rot(b: &BoneRecord) -> V4 {
+    [VuF32(b[4]), VuF32(b[5]), VuF32(b[6]), VuF32(b[7])]
 }
 
 /// The conjugate of a bone's rotation quaternion: the three vector floats negated (FPU `neg.s`),
 /// `w` as it is.
-fn conj_of_bone(c: &mut Cpu, bone: u32) -> V4 {
-    let x = -rdf(c, bone.wrapping_add(0x10));
-    let y = -rdf(c, bone.wrapping_add(0x14));
-    let z = -rdf(c, bone.wrapping_add(0x18));
-    let w = rd32(c, bone.wrapping_add(0x1c));
-    [VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32(w)]
+fn conj_of_bone(b: &BoneRecord) -> V4 {
+    let x = -FpuF32(b[4]);
+    let y = -FpuF32(b[5]);
+    let z = -FpuF32(b[6]);
+    [VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32(b[7])]
+}
+
+/// The pose callee rewrites the bones in guest memory: write the typed view back first.
+fn release_bones(c: &mut Cpu, skel: u32) {
+    let bones = rd32(c, skel.wrapping_add(SKEL_BONES));
+    c.release_object(bones);
 }
 
 // --- Rider_LoadStep. ---------------------------------------------------------------------------
@@ -679,6 +705,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         wrq(c, mat.wrapping_add(0x10), q1);
         wrq(c, mat.wrapping_add(0x20), q0);
         wrq(c, mat.wrapping_add(0x30), q1);
+        release_bones(c, skel);
         gcall(c, APPLY_POSE, [skel, mat])?;
 
         // The bone-relative transforms from three bones' translation and rotation.
@@ -686,15 +713,15 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         let i_918 = rd32(c, rider.wrapping_add(R_NODE_918));
         let i_8a4 = rd32(c, rider.wrapping_add(R_NODE_8A4));
         let b1 = bone(c, skel, i_e8);
-        let p1 = rdq(c, b1);
-        let rot1 = rdq(c, b1.wrapping_add(0x10));
+        let p1 = bone_pos(&b1);
+        let rot1 = bone_rot(&b1);
         let b2 = bone(c, skel, i_918);
-        let p2 = rdq(c, b2);
-        let rot2 = rdq(c, b2.wrapping_add(0x10));
+        let p2 = bone_pos(&b2);
+        let rot2 = bone_rot(&b2);
         let b0 = bone(c, skel, i_8a4);
-        let conj0 = conj_of_bone(c, b0);
+        let conj0 = conj_of_bone(&b0);
         let origin = rdq(c, ORIGIN);
-        let p0 = rdq(c, b0);
+        let p0 = bone_pos(&b0);
         // `R2` = origin - rotate(conj0, p0 - origin).
         let rel0 = vsub(p0, origin);
         let rotated0 = vrot(conj0, rel0);
@@ -721,7 +748,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         ];
         for (k, node) in nodes.into_iter().enumerate() {
             let b = bone(c, skel, node);
-            let q = conj_of_bone(c, b);
+            let q = conj_of_bone(&b);
             wrq(c, rider.wrapping_add(R_CONJ[k]), q);
         }
 
@@ -751,6 +778,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         wr32(c, anim.wrapping_add(ANIM_STATE), 1);
         gcall(c, PLAY_ANIM, [anim, 5, 0])?;
         gcall(c, EVAL_POSE, [anim, 0])?;
+        release_bones(c, skel);
         gcall(c, APPLY_POSE, [skel, mat])?;
 
         // Conjugate rotations again, after the pose.
@@ -761,7 +789,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         ];
         for (k, node) in nodes.into_iter().enumerate() {
             let b = bone(c, skel, node);
-            let q = conj_of_bone(c, b);
+            let q = conj_of_bone(&b);
             wrq(c, rider.wrapping_add(R_CONJ_POSED[k]), q);
         }
 
@@ -795,6 +823,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         let first = rd32(c, indices);
         c.g[T0][0] = sx(weights);
         c.g[T1][0] = sx(first);
+        c.release_object(bones);
         gcall(c, PHYS_INIT, [phys, bones, 10, indices])?;
         Ok(())
     })?;
@@ -1109,6 +1138,7 @@ mod tests {
                     put32(c, RIDER + off, v);
                 }
                 put32(c, SKEL + SKEL_BONES, BONES);
+                c.note_block(BONES, 0x800);
                 for i in 0..0x200 {
                     let v = rf(&mut r, 50.0);
                     put32(c, BONES + 4 * i, v);

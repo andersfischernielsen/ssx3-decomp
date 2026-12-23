@@ -947,14 +947,12 @@ mod tests {
         const HIPS_BONE: u32 = 0x89c;
         const MODEL_BONES: u32 = 0x2c;
         rider(c, r);
-        fill(c, r, BONES - 0x40, 0x40);
+        // The skeleton is a typed array: a block of 64 bones, the hips bone inside it.
+        fill(c, r, BONES - 0x40, 0x40 + 64 * 32);
+        c.note_block(BONES, 64 * 32);
         put(c, RIDER + MODEL, RIDER_MODEL);
         put(c, RIDER_MODEL + MODEL_BONES, BONES);
-        put(
-            c,
-            RIDER + HIPS_BONE,
-            [0, 3, u32::MAX, 0x0800_0001][seed as usize % 4],
-        );
+        put(c, RIDER + HIPS_BONE, [0, 3, 31, 63][seed as usize % 4]);
         put(c, RIDER + OVERLAP_LIST, word(seed));
         put(c, GAME_GP - APP_GP, APP);
         put(c, APP + APP_GAME_MODULE, MODULE);

@@ -39,6 +39,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_bone, BoneRecord, MODEL_BONES};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -119,8 +120,8 @@ const OWNER_AI: u32 = 0x30;
 const OWNER_STATE: u32 = 0x30;
 const OWNER_VELOCITY: u32 = 0x60;
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
-const MODEL_POSES: u32 = 0x2c;
-const POSE_ROT: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
+const MODEL_POSES: u32 = MODEL_BONES;
 /// The animation controller's scale (`+0x1c`); a sequence's speed (`+0x10`) and scale (`+0x90`).
 const ANIM_SCALE: u32 = 0x1c;
 const SEQ_SPEED: u32 = 0x10;
@@ -311,6 +312,26 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
+/// Bone `bone` of the model's skeleton; a pointer in no live block or a bone past the block
+/// halts.
+fn pose_of(c: &mut Cpu, model: u32, bone: u32) -> BoneRecord {
+    match skel_bone(c, model, bone) {
+        Some(r) => r,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0012_cd20,
+                "RiderWipeoutSub_UpdatePhase0: skeleton array missing or bone past its block",
+            );
+            [0; 8]
+        }
+    }
+}
+
+fn quad_of(w: &[u32]) -> V4 {
+    [VuF32(w[0]), VuF32(w[1]), VuF32(w[2]), VuF32(w[3])]
+}
+
 // --- RiderWipeoutSub_UpdatePhase0. -------------------------------------------------------------
 
 /// The linear and angular velocity of a tracked node since the recorded pose: the position
@@ -318,18 +339,18 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// difference times the conjugate of the current rotation, xyz only) scaled by `two_inv`.
 fn pose_velocity(
     c: &mut Cpu,
-    pose: u32,
+    pose: &BoneRecord,
     rec_pos: u32,
     rec_rot: u32,
     k: FpuF32,
     inv_dt: FpuF32,
     two_inv: FpuF32,
 ) -> (V4, V4) {
-    let cur_pos = rdq(c, pose);
+    let cur_pos = quad_of(&pose[0..4]);
     let rec = rdq(c, rec_pos);
     let dpos = vsub(cur_pos, rec);
     let vel = vscale(vscale(dpos, VuF32(k.0)), VuF32(inv_dt.0));
-    let cur_rot = rdq(c, pose + POSE_ROT);
+    let cur_rot = quad_of(&pose[4..8]);
     let rec = rdq(c, rec_rot);
     let dq = vsub(cur_rot, rec);
     let q = vqmul(dq, conjugate(cur_rot));
@@ -346,12 +367,9 @@ fn pose_velocity(
 pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + WIPEOUT_RIDER);
     let model = rd32(c, rider + RIDER_MODEL);
-    let node1 = rd32(c, rider + RIDER_NODE1) << 5;
-    let node2 = rd32(c, rider + RIDER_NODE2) << 5;
+    let node1 = rd32(c, rider + RIDER_NODE1);
+    let node2 = rd32(c, rider + RIDER_NODE2);
     let anim = rd32(c, rider + RIDER_ANIM);
-    let poses = rd32(c, model + MODEL_POSES);
-    let pose2 = poses.wrapping_add(node2);
-    let pose1 = poses.wrapping_add(node1);
     gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
     let phase = FpuF32(c.f[0]);
     let rider = rd32(c, this + WIPEOUT_RIDER);
@@ -361,14 +379,15 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
         let limit = lit(c, LIT_RECORD_LIMIT);
         if phase.lt(limit) {
             wrf(c, this + WIPEOUT_REC_PHASE, phase);
+            let pose1 = pose_of(c, model, node1);
+            let pose2 = pose_of(c, model, node2);
             for (src, dst) in [
-                (pose1, WIPEOUT_REC_POS1),
-                (pose1.wrapping_add(POSE_ROT), WIPEOUT_REC_ROT1),
-                (pose2, WIPEOUT_REC_POS2),
-                (pose2.wrapping_add(POSE_ROT), WIPEOUT_REC_ROT2),
+                (&pose1[0..4], WIPEOUT_REC_POS1),
+                (&pose1[4..8], WIPEOUT_REC_ROT1),
+                (&pose2[0..4], WIPEOUT_REC_POS2),
+                (&pose2[4..8], WIPEOUT_REC_ROT2),
             ] {
-                let q = c.bus.read128(src);
-                c.bus.write128(this + dst, q);
+                wrq(c, this + dst, quad_of(src));
             }
         }
         return Ok(());
@@ -385,9 +404,10 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     let k = rdf(c, anim + ANIM_SCALE);
     let inv_dt = seq_scale.div((phase - rec_phase) * seq_speed);
     let two_inv = inv_dt + inv_dt;
+    let pose1 = pose_of(c, model, node1);
     let (vel, ang) = pose_velocity(
         c,
-        pose1,
+        &pose1,
         this + WIPEOUT_REC_POS1,
         this + WIPEOUT_REC_ROT1,
         k,
@@ -415,9 +435,10 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
             let rider = rd32(c, this + WIPEOUT_RIDER);
             let anim = rd32(c, rider + RIDER_ANIM);
             let k = rdf(c, anim + ANIM_SCALE);
+            let pose2 = pose_of(c, model, node2);
             let (vel, ang) = pose_velocity(
                 c,
-                pose2,
+                &pose2,
                 this + WIPEOUT_REC_POS2,
                 this + WIPEOUT_REC_ROT2,
                 k,
@@ -428,10 +449,14 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
             wrq(c, buf + 0x30, ang);
             let rider = rd32(c, this + WIPEOUT_RIDER);
             let owner = rd32(c, rider + RIDER_OWNER);
+            // The callee reads the pose from guest memory.
+            let poses = rd32(c, model + MODEL_BONES);
+            c.release_object(poses);
+            let pose2_at = poses.wrapping_add(node2 << 5);
             gcall(
                 c,
                 WIPEOUT_STATE_ROOT_OVERRIDE,
-                [owner.wrapping_add(OWNER_STATE), buf, buf + 0x30, pose2],
+                [owner.wrapping_add(OWNER_STATE), buf, buf + 0x30, pose2_at],
             )?;
         }
         Ok(())
@@ -1185,6 +1210,7 @@ mod tests {
         // The model's pose array: eight poses, a position and a rotation quad each.
         fill(c, r, MODEL, 0x20);
         put32(c, MODEL + MODEL_POSES, POSES);
+        c.note_block(POSES, 0x20 * 8);
         for i in 0..8 {
             vector(c, r, POSES + 0x20 * i);
             vector(c, r, POSES + 0x20 * i + 0x10);

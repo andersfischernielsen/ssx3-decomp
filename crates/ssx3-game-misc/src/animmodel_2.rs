@@ -29,7 +29,9 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::BoneChannelIndex;
+use ssx3_game_animation::animmodel::{
+    set_skel_bone, set_skel_matrix, BoneChannelIndex, BoneMatrix,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -287,6 +289,21 @@ fn morph_weights(c: &mut Cpu, this: u32, part: u32) -> u32 {
     }
 }
 
+/// The identity matrix source (`MATRIX_SRC`, 16 words).
+fn matrix_words(c: &mut Cpu) -> BoneMatrix {
+    std::array::from_fn(|k| c.bus.read32(MATRIX_SRC.wrapping_add(4 * k as u32)))
+}
+
+/// A bone matrix or skeleton array is missing or too short: halt.
+fn skeleton_missing(c: &mut Cpu) -> R<()> {
+    (c.hooks.fatal)(
+        c,
+        0x0030_dbd0,
+        "RiderModel_Setup: skeleton array missing or bone past its block",
+    );
+    Ok(())
+}
+
 // --- RiderModel_Setup (0x0030dbd0). ------------------------------------------------------------
 
 /// `void RiderModel_Setup(cAnimModel* self, int allowVariance)` (0x30dbd0): finish a rider
@@ -530,36 +547,23 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         if total_bits_loop > 0 {
             let mut i: u32 = 0;
             loop {
-                let skel_ptr = rd32(c, this.wrapping_add(MODEL_SKEL_MATRICES));
-                let dst = skel_ptr.wrapping_add(i.wrapping_shl(6));
-                let src0 = [
-                    read_vec(c, MATRIX_SRC),
-                    read_vec(c, MATRIX_SRC.wrapping_add(0x10)),
-                    read_vec(c, MATRIX_SRC.wrapping_add(0x20)),
-                    read_vec(c, MATRIX_SRC.wrapping_add(0x30)),
-                ];
-                write_vec(c, dst, src0[0]);
-                write_vec(c, dst.wrapping_add(0x10), src0[1]);
-                write_vec(c, dst.wrapping_add(0x20), src0[2]);
-                write_vec(c, dst.wrapping_add(0x30), src0[3]);
-                let scaled_ptr = rd32(c, this.wrapping_add(MODEL_SKEL_MATRICES_SCALED));
-                let dst2 = scaled_ptr.wrapping_add(i.wrapping_shl(6));
-                let src1 = [
-                    read_vec(c, MATRIX_SRC),
-                    read_vec(c, MATRIX_SRC.wrapping_add(0x10)),
-                    read_vec(c, MATRIX_SRC.wrapping_add(0x20)),
-                    read_vec(c, MATRIX_SRC.wrapping_add(0x30)),
-                ];
-                write_vec(c, dst2, src1[0]);
-                write_vec(c, dst2.wrapping_add(0x10), src1[1]);
-                write_vec(c, dst2.wrapping_add(0x20), src1[2]);
-                write_vec(c, dst2.wrapping_add(0x30), src1[3]);
-                let bones_ptr = rd32(c, this.wrapping_add(MODEL_BONES));
-                let bdst = bones_ptr.wrapping_add(i.wrapping_shl(5));
-                let b0 = read_vec(c, BONE_SRC);
-                write_vec(c, bdst, b0);
-                let b1 = read_vec(c, BONE_SRC.wrapping_add(0x10));
-                write_vec(c, bdst.wrapping_add(0x10), b1);
+                // The identity matrix into both bone matrix arrays, the identity bone into the
+                // skeleton (the typed arrays; a writer adopts them).
+                let identity = matrix_words(c);
+                let mut bone_rec = [0u32; 8];
+                for (k, w) in bone_rec.iter_mut().enumerate() {
+                    *w = c.bus.read32(BONE_SRC.wrapping_add(4 * k as u32));
+                }
+                if !set_skel_matrix(c, this, MODEL_SKEL_MATRICES, i, identity) {
+                    return skeleton_missing(c);
+                }
+                let identity = matrix_words(c);
+                if !set_skel_matrix(c, this, MODEL_SKEL_MATRICES_SCALED, i, identity) {
+                    return skeleton_missing(c);
+                }
+                if !set_skel_bone(c, this, i, bone_rec) {
+                    return skeleton_missing(c);
+                }
                 i = i.wrapping_add(1);
                 let tb = c.lw(frame.wrapping_add(0x30f4)) as i64;
                 if (sx(i) as i64) < tb {
@@ -1193,7 +1197,10 @@ mod tests {
                     let next = p.wrapping_add(step);
                     assert!(next < JOURNAL, "fake heap overflow {next:#x}");
                     c.bus.write32(CTRL_HEAP, next);
-                    if a1 == TAG_BONE_CHANNEL_OFFSET {
+                    if matches!(
+                        a1,
+                        TAG_BONE_CHANNEL_OFFSET | TAG_SKEL_MATRICES | TAG_SKEL_POSES
+                    ) {
                         c.note_block(p, step);
                     }
                     c.g[V0][0] = sx(p);

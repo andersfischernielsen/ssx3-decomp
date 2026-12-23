@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 
 type R<T> = Result<T, Unwound>;
 
@@ -114,7 +115,7 @@ pub const R_HIT_FLOAT_B: u32 = 0xab0;
 
 /// The animation model: the bone array (`+0x2c`, 0x20 bytes a bone: position quad, rotation
 /// quaternion at `+0x10`) and the scale (`+0x140`).
-pub const MODEL_BONES: u32 = 0x2c;
+pub const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 pub const MODEL_SCALE: u32 = 0x140;
 pub const BONE_SIZE_SHIFT: u32 = 5;
 pub const BONE_ROTATION: u32 = 0x10;
@@ -440,10 +441,18 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let bone = bones.wrapping_add(index << BONE_SIZE_SHIFT);
     let scale = rdf(c, model + MODEL_SCALE);
 
-    let q0 = rdf(c, bone + BONE_ROTATION);
-    let q1 = rdf(c, bone + BONE_ROTATION + 4);
-    let q2 = rdf(c, bone + BONE_ROTATION + 8);
-    let q3 = rdf(c, bone + BONE_ROTATION + 12);
+    let Some(rec) = skel_bone(c, model, index) else {
+        (c.hooks.fatal)(
+            c,
+            0x0013_7550,
+            "RiderWipeoutState_BuildBoardSpheres: skeleton array missing or bone past its block",
+        );
+        return Ok(());
+    };
+    let q0 = FpuF32(rec[4]);
+    let q1 = FpuF32(rec[5]);
+    let q2 = FpuF32(rec[6]);
+    let q3 = FpuF32(rec[7]);
     let s11 = q1 * q1;
     let s22 = q2 * q2;
     let s02 = q0 * q2;
@@ -468,7 +477,7 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
         .enumerate()
     {
         let offset = vscale(scaled, len);
-        let at = rdq(c, bone);
+        let at = [VuF32(rec[0]), VuF32(rec[1]), VuF32(rec[2]), VuF32(rec[3])];
         let p = if minus {
             vsub(at, offset)
         } else {
@@ -485,6 +494,8 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     c.f[12] = radius_scale.0;
     c.f[13] = ninety.0;
     c.g[T0][0] = sx(bone);
+    // The sphere tree reads the bone from guest memory.
+    c.release_object(bones);
     gcall(c, SPHERE_TREE_UPDATE, [tree, 4, buf + POINTS, buf + RADII])?;
     Ok(())
 }
@@ -1147,6 +1158,7 @@ mod tests {
         fill(c, r, RIDER, 0x300);
         fill(c, r, MODEL, 0x80);
         fill(c, r, BONES, 0x40);
+        c.note_block(BONES, 0x100);
         fill(c, r, HANDLER, 0x100);
         fill(c, r, PREDICTOR, 0x40);
         put32(c, STATE + WS_RIDER, RIDER);

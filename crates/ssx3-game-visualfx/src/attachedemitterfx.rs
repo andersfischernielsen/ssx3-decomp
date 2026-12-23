@@ -26,6 +26,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, BoneMatrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,7 +78,7 @@ const EM_DTOR_SLOT: u32 = 0x20;
 /// `DynamicEmitter`/`Rider` fields used by the rider queries.
 const RIDER_INTERFACE: u32 = 0x6c0;
 const RIDER_GROUND_NORMAL: u32 = 0x370;
-const MODEL_BONES: u32 = 0x30;
+const UPDATE_ENTRY: u32 = 0x002f_1a08;
 const MODEL_SCALE: u32 = 0x140;
 
 /// `AttachedEmitterTypeData` descriptor fields.
@@ -207,21 +208,47 @@ fn vadd(a: Vec4, b: Vec4) -> Vec4 {
     }
 }
 
+/// Row `row` of a bone matrix as a vector.
+fn matrix_row(m: &BoneMatrix, row: usize) -> Vec4 {
+    Vec4 {
+        x: VuF32(m[4 * row]),
+        y: VuF32(m[4 * row + 1]),
+        z: VuF32(m[4 * row + 2]),
+        w: VuF32(m[4 * row + 3]),
+    }
+}
+
+/// The matrix of bone `index` in the model's `SkelMatrices`; a missing array or a bone past it
+/// halts and gives zeros.
+fn bone_matrix(c: &mut Cpu, model: u32, index: u32) -> BoneMatrix {
+    match skel_matrix(c, model, MODEL_SKEL, index) {
+        Some(m) => m,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_ENTRY,
+                "AttachedEmitterFX_Update: skeleton array missing or bone past its block",
+            );
+            [0; 16]
+        }
+    }
+}
+
 /// The bone matrix rows of `emitter->point` (`model->bones[indices[point]]`), with row 3 replaced
 /// by the quad read from [`ORIGIN`] (the old `CopyMat` + origin-row store).
 fn bone_matrix_rows(c: &mut Cpu, fx: u32, model: u32, point: u32) -> [Vec4; 4] {
-    let bones = c.lw(model.wrapping_add(MODEL_BONES)) as u32;
     let index_at = fx
         .wrapping_add(FX_BONES)
         .wrapping_add(point.wrapping_shl(2));
     let index = c.lw(index_at) as u32;
-    let matrix = bones.wrapping_add(index.wrapping_shl(6));
-    let row0 = Vec4::from_bits(c.bus.read128(matrix));
-    let row1 = Vec4::from_bits(c.bus.read128(matrix.wrapping_add(0x10)));
-    let row2 = Vec4::from_bits(c.bus.read128(matrix.wrapping_add(0x20)));
-    let _old_row3 = Vec4::from_bits(c.bus.read128(matrix.wrapping_add(0x30)));
+    let m = bone_matrix(c, model, index);
     let origin_row = Vec4::from_bits(c.bus.read128(ORIGIN));
-    [row0, row1, row2, origin_row]
+    [
+        matrix_row(&m, 0),
+        matrix_row(&m, 1),
+        matrix_row(&m, 2),
+        origin_row,
+    ]
 }
 
 /// `v' = row0 * v.x + row1 * v.y + row2 * v.z + row3 * v.w` in the old VU FMAC order
@@ -425,13 +452,12 @@ fn attached_emitter_fx_update_one(
 
     let mut model = c.lw(fx.wrapping_add(FX_MODEL)) as u32;
     let point = c.lw(em.wrapping_add(EM_POINT)) as u32;
-    let bones = c.lw(model.wrapping_add(MODEL_BONES)) as u32;
     let index_at = fx
         .wrapping_add(FX_BONES)
         .wrapping_add(point.wrapping_shl(2));
     let index = c.lw(index_at) as u32;
-    let matrix = bones.wrapping_add(index.wrapping_shl(6));
-    let mut pos = Vec4::from_bits(c.bus.read128(matrix.wrapping_add(0x30)));
+    let matrix = bone_matrix(c, model, index);
+    let mut pos = matrix_row(&matrix, 3);
 
     let mut off_x = FpuF32(c.bus.read32(desc.wrapping_add(DESC_OFF_X)));
     let off_y = FpuF32(c.bus.read32(desc.wrapping_add(DESC_OFF_Y)));
@@ -1337,7 +1363,8 @@ mod tests {
                 put32(c, THIS + FX_BONES + 4 * i, r.next_u32() % 4);
             }
             put32(c, THIS + FX_MODEL, MODEL);
-            put32(c, MODEL + MODEL_BONES, BONES);
+            c.note_block(BONES, 0x100);
+            put32(c, MODEL + MODEL_SKEL, BONES);
             for i in 0..64u32 {
                 put32(c, BONES + 4 * i, r.f32(1.0));
             }

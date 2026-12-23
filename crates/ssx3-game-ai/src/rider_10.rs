@@ -28,6 +28,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -45,6 +46,7 @@ const GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
 const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `int AnimController_GetLayerAnimEntry(AnimController*, int layer)`.
 const GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
+const UPDATE_SPEED_ANIMS_ENTRY: u32 = 0x0012_0378;
 /// `int AI_GetFrameCounter()`.
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `int Rider_GetSubState(Rider*)`.
@@ -68,7 +70,9 @@ const R_BOUNDS_MIN: u32 = 0x400;
 /// The rider's model (`+0x780`; its `+0x2c` is the bone table, 32 bytes a bone, the rotation
 /// quaternion at `+0x10`) and the animation controller (`+0x784`).
 const R_MODEL: u32 = 0x780;
+#[cfg(test)]
 const M_BONES: u32 = 0x2c;
+#[cfg(test)]
 const BONE_ROT: u32 = 0x10;
 const R_ANIM: u32 = 0x784;
 /// The overlap list (`+0x860`) and the AI index the channels run on (every sixth tick, `+0x86c`).
@@ -271,10 +275,24 @@ fn pick_look_anim(
     let fakie = rd32(c, r.wrapping_add(R_FAKIE)) != 0;
     let model = rd32(c, r.wrapping_add(R_MODEL));
     let bone_index = rd32(c, r.wrapping_add(ch.bone));
-    let bones = rd32(c, model.wrapping_add(M_BONES));
-    let bone = bones.wrapping_add(bone_index << 5);
+    let bone = match skel_bone(c, model, bone_index) {
+        Some(b) => b,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_SPEED_ANIMS_ENTRY,
+                "Rider_UpdateSpeedAnims: skeleton array missing or bone past its block",
+            );
+            [0; 8]
+        }
+    };
     let local_at = if fakie { ch.local_fakie } else { ch.local };
-    let bone_rot = rdq(c, bone.wrapping_add(BONE_ROT));
+    let bone_rot = [
+        VuF32(bone[4]),
+        VuF32(bone[5]),
+        VuF32(bone[6]),
+        VuF32(bone[7]),
+    ];
     let local = rdq(c, r.wrapping_add(local_at));
     let q = qmul(bone_rot, local);
     let (qx, qy, qz, qw) = (fpu(q[0]), fpu(q[1]), fpu(q[2]), fpu(q[3]));
@@ -730,6 +748,7 @@ mod tests {
                 // The model and its bones.
                 c.bus.write32(RIDER + R_MODEL, MODEL);
                 c.bus.write32(MODEL + M_BONES, BONES);
+                c.note_block(BONES, 32 * 8);
                 for i in 0..8u32 {
                     let m = mode(&mut r);
                     let q = quat(&mut r, m);

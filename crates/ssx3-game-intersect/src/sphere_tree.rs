@@ -8,6 +8,7 @@ use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::SkelPoses;
 
 // RiderSphereTree. A bone transform consists of a position and a quaternion.
 const BONES: u32 = 0;
@@ -19,6 +20,29 @@ const SPHERES: u32 = 0x30;
 const SPHERE_STRIDE: u32 = 0x20;
 const SPHERE_BONE: u32 = 0x14;
 const BONE_STRIDE: u32 = 0x20;
+
+const UPDATE_FROM_BONES_ENTRY: u32 = 0x0032_9ae0;
+
+/// Bone `index`'s position (four raw words) of the skeleton at `bones`; a pointer in no live
+/// block or a bone past the block halts.
+fn bone_position(c: &mut Cpu, bones: u32, index: u32) -> Vec4 {
+    match c.read_array::<SkelPoses, _>(bones, |a| a.get(index).map(|r| [r[0], r[1], r[2], r[3]])) {
+        Some(Some(p)) => Vec4::from_bits(
+            u128::from(p[0])
+                | u128::from(p[1]) << 32
+                | u128::from(p[2]) << 64
+                | u128::from(p[3]) << 96,
+        ),
+        _ => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_FROM_BONES_ENTRY,
+                "RiderSphereTree_UpdateFromBones: skeleton array missing or bone past its block",
+            );
+            Vec4::from_bits(0)
+        }
+    }
+}
 
 fn rider_sphere_tree_ctor(c: &mut Cpu, tree: Addr) {
     tree.off(ROOT_BONE).write_u32(c, u32::MAX);
@@ -39,8 +63,8 @@ struct BoneUpdate {
     last: Option<Vec4>,
 }
 
-/// Read each bone after the preceding position store. A quadword store rounds
-/// down to a 16-byte boundary and can overwrite the count or root index.
+/// Read each bone after the preceding position store (the skeleton is a block of its own, never
+/// the tree's words).
 fn rider_sphere_tree_update_from_bones(c: &mut Cpu, tree: Addr) -> BoneUpdate {
     let mut copied = 0u32;
     let mut last = None;
@@ -48,7 +72,7 @@ fn rider_sphere_tree_update_from_bones(c: &mut Cpu, tree: Addr) -> BoneUpdate {
         let sphere = tree.off(SPHERES).off(copied.wrapping_mul(SPHERE_STRIDE));
         let index = sphere.off(SPHERE_BONE).read_u32(c);
         let bones = Addr(tree.off(BONES).read_u32(c));
-        let position = bones.off(index.wrapping_mul(BONE_STRIDE)).read_vec4(c);
+        let position = bone_position(c, bones.0, index);
         sphere.write_vec4(c, position);
         last = Some(position);
         copied += 1;
@@ -58,7 +82,7 @@ fn rider_sphere_tree_update_from_bones(c: &mut Cpu, tree: Addr) -> BoneUpdate {
     let index = tree.off(ROOT_BONE).read_u32(c);
     let bones = Addr(tree.off(BONES).read_u32(c));
     let root = bones.off(index.wrapping_mul(BONE_STRIDE));
-    let position = root.read_vec4(c);
+    let position = bone_position(c, bones.0, index);
     tree.off(ROOT_POSITION).write_vec4(c, position);
     BoneUpdate {
         root,
@@ -254,7 +278,8 @@ mod tests {
     }
 
     // Negative, zero, one and multiple spheres. Last-copy high bits survive
-    // only when the loop runs. Exercise index -1 in both the root and a child.
+    // only when the loop runs. The skeleton is a block of its own (the typed array), so no
+    // bone index leaves it and the position stores never reach it.
     #[test]
     fn rider_sphere_tree_update_from_bones_boundary() {
         fakes::boundary_mapped(
@@ -264,29 +289,18 @@ mod tests {
             &|c, seed| {
                 // Start with a positive count so a reversed comparison exits immediately.
                 let mode = (seed + 4) % 8;
-                let tree = if mode >= 6 { TREE + 12 } else { TREE };
-                let alias = if seed & 8 == 0 { 0 } else { 0xa000_0000 };
-                setup(c, seed, 0x0032_9ae0, tree | alias);
+                setup(c, seed, 0x0032_9ae0, TREE);
+                c.note_block(TRANSFORMS, 0x100);
                 let count = [u32::MAX, 0, 1, 3, 4, 3, 3, 1][mode as usize];
                 // Bounded values on either side of count, including the dirty first position.
-                c.bus.write32(tree + 0x28, 2);
-                c.bus.write32(tree + 0x30, 3);
-                let root = [0, -1, 2, -1, 1, 1, 1, 1][mode as usize];
-                // Sphere 0 replaces the source of sphere 1, which in turn
-                // replaces the source of the last sphere and the root.
-                let transforms = if mode == 5 { TREE + 0x30 } else { TRANSFORMS };
-                c.bus.write32(tree, transforms | alias);
-                c.bus.write32(tree + 0x24, root as u32);
-                c.bus.write32(tree + 0x2c, count);
-                for (i, index) in [2, 0, 1, -1].into_iter().enumerate() {
-                    c.bus.write32(tree + 0x44 + 0x20 * i as u32, index as u32);
-                }
-                if mode >= 6 {
-                    // The first position store covers root and count, shortening
-                    // the loop to one sphere or extending it from one to three.
-                    c.bus.write32(TRANSFORMS + 0x40, u32::MAX);
-                    c.bus
-                        .write32(TRANSFORMS + 0x48, if mode == 6 { 1 } else { 3 });
+                c.bus.write32(TREE + 0x28, 2);
+                c.bus.write32(TREE + 0x30, 3);
+                let root = [0, 3, 2, 3, 1, 1, 1, 1][mode as usize];
+                c.bus.write32(TREE, TRANSFORMS);
+                c.bus.write32(TREE + 0x24, root);
+                c.bus.write32(TREE + 0x2c, count);
+                for (i, index) in [2, 0, 1, 3].into_iter().enumerate() {
+                    c.bus.write32(TREE + 0x44 + 0x20 * i as u32, index);
                 }
             },
             |_, _| fakes::Map::Keep,

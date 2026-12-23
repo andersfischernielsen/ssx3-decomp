@@ -117,7 +117,7 @@ const COUNTER_A30: u32 = 0xa30;
 const IN_NIS: u32 = 0xac4;
 const PROBE_AT_BONE: u32 = 0xafc;
 const POSITION: u32 = 0x110;
-const MODEL_BONES: u32 = 0x2c;
+const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const LIST_STAMP: u32 = 0x4;
 const APP_MODULE: u32 = 0x84;
 const MODULE_TREE: u32 = 0x20;
@@ -666,6 +666,8 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
             let bone = rd32(c, r + BOARD_ROOT_BONE);
             let bones = rd32(c, model + MODEL_BONES);
             at = bones.wrapping_add(bone << 5);
+            // The probe reads the bone from guest memory.
+            c.release_object(bones);
         }
         gcall(c, PROBE_GROUND, [r, at])?;
     }

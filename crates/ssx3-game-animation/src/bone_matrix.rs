@@ -12,13 +12,13 @@
 //! ```
 //!
 //! [`set_skel_matrix`] is the typed core: model, bone index and transform in, the two matrices
-//! stored in the model's arrays (their guest layouts are unchanged: register-level skeleton
-//! code still reads them), and the typed [`Leftovers`] out. The arithmetic goes through
-//! [`VuF32`] in the old operation order (every MADD/MSUB rounds once, results truncate, no
-//! infinities or NaNs), and the loads and stores keep the old order and pointer reloads: the
-//! translation row and the rotation rows are stored before the model's matrix pointers and the
-//! scale are read again, so a matrix that overlaps the model (or its own skinning matrix)
-//! behaves as before.
+//! stored in the model's typed arrays ([`SkelMatrices`](crate::animmodel::SkelMatrices) at
+//! `+0x30` and `+0x34`, each its own block; the guest bytes are written back when the block is
+//! released), and the typed [`Leftovers`] out. The transform is read from the typed skeleton
+//! when it is one of its records. The arithmetic goes through [`VuF32`] in the old operation
+//! order (every MADD/MSUB rounds once, results truncate, no infinities or NaNs). A matrix
+//! array that overlaps the model, the transform or the other array is not supported (the game
+//! never does that); a missing block or a bone past it halts.
 //!
 //! [`build_bone_matrix`] is the thin register adapter (the override table, and the old skeleton
 //! module's direct Rust callers). It keeps, until the register-level callers are converted, the
@@ -29,6 +29,10 @@
 //! register-level body that this replaces did not leave them either).
 
 use crate::abi::{arg, ret, set_word};
+use crate::animmodel::{
+    set_skel_matrix as set_skel_matrix_words, skel_bone, BoneMatrix, MODEL_BONES, MODEL_SKEL,
+    MODEL_SKEL_SCALED,
+};
 use crate::guest::Addr;
 use crate::ps2f::{vu0_scratch, Vec4, VuF32};
 use ssx3_ee_rt::cpu::reg::{A1, V0, V1};
@@ -178,55 +182,96 @@ pub fn skin_matrix(local: &Matrix, scale: Vec4) -> Matrix {
     ]
 }
 
-fn read_matrix(c: &mut Cpu, at: Addr) -> Matrix {
-    std::array::from_fn(|i| at.off(0x10 * i as u32).read_vec4(c))
+const BUILD_MATRIX: u32 = 0x0031_0120;
+
+fn words(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
+
+fn vec4(w: [u32; 4]) -> Vec4 {
+    Vec4 {
+        x: VuF32(w[0]),
+        y: VuF32(w[1]),
+        z: VuF32(w[2]),
+        w: VuF32(w[3]),
+    }
+}
+
+fn matrix_words(m: &Matrix) -> BoneMatrix {
+    let mut out = [0u32; 16];
+    for (i, row) in m.iter().enumerate() {
+        out[4 * i..4 * i + 4].copy_from_slice(&words(*row));
+    }
+    out
+}
+
+/// The transform at `xform`. The callers pass a bone of the model's own skeleton, which is a
+/// typed array: read it from there (without adopting it) when `xform` is one of its records,
+/// else from guest memory.
+fn read_transform(c: &mut Cpu, model: Addr, xform: Addr) -> (Vec4, Vec4) {
+    let bones = model.off(MODEL_BONES).lw(c) as u32;
+    let delta = xform.0.wrapping_sub(bones);
+    if delta % 0x20 == 0 {
+        if let Some(rec) = skel_bone(c, model.0, delta / 0x20) {
+            return (
+                vec4([rec[0], rec[1], rec[2], rec[3]]),
+                vec4([rec[4], rec[5], rec[6], rec[7]]),
+            );
+        }
+    }
+    let rot = xform.off(BONE_ROT).read_vec4(c);
+    let pos = xform.off(BONE_POS).read_vec4(c);
+    (pos, rot)
 }
 
 /// The typed core: build `bone`'s local and skinning matrices of `model` from the transform at
 /// `xform`. `bone` is the low word of the index register: only `bone << 6` (32 bits) matters.
-pub fn set_skel_matrix(c: &mut Cpu, model: Addr, bone: u32, xform: Addr) -> Leftovers {
+/// The two matrix arrays are typed ([`SkelMatrices`]); a missing block or a bone past it halts
+/// (`None`).
+pub fn set_skel_matrix(c: &mut Cpu, model: Addr, bone: u32, xform: Addr) -> Option<Leftovers> {
+    let index = (bone << 6) >> 6;
     let offset = bone << 6;
 
-    let local = Addr((model.off(LOCAL_MATRICES).lw(c) as u32).wrapping_add(offset));
-    let rot = xform.off(BONE_ROT).read_vec4(c);
-    let pos = xform.off(BONE_POS).read_vec4(c);
+    let (pos, rot) = read_transform(c, model, xform);
     let built = local_matrix(BoneTransform { pos, rot });
-    // The translation row goes first, then the rotation rows.
-    local.off(0x30).write_vec4(c, built.rows[3]);
-    for (i, row) in built.rows[..3].iter().enumerate() {
-        local.off(0x10 * i as u32).write_vec4(c, *row);
+    let local_words = matrix_words(&built.rows);
+    let scale = model.off(SCALE).read_vec4(c);
+    let skin_rows = skin_matrix(&built.rows, scale);
+    let skin_words = matrix_words(&skin_rows);
+    if !set_skel_matrix_words(c, model.0, MODEL_SKEL, index, local_words)
+        || !set_skel_matrix_words(c, model.0, MODEL_SKEL_SCALED, index, skin_words)
+    {
+        (c.hooks.fatal)(
+            c,
+            BUILD_MATRIX,
+            "RiderModel_BuildBoneMatrix: matrix array missing or bone past its block",
+        );
+        return None;
     }
 
-    // The stores can land on the model (the matrix pointers, the scale): reload everything.
     let local_ptr = (model.off(LOCAL_MATRICES).lw(c) as u32).wrapping_add(offset);
     let skin_base = model.off(SKIN_MATRICES).lw(c) as u32;
     let skin_ptr = skin_base.wrapping_add(offset);
-    let scale = model.off(SCALE).read_vec4(c);
-    let local_rows = read_matrix(c, Addr(local_ptr));
-    let skin_rows = skin_matrix(&local_rows, scale);
-    for (i, row) in skin_rows.iter().enumerate() {
-        Addr(skin_ptr).off(0x10 * i as u32).write_vec4(c, *row);
-    }
-
-    Leftovers {
+    Some(Leftovers {
         skin_base,
         local_ptr,
         skin_ptr,
         scale,
         pos,
-        local_rows,
+        local_rows: built.rows,
         skin_rows,
         rotation_row2: built.rows[2],
         acc: built.acc,
-    }
+    })
 }
 
 /// The register adapter: `RiderModel_BuildBoneMatrix(model = a0, bone = a1, xform = a2)`. Also
 /// the entry the old skeleton module re-exports for its direct Rust callers.
 pub fn build_bone_matrix(c: &mut Cpu) {
     let (model, bone, xform) = (Addr(arg(c, 0)), arg(c, 1), Addr(arg(c, 2)));
-    let left = set_skel_matrix(c, model, bone, xform);
-    left.write_compat(c);
+    if let Some(left) = set_skel_matrix(c, model, bone, xform) {
+        left.write_compat(c);
+    }
     ret(c);
 }
 
@@ -247,15 +292,13 @@ mod tests {
     const XFORMS: u32 = DATA + 0x1_1000;
     const LOCAL: u32 = DATA + 0x1_2000;
     const SKIN: u32 = DATA + 0x1_3000;
-    // Where the pointer-clobbering shape sends the second pass.
-    const ALT_LOCAL: u32 = DATA + 0x1_4000;
-    const ALT_SKIN: u32 = DATA + 0x1_5000;
+    // The model's own skeleton (a typed array of 32-byte bones; the transforms of shape 1).
+    const SKEL: u32 = DATA + 0x1_8000;
     // The capture of the compatibility outputs: 32 GPRs (both halves), VF0..31, ACC, pc.
     const OUT: u32 = DATA + 0x3_0000;
-    const OUT_VF: u32 = OUT + 0x200;
 
     const SEEDS: u32 = 400;
-    const SHAPES: u32 = 10;
+    const SHAPES: u32 = 3;
 
     /// Where one seed puts its bone's matrices and transform (`seed % SHAPES` is the shape,
     /// `seed / SHAPES % 4` the float flavour).
@@ -269,39 +312,20 @@ mod tests {
         xform: u32,
     }
 
-    /// Shapes: 0 separate arrays; 1 skinning matrix is the local one; 2 skinning matrix shifted
-    /// by 1..3 rows; 3 transform is the local matrix's rows 0/1; 4 the rotation lies where the
-    /// translation row is stored; 5 the rotation lies where row 0 is stored; 6 the local matrix
-    /// is the model itself, so the translation row overwrites the matrix pointers (the second
-    /// pass must use them); 7 and 8 the local matrix ends on the scale (it becomes the
-    /// translation, resp. the third rotation row); 9 word-aligned but not quad-aligned pointers.
+    /// Shapes (each array has its own block, as in the game; the matrix arrays and the skeleton
+    /// are typed arrays): 0 the transform lies outside the skeleton (read from guest memory);
+    /// 1 the transform is a record of the model's skeleton (read through the typed array);
+    /// 2 a word-aligned but not quad-aligned transform in guest memory (the matrix arrays are
+    /// quad-aligned allocations, as the allocator hands them out).
     fn plan(seed: u32) -> Plan {
         let mut r = Rng(0x5e0a_002b_9e37_79b9 ^ (seed as u64) << 8);
         let (shape, flavour) = (seed % SHAPES, seed / SHAPES % 4);
         let bone = r.next_u32() % 16;
         let off = bone << 6;
-        let (mut local, mut skin, mut xform) = (LOCAL + off, SKIN + off, XFORMS + 0x20 * bone);
+        let (local, skin, mut xform) = (LOCAL + off, SKIN + off, XFORMS + 0x20 * bone);
         match shape {
-            1 => skin = local,
-            2 => {
-                let d = 0x10 * (1 + r.next_u32() % 3);
-                skin = if r.next_u32() & 1 == 0 {
-                    local + d
-                } else {
-                    local - d
-                };
-            }
-            3 => xform = local,
-            4 => xform = local + 0x20,
-            5 => xform = local - 0x10,
-            6 => local = MODEL,
-            7 => local = MODEL + 0x110,
-            8 => local = MODEL + 0x120,
-            9 => {
-                local += 4 * (1 + r.next_u32() % 3);
-                skin += 4 * (1 + r.next_u32() % 3);
-                xform += 4 * (1 + r.next_u32() % 3);
-            }
+            1 => xform = SKEL + 0x20 * bone,
+            2 => xform += 4 * (1 + r.next_u32() % 3),
             _ => {}
         }
         Plan {
@@ -345,12 +369,13 @@ mod tests {
                 lane(&mut r, p.flavour, range),
             ]
         };
-        let (mut pos, rot, scale) = (vec(1e4), vec(1.0), vec(2.0));
-        if p.shape == 6 {
-            // The stored translation row becomes the model's two matrix pointers.
-            pos[0] = ALT_LOCAL;
-            pos[1] = ALT_SKIN;
-        }
+        let (pos, rot, scale) = (vec(1e4), vec(1.0), vec(2.0));
+        // Each array is its own live block (fixtures run without the allocator).
+        c.note_block(p.local.wrapping_sub(off), 16 * 0x40);
+        c.note_block(p.skin.wrapping_sub(off), 16 * 0x40);
+        c.note_block(SKEL, 16 * 0x20);
+        fill(c, &mut r, SKEL, 16 * 0x20 / 4);
+        c.bus.write32(MODEL + 0x2c, SKEL);
         c.bus.write32(MODEL + 0x30, p.local.wrapping_sub(off));
         c.bus.write32(MODEL + 0x34, p.skin.wrapping_sub(off));
         put_vec(c, MODEL + 0x140, scale);
@@ -392,38 +417,17 @@ mod tests {
         capture(c);
     }
 
-    fn word(c: &mut Cpu, reg: usize) -> u32 {
-        c.bus.read32(OUT + 16 * reg as u32)
-    }
-
-    fn vf(c: &mut Cpu, reg: u32) -> u128 {
-        c.bus.read128(OUT_VF + 16 * reg)
-    }
-
     /// Same RAM (matrices, model, and the captured registers/VF/ACC/pc) as the generated body for
     /// every shape and float flavour above.
     #[test]
     fn build_bone_matrix_boundary() {
         fakes::boundary_mapped(old, typed, SEEDS, &fixture, fakes::kernel_map, &[]);
 
-        // The alias shapes reach what they are for (checked on the old body).
-        let run = |seed: u32| {
-            let mut c = fresh();
-            fixture(&mut c, seed);
-            old(&mut c);
-            (plan(seed), c)
-        };
-        let (p, mut c) = run(6);
-        assert_eq!(p.shape, 6);
-        assert_eq!(word(&mut c, V1), ALT_LOCAL + (p.bone << 6));
-        assert_eq!(word(&mut c, A1), ALT_SKIN + (p.bone << 6));
-        let (p, mut c) = run(7);
-        assert_eq!(p.shape, 7);
-        let pos = c.bus.read128(p.xform);
-        assert_eq!(vf(&mut c, 1), pos);
-        let (p, mut c) = run(8);
-        assert_eq!(p.shape, 8);
-        let (scale, row2) = (vf(&mut c, 1), vf(&mut c, 12));
-        assert_eq!(scale, row2);
+        // Shape 1 reads its transform through the typed skeleton.
+        let mut c = fresh();
+        fixture(&mut c, 1);
+        let p = plan(1);
+        assert_eq!(p.shape, 1);
+        assert_eq!(p.xform, SKEL + 0x20 * p.bone);
     }
 }

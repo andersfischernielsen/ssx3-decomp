@@ -55,6 +55,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
+
+const RIDER_PROBE_RAIL_ENTRY: u32 = 0x0010_86b8;
 
 type R<T> = Result<T, Unwound>;
 
@@ -805,15 +808,21 @@ pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<
     let gp = c.g[GP][0] as u32;
     let path = c.lw(me.wrapping_add(PR_PATH)) as u32;
     let index = c.lw(me.wrapping_add(PR_NODE)) as u32;
-    let nodes = c.lw(path.wrapping_add(0x2c)) as u32;
-    let node = nodes.wrapping_add(index << 5);
     let one = FpuF32::ONE;
+    // The model's skeleton bone (position words 0..4, rotation quaternion words 4..8).
+    let Some(bone) = skel_bone(c, path, index) else {
+        c.fatal(
+            RIDER_PROBE_RAIL_ENTRY,
+            "Rider_ProbeRail: skeleton array missing or bone past its block",
+        );
+        return Ok(0);
+    };
     // The forward axis of the node rotation (x, y, z, w at +0x10): (1 - 2(y^2 + z^2),
     // 2(xy + wz), 2(xz - wy)), w lane 0.
-    let qx = FpuF32(c.lw(node.wrapping_add(0x10)) as u32);
-    let qy = FpuF32(c.lw(node.wrapping_add(0x14)) as u32);
-    let qz = FpuF32(c.lw(node.wrapping_add(0x18)) as u32);
-    let qw = FpuF32(c.lw(node.wrapping_add(0x1c)) as u32);
+    let qx = FpuF32(bone[4]);
+    let qy = FpuF32(bone[5]);
+    let qz = FpuF32(bone[6]);
+    let qw = FpuF32(bone[7]);
     let yz = qy * qy + qz * qz;
     let fx = one - (yz + yz);
     let xy_wz = qx * qy + qw * qz;
@@ -822,7 +831,12 @@ pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<
     let fz = xz_wy + xz_wy;
     let fwd: Pq = [pr_vu(fx), pr_vu(fy), pr_vu(fz), VuF32::ZERO];
     // The probe point: the node position plus the probe offset.
-    let node_pos = pr_rdq(c, node);
+    let node_pos: Pq = [
+        VuF32(bone[0]),
+        VuF32(bone[1]),
+        VuF32(bone[2]),
+        VuF32(bone[3]),
+    ];
     let offset = pr_rdq(c, me.wrapping_add(PR_OFFSET));
     let pos = pr_add(node_pos, offset);
     // Radii: near = 50 t + 30 (1 - t); far = 170 t + (100 or 50) (1 - t).
@@ -2405,6 +2419,7 @@ mod probe_rail_tests {
             c.bus.write32(GATE, MAGIC);
             c.bus.write32(me + PR_PATH, path);
             c.bus.write32(path + 0x2c, nodes);
+            c.note_block(nodes, 4 * 0x20);
             let node = r.next_u32() % 4;
             c.bus.write32(me + PR_NODE, node);
             let identity = seed % 5 == 0;

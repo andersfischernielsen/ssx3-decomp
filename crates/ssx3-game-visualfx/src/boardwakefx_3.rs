@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
@@ -292,12 +293,18 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         let emitter_at = sx(emitter_field.wrapping_add(EMITTER4_BASE_840));
         let ctrl = c.lw(owner.wrapping_add(RIDER_MODEL)) as u32;
         let view_index = c.lw(owner.wrapping_add(RIDER_VIEW_INDEX)) as u32;
-        let matrix_table = c.lw(ctrl.wrapping_add(0x30)) as u32;
-        let src = view_index.wrapping_shl(6).wrapping_add(matrix_table);
-        c.lqc2(1, src);
-        c.lqc2(2, src.wrapping_add(0x10));
-        c.lqc2(3, src.wrapping_add(0x20));
-        c.lqc2(4, src.wrapping_add(0x30));
+        let m = skel_matrix(c, ctrl, MODEL_SKEL, view_index).unwrap_or_else(|| {
+            (c.hooks.fatal)(
+                c,
+                0x002e_1120,
+                "DynamicSprayFX_UpdateEmitter4: skeleton array missing or bone past its block",
+            );
+            [0; 16]
+        });
+        for row in 0..4usize {
+            let w = &m[4 * row..4 * row + 4];
+            c.vu0().set_vf(row + 1, [w[0], w[1], w[2], w[3]]);
+        }
         c.sqc2(1, frame);
         c.sqc2(2, frame.wrapping_add(0x10));
         c.sqc2(3, frame.wrapping_add(0x20));
@@ -1370,7 +1377,8 @@ mod tests {
                 put32(c, E4_FX + FX_EMITTERS, E4_EMITTER);
                 put32(c, E4_FX + FX_CURVES, E4_CURVES);
                 put32(c, E4_OWNER + RIDER_MODEL, E4_CTRL);
-                put32(c, E4_CTRL + 0x30, E4_MATS);
+                put32(c, E4_CTRL + MODEL_SKEL, E4_MATS);
+                c.note_block(E4_MATS, 0x200);
                 put32(c, E4_OWNER + RIDER_VIEW_INDEX, (seed / 6) % 4);
                 put32(c, E4_OWNER + RIDER_ANIM_MODEL, E4_ANIM);
                 put32(c, E4_OWNER + RIDER_TABLE_6C0, E4_VT);

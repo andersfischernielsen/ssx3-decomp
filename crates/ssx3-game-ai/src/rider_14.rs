@@ -31,11 +31,14 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
 /// Four VU lanes (x, y, z, w), as stored in a quadword.
 type V4 = [VuF32; 4];
+
+const DRAW_SHADOW_ENTRY: u32 = 0x0012_2898;
 
 const NO_ARGS: [u32; 0] = [];
 
@@ -69,9 +72,8 @@ const R_MATRIX_UP: u32 = 0x1c0;
 /// The rider's model (`+0x780`; its `+0x30` is the bone table, 0x40 bytes a bone, the translation
 /// at `+0x30`).
 const R_MODEL: u32 = 0x780;
+#[cfg(test)]
 const M_BONES: u32 = 0x30;
-const BONE_STRIDE_SHIFT: u32 = 6;
-const BONE_POS: u32 = 0x30;
 /// The two bones the shadow centre is taken between (indices at `+0x8e8` and `+0x918`).
 const R_BONE_A: u32 = 0x8e8;
 const R_BONE_B: u32 = 0x918;
@@ -450,6 +452,22 @@ fn gm_call(c: &mut Cpu, slot: u32, args: &[u32]) -> R<u32> {
     gvcall(c, gm, GM_VTABLE, slot / 8, args)
 }
 
+/// The translation (row 3, `+0x30`) of bone `bone`'s matrix in the model's `SkelMatrices`; a
+/// pointer in no live block or a bone past the block halts.
+fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> V4 {
+    match skel_matrix(c, model, MODEL_SKEL, bone) {
+        Some(m) => [VuF32(m[12]), VuF32(m[13]), VuF32(m[14]), VuF32(m[15])],
+        None => {
+            (c.hooks.fatal)(
+                c,
+                DRAW_SHADOW_ENTRY,
+                "Rider_DrawShadow: bone matrix array missing or bone past its block",
+            );
+            [VuF32::ZERO; 4]
+        }
+    }
+}
+
 /// The once-only part of `Rider_DrawShadow`: push a render state, build the shadow projection from
 /// the midpoint of two bones, the rider's up axis and the light direction, set the shadow render
 /// state (blend, z-test), draw the rider model's shadow pass with the shadow texture and matrix,
@@ -477,17 +495,9 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     // centre = (bone_b.pos + bone_a.pos) * 0.5.
     let model = rd32(c, rider.wrapping_add(R_MODEL));
     let index_b = rd32(c, rider.wrapping_add(R_BONE_B));
-    let bones = rd32(c, model.wrapping_add(M_BONES));
-    let at = bones
-        .wrapping_add(index_b << BONE_STRIDE_SHIFT)
-        .wrapping_add(BONE_POS);
-    let pos_b = rdq(c, at);
+    let pos_b = bone_position(c, model, index_b);
     let index_a = rd32(c, rider.wrapping_add(R_BONE_A));
-    let bones = rd32(c, model.wrapping_add(M_BONES));
-    let at = bones
-        .wrapping_add(index_a << BONE_STRIDE_SHIFT)
-        .wrapping_add(BONE_POS);
-    let pos_a = rdq(c, at);
+    let pos_a = bone_position(c, model, index_a);
     let half = VuF32(HALF.0);
     for i in 0..3u32 {
         let sum = pos_b[i as usize] + pos_a[i as usize];
@@ -510,7 +520,10 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let darkness = lit(c, LIT_DARKNESS);
     let shadow = rd32(c, rider.wrapping_add(R_SHADOW));
     let model = rd32(c, rider.wrapping_add(R_MODEL));
-    let bones = rd32(c, model.wrapping_add(M_BONES));
+    let bones = rd32(c, model.wrapping_add(MODEL_SKEL));
+    // The projection is register-level and gets the bone matrices' pointer: the typed array (if
+    // there is one) is written back and dropped first.
+    c.release_object(bones);
     c.g[T0][0] = sx(bones);
     c.g[T1][0] = 0;
     gcall(
@@ -1016,6 +1029,7 @@ mod tests {
                 let up = [r.f32(1.0), r.f32(1.0), r.f32(1.0), r.f32(1.0)];
                 put_q(c, RIDER + R_MATRIX_UP, up);
                 c.bus.write32(MODEL + M_BONES, BONES);
+                c.note_block(BONES, 0x200);
                 for k in 0..0x80 {
                     c.bus.write32(BONES + 4 * k, r.f32(10.0));
                 }

@@ -29,6 +29,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL, MODEL_SKEL_SCALED};
 
 type R<T> = Result<T, Unwound>;
 
@@ -157,10 +158,10 @@ const RIDER_MODEL: u32 = 0x780;
 const RIDER_BONE_HIPS: u32 = 0x89c;
 const RIDER_BONE_BOARD: u32 = 0x8a4;
 const RIDER_SPEED: u32 = 0x2ec;
-const MODEL_BONES_PRIMARY: u32 = 0x30;
-const MODEL_BONES_SECONDARY: u32 = 0x34;
-const BONE_HIPS_ROW: u32 = 0x30;
-const BONE_BOARD_ROW: u32 = 0x20;
+const RENDER_ENTRY: u32 = 0x002e_f950;
+/// The rows of a bone matrix read: the hips' position (row 3) and the board's row 2.
+const BONE_HIPS_ROW: usize = 3;
+const BONE_BOARD_ROW: usize = 2;
 
 /// Float bit patterns used by the air-streamer renderer.
 const F32_ONE: u32 = 0x3f80_0000;
@@ -192,6 +193,21 @@ fn copy_bytes(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     for i in 0..len {
         let b = c.bus.read8(src.wrapping_add(i));
         c.bus.write8(dst.wrapping_add(i), b);
+    }
+}
+
+/// Row `row` (0..4) of bone `bone`'s matrix in the array the model keeps at `field`, as raw words.
+fn bone_matrix_row(c: &mut Cpu, model: u32, field: u32, bone: u32, row: usize) -> [u32; 4] {
+    match skel_matrix(c, model, field, bone) {
+        Some(m) => [m[4 * row], m[4 * row + 1], m[4 * row + 2], m[4 * row + 3]],
+        None => {
+            (c.hooks.fatal)(
+                c,
+                RENDER_ENTRY,
+                "cAirStreamerFX_Render: skeleton array missing or bone past its block",
+            );
+            [0; 4]
+        }
     }
 }
 
@@ -417,9 +433,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let len = rd32(c, this.wrapping_add(AIR_LEN));
         let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
         let hips = rd32(c, rider.wrapping_add(RIDER_BONE_HIPS));
-        let primary = rd32(c, model.wrapping_add(MODEL_BONES_PRIMARY));
-        let bone_addr = primary.wrapping_add(hips.wrapping_shl(6));
-        let bone_row = read_quad(c, bone_addr.wrapping_add(BONE_HIPS_ROW));
+        let bone_row = bone_matrix_row(c, model, MODEL_SKEL, hips, BONE_HIPS_ROW);
         let scale = FpuF32(rd32(c, gp.wrapping_sub(GP_AIR_SCALE)));
         let offset = vu_mul_bc(bone_row, scale);
         let len_m1 = (len as i32).wrapping_sub(1);
@@ -433,9 +447,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let mut size = FpuF32(F32_15);
         let model2 = rd32(c, rider2.wrapping_add(RIDER_MODEL));
         let board = rd32(c, rider2.wrapping_add(RIDER_BONE_BOARD));
-        let secondary = rd32(c, model2.wrapping_add(MODEL_BONES_SECONDARY));
-        let board_addr = secondary.wrapping_add(board.wrapping_shl(6));
-        let col = read_quad(c, board_addr.wrapping_add(BONE_BOARD_ROW));
+        let col = bone_matrix_row(c, model2, MODEL_SKEL_SCALED, board, BONE_BOARD_ROW);
         if textured_state != 0 {
             let k = rd32(c, gp.wrapping_add(GP_GLOW_K));
             color = [F32_ONE, k, k, k];
@@ -1305,8 +1317,10 @@ mod tests {
             _ => 0x7fff_ffff,
         };
         wr32(c, RIDER.wrapping_add(RIDER_SPEED), speed);
-        wr32(c, MODEL.wrapping_add(MODEL_BONES_PRIMARY), BONES_A);
-        wr32(c, MODEL.wrapping_add(MODEL_BONES_SECONDARY), BONES_B);
+        wr32(c, MODEL.wrapping_add(MODEL_SKEL), BONES_A);
+        wr32(c, MODEL.wrapping_add(MODEL_SKEL_SCALED), BONES_B);
+        c.note_block(BONES_A, 0x200);
+        c.note_block(BONES_B, 0x200);
         wr32(
             c,
             GAME_GP.wrapping_add(GP_GLOW_ENABLE),
