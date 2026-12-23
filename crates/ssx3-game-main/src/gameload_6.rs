@@ -31,6 +31,7 @@ use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,17 +114,10 @@ const GFX_DRAW_SLOT: u32 = 71;
 const STATE_TEXID: u32 = 0x10;
 
 /// `cGame` fields touched by the reset, replay and saved-state functions.
+#[cfg(test)]
 const GAME_AI: u32 = 0x0c;
-const GAME_WORLD: u32 = 0x10;
-const GAME_REPLAY: u32 = 0x28;
-const GAME_WSCRIPT_MAN: u32 = 0x30;
-const GAME_PLAYBACK_MAN: u32 = 0x34;
-const GAME_CROWD_MAN_2D: u32 = 0x38;
-const GAME_CROWD_MAN_3D: u32 = 0x3c;
-const GAME_MULTI_PARTICLE_MAN: u32 = 0x40;
+#[cfg(test)]
 const GAME_UI: u32 = 0x48;
-const GAME_VIEW_MAN: u32 = 0x84;
-const GAME_MENU_SYS: u32 = 0xa4;
 
 /// AI object v-table at `+0xcc`, slot 5 (offset `0x28`) = partial reset.
 const AI_VTABLE: u32 = 0xcc;
@@ -134,10 +128,10 @@ const FOUND_VTABLE: u32 = 0x08;
 const FOUND_STATE_EVENT_SLOT: u32 = 24;
 
 /// Saved-state (`GameModule_LoadState`) fields.
+#[cfg(test)]
 const STATE_LOAD_A: u32 = 0x70;
+#[cfg(test)]
 const STATE_LOAD_B: u32 = 0x74;
-const STATE_PREV_PTR: u32 = 0x1fc;
-const STATE_CUR_PTR: u32 = 0x200;
 const STATE_CUR_ID: u32 = 0x214;
 const STATE_PREV_ID: u32 = 0x218;
 const STATE_COUNTDOWN_ID: u32 = 0x210;
@@ -291,35 +285,37 @@ pub fn game_module_reset_race(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let bm = gp.wrapping_add(GP_BUCKET_MAN);
 
-    let arg = rd32(c, this.wrapping_add(GAME_PLAYBACK_MAN));
+    let arg = c.read_object::<GameModule, _>(this, |g| g.playback_man);
     gcall(c, PLAYBACK_MAN_RESET, [arg])?;
-    let arg = rd32(c, this.wrapping_add(GAME_WSCRIPT_MAN));
+    let arg = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
     gcall(c, WSCRIPT_MAN_RESTART, [arg])?;
     gcall(c, PROCESS_LIST_MERGE_PENDING, [bm, 1])?;
     gcall(c, PROCESS_LIST_DELETE_PRIORITY, [bm, 1])?;
     gcall(c, PROCESS_LIST_DELETE_PRIORITY, [bm, 8])?;
 
-    let ai = rd32(c, this.wrapping_add(GAME_AI));
+    let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
     gvcall(c, ai, AI_VTABLE, AI_PARTIAL_RESET_SLOT, &[3])?;
 
     gcall(c, AVALANCHE_DESTROY_ALL, [])?;
-    let arg = rd32(c, this.wrapping_add(GAME_VIEW_MAN));
+    let arg = c.read_object::<GameModule, _>(this, |g| g.view_man);
     gcall(c, GAME_VIEW_MAN_RESET_CAMERAS, [arg])?;
-    let arg = rd32(c, this.wrapping_add(GAME_WORLD));
+    let arg = c.read_object::<GameModule, _>(this, |g| g.world);
     gcall(c, WORLD_RESET_SECTIONS, [arg])?;
-    let replay = rd32(c, this.wrapping_add(GAME_REPLAY));
+    let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
     gcall(c, REPLAY_RESET, [replay])?;
     let script_engine = rd32(c, gp.wrapping_sub(GP_SCRIPT_ENGINE));
     gcall(c, SCRIPT_ENGINE_STOP_LISTS, [script_engine])?;
     gcall(c, GAME_CAMERA_RESET_ALL, [])?;
-    let arg = rd32(c, this.wrapping_add(GAME_CROWD_MAN_2D));
+    let arg = c.read_object::<GameModule, _>(this, |g| g.crowd_man_2d);
     gcall(c, CROWD_MAN2D_CLEAR, [arg])?;
-    let arg = rd32(c, this.wrapping_add(GAME_CROWD_MAN_3D));
+    let arg = c.read_object::<GameModule, _>(this, |g| g.crowd_man_3d);
     gcall(c, CROWD_MAN3D_RESET, [arg])?;
-    let arg = rd32(c, this.wrapping_add(GAME_MULTI_PARTICLE_MAN));
+    let arg = c.read_object::<GameModule, _>(this, |g| g.multi_particle_man);
     gcall(c, MULTI_PARTICLE_MAN_CLEAR, [arg])?;
 
-    let list = rd32(c, this.wrapping_add(GAME_UI)).wrapping_add(0x18);
+    let list = c
+        .read_object::<GameModule, _>(this, |g| g.ui_engine)
+        .wrapping_add(0x18);
     let hash = gcall_full(c, STR_HASH, &[HASH_STRING_004A2AB0])?;
     let found = call_full(
         c,
@@ -338,7 +334,7 @@ pub fn game_module_reset_race(c: &mut Cpu, this: u32) -> R<()> {
 
     let wscript = rd32(c, gp.wrapping_add(GP_WSCRIPT_MAN_PTR));
     gcall(c, WSCRIPT_MAN_SHUTDOWN, [wscript])?;
-    let wscript = rd32(c, this.wrapping_add(GAME_WSCRIPT_MAN));
+    let wscript = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
     gcall(c, WSCRIPT_MAN_SPAWN_MISSIONS, [wscript])?;
     let audio = gcall_full(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, &[])?;
     call_full(
@@ -357,7 +353,7 @@ pub fn game_module_reset_race(c: &mut Cpu, this: u32) -> R<()> {
 pub fn game_module_quit_to_load_screen(c: &mut Cpu, this_full: u64, to_front_end: bool) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let this = this_full as u32;
-    let replay = rd32(c, this.wrapping_add(GAME_REPLAY));
+    let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
     gcall(c, REPLAY_FINISH, [replay])?;
     call_full(
         c,
@@ -400,9 +396,9 @@ pub fn game_module_begin_replay_playback(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, gp.wrapping_sub(GP_PAUSE_FLAGS), flags);
     wr32(c, gp.wrapping_sub(GP_PAUSE_STACK_COUNT), count);
 
-    let replay = rd32(c, this.wrapping_add(GAME_REPLAY));
+    let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
     gcall(c, REPLAY_BEGIN_PLAYBACK, [replay, 0, 0, 0])?;
-    let menu = rd32(c, this.wrapping_add(GAME_MENU_SYS));
+    let menu = c.read_object::<GameModule, _>(this, |g| g.menu_sys);
     gcall(c, MENU_SYS_SET_ACTIVE, [menu, 0])?;
     Ok(())
 }
@@ -413,7 +409,7 @@ pub fn game_module_begin_replay_playback(c: &mut Cpu, this: u32) -> R<()> {
 /// state is 5, 14, 1 or 10; otherwise the script engine's pause-list answer combined with the
 /// same test on the current state.
 pub fn game_module_can_restart_from_pause(c: &mut Cpu, this: u32) -> R<bool> {
-    let pending = rd32(c, this.wrapping_add(STATE_COUNTDOWN_ID));
+    let pending = c.read_object::<GameModule, _>(this, |g| g.pending_state_id) as u32;
     if matches!(pending, 5 | 14 | 1 | 10) {
         return Ok(false);
     }
@@ -423,7 +419,7 @@ pub fn game_module_can_restart_from_pause(c: &mut Cpu, this: u32) -> R<bool> {
     if answer == 0 {
         return Ok(false);
     }
-    let cur = rd32(c, this.wrapping_add(STATE_CUR_ID));
+    let cur = c.read_object::<GameModule, _>(this, |g| g.current_state_id) as u32;
     Ok(!matches!(cur, 5 | 14 | 1 | 10))
 }
 
@@ -436,11 +432,13 @@ pub fn game_module_can_restart_from_pause(c: &mut Cpu, this: u32) -> R<bool> {
 pub fn game_module_load_state(c: &mut Cpu, this: u32, stream_full: u64) -> R<()> {
     let stream = stream_full as u32;
 
-    let load_a = rd32(c, this.wrapping_add(STATE_LOAD_A));
+    let load_a = c.read_object::<GameModule, _>(this, |g| g.flag_manager);
     vcall_full_a1(c, load_a, STATE_LOAD_VTABLE, STATE_LOAD_SLOT, stream_full)?;
-    let load_b = rd32(c, this.wrapping_add(STATE_LOAD_B));
+    let load_b = c.read_object::<GameModule, _>(this, |g| g.snow_fall);
     vcall_full_a1(c, load_b, STATE_LOAD_VTABLE, STATE_LOAD_SLOT, stream_full)?;
 
+    // The stream reads the four state words straight into the block.
+    c.release_object(this);
     gvcall(
         c,
         stream,
@@ -478,29 +476,29 @@ pub fn game_module_load_state(c: &mut Cpu, this: u32, stream_full: u64) -> R<()>
         )?;
     }
 
-    let cur_id = rd32(c, this.wrapping_add(STATE_CUR_ID));
+    let cur_id = c.read_object::<GameModule, _>(this, |g| g.current_state_id) as u32;
     match cur_id {
-        0 => wr32(c, this.wrapping_add(STATE_CUR_PTR), 0),
+        0 => c.object::<GameModule>(this).current_state = 0,
         id @ 1..=16 => {
             let off = STATE_PTR_OFFSETS[(id - 1) as usize];
-            wr32(c, this.wrapping_add(STATE_CUR_PTR), this.wrapping_add(off));
+            c.object::<GameModule>(this).current_state = this.wrapping_add(off);
         }
         _ => {
-            wr32(c, this.wrapping_add(STATE_CUR_PTR), 0);
-            wr32(c, this.wrapping_add(STATE_CUR_ID), 0);
+            c.object::<GameModule>(this).current_state = 0;
+            c.object::<GameModule>(this).current_state_id = 0;
         }
     }
 
-    let prev_id = rd32(c, this.wrapping_add(STATE_PREV_ID));
+    let prev_id = c.read_object::<GameModule, _>(this, |g| g.prev_state_id) as u32;
     match prev_id {
-        0 => wr32(c, this.wrapping_add(STATE_PREV_PTR), 0),
+        0 => c.object::<GameModule>(this).prev_state = 0,
         id @ 1..=16 => {
             let off = STATE_PTR_OFFSETS[(id - 1) as usize];
-            wr32(c, this.wrapping_add(STATE_PREV_PTR), this.wrapping_add(off));
+            c.object::<GameModule>(this).prev_state = this.wrapping_add(off);
         }
         _ => {
-            wr32(c, this.wrapping_add(STATE_PREV_ID), 0);
-            wr32(c, this.wrapping_add(STATE_PREV_PTR), 0);
+            c.object::<GameModule>(this).prev_state_id = 0;
+            c.object::<GameModule>(this).prev_state = 0;
         }
     }
     Ok(())

@@ -49,6 +49,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -112,12 +113,17 @@ const APP_GAME_MODE_MAN: u32 = 0xc0;
 /// `GameModule` fields: `+0x0c` race manager (AI), `+0x28` Replay, `+0x78` SectionMan, `+0x94`
 /// LoadIndicator (the transition managers at `+0x5c` are read by the test fake of
 /// `GameModule_GetTransitionMan`).
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_MODULE_AI: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_MODULE_REPLAY: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_MODULE_SECTION_MAN: u32 = 0x78;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_MODULE_LOAD_INDICATOR: u32 = 0x94;
 
 /// `AI+0x40` = players[0]; `Player+0x18` = rider; `Rider+0x2f8` boost meter.
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PLAYERS: u32 = 0x40;
 const PLAYER_RIDER: u32 = 0x18;
 const RIDER_BOOST: u32 = 0x2f8;
@@ -220,15 +226,15 @@ pub fn oc681_game_state_warp_to_event_enter(c: &mut Cpu) -> R<()> {
     let iface_lo = iface as u32;
     let marker = c.lw(iface_lo.wrapping_add(INTERFACE_FIELD_10));
     let game = c.lw(app.wrapping_add(APP_GAME_MODULE));
-    let ai = c.lw((game as u32).wrapping_add(GAME_MODULE_AI));
-    let player = c.lw((ai as u32).wrapping_add(AI_PLAYERS));
+    let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
+    let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
     let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
     let _ = call_full(c, RIDER_PLACE_AT_MARKER, [rider, marker, 2, 0, 0, 0, 0, 0])?;
 
     let app = c.lw(gp.wrapping_sub(GP_APP)) as u32;
     let game = c.lw(app.wrapping_add(APP_GAME_MODULE));
-    let ai = c.lw((game as u32).wrapping_add(GAME_MODULE_AI));
-    let player = c.lw((ai as u32).wrapping_add(AI_PLAYERS));
+    let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
+    let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
     let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
     let _ = call_full(c, RIDER_RESET_MOTION, [rider, 1, 0, 0, 0, 0, 0, 0])?;
 
@@ -282,12 +288,12 @@ pub fn game_state_event_select_enter(c: &mut Cpu, self_full: u64, mode_full: u64
     let iface0 = call_full(c, BELIBRARY_GET_INTERFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
 
     let game = c.lw(gp.wrapping_sub(GP_GAME_MODULE));
-    let ai = c.lw((game as u32).wrapping_add(GAME_MODULE_AI));
+    let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
     let _ = call_full(c, AI_SET_RACE_STATE, [ai, 3, 0, 0, 0, 0, 0, 0])?;
 
     let game = c.lw(gp.wrapping_sub(GP_GAME_MODULE));
-    let ai = c.lw((game as u32).wrapping_add(GAME_MODULE_AI));
-    let player = c.lw((ai as u32).wrapping_add(AI_PLAYERS));
+    let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
+    let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
     let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
     c.sw((rider as u32).wrapping_add(RIDER_BOOST), 0);
 
@@ -351,8 +357,8 @@ pub fn game_state_event_select_enter(c: &mut Cpu, self_full: u64, mode_full: u64
     let _ = call_full(c, SCRIPT_ENGINE_LIST_PREPARE, [engine, 1, 0, 0, 0, 0, 0, 0])?;
     let app = c.lw(gp.wrapping_sub(GP_APP));
     let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
-    let ai = c.lw((game as u32).wrapping_add(GAME_MODULE_AI));
-    let player = c.lw((ai as u32).wrapping_add(AI_PLAYERS));
+    let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
+    let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
     let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
     let _ = call_full(c, RIDER_RESET, [rider, 0, 0, 0, 0, 0, 0, 0])?;
     let mode = c.lw(self_lo.wrapping_add(GS_MODE));
@@ -451,10 +457,10 @@ pub fn game_state_event_select_update(c: &mut Cpu, self_full: u64) -> R<()> {
                 c.sw(self_lo.wrapping_add(GS_LOCAL_1C), 0);
                 let app = c.lw(gp.wrapping_sub(GP_APP));
                 let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
-                let section = c.lw((game as u32).wrapping_add(GAME_MODULE_SECTION_MAN));
+                let section = sx(c.read_object::<GameModule, _>(game as u32, |g| g.section_man));
                 c.sw((section as u32).wrapping_add(SECTION_FLAG_FADE), 1);
                 let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
-                let section = c.lw((game as u32).wrapping_add(GAME_MODULE_SECTION_MAN));
+                let section = sx(c.read_object::<GameModule, _>(game as u32, |g| g.section_man));
                 let location = c.lw(self_lo.wrapping_add(GS_LOCATION));
                 let _ = call_full(
                     c,
@@ -475,7 +481,7 @@ pub fn game_state_event_select_update(c: &mut Cpu, self_full: u64) -> R<()> {
         if entry == 0xd || entry == 0x13 {
             let app = c.lw(gp.wrapping_sub(GP_APP));
             let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
-            let indicator = c.lw((game as u32).wrapping_add(GAME_MODULE_LOAD_INDICATOR));
+            let indicator = sx(c.read_object::<GameModule, _>(game as u32, |g| g.load_indicator));
             let _ = call_full(c, LOAD_INDICATOR_SET_BUSY, [indicator, 0, 0, 0, 0, 0, 0, 0])?;
         }
         return Ok(());
@@ -581,7 +587,7 @@ pub fn game_state_event_switch_load_enter(c: &mut Cpu, self_full: u64) -> R<()> 
     let gp = c.g[GP][0] as u32;
     let _ = call_full(c, BELIBRARY_SET_PHASE, [0, 0, 0, 0, 0, 0, 0, 0])?;
     let game = c.lw(gp.wrapping_sub(GP_GAME_MODULE));
-    let replay = c.lw((game as u32).wrapping_add(GAME_MODULE_REPLAY));
+    let replay = sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay));
     let _ = call_full(c, REPLAY_RESET, [replay, 0, 0, 0, 0, 0, 0, 0])?;
     let be = call_full(c, BELIBRARY_GET_INSTANCE, [0; 8])?;
     let _ = call_full(c, BELIBRARY_GET_INTERFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;

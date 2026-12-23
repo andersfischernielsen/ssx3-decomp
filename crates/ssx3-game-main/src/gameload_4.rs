@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -162,9 +163,6 @@ const COMM_SAMPLES: u32 = 0x120;
 /// `cAI` fields used here.
 const AI_VTABLE: u32 = 0xcc;
 const AI_VTABLE_INIT_SLOT: u32 = 0x10;
-const AI_SECOND_PLAYER: u32 = 0x44;
-const AI_COMPUTERS_ALLOCATED: u32 = 0x80;
-const AI_ACTORS_ACTIVE: u32 = 0x8c;
 /// `cPlayer::Rider` (the second player's rider pointer).
 const PLAYER_RIDER: u32 = 0x18;
 
@@ -205,45 +203,6 @@ const OBJ_NODE_VTABLE: u32 = 0xc;
 const OBJ_NODE_OBJECT: u32 = 0x10;
 
 /// The game object (`cGame`, `self`) fields.
-const GAME_AI: u32 = 0x0c;
-const GAME_WORLD: u32 = 0x10;
-const GAME_BX_NASH: u32 = 0x20;
-const GAME_DEBUG_FONT: u32 = 0x24;
-const GAME_REPLAY: u32 = 0x28;
-const GAME_FX_LOADER: u32 = 0x2c;
-const GAME_WSCRIPT_MAN: u32 = 0x30;
-const GAME_PLAYBACK_MAN: u32 = 0x34;
-const GAME_CROWD_MAN_2D: u32 = 0x38;
-const GAME_CROWD_MAN_3D: u32 = 0x3c;
-const GAME_MULTI_PARTICLE_MAN: u32 = 0x40;
-const GAME_UI: u32 = 0x48;
-const GAME_AI_VFX_MAN: u32 = 0x50;
-const GAME_VFX_MAN: u32 = 0x54;
-const GAME_STATS_MAN: u32 = 0x58;
-const GAME_TRANSITION_MAN: u32 = 0x5c;
-const GAME_CUTSCENE_TRANSITION_MAN: u32 = 0x64;
-const GAME_SPLASH_MAN: u32 = 0x68;
-const GAME_FLAG_MANAGER: u32 = 0x70;
-const GAME_SNOW_FALL: u32 = 0x74;
-const GAME_INPUT_SYNC: u32 = 0x7c;
-const GAME_VIEW_MAN: u32 = 0x84;
-const GAME_INSTANCE_MAN: u32 = 0x88;
-const GAME_OCCLUSION_MAN: u32 = 0x8c;
-const GAME_WORLD_LIGHT_MAN: u32 = 0x90;
-const GAME_LOAD_INDICATOR: u32 = 0x94;
-const GAME_STREAM_PAUSE: u32 = 0x98;
-const GAME_IS_STREAM_PAUSED: u32 = 0x9c;
-const GAME_FLUSH_STREAMER: u32 = 0xa0;
-const GAME_MENU_SYS: u32 = 0xa4;
-const GAME_TRACK_BIG_FILE: u32 = 0xa8;
-const GAME_UPDATE_TICK: u32 = 0xac;
-const GAME_BOX_TEXTURE_ID: u32 = 0x220;
-
-/// The state-machine words cleared at the end (`mPreloadingState` .. `mPendingStateStartupFlag`)
-/// and `cGameState_mpGame`.
-const GAME_STATE_CLEARED: [u32; 9] = [
-    0x204, 0x1fc, 0x200, 0x20c, 0x208, 0x218, 0x214, 0x210, 0x21c,
-];
 
 /// Manager name strings (`0x0048_0000 - off`) and the ones in the `0x004a_0000` table.
 const STR_NASH: u32 = 0x004a_0000 + 0x2a58;
@@ -341,8 +300,8 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     let method = lw(c, vt.wrapping_add(GRMAN_INIT_SLOT + 4));
     gcall(c, method, [grman.wrapping_add(delta), 0, grman])?;
     let script_engine = lw(c, gp.wrapping_sub(GP_SCRIPT_ENGINE));
-    c.sw(this.wrapping_add(GAME_IS_STREAM_PAUSED), 0);
-    c.sw(this.wrapping_add(GAME_FLUSH_STREAMER), 0);
+    c.object::<GameModule>(this).stream_paused = 0;
+    c.object::<GameModule>(this).flush_streamer = 0;
     gcall(c, SCRIPT_ENGINE_LOAD, [script_engine])?;
 
     // The 168-byte Nash grid: 8 entries of 0x14 bytes, the word at +0x10 cleared.
@@ -350,7 +309,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     for k in 0..8u32 {
         c.sw(grid.wrapping_add(k * 0x14 + 0x10), 0);
     }
-    c.sw(this.wrapping_add(GAME_BX_NASH), grid as u64);
+    c.object::<GameModule>(this).nash = grid;
     c.sw(grid.wrapping_add(0xa0), 0);
     c.sw(grid.wrapping_add(0xa4), 0);
     let be = gcall(
@@ -367,7 +326,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     let font = new(c, 0x84, STR_DEBUG_FONT, 0)?;
     let font = gcall(c, FONT_CTOR, [font, STR_DATA_FONTS_DEBUGFNT, 0])?;
     let comm = lw(c, gp.wrapping_sub(GP_GAME_COMM));
-    c.sw(this.wrapping_add(GAME_DEBUG_FONT), font as u64);
+    c.object::<GameModule>(this).debug_font = font;
     if comm != 0 {
         gcall(c, GAME_COMM_SYNC_GAME, [comm])?;
     }
@@ -381,46 +340,46 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     gcall(c, BUCKET_MAN_SETSORTFLAG, [buckets, 1])?;
     gcall(c, CAMERA_TRIGGER_MAN_INIT, [CAMERA_TRIGGER_MAN])?;
     let stream_pause = gcall(c, STREAM_PAUSE_CONSTRUCT, [])?;
-    c.sw(this.wrapping_add(GAME_STREAM_PAUSE), stream_pause as u64);
+    c.object::<GameModule>(this).stream_pause = stream_pause;
     let p = new(c, 0x114, STR_OCCLUSION_MAN, 0x2000_0000)?;
     let r = gcall(c, OCCLUSION_MAN_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_OCCLUSION_MAN), r as u64);
+    c.object::<GameModule>(this).occlusion_man = r;
     let p = new(c, 0x18, STR_WORLD, 0)?;
     let r = gcall(c, WORLD_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_WORLD), r as u64);
+    c.object::<GameModule>(this).world = r;
     let p = new(c, 0x32a0, STR_WORLD_LIGHT_MAN, 0x2000_0000)?;
-    let nash = lw(c, this.wrapping_add(GAME_BX_NASH));
+    let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     let r = gcall(c, WORLD_LIGHT_MAN_CTOR, [p, nash])?;
-    c.sw(this.wrapping_add(GAME_WORLD_LIGHT_MAN), r as u64);
+    c.object::<GameModule>(this).world_light_man = r;
     let p = new(c, 0x498, STR_WSCRIPT_MAN, 0x2000_0000)?;
     let r = gcall(c, WSCRIPT_MAN_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_WSCRIPT_MAN), r as u64);
+    c.object::<GameModule>(this).wscript_man = r;
     let p = new(c, 0x2720, STR_CROWD_MAN_2D, 0x2000_0000)?;
     let r = gcall(c, CROWD_MAN_2D_CTOR, [p, STR_CROWD_MAN_2D, 0x2000_0000, 0])?;
-    c.sw(this.wrapping_add(GAME_CROWD_MAN_2D), r as u64);
+    c.object::<GameModule>(this).crowd_man_2d = r;
     let p = new(c, 0x9c4, STR_CROWD_MAN_3D, 0x2000_0000)?;
     let r = gcall(c, CROWD_MAN_3D_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_CROWD_MAN_3D), r as u64);
+    c.object::<GameModule>(this).crowd_man_3d = r;
     let p = new(c, 0x10, STR_MULTI_PARTICLE_MAN, 0x2000_0000)?;
     let r = gcall(c, MULTI_PARTICLE_MAN_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_MULTI_PARTICLE_MAN), r as u64);
+    c.object::<GameModule>(this).multi_particle_man = r;
     let p = new(c, 0x10, STR_INSTANCES_MAN, 0x2000_0000)?;
     let r = gcall(c, INSTANCE_MAN_CTOR, [p, 0x80, 0x40])?;
-    c.sw(this.wrapping_add(GAME_INSTANCE_MAN), r as u64);
+    c.object::<GameModule>(this).instance_man = r;
     gcall(c, IRRADIANCE_DATA_LOAD, [IRRADIANCE_DATABASE])?;
     let p = new(c, 0x10, STR_LOAD_INDICATOR, 0x2000_0000)?;
     let r = gcall(c, LOAD_INDICATOR_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_LOAD_INDICATOR), r as u64);
+    c.object::<GameModule>(this).load_indicator = r;
     let p = new(c, 8, STR_BIG_FILE, 0)?;
     let r = gcall(c, BIG_FILE_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_TRACK_BIG_FILE), r as u64);
+    c.object::<GameModule>(this).track_big_file = r;
     gcall(c, TRACK_LOAD, [this])?;
     let p = new(c, 0x688, STR_REPLAY, 0)?;
     let r = gcall(c, REPLAY_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_REPLAY), r as u64);
+    c.object::<GameModule>(this).replay = r;
     let p = new(c, 1, STR_FX_LOADER, 0)?;
     let r = gcall(c, FX_LOADER_CTOR, [p, 0])?;
-    c.sw(this.wrapping_add(GAME_FX_LOADER), r as u64);
+    c.object::<GameModule>(this).fx_loader = r;
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let app_be = lw(c, app.wrapping_add(APP_BE));
     gcall(c, BE_GET_INTERFACE, [app_be, 7])?;
@@ -443,7 +402,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         let comm = lw(c, gp.wrapping_sub(GP_GAME_COMM));
         let n = lw(c, comm.wrapping_add(COMM_SAMPLES));
         let r = gcall(c, INPUT_SYNC_CTOR, [p, len, n])?;
-        c.sw(this.wrapping_add(GAME_INPUT_SYNC), r as u64);
+        c.object::<GameModule>(this).input_sync = r;
     } else {
         let seed = gcall(c, BX_RAND, [NETWORK_OPT])?;
         gcall(c, GM_SRAND, [seed])?;
@@ -452,7 +411,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     // The AI (its vtable slot 2 is `AI_Init`), the playback manager, the replay.
     let p = new(c, 0xd0, STR_AI, 0)?;
     let ai = gcall(c, AI_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_AI), ai as u64);
+    c.object::<GameModule>(this).ai = ai;
     let vt = lw(c, ai.wrapping_add(AI_VTABLE));
     let delta = c.lh(vt.wrapping_add(AI_VTABLE_INIT_SLOT)) as u32;
     let method = lw(c, vt.wrapping_add(AI_VTABLE_INIT_SLOT + 4));
@@ -460,8 +419,8 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     progress_set(c, gp, 0x425c_0000)?; // 55
     let p = new(c, 0x7c, STR_PLAYBACK_MAN, 0x2000_0000)?;
     let r = gcall(c, PLAYBACK_MAN_CTOR, [p, 0x28])?;
-    let replay = lw(c, this.wrapping_add(GAME_REPLAY));
-    c.sw(this.wrapping_add(GAME_PLAYBACK_MAN), r as u64);
+    let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
+    c.object::<GameModule>(this).playback_man = r;
     gcall(c, REPLAY_INIT, [replay])?;
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let app_be = lw(c, app.wrapping_add(APP_BE));
@@ -469,35 +428,35 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     let is_replay = lw(c, gp.wrapping_sub(GP_DO_REPLAY)) != 0;
 
     if is_replay {
-        let ai = lw(c, this.wrapping_add(GAME_AI));
+        let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
         gcall(c, AI_INIT_AI_RIDERS, [ai])?;
         let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
         let mode_man = lw(c, app.wrapping_add(APP_GAME_MODE_MAN));
         let sub = c.lb(NEW_RACE.wrapping_add(RACE_SUB_MODE)) as u32;
         gcall(c, GAME_MODE_MAN_INIT_GAME_MODE, [mode_man, sub])?;
         let buf = gcall(c, SAVE_IFACE_GET_REPLAY_BUFFER, [save_iface])?;
-        let ai = lw(c, this.wrapping_add(GAME_AI));
+        let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
         gcall(c, AI_SET_PODIUM_ACTOR_LIST, [ai, buf.wrapping_add(0x20)])?;
         let mode = c.lb(NEW_RACE.wrapping_add(RACE_MODE));
         let sub = c.lb(NEW_RACE.wrapping_add(RACE_SUB_MODE));
         let start_actors = mode != 4 && !(mode == 5 && sub != 4) && !(mode == 6 && sub != 5);
         if start_actors {
-            let ai = lw(c, this.wrapping_add(GAME_AI));
-            if lw(c, ai.wrapping_add(AI_COMPUTERS_ALLOCATED)) == 0 {
+            let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
+            if c.read_object::<Ai, _>(ai, |a| a.computers_allocated) as u32 == 0 {
                 let actors = if mode != 0 { 2 } else { 0 };
                 gcall(c, AI_INIT_AI_ACTORS, [ai, actors])?;
-                let ai = lw(c, this.wrapping_add(GAME_AI));
-                c.sw(ai.wrapping_add(AI_ACTORS_ACTIVE), 0);
+                let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
+                c.object::<Ai>(ai).computer_actors_active = 0;
             }
         }
         loop {
             let ready = {
                 let c = cx.cpu();
-                let ai = lw(c, this.wrapping_add(GAME_AI));
+                let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
                 if gcall(c, AI_IS_LOADED_AND_READY, [ai])? != 0 {
                     true
                 } else {
-                    let ai = lw(c, this.wrapping_add(GAME_AI));
+                    let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
                     gcall(c, AI_LOAD_RIDERS, [ai])?;
                     false
                 }
@@ -508,12 +467,12 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
             cx.sleep(1).await;
         }
         let c = cx.cpu();
-        let replay = lw(c, this.wrapping_add(GAME_REPLAY));
+        let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
         gcall(c, REPLAY_INIT_LOAD, [replay])?;
         let buf = gcall(c, SAVE_IFACE_GET_REPLAY_BUFFER, [save_iface])?;
-        let replay = lw(c, this.wrapping_add(GAME_REPLAY));
+        let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
         gcall(c, REPLAY_LOAD, [replay, buf])?;
-        let replay = lw(c, this.wrapping_add(GAME_REPLAY));
+        let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
         gcall(c, REPLAY_PURGE_LOAD, [replay])?;
         gcall(c, SAVE_IFACE_RELEASE_REPLAY_BUFFER, [save_iface])?;
     }
@@ -528,16 +487,16 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         lw(c, NEW_RACE.wrapping_add(RACE_PLAYER_COUNT))
     };
     let r = gcall(c, GAME_VIEW_MAN_CTOR, [p, players, 0x2000_0000, 0])?;
-    c.sw(this.wrapping_add(GAME_VIEW_MAN), r as u64);
+    c.object::<GameModule>(this).view_man = r;
     if lw(c, NETWORK_OPT) != 0 && lw(c, NETWORK_OPT.wrapping_add(NET_OPT_IS_HOST)) == 0 {
-        let ai = lw(c, this.wrapping_add(GAME_AI));
-        let second = lw(c, ai.wrapping_add(AI_SECOND_PLAYER));
+        let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
+        let second = c.read_object::<Ai, _>(ai, |a| a.players[1]);
         let rider = if second != 0 {
             lw(c, second.wrapping_add(PLAYER_RIDER))
         } else {
             0
         };
-        let view = lw(c, this.wrapping_add(GAME_VIEW_MAN));
+        let view = c.read_object::<GameModule, _>(this, |g| g.view_man);
         let camera = lw(c, view.wrapping_add(VIEW_PLAYER_CAMERA));
         gcall(c, CAMERA_SWITCH_CHASE_TARGET, [camera, rider])?;
     }
@@ -545,8 +504,8 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     // Menu system, menu graphics.
     let p = new(c, 0x68, STR_MENU_SYS, 0)?;
     let menu = gcall(c, MENU_SYS_CTOR, [p])?;
-    let debug_font = lw(c, this.wrapping_add(GAME_DEBUG_FONT));
-    c.sw(this.wrapping_add(GAME_MENU_SYS), menu as u64);
+    let debug_font = c.read_object::<GameModule, _>(this, |g| g.debug_font);
+    c.object::<GameModule>(this).menu_sys = menu;
     c.sw(menu.wrapping_add(MENU_FONT), debug_font as u64);
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let input = lw(c, app.wrapping_add(APP_INPUTS));
@@ -569,8 +528,8 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
             0xffff_ffff,
         ],
     )?;
-    let menu = lw(c, this.wrapping_add(GAME_MENU_SYS));
-    c.sw(this.wrapping_add(GAME_BOX_TEXTURE_ID), tex as u64);
+    let menu = c.read_object::<GameModule, _>(this, |g| g.menu_sys);
+    c.object::<GameModule>(this).box_texture_id = tex as i32;
     c.sw(menu.wrapping_add(MENU_BOX_TEXTURE), tex as u64);
     if file != 0 {
         gcall(c, MEM_FREE, [file])?;
@@ -581,35 +540,35 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     for i in 0..2u32 {
         let p = new(c, 0x84, STR_C_TRANSITION_MAN, 0)?;
         let r = gcall(c, TRANSITION_MAN_CTOR, [p, 3, i])?;
-        c.sw(this.wrapping_add(GAME_TRANSITION_MAN + 4 * i), r as u64);
+        c.object::<GameModule>(this).transition_man[i as usize] = r;
         let p = new(c, 0x1030, STR_C_SPLASH_MANAGER, 0)?;
         let r = gcall(c, SPLASH_MAN_CTOR, [p, 2, i])?;
-        c.sw(this.wrapping_add(GAME_SPLASH_MAN + 4 * i), r as u64);
+        c.object::<GameModule>(this).splash_manager[i as usize] = r;
     }
 
     // Cut-scene transitions, flags, snow, audio, the UI engine.
     let p = new(c, 0x48, STR_CUTSCENE_TRANSITION_MAN, 0)?;
     let r = gcall(c, CUTSCENE_TRANSITION_MAN_CTOR, [p, 3])?;
-    c.sw(this.wrapping_add(GAME_CUTSCENE_TRANSITION_MAN), r as u64);
+    c.object::<GameModule>(this).cut_scene_transition_man = r;
     let p = new(c, 0x1718, STR_FLAG_MANAGER, 0)?;
     let r = gcall(c, FLAG_MANAGER_CTOR, [p, 2])?;
-    c.sw(this.wrapping_add(GAME_FLAG_MANAGER), r as u64);
+    c.object::<GameModule>(this).flag_manager = r;
     let p = new(c, 0x60, STR_SNOW_FALL, 0)?;
     let r = gcall(c, SNOW_FALL_CTOR, [p, 2])?;
     let audio = lw(c, gp.wrapping_add(GP_SSX_AUDIO));
-    c.sw(this.wrapping_add(GAME_UPDATE_TICK), 0);
-    c.sw(this.wrapping_add(GAME_SNOW_FALL), r as u64);
+    c.object::<GameModule>(this).update_tick = 0;
+    c.object::<GameModule>(this).snow_fall = r;
     gcall(c, SSX_AUDIO_IN_GAME_LOAD, [audio])?;
     progress_set(c, gp, 0x42c6_0000)?; // 99
     let p = new(c, 0x70, STR_UI_ENGINE, 0)?;
     let ui = gcall(c, UI_ENGINE_CTOR, [p])?;
-    c.sw(this.wrapping_add(GAME_UI), ui as u64);
+    c.object::<GameModule>(this).ui_engine = ui;
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let locale = lw(c, app.wrapping_add(APP_FELOCALE));
     c.sw(ui.wrapping_add(UI_FELOCALE), locale as u64);
     let b8 = c.lb(STR_DATA_UI_OV.wrapping_add(8)) as u32;
     let b10 = c.lb(STR_DATA_UI_OV.wrapping_add(0xa)) as u32;
-    let ui = lw(c, this.wrapping_add(GAME_UI));
+    let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     gcall(c, UI_ENGINE_LOAD_FILE, [ui, STR_DATA_UI_OV, b10, b8])?;
     let input = new(c, 0x1c, STR_OV_UI_INPUT, 0)?;
     c.sb(input.wrapping_add(UI_INPUT_FLAG), 0);
@@ -618,22 +577,22 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     c.sw(input.wrapping_add(UI_INPUT_ZERO_C), 0);
     c.sw(input.wrapping_add(UI_INPUT_ZERO_10), 0);
     c.sw(input.wrapping_add(UI_INPUT_ZERO_14), 0);
-    let ui = lw(c, this.wrapping_add(GAME_UI));
+    let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     c.sw(ui.wrapping_add(UI_INPUT), input as u64);
     let p = new(c, 8, STR_OV_UI_SOUND, 0)?;
     let sound = gcall(c, OV_SOUND_CTOR, [p])?;
-    let ui = lw(c, this.wrapping_add(GAME_UI));
+    let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     c.sw(ui.wrapping_add(UI_SOUND), sound as u64);
     let app = lw(c, gp.wrapping_sub(GP_SSXAPP));
     let fonts = lw(c, app.wrapping_add(APP_FONTS));
-    let ui = lw(c, this.wrapping_add(GAME_UI));
+    let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     c.sw(ui.wrapping_add(UI_FONTS), fonts as u64);
     let p = new(c, 0xc98, STR_OV_STATE_HUD1P, 0)?;
-    let ui = lw(c, this.wrapping_add(GAME_UI));
+    let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     let hud = gcall(c, OV_STATE_HUD1P_CTOR, [p, ui, 0])?;
     let mode = (lw(c, hud.wrapping_add(HUD_MODE)) & HUD_MODE_MASK) | HUD_MODE_5;
     c.sw(hud.wrapping_add(HUD_MODE), mode as u64);
-    let ui = lw(c, this.wrapping_add(GAME_UI));
+    let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     gcall(
         c,
         UI_STATE_STACK_PUSH_EXPLICIT,
@@ -641,12 +600,21 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     )?;
 
     // The state-machine fields start cleared; `cGameState_mpGame = self`.
-    for off in GAME_STATE_CLEARED {
-        c.sw(this.wrapping_add(off), 0);
+    {
+        let g = c.object::<GameModule>(this);
+        g.preloading_state = 0;
+        g.prev_state = 0;
+        g.current_state = 0;
+        g.preload_state_id = 0;
+        g.pending_preload_state_id = 0;
+        g.prev_state_id = 0;
+        g.current_state_id = 0;
+        g.pending_state_id = 0;
+        g.pending_state_startup = 0;
     }
     c.sw(gp.wrapping_sub(GP_GAME_STATE_MP_GAME), this as u64);
     if is_replay {
-        let replay = lw(c, this.wrapping_add(GAME_REPLAY));
+        let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
         let pad = lw(c, gp.wrapping_add(GP_REPLAY_PAD_NUM));
         gcall(c, REPLAY_SET_PAD_NUM, [replay, pad])?;
         gcall(c, GAME_SET_STATE, [this, 0x10, 0, 0])?;
@@ -681,19 +649,19 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     gcall(c, OBJ_NODE_CTOR, [p, 6])?;
     c.sw(p.wrapping_add(OBJ_NODE_VTABLE), VTBL_AI_VFX_OBJ_NODE as u64);
     let r = gcall(c, AI_VFX_MAN_CONSTRUCT, [p])?;
-    c.sw(this.wrapping_add(GAME_AI_VFX_MAN), p as u64);
+    c.object::<GameModule>(this).ai_visual_effects_man = p;
     c.sw(p.wrapping_add(OBJ_NODE_OBJECT), r as u64);
     let p = new(c, 0x14, STR_VFX_MAN, 0)?;
     gcall(c, OBJ_NODE_CTOR, [p, 3])?;
     c.sw(p.wrapping_add(OBJ_NODE_VTABLE), VTBL_VFX_OBJ_NODE as u64);
     let r = gcall(c, VFX_MAN_CONSTRUCT, [p])?;
-    c.sw(this.wrapping_add(GAME_VFX_MAN), p as u64);
+    c.object::<GameModule>(this).visual_effects_man = p;
     c.sw(p.wrapping_add(OBJ_NODE_OBJECT), r as u64);
     let p = new(c, 0x14, STR_STATS_MAN, 0)?;
     gcall(c, OBJ_NODE_CTOR, [p, 4])?;
     c.sw(p.wrapping_add(OBJ_NODE_VTABLE), VTBL_STATS_OBJ_NODE as u64);
     let r = gcall(c, STATS_MAN_CONSTRUCT, [p])?;
-    c.sw(this.wrapping_add(GAME_STATS_MAN), p as u64);
+    c.object::<GameModule>(this).stats_man = p;
     c.sw(p.wrapping_add(OBJ_NODE_OBJECT), r as u64);
     Ok(())
 }
@@ -721,6 +689,11 @@ mod tests {
     use crate::abi;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{run_job, Rng, DATA, GAME_GP};
+
+    /// The AI's guest offsets (the typed `Ai` fields).
+    const AI_SECOND_PLAYER: u32 = 0x44;
+    const AI_COMPUTERS_ALLOCATED: u32 = 0x80;
+    const AI_ACTORS_ACTIVE: u32 = 0x8c;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;

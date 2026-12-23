@@ -34,6 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,18 +110,30 @@ const LOAD_SCREEN_TEX0: u32 = 0x10;
 const LOAD_SCREEN_TEX1: u32 = 0x14;
 
 /// `GameModule` fields used by these routines.
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_LIST: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_SCRIPT: u32 = 0x30;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_PLAYBACK: u32 = 0x34;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_UI: u32 = 0x48;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_WORLD: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_SECTIONS: u32 = 0x78;
 const MODULE_SECTIONS_READY: u32 = 0x1d0;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_VIEW_MAN: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_PAUSED: u32 = 0x9c;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_FLUSH: u32 = 0xa0;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_FA4: u32 = 0xa4;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_REPLAY: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_NODE_BYTE: u32 = 0x228;
 const WORLD_INNER_FLAG: u32 = 0x3d4;
 const PLAYBACK_PAUSED: u32 = 0x70;
@@ -130,7 +143,9 @@ const APP_POLL_FLAG: u32 = 0x08;
 const APP_MAN_TIMER: u32 = 0x38;
 
 /// `GameModule::ResetAllRiders` list layout.
+#[cfg(all(test, feature = "ee-reference"))]
 const LIST_ENTRIES: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIST_COUNT: u32 = 0x78;
 const ENTRY_RIDER: u32 = 0x6c0;
 const RIDER_DELTA: u32 = 0x98;
@@ -421,22 +436,22 @@ pub fn game_state_finish_clear_flag40(c: &mut Cpu, this_full: u64) {
 /// zero sets both `+0x9c` and `+0xa0` to 1 and returns 0.
 pub fn game_module_wait_views_ready(c: &mut Cpu, this_full: u64) -> R<u64> {
     let low = this_full as u32;
-    let view_man = c.lw(low.wrapping_add(MODULE_VIEW_MAN));
+    let view_man = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));
     call_full(
         c,
         VIEW_MAN_UPDATE_STREAM_FOCUS,
         [view_man, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    if c.lw(low.wrapping_add(MODULE_PAUSED)) != 0 {
+    if sx(c.read_object::<GameModule, _>(low, |g| g.stream_paused as u32)) != 0 {
         return Ok(0);
     }
-    let view_man = c.lw(low.wrapping_add(MODULE_VIEW_MAN));
+    let view_man = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));
     let ready = call_full(c, VIEW_MAN_IS_STREAM_READY, [view_man, 0, 0, 0, 0, 0, 0, 0])?;
     if ready != 0 {
         return Ok(1);
     }
-    c.sw(low.wrapping_add(MODULE_FLUSH), 1);
-    c.sw(low.wrapping_add(MODULE_PAUSED), 1);
+    c.object::<GameModule>(low).flush_streamer = 1;
+    c.object::<GameModule>(low).stream_paused = 1;
     Ok(0)
 }
 
@@ -491,18 +506,28 @@ pub fn app_module_poll_exit_request(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// the empty/negative-count path, or 0 after the loop's false compare.
 pub fn game_module_reset_all_riders(c: &mut Cpu, this_full: u64) -> R<u64> {
     let low = this_full as u32;
-    let list_word = c.lw(low.wrapping_add(MODULE_LIST));
-    let count = c.lw((list_word as u32).wrapping_add(LIST_COUNT));
+    let list_word = sx(c.read_object::<GameModule, _>(low, |g| g.ai));
+    let count = sx(c.read_object::<Ai, _>(list_word as u32, |a| a.riders_allocated as u32));
     if (count as i64) <= 0 {
         return Ok(list_word);
     }
-    let mut list_low = c.lw(low.wrapping_add(MODULE_LIST)) as u32;
+    let mut list_low = sx(c.read_object::<GameModule, _>(low, |g| g.ai)) as u32;
     let mut index: u32 = 0;
     loop {
         let offset = index.wrapping_shl(2);
         index = index.wrapping_add(1);
-        let v0 = list_low.wrapping_add(offset);
-        let entry = c.lw(v0.wrapping_add(LIST_ENTRIES));
+        // `ai.riders` holds six slots; the game never counts past them.
+        let slot = (offset >> 2) as usize;
+        if slot >= 6 {
+            let pc = c.pc;
+            (c.hooks.fatal)(
+                c,
+                pc,
+                "GameModule_ResetAllRiders: rider index past Ai.riders",
+            );
+            return Ok(0);
+        }
+        let entry = sx(c.read_object::<Ai, _>(list_low, |a| a.riders[slot]));
         let entry_low = entry as u32;
         let rider = c.lw(entry_low.wrapping_add(ENTRY_RIDER));
         let rider_low = rider as u32;
@@ -510,13 +535,13 @@ pub fn game_module_reset_all_riders(c: &mut Cpu, this_full: u64) -> R<u64> {
         let target = c.lw(rider_low.wrapping_add(RIDER_RESET_SLOT)) as u32;
         let call_this = sx(entry_low.wrapping_add(delta as u32));
         call_full(c, target, [call_this, entry, 0, 0, 0, 0, 0, 0])?;
-        let list_now = c.lw(low.wrapping_add(MODULE_LIST));
-        let count_now = c.lw((list_now as u32).wrapping_add(LIST_COUNT));
+        let list_now = sx(c.read_object::<GameModule, _>(low, |g| g.ai));
+        let count_now = sx(c.read_object::<Ai, _>(list_now as u32, |a| a.riders_allocated as u32));
         let more = (sx(index) as i64) < (count_now as i64);
         if !more {
             return Ok(0);
         }
-        list_low = c.lw(low.wrapping_add(MODULE_LIST)) as u32;
+        list_low = sx(c.read_object::<GameModule, _>(low, |g| g.ai)) as u32;
         if crate::events::event_due(c) {
             crate::events::deliver_event_here(c, 0x0024_51d8);
         }
@@ -542,49 +567,49 @@ pub fn cfe_state_progressive_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) 
 /// focus, cache active pages), and return 0.
 pub fn game_module_update_sections(c: &mut Cpu, this_full: u64) -> R<u64> {
     let low = this_full as u32;
-    let views = c.lw(low.wrapping_add(MODULE_VIEW_MAN));
+    let views = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));
     let stream_ready = call_full(c, VIEW_MAN_IS_STREAM_READY, [views, 0, 0, 0, 0, 0, 0, 0])?;
     let ready = if stream_ready != 0 {
-        let sections = c.lw(low.wrapping_add(MODULE_SECTIONS));
+        let sections = sx(c.read_object::<GameModule, _>(low, |g| g.section_man));
         c.lw((sections as u32).wrapping_add(MODULE_SECTIONS_READY)) != 0
     } else {
         false
     };
-    let world_obj = c.lw(low.wrapping_add(MODULE_WORLD));
+    let world_obj = sx(c.read_object::<GameModule, _>(low, |g| g.world));
     if ready {
         let inner = c.lw(world_obj as u32);
         c.sw((inner as u32).wrapping_add(WORLD_INNER_FLAG), 1);
-        c.sw(low.wrapping_add(MODULE_PAUSED), 0);
-        let world = c.lw(low.wrapping_add(MODULE_WORLD));
-        c.sw(low.wrapping_add(MODULE_FLUSH), 0);
+        c.object::<GameModule>(low).stream_paused = 0;
+        let world = sx(c.read_object::<GameModule, _>(low, |g| g.world));
+        c.object::<GameModule>(low).flush_streamer = 0;
         call_full(c, WORLD_UPDATE, [world, 0, 0, 0, 0, 0, 0, 0])?;
-        let sections = c.lw(low.wrapping_add(MODULE_SECTIONS));
+        let sections = sx(c.read_object::<GameModule, _>(low, |g| g.section_man));
         call_full(c, SECTION_MAN_UPDATE, [sections, 0, 0, 0, 0, 0, 0, 0])?;
         return Ok(1);
     }
 
     let inner = c.lw(world_obj as u32);
     c.sw((inner as u32).wrapping_add(WORLD_INNER_FLAG), 0);
-    let world = c.lw(low.wrapping_add(MODULE_WORLD));
+    let world = sx(c.read_object::<GameModule, _>(low, |g| g.world));
     call_full(c, WORLD_UPDATE, [world, 0, 0, 0, 0, 0, 0, 0])?;
-    let views = c.lw(low.wrapping_add(MODULE_VIEW_MAN));
+    let views = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));
     call_full(c, VIEW_MAN_UPDATE_ALL, [views, 0, 0, 0, 0, 0, 0, 0])?;
-    let sections = c.lw(low.wrapping_add(MODULE_SECTIONS));
+    let sections = sx(c.read_object::<GameModule, _>(low, |g| g.section_man));
     if c.lw((sections as u32).wrapping_add(MODULE_SECTIONS_READY)) == 0 {
         call_full(c, PROCESS_STATE_CHANGE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let sections_now = c.lw(low.wrapping_add(MODULE_SECTIONS));
+        let sections_now = sx(c.read_object::<GameModule, _>(low, |g| g.section_man));
         call_full(c, SECTION_MAN_UPDATE, [sections_now, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let paused = c.lw(low.wrapping_add(MODULE_PAUSED)) != 0;
+    let paused = sx(c.read_object::<GameModule, _>(low, |g| g.stream_paused as u32)) != 0;
     if !paused {
-        let views = c.lw(low.wrapping_add(MODULE_VIEW_MAN));
+        let views = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));
         let view_ready = call_full(c, VIEW_MAN_IS_STREAM_READY, [views, 0, 0, 0, 0, 0, 0, 0])?;
         if view_ready == 0 {
-            c.sw(low.wrapping_add(MODULE_FLUSH), 1);
+            c.object::<GameModule>(low).flush_streamer = 1;
         }
     }
-    let flush_flag = c.lw(low.wrapping_add(MODULE_FLUSH));
-    c.sw(low.wrapping_add(MODULE_PAUSED), 1);
+    let flush_flag = sx(c.read_object::<GameModule, _>(low, |g| g.flush_streamer as u32));
+    c.object::<GameModule>(low).stream_paused = 1;
     if flush_flag != 0 {
         let gfx = c.lw(gp_off(c, GP_GRAPHICS_MAN));
         let vtbl = c.lw((gfx as u32).wrapping_add(GRAPHICS_VTABLE_FIELD));
@@ -592,16 +617,16 @@ pub fn game_module_update_sections(c: &mut Cpu, this_full: u64) -> R<u64> {
         let method = c.lw((vtbl as u32).wrapping_add(GRAPHICS_FLUSH_SLOT)) as u32;
         let this = sx((gfx as u32).wrapping_add(delta as u32));
         call_full(c, method, [this, 0, 0, 0, 0, 0, 0, 0])?;
-        let views = c.lw(low.wrapping_add(MODULE_VIEW_MAN));
+        let views = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));
         call_full(
             c,
             VIEW_MAN_UPDATE_STREAM_FOCUS,
             [views, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        let world_obj = c.lw(low.wrapping_add(MODULE_WORLD));
+        let world_obj = sx(c.read_object::<GameModule, _>(low, |g| g.world));
         let cache = c.lw(world_obj as u32);
         call_full(c, WORLD_CACHE_FLUSH, [cache, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(low.wrapping_add(MODULE_FLUSH), 0);
+        c.object::<GameModule>(low).flush_streamer = 0;
     }
     Ok(0)
 }
@@ -674,16 +699,16 @@ pub fn fe_state_progressive_on_widget_action(
 /// playback, re-check the active UI, and return 0 unless the UI was already paused and is still
 /// paused (`mask & 1` re-read from `gp - 0x6a0`).
 fn update_ui_finish(c: &mut Cpu, low: u32, mask_loaded: u64) -> R<u64> {
-    let ui = c.lw(low.wrapping_add(MODULE_UI));
+    let ui = sx(c.read_object::<GameModule, _>(low, |g| g.ui_engine));
     let was_paused = mask_loaded & 1;
     call_full(c, UI_ENGINE_UPDATE, [ui, 0, 0, 0, 0, 0, 0, 0])?;
     let open = call_full(c, GAME_UI_IS_PAUSE_MENU_OPEN, [0; 8])?;
     if open != 0 {
         return Ok(0);
     }
-    let playback = c.lw(low.wrapping_add(MODULE_PLAYBACK));
+    let playback = sx(c.read_object::<GameModule, _>(low, |g| g.playback_man));
     call_full(c, PLAYBACK_UPDATE, [playback, 0, 0, 0, 0, 0, 0, 0])?;
-    let fa4 = c.lw(low.wrapping_add(MODULE_FA4));
+    let fa4 = sx(c.read_object::<GameModule, _>(low, |g| g.menu_sys));
     let active = call_full(c, GAME_UI_ACTIVE_CHECK, [fa4, 0, 0, 0, 0, 0, 0, 0])?;
     if active != 0 {
         return Ok(0);
@@ -704,11 +729,11 @@ fn update_ui_finish(c: &mut Cpu, low: u32, mask_loaded: u64) -> R<u64> {
 pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
     let low = this_full as u32;
     call_full(c, GAME_UI_UPDATE, [0; 8])?;
-    let fa4 = c.lw(low.wrapping_add(MODULE_FA4));
+    let fa4 = sx(c.read_object::<GameModule, _>(low, |g| g.menu_sys));
     let active = call_full(c, GAME_UI_ACTIVE_CHECK, [fa4, 0, 0, 0, 0, 0, 0, 0])?;
     let mut pending_word = c.lw(gp_off(c, GP_PENDING_PAUSE));
     if active == 0 {
-        let script = c.lw(low.wrapping_add(MODULE_SCRIPT));
+        let script = sx(c.read_object::<GameModule, _>(low, |g| g.wscript_man));
         let head = c.lw((script as u32).wrapping_add(SCRIPT_QUEUE_HEAD));
         let tail = c.lw((script as u32).wrapping_add(SCRIPT_QUEUE_TAIL));
         if head != tail {
@@ -725,11 +750,11 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
                 return Ok(0);
             }
             if kind == 9 {
-                let script_now = c.lw(low.wrapping_add(MODULE_SCRIPT));
+                let script_now = sx(c.read_object::<GameModule, _>(low, |g| g.wscript_man));
                 let word0 = c.lw(msg_low.wrapping_add(MESSAGE_WORD0));
                 let word8 = c.lw(msg_low.wrapping_add(MESSAGE_WORD8));
                 call_full(c, SCRIPT_CALL, [script_now, word0, 5, word8, 0, 0, 0, 0])?;
-                let ui = c.lw(low.wrapping_add(MODULE_UI));
+                let ui = sx(c.read_object::<GameModule, _>(low, |g| g.ui_engine));
                 let stack = sx((ui as u32).wrapping_add(UI_ENGINE_STACK));
                 let hash = call_full(
                     c,
@@ -745,7 +770,7 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
                 }
                 call_full(c, GAME_UI_OPEN_SCREEN, [0x1e, 0, 0, 0, 0, 0, 0, 0])?;
                 push_pause(c, PAUSE_ID_3);
-                let ui = c.lw(low.wrapping_add(MODULE_UI));
+                let ui = sx(c.read_object::<GameModule, _>(low, |g| g.ui_engine));
                 call_full(c, UI_ENGINE_UPDATE, [ui, 0, 0, 0, 0, 0, 0, 0])?;
                 return Ok(0);
             }
@@ -765,12 +790,12 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
         return Ok(0);
     }
 
-    let fa4 = c.lw(low.wrapping_add(MODULE_FA4));
+    let fa4 = sx(c.read_object::<GameModule, _>(low, |g| g.menu_sys));
     let active2 = call_full(c, GAME_UI_ACTIVE_CHECK, [fa4, 0, 0, 0, 0, 0, 0, 0])?;
     if active2 != 0 {
-        let ui = c.lw(low.wrapping_add(MODULE_UI));
+        let ui = sx(c.read_object::<GameModule, _>(low, |g| g.ui_engine));
         call_full(c, UI_ENGINE_UPDATE, [ui, 0, 0, 0, 0, 0, 0, 0])?;
-        let fa4 = c.lw(low.wrapping_add(MODULE_FA4));
+        let fa4 = sx(c.read_object::<GameModule, _>(low, |g| g.menu_sys));
         call_full(c, GAME_UI_DEACTIVATE, [fa4, 0, 0, 0, 0, 0, 0, 0])?;
         return Ok(0);
     }
@@ -780,7 +805,7 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
     if pause_req == 0 {
         return update_ui_finish(c, low, mask_loaded);
     }
-    let replay = c.lw(low.wrapping_add(MODULE_REPLAY));
+    let replay = sx(c.read_object::<GameModule, _>(low, |g| g.replay));
     let replay_count = c.lw(replay as u32);
     let small = if replay_count == 0 {
         0u64
@@ -791,7 +816,7 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
     if small != 0 {
         return update_ui_finish(c, low, mask_loaded);
     }
-    let playback = c.lw(low.wrapping_add(MODULE_PLAYBACK));
+    let playback = sx(c.read_object::<GameModule, _>(low, |g| g.playback_man));
     let playback_flag = c.lw((playback as u32).wrapping_add(PLAYBACK_PAUSED)) ^ 1;
     mask_loaded = c.lw(gp_off(c, GP_PAUSE_MASK));
     if playback_flag == 0 {
@@ -807,8 +832,8 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
     call_full(c, PAD_QUEUE_HANDLE_326AE0, [pad, 0, 0, 0, 0, 0, 0, 0])?;
     call_full(c, GAME_UI_OPEN_PAUSE_MENU, [0; 8])?;
     push_pause(c, PAUSE_ID_2);
-    let ui = c.lw(low.wrapping_add(MODULE_UI));
-    let byte = c.lbu(low.wrapping_add(MODULE_NODE_BYTE));
+    let ui = sx(c.read_object::<GameModule, _>(low, |g| g.ui_engine));
+    let byte = (c.read_object::<GameModule, _>(low, |g| g.pause_owner) as u32 & 0xff) as u64;
     let node = c.lw((ui as u32).wrapping_add(UI_NODE));
     let vtbl = c.lw((node as u32).wrapping_add(NODE_VTABLE));
     let delta = c.lh((vtbl as u32).wrapping_add(UI_NODE_ACTION_DELTA));

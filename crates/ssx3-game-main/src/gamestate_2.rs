@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,19 +97,12 @@ const GS_EVENT_SWITCH_LOAD_VTABLE: u32 = 0x0047_d2c8;
 
 /// The world/game links (`world + 0x84` is the `GameModule`).
 const WORLD_GAME: u32 = 0x84;
-const GAME_RACE_0C: u32 = 0x0c;
-const GAME_LINK_64: u32 = 0x64;
-const GAME_LOAD_INDICATOR_94: u32 = 0x94;
-const GAME_RACE_FLAG_8C: u32 = 0x8c;
 
 /// `D_004A2C68` (state manager): `+0x0c` is the AI manager, `+0x48` the UI manager.
-const STATE_MANAGER_AI_0C: u32 = 0x0c;
-const STATE_MANAGER_UI_48: u32 = 0x48;
 
 /// AI manager fields and its vtable slot 5 (`AI_Restart`).
 const AI_VTABLE_CC: u32 = 0xcc;
 const AI_RESTART_SLOT: u32 = 5;
-const AI_FIELD_14: u32 = 0x14;
 
 /// Game-comm fields (`D_004A2EEC`).
 const COMM_MODE_70: u32 = 0x70;
@@ -261,7 +255,8 @@ pub fn game_state_event_switch_load_ctor(c: &mut Cpu, this: u64) -> u64 {
 /// manager's vtable slot 5 (`state manager -> +0x0c -> +0xcc`).
 pub fn game_state_reset_ai_exit(c: &mut Cpu) -> R<()> {
     let manager = c.lw(gp_off(c, GP_STATE_MANAGER)) as u32;
-    let ai = c.lw(manager.wrapping_add(STATE_MANAGER_AI_0C)) as u32;
+    let ai = c.read_object::<GameModule, _>(manager, |g| g.ai);
+    c.release_object(ai);
     gvcall(c, ai, AI_VTABLE_CC, AI_RESTART_SLOT, &[3])?;
     Ok(())
 }
@@ -281,7 +276,7 @@ pub fn game_state_prerace_menu_enter(c: &mut Cpu, this: u64) -> R<()> {
         if active != 0 {
             let world = c.lw(gp_off(c, GP_WORLD)) as u32;
             let game = c.lw(world.wrapping_add(WORLD_GAME)) as u32;
-            let a0 = c.lw(game.wrapping_add(GAME_LINK_64));
+            let a0 = sx(c.read_object::<GameModule, _>(game, |g| g.cut_scene_transition_man));
             call_full(c, OVERLAY_RESET, [a0, 0, 0, 0, 0, 0, 0, 0])?;
             call_full(c, BE_SET_PHASE, [0; 8])?;
             return Ok(());
@@ -297,7 +292,7 @@ pub fn game_state_prerace_menu_enter(c: &mut Cpu, this: u64) -> R<()> {
     c.sw(gp_off(c, GP_PAUSE_TOP), flags);
     let game = c.lw((world as u32).wrapping_add(WORLD_GAME));
     c.sw(gp_off(c, GP_PAUSE_DEPTH), new_depth);
-    let a0 = c.lw((game as u32).wrapping_add(GAME_LINK_64));
+    let a0 = sx(c.read_object::<GameModule, _>(game as u32, |g| g.cut_scene_transition_man));
     call_full(c, OVERLAY_RESET, [a0, 0, 0, 0, 0, 0, 0, 0])?;
     call_full(c, BE_SET_PHASE, [0; 8])?;
     Ok(())
@@ -349,11 +344,12 @@ pub fn gamestatepreracemenu_resume_race(c: &mut Cpu) -> R<()> {
     let type_byte = c.lb(WORLD_TYPE_BYTE) as u32;
     if type_byte ^ 4 != 0 {
         let manager = c.lw(gp_off(c, GP_STATE_MANAGER));
-        let ai = c.lw((manager as u32).wrapping_add(STATE_MANAGER_AI_0C)) as u32;
+        let ai = c.read_object::<GameModule, _>(manager as u32, |g| g.ai);
+        c.release_object(ai);
         gvcall(c, ai, AI_VTABLE_CC, AI_RESTART_SLOT, &[3])?;
         let manager = c.lw(gp_off(c, GP_STATE_MANAGER));
-        let ai = c.lw((manager as u32).wrapping_add(STATE_MANAGER_AI_0C)) as u32;
-        c.sw(ai.wrapping_add(AI_FIELD_14), 1);
+        let ai = c.read_object::<GameModule, _>(manager as u32, |g| g.ai);
+        c.object::<Ai>(ai).computers_active = 1;
     }
     let instance = call_full(c, SSX_AUDIO_GET_INSTANCE, [0; 8])?;
     call_full(
@@ -383,7 +379,7 @@ pub fn game_state_results_update(c: &mut Cpu, this: u32) -> R<u64> {
 /// state manager (`state manager -> +0x48`, `+0x18`).
 pub fn game_state_results_exit(c: &mut Cpu) -> R<()> {
     let manager = c.lw(gp_off(c, GP_STATE_MANAGER)) as u32;
-    let ui = c.lw(manager.wrapping_add(STATE_MANAGER_UI_48)) as u32;
+    let ui = c.read_object::<GameModule, _>(manager, |g| g.ui_engine);
     let a0 = sx(ui.wrapping_add(0x18));
     call_full(c, UI_STATE_MGR_CLOSE_ALL, [a0, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(())
@@ -403,8 +399,8 @@ pub fn game_state_finish_cinematic_enter(c: &mut Cpu) -> R<u64> {
     )?;
     let world = c.lw(gp_off(c, GP_WORLD));
     let game = c.lw((world as u32).wrapping_add(WORLD_GAME));
-    let race = c.lw((game as u32).wrapping_add(GAME_RACE_0C)) as u32;
-    c.sw(race.wrapping_add(GAME_RACE_FLAG_8C), 1);
+    let race = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
+    c.object::<Ai>(race).computer_actors_active = 1;
     Ok(game)
 }
 
@@ -440,8 +436,8 @@ pub fn game_state_finish_cinematic_update(c: &mut Cpu, this: u64) -> R<u64> {
 pub fn game_state_finish_cinematic_exit(c: &mut Cpu) -> u64 {
     let world = c.lw(gp_off(c, GP_WORLD));
     let game = c.lw((world as u32).wrapping_add(WORLD_GAME));
-    let race = c.lw((game as u32).wrapping_add(GAME_RACE_0C)) as u32;
-    c.sw(race.wrapping_add(GAME_RACE_FLAG_8C), 0);
+    let race = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
+    c.object::<Ai>(race).computer_actors_active = 0;
     world
 }
 
@@ -456,7 +452,7 @@ pub fn game_state_replay_playback_enter(c: &mut Cpu) -> R<()> {
     call_full(c, SCRIPT_MAN_UNLOAD, [wscript, 0, 0, 0, 0, 0, 0, 0])?;
     let world = c.lw(gp_off(c, GP_WORLD));
     let game = c.lw((world as u32).wrapping_add(WORLD_GAME));
-    let indicator = c.lw((game as u32).wrapping_add(GAME_LOAD_INDICATOR_94));
+    let indicator = sx(c.read_object::<GameModule, _>(game as u32, |g| g.load_indicator));
     call_full(c, WORLD_VIEW_SET, [indicator, 0, 0, 0, 0, 0, 0, 0])?;
     call_full(c, GAME_UI_OPEN_SCREEN, [0x11, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(())
@@ -1225,6 +1221,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const STATE_MANAGER_UI_48: u32 = 0x48;
+    const STATE_MANAGER_AI_0C: u32 = 0x0c;
+    const GAME_RACE_FLAG_8C: u32 = 0x8c;
+    const GAME_LOAD_INDICATOR_94: u32 = 0x94;
+    const GAME_RACE_0C: u32 = 0x0c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};

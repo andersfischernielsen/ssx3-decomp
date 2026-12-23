@@ -33,6 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
 
@@ -192,42 +193,75 @@ const CAMERA_SLOT_88: u32 = 0x88;
 const CAMERA_SLOT_20: u32 = 0x20;
 
 /// GameModule fields.
+#[cfg(test)]
 const GM_AI: u32 = 0x0c;
+#[cfg(test)]
 const GM_WORLD: u32 = 0x10;
+#[cfg(test)]
 const GM_SKYBOX: u32 = 0x14;
+#[cfg(test)]
 const GM_FOG: u32 = 0x18;
+#[cfg(test)]
 const GM_LENS: u32 = 0x1c;
+#[cfg(test)]
 const GM_NASH: u32 = 0x20;
+#[cfg(test)]
 const GM_DEBUG_FONT: u32 = 0x24;
+#[cfg(test)]
 const GM_REPLAY: u32 = 0x28;
+#[cfg(test)]
 const GM_FX_LOADER: u32 = 0x2c;
+#[cfg(test)]
 const GM_SCRIPT_MAN: u32 = 0x30;
+#[cfg(test)]
 const GM_PLAYBACK: u32 = 0x34;
+#[cfg(test)]
 const GM_CROWD_2D: u32 = 0x38;
+#[cfg(test)]
 const GM_CROWD_3D: u32 = 0x3c;
+#[cfg(test)]
 const GM_MULTI_PARTICLE: u32 = 0x40;
+#[cfg(test)]
 const GM_SURF_PROPS: u32 = 0x44;
+#[cfg(test)]
 const GM_UI: u32 = 0x48;
+#[cfg(test)]
 const GM_WORLD_SOUND: u32 = 0x4c;
+#[cfg(test)]
 const GM_CUTSCENE_TRANSITION: u32 = 0x64;
+#[cfg(test)]
 const GM_SECTION_MAN: u32 = 0x78;
+#[cfg(test)]
 const GM_INPUT_SYNC: u32 = 0x7c;
+#[cfg(test)]
 const GM_VIEW_MAN: u32 = 0x84;
+#[cfg(test)]
 const GM_INSTANCES: u32 = 0x88;
+#[cfg(test)]
 const GM_OCCLUSION: u32 = 0x8c;
+#[cfg(test)]
 const GM_LIGHTS: u32 = 0x90;
+#[cfg(test)]
 const GM_LOAD_INDICATOR: u32 = 0x94;
+#[cfg(test)]
 const GM_STREAM_PAUSE: u32 = 0x98;
+#[cfg(test)]
 const GM_MENU_SYS: u32 = 0xa4;
+#[cfg(test)]
 const GM_BIG_FILE: u32 = 0xa8;
+#[cfg(test)]
 const GM_MENU_FONT: u32 = 0x220;
 
 /// `GameModule` overlay-state fields.
+#[cfg(test)]
 const GM_OVERLAY_STATE: u32 = 0x204;
+#[cfg(test)]
 const GM_PENDING_OVERLAY: u32 = 0x208;
+#[cfg(test)]
 const GM_OVERLAY_ID: u32 = 0x20c;
 
 /// `AI` rider array.
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x28;
 
 /// `PS2GraphicsMan` vtable and slots.
@@ -418,7 +452,7 @@ pub fn game_module_enter(c: &mut Cpu, this: u32) -> R<u64> {
     let locale = lw(c, app.wrapping_add(APP_FELOCALE));
     gcall(c, FELOCALE_UNLOAD_TABLES, [locale])?;
 
-    let load_indicator = lw(c, this.wrapping_add(GM_LOAD_INDICATOR));
+    let load_indicator = c.read_object::<GameModule, _>(this, |g| g.load_indicator);
     wr32(c, gp_minus(c, GP_ENTER_CLEAR), 0);
     gcall(c, LOAD_INDICATOR_INIT, [load_indicator])?;
 
@@ -441,7 +475,7 @@ pub fn game_module_enter(c: &mut Cpu, this: u32) -> R<u64> {
 
     let graphics = lw(c, gp_minus(c, GP_RENDERER));
     gcall(c, GRAPHICS_MAN_SNAPSHOT_TEXTURES, [graphics])?;
-    let world = lw(c, this.wrapping_add(GM_WORLD));
+    let world = c.read_object::<GameModule, _>(this, |g| g.world);
     gcall(c, WORLD_ON_GAME_ENTER, [world])?;
     let trigger_man = lw(c, gp_at(c, GP_WORLD_TRIGGER_MAN));
     gcall(c, WORLD_TRIGGER_MAN_RESET, [trigger_man])?;
@@ -481,8 +515,8 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
         // My stats: METRIX_STATS..METRIX_STATS_END from the selected rider's metrix.
         let app = lw(c, gp_minus(c, GP_APP));
         let game = lw(c, app.wrapping_add(APP_GAME));
-        let ai = lw(c, game.wrapping_add(GM_AI));
-        let rider = lw(c, ai.wrapping_add(AI_RIDERS + mine_offset));
+        let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let rider = c.read_object::<Ai, _>(ai, |a| a.riders[(mine_offset / 4) as usize]);
         let metrix = lw(c, rider.wrapping_add(RIDER_METRIX));
         let mut src = metrix.wrapping_add(METRIX_STATS);
         let end = metrix.wrapping_add(METRIX_STATS_END);
@@ -497,8 +531,8 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
         // Opponent stats: the other rider's block at NETWORK_OPT + 0x3dc.
         let app = lw(c, gp_minus(c, GP_APP));
         let game = lw(c, app.wrapping_add(APP_GAME));
-        let ai = lw(c, game.wrapping_add(GM_AI));
-        let rider = lw(c, ai.wrapping_add(AI_RIDERS + side_offset));
+        let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let rider = c.read_object::<Ai, _>(ai, |a| a.riders[(side_offset / 4) as usize]);
         let metrix = lw(c, rider.wrapping_add(RIDER_METRIX));
         let mut src = metrix.wrapping_add(METRIX_STATS);
         let end = metrix.wrapping_add(METRIX_STATS_END);
@@ -526,39 +560,39 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     let script_engine = lw(c, gp_minus(c, GP_SCRIPT_ENGINE));
     gcall(c, SCRIPT_ENGINE_STOP_ALL, [script_engine])?;
 
-    let ui = lw(c, this.wrapping_add(GM_UI));
+    let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     if ui != 0 {
         gcall(c, UI_ENGINE_DTOR, [ui, 3])?;
     }
-    let input_sync = lw(c, this.wrapping_add(GM_INPUT_SYNC));
+    let input_sync = c.read_object::<GameModule, _>(this, |g| g.input_sync);
     if input_sync != 0 {
         gcall(c, INPUT_SYNC_DTOR, [input_sync, 3])?;
     }
 
-    let cutscene = lw(c, this.wrapping_add(GM_CUTSCENE_TRANSITION));
+    let cutscene = c.read_object::<GameModule, _>(this, |g| g.cut_scene_transition_man);
     gcall(c, CUTSCENE_TRANSITION_MAN_FORCE_OFF, [cutscene])?;
-    let surf_props = lw(c, this.wrapping_add(GM_SURF_PROPS));
+    let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
     gcall(c, SURF_PROP_CACHE_PURGE, [surf_props])?;
-    let surf_props = lw(c, this.wrapping_add(GM_SURF_PROPS));
+    let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
     gcall(c, BUILTIN_DELETE, [surf_props])?;
 
-    let skybox = lw(c, this.wrapping_add(GM_SKYBOX));
+    let skybox = c.read_object::<GameModule, _>(this, |g| g.sky_box);
     if skybox != 0 {
         vdelete(c, skybox, 0x0c)?;
     }
-    let fog = lw(c, this.wrapping_add(GM_FOG));
+    let fog = c.read_object::<GameModule, _>(this, |g| g.fog_man);
     if fog != 0 {
         vdelete(c, fog, 0x04)?;
     }
-    let lens = lw(c, this.wrapping_add(GM_LENS));
+    let lens = c.read_object::<GameModule, _>(this, |g| g.lens_fx_man);
     if lens != 0 {
         vdelete(c, lens, 0x649c)?;
     }
 
     gcall(c, PATH_DATA_FREE, [PATH_DATA])?;
-    let nash = lw(c, this.wrapping_add(GM_NASH));
+    let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     gcall(c, NASH_DESTROY_FWD_DIFF, [nash])?;
-    let menu = lw(c, this.wrapping_add(GM_MENU_SYS));
+    let menu = c.read_object::<GameModule, _>(this, |g| g.menu_sys);
     if menu != 0 {
         gcall(c, MENU_SYS_DTOR, [menu, 3])?;
     }
@@ -566,82 +600,82 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     gcall(c, PROCESS_LIST_MERGE_PENDING, [process_list, 1])?;
     gcall(c, PROCESS_LIST_SHUTDOWN, [process_list])?;
 
-    let script_man = lw(c, this.wrapping_add(GM_SCRIPT_MAN));
+    let script_man = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
     if script_man != 0 {
         vdelete(c, script_man, 0x494)?;
     }
-    let crowd_2d = lw(c, this.wrapping_add(GM_CROWD_2D));
+    let crowd_2d = c.read_object::<GameModule, _>(this, |g| g.crowd_man_2d);
     if crowd_2d != 0 {
         gcall(c, CROWD_MAN_2D_DTOR, [crowd_2d, 3])?;
     }
-    let crowd_3d = lw(c, this.wrapping_add(GM_CROWD_3D));
+    let crowd_3d = c.read_object::<GameModule, _>(this, |g| g.crowd_man_3d);
     if crowd_3d != 0 {
         gcall(c, CROWD_MAN_3D_DTOR, [crowd_3d, 3])?;
     }
-    let multi_particle = lw(c, this.wrapping_add(GM_MULTI_PARTICLE));
+    let multi_particle = c.read_object::<GameModule, _>(this, |g| g.multi_particle_man);
     if multi_particle != 0 {
         gcall(c, MULTI_PARTICLE_MAN_DTOR, [multi_particle, 3])?;
     }
-    let playback = lw(c, this.wrapping_add(GM_PLAYBACK));
+    let playback = c.read_object::<GameModule, _>(this, |g| g.playback_man);
     if playback != 0 {
         gcall(c, PLAYBACK_MAN_DTOR, [playback, 3])?;
     }
-    let instances = lw(c, this.wrapping_add(GM_INSTANCES));
+    let instances = c.read_object::<GameModule, _>(this, |g| g.instance_man);
     if instances != 0 {
         gcall(c, INSTANCES_MAN_DTOR, [instances, 3])?;
     }
 
     gcall(c, CAMERA_TRIGGER_MAN_PURGE, [CAMERA_TRIGGER_MAN])?;
     gcall(c, WORLD_PAINTER_FREE_VIEW_QUERIES, [])?;
-    let view_man = lw(c, this.wrapping_add(GM_VIEW_MAN));
+    let view_man = c.read_object::<GameModule, _>(this, |g| g.view_man);
     if view_man != 0 {
         gcall(c, GAME_VIEW_MAN_DTOR, [view_man, 3])?;
     }
-    let ai = lw(c, this.wrapping_add(GM_AI));
+    let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
     if ai != 0 {
         vdelete(c, ai, 0xcc)?;
     }
-    let replay = lw(c, this.wrapping_add(GM_REPLAY));
+    let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
     if replay != 0 {
         gcall(c, REPLAY_DTOR, [replay, 3])?;
     }
-    let stream_pause = lw(c, this.wrapping_add(GM_STREAM_PAUSE));
+    let stream_pause = c.read_object::<GameModule, _>(this, |g| g.stream_pause);
     if stream_pause != 0 {
         vdelete(c, stream_pause, 0x00)?;
     }
 
-    let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+    let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
     if section_man != 0 {
         gcall(c, SECTION_MAN_DTOR, [section_man, 3])?;
     }
-    let fx_loader = lw(c, this.wrapping_add(GM_FX_LOADER));
+    let fx_loader = c.read_object::<GameModule, _>(this, |g| g.fx_loader);
     if fx_loader != 0 {
         gcall(c, FX_LOADER_DTOR, [fx_loader, 3])?;
     }
-    let lights = lw(c, this.wrapping_add(GM_LIGHTS));
+    let lights = c.read_object::<GameModule, _>(this, |g| g.world_light_man);
     if lights != 0 {
         gcall(c, WORLD_LIGHT_MAN_DTOR, [lights, 3])?;
     }
-    let world = lw(c, this.wrapping_add(GM_WORLD));
+    let world = c.read_object::<GameModule, _>(this, |g| g.world);
     if world != 0 {
         gcall(c, WORLD_DTOR, [world, 3])?;
     }
-    let occlusion = lw(c, this.wrapping_add(GM_OCCLUSION));
+    let occlusion = c.read_object::<GameModule, _>(this, |g| g.occlusion_man);
     if occlusion != 0 {
         gcall(c, OCCLUSION_MAN_DTOR, [occlusion, 3])?;
     }
-    let big_file = lw(c, this.wrapping_add(GM_BIG_FILE));
+    let big_file = c.read_object::<GameModule, _>(this, |g| g.track_big_file);
     if big_file != 0 {
         gcall(c, BIG_FILE_DTOR, [big_file, 3])?;
     }
 
-    let load_indicator = lw(c, this.wrapping_add(GM_LOAD_INDICATOR));
+    let load_indicator = c.read_object::<GameModule, _>(this, |g| g.load_indicator);
     gcall(c, BUILTIN_DELETE, [load_indicator])?;
-    let font = lw(c, this.wrapping_add(GM_DEBUG_FONT));
+    let font = c.read_object::<GameModule, _>(this, |g| g.debug_font);
     if font != 0 {
         gcall(c, FONT_DTOR, [font, 3])?;
     }
-    let nash = lw(c, this.wrapping_add(GM_NASH));
+    let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     if nash != 0 {
         // The old empty destructor loop over the 8 Nash entries (address compare only).
         let mut v = nash.wrapping_add(0xa0);
@@ -664,7 +698,7 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     }
 
     renderer_call(c, RENDERER_SLOT_388, &[])?;
-    let menu_font = lw(c, this.wrapping_add(GM_MENU_FONT));
+    let menu_font = c.read_object::<GameModule, _>(this, |g| g.box_texture_id) as u32;
     renderer_call(c, RENDERER_SLOT_190, &[menu_font])?;
     let graphics = lw(c, gp_minus(c, GP_RENDERER));
     gcall(c, GRAPHICS_MAN_FREE_TEXTURES, [graphics])?;
@@ -672,7 +706,7 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
 
     let app = lw(c, gp_minus(c, GP_APP));
     wr32(c, app.wrapping_add(APP_GAME), 0);
-    let sound = lw(c, this.wrapping_add(GM_WORLD_SOUND));
+    let sound = c.read_object::<GameModule, _>(this, |g| g.world_sound);
     if sound != 0 {
         gcall(c, WORLD_SOUND_DTOR, [sound, 3])?;
     }
@@ -701,15 +735,15 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
 /// Returns the old body's live `v0` (0 when there was no overlay to cancel, else the callee's
 /// whole 64-bit answer).
 pub fn game_module_cancel_overlay_state(c: &mut Cpu, game: u32) -> R<u64> {
-    let pending = lw(c, game.wrapping_add(GM_PENDING_OVERLAY));
+    let pending = c.read_object::<GameModule, _>(game, |g| g.pending_preload_state_id) as u32;
     if pending != 0 {
-        wr32(c, game.wrapping_add(GM_PENDING_OVERLAY), 0);
+        c.object::<GameModule>(game).pending_preload_state_id = 0;
     }
-    let overlay_id = lw(c, game.wrapping_add(GM_OVERLAY_ID));
+    let overlay_id = c.read_object::<GameModule, _>(game, |g| g.preload_state_id) as u32;
     if overlay_id == 0 {
         return Ok(0);
     }
-    let obj = lw(c, game.wrapping_add(GM_OVERLAY_STATE));
+    let obj = c.read_object::<GameModule, _>(game, |g| g.preloading_state);
     let vt = lw(c, obj.wrapping_add(0x0c));
     let delta = c.lh(vt.wrapping_add(0x20)) as u32;
     let target = lw(c, vt.wrapping_add(0x24));
@@ -718,8 +752,8 @@ pub fn game_module_cancel_overlay_state(c: &mut Cpu, game: u32) -> R<u64> {
         target,
         [sx(obj.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
     )?;
-    wr32(c, game.wrapping_add(GM_OVERLAY_STATE), 0);
-    wr32(c, game.wrapping_add(GM_OVERLAY_ID), 0);
+    c.object::<GameModule>(game).preloading_state = 0;
+    c.object::<GameModule>(game).preload_state_id = 0;
     Ok(ret)
 }
 
@@ -792,34 +826,34 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
 
     // Mount `<name>.big`.
     let path = bx::bx_string_op_plus_str_cstr_value(c, name, sx(STR_BIG_EXT))?;
-    let big_file = lw(c, this.wrapping_add(GM_BIG_FILE));
+    let big_file = c.read_object::<GameModule, _>(this, |g| g.track_big_file);
     gcall(c, BIG_FILE_OPEN, [big_file, path, 0])?;
     bx::bx_string_dtor_value(c, path)?;
 
     // The world, sky box, section manager, surface-property cache, world sound, forward-diff.
-    let world = lw(c, this.wrapping_add(GM_WORLD));
-    let nash = lw(c, this.wrapping_add(GM_NASH));
+    let world = c.read_object::<GameModule, _>(this, |g| g.world);
+    let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     gcall(c, WORLD_LOAD, [world, name, nash])?;
     let sky = alloc(c, 0x18, STR_SKY_BOX)?;
     let sky = gcall(c, SKY_BOX_CTOR, [sky])?;
-    wr32(c, this.wrapping_add(GM_SKYBOX), sky);
+    c.object::<GameModule>(this).sky_box = sky;
     let section_man = alloc(c, 0x1d4, TAG_SECTION_MAN)?;
     let section_man = gcall(c, SECTION_MAN_CTOR, [section_man, this])?;
-    wr32(c, this.wrapping_add(GM_SECTION_MAN), section_man);
+    c.object::<GameModule>(this).section_man = section_man;
     let surf_props = alloc(c, 0xd10, TAG_SURF_PROPS)?;
-    wr32(c, this.wrapping_add(GM_SURF_PROPS), surf_props);
-    let surf_props = lw(c, this.wrapping_add(GM_SURF_PROPS));
+    c.object::<GameModule>(this).surf_prop_cache = surf_props;
+    let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
     gcall(c, SURF_PROP_CACHE_INIT_DEFAULTS, [surf_props])?;
     let world_sound = alloc(c, 0x250, TAG_WORLD_SOUND)?;
     let world_sound = gcall(c, WORLD_SOUND_CTOR, [world_sound, 0])?;
-    wr32(c, this.wrapping_add(GM_WORLD_SOUND), world_sound);
-    let nash = lw(c, this.wrapping_add(GM_NASH));
+    c.object::<GameModule>(this).world_sound = world_sound;
+    let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     gcall(c, NASH_CREATE_FWD_DIFF, [nash])?;
 
     // `dir` = "data/worlds/<location>" again (the section loads from it); the world is flagged
     // as loading while it is.
     let mut dir = lw(c, gp_at(c, GP_EMPTY_STRING));
-    let world = lw(c, this.wrapping_add(GM_WORLD));
+    let world = c.read_object::<GameModule, _>(this, |g| g.world);
     let world_data = lw(c, world);
     wr32(c, world_data.wrapping_add(WORLD_DATA_LOADING), 0);
     dir = assign_world_path(c, iface, RECORD_NAME_SHORT, dir)?;
@@ -827,13 +861,13 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     // Request the race's first section and wait for it.
     let record = gcall(c, BE_RACE_RECORD, [iface])?;
     let section_id = lw(c, record);
-    let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+    let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
     gcall(c, SECTION_MAN_LOAD_SECTION, [section_man, section_id, 0])?;
-    let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+    let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
     wr32(c, section_man.wrapping_add(SECTION_MAN_FLAG_1A4), 1);
     let mut round = 0u32;
     loop {
-        let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+        let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
         let loaded = call_full(
             c,
             SECTION_MAN_IS_LOADED,
@@ -842,14 +876,14 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
         if loaded != 0 {
             break;
         }
-        let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+        let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
         gcall(c, SECTION_MAN_UPDATE, [section_man])?;
-        let world = lw(c, this.wrapping_add(GM_WORLD));
+        let world = c.read_object::<GameModule, _>(this, |g| g.world);
         gcall(c, WORLD_UPDATE, [world])?;
         gcall(c, EA_THREAD_YIELD, [0])?;
         wait_round(c, &mut round)?;
     }
-    let world = lw(c, this.wrapping_add(GM_WORLD));
+    let world = c.read_object::<GameModule, _>(this, |g| g.world);
     let world_data = lw(c, world);
     wr32(c, world_data.wrapping_add(WORLD_DATA_LOADING), 1);
 
@@ -868,9 +902,9 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     let fog = alloc(c, 0x3010, TAG_FOG)?;
     gcall(c, FOG_PARTICLE_MAN_CTOR, [fog])?;
     wr32(c, fog.wrapping_add(4), FOG_VTABLE);
-    wr32(c, this.wrapping_add(GM_FOG), fog);
+    c.object::<GameModule>(this).fog_man = fog;
     let lens = gcall(c, LENS_FX_MAN_CONSTRUCT, [])?;
-    wr32(c, this.wrapping_add(GM_LENS), lens);
+    c.object::<GameModule>(this).lens_fx_man = lens;
     gcall(c, VIEW_QUERIES_CREATE, [])?;
     bx::bx_string_dtor_value(c, dir)?;
     bx::bx_string_dtor_value(c, name)?;

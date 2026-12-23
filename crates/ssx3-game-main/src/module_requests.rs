@@ -10,16 +10,14 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 /// `void GameModule_ProcessStateChange(GameModule* module)`.
 const PROCESS_STATE_CHANGE: u32 = 0x0023_0f40;
 
 /// The overlay state that is showing, and the one that is to follow it.
-const GM_OVERLAY_STATE: u32 = 0x204;
-const GM_PENDING_OVERLAY: u32 = 0x208;
-/// The requested game state and its parameter.
-const GM_NEXT_STATE: u32 = 0x210;
-const GM_NEXT_PARAMETER: u32 = 0x21c;
+/// (`GameModule::preloading_state`, `GameModule::pending_preload_state_id`; the requested game
+/// state and its parameter are `pending_state_id` and `pending_state_startup`.)
 /// An overlay state's method table, and the entry of its `IsDone` in there: the offset to add to
 /// the object (16 bits), then the function.
 const STATE_METHODS: u32 = 0xc;
@@ -43,9 +41,14 @@ fn with_stack<T>(
 /// (0x231250): note the state to change to, and change to it at once when `now` is set. The change
 /// gets the four argument registers as they are, so they must still hold the arguments.
 fn request_state(c: &mut Cpu, module: Addr, state: u32, parameter: u32, now: bool) -> Flow {
-    module.off(GM_NEXT_STATE).write_u32(c, state);
-    module.off(GM_NEXT_PARAMETER).write_u32(c, parameter);
+    {
+        let m = c.object::<GameModule>(module.0);
+        m.pending_state_id = state as i32;
+        m.pending_state_startup = parameter as i32;
+    }
     if now {
+        // The state change is register-level and reads the module's block.
+        c.release_object(module.0);
         with_stack(c, |c| call_ptr(c, PROCESS_STATE_CHANGE, JOB_RA))?;
     }
     Ok(())
@@ -55,10 +58,12 @@ fn request_state(c: &mut Cpu, module: Addr, state: u32, parameter: u32, now: boo
 /// overlay state is to follow, true when none is showing, else whatever the state itself answers,
 /// as a whole register.
 fn is_overlay_state_done(c: &mut Cpu, module: Addr) -> Result<u64, Unwound> {
-    if module.off(GM_PENDING_OVERLAY).read_u32(c) != 0 {
+    let (pending, state) = c.read_object::<GameModule, _>(module.0, |m| {
+        (m.pending_preload_state_id, m.preloading_state)
+    });
+    if pending != 0 {
         return Ok(0);
     }
-    let state = module.off(GM_OVERLAY_STATE).read_u32(c);
     if state == 0 {
         return Ok(1);
     }
@@ -68,6 +73,7 @@ fn is_overlay_state_done(c: &mut Cpu, module: Addr) -> Result<u64, Unwound> {
     c.g[A0][0] = sx(this);
     c.g[A1][0] = sx(state);
     c.g[V0][0] = sx(method);
+    c.release_object(module.0);
     with_stack(c, |c| call_ptr(c, method, JOB_RA))?;
     Ok(c.g[V0][0])
 }
@@ -132,7 +138,8 @@ mod tests {
 
     /// The request, which is stored before the change.
     fn probe(c: &mut Cpu, _: u32) -> [u32; 2] {
-        [GM_NEXT_STATE, GM_NEXT_PARAMETER].map(|field| c.bus.read32(MODULE + field))
+        c.flush_objects();
+        [0x210, 0x21c].map(|field| c.bus.read32(MODULE + field))
     }
 
     /// Keep the whole `v0`, `sp` and `pc` a function ends with, returned or unwound.
@@ -288,9 +295,9 @@ mod tests {
             fill(c, r, STATE, 8);
             fill(c, r, METHODS + 0x30, 0x10);
             let next = pick(r, &[0, 0, 0, 1, 0x8000_0000]);
-            c.bus.write32(MODULE + GM_PENDING_OVERLAY, next);
+            c.bus.write32(MODULE + 0x208, next);
             let state = pick(r, &[0, STATE, STATE, STATE]);
-            c.bus.write32(MODULE + GM_OVERLAY_STATE, state);
+            c.bus.write32(MODULE + 0x204, state);
             c.bus.write32(STATE + STATE_METHODS, METHODS);
             let offset = pick(r, &[0, 0x10, 0xfff0, 0x8000, 0x7ff0]);
             c.bus.write16(METHODS + IS_DONE, offset);
@@ -320,8 +327,8 @@ mod tests {
                 assert_eq!(method, if reset { RESET_DONE } else { STATE_DONE });
                 fill(c, r, MODULE + 0x200, 0x10);
                 fill(c, r, STATE, 8);
-                c.bus.write32(MODULE + GM_PENDING_OVERLAY, 0);
-                c.bus.write32(MODULE + GM_OVERLAY_STATE, STATE);
+                c.bus.write32(MODULE + 0x208, 0);
+                c.bus.write32(MODULE + 0x204, STATE);
                 c.bus.write32(STATE + STATE_METHODS, table);
                 let step = pick(r, &[5, 5, 0, 4, 0x8000_0005]);
                 c.bus.write32(STATE + 0x10, step);

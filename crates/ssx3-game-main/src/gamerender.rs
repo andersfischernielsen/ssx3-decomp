@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,9 +74,6 @@ const GP_PAUSE_STACK: i32 = -0x69c;
 
 /// `App`/`Game` chain offsets.
 const APP_GAME: u32 = 0x84;
-const GAME_STATE: u32 = 0x214;
-const GAME_REPLAY: u32 = 0x28;
-const GAME_WORLD: u32 = 0x10;
 
 /// `PS2GraphicsMan::GetScreenWidth/Height` vtable slots.
 const DISPLAY_VT: u32 = 0x10d8;
@@ -97,9 +95,6 @@ const RECT_H: u32 = 0x0c;
 
 /// `GameCamera` fields.
 const CAM_VTABLE: u32 = 0x90;
-const CAM_CONTROLLER: u32 = 0xa0;
-const CAM_VIEW_INDEX: u32 = 0xb0;
-const CAM_FAR_CLIP: u32 = 0x14;
 const CAM_VSLOT_INIT: u32 = 0x10;
 /// Controller vtable pointer and its `snapCurrent` slot (`delta` at +0x20, `fn` at +0x24).
 const CONTROLLER_VTABLE: u32 = 0x14;
@@ -111,16 +106,6 @@ const STATE_WORD_4: u32 = 0x04;
 const STATE_VTABLE: u32 = 0x0c;
 
 const GM_VTABLE: u32 = 0x00;
-const GM_RACE_MAN: u32 = 0x0c;
-const GM_DEBUG_FONT: u32 = 0x24;
-const GM_UI: u32 = 0x48;
-const GM_INPUT_SYNC: u32 = 0x7c;
-const GM_VIEWS: u32 = 0x84;
-
-const GM_TRANSITION_0: u32 = 0x5c;
-const GM_TRANSITION_1: u32 = 0x60;
-const GM_SPLASH_0: u32 = 0x68;
-const GM_SPLASH_1: u32 = 0x6c;
 
 const GM_STATE_PRE_RACE_LOAD: u32 = 0xb0;
 const GM_STATE_PRE_RACE_MENU: u32 = 0xd0;
@@ -138,9 +123,6 @@ const GM_STATE_RESTART_RACE: u32 = 0x19c;
 const GM_STATE_EVENT_SELECT: u32 = 0x1b8;
 const GM_STATE_WARP_TO_EVENT: u32 = 0x1dc;
 const GM_STATE_REPLAY: u32 = 0x1ec;
-
-const GM_PAUSE_OWNER: u32 = 0x228;
-const GM_CONTROLLER_UNPLUGGED: u32 = 0x224;
 
 /// The vtables written by the constructor.
 const GAME_VTABLE: u32 = 0x0047_d110;
@@ -270,7 +252,7 @@ pub fn game_view_man_reset_cameras(c: &mut Cpu, this: u32) -> R<()> {
         loop {
             i = i.wrapping_add(1);
             slot = slot.wrapping_add(4);
-            let controller = c.lw(cam.wrapping_add(CAM_CONTROLLER)) as u32;
+            let controller = c.read_object::<GameCamera, _>(cam, |g| g.controller);
             let vt = c.lw(controller.wrapping_add(CONTROLLER_VTABLE)) as u32;
             call_virtual(c, vt, CONTROLLER_SNAP_SLOT, controller, &[])?;
             let count_now = c.lw(this.wrapping_add(GVM_VIEWS));
@@ -323,11 +305,11 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
     let app = read_gp32(c, GP_APP);
     let game = c.lw(app.wrapping_add(APP_GAME)) as u32;
     let stored = c.lw(this.wrapping_add(GVM_MODE));
-    let mode = c.lw(game.wrapping_add(GAME_STATE));
+    let mode = sx(c.read_object::<GameModule, _>(game, |g| g.current_state_id) as u32);
     if stored == mode {
         return Ok(());
     }
-    let replay_ptr = c.lw(game.wrapping_add(GAME_REPLAY)) as u32;
+    let replay_ptr = c.read_object::<GameModule, _>(game, |g| g.replay);
     let replay = c.lw(replay_ptr);
     let busy = replay != 0 && (replay as i64) < 10;
     if busy {
@@ -364,9 +346,9 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
         c.sw(this.wrapping_add(GVM_RECT_0 + RECT_H), height.0 as u64);
         c.sw(this.wrapping_add(GVM_RECT_1 + RECT_X), half.0 as u64);
         c.sw(this.wrapping_add(GVM_RECT_1 + RECT_Y), 0);
-        c.sw(cam0.wrapping_add(CAM_FAR_CLIP), far.0 as u64);
+        c.object::<GameCamera>(cam0).max_far = far.0;
         let cam1 = c.lw(this.wrapping_add(GVM_CAMS + 4)) as u32;
-        c.sw(cam1.wrapping_add(CAM_FAR_CLIP), far.0 as u64);
+        c.object::<GameCamera>(cam1).max_far = far.0;
     } else {
         let cam0 = c.lw(this.wrapping_add(GVM_CAMS)) as u32;
         let far = FpuF32(read_gp_bits(c, GP_FAR_ONE_VIEW));
@@ -376,27 +358,27 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
         c.sw(this.wrapping_add(GVM_CURRENT_VIEW), 0);
         c.sw(this.wrapping_add(GVM_RECT_0 + RECT_X), 0);
         c.sw(this.wrapping_add(GVM_RECT_0 + RECT_Y), 0);
-        c.sw(cam0.wrapping_add(CAM_FAR_CLIP), far.0 as u64);
+        c.object::<GameCamera>(cam0).max_far = far.0;
     }
 
     let views = c.lw(this.wrapping_add(GVM_VIEWS));
     let app2 = read_gp32(c, GP_APP);
     if views != 1 {
         let game = c.lw(app2.wrapping_add(APP_GAME)) as u32;
-        let slots = c.lw(game.wrapping_add(GAME_WORLD)) as u32;
+        let slots = c.read_object::<GameModule, _>(game, |g| g.world);
         let table = c.lw(slots) as u32;
         c.sw(table.wrapping_add(0x250), 0);
         let game2 = c.lw(app2.wrapping_add(APP_GAME)) as u32;
-        let slots2 = c.lw(game2.wrapping_add(GAME_WORLD)) as u32;
+        let slots2 = c.read_object::<GameModule, _>(game2, |g| g.world);
         let table2 = c.lw(slots2) as u32;
         c.sw(table2.wrapping_add(0x2a0), 0);
     } else {
         let cam1 = c.lw(this.wrapping_add(GVM_CAMS + 4)) as u32;
         let app3 = read_gp32(c, GP_APP);
-        let index = c.lw(cam1.wrapping_add(CAM_VIEW_INDEX)) as u32;
+        let index = c.read_object::<GameCamera, _>(cam1, |g| g.stream_focus_id) as u32;
         let game = c.lw(app3.wrapping_add(APP_GAME)) as u32;
         let offset = index.wrapping_mul(0x50);
-        let slots = c.lw(game.wrapping_add(GAME_WORLD)) as u32;
+        let slots = c.read_object::<GameModule, _>(game, |g| g.world);
         let table = c.lw(slots) as u32;
         let target = table.wrapping_add(offset).wrapping_add(0x250);
         c.sw(target, 0);
@@ -501,14 +483,20 @@ pub fn game_module_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
 
     call_full(c, FADE_SCREEN_CTOR, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(GM_RACE_MAN), 0);
-    c.sw(this.wrapping_add(GM_DEBUG_FONT), 0);
+    {
+        let m = c.object::<GameModule>(this);
+        m.ai = 0;
+        m.debug_font = 0;
+    }
     c.sw(this.wrapping_add(GM_VTABLE), GAME_VTABLE as u64);
-    c.sw(this.wrapping_add(GM_UI), 0);
-    c.sw(this.wrapping_add(GM_INPUT_SYNC), 0);
+    {
+        let m = c.object::<GameModule>(this);
+        m.ui_engine = 0;
+        m.input_sync = 0;
+    }
     c.sw(gp.wrapping_add(GP_PAUSE_STACK as u32), 0);
     call_full(c, PAUSE_STATE_SET, [0, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(GM_VIEWS), 0);
+    c.object::<GameModule>(this).view_man = 0;
 
     call_full(
         c,
@@ -601,19 +589,17 @@ pub fn game_module_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         10,
     );
     init_game_state(c, gp, this, GM_STATE_REPLAY, REPLAY_VTABLE, 4);
-    c.sw(this.wrapping_add(GM_PAUSE_OWNER), 0xffff_ffff);
-    c.sw(this.wrapping_add(GM_CONTROLLER_UNPLUGGED), 0);
-
-    let clear = [
-        (GM_TRANSITION_0, GM_SPLASH_0),
-        (GM_TRANSITION_1, GM_SPLASH_1),
-    ];
+    {
+        let m = c.object::<GameModule>(this);
+        m.pause_owner = -1;
+        m.controller_unplugged = 0;
+    }
     let mut a1: u32 = 1;
     let mut i: usize = 0;
     loop {
-        c.sw(this.wrapping_add(clear[i].0), 0);
+        c.object::<GameModule>(this).transition_man[i] = 0;
         a1 = a1.wrapping_sub(1);
-        c.sw(this.wrapping_add(clear[i].1), 0);
+        c.object::<GameModule>(this).splash_manager[i] = 0;
         let more = (sx(a1) as i64) >= 0;
         i += 1;
         if more {
@@ -712,6 +698,14 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// Guest offsets the fixtures write (the code reads them through the typed structs).
+    const CAM_CONTROLLER: u32 = 0xa0;
+    const CAM_VIEW_INDEX: u32 = 0xb0;
+    const CAM_FAR_CLIP: u32 = 0x14;
+    const GAME_STATE: u32 = 0x214;
+    const GAME_REPLAY: u32 = 0x28;
+    const GAME_WORLD: u32 = 0x10;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x3500;

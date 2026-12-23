@@ -25,6 +25,7 @@ use crate::call::{call_ptr, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -35,11 +36,6 @@ const AI_SET_RACE_STATE: u32 = 0x0011_3b10;
 
 // --- Guest data and AI race-manager offsets. ---------------------------------------------------
 
-/// `AIRaceState` fields (`world.md`: `frameCount`, `cpuActive`, `countdownFrames`).
-const AI_FRAME_COUNT: u32 = 0x08;
-const AI_CPU_ACTIVE: u32 = 0x14;
-const AI_COUNTDOWN_FRAMES: u32 = 0x1c;
-
 /// Race state ids passed to `AI_SetRaceState` and the countdown's initial 180 frames (`0xb4`).
 const RACE_STATE_GAME_INIT: u64 = 2;
 const RACE_STATE_FREERIDE: u64 = 5;
@@ -47,11 +43,6 @@ const RACE_STATE_RACE: u64 = 5;
 const COUNTDOWN_INITIAL_FRAMES: u64 = 0xb4;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-#[inline]
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
@@ -104,16 +95,15 @@ pub fn race_state_freeride_update(c: &mut Cpu, state_full: u64) -> R<()> {
 /// `v0` and stores.
 pub fn race_state_countdown_update(c: &mut Cpu, state_full: u64) -> R<Option<u64>> {
     let state = state_full as u32;
-    let value = rd32(c, state.wrapping_add(AI_COUNTDOWN_FRAMES));
-    let count = rd32(c, state.wrapping_add(AI_FRAME_COUNT));
-    if (value as i32) > 0 && !ssx3_game_base::tick::frame60_by_count(c, count) {
+    let (value, count) = c.read_object::<Ai, _>(state, |a| (a.countdown_ticks_left, a.tick));
+    if value > 0 && !ssx3_game_base::tick::frame60_by_count(c, count as u32) {
         return Ok(None);
     }
-    let timer = state.wrapping_add(AI_COUNTDOWN_FRAMES);
-    let remaining = c.lw(timer);
-    let next = sx((remaining as u32).wrapping_sub(1));
-    if (remaining as i64) > 0 {
-        c.sw(timer, next);
+    let remaining = value;
+    let next_value = remaining.wrapping_sub(1);
+    let next = sx(next_value as u32);
+    if remaining > 0 {
+        c.object::<Ai>(state).countdown_ticks_left = next_value;
         Ok(Some(next))
     } else {
         call_full(
@@ -141,7 +131,7 @@ pub fn race_state_game_init_exit() {}
 /// AI's CPU-active flag at `+0x14`.
 pub fn race_state_freeride_enter(c: &mut Cpu, state_full: u64) {
     let state = state_full as u32;
-    c.sw(state.wrapping_add(AI_CPU_ACTIVE), 0);
+    c.object::<Ai>(state).computers_active = 0;
 }
 
 // --- RaceStateFreeride_Exit (0x00113d10). -----------------------------------------------------
@@ -155,10 +145,7 @@ pub fn race_state_freeride_exit() {}
 /// countdown at `+0x1c` to 180 frames (`0xb4`) and leave 180 in `v0`.
 pub fn race_state_countdown_enter(c: &mut Cpu, state_full: u64) -> u64 {
     let state = state_full as u32;
-    c.sw(
-        state.wrapping_add(AI_COUNTDOWN_FRAMES),
-        COUNTDOWN_INITIAL_FRAMES,
-    );
+    c.object::<Ai>(state).countdown_ticks_left = COUNTDOWN_INITIAL_FRAMES as i32;
     COUNTDOWN_INITIAL_FRAMES
 }
 
@@ -168,7 +155,7 @@ pub fn race_state_countdown_enter(c: &mut Cpu, state_full: u64) -> u64 {
 /// countdown at `+0x1c`.
 pub fn race_state_countdown_exit(c: &mut Cpu, state_full: u64) {
     let state = state_full as u32;
-    c.sw(state.wrapping_add(AI_COUNTDOWN_FRAMES), 0);
+    c.object::<Ai>(state).countdown_ticks_left = 0;
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -297,6 +284,10 @@ mod tests {
     use crate::difftest::{fill, Rng, DATA};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
+
+    /// `Ai` field offsets the fixtures write as guest bytes.
+    const AI_FRAME_COUNT: u32 = 0x08;
+    const AI_COUNTDOWN_FRAMES: u32 = 0x1c;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x35a0;
@@ -484,8 +475,8 @@ mod tests {
     fn countdown_tick(c: &mut Cpu, state: u32) {
         let r = race_state_countdown_update(c, state as u64);
         assert!(r.is_ok());
-        let count = c.bus.read32(state + AI_FRAME_COUNT);
-        c.bus.write32(state + AI_FRAME_COUNT, count.wrapping_add(1));
+        let a = c.object::<Ai>(state);
+        a.tick = a.tick.wrapping_add(1);
     }
 
     /// 180 frames take 3 s at 60, 120, 144 and 240 Hz: down by 60 each second.
@@ -502,7 +493,7 @@ mod tests {
                     countdown_tick(&mut c, STATE);
                 }
                 assert_eq!(
-                    c.bus.read32(STATE + AI_COUNTDOWN_FRAMES),
+                    c.read_object::<Ai, _>(STATE, |a| a.countdown_ticks_left as u32),
                     180 - 60 * sec,
                     "{hz} Hz, {sec} s"
                 );
@@ -523,14 +514,14 @@ mod tests {
             let mut states = Vec::new();
             for _ in 0..3 * hz {
                 states.push((
-                    live.bus.read32(STATE + AI_COUNTDOWN_FRAMES),
-                    live.bus.read32(STATE + AI_FRAME_COUNT),
+                    live.read_object::<Ai, _>(STATE, |a| a.countdown_ticks_left as u32),
+                    live.read_object::<Ai, _>(STATE, |a| a.tick as u32),
                 ));
                 countdown_tick(&mut live, STATE);
             }
             states.push((
-                live.bus.read32(STATE + AI_COUNTDOWN_FRAMES),
-                live.bus.read32(STATE + AI_FRAME_COUNT),
+                live.read_object::<Ai, _>(STATE, |a| a.countdown_ticks_left as u32),
+                live.read_object::<Ai, _>(STATE, |a| a.tick as u32),
             ));
             for start in [1usize, 2, 3, 5, hz as usize - 1, 2 * hz as usize + 1] {
                 let mut replay = crate::difftest::fresh();
@@ -542,8 +533,8 @@ mod tests {
                 replay.bus.write32(STATE + AI_FRAME_COUNT, states[start].1);
                 for (k, want) in states.iter().enumerate().skip(start) {
                     let got = (
-                        replay.bus.read32(STATE + AI_COUNTDOWN_FRAMES),
-                        replay.bus.read32(STATE + AI_FRAME_COUNT),
+                        replay.read_object::<Ai, _>(STATE, |a| a.countdown_ticks_left as u32),
+                        replay.read_object::<Ai, _>(STATE, |a| a.tick as u32),
                     );
                     assert_eq!(got, *want, "{hz} Hz, restored at tick {start}, tick {k}");
                     if k + 1 < states.len() {

@@ -24,6 +24,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,17 +84,29 @@ const OVERLAY_SET_TITLE_A: u32 = 0x002c_2540;
 // --- GameModule, globals and loader offsets. --------------------------------------------------
 
 /// GameModule fields (`world.md`).
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_RACE_MAN: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_REPLAY: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_SCRIPT_MAN: u32 = 0x30;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_PLAYBACK: u32 = 0x34;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_CROWD2D: u32 = 0x38;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_CROWD3D: u32 = 0x3c;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_MULTIPARTICLE: u32 = 0x40;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_WORLD_SOUND: u32 = 0x4c;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_INPUT_SYNC: u32 = 0x7c;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_VIEWS: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_FRAME_TICKS: u32 = 0xac;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_CUR_STATE_ID: u32 = 0x214;
 
 /// `D_004A2A50` / `D_004A5988` / `D_004A28A4` gp-relative slots.
@@ -179,7 +192,7 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
     let process_list = process_list(c);
 
     let mut run_body = true;
-    let input_sync = c.lw(this.wrapping_add(GM_INPUT_SYNC));
+    let input_sync = sx(c.read_object::<GameModule, _>(this, |g| g.input_sync));
     if input_sync != 0 {
         let ready = call_full(c, INPUT_SYNC_IS_READY, [input_sync, 0, 0, 0, 0, 0, 0, 0])?;
         if ready == 0 {
@@ -188,7 +201,7 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     if run_body {
-        let cur_state = c.lw(this.wrapping_add(GM_CUR_STATE_ID));
+        let cur_state = sx(c.read_object::<GameModule, _>(this, |g| g.current_state_id as u32));
         if cur_state == 3 {
             call_full(
                 c,
@@ -210,10 +223,10 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
 
         let flags = pause_flags(c);
         if flags & PAUSE_FLAG_1 == 0 {
-            let replay = c.lw(this.wrapping_add(GM_REPLAY));
+            let replay = sx(c.read_object::<GameModule, _>(this, |g| g.replay));
             call_full(c, REPLAY_UPDATE_A, [replay, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let replay = c.lw(this.wrapping_add(GM_REPLAY));
+        let replay = sx(c.read_object::<GameModule, _>(this, |g| g.replay));
         let paused = call_full(c, REPLAY_IS_PAUSED, [replay, 0, 0, 0, 0, 0, 0, 0])?;
         if paused == 0 {
             let flags = pause_flags(c);
@@ -233,7 +246,7 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
     let flags = pause_flags(c);
     let mut skip = flags & PAUSE_FLAG_1 != 0;
     if !skip {
-        let replay = c.lw(this.wrapping_add(GM_REPLAY));
+        let replay = sx(c.read_object::<GameModule, _>(this, |g| g.replay));
         let paused = call_full(c, REPLAY_IS_PAUSED, [replay, 0, 0, 0, 0, 0, 0, 0])?;
         if paused != 0 {
             skip = true;
@@ -257,7 +270,7 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
     } else {
         let mut inner_skip = false;
         let mut check_playback = true;
-        let input_sync = c.lw(this.wrapping_add(GM_INPUT_SYNC));
+        let input_sync = sx(c.read_object::<GameModule, _>(this, |g| g.input_sync));
         if input_sync != 0 {
             let applied = call_full(c, INPUT_SYNC_APPLY_INPUT, [input_sync, 0, 0, 0, 0, 0, 0, 0])?;
             if applied == 0 {
@@ -266,7 +279,7 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
             }
         }
         if check_playback {
-            let playback = c.lw(this.wrapping_add(GM_PLAYBACK));
+            let playback = sx(c.read_object::<GameModule, _>(this, |g| g.playback_man));
             let active = call_full(c, PLAYBACK_ACTIVE, [playback, 0, 0, 0, 0, 0, 0, 0])?;
             if active != 0 {
                 inner_skip = true;
@@ -315,7 +328,7 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
                 )?;
             }
 
-            let race_man = c.lw(this.wrapping_add(GM_RACE_MAN));
+            let race_man = sx(c.read_object::<GameModule, _>(this, |g| g.ai));
             let race_man_low = race_man as u32;
             let vt = read32(c, race_man_low.wrapping_add(RACE_MAN_VTABLE));
             let delta = c.lh(vt.wrapping_add(RACE_MAN_UPDATE_SLOT));
@@ -342,13 +355,13 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
                 )?;
             }
 
-            let script_man = c.lw(this.wrapping_add(GM_SCRIPT_MAN));
+            let script_man = sx(c.read_object::<GameModule, _>(this, |g| g.wscript_man));
             call_full(c, SCRIPT_MAN_UPDATE, [script_man, 0, 0, 0, 0, 0, 0, 0])?;
-            let crowd2d = c.lw(this.wrapping_add(GM_CROWD2D));
+            let crowd2d = sx(c.read_object::<GameModule, _>(this, |g| g.crowd_man_2d));
             call_full(c, CROWD2D_UPDATE, [crowd2d, 0, 0, 0, 0, 0, 0, 0])?;
-            let crowd3d = c.lw(this.wrapping_add(GM_CROWD3D));
+            let crowd3d = sx(c.read_object::<GameModule, _>(this, |g| g.crowd_man_3d));
             call_full(c, CROWD3D_UPDATE, [crowd3d, 0, 0, 0, 0, 0, 0, 0])?;
-            let multi_particle = c.lw(this.wrapping_add(GM_MULTIPARTICLE));
+            let multi_particle = sx(c.read_object::<GameModule, _>(this, |g| g.multi_particle_man));
             call_full(
                 c,
                 MULTIPARTICLE_UPDATE,
@@ -368,26 +381,25 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
         [process_list, 4, 0, 0, 0, 0, 0, 0],
     )?;
 
-    let replay = c.lw(this.wrapping_add(GM_REPLAY));
+    let replay = sx(c.read_object::<GameModule, _>(this, |g| g.replay));
     let mode = c.lw(replay as u32) as i64;
     let paused_at_three = mode != 0 && mode < 10 && (mode ^ 3) == 0;
     if !paused_at_three {
-        let views = c.lw(this.wrapping_add(GM_VIEWS));
+        let views = sx(c.read_object::<GameModule, _>(this, |g| g.view_man));
         call_full(c, VIEW_MAN_UPDATE_ALL, [views, 0, 0, 0, 0, 0, 0, 0])?;
     }
 
-    let ticks = c.lw(this.wrapping_add(GM_FRAME_TICKS)) as u32;
-    let ticks = sx(ticks.wrapping_add(1));
-    c.sw(this.wrapping_add(GM_FRAME_TICKS), ticks);
+    let ticks = sx(c.read_object::<GameModule, _>(this, |g| g.update_tick as u32)) as u32;
+    c.object::<GameModule>(this).update_tick = ticks.wrapping_add(1) as i32;
 
-    let views = c.lw(this.wrapping_add(GM_VIEWS));
+    let views = sx(c.read_object::<GameModule, _>(this, |g| g.view_man));
     let count = c.lw((views as u32).wrapping_add(0x10));
     if count != 0 {
-        let mut item_base = c.lw(this.wrapping_add(GM_VIEWS)) as u32;
+        let mut item_base = sx(c.read_object::<GameModule, _>(this, |g| g.view_man)) as u32;
         let mut i: u32 = 0;
         loop {
             let item_addr = item_base.wrapping_add(i.wrapping_shl(2));
-            let world_sound = c.lw(this.wrapping_add(GM_WORLD_SOUND));
+            let world_sound = sx(c.read_object::<GameModule, _>(this, |g| g.world_sound));
             let index = sx(i);
             let next_i = i.wrapping_add(1);
             let item = c.lw(item_addr.wrapping_add(4));
@@ -398,10 +410,10 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
                 [world_sound, view, index, 0, 0, 0, 0, 0],
             )?;
             i = next_i;
-            let views_now = c.lw(this.wrapping_add(GM_VIEWS));
+            let views_now = sx(c.read_object::<GameModule, _>(this, |g| g.view_man));
             let count_now = c.lw((views_now as u32).wrapping_add(0x10));
             if sx(i) < count_now {
-                item_base = c.lw(this.wrapping_add(GM_VIEWS)) as u32;
+                item_base = sx(c.read_object::<GameModule, _>(this, |g| g.view_man)) as u32;
                 if event_due(c) {
                     deliver_event_here(c, SIM_STEP_LOOP_HEAD);
                 }

@@ -35,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -134,16 +135,10 @@ const OBJECT_SIZE: u64 = 0x8;
 const APP_TIMER_PERIOD: u32 = 0x14;
 const APP_GAME: u32 = 0x84;
 const APP_MODE_MAN: u32 = 0xc0;
-const GAME_F78: u32 = 0x78;
-const GAME_F94: u32 = 0x94;
-const GAME_RACE: u32 = 0x0c;
 const SECTION_FIELD: u32 = 0x1bc;
 const RACE_SETTINGS: u32 = 0x0053_5bc8;
 const RACE_SETTINGS_MODE: u32 = 0x48;
 const RACE_SETTINGS_FLAG: u32 = 0x49;
-const STATE_MAN_RACE: u32 = 0x0c;
-const RACE_F14: u32 = 0x14;
-const RACE_NUM_PLAYERS: u32 = 0x7c;
 const MODE_MAN_COUNT: u32 = 0x10;
 const MODE_MAN_F14: u32 = 0x14;
 const MODE_MAN_CHARS: u32 = 0x18;
@@ -180,6 +175,13 @@ const LOCAL_PAD_LOOP_HEAD: u32 = 0x0023_71d0;
 const RESTART_LOOP_HEAD: u32 = 0x0023_5bb0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// Call a register-level `cAI` function: it reads and writes the AI block itself, so the typed
+/// view is written back and dropped first (`regs[0]` is the AI).
+fn call_ai(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    c.release_object(regs[0] as u32);
+    call_full(c, target, regs)
+}
 
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
@@ -615,7 +617,7 @@ pub fn game_state_reset_enter(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         let world = c.lw(gp.wrapping_sub(GP_SSXAPP));
         let game = c.lw((world as u32).wrapping_add(APP_GAME));
-        let section_ptr = c.lw((game as u32).wrapping_add(GAME_F78));
+        let section_ptr = sx(c.read_object::<GameModule, _>(game as u32, |g| g.section_man));
         let section = c.lw((section_ptr as u32).wrapping_add(SECTION_FIELD));
         let delta = sx((section as u32).wrapping_sub(0xe));
         let in_range = (delta as u64) < 3;
@@ -629,8 +631,8 @@ pub fn game_state_reset_enter(c: &mut Cpu, this: u32) -> R<()> {
     }
     if mode == 4 {
         let state_man = c.lw(gp.wrapping_sub(GP_STATE_MANAGER));
-        let race_ptr = c.lw((state_man as u32).wrapping_add(STATE_MAN_RACE));
-        call_full(c, AI_SET_AI_STATE, [race_ptr, 3, 0, 0, 0, 0, 0, 0])?;
+        let race_ptr = sx(c.read_object::<GameModule, _>(state_man as u32, |g| g.ai));
+        call_ai(c, AI_SET_AI_STATE, [race_ptr, 3, 0, 0, 0, 0, 0, 0])?;
     }
     call_full(c, BE_SET_STATE, [0; 8])?;
     let wscript1 = c.lw(gp.wrapping_add(GP_WSCRIPT));
@@ -654,14 +656,10 @@ pub fn game_state_reset_enter(c: &mut Cpu, this: u32) -> R<()> {
     }
     let race_not4 = (mode ^ 4) != 0;
     let world = c.lw(gp.wrapping_sub(GP_SSXAPP));
-    let race_ptr = c.lw((state_man as u32).wrapping_add(STATE_MAN_RACE));
-    wr32(
-        c,
-        (race_ptr as u32).wrapping_add(RACE_F14),
-        race_not4 as u32,
-    );
+    let race_ptr = sx(c.read_object::<GameModule, _>(state_man as u32, |g| g.ai));
+    c.object::<Ai>(race_ptr as u32).computers_active = race_not4 as i32;
     let game = c.lw((world as u32).wrapping_add(APP_GAME));
-    let f94 = c.lw((game as u32).wrapping_add(GAME_F94));
+    let f94 = sx(c.read_object::<GameModule, _>(game as u32, |g| g.load_indicator));
     call_full(c, WORLD_VIEW, [f94, 0, 0, 0, 0, 0, 0, 0])?;
     if flag == 0 {
         let v0 = c.lw(this.wrapping_add(GS_RESET_F14));
@@ -711,6 +709,7 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
     call_full(c, MODE_MAN_RESET, [gm, 0, 0, 0, 0, 0, 0, 0])?;
     let world2 = c.lw(gp.wrapping_sub(GP_SSXAPP));
     let game = c.lw((world2 as u32).wrapping_add(APP_GAME));
+    c.release_object(game as u32);
     call_full(c, GAME_MODULE_RESET_RACE, [game, 0, 0, 0, 0, 0, 0, 0])?;
     let mode = c.lb(RACE_SETTINGS.wrapping_add(RACE_SETTINGS_MODE));
     if mode == 5 {
@@ -729,9 +728,9 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
     }
     let ai_count = c.lw((gm as u32).wrapping_add(MODE_MAN_COUNT));
     let f14 = c.lw((gm as u32).wrapping_add(MODE_MAN_F14));
-    let state_race = c.lw((state_man as u32).wrapping_add(STATE_MAN_RACE));
+    let state_race = sx(c.read_object::<GameModule, _>(state_man as u32, |g| g.ai));
     let n_full = sx((ai_count as u32).wrapping_sub(f14 as u32));
-    let base = c.lw((state_race as u32).wrapping_add(RACE_NUM_PLAYERS)) as u32;
+    let base = c.read_object::<Ai, _>(state_race as u32, |a| a.players_allocated as u32);
     call_full(c, RACE_SET_NUM_AI, [race, n_full, 0, 0, 0, 0, 0, 0])?;
     let vt = c.lw((race as u32).wrapping_add(VTABLE_FIELD));
     let delta = c.lh((vt as u32).wrapping_add(VSLOT_DELTA));
@@ -777,13 +776,13 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
     call_full(c, player_method, [player_this, 0, 0, 0, 0, 0, 0, 0])?;
     let world3 = c.lw(gp.wrapping_sub(GP_SSXAPP));
     let game3 = c.lw((world3 as u32).wrapping_add(APP_GAME));
-    let race3 = c.lw((game3 as u32).wrapping_add(GAME_RACE));
-    call_full(c, RACE_PLAYER_A, [race3, 0, 0, 0, 0, 0, 0, 0])?;
+    let race3 = sx(c.read_object::<GameModule, _>(game3 as u32, |g| g.ai));
+    call_ai(c, RACE_PLAYER_A, [race3, 0, 0, 0, 0, 0, 0, 0])?;
     if (n_full as i64) >= 2 {
         let world4 = c.lw(gp.wrapping_sub(GP_SSXAPP));
         let game4 = c.lw((world4 as u32).wrapping_add(APP_GAME));
-        let race4 = c.lw((game4 as u32).wrapping_add(GAME_RACE));
-        call_full(c, RACE_PLAYER_B, [race4, 0, 0, 0, 0, 0, 0, 0])?;
+        let race4 = sx(c.read_object::<GameModule, _>(game4 as u32, |g| g.ai));
+        call_ai(c, RACE_PLAYER_B, [race4, 0, 0, 0, 0, 0, 0, 0])?;
     }
     wr32(c, this.wrapping_add(GS_RESET_FLAG), 0);
     let mode_again = c.lb(RACE_SETTINGS.wrapping_add(RACE_SETTINGS_MODE));
@@ -806,7 +805,7 @@ pub fn game_state_restart_race_enter(c: &mut Cpu, this: u32) -> R<()> {
     call_full(c, SCRIPT_RESTART_D, [script_prepare, 0, 0, 0, 0, 0, 0, 0])?;
     let world5 = c.lw(gp.wrapping_sub(GP_SSXAPP));
     let game5 = c.lw((world5 as u32).wrapping_add(APP_GAME));
-    let f94 = c.lw((game5 as u32).wrapping_add(GAME_F94));
+    let f94 = sx(c.read_object::<GameModule, _>(game5 as u32, |g| g.load_indicator));
     call_full(c, WORLD_VIEW_3, [f94, 3, 0, 0, 0, 0, 0, 0])?;
     wr32(c, this.wrapping_add(GS_RESET_STATE), 0);
     wr32(c, this.wrapping_add(GS_RESET_F14), 0);
@@ -884,6 +883,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const GAME_F78: u32 = 0x78;
+    const GAME_F94: u32 = 0x94;
+    const GAME_RACE: u32 = 0x0c;
+    const STATE_MAN_RACE: u32 = 0x0c;
+    const RACE_F14: u32 = 0x14;
+    const RACE_NUM_PLAYERS: u32 = 0x7c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};

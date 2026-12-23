@@ -27,6 +27,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,9 +86,11 @@ const SM_READY: u32 = 0x1c0;
 const SM_PENDING_OBJECT: u32 = 0x1cc;
 
 /// `GameModule` fields.
+#[cfg(test)]
 const GM_FOG_MAN: u32 = 0x18;
 const FOG_MAN_VTABLE: u32 = 0x4;
 const FOG_SLOT_RENDER: u32 = 0x10 / 8;
+#[cfg(test)]
 const GM_LENS_FX: u32 = 0x1c;
 /// Lens FX: the "rendering" flag around the render.
 const LENS_FX_RENDERING: u32 = 0x6494;
@@ -674,7 +677,7 @@ pub fn game_module_render_fog_particles(c: &mut Cpu, this: u32, world: u32) -> R
         let count = c.lw(world.wrapping_add(count_off));
         if count != 0 {
             let list = sx(world.wrapping_add(list_off));
-            let manager = c.lw(this.wrapping_add(GM_FOG_MAN)) as u32;
+            let manager = c.read_object::<GameModule, _>(this, |g| g.fog_man);
             gvcall(
                 c,
                 manager,
@@ -684,7 +687,7 @@ pub fn game_module_render_fog_particles(c: &mut Cpu, this: u32, world: u32) -> R
             )?;
         }
     }
-    let manager = c.lw(this.wrapping_add(GM_FOG_MAN)) as u32;
+    let manager = c.read_object::<GameModule, _>(this, |g| g.fog_man);
     gcall(c, FOG_PARTICLE_FINISH, [manager])?;
     Ok(())
 }
@@ -696,14 +699,14 @@ pub fn game_module_render_fog_particles(c: &mut Cpu, this: u32, world: u32) -> R
 /// (kinds 0 and 2), render for `view`, clear the flag and answer the lens FX pointer
 /// (sign-extended 64-bit; on unwind the callee's `v0` is left, as the old body leaves it).
 pub fn game_module_render_lens_flares(c: &mut Cpu, this: u32, world: u32, view: u64) -> R<u64> {
-    let fx = c.lw(this.wrapping_add(GM_LENS_FX));
-    c.sw((fx as u32).wrapping_add(LENS_FX_RENDERING), 1);
-    let fx = c.lw(this.wrapping_add(GM_LENS_FX));
+    let fx = c.read_object::<GameModule, _>(this, |g| g.lens_fx_man);
+    c.sw(fx.wrapping_add(LENS_FX_RENDERING), 1);
+    let fx = sx(c.read_object::<GameModule, _>(this, |g| g.lens_fx_man));
     call_full(c, LENS_CLEAR_SOURCES, [fx, view, 0, 0, 0, 0, 0, 0])?;
     for (count_off, list_off, kind) in WORLD_SOURCES {
         let count = c.lw(world.wrapping_add(count_off));
         if count != 0 {
-            let fx = c.lw(this.wrapping_add(GM_LENS_FX));
+            let fx = sx(c.read_object::<GameModule, _>(this, |g| g.lens_fx_man));
             let list = sx(world.wrapping_add(list_off));
             call_full(
                 c,
@@ -712,11 +715,11 @@ pub fn game_module_render_lens_flares(c: &mut Cpu, this: u32, world: u32, view: 
             )?;
         }
     }
-    let fx = c.lw(this.wrapping_add(GM_LENS_FX));
+    let fx = sx(c.read_object::<GameModule, _>(this, |g| g.lens_fx_man));
     call_full(c, LENS_RENDER, [fx, view, 0, 0, 0, 0, 0, 0])?;
-    let fx = c.lw(this.wrapping_add(GM_LENS_FX));
-    c.sw((fx as u32).wrapping_add(LENS_FX_RENDERING), 0);
-    Ok(fx)
+    let fx = c.read_object::<GameModule, _>(this, |g| g.lens_fx_man);
+    c.sw(fx.wrapping_add(LENS_FX_RENDERING), 0);
+    Ok(sx(fx))
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

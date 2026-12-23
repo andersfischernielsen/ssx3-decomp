@@ -2,6 +2,7 @@
 
 use crate::abi::{arg, ret};
 use ssx3_ee_rt::{funcs::GuestFn, Cpu};
+use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     0x0023_1278,
@@ -9,11 +10,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
     "GameModule_RequestOverlayState",
 )];
 
-const PENDING_OVERLAY: u32 = 0x208;
-
 /// Leave `state` for the module to enter on its next update.
 fn request_overlay_state(c: &mut Cpu, module: u32, state: u32) {
-    c.sw(module.wrapping_add(PENDING_OVERLAY), state as u64);
+    c.object::<GameModule>(module).pending_preload_state_id = state as i32;
 }
 
 fn a_request_overlay_state(c: &mut Cpu) {
@@ -32,6 +31,7 @@ mod tests {
 
     fn journal(c: &mut Cpu) {
         assert_eq!(c.pc, RA);
+        c.flush_objects();
         assert_eq!(c.bus.read32(MODULE + 0x208), c.g[A1][0] as u32);
         c.bus.write64(RESULT, c.g[V0][0]);
         c.bus.write64(RESULT + 8, c.g[SP][0]);

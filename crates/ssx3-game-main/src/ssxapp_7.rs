@@ -43,6 +43,7 @@ use crate::ssxapp_2::{world_to_clip_matrix, GFX_VTABLE, GP_GRAPHICS};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_bx::matrix_math::mat4_inverse_value;
 
 type R<T> = Result<T, Unwound>;
@@ -91,33 +92,13 @@ const GP_WORLD_TRIGGER_MANAGER: u32 = 0x21e4;
 
 // --- The game module (`this`). -----------------------------------------------------------------
 
-const GAME_SCENE: u32 = 0x0c;
-const GAME_SECTION_TABLES: u32 = 0x10;
-const GAME_RENDERER: u32 = 0x14;
-const GAME_MODEL_STATE: u32 = 0x1c;
-const GAME_ROOTS: u32 = 0x20;
-const GAME_HUD: u32 = 0x24;
-const GAME_SCRIPTS: u32 = 0x30;
-const GAME_CROWD_2D: u32 = 0x38;
-const GAME_CROWD_3D: u32 = 0x3c;
-const GAME_EMITTERS: u32 = 0x40;
-const GAME_UI_ENGINE: u32 = 0x48;
-const GAME_VIEWS: u32 = 0x84;
-const GAME_OCCLUSION: u32 = 0x8c;
-const GAME_LOAD_INDICATOR: u32 = 0x94;
-const GAME_LOADER: u32 = 0x98;
-const GAME_VIEWS_READY: u32 = 0x9c;
-const GAME_VIEWS_BECAME_READY: u32 = 0xa0;
-const GAME_MENU: u32 = 0xa4;
-const GAME_AUDIO_TICKS: u32 = 0xac;
 /// The model state's copy of the view count.
 const MODEL_STATE_VIEW_COUNT: u32 = 0x6490;
 /// The loader's vtable: step slot (delta at `+0x10`, function at `+0x14`).
 const LOADER_STEP: u32 = 0x10;
-/// The renderer's vtable pointer (`+0xc`) and the scene's (`+0xcc`); both begin-pass slots at
+/// The renderer's vtable pointer (`+0xc`) and the scene's (`Ai::VTABLE`); both begin-pass slots at
 /// `vt + 0x20`.
 const RENDERER_VTABLE: u32 = 0x0c;
-const SCENE_VTABLE: u32 = 0xcc;
 const BEGIN_PASS_SLOT: u32 = 0x20;
 
 // --- The view manager and cameras. -------------------------------------------------------------
@@ -127,9 +108,6 @@ const VIEWS_COUNT: u32 = 0x10;
 const VIEWS_CURRENT: u32 = 0x14;
 /// Per-view viewport records, 16 bytes each.
 const VIEWS_VIEWPORTS: u32 = 0x18;
-const CAMERA_FOV: u32 = 0x0;
-const CAMERA_NEAR: u32 = 0x4;
-const CAMERA_FAR: u32 = 0x8;
 const CAMERA_TRANSFORM: u32 = 0x40;
 
 // --- The graphics manager. ---------------------------------------------------------------------
@@ -204,6 +182,11 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 fn lw(c: &mut Cpu, at: u32) -> u32 {
     c.lw(at) as u32
+}
+
+/// One typed word of the game module at `this`, as the guest word the old code loaded.
+fn module(c: &mut Cpu, this: u32, f: impl FnOnce(&GameModule) -> u32) -> u32 {
+    c.read_object::<GameModule, _>(this, f)
 }
 
 fn graphics(c: &mut Cpu) -> u32 {
@@ -329,14 +312,14 @@ fn write_words(c: &mut Cpu, at: u32, words: &[u32]) {
 
 /// The HUD's 2D scale (two floats, unaligned doubleword store at `hud + 0x28`).
 fn hud_scale(c: &mut Cpu, this: u32, s: u32) {
-    let hud = lw(c, this.wrapping_add(GAME_HUD));
+    let hud = module(c, this, |g| g.debug_font);
     let v = (s as u64) << 32 | s as u64;
     Addr(hud.wrapping_add(HUD_SCALE)).write_u64_unaligned(c, v);
 }
 
 /// The HUD colour `(1, factor, factor, 0)` (two unaligned doubleword stores at `hud + 0x40`).
 fn hud_color(c: &mut Cpu, this: u32, factor: u32) {
-    let hud = lw(c, this.wrapping_add(GAME_HUD));
+    let hud = module(c, this, |g| g.debug_font);
     let at = Addr(hud.wrapping_add(HUD_COLOR));
     at.write_u64_unaligned(c, (factor as u64) << 32 | ONE as u64);
     at.off(8).write_u64_unaligned(c, factor as u64);
@@ -351,9 +334,9 @@ fn render_view(c: &mut Cpu, this64: u64, i: u32, frame: u32) -> R<()> {
     c.sw(gfx.wrapping_add(GFX_VIEW_INDEX), sx(i));
     gfx_call(c, V_BEGIN_VIEW, &[])?;
 
-    let views = lw(c, this.wrapping_add(GAME_VIEWS));
+    let views = module(c, this, |g| g.view_man);
     c.sw(views.wrapping_add(VIEWS_CURRENT), sx(i));
-    let views = lw(c, this.wrapping_add(GAME_VIEWS));
+    let views = module(c, this, |g| g.view_man);
     let current = lw(c, views.wrapping_add(VIEWS_CURRENT));
     let camera = lw(
         c,
@@ -363,23 +346,22 @@ fn render_view(c: &mut Cpu, this64: u64, i: u32, frame: u32) -> R<()> {
     );
     let viewport = views.wrapping_add(i.wrapping_shl(4).wrapping_add(VIEWS_VIEWPORTS));
     gfx_call(c, V_SET_VIEWPORT, &[sx(viewport), 1])?;
+    // The transform callee reads the camera's view matrix from its guest bytes.
+    c.release_object(camera);
     gfx_call(
         c,
         V_SET_TRANSFORM,
         &[sx(camera.wrapping_add(CAMERA_TRANSFORM))],
     )?;
 
-    let fov = lw(c, camera.wrapping_add(CAMERA_FOV));
-    let far = lw(c, camera.wrapping_add(CAMERA_FAR));
+    let (fov, far) = c.read_object::<GameCamera, _>(camera, |k| (k.fov, k.far));
     set_f(c, 12, &[fov, ONE, far]);
     gfx_call(c, V_SET_PROJECTION, &[])?;
     let gfx = graphics(c);
     packet_depth(c, gfx);
-    let renderer = lw(c, this.wrapping_add(GAME_RENDERER));
+    let renderer = module(c, this, |g| g.sky_box);
     object_call(c, renderer, RENDERER_VTABLE, BEGIN_PASS_SLOT)?;
-    let fov = lw(c, camera.wrapping_add(CAMERA_FOV));
-    let near = lw(c, camera.wrapping_add(CAMERA_NEAR));
-    let far = lw(c, camera.wrapping_add(CAMERA_FAR));
+    let (fov, near, far) = c.read_object::<GameCamera, _>(camera, |k| (k.fov, k.near, k.far));
     set_f(c, 12, &[fov, near, far]);
     gfx_call(c, V_SET_PROJECTION, &[])?;
     gfx_call(c, V_SELECT_VIEW, &[sx(i)])?;
@@ -400,8 +382,7 @@ fn render_view(c: &mut Cpu, this64: u64, i: u32, frame: u32) -> R<()> {
     packet_alpha(c, gfx, 0x80);
 
     let view = world_to_clip_matrix(c, gfx)?;
-    let near = lw(c, camera.wrapping_add(CAMERA_NEAR));
-    let far = lw(c, camera.wrapping_add(CAMERA_FAR));
+    let (near, far) = c.read_object::<GameCamera, _>(camera, |k| (k.near, k.far));
     let axes = mat4_inverse_value(c, view)?;
     let [min, max] = view_box(&axes, near, far);
     let view_box_at = frame.wrapping_add(FRAME_BOX);
@@ -409,27 +390,31 @@ fn render_view(c: &mut Cpu, this64: u64, i: u32, frame: u32) -> R<()> {
     write_words(c, view_box_at.wrapping_add(0x10), &max);
 
     let world = sx(frame.wrapping_add(FRAME_WORLD));
-    let tables = c.lw(this.wrapping_add(GAME_SECTION_TABLES));
-    let occlusion = c.lw(this.wrapping_add(GAME_OCCLUSION));
-    let roots = c.lw(this.wrapping_add(GAME_ROOTS));
+    let (tables, occlusion, roots) =
+        c.read_object::<GameModule, _>(this, |g| (sx(g.world), sx(g.occlusion_man), sx(g.nash)));
     call_full(
         c,
         NASH_GATHER_VISIBLE,
         args(&[world, roots, occlusion, sx(view_box_at), tables]),
     )?;
     call_full(c, GAME_MODULE_RENDER_PROCESS_LISTS, args(&[this64]))?;
+    let field: [fn(&GameModule) -> u32; 3] = [
+        |g| g.crowd_man_2d,
+        |g| g.crowd_man_3d,
+        |g| g.multi_particle_man,
+    ];
     for (target, field) in [
-        (CROWD_MAN_2D_RENDER_SPRITES, GAME_CROWD_2D),
-        (CROWD_MAN_3D_RENDER, GAME_CROWD_3D),
-        (EMITTER_MAN_RENDER_ALL, GAME_EMITTERS),
+        (CROWD_MAN_2D_RENDER_SPRITES, field[0]),
+        (CROWD_MAN_3D_RENDER, field[1]),
+        (EMITTER_MAN_RENDER_ALL, field[2]),
     ] {
-        let obj = c.lw(this.wrapping_add(field));
+        let obj = sx(c.read_object::<GameModule, _>(this, field));
         call_full(c, target, args(&[obj]))?;
     }
     let gfx = graphics(c);
     packet_alpha(c, gfx, 0x80);
-    let scene = lw(c, this.wrapping_add(GAME_SCENE));
-    object_call(c, scene, SCENE_VTABLE, BEGIN_PASS_SLOT)?;
+    let scene = module(c, this, |g| g.ai);
+    object_call(c, scene, Ai::VTABLE, BEGIN_PASS_SLOT)?;
     call_full(c, GAME_MODULE_RENDER_MODELS, args(&[this64, world]))?;
     call_full(c, GAME_MODULE_RENDER_FOG_PARTICLES, args(&[this64, world]))?;
     call_full(
@@ -465,7 +450,7 @@ fn render_overlay(c: &mut Cpu, this: u32) -> R<()> {
     let gfx = graphics(c);
     packet_alpha(c, gfx, 0x300);
     patch(c, gfx, 4, 0xffff_ff83, 0x14);
-    let hud = lw(c, this.wrapping_add(GAME_HUD));
+    let hud = module(c, this, |g| g.debug_font);
     let size = [HUD_SIZE, HUD_SIZE + 4].map(|o| FpuF32(lw(c, hud.wrapping_add(o))));
     for (k, s) in size.into_iter().enumerate() {
         let scaled = s * FpuF32(factor);
@@ -475,9 +460,9 @@ fn render_overlay(c: &mut Cpu, this: u32) -> R<()> {
     hud_scale(c, this, TWO);
     hud_color(c, this, factor);
 
-    let menu = c.lw(this.wrapping_add(GAME_MENU));
+    let menu = sx(module(c, this, |g| g.menu_sys));
     if call_full(c, MENU_SYS_IS_ACTIVE, args(&[menu]))? != 0 {
-        let menu = c.lw(this.wrapping_add(GAME_MENU));
+        let menu = sx(module(c, this, |g| g.menu_sys));
         call_full(c, MENU_SYS_DRAW, args(&[menu]))?;
         hud_scale(c, this, TWO);
         hud_color(c, this, factor);
@@ -498,24 +483,24 @@ fn render_overlay(c: &mut Cpu, this: u32) -> R<()> {
 
     if c.lw(gp.wrapping_add(GP_UI_HIDDEN)) == 0 {
         hud_scale(c, this, 0);
-        let ui = c.lw(this.wrapping_add(GAME_UI_ENGINE));
+        let ui = sx(module(c, this, |g| g.ui_engine));
         call_full(c, UI_ENGINE_RENDER, args(&[ui]))?;
-        let scripts = c.lw(this.wrapping_add(GAME_SCRIPTS));
+        let scripts = sx(module(c, this, |g| g.wscript_man));
         call_full(c, WSCRIPT_MAN_RENDER, args(&[scripts]))?;
     }
     let app = c.lw(gp.wrapping_sub(GP_APP));
     call_full(c, TOGGLE_MOVIE_PAUSE, args(&[app]))?;
-    let indicator = c.lw(this.wrapping_add(GAME_LOAD_INDICATOR));
+    let indicator = sx(module(c, this, |g| g.load_indicator));
     call_full(c, LOAD_INDICATOR_RENDER, args(&[indicator]))?;
     gfx_call(c, V_END_FRAME, &[])?;
-    let ticks = FpuF32::from_i32(lw(c, this.wrapping_add(GAME_AUDIO_TICKS)) as i32);
+    let ticks = FpuF32::from_i32(c.read_object::<GameModule, _>(this, |g| g.update_tick));
     let step = FpuF32(lw(c, gp.wrapping_sub(GP_AUDIO_STEP)));
     c.f[12] = (ticks * step).0;
     let audio = c.lw(gp.wrapping_add(GP_AUDIO));
     call_full(c, SSX_AUDIO_SYSTEM_UPDATE, args(&[audio, 1]))?;
     let triggers = c.lw(gp.wrapping_add(GP_WORLD_TRIGGER_MANAGER));
     call_full(c, WORLD_TRIGGER_MAN_UPDATE, args(&[triggers]))?;
-    c.sw(this.wrapping_add(GAME_AUDIO_TICKS), 0);
+    c.object::<GameModule>(this).update_tick = 0;
     Ok(())
 }
 
@@ -532,20 +517,21 @@ pub fn game_module_render(c: &mut Cpu, this64: u64) -> R<u64> {
         return Ok(0);
     }
     gfx_call(c, V_SELECT_VIEW, &[u64::MAX])?;
-    let loader = lw(c, this.wrapping_add(GAME_LOADER));
-    let views = c.lw(this.wrapping_add(GAME_VIEWS));
+    let (loader, views) =
+        c.read_object::<GameModule, _>(this, |g| (g.stream_pause, sx(g.view_man)));
     let loader_vt = lw(c, loader);
     let loader_this = addu(sx(loader), Addr(loader_vt.wrapping_add(LOADER_STEP)).lh(c));
     call_full(c, GAME_VIEW_MAN_PREFETCH_VIEWS, args(&[views]))?;
-    let ready = if c.lw(this.wrapping_add(GAME_VIEWS_READY)) != 0 {
+    let ready = if c.read_object::<GameModule, _>(this, |g| g.stream_paused) != 0 {
         0
     } else {
-        let views = c.lw(this.wrapping_add(GAME_VIEWS));
+        let views = sx(module(c, this, |g| g.view_man));
         if call_full(c, GAME_VIEW_MAN_ALL_VIEWS_READY, args(&[views]))? != 0 {
             1
         } else {
-            c.sw(this.wrapping_add(GAME_VIEWS_BECAME_READY), 1);
-            c.sw(this.wrapping_add(GAME_VIEWS_READY), 1);
+            let g = c.object::<GameModule>(this);
+            g.flush_streamer = 1;
+            g.stream_paused = 1;
             0
         }
     };
@@ -572,10 +558,10 @@ pub fn game_module_render(c: &mut Cpu, this64: u64) -> R<u64> {
     let t = c.lw(textures.wrapping_add(display.wrapping_shl(2)));
     c.sw(gfx.wrapping_add(GFX_DISPLAY_TEXTURE), t);
     let view_count = |c: &mut Cpu| {
-        let views = lw(c, this.wrapping_add(GAME_VIEWS));
+        let views = module(c, this, |g| g.view_man);
         c.lw(views.wrapping_add(VIEWS_COUNT))
     };
-    let model_state = lw(c, this.wrapping_add(GAME_MODEL_STATE));
+    let model_state = module(c, this, |g| g.lens_fx_man);
     let n = view_count(c);
     c.sw(model_state.wrapping_add(MODEL_STATE_VIEW_COUNT), n);
     let n = view_count(c);
@@ -623,6 +609,21 @@ mod tests {
     //! positive-with-bit-31, the menu active or not, the UI layer hidden or not. Every graphics
     //! slot has its own receiver delta. Not reached: a slot-43 target other than the real one
     //! (the typed side halts), unwinding callees (DET fakes never unwind).
+
+    // `GameModule`, `GameCamera` and `Ai` offsets the fixtures write as guest bytes.
+    const CAMERA_FAR: u32 = 0x8;
+    const CAMERA_NEAR: u32 = 0x4;
+    const CAMERA_FOV: u32 = 0x0;
+    const SCENE_VTABLE: u32 = 0xcc;
+    const GAME_SCENE: u32 = 0x0c;
+    const GAME_RENDERER: u32 = 0x14;
+    const GAME_MODEL_STATE: u32 = 0x1c;
+    const GAME_HUD: u32 = 0x24;
+    const GAME_VIEWS: u32 = 0x84;
+    const GAME_LOADER: u32 = 0x98;
+    const GAME_VIEWS_READY: u32 = 0x9c;
+    const GAME_AUDIO_TICKS: u32 = 0xac;
+
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map, FAKE};
     use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP, SP as STACK};

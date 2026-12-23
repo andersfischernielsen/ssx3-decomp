@@ -35,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -105,20 +106,30 @@ const PAUSE_FLAGS_BASE: u32 = 0x0044_28f0; // D_004428F0 pause flag masks
 const RESTART_FLAG: u32 = 0x0053_4b30; // D_00534B30 pending restart flag
 
 /// `GameModule` fields (see `docs/investigation/structs/world.md`).
-const MODULE_RACE_MAN: u32 = 0x0c;
-const MODULE_WORLD: u32 = 0x10;
-const MODULE_REPLAY: u32 = 0x28;
-const MODULE_SCRIPT_MAN: u32 = 0x30;
-const MODULE_PLAYBACK: u32 = 0x34;
-const MODULE_LOAD_INDICATOR: u32 = 0x94;
-const MODULE_STREAM_PAUSE: u32 = 0x98;
-const MODULE_UI: u32 = 0xa4;
-const MODULE_CUR_STATE: u32 = 0x200;
-const MODULE_READY_MASK: u32 = 0x224;
-const MODULE_PAUSE_SELECTION: u32 = 0x228;
+/// The fixtures' guest offsets of the typed `GameModule` and `Ai` fields.
+#[cfg(test)]
+#[allow(dead_code)]
+mod layout {
+    pub const MODULE_RACE_MAN: u32 = 0x0c;
+    pub const MODULE_WORLD: u32 = 0x10;
+    pub const MODULE_REPLAY: u32 = 0x28;
+    pub const MODULE_SCRIPT_MAN: u32 = 0x30;
+    pub const MODULE_PLAYBACK: u32 = 0x34;
+    pub const MODULE_LOAD_INDICATOR: u32 = 0x94;
+    pub const MODULE_STREAM_PAUSE: u32 = 0x98;
+    pub const MODULE_UI: u32 = 0xa4;
+    pub const MODULE_CUR_STATE: u32 = 0x200;
+    pub const MODULE_READY_MASK: u32 = 0x224;
+    pub const MODULE_PAUSE_SELECTION: u32 = 0x228;
+    pub const MODULE_FLAGS_70: u32 = 0x70;
+    pub const MODULE_SNOW_74: u32 = 0x74;
+    pub const AI_RIDERS: u32 = 0x40;
+    pub const AI_QUICK_RIDERS: u32 = 0x28;
+    pub const AI_QUICK_RIDER_COUNT: u32 = 0x78;
+    pub const AI_RIDER_COUNT: u32 = 0x7c;
+    pub const AI_FOCUS_MAN: u32 = 0xa4;
+}
 
-const MODULE_FLAGS_70: u32 = 0x70;
-const MODULE_SNOW_74: u32 = 0x74;
 const MODULE_PENDING_STATE_ID: u32 = 0x210;
 const MODULE_CUR_STATE_ID: u32 = 0x214;
 const MODULE_PREV_STATE_ID: u32 = 0x218;
@@ -134,11 +145,6 @@ const GAME_MODE_TABLE: u32 = 0x0053_6668;
 const GAME_MODE_HISTORY: u32 = 0x0053_66d0;
 
 /// Race manager / player-rider fields.
-const AI_RIDERS: u32 = 0x40;
-const AI_QUICK_RIDERS: u32 = 0x28;
-const AI_QUICK_RIDER_COUNT: u32 = 0x78;
-const AI_RIDER_COUNT: u32 = 0x7c;
-const AI_FOCUS_MAN: u32 = 0xa4;
 const RIDER_PLAYER_DATA: u32 = 0x18;
 const RIDER_BOOST_METER: u32 = 0x2f8;
 const PLAYER_DATA_ACTIVE: u32 = 0x87c;
@@ -202,6 +208,41 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.lw(a) as u32)
 }
 
+/// `GameModule.ai`.
+fn module_ai(c: &mut Cpu, this: u32) -> u32 {
+    c.read_object::<GameModule, _>(this, |g| g.ai)
+}
+
+/// `Ai.focus_man`.
+fn ai_focus_man(c: &mut Cpu, ai: u32) -> u32 {
+    c.read_object::<Ai, _>(ai, |a| a.focus_man)
+}
+
+/// Which rider table of the AI an index walks.
+#[derive(Clone, Copy)]
+enum RiderTable {
+    /// `riders` (`+0x28`, six entries).
+    Riders,
+    /// `players` (`+0x40`, two entries).
+    Players,
+}
+
+/// Entry `i` of an AI rider table; an index past the table is a state the game never reaches.
+fn ai_rider_entry(c: &mut Cpu, ai: u32, table: RiderTable, i: u32) -> u32 {
+    let entry = c.read_object::<Ai, _>(ai, |a| match table {
+        RiderTable::Riders => a.riders.get(i as usize).copied(),
+        RiderTable::Players => a.players.get(i as usize).copied(),
+    });
+    match entry {
+        Some(v) => v,
+        None => {
+            let pc = c.pc;
+            c.fatal(pc, "AI rider table index past its end");
+            0
+        }
+    }
+}
+
 #[inline]
 fn gp_at(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
@@ -252,23 +293,23 @@ fn copy_bytes(c: &mut Cpu, src: u32, dst: u32, len: u32) {
 /// `void GameModule_ResetScriptsAndWorld(GameModule* self)` (0x2300f0): tear down the
 /// script/animation banks and reset the world map.
 pub fn game_module_reset_scripts_and_world(c: &mut Cpu, this: u32) -> R<()> {
-    let playback = c.lw(this.wrapping_add(MODULE_PLAYBACK));
+    let playback = sx(c.read_object::<GameModule, _>(this, |g| g.playback_man));
     call_full(c, PLAYBACK_MAN_DESTROY, [playback, 0, 0, 0, 0, 0, 0, 0])?;
-    let script_man = c.lw(this.wrapping_add(MODULE_SCRIPT_MAN));
+    let script_man = sx(c.read_object::<GameModule, _>(this, |g| g.wscript_man));
     call_full(c, SCRIPT_MAN_UNLOAD, [script_man, 0, 0, 0, 0, 0, 0, 0])?;
     let process_list = sx(gp_at(c, GP_PROCESS_LIST));
     call_full(c, PROCESS_LIST_CLEAR, [process_list, 1, 0, 0, 0, 0, 0, 0])?;
     call_full(c, BUCKET_MAN_PURGE, [process_list, 1, 0, 0, 0, 0, 0, 0])?;
     call_full(c, BUCKET_MAN_PURGE, [process_list, 8, 0, 0, 0, 0, 0, 0])?;
-    let race_man = rd32(c, this.wrapping_add(MODULE_RACE_MAN));
-    let focus_man = c.lw(race_man.wrapping_add(AI_FOCUS_MAN));
+    let race_man = module_ai(c, this);
+    let focus_man = sx(ai_focus_man(c, race_man));
     call_full(c, FOCUS_MAN_SET, [focus_man, 0, 0, 0, 0, 0, 0, 0])?;
     call_full(c, GAME_CALLBACK_2D9B40, [0; 8])?;
-    let world = c.lw(this.wrapping_add(MODULE_WORLD));
+    let world = sx(c.read_object::<GameModule, _>(this, |g| g.world));
     call_full(c, WORLD_RESET_MAP, [world, 0, 0, 0, 0, 0, 0, 0])?;
     let wscript = c.lw(gp_at(c, GP_WSCRIPT));
     call_full(c, SCRIPT_STATE_CLEAR, [wscript, 0, 0, 0, 0, 0, 0, 0])?;
-    let script_man = c.lw(this.wrapping_add(MODULE_SCRIPT_MAN));
+    let script_man = sx(c.read_object::<GameModule, _>(this, |g| g.wscript_man));
     call_full(c, SCRIPT_MAN_RESET, [script_man, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(())
 }
@@ -285,24 +326,21 @@ pub fn game_module_quick_restart(c: &mut Cpu, this_full: u64) -> R<()> {
     let mode_man = c.lw((app as u32).wrapping_add(APP_MODE_MAN));
     call_full(c, GAME_MODE_MAN_RESET_MODE, [mode_man, 0, 0, 0, 0, 0, 0, 0])?;
 
-    let race0 = rd32(c, this.wrapping_add(MODULE_RACE_MAN));
-    let count = c.lw(race0.wrapping_add(AI_QUICK_RIDER_COUNT)) as i64;
+    let race0 = module_ai(c, this);
+    let count = i64::from(c.read_object::<Ai, _>(race0, |a| a.riders_allocated));
     if count > 0 {
         let mut idx: i32 = 0;
-        let mut offset: u32 = 0;
-        let mut race_ptr = c.lw(this.wrapping_add(MODULE_RACE_MAN));
         loop {
+            let race_ptr = module_ai(c, this);
+            let rider = ai_rider_entry(c, race_ptr, RiderTable::Riders, idx as u32);
             idx = idx.wrapping_add(1);
-            let slot = (race_ptr as u32).wrapping_add(offset);
-            let rider = c.lw(slot.wrapping_add(AI_QUICK_RIDERS));
-            c.sw((rider as u32).wrapping_add(RIDER_BOOST_METER), 0);
-            race_ptr = c.lw(this.wrapping_add(MODULE_RACE_MAN));
-            let count_now = c.lw((race_ptr as u32).wrapping_add(AI_QUICK_RIDER_COUNT)) as i64;
+            c.sw(rider.wrapping_add(RIDER_BOOST_METER), 0);
+            let race_ptr = module_ai(c, this);
+            let count_now = i64::from(c.read_object::<Ai, _>(race_ptr, |a| a.riders_allocated));
             let more = (idx as i64) < count_now;
             if !more {
                 break;
             }
-            offset = (idx as u32) << 2;
             if event_due(c) {
                 deliver_event_here(c, QUICK_RESTART_LOOP_HEAD);
             }
@@ -324,11 +362,11 @@ pub fn game_module_quick_restart(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `void GameModule_InvalidateFocus(GameModule* self)` (0x230338): drop the focused widget by
 /// setting its focus timer (`+0xd0`) to `-1` (`0xffffffff` word).
 pub fn game_module_invalidate_focus(c: &mut Cpu, this: u32) {
-    let race_man = c.lw(this.wrapping_add(MODULE_RACE_MAN));
+    let race_man = module_ai(c, this);
     if race_man != 0 {
-        let focus = c.lw((race_man as u32).wrapping_add(AI_FOCUS_MAN));
+        let focus = ai_focus_man(c, race_man);
         if focus != 0 {
-            c.sw((focus as u32).wrapping_add(0xd0), u64::MAX);
+            c.sw(focus.wrapping_add(0xd0), u64::MAX);
         }
     }
 }
@@ -374,21 +412,21 @@ pub fn game_module_on_section_unload(c: &mut Cpu, this: u32, section_full: u64) 
         [process_list, 8, section_full, 0, 0, 0, 0, 0],
     )?;
 
-    let race_man = c.lw(this.wrapping_add(MODULE_RACE_MAN));
+    let race_man = module_ai(c, this);
     if race_man != 0 {
-        let focus = c.lw((race_man as u32).wrapping_add(AI_FOCUS_MAN));
+        let focus = sx(ai_focus_man(c, race_man));
         if focus != 0 {
             call_full(
                 c,
                 FOCUS_MAN_SET_SECTION,
                 [focus, section_full, 0, 0, 0, 0, 0, 0],
             )?;
-            let race_man = c.lw(this.wrapping_add(MODULE_RACE_MAN));
-            let focus = c.lw((race_man as u32).wrapping_add(AI_FOCUS_MAN));
+            let race_man = module_ai(c, this);
+            let focus = sx(ai_focus_man(c, race_man));
             call_full(c, FOCUS_MAN_SET_SECTION, [focus, 0x80, 0, 0, 0, 0, 0, 0])?;
         }
     }
-    let script_man = c.lw(this.wrapping_add(MODULE_SCRIPT_MAN));
+    let script_man = sx(c.read_object::<GameModule, _>(this, |g| g.wscript_man));
     call_full(
         c,
         SCRIPT_MAN_SECTION_UNLOAD,
@@ -403,11 +441,11 @@ pub fn game_module_on_section_unload(c: &mut Cpu, this: u32, section_full: u64) 
 /// hide and close the replay UI, then pop one entry off the pause flag stack and save it as
 /// the current pause mask.
 pub fn game_module_end_replay_playback(c: &mut Cpu, this: u32) -> R<()> {
-    let replay = c.lw(this.wrapping_add(MODULE_REPLAY));
+    let replay = sx(c.read_object::<GameModule, _>(this, |g| g.replay));
     call_full(c, REPLAY_STOP, [replay, 0, 0, 0, 0, 0, 0, 0])?;
-    let ui = c.lw(this.wrapping_add(MODULE_UI));
+    let ui = sx(c.read_object::<GameModule, _>(this, |g| g.menu_sys));
     call_full(c, REPLAY_UI_SHOW, [ui, 1, 0, 0, 0, 0, 0, 0])?;
-    let ui = c.lw(this.wrapping_add(MODULE_UI));
+    let ui = sx(c.read_object::<GameModule, _>(this, |g| g.menu_sys));
     call_full(c, REPLAY_UI_CLOSE, [ui, 0, 0, 0, 0, 0, 0, 0])?;
 
     let depth = c.lw(gp_minus(c, GP_PAUSE_DEPTH)) as u32;
@@ -426,9 +464,19 @@ pub fn game_module_end_replay_playback(c: &mut Cpu, this: u32) -> R<()> {
 /// `void* GameModule_GetTransitionMan(GameModule* self, int index)` (0x230698):
 /// `self->transition[index]` (word at `self + (index << 2) + 0x5c`), sign-extended.
 pub fn game_module_get_transition_man(c: &mut Cpu, this_full: u64, index_full: u64) -> u64 {
+    let this = this_full as u32;
     let shifted = (index_full as u32) << 2;
-    let base = (this_full as u32).wrapping_add(shifted);
-    c.lw(base.wrapping_add(0x5c))
+    match shifted {
+        0 | 4 => {
+            sx(c.read_object::<GameModule, _>(this, |g| g.transition_man[(shifted >> 2) as usize]))
+        }
+        // The game asks for the two managers only; the old body read whatever word the index
+        // reached, so a wider index reads the written-back block.
+        _ => {
+            c.release_object(this);
+            c.lw(this.wrapping_add(shifted).wrapping_add(0x5c))
+        }
+    }
 }
 
 // --- GameModule_TryExit (0x00230e98). ----------------------------------------------------------
@@ -438,7 +486,7 @@ pub fn game_module_get_transition_man(c: &mut Cpu, this_full: u64, index_full: u
 pub fn game_module_try_exit(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
     with_frame(c, 0x30, |c, frame| -> R<u64> {
-        let obj = c.lw(this.wrapping_add(MODULE_STREAM_PAUSE));
+        let obj = sx(c.read_object::<GameModule, _>(this, |g| g.stream_pause));
         let vt = c.lw(obj as u32);
         let delta = c.lh((vt as u32).wrapping_add(STREAM_PAUSE_RENDER_SLOT)) as u32;
         let target = c.lw((vt as u32).wrapping_add(STREAM_PAUSE_RENDER_SLOT + 4)) as u32;
@@ -470,7 +518,7 @@ pub fn game_module_try_exit(c: &mut Cpu, this_full: u64) -> R<u64> {
         c.sw(gp_at(c, GP_EXIT_FLAG_45D8), 0);
         c.sw(gp_at(c, GP_EXIT_FLAG_43C8), 0);
         call_full(c, GAME_EXIT_CLEANUP, [engine, 0, 0, 0, 0, 0, 0, 0])?;
-        let load_indicator = c.lw(this.wrapping_add(MODULE_LOAD_INDICATOR));
+        let load_indicator = sx(c.read_object::<GameModule, _>(this, |g| g.load_indicator));
         call_full(
             c,
             LOAD_INDICATOR_CLEAR,
@@ -485,7 +533,7 @@ pub fn game_module_try_exit(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// `void GameModule_AdvanceState(GameModule* self)` (0x231320): if the module has a pending
 /// state at `+0x200`, ask it for the next state.
 pub fn game_module_advance_state(c: &mut Cpu, this: u32) -> R<()> {
-    let state = c.lw(this.wrapping_add(MODULE_CUR_STATE));
+    let state = sx(c.read_object::<GameModule, _>(this, |g| g.current_state));
     if state != 0 {
         call_full(c, GAME_STATE_GOTO_NEXT, [state, 0, 0, 0, 0, 0, 0, 0])?;
     }
@@ -527,7 +575,7 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
     let mut mask: u32 = 0;
     let be = call_full(c, BE_GET_INSTANCE, [0; 8])?;
     let bi = call_full(c, BE_GET_INTERFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
-    let game_cfg = c.lw(this.wrapping_add(MODULE_REPLAY)) as u32;
+    let game_cfg = c.read_object::<GameModule, _>(this, |g| g.replay);
     let single = c.lw(game_cfg.wrapping_add(REPLAY_SINGLE)) != 0;
     let mut sel: u64 = u64::MAX;
 
@@ -544,15 +592,14 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
             }
         }
     } else {
-        let race = c.lw(this.wrapping_add(MODULE_RACE_MAN));
-        let count = c.lw((race as u32).wrapping_add(AI_RIDER_COUNT)) as i64;
+        let race = module_ai(c, this);
+        let count = i64::from(c.read_object::<Ai, _>(race, |a| a.players_allocated));
         if count > 0 {
             let mut i: i32 = 0;
-            let mut race_ptr = c.lw(this.wrapping_add(MODULE_RACE_MAN));
             loop {
-                let slot = (race_ptr as u32).wrapping_add((i as u32) << 2);
-                let rider = c.lw(slot.wrapping_add(AI_RIDERS));
-                let player = c.lw((rider as u32).wrapping_add(RIDER_PLAYER_DATA));
+                let race_ptr = module_ai(c, this);
+                let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
+                let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
                 let active = c.lw((player as u32).wrapping_add(PLAYER_DATA_ACTIVE)) != 0;
                 if active {
                     let p_full = call_full(
@@ -572,14 +619,14 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
                         }
                     }
                 }
-                let race_now = c.lw(this.wrapping_add(MODULE_RACE_MAN));
+                let race_now = module_ai(c, this);
                 i = i.wrapping_add(1);
-                let count_now = c.lw((race_now as u32).wrapping_add(AI_RIDER_COUNT)) as i64;
+                let count_now =
+                    i64::from(c.read_object::<Ai, _>(race_now, |a| a.players_allocated));
                 let more = (i as i64) < count_now;
                 if !more {
                     break;
                 }
-                race_ptr = c.lw(this.wrapping_add(MODULE_RACE_MAN));
                 if event_due(c) {
                     deliver_event_here(c, PAUSE_RIDER_LOOP_HEAD);
                 }
@@ -587,24 +634,22 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
         }
     }
 
-    c.sw(this.wrapping_add(MODULE_READY_MASK), mask as u64);
+    c.object::<GameModule>(this).controller_unplugged = mask as i32;
     if mask != 0 {
         if (sel as i64) >= 0 {
-            c.sw(this.wrapping_add(MODULE_PAUSE_SELECTION), sel);
+            c.object::<GameModule>(this).pause_owner = sel as u32 as i32;
         } else {
-            let race = c.lw(this.wrapping_add(MODULE_RACE_MAN)) as u32;
-            let count = c.lw(race.wrapping_add(AI_RIDER_COUNT)) as i64;
+            let race = module_ai(c, this);
+            let count = i64::from(c.read_object::<Ai, _>(race, |a| a.players_allocated));
             let mut i: i32 = 0;
             sel = 0;
             if count <= 0 {
-                c.sw(this.wrapping_add(MODULE_PAUSE_SELECTION), sel);
+                c.object::<GameModule>(this).pause_owner = sel as u32 as i32;
             } else {
-                let mut race_ptr = c.lw(this.wrapping_add(MODULE_RACE_MAN));
-                let mut offset: u32 = 0;
                 loop {
-                    let slot = (race_ptr as u32).wrapping_add(offset);
-                    let rider = c.lw(slot.wrapping_add(AI_RIDERS));
-                    let player = c.lw((rider as u32).wrapping_add(RIDER_PLAYER_DATA));
+                    let race_ptr = module_ai(c, this);
+                    let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
+                    let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
                     let active = c.lw((player as u32).wrapping_add(PLAYER_DATA_ACTIVE)) != 0;
                     if active {
                         let p_full = call_full(
@@ -616,23 +661,22 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
                         let o = pause_player_obj(c, p);
                         if pause_is_ready(c, o) {
                             sel = p_full;
-                            c.sw(this.wrapping_add(MODULE_PAUSE_SELECTION), sel);
+                            c.object::<GameModule>(this).pause_owner = sel as u32 as i32;
                             break;
                         }
                     }
-                    let race_next = c.lw(this.wrapping_add(MODULE_RACE_MAN));
+                    let race_next = module_ai(c, this);
                     i = i.wrapping_add(1);
-                    let count_now = c.lw((race_next as u32).wrapping_add(AI_RIDER_COUNT)) as i64;
+                    let count_now =
+                        i64::from(c.read_object::<Ai, _>(race_next, |a| a.players_allocated));
                     let more = (i as i64) < count_now;
                     if more {
-                        race_ptr = race_next;
-                        offset = (i as u32) << 2;
                         if event_due(c) {
                             deliver_event_here(c, PAUSE_SEARCH_LOOP_HEAD);
                         }
                         continue;
                     }
-                    c.sw(this.wrapping_add(MODULE_PAUSE_SELECTION), sel);
+                    c.object::<GameModule>(this).pause_owner = sel as u32 as i32;
                     break;
                 }
             }
@@ -646,7 +690,7 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
     let be = call_full(c, BE_GET_INSTANCE, [0; 8])?;
     call_full(c, BE_GET_INTERFACE, [be, 7, 0, 0, 0, 0, 0, 0])?;
     if c.lw(RESTART_FLAG) != 0 {
-        c.sw(this.wrapping_add(MODULE_PAUSE_SELECTION), sel);
+        c.object::<GameModule>(this).pause_owner = sel as u32 as i32;
         return Ok(1);
     }
     let can_restart = call_full(
@@ -657,7 +701,7 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
     if can_restart == 0 {
         return Ok(0);
     }
-    c.sw(this.wrapping_add(MODULE_PAUSE_SELECTION), sel);
+    c.object::<GameModule>(this).pause_owner = sel as u32 as i32;
     Ok(1)
 }
 
@@ -854,14 +898,17 @@ pub fn app_module_render_fade(c: &mut Cpu, this_full: u64) -> R<u64> {
 pub fn game_module_save_state(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this = this_full as u32;
     let stream = stream_full as u32;
-    for member in [MODULE_FLAGS_70, MODULE_SNOW_74] {
-        let obj = c.lw(this.wrapping_add(member));
+    let members = c.read_object::<GameModule, _>(this, |g| [g.flag_manager, g.snow_fall]);
+    for obj in members {
+        let obj = sx(obj);
         let vt = c.lw((obj as u32).wrapping_add(0xc));
         let delta = c.lh((vt as u32).wrapping_add(SERIALIZE_SLOT)) as u32;
         let target = c.lw((vt as u32).wrapping_add(SERIALIZE_SLOT + 4)) as u32;
         let recv = sx((obj as u32).wrapping_add(delta));
         call_full(c, target, [recv, stream_full, 0, 0, 0, 0, 0, 0])?;
     }
+    // The stream writes the state words straight from the block.
+    c.release_object(this);
     for field in [
         MODULE_CUR_STATE_ID,
         MODULE_PREV_STATE_ID,
@@ -1065,6 +1112,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    use super::layout::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};

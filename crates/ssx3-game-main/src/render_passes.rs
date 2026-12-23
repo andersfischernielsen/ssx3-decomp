@@ -7,6 +7,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::object_calls::{back_edge, call, enter, lowered, method, Held};
+use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0022_c078, a_render_models, "GameModule_RenderModels"),
@@ -47,8 +48,7 @@ const MODE_BITS: u64 = 0xf80;
 const MODEL_MODES: u64 = 0x880;
 const MODEL_FLAGS: u64 = 0x30;
 
-/// The game module's view settings.
-const VIEWS: u32 = 0x84;
+/// The view manager's settings (`GameModule.view_man`).
 const VIEW_COUNT: u32 = 0x10;
 const SKIP_FLUSH: u32 = 0x14;
 
@@ -99,7 +99,7 @@ fn render_models(c: &mut Cpu, game: u32, world: u32) -> Flow {
     let v = c.lw(flags);
     c.sw(flags, v | MODEL_FLAGS);
 
-    let views = c.bus.read32(game.wrapping_add(VIEWS));
+    let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let draw_flags = if c.bus.read32(views.wrapping_add(VIEW_COUNT)) < 2 {
         ONE_VIEW
     } else {
@@ -171,7 +171,7 @@ fn draw_patches(c: &mut Cpu, world: u32, pass: &BezierPass) -> Flow {
 fn render_bezier_patches(c: &mut Cpu, game: u32, world: u32) -> Flow {
     let pass = begin_bezier_pass(c)?;
     draw_patches(c, world, &pass)?;
-    let views = c.bus.read32(game.wrapping_add(VIEWS));
+    let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
     if c.bus.read32(views.wrapping_add(SKIP_FLUSH)) == 0 {
         let manager = c.lw(global(c, BEZIER_MANAGER));
         manager_method(c, manager, FLUSH)?;
@@ -402,7 +402,7 @@ mod tests {
         }
         put(c, gp(RENDERER), RENDERER_A);
         put(c, gp(BEZIER_MANAGER), MANAGER);
-        put(c, GAME + VIEWS, SETTINGS);
+        put(c, GAME + 0x84, SETTINGS); // GameModule.view_man
         c.g[A0][0] = GAME as u64;
         c.g[A1][0] = WORLD as u64;
         r
