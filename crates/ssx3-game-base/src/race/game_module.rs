@@ -5,8 +5,10 @@
 //! The 16 embedded game-flow state objects (`0xb0..0x1fc`) are objects of their own: their
 //! methods get `this` = `module + offset`, and `mPrevState`/`mCurrentState`/the preloading state
 //! (`+0x1fc`/`+0x200`/`+0x204`) hold those addresses. They stay outside this struct (a skip range)
-//! until they are typed themselves. The vtable word (`+0`) stays a guest word too: virtual calls
-//! load their targets through it.
+//! until they are typed themselves. The `AppModule` base (`+0` vtable, `+4` fade timer, `+8` exit
+//! request) stays guest too: virtual calls load their targets through the vtable, and the base
+//! methods (`AppModule_UpdateFade`, `_RenderFade`, `_TryExit`, the base ctor) serve every app
+//! module, the untyped front-end ones as well.
 //!
 //! The renderer reads the module (`ssx3_render::world_casters`: the Nash and World pointers for
 //! the shadow casters) from its frame snapshot, so the view is written back before each one.
@@ -14,8 +16,6 @@
 ssx3_ee_rt::guest_struct! {
     /// The game module.
     pub struct GameModule: 0x22c {
-        0x004 => pub fade_timer: u32,
-        0x008 => pub ending: i32,
         0x00c => pub ai: u32,
         0x010 => pub world: u32,
         0x014 => pub sky_box: u32,
@@ -68,7 +68,7 @@ ssx3_ee_rt::guest_struct! {
         0x224 => pub controller_unplugged: i32,
         0x228 => pub pause_owner: i32,
     }
-    skip [(0x0, 0x4), (0xb0, 0x14c)]
+    skip [(0x0, 0xc), (0xb0, 0x14c)]
     snapshot: true
 }
 
