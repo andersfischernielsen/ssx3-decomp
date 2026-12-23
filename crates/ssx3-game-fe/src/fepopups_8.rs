@@ -23,7 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{ai_table_word, GameModule};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
 
@@ -1407,9 +1407,8 @@ pub fn finish_ov2_update(c: &mut Cpu, this: u64) -> Result<Option<u64>, Unwound>
     let rider = call_keep(c, BE_GET_HUMAN_RIDER, &[interface, 0])?;
     let application = c.lw(global(c, APPLICATION_GP));
     let module = rd(c, application, app::MODULE);
-    let riders = sx(c.read_object::<GameModule, _>(module as u32, |g| g.ai));
-    let entry = ptr(riders, (rider as u32) << 2);
-    let object = rd(c, entry, 0x28);
+    let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
+    let object = sx(ai_table_word(c, ai, rider as u32));
     let limit = if rd(c, object, 0x480) == 0 {
         FpuF32::from_f32(3.0)
     } else {
@@ -1666,8 +1665,8 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     let application = c.lw(global(c, APPLICATION_GP));
     let module = rd(c, application, app::MODULE);
     let game_mode = c.lb(GAME_SETTINGS + settings::GAME_MODE);
-    let riders = sx(c.read_object::<GameModule, _>(module as u32, |g| g.ai));
-    let object = rd(c, ptr(riders, rider4 as u32), 0x28);
+    let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
+    let object = sx(ai_table_word(c, ai, rider as u32));
     let hide_data = if game_mode == 2 || rd(c, object, 0x480) != 0 {
         true
     } else {

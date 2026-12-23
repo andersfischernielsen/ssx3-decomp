@@ -23,7 +23,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -332,7 +332,7 @@ pub fn c_game_comm_send_sync_check(c: &mut Cpu, this: u32, frame: u32, value: u3
     let app = rd32(c, gp_below(c, GP_APP));
     let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
-    let state = rd32(c, race);
+    let state = c.read_object::<Ai, _>(race, |a| a.state) as u32;
     let ok = if state == RACE_STATE_RACE {
         true
     } else if state != RACE_STATE_RECV_SETTINGS {

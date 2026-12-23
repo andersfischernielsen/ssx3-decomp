@@ -46,7 +46,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -876,18 +876,18 @@ pub fn c_game_comm_update_idle_kick_timer(c: &mut Cpu, this: u32) {
         return;
     }
     let race_manager = c.read_object::<GameModule, _>(game_module as u32, |g| g.ai);
-    let race_state = c.lw((race_manager as u32).wrapping_add(0));
+    let race_state = c.read_object::<Ai, _>(race_manager, |a| a.state);
     let idle;
     if race_state != 4 {
-        idle = c.lw((race_manager as u32).wrapping_add(0x18));
+        idle = c.read_object::<Ai, _>(race_manager, |a| a.end_of_race_timer);
     } else {
-        let cool = c.lw((race_manager as u32).wrapping_add(0x1c));
-        if !((cool as i64) < 151i64) {
+        let cool = c.read_object::<Ai, _>(race_manager, |a| a.countdown_ticks_left);
+        if cool >= 151 {
             return;
         }
-        idle = c.lw((race_manager as u32).wrapping_add(0x18));
+        idle = c.read_object::<Ai, _>(race_manager, |a| a.end_of_race_timer);
     }
-    if (idle as i64) > 0 {
+    if idle > 0 {
         return;
     }
     if c.lw(this.wrapping_add(C_PAUSE_MENU)) != 0 {
@@ -2532,12 +2532,27 @@ mod tests {
         set(
             row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, row.9,
         );
+        // The module and the AI are live; their blocks say the opposite.
+        c.object::<GameModule>(AUX_MODULE);
+        c.object::<Ai>(AUX_RACE);
+        wr32(c, AUX_MODULE + 0x214, if row.0 == 2 { 0 } else { 2 });
+        wr32(c, AUX_RACE, if row.5 == 4 { 5 } else { 4 });
+        wr32(c, AUX_RACE + 0x18, if row.6 == 0 { 1 } else { 0 });
+        let cool = if (row.7 as i32) < 151 { 151 } else { 150 };
+        wr32(c, AUX_RACE + 0x1c, cool);
+    }
+
+    /// The generated body reads the blocks: they are written back first.
+    fn old_update_idle_written_back(c: &mut Cpu) {
+        c.release_object(AUX_MODULE);
+        c.release_object(AUX_RACE);
+        old_update_idle_kick_timer(c)
     }
 
     #[test]
     fn c_game_comm_update_idle_kick_timer_boundary() {
         fakes::boundary_mapped(
-            old_update_idle_kick_timer,
+            old_update_idle_written_back,
             new_update_idle_kick_timer,
             48,
             &update_idle_fixture,

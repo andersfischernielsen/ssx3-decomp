@@ -28,6 +28,7 @@ use crate::streamsys::{locked_request_status, STATE_UNKNOWN};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::ai_table_word;
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,9 +108,7 @@ const DJR_TRACK_ID: u32 = 0x5810;
 const DJR_LOCATION: u32 = 0x5814;
 const DJR_LOCATION_ON: u32 = 0x6254;
 
-/// The PA line 0x20c7 race-man rider slot base (`GetRaceMan() + 0x28`) and the interface's
-/// race-active flag (`interface + 0x14`).
-const RACE_MAN_RIDERS: u32 = 0x28;
+/// The interface's race-active flag (`interface + 0x14`).
 const IFACE_RACE_FLAG: u32 = 0x14;
 /// The PA line 0x20c7 `newRace` state byte (`lb 0x535c11`) and ranking pair (`0x536730`,
 /// `0x536734`).
@@ -505,7 +504,7 @@ pub fn ssx_audio_system_pa_say_20c7(c: &mut Cpu, this: u32) -> R<()> {
     let language = c.g[V0][0] as u32;
     let _ = gcall(c, GET_RACE_MAN, [])?;
     let race = c.g[V0][0] as u32;
-    let rider = rd32(c, race.wrapping_add(RACE_MAN_RIDERS).wrapping_add(offset));
+    let rider = ai_table_word(c, race, s0);
     let _ = gcall(c, GET_RIDER_VOICE_MASK, [this, rider])?;
     let voice_mask = c.g[V0][0] as u32;
     let _ = gcall(c, BE_GET_INSTANCE, [])?;
@@ -769,6 +768,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const RACE_MAN_RIDERS: u32 = 0x28;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv`, `soundsys_34`).
     const GATE: u32 = DATA + 0x24f0;

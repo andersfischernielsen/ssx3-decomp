@@ -861,6 +861,8 @@ break 'b_20d714;
                                                         c.g[V1][0] = c
                                                             .lw((c.g[V0][0] as u32)
                                                                 .wrapping_add(0xc));
+                                                        // The AI is typed state: this reads it from its block.
+                                                        c.release_object(c.g[V1][0] as u32);
                                                         c.g[A3][0] = c
                                                             .lw((c.g[V1][0] as u32)
                                                                 .wrapping_add(0x40));
@@ -880,6 +882,7 @@ break 'b_20d714;
                                                         c.g[V1][0] = c
                                                             .lw((c.g[V0][0] as u32)
                                                                 .wrapping_add(0xc));
+                                                        c.release_object(c.g[V1][0] as u32);
                                                         c.g[A2][0] = c
                                                             .lw((c.g[V1][0] as u32)
                                                                 .wrapping_add(0x40));
@@ -933,6 +936,7 @@ break 'b_20d714;
                                                         (c.g[GP][0] as u32).wrapping_sub(0x9f4),
                                                         c.g[A1][0],
                                                     );
+                                                    c.release_object(c.g[A3][0] as u32);
                                                     c.g[V0][0] = c
                                                         .lw((c.g[A3][0] as u32).wrapping_add(0x40));
                                                     c.g[V1][0] = sx((c.g[V1][0] as u32)
@@ -1783,6 +1787,8 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
                     c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
+                    // The AI is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A3][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x40));
                     c.g[RA][0] = sx(0x0020da34);
                     c.g[A0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x18));
@@ -1792,6 +1798,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
                     c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x40));
                     c.g[RA][0] = sx(0x0020da50);
                     c.g[A0][0] = c.lw((c.g[A2][0] as u32).wrapping_add(0x18));
@@ -1823,6 +1830,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[A3][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0xc));
                     c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
                     c.sw((c.g[GP][0] as u32).wrapping_sub(0x9f4), c.g[A1][0]);
+                    c.release_object(c.g[A3][0] as u32);
                     c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_add(0x40));
                     c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A0][0] as u32));
                     c.g[A1][0] = c.lw(c.g[V1][0] as u32);
@@ -2041,7 +2049,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
+    use crate::difftest::fakes::check_reaching;
     use crate::difftest::fakes::machine;
+    use ssx3_game_base::race::{Ai, GameModule};
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
@@ -2266,5 +2276,38 @@ pub(crate) mod tests {
         );
         let n = oc983_paths(ee::s05::f_0020d590__generated, 300, &oc983_yn_action_setup);
         assert!(n >= 10, "only {n} distinct paths");
+    }
+
+    /// The restart arm resumed at its head: both of the player's calls get the live AI's first
+    /// player, while the module's and the AI's blocks name others.
+    #[test]
+    fn restart_resumed_takes_the_live_ais_player() {
+        const MODULE: u32 = DATA + 0x5000;
+        const AI: u32 = DATA + 0x5400;
+        fn old(c: &mut Cpu) {
+            c.release_object(MODULE);
+            c.release_object(AI);
+            ee::s05::f_0020d590__generated(c)
+        }
+        let setup = |c: &mut Cpu, seed: u32| {
+            let mut r = oc983_fixture(c, seed, 0x20d954, 0);
+            c.pc = 0x0020_d954;
+            c.bus.write32(OC983_GAME + 0x84, MODULE);
+            c.bus.write32(MODULE + 0xc, AI);
+            c.bus.write32(AI + 0x40, DATA + 0x5800);
+            c.bus.write32(DATA + 0x5800 + 0x18, r.next_u32());
+            c.bus.write32(DATA + 0x5c00 + 0x18, r.next_u32());
+            c.object::<GameModule>(MODULE);
+            c.object::<Ai>(AI);
+            c.bus.write32(MODULE + 0xc, DATA + 0x5000);
+            c.bus.write32(AI + 0x40, DATA + 0x5c00);
+        };
+        check_reaching(
+            old,
+            ov_screen_yn_dialog_on_widget_action,
+            20,
+            &[0x0020_da34, 0x0020_da50],
+            &setup,
+        );
     }
 }

@@ -256,6 +256,8 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu) {
                     c.g[V0][0] = Addr((c.g[A1][0] as u32).wrapping_add(0x84)).lw(c);
                     c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0xc)).lw(c);
+                    // The AI is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A2][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x40)).lw(c);
                     c.g[A1][0] = Addr((c.g[A2][0] as u32).wrapping_add(0x18)).lw(c);
                     call_ptr(c, 0x0012_3f38, 0x0023_69f4)?; // cRider_GetNISEndPosition

@@ -39,7 +39,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -655,7 +655,7 @@ fn avalanche_start_in_slot(c: &mut Cpu, slot: u32, av: u32) -> R<u64> {
     let world = rd32(c, gp.wrapping_sub(0x848));
     let game = rd32(c, world.wrapping_add(0x84));
     let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
-    let danger = rd32(c, ai.wrapping_add(0xa8));
+    let danger = c.read_object::<Ai, _>(ai, |a| a.danger_man);
     let count = rd32(c, danger.wrapping_add(0x708));
     c.sw(danger.wrapping_add(0x708), count.wrapping_add(1) as u64);
     let diff = slot.wrapping_sub(AVALANCHE_SLOTS);

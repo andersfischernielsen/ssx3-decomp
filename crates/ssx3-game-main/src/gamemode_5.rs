@@ -27,7 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{ai_table_word, Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,10 +76,6 @@ const PLACE_TABLE: u32 = 0x0053_6730;
 
 /// The world -> game -> race chain offsets.
 const WORLD_GAME: u32 = 0x84;
-/// Race fields: rider pointers, the player array pointer and the last rider index.
-const RACE_RIDERS: u32 = 0x28;
-const RACE_PLAYERS: u32 = 0x40;
-const RACE_LAST: u32 = 0x80;
 /// The player object's rider pointer (`players[0] + 0x18`).
 const PLAYER_RIDER: u32 = 0x18;
 /// `cRider` fields: metrix pointer, finish time, did-not-finish flag, the per-rider flag at
@@ -165,7 +161,7 @@ fn race_ptr(c: &mut Cpu) -> u32 {
 #[inline]
 fn rider_at(c: &mut Cpu, idx_off: u32) -> u32 {
     let race = race_ptr(c);
-    rd32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(idx_off))
+    ai_table_word(c, race, idx_off / 4)
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -367,15 +363,15 @@ fn gm0_finish_case3(
 ) -> R<()> {
     c.sw(gm.wrapping_add(GM_F9C), 1);
     let race = race_ptr(c);
-    let last_plus = rd32(c, race.wrapping_add(RACE_LAST)).wrapping_add(1);
+    let last_plus =
+        (c.read_object::<Ai, _>(race, |a| a.computers_allocated) as u32).wrapping_add(1);
     let bound = sx(last_plus) as i64;
     if bound > 0 {
         let mut i: u64 = 0;
         let mut dest = this.wrapping_add(SELF_T_BASE + 2 * T_ROW);
         loop {
             let race_i = race_ptr(c);
-            let idx_i = (i as u32).wrapping_shl(2);
-            let rider = rd32(c, race_i.wrapping_add(RACE_RIDERS).wrapping_add(idx_i));
+            let rider = ai_table_word(c, race_i, i as u32);
             let bits = rd32(c, rider.wrapping_add(RIDER_FINISH_TIME));
             let done = FpuF32::ZERO.le(FpuF32(bits));
             i = sx((i as u32).wrapping_add(1));
@@ -446,7 +442,7 @@ pub fn gm_handler0_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let n = call_full(c, PLAYER_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
 
     let race0 = race_ptr(c);
-    let rider0 = rd32(c, race0.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+    let rider0 = ai_table_word(c, race0, idx_full as u32);
     let metrix = rd32(c, rider0.wrapping_add(RIDER_METRIX));
     let stats_time = rd32_bytes(
         c,
@@ -495,7 +491,7 @@ pub fn gm_handler0_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let world = read_gp32(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
-    let player0 = rd32(c, race.wrapping_add(RACE_PLAYERS));
+    let player0 = c.read_object::<Ai, _>(race, |a| a.players[0]);
     let factor_rider = rd32(c, player0.wrapping_add(PLAYER_RIDER));
     c.sw(factor_rider.wrapping_add(RIDER_LOSS_FACTOR), bits as u64);
     Ok(())
@@ -693,7 +689,7 @@ pub fn gm_handler0_init_standings(c: &mut Cpu, self_full: u64) -> R<()> {
 pub fn gm_handler9_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
     let idx_off = (idx_full as u32).wrapping_shl(2);
     let race = race_ptr(c);
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+    let rider = ai_table_word(c, race, idx_full as u32);
     let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
     let score = rd32_bytes(
         c,
@@ -788,6 +784,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const RACE_RIDERS: u32 = 0x28;
+    const RACE_PLAYERS: u32 = 0x40;
+    const RACE_LAST: u32 = 0x80;
 
     const GAME_RACE: u32 = 0x0c;
 

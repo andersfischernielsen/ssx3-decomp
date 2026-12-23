@@ -241,6 +241,9 @@ pub fn game_state_finish_update(c: &mut Cpu) {
                                     c.release_object(c.g[V0][0] as u32);
                                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
                                     let t = c.g[A0][0] != 0u64;
+                                    // The AI is typed state: this reads it from its block.
+                                    let ai = c.g[V1][0] as u32;
+                                    c.release_object(ai);
                                     c.g[S1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
                                     if t {
                                         break 'b_233e98;
@@ -259,6 +262,8 @@ pub fn game_state_finish_update(c: &mut Cpu) {
                                             c.lwc1(20, (c.g[GP][0] as u32).wrapping_add(0x1e70));
                                             c.g[S4][0] = 0x1;
                                             'l_233e20: loop {
+                                                // The call below may have the AI live again; `s0` walks its `players`.
+                                                c.release_object(ai);
                                                 'b_233e38: {
                                                     c.cycles += 3;
                                                     c.g[V0][0] = c

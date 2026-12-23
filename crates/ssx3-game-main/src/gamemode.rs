@@ -28,7 +28,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,11 +107,6 @@ const GM_F9C: u32 = 0x9c;
 
 /// The world -> game -> race chain offsets.
 const WORLD_GAME: u32 = 0x84;
-/// The race field the AI update counter / frame limit lives in (`race + 8`), and the two
-/// character slots written by the round-1 reset (`race + 0x20`, `race + 0x24`).
-const RACE_LIMIT: u32 = 0x08;
-const RACE_CHAR_0: u32 = 0x20;
-const RACE_CHAR_1: u32 = 0x24;
 
 /// The handler v-table slot of the `void(void*)` reset callback (`vt + 0x20`/`0x24`).
 const VT_RESET_SLOT: u32 = 0x20;
@@ -325,7 +320,7 @@ fn gm0_round1(c: &mut Cpu, self_full: u64) -> R<()> {
         .wrapping_add(GM_AI_CHARS)
         .wrapping_add(sx(order0.wrapping_shl(2)) as u32);
     let char0 = rd32(c, idx0);
-    c.sw(race.wrapping_add(RACE_CHAR_0), char0 as u64);
+    c.object::<Ai>(race).podium_actors[0] = char0;
     let order1 = rd32(c, SORT_ORDER.wrapping_add(4));
     let idx1 = gm2
         .wrapping_add(GM_AI_CHARS)
@@ -333,7 +328,7 @@ fn gm0_round1(c: &mut Cpu, self_full: u64) -> R<()> {
     let char1 = rd32(c, idx1);
     let game2 = rd32(c, world.wrapping_add(WORLD_GAME));
     let race2 = c.read_object::<GameModule, _>(game2, |g| g.ai);
-    c.sw(race2.wrapping_add(RACE_CHAR_1), char1 as u64);
+    c.object::<Ai>(race2).podium_actors[1] = char1;
 
     if gm_any(c, gm2) {
         gm_copy_loop(
@@ -481,7 +476,7 @@ pub fn gm_handler0_v06(c: &mut Cpu, seconds_full: u64) -> u32 {
     let deadline = rd32(c, gm.wrapping_add(GM_DEADLINE));
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let new_deadline = deadline.wrapping_add(delta);
-    let limit = rd32(c, race.wrapping_add(RACE_LIMIT));
+    let limit = c.read_object::<Ai, _>(race, |a| a.tick) as u32;
     c.sw(gm.wrapping_add(GM_DEADLINE), new_deadline as u64);
     if new_deadline < limit {
         0
@@ -781,7 +776,7 @@ pub fn gm_handler9_v06(c: &mut Cpu, self_full: u64, player_full: u64, other_full
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let deadline = rd32(c, gm.wrapping_add(GM_DEADLINE));
-    let limit = rd32(c, race.wrapping_add(RACE_LIMIT));
+    let limit = c.read_object::<Ai, _>(race, |a| a.tick) as u32;
     if deadline < limit {
         return 0;
     }
@@ -992,6 +987,9 @@ mod tests {
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
+
+    /// The race field the AI update counter / frame limit lives in.
+    const RACE_LIMIT: u32 = 0x08;
 
     const GAME_RACE: u32 = 0x0c;
 
@@ -1268,6 +1266,29 @@ mod tests {
         );
     }
 
+    /// The two riders ahead of the player reach the typed AI, not only its block.
+    #[test]
+    fn round_one_names_the_podium_in_the_typed_ai() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0023_8e20);
+        world_chain(&mut c);
+        put32(&mut c, GAME_GP.wrapping_sub(0x480), GM);
+        put32(&mut c, SELF, VT);
+        put32(&mut c, VT + 0x24, fakes::FAKE);
+        put32(&mut c, GM + GM_ROUND, 1);
+        put32(&mut c, SORT_ORDER, 2);
+        put32(&mut c, SORT_ORDER + 4, 1);
+        put32(&mut c, GM + GM_AI_CHARS + 4, 11);
+        put32(&mut c, GM + GM_AI_CHARS + 8, 22);
+        c.object::<Ai>(RACE).podium_actors = Default::default();
+        c.g[A0][0] = sx(SELF);
+        a_gm_handler0_reset(&mut c);
+        assert_eq!(
+            c.read_object::<Ai, _>(RACE, |a| a.podium_actors)[..2],
+            [22, 11]
+        );
+    }
+
     // --- GMHandler0_v06. ----------------------------------------------------------------------
     // Leaf (no guest calls; boundary_mapped with the kernel map and no skip). Branches: manager
     // type != 1 (return 1 untouched), type == 1 with new deadline still below the AI counter
@@ -1320,6 +1341,20 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The deadline is held against the typed AI's update counter, not its block's old one.
+    #[test]
+    fn deadline_is_checked_against_the_typed_ai() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0023_98e8);
+        world_chain(&mut c);
+        put32(&mut c, GAME_GP.wrapping_sub(0x480), GM);
+        put32(&mut c, GM + GM_TYPE, 1);
+        put32(&mut c, GM + GM_DEADLINE, 1000);
+        put32(&mut c, RACE + RACE_LIMIT, 990);
+        c.object::<Ai>(RACE).tick = 1010;
+        assert_eq!(gm_handler0_v06(&mut c, 0), 0);
     }
 
     // --- GameModeMan_HandlerV06 / V07 / V09. --------------------------------------------------
@@ -1669,10 +1704,16 @@ mod tests {
         a_gm_handler9_v06
     );
 
+    /// The generated body reads the AI's block: it is written back first.
+    fn old_gm_handler9_v06_written_back(c: &mut Cpu) {
+        c.release_object(RACE);
+        old_gm_handler9_v06(c)
+    }
+
     #[test]
     fn gm_handler9_v06_boundary() {
         fakes::boundary_mapped(
-            old_gm_handler9_v06,
+            old_gm_handler9_v06_written_back,
             new_gm_handler9_v06,
             96,
             &|c, seed| {
@@ -1710,6 +1751,10 @@ mod tests {
                 };
                 put32(c, GM + GM_DEADLINE, deadline);
                 put32(c, RACE + RACE_LIMIT, limit);
+                // The AI is live; its block puts the deadline on the other side.
+                c.object::<Ai>(RACE);
+                let old_limit = if deadline < limit { 0 } else { u32::MAX };
+                put32(c, RACE + RACE_LIMIT, old_limit);
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
                 c.g[A1][0] = player;
                 c.g[A2][0] = if seed % 2 == 0 {

@@ -1806,6 +1806,8 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu) {
                                         c.g[V1][0] = Addr(c.g[V0][0] as u32).off(0x84).lw(c);
                                         c.release_object(c.g[V1][0] as u32);
                                         c.g[A0][0] = Addr(c.g[V1][0] as u32).off(0xc).lw(c);
+                                        // The AI is typed state: this reads it from its block.
+                                        c.release_object(c.g[A0][0] as u32);
                                         c.g[V0][0] = Addr(c.g[A0][0] as u32).lw(c);
                                         c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_sub(0x4));
                                         c.g[V0][0] = (c.g[V0][0] < 0x2u64) as u64;

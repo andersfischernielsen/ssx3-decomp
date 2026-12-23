@@ -33,6 +33,7 @@ use crate::soundsys_37::{self, audio_push_params_bank_sound};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 use ssx3_game_visualfx::avalanche_6::proximity;
 
 type R<T> = Result<T, Unwound>;
@@ -267,7 +268,7 @@ pub fn ssx_audio_system_on_mission_start(c: &mut Cpu, this: u32) -> R<()> {
     }
     push_voice_and_play(c, this, 0x6d)?;
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let rider = rd32(c, race.wrapping_add(0x28));
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, ARCADE_SAY, [this, rider, 1])?;
     Ok(())
 }

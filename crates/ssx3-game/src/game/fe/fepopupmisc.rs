@@ -418,6 +418,8 @@ pub fn ov_screen_finish_ov_update(c: &mut Cpu) {
         // The game module is typed state: this reads it from its block.
         c.release_object(c.g[A0][0] as u32);
         c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0xc));
+        // The AI is typed state: this reads it from its block.
+        c.release_object(c.g[V1][0] as u32);
         c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
         c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
         c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x480));
@@ -3228,6 +3230,8 @@ pub fn ov_screen_final_standings_transition_in(c: &mut Cpu) {
                                 c.release_object(c.g[V1][0] as u32);
                                 c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc));
                                 let t = true;
+                                // The AI is typed state: this reads it from its block.
+                                c.release_object(c.g[A0][0] as u32);
                                 c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x78));
                                 if t {
                                     break 'b_1e6b1c;
@@ -4051,6 +4055,7 @@ pub fn ov_screen_final_standings_transition_in(c: &mut Cpu) {
                                         c.release_object(c.g[V0][0] as u32);
                                         c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
                                         c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x3a4));
+                                        c.release_object(c.g[V1][0] as u32);
                                         c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x78));
                                         if c.g[A0][0] != c.g[V0][0] {
                                             c.g[V0][0] =
@@ -5432,6 +5437,8 @@ fn ov_screen_final_standings_transition_in_resume(c: &mut Cpu) {
                     c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc));
                     let t = true;
+                    // The AI is typed state: this reads it from its block.
+                    c.release_object(c.g[A0][0] as u32);
                     c.g[A0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x78));
                     if t {
                         pc = 0x001e6b1c;
@@ -6296,6 +6303,7 @@ fn ov_screen_final_standings_transition_in_resume(c: &mut Cpu) {
                     c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
                     c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x3a4));
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x78));
 
                     if c.g[A0][0] != c.g[V0][0] {

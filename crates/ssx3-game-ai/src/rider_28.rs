@@ -40,7 +40,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -114,9 +114,8 @@ const WORLD_MODE_MAN: u32 = 0xc0;
 const GP_GAME_COMM: u32 = 0x204;
 const COMM_LOCAL_FINISHED: u32 = 0xa0;
 const COMM_REMOTE_FINISHED: u32 = 0xa4;
-/// The stage is the `GameModule`: word `+0xc` of its `ai` is the race clock, and entry `i + 1` of
-/// its entry list (`view_man`) is at `+4 + 4 * i`.
-const CLOCK_TICKS: u32 = 0xc;
+/// The stage is the `GameModule`; entry `i + 1` of its entry list (`view_man`) is at
+/// `+4 + 4 * i`.
 const LIST_FIRST: u32 = 4;
 /// The section manager's location id.
 const SECTION_LOCATION: u32 = 0x1bc;
@@ -354,7 +353,7 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
     let time = FpuF32(rd32(c, r.wrapping_add(R_FINISH_TIME)));
     let block = c.read_object::<GameModule, _>(stage, |g| g.ai);
     let penalty = rd32(c, r.wrapping_add(R_PENALTY_TICKS));
-    let clock = rd32(c, block.wrapping_add(CLOCK_TICKS));
+    let clock = c.read_object::<Ai, _>(block, |a| a.event_timer_tick) as u32;
     wr32(
         c,
         r.wrapping_add(R_FINISH_TICK),
@@ -711,6 +710,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{put_vec, Rng, DATA, GAME_GP};
+
+    const CLOCK_TICKS: u32 = 0xc;
 
     const STAGE_CLOCK_BLOCK: u32 = 0xc;
     const STAGE_NASH: u32 = 0x20;
@@ -1121,6 +1122,20 @@ mod tests {
             map,
             &[],
         );
+    }
+
+    /// The race clock has moved on from its word in the AI's block: the finish tick is today's.
+    #[test]
+    fn finish_tick_comes_from_the_typed_ai() {
+        let mut c = crate::difftest::fresh();
+        base(&mut c, 0, 0, 0x0012_5108);
+        c.bus.write32(RIDER + R_VIEW_INDEX, 2);
+        c.bus.write32(RIDER + R_PENALTY_TICKS, 5);
+        c.bus.write32(CLOCK + CLOCK_TICKS, 100);
+        c.object::<Ai>(CLOCK).event_timer_tick = 130;
+        c.g[A0][0] = sx(RIDER);
+        a_rider_on_finish_race(&mut c);
+        assert_eq!(c.bus.read32(RIDER + R_FINISH_TICK), 135);
     }
 
     // --- Rider_DispatchQueryTable. -------------------------------------------------------------

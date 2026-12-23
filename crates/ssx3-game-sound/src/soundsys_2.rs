@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{ai_table_word, Ai};
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,10 +93,6 @@ const PUSH_GAIN_PTR: u32 = 0x214;
 const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
 const RIDER_VOICE: u32 = 0x870;
-
-/// `RaceMan`: the rider pointer array at `+0x28`, the rider count at `+0x78`.
-const RACE_RIDERS: u32 = 0x28;
-const RACE_COUNT: u32 = 0x78;
 
 /// `SSXAudioSystem` attached object-loop slots: 30 slots of 0x30 bytes at `+0x5a00`, active word
 /// at `+0`, handle at `+0x24`.
@@ -357,10 +354,10 @@ pub fn on_mission_abort(c: &mut Cpu, this: u32, flag: u64) -> R<()> {
         gcall(c, PLAY_FE_SOUND, [this, 0xe])?;
     }
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS));
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, STOP_WIPEOUT_LOOP, [this, rider])?;
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS));
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, STOP_WIPEOUT_LOOP2, [this, rider])?;
     gcall(c, STOP_TRICK_METER_SOUND, [this, 0])?;
     let vt = rd32(c, this.wrapping_add(AUDIO_MUSIC_VPTR));
@@ -390,10 +387,10 @@ pub fn reset_wipeout_sfx(c: &mut Cpu, this: u32, rider: u32) {
 /// count.
 pub fn stop_rider_loops(c: &mut Cpu, this: u32) -> R<()> {
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS));
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, STOP_WIPEOUT_LOOP, [this, rider])?;
     let race = gcall(c, GET_RACE_MAN, [])?;
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS));
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, STOP_WIPEOUT_LOOP2, [this, rider])?;
     gcall(c, STOP_TRICK_METER_SOUND, [this, 0])?;
     let count = rd32(c, this.wrapping_add(RIDER_LOOP_COUNT));
@@ -484,19 +481,19 @@ pub fn unload_grunt_banks(c: &mut Cpu, this: u32) -> R<()> {
 /// `race->riders[0]`; say line 0x20b9 and return 1.
 pub fn rider_say_20b9_callback(c: &mut Cpu, ctx: u32, arg: u32) -> R<u32> {
     let index = rd32(c, arg.wrapping_add(0x1c));
-    let race = if (index as i32) >= 0 {
+    let (race, slot) = if (index as i32) >= 0 {
         let first = gcall(c, GET_RACE_MAN, [])?;
-        let count = rd32(c, first.wrapping_add(RACE_COUNT));
-        if (index as i32 as i64) < (count as i32 as i64) {
+        let count = c.read_object::<Ai, _>(first, |a| a.riders_allocated);
+        if (index as i32) < count {
             let second = gcall(c, GET_RACE_MAN, [])?;
-            second.wrapping_add(index.wrapping_shl(2))
+            (second, index)
         } else {
-            gcall(c, GET_RACE_MAN, [])?
+            (gcall(c, GET_RACE_MAN, [])?, 0)
         }
     } else {
-        gcall(c, GET_RACE_MAN, [])?
+        (gcall(c, GET_RACE_MAN, [])?, 0)
     };
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS));
+    let rider = ai_table_word(c, race, slot);
     gcall(c, RIDER_SAY_20B9, [ctx, rider])?;
     Ok(1)
 }
@@ -797,6 +794,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+
+    const RACE_COUNT: u32 = 0x78;
 
     const GATE: u32 = DATA + 0x22f0;
     const MAGIC: u32 = 0x5e20_0020;
@@ -1552,9 +1551,15 @@ mod tests {
     // (first race call then fallback race call), index in range (first race call for the count,
     // second race call for the rider array at race + 4*index + 0x28). Alternating race results
     // (RACE_A for the count, RACE_B for the indexed/fallback rider) catch reusing the first.
+    // Both are live, and their blocks hold other riders and counts.
     #[test]
     fn rider_say_20b9_callback_boundary() {
-        wrapped!(old_say_callback, ssx3_ee::s08::f_002a1388__generated);
+        fn old_written_back(c: &mut Cpu) {
+            c.release_object(RACE_A);
+            c.release_object(RACE_B);
+            ssx3_ee::s08::f_002a1388__generated(c)
+        }
+        wrapped!(old_say_callback, old_written_back);
         wrapped!(new_say_callback, a_rider_say_20b9_callback);
         run_calls(
             old_say_callback,
@@ -1582,6 +1587,10 @@ mod tests {
                     _ => seed as i32 % 12,
                 };
                 put32(c, ARG + 0x1c, index as u32);
+                for race in [RACE_A, RACE_B] {
+                    c.object::<Ai>(race);
+                    fill(c, r, race, Ai::SIZE / 4);
+                }
                 c.g[A0][0] = sx(CTX);
                 c.g[A1][0] = sx(ARG);
             },

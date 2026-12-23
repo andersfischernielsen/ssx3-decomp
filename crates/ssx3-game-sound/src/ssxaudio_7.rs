@@ -26,7 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 const NO_ARGS: [u32; 0] = [];
@@ -312,7 +312,7 @@ pub fn ssx_audio_system_on_quick_restart(c: &mut Cpu, this: u32) -> R<()> {
 pub fn ssx_audio_system_start_pre_race_music(c: &mut Cpu, this: u32) -> R<()> {
     let game = gcall(c, GET_GAME, NO_ARGS)?;
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
-    let tick = rd32(c, race.wrapping_add(8));
+    let tick = c.read_object::<Ai, _>(race, |a| a.tick) as u32;
     wr32(c, this.wrapping_add(MGR_GRUNT_CYCLE), tick);
     let be = gcall(c, BE_GET_BE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
