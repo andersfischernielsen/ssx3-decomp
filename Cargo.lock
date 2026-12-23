@@ -2312,6 +2312,7 @@ dependencies = [
  "ssx3-game-input",
  "ssx3-game-mem",
  "ssx3-game-render",
+ "ssx3-game-seg",
  "ssx3-game-sys",
  "ssx3-game-util",
  "ssx3-ps2",
