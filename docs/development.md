@@ -138,7 +138,8 @@ the replay for the gate and the scenarios.
   and pages; then `SSX3_RAM_DUMP` at that frame for both and diff the dumps.
 - **`SSX3_SKIP_OVERRIDES=addr,...`**, `SSX3_OVERRIDES=addr,...` (only
   these), `SSX3_NO_OVERRIDES=1` (none; this also drops the native draw
-  functions, so RAM differs by design).
+  functions, so RAM differs by design). Add `SSX3_CHARGES=1`: generated
+  loops wait by charging cycles, which the game does not count as time.
 - **Draw functions:** `scripts/draw-check.sh` (`SSX3_DRAW_CHECK=1`) compares
   each native draw function with its generated body per call.
 

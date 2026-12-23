@@ -193,8 +193,12 @@ pub struct Cpu {
     pub cop0: [u32; 32],
     /// Address of the next guest instruction to run, as seen by the trampoline.
     pub pc: u32,
-    /// Elapsed EE cycles (approximate: one per instruction).
+    /// EE cycles: the time ([`Cpu::now`]) plus what register-level code has charged since time
+    /// last moved (approximate: one per instruction).
     pub cycles: u64,
+    /// The time, in EE cycles, when charges do not count as time: the game. `None`: charges are
+    /// the time, for tests and runs that compare with generated code.
+    pub clock: Option<u64>,
     /// When `cycles` reaches this, generated code calls [`Cpu::event`].
     pub next_event: u64,
     /// Host call depth; capped so deep guest recursion unwinds to the trampoline.
@@ -222,6 +226,7 @@ impl Cpu {
             cop0: [0; 32],
             pc: 0,
             cycles: 0,
+            clock: None,
             next_event: 0,
             depth: 0,
             bus: Bus::new(plat),
@@ -258,6 +263,34 @@ impl Cpu {
     #[inline(never)]
     pub fn jump_out(&mut self, pc: u32, start: u32, end: u32) {
         (self.hooks.jump_out)(self, pc, start, end)
+    }
+
+    // ----------------------------------------------------------------- time
+
+    /// The time in EE cycles. Only [`Cpu::pass`] moves it, unless charges count (`clock`).
+    #[inline(always)]
+    pub fn now(&self) -> u64 {
+        self.clock.unwrap_or(self.cycles)
+    }
+
+    /// Put `cycles` back to the time, dropping what was charged since; returns the time.
+    pub fn settle(&mut self) -> u64 {
+        self.cycles = self.now();
+        self.cycles
+    }
+
+    /// Let `cycles` pass. For the frame driver and `ssx3_game_base::waits` only.
+    pub fn pass(&mut self, cycles: u64) {
+        self.cycles = self.now().saturating_add(cycles);
+        if let Some(clock) = &mut self.clock {
+            *clock = self.cycles;
+        }
+    }
+
+    /// Ask for an event at the next check.
+    #[inline(always)]
+    pub fn request_event(&mut self) {
+        self.next_event = self.now();
     }
 
     // ---------------------------------------------------------------- calls
@@ -314,12 +347,12 @@ impl Cpu {
                 self.bus.ram[o..o + 4].try_into().unwrap(),
             ));
         }
-        self.bus.plat.set_now(self.cycles);
+        self.bus.plat.set_now(self.now());
         sx(self.bus.read32(a))
     }
     #[inline(always)]
     pub fn lwu(&mut self, a: u32) -> u64 {
-        self.bus.plat.set_now(self.cycles);
+        self.bus.plat.set_now(self.now());
         self.bus.read32(a) as u64
     }
     #[inline(always)]
@@ -349,10 +382,10 @@ impl Cpu {
             self.bus.ram[o..o + 4].copy_from_slice(&(v as u32).to_le_bytes());
             return;
         }
-        self.bus.plat.set_now(self.cycles);
+        self.bus.plat.set_now(self.now());
         self.bus.write32(a, v as u32);
         if self.bus.plat.irq_dirty() {
-            self.next_event = self.cycles;
+            self.request_event();
         }
     }
     #[inline(always)]
@@ -526,7 +559,7 @@ impl Cpu {
 
     pub fn mfc0(&mut self, rt: usize, rd: usize) {
         let v = match rd {
-            9 => self.cycles as u32,
+            9 => self.now() as u32,
             15 => 0x2e20,
             _ => self.cop0[rd],
         };

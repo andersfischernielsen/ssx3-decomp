@@ -166,9 +166,9 @@ pub fn pump(c: &mut Cpu) {
     m!(c).sif.processed = false;
     m!(c).hw.d_stat |= 1 << 5;
     m!(c).hw.irq_dirty = true;
-    c.next_event = c.cycles;
+    c.request_event();
     if m!(c).kernel.trace_threads {
-        eprintln!("[thread] force cyc {}", c.cycles);
+        eprintln!("[thread] force cyc {}", c.now());
     }
 }
 
@@ -202,7 +202,7 @@ pub fn set_reg(c: &mut Cpu, reg: u32, v: u32) {
 }
 
 pub fn dma_stat(c: &mut Cpu, id: u32) -> i32 {
-    if id + 1 == m!(c).sif.ee_dma_id && c.cycles < m!(c).sif.ee_dma_done {
+    if id + 1 == m!(c).sif.ee_dma_id && c.now() < m!(c).sif.ee_dma_done {
         0
     } else {
         -1
@@ -245,7 +245,7 @@ fn transfer(c: &mut Cpu, src: u32, dst: u32, size: u32) {
 
 /// The DMA's completion time and id, after the transfers of one `SifSetDma`.
 fn finish_dma(c: &mut Cpu, bytes: u64) -> u32 {
-    m!(c).sif.ee_dma_done = m!(c).sif.ee_dma_done.max(c.cycles) + 256 + bytes * 2;
+    m!(c).sif.ee_dma_done = m!(c).sif.ee_dma_done.max(c.now()) + 256 + bytes * 2;
     let id = m!(c).sif.ee_dma_id;
     m!(c).sif.ee_dma_id += 1;
     id

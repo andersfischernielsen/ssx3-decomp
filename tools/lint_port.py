@@ -19,10 +19,14 @@ before the slot exists) in `generated/ee`:
             generated body (a port may merge charges, but a missing block or an
             extra one shows up here).
 
+`--time` instead lists shipping code outside `ssx3-game` that uses `c.cycles` for
+more than an event check: the time is `c.now()`, and unit tests cannot tell.
+
 LITERAL and ADDR make the exit status 1. Run it on every writer's module before
 the first build.
 """
 import collections
+import glob
 import os
 import re
 import subprocess
@@ -165,9 +169,34 @@ def lint_file(path, size):
     return bad
 
 
+# `--time`: where `c.cycles` is meant. Old bodies and generators charge it; the IOP and the VUs have
+# a clock of their own; the rest keeps the clock, compares charges or is only for tests.
+CYCLES_OK = ("ssx3-game/", "ssx3-recomp/", "ssx3-iop/", "ssx3-vu/", "ssx3-ee-rt/src/cpu.rs",
+             "ssx3-ee-rt/src/prof.rs", "ssx3-ps2/src/machine.rs", "ssx3-game-base/src/call.rs",
+             "ssx3-game-base/src/difftest", "ssx3-game-base/src/waits/testing.rs", "ssx3-game-ui/src/uianimation.rs")
+
+
+def time_reads(text):
+    """Numbered lines of shipping code with a `c.cycles` that is not an event check."""
+    main = re.split(r"^#\[cfg\((?:all\()?test\b.*\]\n(?:#.*\n)*mod \w+ \{", text, maxsplit=1, flags=re.M)[0]
+    lines = enumerate(strip_comments(main).split("\n"), 1)
+    return [(n, l.strip()) for n, l in lines if re.search(r"\bc\.cycles\b(?! >= c\.next_event)", l)]
+
+
+def lint_time():
+    paths = sorted(glob.glob("*/src/**/*.rs", root_dir=os.path.join(ROOT, "crates"), recursive=True))
+    found = [(p, *r) for p in paths if not p.startswith(CYCLES_OK)
+             for r in time_reads(open(os.path.join(ROOT, "crates", p)).read())]
+    for path, n, line in found:
+        print(f"crates/{path}:{n}: the time is c.now(): {line}")
+    return len(found)
+
+
 def main(argv):
     if not argv:
         sys.exit(__doc__)
+    if argv == ["--time"]:
+        sys.exit(1 if lint_time() else 0)
     size = sizes()
     bad = 0
     for a in argv:

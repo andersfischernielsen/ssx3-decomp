@@ -136,6 +136,7 @@ struct Regs {
     fcr31: u32,
     pc: u32,
     cycles: u64,
+    clock: Option<u64>,
     vf: Vec<[u32; 4]>,
     acc: [u32; 4],
     /// VI0-15, then status, MAC, clip, R, I, Q.
@@ -160,6 +161,7 @@ fn regs(c: &mut Cpu) -> Regs {
         fcr31: c.fcr31,
         pc: c.pc,
         cycles: c.cycles,
+        clock: c.clock,
         vf,
         acc,
         ctrl,
@@ -169,6 +171,7 @@ fn regs(c: &mut Cpu) -> Regs {
 fn set_regs(c: &mut Cpu, r: &Regs) {
     (c.g, c.hi, c.lo, c.sa, c.f, c.facc, c.fcr31, c.pc, c.cycles) =
         (r.g, r.hi, r.lo, r.sa, r.f, r.facc, r.fcr31, r.pc, r.cycles);
+    c.clock = r.clock;
     for (i, v) in r.vf.iter().enumerate() {
         c.vu0().set_vf(i, *v);
     }

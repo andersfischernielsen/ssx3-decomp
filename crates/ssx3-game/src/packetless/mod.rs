@@ -867,7 +867,7 @@ fn checked_ram(c: &mut Cpu, name: &'static str, native: fn(&mut Cpu), packets: f
     ssx3_ee_rt::bus::take_written(&mut pending);
     let pre = c.bus.ram.clone();
     let pre_spr = c.bus.spr.clone();
-    let (g, f, pc, cycles) = (c.g, c.f, c.pc, c.cycles);
+    let (g, f, pc, cycles, clock) = (c.g, c.f, c.pc, c.cycles, c.clock);
     // (Interrupts wait until both ran: their handlers would write memory
     // in one run only.)
     let next = c.next_event;
@@ -893,7 +893,7 @@ fn checked_ram(c: &mut Cpu, name: &'static str, native: fn(&mut Cpu), packets: f
         c.bus.ram[p * 4096..(p + 1) * 4096].copy_from_slice(&pre[p * 4096..(p + 1) * 4096]);
     }
     c.bus.spr.copy_from_slice(&pre_spr);
-    (c.g, c.f, c.pc, c.cycles) = (g, f, pc, cycles);
+    (c.g, c.f, c.pc, c.cycles, c.clock) = (g, f, pc, cycles, clock);
     c.next_event = u64::MAX;
     packets(c);
     note_v0(name, ra, v0, c.g[V0][0]);
@@ -1053,7 +1053,7 @@ pub(crate) fn checked(
             .map(|a| (a, c.bus.read32(a)))
             .collect()
     };
-    let (g, f, pc, cycles) = (c.g, c.f, c.pc, c.cycles);
+    let (g, f, pc, cycles, clock) = (c.g, c.f, c.pc, c.cycles, c.clock);
     let before = words(c, &watch);
     let m = direct::mark();
     let ra = c.g[RA][0] as u32;
@@ -1064,7 +1064,7 @@ pub(crate) fn checked(
     for &(a, v) in &before {
         c.bus.write32(a, v);
     }
-    (c.g, c.f, c.pc, c.cycles) = (g, f, pc, cycles);
+    (c.g, c.f, c.pc, c.cycles, c.clock) = (g, f, pc, cycles, clock);
     packets(c);
     note_v0(name, ra, v0, c.g[V0][0]);
     let after = words(c, &watch);

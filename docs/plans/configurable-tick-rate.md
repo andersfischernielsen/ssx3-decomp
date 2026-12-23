@@ -139,7 +139,7 @@ games are:
     gives way, so a guest under half speed still feeds the device.
 - Replays, headless runs and the gate never use it (`SSX3_CATCHUP=1` turns
   catch-up on in `ssx3-headless` for tests, one VSync per frame; with `SSX3_SLOW_FRAME_MS` it simulates a
-  slow host). This replaces the old `SSX3_HOST_CLOCK`, which skipped EE
+  slow host). This replaced `SSX3_HOST_CLOCK` (deleted), which skipped EE
   cycles and starved loading.
 
 Measured, race replay with 20 ms added per frame (a ~35 fps host), 60 Hz:

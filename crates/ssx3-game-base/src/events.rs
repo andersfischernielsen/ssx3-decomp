@@ -31,7 +31,9 @@
 
 use ssx3_ee_rt::Cpu;
 
-/// Is an event due? (`cycles >= next_event`, tested at back edges.)
+/// Is an event due? (`cycles >= next_event`, tested at back edges.) Charges alone also bring a
+/// loop here; they are not time, so the machine delivers nothing, drops them, and halts a loop
+/// that keeps waiting on them.
 #[inline]
 pub fn event_due(c: &Cpu) -> bool {
     c.cycles >= c.next_event
@@ -81,5 +83,36 @@ pub enum Resume<S> {
 impl<S> From<crate::call::Unwound> for Resume<S> {
     fn from(_: crate::call::Unwound) -> Self {
         Resume::Unwind
+    }
+}
+
+#[cfg(all(test, feature = "difftest"))]
+mod tests {
+    use super::*;
+    use ssx3_ps2::machine::{service_events, FRAME_CYCLES};
+
+    /// The checks hand-written loops use reach the machine's watchdog: time never passes here.
+    #[test]
+    fn a_loop_that_waits_on_charges_halts_at_its_head() {
+        let checks: [fn(&mut Cpu, u32) -> bool; 2] = [back_edge_unwinds, |c, head| {
+            if event_due(c) {
+                deliver_event_here(c, head);
+            }
+            ssx3_ps2::mr!(c).kernel.halted.is_some()
+        }];
+        for (n, check) in checks.into_iter().enumerate() {
+            let mut c = crate::difftest::fresh();
+            c.hooks.event = service_events;
+            c.clock = Some(0);
+            c.next_event = FRAME_CYCLES;
+            let halts = (0..1_000).any(|_| {
+                c.cycles += FRAME_CYCLES;
+                check(&mut c, 0x0010_0040)
+            });
+            assert!(halts, "check {n}");
+            let halted = ssx3_ps2::mr!(c).kernel.halted.clone().unwrap();
+            assert!(halted.ends_with("at 0x00100040"), "{halted}");
+            assert_eq!(c.now(), 0);
+        }
     }
 }

@@ -571,7 +571,7 @@ fn off_the_clock<T>(c: &mut Cpu, blend: impl FnOnce(&mut Cpu) -> T) -> T {
     let asked = c.next_event != HELD;
     c.cycles = cycles;
     c.next_event = if asked {
-        next_event.min(cycles)
+        next_event.min(c.now())
     } else {
         next_event
     };
@@ -1882,30 +1882,36 @@ mod tests {
             false
         }
         fn setter_requesting(c: &mut Cpu, target: u32) {
-            c.next_event = c.cycles;
+            c.cycles += 40;
+            c.request_event();
             fake_call(c, target);
         }
-        let mut c = crate::difftest::fresh();
-        c.bus.write32(GATE, 0);
-        ssx3_game_base::tick::set_for_test(&mut c, 120);
-        BLENDED.with(|b| b.borrow_mut().clear());
-        let base = BASE + 0x26000;
-        let (anim, target) = apply_fixture_at(&mut c, 0xffff, base);
-        c.bus.write32(base + 0x600 + VT_SETTER, FAKE);
-        c.hooks.miss = setter_requesting;
-        c.hooks.event = no_event;
-        c.bus.write32(LOG_UNWIND_AT, u32::MAX);
-        let mut blends = 0;
-        for t in 0..16u32 {
-            c.next_event = c.cycles + 1_000_000;
-            apply(&mut c, anim, target, 1, 0);
-            if BLENDED.with(|b| b.borrow().contains_key(&anim)) {
-                blends += 1;
-                assert_eq!(c.next_event, c.cycles, "tick {t}: request lost");
+        // With charges as time, and as the game runs: charges pile up on a clock that stands.
+        for game in [false, true] {
+            let mut c = crate::difftest::fresh();
+            c.bus.write32(GATE, 0);
+            ssx3_game_base::tick::set_for_test(&mut c, 120);
+            BLENDED.with(|b| b.borrow_mut().clear());
+            let base = BASE + 0x26000;
+            let (anim, target) = apply_fixture_at(&mut c, 0xffff, base);
+            c.bus.write32(base + 0x600 + VT_SETTER, FAKE);
+            c.hooks.miss = setter_requesting;
+            c.hooks.event = no_event;
+            c.bus.write32(LOG_UNWIND_AT, u32::MAX);
+            c.clock = game.then_some(c.cycles);
+            let mut blends = 0;
+            for t in 0..16u32 {
+                c.cycles += 1000;
+                c.next_event = c.now() + 1_000_000;
+                apply(&mut c, anim, target, 1, 0);
+                if BLENDED.with(|b| b.borrow().contains_key(&anim)) {
+                    blends += 1;
+                    assert_eq!(c.next_event, c.now(), "tick {t}: request lost");
+                }
+                advance(&mut c, anim);
             }
-            advance(&mut c, anim);
+            assert_eq!(blends, 7, "blended ticks");
         }
-        assert_eq!(blends, 7, "blended ticks");
     }
 
     /// At or below 60 Hz the blend never runs: a widget animation keeps the original's
