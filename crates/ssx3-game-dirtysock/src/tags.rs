@@ -346,6 +346,7 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
 const FIND_NAME_END: u32 = 0x003e_b718;
 const FIND_SCAN: u32 = 0x003e_b7ec;
 const FIND_BACK: u32 = 0x003e_b798;
+const FIND_MATCH: u32 = 0x003e_b758;
 
 /// `char* TagFieldFind(char* record, const char* name)` (0x3eb6d8): find `name` (compared
 /// case-insensitively through the fold table) before `=` or `:`, returning the value pointer
@@ -397,6 +398,9 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
         };
         if !proceed {
             return 0;
+        }
+        if event_due(c) {
+            deliver_event_here(c, FIND_MATCH);
         }
         // 0x3eb758: match attempt, then walk back over the name.
         let mut a2 = a2;
@@ -2991,5 +2995,43 @@ mod writer_tests {
         };
         assert_eq!(strnzcpy_value(&mut c, 4, NAME), b"hel\0");
         assert_eq!(c.bus.read32(RESULT), 3);
+    }
+
+    /// The search against the generated one, with the loop heads it passes, on every short text.
+    #[test]
+    fn searches_on_short_texts() {
+        use std::cell::RefCell;
+        thread_local! {
+            static HEADS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+        }
+        let mut c = edit_machine();
+        c.next_event = 0;
+        c.hooks.event = |c| {
+            HEADS.with(|heads| {
+                heads.borrow_mut().push(c.pc);
+                assert!(heads.borrow().len() < 100, "a search without an end");
+            });
+            false
+        };
+        let mut found = 0;
+        for name in [&b"A"[..], b"BA", b"a~B", b"\x80"] {
+            // The original looks at the byte before each buffer. A zero there ends both.
+            c.sb(NAME - 1, 0);
+            write_text(&mut c, NAME, name);
+            words::<4>(|text| {
+                c.sb(RECORD - 1, 0);
+                write_text(&mut c, RECORD, text);
+                for (r, word) in [(A0, RECORD), (A1, NAME), (RA, 0x0012_3450)] {
+                    c.g[r][0] = sx(word);
+                }
+                c.pc = 0x003e_b6d8;
+                s14::f_003eb6d8__generated(&mut c);
+                let want = (c.g[V0][0] as u32, HEADS.take());
+                let pointer = tag_field_find(&mut c, RECORD, NAME);
+                assert_eq!((pointer, HEADS.take()), want, "{name:x?} in {text:x?}");
+                found += u32::from(pointer != 0);
+            });
+        }
+        assert!(found > 1000, "{found}");
     }
 }
