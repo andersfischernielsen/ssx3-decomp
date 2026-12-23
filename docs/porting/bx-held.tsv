@@ -1,7 +1,5 @@
 entry	name	unit	blocker
 003185c8	cBXString_OpPlusStrStr	bxstring	Rule 4: ConcatCopy writes cBXString temporary text pointer frame+0..frame+3, passed to ctor_copy/dtor. Frontier: frame+0..frame+3.
-00318630	cBXString_OpPlusStrCStr	bxstring	Rule 4: ConcatCopy writes cBXString temporary text pointer frame+0..frame+3, passed to ctor_copy/dtor. Frontier: frame+0..frame+3.
-003186d0	cBXString_OpPlusCStrStr	bxstring	Rule 4: ConcatCopy writes cBXString temporary text pointer frame+0..frame+3, passed to ctor_copy/dtor. Frontier: frame+0..frame+3.
 003189d0	cBXString_GetBuffer	bxstring	Rule 4: ctor_copy writes cBXString temporary at frame+0..frame+0xf, text pointer read back with length header and passed to dtor. Frontier: frame+0..frame+0xf.
 00319028	cBXString_Right	bxstring	Rule 4: AllocCopy writes cBXString temporary text pointer frame+0..frame+3, passed to ctor_copy/dtor. Frontier: frame+0..frame+3.
 003190a8	cBXString_Left	bxstring	Rule 4: AllocCopy writes cBXString temporary text pointer frame+0..frame+3, passed to ctor_copy/dtor. Frontier: frame+0..frame+3.
