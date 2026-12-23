@@ -52,6 +52,9 @@ pub mod board_loops;
 mod driver_fakes;
 mod guest_call;
 pub mod path_events;
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod path_fakes;
 pub mod path_platform;
 pub mod ps2soundman;
 pub mod song_tempo;
