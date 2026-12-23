@@ -298,6 +298,9 @@ impl Mem for EeMem<'_> {
 
 /// A frame was queued (`PS2GraphicsMan_EndFrame`'s kick).
 pub fn on_frame(c: &mut Cpu) {
+    // The typed structs the frame reads from guest RAM (the game module) write their views
+    // back first.
+    c.flush_snapshot_objects();
     let mem = EeMem {
         ram: &c.bus.ram,
         spr: &c.bus.spr,

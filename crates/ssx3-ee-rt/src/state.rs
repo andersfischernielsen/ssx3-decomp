@@ -20,6 +20,9 @@ use crate::{Bus, Cpu};
 /// A guest object kept as a Rust value: `load` reads it from its block (the first time typed
 /// code touches it), `store` writes the old layout back.
 pub trait GuestObject: 'static {
+    /// The renderer's frame snapshot reads this struct from guest RAM: its view is written
+    /// back before every snapshot ([`Cpu::flush_snapshot_objects`]).
+    const SNAPSHOT: bool = false;
     fn load(bus: &mut Bus, addr: u32) -> Self;
     fn store(&self, bus: &mut Bus, addr: u32);
 }
@@ -33,6 +36,7 @@ pub trait GuestArray: 'static {
 
 /// What a table needs of its values: write the old layout back.
 trait Store: 'static {
+    const SNAPSHOT: bool = false;
     fn put(&self, bus: &mut Bus, addr: u32);
 }
 
@@ -42,6 +46,7 @@ struct Obj<T>(T);
 struct Arr<T>(T);
 
 impl<T: GuestObject> Store for Obj<T> {
+    const SNAPSHOT: bool = T::SNAPSHOT;
     fn put(&self, bus: &mut Bus, addr: u32) {
         self.0.store(bus, addr);
     }
@@ -56,6 +61,8 @@ impl<T: GuestArray> Store for Arr<T> {
 /// The objects of one type, by block address.
 trait Table: Any {
     fn flush(&self, bus: &mut Bus);
+    /// Whether the renderer's frame snapshot reads these objects.
+    fn snapshot(&self) -> bool;
     /// Write back and drop the objects in `[start, end)`.
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
     fn forget(&mut self, start: u32, end: u32);
@@ -69,6 +76,10 @@ impl<S: Store> Table for Objects<S> {
         for (&addr, v) in &self.0 {
             v.put(bus, addr);
         }
+    }
+
+    fn snapshot(&self) -> bool {
+        S::SNAPSHOT
     }
 
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32) {
@@ -243,6 +254,16 @@ impl Cpu {
     pub fn flush_objects(&mut self) {
         for t in self.state.objects.values() {
             t.flush(&mut self.bus);
+        }
+    }
+
+    /// Write the views the renderer reads ([`GuestObject::SNAPSHOT`]) into their blocks, before
+    /// the frame snapshot copies guest RAM. The objects stay typed.
+    pub fn flush_snapshot_objects(&mut self) {
+        for t in self.state.objects.values() {
+            if t.snapshot() {
+                t.flush(&mut self.bus);
+            }
         }
     }
 

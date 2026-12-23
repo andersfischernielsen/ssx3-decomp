@@ -69,6 +69,7 @@ pub fn copy_skipping(dst: &mut [u8], src: &[u8], skip: &[(usize, usize)]) {
 ///         0x28 => pub riders: [u32; 6],
 ///     }
 ///     skip [(0x40, 0x10)]
+///     snapshot: true
 /// }
 /// ```
 ///
@@ -82,6 +83,7 @@ macro_rules! guest_struct {
             $( $off:literal => $(#[$fmeta:meta])* $fvis:vis $field:ident : $ty:ty ),* $(,)?
         }
         $( skip [ $( ($soff:literal, $slen:literal) ),* $(,)? ] )?
+        $( snapshot: $snap:literal )?
     ) => {
         $(#[$meta])*
         $vis struct $name {
@@ -118,6 +120,7 @@ macro_rules! guest_struct {
         }
 
         impl $crate::GuestObject for $name {
+            $( const SNAPSHOT: bool = $snap; )?
             fn load(bus: &mut $crate::Bus, addr: u32) -> Self {
                 let raw = bus.read_bytes(addr, $size as usize);
                 Self {
