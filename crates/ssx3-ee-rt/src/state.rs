@@ -190,6 +190,29 @@ impl Cpu {
         }
     }
 
+    /// The typed object of type `T` at `addr`, if one lives there (nothing is loaded).
+    pub fn live_object<T: GuestObject>(&mut self, addr: u32) -> Option<&mut T> {
+        self.state
+            .objects
+            .get_mut(&TypeId::of::<Obj<T>>())
+            .and_then(|t| t.as_any_mut().downcast_mut::<Objects<Obj<T>>>())
+            .and_then(|t| t.0.get_mut(&addr))
+            .map(|v| &mut v.0)
+    }
+
+    /// Change the guest object of type `T` at `addr` without adopting its block: the typed
+    /// object when one lives there, else a value loaded from the block and written back at
+    /// once (a view of an object whose other users still read the block).
+    pub fn with_view<T: GuestObject, R>(&mut self, addr: u32, f: impl FnOnce(&mut T) -> R) -> R {
+        if let Some(v) = self.live_object::<T>(addr) {
+            return f(v);
+        }
+        let mut v = T::load(&mut self.bus, addr);
+        let r = f(&mut v);
+        v.store(&mut self.bus, addr);
+        r
+    }
+
     /// The guest array of type `T` at `addr`, loaded the first time with the bytes left in its
     /// allocation; `None` when `addr` is in no live block (the caller halts).
     pub fn array<T: GuestArray>(&mut self, addr: u32) -> Option<&mut T> {
