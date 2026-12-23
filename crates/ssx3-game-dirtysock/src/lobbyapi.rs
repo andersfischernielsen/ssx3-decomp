@@ -396,7 +396,7 @@ pub fn net_game_link_peek_packet(c: &mut Cpu, link: u32, out: u64) -> R<u32> {
             read_v = c.lw(link.wrapping_add(L_RECV_READ));
         } else {
             let dest = c.lw(out as u32);
-            copy_packet(c, link, read as u32, dest as u32)?;
+            copy_packet(c, link, read as u32, dest as u32, u32::MAX)?;
             read_v = c.lw(link.wrapping_add(L_RECV_READ));
         }
     }
@@ -404,14 +404,15 @@ pub fn net_game_link_peek_packet(c: &mut Cpu, link: u32, out: u64) -> R<u32> {
     Ok((write_v as u32).wrapping_sub(read_v as u32))
 }
 
-/// Copy the packet at the read position to `dest` and return its length, its first halfword.
-fn copy_packet(c: &mut Cpu, link: u32, read: u32, dest: u32) -> R<u32> {
+/// Copy the packet at the read position to `dest`, but no more than `size` bytes, and return its
+/// length, its first halfword.
+fn copy_packet(c: &mut Cpu, link: u32, read: u32, dest: u32, size: u32) -> R<u32> {
     let packet = rd32(c, link.wrapping_add(L_RECV_BUF)).wrapping_add(read);
     let packet = packet & UNCACHED_MASK | UNCACHED_BASE;
     let head = read_u32_unaligned(c, packet);
     write_u32_unaligned(c, dest, head);
     let len = c.lh(dest) as u32;
-    gcall(c, MEMCPY, [dest, packet, len, UNCACHED_BASE])?;
+    gcall(c, MEMCPY, [dest, packet, len.min(size), UNCACHED_BASE])?;
     Ok(len)
 }
 
@@ -420,10 +421,16 @@ fn copy_packet(c: &mut Cpu, link: u32, read: u32, dest: u32) -> R<u32> {
 /// `int NetGameLinkRecv(NetGameLink* link, void* buf, int max)` (0x3e6b10): take one packet if
 /// `max` is 1, else all that was received if it fits in `max` bytes. Returns how many bytes it
 /// took. When nothing is left the I/O processor gets the buffer back for the next packets.
-pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, max: u64) -> R<u32> {
+///
+/// A packet's length comes from the other player. The original trusted it. Here only the first
+/// `size` bytes of a longer packet go to `buf`, and a length below 1 or past the received data
+/// drops the rest of this receive.
+pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, size: u32, max: u64) -> R<u32> {
     const ONE_PACKET: u64 = 1;
     /// The packets follow the record of the receive.
     const RECORD_SIZE: u32 = 0x10;
+    /// The part of a packet that is always copied.
+    const PACKET_HEAD: u32 = 4;
     let field = |offset: u32| link.wrapping_add(offset);
     request_frame(c, 0x60, |c, sp| {
         if (rd32(c, field(L_RECV_WRITE)) as i32) < 0 {
@@ -445,8 +452,19 @@ pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, max: u64) -> R<u32> 
         let mut taken = 0;
         if (read as i32) < write as i32 {
             if max == ONE_PACKET {
-                taken = copy_packet(c, link, read, buf)?;
-                wr32(c, field(L_RECV_READ), read.wrapping_add(taken));
+                let packet = rd32(c, field(L_RECV_BUF)).wrapping_add(read);
+                let packet = packet & UNCACHED_MASK | UNCACHED_BASE;
+                let len = i32::from(read_u32_unaligned(c, packet) as i16);
+                let whole = left >= PACKET_HEAD && (1..=left as i32).contains(&len);
+                if whole {
+                    taken = copy_packet(c, link, read, buf, size)?;
+                }
+                let next = if whole {
+                    read.wrapping_add(taken)
+                } else {
+                    write
+                };
+                wr32(c, field(L_RECV_READ), next);
             } else if sx(left) as i64 <= max as i64 {
                 taken = left;
                 let packets = rd32(c, field(L_RECV_BUF)).wrapping_add(read);
@@ -560,13 +578,15 @@ pub fn net_game_util_complete(c: &mut Cpu, util: u64) -> R<u64> {
 }
 
 /// `void NetGameUtilAdvert(NetGameUtil* util, const char* kind, const char* name)` (0x3e7120):
-/// tell the local network about a game.
+/// tell the local network about a game. A text that is too long for the frame is cut.
 pub fn net_game_util_advert(c: &mut Cpu, util: u64, kind: u64, name: u64) -> R<u64> {
     const ADVERT: u32 = 0x10;
     const RECORD: u32 = 0x110;
+    const MAX_TEXT: usize = (RECORD - ADVERT - 1) as usize;
     request_frame(c, 0x150, |c, sp| {
         let texts = [kind, name].map(|text| Arg::GuestStr(text as u32));
-        let advert = sprintf_guest_format(c, ADVERT_FORMAT, &texts);
+        let mut advert = sprintf_guest_format(c, ADVERT_FORMAT, &texts);
+        advert.truncate(MAX_TEXT);
         write_text(c, sp + ADVERT, &advert);
         let args = [1, util, 0, sx(sp + ADVERT), TEXT, 0, 0];
         Request::at(c, sp, RECORD, GAME_UTIL, b"advt").send(c, 0, args)
@@ -647,7 +667,9 @@ fn a_net_game_link_create(c: &mut Cpu) {
 
 fn a_net_game_link_recv(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = net_game_link_recv(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    /// The buffer of `cDSockChannel_Recv`, the only caller.
+    const BUFFER_SIZE: u32 = 0x110;
+    let r = net_game_link_recv(c, arg(c, 0), arg(c, 1), BUFFER_SIZE, arg64(c, 2));
     done_u64(c, ra, r.map(sx));
 }
 
@@ -1266,6 +1288,65 @@ mod request_tests {
         check(RECV);
     }
 
+    /// Packets whose length is not what was received: how many bytes arrive in the caller's
+    /// buffer, the result and the next read position.
+    #[test]
+    fn net_game_link_recv_checks_the_length() {
+        const READ: u32 = 0x24;
+        fn packet(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            recv(c, r, s, 0);
+            let (length, left, ..) = LENGTHS[seed as usize];
+            c.bus.write16(BUFFER + READ, length as u16);
+            c.bus.write32(LINK + L_RECV_READ, READ);
+            c.bus.write32(LINK + L_RECV_WRITE, READ + left);
+            (0..0x400).for_each(|at| c.bus.write8(DEST - 0x10 + at, 0xee));
+            args(c, &[sx(LINK), sx(DEST), 1]);
+        }
+        /// The length, the bytes that are left, and what is copied, or nothing.
+        const LENGTHS: [(i32, u32, Option<u32>); 14] = [
+            (0x10f, 0x200, Some(0x10f)),
+            (0x110, 0x200, Some(0x110)),
+            (0x111, 0x200, Some(0x110)),
+            (0x114, 0x200, Some(0x110)),
+            (0x114, 0x114, Some(0x110)),
+            (0x7fff, 0x8000, Some(0x110)),
+            (4, 4, Some(4)),
+            // The head is always copied.
+            (1, 4, Some(4)),
+            (0, 0x200, None),
+            (-1, 0x200, None),
+            (-0x8000, 0x200, None),
+            (0x201, 0x200, None),
+            (0x7fff, 0x200, None),
+            (3, 3, None),
+        ];
+        for (seed, (length, left, copied)) in (0..).zip(LENGTHS) {
+            let row = Row {
+                fixture: packet,
+                ..RECV
+            };
+            let (outcome, mut c) = alone(row, seed);
+            let at = format!("length {length:#x} of {left:#x}");
+            let taken = if copied.is_some() { length as u32 } else { 0 };
+            assert_eq!(outcome.v0, taken.into(), "{at}");
+            // The buffer goes back when nothing is left.
+            let done = copied.is_none() || taken == left;
+            let next = if done { 0 } else { READ + taken };
+            assert_eq!(c.bus.read32(LINK + L_RECV_READ), next, "{at}");
+            assert_eq!(outcome.calls.len(), if done { 2 } else { 0 }, "{at}");
+            for i in 0..0x400 {
+                let i = i - 0x10;
+                let byte = c.bus.read8((DEST as i32 + i) as u32);
+                let expected = if (0..copied.unwrap_or(0) as i32).contains(&i) {
+                    c.bus.read8((BUFFER + READ) + i as u32)
+                } else {
+                    0xee
+                };
+                assert_eq!(byte, expected, "{at}: byte {i:#x}");
+            }
+        }
+    }
+
     // --- The game finder. ---
 
     fn util(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
@@ -1315,18 +1396,37 @@ mod request_tests {
         check(row(TYPED, old, 16, util, &[(&[SEND], Some(0))]));
     }
 
+    /// From seed 24 on, texts of 0xfe, 0xff, 0x100 and 0x120 characters: the original has room for
+    /// the first two.
+    fn advert(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        util(c, r, s, seed);
+        if let Some(long) = seed.checked_sub(24) {
+            text(c, 0, &letters(0x80));
+            text(c, 1, &letters([0x7d, 0x7e, 0x7f, 0x9f][long as usize]));
+        }
+    }
+
+    const ADVERT: Row = Row {
+        entry: 0x003e_7120,
+        old: s14::f_003e7120__generated,
+        table: TYPED,
+        seeds: 26,
+        fixture: advert,
+        exits: &[(&[SEND], None)],
+    };
+
     #[test]
     fn net_game_util_advert_boundary() {
-        fn advert(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-            util(c, r, s, seed);
-            if seed == 24 {
-                // The longest text that fits.
-                text(c, 0, &letters(0x80));
-                text(c, 1, &letters(0x7e));
-            }
+        check(ADVERT);
+    }
+
+    #[test]
+    fn net_game_util_advert_cuts_long_text() {
+        let whole = [letters(0x80), b"\t".to_vec(), letters(0x7e)].concat();
+        for seed in [25, 26, 27] {
+            let (outcome, _) = alone(ADVERT, seed);
+            assert_eq!(outcome.calls[0].lent[3], whole, "seed {seed}");
         }
-        let old = (0x003e_7120, s14::f_003e7120__generated as GuestFn);
-        check(row(TYPED, old, 25, advert, &[(&[SEND], None)]));
     }
 
     #[test]

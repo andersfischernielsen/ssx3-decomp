@@ -21,6 +21,9 @@ pub(crate) const IS_STARTED: u32 = 0x003f_5470;
 pub(crate) const STARTUP: u32 = 0x003f_5000;
 pub(crate) const INIT_IOP: u32 = 0x003f_4d68;
 pub(crate) const SEND: u32 = 0x003f_4c68;
+pub(crate) const LIST_UPDATE: u32 = 0x003e_e3e0;
+pub(crate) const ROOM_DATA: u32 = 0x003e_e468;
+pub(crate) const ROOM_KEY: u32 = 0x003e_eee8;
 
 /// Targets for calls through pointers: addresses without a function.
 pub(crate) const HOOK: u32 = 0x0100_0000 + fakes::FAKE;
@@ -36,6 +39,9 @@ callees! {
     fakes {
         fake_block_alloc s06 f_00256bb0__generated OVERRIDE_00256BB0 0x0025_6bb0 1 [Answers];
         fake_block_free s06 f_00256bd8__generated OVERRIDE_00256BD8 0x0025_6bd8 1 [];
+        fake_list_update s14 f_003ee3e0__generated OVERRIDE_003EE3E0 0x003e_e3e0 3 [Dropped, Bytes(2, 0x20)];
+        fake_list_data s14 f_003ee468__generated OVERRIDE_003EE468 0x003e_e468 2 [];
+        fake_hash_find s14 f_003eeee8__generated OVERRIDE_003EEEE8 0x003e_eee8 2 [];
         fake_status s14 f_003f3cc0__generated OVERRIDE_003F3CC0 0x003f_3cc0 3 [Answers];
         fake_init_iop s14 f_003f4d68__generated OVERRIDE_003F4D68 0x003f_4d68 0 [Dropped];
         fake_tick s14 f_003f4de8__generated OVERRIDE_003F4DE8 0x003f_4de8 0 [Answers];

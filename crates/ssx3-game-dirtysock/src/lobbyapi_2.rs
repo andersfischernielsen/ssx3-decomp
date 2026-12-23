@@ -37,6 +37,7 @@ use crate::buddyapi::debug_print;
 use crate::buddyapi_4::Request;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::write_text;
 use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -56,7 +57,6 @@ const MEMSET: u32 = 0x0041_6210;
 const MEMCPY: u32 = 0x0041_605c;
 const INVALID_DCACHE: u32 = 0x0042_47d8;
 const NET_TICK: u32 = 0x003f_4de8;
-const SPRINTF: u32 = 0x0041_7828;
 const STRCMP: u32 = 0x0041_65a8;
 const LOBBY_API_POP_REQUEST: u32 = 0x003e_77f0;
 const LOBBY_HASH_FIND_INT: u32 = 0x003e_eee8;
@@ -118,7 +118,9 @@ const PING_RESPONSE_CALLBACK: u32 = 0x003e_74e8;
 const PING_RESPONSE_SIZE: u32 = 0x800;
 #[cfg(all(test, feature = "ee-reference"))]
 const DEFAULT_QUERY_NAME: u32 = 0x004a_4868;
-const ROOM_COUNT_FORMAT: u32 = 0x004a_4870;
+/// A room's count of players, and its text.
+const ROOM_COUNT: u32 = 0x10;
+const ROOM_COUNT_TEXT: u32 = 0x14;
 const REQ_ID_MASK: u64 = 0x7fff_ffff;
 #[cfg(all(test, feature = "ee-reference"))]
 const ALLOC_ONE: u64 = 1;
@@ -644,44 +646,40 @@ pub fn lobby_api_flush_requests(c: &mut Cpu, api: u32) -> R<()> {
 // --- LobbyApi_UpdateRoomCount (0x003e7b00). ----------------------------------------------------
 
 /// `void LobbyApi_UpdateRoomCount(api, room, count)` (0x3e7b00): look `room` up in slot 0's
-/// hash; when its entry's count (`+0x10`) differs from `count`, store `count`, print it into the
-/// entry's text at `+0x14` and update the entry in slot 0's list.
+/// hash; when its entry's count (`+0x10`) differs from `count`, store `count` with its text and
+/// update the entry in slot 0's list.
 pub fn lobby_api_update_room_count(c: &mut Cpu, api: u32, room: u64, count: u64) -> R<()> {
-    let table = c.lw(api.wrapping_add(LOBBY_API_TABLES));
-    if table == 0 {
-        return Ok(());
-    }
-    let key = call_full(c, LOBBY_HASH_FIND_INT, [table, room, 0, 0, 0, 0, 0, 0])?;
-    if key == 0 {
-        return Ok(());
-    }
-    let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
-    let data = call_full(c, LOBBY_LIST_GET_DATA, [list, key, 0, 0, 0, 0, 0, 0])?;
-    if data == 0 {
-        return Ok(());
-    }
-    let old = c.lw((data as u32).wrapping_add(0x10));
-    c.g[V0][0] = old;
-    if count != old {
-        c.sw((data as u32).wrapping_add(0x10), count);
-        call_full(
-            c,
-            SPRINTF,
-            [
-                sx((data as u32).wrapping_add(0x14)),
-                sx(ROOM_COUNT_FORMAT),
-                count,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
+    with_frame(c, 0x50, |c, _| {
+        let table = c.lw(api.wrapping_add(LOBBY_API_TABLES));
+        if table == 0 {
+            return Ok(());
+        }
+        let key = call_wide(c, LOBBY_HASH_FIND_INT, [table, room])?;
+        if key == 0 {
+            return Ok(());
+        }
         let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
-        call_full(c, LOBBY_LIST_UPDATE, [list, key, data, 0, 0, 0, 0, 0])?;
-    }
-    Ok(())
+        let data = call_wide(c, LOBBY_LIST_GET_DATA, [list, key])?;
+        if data == 0 {
+            return Ok(());
+        }
+        let old = c.lw((data as u32).wrapping_add(ROOM_COUNT));
+        c.g[V0][0] = old;
+        if count != old {
+            set_room_count(c, data as u32, count as u32 as i32);
+            let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
+            call_wide(c, LOBBY_LIST_UPDATE, [list, key, data])?;
+        }
+        Ok(())
+    })
+}
+
+/// Set how many players are in a room. The text next to the count has 4 bytes, for which the
+/// original printed any number, so it stops at 999 and at -99.
+pub(crate) fn set_room_count(c: &mut Cpu, room: u32, count: i32) {
+    c.sw(room.wrapping_add(ROOM_COUNT), sx(count as u32));
+    let text = count.clamp(-99, 999).to_string();
+    write_text(c, room.wrapping_add(ROOM_COUNT_TEXT), text.as_bytes());
 }
 
 // --- LobbyApi_SortLists (0x003e7ba0). ----------------------------------------------------------
@@ -884,7 +882,6 @@ mod tests {
     const DST: u32 = DATA + 0x22900;
     const LENP: u32 = DATA + 0x22a00;
     const NODES: u32 = DATA + 0x24000;
-    const ENTRY: u32 = DATA + 0x25000;
     const ALLOC: u32 = DATA + 0x30000;
     const NAME: u32 = DATA + 0x33000;
 
@@ -896,8 +893,6 @@ mod tests {
     const CFG_RPC_REPLY: u32 = CFG + 0x10;
     const CFG_RPC_RET: u32 = CFG + 0x14;
     const CFG_ALLOC: u32 = CFG + 0x18;
-    const CFG_HASHFIND: u32 = CFG + 0x1c;
-    const CFG_LISTGET: u32 = CFG + 0x20;
 
     // Script arrays (8 words each).
     const SCRIPT_TICK: u32 = SCRIPT + 0x00;
@@ -912,10 +907,6 @@ mod tests {
     const J_MEMCPY: u32 = JOURNAL + 0x100;
     const J_INVDC: u32 = JOURNAL + 0x200;
     const J_STRCMP: u32 = JOURNAL + 0x280;
-    const J_SPRINTF: u32 = JOURNAL + 0x2c0;
-    const J_HASHFIND: u32 = JOURNAL + 0x300;
-    const J_LISTGET: u32 = JOURNAL + 0x340;
-    const J_LISTUPD: u32 = JOURNAL + 0x380;
     const J_LISTSORT: u32 = JOURNAL + 0x3c0;
     const J_POPREQ: u32 = JOURNAL + 0x400;
     const J_LALLOC: u32 = JOURNAL + 0x440;
@@ -1031,21 +1022,6 @@ mod tests {
         c.g[V0][0] = sx(v);
     });
 
-    gated_fake!(fake_003eeee8_hashfind, s14, f_003eeee8__generated, |c| {
-        journal(c, J_HASHFIND, &[c.g[A0][0], c.g[A1][0]]);
-        c.g[V0][0] = sx(c.bus.read32(CFG_HASHFIND));
-    });
-
-    gated_fake!(fake_003ee468_listget, s14, f_003ee468__generated, |c| {
-        journal(c, J_LISTGET, &[c.g[A0][0], c.g[A1][0]]);
-        c.g[V0][0] = sx(c.bus.read32(CFG_LISTGET));
-    });
-
-    gated_fake!(fake_003ee3e0_listupd, s14, f_003ee3e0__generated, |c| {
-        journal(c, J_LISTUPD, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
-        c.g[V0][0] = 0;
-    });
-
     gated_fake!(fake_003ee620_listsort, s14, f_003ee620__generated, |c| {
         journal(c, J_LISTSORT, &[c.g[A0][0]]);
         let v = next_script(c, CFG_CNT_SORT, SCRIPT_SORT, 0);
@@ -1056,11 +1032,6 @@ mod tests {
         journal(c, J_STRCMP, &[c.g[A0][0], c.g[A1][0]]);
         let v = next_script(c, CFG_CNT_STRCMP, SCRIPT_STRCMP, 1);
         c.g[V0][0] = sx(v);
-    });
-
-    gated_fake!(fake_00417828_sprintf, s15, f_00417828__generated, |c| {
-        journal(c, J_SPRINTF, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
-        c.g[V0][0] = 0;
     });
 
     fn arm(c: &mut Cpu) {
@@ -1084,12 +1055,8 @@ mod tests {
             hook_one!(s06, OVERRIDE_002591E8, fake_002591e8_lalloc);
             hook_one!(s06, OVERRIDE_00259210, fake_00259210_lfree);
             hook_one!(s14, OVERRIDE_003E77F0, fake_003e77f0_popreq);
-            hook_one!(s14, OVERRIDE_003EEEE8, fake_003eeee8_hashfind);
-            hook_one!(s14, OVERRIDE_003EE468, fake_003ee468_listget);
-            hook_one!(s14, OVERRIDE_003EE3E0, fake_003ee3e0_listupd);
             hook_one!(s14, OVERRIDE_003EE620, fake_003ee620_listsort);
             hook_one!(s15, OVERRIDE_004165A8, fake_004165a8_strcmp);
-            hook_one!(s15, OVERRIDE_00417828, fake_00417828_sprintf);
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1707,74 +1674,6 @@ mod tests {
         );
     }
 
-    // --- LobbyApi_UpdateRoomCount (installed). -------------------------------------------------
-    // Branches: table0 null (no calls), hash miss, list-data null, same count (including signed
-    // lw -1 vs full -1), different count (including noncanonical high word with equal low word,
-    // and unsigned 0xffffffff vs signed lw -1), sprintf + list update; full 64-bit room/count
-    // lanes journaled.
-
-    v0_pair!(
-        old_lobby_api_update_room_count,
-        new_lobby_api_update_room_count,
-        ssx3_ee::s14::f_003e7b00__generated,
-        a_lobby_api_update_room_count
-    );
-
-    #[test]
-    fn lobby_api_update_room_count_boundary() {
-        run(
-            old_lobby_api_update_room_count,
-            new_lobby_api_update_room_count,
-            0x003e_7b00,
-            49,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, API, 0x160);
-                fill(c, r, ENTRY, 0x100);
-                let room = r64(r);
-                let key = 0x2222_2222u32;
-                let mut count = r64(r);
-                let mut table0 = 1u32;
-                let mut hash_ans = key;
-                let mut list_ans = ENTRY;
-                let mut old_count = 9u32;
-                match seed % 7 {
-                    0 => {
-                        table0 = 0;
-                    }
-                    1 => {
-                        hash_ans = 0;
-                    }
-                    2 => {
-                        list_ans = 0;
-                    }
-                    3 => {
-                        old_count = 7;
-                        count = 7;
-                    }
-                    4 => {
-                        old_count = 9;
-                        count = (0xdead_beefu64 << 32) | 9u64;
-                    }
-                    5 => {
-                        old_count = 0xffff_ffff;
-                        count = 0xffff_ffffu64;
-                    }
-                    _ => {
-                        old_count = 0xffff_ffff;
-                        count = 0xffff_ffff_ffff_ffffu64;
-                    }
-                }
-                write32(c, API + LOBBY_API_TABLES, table0);
-                write32(c, API + LOBBY_API_TABLES2, 0x3333_3333);
-                write32(c, ENTRY + 0x10, old_count);
-                write32(c, CFG_HASHFIND, hash_ans);
-                write32(c, CFG_LISTGET, list_ans);
-                set_args(c, &[sx(API), room, count]);
-            },
-        );
-    }
-
     // --- LobbyApi_SortLists (installed). -------------------------------------------------------
     // Branches: each of 8 slots with hash null, notify null, sort clean (0/negative),
     // sort changed (positive) invoking the notify callback with the {2, slot, 0, list} event;
@@ -1943,6 +1842,92 @@ mod request_tests {
         for seed in [16, 20] {
             let (outcome, _) = alone(DEBUG_PRINTF, seed);
             assert_eq!(outcome.calls[0].lent, [letters(0xfff)]);
+        }
+    }
+
+    // --- Room counts. ---
+
+    const ROOM: u32 = OBJECT;
+
+    fn room_count(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const COUNTS: [u64; 8] = [
+            7,
+            0,
+            999,
+            (-99i64) as u64,
+            // More than the text has room for.
+            1000,
+            (-100i64) as u64,
+            0x7fff_ffff,
+            0xffff_ffff_8000_0000,
+        ];
+        let count = COUNTS[(seed % 8) as usize];
+        // As it was, or with bits that are not in the word.
+        let (old, count) = match seed / 8 {
+            4 => (count as u32, count),
+            5 => (count as u32, count ^ 0x1_0000_0000),
+            _ => (9, count),
+        };
+        c.bus.write32(ROOM + ROOM_COUNT, old);
+        let table = if seed / 8 == 1 { 0 } else { r.next_u32() | 1 };
+        c.bus.write32(API + LOBBY_API_TABLES, table);
+        s.always(ROOM_KEY, if seed / 8 == 2 { 0 } else { rand64(r) });
+        s.always(ROOM_DATA, if seed / 8 == 3 { 0 } else { pointer(r, ROOM) });
+        args(c, &[pointer(r, API), rand64(r), count]);
+    }
+
+    /// The seeds with counts for which the original has room.
+    fn short_room_count(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        room_count(c, r, s, seed / 4 * 8 + seed % 4);
+    }
+
+    const ROOM_COUNT_ROW: Row = Row {
+        entry: 0x003e_7b00,
+        old: s14::f_003e7b00__generated,
+        table: TYPED,
+        seeds: 24,
+        fixture: short_room_count,
+        exits: &[
+            (&[], None),
+            (&[ROOM_KEY], Some(0)),
+            (&[ROOM_KEY, ROOM_DATA], Some(0)),
+            (&[ROOM_KEY, ROOM_DATA], Some(7)),
+            (&[ROOM_KEY, ROOM_DATA, LIST_UPDATE], None),
+        ],
+    };
+
+    #[test]
+    fn lobby_api_update_room_count_boundary() {
+        check(ROOM_COUNT_ROW);
+    }
+
+    #[test]
+    fn lobby_api_update_room_count_limits_the_text() {
+        let texts: [&[u8; 4]; 6] = [b"999\0", b"-99\0", b"999\0", b"-99\0", b"999\0", b"-99\0"];
+        for (seed, text) in (2..).zip(texts) {
+            let row = Row {
+                fixture: room_count,
+                ..ROOM_COUNT_ROW
+            };
+            let (outcome, mut c) = alone(row, seed);
+            assert_eq!(outcome.calls.len(), 3);
+            let found: [u8; 4] =
+                std::array::from_fn(|i| c.bus.read8(ROOM + ROOM_COUNT_TEXT + i as u32));
+            assert_eq!(&found, text, "seed {seed}");
+            let counts = [999, -99, 1000, -100, i32::MAX, i32::MIN];
+            let count = c.bus.read32(ROOM + ROOM_COUNT) as i32;
+            assert_eq!(count, counts[seed as usize - 2]);
+        }
+    }
+
+    /// The byte after the text belongs to the room's next field.
+    #[test]
+    fn set_room_count_stays_in_its_text() {
+        let mut c = crate::difftest::fresh();
+        for count in [i32::MIN, -100, -99, -9, 0, 999, 1000, i32::MAX] {
+            c.bus.write32(ROOM + ROOM_COUNT_TEXT + 4, 0xa5a5_a5a5);
+            set_room_count(&mut c, ROOM, count);
+            assert_eq!(c.bus.read32(ROOM + ROOM_COUNT_TEXT + 4), 0xa5a5_a5a5);
         }
     }
 }
