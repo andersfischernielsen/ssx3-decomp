@@ -61,6 +61,25 @@ impl Ai {
     pub fn of_handler(handler: u32, offset: u32) -> u32 {
         handler.wrapping_sub(offset)
     }
+
+    /// The word at `+off` among the five pointer tables (`+0x20..+0x70`: the podium actors, the
+    /// riders, the players, the computers, the actors), as the typed fields hold it. The game
+    /// indexes one table past its ends into the next (rider -1 is `podium_actors[1]`, rider 6
+    /// `players[0]`); `None` outside the tables or off a word.
+    pub fn table_word(&self, off: u32) -> Option<u32> {
+        let at = |base: u32| ((off - base) / 4) as usize;
+        if off % 4 != 0 {
+            return None;
+        }
+        match off {
+            0x20..=0x27 => Some(self.podium_actors[at(0x20)]),
+            0x28..=0x3f => Some(self.riders[at(0x28)]),
+            0x40..=0x47 => Some(self.players[at(0x40)]),
+            0x48..=0x5b => Some(self.computers[at(0x48)]),
+            0x5c..=0x6f => Some(self.actors[at(0x5c)]),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -69,5 +88,22 @@ mod tests {
     fn layout() {
         super::Ai::check_layout();
         assert_eq!(super::Ai::SIZE, 0xd0);
+    }
+
+    #[test]
+    fn table_word_follows_the_layout() {
+        use ssx3_ee_rt::GuestObject;
+        let mut c = ssx3_ee_rt::Cpu::detached();
+        let base = 0x0010_0000;
+        for i in 0..super::Ai::SIZE / 4 {
+            c.bus.write32(base + 4 * i, i);
+        }
+        let ai = super::Ai::load(&mut c.bus, base);
+        for off in (0x20..0x70).step_by(4) {
+            assert_eq!(ai.table_word(off), Some(off / 4), "{off:#x}");
+        }
+        for off in [0x1c, 0x70, 0x22] {
+            assert_eq!(ai.table_word(off), None, "{off:#x}");
+        }
     }
 }

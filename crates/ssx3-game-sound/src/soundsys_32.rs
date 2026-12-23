@@ -63,6 +63,9 @@ const RIDER_VIEW: u32 = 0x870;
 const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
 
+/// The race's rider table (`race::Ai::riders`), for the index arithmetic of the old body.
+const RACE_RIDERS: u32 = 0x28;
+
 /// The volume in the parameters that a sound's callback gets.
 const PARAMS_VOLUME: u32 = 0x64;
 
@@ -282,12 +285,13 @@ pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, params: u32) ->
         }
         let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
         let index = c.lw(index_at) as u32;
-        let Some(rider) = c.read_object::<Ai, _>(race, |a| a.riders.get(index as usize).copied())
-        else {
+        // `race + 0x28 + 4 * index`: rider -1 and riders 6 and 7 are the words next to the table.
+        let off = RACE_RIDERS.wrapping_add(index << 2);
+        let Some(rider) = c.read_object::<Ai, _>(race, |a| a.table_word(off)) else {
             (c.hooks.fatal)(
                 c,
                 0x0029_e4a0,
-                "SSXAudioSystem_AvalancheSoundCallback: rider index outside the race's table",
+                "SSXAudioSystem_AvalancheSoundCallback: rider index outside the race's tables",
             );
             return Ok(());
         };
