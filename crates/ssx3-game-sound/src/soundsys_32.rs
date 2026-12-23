@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,10 +62,6 @@ const RIDER_PROGRESS: u32 = 0x470;
 const RIDER_VIEW: u32 = 0x870;
 const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
-
-/// The race: its riders (`+0x28`) and how many there are (`+0x78`).
-const RACE_RIDERS: u32 = 0x28;
-const RACE_RIDER_COUNT: u32 = 0x78;
 
 /// The volume in the parameters that a sound's callback gets.
 const PARAMS_VOLUME: u32 = 0x64;
@@ -279,14 +276,21 @@ pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, params: u32) ->
     let index_at = audio.wrapping_add(AVALANCHE_INDEX);
     guest_call::with_stack(c, 0x70, |c| {
         let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
-        let riders = c.lw(race.wrapping_add(RACE_RIDER_COUNT)) as i64;
+        let riders = i64::from(c.read_object::<Ai, _>(race, |a| a.riders_allocated));
         if c.lw(index_at) as i64 >= riders {
             return Ok(());
         }
         let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
         let index = c.lw(index_at) as u32;
-        let rider_at = race.wrapping_add(index << 2).wrapping_add(RACE_RIDERS);
-        let rider = c.lw(rider_at) as u32;
+        let Some(rider) = c.read_object::<Ai, _>(race, |a| a.riders.get(index as usize).copied())
+        else {
+            (c.hooks.fatal)(
+                c,
+                0x0029_e4a0,
+                "SSXAudioSystem_AvalancheSoundCallback: rider index outside the race's table",
+            );
+            return Ok(());
+        };
         let position = call_listener(c, rider, LISTENER_VT_SLOT_28)?;
         let data = update_avalanche_data(c, audio, position as u32);
         let volume = guest_call::call_words(c, CALC_AVALANCHE_VOLUME, &[this, sx(data)])?;
