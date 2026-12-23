@@ -54,6 +54,11 @@ pub mod cameratriggerman_6;
 pub mod cameratriggerman_7;
 pub mod cameratriggerman_8;
 pub mod cameratriggervolumes;
+pub mod chase_controller;
+pub mod chase_distance;
+pub mod chase_holds;
+pub mod chase_transitions;
+pub mod chase_view;
 pub mod scriptcontroller;
 pub mod scriptcontroller_2;
 pub mod scriptcontroller_3;
@@ -109,6 +114,11 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         cameratriggerman_8::TYPED,
         cameratriggervolumes::TYPED,
         triggeralgorithms::TYPED,
+        chase_controller::TYPED,
+        chase_distance::TYPED,
+        chase_holds::TYPED,
+        chase_transitions::TYPED,
+        chase_view::TYPED,
         wrap_angle::TYPED,
     ]
     .concat()

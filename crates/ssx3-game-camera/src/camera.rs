@@ -31,7 +31,7 @@
 
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -558,11 +558,16 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
 
 // --- The rider camera target's getters. -------------------------------------------------------
 
+/// Read a target vector by value when the caller needs no guest buffer.
+pub(crate) fn target_quad(c: &mut Cpu, target: u32, off: u32) -> Vec4 {
+    let rider = rd32(c, target + TARGET_RIDER);
+    Vec4::from_bits(c.bus.read128(rider.wrapping_add(off)))
+}
+
 /// Copy the quadword at `*(target + 4) + off` to `out` and return `out`.
 fn copy_target_quad(c: &mut Cpu, out: u32, target: u32, off: u32) -> u32 {
-    let rider = rd32(c, target + TARGET_RIDER);
-    let q = c.bus.read128(rider.wrapping_add(off));
-    c.bus.write128(out, q);
+    let q = target_quad(c, target, off);
+    c.bus.write128(out, q.to_bits());
     out
 }
 
