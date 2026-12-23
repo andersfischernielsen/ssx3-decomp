@@ -9,12 +9,10 @@ entry	name	unit	blocker
 00263128	BuddyMan_HasChallenger	tagsunk_3	Old stack cBXString temporary at sp+0 is constructed by legacy cBXString_ctor_cstr and destroyed by legacy cBXString_dtor across calls.
 002642b8	cSetupMan_Update	tagsunk_9	Old frame+0..0x13 popped-message out-record is written by legacy cSetupMan_PopPacket and read back; the kind-0x10 peer record at frame+0x20 is consumed.
 00264be8	cSetupMan_SendPacket	tagsunk_9	Old frame+0..4+size packet buffer is written by legacy EA_MEM_COPY and passed across cCommSystem_ChannelSend/EA_MEM_COPY calls.
-00265a68	cSharedLoginMan_Update	tagsunk_10	Old 0x30 frame status word at sp+0 is written by legacy SLogin_Poll and read back to decide the state transition.
 00266060	cSharedLoginMan_McGetInfo	tagsunk_4	Old frame path/port-slot buffer written by legacy sprintf/strcpy/SLoginMc_GetPortSlot is passed to or read back by legacy card calls.
 002660c8	cSharedLoginMan_McOpen	tagsunk_4	Old frame path/port-slot buffer written by legacy sprintf/strcpy/SLoginMc_GetPortSlot is passed to or read back by legacy card calls.
 00266170	cSharedLoginMan_McMkdir	tagsunk_4	Old frame path/port-slot buffer written by legacy sprintf/strcpy/SLoginMc_GetPortSlot is passed to or read back by legacy card calls.
 002661d8	cSharedLoginMan_McDeleteFile	tagsunk_4	Old frame path/port-slot buffer written by legacy sprintf/strcpy/SLoginMc_GetPortSlot is passed to or read back by legacy card calls.
-00266240	cSharedLoginMan_McDeletePath	tagsunk_5	Old frame path buffer or C_BX_String temporaries are built by legacy callees and passed across calls.
 002680a8	ChatEvent_Clone	tagsunk_5	Old frame path buffer or C_BX_String temporaries are built by legacy callees and passed across calls.
 003e66f0	NetGameLinkCreate	lobbyapi	Legacy RPC request record at frame+0x10 and/or reply/status out-word at frame+0x14/0x20 written by legacy DirtyRpc_InitRequest/DirtyRpc_Call and passed on or read back.
 003e6b10	NetGameLinkRecv	lobbyapi	Legacy RPC request record at frame+0x10 and/or reply/status out-word at frame+0x14/0x20 written by legacy DirtyRpc_InitRequest/DirtyRpc_Call and passed on or read back.
@@ -55,19 +53,4 @@ entry	name	unit	blocker
 003f3f78	NetConnMAC	lobbyutil_6	Old frame DirtyRpc request/reply records or ds_secstotime tm out-record are written by legacy callees and read back/passed across calls.
 003f40b8	NetConnDisconnect	lobbyutil_6	Old frame DirtyRpc request/reply records or ds_secstotime tm out-record are written by legacy callees and read back/passed across calls.
 003f4118	NetConnShutdown	lobbyutil_6	Old frame DirtyRpc request/reply records or ds_secstotime tm out-record are written by legacy callees and read back/passed across calls.
-003f5da8	UsbKb_LoadModules	buddyapi_6	Old 0x140 stack path buffer is written by legacy strcpy/strcat and passed to sceSifLoadModule twice.
-003f6838	UsbKb_IsKeyDown	buddyapi_6	Stack result words written by legacy UsbKb_CheckModifierKey/CheckLedKey are read back; the key-char byte written by legacy UsbKb_LookupKeyChar is read back.
-003f6ee0	SLogin_OpUpdate	slogin	Private guest-stack out-words passed to legacy step callbacks or SLoginStore_Poll are written by legacy callees and read back as status.
-003f6f68	SLogin_StepUpdate	slogin	Private guest-stack out-words passed to legacy step callbacks or SLoginStore_Poll are written by legacy callees and read back as status.
-003f7708	SLogin_StepPoll	slogin	Private guest-stack out-words passed to legacy step callbacks or SLoginStore_Poll are written by legacy callees and read back as status.
-003f7de0	SLogin_VerifyIconChecksum	slogin_2	Old 0x50 frame word at sp+0 is the out-record of legacy Crc32_Final, read back and dereferenced as a block pointer.
-003f8258	SLogin_SetupIconSys	slogin_3	Old 0x520/0xa0 frame: legacy memset/asciiToSjis/BuildDirPath writes save-description/search-pattern stack buffers that are passed to legacy calls.
-003f8c38	SLoginMc_OpenStep	slogin_3	Old 0x520/0xa0 frame: legacy memset/asciiToSjis/BuildDirPath writes save-description/search-pattern stack buffers that are passed to legacy calls.
-003fa8f8	SLoginMc_CreateStep	slogin_6	Old 0x80 frame 32-byte path buffer at sp+0 is written by legacy SLoginMc_BuildDirPath and passed to the card driver openDir callback.
-003fae50	SLoginMc_DeleteStep	slogin_6	Old 0x80 frame 32-byte path buffer at sp+0 is written by legacy SLoginMc_BuildDirPath and passed to the card driver openDir callback.
-003fbbe0	SLoginStore_HashDirectory	slogin_7	Old frame out-records written by legacy SLoginStore_Hash/GetRecordHeader are read back and dereferenced/copied by typed code.
-003fbfe0	SLoginStore_VerifyRecord	slogin_7	Old frame out-records written by legacy SLoginStore_Hash/GetRecordHeader are read back and dereferenced/copied by typed code.
-003fc548	SLoginStore_Write	slogin_8	Old frame hash/alignment out-records written by legacy SLoginStore_Hash/HashDirectory/GetAlignment are read back and passed on.
-003fca40	SLoginStore_Poll	slogin_8	Old frame hash/alignment out-records written by legacy SLoginStore_Hash/HashDirectory/GetAlignment are read back and passed on.
-003fce10	SLoginStore_AllocBlock	slogin_8	Old frame hash/alignment out-records written by legacy SLoginStore_Hash/HashDirectory/GetAlignment are read back and passed on.
 003fcfd8	DnasRel_Load	slogin_9	Old 0x60 frame DnasRel record at sp+0 is filled by legacy DnasRel_ElfOpen and passed across calls to DnasRel_FindSymbol/DnasRel_RelocateAll.
