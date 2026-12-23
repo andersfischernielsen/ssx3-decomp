@@ -1,10 +1,9 @@
 //! VU0 macro-mode arithmetic as the game's draw functions use it, typed:
 //! each helper is the instruction sequence the compiled code runs, with the
-//! PS2 float model of `ssx3_vu::vu::fast` / `ssx3_ee_rt::float`, so the
-//! results are bit-identical to the generated code's.
+//! PS2 float model of `ssx3_ee_rt::float`, so the results are bit-identical
+//! to the generated code's.
 
-use ssx3_ee_rt::float;
-use ssx3_vu::vu::fast;
+use ssx3_ee_rt::float::{self, value};
 
 pub type V = [u32; 4];
 pub type M = [V; 4];
@@ -12,19 +11,19 @@ pub type M = [V; 4];
 pub const ONE: u32 = 0x3f80_0000;
 
 pub fn mul(a: &V, b: &V) -> V {
-    fast::mul4::<0b1111, true, true>(a, b).0
+    value::mul4(*a, *b)
 }
 
 pub fn madd(acc: &V, a: &V, b: &V) -> V {
-    fast::madd4::<0b1111, true, true, true>(acc, a, b).0
+    value::madd4(*acc, *a, *b)
 }
 
 pub fn add(a: &V, b: &V) -> V {
-    fast::add4::<0b1111, true, true>(a, b).0
+    value::add4(*a, *b)
 }
 
 pub fn sub(a: &V, b: &V) -> V {
-    fast::sub4::<0b1111, true, true>(a, b).0
+    value::sub4(*a, *b)
 }
 
 /// A lane broadcast (`.x` .. `.w`).
@@ -76,4 +75,26 @@ pub fn min(a: u32, b: u32) -> u32 {
 /// `vftoi0` of one lane.
 pub fn ftoi0(a: u32) -> u32 {
     float::to_fixed(a, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each lane has its own value, and each row of the matrix its own part in it.
+    #[test]
+    fn lanes_and_signs() {
+        let v = |x: [f32; 4]| x.map(f32::to_bits);
+        let m = [
+            v([1.0, 2.0, 3.0, 4.0]),
+            v([10.0, 20.0, 30.0, 40.0]),
+            v([100.0, 200.0, 300.0, 400.0]),
+            v([4000.0, 3000.0, 2000.0, 1000.0]),
+        ];
+        let p = xform(&m, &v([2.0, 3.0, 5.0, -1.0]));
+        assert_eq!(p, v([-3468.0, -1936.0, -404.0, 1128.0]));
+        let d = v([1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(sub(&p, &d), v([-3469.0, -1938.0, -407.0, 1124.0]));
+        assert_eq!(add(&p, &d), v([-3467.0, -1934.0, -401.0, 1132.0]));
+    }
 }

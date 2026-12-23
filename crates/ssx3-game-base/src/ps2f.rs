@@ -2,7 +2,7 @@
 //! infinities or NaNs, denormals flushed, results truncated toward zero.
 //! Uses the same functions as the VU/FPU models (`ssx3_ee_rt::float`).
 
-use ssx3_ee_rt::float;
+use ssx3_ee_rt::float::{self, value};
 
 /// A VU0/VU1 FMAC float (macro-mode COP2 arithmetic). Operators and the
 /// `madd`/`msub` helpers round exactly like the corresponding VU instruction,
@@ -23,12 +23,12 @@ impl VuF32 {
     /// `acc + a * b` as one MADD (product rounded, then the sum).
     #[inline]
     pub fn madd(acc: VuF32, a: VuF32, b: VuF32) -> VuF32 {
-        VuF32(float::madd(acc.0, a.0, b.0).0)
+        VuF32(value::madd(acc.0, a.0, b.0))
     }
     /// `acc - a * b` as one MSUB.
     #[inline]
     pub fn msub(acc: VuF32, a: VuF32, b: VuF32) -> VuF32 {
-        VuF32(float::msub(acc.0, a.0, b.0).0)
+        VuF32(value::msub(acc.0, a.0, b.0))
     }
     /// `a / b` as DIV (the value that lands in Q).
     #[inline]
@@ -47,25 +47,37 @@ impl VuF32 {
     }
 }
 
+/// `a * b` on four lanes. Needs the default FPU mode (see [`value`]).
+#[inline(always)]
+pub fn mul4(a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    value::mul4(a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
+}
+
+/// [`VuF32::madd`] on four lanes. Needs the default FPU mode (see [`value`]).
+#[inline(always)]
+pub fn madd4(acc: [VuF32; 4], a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    value::madd4(acc.map(|x| x.0), a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
+}
+
 impl std::ops::Add for VuF32 {
     type Output = VuF32;
     #[inline]
     fn add(self, b: VuF32) -> VuF32 {
-        VuF32(float::add(self.0, b.0).0)
+        VuF32(value::add(self.0, b.0))
     }
 }
 impl std::ops::Sub for VuF32 {
     type Output = VuF32;
     #[inline]
     fn sub(self, b: VuF32) -> VuF32 {
-        VuF32(float::sub(self.0, b.0).0)
+        VuF32(value::sub(self.0, b.0))
     }
 }
 impl std::ops::Mul for VuF32 {
     type Output = VuF32;
     #[inline]
     fn mul(self, b: VuF32) -> VuF32 {
-        VuF32(float::mul(self.0, b.0).0)
+        VuF32(value::mul(self.0, b.0))
     }
 }
 
@@ -171,21 +183,21 @@ impl std::ops::Add for FpuF32 {
     type Output = FpuF32;
     #[inline]
     fn add(self, b: FpuF32) -> FpuF32 {
-        FpuF32(float::add(self.0, b.0).0)
+        FpuF32(value::add(self.0, b.0))
     }
 }
 impl std::ops::Sub for FpuF32 {
     type Output = FpuF32;
     #[inline]
     fn sub(self, b: FpuF32) -> FpuF32 {
-        FpuF32(float::sub(self.0, b.0).0)
+        FpuF32(value::sub(self.0, b.0))
     }
 }
 impl std::ops::Mul for FpuF32 {
     type Output = FpuF32;
     #[inline]
     fn mul(self, b: FpuF32) -> FpuF32 {
-        FpuF32(float::mul(self.0, b.0).0)
+        FpuF32(value::mul(self.0, b.0))
     }
 }
 impl std::ops::Neg for FpuF32 {

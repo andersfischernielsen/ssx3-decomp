@@ -6,6 +6,9 @@
 //! across shards, `jalr`, re-entry at an arbitrary `pc`) goes through
 //! [`call_indirect`].
 
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Mutex, PoisonError};
+
 use crate::cpu::Cpu;
 
 pub type GuestFn = fn(&mut Cpu);
@@ -19,29 +22,86 @@ pub struct FnEntry {
     pub f: GuestFn,
 }
 
-static mut FUNCS: &[FnEntry] = &[];
+/// The registered functions, indexed by address.
+struct Table {
+    funcs: &'static [FnEntry],
+    /// The address of `by_word[0]`.
+    base: u32,
+    /// For each instruction word from `base` to the last function's end, the number of the
+    /// function it is in, or [`NO_FUNCTION`]. Two bytes a word: 1.6 MiB for the game's code.
+    by_word: Box<[u16]>,
+}
 
-/// Register the generated function table (sorted by `start`). Called once at
-/// startup by the game crate.
-pub fn register_functions(table: &'static [FnEntry]) {
-    // SAFETY: called once before any guest code runs, single-threaded.
-    unsafe { FUNCS = table };
+const NO_FUNCTION: u16 = u16::MAX;
+
+impl Table {
+    fn new(funcs: &'static [FnEntry]) -> Table {
+        assert!(
+            funcs.len() <= usize::from(NO_FUNCTION),
+            "too many functions for the table: {}",
+            funcs.len()
+        );
+        let base = funcs.first().map_or(0, |e| e.start);
+        let word = |pc: u32| ((pc - base) / 4) as usize;
+        let mut by_word = Vec::new();
+        let mut last_end = base;
+        for (i, e) in funcs.iter().enumerate() {
+            assert!(
+                last_end <= e.start && e.start < e.end && (e.start | e.end) % 4 == 0,
+                "function table: {:#x}..{:#x} must be whole words, in order and disjoint",
+                e.start,
+                e.end
+            );
+            by_word.resize(word(e.start), NO_FUNCTION);
+            by_word.resize(word(e.end), i as u16);
+            last_end = e.end;
+        }
+        Table {
+            funcs,
+            base,
+            by_word: by_word.into(),
+        }
+    }
+
+    fn lookup(&self, pc: u32) -> Option<GuestFn> {
+        // Below `base` the subtraction wraps to a word past the end.
+        let word = pc.wrapping_sub(self.base) / 4;
+        let i = *self.by_word.get(word as usize)?;
+        self.funcs.get(usize::from(i)).map(|e| e.f)
+    }
+}
+
+static TABLE: AtomicPtr<Table> = AtomicPtr::new(std::ptr::null_mut());
+
+fn table() -> Option<&'static Table> {
+    // SAFETY: null or a table that `register_functions` leaked, never written again.
+    unsafe { TABLE.load(Ordering::Acquire).as_ref() }
+}
+
+/// Register the generated function table. Called once at startup by the game
+/// crate. Panics unless the ranges are whole instruction words, in address order
+/// and disjoint, and fewer than 65,536 (generated tables always are).
+pub fn register_functions(funcs: &'static [FnEntry]) {
+    // Each table is built once and kept: tests register theirs for every machine they make.
+    static BUILT: Mutex<Vec<&'static Table>> = Mutex::new(Vec::new());
+    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = built.iter().find(|t| std::ptr::eq(t.funcs, funcs)).copied();
+    let table = known.unwrap_or_else(|| {
+        let t: &'static Table = Box::leak(Box::new(Table::new(funcs)));
+        built.push(t);
+        t
+    });
+    TABLE.store(std::ptr::from_ref(table).cast_mut(), Ordering::Release);
 }
 
 /// The registered table.
 pub fn funcs() -> &'static [FnEntry] {
-    // SAFETY: written once at startup.
-    unsafe { FUNCS }
+    table().map_or(&[], |t| t.funcs)
 }
 
+/// The function that contains `pc`.
 pub fn lookup(pc: u32) -> Option<GuestFn> {
-    let t = funcs();
-    let i = t.partition_point(|e| e.start <= pc);
-    if i == 0 {
-        return None;
-    }
-    let e = &t[i - 1];
-    (pc < e.end).then_some(e.f)
+    table()?.lookup(pc)
 }
 
 pub fn has_code(pc: u32) -> bool {
@@ -73,5 +133,96 @@ pub fn call_indirect(c: &mut Cpu, target: u32) {
     match lookup(target) {
         Some(f) => f(c),
         None => (c.hooks.miss)(c, target),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(c: &mut Cpu) {
+        c.pc = 1;
+    }
+    fn b(c: &mut Cpu) {
+        c.pc = 2;
+    }
+
+    fn d(c: &mut Cpu) {
+        c.pc = 3;
+    }
+
+    const fn entry(start: u32, end: u32, f: GuestFn) -> FnEntry {
+        FnEntry { start, end, f }
+    }
+    static FUNCS: [FnEntry; 3] = [
+        entry(0x100, 0x108, a),
+        entry(0x108, 0x120, b),
+        entry(0x140, 0x144, d),
+    ];
+
+    /// Which of the functions above `f` is.
+    fn number(f: GuestFn) -> u32 {
+        let mut c = Cpu::detached();
+        f(&mut c);
+        c.pc
+    }
+
+    /// Adjacent functions, a gap, and every address around them, unaligned ones too: the
+    /// function whose range holds the address, or none.
+    #[test]
+    fn lookup_finds_the_enclosing_function() {
+        let t = Table::new(&FUNCS);
+        for pc in (0..0x200).chain([0x8000_0100, u32::MAX - 3, u32::MAX]) {
+            let expect = FUNCS.iter().find(|e| (e.start..e.end).contains(&pc));
+            assert_eq!(
+                t.lookup(pc).map(number),
+                expect.map(|e| number(e.f)),
+                "{pc:#x}"
+            );
+        }
+        assert!(Table::new(&[]).lookup(0).is_none());
+    }
+
+    /// The last table registered is the one in use, also when it was registered before. The only
+    /// test here that touches the process's table.
+    #[test]
+    fn registering_replaces_the_table() {
+        static OTHER: [FnEntry; 1] = [entry(0x104, 0x144, d)];
+        let at = |pc| lookup(pc).map(number);
+        for _ in 0..2 {
+            register_functions(&FUNCS);
+            assert_eq!(
+                [at(0x100), at(0x108), at(0x140)],
+                [Some(1), Some(2), Some(3)]
+            );
+            register_functions(&OTHER);
+            assert_eq!([at(0x100), at(0x108), at(0x140)], [None, Some(3), Some(3)]);
+            register_functions(&[]);
+            assert_eq!([at(0x100), at(0x108), at(0x140)], [None; 3]);
+        }
+    }
+
+    #[test]
+    fn unsuitable_tables_are_refused() {
+        static OVERLAP: [FnEntry; 2] = [entry(0x100, 0x120, a), entry(0x108, 0x110, b)];
+        static UNORDERED: [FnEntry; 2] = [entry(0x108, 0x110, a), entry(0x100, 0x108, b)];
+        static START_IN_WORD: [FnEntry; 1] = [entry(0x102, 0x108, a)];
+        static END_IN_WORD: [FnEntry; 1] = [entry(0x100, 0x106, a)];
+        static EMPTY_RANGE: [FnEntry; 1] = [entry(0x100, 0x100, a)];
+        let tables: [&'static [FnEntry]; 5] = [
+            &OVERLAP,
+            &UNORDERED,
+            &START_IN_WORD,
+            &END_IN_WORD,
+            &EMPTY_RANGE,
+        ];
+        for (i, t) in tables.into_iter().enumerate() {
+            let e = std::panic::catch_unwind(|| Table::new(t)).err();
+            let message = e.and_then(|e| e.downcast::<String>().ok());
+            assert!(
+                message.is_some_and(|m| m.contains("must be whole words")),
+                "{i}"
+            );
+        }
     }
 }

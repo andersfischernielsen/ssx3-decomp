@@ -25,6 +25,7 @@
 //! flags of that op. Cycle counts are not modelled (VU0 runs to completion
 //! inside VCALLMS; the EE cannot observe them).
 
+use super::float::value::{add4 as add, madd4 as madd, msub4 as msub, mul4 as mul};
 use super::{fast, Vu, VuExit};
 use crate::Qword;
 
@@ -734,18 +735,6 @@ fn plane_groups_only(vu: &mut Vu0) -> u32 {
 // routines above. The flags are not modelled (VCALLMS callers read results
 // from VI).
 
-fn mul(s: V, t: V) -> (V, u32) {
-    fast::mul4::<XYZW, true, true>(&s, &t)
-}
-fn add(s: V, t: V) -> (V, u32) {
-    fast::add4::<XYZW, true, true>(&s, &t)
-}
-fn madd(a: V, s: V, t: V) -> (V, u32) {
-    fast::madd4::<XYZW, true, true, true>(&a, &s, &t)
-}
-fn msub(a: V, s: V, t: V) -> (V, u32) {
-    fast::msub4::<XYZW, true, true, true>(&a, &s, &t)
-}
 /// `to` with the lanes `d` of `v`.
 fn with(mut to: V, d: u8, v: V) -> V {
     merge(&mut to, d, v);
@@ -774,11 +763,11 @@ pub fn box_clip_typed(lo: V, hi: V, m: [V; 4], vf0: V, clip: u32) -> BoxClip {
         .into_iter()
         .enumerate()
     {
-        acc = mul(mt, bc(vf0, 3)).0;
-        acc = madd(acc, mz, bc(z, 2)).0;
-        acc = madd(acc, my, bc(y, 1)).0;
-        corners[2 * k] = madd(acc, mx, bc(lo, 0)).0;
-        corners[2 * k + 1] = madd(acc, mx, bc(hi, 0)).0;
+        acc = mul(mt, bc(vf0, 3));
+        acc = madd(acc, mz, bc(z, 2));
+        acc = madd(acc, my, bc(y, 1));
+        corners[2 * k] = madd(acc, mx, bc(lo, 0));
+        corners[2 * k + 1] = madd(acc, mx, bc(hi, 0));
     }
     let (mut clip, mut any, mut all, mut reads) = (clip, 0u16, 63u16, [0u16; 8]);
     for (k, p) in corners.iter().enumerate() {
@@ -812,19 +801,20 @@ pub struct SpherePlanes {
 pub fn sphere_against_planes_typed(planes: [V; 5], s: V, vf7: V, acc: V, vf0: V) -> SpherePlanes {
     let mut p = planes;
     let mut acc = acc;
-    let scale = |p: &mut [V; 5], r: usize| p[r - 1] = with(p[r - 1], XYZ, mul(p[r - 1], s).0);
+    let scale = |p: &mut [V; 5], r: usize| p[r - 1] = with(p[r - 1], XYZ, mul(p[r - 1], s));
     // Plane r's distance in ACC.x: x + y, + 1·z, + 1·w.
     let dist = |acc: &mut V, p: &[V; 5], vf7: V, r: usize| {
         let q = p[r - 1];
-        *acc = with(*acc, X, add(q, bc(q, 1)).0);
-        *acc = with(*acc, X, madd(*acc, vf7, bc(q, 2)).0);
-        *acc = with(*acc, X, madd(*acc, vf7, bc(q, 3)).0);
+        *acc = with(*acc, X, add(q, bc(q, 1)));
+        *acc = with(*acc, X, madd(*acc, vf7, bc(q, 2)));
+        *acc = with(*acc, X, madd(*acc, vf7, bc(q, 3)));
     };
     // ACC.x ± radius: the sign of x.
-    let plus_r = |acc: V, vf7: V| (madd(acc, vf7, bc(s, 3)).1 as u16) & SIGN_X;
-    let minus_r = |acc: V, vf7: V| (msub(acc, vf7, bc(s, 3)).1 as u16) & SIGN_X;
+    let sign_x = |v: V| (v[0] >> 24) as u16 & SIGN_X;
+    let plus_r = |acc: V, vf7: V| sign_x(madd(acc, vf7, bc(s, 3)));
+    let minus_r = |acc: V, vf7: V| sign_x(msub(acc, vf7, bc(s, 3)));
     scale(&mut p, 1);
-    let vf7 = with(vf7, X, add(vf0, bc(vf0, 3)).0);
+    let vf7 = with(vf7, X, add(vf0, bc(vf0, 3)));
     let mut vi = [0, SIGN_X, 0u16, 0u16];
     scale(&mut p, 2);
     scale(&mut p, 5);

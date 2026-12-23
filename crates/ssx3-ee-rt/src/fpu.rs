@@ -6,6 +6,7 @@
 
 use crate::cpu::{sx, Cpu};
 use crate::float as F;
+use crate::float::value as V;
 
 /// Total order used by PS2 compares: sign-magnitude as an integer, denormals
 /// read as zero (ps2-web-recomp `fp::key`).
@@ -92,13 +93,13 @@ impl Cpu {
     }
 
     pub fn add_s(&mut self, fd: usize, fs: usize, ft: usize) {
-        self.f[fd] = F::add(self.f[fs], self.f[ft]).0;
+        self.f[fd] = V::add(self.f[fs], self.f[ft]);
     }
     pub fn sub_s(&mut self, fd: usize, fs: usize, ft: usize) {
-        self.f[fd] = F::sub(self.f[fs], self.f[ft]).0;
+        self.f[fd] = V::sub(self.f[fs], self.f[ft]);
     }
     pub fn mul_s(&mut self, fd: usize, fs: usize, ft: usize) {
-        self.f[fd] = F::mul(self.f[fs], self.f[ft]).0;
+        self.f[fd] = V::mul(self.f[fs], self.f[ft]);
     }
     pub fn div_s(&mut self, fd: usize, fs: usize, ft: usize) {
         self.f[fd] = F::div(self.f[fs], self.f[ft]).value;
@@ -119,25 +120,25 @@ impl Cpu {
         self.f[fd] = self.f[fs] ^ 0x8000_0000;
     }
     pub fn adda_s(&mut self, fs: usize, ft: usize) {
-        self.facc = F::add(self.f[fs], self.f[ft]).0;
+        self.facc = V::add(self.f[fs], self.f[ft]);
     }
     pub fn suba_s(&mut self, fs: usize, ft: usize) {
-        self.facc = F::sub(self.f[fs], self.f[ft]).0;
+        self.facc = V::sub(self.f[fs], self.f[ft]);
     }
     pub fn mula_s(&mut self, fs: usize, ft: usize) {
-        self.facc = F::mul(self.f[fs], self.f[ft]).0;
+        self.facc = V::mul(self.f[fs], self.f[ft]);
     }
     pub fn madd_s(&mut self, fd: usize, fs: usize, ft: usize) {
-        self.f[fd] = F::add(self.facc, F::mul(self.f[fs], self.f[ft]).0).0;
+        self.f[fd] = V::add(self.facc, V::mul(self.f[fs], self.f[ft]));
     }
     pub fn msub_s(&mut self, fd: usize, fs: usize, ft: usize) {
-        self.f[fd] = F::sub(self.facc, F::mul(self.f[fs], self.f[ft]).0).0;
+        self.f[fd] = V::sub(self.facc, V::mul(self.f[fs], self.f[ft]));
     }
     pub fn madda_s(&mut self, fs: usize, ft: usize) {
-        self.facc = F::add(self.facc, F::mul(self.f[fs], self.f[ft]).0).0;
+        self.facc = V::add(self.facc, V::mul(self.f[fs], self.f[ft]));
     }
     pub fn msuba_s(&mut self, fs: usize, ft: usize) {
-        self.facc = F::sub(self.facc, F::mul(self.f[fs], self.f[ft]).0).0;
+        self.facc = V::sub(self.facc, V::mul(self.f[fs], self.f[ft]));
     }
     pub fn max_s(&mut self, fd: usize, fs: usize, ft: usize) {
         self.f[fd] = F::max(self.f[fs], self.f[ft]);

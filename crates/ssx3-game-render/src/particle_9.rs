@@ -32,7 +32,7 @@
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{madd4, mul4, FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -610,12 +610,10 @@ fn blend_bone_into(c: &mut Cpu, bones: u32, inf: u32, first: bool, rows: &mut Ma
         let src_row = src[r];
         let cur = rows[r];
         let new_row: Row = if first {
-            std::array::from_fn(|l| src_row[l] * w)
+            mul4(src_row, [w; 4])
         } else {
-            std::array::from_fn(|l| {
-                let acc = cur[l] * VuF32::ONE;
-                VuF32::madd(acc, src_row[l], w)
-            })
+            // The original multiplies `cur` by 1 first, which changes no result.
+            madd4(cur, src_row, [w; 4])
         };
         rows[r] = new_row;
     }
