@@ -11,42 +11,29 @@ entry	name	unit	blocker
 0025a948	LobbyMan_CreateLobbyApi	tagsunk_15	Old frame sprintf/version text and tag record built by legacy callees are passed to legacy TagFieldSetString/LobbyApi_create.
 0025aae0	LobbyMan_SendChat	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
 0025ab40	LobbyMan_PostChatEvent	tagsunk_15	Old frame sprintf/version text and tag record built by legacy callees are passed to legacy TagFieldSetString/LobbyApi_create.
-0025b9c8	LobbyMan_CreateAccount	tagsunk_17	Old frame 0x200 tag buffer and sprintf lines built by legacy TagFieldSetString/sprintf are passed to legacy LobbyMan_SendRequest.
 0025bc48	LobbyMan_ParseNameSuggestions	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
 0025bf18	LobbyMan_EditAccount	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
-0025c1e0	LobbyMan_SendLostByEmail	tagsunk_17	Old frame 0x200 tag buffer and sprintf lines built by legacy TagFieldSetString/sprintf are passed to legacy LobbyMan_SendRequest.
-0025c3f8	LobbyMan_SendLostByName	tagsunk_17	Old frame 0x200 tag buffer and sprintf lines built by legacy TagFieldSetString/sprintf are passed to legacy LobbyMan_SendRequest.
-0025c610	LobbyMan_Login	tagsunk_17	Old frame 0x200 tag buffer and sprintf lines built by legacy TagFieldSetString/sprintf are passed to legacy LobbyMan_SendRequest.
 0025c8a8	LobbyMan_OnLoginReply	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
 0025cd50	LobbyMan_SelectPersona	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
-0025cfe0	LobbyMan_QueryOwnStats	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
 0025d048	LobbyMan_OnOwnStatsReply	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
 0025d1b8	LobbyMan_CreatePersona	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
 0025d428	LobbyMan_DeletePersona	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025d770	LobbyMan_PeekRoom	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
 0025d860	LobbyMan_MoveToRoom	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
 0025d8f8	LobbyMan_OnMoveToRoomReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025dac0	LobbyMan_CreateRoom	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
 0025db80	LobbyMan_OnCreateRoomReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
 0025dde0	LobbyMan_OnPingReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
 0025df00	LobbyMan_ReportUser	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025e0c8	LobbyMan_RequestNews	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
 0025e138	LobbyMan_OnNewsReply	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
 0025e420	LobbyMan_SendSnapshot	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
 0025e6d0	LobbyMan_LookupUser	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
 0025e7f0	LobbyMan_OnLookupUserReply	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
 0025eaa0	LobbyMan_QueryUserStats	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
 0025eb00	LobbyMan_OnUserStatsReply	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025ee20	LobbyMan_StartQuickPlay	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
 0025eed8	LobbyMan_CancelQuickPlay	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
 0025f288	LobbyMan_GetRoomUserStats	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025f388	LobbyMan_GetRankListEntry	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
 0025f4c0	LobbyMan_SendChallenge	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
 0025f740	LobbyMan_ClearChallengeLock	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
 0025f8a0	LobbyMan_OnChalReply	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025fa48	LobbyMan_ChalRequestHost	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
-0025fad0	LobbyMan_ChalRequestJoin	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
-0025fb80	LobbyMan_SendPrivateMessage	tagsunk_2	Old frame tag record at sp+0 is built by legacy TagFieldSetString/SetNumber/SetStructure/sprintf and passed to LobbyMan_SendRequest or LobbyApi_Send.
 0025fd50	LobbyMan_SendRaceReport	tagsunk_7	Old 0x800 frame report buffer at frame+0 is built across legacy TagFieldSetDate/String/Number calls and passed as a3 to legacy LobbyMan_SendRequest.
 00261248	BuddyMan_Connect	tagsunk_22	Old frame cBXString login-string temporaries are built/read/destroyed by legacy cBXString calls and passed to BuddyApi_Connect.
 00261a28	BuddyMan_OnMessageReceived	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
@@ -92,16 +79,6 @@ entry	name	unit	blocker
 003e8dc0	LobbyApi_Ping	lobbyapi_4	Old frame packet/tag buffer at sp+0 is built across legacy TagField*/Lobby_EncryptString/ProtoPingRequest calls and passed across calls.
 003e95c8	LobbyApi_Update	lobbyapi_6	Old 0x420 frame: ProtoAriesPeek/LobbyApi_PopRequest out-records and TagFieldGetString buffer are read back; the legacy-built tag record is passed to sends.
 003eb090	ds_timetosecs	lobbyutil_6	Old frame DirtyRpc request/reply records or ds_secstotime tm out-record are written by legacy callees and read back/passed across calls.
-003eb840	TagFieldFind2	tags	Old frame tag/name buffer built or extended by legacy TagFieldCopyTag/strcpy/strcat is passed to legacy TagFieldFind/TagFieldSetRaw.
-003ebe40	TagFieldSetNumber	tags	Old frame tag/name buffer built or extended by legacy TagFieldCopyTag/strcpy/strcat is passed to legacy TagFieldFind/TagFieldSetRaw.
-003ebf28	TagFieldSetFlags	tags	Old frame tag/name buffer built or extended by legacy TagFieldCopyTag/strcpy/strcat is passed to legacy TagFieldFind/TagFieldSetRaw.
-003ebfc8	TagFieldSetAddress	tags	Old frame tag/name buffer built or extended by legacy TagFieldCopyTag/strcpy/strcat is passed to legacy TagFieldFind/TagFieldSetRaw.
-003ec0f8	TagFieldSetToken	tags_2	Old frame tag buffer at sp+0 is built by legacy TagFieldCopyTag/ds_secstotime/sprintf and passed to legacy TagFieldSetRaw.
-003ec180	TagFieldSetString	tags_2	Old frame tag buffer at sp+0 is built by legacy TagFieldCopyTag/ds_secstotime/sprintf and passed to legacy TagFieldSetRaw.
-003ec300	TagFieldSetBinary	tags_2	Old frame tag buffer at sp+0 is built by legacy TagFieldCopyTag/ds_secstotime/sprintf and passed to legacy TagFieldSetRaw.
-003ec3c0	TagFieldSetStructure	tags_2	Old frame tag buffer at sp+0 is built by legacy TagFieldCopyTag/ds_secstotime/sprintf and passed to legacy TagFieldSetRaw.
-003ec6d0	TagFieldSetEncoded	tags_2	Old frame tag buffer at sp+0 is built by legacy TagFieldCopyTag/ds_secstotime/sprintf and passed to legacy TagFieldSetRaw.
-003ec7e0	TagFieldSetDate	tags_2	Old frame tag buffer at sp+0 is built by legacy TagFieldCopyTag/ds_secstotime/sprintf and passed to legacy TagFieldSetRaw.
 003ef090	ds_timezone	lobbyutil_2	Legacy callee writes the RTC timestamp struct / merge-sort item scratch into private guest stack and typed code reads it back or passes it across calls.
 003ef210	Lobby_MergeSort	lobbyutil_2	Legacy callee writes the RTC timestamp struct / merge-sort item scratch into private guest stack and typed code reads it back or passes it across calls.
 003efba0	Utf8TranslateTo8Bit	lobbyutil_3	Legacy callee writes private guest-stack scratch (UTF-8 decode word / MD5 context / ParseHexRange out-records) that typed code reads back or passes across calls.

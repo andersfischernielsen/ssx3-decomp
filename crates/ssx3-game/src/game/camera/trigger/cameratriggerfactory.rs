@@ -112,34 +112,15 @@ pub(crate) mod callee {
         f: ee::s00::f_0011fe98,
     };
 
-    pub const TAG_FIELD_COPY: Callee = Callee {
-        addr: 0x003e_b198,
-        f: ee::s14::f_003eb198,
-    };
-
-    pub const TAG_FIELD_SET_RAW: Callee = Callee {
-        addr: 0x003e_b1e0,
-        f: ee::s14::f_003eb1e0,
-    };
-
     pub const LOAD_INDICATOR_RENDER: Callee = Callee {
         addr: 0x0023_1fc0,
         f: ee::s06::f_00231fc0,
-    };
-
-    pub const LOBBY_GET_ROOM_NAME: Callee = Callee {
-        addr: 0x0025_f150,
-        f: ee::s06::f_0025f150,
     };
 
     pub const SPOKE_CHASE_GET_FOCUS_POINT: Callee = Callee {
         addr: 0x0017_7ef8,
         f: ee::s02::f_00177ef8,
     };
-
-    // Cross-shard calls the generator emitted through the function table.
-
-    pub const LOBBY_API_SEND: u32 = 0x003e_8b10;
 }
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.

@@ -245,6 +245,8 @@ target	name	lane	status	sites	evidence
 003e6574	EA_MemCopy	t2	HARMLESS	003e057c,003e0630	No read before return 003e6654,003e6684 or write 003e65a4.
 003e76a8	LobbyApi_DebugPrintf	t0	HARMLESS	003e90e8,003e9108	Formats 00495f68 and 00495f78 have no conversions.
 003e7b00	LobbyApi_UpdateRoomCount	t0	HARMLESS	003ea44c	003e7b6c formats one integer in a2 (004a4870).
+003eb1e0	TagFieldSetRaw	t0	HARMLESS	003ec0dc,003ec2e4,003ec6a8,003ec7c0	TagFieldSetRaw reads a0 to a2 only, then memcmp, memmove or memcpy.
+003eb1e0	TagFieldSetRaw	t3	HARMLESS	003ec2e4	TagFieldSetRaw reads a0 to a2 only, then memcmp, memmove or memcpy.
 003eb6d8	TagFieldFind	t1	HARMLESS	003f20f0	003eb74c jumps to 003eb7ec. Both entries to 003eb758 follow 003eb80c defining t1.
 003eb6d8	TagFieldFind	t0	HARMLESS	003f1714	No read before return 003eb834 or write 003eb744.
 003ebb60	TagFieldStrnzcpy	t0,t1,t3	HARMLESS	003efe88	No read before return 003ebba0.
