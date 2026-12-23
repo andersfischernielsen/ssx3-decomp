@@ -740,7 +740,7 @@ pub fn menu_sys_update(c: &mut Cpu, sys: u32) -> R<()> {
     }
     let pad = rd32(c, sys + SY_PAD);
     let inner = rd32(c, pad);
-    if inner == 0 || rd32(c, inner) == 0 {
+    if inner == 0 || ssx3_game_input::pad::read(c, inner, |p| p.count == 0) {
         return Ok(());
     }
     gcall(c, INPUT_EVAL_FLOAT, [pad, BINDING_MENU])?;
@@ -4857,6 +4857,25 @@ mod tests {
                 args(c, &[SYS]);
             },
         );
+    }
+
+    /// The typed pad has buttons (its block still says none): the menu command is read.
+    #[test]
+    fn sys_update_asks_the_typed_pad() {
+        const PAD: u32 = DATA + 0xc000;
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 0, 0x6d00_0000, 0);
+        world2(&mut c, &mut r, 1);
+        put32(&mut c, SYS + SY_PAD, PADP);
+        put32(&mut c, PADP, PAD);
+        put32(&mut c, PAD, 0);
+        ssx3_game_input::pad::pad(&mut c, PAD).count = 24;
+        put32(&mut c, EVAL_RES, 2.0f32.to_bits());
+        put32(&mut c, SYS + SY_INPUT, 9);
+        put32(&mut c, IN_RES, 0);
+        c.g[A0][0] = sx(SYS);
+        a_sys_update(&mut c);
+        assert_eq!(c.bus.read32(SYS + SY_INPUT), 2);
     }
 
     /// No page open; no pad (null pad, null inner pointer, a zero word); a command from the pad
