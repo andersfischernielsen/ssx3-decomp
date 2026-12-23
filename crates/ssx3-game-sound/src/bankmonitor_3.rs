@@ -28,7 +28,7 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::guest_call::{self, call_words, put_text};
+use crate::guest_call::{self, call_words, loop_head, put_text};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -492,13 +492,6 @@ fn track_uses(c: &mut Cpu, track: u32, argument: u32) -> bool {
         }
     }
     found
-}
-
-/// The event check of the game's loop at `head`.
-fn loop_head(c: &mut Cpu, head: u32) {
-    if event_due(c) {
-        deliver_event_here(c, head);
-    }
 }
 
 // --- PATH platforms. ---------------------------------------------------------------------------

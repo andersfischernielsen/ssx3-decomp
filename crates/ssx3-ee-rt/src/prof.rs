@@ -35,7 +35,7 @@ pub mod trace {
 
     /// (callee, a0, a1, a2, a3, f12, f13)
     pub type Call = [u64; 7];
-    const TRACE_LIMIT: usize = 4096;
+    const TRACE_LIMIT: usize = 1 << 18;
 
     /// A boundary call also retains the volatile argument lanes and the old
     /// return address for attributing differences. Maps still see just `args`.

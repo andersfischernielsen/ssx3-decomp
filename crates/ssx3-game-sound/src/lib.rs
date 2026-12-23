@@ -16,6 +16,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod asyncsys;
 pub mod asyncsys_2;
+pub mod audio_config;
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
 mod audio_fakes;
@@ -52,8 +53,13 @@ pub mod bankmonitor_9;
 pub mod board_loops;
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
+mod config_fakes;
+pub mod crowd_config;
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
 mod driver_fakes;
 mod guest_call;
+pub mod ini_parser;
 pub mod path_events;
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
@@ -123,6 +129,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         asyncsys::TYPED,
         asyncsys_2::TYPED,
+        audio_config::TYPED,
         audio_update::TYPED,
         bank_instance::TYPED,
         bank_timers::TYPED,
@@ -154,6 +161,8 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         bankmonitor_19::TYPED,
         bankmonitor_20::TYPED,
         board_loops::TYPED,
+        crowd_config::TYPED,
+        ini_parser::TYPED,
         path_events::TYPED,
         path_platform::TYPED,
         ps2soundman::TYPED,
