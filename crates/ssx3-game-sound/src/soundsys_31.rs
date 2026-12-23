@@ -5,42 +5,35 @@
 //!
 //! The audio system, its bank monitor's push queue, the music-player vtable holder, the rider and
 //! the avalanche instance stay in guest RAM at their addresses and layout where register-level
-//! code still reads them, through the named offsets below. Calls to every other function stay
-//! `gcall`s by address, so the call logs match the old bodies' (same-unit calls included, e.g.
-//! `CalcAvalancheVolume` inside the held `SetAvalancheSound`).
+//! code still reads them, through the named offsets below. Calls to other functions stay calls by
+//! address (same-unit ones included, e.g. `CalcAvalancheVolume` inside `SetAvalancheSound`), but
+//! for the query [`proximity`] and the pushing of a sound in `soundsys_37`, which run here.
 //!
 //! `OnMissionStart` and `PlayHandplantSfx` share the inlined voice push (the monitor record
 //! template, per-entry tables, `memset`, push bank/sample arrays, channel gain pointer and
 //! `Audio_PlayPushedSound`); the old body's explicit `a3` lanes are passed too. `CalcAvalancheVolume`
 //! uses `FpuF32` for the five PS2 FPU operations and the int/float round trip before the clamp.
 //!
-//! **Held (rule 4; not in `TYPED`).**
+//! `SetAvalancheSound` keeps what the avalanche is like near the listener as a value
+//! ([`proximity`]) and stores it in the audio system; the callback of the sound in `soundsys_32`
+//! does the same through [`update_avalanche_data`]. Both keep the original's stack depth around
+//! their calls.
 //!
-//! - `SSXAudioSystem_SetAvalancheSound` (`0x0029def0`): its old frame has a private guest-stack
-//!   out-record. `cAvalanche_getAvalancheDataByPosition` (`0x002da1c0`) writes the 32-byte
-//!   proximity record at `sp+0` from the position vector the typed code places at `sp+0x20`, and
-//!   the typed code then reads that record back (two `lq` pairs) and copies it into
-//!   `self+0x6050..+0x606f`, where `CalcAvalancheVolume` and the pushed sound read it. Until the
-//!   avalanche proximity query owns a typed result, the old body stays installed and this entry
-//!   stays out of `TYPED`. The exact frontier is `cAvalanche_getAvalancheDataByPosition(sp,
-//!   sp+0x20)` writing the out-record at `sp..sp+0x1f`, read back at `lq sp` / `lq sp+0x10` and
-//!   stored to `self+0x6050`/`self+0x6060`; the only other guest-stack use is the dead
-//!   doubleword stack round-trip of the `.rodata` constant at `0x004a36d0` (a plain unaligned
-//!   read/write in the held typed body).
-//!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart from the
-//! held entry's bridge frame), event delivery in the held release loop beyond the old back-edge
-//! check, the stale argument/FPU register lanes left for callees that do not read them, and `v0`
-//! leftovers of void functions. Kernel services: none (the sound work is guest calls).
+//! Not reproduced on purpose: cycle charges, saved registers and other stack frames, the stale
+//! argument/FPU register lanes left for callees that do not read them, and `v0` leftovers of void
+//! functions. Kernel services: none (the sound work is guest calls).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::guest_call::{call_method, call_words, with_stack};
 use crate::ps2f::FpuF32;
+use crate::soundsys_37::{self, audio_push_params_bank_sound};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_visualfx::avalanche_6::proximity;
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,15 +41,14 @@ type R<T> = Result<T, Unwound>;
 
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const FIND_RIDER: u32 = 0x0028_5d98;
-const AVALANCHE_PROXIMITY: u32 = 0x002d_a1c0;
-const CALC_AVALANCHE_VOLUME: u32 = 0x0029_e438;
+pub(crate) const CALC_AVALANCHE_VOLUME: u32 = 0x0029_e438;
 const GET_CHANNEL_GAIN: u32 = 0x0028_7968;
 const SNDPLAY_RADIUS_VANISH: u32 = 0x002a_9988;
 const GET_CLOSEST_CAMERA: u32 = 0x0028_8a20;
 const PLAY_PUSHED: u32 = 0x0029_06b8;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const MEMSET: u32 = 0x0041_6210;
-const GET_RACE_MAN: u32 = 0x0028_b1d8;
+pub(crate) const GET_RACE_MAN: u32 = 0x0028_b1d8;
 const ARCADE_SAY: u32 = 0x002a_3c00;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -77,7 +69,7 @@ const AVALANCHE_PLAYING_HANDLE: u32 = 0x5ff4;
 const AVALANCHE_SLOT_FIRST: u32 = 0x6038;
 const AVALANCHE_REFCOUNT: u32 = 0x6040;
 const AVALANCHE_DATA: u32 = 0x6050;
-const AVALANCHE_INDEX: u32 = 0x6070;
+pub(crate) const AVALANCHE_INDEX: u32 = 0x6070;
 
 /// `cRider`: the human/local audio flags.
 const RIDER_HUMAN: u32 = 0x874;
@@ -86,7 +78,7 @@ const RIDER_LOCAL: u32 = 0x87c;
 /// `cRider`/listener virtual base: the vtable pointer is at `+0x6c0`; the two methods used here
 /// are slots `+0x28` (listener position) and `+0x38` (listener index).
 const LISTENER_VT: u32 = 0x6c0;
-const LISTENER_VT_SLOT_28: u32 = 0x28;
+pub(crate) const LISTENER_VT_SLOT_28: u32 = 0x28;
 const LISTENER_VT_SLOT_38: u32 = 0x38;
 
 /// `BankMonitor`/sound bank: the inline push queue at `+0x1d8` (queue count at `+0x1c` is the
@@ -98,10 +90,10 @@ const MONITOR_TEMPLATE: u32 = 0x1dc;
 const MONITOR_COUNT: u32 = 0x1f4;
 const MONITOR_HANDLES: u32 = 0x1fc;
 const QUEUE_RECORDS: u32 = 0x20;
-const QUEUE_COUNT: u32 = 0x1c;
 const QUEUE_TABLE_34: u32 = 0x34;
 const QUEUE_TABLE_38: u32 = 0x38;
 const QUEUE_TABLE_3C: u32 = 0x3c;
+const QUEUE_CALLBACKS: u32 = 0x40;
 const QUEUE_TABLE_60: u32 = 0x60;
 const QUEUE_TABLE_64: u32 = 0x64;
 const QUEUE_TABLE_68: u32 = 0x68;
@@ -113,8 +105,6 @@ const QUEUE_TABLE_7C: u32 = 0x7c;
 const QUEUE_TABLE_80: u32 = 0x80;
 const QUEUE_TABLE_84: u32 = 0x84;
 const OWNER_HANDLES: u32 = 0x214;
-const OWNER_TABLE_23C: u32 = 0x23c;
-const OWNER_TABLE_24C: u32 = 0x24c;
 const AVALANCHE_VTABLE: u32 = 0xab0;
 const AVALANCHE_VT_SLOT: u32 = 0x18;
 const RECORD_SIZE: u32 = 0x18;
@@ -140,28 +130,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Call `target` with whole 64-bit argument registers `a0..a3`, `t0..t3` (unspecified lanes
-/// zeroed) and return the whole 64-bit `v0`.
-fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
-    for i in 0..8 {
-        c.g[A0 + i][0] = args.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`, restoring `sp` on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// `table[count] = value` with a fresh count/table-pointer read each time (the old body's
@@ -319,218 +287,129 @@ pub fn ssx_audio_system_play_handplant_sfx(c: &mut Cpu, this: u32, rider: u32) -
     push_voice_and_play(c, this, 0x61)
 }
 
-// --- SSXAudioSystem_SetAvalancheSound (0x29def0, held rule 4). --------------------------------
+// --- SSXAudioSystem_SetAvalancheSound (0x29def0). ----------------------------------------------
 
-/// `void SSXAudioSystem_SetAvalancheSound(SSXAudioSystem* self, int on)` (0x29def0): reference
-/// counted avalanche rumble. `on != 0` raises the count at `self+0x6040`; the first user creates
-/// the voice (choosing listener `FindRider(self, replay ? 0 : -1)`, querying its proximity data,
-/// pushing bank 8/sample 2 with priority 1, reading the volume from `CalcAvalancheVolume`, and
-/// storing the playing handle at `self+0x5ff4`). `on == 0` lowers the count; the last user stops
-/// the handle through `BankMonitor_StopHandle(self+0x118's monitor queue, handle, 1, f12=2.0)`,
-/// calls the avalanche callback vtable slot `+0x18` with the `.rodata` key and clears the three
-/// slot ids at `self+0x6038..`.
-///
-/// Held under Rule 4: see the module note for the legacy guest-stack out-record at `sp..sp+0x1f`.
-pub fn ssx_audio_system_set_avalanche_sound(c: &mut Cpu, this: u32, on: u64) -> R<()> {
-    if on != 0 {
-        let count = rd32(c, this.wrapping_add(AVALANCHE_REFCOUNT));
-        let new_count = count.wrapping_add(1);
-        wr32(c, this.wrapping_add(AVALANCHE_REFCOUNT), new_count);
-        if new_count != 1 {
-            return Ok(());
-        }
-        return with_stack(c, 0xd0, |c, frame| {
-            let replay = call_words(c, IS_REPLAY_PLAYING, &[sx(this), on])?;
-            let find_arg: u64 = if replay == 0 { u64::MAX } else { 0 };
-            let fp = call_words(c, FIND_RIDER, &[sx(this), find_arg])? as u32;
-            let vt_base = fp.wrapping_add(LISTENER_VT);
-            // First listener virtual call (slot 0x38), then the active sound index store.
-            let vt1 = rd32(c, fp.wrapping_add(LISTENER_VT));
-            let delta1 = c.lh(vt1.wrapping_add(LISTENER_VT_SLOT_38)) as u32;
-            let target1 = rd32(c, vt1.wrapping_add(LISTENER_VT_SLOT_38 + 4));
-            let method1 = vt_base.wrapping_add(delta1);
-            let index = call_words(c, target1, &[sx(method1)])? as u32;
-            wr32(c, this.wrapping_add(AVALANCHE_INDEX), index);
-            // Second listener virtual call (slot 0x28), whose result points at the 3-float
-            // position copied to the stack input vector at frame+0x20.
-            let vt2 = rd32(c, fp.wrapping_add(LISTENER_VT));
-            let delta2 = c.lh(vt2.wrapping_add(LISTENER_VT_SLOT_28)) as u32;
-            let target2 = rd32(c, vt2.wrapping_add(LISTENER_VT_SLOT_28 + 4));
-            let method2 = vt_base.wrapping_add(delta2);
-            let vec = call_words(c, target2, &[sx(method2)])? as u32;
-            let f1 = rd32(c, vec);
-            wr32(c, frame.wrapping_add(0x20), f1);
-            let f0 = rd32(c, vec.wrapping_add(4));
-            wr32(c, frame.wrapping_add(0x24), f0);
-            let f2 = rd32(c, vec.wrapping_add(8));
-            wr32(c, frame.wrapping_add(0x28), f2);
-            // Legacy proximity query: writes the 32-byte out-record at frame..frame+0x1f.
-            let _ = call_words(
-                c,
-                AVALANCHE_PROXIMITY,
-                &[sx(frame), sx(frame.wrapping_add(0x20))],
-            )?;
-            let lo = c.bus.read128(frame);
-            let hi = c.bus.read128(frame.wrapping_add(0x10));
-            let monitor = rd32(c, this.wrapping_add(AUDIO_MONITOR));
-            let pos_ptr = this.wrapping_add(AVALANCHE_DATA);
-            c.bus.write128(pos_ptr, lo);
-            c.bus.write128(pos_ptr.wrapping_add(0x10), hi);
-            push_common_entry(c, monitor)?;
-            // Push bank 8 / sample 2.
-            let monitor_b = rd32(c, this.wrapping_add(AUDIO_MONITOR));
-            let push_bank = rd32(c, this.wrapping_add(AUDIO_PUSH_BANK));
-            let count = rd32(c, monitor_b.wrapping_add(MONITOR_COUNT));
-            wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), 8);
-            let monitor_s = rd32(c, this.wrapping_add(AUDIO_MONITOR));
-            let push_sample = rd32(c, this.wrapping_add(AUDIO_PUSH_SAMPLE));
-            let count = rd32(c, monitor_s.wrapping_add(MONITOR_COUNT));
-            wr32(c, push_sample.wrapping_add(count.wrapping_shl(2)), 2);
-            // CalcAvalancheVolume(self, self+0x6050); the old body leaves the sample-table
-            // pointer in a2 and 0x5a in a3.
-            let holder = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let volume = gcall(c, CALC_AVALANCHE_VOLUME, [this, pos_ptr, push_sample, 0x5a])?;
-            // Store the volume into the root monitor queue's table38[count], then clamp it into
-            // the record's volume byte.
-            let owner = rd32(c, holder);
-            let count = rd32(c, owner.wrapping_add(MONITOR_COUNT));
-            let oq = owner.wrapping_add(MONITOR_QUEUE);
-            let table38_0 = rd32(c, oq.wrapping_add(QUEUE_TABLE_38));
-            wr32(c, table38_0.wrapping_add(count.wrapping_shl(2)), volume);
-            let count_a = rd32(c, owner.wrapping_add(MONITOR_COUNT));
-            let count_b = rd32(c, oq.wrapping_add(QUEUE_COUNT));
-            let table38 = rd32(c, oq.wrapping_add(QUEUE_TABLE_38));
-            let rec_off = count_a.wrapping_mul(RECORD_SIZE);
-            let records = rd32(c, oq.wrapping_add(QUEUE_RECORDS));
-            let at = table38.wrapping_add(count_b.wrapping_shl(2));
-            let vol_word = c.lw(at);
-            let record_ptr = records.wrapping_add(rec_off);
-            let byte: u32;
-            if (vol_word as i64) >= 127 {
-                let at2 =
-                    table38.wrapping_add(rd32(c, oq.wrapping_add(QUEUE_COUNT)).wrapping_shl(2));
-                if (c.lw(at2) as i64) < 127 {
-                    let at3 =
-                        table38.wrapping_add(rd32(c, oq.wrapping_add(QUEUE_COUNT)).wrapping_shl(2));
-                    byte = c.lbu(at3) as u32;
-                } else {
-                    byte = 0x7f;
-                }
-            } else {
-                let at2 =
-                    table38.wrapping_add(rd32(c, oq.wrapping_add(QUEUE_COUNT)).wrapping_shl(2));
-                if (c.lw(at2) as i64) < 0 {
-                    byte = 0;
-                } else {
-                    let at3 =
-                        table38.wrapping_add(rd32(c, oq.wrapping_add(QUEUE_COUNT)).wrapping_shl(2));
-                    if (c.lw(at3) as i64) < 127 {
-                        let at4 = table38
-                            .wrapping_add(rd32(c, oq.wrapping_add(QUEUE_COUNT)).wrapping_shl(2));
-                        byte = c.lbu(at4) as u32;
-                    } else {
-                        byte = 0x7f;
-                    }
-                }
-            }
-            c.sb(record_ptr, byte as u64);
-            // Channel gain pointer (channel 5, index 0); a3 = the owner queue's table38 ptr.
-            let holder2 = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let gain = gcall(c, GET_CHANNEL_GAIN, [this, 5, 0, table38])?;
-            let owner2 = rd32(c, holder2);
-            c.f[13] = F32_MINUS_ONE;
-            c.f[12] = F32_100;
-            let count = rd32(c, owner2.wrapping_add(MONITOR_COUNT));
-            let handles = rd32(c, owner2.wrapping_add(OWNER_HANDLES));
-            wr32(c, handles.wrapping_add(count.wrapping_shl(2)), gain);
-            let holder3 = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let owner3 = rd32(c, holder3);
-            let count = rd32(c, owner3.wrapping_add(MONITOR_COUNT));
-            wr32(
-                c,
-                owner3
-                    .wrapping_add(count.wrapping_shl(2))
-                    .wrapping_add(MONITOR_HANDLES),
-                pos_ptr,
-            );
-            let holder4 = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let owner4 = rd32(c, holder4);
-            let params = owner4.wrapping_add(MONITOR_QUEUE);
-            gcall(c, SNDPLAY_RADIUS_VANISH, [params, handles, 0, table38])?;
-            // Copy the callback key from .rodata into the new queue slot at owner+0x1d8 +
-            // 0x40 + 8*count.
-            let holder5 = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let owner5 = rd32(c, holder5);
-            let key = Addr(AVALANCHE_CALLBACK_KEY).read_u64_unaligned(c);
-            let count = rd32(c, owner5.wrapping_add(MONITOR_COUNT));
-            let slot = owner5
-                .wrapping_add(MONITOR_QUEUE)
-                .wrapping_add(count.wrapping_shl(3))
-                .wrapping_add(0x40);
-            Addr(slot).write_u64_unaligned(c, key);
-            // Closest camera query; its handle goes into owner table 0x23c[count], and 1 into
-            // table 0x24c[count], then play the pushed sound and remember the handle.
-            let holder6 = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let cam = gcall(c, GET_CLOSEST_CAMERA, [this, fp, owner5, 0x004a_0000])?;
-            let owner6 = rd32(c, holder6);
-            let count = rd32(c, owner6.wrapping_add(MONITOR_COUNT));
-            let table23c = rd32(c, owner6.wrapping_add(OWNER_TABLE_23C));
-            wr32(c, table23c.wrapping_add(count.wrapping_shl(2)), cam);
-            let holder7 = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let owner7 = rd32(c, holder7);
-            let count = rd32(c, owner7.wrapping_add(MONITOR_COUNT));
-            let table24c = rd32(c, owner7.wrapping_add(OWNER_TABLE_24C));
-            wr32(c, table24c.wrapping_add(count.wrapping_shl(2)), 1);
-            let played = gcall(c, PLAY_PUSHED, [this, table24c, owner6, 1])?;
-            wr32(c, this.wrapping_add(AVALANCHE_PLAYING_HANDLE), played);
-            Ok(())
-        });
-    }
-    // Release path.
-    let count = rd32(c, this.wrapping_add(AVALANCHE_REFCOUNT));
-    let new_count = count.wrapping_sub(1);
-    wr32(c, this.wrapping_add(AVALANCHE_REFCOUNT), new_count);
-    if new_count != 0 {
-        return Ok(());
-    }
-    let holder = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-    let handle = rd32(c, this.wrapping_add(AVALANCHE_PLAYING_HANDLE));
-    let owner = rd32(c, holder);
-    c.f[12] = F32_TWO;
-    gcall(
-        c,
-        BANK_MONITOR_STOP_HANDLE,
-        [owner.wrapping_add(MONITOR_QUEUE), handle, 1],
-    )?;
-    let holder2 = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-    let key = Addr(AVALANCHE_CALLBACK_KEY).read_u64_unaligned(c);
-    let owner2 = rd32(c, holder2);
-    let vt = rd32(c, owner2.wrapping_add(AVALANCHE_VTABLE));
-    let params = owner2.wrapping_add(MONITOR_QUEUE);
-    let delta = c.lh(vt.wrapping_add(AVALANCHE_VT_SLOT)) as u32;
-    let target = rd32(c, vt.wrapping_add(AVALANCHE_VT_SLOT + 4));
-    call_words(
-        c,
-        target,
-        &[sx(params.wrapping_add(delta)), key, sx(target), 0],
-    )?;
-    // Clear the three slot ids with -1 (the old loop writes 0x6038, 0x6034, 0x6030).
-    let mut v0: u32 = 2;
-    let mut v1 = this.wrapping_add(AVALANCHE_SLOT_FIRST);
-    loop {
-        wr32(c, v1, 0xffff_ffff);
-        v0 = v0.wrapping_sub(1);
-        let more = (sx(v0) as i64) >= 0;
-        v1 = v1.wrapping_sub(4);
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x0029_e3e8);
+/// `void SSXAudioSystem_SetAvalancheSound(SSXAudioSystem* self, int on)` (0x29def0): the rumble of
+/// an avalanche, which starts with its first user and stops with its last one.
+pub fn ssx_audio_system_set_avalanche_sound(c: &mut Cpu, this: u64, on: u64) -> R<()> {
+    let users_at = (this as u32).wrapping_add(AVALANCHE_REFCOUNT);
+    with_stack(c, 0xd0, |c| {
+        let users = rd32(c, users_at);
+        if on != 0 {
+            wr32(c, users_at, users.wrapping_add(1));
+            if users == 0 {
+                start_avalanche_sound(c, this)?;
             }
         } else {
-            break;
+            wr32(c, users_at, users.wrapping_sub(1));
+            if users == 1 {
+                stop_avalanche_sound(c, this as u32)?;
+            }
         }
+        Ok(())
+    })
+}
+
+/// The monitor that the audio system at `audio` plays its sounds on.
+fn sound_monitor(c: &mut Cpu, audio: u32) -> u32 {
+    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    rd32(c, holder)
+}
+
+/// Plays sound 2 of bank 8 where the followed rider is, or the first one in a replay, as loud as the
+/// avalanche is there.
+fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
+    let audio = this as u32;
+    let replay = call_words(c, IS_REPLAY_PLAYING, &[this])? != 0;
+    let view = if replay { 0 } else { u64::MAX };
+    let rider = call_words(c, FIND_RIDER, &[this, view])?;
+    let index = call_listener(c, rider as u32, LISTENER_VT_SLOT_38)?;
+    wr32(c, audio.wrapping_add(AVALANCHE_INDEX), index as u32);
+    let position = call_listener(c, rider as u32, LISTENER_VT_SLOT_28)?;
+    let data = update_avalanche_data(c, audio, position as u32);
+
+    audio_push_params_bank_sound(c, audio, 8, 2)?;
+    // The game takes the holder of the monitor before each call, and the monitor after it.
+    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let volume = call_words(c, CALC_AVALANCHE_VOLUME, &[this, sx(data)])?;
+    let monitor = rd32(c, holder);
+    soundsys_37::set_volume(c, monitor, volume as u32);
+    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let gain = call_words(c, GET_CHANNEL_GAIN, &[this, 5, 0])?;
+    let monitor = rd32(c, holder);
+    soundsys_37::set_param(c, monitor, QUEUE_TABLE_3C, gain as u32);
+    let monitor = sound_monitor(c, audio);
+    soundsys_37::set_position(c, monitor, data);
+    let queue = sound_monitor(c, audio).wrapping_add(MONITOR_QUEUE);
+    c.f[12] = F32_100;
+    c.f[13] = F32_MINUS_ONE;
+    call_words(c, SNDPLAY_RADIUS_VANISH, &[sx(queue)])?;
+
+    let monitor = sound_monitor(c, audio);
+    let callback = Addr(AVALANCHE_CALLBACK_KEY).read_u64_unaligned(c);
+    let count = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
+    let slot = monitor
+        .wrapping_add(MONITOR_QUEUE + QUEUE_CALLBACKS)
+        .wrapping_add(count << 3);
+    Addr(slot).write_u64_unaligned(c, callback);
+    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let camera = call_words(c, GET_CLOSEST_CAMERA, &[this, rider])?;
+    let monitor = rd32(c, holder);
+    soundsys_37::set_param(c, monitor, QUEUE_TABLE_64, camera as u32);
+    let monitor = sound_monitor(c, audio);
+    soundsys_37::set_param(c, monitor, QUEUE_TABLE_74, 1);
+    let handle = call_words(c, PLAY_PUSHED, &[this])?;
+    wr32(
+        c,
+        audio.wrapping_add(AVALANCHE_PLAYING_HANDLE),
+        handle as u32,
+    );
+    Ok(())
+}
+
+/// Stops the sound, takes its callback off the monitor and clears the three slot ids.
+fn stop_avalanche_sound(c: &mut Cpu, audio: u32) -> R<()> {
+    const LOOP_HEAD: u32 = 0x0029_e3e8;
+    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let handle = c.lw(audio.wrapping_add(AVALANCHE_PLAYING_HANDLE));
+    let queue = rd32(c, holder).wrapping_add(MONITOR_QUEUE);
+    c.f[12] = F32_TWO;
+    call_words(c, BANK_MONITOR_STOP_HANDLE, &[sx(queue), handle, 1])?;
+
+    let monitor = sound_monitor(c, audio);
+    let callback = Addr(AVALANCHE_CALLBACK_KEY).read_u64_unaligned(c);
+    let methods = rd32(c, monitor.wrapping_add(AVALANCHE_VTABLE));
+    let queue = monitor.wrapping_add(MONITOR_QUEUE);
+    let entry = methods.wrapping_add(AVALANCHE_VT_SLOT);
+    call_method(c, entry, [sx(queue), callback])?;
+    for i in 0..3 {
+        if i > 0 && event_due(c) {
+            deliver_event_here(c, LOOP_HEAD);
+        }
+        wr32(
+            c,
+            audio.wrapping_add(AVALANCHE_SLOT_FIRST - 4 * i),
+            u32::MAX,
+        );
     }
     Ok(())
+}
+
+/// Calls the method at `slot` of the listener in the rider at `rider`.
+pub(crate) fn call_listener(c: &mut Cpu, rider: u32, slot: u32) -> R<u64> {
+    let listener = rider.wrapping_add(LISTENER_VT);
+    let methods = rd32(c, listener);
+    call_method(c, methods.wrapping_add(slot), [sx(listener)])
+}
+
+/// Stores what the avalanche is like near `position` in the audio system at `audio`, and returns
+/// where: the avalanche's sound is there, too.
+pub(crate) fn update_avalanche_data(c: &mut Cpu, audio: u32, position: u32) -> u32 {
+    let data = audio.wrapping_add(AVALANCHE_DATA);
+    let [center, rest] = proximity(c, position).to_bits();
+    c.bus.write128(data, center);
+    c.bus.write128(data.wrapping_add(0x10), rest);
+    data
 }
 
 // --- SSXAudioSystem_CalcAvalancheVolume (0x29e438). --------------------------------------------
@@ -582,10 +461,9 @@ fn a_ssx_audio_system_play_handplant_sfx(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_ssx_audio_system_set_avalanche_sound(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_avalanche_sound(c, arg(c, 0), arg64(c, 1));
+    let r = ssx_audio_system_set_avalanche_sound(c, arg64(c, 0), arg64(c, 1));
     done_void(c, ra, r);
 }
 
@@ -595,9 +473,7 @@ fn a_ssxaudio_calc_avalanche_volume(c: &mut Cpu) {
     ret(c);
 }
 
-/// The replacements of this unit: (address, adapter, name). `SSXAudioSystem_SetAvalancheSound`
-/// is held (rule 4: the legacy `0x002da1c0` guest-stack out-record), so its entry is not
-/// installed yet.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_d8e0,
@@ -608,6 +484,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0029_dc48,
         a_ssx_audio_system_play_handplant_sfx,
         "SSXAudioSystem_PlayHandplantSfx",
+    ),
+    (
+        0x0029_def0,
+        a_ssx_audio_system_set_avalanche_sound,
+        "SSXAudioSystem_SetAvalancheSound",
     ),
     (
         0x0029_e438,
@@ -629,6 +510,8 @@ mod tests {
 
     const GATE: u32 = DATA + 0x24c0;
     const MAGIC: u32 = 0x5e20_003d;
+    const OWNER_TABLE_23C: u32 = 0x23c;
+    const OWNER_TABLE_24C: u32 = 0x24c;
 
     // Configuration/result words: DATA + 0x10000 .. 0x10400.
     const CFG: u32 = DATA + 0x10000;
@@ -1144,50 +1027,101 @@ mod tests {
             &|c, seed| setup_play_handplant(c, seed),
         );
     }
+}
 
-    // --- SSXAudioSystem_SetAvalancheSound (0x29def0, held rule 4). ------------------------------
+#[cfg(all(test, feature = "ee-reference"))]
+mod value_tests {
+    use super::*;
+    use crate::audio_fakes::{self, AUDIO, GET_GAIN, GET_LISTENER, MEMSET, PLAY_PUSHED};
+    use crate::difftest::{fill, Rng};
+    use crate::driver_fakes::{self, pick, pointer, Returns, Row, Script};
+    use crate::ssx3_ee;
+    use std::collections::BTreeSet;
 
-    fn setup_set_avalanche(c: &mut Cpu, seed: u32) {
-        let mut r = base(c, seed, 0x0029_def0, 0x0029_def0);
-        fill_voice_world(c, &mut r, seed, false);
-        let case = seed % 10;
-        let (on, refcount) = match case {
-            0..=4 => (
-                if case == 0 && (seed / 10) % 2 == 0 {
-                    1u64 << 32
-                } else {
-                    1 + ((seed / 10) % 3) as u64
-                },
-                0u32,
-            ),
-            5 => (1, 1 + (seed % 3)),
-            6 => (0, 2 + (seed % 2)),
-            _ => (0, 1),
+    fn sound_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        audio_fakes::audio(c, r, s);
+        let rider = audio_fakes::avalanche(c, r, s);
+        audio_fakes::stop_method(c, r, s);
+        fill(c, r, AUDIO + 0x5ff0, 0x60 / 4);
+        let users = pick(r, &[0, 0, 0, 0, 1, 2, u32::MAX]);
+        let on = pick(r, &[1, 1, 1 << 32, u64::MAX]);
+        let on = if seed % 3 == 0 { 0 } else { on };
+        // A stop has a start before it, but for some.
+        let users = if seed % 15 == 0 {
+            0
+        } else {
+            users + u32::from(on == 0 && users < 2)
         };
-        put32(c, W_THIS.wrapping_add(AVALANCHE_REFCOUNT), refcount);
-        c.g[A0][0] = sx(W_THIS);
+        c.bus.write32(AUDIO + AVALANCHE_REFCOUNT, users);
+        s.always(FIND_RIDER, pointer(r, rider));
+        let replay = pick(r, &[0, 0, 1, 1 << 32]);
+        s.always(IS_REPLAY_PLAYING, replay);
+        let random = u64::from(r.next_u32());
+        let volume = pick(r, &[0, 0x7f, 0x80, 64, u64::MAX, random]);
+        s.always(CALC_AVALANCHE_VOLUME, volume);
+        // It always answers.
+        s.always(PLAY_PUSHED, random);
+        let slots = AUDIO + 0x6030;
+        s.on_event(move |c, n| c.bus.write32(slots + 4 * (n % 3), n));
+        c.g[A0][0] = pointer(r, AUDIO);
         c.g[A1][0] = on;
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.f[12] = r.next_u32();
-        c.f[13] = r.next_u32();
     }
 
-    // Branches: on nonzero with count so new count != 1 (return), new count == 1 first-user path
-    // (replay zero/nonzero selecting FindRider arg -1/0; two listener vtable calls with deltas;
-    // stack position copy; proximity query with out-record; voice push bank 8/sample 2; volume
-    // -200/0/50/126/127/200 and clamp branches; gain mutation modes; SndPlayParams radius;
-    // .rodata key copy; closest-camera table; PlayPushedSound and handle store), on zero
-    // non-last release, and on zero last-user path (StopHandle with f12=2.0, callback vtable
-    // call with the 64-bit key, three -1 stores). The unreachable clamp-high `lbu` re-read
-    // branch (`volume >= 127` then re-read `< 127`) is converted but not reachable.
     #[test]
     fn ssx_audio_system_set_avalanche_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029def0__generated,
-            a_ssx_audio_system_set_avalanche_sound,
-            200,
-            &|c, seed| setup_set_avalanche(c, seed),
-        );
+        driver_fakes::check(Row {
+            entry: 0x0029_def0,
+            old: ssx3_ee::s08::f_0029def0__generated,
+            table: TYPED,
+            returns: Returns::Nothing,
+            seeds: 3000,
+            unwind_seeds: 60,
+            fixture: sound_fixture,
+            exits: &[
+                (&[], None),
+                (
+                    &[
+                        IS_REPLAY_PLAYING,
+                        FIND_RIDER,
+                        audio_fakes::LISTENER_INDEX,
+                        audio_fakes::LISTENER_POSITION,
+                        MEMSET,
+                        CALC_AVALANCHE_VOLUME,
+                        GET_GAIN,
+                        SNDPLAY_RADIUS_VANISH,
+                        GET_LISTENER,
+                        PLAY_PUSHED,
+                    ],
+                    None,
+                ),
+                (&[BANK_MONITOR_STOP_HANDLE, audio_fakes::STOP], None),
+            ],
+            kept: &[],
+            watch: &[],
+        });
+    }
+
+    /// A stop without a start counts below zero, as in the game.
+    #[test]
+    fn unmatched_stop_wraps() {
+        let mut c = crate::difftest::fresh();
+        c.bus.write32(AUDIO + AVALANCHE_REFCOUNT, 0);
+        assert!(ssx_audio_system_set_avalanche_sound(&mut c, sx(AUDIO), 0).is_ok());
+        assert_eq!(c.bus.read32(AUDIO + AVALANCHE_REFCOUNT), u32::MAX);
+    }
+
+    /// The fixture has no, one and more nodes near the listener, dense ones and others.
+    #[test]
+    fn avalanche_data_varies() {
+        let mut seen = BTreeSet::new();
+        for seed in 1..=60 {
+            let mut c = crate::difftest::fresh();
+            let mut r = Rng(seed);
+            c.g[GP][0] = sx(crate::difftest::GAME_GP);
+            audio_fakes::avalanche(&mut c, &mut r, &mut Script::default());
+            let near = proximity(&mut c, audio_fakes::POSITION);
+            seen.insert((near.count.min(2), near.dense));
+        }
+        assert_eq!(seen.len(), 5, "{seen:?}");
     }
 }

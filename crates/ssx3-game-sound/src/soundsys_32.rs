@@ -1,31 +1,32 @@
 //! `soundsys_32` (sound system, bank manager/monitor, audio and stream states), native
 //! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-soundsys-32`): the avalanche
-//! update stub, the two wipeout impact/slide voice triggers and `SSXAudioSystem_RiderSay2082`.
-//!
-//! `SSXAudioSystem_AvalancheSoundCallback` (0x29e4a0) is held out of `TYPED` (rule 4): its old
-//! body lends a 32-byte guest-stack record (`sp+0`, position copy at `sp+0x20`) to the legacy
-//! `Avalanche_GetProximityInfo` (0x2da1c0), then reads that out-record back from the stack
-//! (`lq` at `sp+0` and `sp+0x10`) and copies it into `self+0x6050`/`self+0x6060`. The private
-//! guest-stack out-record belongs to a register-level callee and is not typed native scratch.
+//! update stub and sound callback, the two wipeout impact/slide voice triggers and
+//! `SSXAudioSystem_RiderSay2082`.
 //!
 //! The audio system, monitor/queue, per-rider tables, root/owner objects and riders stay in guest
 //! RAM at their addresses and layouts because other areas are still register-level; fields are
-//! accessed through the named offsets below. Calls to every other function stay `gcall`-style
-//! calls by address (`call_full`, forwarding whole 64-bit arguments) so the call logs match the
-//! old bodies' (same-unit typed functions included).
+//! accessed through the named offsets below. Calls to other functions stay calls by address with
+//! whole 64-bit arguments (same-unit typed functions included), but the avalanche callback asks
+//! `soundsys_31` for the state of the avalanche. That callback keeps the original's stack depth
+//! around its calls.
 //!
 //! Floats: the impact pitch goes through `FpuF32` (`min`, `* 5.0`, truncate toward zero, as the
 //! FPU twin computes it); the slide "already playing" test and the 2082 progress gate use
 //! `FpuF32`'s PS2 total order; raw bits are stored back with `bus.write32`.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers, stale argument
+//! Not reproduced on purpose: cycle charges, saved registers and other stack frames, stale argument
 //! registers of callees that do not read them, the `v0` leftovers of void functions, and FPU
 //! register residue. Kernel services: none.
 
-use crate::abi::{arg64, farg};
+use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::guest::Addr;
+use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::soundsys_31::{
+    call_listener, update_avalanche_data, AVALANCHE_INDEX, CALC_AVALANCHE_VOLUME, GET_RACE_MAN,
+    LISTENER_VT_SLOT_28,
+};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -60,6 +61,13 @@ const RIDER_PROGRESS: u32 = 0x470;
 const RIDER_VIEW: u32 = 0x870;
 const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
+
+/// The race: its riders (`+0x28`) and how many there are (`+0x78`).
+const RACE_RIDERS: u32 = 0x28;
+const RACE_RIDER_COUNT: u32 = 0x78;
+
+/// The volume in the parameters that a sound's callback gets.
+const PARAMS_VOLUME: u32 = 0x64;
 
 /// `SSXAudioSystem`: monitored queue owner (`+0`), bank/sample tables (`+4`/`+8`), sound root
 /// (`+0x118`), speech subobject (`+0x5560`), per-rider last-amount float table (`+0x6080`).
@@ -260,6 +268,32 @@ fn rider_ready(c: &mut Cpu, rider: u32) -> bool {
 
 /// `void SSXAudioSystem_AvalancheUpdateStub(void)` (0x29e560): empty per-frame hook.
 pub fn ssxaudio_avalanche_update_stub(_c: &mut Cpu) {}
+
+// --- SSXAudioSystem_AvalancheSoundCallback. ----------------------------------------------------
+
+/// `void SSXAudioSystem_AvalancheSoundCallback(SSXAudioSystem* self, SndPlayParams* params)`
+/// (0x29e4a0): sets the volume of the avalanche's sound from what the avalanche is like where the
+/// rider it plays for is now, if that rider is still in the race.
+pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, params: u32) -> R<()> {
+    let audio = this as u32;
+    let index_at = audio.wrapping_add(AVALANCHE_INDEX);
+    guest_call::with_stack(c, 0x70, |c| {
+        let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
+        let riders = c.lw(race.wrapping_add(RACE_RIDER_COUNT)) as i64;
+        if c.lw(index_at) as i64 >= riders {
+            return Ok(());
+        }
+        let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
+        let index = c.lw(index_at) as u32;
+        let rider_at = race.wrapping_add(index << 2).wrapping_add(RACE_RIDERS);
+        let rider = c.lw(rider_at) as u32;
+        let position = call_listener(c, rider, LISTENER_VT_SLOT_28)?;
+        let data = update_avalanche_data(c, audio, position as u32);
+        let volume = guest_call::call_words(c, CALC_AVALANCHE_VOLUME, &[this, sx(data)])?;
+        c.sw(params.wrapping_add(PARAMS_VOLUME), volume);
+        Ok(())
+    })
+}
 
 // --- SSXAudioSystem_PlayWipeoutImpactSfx. ------------------------------------------------------
 
@@ -485,6 +519,12 @@ fn a_ssxaudio_avalanche_update_stub(c: &mut Cpu) {
     done_void(c, ra, Ok(()));
 }
 
+fn a_ssxaudio_avalanche_sound_callback(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssxaudio_avalanche_sound_callback(c, arg64(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
 fn a_ssx_audio_system_play_wipeout_impact_sfx(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_play_wipeout_impact_sfx(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
@@ -514,6 +554,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0029_e560,
         a_ssxaudio_avalanche_update_stub,
         "SSXAudioSystem_AvalancheUpdateStub",
+    ),
+    (
+        0x0029_e4a0,
+        a_ssxaudio_avalanche_sound_callback,
+        "SSXAudioSystem_AvalancheSoundCallback",
     ),
     (
         0x0029_e590,
@@ -1196,5 +1241,89 @@ mod tests {
                 c.g[A3][0] = 0;
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod value_tests {
+    use super::*;
+    use crate::audio_fakes::{self, AUDIO, LISTENER_POSITION};
+    use crate::difftest::{fill, Rng};
+    use crate::driver_fakes::{self, pick, pointer, rand64, record, Returns, Row, Script, OBJECT};
+    use crate::ssx3_ee;
+
+    const RACES: [u32; 2] = [OBJECT + 0x1000, OBJECT + 0x1100];
+    const PARAMS: u32 = OBJECT + 0x1200;
+
+    fn callback_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        fill(c, r, AUDIO, 0x100);
+        fill(c, r, PARAMS, 0x80 / 4);
+        let rider = audio_fakes::avalanche(c, r, s);
+        let methods = c.bus.read32(rider + 0x6c0);
+        // Another rider for each race and index, which the address of its listener tells. Rider -1
+        // is what the race has before its riders.
+        let mut rider = rider;
+        for race in RACES {
+            fill(c, r, race, 0x100 / 4);
+            for at in (race + 0x24..).step_by(4).take(9) {
+                c.bus.write32(rider + 0x6c0, methods);
+                c.bus.write32(at, rider);
+                rider += 4;
+            }
+            let riders = pick(r, &[0, 1, 6, 8, 0x8000_0000]);
+            c.bus.write32(race + 0x78, riders);
+        }
+        let index = pick(r, &[0, 1, 5, 6, u32::MAX]);
+        c.bus.write32(AUDIO + 0x6070, index);
+        let race = pointer(r, RACES[0]);
+        if seed % 8 == 3 && s.keeps_v0(GET_RACE_MAN) {
+            // The only lookup, for a race without riders, finds the race in `v0` and leaves it.
+            c.bus.write32(RACES[0] + 0x78, 0);
+            c.bus.write32(AUDIO + 0x6070, 0);
+            c.g[V0][0] = u64::from(r.next_u32()) << 32 | u64::from(RACES[0]);
+            let unwinds = s.unwinding_call() == Some(0);
+            s.effect(GET_RACE_MAN, move |c, _| {
+                let kept = c.g[V0][0];
+                record([kept as u32, (kept >> 32) as u32]);
+                driver_fakes::saw(u64::from(unwinds));
+            });
+        } else {
+            s.answers(GET_RACE_MAN, &[race, pick(r, &[race, sx(RACES[1])])]);
+        }
+        let volume = rand64(r);
+        s.always(CALC_AVALANCHE_VOLUME, volume);
+        let next = r.next_u32() % 8;
+        s.store_at(r.next_u32() % 3, AUDIO + 0x6070, next);
+        c.g[A0][0] = pointer(r, AUDIO);
+        c.g[A1][0] = pointer(r, PARAMS);
+    }
+
+    #[test]
+    fn ssxaudio_avalanche_sound_callback_boundary() {
+        let row = Row {
+            entry: 0x0029_e4a0,
+            old: ssx3_ee::s08::f_0029e4a0__generated,
+            table: TYPED,
+            returns: Returns::Nothing,
+            seeds: 2000,
+            unwind_seeds: 60,
+            fixture: callback_fixture,
+            exits: &[
+                (&[GET_RACE_MAN], None),
+                (
+                    &[
+                        GET_RACE_MAN,
+                        GET_RACE_MAN,
+                        LISTENER_POSITION,
+                        CALC_AVALANCHE_VOLUME,
+                    ],
+                    None,
+                ),
+            ],
+            kept: &[],
+            watch: &[],
+        };
+        // A last call that leaves `v0` alone, and one that also unwinds.
+        driver_fakes::check_cases(row, &[0, 1]);
     }
 }
