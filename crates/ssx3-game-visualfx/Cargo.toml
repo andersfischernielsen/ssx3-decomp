@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ssx3-game-animation = { path = "../ssx3-game-animation", default-features = false }
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }

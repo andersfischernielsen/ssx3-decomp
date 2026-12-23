@@ -143,33 +143,28 @@ impl ssx3_ee_rt::GuestArray for BoneChannelIndex {
     }
 }
 
-/// One entry of a [`BonePose`]: a `t4Vector` or a quaternion, four raw float words.
-pub type PoseEntry = [u32; 4];
-
-/// The model's local pose (`localPos` at `cAnimModel+0x24`, allocation tag `BoneOffset`, and
-/// `localRot` at `+0x28`, tag `BoneQuaternion`): one 16-byte entry per bone, four raw words each,
-/// so every float bit pattern round-trips. The view is the whole allocation (whole entries and,
-/// when the block is not a whole number of entries, the `tail` bytes). Both arrays use this type;
-/// they live in different blocks.
+/// An array of fixed-size records of `N` raw words (one per bone), the whole allocation: whole
+/// records and, when the block is not a whole number of records, the `tail` bytes, so every bit
+/// pattern round-trips. The typed views of the model's per-bone arrays.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BonePose {
-    entries: Vec<PoseEntry>,
+pub struct WordRecords<const N: usize> {
+    entries: Vec<[u32; N]>,
     tail: Vec<u8>,
 }
 
-impl BonePose {
-    /// The entry of bone `i`; `None` past the block.
-    pub fn get(&self, i: u32) -> Option<&PoseEntry> {
+impl<const N: usize> WordRecords<N> {
+    /// The record of bone `i`; `None` past the block.
+    pub fn get(&self, i: u32) -> Option<&[u32; N]> {
         self.entries.get(i as usize)
     }
 
-    /// The entry of bone `i` for writing; `None` past the block.
-    pub fn get_mut(&mut self, i: u32) -> Option<&mut PoseEntry> {
+    /// The record of bone `i` for writing; `None` past the block.
+    pub fn get_mut(&mut self, i: u32) -> Option<&mut [u32; N]> {
         self.entries.get_mut(i as usize)
     }
 
-    /// Set the entry of bone `i`; `false` past the block.
-    pub fn set(&mut self, i: u32, v: PoseEntry) -> bool {
+    /// Set the record of bone `i`; `false` past the block.
+    pub fn set(&mut self, i: u32, v: [u32; N]) -> bool {
         match self.entries.get_mut(i as usize) {
             Some(e) => {
                 *e = v;
@@ -179,7 +174,7 @@ impl BonePose {
         }
     }
 
-    /// The number of whole entries in the block.
+    /// The number of whole records in the block.
     pub fn len(&self) -> u32 {
         self.entries.len() as u32
     }
@@ -188,50 +183,114 @@ impl BonePose {
         self.entries.is_empty()
     }
 
-    /// Every entry.
-    pub fn entries(&self) -> &[PoseEntry] {
+    /// Every record.
+    pub fn entries(&self) -> &[[u32; N]] {
         &self.entries
     }
 
-    /// Every entry, for writing.
-    pub fn entries_mut(&mut self) -> &mut [PoseEntry] {
+    /// Every record, for writing.
+    pub fn entries_mut(&mut self) -> &mut [[u32; N]] {
         &mut self.entries
     }
 }
 
-impl ssx3_ee_rt::GuestArray for BonePose {
+impl<const N: usize> ssx3_ee_rt::GuestArray for WordRecords<N> {
     fn load(bus: &mut ssx3_ee_rt::Bus, addr: u32, len: u32) -> Self {
-        let n = len / 16;
-        BonePose {
+        let size = 4 * N as u32;
+        let n = len / size;
+        WordRecords {
             entries: (0..n)
                 .map(|i| {
-                    let a = addr.wrapping_add(16 * i);
-                    [
-                        bus.read32(a),
-                        bus.read32(a.wrapping_add(4)),
-                        bus.read32(a.wrapping_add(8)),
-                        bus.read32(a.wrapping_add(12)),
-                    ]
+                    let a = addr.wrapping_add(size * i);
+                    std::array::from_fn(|j| bus.read32(a.wrapping_add(4 * j as u32)))
                 })
                 .collect(),
-            tail: (n * 16..len)
+            tail: (n * size..len)
                 .map(|i| bus.read8(addr.wrapping_add(i)))
                 .collect(),
         }
     }
 
     fn store(&self, bus: &mut ssx3_ee_rt::Bus, addr: u32) {
+        let size = 4 * N as u32;
         for (i, e) in self.entries.iter().enumerate() {
-            let a = addr.wrapping_add(16 * i as u32);
+            let a = addr.wrapping_add(size * i as u32);
             for (j, &w) in e.iter().enumerate() {
                 bus.write32(a.wrapping_add(4 * j as u32), w);
             }
         }
-        let base = 16 * self.entries.len() as u32;
+        let base = size * self.entries.len() as u32;
         for (i, &b) in self.tail.iter().enumerate() {
             bus.write8(addr.wrapping_add(base + i as u32), b);
         }
     }
+}
+
+/// One entry of a [`BonePose`]: a `t4Vector` or a quaternion, four raw float words.
+pub type PoseEntry = [u32; 4];
+
+/// The model's local pose (`localPos` at `cAnimModel+0x24`, allocation tag `BoneOffset`, and
+/// `localRot` at `+0x28`, tag `BoneQuaternion`): one 16-byte entry per bone. Both arrays use this
+/// type; they live in different blocks.
+pub type BonePose = WordRecords<4>;
+
+/// One bone of the skeleton (`sAnimModelBone`, 32 bytes): the position (`t4Vector`, words 0..4)
+/// then the rotation quaternion (words 4..8, `+0x10`), raw float words.
+pub type BoneRecord = [u32; 8];
+
+/// The model's skeleton (`bones` at `cAnimModel+0x2c`, allocation tag `SkelPoses`): one
+/// [`BoneRecord`] per bone. Written by the pose (`RiderModel_ApplyPose`, the rider's skeleton
+/// update and leg IK, `RiderModel_Translate`), read by the bone matrices, the rider's collision,
+/// rail and light queries, and streamed by the replay frame (`RiderModel_SaveState`/`LoadState`).
+pub type SkelPoses = WordRecords<8>;
+
+/// One bone matrix (`t4Matrix`, 64 bytes): four rows of four raw float words, row 3 the position.
+pub type BoneMatrix = [u32; 16];
+
+/// The model's bone matrices (`SkelMatrices` at `cAnimModel+0x30` and `SkelMatricesScaled` at
+/// `+0x34`, both allocation tag `SkelMatrices`, separate blocks): one [`BoneMatrix`] per bone.
+/// Written by `RiderModel_BuildBoneMatrix` and `RiderModel_Translate`, read by the two render
+/// passes, the shadow and the board effects.
+pub type SkelMatrices = WordRecords<16>;
+
+/// `cAnimModel::bones`, `SkelMatrices`, `SkelMatricesScaled`: the model's pointers to its skeleton
+/// and its two bone matrix arrays.
+pub const MODEL_BONES: u32 = 0x2c;
+pub const MODEL_SKEL: u32 = 0x30;
+pub const MODEL_SKEL_SCALED: u32 = 0x34;
+
+/// Bone `bone`'s record of the model's skeleton; `None` when the pointer is in no live block or
+/// the bone is past it (the caller halts). Reads the typed array when there is one, else the
+/// block as it is.
+pub fn skel_bone(c: &mut Cpu, model: u32, bone: u32) -> Option<BoneRecord> {
+    let array = rd32(c, model.wrapping_add(MODEL_BONES));
+    c.read_array::<SkelPoses, _>(array, |t| t.get(bone).copied())?
+}
+
+/// Set bone `bone`'s record of the model's skeleton; `false` when the pointer is in no live block
+/// or the bone is past it (the caller halts).
+pub fn set_skel_bone(c: &mut Cpu, model: u32, bone: u32, rec: BoneRecord) -> bool {
+    let array = rd32(c, model.wrapping_add(MODEL_BONES));
+    c.array::<SkelPoses>(array)
+        .map(|t| t.set(bone, rec))
+        .unwrap_or(false)
+}
+
+/// Bone `bone`'s matrix of the array the model keeps at `field` (`MODEL_SKEL` or
+/// `MODEL_SKEL_SCALED`); `None` when the pointer is in no live block or the bone is past it (the
+/// caller halts). Reads the typed array when there is one, else the block as it is.
+pub fn skel_matrix(c: &mut Cpu, model: u32, field: u32, bone: u32) -> Option<BoneMatrix> {
+    let array = rd32(c, model.wrapping_add(field));
+    c.read_array::<SkelMatrices, _>(array, |t| t.get(bone).copied())?
+}
+
+/// Set bone `bone`'s matrix of the array at `field`; `false` when the pointer is in no live block
+/// or the bone is past it (the caller halts).
+pub fn set_skel_matrix(c: &mut Cpu, model: u32, field: u32, bone: u32, m: BoneMatrix) -> bool {
+    let array = rd32(c, model.wrapping_add(field));
+    c.array::<SkelMatrices>(array)
+        .map(|t| t.set(bone, m))
+        .unwrap_or(false)
 }
 
 /// `cAnimModel::localPos` / `localRot`: the model's pointers to its two local pose arrays.
@@ -581,6 +640,9 @@ fn transfer_bones(c: &mut Cpu, this: u32, stream: u32, slot: u32) -> R<()> {
     let delta = c.lh(vt.wrapping_add(slot)) as u32;
     let bones = rd32(c, this + AM_BONES);
     let f = rd32(c, vt.wrapping_add(slot + 4));
+    // The stream reads or writes the skeleton block as guest bytes: write the typed view back
+    // and drop it first (the next typed access loads the block again).
+    c.release_object(bones);
     call(c, f, &[stream.wrapping_add(delta), bones, size, f])?;
     Ok(())
 }
@@ -1073,13 +1135,9 @@ pub fn rider_model_sample_part_transform(
 
 /// `out = lhs * rhs` for two 4x4 matrices through VU0 (each row of `rhs` is a combination of the
 /// rows of `lhs`: `MULA`, two `MADDA`, `MADD`).
-fn mat_mul(c: &mut Cpu, lhs: u32, rhs: u32, out: u32) {
-    let l = [
-        rd_lanes(c, lhs),
-        rd_lanes(c, lhs.wrapping_add(0x10)),
-        rd_lanes(c, lhs.wrapping_add(0x20)),
-        rd_lanes(c, lhs.wrapping_add(0x30)),
-    ];
+fn mat_mul(c: &mut Cpu, lhs: &BoneMatrix, rhs: u32, out: u32) {
+    let rows = |i: usize| -> Lanes { std::array::from_fn(|j| VuF32(lhs[4 * i + j])) };
+    let l = [rows(0), rows(1), rows(2), rows(3)];
     let r = [
         rd_lanes(c, rhs),
         rd_lanes(c, rhs.wrapping_add(0x10)),
@@ -1100,6 +1158,8 @@ fn mat_mul(c: &mut Cpu, lhs: u32, rhs: u32, out: u32) {
 
 /// What differs between the model pass and the shadow pass.
 struct Kind {
+    /// The entry address (for a halt message).
+    entry: u32,
     /// The `gp` offset of the first-use flag.
     once: u32,
     /// The model's bone matrix table the bones are concatenated from.
@@ -1112,6 +1172,7 @@ struct Kind {
 }
 
 const RENDER: Kind = Kind {
+    entry: 0x0031_0640,
     once: 0x2858,
     table: AM_SKEL_SCALED,
     mats: MATS_RENDER,
@@ -1120,6 +1181,7 @@ const RENDER: Kind = Kind {
 };
 
 const SHADOW: Kind = Kind {
+    entry: 0x0031_0948,
     once: 0x285c,
     table: AM_SKEL,
     mats: MATS_SHADOW,
@@ -1180,14 +1242,17 @@ fn render_impl(c: &mut Cpu, model: u32, lod: u32, x: u32, y: u32, k: &Kind) -> R
     if bones > 0 {
         let mut i = 0u32;
         loop {
-            let a = rd32(c, model + k.table);
+            // The bone's matrix of the model's typed `SkelMatrices` array (read, never adopted).
+            let Some(a) = skel_matrix(c, model, k.table, i) else {
+                (c.hooks.fatal)(
+                    c,
+                    k.entry,
+                    "RiderModel_Render: bone matrix array missing or bone past its block",
+                );
+                return Ok(());
+            };
             let b = rd32(c, model + AM_INV_DEFAULT);
-            mat_mul(
-                c,
-                a.wrapping_add(i << 6),
-                b.wrapping_add(i << 6),
-                k.mats.wrapping_add(i << 6),
-            );
+            mat_mul(c, &a, b.wrapping_add(i << 6), k.mats.wrapping_add(i << 6));
             i += 1;
             let bones = rd32(c, model + AM_NUM_BONES) as i32;
             if (i as i32) >= bones {
@@ -1763,7 +1828,6 @@ pub fn rider_model_get_part_point_world(
                 let spots = rd32(c, part + P_HOT_SPOTS);
                 let first = rd32(c, part + P_FIRST_BONE);
                 let spot = spots.wrapping_add(index << 4);
-                let skel = rd32(c, this + AM_SKEL_SCALED);
                 let bone = rd32(c, spot + HOT_SPOT_BONE);
                 let p = [
                     VuF32(rd32(c, spot)),
@@ -1771,13 +1835,17 @@ pub fn rider_model_get_part_point_world(
                     VuF32(rd32(c, spot + 8)),
                     VuF32::ONE,
                 ];
-                let mat = skel.wrapping_add(bone.wrapping_add(first) << 6);
-                let m = [
-                    rd_lanes(c, mat),
-                    rd_lanes(c, mat.wrapping_add(0x10)),
-                    rd_lanes(c, mat.wrapping_add(0x20)),
-                    rd_lanes(c, mat.wrapping_add(0x30)),
-                ];
+                let Some(w) = skel_matrix(c, this, MODEL_SKEL_SCALED, bone.wrapping_add(first))
+                else {
+                    (c.hooks.fatal)(
+                        c,
+                        0x0031_0458,
+                        "RiderModel_GetPartPointWorld: matrix array missing or bone past its block",
+                    );
+                    return out;
+                };
+                let m: [[VuF32; 4]; 4] =
+                    std::array::from_fn(|r| std::array::from_fn(|l| VuF32(w[4 * r + l])));
                 let mut r = [VuF32::ZERO; 4];
                 for (l, lane) in r.iter_mut().enumerate() {
                     let mut acc = m[0][l] * p[0];
@@ -1938,6 +2006,8 @@ mod tests {
     const MATS_A: u32 = DATA + 0x1000;
     const MATS_B: u32 = DATA + 0x1100;
     const MATS_C: u32 = DATA + 0x1200;
+    /// The skeleton block of the replay-state tests.
+    const SKEL_BLOCK: u32 = DATA + 0x1400;
     const CTX: u32 = DATA + 0x4000;
     const VTAB: u32 = DATA + 0x4100;
 
@@ -2315,6 +2385,10 @@ mod tests {
                     pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
                 );
                 let stream = stream_fix(c, r, 0x10);
+                // A live typed skeleton: the stream sees its bytes (released before the call).
+                put32(c, MODEL + AM_BONES, SKEL_BLOCK);
+                c.note_block(SKEL_BLOCK, 0x100);
+                let _ = c.array::<SkelPoses>(SKEL_BLOCK);
                 args(c, &[MODEL, stream]);
             },
         );
@@ -2335,6 +2409,10 @@ mod tests {
                     pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
                 );
                 let stream = stream_fix(c, r, 0x8);
+                // A live typed skeleton: the stream sees its bytes (released before the call).
+                put32(c, MODEL + AM_BONES, SKEL_BLOCK);
+                c.note_block(SKEL_BLOCK, 0x100);
+                let _ = c.array::<SkelPoses>(SKEL_BLOCK);
                 args(c, &[MODEL, stream]);
             },
         );
@@ -2625,6 +2703,35 @@ mod tests {
         assert_eq!(before, after);
     }
 
+    /// The bone matrix view round-trips the whole block, including a tail that is not a whole
+    /// matrix, and a write through the skeleton accessors lands in the flushed block.
+    #[test]
+    fn skel_matrices_view_round_trips() {
+        let mut c = Cpu::detached();
+        let model = 0x10_0000u32;
+        let block = 0x10_1000u32;
+        c.note_block(block, 0x8b);
+        c.bus.write32(model + MODEL_SKEL, block);
+        for i in 0..0x8bu32 {
+            c.bus.write8(block + i, (i * 5 + 3) as u8);
+        }
+        let mut before: Vec<u8> = (0..0x8b).map(|i| c.bus.read8(block + i)).collect();
+        assert_eq!(c.array::<SkelMatrices>(block).map(|a| a.len()), Some(2));
+        assert!(skel_matrix(&mut c, model, MODEL_SKEL, 2).is_none());
+        let m: BoneMatrix = std::array::from_fn(|j| 0x3f80_0000 + j as u32);
+        assert!(set_skel_matrix(&mut c, model, MODEL_SKEL, 1, m));
+        assert_eq!(skel_matrix(&mut c, model, MODEL_SKEL, 1), Some(m));
+        for (j, w) in m.iter().enumerate() {
+            before[0x40 + 4 * j..0x44 + 4 * j].copy_from_slice(&w.to_le_bytes());
+        }
+        for i in 0..0x8bu32 {
+            c.bus.write8(block + i, 0);
+        }
+        c.flush_objects();
+        let after: Vec<u8> = (0..0x8b).map(|i| c.bus.read8(block + i)).collect();
+        assert_eq!(before, after);
+    }
+
     /// The pose view round-trips the whole block, including a tail that is not a whole entry.
     #[test]
     fn bone_pose_view_round_trips() {
@@ -2684,6 +2791,9 @@ mod tests {
         put32(c, MODEL + AM_SKEL, MATS_A);
         put32(c, MODEL + AM_SKEL_SCALED, MATS_B);
         put32(c, MODEL + AM_INV_DEFAULT, MATS_C);
+        // The two bone matrix arrays are typed arrays: three matrices each, each its own block.
+        c.note_block(MATS_A, 0xc0);
+        c.note_block(MATS_B, 0xc0);
         for i in 0..0x30 {
             put32(c, MATS_A + 4 * i, rf(r));
             put32(c, MATS_B + 4 * i, rf(r));
@@ -3034,6 +3144,7 @@ mod tests {
             put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 4, 0xffff_ffff]));
             put32(c, MODEL + AM_PARTS, PARTS);
             put32(c, MODEL + AM_SKEL_SCALED, SK);
+            c.note_block(SK, 8 * 0x40);
             for p in 0..4 {
                 let e = PARTS + p * P_SIZE;
                 fill(c, r, e, 22);
