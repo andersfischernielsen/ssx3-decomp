@@ -2,16 +2,20 @@
 //!
 //! Native rewrites of the platform path commands, speech bank/instance/system helpers, the
 //! music player and song-instance queries. Guest state keeps its addresses and offsets; calls to
-//! register-level code stay `gcall` by address so the call log and arguments match.
+//! register-level code stay `gcall` by address so the call log and arguments match. The platform
+//! track and request statuses also have value forms for typed callers.
 
 use crate::abi;
+use crate::bankmonitor_15::song_stream_status;
 use crate::call::{gcall, Unwound};
 use crate::guest::Addr;
+use crate::guest_call;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::sndstrm::{get_request_status_value, RequestStatus};
 
 type R<T> = Result<T, Unwound>;
 
@@ -37,8 +41,6 @@ const SPEECH_INSTANCE_CTOR: u32 = 0x002a_fa68;
 const SPEECH_INSTANCE_DTOR: u32 = 0x002a_fb38;
 const PATH_SET_TRACK_CONTROL_VALUE: u32 = 0x003d_0d70;
 const SONG_INSTANCE_GET_STREAM_HANDLE: u32 = 0x002b_2488;
-const SONG_INSTANCE_GET_STREAM_STATUS: u32 = 0x002b_2578;
-const SONG_INSTANCE_GET_REQUEST_STATUS: u32 = 0x002b_25c8;
 const SONG_INSTANCE_GET_POSITION_MS: u32 = 0x002b_2600;
 const SONG_INSTANCE_GET_BEAT_MS: u32 = 0x002b_2690;
 const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
@@ -149,27 +151,58 @@ const SONG_OBJECT_PTR: u32 = 0x0;
 // ---------------------------------------------------------------------------
 // Native bodies.
 
-/// `int PATH_PlatGetStatus(int plat, int* out_a, int* out_b)` (0x002af2f0).
+/// `int PATH_PlatGetStatus(int plat, int* elapsed, int* remaining)` (0x002af2f0): the handle that
+/// platform track `plat` plays, or -8 without a player, and how far it is in milliseconds.
 pub fn path_plat_get_status(c: &mut Cpu, index: u32, out_a: u32, out_b: u32) -> R<u32> {
-    let slot = TRACK_TABLE.wrapping_add(index.wrapping_mul(4));
-    let entry = Addr(slot).read_u32(c);
+    let Some(entry) = refreshed_player(c, index)? else {
+        return Ok(NO_PLAYER);
+    };
+    let elapsed = c.lw(entry.wrapping_add(ENTRY_F48)) as u32;
+    Addr(out_a).write_u32(c, elapsed);
+    let remaining = c.lw(entry.wrapping_add(ENTRY_F4C)) as u32;
+    Addr(out_b).write_u32(c, remaining);
+    Ok(played_handle(c, entry))
+}
+
+/// What [`plat_status`] knows about a platform track with a player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlatStatus {
+    /// Negative for an error.
+    pub handle: i32,
+    pub elapsed_ms: u32,
+    pub remaining_ms: u32,
+}
+
+/// [`path_plat_get_status`] for typed callers.
+pub(crate) fn plat_status(c: &mut Cpu, index: u32) -> R<Option<PlatStatus>> {
+    let Some(entry) = refreshed_player(c, index)? else {
+        return Ok(None);
+    };
+    Ok(Some(PlatStatus {
+        elapsed_ms: c.lw(entry.wrapping_add(ENTRY_F48)) as u32,
+        remaining_ms: c.lw(entry.wrapping_add(ENTRY_F4C)) as u32,
+        handle: played_handle(c, entry) as i32,
+    }))
+}
+
+pub(crate) const NO_PLAYER: u32 = -8i32 as u32;
+
+fn refreshed_player(c: &mut Cpu, index: u32) -> R<Option<u32>> {
+    let entry = Addr(TRACK_TABLE.wrapping_add(index.wrapping_mul(4))).read_u32(c);
     if entry == 0 {
-        return Ok(0xffff_fff8);
+        return Ok(None);
     }
     if c.lb(entry.wrapping_add(ENTRY_DIRTY)) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
-    let status = c.lw(entry.wrapping_add(ENTRY_F48)) as u32;
-    Addr(out_a).write_u32(c, status);
-    let second = c.lw(entry.wrapping_add(ENTRY_F4C)) as u32;
-    Addr(out_b).write_u32(c, second);
-    let main = c.lw(entry.wrapping_add(ENTRY_F60)) as u32;
-    let ret = if main != 0 {
-        main
-    } else {
-        c.lw(entry.wrapping_add(ENTRY_F5C)) as u32
-    };
-    Ok(ret)
+    Ok(Some(entry))
+}
+
+fn played_handle(c: &mut Cpu, entry: u32) -> u32 {
+    match c.lw(entry.wrapping_add(ENTRY_F60)) as u32 {
+        0 => c.lw(entry.wrapping_add(ENTRY_F5C)) as u32,
+        main => main,
+    }
 }
 
 /// `int PATH_PlatGetTrackVolume(int idx)` (0x002af428).
@@ -541,29 +574,43 @@ pub fn song_instance_pick_random_loop(c: &mut Cpu, this: u32) -> R<u32> {
     Ok(rem)
 }
 
-/// `void SongInstance_GetRequestStatus(SongInstance* s, sRequestStatus* out)` (0x002b25c8).
-pub fn song_instance_get_request_status(c: &mut Cpu, this: u32, out: u32) -> R<u32> {
-    framed(c, 0x30, |c, frame| {
-        gcall(c, SONG_INSTANCE_GET_STREAM_STATUS, [this, frame])?;
-        let handle = c.lw(frame.wrapping_add(4)) as u32;
-        gcall(c, SNDSTRM_GET_REQUEST_STATUS, [handle, out])
+/// `int SongInstance_GetRequestStatus(SongInstance* s, sRequestStatus* out)` (0x002b25c8): what
+/// the driver knows about the request the song's stream plays.
+pub fn song_instance_get_request_status(c: &mut Cpu, this: u64, out: u32) -> R<u64> {
+    guest_call::with_stack(c, 0x30, |c| {
+        let request = playing_request(c, this)?;
+        guest_call::call_words(c, SNDSTRM_GET_REQUEST_STATUS, &[sx(request), sx(out)])
     })
 }
 
-/// `float SongInstance_GetPositionMs(SongInstance* self)` (0x002b2600).
-pub fn song_instance_get_position_ms(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    framed(c, 0x20, |c, frame| {
-        gcall(c, SONG_INSTANCE_GET_REQUEST_STATUS, [this, frame])?;
-        let status = Addr(frame).read_u32(c);
-        let v = if status == 2 {
-            let pos = Addr(frame.wrapping_add(4)).read_u32(c) as i32;
-            FpuF32::from_i32(pos)
+/// [`song_instance_get_request_status`] for typed callers.
+pub(crate) fn song_request_status(c: &mut Cpu, this: u64) -> R<RequestStatus> {
+    let request = playing_request(c, this)?;
+    get_request_status_value(c, request)
+}
+
+/// A song without a stream has no request; the game then asks with what its stack holds. -1, the
+/// code of the stream query, is a handle that the driver answers with zeros.
+fn playing_request(c: &mut Cpu, this: u64) -> R<u32> {
+    let stream = song_stream_status(c, this)?;
+    Ok(stream.map_or(u32::MAX, |stream| stream.request_handle))
+}
+
+/// `float SongInstance_GetPositionMs(SongInstance* self)` (0x002b2600): how far the song's
+/// request is while it plays, else 0.
+pub fn song_instance_get_position_ms(c: &mut Cpu, this: u64) -> R<FpuF32> {
+    guest_call::with_stack(c, 0x20, |c| {
+        let request = song_request_status(c, this)?;
+        Ok(if request.state == REQUEST_PLAYING {
+            FpuF32::from_i32(request.position_ms as i32)
         } else {
             FpuF32::ZERO
-        };
-        Ok(v)
+        })
     })
 }
+
+/// [`RequestStatus::state`] of the request that plays.
+pub(crate) const REQUEST_PLAYING: u32 = 2;
 
 /// `float SongInstance_GetMsToNextBeat(SongInstance* self)` (0x002b2718).
 pub fn song_instance_get_ms_to_next_beat(c: &mut Cpu, this: u32) -> R<FpuF32> {
@@ -750,16 +797,6 @@ pub fn music_player_get_song_album(c: &mut Cpu, this: u32, song: i64) -> u32 {
 // ---------------------------------------------------------------------------
 // Helpers.
 
-/// Run `f` with a scratch frame of `size` bytes below the guest `sp`; restore `sp` afterwards.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -936,17 +973,18 @@ fn a_song_instance_pick_random_loop(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_song_instance_get_request_status(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = song_instance_get_request_status(c, abi::arg(c, 0), abi::arg(c, 1));
-    done_u32(c, ra, r);
+    if let Ok(code) = song_instance_get_request_status(c, abi::arg64(c, 0), abi::arg(c, 1)) {
+        c.g[RA][0] = ra;
+        c.g[V0][0] = code;
+        abi::ret(c);
+    }
 }
 
-#[allow(dead_code)]
 fn a_song_instance_get_position_ms(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = song_instance_get_position_ms(c, abi::arg(c, 0));
+    let r = song_instance_get_position_ms(c, abi::arg64(c, 0));
     done_f32(c, ra, r);
 }
 
@@ -1076,6 +1114,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SongInstance_PickRandomLoop",
     ),
     (
+        0x002b_25c8,
+        a_song_instance_get_request_status,
+        "SongInstance_GetRequestStatus",
+    ),
+    (
+        0x002b_2600,
+        a_song_instance_get_position_ms,
+        "SongInstance_GetPositionMs",
+    ),
+    (
         0x002b_2718,
         a_song_instance_get_ms_to_next_beat,
         "SongInstance_GetMsToNextBeat",
@@ -1131,6 +1179,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
+    use crate::driver_fakes::{self, Returns, Row, Script};
+    use crate::path_fakes;
 
     const SEEDS: u32 = 64;
     /// This module's gate word and magic.
@@ -2175,69 +2225,6 @@ mod tests {
         });
     }
 
-    fn old_get_req_status(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b25c8__generated, c);
-    }
-    fn typed_get_req_status(c: &mut Cpu) {
-        run_v0(a_song_instance_get_request_status, c);
-    }
-
-    /// GetStreamStatus fills the stack request buffer (the fake writes its +4 handle), then
-    /// SNDSTRM_GetRequestStatus gets that handle and the caller's out pointer; the out record's
-    /// words and the return value are checked. Handles include -1, 0, random and high-bit.
-    #[test]
-    fn song_instance_get_request_status_boundary() {
-        fakes::boundary(
-            old_get_req_status,
-            typed_get_req_status,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x002b_25c8);
-                fill(c, &mut r, OBJ, 0x20);
-                fill(c, &mut r, OUT, 0x20);
-                let handle = match seed % 4 {
-                    0 => 0xffff_ffffu32,
-                    1 => 0,
-                    2 => r.next_u32(),
-                    _ => r.next_u32() | 0x8000_0000,
-                };
-                c.bus.write32(F_STRM_HANDLE, handle);
-                let ret = r.next_u32();
-                c.bus.write32(F_RET, ret);
-                c.bus.write32(F_STATUS, r.next_u32());
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(OUT);
-            },
-        );
-    }
-
-    fn old_position_ms(c: &mut Cpu) {
-        run_f0(ssx3_ee::s08::f_002b2600__generated, c);
-    }
-    fn typed_position_ms(c: &mut Cpu) {
-        run_f0(a_song_instance_get_position_ms, c);
-    }
-
-    /// Request status 2 -> f0 = float(position ms) (zero, positive, negative, 0x7fffffff and
-    /// 0x80000000 sign-extended then converted); any other status -> +0.0 bits.
-    #[test]
-    fn song_instance_get_position_ms_boundary() {
-        fakes::boundary(old_position_ms, typed_position_ms, SEEDS, &|c, seed| {
-            let mut r = base(c, seed, 0x002b_2600);
-            let status: u32 = if seed % 3 == 0 { 2 } else { r.next_u32() & !2 };
-            let pos = match seed % 5 {
-                0 => 0u32,
-                1 => 1,
-                2 => 0xffff_ffff,
-                3 => 0x8000_0000,
-                _ => r.next_u32(),
-            };
-            c.bus.write32(F_STATUS, status);
-            c.bus.write32(F_POS_MS, pos);
-            c.g[A0][0] = sx(OBJ);
-        });
-    }
-
     fn old_ms_to_beat(c: &mut Cpu) {
         run_f0(ssx3_ee::s08::f_002b2718__generated, c);
     }
@@ -2603,5 +2590,106 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- Value forms, and the song queries on them. --------------------------------------------
+
+    fn status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+        path_fakes::status(c, r, s);
+        c.g[A0][0] = driver_fakes::pointer(r, 5);
+    }
+
+    fn request_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        path_fakes::song(c, r, s, seed);
+        // Without a stream the game asks with the word it left here.
+        path_fakes::stale_word(c, 0x2c, u32::MAX);
+        fill(c, r, STATUS_OUT, 8);
+        c.g[A1][0] = driver_fakes::pointer(r, STATUS_OUT);
+    }
+
+    fn position_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        path_fakes::song(c, r, s, seed);
+        path_fakes::stale_word(c, 0x4c, u32::MAX);
+    }
+
+    const STATUS_OUT: u32 = driver_fakes::OBJECT;
+    const HANDLE: u32 = SONG_INSTANCE_GET_STREAM_HANDLE;
+
+    const REQUEST: Row = Row {
+        entry: 0x002b_25c8,
+        old: ssx3_ee::s08::f_002b25c8__generated,
+        table: TYPED,
+        returns: Returns::Word,
+        seeds: 1200,
+        unwind_seeds: 60,
+        fixture: request_fixture,
+        exits: &[(&[HANDLE], None), (&[HANDLE, HANDLE], Some(0))],
+        kept: &[],
+        watch: &[],
+    };
+
+    #[test]
+    fn plat_status_matches_pointer() {
+        const OUT: u32 = driver_fakes::BASE + 0x1_0000;
+        let row = Row {
+            fixture: status_fixture,
+            ..REQUEST
+        };
+        for seed in 0..row.seeds {
+            let by_value = driver_fakes::run_form(row, seed, |c| {
+                plat_status(c, 5)
+                    .unwrap()
+                    .map(|status| (status.handle, status.elapsed_ms, status.remaining_ms))
+            });
+            let by_pointer = driver_fakes::run_form(row, seed, |c| {
+                let player = c.bus.read32(TRACK_TABLE + 4 * 5);
+                let handle = path_plat_get_status(c, 5, OUT, OUT + 4).unwrap() as i32;
+                let times = (c.bus.read32(OUT), c.bus.read32(OUT + 4));
+                (player != 0).then_some((handle, times.0, times.1))
+            });
+            assert!(by_value == by_pointer, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn song_instance_get_request_status_boundary() {
+        driver_fakes::check(REQUEST);
+    }
+
+    #[test]
+    fn song_request_status_matches_pointer() {
+        const OUT: u32 = driver_fakes::BASE + 0x1_0000;
+        for seed in 0..REQUEST.seeds {
+            let by_value = driver_fakes::run_form(REQUEST, seed, |c| {
+                let song = abi::arg64(c, 0);
+                let status = song_request_status(c, song).unwrap();
+                [
+                    status.code,
+                    status.state,
+                    status.position_ms,
+                    status.remaining_ms,
+                    status.outstanding_ms,
+                ]
+            });
+            let by_pointer = driver_fakes::run_form(REQUEST, seed, |c| {
+                let song = abi::arg64(c, 0);
+                let code = song_instance_get_request_status(c, song, OUT).unwrap();
+                let mut word = |at: u32| c.bus.read32(OUT + 4 * at);
+                [code as u32, word(0), word(1), word(2), word(3)]
+            });
+            assert!(by_value == by_pointer, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn song_instance_get_position_ms_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x002b_2600,
+            old: ssx3_ee::s08::f_002b2600__generated,
+            returns: Returns::Float,
+            fixture: position_fixture,
+            exits: &[(&[HANDLE], None), (&[HANDLE, HANDLE], None)],
+            ..REQUEST
+        });
     }
 }

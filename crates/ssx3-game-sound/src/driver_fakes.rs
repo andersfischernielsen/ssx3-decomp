@@ -61,6 +61,8 @@ pub(crate) struct Script {
     floats: BTreeMap<(u32, u32), u32>,
     /// What a callee does to memory, given how often it was called before.
     effects: BTreeMap<u32, Effect>,
+    /// What an event does to memory, given how many came before it.
+    on_event: Option<Effect>,
     /// The call that also stores a word: its number, the address and the word.
     store: Option<(u32, u32, u32)>,
     unwind_at: Option<u32>,
@@ -105,6 +107,11 @@ impl Script {
     /// `target` also runs `effect`, which gets how often it was called before.
     pub(crate) fn effect(&mut self, target: u32, effect: impl Fn(&mut Cpu, u32) + 'static) {
         self.effects.insert(target, Box::new(effect));
+    }
+
+    /// Every event at a loop head runs `effect`, which gets how many came before it.
+    pub(crate) fn on_event(&mut self, effect: impl Fn(&mut Cpu, u32) + 'static) {
+        self.on_event = Some(Box::new(effect));
     }
 
     /// The virtual call's `target` gets `lanes` argument registers.
@@ -274,10 +281,16 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
 fn loop_event(c: &mut Cpu) -> bool {
     let function = |pc| ssx3_ee_rt::funcs::lookup(pc).map(|f| f as usize);
     if active() && function(c.pc) == function(row().entry) {
-        with_script(|s| {
+        let (n, effect) = with_script(|s| {
+            let n = s.events.len() as u32;
             s.events.push((s.calls.len(), c.pc));
-            assert!(s.events.len() < 10_000, "a loop without an end");
+            assert!(n < 10_000, "a loop without an end");
+            (n, s.on_event.take())
         });
+        if let Some(effect) = effect {
+            effect(c, n);
+            with_script(|s| s.on_event = Some(effect));
+        }
     }
     false
 }

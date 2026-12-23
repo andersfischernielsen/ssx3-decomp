@@ -8,16 +8,6 @@
 //! accessed through the named offsets below. Calls to every other function stay `gcall`s by
 //! address, including same-unit functions, so the call logs match the old bodies'.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack out-records written by legacy callees
-//! and read back by the typed body):
-//!
-//! - `SongInstance_GetPathStatusField` (0x002b2550): a 0x40-byte stack buffer at frame `sp-0x40`
-//!   passed to legacy `PATH_status` (`0x3d11b8`), which writes 11 words; the typed code then
-//!   reads word 9 at `frame+0x24` back.
-//! - `SongInstance_GetTimeRemaining` (0x002b2640): a 0x30-byte stack out-record at frame
-//!   `sp-0x30` passed to legacy `SongInstance_GetRequestStatus` (`0x2b25c8`); the typed code
-//!   reads the state word (`frame+0`) and time-to-end word (`frame+0x8`) back.
-//!
 //! `MusicPlayer_dtor`'s not-in-charge path copies the two vtables from `.rodata`
 //! (`0x483928`/`0x483948`) onto its private `0xc0`-byte frame, patches their this-adjust
 //! halfwords and points the bases at the stack copies. That is the accepted stack-vtable bridge
@@ -28,19 +18,23 @@
 //! `MusicPlayer_FadeSongVolume`'s `div.s`, and `MusicPlayer_ScheduleLoop`'s `cvt.w.s`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and register saves (apart from
-//! the two held out-records and the dtor's stack-vtable frame), caller-saved register leftovers
+//! the dtor's stack-vtable frame), caller-saved register leftovers
 //! for ignored argument lanes, void `v0` leftovers, and FPU scratch (`f1`/`f2`/`f20`/`f21`, the
 //! `f0` residue). Kernel services: none.
 
 use crate::abi::{arg, arg64, div, divu, farg, mult, reg, set_fret, set_ret};
+use crate::bankmonitor_2::{song_request_status, REQUEST_PLAYING};
+use crate::bankmonitor_20::path_track_status;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::guest_call;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::sndstrm::{get_status_value, StreamStatus};
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,13 +46,11 @@ const STREAM_ARRAY_GET_STREAM_HANDLE: u32 = 0x002a_b128;
 const STREAM_ARRAY_STOP: u32 = 0x002a_ae40;
 const STREAM_ARRAY_DTOR: u32 = 0x002a_a648;
 const PATH_SET_TRACK_LOOKAHEAD: u32 = 0x003d_15c8;
-const PATH_STATUS: u32 = 0x003d_11b8;
 const PATH_REQUEST_PART: u32 = 0x003d_2df8;
 const AUDIO_RAND: u32 = 0x002a_df60;
 const SONG_INSTANCE_GET_STREAM_HANDLE: u32 = 0x002b_2488;
 const SONG_INSTANCE_GET_MS_TO_NEXT_BEAT: u32 = 0x002b_2718;
 const SNDSTRM_GET_STATUS: u32 = 0x003b_7b48;
-const SONG_INSTANCE_GET_REQUEST_STATUS: u32 = 0x002b_25c8;
 const SONG_INSTANCE_GET_POSITION_MS: u32 = 0x002b_2600;
 const SONG_INSTANCE_GET_BEAT_MS: u32 = 0x002b_2690;
 const SONG_INSTANCE_GET_PHRASE_MS: u32 = 0x002b_26b8;
@@ -496,41 +488,53 @@ pub fn song_instance_pick_random_phrase_offset(c: &mut Cpu, this: u32) -> R<u32>
     Ok(mult(c, remainder, align))
 }
 
-/// `int SongInstance_GetPathStatusField(void)` (0x2b2550): word 9 of `PATH_status`'s out record.
-/// Held out of `TYPED` under Rule 4 (see the module comment).
-pub fn song_instance_get_path_status_field(c: &mut Cpu) -> R<u32> {
-    with_frame(c, 0x40, |c, frame| {
-        gcall(c, PATH_STATUS, [0x1100_0001, frame])?;
-        Ok(rd32(c, frame.wrapping_add(0x24)))
+/// `int SongInstance_GetPathStatusField(void)` (0x2b2550): the node that the song's track plays,
+/// -1 when it has ended.
+pub fn song_instance_get_path_status_field(c: &mut Cpu) -> R<i32> {
+    guest_call::with_stack(c, 0x40, |c| {
+        let status = path_track_status(c, 0x1100_0001)?;
+        // The game returns a stale stack word while PATH is off or busy. That is not the end of
+        // the song: 0 makes the only caller, `SSXAudioSystem_SongEndCallback`, ask again.
+        Ok(status.map_or(0, |status| status.node))
     })
 }
 
 /// `int SongInstance_GetStreamStatus(SongInstance* self, void* out)` (0x2b2578): -1 when the
 /// song has no stream handle; else `SNDSTRM_GetStatus(handle, out)`.
-pub fn song_instance_get_stream_status(c: &mut Cpu, this: u32, out: u32) -> R<u32> {
-    let _ = gcall(c, SONG_INSTANCE_GET_STREAM_HANDLE, [this])?;
-    if (reg(c, V0) as i64) < 0 {
-        return Ok(u32::MAX);
-    }
-    let _ = gcall(c, SONG_INSTANCE_GET_STREAM_HANDLE, [this])?;
-    let handle = reg(c, V0);
-    gcall_full(c, SNDSTRM_GET_STATUS, &[handle, sx(out), 0, 0, 0, 0, 0, 0])
+pub fn song_instance_get_stream_status(c: &mut Cpu, this: u64, out: u32) -> R<u32> {
+    guest_call::with_stack(c, 0x30, |c| match song_stream_handle(c, this)? {
+        None => Ok(u32::MAX),
+        Some(handle) => gcall_full(c, SNDSTRM_GET_STATUS, &[handle, sx(out), 0, 0, 0, 0, 0, 0]),
+    })
 }
 
-/// `float SongInstance_GetTimeRemaining(SongInstance* self)` (0x2b2640): when the request
-/// status state is 2 (playing), the converted time-to-end word; else the phrase length. Held
-/// out of `TYPED` under Rule 4 (see the module comment).
-pub fn song_instance_get_time_remaining(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    with_frame(c, 0x30, |c, frame| {
-        gcall(c, SONG_INSTANCE_GET_REQUEST_STATUS, [this, frame])?;
-        let state = rd32(c, frame);
-        if state == 2 {
-            let time_to_end = rd32(c, frame.wrapping_add(8)) as i32;
-            Ok(FpuF32::from_i32(time_to_end))
-        } else {
-            gcall(c, SONG_INSTANCE_GET_PHRASE_MS, [this])?;
-            Ok(FpuF32(c.f[0]))
+/// [`song_instance_get_stream_status`] for typed callers: `None` when the song has no stream.
+pub(crate) fn song_stream_status(c: &mut Cpu, this: u64) -> R<Option<StreamStatus>> {
+    match song_stream_handle(c, this)? {
+        None => Ok(None),
+        Some(handle) => get_status_value(c, handle as u32).map(Some),
+    }
+}
+
+/// The song's stream handle, which the game asks for twice: whether it has one, then which.
+fn song_stream_handle(c: &mut Cpu, this: u64) -> R<Option<u64>> {
+    let handle = guest_call::call_words(c, SONG_INSTANCE_GET_STREAM_HANDLE, &[this])?;
+    if (handle as i64) < 0 {
+        return Ok(None);
+    }
+    guest_call::call_words(c, SONG_INSTANCE_GET_STREAM_HANDLE, &[this]).map(Some)
+}
+
+/// `float SongInstance_GetTimeRemaining(SongInstance* self)` (0x2b2640): how long the song's
+/// request still plays, or the length of a phrase if it does not play.
+pub fn song_instance_get_time_remaining(c: &mut Cpu, this: u64) -> R<FpuF32> {
+    guest_call::with_stack(c, 0x30, |c| {
+        let request = song_request_status(c, this)?;
+        if request.state == REQUEST_PLAYING {
+            return Ok(FpuF32::from_i32(request.remaining_ms as i32));
         }
+        guest_call::call_words(c, SONG_INSTANCE_GET_PHRASE_MS, &[this])?;
+        Ok(FpuF32(c.f[0]))
     })
 }
 
@@ -870,23 +874,21 @@ fn a_song_instance_pick_random_phrase_offset(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_song_instance_get_path_status_field(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = song_instance_get_path_status_field(c);
+    let r = song_instance_get_path_status_field(c).map(|node| node as u32);
     done_u32(c, ra, r);
 }
 
 fn a_song_instance_get_stream_status(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = song_instance_get_stream_status(c, arg(c, 0), arg(c, 1));
+    let r = song_instance_get_stream_status(c, arg64(c, 0), arg(c, 1));
     done_u32(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_song_instance_get_time_remaining(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = song_instance_get_time_remaining(c, arg(c, 0));
+    let r = song_instance_get_time_remaining(c, arg64(c, 0));
     done_f32(c, ra, r);
 }
 
@@ -981,10 +983,6 @@ fn a_music_player_loop_timer_callback(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `SongInstance_GetPathStatusField` and `SongInstance_GetTimeRemaining` are held out under
-/// Rule 4 (private guest-stack out-records written by legacy callees and read back by the typed
-/// body); their old bodies stay installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002b_1780,
@@ -1007,9 +1005,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SongInstance_PickRandomPhraseOffset",
     ),
     (
+        0x002b_2550,
+        a_song_instance_get_path_status_field,
+        "SongInstance_GetPathStatusField",
+    ),
+    (
         0x002b_2578,
         a_song_instance_get_stream_status,
         "SongInstance_GetStreamStatus",
+    ),
+    (
+        0x002b_2640,
+        a_song_instance_get_time_remaining,
+        "SongInstance_GetTimeRemaining",
     ),
     (
         0x002b_26b8,
@@ -1091,6 +1099,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::driver_fakes::{self, Returns, Row, Script};
+    use crate::path_fakes;
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv`).
@@ -1584,21 +1594,6 @@ mod tests {
         });
     }
 
-    // --- SongInstance_GetPathStatusField (held out of TYPED under Rule 4). ----------------------
-
-    // One branch: PATH_status fills the 0x40-byte private stack buffer; word 9 is returned.
-    wrapped!(old_path_status, ssx3_ee::s08::f_002b2550__generated);
-    wrapped!(new_path_status, a_song_instance_get_path_status_field);
-
-    #[test]
-    fn song_instance_get_path_status_field_boundary() {
-        run_calls(old_path_status, new_path_status, 40, &|c, r, _| {
-            put32(c, CFG + CFG_ANS0, r.next_u32());
-            c.g[A0][0] = sx(SELF);
-            c.g[A1][0] = sx(SONG);
-        });
-    }
-
     // --- SongInstance_GetStreamStatus. ----------------------------------------------------------
 
     // Branches: first GetStreamHandle negative (full 64-bit check) -> -1; first non-negative
@@ -1632,28 +1627,6 @@ mod tests {
             put32(c, CFG + CFG_ANS4, r.next_u32());
             c.g[A0][0] = sx(SELF);
             c.g[A1][0] = sx(FIX + 0x2_0000);
-        });
-    }
-
-    // --- SongInstance_GetTimeRemaining (held out of TYPED under Rule 4). ------------------------
-
-    // Branches: GetRequestStatus state == 2 converts frame+8 to float; any other state calls
-    // GetPhraseMs and returns its f0.
-    wrapped!(old_time_remaining, ssx3_ee::s08::f_002b2640__generated, f0);
-    wrapped!(new_time_remaining, a_song_instance_get_time_remaining, f0);
-
-    #[test]
-    fn song_instance_get_time_remaining_boundary() {
-        run_calls(old_time_remaining, new_time_remaining, 80, &|c, r, _| {
-            let rnd = r.next_u32();
-            put32(
-                c,
-                CFG + CFG_ANS0,
-                pick(r, &[2, 2, 2, 0, 1, 3, 0x8000_0000, rnd]),
-            );
-            put32(c, CFG + CFG_ANS1, r.next_u32());
-            put32(c, CFG + CFG_FLOAT0, r.edge_f32());
-            c.g[A0][0] = sx(SELF);
         });
     }
 
@@ -2377,6 +2350,93 @@ mod tests {
             );
             put32(c, CFG + CFG_ANS0, r.next_u32());
             c.g[A0][0] = sx(SELF);
+        });
+    }
+
+    // --- SongInstance_GetPathStatusField and SongInstance_GetTimeRemaining. --------------------
+
+    fn path_status_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+        if !path_fakes::status(c, r, s) {
+            // The game returns this word, which nobody wrote.
+            path_fakes::stale_word(c, 0x40 - 0x24, 0);
+        }
+    }
+
+    #[test]
+    fn song_instance_get_path_status_field_boundary() {
+        const SELECT: u32 = path_fakes::SELECT_MAP;
+        const TRACK: u32 = path_fakes::FIND_TRACK;
+        const MAP: u32 = path_fakes::FIND_MAP;
+        driver_fakes::check(Row {
+            entry: 0x002b_2550,
+            old: ssx3_ee::s08::f_002b2550__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 2400,
+            unwind_seeds: 90,
+            fixture: path_status_fixture,
+            exits: &[
+                (&[], Some(0)),
+                (&[SELECT], Some(0)),
+                (&[SELECT, TRACK], Some(u64::MAX)),
+                (&[SELECT, TRACK, MAP], Some(u64::MAX)),
+                (&[SELECT, TRACK, MAP], Some(3)),
+                (&[SELECT, TRACK, MAP, path_fakes::REFRESH], None),
+                (&[SELECT, TRACK, MAP, path_fakes::DEBUG_PRINTF], None),
+            ],
+            kept: &[],
+            watch: &[path_fakes::GLOBALS],
+        });
+    }
+
+    /// The game's handle query and the driver's status query, whose arguments are compared too.
+    #[test]
+    fn song_instance_get_stream_status_calls() {
+        const HANDLE: u32 = SONG_INSTANCE_GET_STREAM_HANDLE;
+        const OUT: u32 = driver_fakes::BASE + 0xf000;
+        fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            path_fakes::song(c, r, s, seed);
+            c.g[A1][0] = driver_fakes::pointer(r, OUT);
+        }
+        driver_fakes::check(Row {
+            entry: 0x002b_2578,
+            old: ssx3_ee::s08::f_002b2578__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 300,
+            unwind_seeds: 30,
+            fixture,
+            exits: &[(&[HANDLE], Some(u64::MAX)), (&[HANDLE, HANDLE], None)],
+            kept: &[SNDSTRM_GET_STATUS],
+            watch: &[],
+        });
+    }
+
+    fn time_remaining_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        path_fakes::song(c, r, s, seed);
+        // Without a stream the game asks with the word it left here.
+        path_fakes::stale_word(c, 0x60 - 4, u32::MAX);
+    }
+
+    #[test]
+    fn song_instance_get_time_remaining_boundary() {
+        const HANDLE: u32 = SONG_INSTANCE_GET_STREAM_HANDLE;
+        const PHRASE: u32 = SONG_INSTANCE_GET_PHRASE_MS;
+        driver_fakes::check(Row {
+            entry: 0x002b_2640,
+            old: ssx3_ee::s08::f_002b2640__generated,
+            table: TYPED,
+            returns: Returns::Float,
+            seeds: 1200,
+            unwind_seeds: 60,
+            fixture: time_remaining_fixture,
+            exits: &[
+                (&[HANDLE, PHRASE], None),
+                (&[HANDLE, HANDLE], None),
+                (&[HANDLE, HANDLE, PHRASE], None),
+            ],
+            kept: &[],
+            watch: &[],
         });
     }
 }
