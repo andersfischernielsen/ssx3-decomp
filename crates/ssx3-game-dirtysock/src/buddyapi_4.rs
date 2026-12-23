@@ -1796,7 +1796,15 @@ mod tests {
                     put32(c, e + CLIENT_SERVER, mods[i as usize]);
                     put32(c, e + CLIENT_KEY, funcs[i as usize]);
                     put32(c, e + CLIENT_ID, 0x100 + i);
+                    // The same client outside the table.
+                    let e = CLIENTS - (i + 1) * CLIENT_SIZE;
+                    put32(c, e + CLIENT_INDEX, 0x40 + i);
+                    put32(c, e + CLIENT_SERVER, mods[i as usize]);
+                    put32(c, e + CLIENT_KEY, funcs[i as usize]);
+                    put32(c, e + CLIENT_ID, 0x200 + i);
                 }
+                // An index that needs the whole word.
+                put32(c, CLIENTS + CLIENT_SIZE + CLIENT_INDEX, 0x1_0002);
                 let case = seed % 16;
                 let mut n_entries = 3u32;
                 let mut req_idx = 0u32;

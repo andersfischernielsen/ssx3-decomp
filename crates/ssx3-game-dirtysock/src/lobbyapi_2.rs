@@ -1741,7 +1741,8 @@ mod request_tests {
     const API: u32 = OTHER;
 
     fn ping(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
-        let at = OBJECT + [0, 0x10, 0x2c, 0x3f][(seed % 4) as usize];
+        // Places on both sides of those where the replies move to the next cache line.
+        let at = OBJECT + [0, 0x10, 0x2c, 0x3f, 0x2d, 0x30, 1][(seed % 7) as usize];
         s.always(BLOCK_ALLOC, pointer(r, at));
         match seed % 6 {
             // An answer that never comes: the original finds what the stack held.
@@ -1866,6 +1867,7 @@ mod request_tests {
         let (old, count) = match seed / 8 {
             4 => (count as u32, count),
             5 => (count as u32, count ^ 0x1_0000_0000),
+            6 => (count as u32 ^ 0x1_0000, count),
             _ => (9, count),
         };
         c.bus.write32(ROOM + ROOM_COUNT, old);
@@ -1885,7 +1887,7 @@ mod request_tests {
         entry: 0x003e_7b00,
         old: s14::f_003e7b00__generated,
         table: TYPED,
-        seeds: 24,
+        seeds: 28,
         fixture: short_room_count,
         exits: &[
             (&[], None),

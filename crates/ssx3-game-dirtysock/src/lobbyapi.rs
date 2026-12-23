@@ -1243,6 +1243,13 @@ mod request_tests {
             10 => max = u64::from(len) - 1,
             _ => max = pick(r, &[0, u64::MAX, 0x1_0000_0001, 0x8000_0000_0000_0000]),
         }
+        match seed {
+            // The first receive has the number 0.
+            96 => [seq, last, read, write] = [0, 5, 0, u32::MAX],
+            // Nothing is left in an empty buffer, which is not given back either.
+            97 => [read, write] = [0, 0],
+            _ => {}
+        }
         put_record(c, seq, len);
         if seed % 12 == 1 && seed / 12 % 4 == 3 {
             // A receive that is still going on.
@@ -1273,7 +1280,7 @@ mod request_tests {
         entry: 0x003e_6b10,
         old: s14::f_003e6b10__generated,
         table: TYPED,
-        seeds: 96,
+        seeds: 98,
         fixture: recv,
         exits: &[
             (&[], Some(0)),

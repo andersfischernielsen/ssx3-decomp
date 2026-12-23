@@ -1757,7 +1757,14 @@ mod request_tests {
         s14::f_003eaeb8__generated(c);
         (c.pc, c.next_event) = (0x003e_b090, next_event);
         // The seconds, minutes and hours, the day and the month, past their ends.
-        let changes = [(0, 60), (4, 60), (8, 24), (0xc, 32), (0x10, 12), (0, 61)];
+        let changes = [
+            (0, 60),
+            (4, 60),
+            (8, 24),
+            (0xc, 32),
+            (0x10, 12),
+            (0, 0x1_0000),
+        ];
         if let Some(turn) = (seed / 10).checked_sub(2) {
             let (at, value) = changes[(turn % 6) as usize];
             if seconds < 0x7000_0000 {
