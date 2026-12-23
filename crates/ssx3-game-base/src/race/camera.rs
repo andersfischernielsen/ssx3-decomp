@@ -43,6 +43,76 @@ ssx3_ee_rt::guest_struct! {
     skip [(0x90, 0x4), (0xc0, 0x390), (0x480, 0x10)]
 }
 
+ssx3_ee_rt::guest_struct! {
+    /// `CameraBase`, the first 0xa0 bytes of every camera. The front end embeds plain ones in
+    /// its modules, with the module's own fields right after: a view of one never covers more.
+    pub struct CameraBase: 0xa0 {
+        0x000 => pub fov: u32,
+        0x004 => pub near: u32,
+        0x008 => pub far: u32,
+        0x00c => pub max_fov: u32,
+        0x010 => pub min_near: u32,
+        0x014 => pub max_far: u32,
+        0x018 => pub view_index: i32,
+        0x020 => pub eye: [u32; 4],
+        0x030 => pub orientation: [u32; 4],
+        0x040 => pub view_matrix: [u32; 16],
+        0x080 => pub direction: [u32; 4],
+    }
+    skip [(0x90, 0x10)]
+}
+
+/// Copy the `CameraBase` fields from `$from` to `$to` (a `GameCamera` and a `CameraBase`).
+macro_rules! copy_base {
+    ($from:expr => $to:expr) => {
+        $to.fov = $from.fov;
+        $to.near = $from.near;
+        $to.far = $from.far;
+        $to.max_fov = $from.max_fov;
+        $to.min_near = $from.min_near;
+        $to.max_far = $from.max_far;
+        $to.view_index = $from.view_index;
+        $to.eye = $from.eye;
+        $to.orientation = $from.orientation;
+        $to.view_matrix = $from.view_matrix;
+        $to.direction = $from.direction;
+    };
+}
+
+/// Change the `CameraBase` part of the camera at `addr`: the typed `GameCamera`'s fields when
+/// one lives there, else the 0xa0 base bytes in guest RAM, written back at once. The base
+/// methods run on front-end cameras too, which are no `GameCamera`: they never adopt one.
+pub fn camera_base<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&mut CameraBase) -> R,
+) -> R {
+    if c.live_object::<GameCamera>(addr).is_none() {
+        return c.with_view::<CameraBase, _>(addr, f);
+    }
+    let mut base = <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr);
+    let cam = c.live_object::<GameCamera>(addr).expect("checked above");
+    copy_base!(cam => base);
+    let r = f(&mut base);
+    copy_base!(base => cam);
+    r
+}
+
+/// Read the `CameraBase` part of the camera at `addr` (see [`camera_base`]).
+pub fn read_camera_base<R>(
+    c: &mut ssx3_ee_rt::Cpu,
+    addr: u32,
+    f: impl FnOnce(&CameraBase) -> R,
+) -> R {
+    if c.live_object::<GameCamera>(addr).is_none() {
+        return c.read_object::<CameraBase, _>(addr, f);
+    }
+    let mut base = <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr);
+    let cam = c.live_object::<GameCamera>(addr).expect("checked above");
+    copy_base!(cam => base);
+    f(&base)
+}
+
 impl GameCamera {
     /// The embedded chase algorithm.
     pub const ALGORITHM: u32 = 0xc0;
@@ -166,6 +236,7 @@ mod tests {
     fn layout() {
         super::GameCamera::check_layout();
         super::ChaseAlgorithm::check_layout();
+        super::CameraBase::check_layout();
         assert_eq!(super::GameCamera::SIZE, 0x4b0);
         assert_eq!(super::ChaseAlgorithm::SIZE, 0x390);
     }
