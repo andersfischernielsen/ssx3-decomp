@@ -35,7 +35,10 @@ pub mod trace {
 
     /// (callee, a0, a1, a2, a3, f12, f13)
     pub type Call = [u64; 7];
-    const TRACE_LIMIT: usize = 1 << 18;
+    /// How many calls [`start`] keeps.
+    const TRACE_LIMIT: usize = 4096;
+    /// How many [`start_boundary`] keeps. The longest run so far makes about 10,000.
+    const BOUNDARY_TRACE_LIMIT: usize = 1 << 16;
 
     /// A boundary call also retains the volatile argument lanes and the old
     /// return address for attributing differences. Maps still see just `args`.
@@ -78,6 +81,7 @@ pub mod trace {
         static CYC: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
         /// Nesting depth of [`pause`]: calls made while it is above zero are not recorded.
         static PAUSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(TRACE_LIMIT) };
     }
 
     /// Stop recording calls until the matching [`resume`] (nests). The boundary oracle uses it
@@ -103,6 +107,17 @@ pub mod trace {
 
     /// Start recording on this thread.
     pub fn start() {
+        start_with(TRACE_LIMIT);
+    }
+
+    /// Start recording for the boundary oracle, whose old side may run a function with
+    /// everything it calls: a configuration file takes a call for every character.
+    pub fn start_boundary() {
+        start_with(BOUNDARY_TRACE_LIMIT);
+    }
+
+    fn start_with(limit: usize) {
+        LIMIT.with(|l| l.set(limit));
         T.with(|t| *t.borrow_mut() = Some(Vec::new()));
         CYC.with(|t| t.borrow_mut().clear());
     }
@@ -121,8 +136,9 @@ pub mod trace {
     /// Stop recording and keep the extended arguments for the boundary oracle.
     pub fn take_boundary() -> Vec<BoundaryCall> {
         let calls = drain();
-        if calls.len() == TRACE_LIMIT {
-            eprintln!("boundary trace reached {TRACE_LIMIT} calls, coverage may be truncated");
+        let limit = LIMIT.with(|l| l.get());
+        if calls.len() == limit {
+            eprintln!("boundary trace reached {limit} calls, coverage may be truncated");
         }
         calls
     }
@@ -137,7 +153,7 @@ pub mod trace {
         }
         T.with(|t| {
             if let Some(v) = t.borrow_mut().as_mut() {
-                if v.len() < TRACE_LIMIT {
+                if v.len() < LIMIT.with(|l| l.get()) {
                     CYC.with(|y| y.borrow_mut().push(c.cycles));
                     v.push(BoundaryCall::capture(c, start));
                 }

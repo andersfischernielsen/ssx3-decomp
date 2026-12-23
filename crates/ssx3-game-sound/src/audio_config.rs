@@ -13,7 +13,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::crowd_config::crowd_audio_load;
-use crate::guest_call::{call_words, loop_head, put_bytes, text_at, with_stack};
+use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
 use crate::ini_parser::{cut, IniParser};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
@@ -166,7 +166,7 @@ pub fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
                 base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(base);
             }
         }
-        file.rewind();
+        file.rewind(c);
         if file.find_section(c, b"FE") {
             let mut bank = None;
             while !file.at_section_end(c) {
@@ -197,8 +197,10 @@ pub fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
         let mode = c.lw(at.wrapping_add(RADIO_MODE));
         c.sw(at.wrapping_add(CHANNEL_GAIN_SET), GAIN_SET);
         c.sw(at.wrapping_add(FRONT_END_RADIO_MODE), mode);
-        call_words(c, RESUME_GAME_AUDIO, &[audio])?;
-        file.close(c)
+        // What the game has in `v0`: the call may leave it.
+        c.g[V0][0] = GAIN_SET;
+        let left = call_words(c, RESUME_GAME_AUDIO, &[audio])?;
+        file.close(c, left)
     })
 }
 
@@ -244,7 +246,7 @@ pub fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
                 global_base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(global_base);
             }
         }
-        file.rewind();
+        file.rewind(c);
         let (mut base, mut bank) = (None, None);
         while file.next_section(c) {
             loop_head(c, SECTION_HEAD);
@@ -283,7 +285,7 @@ pub fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
         crowd_audio_load(c, audio, path, SECTION, crowds, CROWD_VOICES)?;
         call_words(c, LOAD_GRUNT_BANK, &[audio, 0])?;
         c.sw(at.wrapping_add(RACE_MUSIC_ON), 1);
-        file.close(c)
+        file.close(c, 1)
     })
 }
 
@@ -338,7 +340,7 @@ pub fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
             let count = rd32(c, count_at).wrapping_add(1);
             c.sw(count_at, count.into());
         }
-        file.close(c)
+        file.close(c, 0)
     })
 }
 
@@ -359,16 +361,14 @@ pub fn read_playlist_names(c: &mut Cpu, audio: u32) -> R<()> {
         let mut file = IniParser::open(c, path)?;
         c.sw(count_at, 0);
         while (rd32(c, count_at) as i32) < PLAYLISTS as i32 && file.next_section(c) {
+            // The game picks the place before its event check, and counts after it.
+            let name = playlist_name(audio, rd32(c, count_at));
             loop_head(c, NAME_HEAD);
-            let count = rd32(c, count_at);
-            put_bytes(
-                c,
-                playlist_name(audio, count),
-                cut(file.token(), PLAYLIST_NAME_SIZE),
-            );
-            c.sw(count_at, count.wrapping_add(1).into());
+            put_bytes(c, name, cut(file.token(), PLAYLIST_NAME_SIZE));
+            let count = rd32(c, count_at).wrapping_add(1);
+            c.sw(count_at, count.into());
         }
-        file.close(c)
+        file.close(c, 0)
     })
 }
 
@@ -418,10 +418,11 @@ pub fn load_playlist(c: &mut Cpu, audio: u32, name: u32) -> R<()> {
             }
             loop_head(c, SEARCH_HEAD);
         }
+        c.g[V0][0] = 0;
         call_words(c, MUSIC_PLAYER_EMPTY_PLAYLIST_HOOK, &[music])?;
         let songs = c.ld(audio.wrapping_add(PLAYLIST_SONGS));
         c.sd(audio.wrapping_add(PLAYLIST_SONGS_COPY), songs);
-        file.close(c)
+        file.close(c, songs)
     })
 }
 
@@ -429,7 +430,7 @@ pub fn load_playlist(c: &mut Cpu, audio: u32, name: u32) -> R<()> {
 
 fn finish(c: &mut Cpu, ra: u64, result: R<()>) {
     if result.is_ok() {
-        c.pc = ra as u32;
+        return_to(c, ra);
     }
 }
 
@@ -512,8 +513,10 @@ mod tests {
     const PLAY: u32 = VIRTUAL_A;
 
     const CROWD_ADD: u32 = 0x002a_4c28;
+    const CROWD_FREE_LIST: u32 = 0x002a_4cf8;
+    const CROWD_INIT: u32 = 0x002a_4d68;
 
-    /// An audio system that loads `texts`, and calls that change what it points to.
+    /// An audio system that loads `texts`, and calls and events that change what it points to.
     fn audio(c: &mut Cpu, r: &mut Rng, s: &mut Script, texts: Vec<Vec<u8>>) {
         config_fakes::game_data(c);
         fill(c, r, BASE + 0x1000, 0xf000 / 4);
@@ -531,18 +534,27 @@ mod tests {
         ] {
             s.effect(target, move |c, _| record_text(c, c.g[path][0] as u32));
         }
-        let random = r.next_u32();
-        let (at, value) = pick(
-            r,
-            &[
-                (AUDIO + MUSIC, PLAYERS[1]),
-                (PLAYERS[0], random),
-                (AUDIO + MUSIC_METHODS, METHODS[1]),
-                (METHODS[0] + METHOD_PLAY, random),
-                (AUDIO + RADIO_MODE, random),
-            ],
-        );
+        let mut change = || {
+            let random = r.next_u32();
+            pick(
+                r,
+                &[
+                    (AUDIO + MUSIC, PLAYERS[1]),
+                    (PLAYERS[0], random),
+                    (AUDIO + MUSIC_METHODS, METHODS[1]),
+                    (METHODS[0] + METHOD_PLAY, random),
+                    (AUDIO + RADIO_MODE, random),
+                ],
+            )
+        };
+        let ((at, value), (event_at, event_value)) = (change(), change());
         s.store_at(r.next_u32() % 16, at, value);
+        let event = r.next_u32() % 64;
+        s.on_event(move |c, n| {
+            if n == event {
+                c.bus.write32(event_at, event_value);
+            }
+        });
         c.g[A0][0] = pointer(r, AUDIO);
     }
 
@@ -612,7 +624,7 @@ mod tests {
         entry: 0x0028_5fb0,
         old: f_00285fb0__generated,
         table: TYPED,
-        returns: Returns::Nothing,
+        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 60,
         fixture: front_end_fixture,
@@ -628,7 +640,7 @@ mod tests {
                     MUSIC_PLAYER_SET_SONG_TAG,
                     RESUME_GAME_AUDIO,
                 ],
-                None,
+                Some(0),
             ),
             (
                 &[
@@ -645,7 +657,7 @@ mod tests {
                     RESUME_GAME_AUDIO,
                     FREE,
                 ],
-                None,
+                Some(0),
             ),
         ],
         kept: &[],
@@ -701,11 +713,74 @@ mod tests {
         entry: 0x0028_62a8,
         old: f_002862a8__generated,
         table: TYPED,
-        returns: Returns::Nothing,
+        returns: Returns::Word,
         seeds: 800,
         unwind_seeds: 60,
         fixture: world_fixture,
-        exits: &[],
+        exits: &[
+            // Without the file of the banks, and with an empty one.
+            (
+                &[
+                    SETUP_CHANNEL_GAINS,
+                    LOAD_QUEUE_ALLOC_ASYNC_BUFFER,
+                    PATH_SIZE,
+                    BANK_MAN_SET_BANK_MEMORY,
+                    BANK_MAN_SET_BANK_MEMORY,
+                    BE_LIBRARY_GET_INSTANCE,
+                    BE_LIBRARY_GET_INTERFACE,
+                    NEW,
+                    CROWD_INIT,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    PATH_SIZE,
+                    NEW,
+                    LOAD,
+                    CROWD_ADD,
+                    FREE,
+                    LOAD_GRUNT_BANK,
+                ],
+                Some(0),
+            ),
+            (
+                &[
+                    SETUP_CHANNEL_GAINS,
+                    LOAD_QUEUE_ALLOC_ASYNC_BUFFER,
+                    PATH_SIZE,
+                    NEW,
+                    LOAD,
+                    BANK_MAN_SET_BANK_MEMORY,
+                    BANK_MAN_SET_BANK_MEMORY,
+                    BE_LIBRARY_GET_INSTANCE,
+                    BE_LIBRARY_GET_INTERFACE,
+                    NEW,
+                    CROWD_INIT,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    CROWD_FREE_LIST,
+                    PATH_SIZE,
+                    NEW,
+                    LOAD,
+                    CROWD_ADD,
+                    FREE,
+                    LOAD_GRUNT_BANK,
+                    FREE,
+                ],
+                Some(0),
+            ),
+        ],
         kept: &[],
         watch: &[],
     };
@@ -814,20 +889,41 @@ mod tests {
             }
         }
         let text = if seed % 16 == 0 { vec![] } else { t.text };
+        let is_empty = text.is_empty();
         audio(c, r, s, vec![text]);
         let text = buffer(r, TEXTS[0]);
         s.always(NEW, text);
+        if is_empty {
+            // The first event comes after the first default.
+            c.bus.write32(AUDIO + MIXES, 0);
+            s.on_event(|c, n| {
+                if n == 0 {
+                    let volume = c.bus.read32(AUDIO + MIXES);
+                    assert_eq!(volume, FULL_VOLUME as u32);
+                }
+            });
+        } else {
+            let (event, count) = (r.next_u32() % 64, pick(r, &[0, 3, 24]));
+            s.on_event(move |c, n| {
+                if n == event {
+                    c.bus.write32(AUDIO + MIX_COUNT, count);
+                }
+            });
+        }
     }
 
     const LOAD_MIXES: Row = Row {
         entry: 0x0028_7fc8,
         old: f_00287fc8__generated,
         table: TYPED,
-        returns: Returns::Nothing,
+        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 40,
         fixture: mix_fixture,
-        exits: &[(&[PATH_SIZE], None), (&[PATH_SIZE, NEW, LOAD, FREE], None)],
+        exits: &[
+            (&[PATH_SIZE], Some(0)),
+            (&[PATH_SIZE, NEW, LOAD, FREE], Some(0)),
+        ],
         kept: &[],
         watch: &[],
     };
@@ -875,20 +971,27 @@ mod tests {
         s.always(EA_FILE_PATH_EXISTS, pick(r, &[0, 1, 1, 1 << 32]));
         let other = pick(r, &[GAME_GP, GAME_GP + 0x40]);
         s.store_at(0, GAME_GP + GP_PLAYLIST_PATH, other);
+        let (event, count) = (r.next_u32() % 3, pick(r, &[0, 1, 1, 7, 18, 19, 20]));
+        s.on_event(move |c, n| {
+            const BEFORE_A_NAME: u32 = 0x0028_94b0;
+            if c.pc == BEFORE_A_NAME && n % 3 == event {
+                c.bus.write32(AUDIO + PLAYLIST_COUNT, count);
+            }
+        });
     }
 
     const READ_NAMES: Row = Row {
         entry: 0x0028_9470,
         old: f_00289470__generated,
         table: TYPED,
-        returns: Returns::Nothing,
+        returns: Returns::Word,
         seeds: 200,
         unwind_seeds: 40,
         fixture: names_fixture,
         exits: &[
-            (&[EA_FILE_PATH_EXISTS], None),
-            (&[EA_FILE_PATH_EXISTS, PATH_SIZE], None),
-            (&[EA_FILE_PATH_EXISTS, PATH_SIZE, NEW, LOAD, FREE], None),
+            (&[EA_FILE_PATH_EXISTS], Some(0)),
+            (&[EA_FILE_PATH_EXISTS, PATH_SIZE], Some(0)),
+            (&[EA_FILE_PATH_EXISTS, PATH_SIZE, NEW, LOAD, FREE], Some(0)),
         ],
         kept: &[],
         watch: &[],
@@ -897,6 +1000,29 @@ mod tests {
     #[test]
     fn read_playlist_names_boundary() {
         check_folded(READ_NAMES, PARSER, &[]);
+    }
+
+    /// An event before the first name sets the count to 1: the name goes to the place chosen
+    /// before, and is counted from 1.
+    #[test]
+    fn an_event_before_a_name_changes_only_the_count() {
+        fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            audio(c, r, s, vec![b"[A]".to_vec()]);
+            s.always(NEW, sx(TEXTS[0]));
+            s.always(EA_FILE_PATH_EXISTS, 1);
+            s.on_event(|c, _| {
+                c.bus.write32(AUDIO + PLAYLIST_COUNT, 1);
+                saw(1);
+            });
+        }
+        let row = Row {
+            fixture,
+            seeds: 4,
+            unwind_seeds: 2,
+            exits: &[(&[EA_FILE_PATH_EXISTS, PATH_SIZE, NEW, LOAD, FREE], Some(0))],
+            ..READ_NAMES
+        };
+        check_folded(row, PARSER, &[1]);
     }
 
     #[test]
@@ -951,7 +1077,7 @@ mod tests {
         entry: 0x0028_9520,
         old: f_00289520__generated,
         table: TYPED,
-        returns: Returns::Nothing,
+        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 60,
         fixture: playlist_fixture,
@@ -962,7 +1088,7 @@ mod tests {
                     PATH_SIZE,
                     MUSIC_PLAYER_EMPTY_PLAYLIST_HOOK,
                 ],
-                None,
+                Some(0),
             ),
             (
                 &[
@@ -974,7 +1100,7 @@ mod tests {
                     MUSIC_PLAYER_EMPTY_PLAYLIST_HOOK,
                     FREE,
                 ],
-                None,
+                Some(0),
             ),
         ],
         kept: &[],
@@ -1005,6 +1131,26 @@ mod tests {
         );
         let song = vec![u32::from(b's'); 0x3f];
         assert_eq!(run.records, [song.clone(), song, vec![]]);
+    }
+
+    #[test]
+    fn keeps_the_song_before_when_the_file_ends() {
+        fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            let end = ["", " \"\"", " \"b"][seed as usize];
+            let text = format!("[RACE] SONG = \"a\" SONG ={end}");
+            audio(c, r, s, vec![text.into_bytes()]);
+            s.always(NEW, sx(TEXTS[0]));
+            put_bytes(c, NAME, b"RACE");
+            c.g[A1][0] = sx(NAME);
+        }
+        let row = Row {
+            fixture,
+            ..LOAD_PLAYLIST
+        };
+        let a = vec![u32::from(b'a')];
+        for (seed, last) in (0..).zip([a.clone(), vec![], vec![u32::from(b'b')]]) {
+            assert_eq!(run_alone(row, seed).records, [a.clone(), last]);
+        }
     }
 
     /// The real files, with the game's own functions for the numbers.

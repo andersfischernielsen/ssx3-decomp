@@ -36,7 +36,8 @@ const OTHER_REQUEST: u32 = BASE + 0x480;
 pub(crate) const VIRTUAL_A: u32 = fakes::FAKE;
 pub(crate) const VIRTUAL_B: u32 = fakes::FAKE + 0x10;
 
-/// The stack below the 0x1000 bytes that the comparison skips already.
+/// The stack below the 0x1000 bytes that the comparison skips already, for [`check_folded`]: the
+/// functions that the typed side does in Rust go that deep.
 const DEEP_STACK: Range<u32> = crate::difftest::SP - 0x4000..crate::difftest::SP - 0x1000;
 
 const MAX_CALLS: u32 = 160;
@@ -83,8 +84,10 @@ pub(crate) struct Script {
     events: Vec<(usize, u32)>,
     /// What callees found in the memory lent to them ([`record`]).
     records: Vec<Vec<u32>>,
-    /// Memory that nobody reads after the run, see [`Script::scratch`].
-    scratch: Vec<Range<u32>>,
+    /// `v0` as the last call found it, if that call left it alone, and whether both sides must
+    /// have the same there ([`Script::compare_kept_v0`]).
+    kept_v0: Option<u64>,
+    compares_kept_v0: bool,
     /// How far the producers now running are below the stack of the typed side.
     hidden: i32,
     /// The memory and `hidden` as the unwinding call left them.
@@ -130,9 +133,9 @@ impl Script {
         self.stack_addresses.extend(at);
     }
 
-    /// The run may leave anything in the words of `range`, outside the fixture memory.
-    pub(crate) fn scratch(&mut self, range: Range<u32>) {
-        self.scratch.push(range);
+    /// Both sides must have the same in `v0` before a last call that leaves it alone.
+    pub(crate) fn compare_kept_v0(&mut self) {
+        self.compares_kept_v0 = true;
     }
 
     /// Call number `call` also stores `value` at `addr`: a callee that changes the caller's
@@ -170,6 +173,8 @@ pub(crate) enum Returns {
     /// What the last call left in `v0`, on some path.
     LastCall,
     Float,
+    /// A float in `f0`, and a word in `v0`.
+    FloatAndWord,
     Nothing,
 }
 
@@ -201,9 +206,11 @@ struct Outcome {
     events: Vec<(usize, u32)>,
     records: Vec<Vec<u32>>,
     v0: u64,
+    kept_v0: Option<u64>,
     f0: u32,
     pc: u32,
     sp: u64,
+    ra: u64,
 }
 
 thread_local! {
@@ -288,9 +295,10 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
     let noise = with_script(|s| {
         let scripted = s.words.get(&(target, time)).or(s.always.get(&target));
         let noise = mix(s.salt ^ u64::from(n + 1) << 40);
+        s.kept_v0 = None;
         match scripted {
             Some(v) => c.g[V0][0] = *v,
-            None if s.keep_v0.contains(&target) => {}
+            None if s.keep_v0.contains(&target) => s.kept_v0 = Some(c.g[V0][0]),
             None => c.g[V0][0] = noise,
         }
         c.f[0] = *s.floats.get(&(target, time)).unwrap_or(&(0x3f80_0001 + n));
@@ -573,6 +581,8 @@ callees! {
         beat_pos s14 f_003d32b8__generated OVERRIDE_003D32B8 0x003d_32b8 0x70 crate::bankmonitor_17::TYPED;
         find_entry s14 f_003e2768__generated OVERRIDE_003E2768 0x003e_2768 0xe0 ssx3_game_sys::ealib::TYPED;
         find_entry_forward s14 f_003e2ce0__generated OVERRIDE_003E2CE0 0x003e_2ce0 0x10 ssx3_game_sys::ealib::TYPED;
+        parser_close s08 f_002a7890__generated OVERRIDE_002A7890 0x002a_7890 0 crate::bankmonitor::TYPED;
+        parser_at_section_end s08 f_002a7f90__generated OVERRIDE_002A7F90 0x002a_7f90 0 crate::bankmonitor::TYPED;
         bank_type s14 f_003d8330__generated OVERRIDE_003D8330 0x003d_8330 0x10 ssx3_game_sys::speech::TYPED;
         avalanche_proximity s09 f_002da1c0__generated OVERRIDE_002DA1C0 0x002d_a1c0 0x60 ssx3_game_visualfx::avalanche_6::TYPED;
     }
@@ -698,17 +708,16 @@ fn setup(c: &mut Cpu, seed: u32, mode: Mode) {
 fn run(c: &mut Cpu, body: GuestFn) -> (Outcome, Script) {
     body(c);
     let mut script = SCRIPT.with(|s| s.take()).expect("a script");
-    for at in script.scratch.iter().flat_map(|r| r.clone().step_by(4)) {
-        c.bus.write32(at, 0);
-    }
     let outcome = Outcome {
         calls: std::mem::take(&mut script.calls),
         events: std::mem::take(&mut script.events),
         records: std::mem::take(&mut script.records),
         v0: c.g[V0][0],
+        kept_v0: script.kept_v0.filter(|_| script.compares_kept_v0),
         f0: c.f[0],
         pc: c.pc,
         sp: c.g[SP][0],
+        ra: c.g[RA][0],
     };
     (outcome, script)
 }
@@ -744,16 +753,17 @@ fn typed_side(c: &mut Cpu) {
     assert_eq!(old.records, typed.records, "{at}: lent memory");
     assert_eq!(old.pc, typed.pc, "{at}: pc");
     assert_eq!(old.sp, typed.sp, "{at}: sp");
-    match row.returns {
-        Returns::Float => assert_eq!(old.f0, typed.f0, "{at}: f0"),
-        Returns::Nothing => {}
-        Returns::Word | Returns::LastCall => {
-            assert_eq!(
-                old.v0, typed.v0,
-                "{at}: v0 {:#x} vs {:#x}",
-                old.v0, typed.v0
-            )
-        }
+    assert_eq!(old.ra, typed.ra, "{at}: ra");
+    assert_eq!(old.kept_v0, typed.kept_v0, "{at}: v0 before the last call");
+    if matches!(row.returns, Returns::Float | Returns::FloatAndWord) {
+        assert_eq!(old.f0, typed.f0, "{at}: f0");
+    }
+    if !matches!(row.returns, Returns::Float | Returns::Nothing) {
+        assert_eq!(
+            old.v0, typed.v0,
+            "{at}: v0 {:#x} vs {:#x}",
+            old.v0, typed.v0
+        );
     }
 }
 
@@ -765,20 +775,26 @@ fn assert_same_calls(old: &[Call], typed: &[Call], at: &str) {
 }
 
 fn compare(mode: Mode) {
+    let skipped: &[Range<u32>] = if FOLDED.with(|f| f.get()).is_empty() {
+        &[]
+    } else {
+        &[DEEP_STACK]
+    };
     fakes::boundary_mapped(
         old_side,
         typed_side,
         row().seeds,
         &|c, seed| setup(c, seed, mode),
         map,
-        &[DEEP_STACK],
+        skipped,
     );
 }
 
 /// On each seed, every call the run makes unwinds in turn. Both bodies must stop there: no later
 /// call, nothing stored after it, and the same calls, memory, `pc` and `sp` on both sides. `v0`
 /// is compared when the `SND_Unlock` after a status query unwinds, where the game has the code in
-/// it, and when the last call does, for a function that hands on what that call left.
+/// it, and when the last call does, for a function that hands on what that call left. See also
+/// [`Script::compare_kept_v0`].
 fn unwinds(keep_v0: bool) {
     let row = row();
     let mut unwound = BTreeSet::new();
@@ -823,6 +839,12 @@ fn unwinds(keep_v0: bool) {
                 .as_ref()
                 .is_some_and(|(_, hidden)| *hidden != 0);
             let after_query = target == UNLOCK && !in_producer;
+            if n + 1 == total {
+                assert_eq!(
+                    old.0.kept_v0, typed.0.kept_v0,
+                    "{at}: v0 before {target:#x}"
+                );
+            }
             if after_query || n + 1 == total && row.returns == Returns::LastCall {
                 assert_eq!(old.0.v0, typed.0.v0, "{at}: v0 at {target:#x}");
             }

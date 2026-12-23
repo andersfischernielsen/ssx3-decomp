@@ -10,7 +10,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
-use crate::guest_call::{call_words, loop_head, put_bytes, text_at, with_stack};
+use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
 use crate::ini_parser::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -109,13 +109,15 @@ pub(crate) fn crowd_audio_load(
         }
 
         let mut file = IniParser::open(c, path)?;
+        let mut found = false;
         for section in [b"GLOBAL", section] {
-            file.rewind();
-            if file.find_section(c, section) {
+            file.rewind(c);
+            found = file.find_section(c, section);
+            if found {
                 crowd_audio_parse_config(c, at, &mut file)?;
             }
         }
-        file.close(c)
+        file.close(c, found.into())
     })
 }
 
@@ -170,11 +172,18 @@ pub(crate) fn crowd_audio_parse_config(c: &mut Cpu, crowd: u32, file: &mut IniPa
             }
             match found {
                 Some((key, reaction, File(field))) => {
-                    name = file.text(c, &key, NAME_SIZE).or(name);
+                    let read = file.text(c, &key, NAME_SIZE);
+                    let is_new = read.is_some();
+                    name = read.or(name);
                     if let Some(name) = &name {
                         let at = c.g[SP][0];
                         put_bytes(c, at as u32, name);
                         let files = sx(reaction_field(crowd, reaction, field));
+                        // What the game has there, should the call leave it.
+                        c.g[V0][0] = match field {
+                            TRICK_FILES => is_new.into(),
+                            _ => (reaction * REACTION_SIZE).into(),
+                        };
                         call_words(c, ADD_SAMPLE_FILE, &[files, at, 0])?;
                     }
                 }
@@ -198,7 +207,7 @@ fn a_crowd_audio_load(c: &mut Cpu) {
     let [crowd, path, count] = [0, 1, 3].map(|i| arg64(c, i));
     let voices = arg(c, 4);
     if crowd_audio_load(c, crowd, sx(path as u32), &section, count, voices).is_ok() {
-        c.pc = ra as u32;
+        return_to(c, ra);
     }
 }
 
@@ -207,8 +216,9 @@ fn a_crowd_audio_parse_config(c: &mut Cpu) {
     let record = arg(c, 1);
     let mut file = IniParser::from_record(c, record);
     if crowd_audio_parse_config(c, arg(c, 0), &mut file).is_ok() {
-        file.store(c, record);
-        c.pc = ra as u32;
+        // The game's last question, whether the section ends here.
+        c.g[V0][0] = 1;
+        return_to(c, ra);
     }
 }
 
@@ -227,21 +237,22 @@ mod tests {
     use super::*;
     use crate::audio_fakes::record_text;
     use crate::config_fakes::{
-        self, buffer, disc_file, Text, FREE, LOAD, NEW, NUMBERS, PARSER, PATH_SIZE,
+        self, buffer, disc_file, Text, ATOF, FREE, LOAD, NEW, NUMBERS, PARSER, PATH_SIZE,
     };
     use crate::difftest::{fill, Rng, DATA};
     use crate::driver_fakes::{
-        check_folded, pick, pointer, rand64, run_alone, saw, Returns, Row, Script, BASE, OBJECT,
+        check_folded, pick, pointer, rand64, record, run_alone, saw, Returns, Row, Script, BASE,
+        OBJECT,
     };
     use crate::ssx3_ee::s08::*;
+    use std::ops::Range;
 
     const FILE_TEXT: u32 = BASE + 0x8000;
     const ARRAY: u32 = BASE + 0x2000;
     const SECTION: u32 = BASE + 0x1800;
     const PATH: u32 = BASE + 0x1900;
-    /// A parser's record, outside the memory that the unwinding runs compare: the typed function
-    /// writes it back at its end.
-    const RECORD: u32 = DATA + 0x10_0000;
+    /// A parser's record.
+    const RECORD: Range<u32> = DATA + 0x10_0000..DATA + 0x10_0810;
 
     const KEYS: [&str; 6] = ["TRICK", "FALL", "ANTICIPATE", "ATTACK", "DECAY", "MAXBEND"];
 
@@ -294,13 +305,20 @@ mod tests {
         c.g[A2][0] = pointer(r, SECTION);
         c.g[A3][0] = count;
         c.g[T0][0] = rand64(r);
+        // An event may put the crowds elsewhere.
+        let at = r.next_u32() % 8;
+        s.on_event(move |c, n| {
+            if n == at {
+                c.bus.write32(OBJECT + INSTANCES, ARRAY + 0x40);
+            }
+        });
     }
 
     const LOAD_CROWD: Row = Row {
         entry: 0x002a_6d78,
         old: f_002a6d78__generated,
         table: TYPED,
-        returns: Returns::Nothing,
+        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 60,
         fixture: load_fixture,
@@ -324,7 +342,7 @@ mod tests {
                     ADD_SAMPLE_FILE,
                     FREE,
                 ],
-                None,
+                Some(0),
             ),
             (
                 &[
@@ -340,7 +358,7 @@ mod tests {
                     FREE_SAMPLE_LIST,
                     PATH_SIZE,
                 ],
-                None,
+                Some(0),
             ),
         ],
         kept: &[],
@@ -352,17 +370,24 @@ mod tests {
         check_folded(LOAD_CROWD, PARSER, &[0, 1, 2, 3]);
     }
 
-    /// A record at the start of `text`.
+    /// A record at the start of `text`. Calls and events must find it as the game has it then.
     fn parse(c: &mut Cpu, r: &mut Rng, s: &mut Script, text: Vec<u8>) {
-        const RECORD_SIZE: u32 = 0x810;
-        fill(c, r, RECORD, RECORD_SIZE / 4);
+        fill(c, r, RECORD.start, RECORD.len() as u32 / 4);
         crowd(c, r, s, vec![]);
+        for (target, text) in [(ADD_SAMPLE_FILE, A1), (ATOF, A0)] {
+            s.effect(target, move |c, _| {
+                record_text(c, c.g[text][0] as u32);
+                let words: Vec<u32> = RECORD.step_by(4).map(|at| c.bus.read32(at)).collect();
+                record(words);
+            });
+        }
+        s.on_event(|c, _| record([c.bus.read32(RECORD.start + 8)]));
         put_bytes(c, FILE_TEXT, &text);
         let words = [text.len() as u32, FILE_TEXT, FILE_TEXT, 0];
-        for (at, word) in (RECORD..).step_by(4).zip(words) {
+        for (at, word) in RECORD.step_by(4).zip(words) {
             c.bus.write32(at, word);
         }
-        c.g[A1][0] = pointer(r, RECORD);
+        c.g[A1][0] = pointer(r, RECORD.start);
     }
 
     fn parse_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
@@ -373,15 +398,14 @@ mod tests {
         }
         let text = t.text;
         parse(c, r, s, text);
-        // Behind the last word is what is left of longer ones.
-        s.scratch(RECORD + 0xc..RECORD + 0x810);
     }
 
     const PARSE: Row = Row {
         entry: 0x002a_7040,
         old: f_002a7040__generated,
         fixture: parse_fixture,
-        exits: &[(&[], None), (&[ADD_SAMPLE_FILE], None)],
+        exits: &[(&[], Some(1)), (&[ADD_SAMPLE_FILE], Some(1))],
+        watch: &[RECORD],
         ..LOAD_CROWD
     };
 
@@ -399,13 +423,13 @@ mod tests {
             );
             parse(c, r, s, text.into());
             let word = pick(r, &["", "W", "a longer word"]);
-            put_bytes(c, RECORD + 0xc, word.as_bytes());
+            put_bytes(c, RECORD.start + 0xc, word.as_bytes());
         }
         let row = Row {
             fixture,
             seeds: 40,
             unwind_seeds: 0,
-            exits: &[(&[], None)],
+            exits: &[(&[], Some(1))],
             ..PARSE
         };
         check_folded(row, PARSER, &[]);
@@ -421,9 +445,11 @@ mod tests {
         }
         let mut run = run_alone(Row { fixture, ..PARSE }, 0);
         let name = vec![u32::from(b'n'); 0x1ff];
-        assert_eq!(run.records, [name.clone(), name]);
+        // Each name with the parser's record behind it.
+        assert_eq!(run.records.len(), 4);
+        assert_eq!([&run.records[0], &run.records[2]], [&name, &name]);
         assert_eq!(run.c.bus.read32(OBJECT + DECAY), 77);
-        assert_eq!(text_at(&mut run.c, RECORD + 0xc, 20), b"TRICK3");
+        assert_eq!(text_at(&mut run.c, RECORD.start + 0xc, 20), b"TRICK3");
     }
 
     #[test]

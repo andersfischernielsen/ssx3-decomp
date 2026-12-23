@@ -85,7 +85,8 @@ pub(crate) fn game_data(c: &mut Cpu) {
     c.bus.write32(state + FILES_SET_UP, 1);
 }
 
-/// The next loads get `files`, each into its buffer. Behind a file is no NUL yet.
+/// The next loads get `files`, each into its buffer. Behind a file is no NUL yet. What closes one
+/// of them last may leave `v0` alone.
 pub(crate) fn files(s: &mut Script, files: Vec<Vec<u8>>) {
     let sizes: Vec<u64> = files.iter().map(|file| file.len() as u64).collect();
     s.answers(PATH_SIZE, &sizes);
@@ -98,6 +99,7 @@ pub(crate) fn files(s: &mut Script, files: Vec<Vec<u8>>) {
         }
     });
     record_numbers(s);
+    s.compare_kept_v0();
 }
 
 /// The game's functions that make a number of a text must get the right one.

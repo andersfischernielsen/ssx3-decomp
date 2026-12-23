@@ -21,7 +21,7 @@
 
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::guest_call::{call_words, loop_head, put_bytes, text_at, with_stack};
+use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -78,6 +78,8 @@ pub(crate) struct IniParser {
     cursor: u32,
     /// The last word, section name or quoted text.
     token: Vec<u8>,
+    /// A caller's record, which gets the position and the last word as they change.
+    record: Option<u32>,
 }
 
 impl IniParser {
@@ -99,18 +101,23 @@ impl IniParser {
                 base,
                 cursor: base,
                 token: Vec::new(),
+                record: None,
             })
         })
     }
 
-    /// `IniParser_dtor` (0x2a7890): give the text back.
-    pub(crate) fn close(self, c: &mut Cpu) -> R<()> {
+    /// `IniParser_dtor` (0x2a7890): give the text back. The game has `v0` in that register before,
+    /// which the allocator may leave alone, and 0 after.
+    pub(crate) fn close(self, c: &mut Cpu, v0: u64) -> R<()> {
+        c.g[V0][0] = v0;
         with_stack(c, CLOSE_FRAME, |c| {
             if self.base != 0 {
                 call_words(c, EA_MEM_FREE, &[sx(self.base)])?;
             }
             Ok(())
-        })
+        })?;
+        c.g[V0][0] = 0;
+        Ok(())
     }
 
     /// The parser whose record is at `record`.
@@ -122,18 +129,20 @@ impl IniParser {
             base: base as u32,
             cursor: cursor as u32,
             token: text_at(c, record.wrapping_add(RECORD_TOKEN), TOKEN_SIZE - 1),
+            record: Some(record),
         }
     }
 
-    /// Store the position and the last word in the record at `record`.
-    pub(crate) fn store(&self, c: &mut Cpu, record: u32) {
-        c.sw(record.wrapping_add(RECORD_CURSOR), self.cursor.into());
-        put_bytes(c, record.wrapping_add(RECORD_TOKEN), &self.token);
+    /// Back to the start of the text.
+    pub(crate) fn rewind(&mut self, c: &mut Cpu) {
+        self.go_to(c, self.base);
     }
 
-    /// Back to the start of the text.
-    pub(crate) fn rewind(&mut self) {
-        self.cursor = self.base;
+    fn go_to(&mut self, c: &mut Cpu, cursor: u32) {
+        self.cursor = cursor;
+        if let Some(record) = self.record {
+            c.sw(record.wrapping_add(RECORD_CURSOR), cursor.into());
+        }
     }
 
     /// The last word, section name or quoted text.
@@ -196,8 +205,9 @@ impl IniParser {
                 loop_head(c, SECTION_NAME_HEAD);
             }
             let letter = self.take(c);
-            self.push(letter);
+            self.push(c, letter);
         }
+        self.end_token(c);
         self.expect(c, b']')
     }
 
@@ -227,21 +237,22 @@ impl IniParser {
         loop {
             let next = self.peek(c);
             if next == 0 || is_blank(next) {
-                return;
+                break;
             }
             let letter = self.take(c);
-            self.push(letter);
+            self.push(c, letter);
         }
+        self.end_token(c);
     }
 
     /// `IniParser_GetString` (0x2a7ff8): if the last word is `key`, the quoted text behind it, cut
-    /// to a field of `size` bytes with its NUL.
+    /// to a field of `size` bytes with its NUL. None if the file ends before the opening quote.
     pub(crate) fn text(&mut self, c: &mut Cpu, key: &str, size: usize) -> Option<Vec<u8>> {
         if !self.token_is(key) || !self.expect(c, b'=') {
             return None;
         }
-        self.read_quoted_text(c);
-        Some(cut(&self.token, size).to_vec())
+        self.read_quoted_text(c)
+            .then(|| cut(&self.token, size).to_vec())
     }
 
     /// `IniParser_GetInt` (0x2a80d8): if the last word is `key`, the number behind it.
@@ -281,14 +292,22 @@ impl IniParser {
     }
 
     /// `IniParser_ReadQuotedString` (0x2a7cf0): make the text between two quotes the last word.
-    fn read_quoted_text(&mut self, c: &mut Cpu) {
-        self.expect(c, b'"');
+    /// False if there is nothing before the end of the file.
+    fn read_quoted_text(&mut self, c: &mut Cpu) -> bool {
+        self.skip_whitespace(c);
+        if self.peek(c) == 0 {
+            return false;
+        }
+        // The game takes any character for the opening quote.
+        self.take(c);
         self.token.clear();
         while !matches!(self.peek(c), 0 | b'"') {
             let letter = self.take(c);
-            self.push(letter);
+            self.push(c, letter);
         }
         self.expect(c, b'"');
+        self.end_token(c);
+        true
     }
 
     /// `IniParser_Expect` (0x2a7ef0), for one character: read the next one that is not blank, and
@@ -335,14 +354,27 @@ impl IniParser {
     /// `IniParser_GetChar` (0x2a78e0): the next character, which must not be the end of the text.
     fn take(&mut self, c: &mut Cpu) -> u8 {
         let next = self.peek(c);
-        self.cursor = self.cursor.wrapping_add(1);
+        self.go_to(c, self.cursor.wrapping_add(1));
         next
     }
 
     /// Add a letter to the last word, as long as the game's buffer has room for it.
-    fn push(&mut self, letter: u8) {
+    fn push(&mut self, c: &mut Cpu, letter: u8) {
         if self.token.len() < TOKEN_SIZE - 1 {
+            self.store_token_byte(c, letter);
             self.token.push(letter);
+        }
+    }
+
+    fn end_token(&self, c: &mut Cpu) {
+        self.store_token_byte(c, 0);
+    }
+
+    /// Store `byte` behind the last word in the caller's record.
+    fn store_token_byte(&self, c: &mut Cpu, byte: u8) {
+        if let Some(record) = self.record {
+            let at = RECORD_TOKEN.wrapping_add(self.token.len() as u32);
+            c.sb(record.wrapping_add(at), byte.into());
         }
     }
 }
@@ -420,11 +452,13 @@ fn convert(c: &mut Cpu, function: u32, text: &[u8], args: &[u64]) -> R<u64> {
 // --- The functions for a number, for callers by address. ---------------------------------------
 
 /// `float IniParser_ReadFloat(IniParser*)` (0x2a7e60): read a word and return it as a number.
+/// `v0` is how many numbers `sscanf` found, as the game leaves it.
 fn a_ini_parser_read_float(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if let Ok(value) = read_number(c, IniParser::token_as_float) {
-        c.f[0] = value;
-        c.pc = ra as u32;
+        c.f[0] = value.unwrap_or(0);
+        c.g[V0][0] = value.is_some().into();
+        return_to(c, ra);
     }
 }
 
@@ -432,19 +466,20 @@ fn a_ini_parser_read_float(c: &mut Cpu) {
 fn a_ini_parser_read_int(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if let Ok(value) = read_number(c, IniParser::token_as_int) {
-        c.g[V0][0] = sx(value);
-        c.pc = ra as u32;
+        c.g[V0][0] = sx(value.unwrap_or(0));
+        return_to(c, ra);
     }
 }
 
-/// Read a word with the parser whose record is the argument, and make it a number; 0 if it is
-/// none.
-fn read_number(c: &mut Cpu, number: impl FnOnce(&IniParser, &mut Cpu) -> R<Option<u32>>) -> R<u32> {
+/// Read a word with the parser whose record is the argument, and make it a number if it is one.
+fn read_number(
+    c: &mut Cpu,
+    number: impl FnOnce(&IniParser, &mut Cpu) -> R<Option<u32>>,
+) -> R<Option<u32>> {
     let record = arg(c, 0);
     let mut parser = IniParser::from_record(c, record);
     parser.read_token(c);
-    parser.store(c, record);
-    Ok(number(&parser, c)?.unwrap_or(0))
+    number(&parser, c)
 }
 
 /// The functions of this file that the game can call by address.
@@ -506,6 +541,7 @@ mod tests {
                     base: 0,
                     cursor: 0,
                     token: vec![],
+                    record: None,
                 },
                 end: 0,
             }
@@ -527,9 +563,11 @@ mod tests {
                 self.game.bus.write32(RECORD + at, word);
             }
             self.end = TEXT + size;
+            self.game.bus.write8(RECORD + RECORD_TOKEN, 0);
+            self.parser.token.clear();
             self.parser.size = size;
             self.parser.base = TEXT;
-            self.parser.rewind();
+            self.parser.rewind(&mut self.here);
         }
 
         /// Calls the game's function with the record and `args`.
@@ -664,7 +702,7 @@ mod tests {
                 Err(_) => panic!("{at}: unwound"),
             },
             _ => {
-                parser.rewind();
+                parser.rewind(here);
                 0
             }
         });
@@ -863,16 +901,29 @@ mod tests {
             base: TEXT,
             cursor: TEXT,
             token: vec![],
+            record: None,
         };
         (c, parser)
     }
 
     #[test]
+    fn tells_an_empty_text_from_none() {
+        for (file, text) in [
+            (&b"KEY ="[..], None),
+            (b"KEY = # \"a\"", None),
+            (b"KEY = \"", Some(&b""[..])),
+            (b"KEY = \"\"", Some(b"")),
+            (b"KEY = \"open", Some(b"open")),
+        ] {
+            let (mut c, mut p) = parser(file);
+            p.read_token(&mut c);
+            assert_eq!(p.text(&mut c, "KEY", 0x20).as_deref(), text, "{file:x?}");
+            assert!(p.at_section_end(&mut c), "{file:x?}");
+        }
+    }
+
+    #[test]
     fn stops_at_the_end_of_the_text() {
-        let (mut c, mut p) = parser(b"KEY = \"open");
-        p.read_token(&mut c);
-        assert_eq!(p.text(&mut c, "KEY", 0x20).as_deref(), Some(&b"open"[..]));
-        assert!(p.at_section_end(&mut c));
         for text in [&b"[open"[..], b"[", b"# [x]", b"x"] {
             let (mut c, mut p) = parser(text);
             assert!(!p.next_section(&mut c), "{text:x?}");
@@ -924,7 +975,7 @@ mod tests {
         entry: 0x002a_7e60,
         old: f_002a7e60__generated,
         table: TYPED,
-        returns: Returns::Float,
+        returns: Returns::FloatAndWord,
         seeds: 400,
         unwind_seeds: 60,
         fixture: number_fixture,
@@ -974,10 +1025,10 @@ mod tests {
             let run = driver_fakes::run_alone(Row { fixture, ..row }, 0);
             assert_eq!(run.calls, []);
             let mut c = run.c;
-            assert_eq!(
-                [c.g[V0][0], c.f[0].into()][usize::from(row.entry == 0x002a_7e60)],
-                0
-            );
+            assert_eq!(c.g[V0][0], 0);
+            if row.entry == READ_FLOAT.entry {
+                assert_eq!(c.f[0], 0);
+            }
             assert_eq!(text_at(&mut c, OBJECT + RECORD_TOKEN, 9), b"none");
         }
     }

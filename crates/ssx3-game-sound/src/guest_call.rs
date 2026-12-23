@@ -55,11 +55,18 @@ pub(crate) fn text_at(c: &mut Cpu, at: u32, longest: usize) -> Vec<u8> {
     bytes.take_while(|&byte| byte != 0).collect()
 }
 
-/// The event check of the game's loop at `head`.
+/// The event check of the game's loop at `head`. The caller goes on afterwards, also where the
+/// game would stop and resume at `head`: the frame driver never asks for that.
 pub(crate) fn loop_head(c: &mut Cpu, head: u32) {
     if event_due(c) {
         deliver_event_here(c, head);
     }
+}
+
+/// Return from an adapter to the caller at `ra`.
+pub(crate) fn return_to(c: &mut Cpu, ra: u64) {
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
 }
 
 /// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an

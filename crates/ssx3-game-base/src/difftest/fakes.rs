@@ -88,7 +88,7 @@ fn boundary_inner(
             let sp = c.g[29][0] as u32;
             DET.with(|d| *d.borrow_mut() = Some(Vec::new()));
             MAP.with(|m| m.set(map));
-            ssx3_ee_rt::prof::trace::start();
+            ssx3_ee_rt::prof::trace::start_boundary();
             f(&mut c);
             c.flush_objects();
             MAP.with(|m| m.set(None));
