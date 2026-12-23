@@ -737,16 +737,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// Stands in for the typed skeleton, whose type is in a crate this one does not use.
+    /// Stands in for the typed skeleton, whose type is in a crate this one does not use: the
+    /// position of bone [`TYPED_BONE`].
     struct Skeleton([u32; 4]);
+    const TYPED_BONE: u32 = 3;
 
     impl ssx3_ee_rt::GuestObject for Skeleton {
         fn load(bus: &mut ssx3_ee_rt::Bus, addr: u32) -> Self {
-            Skeleton([0, 4, 8, 12].map(|at| bus.read32(addr + at)))
+            Skeleton([0, 4, 8, 12].map(|at| bus.read32(addr + 32 * TYPED_BONE + at)))
         }
         fn store(&self, bus: &mut ssx3_ee_rt::Bus, addr: u32) {
             for (at, word) in [0, 4, 8, 12].into_iter().zip(self.0) {
-                bus.write32(addr + at, word);
+                bus.write32(addr + 32 * TYPED_BONE + at, word);
             }
         }
     }
@@ -754,7 +756,7 @@ pub(crate) mod tests {
     #[test]
     fn hips_come_from_the_typed_skeleton() {
         let mut c = fresh();
-        skeleton(&mut c, 0);
+        skeleton(&mut c, TYPED_BONE);
         let moved = [40f32, 50.0, -60.0, 1.0].map(f32::to_bits);
         c.object::<Skeleton>(BONES).0 = moved;
         let hip = hips(&mut c, Addr(RIDER));
