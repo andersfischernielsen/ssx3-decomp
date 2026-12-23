@@ -25,10 +25,12 @@
 //! "constructs" the six option entries of the AI state block.
 
 use crate::abi::{arg, set_ret};
+use crate::ai::{list_get, list_set, RiderList};
 use crate::call::{gcall, gvcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,8 +94,8 @@ const WIPEOUT_SUB_UPDATE_ANIM_SPEED: u32 = 0x0012_e528;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `gp - 0x848`: the game module (`+0x78` the owner of the best-effort interfaces, `+0x84` the
-/// world whose `+0x7c` is the input sync, `+0xb0` the table of input objects, `+0xb8` the table of
+/// `gp - 0x848`: the app (`+0x78` the owner of the best-effort interfaces, `+0x84` the game
+/// module whose `input_sync` is read, `+0xb0` the table of input objects, `+0xb8` the table of
 /// input maps); `gp - 0x850` the device table (`+0x2eec`, one word per pad).
 const G_GAME: i32 = -0x848;
 const G_DEVICES: i32 = -0x850;
@@ -109,6 +111,7 @@ const MODULE_OWNER: u32 = 0x78;
 const MODULE_WORLD: u32 = 0x84;
 const MODULE_INPUTS: u32 = 0xb0;
 const MODULE_INPUT_MAPS: u32 = 0xb8;
+#[cfg(all(test, feature = "ee-reference"))]
 const WORLD_INPUT_SYNC: u32 = 0x7c;
 const DEVICE_TABLE: u32 = 0x2eec;
 const INPUT_MAP: u32 = 0x4;
@@ -128,21 +131,13 @@ const SPLIT_ORDER: u32 = 0x8;
 const RACE_HUMAN_COUNT: u32 = 0x0053_5bfc;
 const RACE_RIDER_COUNT: u32 = 0x0053_5c04;
 
-/// The AI manager (`cAI`): the "ready" flag (`+0x10`), the rider slots (`+0x28`), the human
-/// player objects (`+0x40`, two), the computer actors (`+0x48`), the next slot (`+0x74`), the
-/// first free computer slot (`+0x78`), the human count (`+0x7c`) and the computer count
-/// (`+0x80`), the state block (`+0xa4`), the danger man (`+0xa8`) and the vtable words the
-/// constructor sets.
-const AI_READY: u32 = 0x10;
-const AI_RIDERS: u32 = 0x28;
-const AI_PLAYERS: u32 = 0x40;
-const AI_COMPUTERS: u32 = 0x48;
-const AI_NEXT_SLOT: u32 = 0x74;
+/// The AI manager (`cAI`) is the typed `Ai` (ready flag, rider slots, human player objects,
+/// computer actors, next slot, first free computer slot, human and computer counts, focus man and
+/// danger man); the constructor still sets its vtable words as raw guest words.
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_FIRST_FREE: u32 = 0x78;
-const AI_HUMAN_COUNT: u32 = 0x7c;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_COMPUTER_COUNT: u32 = 0x80;
-const AI_STATE_BLOCK: u32 = 0xa4;
-const AI_DANGER_MAN: u32 = 0xa8;
 const AI_VT_WORDS: [(u32, u32); 8] = [
     (0xb0, 0x0045_85a0),
     (0xb4, 0x0045_8550),
@@ -259,14 +254,15 @@ pub fn ai_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     }
     let state = gcall(c, EA_MEM_ALLOC_NAMED, [0x8e0, 0x0045_7f00, 0, 0])?;
     wr32(c, state.wrapping_add(STATE_WORD0), 0);
-    wr32(c, this.wrapping_add(AI_STATE_BLOCK), state);
+    c.object::<Ai>(this).focus_man = state;
     wr32(c, state.wrapping_add(STATE_D0), 0xffff_ffff);
     wr32(c, state.wrapping_add(STATE_D4), 1);
     wr32(c, state.wrapping_add(STATE_D8), 0);
     let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0xb60, 0x0045_7f10, 0, 0])?;
     let danger = gcall(c, DANGERMAN_CTOR, [mem, this])?;
-    wr32(c, this.wrapping_add(AI_DANGER_MAN), danger);
-    wr32(c, this.wrapping_add(AI_NEXT_SLOT), 0);
+    let a = c.object::<Ai>(this);
+    a.danger_man = danger;
+    a.race_rank_type = 0;
     Ok(this)
 }
 
@@ -301,8 +297,8 @@ pub fn ai_load_anim_data_sources(c: &mut Cpu) -> R<()> {
 /// split-screen setup then tags the two players' controllers (0 and -2, in the order of the
 /// setup), and the best-effort interface is told to update.
 pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
-    wr32(c, ai.wrapping_add(AI_PLAYERS + 4), 0);
-    wr32(c, ai.wrapping_add(AI_PLAYERS), 0);
+    list_set(c, ai, RiderList::Players, 1, 0);
+    list_set(c, ai, RiderList::Players, 0, 0);
     let be = gcall(c, BE_GET_INSTANCE, [])?;
     let rm = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     let be = gcall(c, BE_GET_INSTANCE, [])?;
@@ -314,7 +310,6 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
     let mut i = 0u32;
     if humans > 0 {
         loop {
-            let slot = ai.wrapping_add(AI_RIDERS).wrapping_add(i.wrapping_mul(4));
             let ch = gcall(c, BE_PLAYER_GET_PAD_INDEX, [iface, i])?;
             let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x1950, 0x004a_1108, 0x8000_0000, 0])?;
             let player = gcall(c, PLAYER_CTOR, [mem, 1])?;
@@ -323,9 +318,9 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
             } else {
                 rd32(c, player.wrapping_add(PLAYER_RIDER))
             };
-            wr32(c, slot, rider);
+            list_set(c, ai, RiderList::Roster, i, rider);
             wr32(c, rider.wrapping_add(RIDER_INDEX), i);
-            let rider = rd32(c, slot);
+            let rider = list_get(c, ai, RiderList::Roster, i);
             wr32(c, rider.wrapping_add(RIDER_CONTROLLER), i);
             let map_index = gcall(c, BE_PLAYER_GET_CONTROL_MAP, [iface, i])?;
             if rd32(c, SPLIT) != 0 {
@@ -348,7 +343,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                     wr32(c, input.wrapping_add(INPUT_MAP), map);
                     let world = rd32(c, module.wrapping_add(MODULE_WORLD));
                     let input = rd32(c, inputs);
-                    let sync = rd32(c, world.wrapping_add(WORLD_INPUT_SYNC));
+                    let sync = c.read_object::<GameModule, _>(world, |g| g.input_sync);
                     let sink = gcall(c, INPUT_SYNC_ADD_LOCAL_PAD, [sync, input])?;
                     let devices = gp_word(c, G_DEVICES);
                     let pad = rd32(c, devices.wrapping_add(ch << 2).wrapping_add(DEVICE_TABLE));
@@ -365,7 +360,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                             .wrapping_add(MODULE_INPUT_MAPS),
                     );
                     let world = rd32(c, module.wrapping_add(MODULE_WORLD));
-                    let sync = rd32(c, world.wrapping_add(WORLD_INPUT_SYNC));
+                    let sync = c.read_object::<GameModule, _>(world, |g| g.input_sync);
                     let sink = gcall(c, INPUT_SYNC_ADD_REMOTE_PAD, [sync, map])?;
                     wr32(c, player.wrapping_add(PLAYER_INPUT), sink);
                     wr32(c, player.wrapping_add(PLAYER_PAD), 0);
@@ -387,7 +382,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                 let pad = rd32(c, devices.wrapping_add(ch << 2).wrapping_add(DEVICE_TABLE));
                 wr32(c, player.wrapping_add(PLAYER_INPUT), input);
                 wr32(c, player.wrapping_add(PLAYER_PAD), pad);
-                let rider = rd32(c, slot);
+                let rider = list_get(c, ai, RiderList::Roster, i);
                 wr32(c, rider.wrapping_add(RIDER_CONTROLLER), i);
             }
             let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
@@ -397,14 +392,10 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
             gcall(c, AI_APPLY_PLAYER_RIDER_SETTINGS, [ai, player, i])?;
             let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
             wr32(c, rider.wrapping_add(RIDER_LOAD_WORD), 0);
-            let rider = rd32(c, slot);
+            let rider = list_get(c, ai, RiderList::Roster, i);
             gcall(c, RIDER_LOAD, [rider, 0])?;
             gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, i, i])?;
-            wr32(
-                c,
-                ai.wrapping_add(AI_PLAYERS).wrapping_add(i.wrapping_mul(4)),
-                player,
-            );
+            list_set(c, ai, RiderList::Players, i, player);
             i += 1;
             if (i as i32) >= humans {
                 break;
@@ -419,16 +410,17 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
         } else {
             (0xffff_fffe, 0)
         };
-        let player = rd32(c, ai.wrapping_add(AI_PLAYERS));
+        let player = list_get(c, ai, RiderList::Players, 0);
         let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
         wr32(c, rider.wrapping_add(RIDER_CONTROLLER), first);
-        let player = rd32(c, ai.wrapping_add(AI_PLAYERS + 4));
+        let player = list_get(c, ai, RiderList::Players, 1);
         let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
         wr32(c, rider.wrapping_add(RIDER_CONTROLLER), second);
     }
     gvcall(c, rm, 0xc, 1, &[rm])?;
-    wr32(c, ai.wrapping_add(AI_HUMAN_COUNT), i);
-    wr32(c, ai.wrapping_add(AI_FIRST_FREE), i);
+    let a = c.object::<Ai>(ai);
+    a.players_allocated = i as i32;
+    a.riders_allocated = i as i32;
     Ok(())
 }
 
@@ -443,12 +435,13 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
     let rm = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     let be = gcall(c, BE_GET_INSTANCE, [])?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
-    let have = rd32(c, ai.wrapping_add(AI_COMPUTER_COUNT));
+    let have = c.read_object::<Ai, _>(ai, |a| a.computers_allocated) as u32;
     let want = rd32(c, RACE_RIDER_COUNT);
     let mut left = want.wrapping_sub(have) as i32;
-    let mut idx = rd32(c, ai.wrapping_add(AI_FIRST_FREE));
+    let mut idx = c.read_object::<Ai, _>(ai, |a| a.riders_allocated) as u32;
     if left > 0 {
-        let mut slot = ai.wrapping_add(idx << 2).wrapping_add(AI_RIDERS);
+        // The roster slot index advances with `idx` (one slot per rider created).
+        let mut slot = idx;
         loop {
             let character = gcall(c, BE_PLAYER_GET_CHARACTER, [iface, idx])?;
             let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x1a90, 0x0045_7f30, 0x8000_0000, 0])?;
@@ -458,14 +451,14 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
             } else {
                 rd32(c, actor.wrapping_add(PLAYER_RIDER))
             };
-            wr32(c, slot, rider);
+            list_set(c, ai, RiderList::Roster, slot, rider);
             wr32(c, rider.wrapping_add(RIDER_INDEX), idx);
             left -= 1;
             gcall(c, BE_PLAYER_SET_PAD_INDEX, [iface, idx, 0xffff_ffff])?;
             gcall(c, BE_PLAYER_SET_CHARACTER, [iface, idx, character])?;
             gvcall(c, iface, 0xc, 1, &[])?;
-            let rider = rd32(c, slot);
-            slot = slot.wrapping_add(4);
+            let rider = list_get(c, ai, RiderList::Roster, slot);
+            slot = slot.wrapping_add(1);
             wr32(c, rider.wrapping_add(RIDER_CONTROLLER), 0xffff_ffff);
             let rider = rd32(c, actor.wrapping_add(PLAYER_RIDER));
             gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
@@ -474,10 +467,10 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
             gcall(c, AI_APPLY_COMPUTER_RIDER_SETTINGS, [ai, actor])?;
             gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, idx, idx])?;
             idx = idx.wrapping_add(1);
-            let n = rd32(c, ai.wrapping_add(AI_COMPUTER_COUNT));
-            wr32(c, ai.wrapping_add(n << 2).wrapping_add(AI_COMPUTERS), actor);
-            let n = rd32(c, ai.wrapping_add(AI_COMPUTER_COUNT));
-            wr32(c, ai.wrapping_add(AI_COMPUTER_COUNT), n.wrapping_add(1));
+            let n = c.read_object::<Ai, _>(ai, |a| a.computers_allocated) as u32;
+            list_set(c, ai, RiderList::Computers, n, actor);
+            let a = c.object::<Ai>(ai);
+            a.computers_allocated = a.computers_allocated.wrapping_add(1);
             if left == 0 {
                 break;
             }
@@ -485,8 +478,9 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
     }
     gvcall(c, rm, 0xc, 1, &[])?;
     gvcall(c, iface, 0xc, 1, &[])?;
-    wr32(c, ai.wrapping_add(AI_FIRST_FREE), idx);
-    wr32(c, ai.wrapping_add(AI_READY), 1);
+    let a = c.object::<Ai>(ai);
+    a.riders_allocated = idx as i32;
+    a.ready_to_race = 1;
     Ok(())
 }
 
@@ -1033,12 +1027,12 @@ mod tests {
             let v = r.next_u32() % 2;
             put32(c, SPLIT + 4 * k, v);
         }
-        let mut humans = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+        let mut humans = pick(r, &[0, 1, 2, 2, 0xffff_ffff]);
         if c.bus.read32(SPLIT) != 0 && (humans as i32) < 2 {
             humans = 2;
         }
         put32(c, RACE_HUMAN_COUNT, humans);
-        let v = pick(r, &[0, 1, 2, 3, 4, 5]);
+        let v = pick(r, &[0, 1, 2, 3, 4, 4]);
         put32(c, RACE_RIDER_COUNT, v);
     }
 
@@ -1104,7 +1098,7 @@ mod tests {
 
     // --- AI_CreatePlayers. ---------------------------------------------------------------------
 
-    // Branches: no humans or a negative count (just the interface update), one to three players;
+    // Branches: no humans or a negative count (just the interface update), one or two players (the players array holds two);
     // each of the three input setups (the local pad and the remote pad of the split-screen setup
     // in both orders of the order word, the plain input); the final controller tags in both
     // orders; the pad and control-map indices 0..3. Not reached: the null player (the old body

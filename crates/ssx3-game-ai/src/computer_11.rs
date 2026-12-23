@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,12 +65,10 @@ const RAND: u32 = 0x0031_7810;
 
 // --- Guest data and struct offsets. ---------------------------------------------------------------
 
-/// The AI manager pointer chain: `gp - 0x848` is the world, `+0x84` the game, `+0xc` the AI
-/// manager (rider list at `+0x28`).
+/// The AI manager pointer chain: `gp - 0x848` is the application, `+0x84` its `GameModule`,
+/// whose `ai` is the AI manager (`race::Ai`, rider list `riders`).
 const WORLD_PTR: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0xc;
-const AI_RIDERS: u32 = 0x28;
 
 /// The event jump table (kinds 0..7, in `.rodata`) maps the kinds to: 1..3 the controller's
 /// virtuals, 4 `Rider_AddBoost`, 5 `Rider_CheckResetPath`, 6 `Rider_AwardBonusBoost`, 0 and 7
@@ -255,7 +254,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(WORLD_PTR));
     let game = rd32(c, at(world, WORLD_GAME));
-    let ai = rd32(c, at(game, GAME_AI));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
 
     // Unpack the path flags.
     let flags = rd32(c, at(path, PATH_FLAGS));
@@ -333,7 +332,15 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let rider = rd32(c, at(this, AI_RIDER));
     if rd32(c, at(rider, R_CHASING)) != 0 {
         let target = rd32(c, at(rider, R_TARGET));
-        let other = rd32(c, at(at(ai, target << 2), AI_RIDERS));
+        let Some(other) = c.read_object::<Ai, _>(ai, |a| a.riders.get(target as usize).copied())
+        else {
+            (c.hooks.fatal)(
+                c,
+                0x0010_d410,
+                "ComputerActorRider_ScorePathBranch: chased rider index past the AI's table",
+            );
+            return Err(Unwound);
+        };
         if rd32(c, at(other, R_PATH)) == path {
             return Ok(HUNDRED);
         }
@@ -416,6 +423,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    // The guest layout the fixture writes (the code reads `race::GameModule`/`race::Ai`).
+    const GAME_AI: u32 = 0xc;
+    const AI_RIDERS: u32 = 0x28;
     use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).

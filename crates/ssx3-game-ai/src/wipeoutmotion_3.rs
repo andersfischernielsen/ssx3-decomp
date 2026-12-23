@@ -33,6 +33,7 @@ use crate::wipeoutmotion::{
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, crate::call::Unwound>;
 
@@ -68,7 +69,6 @@ const MAT_CURVE: u32 = 0x90;
 
 /// The application object's world (`app + 0x84`) and its material table (`+0x44`).
 const APP_WORLD: u32 = 0x84;
-const WORLD_MATERIALS: u32 = 0x44;
 
 /// The ground hit: the hit object (`+0x50`) and the triangle (`+0x54`, its flags at `+0xa`).
 const HIT_OBJECT: u32 = 0x50;
@@ -188,7 +188,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     // The sliding velocity and the surface's friction.
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let world = rd32(c, app + APP_WORLD);
-    let materials = rd32(c, world + WORLD_MATERIALS);
+    let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let surface = rd32(c, rider + R_SURFACE_TYPE);
     let ground_vel = rdq(c, rider + R_GROUND_VELOCITY);
     let relative = vsub(vel, ground_vel);
@@ -413,7 +413,7 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let world = rd32(c, app + APP_WORLD);
-    let materials = rd32(c, world + WORLD_MATERIALS);
+    let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let index = rd32(c, hit + HIT_STYPE);
     let landed = materials.wrapping_add(index.wrapping_mul(MAT_SIZE));
     let mut reset = rd32(c, landed + MAT_RESET) != 0;
@@ -444,6 +444,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP};

@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -124,16 +125,13 @@ const MARKER_DIR: u32 = 0x14;
 
 /// The world singleton (`gp - 0x848`) and what hangs off it.
 const GP_WORLD: u32 = 0x848;
-/// `world + 0x84` is the game object; its `+0xc` the owner whose `+0xa4` is the focus manager
+/// `world + 0x84` is the game module; its AI holds the focus manager
 /// (`Rider_CreateFocusBox`).
 const WORLD_GAME: u32 = 0x84;
-const GAME_FOCUS_OWNER: u32 = 0xc;
-const FOCUS_OWNER_MAN: u32 = 0xa4;
-/// `Rider_ResetMotion`'s chain from the game object: `+0x84` -> `+4` -> `+0xa0` -> `+0x14` (the
-/// receiver record: halfword `this` adjustment at `+0x18`, method at `+0x1c`).
-const WORLD_CHAIN_A: u32 = 0x84;
+/// `Rider_ResetMotion`'s chain from the game object: the view manager (`GameModule::view_man`)
+/// -> `+4` (the first view's `GameCamera`) -> its controller (`GameCamera::controller`) ->
+/// `+0x14` (the receiver record: halfword `this` adjustment at `+0x18`, method at `+0x1c`).
 const CHAIN_B: u32 = 0x4;
-const CHAIN_C: u32 = 0xa0;
 const CHAIN_D: u32 = 0x14;
 const RECV_DELTA: u32 = 0x18;
 const RECV_METHOD: u32 = 0x1c;
@@ -490,8 +488,8 @@ pub fn rider_create_focus_box(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, this.wrapping_add(R_FOCUS_BOX), focus_box);
     let world = gp_word(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let owner = rd32(c, game.wrapping_add(GAME_FOCUS_OWNER));
-    let manager = rd32(c, owner.wrapping_add(FOCUS_OWNER_MAN));
+    let owner = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let manager = c.read_object::<Ai, _>(owner, |a| a.focus_man);
     gcall(c, ADD_FOCUS_BOX, [manager, focus_box])?;
     Ok(())
 }
@@ -600,10 +598,10 @@ pub fn rider_reset_motion(c: &mut Cpu, this: u32, notify: bool) -> R<()> {
         let world = gp_word(c, GP_WORLD);
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
         let delta = rd16s(c, ai.wrapping_add(AI_DELTA));
-        let chain_a = rd32(c, game.wrapping_add(WORLD_CHAIN_A));
+        let chain_a = c.read_object::<GameModule, _>(game, |g| g.view_man);
         let method = rd32(c, ai.wrapping_add(AI_METHOD));
         let chain_b = rd32(c, chain_a.wrapping_add(CHAIN_B));
-        let chain_c = rd32(c, chain_b.wrapping_add(CHAIN_C));
+        let chain_c = c.read_object::<GameCamera, _>(chain_b, |cam| cam.controller);
         let receiver = rd32(c, chain_c.wrapping_add(CHAIN_D));
         let recv_delta = rd16s(c, receiver.wrapping_add(RECV_DELTA));
         let answer = gcall(c, method, [ai_at.wrapping_add(delta), chain_a, ai_at])?;
@@ -1044,8 +1042,8 @@ mod tests {
         run(old_focus, new_focus, 0x11bb40, 40, &|c, r, _| {
             put32(c, GAME_GP - GP_WORLD, WORLD);
             put32(c, WORLD + WORLD_GAME, OBJ_1);
-            put32(c, OBJ_1 + GAME_FOCUS_OWNER, OBJ_2);
-            put32(c, OBJ_2 + FOCUS_OWNER_MAN, r.next_u32());
+            put32(c, OBJ_1 + 0xc, OBJ_2);
+            put32(c, OBJ_2 + 0xa4, r.next_u32());
             put32(c, THIS + R_FOCUS_BOX, r.next_u32());
             c.g[A0][0] = sx(THIS);
         });
@@ -1129,9 +1127,9 @@ mod tests {
             put32(c, GAME_GP + GP_SCRIPT_MAN, r.next_u32());
             put32(c, GAME_GP - GP_WORLD, WORLD);
             put32(c, WORLD + WORLD_GAME, OBJ_1);
-            put32(c, OBJ_1 + WORLD_CHAIN_A, OBJ_2);
+            put32(c, OBJ_1 + 0x84, OBJ_2);
             put32(c, OBJ_2 + CHAIN_B, OBJ_3);
-            put32(c, OBJ_3 + CHAIN_C, OBJ_4);
+            put32(c, OBJ_3 + 0xa0, OBJ_4);
             put32(c, OBJ_4 + CHAIN_D, OBJ_5);
             let delta2 = (r.next_u32() as i16 as i32 & !3) as u32;
             c.bus.write16(OBJ_5 + RECV_DELTA, delta2 as u16);

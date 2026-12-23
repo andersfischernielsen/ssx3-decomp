@@ -33,11 +33,13 @@
 //! more than 8 would have overrun the old body's own frame.
 
 use crate::abi::arg;
+use crate::ai::{list_count, list_get, RiderList};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -131,29 +133,33 @@ const LIT_LIMIT: i32 = -0x77b8;
 const LIT_LIMIT_1C: i32 = -0x77b4;
 const LIT_FAST_GET_UP: i32 = -0x77b0;
 
-/// The AI manager: the frame counter (`+8`), "has computers" (`+0x14`), the player records
-/// (`+0x40`), the computer records (`+0x48`), the other records (`+0x5c`), the mission record
-/// (`+0x70`), the counts (`+0x7c`, `+0x80`, `+0x84`, `+0x88`), "has others" (`+0x8c`), the focus
-/// manager (`+0xa4`) and the danger manager (`+0xa8`).
-const AI_FRAME: u32 = 0x8;
+/// The AI manager is the typed `Ai`: the frame counter (`tick`), "has computers"
+/// (`computers_active`), the player, computer and other (`actors`) records, the mission record
+/// (`mission_rider`), their counts, "has others" (`computer_actors_active`), the focus manager
+/// and the danger manager.
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_HAVE_COMPUTERS: u32 = 0x14;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PLAYERS: u32 = 0x40;
-const AI_COMPUTERS: u32 = 0x48;
-const AI_OTHERS: u32 = 0x5c;
-const AI_MISSIONS: u32 = 0x70;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_PLAYERS: u32 = 0x7c;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_COMPUTERS: u32 = 0x80;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_OTHERS: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_MISSIONS: u32 = 0x88;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_HAVE_OTHERS: u32 = 0x8c;
-const AI_FOCUSMAN: u32 = 0xa4;
-const AI_DANGERMAN: u32 = 0xa8;
 /// A rider record's rider; a rider's model (`+0x77c`, the handler of the sub-systems).
 const REC_RIDER: u32 = 0x18;
 const RIDER_MODEL: u32 = 0x77c;
-/// The world's section fields.
+/// The world's (app's) game module (`+0x84`: the typed `GameModule`, whose `playback_man` is the
+/// mission object and `view_man` the camera array).
 const WORLD_SECTION: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const SECTION_MISSION: u32 = 0x34;
+#[cfg(all(test, feature = "ee-reference"))]
 const SECTION_CAMERAS: u32 = 0x84;
 const MISSION_BUSY: u32 = 0x70;
 
@@ -263,17 +269,17 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
 
     let mut riders = [0u32; 16];
     let mut n = 0usize;
-    let num_players = rd32(c, ai + AI_NUM_PLAYERS) as i32;
-    if rd32(c, ai + AI_NUM_MISSIONS) as i32 > 0 && num_players > 0 {
+    let num_players = list_count(c, ai, RiderList::Players);
+    if list_count(c, ai, RiderList::Missions) > 0 && num_players > 0 {
         // A mission: the first player, and the mission rider unless the mission object is
         // live (then only the player is updated and the mission rider gets the focus box).
         let world = gp_word(c, G_WORLD);
         let section = rd32(c, world + WORLD_SECTION);
-        let mission = rd32(c, section + SECTION_MISSION);
+        let mission = c.read_object::<GameModule, _>(section, |g| g.playback_man);
         let solo = mission != 0 && rd32(c, mission + MISSION_BUSY) == 0;
-        let rec = rd32(c, ai + AI_PLAYERS);
+        let rec = list_get(c, ai, RiderList::Players, 0);
         let player = rider_of(c, rec);
-        let rec = rd32(c, ai + AI_MISSIONS);
+        let rec = list_get(c, ai, RiderList::Missions, 0);
         let mission_rider = rider_of(c, rec);
         riders[0] = player;
         if solo {
@@ -285,23 +291,23 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
             gcall(c, RIDER_UPDATE_FOCUS_BOX, [player])?;
         }
     } else {
-        let mut collect = |c: &mut Cpu, list: u32, count: i32| {
+        let mut collect = |c: &mut Cpu, list: RiderList, count: i32| {
             for i in 0..count.max(0) as u32 {
-                let rec = rd32(c, ai + list + 4 * i);
+                let rec = list_get(c, ai, list, i);
                 if n < riders.len() {
                     riders[n] = rider_of(c, rec);
                     n += 1;
                 }
             }
         };
-        collect(c, AI_PLAYERS, num_players);
-        if rd32(c, ai + AI_HAVE_COMPUTERS) != 0 {
-            let count = rd32(c, ai + AI_NUM_COMPUTERS) as i32;
-            collect(c, AI_COMPUTERS, count);
+        collect(c, RiderList::Players, num_players);
+        if c.read_object::<Ai, _>(ai, |a| a.computers_active) != 0 {
+            let count = list_count(c, ai, RiderList::Computers);
+            collect(c, RiderList::Computers, count);
         }
-        if rd32(c, ai + AI_HAVE_OTHERS) != 0 {
-            let count = rd32(c, ai + AI_NUM_OTHERS) as i32;
-            collect(c, AI_OTHERS, count);
+        if c.read_object::<Ai, _>(ai, |a| a.computer_actors_active) != 0 {
+            let count = list_count(c, ai, RiderList::Actors);
+            collect(c, RiderList::Actors, count);
         }
     }
     let riders = &riders[..n];
@@ -331,12 +337,12 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
         }
     }
 
-    let focus = rd32(c, ai + AI_FOCUSMAN);
+    let focus = c.read_object::<Ai, _>(ai, |a| a.focus_man);
     gcall(c, FOCUS_MAN_UPDATE, [focus])?;
-    let danger = rd32(c, ai + AI_DANGERMAN);
+    let danger = c.read_object::<Ai, _>(ai, |a| a.danger_man);
     gcall(c, DANGER_MAN_UPDATE, [danger])?;
-    let frame = rd32(c, ai + AI_FRAME);
-    wr32(c, ai + AI_FRAME, frame.wrapping_add(1));
+    let a = c.object::<Ai>(ai);
+    a.tick = a.tick.wrapping_add(1);
     Ok(())
 }
 
@@ -483,7 +489,7 @@ pub fn rider_wipeout_sub_update_phase2(c: &mut Cpu, this: u32) -> R<()> {
             // world->game->cameras[rider->camera]->AddShake(4, t, 0)
             let world = gp_word(c, G_WORLD);
             let section = rd32(c, world + WORLD_SECTION);
-            let cameras = rd32(c, section + SECTION_CAMERAS);
+            let cameras = c.read_object::<GameModule, _>(section, |g| g.view_man);
             let slot = cameras.wrapping_add(camera << 2);
             let cam = rd32(c, slot + 4);
             c.f[13] = 0;

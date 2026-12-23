@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,8 +97,7 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// `gp - 0x848`: the app's game object (`+0x84` the game, whose `+0x44` is the material table of
 /// 0xb0-byte entries). `gp + 0x410`: the audio system.
 const GP_GAME: u32 = 0x848;
-const GAME_WORLD: u32 = 0x84;
-const WORLD_MATERIALS: u32 = 0x44;
+const APP_GAME_MODULE: u32 = 0x84;
 const MATERIAL_SIZE: u32 = 0xb0;
 const GP_AUDIO: u32 = 0x410;
 /// `gp - 0x1f94`: the full collision mask the ground state's wall query runs under.
@@ -394,8 +394,8 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         let index = rd32(c, rider.wrapping_add(R_MATERIAL));
         let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
-        let world = rd32(c, game.wrapping_add(GAME_WORLD));
-        let table = rd32(c, world.wrapping_add(WORLD_MATERIALS));
+        let module = rd32(c, game.wrapping_add(APP_GAME_MODULE));
+        let table = c.read_object::<GameModule, _>(module, |g| g.surf_prop_cache);
         let entry = table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE));
         if index == 0x12 {
             framed(c, POST_FRAME, |c, buf| {
@@ -1263,8 +1263,8 @@ mod tests {
         put32(c, THIS + GS_RIDER, RIDER);
         // The material table: the wipeout material (0x12) and others, the reset flag word.
         put32(c, GAME_GP - GP_GAME, GAMEP);
-        put32(c, GAMEP + GAME_WORLD, GAME2);
-        put32(c, GAME2 + WORLD_MATERIALS, TABLE);
+        put32(c, GAMEP + APP_GAME_MODULE, GAME2);
+        put32(c, GAME2 + 0x44, TABLE);
         for m in [0u32, 1, 2, 3, 0x12] {
             let flag = pick(&mut r, &[0u32, 5]);
             put32(c, TABLE + m * MATERIAL_SIZE + M_RESET_FLAG, flag);

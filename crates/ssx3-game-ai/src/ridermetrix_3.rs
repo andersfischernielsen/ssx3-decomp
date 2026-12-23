@@ -28,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 pub type R<T> = Result<T, Unwound>;
 
@@ -616,8 +617,8 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     let attrib = FpuF32(c.f[0]);
     let tuning_index = rd32(c, rider + R_TUNING_INDEX);
     let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
-    let rows = rd32(c, block.wrapping_add(0x84));
-    let rows = rd32(c, rows.wrapping_add(0x44));
+    let module = rd32(c, block.wrapping_add(0x84));
+    let rows = c.read_object::<GameModule, _>(module, |g| g.surf_prop_cache);
     let row = rows.wrapping_add((tuning_index as i32).wrapping_mul(0xb0) as u32);
     let t = (attrib + one) - one;
     gcall(c, RIDER_GET_MAIN_STATE, [rider])?;

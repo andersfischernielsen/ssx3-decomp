@@ -34,6 +34,7 @@
 //! `a1` (the old body leaves the rider there; it is passed on).
 
 use crate::abi::{arg, set_ret};
+use crate::ai::{list_count, list_get, RiderList};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -158,14 +159,21 @@ const SPIN_F2C: u32 = 0x2c;
 const SPIN_RIDER: u32 = 0x58;
 /// The reverse-spin animation.
 const SPIN_REVERSE_ANIM: u32 = 0x120;
-/// The AI manager: the player list (`+0x40`, count `+0x7c`), the mission list (`+0x48`, count
-/// `+0x80`) and the actor list (`+0x5c`, count `+0x84`). An actor holds its rider (`+0x18`),
-/// the rider the replay object (`+0x77c`), whose vtable is at `+0xde8` (slot 2 is `Save`).
+/// The AI manager is the typed `Ai`: the player list (`players`), the list at `+0x48`
+/// (`computers`, the old "mission" list) and the actor list (`actors`). An actor holds its rider
+/// (`+0x18`), the rider the replay object (`+0x77c`), whose vtable is at `+0xde8` (slot 2 is
+/// `Save`).
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PLAYERS: u32 = 0x40;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_MISSION: u32 = 0x48;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_ACTORS: u32 = 0x5c;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_PLAYERS: u32 = 0x7c;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_MISSION: u32 = 0x80;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_ACTORS: u32 = 0x84;
 const ACTOR_RIDER: u32 = 0x18;
 const RIDER_REPLAY: u32 = 0x77c;
@@ -754,38 +762,33 @@ pub fn rider_spin_sub_try_reverse(c: &mut Cpu, this: u32) -> R<u32> {
 
 // --- AI_SaveState and RiderGateSub_SaveState. --------------------------------------------------
 
-/// Let every object of the inline list at `this + list` save its replay state into the frame:
-/// for each actor, `actor->rider->replay->Save(frame)` (vtable slot 2). Entered with a positive
-/// count; the count is read again after every call.
-fn save_list(c: &mut Cpu, this: u32, frame: u32, list: u32, count: u32) -> R<()> {
+/// Let every object of one of the AI's lists save its replay state into the frame: for each
+/// actor, `actor->rider->replay->Save(frame)` (vtable slot 2). Entered with a positive count; the
+/// count is read again after every call.
+fn save_list(c: &mut Cpu, this: u32, frame: u32, list: RiderList) -> R<()> {
     let mut i = 0i32;
     loop {
-        let at = this
-            .wrapping_add(list)
-            .wrapping_add((i as u32).wrapping_mul(4));
-        let actor = rd32(c, at);
+        let actor = list_get(c, this, list, i as u32);
         let rider = rd32(c, actor + ACTOR_RIDER);
         let replay = rd32(c, rider + RIDER_REPLAY);
         gvcall(c, replay, REPLAY_VTABLE, REPLAY_SAVE_SLOT, &[frame])?;
         i = i.wrapping_add(1);
-        if i >= rd32(c, this + count) as i32 {
+        if i >= list_count(c, this, list) {
             return Ok(());
         }
     }
 }
 
 /// `void AI_SaveState(AI* self, cReplayFrame* frame)` (0x12b7f0): write the AI block's first
-/// 0x28 bytes into the replay frame (its virtual `Write`), let every player, mission rider and
-/// actor save its replay state, then save the world painter's view state.
+/// 0x28 bytes into the replay frame (its virtual `Write`, which reads the guest block: the typed
+/// view is written back first), let every player, mission rider and actor save its replay state,
+/// then save the world painter's view state.
 pub fn ai_save_state(c: &mut Cpu, this: u32, frame: u32) -> R<()> {
+    c.release_object(this);
     gvcall(c, frame, 0, STREAM_WRITE_SLOT, &[this, 0x28])?;
-    for (list, count) in [
-        (AI_PLAYERS, AI_NUM_PLAYERS),
-        (AI_MISSION, AI_NUM_MISSION),
-        (AI_ACTORS, AI_NUM_ACTORS),
-    ] {
-        if rd32(c, this + count) as i32 > 0 {
-            save_list(c, this, frame, list, count)?;
+    for list in [RiderList::Players, RiderList::Computers, RiderList::Actors] {
+        if list_count(c, this, list) > 0 {
+            save_list(c, this, frame, list)?;
         }
     }
     gcall(c, WORLD_PAINTER_SAVE_VIEW_STATE, [frame])?;
@@ -1381,8 +1384,7 @@ mod tests {
 
     // --- AI_SaveState. --------------------------------------------------------------------------
 
-    /// The AI manager with its three lists (at most 2, 5 and 8 entries: the lists are inline and
-    /// run into each other), the actors, their riders and replay objects, the frame and the
+    /// The AI manager with its three lists (at most 2, 5 and 5 entries: the typed arrays), the actors, their riders and replay objects, the frame and the
     /// vtables.
     fn save_fixture(c: &mut Cpu, r: &mut Rng) {
         fill(c, r, SELF, 0x40);
@@ -1390,9 +1392,9 @@ mod tests {
         put32(c, SELF + AI_NUM_PLAYERS, n);
         let n = pick(r, &[0, 1, 3, 5, 0xffff_fffe]);
         put32(c, SELF + AI_NUM_MISSION, n);
-        let n = pick(r, &[0, 1, 4, 8, 0xffff_ffff]);
+        let n = pick(r, &[0, 1, 4, 5, 0xffff_ffff]);
         put32(c, SELF + AI_NUM_ACTORS, n);
-        for (list, len) in [(AI_PLAYERS, 2), (AI_MISSION, 5), (AI_ACTORS, 8)] {
+        for (list, len) in [(AI_PLAYERS, 2), (AI_MISSION, 5), (AI_ACTORS, 5)] {
             for i in 0..len {
                 let k = r.next_u32() % 8;
                 put32(c, SELF + list + 4 * i, ACTORS + 0x40 * k);

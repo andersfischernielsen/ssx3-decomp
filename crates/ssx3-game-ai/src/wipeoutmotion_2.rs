@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,10 +132,11 @@ pub const LIT_YAW_HI: u32 = 0x7288;
 pub const LIT_YAW_LO: u32 = 0x7284;
 pub const LIT_DEG_TO_RAD: u32 = 0x7280;
 pub const LIT_REST_FORCE: u32 = 0x727c;
-/// The global the application object is at (`gp - 0x848`): its game at `+0x84` (whose collision
-/// grid is at `+0x20`) and its timer rate at `+0x10`.
+/// The global the application object is at (`gp - 0x848`): its game at `+0x84` (the typed
+/// `GameModule`, whose collision grid is its `nash`) and its timer rate at `+0x10`.
 pub const GP_APP: u32 = 0x848;
 pub const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 pub const GAME_NASH: u32 = 0x20;
 pub const APP_TIMER_HZ: u32 = 0x10;
 
@@ -461,7 +463,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let game = rd32(c, app + APP_GAME);
-    let nash = rd32(c, game + GAME_NASH);
+    let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
     gcall(c, FIND_CLOSEST, [nash, query, hit, 0])?;
     let depth = FpuF32(c.f[0]);
     if depth.lt(FpuF32::ZERO) {

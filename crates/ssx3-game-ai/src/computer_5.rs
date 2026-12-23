@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -130,13 +131,8 @@ const PATH_AHEAD: FpuF32 = FpuF32(0x4447_0000);
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The AI manager (`cAI`): the frame counter, the rider pointer array (inline), the rank mode, the
-/// rider count and the number of riders that take no part (`NumberOfActorsAllocated`).
-const AI_FRAME: u32 = 0x8;
-const AI_RIDERS: u32 = 0x28;
-const AI_RANK_MODE: u32 = 0x74;
-const AI_COUNT: u32 = 0x78;
-const AI_SKIP: u32 = 0x84;
+/// The AI manager is `race::Ai` (`tick`, the `riders` table, `race_rank_type`, `riders_allocated`
+/// and `actors_allocated`, the number of riders that take no part).
 
 /// The rider: the per-other-rider relation records (`0x24` bytes each, from offset 0) and their
 /// fields; the distance window; the position (race rank); the score object; the finished flag;
@@ -255,12 +251,27 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 // --- AI_UpdateRiderRelations. --------------------------------------------------------------------
 
+/// The rider at `index` of the AI's rider table (a halt when the index is past it).
+fn ai_rider(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
+    match c.read_object::<Ai, _>(ai, |a| a.riders.get(index as usize).copied()) {
+        Some(r) => Ok(r),
+        None => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_RACE_POSITIONS,
+                "AI rider tables: rider index past the AI's table",
+            );
+            Err(Unwound)
+        }
+    }
+}
+
 /// One (i, j) pair of [`ai_update_rider_relations`], `i < j`: when rider i tracks rider j, the
 /// planar distance between them (stored in both records), the angle `atan2(dy, dx)` from j to i
 /// (stored raw in j's record) and its opposite wrapped into `[-pi, pi)` (stored in i's), and
 /// whether the rivalry level of i towards j is at least 2 (stored in i's record).
-fn relate_pair(c: &mut Cpu, riders: u32, i: u32, j: u32) -> R<()> {
-    let rider_i = rd32(c, riders + 4 * i);
+fn relate_pair(c: &mut Cpu, ai: u32, i: u32, j: u32) -> R<()> {
+    let rider_i = ai_rider(c, ai, i)?;
     let info = rider_i.wrapping_add(j.wrapping_mul(REL_SIZE));
     if rd32(c, info.wrapping_add(REL_VALID)) == 0 {
         return Ok(());
@@ -274,7 +285,7 @@ fn relate_pair(c: &mut Cpu, riders: u32, i: u32, j: u32) -> R<()> {
         SLOT_GET_POSITION,
         &[],
     )?;
-    let rider_j = rd32(c, riders + 4 * j);
+    let rider_j = ai_rider(c, ai, j)?;
     let pos_j = gvcall(
         c,
         rider_j.wrapping_add(R_POS_OBJ),
@@ -322,13 +333,13 @@ fn relate_pair(c: &mut Cpu, riders: u32, i: u32, j: u32) -> R<()> {
     let wrapped = opposite - whole * TWO_PI;
 
     let (ij, ji) = (j.wrapping_mul(REL_SIZE), i.wrapping_mul(REL_SIZE));
-    let rider_i = rd32(c, riders + 4 * i);
+    let rider_i = ai_rider(c, ai, i)?;
     wr32(
         c,
         rider_i.wrapping_add(ij).wrapping_add(REL_DISTANCE),
         dist.0,
     );
-    let rider_j = rd32(c, riders + 4 * j);
+    let rider_j = ai_rider(c, ai, j)?;
     wr32(
         c,
         rider_j.wrapping_add(ji).wrapping_add(REL_DISTANCE),
@@ -344,7 +355,7 @@ fn relate_pair(c: &mut Cpu, riders: u32, i: u32, j: u32) -> R<()> {
     // The rivalry level.
     let iface = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let level = gcall(c, AGGRESSION_GET_RIVAL_LEVEL, [iface, i, j])? as i32;
-    let rider_i = rd32(c, riders + 4 * i);
+    let rider_i = ai_rider(c, ai, i)?;
     let aggressive = if level < 2 { 0 } else { 1 };
     wr32(
         c,
@@ -359,25 +370,23 @@ fn relate_pair(c: &mut Cpu, riders: u32, i: u32, j: u32) -> R<()> {
 /// distance window to -50000 / 50000 and relate each pair of riders (i < j), then update the
 /// rivals.
 pub fn ai_update_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
-    let frame = rd32(c, ai + AI_FRAME) as i32;
+    let frame = c.read_object::<Ai, _>(ai, |a| a.tick);
     if frame % 6 != 0 {
         return Ok(());
     }
     gcall(c, UPDATE_RACE_POSITIONS, [ai])?;
-    let count = rd32(c, ai + AI_COUNT) as i32;
-    let skip = rd32(c, ai + AI_SKIP) as i32;
+    let (count, skip) = c.read_object::<Ai, _>(ai, |a| (a.riders_allocated, a.actors_allocated));
     let n = count.wrapping_sub(skip);
     if n < 2 {
         return Ok(());
     }
-    let riders = ai.wrapping_add(AI_RIDERS);
     for i in 0..n as u32 {
-        let rider = rd32(c, riders + 4 * i);
+        let rider = ai_rider(c, ai, i)?;
         wr32(c, rider.wrapping_add(R_MIN_DIST), MIN_DIST.0);
-        let rider = rd32(c, riders + 4 * i);
+        let rider = ai_rider(c, ai, i)?;
         wr32(c, rider.wrapping_add(R_MAX_DIST), MAX_DIST.0);
         for j in i + 1..n as u32 {
-            relate_pair(c, riders, i, j)?;
+            relate_pair(c, ai, i, j)?;
         }
     }
     gcall(c, UPDATE_RIVALS, [ai])?;
@@ -393,7 +402,7 @@ pub fn ai_update_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
 /// and tell the audio system (with the riders just behind and ahead) about every rider whose
 /// position changed. Another rank mode leaves the keys as they are (zero here).
 pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
-    let mode = rd32(c, ai + AI_RANK_MODE);
+    let mode = c.read_object::<Ai, _>(ai, |a| a.race_rank_type);
     if mode == 0 {
         return Ok(());
     }
@@ -407,14 +416,13 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
         for k in 0..8 {
             wr32(c, keys + 4 * k, 0);
         }
-        let riders = ai.wrapping_add(AI_RIDERS);
-        let mut count = rd32(c, ai + AI_COUNT);
-        if (count as i32) > 0 {
+        let mut count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
+        if count > 0 {
             let mut i = 0u32;
             loop {
-                let mode = rd32(c, ai + AI_RANK_MODE);
+                let mode = c.read_object::<Ai, _>(ai, |a| a.race_rank_type);
                 wr32(c, idx + 4 * i, i);
-                let rider = rd32(c, riders + 4 * i);
+                let rider = ai_rider(c, ai, i)?;
                 if mode == 1 {
                     // Rank by distance to the finish.
                     if rd32(c, rider.wrapping_add(R_FINISHED)) != 0 {
@@ -437,40 +445,42 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
                         wr32(c, keys + 4 * i, 0xffff_0001);
                     }
                 }
-                count = rd32(c, ai + AI_COUNT);
+                count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
                 i += 1;
-                if (i as i32) >= (count as i32) {
+                if (i as i32) >= count {
                     break;
                 }
             }
         }
-        gcall(c, SHELL_SORT_PAIRS, [count, keys, idx])?;
+        gcall(c, SHELL_SORT_PAIRS, [count as u32, keys, idx])?;
 
         // The new positions.
-        let at = |c: &mut Cpu, n: i32| {
+        let at = |c: &mut Cpu, n: i32| -> R<u32> {
             let i = rd32(c, idx + 4 * n as u32);
-            rd32(c, riders.wrapping_add(i << 2))
+            ai_rider(c, ai, i)
         };
-        let count = rd32(c, ai + AI_COUNT) as i32;
+        let count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
         let mut k = 0i32;
         while k < count {
-            let rider = at(c, k);
+            let rider = at(c, k)?;
             let old = rd32(c, rider.wrapping_add(R_POSITION));
             if old != k as u32 {
-                let ahead = if k > 0 { at(c, k - 1) } else { 0 };
-                let last = (rd32(c, ai + AI_COUNT) as i32).wrapping_sub(1);
-                let behind = if k < last { at(c, k + 1) } else { 0 };
+                let ahead = if k > 0 { at(c, k - 1)? } else { 0 };
+                let last = c
+                    .read_object::<Ai, _>(ai, |a| a.riders_allocated)
+                    .wrapping_sub(1);
+                let behind = if k < last { at(c, k + 1)? } else { 0 };
                 let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-                let rider = at(c, k);
+                let rider = at(c, k)?;
                 let old = rd32(c, rider.wrapping_add(R_POSITION));
                 c.g[T0][0] = sx(old);
                 c.g[T1][0] = sx(k as u32);
                 gcall(c, AUDIO_ON_POSITION_CHANGE, [audio, rider, behind, ahead])?;
             }
-            let rider = at(c, k);
+            let rider = at(c, k)?;
             wr32(c, rider.wrapping_add(R_POSITION), k as u32);
             k += 1;
-            if k >= rd32(c, ai + AI_COUNT) as i32 {
+            if k >= c.read_object::<Ai, _>(ai, |a| a.riders_allocated) {
                 break;
             }
         }
@@ -711,6 +721,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The AI manager's guest layout the fixtures write (the code reads `race::Ai`).
+    const AI_FRAME: u32 = 0x8;
+    const AI_RIDERS: u32 = 0x28;
+    const AI_RANK_MODE: u32 = 0x74;
+    const AI_COUNT: u32 = 0x78;
+    const AI_SKIP: u32 = 0x84;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
@@ -1143,7 +1159,7 @@ mod tests {
                 put32(c, AI + AI_RANK_MODE, mode);
                 let loaded = pick(r, &[1, 1, 1, 0]);
                 put32(c, A_LOADED, loaded);
-                let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 3, 4]);
+                let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 3, 4]);
                 put32(c, AI + AI_COUNT, count);
                 for i in 0..8 {
                     let rider = RIDERS + RIDER_SIZE * i;

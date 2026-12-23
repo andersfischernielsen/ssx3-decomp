@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -81,11 +82,10 @@ const OVERLAP_COLLIDE_VOLUME: u32 = 0x0033_3ef8;
 
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
-/// `gp - 0x848`: the app's game object (`+0x84` the game, whose `+0x44` is the material table of
-/// 0xb0-byte entries). `gp + 0x410`: the audio system.
+/// `gp - 0x848`: the app's game object (`+0x84` the `GameModule`, whose `surf_prop_cache`
+/// (`+0x44`) is the material table of 0xb0-byte entries). `gp + 0x410`: the audio system.
 const GP_GAME: u32 = 0x848;
 const GAME_WORLD: u32 = 0x84;
-const WORLD_MATERIALS: u32 = 0x44;
 const MATERIAL_SIZE: u32 = 0xb0;
 const GP_AUDIO: u32 = 0x410;
 /// `gp - 0x1fb0`: the pointer to the four-point speed curve.
@@ -437,7 +437,7 @@ pub fn rider_ground_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + GS_RIDER);
     let world = rd32(c, game + GAME_WORLD);
     let index = rd32(c, rider + R_MATERIAL);
-    let table = rd32(c, world + WORLD_MATERIALS);
+    let table = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let origin = rd32(c, rider + R_ORIGIN_SOURCE);
     let scale = rdf(c, origin + ORIGIN_SCALE);
     let entry = table.wrapping_add(index.wrapping_mul(MATERIAL_SIZE));
@@ -889,6 +889,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
+    const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{put_vec, Rng, DATA, GAME_GP};

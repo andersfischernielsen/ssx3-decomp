@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -151,17 +152,12 @@ const OFF_BOX_TEST: u32 = 0x2e8;
 /// instance count (`+0x10c`), the candidate mask (`+0x110`) and the instances from `+8`.
 const GP_WORLD: u32 = 0x848;
 const WORLD_INSTANCES_MAN: u32 = 0x84;
-const MAN_SHADOW_MAN: u32 = 0x84;
 const SHADOW_MAN_FLAG: u32 = 0x14;
-const MAN_OCCLUSION: u32 = 0x8c;
 const OCC_COUNT: u32 = 0x10c;
 const OCC_MASK: u32 = 0x110;
 const OCC_INSTANCES: u32 = 0x8;
 /// An instance's five clip-plane quadwords (`+0x50..+0x9f`).
 const INST_CLIP: u32 = 0x50;
-/// The danger manager (`man + 0xc -> +0xa8`).
-const MAN_DANGER_OBJ: u32 = 0xc;
-const DANGER_OBJ_MAN: u32 = 0xa8;
 
 /// The marker table and type `Rider_GetStartMarkerPos` asks for; the marker's position (x y z)
 /// is at `+8`.
@@ -506,7 +502,7 @@ fn clip_planes(c: &mut Cpu, inst: u32) -> [V4; PLANES] {
 fn hidden_by_occluder(c: &mut Cpu, r: u32) -> bool {
     let w = world(c);
     let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
-    let list = rd32(c, man.wrapping_add(MAN_OCCLUSION));
+    let list = c.read_object::<GameModule, _>(man, |g| g.occlusion_man);
     let count = rd32(c, list.wrapping_add(OCC_COUNT)) as i32;
     let mask = rd32(c, list.wrapping_add(OCC_MASK));
     let sphere = rdq(c, r.wrapping_add(R_SPHERE));
@@ -625,7 +621,7 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
     // The shadow flag.
     let w = world(c);
     let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
-    let shadow_man = rd32(c, man.wrapping_add(MAN_SHADOW_MAN));
+    let shadow_man = c.read_object::<GameModule, _>(man, |g| g.view_man);
     let shadows_on = rd32(c, shadow_man.wrapping_add(SHADOW_MAN_FLAG)) != 0;
     if !shadows_on || rd32(c, r.wrapping_add(R_SHADOW)) != 0 {
         let shadow =
@@ -692,9 +688,9 @@ pub fn rider_update_danger_state(c: &mut Cpu, r: u32) -> R<()> {
     let w = world(c);
     let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
     let id = rd32(c, r.wrapping_add(R_START_ID));
-    let obj = rd32(c, man.wrapping_add(MAN_DANGER_OBJ));
+    let obj = c.read_object::<GameModule, _>(man, |g| g.ai);
     let before = rd32(c, r.wrapping_add(R_DANGER));
-    let danger_man = rd32(c, obj.wrapping_add(DANGER_OBJ_MAN));
+    let danger_man = c.read_object::<Ai, _>(obj, |a| a.danger_man);
     let danger = gcall64(c, GET_RIDER_DANGER, [danger_man, id])?;
     wr32(c, r.wrapping_add(R_DANGER), danger as u32);
     if danger == 0
@@ -1142,7 +1138,7 @@ mod tests {
                 c.bus.write16(WTAB + 0xd8, delta(&mut r));
                 c.bus.write32(WTAB + 0xdc, fakes::FAKE + 0x20);
                 c.bus.write32(WORLD_OBJ + WORLD_INSTANCES_MAN, MAN);
-                c.bus.write32(MAN + MAN_SHADOW_MAN, SHADOW_MAN);
+                c.bus.write32(MAN + 0x84, SHADOW_MAN);
                 c.bus
                     .write32(SHADOW_MAN + SHADOW_MAN_FLAG, r.next_u32() % 2);
                 let on_screen = if seed % 3 == 0 { 0 } else { r.next_u32() % 3 };
@@ -1376,7 +1372,7 @@ mod tests {
                 let sphere = sphere_words(&mut r);
                 put_vec(c, RIDER + R_SPHERE, sphere);
                 c.bus.write32(WORLD_OBJ + WORLD_INSTANCES_MAN, MAN);
-                c.bus.write32(MAN + MAN_OCCLUSION, LIST);
+                c.bus.write32(MAN + 0x8c, LIST);
                 let count = pick(&mut r, &[0i32, 1, 2, 3, 4, -1, -5]);
                 c.bus.write32(LIST + OCC_COUNT, count as u32);
                 let x = r.next_u32();
@@ -1500,8 +1496,8 @@ mod tests {
                 let mut r = machine(c, seed, 0x122cf0);
                 c.bus.write32(GAME_GP - GP_WORLD, WORLD_OBJ);
                 c.bus.write32(WORLD_OBJ + WORLD_INSTANCES_MAN, MAN);
-                c.bus.write32(MAN + MAN_DANGER_OBJ, DANGER_OBJ);
-                c.bus.write32(DANGER_OBJ + DANGER_OBJ_MAN, DANGER_MAN);
+                c.bus.write32(MAN + 0xc, DANGER_OBJ);
+                c.bus.write32(DANGER_OBJ + 0xa8, DANGER_MAN);
                 let danger = if r.next_u32() % 2 == 0 {
                     0
                 } else {

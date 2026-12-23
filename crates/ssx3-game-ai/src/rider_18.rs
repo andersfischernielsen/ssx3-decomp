@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,7 +105,6 @@ const FLAG_KEEP_SPEED: u32 = 0x20;
 /// `gp - 0x848`: the application; `+0x84` the game, `+0x28` of that the replay.
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-const GAME_REPLAY: u32 = 0x28;
 /// `gp + 0xce8`: the world script manager.
 const GP_WSCRIPT: u32 = 0xce8;
 
@@ -472,7 +472,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let rider_id = rd32(c, r.wrapping_add(R_RIDER_ID));
     let record = metrix.wrapping_add(METRIX_RECORD);
-    let replay = rd32(c, game.wrapping_add(GAME_REPLAY));
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_ON_RIDER_LAUNCH, [replay, rider_id, record])?;
     // `a1`/`a2` still hold the replay call's id and record (the callee reads only `a0`).
     let wscript_slot = gp(c).wrapping_add(GP_WSCRIPT);
@@ -809,7 +809,7 @@ mod tests {
                 // The application, the game and the replay, and the world script manager.
                 c.bus.write32(GAME_GP - GP_APP, APP);
                 c.bus.write32(APP + APP_GAME, GAME);
-                c.bus.write32(GAME + GAME_REPLAY, REPLAY);
+                c.bus.write32(GAME + 0x28, REPLAY);
                 c.bus.write32(GAME_GP + GP_WSCRIPT, WSCRIPT);
 
                 let push = pick(

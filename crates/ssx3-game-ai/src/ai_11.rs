@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -141,12 +142,11 @@ const PREWIND_RIDER: u32 = 0x0;
 const RIDER_SLEW1_RATE: u32 = 0x200;
 const RIDER_SLEW1_TARGET: u32 = 0x204;
 const PREWIND_ANIM_ARG: u32 = 0x0043_d788;
-/// The globals: the object at `gp - 0x848` (its `+0x84` holds a block whose `+0x28` is the
+/// The globals: the app at `gp - 0x848` (its `+0x84` holds the game module, whose `replay` is the
 /// replay call's first argument) and the word at `gp + 0xce8` (the event).
 const GP_REPLAY_GLOBAL: u32 = 0x848;
 const GP_WIPEOUT_EVENT: u32 = 0xce8;
 const GLOBAL_REPLAY_BLOCK: u32 = 0x84;
-const BLOCK_REPLAY_ARG: u32 = 0x28;
 /// `.lit4` constants (`gp - off`).
 const LIT_PREWIND_RATE: u32 = 0x7794;
 const LIT_CRUISE_FADE: u32 = 0x75b0;
@@ -660,7 +660,7 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd(c, this, WIPEOUT_RIDER);
     let block = rd(c, global, GLOBAL_REPLAY_BLOCK);
     let metrix = rd(c, rider, RIDER_METRIX).wrapping_add(0xfc);
-    let replay = rd(c, block, BLOCK_REPLAY_ARG);
+    let replay = c.read_object::<GameModule, _>(block, |g| g.replay);
     let replay_arg = rd(c, rider, RIDER_REPLAY_ARG);
     gcall(
         c,
