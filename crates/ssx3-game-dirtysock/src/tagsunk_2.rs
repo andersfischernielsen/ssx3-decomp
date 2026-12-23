@@ -20,48 +20,23 @@
 //! call): the old `0x20` frame holds `s0`/`ra`, and the loop registers are spilled before
 //! `back_edge_unwinds` so a re-entering trampoline finds the old context.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay installed; no typed
-//! bodies are installed for them):
-//! - `LobbyMan_QueryOwnStats` (0x25cfe0): its `0x220` frame holds the 0x200-byte tag record at
-//!   `sp+0` written by legacy `TagFieldSetString` (0x3ec180) and passed to legacy
-//!   `LobbyMan_SendRequest` (0x25b608). Frontier: native tag-record builder / request encoder.
-//! - `LobbyMan_PeekRoom` (0x25d770): its `0x130` frame holds the 0x100-byte tag record at
-//!   `sp+0` written by legacy `TagFieldSetString` and passed to legacy `LobbyApi_Send`
-//!   (0x3e8b10).
-//! - `LobbyMan_CreateRoom` (0x25dac0): its `0x240` frame holds the 0x100-byte formatted room
-//!   name at `sp+0x100` written by legacy `sprintf` (0x417828) and read by legacy
-//!   `TagFieldSetString`, and the 0x100-byte tag record at `sp+0` written by
-//!   `TagFieldSetString` and passed to legacy `LobbyMan_SendRequest`.
-//! - `LobbyMan_RequestNews` (0x25e0c8): its `0x120` frame holds the 0x100-byte tag record at
-//!   `sp+0` written by legacy `TagFieldSetNumber` (0x3ebe40) and passed to legacy
-//!   `LobbyMan_SendRequest`.
-//! - `LobbyMan_StartQuickPlay` (0x25ee20): its `0x130` frame holds the 0x100-byte tag record
-//!   at `sp+0` written by legacy `TagFieldSetString` and `TagFieldSetStructure` (0x3ec3c0)
-//!   across calls and passed to legacy `LobbyMan_SendRequest`.
-//! - `LobbyMan_GetRankListEntry` (0x25f388): its `0x60` frame holds the 8-byte out-record at
-//!   `sp+0` written by legacy `TagFieldGetStructure` (0x3ed678) and read back for the out
-//!   pointers. Frontier: a native `"l*"` tag-field structure decoder.
-//! - `LobbyMan_ChalRequestHost` (0x25fa48): its `0x120` frame holds the 0x100-byte tag record
-//!   at `sp+0` written by legacy `TagFieldSetString` twice and passed to legacy
-//!   `LobbyMan_SendRequest`.
-//! - `LobbyMan_ChalRequestJoin` (0x25fad0): the same tag record at `sp+0` written by legacy
-//!   `TagFieldSetString` twice and passed to legacy `LobbyMan_SendRequest`.
-//! - `LobbyMan_SendPrivateMessage` (0x25fb80): its `0x130` frame holds the 0x100-byte tag
-//!   record at `sp+0` written by legacy `TagFieldSetString` (twice) and `TagFieldSetFlags`
-//!   (0x3ebf28) and passed to legacy `LobbyApi_Send`.
+//! Request records are owned until one send borrows their bytes. Room formatting and
+//! rank decoding also stay in Rust. The old frame depths remain at lookups and sends.
 //!
 //! Floats: `SendLockChal`'s two timeout words are exact stored bit patterns (`20.0f` and
-//! `21.0f`); no FPU arithmetic. Not reproduced on purpose: cycle charges, guest stack
-//! frames and saved registers (apart from `BuddyMan_ClearMessages`'s continuation frame),
+//! `21.0f`); no FPU arithmetic. Not reproduced on purpose: cycle charges, private stack
+//! locals and saved registers (apart from `BuddyMan_ClearMessages`'s continuation frame),
 //! event delivery timing in the clear loop (native code charges no cycles), and stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::back_edge_unwinds;
+use crate::tags::TagRecord;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -142,11 +117,22 @@ const VT_ERROR_EVENT: u32 = 0x0048_1290; // online_ErrorEvent_vtbl
 
 /// `LobbyMan_LobbyFunctor_onPingReceived_invoke` callback.
 const PING_CALLBACK: u32 = 0x0026_8d88;
+const QUERY_OWN_STATS_CALLBACK: u32 = 0x0026_8cc0;
+const CREATE_ROOM_CALLBACK: u32 = 0x0026_8d60;
+const REQUEST_NEWS_CALLBACK: u32 = 0x0026_8dd8;
+const QUICK_PLAY_CALLBACK: u32 = 0x0026_8e78;
+const CHALLENGE_CALLBACK: u32 = 0x0026_8ea0;
+const PRIVATE_MESSAGE_CALLBACK: u32 = 0x0026_8ec8;
 
 /// Event types, states and status words.
 const EVENT_TYPE_QUICK_MATCH_ERROR: u32 = 0x102; // 258
 const EVENT_TYPE_LOCK_CHAL: u32 = 0x110; // 272
 const STATE_REQUESTING_QUICKMATCH: u32 = 0x12;
+const STATE_QUERY_OWN_STATS: u32 = 0x1b;
+const STATE_CREATE_ROOM: u32 = 0x11;
+const STATE_REQUEST_NEWS: u32 = 0xe;
+const STATE_CHALLENGE_HOST: u32 = 0x15;
+const STATE_CHALLENGE_JOIN: u32 = 0x18;
 const STATE_QUICKMATCH_OK: u32 = 0x14;
 const STATE_CHALLENGE_LOCKED: u32 = 0x17;
 const LOBBY_STATE_READY: u32 = 0x01;
@@ -193,6 +179,293 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 }
 
 // --- LobbyMan accessors and requests. ---------------------------------------------------------
+
+const LOBBY_MAN_SEND_REQUEST: u32 = 0x0025_b608;
+const LOBBY_PERSONA: u32 = 0x80;
+const LOBBY_RANK_MODE: u32 = 0xf8;
+const LOBBY_RANK_LISTS: u32 = 0x1ec;
+const RANK_DATA: u32 = 0x28;
+
+const KEY_PERS: u64 = 0x004a_3108;
+const KEY_NAME: u64 = 0x004a_2f58;
+const KEY_PASS: u64 = 0x004a_3040;
+const KEY_KIND: u64 = 0x004a_3200;
+const KEY_QMFP: u64 = 0x004a_3208;
+const KEY_HOST: u64 = 0x004a_2f68;
+const KEY_PRIV: u64 = 0x004a_3258;
+const KEY_TEXT: u64 = 0x004a_3010;
+const KEY_ATTR: u64 = 0x004a_3260;
+
+const ROOM_FORMAT: u32 = 0x004a_3150;
+const DEATH_RACE: u64 = 0x0048_08d0;
+const LONG_WORDS: u64 = 0x004a_2f30; // "l*"
+const HOST_YES: u64 = 0x004a_3240;
+const HOST_NO: u64 = 0x004a_3250;
+
+/// Keep the original depth at guest calls, including on unwind. Only the final send
+/// gets a pointer into this frame.
+fn request_frame(c: &mut Cpu, size: u32, body: impl FnOnce(&mut Cpu, u32) -> R<u64>) -> R<u64> {
+    let stack = c.g[SP][0] as u32;
+    let sp = stack.wrapping_sub(size);
+    c.g[SP][0] = sx(sp);
+    let answer = body(c, sp)?;
+    c.g[SP][0] = sx(stack);
+    Ok(answer)
+}
+
+fn lookup(c: &mut Cpu, target: u32, object: u64, index: u64) -> R<u64> {
+    c.g[A0][0] = object;
+    c.g[A1][0] = index;
+    c.g[A2][0] = 0;
+    c.g[A3][0] = 0;
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// The caller's last setter supplies v0 when the send leaves it alone.
+fn send_request(
+    c: &mut Cpu,
+    this: u64,
+    sp: u32,
+    record: &TagRecord,
+    state: u32,
+    tag: u32,
+    callback: u32,
+) -> R<u64> {
+    record.lend(c, sp);
+    c.f[12] = 20.0f32.to_bits();
+    c.g[A0][0] = this;
+    c.g[A1][0] = sx(state);
+    c.g[A2][0] = sx(tag);
+    c.g[A3][0] = sx(sp);
+    c.g[T0][0] = sx(callback);
+    call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+fn send_direct(
+    c: &mut Cpu,
+    this: u64,
+    sp: u32,
+    record: &TagRecord,
+    tag: u32,
+    callback: u32,
+    user: u64,
+) -> R<u64> {
+    record.lend(c, sp);
+    c.g[A0][0] = c.lw((this as u32).wrapping_add(LOBBY_LOBBY_API));
+    c.g[A1][0] = sx(tag);
+    c.g[A2][0] = sx(sp);
+    c.g[A3][0] = sx(callback);
+    c.g[T0][0] = user;
+    call_ptr(c, LOBBY_API_SEND, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// `int LobbyMan_QueryOwnStats(LobbyMan* self)` (0x25cfe0).
+/// Query online statistics for the lobby's current persona.
+pub fn lobby_man_query_own_stats(c: &mut Cpu, this: u64) -> R<u64> {
+    request_frame(c, 0x220, |c, sp| {
+        let mut record = TagRecord::new(0x200);
+        let name = c.lw((this as u32).wrapping_add(LOBBY_PERSONA));
+        c.g[V0][0] = record.set_string(c, KEY_PERS, name)?;
+        send_request(
+            c,
+            this,
+            sp,
+            &record,
+            STATE_QUERY_OWN_STATS,
+            u32::from_be_bytes(*b"onln"),
+            QUERY_OWN_STATS_CALLBACK,
+        )
+    })
+}
+
+/// `int LobbyMan_PeekRoom(LobbyMan* self, int index)` (0x25d770).
+/// Peek at the indexed room, using an empty name for the all-ones index.
+pub fn lobby_man_peek_room(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
+    request_frame(c, 0x130, |c, sp| {
+        if c.lw(this as u32) == 0 {
+            c.g[V1][0] = 0x004a_0000;
+            return Ok(0);
+        }
+        let mut record = TagRecord::new(0x100);
+        let name = if index == u64::MAX {
+            sx(STR_EMPTY_I)
+        } else {
+            c.g[V0][0] = u64::MAX;
+            lookup(c, LOBBY_MAN_GET_ROOM_NAME, this, index)?
+        };
+        c.g[V0][0] = record.set_string(c, KEY_NAME, name)?;
+        send_direct(c, this, sp, &record, u32::from_be_bytes(*b"peek"), 0, 0)
+    })
+}
+
+/// `int LobbyMan_CreateRoom(LobbyMan* self, const char* name, const char* suffix, const char* password)` (0x25dac0).
+/// Create a room with a two-part name and an optional password.
+pub fn lobby_man_create_room(
+    c: &mut Cpu,
+    this: u64,
+    name: u32,
+    suffix: u64,
+    password: u64,
+) -> R<u64> {
+    request_frame(c, 0x240, |c, sp| {
+        if c.lw(this as u32) == 0 {
+            c.g[V1][0] = suffix;
+            return Ok(0);
+        }
+        let line = sprintf_guest_format(
+            c,
+            ROOM_FORMAT,
+            &[Arg::GuestStr(name), Arg::GuestStr(suffix as u32)],
+        );
+        let mut record = TagRecord::new(0x100);
+        let mut result = record.set_bytes(c, KEY_NAME, &line)?;
+        if password != 0 {
+            result = record.set_string(c, KEY_PASS, password)?;
+        }
+        c.g[V0][0] = result;
+        send_request(
+            c,
+            this,
+            sp,
+            &record,
+            STATE_CREATE_ROOM,
+            TAG_ROOM,
+            CREATE_ROOM_CALLBACK,
+        )
+    })
+}
+
+/// `int LobbyMan_RequestNews(LobbyMan* self, int number)` (0x25e0c8).
+/// Request the numbered news item while connected.
+pub fn lobby_man_request_news(c: &mut Cpu, this: u64, number: u64) -> R<u64> {
+    request_frame(c, 0x120, |c, sp| {
+        if c.lw(this as u32) == 0 {
+            return Ok(0);
+        }
+        let mut record = TagRecord::new(0x100);
+        c.g[V0][0] = record.set_number(c, KEY_NAME, number)?;
+        send_request(
+            c,
+            this,
+            sp,
+            &record,
+            STATE_REQUEST_NEWS,
+            u32::from_be_bytes(*b"news"),
+            REQUEST_NEWS_CALLBACK,
+        )
+    })
+}
+
+/// `int LobbyMan_StartQuickPlay(LobbyMan* self, const void* criteria, int matchType)` (0x25ee20).
+/// Start quick play when ready. The game publishes the match type before reading the five
+/// words of search criteria.
+pub fn lobby_man_start_quick_play(
+    c: &mut Cpu,
+    this: u64,
+    criteria: u64,
+    match_type: u64,
+) -> R<u64> {
+    request_frame(c, 0x130, |c, sp| {
+        let state = c.lw(this as u32);
+        if state != LOBBY_STATE_READY as u64 {
+            c.g[V1][0] = match_type;
+            return Ok(if state == 0 { 0 } else { state ^ 1 });
+        }
+        c.sw((this as u32).wrapping_add(LOBBY_MATCH_TYPE), match_type);
+        let mut record = TagRecord::new(0x100);
+        record.set_string(c, KEY_KIND, DEATH_RACE)?;
+        c.g[V0][0] = record.set_structure(c, KEY_QMFP, criteria, 0x14, LONG_WORDS)?;
+        send_request(
+            c,
+            this,
+            sp,
+            &record,
+            STATE_REQUESTING_QUICKMATCH,
+            u32::from_be_bytes(*b"quik"),
+            QUICK_PLAY_CALLBACK,
+        )
+    })
+}
+
+/// `void* LobbyMan_GetRankListEntry(LobbyMan* self, int index, int* first, int* second)` (0x25f388).
+/// Read a ranked entry. The second output can alias the mode or the entry's first word.
+pub fn lobby_man_get_rank_list_entry(
+    c: &mut Cpu,
+    this: u32,
+    index: u64,
+    first: u32,
+    second: u32,
+) -> R<u64> {
+    request_frame(c, 0x60, |c, _| {
+        if c.lw(this) == 0 {
+            return Ok(0);
+        }
+        let mode = this.wrapping_add(LOBBY_RANK_MODE);
+        let table = this.wrapping_add((c.lw(mode) as u32).wrapping_mul(4));
+        let list = c.lw(table.wrapping_add(LOBBY_RANK_LISTS));
+        c.g[V0][0] = sx(table);
+        let entry = lookup(c, LOBBY_LIST_GET_AT, list, index)?;
+        if entry != 0 {
+            let data = (entry as u32).wrapping_add(RANK_DATA);
+            let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS);
+            c.g[V1][0] = sx(right);
+            c.sw(second, sx(right));
+            let value = if c.lw(mode) == 0 {
+                c.lw(entry as u32)
+            } else {
+                sx(left)
+            };
+            c.sw(first, value);
+        }
+        Ok(entry)
+    })
+}
+
+fn challenge(c: &mut Cpu, this: u64, name: u64, host: u64, state: u32) -> R<u64> {
+    request_frame(c, 0x120, |c, sp| {
+        let mut record = TagRecord::new(0x100);
+        record.set_string(c, KEY_PERS, name)?;
+        c.g[V0][0] = record.set_string(c, KEY_HOST, host)?;
+        c.g[V1][0] = LOBBY_STATE_READY as u64;
+        c.sw(this as u32, LOBBY_STATE_READY as u64);
+        send_request(c, this, sp, &record, state, TAG_CHAL, CHALLENGE_CALLBACK)
+    })
+}
+
+/// `int LobbyMan_ChalRequestHost(LobbyMan* self, const char* name)` (0x25fa48).
+/// Ask to host a challenge against this persona.
+pub fn lobby_man_chal_request_host(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    challenge(c, this, name, HOST_YES, STATE_CHALLENGE_HOST)
+}
+
+/// `int LobbyMan_ChalRequestJoin(LobbyMan* self, const char* name)` (0x25fad0).
+/// Ask to join this persona's challenge.
+pub fn lobby_man_chal_request_join(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    challenge(c, this, name, HOST_NO, STATE_CHALLENGE_JOIN)
+}
+
+/// `int LobbyMan_SendPrivateMessage(LobbyMan* self, const char* recipient, const char* text)` (0x25fb80).
+/// Send a private message with the game's private-message attribute mask.
+pub fn lobby_man_send_private_message(c: &mut Cpu, this: u64, recipient: u64, text: u64) -> R<u64> {
+    request_frame(c, 0x130, |c, sp| {
+        let mut record = TagRecord::new(0x100);
+        record.set_string(c, KEY_PRIV, recipient)?;
+        record.set_string(c, KEY_TEXT, text)?;
+        c.g[V0][0] = record.set_flags(c, KEY_ATTR, 0x4000_4000)?;
+        send_direct(
+            c,
+            this,
+            sp,
+            &record,
+            u32::from_be_bytes(*b"mesg"),
+            PRIVATE_MESSAGE_CALLBACK,
+            this,
+        )
+    })
+}
 
 /// `void LobbyMan_joinRoomAt(LobbyMan* self, int index, const char* password)` (0x25d800):
 /// pass the room name (looked up by index, or the empty string for -1) to
@@ -666,6 +939,60 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
+fn a_lobby_man_query_own_stats(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_query_own_stats(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_peek_room(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_peek_room(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_create_room(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_create_room(c, arg64(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_request_news(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_request_news(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_start_quick_play(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_start_quick_play(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_get_rank_list_entry(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_get_rank_list_entry(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_chal_request_host(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_chal_request_host(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_chal_request_join(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_chal_request_join(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_send_private_message(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_send_private_message(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
 fn a_lobby_man_move_to_room_index(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_move_to_room_index(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
@@ -787,6 +1114,12 @@ fn a_buddy_man_clear_messages(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
+        0x0025_cfe0,
+        a_lobby_man_query_own_stats,
+        "LobbyMan_QueryOwnStats",
+    ),
+    (0x0025_d770, a_lobby_man_peek_room, "LobbyMan_PeekRoom"),
+    (
         0x0025_d800,
         a_lobby_man_move_to_room_index,
         "LobbyMan_MoveToRoomIndex",
@@ -796,7 +1129,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_lobby_man_get_kick_reason,
         "LobbyMan_GetKickReason",
     ),
+    (0x0025_dac0, a_lobby_man_create_room, "LobbyMan_CreateRoom"),
     (0x0025_dd08, a_lobby_man_ping_user, "LobbyMan_PingUser"),
+    (
+        0x0025_e0c8,
+        a_lobby_man_request_news,
+        "LobbyMan_RequestNews",
+    ),
+    (
+        0x0025_ee20,
+        a_lobby_man_start_quick_play,
+        "LobbyMan_StartQuickPlay",
+    ),
     (
         0x0025_f030,
         a_lobby_man_on_quick_play_reply,
@@ -832,6 +1176,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_lobby_man_is_room_user_flagged,
         "LobbyMan_IsRoomUserFlagged",
     ),
+    (
+        0x0025_f388,
+        a_lobby_man_get_rank_list_entry,
+        "LobbyMan_GetRankListEntry",
+    ),
     (0x0025_f430, a_lobby_man_is_in_room, "LobbyMan_IsInRoom"),
     (
         0x0025_f858,
@@ -839,9 +1188,24 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "LobbyMan_ResetChalState",
     ),
     (
+        0x0025_fa48,
+        a_lobby_man_chal_request_host,
+        "LobbyMan_ChalRequestHost",
+    ),
+    (
+        0x0025_fad0,
+        a_lobby_man_chal_request_join,
+        "LobbyMan_ChalRequestJoin",
+    ),
+    (
         0x0025_fb58,
         a_lobby_man_accept_challenge,
         "LobbyMan_AcceptChallenge",
+    ),
+    (
+        LOBBY_MAN_SEND_PRIVATE_MESSAGE,
+        a_lobby_man_send_private_message,
+        "LobbyMan_SendPrivateMessage",
     ),
     (
         0x0025_fc70,
@@ -864,7 +1228,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ------------------------------------------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
@@ -2277,5 +2642,525 @@ mod tests {
                 arm(c);
             },
         );
+    }
+
+    // Requests use their own gate. Lookups and sends are external boundaries. The private
+    // text producers run real code on the generated side and their output reaches the send.
+    mod requests {
+        use super::*;
+        use crate::difftest::{elf_image, put_vec};
+
+        const REQUEST_GATE: u32 = CFG + 0x110;
+        const REQUEST_MAGIC: u32 = 0x7a30_12b5;
+        const LOOKUP_REPLY: u32 = CFG + 0x118;
+        const KEEP: u32 = CFG + 0x120;
+        const INTERRUPT: u32 = CFG + 0x124;
+        const OWNER: u32 = SELF + 0x14;
+        const NAME: u32 = STRBUF + 0x23;
+        const SUFFIX: u32 = STRBUF + 0x29;
+        const PASSWORD: u32 = STRBUF + 0x31;
+        const LONG: u32 = STRBUF + 0x51;
+        const RANK: u32 = ENTRY + 0x24;
+        const SECOND: u32 = OUTFLAG + 4;
+        const SENT: u32 = JOURNAL + 0x100;
+        const CALL: u32 = JOURNAL + 0x400;
+        const LOOKUP: u32 = JOURNAL + 0x480;
+
+        fn text(c: &mut Cpu, addr: u32, value: &[u8]) {
+            for (i, byte) in value.iter().enumerate() {
+                c.bus.write8(addr + i as u32, *byte);
+            }
+            c.bus.write8(addr + value.len() as u32, 0);
+        }
+
+        // The installed sprintf adapter in text_layout passes its six integer slots and
+        // caller stack to this entry. The format here consumes exactly two string slots.
+        fn format_room(c: &mut Cpu) {
+            let regs = [A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
+            let n = ssx3_game_sys::printf::sprintf_entry(
+                c,
+                arg(c, 0),
+                arg(c, 1),
+                &regs,
+                c.g[SP][0] as u32,
+            );
+            crate::abi::set_ret(c, n);
+            crate::abi::ret(c);
+        }
+
+        fn reply(c: &mut Cpu, target: u32) {
+            assert_eq!(c.pc, target);
+            if target == 0x0041_7828 {
+                fakes::fold(c, format_room);
+                return;
+            }
+            let send = matches!(target, LOBBY_MAN_SEND_REQUEST | LOBBY_API_SEND);
+            let at = if send { CALL } else { LOOKUP };
+            c.bus.write32(at, target);
+            c.bus.write64(at + 8, c.g[SP][0]);
+            c.bus.write64(at + 16, c.g[V0][0]);
+            c.bus.write64(at + 24, c.g[A0][0]);
+            c.bus.write64(at + 32, c.g[A1][0]);
+            for i in 0..4 {
+                c.bus.write32(at + 40 + i * 4, c.f[12 + i as usize]);
+            }
+            if send {
+                c.bus.write64(at + 56, c.g[T0][0]);
+                c.bus.write64(at + 64, c.g[A2][0]);
+                c.bus.write64(at + 72, c.g[A3][0]);
+                let state = c.bus.read32(OWNER);
+                c.bus.write32(at + 80, state);
+                if c.g[A2][0] == TAG_CHAL as u64 {
+                    c.bus.write64(at + 88, c.g[V1][0]);
+                }
+                let record = if target == LOBBY_MAN_SEND_REQUEST {
+                    arg(c, 3)
+                } else {
+                    arg(c, 2)
+                };
+                let limit = if c.g[A1][0] == 0x1b { 0x200 } else { 0x100 };
+                for i in 0..limit {
+                    let b = c.bus.read8(record.wrapping_add(i));
+                    c.bus.write8(SENT + i, b);
+                    if b == 0 {
+                        break;
+                    }
+                    assert!(i + 1 < limit, "unterminated lobby record");
+                }
+            }
+            if c.bus.read32(KEEP) != target {
+                c.g[V0][0] = if send {
+                    0x9876_5432_a987_6543
+                } else {
+                    c.bus.read64(LOOKUP_REPLY)
+                };
+            }
+            if target == LOBBY_MAN_GET_ROOM_NAME {
+                c.bus.write32(OWNER + LOBBY_LOBBY_API, 0x8000_1224);
+            }
+            if c.bus.read32(INTERRUPT) == target {
+                c.pc = 0xdead_0000;
+            } else {
+                crate::abi::ret(c);
+            }
+        }
+
+        fn hooks(c: &mut Cpu) {
+            use ssx3_ee::{s06, s14, s15};
+            use std::ptr::addr_of_mut;
+            macro_rules! intercept {
+                ($name:ident, $shard:ident, $slot:ident, $original:ident, $target:expr) => {
+                    fn $name(c: &mut Cpu) {
+                        if c.bus.read32(REQUEST_GATE) != REQUEST_MAGIC {
+                            return fall_back(c, prev_cell($name), $shard::$original);
+                        }
+                        reply(c, $target);
+                    }
+                    hook(addr_of_mut!($shard::$slot), $name, prev_cell($name));
+                };
+            }
+            intercept!(
+                request,
+                s06,
+                OVERRIDE_0025B608,
+                f_0025b608__generated,
+                LOBBY_MAN_SEND_REQUEST
+            );
+            intercept!(
+                send,
+                s14,
+                OVERRIDE_003E8B10,
+                f_003e8b10__generated,
+                LOBBY_API_SEND
+            );
+            intercept!(
+                room,
+                s06,
+                OVERRIDE_0025F150,
+                f_0025f150__generated,
+                LOBBY_MAN_GET_ROOM_NAME
+            );
+            intercept!(
+                rank,
+                s14,
+                OVERRIDE_003EE560,
+                f_003ee560__generated,
+                LOBBY_LIST_GET_AT
+            );
+            intercept!(
+                format,
+                s15,
+                OVERRIDE_00417828,
+                f_00417828__generated,
+                0x0041_7828
+            );
+            c.bus.write32(REQUEST_GATE, REQUEST_MAGIC);
+        }
+
+        fn capture(c: &mut Cpu, entry: u32, run: GuestFn) {
+            run(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+            c.bus.write64(RESULT + 8, c.g[SP][0]);
+            c.bus.write32(RESULT + 16, c.pc);
+            c.bus.write32(RESULT + 20, c.f[0]);
+            if entry == 0x0025_f388
+                || (matches!(entry, 0x0025_d770 | 0x0025_dac0 | 0x0025_ee20)
+                    && c.bus.read32(CALL) == 0
+                    && c.bus.read32(LOOKUP) == 0)
+            {
+                c.bus.write64(RESULT + 24, c.g[V1][0]);
+            }
+            for i in 0..32 {
+                let v = c.vu0().vf(i);
+                put_vec(c, RESULT + 0x100 + i as u32 * 16, v);
+            }
+            let acc = c.vu0().acc();
+            put_vec(c, RESULT + 0x300, acc);
+            for reg in (1..=18).chain([22]) {
+                let value = c.vu0().read_ctrl(reg);
+                c.bus.write32(RESULT + 0x310 + 4 * reg, value);
+            }
+        }
+
+        // Cross each input with a preserved or replaced send result, returning or unwinding.
+        fn setup(c: &mut Cpu, seed: u32, entry: u32) -> u32 {
+            let mut r = fakes::machine(c, seed, entry as u64, 0);
+            c.pc = entry;
+            elf_image(c);
+            crate::tags::writer_fixture(c);
+            hooks(c);
+            c.vu0().macro_op(0x4be2_0828); // VADD vf0, vf1, vf2 seeds MAC flags.
+            for reg in (1..=16).chain([18, 22]) {
+                c.vu0().write_ctrl(reg, r.next_u32());
+            }
+            fill(c, &mut r, OWNER, 0xc0);
+            fill(c, &mut r, SENT, 0x80);
+            fill(c, &mut r, crate::difftest::SP - 0x240, 0x90);
+            c.bus.write32(OWNER, 1);
+            c.bus.write32(OWNER + LOBBY_LOBBY_API, 0x8abe_002c);
+            c.g[A0][0] = 0x1122_3344_0000_0000 | sx(OWNER);
+            c.g[V0][0] = 0x8888_7777_1111_2222;
+            text(c, NAME, b"A B%");
+            text(c, SUFFIX, b"sox");
+            text(c, PASSWORD, b"h i!");
+            text(c, LONG, &[b'x'; 520]);
+            let target = match entry {
+                0x0025_d770 | 0x0025_fb80 => LOBBY_API_SEND,
+                0x0025_f388 => LOBBY_LIST_GET_AT,
+                _ => LOBBY_MAN_SEND_REQUEST,
+            };
+            if seed % 2 == 0 {
+                c.bus.write32(KEEP, target);
+            }
+            if seed / 2 % 2 == 1 {
+                c.bus.write32(INTERRUPT, target);
+            }
+            seed / 4
+        }
+
+        // A four-letter key, '=' and a divider leave limit - 7 bytes before the final NUL.
+        fn edge(c: &mut Cpu, limit: usize, over: bool) -> u64 {
+            text(c, LONG, &[b'e'; 506][..limit - 7 + usize::from(over)]);
+            sx(LONG)
+        }
+
+        fn string(case: u32) -> u64 {
+            match case {
+                0 => 0,
+                1 => sx(LONG),
+                2 => sx(STR_EMPTY_I),
+                _ => 0x1234_0000_0000_0000 | sx(NAME),
+            }
+        }
+
+        fn challenge_input(c: &mut Cpu, case: u32) {
+            c.bus.write32(OWNER, 0);
+            c.g[A1][0] = if case >= 5 {
+                edge(c, 256, case == 6)
+            } else {
+                string(case)
+            };
+            if case == 4 {
+                // Read the name before publishing the ready state.
+                c.bus.write32(OWNER, 0x0042_4141);
+                c.g[A1][0] = sx(OWNER);
+            }
+        }
+
+        // Generated twins call the real pointer writers, including their nested copies.
+        // Journal the bytes at the send because the oracle excludes the stack from RAM.
+
+        #[test]
+        fn lobby_man_query_own_stats_boundary() {
+            const PC: u32 = 0x0025_cfe0;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025cfe0__generated),
+                |c| capture(c, PC, a_lobby_man_query_own_stats),
+                24,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    let value = if case >= 4 {
+                        edge(c, 512, case == 5)
+                    } else {
+                        string(case)
+                    };
+                    c.bus.write32(OWNER + LOBBY_PERSONA, value as u32);
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_peek_room_boundary() {
+            const PC: u32 = 0x0025_d770;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025d770__generated),
+                |c| capture(c, PC, a_lobby_man_peek_room),
+                40,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    c.g[A1][0] = match case {
+                        4 => u64::MAX,
+                        5 => 0x1111_ffff_ffff,
+                        _ => 0x3456_789a_1234_5678,
+                    };
+                    let value = if case >= 8 {
+                        edge(c, 256, case == 9)
+                    } else {
+                        string(case)
+                    };
+                    c.bus.write64(LOOKUP_REPLY, value);
+                    if case == 6 {
+                        c.bus.write32(OWNER, 0);
+                    }
+                    if case == 7 {
+                        c.bus.write32(INTERRUPT, LOBBY_MAN_GET_ROOM_NAME);
+                        c.bus.write32(KEEP, LOBBY_MAN_GET_ROOM_NAME);
+                    }
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_create_room_boundary() {
+            const PC: u32 = 0x0025_dac0;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025dac0__generated),
+                |c| capture(c, PC, a_lobby_man_create_room),
+                40,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    c.g[A1][0] = if case == 4 { 0 } else { sx(NAME) };
+                    c.g[A2][0] = if case == 5 {
+                        0
+                    } else {
+                        0x1234_5678_0000_0000 | sx(SUFFIX)
+                    };
+                    c.g[A3][0] = match case {
+                        0 | 8 | 9 => 0,
+                        1 => sx(LONG),
+                        2 => 1 << 32, // non-null as a whole register
+                        _ => sx(PASSWORD),
+                    };
+                    if case == 6 {
+                        c.bus.write32(OWNER, 0);
+                    }
+                    if case >= 7 {
+                        // The separator and suffix consume four more bytes.
+                        c.g[A1][0] = edge(c, 252, case != 8);
+                    }
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_request_news_boundary() {
+            const PC: u32 = 0x0025_e0c8;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025e0c8__generated),
+                |c| capture(c, PC, a_lobby_man_request_news),
+                32,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    c.g[A1][0] = [
+                        0,
+                        1,
+                        u64::MAX,
+                        0x8000_0000,
+                        0xffff_ffff_8000_0000,
+                        37,
+                        42,
+                        42,
+                    ][case as usize];
+                    if case == 5 {
+                        c.bus.write32(OWNER, 0);
+                    }
+                    // Numeric requests have no string input. Lengthen the key to exercise overflow.
+                    if case >= 6 {
+                        // Keep the reverse-digit scratch inside SetNumber's 0x120 bytes.
+                        text(
+                            c,
+                            KEY_NAME as u32,
+                            &[b'n'; 253][..252 + usize::from(case == 7)],
+                        );
+                    }
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_start_quick_play_boundary() {
+            const PC: u32 = 0x0025_ee20;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025ee20__generated),
+                |c| capture(c, PC, a_lobby_man_start_quick_play),
+                36,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    let criteria = OWNER + LOBBY_MATCH_TYPE;
+                    c.g[A1][0] = sx(criteria);
+                    c.g[A2][0] = 0x1234_0000_8642_4321;
+                    crate::difftest::put_words(
+                        c,
+                        criteria,
+                        &[1, 0x2a, 0, 0xffff_fffe, 0xabcd, 0x1234],
+                    );
+                    match case {
+                        0 => c.bus.write32(OWNER, 0),
+                        1 => c.bus.write32(OWNER, 2),
+                        2 => c.bus.write32(OWNER, 0x8000_0001),
+                        3 => text(c, DEATH_RACE as u32, &[b'x'; 250]),
+                        8 => text(c, DEATH_RACE as u32, &[b'x'; 249]),
+                        4 => text(c, DEATH_RACE as u32, b""),
+                        5 => c.g[A1][0] = 0,
+                        6 => {
+                            c.g[A2][0] = 0;
+                            crate::difftest::put_words(c, criteria, &[0; 5]);
+                        }
+                        _ => (),
+                    }
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_get_rank_list_entry_boundary() {
+            const PC: u32 = 0x0025_f388;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025f388__generated),
+                |c| capture(c, PC, a_lobby_man_get_rank_list_entry),
+                40,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    let mode = match case {
+                        2 | 5 | 6 => 0,
+                        _ => 2,
+                    };
+                    c.bus.write32(OWNER + LOBBY_RANK_MODE, mode);
+                    c.bus
+                        .write32(OWNER + LOBBY_RANK_LISTS + 4 * mode, 0x8008_4214);
+                    c.g[A1][0] = 0xabc0_0000_0000_0002;
+                    c.g[A2][0] = sx(OUTFLAG);
+                    c.g[A3][0] = sx(match case {
+                        4 => OUTFLAG,
+                        5 | 8 => OWNER + LOBBY_RANK_MODE,
+                        6 => RANK,
+                        _ => SECOND,
+                    });
+                    c.bus.write32(OUTFLAG, 0x1234_abcd);
+                    c.bus.write32(SECOND, 0xfedc_5678);
+                    c.bus.write32(RANK, 0xa987_00dc);
+                    let data: &[u8] = match case {
+                        7 => b"",
+                        8 => b"B,0",
+                        9 => b"12,3,456",
+                        _ => b"1B,-2a",
+                    };
+                    text(c, RANK + RANK_DATA, data);
+                    if case == 0 {
+                        c.bus.write32(OWNER, 0);
+                    }
+                    let answer = if case == 1 {
+                        0
+                    } else {
+                        0xfeed_1234_0000_0000 | sx(RANK)
+                    };
+                    c.bus.write64(LOOKUP_REPLY, answer);
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_chal_request_host_boundary() {
+            const PC: u32 = 0x0025_fa48;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025fa48__generated),
+                |c| capture(c, PC, a_lobby_man_chal_request_host),
+                28,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    challenge_input(c, case);
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_chal_request_join_boundary() {
+            const PC: u32 = 0x0025_fad0;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025fad0__generated),
+                |c| capture(c, PC, a_lobby_man_chal_request_join),
+                28,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    challenge_input(c, case);
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
+
+        #[test]
+        fn lobby_man_send_private_message_boundary() {
+            const PC: u32 = 0x0025_fb80;
+            fakes::boundary_mapped(
+                |c| capture(c, PC, ssx3_ee::s06::f_0025fb80__generated),
+                |c| capture(c, PC, a_lobby_man_send_private_message),
+                36,
+                &|c, seed| {
+                    let case = setup(c, seed, PC);
+                    c.g[A1][0] = if case >= 7 {
+                        edge(c, 256, case == 8)
+                    } else {
+                        string(case)
+                    };
+                    c.g[A2][0] = match case {
+                        4 => 0,
+                        5 => sx(LONG),
+                        _ => sx(PASSWORD),
+                    };
+                    if case == 6 {
+                        // Leave insufficient space for ATTR even though TEXT fits.
+                        text(c, LONG, &[b'x'; 229]);
+                        c.g[A2][0] = sx(LONG);
+                    }
+                },
+                fakes::kernel_map,
+                &[],
+            );
+        }
     }
 }
