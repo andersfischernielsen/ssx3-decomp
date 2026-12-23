@@ -9,6 +9,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (
@@ -158,13 +159,14 @@ mod screen {
 }
 
 mod ai {
-    pub const RIDERS: u32 = 0x28;
-    pub const ORDER_MODE: u32 = 0x74;
-    pub const COUNT: u32 = 0x78;
-    pub const HUMANS: u32 = 0x7c;
-    pub const ACTORS_ENABLED: u32 = 0x8c;
-    pub const VTABLE: u32 = 0xcc;
+    pub const VTABLE: u32 = super::Ai::VTABLE;
     pub const RIDER_ORDER: u32 = 0xec;
+    #[cfg(test)]
+    pub const RIDERS: u32 = 0x28;
+    #[cfg(test)]
+    pub const COUNT: u32 = 0x78;
+    #[cfg(test)]
+    pub const HUMANS: u32 = 0x7c;
 }
 
 const APP: i32 = -0x848;
@@ -174,11 +176,16 @@ const GAME: i32 = -0x488;
 const FINISH: i32 = -0x204;
 const GRAPHICS_VTABLE: u32 = 0x10d8;
 const APP_MODULE: u32 = 0x84;
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
+#[cfg(test)]
 const GAME_REPLAY: u32 = 0x28;
+#[cfg(test)]
 const GAME_UI: u32 = 0x48;
 const APP_MODE_MANAGER: u32 = 0xc0;
+#[cfg(test)]
 const MODULE_RIDERS: u32 = 0x84;
+#[cfg(test)]
 const MODULE_HUD: u32 = 0x94;
 const SCRIPT_PHASE: u32 = 0x550;
 const MODE: u32 = 0x0053_5c10;
@@ -241,14 +248,24 @@ fn module(c: &mut Cpu) -> u64 {
     read(c, app, APP_MODULE)
 }
 
+/// A typed `GameModule` read at `module` (a pointer word).
+fn gm<R>(c: &mut Cpu, module: u64, f: impl FnOnce(&GameModule) -> R) -> R {
+    c.read_object::<GameModule, _>(module as u32, f)
+}
+
 fn hud(c: &mut Cpu) -> u64 {
     let module = module(c);
-    read(c, module, MODULE_HUD)
+    sx(gm(c, module, |g| g.load_indicator))
 }
 
 fn ai_manager(c: &mut Cpu) -> u64 {
     let game = singleton(c, GAME);
-    read(c, game, GAME_AI)
+    sx(gm(c, game, |g| g.ai))
+}
+
+/// The view manager (`GameModule+0x84`, the `riders` table of the old offsets).
+fn view_manager(c: &mut Cpu, module: u64) -> u64 {
+    sx(gm(c, module, |g| g.view_man))
 }
 
 fn script_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
@@ -260,24 +277,25 @@ fn script_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwou
 }
 
 pub fn ai_set_rider_order_mode(c: &mut Cpu, this: u64, mode: u64) {
-    c.sw(field(this, ai::ORDER_MODE), mode);
-    let mut index = 0u32;
-    let mut cursor = field(this, ai::RIDERS);
-    if read(c, this, ai::COUNT) as i64 <= 0 {
+    let ai = this as u32;
+    c.object::<Ai>(ai).race_rank_type = mode as i32;
+    let (count, riders) = c.read_object::<Ai, _>(ai, |a| (a.riders_allocated, a.riders));
+    if count <= 0 {
         return;
     }
-    loop {
-        let rider = c.lw(cursor);
+    for (index, &rider) in riders.iter().enumerate().take(count as usize) {
         c.sw(
-            field(rider, ai::RIDER_ORDER),
-            if mode != 0 { u64::from(index) } else { 0 },
+            field(sx(rider), ai::RIDER_ORDER),
+            if mode != 0 { index as u64 } else { 0 },
         );
-        index = index.wrapping_add(1);
-        let more = (u64::from(index) as i64) < read(c, this, ai::COUNT) as i64;
-        cursor = cursor.wrapping_add(4);
-        if !more {
-            return;
-        }
+    }
+    // The old loop walked `riders[index]` unbounded; past the table is a state the game
+    // never reaches.
+    if count as usize > riders.len() {
+        c.fatal(
+            ORDER,
+            "AI_SetRiderOrderMode: rider count past the rider table",
+        );
     }
 }
 
@@ -362,10 +380,10 @@ pub fn game_state_finish_ctor(c: &mut Cpu, this: u64) -> u64 {
 
 pub fn game_state_finish_enter(c: &mut Cpu, this: u64) -> Flow {
     let game = singleton(c, GAME);
-    let replay = read(c, game, GAME_REPLAY);
+    let replay = sx(gm(c, game, |g| g.replay));
     legacy_call(c, 0x0026_fa50, &[replay])?;
     let game = singleton(c, GAME);
-    let ui = read(c, game, GAME_UI);
+    let ui = sx(gm(c, game, |g| g.ui_engine));
     legacy_call(c, 0x0039_f840, &[subobject(ui, 0x18)])?;
     script_call(c, LIST_STOP, &[0])?;
     let ticks = ssx3_game_base::tick::ticks_from_frames60(c, 180);
@@ -383,14 +401,14 @@ pub fn game_state_finish_enter(c: &mut Cpu, this: u64) -> Flow {
 
 pub fn game_state_finish_exit(c: &mut Cpu, this: u64) -> Flow {
     let module = module(c);
-    let riders = read(c, module, MODULE_RIDERS);
+    let riders = view_manager(c, module);
     let count = read(c, riders, 0x10) as i64;
     let mut index = 0i64;
     while index < count {
         let module = self::module(c);
-        let riders = read(c, module, MODULE_RIDERS);
+        let riders = view_manager(c, module);
         let rider = read(c, riders, 4u32.wrapping_add((index as u32).wrapping_mul(4)));
-        let camera = read(c, rider, 0xa8);
+        let camera = sx(c.read_object::<GameCamera, _>(rider as u32, |g| g.chase_controller));
         legacy_call(c, 0x0016_2290, &[camera])?;
         index = index.wrapping_add(1);
     }
@@ -509,7 +527,7 @@ pub fn game_state_pre_race_load_enter(c: &mut Cpu, this: u64, mode: u64) -> Flow
     legacy_call(c, 0x001f_36d8, &[hud, 0])?;
     legacy_call(c, 0x0014_de68, &[0])?;
     let game = singleton(c, GAME);
-    let replay = read(c, game, GAME_REPLAY);
+    let replay = sx(gm(c, game, |g| g.replay));
     let app = singleton(c, APP);
     let mode_manager = read(c, app, APP_MODE_MANAGER);
     legacy_call(c, 0x0026_f228, &[replay])?;
@@ -517,8 +535,8 @@ pub fn game_state_pre_race_load_enter(c: &mut Cpu, this: u64, mode: u64) -> Flow
     let total = read(c, mode_manager, 0x10);
     let humans = read(c, mode_manager, 0x14);
     let count = sx((total as u32).wrapping_sub(humans as u32));
-    let ai = read(c, game, GAME_AI);
-    let base = read(c, ai, ai::HUMANS);
+    let ai = sx(gm(c, game, |g| g.ai));
+    let base = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players_allocated as u32));
     legacy_call(c, 0x0014_4d98, &[race, count, game])?;
     let (receiver, target) = method(c, race, 0xc, 8);
     legacy_call(c, target, &[receiver])?;
@@ -558,7 +576,7 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
         let ai = ai_manager(c);
         legacy_call(c, 0x0012_8a10, &[ai])?;
         let game = singleton(c, GAME);
-        let replay = read(c, game, GAME_REPLAY);
+        let replay = sx(gm(c, game, |g| g.replay));
         legacy_call(c, 0x0026_f7b8, &[replay])?;
     }
     if mode != 4 {
@@ -566,7 +584,7 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
         let (receiver, target) = method(c, ai, ai::VTABLE, 0x28);
         legacy_call(c, target, &[receiver, 3, ai])?;
         let ai = ai_manager(c);
-        c.sw(field(ai, 0x14), 1);
+        c.object::<Ai>(ai as u32).computers_active = 1;
     }
     let ai = ai_manager(c);
     legacy_call(c, ORDER, &[ai, 0])?;
@@ -582,7 +600,7 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
     let manager = singleton(c, 0xce8);
     legacy_call(c, 0x0030_8c60, &[manager])?;
     let ai = ai_manager(c);
-    c.sw(field(ai, ai::ACTORS_ENABLED), 0);
+    c.object::<Ai>(ai as u32).computer_actors_active = 0;
     legacy_call(c, 0x0011_3b10, &[ai, 3])?;
     legacy_call(c, 0x0014_de68, &[1])?;
     let ai = ai_manager(c);
@@ -593,11 +611,12 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
     }
     c.sw(field(this, state::TIMER), 0);
     let module = module(c);
-    let riders = read(c, module, MODULE_RIDERS);
+    let riders = view_manager(c, module);
     if read(c, riders, 0x10) == 1 {
         let rider = read(c, riders, 4);
-        let owner = read(c, module, 0x10);
-        let side = u32::from(read(c, rider, 0xb0) == 0);
+        let owner = sx(gm(c, module, |g| g.world));
+        let focus = c.read_object::<GameCamera, _>(rider as u32, |g| g.stream_focus_id);
+        let side = u32::from(focus == 0);
         let settings = read(c, owner, 0);
         c.sw(field(settings, 0x250 + 0x50 * side), 0);
     }
@@ -1183,8 +1202,12 @@ mod tests {
                         _ => 3,
                     },
                 );
+                // The old fixture aliased rider 0's order word onto the count word
+                // (`seed & 4`); a typed `Ai` owns its count, so the alias is not a state any
+                // more. Seeds with that bit now give rider 0 the same address as rider 1.
                 if seed & 4 != 0 {
-                    c.sw(AI + ai::RIDERS, u64::from(AI + ai::COUNT - ai::RIDER_ORDER));
+                    let rider1 = c.lw(AI + ai::RIDERS + 4);
+                    c.sw(AI + ai::RIDERS, rider1);
                 }
             },
             fakes::kernel_map,

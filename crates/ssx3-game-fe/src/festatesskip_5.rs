@@ -668,7 +668,7 @@ pub fn char_equip_update_preview_camera(c: &mut Cpu, this: u64) -> Flow {
     )?;
     let fov_address = gp_at(c, ce::FOV);
     let fov = fl(c, fov_address);
-    c.sw(camera, fov.0 as u64);
+    ssx3_game_base::race::camera_base(c, camera, |cam| cam.fov = fov.0);
     Ok(())
 }
 

@@ -22,6 +22,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -37,6 +38,16 @@ fn at(base: u64, field: u32) -> u32 {
 #[allow(dead_code)]
 fn addi(base: u64, imm: i32) -> u64 {
     sx((base as u32).wrapping_add(imm as u32))
+}
+
+/// A typed word of the game module at `module` (sign-extended, as `lw` would give it).
+fn game_module_word(c: &mut Cpu, module: u64, f: impl FnOnce(&GameModule) -> u32) -> u64 {
+    sx(c.read_object::<GameModule, _>(module as u32, f))
+}
+
+/// A typed word of the AI manager at `ai` (sign-extended, as `lw` would give it).
+fn ai_word(c: &mut Cpu, ai: u64, f: impl FnOnce(&Ai) -> i32) -> u64 {
+    sx(c.read_object::<Ai, _>(ai as u32, |a| f(a) as u32))
 }
 
 /// `lw base+field`, sign-extended.
@@ -541,12 +552,11 @@ const GP_AI: i32 = -0x488;
 /// mode (bytes).
 const RACE_MODE: u32 = 0x0053_5c10;
 /// The AI manager's rider counts (`+0x80`, `+0x84`) and the flags set from them (`+0x14`,
-/// `+0x8c`).
+/// `+0x8c`); only the fixture writes them by offset.
+#[cfg(test)]
 mod mgr {
     pub const COUNT_A: u32 = 0x80;
     pub const COUNT_B: u32 = 0x84;
-    pub const FLAG_A: u32 = 0x14;
-    pub const FLAG_B: u32 = 0x8c;
 }
 
 const LOAD_INDICATOR_SET_BUSY: u32 = 0x001f_36c0;
@@ -577,14 +587,14 @@ const AI_REMOVE_ACTOR_RIDERS: u32 = 0x0012_b000;
 /// The AI manager (`*(gp - 0x488) + 0xc`), read afresh at every use.
 fn ai_manager(c: &mut Cpu) -> u64 {
     let holder = gpw(c, GP_AI);
-    rd(c, holder, 0xc)
+    game_module_word(c, holder, |g| g.ai)
 }
 
 /// The load indicator (`app + 0x84`, then `+0x94`).
 fn load_indicator(c: &mut Cpu) -> u64 {
     let app = gpw(c, GP_APP);
     let ui = rd(c, app, 0x84);
-    rd(c, ui, 0x94)
+    game_module_word(c, ui, |g| g.load_indicator)
 }
 
 /// Phase 1: set the riders up for the race mode in the options record. The reset modes (mode 4,
@@ -609,7 +619,7 @@ fn pre_race_setup_riders(c: &mut Cpu, this: u64) -> R<u64> {
         let manager = ai_manager(c);
         call(c, AI_SETUP_COMPUTER_RIDERS, &[manager])?;
         let manager = ai_manager(c);
-        let actors = rd(c, manager, mgr::COUNT_A);
+        let actors = ai_word(c, manager, |a| a.computers_allocated);
         let manager = if actors != 0 {
             ai_manager(c)
         } else {
@@ -617,7 +627,7 @@ fn pre_race_setup_riders(c: &mut Cpu, this: u64) -> R<u64> {
             call(c, AI_SETUP_ACTOR_RIDERS, &[manager, group])?;
             ai_manager(c)
         };
-        wr(c, manager, mgr::FLAG_B, 0);
+        c.object::<Ai>(manager as u32).computer_actors_active = 0;
     }
     let manager = ai_manager(c);
     call(c, AI_SET_RIDER_ORDER_MODE, &[manager, 0])?;
@@ -644,12 +654,12 @@ fn pre_race_wait_scripts(c: &mut Cpu, this: u64) -> R<u64> {
         return Ok(status);
     }
     let manager = ai_manager(c);
-    if (rd(c, manager, mgr::COUNT_B) as i64) > 0 {
-        wr(c, manager, mgr::FLAG_B, 1);
+    if (ai_word(c, manager, |a| a.actors_allocated) as i64) > 0 {
+        c.object::<Ai>(manager as u32).computer_actors_active = 1;
     }
     let manager = ai_manager(c);
-    if (rd(c, manager, mgr::COUNT_A) as i64) > 0 {
-        wr(c, manager, mgr::FLAG_A, 1);
+    if (ai_word(c, manager, |a| a.computers_allocated) as i64) > 0 {
+        c.object::<Ai>(manager as u32).computers_active = 1;
     }
     let engine = gpw(c, GP_ENGINE);
     let list_state = call(c, LIST_GET_STATE, &[engine, 0])?;
@@ -670,8 +680,8 @@ fn pre_race_wait_scripts(c: &mut Cpu, this: u64) -> R<u64> {
         let manager = ai_manager(c);
         call(c, AI_RESET_RIDERS_DEFAULT, &[manager])?;
         let manager = ai_manager(c);
-        if (rd(c, manager, mgr::COUNT_A) as i64) > 0 {
-            wr(c, manager, mgr::FLAG_A, 1);
+        if (ai_word(c, manager, |a| a.computers_allocated) as i64) > 0 {
+            c.object::<Ai>(manager as u32).computers_active = 1;
         }
     }
     if rd(c, this, prl::RESET) != 0 {
@@ -1154,7 +1164,7 @@ fn popup_ui_special(c: &mut Cpu, ui: u64, size: u64, ctor: u32, id: u64, extra: 
 pub fn game_ui_push_popup_screen(c: &mut Cpu, kind: u64) -> R<u64> {
     let game = gpw(c, GP_GAME);
     let engine = rd(c, game, 0x84);
-    let ui = rd(c, engine, 0x48);
+    let ui = game_module_word(c, engine, |g| g.ui_engine);
     let state_stack = addi(ui, 0x18);
     let current = call(c, POPUP_GET_CURRENT_STATE, &[state_stack])?;
     let pushed = match kind {

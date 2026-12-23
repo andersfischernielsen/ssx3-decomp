@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -4011,8 +4012,15 @@ mod pd {
     pub const APP: i32 = -0x848;
     /// gp word: the graphics manager.
     pub const GFX: i32 = -0x854;
-    /// The game's replay (`game + 0x28`).
-    pub const GAME_REPLAY: u32 = 0x28;
+    /// The game module's replay word (typed `GameModule` read).
+    pub fn game_replay(c: &mut Cpu, game: u64) -> u64 {
+        sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay))
+    }
+
+    /// The game module's UI engine word (`game->fonts` owner, typed read).
+    pub fn game_ui(c: &mut Cpu, game: u64) -> u64 {
+        sx(c.read_object::<GameModule, _>(game as u32, |g| g.ui_engine))
+    }
     pub const APP_GAME: u32 = 0x84;
     pub const APP_UI: u32 = 0x8c;
     pub const APP_PADS: u32 = 0xb0;
@@ -4494,18 +4502,18 @@ mod pd {
             }
             let app = gpw(c, APP);
             let game = rd(c, app, APP_GAME);
-            let replay = rd(c, game, GAME_REPLAY);
+            let replay = game_replay(c, game);
             call(c, END_PLAYBACK, &[replay])?;
             let loaded = rd(c, this, rm::LOADED);
             let app = gpw(c, APP);
             if loaded == 0 {
                 let game = rd(c, app, APP_GAME);
-                let replay = rd(c, game, GAME_REPLAY);
+                let replay = game_replay(c, game);
                 call(c, START_AUTO_REPLAY, &[replay])?;
             }
             let app = gpw(c, APP);
             let game = rd(c, app, APP_GAME);
-            let replay = rd(c, game, GAME_REPLAY);
+            let replay = game_replay(c, game);
             if rd(c, replay, replay::LOADED) != 0 {
                 call(c, QUIT_TO_LOAD_SCREEN, &[game, 0])?;
             }
@@ -4514,7 +4522,7 @@ mod pd {
             if choice == 0 {
                 let app = gpw(c, APP);
                 let game = rd(c, app, APP_GAME);
-                let replay = rd(c, game, GAME_REPLAY);
+                let replay = game_replay(c, game);
                 call(c, END_PLAYBACK, &[replay])?;
                 call(c, OPEN_SCREEN, &[0x12])?;
                 pause_pop(c);
@@ -4604,7 +4612,7 @@ pub fn load_indicator_init(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, pd::li::TEXT, text);
     let app = gpw(c, pd::APP);
     let game = rd(c, app, pd::APP_GAME);
-    let fonts = rd(c, game, 0x48);
+    let fonts = pd::game_ui(c, game);
     let owner = rd(c, fonts, 8);
     // The application object is still live in `a1` for the hash call.
     let font_name = call(c, STR_HASH, &[pd::STR_FEFONT as u64, app])?;
@@ -4716,7 +4724,7 @@ pub fn replay_menu_on_widget_created(c: &mut Cpu, widget: u64) -> R<u64> {
         wr(c, widget, pd::ITEM_CHOICE, 0);
         let app = gpw(c, pd::APP);
         let game = rd(c, app, pd::APP_GAME);
-        let replay = rd(c, game, pd::GAME_REPLAY);
+        let replay = pd::game_replay(c, game);
         let loaded = rd(c, replay, pd::replay::LOADED);
         if loaded == 0 {
             return Ok(loaded);
@@ -4755,7 +4763,7 @@ pub fn replay_menu_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     let mut sound = sx(gp_at(c, 0x2968));
     let game = rd(c, app, pd::APP_GAME);
     let engine = rd(c, this, pd::rm::ENGINE);
-    let replay = rd(c, game, pd::GAME_REPLAY);
+    let replay = pd::game_replay(c, game);
     let engine_sound = rd(c, engine, 0x14);
     let pad = c.lbu(at(input, 4));
     let replay_pad = rd(c, replay, pd::replay::PAD);
@@ -4806,7 +4814,7 @@ pub fn replay_menu_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     }
     let app = gpw(c, pd::APP);
     let game = rd(c, app, pd::APP_GAME);
-    let replay = rd(c, game, pd::GAME_REPLAY);
+    let replay = pd::game_replay(c, game);
     call(c, pd::REPLAY_HANDLE_INPUT, &[replay, 0])
 }
 value_adapter!(
@@ -4868,7 +4876,7 @@ pub fn replay_menu_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> 
     if rd(c, this, pd::rm::SHOWN) == 0 {
         let app = gpw(c, pd::APP);
         let game = rd(c, app, pd::APP_GAME);
-        let replay = rd(c, game, pd::GAME_REPLAY);
+        let replay = pd::game_replay(c, game);
         call(c, pd::UPDATE_CAMERA_SELECT, &[replay])?;
     }
     call(c, pd::UPDATE_CAMERA_TEXT, &[this])?;
@@ -4907,7 +4915,7 @@ pub fn replay_menu_update_camera_text(c: &mut Cpu, this: u64) -> R<u64> {
         return Ok(app);
     }
     let game = rd(c, app, pd::APP_GAME);
-    let replay = rd(c, game, pd::GAME_REPLAY);
+    let replay = pd::game_replay(c, game);
     let camera = rd(c, replay, pd::replay::CAMERA);
     with_stack(c, 0x30, |c, buffer| {
         if camera < 9 {
@@ -4946,7 +4954,7 @@ pub fn replay_menu_update_progress_bar(c: &mut Cpu, this: u64) -> R<u64> {
     let z = rd(c, marker, pd::WIDGET_POSITION + 8);
     let app = gpw(c, pd::APP);
     let game = rd(c, app, pd::APP_GAME);
-    let replay = rd(c, game, pd::GAME_REPLAY);
+    let replay = pd::game_replay(c, game);
     let end = rd(c, replay, pd::replay::END_TICK);
     let fraction = if (end as i64) > 0 {
         let playback = FpuF32::from_i32(rd(c, replay, pd::replay::PLAYBACK_TICK) as u32 as i32);

@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -38,6 +39,29 @@ fn at(base: u64, field: u32) -> u32 {
 /// `addiu`: `base + field` sign-extended into a whole register (an interior pointer).
 fn sub(base: u64, field: u32) -> u64 {
     sx(at(base, field))
+}
+
+/// The game module's `ai` word (typed `GameModule` read).
+fn module_ai(c: &mut Cpu, module: u64) -> u64 {
+    sx(c.read_object::<GameModule, _>(module as u32, |g| g.ai))
+}
+
+/// The game module's UI engine word.
+fn module_ui(c: &mut Cpu, module: u64) -> u64 {
+    sx(c.read_object::<GameModule, _>(module as u32, |g| g.ui_engine))
+}
+
+/// The AI's rider pointer at byte offset `offset` of its rider table (`ai + 0x28 + offset`).
+/// An offset past the six-entry table is a state the game never reaches: halt.
+fn ai_rider(c: &mut Cpu, ai: u64, offset: u32) -> u64 {
+    let riders = c.read_object::<Ai, _>(ai as u32, |a| a.riders);
+    match riders.get((offset >> 2) as usize) {
+        Some(&r) if offset & 3 == 0 => sx(r),
+        _ => {
+            c.fatal(0x001e_8098, "player index past the AI rider table");
+            0
+        }
+    }
 }
 
 /// `lw base+field`, sign-extended.
@@ -2292,8 +2316,8 @@ pub fn ov_finish_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
     vcall(c, plate, ui::VTABLE, 0x48, &[u64::from(!both_negative)])?;
     let game = gpw(c, GP_GAME_STATE);
     let records = rd(c, game, 0x84);
-    let slots = rd(c, records, 0xc);
-    let player_object = c.lw(at(slots, player_offset).wrapping_add(0x28));
+    let slots = module_ai(c, records);
+    let player_object = ai_rider(c, slots, player_offset);
     let mode_49 = c.lb(SETTINGS_TABLE + 0x49);
     let finish_labels = mode_49 == 2
         || rd(c, player_object, 0x480) != 0
@@ -2331,8 +2355,8 @@ pub fn ov_finish_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<
     let player = call(c, GET_PLAYER_INDEX, &[player_source, 0])?;
     let game = gpw(c, GP_GAME_STATE);
     let records = rd(c, game, 0x84);
-    let slots = rd(c, records, 0xc);
-    let player_object = c.lw(at(slots, (player as u32) << 2).wrapping_add(0x28));
+    let slots = module_ai(c, records);
+    let player_object = ai_rider(c, slots, (player as u32) << 2);
     let record = rd(c, player_object, 0x480);
     let hold = if record != 0 {
         OV_HOLD_RECORD
@@ -2353,7 +2377,7 @@ pub fn ov_finish_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<
         return Ok(game);
     }
     let records = rd(c, game, 0x84);
-    let screen = rd(c, records, 0x48);
+    let screen = module_ui(c, records);
     call(c, UI_CLOSE_SCREEN, &[sub(screen, 0x18)])?;
     let game = gpw(c, GP_GAME_STATE);
     let records = rd(c, game, 0x84);
@@ -2391,7 +2415,7 @@ pub fn ov_finish_on_widget_action(
         return Ok(Some(game));
     }
     let records = rd(c, game, 0x84);
-    let screen = rd(c, records, 0x48);
+    let screen = module_ui(c, records);
     call(c, UI_CLOSE_SCREEN, &[sub(screen, 0x18), event, action, a3])?;
     call(c, OV_RELEASE, &[records]).map(Some)
 }

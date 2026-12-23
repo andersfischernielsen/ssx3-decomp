@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -528,6 +529,34 @@ fn lend_rect(c: &mut Cpu, at: u32, pos: [FpuF32; 2], size: [FpuF32; 2]) {
     }
 }
 
+/// The AI manager (`app->game->ai`, `app + 0x84`, then `+0xc`) behind the application pointer.
+fn app_ai(c: &mut Cpu, world: u64) -> u32 {
+    let game = rd(c, world, 0x84);
+    c.read_object::<GameModule, _>(game as u32, |g| g.ai)
+}
+
+/// `AI::mPlayersAllocated`, sign-extended.
+fn players_allocated(c: &mut Cpu, world: u64) -> u64 {
+    let ai = app_ai(c, world);
+    sx(c.read_object::<Ai, _>(ai, |a| a.players_allocated as u32))
+}
+
+/// `AI::mPlayers[index]`, sign-extended; an index past the table is a state the game never reaches.
+fn player_object(c: &mut Cpu, world: u64, index: u64) -> R<u64> {
+    let ai = app_ai(c, world);
+    match c.read_object::<Ai, _>(ai, |a| a.players.get(index as usize).copied()) {
+        Some(player) => Ok(sx(player)),
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x001e_9ad0,
+                "cOVStateHUD1P_Init: player index past the AI player table",
+            );
+            Err(Unwound)
+        }
+    }
+}
+
 /// `cOVStateHUD1P_Init(this)`: sets up the one-player HUD state (texture table refresh, layout
 /// fields, rider panels, fonts/textures, layout metrics, language separator, icon texts and the
 /// escaped-ASCII hint). Returns the last call's `v0`.
@@ -610,9 +639,7 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
 
         // The local rider panels: each rider whose object has +0x87c set gets the next record.
         let world = gpw(c, GP_WORLD);
-        let manager = rd(c, world, 0x84);
-        let array = rd(c, manager, 0xc);
-        let count = rd(c, array, 0x7c);
+        let count = players_allocated(c, world);
         let mut a2 = 0u64;
         if (count as i64) > 0 {
             let mut i = 0u64;
@@ -620,17 +647,12 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
             let mut s3 = 0x0100_0000u32;
             loop {
                 let world = gpw(c, GP_WORLD);
-                let manager = rd(c, world, 0x84);
-                let array = rd(c, manager, 0xc);
-                let slot = (array as u32)
-                    .wrapping_add((i as u32) << 2)
-                    .wrapping_add(0x40);
-                let object = c.lw(slot);
+                let object = player_object(c, world, i)?;
                 let sub = rd(c, object, 0x18);
                 let flag = rd(c, sub, 0x87c);
                 if flag != 0 {
                     wr(c, this, 0x4c + 0x8c * k, i);
-                    let object2 = c.lw(slot);
+                    let object2 = player_object(c, world, i)?;
                     let sub2 = rd(c, object2, 0x18);
                     let table = rd(c, sub2, 0x6c0);
                     let receiver_base = tp(sub2, 0x6c0);
@@ -645,9 +667,7 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
                 }
                 i += 1;
                 let world_tail = gpw(c, GP_WORLD);
-                let manager = rd(c, world_tail, 0x84);
-                let array = rd(c, manager, 0xc);
-                let count = rd(c, array, 0x7c);
+                let count = players_allocated(c, world_tail);
                 if (i as i64) < (count as i64) {
                     continue;
                 }

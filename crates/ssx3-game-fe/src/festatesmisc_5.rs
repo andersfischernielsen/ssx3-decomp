@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
@@ -604,7 +605,7 @@ pub fn hud1p_load_meter_assets(c: &mut Cpu, a0: u64, a1: u64, a2: u64) -> R<u64>
     if gpw(c, METERS_LOADED) == 0 {
         let app = gpw(c, APP_GLOBAL);
         let manager = rd(c, app, 0x84);
-        let resources = rd(c, manager, 0x48);
+        let resources = sx(c.read_object::<GameModule, _>(manager as u32, |g| g.ui_engine));
         let mut slot = METER_TABLE;
         for _ in 0..11 {
             let name = c.lw(slot);
@@ -630,6 +631,29 @@ value_adapter!(
     a2 = 2
 );
 
+/// The game module's AI word (typed `GameModule` read).
+fn module_ai(c: &mut Cpu, module: u64) -> u64 {
+    sx(c.read_object::<GameModule, _>(module as u32, |g| g.ai))
+}
+
+/// The AI's rider count (`riders_allocated`, typed read).
+fn ai_rider_count(c: &mut Cpu, ai: u64) -> u64 {
+    sx(c.read_object::<Ai, _>(ai as u32, |a| a.riders_allocated as u32))
+}
+
+/// The AI's rider pointer `index` (the old code read `ai + (index << 2) + 0x28` unbounded; an
+/// index outside the six-entry table is a state the game never reaches: halt).
+fn ai_rider(c: &mut Cpu, ai: u64, index: u64) -> u64 {
+    let riders = c.read_object::<Ai, _>(ai as u32, |a| a.riders);
+    match riders.get(index as u32 as usize) {
+        Some(&rider) => sx(rider),
+        _ => {
+            c.fatal(0x0021_0618, "rider index past the AI rider table");
+            0
+        }
+    }
+}
+
 /// The record address of rider `index`: `0x18` bytes each, the product a 32-bit `mult`.
 fn record_address(index: u64) -> u32 {
     RACE_RECORDS.wrapping_add((index as i32).wrapping_mul(RECORD_SIZE as i32) as u32)
@@ -645,8 +669,8 @@ pub fn hud1p_update_race_progress(c: &mut Cpu) -> R<u64> {
     }
     let app = gpw(c, APP_GLOBAL);
     let manager = rd(c, app, 0x84);
-    let riders = rd(c, manager, 0xc);
-    let mut result = rd(c, riders, 0x78);
+    let riders = module_ai(c, manager);
+    let mut result = ai_rider_count(c, riders);
     if (result as i64) > 0 {
         let mut index: u64 = 0;
         let mut record = RACE_RECORDS;
@@ -654,7 +678,7 @@ pub fn hud1p_update_race_progress(c: &mut Cpu) -> R<u64> {
             call(c, UPDATE_RIDER, &[index])?;
             index = addi(index, 1);
             c.sw(record, 0);
-            let count = rd(c, riders, 0x78);
+            let count = ai_rider_count(c, riders);
             record = record.wrapping_add(RECORD_SIZE);
             if (index as i64) >= (count as i64) {
                 break;
@@ -748,13 +772,12 @@ pub fn race_progress_update_rider(c: &mut Cpu, index: u64) -> R<Option<u64>> {
     }
     let app = gpw(c, APP_GLOBAL);
     let manager = rd(c, app, 0x84);
-    let riders = rd(c, manager, 0xc);
-    let count = rd(c, riders, 0x78);
+    let riders = module_ai(c, manager);
+    let count = ai_rider_count(c, riders);
     if !((index as i64) < (count as i64)) {
         return Ok(Some(sx((index as u32) << 2)));
     }
-    let slot = add32(riders, (index as u32) << 2);
-    let rider = rd(c, slot, 0x28);
+    let rider = ai_rider(c, riders, index);
     call(c, RIDER_PROGRESS, &[rider])?;
     let progress = FpuF32(c.f[0]);
     let record = record_address(index);
@@ -831,9 +854,8 @@ pub fn race_progress_project_rider(c: &mut Cpu, index: u64, a2: u64, a3: u64) ->
     let segments = gpw(c, PATH_SEGMENTS);
     let app = gpw(c, APP_GLOBAL);
     let manager = rd(c, app, 0x84);
-    let riders = rd(c, manager, 0xc);
-    let slot = add32(riders, (index as u32) << 2);
-    let rider = rd(c, slot, 0x28);
+    let riders = module_ai(c, manager);
+    let rider = ai_rider(c, riders, index);
     let table = rd(c, rider, 0x6c0) as u32;
     let sub = addi(rider, 0x6c0);
     let delta = c.lh(table.wrapping_add(0x28));
@@ -1601,8 +1623,7 @@ fn meter_draw_racers(
         let (prim, entry) = if me == sx(i as u32) {
             (0x0c, 1)
         } else {
-            let slot = sx((list as u32).wrapping_add((i as u32) << 2));
-            let rider = rd(c, slot, 0x28);
+            let rider = ai_rider(c, list, i as u64);
             let shown = fl(c, row.wrapping_add(racer_row::SHOWN));
             let side = gpf(c, -0x54cc);
             centre = centre - shown * side;
@@ -1776,11 +1797,11 @@ pub fn hud1p_draw_progress_meter(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     let me = meter_rider_slot(c, rider)?;
     let world = gpw(c, APP_GLOBAL);
     let race = rd(c, world, 0x84);
-    let list = rd(c, race, 0x0c);
+    let list = module_ai(c, race);
     let mine = record_address(me);
     let my_dist = fl(c, mine.wrapping_add(racer_row::DIST));
     let my_pos = fl(c, mine.wrapping_add(racer_row::POS));
-    let count = rd(c, list, 0x78);
+    let count = ai_rider_count(c, list);
     meter_slew_rows(c, this, me, count, my_pos);
 
     let renderer = gpw(c, RENDERER_GLOBAL);
@@ -2836,7 +2857,7 @@ mod tests {
                     LIST_OBJ + 0x78,
                     [0u32, 1, 2, 3, 4, 2, 3][(seed / 4 % 7) as usize],
                 );
-                a0 = [0u64, 1, 2, 3, 0xffff_ffff_ffff_ffff, 2, 1, 0x1_0000_0000][seed as usize % 8];
+                a0 = [0u64, 1, 2, 3, 5, 2, 1, 0x1_0000_0000][seed as usize % 8];
             }
             // Autosave constructors and destructors: random incoming lanes.
             0x0021_2138 | 0x0021_2198 | 0x0022_2280 | 0x0022_22b8 => {

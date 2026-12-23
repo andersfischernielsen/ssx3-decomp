@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::softfp::fixunssfsi;
@@ -187,6 +188,23 @@ const LINE_LIMIT: FpuF32 = bits(0x4396_0000);
 // Helpers.
 
 /// `lw`, as an unsigned word.
+/// The game module behind the application object (`world + 0x84`).
+fn game_module(c: &mut Cpu, world: u32) -> u32 {
+    w(c, world + 0x84)
+}
+
+/// The AI manager (`GameModule.ai`) of the game module behind `world`.
+fn race_ai(c: &mut Cpu, world: u32) -> u32 {
+    let race = game_module(c, world);
+    c.read_object::<GameModule, _>(race, |g| g.ai)
+}
+
+/// A value read from the typed AI manager behind `world`.
+fn ai_read<T>(c: &mut Cpu, world: u32, f: impl FnOnce(&Ai) -> T) -> T {
+    let ai = race_ai(c, world);
+    c.read_object::<Ai, _>(ai, f)
+}
+
 fn w(c: &mut Cpu, address: u32) -> u32 {
     c.lw(address) as u32
 }
@@ -400,10 +418,9 @@ fn element_mask(c: &mut Cpu, this: u32) -> R<Frame> {
 /// path byte is 2 with `0x534b30` clear, or the BE mode is 0 or 5.
 fn race_flags(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
     let world = gpw(c, WORLD);
-    let race = w(c, world + 0x84);
-    let list = w(c, race + 0xc);
-    let second = w(c, list + 0x80);
-    let first = w(c, list + 0x7c);
+    let (second, first) = ai_read(c, world, |a| {
+        (a.computers_allocated as u32, a.players_allocated as u32)
+    });
     if (first.wrapping_add(second) as i32) < 2 {
         return Ok(());
     }
@@ -424,9 +441,7 @@ fn clock_kind(c: &mut Cpu, this: u32, frame: Frame) -> u32 {
         return 0;
     }
     let world = gpw(c, WORLD);
-    let race = w(c, world + 0x84);
-    let list = w(c, race + 0xc);
-    let race_type = w(c, list);
+    let race_type = ai_read(c, world, |a| a.state as u32);
     if race_type == 6 {
         edit_mask(c, this, |m| m & !0x30);
         return 0;
@@ -662,9 +677,7 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
         return Ok(());
     }
     let world = gpw(c, WORLD);
-    let race = w(c, world + 0x84);
-    let list = w(c, race + 0xc);
-    let entry = w(c, list + 0x40);
+    let entry = ai_read(c, world, |a| a.players[0]);
     let rider = w(c, entry + 0x18);
     let metrix = w(c, rider + 0x790);
     let mut score = wi(c, metrix + 0x198);
@@ -789,9 +802,7 @@ fn run_clock(c: &mut Cpu, this: u32, frame: Frame, kind: u32, wscript: u32) -> R
     c.sw(this + hud::MASK, (before | 4) as u64);
     let (ticks, countdown) = if kind == 1 {
         let world = gpw(c, WORLD);
-        let race = w(c, world + 0x84);
-        let list = w(c, race + 0xc);
-        let mut ticks = wi(c, list + 0xc);
+        let mut ticks = ai_read(c, world, |a| a.event_timer_tick);
         let mut countdown = false;
         if w(c, frame.game_mode + 0x88) != 0 {
             countdown = (wi(c, SHOW_FLAGS) >> 9) & 1 == 0;
@@ -921,8 +932,8 @@ fn meter_pulse(c: &mut Cpu, this: u32) {
 /// With more than one viewport (`race manager + 0x84 -> +0x10`) the 0x1000000 bit goes.
 fn viewport_mask(c: &mut Cpu, this: u32) {
     let world = gpw(c, WORLD);
-    let race = w(c, world + 0x84);
-    let views = w(c, race + 0x84);
+    let race = game_module(c, world);
+    let views = c.read_object::<GameModule, _>(race, |g| g.view_man);
     let count = c.lw(views + 0x10);
     if count >= 2 {
         edit_mask(c, this, |m| m & !0x100_0000);
@@ -947,8 +958,7 @@ fn settings_and_race_over(c: &mut Cpu, this: u32) -> R<(u64, bool)> {
         }
     }
     let world = gpw(c, WORLD);
-    let race = w(c, world + 0x84);
-    let list = w(c, race + 0xc);
+    let list = race_ai(c, world);
     if call(c, ALL_PLAYERS_FINISHED, &[sx(list)])? != 0 {
         edit_mask(c, this, |m| m & 0x17_0000);
     }
@@ -1064,9 +1074,15 @@ fn hud_player(
 ) -> R<()> {
     let world = gpw(c, WORLD);
     let id = w(c, p + player::ID);
-    let race = w(c, world + 0x84);
-    let list = w(c, race + 0xc);
-    let rider = w(c, list.wrapping_add(id << 2) + 0x28);
+    // `ai + 0x28 + id * 4`: the rider table; an index past it is a state the game never reaches.
+    let Some(rider) = ai_read(c, world, |a| a.riders.get(id as usize).copied()) else {
+        (c.hooks.fatal)(
+            c,
+            0x001e_a930,
+            "cOVStateHUD1P_Update: HUD player id past the AI rider table",
+        );
+        return Err(Unwound);
+    };
     if frame.score_attack {
         let slot = rider_slot(c, rider)?;
         let target = call(c, GAME_MODE_HANDLER, &[sx(frame.game_mode), slot, 0])?;

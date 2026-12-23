@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1527,7 +1528,6 @@ const SPLASH_ADD_FROM_POINT: u32 = 0x002f_4260;
 /// The engine's game-module word (`gp - 0x848`) and the `+0x84` chain to the view manager.
 const GP_APP: i32 = -0x848;
 const APP_MODULE: u32 = 0x84;
-const MODULE_VIEWS: u32 = 0x84;
 const VIEWS_COUNT: u32 = 0x10;
 
 /// `mult` with the product's low word in the destination: `a * k` as a signed 32-bit product.
@@ -1709,10 +1709,15 @@ pub fn splash_set_snow_amount_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
+/// The game module's view manager word (typed `GameModule` read).
+fn module_views(c: &mut Cpu, module: u64) -> u64 {
+    sx(c.read_object::<GameModule, _>(module as u32, |g| g.view_man))
+}
+
 /// The word chain `gp - 0x848` -> `+0x84` -> `+0x84`: the number of views the game module holds.
 fn view_count(c: &mut Cpu, app: u64) -> (u64, u64) {
     let module = rd(c, app, APP_MODULE);
-    let views = rd(c, module, MODULE_VIEWS);
+    let views = module_views(c, module);
     (module, rd(c, views, VIEWS_COUNT))
 }
 
@@ -1729,7 +1734,7 @@ pub fn splash_reset_for_camera(c: &mut Cpu, this: u64) -> R<u64> {
     let mut index = 0u64;
     loop {
         let manager = rd(c, app, APP_MODULE);
-        let table = rd(c, manager, MODULE_VIEWS);
+        let table = module_views(c, manager);
         let entry = sx((table as u32).wrapping_add((index as u32) << 2));
         let owner = rd(c, entry, 4);
         app = gp_word(c, GP_APP);

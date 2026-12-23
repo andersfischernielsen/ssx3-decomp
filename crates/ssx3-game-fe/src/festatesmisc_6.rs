@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,6 +52,11 @@ fn add32(a: u64, b: u32) -> u64 {
 /// `lui hi; addiu lo`: the address a pair of instructions builds.
 const fn la(hi: u32, lo: i32) -> u32 {
     hi.wrapping_add(lo as u32)
+}
+
+/// A typed word of the game module at `module` (what `lw` of the field would give: sign-extended).
+fn game_module_word(c: &mut Cpu, module: u64, f: impl FnOnce(&GameModule) -> u32) -> u64 {
+    sx(c.read_object::<GameModule, _>(module as u32, f))
 }
 
 /// `lw base+field`, sign-extended.
@@ -766,7 +772,7 @@ const OV_CUTSCENE_HELD: u32 = 0x50;
 const OV_PDA_OPEN: u32 = 0x54;
 /// The word the application's game UI object (`app + 0x84`) hands `ForceOn` (`+0x64`), and the
 /// widget-event target it keeps at `+0x200`.
-const TRANSITION_FORCE_ON_ARG: u32 = 0x64;
+#[cfg(test)]
 const TRANSITION_EVENT_TARGET: u32 = 0x200;
 /// The state manager inside the engine (`engine + 0x18`) and the name of the overlay state in it.
 const STR_OVERLAY_STATE: u64 = la(0x004a_0000, 0x20d0) as u64;
@@ -789,7 +795,7 @@ pub fn overlay_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     if held != 0 {
         let transition = rd(c, app, APP_GAME_UI);
         if transition != 0 {
-            let argument = rd(c, transition, TRANSITION_FORCE_ON_ARG);
+            let argument = game_module_word(c, transition, |g| g.cut_scene_transition_man);
             call(c, TRANSITION_FORCE_ON, &[argument])?;
             wr(c, this, OV_CUTSCENE_HELD, 0);
         }
@@ -829,7 +835,7 @@ pub fn overlay_on_widget_action(c: &mut Cpu, widget: u64, event: u64) -> R<u64> 
     if transition == 0 {
         return Ok(app);
     }
-    let target = rd(c, transition, TRANSITION_EVENT_TARGET);
+    let target = game_module_word(c, transition, |g| g.current_state);
     if target == 0 {
         return Ok(app);
     }
@@ -909,8 +915,11 @@ pub fn game_ui_results_screen_id_a(c: &mut Cpu) {
 /// stack sits at `engine + 0x18`), `+0x28` the replay object (its first word the replay mode),
 /// `+0x200` the transition event target and `+0x214` the game flow state.
 const APP_GAME_UI: u32 = 0x84;
+#[cfg(test)]
 const GAME_UI_ENGINE: u32 = 0x48;
+#[cfg(test)]
 const GAME_UI_REPLAY: u32 = 0x28;
+#[cfg(test)]
 const GAME_UI_FLOW_STATE: u32 = 0x214;
 /// The application words the screen openers read: the BE interface owner (`+0x78`), the game
 /// mode manager holder (`+0xc0`) and the flow state's event slot.
@@ -956,7 +965,7 @@ const LOCAL_MISSION_ACTIVE: u32 = 0x0030_b8c0;
 fn state_open(c: &mut Cpu, name: u64) -> R<u64> {
     let app = gpw(c, GP_APP);
     let game_ui = rd(c, app, APP_GAME_UI);
-    let engine = rd(c, game_ui, GAME_UI_ENGINE);
+    let engine = game_module_word(c, game_ui, |g| g.ui_engine);
     let states = addi(engine, ENGINE_STATE_MANAGER as i32);
     let hash = call(c, STR_HASH, &[name])?;
     let state = call(c, FIND_STATE, &[states, hash])?;
@@ -986,7 +995,7 @@ const STATE_FLAGS: u32 = 0x1c;
 pub fn game_ui_can_open_pause_menu(c: &mut Cpu) -> R<u64> {
     let app = gpw(c, GP_APP);
     let game_ui = rd(c, app, APP_GAME_UI);
-    let engine = rd(c, game_ui, GAME_UI_ENGINE);
+    let engine = game_module_word(c, game_ui, |g| g.ui_engine);
     if call(c, IS_PAUSE_MENU_OPEN, &[])? != 0 {
         return Ok(0);
     }
@@ -1036,6 +1045,7 @@ value_adapter!(game_ui_open_finish_screen_a, game_ui_open_finish_screen);
 const LOBBY_PAUSE_TIMEOUT: u64 = 0x708;
 const LOBBY_PAUSE_TIMEOUT_MAX: u64 = 0xe10;
 const BE_PAUSE_INTERFACE: u64 = 0x07;
+#[cfg(test)]
 const GAME_UI_NET_FLAG: u32 = 0x224;
 const GP_GAME_COMM_OWNER: i32 = 0xce8;
 const GP_PAUSE_BUSY: i32 = -0xc88;
@@ -1058,7 +1068,8 @@ pub fn game_ui_open_pause_menu(c: &mut Cpu) -> R<u64> {
         if comm != 0 {
             let app = gpw(c, GP_APP);
             let game_ui = rd(c, app, APP_GAME_UI);
-            if game_ui != 0 && rd(c, game_ui, GAME_UI_NET_FLAG) != 0 {
+            if game_ui != 0 && game_module_word(c, game_ui, |g| g.controller_unplugged as u32) != 0
+            {
                 call(c, SEND_UNPLUG, &[comm])?;
                 comm = gpw(c, GP_GAME_COMM);
             }
@@ -1086,7 +1097,7 @@ pub fn game_ui_open_pause_menu(c: &mut Cpu) -> R<u64> {
                 Some(screen) => screen,
                 None => {
                     let game_ui = rd(c, app, APP_GAME_UI);
-                    let flow = rd(c, game_ui, GAME_UI_FLOW_STATE);
+                    let flow = game_module_word(c, game_ui, |g| g.current_state_id as u32);
                     if flow == 0x0b {
                         4
                     } else if c.lb(NEW_RACE + NEW_RACE_MODE) != 4 {
@@ -1138,7 +1149,7 @@ const REWARD_LAST_CASH: u32 = 0x10;
 pub fn game_ui_open_screen_for_state(c: &mut Cpu, mode: u64) -> R<u64> {
     let app = gpw(c, GP_APP);
     let game_ui = rd(c, app, APP_GAME_UI);
-    let replay = rd(c, game_ui, GAME_UI_REPLAY);
+    let replay = game_module_word(c, game_ui, |g| g.replay);
     let replay_mode = rd(c, replay, 0);
     if replay_mode != 0 && (replay_mode as i64) < REPLAY_MODE_BUSY_BELOW {
         return Ok(app);
@@ -1210,7 +1221,7 @@ pub fn game_ui_open_screen_for_state(c: &mut Cpu, mode: u64) -> R<u64> {
         if !(6..=11).contains(&(event as i64)) {
             let app = gpw(c, GP_APP);
             let game_ui = rd(c, app, APP_GAME_UI);
-            let replay = rd(c, game_ui, GAME_UI_REPLAY);
+            let replay = game_module_word(c, game_ui, |g| g.replay);
             call(c, START_AUTO_REPLAY, &[replay])?;
         }
         let online = c.lw(NET_OPTIONS);
@@ -1236,7 +1247,6 @@ value_adapter!(
 /// close and the flow-state / current-state fields the post-pause check reads.
 const STATE_ID_FIELD: u32 = 0x98;
 const STATE_ID_RESULTS: u64 = 8;
-const GAME_UI_EVENT_TARGET: u32 = 0x200;
 const FLOW_STATE_PAUSED: u64 = 2;
 const GAME_PHASE_RESUME: u64 = 0x0e;
 
@@ -1250,7 +1260,7 @@ const GAME_PHASE_RESUME: u64 = 0x0e;
 pub fn game_ui_update(c: &mut Cpu) -> R<u64> {
     let app = gpw(c, GP_APP);
     let game_ui = rd(c, app, APP_GAME_UI);
-    let engine = rd(c, game_ui, GAME_UI_ENGINE);
+    let engine = game_module_word(c, game_ui, |g| g.ui_engine);
     let states = addi(engine, ENGINE_STATE_MANAGER as i32);
     let mut current = 0u64;
     if states != 0 {
@@ -1268,17 +1278,17 @@ pub fn game_ui_update(c: &mut Cpu) -> R<u64> {
             let address = gp_at(c, GP_OV_STATUS);
             c.sw(address, 0);
             let game_ui = rd(c, app, APP_GAME_UI);
-            let replay = rd(c, game_ui, GAME_UI_REPLAY);
+            let replay = game_module_word(c, game_ui, |g| g.replay);
             call(c, GAME_REMOVE_PDA, &[replay])?;
             let app = gpw(c, GP_APP);
             let game_ui = rd(c, app, APP_GAME_UI);
-            let target = rd(c, game_ui, GAME_UI_EVENT_TARGET);
+            let target = game_module_word(c, game_ui, |g| g.current_state);
             wr(c, target, 8, 1);
             if current == 0 {
                 return Ok(game_ui);
             }
             let game_ui = rd(c, app, APP_GAME_UI);
-            if rd(c, game_ui, GAME_UI_FLOW_STATE) != FLOW_STATE_PAUSED {
+            if game_module_word(c, game_ui, |g| g.current_state_id as u32) != FLOW_STATE_PAUSED {
                 return Ok(game_ui);
             }
             if rd(c, current, STATE_ID_FIELD) != STATE_ID_RESULTS {
@@ -1302,7 +1312,7 @@ pub fn game_ui_update(c: &mut Cpu) -> R<u64> {
             call(c, PDA_TEMPLATE_CLOSE, &[])?;
             let app = gpw(c, GP_APP);
             let game_ui = rd(c, app, APP_GAME_UI);
-            let engine = rd(c, game_ui, GAME_UI_ENGINE);
+            let engine = game_module_word(c, game_ui, |g| g.ui_engine);
             call(
                 c,
                 PURGE_STATES,
@@ -1350,7 +1360,7 @@ fn open_results_screen(c: &mut Cpu, kind: u64, game_type: u64) -> R<u64> {
 fn remove_replay_pda(c: &mut Cpu) -> R<u64> {
     let app = gpw(c, GP_APP);
     let game_ui = rd(c, app, APP_GAME_UI);
-    let replay = rd(c, game_ui, GAME_UI_REPLAY);
+    let replay = game_module_word(c, game_ui, |g| g.replay);
     call(c, GAME_REMOVE_PDA, &[replay])
 }
 
@@ -1412,7 +1422,7 @@ fn menu_misc_dispatch(c: &mut Cpu, misc: u64) -> R<u64> {
             call(c, OPEN_SCREEN, &[0x11])?;
             let app = gpw(c, GP_APP);
             let game_ui = rd(c, app, APP_GAME_UI);
-            let replay = rd(c, game_ui, GAME_UI_REPLAY);
+            let replay = game_module_word(c, game_ui, |g| g.replay);
             call(c, REPLAY_START, &[replay, 0, 0, 0])
         }
         7 => {
@@ -1451,7 +1461,7 @@ pub fn game_ui_handle_menu_result(c: &mut Cpu) -> R<u64> {
     let address = gp_at(c, GP_OV_STATUS);
     c.sw(address, 0);
     let game_ui = rd(c, app, APP_GAME_UI);
-    let engine = rd(c, game_ui, GAME_UI_ENGINE);
+    let engine = game_module_word(c, game_ui, |g| g.ui_engine);
     let state = call(
         c,
         GET_CURRENT_STATE,
@@ -1785,6 +1795,7 @@ const SET_SELECTION: u32 = 0x0039_b960;
 const AUDIO_START: u32 = 0x0028_9b70;
 const SET_TEXT: u32 = 0x003a_0c50;
 const SET_TEXT_ID: u32 = 0x003a_1000;
+#[cfg(test)]
 const GAME_UI_PDA_FLAG: u32 = 0x224;
 
 /// `OVScreenPauseFreeride_Init` (0x1f8168): creates the screen, adds the PDA template, and fills
@@ -1854,7 +1865,7 @@ pub fn pause_freeride_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     let app = gpw(c, GP_APP);
     let game_ui = rd(c, app, APP_GAME_UI);
-    if rd(c, game_ui, GAME_UI_FLOW_STATE) == 0x0b {
+    if game_module_word(c, game_ui, |g| g.current_state_id as u32) == 0x0b {
         wr(c, this, PF_RESUME_FLAG, 0);
     }
     let app = gpw(c, GP_APP);
@@ -1868,7 +1879,7 @@ pub fn pause_freeride_init(c: &mut Cpu, this: u64) -> R<u64> {
         if !clear {
             let app = gpw(c, GP_APP);
             let game_ui = rd(c, app, APP_GAME_UI);
-            clear = rd(c, game_ui, GAME_UI_PDA_FLAG) != 0;
+            clear = game_module_word(c, game_ui, |g| g.controller_unplugged as u32) != 0;
         }
         if clear {
             for entry in 0..PF_ENTRY_COUNT {

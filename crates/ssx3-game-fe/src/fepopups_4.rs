@@ -16,6 +16,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 /// A call into register-level code that can unwind.
 pub type Res<T> = Result<T, Unwound>;
@@ -179,7 +180,9 @@ pub const GP_OPEN_REQUEST: i32 = -0x1024;
 pub const GP_EXPAND_FOLDERS: i32 = -0x102c;
 pub const GP_CLOCK_OWNER: i32 = 0x2a74; // the app manager whose +0x1c is the tick
 pub const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 pub const GAME_REPLAY: u32 = 0x28;
+#[cfg(test)]
 pub const GAME_UI: u32 = 0x48;
 pub const APP_CLOCK: u32 = 0x1c;
 /// Ticks between two runs of the periodic triggers.
@@ -439,7 +442,7 @@ pub fn be_interface(c: &mut Cpu, kind: u64) -> Res<u64> {
 pub fn replay_active(c: &mut Cpu) -> bool {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
-    let block = rd(c, game, GAME_REPLAY);
+    let block = sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay));
     let mode = rd(c, block, 0);
     mode != 0 && (mode as i64) < 10
 }
@@ -803,7 +806,7 @@ pub fn post_message(c: &mut Cpu, id: u64, flag: u64) -> Flow {
     let app = gp_word(c, GP_APP);
     c.sw(at(inbox, INBOX_MASK), mask & !bit);
     let game = rd(c, app, APP_GAME);
-    let ui = rd(c, game, GAME_UI);
+    let ui = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ui_engine));
     if ui != 0 {
         let hash = call(c, STR_HASH, &[sx(HUD_STATE_NAME)])?;
         let hud = call(c, UI_FIND_STATE, &[sub(ui, 0x18), hash])?;

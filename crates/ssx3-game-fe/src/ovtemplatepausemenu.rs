@@ -9,6 +9,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 const VTABLE: u32 = 8;
 const STATE_NAME: u32 = 0x0c;
@@ -38,8 +39,11 @@ const ENGINE_SOUND: u32 = 0x14;
 const STATE_STACK: u32 = 0x18;
 const APP_BACKEND: u32 = 0x78;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_ENGINE: u32 = 0x48;
+#[cfg(test)]
 const GAME_STATE: u32 = 0x214;
+#[cfg(test)]
 const GAME_RESTART_BLOCKED: u32 = 0x224;
 const HUD_REPLAY: u32 = 0x64;
 const HUD_REQUEST: u32 = 0x68;
@@ -323,7 +327,7 @@ pub fn init(c: &mut Cpu, this: u64, globals: u32) -> Flow {
     }
     let app = c.lw(global(globals, APP_GLOBAL));
     let game = c.lw(field(app, APP_GAME));
-    if c.lw(field(game, GAME_STATE)) == 0xb {
+    if c.read_object::<GameModule, _>(game as u32, |g| g.current_state_id) == 0xb {
         c.sw(field(this, ENABLED + 6 * 4), 0);
     }
     let app = c.lw(global(globals, APP_GLOBAL));
@@ -335,7 +339,9 @@ pub fn init(c: &mut Cpu, this: u64, globals: u32) -> Flow {
         let can_restart = call(c, CAN_RESTART, &[game])? != 0;
         let app = c.lw(global(globals, APP_GLOBAL));
         let game = c.lw(field(app, APP_GAME));
-        if !can_restart || c.lw(field(game, GAME_RESTART_BLOCKED)) != 0 {
+        if !can_restart
+            || c.read_object::<GameModule, _>(game as u32, |g| g.controller_unplugged) != 0
+        {
             for index in 0..14 {
                 c.sw(field(this, ENABLED + index * 4), 0);
                 if index == 1 {
@@ -435,7 +441,7 @@ pub fn on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u32, globals
                 4 => {
                     let app = c.lw(global(globals, APP_GLOBAL));
                     let game = c.lw(field(app, APP_GAME));
-                    let owner = c.lw(field(game, GAME_ENGINE));
+                    let owner = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ui_engine));
                     let allocation = call(c, 0x0031_7d70, &[0x80, 0x0046_f860, 0, 0])?;
                     let popup = call(c, 0x0019_5ff0, &[allocation, owner, 0, 0])?;
                     let flags = c.lw(field(popup, ATTRIBUTES));

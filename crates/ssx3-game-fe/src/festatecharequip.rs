@@ -9,12 +9,8 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::camera_base;
 
-const CAMERA_PROJECTION: u32 = 0;
-const CAMERA_SAVED_PROJECTION: u32 = 0x0c;
-const CAMERA_POSITION: u32 = 0x20;
-const CAMERA_ORIENTATION: u32 = 0x30;
-const CAMERA_FORWARD: u32 = 0x80;
 const CAMERA_IDENTITY: u32 = 0x004f_f140;
 const CAMERA_UPDATE_MATRICES: u32 = 0x0015_d928;
 
@@ -72,12 +68,6 @@ fn gcall_wide(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
     Ok(c.g[V0][0])
 }
 
-fn write_words(c: &mut Cpu, address: u32, values: &[u32]) {
-    for (i, &value) in values.iter().enumerate() {
-        c.sw(address.wrapping_add(4 * i as u32), value as u64);
-    }
-}
-
 fn call_camera_init(c: &mut Cpu, camera: u64, projection: [FpuF32; 3]) -> Flow {
     for (i, value) in projection.into_iter().enumerate() {
         c.f[12 + i] = value.0;
@@ -89,21 +79,22 @@ fn call_camera_init(c: &mut Cpu, camera: u64, projection: [FpuF32; 3]) -> Flow {
 pub fn camera_base_init(c: &mut Cpu, camera: u64, projection: [FpuF32; 3]) -> Flow {
     let base = camera as u32;
     let [fov, near, far] = projection.map(|value| value.0);
-    write_words(c, base.wrapping_add(CAMERA_PROJECTION), &[fov, near, far]);
-    write_words(c, base.wrapping_add(CAMERA_POSITION), &[0; 4]);
-    write_words(
-        c,
-        base.wrapping_add(CAMERA_ORIENTATION),
-        &[0, 1.0f32.to_bits(), 0, 1.0f32.to_bits()],
-    );
-    write_words(
-        c,
-        base.wrapping_add(CAMERA_SAVED_PROJECTION),
-        &[fov, near, far],
-    );
+    camera_base(c, base, |cam| {
+        let one = 1.0f32.to_bits();
+        cam.fov = fov;
+        cam.near = near;
+        cam.far = far;
+        cam.eye = [0; 4];
+        cam.orientation = [0, one, 0, one];
+        cam.max_fov = fov;
+        cam.min_near = near;
+        cam.max_far = far;
+    });
     // Load the complete source before storing: the source can alias the destination.
     let identity = std::array::from_fn::<_, 4, _>(|i| c.lw(CAMERA_IDENTITY + 4 * i as u32) as u32);
-    write_words(c, base.wrapping_add(CAMERA_FORWARD), &identity);
+    camera_base(c, base, |cam| cam.direction = identity);
+    // The matrix update is register-level and reads the camera from guest RAM.
+    c.release_object(base);
     gcall_wide(c, CAMERA_UPDATE_MATRICES, &[camera, CAMERA_IDENTITY as u64])?;
     Ok(())
 }

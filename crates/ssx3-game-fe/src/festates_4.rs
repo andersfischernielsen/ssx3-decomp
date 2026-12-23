@@ -12,8 +12,8 @@
 //! Entries that stay legacy, with the exact reason, are listed in
 //! `target/gate/native/n17/festates_4/report.txt`.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` lists the adapters with a passing boundary test (the orchestrator installs them);
+//! the test-only `CANDIDATES` lists every authored adapter.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -1694,17 +1694,24 @@ const HUD_TEXT_SET_W: u32 = 0x002c_2508;
 /// height at +0x10 }`, ended by a zero hash.
 const HUD_ICON_TABLE: u32 = la(0x004d_0000, -0x7680);
 
-/// `HUD_GetElemColorRotated(elem, float out[4])` (0x1e91d0): the colour channels rotated by one
-/// (`out = { g, b, a, r }` of `elem + 0x10`: `r` goes to `out[3]`). Answers nothing.
+/// `HUD_GetElemColorRotated(elem)` (0x1e91d0) as an owned result: the colour channels rotated by
+/// one, `{ g, b, a, r }` of the element's colour at `elem + 0x10` (`r` goes last).
+pub fn hud_get_elem_color_rotated_value(c: &mut Cpu, elem: u64) -> [FpuF32; 4] {
+    let r = fl(c, elem, 0x10);
+    let g = fl(c, elem, 0x14);
+    let b = fl(c, elem, 0x18);
+    let a = fl(c, elem, 0x1c);
+    [g, b, a, r]
+}
+
+/// `HUD_GetElemColorRotated(elem, float out[4])` (0x1e91d0): [`hud_get_elem_color_rotated_value`]
+/// stored at `out` (`r` at `out[3]`, in the old order). Answers nothing.
 pub fn hud_get_elem_color_rotated(c: &mut Cpu, elem: u64, out: u64) {
-    let word = c.lw(at(elem, 0x10));
-    c.sw(at(out, 0xc), word);
-    let word = c.lw(at(elem, 0x14));
-    c.sw(at(out, 0), word);
-    let word = c.lw(at(elem, 0x18));
-    c.sw(at(out, 4), word);
-    let word = c.lw(at(elem, 0x1c));
-    c.sw(at(out, 8), word);
+    let [g, b, a, r] = hud_get_elem_color_rotated_value(c, elem);
+    fw(c, out, 0xc, r);
+    fw(c, out, 0, g);
+    fw(c, out, 4, b);
+    fw(c, out, 8, a);
 }
 pub fn hud_get_elem_color_rotated_a(c: &mut Cpu) {
     let elem = abi::arg64(c, 0);
@@ -1953,8 +1960,991 @@ value_adapter!(
     color = 4
 );
 
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
+// ---------------------------------------------------------------------------------------------
+// The in-race text, time and meter draws (n45 list H2). The element getters, the text measure,
+// the alignment and `sprintf` are owned results (`hud_elements::*_value`,
+// `text_draw::measure_text_value`, `printf::sprintf_guest_format`), so no out-vector is lent to
+// them; vectors, colours and text a still register-level callee reads through a pointer are
+// written into scratch lent to that one call. The font objects and the draw state keep their
+// guest layout and are written at the original points.
+
+pub mod hud_draw {
+    use super::*;
+    use crate::festatesskip_2::set_draw_layer;
+    use crate::hud_elements::{
+        align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
+        elem_size_value,
+    };
+    use ssx3_game_render::text_draw::measure_text_value;
+    use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+
+    const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
+    const FONT_DRAW_TEXT_VARARGS: u32 = 0x001d_c990;
+    const HUD_DRAW_SPRITE: u32 = 0x001f_1190;
+    const HUD_DRAW_ICON_TEXT: u32 = 0x001e_95a0;
+
+    /// An element record (`HudElemDef`, 0x24 bytes): its alignment bytes and draw row behind the
+    /// floats.
+    const ELEM_STRIDE: u32 = 0x24;
+    const ELEM_ALIGN_H: u32 = 0x20;
+    const ELEM_ALIGN_V: u32 = 0x21;
+    const ELEM_LAYER: u32 = 0x22;
+    /// "Take the element's own alignment" for the alignment arguments.
+    pub const FROM_ELEMENT: u64 = 0x7f;
+
+    /// Font fields: the base scale, the effective scale, the colour, the shadow colour and the
+    /// shadow offset.
+    const FONT_BASE_SCALE: u32 = 0x30;
+    const FONT_SCALE: u32 = 0x38;
+    const FONT_COLOUR: u32 = 0x40;
+    const FONT_TINT: u32 = 0x50;
+    const FONT_OFFSET: u32 = 0x28;
+    const FONT_LINES: u32 = 0x14;
+
+    /// `gp - 0x854`: the UI object; its vtable is at `+0x10d8`, its draw state at `+0xe84`.
+    const GP_UI: i32 = -0x854;
+    const UI_VTABLE: u32 = 0x10d8;
+    const UI_DRAW_STATE: u32 = 0xe84;
+    const UI_STRIP_DRAW_SLOT: u32 = 0x238;
+    const UI_SCREEN_SLOT: u32 = 0x150;
+
+    /// The HUD (`cOVStateHUD1P`) fields the draws read.
+    const HUD_SEPARATOR_WIDTH: u32 = 0x16c;
+    const HUD_DIGIT_WIDTH: u32 = 0x170;
+    const HUD_SIGN_ADVANCE: u32 = 0x174;
+    const HUD_ONE_WIDTH: u32 = 0x178;
+    const HUD_FADE: u32 = 0x194;
+    const HUD_ALPHA: u32 = 0x198;
+    const HUD_LINES: u32 = 0x19c;
+    const HUD_LINE_WIDTH: u32 = 0x1fc;
+    const HUD_LINE_HEIGHT: u32 = 0x200;
+    const LINE_STRIDE: u32 = 0x68;
+    const HUD_LINE_COUNT: u32 = 0x3a4;
+    const HUD_LIT_LINES: u32 = 0x3a8;
+    const HUD_BOX_SIZE: u32 = 0x3ac;
+    const HUD_TEXT_B: u32 = 0x428;
+    /// The HUD font (the time draws) and the first text object (the fading text) are one word.
+    const HUD_FONT: u32 = 0x42c;
+    const HUD_TEXT_A: u32 = 0x42c;
+    const HUD_SEPARATOR: u32 = 0x430;
+    const HUD_SPRITE_TEXTURE: u32 = 0x4a0;
+    const HUD_BOX_PIECES: u32 = 0x4e4;
+    /// The fading text's element in the element table.
+    const FADING_ELEMENT: u32 = 0x870;
+
+    /// Static strings and colours: `"+"`, `"-"`, `"%02d"`, `".%02d"`, the fading text's line
+    /// colours and the five pip colours (0x20 apart).
+    const STR_PLUS: u32 = 0x004a_2100;
+    const STR_MINUS: u32 = 0x004a_2108;
+    const FMT_TWO_DIGITS: u32 = 0x004a_22f0;
+    const FMT_FRACTION: u32 = 0x004a_22f8;
+    const COLOUR_FIRST: u32 = 0x004c_86a8;
+    const COLOUR_LIT: u32 = 0x004c_86c8;
+    const COLOUR_DIM: u32 = 0x004c_86e8;
+    const PIP_COLOURS: u32 = 0x004c_8568;
+
+    /// The option interface block (`0x535610`): its first word has the cutscene mode in bits
+    /// 20..21 (2: the skip message stays where it is). `gp - 0x84c` is the script player; its
+    /// word at `+0x504` is set while a script plays.
+    const OPTIONS: u32 = 0x0053_5610;
+    const GP_SCRIPT_PLAYER: i32 = -0x84c;
+    const SCRIPT_PLAYING: u32 = 0x504;
+
+    const ONE: FpuF32 = FpuF32::ONE;
+    const ZERO: FpuF32 = FpuF32::ZERO;
+    const HALF: FpuF32 = FpuF32(0x3f00_0000);
+    const TWO: FpuF32 = FpuF32(0x4000_0000);
+
+    // -----------------------------------------------------------------------------------------
+    // Shared helpers.
+
+    /// The word at `sp + 8 * slot` (a stack argument), sign-extended.
+    fn stack_word(c: &mut Cpu, slot: u32) -> u64 {
+        let sp = c.g[SP][0] as u32;
+        c.lw(sp.wrapping_add(8 * slot))
+    }
+
+    /// Hand the result back to the caller: the guest `ra` the job-style calls clobbered is
+    /// restored first; an unwound callee leaves its own `pc`.
+    fn finish(c: &mut Cpu, ra: u64, result: R<()>) {
+        if result.is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    }
+
+    /// The element `index` of the table at `elems`: `elems + index * 0x24` (a 32-bit multiply and
+    /// add, sign-extended).
+    fn element(elems: u64, index: u64) -> u64 {
+        sx((elems as u32).wrapping_add((index as u32).wrapping_mul(ELEM_STRIDE)))
+    }
+
+    /// Four floats at `pointer` (the old bodies moved a colour with `ldl`/`ldr` pairs).
+    fn read_colour(c: &mut Cpu, pointer: u64) -> [FpuF32; 4] {
+        let low = load64(c, at(pointer, 0));
+        let high = load64(c, at(pointer, 8));
+        [
+            FpuF32(low as u32),
+            FpuF32((low >> 32) as u32),
+            FpuF32(high as u32),
+            FpuF32((high >> 32) as u32),
+        ]
+    }
+
+    /// Two floats at `pointer` (a vector the caller passes by address).
+    fn read_pair(c: &mut Cpu, pointer: u64) -> [FpuF32; 2] {
+        [fl(c, pointer, 0), fl(c, pointer, 4)]
+    }
+
+    /// Store a colour at `base + field`.
+    fn write_colour(c: &mut Cpu, base: u64, field: u32, colour: [FpuF32; 4]) {
+        for (i, lane) in colour.into_iter().enumerate() {
+            fw(c, base, field + 4 * i as u32, lane);
+        }
+    }
+
+    /// Store a 16-byte colour on a lent scratch (`address`) for a call that reads it through a
+    /// pointer.
+    fn put_floats(c: &mut Cpu, address: u32, values: &[FpuF32]) {
+        for (i, v) in values.iter().enumerate() {
+            fw_at(c, address.wrapping_add(4 * i as u32), *v);
+        }
+    }
+
+    /// The shared tail of the text draws: the font gets its effective scale from its base scale.
+    fn font_scale(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
+        let width = fl(c, font, FONT_BASE_SCALE) * x;
+        let height = fl(c, font, FONT_BASE_SCALE + 4) * y;
+        fw(c, font, FONT_SCALE, width);
+        fw(c, font, FONT_SCALE + 4, height);
+    }
+
+    /// Stop with a message: a contract the old body never checked.
+    fn halt(c: &mut Cpu, pc: u32, message: &str) -> R<()> {
+        (c.hooks.fatal)(c, pc, message);
+        Err(Unwound)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // HUD_DrawTextElem (0x1f1b30).
+
+    /// The arguments of `HUD_DrawTextElem` as values: the vectors are Rust values (read from the
+    /// caller's pointers by the register-level entry).
+    #[derive(Clone, Copy, Debug)]
+    pub struct TextElem {
+        /// `a0`: the HUD (spilled and reloaded: its sign-extended low word is passed on).
+        pub hud: u64,
+        /// `a1`: the font.
+        pub font: u64,
+        /// `a2`, `a3`: the element table and the element index.
+        pub elems: u64,
+        pub index: u64,
+        /// `t0`: the text (spilled and reloaded).
+        pub text: u64,
+        /// `t1`: the word the alignment gets as its last argument (spilled and reloaded).
+        pub x: u64,
+        /// `t2`: multiplied into the element's scale.
+        pub scale: Option<[FpuF32; 2]>,
+        /// `t3`: added to the aligned position.
+        pub offset: Option<[FpuF32; 2]>,
+        /// The colour in place of the element's.
+        pub colour: Option<[FpuF32; 4]>,
+        /// The alignment overrides (sign-extended words): [`FROM_ELEMENT`] takes the element's.
+        pub align: u64,
+        pub flags: u64,
+    }
+
+    /// [`TextElem`] with the vectors and the output rectangle as the guest pointers they arrive in.
+    #[derive(Clone, Copy, Debug)]
+    pub struct TextElemPtrs {
+        pub hud: u64,
+        pub font: u64,
+        pub elems: u64,
+        pub index: u64,
+        pub text: u64,
+        pub x: u64,
+        pub scale: u64,
+        pub offset: u64,
+        pub colour: u64,
+        pub rect: u64,
+        pub align: u64,
+        pub flags: u64,
+    }
+
+    /// The draw: the element's scale (times `scale`) sizes the font, the measured text and the
+    /// alignment place it, `offset` shifts it; `store_rect` gets `[x, y, width, height]` of the
+    /// drawn rectangle at the point the old body stored it. The element's layer goes into the draw
+    /// state; afterwards the font's tint and scale are reset.
+    fn draw_text_elem_with(
+        c: &mut Cpu,
+        a: &TextElem,
+        store_rect: &mut dyn FnMut(&mut Cpu, [FpuF32; 4]),
+    ) -> R<()> {
+        let hud = sx(a.hud as u32);
+        let text = sx(a.text as u32);
+        let x = sx(a.x as u32);
+        let font = a.font;
+        let def = element(a.elems, a.index);
+        let element = def as u32;
+        let position = elem_position_value(c, element);
+        let mut scale = elem_scale_value(c, element);
+        if let Some(m) = a.scale {
+            scale = [scale[0] * m[0], scale[1] * m[1]];
+        }
+        // The font measures at its base scale times the element's.
+        let base = [
+            fl(c, font, FONT_BASE_SCALE),
+            fl(c, font, FONT_BASE_SCALE + 4),
+        ];
+        let sized = [base[0] * scale[0], base[1] * scale[1]];
+        fw(c, font, FONT_SCALE, sized[0]);
+        fw(c, font, FONT_SCALE + 4, sized[1]);
+        let (extent, _) = measure_text_value(c, font as u32, text as u32, false, sized);
+        let size = [extent[2], extent[3]];
+        let horizontal = if a.align == FROM_ELEMENT {
+            c.lb(at(def, ELEM_ALIGN_H))
+        } else {
+            a.align
+        };
+        let vertical = if a.flags == FROM_ELEMENT {
+            c.lb(at(def, ELEM_ALIGN_V))
+        } else {
+            a.flags
+        };
+        let mut place =
+            align_elem_position_value(c, position, size, [ONE, ONE], hud, x, horizontal, vertical)?;
+        if let Some(o) = a.offset {
+            place = [place[0] + o[0], place[1] + o[1]];
+        }
+        store_rect(c, [place[0], place[1], size[0], size[1]]);
+        let colour = match a.colour {
+            Some(colour) => colour,
+            None => elem_colour_value(c, element),
+        };
+        let layer = c.lb(at(def, ELEM_LAYER));
+        set_draw_layer(c, layer);
+        write_colour(c, font, FONT_COLOUR, colour);
+        c.f[12] = place[0].0;
+        c.f[13] = place[1].0;
+        write_colour(c, font, FONT_TINT, [colour[0], ZERO, ZERO, ZERO]);
+        call(c, FONT_DRAW_TEXT, &[font, text])?;
+        // The tint goes back to (1, 0, 0, 0) and the scale to the base scale.
+        write_colour(c, font, FONT_TINT, [ONE, ZERO, ZERO, ZERO]);
+        font_scale(c, font, ONE, ONE);
+        Ok(())
+    }
+
+    /// `HUD_DrawTextElem` with an owned rectangle: answers `[x, y, width, height]` of the drawn
+    /// text.
+    pub fn hud_draw_text_elem_value(c: &mut Cpu, args: &TextElem) -> R<[FpuF32; 4]> {
+        let mut rect = [ZERO; 4];
+        draw_text_elem_with(c, args, &mut |_, r| rect = r)?;
+        Ok(rect)
+    }
+
+    /// `HUD_DrawTextElem(hud, font, elems, index, text, x, scale, offset, colour, rect, align,
+    /// flags)` (0x1f1b30): the pointer-taking entry. A non-null `rect` gets the values
+    /// [`hud_draw_text_elem_value`] answers, stored in the old order (`x`, `height`, `y`, `width`).
+    pub fn hud_draw_text_elem(c: &mut Cpu, p: &TextElemPtrs) -> R<()> {
+        let scale = if p.scale != 0 {
+            Some(read_pair(c, p.scale))
+        } else {
+            None
+        };
+        let offset = if p.offset != 0 {
+            Some(read_pair(c, p.offset))
+        } else {
+            None
+        };
+        let colour = if p.colour != 0 {
+            Some(read_colour(c, p.colour))
+        } else {
+            None
+        };
+        let args = TextElem {
+            hud: p.hud,
+            font: p.font,
+            elems: p.elems,
+            index: p.index,
+            text: p.text,
+            x: p.x,
+            scale,
+            offset,
+            colour,
+            align: p.align,
+            flags: p.flags,
+        };
+        let rect = p.rect;
+        draw_text_elem_with(c, &args, &mut |c, r| {
+            if rect != 0 {
+                fw(c, rect, 0, r[0]);
+                fw(c, rect, 0xc, r[3]);
+                fw(c, rect, 4, r[1]);
+                fw(c, rect, 8, r[2]);
+            }
+        })
+    }
+
+    pub fn hud_draw_text_elem_a(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let args = TextElemPtrs {
+            hud: abi::arg64(c, 0),
+            font: abi::arg64(c, 1),
+            elems: abi::arg64(c, 2),
+            index: abi::arg64(c, 3),
+            text: abi::arg64(c, 4),
+            x: abi::arg64(c, 5),
+            scale: abi::arg64(c, 6),
+            offset: abi::arg64(c, 7),
+            colour: stack_word(c, 0),
+            rect: stack_word(c, 1),
+            align: stack_word(c, 2),
+            flags: stack_word(c, 3),
+        };
+        let result = hud_draw_text_elem(c, &args);
+        finish(c, ra, result);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // HUD_DrawTime (0x1f1840) and HUD_DrawTimeElem (0x1f16c0).
+
+    const FLAG_FRACTION: u64 = 1;
+    const FLAG_MINUS: u64 = 2;
+    const FLAG_SIGN: u64 = 6;
+
+    /// The arguments of `HUD_DrawTime`.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Time {
+        /// `a0`: the HUD.
+        pub hud: u64,
+        /// `a1`, `a2`, `a3`: the three digit groups (printed `%02d`).
+        pub groups: [u64; 3],
+        /// `t0`: the fraction, printed `.%02d` when bit 0 of `flags` is set.
+        pub fraction: u64,
+        /// `t1`: bit 0 draws the fraction, bits 1 and 2 a sign (`-` with bit 1).
+        pub flags: u64,
+        /// `t2`, `t3`: the position and scale of the draw.
+        pub position: [FpuF32; 2],
+        pub scale: [FpuF32; 2],
+        /// The colour.
+        pub colour: [FpuF32; 4],
+        /// The alignment (sign-extended words) and the word the alignment gets as its last
+        /// argument.
+        pub horizontal: u64,
+        pub vertical: u64,
+        pub screen: u64,
+    }
+
+    /// Draw `text` (lent in scratch for the call) with the HUD font at `at_xy`.
+    fn draw_text_line(c: &mut Cpu, hud: u64, at_xy: [FpuF32; 2], text: &[u8]) -> R<()> {
+        let bytes = (text.len() as u32 + 16) & !15;
+        with_stack(c, bytes, |c, buffer| {
+            for (i, byte) in text.iter().enumerate() {
+                c.sb(buffer.wrapping_add(i as u32), *byte as u64);
+            }
+            c.sb(buffer.wrapping_add(text.len() as u32), 0);
+            c.f[12] = at_xy[0].0;
+            c.f[13] = at_xy[1].0;
+            let font = rd(c, hud, HUD_FONT);
+            call(c, FONT_DRAW_TEXT, &[font, sx(buffer)]).map(|_| ())
+        })
+    }
+
+    /// How far a digit group moves right: the width of a leading `1` per `1` in its first two
+    /// characters.
+    fn narrowing(text: &[u8], one: FpuF32) -> FpuF32 {
+        let mut shift = ZERO;
+        if text.first() == Some(&b'1') {
+            shift = one;
+        }
+        if text.get(1) == Some(&b'1') {
+            shift = shift + one;
+        }
+        shift
+    }
+
+    /// `HUD_DrawTime(hud, a, b, c, fraction, flags, pos, scale, colour, h, v, screen)`: a race time
+    /// "aa:bb:cc" (each group `%02d`) with an optional sign in front and `.fraction` behind. The
+    /// box is laid out (`HUD_AlignElemPos`, width from three or four digit groups), the font is
+    /// scaled and coloured, then it is drawn group by group; a group starting with `1` moves right
+    /// by the narrow-`1` width per leading `1`.
+    pub fn hud_draw_time(c: &mut Cpu, t: &Time) -> R<()> {
+        let hud = t.hud;
+        let groups = if t.flags & FLAG_FRACTION != 0 {
+            FpuF32(0x4080_0000)
+        } else {
+            FpuF32(0x4040_0000)
+        };
+        // The box: `digit * groups + (separator + 4) * (groups - 1)` wide, the font's lines high.
+        let separator = fl(c, hud, HUD_SEPARATOR_WIDTH);
+        let font = rd(c, hud, HUD_FONT);
+        let digit = fl(c, hud, HUD_DIGIT_WIDTH);
+        let lines = FpuF32::from_i32(c.lw(at(font, FONT_LINES)) as i32);
+        let line_height = fl(c, font, FONT_BASE_SCALE + 4);
+        let width = digit * groups + (separator + TWO + TWO) * (groups - ONE);
+        let size = [width, lines * line_height];
+        let mut pen = align_elem_position_value(
+            c,
+            t.position,
+            size,
+            t.scale,
+            hud,
+            t.screen,
+            t.horizontal,
+            t.vertical,
+        )?;
+        // The font's size and colour; the advances of a digit, a narrow one and a separator.
+        let font = rd(c, hud, HUD_FONT);
+        let width = fl(c, font, FONT_BASE_SCALE) * t.scale[0];
+        fw(c, font, FONT_SCALE, width);
+        let height = fl(c, font, FONT_BASE_SCALE + 4) * t.scale[1];
+        fw(c, font, FONT_SCALE + 4, height);
+        let font = rd(c, hud, HUD_FONT);
+        write_colour(c, font, FONT_COLOUR, t.colour);
+        let digit_advance = (fl(c, hud, HUD_DIGIT_WIDTH) + TWO) * t.scale[0];
+        let one_shift = fl(c, hud, HUD_ONE_WIDTH) * t.scale[0];
+        let separator_advance = (fl(c, hud, HUD_SEPARATOR_WIDTH) + TWO) * t.scale[0];
+
+        if t.flags & FLAG_SIGN != 0 {
+            let text = if t.flags & FLAG_MINUS != 0 {
+                STR_MINUS
+            } else {
+                STR_PLUS
+            };
+            c.f[12] = pen[0].0;
+            c.f[13] = pen[1].0;
+            let font = rd(c, hud, HUD_FONT);
+            call(c, FONT_DRAW_TEXT, &[font, sx(text)])?;
+            pen[0] = pen[0] + fl(c, hud, HUD_SIGN_ADVANCE);
+        }
+
+        let mut text: Vec<Vec<u8>> = Vec::with_capacity(3);
+        for group in t.groups {
+            text.push(sprintf_guest_format(c, FMT_TWO_DIGITS, &[Arg::Int(group)]));
+        }
+        let first = [pen[0] + narrowing(&text[0], one_shift), pen[1]];
+        draw_text_line(c, hud, first, &text[0])?;
+        pen[0] = pen[0] + digit_advance;
+        for group in &text[1..] {
+            // The separator, then the next group.
+            c.f[12] = pen[0].0;
+            c.f[13] = pen[1].0;
+            let font = rd(c, hud, HUD_FONT);
+            let separator_text = rd(c, hud, HUD_SEPARATOR);
+            call(c, FONT_DRAW_TEXT, &[font, separator_text])?;
+            pen[0] = pen[0] + separator_advance;
+            let next = [pen[0] + narrowing(group, one_shift), pen[1]];
+            draw_text_line(c, hud, next, group)?;
+            pen[0] = pen[0] + digit_advance;
+        }
+        if t.flags & FLAG_FRACTION != 0 {
+            let font = rd(c, hud, HUD_FONT);
+            c.f[12] = pen[0].0;
+            c.f[13] = pen[1].0;
+            call(
+                c,
+                FONT_DRAW_TEXT_VARARGS,
+                &[font, sx(FMT_FRACTION), t.fraction],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn hud_draw_time_a(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let position = abi::arg64(c, 6);
+        let position = read_pair(c, position);
+        let scale = abi::arg64(c, 7);
+        let scale = read_pair(c, scale);
+        let colour = stack_word(c, 0);
+        let colour = read_colour(c, colour);
+        let args = Time {
+            hud: abi::arg64(c, 0),
+            groups: [abi::arg64(c, 1), abi::arg64(c, 2), abi::arg64(c, 3)],
+            fraction: abi::arg64(c, 4),
+            flags: abi::arg64(c, 5),
+            position,
+            scale,
+            colour,
+            horizontal: stack_word(c, 1),
+            vertical: stack_word(c, 2),
+            screen: stack_word(c, 3),
+        };
+        let result = hud_draw_time(c, &args);
+        finish(c, ra, result);
+    }
+
+    /// The arguments of `HUD_DrawTimeElem`.
+    #[derive(Clone, Copy, Debug)]
+    pub struct TimeElem {
+        /// `a0`: the HUD (spilled and reloaded: its sign-extended low word is passed on).
+        pub hud: u64,
+        /// `a1`, `a2`, `a3`: the digit groups.
+        pub groups: [u64; 3],
+        /// `t0`, `t1`: the fraction and the flags (spilled and reloaded).
+        pub fraction: u64,
+        pub flags: u64,
+        /// `t2`, `t3`: the element table and the element index.
+        pub elems: u64,
+        pub index: u64,
+        /// The word the alignment gets as its last argument (a sign-extended word).
+        pub screen: u64,
+        /// Multiplied into the element's scale, added to its position, and the colour in place of
+        /// the element's.
+        pub scale: Option<[FpuF32; 2]>,
+        pub offset: Option<[FpuF32; 2]>,
+        pub colour: Option<[FpuF32; 4]>,
+    }
+
+    /// `HUD_DrawTimeElem`: a race time at the element's position (shifted by `offset`), scale
+    /// (times `scale`), colour (or the given one) and alignment, drawn by [`hud_draw_time`].
+    pub fn hud_draw_time_elem(c: &mut Cpu, e: &TimeElem) -> R<()> {
+        let def = element(e.elems, e.index);
+        let element = def as u32;
+        let mut position = elem_position_value(c, element);
+        let mut scale = elem_scale_value(c, element);
+        if let Some(m) = e.scale {
+            scale = [scale[0] * m[0], scale[1] * m[1]];
+        }
+        if let Some(o) = e.offset {
+            position = [position[0] + o[0], position[1] + o[1]];
+        }
+        let colour = match e.colour {
+            Some(colour) => colour,
+            None => elem_colour_value(c, element),
+        };
+        let horizontal = c.lb(at(def, ELEM_ALIGN_H));
+        let vertical = c.lb(at(def, ELEM_ALIGN_V));
+        let time = Time {
+            hud: sx(e.hud as u32),
+            groups: e.groups,
+            fraction: sx(e.fraction as u32),
+            flags: sx(e.flags as u32),
+            position,
+            scale,
+            colour,
+            horizontal,
+            vertical,
+            screen: sx(e.screen as u32),
+        };
+        hud_draw_time(c, &time)
+    }
+
+    pub fn hud_draw_time_elem_a(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let scale = stack_word(c, 1);
+        let scale = if scale != 0 {
+            Some(read_pair(c, scale))
+        } else {
+            None
+        };
+        let offset = stack_word(c, 2);
+        let offset = if offset != 0 {
+            Some(read_pair(c, offset))
+        } else {
+            None
+        };
+        let colour = stack_word(c, 3);
+        let colour = if colour != 0 {
+            Some(read_colour(c, colour))
+        } else {
+            None
+        };
+        let args = TimeElem {
+            hud: abi::arg64(c, 0),
+            groups: [abi::arg64(c, 1), abi::arg64(c, 2), abi::arg64(c, 3)],
+            fraction: abi::arg64(c, 4),
+            flags: abi::arg64(c, 5),
+            elems: abi::arg64(c, 6),
+            index: abi::arg64(c, 7),
+            screen: stack_word(c, 0),
+            scale,
+            offset,
+            colour,
+        };
+        let result = hud_draw_time_elem(c, &args);
+        finish(c, ra, result);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // HUD_DrawPipMeter (0x21f338).
+
+    /// One pip: `HUD_DrawSprite(this, texture, &pos, &size, &scale, &colour)` with the vectors
+    /// written into scratch lent to the call.
+    fn draw_pip(
+        c: &mut Cpu,
+        this: u64,
+        texture: u64,
+        position: [FpuF32; 2],
+        size: [FpuF32; 2],
+        scale: [FpuF32; 2],
+        colour: [FpuF32; 4],
+    ) -> R<()> {
+        with_stack(c, 0x40, |c, buffer| {
+            put_floats(c, buffer, &position);
+            put_floats(c, buffer + 0x10, &size);
+            put_floats(c, buffer + 0x20, &scale);
+            put_floats(c, buffer + 0x30, &colour);
+            call(
+                c,
+                HUD_DRAW_SPRITE,
+                &[
+                    this,
+                    texture,
+                    sx(buffer),
+                    sx(buffer + 0x10),
+                    sx(buffer + 0x20),
+                    sx(buffer + 0x30),
+                ],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// `HUD_DrawPipMeter(self, obj, n, x, pos, scale, alpha)`: `n` pips (1 to 5) of the element at
+    /// `obj + 0x240` in a row two units apart, coloured by `n` (red scaled by `alpha`), aligned by
+    /// the element's alignment bytes (no `position`) or centred on `position`. Zero or fewer pips
+    /// draw nothing; more than the five colours the table has halt with a message.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hud_draw_pip_meter(
+        c: &mut Cpu,
+        this: u64,
+        obj: u64,
+        n: u64,
+        x: u64,
+        position: Option<[FpuF32; 2]>,
+        scale: Option<[FpuF32; 2]>,
+        alpha: FpuF32,
+    ) -> R<()> {
+        if (n as i64) <= 0 {
+            return Ok(());
+        }
+        let count = n as u32 as i32;
+        if !(1..=5).contains(&count) {
+            return halt(c, 0x0021_f338, "HUD_DrawPipMeter: more pips than colours");
+        }
+        let element = (obj as u32).wrapping_add(0x240);
+        let start = elem_position_value(c, element);
+        let texture = c.lw(at(this, HUD_SPRITE_TEXTURE));
+        let size = elem_size_value(c, element, texture as u32);
+        let mut scale_of = elem_scale_value(c, element);
+        if let Some(m) = scale {
+            scale_of = [scale_of[0] * m[0], scale_of[1] * m[1]];
+        }
+        let pips = FpuF32::from_i32(count);
+        let gaps = FpuF32::from_i32(count - 1);
+        let gaps = gaps + gaps;
+        let mut p;
+        match position {
+            None => {
+                let dim = [size[0] * pips + gaps, size[1]];
+                let horizontal = c.lb(at(obj, 0x260));
+                let vertical = c.lb(at(obj, 0x261));
+                p = align_elem_position_value(
+                    c, start, dim, scale_of, this, x, horizontal, vertical,
+                )?;
+            }
+            Some(at_centre) => {
+                // The centre minus half the row's size.
+                let row = (size[0] * pips + gaps) * scale_of[0] * HALF;
+                let height = size[1] * scale_of[1] * HALF;
+                p = [at_centre[0] - row, at_centre[1] - height];
+            }
+        }
+        let layer = c.lb(at(obj, 0x262));
+        set_draw_layer(c, layer);
+        let mut colour = read_colour(c, (PIP_COLOURS + 0x20 * (count as u32 - 1)) as u64);
+        colour[0] = colour[0] * alpha;
+        let step = (size[0] + TWO) * scale_of[0];
+        for _ in 0..count {
+            let texture = c.lw(at(this, HUD_SPRITE_TEXTURE));
+            draw_pip(c, this, texture, p, size, scale_of, colour)?;
+            p[0] = p[0] + step;
+        }
+        Ok(())
+    }
+
+    pub fn hud_draw_pip_meter_a(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let position = abi::arg64(c, 4);
+        let position = if position != 0 {
+            let words = load64(c, at(position, 0));
+            Some([FpuF32(words as u32), FpuF32((words >> 32) as u32)])
+        } else {
+            None
+        };
+        let scale = abi::arg64(c, 5);
+        let scale = if scale != 0 {
+            Some(read_pair(c, scale))
+        } else {
+            None
+        };
+        let alpha = abi::farg(c, 0);
+        let result = hud_draw_pip_meter(
+            c,
+            abi::arg64(c, 0),
+            abi::arg64(c, 1),
+            abi::arg64(c, 2),
+            abi::arg64(c, 3),
+            position,
+            scale,
+            alpha,
+        );
+        finish(c, ra, result);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // HUD_DrawFadingText (0x2204a0).
+
+    /// One strip of the box: four vertices (0x30 bytes: `u v 1.0` at `+0`, the colour words at
+    /// `+0x10..+0x1c`, the position `x y 0 1.0` at `+0x20`), the texture rectangle `u0 v0 u1 v1`
+    /// and the corners `x0 y0 x1 y1`.
+    fn draw_strip(c: &mut Cpu, texture_rect: [FpuF32; 4], corners: [FpuF32; 4]) -> R<()> {
+        let [u0, v0, u1, v1] = texture_rect;
+        let [x0, y0, x1, y1] = corners;
+        with_stack(c, 0xc0, |c, buffer| {
+            let vertices = [
+                (u0, v0, x0, y0),
+                (u1, v0, x1, y0),
+                (u0, v1, x0, y1),
+                (u1, v1, x1, y1),
+            ];
+            for (i, (u, v, x, y)) in vertices.into_iter().enumerate() {
+                let vertex = buffer.wrapping_add(0x30 * i as u32);
+                fw_at(c, vertex, u);
+                fw_at(c, vertex.wrapping_add(4), v);
+                fw_at(c, vertex.wrapping_add(8), ONE);
+                for word in [0x10, 0x14, 0x18, 0x1c] {
+                    c.sw(vertex.wrapping_add(word), 0x80);
+                }
+                fw_at(c, vertex.wrapping_add(0x20), x);
+                fw_at(c, vertex.wrapping_add(0x24), y);
+                c.sw(vertex.wrapping_add(0x28), 0);
+                fw_at(c, vertex.wrapping_add(0x2c), ONE);
+            }
+            let ui = gpw(c, GP_UI);
+            vcall(c, ui, UI_VTABLE, UI_STRIP_DRAW_SLOT, &[4, sx(buffer), 0]).map(|_| ())
+        })
+    }
+
+    /// `HUD_DrawFadingText(hud, elems, from_side)`: a text box that slides in while the HUD's fade
+    /// (`+0x194`) rises to 1 (from the bottom of the screen, or from the left when `from_side` is
+    /// nonzero). The box is laid out from its element (`elems + 0x870`), drawn as three strips
+    /// (the sprites at `+0x4e4`), then each line (`+0x19c`, 0x68 apart) left, centre or right
+    /// aligned by the element's horizontal byte: the first line in its own colour with text object
+    /// A, the lit lines (up to `+0x3a8`) and the dimmed ones in theirs with text object B. Both
+    /// text objects' offsets end at (2, 2).
+    pub fn hud_draw_fading_text(c: &mut Cpu, hud: u64, elems: u64, from_side: u64) -> R<()> {
+        let element64 = sx((elems as u32).wrapping_add(FADING_ELEMENT));
+        let element = element64 as u32;
+        // The screen's height gives the scale of one pixel.
+        let ui = gpw(c, GP_UI);
+        let screen = vcall(c, ui, UI_VTABLE, UI_SCREEN_SLOT, &[])?;
+        let screen_height = fl(c, screen, 8);
+        let inverse = ONE.div(screen_height);
+        let position = elem_position_value(c, element);
+        let mut scale = elem_scale_value(c, element);
+        let align_x = c.lb(at(element64, ELEM_ALIGN_H));
+        let row = c.lb(at(element64, ELEM_LAYER));
+        let align_y = c.lb(at(element64, ELEM_ALIGN_V));
+        scale[1] = scale[1] * inverse;
+        let size = [fl(c, hud, HUD_BOX_SIZE), fl(c, hud, HUD_BOX_SIZE + 4)];
+        let size = [size[0], size[1] * inverse];
+        let mut out =
+            align_elem_position_value(c, position, size, [ONE, ONE], hud, 0, align_x, align_y)?;
+
+        // Slide in: `(1 - fade)^2` of the way from the bottom of the screen (510) or from left
+        // of the screen edge.
+        let fade = fl(c, hud, HUD_FADE);
+        if fade.lt(ONE) {
+            let k = ONE - fade;
+            let k = k * k;
+            if from_side == 0 {
+                let y = out[1];
+                let distance = FpuF32(0x43ff_0000) - y;
+                out[1] = y + k * distance;
+            } else {
+                let x = out[0];
+                let distance = x + FpuF32(0x41f0_0000) + size[0];
+                out[0] = x - k * distance;
+            }
+        }
+
+        // The three box pieces, left to right: 42, `width - 56` and 14 wide.
+        let widths = [
+            FpuF32(0x4228_0000),
+            size[0] - FpuF32(0x4260_0000),
+            FpuF32(0x4160_0000),
+        ];
+        let bottom = out[1] + size[1];
+        set_draw_layer(c, row);
+        let mut cursor = out[0];
+        let top = out[1];
+        for (i, width) in widths.into_iter().enumerate() {
+            let next = cursor + width;
+            let sprite = c.lw(at(hud, HUD_BOX_PIECES + 4 * i as u32)) as u32;
+            let texture_rect = [
+                fl(c, sprite as u64, 0x10),
+                fl(c, sprite as u64, 0xc),
+                fl(c, sprite as u64, 0x14),
+                fl(c, sprite as u64, 0x18),
+            ];
+            let image = c.lw(sprite);
+            let ui = gpw(c, GP_UI);
+            let state = rd(c, ui, UI_DRAW_STATE);
+            c.sh(at(state, 0x10), image);
+            draw_strip(c, texture_rect, [cursor, top, next, bottom])?;
+            cursor = next;
+        }
+
+        // The text objects' scales: A at the element's scale, B at `k` times it; both offsets
+        // (0, 0); the lines are drawn two rows above the box's.
+        let k = gp_fl(c, -0x530c);
+        let gap = gp_fl(c, -0x5308);
+        let text_a = object_at(c, hud, HUD_TEXT_A);
+        let width = fl(c, text_a, FONT_BASE_SCALE) * scale[0];
+        let height = fl(c, text_a, FONT_BASE_SCALE + 4) * scale[1];
+        fw(c, text_a, FONT_SCALE, width);
+        fw(c, text_a, FONT_SCALE + 4, height);
+        let scale_b = [scale[0] * k, scale[1] * k];
+        let text_b = object_at(c, hud, HUD_TEXT_B);
+        let width = fl(c, text_b, FONT_BASE_SCALE) * scale_b[0];
+        fw(c, text_b, FONT_SCALE, width);
+        let height = fl(c, text_b, FONT_BASE_SCALE + 4) * scale_b[1];
+        fw(c, text_b, FONT_SCALE + 4, height);
+        let text_a = object_at(c, hud, HUD_TEXT_A);
+        store64(c, at(text_a, FONT_OFFSET), 0);
+        let text_b = object_at(c, hud, HUD_TEXT_B);
+        store64(c, at(text_b, FONT_OFFSET), 0);
+        let lines_row = add32(row, 2);
+        set_draw_layer(c, lines_row);
+        let count = c.lw(at(hud, HUD_LINE_COUNT));
+        out[1] = out[1] + gap;
+        if (count as i64) > 0 {
+            let margin = FpuF32(0x41a0_0000);
+            let mut index: u64 = 0;
+            loop {
+                let offset = LINE_STRIDE.wrapping_mul(index as u32);
+                let text = sx(at(hud, HUD_LINES).wrapping_add(offset));
+                let lit = c.lw(at(hud, HUD_LIT_LINES));
+                let (object, colour_at) = if (lit as i64) < (index as i64) {
+                    (object_at(c, hud, HUD_TEXT_B), COLOUR_DIM)
+                } else if index == 0 {
+                    (object_at(c, hud, HUD_TEXT_A), COLOUR_FIRST)
+                } else {
+                    (object_at(c, hud, HUD_TEXT_B), COLOUR_LIT)
+                };
+                let mut colour = read_colour(c, colour_at as u64);
+                let alpha = fl(c, hud, HUD_ALPHA);
+                colour[0] = colour[0] * alpha;
+                write_colour(c, object, FONT_COLOUR, colour);
+                let width = fl(c, hud, HUD_LINE_WIDTH + offset);
+                let at_x = if (align_x as i64) < 0 {
+                    out[0] + margin
+                } else if (align_x as i64) > 0 {
+                    out[0] - margin - width
+                } else {
+                    out[0] + (size[0] - width) * HALF
+                };
+                c.f[12] = at_x.0;
+                c.f[13] = out[1].0;
+                call(c, FONT_DRAW_TEXT, &[object, text])?;
+                // The next line: down by its height in screen units.
+                let height = fl(c, hud, HUD_LINE_HEIGHT + offset) * inverse;
+                out[1] = out[1] + height;
+                index += 1;
+                let count = c.lw(at(hud, HUD_LINE_COUNT));
+                if (index as i64) >= (count as i64) {
+                    break;
+                }
+            }
+        }
+        // Both text objects' offsets back to (2, 2).
+        let both = 0x4000_0000_4000_0000u64;
+        let text_a = object_at(c, hud, HUD_TEXT_A);
+        store64(c, at(text_a, FONT_OFFSET), both);
+        let text_b = object_at(c, hud, HUD_TEXT_B);
+        store64(c, at(text_b, FONT_OFFSET), both);
+        Ok(())
+    }
+
+    /// The text object (a font) in the HUD word at `field`.
+    fn object_at(c: &mut Cpu, hud: u64, field: u32) -> u64 {
+        rd(c, hud, field)
+    }
+
+    pub fn hud_draw_fading_text_a(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let result = hud_draw_fading_text(c, abi::arg64(c, 0), abi::arg64(c, 1), abi::arg64(c, 2));
+        finish(c, ra, result);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // HUD_DrawOptionIconText (0x220ad0).
+
+    /// `HUD_DrawOptionIconText(self, data, progress)`: the cutscene "skip" message, faded in and
+    /// out by `progress` (0 to 1). The element (`data + 0xad4`) gives position, scale and colour;
+    /// while a script plays and the option interface does not say mode 2 it shrinks to 0.75 and
+    /// moves up 60 units. The colour's first lane follows a tent of `progress`; the text goes
+    /// through `HUD_DrawIconText` with the font's shadow offset set to (2, 2) and the draw state's
+    /// row set from the data.
+    pub fn hud_draw_option_icon_text(c: &mut Cpu, this: u64, data: u64, progress: FpuF32) -> R<()> {
+        let element = (data as u32).wrapping_add(0xad4);
+        let mut position = elem_position_value(c, element);
+        let mut scale = elem_scale_value(c, element);
+        let interface = call(c, BE_GET_INSTANCE, &[])?;
+        call(c, BE_GET_INTERFACE, &[interface, 4])?;
+        // While a script plays the message moves out of the way, unless the option interface's
+        // first word has the mode 2 in bits 20..21.
+        let player = gpw(c, GP_SCRIPT_PLAYER);
+        let playing = rd(c, player, SCRIPT_PLAYING) as u32 != 0;
+        let mode = c.lw(OPTIONS) as u32;
+        if playing && mode & 0x30_0000 != 0x20_0000 {
+            scale[1] = scale[1] * FpuF32(0x3f40_0000);
+            position[1] = position[1] - FpuF32(0x4270_0000);
+        }
+        let mut colour = elem_colour_value(c, element);
+        colour[0] = if progress.le(HALF) {
+            colour[0] * (progress + progress)
+        } else {
+            let rest = ONE - progress;
+            colour[0] * (rest + rest)
+        };
+        let font = rd(c, this, 0xb50);
+        store64(c, at(font, FONT_OFFSET), 0x4000_0000_4000_0000);
+        let layer = c.lb(at(data, 0xaf6));
+        set_draw_layer(c, layer);
+        let align_x = c.lb(at(data, 0xaf4));
+        let align_y = c.lb(at(data, 0xaf5));
+        with_stack(c, 0x40, |c, buffer| {
+            put_floats(c, buffer, &position);
+            put_floats(c, buffer + 0x10, &scale);
+            put_floats(c, buffer + 0x20, &colour);
+            call(
+                c,
+                HUD_DRAW_ICON_TEXT,
+                &[
+                    sx(at(this, 0xb48)),
+                    sx(buffer),
+                    sx(buffer + 0x10),
+                    sx(buffer + 0x20),
+                    align_x,
+                    align_y,
+                ],
+            )
+            .map(|_| ())
+        })
+    }
+
+    pub fn hud_draw_option_icon_text_a(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let progress = abi::farg(c, 0);
+        let result = hud_draw_option_icon_text(c, abi::arg64(c, 0), abi::arg64(c, 1), progress);
+        finish(c, ra, result);
+    }
+}
+
+/// The entries the orchestrator installs (each has a boundary test below).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x0018_8800, options_init_a, "cFEStateOptions_Init"),
     (
@@ -2128,6 +3118,32 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001e_94e0, hud_set_icon_text_a, "HUD_SetIconText"),
     (0x001e_9540, hud_set_icon_text_w_a, "HUD_SetIconTextW"),
     (0x001f_1338, hud_draw_rect_a, "HUD_DrawRect"),
+    (
+        0x001f_1b30,
+        hud_draw::hud_draw_text_elem_a,
+        "HUD_DrawTextElem",
+    ),
+    (
+        0x001f_16c0,
+        hud_draw::hud_draw_time_elem_a,
+        "HUD_DrawTimeElem",
+    ),
+    (0x001f_1840, hud_draw::hud_draw_time_a, "HUD_DrawTime"),
+    (
+        0x0021_f338,
+        hud_draw::hud_draw_pip_meter_a,
+        "HUD_DrawPipMeter",
+    ),
+    (
+        0x0022_04a0,
+        hud_draw::hud_draw_fading_text_a,
+        "HUD_DrawFadingText",
+    ),
+    (
+        0x0022_0ad0,
+        hud_draw::hud_draw_option_icon_text_a,
+        "HUD_DrawOptionIconText",
+    ),
     (
         0x001f_bbd8,
         ov_screen_race_pre_on_activate_a,
@@ -2355,6 +3371,32 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (0x001e_94e0, hud_set_icon_text_a, "HUD_SetIconText"),
     (0x001e_9540, hud_set_icon_text_w_a, "HUD_SetIconTextW"),
     (0x001f_1338, hud_draw_rect_a, "HUD_DrawRect"),
+    (
+        0x001f_1b30,
+        hud_draw::hud_draw_text_elem_a,
+        "HUD_DrawTextElem",
+    ),
+    (
+        0x001f_16c0,
+        hud_draw::hud_draw_time_elem_a,
+        "HUD_DrawTimeElem",
+    ),
+    (0x001f_1840, hud_draw::hud_draw_time_a, "HUD_DrawTime"),
+    (
+        0x0021_f338,
+        hud_draw::hud_draw_pip_meter_a,
+        "HUD_DrawPipMeter",
+    ),
+    (
+        0x0022_04a0,
+        hud_draw::hud_draw_fading_text_a,
+        "HUD_DrawFadingText",
+    ),
+    (
+        0x0022_0ad0,
+        hud_draw::hud_draw_option_icon_text_a,
+        "HUD_DrawOptionIconText",
+    ),
 ];
 
 // --- Boundary tests: each candidate against its generated twin ---------------------------------
@@ -3806,4 +4848,705 @@ mod tests {
         hud_draw_rect_a,
         96
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Boundary tests of `hud_draw` (n45 list H2): each typed function against the generated body.
+//
+// The old side folds the getters, the measure, `sprintf` and `strlen` (their real bodies run,
+// unrecorded; the typed side calls their owned cores) and runs `HUD_AlignElemPos` and `HUD_DrawTime`
+// for real (their own entries are dropped: the typed side reaches the same helper calls through
+// the cores). The draws, the Font varargs call, the sprite/strip/icon draws, the BE calls and
+// the alignment helpers answer deterministically; their arguments and the bytes they read through
+// pointers are journalled into fixture RAM (a stack pointer as a marker). Fixtures live in
+// `0x01a8_0000..0x01a9_0000`.
+
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod hud_draw_tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use std::ptr::addr_of_mut;
+
+    const R: u32 = 0x01a8_0000;
+    const GATE: u32 = R + 0xf000;
+    const MAGIC: u32 = 0x4e45_4832;
+    const COUNT: u32 = GATE + 0x10;
+    const UNWIND_AT: u32 = GATE + 0x14;
+    const SPRINTF_FLAG: u32 = GATE + 0x18;
+    const SEED: u32 = GATE + 0x1c;
+    const JOURNAL: u32 = R + 0x9000;
+    const MAX_CALLS: u32 = 48;
+
+    const HUD: u32 = R + 0x1000;
+    const FONT_A: u32 = R + 0x2000;
+    const FONT_B: u32 = R + 0x2100;
+    const GLYPHS: u32 = R + 0x2200;
+    const ELEMS: u32 = R + 0x3000;
+    const OBJ: u32 = R + 0x4000;
+    const DATA2: u32 = R + 0x5000;
+    const SPR: u32 = R + 0x6000;
+    const UI: u32 = R + 0x6200;
+    const VT: u32 = R + 0x7400;
+    const RSTATE: u32 = R + 0x7800;
+    const SCREEN: u32 = R + 0x7900;
+    const TEXT: u32 = R + 0x7a00;
+    const SEP: u32 = R + 0x7a80;
+    const VEC_POS: u32 = R + 0x7b00;
+    const VEC_SCALE: u32 = R + 0x7b10;
+    const VEC_OFF: u32 = R + 0x7b20;
+    const VEC_COL: u32 = R + 0x7b30;
+    const RECT: u32 = R + 0x7b50;
+    const SCRIPT: u32 = R + 0x7c00;
+    const VIRT_SCREEN: u32 = fakes::FAKE + 0x10;
+    const VIRT_STRIP: u32 = fakes::FAKE + 0x20;
+
+    const TEXT_ELEM: u32 = 0x001f_1b30;
+    const TIME_ELEM: u32 = 0x001f_16c0;
+    const TIME: u32 = 0x001f_1840;
+    const PIP: u32 = 0x0021_f338;
+    const FADING: u32 = 0x0022_04a0;
+    const OPTION: u32 = 0x0022_0ad0;
+
+    fn uf(r: &mut difftest::Rng, lo: f32, hi: f32) -> u32 {
+        (lo + (r.next_u32() as f32 / u32::MAX as f32) * (hi - lo)).to_bits()
+    }
+
+    fn sel<T: Copy>(seed: u32, k: u32, options: &[T]) -> T {
+        options[(fakes::mix((seed as u64) << 8 | k as u64) % options.len() as u64) as usize]
+    }
+
+    /// A pointer as a whole register: canonical, or with a noncanonical upper word.
+    fn wide(pointer: u32, seed: u32, k: u32) -> u64 {
+        match sel(seed, k, &[0u32, 1, 2]) {
+            0 => pointer as u64,
+            1 => 0x1234_5678_0000_0000 | pointer as u64,
+            _ => 0xffff_ffff_0000_0000 | pointer as u64,
+        }
+    }
+
+    fn jw(c: &mut Cpu, n: u32, i: u32, value: u32) {
+        c.bus.write32(JOURNAL + 0x200 * n + 4 * i, value);
+    }
+
+    fn marker(pointer: u64) -> u32 {
+        if (difftest::SP - 0x4000..difftest::SP).contains(&(pointer as u32)) {
+            0x5a5a_0000
+        } else {
+            pointer as u32
+        }
+    }
+
+    fn jwords(c: &mut Cpu, n: u32, first: u32, base: u64, words: u32) {
+        for k in 0..words {
+            let word = c.bus.read32((base as u32).wrapping_add(4 * k));
+            jw(c, n, first + k, word);
+        }
+    }
+
+    fn text_words(c: &mut Cpu, pointer: u64) -> [u32; 8] {
+        let mut words = [0u32; 8];
+        for i in 0..31u32 {
+            let byte = c.bus.read8((pointer as u32).wrapping_add(i)) as u32;
+            if byte == 0 {
+                break;
+            }
+            words[(i / 4) as usize] |= byte << (8 * (i % 4));
+        }
+        words
+    }
+
+    /// What the callee of `target` was handed through its pointers (journalled into RAM).
+    fn journal(c: &mut Cpu, target: u32, n: u32) {
+        let regs = [
+            c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0],
+        ];
+        let [a0, a1, a2, a3, t0, t1] = regs;
+        let layer = c.bus.read32(RSTATE + 8);
+        let texture = c.bus.read32(RSTATE + 0x10);
+        match target {
+            0x0039_1cb0 | 0x001d_c990 => {
+                for k in 0..12u32 {
+                    let word = c.bus.read32((a0 as u32).wrapping_add(0x28 + 4 * k));
+                    jw(c, n, k, word);
+                }
+                jw(c, n, 12, layer);
+                for (i, word) in text_words(c, a1).into_iter().enumerate() {
+                    jw(c, n, 13 + i as u32, word);
+                }
+                jw(c, n, 21, marker(a1));
+                // Only the varargs call takes `a2` (the draw-text call leaves residue there).
+                if target == 0x001d_c990 {
+                    jw(c, n, 22, a2 as u32);
+                    jw(c, n, 23, (a2 >> 32) as u32);
+                }
+            }
+            0x001f_1190 => {
+                jwords(c, n, 0, a2, 2);
+                jwords(c, n, 2, a3, 2);
+                jwords(c, n, 4, t0, 2);
+                jwords(c, n, 6, t1, 4);
+                jw(c, n, 10, marker(a2));
+                jw(c, n, 11, marker(t1));
+                jw(c, n, 12, layer);
+                jw(c, n, 13, texture);
+            }
+            0x001e_95a0 => {
+                jwords(c, n, 0, a1, 2);
+                jwords(c, n, 2, a2, 2);
+                jwords(c, n, 4, a3, 4);
+                jw(c, n, 8, marker(a1));
+                jw(c, n, 9, t0 as u32);
+                jw(c, n, 10, t1 as u32);
+                jw(c, n, 11, layer);
+                jw(c, n, 12, texture);
+            }
+            VIRT_STRIP => {
+                jw(c, n, 0, a1 as u32);
+                jw(c, n, 1, marker(a2));
+                for i in 0..4u32 {
+                    for w in 0..12u32 {
+                        let word = c.bus.read32((a2 as u32).wrapping_add(0x30 * i + 4 * w));
+                        jw(c, n, 2 + 12 * i + w, word);
+                    }
+                }
+                jw(c, n, 60, layer);
+                jw(c, n, 61, texture);
+            }
+            _ => {}
+        }
+    }
+
+    fn fake(c: &mut Cpu, target: u32) {
+        let n = c.bus.read32(COUNT);
+        assert!(n < MAX_CALLS, "unbounded fixture");
+        c.bus.write32(COUNT, n + 1);
+        journal(c, target, n);
+        // The alignment helpers answer a coordinate that depends on their arguments (the
+        // vertical one has no `a2`).
+        if target == 0x0021_e750 || target == 0x0021_e7a8 {
+            let h = fakes::mix(
+                c.f[12] as u64
+                    ^ (c.f[13] as u64) << 32
+                    ^ (c.f[14] as u64).rotate_left(11)
+                    ^ c.g[A0][0]
+                    ^ c.g[A1][0].rotate_left(7)
+                    ^ if target == 0x0021_e750 {
+                        c.g[A2][0].rotate_left(13)
+                    } else {
+                        0
+                    },
+            );
+            c.f[0] = (((h % 2001) as i32 - 1000) as f32).to_bits();
+        }
+        fakes::fake_call(c, target);
+        if target == VIRT_SCREEN {
+            c.g[V0][0] = SCREEN as u64;
+        }
+        if n == c.bus.read32(UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    fn miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    macro_rules! draw_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back($c, fakes::prev_cell($name), ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn install_fakes() {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(
+                        fakes::hook(
+                            addr_of_mut!(ee::$shard::$slot),
+                            $name,
+                            fakes::prev_cell($name),
+                        );
+                    )*
+                });
+            }
+        };
+    }
+
+    draw_fakes! {
+        hk_be_get s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| fake(c, 0x0014_dc80);
+        hk_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| fake(c, 0x0014_dd58);
+        hk_draw_text s12 OVERRIDE_00391CB0 f_00391cb0__generated |c| fake(c, 0x0039_1cb0);
+        hk_varargs s04 OVERRIDE_001DC990 f_001dc990__generated |c| fake(c, 0x001d_c990);
+        hk_sprite s04 OVERRIDE_001F1190 f_001f1190__generated |c| fake(c, 0x001f_1190);
+        hk_icon_text s04 OVERRIDE_001E95A0 f_001e95a0__generated |c| fake(c, 0x001e_95a0);
+        hk_align_x s05 OVERRIDE_0021E750 f_0021e750__generated |c| fake(c, 0x0021_e750);
+        hk_align_y s05 OVERRIDE_0021E7A8 f_0021e7a8__generated |c| fake(c, 0x0021_e7a8);
+        hk_colour s04 OVERRIDE_001E91A8 f_001e91a8__generated |c| fakes::fold(c, ee::s04::f_001e91a8__generated);
+        hk_position s04 OVERRIDE_001E91F8 f_001e91f8__generated |c| fakes::fold(c, ee::s04::f_001e91f8__generated);
+        hk_size s04 OVERRIDE_001E9220 f_001e9220__generated |c| fakes::fold(c, ee::s04::f_001e9220__generated);
+        hk_scale s04 OVERRIDE_001E9290 f_001e9290__generated |c| fakes::fold(c, ee::s04::f_001e9290__generated);
+        hk_measure s12 OVERRIDE_00391FB0 f_00391fb0__generated |c| fakes::fold(c, ee::s12::f_00391fb0__generated);
+        hk_align s04 OVERRIDE_001F10F8 f_001f10f8__generated |c| ee::s04::f_001f10f8__generated(c);
+        hk_time s04 OVERRIDE_001F1840 f_001f1840__generated |c| ee::s04::f_001f1840__generated(c);
+        hk_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
+            // `sprintf` calls `strlen` inside: that one runs plain, inside this fold.
+            c.bus.write32(SPRINTF_FLAG, 1);
+            fakes::fold(c, ee::s15::f_00417828__generated);
+            c.bus.write32(SPRINTF_FLAG, 0);
+        };
+        hk_strlen s15 OVERRIDE_00416810 f_00416810__generated |c| {
+            if c.bus.read32(SPRINTF_FLAG) != 0 {
+                ee::s15::f_00416810__generated(c)
+            } else {
+                fakes::fold(c, ee::s15::f_00416810__generated)
+            }
+        };
+    }
+
+    fn element(c: &mut Cpu, r: &mut difftest::Rng, address: u32, seed: u32, k: u32) {
+        c.bus.write16(address, (r.next_u32() % 640) as u16);
+        c.bus.write16(address + 2, (r.next_u32() % 448) as u16);
+        for side in 0..2u32 {
+            let size = if sel(seed, 100 + k * 2 + side, &[0u32, 1, 2, 3]) == 0 {
+                0xffff
+            } else {
+                (8 + r.next_u32() % 100) as u16
+            };
+            c.bus.write16(address + 4 + 2 * side, size);
+        }
+        for side in 0..2u32 {
+            let v = uf(r, 0.2, 3.0);
+            c.bus.write32(address + 8 + 4 * side, v);
+        }
+        for lane in 0..4u32 {
+            let v = uf(r, 0.0, 1.0);
+            c.bus.write32(address + 0x10 + 4 * lane, v);
+        }
+        for (byte, field) in [0x20u32, 0x21].into_iter().enumerate() {
+            let v = sel(seed, 120 + k * 2 + byte as u32, &[0u8, 1, 2, 0xff]);
+            c.bus.write8(address + field, v);
+        }
+        c.bus.write8(address + 0x22, (r.next_u32() % 20) as u8);
+    }
+
+    fn junk(c: &mut Cpu, r: &mut difftest::Rng, base: u32, bytes: u32) {
+        for offset in (0..bytes).step_by(4) {
+            c.bus.write32(base + offset, r.next_u32());
+        }
+    }
+
+    fn put_text(c: &mut Cpu, address: u32, text: &str) {
+        for (i, byte) in text.bytes().enumerate() {
+            c.bus.write8(address + i as u32, byte);
+        }
+        c.bus.write8(address + text.len() as u32, 0);
+    }
+
+    const WORDS: [&str; 5] = ["Hello", "AB CD EF", "1:11", "WIPEOUT!", "x"];
+
+    fn world(c: &mut Cpu, seed: u32, r: &mut difftest::Rng) {
+        junk(c, r, HUD, 0xc00);
+        junk(c, r, ELEMS, 0x900);
+        junk(c, r, OBJ, 0x300);
+        junk(c, r, DATA2, 0xb00);
+        // Fonts and the glyph table the real measure walks.
+        for k in 0..95u32 {
+            let glyph = GLYPHS + 12 * k;
+            let h = fakes::mix((seed as u64) << 16 | k as u64);
+            c.bus.write16(glyph, 0x20 + k as u16);
+            c.bus.write8(glyph + 2, 3 + (h & 7) as u8);
+            c.bus.write8(glyph + 3, 4 + (h >> 4 & 7) as u8);
+            c.bus.write8(glyph + 8, 4 + (h >> 8 & 7) as u8);
+            c.bus.write8(glyph + 9, (h >> 12 & 3) as u8);
+            c.bus
+                .write8(glyph + 10, ((h >> 16 & 3) as u8).wrapping_sub(1));
+        }
+        for font in [FONT_A, FONT_B] {
+            junk(c, r, font, 0x100);
+            for (field, v) in [
+                (0u32, 95u32),
+                (4, GLYPHS),
+                (8, GLYPHS + 12),
+                (0xc, 0x20),
+                (0x10, 0x7e),
+            ] {
+                c.bus.write32(font + field, v);
+            }
+            c.bus.write32(font + 0x14, 1 + r.next_u32() % 4);
+            for field in (0x18..0x30).step_by(4) {
+                let v = uf(r, 0.0, 3.0);
+                c.bus.write32(font + field, v);
+            }
+            for lane in 0..2u32 {
+                let v = uf(r, 0.5, 3.0);
+                c.bus.write32(font + 0x30 + 4 * lane, v);
+            }
+        }
+        // The HUD.
+        for (field, lo, hi) in [
+            (0x16cu32, 2.0f32, 12.0f32),
+            (0x170, 4.0, 16.0),
+            (0x174, 4.0, 12.0),
+            (0x178, 2.0, 8.0),
+            (0x198, 0.0, 1.0),
+            (0x3ac, 80.0, 300.0),
+            (0x3b0, 20.0, 120.0),
+        ] {
+            let v = uf(r, lo, hi);
+            c.bus.write32(HUD + field, v);
+        }
+        let fade = sel(seed, 1, &[0.0f32, 0.3, 0.7, 1.0, 1.5, 0.99]);
+        c.bus.write32(HUD + 0x194, fade.to_bits());
+        let lines = sel(seed, 2, &[0u32, 1, 2, 3, 5, 4]);
+        c.bus.write32(HUD + 0x3a4, lines);
+        c.bus
+            .write32(HUD + 0x3a8, sel(seed, 3, &[0xffff_ffffu32, 0, 1, 2, 4, 10]));
+        for i in 0..5u32 {
+            let line = HUD + 0x19c + 0x68 * i;
+            put_text(c, line, WORDS[((seed + i) % 5) as usize]);
+            let width = uf(r, 5.0, 200.0);
+            let height = uf(r, 8.0, 30.0);
+            c.bus.write32(HUD + 0x1fc + 0x68 * i, width);
+            c.bus.write32(HUD + 0x200 + 0x68 * i, height);
+        }
+        c.bus.write32(HUD + 0x428, FONT_B);
+        c.bus.write32(HUD + 0x42c, FONT_A);
+        c.bus.write32(HUD + 0x430, SEP);
+        c.bus.write32(HUD + 0x4a0, SPR);
+        c.bus.write32(HUD + 0xb50, FONT_B);
+        put_text(c, SEP, ":");
+        put_text(c, TEXT, WORDS[(seed % 5) as usize]);
+        // Sprites.
+        for k in 0..3u32 {
+            let sprite = SPR + 0x40 * k;
+            c.bus.write32(HUD + 0x4e4 + 4 * k, sprite);
+            c.bus.write32(sprite, r.next_u32());
+            for lane in 0..2u32 {
+                let v = uf(r, 8.0, 64.0);
+                c.bus.write32(sprite + 4 + 4 * lane, v);
+            }
+            for field in [0xcu32, 0x10, 0x14, 0x18] {
+                let v = uf(r, 0.0, 1.0);
+                c.bus.write32(sprite + field, v);
+            }
+        }
+        // Elements: the table entries, the fading text's, the pip's and the option text's.
+        for k in 0..4u32 {
+            element(c, r, ELEMS + 0x24 * k, seed, k);
+        }
+        element(c, r, ELEMS + 0x870, seed, 4);
+        element(c, r, OBJ + 0x240, seed, 5);
+        element(c, r, DATA2 + 0xad4, seed, 6);
+        // The UI object: render state, graphics vtable (strip draw and screen slots), screen.
+        c.bus.write32(difftest::GAME_GP.wrapping_sub(0x854), UI);
+        c.bus.write32(UI + 0xe84, RSTATE);
+        c.bus.write32(RSTATE + 8, r.next_u32());
+        c.bus.write32(RSTATE + 0x10, r.next_u32());
+        c.bus.write32(UI + 0x10d8, VT);
+        for slot in [0x150u32, 0x238] {
+            let delta = sel(seed, slot, &[0u16, 4, 0x10, 0xfffc]);
+            c.bus.write16(VT + slot, delta);
+            c.bus.write16(VT + slot + 2, 0);
+            let target = if slot == 0x150 {
+                VIRT_SCREEN
+            } else {
+                VIRT_STRIP
+            };
+            c.bus.write32(VT + slot + 4, target);
+        }
+        let height = uf(r, 200.0, 520.0);
+        c.bus.write32(SCREEN + 8, height);
+        // Globals: the two floats of the lines, the script player and the options word.
+        let k = uf(r, 0.5, 1.5);
+        let gap = uf(r, -5.0, 20.0);
+        c.bus.write32(difftest::GAME_GP.wrapping_sub(0x530c), k);
+        c.bus.write32(difftest::GAME_GP.wrapping_sub(0x5308), gap);
+        c.bus.write32(difftest::GAME_GP.wrapping_sub(0x84c), SCRIPT);
+        c.bus.write32(SCRIPT + 0x504, sel(seed, 4, &[0u32, 1, 7]));
+        let options = r.next_u32();
+        c.bus.write32(0x0053_5610, options);
+        // The vectors the callers pass by address.
+        for (vector, lo, hi, lanes) in [
+            (VEC_POS, -50.0f32, 700.0f32, 2u32),
+            (VEC_SCALE, 0.3, 3.0, 2),
+            (VEC_OFF, -20.0, 20.0, 2),
+            (VEC_COL, 0.0, 1.0, 4),
+        ] {
+            for lane in 0..lanes {
+                let v = uf(r, lo, hi);
+                c.bus.write32(vector + 4 * lane, v);
+            }
+        }
+        junk(c, r, RECT, 0x10);
+    }
+
+    fn set_arg(c: &mut Cpu, index: usize, value: u64) {
+        c.g[[A0, A1, A2, A3, T0, T1, T2, T3][index]][0] = value;
+    }
+
+    fn stack_arg(c: &mut Cpu, slot: u32, value: u32) {
+        c.bus.write32(difftest::SP + 8 * slot, value);
+    }
+
+    fn optional(seed: u32, k: u32, address: u32) -> u64 {
+        if sel(seed, k, &[0u32, 1, 1]) == 0 {
+            0
+        } else {
+            address as u64
+        }
+    }
+
+    fn group(seed: u32, k: u32) -> u64 {
+        sel(
+            seed,
+            k,
+            &[
+                0u64,
+                5,
+                7,
+                11,
+                19,
+                59,
+                99,
+                100,
+                123,
+                999,
+                0xffff_ffff_ffff_fffc,
+                0x1_0000_0003,
+            ],
+        )
+    }
+
+    fn setup(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = fakes::machine(c, seed, 0x4e45_4832_0000_0000 ^ entry as u64, 0);
+        difftest::elf_image(c);
+        install_fakes();
+        c.hooks.miss = miss;
+        c.bus.write32(GATE, MAGIC);
+        c.pc = entry;
+        c.bus.write32(COUNT, 0);
+        c.bus.write32(SEED, seed);
+        c.bus.write32(SPRINTF_FLAG, 0);
+        c.bus.write32(
+            UNWIND_AT,
+            if seed % 4 != 3 {
+                u32::MAX
+            } else {
+                (seed / 4) % 12
+            },
+        );
+        // Zero the stack window: words neither side writes read the same.
+        for k in (0..0x4000u32).step_by(4) {
+            c.bus.write32(difftest::SP - 0x4000 + k, 0);
+        }
+        world(c, seed, &mut r);
+        let font = if seed & 1 == 0 { FONT_A } else { FONT_B };
+        match entry {
+            TEXT_ELEM => {
+                set_arg(c, 0, wide(HUD, seed, 10));
+                set_arg(c, 1, wide(font, seed, 11));
+                set_arg(c, 2, wide(ELEMS, seed, 12));
+                set_arg(c, 3, sel(seed, 13, &[0u64, 1, 2, 3, 0x1_0000_0002]));
+                set_arg(c, 4, wide(TEXT, seed, 14));
+                set_arg(c, 5, sel(seed, 15, &[0u64, 1, 2, 3, 0x1_0000_0001]));
+                set_arg(c, 6, optional(seed, 16, VEC_SCALE));
+                set_arg(c, 7, optional(seed, 17, VEC_OFF));
+                stack_arg(c, 0, optional(seed, 18, VEC_COL) as u32);
+                stack_arg(c, 1, optional(seed, 19, RECT) as u32);
+                let align = sel(seed, 20, &[0x7fu32, 0x7f, 0, 1, 2, 0xffff_ffff, 0x17f]);
+                let flags = sel(seed, 21, &[0x7fu32, 0x7f, 0, 1, 2, 0xffff_ffff, 0x17f]);
+                stack_arg(c, 2, align);
+                stack_arg(c, 3, flags);
+            }
+            TIME | TIME_ELEM => {
+                set_arg(
+                    c,
+                    0,
+                    if entry == TIME_ELEM {
+                        wide(HUD, seed, 10)
+                    } else {
+                        HUD as u64
+                    },
+                );
+                for k in 0..3 {
+                    set_arg(c, 1 + k, group(seed, 30 + k as u32));
+                }
+                set_arg(c, 4, group(seed, 33));
+                let flags = sel(seed, 34, &[0u64, 1, 2, 3, 4, 5, 6, 7, 0x1_0000_0003]);
+                set_arg(c, 5, flags);
+                if entry == TIME {
+                    set_arg(c, 6, VEC_POS as u64);
+                    set_arg(c, 7, VEC_SCALE as u64);
+                    stack_arg(c, 0, VEC_COL);
+                    stack_arg(c, 1, sel(seed, 35, &[0u32, 1, 2, 0x7f, 0xffff_ffff]));
+                    stack_arg(c, 2, sel(seed, 36, &[0u32, 1, 2, 0x7f, 0xffff_ffff]));
+                    stack_arg(c, 3, sel(seed, 37, &[0u32, 1, 3]));
+                } else {
+                    set_arg(c, 6, wide(ELEMS, seed, 12));
+                    set_arg(c, 7, sel(seed, 13, &[0u64, 1, 2, 3, 0x1_0000_0002]));
+                    stack_arg(c, 0, sel(seed, 37, &[0u32, 1, 3, 0x7f]));
+                    stack_arg(c, 1, optional(seed, 16, VEC_SCALE) as u32);
+                    stack_arg(c, 2, optional(seed, 17, VEC_OFF) as u32);
+                    stack_arg(c, 3, optional(seed, 18, VEC_COL) as u32);
+                }
+            }
+            PIP => {
+                set_arg(c, 0, HUD as u64);
+                set_arg(c, 1, OBJ as u64);
+                set_arg(
+                    c,
+                    2,
+                    sel(
+                        seed,
+                        40,
+                        &[
+                            0u64,
+                            0xffff_ffff_ffff_ffff,
+                            1,
+                            2,
+                            3,
+                            4,
+                            5,
+                            3,
+                            5,
+                            0xffff_ffff_ffff_fffd,
+                        ],
+                    ),
+                );
+                set_arg(c, 3, sel(seed, 41, &[0u64, 1, 2, 3]));
+                set_arg(c, 4, optional(seed, 42, VEC_POS));
+                set_arg(c, 5, optional(seed, 43, VEC_SCALE));
+                c.f[12] = sel(seed, 44, &[0.0f32, 0.5, 1.0, 1.5, -0.25]).to_bits();
+            }
+            FADING => {
+                set_arg(c, 0, HUD as u64);
+                set_arg(c, 1, ELEMS as u64);
+                set_arg(
+                    c,
+                    2,
+                    sel(seed, 50, &[0u64, 1, 0x1_0000_0000, 0xffff_ffff_ffff_ffff]),
+                );
+            }
+            _ => {
+                set_arg(c, 0, HUD as u64);
+                set_arg(c, 1, DATA2 as u64);
+                c.f[12] = sel(seed, 60, &[0.0f32, 0.25, 0.5, 0.75, 1.0, -0.2, 1.3]).to_bits();
+            }
+        }
+    }
+
+    fn map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            // The old body's helpers that ran for real: their own entries are not compared (the
+            // typed side calls the cores, which reach the same helper calls).
+            0x001f_10f8 | TIME => fakes::Map::Drop(0),
+            0x0039_1cb0 | 0x001d_c990 | 0x0021_e750 | 0x0021_e7a8 => fakes::Map::Keep,
+            // Callees that take no floats: the `f12`/`f13` residue is not an argument.
+            _ => fakes::Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0]),
+        }
+    }
+
+    fn run(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32) {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| setup(c, seed, entry),
+            map,
+            &[],
+        );
+    }
+
+    /// `HUD_DrawTextElem`: the element's or a given colour, scale times a given factor, offset
+    /// null and non-null, the rectangle null and non-null, alignment overrides `0x7f` (the
+    /// element's byte), 0, 1, 2, -1 and `0x17f` (passed on whole), flags the same, element
+    /// indexes 0..3 (and a noncanonical upper word), noncanonical `hud`/`font`/`defs`/`text`/`x`,
+    /// two fonts, a callee unwound after call 0..11. Not reproduced: the pointer vectors are read
+    /// at the start instead of at the old body's points (nothing writes them in between).
+    #[test]
+    fn hud_draw_text_elem_boundary() {
+        run(
+            TEXT_ELEM,
+            ee::s04::f_001f1b30__generated,
+            hud_draw::hud_draw_text_elem_a,
+            160,
+        );
+    }
+
+    /// `HUD_DrawTimeElem`: the element's or a given colour, the scale factor and the offset null
+    /// and non-null, the sign flags 0..7 and a noncanonical upper word, three digit groups from
+    /// 0 to 999 and negative, the fraction. The old `HUD_DrawTime` runs for real (its entry is
+    /// dropped); the typed side calls the core.
+    #[test]
+    fn hud_draw_time_elem_boundary() {
+        run(
+            TIME_ELEM,
+            ee::s04::f_001f16c0__generated,
+            hud_draw::hud_draw_time_elem_a,
+            160,
+        );
+    }
+
+    /// `HUD_DrawTime`: three or four groups (the fraction flag), no sign, `+` and `-`, groups with
+    /// leading ones (the narrow-one shift per `1` of the first two characters), the alignment
+    /// bytes, noncanonical flags and groups.
+    #[test]
+    fn hud_draw_time_boundary() {
+        run(
+            TIME,
+            ee::s04::f_001f1840__generated,
+            hud_draw::hud_draw_time_a,
+            160,
+        );
+    }
+
+    /// `HUD_DrawPipMeter`: no pips (zero and negative), one to five pips, the position null (the
+    /// element's alignment) and non-null (centred), the scale null and non-null, alpha 0..1.5
+    /// and negative. Not reproduced: more than five pips halt (the old body read stack garbage).
+    #[test]
+    fn hud_draw_pip_meter_boundary() {
+        run(
+            PIP,
+            ee::s05::f_0021f338__generated,
+            hud_draw::hud_draw_pip_meter_a,
+            160,
+        );
+    }
+
+    /// `HUD_DrawFadingText`: fade below and at 1 (the slide from the bottom, from the side),
+    /// `from_side` 0, 1, a nonzero upper word only and -1, zero to five lines with the lit count
+    /// below, at and above the line index (the three colours), alignment bytes 0, 1, 2 and -1
+    /// (centre, left, right of the lines), the three strips and both text objects. Not
+    /// reproduced: the old body's dead first `HUD_GetElemColor` call and the strip vertices'
+    /// never-written `+0xc` word (zero in both fixtures).
+    #[test]
+    fn hud_draw_fading_text_boundary() {
+        run(
+            FADING,
+            ee::s05::f_002204a0__generated,
+            hud_draw::hud_draw_fading_text_a,
+            160,
+        );
+    }
+
+    /// `HUD_DrawOptionIconText`: progress below, at and above 0.5 and outside 0..1, the script
+    /// playing or not with the options word's mode bits random (the shrink and shift taken or
+    /// not). Not reproduced: the old body's 0x288-byte copy of the options block.
+    #[test]
+    fn hud_draw_option_icon_text_boundary() {
+        run(
+            OPTION,
+            ee::s05::f_00220ad0__generated,
+            hud_draw::hud_draw_option_icon_text_a,
+            160,
+        );
+    }
 }
