@@ -28,6 +28,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,14 +120,15 @@ const GP_VIEW_RESET_FLOAT: i32 = -0x4788;
 const GP_SCRIPT_DB: i32 = 0x3f8;
 /// World to race, race to the rider array (`+0x84` both).
 const WORLD_RACE: u32 = 0x84;
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x84;
 /// A rider: the script object (`+0xa0`), the cleanup argument (`+0xa8`), the controller (`+0xac`);
 /// the controller's attached flag (`+0x18`); the rider's position (`+0x20`, 16 bytes).
+#[cfg(test)]
 const RIDER_SCRIPT_OBJ: u32 = 0xa0;
-const RIDER_CLEANUP_ARG: u32 = 0xa8;
+#[cfg(test)]
 const RIDER_CONTROLLER: u32 = 0xac;
 const CONTROLLER_ATTACHED: u32 = 0x18;
-const RIDER_POSITION: u32 = 0x20;
 /// The rider's script object: the vtable (`+0x14`; slot 4 is called at the end of a camera's
 /// deactivate).
 const RIDER_OBJ_VTABLE: u32 = 0x14;
@@ -253,7 +255,7 @@ fn copy_matrix(c: &mut Cpu, dst: u32) {
 
 /// The rider that `owner` indexes: the word after `riders[owner]` of the race.
 fn rider_of(c: &mut Cpu, race: u32, owner: u32) -> u32 {
-    let riders = rd32(c, race.wrapping_add(RACE_RIDERS));
+    let riders = c.read_object::<GameModule, _>(race, |g| g.view_man);
     let at = riders.wrapping_add(owner << 2).wrapping_add(4);
     rd32(c, at)
 }
@@ -310,9 +312,9 @@ pub fn script_obj_cam_activate(c: &mut Cpu, this: u32) -> R<()> {
     let race = rd32(c, world.wrapping_add(WORLD_RACE));
     let owner = rd32(c, this.wrapping_add(CAM_OWNER));
     let rider = rider_of(c, race, owner);
-    let controller = rd32(c, rider.wrapping_add(RIDER_CONTROLLER));
+    let controller = c.read_object::<GameCamera, _>(rider, |k| k.script_controller);
     gcall(c, RIDER_ADD_SCRIPT_OBJECT, [controller, this])?;
-    let controller = rd32(c, rider.wrapping_add(RIDER_CONTROLLER));
+    let controller = c.read_object::<GameCamera, _>(rider, |k| k.script_controller);
     if rd32(c, controller.wrapping_add(CONTROLLER_ATTACHED)) != 0 {
         gcall(c, RIDER_SET_SCRIPT_STATE, [rider, 3])?;
     }
@@ -333,14 +335,14 @@ pub fn script_obj_cam_deactivate(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, this.wrapping_add(CAM_ATTACHED), 0);
     let owner = rd32(c, this.wrapping_add(CAM_OWNER));
     let rider = rider_of(c, race, owner);
-    let controller = rd32(c, rider.wrapping_add(RIDER_CONTROLLER));
+    let controller = c.read_object::<GameCamera, _>(rider, |k| k.script_controller);
     gcall(c, RIDER_REMOVE_SCRIPT_OBJECT, [controller, this])?;
-    let controller = rd32(c, rider.wrapping_add(RIDER_CONTROLLER));
+    let controller = c.read_object::<GameCamera, _>(rider, |k| k.script_controller);
     if rd32(c, controller.wrapping_add(CONTROLLER_ATTACHED)) == 0 {
         gcall(c, RIDER_SET_SCRIPT_STATE, [rider, 2])?;
-        let cleanup = rd32(c, rider.wrapping_add(RIDER_CLEANUP_ARG));
+        let cleanup = c.read_object::<GameCamera, _>(rider, |k| k.chase_controller);
         gcall(c, RIDER_SCRIPT_CLEANUP, [cleanup])?;
-        let obj = rd32(c, rider.wrapping_add(RIDER_SCRIPT_OBJ));
+        let obj = c.read_object::<GameCamera, _>(rider, |k| k.controller);
         let (target, f) = vslot(c, obj, RIDER_OBJ_VTABLE, RIDER_OBJ_SLOT);
         gcall(c, f, [target, obj])?;
     }
@@ -497,12 +499,8 @@ pub fn script_view_obj_update(c: &mut Cpu, this: u32) -> R<()> {
     let cam = rd32(c, this.wrapping_add(V_CAM));
     let rider = rider_of(c, race, index);
     // `lq`/`sq`: one aligned quadword.
-    let src = rider.wrapping_add(RIDER_POSITION) & !0xf;
     let dst = this.wrapping_add(V_POSITION) & !0xf;
-    let mut words = [0u32; 4];
-    for (i, w) in words.iter_mut().enumerate() {
-        *w = rd32(c, src.wrapping_add(4 * i as u32));
-    }
+    let words = c.read_object::<GameCamera, _>(rider, |k| k.eye);
     for (i, w) in words.iter().enumerate() {
         wr32(c, dst.wrapping_add(4 * i as u32), *w);
     }

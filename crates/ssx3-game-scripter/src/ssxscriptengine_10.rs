@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -124,7 +125,9 @@ const GP_WORLD: u32 = 0x848;
 const GP_FLAGS_OWNER: u32 = 0x854;
 /// The world's manager (`+0x84`), its rider set (`+0xc`) and the world mode (`+0x7c` of the set).
 const W_MANAGER: u32 = 0x84;
+#[cfg(test)]
 const M_SET: u32 = 0xc;
+#[cfg(test)]
 const SET_WORLD_MODE: u32 = 0x7c;
 /// The flags owner's skip-page-flip flag.
 const OWNER_SKIP_FLIP: u32 = 0xf44;
@@ -135,9 +138,13 @@ const SET_PLAYERS: u32 = 0x28;
 const SET_GROUP_A: u32 = 0x40;
 const SET_GROUP_B: u32 = 0x48;
 const SET_GROUP_C: u32 = 0x5c;
+#[cfg(test)]
 const SET_NUM_PLAYERS: u32 = 0x78;
+#[cfg(test)]
 const SET_NUM_A: u32 = 0x7c;
+#[cfg(test)]
 const SET_NUM_B: u32 = 0x80;
+#[cfg(test)]
 const SET_NUM_C: u32 = 0x84;
 const OBJ_RIDER: u32 = 0x18;
 /// `kCharacterMappingTable` (`.rodata`): the character bit of an identity.
@@ -545,7 +552,39 @@ fn rider_set(c: &mut Cpu) -> u32 {
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
     let manager = rd32(c, world.wrapping_add(W_MANAGER));
-    rd32(c, manager.wrapping_add(M_SET))
+    c.read_object::<GameModule, _>(manager, |g| g.ai)
+}
+
+/// Word `index` of the run the old bodies indexed from `Ai+0x28`: the riders, the players, the
+/// computers, then the actors (`+0x28..+0x70`, 18 words). An index past it is a state the game
+/// never reaches and halts.
+fn ai_run_word(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
+    let word = c.read_object::<Ai, _>(ai, |a| {
+        let i = index as usize;
+        if i < 6 {
+            Some(a.riders[i])
+        } else if i < 8 {
+            Some(a.players[i - 6])
+        } else if i < 13 {
+            Some(a.computers[i - 8])
+        } else if i < 18 {
+            Some(a.actors[i - 13])
+        } else {
+            None
+        }
+    });
+    match word {
+        Some(w) => Ok(w),
+        None => {
+            let pc = c.pc;
+            (c.hooks.fatal)(
+                c,
+                pc,
+                "ScriptEngine_EvalChoiceParams: index past the AI tables",
+            );
+            Err(Unwound)
+        }
+    }
 }
 
 /// The character bit of the rider `rider` (`kCharacterMappingTable[cRider_getIdentity(rider)]`).
@@ -569,8 +608,8 @@ pub fn script_engine_eval_choice_params(
     support1: u32,
 ) -> R<()> {
     let set = rider_set(c);
-    let num_a = rd32(c, set.wrapping_add(SET_NUM_A)) as i32;
-    let num_b = rd32(c, set.wrapping_add(SET_NUM_B)) as i32;
+    let (num_a, num_b) =
+        c.read_object::<Ai, _>(set, |a| (a.players_allocated, a.computers_allocated));
     for i in 0..SUBJECTS {
         wr32(c, flags.wrapping_add(i << 2), 0);
         // The rider's object (or the player) of the slot, none when the slot stays empty.
@@ -584,7 +623,7 @@ pub fn script_engine_eval_choice_params(
                 if (index as i32) < 0 {
                     continue;
                 }
-                rd32(c, set.wrapping_add(index << 2).wrapping_add(SET_PLAYERS))
+                ai_run_word(c, set, index)?
             }
             SUBJECT_PLAYER0..=4 | SUBJECT_COMPUTER0..=9 | SUBJECT_ACTOR0..=14 => {
                 let (first, group, count) = if i < SUBJECT_COMPUTER0 {
@@ -592,23 +631,23 @@ pub fn script_engine_eval_choice_params(
                 } else if i < SUBJECT_ACTOR0 {
                     (SUBJECT_COMPUTER0, SET_GROUP_B, num_b)
                 } else {
-                    let num_c = rd32(c, set.wrapping_add(SET_NUM_C)) as i32;
+                    let num_c = c.read_object::<Ai, _>(set, |a| a.actors_allocated);
                     (SUBJECT_ACTOR0, SET_GROUP_C, num_c)
                 };
                 let k = i - first;
                 if (k as i32) >= count {
                     continue;
                 }
-                let object = rd32(c, set.wrapping_add(k << 2).wrapping_add(group));
+                let object = ai_run_word(c, set, (group - SET_PLAYERS) / 4 + k)?;
                 rd32(c, object.wrapping_add(OBJ_RIDER))
             }
             _ => {
-                let num_players = rd32(c, set.wrapping_add(SET_NUM_PLAYERS)) as i32;
+                let num_players = c.read_object::<Ai, _>(set, |a| a.riders_allocated);
                 let k = i - SUBJECT_RIDER0;
                 if (k as i32) >= num_players {
                     continue;
                 }
-                rd32(c, set.wrapping_add(k << 2).wrapping_add(SET_PLAYERS))
+                ai_run_word(c, set, k)?
             }
         };
         let bit = character_bit(c, rider)?;
@@ -633,7 +672,7 @@ fn add_choice(c: &mut Cpu, this: u32, a2: u32, a3: u32, t0: u32) -> R<()> {
 /// Whether the world's mode (`world -> +0x84 -> +0xc -> +0x7c`) is 1.
 fn world_mode_is_one(c: &mut Cpu) -> bool {
     let set = rider_set(c);
-    rd32(c, set.wrapping_add(SET_WORLD_MODE)) == 1
+    c.read_object::<Ai, _>(set, |a| a.players_allocated) == 1
 }
 
 /// `void ScriptEngine_QueueFinishScripts(self, int online, int intro)` (0x27a860, the C++
