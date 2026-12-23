@@ -127,7 +127,9 @@ kernel services the function no longer uses, and anything uncertain.
   generated body that dispatches through a table then "calls" pc 0 (`old: [0, ...]` in the
   call log). Write the table words from `orig/SLUS_207.72` into the fixture (or load the image
   with `fakes::elf_image`), and keep fixture tables inside their real extent: a write past the
-  end lands in the next table the old body reads.
+  end lands in the next table the old body reads. Copy the words, never order them by guess: an
+  invented table steers the old body the same wrong way as the port, and the test passes on a
+  wrong case mapping (`evAddCash` showed the collectible popup for trick cash, issue #280).
 - **Stack words the old body reads but never writes** (stale `done` flags, a soft-float
   helper's scratch) differ between the old frame and the typed one: zero the stack window in
   the fixture, so both sides read the same thing, instead of copying the garbage.
