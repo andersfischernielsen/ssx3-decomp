@@ -26,7 +26,7 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, Unwound};
-use crate::events::deliver_event_here;
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -111,10 +111,6 @@ const ROTATE_KIND: u8 = 1;
 const SUSPEND_KIND: u8 = 2;
 const THREAD_ID_LIMIT: u64 = 0x100;
 
-/// One NTSC scanline (`ssx3_ps2::machine::HSYNC_CYCLES`) and the wait-round bound.
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const WAIT_ROUNDS: u32 = 0x4000; // about a second of scanlines
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -127,26 +123,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn wr8(c: &mut Cpu, a: u32, v: u8) {
     c.bus.write8(a, v);
-}
-
-fn halt(c: &mut Cpu, pc: u32, what: &str) {
-    (c.hooks.fatal)(c, pc, what);
-}
-
-/// One bounded wait round: advance to the next event (at most a scanline) and deliver what is
-/// due at `head`; halt after about a second of rounds.
-fn wait_round(c: &mut Cpu, round: &mut u32, head: u32, what: &str) -> bool {
-    *round += 1;
-    if *round > WAIT_ROUNDS {
-        halt(c, head, what);
-        return false;
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        deliver_event_here(c, head);
-    }
-    true
 }
 
 // --- 1. sceSifCmd_SetSregHandler. --------------------------------------------------------------

@@ -26,6 +26,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -148,8 +149,6 @@ const COPY_WAIT_QWC_HEAD: u32 = 0x0040_8470;
 const COPY_ROW_HEAD: u32 = 0x0040_8370;
 const COPY_FIELD_HEAD: u32 = 0x0040_8360;
 const PICTURE_DISPLAY_HEAD: u32 = 0x0040_7cb8;
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -187,22 +186,6 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 #[inline]
 fn sign_extend_low32(v: u64) -> u64 {
     sx(v as u32)
-}
-
-/// Let a polling round advance to the next event (at most one scanline) and deliver events due
-/// at `head`; halt after about a second of rounds.
-fn wait_round(c: &mut Cpu, round: &mut u32, head: u32, what: &str) -> bool {
-    *round += 1;
-    if *round > MAX_WAIT_ROUNDS {
-        (c.hooks.fatal)(c, head, what);
-        return false;
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        deliver_event_here(c, head);
-    }
-    true
 }
 
 fn wait_dma_idle(c: &mut Cpu, chcr: u32, head: u32, what: &str) -> bool {
