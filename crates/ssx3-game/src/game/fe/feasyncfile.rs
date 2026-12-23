@@ -374,11 +374,6 @@ pub(crate) mod callee {
         f: ee::s06::f_0025fc28,
     };
 
-    pub const SONG_INSTANCE_PICK_RANDOM_LOOP: Callee = Callee {
-        addr: 0x002b_24c0,
-        f: ee::s08::f_002b24c0,
-    };
-
     pub const WORLD_TRIGGER_IS_FLAG4: Callee = Callee {
         addr: 0x002b_67d8,
         f: ee::s08::f_002b67d8,
@@ -386,16 +381,12 @@ pub(crate) mod callee {
 
     // `call_indirect` targets the generator left as table calls.
 
-    pub const SPRINTF_6: u32 = 0x0041_7828;
-
     pub const WORLD_SOUND_GET_TRIGGER_IDS: Callee = Callee {
         addr: 0x002b_8190,
         f: ee::s08::cWorldSound_GetTriggerIds,
     };
 
     pub const AUDIO_GET_GAME_MODULE: u32 = 0x0028_b1c8;
-
-    pub const SND_BANK_LOAD: u32 = 0x0028_bd10;
 
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
         addr: 0x0014_a080,
@@ -922,12 +913,6 @@ pub fn cfe_state_net_config_init(c: &mut Cpu) {
         frame.close(c);
         Ok(())
     })
-}
-
-/// `sll x, n` (32-bit, sign-extended).
-#[inline(always)]
-pub(crate) fn shl32(x: u64, n: u32) -> u64 {
-    sx((x as u32) << n)
 }
 
 // ---------------------------------------------------------------------------
@@ -28247,13 +28232,6 @@ pub(crate) mod tests {
 
     pub(crate) fn wb(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);
-    }
-
-    pub(crate) fn put_str_4(c: &mut Cpu, a: u32, s: &[u8]) {
-        for (i, b) in s.iter().enumerate() {
-            wb(c, a + i as u32, *b);
-        }
-        wb(c, a + s.len() as u32, 0);
     }
 
     /// EAFile's request and file-handle pools (see oc117): with no free entry

@@ -130,11 +130,26 @@ impl Script {
     pub(crate) fn store_at(&mut self, call: u32, addr: u32, value: u32) {
         self.store = Some((call, addr, value));
     }
+
+    /// Whether this run's calls of `target` leave `v0` as they find it, unless they get an answer.
+    pub(crate) fn keeps_v0(&self, target: u32) -> bool {
+        self.keep_v0.contains(&target)
+    }
+
+    /// The number of the call that unwinds in this run.
+    pub(crate) fn unwinding_call(&self) -> Option<u32> {
+        self.unwind_at
+    }
 }
 
 /// For effects: these words, from memory that the caller lent, must be the same on both sides.
 pub(crate) fn record(words: impl Into<Vec<u32>>) {
     with_script(|s| s.records.push(words.into()));
+}
+
+/// For effects: the run came to `case`, one of those that [`check_cases`] asks for.
+pub(crate) fn saw(case: u64) {
+    CASES.with(|s| s.borrow_mut().insert(case));
 }
 
 /// What a function returns.
@@ -186,6 +201,7 @@ thread_local! {
     static ROW: Cell<Option<Row>> = const { Cell::new(None) };
     static OLD: RefCell<Option<Outcome>> = const { RefCell::new(None) };
     static EXITS: RefCell<BTreeSet<(Vec<u32>, u64)>> = const { RefCell::new(BTreeSet::new()) };
+    static CASES: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 fn with_script<T>(f: impl FnOnce(&mut Script) -> T) -> T {
@@ -472,6 +488,29 @@ callees! {
         fake_song_stream_handle s08 f_002b2488__generated OVERRIDE_002B2488 0x002b_2488 1 0;
         fake_song_phrase_ms s08 f_002b26b8__generated OVERRIDE_002B26B8 0x002b_26b8 1 0;
         fake_play_trick s08 f_002a73a8__generated OVERRIDE_002A73A8 0x002a_73a8 3 0;
+        fake_bank_load s07 f_0028bd10__generated OVERRIDE_0028BD10 0x0028_bd10 4 0;
+        fake_channel_gain s07 f_00287968__generated OVERRIDE_00287968 0x0028_7968 3 0;
+        fake_rider_listener s07 f_00288a20__generated OVERRIDE_00288A20 0x0028_8a20 2 0;
+        fake_play_pushed s07 f_002906b8__generated OVERRIDE_002906B8 0x0029_06b8 1 0;
+        fake_find_rider s07 f_00285d98__generated OVERRIDE_00285D98 0x0028_5d98 2 0;
+        fake_stop_handle s08 f_002ad5f0__generated OVERRIDE_002AD5F0 0x002a_d5f0 3 1;
+        fake_pick_loop s08 f_002b24c0__generated OVERRIDE_002B24C0 0x002b_24c0 1 0;
+        fake_load_song_data s08 f_002b4a20__generated OVERRIDE_002B4A20 0x002b_4a20 3 0;
+        fake_song_update s08 f_002b21e0__generated OVERRIDE_002B21E0 0x002b_21e0 2 0;
+        fake_operator_new s10 f_00317e30__generated OVERRIDE_00317E30 0x0031_7e30 4 0;
+        fake_path_player_size s14 f_003d3058__generated OVERRIDE_003D3058 0x003d_3058 2 0;
+        fake_speech_has_id s08 f_002afa58__generated OVERRIDE_002AFA58 0x002a_fa58 2 0;
+        fake_speech_context s08 f_002b1520__generated OVERRIDE_002B1520 0x002b_1520 3 0;
+        fake_speech_language s08 f_002b03b8__generated OVERRIDE_002B03B8 0x002b_03b8 1 0;
+        fake_stream_remaining s08 f_002aae78__generated OVERRIDE_002AAE78 0x002a_ae78 2 0;
+        fake_stream_requests s08 f_002aae08__generated OVERRIDE_002AAE08 0x002a_ae08 2 0;
+        fake_stream_playing s08 f_002ab028__generated OVERRIDE_002AB028 0x002a_b028 2 0;
+        fake_stream_scale s08 f_002ab0d0__generated OVERRIDE_002AB0D0 0x002a_b0d0 3 0;
+        fake_add_timer s08 f_002adca0__generated OVERRIDE_002ADCA0 0x002a_dca0 8 0;
+        fake_is_replay s07 f_00288ae0__generated OVERRIDE_00288AE0 0x0028_8ae0 0 0;
+        fake_get_race s07 f_0028b1d8__generated OVERRIDE_0028B1D8 0x0028_b1d8 0 0;
+        fake_avalanche_volume s08 f_0029e438__generated OVERRIDE_0029E438 0x0029_e438 2 0;
+        fake_radius_vanish s08 f_002a9988__generated OVERRIDE_002A9988 0x002a_9988 1 2;
     }
     stand_ins {
         fake_sprintf s15 f_00417828__generated OVERRIDE_00417828 0x0041_7828 a_sprintf;
@@ -494,6 +533,8 @@ callees! {
         beat_pos s14 f_003d32b8__generated OVERRIDE_003D32B8 0x003d_32b8 0x70 crate::bankmonitor_17::TYPED;
         find_entry s14 f_003e2768__generated OVERRIDE_003E2768 0x003e_2768 0xe0 ssx3_game_sys::ealib::TYPED;
         find_entry_forward s14 f_003e2ce0__generated OVERRIDE_003E2CE0 0x003e_2ce0 0x10 ssx3_game_sys::ealib::TYPED;
+        bank_type s14 f_003d8330__generated OVERRIDE_003D8330 0x003d_8330 0x10 ssx3_game_sys::speech::TYPED;
+        avalanche_proximity s09 f_002da1c0__generated OVERRIDE_002DA1C0 0x002d_a1c0 0x60 ssx3_game_visualfx::avalanche_6::TYPED;
     }
 }
 
@@ -524,6 +565,8 @@ const WAIT_REQUEST: u32 = 0x003d_d1d8;
 const FREE_REQUEST: u32 = 0x003d_efc0;
 pub(crate) const GET_APP: u32 = 0x0028_b1c0;
 pub(crate) const GET_GAME_MODULE: u32 = 0x0028_b1c8;
+const GET_RACE: u32 = 0x0028_b1d8;
+const IS_REPLAY: u32 = 0x0028_8ae0;
 const SET_PAN: u32 = 0x002a_bd90;
 pub(crate) const MATH_ATAN: u32 = 0x0031_c228;
 /// The calls inside the producers (but for the driver's lock), which [`Row::exits`] leaves out.
@@ -555,8 +598,8 @@ fn map(c: &mut Cpu, call: &[u64; 7]) -> Map {
     if replaced && !row().kept.contains(&target) {
         return Map::Drop(0);
     }
-    if target == GET_GAME_MODULE {
-        // It takes no arguments: `a0` is what the call before left, here a fake.
+    if [GET_GAME_MODULE, GET_RACE, IS_REPLAY].contains(&target) {
+        // They take no arguments: the registers are what the call before left, here a fake.
         return Map::As([call[0], 0, 0, 0, 0, call[5], call[6]]);
     }
     if target == SET_PAN {
@@ -775,6 +818,15 @@ pub(crate) fn check(row: Row) {
     }
     unwinds(false);
     unwinds(true);
+}
+
+/// As [`check`]; its runs must also come to each of `cases` ([`saw`]) and to no other.
+pub(crate) fn check_cases(row: Row, cases: &[u64]) {
+    CASES.with(|s| s.borrow_mut().clear());
+    check(row);
+    if crate::difftest::seed_count(row.seeds) == row.seeds {
+        assert_eq!(CASES.with(|s| s.take()), cases.iter().copied().collect());
+    }
 }
 
 /// Runs `f` on `row`'s fixture and returns what it answers, the calls it makes and the memory it

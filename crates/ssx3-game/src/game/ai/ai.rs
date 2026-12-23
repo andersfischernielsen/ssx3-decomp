@@ -33,16 +33,6 @@ pub(crate) mod g {}
 // ---------------------------------------------------------------------------
 // Callees and fixed addresses.
 
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const SPCH_FIND_BANK_TYPE: Callee = Callee {
-        addr: 0x003d_8330,
-        f: ee::s14::SPCH_FindBankType,
-    };
-}
-
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
 pub(crate) mod addr {}
 
@@ -5172,7 +5162,6 @@ pub(crate) mod tests {
     use crate::game::scripter::ssxscriptengine::tests::oc428_install_fakes;
 
     use super::*;
-    use crate::difftest::check;
 
     use crate::difftest::compare;
 
@@ -5210,19 +5199,6 @@ pub(crate) mod tests {
     // ------------------------------------------------- rider metrics and AI
 
     // ----------------------------------------------------------- rider gate
-
-    /// A test machine with fake call/jump-out/syscall hooks.
-    pub(crate) fn fake_check(
-        gen: GuestFn,
-        hand: GuestFn,
-        salt: u64,
-        setup: &dyn Fn(&mut Cpu, u32, &mut Rng),
-    ) {
-        check(gen, hand, SEEDS, &|c, seed| {
-            let mut r = machine(c, seed, salt, 1);
-            setup(c, seed, &mut r);
-        });
-    }
 
     // ------------------------------------------ RiderWipeoutSub anim selectors
 

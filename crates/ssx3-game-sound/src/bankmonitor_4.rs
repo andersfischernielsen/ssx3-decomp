@@ -11,11 +11,8 @@
 //! `MusicPlayer_SetVolumePercent` stays a call by address of `SongInstance_SetVolumePercent`.
 //! `PATH_SelectBranch` and `PATH_SelectMasterTrack` are leaf bodies and work in typed locals.
 //!
-//! `SpeechInstance_PlayEvent` builds its path string and the ninth argument (the gain) in a
-//! scratch frame of the old size (`0x170`) at the old offsets (`frame + 0x10` buffer, `frame`
-//! gain word); its virtual calls take all eight register arguments (and `f12`, the stack gain
-//! word for `PlayPositional`), and `BankMonitor_AddTimer` gets the 64-bit timer constant from
-//! `0x4a37d8`/`0x4a37e0` through `gcall_words`.
+//! `SpeechInstance_PlayEvent` lends its callee the path of the speech file, and passes it the gain as
+//! a ninth argument, both on the stack.
 //!
 //! Floats: `StreamArray_GetTimeRemaining`'s `f0` is converted with `FpuF32::to_i32` (`cvt.w.s`),
 //! as the old body does; nothing else computes floats.
@@ -25,13 +22,15 @@
 //! services: none.
 
 use crate::abi::{arg, arg64, mult, ret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::guest_call::{self, call_method, call_words, put_text};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,7 +55,6 @@ const SNDSTRM_QUEUE_FILE: u32 = 0x003b_78d8;
 const SPEECH_BANK_HAS_ID: u32 = 0x002a_fa58;
 const SPEECH_APPLY_EVENT_CONTEXT: u32 = 0x002b_1520;
 const SPEECH_GET_LANGUAGE: u32 = 0x002b_03b8;
-const LIBC_SPRINTF: u32 = 0x0041_7828;
 const STREAM_TIME_REMAINING: u32 = 0x002a_ae78;
 const STREAM_REQUESTS: u32 = 0x002a_ae08;
 const STREAM_PLAYING: u32 = 0x002a_b028;
@@ -131,6 +129,9 @@ const TRACK_FLAGS: u32 = 0x36;
 /// Speech system/instance/event layout.
 const SPEECH_SYSTEM_GP: u32 = 0x6c4;
 const SPEECH_PLAYER_VTABLE: u32 = 0x1bc;
+const PLAYER_PLAY_POSITIONAL: u32 = 0x8;
+const PLAYER_GET_VOLUME_ID: u32 = 0x10;
+const PLAYER_UPDATE_VOLUME: u32 = 0x18;
 const SPEECH_MONITOR: u32 = 0x1d8;
 const SPEECH_STREAM: u32 = 0x4;
 const SPEECH_BANK_COUNT: u32 = 0xf0;
@@ -151,6 +152,9 @@ const STR_PATH_FORMAT: u32 = 0x0048_32f8;
 const STR_DATA_DIR: u32 = 0x004a_3590;
 const TIMER_PLAYING: u32 = 0x004a_37d8;
 const TIMER_IDLE: u32 = 0x004a_37e0;
+const IDLE_DELAY_MS: i32 = 200;
+/// Where a speech's path is on the stack, after the ninth argument of the call that gets it.
+const PATH_ON_STACK: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -160,29 +164,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Call `f` with eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`) and return `v0`
-/// (low word; these callees return void or an ignored int).
-fn gcall_words(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
-    for (i, v) in a.into_iter().enumerate() {
-        c.g[A0 + i][0] = v;
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0] as u32)
-}
-
-/// Open a scratch stack frame of `bytes` bytes below `sp`, run `f` with its base, and restore
-/// `sp` on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 fn speech_system(c: &mut Cpu) -> u32 {
@@ -615,179 +596,131 @@ pub fn path_select_master_track(c: &mut Cpu) {
 
 // --- Speech event playback. --------------------------------------------------------------------
 
-/// The virtual `PlayPositional` call (player vtable slot at `+8/+0xc`): eight register
-/// arguments, `f12` loaded from `inst + 0x8f4`, and the gain word on the caller's stack at
-/// `frame`. Returns the speech handle.
-fn speech_play_start(c: &mut Cpu, inst: u32, event: u32, frame: u32, hold: Option<u32>) -> R<u32> {
-    let system = speech_system(c);
-    let vt = rd32(c, system.wrapping_add(SPEECH_PLAYER_VTABLE));
-    let delta = c.lh(vt.wrapping_add(8)) as u32;
-    let func = rd32(c, vt.wrapping_add(0xc));
-    let this = system.wrapping_add(delta);
-    let gain = rd32(c, inst.wrapping_add(SPEECH_GAIN));
-    c.sw(frame, gain as u64);
-    c.lwc1(12, inst.wrapping_add(SPEECH_P2));
-    let t1 = match hold {
-        Some(v) => v,
-        None => rd32(c, inst.wrapping_add(SPEECH_HOLD)),
-    };
-    let stream = rd32(c, inst.wrapping_add(SPEECH_STREAM));
-    let file_off = rd32(c, event.wrapping_add(SPEECH_EVENT_FILE_OFFSET));
-    let p0 = rd32(c, inst.wrapping_add(SPEECH_P0));
-    let p1 = rd32(c, inst.wrapping_add(SPEECH_P1));
-    let p3 = rd32(c, inst.wrapping_add(SPEECH_P3));
-    gcall(
-        c,
-        func,
-        [
-            this,
-            stream,
-            frame.wrapping_add(0x10),
-            file_off,
-            p0,
-            t1,
-            p1,
-            p3,
-        ],
-    )
+/// Calls the method at `slot` of the player, the speech system, which is the first of `args`.
+fn call_player<const N: usize>(c: &mut Cpu, slot: u32, args: [u64; N]) -> R<u64> {
+    let methods = rd32(c, (args[0] as u32).wrapping_add(SPEECH_PLAYER_VTABLE));
+    call_method(c, methods.wrapping_add(slot), args)
 }
 
-/// `int SpeechInstance_PlayEvent(SpeechInstance* self, SpeechEvent* ev)` (0x2b04d8): finds the
-/// bank holding the event id, applies the event context, builds the bank's `.dat` path, gets
-/// the volume id and stream state, and starts the speech (busy stream: hold -1 and a monitor
-/// timer; idle stream: volume scale pointer and the instance's hold time).
-pub fn speech_instance_play_event(c: &mut Cpu, inst: u32, event: u32) -> R<i32> {
-    let banks = inst.wrapping_add(SPEECH_BANKS);
-    let id = rd32(c, event);
-    let mut idx: i32 = -1;
-    let first_bank = rd32(c, banks.wrapping_add(id.wrapping_shl(2)));
-    if gcall(c, SPEECH_BANK_HAS_ID, [first_bank, id])? != 0 {
-        // The old body re-reads the event's bank id after the query.
-        idx = rd32(c, event) as i32;
-    } else {
-        let count = rd32(c, inst.wrapping_add(SPEECH_BANK_COUNT)) as i32;
-        if count > 0 {
-            let mut i: i32 = 0;
-            let mut cursor = banks;
-            let mut bank = rd32(c, cursor);
-            loop {
-                let bank_id = rd32(c, event);
-                cursor = cursor.wrapping_add(4);
-                if gcall(c, SPEECH_BANK_HAS_ID, [bank, bank_id])? != 0 {
-                    idx = i;
-                }
-                let count_now = rd32(c, inst.wrapping_add(SPEECH_BANK_COUNT)) as i32;
-                i = i.wrapping_add(1);
-                if !((i as i64) < (count_now as i64)) {
-                    break;
-                }
-                bank = rd32(c, cursor);
-                if event_due(c) {
-                    deliver_event_here(c, 0x002b_0538);
-                }
-            }
-        }
-    }
-    if idx < 0 {
-        return Ok(-1);
-    }
+/// The speech system's streams, as a whole register.
+fn speech_streams(c: &mut Cpu) -> u64 {
     let system = speech_system(c);
-    let inst_index = rd32(c, inst);
-    let key = c.lhu(event.wrapping_add(SPEECH_EVENT_KEY)) as u32;
-    if gcall(c, SPEECH_APPLY_EVENT_CONTEXT, [system, inst_index, key])? == 0 {
-        return Ok(-1);
+    c.lw(system)
+}
+
+/// Starts the speech from the file `path`; returns its handle.
+fn start_speech(c: &mut Cpu, this: u32, event: u32, path: u64, hold: Option<u64>) -> R<u64> {
+    let at = |offset: u32| this.wrapping_add(offset);
+    let gain = c.lw(at(SPEECH_GAIN));
+    c.sw(c.g[SP][0] as u32, gain);
+    c.f[12] = rd32(c, at(SPEECH_P2));
+    let stream = c.lw(at(SPEECH_STREAM));
+    let offset = c.lw(event.wrapping_add(SPEECH_EVENT_FILE_OFFSET));
+    let p0 = c.lw(at(SPEECH_P0));
+    let hold = hold.unwrap_or_else(|| c.lw(at(SPEECH_HOLD)));
+    let (p1, p3) = (c.lw(at(SPEECH_P1)), c.lw(at(SPEECH_P3)));
+    let player = sx(speech_system(c));
+    let args = [player, stream, path, offset, p0, hold, p1, p3];
+    call_player(c, PLAYER_PLAY_POSITIONAL, args)
+}
+
+/// The index of the bank that has the speech of `event`, or a negative number: the one the event
+/// names, or else the last of the instance's banks that has it.
+fn speech_bank(c: &mut Cpu, this: u32, event: u32) -> R<i32> {
+    let banks = this.wrapping_add(SPEECH_BANKS);
+    let id = c.lw(event);
+    let bank = c.lw(banks.wrapping_add((id as u32).wrapping_shl(2)));
+    if call_words(c, SPEECH_BANK_HAS_ID, &[bank, id])? != 0 {
+        return Ok(rd32(c, event) as i32);
     }
-    with_stack(c, 0x170, |c, frame| -> R<i32> {
-        let bank_slot = inst
-            .wrapping_add(SPEECH_BANKS)
-            .wrapping_add((idx as u32).wrapping_shl(2));
-        let bank = rd32(c, bank_slot);
-        let lang = gcall(
-            c,
-            SPEECH_GET_LANGUAGE,
-            [bank.wrapping_add(SPEECH_NAME_OFFSET)],
-        )?;
-        let lang_off = mult(c, lang, SPEECH_LANG_SIZE);
-        let system = speech_system(c);
-        let bank = rd32(c, bank_slot);
-        let prefix = sx(lang_off.wrapping_add(SPEECH_LANG_PREFIXES));
-        let buf = frame.wrapping_add(0x10);
-        gcall(
-            c,
-            LIBC_SPRINTF,
-            [
-                buf,
-                STR_PATH_FORMAT,
-                STR_DATA_DIR,
-                system.wrapping_add(prefix as u32),
-                bank.wrapping_add(SPEECH_NAME_OFFSET),
-            ],
-        )?;
-        // GetSpeechVolumeIdentifier: slot +0x10.
-        let system = speech_system(c);
-        let bank = rd32(c, bank_slot);
-        let vt = rd32(c, system.wrapping_add(SPEECH_PLAYER_VTABLE));
-        let delta = c.lh(vt.wrapping_add(0x10)) as u32;
-        let func = rd32(c, vt.wrapping_add(0x14));
-        let this = system.wrapping_add(delta);
-        let self_word = rd32(c, inst);
-        let name = rd32(c, bank.wrapping_add(SPEECH_SHORT_NAME));
-        let volume_id = gcall(c, func, [this, self_word, name])?;
-        // Time remaining and stream requests.
-        let system = speech_system(c);
-        let streams = rd32(c, system);
-        let stream_id = rd32(c, inst.wrapping_add(SPEECH_STREAM));
-        gcall(c, STREAM_TIME_REMAINING, [streams, stream_id])?;
-        let remaining = FpuF32(c.f[0]).to_i32();
-        let system = speech_system(c);
-        let streams = rd32(c, system);
-        let stream_id = rd32(c, inst.wrapping_add(SPEECH_STREAM));
-        let requests = gcall(c, STREAM_REQUESTS, [streams, stream_id])?;
-        if requests == 0 {
-            // Idle stream: update the volume scale pointer, then start with the instance's hold.
-            let system = speech_system(c);
-            let vt = rd32(c, system.wrapping_add(SPEECH_PLAYER_VTABLE));
-            let delta = c.lh(vt.wrapping_add(0x18)) as u32;
-            let func = rd32(c, vt.wrapping_add(0x1c));
-            let this = system.wrapping_add(delta);
-            let self_word = rd32(c, inst);
-            let p1 = rd32(c, inst.wrapping_add(SPEECH_P1));
-            let w = gcall(c, func, [this, self_word, volume_id, p1])?;
-            if w != 0 {
-                let system = speech_system(c);
-                let streams = rd32(c, system);
-                let stream_id = rd32(c, inst.wrapping_add(SPEECH_STREAM));
-                gcall(c, STREAM_SET_VOLUME_SCALE_PTR, [streams, stream_id, w])?;
-            }
-            let handle = speech_play_start(c, inst, event, frame, None)?;
-            return Ok(handle as i32);
+    let mut found = -1;
+    let mut index = 0;
+    while index < rd32(c, this.wrapping_add(SPEECH_BANK_COUNT)) as i32 {
+        let bank = c.lw(banks.wrapping_add((index as u32).wrapping_shl(2)));
+        if index > 0 && event_due(c) {
+            deliver_event_here(c, 0x002b_0538);
         }
-        let system = speech_system(c);
-        let streams = rd32(c, system);
-        let stream_id = rd32(c, inst.wrapping_add(SPEECH_STREAM));
-        let playing = gcall(c, STREAM_PLAYING, [streams, stream_id])? != 0;
-        let handle = speech_play_start(c, inst, event, frame, Some(u32::MAX))? as i32;
-        if handle >= 0 {
-            let system = speech_system(c);
-            let streams = rd32(c, system);
-            let timer_addr = if playing { TIMER_PLAYING } else { TIMER_IDLE };
-            let timer = Addr(timer_addr).read_u64_unaligned(c);
-            let delay = if playing { remaining } else { 0xc8 };
+        let id = c.lw(event);
+        if call_words(c, SPEECH_BANK_HAS_ID, &[bank, id])? != 0 {
+            found = index;
+        }
+        index += 1;
+    }
+    Ok(found)
+}
+
+/// `int SpeechInstance_PlayEvent(SpeechInstance* self, SpeechEvent* ev)` (0x2b04d8): says the
+/// speech of `event` from the bank that has it. If the instance's stream still speaks, a timer
+/// tells the monitor when the new speech takes over; else its volume is set first. Returns the
+/// speech's handle, or -1.
+pub fn speech_instance_play_event(c: &mut Cpu, inst: u64, event: u32) -> R<u64> {
+    const NOTHING: u64 = u64::MAX;
+    let this = inst as u32;
+    guest_call::with_stack(c, 0x170, |c| {
+        let bank = speech_bank(c, this, event)?;
+        if bank < 0 {
+            return Ok(NOTHING);
+        }
+        let system = sx(speech_system(c));
+        let channel = c.lw(this);
+        let key = c.lhu(event.wrapping_add(SPEECH_EVENT_KEY));
+        if call_words(c, SPEECH_APPLY_EVENT_CONTEXT, &[system, channel, key])? == 0 {
+            return Ok(NOTHING);
+        }
+
+        let slot = this
+            .wrapping_add(SPEECH_BANKS)
+            .wrapping_add((bank as u32).wrapping_shl(2));
+        let name = |c: &mut Cpu| rd32(c, slot).wrapping_add(SPEECH_NAME_OFFSET);
+        let bank_name = sx(name(c));
+        let language = call_words(c, SPEECH_GET_LANGUAGE, &[bank_name])? as u32;
+        let prefix = speech_system(c)
+            .wrapping_add(SPEECH_LANG_PREFIXES)
+            .wrapping_add(language.wrapping_mul(SPEECH_LANG_SIZE));
+        let path = sx((c.g[SP][0] as u32).wrapping_add(PATH_ON_STACK));
+        let parts = [STR_DATA_DIR, prefix, name(c)];
+        put_text(c, path as u32, STR_PATH_FORMAT, &parts.map(Arg::GuestStr));
+
+        let bank = rd32(c, slot);
+        let short_name = c.lw(bank.wrapping_add(SPEECH_SHORT_NAME));
+        let channel = c.lw(this);
+        let player = sx(speech_system(c));
+        let volume = call_player(c, PLAYER_GET_VOLUME_ID, [player, channel, short_name])?;
+        let stream = c.lw(this.wrapping_add(SPEECH_STREAM));
+        let streams = speech_streams(c);
+        call_words(c, STREAM_TIME_REMAINING, &[streams, stream])?;
+        let remaining = FpuF32(c.f[0]).to_i32();
+        let stream = c.lw(this.wrapping_add(SPEECH_STREAM));
+        let streams = speech_streams(c);
+        if call_words(c, STREAM_REQUESTS, &[streams, stream])? == 0 {
+            let channel = c.lw(this);
+            let p1 = c.lw(this.wrapping_add(SPEECH_P1));
+            let player = sx(speech_system(c));
+            let scale = call_player(c, PLAYER_UPDATE_VOLUME, [player, channel, volume, p1])?;
+            if scale != 0 {
+                let stream = c.lw(this.wrapping_add(SPEECH_STREAM));
+                let streams = speech_streams(c);
+                call_words(c, STREAM_SET_VOLUME_SCALE_PTR, &[streams, stream, scale])?;
+            }
+            return start_speech(c, this, event, path, None);
+        }
+
+        let stream = c.lw(this.wrapping_add(SPEECH_STREAM));
+        let streams = speech_streams(c);
+        let playing = call_words(c, STREAM_PLAYING, &[streams, stream])? != 0;
+        let handle = start_speech(c, this, event, path, Some(u64::MAX))?;
+        if handle as i64 >= 0 {
+            let (delay, callback) = if playing {
+                (remaining, TIMER_PLAYING)
+            } else {
+                (IDLE_DELAY_MS, TIMER_IDLE)
+            };
+            let callback = Addr(callback).read_u64_unaligned(c);
+            let streams = speech_streams(c) as u32;
             let monitor = sx(rd32(c, streams).wrapping_add(SPEECH_MONITOR));
-            gcall_words(
-                c,
-                BANK_MONITOR_ADD_TIMER,
-                [
-                    monitor,
-                    sx(delay as u32),
-                    timer,
-                    sx(inst),
-                    sx(handle as u32),
-                    sx(volume_id),
-                    0,
-                    0,
-                ],
-            )?;
+            let delay = sx(delay as u32);
+            let args = [monitor, delay, callback, inst, handle, volume, 0, 0];
+            call_words(c, BANK_MONITOR_ADD_TIMER, &args)?;
         }
         Ok(handle)
     })
@@ -958,11 +891,13 @@ fn a_path_update_tick20(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_speech_instance_play_event(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = speech_instance_play_event(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    if let Ok(v) = speech_instance_play_event(c, arg64(c, 0), arg(c, 1)) {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
 }
 
 fn a_path_set_track_control_value(c: &mut Cpu) {
@@ -987,6 +922,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002b_3c28,
         a_music_player_path_cmd_a,
         "MusicPlayer_PathCmdA",
+    ),
+    (
+        0x002b_04d8,
+        a_speech_instance_play_event,
+        "SpeechInstance_PlayEvent",
     ),
     (
         0x002b_3d10,
@@ -1030,7 +970,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::difftest::{Rng, DATA};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1047,8 +987,6 @@ mod tests {
     const SCRIPT: u32 = FIX + 0x110;
     const POLL_COUNTER: u32 = FIX + 0x140;
     const POLL_SCRIPT: u32 = FIX + 0x150;
-    const HID_COUNTER: u32 = FIX + 0x1a0;
-    const HID_SCRIPT: u32 = FIX + 0x1b0;
     const FLAGS_AFTER: u32 = FIX + 0x1e0;
     const J_REFRESH_SLOT: u32 = FIX + 0x1e4;
     const J_REFRESH_PTR: u32 = FIX + 0x1e8;
@@ -1058,31 +996,11 @@ mod tests {
     const F_ANS_TIME: u32 = FIX + 0x20c;
     const F_ANS_QUEUE_MEM: u32 = FIX + 0x210;
     const F_ANS_QUEUE_FILE: u32 = FIX + 0x214;
-    const F_ANS_APPLY: u32 = FIX + 0x218;
-    const F_ANS_LANG: u32 = FIX + 0x21c;
-    const F_ANS_SPRINTF: u32 = FIX + 0x220;
-    const F_ANS_FLOAT_BITS: u32 = FIX + 0x224;
-    const F_ANS_REQUESTS: u32 = FIX + 0x228;
-    const F_ANS_PLAYING: u32 = FIX + 0x22c;
-    const F_ANS_VOLUME: u32 = FIX + 0x230;
-    const F_ANS_W: u32 = FIX + 0x234;
-    const F_ANS_START_HANDLE: u32 = FIX + 0x238;
-    const F_ANS_TIMER_RET: u32 = FIX + 0x23c;
     const F_ANS_SELECT_FIRST: u32 = FIX + 0x240;
     const F_ANS_SELECT_INDEX: u32 = FIX + 0x244;
     const F_ANS_SELECT_INDEX_ANS: u32 = FIX + 0x248;
     const F_ANS_SELECTED_MAP: u32 = FIX + 0x24c;
 
-    const J_SPRINTF_T0: u32 = FIX + 0x300;
-    const J_ADD_T0: u32 = FIX + 0x308;
-    const J_ADD_T1: u32 = FIX + 0x310;
-    const J_ADD_T2: u32 = FIX + 0x318;
-    const J_ADD_T3: u32 = FIX + 0x320;
-    const J_PLAY_T0: u32 = FIX + 0x328;
-    const J_PLAY_T1: u32 = FIX + 0x330;
-    const J_PLAY_T2: u32 = FIX + 0x338;
-    const J_PLAY_T3: u32 = FIX + 0x340;
-    const J_PLAY_STACK: u32 = FIX + 0x348;
     const J_TRACK_CONTROL: u32 = FIX + 0x350;
 
     // Objects.
@@ -1095,13 +1013,6 @@ mod tests {
     const PLAT_SLOT: u32 = FIX + 0x3000;
     const PLAT_REQS: u32 = FIX + 0x3100;
     const BM_INST_BASE: u32 = FIX + 0x1_0000;
-    const SPEECH_INST: u32 = FIX + 0x4000;
-    const SPEECH_EVENT: u32 = FIX + 0x5000;
-    const SPEECH_VT: u32 = FIX + 0x5100;
-    const SPEECH_BANKS: u32 = FIX + 0x5200;
-    const SPEECH_SYS: u32 = FIX + 0x5400;
-    const SPEECH_STREAMS: u32 = FIX + 0x5600;
-    const SPEECH_MON: u32 = FIX + 0x5700;
     const SELECTED_MAP: u32 = FIX + 0x8000;
     const SELECTED_TRACKS: u32 = FIX + 0x9000;
     const NET: u32 = FIX + 0xb000;
@@ -1113,9 +1024,6 @@ mod tests {
     const MASTER_TRACKS: u32 = FIX + 0xe100;
 
     // Virtual-method stand-ins (real functions with override slots).
-    const VMETH_PLAY_POSITIONAL: u32 = 0x0011_dd98;
-    const VMETH_VOLUME_ID: u32 = 0x0011_de60;
-    const VMETH_UPDATE_VOLUME: u32 = 0x0011_df18;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1127,10 +1035,6 @@ mod tests {
 
     fn put8(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);
-    }
-
-    fn put64(c: &mut Cpu, a: u32, v: u64) {
-        c.bus.write64(a, v);
     }
 
     fn fill_random(c: &mut Cpu, r: &mut Rng, at: u32, bytes: u32) {
@@ -1197,25 +1101,6 @@ mod tests {
     fake_fn!(fake_003b78d8, s13, f_003b78d8__generated, |c| c
         .bus
         .read32(F_ANS_QUEUE_FILE));
-    fake_fn!(fake_002b1520, s08, f_002b1520__generated, |c| c
-        .bus
-        .read32(F_ANS_APPLY));
-    fake_fn!(fake_002b03b8, s08, f_002b03b8__generated, |c| c
-        .bus
-        .read32(F_ANS_LANG));
-    fake_fn!(fake_002aae08, s08, f_002aae08__generated, |c| c
-        .bus
-        .read32(F_ANS_REQUESTS));
-    fake_fn!(fake_002ab028, s08, f_002ab028__generated, |c| c
-        .bus
-        .read32(F_ANS_PLAYING));
-    fake_fn!(fake_002ab0d0, s08, f_002ab0d0__generated, |c| 0);
-    fake_fn!(fake_0011de60, s00, f_0011de60__generated, |c| c
-        .bus
-        .read32(F_ANS_VOLUME));
-    fake_fn!(fake_0011df18, s00, f_0011df18__generated, |c| c
-        .bus
-        .read32(F_ANS_W));
 
     fn fake_002aefa8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -1264,80 +1149,6 @@ mod tests {
         let n = c.bus.read32(POLL_COUNTER);
         c.bus.write32(POLL_COUNTER, n.wrapping_add(1));
         let v = c.bus.read32(POLL_SCRIPT.wrapping_add(4 * (n % 16)));
-        ret_sx(c, v);
-    }
-
-    fn fake_002afa58(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002afa58),
-                ssx3_ee::s08::f_002afa58__generated,
-            );
-        }
-        let n = c.bus.read32(HID_COUNTER);
-        c.bus.write32(HID_COUNTER, n.wrapping_add(1));
-        let v = c.bus.read32(HID_SCRIPT.wrapping_add(4 * (n % 8)));
-        ret_sx(c, v);
-    }
-
-    fn fake_00417828(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00417828),
-                ssx3_ee::s15::f_00417828__generated,
-            );
-        }
-        c.bus.write64(J_SPRINTF_T0, c.g[T0][0]);
-        let v = c.bus.read32(F_ANS_SPRINTF);
-        ret_sx(c, v);
-    }
-
-    fn fake_002aae78(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002aae78),
-                ssx3_ee::s08::f_002aae78__generated,
-            );
-        }
-        c.f[0] = c.bus.read32(F_ANS_FLOAT_BITS);
-        ret_sx(c, 0);
-    }
-
-    fn fake_002adca0(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002adca0),
-                ssx3_ee::s08::f_002adca0__generated,
-            );
-        }
-        c.bus.write64(J_ADD_T0, c.g[T0][0]);
-        c.bus.write64(J_ADD_T1, c.g[T1][0]);
-        c.bus.write64(J_ADD_T2, c.g[T2][0]);
-        c.bus.write64(J_ADD_T3, c.g[T3][0]);
-        let v = c.bus.read32(F_ANS_TIMER_RET);
-        ret_sx(c, v);
-    }
-
-    fn fake_0011dd98(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_0011dd98),
-                ssx3_ee::s00::f_0011dd98__generated,
-            );
-        }
-        c.bus.write64(J_PLAY_T0, c.g[T0][0]);
-        c.bus.write64(J_PLAY_T1, c.g[T1][0]);
-        c.bus.write64(J_PLAY_T2, c.g[T2][0]);
-        c.bus.write64(J_PLAY_T3, c.g[T3][0]);
-        let sp = c.g[SP][0] as u32;
-        let stack = c.lw(sp);
-        c.bus.write64(J_PLAY_STACK, stack);
-        let v = c.bus.read32(F_ANS_START_HANDLE);
         ret_sx(c, v);
     }
 
@@ -1451,66 +1262,6 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B78D8),
                 fake_003b78d8,
                 prev_cell(fake_003b78d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AFA58),
-                fake_002afa58,
-                prev_cell(fake_002afa58),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B1520),
-                fake_002b1520,
-                prev_cell(fake_002b1520),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B03B8),
-                fake_002b03b8,
-                prev_cell(fake_002b03b8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_00417828,
-                prev_cell(fake_00417828),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AAE78),
-                fake_002aae78,
-                prev_cell(fake_002aae78),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AAE08),
-                fake_002aae08,
-                prev_cell(fake_002aae08),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AB028),
-                fake_002ab028,
-                prev_cell(fake_002ab028),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AB0D0),
-                fake_002ab0d0,
-                prev_cell(fake_002ab0d0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADCA0),
-                fake_002adca0,
-                prev_cell(fake_002adca0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011DD98),
-                fake_0011dd98,
-                prev_cell(fake_0011dd98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011DE60),
-                fake_0011de60,
-                prev_cell(fake_0011de60),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011DF18),
-                fake_0011df18,
-                prev_cell(fake_0011df18),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D5450),
@@ -2214,141 +1965,6 @@ mod tests {
         );
     }
 
-    // --- SpeechInstance_PlayEvent. -------------------------------------------------------------
-    // Branches: bank at event id; bank scan (found last/none, count 0/negative); apply request
-    // fail; stream busy (playing/non-playing, start handle negative/non-negative, timers);
-    // stream idle (volume scale pointer present/absent, hold time, buffer/stack gain).
-
-    fn speech_setup(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        put32(c, GAME_GP + SPEECH_SYSTEM_GP, SPEECH_SYS);
-        fill_random(c, r, SPEECH_SYS, 0x200);
-        put32(c, SPEECH_SYS + SPEECH_PLAYER_VTABLE, SPEECH_VT);
-        put32(c, SPEECH_SYS, SPEECH_STREAMS);
-        put32(c, SPEECH_STREAMS, SPEECH_MON);
-        fill_random(c, r, SPEECH_MON, 0x200);
-        // The vtable entry is a halfword delta and a function word at +4 of the offset.
-        put16(c, SPEECH_VT + 8, ((r.next_u32() as i16 as i32) & !3) as u16);
-        put32(c, SPEECH_VT + 0xc, VMETH_PLAY_POSITIONAL);
-        put16(
-            c,
-            SPEECH_VT + 0x10,
-            ((r.next_u32() as i16 as i32) & !3) as u16,
-        );
-        put32(c, SPEECH_VT + 0x14, VMETH_VOLUME_ID);
-        put16(
-            c,
-            SPEECH_VT + 0x18,
-            ((r.next_u32() as i16 as i32) & !3) as u16,
-        );
-        put32(c, SPEECH_VT + 0x1c, VMETH_UPDATE_VOLUME);
-
-        put64(
-            c,
-            TIMER_PLAYING,
-            r.next_u32() as u64 | ((r.next_u32() as u64) << 32),
-        );
-        put64(
-            c,
-            TIMER_IDLE,
-            r.next_u32() as u64 | ((r.next_u32() as u64) << 32),
-        );
-
-        fill_random(c, r, SPEECH_INST, 0x900);
-        let bank_count = match seed % 4 {
-            0 => 0u32,
-            1 => 1,
-            2 => 3,
-            _ => 0xffff_ffff,
-        };
-        put32(c, SPEECH_INST + SPEECH_BANK_COUNT, bank_count);
-        fill_random(c, r, SPEECH_BANKS, 4 * 0x80);
-        for i in 0..4u32 {
-            let bank = SPEECH_BANKS + i * 0x80;
-            put32(c, SPEECH_INST + SPEECH_BANKS + 4 * i, bank);
-            put32(c, bank + SPEECH_SHORT_NAME, r.next_u32());
-        }
-        put32(c, SPEECH_INST, r.next_u32());
-        put32(c, SPEECH_INST + SPEECH_STREAM, r.next_u32() | 1);
-        put32(c, SPEECH_INST + SPEECH_HOLD, r.next_u32());
-        put32(c, SPEECH_INST + SPEECH_P0, r.next_u32());
-        put32(c, SPEECH_INST + SPEECH_P1, r.next_u32());
-        put32(c, SPEECH_INST + SPEECH_P2, r.next_u32());
-        put32(c, SPEECH_INST + SPEECH_P3, r.next_u32());
-        put32(c, SPEECH_INST + SPEECH_GAIN, r.next_u32());
-
-        let bank_id = match seed % 5 {
-            0 => 0,
-            _ => 1 + (r.next_u32() % 3),
-        };
-        fill_random(c, r, SPEECH_EVENT, 0x20);
-        put32(c, SPEECH_EVENT, bank_id);
-        put32(c, SPEECH_EVENT + SPEECH_EVENT_FILE_OFFSET, r.next_u32());
-        put16(c, SPEECH_EVENT + SPEECH_EVENT_KEY, r.next_u32() as u16);
-
-        // HasBankId answer script: direct check then bank scan.
-        put32(c, HID_COUNTER, 0);
-        for i in 0..8u32 {
-            put32(c, HID_SCRIPT + 4 * i, 0);
-        }
-        let bank_mode = seed % 4;
-        let found = matches!(bank_mode, 0 | 1 | 2);
-        if bank_mode == 0 {
-            put32(c, HID_SCRIPT, 1);
-        } else if bank_mode == 1 {
-            put32(c, HID_SCRIPT, 0);
-            put32(c, HID_SCRIPT + 4 * 3, 1);
-        } else if bank_mode == 2 {
-            put32(c, HID_SCRIPT, 0);
-            put32(c, HID_SCRIPT + 4 * 1, 1);
-            put32(c, HID_SCRIPT + 4 * 2, 1);
-        }
-        put32(c, F_ANS_APPLY, if found && seed % 7 != 0 { 1 } else { 0 });
-        put32(c, F_ANS_LANG, (seed % 3) as u32);
-        put32(c, F_ANS_SPRINTF, 0);
-        put32(c, F_ANS_VOLUME, r.next_u32());
-        let floats = [
-            0x4020_0000u32,
-            0xc060_0000,
-            0x42f6_0000,
-            0x0000_0000,
-            0x8000_0000,
-            0x3fc0_0000,
-        ];
-        put32(c, F_ANS_FLOAT_BITS, floats[(seed as usize) % floats.len()]);
-        let busy = (seed / 3) % 2 == 1;
-        put32(c, F_ANS_REQUESTS, if busy { 1 } else { 0 });
-        put32(c, F_ANS_PLAYING, if seed % 3 == 0 { 0 } else { 1 });
-        put32(c, F_ANS_W, if seed % 2 == 0 { 0 } else { FIX + 0x1000 });
-        let handle = match seed % 4 {
-            0 => 0xffff_ffff,
-            1 => 0,
-            2 => r.next_u32() & 0x7fff_ffff,
-            _ => r.next_u32(),
-        };
-        put32(c, F_ANS_START_HANDLE, handle);
-        put32(c, F_ANS_TIMER_RET, 0);
-        args(c, &[SPEECH_INST, SPEECH_EVENT]);
-    }
-
-    #[test]
-    fn speech_instance_play_event_boundary() {
-        v0_pair!(
-            old_speech_play,
-            new_speech_play,
-            ssx3_ee::s08::f_002b04d8__generated,
-            a_speech_instance_play_event
-        );
-        run(
-            old_speech_play,
-            new_speech_play,
-            0x002b_04d8,
-            144,
-            &|c, r, seed| {
-                speech_setup(c, r, seed);
-            },
-        );
-    }
-
     // --- PATH_SetTrackControlValue. ------------------------------------------------------------
     // Branches: player disabled; selected map busy; SelectMap(-1) fail; value >= 0x80; map loop
     // loaded 0, top-nibble mismatch, second-nibble mismatch, SelectMap fail, SelectMap success
@@ -2519,5 +2135,190 @@ mod tests {
                 }
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod value_tests {
+    use super::*;
+    use crate::audio_fakes;
+    use crate::difftest::{fill, Rng, GAME_GP};
+    use crate::driver_fakes::{
+        self, pick, pointer, rand64, record, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A,
+        VIRTUAL_B,
+    };
+    use crate::ssx3_ee;
+
+    const PLAY: u32 = VIRTUAL_A;
+    const VOLUME_ID: u32 = VIRTUAL_B;
+    const UPDATE_VOLUME: u32 = VIRTUAL_B + 0x10;
+
+    const SYSTEMS: [u32; 2] = [OTHER, OTHER + 0x200];
+    const TABLES: [u32; 2] = [OTHER + 0x400, OTHER + 0x440];
+    const STREAMS: u32 = OTHER + 0x480;
+    const EVENT: u32 = OTHER + 0x500;
+    const BANKS: u32 = OTHER + 0x600;
+
+    fn play_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+        audio_fakes::texts(c);
+        fill(c, r, OBJECT, 0x900 / 4);
+        fill(c, r, OTHER, 0x800 / 4);
+        c.bus.write32(GAME_GP + 0x6c4, SYSTEMS[0]);
+        for (system, table) in SYSTEMS.into_iter().zip(TABLES) {
+            c.bus.write32(system, STREAMS);
+            c.bus.write32(system + 0x1bc, table);
+            for language in 0..5 {
+                audio_fakes::text(c, r, system + 0x158 + 0x14 * language, 0x13);
+            }
+            for (slot, target) in [(8, PLAY), (0x10, VOLUME_ID), (0x18, UPDATE_VOLUME)] {
+                c.bus.write32(table + slot + 4, target);
+            }
+        }
+        for (target, lanes) in [(PLAY, 8), (VOLUME_ID, 3), (UPDATE_VOLUME, 4)] {
+            s.virtual_lanes(target, lanes);
+        }
+        for bank in 0..4 {
+            let at = BANKS + 0x80 * bank;
+            c.bus.write32(OBJECT + 0xf4 + 4 * bank, at);
+            audio_fakes::text(c, r, at + 4, 0x3b);
+        }
+        let random = r.next_u32();
+        let count = pick(r, &[0, 1, 2, 3, 4, u32::MAX]);
+        c.bus.write32(OBJECT + 0xf0, count);
+        c.bus.write32(EVENT, r.next_u32() % 4);
+
+        let has = [(); 5].map(|()| pick(r, &[0, 0, 0, 1, 1 << 32]));
+        s.answers(SPEECH_BANK_HAS_ID, &has);
+        for target in [
+            SPEECH_APPLY_EVENT_CONTEXT,
+            STREAM_REQUESTS,
+            STREAM_PLAYING,
+            UPDATE_VOLUME,
+        ] {
+            let answer = pick(r, &[0, 1, 1, 1 << 32, 1 << 63]);
+            s.always(target, answer);
+        }
+        let language = u64::from(r.next_u32() % 5);
+        s.always(
+            SPEECH_GET_LANGUAGE,
+            pick(r, &[language, language | 1 << 32]),
+        );
+        let handle = rand64(r);
+        s.always(PLAY, pick(r, &[0, 1, u64::MAX, 1 << 63, 1 << 31, handle]));
+        let time = r.edge_f32();
+        s.float(
+            STREAM_TIME_REMAINING,
+            pick(r, &[0x4020_0000, 0xc060_0000, 0x42f6_0000, 0, time]),
+        );
+        s.effect(PLAY, |c, _| {
+            let (gain, path) = (c.g[SP][0] as u32, c.g[A2][0] as u32);
+            record([c.bus.read32(gain), c.f[12]]);
+            audio_fakes::record_text(c, path);
+        });
+        s.effect(BANK_MONITOR_ADD_TIMER, |c, _| {
+            let playing = c.bus.read64(TIMER_PLAYING);
+            driver_fakes::saw(u64::from(c.g[A2][0] == playing));
+        });
+        let (at, value) = pick(
+            r,
+            &[
+                (GAME_GP + 0x6c4, SYSTEMS[1]),
+                (OBJECT, random),
+                (OBJECT + 4, random),
+                (OBJECT + 0xf0, random % 5),
+                (OBJECT + 0xf4, BANKS + 0x180),
+                (OBJECT + 0xf8, BANKS + 0x180),
+                (OBJECT + 0x8c8, random),
+                (OBJECT + 0x8fc, random),
+                (EVENT, random % 4),
+                (EVENT, u32::MAX),
+                (STREAMS, random),
+            ],
+        );
+        s.store_at(r.next_u32() % 12, at, value);
+        c.g[A0][0] = pointer(r, OBJECT);
+        c.g[A1][0] = pointer(r, EVENT);
+    }
+
+    #[test]
+    fn speech_instance_play_event_boundary() {
+        const HAS: u32 = SPEECH_BANK_HAS_ID;
+        const APPLY: u32 = SPEECH_APPLY_EVENT_CONTEXT;
+        const LANGUAGE: u32 = SPEECH_GET_LANGUAGE;
+        const TIME: u32 = STREAM_TIME_REMAINING;
+        const REQUESTS: u32 = STREAM_REQUESTS;
+        const TIMER: u32 = BANK_MONITOR_ADD_TIMER;
+        let row = Row {
+            entry: 0x002b_04d8,
+            old: ssx3_ee::s08::f_002b04d8__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 4800,
+            unwind_seeds: 90,
+            fixture: play_fixture,
+            exits: &[
+                (&[HAS], Some(u64::MAX)),
+                (&[HAS; 5], Some(u64::MAX)),
+                (&[HAS, APPLY], Some(u64::MAX)),
+                (
+                    &[
+                        HAS,
+                        APPLY,
+                        LANGUAGE,
+                        VOLUME_ID,
+                        TIME,
+                        REQUESTS,
+                        UPDATE_VOLUME,
+                        PLAY,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        HAS,
+                        APPLY,
+                        LANGUAGE,
+                        VOLUME_ID,
+                        TIME,
+                        REQUESTS,
+                        UPDATE_VOLUME,
+                        STREAM_SET_VOLUME_SCALE_PTR,
+                        PLAY,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        HAS,
+                        APPLY,
+                        LANGUAGE,
+                        VOLUME_ID,
+                        TIME,
+                        REQUESTS,
+                        STREAM_PLAYING,
+                        PLAY,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        HAS,
+                        APPLY,
+                        LANGUAGE,
+                        VOLUME_ID,
+                        TIME,
+                        REQUESTS,
+                        STREAM_PLAYING,
+                        PLAY,
+                        TIMER,
+                    ],
+                    None,
+                ),
+            ],
+            kept: &[],
+            watch: &[GAME_GP + 0x6c0..GAME_GP + 0x6d0],
+        };
+        // A timer for a stream that plays, and one for a stream that does not.
+        driver_fakes::check_cases(row, &[0, 1]);
     }
 }

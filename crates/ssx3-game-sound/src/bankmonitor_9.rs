@@ -5,18 +5,15 @@
 //! `MusicPlayer_SelectNextSong` and `PATH_SetPaused`.
 //!
 //! Guest objects stay in RAM at their addresses and layout (other areas and register-level code
-//! still read them), through named offsets; calls to every other function stay guest calls by
-//! address, forwarding the full arguments the old bodies leave set.
+//! still read them), through named offsets; calls to other functions stay guest calls by address,
+//! but `SongInstance_ctor` formats its two paths itself. It lends the second one to its callee on
+//! the stack, and keeps the original's stack depth around its calls.
 //!
 //! Floats: the song constructor's play-level volume scaling and `MusicPlayer_StartSong`'s base
 //! volume scale/clamp go through [`FpuF32`] (`cvt.s.w`, `mul.s`, `min.s`, `max.s`, `cvt.w.s`)
 //! in the old instruction order.
 //!
-//! `SongInstance_ctor` stays held (not in `TYPED`): its second legacy `sprintf` writes the MPF
-//! file name into a private guest-stack buffer that the legacy `MusicPlayer_LoadSongData` call
-//! consumes across calls (Rule 4). It is implemented and boundary-tested here for the record.
-//!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers, the stale
+//! Not reproduced on purpose: cycle charges, saved registers and other stack frames, the stale
 //! argument registers left for callees that do not read them, and the `v0` leftovers of void
 //! functions. Kernel services: none.
 
@@ -24,11 +21,13 @@ use crate::abi::{arg, arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::guest_call::{self, call_words, put_text};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,7 +44,6 @@ const SPCH_GET_CALLBACK_BLOCK: u32 = 0x003d_6768;
 const SPEECH_INSTANCE_START_NEXT: u32 = 0x002a_fd10;
 const OPERATOR_NEW: u32 = 0x0031_7e30;
 const PATH_GET_PLAYER_MEM_SIZE: u32 = 0x003d_3058;
-const SPRINTF: u32 = 0x0041_7828;
 const MUSIC_PLAYER_LOAD_SONG_DATA: u32 = 0x002b_4a20;
 const SONG_INSTANCE_UPDATE: u32 = 0x002b_21e0;
 const MEMSET: u32 = 0x0041_6210;
@@ -126,6 +124,12 @@ const MON_M_CLOSE_ON_END: u32 = 0x7c;
 const MON_M_TWO_PLAYER_PAN: u32 = 0x80;
 const MON_M_TWO_PLAYER_SIDE: u32 = 0x84;
 const OPTS_SIZE: u32 = 0x18;
+/// The play options of a song: the current record, the records of `OPTS_SIZE` bytes and their
+/// volumes; and the low-pass cutoff in a record.
+const OPTIONS_CURSOR: u32 = 0x1c;
+const OPTIONS_RECORDS: u32 = 0x20;
+const OPTIONS_VOLUMES: u32 = 0x38;
+const RECORD_CUTOFF: u32 = 0x14;
 const OPT_DELAY_STRIDE: u32 = 0x10;
 
 /// `MusicPlayer` (cMusicSys) fields.
@@ -182,19 +186,6 @@ fn call_args(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch buffer of `size` bytes below `sp`; restore `sp` only when `f`
-/// succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- SPCH_Init (0x2b0ce0). ---------------------------------------------------------------------
@@ -258,20 +249,16 @@ pub fn speech_system_cancel_pending_instance(c: &mut Cpu, this: u32, channel: u6
     call_args(c, SPEECH_INSTANCE_START_NEXT, &[inst, channel])
 }
 
-// --- SongInstance_ctor (0x2b1c50), held: legacy sprintf scratch passed to LoadMPFFile. --------
+// --- SongInstance_ctor (0x2b1c50). ------------------------------------------------------------
 
 /// `void* SongInstance_ctor(self, basePath, sectionName, songConfig, playOpts, baseVol,
 /// volControl, bankIndex, syncLoad)` (0x2b1c50): initialise the song instance, allocate the
 /// Pathfinder stream/overlay buffers, scale the play level's volume by the song's pathlevel,
 /// format the MPF path and load it (and update at once when `syncLoad`).
-///
-/// Held out of `TYPED` (Rule 4): the second legacy `sprintf` writes the MPF file name into the
-/// private stack buffer at `sp+0`, and the legacy `MusicPlayer_LoadSongData` call consumes it.
-#[allow(dead_code)]
 pub fn song_instance_ctor(
     c: &mut Cpu,
     this: u64,
-    base_path: u64,
+    base_path: u32,
     config: u64,
     play_opts: u32,
     base_vol: u32,
@@ -281,131 +268,122 @@ pub fn song_instance_ctor(
 ) -> R<u64> {
     let t = this as u32;
     let cfg = config as u32;
+    guest_call::with_stack(c, 0x170, |c| {
+        wr32(c, t.wrapping_add(SONG_BANK_INDEX), bank_index);
+        wr32(c, t.wrapping_add(SONG_VOL_CONTROL), vol_control);
+        c.sb(t.wrapping_add(SONG_BASE_VOLUME), base_vol as u64);
+        wr32(c, t.wrapping_add(SONG_VOLUME_ENABLED), 1);
+        wr32(c, t.wrapping_add(SONG_TAG), u32::MAX);
+        wr32(c, t.wrapping_add(SONG_HANDLE), u32::MAX);
+        wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), 0);
+        wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), 0);
+        wr32(c, t.wrapping_add(SONG_STREAMS_OPEN), 0);
+        wr32(c, t.wrapping_add(SONG_PENDING_EVENT), u32::MAX);
+        wr32(c, t.wrapping_add(SONG_LOOP_BANK_STATE), 0);
+        wr32(c, t.wrapping_add(SONG_FADING_OUT), 0);
+        wr32(c, t.wrapping_add(SONG_OVERLAY_ARMED), 0);
+        wr32(c, t.wrapping_add(SONG_OVERLAY_REQUESTED), 0);
+        wr32(c, t.wrapping_add(SONG_HOLD_EVENTS), 0);
 
-    wr32(c, t.wrapping_add(SONG_BANK_INDEX), bank_index);
-    wr32(c, t.wrapping_add(SONG_VOL_CONTROL), vol_control);
-    c.sb(t.wrapping_add(SONG_BASE_VOLUME), base_vol as u64);
-    wr32(c, t.wrapping_add(SONG_VOLUME_ENABLED), 1);
-    wr32(c, t.wrapping_add(SONG_TAG), u32::MAX);
-    wr32(c, t.wrapping_add(SONG_HANDLE), u32::MAX);
-    wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), 0);
-    wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), 0);
-    wr32(c, t.wrapping_add(SONG_STREAMS_OPEN), 0);
-    wr32(c, t.wrapping_add(SONG_PENDING_EVENT), u32::MAX);
-    wr32(c, t.wrapping_add(SONG_LOOP_BANK_STATE), 0);
-    wr32(c, t.wrapping_add(SONG_FADING_OUT), 0);
-    wr32(c, t.wrapping_add(SONG_OVERLAY_ARMED), 0);
-    wr32(c, t.wrapping_add(SONG_OVERLAY_REQUESTED), 0);
-    wr32(c, t.wrapping_add(SONG_HOLD_EVENTS), 0);
+        let cur = rd32(c, play_opts.wrapping_add(OPTIONS_CURSOR));
+        let entries = rd32(c, play_opts.wrapping_add(OPTIONS_RECORDS));
+        let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
+        let cutoff = c.lhu(entry.wrapping_add(RECORD_CUTOFF)) as u32;
+        wr32(c, t.wrapping_add(SONG_LOWPASS), cutoff);
 
-    let cur = rd32(c, play_opts.wrapping_add(0x1c));
-    let entries = rd32(c, play_opts.wrapping_add(0x20));
-    let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
-    let cutoff = c.lhu(entry.wrapping_add(0x14)) as u32;
-    wr32(c, t.wrapping_add(SONG_LOWPASS), cutoff);
+        let stream = call_words(
+            c,
+            OPERATOR_NEW,
+            &[
+                SPCH_STREAM_BUFFER_SIZE as u64,
+                PATHFINDER_STREAM_TAG as u64,
+                0,
+                0,
+            ],
+        )?;
+        wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), stream as u32);
+        let size = call_words(c, PATH_GET_PLAYER_MEM_SIZE, &[1, 0])?;
+        let overlay = call_words(
+            c,
+            OPERATOR_NEW,
+            &[size, PATHFINDER_OVERLAY_TAG as u64, 0, 0],
+        )?;
+        wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), overlay as u32);
 
-    let stream = call_args(
-        c,
-        OPERATOR_NEW,
-        &[
-            SPCH_STREAM_BUFFER_SIZE as u64,
-            PATHFINDER_STREAM_TAG as u64,
-            0,
-            0,
-        ],
-    )?;
-    wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), stream as u32);
-    let size = call_args(c, PATH_GET_PLAYER_MEM_SIZE, &[1, 0])?;
-    let overlay = call_args(
-        c,
-        OPERATOR_NEW,
-        &[size, PATHFINDER_OVERLAY_TAG as u64, 0, 0],
-    )?;
-    wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), overlay as u32);
-
-    // Scale mBaseVol[cur] by the song's pathlevel * 0.01f, clamped 0..127.
-    let cur = rd32(c, play_opts.wrapping_add(0x1c));
-    let vols = rd32(c, play_opts.wrapping_add(0x38));
-    let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
-    let level = rd32(c, cfg.wrapping_add(SONGCFG_PATHLEVEL));
-    let gain_ptr = gp_addr(c, GP_VOLUME_GAIN);
-    let gain = FpuF32(rd32(c, gain_ptr));
-    let scale = FpuF32::from_i32(level as i32) * gain;
-    let base_word = rd32(c, vol_slot) as i32;
-    let prod = FpuF32::from_i32(base_word) * scale;
-    let clamped: u32 = if prod.lt(FpuF32(0x42fe_0000)) {
-        if FpuF32::ZERO.le(prod) {
-            prod.to_i32() as u32
+        // Scale mBaseVol[cur] by the song's pathlevel * 0.01f, clamped 0..127.
+        let cur = rd32(c, play_opts.wrapping_add(OPTIONS_CURSOR));
+        let vols = rd32(c, play_opts.wrapping_add(OPTIONS_VOLUMES));
+        let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
+        let level = rd32(c, cfg.wrapping_add(SONGCFG_PATHLEVEL));
+        let gain_ptr = gp_addr(c, GP_VOLUME_GAIN);
+        let gain = FpuF32(rd32(c, gain_ptr));
+        let scale = FpuF32::from_i32(level as i32) * gain;
+        let base_word = rd32(c, vol_slot) as i32;
+        let prod = FpuF32::from_i32(base_word) * scale;
+        let clamped: u32 = if prod.lt(FpuF32(0x42fe_0000)) {
+            if FpuF32::ZERO.le(prod) {
+                prod.to_i32() as u32
+            } else {
+                0
+            }
         } else {
+            0x7f
+        };
+        wr32(c, vol_slot, clamped);
+
+        // Clamp the scaled int to a byte into the current play option's vol field.
+        let cur = rd32(c, play_opts.wrapping_add(OPTIONS_CURSOR));
+        let vols = rd32(c, play_opts.wrapping_add(OPTIONS_VOLUMES));
+        let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
+        let entries = rd32(c, play_opts.wrapping_add(OPTIONS_RECORDS));
+        let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
+        let word = c.lw(vol_slot) as i64;
+        let byte = if word >= 127 {
+            0x7f
+        } else if word < 0 {
             0
-        }
-    } else {
-        0x7f
-    };
-    wr32(c, vol_slot, clamped);
+        } else {
+            c.lbu(vol_slot) as u32
+        };
+        c.sb(entry, byte as u64);
 
-    // Clamp the scaled int to a byte into the current play option's vol field.
-    let cur = rd32(c, play_opts.wrapping_add(0x1c));
-    let vols = rd32(c, play_opts.wrapping_add(0x38));
-    let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
-    let entries = rd32(c, play_opts.wrapping_add(0x20));
-    let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
-    let word = c.lw(vol_slot) as i64;
-    let byte = if word >= 127 {
-        0x7f
-    } else if word < 0 {
-        0
-    } else {
-        c.lbu(vol_slot) as u32
-    };
-    c.sb(entry, byte as u64);
+        let song_path = t.wrapping_add(SONG_PATH);
+        let big = rd32(c, cfg.wrapping_add(SONGCFG_SONG_BIG));
+        let big_str = if big == 1 {
+            STR_AUDIO_MUSIC_BIG
+        } else {
+            STR_AUDIO_MUSIC2_BIG
+        };
+        let parts = [STR_DATA_SLASH, big_str, base_path];
+        put_text(c, song_path, LOOP_FORMAT, &parts.map(Arg::GuestStr));
 
-    let s0 = sx(t.wrapping_add(SONG_PATH));
-    let big = rd32(c, cfg.wrapping_add(SONGCFG_SONG_BIG));
-    let big_str = if big == 1 {
-        STR_AUDIO_MUSIC_BIG
-    } else {
-        STR_AUDIO_MUSIC2_BIG
-    };
-    call_args(
-        c,
-        SPRINTF,
-        &[
-            s0,
-            LOOP_FORMAT as u64,
-            STR_DATA_SLASH as u64,
-            big_str as u64,
-            base_path,
-        ],
-    )?;
+        wr32(c, t, cfg);
+        let cur = rd32(c, play_opts.wrapping_add(OPTIONS_CURSOR));
+        let entries = rd32(c, play_opts.wrapping_add(OPTIONS_RECORDS));
+        let src = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
+        let w0 = Addr(src).read_u64_unaligned(c);
+        let w1 = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
+        let w2 = Addr(src.wrapping_add(16)).read_u64_unaligned(c);
+        let dst = t.wrapping_add(SONG_PLAY_OPTS);
+        Addr(dst).write_u64_unaligned(c, w0);
+        Addr(dst.wrapping_add(8)).write_u64_unaligned(c, w1);
+        Addr(dst.wrapping_add(16)).write_u64_unaligned(c, w2);
 
-    wr32(c, t, cfg);
-    let cur = rd32(c, play_opts.wrapping_add(0x1c));
-    let entries = rd32(c, play_opts.wrapping_add(0x20));
-    let src = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
-    let w0 = Addr(src).read_u64_unaligned(c);
-    let w1 = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
-    let w2 = Addr(src.wrapping_add(16)).read_u64_unaligned(c);
-    let dst = t.wrapping_add(SONG_PLAY_OPTS);
-    Addr(dst).write_u64_unaligned(c, w0);
-    Addr(dst.wrapping_add(8)).write_u64_unaligned(c, w1);
-    Addr(dst.wrapping_add(16)).write_u64_unaligned(c, w2);
-
-    with_stack(c, 0x170, |c, buf| {
-        call_args(c, SPRINTF, &[sx(buf), STR_PCT_S_S as u64, s0, config])?;
-        let sys_ptr = gp_addr(c, GP_MUSIC_SYS);
-        let system = c.lw(sys_ptr);
-        call_args(
+        // The name of the song's map file starts its configuration.
+        let map_path = c.g[SP][0];
+        let parts = [song_path, cfg];
+        put_text(c, map_path as u32, STR_PCT_S_S, &parts.map(Arg::GuestStr));
+        let system = c.lw(gp_addr(c, GP_MUSIC_SYS));
+        call_words(
             c,
             MUSIC_PLAYER_LOAD_SONG_DATA,
-            &[system, sx(buf), sync_load],
+            &[system, map_path, sync_load],
         )?;
         if sync_load != 0 {
-            call_args(c, SONG_INSTANCE_UPDATE, &[this, 1])?;
+            call_words(c, SONG_INSTANCE_UPDATE, &[this, 1])?;
         }
-        Ok(())
-    })?;
-    Ok(this)
+        Ok(this)
+    })
 }
 
 // --- MusicPlayer_PlaySong (0x2b35a0). ---------------------------------------------------------
@@ -847,7 +825,6 @@ fn a_speech_system_cancel_pending_instance(c: &mut Cpu) {
     done_whole(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_song_instance_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let sp = c.g[SP][0] as u32;
@@ -855,7 +832,7 @@ fn a_song_instance_ctor(c: &mut Cpu) {
     let r = song_instance_ctor(
         c,
         arg64(c, 0),
-        arg64(c, 1),
+        arg(c, 1),
         arg64(c, 3),
         arg(c, 4),
         arg(c, 5),
@@ -909,6 +886,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_speech_system_cancel_pending_instance,
         "SpeechSystem_CancelPendingInstance",
     ),
+    (0x002b_1c50, a_song_instance_ctor, "SongInstance_ctor"),
     (
         0x002b_35a0,
         a_music_player_play_song,
@@ -933,7 +911,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{fill, Rng, DATA};
 
     const GATE: u32 = DATA + 0x2210;
     const MAGIC: u32 = 0x5e20_0012;
@@ -944,7 +922,6 @@ mod tests {
     const CFG_STRCMP_MATCH: u32 = CFG + 0x10;
     const CFG_SELECT_FIRST: u32 = CFG + 0x20;
     const CFG_SELECT_MAP: u32 = CFG + 0x28;
-    const J_SPRINTF_T0: u32 = CFG + 0x100;
     const J_CREATE_T0: u32 = CFG + 0x108;
     const J_CREATE_T1: u32 = CFG + 0x110;
     const J_CREATE_T2: u32 = CFG + 0x118;
@@ -1047,34 +1024,6 @@ mod tests {
         f_002afd10__generated
     );
     answer_fake!(
-        fake_00317e30,
-        0x0031_7e30,
-        s10,
-        OVERRIDE_00317E30,
-        f_00317e30__generated
-    );
-    answer_fake!(
-        fake_003d3058,
-        0x003d_3058,
-        s14,
-        OVERRIDE_003D3058,
-        f_003d3058__generated
-    );
-    answer_fake!(
-        fake_002b4a20,
-        0x002b_4a20,
-        s08,
-        OVERRIDE_002B4A20,
-        f_002b4a20__generated
-    );
-    answer_fake!(
-        fake_002b21e0,
-        0x002b_21e0,
-        s08,
-        OVERRIDE_002B21E0,
-        f_002b21e0__generated
-    );
-    answer_fake!(
         fake_00416210,
         0x0041_6210,
         s15,
@@ -1109,22 +1058,6 @@ mod tests {
         OVERRIDE_002AF7A0,
         f_002af7a0__generated
     );
-
-    /// `sprintf`: journals the fifth argument (T0) of the three-part song path format.
-    fn fake_00417828(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00417828),
-                ssx3_ee::s15::f_00417828__generated,
-            );
-        }
-        if c.g[A1][0] as u32 == LOOP_FORMAT {
-            c.bus.write64(J_SPRINTF_T0, c.g[T0][0]);
-        }
-        let v = c.bus.read64(ans_addr(0x0041_7828));
-        answer(c, v);
-    }
 
     /// `strcmp`: answers 0 only when the first argument is the configured matching name.
     fn fake_004165a8(c: &mut Cpu) {
@@ -1230,26 +1163,6 @@ mod tests {
             prev_cell(fake_002afd10),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_00317e30,
-            prev_cell(fake_00317e30),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D3058),
-            fake_003d3058,
-            prev_cell(fake_003d3058),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B4A20),
-            fake_002b4a20,
-            prev_cell(fake_002b4a20),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B21E0),
-            fake_002b21e0,
-            prev_cell(fake_002b21e0),
-        );
-        hook(
             addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
             fake_00416210,
             prev_cell(fake_00416210),
@@ -1273,11 +1186,6 @@ mod tests {
             addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF7A0),
             fake_002af7a0,
             prev_cell(fake_002af7a0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-            fake_00417828,
-            prev_cell(fake_00417828),
         );
         hook(
             addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
@@ -1331,13 +1239,6 @@ mod tests {
         ssx3_ee::s08::f_002b1758__generated,
         a_speech_system_cancel_pending_instance
     );
-    result_pair!(
-        old_song_ctor,
-        new_song_ctor,
-        ssx3_ee::s08::f_002b1c50__generated,
-        a_song_instance_ctor
-    );
-
     // --- SPCH_Init. -----------------------------------------------------------------------------
 
     #[test]
@@ -1410,94 +1311,6 @@ mod tests {
             set_ans64(c, 0x002a_fd10, high | r.next_u32() as u64);
             c.g[A0][0] = sx(sys);
             c.g[A1][0] = channel;
-        });
-    }
-
-    // --- SongInstance_ctor (held). --------------------------------------------------------------
-
-    #[test]
-    fn song_instance_ctor_boundary() {
-        let cases: [(u32, u32, u32); 16] = [
-            (0x3c23_d70a, 100, 127),
-            (0x3c23_d70a, 100, 200),
-            (0x3c23_d70a, 50, 100),
-            (0x3f80_0000, (-50i32) as u32, 100),
-            (0x4000_0000, 100, 1),
-            (0x3f00_0000, 10, 10),
-            (0x3e80_0000, 10, 10),
-            (0, 100, 100),
-            (0xbf80_0000, 100, 10),
-            (0x3c23_d70a, 100, 126),
-            (0x3f00_0000, 101, 100),
-            (0x3c23_d70a, 150, 84),
-            (0x3c23_d70a, 0, 200),
-            (0x42fe_0000, 1, 1),
-            (0x3f80_0000, 100, 0x7fff_ffff),
-            (0x3f80_0000, (-100i32) as u32, (-1i32) as u32),
-        ];
-        fakes::boundary(old_song_ctor, new_song_ctor, 160, &|c, seed| {
-            let mut r = base(c, seed, 0x2b_1c50, 0);
-            let this_low = DATA + 0x20000;
-            let base_path_low = DATA + 0x20200;
-            let config_low = DATA + 0x20400;
-            let play_opts = DATA + 0x20800;
-            let entries = DATA + 0x21000;
-            let vols = DATA + 0x21400;
-            let this = if seed % 6 == 0 {
-                ((r.next_u32() as u64) << 32) | this_low as u64
-            } else {
-                sx(this_low)
-            };
-            let base_path = if seed % 5 == 0 {
-                ((r.next_u32() as u64) << 32) | base_path_low as u64
-            } else {
-                sx(base_path_low)
-            };
-            let config = if seed % 4 == 0 {
-                ((r.next_u32() as u64) << 32) | config_low as u64
-            } else {
-                sx(config_low)
-            };
-            let cfgl = config as u32;
-            fill(c, &mut r, DATA + 0x20000, 0x1600 / 4);
-            let cur = r.next_u32() % 3;
-            put32(c, play_opts + 0x1c, cur);
-            put32(c, play_opts + 0x20, entries);
-            put32(c, play_opts + 0x38, vols);
-            let (gain, level, vol) = cases[(seed % 16) as usize];
-            put32(c, vols + 4 * cur, vol);
-            put32(c, cfgl + SONGCFG_PATHLEVEL, level);
-            put32(
-                c,
-                cfgl + SONGCFG_SONG_BIG,
-                if seed % 3 == 0 { 1 } else { 2 },
-            );
-            put32(c, GAME_GP.wrapping_sub(0x4554), gain);
-            put32(c, GAME_GP + GP_MUSIC_SYS, r.next_u32());
-            let high = (r.next_u32() as u64) << 32;
-            set_ans64(c, 0x0031_7e30, high | r.next_u32() as u64);
-            let high = (r.next_u32() as u64) << 32;
-            set_ans64(c, 0x003d_3058, high | r.next_u32() as u64);
-            set_ans(c, 0x0041_7828, 0);
-            set_ans(c, 0x002b_4a20, r.next_u32());
-            set_ans(c, 0x002b_21e0, r.next_u32());
-            let sync_arg: u32 = match seed % 5 {
-                0 => 0,
-                1 => 1,
-                2 => 0xffff_ffff,
-                3 => r.next_u32(),
-                _ => 1 + (r.next_u32() & 7),
-            };
-            c.bus.write32(crate::difftest::SP, sync_arg);
-            c.g[A0][0] = this;
-            c.g[A1][0] = base_path;
-            c.g[A2][0] = r.next_u32() as u64;
-            c.g[A3][0] = config;
-            c.g[T0][0] = play_opts as u64;
-            c.g[T1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            c.g[T2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            c.g[T3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            c.bus.write64(J_SPRINTF_T0, 0);
         });
     }
 
@@ -1837,5 +1650,126 @@ mod tests {
                 c.g[A1][0] = paused_arg;
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod value_tests {
+    use super::*;
+    use crate::audio_fakes;
+    use crate::difftest::{self, fill, Rng, GAME_GP};
+    use crate::driver_fakes::{
+        self, pick, pointer, rand64, record, Returns, Row, Script, OBJECT, OTHER,
+    };
+    use crate::ssx3_ee;
+
+    const BASE_PATH: u32 = OTHER + 0x100;
+    const CONFIG: u32 = OTHER + 0x200;
+    const PLAY_OPTS: u32 = OTHER + 0x400;
+    const ENTRIES: [u32; 2] = [OTHER + 0x500, OTHER + 0x600];
+    const VOLUMES: [u32; 2] = [OTHER + 0x700, OTHER + 0x780];
+
+    /// The argument registers from `first` on, which the game leaves as they are.
+    fn record_unused(c: &Cpu, first: usize) {
+        let words = (first..=T3).map(|reg| c.g[reg][0]);
+        let halves = words.flat_map(|word| [word as u32, (word >> 32) as u32]);
+        record(halves.collect::<Vec<_>>());
+    }
+
+    fn ctor_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+        audio_fakes::texts(c);
+        fill(c, r, OBJECT, 0x100 / 4);
+        fill(c, r, OTHER, 0x800 / 4);
+        audio_fakes::text(c, r, BASE_PATH, 0x1f);
+        audio_fakes::text(c, r, CONFIG, 0x1f);
+        let random = r.next_u32();
+        let level = pick(r, &[0, 10, 50, 100, 101, 150, -50i32 as u32, random]);
+        let big = pick(r, &[0, 1, 1, 2, 0x8000_0001]);
+        c.bus.write32(CONFIG + 0x88, level);
+        c.bus.write32(CONFIG + 0xa4, big);
+        c.bus.write32(PLAY_OPTS + 0x1c, r.next_u32() % 3);
+        c.bus.write32(PLAY_OPTS + 0x20, ENTRIES[0]);
+        c.bus.write32(PLAY_OPTS + 0x38, VOLUMES[0]);
+        for volumes in VOLUMES {
+            for level in 0..3 {
+                let volume = pick(
+                    r,
+                    &[
+                        0,
+                        1,
+                        84,
+                        100,
+                        126,
+                        127,
+                        128,
+                        200,
+                        u32::MAX,
+                        0x7fff_ffff,
+                        random,
+                    ],
+                );
+                c.bus.write32(volumes + 4 * level, volume);
+            }
+        }
+        // 0.01, as in the game, and others.
+        let gain = pick(r, &[0x3c23_d70a, 0x3c23_d70a, 0x3f80_0000, 0xbf80_0000, 0]);
+        c.bus.write32(GAME_GP - 0x4554, gain);
+        c.bus.write32(GAME_GP + 0x6fc, r.next_u32());
+        let (cursor, entries, volumes) = (r.next_u32() % 3, ENTRIES[1], VOLUMES[1]);
+        let (at, value) = pick(
+            r,
+            &[
+                (PLAY_OPTS + 0x1c, cursor),
+                (PLAY_OPTS + 0x20, entries),
+                (PLAY_OPTS + 0x38, volumes),
+                (CONFIG + 0x88, 100),
+                (OBJECT + SONG_PATHFINDER_STREAM, random),
+            ],
+        );
+        s.store_at(r.next_u32() % 5, at, value);
+        let sync = pick(r, &[0, 0, 1, u32::MAX, random]);
+        c.bus.write32(difftest::SP, sync);
+        s.effect(OPERATOR_NEW, move |c, n| {
+            // The game has the record's cutoff in `t0` at first, and has read `sync`.
+            record_unused(c, if n == 0 { T1 } else { T0 });
+            c.bus.write32(difftest::SP, u32::from(sync == 0));
+        });
+        s.effect(PATH_GET_PLAYER_MEM_SIZE, |c, _| record_unused(c, T0));
+        s.effect(MUSIC_PLAYER_LOAD_SONG_DATA, |c, _| {
+            // The game has pieces of the record it copied in `t0` and `t1`.
+            record_unused(c, T2);
+            audio_fakes::record_text(c, c.g[A1][0] as u32);
+        });
+        s.effect(SONG_INSTANCE_UPDATE, |c, _| record_unused(c, T0));
+        c.g[A0][0] = pointer(r, OBJECT);
+        c.g[A1][0] = pointer(r, BASE_PATH);
+        c.g[A2][0] = rand64(r);
+        c.g[A3][0] = pointer(r, CONFIG);
+        c.g[T0][0] = pointer(r, PLAY_OPTS);
+        for reg in [T1, T2, T3] {
+            c.g[reg][0] = rand64(r);
+        }
+    }
+
+    #[test]
+    fn song_instance_ctor_boundary() {
+        const NEW: u32 = OPERATOR_NEW;
+        const SIZE: u32 = PATH_GET_PLAYER_MEM_SIZE;
+        const LOAD: u32 = MUSIC_PLAYER_LOAD_SONG_DATA;
+        driver_fakes::check(Row {
+            entry: 0x002b_1c50,
+            old: ssx3_ee::s08::f_002b1c50__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 2400,
+            unwind_seeds: 60,
+            fixture: ctor_fixture,
+            exits: &[
+                (&[NEW, SIZE, NEW, LOAD], None),
+                (&[NEW, SIZE, NEW, LOAD, SONG_INSTANCE_UPDATE], None),
+            ],
+            kept: &[],
+            watch: &[],
+        });
     }
 }

@@ -508,15 +508,21 @@ fn find_bank_slot(c: &mut Cpu, key: u32) -> Option<u32> {
     None
 }
 
-/// `bool SPCH_FindBankType(key, &type)` (0x3d8330): the matching bank's sub id (data byte 9).
-pub fn find_bank_type(c: &mut Cpu, key: u32, out: u32) -> bool {
-    let Some(slot) = find_bank_slot(c, key) else {
-        return false;
-    };
+/// The sub id (data byte 9) of the bank that `key` names, if it is there.
+pub fn bank_type(c: &mut Cpu, key: u32) -> Option<u32> {
+    let slot = find_bank_slot(c, key)?;
     let data = rw(c, slot);
-    let v = rb(c, data + BANK_ID_B);
-    ww(c, out, v);
-    true
+    Some(rb(c, data + BANK_ID_B))
+}
+
+/// `bool SPCH_FindBankType(key, &type)` (0x3d8330): stores the [`bank_type`] at `out` if the bank is
+/// there.
+pub fn find_bank_type(c: &mut Cpu, key: u32, out: u32) -> bool {
+    let found = bank_type(c, key);
+    if let Some(v) = found {
+        ww(c, out, v);
+    }
+    found.is_some()
 }
 
 /// `bool SPCH_FindBankUserData(key, &user)` (0x3d81f0): the matching bank's registration key
@@ -4119,6 +4125,23 @@ mod tests {
             w32(c, DATA + 0x4100, 0xdead_beef);
             args(c, &[key, DATA + 0x4100]);
         });
+    }
+
+    #[test]
+    fn bank_type_matches_pointer() {
+        const OUT: u32 = DATA + 0x4100;
+        let mut seen = [false; 2];
+        for seed in 1..200 {
+            let mut c = crate::difftest::fresh();
+            let mut r = Rng(seed);
+            let key = banks_and_key(&mut c, &mut r);
+            w32(&mut c, OUT, 0xdead_beef);
+            let value = bank_type(&mut c, key);
+            assert_eq!(find_bank_type(&mut c, key, OUT), value.is_some());
+            assert_eq!(c.bus.read32(OUT), value.unwrap_or(0xdead_beef));
+            seen[usize::from(value.is_some())] = true;
+        }
+        assert_eq!(seen, [true; 2], "a miss and a hit");
     }
 
     #[test]

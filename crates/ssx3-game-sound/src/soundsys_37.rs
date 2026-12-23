@@ -177,6 +177,46 @@ fn store_id_array(c: &mut Cpu, handle: u32, field: u32, value: u32) {
     wr32(c, arr.wrapping_add(count.wrapping_shl(2)), value);
 }
 
+/// Sets the volume of the pushed sound: `volume` in the monitor's value table, and between 0 and
+/// 127 in the sound's record. The re-reads after the store preserve the old behavior when a table
+/// aliases the count or a pointer word.
+pub(crate) fn set_volume(c: &mut Cpu, monitor: u32, volume: u32) {
+    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
+    let queue = monitor.wrapping_add(MON_QUEUE);
+    let table38 = rd32(c, queue.wrapping_add(Q_TABLE38));
+    wr32(c, table38.wrapping_add(count.wrapping_shl(2)), volume);
+
+    let idx_rec = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
+    let count_alias = rd32(c, queue.wrapping_add(Q_COUNT_ALIAS));
+    let table38b = rd32(c, queue.wrapping_add(Q_TABLE38));
+    let records = rd32(c, queue.wrapping_add(Q_RECORDS));
+    let record = records.wrapping_add(idx_rec.wrapping_mul(RECORD_SIZE));
+    let word = rd32(c, table38b.wrapping_add(count_alias.wrapping_shl(2))) as i32;
+    c.sb(record, word.clamp(0, 0x7f) as u64);
+}
+
+/// Sets the pushed sound's word in the table at `table` of the queue.
+pub(crate) fn set_param(c: &mut Cpu, monitor: u32, table: u32, value: u32) {
+    store_param(
+        c,
+        monitor,
+        monitor.wrapping_add(MON_QUEUE),
+        table,
+        2,
+        0,
+        value,
+    );
+}
+
+/// Lets the pushed sound follow the position at the address `position`.
+pub(crate) fn set_position(c: &mut Cpu, monitor: u32, position: u32) {
+    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
+    let at = monitor
+        .wrapping_add(MON_POSITIONS)
+        .wrapping_add(count.wrapping_shl(2));
+    wr32(c, at, position);
+}
+
 // --- Audio_PushParamsBankSound. ----------------------------------------------------------------
 
 /// `void Audio_PushParamsBankSound(Handle* handle, int bank, int sound)` (0x2ba448): push a
@@ -208,10 +248,7 @@ pub fn audio_play_sound(c: &mut Cpu, handle: u32, bank: u32, sound: u32) -> R<()
 
 /// `void Audio_PlaySoundVolume(Handle* handle, int bank, int sound, int volume)` (0x2ba920,
 /// `cBankSys_SFX_Play2DVol`): push a default record, store `bank`/`sound` into the handle's
-/// id arrays, store `volume` into the monitor's value table at the new slot, clamp that
-/// signed word to `0..=127` into the record's first byte, then play the pushed sound. The
-/// re-reads after each store preserve the old behavior when a table aliases the count or a
-/// pointer word.
+/// id arrays, set the volume ([`set_volume`]), then play the pushed sound.
 pub fn audio_play_sound_volume(
     c: &mut Cpu,
     handle: u32,
@@ -224,31 +261,8 @@ pub fn audio_play_sound_volume(
     store_id_array(c, handle, HANDLE_BANKS, bank);
     store_id_array(c, handle, HANDLE_SOUNDS, sound);
 
-    // valueTable[count] = volume; the monitor and queue pointers stay as loaded before this
-    // store while the count, value-table pointer, records pointer and count alias re-read after.
     let monitor = rd32(c, handle);
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let queue = monitor.wrapping_add(MON_QUEUE);
-    let table38 = rd32(c, queue.wrapping_add(Q_TABLE38));
-    wr32(c, table38.wrapping_add(count.wrapping_shl(2)), volume);
-
-    let idx_rec = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let count_alias = rd32(c, queue.wrapping_add(Q_COUNT_ALIAS));
-    let table38b = rd32(c, queue.wrapping_add(Q_TABLE38));
-    let records = rd32(c, queue.wrapping_add(Q_RECORDS));
-    let record = records.wrapping_add(idx_rec.wrapping_mul(RECORD_SIZE));
-    let value_at = table38b.wrapping_add(count_alias.wrapping_shl(2));
-    let word = rd32(c, value_at) as i32 as i64;
-    let clamped = if word < 127 {
-        if word < 0 {
-            0
-        } else {
-            c.lbu(value_at) as u32
-        }
-    } else {
-        0x7f
-    };
-    c.sb(record, clamped as u64);
+    set_volume(c, monitor, volume);
 
     let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [handle])?;
     Ok(())
@@ -373,6 +387,8 @@ mod tests {
             finish_value(c, dst);
         };
         fake_play_pushed, s07, OVERRIDE_002906B8, f_002906b8__generated, |c| {
+            assert_eq!(c.pc, AUDIO_PLAY_PUSHED_SOUND);
+            assert_eq!(c.g[A0][0], sx(HANDLE), "the handle to play");
             finish_value(c, 0);
         };
     }

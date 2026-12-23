@@ -7,21 +7,20 @@
 //!
 //! The music player, song instances, bank monitors, speech system, PATH platform table, PATH
 //! players and the SPCH hook table stay in guest RAM at their addresses and layout because other
-//! areas are still register-level; fields are accessed through named offsets. Calls to every other
-//! function stay `gcall`s by address, so the call logs match the old bodies' (the same-file
-//! SongInstance_GetDuckToLoops call is by address too, until old bodies are deleted).
+//! areas are still register-level; fields are accessed through named offsets. Calls to other
+//! functions stay calls by address (SongInstance_GetDuckToLoops in this file, too), but for the
+//! query [`bank_type`] and the formatting of a path, which run here.
 //!
-//! The two scratch slots the old bodies hand to legacy callees are stack locals of the old
-//! frame's size at the old offsets: the 0x100-byte bank-name buffer of
-//! `MusicPlayer_LoadLoopBank` and the 0x10-byte time word of `SPCH_NotifyPartCallback`.
+//! `MusicPlayer_LoadLoopBank` lends its callee the bank's path on the stack. It and
+//! `SPCH_NotifyPartCallback` keep the original's stack depth around their calls.
 //! `BankMonitor_AddInstance` writes the 8-byte parameter pair through the old unaligned
 //! `sdl`/`sdr` pair (`write_u64_unaligned`), and `PATH_ServiceQueues` keeps the old loop's
 //! signed 64-bit comparisons and removal mode words (3 done, 1 timed out).
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart from the
-//! two scratch buffers), event delivery in the loops beyond the old `event_due` back-edge checks
-//! (native code charges no cycles), the stale argument registers the old bodies leave behind for
-//! callees that do not read them, the `v0` leftovers of void functions, and the dead stack copies
+//! Not reproduced on purpose: cycle charges, saved registers and other stack frames, event
+//! delivery in the loops beyond the old `event_due` back-edge checks (native code charges no
+//! cycles), the stale argument registers the old bodies leave behind for callees that do not read
+//! them, the `v0` leftovers of void functions, and the dead stack copies
 //! (`SPCH_NotifyPartCallback`'s 3-word event copy) and FPU residue (`f0` left at -1.0f by
 //! `BankMonitor_AddInstance`, the `f1` of `SpeechInstance_IsStreamReady`).
 
@@ -29,18 +28,20 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::guest_call::{self, call_words, put_text};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::Arg;
+use ssx3_game_sys::speech::bank_type;
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
 const SONG_INSTANCE_PICK_RANDOM_LOOP: u32 = 0x002b_24c0;
-const SPRINTF: u32 = 0x0041_7828;
 const SND_BANK_LOAD_2: u32 = 0x0028_bd10;
 const SONG_INSTANCE_GET_DUCK_TO_LOOPS: u32 = 0x002b_4868;
 const SND_LOCK: u32 = 0x003b_58a0;
@@ -51,7 +52,6 @@ const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 const ASYNC_FILE_LOADAT: u32 = 0x003d_f748;
 const EA_FILE_LOAD_FILE_INTO_EX: u32 = 0x003e_1b68;
 const ASYNC_FILE_IS_DONE: u32 = 0x003d_f980;
-const SPCH_FIND_BANK_SUB_ID: u32 = 0x003d_8330;
 const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 const PATH_PLAT_REFRESH_STATUS: u32 = 0x002a_efa8;
 const SND_SET_VOLUME: u32 = 0x003b_85f0;
@@ -92,8 +92,11 @@ const SONG_SELECTED_INDEX: u32 = 0x3f0;
 const SONG_SELECTED_TABLE: u32 = 0x4;
 const SONG_ENABLE_MASK: u32 = 0x3f8;
 const SONG_SELECTED_SED: u32 = 0x98;
-/// The 64-bit loop-name/song-name format string (`"%s%s"`).
+/// The format of a loop's path: the song's prefix and the loop's name (`"%s%s"`).
 const LOOP_FORMAT: u32 = 0x004a_36e0;
+/// The names of a song's loops in its configuration.
+const CONFIG_LOOP_NAMES: u32 = 0x44;
+const LOOP_NAME_SIZE: u32 = 0x20;
 
 /// `MusicPlayer_LoadSongData`: the file size word (`+0x5434`) and the async handle (`+0x5438`).
 const MP_SONG_FILE_SIZE: u32 = 0x5434;
@@ -226,18 +229,6 @@ fn gp(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` only when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// `table[kind]` word at `this + field` (the kind is re-read from `this + 0x1c` each time).
 fn kind_word(c: &mut Cpu, this: u32, field: u32) -> u32 {
     let kind = rd32(c, this.wrapping_add(BM_KIND));
@@ -247,37 +238,33 @@ fn kind_word(c: &mut Cpu, this: u32, field: u32) -> u32 {
 
 // --- Music player / song instance leaves and calls. --------------------------------------------
 
-/// `void MusicPlayer_LoadLoopBank(MusicPlayer* self)` (0x2b43d8): pick a random loop of the
-/// current song, build its bank name into the 0x100-byte buffer and queue the bank load.
+/// `void MusicPlayer_LoadLoopBank(MusicPlayer* self)` (0x2b43d8): if the current song has loops,
+/// pick one at random and start loading its sound bank.
 pub fn music_player_load_loop_bank(c: &mut Cpu, this: u32) -> R<()> {
-    let song = rd32(c, this.wrapping_add(MP_SONG));
+    const LOAD_ID: u64 = 0x100;
+    let song = c.lw(this.wrapping_add(MP_SONG));
     if song == 0 {
         return Ok(());
     }
-    let loop_obj = rd32(c, song.wrapping_add(SONG_FIELD0));
-    let has_loop = rd32(c, loop_obj.wrapping_add(SONG_LOOP_COUNT));
-    let loop_offset = rd32(c, song.wrapping_add(SONG_LOOP_OFFSET));
-    if has_loop == 0 {
+    let config = rd32(c, (song as u32).wrapping_add(SONG_FIELD0));
+    let loops = rd32(c, config.wrapping_add(SONG_LOOP_COUNT));
+    let bank = c.lw((song as u32).wrapping_add(SONG_LOOP_OFFSET));
+    if loops == 0 {
         return Ok(());
     }
-    with_stack(c, 0x100, |c, buffer| {
-        let index = gcall(c, SONG_INSTANCE_PICK_RANDOM_LOOP, [song])?;
+    guest_call::with_stack(c, 0x130, |c| {
+        let index = call_words(c, SONG_INSTANCE_PICK_RANDOM_LOOP, &[song])? as u32;
         let song = rd32(c, this.wrapping_add(MP_SONG));
-        let offset = index.wrapping_shl(5).wrapping_add(0x44);
-        let field0 = rd32(c, song.wrapping_add(SONG_FIELD0));
-        let arg3 = field0.wrapping_add(offset);
-        gcall(
-            c,
-            SPRINTF,
-            [buffer, LOOP_FORMAT, song.wrapping_add(SONG_NAME), arg3],
-        )?;
-        let this_field0 = rd32(c, this);
-        let load_target = rd32(c, this_field0);
-        gcall(
-            c,
-            SND_BANK_LOAD_2,
-            [load_target, loop_offset, buffer, 0x100],
-        )?;
+        let config = rd32(c, song.wrapping_add(SONG_FIELD0));
+        let name = config
+            .wrapping_add(CONFIG_LOOP_NAMES)
+            .wrapping_add(index.wrapping_mul(LOOP_NAME_SIZE));
+        let path = c.g[SP][0];
+        let parts = [song.wrapping_add(SONG_NAME), name];
+        put_text(c, path as u32, LOOP_FORMAT, &parts.map(Arg::GuestStr));
+        let root = rd32(c, this);
+        let monitor = c.lw(root);
+        call_words(c, SND_BANK_LOAD_2, &[monitor, bank, path, LOAD_ID])?;
         let song = rd32(c, this.wrapping_add(MP_SONG));
         wr32(c, song.wrapping_add(SONG_LOOP_LOADED), 1);
         Ok(())
@@ -442,79 +429,76 @@ pub fn bank_monitor_set_param_callback(c: &mut Cpu, this: u32, callback: u64) {
 
 // --- SPCH part callback. -----------------------------------------------------------------------
 
-/// `void SPCH_NotifyPartCallback(void* ctx, SPCH_Bank* data, int idx, void* callbackTable)`
-/// (0x3db040): walk the bank's parts and, for each type 0/3 event whose argument index is found in
-/// the variant's track, call the hook callback with the table value and the hook's sub-id word.
-pub fn spch_notify_part_callback(c: &mut Cpu, ctx: u32, data: u32, idx: u32, table: u32) -> R<()> {
+/// `void SPCH_NotifyPartCallback(void* key, SPCH_Bank* data, int idx, void* values)` (0x3db040): for
+/// each event of kind 0 or 3 of the bank at `data` whose argument the variant `idx` uses, calls the
+/// speech hook with the key, the event's id, the argument's value and the type of the key's bank.
+///
+/// Without such a bank the game passes on what its stack held there; here the type is 0.
+pub fn spch_notify_part_callback(c: &mut Cpu, key: u64, data: u32, idx: u32, values: u32) -> R<()> {
     if rd32(c, SPCH_HOOKS_B040_CB) == 0 {
         return Ok(());
     }
-    with_stack(c, 0x10, |c, time_slot| {
-        gcall(c, SPCH_FIND_BANK_SUB_ID, [ctx, time_slot])?;
-        let data6 = c.lbu(data.wrapping_add(SPCH_BANK_TAG_OFFSET)) as u32;
-        let count = (c.lbu(data.wrapping_add(SPCH_BANK_COUNT)) as u32) & 0xf;
-        let variant_off = c.lhu(
-            data.wrapping_add(SPCH_BANK_VARIANTS)
-                .wrapping_add(idx.wrapping_shl(1)),
-        ) as u32;
-        let track = data.wrapping_add(variant_off.wrapping_shl(2));
-        let events_off = (data6.wrapping_mul(2).wrapping_add(3) & 0x3fc).wrapping_add(0xc);
-        let events = data.wrapping_add(events_off);
-        let time = rd32(c, time_slot);
-        if count == 0 {
-            return Ok(());
-        }
-        let mut i: u32 = 0;
-        loop {
-            let event = events.wrapping_add(i.wrapping_mul(SPCH_EVENT_SIZE));
-            let tag_id = c.lbu(event) as u32;
-            let arg_index = c.lbu(event.wrapping_add(1)) as u32;
-            let kind = c.lbu(event.wrapping_add(2)) as u32;
-            if kind == 0 || kind == 3 {
-                let n = (c.lbu(track.wrapping_add(SPCH_TRACK_COUNT)) as u32) >> 2;
-                let mut found = false;
-                let mut k: u32 = 0;
-                while k < n {
-                    let ent_off = (c.lbu(track.wrapping_add(SPCH_TRACK_ENTRIES).wrapping_add(k))
-                        as u32)
-                        .wrapping_shl(2);
-                    let ent = track.wrapping_add(ent_off);
-                    if (c.lbu(ent.wrapping_add(SPCH_ENTRY_ARG)) as u32) == arg_index {
-                        found = true;
-                        break;
-                    }
-                    let mut cidx: u32 = 0;
-                    while cidx < 4 {
-                        let cond =
-                            c.lbu(ent.wrapping_add(SPCH_ENTRY_CONDS).wrapping_add(cidx)) as u32;
-                        if cond == arg_index {
-                            found = true;
-                            break;
-                        }
-                        cidx += 1;
-                    }
-                    if found {
-                        break;
-                    }
-                    k += 1;
-                }
-                if found {
-                    let callback = rd32(c, SPCH_HOOKS_B040_CB);
-                    let value = rd32(c, table.wrapping_add(arg_index.wrapping_shl(2)));
-                    gcall(c, callback, [ctx, tag_id, value, time])?;
-                }
+    guest_call::with_stack(c, 0xa0, |c| {
+        let bank = bank_type(c, key as u32).unwrap_or(0);
+        let tag = c.lbu(data.wrapping_add(SPCH_BANK_TAG_OFFSET)) as u32;
+        let count = c.lbu(data.wrapping_add(SPCH_BANK_COUNT)) as u32 & 0xf;
+        let variant = data
+            .wrapping_add(SPCH_BANK_VARIANTS)
+            .wrapping_add(idx.wrapping_shl(1));
+        let track = data.wrapping_add((c.lhu(variant) as u32) << 2);
+        let events = data
+            .wrapping_add(SPCH_BANK_VARIANTS)
+            .wrapping_add((2 * tag + 3) & 0x3fc);
+        for i in 0..count {
+            let event = events.wrapping_add(i * SPCH_EVENT_SIZE);
+            let id = c.lbu(event);
+            let argument = c.lbu(event.wrapping_add(1)) as u32;
+            let kind = c.lbu(event.wrapping_add(2));
+            if matches!(kind, 0 | 3) && track_uses(c, track, argument) {
+                let hook = rd32(c, SPCH_HOOKS_B040_CB);
+                let value = c.lw(values.wrapping_add(argument << 2));
+                call_words(c, hook, &[key, id, value, bank.into()])?;
             }
-            i = i.wrapping_add(1);
-            if (i as i64) < (count as i64) {
-                if event_due(c) {
-                    deliver_event_here(c, 0x003d_b0d0);
-                }
-            } else {
-                break;
+            if i + 1 < count {
+                loop_head(c, 0x003d_b0d0);
             }
         }
         Ok(())
     })
+}
+
+/// Whether an entry of the track at `track` is for `argument` or has it in one of its four
+/// conditions. The game looks on after such a condition, but not after an entry for the argument.
+fn track_uses(c: &mut Cpu, track: u32, argument: u32) -> bool {
+    let entries = c.lbu(track.wrapping_add(SPCH_TRACK_COUNT)) as u32 >> 2;
+    let mut found = false;
+    for k in 0..entries {
+        let offset = c.lbu(track.wrapping_add(SPCH_TRACK_ENTRIES + k)) as u32;
+        let entry = track.wrapping_add(offset << 2);
+        if c.lbu(entry.wrapping_add(SPCH_ENTRY_ARG)) as u32 == argument {
+            return true;
+        }
+        if k > 0 {
+            loop_head(c, 0x003d_b150);
+        }
+        for i in 0..4 {
+            if c.lbu(entry.wrapping_add(SPCH_ENTRY_CONDS + i)) as u32 == argument {
+                found = true;
+                break;
+            }
+            if i > 0 {
+                loop_head(c, 0x003d_b160);
+            }
+        }
+    }
+    found
+}
+
+/// The event check of the game's loop at `head`.
+fn loop_head(c: &mut Cpu, head: u32) {
+    if event_due(c) {
+        deliver_event_here(c, head);
+    }
 }
 
 // --- PATH platforms. ---------------------------------------------------------------------------
@@ -866,7 +850,6 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-#[allow(dead_code)]
 fn a_music_player_load_loop_bank(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = music_player_load_loop_bank(c, arg(c, 0));
@@ -957,7 +940,6 @@ fn a_bank_monitor_set_param_callback(c: &mut Cpu) {
     ret(c);
 }
 
-#[allow(dead_code)]
 fn a_spch_notify_part_callback(c: &mut Cpu) {
     if c.pc != 0x003d_b040 {
         let pc = c.pc;
@@ -965,7 +947,7 @@ fn a_spch_notify_part_callback(c: &mut Cpu) {
         return;
     }
     let ra = c.g[RA][0];
-    let r = spch_notify_part_callback(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = spch_notify_part_callback(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     done_void(c, ra, r);
 }
 
@@ -1019,6 +1001,11 @@ fn a_path_plat_get_queued_entry_value(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
+        0x003d_b040,
+        a_spch_notify_part_callback,
+        "SPCH_NotifyPartCallback",
+    ),
+    (
         0x002b_46d0,
         a_music_player_set_song_field50,
         "MusicPlayer_SetSongField50",
@@ -1027,6 +1014,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002b_46e8,
         a_music_player_are_loops_active,
         "MusicPlayer_AreLoopsActive",
+    ),
+    (
+        0x002b_43d8,
+        a_music_player_load_loop_bank,
+        "MusicPlayer_LoadLoopBank",
     ),
     (
         0x002b_4868,
@@ -1127,10 +1119,6 @@ mod tests {
     const CFG_STATE: u32 = 0x08;
     const CFG_PLAYING: u32 = 0x0c;
     const CFG_REMAIN: u32 = 0x10;
-    const CFG_LOOP_INDEX: u32 = 0x14;
-    const CFG_NEW34: u32 = 0x18;
-    const CFG_NEWFIELD0: u32 = 0x1c;
-    const CFG_MUTATE: u32 = 0x20;
     const CFG_SELF: u32 = 0x24;
     const CFG_AFTER_CANCEL: u32 = 0x28;
     const CFG_AFTER_SIZE: u32 = 0x2c;
@@ -1180,19 +1168,6 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_pick_loop s08 OVERRIDE_002B24C0 f_002b24c0__generated |c| {
-            if c.bus.read32(CFG + CFG_MUTATE) != 0 {
-                let song = c.g[A0][0] as u32;
-                let new34 = c.bus.read32(CFG + CFG_NEW34);
-                let newf0 = c.bus.read32(CFG + CFG_NEWFIELD0);
-                c.bus.write32(song.wrapping_add(0x34), new34);
-                c.bus.write32(song, newf0);
-            }
-            let v = c.bus.read32(CFG + CFG_LOOP_INDEX);
-            answer(c, v)
-        };
-        fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| answer(c, 0);
-        fake_bank_load s07 OVERRIDE_0028BD10 f_0028bd10__generated |c| answer(c, 0);
         fake_duck s08 OVERRIDE_002B4868 f_002b4868__generated |c| {
             let v = c.bus.read32(CFG + CFG_DUCK);
             answer(c, v)
@@ -1604,51 +1579,6 @@ mod tests {
             }
             c.g[A0][0] = id;
         });
-    }
-
-    // --- MusicPlayer_LoadLoopBank. -------------------------------------------------------------
-
-    // Branches: no song (+0x408 zero); song whose first word's +0x40 is zero (no calls); song with
-    // a loop (PickRandomLoop, sprintf into the 0x100-byte buffer, SND_BANK_LOAD_2, then the +0x38
-    // loop flag). The fake pick mutates song+0x34 and song->field0 on some seeds: the saved
-    // song+0x34 goes to SND_BANK_LOAD_2, the reloaded field0 goes to sprintf's a3.
-    #[test]
-    fn music_player_load_loop_bank_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b43d8__generated,
-            a_music_player_load_loop_bank,
-            0x002b_43d8,
-            300,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let song = DATA + 0x21000;
-                let loop_obj = DATA + 0x22000;
-                let target0 = DATA + 0x23000;
-                let load_obj = DATA + 0x23400;
-                let new_obj = DATA + 0x23800;
-                fill(c, r, this, 0x40 / 4);
-                fill(c, r, song, 0x100 / 4);
-                fill(c, r, loop_obj, 0x60 / 4);
-                fill(c, r, target0, 0x10 / 4);
-                fill(c, r, load_obj, 0x10 / 4);
-                fill(c, r, new_obj, 0x20 / 4);
-                put32(c, this, target0);
-                put32(c, target0, load_obj);
-                put32(c, song, loop_obj);
-                put32(
-                    c,
-                    loop_obj + 0x40,
-                    if seed % 3 == 0 { 0 } else { 1 + r.next_u32() },
-                );
-                put32(c, this + MP_SONG, if seed % 7 == 0 { 0 } else { song });
-                put32(c, song + 0x34, r.next_u32());
-                put32(c, CFG + CFG_MUTATE, if seed % 2 == 1 { 1 } else { 0 });
-                put32(c, CFG + CFG_NEW34, r.next_u32());
-                put32(c, CFG + CFG_NEWFIELD0, new_obj);
-                put32(c, CFG + CFG_LOOP_INDEX, r.next_u32());
-                c.g[A0][0] = sx(this);
-            },
-        );
     }
 
     // --- MusicPlayer_GetDuckToLoops. -----------------------------------------------------------
@@ -2177,81 +2107,184 @@ mod tests {
             },
         );
     }
+}
 
-    // --- SPCH_NotifyPartCallback. --------------------------------------------------------------
+#[cfg(all(test, feature = "ee-reference"))]
+mod value_tests {
+    use super::*;
+    use crate::audio_fakes;
+    use crate::difftest::{fill, Rng};
+    use crate::driver_fakes::{
+        self, pick, pointer, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A, VIRTUAL_B,
+    };
+    use crate::path_fakes::stale_word;
+    use crate::ssx3_ee;
 
-    // Branches: global callback zero (early return); nonzero with count zero; types 0..7 (0/3
-    // matched or not; 1,2,4,5 and >=6 skip); track entry count zero or 1..3; match via the entry
-    // argument byte or one of its four condition bytes; callback with ctx, tag id, table value and
-    // the time word written by the sub-id fake. The jump table words and callback slot are fixture
-    // data; the callback target is a synthetic address answered by the miss fake.
+    const SONGS: [u32; 2] = [OTHER, OTHER + 0x200];
+    const CONFIGS: [u32; 2] = [OTHER + 0x400, OTHER + 0x800];
+    const ROOT: u32 = OTHER + 0xc00;
+
+    fn loop_bank_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        audio_fakes::texts(c);
+        audio_fakes::record_path(s);
+        fill(c, r, OTHER, 0xd00 / 4);
+        let current = if seed % 8 == 0 { 0 } else { SONGS[0] };
+        c.bus.write32(OBJECT + MP_SONG, current);
+        // A song at address 0, for a port that misses the test for none.
+        c.bus.write32(0, CONFIGS[0]);
+        c.bus.write32(OBJECT, ROOT);
+        for (song, config) in SONGS.into_iter().zip(CONFIGS) {
+            c.bus.write32(song, config);
+            audio_fakes::text(c, r, song + 0x60, 0x40);
+            for index in 0..8 {
+                audio_fakes::text(c, r, config + 0x44 + 0x20 * index, 0x1f);
+            }
+            let loops = pick(r, &[0, 1, 8, 0x8000_0000]);
+            c.bus.write32(config + 0x40, loops);
+        }
+        let index = u64::from(r.next_u32() % 8);
+        s.always(
+            SONG_INSTANCE_PICK_RANDOM_LOOP,
+            pick(r, &[index, index | 1 << 32]),
+        );
+        let word = r.next_u32();
+        let (at, value) = pick(
+            r,
+            &[
+                (OBJECT + MP_SONG, SONGS[1]),
+                (SONGS[0], CONFIGS[1]),
+                (SONGS[0] + 0x34, word),
+                (OBJECT, ROOT + 4),
+                (ROOT, word),
+            ],
+        );
+        s.store_at(r.next_u32() % 3, at, value);
+        c.g[A0][0] = pointer(r, OBJECT);
+    }
+
+    #[test]
+    fn music_player_load_loop_bank_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x002b_43d8,
+            old: ssx3_ee::s08::f_002b43d8__generated,
+            table: TYPED,
+            returns: Returns::Nothing,
+            seeds: 1200,
+            unwind_seeds: 60,
+            fixture: loop_bank_fixture,
+            exits: &[
+                (&[], None),
+                (&[SONG_INSTANCE_PICK_RANDOM_LOOP, SND_BANK_LOAD_2], None),
+            ],
+            kept: &[],
+            watch: &[],
+        });
+    }
+
+    const HOOK: u32 = 0x0044_ff98;
+    const BANKS: u32 = 0x0044_ffb8;
+    const BANK: u32 = OBJECT + 0x100;
+    const TRACK: u32 = BANK + 0x100;
+
+    /// Up to eight events, some of an argument that the variant's track uses in an entry or in a
+    /// condition; the key's bank is there or not. A call or an event changes what is still to come.
+    fn notify_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        for (kind, target) in (0..).zip([0xb118, 0xb1cc, 0xb1cc, 0xb118, 0xb1cc, 0xb1cc]) {
+            c.bus.write32(0x0049_5ba0 + 4 * kind, 0x003d_0000 | target);
+        }
+        stale_word(c, 0x90, 0);
+        fill(c, r, OBJECT, 0x800 / 4);
+        fill(c, r, OTHER, 0x400 / 4);
+        let hook = if seed % 9 == 0 { 0 } else { VIRTUAL_A };
+        c.bus.write32(HOOK, hook);
+        for target in [VIRTUAL_A, VIRTUAL_B] {
+            s.virtual_lanes(target, 4);
+        }
+        for slot in 0..8 {
+            let data = OTHER + 0x200 + 0x10 * slot;
+            for id in [8, 9] {
+                let byte = r.next_u32() % 3;
+                c.bus.write8(data + id, byte as u8);
+            }
+            let there = r.next_u32() % 3 != 0;
+            c.bus
+                .write32(BANKS + 8 * slot, if there { data } else { 0 });
+        }
+        for id in [2, 3] {
+            let byte = r.next_u32() % 3;
+            c.bus.write8(OBJECT + id, byte as u8);
+        }
+
+        let tag = pick(r, &[0, 1, 2, 3, 8]);
+        let count = pick(r, &[0, 1, 2, 5, 8]) | r.next_u32() << 4;
+        c.bus.write8(BANK + SPCH_BANK_TAG_OFFSET, tag);
+        c.bus.write8(BANK + SPCH_BANK_COUNT, count as u8);
+        let idx = r.next_u32() % 2;
+        // The events of a bank with a small tag start where the second variant is.
+        let variant = BANK + SPCH_BANK_VARIANTS + 2 * idx;
+        let events = BANK + 0xc + ((2 * u32::from(tag) + 3) & 0x3fc);
+        for i in 0..8 {
+            let kind = pick(r, &[0, 0, 3, 3, 1, 5, 6, 0xff]);
+            c.bus.write8(events + 3 * i + 1, (r.next_u32() % 12) as u8);
+            c.bus.write8(events + 3 * i + 2, kind);
+        }
+        c.bus.write16(variant, ((TRACK - BANK) / 4) as u16);
+        let entries = pick(r, &[0, 1, 2, 5]);
+        c.bus.write8(
+            TRACK + SPCH_TRACK_COUNT,
+            entries << 2 | (r.next_u32() % 4) as u8,
+        );
+        let entry = |k: u32| TRACK + 0x20 + 0x10 * k;
+        for k in 0..5 {
+            c.bus.write8(
+                TRACK + SPCH_TRACK_ENTRIES + k,
+                ((entry(k) - TRACK) / 4) as u8,
+            );
+            for at in [2, 8, 9, 10, 11] {
+                c.bus.write8(entry(k) + at, (r.next_u32() % 24) as u8);
+            }
+        }
+        let word = r.next_u32();
+        let (at, value) = pick(
+            r,
+            &[
+                (HOOK, VIRTUAL_B),
+                (OTHER + 4 * (word % 12), word),
+                (entry(word % 5) + 8, 0x0101_0101 * (word % 12)),
+                (TRACK + 8, 0x0808_0808),
+            ],
+        );
+        s.store_at(r.next_u32() % 2, at, value);
+        let when = r.next_u32() % 6;
+        s.on_event(move |c, n| {
+            if n == when {
+                c.bus.write32(at, value);
+            }
+        });
+        c.g[A0][0] = pointer(r, OBJECT);
+        c.g[A1][0] = pointer(r, BANK);
+        c.g[A2][0] = pointer(r, idx);
+        c.g[A3][0] = pointer(r, OTHER);
+    }
+
     #[test]
     fn spch_notify_part_callback_boundary() {
-        run_calls(
-            ssx3_ee::s14::f_003db040__generated,
-            a_spch_notify_part_callback,
-            0x003d_b040,
-            400,
-            &|c, r, seed| {
-                let bank = DATA + 0x20000;
-                let tbl = DATA + 0x21000;
-                let ctx = DATA + 0x22000;
-                fill(c, r, bank, 0x400 / 4);
-                fill(c, r, tbl, 0x400 / 4);
-                fill(c, r, ctx, 0x20 / 4);
-                for (i, v) in [
-                    0x003d_b118u32,
-                    0x003d_b1cc,
-                    0x003d_b1cc,
-                    0x003d_b118,
-                    0x003d_b1cc,
-                    0x003d_b1cc,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    put32(c, 0x0049_5ba0 + 4 * i as u32, v);
-                }
-                put32(c, 0x0044_ff98, if seed % 7 == 0 { 0 } else { 0x0000_5f00 });
-                put32(c, CFG + CFG_TIME, r.next_u32());
-                c.bus.write8(bank + SPCH_BANK_TAG_OFFSET, 0xfa);
-                let count: u32 = if seed % 11 == 0 { 0 } else { 1 + seed % 4 };
-                let high: u8 = if seed % 3 == 0 { 0x30 } else { 0 };
-                c.bus.write8(bank + SPCH_BANK_COUNT, count as u8 | high);
-                let idx = (seed % 2) as u32;
-                c.bus.write16(bank + SPCH_BANK_VARIANTS, 0x10);
-                c.bus.write16(bank + SPCH_BANK_VARIANTS + 2, 0x10);
-                let track = bank + 0x40;
-                let n = (seed % 4) as u8;
-                c.bus.write8(
-                    track + SPCH_TRACK_COUNT,
-                    (n << 2) | (r.next_u32() as u8 & 3),
-                );
-                for k in 0..(n as u32) {
-                    c.bus
-                        .write8(track + SPCH_TRACK_ENTRIES + k, (8 + 4 * k) as u8);
-                    let ent = track + (8 + 4 * k) * 4;
-                    for b in 0..12u32 {
-                        c.bus.write8(ent + b, r.next_u32() as u8);
-                    }
-                    c.bus.write8(ent + SPCH_ENTRY_ARG, (r.next_u32() % 8) as u8);
-                    for j in 0..4u32 {
-                        c.bus
-                            .write8(ent + SPCH_ENTRY_CONDS + j, (r.next_u32() % 8) as u8);
-                    }
-                }
-                let events = bank + 0x200;
-                for i in 0..count {
-                    let at = events + SPCH_EVENT_SIZE * i;
-                    c.bus.write8(at, r.next_u32() as u8);
-                    c.bus.write8(at + 1, (r.next_u32() % 8) as u8);
-                    c.bus.write8(at + 2, ((seed + i) % 8) as u8);
-                }
-                c.g[A0][0] = sx(ctx);
-                c.g[A1][0] = sx(bank);
-                c.g[A2][0] = sx(idx);
-                c.g[A3][0] = sx(tbl);
-            },
-        );
+        driver_fakes::check(Row {
+            entry: 0x003d_b040,
+            old: ssx3_ee::s14::f_003db040__generated,
+            table: TYPED,
+            returns: Returns::Nothing,
+            seeds: 3000,
+            unwind_seeds: 90,
+            fixture: notify_fixture,
+            exits: &[
+                (&[], None),
+                (&[VIRTUAL_A], None),
+                (&[VIRTUAL_A, VIRTUAL_B], None),
+                (&[VIRTUAL_A; 5], None),
+            ],
+            kept: &[],
+            watch: &[0x0044_ff80..0x0045_0000],
+        });
     }
 }

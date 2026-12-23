@@ -1,15 +1,11 @@
 entry	name	unit	blocker
-002b04d8	SpeechInstance_PlayEvent	bankmonitor_4	Callee-written private guest-stack scratch consumed across calls: legacy sprintf writes the bank .dat path into the stack frame and the legacy PlayPositional virtual call consumes it.
 002862a8	SSXAudioSystem_LoadWorldAudio	ssxaudio_5	Legacy FileParser constructed on private guest stack; typed code reads its fields and passes the parser pointer to legacy calls across the function.
 00285fb0	SSXAudioSystem_LoadFrontEndAudio	ssxaudio_4	Legacy INI parser, sprintf output and string buffers live on the private guest stack and are read back/passed to legacy calls across calls.
 00289520	SSXAudioSystem_LoadPlaylist	ssxaudio_4	Legacy INI parser and get-string buffers live on the private guest stack and are read back/passed to legacy calls across calls.
 00287fc8	SSXAudioSystem_LoadVolumeConfig	ssxaudio_6	Legacy FileParser constructed on private guest stack; typed code reads its fields and passes the parser pointer to legacy calls across the function.
 00289470	SSXAudioSystem_ReadPlaylistNames	ssxaudio_6	Legacy FileParser constructed on private guest stack and passed to legacy parser calls across the function.
-002b43d8	MusicPlayer_LoadLoopBank	bankmonitor_3	Legacy sprintf writes the bank name into a private stack buffer that a later legacy SndBankMan_LoadBank call consumes.
-003db040	SPCH_NotifyPartCallback	bankmonitor_3	Legacy SPCH_FindBankSubId writes its out time word on the private guest stack; typed code reads it back.
 002afd40	SpeechInstance_LoadEvents	bankmonitor_8	Private stack buffer/out-record: strncpy and sprintf write the buffer/path and BIG_locateentryz writes the out word; typed code scabs and passes them across calls.
 002b0088	SpeechInstance_LoadSpeechInf	bankmonitor_8	Legacy IniParser object and its GetString output buffers live on the private guest stack and are read/passed across parser calls.
-002b1c50	SongInstance_ctor	bankmonitor_9	Legacy sprintf writes the MPF filename into the private guest-stack buffer consumed by MusicPlayer_LoadSongData.
 002b28c0	MusicPlayer_ctor	bankmonitor_11	Legacy FileParser object, string buffer and int/float out-records live on the private guest stack; typed code reads them and passes the parser/buffers across calls.
 003d4900	PATH_TrackGetBeat	bankmonitor_17	Dead: no call, jump or built address reaches it; its only reference is a table word (0x44f9ac). Not ported.
 003d53b8	PATH_FindPlayingTrackId	bankmonitor_17	Dead: no call, jump or built address reaches it; its only reference is a table word (0x44fb7c). Not ported.
@@ -29,5 +25,3 @@ entry	name	unit	blocker
 002a7040	CrowdAudio_ParseConfig	soundsys_27	Legacy IniParser_GetString and sprintf write private stack buffers consumed by AddSampleFile and strcasecmp across calls.
 002a8d90	PS2SoundManager_SetOutputMode	soundsys_27	Legacy SND_GetConfig fills the private guest-stack record and SND_SetConfig consumes it after typed writes.
 002a7e60	IniParser_ReadFloat	soundsys_26	Legacy sscanf writes the float into the private guest-stack out slot that typed code reloads into f0.
-0029def0	SSXAudioSystem_SetAvalancheSound	soundsys_31	Legacy cAvalanche_getAvalancheDataByPosition writes a private guest-stack out-record that typed code reads back and copies into self+0x6050.
-0029e4a0	SSXAudioSystem_AvalancheSoundCallback	soundsys_32	Legacy Avalanche_GetProximityInfo writes a 32-byte private guest-stack out-record read back and stored into self+0x6050/0x6060.
