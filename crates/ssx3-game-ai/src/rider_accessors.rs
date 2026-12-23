@@ -4,12 +4,13 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::{
     cpu::reg::{A0, V0},
     funcs::GuestFn,
     Cpu,
 };
+use ssx3_game_animation::animmodel::skel_bone;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_9310, get_score_tier, "RiderMetrix_GetScoreTier"),
@@ -81,15 +82,28 @@ fn get_sub_state(c: &mut Cpu) {
     ret(c);
 }
 
-/// The translation of the hips bone, all four lanes.
+/// The translation of the hips bone, all four lanes. A skeleton array missing or a bone past its
+/// block halts.
 pub(crate) fn rider_hips_position(c: &mut Cpu, rider: u32) -> Vec4 {
-    const MODEL_BONES: u32 = 0x2c;
-    const BONE_SIZE_LOG2: u32 = 5;
     let rider = Addr(rider);
-    let model = Addr(rider.off(MODEL).read_u32(c));
+    let model = rider.off(MODEL).read_u32(c);
     let hips = rider.off(HIPS_BONE).read_u32(c);
-    let bones = Addr(model.off(MODEL_BONES).read_u32(c));
-    bones.off(hips << BONE_SIZE_LOG2).read_vec4(c)
+    match skel_bone(c, model, hips) {
+        Some(bone) => Vec4 {
+            x: VuF32(bone[0]),
+            y: VuF32(bone[1]),
+            z: VuF32(bone[2]),
+            w: VuF32(bone[3]),
+        },
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0011_ff48,
+                "Rider_GetHipsPosition: skeleton array missing or bone past its block",
+            );
+            Vec4::from_bits(0)
+        }
+    }
 }
 
 fn get_hips_position(c: &mut Cpu) {
@@ -293,12 +307,11 @@ mod tests {
         );
     }
 
-    // A negative bone, one whose high bits the shift drops, a bone array off
-    // its alignment, and outputs that cover the bone, the pointers to it or
+    // Bones in the block (the typed skeleton halts past it) and outputs that cover the bone, the pointers to it or
     // an unaligned address.
     #[test]
     fn rider_hips_position_boundary() {
-        const HIPS: [u32; 6] = [0, 1, 31, 63, u32::MAX, 0x0800_0002];
+        const HIPS: [u32; 4] = [0, 1, 31, 63];
         const OUTS: [u32; 7] = [
             RESULT + 0x100,
             RESULT + 0x104,
@@ -310,14 +323,15 @@ mod tests {
         ];
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = start(c, seed, 0x11_ff48);
-            fill(c, &mut r, BONES - 0x40, 0x220);
+            fill(c, &mut r, BONES - 0x40, 0x40 + 64 * 32);
+            c.note_block(BONES, 64 * 32);
             fill(c, &mut r, RIDER + MODEL, 0x50);
             fill(c, &mut r, OTHER, 0x10);
-            let bones = if seed % 5 == 4 { BONES + 8 } else { BONES };
+            let bones = BONES;
             c.bus.write32(RIDER + MODEL, OTHER);
             c.bus.write32(OTHER + 0x2c, bones);
-            c.bus.write32(RIDER + HIPS_BONE, HIPS[seed as usize % 6]);
-            set_low(c, A0, OUTS[seed as usize / 6]);
+            c.bus.write32(RIDER + HIPS_BONE, HIPS[seed as usize % 4]);
+            set_low(c, A0, OUTS[seed as usize / 4]);
             set_low(c, A1, RIDER);
         };
         let seeds = (HIPS.len() * OUTS.len()) as u32;

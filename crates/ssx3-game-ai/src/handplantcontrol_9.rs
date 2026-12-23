@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 
 type R<T> = Result<T, Unwound>;
 
@@ -210,7 +211,8 @@ const RD_POSE: u32 = 0x780;
 const RD_BONE_INDEX: u32 = 0x8a8;
 
 /// The pose's bone list (0x20-byte entries), and the spline hit's fields.
-const MODEL_BONES: u32 = 0x2c;
+#[cfg(all(test, feature = "ee-reference"))]
+const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const HIT_POS: u32 = 0x0;
 const HIT_NORMAL: u32 = 0x10;
 const HIT_OBJ: u32 = 0x58;
@@ -290,10 +292,21 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
         // ApproachDir = Normalize(SplinePos - bone), bone = pose bones[index].
         let pose = rd32(c, rider.wrapping_add(RD_POSE));
         let index = rd32(c, rider.wrapping_add(RD_BONE_INDEX));
-        let bones = rd32(c, pose.wrapping_add(MODEL_BONES));
-        let bone = bones.wrapping_add(index << 5);
         let spline_pos = rdq(c, this.wrapping_add(S_SPLINE_POS));
-        let bone_pos = rdq(c, bone);
+        let Some(bone) = skel_bone(c, pose, index) else {
+            (c.hooks.fatal)(
+                c,
+                0x0013_8ba0,
+                "RiderHandplantState_Setup: skeleton array missing or bone past its block",
+            );
+            return Ok(());
+        };
+        let bone_pos = [
+            VuF32(bone[0]),
+            VuF32(bone[1]),
+            VuF32(bone[2]),
+            VuF32(bone[3]),
+        ];
         let approach = vnormalize(vsub(spline_pos, bone_pos));
         wrf(c, this.wrapping_add(S_ENTER_SEC), duration);
         wrq(c, this.wrapping_add(S_APPROACH_DIR), approach);
@@ -960,6 +973,7 @@ mod tests {
         c.bus.write32(RIDER + RD_POSE, MODEL);
         c.bus.write32(RIDER + RD_BONE_INDEX, r.next_u32() % 3);
         c.bus.write32(MODEL + MODEL_BONES, BONES);
+        c.note_block(BONES, 0x100);
         for i in 0..0x40 {
             c.bus.write32(BONES + 4 * i, r.f32(4.0));
         }

@@ -36,6 +36,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -106,8 +107,8 @@ const REPLAY_WIPEOUT_STATE: u32 = 0x30;
 const RIDER_VELOCITY: u32 = 0x1e0;
 const ANGVEL_CONST: u32 = 0x004f_f120;
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
-const MODEL_POSES: u32 = 0x2c;
-const POSE_ROT: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
+const MODEL_POSES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 /// An animation sequence's scale (`+0x90`).
 const SEQ_SCALE: u32 = 0x90;
 /// The animation layer the cruise and natural-air exits ask about, the layer the wipeout asks
@@ -233,8 +234,8 @@ fn vadd(a: V4, b: V4) -> V4 {
 }
 
 /// Copy a quadword (`lq` then `sq`).
-fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
+fn put_words(c: &mut Cpu, to: u32, w: &[u32]) {
+    let q = (w[0] as u128) | (w[1] as u128) << 32 | (w[2] as u128) << 64 | (w[3] as u128) << 96;
     c.bus.write128(to, q);
 }
 
@@ -616,10 +617,16 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     ] {
         let model = rd(c, rider, RIDER_MODEL);
         let index = rd(c, rider, node);
-        let poses = rd(c, model, MODEL_POSES);
-        let pose = poses.wrapping_add(index << 5);
-        copy_quad(c, pose, this.wrapping_add(pos));
-        copy_quad(c, pose.wrapping_add(POSE_ROT), this.wrapping_add(rot));
+        let Some(pose) = skel_bone(c, model, index) else {
+            (c.hooks.fatal)(
+                c,
+                0x0012_ca30,
+                "RiderWipeoutSub_Enter: skeleton array missing or bone past its block",
+            );
+            return Ok(());
+        };
+        put_words(c, this.wrapping_add(pos), &pose[0..4]);
+        put_words(c, this.wrapping_add(rot), &pose[4..8]);
     }
     // The offset vector moves both recorded positions (VU0 `vadd`).
     for pos in [WIPEOUT_REC_POS1, WIPEOUT_REC_POS2] {
@@ -1162,6 +1169,7 @@ mod tests {
         }
         fill(c, r, MODEL, 0x20);
         put32(c, MODEL + MODEL_POSES, POSES);
+        c.note_block(POSES, 0x20 * 8);
         for i in 0..8 {
             vector(c, r, POSES + 0x20 * i);
             vector(c, r, POSES + 0x20 * i + 0x10);

@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,7 +90,9 @@ const R_TRICK: u32 = 0x790;
 /// The index of the board bone; the skeleton's bone array is at `+0x2c`, 32 bytes a bone, the
 /// orientation quaternion at `+0x10`.
 const R_BONE_INDEX: u32 = 0x8a0;
+#[cfg(all(test, feature = "ee-reference"))]
 const SKEL_BONES: u32 = 0x2c;
+#[cfg(all(test, feature = "ee-reference"))]
 const BONE_QUAT: u32 = 0x10;
 
 /// The rail record `Rider_FindRail` fills (0x80 bytes): the rail direction (`+0x10`), the ground
@@ -263,12 +266,29 @@ struct Quat {
     w: FpuF32,
 }
 
-fn bone_quat(c: &mut Cpu, bone: u32) -> Quat {
-    Quat {
-        x: rdf(c, bone.wrapping_add(BONE_QUAT)),
-        y: rdf(c, bone.wrapping_add(BONE_QUAT + 4)),
-        z: rdf(c, bone.wrapping_add(BONE_QUAT + 8)),
-        w: rdf(c, bone.wrapping_add(BONE_QUAT + 12)),
+/// Bone `index`'s quaternion from the skeleton object's bone array; a pointer in no live block
+/// or a bone past the block halts.
+fn bone_quat(c: &mut Cpu, skeleton: u32, index: u32) -> Quat {
+    match skel_bone(c, skeleton, index) {
+        Some(r) => Quat {
+            x: FpuF32(r[4]),
+            y: FpuF32(r[5]),
+            z: FpuF32(r[6]),
+            w: FpuF32(r[7]),
+        },
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0010_6848,
+                "Rider_TryStartRailslide: skeleton array missing or bone past its block",
+            );
+            Quat {
+                x: FpuF32::ZERO,
+                y: FpuF32::ZERO,
+                z: FpuF32::ZERO,
+                w: FpuF32::ZERO,
+            }
+        }
     }
 }
 
@@ -393,13 +413,11 @@ fn rail_velocity(c: &mut Cpu, r: u32, buf: u32) -> R<FpuF32> {
 fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let skeleton = rd32(c, r.wrapping_add(R_SKELETON));
     let index = rd32(c, r.wrapping_add(R_BONE_INDEX));
-    let bones = rd32(c, skeleton.wrapping_add(SKEL_BONES));
-    let bone = bones.wrapping_add(index << 5);
 
     // The board's x and z axes against the rail direction.
-    let q = bone_quat(c, bone);
+    let q = bone_quat(c, skeleton, index);
     let ax = board_axis_x(&q);
-    let q = bone_quat(c, bone);
+    let q = bone_quat(c, skeleton, index);
     let az = board_axis_z(&q);
     let dir = rdq(c, buf + RR_DIR);
     let along_x = fp(vdot(ax, dir));
@@ -444,7 +462,7 @@ fn rail_stance(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     } else if gcall(c, GET_SUB_STATE, [r])? == 0xc {
         3
     } else {
-        let q = bone_quat(c, bone);
+        let q = bone_quat(c, skeleton, index);
         let facing_down = board_axis_y_z(&q).lt(FpuF32::ZERO);
         let magnitude = angle.abs();
         if facing_down {
@@ -897,6 +915,7 @@ mod tests {
                 // The rider.
                 put32(c, THIS + R_SKELETON, SKEL);
                 put32(c, SKEL + SKEL_BONES, BONES);
+                c.note_block(BONES, 32 * 4);
                 let idx = seed % 4;
                 put32(c, THIS + R_BONE_INDEX, idx);
                 put32(c, THIS + R_STATE, STATE);

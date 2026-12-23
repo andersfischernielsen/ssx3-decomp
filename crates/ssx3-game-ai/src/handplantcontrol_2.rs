@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -126,7 +127,8 @@ const R_PREDICTOR: u32 = 0x788;
 /// `CastBoardRay`: the object holding the origin table (`+0x2c`), the table index (entries of 32
 /// bytes), and the overlap list's two words.
 const R_ORIGIN_SOURCE: u32 = 0x780;
-const ORIGIN_TABLE: u32 = 0x2c;
+#[cfg(all(test, feature = "ee-reference"))]
+const ORIGIN_TABLE: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const R_ORIGIN_INDEX: u32 = 0x8a0;
 const R_LIST: u32 = 0x860;
 const R_LIST_EXTRA: u32 = 0x864;
@@ -403,9 +405,21 @@ fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, sp: u32) -> R<FpuF32> {
     let segment = sp + SEGMENT;
     let rider = rider_of(c, this);
     let source = rd32(c, rider + R_ORIGIN_SOURCE);
-    let table = rd32(c, source + ORIGIN_TABLE);
     let index = rd32(c, rider + R_ORIGIN_INDEX);
-    let origin = rdq(c, table.wrapping_add(index << 5));
+    let Some(entry) = skel_bone(c, source, index) else {
+        (c.hooks.fatal)(
+            c,
+            0x0013_a7b0,
+            "RiderAirState_CastBoardRay: skeleton array missing or bone past its block",
+        );
+        return Ok(FpuF32::ZERO);
+    };
+    let origin = [
+        VuF32(entry[0]),
+        VuF32(entry[1]),
+        VuF32(entry[2]),
+        VuF32(entry[3]),
+    ];
     let axis = rdq(c, rider + R_UP);
     let along = vscale(axis, VuF32::from_f32(RAY_LENGTH));
     wrq(c, sp + SEG_START, vsub(origin, along));
@@ -949,6 +963,7 @@ mod tests {
         put_vec(c, RIDER + R_UP, up);
         put32(c, RIDER + R_ORIGIN_SOURCE, SRCOBJ);
         put32(c, SRCOBJ + ORIGIN_TABLE, ORIGINS);
+        c.note_block(ORIGINS, 0x20 * 3);
         let index = r.next_u32() % 3;
         put32(c, RIDER + R_ORIGIN_INDEX, index);
         for i in 0..6 {

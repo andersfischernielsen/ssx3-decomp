@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_bone, BoneRecord};
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,6 +78,7 @@ const R_RAIL_BONE: u32 = 0x89c;
 /// The rider's overlap list.
 const R_OVERLAP_LIST: u32 = 0x860;
 /// A bone's orientation quaternion (x, y, z, w) at `+0x10..+0x1c`.
+#[cfg(all(test, feature = "ee-reference"))]
 const BONE_QUAT: u32 = 0x10;
 
 /// The start marker (`sPathEntry`): position at `+8` (x, y, z), direction at `+0x14`.
@@ -358,6 +360,27 @@ pub fn rider_handle_wall_rail_contact(c: &mut Cpu, r: u32) -> R<u32> {
     framed(c, WALL_FRAME, |c, buf| wall_rail_contact(c, r, buf))
 }
 
+/// Bone `index`'s record of the skeleton object's bone array; a pointer in no live block or a
+/// bone past the block halts.
+fn bone_rec(c: &mut Cpu, skeleton: u32, index: u32) -> BoneRecord {
+    match skel_bone(c, skeleton, index) {
+        Some(r) => r,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0010_6f78,
+                "Rider_HandleWallRailContact: skeleton array missing or bone past its block",
+            );
+            [0; 8]
+        }
+    }
+}
+
+/// A bone record's position quad.
+fn bone_pos(rec: &BoneRecord) -> V4 {
+    [VuF32(rec[0]), VuF32(rec[1]), VuF32(rec[2]), VuF32(rec[3])]
+}
+
 /// Everything after the grinding check.
 fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let contact = buf + FR_CONTACT;
@@ -365,13 +388,14 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let index = rd32(c, r.wrapping_add(R_RAIL_BONE));
     let bones = rd32(c, skeleton.wrapping_add(SKEL_BONES));
     let bone = bones.wrapping_add(index << 5);
+    let rec = bone_rec(c, skeleton, index);
 
     // The board axis from the bone quaternion, in the order the compiler scheduled it:
     // (2 (qy qx - qw qz), 1 - 2 (qz qz + qx qx), 2 (qy qz + qw qx), 0).
-    let qx = rdf(c, bone.wrapping_add(BONE_QUAT));
-    let qy = rdf(c, bone.wrapping_add(BONE_QUAT + 4));
-    let qz = rdf(c, bone.wrapping_add(BONE_QUAT + 8));
-    let qw = rdf(c, bone.wrapping_add(BONE_QUAT + 12));
+    let qx = FpuF32(rec[4]);
+    let qy = FpuF32(rec[5]);
+    let qz = FpuF32(rec[6]);
+    let qw = FpuF32(rec[7]);
     let xx = qx * qx;
     let zz = qz * qz;
     let yz = qy * qz;
@@ -390,13 +414,15 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     // OverlapList_FindNearestRail(list, bone, &contact, 1), reach 300 in f12.
     let list = rd32(c, r.wrapping_add(R_OVERLAP_LIST));
     c.f[12] = RAIL_REACH_BITS;
+    // The callee reads the bone from guest memory.
+    c.release_object(bones);
     let found = gcall(c, OVERLAP_LIST_FIND_NEAREST_RAIL, [list, bone, contact, 1])?;
     if found == 0 {
         return Ok(0);
     }
 
     let vel_at = r.wrapping_add(R_VELOCITY);
-    let bone_pos = rdq(c, bone);
+    let bone_at = bone_pos(&bone_rec(c, skeleton, index));
     let pos = rdq(c, contact + CONTACT_POS);
     let vel = rdq(c, vel_at);
 
@@ -404,7 +430,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let speed = fp(vlength(vel));
     let slow = lit(c, LIT_SLOW_SPEED);
     if slow.lt(speed) {
-        let d = vsub(pos, bone_pos);
+        let d = vsub(pos, bone_at);
         let away = lit(c, LIT_AWAY_FACTOR);
         let limit = speed * away;
         let along_vel = fp(vdot(d, vel));
@@ -415,7 +441,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
 
     // The contact's distance along the board axis (clamped to +-50) and the vector from the
     // contact to that point of the rail; farther than 50 is no contact.
-    let d = vsub(pos, bone_pos);
+    let d = vsub(pos, bone_at);
     let along = fp(vdot(axis, d));
     let t = if MINUS_FIFTY.le(along) {
         along.min(FIFTY)
@@ -423,7 +449,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
         MINUS_FIFTY
     };
     let on_axis = vscale(axis, vu(t));
-    let point = vadd(bone_pos, on_axis);
+    let point = vadd(bone_at, on_axis);
     let to_point = vsub(point, pos);
     let distance = fp(vlength(to_point));
     if FIFTY.lt(distance) {
@@ -457,7 +483,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let pos = rdq(c, contact + CONTACT_POS);
     let normal = rdq(c, contact + CONTACT_NORMAL);
     let vel_now = rdq(c, vel_at);
-    let bone_pos = rdq(c, bone);
+    let bone_at = bone_pos(&bone_rec(c, skeleton, index));
     let impact = buf + FR_IMPACT;
     wrq(c, impact + IMPACT_POS, pos);
     wrq(c, impact + IMPACT_DIR, vnormalize(vel_now));
@@ -469,7 +495,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     // The push-out direction: from the contact to the bone, without its part along the normal,
     // (flattened onto the ground plane when on the ground), normalised (the normal when too
     // short).
-    let to_bone = vsub(bone_pos, pos);
+    let to_bone = vsub(bone_at, pos);
     let along_normal = vscale(normal, vdot(to_bone, normal));
     let mut push = vsub(to_bone, along_normal);
     if gcall(c, IS_ON_GROUND, [r])? != 0 {
@@ -834,6 +860,7 @@ mod tests {
             // The rider.
             put32(c, THIS + R_SKELETON, SKEL);
             put32(c, SKEL + SKEL_BONES, BONES);
+            c.note_block(BONES, 32 * 4);
             let idx = seed % 4;
             put32(c, THIS + R_RAIL_BONE, idx);
             put32(c, THIS + R_OVERLAP_LIST, OVERLAP);

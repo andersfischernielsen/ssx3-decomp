@@ -43,6 +43,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -135,7 +136,7 @@ const R_SURFACE: u32 = 0x438;
 const R_RAIL_POINT: u32 = 0x460;
 const R_MOVING_RAIL: u32 = 0x5ac;
 const R_POSE_SOURCE: u32 = 0x780;
-const POSE_LIST: u32 = 0x2c;
+const POSE_LIST: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const R_OVERLAP: u32 = 0x860;
 const R_CHARACTER: u32 = 0x86c;
 const R_BOARD_NODE: u32 = 0x8a0;
@@ -333,8 +334,25 @@ struct Search {
     timescale: FpuF32,
     /// The base balance gain squared.
     speed_squared: FpuF32,
-    /// The pose point the rail is searched from (`pose table + node * 32`).
-    point: u32,
+    /// The model and bone of the pose point the rail is searched from (`pose table + node * 32`).
+    model: u32,
+    node: u32,
+}
+
+/// The position quad of the pose point of `search`; a pointer in no live block or a bone past
+/// the block halts.
+fn search_point(c: &mut Cpu, search: &Search) -> V4 {
+    match skel_bone(c, search.model, search.node) {
+        Some(r) => [VuF32(r[0]), VuF32(r[1]), VuF32(r[2]), VuF32(r[3])],
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0013_af28,
+                "RiderRailslideState_Update: skeleton array missing or bone past its block",
+            );
+            [VuF32::ZERO; 4]
+        }
+    }
 }
 
 /// `void RiderRailslideState_Update(RiderRailslideState* this)` (0x13af28).
@@ -375,13 +393,16 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let list = rd32(c, rider + R_OVERLAP);
     let point = table.wrapping_add(node << 5);
     let hit = sp;
+    // The search reads the pose point from guest memory.
+    c.release_object(table);
     let found = gcall(c, FIND_NEAREST_RAIL, [list, point, hit, 1])?;
     if found != 0 {
         let search = Search {
             dt,
             timescale,
             speed_squared: FpuF32::ZERO,
-            point,
+            model: pose,
+            node,
         };
         contact(c, this, sp, search)?;
     }
@@ -487,7 +508,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
 
     // The rider is pulled towards the rail, at most `dt * 1000` along its up row.
     let limit = dt * fc(1000.0);
-    let offset = vsub(rdq(c, hit + H_POS), rdq(c, search.point));
+    let offset = vsub(rdq(c, hit + H_POS), search_point(c, search));
     let neg_limit = -limit;
     let rider = rider_of(c, this);
     let side = fp(vdot(rdq(c, rider + R_SIDE), offset));
@@ -747,7 +768,7 @@ fn detach_push(c: &mut Cpu, this: u32, sp: u32, search: &Search) -> R<()> {
     let hit = sp;
     let dir = sp + H_NORMAL;
     let zero = FpuF32::ZERO;
-    let separation = vsub(rdq(c, search.point), rdq(c, hit + H_POS));
+    let separation = vsub(search_point(c, search), rdq(c, hit + H_POS));
     let length = fp(vlength(separation));
     let epsilon = lit(c, LIT_POSITION_EPSILON);
     let normal = rdq(c, dir);
@@ -1106,6 +1127,7 @@ mod tests {
         }
         put32(c, RIDER + R_POSE_SOURCE, POSE);
         put32(c, POSE + POSE_LIST, TABLE);
+        c.note_block(TABLE, 0x20 * 4);
         let node = r.next_u32() % 4;
         put32(c, RIDER + R_BOARD_NODE, node);
         let list = LIST + (r.next_u32() & 0xff0);

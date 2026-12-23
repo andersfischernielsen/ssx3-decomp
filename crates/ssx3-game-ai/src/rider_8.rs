@@ -29,7 +29,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_animation::animmodel::{
+    local_pose_entry, set_skel_bone, skel_bone, BoneRecord, MODEL_BONES,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,7 +64,6 @@ const BE_GET_ATTRIB: u32 = 0x0014_8f50;
 /// `+0x10`) and the scale vector (`+0x140`, x y z w).
 const R_MODEL: u32 = 0x780;
 const MODEL_BONE_OFFSETS: u32 = 0x24;
-const MODEL_BONES: u32 = 0x2c;
 const MODEL_SCALE: u32 = 0x140;
 /// The orientation quaternion of a transform.
 const XF_QUAT: u32 = 0x10;
@@ -145,6 +146,58 @@ fn bone_offset(c: &mut Cpu, model: u32, bone: u32) -> [u32; 4] {
 
 const SOLVE_LEG_IK_ENTRY: u32 = 0x0011_f3d8;
 
+/// Bone `bone`'s record of the model's typed skeleton; a pointer in no live block or a bone past
+/// the block halts.
+fn bone_rec(c: &mut Cpu, model: u32, bone: u32) -> BoneRecord {
+    match skel_bone(c, model, bone) {
+        Some(e) => e,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                SOLVE_LEG_IK_ENTRY,
+                "Rider_SolveLegIK: skeleton array missing or bone past its block",
+            );
+            [0; 8]
+        }
+    }
+}
+
+fn set_bone_rec(c: &mut Cpu, model: u32, bone: u32, rec: BoneRecord) {
+    if !set_skel_bone(c, model, bone, rec) {
+        (c.hooks.fatal)(
+            c,
+            SOLVE_LEG_IK_ENTRY,
+            "Rider_SolveLegIK: skeleton array missing or bone past its block",
+        );
+    }
+}
+
+fn words_v4(w: &[u32]) -> V4 {
+    [VuF32(w[0]), VuF32(w[1]), VuF32(w[2]), VuF32(w[3])]
+}
+
+/// Bone `bone`'s position (words 0..4).
+fn bone_pos(c: &mut Cpu, model: u32, bone: u32) -> V4 {
+    words_v4(&bone_rec(c, model, bone)[..4])
+}
+
+/// Bone `bone`'s rotation quaternion (words 4..8).
+fn bone_quat(c: &mut Cpu, model: u32, bone: u32) -> V4 {
+    words_v4(&bone_rec(c, model, bone)[4..])
+}
+
+fn set_bone_pos(c: &mut Cpu, model: u32, bone: u32, v: V4) {
+    let mut rec = bone_rec(c, model, bone);
+    rec[..4].copy_from_slice(&v.map(|l| l.0));
+    set_bone_rec(c, model, bone, rec);
+}
+
+fn set_bone_quat(c: &mut Cpu, model: u32, bone: u32, v: V4) {
+    let mut rec = bone_rec(c, model, bone);
+    rec[4..].copy_from_slice(&v.map(|l| l.0));
+    set_bone_rec(c, model, bone, rec);
+}
+
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
@@ -183,12 +236,6 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
-}
-
-/// `lq` then `sq`: a quadword copied through a GPR.
-fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
 }
 
 fn vadd(a: V4, b: V4) -> V4 {
@@ -345,18 +392,22 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
     let full = blend.eq_s(FpuF32::ONE);
     let model = rd32(c, r.wrapping_add(R_MODEL));
     let foot_index = rd32(c, leg.wrapping_add(LEG_FOOT));
-    let bones = rd32(c, model.wrapping_add(MODEL_BONES));
-    let foot = bones.wrapping_add(foot_index << 5);
     if full {
-        copy_quad(c, target, foot);
-        copy_quad(c, target.wrapping_add(XF_QUAT), foot.wrapping_add(XF_QUAT));
+        let pos = rdq(c, target);
+        let quat = rdq(c, target.wrapping_add(XF_QUAT));
+        set_bone_pos(c, model, foot_index, pos);
+        set_bone_quat(c, model, foot_index, quat);
     } else {
         // foot.pos += (target.pos - foot.pos) * blend
-        let delta = vsub(rdq(c, target), rdq(c, foot));
+        let delta = vsub(rdq(c, target), bone_pos(c, model, foot_index));
         let step = vscale(delta, vu(blend));
-        let moved = vadd(rdq(c, foot), step);
-        wrq(c, foot, moved);
+        let moved = vadd(bone_pos(c, model, foot_index), step);
+        set_bone_pos(c, model, foot_index, moved);
         c.f[12] = blend.0;
+        // `Quat_Slerp` is register-level: it reads the foot's rotation from the guest bytes.
+        let array = rd32(c, model.wrapping_add(MODEL_BONES));
+        c.release_object(array);
+        let foot = array.wrapping_add(foot_index << 5);
         gcall(
             c,
             QUAT_SLERP,
@@ -366,7 +417,8 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
                 target.wrapping_add(XF_QUAT),
             ],
         )?;
-        copy_quad(c, buf, foot.wrapping_add(XF_QUAT));
+        let slerped = rdq(c, buf);
+        set_bone_quat(c, model, foot_index, slerped);
     }
 
     // Bone lengths: the x of the scaled offsets of the knee and foot bones.
@@ -375,15 +427,15 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
     let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
     let upper = FpuF32(bone_offset(c, model, knee_index)[0]) * scale_x;
     let upper2 = upper * upper;
-    let bones = rd32(c, model.wrapping_add(MODEL_BONES));
-    let knee = bones.wrapping_add(knee_index << 5);
     let foot_index = rd32(c, leg.wrapping_add(LEG_FOOT));
     let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
     let lower = FpuF32(bone_offset(c, model, foot_index)[0]) * scale_x;
     let hip_index = rd32(c, leg.wrapping_add(LEG_HIP));
-    let hip = bones.wrapping_add(hip_index << 5);
     let lower2 = lower * lower;
-    let toward_foot = vsub(rdq(c, foot), rdq(c, hip));
+    let toward_foot = vsub(
+        bone_pos(c, model, foot_index),
+        bone_pos(c, model, hip_index),
+    );
     let product = upper * lower;
 
     // The cosine of the knee by the law of cosines, clamped.
@@ -409,19 +461,19 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
     let eps = lit(c, LIT_SWING_EPS);
 
     // Where the knee and the foot end up from the (unswung) hip.
-    let hip_quat = rdq(c, hip + XF_QUAT);
+    let hip_quat = bone_quat(c, model, hip_index);
     let hip_knee = qmul(hip_quat, knee_quat);
     let pivot = rdq(c, PIVOT);
     let off = vsub(knee_local, pivot);
     let rot = rotate(hip_quat, off);
-    let hip_pos = rdq(c, hip);
+    let hip_pos = bone_pos(c, model, hip_index);
     let knee_pos = vadd(rot, hip_pos);
     let foot_local = [vu(lower), VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
     let pivot = rdq(c, PIVOT);
     let off = vsub(foot_local, pivot);
     let rot = rotate(hip_knee, off);
     let reached = vadd(rot, knee_pos);
-    let hip_pos = rdq(c, hip);
+    let hip_pos = bone_pos(c, model, hip_index);
     let reached_dir = vsub(reached, hip_pos);
 
     // The swing axis: reached-foot direction x wanted-foot direction.
@@ -439,22 +491,22 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
             vu(sin * fp(axis[2])),
             vu(cos),
         ];
-        let hip_quat = rdq(c, hip + XF_QUAT);
+        let hip_quat = bone_quat(c, model, hip_index);
         let swung = qmul(swing, hip_quat);
-        wrq(c, hip + XF_QUAT, swung);
+        set_bone_quat(c, model, hip_index, swung);
     }
 
     // The knee transform from the (swung) hip.
-    let hip_quat = rdq(c, hip + XF_QUAT);
+    let hip_quat = bone_quat(c, model, hip_index);
     let knee_rot = qmul(hip_quat, knee_quat);
     let pivot = rdq(c, PIVOT);
     let off = vsub(knee_local, pivot);
-    let hip_quat = rdq(c, hip + XF_QUAT);
+    let hip_quat = bone_quat(c, model, hip_index);
     let rot = rotate(hip_quat, off);
-    let hip_pos = rdq(c, hip);
+    let hip_pos = bone_pos(c, model, hip_index);
     let pos = vadd(rot, hip_pos);
-    wrq(c, knee, pos);
-    wrq(c, knee + XF_QUAT, knee_rot);
+    set_bone_pos(c, model, knee_index, pos);
+    set_bone_quat(c, model, knee_index, knee_rot);
     Ok(())
 }
 
@@ -826,6 +878,7 @@ mod tests {
         put32(c, MODEL + MODEL_BONE_OFFSETS, BONE_OFFSETS);
         c.note_block(BONE_OFFSETS, 16 * 8);
         put32(c, MODEL + MODEL_BONES, BONES);
+        c.note_block(BONES, 32 * 8);
         for i in 0..4 {
             let s = if seed % 29 == 3 {
                 r.edge_f32()
