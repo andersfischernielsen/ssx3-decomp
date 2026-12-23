@@ -251,7 +251,6 @@ target	name	lane	status	sites	evidence
 003e7b00	LobbyApi_UpdateRoomCount	t0	HARMLESS	003ea44c	003e7b6c formats one integer in a2 (004a4870).
 003eb1e0	TagFieldSetRaw	t0	HARMLESS	003ec0dc,003ec2e4,003ec6a8,003ec7c0	TagFieldSetRaw reads a0 to a2 only, then memcmp, memmove or memcpy.
 003eb1e0	TagFieldSetRaw	t3	HARMLESS	003ec2e4	TagFieldSetRaw reads a0 to a2 only, then memcmp, memmove or memcpy.
-003eb6d8	TagFieldFind	t1	HARMLESS	003f20f0	003eb74c jumps to 003eb7ec. Both entries to 003eb758 follow 003eb80c defining t1.
 003eb6d8	TagFieldFind	t0	HARMLESS	003f1714	No read before return 003eb834 or write 003eb744.
 003ebb60	TagFieldStrnzcpy	t0,t1,t3	HARMLESS	003efe88	No read before return 003ebba0.
 003ec7e0	TagFieldSetDate	t3	HARMLESS	00260028	No read before return 003ec8ac or write 003eaf68,003ec858.
