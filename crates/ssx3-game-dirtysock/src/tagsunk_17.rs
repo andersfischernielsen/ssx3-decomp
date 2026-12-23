@@ -1307,9 +1307,9 @@ pub(crate) mod lobby_fixture {
     pub(crate) const OLD_LIST: u32 = BASE + 0x638;
     pub(crate) const LIST_HEAD: u32 = LOBBY + super::L_EVENT_HEAD;
     // Loaded with its sign, so a list head that loses its upper half shows.
-    const LIST: u32 = 0x8000_0000 | (BASE + 0x538);
-    const EVENT: u32 = BASE + 0x724;
-    const NODE: u32 = BASE + 0x828;
+    pub(crate) const LIST: u32 = 0x8000_0000 | (BASE + 0x538);
+    pub(crate) const EVENT: u32 = BASE + 0x724;
+    pub(crate) const NODE: u32 = BASE + 0x828;
     const TEXTS: u32 = BASE + 0x1003;
     /// Room for what one request needs alone.
     pub(crate) const ROOM: u32 = BASE + 0x6000;
@@ -1328,6 +1328,7 @@ pub(crate) mod lobby_fixture {
     const CLOCK_CALLS: u32 = CONTROL + 0x30;
     const CLOCK_ANSWER: u32 = CONTROL + 0x34;
     const HEADS: u32 = CONTROL + 0x38;
+    const REAL_ABORT: u32 = CONTROL + 0x3c;
     const ANSWERS: u32 = CONTROL + 0x100;
     const POKE_LIST: u32 = CONTROL + 0x200;
     const CLOCK_LOG: u32 = CONTROL + 0x300;
@@ -1580,6 +1581,34 @@ pub(crate) mod lobby_fixture {
         };
     }
 
+    /// Have the abort of a game setup run as it is installed. Its send is still recorded.
+    pub(crate) fn run_abort(c: &mut Cpu) {
+        put32(c, REAL_ABORT, 1);
+    }
+
+    fn installed(table: &[(u32, GuestFn, &str)], at: u32) -> GuestFn {
+        table.iter().find(|row| row.0 == at).unwrap().1
+    }
+
+    fn abort_step(c: &mut Cpu, table: &[(u32, GuestFn, &str)], at: u32, args: usize) {
+        if c.bus.read32(REAL_ABORT) == 0 {
+            call(c, at, args, &[])
+        } else {
+            installed(table, at)(c)
+        }
+    }
+
+    /// The target and the first two arguments of each recorded call.
+    pub(crate) fn calls(c: &mut Cpu) -> Vec<(u32, [u64; 2])> {
+        (0..c.bus.read32(CALLS))
+            .map(|i| CALL_LOG + CALL_SIZE * i)
+            .map(|at| {
+                let args = [0x18, 0x20].map(|arg| c.bus.read64(at + arg));
+                (c.bus.read32(at), args)
+            })
+            .collect()
+    }
+
     fn reply_hooks() {
         record! { c,
             s10 OVERRIDE_003182D8 f_003182d8__generated 0x0031_82d8 2 &[A1];
@@ -1625,8 +1654,6 @@ pub(crate) mod lobby_fixture {
             s14 OVERRIDE_003E85B0 f_003e85b0__generated 0x003e_85b0 4 &[];
             s14 OVERRIDE_003E8D70 f_003e8d70__generated 0x003e_8d70 2 &[];
             s15 OVERRIDE_0041AA88 f_0041aa88__generated 0x0041_aa88 2 &[];
-            s06 OVERRIDE_002591D0 f_002591d0__generated 0x0025_91d0 0 &[];
-            s07 OVERRIDE_00263BA8 f_00263ba8__generated 0x0026_3ba8 2 &[];
             s01 OVERRIDE_0014DC80 f_0014dc80__generated 0x0014_dc80 0 &[];
             s01 OVERRIDE_0014DD58 f_0014dd58__generated 0x0014_dd58 2 &[];
             s01 OVERRIDE_00144BE0 f_00144be0__generated 0x0014_4be0 1 &[];
@@ -1636,6 +1663,19 @@ pub(crate) mod lobby_fixture {
             // A request passes the caller's own text, null among them.
             let lent = c.bus.read32(REPLY) != 0;
             call(c, super::C_BX_STRING_ASSIGN_CSTR, 2, if lent { &[A1] } else { &[] })
+        });
+        intercept!(c, s06 OVERRIDE_002591D0 f_002591d0__generated, |c| {
+            abort_step(c, crate::tagsunk_24::TYPED, 0x0025_91d0, 0)
+        });
+        intercept!(c, s07 OVERRIDE_00263BA8 f_00263ba8__generated, |c| {
+            abort_step(c, crate::tagsunk_8::TYPED, 0x0026_3ba8, 2)
+        });
+        intercept!(c, s06 OVERRIDE_0025F740 f_0025f740__generated, |c| {
+            if c.bus.read32(REAL_ABORT) == 0 {
+                s06::f_0025f740__generated(c)
+            } else {
+                installed(crate::tagsunk_21::TYPED, 0x0025_f740)(c)
+            }
         });
         reply_hooks();
         intercept!(c, s06 OVERRIDE_00259288 f_00259288__generated, |c| {

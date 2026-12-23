@@ -97,13 +97,17 @@ const WORLD_LIBRARY: u32 = 0x78;
 /// `gp - 0x1f38`: an event was picked, so the loader does not pick one.
 const GP_EVENT_STARTED: u32 = 0x1f38;
 const TRACK_INDEX: u32 = 0x0053_5c08;
+/// The rows of the game's track table (0x43d950) and of its event table (0x43e978).
+const TRACKS: u64 = 23;
+const EVENTS: u64 = 14;
 const EVENT_OPTIONS: u32 = 0x0053_08d0;
 const AI_RIDERS_FLAG: u32 = 0x0053_4b34;
 
 // --- LobbyMan_OnGameStart. ---------------------------------------------------------------------
 
 /// `void LobbyMan_OnGameStart(LobbyMan* self, sMessage* msg)` (0x25a1d0): keep who plays whom and
-/// where, then set up the race, or abort it if the lobby did not wait for one.
+/// where, then set up the race, or abort it if the lobby did not wait for one. The original also
+/// went on with a track or an event outside the game's tables. That is aborted as well.
 pub fn lobby_man_on_game_start(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
     const FRAME: u32 = 0x6d0;
     const HOST_AT: u32 = 0x200;
@@ -157,13 +161,15 @@ pub fn lobby_man_on_game_start(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
 
         let state = c.lw(state_at);
         c.sw(state_at, STATE_GAME_SETUP.into());
-        if state != STATE_CHALLENGE_JOIN.into() && state != STATE_QUICKMATCH_OK.into() {
+        let waits = state == STATE_CHALLENGE_JOIN.into() || state == STATE_QUICKMATCH_OK.into();
+        let picks_race = !track_text.text().is_empty();
+        if !waits || picks_race && (track >= TRACKS || event >= EVENTS) {
             c.g[V0][0] = STATE_GAME_SETUP.into();
             let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
             return call_wide(c, NET_ABORT_GAME_SETUP, [setup, 0]);
         }
         c.g[V0][0] = track_text.text().len() as u64;
-        if !track_text.text().is_empty() {
+        if picks_race {
             choose_race(c, track, event)?;
         }
         let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
@@ -181,9 +187,8 @@ fn choose_race(c: &mut Cpu, track: u64, requested: u64) -> R<()> {
     let library = call_wide(c, BE_LIBRARY_GET_INSTANCE, [])?;
     let race = call_wide(c, BE_LIBRARY_GET_INTERFACE, [library, INTERFACE_NEW_RACE])?;
     let race_at = race as u32;
-    let from_special = (track as u32).wrapping_sub(FIRST_SPECIAL_TRACK);
-    let special_track = from_special < SPECIAL_TRACKS;
-    let (event_type, event) = match (requested as i64, special_track) {
+    let special_track = (track as u32).wrapping_sub(FIRST_SPECIAL_TRACK) < SPECIAL_TRACKS;
+    let (event_type, event) = match (requested, special_track) {
         (0, true) => (5, 4),
         (1, true) => (6, 5),
         (1, false) => (1, requested),
@@ -192,9 +197,8 @@ fn choose_race(c: &mut Cpu, track: u64, requested: u64) -> R<()> {
         _ => (0, requested),
     };
     // What choosing leaves behind. The original gives it to the setter unseen.
-    c.g[V0][0] = match requested as i64 {
+    c.g[V0][0] = match requested {
         0 | 1 => special_track.into(),
-        i64::MIN..=-1 => sx(from_special),
         _ => 3,
     };
     call_wide(c, BE_NEW_RACE_SET_EVENT_TYPE, [race, event_type])?;
@@ -247,8 +251,8 @@ mod reply_tests {
     use crate::difftest::GAME_GP;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        answer, boundary, clock, interrupt, poke, put32, reply, value, Clock, Field, LOBBY, ROOM,
-        VALUES,
+        answer, boundary, calls, clock, interrupt, poke, put32, reply, run_abort, value, Clock,
+        Field, EVENT, LIST, LOBBY, NODE, ROOM, ROUNDS, VALUES,
     };
 
     const RACE: u32 = ROOM + 0x100;
@@ -354,69 +358,86 @@ mod reply_tests {
         );
     }
 
+    /// Events outside the table, among them one whose row would wrap into it.
+    const NO_EVENTS: [Option<&[u8]>; 7] = [
+        Some(b"14"),
+        Some(b"-1"),
+        Some(b"-2147483648"),
+        Some(b"2147483647"),
+        Some(b"1073741825"),
+        Some(b"4294967295"),
+        None,
+    ];
+
     // Each event with a plain and a special track, on both sides of the range, in each state.
+    // Without a track nobody looks at the event.
     #[test]
     fn lobby_man_on_game_start_race_boundary() {
-        const EVENTS: [Option<&[u8]>; 9] = [
+        const EVENTS: [Option<&[u8]>; 7] = [
             Some(b"0"),
             Some(b"1"),
             Some(b"2"),
             Some(b"3"),
             Some(b"4"),
-            Some(b"-1"),
-            Some(b"-2147483648"),
-            Some(b"2147483647"),
-            None,
+            Some(b"13"),
+            Some(b"4294967297"),
         ];
         let long = [b"14", &[b'x'; 0x110][..]].concat();
-        let tracks: [Option<&[u8]>; 9] = [
+        const NO_TRACK: usize = 8;
+        let tracks: [Option<&[u8]>; NO_TRACK + 2] = [
             Some(b"13"),
             Some(b"14"),
             Some(b"16"),
             Some(b"17"),
             Some(b"0"),
-            Some(b"-1"),
+            Some(b"22"),
+            Some(b"4294967311"),
+            Some(&long),
             Some(b""),
             None,
-            Some(&long),
         ];
         const STATES: [u32; 5] = [STATE_CHALLENGE_JOIN, STATE_QUICKMATCH_OK, 0x15, 0, 0x1_0018];
         // Without the riders' flag two calls are left out.
         const CALLS: [u32; 2] = [16, 18];
-        const PAIRS: u32 = 2 * 9 * EVENTS.len() as u32;
+        const PAIRS: u32 = 2 * 2 * (NO_TRACK as u32 + 2) * EVENTS.len() as u32;
         const SETUPS: u32 = PAIRS + STATES.len() as u32;
         const ABORT_CALLS: u32 = 9;
-        const STOPS: u32 = 2 * 2 * (CALLS[0] + CALLS[1]);
+        const STOPS: u32 = 2 * ROUNDS * (CALLS[0] + CALLS[1]);
         boundary(
             s06::f_0025a1d0__generated,
             a_lobby_man_on_game_start,
-            SETUPS + STOPS + 2 * 2 * ABORT_CALLS,
+            SETUPS + STOPS + 2 * ROUNDS * ABORT_CALLS,
             &|c, seed| {
                 let mut state = STATES[(seed % 2) as usize];
                 let (mut event, mut track) = (EVENTS[1], tracks[1]);
                 let (mut has_flag, mut hosts) = (true, seed % 3 == 0);
-                // Every call kept and unwound, for host and guest, with and without the flag.
+                // Every call interrupted, for host and guest, with and without the flag.
                 let mut stop = None;
                 if seed < PAIRS {
-                    has_flag = seed % 2 == 0;
-                    event = EVENTS[seed as usize / 2 % EVENTS.len()];
-                    track = tracks[seed as usize / 2 / EVENTS.len()];
+                    has_flag = seed / 2 % 2 == 0;
+                    let pair = seed as usize / 4;
+                    event = EVENTS[pair % EVENTS.len()];
+                    let n = pair / EVENTS.len();
+                    track = tracks[n];
+                    if n >= NO_TRACK {
+                        event = NO_EVENTS[pair % NO_EVENTS.len()];
+                    }
                 } else if seed < SETUPS {
                     state = STATES[(seed - PAIRS) as usize];
                 } else if seed < SETUPS + STOPS {
                     let n = seed - SETUPS;
                     hosts = n / (STOPS / 2) == 1;
                     let n = n % (STOPS / 2);
-                    has_flag = n >= 2 * CALLS[0];
-                    stop = Some(match n.checked_sub(2 * CALLS[0]) {
+                    has_flag = n >= ROUNDS * CALLS[0];
+                    stop = Some(match n.checked_sub(ROUNDS * CALLS[0]) {
                         None => (n, CALLS[0]),
                         Some(n) => (n, CALLS[1]),
                     });
                 } else {
                     let n = seed - SETUPS - STOPS;
                     state = 1;
-                    hosts = n / (2 * ABORT_CALLS) == 1;
-                    stop = Some((n % (2 * ABORT_CALLS), ABORT_CALLS));
+                    hosts = n / (ROUNDS * ABORT_CALLS) == 1;
+                    stop = Some((n % (ROUNDS * ABORT_CALLS), ABORT_CALLS));
                 }
                 let flag = u32::from(has_flag) << (seed % 32);
                 let fields = [
@@ -442,5 +463,114 @@ mod reply_tests {
                 }
             },
         );
+    }
+
+    // A race outside the tables goes the way of a race that nobody waits for.
+    #[test]
+    fn lobby_man_on_game_start_unknown_race_boundary() {
+        const NO_TRACKS: [Option<&[u8]>; 6] = [
+            Some(b"23"),
+            Some(b"-1"),
+            Some(b"-2147483648"),
+            Some(b"2147483647"),
+            // Its row would wrap into the table.
+            Some(b"1073741824"),
+            Some(b"4294967295"),
+        ];
+        const KNOWN: Option<&[u8]> = Some(b"1");
+        const CASES: u32 = (NO_TRACKS.len() + NO_EVENTS.len() + 1) as u32;
+        boundary(
+            |c| {
+                put32(c, LOBBY + L_STATE, 1);
+                s06::f_0025a1d0__generated(c)
+            },
+            a_lobby_man_on_game_start,
+            2 * 2 * CASES,
+            &|c, seed| {
+                let n = (seed / 4) as usize;
+                let own: &[u8] = if seed / 2 % 2 == 0 { b"me" } else { b"you" };
+                let (track, event) = match n.checked_sub(NO_TRACKS.len()) {
+                    None => (NO_TRACKS[n], KNOWN),
+                    Some(n) if n < NO_EVENTS.len() => (KNOWN, NO_EVENTS[n]),
+                    Some(_) => (NO_TRACKS[0], NO_EVENTS[0]),
+                };
+                let state = [STATE_CHALLENGE_JOIN, STATE_QUICKMATCH_OK][(seed % 2) as usize];
+                let fields = [
+                    ("SELF", Some(own)),
+                    ("HOST", Some(b"me")),
+                    ("P1", track),
+                    ("P2", event),
+                ];
+                start(c, seed, state, 1, &fields);
+            },
+        );
+    }
+
+    // The abort as it is installed, with only its message to the server recorded: the lobby is ready
+    // again and the player hears that the game did not start.
+    #[test]
+    fn lobby_man_on_game_start_unknown_race_is_aborted() {
+        const SETUP: u32 = ROOM + 0x400;
+        const CHANNELS: u32 = ROOM + 0x500;
+        const REAL_FE: u32 = 0x7c;
+        const GAME_SETUP: u32 = 0x000b_5abc;
+        const GP_LOBBY_MAN: u32 = 0xc8;
+        const GP_COMM_SYSTEM: u32 = 0x238;
+        const GP_SETUP_MAN: u32 = 0x2dc;
+        const LOBBY_API_SEND: u32 = 0x003e_8b10;
+        const EA_MEM_ALLOC: u32 = 0x0031_7d70;
+        const EVENT_NOT_STARTED: u32 = 0x112;
+        const STATE_READY: u32 = 1;
+        // Two addresses and five names come first.
+        const SEND: u32 = 7;
+        for state in [STATE_CHALLENGE_JOIN, STATE_QUICKMATCH_OK] {
+            for own in [&b"me"[..], b"you"] {
+                for (track, event) in [
+                    (&b"23"[..], Some(&b"1"[..])),
+                    (b"1", Some(b"14")),
+                    (b"1", None),
+                ] {
+                    let mut c = crate::difftest::fresh();
+                    let fields = [
+                        ("SELF", Some(own)),
+                        ("HOST", Some(b"me")),
+                        ("P1", Some(track)),
+                        ("P2", event),
+                    ];
+                    start(&mut c, 0, state, 1, &fields);
+                    run_abort(&mut c);
+                    put32(&mut c, WORLD + REAL_FE, SETUP - GAME_SETUP);
+                    put32(&mut c, SETUP, 1);
+                    put32(&mut c, SETUP + 4, 0);
+                    put32(&mut c, CHANNELS, 0);
+                    put32(&mut c, GAME_GP - GP_COMM_SYSTEM, CHANNELS);
+                    put32(&mut c, GAME_GP - GP_LOBBY_MAN, LOBBY);
+                    put32(&mut c, GAME_GP + GP_SETUP_MAN, 0);
+                    // The lobby is ready only after the message.
+                    poke(&mut c, SEND, LOBBY + L_STATE, 0x77);
+                    let [ra, sp] = [RA, SP].map(|r| c.g[r][0]);
+                    a_lobby_man_on_game_start(&mut c);
+
+                    let sent = calls(&mut c);
+                    let targets: Vec<_> = sent[SEND as usize..].iter().map(|call| call.0).collect();
+                    assert_eq!(targets, [LOBBY_API_SEND, EA_MEM_ALLOC, EA_MEM_ALLOC]);
+                    assert_eq!(
+                        sent[SEND as usize].1[1],
+                        u32::from_be_bytes(*b"chal").into()
+                    );
+                    assert_eq!(c.bus.read32(LOBBY + L_STATE), STATE_READY);
+                    assert_eq!(c.bus.read32(SETUP), 0);
+                    // The one event in the list.
+                    assert_eq!(c.bus.read32(EVENT), EVENT_NOT_STARTED);
+                    assert_eq!(c.bus.read32(NODE + 8), EVENT);
+                    assert_eq!(c.bus.read32(NODE), LIST);
+                    assert_eq!(c.bus.read32(LIST + 4), NODE);
+                    // No race was chosen.
+                    assert_eq!(c.bus.read32(TRACK_INDEX), 0x5555_aaaa);
+                    assert_eq!(c.bus.read32(GAME_GP - GP_EVENT_STARTED), 0);
+                    assert_eq!([c.pc.into(), c.g[SP][0]], [ra, sp]);
+                }
+            }
+        }
     }
 }

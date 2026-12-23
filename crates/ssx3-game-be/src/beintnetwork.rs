@@ -77,6 +77,8 @@ const NET_OPTIONS_RESET_LOOP_HEAD: u32 = 0x0014_e26c;
 /// The two net-name string destinations.
 const NET_STRING_534FC8: u32 = 0x0053_4fc8;
 const NET_STRING_534FB8: u32 = 0x0053_4fb8;
+/// The room for each of them, its NUL included. The next field starts after it.
+const NET_STRING_SIZE: u32 = 0x10;
 
 /// Profile/character database.
 const PROFILE_BASE: u32 = 0x004a_6ca8;
@@ -419,27 +421,34 @@ pub fn beoption_int_swap_player_flags(c: &mut Cpu) -> u32 {
 // --- BE_SetNetString534fc8 (0x14ebb8). --------------------------------------------------------
 
 /// `void BE_SetNetString534fc8(const char* src)` (0x14ebb8;
-/// `cBENetworkInterface_setOpponentName`): `strcpy(0x534fc8, src)`.
+/// `cBENetworkInterface_setOpponentName`): `strcpy(0x534fc8, src)`, cut to the room there.
 pub fn be_set_net_string_534fc8(c: &mut Cpu, src: u64) -> R<()> {
-    let _ = call_full(
-        c,
-        STRLEN_AND_STRCPY,
-        [sx(NET_STRING_534FC8), src, 0, 0, 0, 0, 0, 0],
-    )?;
+    set_net_string(c, NET_STRING_534FC8, src)
+}
+
+/// The original copies a name of any length, and the name comes from the server.
+fn set_net_string(c: &mut Cpu, dst: u32, src: u64) -> R<()> {
+    let from = src as u32;
+    if (0..NET_STRING_SIZE).any(|i| c.lbu(from.wrapping_add(i)) == 0) {
+        let _ = call_full(c, STRLEN_AND_STRCPY, [sx(dst), src, 0, 0, 0, 0, 0, 0])?;
+        return Ok(());
+    }
+    let last = NET_STRING_SIZE - 1;
+    for i in 0..last {
+        let byte = c.lbu(from.wrapping_add(i));
+        c.sb(dst + i, byte);
+    }
+    c.sb(dst + last, 0);
+    c.g[V0][0] = sx(dst);
     Ok(())
 }
 
 // --- BE_SetNetString534fb8 (0x14ebd8). --------------------------------------------------------
 
 /// `void BE_SetNetString534fb8(const char* src)` (0x14ebd8;
-/// `cBENetworkInterface_setMyName`): `strcpy(0x534fb8, src)`.
+/// `cBENetworkInterface_setMyName`): `strcpy(0x534fb8, src)`, cut to the room there.
 pub fn be_set_net_string_534fb8(c: &mut Cpu, src: u64) -> R<()> {
-    let _ = call_full(
-        c,
-        STRLEN_AND_STRCPY,
-        [sx(NET_STRING_534FB8), src, 0, 0, 0, 0, 0, 0],
-    )?;
-    Ok(())
+    set_net_string(c, NET_STRING_534FB8, src)
 }
 
 // --- BE_BackupPlayerSetup (0x14ebf8). ---------------------------------------------------------
@@ -1779,6 +1788,7 @@ mod tests {
     fn be_set_net_string_534fc8_boundary() {
         fakes::boundary(old_set_string_fc8, new_set_string_fc8, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_ebb8);
+            put_name(c, F + 0x4000, seed % NET_STRING_SIZE);
             if seed % 6 == 5 {
                 put32(c, CFG_UNWIND_CALL, 0);
             }
@@ -1804,6 +1814,7 @@ mod tests {
     fn be_set_net_string_534fb8_boundary() {
         fakes::boundary(old_set_string_fb8, new_set_string_fb8, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_ebd8);
+            put_name(c, F + 0x4100, seed % NET_STRING_SIZE);
             if seed % 6 == 5 {
                 put32(c, CFG_UNWIND_CALL, 0);
             }
@@ -1816,6 +1827,51 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
+    }
+
+    /// A name of `len` characters, its NUL, and other text after it.
+    fn put_name(c: &mut Cpu, at: u32, len: u32) {
+        for i in 0..len + 0x20 {
+            put8(c, at + i, b'a' + (i % 26) as u8);
+        }
+        put8(c, at + len, 0);
+    }
+
+    // A name that is too long stops at the end of its field.
+    #[test]
+    fn be_set_net_string_stays_in_its_field() {
+        for (set, dst) in [
+            (
+                a_be_set_net_string_534fc8 as fn(&mut Cpu),
+                NET_STRING_534FC8,
+            ),
+            (a_be_set_net_string_534fb8, NET_STRING_534FB8),
+        ] {
+            // A high byte counts as well.
+            for (len, first) in [(16, b'a'), (17, b'a'), (40, b'a'), (300, b'a'), (16, 0x80)] {
+                let mut c = crate::difftest::fresh();
+                prepare(&mut c, 0, 0);
+                put_name(&mut c, F + 0x4000, len);
+                for i in 0..len {
+                    put8(&mut c, F + 0x4000 + i, first + (i % 26) as u8);
+                }
+                for i in 0..0x400 {
+                    put8(&mut c, dst - 0x200 + i, 0xee);
+                }
+                c.g[A1][0] = sx(F + 0x4000);
+                set(&mut c);
+                let field: Vec<u8> = (0..0x400).map(|i| c.bus.read8(dst - 0x200 + i)).collect();
+                let kept: Vec<u8> = (first..first + 15).chain([0]).collect();
+                assert_eq!(field[0x200..0x210], kept);
+                assert!(field[..0x200]
+                    .iter()
+                    .chain(&field[0x210..])
+                    .all(|&b| b == 0xee));
+                assert_eq!(c.g[V0][0], sx(dst));
+                assert_eq!(c.bus.read32(CFG_CALLS), 0);
+                assert_eq!(c.pc, c.g[RA][0] as u32);
+            }
+        }
     }
 
     // --- BE_BackupPlayerSetup. ----------------------------------------------------------------

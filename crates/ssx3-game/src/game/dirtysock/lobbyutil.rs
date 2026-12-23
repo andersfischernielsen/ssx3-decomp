@@ -1961,7 +1961,10 @@ pub fn ds_timetosecs(c: &mut Cpu) {
         loop {
             c.cycles += 10;
             c.g[A0][0] = c.g[SP][0];
-            c.g[S1][0] = sx(((c.g[V0][0] as u32) >> 1) as u32);
+            // From the distance: for a date past 2038-01-19 03:14:07 the sum of the bounds does not
+            // fit, and the original never ends.
+            let [low, high] = [S3, S2].map(|r| c.g[r][0] as u32);
+            c.g[S1][0] = sx(low.wrapping_add(high.wrapping_sub(low) >> 1));
             c.g[A1][0] = c.g[S1][0] << 32;
             c.g[A1][0] >>= 32;
             callee::DS_SECSTOTIME.call(c, 0x003e_b0d4)?;
@@ -2005,6 +2008,18 @@ pub fn ds_timetosecs(c: &mut Cpu) {
             }
             // Mismatch: halve the range toward the target.
             c.cycles += 2;
+            // Before the first or after the last second the step would wrap, and the original starts
+            // over. There is no such time.
+            let at_end = if (c.g[V1][0] as i64) <= 0 {
+                u32::MAX
+            } else {
+                0
+            };
+            if c.g[S1][0] as u32 == at_end {
+                c.g[V0][0] = 0;
+                shift = false;
+                break;
+            }
             if (c.g[V1][0] as i64) <= 0 {
                 c.g[S3][0] = sx((c.g[S1][0] as u32).wrapping_add(0x1));
             } else {
@@ -3101,11 +3116,11 @@ pub(crate) mod tests {
             crate::difftest::elf_image(c);
             // Round-trip date: the seconds the search must find back.
             // (Exact fixed point, so the bisection always converges.
-            // Out-of-range seconds do not terminate even in the
-            // original — the bisection overflows — so only fixed
-            // points are valid here, plus the invalid-interior killer
-            // below, whose bounds exhaust with no exact tuple.)
-            let secs = match seed % 9 {
+            // Past its first midpoint, 0x7fff_ffff, the original's
+            // bisection overflows and never ends, so later dates have
+            // their own test. The invalid-interior killer below
+            // exhausts the bounds with no exact tuple.)
+            let secs = match seed % 10 {
                 0 => 0,
                 1 => 59,
                 2 => 3600,
@@ -3113,14 +3128,15 @@ pub(crate) mod tests {
                 4 => 30 * 86400,
                 5 => 365 * 86400,
                 6 => 366 * 86400,
-                7 => r.next_u32() % 2000000000,
+                7 => r.next_u32() >> 1,
+                8 => 0x7fff_ffff,
                 _ => 86400,
             };
             c.g[A0][0] = (DATA + 0x400) as u64;
             c.g[A1][0] = secs as u64;
             c.pc = 0x003e_aeb8;
             ee::s14::ds_secstotime(c);
-            if seed % 9 == 8 {
+            if seed % 10 == 9 {
                 // Invalid interior date: Jan2 1970 with seconds forced
                 // to 60. No exact tuple exists, so the bounds exhaust
                 // and the search returns 0.
@@ -3145,6 +3161,70 @@ pub(crate) mod tests {
             SEEDS_2,
             &setup,
         );
+    }
+
+    // Every year that a reply may name, with the first and the last second of each month, both
+    // sides of the end of a signed count, and dates that do not exist.
+    #[test]
+    fn ds_timetosecs_ends_for_late_dates() {
+        use crate::game::misc::tests::libm_machine;
+        const TIME: u32 = DATA + 0x400;
+        const DAY: u32 = 86400;
+        let find = OVERRIDES.iter().find(|row| row.0 == 0x003e_b090).unwrap().1;
+        let mut c = fresh();
+        libm_machine(&mut c, 0, 0x3eb0);
+        elf_image(&mut c);
+        c.next_event = u64::MAX;
+        let mut search = |time: [u32; 6]| {
+            for (i, word) in time.into_iter().enumerate() {
+                c.bus.write32(TIME + 4 * i as u32, word);
+            }
+            c.g[A0][0] = TIME.into();
+            c.g[RA][0] = 0x0040_0000;
+            c.pc = 0x003e_b090;
+            find(&mut c);
+            assert_eq!(c.pc, 0x0040_0000);
+            c.g[V0][0]
+        };
+        let mut start = 0u32;
+        for year in 1970..2100 {
+            let leap = year % 4 == 0;
+            for (month, days) in [
+                31,
+                28 + u32::from(leap),
+                31,
+                30,
+                31,
+                30,
+                31,
+                31,
+                30,
+                31,
+                30,
+                31,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let [month, year] = [month as u32, year - 1900];
+                let end = start + days * DAY - 1;
+                assert_eq!(search([0, 0, 0, 1, month, year]), start.into());
+                assert_eq!(search([59, 59, 23, days, month, year]), end.into());
+                assert_eq!(search([61, 0, 0, 1, month, year]), 0);
+                if days < 31 {
+                    assert_eq!(search([0, 0, 0, 31, month, year]), 0);
+                }
+                start = end + 1;
+            }
+        }
+        assert_eq!(search([7, 14, 3, 19, 0, 138]), 0x7fff_ffff);
+        assert_eq!(search([8, 14, 3, 19, 0, 138]), 0x8000_0000);
+        // The last second there is, and times before the first and after the last.
+        assert_eq!(search([15, 28, 6, 7, 1, 206]), 0xffff_ffff);
+        assert_eq!(search([16, 28, 6, 7, 1, 206]), 0);
+        assert_eq!(search([0, 0, 0, 1, 0, 207]), 0);
+        assert_eq!(search([59, 59, 23, 31, 11, 69]), 0);
+        assert_eq!(search([0, 0, 0, 1, 0, 69]), 0);
     }
 
     // ------------------------------------------------------------------
