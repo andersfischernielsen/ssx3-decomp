@@ -754,8 +754,6 @@ pub(crate) mod tests {
 
     // -- v33 ---------------------------------------------------------------
 
-    pub(crate) const FX_NAME: u32 = DATA + 0x21_5000;
-
     /// An edge-case 64-bit register value (0, 1, -1, small, random).
     #[allow(dead_code)]
     pub(crate) fn leaf_val(r: &mut Rng) -> u64 {
