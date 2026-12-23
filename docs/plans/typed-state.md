@@ -135,6 +135,7 @@ The view (`GuestObject::store`) is written back only at:
 | `cHullPage` (a world-cache slot's page of pending stream entries) | `ssx3_game_world::worldcache::HullPage` | `cHullPage_ctor`, `_dtor`, `cWorldCache_FreeHullPage`, `cWorldCache_AllocResource`, `cWorldCache_ResolveResource` (one `append_page_entry`) | the entry buffer stays guest |
 | `BoneChannelOffset` (`cAnimModel::boneChannelIndex`, one word per bone) | `ssx3_game_animation::animmodel::BoneChannelIndex` (`GuestArray`) | `RiderModel_Setup` (writer), `RiderModel_BlendAnimPose` (one read per call, 1.86M raw reads per census run before), `RiderModel_SamplePartTransform` | the pointer at `cAnimModel+0x20` stays a guest word |
 | `BoneOffset`, `BoneQuaternion` (`cAnimModel::localPos`, `localRot`: the local pose, one 16-byte entry per bone) | `ssx3_game_animation::animmodel::BonePose` (`GuestArray`, `local_pose_entry`/`set_local_pose_entry`) | `RiderModel_BlendAnimPose` (the writer: both arrays taken once per call and stored back at the end), `RiderModel_ApplyPose`, `Rider_UpdateSkeleton`, `Rider_SolveLegIK`, `Rider_UpdateBoardLean`, `RiderSpinSub_ApplyPoseRotation`, `Rider_StartWipeout`, `RiderWipeoutSub_StartGetUp`, `Rider_TryAirReverse`, `Rider_ApplyScriptTrack`, `FEModule_RiderPreviewApplyTransform` | 13.7M raw accesses per census run before; the pointers at `+0x24`/`+0x28` stay guest words; `RiderModel_ApplyPose` reads without adopting (its fixtures alias the arrays with the bones); replay RAM identical |
+| `SkelPoses` (`cAnimModel::bones`, 32 bytes a bone: position, rotation) and `SkelMatrices` (`SkelMatrices`, `SkelMatricesScaled`: a `t4Matrix` a bone, two blocks) | `ssx3_game_animation::animmodel::SkelPoses`, `SkelMatrices` (both `WordRecords<N>`, the `GuestArray` of fixed-size word records that `BonePose` now also is; `skel_bone`, `skel_matrix` and their setters) | writers: `RiderModel_Setup`, `RiderModel_ApplyPose`, `RiderModel_BuildBoneMatrix`, `RiderModel_Translate`, `Rider_UpdateSkeleton`, `Rider_SolveLegIK`; readers: the two render passes, `RiderModel_GetPartPointWorld`, the rider's rail, wall, ground, light, hips, wipeout, script-track and load-step code, `RiderSphereTree_UpdateFromBones`, `BoaderShadow_ComputeProjection`, `Rider_DrawShadow`, the board spray, wake, spark, trail, streamer, attack, anger and pulse effects | 36.3M raw accesses per census run before (20.5M of them the render passes); the three pointers stay guest words; the replay-frame transfer (`RiderModel_SaveState`/`LoadState`) and the callees that still take a bone pointer (`OverlapList_FindNearestRail`, `Quat_Slerp`, the sphere-tree update, `PROBE_GROUND`, the wipeout root override, `PHYS_INIT`) release the skeleton first; replay RAM identical |
 
 ## Blocked (as of the census)
 
@@ -186,6 +187,11 @@ and `_UpdateView`, the computer rider's cruise, air, spin-plan and marker functi
 - `GameModule_LoadWorld`: `cBXString` temporaries.
 - The sound rows (`SSXAudioSystem_RiderSay207D`, `cWorldSound_InsertEmitter`, the trigger manager)
   and `ChaseCameraAlgorithm_PostUpdate` are claimed by brad-richardson (#217).
+
+Cluster n44 moved the model's skeleton and bone matrices (`SkelPoses`, `SkelMatrices`) into Rust
+(table above): every accessor was already typed, so the work was switching about 45 functions in
+34 files to the typed arrays. Next: the race objects themselves, with the held functions above typed
+as they block.
 
 Each struct: census and static pass (the reference C++ users of the class, the Rust readers of
 its offsets), the typed struct and its view, the accessors switched to it, the boundary tests

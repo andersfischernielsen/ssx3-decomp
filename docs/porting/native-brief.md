@@ -667,6 +667,14 @@ kernel services the function no longer uses, and anything uncertain.
   no longer calls (`EA_MemSet` clearing new entries) is dropped with a map, and its fake must do
   the real work so the old side's RAM matches. Give a fixture's creators distinct blocks: a flush
   writes the whole object back over anything placed inside it.
+- **Typed guest arrays (n44).** A per-bone array that moved into Rust (`SkelPoses`, `SkelMatrices`,
+  the local pose) is reached with `c.array::<T>(ptr)` / `c.read_array::<T, _>(ptr, f)` or the
+  per-record helpers (`skel_bone`, `skel_matrix`); a missing block or an index past it halts. A
+  guest callee that gets a pointer into the array needs `c.release_object(ptr)` right before the
+  call (the view goes back and the next typed access reloads). Fixtures register each array with
+  `c.note_block(start, len)`, give it its own quad-aligned block (the old body's quad loads and
+  stores round down, the typed array starts at the pointer) and never alias it with another array;
+  shapes that only existed to exercise such aliasing or index wrap-around are dropped.
 
 - **Owned-result cores (n43).** When a held caller is blocked by a callee that fills a stack
   out-value, give the callee a `*_value` core returning the value and make its adapter call the
