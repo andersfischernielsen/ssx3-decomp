@@ -427,7 +427,8 @@ impl Engine {
             return Pace::Wait(self.pacer.wait(now, period));
         }
         let front_frames = ssx3_iop::audio::front_buffered_frames();
-        let audio_lead = audio_lead_secs(self.pacer.audio_lead(), front_frames);
+        let android = cfg!(target_os = "android");
+        let audio_lead = audio_lead_secs(self.pacer.audio_lead(), front_frames, android);
         ssx3_ps2::machine::set_audio_lead_frames((audio_lead * 48000.0) as u32);
         tick::set_updates_per_vsync(plan.updates_per_vsync);
         Pace::Run(plan.vsyncs)
@@ -657,24 +658,45 @@ impl Engine {
 
 /// The mixer's lead in seconds is the pacer's lead plus the reported
 /// downstream buffer. The queue counts the same report, so the pacer's
-/// lead remains the target for the ring itself.
-fn audio_lead_secs(pacer: f64, front_frames: usize) -> f64 {
-    pacer + front_frames as f64 / f64::from(ssx3_iop::audio::RATE)
+/// lead remains the target for the ring itself. Android's mixer takes 40 ms at
+/// a time and runs a 60 ms ring dry, so the lead is at least 84 ms there.
+fn audio_lead_secs(pacer: f64, front_frames: usize, android: bool) -> f64 {
+    let lead = pacer + front_frames as f64 / f64::from(ssx3_iop::audio::RATE);
+    if android {
+        lead.max(0.084)
+    } else {
+        lead
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::audio_lead_secs;
+    use super::{audio_lead_secs, tick};
 
     #[test]
     fn audio_lead_tracks_the_latest_report() {
-        assert_eq!(audio_lead_secs(0.06, 0), 0.06);
-        assert_eq!(audio_lead_secs(0.18, 0), 0.18);
+        assert_eq!(audio_lead_secs(0.06, 0, false), 0.06);
+        assert_eq!(audio_lead_secs(0.18, 0, false), 0.18);
 
-        let lead = audio_lead_secs(0.06, 4032); // 84 ms at 48 kHz
+        let lead = audio_lead_secs(0.06, 4032, false); // 84 ms at 48 kHz
         assert!((lead - 0.144).abs() < 1e-12, "lead {lead}");
 
-        let lead = audio_lead_secs(0.06, 960); // 20 ms at 48 kHz
+        let lead = audio_lead_secs(0.06, 960, false); // 20 ms at 48 kHz
         assert!((lead - 0.080).abs() < 1e-12, "lead {lead}");
+    }
+
+    #[test]
+    fn audio_lead_is_at_least_84_ms_on_android_only() {
+        for hz in [60.0, 120.0] {
+            let mut pacer = tick::Pacer::default();
+            for frame in 0..600 {
+                pacer.plan(frame as f64 / hz, 1.0 / hz, 1, true);
+            }
+            let lead = |front, android| audio_lead_secs(pacer.audio_lead(), front, android);
+            assert_eq!(lead(0, false), 0.06, "{hz} Hz");
+            assert_eq!(lead(0, true), 0.084, "{hz} Hz");
+            // More than 24 ms downstream: the same lead everywhere.
+            assert_eq!(lead(1920, true), lead(1920, false), "{hz} Hz");
+        }
     }
 }
