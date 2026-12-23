@@ -21,8 +21,8 @@
 
 use crate::abi;
 use crate::call::{gcall, gvcall, Flow, Unwound};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::waits::{pass_cycles, At};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -180,10 +180,7 @@ fn copy_block(c: &mut Cpu, src: u32, dst: u32, len: u32) {
 fn wait_while(c: &mut Cpu, head: u32, mut busy: impl FnMut(&mut Cpu) -> bool) {
     let mut passes: u64 = 0;
     while busy(c) {
-        c.cycles += 7;
-        if event_due(c) {
-            deliver_event_here(c, head);
-        }
+        pass_cycles(c, 7, At::Head(head));
         passes += 1;
         if passes > 100_000_000 {
             (c.hooks.fatal)(c, head, "graphics manager: a hardware wait never finishes");
@@ -258,10 +255,7 @@ pub fn renderer_init(c: &mut Cpu, gm: u32) -> Flow {
     st(c, 0x1000_3c10, 9);
     st(c, 0x1000_3c20, 0);
     // The GS reset settles (hardware time passes).
-    c.cycles += SETTLE_CYCLES;
-    if event_due(c) {
-        deliver_event_here(c, 0x0037_5be8);
-    }
+    pass_cycles(c, SETTLE_CYCLES, At::Head(0x0037_5be8));
     c.sd(0x7000_0008, 0);
     c.sd(0x7000_0000, 0);
     // Flush the VIF1 path through a one-quadword chain at the scratchpad, then wait for the
@@ -1123,6 +1117,43 @@ mod tests {
                 let _ = machine(c, seed, 0x4731_0007);
                 c.pc = 0x0039_46e8;
             },
+        );
+    }
+
+    /// Seven cycles a pass, events at the loop head, until the hardware is idle.
+    #[test]
+    fn wait_while_lets_seven_cycles_pass() {
+        use crate::waits::testing::{watch, MOVED};
+        const BUSY: u32 = DATA;
+        let mut c = difftest::fresh();
+        c.bus.write32(BUSY, 1);
+        let idle = |c: &mut Cpu, n: usize| c.bus.write32(BUSY, (n < 2) as u32);
+        let w = watch(&mut c, 100, idle, |c| {
+            wait_while(c, 0x1234, |c| c.bus.read32(BUSY) != 0)
+        });
+        assert_eq!(w.events, [(105, 0x1234), (210, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end), (0, (210, MOVED)));
+    }
+
+    /// The GS reset settles for 70,000 cycles and delivers one event; nothing else in the
+    /// start-up takes time while the hardware is idle.
+    #[test]
+    fn renderer_init_lets_the_reset_settle() {
+        use crate::waits::testing::watch;
+        run(
+            |c| {
+                let w = watch(c, 1, |_, _| {}, renderer_init_adapter);
+                assert_eq!(w.events, [(70_000, 0x0037_5be8)]);
+                assert_eq!((w.halts.len(), w.end.0), (0, 70_000));
+            },
+            &|c, seed| {
+                let mut r = machine(c, seed, 0x4731_0001);
+                manager(c, &mut r);
+                sizes(c, &mut r, false, false);
+                c.bus.write32(GM + gm::STATE_BLOCK, BLOCK_DST);
+                c.pc = 0x0037_5a40;
+            },
+            0,
         );
     }
 }

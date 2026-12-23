@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use crate::abi;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::ps2f::FpuF32;
+use crate::waits::{pass_scanline, At};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1861,9 +1862,7 @@ const SIO_BUSY: u32 = 0x8000;
 /// INTC status and its VBLANK-start bit.
 const INTC_STAT: u32 = 0x1000_f000;
 const VBLANK_START: u32 = 4;
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`) and how many a wait may
-/// let pass (about a second) before it halts.
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+/// How many scanlines a wait may let pass (about a second) before it halts.
 const WAIT_ROUNDS: u32 = 20_000;
 /// How often `PrintDouble` may scale before it halts (a finite non-zero double needs under 330).
 const SCALE_ROUNDS: u32 = 4096;
@@ -1877,12 +1876,7 @@ fn wait_round(c: &mut Cpu, round: &mut u32, pc: u32, what: &str) -> bool {
         halt(c, pc, what);
         return false;
     }
-    c.cycles += HSYNC_CYCLES;
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        c.event();
-        c.pc = pc;
-    }
+    pass_scanline(c, At::Here);
     true
 }
 
@@ -5695,5 +5689,39 @@ mod tests {
         let before = FATAL.with(|f| f.get());
         let _ = libkernl_wait_vblank_start(&mut c);
         assert_eq!(FATAL.with(|f| f.get()), before + 1);
+    }
+
+    /// A scanline a round, `pc` put back after an event, the halt at the given address after
+    /// 20,000 rounds.
+    #[test]
+    fn wait_round_lets_a_scanline_pass() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            40_000,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                for _ in 0..6 {
+                    assert!(wait_round(c, &mut rounds, 0x5678, "stuck"));
+                }
+            },
+        );
+        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end.1), (0, 0x1234));
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                while wait_round(c, &mut rounds, 0x5678, "stuck") {}
+            },
+        );
+        assert_eq!(w.halts, [(20_000 * LINE, 0x5678, "stuck".into())]);
+        assert_eq!(w.end, (20_000 * LINE, 0x1234));
     }
 }

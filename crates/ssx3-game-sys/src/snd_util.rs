@@ -20,6 +20,7 @@
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
+use crate::waits::{pass_scanline, At};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -193,9 +194,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`), and how many a wait lets
-/// pass before it halts (about a second).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+/// How many scanlines a wait lets pass before it halts (about a second).
 const WAIT_LINES: u32 = 263 * 60;
 
 /// The options block (`SndOptions`) is read into a frame of this size below `sp`.
@@ -740,12 +739,7 @@ pub fn iop_call_rpc(c: &mut Cpu, command: u32, src: u32, size: u32) -> R<u32> {
         lines += 1;
         // The IOP finishes the previous call over time: let a scanline pass and deliver what
         // is due, as the old spin's event checks did.
-        c.cycles += HSYNC_CYCLES;
-        if c.cycles >= c.next_event {
-            let pc = c.pc;
-            c.event();
-            c.pc = pc;
-        }
+        pass_scanline(c, At::Here);
     }
     c.g[T0][0] = sx(size);
     c.g[T1][0] = 0;
@@ -1961,5 +1955,28 @@ mod tests {
                 args(c, &[command, SRC, size]);
             },
         );
+    }
+
+    /// The client idles with the second event, or never: a scanline between two polls, `pc` put
+    /// back after an event, the halt after sixty frames.
+    #[test]
+    fn iop_call_rpc_lets_a_scanline_pass() {
+        use crate::call::JOB_RA;
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let mut c = crate::difftest::fresh();
+        arm(&mut c);
+        ans(&mut c, K_CHECK, [1; 4]);
+        let idle = |c: &mut Cpu, n: usize| ans(c, K_CHECK, [(n < 2) as u32; 4]);
+        let w = watch(&mut c, 40_000, idle, |c| {
+            assert!(iop_call_rpc(c, 1, 0, 0).is_ok())
+        });
+        assert_eq!(w.events, [(3 * LINE, JOB_RA), (6 * LINE, JOB_RA)]);
+        assert_eq!((w.halts.len(), w.end), (0, (6 * LINE, JOB_RA)));
+        ans(&mut c, K_CHECK, [1; 4]);
+        let w = watch(&mut c, NEVER, idle, |c| {
+            assert!(iop_call_rpc(c, 1, 0, 0).is_err())
+        });
+        assert_eq!(w.halts.len(), 1);
+        assert_eq!((w.halts[0].0, w.halts[0].1), (263 * 60 * LINE, JOB_RA));
     }
 }

@@ -20,6 +20,7 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, Unwound};
+use crate::waits::{pass_scanline, At};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -1391,10 +1392,6 @@ pub fn cancel_all(c: &mut Cpu, handle: u32) -> Result<(), Unwound> {
 // ---------------------------------------------------------------------------
 // EA timer (second half: shutdown, ticks, deadlines, delays, callback table, video mode).
 
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`): the time one round of a
-/// wait loop lets pass.
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-
 /// Rounds of a wait loop before the machine stops (a last resort: time passes every round).
 const WAIT_ROUNDS: u32 = 0x0100_0000;
 
@@ -1407,12 +1404,7 @@ fn wait_round(c: &mut Cpu, rounds: &mut u32, what: &str) -> Result<(), Unwound> 
         halt(c, what);
         return Err(Unwound);
     }
-    c.cycles += HSYNC_CYCLES;
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        c.event();
-        c.pc = pc;
-    }
+    pass_scanline(c, At::Here);
     Ok(())
 }
 
@@ -5090,5 +5082,38 @@ mod tests {
         for (a, _, _) in TYPED {
             assert!(seen.insert(*a), "{a:#x} listed twice");
         }
+    }
+
+    /// A scanline a round, `pc` put back after an event, the halt after 0xff_ffff rounds.
+    #[test]
+    fn wait_round_lets_a_scanline_pass() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            40_000,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                for _ in 0..6 {
+                    assert!(wait_round(c, &mut rounds, "stuck").is_ok());
+                }
+            },
+        );
+        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end.1), (0, 0x1234));
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                while wait_round(c, &mut rounds, "stuck").is_ok() {}
+            },
+        );
+        assert_eq!(w.halts, [(0xff_ffff * LINE, 0x1234, "stuck".into())]);
+        assert_eq!(w.end, (0xff_ffff * LINE, 0x1234));
     }
 }
