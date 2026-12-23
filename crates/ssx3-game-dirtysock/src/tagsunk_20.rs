@@ -2,25 +2,15 @@
 //! (`crates/ssx3-game/src/game/dirtysock/tagsunk.rs`), native (cluster n21, list
 //! `list-n21-dirtysock-tagsunk-20`).
 //!
-//! The `LobbyMan` object, the queued `online_Event` objects/list nodes, the message records and
-//! the `gp`-relative globals stay in guest RAM at their addresses and layouts, accessed through
-//! the named offsets below. Calls to every function outside this file stay `call_full` by
-//! address (same-unit `LobbyMan_SendSnapshot`/`LobbyMan_GetRankListCount`/... included) so the
-//! call logs match the generated twins'. Whole 64-bit incoming lanes that the old bodies forward
-//! (a `LobbyMan*`, a name pointer, `START`/`RANGE` values, the `t0`/`t1` journaled lanes, the
-//! sign-extended `lw` values passed on) are kept as `u64`.
+//! The `LobbyMan` object, the queued `online_Event` objects/list nodes, the message records and the
+//! `gp`-relative globals stay in guest RAM at their addresses and layouts, accessed through the
+//! named offsets below. The calls that stay are made by address. The tag-field readers run
+//! natively. Whole 64-bit incoming lanes that the old bodies forward (a `LobbyMan*`, a name
+//! pointer, `START`/`RANGE` values, the `t0`/`t1` journaled lanes, the sign-extended `lw` values
+//! passed on) are kept as `u64`.
 //!
-//! Held under Rule 4 (the old register-level bodies stay installed, not in `TYPED`; their typed
-//! bodies and boundary tests are kept here for the record):
-//! - `LobbyMan_OnNewsReply` (0x25e138): the legacy `TagFieldGetString` calls (0x3ed378) write the
-//!   0x100-byte name buffer at `frame+0x20` and the 0x100-byte resource buffer at `frame+0x120`;
-//!   both legacy-written buffers are passed as `a1`/`t1` to legacy `BuddyMan_Connect` (0x261248).
-//! - `LobbyMan_OnLookupUserReply` (0x25e7f0): legacy `TagFieldGetString` fills the buffers at
-//!   `frame+0`, `frame+0x100` and `frame+0x220`; legacy `TagFieldGetBinary` fills the 0x40-byte
-//!   stat record at `frame+0x320` and typed code reads its words at `frame+0x328`, `frame+0x32c`,
-//!   `frame+0x330` and `frame+0x338` back into the 0xe3 message at `out+0x18..0x28`; the
-//!   `frame+0` and `frame+0x100` buffers are passed across calls to `cBXString_ctor_cstr`
-//!   (0x3182d8).
+//! `LobbyMan_OnNewsReply` and `LobbyMan_OnLookupUserReply` read their reply into Rust values and
+//! lend each text to the one call that copies it.
 //!
 //! Floats: none; the request timeout `20.0f` is the raw bit pattern `0x41a0_0000` moved through
 //! `mtc1 f12` in the old bodies and kept as raw bits here. Not reproduced on purpose: cycle
@@ -31,10 +21,13 @@
 //! functions).
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::guest::Addr;
-use crate::tags::TagRecord;
-use crate::tagsunk_17::post_plain_event;
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::tags::{write_text, TagRecord};
+use crate::tags_3::string_value;
+use crate::tagsunk_17::{
+    alloc_event, event_list, post_error, post_plain_event, queue_event, reply_field, reply_number,
+    reply_status, reply_text, set_string, GameStats, C_BX_STRING_CTOR_CSTR, TEXT_SIZE,
+};
 use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -45,15 +38,12 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const LOBBY_API_CREATE_LIST: u32 = 0x003e_85b0;
 const LOBBY_API_DESTROY_LIST: u32 = 0x003e_8688;
 const LOBBY_API_CANCEL_REQUEST: u32 = 0x003e_8d70;
 const LOBBY_API_STATUS: u32 = 0x003e_8f08;
 const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
 const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
-const TAG_FIELD_GET_STRING: u32 = 0x003e_d378;
-const TAG_FIELD_GET_BINARY: u32 = 0x003e_d678;
 const STR_CASE_CMP: u32 = 0x0041_aa88;
 const LOBBY_MAN_ON_RANK_LIST_CHANGED: u32 = 0x0025_9a60;
 const LOBBY_MAN_SEND_SNAPSHOT: u32 = 0x0025_e420;
@@ -75,9 +65,9 @@ const L_STATE: u32 = 0x00;
 const L_NEWS_SEEN: u32 = 0x0c;
 const L_LAST_HANDLE: u32 = 0x40;
 const L_LOOKUP_PENDING: u32 = 0x44;
-const L_CONNECT_A: u32 = 0x4c;
+const L_PASSWORD: u32 = 0x4c;
 const L_LOBBY_API: u32 = 0x54;
-const L_CONNECT_B: u32 = 0x80;
+const L_PERSONA: u32 = 0x80;
 const L_EVENT_HEAD: u32 = 0xf0;
 const L_CURRENT_SLOT: u32 = 0xf8;
 const L_STATUS: u32 = 0x100;
@@ -90,11 +80,8 @@ const ALLOC_TAG_EVENT: u32 = 0x0048_0488;
 const ALLOC_TAG_NODE: u32 = 0x0048_04a8;
 const ALLOC_FLAGS: u32 = 0x2000_0000;
 const VT_NEWS_EVENT: u32 = 0x0048_1210;
-const VT_NET_EVENT: u32 = 0x0048_12b0;
 const VT_NET_EVENT_ERR: u32 = 0x0048_1290;
 const VT_LOOKUP_EVENT: u32 = 0x0048_1190;
-const DEFAULT_TEXT: u32 = 0x004a_2f40;
-const STAT_BINARY_FORMAT: u32 = 0x004a_2f30;
 const KEY_PERS: u32 = 0x004a_3108;
 const KEY_STAT: u32 = 0x004a_3128;
 const KEY_START: u32 = 0x004a_3198;
@@ -104,12 +91,12 @@ const KEY_INDEX: u32 = 0x004a_3188;
 const KEY_CHAN: u32 = 0x004a_3190;
 const KEY_RANK: u32 = 0x004a_31c0;
 const KEY_ADDR: u32 = 0x004a_2fa0;
-const KEY_ONLINE: u32 = 0x004a_31c8;
+const KEY_ROOM: u32 = 0x004a_31c8;
 const KEY_BUDDY_NAME: u32 = 0x0048_0890;
 const KEY_BUDDY_PORT: u32 = 0x0048_08a0;
 const KEY_BUDDY_RES: u32 = 0x0048_08b0;
 const KEY_BUDDY_TIMEOUT: u32 = 0x0048_08c0;
-const KEY_BUDDY_FMT: u32 = 0x0048_13a0;
+const PRODUCT: u32 = 0x0048_13a0;
 const REQ_NEWS_TEXT: u32 = 0x6e65_7731;
 const REQ_NEWS_CONNECT: u32 = 0x6e65_7730;
 const EVENT_NEWS_TEXT: u32 = 0xe2;
@@ -153,19 +140,6 @@ fn call_full(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// and left lowered when it unwinds, as the old prologue/epilogue pair did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Splice a 12-byte list node in front of the saved `head` (`node[0] = head`,
 /// `node[4] = head->next`, `head->next->[0] = node`, `head->next = node`), re-reading the list
 /// link after each store as the old sequence did.
@@ -178,104 +152,68 @@ fn splice_node(c: &mut Cpu, node: u32, head: u32) {
     c.sw(head.wrapping_add(4), node as u64);
 }
 
-// --- LobbyMan_OnNewsReply (0x0025e138), held under Rule 4. ------------------------------------
+// --- LobbyMan_OnNewsReply (0x0025e138). -------------------------------------------------------
 
-/// `void LobbyMan_OnNewsReply(LobbyMan* self, Msg* msg)` (0x25e138): mark the lobby active; on
-/// "new1" queue a 0xe2 message carrying the news text; on "new0" connect the buddy manager when
-/// it is not connected (its BUDDYMSGTIMEOUT goes to manager+0xa4) and queue a 0x111 message;
-/// other codes return immediately. Held under Rule 4: legacy `TagFieldGetString` fills the
-/// `frame+0x20` and `frame+0x120` buffers that are passed to legacy `BuddyMan_Connect`.
+/// `void LobbyMan_OnNewsReply(LobbyMan* self, sMessage* msg)` (0x25e138): report the news text, or
+/// connect the buddy list to the server that the reply names.
 pub fn lobby_man_on_news_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    with_stack(c, 0x280, |c, frame| {
-        wr32(c, this, 1);
-        let code = c.lw(msg.wrapping_add(8));
-        if code == REQ_NEWS_TEXT as u64 {
-            let out = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0xc, ALLOC_TAG_EVENT as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let out32 = out as u32;
-            let rec = c.lw(msg.wrapping_add(0xc));
-            wr32(c, out32, EVENT_NEWS_TEXT);
-            wr32(c, out32.wrapping_add(4), VT_NEWS_EVENT);
-            call_full(c, C_BX_STRING_CTOR_CSTR, &[sx(out32.wrapping_add(8)), rec])?;
-            let head = c.lw(this.wrapping_add(L_EVENT_HEAD));
-            let node = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let node32 = node as u32;
-            let probe = node32.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, out32);
-            }
-            splice_node(c, node32, head as u32);
-            Ok(sx(head as u32))
-        } else if code == REQ_NEWS_CONNECT as u64 {
-            let buddy = c.lw(gp(c, GP_BUDDY_MAN));
+    const FRAME: u32 = 0x280;
+    const NEWS_EVENT_SIZE: u32 = 0xc;
+    request_frame(c, FRAME, |c, sp| {
+        wr32(c, this.wrapping_add(L_STATE), 1);
+        let status = reply_status(c, msg);
+        c.g[V0][0] = status;
+        if status == REQ_NEWS_TEXT.into() {
+            c.g[V0][0] = status & !0xffff;
+            let event = alloc_event(c, NEWS_EVENT_SIZE)?;
+            let text = rd32(c, msg.wrapping_add(0xc));
+            wr32(c, event, EVENT_NEWS_TEXT);
+            wr32(c, event.wrapping_add(4), VT_NEWS_EVENT);
+            c.g[V0][0] = VT_NEWS_EVENT.into();
+            gcall(c, C_BX_STRING_CTOR_CSTR, [event.wrapping_add(8), text])?;
+            let head = event_list(c, this);
+            queue_event(c, head, event)
+        } else if status == REQ_NEWS_CONNECT.into() {
+            let buddies = c.lw(gp(c, GP_BUDDY_MAN));
             wr32(c, this.wrapping_add(L_NEWS_SEEN), 1);
-            let connected = call_full(c, BUDDY_MAN_IS_CONNECTED, &[buddy])?;
-            if connected == 0 {
-                let rec = c.lw(msg.wrapping_add(0xc));
-                let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_BUDDY_NAME as u64])?;
-                let name_buf = frame.wrapping_add(0x20);
-                call_full(
-                    c,
-                    TAG_FIELD_GET_STRING,
-                    &[tag, sx(name_buf), 0x100, DEFAULT_TEXT as u64],
-                )?;
-                let rec = c.lw(msg.wrapping_add(0xc));
-                let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_BUDDY_PORT as u64])?;
-                let port = call_full(c, TAG_FIELD_GET_NUMBER, &[tag, BUDDY_PORT_HINT as u64])?;
-                let rec = c.lw(msg.wrapping_add(0xc));
-                let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_BUDDY_RES as u64])?;
-                let res_buf = frame.wrapping_add(0x120);
-                call_full(
-                    c,
-                    TAG_FIELD_GET_STRING,
-                    &[tag, sx(res_buf), 0x100, KEY_BUDDY_FMT as u64],
-                )?;
-                let rec = c.lw(msg.wrapping_add(0xc));
-                let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_BUDDY_TIMEOUT as u64])?;
-                let timeout =
-                    call_full(c, TAG_FIELD_GET_NUMBER, &[tag, BUDDY_TIMEOUT_HINT as u64])?;
-                let buddy = c.lw(gp(c, GP_BUDDY_MAN));
-                wr32(c, (buddy as u32).wrapping_add(0xa4), timeout as u32);
-                let a3 = c.lw(this.wrapping_add(L_CONNECT_B));
-                let t0 = c.lw(this.wrapping_add(L_CONNECT_A));
-                call_full(
-                    c,
-                    BUDDY_MAN_CONNECT,
-                    &[buddy, sx(name_buf), port, a3, t0, sx(res_buf)],
-                )?;
+            if call_wide(c, BUDDY_MAN_IS_CONNECTED, [buddies])? == 0 {
+                connect_buddies(c, this, msg, sp)?;
             }
-            let out = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[8, ALLOC_TAG_EVENT as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let out32 = out as u32;
-            let head = c.lw(this.wrapping_add(L_EVENT_HEAD));
-            wr32(c, out32, EVENT_NEWS_READY);
-            wr32(c, out32.wrapping_add(4), VT_NET_EVENT);
-            let node = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let node32 = node as u32;
-            let probe = node32.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, out32);
-            }
-            splice_node(c, node32, head as u32);
-            Ok(sx(head as u32))
+            post_plain_event(c, this, EVENT_NEWS_READY)
         } else {
-            Ok(REQ_NEWS_CONNECT as u64)
+            Ok(REQ_NEWS_CONNECT.into())
         }
     })
+}
+
+// `BuddyMan_Connect` copies the server name without a limit of its own.
+fn connect_buddies(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
+    const SERVER_AT: u32 = 0x20;
+    const RESOURCE_AT: u32 = 0x120;
+    const MESSAGE_TIMEOUT: u32 = 0xa4;
+    let server = reply_text(c, msg, KEY_BUDDY_NAME);
+    let port = reply_number(c, msg, KEY_BUDDY_PORT, BUDDY_PORT_HINT.into());
+    let resource = reply_field(c, msg, KEY_BUDDY_RES);
+    let resource = string_value(c, resource, TEXT_SIZE, PRODUCT);
+    let timeout = reply_number(c, msg, KEY_BUDDY_TIMEOUT, BUDDY_TIMEOUT_HINT.into());
+    let buddies = c.lw(gp(c, GP_BUDDY_MAN));
+    c.sw((buddies as u32).wrapping_add(MESSAGE_TIMEOUT), timeout);
+    let persona = c.lw(this.wrapping_add(L_PERSONA));
+    let password = c.lw(this.wrapping_add(L_PASSWORD));
+    let server_at = sp.wrapping_add(SERVER_AT);
+    let resource_at = sp.wrapping_add(RESOURCE_AT);
+    write_text(c, server_at, server.text());
+    write_text(c, resource_at, resource.text());
+    c.g[V0][0] = timeout;
+    let args = [
+        buddies,
+        sx(server_at),
+        port,
+        persona,
+        password,
+        sx(resource_at),
+    ];
+    call_wide(c, BUDDY_MAN_CONNECT, args)
 }
 
 // --- LobbyMan_RequestStatsPage (0x0025e348). --------------------------------------------------
@@ -447,7 +385,7 @@ pub fn lobby_man_lookup_user(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
             return Ok(0);
         }
         c.g[V0][0] = state;
-        let persona = c.lw(lobby.wrapping_add(L_CONNECT_B));
+        let persona = c.lw(lobby.wrapping_add(L_PERSONA));
         if call_wide(c, STR_CASE_CMP, [persona, name])? == 0 {
             return post_plain_event(c, lobby, EVENT_LOOKUP);
         }
@@ -467,125 +405,52 @@ pub fn lobby_man_lookup_user(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
     })
 }
 
-// --- LobbyMan_OnLookupUserReply (0x0025e7f0), held under Rule 4. ------------------------------
+// --- LobbyMan_OnLookupUserReply (0x0025e7f0). -------------------------------------------------
 
-/// `void LobbyMan_OnLookupUserReply(LobbyMan* self, Msg* msg)` (0x25e7f0): clear the pending
-/// flag; a successful reply builds the 0xe3 record message (name, text, online/count and the
-/// five-word stat record) on the event list at `self+0xf0`; an error code builds a bare 0x102
-/// message. Held under Rule 4: legacy `TagFieldGetString` fills the buffers at `frame+0`,
-/// `frame+0x100`, `frame+0x220`, legacy `TagFieldGetBinary` fills the stat record at
-/// `frame+0x320` whose words are read back into the message, and the string buffers are passed
-/// to legacy `cBXString_ctor_cstr`.
+/// `void LobbyMan_OnLookupUserReply(LobbyMan* self, sMessage* msg)` (0x25e7f0): report where a
+/// player is and how well it does.
 pub fn lobby_man_on_lookup_user_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    with_stack(c, 0x3e0, |c, frame| {
+    const FRAME: u32 = 0x3e0;
+    const ROOM_AT: u32 = 0x100;
+    const EVENT_SIZE: u32 = 0x2c;
+    const NOT_SENT: u32 = u32::MAX;
+    request_frame(c, FRAME, |c, sp| {
         wr32(c, this.wrapping_add(L_LOOKUP_PENDING), 0);
-        let err = c.lw(msg.wrapping_add(8));
-        if err == 0 {
-            let rec = c.lw(msg.wrapping_add(0xc));
-            let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_PERS as u64])?;
-            let buf0 = frame;
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                &[tag, sx(buf0), 0x100, DEFAULT_TEXT as u64],
-            )?;
-            let rec = c.lw(msg.wrapping_add(0xc));
-            let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_STAT as u64])?;
-            let stat_text = frame.wrapping_add(0x220);
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                &[tag, sx(stat_text), 0x100, DEFAULT_TEXT as u64],
-            )?;
-            let stats = frame.wrapping_add(0x320);
-            call_full(
-                c,
-                TAG_FIELD_GET_BINARY,
-                &[sx(stat_text), sx(stats), 0x40, STAT_BINARY_FORMAT as u64],
-            )?;
-            let st2 = c.lw(frame.wrapping_add(0x328));
-            let st3 = c.lw(frame.wrapping_add(0x32c));
-            let st4 = c.lw(frame.wrapping_add(0x330));
-            let st6 = c.lw(frame.wrapping_add(0x338));
-            let sum = sx((st2 as u32).wrapping_add(st3 as u32));
-            let sum = sx((sum as u32).wrapping_add(st4 as u32));
-            let rec = c.lw(msg.wrapping_add(0xc));
-            let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_RANK as u64])?;
-            let rec_id = call_full(c, TAG_FIELD_GET_NUMBER, &[tag, u64::MAX])?;
-            let rec = c.lw(msg.wrapping_add(0xc));
-            let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_ADDR as u64])?;
-            let count = call_full(c, TAG_FIELD_GET_NUMBER, &[tag, 0])?;
-            let rec = c.lw(msg.wrapping_add(0xc));
-            let tag = call_full(c, TAG_FIELD_FIND, &[rec, KEY_ONLINE as u64])?;
-            let online: u64 = if (count as i64) > 0 { 1 } else { 0 };
-            let text = frame.wrapping_add(0x100);
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                &[tag, sx(text), 0x100, DEFAULT_TEXT as u64],
-            )?;
-            let out = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0x2c, ALLOC_TAG_EVENT as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let out32 = out as u32;
-            wr32(c, out32, EVENT_LOOKUP_RECORD);
-            wr32(c, out32.wrapping_add(4), VT_LOOKUP_EVENT);
-            call_full(
-                c,
-                C_BX_STRING_CTOR_CSTR,
-                &[sx(out32.wrapping_add(8)), sx(buf0)],
-            )?;
-            call_full(
-                c,
-                C_BX_STRING_CTOR_CSTR,
-                &[sx(out32.wrapping_add(0xc)), sx(text)],
-            )?;
-            wr32(c, out32.wrapping_add(0x10), online as u32);
-            wr32(c, out32.wrapping_add(0x14), count as u32);
-            let head = c.lw(this.wrapping_add(L_EVENT_HEAD));
-            let q1 = ((rec_id as u32) as u64) | ((st2 as u32) as u64) << 32;
-            let q2 = ((sum as u32) as u64) | ((st6 as u32) as u64) << 32;
-            Addr(out32.wrapping_add(0x18)).write_u64_unaligned(c, q1);
-            Addr(out32.wrapping_add(0x20)).write_u64_unaligned(c, q2);
-            wr32(c, out32.wrapping_add(0x28), 0xffff_ffff);
-            let node = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let node32 = node as u32;
-            let probe = node32.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, out32);
-            }
-            splice_node(c, node32, head as u32);
-            Ok(sx(head as u32))
-        } else {
-            let out = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0xc, ALLOC_TAG_EVENT as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let out32 = out as u32;
-            let head = c.lw(this.wrapping_add(L_EVENT_HEAD));
-            wr32(c, out32, EVENT_ERROR);
-            wr32(c, out32.wrapping_add(4), VT_NET_EVENT_ERR);
-            wr32(c, out32.wrapping_add(8), err as u32);
-            let node = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let node32 = node as u32;
-            let probe = node32.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, out32);
-            }
-            splice_node(c, node32, head as u32);
-            Ok(sx(head as u32))
+        let status = reply_status(c, msg);
+        if status != 0 {
+            return post_error(c, this, status);
         }
+        let name = reply_text(c, msg, KEY_PERS);
+        let text = reply_text(c, msg, KEY_STAT);
+        let stats = GameStats::from_text(c, text.text());
+        let rank = reply_number(c, msg, KEY_RANK, u64::MAX);
+        let address = reply_number(c, msg, KEY_ADDR, 0);
+        let online = address as i64 > 0;
+        let room = reply_text(c, msg, KEY_ROOM);
+        c.g[V0][0] = room.result;
+        let event = alloc_event(c, EVENT_SIZE)?;
+        wr32(c, event.wrapping_add(4), VT_LOOKUP_EVENT);
+        wr32(c, event, EVENT_LOOKUP_RECORD);
+        c.g[V0][0] = EVENT_LOOKUP_RECORD.into();
+        let string = event.wrapping_add(8);
+        set_string(c, C_BX_STRING_CTOR_CSTR, string, sp, name.text())?;
+        let string = event.wrapping_add(0xc);
+        let at = sp.wrapping_add(ROOM_AT);
+        set_string(c, C_BX_STRING_CTOR_CSTR, string, at, room.text())?;
+        wr32(c, event.wrapping_add(0x10), online.into());
+        c.sw(event.wrapping_add(0x14), address);
+        let head = event_list(c, this);
+        for (field, value) in [
+            (0x18, rank as u32),
+            (0x1c, stats.wins),
+            (0x20, stats.games),
+            (0x24, stats.disconnects),
+            (0x28, NOT_SENT),
+        ] {
+            wr32(c, event.wrapping_add(field), value);
+        }
+        c.g[V0][0] = head;
+        queue_event(c, head, event)
     })
 }
 
@@ -643,16 +508,12 @@ fn a_lobby_man_query_user_stats(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `LobbyMan_OnNewsReply` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_lobby_man_on_news_reply(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_on_news_reply(c, arg(c, 0), arg(c, 1));
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `LobbyMan_OnLookupUserReply` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_lobby_man_on_lookup_user_reply(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_on_lookup_user_reply(c, arg(c, 0), arg(c, 1));
@@ -660,11 +521,17 @@ fn a_lobby_man_on_lookup_user_reply(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `LobbyMan_OnNewsReply` (0x25e138) and `LobbyMan_OnLookupUserReply` (0x25e7f0) are held out
-/// under Rule 4 (legacy-written out-buffers; see the module header); their old bodies stay
-/// installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0025_e138,
+        a_lobby_man_on_news_reply,
+        "LobbyMan_OnNewsReply",
+    ),
+    (
+        0x0025_e7f0,
+        a_lobby_man_on_lookup_user_reply,
+        "LobbyMan_OnLookupUserReply",
+    ),
     (
         0x0025_e348,
         a_lobby_man_request_stats_page,
@@ -694,9 +561,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, SP};
+    use crate::difftest::DATA;
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, RA, T0, T1, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_20`).
@@ -709,13 +576,9 @@ mod tests {
     const CFG_ALLOC_SCRIPT: u32 = 0x10; // 8 u32
     const CFG_NUM_CNT: u32 = 0x30;
     const CFG_NUM_SCRIPT: u32 = 0x38; // 8 u64
-    const CFG_CMP: u32 = 0x78;
     const CFG_STATUS_RET: u32 = 0x7c;
     const CFG_RANK_COUNT: u32 = 0x80;
-    const CFG_SEND_RET: u32 = 0x88;
     const CFG_SNAPSHOT_RET: u32 = 0x90;
-    const CFG_CONNECTED: u32 = 0x98;
-    const CFG_CREATE_LIST_RET: u32 = 0x9c;
     const CFG_RANKCHG_RET: u32 = 0xa0;
 
     const JOURNAL: u32 = DATA + 0x10200;
@@ -730,15 +593,11 @@ mod tests {
     const LOBBY_API_OBJ: u32 = DATA + 0x11600;
     const OUT_MSG: u32 = DATA + 0x12000;
     const NODE: u32 = DATA + 0x12200;
-    const ERR_MSG: u32 = DATA + 0x12400;
     const RECORD: u32 = DATA + 0x13000;
-    const BUDDY: u32 = DATA + 0x14000;
     const TAG_TOKEN: u32 = DATA + 0x30000;
 
-    const E_NEWS: u32 = 0x0025_e138;
     const E_STATS_PAGE: u32 = 0x0025_e348;
     const E_SNAPSHOT_REPLY: u32 = 0x0025_e590;
-    const E_LOOKUP_REPLY: u32 = 0x0025_e7f0;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -807,108 +666,6 @@ mod tests {
         answer(c, v);
     }
 
-    fn fake_tag_get_string(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_get_string),
-                ssx3_ee::s14::f_003ed378__generated,
-            );
-        }
-        answer(c, 0);
-    }
-
-    fn fake_tag_get_binary(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_get_binary),
-                ssx3_ee::s14::f_003ed678__generated,
-            );
-        }
-        answer(c, 0);
-    }
-
-    fn fake_tag_set_string(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_set_string),
-                ssx3_ee::s14::f_003ec180__generated,
-            );
-        }
-        answer(c, 0);
-    }
-
-    fn fake_tag_set_number(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_set_number),
-                ssx3_ee::s14::f_003ebe40__generated,
-            );
-        }
-        answer(c, 0);
-    }
-
-    fn fake_c_bx_string_ctor(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_c_bx_string_ctor),
-                ssx3_ee::s10::f_003182d8__generated,
-            );
-        }
-        answer(c, 0);
-    }
-
-    fn fake_str_case_cmp(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_str_case_cmp),
-                ssx3_ee::s15::f_0041aa88__generated,
-            );
-        }
-        let v = c.bus.read32(CFG + CFG_CMP);
-        answer(c, v as u64);
-    }
-
-    fn fake_lobby_api_add_request(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_api_add_request),
-                ssx3_ee::s14::f_003e8b10__generated,
-            );
-        }
-        c.bus.write64(JOURNAL + J_ADD_T0, c.g[T0][0]);
-        answer(c, 0);
-    }
-
-    fn fake_lobby_api_create_list(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_api_create_list),
-                ssx3_ee::s14::f_003e85b0__generated,
-            );
-        }
-        let v = c.bus.read32(CFG + CFG_CREATE_LIST_RET);
-        answer(c, sx(v));
-    }
-
-    fn fake_lobby_api_cancel_request(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_api_cancel_request),
-                ssx3_ee::s14::f_003e8d70__generated,
-            );
-        }
-        answer(c, 0);
-    }
-
     fn fake_lobby_api_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -930,19 +687,6 @@ mod tests {
             );
         }
         answer(c, 0);
-    }
-
-    fn fake_lobby_man_send_request(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_man_send_request),
-                ssx3_ee::s06::f_0025b608__generated,
-            );
-        }
-        c.bus.write64(JOURNAL + J_SEND_T0, c.g[T0][0]);
-        let v = c.bus.read64(CFG + CFG_SEND_RET);
-        answer(c, v);
     }
 
     fn fake_lobby_man_get_rank_list_count(c: &mut Cpu) {
@@ -981,31 +725,6 @@ mod tests {
         answer(c, v);
     }
 
-    fn fake_buddy_is_connected(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_buddy_is_connected),
-                ssx3_ee::s06::f_00261460__generated,
-            );
-        }
-        let v = c.bus.read32(CFG + CFG_CONNECTED);
-        answer(c, v as u64);
-    }
-
-    fn fake_buddy_connect(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_buddy_connect),
-                ssx3_ee::s06::f_00261248__generated,
-            );
-        }
-        c.bus.write64(JOURNAL + J_CONNECT_T0, c.g[T0][0]);
-        c.bus.write64(JOURNAL + J_CONNECT_T1, c.g[T1][0]);
-        answer(c, 0);
-    }
-
     fn arm(c: &mut Cpu) {
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
@@ -1023,51 +742,6 @@ mod tests {
             prev_cell(fake_tag_get_number),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003ED378),
-            fake_tag_get_string,
-            prev_cell(fake_tag_get_string),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003ED678),
-            fake_tag_get_binary,
-            prev_cell(fake_tag_get_binary),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EC180),
-            fake_tag_set_string,
-            prev_cell(fake_tag_set_string),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EBE40),
-            fake_tag_set_number,
-            prev_cell(fake_tag_set_number),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003182D8),
-            fake_c_bx_string_ctor,
-            prev_cell(fake_c_bx_string_ctor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AA88),
-            fake_str_case_cmp,
-            prev_cell(fake_str_case_cmp),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8B10),
-            fake_lobby_api_add_request,
-            prev_cell(fake_lobby_api_add_request),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E85B0),
-            fake_lobby_api_create_list,
-            prev_cell(fake_lobby_api_create_list),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8D70),
-            fake_lobby_api_cancel_request,
-            prev_cell(fake_lobby_api_cancel_request),
-        );
-        hook(
             std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8F08),
             fake_lobby_api_status,
             prev_cell(fake_lobby_api_status),
@@ -1076,11 +750,6 @@ mod tests {
             std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8688),
             fake_lobby_api_destroy_list,
             prev_cell(fake_lobby_api_destroy_list),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025B608),
-            fake_lobby_man_send_request,
-            prev_cell(fake_lobby_man_send_request),
         );
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025F338),
@@ -1097,84 +766,7 @@ mod tests {
             fake_lobby_man_send_snapshot,
             prev_cell(fake_lobby_man_send_snapshot),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261460),
-            fake_buddy_is_connected,
-            prev_cell(fake_buddy_is_connected),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261248),
-            fake_buddy_connect,
-            prev_cell(fake_buddy_connect),
-        );
         c.bus.write32(GATE, MAGIC);
-    }
-
-    // --- LobbyMan_OnNewsReply boundary (held under Rule 4). ------------------------------------
-    // Reached branches (64 seeds = 4 reply codes x 2 connected flags x 8 variants):
-    // - "new1" text path (alloc 0xc, cstring ctor, node alloc, splice);
-    // - "new0" with BuddyMan_IsConnected nonzero (no tag lookups/connect; 0x111 message, splice);
-    // - "new0" with IsConnected zero (four TagFieldFind/GetString/GetNumber pairs, timeout store
-    //   at buddy+0xa4, BuddyMan_Connect with t0/t1 journaled, 0x111 message, splice);
-    // - other codes ("new2"/0x2a) early return without calls.
-    // Not reached: `node+8 == 0` (only pointer 0xfffffff8).
-
-    #[test]
-    fn lobby_man_on_news_reply_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0025e138__generated,
-            a_lobby_man_on_news_reply,
-            64,
-            &|c, seed| {
-                begin(c, seed, E_NEWS);
-                let mode = seed % 4;
-                let connected = (seed / 4) % 2 != 0;
-                let variant = seed / 8;
-                let code = match mode {
-                    0 => 0x6e65_7731,
-                    1 => 0x6e65_7730,
-                    2 => 0x6e65_7732,
-                    _ => 0x2a,
-                };
-                put32(c, SELF + L_STATE, 0);
-                put32(c, SELF + L_NEWS_SEEN, 0);
-                let a3_val = if variant % 2 == 0 {
-                    0x100 + seed
-                } else {
-                    0x8000_0000 | seed
-                };
-                let t0_val = if variant % 3 == 0 {
-                    0xffff_ff00 | (seed & 0xff)
-                } else {
-                    0x200 + seed
-                };
-                put32(c, SELF + L_CONNECT_A, t0_val);
-                put32(c, SELF + L_CONNECT_B, a3_val);
-                put32(c, SELF + L_EVENT_HEAD, HEAD);
-                put32(c, HEAD, 0);
-                put32(c, HEAD + 4, HEAD);
-                put32(c, GAME_GP + GP_BUDDY_MAN, BUDDY);
-                put32(c, BUDDY, 0x1234);
-                put32(c, MSG.wrapping_add(8), code);
-                put32(c, MSG.wrapping_add(0xc), RECORD);
-                put32(c, CFG + CFG_ALLOC_SCRIPT, OUT_MSG);
-                put32(c, CFG + CFG_ALLOC_SCRIPT + 4, NODE);
-                let hi = if variant % 2 == 0 {
-                    0u64
-                } else {
-                    0x1234_5678_0000_0000u64
-                };
-                put64(c, CFG + CFG_NUM_SCRIPT, hi | (0x1000 + variant as u64));
-                put64(
-                    c,
-                    CFG + CFG_NUM_SCRIPT + 8,
-                    0xffff_ffff_0000_0000u64 | (0xd2f00 + variant as u64),
-                );
-                put32(c, CFG + CFG_CONNECTED, if connected { 1 } else { 0 });
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(MSG);
-            },
-        );
     }
 
     // --- LobbyMan_RequestStatsPage boundary. ---------------------------------------------------
@@ -1289,67 +881,6 @@ mod tests {
             },
         );
     }
-
-    // --- LobbyMan_OnLookupUserReply boundary (held under Rule 4). ------------------------------
-    // Reached branches (64 seeds; error every 4th):
-    // - error reply: 0x102 message (error code stored at +8), node allocation and splice;
-    // - success reply: five TagFieldFind, three TagFieldGetString, TagFieldGetBinary, two
-    //   TagFieldGetNumber (rec_id and count), two cBXString_ctor_cstr, 0x2c message allocation,
-    //   five-word stat copy from the fixture-seeded `frame+0x328..0x338` binary record into
-    //   out+0x18..0x28, and node allocation/splice. Count variants cover zero, positive, positive
-    //   high-word-only (online test full 64-bit signed) and negative high-word values.
-    //   Not reached: `node+8 == 0`.
-
-    #[test]
-    fn lobby_man_on_lookup_user_reply_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0025e7f0__generated,
-            a_lobby_man_on_lookup_user_reply,
-            64,
-            &|c, seed| {
-                begin(c, seed, E_LOOKUP_REPLY);
-                let is_error = seed % 4 == 0;
-                let variant = seed / 4;
-                put32(c, SELF + L_LOOKUP_PENDING, 0x55);
-                put32(c, SELF + L_EVENT_HEAD, HEAD);
-                put32(c, HEAD, 0);
-                put32(c, HEAD + 4, HEAD);
-                put32(c, MSG + 0xc, RECORD);
-                put32(
-                    c,
-                    CFG + CFG_ALLOC_SCRIPT,
-                    if is_error { ERR_MSG } else { OUT_MSG },
-                );
-                put32(c, CFG + CFG_ALLOC_SCRIPT + 4, NODE);
-                if is_error {
-                    put32(c, MSG + 8, 1 + (variant % 9) * 3);
-                } else {
-                    put32(c, MSG + 8, 0);
-                    let hi = if variant % 2 == 0 {
-                        0u64
-                    } else {
-                        0xdead_beef_0000_0000u64
-                    };
-                    let rec_id = hi | (0x100 + variant as u64);
-                    let count = match variant % 4 {
-                        0 => 0u64,
-                        1 => 7 + variant as u64,
-                        2 => 0x0000_0001_0000_0000u64,
-                        _ => 0xffff_ffff_0000_0005u64,
-                    };
-                    put64(c, CFG + CFG_NUM_SCRIPT, rec_id);
-                    put64(c, CFG + CFG_NUM_SCRIPT + 8, count);
-                    let frame = SP - 0x3e0;
-                    put32(c, frame + 0x328, 0x1111_0000 ^ (variant * 0x101));
-                    put32(c, frame + 0x32c, 0x2222_0001u32.wrapping_add(variant * 3));
-                    put32(c, frame + 0x330, 0x3333_0002u32.wrapping_sub(variant));
-                    put32(c, frame + 0x338, 0x4444_0003 ^ (variant * 0x10));
-                }
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(MSG);
-            },
-        );
-    }
 }
 
 // The requests, with the shared fixture.
@@ -1427,7 +958,7 @@ mod request_tests {
             &|c, seed| {
                 setup(c, seed, 0x0025_e6d0, 0x100);
                 c.g[A1][0] = name(c, seed, 0, 0x100);
-                put32(c, LOBBY + L_CONNECT_B, 0x8765_4320);
+                put32(c, LOBBY + L_PERSONA, 0x8765_4320);
                 put32(c, LOBBY + L_LOOKUP_PENDING, 7);
                 poke(c, 0, LOBBY + L_STATE, 0x8000_0002);
                 answer(
@@ -1473,6 +1004,141 @@ mod request_tests {
                         c.g[A1][0] = name(c, 2, 0, 0x100);
                         interrupt(c, n - 1, 1);
                     }
+                }
+            },
+        );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod reply_tests {
+    use super::*;
+    use crate::difftest::GAME_GP;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{
+        answer, boundary, interrupt, poke, put32, reply, value, INFO, LIST_HEAD, LOBBY, OLD_LIST,
+        ROOM, ROUNDS, VALUES,
+    };
+
+    // The news text, both ways to be connected, and every kind of server, resource, port and
+    // timeout for a list that is not.
+    #[test]
+    fn lobby_man_on_news_reply_boundary() {
+        const NUMBERS: [Option<&[u8]>; 5] = [
+            None,
+            Some(b"0"),
+            Some(b"13505"),
+            Some(b"-1"),
+            Some(b"$deadbeef"),
+        ];
+        const CALLS: u32 = 4;
+        // With a text, or connected already.
+        const SHORT_CALLS: u32 = 3;
+        const SERVERS: u32 = 5 * VALUES;
+        const OTHERS: [(u32, u64); 6] = [
+            (REQ_NEWS_TEXT, 0),
+            (REQ_NEWS_CONNECT, 1),
+            (REQ_NEWS_CONNECT, 1 << 32),
+            (0, 0),
+            (0x6e65_7732, 0),
+            (0x8000_0000, 0),
+        ];
+        const NORMAL: u32 = SERVERS + OTHERS.len() as u32;
+        boundary(
+            s06::f_0025e138__generated,
+            a_lobby_man_on_news_reply,
+            NORMAL + ROUNDS * CALLS + 2 * ROUNDS * SHORT_CALLS,
+            &|c, seed| {
+                let server = value(seed, 0x100);
+                let resource = value(seed + seed / VALUES, 0x100);
+                let fields = [
+                    ("BUDDYSERVERNAME", server.as_deref()),
+                    ("BUDDYPORT", NUMBERS[seed as usize % 5]),
+                    ("BUDDYRESOURCE", resource.as_deref()),
+                    ("BUDDYMSGTIMEOUT", NUMBERS[seed as usize / 5 % 5]),
+                ];
+                let (status, connected) = match seed.checked_sub(SERVERS) {
+                    Some(n) if seed < NORMAL => OTHERS[n as usize],
+                    Some(_) if seed >= NORMAL + ROUNDS * CALLS => {
+                        OTHERS[((seed - NORMAL - ROUNDS * CALLS) / (ROUNDS * SHORT_CALLS)) as usize]
+                    }
+                    _ => (REQ_NEWS_CONNECT, 0),
+                };
+                reply(c, seed, 0x0025_e138, status, &fields);
+                put32(c, GAME_GP + GP_BUDDY_MAN, ROOM);
+                if status == REQ_NEWS_CONNECT {
+                    answer(c, 0, connected);
+                    // The manager and the names are read once the list is known to be down.
+                    poke(c, 0, GAME_GP + GP_BUDDY_MAN, ROOM + 0x100);
+                    poke(c, 0, LOBBY + L_PERSONA, 0x8765_4321);
+                    poke(c, 0, LOBBY + L_PASSWORD, 0x8765_1234);
+                } else {
+                    let record = c.bus.read32(INFO + 0xc);
+                    poke(c, 0, INFO + 0xc, record + 5);
+                    poke(c, 1, LIST_HEAD, OLD_LIST);
+                }
+                if let Some(n) = seed.checked_sub(NORMAL) {
+                    match n.checked_sub(ROUNDS * CALLS) {
+                        None => interrupt(c, n, CALLS),
+                        Some(n) => interrupt(c, n % (ROUNDS * SHORT_CALLS), SHORT_CALLS),
+                    }
+                }
+            },
+        );
+    }
+
+    // Every kind of name, room and record, players on and off line, and errors.
+    #[test]
+    fn lobby_man_on_lookup_user_reply_boundary() {
+        const RECORDS: [Option<&[u8]>; 5] = [
+            // Words that nobody uses are read as well, up to the sixteenth.
+            Some(b"10,11,12,13,14,15,16,17,18,19,1a,1b,1c,1d,1e,1f,20"),
+            Some(b"1,2,3,4,5,6,7,8"),
+            Some(b"0,0,-1,2,ffffffff,1,80000000"),
+            Some(b"0,0,1"),
+            Some(b""),
+        ];
+        const RANKS: [Option<&[u8]>; 3] = [None, Some(b"12"), Some(b"-2")];
+        const ADDRESSES: [Option<&[u8]>; 6] = [
+            None,
+            Some(b"0"),
+            Some(b"1"),
+            Some(b"2147483647"),
+            Some(b"-1"),
+            Some(b"$80000000"),
+        ];
+        const NORMAL: u32 = 60;
+        const CALLS: u32 = 4;
+        const FAILED: u32 = NORMAL + ROUNDS * CALLS;
+        boundary(
+            s06::f_0025e7f0__generated,
+            a_lobby_man_on_lookup_user_reply,
+            FAILED + ROUNDS * 2 + 2,
+            &|c, seed| {
+                let n = seed as usize;
+                let name = value(seed, 0x100);
+                let mut room = value(seed + seed / VALUES, 0x100);
+                if seed >= NORMAL {
+                    // Its length may be taken for the event's address.
+                    room = Some(b"room 101".to_vec());
+                }
+                let fields = [
+                    ("PERS", name.as_deref()),
+                    ("STAT", RECORDS[n % 5]),
+                    ("RANK", RANKS[n % 3]),
+                    ("ADDR", ADDRESSES[n % 6]),
+                    ("ROOM", room.as_deref()),
+                ];
+                let status = if seed < FAILED { 0 } else { 0x8000_0003 };
+                reply(c, seed, 0x0025_e7f0, status, &fields);
+                poke(c, 0, INFO + 8, 0x7788_99aa);
+                if status == 0 {
+                    poke(c, 2, LIST_HEAD, OLD_LIST);
+                }
+                match (seed.checked_sub(NORMAL), seed.checked_sub(FAILED)) {
+                    (_, Some(n)) if n < ROUNDS * 2 => interrupt(c, n, 2),
+                    (Some(n), None) => interrupt(c, n, CALLS),
+                    _ => {}
                 }
             },
         );

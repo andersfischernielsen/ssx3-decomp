@@ -29,6 +29,7 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -327,33 +328,66 @@ pub fn tag_field_get_binary(c: &mut Cpu, data: u64, buffer: u64, len: i64, tmpl:
             buf_low.wrapping_add(0xffff)
         };
         let buf_base = if buffer == 0 { local } else { buf_low };
-        read_binary(c, data, buf_base, limit, tmpl, None)
+        read_binary(c, field_text(data), guest_byte, buf_base, limit, tmpl, None)
     })
 }
+
+/// The hexadecimal digits that one `l` of a template takes at most.
+const LONG_WORD_DIGITS: i32 = 8;
 
 /// Decode a long-word template. An empty or short template leaves some output
 /// unwritten. An empty value, by contrast, supplies zero for every requested word.
 pub(crate) fn binary_words<const N: usize>(c: &mut Cpu, data: u64, tmpl: u64) -> Option<[u32; N]> {
+    read_words(c, field_text(data), guest_byte, tmpl)
+}
+
+/// [`binary_words`] of an owned text.
+pub(crate) fn text_words<const N: usize>(c: &mut Cpu, text: &[u8], tmpl: u64) -> Option<[u32; N]> {
+    let byte = |_: &mut Cpu, at| text.get(at as usize).copied().unwrap_or(0);
+    read_words(c, 0, byte, tmpl)
+}
+
+fn read_words<const N: usize>(
+    c: &mut Cpu,
+    data: u32,
+    load: impl Fn(&mut Cpu, u32) -> u8,
+    tmpl: u64,
+) -> Option<[u32; N]> {
     let mut words = [0; N];
     let bytes = std::mem::size_of_val(&words) as u32;
-    if bytes == 0 || read_binary(c, data, 0, bytes, tmpl, Some(&mut words)) == bytes {
+    if bytes == 0 || read_binary(c, data, load, 0, bytes, tmpl, Some(&mut words)) == bytes {
         Some(words)
     } else {
         None
     }
 }
 
+/// The text of a field. A missing one reads as empty.
+fn field_text(data: u64) -> u32 {
+    if data == 0 {
+        EMPTY_NAME
+    } else {
+        data as u32
+    }
+}
+
+fn guest_byte(c: &mut Cpu, at: u32) -> u8 {
+    c.lbu(at) as u8
+}
+
 // Keep guest stores interleaved with the reads because the template and data
 // may overlap the destination. With owned output the cursor is a byte offset.
+// Numbers come from `load`; the other items are only read from guest memory.
 fn read_binary(
     c: &mut Cpu,
-    data: u64,
+    data: u32,
+    load: impl Fn(&mut Cpu, u32) -> u8,
     buf_base: u32,
     limit: u32,
     tmpl: u64,
     mut words: Option<&mut [u32]>,
 ) -> u32 {
-    let mut data_ptr = if data == 0 { EMPTY_NAME } else { data as u32 };
+    let mut data_ptr = data;
     let mut cursor = buf_base;
     let mut fmt = tmpl as u32;
     if c.lbu(fmt) == 0 {
@@ -416,11 +450,11 @@ fn read_binary(
         let size: i32 = match cur_u as u8 {
             b'b' => 2,
             b'w' => 4,
-            b'l' => 8,
+            b'l' => LONG_WORD_DIGITS,
             _ => 0,
         };
         if size > 0 {
-            let stored = read_number(c, &mut data_ptr, size);
+            let stored = read_number(c, &mut data_ptr, size, &load);
             if cur_s == b'b' as i64 {
                 c.sb(cursor, stored as u64);
                 cursor = cursor.wrapping_add(1);
@@ -503,9 +537,15 @@ fn read_binary(
     cursor.wrapping_sub(buf_base)
 }
 
-fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
+fn read_number(
+    c: &mut Cpu,
+    cursor: &mut u32,
+    size: i32,
+    load: impl Fn(&mut Cpu, u32) -> u8,
+) -> u32 {
+    let signed = |c: &mut Cpu, at| i64::from(load(c, at) as i8);
     let mut data_ptr = *cursor;
-    let orig_first = c.lb(data_ptr) as i64;
+    let orig_first = signed(c, data_ptr);
     let data_plus_one = data_ptr.wrapping_add(1);
     let negative = orig_first == b'-' as i64;
     if negative {
@@ -513,15 +553,15 @@ fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
     }
     let mut value: u32 = 0;
     let mut rem = size;
-    let first_signed = c.lb(data_ptr) as i64;
-    let mut byte_u = c.lbu(data_ptr);
+    let first_signed = signed(c, data_ptr);
+    let mut byte_u = load(c, data_ptr);
     if first_signed < 48 {
-        if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
+        if rem > 0 && signed(c, data_ptr) == b',' as i64 {
             data_ptr = data_ptr.wrapping_add(1);
         }
     } else {
         loop {
-            let signed_idx = ((byte_u as u8) as i8) as i32 as u32;
+            let signed_idx = (byte_u as i8) as u32;
             let table_addr = HEX_DECODE_LO.wrapping_add(signed_idx);
             data_ptr = data_ptr.wrapping_add(1);
             rem = rem.wrapping_sub(1);
@@ -530,10 +570,10 @@ fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
             if rem <= 0 {
                 break;
             }
-            let next_signed = c.lb(data_ptr) as i64;
-            byte_u = c.lbu(data_ptr);
+            let next_signed = signed(c, data_ptr);
+            byte_u = load(c, data_ptr);
             if next_signed < 48 {
-                if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
+                if rem > 0 && signed(c, data_ptr) == b',' as i64 {
                     data_ptr = data_ptr.wrapping_add(1);
                 }
                 break;
@@ -764,7 +804,8 @@ pub fn tag_field_get_date(c: &mut Cpu, data: u64, dflt: u64) -> R<u64> {
                         c.sw(local.wrapping_add(TM_WDAY), 0);
                         c.sw(local.wrapping_add(TM_YDAY), 0);
                         c.sw(local.wrapping_add(TM_ISDST), 0xffff_ffff);
-                        let ret = call_full(c, DS_TIMETOSECS, [local as u64, 0, 0, 0, 0, 0, 0, 0])?;
+                        c.g[V0][0] = sx(year.wrapping_sub(1900));
+                        let ret = call_wide(c, DS_TIMETOSECS, [sx(local)])?;
                         result = sx(ret as u32);
                     }
                 }
@@ -773,7 +814,8 @@ pub fn tag_field_get_date(c: &mut Cpu, data: u64, dflt: u64) -> R<u64> {
         if result == 0 {
             result = dflt;
             if result == 0 {
-                result = call_full(c, DS_TIMEINSECS, [0; 8])?;
+                c.g[V0][0] = 0;
+                result = call_wide(c, DS_TIMEINSECS, [])?;
             }
         }
         Ok(result)
@@ -936,6 +978,12 @@ mod tests {
     // Script/counter/result words: DATA + 0x10000 .. 0x10200.
     const RES: u32 = DATA + 0x10000;
     const COUNTER: u32 = DATA + 0x10008;
+    const CLOCK_CALLS: u32 = DATA + 0x10010;
+    const NO_DATE: u32 = DATA + 0x10014;
+    /// `t0..t3` of up to two clock calls.
+    const UNUSED: u32 = DATA + 0x10018;
+    /// What a conversion that finds no date leaves in them.
+    const LEFT: [u64; 4] = [0x1111_2222_3333_4444, u64::MAX, 0x8000_0000, 7];
     const SCRIPT: u32 = DATA + 0x10100;
 
     // Fixture strings and buffers: DATA + 0x20000 .. 0x34000.
@@ -978,10 +1026,32 @@ mod tests {
 
     gated_script_fake!(fake_003ed378, ssx3_ee::s14::f_003ed378__generated);
     gated_script_fake!(fake_003edb08, ssx3_ee::s14::f_003edb08__generated);
-    gated_script_fake!(fake_003ef088, ssx3_ee::s14::f_003ef088__generated);
+
+    /// Neither clock call is given `t0..t3`, so what they held before has to be there.
+    fn log_unused(c: &mut Cpu) {
+        let calls = c.bus.read32(CLOCK_CALLS);
+        c.bus.write32(CLOCK_CALLS, calls + 1);
+        for (i, r) in [T0, T1, T2, T3].into_iter().enumerate() {
+            c.bus
+                .write64(UNUSED + 0x20 * calls + 8 * i as u32, c.g[r][0]);
+        }
+    }
+
+    fn fake_003ef088(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_003ef088),
+                ssx3_ee::s14::f_003ef088__generated,
+            );
+        }
+        log_unused(c);
+        c.g[V0][0] = next_script64(c);
+        c.pc = c.g[RA][0] as u32;
+    }
 
     /// `ds_timetosecs`: answer a 64-bit hash of the nine `sDsTmK2` words at `a0` (with high
-    /// bits set so the caller's truncation/sign extension is exercised).
+    /// bits set so the caller's truncation/sign extension is exercised), or find no such date.
     fn fake_003eb090(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -990,6 +1060,7 @@ mod tests {
                 ssx3_ee::s14::f_003eb090__generated,
             );
         }
+        log_unused(c);
         let tm = c.g[A0][0] as u32;
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for i in 0..9u32 {
@@ -998,6 +1069,12 @@ mod tests {
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
         c.g[V0][0] = h ^ 0x1234_5678_9abc_def0;
+        if c.bus.read32(NO_DATE) != 0 {
+            c.g[V0][0] = 0;
+            for (r, left) in [T0, T1, T2, T3].into_iter().zip(LEFT) {
+                c.g[r][0] = left;
+            }
+        }
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1361,10 +1438,25 @@ mod tests {
 
     pair!(
         old_date,
-        new_date,
+        typed_date,
         ssx3_ee::s14::f_003edb08__generated,
         a_tag_field_get_date
     );
+
+    fn new_date(c: &mut Cpu) {
+        let before = [T0, T1, T2, T3].map(|r| c.g[r][0]);
+        c.bus.write32(CLOCK_CALLS, 0);
+        typed_date(c);
+        let calls = c.bus.read32(CLOCK_CALLS);
+        for (call, expected) in (0..calls).zip([before, LEFT]) {
+            let at = UNUSED + 0x20 * call;
+            assert_eq!([0, 1, 2, 3].map(|i| c.bus.read64(at + 8 * i)), expected);
+        }
+    }
+
+    /// The log of the unused registers is only for the typed side: the original clears its date
+    /// with a routine that changes some of them.
+    const UNUSED_LOG: std::ops::Range<u32> = CLOCK_CALLS..UNUSED + 0x40;
 
     // Branches: null data; '$' first char <'0'/good and multi-char hex loop (table hit and
     // non-hex table entry), sign-bit result; non-$ non-digit; plain decimal end <33 (NUL or
@@ -1376,15 +1468,17 @@ mod tests {
     // body; event back-edges are not due.
     #[test]
     fn tag_field_get_date_boundary() {
-        const CASES: u32 = 46;
+        const CASES: u32 = 52;
         fakes::boundary_mapped(
             old_date,
             new_date,
             CASES * 3,
             &|c, seed| {
                 base(c, seed, 0x003e_db08);
+                write_tables(c);
                 reset_script(c, &[0x1234_5678_9abc_def0u64 ^ seed as u64]);
                 let case = seed % CASES;
+                c.bus.write32(NO_DATE, u32::from(case >= 50));
                 let (data_null, text, dflt): (bool, &[u8], u64) = match case {
                     0 => (true, b"", 0x1122_3344_5566_7788),
                     1 => (true, b"", 0),
@@ -1431,16 +1525,27 @@ mod tests {
                     42 => (false, b"2020-01-02 03:04:62", 0x1122_3344_5566_7788),
                     43 => (false, b"2020-01-02 03:04:60", 0x1122_3344_5566_7788),
                     44 => (false, b"2020-01-02 03:4294967295:05", 0x1122_3344_5566_7788),
-                    _ => (false, b"2020-01-02 03:04:4294967295", 0x1122_3344_5566_7788),
+                    45 => (false, b"2020-01-02 03:04:4294967295", 0x1122_3344_5566_7788),
+                    // Characters below the digits, first and later.
+                    46 => (false, b"$ 41", 0x1122_3344_5566_7788),
+                    47 => (false, b"$-41", 0x1122_3344_5566_7788),
+                    48 => (false, b"$41 42", 0x1122_3344_5566_7788),
+                    49 => (false, b"$41/42", 0x1122_3344_5566_7788),
+                    // No such date, so the default counts or the clock is asked as well.
+                    50 => (false, b"2020-02-31 03:04:05", 0x1122_3344_5566_7788),
+                    _ => (false, b"2020-02-31 03:04:05", 0),
                 };
-                if !data_null {
+                if data_null {
+                    // Nobody may read a text there.
+                    put_str(c, 0, b"77");
+                } else {
                     put_str(c, DATA_STR, text);
                 }
                 c.g[A0][0] = if data_null { 0 } else { sx(DATA_STR) };
                 c.g[A1][0] = dflt;
             },
             map_parse_memset,
-            &[],
+            &[UNUSED_LOG],
         );
     }
 
@@ -1746,6 +1851,8 @@ fn binary_words_matches_pointer() {
         b"1,2",
         b"",
         b"123456789abcdef0",
+        b"-",
+        b"1\xff2,3",
     ] {
         for (i, byte) in bytes.iter().copied().chain([0]).enumerate() {
             c.sb(DATA + 3 + i as u32, byte.into());
@@ -1755,6 +1862,7 @@ fn binary_words_matches_pointer() {
         }
         let data = u64::from(DATA + 3);
         let words = binary_words::<2>(&mut c, data, template).unwrap();
+        assert_eq!(text_words(&mut c, bytes, template), Some(words));
         assert_eq!(
             tag_field_get_binary(&mut c, data, out.into(), 8, template),
             8

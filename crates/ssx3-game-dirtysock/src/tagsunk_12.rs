@@ -16,24 +16,16 @@
 //! 64 bits of the allocator's answer (the object address is its low word). No stack scratch is
 //! involved.
 //!
-//! **Held (Rule 4; not in `TYPED`).** `LobbyMan_CompareRankDesc` and
-//! `LobbyMan_CompareRankAsc` both call `TagFieldGetStructure` (0x3ed678, old label
-//! `TagFieldGetBinary`) twice with two private guest-stack out-records of 8 bytes each at
-//! `sp+0` and `sp+0x10`, then read the first word back from each record to subtract them. Until
-//! that decoder owns its result as a Rust value (and the caller does not pass guest-stack
-//! out-records across calls), the typed bodies and boundary tests stay here with the adapters
-//! test-only, the old register-level bodies stay installed, and neither entry is in `TYPED`.
-//! Exact frontier: the two `TagFieldGetStructure` calls at `0x259430`/`0x259444` (desc) and
-//! `0x259498`/`0x2594ac` (asc) and their `lw` reads at `sp+0` and `sp+0x10`.
+//! The comparators decode the rank text of both entries into Rust values and call nothing.
 //!
 //! Floats: none (the colour table is raw 32-bit word copying; no FPU arithmetic). Not reproduced
-//! on purpose: cycle charges, stack frames and saved registers (apart from the comparators'
-//! `0x50` scratch frame), event delivery and stale argument registers for callees that ignore
-//! them. Kernel services: none.
+//! on purpose: cycle charges, stack frames and saved registers, event delivery and stale argument
+//! registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::guest::Addr;
+use crate::tags_4::binary_words;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -44,7 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const STRCPY: u32 = 0x0041_66f4;
-const TAG_FIELD_GET_STRUCTURE: u32 = 0x003e_d678;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -144,18 +135,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` when `f` completes.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 // --- LobbyMan_StaticInit (0x267468). -----------------------------------------------------------
 
 /// `void LobbyMan_StaticInit(int, int)` (0x267468): when `a1 == 0xffff` and `a0 != 0` (both
@@ -238,45 +217,26 @@ pub fn net_event10d_clone(c: &mut Cpu, self_: u32) -> R<u64> {
     Ok(copy64)
 }
 
-// --- LobbyMan_CompareRankDesc / Asc (0x259400 / 0x259468), held under Rule 4. -----------------
+// --- LobbyMan_CompareRankDesc / Asc (0x259400 / 0x259468). -------------------------------------
 
-/// Shared comparator body: decode the 8-byte rank structure at `entry+0x28` of each operand
-/// into two guest-stack out-records, then subtract their first words (desc takes `b - a`, asc
-/// `a - b`). Held (not in `TYPED`): the two out-records are legacy guest-stack scratch.
-fn lobby_compare_rank(c: &mut Cpu, a: u32, b: u32, desc: bool) -> R<u32> {
-    with_stack(c, 0x50, |c, frame| {
-        gcall(
-            c,
-            TAG_FIELD_GET_STRUCTURE,
-            [a.wrapping_add(RANK_FIELD), frame, 8, LONG_LIST_FORMAT],
-        )?;
-        gcall(
-            c,
-            TAG_FIELD_GET_STRUCTURE,
-            [
-                b.wrapping_add(RANK_FIELD),
-                frame.wrapping_add(0x10),
-                8,
-                LONG_LIST_FORMAT,
-            ],
-        )?;
-        let lhs = rd32(c, frame);
-        let rhs = rd32(c, frame.wrapping_add(0x10));
-        let (minuend, subtrahend) = if desc { (rhs, lhs) } else { (lhs, rhs) };
-        Ok(minuend.wrapping_sub(subtrahend))
-    })
+/// The rank of a list entry, the first of the two words that are read from its record text.
+fn entry_rank(c: &mut Cpu, entry: u32) -> u32 {
+    let text = sx(entry.wrapping_add(RANK_FIELD));
+    let [rank, _] =
+        binary_words(c, text, LONG_LIST_FORMAT.into()).expect("the template fills every word");
+    rank
 }
 
-/// `int LobbyMan_CompareRankDesc(_, _, a, b)` (0x259400): `b`'s rank minus `a`'s rank. Held
-/// (Rule 4): see the module note.
-pub fn lobby_man_compare_rank_desc(c: &mut Cpu, a: u32, b: u32) -> R<u32> {
-    lobby_compare_rank(c, a, b, true)
+/// `int LobbyMan_CompareRankDesc(_, _, a, b)` (0x259400): `b`'s rank minus `a`'s rank.
+pub fn lobby_man_compare_rank_desc(c: &mut Cpu, a: u32, b: u32) -> u32 {
+    let [a, b] = [a, b].map(|entry| entry_rank(c, entry));
+    b.wrapping_sub(a)
 }
 
-/// `int LobbyMan_CompareRankAsc(_, _, a, b)` (0x259468): `a`'s rank minus `b`'s rank. Held
-/// (Rule 4): see the module note.
-pub fn lobby_man_compare_rank_asc(c: &mut Cpu, a: u32, b: u32) -> R<u32> {
-    lobby_compare_rank(c, a, b, false)
+/// `int LobbyMan_CompareRankAsc(_, _, a, b)` (0x259468): `a`'s rank minus `b`'s rank.
+pub fn lobby_man_compare_rank_asc(c: &mut Cpu, a: u32, b: u32) -> u32 {
+    let [a, b] = [a, b].map(|entry| entry_rank(c, entry));
+    a.wrapping_sub(b)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -309,29 +269,32 @@ fn a_net_event10d_clone(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-// Test-only adapters for the entries held out of `TYPED` under Rule 4.
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_compare_rank_desc(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_man_compare_rank_desc(c, arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    let v = lobby_man_compare_rank_desc(c, arg(c, 2), arg(c, 3));
+    done_u32(c, ra, Ok(v));
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_compare_rank_asc(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_man_compare_rank_asc(c, arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    let v = lobby_man_compare_rank_asc(c, arg(c, 2), arg(c, 3));
+    done_u32(c, ra, Ok(v));
 }
 
-/// The replacements of this unit: (address, adapter, name). The two rank comparators are held
-/// out under Rule 4 (legacy `TagFieldGetStructure` out-records on the stack, read back), so the
-/// old bodies stay installed.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_7468, a_lobby_man_static_init, "LobbyMan_StaticInit"),
     (0x0026_87c0, a_net_event10d_clone, "NetEvent10D_Clone"),
+    (
+        0x0025_9400,
+        a_lobby_man_compare_rank_desc,
+        "LobbyMan_CompareRankDesc",
+    ),
+    (
+        0x0025_9468,
+        a_lobby_man_compare_rank_asc,
+        "LobbyMan_CompareRankAsc",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -356,8 +319,6 @@ mod tests {
     const CFG_UNWIND: u32 = 0x0c;
     const SELF: u32 = DATA + 0x11000;
     const COPY: u32 = DATA + 0x13000;
-    const LHS: u32 = DATA + 0x16000;
-    const RHS: u32 = DATA + 0x16200;
 
     fn put32(c: &mut Cpu, at: u32, v: u32) {
         c.bus.write32(at, v);
@@ -428,27 +389,6 @@ mod tests {
         answer(c, sx(dst));
     }
 
-    fn fake_tag_field_get_structure(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_get_structure),
-                ssx3_ee::s14::f_003ed678__generated,
-            );
-        }
-        let idx = next_call(c);
-        let src = c.g[A0][0] as u32;
-        let dst = c.g[A1][0] as u32;
-        let rank = c.bus.read32(src);
-        c.bus.write32(dst, rank);
-        if idx == c.bus.read32(CFG + CFG_UNWIND) {
-            c.g[V0][0] = sx(0x3333_3333);
-            c.pc = 0xdead_0000 | idx;
-            return;
-        }
-        answer(c, sx(8));
-    }
-
     fn arm(c: &mut Cpu) {
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
@@ -459,11 +399,6 @@ mod tests {
             std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
             fake_strcpy,
             prev_cell(fake_strcpy),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003ED678),
-            fake_tag_field_get_structure,
-            prev_cell(fake_tag_field_get_structure),
         );
         c.bus.write32(GATE, MAGIC);
     }
@@ -580,88 +515,45 @@ mod tests {
             arm(c);
         });
     }
+}
 
-    // --- LobbyMan_CompareRankDesc / Asc (held out of TYPED under Rule 4). ----------------------
-    // Branches: the two decoder calls and their unwind return at call 1 and call 2, rank pairs
-    // in both orders, equal ranks, and signed wrap-around values; the decoder's answer is written
-    // into each 8-byte out-record and the comparator's subtraction is saved to RESULT.
+#[cfg(all(test, feature = "ee-reference"))]
+mod reply_tests {
+    use super::*;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{as_reply, boundary, setup, text};
+    use ssx3_ee_rt::cpu::reg::{A2, A3};
 
-    fn old_desc(c: &mut Cpu) {
-        ssx3_ee::s06::f_00259400__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
+    const RANKS: [&[u8]; 9] = [
+        b"",
+        b"1",
+        b"2,ffff",
+        b"-1",
+        b"7FFFFFFF",
+        b"80000000,5",
+        b"123456789",
+        b",9",
+        b"\xb1\xb2",
+    ];
+
+    fn compare_boundary(old: GuestFn, typed: GuestFn, entry: u32) {
+        let n = RANKS.len() as u32;
+        boundary(old, typed, n * n, &|c, seed| {
+            setup(c, seed, entry, 0x400);
+            as_reply(c);
+            for (r, rank) in [(A2, seed % n), (A3, seed / n)] {
+                let padded = [&[b'9'; RANK_FIELD as usize][..], RANKS[rank as usize]].concat();
+                c.g[r][0] = 0x5a5a_1234_0000_0000 | sx(text(c, r as u32 % 2, &padded));
+            }
+        });
     }
 
-    fn new_desc(c: &mut Cpu) {
-        a_lobby_man_compare_rank_desc(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_asc(c: &mut Cpu) {
-        ssx3_ee::s06::f_00259468__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn new_asc(c: &mut Cpu) {
-        a_lobby_man_compare_rank_asc(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
+    // Every pair of rank texts: empty, short, negative, the ends of the range, and too long.
     #[test]
-    fn lobby_man_compare_rank_desc_boundary() {
-        fakes::boundary(old_desc, new_desc, 16, &rank_fixture);
-    }
-
-    #[test]
-    fn lobby_man_compare_rank_asc_boundary() {
-        fakes::boundary(old_asc, new_asc, 16, &rank_fixture);
-    }
-
-    fn rank_fixture(c: &mut Cpu, seed: u32) {
-        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x59400, 0);
-        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-        c.bus.write64(RESULT, 0);
-        fill(c, &mut r, LHS, 0x40 / 4);
-        fill(c, &mut r, RHS, 0x40 / 4);
-        let (lhs, rhs) = match seed % 8 {
-            0 => (1u32, 2u32),
-            1 => (2, 1),
-            2 => (10, 10),
-            3 => (0x8000_0000, 1),
-            4 => (1, 0x8000_0000),
-            5 => (0xffff_ffff, 0),
-            6 => (0, 0xffff_ffff),
-            _ => (r.next_u32(), r.next_u32()),
-        };
-        put32(c, LHS + RANK_FIELD, lhs);
-        put32(c, RHS + RANK_FIELD, rhs);
-        c.g[A0][0] = sx(r.next_u32());
-        c.g[A1][0] = sx(r.next_u32());
-        let high2: u64 = if seed % 4 == 0 {
-            0x1234_5678_0000_0000
-        } else {
-            0
-        };
-        let high3: u64 = if seed % 4 == 1 {
-            0x1234_5678_0000_0000
-        } else {
-            0
-        };
-        c.g[A2][0] = high2 | LHS as u64;
-        c.g[A3][0] = high3 | RHS as u64;
-        put32(c, CFG + CFG_COUNTER, 0);
-        put32(
-            c,
-            CFG + CFG_UNWIND,
-            match seed % 7 {
-                0 => 1,
-                1 => 2,
-                _ => 0,
-            },
-        );
-        arm(c);
+    fn lobby_man_compare_rank_boundary() {
+        let desc = a_lobby_man_compare_rank_desc;
+        compare_boundary(s06::f_00259400__generated, desc, 0x0025_9400);
+        let asc = a_lobby_man_compare_rank_asc;
+        compare_boundary(s06::f_00259468__generated, asc, 0x0025_9468);
     }
 }

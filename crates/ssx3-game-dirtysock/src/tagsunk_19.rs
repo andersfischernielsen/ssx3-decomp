@@ -1,40 +1,29 @@
 //! `tagsunk_19` (dirtysock), native (`docs/plans/single-loop.md`, cluster n21, list
 //! `list-n21-dirtysock-tagsunk-19`): the `LobbyMan` persona/room/peer/report request handlers.
 //!
-//! `LobbyMan` state, the posted `online::Event` records and the `std::list` node/head stay in
-//! guest RAM at their real addresses and layouts, reached through the named offsets below. Calls
-//! to every function outside this file stay guest calls by address (`call_full` forwards all
-//! eight 64-bit register lanes the old bodies set) so the call logs match the generated twins'.
-//!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed across calls; the old register-level bodies stay installed in `ssx3-game`):
-//!
-//! - `LobbyMan_OnMoveToRoomReply` (0x0025d8f8): its `0x160`-byte frame holds the `0x100`-byte
-//!   room-name string at `frame+0`, written by legacy `TagFieldGetString` (0x003ed378) and passed
-//!   as `a1` to legacy `C_BxString_AssignCstr` (0x003184e8). Frontier: the string buffer at
-//!   `frame+0`.
-//! - `LobbyMan_OnCreateRoomReply` (0x0025db80): same `0x160`-byte frame, `0x100`-byte room-name
-//!   string at `frame+0`, written by legacy `TagFieldGetString` (0x003ed378) and passed as `a1` to
-//!   legacy `C_BxString_AssignCstr` (0x003184e8). Frontier: the string buffer at `frame+0`.
-//! - `LobbyMan_OnPingReply` (0x0025dde0): its `0x80`-byte frame holds the `0x20`-byte user-name
-//!   string at `frame+0`, written by legacy `TagFieldGetString` (0x003ed378) and passed as `a1` to
-//!   legacy `C_BxString_CtorCstr` (0x003182d8). Frontier: the string buffer at `frame+0`.
+//! `LobbyMan` state, the posted `online::Event` records and the `std::list` node/head stay in guest
+//! RAM at their real addresses and layouts, reached through the named offsets below. The calls that
+//! stay are made by address. The tag-field readers run natively.
 //!
 //! `LobbyMan_DeletePersona`, `LobbyMan_MoveToRoom` and `LobbyMan_ReportUser` own their tag record
-//! until the send. The other installed bodies use no guest-stack scratch.
+//! until the send. The room and ping replies read their name into Rust and lend it to the one call
+//! that copies it. The other installed bodies use no guest-stack scratch.
 //!
 //! Floats: the request timeout is the raw bits `0x41a00000` (20.0f) copied through `mtc1`; no float
-//! arithmetic is performed here. Not reproduced on purpose: cycle charges, guest stack frames
-//! and register saves (apart from the held bodies' old-size scratch frames), event back-edge
-//! delivery timing (native code charges no cycles; the 60 Hz boundary fixtures never make an
-//! event due), and the unreachable placement-new guard `node + 8 == 0` (allocation answer
-//! `0xfffffff8`). Kernel services: none (all callees are guest functions).
+//! arithmetic is performed here. Not reproduced on purpose: cycle charges, guest stack frames and
+//! register saves (apart from the frames the lent texts lie in), event back-edge delivery timing
+//! (native code charges no cycles), and the unreachable placement-new guard `node + 8 == 0`
+//! (allocation answer `0xfffffff8`). Kernel services: none (all callees are guest functions).
 
 use crate::abi::{arg, arg64};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
-use crate::tagsunk_17::post_plain_event;
+use crate::tagsunk_17::{
+    alloc_event, event_list, post_error, post_plain_event, post_reply_error, queue_event,
+    reply_number, reply_status, reply_string, reply_text, set_string, C_BX_STRING_ASSIGN_CSTR,
+    C_BX_STRING_CTOR_CSTR,
+};
 use crate::tagsunk_2::{call_wide, request_frame, send_request};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -46,12 +35,7 @@ type R<T> = Result<T, Unwound>;
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const C_BX_STRING_RELEASE: u32 = 0x0031_80b8;
-const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
-const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
-const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
-const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
-const TAG_FIELD_GET_STRING: u32 = 0x003e_d378;
 const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
 const LOBBY_API_PING: u32 = 0x003e_8dc0;
 const LOBBY_MAN_GET_LANGUAGE: u32 = 0x0025_9198;
@@ -83,7 +67,6 @@ const TAG_PERS: u32 = 0x004a_3108;
 const TAG_PASS: u32 = 0x004a_3040;
 const TAG_LANG: u32 = 0x004a_2fe0;
 const TAG_PING: u32 = 0x004a_3168;
-const DEFAULT_STRING: u32 = 0x004a_2f40;
 
 /// Reply callbacks of the requests, and the ping's.
 const DELETE_PERSONA_CALLBACK: u32 = 0x0026_8d10;
@@ -111,20 +94,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally (held bodies keep the old frame size so legacy-written buffers sit at the same
-/// `frame+off` addresses).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Splice `node` into the pending-message list before `head`'s prev link (the old generated
@@ -290,131 +259,48 @@ pub fn lobby_man_move_to_room(c: &mut Cpu, this: u64, name: u64, password: u64) 
     })
 }
 
-// --- LobbyMan_OnMoveToRoomReply (0x25d8f8), held under Rule 4. -------------------------------
+// --- LobbyMan_OnMoveToRoomReply (0x25d8f8). ---------------------------------------------------
 
-/// `void LobbyMan_OnMoveToRoomReply(LobbyMan* self, Msg* msg)` (0x25d8f8): set `mState = 1`; on
-/// success adopt the reply's NAME into `mRoomName` and post a 0xdc event; on failure release
-/// `mRoomName` and post a 0x102 event carrying the reply status. Returns the head. Held under
-/// Rule 4: the `0x100`-byte room name at `frame+0` is written by legacy `TagFieldGetString` and
-/// passed as `a1` to legacy `C_BxString_AssignCstr`.
+/// `void LobbyMan_OnMoveToRoomReply(LobbyMan* self, sMessage* msg)` (0x25d8f8): the player is in
+/// the named room, or in none.
 pub fn lobby_man_on_move_to_room_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    with_stack(c, 0x160, |c, frame| -> R<u64> {
-        c.sw(this.wrapping_add(L_STATE), 1);
-        let failed = rd32(c, msg.wrapping_add(8)) != 0;
-        if failed {
-            call_full(
-                c,
-                C_BX_STRING_RELEASE,
-                [sx(this.wrapping_add(L_ROOM_NAME)), 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            let event = alloc_named(c, 0xc, NET_EVENT_TAG)?;
-            let st = rd32(c, msg.wrapping_add(8));
-            let head = rd32(c, this.wrapping_add(L_EVENT_HEAD));
-            wr32(c, event.wrapping_add(8), st);
-            wr32(c, event, 0x102);
-            wr32(c, event.wrapping_add(4), ERROR_EVENT_VTABLE);
-            let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-            let probe = node.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, event);
-            }
-            splice(c, node, head);
-            Ok(sx(head))
-        } else {
-            let m12 = c.lw(msg.wrapping_add(0xc));
-            let field = call_full(c, TAG_FIELD_FIND, [m12, sx(TAG_NAME), 0, 0, 0, 0, 0, 0])?;
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                [field, sx(frame), 0x100, sx(DEFAULT_STRING), 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                C_BX_STRING_ASSIGN_CSTR,
-                [
-                    sx(this.wrapping_add(L_ROOM_NAME)),
-                    sx(frame),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let event = alloc_named(c, 8, NET_EVENT_TAG)?;
-            let head = rd32(c, this.wrapping_add(L_EVENT_HEAD));
-            wr32(c, event, 0xdc);
-            wr32(c, event.wrapping_add(4), NET_EVENT_VTABLE);
-            let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-            let probe = node.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, event);
-            }
-            splice(c, node, head);
-            Ok(sx(head))
+    const EVENT_ROOM_ENTERED: u32 = 0xdc;
+    request_frame(c, ROOM_REPLY_FRAME, |c, sp| {
+        wr32(c, this.wrapping_add(L_STATE), 1);
+        let status = reply_status(c, msg);
+        if status == 0 {
+            return enter_room(c, this, msg, sp, EVENT_ROOM_ENTERED);
         }
+        c.g[V0][0] = status;
+        gcall(c, C_BX_STRING_RELEASE, [this.wrapping_add(L_ROOM_NAME)])?;
+        post_reply_error(c, this, msg)
     })
 }
 
-// --- LobbyMan_OnCreateRoomReply (0x25db80), held under Rule 4. -------------------------------
+const ROOM_REPLY_FRAME: u32 = 0x160;
 
-/// `void LobbyMan_OnCreateRoomReply(LobbyMan* self, Msg* msg)` (0x25db80): set `mState = 1`; on
-/// success adopt the reply's NAME into `mRoomName` and post a 0xe4 event; on failure post a 0x102
-/// event carrying the reply status. Returns the head. Held under Rule 4: the `0x100`-byte room
-/// name at `frame+0` is written by legacy `TagFieldGetString` and passed as `a1` to legacy
-/// `C_BxString_AssignCstr`.
+fn enter_room(c: &mut Cpu, this: u32, msg: u32, sp: u32, event_type: u32) -> R<u64> {
+    let name = reply_text(c, msg, TAG_NAME);
+    c.g[V0][0] = name.result;
+    let string = this.wrapping_add(L_ROOM_NAME);
+    set_string(c, C_BX_STRING_ASSIGN_CSTR, string, sp, name.text())?;
+    post_plain_event(c, this, event_type)
+}
+
+// --- LobbyMan_OnCreateRoomReply (0x25db80). ---------------------------------------------------
+
+/// `void LobbyMan_OnCreateRoomReply(LobbyMan* self, sMessage* msg)` (0x25db80): the player is in
+/// the room it made. A failure keeps the old room name.
 pub fn lobby_man_on_create_room_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    with_stack(c, 0x160, |c, frame| -> R<u64> {
-        c.sw(this.wrapping_add(L_STATE), 1);
-        let status = rd32(c, msg.wrapping_add(8));
-        if status != 0 {
-            let event = alloc_named(c, 0xc, NET_EVENT_TAG)?;
-            let head = rd32(c, this.wrapping_add(L_EVENT_HEAD));
-            wr32(c, event, 0x102);
-            wr32(c, event.wrapping_add(4), ERROR_EVENT_VTABLE);
-            wr32(c, event.wrapping_add(8), status);
-            let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-            let probe = node.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, event);
-            }
-            splice(c, node, head);
-            Ok(sx(head))
-        } else {
-            let m12 = c.lw(msg.wrapping_add(0xc));
-            let field = call_full(c, TAG_FIELD_FIND, [m12, sx(TAG_NAME), 0, 0, 0, 0, 0, 0])?;
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                [field, sx(frame), 0x100, sx(DEFAULT_STRING), 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                C_BX_STRING_ASSIGN_CSTR,
-                [
-                    sx(this.wrapping_add(L_ROOM_NAME)),
-                    sx(frame),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let event = alloc_named(c, 8, NET_EVENT_TAG)?;
-            let head = rd32(c, this.wrapping_add(L_EVENT_HEAD));
-            wr32(c, event, 0xe4);
-            wr32(c, event.wrapping_add(4), NET_EVENT_VTABLE);
-            let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-            let probe = node.wrapping_add(8);
-            if probe != 0 {
-                wr32(c, probe, event);
-            }
-            splice(c, node, head);
-            Ok(sx(head))
+    const EVENT_ROOM_CREATED: u32 = 0xe4;
+    request_frame(c, ROOM_REPLY_FRAME, |c, sp| {
+        wr32(c, this.wrapping_add(L_STATE), 1);
+        let status = reply_status(c, msg);
+        if status == 0 {
+            return enter_room(c, this, msg, sp, EVENT_ROOM_CREATED);
         }
+        c.g[V0][0] = 1;
+        post_error(c, this, status)
     })
 }
 
@@ -451,46 +337,34 @@ pub fn lobby_man_ping_selected_room_user(c: &mut Cpu, this: u64, index: u64) -> 
     Ok(v)
 }
 
-// --- LobbyMan_OnPingReply (0x25dde0), held under Rule 4. -------------------------------------
+// --- LobbyMan_OnPingReply (0x25dde0). ---------------------------------------------------------
 
-/// `void LobbyMan_OnPingReply(LobbyMan* self, Msg* msg)` (0x25dde0): read NAME and its PING time
-/// (0x7f90 on an error reply) and queue a 0xe5 event with the name string and ping time.
-/// Returns the head. Held under Rule 4: the `0x20`-byte name string at `frame+0` is written by
-/// legacy `TagFieldGetString` and passed as `a1` to legacy `C_BxString_CtorCstr`.
+/// `void LobbyMan_OnPingReply(LobbyMan* self, sMessage* msg)` (0x25dde0): report the ping of one
+/// player, or a time that stands for no answer.
 pub fn lobby_man_on_ping_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    with_stack(c, 0x80, |c, frame| -> R<u64> {
-        let m12 = c.lw(msg.wrapping_add(0xc));
-        let field = call_full(c, TAG_FIELD_FIND, [m12, sx(TAG_NAME), 0, 0, 0, 0, 0, 0])?;
-        call_full(
-            c,
-            TAG_FIELD_GET_STRING,
-            [field, sx(frame), 0x20, sx(DEFAULT_STRING), 0, 0, 0, 0],
-        )?;
-        let status = c.lw(msg.wrapping_add(8));
-        let ping_time = if status != 0 {
-            0x7f90u64
+    const FRAME: u32 = 0x80;
+    const EVENT_PING: u32 = 0xe5;
+    const EVENT_SIZE: u32 = 0x10;
+    const NO_ANSWER: u64 = 0x7f90;
+    request_frame(c, FRAME, |c, sp| {
+        let name = reply_string(c, msg, TAG_NAME, 0x20);
+        c.g[V0][0] = name.result;
+        let ping = if reply_status(c, msg) != 0 {
+            NO_ANSWER
         } else {
-            let m12b = c.lw(msg.wrapping_add(0xc));
-            let field2 = call_full(c, TAG_FIELD_FIND, [m12b, sx(TAG_PING), 0, 0, 0, 0, 0, 0])?;
-            call_full(c, TAG_FIELD_GET_NUMBER, [field2, 0, 0, 0, 0, 0, 0, 0])?
+            let ping = reply_number(c, msg, TAG_PING, 0);
+            c.g[V0][0] = ping;
+            ping
         };
-        let event = alloc_named(c, 0x10, NET_EVENT_TAG)?;
+        let event = alloc_event(c, EVENT_SIZE)?;
         wr32(c, event.wrapping_add(4), PING_EVENT_VTABLE);
-        wr32(c, event, 0xe5);
-        call_full(
-            c,
-            C_BX_STRING_CTOR_CSTR,
-            [sx(event.wrapping_add(8)), sx(frame), 0, 0, 0, 0, 0, 0],
-        )?;
-        let head = rd32(c, this.wrapping_add(L_EVENT_HEAD));
-        wr32(c, event.wrapping_add(0xc), ping_time as u32);
-        let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-        let probe = node.wrapping_add(8);
-        if probe != 0 {
-            wr32(c, probe, event);
-        }
-        splice(c, node, head);
-        Ok(sx(head))
+        wr32(c, event, EVENT_PING);
+        c.g[V0][0] = EVENT_PING.into();
+        let string = event.wrapping_add(8);
+        set_string(c, C_BX_STRING_CTOR_CSTR, string, sp, name.text())?;
+        let head = event_list(c, this);
+        c.sw(event.wrapping_add(0xc), ping);
+        queue_event(c, head, event)
     })
 }
 
@@ -609,25 +483,18 @@ fn a_lobby_man_report_user(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-// Test-only adapters of the held entries (Rule 4); used by the boundary tests only.
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_on_move_to_room_reply(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_on_move_to_room_reply(c, arg(c, 0), arg(c, 1));
     done_u64(c, ra, r);
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_on_create_room_reply(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_on_create_room_reply(c, arg(c, 0), arg(c, 1));
     done_u64(c, ra, r);
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_on_ping_reply(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_on_ping_reply(c, arg(c, 0), arg(c, 1));
@@ -635,9 +502,6 @@ fn a_lobby_man_on_ping_reply(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// The three held entries listed in the module header are left out of `TYPED` under Rule 4; their
-/// old bodies stay installed in `ssx3-game`.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_d538,
@@ -666,6 +530,21 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0025_d860, a_lobby_man_move_to_room, "LobbyMan_MoveToRoom"),
     (0x0025_df00, a_lobby_man_report_user, "LobbyMan_ReportUser"),
+    (
+        0x0025_d8f8,
+        a_lobby_man_on_move_to_room_reply,
+        "LobbyMan_OnMoveToRoomReply",
+    ),
+    (
+        0x0025_db80,
+        a_lobby_man_on_create_room_reply,
+        "LobbyMan_OnCreateRoomReply",
+    ),
+    (
+        0x0025_dde0,
+        a_lobby_man_on_ping_reply,
+        "LobbyMan_OnPingReply",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -689,9 +568,7 @@ mod tests {
     const CFG_ALLOC_CNT: u32 = 0x00;
     const CFG_ALLOC_RES: u32 = 0x08; // 8 x u64
     const CFG_SEND_RET: u32 = 0x48;
-    const CFG_SETSTR_CNT: u32 = 0x50;
     const CFG_SETSTR_RET: u32 = 0x58;
-    const CFG_FIND_CNT: u32 = 0x60;
     const CFG_FIND_RES: u32 = 0x68; // 4 x u64
     const CFG_GETSTR_RET: u32 = 0x88;
     const CFG_GETNUM_RET: u32 = 0x90;
@@ -704,10 +581,6 @@ mod tests {
     const CFG_PING_RET: u32 = 0xc8;
 
     const JOURNAL: u32 = DATA + 0x10400;
-    const J_SEND: u32 = JOURNAL;
-    const J_SETSTR: u32 = JOURNAL + 0x40; // 4 entries x 0x20 bytes
-    const J_GETSTR: u32 = JOURNAL + 0x100;
-    const J_GETNUM: u32 = JOURNAL + 0x120;
     const J_LIST: u32 = JOURNAL + 0x140;
     const J_LOOKUP: u32 = JOURNAL + 0x160;
     const J_PING: u32 = JOURNAL + 0x180;
@@ -719,7 +592,6 @@ mod tests {
     const HEAD: u32 = DATA + 0x22000;
     const TAIL: u32 = DATA + 0x23000;
     const ENTRY: u32 = DATA + 0x24000;
-    const FIELD: u32 = DATA + 0x25000;
     const LIST_PTR: u32 = DATA + 0x27000;
     const API_PTR: u32 = DATA + 0x27100;
 
@@ -855,52 +727,8 @@ mod tests {
             let v = c.bus.read64(CFG + CFG_ALLOC_RES + 8 * (n % 8));
             answer(c, v)
         };
-        fake_set_string s14 OVERRIDE_003EC180 f_003ec180__generated |c| {
-            let n = c.bus.read32(CFG + CFG_SETSTR_CNT);
-            c.bus.write32(CFG + CFG_SETSTR_CNT, n.wrapping_add(1));
-            record(c, J_SETSTR + 0x20 * (n % 4), &[A0, A1, A2, A3]);
-            let v = c.bus.read64(CFG + CFG_SETSTR_RET);
-            answer(c, v)
-        };
-        fake_field_find s14 OVERRIDE_003EB6D8 f_003eb6d8__generated |c| {
-            let n = c.bus.read32(CFG + CFG_FIND_CNT);
-            c.bus.write32(CFG + CFG_FIND_CNT, n.wrapping_add(1));
-            let v = c.bus.read64(CFG + CFG_FIND_RES + 8 * (n % 4));
-            answer(c, v)
-        };
-        fake_get_string s14 OVERRIDE_003ED378 f_003ed378__generated |c| {
-            record(c, J_GETSTR, &[A0, A1, A2, A3]);
-            let v = c.bus.read64(CFG + CFG_GETSTR_RET);
-            answer(c, v)
-        };
-        fake_get_number s14 OVERRIDE_003ECF30 f_003ecf30__generated |c| {
-            record(c, J_GETNUM, &[A0, A1]);
-            let v = c.bus.read64(CFG + CFG_GETNUM_RET);
-            answer(c, v)
-        };
         fake_assign s10 OVERRIDE_00318448 f_00318448__generated |c| {
             let v = c.bus.read64(CFG + CFG_ASSIGN_RET);
-            answer(c, v)
-        };
-        fake_assign_cstr s10 OVERRIDE_003184E8 f_003184e8__generated |c| {
-            let v = c.bus.read64(CFG + CFG_ASSIGN_RET);
-            answer(c, v)
-        };
-        fake_ctor_cstr s10 OVERRIDE_003182D8 f_003182d8__generated |c| {
-            let v = c.bus.read64(CFG + CFG_CTOR_RET);
-            answer(c, v)
-        };
-        fake_release s10 OVERRIDE_003180B8 f_003180b8__generated |c| {
-            let v = c.bus.read64(CFG + CFG_RELEASE_RET);
-            answer(c, v)
-        };
-        fake_send_request s06 OVERRIDE_0025B608 f_0025b608__generated |c| {
-            record(c, J_SEND, &[A0, A1, A2, A3, T0]);
-            let v = c.bus.read64(CFG + CFG_SEND_RET);
-            answer(c, v)
-        };
-        fake_get_language s06 OVERRIDE_00259198 f_00259198__generated |c| {
-            let v = c.bus.read64(CFG + CFG_LANG_RET);
             answer(c, v)
         };
         fake_list_get_at s14 OVERRIDE_003EE560 f_003ee560__generated |c| {
@@ -1015,92 +843,6 @@ mod tests {
         );
     }
 
-    // --- LobbyMan_OnMoveToRoomReply (held under Rule 4). --------------------------------------
-    // Branches: success (TagFieldFind NAME with whole field answer forwarded to
-    // TagFieldGetString, C_BxString_AssignCstr, 0xdc event) and failure
-    // (C_BxString_Release, 0x102 event with the reloaded status), both head-next shapes
-    // HEAD / TAIL. The placement-new guard `node + 8 == 0` is not exercised.
-
-    pair!(
-        old_on_move_to_room_reply,
-        new_on_move_to_room_reply,
-        ssx3_ee::s06::f_0025d8f8__generated,
-        a_lobby_man_on_move_to_room_reply
-    );
-
-    #[test]
-    fn lobby_man_on_move_to_room_reply_boundary() {
-        fakes::boundary(
-            old_on_move_to_room_reply,
-            new_on_move_to_room_reply,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_d8f8);
-                fill(c, &mut r, OBJ, 0x120 / 4);
-                fill(c, &mut r, MSG, 0x40 / 4);
-                fill(c, &mut r, FIELD, 0x40 / 4);
-                arm_list_fixture(c, &mut r, seed);
-                put32(c, OBJ, 0x3c3c_3c3c);
-                put32(c, OBJ + L_EVENT_HEAD, HEAD);
-                put32(c, MSG + 0xc, FIELD);
-                let status = match seed % 6 {
-                    0 | 1 => 0,
-                    2 => 0x40 + seed,
-                    3 => 0xffff_ffff,
-                    4 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, MSG + 8, status);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(MSG);
-                arm(c);
-            },
-        );
-    }
-
-    // --- LobbyMan_OnCreateRoomReply (held under Rule 4). --------------------------------------
-    // Branches: success (TagFieldFind NAME with whole field answer forwarded to
-    // TagFieldGetString, C_BxString_AssignCstr, 0xe4 event) and failure (0x102 event with the
-    // initial status word, no field/release calls), both head-next shapes HEAD / TAIL. The
-    // placement-new guard `node + 8 == 0` is not exercised.
-
-    pair!(
-        old_on_create_room_reply,
-        new_on_create_room_reply,
-        ssx3_ee::s06::f_0025db80__generated,
-        a_lobby_man_on_create_room_reply
-    );
-
-    #[test]
-    fn lobby_man_on_create_room_reply_boundary() {
-        fakes::boundary(
-            old_on_create_room_reply,
-            new_on_create_room_reply,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_db80);
-                fill(c, &mut r, OBJ, 0x120 / 4);
-                fill(c, &mut r, MSG, 0x40 / 4);
-                fill(c, &mut r, FIELD, 0x40 / 4);
-                arm_list_fixture(c, &mut r, seed);
-                put32(c, OBJ, 0x7a7a_7a7a);
-                put32(c, OBJ + L_EVENT_HEAD, HEAD);
-                put32(c, MSG + 0xc, FIELD);
-                let status = match seed % 6 {
-                    0 | 1 => 0,
-                    2 => 0x50 + seed,
-                    3 => 0xffff_ffff,
-                    4 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, MSG + 8, status);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(MSG);
-                arm(c);
-            },
-        );
-    }
-
     // --- LobbyMan_PingSelectedRoomUser. -------------------------------------------------------
     // Branches: inactive (`self+0 == 0`: no calls, v0 = 0); active with no entry (Lobby_ListGetAt
     // returns 0: v0 = 0); active entry (Lobby_ListGetAt with the whole index lane, then
@@ -1162,44 +904,6 @@ mod tests {
                 arm(c);
             },
         );
-    }
-
-    // --- LobbyMan_OnPingReply (held under Rule 4). --------------------------------------------
-    // Branches: error status (0x7f90 ping time, no PING field lookup) and success (TagFieldFind
-    // PING then TagFieldGetNumber with the whole field answer in a0, 0 in a1); first
-    // TagFieldFind NAME answer forwarded whole to TagFieldGetString; common 0xe5 ping event with
-    // the ping time at +0xc and list node; head-next HEAD / TAIL. The placement-new guard
-    // `node + 8 == 0` is not exercised.
-
-    pair!(
-        old_on_ping_reply,
-        new_on_ping_reply,
-        ssx3_ee::s06::f_0025dde0__generated,
-        a_lobby_man_on_ping_reply
-    );
-
-    #[test]
-    fn lobby_man_on_ping_reply_boundary() {
-        fakes::boundary(old_on_ping_reply, new_on_ping_reply, 32, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0025_dde0);
-            fill(c, &mut r, OBJ, 0x100 / 4);
-            fill(c, &mut r, MSG, 0x40 / 4);
-            fill(c, &mut r, FIELD, 0x40 / 4);
-            arm_list_fixture(c, &mut r, seed);
-            put32(c, OBJ + L_EVENT_HEAD, HEAD);
-            put32(c, MSG + 0xc, FIELD);
-            let status = match seed % 6 {
-                0 | 1 => 0,
-                2 => 0x30 + seed,
-                3 => 0xffff_ffff,
-                4 => 0x8000_0000,
-                _ => r.next_u32() | 1,
-            };
-            put32(c, MSG + 8, status);
-            c.g[A0][0] = sx(OBJ);
-            c.g[A1][0] = sx(MSG);
-            arm(c);
-        });
     }
 
     // --- LobbyMan_OnReportUserReply. ----------------------------------------------------------
@@ -1329,6 +1033,87 @@ mod request_tests {
                         c.g[A1][0] = name(c, 2, 0, 0x100);
                         interrupt(c, seed - NORMAL, CALLS);
                     }
+                }
+            },
+        );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod reply_tests {
+    use super::*;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{
+        boundary, interrupt, poke, reply, value, INFO, LIST_HEAD, OLD_LIST, ROUNDS, VALUES,
+    };
+
+    const CALLS: u32 = 3;
+
+    /// Every kind of name, then two changing errors, then each call of both paths interrupted.
+    fn room_reply(c: &mut Cpu, seed: u32, entry: u32, error_calls: u32) {
+        let name = value(if seed < VALUES { seed } else { 2 }, 0x100);
+        let n = seed.checked_sub(VALUES);
+        let failed = n.is_some_and(|n| n < 2 || n >= 2 + ROUNDS * CALLS);
+        let status = if failed { 0x8000_0002 } else { 0 };
+        reply(c, seed, entry, status, &[("NAME", name.as_deref())]);
+        match n {
+            None => {}
+            Some(n) if n < 2 => poke(c, n, INFO + 8, 0x6655_4433),
+            Some(n) if n < 2 + ROUNDS * CALLS => interrupt(c, n - 2, CALLS),
+            Some(n) => interrupt(c, n - 2 - ROUNDS * CALLS, error_calls),
+        }
+    }
+
+    #[test]
+    fn lobby_man_on_move_to_room_reply_boundary() {
+        boundary(
+            s06::f_0025d8f8__generated,
+            a_lobby_man_on_move_to_room_reply,
+            VALUES + 2 + ROUNDS * CALLS + ROUNDS * 3,
+            &|c, seed| room_reply(c, seed, 0x0025_d8f8, 3),
+        );
+    }
+
+    #[test]
+    fn lobby_man_on_create_room_reply_boundary() {
+        boundary(
+            s06::f_0025db80__generated,
+            a_lobby_man_on_create_room_reply,
+            VALUES + 2 + ROUNDS * CALLS + ROUNDS * 2,
+            &|c, seed| room_reply(c, seed, 0x0025_db80, 2),
+        );
+    }
+
+    // Every kind of name with and without an answer, and every kind of time.
+    #[test]
+    fn lobby_man_on_ping_reply_boundary() {
+        const PINGS: [Option<&[u8]>; 5] = [
+            None,
+            Some(b""),
+            Some(b"250"),
+            Some(b"-1"),
+            Some(b"$80000000"),
+        ];
+        const NORMAL: u32 = 2 * VALUES;
+        boundary(
+            s06::f_0025dde0__generated,
+            a_lobby_man_on_ping_reply,
+            NORMAL + 2 * ROUNDS * CALLS,
+            &|c, seed| {
+                let name = value(if seed < NORMAL { seed } else { 2 }, 0x20);
+                let stop = seed.checked_sub(NORMAL);
+                let failed = match stop {
+                    None => seed / VALUES == 1,
+                    Some(n) => n / (ROUNDS * CALLS) == 1,
+                };
+                let fields = [
+                    ("NAME", name.as_deref()),
+                    ("PING", PINGS[seed as usize % PINGS.len()]),
+                ];
+                reply(c, seed, 0x0025_dde0, u32::from(failed) << 31, &fields);
+                poke(c, 1, LIST_HEAD, OLD_LIST);
+                if let Some(n) = stop {
+                    interrupt(c, n % (ROUNDS * CALLS), CALLS);
                 }
             },
         );

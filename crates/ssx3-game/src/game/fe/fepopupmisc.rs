@@ -138,11 +138,6 @@ pub(crate) mod callee {
         f: ee::s06::MCManager_SetMode,
     };
 
-    pub const LOBBY_MAN_LOOKUP_PEER_ADDR: Callee = Callee {
-        addr: 0x0025_a730,
-        f: ee::s06::LobbyMan_LookupPeerAddr,
-    };
-
     pub const BE_LIBRARY_GET_INTERFACE_4: Callee = Callee {
         addr: 0x0014_dd58,
         f: ee::s01::f_0014dd58,
