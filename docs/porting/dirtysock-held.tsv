@@ -3,23 +3,8 @@ entry	name	unit	blocker
 00257e98	cGameComm_SendPacket	gamecomm_3	Old 0x140 frame payload buffer at sp+0..sp+4+len is written by legacy EA_Mem_Copy and passed across calls to legacy cCommSystem_ChannelSend or a second EA_Mem_Copy.
 00257f98	cGameComm_ProcessControlPackets	gamecomm_3	Old 12-byte command record at sp+0 is written by legacy cGameComm_PopPacket; typed case code reads back type/AITick/CheckSum.
 00258cb0	cGameComm_UpdateWaitPopup	gamecomm_4	Old 0x150 frame string buffer at sp+0 is written by legacy USTR_COPY from a legacy StrHash result and passed as a2 to UI state virtual show/update/hide calls.
-00259310	TagFieldGetStringUnescaped	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
-00259400	LobbyMan_CompareRankDesc	tagsunk_12	Old frame 8-byte TagFieldGetStructure out-records at sp+0/sp+0x10 are written by legacy callee and read back to compare ranks.
-00259468	LobbyMan_CompareRankAsc	tagsunk_12	Old frame 8-byte TagFieldGetStructure out-records at sp+0/sp+0x10 are written by legacy callee and read back to compare ranks.
 00259b10	LobbyMan_OnMessage	tagsunk_14	Old frame legacy TagFieldGetString/sscanf/cBXString out-records at sp+0.. are read back or passed across calls.
-0025a1d0	LobbyMan_OnGameStart	tagsunk_14	Old frame legacy TagFieldGetString/sscanf/cBXString out-records at sp+0.. are read back or passed across calls.
 0025ab40	LobbyMan_PostChatEvent	tagsunk_15	Old frame sprintf/version text and tag record built by legacy callees are passed to legacy TagFieldSetString/LobbyApi_create.
-0025bc48	LobbyMan_ParseNameSuggestions	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
-0025c8a8	LobbyMan_OnLoginReply	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
-0025d048	LobbyMan_OnOwnStatsReply	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
-0025d8f8	LobbyMan_OnMoveToRoomReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025db80	LobbyMan_OnCreateRoomReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025dde0	LobbyMan_OnPingReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025e138	LobbyMan_OnNewsReply	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
-0025e7f0	LobbyMan_OnLookupUserReply	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
-0025eb00	LobbyMan_OnUserStatsReply	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025f288	LobbyMan_GetRoomUserStats	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025f8a0	LobbyMan_OnChalReply	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
 00261248	BuddyMan_Connect	tagsunk_22	Old frame cBXString login-string temporaries are built/read/destroyed by legacy cBXString calls and passed to BuddyApi_Connect.
 00261a28	BuddyMan_OnMessageReceived	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
 00261cd0	BuddyMan_AddMessage	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
