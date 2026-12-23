@@ -120,8 +120,8 @@ const AUDIO_LAST_SAY: u32 = 0x582c;
 const CLOCK_TIME_PTR: u32 = 0xc;
 #[cfg(test)]
 const CLOCK_TIME: u32 = 0x8;
-/// `RiderSay207D`: the minimum gap (in clock ticks) since the last say.
-const SAY_MIN_GAP: i32 = 600;
+/// `RiderSay207D`: the minimum gap since the last say, in 60 Hz frames (10 s at any rate).
+const SAY_MIN_GAP_FRAMES60: u32 = 600;
 /// The speech lines of the overtake exchange.
 const LINE_PASSED_RIVAL: u32 = 0x2080;
 const LINE_PASSER_RIVAL: u32 = 0x207d;
@@ -603,7 +603,8 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     let time_ptr = c.read_object::<GameModule, _>(clock, |g| g.ai);
     let last = rd32(c, sys.wrapping_add(AUDIO_LAST_SAY));
     let now = c.read_object::<Ai, _>(time_ptr, |a| a.tick) as u32;
-    if (now.wrapping_sub(last) as i32) < SAY_MIN_GAP {
+    let gap = ssx3_game_base::tick::ticks_from_frames60(c, SAY_MIN_GAP_FRAMES60);
+    if i64::from(now.wrapping_sub(last) as i32) < i64::from(gap) {
         return Ok(());
     }
     if FpuF32::ZERO.le(FpuF32(c.lw(a.wrapping_add(RIDER_PROGRESS)) as u32)) {
