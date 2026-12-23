@@ -21,6 +21,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1502,9 +1503,7 @@ pub mod widgetaction {
     const APP_LIBRARY: u32 = 0x78;
     const APP_MODULE: u32 = 0x84;
     const APP_MODE_MANAGER: u32 = 0xc0;
-    /// The game module: its state id and the state's data record (`+8` flag, `+0x18` peak).
-    const MODULE_STATE: u32 = 0x214;
-    const MODULE_DATA: u32 = 0x200;
+    /// The data record of the game module's state: `+8` flag, `+0x18` peak.
     const DATA_FLAG: u32 = 0x08;
     const DATA_PEAK: u32 = 0x18;
     const MODULE_STATE_EVENT_SELECT: u64 = 0xe;
@@ -1866,6 +1865,16 @@ pub mod widgetaction {
         finish_mode(c, this, state)
     }
 
+    /// The game module's current state id.
+    fn module_state(c: &mut Cpu, module: u64) -> u64 {
+        sx(c.read_object::<GameModule, _>(module as u32, |g| g.current_state_id as u32))
+    }
+
+    /// The data record of the game module's current state.
+    fn module_data(c: &mut Cpu, module: u64) -> u64 {
+        sx(c.read_object::<GameModule, _>(module as u32, |g| g.current_state))
+    }
+
     /// The peak list's confirm popup: button 0 starts the freeride event of the selected location,
     /// any other button closes the popup.
     fn confirm_peak_popup(c: &mut Cpu, this: u64, widget: u64, sound: u64) -> R<u64> {
@@ -1891,14 +1900,14 @@ pub mod widgetaction {
 
         let app = gpw(c, GP_APP);
         let module = rd(c, app, APP_MODULE);
-        if rd(c, module, MODULE_STATE) != MODULE_STATE_EVENT_SELECT {
+        if module_state(c, module) != MODULE_STATE_EVENT_SELECT {
             call(c, REQUEST_STATE, &[module, MODULE_STATE_EVENT_SELECT, 1, 0])?;
             let app = gpw(c, GP_APP);
             let module = rd(c, app, APP_MODULE);
-            let data = rd(c, module, MODULE_DATA);
+            let data = module_data(c, module);
             wr(c, data, DATA_FLAG, 1);
         } else {
-            let data = rd(c, module, MODULE_DATA);
+            let data = module_data(c, module);
             wr(c, data, DATA_FLAG, 1);
             let peak = rd(c, this, map::SELECTED_LOCATION);
             wr(c, data, DATA_PEAK, peak);
@@ -2017,8 +2026,8 @@ pub mod widgetaction {
         let app = gpw(c, GP_APP);
         if (style as u32).wrapping_sub(3) < 2 {
             let module = rd(c, app, APP_MODULE);
-            if rd(c, module, MODULE_STATE) == MODULE_STATE_EVENT_SELECT {
-                let data = rd(c, module, MODULE_DATA);
+            if module_state(c, module) == MODULE_STATE_EVENT_SELECT {
+                let data = module_data(c, module);
                 wr(c, data, DATA_FLAG, 1);
                 let peak = rd(c, this, map::SELECTED_LOCATION);
                 wr(c, data, DATA_PEAK, peak);
@@ -2035,7 +2044,7 @@ pub mod widgetaction {
             let app = gpw(c, GP_APP);
             let module = rd(c, app, APP_MODULE);
             let entry = c.lw(PAUSE_STACK.wrapping_add(depth << 2));
-            let data = rd(c, module, MODULE_DATA);
+            let data = module_data(c, module);
             gp_set(c, GP_STATE_9F4, 3);
             gp_set(c, GP_PAUSE_DEPTH, sx(depth));
             let flags = c.lw(PAUSE_FLAGS_TABLE.wrapping_add((entry as u32) << 2));
@@ -2094,7 +2103,7 @@ pub mod widgetaction {
             // Leave the map for the previous screen with the track of the interface.
             let app = gpw(c, GP_APP);
             let module = rd(c, app, APP_MODULE);
-            let data = rd(c, module, MODULE_DATA);
+            let data = module_data(c, module);
             wr(c, data, DATA_FLAG, 1);
             let info = call(c, GET_TRACK_INFO, &[race, 1])?;
             let track = rd(c, info, 0);

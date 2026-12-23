@@ -28,6 +28,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -106,7 +107,6 @@ const GM_F9C: u32 = 0x9c;
 
 /// The world -> game -> race chain offsets.
 const WORLD_GAME: u32 = 0x84;
-const GAME_RACE: u32 = 0x0c;
 /// The race field the AI update counter / frame limit lives in (`race + 8`), and the two
 /// character slots written by the round-1 reset (`race + 0x20`, `race + 0x24`).
 const RACE_LIMIT: u32 = 0x08;
@@ -319,7 +319,7 @@ fn gm0_round1(c: &mut Cpu, self_full: u64) -> R<()> {
     let gm2 = gm_ptr(c);
     let world = read_gp32(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let order0 = rd32(c, SORT_ORDER);
     let idx0 = gm2
         .wrapping_add(GM_AI_CHARS)
@@ -332,7 +332,7 @@ fn gm0_round1(c: &mut Cpu, self_full: u64) -> R<()> {
         .wrapping_add(sx(order1.wrapping_shl(2)) as u32);
     let char1 = rd32(c, idx1);
     let game2 = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race2 = rd32(c, game2.wrapping_add(GAME_RACE));
+    let race2 = c.read_object::<GameModule, _>(game2, |g| g.ai);
     c.sw(race2.wrapping_add(RACE_CHAR_1), char1 as u64);
 
     if gm_any(c, gm2) {
@@ -479,7 +479,7 @@ pub fn gm_handler0_v06(c: &mut Cpu, seconds_full: u64) -> u32 {
     let delta = (seconds_full as u32).wrapping_mul(rate);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let deadline = rd32(c, gm.wrapping_add(GM_DEADLINE));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let new_deadline = deadline.wrapping_add(delta);
     let limit = rd32(c, race.wrapping_add(RACE_LIMIT));
     c.sw(gm.wrapping_add(GM_DEADLINE), new_deadline as u64);
@@ -779,7 +779,7 @@ pub fn gm_handler9_v06(c: &mut Cpu, self_full: u64, player_full: u64, other_full
     }
     let world = read_gp32(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let deadline = rd32(c, gm.wrapping_add(GM_DEADLINE));
     let limit = rd32(c, race.wrapping_add(RACE_LIMIT));
     if deadline < limit {
@@ -992,6 +992,8 @@ mod tests {
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
+
+    const GAME_RACE: u32 = 0x0c;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x3470;

@@ -46,6 +46,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,7 +97,6 @@ const GP_APP: u32 = 0x848;
 const APP_BE: u32 = 0x78;
 const APP_TIMER_PERIOD: u32 = 0x14;
 const APP_GAME_MODULE: u32 = 0x84;
-const GAME_MODULE_RACE_MANAGER: u32 = 0xc;
 const COMM_SYS_BROADBAND: u32 = 0x2c;
 
 /// Server settings' build-signature global (`0x530000 + 0x4b38`) and the latency global
@@ -858,7 +858,7 @@ pub fn c_game_comm_update_idle_kick_timer(c: &mut Cpu, this: u32) {
     c.sw(this.wrapping_add(C_UNPAUSE_TIMER), 0);
     let app = c.lw(gp_sub(c, GP_APP));
     let game_module = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
-    let generation = c.lw((game_module as u32).wrapping_add(0x214));
+    let generation = c.read_object::<GameModule, _>(game_module as u32, |g| g.current_state_id);
     if generation == 2 {
         return;
     }
@@ -875,7 +875,7 @@ pub fn c_game_comm_update_idle_kick_timer(c: &mut Cpu, this: u32) {
     if !((session as i64) < 15i64) {
         return;
     }
-    let race_manager = c.lw((game_module as u32).wrapping_add(GAME_MODULE_RACE_MANAGER));
+    let race_manager = c.read_object::<GameModule, _>(game_module as u32, |g| g.ai);
     let race_state = c.lw((race_manager as u32).wrapping_add(0));
     let idle;
     if race_state != 4 {
@@ -1180,6 +1180,8 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
+
+    const GAME_MODULE_RACE_MANAGER: u32 = 0xc;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `gamecomm_3`).
     const GATE: u32 = DATA + 0x27a0;

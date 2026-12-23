@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
@@ -2291,7 +2292,7 @@ pub fn ov_pda_template_open(c: &mut Cpu) -> R<u64> {
     }
     let app = gp_word(c, GP_APP);
     let player = rd(c, app, 0x84);
-    let engine = rd(c, player, 0x48);
+    let engine = sx(c.read_object::<GameModule, _>(player as u32, |g| g.ui_engine));
     let object = call(
         c,
         MEM_ALLOC_NAMED,

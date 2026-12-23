@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,7 +147,6 @@ const GP_ENGINE: u32 = 0x84c;
 /// `gp + 0xa70`: the render state's indoor flag.
 const GP_INDOOR: u32 = 0xa70;
 const WORLD_SECTION_MAN: u32 = 0x84;
-const SECTION_MAN_NAME: u32 = 0x78;
 /// `gp - 0x47cc` and on: the `pi/2` style constants of the rider pose.
 const GP_POSE_YAW_NEG: u32 = 0x47cc;
 const GP_POSE_YAW_POS: u32 = 0x47c8;
@@ -624,7 +624,7 @@ pub fn script_audio_obj_apply(
             gcall(c, ENGINE_WORLD_SECTION, [engine])?
         } else {
             let manager = rd32(c, world.wrapping_add(WORLD_SECTION_MAN));
-            let name = rd32(c, manager.wrapping_add(SECTION_MAN_NAME));
+            let name = c.read_object::<GameModule, _>(manager, |g| g.section_man);
             let location = gcall(c, BE_TRACK_INFO, [iface, 0])?;
             let location_id = rd32(c, location);
             gcall(c, SECTION_OWNER, [name, location_id])?
@@ -916,6 +916,8 @@ mod tests {
     use crate::difftest::{Rng, DATA, GAME_GP};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    const SECTION_MAN_NAME: u32 = 0x78;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.

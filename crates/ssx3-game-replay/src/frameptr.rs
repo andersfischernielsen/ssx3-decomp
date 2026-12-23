@@ -138,7 +138,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
-/// `SSXApp->Game->riders`.
+/// The view manager (`SSXApp->Game->view_man`).
 fn riders(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));

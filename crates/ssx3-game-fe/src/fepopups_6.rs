@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
@@ -1694,7 +1695,7 @@ pub fn final_standings_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64
         let engine = gpw(c, -0x848);
         let key = c.lbu(at(input, 4));
         let player = rd(c, engine, 0x84);
-        let entry = rd(c, player, 0x28);
+        let entry = sx(c.read_object::<GameModule, _>(player as u32, |g| g.replay));
         call(c, RACE_PLAYER_ENTRY, &[entry, key])?;
     }
     let engine = gpw(c, -0x848);

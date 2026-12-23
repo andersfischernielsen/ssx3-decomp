@@ -261,6 +261,8 @@ break 'b_20d6cc;
                                                                                             c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                                                                                             c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                                                                                             c.g[RA][0] = sx(0x0020d6dc);
+                                                                                            // The game module is typed state: this reads it from its block.
+                                                                                            c.release_object(c.g[V1][0] as u32);
                                                                                             c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                                                                                             call_ptr(c, 0x002706f0, 0x0020d6dc)?;
                                                                                             c.g[V0][0] = 0x3;
@@ -442,6 +444,10 @@ break 'b_20d714;
                                                                                 c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                                                                                 c.g[RA][0] =
                                                                                     sx(0x0020d7fc);
+                                                                                c.release_object(
+                                                                                    c.g[V1][0]
+                                                                                        as u32,
+                                                                                );
                                                                                 c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                                                                                 call_ptr(
                                                                                     c, 0x002706f0,
@@ -513,6 +519,9 @@ break 'b_20d714;
                                                                             as u32)
                                                                             .wrapping_add(0x84));
                                                                         c.g[RA][0] = sx(0x0020d83c);
+                                                                        c.release_object(
+                                                                            c.g[V1][0] as u32,
+                                                                        );
                                                                         c.g[A0][0] = c.lw((c.g[V1]
                                                                             [0]
                                                                             as u32)
@@ -621,6 +630,10 @@ break 'b_20d714;
                                                                                 c.g[A2][0] = 0x100;
                                                                                 c.g[RA][0] =
                                                                                     sx(0x0020d8c4);
+                                                                                c.release_object(
+                                                                                    c.g[V0][0]
+                                                                                        as u32,
+                                                                                );
                                                                                 c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x48));
                                                                                 call_ptr(
                                                                                     c, 0x00317d70,
@@ -742,6 +755,7 @@ break 'b_20d714;
                                                             .lw((c.g[V0][0] as u32)
                                                                 .wrapping_add(0x84));
                                                         c.g[RA][0] = sx(0x0020d964);
+                                                        c.release_object(c.g[V1][0] as u32);
                                                         c.g[A0][0] = c
                                                             .lw((c.g[V1][0] as u32)
                                                                 .wrapping_add(0x28));
@@ -806,6 +820,7 @@ break 'b_20d714;
                                                             .lw((c.g[V0][0] as u32)
                                                                 .wrapping_add(0x84));
                                                         c.g[RA][0] = sx(0x0020d9e8);
+                                                        c.release_object(c.g[V1][0] as u32);
                                                         c.g[A0][0] = c
                                                             .lw((c.g[V1][0] as u32)
                                                                 .wrapping_add(0xc));
@@ -842,6 +857,7 @@ break 'b_20d714;
                                                         c.g[V0][0] = c
                                                             .lw((c.g[A0][0] as u32)
                                                                 .wrapping_add(0x84));
+                                                        c.release_object(c.g[V0][0] as u32);
                                                         c.g[V1][0] = c
                                                             .lw((c.g[V0][0] as u32)
                                                                 .wrapping_add(0xc));
@@ -860,6 +876,7 @@ break 'b_20d714;
                                                         c.g[V0][0] = c
                                                             .lw((c.g[A0][0] as u32)
                                                                 .wrapping_add(0x84));
+                                                        c.release_object(c.g[V0][0] as u32);
                                                         c.g[V1][0] = c
                                                             .lw((c.g[V0][0] as u32)
                                                                 .wrapping_add(0xc));
@@ -908,6 +925,7 @@ break 'b_20d714;
                                                             .wrapping_add(0x28f0));
                                                     c.g[V1][0] = c.lw(c.g[V0][0] as u32);
                                                     c.g[A1][0] = 0x3;
+                                                    c.release_object(c.g[T0][0] as u32);
                                                     c.g[A3][0] =
                                                         c.lw((c.g[T0][0] as u32).wrapping_add(0xc));
                                                     c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
@@ -956,6 +974,7 @@ break 'b_20d714;
                                                     c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
                                                 c.g[A3][0] = 0u64;
                                                 c.g[RA][0] = sx(0x0020dae0);
+                                                c.release_object(c.g[V0][0] as u32);
                                                 c.g[S0][0] =
                                                     c.lw((c.g[V0][0] as u32).wrapping_add(0x48));
                                                 call_ptr(c, 0x00317d70, 0x0020dae0)?;
@@ -1327,6 +1346,8 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                     c.g[RA][0] = sx(0x0020d6dc);
+                    // The game module is typed state: this reads it from its block.
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                     call_ptr(c, 0x002706f0, 0x0020d6dc)?;
                     c.g[V0][0] = 0x3;
@@ -1495,6 +1516,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                     c.g[RA][0] = sx(0x0020d7fc);
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                     call_ptr(c, 0x002706f0, 0x0020d7fc)?;
                     c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
@@ -1523,6 +1545,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                     c.g[RA][0] = sx(0x0020d83c);
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                     call_ptr(c, 0x002706f0, 0x0020d83c)?;
                     c.g[RA][0] = sx(0x0020d844);
@@ -1595,6 +1618,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[A0][0] = 0x234;
                     c.g[A2][0] = 0x100;
                     c.g[RA][0] = sx(0x0020d8c4);
+                    c.release_object(c.g[V0][0] as u32);
                     c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x48));
                     call_ptr(c, 0x00317d70, 0x0020d8c4)?;
                     c.g[A1][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x10));
@@ -1692,6 +1716,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                     c.g[RA][0] = sx(0x0020d964);
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                     call_ptr(c, 0x002706f0, 0x0020d964)?;
                     c.g[V0][0] = 0x3;
@@ -1736,6 +1761,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
                     c.g[RA][0] = sx(0x0020d9e8);
+                    c.release_object(c.g[V1][0] as u32);
                     c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc));
                     call_ptr(c, 0x00128a10, 0x0020d9e8)?;
                     c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
@@ -1755,6 +1781,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[A1][0] = 0x1;
                     c.g[A2][0] = 0x2;
                     c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
+                    c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
                     c.g[A3][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x40));
                     c.g[RA][0] = sx(0x0020da34);
@@ -1763,6 +1790,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                     c.g[A1][0] = 0x1;
                     c.g[V0][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
+                    c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
                     c.g[A2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x40));
                     c.g[RA][0] = sx(0x0020da50);
@@ -1791,6 +1819,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x28f0));
                     c.g[V1][0] = c.lw(c.g[V0][0] as u32);
                     c.g[A1][0] = 0x3;
+                    c.release_object(c.g[T0][0] as u32);
                     c.g[A3][0] = c.lw((c.g[T0][0] as u32).wrapping_add(0xc));
                     c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
                     c.sw((c.g[GP][0] as u32).wrapping_sub(0x9f4), c.g[A1][0]);
@@ -1822,6 +1851,7 @@ fn ov_screen_yn_dialog_on_widget_action_resume(c: &mut Cpu) {
                     c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
                     c.g[A3][0] = 0u64;
                     c.g[RA][0] = sx(0x0020dae0);
+                    c.release_object(c.g[V0][0] as u32);
                     c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x48));
                     call_ptr(c, 0x00317d70, 0x0020dae0)?;
                     c.g[A2][0] = c.lbu((c.g[S1][0] as u32).wrapping_add(0x14));

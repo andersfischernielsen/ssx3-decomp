@@ -206,6 +206,8 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu) {
         frame.save(c, S3, 0x40);
         frame.save_ra(c, 0x20);
         c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x84)).lw(c);
+        // The game module is typed state: this reads it from its block.
+        c.release_object(c.g[A0][0] as u32);
         c.g[S2][0] = Addr((c.g[A0][0] as u32).wrapping_add(0x78)).lw(c);
         c.g[V0][0] = Addr((c.g[S2][0] as u32).wrapping_add(0x1c8)).lw(c);
         let not_waiting = c.g[V0][0] == 0;
@@ -252,6 +254,7 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu) {
                     c.cycles += 19;
                     c.g[A1][0] = Addr(gp.wrapping_sub(0x848)).lw(c);
                     c.g[V0][0] = Addr((c.g[A1][0] as u32).wrapping_add(0x84)).lw(c);
+                    c.release_object(c.g[V0][0] as u32);
                     c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0xc)).lw(c);
                     c.g[A2][0] = Addr((c.g[V1][0] as u32).wrapping_add(0x40)).lw(c);
                     c.g[A1][0] = Addr((c.g[A2][0] as u32).wrapping_add(0x18)).lw(c);

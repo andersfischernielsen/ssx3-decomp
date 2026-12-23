@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -105,7 +106,6 @@ const LIT_RESET_BACK: u32 = 0x5d84;
 /// `+0x78` the player count.
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
-const GAME_RACE: u32 = 0xc;
 const RACE_PLAYERS: u32 = 0x78;
 /// `gp - 0x854`: the background manager.
 const BACKGROUND_MANAGER: u32 = GP_BASE - 0x854;
@@ -432,7 +432,7 @@ fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
     // Wider eye offsets with two or more players.
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let players = c.lw(race.wrapping_add(RACE_PLAYERS)) as i32;
     let multi = players >= 2;
     let h = if multi {
@@ -871,6 +871,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{Rng, DATA, GAME_GP};
+
+    const GAME_RACE: u32 = 0xc;
 
     const SEEDS: u32 = 96;
     /// This module's gate word and magic (the real bodies run when the gate is off).

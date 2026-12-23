@@ -1875,6 +1875,8 @@ fn world_sound_unlink_emitter_resume(c: &mut Cpu) {
                     c.lwc1(4, (c.g[SP][0] as u32).wrapping_add(0x18));
                     c.g[AT][0] = 0x3f800000;
                     c.mtc1(1, 0);
+                    // The game module is typed state: this reads it from its block.
+                    c.release_object(c.g[V0][0] as u32);
                     c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x20));
                     c.swc1(6, (c.g[SP][0] as u32).wrapping_add(0x20));
                     c.swc1(5, (c.g[SP][0] as u32).wrapping_add(0x24));
@@ -2168,6 +2170,8 @@ pub(crate) fn unlink_emitter_body(c: &mut Cpu) -> Flow {
     c.lwc1(4, sp(c).wrapping_add(0x18));
     c.g[AT][0] = 0x3f80_0000;
     c.mtc1(AT, 0);
+    // The game module is typed state: this reads it from its block.
+    c.release_object(c.g[V0][0] as u32);
     c.g[S0][0] = oc1052_at(c, V0, 0x20).lw(c);
     c.swc1(6, sp(c).wrapping_add(0x20));
     c.swc1(5, sp(c).wrapping_add(0x24));

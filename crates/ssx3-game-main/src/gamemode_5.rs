@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,7 +76,6 @@ const PLACE_TABLE: u32 = 0x0053_6730;
 
 /// The world -> game -> race chain offsets.
 const WORLD_GAME: u32 = 0x84;
-const GAME_RACE: u32 = 0x0c;
 /// Race fields: rider pointers, the player array pointer and the last rider index.
 const RACE_RIDERS: u32 = 0x28;
 const RACE_PLAYERS: u32 = 0x40;
@@ -158,7 +158,7 @@ fn gm_ptr(c: &mut Cpu) -> u32 {
 fn race_ptr(c: &mut Cpu) -> u32 {
     let world = read_gp32(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    rd32(c, game.wrapping_add(GAME_RACE))
+    c.read_object::<GameModule, _>(game, |g| g.ai)
 }
 
 /// `GetRider(idx)->mMetrix`, with `idx_off = idx * 4`.
@@ -494,7 +494,7 @@ pub fn gm_handler0_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     };
     let world = read_gp32(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let player0 = rd32(c, race.wrapping_add(RACE_PLAYERS));
     let factor_rider = rd32(c, player0.wrapping_add(PLAYER_RIDER));
     c.sw(factor_rider.wrapping_add(RIDER_LOSS_FACTOR), bits as u64);
@@ -788,6 +788,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const GAME_RACE: u32 = 0x0c;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x34b0;

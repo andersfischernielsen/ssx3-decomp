@@ -114,6 +114,8 @@ pub fn game_state_finish_update(c: &mut Cpu) {
                             c.cycles += 6;
                             c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                             c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
+                            // The game module is typed state: this reads it from its block.
+                            c.release_object(c.g[V1][0] as u32);
                             c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x28));
                             c.g[A0][0] = c.lw(c.g[A0][0] as u32);
                             let t = c.g[A0][0] == 0u64;
@@ -144,6 +146,7 @@ pub fn game_state_finish_update(c: &mut Cpu) {
                                 c.g[A0][0] = 0x480000;
                                 c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x3ff0));
                                 c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
+                                c.release_object(c.g[V0][0] as u32);
                                 c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x48));
                                 c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x18));
                                 call_ptr(c, 0x00317670, 0x00233d7c)?; // call_indirect
@@ -235,6 +238,7 @@ pub fn game_state_finish_update(c: &mut Cpu) {
                                     c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x66a8));
                                     c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
                                     c.g[S5][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc0));
+                                    c.release_object(c.g[V0][0] as u32);
                                     c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0xc));
                                     let t = c.g[A0][0] != 0u64;
                                     c.g[S1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x7c));
@@ -428,6 +432,7 @@ pub fn game_state_finish_update(c: &mut Cpu) {
                                 c.g[A0][0] = 0x480000;
                                 c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x3ff0));
                                 c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x84));
+                                c.release_object(c.g[V0][0] as u32);
                                 c.g[S0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x48));
                                 c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x18));
                                 call_ptr(c, 0x00317670, 0x00233f60)?; // call_indirect
@@ -456,6 +461,7 @@ pub fn game_state_finish_update(c: &mut Cpu) {
                             c.g[V0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
                             c.g[A1][0] = 0x4;
                             c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x84));
+                            c.release_object(c.g[V1][0] as u32);
                             c.g[A0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x94));
                             call_ptr(c, 0x001f36d8, 0x00233fa4)?; // call_indirect
                             c.g[V0][0] = 0x2;

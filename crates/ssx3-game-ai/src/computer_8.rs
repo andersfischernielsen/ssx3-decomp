@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -168,9 +169,9 @@ const SLOT_BUSY: u32 = 8;
 const REC_SIZE: u32 = 0x24;
 const REC_DIST: u32 = 0x8;
 const REC_HEADING: u32 = 0xc;
-/// The AI manager: the rider list holder; its array; the riders inside the array.
+/// The AI manager: the rider list holder (the `GameModule`; its `ai` is the array); the riders
+/// inside the array.
 const AIM_HOLDER: u32 = 0x84;
-const HOLDER_ARRAY: u32 = 0xc;
 const ARRAY_RIDERS: u32 = 0x28;
 /// The pad: the control flags (the steering field is six bits at bit 20) and the second word
 /// (the low six bits are the speed request).
@@ -412,7 +413,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         let target = rd32(c, at(this, AI_TARGET));
         let model = rd32(c, at(this, AI_RIDER));
         let holder = rd32(c, at(ai, AIM_HOLDER));
-        let array = rd32(c, at(holder, HOLDER_ARRAY));
+        let array = c.read_object::<GameModule, _>(holder, |g| g.ai);
         let record = at(model, target.wrapping_mul(REC_SIZE));
         let diff = rdf(c, at(record, REC_HEADING)) - rdf(c, at(model, R_HEADING));
 
@@ -712,6 +713,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
+
+    const HOLDER_ARRAY: u32 = 0xc;
 
     /// The gate word of this unit's fakes (the real bodies run when it is off) and the call
     /// counters of the fakes.

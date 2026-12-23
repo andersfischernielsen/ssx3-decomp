@@ -37,7 +37,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,12 +89,9 @@ const AUDIO_PLAY_GRAB_TRICK_SOUND: u32 = 0x0029_a530;
 /// The world slot (`gp - 0x848`) and the game comm slot (`gp - 0x204`).
 const GP_WORLD: u32 = 0x848;
 const GP_GAME_COMM: u32 = 0x204;
-/// The world: the BE library handle (`+0x78`) and the session (`+0x84`); the session: its state
-/// (`+0x214`) and its replay (`+0x28`).
+/// The world: the BE library handle (`+0x78`) and the session (`+0x84`, the `GameModule`).
 const WORLD_BE: u32 = 0x78;
 const WORLD_SESSION: u32 = 0x84;
-const SESSION_STATE: u32 = 0x214;
-const SESSION_REPLAY: u32 = 0x28;
 /// The race-active flag and the race mode byte.
 const RACE_ACTIVE: u32 = 0x0053_4b30;
 const RACE_MODE: u32 = 0x0053_5c12;
@@ -302,7 +299,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
         }
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let session = rd32(c, world + WORLD_SESSION);
-        if rd32(c, session + SESSION_STATE) != state {
+        if c.read_object::<GameModule, _>(session, |g| g.current_state_id) as u32 != state {
             return Ok(());
         }
     }
@@ -323,14 +320,14 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
         // Time is up: stop the replay, countdown done.
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let session = rd32(c, world + WORLD_SESSION);
-        let replay = rd32(c, session + SESSION_REPLAY);
+        let replay = c.read_object::<GameModule, _>(session, |g| g.replay);
         gcall(c, REPLAY_STOP_RECORDING, [replay])?;
         c.object::<Ai>(this).end_of_race_timer = -1;
     }
     // Send the sync check every second unless the replay is busy (states 1-9).
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
     let session = rd32(c, world + WORLD_SESSION);
-    let replay = rd32(c, session + SESSION_REPLAY);
+    let replay = c.read_object::<GameModule, _>(session, |g| g.replay);
     let replay_state = rd32(c, replay) as i32;
     if replay_state != 0 && replay_state < 10 {
         return Ok(());
@@ -779,6 +776,9 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use ssx3_ee_rt::cpu::sx;
+
+    const SESSION_STATE: u32 = 0x214;
+    const SESSION_REPLAY: u32 = 0x28;
 
     const SEEDS_LIMIT: u32 = 600;
     const SEEDS_TRICK: u32 = 1200;

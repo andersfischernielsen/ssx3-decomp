@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,7 +63,6 @@ const EMITTER_FIRST_ENTRY: u32 = 0x10;
 const ENTRY_HAS_EMITTER: u32 = 0x04;
 const HASH_CELL_POINTER: u32 = 0x10;
 const HASH_REGION_COUNT: u32 = 0xa0;
-const GAME_MODULE_HASH: u32 = 0x20;
 const KEY_OUT: u32 = 0x40;
 const AABB_BOX: u32 = 0x20;
 const SPATIAL_HASH_LEVEL: u32 = 2;
@@ -205,7 +205,7 @@ pub fn world_sound_unlink_emitter(c: &mut Cpu, self_: u64, e: u64) -> R<()> {
             [la0, la1, la2, la3],
             None,
         )?;
-        let hash = rd32(c, (module as u32).wrapping_add(GAME_MODULE_HASH));
+        let hash = c.read_object::<GameModule, _>(module as u32, |g| g.nash);
 
         // Copy the bounds out of the legacy scratch into the AABB at sp+0x20 (eight words;
         // the two padding words are 1.0f as the old FPU constant).

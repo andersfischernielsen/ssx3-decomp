@@ -14,6 +14,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 /// `void RunList_Seek(RunList* list, void* position)`.
 const RUN_LIST_SEEK: u32 = 0x0026_d4d8;
@@ -64,7 +65,6 @@ const FINISH_FRAME: u32 = 0x20;
 /// that calls a waiting instant replay off.
 const GAME_MODULE_BELOW_GP: u32 = 0x848;
 const MODULE_WORLD: u32 = 0x84;
-const WORLD_RACE: u32 = 0xc;
 const RACE_NO_REPLAY: u32 = 0x7c;
 
 /// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an
@@ -159,7 +159,7 @@ fn cancel_instant_replay(c: &mut Cpu, replay: Addr) {
     let module = Addr((c.g[GP][0] as u32).wrapping_sub(GAME_MODULE_BELOW_GP)).read_u32(c);
     let world = Addr(module).off(MODULE_WORLD).read_u32(c);
     c.g[V0][0] = sx(world);
-    let race = Addr(world).off(WORLD_RACE).read_u32(c);
+    let race = c.read_object::<GameModule, _>(world, |g| g.ai);
     if Addr(race).off(RACE_NO_REPLAY).read_u32(c) == 1 {
         replay.off(R_INSTANT_PENDING).write_u32(c, 0);
     }
@@ -250,6 +250,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
+
+    const WORLD_RACE: u32 = 0xc;
 
     const SEEDS: u32 = 600;
     /// The fakes' gate, their call counter, the call index one unwinds at (all ones: none), what
