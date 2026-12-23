@@ -37,10 +37,10 @@ use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle::{bump_cell_counter, remove_from_cell};
 use crate::ps2f::VuF32;
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -1663,8 +1663,10 @@ mod tests {
                 let sign = if (seed >> ax) & 1 == 0 { 1.0f32 } else { -1.0 };
                 let centre = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
                 let half = 0.5 + f32::from_bits(r.f32(span * 0.1)).abs();
-                c.bus.write32(U_THIS + 0x30 + 4 * ax, (centre - half).to_bits());
-                c.bus.write32(U_THIS + 0x40 + 4 * ax, (centre + half).to_bits());
+                c.bus
+                    .write32(U_THIS + 0x30 + 4 * ax, (centre - half).to_bits());
+                c.bus
+                    .write32(U_THIS + 0x40 + 4 * ax, (centre + half).to_bits());
             }
             c.bus.write32(U_CELL + 0xa0, r.next_u32());
             for root in 0..8u32 {

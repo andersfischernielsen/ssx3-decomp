@@ -41,10 +41,10 @@ use crate::abi::{arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{vu0_scratch, FpuF32, Vec4};
-use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
 
 type R<T> = Result<T, Unwound>;
 
@@ -632,11 +632,7 @@ fn octant_root(cell: u32, key: Key) -> u32 {
 }
 
 /// Lend the key to one register-level call: a `with_frame` cell that this code fills.
-fn lend_key(
-    c: &mut Cpu,
-    key: Key,
-    f: impl FnOnce(&mut Cpu, u32) -> R<u64>,
-) -> R<u64> {
+fn lend_key(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<u64>) -> R<u64> {
     with_frame(c, 0x10, |c, cell| {
         c.sw(cell, key.level as u32 as u64);
         c.sw(cell.wrapping_add(4), key.x as u32 as u64);
@@ -2693,7 +2689,11 @@ mod tests {
         let sel = seed % 2;
         let index = 1 + seed % 3;
         let idx = (seed / 2) % 4;
-        put32(c, RAIL_TABLES + 4 * sel, if seed % 11 == 0 { 0 } else { RAIL_REFTAB });
+        put32(
+            c,
+            RAIL_TABLES + 4 * sel,
+            if seed % 11 == 0 { 0 } else { RAIL_REFTAB },
+        );
         put32(c, RAIL_REFTAB + 0x44, RAIL_ENTRIES);
         let entry = if seed % 7 == 6 {
             0
@@ -2715,10 +2715,18 @@ mod tests {
             put32(
                 c,
                 node + 0x64,
-                if k < 3 { RAIL_NODES + 0x100 * (k + 1) } else { RAIL_NODES },
+                if k < 3 {
+                    RAIL_NODES + 0x100 * (k + 1)
+                } else {
+                    RAIL_NODES
+                },
             );
             for ax in 0..3u32 {
-                let sign = if (seed >> (ax + k)) & 1 == 0 { 1.0f32 } else { -1.0 };
+                let sign = if (seed >> (ax + k)) & 1 == 0 {
+                    1.0f32
+                } else {
+                    -1.0
+                };
                 let centre = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
                 let half = 0.5 + f32::from_bits(r.f32(span * 0.1)).abs();
                 put32(c, node + 0x6c + 4 * ax, (centre - half).to_bits());

@@ -3283,7 +3283,11 @@ mod tests {
         let other_bank = (r.next_u32() & !7) | 8;
         put32(c, C_TABLE + TTP_TYPE, 1);
         put32(c, C_TABLE + TTP_DATA, C_OBJ_A);
-        put32(c, C_OBJ_A + RANDOM_BANK, if seed % 2 == 0 { 5 } else { 0x8000_0005 });
+        put32(
+            c,
+            C_OBJ_A + RANDOM_BANK,
+            if seed % 2 == 0 { 5 } else { 0x8000_0005 },
+        );
         put32(c, C_TABLE + 8 + TTP_TYPE, 1);
         put32(c, C_TABLE + 8 + TTP_DATA, C_OBJ_B);
         put32(c, C_OBJ_B + RANDOM_BANK, other_bank);
@@ -3303,7 +3307,11 @@ mod tests {
         put32(c, C_APP_OBJ + 0x118, C_P1);
         put32(c, C_P1, C_P2);
         put32(c, C_P2 + 0x1d8, C_RAND_OBJ);
-        put64(c, C_APP, sx(C_APP_OBJ) as u64 | ((r.next_u32() as u64) << 32));
+        put64(
+            c,
+            C_APP,
+            sx(C_APP_OBJ) as u64 | ((r.next_u32() as u64) << 32),
+        );
         let pick = [50u32, 150, 250, 500][seed as usize % 4];
         put64(c, C_RAND, pick as u64 | ((r.next_u32() as u64) << 32));
         put64(c, C_PASAY, rand64(r));
@@ -3467,12 +3475,19 @@ mod tests {
                 put32(c, C_HDR + 4, count);
                 let mut at = C_HDR + 8 + 4 * offset;
                 for i in 0..count {
-                    let ty = if seed % 13 == 12 && i == 1 { 7 } else { (seed + i) % 4 };
+                    let ty = if seed % 13 == 12 && i == 1 {
+                        7
+                    } else {
+                        (seed + i) % 4
+                    };
                     put32(c, at, ty);
                     // Ids: distinct residues mod 8, some with the high bit set.
                     let id = (i + 1) | if (seed + i) % 3 == 0 { 0x8000_0000 } else { 0 };
                     put32(c, at + 4, id);
-                    at += [0x1c_u32, 0x30, 0x30, 0x18].get(ty as usize).copied().unwrap_or(0);
+                    at += [0x1c_u32, 0x30, 0x30, 0x18]
+                        .get(ty as usize)
+                        .copied()
+                        .unwrap_or(0);
                 }
                 // Flag answers per id residue: which of 1..4 is flagged.
                 let flagged = seed / 3 % 6; // 0..3: that residue flagged; 4: none; 5: odd answer

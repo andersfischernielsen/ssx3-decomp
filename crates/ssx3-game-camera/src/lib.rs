@@ -23,10 +23,10 @@ pub mod camera_base;
 pub mod camera_dispatch;
 pub mod camera_fields;
 pub mod camera_shake;
-pub mod chase_post;
 pub mod cameraalgolist;
 pub mod cameraalgorithms;
 pub mod cameracontroller;
+pub mod chase_post;
 
 pub mod cameratriggerfactory;
 pub mod cameratriggerfactory_10;
