@@ -32,6 +32,7 @@ use crate::call::{call_ptr, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -145,6 +146,7 @@ const WLM_CACHE_COUNT: u32 = 32;
 const GP_WORLD: u32 = 0x848;
 const GP_PAINTER_ARG: u32 = 0x24a8;
 const WORLD_PAINTER: u32 = 0x84;
+#[cfg(test)]
 const PAINTER_QUERY_ROOT: u32 = 0x10;
 const QUERY_OBJECT: u32 = 0x08;
 
@@ -350,7 +352,7 @@ pub fn world_light_man_ctor(c: &mut Cpu, this_full: u64, p_nash: u32) -> R<u64> 
     let world = c.lw(gp.wrapping_sub(GP_WORLD)) as u32;
     let a1 = sx(gp.wrapping_add(GP_PAINTER_ARG));
     let painter = c.lw(world.wrapping_add(WORLD_PAINTER)) as u32;
-    let a2 = c.lw(painter.wrapping_add(PAINTER_QUERY_ROOT));
+    let a2 = sx(c.read_object::<GameModule, _>(painter, |g| g.world));
     let a0 = c.lw((a2 as u32).wrapping_add(QUERY_OBJECT));
     let v0 = call_full(c, WORLD_PAINTER_GET_QUERY, [a0, a1, a2, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(WLM_QUERY_PTR), v0);

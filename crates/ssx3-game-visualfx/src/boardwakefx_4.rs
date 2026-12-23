@@ -25,6 +25,7 @@ use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -165,7 +166,6 @@ const SLOT_FADE_DRAW: u32 = 0x10;
 const FRAME_CLOCK_DENOM: u32 = 0x10;
 /// World -> rider manager -> race -> active rider.
 const WORLD_RIDER_MANAGER: u32 = 0x84;
-const RIDER_MANAGER_RACE: u32 = 0x84;
 const RACE_ACTIVE_RIDER: u32 = 0x14;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -519,7 +519,7 @@ pub fn transition_man_render(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let world = lw_ext(c, gp_at(gp, GP_WORLD));
     let wm = lw_ext(c, (world as u32).wrapping_add(WORLD_RIDER_MANAGER));
-    let race = lw_ext(c, (wm as u32).wrapping_add(RIDER_MANAGER_RACE));
+    let race = sx(c.read_object::<GameModule, _>(wm as u32, |g| g.view_man));
     let active_rider = lw_ext(c, (race as u32).wrapping_add(RACE_ACTIVE_RIDER));
     let rider = lw_ext(c, this.wrapping_add(TM_RIDER));
     if rider != active_rider {

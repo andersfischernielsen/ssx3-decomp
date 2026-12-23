@@ -49,6 +49,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -117,6 +118,7 @@ const RENDERER_GET_VIEW: u32 = 0x118;
 const RENDER_STATE_BYTES: u32 = 0x14;
 const RENDER_STATE_TEMPLATE: u32 = 0x0050_1420;
 const VIEW_ORIGIN: u32 = 0x004f_f130;
+#[cfg(test)]
 const RIDER_COLOUR: u32 = 0x80;
 const SNOW_RENDER_FRAME: u32 = 0xf0;
 const BOX_LOOP_HEAD_RENDER: u32 = 0x002e_6248;
@@ -197,7 +199,7 @@ pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let app = c.lw(gp.wrapping_sub(GP_APP)) as u32;
         let game = c.lw(app.wrapping_add(0x84)) as u32;
-        let weather = c.lw(game.wrapping_add(0x84)) as u32;
+        let weather = c.read_object::<GameModule, _>(game, |g| g.view_man);
         let views = c.lw(weather.wrapping_add(0x10));
         let mut view: u32 = 0;
         let mut rec_ptr = base;
@@ -246,7 +248,7 @@ pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
                 let gp_now = c.g[GP][0] as u32;
                 let app_now = c.lw(gp_now.wrapping_sub(GP_APP)) as u32;
                 let game_now = c.lw(app_now.wrapping_add(0x84)) as u32;
-                let weather_now = c.lw(game_now.wrapping_add(0x84)) as u32;
+                let weather_now = c.read_object::<GameModule, _>(game_now, |g| g.view_man);
                 let count = c.lw(weather_now.wrapping_add(0x10));
                 let override_next = c.lw(gp_now.wrapping_add(GP_WEATHER_OVERRIDE));
                 let more = (sx(view) as u64) < count;
@@ -303,7 +305,7 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         // The current rider k and its movement since the last frame.
         let world = c.lw(gp.wrapping_sub(GP_WORLD_APP)) as u32;
         let game = c.lw(world.wrapping_add(0x84)) as u32;
-        let manager = c.lw(game.wrapping_add(0x84)) as u32;
+        let manager = c.read_object::<GameModule, _>(game, |g| g.view_man);
         let k_full = c.lw(manager.wrapping_add(0x14));
         let k = k_full as u32;
         let rider_list = sx(manager.wrapping_add(k.wrapping_shl(2))) as u32;
@@ -312,7 +314,9 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         let t0 = base;
         let t10 = base.wrapping_add(0x10);
         let t20 = base.wrapping_add(0x20);
-        let pos = c.bus.read128(rider.wrapping_add(0x20));
+        // The view camera's eye (`GameCamera.eye`).
+        let eye = c.read_object::<GameCamera, _>(rider, |g| g.eye);
+        let pos = eye.iter().rev().fold(0u128, |a, &w| a << 32 | w as u128);
         c.bus.write128(t0, pos);
         c.lqc2(3, t0);
         c.lqc2(4, last.wrapping_add(0x40));
@@ -377,16 +381,17 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         let gp_now = c.g[GP][0] as u32;
         let world2 = c.lw(gp_now.wrapping_sub(GP_WORLD_APP)) as u32;
         let game2 = c.lw(world2.wrapping_add(0x84)) as u32;
-        let manager2 = c.lw(game2.wrapping_add(0x84)) as u32;
+        let manager2 = c.read_object::<GameModule, _>(game2, |g| g.view_man);
         let k2 = c.lw(manager2.wrapping_add(0x14)) as u32;
         let rider2_ptr = manager2.wrapping_add(k2.wrapping_shl(2));
         let rider2 = c.lw(rider2_ptr.wrapping_add(4)) as u32;
-        let colour = rider2.wrapping_add(RIDER_COLOUR);
+        // The view camera's direction (`GameCamera.direction`).
+        let colour = c.read_object::<GameCamera, _>(rider2, |g| g.direction);
         let scale = FpuF32(c.lw(gp_now.wrapping_sub(GP_TINT_SCALE)) as u32);
         let offset = FpuF32(0xbf00_0000);
-        let tint_r = (FpuF32(rd32(c, colour)) * scale) + offset;
-        let tint_g = (FpuF32(rd32(c, colour.wrapping_add(4))) * scale) + offset;
-        let tint_b = (FpuF32(rd32(c, colour.wrapping_add(8))) * scale) + offset;
+        let tint_r = (FpuF32(colour[0]) * scale) + offset;
+        let tint_g = (FpuF32(colour[1]) * scale) + offset;
+        let tint_b = (FpuF32(colour[2]) * scale) + offset;
 
         // The twelve snow boxes.
         let slots_base = this.wrapping_add(SNOW_FALL_BOXES);

@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,6 +87,8 @@ const GFX_SET_ROT_FN: u32 = 0x114;
 const WORLD_CAMERA: u32 = 0x84;
 const CAMERA_CURRENT: u32 = 0x14;
 const CAMERA_VIEWS: u32 = 0x04;
+#[cfg(all(test, feature = "ee-reference"))]
+const GAME_VIEW_MAN: u32 = 0x84;
 const CAMERA_MATS: u32 = 0x18;
 const VIEW_ROTATION: u32 = 0x40;
 
@@ -123,7 +126,9 @@ const PAIR_NODE: u32 = 0x14;
 const PAIR_NODE_POSITION: u32 = 0x40;
 
 /// Rider chain `world+0x84 -> +0xc -> +0x28 -> +0x6c0`, and its `getPos` slot.
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_AI: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDER: u32 = 0x28;
 const RIDER_AVATAR: u32 = 0x6c0;
 const AVATAR_GET_POS_DELTA: u32 = 0x28;
@@ -199,7 +204,7 @@ pub fn vfx_avalanche_render(c: &mut Cpu) -> R<()> {
     let gfx = c.lw(gp.wrapping_add(GP_AVALANCHE_GRMAN)) as u32;
     let cams = c.lw(world.wrapping_add(WORLD_CAMERA)) as u32;
     let top = c.lw(gfx.wrapping_add(GFX_STATE_TOP)) as u32;
-    let cam = c.lw(cams.wrapping_add(WORLD_CAMERA)) as u32;
+    let cam = c.read_object::<GameModule, _>(cams, |g| g.view_man);
     let cur = c.lw(cam.wrapping_add(CAMERA_CURRENT)) as u32;
     let view = c.lw(cam
         .wrapping_add(CAMERA_VIEWS)
@@ -222,7 +227,7 @@ pub fn vfx_avalanche_render(c: &mut Cpu) -> R<()> {
     let vt = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
     let world_now = c.lw(gp.wrapping_sub(GP_AVALANCHE_WORLD)) as u32;
     let cams_now = c.lw(world_now.wrapping_add(WORLD_CAMERA)) as u32;
-    let cam_now = c.lw(cams_now.wrapping_add(WORLD_CAMERA)) as u32;
+    let cam_now = c.read_object::<GameModule, _>(cams_now, |g| g.view_man);
     let cur_now = c.lw(cam_now.wrapping_add(CAMERA_CURRENT)) as u32;
     let matrix = cam_now
         .wrapping_add(CAMERA_MATS)
@@ -595,8 +600,8 @@ pub fn avalanche_render_active(c: &mut Cpu, this_full: u64) -> R<()> {
             // Rider position through `avatar->getPos()`.
             let world = c.lw(gp.wrapping_sub(GP_AVALANCHE_WORLD)) as u32;
             let game = c.lw(world.wrapping_add(WORLD_CAMERA)) as u32;
-            let ai = c.lw(game.wrapping_add(GAME_AI)) as u32;
-            let rider = c.lw(ai.wrapping_add(AI_RIDER)) as u32;
+            let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+            let rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
             let avatar = rider.wrapping_add(RIDER_AVATAR);
             let vt = c.lw(avatar) as u32;
             let delta = c.lh(vt.wrapping_add(AVATAR_GET_POS_DELTA));
@@ -1066,7 +1071,7 @@ mod tests {
             put32(c, GAME_GP.wrapping_sub(GP_AVALANCHE_WORLD), world);
             put32(c, GAME_GP + GP_AVALANCHE_GRMAN, gfx);
             put32(c, world + WORLD_CAMERA, cams);
-            put32(c, cams + WORLD_CAMERA, cam);
+            put32(c, cams + GAME_VIEW_MAN, cam);
             let cur = r.next_u32() % 3;
             put32(c, cam + CAMERA_CURRENT, cur);
             put32(c, cam + CAMERA_VIEWS + 4 * cur, view);

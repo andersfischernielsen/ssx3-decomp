@@ -43,6 +43,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,7 +71,9 @@ const INSTANCE_NEXT: u32 = 0x2e4;
 /// Danger-manager chain read through `gp - 0x848`.
 const GP_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_VIEW_MAN: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const VIEW_MAN_DANGER: u32 = 0xa8;
 const DANGER_AVALANCHES: u32 = 0x708;
 
@@ -246,8 +249,8 @@ pub fn avalanche_stop(c: &mut Cpu, this: u32) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let view_man = rd32(c, game.wrapping_add(GAME_VIEW_MAN));
-    let danger = rd32(c, view_man.wrapping_add(VIEW_MAN_DANGER));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let danger = c.read_object::<Ai, _>(ai, |a| a.danger_man);
     let count = rd32(c, danger.wrapping_add(DANGER_AVALANCHES));
     let next = count.wrapping_sub(1);
     if count != 0 {
