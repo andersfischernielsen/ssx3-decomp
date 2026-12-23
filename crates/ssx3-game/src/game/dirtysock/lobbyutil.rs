@@ -542,9 +542,6 @@ pub fn ds_timeinsecs(c: &mut Cpu) {
     ret(c);
 }
 
-// ---------------------------------------------------------------------------
-// ds_timetosecs
-
 // Small lobby allocators and event forwarding.
 
 #[cfg(test)]

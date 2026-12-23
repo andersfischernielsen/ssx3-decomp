@@ -35,7 +35,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::buddyapi_4::{answer_at, Request};
+use crate::buddyapi_4::{answer_at, Request, ANSWER};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::tags::write_text;
@@ -82,11 +82,10 @@ const NET_CONN_HANDLE_GP: u32 = 0x1ab4;
 const NET_CONN_NEXT_IDLE_GP: u32 = 0x1abc;
 
 /// The connection module, and what its requests have in common: the flag for an answer in the
-/// caller's memory, the length for a text, and where the answers are in the frame.
+/// caller's memory, the length for a text, and where the address is in the frame.
 const NET_CONN: &[u8; 4] = b"netw";
 const ANSWERS_TO: u64 = 5;
 const TEXT: u64 = u64::MAX;
-const ANSWER: u32 = 0x20;
 const ADDRESS_ANSWER: u32 = 0x24;
 
 /// The text of the adapter's address, empty until it is known.
@@ -525,8 +524,8 @@ pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
 // --- ds_timetosecs. ----------------------------------------------------------------------------
 
 /// `time_t ds_timetosecs(struct tm* t)` (0x3eb090): the seconds since 1970 of a date and time, or
-/// 0 for one that does not exist. For a date after 2038-01-19 03:14:07 the original added its two
-/// bounds up past 32 bits and never ended.
+/// 0 for one that does not exist. For a date before 1970 or after 2038-01-19 03:14:07 the original
+/// never ended.
 pub fn ds_timetosecs(c: &mut Cpu, time: u32) -> u32 {
     let [mut low, mut high] = [0, u32::MAX];
     while low <= high {

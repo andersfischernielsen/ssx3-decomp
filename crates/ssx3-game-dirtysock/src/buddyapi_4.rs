@@ -317,6 +317,9 @@ fn find_client(c: &mut Cpu, module: u64, function: u64) -> Option<(u64, u64)> {
 
 // --- Requests that wait for their answer. ------------------------------------------------------
 
+/// Where most senders keep the answer in their frame.
+pub(crate) const ANSWER: u32 = 0x20;
+
 /// A request to a module on the I/O processor. The sender waits until it completes. Its frame
 /// holds the request record and the two stack words of `DirtyRpc_Call`.
 pub(crate) struct Request {

@@ -34,7 +34,7 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::debug_print;
-use crate::buddyapi_4::Request;
+use crate::buddyapi_4::{Request, ANSWER};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::write_text;
@@ -241,7 +241,6 @@ pub fn proto_ping_destroy(c: &mut Cpu, ping: u64) -> R<u64> {
 /// `int ProtoPingRequest(ProtoPing* ping, int address, const void* data, int size)` (0x3e7450):
 /// ping `address` with this data; returns the sequence number that the reply will have.
 pub fn proto_ping_request(c: &mut Cpu, ping: u32, address: u64, data: u64, size: u64) -> R<u64> {
-    const ANSWER: u32 = 0x20;
     request_frame(c, 0x80, |c, sp| {
         let handle = c.lw(ping.wrapping_add(PING_HANDLE));
         let args = [1, handle, address, data, size, 0, 0];

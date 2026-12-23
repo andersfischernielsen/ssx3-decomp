@@ -36,7 +36,7 @@
 //! none (the RPC/libc calls are guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::buddyapi_4::Request;
+use crate::buddyapi_4::{Request, ANSWER};
 use crate::buddyapi_5::received;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
@@ -92,12 +92,10 @@ const CODE_DEST: u32 = 0x6465_7374;
 const CODE_STAT: u32 = 0x7374_6174;
 const CODE_SEND: u32 = 0x7365_6e64;
 
-/// The modules on the I/O processor, the length argument for a text, and where the answer to a
-/// request is in the frame.
+/// The modules on the I/O processor, and the length argument for a text.
 const GAME_LINK: &[u8; 4] = b"gmlk";
 const GAME_UTIL: &[u8; 4] = b"gmut";
 const TEXT: u64 = u64::MAX;
-const ANSWER: u32 = 0x20;
 
 const ADVERT_FORMAT: u32 = 0x004a_4860;
 const EMPTY_TEXT: u32 = 0x004a_4868;
@@ -459,6 +457,7 @@ pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, size: u32, max: u64)
                 if whole {
                     taken = copy_packet(c, link, read, buf, size)?;
                 }
+                // The whole packet is passed over, also when only its start was copied.
                 let next = if whole {
                     read.wrapping_add(taken)
                 } else {
