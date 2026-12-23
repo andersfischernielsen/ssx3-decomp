@@ -10,11 +10,12 @@
 //! `call_ptr` by address so the call logs match the old bodies' (same-file typed functions
 //! included).
 //!
+//! `SSXAudioSystem_LoadGruntBank` (0x0029f3f8) is native: the two bank paths (`"%s%s"` over
+//! `data/audio/` and a `GRNT_*.bnk` name picked by the grunt voice) are Rust byte strings; each
+//! `SndBankMan_LoadBank` (0x28bc58) call is lent its own `with_stack` buffer that typed code
+//! filled (the accepted bridge), so no legacy `sprintf` writes guest-stack scratch.
+//!
 //! Held out of `TYPED` (rule 4):
-//! - `SSXAudioSystem_LoadGruntBank` (0x0029f3f8): its 0x90-byte stack frame holds a name buffer
-//!   that legacy `sprintf` (0x417828) fills and that is then passed across calls to
-//!   `SndBankMan_LoadBank` (0x28bc58) (twice, with a second sprintf in between). That private
-//!   guest-stack out-record belongs to register-level callees.
 //! - `CrowdAudio_Load` (0x002a6d78): its 0x8c0-byte stack frame holds an `IniParser` object at
 //!   `sp`: `IniParser_ctor` (0x2a77f8) writes it, typed code reloads `+4` and writes `+8`, and
 //!   the same stack object is passed to `IniParser_FindSection` (0x2a7bf8),
@@ -141,6 +142,72 @@ fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
         c.g[SP][0] = old;
     }
     r
+}
+
+// --- SSXAudioSystem_LoadGruntBank. -------------------------------------------------------------
+
+const GET_SND_LIBRARY: u32 = 0x0028_b1d8;
+const GET_GRUNT_VOICE: u32 = 0x0029_f378;
+const SND_BANK_LOAD_BANK: u32 = 0x0028_bc58;
+
+/// The library object field passed on to `GetGruntVoice` (`+0x28`).
+const LIB_GRUNT_ARG: u32 = 0x28;
+/// The common path prefix (`.rodata` 0x482e88) of every grunt bank.
+const GRUNT_DIR: &[u8] = b"data/audio/";
+/// The bank slots `SndBankMan_LoadBank` is asked for: the voice's grunt bank and the AI bank.
+const GRUNT_SLOT: u32 = 0xe;
+const GRUNT_AI_SLOT: u32 = 0xf;
+const GRUNT_AI_FILE: &[u8] = b"GRNT_AI.bnk";
+
+/// The grunt bank file of a voice (`GetGruntVoice`'s result, compared unsigned over all 64
+/// bits): the ten `.rodata` names (0x482e98..) through the jump table at 0x482f60, and
+/// `GRNT_none.bnk` (0x482f38) for every other value.
+fn grunt_bank_file(voice: u64) -> &'static [u8] {
+    match voice {
+        0 => b"GRNT_mob.bnk",
+        1 => b"GRNT_kao.bnk",
+        2 => b"GRNT_ari.bnk",
+        3 => b"GRNT_mac.bnk",
+        4 => b"GRNT_zoe.bnk",
+        5 => b"GRNT_grf.bnk",
+        6 => b"GRNT_eli.bnk",
+        7 => b"GRNT_nat.bnk",
+        8 => b"GRNT_psy.bnk",
+        9 => b"GRNT_vig.bnk",
+        _ => b"GRNT_none.bnk",
+    }
+}
+
+/// Load the bank slot `slot` from `GRUNT_DIR + file`: the path is a Rust byte string copied into
+/// a typed-filled buffer lent to the one `SndBankMan_LoadBank(*(*(sys + 0x118)), slot, path, 0)`
+/// call (the holder pointers are read after the text is built, as the old body does).
+fn load_grunt_slot(c: &mut Cpu, sys: u32, slot: u32, file: &[u8]) -> R<()> {
+    let mut path = GRUNT_DIR.to_vec();
+    path.extend_from_slice(file);
+    let size = (path.len() as u32).wrapping_add(0x11).max(0x40);
+    with_stack(c, size, |c, buf| {
+        for (i, b) in path.iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), *b as u64);
+        }
+        c.sb(buf.wrapping_add(path.len() as u32), 0);
+        let holder = rd32(c, sys.wrapping_add(SYS_SOUND_ROOT));
+        let bank_man = rd32(c, holder);
+        let _ = gcall(c, SND_BANK_LOAD_BANK, [bank_man, slot, buf, 0])?;
+        Ok(())
+    })
+}
+
+/// `void SSXAudioSystem_LoadGruntBank(SSXAudioSystem* sys)` (0x29f3f8): load the voice's grunt
+/// bank (`GetGruntVoice(sys, *(lib + 0x28))` picks the file) into bank slot 0xe, then the AI
+/// grunt bank into slot 0xf. `GetSndLibrary` (0x28b1d8) is called with the caller's `a0` still
+/// in place, as the old body leaves it.
+pub fn ssx_audio_system_load_grunt_bank(c: &mut Cpu, sys: u32) -> R<()> {
+    let lib = gcall(c, GET_SND_LIBRARY, [sys])?;
+    let arg1 = rd32(c, lib.wrapping_add(LIB_GRUNT_ARG));
+    let _ = gcall(c, GET_GRUNT_VOICE, [sys, arg1])?;
+    let voice = c.g[V0][0];
+    load_grunt_slot(c, sys, GRUNT_SLOT, grunt_bank_file(voice))?;
+    load_grunt_slot(c, sys, GRUNT_AI_SLOT, GRUNT_AI_FILE)
 }
 
 // --- Speech context mask and track category. ------------------------------------------------
@@ -652,8 +719,19 @@ fn a_crowd_audio_ctor(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_ssx_audio_system_load_grunt_bank(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssx_audio_system_load_grunt_bank(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0029_f3f8,
+        a_ssx_audio_system_load_grunt_bank,
+        "SSXAudioSystem_LoadGruntBank",
+    ),
     (
         0x002a_1bd8,
         a_ssx_audio_system_get_speech_context_mask,
@@ -724,6 +802,9 @@ mod tests {
     const SAMPLE_LIST: u32 = DATA + 0x1d100;
     const HOLDER: u32 = DATA + 0x17900;
     const MUSIC_BASE: u32 = DATA + 0x17a00;
+    const GRUNT_LIB: u32 = DATA + 0x1f000;
+    const BANK_MAN: u32 = DATA + 0x1f100;
+    const LOAD_LOG: u32 = DATA + 0x1f400;
 
     const CFG_PA_ON: u32 = 0x00;
     const CFG_EVENT4: u32 = 0x04;
@@ -751,6 +832,10 @@ mod tests {
     const CFG_MIDI_NEW: u32 = 0x5c;
     const CFG_MASK: u32 = 0x60;
     const CFG_CTX_N: u32 = 0x64;
+    const CFG_GRUNT_LIB: u32 = 0x68;
+    const CFG_GRUNT_VOICE_LO: u32 = 0x6c;
+    const CFG_GRUNT_VOICE_HI: u32 = 0x70;
+    const CFG_LOAD_N: u32 = 0x74;
     const CFG_CTX_LOG: u32 = 0x100;
     const CFG_TIMER_LOG: u32 = 0x300;
 
@@ -783,6 +868,72 @@ mod tests {
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
+    }
+
+    /// The NUL-terminated string at `a` (bounded; fixture strings are short).
+    fn cstr_at(c: &mut Cpu, a: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in 0..0x100u32 {
+            let b = c.bus.read8(a.wrapping_add(i));
+            if b == 0 {
+                break;
+            }
+            out.push(b);
+        }
+        out
+    }
+
+    fn put_str(c: &mut Cpu, at: u32, s: &[u8]) {
+        for (i, b) in s.iter().enumerate() {
+            c.bus.write8(at + i as u32, *b);
+        }
+        c.bus.write8(at + s.len() as u32, 0);
+    }
+
+    fn drop_sprintf(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x0041_7828 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    /// The `.rodata` the old body reads: the jump table at 0x482f60 and the strings.
+    fn write_grunt_rodata(c: &mut Cpu) {
+        put_words(
+            c,
+            0x0048_2f60,
+            &[
+                0x0029_f47c,
+                0x0029_f4ac,
+                0x0029_f524,
+                0x0029_f464,
+                0x0029_f4c4,
+                0x0029_f50c,
+                0x0029_f44c,
+                0x0029_f4f4,
+                0x0029_f494,
+                0x0029_f4dc,
+            ],
+        );
+        put_str(c, 0x004a_36e0, b"%s%s");
+        put_str(c, 0x0048_2e88, b"data/audio/");
+        for (at, name) in [
+            (0x0048_2e98u32, &b"GRNT_eli.bnk"[..]),
+            (0x0048_2ea8, b"GRNT_mac.bnk"),
+            (0x0048_2eb8, b"GRNT_mob.bnk"),
+            (0x0048_2ec8, b"GRNT_psy.bnk"),
+            (0x0048_2ed8, b"GRNT_kao.bnk"),
+            (0x0048_2ee8, b"GRNT_zoe.bnk"),
+            (0x0048_2ef8, b"GRNT_vig.bnk"),
+            (0x0048_2f08, b"GRNT_nat.bnk"),
+            (0x0048_2f18, b"GRNT_grf.bnk"),
+            (0x0048_2f28, b"GRNT_ari.bnk"),
+            (0x0048_2f38, b"GRNT_none.bnk"),
+            (0x0048_2f48, b"GRNT_AI.bnk"),
+        ] {
+            put_str(c, at, name);
+        }
     }
 
     fn answer(c: &mut Cpu, v: u32) {
@@ -927,6 +1078,48 @@ mod tests {
             answer(c, 0)
         };
         fake_init_sample_list s08 OVERRIDE_002A4BA8 f_002a4ba8__generated |c| answer(c, 0);
+        fake_get_snd_library s07 OVERRIDE_0028B1D8 f_0028b1d8__generated |c| {
+            let v = c.bus.read32(CFG + CFG_GRUNT_LIB);
+            answer(c, v)
+        };
+        fake_get_grunt_voice s08 OVERRIDE_0029F378 f_0029f378__generated |c| {
+            let lo = c.bus.read32(CFG + CFG_GRUNT_VOICE_LO);
+            let hi = c.bus.read32(CFG + CFG_GRUNT_VOICE_HI);
+            c.g[V0][0] = ((hi as u64) << 32) | lo as u64;
+            c.pc = c.g[RA][0] as u32;
+        };
+        // The old body's `sprintf(buf, "%s%s", a2, a3)`, formatted independently of the typed
+        // side's Rust strings; the typed side makes no such call (dropped by the map).
+        fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
+            let dest = c.g[A0][0] as u32;
+            let mut out = Vec::new();
+            for r in [A2, A3] {
+                let at = c.g[r][0] as u32;
+                out.extend(cstr_at(c, at));
+            }
+            for (i, b) in out.iter().enumerate() {
+                c.bus.write8(dest.wrapping_add(i as u32), *b);
+            }
+            c.bus.write8(dest.wrapping_add(out.len() as u32), 0);
+            answer(c, 0)
+        };
+        // `SndBankMan_LoadBank(bank, slot, path, 0)`: journal the lanes and the path text.
+        fake_load_bank s07 OVERRIDE_0028BC58 f_0028bc58__generated |c| {
+            let n = c.bus.read32(CFG + CFG_LOAD_N);
+            c.bus.write32(CFG + CFG_LOAD_N, n.wrapping_add(1));
+            let base = LOAD_LOG + (n & 3) * 0x100;
+            for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
+                let v = if i == 2 { 0xfeed_0000 } else { c.g[r][0] };
+                c.bus.write64(base + 8 * i as u32, v);
+            }
+            let at = c.g[A2][0] as u32;
+            let path = cstr_at(c, at);
+            c.bus.write32(base + 0x20, path.len() as u32);
+            for (i, b) in path.iter().enumerate() {
+                c.bus.write8(base + 0x24 + i as u32, *b);
+            }
+            answer(c, 0)
+        };
     }
 
     macro_rules! wrapped {
@@ -1394,5 +1587,51 @@ mod tests {
             c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
             c.g[T0][0] = heap;
         });
+    }
+
+    // --- SSXAudioSystem_LoadGruntBank. --------------------------------------------------------
+
+    // Branches: every voice 0..9 (the ten jump-table entries), 10, 11, and the noncanonical
+    // 64-bit results (-1, 1 << 32 | 3, 0x8000_0000) taking the default `GRNT_none.bnk`; both
+    // `LoadBank` calls (slots 0xe and 0xf) with the holder pointers read after the text is built.
+    // The old body's two `sprintf` calls are dropped from the comparison (the typed side builds
+    // the paths itself); the fake `LoadBank` journals every argument lane and the path text it
+    // reads from the lent buffer, so the owned paths are compared with the old frame buffer's.
+    #[test]
+    fn ssx_audio_system_load_grunt_bank_boundary() {
+        const SEEDS: u32 = 120;
+        fakes::boundary_mapped(
+            ssx3_ee::s08::f_0029f3f8__generated,
+            a_ssx_audio_system_load_grunt_bank,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_f3f8, 0);
+                c.pc = 0x0029_f3f8;
+                arm(c);
+                clear_cfg(c);
+                write_grunt_rodata(c);
+                fill(c, &mut r, SYS, 0x130 / 4);
+                fill(c, &mut r, GRUNT_LIB, 0x40 / 4);
+                put32(c, SYS + SYS_SOUND_ROOT, HOLDER);
+                put32(c, HOLDER, BANK_MAN);
+                put32(c, CFG + CFG_GRUNT_LIB, GRUNT_LIB);
+                let voice: u64 = match seed % 16 {
+                    v @ 0..=9 => v as u64,
+                    10 => 10,
+                    11 => 11,
+                    12 => u64::MAX,
+                    13 => (1u64 << 32) | 3,
+                    14 => 0x8000_0000,
+                    _ => r.next_u32() as u64,
+                };
+                put32(c, CFG + CFG_GRUNT_VOICE_LO, voice as u32);
+                put32(c, CFG + CFG_GRUNT_VOICE_HI, (voice >> 32) as u32);
+                c.g[A0][0] = sx(SYS);
+                c.g[A1][0] = r.next_u32() as u64;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            },
+            drop_sprintf,
+            &[],
+        );
     }
 }
