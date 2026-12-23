@@ -410,7 +410,8 @@ pub fn lobby_man_get_rank_list_entry(
         let entry = lookup(c, LOBBY_LIST_GET_AT, list, index)?;
         if entry != 0 {
             let data = (entry as u32).wrapping_add(RANK_DATA);
-            let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS);
+            let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS)
+                .expect("the repeated rank template fills both words");
             c.g[V1][0] = sx(right);
             c.sw(second, sx(right));
             let value = if c.lw(mode) == 0 {
@@ -2648,7 +2649,7 @@ mod tests {
     // text producers run real code on the generated side and their output reaches the send.
     mod requests {
         use super::*;
-        use crate::difftest::{elf_image, put_vec};
+        use crate::difftest::elf_image;
 
         const REQUEST_GATE: u32 = CFG + 0x110;
         const REQUEST_MAGIC: u32 = 0x7a30_12b5;
@@ -2810,16 +2811,7 @@ mod tests {
             {
                 c.bus.write64(RESULT + 24, c.g[V1][0]);
             }
-            for i in 0..32 {
-                let v = c.vu0().vf(i);
-                put_vec(c, RESULT + 0x100 + i as u32 * 16, v);
-            }
-            let acc = c.vu0().acc();
-            put_vec(c, RESULT + 0x300, acc);
-            for reg in (1..=18).chain([22]) {
-                let value = c.vu0().read_ctrl(reg);
-                c.bus.write32(RESULT + 0x310 + 4 * reg, value);
-            }
+            crate::tags::journal_vectors(c, RESULT + 0x100);
         }
 
         // Cross each input with a preserved or replaced send result, returning or unwinding.
@@ -2836,7 +2828,10 @@ mod tests {
             fill(c, &mut r, OWNER, 0xc0);
             fill(c, &mut r, SENT, 0x80);
             fill(c, &mut r, crate::difftest::SP - 0x240, 0x90);
-            c.bus.write32(OWNER, 1);
+            // Distinguish the connected word from its low half.
+            let wide = seed / 4 == 3
+                && matches!(entry, 0x0025_d770 | 0x0025_dac0 | 0x0025_e0c8 | 0x0025_f388);
+            c.bus.write32(OWNER, if wide { 0x10000 } else { 1 });
             c.bus.write32(OWNER + LOBBY_LOBBY_API, 0x8abe_002c);
             c.g[A0][0] = 0x1122_3344_0000_0000 | sx(OWNER);
             c.g[V0][0] = 0x8888_7777_1111_2222;
@@ -2885,6 +2880,31 @@ mod tests {
                 c.bus.write32(OWNER, 0x0042_4141);
                 c.g[A1][0] = sx(OWNER);
             }
+        }
+
+        #[test]
+        fn call_helpers_use_supplied_arguments() {
+            let mut c = crate::difftest::fresh();
+            setup(&mut c, 1, 0x0025_cfe0);
+            c.g[A1][0] = 91;
+            c.g[A2][0] = 73;
+            lookup(&mut c, LOBBY_LIST_GET_AT, sx(OWNER), 42).unwrap();
+            assert_eq!(c.bus.read64(LOOKUP + 32), 42);
+            assert_eq!(c.g[A2][0], 0);
+            c.g[A0][0] = 77;
+            request_frame(&mut c, 0x120, |c, sp| {
+                send_request(
+                    c,
+                    sx(OWNER),
+                    sp,
+                    &TagRecord::new(256),
+                    0x11,
+                    TAG_ROOM,
+                    0x0026_8d60,
+                )
+            })
+            .unwrap();
+            assert_eq!(c.bus.read64(CALL + 24), sx(OWNER));
         }
 
         // Generated twins call the real pointer writers, including their nested copies.
@@ -3063,6 +3083,7 @@ mod tests {
                     let case = setup(c, seed, PC);
                     let mode = match case {
                         2 | 5 | 6 => 0,
+                        3 => 0x10000,
                         _ => 2,
                     };
                     c.bus.write32(OWNER + LOBBY_RANK_MODE, mode);

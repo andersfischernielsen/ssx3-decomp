@@ -320,7 +320,6 @@ fn a_ds_secstotime(c: &mut Cpu) {
 /// (`0x440`) with the limit taken from the null pointer, so only the first item is processed.
 pub fn tag_field_get_binary(c: &mut Cpu, data: u64, buffer: u64, len: i64, tmpl: u64) -> u32 {
     with_scratch(c, 0x440, |c, local| {
-        let mut data_ptr = if data == 0 { EMPTY_NAME } else { data as u32 };
         let buf_low = buffer as u32;
         let limit = if len >= 0 {
             buf_low.wrapping_add(len as u32)
@@ -328,161 +327,180 @@ pub fn tag_field_get_binary(c: &mut Cpu, data: u64, buffer: u64, len: i64, tmpl:
             buf_low.wrapping_add(0xffff)
         };
         let buf_base = if buffer == 0 { local } else { buf_low };
-        let mut cursor = buf_base;
-        let mut fmt = tmpl as u32;
-        if c.lbu(fmt) == 0 {
-            return cursor.wrapping_sub(buf_base);
-        }
-        loop {
-            let top_u = c.lbu(fmt);
-            let top_s = (top_u as u8 as i8) as i64;
-            let mut temp_byte: u64;
-            if top_s == b'#' as i64 {
-                fmt = fmt.wrapping_add(1);
-                loop {
-                    let b = c.lb(fmt) as i64;
-                    if b == 0 {
-                        break;
-                    }
-                    fmt = fmt.wrapping_add(1);
-                    if b == b'=' as i64 {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, GET_BINARY_HEAD_SKIP);
-                    }
-                }
-                temp_byte = c.lbu(fmt);
-            } else {
-                temp_byte = c.lbu(fmt);
-            }
-            let mut count: u32 = 0;
-            if is_digit_u(temp_byte) {
-                loop {
-                    count = count
-                        .wrapping_mul(10)
-                        .wrapping_add((temp_byte & 0xf) as u32);
-                    fmt = fmt.wrapping_add(1);
-                    temp_byte = c.lbu(fmt);
-                    if !is_digit_u(temp_byte) {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, GET_BINARY_HEAD_DIGIT);
-                    }
-                }
-            }
-            let cur_u = c.lbu(fmt);
-            let cur_s = c.lb(fmt) as i64;
-            if cur_s == b'a' as i64 {
-                if count == 0 {
-                    cursor = cursor.wrapping_add(1);
-                } else {
-                    cursor = cursor.wrapping_add(count);
-                }
-            }
-            let size: i32 = match cur_u as u8 {
-                b'b' => 2,
-                b'w' => 4,
-                b'l' => 8,
-                _ => 0,
-            };
-            if size > 0 {
-                let stored = read_number(c, &mut data_ptr, size);
-                if cur_s == b'b' as i64 {
-                    c.sb(cursor, stored as u64);
-                    cursor = cursor.wrapping_add(1);
-                } else if cur_s == b'w' as i64 {
-                    c.sh(cursor, stored as u64);
-                    cursor = cursor.wrapping_add(2);
-                } else if cur_s == b'l' as i64 {
-                    c.sw(cursor, stored as u64);
-                    cursor = cursor.wrapping_add(4);
-                }
-            }
-            let ch_signed = c.lb(fmt) as i64;
-            if ch_signed == b's' as i64 && (count as i32) > 0 {
-                let count_i = (count as i32) as i64;
-                let mut size_s: u32 = 0;
-                loop {
-                    let sb0 = c.lb(data_ptr) as i64;
-                    let ub0 = c.lbu(data_ptr);
-                    if !(sb0 >= 48 || sb0 == b'%' as i64) {
-                        if (size_s as i32 as i64) < count_i {
-                            fill_zero(c, cursor, &mut size_s, count_i);
-                        }
-                        break;
-                    }
-                    let next_size = size_s.wrapping_add(1);
-                    let copy_ok = (next_size as i32 as i64) < count_i;
-                    let room = (size_s as i32 as i64) < count_i;
-                    if copy_ok {
-                        if event_due(c) {
-                            deliver_event_here(c, GET_BINARY_HEAD_S);
-                        }
-                        let dst = cursor.wrapping_add(size_s);
-                        if sb0 == b'%' as i64 {
-                            let hi_idx = c.lb(data_ptr.wrapping_add(1)) as i64 as u32;
-                            let lo_idx = c.lb(data_ptr.wrapping_add(2)) as i64 as u32;
-                            let hi = c.lbu(HEX_DECODE_HI.wrapping_add(hi_idx)) as u32;
-                            let lo = c.lbu(HEX_DECODE_LO.wrapping_add(lo_idx)) as u32;
-                            data_ptr = data_ptr.wrapping_add(3);
-                            c.sb(dst, (hi | lo) as u64);
-                        } else {
-                            data_ptr = data_ptr.wrapping_add(1);
-                            c.sb(dst, ub0);
-                        }
-                        size_s = next_size;
-                    } else {
-                        if room {
-                            fill_zero(c, cursor, &mut size_s, count_i);
-                        }
-                        break;
-                    }
-                }
-                let next_data = data_ptr.wrapping_add(1);
-                let cur_data = c.lb(data_ptr) as i64;
-                cursor = cursor.wrapping_add(size_s);
-                if cur_data == b',' as i64 {
-                    data_ptr = next_data;
-                }
-            }
-            if !(sx(cursor) < sx(limit)) {
-                break;
-            }
-            fmt = fmt.wrapping_add(1);
-            let next_ch = c.lb(fmt) as i64;
-            let prev_fmt = fmt.wrapping_sub(1);
-            if next_ch == b'*' as i64 {
-                fmt = prev_fmt;
-            }
-            let more_fmt = c.lb(fmt) as i64 != 0;
-            if !more_fmt {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, GET_BINARY_HEAD_FMT);
-            }
-        }
-        cursor.wrapping_sub(buf_base)
+        read_binary(c, data, buf_base, limit, tmpl, None)
     })
 }
 
-/// The repeated long-word template used for rank entries and statistics.
-/// Even a missing value contributes a zero word for each requested slot.
-pub(crate) fn binary_words<const N: usize>(c: &mut Cpu, data: u64, tmpl: u64) -> [u32; N] {
-    let fmt = tmpl as u32;
-    assert_eq!(
-        (c.lbu(fmt), c.lbu(fmt.wrapping_add(1))),
-        (b'l' as u64, b'*' as u64)
-    );
-    let mut cursor = if data == 0 { EMPTY_NAME } else { data as u32 };
-    std::array::from_fn(|i| {
-        if i != 0 && event_due(c) {
+/// Decode a long-word template. An empty or short template leaves some output
+/// unwritten. An empty value, by contrast, supplies zero for every requested word.
+pub(crate) fn binary_words<const N: usize>(c: &mut Cpu, data: u64, tmpl: u64) -> Option<[u32; N]> {
+    let mut words = [0; N];
+    let bytes = std::mem::size_of_val(&words) as u32;
+    if bytes == 0 || read_binary(c, data, 0, bytes, tmpl, Some(&mut words)) == bytes {
+        Some(words)
+    } else {
+        None
+    }
+}
+
+// Keep guest stores interleaved with the reads because the template and data
+// may overlap the destination. With owned output the cursor is a byte offset.
+fn read_binary(
+    c: &mut Cpu,
+    data: u64,
+    buf_base: u32,
+    limit: u32,
+    tmpl: u64,
+    mut words: Option<&mut [u32]>,
+) -> u32 {
+    let mut data_ptr = if data == 0 { EMPTY_NAME } else { data as u32 };
+    let mut cursor = buf_base;
+    let mut fmt = tmpl as u32;
+    if c.lbu(fmt) == 0 {
+        return cursor.wrapping_sub(buf_base);
+    }
+    loop {
+        let top_u = c.lbu(fmt);
+        let top_s = (top_u as u8 as i8) as i64;
+        let mut temp_byte: u64;
+        if top_s == b'#' as i64 {
+            fmt = fmt.wrapping_add(1);
+            loop {
+                let b = c.lb(fmt) as i64;
+                if b == 0 {
+                    break;
+                }
+                fmt = fmt.wrapping_add(1);
+                if b == b'=' as i64 {
+                    break;
+                }
+                if event_due(c) {
+                    deliver_event_here(c, GET_BINARY_HEAD_SKIP);
+                }
+            }
+            temp_byte = c.lbu(fmt);
+        } else {
+            temp_byte = c.lbu(fmt);
+        }
+        let mut count: u32 = 0;
+        if is_digit_u(temp_byte) {
+            loop {
+                count = count
+                    .wrapping_mul(10)
+                    .wrapping_add((temp_byte & 0xf) as u32);
+                fmt = fmt.wrapping_add(1);
+                temp_byte = c.lbu(fmt);
+                if !is_digit_u(temp_byte) {
+                    break;
+                }
+                if event_due(c) {
+                    deliver_event_here(c, GET_BINARY_HEAD_DIGIT);
+                }
+            }
+        }
+        let cur_u = c.lbu(fmt);
+        let cur_s = c.lb(fmt) as i64;
+        if words.is_some() {
+            assert_eq!(
+                cur_s, b'l' as i64,
+                "word output requires a long-word template"
+            );
+        }
+        if cur_s == b'a' as i64 {
+            if count == 0 {
+                cursor = cursor.wrapping_add(1);
+            } else {
+                cursor = cursor.wrapping_add(count);
+            }
+        }
+        let size: i32 = match cur_u as u8 {
+            b'b' => 2,
+            b'w' => 4,
+            b'l' => 8,
+            _ => 0,
+        };
+        if size > 0 {
+            let stored = read_number(c, &mut data_ptr, size);
+            if cur_s == b'b' as i64 {
+                c.sb(cursor, stored as u64);
+                cursor = cursor.wrapping_add(1);
+            } else if cur_s == b'w' as i64 {
+                c.sh(cursor, stored as u64);
+                cursor = cursor.wrapping_add(2);
+            } else if cur_s == b'l' as i64 {
+                if let Some(out) = words.as_deref_mut() {
+                    out[(cursor / 4) as usize] = stored;
+                } else {
+                    c.sw(cursor, stored as u64);
+                }
+                cursor = cursor.wrapping_add(4);
+            }
+        }
+        let ch_signed = c.lb(fmt) as i64;
+        if ch_signed == b's' as i64 && (count as i32) > 0 {
+            let count_i = (count as i32) as i64;
+            let mut size_s: u32 = 0;
+            loop {
+                let sb0 = c.lb(data_ptr) as i64;
+                let ub0 = c.lbu(data_ptr);
+                if !(sb0 >= 48 || sb0 == b'%' as i64) {
+                    if (size_s as i32 as i64) < count_i {
+                        fill_zero(c, cursor, &mut size_s, count_i);
+                    }
+                    break;
+                }
+                let next_size = size_s.wrapping_add(1);
+                let copy_ok = (next_size as i32 as i64) < count_i;
+                let room = (size_s as i32 as i64) < count_i;
+                if copy_ok {
+                    if event_due(c) {
+                        deliver_event_here(c, GET_BINARY_HEAD_S);
+                    }
+                    let dst = cursor.wrapping_add(size_s);
+                    if sb0 == b'%' as i64 {
+                        let hi_idx = c.lb(data_ptr.wrapping_add(1)) as i64 as u32;
+                        let lo_idx = c.lb(data_ptr.wrapping_add(2)) as i64 as u32;
+                        let hi = c.lbu(HEX_DECODE_HI.wrapping_add(hi_idx)) as u32;
+                        let lo = c.lbu(HEX_DECODE_LO.wrapping_add(lo_idx)) as u32;
+                        data_ptr = data_ptr.wrapping_add(3);
+                        c.sb(dst, (hi | lo) as u64);
+                    } else {
+                        data_ptr = data_ptr.wrapping_add(1);
+                        c.sb(dst, ub0);
+                    }
+                    size_s = next_size;
+                } else {
+                    if room {
+                        fill_zero(c, cursor, &mut size_s, count_i);
+                    }
+                    break;
+                }
+            }
+            let next_data = data_ptr.wrapping_add(1);
+            let cur_data = c.lb(data_ptr) as i64;
+            cursor = cursor.wrapping_add(size_s);
+            if cur_data == b',' as i64 {
+                data_ptr = next_data;
+            }
+        }
+        if !(sx(cursor) < sx(limit)) {
+            break;
+        }
+        fmt = fmt.wrapping_add(1);
+        let next_ch = c.lb(fmt) as i64;
+        let prev_fmt = fmt.wrapping_sub(1);
+        if next_ch == b'*' as i64 {
+            fmt = prev_fmt;
+        }
+        let more_fmt = c.lb(fmt) as i64 != 0;
+        if !more_fmt {
+            break;
+        }
+        if event_due(c) {
             deliver_event_here(c, GET_BINARY_HEAD_FMT);
         }
-        read_number(c, &mut cursor, 8)
-    })
+    }
+    cursor.wrapping_sub(buf_base)
 }
 
 fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
@@ -1615,6 +1633,102 @@ mod tests {
             &[],
         );
     }
+    #[test]
+    fn binary_field_boundaries_and_polls() {
+        let cases: &[(&[u8], &[u8], i64)] = &[
+            (b"l*", b"1,2", 8),
+            (b"ll", b"0,3", 8),
+            (b"lll", b"0123,,4", 12),
+            (b"#word=12ab", b"10", 13),
+            (b"4sb", b"%41,B", 8),
+            (b"2sb", b"BB,1", 8),
+            (b"1sb", b"x,1", 8),
+            (b"sb", b"a,1", 8),
+            (b"sb", b",1", 8),
+            (b"bb", b"1 2", 8),
+            (b"bb", b"1,2", 8),
+            (b"ll", b"123456789abc", 8),
+            (b"4s4s", b"A,B", 8),
+            (b"65534ab", b"11", -1),
+            (b"l", b"", 4),
+        ];
+        fakes::boundary_mapped(
+            old_binary,
+            new_binary,
+            cases.len() as u32,
+            &|c, seed| {
+                base(c, seed, 0x003e_d678);
+                write_tables(c);
+                let (fmt, data, len) = cases[seed as usize];
+                put_str(c, FMT_STR, fmt);
+                put_str(c, DATA_STR, data);
+                if data.is_empty() {
+                    put_str(c, 0, b"a");
+                    put_str(c, EMPTY_NAME ^ 16, b"b");
+                }
+                c.bus.write8(HEX_DECODE_HI + u32::from(b'4'), 0x41);
+                c.bus.write8(HEX_DECODE_LO + u32::from(b'2'), 0x12);
+                for i in 0..32 {
+                    c.bus.write32(BUF + i * 4, 0xfeed_cafe);
+                }
+                c.g[A0][0] = if data.is_empty() { 0 } else { sx(DATA_STR) };
+                c.g[A1][0] = sx(BUF);
+                c.g[A2][0] = len as u64;
+                c.g[A3][0] = sx(FMT_STR);
+                c.next_event = 0;
+                c.hooks.event = |c| {
+                    assert!(matches!(
+                        c.pc,
+                        0x003e_d6e8
+                            | 0x003e_d708
+                            | 0x003e_d738
+                            | 0x003e_d7c0
+                            | 0x003e_d880
+                            | 0x003e_d8f8
+                    ));
+                    assert_eq!(c.g[SP][0], sx(crate::difftest::SP - 0x440));
+                    let n = c.bus.read32(OUT);
+                    assert!(n < 64);
+                    c.bus.write32(OUT + 4 + n * 4, c.pc);
+                    c.bus.write32(OUT, n + 1);
+                    false
+                };
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn calendar_at_year_and_month_edges() {
+        let days = [31, 365, 366, 731, 732, 1096, 1097, 1461, 31];
+        fakes::boundary_mapped(
+            old_secstotime,
+            new_secstotime,
+            days.len() as u32,
+            &|c, seed| {
+                base(c, seed, 0x003e_aeb8);
+                write_tables(c);
+                c.g[A0][0] = sx(OUT);
+                if seed as usize == days.len() - 1 {
+                    // A synthetic month length distinguishes word and halfword reads.
+                    c.bus.write32(MONTH_DAYS + 0x30, 0x10001);
+                }
+                c.g[A1][0] = sx(days[seed as usize] * 86400);
+                c.next_event = 0;
+                c.hooks.event = |c| {
+                    assert!(matches!(c.pc, 0x003e_af30 | 0x003e_b058));
+                    let n = c.bus.read32(BUF);
+                    assert!(n < 100);
+                    c.bus.write32(BUF + 4 + n * 4, c.pc);
+                    c.bus.write32(BUF, n + 1);
+                    false
+                };
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1640,7 +1754,7 @@ fn binary_words_matches_pointer() {
             c.sb(out - 4 + i, 0xad);
         }
         let data = u64::from(DATA + 3);
-        let words = binary_words::<2>(&mut c, data, template);
+        let words = binary_words::<2>(&mut c, data, template).unwrap();
         assert_eq!(
             tag_field_get_binary(&mut c, data, out.into(), 8, template),
             8
@@ -1648,11 +1762,26 @@ fn binary_words_matches_pointer() {
         assert_eq!([c.lw(out) as u32, c.lw(out + 4) as u32], words);
         assert_eq!(c.lw(out + 8) as u32, 0xadadadad);
     }
+    let short = DATA + 0x84;
+    assert_eq!(binary_words::<0>(&mut c, 0, template), Some([]));
+    assert_eq!(binary_words::<2>(&mut c, 0, short.into()), None);
     // Empty template is the no-write case, distinct from an empty value.
     c.sw(out, 0xadadadad);
     assert_eq!(
-        tag_field_get_binary(&mut c, 0, out.into(), 8, (DATA + 0x84).into()),
+        tag_field_get_binary(&mut c, 0, out.into(), 8, short.into()),
         0
     );
     assert_eq!(c.lw(out) as u32, 0xadadadad);
+    c.sb(short, b'l'.into());
+    c.sw(out + 4, 0xadadadad);
+    assert_eq!(binary_words::<2>(&mut c, 0, short.into()), None);
+    assert_eq!(
+        tag_field_get_binary(&mut c, 0, out.into(), 8, short.into()),
+        4
+    );
+    assert_eq!(c.lw(out + 4) as u32, 0xadadadad);
+    assert_eq!(
+        binary_words::<1>(&mut c, 0, short.into()),
+        Some([c.lw(out) as u32])
+    );
 }

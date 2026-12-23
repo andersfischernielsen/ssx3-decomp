@@ -1235,6 +1235,7 @@ mod tests {
         } else {
             journal(c, at + 24, &[arg64(c, 0), arg64(c, 1)]);
             if c.pc == TAG_FIELD_SET_RAW {
+                c.bus.write64(at + 40, arg64(c, 2));
                 let ptr = arg(c, 2);
                 for i in 0..0x2000 {
                     assert!(ptr >= c.g[SP][0] as u32 && ptr + i < crate::difftest::SP);
@@ -1319,7 +1320,10 @@ mod tests {
     fn writer_setup(c: &mut Cpu, entry: u32, seed: u32) {
         use crate::difftest::SP as STACK;
         use std::ptr::addr_of_mut;
-        let _ = fakes::machine(c, seed, entry as u64, 0);
+        let mut rng = fakes::machine(c, seed, entry as u64, 0);
+        for reg in (1..=16).chain([18, 22]) {
+            c.vu0().write_ctrl(reg, rng.next_u32());
+        }
         crate::difftest::elf_image(c);
         hook(
             addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB1E0),
@@ -1370,6 +1374,7 @@ mod tests {
         body(c);
         let result = [c.g[V0][0], c.g[SP][0], c.pc as u64, c.f[0] as u64];
         journal(c, RESULT, &result);
+        crate::tags::journal_vectors(c, RESULT + 0x100);
     }
 
     fn writer_map(_: &mut Cpu, args: &[u64; 7]) -> fakes::Map {
@@ -1431,8 +1436,9 @@ mod tests {
             0x003e_c180,
             |c| writer_result(c, ssx3_ee::s14::f_003ec180__generated),
             |c| writer_result(c, a_tag_field_set_string),
-            9,
+            10,
             |c, case| {
+                let all_bytes: [u8; 255] = std::array::from_fn(|i| (i + 1) as u8);
                 let bytes: &[u8] = match case {
                     0 => b"delete",
                     1 => b"",
@@ -1442,7 +1448,8 @@ mod tests {
                     5 => b"tab\tand percent%",
                     6 => b"A",
                     7 => b"alias",
-                    _ => b"abc",
+                    8 => b"abc",
+                    _ => &all_bytes,
                 };
                 put_text(c, INPUT, bytes);
                 c.g[A3][0] = match case {
@@ -1460,6 +1467,14 @@ mod tests {
         let mut c = crate::difftest::fresh();
         writer_setup(&mut c, 0x003e_c180, 2);
         c.next_event = u64::MAX;
+        let mut owned = TagRecord::new(32);
+        owned.set_bytes(&mut c, sx(NAME + 3), b"unquoted").unwrap();
+        owned.lend(&mut c, FIELD);
+        assert_eq!(
+            &c.bus.ram[FIELD as usize..FIELD as usize + 15],
+            b"TEST=unquoted\n\0"
+        );
+
         // A thousand escapes alone exceed the original 0xa00-byte field area.
         let mut record = TagRecord::guest(sx(RECORD + 8), 0x100);
         let mut text = vec![b'%'; 1000];
@@ -1498,7 +1513,7 @@ mod tests {
             0x003e_c3c0,
             |c| writer_result(c, ssx3_ee::s14::f_003ec3c0__generated),
             |c| writer_result(c, a_tag_field_set_structure),
-            16,
+            20,
             |c, case| {
                 let (fmt, size): (&[u8], u64) = match case {
                     0 => (b"", 0),
@@ -1516,9 +1531,23 @@ mod tests {
                     12 => (b"#unfinished", 1),
                     13 => (b"b*", 12),
                     14 => (b"l*", 12),
+                    16 => (b"65536ab", u64::MAX),
+                    17 => (b"l", 4),
+                    18 => (b"4s", 4),
+                    19 => (b"12ab", 13),
                     _ => (b"4s4s4s", 12),
                 };
                 put_text(c, FORMAT, fmt);
+                if case == 16 {
+                    c.sb(INPUT + 65536, 0x41);
+                } else if case == 17 {
+                    // Stop copying a short number at an embedded table NUL.
+                    c.sw(INPUT, 0xa0);
+                    c.sb(HEX_LOW, 0);
+                } else if case == 19 {
+                    c.sb(INPUT + 12, 0x4e);
+                    c.sb(INPUT + 13, 0xa1);
+                }
                 if case == 8 || case == 9 {
                     put_text(c, INPUT, b"1 %\0x,y\0AB:\0");
                 } else if case < 14 {
@@ -1535,7 +1564,7 @@ mod tests {
                         c.bus.write32(INPUT + 4 * i as u32, word);
                     }
                 }
-                c.g[A3][0] = sx(INPUT);
+                c.g[A3][0] = if case == 18 { 0 } else { sx(INPUT) };
                 c.g[T0][0] = size;
                 c.g[T1][0] = sx(FORMAT);
             },
@@ -1550,6 +1579,8 @@ mod tests {
             |c| writer_result(c, a_tag_field_set_encoded),
             12,
             |c, case| {
+                // A null key selects the default before reading the first byte.
+                put_text(c, 0, b"z");
                 put_text(c, FORMAT, b"abc");
                 let bytes: &[u8] = match case / 3 {
                     0 => b"",

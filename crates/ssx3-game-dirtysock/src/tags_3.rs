@@ -1564,6 +1564,59 @@ mod tests {
             arm(c);
         });
     }
+
+    #[test]
+    fn string_limits_and_event_heads() {
+        const EVENTS: u32 = DATA + 0x13000;
+        let cases: &[&[u8]] = &[
+            b" leading",
+            b"X Y",
+            b"% !a",
+            b"%",
+            b"%1",
+            b"%!0",
+            b"%\x1fAB",
+            b"'a'b",
+            b"''",
+            b"abc",
+            b"%41",
+        ];
+        // Only measuring a default calls out. Keep the other seeds for the loop heads.
+        fakes::boundary_mapped(
+            old_get_string,
+            new_get_string,
+            // Finish with default copy and default measurement (the strlen call).
+            3 * cases.len() as u32 + 2,
+            &|c, seed| {
+                prepare_calls(c, seed, 0x003e_d378);
+                seed_hex_tables(c);
+                // Make the two decoded bit masks overlap to exercise their combination.
+                c.bus.write8(HEX_DECODE_HI + u32::from(b'4'), 0x41);
+                put_cstr(c, INPUT, cases[(seed as usize / 3) % cases.len()]);
+                put_cstr(c, DFLT, b"default");
+                fill_byte(c, BUF, 0x80, b'Z');
+                c.g[A0][0] = if seed as usize >= 3 * cases.len() {
+                    0
+                } else {
+                    sx(INPUT)
+                };
+                c.g[A1][0] = if seed % 3 == 1 { 0 } else { sx(BUF) };
+                c.g[A2][0] = if seed % 3 == 2 { 0 } else { 64 };
+                c.g[A3][0] = sx(DFLT);
+                arm(c);
+                c.next_event = 0;
+                c.hooks.event = |c| {
+                    let n = c.bus.read32(EVENTS);
+                    assert!(n < 64);
+                    c.bus.write32(EVENTS + 4 + 4 * n, c.pc);
+                    c.bus.write32(EVENTS, n + 1);
+                    false
+                };
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1584,7 +1637,16 @@ fn string_value_matches_pointer() {
             c.sb(addr + i as u32, ch.into());
         }
     }
-    for (src, fallback) in [(text, default), (0, default), (0, 0), (text + 1, 0)] {
+    c.sb(text + 36, 0);
+    // Expectations describe which input supplied the text, independently of decoding.
+    for (src, fallback, used_default) in [
+        (text, default, false),
+        (0, default, true),
+        (0, 0, false),
+        (text + 1, 0, false),
+        (text + 36, default, false), // present but empty
+        (0, default + 7, true),      // empty fallback
+    ] {
         for len in [-1, 0, 1, 3, 32] {
             for i in 0..34 {
                 c.sb(out - 1 + i, 0xad);
@@ -1592,7 +1654,7 @@ fn string_value_matches_pointer() {
             let value = string_value(&mut c, src, len, fallback);
             let result = tag_field_get_string(&mut c, src, out, len, fallback).unwrap();
             assert_eq!(value.result, result);
-            assert_eq!(value.used_default, src == 0 && fallback != 0);
+            assert_eq!(value.used_default, used_default);
             let mut expected = [0xad; 34];
             expected[1..1 + value.bytes.len()].copy_from_slice(&value.bytes);
             assert_eq!(&c.bus.ram[out as usize - 1..out as usize + 33], &expected);

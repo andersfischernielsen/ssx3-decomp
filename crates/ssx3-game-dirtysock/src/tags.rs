@@ -2131,7 +2131,7 @@ mod tests {
 
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
-pub(crate) use writer_tests::writer_fixture;
+pub(crate) use writer_tests::{journal_vectors, writer_fixture};
 
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
@@ -2294,17 +2294,27 @@ mod writer_tests {
         c.sd(RESULT + 8, c.g[SP][0]);
         c.sw(RESULT + 16, c.pc.into());
         c.sw(RESULT + 20, c.f[0].into());
+        crate::tags::journal_vectors(c, RESULT + 0x100);
+    }
+    // The ordinary boundary skips volatile registers. Capture the argument floats,
+    // VF, ACC, VI, status, MAC, clipping flags and Q outside the frame.
+    pub(crate) fn journal_vectors(c: &mut Cpu, base: u32) {
+        use crate::difftest::put_vec;
         for i in 0..32 {
-            let v = c.vu0().vf(i);
-            crate::difftest::put_vec(c, RESULT + 0x100 + 16 * i as u32, v);
+            let value = c.vu0().vf(i);
+            put_vec(c, base + i as u32 * 16, value);
         }
         let acc = c.vu0().acc();
-        crate::difftest::put_vec(c, RESULT + 0x300, acc);
-        for i in (1..=18).chain([22]) {
-            let v = c.vu0().read_ctrl(i);
-            c.bus.write32(RESULT + 0x310 + 4 * i, v);
+        put_vec(c, base + 0x200, acc);
+        for reg in (1..=18).chain([22]) {
+            let value = c.vu0().read_ctrl(reg);
+            c.bus.write32(base + 0x210 + 4 * reg, value);
+        }
+        for i in 0..4 {
+            c.bus.write32(base + 0x270 + 4 * i, c.f[12 + i as usize]);
         }
     }
+
     fn private_calls(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
         match call[0] {
             0x003e_b198 | 0x0041_66f4 | 0x0041_62d0 => fakes::Map::Drop(0),
@@ -2472,23 +2482,31 @@ mod writer_tests {
             }
             c.sb(RECORD, 0);
             macro_rules! compare {
-                ($method:ident,$pc:expr,$key:expr,$($value:expr),+) => {{
-                    let key:u64=$key;
-                    let result=record.$method(&mut c,key,$($value),+).unwrap();
-                    c.pc=$pc;
-                    c.g[A0][0]=sx(RECORD);
-                    c.g[A1][0]=sx(limit);
-                    c.g[A2][0]=key;
-                    for (r,v) in [A3,T0,T1].into_iter().zip([$($value),+]) { c.g[r][0]=v; }
-                    let adapter=TYPED.iter().chain(crate::tags_2::TYPED).find(|row|row.0==$pc).unwrap().1;
+                ($method:ident, $pc:expr, $key:expr, $($value:expr),+) => {{
+                    let key: u64 = $key;
+                    let result = record.$method(&mut c, key, $($value),+).unwrap();
+                    c.pc = $pc;
+                    c.g[A0][0] = sx(RECORD);
+                    c.g[A1][0] = sx(limit);
+                    c.g[A2][0] = key;
+                    for (reg, value) in [A3, T0, T1].into_iter().zip([$($value),+]) {
+                        c.g[reg][0] = value;
+                    }
+                    let adapter = TYPED.iter().chain(crate::tags_2::TYPED)
+                        .find(|row| row.0 == $pc).unwrap().1;
                     adapter(&mut c);
-                    assert_eq!(result,c.g[V0][0],stringify!($method));
-                    let mut actual=Vec::new();
-                    append_text(&mut c,&mut actual,RECORD);
-                    record.lend(&mut c,SENT);
-                    assert_eq!(&c.bus.ram[SENT as usize..SENT as usize+actual.len()],actual.as_slice(),stringify!($method));
-                    assert_eq!(c.lbu(SENT+actual.len() as u32),0);
-                    assert_eq!(c.lbu(RECORD+limit),0xdd);
+                    assert_eq!(result, c.g[V0][0], stringify!($method));
+                    let mut actual = Vec::new();
+                    append_text(&mut c, &mut actual, RECORD);
+                    record.lend(&mut c, SENT);
+                    let start = SENT as usize;
+                    assert_eq!(
+                        &c.bus.ram[start..start + actual.len()],
+                        actual.as_slice(),
+                        stringify!($method)
+                    );
+                    assert_eq!(c.lbu(SENT + actual.len() as u32), 0);
+                    assert_eq!(c.lbu(RECORD + limit), 0xdd);
                 }};
             }
             compare!(set_string, 0x003e_c180, sx(NAME), sx(VALUE));
@@ -2516,5 +2534,461 @@ mod writer_tests {
                 compare!(set_string, 0x003e_c180, sx(second), sx(VALUE));
             }
         }
+    }
+
+    fn edit_machine() -> Box<Cpu> {
+        let mut c = fresh();
+        c.g[GP][0] = sx(GAME_GP);
+        elf_image(&mut c);
+        writer_fixture(&mut c);
+        c.next_event = u64::MAX;
+        c
+    }
+
+    // Keep the full entry answer and the bytes through the first NUL. Bytes after it
+    // are private to the guest buffer and have no counterpart in the owned record.
+    fn guest_edit<'a>(
+        c: &'a mut Cpu,
+        initial: &[u8],
+        field: &[u8],
+        limit: usize,
+        divider: u8,
+        delete: bool,
+    ) -> (u64, &'a [u8]) {
+        c.sb(GAME_GP + FIELD_DIVIDER_GP, divider.into());
+        write_text(c, RECORD, initial);
+        write_text(c, VALUE, field);
+        c.g[A0][0] = sx(RECORD);
+        c.g[A1][0] = limit as u64;
+        c.g[A2][0] = sx(VALUE);
+        c.g[A3][0] = 0;
+        let (pc, table) = if delete {
+            (0x003e_c180, crate::tags_2::TYPED)
+        } else {
+            (TAG_FIELD_SET_RAW, TYPED)
+        };
+        c.pc = pc;
+        (table.iter().find(|entry| entry.0 == pc).unwrap().1)(c);
+        let start = RECORD as usize;
+        let actual = &c.bus.ram[start..start + limit];
+        let n = actual
+            .iter()
+            .position(|&b| b == 0)
+            .expect("missing terminator");
+        (c.g[V0][0], &actual[..n])
+    }
+
+    fn compare_edit(
+        c: &mut Cpu,
+        initial: &[u8],
+        field: &[u8],
+        limit: usize,
+        divider: u8,
+        delete: bool,
+    ) {
+        c.sb(GAME_GP + FIELD_DIVIDER_GP, divider.into());
+        write_text(c, VALUE, field);
+        let mut record = TagRecord::Owned {
+            bytes: initial.to_vec(),
+            limit,
+        };
+        let result = if delete {
+            record.set_string(c, sx(VALUE), 0).unwrap()
+        } else {
+            record
+                .finish(c, field.to_vec(), 0, 0, |_| unreachable!())
+                .unwrap()
+        };
+        let TagRecord::Owned { bytes, .. } = record else {
+            unreachable!()
+        };
+        assert_eq!(
+            (result, bytes.as_slice()),
+            guest_edit(c, initial, field, limit, divider, delete),
+            "initial={initial:?} field={field:?} limit={limit} divider={divider} delete={delete}"
+        );
+    }
+
+    const DIVIDERS: [u8; 4] = [b'\n', b'\r', 1, 0x80];
+
+    fn words<const N: usize>(mut visit: impl FnMut(&[u8])) -> usize {
+        const LETTERS: &[u8] = b"AaB=: \n\x01~!\"\x80\xff";
+        let mut word = [0; N];
+        let mut total = 0;
+        for len in 0..=N {
+            for mut index in 0..LETTERS.len().pow(len as u32) {
+                for b in &mut word[..len] {
+                    *b = LETTERS[index % LETTERS.len()];
+                    index /= LETTERS.len();
+                }
+                visit(&word[..len]);
+                total += 1;
+            }
+        }
+        total
+    }
+
+    // For insertion retain exact control bytes for memcmp, leading spaces, folded A/B
+    // prefixes, delimiters and the last byte's divider comparison. After the prefix,
+    // payload only affects length and exact equality. Keep the field's tilde bypass
+    // and signed stop byte, and test byte-identical windows separately. For deletion
+    // retain separators, blanks, controls and the equality pattern of folded bytes.
+    // Only the token immediately before a separator can match. All other names of
+    // the same length miss. Try hits, case variants and misses at each length.
+    fn raw_shape(word: &[u8], field: bool) -> [u8; 6] {
+        let mut shape = [0; 6];
+        let mut leading = true;
+        let mut prefix = true;
+        for (i, &b) in word.iter().enumerate() {
+            if field && (b as i8) < 32 {
+                shape[i] = b;
+                break;
+            }
+            if b < 32 {
+                shape[i] = b;
+                leading = true;
+                prefix = true;
+            } else if leading && b == b' ' {
+                shape[i] = b' ';
+            } else {
+                leading = false;
+                shape[i] = match b {
+                    b'~' if field && i == 0 => b'~',
+                    0x80 | 0xff if i + 1 == word.len() => b,
+                    b'A' | b'a' | b'B' if prefix => b.to_ascii_uppercase(),
+                    b'=' | b':' if prefix => b'=',
+                    _ => b'!',
+                };
+                prefix &= b.is_ascii_alphabetic();
+            }
+        }
+        shape
+    }
+
+    fn delete_shape(word: &[u8]) -> Option<[u8; 6]> {
+        let mut shape = [0; 6];
+        for (i, &b) in word.iter().enumerate() {
+            shape[i] = match b {
+                b'=' | b':' => {
+                    let after = word.get(i + 1).copied().unwrap_or(0);
+                    let blank = i == 0 || word[i - 1] <= b' ';
+                    if after == b' ' || (blank && after < 32) {
+                        return None;
+                    }
+                    b
+                }
+                1 | b'\n' => b'\n',
+                b' ' => b' ',
+                _ => {
+                    1 + word[..i]
+                        .iter()
+                        .position(|x| x.eq_ignore_ascii_case(&b))
+                        .unwrap_or(i) as u8
+                }
+            };
+        }
+        Some(shape)
+    }
+
+    #[test]
+    fn record_edits_on_short_inputs() {
+        use std::collections::HashSet;
+        let mut c = edit_machine();
+        let mut fields = Vec::new();
+        let mut seen = HashSet::new();
+        let field_count = words::<4>(|field| {
+            if seen.insert(raw_shape(field, true)) {
+                fields.push(field.to_vec());
+            }
+        });
+        let mut inserts = HashSet::new();
+        let mut deletes = HashSet::new();
+        let mut counts = [0u64; 2];
+        let mut excluded = 0;
+        let record_count = words::<6>(|initial| {
+            let mut cross = |field: &[u8], delete: bool| {
+                for limit in initial.len() + 1..=9 {
+                    for divider in DIVIDERS {
+                        compare_edit(&mut c, initial, field, limit, divider, delete);
+                        counts[delete as usize] += 1;
+                    }
+                }
+            };
+            if inserts.insert(raw_shape(initial, false)) {
+                for field in &fields {
+                    cross(field, false);
+                }
+                // memcmp includes the byte that stopped the signed term scan.
+                for n in 1..=4 {
+                    for field in initial.windows(n) {
+                        if (field[n - 1] as i8) < 32 {
+                            cross(field, false);
+                        }
+                    }
+                }
+            }
+            let Some(shape) = delete_shape(initial) else {
+                excluded += 1;
+                return;
+            };
+            if deletes.insert(shape) {
+                cross(b"", true);
+                // At most two disjoint one-byte names fit in six bytes, so one
+                // of these three distinct keys must miss at each length.
+                for key in [b"AAAA", b"BBBB", b"!!!!"] {
+                    for n in 1..=4 {
+                        cross(&key[..n], true);
+                    }
+                }
+                for (i, &b) in initial.iter().enumerate() {
+                    if matches!(b, b'=' | b':') {
+                        let start = initial[..i]
+                            .iter()
+                            .rposition(|&x| x <= b' ')
+                            .map_or(0, |j| j + 1);
+                        let key = &initial[start..i];
+                        if (1..=4).contains(&key.len()) {
+                            cross(key, true);
+                            if key.contains(&b'A') {
+                                let other: Vec<_> = key
+                                    .iter()
+                                    .map(|&b| if b == b'A' { b'a' } else { b })
+                                    .collect();
+                                cross(&other, true);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!((record_count, field_count), (5_229_043, 30_941));
+        eprintln!("records={record_count} fields={field_count} raw_classes={} field_classes={} delete_classes={} delete_excluded={excluded} store_checks={} delete_checks={}", inserts.len(), fields.len(), deletes.len(), counts[0], counts[1]);
+    }
+
+    #[test]
+    fn record_edit_boundaries() {
+        let mut c = edit_machine();
+        for divider in DIVIDERS {
+            for (initial, field, limit) in [
+                (&b"A=\x80"[..], &b"B"[..], 9),
+                (b"A=A", b"A=B", 8),
+                (b"A=1\x01", b"A=1", 8),
+                (b"A=1\n", b"A=1\n", 8),
+                (b"A=1\nB=2\n", b"b=2\n", 9),
+                (b"A=1\nB=2\n", b"B=2\n", 9),
+                (b"A=1\nB=2\n", b"A=3", 9),
+                (b"A=1\nB=2\n", b"A=33", 9),
+                (b" X=1\n", b"X=2", 8),
+                (b"!X=1\n", b"X=2", 8),
+                (b"=head\n", b"~X=2", 16),
+                (b"", b"A\xff", 4),
+                (b"A=1", b"B", 4),
+            ] {
+                compare_edit(&mut c, initial, field, limit, divider, false);
+            }
+            // The name ends at NUL, even if another control byte follows it.
+            c.sb(VALUE + 2, 1);
+            for &(initial, key) in &[
+                (&b"A=1\nB=2\n"[..], &b"a"[..]),
+                (b"A=1\nB=2\n", b"b"),
+                (b"A:one two\n\r\tB=3", b"A"),
+                (b"AA=1\nA=2", b"A"),
+                (b"A=B\n", b"B"),
+                (b"A=\nB=2", b"A"),
+                (b"A:x\nB=2", b"B"),
+                (b"A=\nB=2", b"B"),
+                (b"A=x y\nB=3", b"A"),
+            ] {
+                compare_edit(&mut c, initial, key, initial.len() + 1, divider, true);
+            }
+        }
+        c.sb(TAG_CLASS_TABLE + 1, 1);
+        compare_edit(&mut c, b"A", b"A=", 9, b'\n', false);
+        compare_edit(&mut c, b"A=", b"A", 9, b'\n', false);
+        // The ELF has no class 2. Make an unsigned field lookup change the class sum.
+        c.sb(TAG_CLASS_TABLE + u32::from(b'A'), 2);
+        compare_edit(&mut c, b"A=x\n", b"A=y", 9, b'\n', false);
+        compare_edit(&mut c, b"A=\n", b"\x80", 9, b'\n', false);
+    }
+
+    #[test]
+    fn record_domain_exclusions() {
+        let mut c = edit_machine();
+        assert!(!DIVIDERS.contains(&0));
+        assert_eq!(guest_edit(&mut c, b"A", b"B=", 9, 0, false).1, b"A");
+        for (initial, expected) in [(&b"A= B"[..], &b"A= "[..]), (b" =\nA=B", b" =\nA=B")] {
+            assert!(delete_shape(initial).is_none());
+            assert_eq!(
+                guest_edit(&mut c, initial, b"A", 9, b'\n', true),
+                (0, expected)
+            );
+        }
+    }
+
+    #[test]
+    fn delete_matches_pointer() {
+        let mut c = fresh();
+        c.g[GP][0] = sx(GAME_GP);
+        elf_image(&mut c);
+        writer_fixture(&mut c);
+        write_text(&mut c, 0, b"DATA");
+        for initial in [
+            &b"A=x\nDATA=abc\nOTHER=y\n"[..],
+            b"A=x\nDATA=abc",
+            b"DATA=value\n",
+            b"DATA:one two\n\r\tA=3\n",
+            b"DATA=\n",
+            b" X=prefix DATA=abc\n",
+            b"X=abc\nDATA=def\n!last=1",
+            b"XDATA=prefix\n",
+            b"DATA=value\n OTHER=x\n",
+            b"B=DATA\n",
+        ] {
+            for name in [&b"data"[..], b"A", b"", b"OTHER", b"NEVER", b"NULL"] {
+                let key = if name == b"NULL" { 0 } else { sx(NAME) };
+                write_text(&mut c, NAME, name);
+                write_text(&mut c, RECORD, initial);
+                let mut r = TagRecord::Owned {
+                    bytes: initial.to_vec(),
+                    limit: 256,
+                };
+                assert_eq!(r.set_string(&mut c, key, 0).unwrap(), 0);
+                r.lend(&mut c, SENT);
+                c.pc = 0x003e_c180;
+                c.g[A0][0] = sx(RECORD);
+                c.g[A1][0] = 256;
+                c.g[A2][0] = key;
+                c.g[A3][0] = 0;
+                (crate::tags_2::TYPED
+                    .iter()
+                    .find(|row| row.0 == 0x003e_c180)
+                    .unwrap()
+                    .1)(&mut c);
+                let (mut expected, mut actual) = (Vec::new(), Vec::new());
+                append_text(&mut c, &mut expected, RECORD);
+                append_text(&mut c, &mut actual, SENT);
+                assert_eq!(expected, actual, "{initial:?} {name:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_find_name_uses_an_aligned_lend() {
+        let mut c = fresh();
+        setup(&mut c, 0x003e_b840, 0);
+        write_text(&mut c, VALUE, &[b'a'; 509]);
+        c.g[A1][0] = sx(VALUE);
+        a_tag_field_find2(&mut c);
+        let sp = crate::difftest::SP;
+        assert_eq!(c.g[SP][0], sx(sp));
+        assert_eq!(c.ld(RESULT + 32), sx(sp - 528));
+        assert_eq!(c.ld(RESULT + 48), sx(sp - 528));
+        assert_eq!(c.lbu(sp - 1), 0xaa);
+        assert_eq!(c.lbu(SENT + 512), 0);
+        assert_eq!(c.lbu(SENT + 511), u64::from(b'G'));
+    }
+
+    #[test]
+    fn writer_back_edges_match() {
+        const LOG: u32 = DATA + 0x36000;
+        fn event(c: &mut Cpu) -> bool {
+            if matches!(
+                c.pc,
+                DIVIDE_DIGITS | COPY_DIGITS | 0x003e_bf70 | 0x003e_c030
+            ) {
+                let n = c.bus.read32(LOG);
+                assert!(n < 128);
+                c.bus.write32(LOG + 4 + 4 * n, c.pc);
+                c.bus.write32(LOG, n + 1);
+            }
+            false
+        }
+        let pairs: &[(u32, GuestFn, GuestFn, u64)] = &[
+            (
+                0x003e_be40,
+                s14::f_003ebe40__generated,
+                a_tag_field_set_number,
+                10000,
+            ),
+            (
+                0x003e_be40,
+                s14::f_003ebe40__generated,
+                a_tag_field_set_number,
+                0,
+            ),
+            (
+                0x003e_bf28,
+                s14::f_003ebf28__generated,
+                a_tag_field_set_flags,
+                u64::MAX,
+            ),
+            (
+                0x003e_bfc8,
+                s14::f_003ebfc8__generated,
+                a_tag_field_set_address,
+                0x2112_2334,
+            ),
+        ];
+        for &(pc, old, new, value) in pairs {
+            fakes::boundary_mapped(
+                old,
+                new,
+                1,
+                &|c, seed| {
+                    setup(c, pc, seed);
+                    c.g[A3][0] = value;
+                    c.next_event = 0;
+                    c.hooks.event = event;
+                },
+                private_calls,
+                &[],
+            );
+        }
+    }
+
+    #[test]
+    fn guest_method_sets_call_arguments_and_depth() {
+        fn deleting(c: &mut Cpu) {
+            if c.bus.read32(GATE) != INSPECT {
+                return fall_back(c, prev_cell(deleting), s14::f_003eb918__generated);
+            }
+            journal_call(c, true);
+        }
+        let mut c = fresh();
+        setup(&mut c, 0x003e_c180, 2);
+        hook(
+            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB918),
+            deleting,
+            prev_cell(deleting),
+        );
+        let stack = c.g[SP][0];
+        let mut r = TagRecord::guest(sx(RECORD + 1), 99);
+        assert_eq!(r.set_string(&mut c, sx(NAME), 0).unwrap(), 0);
+        assert_eq!(c.ld(RESULT + 32), stack - 0xa40);
+        assert_eq!(c.ld(RESULT + 40), sx(RECORD + 1));
+        assert_eq!(c.ld(RESULT + 48), sx(NAME));
+        assert_eq!(c.g[A2][0], 0);
+        assert_eq!(c.g[SP][0], stack);
+        c.g[A0][0] = 0;
+        r.set_number(&mut c, sx(NAME), 7).unwrap();
+        assert_eq!(c.ld(RESULT + 40), sx(RECORD + 1));
+        assert_eq!(c.ld(RESULT + 48), 99);
+        assert_eq!(c.ld(RESULT + 56), stack - 0x160);
+        assert_eq!(c.g[SP][0], stack);
+    }
+
+    #[test]
+    fn bounded_copy_polls_at_each_nonzero_byte() {
+        let mut c = fresh();
+        write_text(&mut c, NAME, b"hello");
+        c.next_event = 0;
+        c.hooks.event = |c| {
+            assert_eq!(c.pc, 0x003e_bb70);
+            let n = c.bus.read32(RESULT);
+            c.bus.write32(RESULT, n + 1);
+            false
+        };
+        assert_eq!(strnzcpy_value(&mut c, 4, NAME), b"hel\0");
+        assert_eq!(c.bus.read32(RESULT), 3);
     }
 }

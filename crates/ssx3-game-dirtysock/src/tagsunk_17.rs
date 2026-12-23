@@ -874,6 +874,7 @@ mod tests {
             request_call(c, 0x7654_3210_0000_0000 | sx(MAC))
         };
         voip_status s07 OVERRIDE_00266F38 f_00266f38__generated |c| {
+            c.bus.write64(JOURNAL + 0x180, c.g[A0][0]);
             let voice = c.bus.read32(VOICE);
             request_call(c, sx(voice))
         };
@@ -926,16 +927,7 @@ mod tests {
         c.bus.write64(RESULT + 24, c.g[SP][0]);
         c.bus.write32(RESULT + 32, c.pc);
         c.bus.write32(RESULT + 36, c.f[0]);
-        for i in 0..32 {
-            let v = c.vu0().vf(i);
-            crate::difftest::put_vec(c, VU + 16 * i as u32, v);
-        }
-        let acc = c.vu0().acc();
-        crate::difftest::put_vec(c, VU + 0x200, acc);
-        for i in (1..=18).chain([22]) {
-            let v = c.vu0().read_ctrl(i);
-            c.bus.write32(VU + 0x210 + 4 * i, v);
-        }
+        crate::tags::journal_vectors(c, VU);
     }
 
     fn request_string(c: &mut Cpu, at: u32, bytes: &[u8]) {
@@ -1016,7 +1008,11 @@ mod tests {
                 put32(c, INFO + 4, PASS);
                 put32(c, INFO + 0xc, MAILBOX);
                 put32(c, INFO + 0x10, PARENT);
-                put32(c, PARENT - 8, 19 * (seed % 2));
+                put32(
+                    c,
+                    PARENT - 8,
+                    if seed == 6 { 0x10000 } else { 19 * (seed % 2) },
+                );
                 put32(c, INFO + 0x28, 1 + seed % 12);
                 put32(c, INFO + 0x2c, 28 - seed % 27);
                 put32(c, INFO + 0x30, 1970 + seed);
@@ -1030,14 +1026,15 @@ mod tests {
                 put32(c, MANAGER + 0x48, name);
                 put32(c, MANAGER + 0x4c, PASS);
                 put32(c, GAME_GP - 0x238, COMM);
-                put32(c, COMM + 0x30, [1, 0, 4, 8, 16, 28][(seed % 6) as usize]);
+                // Bit zero is ignored in a combination even though 1 alone is special.
+                put32(c, COMM + 0x30, [1, 0, 4, 8, 16, 28, 5][(seed % 7) as usize]);
                 put32(c, GAME_GP + 0x300, SLOTS);
                 put32(c, GAME_GP + 0x304, API + 0x20);
-                let flagged = seed / 6 % 9;
+                let flagged = seed / 7 % 9;
                 for i in 0..8 {
                     put32(c, SLOTS + i * 0x8c + 0x88, if i == flagged { 3 } else { 2 });
                 }
-                put32(c, VOICE, if seed / 54 % 2 == 0 { 2 } else { 0x12 });
+                put32(c, VOICE, if seed / 63 % 2 == 0 { 2 } else { 0x12 });
                 if seed < normal {
                     put32(c, SCAN_CHECKS, flagged.saturating_sub(1));
                     c.next_event = 0;
@@ -1092,14 +1089,14 @@ mod tests {
         );
     }
 
-    // Six connection flag settings, each of eight slots flagged or none, with and without voice.
+    // Seven connection settings, each of eight slots flagged or none, with and without voice.
     #[test]
     fn lobby_man_login_boundary() {
         fakes::boundary(
             |c| capture_request(c, ssx3_ee::s06::f_0025c610__generated),
             |c| capture_request(c, a_lobby_man_login),
-            118,
-            &|c, seed| setup_request(c, seed, 0x0025_c610, 108, 5),
+            136,
+            &|c, seed| setup_request(c, seed, 0x0025_c610, 126, 5),
         );
     }
 }
