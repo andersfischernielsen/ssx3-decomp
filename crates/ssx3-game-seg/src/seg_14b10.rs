@@ -18,7 +18,6 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -82,7 +81,7 @@ enum NameTable {
     Gp,
 }
 
-/// One display-name part: indexed pointer table and copy-loop head.
+/// One display-name part: the id field and the indexed pointer table.
 #[derive(Clone, Copy)]
 struct NamePart {
     load: NameLoad,
@@ -90,7 +89,6 @@ struct NamePart {
     shift: u32,
     mask: Option<u32>,
     shl2: bool,
-    head: u32,
 }
 
 /// The seventeen name parts: the stance (part 1) followed by the sixteen remaining parts.
@@ -104,7 +102,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 0,
             mask: Some(0x7),
             shl2: true,
-            head: 0x0011_6980,
         },
         NamePart {
             load: Word(0),
@@ -112,7 +109,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 1,
             mask: Some(0x3c),
             shl2: false,
-            head: 0x0011_69c8,
         },
         NamePart {
             load: Word(0),
@@ -120,7 +116,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 5,
             mask: Some(0x1c),
             shl2: false,
-            head: 0x0011_6a10,
         },
         NamePart {
             load: Word(0),
@@ -128,7 +123,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 8,
             mask: Some(0xc),
             shl2: false,
-            head: 0x0011_6a58,
         },
         NamePart {
             load: Word(0),
@@ -136,7 +130,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 10,
             mask: Some(0x3c),
             shl2: false,
-            head: 0x0011_6aa0,
         },
         NamePart {
             load: Half(2),
@@ -144,7 +137,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 0,
             mask: Some(0x7),
             shl2: true,
-            head: 0x0011_6ae8,
         },
         NamePart {
             load: Word(0),
@@ -152,7 +144,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 17,
             mask: Some(0x1c),
             shl2: false,
-            head: 0x0011_6b30,
         },
         NamePart {
             load: Word(0),
@@ -160,7 +151,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 20,
             mask: Some(0xfc),
             shl2: false,
-            head: 0x0011_6b78,
         },
         NamePart {
             load: Word(0),
@@ -168,7 +158,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 28,
             mask: None,
             shl2: true,
-            head: 0x0011_6bc0,
         },
         NamePart {
             load: Word(4),
@@ -176,7 +165,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 1,
             mask: Some(0x1fc),
             shl2: false,
-            head: 0x0011_6c00,
         },
         NamePart {
             load: Word(4),
@@ -184,7 +172,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 8,
             mask: Some(0x4),
             shl2: false,
-            head: 0x0011_6c40,
         },
         NamePart {
             load: Word(4),
@@ -192,7 +179,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 9,
             mask: Some(0x1fc),
             shl2: false,
-            head: 0x0011_6c80,
         },
         NamePart {
             load: Word(4),
@@ -200,7 +186,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 0,
             mask: Some(0x7),
             shl2: true,
-            head: 0x0011_6cc8,
         },
         NamePart {
             load: Half(6),
@@ -208,7 +193,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 0,
             mask: Some(0xc),
             shl2: false,
-            head: 0x0011_6d08,
         },
         NamePart {
             load: Word(4),
@@ -216,7 +200,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 18,
             mask: Some(0x3c),
             shl2: false,
-            head: 0x0011_6d50,
         },
         NamePart {
             load: Byte(7),
@@ -224,7 +207,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 0,
             mask: Some(0x7),
             shl2: true,
-            head: 0x0011_6d98,
         },
         NamePart {
             load: Word(4),
@@ -232,7 +214,6 @@ const NAME_PARTS: [NamePart; 17] = {
             shift: 27,
             mask: None,
             shl2: true,
-            head: 0x0011_6de0,
         },
     ]
 };
@@ -262,46 +243,46 @@ fn name_part_slot(c: &mut Cpu, id: u32, part: NamePart) -> u32 {
     base.wrapping_add(index)
 }
 
-/// Copy one NUL-terminated name part from `src` to `out`, returning the advanced output pointer
-/// and whether the string was empty. The old loop loads the byte again into `v1` only when the
-/// signed first-byte test was nonzero.
-fn copy_name_part(c: &mut Cpu, mut out: u32, mut src: u32, head: u32) -> (u32, bool) {
-    let first = c.lb(src);
-    let mut byte = c.lbu(src);
-    if first == 0 {
-        return (out, true);
-    }
-    loop {
-        c.sb(out, byte);
-        src = src.wrapping_add(1);
-        out = out.wrapping_add(1);
-        let next = c.lb(src);
-        byte = c.lbu(src);
-        if next == 0 {
-            return (out, false);
+/// The owned result of `Trick_BuildName`: the name text (no NUL) and the old body's `v0`.
+pub struct TrickName {
+    /// The concatenated name parts, without the terminating NUL.
+    pub bytes: Vec<u8>,
+    /// `v0` as the old body leaves it: the final part's slot address (sign-extended) when its
+    /// string is empty, `0` otherwise. Only the register-level adapter returns it.
+    pub residue_v0: u64,
+}
+
+/// Owned core of `Trick_BuildName`: the display name for the trick id at `id` (the seventeen name
+/// parts selected by the id's fields, concatenated), read from the name tables. Touches no output
+/// buffer; typed callers use `.bytes` directly.
+pub fn trick_build_name_value(c: &mut Cpu, id: u32) -> TrickName {
+    let mut bytes = Vec::new();
+    let mut residue_v0 = 0u64;
+    for part in NAME_PARTS {
+        let slot = name_part_slot(c, id, part);
+        let mut src = c.lw(slot) as u32;
+        let empty = c.lb(src) == 0;
+        while c.lb(src) != 0 {
+            bytes.push(c.lbu(src) as u8);
+            src = src.wrapping_add(1);
         }
-        if event_due(c) {
-            deliver_event_here(c, head);
-        }
+        residue_v0 = if empty { sx(slot) } else { 0 };
     }
+    TrickName { bytes, residue_v0 }
 }
 
 /// `void Trick_BuildName(char* out, const TrickId* id)` (0x116950; `gGenTrickName`): build the
 /// display name by concatenating the seventeen name parts selected by the trick id's fields, then
 /// NUL-terminate. `v0` is left as the final part's slot address (sign-extended) when its string is
 /// empty (the branch taken before `lb` reloads `v0`), and `0` otherwise, as the old body does.
+/// Calls the owned core and stores its bytes plus the NUL in order.
 pub fn trick_build_name(c: &mut Cpu, out: u32, id: u32) -> u64 {
-    let mut out_ptr = out;
-    let mut v0 = 0u64;
-    for part in NAME_PARTS {
-        let slot = name_part_slot(c, id, part);
-        let src = c.lw(slot) as u32;
-        let (next_ptr, empty) = copy_name_part(c, out_ptr, src, part.head);
-        out_ptr = next_ptr;
-        v0 = if empty { sx(slot) } else { 0 };
+    let name = trick_build_name_value(c, id);
+    for (i, &b) in name.bytes.iter().enumerate() {
+        c.sb(out.wrapping_add(i as u32), b as u64);
     }
-    c.sb(out_ptr, 0);
-    v0
+    c.sb(out.wrapping_add(name.bytes.len() as u32), 0);
+    name.residue_v0
 }
 
 // --- RaceStateEndRace_Enter (0x113e18). --------------------------------------------------------
@@ -622,84 +603,110 @@ mod tests {
             old_trick_build_name,
             new_trick_build_name,
             120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_TRICK_BUILD_NAME);
-                if seed % 4 == 0 {
-                    c.g[GP][0] = 0xdead_beef_0000_0000u64 | GAME_GP as u64;
-                }
-                let lengths = [0u32, 1, 2, 4, 5, 8];
-                for (k, &len) in lengths.iter().enumerate() {
-                    let s = STRINGS + 0x20 * k as u32;
-                    for i in 0..len {
-                        c.bus.write8(s + i, b'A' + (r.next_u32() % 26) as u8);
-                    }
-                    c.bus.write8(s + len, 0);
-                }
-                fill(c, &mut r, OUT, 0x200 / 4);
-                if seed % 7 == 0 {
-                    // The real game image has the real name tables and strings.
-                    elf_image(c);
-                    c.bus.write32(ID, 0);
-                    c.bus.write32(ID + 4, 0);
-                } else {
-                    let fixed = match seed % 6 {
-                        0 => Some(0usize),
-                        1 => Some(1),
-                        2 => Some(4),
-                        3 => Some(5),
-                        _ => None,
-                    };
-                    let mut table = 0x0043_cf40u32;
-                    while table < 0x0043_d3a0 {
-                        let idx = match fixed {
-                            Some(i) => i,
-                            None => (r.next_u32() % 6) as usize,
-                        };
-                        c.bus.write32(table, STRINGS + 0x20 * idx as u32);
-                        table += 4;
-                    }
-                    for k in 0..2u32 {
-                        let idx = match fixed {
-                            Some(i) => i,
-                            None => (r.next_u32() % 6) as usize,
-                        };
-                        c.bus.write32(
-                            (GAME_GP - TRICK_TABLE_GP_OFFSET).wrapping_add(4 * k),
-                            STRINGS + 0x20 * idx as u32,
-                        );
-                    }
-                    let id_lo = match seed % 8 {
-                        0 => 0,
-                        1 => 0xffff_ffff,
-                        2 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    };
-                    let id_hi = match seed % 8 {
-                        0 => 0,
-                        1 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    };
-                    c.bus.write32(ID, id_lo);
-                    c.bus.write32(ID + 4, id_hi);
-                }
-                let out_hi = if seed % 5 == 0 {
-                    0x1234_5678_0000_0000u64
-                } else {
-                    0
-                };
-                let id_hi_reg = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = out_hi | OUT as u64;
-                c.g[A1][0] = id_hi_reg | ID as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
+            &trick_setup,
             fakes::kernel_map,
             &[],
         );
+    }
+
+    fn trick_setup(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_TRICK_BUILD_NAME);
+        if seed % 4 == 0 {
+            c.g[GP][0] = 0xdead_beef_0000_0000u64 | GAME_GP as u64;
+        }
+        let lengths = [0u32, 1, 2, 4, 5, 8];
+        for (k, &len) in lengths.iter().enumerate() {
+            let s = STRINGS + 0x20 * k as u32;
+            for i in 0..len {
+                c.bus.write8(s + i, b'A' + (r.next_u32() % 26) as u8);
+            }
+            c.bus.write8(s + len, 0);
+        }
+        fill(c, &mut r, OUT, 0x200 / 4);
+        if seed % 7 == 0 {
+            // The real game image has the real name tables and strings.
+            elf_image(c);
+            c.bus.write32(ID, 0);
+            c.bus.write32(ID + 4, 0);
+        } else {
+            let fixed = match seed % 6 {
+                0 => Some(0usize),
+                1 => Some(1),
+                2 => Some(4),
+                3 => Some(5),
+                _ => None,
+            };
+            let mut table = 0x0043_cf40u32;
+            while table < 0x0043_d3a0 {
+                let idx = match fixed {
+                    Some(i) => i,
+                    None => (r.next_u32() % 6) as usize,
+                };
+                c.bus.write32(table, STRINGS + 0x20 * idx as u32);
+                table += 4;
+            }
+            for k in 0..2u32 {
+                let idx = match fixed {
+                    Some(i) => i,
+                    None => (r.next_u32() % 6) as usize,
+                };
+                c.bus.write32(
+                    (GAME_GP - TRICK_TABLE_GP_OFFSET).wrapping_add(4 * k),
+                    STRINGS + 0x20 * idx as u32,
+                );
+            }
+            let id_lo = match seed % 8 {
+                0 => 0,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            let id_hi = match seed % 8 {
+                0 => 0,
+                1 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(ID, id_lo);
+            c.bus.write32(ID + 4, id_hi);
+        }
+        let out_hi = if seed % 5 == 0 {
+            0x1234_5678_0000_0000u64
+        } else {
+            0
+        };
+        let id_hi_reg = if seed % 3 == 0 {
+            0xdead_beef_0000_0000u64
+        } else {
+            0
+        };
+        c.g[A0][0] = out_hi | OUT as u64;
+        c.g[A1][0] = id_hi_reg | ID as u64;
+        c.g[A2][0] = r.next_u32() as u64;
+        c.g[A3][0] = r.next_u32() as u64;
+    }
+
+    /// Owned core vs the old body: the name bytes the old body wrote (up to its NUL, which must
+    /// be the first NUL) equal `trick_build_name_value(..).bytes`, over the same seeds and
+    /// fixtures as the boundary test (branches: empty and multi-byte parts, real game tables).
+    #[test]
+    fn trick_build_name_value_matches_old_body() {
+        for seed in 0..crate::difftest::seed_count(120) {
+            let mut old = crate::difftest::fresh();
+            trick_setup(&mut old, seed);
+            old_trick_build_name(&mut old);
+            let mut written = Vec::new();
+            let mut at = OUT;
+            while old.bus.read8(at) != 0 {
+                written.push(old.bus.read8(at));
+                at += 1;
+            }
+            let mut new = crate::difftest::fresh();
+            trick_setup(&mut new, seed);
+            let id = new.g[A1][0] as u32;
+            let name = trick_build_name_value(&mut new, id);
+            assert_eq!(name.bytes, written, "seed {seed}");
+            assert_eq!(name.residue_v0, old.bus.read64(RESULT), "seed {seed}");
+        }
     }
 
     // --- RaceStateEndRace_Enter. --------------------------------------------------------------
