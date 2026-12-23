@@ -62,23 +62,8 @@ pub(crate) mod callee {}
 // ---------------------------------------------------------------------------
 // Callees.
 
-#[cfg(test)]
-/// `SND_Lock` / `SND_Unlock` call these hooks.
-pub(crate) const SND_LOCK_HOOK: u32 = 0x0044_c46c;
-
-#[cfg(test)]
-pub(crate) const SND_UNLOCK_HOOK: u32 = 0x0044_c470;
-
 #[allow(dead_code)]
 pub(crate) const SND_STATE: u32 = 0x0050_a8e8;
-#[cfg(test)]
-pub(crate) const SND_LOCK_DEPTH: u32 = SND_STATE + 0x176;
-
-#[cfg(test)]
-pub(crate) const SND_STREAMS: u32 = 0x0050_a0a0;
-
-#[cfg(test)]
-pub(crate) const SND_STREAM_COUNT: u32 = 0x0050_a92e;
 
 /// Addresses and offsets of `SND_SifDmaUpload` (0x3c4788).
 #[allow(dead_code)]
@@ -97,8 +82,6 @@ pub(crate) mod tests {
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-
-    use crate::difftest::fakes::FAKE;
 
     use ssx3_ee_rt::Cpu;
 
@@ -135,24 +118,6 @@ pub(crate) mod tests {
     // the five calls per node so the caller's argument dance is compared.
 
     driven!(oc325_gen_free_slot, ee::s14::f_003d7c38__generated);
-
-    /// A fake SND lock/unlock hook and stream-table state: a random nesting
-    /// depth; `streams_ready` installs one stream whose request list holds one
-    /// node matching handle 0.
-    pub(crate) fn snd_world(c: &mut Cpu, r: &mut Rng, streams_ready: bool) {
-        c.bus.write32(SND_LOCK_HOOK, FAKE);
-        c.bus.write32(SND_UNLOCK_HOOK, FAKE + 0x10);
-        c.bus.write8(SND_LOCK_DEPTH, (r.next_u32() & 0xff) as u8);
-        let count = if streams_ready { 1 } else { 0 };
-        c.bus.write8(SND_STREAM_COUNT, count);
-        let stream = DATA + 0x4000;
-        let node = DATA + 0x5000;
-        c.bus.write32(SND_STREAMS, stream);
-        c.bus
-            .write32(stream + 0x11c, if streams_ready { node } else { 0 });
-        c.bus.write32(node, 0); // next
-        c.bus.write32(node + 0xc, 0); // the handle it matches
-    }
 
     // ------------------------------------------------------------ SNDSTRM
 
