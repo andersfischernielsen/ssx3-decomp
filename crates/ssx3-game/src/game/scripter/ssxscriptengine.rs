@@ -176,12 +176,6 @@ pub(crate) fn p_2(c: &Cpu, reg: usize, off: u32) -> u32 {
     abi::r32(c, reg).wrapping_add(off)
 }
 
-/// A `gp_5`-relative global address.
-#[inline(always)]
-pub(crate) fn gp_5(c: &Cpu, off: i32) -> u32 {
-    abi::r32(c, GP).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Script engine.
 

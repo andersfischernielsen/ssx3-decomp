@@ -13,7 +13,6 @@ use crate::call::Callee;
 use crate::call::Flow;
 use crate::call::Frame;
 
-use crate::call::VSlot;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
@@ -25,10 +24,6 @@ pub(crate) use crate::game::fe::fepopupmisc::lw_2;
 pub(crate) use crate::game::fe::fepopupmisc::p_2 as p_4;
 pub(crate) use crate::game::fe::fepopupmisc::sw as sw_2;
 pub(crate) use crate::game::fe::festatetrophyroom::r;
-
-pub(crate) use crate::game::scripter::ssxscriptengine::gp_5 as gp_10;
-
-pub(crate) use crate::game::scripter::ssxscriptengine::p_2 as p_3;
 
 pub(crate) use crate::game::sound::bankmonitor::gp as gp_4;
 pub(crate) use crate::game::sound::bankmonitor::leave;
@@ -77,19 +72,9 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_shared_login_man_mc_delete_file,
         "cSharedLoginMan_McDeleteFile",
     ),
-    (
-        0x0026_6240,
-        cshared_login_man_mc_delete_path,
-        "cSharedLoginMan_McDeletePath",
-    ),
     (0x0026_80a8, chat_event_clone, "ChatEvent_Clone"),
     (0x0026_42b8, c_setup_man_update, "cSetupMan_Update"),
     (0x0026_4be8, c_setup_man_send_packet, "cSetupMan_SendPacket"),
-    (
-        0x0026_5a68,
-        c_shared_login_man_update,
-        "cSharedLoginMan_Update",
-    ),
     (0x0025_9b10, lobby_man_on_message, "LobbyMan_OnMessage"),
     (
         0x0025_ab40,
@@ -326,31 +311,6 @@ pub(crate) mod callee {
         f: ee::s07::cSetupMan_HostRecvCancel,
     };
 
-    pub const SHARED_LOGIN_MAN_DO_LOAD: Callee = Callee {
-        addr: 0x0026_5d98,
-        f: ee::s07::f_00265d98,
-    };
-
-    pub const SHARED_LOGIN_MAN_DO_UPDATE: Callee = Callee {
-        addr: 0x0026_5e40,
-        f: ee::s07::f_00265e40,
-    };
-
-    pub const SHARED_LOGIN_MAN_DO_CREATE: Callee = Callee {
-        addr: 0x0026_5e80,
-        f: ee::s07::f_00265e80,
-    };
-
-    pub const SHARED_LOGIN_MAN_DO_DELETE: Callee = Callee {
-        addr: 0x0026_5ec8,
-        f: ee::s07::f_00265ec8,
-    };
-
-    pub const SHARED_LOGIN_MAN_DO_FINISH: Callee = Callee {
-        addr: 0x0026_5f00,
-        f: ee::s07::f_00265f00,
-    };
-
     pub const SETUP_MAN_CLIENT_RECV_MSG1: Callee = Callee {
         addr: 0x0026_9008,
         f: ee::s07::cSetupMan_ClientRecvMsg1,
@@ -442,8 +402,6 @@ pub(crate) mod callee {
     };
 
     pub const EA_MEM_COPY: u32 = 0x003e_6574;
-
-    pub const SLOGIN_POLL: u32 = 0x003f_80e0;
 
     pub const MEM_MOVE: u32 = 0x0041_610c;
 
@@ -799,42 +757,6 @@ pub(crate) fn lw(c: &mut Cpu, a: u32) -> u64 {
 
 // ---------------------------------------------------------------------------
 // Shared login / voip.
-
-/// `void cSharedLoginMan_McDeletePath(void* name, int code)` (0x266240):
-/// format the memory-card error, copy the path into a local buffer, show the
-/// error and set the login state to 0xd.
-pub fn cshared_login_man_mc_delete_path(c: &mut Cpu) {
-    c.cycles += 22;
-    let frame = Frame::open(c, 0x90);
-    frame.save(c, S1, 0x70);
-    c.g[S1][0] = c.g[A0][0];
-    frame.save(c, S0, 0x80);
-    c.g[A0][0] = c.g[A1][0];
-    frame.save_ra(c, 0x60);
-    c.g[A1][0] = c.g[SP][0];
-    if call_ptr(c, 0x003f_a1d0, 0x0026_6260).is_err() {
-        return;
-    }
-    c.g[S0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x10));
-    c.g[A1][0] = c.g[S1][0];
-    c.g[A0][0] = c.g[S0][0];
-    if call_ptr(c, 0x0041_66f4, 0x0026_6270).is_err() {
-        return;
-    }
-    c.g[A0][0] = Addr(gp_10(c, 0x2e8)).lw(c);
-    c.g[A1][0] = c.g[S0][0];
-    if call_ptr(c, 0x002c_6ce0, 0x0026_627c).is_err() {
-        return;
-    }
-    c.g[V0][0] = 0xd;
-    frame.restore(c, S0, 0x80);
-    frame.restore(c, S1, 0x70);
-    c.g[RA][0] = Addr(p_3(c, SP, 0x60)).ld(c);
-    c.sw(gp_10(c, 0x2e4), c.g[V0][0]);
-    let ra = c.g[RA][0] as u32;
-    c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x90));
-    c.pc = ra;
-}
 
 // ---------------------------------------------------------------------------
 // Net event clone constructors.
@@ -1304,238 +1226,8 @@ pub(crate) const BUDDY_MAN_GP: i32 = 0x238;
 // ---------------------------------------------------------------------------
 // cSharedLoginMan_McPoll.
 
-/// The `cPS2MemCard` object.
-pub(crate) const MC_CARD_GP: i32 = 0x2e8;
-
-/// The word McPoll stores as its result for table arms 0x2664e8..0x2664f8.
-#[cfg(test)]
-pub(crate) const MC_SAVED_RESULT_GP: i32 = 0x850;
-
 // ---------------------------------------------------------------------------
 // cSharedLoginMan_Update.
-
-/// `cSharedLoginMan_Update`'s busy check: ask the card object (vtable slot
-/// 0x58, `this` adjusted by the slot's delta) and leave its answer in `v0`.
-fn card_busy(c: &mut Cpu, ret: u32) -> crate::call::Flow {
-    c.cycles += 8;
-    c.g[A1][0] = c.lw(gp_8(c, MC_CARD_GP));
-    c.g[V1][0] = c.lw(c.g[A1][0] as u32);
-    let m = VSlot::read(c, c.g[V1][0], 0x58);
-    c.g[A0][0] = m.delta;
-    c.g[V0][0] = m.func;
-    c.g[A0][0] = m.this(c.g[A1][0]);
-    call_ptr(c, m.func as u32, ret)
-}
-
-/// `void cSharedLoginMan_Update(cSharedLoginMan* self)` (0x265a68): advance
-/// the shared-login state machine: call the card object's vtable slot 0x18,
-/// then for states below 0x17 dispatch through the table at 0x480f40: the
-/// Do* stages (load, update, create, delete, finish) run when the card is
-/// not busy (slot 0x58), the poll stage stores `SLogin_Poll`'s result at
-/// `+4` and steps the state, and the last stages pick the next state from
-/// the card's answer and `gp+0x850`. No loops. Entries other than the
-/// start go to the generated `__entries` twin (override stub).
-pub fn c_shared_login_man_update(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x30);
-        c.cycles += 14;
-        frame.save(c, S0, 0x20);
-        frame.save_ra(c, 0x10);
-        c.g[A1][0] = Addr((c.g[GP][0] as u32).wrapping_add(0x2e8)).lw(c);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = Addr(c.g[A1][0] as u32).lw(c);
-        c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x18)).lh(c);
-        c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x1c)).lw(c);
-        let tgt = c.g[V1][0] as u32;
-        c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-        call_ptr(c, tgt, 0x0026_5a90)?;
-        c.g[V1][0] = Addr(c.g[S0][0] as u32).lw(c);
-        c.g[V0][0] = (c.g[V1][0] < 0x17) as u64;
-        let out_of_range = c.g[V0][0] == 0;
-        Addr(frame.at(c, 0)).sw(c, 0);
-        // How the chosen arm leaves: restore s0 here, store the new state
-        // first, or the arm already restored s0 itself.
-        #[derive(Clone, Copy, PartialEq)]
-        enum After {
-            RestoreExit,
-            StoreExit,
-            FullExit,
-        }
-        let mut after = After::RestoreExit;
-        if !out_of_range {
-            // The jump-table lookup (table at 0x480f40, indexed by state).
-            c.cycles += 7;
-            c.g[V0][0] = 0x48_0000;
-            c.g[V1][0] = sx((c.g[V1][0] as u32) << 2);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0xf40));
-            c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-            c.g[A0][0] = Addr(c.g[V1][0] as u32).lw(c);
-            let t = c.g[A0][0] as u32;
-            // One Do* arm: ask the manager object (slot +0x58); when it is
-            // busy the arm ends, otherwise it runs its Do* stage.
-            let do_arm = |c: &mut Cpu, stage: Callee, vret: u32, dret: u32| -> crate::call::Flow {
-                card_busy(c, vret)?;
-                if c.g[V0][0] != 0 {
-                    frame.restore(c, S0, 0x20);
-                    return Ok(());
-                }
-                c.cycles += 4;
-                c.g[A0][0] = c.g[S0][0];
-                stage.call(c, dret)?;
-                frame.restore(c, S0, 0x20);
-                Ok(())
-            };
-            after = match t {
-                0x0026_5abc => {
-                    do_arm(
-                        c,
-                        callee::SHARED_LOGIN_MAN_DO_LOAD,
-                        0x0026_5ad4,
-                        0x0026_5ae4,
-                    )?;
-                    After::FullExit
-                }
-                0x0026_5aec => {
-                    do_arm(
-                        c,
-                        callee::SHARED_LOGIN_MAN_DO_UPDATE,
-                        0x0026_5b04,
-                        0x0026_5b14,
-                    )?;
-                    After::FullExit
-                }
-                0x0026_5b1c => {
-                    do_arm(
-                        c,
-                        callee::SHARED_LOGIN_MAN_DO_CREATE,
-                        0x0026_5b34,
-                        0x0026_5b44,
-                    )?;
-                    After::FullExit
-                }
-                0x0026_5b4c => {
-                    do_arm(
-                        c,
-                        callee::SHARED_LOGIN_MAN_DO_DELETE,
-                        0x0026_5b64,
-                        0x0026_5b74,
-                    )?;
-                    After::FullExit
-                }
-                0x0026_5b7c => {
-                    do_arm(
-                        c,
-                        callee::SHARED_LOGIN_MAN_DO_FINISH,
-                        0x0026_5b94,
-                        0x0026_5ba4,
-                    )?;
-                    After::FullExit
-                }
-                0x0026_5bac => {
-                    // Poll the async stage and store its result at self+4:
-                    // non-zero steps the state by 2; zero with status 2 steps
-                    // it by 1; zero with any other status leaves it.
-                    c.cycles += 4;
-                    c.g[A0][0] = c.g[SP][0];
-                    call_ptr(c, callee::SLOGIN_POLL, 0x0026_5bb4)?;
-                    let nz = c.g[V0][0] != 0;
-                    Addr((c.g[S0][0] as u32).wrapping_add(0x4)).sw(c, c.g[V0][0]);
-                    if nz {
-                        c.cycles += 3;
-                        c.g[V0][0] = Addr(c.g[S0][0] as u32).lw(c);
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x2));
-                        After::StoreExit
-                    } else {
-                        c.cycles += 4;
-                        c.g[V1][0] = Addr(frame.at(c, 0)).lw(c);
-                        c.g[V0][0] = 0x2;
-                        if c.g[V1][0] != c.g[V0][0] {
-                            frame.restore(c, S0, 0x20);
-                            After::FullExit
-                        } else {
-                            c.cycles += 3;
-                            c.g[V0][0] = Addr(c.g[S0][0] as u32).lw(c);
-                            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x1));
-                            After::StoreExit
-                        }
-                    }
-                }
-                0x0026_5be4 => {
-                    card_busy(c, 0x0026_5bfc)?;
-                    let nz = c.g[V0][0] != 0;
-                    frame.restore(c, S0, 0x20);
-                    if nz {
-                        After::FullExit
-                    } else {
-                        c.cycles += 9;
-                        c.g[A2][0] = Addr((c.g[GP][0] as u32).wrapping_add(0x2e8)).lw(c);
-                        c.g[A1][0] = 0;
-                        c.g[V0][0] = Addr(c.g[A2][0] as u32).lw(c);
-                        c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x28)).lh(c);
-                        c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x2c)).lw(c);
-                        let tgt2 = c.g[V1][0] as u32;
-                        c.g[A0][0] = sx((c.g[A2][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                        call_ptr(c, tgt2, 0x0026_5c20)?;
-                        frame.restore(c, S0, 0x20);
-                        After::FullExit
-                    }
-                }
-                0x0026_5c28 => {
-                    card_busy(c, 0x0026_5c40)?;
-                    if c.g[V0][0] != 0 {
-                        frame.restore(c, S0, 0x20);
-                        After::FullExit
-                    } else {
-                        c.cycles += 8;
-                        c.g[A1][0] = Addr((c.g[GP][0] as u32).wrapping_add(0x2e8)).lw(c);
-                        c.g[V0][0] = Addr(c.g[A1][0] as u32).lw(c);
-                        c.g[A0][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x40)).lh(c);
-                        c.g[V1][0] = Addr((c.g[V0][0] as u32).wrapping_add(0x44)).lw(c);
-                        let tgt2 = c.g[V1][0] as u32;
-                        c.g[A0][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[A0][0] as u32));
-                        call_ptr(c, tgt2, 0x0026_5c60)?;
-                        c.g[V0][0] = 0x14;
-                        After::StoreExit
-                    }
-                }
-                0x0026_5c68 => {
-                    card_busy(c, 0x0026_5c80)?;
-                    if c.g[V0][0] != 0 {
-                        frame.restore(c, S0, 0x20);
-                        After::FullExit
-                    } else {
-                        c.cycles += 3;
-                        c.g[V0][0] = Addr((c.g[GP][0] as u32).wrapping_add(0x850)).lw(c);
-                        let nz = c.g[V0][0] != 0;
-                        c.g[V0][0] = 0x16;
-                        if !nz {
-                            c.cycles += 1;
-                            c.g[V0][0] = 0x15;
-                        }
-                        After::StoreExit
-                    }
-                }
-                0x0026_5c9c => After::RestoreExit,
-                _ => {
-                    c.jump_out(t, 0x0026_5a68, 0x0026_5cac);
-                    return Ok(());
-                }
-            };
-        }
-        if after == After::StoreExit {
-            c.cycles += 1;
-            Addr(c.g[S0][0] as u32).sw(c, c.g[V0][0]);
-        }
-        if after != After::FullExit {
-            c.cycles += 1;
-            frame.restore(c, S0, 0x20);
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 /// Where a `cSetupMan_Update` stage goes next (the compiled code's shared
 /// blocks; single-entry ones are inlined into their stage).
@@ -3776,25 +3468,6 @@ pub(crate) mod tests {
 
     // -------------------------------------------------------- login / voip
 
-    #[test]
-    fn cshared_login_man_mc_delete_path_matches() {
-        check(
-            ssx3_ee::s07::f_00266240__generated,
-            cshared_login_man_mc_delete_path,
-            100,
-            &|c, seed| {
-                let _r = machine(c, seed, 0x266240, 3);
-                let path = DATA + 0x400;
-                let text = b"/mem/0/ssx3\0";
-                for (i, b) in text.iter().enumerate() {
-                    c.bus.write8(path + i as u32, *b);
-                }
-                c.g[A0][0] = path as u64;
-                c.g[A1][0] = (seed % 0x10) as u64;
-            },
-        );
-    }
-
     pub(crate) const ARENA: u32 = 0x0010_0000;
 
     pub(crate) const ARENA_SIZE: u32 = 0x0010_0000;
@@ -4096,79 +3769,6 @@ pub(crate) mod tests {
 
     /// `RiderIface_HasVisited` (0x1406c0): returns 0 in 2 cycles.
     pub(crate) const RIDER_IFACE_HAS_VISITED: u32 = 0x0014_06c0;
-    /// `SLoginMc_IsAvailable` (0x3fb278): returns 1 in 2 cycles.
-    pub(crate) const SLOGIN_MC_IS_AVAILABLE: u32 = 0x003f_b278;
-
-    /// A shared-login card object at `gp+MC_CARD_GP` (port 0) with its
-    /// vtable; `slots` gives `(slot, function)` pairs (delta 0). Returns the
-    /// card. The game image supplies the jump tables.
-    pub(crate) fn shared_login_card(c: &mut Cpu, slots: &[(u32, u32)]) -> u32 {
-        elf_image(c);
-        let card = DATA + 0x1000;
-        let vt = DATA + 0x2000;
-        c.bus.write32(GAME_GP.wrapping_add(MC_CARD_GP as u32), card);
-        c.bus.write32(card, vt);
-        c.bus.write32(card + 0xc, 0);
-        for &(slot, f) in slots {
-            c.bus.write16(vt + slot, 0);
-            c.bus.write32(vt + slot + 4, f);
-        }
-        card
-    }
-
-    /// `cSharedLoginMan_Update`: state `seed % 24` through the game's table at
-    /// 0x480f40 (23 is out of range); by `seed / 24 % 2` the card is idle
-    /// (slot 0x58 returns 0, so the stage runs) or busy (returns 1); by
-    /// `seed / 48 % 2` the SLogin object has finished (`+0xd0 == 4`, so
-    /// `SLogin_Poll` returns 0 with status 0) or runs its callback (a fake,
-    /// non-zero), and `gp+0x850` is 0 or 1. The card's other slots (0x18,
-    /// 0x28, 0x40) return 0.
-    pub(crate) fn shared_login_update_fixture(c: &mut Cpu, seed: u32) {
-        let _r = machine(c, seed, 0x265a68, 0);
-        c.pc = 0x0026_5a68;
-        let busy = if seed / 24 % 2 == 1 {
-            SLOGIN_MC_IS_AVAILABLE
-        } else {
-            RIDER_IFACE_HAS_VISITED
-        };
-        shared_login_card(
-            c,
-            &[
-                (0x18, RIDER_IFACE_HAS_VISITED),
-                (0x28, RIDER_IFACE_HAS_VISITED),
-                (0x40, RIDER_IFACE_HAS_VISITED),
-                (0x58, busy),
-            ],
-        );
-        let finished = seed / 48 % 2 == 0;
-        let slogin = DATA + 0x3000;
-        c.bus.write32(GAME_GP.wrapping_add(0x1ad4), slogin);
-        c.bus.write32(slogin + 0xd0, if finished { 4 } else { 0 });
-        c.bus.write32(slogin + 0xd4, FAKE + 0x20);
-        c.bus.write32(
-            GAME_GP.wrapping_add(MC_SAVED_RESULT_GP as u32),
-            seed / 48 % 2,
-        );
-        let self_ = DATA;
-        c.g[A0][0] = self_ as u64;
-        c.bus.write32(self_, seed % 24);
-        c.bus.write32(self_ + 4, 0);
-    }
-
-    #[test]
-    fn c_shared_login_man_update_matches() {
-        // Every cycle total the fixture produces: each table target with both card answers.
-        const PATHS: &[u64] = &[
-            20, 27, 36, 41, 42, 45, 47, 48, 54, 74, 128, 133, 147, 156, 187, 201,
-        ];
-        check_paths(
-            ee::s07::f_00265a68__generated,
-            c_shared_login_man_update,
-            96,
-            PATHS,
-            &|c, seed| shared_login_update_fixture(c, seed),
-        );
-    }
 
     /// Gate and steering words of the `cSetupMan_Update` fakes.
     pub(crate) const SETUP_MAN_UPDATE_CTRL: u32 = DATA + 0xf_0000;

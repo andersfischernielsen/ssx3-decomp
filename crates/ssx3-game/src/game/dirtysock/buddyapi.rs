@@ -23,11 +23,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x003f_17d8, buddy_api_process, "BuddyApi_Process"),
-    (0x003f_5da8, usb_kb_load_modules, "UsbKb_LoadModules"),
-    (0x003f_6838, usb_kb_is_key_down, "UsbKb_IsKeyDown"),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] =
+    &[(0x003f_17d8, buddy_api_process, "BuddyApi_Process")];
 
 // ---------------------------------------------------------------------------
 // Callees.
@@ -97,11 +94,6 @@ pub(crate) mod callee {
     pub const MEMSET: Callee = Callee {
         addr: 0x0041_6210,
         f: ee::s15::memset,
-    };
-
-    pub const STRCAT: Callee = Callee {
-        addr: 0x0041_62d0,
-        f: ee::s15::strcat,
     };
 
     pub const STRCHR: Callee = Callee {
@@ -268,26 +260,6 @@ pub(crate) mod callee {
     pub const DIRTY_RPC_INIT_REQUEST: Callee = Callee {
         addr: 0x003f_4c98,
         f: ee::s14::DirtyRpc_InitRequest,
-    };
-
-    pub const SCE_SIF_LOAD_MODULE: Callee = Callee {
-        addr: 0x0042_ba68,
-        f: ee::s15::sceSifLoadModule,
-    };
-
-    pub const USB_KB_LOOKUP_KEY_CHAR: Callee = Callee {
-        addr: 0x003f_65f8,
-        f: ee::s14::UsbKb_LookupKeyChar,
-    };
-
-    pub const USB_KB_CHECK_MODIFIER_KEY: Callee = Callee {
-        addr: 0x003f_6700,
-        f: ee::s14::UsbKb_CheckModifierKey,
-    };
-
-    pub const USB_KB_CHECK_LED_KEY: Callee = Callee {
-        addr: 0x003f_67e0,
-        f: ee::s14::UsbKb_CheckLedKey,
     };
 }
 
@@ -2007,28 +1979,11 @@ pub(crate) const PROTO_ARIES_RECV_BUF: u32 = 0x18;
 // ---------------------------------------------------------------------------
 // The keyboard wrapper's state.
 
-/// The keyboard wrapper's state block (one per game).
-pub(crate) const USB_KB_STATE: u32 = 0x0052_5f80;
-
 // Fields of the state block.
-/// Module id of `USBD.IRX` (-1: not loaded).
-pub(crate) const USB_KB_USBD_ID: u32 = 0x0;
-
-/// Module id of `USBKB.IRX`.
-pub(crate) const USB_KB_USBKB_ID: u32 = 0x4;
 
 // Pending requests.
 
 // One keyboard's data (`sceUsbKbRead`'s buffer).
-
-/// LED word (`USB_KB_LED_*`).
-pub(crate) const USB_KB_DATA_LED: u32 = 0x0;
-
-/// Modifier-key word (`USB_KB_MKEY_*`).
-pub(crate) const USB_KB_DATA_MKEY: u32 = 0x4;
-
-/// Key codes (u16 each).
-pub(crate) const USB_KB_DATA_KEYS: u32 = 0xc;
 
 // LED bits.
 
@@ -2040,106 +1995,8 @@ pub(crate) const USB_KB_DATA_KEYS: u32 = 0xc;
 
 // Game tables (pairs `{usage, key code}`, read at +1).
 
-/// Module file name (game text): "USBD.IRX".
-pub(crate) const USB_KB_USBD_IRX: u32 = 0x0049_7038;
-
-/// Module file name (game text): "USBKB.IRX".
-pub(crate) const USB_KB_USBKB_IRX: u32 = 0x0049_7048;
-
-/// The `lui` half of `addr` (its low half is below 0x8000 for every address
-/// here).
-#[inline]
-pub(crate) fn usb_kb_lui(addr: u32) -> u64 {
-    (addr & 0xffff_0000) as u64
-}
-
 // ---------------------------------------------------------------------------
 // Modules.
-
-/// `int UsbKb_LoadModules(const char *dir, const char *kb_args)` (0x3f5da8):
-/// load `USBD.IRX` and then `USBKB.IRX` (with `kb_args`, its length plus the
-/// NUL as the argument size) from the directory `dir` into the IOP, keeping
-/// each `sceSifLoadModule` result as the module id (+0, +4). A null `dir`
-/// records both ids as -1 and returns 0; a null `kb_args` or a failed load
-/// returns -1.
-pub fn usb_kb_load_modules(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x140);
-        frame.save(c, S0, 0x130);
-        frame.save(c, S1, 0x120);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x110);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0x100);
-        'done: {
-            if c.g[S0][0] == 0 {
-                c.cycles += 7;
-                c.g[V0][0] = usb_kb_lui(USB_KB_STATE);
-                c.g[V1][0] = u64::MAX;
-                c.g[A0][0] = sx(USB_KB_STATE);
-                Addr(USB_KB_STATE + USB_KB_USBD_ID).sw(c, c.g[V1][0]);
-                Addr(USB_KB_STATE + USB_KB_USBKB_ID).sw(c, c.g[V1][0]);
-                c.g[V0][0] = 0;
-                break 'done;
-            }
-            'failed: {
-                c.cycles += 2;
-                c.g[A0][0] = c.g[SP][0];
-                if c.g[S1][0] == 0 {
-                    break 'failed;
-                }
-                // The path `dir` + "USBD.IRX" in the frame; no arguments.
-                c.cycles += 14;
-                c.g[A1][0] = c.g[S0][0];
-                callee::STRCPY.call(c, 0x003f_5df4)?;
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A1][0] = sx(USB_KB_USBD_IRX);
-                callee::STRCAT.call(c, 0x003f_5e04)?;
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                callee::SCE_SIF_LOAD_MODULE.call(c, 0x003f_5e14)?;
-                c.g[V1][0] = usb_kb_lui(USB_KB_STATE);
-                c.g[S2][0] = sx(USB_KB_STATE);
-                let failed = (c.g[V0][0] as i64) < 0;
-                Addr(USB_KB_STATE + USB_KB_USBD_ID).sw(c, c.g[V0][0]);
-                if failed {
-                    break 'failed;
-                }
-                // `dir` + "USBKB.IRX" with the keyboard arguments.
-                c.cycles += 19;
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A1][0] = c.g[S0][0];
-                callee::STRCPY.call(c, 0x003f_5e30)?;
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A1][0] = sx(USB_KB_USBKB_IRX);
-                callee::STRCAT.call(c, 0x003f_5e40)?;
-                c.g[A0][0] = c.g[S1][0];
-                callee::STRLEN.call(c, 0x003f_5e48)?;
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A1][0] = sx((c.g[V0][0] as u32).wrapping_add(1));
-                c.g[A2][0] = c.g[S1][0];
-                callee::SCE_SIF_LOAD_MODULE.call(c, 0x003f_5e58)?;
-                let failed = (c.g[V0][0] as i64) < 0;
-                c.g[V1][0] = failed as u64;
-                Addr((c.g[S2][0] as u32).wrapping_add(USB_KB_USBKB_ID)).sw(c, c.g[V0][0]);
-                c.g[A0][0] = u64::MAX;
-                c.g[V0][0] = if failed { c.g[A0][0] } else { 0 };
-                break 'done;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = u64::MAX;
-        }
-        c.cycles += 6;
-        frame.restore(c, S0, 0x130);
-        frame.restore(c, S1, 0x120);
-        frame.restore(c, S2, 0x110);
-        frame.restore_ra(c, 0x100);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Requests to the driver.
@@ -2152,80 +2009,6 @@ pub fn usb_kb_load_modules(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Keys.
-
-/// The result word in `UsbKb_IsKeyDown`'s frame.
-pub(crate) const USB_KB_IS_KEY_DOWN_RESULT: u32 = 0x10;
-
-/// `bool UsbKb_IsKeyDown(const KbData *data, int layout, int index, u32
-/// key)` (0x3f6838): whether `key` is down by key code `index` of `data`: a
-/// modifier key by the modifier word, a lock key by the LED word, any other
-/// key when the code's key code (`UsbKb_LookupKeyChar`) is `key`.
-pub fn usb_kb_is_key_down(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 21;
-        let frame = Frame::open(c, 0x80);
-        c.g[A2][0] = sx((c.g[A2][0] as u32) << 1);
-        frame.save(c, S0, 0x70);
-        frame.save(c, S1, 0x60);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x50);
-        c.g[A2][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[A2][0] as u32));
-        frame.save(c, S4, 0x30);
-        c.g[S1][0] = c.g[A3][0];
-        frame.save(c, S3, 0x40);
-        c.g[S4][0] = c.g[A1][0];
-        frame.save_ra(c, 0x20);
-        c.g[S2][0] = sx(frame.at(c, USB_KB_IS_KEY_DOWN_RESULT));
-        c.g[A1][0] = c.g[S1][0];
-        c.g[S3][0] = Addr((c.g[A2][0] as u32).wrapping_add(USB_KB_DATA_KEYS)).lhu(c);
-        c.g[A0][0] = Addr((c.g[S0][0] as u32).wrapping_add(USB_KB_DATA_MKEY)).lw(c);
-        c.g[A2][0] = c.g[S2][0];
-        Addr(frame.at(c, USB_KB_IS_KEY_DOWN_RESULT)).sw(c, 0);
-        callee::USB_KB_CHECK_MODIFIER_KEY.call(c, 0x003f_6884)?;
-        'done: {
-            let handled = c.g[V0][0] != 0;
-            c.g[V0][0] = Addr(frame.at(c, USB_KB_IS_KEY_DOWN_RESULT)).lw(c);
-            if handled {
-                break 'done;
-            }
-            c.cycles += 6;
-            c.g[A0][0] = Addr((c.g[S0][0] as u32).wrapping_add(USB_KB_DATA_LED)).lw(c);
-            c.g[A2][0] = c.g[S2][0];
-            c.g[A1][0] = c.g[S1][0];
-            callee::USB_KB_CHECK_LED_KEY.call(c, 0x003f_689c)?;
-            let handled = c.g[V0][0] != 0;
-            c.g[V0][0] = Addr(frame.at(c, USB_KB_IS_KEY_DOWN_RESULT)).lw(c);
-            if handled {
-                break 'done;
-            }
-            c.cycles += 8;
-            c.g[A1][0] = c.g[S0][0];
-            c.g[A2][0] = c.g[S4][0];
-            c.g[A3][0] = c.g[S3][0];
-            c.g[A0][0] = c.g[SP][0];
-            callee::USB_KB_LOOKUP_KEY_CHAR.call(c, 0x003f_68b8)?;
-            c.g[V0][0] = Addr(sp(c)).lbu(c);
-            let other = c.g[V0][0] != c.g[S1][0];
-            c.g[V0][0] = Addr(frame.at(c, USB_KB_IS_KEY_DOWN_RESULT)).lw(c);
-            if other {
-                break 'done;
-            }
-            c.cycles += 3;
-            c.g[V0][0] = 1;
-            Addr(frame.at(c, USB_KB_IS_KEY_DOWN_RESULT)).sw(c, c.g[V0][0]);
-            c.g[V0][0] = Addr(frame.at(c, USB_KB_IS_KEY_DOWN_RESULT)).lw(c);
-        }
-        c.cycles += 8;
-        frame.restore(c, S0, 0x70);
-        frame.restore(c, S1, 0x60);
-        frame.restore(c, S2, 0x50);
-        frame.restore(c, S3, 0x40);
-        frame.restore(c, S4, 0x30);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // The voice-chat IOP RPC client.
@@ -2253,11 +2036,9 @@ pub(crate) mod tests {
     use crate::difftest::fill;
     use crate::difftest::fresh;
 
-    use crate::difftest::require_paths;
     use crate::difftest::run_generated;
 
     use crate::difftest::Rng;
-    use crate::difftest::CYCLE_BUDGET;
     use crate::difftest::DATA;
 
     use std::collections::BTreeSet;
@@ -3387,304 +3168,11 @@ pub(crate) mod tests {
     // ----------------------------------------------------- ProtoAriesTick
 
     // The IOP side the fixtures stand in for (libusbkb and the SIF loader).
-    /// libusbkb's semaphore (-1 until `sceUsbKbInit`: every `sceUsbKb*`
-    /// call then fails at once).
-    pub(crate) const USB_KB_TEST_LIB_SEMA: u32 = 0x0045_3438;
-
-    /// libusbkb's state: +0 connectable keyboards, +4 the per-keyboard
-    /// settings (0x38 bytes each), +0x90 the pending operation.
-    pub(crate) const USB_KB_TEST_LIB: u32 = 0x0052_9000;
-
-    pub(crate) const USB_KB_TEST_LIB_LIMIT: u32 = 0x0;
-
-    pub(crate) const USB_KB_TEST_LIB_SETTINGS: u32 = 0x4;
-
-    pub(crate) const USB_KB_TEST_LIB_OP: u32 = 0x90;
-
-    /// libusbkb's RPC client (+0 its packet, +4 its request id).
-    pub(crate) const USB_KB_TEST_LIB_RPC: u32 = 0x0052_90a0;
-
-    /// libusbkb's result callbacks by pending operation.
-    pub(crate) const USB_KB_TEST_LIB_RESULT_FNS: u32 = 0x0045_3420;
-
-    /// libkernel's SIF RPC packet pool: +0 the request counter, +4 the packets
-    /// (0x40 bytes each, +0x10 flags with bit 0 in use, +0x18 request id), +8
-    /// their number.
-    pub(crate) const SIF_RPC_POOL: u32 = 0x0052_d680;
-
-    pub(crate) const SIF_RPC_PACKET_FLAGS: u32 = 0x10;
-
-    pub(crate) const SIF_RPC_PACKET_ID: u32 = 0x18;
-
-    /// The SIF command word `_sceSifSendCmd` reads.
-    pub(crate) const SIF_CMD_WORD: u32 = 0x0052_bce0;
-
-    /// sceSifLoadFileInit's bind word (>= 0: bound).
-    pub(crate) const USB_KB_TEST_LOADFILE_BOUND: u32 = 0x0045_5228;
-
-    /// The words `libkernl_LoadfileNeedsRebind` compares: the loader's id,
-    /// the reference id, and a pointer to a third.
-    pub(crate) const USB_KB_TEST_REBIND_ID: u32 = 0x0052_f2a8;
-
-    pub(crate) const USB_KB_TEST_REBIND_REF: u32 = 0x0045_5164;
-
-    pub(crate) const USB_KB_TEST_REBIND_PTR: u32 = 0x0045_522c;
 
     // Fixture data.
 
-    /// libusbkb's settings array.
-    pub(crate) const USB_KB_TEST_SETTINGS: u32 = DATA + 0x7400;
-
-    /// The SIF pool's packets (four) and the RPC client's last packet.
-    pub(crate) const USB_KB_TEST_PACKETS: u32 = DATA + 0x6_0000;
-
-    pub(crate) const USB_KB_TEST_CLIENT_PACKET: u32 = DATA + 0x6_0400;
-
-    /// A word no code writes (the ids, request and saved words start as it).
-    pub(crate) const USB_KB_TEST_MARK: u32 = 0x5555_5555;
-
-    /// The test's IOP side (see [`usb_kb_iop_event`]).
-    pub(crate) const USB_KB_TEST_IOP: u32 = DATA + 0x6_0800;
-
-    /// `WaitSema`'s due-event check after its trap, and the return
-    /// addresses (still in ra there) of the waits in `sceSifBindRpc` and in
-    /// `sceSifCallRpc`.
-    pub(crate) const USB_KB_TEST_WAIT_SEMA_RET: u32 = 0x0042_3de8;
-
-    pub(crate) const USB_KB_TEST_BIND_WAIT_RA: u32 = 0x0042_6c20;
-
-    pub(crate) const USB_KB_TEST_CALL_WAIT_RA: u32 = 0x0042_6ec8;
-
-    /// The SIF loader's RPC client and its buffer (the request, then the
-    /// IOP's reply: +0 the module id or result).
-    pub(crate) const USB_KB_TEST_LOADER_CLIENT: u32 = 0x0052_f280;
-
-    pub(crate) const USB_KB_TEST_LOADER_BUF: u32 = 0x0052_f080;
-
-    /// An RPC client's server pointer (0 until the bind is answered).
-    pub(crate) const USB_KB_TEST_CLIENT_SERVER: u32 = 0x24;
-
-    /// `UsbKb_Init`'s wait loop head (after a `UsbKb_SyncInfo` still
-    /// pending).
-    pub(crate) const USB_KB_TEST_INIT_SYNC_HEAD: u32 = 0x003f_62c8;
-
-    /// Event hook standing in for the IOP (`next_event` 0: every check
-    /// delivers; nothing else happens). Words at [`USB_KB_TEST_IOP`]: +0
-    /// loader replies given, +4 how many to give, +8/+0xc the replies, each
-    /// written into the loader's buffer as its `sceSifCallRpc` waits; +0x10
-    /// deliveries at `UsbKb_Init`'s wait head before the info request
-    /// completes (its packet's in-use bit clears), +0x14 those seen; +0x18
-    /// the server a bind finds, written into its client as it waits.
-    pub(crate) fn usb_kb_iop_event(c: &mut Cpu) -> bool {
-        assert!(c.cycles < CYCLE_BUDGET, "runaway at pc {:#x}", c.pc);
-        let iop = USB_KB_TEST_IOP;
-        let waiting = c.pc == USB_KB_TEST_WAIT_SEMA_RET;
-        let ra = c.g[RA][0] as u32;
-        let client = c.g[S1][0] as u32;
-        if waiting && ra == USB_KB_TEST_CALL_WAIT_RA && client == USB_KB_TEST_LOADER_CLIENT {
-            let n = c.bus.read32(iop);
-            if n < c.bus.read32(iop + 4) {
-                let reply = c.bus.read32(iop + 8 + 4 * n);
-                c.bus.write32(USB_KB_TEST_LOADER_BUF, reply);
-                c.bus.write32(iop, n + 1);
-            }
-        } else if waiting && ra == USB_KB_TEST_BIND_WAIT_RA {
-            let server = c.bus.read32(iop + 0x18);
-            c.bus
-                .write32(client.wrapping_add(USB_KB_TEST_CLIENT_SERVER), server);
-        } else if c.pc == USB_KB_TEST_INIT_SYNC_HEAD {
-            let n = c.bus.read32(iop + 0x14) + 1;
-            c.bus.write32(iop + 0x14, n);
-            if n == c.bus.read32(iop + 0x10) {
-                let packet = c.bus.read32(USB_KB_TEST_LIB_RPC);
-                let at = packet.wrapping_add(SIF_RPC_PACKET_FLAGS);
-                let flags = c.bus.read32(at);
-                c.bus.write32(at, flags & !1);
-            }
-        }
-        false
-    }
-
-    /// The IOP side: the loader's `replies` (at most two), the deliveries
-    /// before the info request completes (`rounds`), the server a bind
-    /// finds (0: none); the hook on, every check due.
-    pub(crate) fn usb_kb_iop_fixture(c: &mut Cpu, replies: &[u32], rounds: u32, server: u32) {
-        assert!(replies.len() <= 2);
-        let iop = USB_KB_TEST_IOP;
-        c.bus.write32(iop, 0);
-        c.bus.write32(iop + 4, replies.len() as u32);
-        for (i, &w) in replies.iter().enumerate() {
-            c.bus.write32(iop + 8 + 4 * i as u32, w);
-        }
-        c.bus.write32(iop + 0x10, rounds);
-        c.bus.write32(iop + 0x14, 0);
-        c.bus.write32(iop + 0x18, server);
-        c.next_event = 0;
-        c.hooks.event = usb_kb_iop_event;
-    }
-
-    /// Run the generated body for every seed (fakes never unwinding) and
-    /// require that `arm`, read from the machine afterwards, takes every
-    /// value in `want`: the fixture really reaches each arm, where the arms'
-    /// cycle totals depend on fake callees.
-    pub(crate) fn usb_kb_require_arms(
-        generated: GuestFn,
-        seeds: u32,
-        want: &[u32],
-        setup: &dyn Fn(&mut Cpu, u32),
-        arm: &dyn Fn(&mut Cpu, u32) -> u32,
-    ) {
-        let no_unwind = |c: &mut Cpu, seed: u32| {
-            setup(c, seed);
-            c.bus.write32(LOG_UNWIND_AT, u32::MAX);
-        };
-        require_arm_values(generated, seeds, &no_unwind, arm, want);
-    }
-
-    /// libusbkb: semaphore valid or -1, `limit` connectable keyboards, the
-    /// settings array, nothing pending, fake result callbacks; the SIF pool
-    /// with `packets` free packets (junk, in-use bit clear).
-    pub(crate) fn usb_kb_lib_fixture(
-        c: &mut Cpu,
-        r: &mut Rng,
-        sema_ok: bool,
-        limit: u32,
-        packets: u32,
-    ) {
-        c.bus
-            .write32(USB_KB_TEST_LIB_SEMA, if sema_ok { 0x2a } else { u32::MAX });
-        c.bus
-            .write32(USB_KB_TEST_LIB + USB_KB_TEST_LIB_LIMIT, limit);
-        c.bus.write32(
-            USB_KB_TEST_LIB + USB_KB_TEST_LIB_SETTINGS,
-            USB_KB_TEST_SETTINGS,
-        );
-        c.bus.write32(USB_KB_TEST_LIB + USB_KB_TEST_LIB_OP, 0);
-        fill(c, r, USB_KB_TEST_SETTINGS - 0x100, 0x140);
-        for k in 0..6u32 {
-            c.bus
-                .write32(USB_KB_TEST_LIB_RESULT_FNS + 4 * k, FAKE + 0x100 + 0x10 * k);
-        }
-        fill(c, r, SIF_CMD_WORD, 1);
-        let counter = r.next_u32() | 0x10;
-        c.bus.write32(SIF_RPC_POOL, counter);
-        c.bus.write32(SIF_RPC_POOL + 4, USB_KB_TEST_PACKETS);
-        c.bus.write32(SIF_RPC_POOL + 8, packets);
-        fill(c, r, USB_KB_TEST_PACKETS, 0x40);
-        for i in 0..4u32 {
-            let at = USB_KB_TEST_PACKETS + i * 0x40 + SIF_RPC_PACKET_FLAGS;
-            let flags = c.bus.read32(at);
-            c.bus.write32(at, flags & !1);
-        }
-        usb_kb_rpc_client(c, r, false);
-    }
-
-    /// libusbkb's RPC client: its last request still running (`busy`: the
-    /// packet's in-use bit set, same request id) or none.
-    pub(crate) fn usb_kb_rpc_client(c: &mut Cpu, r: &mut Rng, busy: bool) {
-        let packet = USB_KB_TEST_CLIENT_PACKET;
-        fill(c, r, packet, 0x10);
-        let id = r.next_u32();
-        c.bus.write32(packet + SIF_RPC_PACKET_ID, id);
-        let flags = c.bus.read32(packet + SIF_RPC_PACKET_FLAGS);
-        c.bus.write32(packet + SIF_RPC_PACKET_FLAGS, flags | 1);
-        c.bus
-            .write32(USB_KB_TEST_LIB_RPC, if busy { packet } else { 0 });
-        c.bus.write32(USB_KB_TEST_LIB_RPC + 4, id);
-    }
-
-    /// The SIF loader bound, and `libkernl_LoadfileNeedsRebind`'s compares
-    /// all equal (no rebind) or all different (`rebind`: every load, stop and
-    /// unload fails at once).
-    pub(crate) fn usb_kb_loadfile_fixture(c: &mut Cpu, rebind: bool) {
-        c.bus.write32(USB_KB_TEST_LOADFILE_BOUND, 0);
-        c.bus
-            .write32(USB_KB_TEST_REBIND_ID, if rebind { 0x3131_3131 } else { 0 });
-        c.bus
-            .write32(USB_KB_TEST_REBIND_REF, if rebind { 0x3232_3232 } else { 0 });
-        c.bus.write32(USB_KB_TEST_REBIND_PTR, 0);
-    }
-
     // -----------------------------------------------------------------------
     // UsbKb_LoadModules
-
-    /// `seed % 6`: no directory (0), no keyboard arguments (1), `USBD.IRX`
-    /// failing for want of an RPC packet (2) or because the loader must
-    /// rebind (3), `USBKB.IRX` failing (one packet: 4), both loading (5).
-    /// `seed / 6 % 2`: keyboard arguments or an empty string. The loads run
-    /// the real SIF loader; its four syscalls per load are fakes (some
-    /// unwinding). `seed / 12 % 3`: the module ids the IOP replies with:
-    /// none (the buffer keeps the request: `USBD.IRX` 0, `USBKB.IRX` the
-    /// argument size), `USBD.IRX` 0x10 and `USBKB.IRX` 0 (a valid id; no
-    /// unwinds, so the load always gets that far), or `USBKB.IRX` failing
-    /// on the IOP (-0x190).
-    pub(crate) fn usb_kb_load_modules_setup(c: &mut Cpu, seed: u32) {
-        let mut r = machine(c, seed, 0x3f_5da8, 8);
-        let replies: &[u32] = match seed / 12 % 3 {
-            0 => &[],
-            1 => &[0x10, 0],
-            _ => &[0x22, 0xffff_fe70], // -0x190
-        };
-        usb_kb_iop_fixture(c, replies, 0, 0);
-        if seed / 12 % 3 == 1 {
-            c.bus.write32(LOG_UNWIND_AT, u32::MAX);
-        }
-        elf_image(c);
-        c.pc = 0x003f_5da8;
-        let arm = seed % 6;
-        let sp_now = c.g[SP][0] as u32;
-        fill(c, &mut r, sp_now - 0x140, 0x50);
-        fill(c, &mut r, USB_KB_STATE, 0x34);
-        c.bus
-            .write32(USB_KB_STATE + USB_KB_USBD_ID, USB_KB_TEST_MARK);
-        c.bus
-            .write32(USB_KB_STATE + USB_KB_USBKB_ID, USB_KB_TEST_MARK);
-        let packets = [2, 2, 0, 2, 1, 2][arm as usize];
-        usb_kb_lib_fixture(c, &mut r, true, 8, packets);
-        usb_kb_loadfile_fixture(c, arm == 3);
-        let dir = DATA + 0x100;
-        put_cstr(c, dir, b"cdrom0:\\MODULES\\");
-        let args = DATA + 0x200;
-        let text: &[u8] = if seed / 6 % 2 == 0 { b"keybd=1" } else { b"" };
-        put_cstr(c, args, text);
-        c.g[A0][0] = if arm == 0 { 0 } else { sx(dir) };
-        c.g[A1][0] = if arm == 1 { 0 } else { sx(args) };
-    }
-
-    /// The arm by the result and the two ids (the mark: never written); 5:
-    /// both loaded with `USBKB.IRX`'s id 0 (still a success).
-    pub(crate) fn usb_kb_load_modules_arm(c: &mut Cpu, _seed: u32) -> u32 {
-        let v0 = c.g[V0][0] as i64;
-        let usbd = c.bus.read32(USB_KB_STATE + USB_KB_USBD_ID);
-        let usbkb = c.bus.read32(USB_KB_STATE + USB_KB_USBKB_ID);
-        let written = |id: u32| id != USB_KB_TEST_MARK;
-        match (v0, usbd as i32, usbkb as i32) {
-            (0, -1, -1) => 0,
-            (-1, _, _) if !written(usbd) && !written(usbkb) => 1,
-            (-1, d, _) if d < 0 && !written(usbkb) => 2,
-            (-1, d, k) if d >= 0 && written(usbd) && k < 0 => 3,
-            (0, d, 0) if d >= 0 && written(usbd) => 5,
-            (0, d, k) if d >= 0 && k >= 0 && written(usbd) && written(usbkb) => 4,
-            _ => 99,
-        }
-    }
-
-    #[test]
-    fn usb_kb_load_modules_matches() {
-        check(
-            ee::s14::f_003f5da8__generated,
-            usb_kb_load_modules,
-            72,
-            &usb_kb_load_modules_setup,
-        );
-        usb_kb_require_arms(
-            ee::s14::f_003f5da8__generated,
-            72,
-            &[0, 1, 2, 3, 4, 5],
-            &usb_kb_load_modules_setup,
-            &usb_kb_load_modules_arm,
-        );
-    }
 
     // -----------------------------------------------------------------------
     // UsbKb_UnloadModule
@@ -3730,57 +3218,6 @@ pub(crate) mod tests {
 
     // -----------------------------------------------------------------------
     // Keys
-
-    /// `seed % 8`: the key asked about and the usage at the index: left
-    /// shift, right Windows (modifiers), num and caps lock (lock keys), 'A'
-    /// with usage 4 ('A': down) or 5 ('B'), keypad 1's num-lock code with
-    /// usage 0x59, 'A' with upper bits (never down). `seed / 8 % 4`: LED and
-    /// modifier words; `seed / 32 % 3`: the layout.
-    #[test]
-    fn usb_kb_is_key_down_matches() {
-        const CASES: [(u64, u16); 8] = [
-            (0xa0, 0x04),
-            (0x5c, 0x04),
-            (0x90, 0x04),
-            (0x14, 0x04),
-            (0x41, 0x04),
-            (0x41, 0x05),
-            (0x61, 0x59),
-            (0x1_0000_0041, 0x04),
-        ];
-        let setup = |c: &mut Cpu, seed: u32| {
-            let mut r = machine(c, seed, 0x3f_6838, 0);
-            elf_image(c);
-            c.pc = 0x003f_6838;
-            let data = DATA + 0x100;
-            fill(c, &mut r, data, 0x24);
-            let (key, usage) = CASES[(seed % 8) as usize];
-            let (led, mkey) =
-                [(0u32, 0u32), (1, 0x02), (2, 0x80), (7, 0xff)][(seed / 8 % 4) as usize];
-            c.bus.write32(data + USB_KB_DATA_LED, led);
-            c.bus.write32(data + USB_KB_DATA_MKEY, mkey);
-            let index = seed / 8 % 6 * 9;
-            c.bus.write16(data + USB_KB_DATA_KEYS + 2 * index, usage);
-            c.g[A0][0] = sx(data);
-            c.g[A1][0] = (seed / 32 % 3) as u64;
-            c.g[A2][0] = index as u64;
-            c.g[A3][0] = key;
-        };
-        check(
-            ee::s14::f_003f6838__generated,
-            usb_kb_is_key_down,
-            96,
-            &setup,
-        );
-        // Left shift (39), num lock (66), 'A' with LEDs off and layout 0:
-        // other key (100), down (103).
-        require_paths(
-            ee::s14::f_003f6838__generated,
-            96,
-            &[39, 66, 100, 103],
-            &setup,
-        );
-    }
 
     // ------------------------------------------------------------------
     // `DirtyRpc_IntcHandler` (0x3f4410).
