@@ -3244,9 +3244,11 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------- fixtures
 
-    /// The main heap's dlmalloc arena over 256 KiB of test RAM, as
-    /// `containers.rs` sets up for its allocator tests.
+    /// The main heap's dlmalloc arena over 256 KiB of test RAM.
     pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
+
+    /// The back end's track index in the race setup (the game start stores P1 there).
+    const TRACK_INDEX: u32 = 0x0053_5c08;
 
     pub(crate) fn run(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
         for (i, a) in args.iter().enumerate() {
@@ -5832,7 +5834,7 @@ pub(crate) mod tests {
         c.bus.write32(LOBBY_SELF + 0xf4, 0);
         c.bus.write32(GAME_START_MSG + 0xc, GAME_START_RECORD);
         // Globals the configure and post blocks store to start non-zero.
-        fill(c, &mut r, crate::state::race_setup::TRACK_INDEX.0, 1);
+        fill(c, &mut r, TRACK_INDEX, 1);
         fill(c, &mut r, GAME_GP - 0x1f38, 1);
         fill(c, &mut r, GAME_START_SETUP + 4, 4);
         c.bus.write32(GAME_START_SETUP, 0);

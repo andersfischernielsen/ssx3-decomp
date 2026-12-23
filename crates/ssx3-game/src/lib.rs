@@ -18,10 +18,6 @@ extern crate ssx3_ee_threads as ssx3_ee;
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub use ssx3_game_base::abi;
-#[cfg(feature = "ai")]
-pub mod ai;
-#[cfg(feature = "anim")]
-pub mod anim;
 #[cfg(feature = "audio")]
 pub mod audio;
 pub use ssx3_game_base::call;
@@ -33,20 +29,14 @@ pub mod capture;
 pub mod career_guard;
 #[cfg(feature = "chase")]
 pub mod chase;
-#[cfg(feature = "containers")]
-pub mod containers;
 pub mod debug;
 #[cfg(test)]
 pub use ssx3_game_base::difftest;
-#[cfg(feature = "dispatch")]
-pub mod dispatch;
 pub mod event_boot;
 pub use ssx3_game_base::events;
 /// The replacements, laid out like the C++ source tree (`src/<dir>/<unit>`).
 pub mod game;
 pub use ssx3_game_base::guest;
-#[cfg(feature = "math")]
-pub mod math;
 mod menu_flakes;
 mod menu_layout;
 mod native_fe;
@@ -56,28 +46,14 @@ pub mod packetless;
 pub use ssx3_game_base::ps2f;
 #[cfg(feature = "render")]
 pub mod render;
-#[cfg(feature = "replay_script")]
-pub mod replay_script;
 pub mod rider;
-#[cfg(feature = "rider_states")]
-pub mod rider_states;
 pub mod shadow;
-#[cfg(feature = "skeleton")]
-pub mod skeleton;
-#[cfg(feature = "sound")]
-pub mod sound;
-#[cfg(feature = "state")]
-pub mod state;
 #[cfg(feature = "streaming")]
 pub mod streaming;
 #[cfg(feature = "ui")]
 pub mod ui;
 #[cfg(feature = "util")]
 pub mod util;
-#[cfg(feature = "world")]
-pub mod world;
-#[cfg(feature = "world_cache")]
-pub mod world_cache;
 // Phase 3: game files from the host (SSX3_NATIVE_FILES); uses `streaming`.
 #[cfg(feature = "audio_system")]
 pub mod audio_system;
@@ -92,10 +68,6 @@ pub mod oc658;
 pub mod plugin_host;
 #[cfg(feature = "rider_logic")]
 pub mod rider_logic;
-#[cfg(feature = "snd_lib")]
-pub mod snd_lib;
-#[cfg(feature = "world_painter")]
-pub mod world_painter;
 
 /// The configurable tick rate.
 pub mod tick;
@@ -116,54 +88,26 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     #[cfg(feature = "oc643")]
     v.extend_from_slice(oc643::OVERRIDES);
     v.extend_from_slice(movie::overrides());
-    #[cfg(feature = "math")]
-    v.extend_from_slice(math::OVERRIDES);
-    #[cfg(feature = "anim")]
-    v.extend_from_slice(anim::OVERRIDES);
     #[cfg(feature = "camera")]
     v.extend_from_slice(camera::OVERRIDES);
     #[cfg(feature = "render")]
     v.extend_from_slice(render::OVERRIDES);
-    #[cfg(feature = "sound")]
-    v.extend_from_slice(sound::OVERRIDES);
-    #[cfg(feature = "state")]
-    v.extend_from_slice(state::OVERRIDES);
     #[cfg(feature = "util")]
     v.extend_from_slice(util::OVERRIDES);
-    #[cfg(feature = "dispatch")]
-    v.extend_from_slice(dispatch::OVERRIDES);
-    #[cfg(feature = "rider_states")]
-    v.extend_from_slice(rider_states::OVERRIDES);
-    #[cfg(feature = "skeleton")]
-    v.extend_from_slice(skeleton::OVERRIDES);
     #[cfg(feature = "chase")]
     v.extend_from_slice(chase::OVERRIDES);
-    #[cfg(feature = "ai")]
-    v.extend_from_slice(ai::OVERRIDES);
-    #[cfg(feature = "world")]
-    v.extend_from_slice(world::OVERRIDES);
     #[cfg(feature = "ui")]
     v.extend_from_slice(ui::OVERRIDES);
     #[cfg(feature = "audio")]
     v.extend_from_slice(audio::OVERRIDES);
-    #[cfg(feature = "containers")]
-    v.extend_from_slice(containers::OVERRIDES);
-    #[cfg(feature = "world_cache")]
-    v.extend_from_slice(world_cache::OVERRIDES);
-    #[cfg(feature = "replay_script")]
-    v.extend_from_slice(replay_script::OVERRIDES);
     #[cfg(feature = "streaming")]
     v.extend_from_slice(streaming::OVERRIDES);
     #[cfg(feature = "graphics")]
     v.extend_from_slice(graphics::OVERRIDES);
     #[cfg(feature = "rider_logic")]
     v.extend_from_slice(rider_logic::OVERRIDES);
-    #[cfg(feature = "world_painter")]
-    v.extend_from_slice(world_painter::OVERRIDES);
     #[cfg(feature = "audio_system")]
     v.extend_from_slice(audio_system::OVERRIDES);
-    #[cfg(feature = "snd_lib")]
-    v.extend_from_slice(snd_lib::OVERRIDES);
     // The native system libraries last: they replace the register-level bodies above.
     v.extend(ssx3_game_sys::typed());
     // The typed game areas.

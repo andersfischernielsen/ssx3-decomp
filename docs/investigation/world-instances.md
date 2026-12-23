@@ -3,7 +3,7 @@
 How to find every static world model (trees, signs, fences, buildings,
 rails) in EE RAM and turn it into world-space triangles without running game
 code or the VU1 program. Verified against the code (Ghidra, `generated/ee`,
-the hand ports in `crates/ssx3-game/src/world.rs` and
+the hand ports in `crates/ssx3-game-main/src/nash_culling.rs` and
 `crates/ssx3-game/src/packetless/model.rs`) and against the race dump
 `target/gate/base/ds1.bin` (Snow Jam, frame 6000): with the recipe below, all
 1240 drawable instances decode to vertices that lie inside the instance's
