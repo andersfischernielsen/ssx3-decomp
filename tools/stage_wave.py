@@ -194,7 +194,7 @@ def drafts(wave_dir):
 
 def wire(mods):
     s = open(CARGO).read()
-    anchor = "world_painter = []\n"
+    anchor = "rider_logic = []\n"
     s = s.replace(anchor, "".join(f"{m} = []\n" for m in mods) + anchor, 1)
     open(CARGO, "w").write(s)
     s = open(LIB).read()
