@@ -177,26 +177,6 @@ pub(crate) mod callee {
         f: ee::s03::cFEPopupConfirm_AccumulateSize,
     };
 
-    pub const C001E91A8: Callee = Callee {
-        addr: 0x001e91a8,
-        f: ee::s04::HUD_GetElemColor,
-    };
-
-    pub const C001E91F8: Callee = Callee {
-        addr: 0x001e91f8,
-        f: ee::s04::HUD_GetElemPos,
-    };
-
-    pub const C001E9290: Callee = Callee {
-        addr: 0x001e9290,
-        f: ee::s04::HUD_GetElemScale,
-    };
-
-    pub const C001F10F8: Callee = Callee {
-        addr: 0x001f10f8,
-        f: ee::s04::HUD_AlignElemPos,
-    };
-
     pub const C0020E900: Callee = Callee {
         addr: 0x0020e900,
         f: ee::s05::cOVStateOverlay_Update,

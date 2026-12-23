@@ -112,11 +112,6 @@ pub(crate) mod callee {
         f: ee::s00::f_0011fe98,
     };
 
-    pub const LOAD_INDICATOR_RENDER: Callee = Callee {
-        addr: 0x0023_1fc0,
-        f: ee::s06::f_00231fc0,
-    };
-
     pub const SPOKE_CHASE_GET_FOCUS_POINT: Callee = Callee {
         addr: 0x0017_7ef8,
         f: ee::s02::f_00177ef8,
@@ -2954,11 +2949,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Chase cameras.
 
-    /// `gp-0x848` -> a dummy world_2.
-    pub(crate) fn world_2(c: &mut Cpu, w: u32) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), w);
-    }
-
     /// The shared camera-algorithm fixture: `this` at DATA, the rider target at
     /// DATA+0x100, the rider object at DATA+0x200 and the notify object at
     /// DATA+0x300, all slots pointing at the fake. `equal` picks the branch
@@ -3006,40 +2996,6 @@ pub(crate) mod tests {
         mid_left_chase_camera_reset_for_rider,
         0x168f60
     );
-
-    /// `gp-0x854` -> a dummy FE manager and `gp-0x848` -> a dummy world_2, with
-    /// the slots the render helpers read pointed at the fake.
-    pub(crate) fn fe_render_fixture(c: &mut Cpu, r: &mut Rng) -> u32 {
-        let m = DATA + 0x1000;
-        let o = DATA + 0x1100;
-        c.bus.write32(GAME_GP.wrapping_sub(0x854), m);
-        c.bus.write32(m + 0x10d8, o);
-        for off in [0x78u32, 0x88, 0xa0, 0xa8, 0xf8] {
-            c.bus.write16(o + off, 0);
-            c.bus.write32(o + off + 4, FAKE);
-        }
-        c.bus.write32(m + 0xe84, DATA + 0x1200);
-        let w = DATA + 0x1300;
-        world_2(c, w);
-        c.bus.write32(w + 0xa4, DATA + 0x1400);
-        let _ = r;
-        o
-    }
-
-    macro_rules! render_test {
-        ($name:ident, $generated:path, $hand:path, $salt:expr) => {
-            #[test]
-            fn $name() {
-                check($generated, $hand, 40, &|c, seed| {
-                    let mut r = machine(c, seed, $salt, 4);
-                    fe_render_fixture(c, &mut r);
-                    // Active screen only every fourth seed.
-                    c.bus
-                        .write32(LOG_RESULTS, if seed % 4 == 0 { 0x11 } else { 0 });
-                });
-            }
-        };
-    }
 
     // ------------------------------------------------------------ debug menu
 

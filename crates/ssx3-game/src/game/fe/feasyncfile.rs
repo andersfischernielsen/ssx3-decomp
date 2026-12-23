@@ -374,19 +374,7 @@ pub(crate) mod callee {
         f: ee::s06::f_0025fc28,
     };
 
-    pub const WORLD_TRIGGER_IS_FLAG4: Callee = Callee {
-        addr: 0x002b_67d8,
-        f: ee::s08::f_002b67d8,
-    };
-
     // `call_indirect` targets the generator left as table calls.
-
-    pub const WORLD_SOUND_GET_TRIGGER_IDS: Callee = Callee {
-        addr: 0x002b_8190,
-        f: ee::s08::cWorldSound_GetTriggerIds,
-    };
-
-    pub const AUDIO_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 
     pub const BE_GET_RIDER_CHARACTER_2: Callee = Callee {
         addr: 0x0014_a080,
@@ -28223,13 +28211,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Front-end / online state handlers.
 
-    pub(crate) const SEEDS_13: u32 = 200;
-
-    /// The zeroed BELibrary dummy and the world singleton.
-    pub(crate) const BE_4: u32 = DATA + 0x1_0000;
-
-    pub(crate) const W_3: u32 = DATA + 0x1_4000;
-
     pub(crate) fn wb(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);
     }
@@ -28250,85 +28231,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn run_7(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = 0x0012_3450;
-        c.pc = addr;
-        f(c);
-        c.g[V0][0]
-    }
-
-    pub(crate) fn heap_init_8(c: &mut Cpu) {
-        c.g[GP][0] = GAME_GP as u64;
-        run_7(
-            c,
-            0x0031_ff60,
-            ee::s10::DLHeap_InitArena,
-            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
-        );
-    }
-
-    /// The engine's size-class pool allocator, enabled through `gp + 0xdd8`.
-    pub(crate) fn pool_allocator_9(c: &mut Cpu) {
-        w(c, GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 8),
-            (0x2a60, 0x2000, 0x10),
-            (0x2a6c, 0x32000, 0x20),
-            (0x2a7c, 0x25800, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut nodes = DATA + 0x24_000;
-        for (i, (slot_8, head, block)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            let base_9 = nodes;
-            for n in 0..16u32 {
-                let node = base_9 + block * n;
-                w(c, node, if n == 15 { 0 } else { node + block });
-            }
-            w(c, pool + head, base_9);
-            w(c, GAME_GP + slot_8, pool);
-            nodes += block * 16;
-        }
-    }
-
-    /// Scrambled registers, fake hooks, a game-like `gp`, the BE_4 singleton and
-    /// a world with no riders.
-    pub(crate) fn base_9(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = machine(c, seed, salt, calls);
-        w(c, GAME_GP.wrapping_sub(0x1f04), BE_4);
-        w(c, GAME_GP.wrapping_sub(0x1efc), 0);
-        w(c, GAME_GP.wrapping_sub(0x848), W_3);
-        let game = W_3 + 0x1000;
-        w(c, W_3 + 0x84, game);
-        let race = W_3 + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-        r
-    }
-
-    /// [`base_9`] plus the pool allocator and dlmalloc arena.
-    pub(crate) fn alloc_base_3(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = base_9(c, seed, salt, calls);
-        eafile_pools(c);
-        pool_allocator_9(c);
-        heap_init_8(c);
-        r
-    }
-
     // A setup wrapper that also runs `alloc_base_3`.
-    pub(crate) fn alloc_base_setup<'a>(
-        f: impl Fn(&mut Cpu, u32, &mut Rng) + 'a,
-    ) -> impl Fn(&mut Cpu, u32) + 'a {
-        move |c, seed| {
-            let mut r = alloc_base_3(c, seed, 0x1250, 3);
-            f(c, seed, &mut r);
-        }
-    }
 
     // --------------------------------------------------------------- net events
 

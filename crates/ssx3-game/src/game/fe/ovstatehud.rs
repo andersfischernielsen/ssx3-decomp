@@ -7,20 +7,9 @@ use crate::call::call_ptr;
 use crate::call::guest;
 use crate::call::sp;
 use crate::call::Callee;
-use crate::call::Flow;
 use crate::call::Frame;
-use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
-pub(crate) use crate::game::be::beintnetwork::ldl;
-pub(crate) use crate::game::be::beintnetwork::sdl;
-
-pub(crate) use crate::game::fe::fepopup::lb;
-pub(crate) use crate::game::fe::fepopup::ld;
-pub(crate) use crate::game::fe::fepopup::lq;
-pub(crate) use crate::game::fe::fepopup::lw_9 as lw;
-pub(crate) use crate::game::fe::fepopup::sq;
-pub(crate) use crate::game::fe::fepopup::sw_4 as sw_3;
 
 pub(crate) use crate::game::render::particle::add32;
 pub(crate) use crate::game::render::particle::at;
@@ -29,22 +18,17 @@ pub(crate) use crate::game::render::particle::fconst;
 pub(crate) use crate::game::render::particle::fr;
 pub(crate) use crate::game::render::particle::gp;
 pub(crate) use crate::game::render::particle::ldf;
-pub(crate) use crate::game::render::particle::le;
 pub(crate) use crate::game::render::particle::lt;
 pub(crate) use crate::game::render::particle::p;
 pub(crate) use crate::game::render::particle::setf;
 pub(crate) use crate::game::render::particle::shl32;
-pub(crate) use crate::game::render::particle::sra32;
 pub(crate) use crate::game::ui::uiengine::oc391_at;
 
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::Src;
-use ssx3_ee_rt::vu0::X;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -69,315 +53,15 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub(crate) use crate::game::fe::fepopup::callee::C001E91A8;
-    pub(crate) use crate::game::fe::fepopup::callee::C001E91F8;
-    pub(crate) use crate::game::fe::fepopup::callee::C001E9290;
-    pub(crate) use crate::game::fe::fepopup::callee::C001F10F8;
-
-    pub(crate) use crate::game::render::particle::callee::FONT_DRAW_TEXT;
-
-    pub(crate) use crate::game::render::particle::callee::HUD_ALIGN_ELEM_POS;
-    pub(crate) use crate::game::render::particle::callee::HUD_DRAW_PANEL_SEGMENT;
-    pub(crate) use crate::game::render::particle::callee::HUD_DRAW_SPRITE;
-    pub(crate) use crate::game::render::particle::callee::HUD_GET_ELEM_COLOR;
-    pub(crate) use crate::game::render::particle::callee::HUD_GET_ELEM_POS;
-    pub(crate) use crate::game::render::particle::callee::HUD_GET_ELEM_SIZE;
-
-    /// `Trick_BuildName` (0x00116950).
-    pub const TRICK_BUILD_NAME: Callee = Callee {
-        addr: 0x0011_6950,
-        f: ee::s00::f_00116950,
-    };
-
-    /// `BELibrary_GetInstance` (0x0014dc80).
-    pub const BE_LIBRARY_GET_INSTANCE: Callee = Callee {
-        addr: 0x0014_dc80,
-        f: ee::s01::f_0014dc80,
-    };
-
-    /// `BELibrary_GetInterface` (0x0014dd58).
-    pub const BE_LIBRARY_GET_INTERFACE: Callee = Callee {
-        addr: 0x0014_dd58,
-        f: ee::s01::f_0014dd58,
-    };
-
-    /// `BE_GetRiderDisplayName` (0x0014ee58).
-    pub const BE_GET_RIDER_DISPLAY_NAME: Callee = Callee {
-        addr: 0x0014_ee58,
-        f: ee::s01::f_0014ee58,
-    };
-
-    /// `FE_FormatMoney` (0x00198af0).
-    pub const FE_FORMAT_MONEY: Callee = Callee {
-        addr: 0x0019_8af0,
-        f: ee::s03::f_00198af0,
-    };
-
-    /// `HUD_GetElemColor` (0x001e91a8).
-    pub const HUD_GET_ELEM_COLOR_2: Callee = Callee {
-        addr: 0x001e_91a8,
-        f: ee::s04::f_001e91a8,
-    };
-
-    /// `HUD_GetElemColorRotated` (0x001e91d0).
-    pub const HUD_GET_ELEM_COLOR_ROTATED: Callee = Callee {
-        addr: 0x001e_91d0,
-        f: ee::s04::f_001e91d0,
-    };
-
-    /// `HUD_GetElemPos` (0x001e91f8).
-    pub const HUD_GET_ELEM_POS_2: Callee = Callee {
-        addr: 0x001e_91f8,
-        f: ee::s04::f_001e91f8,
-    };
-
-    /// `HUD_GetElemSize` (0x001e9220).
-    pub const HUD_GET_ELEM_SIZE_2: Callee = Callee {
-        addr: 0x001e_9220,
-        f: ee::s04::f_001e9220,
-    };
-
-    /// `HUD_GetElemScale` (0x001e9290).
-    pub const HUD_GET_ELEM_SCALE: Callee = Callee {
-        addr: 0x001e_9290,
-        f: ee::s04::f_001e9290,
-    };
-
-    /// `HUD_DrawIconText` (0x001e95a0).
-    pub const HUD_DRAW_ICON_TEXT: Callee = Callee {
-        addr: 0x001e_95a0,
-        f: ee::s04::f_001e95a0,
-    };
-
-    /// `HUD_AlignElemPos` (0x001f10f8).
-    pub const HUD_ALIGN_ELEM_POS_2: Callee = Callee {
-        addr: 0x001f_10f8,
-        f: ee::s04::f_001f10f8,
-    };
-
-    /// `HUD_DrawSprite` (0x001f1190).
-    pub const HUD_DRAW_SPRITE_2: Callee = Callee {
-        addr: 0x001f_1190,
-        f: ee::s04::f_001f1190,
-    };
-
-    /// `HUD_DrawRect` (0x001f1338).
-    pub const HUD_DRAW_RECT: Callee = Callee {
-        addr: 0x001f_1338,
-        f: ee::s04::f_001f1338,
-    };
-
-    /// `HUD_DrawWobbleText` (0x001f14b0).
-    pub const HUD_DRAW_WOBBLE_TEXT: Callee = Callee {
-        addr: 0x001f_14b0,
-        f: ee::s04::f_001f14b0,
-    };
-
-    /// `HUD_DrawTimeElem` (0x001f16c0).
-    pub const HUD_DRAW_TIME_ELEM: Callee = Callee {
-        addr: 0x001f_16c0,
-        f: ee::s04::f_001f16c0,
-    };
-
-    /// `HUD_DrawTime` (0x001f1840).
-    pub const HUD_DRAW_TIME: Callee = Callee {
-        addr: 0x001f_1840,
-        f: ee::s04::f_001f1840,
-    };
-
-    /// `HUD_DrawTextElem` (0x001f1b30).
-    pub const HUD_DRAW_TEXT_ELEM: Callee = Callee {
-        addr: 0x001f_1b30,
-        f: ee::s04::f_001f1b30,
-    };
-
-    /// `HUD_DrawTextLerp` (0x001f1e28).
-    pub const HUD_DRAW_TEXT_LERP: Callee = Callee {
-        addr: 0x001f_1e28,
-        f: ee::s04::f_001f1e28,
-    };
-
-    /// `HUD_DrawTextElemW` (0x001f22e8).
-    pub const HUD_DRAW_TEXT_ELEM_W: Callee = Callee {
-        addr: 0x001f_22e8,
-        f: ee::s04::f_001f22e8,
-    };
-
-    /// `HUD_DrawWrappedText` (0x001f2aa0).
-    pub const HUD_DRAW_WRAPPED_TEXT: Callee = Callee {
-        addr: 0x001f_2aa0,
-        f: ee::s04::f_001f2aa0,
-    };
-
-    /// `HUD_DrawWrappedTextW` (0x001f2db0).
-    pub const HUD_DRAW_WRAPPED_TEXT_W: Callee = Callee {
-        addr: 0x001f_2db0,
-        f: ee::s04::f_001f2db0,
-    };
-
-    /// `cOVStateHUD1P_DrawProgressMeter` (0x0020eda0).
-    pub const C_OV_STATE_HUD1_P_DRAW_PROGRESS_METER: Callee = Callee {
-        addr: 0x0020_eda0,
-        f: ee::s05::f_0020eda0,
-    };
-
-    /// `cOVStateHUD1P_DrawProgressMeterMP` (0x0020fb40).
-    pub const C_OV_STATE_HUD1_P_DRAW_PROGRESS_METER_MP: Callee = Callee {
-        addr: 0x0020_fb40,
-        f: ee::s05::f_0020fb40,
-    };
-
-    /// `HUD_DrawMeterBar` (0x0021d1a0).
-    pub const HUD_DRAW_METER_BAR: Callee = Callee {
-        addr: 0x0021_d1a0,
-        f: ee::s05::f_0021d1a0,
-    };
-
-    /// `HUD_DrawControlHint` (0x0021d9a0).
-    pub const HUD_DRAW_CONTROL_HINT: Callee = Callee {
-        addr: 0x0021_d9a0,
-        f: ee::s05::f_0021d9a0,
-    };
-
-    /// `HUD_DrawRiderIndicator` (0x0021e1b0).
-    pub const HUD_DRAW_RIDER_INDICATOR: Callee = Callee {
-        addr: 0x0021_e1b0,
-        f: ee::s05::f_0021e1b0,
-    };
-
-    /// `HUD_AlignX` (0x0021e750).
-    pub const HUD_ALIGN_X: Callee = Callee {
-        addr: 0x0021_e750,
-        f: ee::s05::f_0021e750,
-    };
-
-    /// `HUD_AlignY` (0x0021e7a8).
-    pub const HUD_ALIGN_Y: Callee = Callee {
-        addr: 0x0021_e7a8,
-        f: ee::s05::f_0021e7a8,
-    };
-
-    /// `HUD_DrawStretchedPanel` (0x0021e7e0).
-    pub const HUD_DRAW_STRETCHED_PANEL: Callee = Callee {
-        addr: 0x0021_e7e0,
-        f: ee::s05::f_0021e7e0,
-    };
-
-    /// `HUD_DrawPositionPanel` (0x0021ed48).
-    pub const HUD_DRAW_POSITION_PANEL: Callee = Callee {
-        addr: 0x0021_ed48,
-        f: ee::s05::f_0021ed48,
-    };
-
-    /// `HUD_DrawPipMeter` (0x0021f338).
-    pub const HUD_DRAW_PIP_METER: Callee = Callee {
-        addr: 0x0021_f338,
-        f: ee::s05::f_0021f338,
-    };
-
-    /// `cOVStateHUD1P_DrawRaceTime` (0x0021f660).
-    pub const C_OV_STATE_HUD1_P_DRAW_RACE_TIME: Callee = Callee {
-        addr: 0x0021_f660,
-        f: ee::s05::f_0021f660,
-    };
-
-    /// `cOVStateHUD1P_DrawCollectedCount` (0x0021f9b0).
-    pub const C_OV_STATE_HUD1_P_DRAW_COLLECTED_COUNT: Callee = Callee {
-        addr: 0x0021_f9b0,
-        f: ee::s05::f_0021f9b0,
-    };
-
-    /// `cOVStateHUD1P_DrawMissionStatus` (0x0021fd38).
-    pub const C_OV_STATE_HUD1_P_DRAW_MISSION_STATUS: Callee = Callee {
-        addr: 0x0021_fd38,
-        f: ee::s05::f_0021fd38,
-    };
-
-    /// `HUD_DrawSpeedometer` (0x002200c0).
-    pub const HUD_DRAW_SPEEDOMETER: Callee = Callee {
-        addr: 0x0022_00c0,
-        f: ee::s05::f_002200c0,
-    };
-
-    /// `HUD_DrawFadingText` (0x002204a0).
-    pub const HUD_DRAW_FADING_TEXT: Callee = Callee {
-        addr: 0x0022_04a0,
-        f: ee::s05::f_002204a0,
-    };
-
-    /// `HUD_DrawOptionIconText` (0x00220ad0).
-    pub const HUD_DRAW_OPTION_ICON_TEXT: Callee = Callee {
-        addr: 0x0022_0ad0,
-        f: ee::s05::f_00220ad0,
-    };
-
-    /// `WScriptMan_GetHudTargetHeight` (0x00309ba8).
-    pub const W_SCRIPT_MAN_GET_HUD_TARGET_HEIGHT: Callee = Callee {
-        addr: 0x0030_9ba8,
-        f: ee::s10::f_00309ba8,
-    };
-
-    /// `StrHash` (0x00317670).
-    pub const STR_HASH: Callee = Callee {
-        addr: 0x0031_7670,
-        f: ee::s10::f_00317670,
-    };
-
-    /// `Font_DrawText` (0x00391cb0).
-    pub const FONT_DRAW_TEXT_2: Callee = Callee {
-        addr: 0x0039_1cb0,
-        f: ee::s12::f_00391cb0,
-    };
-
-    /// `Font_MeasureText` (0x00391fb0).
-    pub const FONT_MEASURE_TEXT: Callee = Callee {
-        addr: 0x0039_1fb0,
-        f: ee::s12::f_00391fb0,
-    };
-
-    /// `Font_FindLineBreak` (0x00392430).
-    pub const FONT_FIND_LINE_BREAK: Callee = Callee {
-        addr: 0x0039_2430,
-        f: ee::s12::f_00392430,
-    };
-
-    /// `Font_DrawTextCentered` (0x00392908).
-    pub const FONT_DRAW_TEXT_CENTERED: Callee = Callee {
-        addr: 0x0039_2908,
-        f: ee::s12::f_00392908,
-    };
-
     /// `strcpy` (0x004166f4).
     pub const STRCPY: Callee = Callee {
         addr: 0x0041_66f4,
         f: ee::s15::f_004166f4,
     };
-
-    /// `sprintf` (0x00417828).
-    pub const SPRINTF_2: Callee = Callee {
-        addr: 0x0041_7828,
-        f: ee::s15::f_00417828,
-    };
 }
 
 /// HUD fields used by the position panel.
-pub(crate) mod hud {
-
-    /// The text object (`+0x30` size, `+0x38` scaled size, `+0x40` colour).
-    pub const TEXT: u32 = 0x42c;
-
-    pub const PANEL_FLAGS: u32 = 0x474;
-
-    pub const PANEL_X: u32 = 0x480;
-
-    pub const PANEL_TOP: u32 = 0x484;
-
-    pub const PANEL_BOTTOM: u32 = 0x488;
-
-    pub const PANEL_DEPTH: u32 = 0x48c;
-
-    pub const SPRITE: u32 = 0x494;
-}
+pub(crate) mod hud {}
 
 // ---------------------------------------------------------------------------
 // Loading indicator.
@@ -2208,91 +1892,11 @@ pub(crate) fn hud_draw_pip_meter_body(c: &mut Cpu) -> crate::call::Flow {
 // ---------------------------------------------------------------------------
 // HUD_DrawTextLerp (0x1f1e28)
 
-pub(crate) const HUD_LERP_GET_ELEM_POS: Callee = Callee {
-    addr: 0x001e_91f8,
-    f: ee::s04::HUD_GetElemPos,
-};
-
-pub(crate) const HUD_LERP_GET_ELEM_SCALE: Callee = Callee {
-    addr: 0x001e_9290,
-    f: ee::s04::HUD_GetElemScale,
-};
-
-pub(crate) const HUD_LERP_ALIGN_ELEM_POS: Callee = Callee {
-    addr: 0x001f_10f8,
-    f: ee::s04::HUD_AlignElemPos,
-};
-
-pub(crate) const HUD_LERP_GET_ELEM_COLOR: Callee = Callee {
-    addr: 0x001e_91d0,
-    f: ee::s04::HUD_GetElemColorRotated,
-};
-
-/// A HUD element definition is 0x24 bytes; `+0x20`/`+0x21` its horizontal
-/// and vertical alignment; 0x7f in the arguments means "the element's".
-pub(crate) const HUD_ELEM_SIZE: u64 = 0x24;
-
-pub(crate) const HUD_ALIGN_DEFAULT: u64 = 0x7f;
-
 // ---------------------------------------------------------------------------
 // HUD_DrawControlHint (0x21d9a0)
 
-/// The HUD root's per-player block (`players[idx]`, stride 0x8c): the rider
-/// index at +0x48.
-pub(crate) const HUD_CONTROL_HINT_PLAYER_STRIDE: u32 = 0x8c;
-
-pub(crate) const HUD_CONTROL_HINT_PLAYER_RIDER: u32 = 0x48;
-
-/// The icon text slots of the two control maps.
-pub(crate) const HUD_CONTROL_HINT_ICON_TEXT: u32 = 0x6ac;
-
-pub(crate) const HUD_CONTROL_HINT_ICON_TEXT_ALT: u32 = 0x7f8;
-
-/// The HUD's sprite table (`sprites[0x20]`): 0x10 the gauge end piece,
-/// 0x11 the middle, 0x12/0x13 the button cap (control map 0 / other).
-pub(crate) const HUD_CONTROL_HINT_SPRITES: u32 = 0x494;
-
-pub(crate) const HUD_CONTROL_HINT_END_SPRITE: u32 = 0x4d4;
-
-pub(crate) const HUD_CONTROL_HINT_MID_SPRITE: u32 = 0x4d8;
-
-/// The layout elements: the icon (+0x7bc) and the gauge (+0x798).
-pub(crate) const HUD_CONTROL_HINT_ICON_ELEM: u32 = 0x7bc;
-
-pub(crate) const HUD_CONTROL_HINT_GAUGE_ELEM: u32 = 0x798;
-
-/// The fill colour (`D_004C8668`, an `sColour` of 4 floats).
-pub(crate) const HUD_CONTROL_HINT_FILL_COLOUR: u32 = 0x004c_8668;
-
-/// gp-relative: the fill margins' "initialised" flag and the margins.
-pub(crate) const HUD_CONTROL_HINT_MARGIN_INIT: i32 = 0x1da8;
-
-pub(crate) const HUD_CONTROL_HINT_MARGIN_X: i32 = 0x2a38;
-
-pub(crate) const HUD_CONTROL_HINT_MARGIN_Y: i32 = 0x2a3c;
-
 // ---------------------------------------------------------------------------
 // HUD_DrawWrappedText (0x1f2aa0)
-
-pub(crate) const WRAPPED_TEXT_ELEM_SIZE: Callee = Callee {
-    addr: 0x001e_9220,
-    f: ee::s04::HUD_GetElemSize,
-};
-
-pub(crate) const WRAPPED_TEXT_ELEM_POS: Callee = Callee {
-    addr: 0x001e_91f8,
-    f: ee::s04::HUD_GetElemPos,
-};
-
-pub(crate) const WRAPPED_TEXT_ELEM_SCALE: Callee = Callee {
-    addr: 0x001e_9290,
-    f: ee::s04::HUD_GetElemScale,
-};
-
-pub(crate) const WRAPPED_TEXT_ELEM_COLOR: Callee = Callee {
-    addr: 0x001e_91a8,
-    f: ee::s04::HUD_GetElemColor,
-};
 
 /// The gcc block copy of a by-value struct: 0x20 bytes per round from the
 /// address in register `src` to the one in `dst` until `src` reaches the end
@@ -2512,45 +2116,10 @@ pub fn hud_draw_option_icon_text(c: &mut Cpu) {
     });
 }
 
-/// HUD element table entry size (`elems + index * 0x24`).
-pub(crate) const RACE_TIME_ELEM_SIZE: u32 = 0x24;
-
-/// Element index of the race-time panel (`flag == 0`) and of the small variant.
-pub(crate) const RACE_TIME_ELEM: u32 = 0x42;
-
-pub(crate) const RACE_TIME_ELEM_SMALL: u32 = 0x1b;
-
-/// `self` fields: the two textures and the time font.
-pub(crate) const RACE_TIME_TEX: u32 = 0x4b4;
-
-pub(crate) const RACE_TIME_TEX_SMALL: u32 = 0x49c;
-
-pub(crate) const RACE_TIME_FONT: u32 = 0x42c;
-
-/// Mode byte (0 or 5: clock time, otherwise a points count), the per-rider
-/// value table and the two `sprintf` formats.
-#[cfg(test)]
-pub(crate) const RACE_TIME_MODE: u32 = 0x0053_5c10;
-
-#[cfg(test)]
-pub(crate) const RACE_TIME_VALUES: u32 = 0x0053_6640;
-
-#[cfg(test)]
-pub(crate) const RACE_TIME_FMT_CLOCK: u32 = 0x0046_ed68;
-
-#[cfg(test)]
-pub(crate) const RACE_TIME_FMT_COUNT: u32 = 0x004a_2138;
-
-/// Text colour (16 bytes) copied into the font.
-#[cfg(test)]
-pub(crate) const RACE_TIME_COLOUR: u32 = 0x004c_8808;
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-
-    use crate::difftest::compare;
 
     use crate::difftest::fakes::machine;
 
@@ -2558,26 +2127,17 @@ pub(crate) mod tests {
 
     use crate::difftest::fill;
     use crate::difftest::fresh;
-    use crate::difftest::put_words;
 
-    use crate::difftest::seed_count;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    use crate::difftest::SP as TEST_SP;
-
-    pub(crate) use crate::game::fe::fepopup::tests::base_14 as base_3;
-    pub(crate) use crate::game::fe::fepopup::tests::check_all_3 as check_all;
-
     pub(crate) use crate::game::render::particle::tests::f;
     pub(crate) use crate::game::render::particle::tests::gp_at;
-    pub(crate) use crate::game::render::particle::tests::put_vec3;
+
     pub(crate) use crate::game::render::particle::tests::uf;
-    pub(crate) use crate::game::render::particle::tests::SEEDS;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // ----------------------------------------------------------------- HUD
 
@@ -2596,7 +2156,6 @@ pub(crate) mod tests {
     // the current race (race manager+0xc)
     pub(crate) const TXT: u32 = DATA + 0x4_3000;
     // the text/glyph objects the HUD draws through
-    pub(crate) const SEEDS_5: u32 = 120;
 
     /// The `self+0x3c4` element kinds the renderer switches on (0x1f07f0).
     pub(crate) const ELEM_KINDS: [u32; 4] = [0x8, 0x50, 0x3a, 0x9];
@@ -2671,22 +2230,6 @@ pub(crate) mod tests {
         c.pc = entry;
     }
 
-    /// A strict differential run: every GPR (caller-saved scratch included),
-    /// every FPR and LO/HI must match.
-    pub(crate) fn strict(
-        generated: GuestFn,
-        hand: GuestFn,
-        seeds: u32,
-        setup_2: &dyn Fn(&mut Cpu, u32),
-    ) {
-        for seed in 0..seed_count(seeds) {
-            let r = compare(generated, hand, &|c| setup_2(c, seed));
-            assert!(r.hard.is_empty(), "seed {seed} hard: {:#?}", r.hard);
-            assert!(r.soft.is_empty(), "seed {seed} soft: {:#?}", r.soft);
-            assert!(r.lohi.is_empty(), "seed {seed} lohi: {:#?}", r.lohi);
-        }
-    }
-
     /// The same comparison entered at each loop head, with the frame already
     /// open and the callee-saved registers holding loop state, as the trampoline
     /// re-enters the function after an event.
@@ -2717,27 +2260,10 @@ pub(crate) mod tests {
         );
     }
 
-    pub(crate) const HUD_CTX: u32 = DATA + 0x1_0000;
-
-    pub(crate) const HUD_FONT: u32 = DATA + 0x1_1000;
-
-    pub(crate) const HUD_DEFS: u32 = DATA + 0x1_2000;
-
-    pub(crate) const HUD_TEXT: u32 = DATA + 0x1_3000;
-
-    pub(crate) const HUD_RECT: u32 = DATA + 0x1_4000;
-
-    pub(crate) const HUD_COLOR: u32 = DATA + 0x1_5000;
-
     /// The dummy objects of the `cOVStateHUD1P_Update` fixture.
     mod hud1p_fx {}
 
     use crate::difftest::fakes::covered;
-
-    /// A guest function that returns `*(u32*)a0` (`lw v0, 0(a0); jr ra`):
-    /// a real vtable target for results a fake cannot give (negative
-    /// 64-bit values).
-    pub(crate) const GET_WORD: u32 = 0x0027_43c0;
 
     // ---------------------------------------------------- LoadIndicator_Draw
 
@@ -3159,16 +2685,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::vtable;
 
-    use crate::difftest::fakes::fall_back;
-    use crate::difftest::fakes::hook;
-
-    pub(crate) use crate::game::ai::rider::tests::oc396_fake;
-    pub(crate) use crate::game::ai::rider::tests::oc396_fake_call;
-    pub(crate) use crate::game::ai::rider::tests::OC396_CTRL;
-    pub(crate) use crate::game::ai::rider::tests::OC396_MAGIC;
-    pub(crate) use crate::game::ai::rider::tests::OC396_RET;
-    pub(crate) use crate::game::fe::feridermanager::tests::put_str_oc396;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// The fading text box against the generated body: the slide-in from
@@ -3339,48 +2855,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-    oc396_fake!(
-        oc396_fake_elem_size,
-        OC396_PREV_ELEM_SIZE,
-        0x001e_9220,
-        ee::s04::f_001e9220__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_elem_pos,
-        OC396_PREV_ELEM_POS,
-        0x001e_91f8,
-        ee::s04::f_001e91f8__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_elem_scale,
-        OC396_PREV_ELEM_SCALE,
-        0x001e_9290,
-        ee::s04::f_001e9290__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_elem_color,
-        OC396_PREV_ELEM_COLOR,
-        0x001e_91a8,
-        ee::s04::f_001e91a8__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_measure_text,
-        OC396_PREV_MEASURE_TEXT,
-        0x0039_1fb0,
-        ee::s12::f_00391fb0__generated
-    );
-
-    oc396_fake!(
-        oc396_fake_draw_text,
-        OC396_PREV_DRAW_TEXT,
-        0x0039_1cb0,
-        ee::s12::f_00391cb0__generated
-    );
 
     use crate::difftest::fakes;
 
@@ -3716,227 +3190,5 @@ pub(crate) mod tests {
             costs.insert(c.cycles);
         }
         assert!(costs.len() >= 6, "fixture reaches only {costs:?}");
-    }
-
-    /// The word that arms oc754's callee fakes in a machine's RAM.
-    pub(crate) const OC754_CTRL: u32 = DATA + 0x30_0000;
-
-    pub(crate) const OC754_MAGIC: u32 = 0x0754_f4ce;
-
-    /// The mailbox word of the fake for `addr` (0: the fake's own pointer).
-    pub(crate) fn oc754_mail(addr: u32) -> u32 {
-        DATA + 0x30_1000 + (addr & 0xffc)
-    }
-
-    /// Arm the gated fakes in this machine.
-    pub(crate) fn oc754_arm(c: &mut Cpu) {
-        c.bus.write32(OC754_CTRL, OC754_MAGIC);
-    }
-
-    /// Make the fake for `addr` return 0.
-    pub(crate) fn oc754_force_zero(c: &mut Cpu, addr: u32) {
-        c.bus.write32(oc754_mail(addr), 1);
-    }
-
-    pub(crate) use crate::game::fe::fepopupmisc::tests::oc962_lerp_fixture;
-
-    pub(crate) use crate::game::fe::fepopupmisc::tests::oc962_wrapped_fixture;
-
-    use std::collections::BTreeSet;
-
-    /// Gate word of this module's fakes (its own address and magic in the
-    /// machine's RAM, so other tests' machines run the real bodies).
-    pub(crate) const OC1529_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC1529_MAGIC: u32 = 0x1529_f00d;
-
-    /// Result mailbox of the "localised string getter" dummy target
-    /// ([`OC1529_LOC`]): the value the vtable call returns in v0.
-    pub(crate) const OC1529_LOCRES: u32 = DATA + 0x20_0100;
-
-    /// Forced results by call ordinal (`+ 4 * n`): 0 = the fake's own
-    /// pointer, 1 = zero, anything else = that value.
-    pub(crate) const OC1529_Q: u32 = DATA + 0x20_0200;
-
-    /// A function nobody here calls directly; fixtures put its address in a
-    /// vtable slot so the call through the table reaches a gated fake.
-    pub(crate) const OC1529_LOC: u32 = 0x003d_edc0;
-
-    /// Every faked callee: a gated fake in its override slot that logs the
-    /// call (all registers) and answers from its result queue.
-    macro_rules! oc1529_fakes {
-        ($($name:ident, $addr:expr, $slot:path, $gen:path;)*) => {
-            $(
-                fn $name(c: &mut Cpu) {
-                    if c.bus.read32(OC1529_CTRL) != OC1529_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $gen);
-                    }
-                    oc1529_fake(c, $addr);
-                }
-            )*
-            /// Puts every fake in its override slot (once per process).
-            fn oc1529_hook() {
-                $( fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name)); )*
-            }
-        };
-    }
-
-    oc1529_fakes! {
-        oc1529_fake_0014dc80, 0x0014_dc80, ee::s01::OVERRIDE_0014DC80, ee::s01::f_0014dc80__generated;
-        oc1529_fake_0014dd58, 0x0014_dd58, ee::s01::OVERRIDE_0014DD58, ee::s01::f_0014dd58__generated;
-        oc1529_fake_001509c0, 0x0015_09c0, ee::s01::OVERRIDE_001509C0, ee::s01::f_001509c0__generated;
-        oc1529_fake_00317670, 0x0031_7670, ee::s10::OVERRIDE_00317670, ee::s10::f_00317670__generated;
-        oc1529_fake_00198af0, 0x0019_8af0, ee::s03::OVERRIDE_00198AF0, ee::s03::f_00198af0__generated;
-        oc1529_fake_002c27c0, 0x002c_27c0, ee::s08::OVERRIDE_002C27C0, ee::s08::f_002c27c0__generated;
-        oc1529_fake_00153390, 0x0015_3390, ee::s01::OVERRIDE_00153390, ee::s01::f_00153390__generated;
-        oc1529_fake_00153688, 0x0015_3688, ee::s01::OVERRIDE_00153688, ee::s01::f_00153688__generated;
-        oc1529_fake_00154368, 0x0015_4368, ee::s01::OVERRIDE_00154368, ee::s01::f_00154368__generated;
-        oc1529_fake_001544d0, 0x0015_44d0, ee::s01::OVERRIDE_001544D0, ee::s01::f_001544d0__generated;
-        oc1529_fake_002c26d0, 0x002c_26d0, ee::s08::OVERRIDE_002C26D0, ee::s08::f_002c26d0__generated;
-        oc1529_fake_00158960, 0x0015_8960, ee::s01::OVERRIDE_00158960, ee::s01::f_00158960__generated;
-        oc1529_fake_00413af8, 0x0041_3af8, ee::s15::OVERRIDE_00413AF8, ee::s15::f_00413af8__generated;
-        oc1529_fake_00417828, 0x0041_7828, ee::s15::OVERRIDE_00417828, ee::s15::f_00417828__generated;
-        oc1529_fake_003a0e90, 0x003a_0e90, ee::s13::OVERRIDE_003A0E90, ee::s13::f_003a0e90__generated;
-        oc1529_fake_0022d390, 0x0022_d390, ee::s05::OVERRIDE_0022D390, ee::s05::f_0022d390__generated;
-        oc1529_fake_001e91f8, 0x001e_91f8, ee::s04::OVERRIDE_001E91F8, ee::s04::f_001e91f8__generated;
-        oc1529_fake_001e9220, 0x001e_9220, ee::s04::OVERRIDE_001E9220, ee::s04::f_001e9220__generated;
-        oc1529_fake_001e9290, 0x001e_9290, ee::s04::OVERRIDE_001E9290, ee::s04::f_001e9290__generated;
-        oc1529_fake_001f10f8, 0x001f_10f8, ee::s04::OVERRIDE_001F10F8, ee::s04::f_001f10f8__generated;
-        oc1529_fake_001f1190, 0x001f_1190, ee::s04::OVERRIDE_001F1190, ee::s04::f_001f1190__generated;
-        oc1529_fake_001e91a8, 0x001e_91a8, ee::s04::OVERRIDE_001E91A8, ee::s04::f_001e91a8__generated;
-        oc1529_fake_00391cb0, 0x0039_1cb0, ee::s12::OVERRIDE_00391CB0, ee::s12::f_00391cb0__generated;
-        oc1529_fake_00153520, 0x0015_3520, ee::s01::OVERRIDE_00153520, ee::s01::f_00153520__generated;
-        oc1529_fake_00153350, 0x0015_3350, ee::s01::OVERRIDE_00153350, ee::s01::f_00153350__generated;
-        oc1529_fake_00153d78, 0x0015_3d78, ee::s01::OVERRIDE_00153D78, ee::s01::f_00153d78__generated;
-        oc1529_fake_00154240, 0x0015_4240, ee::s01::OVERRIDE_00154240, ee::s01::f_00154240__generated;
-        oc1529_fake_001dca40, 0x001d_ca40, ee::s04::OVERRIDE_001DCA40, ee::s04::f_001dca40__generated;
-        oc1529_fake_00416210, 0x0041_6210, ee::s15::OVERRIDE_00416210, ee::s15::f_00416210__generated;
-        oc1529_fake_0028bb10, 0x0028_bb10, ee::s07::OVERRIDE_0028BB10, ee::s07::f_0028bb10__generated;
-        oc1529_fake_002aa648, 0x002a_a648, ee::s08::OVERRIDE_002AA648, ee::s08::f_002aa648__generated;
-        oc1529_fake_002adee8, 0x002a_dee8, ee::s08::OVERRIDE_002ADEE8, ee::s08::f_002adee8__generated;
-        oc1529_fake_00317e50, 0x0031_7e50, ee::s10::OVERRIDE_00317E50, ee::s10::f_00317e50__generated;
-        oc1529_fake_002b0ae8, 0x002b_0ae8, ee::s08::OVERRIDE_002B0AE8, ee::s08::f_002b0ae8__generated;
-        oc1529_fake_002b3398, 0x002b_3398, ee::s08::OVERRIDE_002B3398, ee::s08::f_002b3398__generated;
-        oc1529_fake_002a6b50, 0x002a_6b50, ee::s08::OVERRIDE_002A6B50, ee::s08::f_002a6b50__generated;
-        oc1529_fake_003dedc0, 0x003d_edc0, ee::s14::OVERRIDE_003DEDC0, ee::s14::f_003dedc0__generated;
-    }
-
-    /// The logged call; its result comes from the mailbox (the dummy vtable
-    /// target) or from the queue slot of this call's ordinal.
-    pub(crate) fn oc1529_fake(c: &mut Cpu, target: u32) {
-        let n = c.bus.read32(fakes::LOG_COUNT);
-        fakes::fake_call(c, target);
-        if target == OC1529_LOC {
-            let w = c.bus.read32(OC1529_LOCRES);
-            c.g[V0][0] = sx(w);
-        } else if n < 32 {
-            let w = c.bus.read32(OC1529_Q + 4 * n);
-            if w == 1 {
-                c.g[V0][0] = 0;
-            } else if w != 0 {
-                c.g[V0][0] = sx(w);
-            }
-        }
-    }
-
-    /// Hooked fakes, scrambled registers, the game image, the gate on.
-    pub(crate) fn oc1529_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        oc1529_hook();
-        let r = fakes::machine(c, seed, salt, calls);
-        elf_image(c);
-        c.bus.write32(OC1529_CTRL, OC1529_MAGIC);
-        r
-    }
-
-    /// Distinct cycle totals of the generated body over the seeds: the
-    /// fixture's path count.
-    pub(crate) fn oc1529_paths(
-        generated: GuestFn,
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) -> usize {
-        let mut seen = BTreeSet::new();
-        for seed in 0..seeds {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed);
-            let before = c.cycles;
-            run_generated(&mut c, generated);
-            seen.insert(c.cycles - before);
-        }
-        seen.len()
-    }
-
-    /// A random halfword this-pointer delta (multiple of 4).
-    pub(crate) fn oc1529_delta(r: &mut Rng) -> u16 {
-        (r.next_u32() as i16 as i32 & !3) as u16
-    }
-
-    /// Collected-count HUD element: the section active or not, the animation
-    /// frame below, at and above the pulse threshold.
-    pub(crate) fn collected_setup(c: &mut Cpu, seed: u32) {
-        let mut r = oc1529_machine(c, seed, 0x0021_f9b0, 12);
-        let sp = crate::difftest::SP;
-        fill(c, &mut r, sp - 0x160, 0x58);
-        let (w, x, y) = (DATA + 0x1000, DATA + 0x1100, DATA + 0x1200);
-        let (g, d, f, q1) = (DATA + 0x1300, DATA + 0x1400, DATA + 0x1500, DATA + 0x1600);
-        let (obj, this, rider) = (DATA + 0x4000, DATA + 0x5000, DATA + 0x6000);
-        fill(c, &mut r, obj, 0x220);
-        fill(c, &mut r, this, 0x140);
-        fill(c, &mut r, f, 0x20);
-        fill(c, &mut r, d, 4);
-        fill(c, &mut r, y, 0x80);
-        c.bus.write32(GAME_GP - 0x848, w);
-        c.bus.write32(w + 0x84, x);
-        c.bus.write32(x + 0x78, y);
-        c.bus.write32(GAME_GP - 0x854, g);
-        c.bus.write32(g + 0xe84, d);
-        c.bus.write32(this + 0x42c, f);
-        c.bus.write32(f + 0x14, r.next_u32() % 40);
-        c.bus.write32(f + 0x30, r.f32(4.0));
-        c.bus.write32(f + 0x34, r.f32(4.0));
-        c.bus.write32(rider + 0x6c0, q1);
-        let delta = oc1529_delta(&mut r);
-        c.bus.write16(q1 + 0x38, delta);
-        c.bus.write32(q1 + 0x3c, OC1529_LOC);
-        c.bus.write32(OC1529_LOCRES, DATA + 0x3100);
-        // The first call is the section-active test: zero for some seeds.
-        c.bus.write32(OC1529_Q, if seed % 7 == 0 { 1 } else { 0 });
-        let frames = [0.1f32, 0.3, 0.439_954_28, 0.9, -0.2, 0.43, 0.44, 2.0];
-        c.f[12] = frames[(seed % 8) as usize].to_bits();
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = sx(obj);
-        c.g[A2][0] = sx(rider);
-        c.g[A3][0] = sx(r.next_u32());
-    }
-
-    /// Mission-status HUD element: the three first-use flags set or clear,
-    /// the mission completed or not (result of the 8th call).
-    pub(crate) fn mission_setup(c: &mut Cpu, seed: u32) {
-        let mut r = oc1529_machine(c, seed, 0x0021_fd38, 11);
-        let sp = crate::difftest::SP;
-        fill(c, &mut r, sp - 0x100, 0x40);
-        let (g, d, f) = (DATA + 0x7000, DATA + 0x1400, DATA + 0x1500);
-        let (obj, this) = (DATA + 0x4000, DATA + 0x5000);
-        fill(c, &mut r, obj, 0x240);
-        fill(c, &mut r, this, 0x140);
-        fill(c, &mut r, f, 0x20);
-        fill(c, &mut r, d, 4);
-        c.bus.write32(GAME_GP + 0x1dac, seed & 1);
-        c.bus.write32(GAME_GP + 0x1db0, (seed >> 1) & 1);
-        c.bus.write32(GAME_GP + 0x1db4, (seed >> 2) & 1);
-        for off in [0x2a40u32, 0x2a44, 0x2a48, 0x2a4c, 0x2a50, 0x2a54] {
-            c.bus.write32(GAME_GP + off, r.f32(50.0));
-        }
-        c.bus.write32(GAME_GP - 0x854, g);
-        c.bus.write32(g + 0xe84, d);
-        c.bus.write32(this + 0x42c, f);
-        c.bus.write32(f + 0x14, r.next_u32() % 40);
-        c.bus.write32(f + 0x30, r.f32(4.0));
-        c.bus.write32(f + 0x34, r.f32(4.0));
-        // The mission-completed query is always the 8th call (ordinal 7).
-        c.bus
-            .write32(OC1529_Q + 4 * 7, if (seed >> 3) & 1 == 1 { 1 } else { 0 });
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = sx(obj);
     }
 }

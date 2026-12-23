@@ -630,12 +630,6 @@ pub(crate) const BUDDY_ROSTER: u32 = 0xcc;
 // ---------------------------------------------------------------------------
 // Network singletons.
 
-/// A `gp_3`-relative global word.
-#[inline(always)]
-pub(crate) fn gp_3(c: &Cpu, off: i32) -> u32 {
-    r(c, GP).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Login / USB keyboard.
 

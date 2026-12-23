@@ -1,7 +1,6 @@
 //! `src/ai/control/handplantcontrol.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::Frame;
 #[cfg(test)]
 use crate::ps2f::FpuF32;
 #[cfg(test)]
@@ -9,6 +8,7 @@ use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
@@ -171,36 +171,6 @@ pub(crate) mod boost_accel {}
 
 // ---------------------------------------------------------------------------
 // RiderGroundState_CollideWalls (0x13f488, handplantcontrol.cpp)
-
-/// `vf5 = q(at) * x` with `x` passed through gpr `gpr` (`mfc1`/`qmtc2`).
-#[inline]
-pub(crate) fn vu_scale(c: &mut Cpu, gpr: usize, at: u32) {
-    use ssx3_ee_rt::vu0::{Src, X};
-    c.lqc2(4, at);
-    c.qmtc2(gpr, 3);
-    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-}
-
-/// `vf5 = q(a) - q(b)`.
-#[inline]
-pub(crate) fn vu_sub(c: &mut Cpu, a: u32, b: u32) {
-    use ssx3_ee_rt::vu0::Src;
-    c.lqc2(3, a);
-    c.lqc2(4, b);
-    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-}
-
-/// `sqc2 vf5, tmp; lq v0, tmp; sq v0, dst...` (the compiler's VU spill).
-#[inline]
-pub(crate) fn vu_spill(c: &mut Cpu, frame: Frame, tmp: u32, dst: &[u32]) {
-    let t = frame.at(c, tmp);
-    c.sqc2(5, t);
-    c.lq(2, t);
-    for &d in dst {
-        let a = frame.at(c, d);
-        c.sq(2, a);
-    }
-}
 
 // ---------------------------------------------------------------------------
 // RiderGroundState_PostUpdate (0x13f178, handplantcontrol.cpp)

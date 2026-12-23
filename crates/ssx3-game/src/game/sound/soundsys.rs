@@ -1,7 +1,6 @@
 //! `src/sound/soundsys.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
 #[cfg(test)]
 use crate::abi::ret;
 
@@ -180,37 +179,6 @@ pub(crate) mod rider_air_state {}
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_PlayBoostEmptySound
 
-/// `SSXAudioSystem.bankMonitor` (+0): the monitor whose push queue the
-/// sound goes through.
-#[cfg(test)]
-pub(crate) const AUDIO_SYS_MONITOR: u32 = 0x0;
-
-/// `SSXAudioSystem.pushBank` / `.pushSample` (+4 / +8): per-queue-entry
-/// word arrays.
-#[cfg(test)]
-pub(crate) const AUDIO_SYS_PUSH_BANK: u32 = 0x4;
-
-#[cfg(test)]
-pub(crate) const AUDIO_SYS_PUSH_SAMPLE: u32 = 0x8;
-
-/// `SSXAudioSystem.sndRoot` (+0x118): `*root` is the sound bank monitor.
-#[cfg(test)]
-pub(crate) const AUDIO_SYS_SND_ROOT: u32 = 0x118;
-
-/// `Rider.isHuman` / `Rider.isLocal`.
-#[cfg(test)]
-pub(crate) const RIDER_AUDIO_HUMAN: u32 = 0x874;
-
-#[cfg(test)]
-pub(crate) const RIDER_AUDIO_LOCAL: u32 = 0x87c;
-
-/// The bank monitor's push queue (`monitor + 0x1d8`) and its entry count
-/// (`queue + 0x1c`, i.e. `monitor + 0x1f4`).
-#[cfg(test)]
-pub(crate) const MONITOR_PUSH_QUEUE: u32 = 0x1d8;
-
-pub(crate) const MONITOR_PUSH_COUNT: u32 = 0x1f4;
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_OnRacePositionChange
 
@@ -237,88 +205,13 @@ pub(crate) mod wipeout_queue {}
 // ---------------------------------------------------------------------------
 // 0x002974a0 SSXAudioSystem_PlayObjectSound
 
-pub(crate) mod rs207d {
-
-    /// `float` along-track progress; speech only while it is negative.
-    pub const PROGRESS: u32 = 0x470;
-
-    /// `float` heading angle (radians) of the passed rider.
-    pub const HEADING: u32 = 0x4cc;
-
-    /// The rider's embedded scripting object (its vtable pointer).
-    pub const OBJ: u32 = 0x6c0;
-
-    /// "Local" flag (0: not the local player).
-    pub const LOCAL: u32 = 0x87c;
-
-    /// Object vtable slots (`{i16 delta; pad; fn}`): direction vector,
-    /// position, "is AI".
-    pub const VT_DIR: u32 = 0x10;
-
-    pub const VT_POS: u32 = 0x28;
-
-    pub const VT_IS_AI: u32 = 0x48;
-
-    /// Audio system: the speech system and the last pass time.
-    pub const SPEECH: u32 = 0x5560;
-
-    pub const LAST_PASS: u32 = 0x582c;
-
-    /// Race manager: the race time.
-    pub const RACE_TIME: u32 = 0x8;
-
-    /// gp: speech settings (`+0x550` speech mode), the post hook, the
-    /// listener radius and the three distance limits.
-    pub const SPEECH_SETTINGS_GP: u32 = 0x84c;
-
-    pub const SPEECH_MODE: u32 = 0x550;
-
-    pub const POST_HOOK_GP: u32 = 0x173c;
-
-    pub const RADIUS_GP: u32 = 0x5e8;
-
-    pub const MIN_GAP_GP: u32 = 0x456c;
-
-    pub const MAX_GAP_GP: u32 = 0x4568;
-
-    pub const FAR_GAP_GP: u32 = 0x4564;
-}
+pub(crate) mod rs207d {}
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StartObjectLoop
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_StartWipeoutLoop2 (0x296e80).
-
-pub(crate) const RS207D_IS_SPEECH_VOLUME_ON: Callee = Callee {
-    addr: 0x0029_f0a0,
-    f: ee::s08::SSXAudioSystem_IsSpeechVolumeOn,
-};
-
-pub(crate) const RS207D_IS_INSTANCE_READY: Callee = Callee {
-    addr: 0x002b_0e28,
-    f: ee::s08::SpeechSystem_IsInstanceReady,
-};
-
-pub(crate) const RS207D_GET_RIDER_SPEECH_MASK: Callee = Callee {
-    addr: 0x0029_f330,
-    f: ee::s08::SSXAudioSystem_GetRiderSpeechMask,
-};
-
-pub(crate) const RS207D_GET_RIDER_VOICE_MASK: Callee = Callee {
-    addr: 0x002a_1d48,
-    f: ee::s08::SSXAudioSystem_GetRiderVoiceMask,
-};
-
-pub(crate) const RS207D_GET_RIDER_RIVALRY: Callee = Callee {
-    addr: 0x002a_1820,
-    f: ee::s08::SSXAudioSystem_GetRiderRivalry,
-};
-
-pub(crate) const RS207D_SET_EVENT_CONTEXT: Callee = Callee {
-    addr: 0x002b_1458,
-    f: ee::s08::SpeechSystem_SetEventContext,
-};
 
 // ---------------------------------------------------------------------------
 // 0x002a77a8 CrowdAudio_PitchBendCallback
@@ -2051,20 +1944,11 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::ovstatepause::tests::oc778_install_fakes;
 
-    pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_install_fakes;
-
-    pub(crate) use crate::game::ui::uimenu::tests::oc754_install_fakes;
-
-    use crate::difftest::elf_image;
-
     use crate::difftest::fakes;
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fakes::FAKE;
-
     use crate::difftest::fill;
-    use crate::difftest::put_vec;
 
     use crate::difftest::scramble;
 
@@ -2166,245 +2050,7 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------ SSXAudioSystem
 
-    /// Audio-system test world: the audio system, its bank monitor (push
-    /// queue tables zeroed), a rider, the game chain for
-    /// `SSXAudioSystem_IsReplayPlaying`, fake SND lock hooks.
-    pub(crate) mod audio {
-        use super::*;
-        use crate::difftest::fakes::FAKE;
-        use crate::difftest::Rng;
-
-        pub const SYS: u32 = DATA + 0x20_0000;
-        pub const MONITOR: u32 = DATA + 0x21_0000;
-        pub const ROOT: u32 = DATA + 0x22_0000;
-        pub const TABLES: u32 = DATA + 0x23_0000;
-        pub const RIDER: u32 = DATA + 0x24_0000;
-        pub const GAME: u32 = DATA + 0x25_0000;
-        pub const MODULE: u32 = DATA + 0x25_1000;
-        pub const REPLAY: u32 = DATA + 0x25_2000;
-
-        /// The machine (fakes, no unwinds), the ELF image, and the world;
-        /// `count` entries already in the push queue (0..=2).
-        pub fn world(c: &mut Cpu, seed: u32, salt: u64, entry: u32) -> Rng {
-            let mut r = machine(c, seed, salt, 0);
-            elf_image(c);
-            c.pc = entry;
-            c.bus.write32(GAME_GP - 0x1f04, DATA + 0x26_0000); // BELibrary
-            c.bus.write32(0x0045_0000 - 0x3b94, FAKE); // SND_Lock hook
-            c.bus.write32(0x0045_0000 - 0x3b90, FAKE + 0x10); // SND_Unlock hook
-                                                              // Replay state: not in game, no replay, or replay states 0/5/12/20.
-            c.bus.write32(GAME_GP - 0x848, GAME);
-            let in_game = seed % 7 != 0;
-            c.bus.write32(GAME + 0x84, if in_game { MODULE } else { 0 });
-            c.bus
-                .write32(MODULE + 0x28, if seed % 5 == 1 { 0 } else { REPLAY });
-            let replay = [0u32, 0, 5, 12, 20][(seed / 3 % 5) as usize];
-            c.bus.write32(REPLAY, replay);
-            // The system and its monitor.
-            c.bus.write32(SYS + AUDIO_SYS_MONITOR, MONITOR);
-            c.bus.write32(SYS + AUDIO_SYS_PUSH_BANK, TABLES + 0x1000);
-            c.bus.write32(SYS + AUDIO_SYS_PUSH_SAMPLE, TABLES + 0x1100);
-            c.bus.write32(SYS + AUDIO_SYS_SND_ROOT, ROOT);
-            c.bus.write32(ROOT, MONITOR);
-            for i in 0..0x400 {
-                c.bus.write32(MONITOR + 4 * i, 0);
-            }
-            c.bus.write32(MONITOR + MONITOR_PUSH_COUNT, seed / 2 % 3);
-            fill(c, &mut r, MONITOR + 0x1dc, 6); // 24-byte entry template
-                                                 // Queue tables (queue + 0x20 .. + 0x84), zeroed.
-            for (i, off) in [0x20u32, 0x34, 0x38, 0x3c]
-                .into_iter()
-                .chain((0x60..=0x84).step_by(4))
-                .enumerate()
-            {
-                c.bus.write32(
-                    MONITOR + MONITOR_PUSH_QUEUE + off,
-                    TABLES + 0x100 * i as u32,
-                );
-            }
-            for i in 0..0x1200 / 4 {
-                c.bus.write32(TABLES + 4 * i, 0);
-            }
-            // Bank-loaded table: zero (no bank: SND_Play fails at once).
-            c.bus.write32(MONITOR + 0xacc, TABLES + 0x1180);
-            // Channel gains (SSXAudioSystem_GetChannelGainPtr).
-            fill(c, &mut r, SYS + 0x6300, 0x40);
-            c.bus.write32(SYS + 0x6358, r.f32(1.0));
-            // The rider.
-            c.bus
-                .write32(RIDER + RIDER_AUDIO_HUMAN, (seed % 4 != 1) as u32);
-            c.bus
-                .write32(RIDER + RIDER_AUDIO_LOCAL, if seed % 6 == 2 { 0 } else { 1 });
-            c.g[A0][0] = sx(SYS);
-            c.g[A1][0] = sx(RIDER);
-            r
-        }
-    }
-
     // audio is defined in this module
-
-    /// The world of [`super::ssx_audio_system_rider_say_207d`]: the audio
-    /// system, riders a / b / c (c only as the followed rider), their
-    /// scripting-object vtables (real leaves: `RiderScriptObj_GetSelf`
-    /// returns the object + delta, 0x1406c0 returns 0), the speech
-    /// settings, the game module with one listener view, the race manager,
-    /// the speech system and its event contexts, and the BE singletons.
-    pub(crate) fn rs207d_world(c: &mut ssx3_ee_rt::Cpu, seed: u32) -> Rng {
-        const SYS: u32 = DATA + 0x20_0000;
-        const RIDER_A: u32 = DATA + 0x21_0000;
-        const RIDER_B: u32 = DATA + 0x21_1000;
-        const RIDER_C: u32 = DATA + 0x21_2000;
-        const VTABLES: u32 = DATA + 0x21_4000;
-        const SETTINGS: u32 = DATA + 0x21_5000;
-        const GAME: u32 = DATA + 0x21_6000;
-        const MODULE: u32 = DATA + 0x21_7000;
-        const VIEWS: u32 = DATA + 0x21_8000;
-        const VIEW: u32 = DATA + 0x21_8100;
-        const RACE_MAN: u32 = DATA + 0x21_9000;
-        const STREAMS: u32 = DATA + 0x21_a000;
-        const STREAM: u32 = DATA + 0x21_a100;
-        const REPLAY: u32 = DATA + 0x21_a200;
-        const BE_DUMMY: u32 = DATA + 0x21_b000;
-        const IFACE: u32 = DATA + 0x21_b100;
-        const IFACE_VT: u32 = DATA + 0x21_b200;
-        const GET_SELF: u32 = 0x0014_0ce0;
-        const RETURN_0: u32 = 0x0014_06c0;
-        const F_ONE: u32 = 0x3f80_0000;
-
-        let mut r = machine(c, seed, 0x2a_0560, 12);
-        elf_image(c);
-        c.pc = 0x002a_0560;
-        let w = |c: &mut ssx3_ee_rt::Cpu, a: u32, v: u32| c.bus.write32(a, v);
-        let gp = |off: i32| (GAME_GP as i32 + off) as u32;
-        // BE library: instance, interface 0 with a fake method, singletons.
-        w(c, gp(-0x1f04), BE_DUMMY);
-        w(c, gp(-0x1efc), 0);
-        w(c, 0x0053_08a8, IFACE);
-        w(c, IFACE + 4, IFACE_VT);
-        w(c, IFACE_VT + 8, 0);
-        w(c, IFACE_VT + 0xc, FAKE + 0x40);
-        for (k, off) in [0x1f3ci32, 0x1f30, 0x1f2c, 0x1ea4].into_iter().enumerate() {
-            w(c, gp(-off), BE_DUMMY + 0x400 + 0x40 * k as u32);
-        }
-        // Player slots 0/1/2 -> race records; a character-info byte set for
-        // a (seed % 17 == 3) or b (== 4); random rivalry profiles.
-        for p in 0..3u32 {
-            w(c, 0x0053_05b0 + 4 * p, p);
-            let rec = 0x0053_5b20 + 0x1c * p;
-            w(
-                c,
-                rec + 0xc,
-                if r.next_u32() % 3 == 0 {
-                    u32::MAX
-                } else {
-                    r.next_u32() % 3
-                },
-            );
-            w(c, rec + 0x10, r.next_u32());
-            c.bus.write8(rec + 0x11, (r.next_u32() % 4) as u8);
-        }
-        c.bus.write8(0x0053_4fe0 + 0x12, (seed % 17 == 3) as u8);
-        c.bus
-            .write8(0x0053_4fe0 + 0x1c + 0x12, (seed % 17 == 4) as u8);
-        // Speech volume (channel 4) on unless seed % 9 == 3; speech mode 2.
-        w(
-            c,
-            SYS + 0x62bc + 0x40,
-            if seed % 9 == 3 { 0 } else { F_ONE },
-        );
-        w(c, gp(-0x84c), SETTINGS);
-        w(c, SETTINGS + 0x550, if seed % 10 == 7 { 0 } else { 2 });
-        // Game module, replay (playing for seed % 13 == 5), listener view.
-        w(c, gp(-0x848), GAME);
-        w(c, GAME + 0x84, MODULE);
-        w(c, MODULE + 0x28, if seed % 13 == 5 { REPLAY } else { 0 });
-        w(c, REPLAY, 3);
-        w(c, MODULE + 0xc, RACE_MAN);
-        w(c, MODULE + 0x84, VIEWS);
-        w(c, VIEWS + 0x10, 1);
-        w(c, VIEWS + 4, VIEW);
-        put_vec(c, VIEW + 0x20, [0; 4]);
-        // Race manager: time vs. the last pass, the followed-rider list,
-        // rider count 2 (rival lines) or 3 (BE rivalry).
-        w(c, RACE_MAN + 8, 1000);
-        w(c, SYS + 0x582c, if seed % 19 == 5 { 900 } else { 0 });
-        w(c, RACE_MAN + 0x78, if seed % 3 == 0 { 3 } else { 2 });
-        w(c, RACE_MAN + 0x7c, 2);
-        let followed = [RIDER_A, RIDER_B, RIDER_C, RIDER_A][(seed / 3 % 4) as usize];
-        w(c, RACE_MAN + 0x28, followed);
-        w(c, RACE_MAN + 0x2c, RIDER_C);
-        // Speech system: an instance stream unless seed % 12 == 6, event
-        // contexts free, or a's / b's line already live (rejected).
-        let speech = SYS + 0x5560;
-        w(c, speech + 4, STREAMS);
-        w(c, STREAMS, if seed % 12 == 6 { 0 } else { STREAM });
-        w(c, STREAM + 4, 0);
-        w(c, gp(0x6c4), 0);
-        let live: &[u32] = match seed % 5 {
-            1 => &[0x2081, 0x2080],
-            2 => &[0x207f, 0x207d],
-            _ => &[],
-        };
-        for (i, &code) in live.iter().enumerate() {
-            let slot = speech + 0x18 + 0x20 * i as u32;
-            w(c, slot, 1);
-            w(c, slot + 4, 50);
-            w(c, slot + 8, 0);
-            w(c, slot + 0xc, code);
-        }
-        w(c, gp(0x173c), FAKE + 0x80);
-        // The riders.
-        let gap = [500.0f32, 1000.0, 1500.0, 2000.0][(seed / 2 % 4) as usize];
-        for (i, rider) in [RIDER_A, RIDER_B, RIDER_C].into_iter().enumerate() {
-            let vt = VTABLES + 0x100 * i as u32;
-            let bits = seed >> (2 * i);
-            let progress = match (i, seed % 11) {
-                (0, 1) => 1.0f32,
-                (1, 2) => 0.0,
-                _ => -1.0,
-            };
-            w(c, rider + 0x470, progress.to_bits());
-            let heading = if seed % 7 == 0 { r.f32(3.0) } else { 0 };
-            w(c, rider + 0x4cc, heading);
-            w(c, rider + 0x6c0, vt);
-            w(c, rider + 0x86c, i as u32);
-            w(c, rider + 0x874, bits & 1);
-            w(c, rider + 0x87c, (bits >> 1) & 1);
-            w(c, rider + 0xec, r.next_u32() % 4);
-            // Slots: direction (+0x7d0), position (+0x7c0), rival player
-            // index (0), "is AI" (0 or non-zero).
-            c.bus.write16(vt + 0x10, 0x110);
-            w(c, vt + 0x14, GET_SELF);
-            c.bus.write16(vt + 0x28, 0x100);
-            w(c, vt + 0x2c, GET_SELF);
-            c.bus.write16(vt + 0x38, 0);
-            w(c, vt + 0x3c, RETURN_0);
-            c.bus.write16(vt + 0x48, 0);
-            w(
-                c,
-                vt + 0x4c,
-                if (bits >> 4) & 1 == 0 {
-                    RETURN_0
-                } else {
-                    GET_SELF
-                },
-            );
-            // Heard by the view unless seed % 23 puts one far away.
-            let far = (i == 0 && seed % 23 == 1) || (i == 1 && seed % 23 == 2);
-            let x = if far { 5000.0f32 } else { 1.0 + i as f32 };
-            put_vec(
-                c,
-                rider + 0x7c0,
-                [x.to_bits(), 2.0f32.to_bits(), 3.0f32.to_bits(), 0],
-            );
-            let d = if i == 0 { gap } else { 0.0 };
-            put_vec(c, rider + 0x7d0, [d.to_bits(), d.to_bits(), 0, 0]);
-        }
-        c.g[A0][0] = SYS as u64;
-        c.g[A1][0] = RIDER_A as u64;
-        c.g[A2][0] = RIDER_B as u64;
-        r
-    }
 
     use crate::difftest::fakes::covered;
 
@@ -2592,16 +2238,8 @@ pub(crate) mod tests {
         oc749_fake_2a9988 = 0x2a9988, s08::OVERRIDE_002A9988 / f_002a9988__generated;
     }
 
-    pub(crate) use crate::game::fe::feridermanager::tests::oc777_pat;
-    pub(crate) use crate::game::fe::ovstatehud::tests::oc754_arm;
-    pub(crate) use crate::game::fe::ovstatehud::tests::oc754_force_zero;
-
     pub(crate) use crate::game::fe::ovstatepause::tests::oc778_arm;
     pub(crate) use crate::game::fe::ovstatepause::tests::oc778_mail;
-
-    pub(crate) use crate::game::fe::uitemplatemap::tests::oc777_gate;
-
-    pub(crate) use crate::game::fe::uitemplatemap::tests::OC777_OBJ;
 
     /// `IniParser_ReadFloat`: the cursor (self+8) points at text with 0-3
     /// leading blanks, an optional sign, digits, a point and digits; the
@@ -2643,18 +2281,6 @@ pub(crate) mod tests {
             },
         );
     }
-
-    pub(crate) const OC754_SYS: u32 = DATA + 0x1_0000;
-
-    pub(crate) const OC754_MGR: u32 = DATA + 0x2_0000;
-
-    pub(crate) const OC754_BANKS_OWNER: u32 = DATA + 0x2_1000;
-
-    pub(crate) const OC754_BANK_TABLE: u32 = DATA + 0x2_2000;
-
-    pub(crate) const OC754_REC: u32 = DATA + 0x3_0000;
-
-    pub(crate) const OC754_NAME: u32 = DATA + 0x4_0000;
 
     // -- SSXAudioSystem_OnStartGateOpen ---------------------------------------
 

@@ -16,8 +16,6 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-pub(crate) use crate::game::fe::festaterewards::at_4 as at;
-
 use crate::game::input::inputmap::COMPILE_BINDINGS as IM671_BINDINGS;
 use crate::game::input::inputmap::STR_INPUT_MAP as IM671_STR_INPUT_MAP;
 pub(crate) use crate::game::movie::movieplayer::p;
@@ -60,51 +58,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 pub(crate) mod callee {
     use super::{ee, Callee};
 
-    pub const NASH_CULL_NODE: Callee = Callee {
-        addr: 0x0022_a830,
-        f: ee::s05::Nash_CullNode,
-    };
-
-    pub const VU0_UPLOAD_MATRIX_PAIR: Callee = Callee {
-        addr: 0x0022_9f30,
-        f: ee::s05::Vu0_UploadMatrixPair,
-    };
-
-    pub const NASH_EMPTY_HOOK: Callee = Callee {
-        addr: 0x0022_9f80,
-        f: ee::s05::Nash_EmptyHook,
-    };
-
-    pub const NASH_COLLECT_PATCHES: Callee = Callee {
-        addr: 0x0022_a698,
-        f: ee::s05::Nash_CollectPatches,
-    };
-
-    pub const NASH_COLLECT_INSTANCES: Callee = Callee {
-        addr: 0x0022_a5a0,
-        f: ee::s05::Nash_CollectInstances,
-    };
-
-    pub const NASH_COLLECT_EFFECTS: Callee = Callee {
-        addr: 0x0022_a770,
-        f: ee::s05::Nash_CollectEffects,
-    };
-
-    pub const NASH_CLASSIFY_PATCHES: Callee = Callee {
-        addr: 0x0022_a408,
-        f: ee::s05::Nash_ClassifyPatches,
-    };
-
-    pub const NASH_CLASSIFY_INSTANCES: Callee = Callee {
-        addr: 0x0022_a368,
-        f: ee::s05::Nash_ClassifyInstances,
-    };
-
-    pub const NASH_CLASSIFY_EFFECTS: Callee = Callee {
-        addr: 0x0022_a4a8,
-        f: ee::s05::Nash_ClassifyEffects,
-    };
-
     pub const WORLD_PAINTER_GET_SUN_TEXTURE: Callee = Callee {
         addr: 0x002e_e220,
         f: ee::s09::WorldPainter_GetSunTexture,
@@ -127,9 +80,6 @@ pub(crate) mod g {}
 /// `GetHashValue32` (0x317670) and the UI object lookups, which the generator
 /// emitted as cross-shard `call_indirect`s.
 pub(crate) mod table_callee {
-
-    /// `OcclusionMan_BuildVisible(man, arg)`.
-    pub const OCCLUSION_MAN_BUILD_VISIBLE: u32 = 0x0024_25c0;
 
     /// `Math_SinCos(angle f12, float* sin, float* cos)`.
     pub const MATH_SIN_COS: u32 = 0x0031_be50;
@@ -473,43 +423,7 @@ pub fn crowdman2d_load_state(c: &mut Cpu) {
 /// `CrowdMan2d` fields of the flash sprites.
 mod crowd2d {}
 
-pub(crate) mod nash {
-
-    /// The occlusion manager (`OcclusionMan*`), +0x110 its occluder mask.
-    pub const OCCLUSION: u32 = 0x00;
-
-    /// Argument passed on to `OcclusionMan_BuildVisible` / the empty hook.
-    pub const HOOK_ARG: u32 = 0x04;
-
-    /// The camera view matrix (4 quads).
-    pub const VIEW_MATRIX: u32 = 0x10;
-
-    /// The world view matrix (4 quads, copied from graphics +0x5800).
-    pub const WORLD_MATRIX: u32 = 0x50;
-
-    /// Section tables (`*tables` = section/logical-section state arrays).
-    pub const SECTION_TABLES: u32 = 0x90;
-
-    /// Fully visible nodes: count, then (node, clipped) pairs.
-    pub const VISIBLE_COUNT: u32 = 0x94;
-
-    pub const VISIBLE: u32 = 0x98;
-
-    /// Partially visible nodes: count, then (node, clipped) pairs.
-    pub const PARTIAL_COUNT: u32 = 0x1098;
-
-    pub const PARTIAL: u32 = 0x109c;
-
-    /// Every list count the pass resets, in the original store order.
-    pub const CLEARED: [u32; 13] = [
-        0x94, 0x1098, 0x209c, 0x40a0, 0x50a8, 0x70ac, 0x78b4, 0x7abc, 0x7bc0, 0x7fc4, 0x50a4,
-        0x78b0, 0x7ab8,
-    ];
-}
-
-/// gp offset (negative) of the graphics object (`D_004A289C`): the camera
-/// interface's vtable at +0x10d8, the world view matrix at +0x5800.
-pub(crate) const GRAPHICS_GP: u32 = 0x854;
+pub(crate) mod nash {}
 
 // ------------------------------------------------- CrowdMan2d_RenderSprites
 
@@ -3588,7 +3502,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::machine;
 
     use crate::difftest::fakes::vtable;
-    use crate::difftest::fakes::FAKE;
 
     use crate::difftest::fill;
 
@@ -3674,74 +3587,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ Nash pass
-
-    /// `Nash_GatherVisible` input: the world at `this`, the eight roots
-    /// (each present with probability 1/2; small octrees of level 11..12
-    /// with empty instance / patch / effect lists), an occlusion manager
-    /// with no views (`OcclusionMan_BuildVisible` takes its short path),
-    /// the graphics object with a fake camera interface slot 43 and a world
-    /// matrix. `Nash_CullNode` runs on the hand-written VU0 routines.
-    pub(crate) fn gather_setup(c: &mut Cpu, r: &mut Rng) {
-        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-            .hw
-            .vu0
-            .fallback = Some(ssx3_vu::vu::vu0lib::run);
-        let this = DATA + 0x20000;
-        let roots = DATA + 0x300;
-        let occ = DATA + 0x600;
-        let tables = DATA + 0x700;
-        let gfx = DATA + 0x30000;
-        let vt = DATA + 0x38000;
-        c.bus.write32(GAME_GP - 0x854, gfx);
-        c.bus.write32(gfx + 0x10d8, vt);
-        let delta = (r.next_u32() as i16 as i32 % 64) & !3;
-        c.bus.write16(vt + 0x158, delta as u16);
-        c.bus.write32(vt + 0x15c, FAKE);
-        for i in 0..16 {
-            c.bus.write32(gfx + 0x5800 + 4 * i, f(r, 2.0));
-        }
-        // Stale list counts and patch counts (the pass clears them).
-        for off in [0x94u32, 0x1098, 0x209c, 0x50a8, 0x7fc4] {
-            c.bus.write32(this + off, r.next_u32() % 50);
-        }
-        c.bus.write32(occ + 4, 0);
-        c.bus.write32(occ + 0x110, r.next_u32());
-        c.bus.write32(tables, DATA + 0x800);
-        let mut next = DATA + 0x10000;
-        fn tree(c: &mut Cpu, r: &mut Rng, next: &mut u32, depth: u32) -> u32 {
-            let node = *next;
-            *next += 0x40;
-            for k in 0..8 {
-                let child = if depth > 0 && r.next_u32() % 2 == 0 {
-                    tree(c, r, next, depth - 1)
-                } else {
-                    0
-                };
-                c.bus.write32(node + 4 * k, child);
-            }
-            node
-        }
-        for k in 0..8u32 {
-            let cell = roots + 0x14 * k;
-            let level = 11 + r.next_u32() % 2;
-            c.bus.write32(cell, level);
-            for a in 1..4u32 {
-                c.bus
-                    .write32(cell + 4 * a, ((r.next_u32() % 9) as i32 - 4) as u32);
-            }
-            let node = if r.next_u32() % 2 == 0 {
-                tree(c, r, &mut next, level - 11)
-            } else {
-                0
-            };
-            c.bus.write32(cell + 0x10, node);
-        }
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = sx(roots);
-        c.g[A2][0] = sx(occ);
-        c.g[A3][0] = r.next_u32() as u64;
-        c.g[T0][0] = sx(tables);
-    }
 
     // ------------------------------------------------- CrowdMan2d_RenderSprites
 

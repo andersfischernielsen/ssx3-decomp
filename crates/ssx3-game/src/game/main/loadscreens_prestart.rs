@@ -4,19 +4,11 @@
 use crate::call::call_ptr;
 use crate::call::guest;
 
-use crate::call::Flow;
 use crate::call::Frame;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
 pub(crate) use crate::game::ai::rider::world;
-
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_2;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::gpa;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lh_at;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
 
 pub(crate) use crate::game::fe::feasyncfile::p_6 as p_4;
 
@@ -40,8 +32,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
 // Callees (direct calls, same shard or cross-shard through the table).
 
 pub(crate) mod callee {
-
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::LOAD_INDICATOR_RENDER;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::LOAD_INDICATOR_ADVANCE;
 

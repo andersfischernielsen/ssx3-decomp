@@ -9,7 +9,6 @@ use crate::call::sp;
 
 use crate::call::Frame;
 
-pub(crate) use crate::game::be::be::gp as gp_3;
 pub(crate) use crate::game::be::beintscore::gp as gp_2;
 
 pub(crate) use crate::game::fe::feasyncfile::low_2 as low;
@@ -25,8 +24,6 @@ pub(crate) use crate::game::fe::ovtemplatepausemenu::sw;
 pub(crate) use crate::game::movie::movieplayer::at as at_3;
 pub(crate) use crate::game::movie::movieplayer::word;
 
-pub(crate) use crate::game::wscript::wscriptman::lw_4 as lw_2;
-pub(crate) use crate::game::wscript::wscriptman::sw as sw_2;
 use crate::guest::Addr;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -83,8 +80,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::movie::movieplayer::callee::BX_STRING_DTOR;
 
     pub(crate) use crate::game::scripter::ssxscriptengine::callee::CBX_STRING_CONCAT_COPY;
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::CBX_STRING_CTOR_COPY as CBX_STRING_CTOR_COPY_2;
-    pub(crate) use crate::game::scripter::ssxscriptengine::callee::CBX_STRING_DTOR as CBX_STRING_DTOR_2;
 }
 
 // ---------------------------------------------------------------------------
@@ -623,7 +618,7 @@ pub(crate) mod tests {
     use crate::difftest::fill;
 
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
+
     use crate::difftest::RA as TEST_RA;
 
     pub(crate) use crate::game::ai::computer::tests::wb;
@@ -647,16 +642,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::movie::movieplayer::tests::alloc_base;
 
     pub(crate) use crate::game::movie::movieplayer::tests::w as w_4;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::base as base_4;
-
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::globals_4 as globals;
-    pub(crate) use crate::game::scripter::ssxscriptengine::tests::w as w_6;
-
-    pub(crate) use crate::game::wscript::wscriptman::tests::base_6 as base_5;
-    pub(crate) use crate::game::wscript::wscriptman::tests::clear_5 as clear_2;
-
-    pub(crate) use crate::game::wscript::wscriptman::tests::w as w_7;
 
     use ssx3_ee as ee;
 
@@ -759,91 +744,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // BX strings.
-
-    /// `DLHeap_InitArena(&MEM_HEAP, arena, size)` over a test arena.
-    pub(crate) fn heap_init_4(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        const RET: u32 = 0xdead_0100;
-        c.g[A0][0] = MEM_HEAP as u64;
-        c.g[A1][0] = (DATA + 0x4_0000) as u64;
-        c.g[A2][0] = 0x4_0000;
-        c.g[RA][0] = RET as u64;
-        c.pc = 0x0031_ff60;
-        ee::s10::DLHeap_InitArena(c);
-        assert_eq!(c.pc, RET, "DLHeap_InitArena did not return");
-    }
-
-    /// The engine's size-class pool allocator: `gp_3 + 0xdd8` ready plus eight
-    /// free nodes per size class.
-    pub(crate) fn pool(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w_6(c, GAME_GP.wrapping_add(0xdd8), 1);
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let pool = DATA + 0x40_0000 + 0x4_0000 * i;
-            let base_4 = DATA + 0x80_0000 + 0x4000 * i;
-            for n in 0..8u32 {
-                let node = base_4 + 0x400 * n;
-                w_6(c, node, if n == 7 { 0 } else { node + 0x400 });
-            }
-            w_6(c, pool + head, base_4);
-            w_6(c, GAME_GP.wrapping_add(slot), pool);
-        }
-    }
-
-    /// `DLHeap_InitArena(&MEM_HEAP, arena, size)` over a test arena, for the
-    /// paths that allocate.
-    pub(crate) fn heap(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        const RET: u32 = 0x0012_3450;
-        for (i, a) in [MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000]
-            .into_iter()
-            .enumerate()
-        {
-            c.g[[A0, A1, A2][i]][0] = a;
-        }
-        c.g[RA][0] = RET as u64;
-        c.pc = 0x0031_ff60;
-        ssx3_ee_rt::funcs::call_indirect(c, 0x0031_ff60);
-        assert_eq!(c.pc, RET, "DLHeap_InitArena did not return");
-    }
-
-    pub(crate) fn put_str_2(c: &mut Cpu, addr: u32, s: &str) {
-        for (i, b) in s.bytes().chain([0u8]).enumerate() {
-            c.bus.write8(addr + i as u32, b);
-        }
-    }
-
-    pub(crate) fn alloc(c: &mut Cpu, size: u32) -> u32 {
-        const RET: u32 = 0x0012_3450;
-        c.g[A0][0] = size as u64;
-        c.g[A1][0] = 0x004a_0000;
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-        c.g[RA][0] = RET as u64;
-        c.pc = 0x0031_7d70;
-        ssx3_ee_rt::funcs::call_indirect(c, 0x0031_7d70);
-        assert_eq!(c.pc, RET, "EA_MemAllocNamed did not return");
-        c.g[V0][0] as u32
-    }
-
-    /// A cBXString block at `data`: header (refcount, length, capacity) and
-    /// text.
-    pub(crate) fn string_block(c: &mut Cpu, data: u32, refcount: i32, text: &str) {
-        clear_2(c, data - 0x10, 0x10);
-        w_7(c, data - 0xc, refcount as u32);
-        w_7(c, data - 8, text.len() as u32);
-        w_7(c, data - 4, 0x100);
-        put_str_2(c, data, text);
-    }
 
     // ------------------------------------------------------------- equipment
 

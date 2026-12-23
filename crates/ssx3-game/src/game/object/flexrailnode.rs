@@ -5,7 +5,6 @@ use crate::call::call_ptr;
 use crate::call::guest;
 
 use crate::call::Frame;
-use crate::events::back_edge_unwinds;
 
 pub(crate) use crate::game::object::flexbridgenode::frail_at;
 
@@ -131,9 +130,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes;
 
-    use std::ptr::addr_of_mut;
-    use std::sync::atomic::AtomicUsize;
-
     use crate::difftest::fakes::covered;
 
     pub(crate) use crate::game::object::flexbridgenode::tests::OC603_CTRL;
@@ -194,138 +190,6 @@ pub(crate) mod tests {
         c.bus.write32(stream, vt);
         c.bus.write16(vt + 0x10, 0);
         c.bus.write32(vt + 0x14, 0x0014_06c0);
-    }
-
-    /// Gate word of the oc686 callee fakes (in the machine's own RAM).
-    pub(crate) const OC686_CTRL: u32 = DATA + 0x000e_8000;
-
-    pub(crate) const OC686_MAGIC: u32 = 0x0686_0686;
-
-    /// What the gated `World_GetInstance` fake returns.
-    pub(crate) const OC686_WORLD: u32 = DATA + 0x0001_0000;
-
-    /// A gated logging fake for one callee slot: with the gate off the body
-    /// that was in the slot runs.
-    macro_rules! oc686_fake {
-        ($name:ident, $prev:ident, $addr:expr, $gen:path, $post:expr) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC686_CTRL) != OC686_MAGIC {
-                    return fakes::fall_back(c, &$prev, $gen);
-                }
-                let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
-                fakes::fake_call(c, $addr);
-                let post: fn(&mut Cpu, [u64; 4]) = $post;
-                post(c, args);
-            }
-        };
-    }
-
-    oc686_fake!(
-        oc686_f_world,
-        OC686_PREV_WORLD,
-        0x002d_1bd8,
-        ee::s09::f_002d1bd8__generated,
-        |c, _| c.g[V0][0] = OC686_WORLD as u64
-    );
-
-    // `Instance_GetNodeMatrix(inst, mesh, out)`: a deterministic matrix at a2.
-    oc686_fake!(
-        oc686_f_node_matrix,
-        OC686_PREV_NODE_MATRIX,
-        0x0034_fed8,
-        ee::s11::f_0034fed8__generated,
-        |c, a| {
-            for i in 0..16u32 {
-                let w = fakes::mix(a[0] ^ a[1] << 32 ^ i as u64) as u32;
-                c.bus.write32(a[2] as u32 + 4 * i, w);
-            }
-        }
-    );
-
-    pub(crate) fn oc686_install() {
-        fakes::hook(
-            addr_of_mut!(ee::s09::OVERRIDE_002D1BD8),
-            oc686_f_world,
-            &OC686_PREV_WORLD,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s11::OVERRIDE_0034FED8),
-            oc686_f_node_matrix,
-            &OC686_PREV_NODE_MATRIX,
-        );
-        oc686_install_more();
-    }
-
-    oc686_fake!(
-        oc686_f_nash,
-        OC686_PREV_NASH,
-        0x002d_1be0,
-        ee::s09::f_002d1be0__generated,
-        |_, _| {}
-    );
-
-    oc686_fake!(
-        oc686_f_find_key,
-        OC686_PREV_FIND_KEY,
-        0x0032_8f28,
-        ee::s10::f_00328f28__generated,
-        |_, _| {}
-    );
-
-    oc686_fake!(
-        oc686_f_cell_remove,
-        OC686_PREV_CELL_REMOVE,
-        0x0032_84b8,
-        ee::s10::f_003284b8__generated,
-        |_, _| {}
-    );
-
-    oc686_fake!(
-        oc686_f_delete,
-        OC686_PREV_DELETE,
-        0x0031_7e50,
-        ee::s10::f_00317e50__generated,
-        |_, _| {}
-    );
-
-    oc686_fake!(
-        oc686_f_new,
-        OC686_PREV_NEW,
-        0x0031_7e30,
-        ee::s10::f_00317e30__generated,
-        |c, _| c.g[V0][0] = sx(OC686_ALLOC)
-    );
-
-    /// The block `operator_new` hands out.
-    pub(crate) const OC686_ALLOC: u32 = DATA + 0x000a_0000;
-
-    pub(crate) fn oc686_install_more() {
-        fakes::hook(
-            addr_of_mut!(ee::s09::OVERRIDE_002D1BE0),
-            oc686_f_nash,
-            &OC686_PREV_NASH,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00328F28),
-            oc686_f_find_key,
-            &OC686_PREV_FIND_KEY,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_003284B8),
-            oc686_f_cell_remove,
-            &OC686_PREV_CELL_REMOVE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E50),
-            oc686_f_delete,
-            &OC686_PREV_DELETE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            oc686_f_new,
-            &OC686_PREV_NEW,
-        );
     }
 
     /// Gate of the fake callees below: written into the test machine's own

@@ -74,16 +74,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00318540,
     };
 
-    pub const CBX_STRING_CTOR_COPY: Callee = Callee {
-        addr: 0x0031_7fe8,
-        f: ee::s10::f_00317fe8,
-    };
-
-    pub const CBX_STRING_DTOR: Callee = Callee {
-        addr: 0x0031_8260,
-        f: ee::s10::f_00318260,
-    };
-
     pub const REPLAY_STREAM_REWIND_READ: Callee = Callee {
         addr: 0x0026_e9b0,
         f: ee::s07::f_0026e9b0,

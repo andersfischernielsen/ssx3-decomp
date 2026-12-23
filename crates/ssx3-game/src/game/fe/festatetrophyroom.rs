@@ -78,11 +78,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::fe::feasyncfile::callee::UI_STATE_MGR_SWITCH_STATE;
 
-    pub const WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO: Callee = Callee {
-        addr: 0x002b_63d0,
-        f: ee::s08::WorldTriggerManager_GetTriggerInfo,
-    };
-
     pub const MEMSET: Callee = Callee {
         addr: 0x0041_6210,
         f: ee::s15::memset,
@@ -1568,12 +1563,6 @@ pub(crate) mod tests {
     /// A 32-bit word of test data.
     pub(crate) fn w(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
-    }
-
-    /// The BELibrary singleton (`gp - 0x1f04`) and a zeroed dummy object it
-    /// points at: without it a library lookup tries to load from disc forever.
-    pub(crate) fn belib(c: &mut Cpu) {
-        w(c, GAME_GP - 0x1f04, DATA + 0x8000);
     }
 
     // ----------------------------------------------------- trophy room images

@@ -2,20 +2,11 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use crate::abi::r32;
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::call::sp;
 use crate::call::Callee;
-use crate::call::Flow;
-use crate::call::Frame;
 
-use crate::events::deliver_event_here;
-use crate::events::event_due;
 pub(crate) use crate::game::sound::bankmonitor::p;
-use crate::guest::Addr;
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -82,12 +73,6 @@ pub(crate) fn lw_4(c: &mut Cpu, a: u32) -> u64 {
     c.lw(a)
 }
 
-/// `sw`.
-#[inline(always)]
-pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
-    c.sw(a, v);
-}
-
 // ---------------------------------------------------------------------------
 // WScript process manager.
 
@@ -106,23 +91,6 @@ pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
 
 // ---------------------------------------------------------------------------
 // WScriptMan_CallFunc (0x309c88, wscriptman.cpp)
-
-/// WScriptMan fields: the world (script cache owner), the per-section
-/// script tables (`cLunoValue*[]`, indexed by the handle's low byte).
-pub(crate) const WSM_WORLD: u32 = 0x28c;
-
-pub(crate) const WSM_SECTION_TABLES: u32 = 0x3cc;
-
-/// Callees (all through the function table).
-pub(crate) const WSM_WORLD_GET_SECTION_SCRIPT_FUNC: u32 = 0x003a_6d18;
-
-pub(crate) const WSM_LUNO_VM_REGISTER_SET_RAW: u32 = 0x0022_6600;
-
-pub(crate) const WSM_LUNO_VM_PASS_THROUGH: u32 = 0x0022_24a8;
-
-pub(crate) const WSM_LUNO_VM_CALL: u32 = 0x0022_24b8;
-
-pub(crate) const WSM_LUNO_VM_REGISTER_DTOR: u32 = 0x0022_5b90;
 
 // ---------------------------------------------------------------------------
 // WScriptMan_FocusLeave (0x30a460, wscriptman.cpp)
@@ -172,10 +140,6 @@ pub(crate) mod tests {
     use crate::difftest::RA as TEST_RA;
 
     pub(crate) use crate::game::be::beprepoststate::tests::w;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::diff;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::fe_base;
 
     use ssx3_ee as ee;
 
@@ -244,36 +208,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------- replay
 
     // ----------------------------------------------------- script and riders
-
-    pub(crate) fn clear_5(c: &mut Cpu, a: u32, len: u32) {
-        for i in 0..len / 4 {
-            c.bus.write32(a + 4 * i, 0);
-        }
-    }
-
-    pub(crate) const BE_3: u32 = DATA + 0x10_0000;
-
-    pub(crate) const WORLD_3: u32 = DATA + 0x11_0000;
-
-    pub(crate) const GAME: u32 = WORLD_3 + 0x1000;
-
-    /// The BELibrary singleton (`gp - 0x1f04`, a zeroed dummy so nothing reads
-    /// the disc) and the world (`gp - 0x848`, with no riders).
-    pub(crate) fn globals_3(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), BE_3);
-        w(c, GAME_GP.wrapping_sub(0x848), WORLD_3);
-        let game = GAME;
-        w(c, WORLD_3 + 0x84, game);
-        let race = WORLD_3 + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-    }
-
-    pub(crate) fn base_6(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = machine(c, seed, salt, 0);
-        globals_3(c);
-        r
-    }
 
     // ------------------------------------------------------ WScript manager
 

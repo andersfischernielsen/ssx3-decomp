@@ -61,24 +61,6 @@ pub(crate) mod callee {
     use super::ee;
     use super::Callee;
 
-    pub const HUD_DRAW_PANEL_SEGMENT: Callee = Callee {
-        addr: 0x0021_ea00,
-        f: ee::s05::HUD_DrawPanelSegment,
-    };
-
-    /// HUD helpers (cross-shard, through the function table).
-    pub const HUD_GET_ELEM_COLOR: u32 = 0x001e_91a8;
-
-    pub const HUD_GET_ELEM_POS: u32 = 0x001e_91f8;
-
-    pub const HUD_GET_ELEM_SIZE: u32 = 0x001e_9220;
-
-    pub const HUD_ALIGN_ELEM_POS: u32 = 0x001f_10f8;
-
-    pub const HUD_DRAW_SPRITE: u32 = 0x001f_1190;
-
-    pub const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
-
     pub const SPOT_LIGHT_VECTOR: Callee = Callee {
         addr: 0x0038_a530,
         f: ee::s12::Irradiance_SpotLightVector,
@@ -7993,8 +7975,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::fe::feasyncfile::tests::VT;
 
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 250;
 
     pub(crate) fn f(x: f32) -> u32 {
         x.to_bits()
