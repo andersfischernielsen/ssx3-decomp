@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{set_local_pose_entry, MODEL_LOCAL_POS, MODEL_LOCAL_ROT};
 
 type R<T> = Result<T, Unwound>;
 
@@ -508,30 +509,34 @@ pub fn rider_preview_apply_transform(c: &mut Cpu, this: u64) -> R<u64> {
             c.bus.read128(at(this, P_POSE + 0x20)),
             c.bus.read128(at(this, P_POSE + 0x30)),
         ];
-        let model = rd(c, this, P_MODEL);
-        let bone_a = rd(c, this, P_BONE_1);
-        let table_a = rd(c, model, 0x24);
-        let reset_a = c.bus.read128(BONE_RESET_A);
-        c.bus
-            .write128(add32(table_a, (bone_a as u32) << 4) as u32, reset_a);
-        let model = rd(c, this, P_MODEL);
-        let bone_a = rd(c, this, P_BONE_1);
-        let table_b = rd(c, model, 0x28);
-        let reset_b = c.bus.read128(BONE_RESET_B);
-        c.bus
-            .write128(add32(table_b, (bone_a as u32) << 4) as u32, reset_b);
-        let model = rd(c, this, P_MODEL);
-        let bone_b = rd(c, this, P_BONE_2);
-        let table_a = rd(c, model, 0x24);
-        let reset_a = c.bus.read128(BONE_RESET_A);
-        c.bus
-            .write128(add32(table_a, (bone_b as u32) << 4) as u32, reset_a);
-        let model = rd(c, this, P_MODEL);
-        let bone_b = rd(c, this, P_BONE_2);
-        let table_b = rd(c, model, 0x28);
-        let reset_b = c.bus.read128(BONE_RESET_B);
-        c.bus
-            .write128(add32(table_b, (bone_b as u32) << 4) as u32, reset_b);
+        // The two marked bones' local position / rotation reset to the identity quads, each
+        // store reloading the model and the bone (as the old body did).
+        for (bone_at, field, reset_at) in [
+            (P_BONE_1, MODEL_LOCAL_POS, BONE_RESET_A),
+            (P_BONE_1, MODEL_LOCAL_ROT, BONE_RESET_B),
+            (P_BONE_2, MODEL_LOCAL_POS, BONE_RESET_A),
+            (P_BONE_2, MODEL_LOCAL_ROT, BONE_RESET_B),
+        ] {
+            let model = rd(c, this, P_MODEL);
+            let bone = rd(c, this, bone_at);
+            let reset = c.bus.read128(reset_at);
+            let entry = [
+                reset as u32,
+                (reset >> 32) as u32,
+                (reset >> 64) as u32,
+                (reset >> 96) as u32,
+            ];
+            if !set_local_pose_entry(c, model as u32, field, bone as u32, entry) {
+                (c.hooks.fatal)(
+                    c,
+                    0x0019_f2d0,
+                    "FEModule_RiderPreviewApplyTransform: local pose array missing or bone past its block",
+                );
+                return Ok(0);
+            }
+        }
+        let model_now = rd(c, this, P_MODEL);
+        let table_b = rd(c, model_now, MODEL_LOCAL_ROT);
         let model = rd(c, this, P_MODEL);
         with_stack(c, 0x40, |c, buffer| {
             for (i, quad) in quads.into_iter().enumerate() {
@@ -4277,6 +4282,8 @@ mod tests {
             c.bus.write32(model + 0x24, pool(9));
             c.bus.write32(model + 0x28, pool(10));
         }
+        c.note_block(pool(9), 0x400);
+        c.note_block(pool(10), 0x400);
         put(c, P_BONE_1, [0, 1, 2, 7, 15, 31][digit(seed, 7, 6)]);
         put(c, P_BONE_2, [3, 0, 5, 9, 15, 30][digit(seed, 8, 6)]);
         for (k, field) in [
@@ -4352,7 +4359,13 @@ mod tests {
         ee::s03::f_0019f2d0__generated,
         rider_preview_apply_transform_a,
         120,
-        |c, seed, _rng| rider(c, seed)
+        |c, seed, _rng| {
+            rider(c, seed);
+            // A preview without a model never reaches the reset (halts in the typed body).
+            if c.bus.read32(THIS + P_MODEL) == 0 {
+                put(c, P_MODEL, pool(1));
+            }
+        }
     );
     boundary_test!(
         get_anim_id_boundary,

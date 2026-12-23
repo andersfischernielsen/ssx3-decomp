@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::local_pose_entry;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -273,11 +274,17 @@ pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> 
         let rider = rd32(c, this + SPIN_RIDER);
         let body = rd32(c, rider + RIDER_BODY);
         let index = rd32(c, rider + RIDER_FRAME_INDEX);
-        let table = rd32(c, body + BODY_FRAME_TABLE);
-        let entry = table.wrapping_add(index << 4);
+        let Some(entry) = local_pose_entry(c, body, BODY_FRAME_TABLE, index) else {
+            (c.hooks.fatal)(
+                c,
+                0x0013_4dd0,
+                "RiderSpinSub_ApplyPoseRotation: local position array missing or frame past its block",
+            );
+            return Ok(());
+        };
         let mut scaled = [FpuF32::ZERO; 4];
         for (i, lane) in scaled.iter_mut().enumerate() {
-            let e = rdf(c, entry + 4 * i as u32);
+            let e = FpuF32(entry[i]);
             let k = rdf(c, body + BODY_SCALE + 4 * i as u32);
             *lane = e * k;
         }
@@ -763,6 +770,7 @@ mod tests {
         put32(c, RIDER + RIDER_BODY, BODY);
         put32(c, RIDER + RIDER_FRAME_INDEX, r.next_u32() % 4);
         put32(c, BODY + BODY_FRAME_TABLE, TABLE);
+        c.note_block(TABLE, 16 * 4);
         for i in 0..16 {
             let w = rnd_float(r);
             put32(c, TABLE + 4 * i, w);

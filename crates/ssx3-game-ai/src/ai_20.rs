@@ -39,6 +39,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::local_pose_entry;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -311,9 +312,18 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         // The sampled pose (position quadword, rotation quadword) against the model's node.
         let rider = rd32(c, this.wrapping_add(WIPEOUT_RIDER));
         let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
-        let node = rd32(c, rider.wrapping_add(RIDER_NODE)) << 4;
-        let nodes = rd32(c, model.wrapping_add(MODEL_NODES)).wrapping_add(node);
-        let roots = rd32(c, model.wrapping_add(MODEL_ROOTS)).wrapping_add(node);
+        let node = rd32(c, rider.wrapping_add(RIDER_NODE));
+        let (Some(nodes), Some(roots)) = (
+            local_pose_entry(c, model, MODEL_NODES, node),
+            local_pose_entry(c, model, MODEL_ROOTS, node),
+        ) else {
+            (c.hooks.fatal)(
+                c,
+                0x0012_e010,
+                "RiderWipeoutSub_StartGetUp: local pose arrays missing or node past their block",
+            );
+            return Ok(());
+        };
         let pos = rdq(c, buf.wrapping_add(0x50));
         let q = [
             rd32(c, buf.wrapping_add(0x60)),
@@ -324,11 +334,11 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         // The node vector scaled by the model's scale quadword (FPU products).
         let mut p = [VuF32::ZERO; 4];
         for (i, lane) in p.iter_mut().enumerate() {
-            let n = rdf(c, nodes.wrapping_add(4 * i as u32));
+            let n = FpuF32(nodes[i]);
             let s = rdf(c, model.wrapping_add(MODEL_SCALE + 4 * i as u32));
             *lane = VuF32((n * s).0);
         }
-        let r = rdq(c, roots);
+        let r = roots.map(VuF32);
         let conj = conjugate([VuF32(q[0]), VuF32(q[1]), VuF32(q[2]), VuF32(q[3])]);
         let k = rdq(c, POSE_ORIGIN);
         let minus_one = VuF32(MINUS_ONE_BITS);
@@ -1083,7 +1093,9 @@ mod tests {
                 vector(c, r, RIDER + RIDER_ROT);
                 fill(c, r, MODEL, 0x80);
                 put32(c, MODEL + MODEL_NODES, NODES);
+                c.note_block(NODES, 16 * 4);
                 put32(c, MODEL + MODEL_ROOTS, ROOTS);
+                c.note_block(ROOTS, 16 * 4);
                 for i in 0..4 {
                     let v = fpick(r, &[1.0, 0.5, 2.0, -1.0, 0.0]);
                     put32(c, MODEL + MODEL_SCALE + 4 * i, v);

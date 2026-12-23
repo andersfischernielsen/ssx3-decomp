@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::local_pose_entry;
 
 type R<T> = Result<T, Unwound>;
 
@@ -125,6 +126,24 @@ const LEAN_PITCH_SINCOS: u32 = 0x78;
 const LEAN_SPIN_SINCOS: u32 = 0x80;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// Bone `bone`'s local position (the model's bone offset, four raw words); a pointer in no live
+/// block or a bone past the block halts.
+fn bone_offset(c: &mut Cpu, model: u32, bone: u32) -> [u32; 4] {
+    match local_pose_entry(c, model, MODEL_BONE_OFFSETS, bone) {
+        Some(e) => e,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                SOLVE_LEG_IK_ENTRY,
+                "Rider_SolveLegIK/UpdateBoardLean: bone offset array missing or bone past its block",
+            );
+            [0; 4]
+        }
+    }
+}
+
+const SOLVE_LEG_IK_ENTRY: u32 = 0x0011_f3d8;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -353,18 +372,14 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
     // Bone lengths: the x of the scaled offsets of the knee and foot bones.
     let model = rd32(c, r.wrapping_add(R_MODEL));
     let knee_index = rd32(c, leg.wrapping_add(LEG_KNEE));
-    let offsets = rd32(c, model.wrapping_add(MODEL_BONE_OFFSETS));
     let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
-    let upper_at = offsets.wrapping_add(knee_index << 4);
-    let upper = rdf(c, upper_at) * scale_x;
+    let upper = FpuF32(bone_offset(c, model, knee_index)[0]) * scale_x;
     let upper2 = upper * upper;
     let bones = rd32(c, model.wrapping_add(MODEL_BONES));
     let knee = bones.wrapping_add(knee_index << 5);
     let foot_index = rd32(c, leg.wrapping_add(LEG_FOOT));
-    let offsets = rd32(c, model.wrapping_add(MODEL_BONE_OFFSETS));
     let scale_x = rdf(c, model.wrapping_add(MODEL_SCALE));
-    let lower_at = offsets.wrapping_add(foot_index << 4);
-    let lower = rdf(c, lower_at) * scale_x;
+    let lower = FpuF32(bone_offset(c, model, foot_index)[0]) * scale_x;
     let hip_index = rd32(c, leg.wrapping_add(LEG_HIP));
     let hip = bones.wrapping_add(hip_index << 5);
     let lower2 = lower * lower;
@@ -507,12 +522,11 @@ fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
 fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u32) -> R<()> {
     let model = rd32(c, r.wrapping_add(R_MODEL));
     let bone = rd32(c, r.wrapping_add(R_PIVOT_BONE));
-    let offsets = rd32(c, model.wrapping_add(MODEL_BONE_OFFSETS));
-    let at = (bone << 4).wrapping_add(offsets);
+    let at = bone_offset(c, model, bone);
     let scale = model.wrapping_add(MODEL_SCALE);
     let mut offset = [VuF32::ZERO; 4];
     for (i, lane) in offset.iter_mut().enumerate() {
-        let b = rdf(c, at.wrapping_add(4 * i as u32));
+        let b = FpuF32(at[i]);
         let s = rdf(c, scale.wrapping_add(4 * i as u32));
         *lane = vu(b * s);
     }
@@ -810,6 +824,7 @@ mod tests {
     fn model_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, range: f32) {
         put32(c, RIDER + R_MODEL, MODEL);
         put32(c, MODEL + MODEL_BONE_OFFSETS, BONE_OFFSETS);
+        c.note_block(BONE_OFFSETS, 16 * 8);
         put32(c, MODEL + MODEL_BONES, BONES);
         for i in 0..4 {
             let s = if seed % 29 == 3 {

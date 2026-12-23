@@ -143,6 +143,124 @@ impl ssx3_ee_rt::GuestArray for BoneChannelIndex {
     }
 }
 
+/// One entry of a [`BonePose`]: a `t4Vector` or a quaternion, four raw float words.
+pub type PoseEntry = [u32; 4];
+
+/// The model's local pose (`localPos` at `cAnimModel+0x24`, allocation tag `BoneOffset`, and
+/// `localRot` at `+0x28`, tag `BoneQuaternion`): one 16-byte entry per bone, four raw words each,
+/// so every float bit pattern round-trips. The view is the whole allocation (whole entries and,
+/// when the block is not a whole number of entries, the `tail` bytes). Both arrays use this type;
+/// they live in different blocks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BonePose {
+    entries: Vec<PoseEntry>,
+    tail: Vec<u8>,
+}
+
+impl BonePose {
+    /// The entry of bone `i`; `None` past the block.
+    pub fn get(&self, i: u32) -> Option<&PoseEntry> {
+        self.entries.get(i as usize)
+    }
+
+    /// The entry of bone `i` for writing; `None` past the block.
+    pub fn get_mut(&mut self, i: u32) -> Option<&mut PoseEntry> {
+        self.entries.get_mut(i as usize)
+    }
+
+    /// Set the entry of bone `i`; `false` past the block.
+    pub fn set(&mut self, i: u32, v: PoseEntry) -> bool {
+        match self.entries.get_mut(i as usize) {
+            Some(e) => {
+                *e = v;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The number of whole entries in the block.
+    pub fn len(&self) -> u32 {
+        self.entries.len() as u32
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Every entry.
+    pub fn entries(&self) -> &[PoseEntry] {
+        &self.entries
+    }
+
+    /// Every entry, for writing.
+    pub fn entries_mut(&mut self) -> &mut [PoseEntry] {
+        &mut self.entries
+    }
+}
+
+impl ssx3_ee_rt::GuestArray for BonePose {
+    fn load(bus: &mut ssx3_ee_rt::Bus, addr: u32, len: u32) -> Self {
+        let n = len / 16;
+        BonePose {
+            entries: (0..n)
+                .map(|i| {
+                    let a = addr.wrapping_add(16 * i);
+                    [
+                        bus.read32(a),
+                        bus.read32(a.wrapping_add(4)),
+                        bus.read32(a.wrapping_add(8)),
+                        bus.read32(a.wrapping_add(12)),
+                    ]
+                })
+                .collect(),
+            tail: (n * 16..len)
+                .map(|i| bus.read8(addr.wrapping_add(i)))
+                .collect(),
+        }
+    }
+
+    fn store(&self, bus: &mut ssx3_ee_rt::Bus, addr: u32) {
+        for (i, e) in self.entries.iter().enumerate() {
+            let a = addr.wrapping_add(16 * i as u32);
+            for (j, &w) in e.iter().enumerate() {
+                bus.write32(a.wrapping_add(4 * j as u32), w);
+            }
+        }
+        let base = 16 * self.entries.len() as u32;
+        for (i, &b) in self.tail.iter().enumerate() {
+            bus.write8(addr.wrapping_add(base + i as u32), b);
+        }
+    }
+}
+
+/// `cAnimModel::localPos` / `localRot`: the model's pointers to its two local pose arrays.
+pub const MODEL_LOCAL_POS: u32 = 0x24;
+pub const MODEL_LOCAL_ROT: u32 = 0x28;
+
+/// Bone `bone`'s entry of the pose array the model keeps at `field` (`MODEL_LOCAL_POS` or
+/// `MODEL_LOCAL_ROT`); `None` when the pointer is in no live block or the bone is past it (the
+/// caller halts). Reads the typed array when there is one, else the block as it is.
+pub fn local_pose_entry(c: &mut Cpu, model: u32, field: u32, bone: u32) -> Option<PoseEntry> {
+    let array = rd32(c, model.wrapping_add(field));
+    c.read_array::<BonePose, _>(array, |t| t.get(bone).copied())?
+}
+
+/// Set bone `bone`'s entry of the pose array at `field`; `false` when the pointer is in no live
+/// block or the bone is past it (the caller halts).
+pub fn set_local_pose_entry(
+    c: &mut Cpu,
+    model: u32,
+    field: u32,
+    bone: u32,
+    entry: PoseEntry,
+) -> bool {
+    let array = rd32(c, model.wrapping_add(field));
+    c.array::<BonePose>(array)
+        .map(|t| t.set(bone, entry))
+        .unwrap_or(false)
+}
+
 // A model part (`sAnimModelPart`, 0x58 bytes).
 const P_SIZE: u32 = 0x58;
 const P_ID: u32 = 0x0;
@@ -2504,6 +2622,38 @@ mod tests {
         }
         c.flush_objects();
         let after: Vec<u8> = (0..0x1e).map(|i| c.bus.read8(block + i)).collect();
+        assert_eq!(before, after);
+    }
+
+    /// The pose view round-trips the whole block, including a tail that is not a whole entry.
+    #[test]
+    fn bone_pose_view_round_trips() {
+        let mut c = Cpu::detached();
+        let block = 0x10_0000u32;
+        c.note_block(block, 0x2b);
+        for i in 0..0x2bu32 {
+            c.bus.write8(block + i, (i * 7 + 1) as u8);
+        }
+        let before: Vec<u8> = (0..0x2b).map(|i| c.bus.read8(block + i)).collect();
+        {
+            let a = c.array::<BonePose>(block).expect("live block");
+            assert_eq!(a.len(), 2);
+            assert!(a.get(2).is_none());
+            assert_eq!(
+                a.get(1),
+                Some(&[
+                    u32::from_le_bytes([113, 120, 127, 134]),
+                    u32::from_le_bytes([141, 148, 155, 162]),
+                    u32::from_le_bytes([169, 176, 183, 190]),
+                    u32::from_le_bytes([197, 204, 211, 218]),
+                ])
+            );
+        }
+        for i in 0..0x2bu32 {
+            c.bus.write8(block + i, 0);
+        }
+        c.flush_objects();
+        let after: Vec<u8> = (0..0x2b).map(|i| c.bus.read8(block + i)).collect();
         assert_eq!(before, after);
     }
 

@@ -30,7 +30,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_animation::animmodel::BoneChannelIndex;
+use ssx3_game_animation::animmodel::{BoneChannelIndex, BonePose, PoseEntry};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -156,12 +156,6 @@ fn rd_v4(c: &mut Cpu, a: u32) -> V4 {
         VuF32(rd32(c, a.wrapping_add(8))),
         VuF32(rd32(c, a.wrapping_add(12))),
     ]
-}
-
-fn wr_v4(c: &mut Cpu, a: u32, v: V4) {
-    for (i, l) in v.iter().enumerate() {
-        wr32(c, a.wrapping_add(4 * i as u32), l.0);
-    }
 }
 
 /// `sp` lowered by `bytes`; restored only on normal return, as the old prologue/epilogue left it
@@ -378,6 +372,54 @@ impl Default for Group {
     }
 }
 
+/// The model's two local pose arrays (`localPos`, `localRot`), copied once per call and stored
+/// back when the blend ends (nothing else reads them meanwhile). A `None` array is a pointer in
+/// no live block: using it halts.
+struct LocalPose {
+    pos_ptr: u32,
+    rot_ptr: u32,
+    pos: Option<BonePose>,
+    rot: Option<BonePose>,
+}
+
+fn v4_of(e: &PoseEntry) -> V4 {
+    [VuF32(e[0]), VuF32(e[1]), VuF32(e[2]), VuF32(e[3])]
+}
+
+fn entry_of(v: V4) -> PoseEntry {
+    [v[0].0, v[1].0, v[2].0, v[3].0]
+}
+
+impl LocalPose {
+    fn take(c: &mut Cpu, model: u32) -> LocalPose {
+        let pos_ptr = rd32(c, model.wrapping_add(AM_LOCAL_POS));
+        let rot_ptr = rd32(c, model.wrapping_add(AM_LOCAL_ROT));
+        LocalPose {
+            pos_ptr,
+            rot_ptr,
+            pos: c.read_array::<BonePose, _>(pos_ptr, |t| t.clone()),
+            rot: c.read_array::<BonePose, _>(rot_ptr, |t| t.clone()),
+        }
+    }
+
+    /// Bone `b`'s local position / rotation; `None` past the block (the caller halts).
+    fn pos_at(&mut self, b: i32) -> Option<&mut PoseEntry> {
+        self.pos.as_mut()?.get_mut(b as u32)
+    }
+
+    fn rot_at(&mut self, b: i32) -> Option<&mut PoseEntry> {
+        self.rot.as_mut()?.get_mut(b as u32)
+    }
+
+    fn store(self, c: &mut Cpu) {
+        for (ptr, arr) in [(self.pos_ptr, self.pos), (self.rot_ptr, self.rot)] {
+            if let (Some(arr), Some(live)) = (arr, c.array::<BonePose>(ptr)) {
+                *live = arr;
+            }
+        }
+    }
+}
+
 /// The model's bone channel offsets, copied once per call (the array is not written while the
 /// pose is blended): `None` when `addr` is in no live block.
 fn bone_channels<'a>(
@@ -424,6 +466,21 @@ fn blend_impl(
     n_layers: i32,
     layers: u32,
     use_mask2: u32,
+) -> R<()> {
+    let mut lp = LocalPose::take(c, model);
+    let r = blend_body(c, frame, model, n_layers, layers, use_mask2, &mut lp);
+    lp.store(c);
+    r
+}
+
+fn blend_body(
+    c: &mut Cpu,
+    frame: u32,
+    model: u32,
+    n_layers: i32,
+    layers: u32,
+    use_mask2: u32,
+    lp: &mut LocalPose,
 ) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let banks = rd32(c, gp.wrapping_add(0x0d08));
@@ -754,16 +811,6 @@ fn blend_impl(
                                                 c.lhu(info_ptr.wrapping_add(BI_FLAGS)) as u32;
 
                                             if (flags & 1) != 0 {
-                                                let w_one = weight.eq_s(FpuF32::ONE);
-                                                let pos_addr = if w_one {
-                                                    let lp =
-                                                        rd32(c, model.wrapping_add(AM_LOCAL_POS));
-                                                    Some(
-                                                        lp.wrapping_add((b as u32).wrapping_shl(4)),
-                                                    )
-                                                } else {
-                                                    None
-                                                };
                                                 let data0 = rd32(
                                                     c,
                                                     data_buf.wrapping_add(chan.wrapping_shl(2)),
@@ -776,9 +823,6 @@ fn blend_impl(
                                                     ),
                                                 );
                                                 pos[0] = VuF32(data0);
-                                                if let Some(a) = pos_addr {
-                                                    wr32(c, a, data0);
-                                                }
                                                 let data2 = rd32(
                                                     c,
                                                     data_buf.wrapping_add(
@@ -786,15 +830,8 @@ fn blend_impl(
                                                     ),
                                                 );
                                                 pos[1] = VuF32(data1);
-                                                if let Some(a) = pos_addr {
-                                                    wr32(c, a.wrapping_add(4), data1);
-                                                }
                                                 pos[2] = VuF32(data2);
                                                 pos[3] = VuF32::ONE;
-                                                if let Some(a) = pos_addr {
-                                                    wr32(c, a.wrapping_add(0xc), VuF32::ONE.0);
-                                                    wr32(c, a.wrapping_add(8), data2);
-                                                }
                                                 chan = chan.wrapping_add(3);
                                                 let remap_pos =
                                                     rd_i32(c, layer.wrapping_add(L_REMAP));
@@ -820,21 +857,12 @@ fn blend_impl(
                                                     pos[1] = VuF32(ny.0);
                                                     pos[2] = VuF32(nz.0);
                                                     pos[3] = VuF32(sw.0);
-                                                    if let Some(a) = pos_addr {
-                                                        wr32(c, a, nx.0);
-                                                        wr32(c, a.wrapping_add(4), ny.0);
-                                                        wr32(c, a.wrapping_add(8), nz.0);
-                                                        wr32(c, a.wrapping_add(0xc), sw.0);
-                                                    }
                                                 }
                                                 let parent = c.lh(info_ptr.wrapping_add(BI_PARENT))
                                                     as i16
                                                     as i32;
                                                 if parent == -1 {
                                                     pos = transform_xf(c, layer, pos);
-                                                    if let Some(a) = pos_addr {
-                                                        wr_v4(c, a, pos);
-                                                    }
                                                 }
                                                 if weight.eq_s(FpuF32::ONE) {
                                                     if b < 0 || (b as usize) >= MAX_BONES {
@@ -846,30 +874,35 @@ fn blend_impl(
                                                         return Ok(());
                                                     }
                                                     pos_done[b as usize] = true;
+                                                    let Some(e) = lp.pos_at(b) else {
+                                                        (c.hooks.fatal)(
+                                                            c,
+                                                            ENTRY,
+                                                            "RiderModel_BlendAnimPose: local position past its block",
+                                                        );
+                                                        return Ok(());
+                                                    };
+                                                    *e = entry_of(pos);
                                                 } else {
-                                                    let lp =
-                                                        rd32(c, model.wrapping_add(AM_LOCAL_POS));
-                                                    let a =
-                                                        lp.wrapping_add((b as u32).wrapping_shl(4));
-                                                    let d = rd_v4(c, a);
-                                                    let out = lerp4(d, pos, VuF32(weight.0));
-                                                    wr_v4(c, a, out);
+                                                    let Some(e) = lp.pos_at(b) else {
+                                                        (c.hooks.fatal)(
+                                                            c,
+                                                            ENTRY,
+                                                            "RiderModel_BlendAnimPose: local position past its block",
+                                                        );
+                                                        return Ok(());
+                                                    };
+                                                    *e = entry_of(lerp4(
+                                                        v4_of(e),
+                                                        pos,
+                                                        VuF32(weight.0),
+                                                    ));
                                                 }
                                             }
 
                                             let flags2 =
                                                 c.lhu(info_ptr.wrapping_add(BI_FLAGS)) as u32;
                                             if (flags2 & 2) != 0 {
-                                                let w_one = weight.eq_s(FpuF32::ONE);
-                                                let rot_addr = if w_one {
-                                                    let lr =
-                                                        rd32(c, model.wrapping_add(AM_LOCAL_ROT));
-                                                    Some(
-                                                        lr.wrapping_add((b as u32).wrapping_shl(4)),
-                                                    )
-                                                } else {
-                                                    None
-                                                };
                                                 let dx = rd32(
                                                     c,
                                                     data_buf.wrapping_add(chan.wrapping_shl(2)),
@@ -887,9 +920,6 @@ fn blend_impl(
                                                     ),
                                                 );
                                                 let mut rot = quat_from_vector_part([dx, dy, dz]);
-                                                if let Some(a) = rot_addr {
-                                                    wr_v4(c, a, rot);
-                                                }
                                                 let remap_rot =
                                                     rd_i32(c, layer.wrapping_add(L_REMAP));
                                                 if remap_rot != 0 {
@@ -911,9 +941,6 @@ fn blend_impl(
                                                     let qz = swizzle_lane(c, q, s2);
                                                     let qw = swizzle_lane(c, q, s3);
                                                     rot = [qx, qy, qz, qw];
-                                                    if let Some(a) = rot_addr {
-                                                        wr_v4(c, a, rot);
-                                                    }
                                                 }
                                                 let parent = c.lh(info_ptr.wrapping_add(BI_PARENT))
                                                     as i16
@@ -922,9 +949,6 @@ fn blend_impl(
                                                     let xf_rot =
                                                         rd_v4(c, layer.wrapping_add(L_XF_ROT));
                                                     rot = quat_mul(xf_rot, rot);
-                                                    if let Some(a) = rot_addr {
-                                                        wr_v4(c, a, rot);
-                                                    }
                                                 }
                                                 if weight.eq_s(FpuF32::ONE) {
                                                     if b < 0 || (b as usize) >= MAX_BONES {
@@ -936,14 +960,29 @@ fn blend_impl(
                                                         return Ok(());
                                                     }
                                                     rot_done[b as usize] = true;
+                                                    let Some(e) = lp.rot_at(b) else {
+                                                        (c.hooks.fatal)(
+                                                            c,
+                                                            ENTRY,
+                                                            "RiderModel_BlendAnimPose: local rotation past its block",
+                                                        );
+                                                        return Ok(());
+                                                    };
+                                                    *e = entry_of(rot);
                                                 } else {
-                                                    let lr =
-                                                        rd32(c, model.wrapping_add(AM_LOCAL_ROT));
-                                                    let a =
-                                                        lr.wrapping_add((b as u32).wrapping_shl(4));
-                                                    let d = rd_v4(c, a);
-                                                    let out = nlerp4(d, rot, VuF32(weight.0));
-                                                    wr_v4(c, a, out);
+                                                    let Some(e) = lp.rot_at(b) else {
+                                                        (c.hooks.fatal)(
+                                                            c,
+                                                            ENTRY,
+                                                            "RiderModel_BlendAnimPose: local rotation past its block",
+                                                        );
+                                                        return Ok(());
+                                                    };
+                                                    *e = entry_of(nlerp4(
+                                                        v4_of(e),
+                                                        rot,
+                                                        VuF32(weight.0),
+                                                    ));
                                                 }
                                             }
                                         }
@@ -986,14 +1025,28 @@ fn blend_impl(
                         return Ok(());
                     }
                     if !pos_done[b as usize] {
-                        let lp = rd32(c, model.wrapping_add(AM_LOCAL_POS));
                         let pos = rd_v4(c, info.wrapping_sub(0x10));
-                        wr_v4(c, lp.wrapping_add((b as u32).wrapping_shl(4)), pos);
+                        let Some(e) = lp.pos_at(b) else {
+                            (c.hooks.fatal)(
+                                c,
+                                ENTRY,
+                                "RiderModel_BlendAnimPose: local position past its block",
+                            );
+                            return Ok(());
+                        };
+                        *e = entry_of(pos);
                     }
                     if !rot_done[b as usize] {
-                        let lr = rd32(c, model.wrapping_add(AM_LOCAL_ROT));
                         let rot = rd_v4(c, info);
-                        wr_v4(c, lr.wrapping_add((b as u32).wrapping_shl(4)), rot);
+                        let Some(e) = lp.rot_at(b) else {
+                            (c.hooks.fatal)(
+                                c,
+                                ENTRY,
+                                "RiderModel_BlendAnimPose: local rotation past its block",
+                            );
+                            return Ok(());
+                        };
+                        *e = entry_of(rot);
                     }
                     j = j.wrapping_add(1);
                     info = info.wrapping_add(BI_SIZE);
@@ -1286,7 +1339,9 @@ mod tests {
         put32(c, MODEL + AM_BONE_CHANNEL, BONE_CHANNEL);
         c.note_block(BONE_CHANNEL, 16 * 4);
         put32(c, MODEL + AM_LOCAL_POS, LOCAL_POS);
+        c.note_block(LOCAL_POS, 16 * 16);
         put32(c, MODEL + AM_LOCAL_ROT, LOCAL_ROT);
+        c.note_block(LOCAL_ROT, 16 * 16);
         put32(c, MODEL + AM_MORPH_VALUES, MORPH_VALUES);
         put64(c, MODEL + AM_MASK, 0x7f);
         let min_mask: u64 = if (seed / 4) % 2 == 0 { 0x7f } else { 0x35 };

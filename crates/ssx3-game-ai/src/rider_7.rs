@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{local_pose_entry, set_local_pose_entry};
 
 type R<T> = Result<T, Unwound>;
 
@@ -121,6 +122,8 @@ const FR_LEG: u32 = 0x60;
 const FR_SIN_COS_BEHIND: u32 = 0x130;
 const FR_SIN_COS_AHEAD: u32 = 0x138;
 
+const UPDATE_SKELETON: u32 = 0x0011_eb98;
+
 // --- Helpers. ----------------------------------------------------------------------------------
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -156,6 +159,32 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
+}
+
+/// Bone `index`'s entry of the model's local pose array at `table` (`M_BONE_OFFSETS` /
+/// `M_BONE_ROTATIONS`); a pointer in no live block or a bone past the block halts.
+fn pose_q(c: &mut Cpu, model: u32, table: u32, index: u32) -> V4 {
+    match local_pose_entry(c, model, table, index) {
+        Some(e) => e.map(VuF32),
+        None => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_SKELETON,
+                "Rider_UpdateSkeleton: local pose array missing or bone past its block",
+            );
+            [VuF32::ZERO; 4]
+        }
+    }
+}
+
+fn set_pose_q(c: &mut Cpu, model: u32, table: u32, index: u32, v: V4) {
+    if !set_local_pose_entry(c, model, table, index, v.map(|l| l.0)) {
+        (c.hooks.fatal)(
+            c,
+            UPDATE_SKELETON,
+            "Rider_UpdateSkeleton: local pose array missing or bone past its block",
+        );
+    }
 }
 
 /// `vadd.xyzw` / `vsub.xyzw`.
@@ -397,9 +426,8 @@ fn reset_root_bones(c: &mut Cpu, r: u32) {
     ] {
         let model = rd32(c, r.wrapping_add(R_MODEL));
         let index = rd32(c, r.wrapping_add(index_at));
-        let base = rd32(c, model.wrapping_add(table));
         let q = rdq(c, src);
-        wrq(c, (index << 4).wrapping_add(base), q);
+        set_pose_q(c, model, table, index, q);
     }
 }
 
@@ -488,29 +516,20 @@ fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
 /// position `bone.pos + rotate(bone.rot, scaled offset - pivot)`.
 fn rehang_pelvis(c: &mut Cpu, r: u32, model: u32, bone: u32) {
     let index = rd32(c, r.wrapping_add(R_PELVIS_BONE));
-    let offsets = rd32(c, model.wrapping_add(M_BONE_OFFSETS));
-    let slot = index << 4;
     let scale = [
         rdf(c, model.wrapping_add(M_SCALE)),
         rdf(c, model.wrapping_add(M_SCALE + 4)),
         rdf(c, model.wrapping_add(M_SCALE + 8)),
         rdf(c, model.wrapping_add(M_SCALE + 12)),
     ];
-    let at = slot.wrapping_add(offsets);
-    let offset = [
-        rdf(c, at),
-        rdf(c, at.wrapping_add(4)),
-        rdf(c, at.wrapping_add(8)),
-        rdf(c, at.wrapping_add(12)),
-    ];
+    let offset = pose_q(c, model, M_BONE_OFFSETS, index).map(|l| FpuF32(l.0));
     let scaled: V4 = [
         vu(offset[0] * scale[0]),
         vu(offset[1] * scale[1]),
         vu(offset[2] * scale[2]),
         vu(offset[3] * scale[3]),
     ];
-    let rotations = rd32(c, model.wrapping_add(M_BONE_ROTATIONS));
-    let local = rdq(c, rotations.wrapping_add(slot));
+    let local = pose_q(c, model, M_BONE_ROTATIONS, index);
     let bones = rd32(c, model.wrapping_add(M_BONES));
     let bone_rot = rdq(c, bone.wrapping_add(BONE_ROT));
     let rot = qmul(bone_rot, local);
@@ -832,7 +851,9 @@ mod tests {
 
                 // The model.
                 put32(c, MODEL + M_BONE_OFFSETS, OFFSETS);
+                c.note_block(OFFSETS, 16 * 8);
                 put32(c, MODEL + M_BONE_ROTATIONS, ROTATIONS);
+                c.note_block(ROTATIONS, 16 * 8);
                 put32(c, MODEL + M_BONES, BONES);
                 for i in 0..4 {
                     let mut s = rf(&mut r, 2.0);
