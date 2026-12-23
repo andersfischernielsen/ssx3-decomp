@@ -25,7 +25,8 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::events::{back_edge_unwinds, deliver_event_here};
+use crate::events::back_edge_unwinds;
+use crate::waits::{pass_cycles, At, SCANLINE_CYCLES};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -75,9 +76,8 @@ const DMAC4_QWC: u32 = 0x1000_b420;
 /// The IPU busy/error bits checked by the bit readers: `(IPU_CTRL & mask) == busy`.
 const IPU_BUSY_MASK: u32 = 0x8000_4000;
 const IPU_BUSY: u32 = 0x8000_0000;
-/// One NTSC scanline and one second of scanlines (the wait bound).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_CYCLES: u64 = HSYNC_CYCLES * 263 * 60;
+/// One second of scanlines (the wait bound).
+const MAX_WAIT_CYCLES: u64 = SCANLINE_CYCLES * 263 * 60;
 /// Cycles the old busy-poll loop charged per round; used as waiting time in the native loop.
 const WAIT_POLL_CYCLES: u64 = 12;
 const GET_BITS_WAIT_HEAD: u32 = 0x0040_7338;
@@ -194,10 +194,7 @@ pub fn libmpeg_get_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
             }
             // Let time pass as the old 12-cycle poll loop did, and deliver due events at the
             // loop head; halt rather than spin if the IPU never becomes idle.
-            c.cycles = c.cycles.saturating_add(WAIT_POLL_CYCLES);
-            if c.cycles >= c.next_event {
-                deliver_event_here(c, GET_BITS_WAIT_HEAD);
-            }
+            pass_cycles(c, WAIT_POLL_CYCLES, At::Head(GET_BITS_WAIT_HEAD));
             if c.cycles.saturating_sub(started) >= MAX_WAIT_CYCLES {
                 (c.hooks.fatal)(c, GET_BITS_WAIT_HEAD, "libmpeg_GetBits: IPU stays busy");
                 return Err(Unwound);
@@ -1693,5 +1690,41 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The IPU idles with the second event, or never: twelve cycles a poll, events at the loop
+    /// head, the halt after sixty frames of scanlines.
+    #[test]
+    fn libmpeg_get_bits_lets_twelve_cycles_pass() {
+        use crate::waits::testing::{watch, LINE};
+        let busy = || {
+            let mut c = crate::difftest::fresh();
+            prepare(&mut c, 0, 0x0040_72e8);
+            c.bus.write32(IPU_CMD, 0x4000_0000);
+            assert!(ipu_busy(&mut c));
+            c
+        };
+        let idle = |c: &mut Cpu, n: usize| {
+            if n == 2 {
+                c.bus.write32(IPU_CTRL, 0x4000_0000)
+            }
+        };
+        let w = watch(&mut busy(), 100, idle, |c| {
+            assert!(libmpeg_get_bits(c, DEC as u64, 8).is_ok());
+        });
+        assert_eq!(w.events, [(108, 0x0040_7338), (216, 0x0040_7338)]);
+        assert_eq!((w.halts.len(), w.end.0), (0, 216));
+        // The first event takes nearly all of the bound.
+        const BOUND: u64 = 263 * 60 * LINE;
+        let leap = |c: &mut Cpu, n: usize| {
+            if n == 1 {
+                c.cycles += BOUND - 120
+            }
+        };
+        let w = watch(&mut busy(), 100, leap, |c| {
+            assert!(libmpeg_get_bits(c, DEC as u64, 8).is_err());
+        });
+        assert_eq!(w.halts.len(), 1);
+        assert_eq!((w.halts[0].0, w.halts[0].1), (BOUND, 0x0040_7338));
     }
 }

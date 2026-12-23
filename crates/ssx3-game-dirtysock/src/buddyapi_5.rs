@@ -29,6 +29,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event, event_due};
+use crate::waits::advance_to_event;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -66,9 +67,6 @@ const DIRTY_RPC_CLIENTS_END: u32 = 0x4d8c;
 const DIRTY_RPC_HEAD: u32 = 0x4dd0;
 const DIRTY_RPC_TAIL: u32 = 0x4dd4;
 const DIRTY_RPC_STARTED_GP: u32 = 0x1ac0;
-
-/// One scanline in EE cycles: the bound for a native poll round.
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
 
 // --- ProtoAries socket layout, requests and protocol constants. -------------------------------
 
@@ -241,8 +239,7 @@ fn init_iop_loop(c: &mut Cpu, frame: u32, at_poll: bool) -> R<()> {
             );
             return Err(Unwound);
         }
-        let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-        c.cycles = c.cycles.saturating_add(step);
+        advance_to_event(c);
         call_regs(c, DIRTY_RPC_PROCESS_REPLIES, &[])?;
         head = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_HEAD));
     }
@@ -337,8 +334,7 @@ fn wait_iop_loop(
                 return Err(Unwound);
             }
         }
-        let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-        c.cycles = c.cycles.saturating_add(step);
+        advance_to_event(c);
         call_regs(c, FLUSH_CACHE, &[0])?;
         reply = c.lb(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_BOOT_REPLY));
     }
@@ -2055,5 +2051,94 @@ mod tests {
             let ret = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
             c.bus.write64(CFG + CFG_TICK_LO, ret);
         });
+    }
+
+    /// A round moves the clock to the event or a scanline and leaves the delivery to the loop's
+    /// own check, at the poll address.
+    #[test]
+    fn init_iop_loop_leaves_events_to_its_own_check() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        for (every, events, passed) in [
+            (0, vec![(0, DIRTY_RPC_INIT_IOP_POLL)], 1),
+            (10_000, vec![], 10_000),
+            (NEVER, vec![], LINE),
+        ] {
+            let mut c = crate::difftest::fresh();
+            arm(&mut c);
+            c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_HEAD, 3);
+            c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_TAIL, 2);
+            let frame = c.g[SP][0] as u32 - 0x40;
+            let w = watch(
+                &mut c,
+                every,
+                |_, _| {},
+                |c| {
+                    assert!(init_iop_loop(c, frame, false).is_ok());
+                },
+            );
+            assert_eq!((w.events, w.end.0), (events, passed), "due in {every}");
+        }
+    }
+
+    /// An event takes the whole 50,000,000 cycles and the replies are still open: the machine halts
+    /// before any more time passes or replies are processed.
+    #[test]
+    fn init_iop_loop_halts_when_no_reply_arrives() {
+        use crate::waits::testing::watch;
+        let mut c = crate::difftest::fresh();
+        arm(&mut c);
+        c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_HEAD, 3);
+        c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_TAIL, 2);
+        let frame = c.g[SP][0] as u32 - 0x40;
+        let w = watch(
+            &mut c,
+            0,
+            |c, _| c.cycles += 50_000_000,
+            |c| {
+                assert!(init_iop_loop(c, frame, false).is_err());
+            },
+        );
+        assert_eq!(w.events, [(0, DIRTY_RPC_INIT_IOP_POLL)]);
+        let what = "DirtyRpc_InitIop: replies never arrived";
+        assert_eq!(w.halts, [(50_000_000, 0x003f_4d68, what.into())]);
+        assert_eq!(w.end.0, 50_000_000);
+        // The fake that processes replies would have closed the queue.
+        assert_eq!(c.bus.read32(DIRTY_RPC_STATE + DIRTY_RPC_TAIL), 2);
+    }
+
+    /// The reply comes with the second event, or never: then the wait gives up with 0 after the
+    /// first round past 50,000,000 cycles.
+    #[test]
+    fn wait_iop_loop_stops_at_each_event() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let start = || {
+            let mut c = crate::difftest::fresh();
+            arm(&mut c);
+            c.bus.write32(CFG + CFG_FLUSH_MODE, 3);
+            c.bus.write32(CFG + CFG_FLUSH_COUNT, 0);
+            c.bus.write8(DIRTY_RPC_STATE + DIRTY_RPC_BOOT_REPLY, 0);
+            c
+        };
+        let wait = |c: &mut Cpu| {
+            let (frame, from) = (c.g[SP][0] as u32 - 0x50, c.cycles as u32);
+            assert!(wait_iop_loop(c, frame, from, 1, 0, false).is_ok());
+        };
+        let reply = |c: &mut Cpu, n: usize| {
+            c.bus
+                .write8(DIRTY_RPC_STATE + DIRTY_RPC_BOOT_REPLY, (n == 2) as u8)
+        };
+        let mut c = start();
+        let w = watch(&mut c, 40_000, reply, wait);
+        assert_eq!(
+            w.events,
+            [
+                (40_000, DIRTY_RPC_WAIT_IOP_POLL),
+                (80_000, DIRTY_RPC_WAIT_IOP_POLL)
+            ]
+        );
+        assert_eq!((w.end.0, c.g[V0][0]), (80_000 + LINE, 1));
+        let mut c = start();
+        let w = watch(&mut c, NEVER, reply, wait);
+        assert_eq!((w.halts.len(), w.end.0, c.g[V0][0]), (0, 2673 * LINE, 0));
     }
 }

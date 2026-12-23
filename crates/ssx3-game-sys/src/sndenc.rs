@@ -34,6 +34,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
+use crate::waits::{pass_scanline, At};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -141,9 +142,7 @@ const FROM_SPR: u32 = 0x1000_d000;
 const CHCR_STR: u32 = 0x100;
 /// `SNDENC_DmaToSpr`/`FromSpr` flag: wait for the transfer.
 const WAIT: u32 = 0x1_0000;
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`), and how many a DMA wait
-/// lets pass before it halts (about a second).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+/// How many scanlines a DMA wait lets pass before it halts (about a second).
 const WAIT_LINES: u32 = 263 * 60;
 
 // --- Helpers. --------------------------------------------------------------------------------
@@ -240,10 +239,8 @@ fn dma_wait(c: &mut Cpu, chan: u32) -> R<()> {
             return stuck(c, "SNDENC DMA wait: the channel stays busy");
         }
         lines += 1;
-        c.cycles += HSYNC_CYCLES;
-        if c.cycles >= c.next_event {
-            c.event();
-        }
+        let pc = c.pc;
+        pass_scanline(c, At::Head(pc));
     }
     Ok(())
 }
@@ -2651,5 +2648,25 @@ mod tests {
                 args(c, &[PCM, DATA + 0x4000, DATA + 0x4010]);
             },
         );
+    }
+
+    /// The channel idles with the second event, or never: a scanline between two polls, `pc`
+    /// left where an event leaves it, the halt after sixty frames.
+    #[test]
+    fn dma_wait_lets_a_scanline_pass() {
+        use crate::waits::testing::{watch, LINE, MOVED, NEVER};
+        const CHAN: u32 = crate::difftest::DATA;
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        c.bus.write32(CHAN, CHCR_STR);
+        let idle = |c: &mut Cpu, n: usize| c.bus.write32(CHAN, if n == 2 { 0 } else { CHCR_STR });
+        let w = watch(&mut c, 40_000, idle, |c| assert!(dma_wait(c, CHAN).is_ok()));
+        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, MOVED)]);
+        assert_eq!((w.halts.len(), w.end), (0, (6 * LINE, MOVED)));
+        c.pc = 0x1234;
+        c.bus.write32(CHAN, CHCR_STR);
+        let w = watch(&mut c, NEVER, idle, |c| assert!(dma_wait(c, CHAN).is_err()));
+        assert_eq!(w.halts.len(), 1);
+        assert_eq!((w.halts[0].0, w.halts[0].1), (263 * 60 * LINE, 0x1234));
     }
 }

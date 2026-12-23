@@ -22,6 +22,7 @@ use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::particle_10::{dma_send_gif_normal, fixunssfdi};
 use crate::ps2f::FpuF32;
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::RA, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -64,9 +65,6 @@ const HEAD_VSYNC: u32 = 0x0038_2c78;
 const HEAD_BLUR_LOOP: u32 = 0x0038_3298;
 const HEAD_CLEAR_LOOP: u32 = 0x0038_3620;
 
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
-
 // --- `PS2GraphicsMan` / `sGsFlip_382AF0` fields. ------------------------------------------------
 
 const GM_SCREEN_OFFSET_X: u32 = 0x00;
@@ -107,22 +105,6 @@ const GM_DISP_FBP: u32 = 0x5a88;
 const GM_CLEAR_COLOR: u32 = 0x6ae0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-/// One bounded wait round: advance to the next event (at most a scanline) and deliver due events
-/// at `head`; halt after about a second of rounds.
-fn wait_round(c: &mut Cpu, rounds: &mut u32, head: u32, what: &str) -> bool {
-    *rounds += 1;
-    if *rounds > MAX_WAIT_ROUNDS {
-        c.fatal(head, what);
-        return false;
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        deliver_event_here(c, head);
-    }
-    true
-}
 
 /// Wait while `probe` is true, letting the machine advance and events run.
 fn wait_hw(c: &mut Cpu, head: u32, what: &str, mut probe: impl FnMut(&mut Cpu) -> bool) -> R<()> {

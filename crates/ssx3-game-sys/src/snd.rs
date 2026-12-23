@@ -27,6 +27,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
+use crate::waits::{cycles_to_event, pass_cycles, pass_scanline, At, SCANLINE_CYCLES};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{sx, SifRpc};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -2675,8 +2676,7 @@ mod k {
     pub const DEFAULT_ENVELOPE: u32 = 0x0044_c580;
     pub const MIDI_TABLE: u32 = 0x0044_c590;
 
-    /// One scanline of the NTSC frame, and the rounds of a bounded wait (about a second).
-    pub const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+    /// The rounds of a bounded wait (about a second of scanlines).
     pub const WAIT_ROUNDS: u32 = 0x4000;
 
     // State block (`SNDGLOBALSTATE`) fields not named at the top of the file.
@@ -3920,12 +3920,7 @@ fn wait_round(c: &mut Cpu, round: &mut u32, what: &str) -> bool {
         halt(c, what);
         return false;
     }
-    c.cycles += k::HSYNC_CYCLES;
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        c.event();
-        c.pc = pc;
-    }
+    pass_scanline(c, At::Here);
     true
 }
 
@@ -3934,21 +3929,13 @@ fn wait_round(c: &mut Cpu, round: &mut u32, what: &str) -> bool {
 /// anything can change, so the game sees about the time the old polling loop took. Halts after
 /// about a second.
 fn wait_event(c: &mut Cpu, waited: &mut u64, what: &str) -> bool {
-    let step = c
-        .next_event
-        .saturating_sub(c.cycles)
-        .clamp(1, k::HSYNC_CYCLES);
+    let step = cycles_to_event(c);
     *waited += step;
-    if *waited > k::HSYNC_CYCLES * 263 * 60 {
+    if *waited > SCANLINE_CYCLES * 263 * 60 {
         halt(c, what);
         return false;
     }
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        c.event();
-        c.pc = pc;
-    }
+    pass_cycles(c, step, At::Here);
     true
 }
 
@@ -8558,5 +8545,72 @@ mod tests {
                 put32(c, ENT + 16 * i, pick(r, &[0, 0x30_0000, 0x30_0000]));
             }
         });
+    }
+
+    /// A scanline a round, `pc` put back after an event, the halt after 0x4000 rounds.
+    #[test]
+    fn wait_round_lets_a_scanline_pass() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            40_000,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                for _ in 0..6 {
+                    assert!(wait_round(c, &mut rounds, "stuck"));
+                }
+            },
+        );
+        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end.1), (0, 0x1234));
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                while wait_round(c, &mut rounds, "stuck") {}
+            },
+        );
+        assert_eq!(w.halts, [(0x4000 * LINE, 0x1234, "stuck".into())]);
+        assert_eq!(w.end, (0x4000 * LINE, 0x1234));
+    }
+
+    /// To the event or a scanline a round, `pc` put back after an event, the halt after sixty
+    /// frames of scanlines.
+    #[test]
+    fn wait_event_stops_at_each_event() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            40_000,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                for _ in 0..6 {
+                    assert!(wait_event(c, &mut rounds, "stuck"));
+                }
+            },
+        );
+        assert_eq!(w.events, [(40_000, 0x1234), (80_000, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end.1), (0, 0x1234));
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                while wait_event(c, &mut rounds, "stuck") {}
+            },
+        );
+        assert_eq!(w.halts, [(263 * 60 * LINE, 0x1234, "stuck".into())]);
+        assert_eq!(w.end, (263 * 60 * LINE, 0x1234));
     }
 }

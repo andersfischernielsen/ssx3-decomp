@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 
 use crate::abi;
 use crate::call::{gcall, Unwound};
+use crate::waits::{pass_scanline, At};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1104,8 +1105,6 @@ const MRPC_HELLO: u32 = 0x0052_8800;
 
 /// How many times `sceSifMInitRpc` asks for SREG 1 before it gives up.
 const MINIT_ROUNDS: u32 = 0x4000; // about a second of scanlines
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
 
 /// The result of a bad value width (`sceSifIopSetVal`/`GetVal`) and of an empty ELF answer.
 const ERR_WIDTH: u32 = 0xfffe_fffe;
@@ -1185,12 +1184,7 @@ pub fn sce_sif_minit_rpc(c: &mut Cpu, _mode: u32) -> R<()> {
         }
         // The IOP side raises the register when the hello is served: let time pass (a
         // scanline) and deliver what is due, as the old spin's event checks did.
-        c.cycles += HSYNC_CYCLES;
-        if c.cycles >= c.next_event {
-            let pc = c.pc;
-            c.event();
-            c.pc = pc;
-        }
+        pass_scanline(c, At::Here);
     }
     halt(
         c,
@@ -1680,12 +1674,7 @@ fn wait_tick(c: &mut Cpu, round: &mut u32, pc: u32, what: &str) -> bool {
         halt(c, pc, what);
         return false;
     }
-    c.cycles += HSYNC_CYCLES;
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        c.event();
-        c.pc = pc;
-    }
+    pass_scanline(c, At::Here);
     true
 }
 
@@ -4857,5 +4846,75 @@ mod tests {
         sce_sif_exec_request_a(&mut c);
         assert_eq!(FATAL.with(|f| f.get()), 1);
         assert_eq!(c.pc, 0x1234);
+    }
+
+    /// A scanline a round, `pc` put back after an event, the halt at the given address after
+    /// 0x4000 rounds.
+    #[test]
+    fn wait_tick_lets_a_scanline_pass() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            40_000,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                for _ in 0..6 {
+                    assert!(wait_tick(c, &mut rounds, 0x5678, "stuck"));
+                }
+            },
+        );
+        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end.1), (0, 0x1234));
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                while wait_tick(c, &mut rounds, 0x5678, "stuck") {}
+            },
+        );
+        assert_eq!(w.halts, [(0x4000 * LINE, 0x5678, "stuck".into())]);
+        assert_eq!(w.end, (0x4000 * LINE, 0x1234));
+    }
+
+    /// SREG 1 comes up with the second event, or never: a scanline between two polls, and 0x4000
+    /// of them before the halt.
+    #[test]
+    fn minit_rpc_lets_a_scanline_pass() {
+        use crate::call::JOB_RA;
+        use crate::waits::testing::{watch, LINE, NEVER};
+        install_fakes_w2();
+        let start = || {
+            let mut c = crate::difftest::fresh();
+            st(&mut c, 2, 9, 0x40b130);
+            c.bus.write32(MRPC_UP, 0);
+            force(&mut c, GET_SREG, 0);
+            c
+        };
+        let answer = |c: &mut Cpu, n: usize| {
+            if n == 2 {
+                force(c, GET_SREG, 1)
+            }
+        };
+        let w = watch(&mut start(), 40_000, answer, |c| {
+            assert!(sce_sif_minit_rpc(c, 0).is_ok());
+        });
+        assert_eq!(w.events, [(3 * LINE, JOB_RA), (6 * LINE, JOB_RA)]);
+        assert_eq!((w.halts.len(), w.end), (0, (6 * LINE, JOB_RA)));
+        let w = watch(
+            &mut start(),
+            NEVER,
+            |_, _| {},
+            |c| {
+                assert!(sce_sif_minit_rpc(c, 0).is_ok());
+            },
+        );
+        assert_eq!(w.halts.len(), 1);
+        assert_eq!((w.halts[0].0, w.halts[0].1), (0x4000 * LINE, 0x0040_b1d8));
     }
 }

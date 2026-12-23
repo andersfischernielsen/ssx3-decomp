@@ -35,6 +35,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -98,10 +99,6 @@ const ERR_INVALID_ADDRESS_INCREMENT: u32 = 0x0049_7ed0;
 const ERR_SKIP_TO_NEXT: u32 = 0x0049_7f08;
 const ERR_SKIPPED_MB_I_PICTURE: u32 = 0x0049_7f90;
 
-/// One NTSC scanline of the wait-round bound (about a second of rounds).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -125,22 +122,6 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = old;
     }
     r
-}
-
-/// Let a polling round advance to the next event (at most one scanline) and deliver events due
-/// at `head`; halt after about a second of rounds.
-fn wait_round(c: &mut Cpu, round: &mut u32, head: u32, what: &str) -> bool {
-    *round += 1;
-    if *round > MAX_WAIT_ROUNDS {
-        (c.hooks.fatal)(c, head, what);
-        return false;
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        deliver_event_here(c, head);
-    }
-    true
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {

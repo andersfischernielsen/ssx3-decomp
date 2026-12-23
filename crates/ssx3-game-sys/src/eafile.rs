@@ -18,6 +18,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{gcall, Unwound};
+use crate::waits::{pass_cycles, pass_scanlines, At};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -1048,8 +1049,9 @@ fn wait_for_irq_count(c: &mut Cpu, end: i32) {
             );
             return;
         }
-        c.cycles = (c.cycles + 1).max(c.next_event);
-        c.event();
+        let step = c.next_event.saturating_sub(c.cycles).max(1);
+        let pc = c.pc;
+        pass_cycles(c, step, At::Head(pc));
     }
 }
 
@@ -4204,8 +4206,6 @@ const HOST_FD: u32 = 0x0045_0c40;
 const HOST_POS: u32 = 0x0045_0c4c;
 /// Request word `+0x28`: the completion handler.
 const OP_CALLBACK: u32 = 0x28;
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
 
 /// `u32 EAFile_PlatformGetLsn(drive_fd)` (0x3e3538): the first sector of the disc file behind
 /// `drive_fd` (device 1, from the CD table; the directory entry's `lba` word), else 0.
@@ -4225,13 +4225,7 @@ pub fn ea_file_platform_get_lsn(c: &mut Cpu, drive_fd: u32) -> Result<u32, Unwou
 /// a 16-bit count). The clock advances by that time and the events that fall due on the way
 /// are delivered; the caller does not block.
 pub fn ea_file_delay_ticks(c: &mut Cpu, ticks: u32) {
-    let target = c.cycles + (ticks & 0xffff) as u64 * HSYNC_CYCLES;
-    while c.cycles < target {
-        c.cycles = (c.cycles + 1).max(c.next_event).min(target);
-        if c.cycles >= c.next_event {
-            c.event();
-        }
-    }
+    pass_scanlines(c, ticks & 0xffff);
 }
 
 /// `u32 EAFile_HashName(name, seed)` (0x3e36f8): `h = h * 33 + byte` (signed bytes) from the
@@ -4971,6 +4965,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{Rng, DATA, SP};
+    use crate::waits::SCANLINE_CYCLES;
     use std::ptr::addr_of_mut;
 
     // -- gated fakes of the register-level callees -------------------------------------------
@@ -8807,19 +8802,23 @@ mod tests {
             c.g[A0][0] = ticks as u64;
             c.g[RA][0] = 0x1234;
             adapt_delay_ticks(&mut c);
-            assert_eq!(c.cycles, 1000 + expect * HSYNC_CYCLES, "ticks {ticks:#x}");
+            assert_eq!(
+                c.cycles,
+                1000 + expect * SCANLINE_CYCLES,
+                "ticks {ticks:#x}"
+            );
             assert_eq!(c.pc, 0x1234);
         }
         let mut c = crate::difftest::fresh();
         c.hooks.event = count_event;
         c.cycles = 1000;
-        c.next_event = 1000 + HSYNC_CYCLES + 7;
+        c.next_event = 1000 + SCANLINE_CYCLES + 7;
         c.g[A0][0] = 3;
         c.g[RA][0] = 0x1234;
         EVENTS.store(0, Ordering::SeqCst);
         adapt_delay_ticks(&mut c);
         assert_eq!(EVENTS.load(Ordering::SeqCst), 1);
-        assert_eq!(c.cycles, 1000 + 3 * HSYNC_CYCLES);
+        assert_eq!(c.cycles, 1000 + 3 * SCANLINE_CYCLES);
     }
 
     // -- EAFile_HashName ----------------------------------------------------------------------
@@ -9786,6 +9785,49 @@ mod tests {
             },
             lmap,
             &[],
+        );
+    }
+
+    /// An event in the middle of the delay is delivered on time and may leave `pc` elsewhere;
+    /// the delay still ends on its scanline.
+    #[test]
+    fn delay_ticks_delivers_each_event_on_time() {
+        use crate::waits::testing::{watch, LINE, MOVED};
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            LINE + 7,
+            |_, _| {},
+            |c| ea_file_delay_ticks(c, 0x1_0003),
+        );
+        assert_eq!(w.events, [(LINE + 7, 0x1234), (2 * LINE + 14, MOVED)]);
+        assert_eq!(w.end, (3 * LINE, MOVED));
+    }
+
+    /// Straight to each event, however far, until the count is reached; an event already due
+    /// takes one cycle; no event pending halts at once.
+    #[test]
+    fn wait_for_irq_count_goes_from_event_to_event() {
+        use crate::waits::testing::{watch, MOVED, NEVER};
+        let count = |c: &mut Cpu, n: usize| ww(c, TIMER_IRQ_COUNT, n as u32);
+        for (every, step) in [(1_000_000, 1_000_000), (0, 1)] {
+            let mut c = crate::difftest::fresh();
+            c.pc = 0x1234;
+            let w = watch(&mut c, every, count, |c| wait_for_irq_count(c, 3));
+            assert_eq!(
+                w.events,
+                [(step, 0x1234), (2 * step, MOVED), (3 * step, MOVED)]
+            );
+            assert_eq!((w.halts.len(), w.end), (0, (3 * step, MOVED)));
+        }
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(&mut c, NEVER, count, |c| wait_for_irq_count(c, 3));
+        assert_eq!((w.events.len(), w.halts.len()), (0, 1));
+        assert_eq!(
+            (w.halts[0].0, w.halts[0].1, w.end),
+            (0, 0x1234, (0, 0x1234))
         );
     }
 }

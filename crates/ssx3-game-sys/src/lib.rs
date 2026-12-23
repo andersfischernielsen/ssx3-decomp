@@ -13,7 +13,7 @@ extern crate ssx3_ee_threads as ssx3_ee;
 
 #[cfg(test)]
 pub use ssx3_game_base::difftest;
-pub use ssx3_game_base::{abi, call, events, guest, mmi, ps2f};
+pub use ssx3_game_base::{abi, call, events, guest, mmi, ps2f, waits};
 
 use ssx3_ee_rt::funcs::GuestFn;
 

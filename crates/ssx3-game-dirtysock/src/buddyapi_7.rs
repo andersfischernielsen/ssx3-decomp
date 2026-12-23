@@ -32,6 +32,7 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -101,11 +102,6 @@ const USB_KB_REPEAT_FIRST: u32 = 0x10;
 const USB_KB_REPEAT_STRIDE: u32 = 0x38;
 const USB_KB_REPEAT_HEAD: u32 = 0x0040_cfa8;
 
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`) and the wait-round bound
-/// (about a second of scanlines).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -146,22 +142,6 @@ fn gcall5_full(c: &mut Cpu, f: u32, a: [u64; 5]) -> R<()> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(())
-}
-
-/// Let a polling round advance the clock to the next event (at most one scanline) and deliver
-/// events due at the loop head `head`; halt after about a second of rounds.
-fn wait_round(c: &mut Cpu, round: &mut u32, head: u32, what: &str) -> bool {
-    *round += 1;
-    if *round > MAX_WAIT_ROUNDS {
-        (c.hooks.fatal)(c, head, what);
-        return false;
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        deliver_event_here(c, head);
-    }
-    true
 }
 
 // --- VoIP RPC. ---------------------------------------------------------------------------------

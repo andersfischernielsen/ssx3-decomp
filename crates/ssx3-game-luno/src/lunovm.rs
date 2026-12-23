@@ -28,6 +28,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::FpuF32;
+use crate::waits::{pass_cycles, At};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -1274,13 +1275,8 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
                 // A backward jump: a script loop (often one that waits for something the
                 // machine does over time) lets a little time pass and delivers what is due, as
                 // the old body's per-instruction cycle charges and event checks did.
-                c.cycles += LOOP_CYCLES;
+                pass_cycles(c, LOOP_CYCLES, At::Here);
                 spent += LOOP_CYCLES;
-                if c.cycles >= c.next_event {
-                    let saved = c.pc;
-                    c.event();
-                    c.pc = saved;
-                }
                 if spent > LOOP_LIMIT {
                     (c.hooks.fatal)(c, EXECUTE, "LunoVM_Execute: a script loop never ends");
                     return Ok(());
@@ -3367,6 +3363,38 @@ mod tests {
                 args(c, &[out, state, arg, value, DATA + 0x1500]);
             },
         );
+    }
+
+    /// A script that jumps to itself: 64 cycles a jump, `pc` put back after an event, the halt
+    /// after two seconds of them.
+    #[test]
+    fn vm_execute_lets_time_pass_on_a_backward_jump() {
+        use crate::waits::testing::{watch, NEVER};
+        const JUMP_TO_0: u32 = 0;
+        const NO_OP: u32 = 0xff;
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        // One instruction, and a function that starts at it and takes no arguments.
+        put32(&mut c, CODE + 4, 0x14);
+        put32(&mut c, CODE + 0x10, JUMP_TO_0);
+        for i in 0..4 {
+            put32(&mut c, CODE + 0x14 + 4 * i, 0);
+        }
+        put32(&mut c, FUNC, CODE);
+        put32(&mut c, FUNC + 4, 0);
+        let end = |c: &mut Cpu, n: usize| {
+            if n == 2 {
+                put32(c, CODE + 0x10, NO_OP)
+            }
+        };
+        let run = |c: &mut Cpu| assert!(vm_execute(c, VM, FUNC, RESULT).is_ok());
+        let w = watch(&mut c, 100, end, run);
+        assert_eq!(w.events, [(128, 0x1234), (256, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end), (0, (256, 0x1234)));
+        put32(&mut c, CODE + 0x10, JUMP_TO_0);
+        let w = watch(&mut c, NEVER, end, run);
+        assert_eq!(w.halts.len(), 1);
+        assert_eq!((w.halts[0].0, w.halts[0].1), (589_824_064, EXECUTE));
     }
 }
 

@@ -21,7 +21,7 @@
 
 use crate::abi::{arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::events::deliver_event_here;
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -113,8 +113,6 @@ const FMT_INVALID_MOTION: u32 = 0x0049_7e10;
 /// Channel 9 (IPU side) DMA register and busy bit, with the poll bound.
 const DMA_CH9_CHCR: u32 = 0x1000_d400;
 const DMA_CH9_BUSY_BIT: u32 = 8;
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
 const WAIT_HEAD_FIRST: u32 = 0x0040_3e80;
 const WAIT_HEAD_SECOND: u32 = 0x0040_3f08;
 
@@ -173,15 +171,8 @@ fn ps2_div(n: i32, d: i32) -> (i32, i32) {
 fn wait_dma_idle(c: &mut Cpu, head: u32, what: &str) -> R<()> {
     let mut rounds = 0u32;
     while (((c.lw(DMA_CH9_CHCR) as u32) >> DMA_CH9_BUSY_BIT) & 1) != 0 {
-        rounds += 1;
-        if rounds > MAX_WAIT_ROUNDS {
-            (c.hooks.fatal)(c, head, what);
+        if !wait_round(c, &mut rounds, head, what) {
             return Err(Unwound);
-        }
-        let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-        c.cycles += step;
-        if c.cycles >= c.next_event {
-            deliver_event_here(c, head);
         }
     }
     Ok(())

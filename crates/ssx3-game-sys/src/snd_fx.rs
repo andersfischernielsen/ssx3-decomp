@@ -21,6 +21,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
+use crate::waits::{pass_scanline, At};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{sx, SifRpc};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -144,9 +145,7 @@ const SAVED_DMA_REGS: [u32; 7] = [
     0x1000_d480,
     0x1000_d420,
 ];
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`), and how many a wait
-/// lets pass before it halts (about a second).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+/// How many scanlines a wait lets pass before it halts (about a second).
 const WAIT_LINES: u32 = 263 * 60;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -222,10 +221,8 @@ fn wait_line(c: &mut Cpu, lines: &mut u32, what: &str) -> R<()> {
         return stuck(c, what);
     }
     *lines += 1;
-    c.cycles += HSYNC_CYCLES;
-    if c.cycles >= c.next_event {
-        c.event();
-    }
+    let pc = c.pc;
+    pass_scanline(c, At::Head(pc));
     Ok(())
 }
 
@@ -1699,5 +1696,38 @@ mod tests {
                 args(c, &[rest[0], rest[1], rest[2], bytes, rest[3]]);
             },
         );
+    }
+
+    /// A scanline a round, `pc` left where an event leaves it, the halt after sixty frames.
+    #[test]
+    fn wait_line_lets_a_scanline_pass() {
+        use crate::waits::testing::{watch, LINE, MOVED, NEVER};
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            40_000,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                for _ in 0..6 {
+                    assert!(wait_line(c, &mut rounds, "stuck").is_ok());
+                }
+            },
+        );
+        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, MOVED)]);
+        assert_eq!((w.halts.len(), w.end.1), (0, MOVED));
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| {
+                let mut rounds = 0;
+                while wait_line(c, &mut rounds, "stuck").is_ok() {}
+            },
+        );
+        assert_eq!(w.halts, [(263 * 60 * LINE, 0x1234, "stuck".into())]);
+        assert_eq!(w.end, (263 * 60 * LINE, 0x1234));
     }
 }
