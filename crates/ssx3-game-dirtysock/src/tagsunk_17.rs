@@ -225,6 +225,43 @@ struct AccountRequest {
     vtable_first: bool,
 }
 
+/// Queue an event of `size` bytes at the tail of the lobby's event list. `fill` writes the event
+/// and answers what `v0` holds while the list node is allocated. Returns the list head and leaves
+/// the former tail in `v1`, as the original does.
+pub(crate) fn post_event(
+    c: &mut Cpu,
+    this: u32,
+    size: u32,
+    fill: impl FnOnce(&mut Cpu, u32) -> u64,
+) -> R<u64> {
+    let event = gcall(c, EA_MEM_ALLOC, [size, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
+    let head = c.lw(this.wrapping_add(L_EVENT_HEAD));
+    c.g[V0][0] = fill(c, event);
+    c.g[V1][0] = head;
+    let node = gcall(c, EA_MEM_ALLOC, [12, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+    if node.wrapping_add(8) != 0 {
+        wr32(c, node.wrapping_add(8), event);
+    }
+    c.sw(node, head);
+    let back = (head as u32).wrapping_add(4);
+    let tail = c.lw(back);
+    c.sw(node.wrapping_add(4), tail);
+    let prev = rd32(c, back);
+    wr32(c, prev, node);
+    wr32(c, back, node);
+    c.g[V1][0] = tail;
+    Ok(head)
+}
+
+/// Queue an event that carries only its type.
+pub(crate) fn post_plain_event(c: &mut Cpu, this: u32, event_type: u32) -> R<u64> {
+    post_event(c, this, 8, |c, event| {
+        wr32(c, event, event_type);
+        wr32(c, event.wrapping_add(4), EVENT_VTABLE);
+        sx(EVENT_VTABLE)
+    })
+}
+
 /// Send one account request, then queue its event. Only the send sees a pointer to the record.
 /// Keep the original call depth on an unwind, including in the language and hardware queries.
 fn account_request(
@@ -233,7 +270,7 @@ fn account_request(
     frame: u32,
     request: AccountRequest,
     build: impl FnOnce(&mut Cpu, &mut TagRecord) -> R<u64>,
-) -> R<(u64, u64)> {
+) -> R<u64> {
     let stack = c.g[SP][0];
     let base = (stack as u32).wrapping_sub(frame);
     c.g[SP][0] = sx(base);
@@ -249,38 +286,24 @@ fn account_request(
     c.g[T0][0] = request.callback;
     call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)?;
 
-    let event = gcall(c, EA_MEM_ALLOC, [8, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
-    let head = c.lw((this as u32).wrapping_add(L_EVENT_HEAD));
-    // Login initializes the vtable first and loads the page of the allocation label into v0.
-    if request.vtable_first {
-        wr32(c, event.wrapping_add(4), EVENT_VTABLE);
-        wr32(c, event, request.event);
-        c.g[V0][0] = 0x0048_0000;
+    let head = if request.vtable_first {
+        // Login writes the vtable first and loads the page of the allocation label into v0.
+        post_event(c, this as u32, 8, |c, event| {
+            wr32(c, event.wrapping_add(4), EVENT_VTABLE);
+            wr32(c, event, request.event);
+            0x0048_0000
+        })?
     } else {
-        wr32(c, event, request.event);
-        wr32(c, event.wrapping_add(4), EVENT_VTABLE);
-        c.g[V0][0] = sx(EVENT_VTABLE);
-    }
-    c.g[V1][0] = head;
-    let node = gcall(c, EA_MEM_ALLOC, [12, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
-    if node.wrapping_add(8) != 0 {
-        wr32(c, node.wrapping_add(8), event);
-    }
-    c.sw(node, head);
-    let back = (head as u32).wrapping_add(4);
-    let tail = c.lw(back);
-    c.sw(node.wrapping_add(4), tail);
-    let prev = rd32(c, back);
-    wr32(c, prev, node);
-    wr32(c, back, node);
+        post_plain_event(c, this as u32, request.event)?
+    };
     c.g[SP][0] = stack;
-    Ok((head, tail))
+    Ok(head)
 }
 
 /// `void* LobbyMan_CreateAccount(LobbyMan* self, const void* info)` (0x25b9c8).
 /// Format the contact preferences, gender and birth date
 /// before building the account record. PMAIL is optional according to its cBXString length.
-fn lobby_man_create_account(c: &mut Cpu, this: u64, info: u32) -> R<(u64, u64)> {
+fn lobby_man_create_account(c: &mut Cpu, this: u64, info: u32) -> R<u64> {
     const ACCOUNT_NAME: u32 = 0;
     const PASSWORD: u32 = 4;
     const MAIL: u32 = 0xc;
@@ -349,7 +372,7 @@ fn lobby_man_create_account(c: &mut Cpu, this: u64, info: u32) -> R<(u64, u64)> 
 /// `void* LobbyMan_SendLostByEmail(LobbyMan* self, const char* email)` (0x25c1e0) and
 /// `void* LobbyMan_SendLostByName(LobbyMan* self, const char* name)` (0x25c3f8).
 /// Identify the account by one field.
-fn lobby_man_send_lost(c: &mut Cpu, this: u64, value: u64, by_email: bool) -> R<(u64, u64)> {
+fn lobby_man_send_lost(c: &mut Cpu, this: u64, value: u64, by_email: bool) -> R<u64> {
     let (key, state, callback, event) = if by_email {
         (KEY_MAIL, STATE_LOST_BY_EMAIL, LOST_BY_EMAIL_CALLBACK, 0xd1)
     } else {
@@ -429,7 +452,7 @@ fn login_hardware(c: &mut Cpu) -> R<(u64, u64)> {
 
 /// `void* LobbyMan_Login(LobbyMan* self)` (0x25c610).
 /// Send credentials, the MAC, product ID and hardware bits for "auth".
-fn lobby_man_login(c: &mut Cpu, this: u64) -> R<(u64, u64)> {
+fn lobby_man_login(c: &mut Cpu, this: u64) -> R<u64> {
     const USER_NAME: u32 = 0x48;
     const PASSWORD: u32 = 0x4c;
     const KEY_TOS: u64 = 0x004a_30c0;
@@ -484,10 +507,9 @@ fn a_lobby_man_on_create_account_reply(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-fn finish_request(c: &mut Cpu, ra: u64, result: R<(u64, u64)>) {
-    if let Ok((head, tail)) = result {
-        c.g[V0][0] = head;
-        c.g[V1][0] = tail;
+fn done_u64(c: &mut Cpu, ra: u64, result: R<u64>) {
+    if let Ok(v) = result {
+        c.g[V0][0] = v;
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -496,25 +518,25 @@ fn finish_request(c: &mut Cpu, ra: u64, result: R<(u64, u64)>) {
 fn a_lobby_man_create_account(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_create_account(c, arg64(c, 0), arg64(c, 1) as u32);
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 fn a_lobby_man_send_lost_by_email(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_send_lost(c, arg64(c, 0), arg64(c, 1), true);
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 fn a_lobby_man_send_lost_by_name(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_send_lost(c, arg64(c, 0), arg64(c, 1), false);
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 fn a_lobby_man_login(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_login(c, arg64(c, 0));
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 /// The replacements of this unit: (address, adapter, name).
