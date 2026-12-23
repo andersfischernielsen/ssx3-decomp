@@ -13,6 +13,7 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::{Bus, Cpu};
 
@@ -91,10 +92,34 @@ impl<S: Store> Table for Objects<S> {
     }
 }
 
+/// `TypeId` is already a hash: keep its bits instead of hashing them again (the tables are
+/// looked up on every typed field access).
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(b);
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 ^= v;
+    }
+    fn write_u128(&mut self, v: u128) {
+        self.0 ^= v as u64 ^ (v >> 64) as u64;
+    }
+}
+
+type ById<V> = HashMap<TypeId, V, BuildHasherDefault<IdHasher>>;
+
 #[derive(Default)]
 pub struct State {
-    map: HashMap<TypeId, Box<dyn Any>>,
-    objects: HashMap<TypeId, Box<dyn Table>>,
+    map: ById<Box<dyn Any>>,
+    objects: ById<Box<dyn Table>>,
     /// Every live allocation: start address to size.
     blocks: BTreeMap<u32, u32>,
     /// Bumped by [`Cpu::wake`]: the frame driver polls the jobs again while it changes.
