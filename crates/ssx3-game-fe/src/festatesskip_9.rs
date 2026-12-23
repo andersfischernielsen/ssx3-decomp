@@ -29,11 +29,17 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers (this file only).
+
+/// A typed word of the game module at `module` (sign-extended, as `lw` would give it).
+fn game_module_word(c: &mut Cpu, module: u64, f: impl FnOnce(&GameModule) -> u32) -> u64 {
+    sx(c.read_object::<GameModule, _>(module as u32, f))
+}
 
 /// `base + field` as a guest address.
 fn at(base: u64, field: u32) -> u32 {
@@ -252,7 +258,7 @@ pub fn splash_update(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gpw(c, -0x848);
     let view = rd(c, this, sp::VIEW);
     let manager = rd(c, app, 0x84);
-    let list = rd(c, manager, 0x84);
+    let list = game_module_word(c, manager, |g| g.view_man);
     let count = rd(c, list, 0x10);
     let valid = view < count;
     let offset = sx((view as u32) << 2);
@@ -262,7 +268,13 @@ pub fn splash_update(c: &mut Cpu, this: u64) -> R<u64> {
     let entry = sx((list as u32).wrapping_add(offset as u32));
     let have_camera = rd(c, this, sp::HAVE_CAMERA);
     let camera = rd(c, entry, 4);
-    let camera_pos = Vec4::from_bits(c.bus.read128(at(camera, 0x20)));
+    let eye = c.read_object::<GameCamera, _>(camera as u32, |g| g.eye);
+    let camera_pos = Vec4::from_bits(
+        u128::from(eye[0])
+            | u128::from(eye[1]) << 32
+            | u128::from(eye[2]) << 64
+            | u128::from(eye[3]) << 96,
+    );
     if have_camera == 0 {
         wr(c, this, sp::SPEED, 0);
         wr(c, this, sp::HAVE_CAMERA, 1);
@@ -527,7 +539,7 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gpw(c, -0x848);
     let view = rd(c, this, sp::VIEW);
     let manager = rd(c, app, 0x84);
-    let list = rd(c, manager, 0x84);
+    let list = game_module_word(c, manager, |g| g.view_man);
     let current = rd(c, list, 0x14);
     if view != current {
         return Ok(manager);
@@ -712,8 +724,8 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
 
     let world = gpw(c, -0x848);
     let race = rd(c, world, 0x84);
-    let list = rd(c, race, 0x0c);
-    let racer_count = rd(c, list, 0x78);
+    let ai = c.read_object::<GameModule, _>(race as u32, |g| g.ai);
+    let racer_count = sx(c.read_object::<Ai, _>(ai, |a| a.riders_allocated as u32));
     let row_me = sx(RACER_TABLE.wrapping_add((me as u32).wrapping_mul(RACER_ROW)));
     let my_dist = fl(c, row_me, 8);
     let my_pos = fl(c, row_me, 0x0c);
@@ -806,11 +818,18 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
                 let (layer, icon) = if me == sx(i) {
                     (0x0cu32, 8u32)
                 } else {
-                    let rider_ptr = rd(
-                        c,
-                        sx((list as u32).wrapping_add((i as u32).wrapping_shl(2))),
-                        0x28,
-                    );
+                    // `ai + 0x28 + i * 4`: the rider table (`i` is below the allocated count).
+                    let Some(rider_ptr) = c
+                        .read_object::<Ai, _>(ai, |a| a.riders.get(i as usize).copied())
+                        .map(sx)
+                    else {
+                        (c.hooks.fatal)(
+                            c,
+                            0x002f_3e28,
+                            "splash markers: racer index past the AI rider table",
+                        );
+                        return Err(Unwound);
+                    };
                     let obj = sx((rider_ptr as u32).wrapping_add(0x6c0));
                     let vt = rd(c, obj, 0);
                     let d = c.lh(at(vt, 0x40));

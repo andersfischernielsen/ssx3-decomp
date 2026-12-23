@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::wprintf::{ustr_sprintf_checked, ustr_sprintf_guest_format, WArg};
 
 type R<T> = Result<T, Unwound>;
@@ -1465,7 +1466,7 @@ pub fn in_game_error_handle_select(c: &mut Cpu, this: u64, selected: u64) -> R<u
     let app = gp_word(c, GP_APP);
     if value == 4 {
         let game = rd(c, app, 0x84);
-        let riders = rd(c, game, 0xc);
+        let riders = module_word(c, game, |g| g.ai);
         call_keep(c, AI_FORCE_FINISH_RIDERS, &[riders])?;
         let depth_address = gp_addr(c, -0x69c);
         let depth = sx((c.lw(depth_address) as u32).wrapping_sub(1));
@@ -1480,6 +1481,11 @@ pub fn in_game_error_handle_select(c: &mut Cpu, this: u64, selected: u64) -> R<u
     }
     let game = rd(c, app, 0x84);
     call(c, QUIT_TO_LOAD_SCREEN, &[game, 0])
+}
+
+/// A pointer word of the typed `GameModule` at `game`, sign-extended.
+fn module_word(c: &mut Cpu, game: u64, f: impl FnOnce(&GameModule) -> u32) -> u64 {
+    sx(c.read_object::<GameModule, _>(game as u32, f))
 }
 
 /// The game-mode stack (`0x5366e8`, one word per entry; the depth is `gp - 0x69c`) and the table
@@ -1583,7 +1589,7 @@ pub fn rival_pre_on_widget_action(
     let pending = gp_addr(c, -0x9f4);
     c.sw(pending, 3);
     let game = rd(c, app, 0x84);
-    let object = rd(c, game, 0x200);
+    let object = module_word(c, game, |g| g.current_state);
     wr(c, object, 8, 1);
     // The old body sets `a0 = 1`, `a1 = app` before the instance call and leaves a2/a3 as its
     // caller's; the music call gets whatever lanes that call leaves (`a3` of
@@ -2023,7 +2029,7 @@ pub fn save_replay_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
         let depth = gp_word(c, -0x69c);
         let app = gp_word(c, GP_APP);
         let game = rd(c, app, 0x84);
-        let replay = rd(c, game, 0x28);
+        let replay = module_word(c, game, |g| g.replay);
         // a2/a3 are the caller's own (old `a2 = in_a2`, `a3 = in_a3`), and the shutdown call
         // below gets the lanes this one leaves (`a3` of `MemCardStateBase_Shutdown`, audit
         // decision FIXED).
@@ -2035,7 +2041,7 @@ pub fn save_replay_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     call_keep(c, MEM_CARD_STATE_SHUTDOWN, &[this, depth, sx(MODE_TABLE)])?;
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, 0x84);
-    let replay = rd(c, game, 0x28);
+    let replay = module_word(c, game, |g| g.replay);
     call(c, REPLAY_BEGIN_PLAYBACK, &[replay, 0, 0, 0])
 }
 
@@ -2098,7 +2104,7 @@ pub fn save_replay_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64
     if event == 0x16 && rd(c, this, save_replay::CHILD_STATE) == 5 {
         let app = gp_word(c, GP_APP);
         let game = rd(c, app, 0x84);
-        let replay = rd(c, game, 0x28);
+        let replay = module_word(c, game, |g| g.replay);
         // a1..a3 are the caller's own (old `a1 = in_a1`, ...), and the base call below gets the
         // lanes this one leaves (`a3` of `MemCardStateBase_OnChildEvent`, audit decision FIXED).
         call_keep(c, REPLAY_END_SAVE, &[replay])?;
@@ -2163,7 +2169,7 @@ pub fn save_replay_on_widget_action(
             if rd(c, this, save_replay::SAVING) == 1 {
                 let app = gp_word(c, GP_APP);
                 let game = rd(c, app, 0x84);
-                let replay = rd(c, game, 0x28);
+                let replay = module_word(c, game, |g| g.replay);
                 call_keep(c, REPLAY_END_SAVE, &[replay])?;
                 wr(c, this, save_replay::SAVING, 0);
             }

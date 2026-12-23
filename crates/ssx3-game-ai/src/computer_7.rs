@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -174,9 +175,8 @@ const HIT_SPRAY_B: u32 = 0x20;
 const HIT_SPRAY_A: u32 = 0x10;
 const HIT_SPRAY_WORD: u32 = 0x4c;
 
-/// The AI manager chain: the holder (`+0x84`) and its replay object (`+0x28`).
+/// The application's game module (`+0x84`, `race::GameModule`, whose `replay` is the replay object).
 const AIM_HOLDER: u32 = 0x84;
-const HOLDER_REPLAY: u32 = 0x28;
 
 /// The model (`RiderModel`): the two quad arrays and the four scale floats.
 const MODEL_ARRAY_A: u32 = 0x24;
@@ -356,7 +356,7 @@ pub fn rider_bank_trick_boost(
     let metrix = rd32(c, rider + R_METRIX);
     let holder = rd32(c, manager + AIM_HOLDER);
     let tricks_after = rd32(c, metrix + M_TRICKS) as i32;
-    let replay = rd32(c, holder + HOLDER_REPLAY);
+    let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
     let target = rd32(c, rider + R_TARGET);
     let chain_after = rd32(c, metrix + M_CHAIN) as i32;
     let score_after = rd32(c, metrix + M_SCORE);
@@ -755,6 +755,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
+    const HOLDER_REPLAY: u32 = 0x28;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};

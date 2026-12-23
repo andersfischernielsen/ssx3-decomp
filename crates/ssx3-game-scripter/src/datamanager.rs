@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 use crate::ps2f::FpuF32;
@@ -223,8 +224,10 @@ const GAME_GP_ADDR: u32 = 0x004a_30f0;
 /// The `hud` string hashed to find the HUD UI state (`0x4a0000 + 0x34a0`).
 const STR_HUD: u32 = 0x004a_34a0;
 /// `Game`: the UI (`+0x48`, its state stack at `+0x18`) and the cut-scene transition manager (`+0x64`).
+#[cfg(test)]
 const GAME_UI: u32 = 0x48;
 const UI_STATE_STACK: u32 = 0x18;
+#[cfg(test)]
 const GAME_CUTSCENE: u32 = 0x64;
 /// The HUD UI state: its vtable at `+8`, the event slot 24.
 const HUD_VTABLE: u32 = 0x8;
@@ -852,7 +855,7 @@ fn game(c: &mut Cpu) -> u32 {
 /// state is not up).
 fn find_hud(c: &mut Cpu, a1: u32, a2: u32, a3: u32) -> R<u32> {
     let g = game(c);
-    let ui = rd(c, g, GAME_UI);
+    let ui = c.read_object::<GameModule, _>(g, |m| m.ui_engine);
     let stack = ui.wrapping_add(UI_STATE_STACK);
     let hash = gcall(c, STR_HASH, [STR_HUD, a1, a2, a3])?;
     gcall(c, UI_FIND_STATE, [stack, hash, a2, a3])
@@ -1000,7 +1003,7 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
     if movie != 0 {
         if rd(c, this, NL_IS_CUT_SCENE_HANDLER) != 0 {
             let g = game(c);
-            let cut = rd(c, g, GAME_CUTSCENE);
+            let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
             gcall(c, CUTSCENE_FORCE_ON, [cut, item, a2, a3])?;
         }
         let engine = rd(c, this, NL_ENGINE);
@@ -1105,7 +1108,7 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
             cut_time = FpuF32(0x3f00_0000);
         }
         let g = game(c);
-        let cut = rd(c, g, GAME_CUTSCENE);
+        let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
         c.f[12] = cut_time.0;
         gcall(c, CUTSCENE_START_IN, [cut, a1, a2, a3])?;
     }
@@ -1413,7 +1416,7 @@ pub fn script_list_stop(c: &mut Cpu, this: u32, reset: u32, a2: u32, a3: u32) ->
     }
     if rd(c, this, NL_IS_CUT_SCENE_HANDLER) != 0 && rd(c, this, NL_STATE) == STATE_PLAYING {
         let g = game(c);
-        let cut = rd(c, g, GAME_CUTSCENE);
+        let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
         if reset != 0 {
             gcall(c, CUTSCENE_FORCE_OFF, [cut, a1, a2, a3])?;
             if rd(c, this, NL_IN_TRANSITION) != 0 {
@@ -1606,7 +1609,7 @@ pub fn script_list_next_entry(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()>
         return Ok(());
     }
     let g = game(c);
-    let cut = rd(c, g, GAME_CUTSCENE);
+    let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
     let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
     if was_on != 0 && rd(c, tm, TM_PLAYING) != 0 {
         gcall(c, TRANSITION_TIME_LEFT, [tm, 0, a2, a3])?;
@@ -1691,7 +1694,7 @@ pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
             if rd(c, this, MOVIE_FORCED) != 0 {
                 wr(c, this, MOVIE_FORCED, 0);
                 let g = game(c);
-                let cut = rd(c, g, GAME_CUTSCENE);
+                let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
                 gcall(c, CUTSCENE_FORCE_ON, [cut, arg, object, a3])?;
             }
         }
@@ -2345,7 +2348,7 @@ pub fn script_list_set_paused(c: &mut Cpu, this: u32, on: u32, hard: u32, a3: u3
         return Ok(());
     }
     let g = game(c);
-    let cut = rd(c, g, GAME_CUTSCENE);
+    let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
     gcall(c, CUTSCENE_SET_PAUSED, [cut, flag, hard, a3])?;
     let g = game(c);
     let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, hard, a3])?;

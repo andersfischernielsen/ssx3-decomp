@@ -29,6 +29,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -193,12 +194,7 @@ const HINT_PRECISION: u32 = 0xc;
 /// game clock (`+0xc`, whose `+8` is the AI tick) and the view table (`+0x84`).
 const GP_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
-const GAME_CLOCK: u32 = 0xc;
-const CLOCK_TICK: u32 = 0x8;
-const GAME_NASH: u32 = 0x20;
-const GAME_VIEWS: u32 = 0x84;
-/// A view slot's object (`+0xa8`), whose vtable (`+0x14`) slot 4 resets the camera.
-const VIEW_OBJECT: u32 = 0xa8;
+/// A view slot's camera object (`GameCamera::chase_controller`), whose vtable (`+0x14`) slot 4 resets the camera.
 const VIEW_VTABLE: u32 = 0x14;
 
 /// The rider vtable's vibration reset (slot 16) and the camera reset slot (4).
@@ -486,8 +482,8 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
     wr32(c, rider.wrapping_add(0x2f4), 0);
     wr32(c, rider.wrapping_add(0x480), 0);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let clock = rd32(c, game.wrapping_add(GAME_CLOCK));
-    let tick = rd32(c, clock.wrapping_add(CLOCK_TICK));
+    let clock = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let tick = c.read_object::<Ai, _>(clock, |a| a.tick) as u32;
     wr32(c, rider.wrapping_add(0x478), 0);
     wr32(c, rider.wrapping_add(0x474), tick);
     wr32(c, rider.wrapping_add(0x47c), 0);
@@ -649,7 +645,7 @@ fn drop_ray(c: &mut Cpu, scratch: PlaceScratch, pos: V4) -> R<Option<(V4, V4)>> 
     )?;
     let world = gp_word(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let nash = rd32(c, game.wrapping_add(GAME_NASH));
+    let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
     let distance = gcall_f0(
         c,
         TERRAIN_INTERSECT,
@@ -832,10 +828,10 @@ pub fn rider_place(
     if view < 2 {
         let world = gp_word(c, GP_WORLD);
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let views = rd32(c, game.wrapping_add(GAME_VIEWS));
+        let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
         if views != 0 {
             let slot = rd32(c, views.wrapping_add(view * 4).wrapping_add(4));
-            let object = rd32(c, slot.wrapping_add(VIEW_OBJECT));
+            let object = c.read_object::<GameCamera, _>(slot, |cam| cam.chase_controller);
             gvcall(c, object, VIEW_VTABLE, VT_CAMERA_RESET, &[])?;
         }
     }
@@ -1389,9 +1385,9 @@ mod tests {
             fill_rider(c, r);
             set_world(c);
             set_rider_vtable(c, r);
-            put32(c, GAME + GAME_CLOCK, CLOCK);
+            put32(c, GAME + 0xc, CLOCK);
             let tick = r.next_u32();
-            put32(c, CLOCK + CLOCK_TICK, tick);
+            put32(c, CLOCK + 0x8, tick);
             let step = if seed % 8 == 7 { 6 } else { LOAD_STEP_DONE };
             put32(c, RIDER + R_LOAD_STEP, step);
             put32(c, RIDER + R_HANDLER, HANDLER);
@@ -1484,15 +1480,11 @@ mod tests {
                 put_quad(c, a, q);
             }
         }
-        put32(c, GAME + GAME_NASH, 0x0090_0000 | (r.next_u32() & 0xfff0));
-        put32(
-            c,
-            GAME + GAME_VIEWS,
-            if seed % 5 == 4 { 0 } else { VIEW_TABLE },
-        );
+        put32(c, GAME + 0x20, 0x0090_0000 | (r.next_u32() & 0xfff0));
+        put32(c, GAME + 0x84, if seed % 5 == 4 { 0 } else { VIEW_TABLE });
         for i in 0..2usize {
             put32(c, VIEW_TABLE + 4 + 4 * i as u32, VIEW_OBJ[i]);
-            put32(c, VIEW_OBJ[i] + VIEW_OBJECT, VIEW_SUB[i]);
+            put32(c, VIEW_OBJ[i] + 0xa8, VIEW_SUB[i]);
             put32(c, VIEW_SUB[i] + VIEW_VTABLE, VIEW_VT[i]);
             let delta = (r.next_u32() % 0x200) as i16 - 0x100;
             put32(

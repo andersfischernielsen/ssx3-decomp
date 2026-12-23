@@ -20,11 +20,13 @@
 //! of `AI_Init`), the FPU condition bit and the FPU leftovers (`f0`..`f2`, `f20`).
 
 use crate::abi::{arg, ret, set_ret};
+use crate::ai::{list_count, list_get, RiderList};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,28 +89,20 @@ const G_PATHS: u32 = 0x004d_33a0;
 const CHAR_RANK: u32 = 0x0053_6708;
 const CHAR_RANK_COUNT: u32 = 6;
 
-/// The AI manager: the rider array (`+0x28`, `AI_NUM_RIDERS` entries), the computer records
-/// (`+0x48`, `AI_NUM_COMPUTERS` entries), the counts (`+0x78`, `+0x80`), the focus manager
-/// (`+0xa4`), the danger manager (`+0xa8`) and the block of the init hook (`+0xcc`: `+0x30` the
-/// offset into the AI, `+0x34` the hook).
-const AI_RIDERS: u32 = 0x28;
-const AI_COMPUTERS: u32 = 0x48;
-const AI_NUM_RIDERS: u32 = 0x78;
-const AI_NUM_COMPUTERS: u32 = 0x80;
-const AI_FOCUSMAN: u32 = 0xa4;
-const AI_DANGERMAN: u32 = 0xa8;
+/// The AI manager is a typed object (`ssx3_game_base::race::Ai`); the offsets below are the block
+/// of the init hook (`+0xcc`: `+0x30` the offset into the AI, `+0x34` the hook), which stays a
+/// guest word, and the fixtures' places.
 const AI_HOOK_BLOCK: u32 = 0xcc;
 const HOOK_ARG_OFFSET: u32 = 0x30;
 const HOOK_FN: u32 = 0x34;
-/// The single words `AI_Init` clears first, in the old order (the last is the state at `+0`).
-const AI_INIT_CLEARED: [u32; 11] = [
-    0x10, 0x14, 0x90, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x1c, 0x98, 0x0,
-];
-/// The word runs it clears afterwards, `(last word, count)`, each cleared downwards: six words
-/// ending at `+0x3c`, one at `+0x70`, five ending at `+0x58`; and after the hook two ending at
-/// `+0x24`.
-const AI_INIT_RUNS_A: [(u32, u32); 3] = [(0x3c, 6), (0x70, 1), (0x58, 5)];
-const AI_INIT_RUNS_B: [(u32, u32); 1] = [(0x24, 2)];
+#[cfg(test)]
+const AI_RIDERS: u32 = 0x28;
+#[cfg(test)]
+const AI_COMPUTERS: u32 = 0x48;
+#[cfg(test)]
+const AI_NUM_RIDERS: u32 = 0x78;
+#[cfg(test)]
+const AI_NUM_COMPUTERS: u32 = 0x80;
 
 /// A computer record's rider (`+0x18`).
 const REC_RIDER: u32 = 0x18;
@@ -217,30 +211,40 @@ fn play_anim(c: &mut Cpu, ctrl: u32, anim: u32) -> R<()> {
 /// sources, call the hook of the block at `self + 0xcc` (its argument `self + offset`), reset the
 /// riders and clear the two words at `+0x20`.
 pub fn ai_init(c: &mut Cpu, this: u32) -> R<()> {
-    let focus = rd32(c, this + AI_FOCUSMAN);
+    let (focus, danger) = c.read_object::<Ai, _>(this, |a| (a.focus_man, a.danger_man));
     gcall(c, FOCUS_MAN_RESET, [focus])?;
-    let danger = rd32(c, this + AI_DANGERMAN);
     gcall(c, DANGER_MAN_RESET, [danger])?;
-    for off in AI_INIT_CLEARED {
-        wr32(c, this + off, 0);
+    {
+        let a = c.object::<Ai>(this);
+        a.ready_to_race = 0;
+        a.computers_active = 0;
+        a.mission_riders_active = 0;
+        a.riders_allocated = 0;
+        a.players_allocated = 0;
+        a.computers_allocated = 0;
+        a.actors_allocated = 0;
+        a.mission_riders_loaded = 0;
+        a.countdown_ticks_left = 0;
+        a.handler = 0;
+        a.state = 0;
     }
+    // `AI_SetRaceState` and the init hook are register-level and read the block.
+    c.release_object(this);
     gcall(c, AI_SET_RACE_STATE, [this, 1])?;
-    for (last, n) in AI_INIT_RUNS_A {
-        for i in 0..n {
-            wr32(c, (this + last).wrapping_sub(4 * i), 0);
-        }
+    {
+        let a = c.object::<Ai>(this);
+        a.riders = [0; 6];
+        a.mission_rider = 0;
+        a.computers = [0; 5];
     }
     gcall(c, AI_LOAD_ANIM_DATA_SOURCES, [this])?;
     let block = rd32(c, this + AI_HOOK_BLOCK);
     let offset = c.lh(block.wrapping_add(HOOK_ARG_OFFSET)) as u32;
     let hook = rd32(c, block.wrapping_add(HOOK_FN));
+    c.release_object(this);
     gcall(c, hook, [this.wrapping_add(offset)])?;
     gcall(c, AI_RESET_RIDERS, [this, 1])?;
-    for (last, n) in AI_INIT_RUNS_B {
-        for i in 0..n {
-            wr32(c, (this + last).wrapping_sub(4 * i), 0);
-        }
-    }
+    c.object::<Ai>(this).podium_actors = [0; 2];
     Ok(())
 }
 
@@ -277,13 +281,13 @@ pub fn ai_path_data_update_wrapper(c: &mut Cpu) -> R<()> {
 /// `void AI_InitAllTrackPaths(cAI* self)` (0x12a4f0): `Rider_InitTrackPaths(rider, 0)` for every
 /// allocated rider (`self->Riders[0..count]`, the count read again after each call).
 pub fn ai_init_all_track_paths(c: &mut Cpu, this: u32) -> R<()> {
-    if (rd32(c, this + AI_NUM_RIDERS) as i32) > 0 {
+    if list_count(c, this, RiderList::Roster) > 0 {
         let mut i = 0u32;
         loop {
-            let rider = rd32(c, this + AI_RIDERS + 4 * i);
+            let rider = list_get(c, this, RiderList::Roster, i);
             i += 1;
             gcall(c, RIDER_INIT_TRACK_PATHS, [rider, 0])?;
-            if (i as i32) >= rd32(c, this + AI_NUM_RIDERS) as i32 {
+            if (i as i32) >= list_count(c, this, RiderList::Roster) {
                 break;
             }
         }
@@ -296,27 +300,27 @@ pub fn ai_init_all_track_paths(c: &mut Cpu, this: u32) -> R<()> {
 /// that is safe to render and whose character is in the special list gets the render flag cleared
 /// and its tick set to the frame count plus 4 (the tick is -1 in between, for the callee).
 pub fn ai_reset_listed_rider_render_slots(c: &mut Cpu, this: u32) -> R<()> {
-    let mut count = rd32(c, this + AI_NUM_COMPUTERS) as i32;
+    let mut count = list_count(c, this, RiderList::Computers);
     let mut i = 0u32;
     while (i as i32) < count {
-        let rec = rd32(c, this + AI_COMPUTERS + 4 * i);
+        let rec = list_get(c, this, RiderList::Computers, i);
         let rider = rd32(c, rec + REC_RIDER);
         if rd32(c, rider + R_RENDER_SAFE) != 0 {
             let character = gvcall(c, rider + R_VTABLE, 0, SLOT_CHARACTER, &[])?;
             let special = gcall(c, AI_IS_RIDER_IN_SPECIAL_LIST, [this, character])?;
             let owner = gp_word(c, G_FRAME_OWNER);
             if special != 0 {
-                let rec = rd32(c, this + AI_COMPUTERS + 4 * i);
+                let rec = list_get(c, this, RiderList::Computers, i);
                 let rider = rd32(c, rec + REC_RIDER);
                 wr32(c, rider + R_RENDER_TICK, u32::MAX);
                 wr32(c, rider + R_RENDER_SAFE, 0);
-                let rec = rd32(c, this + AI_COMPUTERS + 4 * i);
+                let rec = list_get(c, this, RiderList::Computers, i);
                 let frames = gvcall(c, owner, OWNER_VTABLE, SLOT_FRAME_COUNT, &[])?;
                 let rider = rd32(c, rec + REC_RIDER);
                 wr32(c, rider + R_RENDER_TICK, frames.wrapping_add(4));
             }
         }
-        count = rd32(c, this + AI_NUM_COMPUTERS) as i32;
+        count = list_count(c, this, RiderList::Computers);
         i += 1;
     }
     Ok(())

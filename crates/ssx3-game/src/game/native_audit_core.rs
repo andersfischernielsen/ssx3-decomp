@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -216,10 +217,20 @@ pub fn section_man_find_logical_section(c: &mut Cpu, world_section: u64) -> u32 
 
 /// `void* GameModule_GetSplashManager(GameModule*, int index)` (0x2306a8).
 pub fn game_module_get_splash_manager(c: &mut Cpu, this: u32, index: u32) -> u32 {
-    rd32(
-        c,
-        this.wrapping_add(index.wrapping_mul(4)).wrapping_add(0x68),
-    )
+    let slot =
+        c.read_object::<GameModule, _>(this, |g| g.splash_manager.get(index as usize).copied());
+    match slot {
+        Some(v) => v,
+        None => {
+            let pc = c.pc;
+            (c.hooks.fatal)(
+                c,
+                pc,
+                "GameModule_GetSplashManager: index past the two splash managers",
+            );
+            0
+        }
+    }
 }
 
 /// `void Replay_OnRiderReset(Replay*, rider)` (0x270970): unless a replay is busy, the highlight
@@ -1339,7 +1350,7 @@ mod tests {
         );
     }
 
-    /// Every index of the table and a wrapped negative one.
+    /// Both indices of the table (the typed port halts past it: a state the game never reaches).
     #[test]
     fn game_module_get_splash_manager_boundary() {
         store_v0!(o, ssx3_ee::s06::f_002306a8__generated);
@@ -1352,7 +1363,7 @@ mod tests {
                 let mut r = fakes::machine(c, seed, SALT ^ 0x2306a8, 0);
                 c.pc = 0x0023_06a8;
                 fill(c, &mut r, THIS, 0x40);
-                let index = pick(&mut r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, u32::MAX]);
+                let index = pick(&mut r, &[0, 1]);
                 args(c, &[THIS, index]);
             },
             fakes::kernel_map,

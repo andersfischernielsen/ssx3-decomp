@@ -29,12 +29,14 @@
 //! Uncertain: nothing known.
 
 use crate::abi::{arg, set_ret};
+use crate::ai::{list_count, list_get, RiderList};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,11 +95,13 @@ const RIDER_STANCE_HOOK: u32 = 0x0011_6930;
 
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
-/// `gp - 0x848`: the world (its `+0x84` is the game section: `+0x78` the logical section,
-/// `+0xc` the AI manager).
+/// `gp - 0x848`: the app (its `+0x84` is the game module, the typed `GameModule`: `section_man`
+/// the logical section, `ai` the AI manager).
 const G_WORLD: i32 = -0x848;
 const WORLD_SECTION: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const SECTION_LOGICAL: u32 = 0x78;
+#[cfg(all(test, feature = "ee-reference"))]
 const SECTION_AI: u32 = 0xc;
 /// The new-race interface (the bytes `+0x48` and `+0x4a` decide the path modes), the byte of
 /// the reset range flag and the path data global `AI_SetTrackPathsBuffer` purges and refills.
@@ -125,8 +129,10 @@ const RS_RIDER: u32 = 0x8;
 /// The railslide sub-state: the spin angle (`+0`), the rider (`+8`).
 const RAIL_ANGLE: u32 = 0x0;
 const RAIL_RIDER: u32 = 0x8;
-/// The AI manager's rider array (`+0x28`) and its count (`+0x78`).
+/// The AI manager's rider array (`+0x28`) and its count (`+0x78`) are the typed `Ai`'s roster.
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDERS: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_RIDERS: u32 = 0x78;
 
 /// The rider: the speed (`+0x300`), the rail flip flag (`+0x320`), the rail stance (`+0x328`),
@@ -338,7 +344,7 @@ pub fn rider_railslide_sub_check_airborne(c: &mut Cpu, this: u32, input: u32) ->
 pub fn ai_set_track_paths_buffer(c: &mut Cpu, this: u32, a1: u32, mode: u32, data: u32) -> R<u32> {
     let world = gp_word(c, G_WORLD);
     let section = rd32(c, world + WORLD_SECTION);
-    let logical = rd32(c, section + SECTION_LOGICAL);
+    let logical = c.read_object::<GameModule, _>(section, |g| g.section_man);
     let level = gcall(c, SECTION_FIND_LOGICAL_SECTION, [logical, a1, mode, data])? as i32;
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
@@ -367,14 +373,16 @@ pub fn ai_set_track_paths_buffer(c: &mut Cpu, this: u32, a1: u32, mode: u32, dat
     gcall(c, PATH_DATA_SET_BUFFER, [PATH_DATA, data])?;
     let world = gp_word(c, G_WORLD);
     let section = rd32(c, world + WORLD_SECTION);
-    if rd32(c, section + SECTION_AI) != 0 && rd32(c, this + AI_NUM_RIDERS) as i32 > 0 {
+    if c.read_object::<GameModule, _>(section, |g| g.ai) != 0
+        && list_count(c, this, RiderList::Roster) > 0
+    {
         // The count is read again after every rider.
         let mut i = 0u32;
         loop {
-            let rider = rd32(c, this + AI_RIDERS + 4 * i);
+            let rider = list_get(c, this, RiderList::Roster, i);
             gcall(c, RIDER_INIT_TRACK_PATHS, [rider, 0])?;
             i += 1;
-            if (i as i32) >= rd32(c, this + AI_NUM_RIDERS) as i32 {
+            if (i as i32) >= list_count(c, this, RiderList::Roster) {
                 break;
             }
         }

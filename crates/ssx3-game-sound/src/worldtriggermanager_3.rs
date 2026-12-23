@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,6 +66,7 @@ const NEAR_POS: u32 = 0x110;
 const NEAR_REFRESH: u32 = 0x11c;
 /// The sound module's emitter octree: eight 0x14-byte root cells, each with its subtree at
 /// `+0x10`, reached through `module + 0x20`.
+#[cfg(test)]
 const SOUND_TREE: u32 = 0x20;
 const CELL_SIZE: u32 = 0x14;
 const CELL_SUBTREE: u32 = 0x10;
@@ -164,7 +166,7 @@ fn vlen_vf3(c: &mut Cpu, gpr: usize) {
 /// `delta` and copied with `lq`/`sq` to `out` (16-byte aligned scratch vectors).
 fn listener_delta(
     c: &mut Cpu,
-    listener: u32,
+    listener: [u32; 4],
     pos: [FpuF32; 3],
     tmp: u32,
     delta: u32,
@@ -172,7 +174,11 @@ fn listener_delta(
 ) -> [FpuF32; 3] {
     wr32(c, tmp.wrapping_add(0xc), 0);
     put_vec3(c, tmp, pos);
-    c.lqc2(3, listener);
+    // The listener value goes through the (later overwritten) delta scratch into `vf3`.
+    for (i, w) in listener.iter().enumerate() {
+        wr32(c, delta.wrapping_add(4 * i as u32), *w);
+    }
+    c.lqc2(3, delta);
     c.lqc2(4, tmp);
     c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
     c.sqc2(5, delta);
@@ -211,7 +217,7 @@ fn add_trigger(
 fn process_sphere(
     c: &mut Cpu,
     self_: u32,
-    listener: u32,
+    listener: [u32; 4],
     source: u32,
     index: u32,
     a2: u32,
@@ -247,7 +253,7 @@ fn process_sphere(
 fn process_ellipsoid(
     c: &mut Cpu,
     self_: u32,
-    listener: u32,
+    listener: [u32; 4],
     source: u32,
     index: u32,
     a2: u32,
@@ -320,7 +326,7 @@ fn process_ellipsoid(
 fn process_cone(
     c: &mut Cpu,
     self_: u32,
-    listener: u32,
+    listener: [u32; 4],
     source: u32,
     index: u32,
     a2: u32,
@@ -332,7 +338,11 @@ fn process_cone(
     let pos = emitter_pos(c, base, rec);
     let pos_ptr = scratch + 0x20;
     put_vec3(c, pos_ptr, pos);
-    let l = vec3(c, listener);
+    let l = [
+        FpuF32(listener[0]),
+        FpuF32(listener[1]),
+        FpuF32(listener[2]),
+    ];
     let d = [l[0] - pos[0], l[1] - pos[1], l[2] - pos[2]];
     let dist = (((d[0] * d[0]) + (d[1] * d[1])) + (d[2] * d[2])).sqrt();
     let radius = rf(c, rec.wrapping_add(EMITTER_RADIUS));
@@ -374,7 +384,7 @@ fn process_cone(
 fn process_zone(
     c: &mut Cpu,
     _self_: u32,
-    listener: u32,
+    listener: [u32; 4],
     source: u32,
     index: u32,
     a2: u32,
@@ -425,6 +435,19 @@ pub fn c_world_sound_process_emitter(
     c: &mut Cpu,
     self_: u32,
     listener: u32,
+    index: u32,
+    source: u32,
+) -> R<()> {
+    let listener = listener_eye(c, listener);
+    c_world_sound_process_emitter_at(c, self_, listener, index, source)
+}
+
+/// `cWorldSound_ProcessEmitter` with the listener position (a `Vec4`, e.g. `GameCamera.eye`) as
+/// a value.
+pub fn c_world_sound_process_emitter_at(
+    c: &mut Cpu,
+    self_: u32,
+    listener: [u32; 4],
     index: u32,
     source: u32,
 ) -> R<()> {
@@ -489,6 +512,14 @@ pub fn c_world_sound_process_emitter(
     })
 }
 
+/// The listener position behind `pos`. The only caller, `GameModule_Update`'s
+/// `cWorldSound_Update(worldSound, view + 0x20, i)`, passes a view camera's eye
+/// (`GameCamera.eye`), so it is read through the typed camera; a camera that is not adopted
+/// reads the same guest words.
+fn listener_eye(c: &mut Cpu, pos: u32) -> [u32; 4] {
+    c.read_object::<GameCamera, _>(pos.wrapping_sub(0x20), |g| g.eye)
+}
+
 // --- cWorldSound_RefreshNearbyEmitters (0x002b75d0). -------------------------------------------
 
 /// `void cWorldSound_RefreshNearbyEmitters(NearList* list, const Vec4* pos)` (0x002b75d0):
@@ -496,10 +527,20 @@ pub fn c_world_sound_process_emitter(
 /// 10 units since the last build: clear it, query each root cell of the sound emitter tree with a
 /// subtree, then remember `pos`.
 pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> R<()> {
+    let pos = listener_eye(c, pos);
+    world_sound_refresh_nearby_emitters_at(c, list, pos)
+}
+
+/// `cWorldSound_RefreshNearbyEmitters` with the listener position (e.g. `GameCamera.eye`) as a
+/// value. The tree query gets a stack copy of it.
+pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32; 4]) -> R<()> {
     with_stack(c, 0x40, |c, base| -> R<()> {
         let flag = rf(c, list.wrapping_add(NEAR_REFRESH));
         if !flag.eq_s(FpuF32::ZERO) {
-            c.lqc2(3, pos);
+            for (i, w) in pos.iter().enumerate() {
+                wr32(c, base.wrapping_add(0x10 + 4 * i as u32), *w);
+            }
+            c.lqc2(3, base + 0x10);
             c.lqc2(4, list.wrapping_add(NEAR_POS));
             c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
             c.sqc2(5, base + 0x10);
@@ -515,10 +556,14 @@ pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> 
         }
         wr32(c, list.wrapping_add(NEAR_COUNT), 0);
         let module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [])?;
-        let tree = rd32(c, module.wrapping_add(SOUND_TREE));
+        let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
         let ctx = base + 0x20;
         wr32(c, ctx, list);
-        wr32(c, ctx + 4, pos);
+        let pos_copy = base + 0x30;
+        for (i, w) in pos.iter().enumerate() {
+            wr32(c, pos_copy.wrapping_add(4 * i as u32), *w);
+        }
+        wr32(c, ctx + 4, pos_copy);
         let ctx_pos = ctx + 4;
         let root_sub = rd32(c, tree.wrapping_add(CELL_SUBTREE));
         for k in 0..8u32 {
@@ -542,8 +587,9 @@ pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> 
                 [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
             )?;
         }
-        c.lq(V0, pos);
-        c.sq(V0, list.wrapping_add(NEAR_POS));
+        for (i, w) in pos.iter().enumerate() {
+            wr32(c, list.wrapping_add(NEAR_POS + 4 * i as u32), *w);
+        }
         Ok(())
     })
 }

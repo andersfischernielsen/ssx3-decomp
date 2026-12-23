@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL_SCALED};
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,7 +84,6 @@ const EMITTER_RESTART_FN: u32 = 0x1c;
 /// `cAppMan`/`App`/`Game`/`SurfPropCache` chain (`gp-0x848 -> +0x84 -> +0x44`) and record stride.
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-const GAME_SURF_PROP_CACHE: u32 = 0x44;
 const SURF_DATA_STRIDE: u32 = 0xb0;
 const SURF_GRINDING_PARTICLES: u32 = 0x88;
 const SURF_GRINDING_SPARKS: u32 = 0x8c;
@@ -251,7 +251,7 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
         let surface = rd32(c, rider0.wrapping_add(RIDER_SURFACE));
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let surf_cache = rd32(c, game.wrapping_add(GAME_SURF_PROP_CACHE));
+        let surf_cache = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
         let surf = surf_cache.wrapping_add(surface.wrapping_mul(SURF_DATA_STRIDE));
         let desc = rd32(c, fx.wrapping_add(FX_DESC));
         c.f[12] = dt.0;

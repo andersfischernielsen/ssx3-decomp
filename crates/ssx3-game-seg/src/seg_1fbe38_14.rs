@@ -27,8 +27,14 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
+
+/// `GameModule.ai` of the game module at `game`.
+fn game_ai(c: &mut Cpu, game: u32) -> u32 {
+    c.read_object::<GameModule, _>(game, |g| g.ai)
+}
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -59,8 +65,6 @@ const GP_TAG_ROOT: u32 = 0x16c8;
 
 const SSXAPP_BE: u32 = 0x78;
 const SSXAPP_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0x0c;
-const AI_DANGER_MAN: u32 = 0xa8;
 const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_RID: u32 = 0x78;
 
@@ -421,8 +425,8 @@ pub fn wscript_fn_add_danger(c: &mut Cpu, out_full: u64, count: u64, params: u64
             c.f[13] = c.lw(buf.wrapping_add(DANGER_START_DELAY)) as u32;
             let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
             let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = c.lw((game as u32).wrapping_add(GAME_AI));
-            let danger = c.lw((ai as u32).wrapping_add(AI_DANGER_MAN));
+            let ai = game_ai(c, game as u32);
+            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
             call_full(
                 c,
                 DANGER_MAN_ADD_ELEM,
@@ -474,8 +478,8 @@ pub fn wscript_fn_remove_danger(c: &mut Cpu, out_full: u64, count: u64, params: 
             c.sw(scratch, rid);
             let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
             let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = c.lw((game as u32).wrapping_add(GAME_AI));
-            let danger = c.lw((ai as u32).wrapping_add(AI_DANGER_MAN));
+            let ai = game_ai(c, game as u32);
+            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
             call_full(
                 c,
                 DANGER_MAN_REMOVE_ELEM,
@@ -532,8 +536,8 @@ pub fn wscript_fn_acquire_danger_zone(
             let arg1 = sx(tagged.wrapping_add(INSTANCE_RID));
             let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
             let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = c.lw((game as u32).wrapping_add(GAME_AI));
-            let danger = c.lw((ai as u32).wrapping_add(AI_DANGER_MAN));
+            let ai = game_ai(c, game as u32);
+            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
             call_full(
                 c,
                 DANGER_MAN_ACQUIRE_ZONE,
@@ -597,8 +601,8 @@ pub fn wscript_fn_release_danger_zone(
             let arg1 = sx(tagged.wrapping_add(INSTANCE_RID));
             let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
             let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = c.lw((game as u32).wrapping_add(GAME_AI));
-            let danger = c.lw((ai as u32).wrapping_add(AI_DANGER_MAN));
+            let ai = game_ai(c, game as u32);
+            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
             call_full(c, DANGER_MAN_RELEASE_ZONE, [danger, arg1, 0, 0, 0, 0, 0, 0])?;
         }
         write_luno_nil(c, out);
@@ -752,6 +756,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Fixture-side guest offsets (the code under test uses the typed structs).
+    const GAME_AI: u32 = 0x0c;
+    const AI_DANGER_MAN: u32 = 0xa8;
+
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;

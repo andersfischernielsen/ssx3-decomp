@@ -26,6 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,42 +58,47 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+/// The fixtures' guest offsets of the typed `GameModule` fields.
+#[cfg(test)]
+#[allow(dead_code)]
+mod layout {
+    pub const GM_HALTED: u32 = 0x8;
+    pub const GM_RIDERS: u32 = 0xc;
+    pub const GM_WORLD_REF: u32 = 0x10;
+    pub const GM_RACE: u32 = 0x28;
+    pub const GM_WSCRIPT: u32 = 0x30;
+    pub const GM_PLAYBACK: u32 = 0x34;
+    pub const GM_CROWD_2D: u32 = 0x38;
+    pub const GM_CROWD_3D: u32 = 0x3c;
+    pub const GM_PARTICLES: u32 = 0x40;
+    pub const GM_UI: u32 = 0x48;
+    pub const GM_WORLD_SOUND: u32 = 0x4c;
+    pub const GM_SECTION_MAN: u32 = 0x78;
+    pub const GM_INPUT_SYNC: u32 = 0x7c;
+    pub const GM_VIEW_MAN: u32 = 0x84;
+    pub const GM_LOAD_INDICATOR: u32 = 0x94;
+    pub const GM_WAS_HELD: u32 = 0x9c;
+    pub const GM_PREFETCH: u32 = 0xa0;
+    pub const GM_MENU: u32 = 0xa4;
+    pub const GM_FRAME: u32 = 0xac;
+    pub const GM_MODE: u32 = 0x214;
+    pub const GM_PAUSE_ARG: u32 = 0x228;
+    pub const PS_LOADER: u32 = 0x84;
+    pub const PS_PREV: u32 = 0x1fc;
+    pub const PS_CUR: u32 = 0x200;
+    pub const PS_PENDING: u32 = 0x204;
+    pub const PS_PENDING_ID: u32 = 0x208;
+    pub const PS_ENTERED_ID: u32 = 0x20c;
+    pub const PS_NEXT_ID: u32 = 0x210;
+    pub const PS_CUR_ID: u32 = 0x214;
+    pub const PS_PREV_ID: u32 = 0x218;
+    pub const PS_NEXT_ARG: u32 = 0x21c;
+    pub const PS_HOLD: u32 = 0x224;
+}
+
 // --- GameModule fields and GP globals. ---------------------------------------------------------
 
-const GM_HALTED: u32 = 0x8;
-const GM_RIDERS: u32 = 0xc;
-const GM_WORLD_REF: u32 = 0x10;
-const GM_RACE: u32 = 0x28;
-const GM_WSCRIPT: u32 = 0x30;
-const GM_PLAYBACK: u32 = 0x34;
-const GM_CROWD_2D: u32 = 0x38;
-const GM_CROWD_3D: u32 = 0x3c;
-const GM_PARTICLES: u32 = 0x40;
-const GM_UI: u32 = 0x48;
-const GM_WORLD_SOUND: u32 = 0x4c;
-const GM_SECTION_MAN: u32 = 0x78;
-const GM_INPUT_SYNC: u32 = 0x7c;
-const GM_VIEW_MAN: u32 = 0x84;
-const GM_LOAD_INDICATOR: u32 = 0x94;
-const GM_WAS_HELD: u32 = 0x9c;
-const GM_PREFETCH: u32 = 0xa0;
-const GM_MENU: u32 = 0xa4;
-const GM_FRAME: u32 = 0xac;
-const GM_MODE: u32 = 0x214;
-const GM_PAUSE_ARG: u32 = 0x228;
-
 /// `GameModule_ProcessStateChange` state-machine fields.
-const PS_LOADER: u32 = 0x84;
-const PS_PREV: u32 = 0x1fc;
-const PS_CUR: u32 = 0x200;
-const PS_PENDING: u32 = 0x204;
-const PS_PENDING_ID: u32 = 0x208;
-const PS_ENTERED_ID: u32 = 0x20c;
-const PS_NEXT_ID: u32 = 0x210;
-const PS_CUR_ID: u32 = 0x214;
-const PS_PREV_ID: u32 = 0x218;
-const PS_NEXT_ARG: u32 = 0x21c;
-const PS_HOLD: u32 = 0x224;
 
 /// The state objects for ids 1..16, relative to the `GameModule`.
 const PS_STATES: [u32; 16] = [
@@ -158,7 +164,7 @@ pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
     gcall(c, 0x0014_dd58, [iface_arg, 7])?;
 
     let running = rd32(c, 0x0053_4b30) != 0;
-    if !running && rd32(c, m.wrapping_add(PS_HOLD)) != 0 {
+    if !running && c.read_object::<GameModule, _>(m, |g| g.controller_unplugged) as u32 != 0 {
         return Ok(());
     }
     if rd32(c, gp_off(c, GP_STATE_FLAGS)) & 0x20 != 0 {
@@ -166,17 +172,18 @@ pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // Tick the current state.
-    let cur = rd32(c, m.wrapping_add(PS_CUR));
+    let cur = c.read_object::<GameModule, _>(m, |g| g.current_state);
     if cur != 0 {
-        let cur_id = rd32(c, m.wrapping_add(PS_CUR_ID));
-        let skip_tick = cur_id == 3 && rd32(c, m.wrapping_add(PS_NEXT_ID)) != 0;
+        let cur_id = c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32;
+        let skip_tick =
+            cur_id == 3 && c.read_object::<GameModule, _>(m, |g| g.pending_state_id) as u32 != 0;
         if !skip_tick {
             state_call(c, cur, VT_TICK, &[])?;
         }
     }
 
     // Enter the pending state.
-    let pending_id = rd32(c, m.wrapping_add(PS_PENDING_ID));
+    let pending_id = c.read_object::<GameModule, _>(m, |g| g.pending_preload_state_id) as u32;
     if pending_id != 0 {
         let idx = pending_id.wrapping_sub(1);
         if (idx as i32) >= 0 && (idx as i32) < 16 {
@@ -191,38 +198,38 @@ pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
                 return Ok(());
             }
             let k = (d / 8) as usize;
-            wr32(c, m.wrapping_add(PS_PENDING), m.wrapping_add(PS_STATES[k]));
+            c.object::<GameModule>(m).preloading_state = m.wrapping_add(PS_STATES[k]);
         }
-        let id = rd32(c, m.wrapping_add(PS_PENDING_ID));
-        wr32(c, m.wrapping_add(PS_PENDING_ID), 0);
-        wr32(c, m.wrapping_add(PS_ENTERED_ID), id);
-        let pending = rd32(c, m.wrapping_add(PS_PENDING));
+        let id = c.read_object::<GameModule, _>(m, |g| g.pending_preload_state_id) as u32;
+        c.object::<GameModule>(m).pending_preload_state_id = 0;
+        c.object::<GameModule>(m).preload_state_id = id as i32;
+        let pending = c.read_object::<GameModule, _>(m, |g| g.preloading_state);
         state_call(c, pending, VT_ENTER, &[])?;
     }
 
     // Update the pending state.
-    let pending = rd32(c, m.wrapping_add(PS_PENDING));
+    let pending = c.read_object::<GameModule, _>(m, |g| g.preloading_state);
     if pending != 0 {
         state_call(c, pending, VT_UPDATE, &[])?;
     }
 
-    let next_id = rd32(c, m.wrapping_add(PS_NEXT_ID));
+    let next_id = c.read_object::<GameModule, _>(m, |g| g.pending_state_id) as u32;
     if next_id == 0 {
         return Ok(());
     }
 
     // Switch: exit the current state, remember it, select the next one.
-    let cur = rd32(c, m.wrapping_add(PS_CUR));
-    let next_arg = rd32(c, m.wrapping_add(PS_NEXT_ARG));
+    let cur = c.read_object::<GameModule, _>(m, |g| g.current_state);
+    let next_arg = c.read_object::<GameModule, _>(m, |g| g.pending_state_startup) as u32;
     if cur != 0 {
         state_call(c, cur, VT_EXIT, &[])?;
     }
-    let cur_id = rd32(c, m.wrapping_add(PS_CUR_ID));
-    let prev = rd32(c, m.wrapping_add(PS_CUR));
+    let cur_id = c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32;
+    let prev = c.read_object::<GameModule, _>(m, |g| g.current_state);
     let idx = next_id.wrapping_sub(1);
     let in_range = (idx as i32) >= 0 && (idx as i32) < 16;
-    wr32(c, m.wrapping_add(PS_PREV_ID), cur_id);
-    wr32(c, m.wrapping_add(PS_PREV), prev);
+    c.object::<GameModule>(m).prev_state_id = cur_id as i32;
+    c.object::<GameModule>(m).prev_state = prev;
     if in_range {
         let target = rd32(c, NEXT_TABLE.wrapping_add(idx.wrapping_shl(2)));
         let d = target.wrapping_sub(NEXT_CASE0);
@@ -235,26 +242,26 @@ pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
             return Ok(());
         }
         let k = (d / 0xc) as usize;
-        wr32(c, m.wrapping_add(PS_CUR), m.wrapping_add(PS_STATES[k]));
-        wr32(c, m.wrapping_add(PS_CUR_ID), k as u32 + 1);
+        c.object::<GameModule>(m).current_state = m.wrapping_add(PS_STATES[k]);
+        c.object::<GameModule>(m).current_state_id = k as i32 + 1;
     }
 
-    let entered_id = rd32(c, m.wrapping_add(PS_ENTERED_ID));
-    let cur_id = rd32(c, m.wrapping_add(PS_CUR_ID));
-    wr32(c, m.wrapping_add(PS_NEXT_ID), 0);
+    let entered_id = c.read_object::<GameModule, _>(m, |g| g.preload_state_id) as u32;
+    let cur_id = c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32;
+    c.object::<GameModule>(m).pending_state_id = 0;
     let differ = entered_id != cur_id;
-    wr32(c, m.wrapping_add(PS_NEXT_ARG), 0);
+    c.object::<GameModule>(m).pending_state_startup = 0;
     if !differ {
-        wr32(c, m.wrapping_add(PS_ENTERED_ID), 0);
-        wr32(c, m.wrapping_add(PS_PENDING), 0);
+        c.object::<GameModule>(m).preload_state_id = 0;
+        c.object::<GameModule>(m).preloading_state = 0;
     }
-    let cur = rd32(c, m.wrapping_add(PS_CUR));
+    let cur = c.read_object::<GameModule, _>(m, |g| g.current_state);
     if cur == 0 {
         return Ok(());
     }
-    let loader = rd32(c, m.wrapping_add(PS_LOADER));
+    let loader = c.read_object::<GameModule, _>(m, |g| g.view_man);
     gcall(c, 0x0022_e550, [loader])?;
-    let cur = rd32(c, m.wrapping_add(PS_CUR));
+    let cur = c.read_object::<GameModule, _>(m, |g| g.current_state);
     state_call(c, cur, VT_START, &[next_arg])?;
     Ok(())
 }
@@ -277,6 +284,18 @@ pub fn app_module_try_exit(c: &mut Cpu, this: u32) -> bool {
 // --- 3. GameModule_Update (0x2306b8). ---------------------------------------------------------
 
 #[inline]
+/// `Ai.riders[i]`; an index past the table is a state the game never reaches.
+fn ai_rider_entry(c: &mut Cpu, ai: u32, i: u32) -> u32 {
+    match c.read_object::<Ai, _>(ai, |a| a.riders.get(i as usize).copied()) {
+        Some(v) => v,
+        None => {
+            let pc = c.pc;
+            c.fatal(pc, "GameModule_Update: AI rider index past its table");
+            0
+        }
+    }
+}
+
 fn gmu_process_list(c: &mut Cpu, target: u32, list: u32) -> R<()> {
     let a0 = gp_off(c, GP_PROCESS_LIST);
     gcall(c, target, [a0, list])?;
@@ -285,55 +304,55 @@ fn gmu_process_list(c: &mut Cpu, target: u32, list: u32) -> R<()> {
 
 fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
-    let world_ref = rd32(c, m.wrapping_add(GM_WORLD_REF));
+    let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     let world = rd32(c, world_ref);
     wr32(c, world.wrapping_add(0x3d4), 0);
-    let world_ref = rd32(c, m.wrapping_add(GM_WORLD_REF));
+    let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     gcall(c, 0x003a_6928, [world_ref])?;
-    let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+    let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
     gcall(c, 0x0022_e840, [view_man])?;
-    let section_man = rd32(c, m.wrapping_add(GM_SECTION_MAN));
+    let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
     if rd32(c, section_man.wrapping_add(0x1d0)) == 0 {
         call_full(c, 0x0023_0f40, [m_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let section_man = rd32(c, m.wrapping_add(GM_SECTION_MAN));
+        let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
         gcall(c, 0x0022_d8d8, [section_man])?;
     }
-    let was_held = rd32(c, m.wrapping_add(GM_WAS_HELD)) != 0;
+    let was_held = c.read_object::<GameModule, _>(m, |g| g.stream_paused) as u32 != 0;
     if !was_held {
-        let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+        let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
         let views_ready = gcall(c, 0x0022_e920, [view_man])? != 0;
         if !views_ready {
-            wr32(c, m.wrapping_add(GM_PREFETCH), 1);
+            c.object::<GameModule>(m).flush_streamer = 1;
         }
     }
-    let prefetch = rd32(c, m.wrapping_add(GM_PREFETCH)) != 0;
-    wr32(c, m.wrapping_add(GM_WAS_HELD), 1);
+    let prefetch = c.read_object::<GameModule, _>(m, |g| g.flush_streamer) as u32 != 0;
+    c.object::<GameModule>(m).stream_paused = 1;
     if prefetch {
         let audio = rd32(c, gp_off(c, GP_AUDIO_HOST));
         let vt = rd32(c, audio.wrapping_add(0x10d8));
         let delta = c.lh(vt.wrapping_add(0x98));
         let method = rd32(c, vt.wrapping_add(0x9c));
         gcall(c, method, [audio.wrapping_add(delta as u32)])?;
-        let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+        let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
         gcall(c, 0x0022_e8b8, [view_man])?;
-        let world_ref = rd32(c, m.wrapping_add(GM_WORLD_REF));
+        let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
         let world = rd32(c, world_ref);
         gcall(c, 0x003a_88a8, [world])?;
-        wr32(c, m.wrapping_add(GM_PREFETCH), 0);
+        c.object::<GameModule>(m).flush_streamer = 0;
     }
     Ok(())
 }
 
 fn gmu_resume(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
-    let world_ref = rd32(c, m.wrapping_add(GM_WORLD_REF));
+    let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     let world = rd32(c, world_ref);
     wr32(c, world.wrapping_add(0x3d4), 1);
-    wr32(c, m.wrapping_add(GM_WAS_HELD), 0);
-    wr32(c, m.wrapping_add(GM_PREFETCH), 0);
-    let world_ref = rd32(c, m.wrapping_add(GM_WORLD_REF));
+    c.object::<GameModule>(m).stream_paused = 0;
+    c.object::<GameModule>(m).flush_streamer = 0;
+    let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     gcall(c, 0x003a_6928, [world_ref])?;
-    let section_man = rd32(c, m.wrapping_add(GM_SECTION_MAN));
+    let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
     gcall(c, 0x0022_d8d8, [section_man])?;
     Ok(())
 }
@@ -353,11 +372,13 @@ fn gmu_event_overlay(c: &mut Cpu) -> R<()> {
 
 fn gmu_mission_event(c: &mut Cpu, m_full: u64, event: u32) -> R<()> {
     let m = m_full as u32;
-    let wscript = rd32(c, m.wrapping_add(GM_WSCRIPT));
+    let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
     let ev0 = rd32(c, event);
     let ev8 = rd32(c, event.wrapping_add(8));
     gcall(c, 0x0030_a868, [wscript, ev0, 5, ev8])?;
-    let ui = rd32(c, m.wrapping_add(GM_UI)).wrapping_add(0x18);
+    let ui = c
+        .read_object::<GameModule, _>(m, |g| g.ui_engine)
+        .wrapping_add(0x18);
     let name = gcall(c, 0x0031_7670, [MISSION_STATE_NAME])?;
     let found = gcall(c, 0x0039_f9d8, [ui, name])? != 0;
     let wscript_global = rd32(c, gp_off(c, GP_WSCRIPT));
@@ -370,7 +391,7 @@ fn gmu_mission_event(c: &mut Cpu, m_full: u64, event: u32) -> R<()> {
         wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
         wr32(c, STATE_STACK.wrapping_add(depth.wrapping_shl(2)), 3);
         wr32(c, gp_off(c, GP_STATE_FLAGS), flags3);
-        let ui = rd32(c, m.wrapping_add(GM_UI));
+        let ui = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
         gcall(c, 0x0039_8038, [ui])?;
     }
     Ok(())
@@ -399,8 +420,8 @@ fn gmu_open_pause(c: &mut Cpu, m_full: u64) -> R<()> {
     wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
     wr32(c, STATE_STACK.wrapping_add(depth.wrapping_shl(2)), 2);
     wr32(c, gp_off(c, GP_STATE_FLAGS), flags2);
-    let ui = rd32(c, m.wrapping_add(GM_UI));
-    let pause_arg = c.lbu(m.wrapping_add(GM_PAUSE_ARG)) as u32;
+    let ui = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
+    let pause_arg = c.read_object::<GameModule, _>(m, |g| g.pause_owner) as u32 & 0xff;
     let ui_state = rd32(c, ui.wrapping_add(0xc));
     gvcall(c, ui_state, 8, 0x160 / 8, &[pause_arg])?;
     let screen = gcall(c, 0x0028_b180, [])?;
@@ -413,11 +434,11 @@ fn gmu_open_pause(c: &mut Cpu, m_full: u64) -> R<()> {
 fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
     let m = m_full as u32;
     gcall(c, 0x0020_cfd0, [])?;
-    let __a = rd32(c, m.wrapping_add(GM_MENU));
+    let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
     let menu = gcall(c, 0x002c_c098, [__a])? != 0;
     let mut pending_overlay = rd32(c, gp_off(c, GP_PENDING_OVERLAY));
     if !menu {
-        let wscript = rd32(c, m.wrapping_add(GM_WSCRIPT));
+        let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
         let head = rd32(c, wscript.wrapping_add(0x1c4));
         let tail = rd32(c, wscript.wrapping_add(0x1c8));
         if head == tail {
@@ -441,24 +462,24 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
         gmu_pending_overlay(c)?;
         return Ok(false);
     }
-    let __a = rd32(c, m.wrapping_add(GM_MENU));
+    let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
     let menu = gcall(c, 0x002c_c098, [__a])? != 0;
     if menu {
-        let __a = rd32(c, m.wrapping_add(GM_UI));
+        let __a = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
         gcall(c, 0x0039_8038, [__a])?;
-        let __a = rd32(c, m.wrapping_add(GM_MENU));
+        let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
         gcall(c, 0x002c_c0c0, [__a])?;
         return Ok(false);
     }
     let requested = call_full(c, 0x0023_1840, [m_full, 0, 0, 0, 0, 0, 0, 0])? != 0;
     let mut flags = rd32(c, gp_off(c, GP_STATE_FLAGS));
     if requested {
-        let race = rd32(c, m.wrapping_add(GM_RACE));
+        let race = c.read_object::<GameModule, _>(m, |g| g.replay);
         let race_id = c.lw(race) as i64;
         let in_race = race_id != 0 && race_id < 10;
         flags = rd32(c, gp_off(c, GP_STATE_FLAGS));
         if !in_race {
-            let playback = rd32(c, m.wrapping_add(GM_PLAYBACK));
+            let playback = c.read_object::<GameModule, _>(m, |g| g.playback_man);
             let not_playing = (rd32(c, playback.wrapping_add(0x70)) ^ 1) != 0;
             flags = rd32(c, gp_off(c, GP_STATE_FLAGS));
             if not_playing {
@@ -472,15 +493,15 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
         }
     }
     let was_paused = (flags & 1) != 0;
-    let __a = rd32(c, m.wrapping_add(GM_UI));
+    let __a = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
     gcall(c, 0x0039_8038, [__a])?;
     let stop = gcall(c, 0x0020_cba0, [])? != 0;
     if stop {
         return Ok(false);
     }
-    let playback = rd32(c, m.wrapping_add(GM_PLAYBACK));
+    let playback = c.read_object::<GameModule, _>(m, |g| g.playback_man);
     gcall(c, 0x0026_c5f8, [playback])?;
-    let __a = rd32(c, m.wrapping_add(GM_MENU));
+    let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
     let menu = gcall(c, 0x002c_c098, [__a])? != 0;
     if menu {
         return Ok(false);
@@ -496,13 +517,13 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     'tick: {
         let mode: u32;
         if input_sync == 0 {
-            mode = rd32(c, m.wrapping_add(GM_MODE));
+            mode = c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32;
         } else {
             let ready = gcall(c, 0x0023_7950, [input_sync])? != 0;
             if !ready {
                 break 'tick;
             }
-            mode = rd32(c, m.wrapping_add(GM_MODE));
+            mode = c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32;
         }
         if mode == 3 {
             call_full(c, 0x0023_0f40, [m_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -511,10 +532,10 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
             call_full(c, 0x0023_0f40, [m_full, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (rd32(c, gp_off(c, GP_STATE_FLAGS)) & 1) == 0 {
-            let race = rd32(c, m.wrapping_add(GM_RACE));
+            let race = c.read_object::<GameModule, _>(m, |g| g.replay);
             gcall(c, 0x0026_f4a8, [race])?;
         }
-        let race = rd32(c, m.wrapping_add(GM_RACE));
+        let race = c.read_object::<GameModule, _>(m, |g| g.replay);
         let replay_paused = gcall(c, 0x0027_0280, [race])? != 0;
         if replay_paused {
             break 'tick;
@@ -533,7 +554,7 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     let paused = (flags & 1) != 0;
     let mut stalled = paused;
     if !paused {
-        let race = rd32(c, m.wrapping_add(GM_RACE));
+        let race = c.read_object::<GameModule, _>(m, |g| g.replay);
         if gcall(c, 0x0027_0280, [race])? != 0 {
             stalled = true;
         }
@@ -541,7 +562,7 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     let full = if stalled {
         false
     } else {
-        let sync = rd32(c, m.wrapping_add(GM_INPUT_SYNC));
+        let sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
         let mut missed = false;
         if sync != 0 {
             if gcall(c, 0x0023_79c8, [sync])? == 0 {
@@ -549,7 +570,7 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
             }
         }
         if !missed {
-            let playback = rd32(c, m.wrapping_add(GM_PLAYBACK));
+            let playback = c.read_object::<GameModule, _>(m, |g| g.playback_man);
             if gcall(c, 0x0026_ce50, [playback])? != 0 {
                 missed = true;
             }
@@ -568,64 +589,58 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     }
     gmu_process_list(c, 0x0035_4f98, 4)?;
 
-    let race = rd32(c, m.wrapping_add(GM_RACE));
+    let race = c.read_object::<GameModule, _>(m, |g| g.replay);
     let race_id = c.lw(race) as i64;
     let in_race = race_id != 0 && race_id < 10;
     let cameras = !in_race || (race_id ^ 3) != 0;
     if cameras {
-        let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+        let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
         gcall(c, 0x0022_e840, [view_man])?;
     }
 
-    let frame = rd32(c, m.wrapping_add(GM_FRAME));
-    let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
-    wr32(c, m.wrapping_add(GM_FRAME), frame.wrapping_add(1));
+    let frame = c.read_object::<GameModule, _>(m, |g| g.update_tick) as u32;
+    let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
+    c.object::<GameModule>(m).update_tick = frame.wrapping_add(1) as i32;
     let first_count = c.lw(view_man.wrapping_add(0x10));
     if first_count != 0 {
         let mut i: u32 = 0;
-        let mut view_base = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+        let mut view_base = c.read_object::<GameModule, _>(m, |g| g.view_man);
         loop {
-            let world_sound = rd32(c, m.wrapping_add(GM_WORLD_SOUND));
+            let world_sound = c.read_object::<GameModule, _>(m, |g| g.world_sound);
             let entry = rd32(c, view_base.wrapping_add(4).wrapping_add(i.wrapping_shl(2)));
             let view_plus = entry.wrapping_add(0x20);
             let call_i = i;
             i = i.wrapping_add(1);
             gcall(c, 0x002b_7848, [world_sound, view_plus, call_i])?;
-            let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+            let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
             let count = c.lw(view_man.wrapping_add(0x10));
             if (i as u64) >= count {
                 break;
             }
-            view_base = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+            view_base = c.read_object::<GameModule, _>(m, |g| g.view_man);
             if event_due(c) {
                 deliver_event_here(c, 0x0023_0da8);
             }
         }
     }
 
-    let riders = rd32(c, m.wrapping_add(GM_RIDERS));
-    let rider_count = c.lw(riders.wrapping_add(0x78)) as i64;
+    let riders = c.read_object::<GameModule, _>(m, |g| g.ai);
+    let rider_count = i64::from(c.read_object::<Ai, _>(riders, |a| a.riders_allocated));
     if rider_count > 0 {
         let mut i: i64 = 0;
-        let mut riders_base = rd32(c, m.wrapping_add(GM_RIDERS));
         loop {
-            let entry = rd32(
-                c,
-                riders_base
-                    .wrapping_add(0x28)
-                    .wrapping_add((i as u32).wrapping_shl(2)),
-            );
+            let riders_base = c.read_object::<GameModule, _>(m, |g| g.ai);
+            let entry = ai_rider_entry(c, riders_base, i as u32);
             let vt = rd32(c, entry.wrapping_add(0x6c0));
             let delta = c.lh(vt.wrapping_add(0x98));
             let method = rd32(c, vt.wrapping_add(0x9c));
             gcall(c, method, [entry.wrapping_add(delta as u32)])?;
             i += 1;
-            let riders = rd32(c, m.wrapping_add(GM_RIDERS));
-            let count = c.lw(riders.wrapping_add(0x78)) as i64;
+            let riders = c.read_object::<GameModule, _>(m, |g| g.ai);
+            let count = i64::from(c.read_object::<Ai, _>(riders, |a| a.riders_allocated));
             if !(i < count) {
                 break;
             }
-            riders_base = rd32(c, m.wrapping_add(GM_RIDERS));
             if event_due(c) {
                 deliver_event_here(c, 0x0023_0df0);
             }
@@ -644,7 +659,7 @@ fn gmu_simulate(c: &mut Cpu, m_full: u64, flags: u32) -> R<()> {
     if (rd32(c, gp_off(c, GP_STATE_FLAGS)) & 2) == 0 {
         gmu_process_list(c, 0x0035_5028, 1)?;
     }
-    let riders = rd32(c, m.wrapping_add(GM_RIDERS));
+    let riders = c.read_object::<GameModule, _>(m, |g| g.ai);
     gvcall(c, riders, 0xcc, 0x18 / 8, &[])?;
     let no_list_2 = (rd32(c, gp_off(c, GP_STATE_FLAGS)) & 0x10) != 0;
     if !no_list_2 {
@@ -653,13 +668,13 @@ fn gmu_simulate(c: &mut Cpu, m_full: u64, flags: u32) -> R<()> {
     if (rd32(c, gp_off(c, GP_STATE_FLAGS)) & 4) == 0 {
         gmu_process_list(c, 0x0035_4f98, 3)?;
     }
-    let wscript = rd32(c, m.wrapping_add(GM_WSCRIPT));
+    let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
     gcall(c, 0x0030_9270, [wscript])?;
-    let crowd2d = rd32(c, m.wrapping_add(GM_CROWD_2D));
+    let crowd2d = c.read_object::<GameModule, _>(m, |g| g.crowd_man_2d);
     gcall(c, 0x0022_94c8, [crowd2d])?;
-    let crowd3d = rd32(c, m.wrapping_add(GM_CROWD_3D));
+    let crowd3d = c.read_object::<GameModule, _>(m, |g| g.crowd_man_3d);
     gcall(c, 0x0034_40c8, [crowd3d])?;
-    let particles = rd32(c, m.wrapping_add(GM_PARTICLES));
+    let particles = c.read_object::<GameModule, _>(m, |g| g.multi_particle_man);
     gcall(c, 0x0035_7bf8, [particles])?;
     gmu_process_list(c, 0x0035_4c98, 1)?;
     Ok(())
@@ -667,14 +682,14 @@ fn gmu_simulate(c: &mut Cpu, m_full: u64, flags: u32) -> R<()> {
 
 fn gmu_frame(c: &mut Cpu, m_full: u64) -> R<bool> {
     let m = m_full as u32;
-    let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+    let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
     let section_ready = if gcall(c, 0x0022_e920, [view_man])? == 0 {
-        let _ = rd32(c, m.wrapping_add(GM_WORLD_REF));
+        let _ = c.read_object::<GameModule, _>(m, |g| g.world);
         false
     } else {
-        let section_man = rd32(c, m.wrapping_add(GM_SECTION_MAN));
+        let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
         let sections = rd32(c, section_man.wrapping_add(0x1d0)) != 0;
-        let _ = rd32(c, m.wrapping_add(GM_WORLD_REF));
+        let _ = c.read_object::<GameModule, _>(m, |g| g.world);
         sections
     };
     if !section_ready {
@@ -682,15 +697,15 @@ fn gmu_frame(c: &mut Cpu, m_full: u64) -> R<bool> {
         return Ok(rd32(c, gp_off(c, GP_NET_CONN)) != 0);
     }
     gmu_resume(c, m_full)?;
-    let sync = rd32(c, m.wrapping_add(GM_INPUT_SYNC));
+    let sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
     if sync != 0 {
         gcall(c, 0x0023_73b8, [sync])?;
     }
     let run = gmu_update_state(c, m_full)?;
-    let mut sync = rd32(c, m.wrapping_add(GM_INPUT_SYNC));
+    let mut sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
     if run {
         gmu_update_world(c, m_full, sync)?;
-        sync = rd32(c, m.wrapping_add(GM_INPUT_SYNC));
+        sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
     }
     if sync != 0 {
         gcall(c, 0x0023_7948, [sync])?;
@@ -706,7 +721,7 @@ fn gmu_frame(c: &mut Cpu, m_full: u64) -> R<bool> {
 /// load indicator.
 pub fn game_module_update(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
-    let view_man = rd32(c, m.wrapping_add(GM_VIEW_MAN));
+    let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
     let single_view = rd32(c, view_man.wrapping_add(0x10)) < 2;
     if !single_view {
         let fog = rd32(c, gp_off(c, GP_FOG));
@@ -729,7 +744,7 @@ pub fn game_module_update(c: &mut Cpu, m_full: u64) -> R<()> {
     let world = rd32(c, gp_off(c, GP_WORLD));
     let loading = rd32(c, world.wrapping_add(4)) != 0;
     let can_update = if loading {
-        wr32(c, m.wrapping_add(GM_HALTED), 1);
+        wr32(c, m.wrapping_add(APP_EXIT_FLAG), 1);
         false
     } else {
         true
@@ -751,7 +766,7 @@ pub fn game_module_update(c: &mut Cpu, m_full: u64) -> R<()> {
         gcall(c, 0x001a_39f0, [fe_async])?;
     }
     gcall(c, 0x001e_1458, [])?;
-    let indicator = rd32(c, m.wrapping_add(GM_LOAD_INDICATOR));
+    let indicator = c.read_object::<GameModule, _>(m, |g| g.load_indicator);
     gcall(c, 0x001f_3188, [indicator])?;
     Ok(())
 }
@@ -813,6 +828,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    use super::layout::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};

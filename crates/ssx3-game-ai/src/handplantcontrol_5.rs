@@ -46,6 +46,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -98,10 +99,10 @@ const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
-/// `gp - 0x848`: the application object whose `+0x84` object has the surface table at `+0x44`.
+/// `gp - 0x848`: the application object whose `+0x84` object is the `GameModule`, with the surface
+/// table in `surf_prop_cache` (`+0x44`).
 const GP_GAME: u32 = 0x848;
 const GAME_TABLE_OWNER: u32 = 0x84;
-const TABLE_SURFACES: u32 = 0x44;
 /// Size of a surface entry.
 const SURFACE_SIZE: u32 = 0xb0;
 /// The four-point curves (`gp - off` holds a pointer to eight floats: x, y per point).
@@ -494,7 +495,7 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let idx = rd32(c, rider + R_SURFACE);
     let game = rd32(c, GP_BASE - GP_GAME);
     let owner = rd32(c, game + GAME_TABLE_OWNER);
-    let table = rd32(c, owner + TABLE_SURFACES);
+    let table = c.read_object::<GameModule, _>(owner, |g| g.surf_prop_cache);
     let surf = table.wrapping_add(idx.wrapping_mul(SURFACE_SIZE));
     let timescale = rdf(c, rider + R_TIME_SCALE);
     let step = lit(c, LIT_STEP);
@@ -1083,6 +1084,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
+    const TABLE_SURFACES: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{put_vec, Rng, DATA, GAME_GP};

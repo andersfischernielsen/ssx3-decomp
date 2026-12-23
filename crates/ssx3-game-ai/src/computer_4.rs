@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -133,13 +134,9 @@ const SLOT_SEGMENT: u32 = 1;
 const SLOT_EVENT: u32 = 2;
 const SLOT_MARKERS: u32 = 1;
 
-/// The AI manager: the AI object holder (`+0x84`), its object (`+0xc`) with its frame counter
-/// (`+8`), rider array (`+0x28`) and rider count (`+0x78`).
+/// The application's game module (`+0x84`, `race::GameModule`), whose `ai` is the AI manager
+/// (`race::Ai`: the frame counter `tick`, the `riders` table and `riders_allocated`).
 const AIM_HOLDER: u32 = 0x84;
-const HOLDER_AI: u32 = 0xc;
-const AI_FRAME: u32 = 0x8;
-const AI_RIDERS: u32 = 0x28;
-const AI_COUNT: u32 = 0x78;
 
 /// The AI actor: its rider, the attack-back timer and decision, the jump marker's take-off and
 /// landing points.
@@ -218,10 +215,30 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 /// The AI frame counter word: `manager->holder->ai->frame`.
 fn ai_frame_counter(c: &mut Cpu) -> u32 {
+    let ai = app_ai(c);
+    c.read_object::<Ai, _>(ai, |a| a.tick) as u32
+}
+
+/// The AI manager: `app->game_module->ai`.
+fn app_ai(c: &mut Cpu) -> u32 {
     let mgr = rd32(c, AI_MANAGER_PTR);
-    let holder = rd32(c, mgr.wrapping_add(AIM_HOLDER));
-    let ai = rd32(c, holder.wrapping_add(HOLDER_AI));
-    rd32(c, ai.wrapping_add(AI_FRAME))
+    let module = rd32(c, mgr.wrapping_add(AIM_HOLDER));
+    c.read_object::<GameModule, _>(module, |g| g.ai)
+}
+
+/// The rider at `index` of the AI's rider table (a halt when the index is past it).
+fn ai_rider(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
+    match c.read_object::<Ai, _>(ai, |a| a.riders.get(index as usize).copied()) {
+        Some(r) => Ok(r),
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0010_da10,
+                "ComputerActorRider_ShouldAttackBack: rider index past the AI's table",
+            );
+            Err(Unwound)
+        }
+    }
 }
 
 /// The "once a second" test the two path selections share: the AI frame counter modulo the period
@@ -796,10 +813,8 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
     if rem_s(now as i32, 6) != 0 {
         return Ok(0);
     }
-    let mgr = rd32(c, AI_MANAGER_PTR);
-    let holder = rd32(c, mgr.wrapping_add(AIM_HOLDER));
-    let ai = rd32(c, holder.wrapping_add(HOLDER_AI));
-    let count = rd32(c, ai.wrapping_add(AI_COUNT)) as i32;
+    let ai = app_ai(c);
+    let count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
     if count <= 0 {
         return Ok(0);
     }
@@ -810,8 +825,7 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
         let index = gvcall(c, mine.wrapping_add(R_IFACE), 0, SLOT_AI_INDEX, &[])?;
         if i != index {
             // Is rider i attacking (slot 8 of its interface)?
-            let slot = ai.wrapping_add(AI_RIDERS).wrapping_add(i << 2);
-            let other = rd32(c, slot);
+            let other = ai_rider(c, ai, i)?;
             let attacking = gvcall(c, other.wrapping_add(R_IFACE), 0, SLOT_ATTACKING, &[])?;
             if attacking != 0 {
                 // Distance to rider i from my rider's table.
@@ -819,7 +833,7 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
                 let entry = table.wrapping_add(LINK_SIZE.wrapping_mul(i));
                 let dist = rdf(c, entry.wrapping_add(LINK_DIST));
                 if dist.lt(fc(200.0)) {
-                    let other = rd32(c, slot);
+                    let other = ai_rider(c, ai, i)?;
                     let ctl = rd32(c, other.wrapping_add(R_ANIM_CTL));
                     let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctl, 1])?;
                     if kind == 0xd {
@@ -835,7 +849,7 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
             }
         }
         i = i.wrapping_add(1);
-        let count = rd32(c, ai.wrapping_add(AI_COUNT)) as i32;
+        let count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
         if (i as i32) >= count {
             break;
         }
@@ -988,6 +1002,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The guest layouts the fixtures write (the code reads `race::Ai`/`race::GameModule`).
+    const HOLDER_AI: u32 = 0xc;
+    const AI_FRAME: u32 = 0x8;
+    const AI_RIDERS: u32 = 0x28;
+    const AI_COUNT: u32 = 0x78;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP, SP as STACK};

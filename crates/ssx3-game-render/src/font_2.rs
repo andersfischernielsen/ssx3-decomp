@@ -92,10 +92,6 @@ const TEXMAN_BOUND_PALETTE: u32 = 0x1f54;
 
 /// Event back-edge heads.
 const TEXMAN_INVALIDATE_LOOP_HEAD: u32 = 0x0039_6138;
-const FIND_LINE_BREAK_LOOP_HEAD: u32 = 0x0039_24a0;
-const FIND_LINE_BREAK_SPACE_HEAD: u32 = 0x0039_24c8;
-const FIND_LINE_BREAK_SEARCH_HEAD: u32 = 0x0039_2560;
-const FIND_LINE_BREAK_TAIL_HEAD: u32 = 0x0039_2630;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -474,29 +470,30 @@ pub fn font_draw_text_w(
 
 // --- Font_FindLineBreak (0x392430). ------------------------------------------------------------
 
-/// The "line is full" exit of `Font_FindLineBreak`: write the terminating NUL after the last
-/// complete word, then skip the spaces that follow it in the source; returns the start of the
-/// next line.
+/// Store `byte` at `index` of the owned line, growing it (the old body writes `dst[n]` once per
+/// copied character, then the terminating NUL at an index at or below `n`).
+fn line_put(line: &mut Vec<u8>, index: usize, byte: u8) {
+    if line.len() <= index {
+        line.resize(index + 1, 0);
+    }
+    line[index] = byte;
+}
+
+/// The "line is full" exit of `Font_FindLineBreak`: the NUL goes after the last complete word,
+/// then the spaces that follow it in the source are skipped; returns the start of the next line.
 fn find_line_break_skip_spaces(
     c: &mut Cpu,
-    dst: u32,
+    line: &mut Vec<u8>,
     start: u32,
     last_space: i64,
-    head: u32,
 ) -> u64 {
-    let at = dst.wrapping_add(last_space as u32).wrapping_add(1);
-    c.sb(at, 0);
+    let at = (last_space + 1) as usize;
+    line_put(line, at, 0);
     let mut p = start.wrapping_add(last_space as u32).wrapping_add(1);
-    loop {
-        let ch = c.lb(p);
-        if ch != 0x20 {
-            return sx(p);
-        }
+    while c.lb(p) == 0x20 {
         p = p.wrapping_add(1);
-        if event_due(c) {
-            deliver_event_here(c, head);
-        }
     }
+    sx(p)
 }
 
 /// End-of-string / max-length exit of `Font_FindLineBreak`.
@@ -504,15 +501,15 @@ fn find_line_break_tail(
     c: &mut Cpu,
     limit: FpuF32,
     w: FpuF32,
-    dst: u32,
+    line: &mut Vec<u8>,
     start: u32,
     last_space: i64,
     n: i64,
 ) -> u64 {
     if limit.le(w) {
-        find_line_break_skip_spaces(c, dst, start, last_space, FIND_LINE_BREAK_TAIL_HEAD)
+        find_line_break_skip_spaces(c, line, start, last_space)
     } else {
-        c.sb(dst.wrapping_add(n as u32), 0);
+        line_put(line, n as usize, 0);
         0
     }
 }
@@ -548,9 +545,6 @@ fn find_glyph(c: &mut Cpu, font: u32, ccode: u64) -> u32 {
             if !more {
                 return c.lw(font.wrapping_add(FONT_GLYPH_DEFAULT)) as u32;
             }
-            if event_due(c) {
-                deliver_event_here(c, FIND_LINE_BREAK_SEARCH_HEAD);
-            }
         }
     }
     let table = c.lw(font.wrapping_add(FONT_GLYPH_TABLE)) as u32;
@@ -559,24 +553,35 @@ fn find_glyph(c: &mut Cpu, font: u32, ccode: u64) -> u32 {
     table.wrapping_add(char_off).wrapping_sub(lo_off)
 }
 
-/// `char* Font_FindLineBreak(cFont* font, const char* str, char* dst, int max, float scale
-/// /*f12*/, float width /*f13*/)` (0x392430): copy `str` into `dst` until the scaled glyph widths
-/// reach `width` (less the shadow offset) or `max - 1` characters. Returns the start of the next
-/// line when the line is full, else 0.
-pub fn font_find_line_break(
+/// The owned result of `Font_FindLineBreak`: its return value and the bytes it wrote through
+/// `dst`.
+pub struct LineBreak {
+    /// The return value: the start of the next line (sign-extended pointer) when the line is
+    /// full, `0` when the whole string fitted, or the current source pointer when one word is
+    /// wider than the line.
+    pub next: u64,
+    /// `dst[0..line.len()]` as the old body leaves it: every character copied (`dst[n]` is
+    /// written once per round), then the terminating NUL overwriting the break position. Text
+    /// before the first NUL is the line.
+    pub line: Vec<u8>,
+}
+
+/// Owned core of `Font_FindLineBreak(font, str, dst, max, scale, width)` (0x392430): copy `str`
+/// until the scaled glyph widths reach `width` (less the shadow offset) or `max - 1` characters.
+/// Reads the font and the string, writes nothing; the caller stores `line` at `dst`. (The source
+/// and destination must not overlap: the old body interleaved reads and writes.)
+pub fn font_find_line_break_value(
     c: &mut Cpu,
     font_full: u64,
     str_full: u64,
-    dst_full: u64,
     max_full: u64,
     scale: FpuF32,
     width: FpuF32,
-) -> u64 {
+) -> LineBreak {
     let font = font_full as u32;
-    let dst = dst_full as u32;
     let start = str_full as u32;
     let mut p = start;
-    let mut t0_full = str_full;
+    let mut line: Vec<u8> = Vec::new();
 
     let shadow_x = rd_f32(c, font.wrapping_add(FONT_SHADOW));
     let adjusted = width - shadow_x.abs();
@@ -591,10 +596,12 @@ pub fn font_find_line_break(
     let mut last_space: i64 = -1;
     let mut n: i64 = 0;
     let mut k: i64 = 0;
+    let mut t0_full = str_full;
 
     let first = c.lb(p);
     if first == 0 {
-        return find_line_break_tail(c, limit, w, dst, start, last_space, n);
+        let next = find_line_break_tail(c, limit, w, &mut line, start, last_space, n);
+        return LineBreak { next, line };
     }
     let max_minus1 = sx32((max_full as u32).wrapping_sub(1));
     let mut is_space = (first ^ 0x20) == 0;
@@ -603,13 +610,8 @@ pub fn font_find_line_break(
         let t9 = c.lbu(p);
         if is_space {
             if limit.le(w) {
-                return find_line_break_skip_spaces(
-                    c,
-                    dst,
-                    start,
-                    last_space,
-                    FIND_LINE_BREAK_SPACE_HEAD,
-                );
+                let next = find_line_break_skip_spaces(c, &mut line, start, last_space);
+                return LineBreak { next, line };
             }
             if k > 0 {
                 let v0 = start.wrapping_add(k as u32);
@@ -621,7 +623,6 @@ pub fn font_find_line_break(
         }
 
         let ccode = c.lbu(p);
-        let n_dst = dst.wrapping_add(n as u32);
         let glyph = find_glyph(c, font, ccode);
         if glyph != 0 {
             let xoff = c.lb(glyph.wrapping_add(9));
@@ -636,14 +637,14 @@ pub fn font_find_line_break(
         }
 
         let full = limit.le(w);
-        if !full {
-            c.sb(n_dst, t9);
-        } else if last_space == -1 {
-            c.sb(n_dst, 0);
-            return t0_full;
-        } else {
-            c.sb(n_dst, t9);
+        if full && last_space == -1 {
+            line_put(&mut line, n as usize, 0);
+            return LineBreak {
+                next: t0_full,
+                line,
+            };
         }
+        line_put(&mut line, n as usize, t9 as u8);
 
         n = sx32((n as u32).wrapping_add(1));
         k = sx32((k as u32).wrapping_add(1));
@@ -651,19 +652,36 @@ pub fn font_find_line_break(
         p = p.wrapping_add(1);
         t0_full = sx(p);
         if at_max {
-            return find_line_break_tail(c, limit, w, dst, start, last_space, n);
+            let next = find_line_break_tail(c, limit, w, &mut line, start, last_space, n);
+            return LineBreak { next, line };
         }
         let ch = c.lb(p);
-        let more = ch != 0;
-        let next_is_space = (ch ^ 0x20) == 0;
-        if !more {
-            return find_line_break_tail(c, limit, w, dst, start, last_space, n);
+        if ch == 0 {
+            let next = find_line_break_tail(c, limit, w, &mut line, start, last_space, n);
+            return LineBreak { next, line };
         }
-        if event_due(c) {
-            deliver_event_here(c, FIND_LINE_BREAK_LOOP_HEAD);
-        }
-        is_space = next_is_space;
+        is_space = (ch ^ 0x20) == 0;
     }
+}
+
+/// `char* Font_FindLineBreak(cFont* font, const char* str, char* dst, int max, float scale
+/// /*f12*/, float width /*f13*/)` (0x392430): calls the owned core, stores its line bytes at
+/// `dst` in order and returns its result.
+pub fn font_find_line_break(
+    c: &mut Cpu,
+    font_full: u64,
+    str_full: u64,
+    dst_full: u64,
+    max_full: u64,
+    scale: FpuF32,
+    width: FpuF32,
+) -> u64 {
+    let r = font_find_line_break_value(c, font_full, str_full, max_full, scale, width);
+    let dst = dst_full as u32;
+    for (i, &b) in r.line.iter().enumerate() {
+        c.sb(dst.wrapping_add(i as u32), b as u64);
+    }
+    r.next
 }
 
 // --- Font varargs forwarders (0x1dc990, 0x1dc9d0, 0x1dca40, 0x1dca80). --------------------------
@@ -1711,82 +1729,113 @@ mod tests {
             old_font_find_line_break,
             new_font_find_line_break,
             300,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x3924_30, 0);
-                let font = F + 0x1000;
-                let table = F + 0x2000;
-                let text = F + 0x4000;
-                let out = F + 0x5000;
-                let (lo, hi) = (0x20u32, 0x60u32);
-                let direct = hi - lo + 1;
-                let count = direct + 12;
-                c.bus.write32(font + FONT_GLYPH_COUNT, count);
-                c.bus.write32(font + FONT_GLYPH_TABLE, table);
-                let default = if seed % 4 == 0 { 0 } else { table + 0x900 };
-                c.bus.write32(font + FONT_GLYPH_DEFAULT, default);
-                c.bus.write32(font + FONT_GLYPH_LO, lo);
-                c.bus.write32(font + FONT_GLYPH_HI, hi);
-                let shadow = match seed % 8 {
-                    0 => 0,
-                    1 => 0x8000_0000,
-                    2 => 0x0000_0001,
-                    _ => r.f32(3.0),
-                };
-                c.bus.write32(font + FONT_SHADOW, shadow);
-                for i in 0..=count {
-                    let g = table + i * GLYPH_STRIDE;
-                    let code = if i < direct {
-                        lo + i
-                    } else {
-                        0x61 + 2 * (i - direct)
-                    };
-                    c.bus.write16(g, code as u16);
-                    c.bus.write8(g + 2, (r.next_u32() % 12) as u8);
-                    c.bus.write8(g + 8, (r.next_u32() % 16) as u8);
-                    c.bus.write8(g + 9, ((r.next_u32() % 7) as i8 - 2) as u8);
-                }
-                c.bus.write8(table + 0x900 + 2, 5);
-                c.bus.write8(table + 0x900 + 8, 6);
-                c.bus.write8(table + 0x900 + 9, 0xff);
-                let len = if seed % 13 == 0 { 0 } else { r.next_u32() % 48 };
-                const CHARS: &[u8] = b"  abcdeAB  ,.xyz\x10\x7a\x63\x64\x90\xff qrs   ";
-                for i in 0..len {
-                    let ch = CHARS[(r.next_u32() as usize) % CHARS.len()];
-                    c.bus.write8(text + i, ch);
-                }
-                c.bus.write8(text + len, 0);
-                for i in 0..64 {
-                    c.bus.write8(out + i, 0xcc);
-                }
-                let max = match seed % 5 {
-                    0 => 0xffff_ffffu32,
-                    1 => 6,
-                    2 => 1,
-                    3 => 2,
-                    _ => 1 + r.next_u32() % 60,
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | font as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | text as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | out as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | max as u64;
-                c.f[12] = match seed % 6 {
-                    0 => 0x3f00_0000,
-                    1 => r.edge_f32(),
-                    2 => 0x3f80_0000,
-                    _ => 0.5f32.to_bits().wrapping_add(r.next_u32() % 0x0080_0000),
-                };
-                c.f[13] = match seed % 7 {
-                    0 => 0,
-                    1 => 0x8000_0000,
-                    2 => 0x0000_0001,
-                    3 => 1000.0f32.to_bits(),
-                    4 => 1.0f32.to_bits(),
-                    _ => ((r.next_u32() % 200) as f32).to_bits(),
-                };
-            },
+            &line_break_setup,
             fakes::kernel_map,
             &[],
         );
+    }
+
+    fn line_break_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x3924_30, 0);
+        let font = F + 0x1000;
+        let table = F + 0x2000;
+        let text = F + 0x4000;
+        let out = F + 0x5000;
+        let (lo, hi) = (0x20u32, 0x60u32);
+        let direct = hi - lo + 1;
+        let count = direct + 12;
+        c.bus.write32(font + FONT_GLYPH_COUNT, count);
+        c.bus.write32(font + FONT_GLYPH_TABLE, table);
+        let default = if seed % 4 == 0 { 0 } else { table + 0x900 };
+        c.bus.write32(font + FONT_GLYPH_DEFAULT, default);
+        c.bus.write32(font + FONT_GLYPH_LO, lo);
+        c.bus.write32(font + FONT_GLYPH_HI, hi);
+        let shadow = match seed % 8 {
+            0 => 0,
+            1 => 0x8000_0000,
+            2 => 0x0000_0001,
+            _ => r.f32(3.0),
+        };
+        c.bus.write32(font + FONT_SHADOW, shadow);
+        for i in 0..=count {
+            let g = table + i * GLYPH_STRIDE;
+            let code = if i < direct {
+                lo + i
+            } else {
+                0x61 + 2 * (i - direct)
+            };
+            c.bus.write16(g, code as u16);
+            c.bus.write8(g + 2, (r.next_u32() % 12) as u8);
+            c.bus.write8(g + 8, (r.next_u32() % 16) as u8);
+            c.bus.write8(g + 9, ((r.next_u32() % 7) as i8 - 2) as u8);
+        }
+        c.bus.write8(table + 0x900 + 2, 5);
+        c.bus.write8(table + 0x900 + 8, 6);
+        c.bus.write8(table + 0x900 + 9, 0xff);
+        let len = if seed % 13 == 0 { 0 } else { r.next_u32() % 48 };
+        const CHARS: &[u8] = b"  abcdeAB  ,.xyz\x10\x7a\x63\x64\x90\xff qrs   ";
+        for i in 0..len {
+            let ch = CHARS[(r.next_u32() as usize) % CHARS.len()];
+            c.bus.write8(text + i, ch);
+        }
+        c.bus.write8(text + len, 0);
+        for i in 0..64 {
+            c.bus.write8(out + i, 0xcc);
+        }
+        let max = match seed % 5 {
+            0 => 0xffff_ffffu32,
+            1 => 6,
+            2 => 1,
+            3 => 2,
+            _ => 1 + r.next_u32() % 60,
+        };
+        c.g[A0][0] = high_bits(&mut r, seed) | font as u64;
+        c.g[A1][0] = high_bits(&mut r, seed / 2) | text as u64;
+        c.g[A2][0] = high_bits(&mut r, seed / 3) | out as u64;
+        c.g[A3][0] = ((r.next_u32() as u64) << 32) | max as u64;
+        c.f[12] = match seed % 6 {
+            0 => 0x3f00_0000,
+            1 => r.edge_f32(),
+            2 => 0x3f80_0000,
+            _ => 0.5f32.to_bits().wrapping_add(r.next_u32() % 0x0080_0000),
+        };
+        c.f[13] = match seed % 7 {
+            0 => 0,
+            1 => 0x8000_0000,
+            2 => 0x0000_0001,
+            3 => 1000.0f32.to_bits(),
+            4 => 1.0f32.to_bits(),
+            _ => ((r.next_u32() % 200) as f32).to_bits(),
+        };
+    }
+
+    /// Owned core vs the old body: the bytes the old body left at `dst` (the written region, up to
+    /// the 0xcc fill) and its return value equal the core's `line` and `next`, over the
+    /// boundary test's seeds and fixtures (same branches).
+    #[test]
+    fn font_find_line_break_value_matches_old_body() {
+        for seed in 0..crate::difftest::seed_count(300) {
+            let mut old = crate::difftest::fresh();
+            line_break_setup(&mut old, seed);
+            let out = old.g[A2][0] as u32;
+            old_font_find_line_break(&mut old);
+            let next_old = old.g[V0][0];
+            let mut written = Vec::new();
+            let mut i = 0;
+            // The fixture pre-fills 64 bytes of `dst` with 0xcc; a written 0xcc cannot occur
+            // (the text alphabet has none), so the written region ends at the first 0xcc.
+            while i < 64 && old.bus.read8(out + i) != 0xcc {
+                written.push(old.bus.read8(out + i));
+                i += 1;
+            }
+            let mut new = crate::difftest::fresh();
+            line_break_setup(&mut new, seed);
+            let (a0, a1, a3) = (new.g[A0][0], new.g[A1][0], new.g[A3][0]);
+            let (scale, width) = (FpuF32(new.f[12]), FpuF32(new.f[13]));
+            let r = font_find_line_break_value(&mut new, a0, a1, a3, scale, width);
+            assert_eq!(r.next, next_old, "seed {seed}: next");
+            assert_eq!(r.line, written, "seed {seed}: line");
+        }
     }
 
     // --- Font_DrawTextVarargs / CenteredVarargs / RightVarargs. --------------------------------

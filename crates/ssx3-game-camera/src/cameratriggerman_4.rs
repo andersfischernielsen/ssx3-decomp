@@ -49,6 +49,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
 
 type R<T> = Result<T, Unwound>;
@@ -116,7 +117,6 @@ const BOX_GET_BOUNDS: u32 = 0x0017_2840;
 /// +0x20.
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-const GAME_HASH: u32 = 0x20;
 /// The hash's update counter, bumped by a removal.
 const HASH_UPDATES: u32 = 0xa0;
 /// The eight roots are 0x14-byte records, picked by the signs of the key (x: four records, y:
@@ -454,7 +454,7 @@ fn trigger_bounds(c: &mut Cpu, trigger: u32) -> R<(u32, [u32; 8])> {
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let delta = c.lh(vt.wrapping_add(VT_BOUND_BOX)) as u32;
     let target = rd32(c, vt.wrapping_add(VT_BOUND_BOX_FN));
-    let hash = rd32(c, game.wrapping_add(GAME_HASH));
+    let hash = c.read_object::<GameModule, _>(game, |g| g.nash);
     if target != SPHERE_GET_BOUNDS && target != BOX_GET_BOUNDS {
         (c.hooks.fatal)(
             c,
@@ -1160,7 +1160,7 @@ mod tests {
         put32(c, gp.wrapping_sub(0x2df4), margin.to_bits());
         put32(c, gp.wrapping_sub(GP_APP), UT_APP);
         put32(c, UT_APP + APP_GAME, UT_GAME);
-        put32(c, UT_GAME + GAME_HASH, UT_HASH);
+        put32(c, UT_GAME + 0x20, UT_HASH);
         put32(c, UT_HASH + HASH_UPDATES, r.next_u32());
         for k in 0..8u32 {
             // Root k: bit 2 = x negative (0x50), bit 1 = y (0x28), bit 0 = z (0x14).

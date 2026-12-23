@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -154,7 +155,9 @@ const HANDLES_BY_LOW: u32 = 0x8;
 const HANDLE_ENTRY_TABLE: u32 = 0x1c;
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_PLAYERS: u32 = 0xc;
+#[cfg(all(test, feature = "ee-reference"))]
 const PLAYER_OBJECT: u32 = 0x28;
 /// The sub-object of the player's object whose vtable answers the target and the slot of the
 /// query.
@@ -377,13 +380,8 @@ pub fn wscript_man_get_hud_target_height(c: &mut Cpu, this: u32) -> R<FpuF32> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
     let player = rd32(c, this + WM_HUD_PLAYER);
-    let players = rd32(c, game + GAME_PLAYERS);
-    let object = rd32(
-        c,
-        players
-            .wrapping_add(player << 2)
-            .wrapping_add(PLAYER_OBJECT),
-    );
+    let players = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let object = ai_rider(c, players, player);
     gvcall(
         c,
         object.wrapping_add(OBJECT_TARGET_SUB),
@@ -565,7 +563,9 @@ const REQUEST_CANCEL: u32 = 3;
 /// "No mission" in the manager's mission words.
 const NO_MISSION: u32 = u32::MAX;
 // The game object's members the requests reset.
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_REPLAY: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_PLAYBACK: u32 = 0x34;
 // Flags of the manager's pending-rider config.
 const WM_PENDING_FLAG: u32 = 0x34;
@@ -825,10 +825,22 @@ fn arm_request(c: &mut Cpu, this: u32, what: u32) {
     wr32(c, this + WM_REQUEST_MISSION, mission);
 }
 
+/// `ai.riders[index]`, the rider object of a player slot. A slot past the table is a state the
+/// game never reaches.
+fn ai_rider(c: &mut Cpu, ai: u32, index: u32) -> u32 {
+    match c.read_object::<Ai, _>(ai, |a| a.riders.get(index as usize).copied()) {
+        Some(rider) => rider,
+        None => {
+            (c.hooks.fatal)(c, 0x0030_a060, "rider slot past the AI rider table");
+            0
+        }
+    }
+}
+
 /// Stop the game object's playback manager.
 fn stop_playback(c: &mut Cpu) -> R<()> {
     let game = game_object(c);
-    let playback = rd32(c, game + GAME_PLAYBACK);
+    let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
     gcall(c, PLAYBACK_MAN_STOP, [playback])?;
     Ok(())
 }
@@ -838,7 +850,7 @@ fn stop_playback(c: &mut Cpu) -> R<()> {
 pub fn wscript_man_request_mission_start(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_RESET, [replay])?;
     arm_request(c, this, REQUEST_START);
     Ok(())
@@ -849,10 +861,10 @@ pub fn wscript_man_request_mission_start(c: &mut Cpu, this: u32) -> R<()> {
 pub fn w_script_man_request_mission_restart(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_RESET, [replay])?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
     arm_request(c, this, REQUEST_RESTART);
     Ok(())
@@ -865,21 +877,18 @@ pub fn w_script_man_request_mission_restart(c: &mut Cpu, this: u32) -> R<()> {
 pub fn wscript_man_request_mission_cancel(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
-    let playback = rd32(c, game + GAME_PLAYBACK);
+    let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
     gcall(c, PLAYBACK_CLEAR_WORLD_STATE_SAVED, [playback])?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_RESET, [replay])?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
     let rider = rd32(c, this + WM_RIDER);
     let game = game_object(c);
-    let players = rd32(c, game + GAME_PLAYERS);
-    let object = rd32(
-        c,
-        players.wrapping_add(rider << 2).wrapping_add(PLAYER_OBJECT),
-    );
+    let players = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let object = ai_rider(c, players, rider);
     gcall(c, RIDER_FORCE_RESET, [object])?;
     arm_request(c, this, REQUEST_CANCEL);
     wr32(c, this + WM_CURRENT_MISSION, NO_MISSION);
@@ -1028,6 +1037,7 @@ const EFFECT_SLOT_PLAY: u32 = 41;
 const OBJ_RIDER_DELTA: u32 = 0x6c0;
 const RIDER_FINISHED: u32 = 0x480;
 /// The game's event mode (`+0x214`) in which the finished rider still posts.
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_EVENT_MODE: u32 = 0x214;
 const EVENT_MODE_RIDER: u32 = 4;
 /// The lookup class of a trigger's function.
@@ -1083,13 +1093,8 @@ pub fn w_script_man_collect_item(c: &mut Cpu, man: u32, player: u32, id: u32, it
     let points = gcall(c, BE_COLLECT_ITEM_POINTS, [reward, peak])?;
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
-    let players = rd32(c, game + GAME_PLAYERS);
-    let rider = rd32(
-        c,
-        players
-            .wrapping_add(player << 2)
-            .wrapping_add(PLAYER_OBJECT),
-    );
+    let players = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let rider = ai_rider(c, players, player);
     gcall(c, RIDER_ON_ITEM_COLLECTED, [rider, peak, points])?;
     Ok(())
 }
@@ -1419,7 +1424,7 @@ pub fn wscript_man_on_object_trigger(
     if posts {
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app + APP_GAME);
-        let mode = rd32(c, game + GAME_EVENT_MODE);
+        let mode = c.read_object::<GameModule, _>(game, |g| g.current_state_id as u32);
         if mode != EVENT_MODE_RIDER {
             let rider = if obj == 0 {
                 0
@@ -1569,6 +1574,7 @@ const GAME_PATH_BYTE: u32 = 0x0053_5c11;
 const MISSION_MODE_BYTE: u32 = 0x0053_5c10;
 const MISSION_MODE: u32 = 4;
 /// The players block word that is 1 while a race runs.
+#[cfg(all(test, feature = "ee-reference"))]
 const PLAYERS_RACE_STATE: u32 = 0x7c;
 /// The object's active node (`+0xc`); its vtable (`+0xc`) slot 1 is the destructor.
 const OBJ_ACTIVE_NODE: u32 = 0xc;
@@ -2224,8 +2230,8 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
         }
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app + APP_GAME);
-        let players = rd32(c, game + GAME_PLAYERS);
-        if rd32(c, players + PLAYERS_RACE_STATE) != 1 {
+        let players = c.read_object::<GameModule, _>(game, |g| g.ai);
+        if c.read_object::<Ai, _>(players, |a| a.players_allocated as u32) != 1 {
             return Ok(0);
         }
     }
@@ -2240,7 +2246,7 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
         8 | 9 | 11 => {
             let app = rd32(c, SSX_APP);
             let game = rd32(c, app + APP_GAME);
-            let replay = rd32(c, game + GAME_REPLAY);
+            let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
             let state = rd32(c, replay) as i32;
             let busy = state != 0 && state < 10;
             if !busy {
@@ -2399,7 +2405,7 @@ pub fn wscript_man_set_hud_height_target(c: &mut Cpu, this: u32, player: u32, hu
 pub fn wscript_man_request_mission_abort(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
-    let playback = rd32(c, game + GAME_PLAYBACK);
+    let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
     gcall(c, PLAYBACK_CLEAR_WORLD_STATE_SAVED, [playback])?;
     arm_request(c, this, REQUEST_ABORT);
     Ok(())
@@ -2411,21 +2417,18 @@ pub fn wscript_man_request_mission_abort(c: &mut Cpu, this: u32) -> R<()> {
 pub fn wscript_man_request_mission_end_2(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
-    let playback = rd32(c, game + GAME_PLAYBACK);
+    let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
     gcall(c, PLAYBACK_CLEAR_WORLD_STATE_SAVED, [playback])?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_RESET, [replay])?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
     let rider = rd32(c, this + WM_RIDER);
     let game = game_object(c);
-    let players = rd32(c, game + GAME_PLAYERS);
-    let object = rd32(
-        c,
-        players.wrapping_add(rider << 2).wrapping_add(PLAYER_OBJECT),
-    );
+    let players = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let object = ai_rider(c, players, rider);
     gcall(c, RIDER_FORCE_RESET, [object])?;
     let mission = rd32(c, this + WM_CURRENT_MISSION);
     wr32(c, this + WM_CURRENT_MISSION, NO_MISSION);
@@ -2819,11 +2822,11 @@ pub fn wscript_man_delete_process_by_id(c: &mut Cpu, man: u32, id: u32) -> R<u32
 pub fn wscript_man_request_mission_playback_2(c: &mut Cpu, this: u32) -> R<u32> {
     stop_playback(c)?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_RESET, [replay])?;
     let mission = rd32(c, this + WM_CURRENT_MISSION);
     let game = game_object(c);
-    let playback = rd32(c, game + GAME_PLAYBACK);
+    let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
     gcall(c, PLAYBACK_LOAD_PLAYBACK, [playback, mission])?;
     if v0_64(c) == 0 {
         return Ok(0);
@@ -2890,11 +2893,8 @@ pub fn wscript_man_check_rider_gate(c: &mut Cpu, who: u32, id0: u64, id1: u64, i
     let next = gate_instance(c, id2);
     let game = game_object(c);
     let rider = rd32(c, who);
-    let players = rd32(c, game + GAME_PLAYERS);
-    let being = rd32(
-        c,
-        players.wrapping_add(rider << 2).wrapping_add(PLAYER_OBJECT),
-    );
+    let players = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let being = ai_rider(c, players, rider);
     let sub = being.wrapping_add(OBJECT_TARGET_SUB);
     gvcall(c, sub, 0, BEING_SLOT_IS_INTERSECTING, &[inst])?;
     if v0_64(c) != 0 {
@@ -3070,13 +3070,8 @@ pub fn wscript_mission_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 fn mission_rider(c: &mut Cpu, man: u32) -> u32 {
     let game = game_object(c);
     let player = rd32(c, man + WM_CURRENT_ID);
-    let players = rd32(c, game + GAME_PLAYERS);
-    rd32(
-        c,
-        players
-            .wrapping_add(player << 2)
-            .wrapping_add(PLAYER_OBJECT),
-    )
+    let players = c.read_object::<GameModule, _>(game, |g| g.ai);
+    ai_rider(c, players, player)
 }
 
 /// `void WScriptMission_v04(this)` (0x3071f0, `processStart`): the rider's mission metrics are
@@ -3172,10 +3167,10 @@ pub fn wscript_mission_v18(c: &mut Cpu, this: u32) -> R<()> {
     let man = rd32(c, this + WP_MAN);
     gcall(c, MAN_DEACTIVATE_MISSION, [man, this])?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_RESET, [replay])?;
     let game = game_object(c);
-    let replay = rd32(c, game + GAME_REPLAY);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
     gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
     Ok(())
 }

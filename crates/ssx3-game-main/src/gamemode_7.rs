@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,10 +85,13 @@ const MEDALS: u32 = 0x0053_6730;
 
 /// The world -> game -> race chain offsets.
 const WORLD_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_RACE: u32 = 0x0c;
 /// Race fields: rider pointers, player pointers and (in the finish handler) the human rider's
 /// medal-table offset stored on the old stack at `sp+0`.
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
+#[cfg(test)]
 const RACE_PLAYER0: u32 = 0x40;
 /// A player object's rider pointer.
 const PLAYER_RIDER: u32 = 0x18;
@@ -194,6 +198,20 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 // --- GMHandler7_OnRiderFinished (0x0023c2d8). --------------------------------------------------
 
+/// `Ai.riders[idx_off / 4]` (`idx_off` is the `idx << 2` the old body added to the table's
+/// address); an index past the table is a state the game never reaches.
+fn race_rider(c: &mut Cpu, race: u32, idx_off: u32) -> u32 {
+    let index = (idx_off >> 2) as usize;
+    match c.read_object::<Ai, _>(race, |a| a.riders.get(index).copied()) {
+        Some(v) => v,
+        None => {
+            let pc = c.pc;
+            c.fatal(pc, "game mode handler: AI rider index past its table");
+            0
+        }
+    }
+}
+
 /// `void GMHandler7_OnRiderFinished(game, idx)` (0x23c2d8): rider `idx` finished. The old body
 /// copies the rider's 0xac-byte results block (`metrix + 0xfc`) to its stack first, but only its
 /// time word at `+0x9c` is read (snapshotted here before the calls). A DNF clears the standing,
@@ -205,8 +223,8 @@ pub fn gm_handler7_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
     let idx_off = (idx_full as u32).wrapping_shl(2);
     let world = rd32(c, gp_at(c, GP_WORLD));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let rider = race_rider(c, race, idx_off);
     let metrix = rd32(c, rider.wrapping_add(RIDER_METRIX));
     let st_time = rd32(c, metrix.wrapping_add(STATS_TIME));
 
@@ -214,8 +232,8 @@ pub fn gm_handler7_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
     let race_iface = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
     let world = rd32(c, gp_at(c, GP_WORLD));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
-    let rider = rd32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let rider = race_rider(c, race, idx_off);
     let dnf = rd32(c, rider.wrapping_add(RIDER_DID_NOT_FINISH));
     if dnf != 0 {
         let gm = gm_ptr(c);
@@ -223,8 +241,8 @@ pub fn gm_handler7_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         c.sw(gm.wrapping_add(GM_ROUND), 1);
         let world = rd32(c, gp_at(c, GP_WORLD));
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let race = rd32(c, game.wrapping_add(GAME_RACE));
-        let rider = rd32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+        let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let rider = race_rider(c, race, idx_off);
         c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
         c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
     } else {
@@ -254,8 +272,8 @@ pub fn gm_handler7_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
             let tier1 = sx((g1 as u32).wrapping_mul(100));
             let world = rd32(c, gp_at(c, GP_WORLD));
             let game = rd32(c, world.wrapping_add(WORLD_GAME));
-            let race = rd32(c, game.wrapping_add(GAME_RACE));
-            let rider = rd32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+            let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+            let rider = race_rider(c, race, idx_off);
             c.sw(rider.wrapping_add(RIDER_FLAG_100), 1);
             c.sw(STANDINGS.wrapping_add(idx_off), sx(st_time) as u64);
             let gm = gm_ptr(c);
@@ -466,15 +484,15 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let f0 = rd32(c, gm.wrapping_add(GM_MODE));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let heat_prev = sx(f0.wrapping_sub(1));
-    let race = rd32(c, game.wrapping_add(GAME_RACE));
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let active1 = call_full(c, RACE_ACTIVE, [sx(race), 0, 0, 0, 0, 0, 0, 0])?;
     let store = if active1 == 0 {
         true
     } else {
         let world = rd32(c, gp_at(c, GP_WORLD));
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let race = rd32(c, game.wrapping_add(GAME_RACE));
-        let rider = rd32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+        let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let rider = race_rider(c, race, idx_off);
         let obj = rider.wrapping_add(RIDER_OBJECT);
         let vt = rd32(c, obj);
         call_virtual(c, vt, RIDER_VT_FINISH_9, obj, &[])? == 0
@@ -483,12 +501,9 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         let world = rd32(c, gp_at(c, GP_WORLD));
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
         let race_saved = race;
-        let saved_rider = rd32(
-            c,
-            race_saved.wrapping_add(RACE_RIDERS).wrapping_add(idx_off),
-        );
-        let race_now = rd32(c, game.wrapping_add(GAME_RACE));
-        let fresh_rider = rd32(c, race_now.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+        let saved_rider = race_rider(c, race_saved, idx_off);
+        let race_now = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let fresh_rider = race_rider(c, race_now, idx_off);
         let dnf = rd32(c, fresh_rider.wrapping_add(RIDER_DID_NOT_FINISH));
         let finish_tick = rd32(c, saved_rider.wrapping_add(RIDER_FINISH_TICK));
         let slot = this
@@ -510,8 +525,8 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     }
     let world = rd32(c, gp_at(c, GP_WORLD));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race_now = rd32(c, game.wrapping_add(GAME_RACE));
-    let rider = rd32(c, race_now.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+    let race_now = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let rider = race_rider(c, race_now, idx_off);
     let obj = rider.wrapping_add(RIDER_OBJECT);
     let vt = rd32(c, obj);
     let human_off = (human_full as u32).wrapping_shl(2);
@@ -526,10 +541,9 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         let mut heat_off = (heat_prev as u32).wrapping_mul(HANDLER_ROW);
         let tbl_base = this.wrapping_add(HANDLER_TABLE);
         let mut tbl_ptr = tbl_base.wrapping_add(heat_off);
-        let mut rider_ptr = race.wrapping_add(RACE_RIDERS);
         let mut standings_ptr = STANDINGS;
         loop {
-            let rider = rd32(c, rider_ptr);
+            let rider = race_rider(c, race, (i as u32) << 2);
             let timer = FpuF32(rd32(c, rider.wrapping_add(RIDER_FINISH_TIMER)));
             if !FpuF32::ZERO.le(timer) {
                 let estimate = call_full(c, RIDER_ESTIMATE, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
@@ -541,7 +555,6 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
             i = sx((i as u32).wrapping_add(1));
             heat_off = heat_off.wrapping_add(4);
             tbl_ptr = tbl_ptr.wrapping_add(4);
-            rider_ptr = rider_ptr.wrapping_add(4);
             standings_ptr = standings_ptr.wrapping_add(4);
             let limit = sx(rd32(c, gm.wrapping_add(GM_COUNT)).wrapping_add(1));
             let more = (i as i64) < (limit as i64);
@@ -565,8 +578,8 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         let world = rd32(c, gp_at(c, GP_WORLD));
         c.sw(gm.wrapping_add(GM_ROUND), sx(f0.wrapping_add(1)) as u64);
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let race_now = rd32(c, game.wrapping_add(GAME_RACE));
-        let rider = rd32(c, race_now.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+        let race_now = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let rider = race_rider(c, race_now, idx_off);
         c.sw(rider.wrapping_add(RIDER_FLAG_100), 1);
         let f0 = rd32(c, gm.wrapping_add(GM_MODE));
         if f0 == 3 {
@@ -604,8 +617,8 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         c.sw(this.wrapping_add(HANDLER_FC), 1);
         c.sw(this.wrapping_add(HANDLER_F8), 1);
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let race_now = rd32(c, game.wrapping_add(GAME_RACE));
-        let rider = rd32(c, race_now.wrapping_add(RACE_RIDERS).wrapping_add(idx_off));
+        let race_now = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let rider = race_rider(c, race_now, idx_off);
         c.sw(rider.wrapping_add(RIDER_FLAG_100), 0);
         if c.lb(QUICK_RACE) as i64 == 0 {
             let f0 = rd32(c, gm.wrapping_add(GM_MODE));
@@ -632,8 +645,8 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     };
     let world = rd32(c, gp_at(c, GP_WORLD));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let race_now = rd32(c, game.wrapping_add(GAME_RACE));
-    let player0 = rd32(c, race_now.wrapping_add(RACE_PLAYER0));
+    let race_now = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let player0 = c.read_object::<Ai, _>(race_now, |a| a.players[0]);
     let rider0 = rd32(c, player0.wrapping_add(PLAYER_RIDER));
     c.sw(rider0.wrapping_add(RIDER_BOOST), bits as u64);
     Ok(())

@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,8 +98,11 @@ const GP: u32 = 0x004a_30f0;
 /// manager at `+0x84`; the AI's focus manager at `+0xa4`.
 const SSX_APP: u32 = GP - 0x848;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
+#[cfg(test)]
 const GAME_VIEWS: u32 = 0x84;
+#[cfg(test)]
 const AI_FOCUS: u32 = 0xa4;
 /// Where the AI's vtable pointer is, and the game's (at `+0x0`).
 const AI_VTABLE: u32 = 0xcc;
@@ -213,7 +217,7 @@ fn game(c: &mut Cpu) -> u32 {
 /// `SSXApp->Game->AI`.
 fn game_ai(c: &mut Cpu) -> u32 {
     let g = game(c);
-    rd32(c, g.wrapping_add(GAME_AI))
+    c.read_object::<GameModule, _>(g, |g| g.ai)
 }
 
 /// The instance a handle (`id`: low byte the set, the rest the index) names, or 0: two table
@@ -610,11 +614,10 @@ pub fn world_state_read(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     let be = gcall(c, BE_GET, NO_ARGS)?;
     gcall(c, BE_READ_REPLAY_FRAME, [be, stream])?;
     let g = game(c);
+    c.release_object(g);
     gvcall(c, g, 0, VT_GAME_READ_REPLAY_FRAME, &[stream])?;
-    let ai = {
-        let g = game(c);
-        rd32(c, g.wrapping_add(GAME_AI))
-    };
+    let ai = game_ai(c);
+    c.release_object(ai);
     gvcall(c, ai, AI_VTABLE, VT_AI_READ_REPLAY_FRAME, &[stream])?;
     gcall(c, AVALANCHE_READ_REPLAY_FRAME, [stream])?;
     for (read, global) in [
@@ -630,15 +633,16 @@ pub fn world_state_read(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     gcall(c, WORLD_STATE_READ_DEAD_OBJECTS, [this, stream])?;
     let focus = {
         let ai = game_ai(c);
-        rd32(c, ai.wrapping_add(AI_FOCUS))
+        c.read_object::<Ai, _>(ai, |a| a.focus_man)
     };
     gcall(c, FOCUS_READ_REPLAY_FRAME, [focus, stream])?;
     gcall(c, WORLD_STATE_NOTIFY_OBJECTS_RESTORED, [this, 1])?;
     let ai = game_ai(c);
+    c.release_object(ai);
     gcall(c, AI_UPDATE_OVERLAP_LIST, [ai])?;
     let views = {
         let g = game(c);
-        rd32(c, g.wrapping_add(GAME_VIEWS))
+        c.read_object::<GameModule, _>(g, |g| g.view_man)
     };
     gcall(c, GAME_VIEW_UPDATE_ALL, [views])?;
     Ok(())

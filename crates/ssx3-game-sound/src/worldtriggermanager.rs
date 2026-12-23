@@ -9,10 +9,12 @@
 //! Calls to every other function stay calls by address (`call_words64`) so the call logs match
 //! the generated bodies, including the same-unit calls.
 //!
-//! `WorldTrigger_IsType5` and `WorldTriggerManager_AnyTriggerFlagged` are held out of `TYPED`:
-//! both lend private stack scratch to a legacy callee which writes out-records into it and then
-//! read those records back in typed code (`WorldTriggerManager_GetTriggerInfo`'s `int* type` and
-//! `cWorldSound_GetTriggerIds`'s four-id vector).
+//! `WorldTrigger_IsType5` and `WorldTriggerManager_AnyTriggerFlagged` read the out-records of
+//! `WorldTriggerManager_GetTriggerInfo` (`int* type`) and `cWorldSound_GetTriggerIds` (four ids)
+//! through owned-result cores (`trigger_to_patch_value`, `world_sound_trigger_ids_value`): the
+//! records are Rust values, not private guest-stack scratch. A trigger type that leaves the
+//! `bank` word unwritten (unknown type with `check` set) reads as 0 ("not type 5"); the old body
+//! read stale stack there.
 //!
 //! Floats: `WorldTriggerManager_AddTrigger` only snapshots the raw bits of `f12` (the radius) and
 //! `WorldTriggerManager_CheckCrossing` compares the virtual callee's `f0` with the threshold at
@@ -36,6 +38,8 @@ type R<T> = Result<T, Unwound>;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
+const AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
+const WORLD_TRIGGER_MANAGER_IS_FLAG4: u32 = 0x002b_67d8;
 const AUDIO_RAND: u32 = 0x002a_df60;
 const AUDIO_SYSTEM_PA_SAY: u32 = 0x002a_34d0;
 const STRCMP: u32 = 0x0041_65a8;
@@ -598,6 +602,170 @@ pub fn world_trigger_manager_get_special_trigger_info(
         [mgr, trigger, bank_out, patch_out, 0, 0, 0, 0],
     )?;
     call_words64(c, AUDIO_SYSTEM_PA_SAY, [app, 0, 1, viewport, 0, 0, 0, 0])
+}
+
+/// Owned result of `WorldTriggerManager_GetTriggerInfo`/`GetSpecialTriggerInfo`: the three
+/// out-words and the answer. `None` means the callee leaves that word untouched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriggerPatch {
+    /// The callee's full `v0`.
+    pub found: u64,
+    pub bank: Option<u32>,
+    pub patch: Option<u32>,
+    /// The "no audio" word; the callee always clears it first.
+    pub no_audio: u32,
+}
+
+/// The owned-result core of `WorldTriggerManager_GetTriggerInfo` (0x002b63d0) for typed callers
+/// whose out-record is a Rust value: the same table reads and the same guest calls as
+/// `world_trigger_manager_trigger_to_patch`, with the three out-words returned instead of
+/// stored. `idx` and `check` are whole 64-bit register values, `viewport` the `t1` lane that
+/// only the PA announcement uses.
+pub fn trigger_to_patch_value(
+    c: &mut Cpu,
+    mgr: u32,
+    idx: u64,
+    viewport: u64,
+    check: u64,
+) -> R<TriggerPatch> {
+    let count = c.lw(mgr.wrapping_add(WTM_NUM_TRIGGERS));
+    if !((idx as i64) < (count as i64)) {
+        return Ok(TriggerPatch {
+            found: 0,
+            bank: Some(0),
+            patch: Some(0),
+            no_audio: 0,
+        });
+    }
+    let table = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+    let s2 = (idx as u32).wrapping_shl(3);
+    let entry = s2.wrapping_add(table as u32);
+    let typ = c.lw(entry.wrapping_add(TTP_TYPE));
+    let done = |found: u64, bank: u32, patch: u32| TriggerPatch {
+        found,
+        bank: Some(bank),
+        patch: Some(patch),
+        no_audio: 0,
+    };
+    if typ == TRIGGER_TYPE_SWAP as u64 {
+        return Ok(done(1, typ as u32, 0));
+    }
+    if typ == TRIGGER_TYPE_BANKED as u64 {
+        let obj = c.lw(entry.wrapping_add(TTP_DATA)) as u32;
+        let bank = c.lw(obj.wrapping_add(RANDOM_BANK));
+        let table2 = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+        let entry2 = s2.wrapping_add(table2 as u32);
+        let obj2 = c.lw(entry2.wrapping_add(TTP_DATA)) as u32;
+        let patch = c.lw(obj2.wrapping_add(RANDOM_PATCH0));
+        return Ok(done(1, bank as u32, patch as u32));
+    }
+    if typ == TRIGGER_TYPE_RANDOM as u64 {
+        let obj = c.lw(entry.wrapping_add(TTP_DATA)) as u32;
+        let bank = c.lw(obj.wrapping_add(RANDOM_BANK)) as u32;
+        let app = call_words64(
+            c,
+            AUDIO_SYSTEM_GET_INSTANCE,
+            [sx(entry) as u64, 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        let v1 = c.lw((app as u32).wrapping_add(0x118));
+        let v0 = c.lw(v1 as u32);
+        let rand_obj = c.lw((v0 as u32).wrapping_add(0x1d8));
+        let rnd = call_words64(c, AUDIO_RAND, [rand_obj, 0, 0, 0, 0, 0, 0, 0])?;
+        let table3 = c.lw(mgr.wrapping_add(WTM_TRIGGER_TABLE));
+        let entry3 = s2.wrapping_add(table3 as u32);
+        let obj3 = c.lw(entry3.wrapping_add(TTP_DATA)) as u32;
+        let weight0 = c.lw(obj3.wrapping_add(RANDOM_WEIGHT0));
+        let weight3 = c.lw(obj3.wrapping_add(RANDOM_TOTAL_WEIGHT));
+        let rand15 = rnd & 0x7fff;
+        let prod = (rand15 as i32).wrapping_mul(weight3 as i32) as u32;
+        let q = (prod / 0x7fff) as i32 as i64;
+        let pick = if q < weight0 as i64 {
+            RANDOM_PATCH0
+        } else {
+            let weight1 = c.lw(obj3.wrapping_add(RANDOM_WEIGHT1));
+            let sum1 = sx((weight1 as u32).wrapping_add(weight0 as u32));
+            if q < sum1 as i64 {
+                RANDOM_PATCH1
+            } else {
+                let weight2 = c.lw(obj3.wrapping_add(RANDOM_WEIGHT2));
+                let sum2a = sx((weight2 as u32).wrapping_add(weight1 as u32));
+                let sum2 = sx((sum2a as u32).wrapping_add(weight0 as u32));
+                if q < sum2 as i64 {
+                    RANDOM_PATCH2
+                } else {
+                    RANDOM_PATCH3
+                }
+            }
+        };
+        let patch = c.lw(obj3.wrapping_add(pick));
+        return Ok(done(1, bank, patch as u32));
+    }
+    if check != 0 {
+        return Ok(TriggerPatch {
+            found: 1,
+            bank: None,
+            patch: None,
+            no_audio: 0,
+        });
+    }
+    special_trigger_info_value(c, mgr as u64, idx, viewport)
+}
+
+/// The owned-result core of `WorldTriggerManager_GetSpecialTriggerInfo` (0x002b6550): all three
+/// words are cleared; trigger 0x4d (the PA announcement) sets `no_audio` and asks the PA to
+/// speak. The leaf `GetInstance` call takes no argument, so none of the old out-pointer residue
+/// is passed.
+pub fn special_trigger_info_value(
+    c: &mut Cpu,
+    mgr: u64,
+    trigger: u64,
+    viewport: u64,
+) -> R<TriggerPatch> {
+    let _ = mgr;
+    if trigger != AUDIO_TRIGGER_PA {
+        return Ok(TriggerPatch {
+            found: 0,
+            bank: Some(0),
+            patch: Some(0),
+            no_audio: 0,
+        });
+    }
+    let app = call_words64(c, AUDIO_SYSTEM_GET_INSTANCE, [0; 8])?;
+    let found = call_words64(c, AUDIO_SYSTEM_PA_SAY, [app, 0, 1, viewport, 0, 0, 0, 0])?;
+    Ok(TriggerPatch {
+        found,
+        bank: Some(0),
+        patch: Some(0),
+        no_audio: 1,
+    })
+}
+
+/// `int WorldTrigger_IsType5(int index)` (0x002b5838): whether the trigger's bank word, as
+/// `GetTriggerInfo` resolves it (check set, so no special lookup), is 5. The `a0` the old body
+/// overwrites with the manager is not an input.
+pub fn world_trigger_is_type5(c: &mut Cpu, idx: u64) -> R<u32> {
+    let mgr = c.lw(gp(c, 0x21e4)) as u32;
+    let info = trigger_to_patch_value(c, mgr, idx, 0, 1)?;
+    Ok((info.bank.unwrap_or(0) == 5) as u32)
+}
+
+/// `WorldTriggerManager_AnyTriggerFlagged(this, obj)` (0x002b6740): whether any of the first
+/// four trigger ids of the world sound `obj` has flag 4 set (`IsTriggerFlag4`, stopping at the
+/// first). The four ids are a Rust value (`world_sound_trigger_ids_value`).
+pub fn world_trigger_manager_any_trigger_flagged(c: &mut Cpu, this: u32, obj: u32) -> R<u32> {
+    call_words64(c, AUDIO_SYSTEM_GET_GAME_MODULE, [0; 8])?;
+    let ids = crate::worldtriggermanager_4::world_sound_trigger_ids_value(c, obj);
+    for id in ids {
+        let flagged = call_words64(
+            c,
+            WORLD_TRIGGER_MANAGER_IS_FLAG4,
+            [sx(this) as u64, sx(id) as u64, 0, 0, 0, 0, 0, 0],
+        )?;
+        if flagged != 0 {
+            return Ok(1);
+        }
+    }
+    Ok(0)
 }
 
 /// `int WorldTriggerManager_SwapTriggerPlaying(this, other)` (0x002b6630): count active trigger
@@ -1174,6 +1342,18 @@ fn a_c_world_sound_remove_emitter(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+fn a_world_trigger_is_type5(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_trigger_is_type5(c, arg64(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_world_trigger_manager_any_trigger_flagged(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_trigger_manager_any_trigger_flagged(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002b_4b70,
@@ -1194,6 +1374,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002b_5818,
         a_world_trigger_get_info,
         "WorldTrigger_GetInfo",
+    ),
+    (
+        0x002b_5838,
+        a_world_trigger_is_type5,
+        "WorldTrigger_IsType5",
     ),
     (
         0x002b_5878,
@@ -1254,6 +1439,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002b_67d8,
         a_world_trigger_manager_is_trigger_flag4,
         "WorldTriggerManager_IsTriggerFlag4",
+    ),
+    (
+        0x002b_6740,
+        a_world_trigger_manager_any_trigger_flagged,
+        "WorldTriggerManager_AnyTriggerFlagged",
     ),
     (
         0x002b_6808,
@@ -2978,6 +3168,344 @@ mod tests {
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = p_inst;
             },
+        );
+    }
+
+    // --- n45: the owned-result cores (`trigger_to_patch_value`, `world_trigger_is_type5`,
+    // `world_trigger_manager_any_trigger_flagged`). They run against the real generated callees
+    // (`GetTriggerInfo`, `GetSpecialTriggerInfo`, `GetTriggerIds`), of which only the leaf calls
+    // the typed side also makes (`GetInstance`, `AudioRand`, `PA_Say`, `IsTriggerFlag4`,
+    // `GetGameModule`) are faked, under a gate of their own so that the fakes above (which
+    // answer `GetTriggerInfo` itself) stay out of these tests. ---------------------------------
+
+    const CGATE: u32 = DATA + 0x3b00;
+    const CMAGIC: u32 = 0x5e45_0b01;
+    const CX: u32 = DATA + 0x5_0000;
+    const C_APP: u32 = CX + 0x100;
+    const C_RAND: u32 = CX + 0x108;
+    const C_PASAY: u32 = CX + 0x110;
+    const C_GAME: u32 = CX + 0x118;
+    const C_FLAGS: u32 = CX + 0x120;
+    const CRES: u32 = CX + 0x180;
+    const C_MGR: u32 = CX + 0x1000;
+    const C_TABLE: u32 = CX + 0x2000;
+    const C_OBJ_A: u32 = CX + 0x3000;
+    const C_OBJ_B: u32 = CX + 0x3100;
+    const C_APP_OBJ: u32 = CX + 0x5000;
+    const C_P1: u32 = CX + 0x5100;
+    const C_P2: u32 = CX + 0x5200;
+    const C_RAND_OBJ: u32 = CX + 0x5300;
+    const C_OUT: u32 = CX + 0x6000;
+    const C_WSOUND: u32 = CX + 0x7000;
+    const C_TDATA: u32 = CX + 0x7100;
+    const C_HDR: u32 = CX + 0x7200;
+
+    macro_rules! core_fake {
+        ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
+            fn $name($c: &mut Cpu) {
+                if $c.bus.read32(CGATE) != CMAGIC {
+                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                }
+                let v: u64 = $body;
+                $c.g[V0][0] = v;
+                $c.pc = $c.g[RA][0] as u32;
+            }
+        };
+    }
+
+    core_fake!(core_fake_get_instance, s07, f_0028b180__generated, |c| c
+        .bus
+        .read64(C_APP));
+    core_fake!(core_fake_game_module, s07, f_0028b1c8__generated, |c| c
+        .bus
+        .read64(C_GAME));
+    core_fake!(core_fake_rand, s08, f_002adf60__generated, |c| c
+        .bus
+        .read64(C_RAND));
+    core_fake!(core_fake_pasay, s08, f_002a34d0__generated, |c| c
+        .bus
+        .read64(C_PASAY));
+    core_fake!(core_fake_flag4, s08, f_002b67d8__generated, |c| {
+        let id = c.g[A1][0] as u32;
+        c.bus.read64(C_FLAGS + 8 * (id % 8))
+    });
+
+    fn core_arm(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            arm_slot!(s07, OVERRIDE_0028B180, core_fake_get_instance);
+            arm_slot!(s07, OVERRIDE_0028B1C8, core_fake_game_module);
+            arm_slot!(s08, OVERRIDE_002ADF60, core_fake_rand);
+            arm_slot!(s08, OVERRIDE_002A34D0, core_fake_pasay);
+            arm_slot!(s08, OVERRIDE_002B67D8, core_fake_flag4);
+        });
+        c.bus.write32(CGATE, CMAGIC);
+    }
+
+    /// The typed side drops the legacy entries the old body runs for real (the compared argument
+    /// lanes stop at the typed side's last nonzero one, so the old special lookup's out-pointer
+    /// residue in `GetInstance`'s `a2`/`a3` does not count).
+    fn core_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x002b_63d0 | 0x002b_6550 | 0x002b_8190 => fakes::Map::Drop(0),
+            // Leaf callees that take no float: the old body's `f12`/`f13` residue is not an input.
+            0x0028_b180 | 0x0028_b1c8 | 0x002a_34d0 | 0x002a_df60 | 0x002b_67d8 => {
+                fakes::Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0])
+            }
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    fn core_machine(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
+        let r = fakes::machine(c, seed, salt, 0);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        core_arm(c);
+        // Words the old body reads but never writes (its frame) and the typed side has no frame
+        // for: zero them on both sides.
+        for a in (crate::difftest::SP - 0x400..crate::difftest::SP).step_by(4) {
+            c.bus.write32(a, 0);
+        }
+        c.bus.write64(CRES, 0);
+        r
+    }
+
+    /// A manager whose table holds, by index: 0 banked with bank 5, 1 banked with another bank,
+    /// 2 swap, 3 random with bank 5, 4 unknown type, 5 unknown type 0; `NUM_TRIGGERS` = 6 (the
+    /// PA trigger 0x4d lies beyond the table).
+    fn core_manager(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        fill_random(c, r, C_MGR, 0x344);
+        fill_random(c, r, C_TABLE, 0x60);
+        fill_random(c, r, C_OBJ_A, 0x80);
+        fill_random(c, r, C_OBJ_B, 0x80);
+        put32(c, GAME_GP + 0x21e4, C_MGR);
+        put32(c, C_MGR + WTM_TRIGGER_TABLE, C_TABLE);
+        put32(c, C_MGR + WTM_NUM_TRIGGERS, 6);
+        let other_bank = (r.next_u32() & !7) | 8;
+        put32(c, C_TABLE + TTP_TYPE, 1);
+        put32(c, C_TABLE + TTP_DATA, C_OBJ_A);
+        put32(
+            c,
+            C_OBJ_A + RANDOM_BANK,
+            if seed % 2 == 0 { 5 } else { 0x8000_0005 },
+        );
+        put32(c, C_TABLE + 8 + TTP_TYPE, 1);
+        put32(c, C_TABLE + 8 + TTP_DATA, C_OBJ_B);
+        put32(c, C_OBJ_B + RANDOM_BANK, other_bank);
+        put32(c, C_TABLE + 16 + TTP_TYPE, 3);
+        put32(c, C_TABLE + 16 + TTP_DATA, C_OBJ_A);
+        put32(c, C_TABLE + 24 + TTP_TYPE, 2);
+        put32(c, C_TABLE + 24 + TTP_DATA, C_OBJ_A);
+        put32(c, C_TABLE + 32 + TTP_TYPE, 4);
+        put32(c, C_TABLE + 32 + TTP_DATA, C_OBJ_B);
+        put32(c, C_TABLE + 40 + TTP_TYPE, 0);
+        put32(c, C_TABLE + 40 + TTP_DATA, C_OBJ_B);
+        // The random trigger's weights: buckets of 100, total weight 0x7fff.
+        put32(c, C_OBJ_A + RANDOM_WEIGHT0, 100);
+        put32(c, C_OBJ_A + RANDOM_WEIGHT1, 100);
+        put32(c, C_OBJ_A + RANDOM_WEIGHT2, 100);
+        put32(c, C_OBJ_A + RANDOM_TOTAL_WEIGHT, 0x7fff);
+        put32(c, C_APP_OBJ + 0x118, C_P1);
+        put32(c, C_P1, C_P2);
+        put32(c, C_P2 + 0x1d8, C_RAND_OBJ);
+        put64(
+            c,
+            C_APP,
+            sx(C_APP_OBJ) as u64 | ((r.next_u32() as u64) << 32),
+        );
+        let pick = [50u32, 150, 250, 500][seed as usize % 4];
+        put64(c, C_RAND, pick as u64 | ((r.next_u32() as u64) << 32));
+        put64(c, C_PASAY, rand64(r));
+    }
+
+    fn old_is_type5(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b5838__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(CRES, v);
+    }
+
+    fn new_is_type5(c: &mut Cpu) {
+        a_world_trigger_is_type5(c);
+        let v = c.g[V0][0];
+        c.bus.write64(CRES, v);
+    }
+
+    // Branches: banked trigger with bank 5 (also with the high bit of the bank word set, which
+    // is not 5), banked with another bank, swap (bank 3), random (all four weight buckets) with
+    // bank 5, unknown types with `check` set (bank left unwritten: 0), index past the table and
+    // an index whose high word makes the 64-bit compare fail.
+    #[test]
+    fn world_trigger_is_type5_boundary() {
+        fakes::boundary_mapped(
+            old_is_type5,
+            new_is_type5,
+            120,
+            &|c, seed| {
+                let mut r = core_machine(c, seed, 0x2b5838);
+                core_manager(c, &mut r, seed);
+                let idx: u64 = match seed % 9 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 | 4 => 3,
+                    5 => 4,
+                    6 => 5,
+                    7 => 9,
+                    _ => 3 | (1u64 << 32),
+                };
+                raw_args(c, &[rand64(&mut r), idx, rand64(&mut r), rand64(&mut r)]);
+            },
+            core_map,
+            &[],
+        );
+    }
+
+    fn old_trigger_to_patch_value(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b63d0__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(CRES, v);
+    }
+
+    /// The test adapter of the core: stores its answer into the out-words as the pointer form does.
+    fn new_trigger_to_patch_value(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let (bank_p, patch_p, noaudio_p) = (arg(c, 2), arg(c, 3), arg(c, 4));
+        let r = trigger_to_patch_value(c, arg(c, 0), arg64(c, 1), arg64(c, 5), arg64(c, 6));
+        if let Ok(p) = r {
+            wr32(c, noaudio_p, p.no_audio);
+            if let Some(b) = p.bank {
+                wr32(c, bank_p, b);
+            }
+            if let Some(v) = p.patch {
+                wr32(c, patch_p, v);
+            }
+            c.g[V0][0] = p.found;
+            c.bus.write64(CRES, p.found);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    }
+
+    // Branches: every table entry of `core_manager` with `check` set and clear (unknown types
+    // fall to the special lookup, which answers 0), the PA trigger 0x4d with a table that
+    // reaches it (noaudio set, `GetInstance` and `PA_Say` called), out of range, and the high
+    // word of `idx` and `check`.
+    #[test]
+    fn trigger_to_patch_value_boundary() {
+        fakes::boundary_mapped(
+            old_trigger_to_patch_value,
+            new_trigger_to_patch_value,
+            180,
+            &|c, seed| {
+                let mut r = core_machine(c, seed, 0x2b63d0);
+                core_manager(c, &mut r, seed);
+                fill_random(c, &mut r, C_OUT, 0x20);
+                let idx: u64 = match seed % 11 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 | 4 => 3,
+                    5 | 6 => 4,
+                    7 => 5,
+                    8 => 9,
+                    9 => 0x4d,
+                    _ => 4 | (1u64 << 32),
+                };
+                if idx == 0x4d {
+                    // Make the table reach the PA trigger: an unknown type at that slot.
+                    put32(c, C_MGR + WTM_NUM_TRIGGERS, 0x50);
+                    let entry = C_TABLE + 0x4d * 8;
+                    put32(c, entry + TTP_TYPE, 7);
+                    put32(c, entry + TTP_DATA, C_OBJ_B);
+                }
+                let check: u64 = match seed % 3 {
+                    0 => 0,
+                    1 => 1,
+                    _ => 0xffff_ffff_0000_0000 | (seed as u64 & 1) << 32,
+                };
+                raw_args(
+                    c,
+                    &[
+                        sx(C_MGR) as u64,
+                        idx,
+                        sx(C_OUT) as u64,
+                        sx(C_OUT + 4) as u64,
+                        sx(C_OUT + 8) as u64,
+                        rand64(&mut r),
+                        check,
+                        rand64(&mut r),
+                    ],
+                );
+            },
+            core_map,
+            &[],
+        );
+    }
+
+    fn old_any_trigger_flagged(c: &mut Cpu) {
+        ssx3_ee::s08::f_002b6740__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(CRES, v);
+    }
+
+    fn new_any_trigger_flagged(c: &mut Cpu) {
+        a_world_trigger_manager_any_trigger_flagged(c);
+        let v = c.g[V0][0];
+        c.bus.write64(CRES, v);
+    }
+
+    // Branches: 0..6 trigger records of every type (strides 0x1c/0x30/0x30/0x18, an unknown
+    // type of stride 0), and for each id count the first/second/third/fourth id flagged, none
+    // flagged, a nonzero answer with a zero low word, and ids with the high bit set.
+    #[test]
+    fn world_trigger_manager_any_trigger_flagged_boundary() {
+        fakes::boundary_mapped(
+            old_any_trigger_flagged,
+            new_any_trigger_flagged,
+            200,
+            &|c, seed| {
+                let mut r = core_machine(c, seed, 0x2b6740);
+                fill_random(c, &mut r, C_WSOUND, 0x100);
+                fill_random(c, &mut r, C_TDATA, 0x40);
+                fill_random(c, &mut r, C_HDR, 0x400);
+                put32(c, C_WSOUND + 0x8c, C_TDATA);
+                put32(c, C_TDATA + 0x10, C_HDR);
+                let count = (seed % 7) as u32;
+                let offset = seed / 7 % 3;
+                put32(c, C_HDR, offset);
+                put32(c, C_HDR + 4, count);
+                let mut at = C_HDR + 8 + 4 * offset;
+                for i in 0..count {
+                    let ty = if seed % 13 == 12 && i == 1 {
+                        7
+                    } else {
+                        (seed + i) % 4
+                    };
+                    put32(c, at, ty);
+                    // Ids: distinct residues mod 8, some with the high bit set.
+                    let id = (i + 1) | if (seed + i) % 3 == 0 { 0x8000_0000 } else { 0 };
+                    put32(c, at + 4, id);
+                    at += [0x1c_u32, 0x30, 0x30, 0x18]
+                        .get(ty as usize)
+                        .copied()
+                        .unwrap_or(0);
+                }
+                // Flag answers per id residue: which of 1..4 is flagged.
+                let flagged = seed / 3 % 6; // 0..3: that residue flagged; 4: none; 5: odd answer
+                for k in 0..8u32 {
+                    let v: u64 = if flagged < 4 && k == flagged + 1 {
+                        1 | ((r.next_u32() as u64) << 32)
+                    } else if flagged == 5 && k == 2 {
+                        (r.next_u32() as u64 | 1) << 32
+                    } else {
+                        0
+                    };
+                    put64(c, C_FLAGS + 8 * k, v);
+                }
+                put64(c, C_GAME, sx(CX + 0x200) as u64);
+                raw_args(c, &[sx(C_MGR) as u64, sx(C_WSOUND) as u64]);
+            },
+            core_map,
+            &[],
         );
     }
 }

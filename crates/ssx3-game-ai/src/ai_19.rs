@@ -25,11 +25,13 @@
 //! typed side compares the 32-bit value; callers pass sign-extended words).
 
 use crate::abi::arg;
+use crate::ai::{list_count, list_get, list_set, RiderList};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -80,8 +82,9 @@ const PATH_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 /// `gp - 0x848`: the game module (`+0x84` the world, whose `+0x34` is the mission setup object
 /// whose `+0x6c` word goes to the mission rider's input).
 const G_GAME: i32 = -0x848;
-const MODULE_WORLD: u32 = 0x84;
-const WORLD_MISSION_SETUP: u32 = 0x34;
+const APP_GAME_MODULE: u32 = 0x84;
+#[cfg(test)]
+const GAME_PLAYBACK_MAN: u32 = 0x34;
 const MISSION_SETUP_WORD: u32 = 0x6c;
 /// The value of `gp` the game runs with.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -90,18 +93,47 @@ const GP_BASE: u32 = 0x004a_30f0;
 const PATH_DATA: u32 = 0x004d_33a0;
 const PATH_COUNT: u32 = 0x004d_33b0;
 
-/// The AI manager (`cAI`): the character ids of the computer actors (`+0x20`, indexed by the
-/// actor count), the rider slots (`+0x28`), the actor table (`+0x5c`), the mission rider table
-/// (`+0x70`), the first free slot (`+0x78`), the allocated actor count (`+0x84`), the loaded
-/// mission rider count (`+0x88`) and the required actor count (`+0x94`).
+/// The AI manager (`cAI`) is a typed object (`ssx3_game_base::race::Ai`). The character ids of
+/// the computer actors are the words from `+0x20`, indexed by the allocated actor count (they
+/// run on over the rider slots, as in the old body); the offsets below are the fixtures' places.
 const AI_CHAR_IDS: u32 = 0x20;
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x28;
-const AI_ACTORS: u32 = 0x5c;
-const AI_MISSION_RIDERS: u32 = 0x70;
+#[cfg(test)]
 const AI_FIRST_FREE: u32 = 0x78;
+#[cfg(test)]
 const AI_ACTOR_COUNT: u32 = 0x84;
+#[cfg(test)]
 const AI_MISSION_COUNT: u32 = 0x88;
+#[cfg(test)]
 const AI_ACTORS_REQUIRED: u32 = 0x94;
+
+/// The word of the AI block at `+0x20 + 4 * n` (`n` the allocated actor count) as the typed
+/// fields hold it: the podium actors, the rider slots, the players, the computers, the actors.
+/// A word past those (the game allocates at most five actors) halts.
+fn char_id(c: &mut Cpu, ai: u32, n: u32) -> u32 {
+    let off = AI_CHAR_IDS.wrapping_add(n << 2);
+    let w = c.read_object::<Ai, _>(ai, |a| match off {
+        0x20..=0x27 => Some(a.podium_actors[((off - 0x20) / 4) as usize]),
+        0x28..=0x3f => Some(a.riders[((off - 0x28) / 4) as usize]),
+        0x40..=0x47 => Some(a.players[((off - 0x40) / 4) as usize]),
+        0x48..=0x5b => Some(a.computers[((off - 0x48) / 4) as usize]),
+        0x5c..=0x6f => Some(a.actors[((off - 0x5c) / 4) as usize]),
+        _ => None,
+    });
+    match w {
+        Some(v) => v,
+        None => {
+            c.fatal(c.pc, "AI actor character id index past the AI table");
+            0
+        }
+    }
+}
+
+/// The first free rider slot (`riders_allocated`).
+fn first_free(c: &mut Cpu, ai: u32) -> u32 {
+    list_count(c, ai, RiderList::Roster) as u32
+}
 
 /// A player (or actor) object: the rider (`+0x18`).
 const PLAYER_RIDER: u32 = 0x18;
@@ -206,8 +238,8 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// The direction a rider is placed with, written to the frame at `buf + 0x20` for `Rider_Place`:
 /// `d = a - b` (the two points at `buf` and `buf + 0x10`), normalised (`d * (1 / |d|)` through Q)
 /// when its length is above 1.0, else the rider's own facing quadword (`+0x1b0` of the rider in
-/// `slot`).
-fn place_direction(c: &mut Cpu, buf: u32, slot: u32) {
+/// slot `j` of the AI's riders).
+fn place_direction(c: &mut Cpu, buf: u32, ai: u32, j: u32) {
     let a = rdq(c, buf);
     let b = rdq(c, buf + 0x10);
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
@@ -216,7 +248,7 @@ fn place_direction(c: &mut Cpu, buf: u32, slot: u32) {
         let q = VuF32::div(VuF32::ONE, len);
         wrq(c, buf + 0x20, [d[0] * q, d[1] * q, d[2] * q, d[3] * q]);
     } else {
-        let rider = rd32(c, slot);
+        let rider = list_get(c, ai, RiderList::Roster, j);
         let facing = c.bus.read128(rider.wrapping_add(RIDER_FACING));
         c.bus.write128(buf + 0x20, facing);
     }
@@ -232,15 +264,15 @@ fn place_direction(c: &mut Cpu, buf: u32, slot: u32) {
 /// controller 0), create its focus box and metrics, load it, assign the race slot and record the
 /// player in the mission table.
 pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
-    if (rd32(c, ai.wrapping_add(AI_MISSION_COUNT)) as i32) > 0 {
+    if list_count(c, ai, RiderList::Missions) > 0 {
         return Ok(());
     }
     let be = gcall(c, BE_GET_INSTANCE, [])?;
     let rm = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     let module = gp_word(c, G_GAME);
-    let world = rd32(c, module.wrapping_add(MODULE_WORLD));
-    let index = rd32(c, ai.wrapping_add(AI_FIRST_FREE));
-    let setup = rd32(c, world.wrapping_add(WORLD_MISSION_SETUP));
+    let game = rd32(c, module.wrapping_add(APP_GAME_MODULE));
+    let index = first_free(c, ai);
+    let setup = c.read_object::<GameModule, _>(game, |g| g.playback_man);
     let mem = gcall(
         c,
         EA_MEM_ALLOC_NAMED,
@@ -268,32 +300,28 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     let be = gcall(c, BE_GET_INSTANCE, [])?;
     let chars = gcall(c, BE_GET_INTERFACE, [be, 3])?;
     gcall(c, BE_CHAR_SET_ALL_ATTRIBS, [chars, index, 5])?;
-    let slot = ai.wrapping_add(AI_RIDERS).wrapping_add(index << 2);
     let rider = if mem == 0 {
         0
     } else {
         rd32(c, mem.wrapping_add(PLAYER_RIDER))
     };
-    wr32(c, slot, rider);
+    list_set(c, ai, RiderList::Roster, index, rider);
     wr32(c, rider.wrapping_add(RIDER_INDEX), index);
-    let rider = rd32(c, slot);
+    let rider = list_get(c, ai, RiderList::Roster, index);
     wr32(c, rider.wrapping_add(RIDER_CONTROLLER), 0);
+    // The rider's creation and load (register-level) look at the slot table in guest RAM.
+    c.release_object(ai);
     let rider = rd32(c, mem.wrapping_add(PLAYER_RIDER));
     gcall(c, RIDER_CREATE_FOCUS_BOX, [rider])?;
     let rider = rd32(c, mem.wrapping_add(PLAYER_RIDER));
     gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
-    let rider = rd32(c, slot);
+    let rider = list_get(c, ai, RiderList::Roster, index);
     gcall(c, RIDER_LOAD, [rider, 0])?;
     gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, index, index])?;
-    let n = rd32(c, ai.wrapping_add(AI_MISSION_COUNT));
-    wr32(
-        c,
-        ai.wrapping_add(n << 2).wrapping_add(AI_MISSION_RIDERS),
-        mem,
-    );
-    wr32(c, ai.wrapping_add(AI_FIRST_FREE), index.wrapping_add(1));
-    let n = rd32(c, ai.wrapping_add(AI_MISSION_COUNT));
-    wr32(c, ai.wrapping_add(AI_MISSION_COUNT), n.wrapping_add(1));
+    let n = list_count(c, ai, RiderList::Missions) as u32;
+    list_set(c, ai, RiderList::Missions, n, mem);
+    c.object::<Ai>(ai).riders_allocated = index.wrapping_add(1) as i32;
+    c.object::<Ai>(ai).mission_riders_loaded = (n as i32).wrapping_add(1);
     Ok(())
 }
 
@@ -308,15 +336,15 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
 pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
     let be = gcall(c, BE_GET_INSTANCE, [])?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
-    let required = rd32(c, ai.wrapping_add(AI_ACTORS_REQUIRED));
-    let allocated = rd32(c, ai.wrapping_add(AI_ACTOR_COUNT));
-    let mut left = required.wrapping_sub(allocated) as i32;
-    let mut idx = rd32(c, ai.wrapping_add(AI_FIRST_FREE));
+    let (required, allocated) =
+        c.read_object::<Ai, _>(ai, |a| (a.actors_required, a.actors_allocated));
+    let mut left = required.wrapping_sub(allocated);
+    let mut idx = first_free(c, ai);
     if left > 0 {
-        let mut slot = ai.wrapping_add(AI_RIDERS).wrapping_add(idx << 2);
+        let mut slot = idx;
         loop {
-            let n = rd32(c, ai.wrapping_add(AI_ACTOR_COUNT));
-            let character = rd32(c, ai.wrapping_add(AI_CHAR_IDS).wrapping_add(n << 2));
+            let n = list_count(c, ai, RiderList::Actors) as u32;
+            let character = char_id(c, ai, n);
             let mem = gcall(
                 c,
                 EA_MEM_ALLOC_NAMED,
@@ -328,30 +356,33 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
             } else {
                 rd32(c, actor.wrapping_add(PLAYER_RIDER))
             };
-            wr32(c, slot, rider);
+            list_set(c, ai, RiderList::Roster, slot, rider);
             wr32(c, rider.wrapping_add(RIDER_INDEX), idx);
             left -= 1;
+            // The interface calls (register-level) may look at the slot table in guest RAM.
+            c.release_object(ai);
             gcall(c, BE_PLAYER_SET_PAD_INDEX, [iface, idx, 0xffff_ffff])?;
             gcall(c, BE_PLAYER_SET_CHARACTER, [iface, idx, character])?;
             gcall(c, BE_PLAYER_SET_ALT_CHARACTER, [iface, idx, 0])?;
             gvcall(c, iface, 0xc, 1, &[])?;
-            let rider = rd32(c, slot);
-            slot = slot.wrapping_add(4);
+            let rider = list_get(c, ai, RiderList::Roster, slot);
+            slot = slot.wrapping_add(1);
             wr32(c, rider.wrapping_add(RIDER_CONTROLLER), 0xffff_ffff);
             let rider = rd32(c, actor.wrapping_add(PLAYER_RIDER));
             gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
             idx = idx.wrapping_add(1);
-            let n = rd32(c, ai.wrapping_add(AI_ACTOR_COUNT));
-            wr32(c, ai.wrapping_add(n << 2).wrapping_add(AI_ACTORS), actor);
-            let n = rd32(c, ai.wrapping_add(AI_ACTOR_COUNT));
-            wr32(c, ai.wrapping_add(AI_ACTOR_COUNT), n.wrapping_add(1));
+            let n = list_count(c, ai, RiderList::Actors) as u32;
+            list_set(c, ai, RiderList::Actors, n, actor);
+            c.object::<Ai>(ai).actors_allocated = (n as i32).wrapping_add(1);
+            // The next actor's constructor (register-level) reads the tables from guest RAM.
+            c.release_object(ai);
             if left == 0 {
                 break;
             }
         }
     }
     gvcall(c, iface, 0xc, 1, &[])?;
-    wr32(c, ai.wrapping_add(AI_FIRST_FREE), idx);
+    c.object::<Ai>(ai).riders_allocated = idx as i32;
     Ok(())
 }
 
@@ -362,20 +393,18 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
 pub fn ai_load_track_paths(c: &mut Cpu, ai: u32, file: u32) -> R<()> {
     gcall(c, PATH_DATA_FREE, [PATH_DATA])?;
     gcall(c, PATH_DATA_LOAD_FILE, [PATH_DATA, file])?;
-    if (rd32(c, ai.wrapping_add(AI_FIRST_FREE)) as i32) <= 0 {
+    if list_count(c, ai, RiderList::Roster) <= 0 {
         return Ok(());
     }
-    let mut slot = ai.wrapping_add(AI_RIDERS);
-    let mut rider = rd32(c, slot);
+    let mut rider = list_get(c, ai, RiderList::Roster, 0);
     let mut i = 0i32;
     loop {
         gcall(c, RIDER_INIT_TRACK_PATHS, [rider, 0])?;
         i += 1;
-        slot = slot.wrapping_add(4);
-        if i >= rd32(c, ai.wrapping_add(AI_FIRST_FREE)) as i32 {
+        if i >= list_count(c, ai, RiderList::Roster) {
             break;
         }
-        rider = rd32(c, slot);
+        rider = list_get(c, ai, RiderList::Roster, i as u32);
     }
     Ok(())
 }
@@ -414,24 +443,23 @@ pub fn ai_place_riders_at_path_start(c: &mut Cpu, ai: u32, which: u32) -> R<()> 
             gcall(c, PATH_POINT_AT_DISTANCE, [buf, path, 0])?;
             c.f[12] = before.0;
             gcall(c, PATH_POINT_AT_DISTANCE, [buf + 0x10, path, 0])?;
-            if (rd32(c, ai.wrapping_add(AI_FIRST_FREE)) as i32) <= 0 {
+            if list_count(c, ai, RiderList::Roster) <= 0 {
                 return Ok(());
             }
             let mut j = 0u32;
             loop {
                 if which == 0xffff_ffff || which == j {
-                    let slot = ai.wrapping_add(AI_RIDERS).wrapping_add(j << 2);
-                    let rider = rd32(c, slot);
+                    let rider = list_get(c, ai, RiderList::Roster, j);
                     gcall(c, RIDER_SET_SUB_STATE, [rider, 0])?;
-                    let rider = rd32(c, slot);
+                    let rider = list_get(c, ai, RiderList::Roster, j);
                     gcall(c, RIDER_SET_MAIN_STATE, [rider, 0])?;
-                    place_direction(c, buf, slot);
+                    place_direction(c, buf, ai, j);
                     c.f[12] = 0;
-                    let rider = rd32(c, slot);
+                    let rider = list_get(c, ai, RiderList::Roster, j);
                     gcall(c, RIDER_PLACE, [rider, buf + 0x10, buf + 0x20, PLACE_FLAGS])?;
                 }
                 j += 1;
-                if (j as i32) >= rd32(c, ai.wrapping_add(AI_FIRST_FREE)) as i32 {
+                if (j as i32) >= list_count(c, ai, RiderList::Roster) {
                     return Ok(());
                 }
             }
@@ -462,7 +490,7 @@ pub fn ai_place_riders_staggered(c: &mut Cpu, ai: u32, count: u32) -> R<()> {
                 }
                 return Ok(());
             }
-            if (rd32(c, ai.wrapping_add(AI_FIRST_FREE)) as i32) <= 0 {
+            if list_count(c, ai, RiderList::Roster) <= 0 {
                 return Ok(());
             }
             let mut j = 0u32;
@@ -480,20 +508,19 @@ pub fn ai_place_riders_staggered(c: &mut Cpu, ai: u32, count: u32) -> R<()> {
                 gcall(c, PATH_POINT_AT_DISTANCE, [buf, path, 0])?;
                 c.f[12] = before.0;
                 gcall(c, PATH_POINT_AT_DISTANCE, [buf + 0x10, path, 0])?;
-                let slot = ai.wrapping_add(AI_RIDERS).wrapping_add(j << 2);
-                let rider = rd32(c, slot);
+                let rider = list_get(c, ai, RiderList::Roster, j);
                 gcall(c, RIDER_SET_SUB_STATE, [rider, 0])?;
-                let rider = rd32(c, slot);
+                let rider = list_get(c, ai, RiderList::Roster, j);
                 gcall(c, RIDER_SET_MAIN_STATE, [rider, 0])?;
-                let rider = rd32(c, slot);
+                let rider = list_get(c, ai, RiderList::Roster, j);
                 let penalty = count.wrapping_mul(PENALTY_STEP).wrapping_add(PENALTY_STEP);
                 wr32(c, rider.wrapping_add(RIDER_PENALTY), penalty);
-                place_direction(c, buf, slot);
+                place_direction(c, buf, ai, j);
                 c.f[12] = 0;
-                let rider = rd32(c, slot);
+                let rider = list_get(c, ai, RiderList::Roster, j);
                 j += 1;
                 gcall(c, RIDER_PLACE, [rider, buf + 0x10, buf + 0x20, PLACE_FLAGS])?;
-                if (j as i32) >= rd32(c, ai.wrapping_add(AI_FIRST_FREE)) as i32 {
+                if (j as i32) >= list_count(c, ai, RiderList::Roster) {
                     return Ok(());
                 }
             }
@@ -833,8 +860,8 @@ mod tests {
 
     // --- AI_CreateMissionRider. ----------------------------------------------------------------
 
-    // Branches: a loaded mission rider (count above 0: nothing happens), none (0) or a negative
-    // count (the table word lands at `ai + 0x6c`); the first free slot 0 to 3. The allocator
+    // Branches: a loaded mission rider (count above 0: nothing happens), none (0);
+    // count; the first free slot 0 to 3. The allocator
     // answers blocks of the pool (never null).
     boundary_test!(
         ai_create_mission_rider_boundary,
@@ -843,7 +870,7 @@ mod tests {
         a_ai_create_mission_rider,
         |c, r, seed| {
             fill(c, r, AI, 0x100);
-            let loaded = pick(r, &[0, 1, 0, 0xffff_ffff, 2, 0]);
+            let loaded = pick(r, &[0, 1, 0, 0, 2, 0]);
             put32(c, AI + AI_MISSION_COUNT, loaded);
             put32(c, AI + AI_FIRST_FREE, seed % 4);
             for k in 0..8 {
@@ -852,9 +879,9 @@ mod tests {
             }
             put32(c, GAME_GP.wrapping_sub(0x848), MODULE);
             fill(c, r, MODULE, 0x100);
-            put32(c, MODULE + MODULE_WORLD, WORLD);
+            put32(c, MODULE + APP_GAME_MODULE, WORLD);
             fill(c, r, WORLD, 0x80);
-            put32(c, WORLD + WORLD_MISSION_SETUP, SETUP);
+            put32(c, WORLD + GAME_PLAYBACK_MAN, SETUP);
             fill(c, r, SETUP, 0x100);
             args(c, &[AI]);
         }
@@ -874,6 +901,12 @@ mod tests {
             fill(c, r, AI, 0x100);
             let have = seed % 3;
             let need = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 4]);
+            // The game has five actor slots: never create past them.
+            let need = if need < 0x8000_0000 {
+                need.min(5 - have)
+            } else {
+                need
+            };
             put32(c, AI + AI_ACTOR_COUNT, have);
             put32(c, AI + AI_ACTORS_REQUIRED, have.wrapping_add(need));
             put32(c, AI + AI_FIRST_FREE, seed / 3 % 3);

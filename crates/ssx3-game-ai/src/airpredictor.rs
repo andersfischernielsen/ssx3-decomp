@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -118,10 +119,9 @@ const GP_UPDATE_RELAUNCH: u32 = 0x7c60; // -0.2
 const GP_UPDATE_STEP: u32 = 0x7c5c; // 1/60
 const GP_UPDATE_BLEND_MIN: u32 = 0x7c58; // 0.01
 const GP_UPDATE_BLEND_SCALE: u32 = 0x7c54; // 59.999996
-/// `gp - 0x848`: the application; `+0x84` the game, `+0x20` its collision world.
+/// `gp - 0x848`: the application; `+0x84` the game (`GameModule`, whose `nash` is its collision world).
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-const GAME_NASH: u32 = 0x20;
 /// 60.0f: the air time after which the predictor gives up.
 const GIVE_UP_TIME: u32 = 0x4270_0000;
 
@@ -435,7 +435,7 @@ fn simulate(c: &mut Cpu, ap: u32, buf: u32) -> R<()> {
     let state = rd32(c, ap.wrapping_add(AP_SIM_STATE));
     let app = rd32(c, gp(c).wrapping_sub(GP_APP));
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let nash = rd32(c, game.wrapping_add(GAME_NASH));
+    let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
     let query = if state != 0 {
         STATIC_OBJECT_INTERSECT
     } else {

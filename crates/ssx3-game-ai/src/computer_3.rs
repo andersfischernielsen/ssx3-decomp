@@ -26,6 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,6 +68,8 @@ const REWARD_ON_MISSION_COMPLETED: u32 = 0x0015_9b08;
 const REWARD_ON_COLLECTIBLE: u32 = 0x0015_99a0;
 /// `AI_ResetRiderRelations(ai)` (0x10f3b8).
 const AI_RESET_RIDER_RELATIONS: u32 = 0x0010_f3b8;
+/// `AI_CountRidersOnPath(ai, path)` (0x10fc30).
+const AI_COUNT_RIDERS_ON_PATH: u32 = 0x0010_fc30;
 /// `BENewRaceInt_GetTrackInfo()` (0x144bc0): a pointer to the track info (its first word is the
 /// race mode).
 const GET_TRACK_INFO: u32 = 0x0014_4bc0;
@@ -125,18 +128,14 @@ const R_PATH_ID: u32 = 0xab8;
 /// query (`+0x38`) and the "rider is on a path" query (`+0x48`).
 const SLOT_CHECKPOINT: u32 = 7;
 const SLOT_ON_PATH: u32 = 9;
-/// The AI manager: the race state object (`+0xc0`, its `+0x98` word) and the rider list holder
-/// (`+0x84`, the replay pointer at its `+0x28`).
+/// The application: the race state object (`+0xc0`, its `+0x98` word) and the `GameModule`
+/// (`+0x84`; `race::GameModule`, its `replay` pointer is the checkpoint list's owner).
 const AIM_RACE_STATE: u32 = 0xc0;
 const AIM_HOLDER: u32 = 0x84;
-const HOLDER_REPLAY: u32 = 0x28;
 const RACE_STATE_FLAG: u32 = 0x98;
 /// The splash manager's vtable pointer (`+0xc`) and its method at `+0x70` (slot 14).
 const SPLASH_VTABLE: u32 = 0xc;
 const SLOT_SPLASH_RESET: u32 = 14;
-/// The AI (`AI`): the rider count (`+0x78`) and the rider pointer array (`+0x28`).
-const AI_RIDER_COUNT: u32 = 0x78;
-const AI_RIDERS: u32 = 0x28;
 /// `RiderBase`: the main state (`+0xde0`) and the sub-state (`+0xde4`).
 const RB_MAIN_STATE: u32 = 0xde0;
 const RB_SUB_STATE: u32 = 0xde4;
@@ -288,7 +287,7 @@ pub fn rider_handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()>
     if rd32(c, event) == 11 {
         let mgr = rd32(c, AI_MANAGER_PTR);
         let holder = rd32(c, mgr + AIM_HOLDER);
-        let replay = rd32(c, holder + HOLDER_REPLAY);
+        let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
         let checkpoint = gvcall(c, this + R_MOTION, 0, SLOT_CHECKPOINT, &[])?;
         let index = rd32(c, event + 4);
         gcall(c, REPLAY_ON_RIDER_CHECKPOINT, [replay, checkpoint, index])?;
@@ -376,29 +375,42 @@ pub fn ai_reset_rider_relations_2(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- AI_CountRidersOnPath. -----------------------------------------------------------------------
 
+/// The rider at `index` of the AI's rider table (a halt when the index is past it).
+fn ai_rider(c: &mut Cpu, ai: u32, index: i32) -> R<u32> {
+    match c.read_object::<Ai, _>(ai, |a| a.riders.get(index as usize).copied()) {
+        Some(r) => Ok(r),
+        None => {
+            (c.hooks.fatal)(
+                c,
+                AI_COUNT_RIDERS_ON_PATH,
+                "AI_CountRidersOnPath: rider index past the AI's table",
+            );
+            Err(Unwound)
+        }
+    }
+}
+
 /// `int AI_CountRidersOnPath(AI* ai, int path)` (0x10fc30): count the riders (the `ai->+0x78`
 /// pointers at `ai->+0x28`) whose "on a path" query (slot 9 of the motion object at `+0x6c0`)
 /// answers non-null and whose path id (`+0xab8`) equals `path`. The rider count is read again
 /// after every rider.
 pub fn ai_count_riders_on_path(c: &mut Cpu, ai: u32, path: u32) -> R<u32> {
     let mut count = 0u32;
-    if (rd32(c, ai + AI_RIDER_COUNT) as i32) <= 0 {
+    if c.read_object::<Ai, _>(ai, |a| a.riders_allocated) <= 0 {
         return Ok(count);
     }
-    let mut slot = ai + AI_RIDERS;
     let mut i = 0i32;
     loop {
-        let rider = rd32(c, slot);
+        let rider = ai_rider(c, ai, i)?;
         let on_path = gvcall(c, rider + R_MOTION, 0, SLOT_ON_PATH, &[])?;
         if on_path != 0 {
-            let rider = rd32(c, slot);
+            let rider = ai_rider(c, ai, i)?;
             if rd32(c, rider + R_PATH_ID) == path {
                 count = count.wrapping_add(1);
             }
         }
         i = i.wrapping_add(1);
-        slot = slot.wrapping_add(4);
-        if i >= rd32(c, ai + AI_RIDER_COUNT) as i32 {
+        if i >= c.read_object::<Ai, _>(ai, |a| a.riders_allocated) {
             break;
         }
     }
@@ -552,6 +564,8 @@ pub fn rider_base_reset_fx(c: &mut Cpu, this: u32) -> R<()> {
     let holder = rd32(c, mgr + AIM_HOLDER);
     // The second argument is the rider's attack slot, as the old body loads it into `a1`.
     let slot = rd32(c, rider + RIDER_ATTACK_SLOT);
+    // The callee reads the game module's splash manager table itself.
+    c.release_object(holder);
     let splash = gcall(c, GET_SPLASH_MANAGER, [holder, slot])?;
     if splash != 0 {
         gvcall(c, splash, SPLASH_VTABLE, SLOT_SPLASH_RESET, &[])?;
@@ -723,6 +737,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The guest layouts the fixtures write (the code reads `race::Ai`/`race::GameModule`).
+    const AI_RIDER_COUNT: u32 = 0x78;
+    const AI_RIDERS: u32 = 0x28;
+    const HOLDER_REPLAY: u32 = 0x28;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, SP as STACK};

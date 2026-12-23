@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -114,7 +115,9 @@ const R_TIMER_MODE: u32 = 0x358;
 /// The AI manager: the rider list holder (`+0x84`), its array (`+0xc`), the rider count at `+0x78`
 /// of the array.
 const AIM_HOLDER: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const HOLDER_ARRAY: u32 = 0xc;
+#[cfg(all(test, feature = "ee-reference"))]
 const ARRAY_COUNT: u32 = 0x78;
 /// The trick counters: fifteen triplets, at `+0xef4 - 0x78`, `+0xef4 - 0x3c` and `+0xef4`.
 const R_TRICK_COUNTS: u32 = 0xef4;
@@ -619,8 +622,8 @@ fn search_attack_target(c: &mut Cpu, ai: u32, publish: &mut impl FnMut(&mut Cpu,
     }
     let mgr = rd32(c, AI_MANAGER_PTR);
     let holder = rd32(c, mgr.wrapping_add(AIM_HOLDER));
-    let array = rd32(c, holder.wrapping_add(HOLDER_ARRAY));
-    let count = rd32(c, array.wrapping_add(ARRAY_COUNT)) as i32;
+    let array = c.read_object::<GameModule, _>(holder, |g| g.ai);
+    let count = c.read_object::<Ai, _>(array, |a| a.riders_allocated);
     if count <= 0 {
         return Ok(0);
     }
@@ -632,7 +635,7 @@ fn search_attack_target(c: &mut Cpu, ai: u32, publish: &mut impl FnMut(&mut Cpu,
             return Ok(1);
         }
         i = i.wrapping_add(1);
-        let count = rd32(c, array.wrapping_add(ARRAY_COUNT)) as i32;
+        let count = c.read_object::<Ai, _>(array, |a| a.riders_allocated);
         if i >= count {
             return Ok(0);
         }

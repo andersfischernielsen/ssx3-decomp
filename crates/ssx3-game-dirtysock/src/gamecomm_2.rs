@@ -31,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,7 +66,9 @@ const GP_QUIT_INDEX: u32 = 0x69c;
 /// Application and game-module fields: game module (`app + 0x84`), the UI state manager's list
 /// (`game + 0x48`) and the AI race manager (`game + 0x224`).
 const APP_GAME_MODULE: u32 = 0x84;
+#[cfg(test)]
 const GAME_UI_STATE: u32 = 0x48;
+#[cfg(test)]
 const GAME_RACE_MANAGER: u32 = 0x224;
 
 /// The word read while opening the quit screen (`0x00440000 + 0x2900`) and the quit-screen table
@@ -345,7 +348,7 @@ fn end_session_chain(c: &mut Cpu, this: u32) -> u32 {
     }
     let app = rd32(c, gp_below(c, GP_APP));
     let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-    let race_manager = c.lw(game.wrapping_add(GAME_RACE_MANAGER));
+    let race_manager = c.read_object::<GameModule, _>(game, |g| g.controller_unplugged as u32);
     if race_manager != 0 {
         wr32(c, this.wrapping_add(C_CHEATING), 4);
     }
@@ -393,7 +396,7 @@ pub fn tick_quit_countdown(c: &mut Cpu, this: u32) -> R<()> {
     }
     let app = rd32(c, gp_below(c, GP_APP));
     let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-    let chain = c.lw(game.wrapping_add(GAME_UI_STATE));
+    let chain = c.read_object::<GameModule, _>(game, |g| g.ui_engine);
     let chain_missing = chain == 0;
     let state_arg = (chain as u32).wrapping_add(0x18);
     if chain_missing || state_arg == 0 {

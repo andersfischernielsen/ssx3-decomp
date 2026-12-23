@@ -31,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,18 +105,29 @@ const REQUEST_EVENT_LOAD_HEAD: u32 = 0x0022_cfe8;
 
 /// `SkyBox` fields and `GameModule` fields.
 const SKYBOX_SECTION: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_AI: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_SKY_BOX: u32 = 0x14;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_DEBUG_FONT: u32 = 0x24;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_UI: u32 = 0x48;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_SECTION_MAN: u32 = 0x78;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_VIEW_MAN: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_LOAD_INDICATOR: u32 = 0x94;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_MENU_SYS: u32 = 0xa4;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_FRAME_TICKS: u32 = 0xac;
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_CUR_STATE: u32 = 0x214;
 
 /// `AI` field zeroed by `SectionMan_OnEventTrigger`.
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_EVENT_TIMER_TICK: u32 = 0x0c;
 
 /// `cSSXApp` fields.
@@ -128,8 +140,11 @@ const VIEWMAN_COUNT: u32 = 0x10;
 const VIEWMAN_CUR: u32 = 0x14;
 const VIEWMAN_VIEW_OFF: u32 = 0x18;
 const VIEWMAN_VIEW_STRIDE: u32 = 0x10;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAMERA_VIEW: u32 = 0x00;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAMERA_NEAR: u32 = 0x04;
+#[cfg(all(test, feature = "ee-reference"))]
 const CAMERA_FAR: u32 = 0x08;
 const CAMERA_MATRIX: u32 = 0x40;
 
@@ -237,17 +252,17 @@ fn raw_to_fpu(v: u64) -> FpuF32 {
 /// Write the debug font scale and colour vectors as the old inlined `SetScale` and assignments
 /// did.
 fn write_font_style(c: &mut Cpu, me: u32, scale: FpuF32, two: FpuF32, one: FpuF32, zero: FpuF32) {
-    let font = c.lw(me.wrapping_add(GM_DEBUG_FONT));
+    let font = sx(c.read_object::<GameModule, _>(me, |g| g.debug_font));
     let f0 = FpuF32(c.bus.read32((font as u32).wrapping_add(FONT_SCALE_X))) * scale;
     let f1 = FpuF32(c.bus.read32((font as u32).wrapping_add(FONT_SCALE_Y))) * scale;
     c.bus
         .write32((font as u32).wrapping_add(FONT_SCALE_OUT_X), f0.0);
     c.bus
         .write32((font as u32).wrapping_add(FONT_SCALE_OUT_Y), f1.0);
-    let font = c.lw(me.wrapping_add(GM_DEBUG_FONT)) as u32;
+    let font = c.read_object::<GameModule, _>(me, |g| g.debug_font);
     c.bus.write32(font.wrapping_add(FONT_STYLE_VEC), two.0);
     c.bus.write32(font.wrapping_add(FONT_STYLE_VEC + 4), two.0);
-    let font = c.lw(me.wrapping_add(GM_DEBUG_FONT)) as u32;
+    let font = c.read_object::<GameModule, _>(me, |g| g.debug_font);
     c.bus.write32(font.wrapping_add(FONT_COLOUR_VEC), one.0);
     c.bus
         .write32(font.wrapping_add(FONT_COLOUR_VEC + 4), scale.0);
@@ -293,12 +308,12 @@ pub fn section_man_apply_sky(c: &mut Cpu, this: u64) -> R<u64> {
 
     let current = c.lw(me.wrapping_add(SM_PENDING_SKY_ID)) as u32;
     let owner = c.lw(me.wrapping_add(SM_OWNER));
-    let sky_box = c.lw((owner as u32).wrapping_add(GM_SKY_BOX));
+    let sky_box = sx(c.read_object::<GameModule, _>(owner as u32, |g| g.sky_box));
     let id = c.lw(SECTION_MAP.wrapping_add(current.wrapping_mul(SECTION_MAP_ENTRY)));
     if c.lw((sky_box as u32).wrapping_add(SKYBOX_SECTION)) != id {
         call_full(c, SKYBOX_RESET, [sky_box, 0, 0, 0, 0, 0, 0, 0])?;
         let owner = c.lw(me.wrapping_add(SM_OWNER));
-        let sky_box = c.lw((owner as u32).wrapping_add(GM_SKY_BOX));
+        let sky_box = sx(c.read_object::<GameModule, _>(owner as u32, |g| g.sky_box));
         call_full(c, SKYBOX_SET_SECTION, [sky_box, id, 0, 0, 0, 0, 0, 0])?;
     }
     c.sw(me.wrapping_add(SM_SKY_ENABLED), 0);
@@ -342,7 +357,7 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
     let me = this_full as u32;
     with_frame(c, RENDER_UI_FRAME_BYTES, |c, frame| -> R<()> {
         let gp = c.g[GP][0] as u32;
-        let viewman0 = c.lw(me.wrapping_add(GM_VIEW_MAN));
+        let viewman0 = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
         let count = c.lw((viewman0 as u32).wrapping_add(VIEWMAN_COUNT));
         if count != 0 {
             let mut viewman_for_cur = viewman0;
@@ -353,7 +368,7 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
                 let vm_for_cur = viewman_for_cur as u32;
                 c.sw(vm_for_cur.wrapping_add(VIEWMAN_CUR), sx(i));
                 i = i.wrapping_add(1);
-                let vm = c.lw(me.wrapping_add(GM_VIEW_MAN));
+                let vm = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
                 let vt = c.lw((gr_loop as u32).wrapping_add(GFX_VTABLE));
                 let cur = c.lw((vm as u32).wrapping_add(VIEWMAN_CUR));
                 let view_ptr = sx((vm as u32).wrapping_add(view_off));
@@ -368,17 +383,19 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
 
                 let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
                 let cam_addr = cam as u32;
-                c.f[12] = c.bus.read32(cam_addr.wrapping_add(CAMERA_VIEW));
+                c.f[12] = c.read_object::<GameCamera, _>(cam_addr, |k| k.fov);
                 let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-                c.f[13] = c.bus.read32(cam_addr.wrapping_add(CAMERA_NEAR));
+                c.f[13] = c.read_object::<GameCamera, _>(cam_addr, |k| k.near);
                 let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE));
                 let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE + 4));
-                c.f[14] = c.bus.read32(cam_addr.wrapping_add(CAMERA_FAR));
+                c.f[14] = c.read_object::<GameCamera, _>(cam_addr, |k| k.far);
                 let this_persp = sx((gr as u32).wrapping_add(delta as u32));
                 call_full(c, fnptr as u32, [this_persp, 0, 0, 0, 0, 0, 0, 0])?;
 
                 let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
                 let cam_mat = sx((cam as u32).wrapping_add(CAMERA_MATRIX));
+                // the register-level matrix loader reads the view matrix from guest RAM
+                c.release_object(cam as u32);
                 let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
                 let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX));
                 let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX + 4));
@@ -421,10 +438,10 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
 
                 call_full(c, BUCKET_MAN_RENDER, [bucket, 3, 0, 0, 0, 0, 0, 0])?;
 
-                let vm2 = c.lw(me.wrapping_add(GM_VIEW_MAN));
+                let vm2 = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
                 let count = c.lw((vm2 as u32).wrapping_add(VIEWMAN_COUNT));
                 if sx(i) < count {
-                    viewman_for_cur = c.lw(me.wrapping_add(GM_VIEW_MAN));
+                    viewman_for_cur = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
                     if event_due(c) {
                         deliver_event_here(c, RENDER_UI_LOOP_HEAD);
                     }
@@ -502,15 +519,15 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
 
         let script = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
         call_full(c, SCRIPT_ENGINE_RENDER, [script, 0, 0, 0, 0, 0, 0, 0])?;
-        let ui = c.lw(me.wrapping_add(GM_UI));
+        let ui = sx(c.read_object::<GameModule, _>(me, |g| g.ui_engine));
         call_full(c, UI_ENGINE_RENDER_2D, [ui, 0, 0, 0, 0, 0, 0, 0])?;
-        let indicator = c.lw(me.wrapping_add(GM_LOAD_INDICATOR));
+        let indicator = sx(c.read_object::<GameModule, _>(me, |g| g.load_indicator));
         call_full(c, LOAD_INDICATOR_RENDER, [indicator, 0, 0, 0, 0, 0, 0, 0])?;
-        let menu = c.lw(me.wrapping_add(GM_MENU_SYS));
+        let menu = sx(c.read_object::<GameModule, _>(me, |g| g.menu_sys));
         let active = call_full(c, MENU_SYS_IS_ACTIVE, [menu, 0, 0, 0, 0, 0, 0, 0])?;
         let mut gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
         if active != 0 {
-            let menu = c.lw(me.wrapping_add(GM_MENU_SYS));
+            let menu = sx(c.read_object::<GameModule, _>(me, |g| g.menu_sys));
             call_full(c, MENU_SYS_RENDER, [menu, 0, 0, 0, 0, 0, 0, 0])?;
             write_font_style(c, me, scale, two, one, zero);
             gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
@@ -537,14 +554,14 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
         c.sw(gp.wrapping_add(GP_DEPTH_FOG_ENABLE), saved);
 
         let dt = FpuF32(c.bus.read32(gp.wrapping_sub(GP_FRAME_DT)));
-        let ticks = FpuF32::from_i32(c.lw(me.wrapping_add(GM_FRAME_TICKS)) as u32 as i32);
+        let ticks = FpuF32::from_i32(c.read_object::<GameModule, _>(me, |g| g.update_tick));
         c.f[12] = (ticks * dt).0;
         let audio = c.lw(gp.wrapping_add(GP_SSX_AUDIO));
         call_full(c, SSX_AUDIO_UPDATE, [audio, 1, 0, 0, 0, 0, 0, 0])?;
 
         let triggers = c.lw(gp.wrapping_add(GP_WORLD_TRIGGER));
         call_full(c, WORLD_TRIGGER_UPDATE, [triggers, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(me.wrapping_add(GM_FRAME_TICKS), 0);
+        c.object::<GameModule>(me).update_tick = 0;
         Ok(())
     })
 }
@@ -766,19 +783,19 @@ pub fn section_man_on_event_trigger_2(c: &mut Cpu, this: u32, mode: u64) -> R<()
     call_full(c, BE_SET_STATE, [0, 0, 0, 0, 0, 0, 0, 0])?;
     let app = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_APP));
     let game = c.lw((app as u32).wrapping_add(APP_GAME));
-    let state = c.lw((game as u32).wrapping_add(GM_CUR_STATE));
+    let state = c.read_object::<GameModule, _>(game as u32, |g| g.current_state_id);
     if state != 4 {
         return Ok(());
     }
 
-    let ai = c.lw((game as u32).wrapping_add(GM_AI));
+    let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
     call_full(c, AI_RESET_STAT_TOTALS, [ai, 0, 0, 0, 0, 0, 0, 0])?;
     let app = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_APP));
     let game = c.lw((app as u32).wrapping_add(APP_GAME));
-    let ai = c.lw((game as u32).wrapping_add(GM_AI));
-    c.sw((ai as u32).wrapping_add(AI_EVENT_TIMER_TICK), 0);
+    let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
+    c.object::<Ai>(ai as u32).event_timer_tick = 0;
     let game = c.lw((app as u32).wrapping_add(APP_GAME));
-    let section = c.lw((game as u32).wrapping_add(GM_SECTION_MAN));
+    let section = sx(c.read_object::<GameModule, _>(game as u32, |g| g.section_man));
     let loc = c.lw((section as u32).wrapping_add(SM_LOCATION));
     let special = sx((loc as u32).wrapping_sub(0xe)) < 3;
 

@@ -28,8 +28,31 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
+
+/// `GameModule.ai` of the game module at `game`.
+fn game_ai(c: &mut Cpu, game: u32) -> u32 {
+    c.read_object::<GameModule, _>(game, |g| g.ai)
+}
+
+/// `Ai.riders[being]`: the word at `ai + 0x28 + 4 * being`. An index the game does not produce
+/// halts; -1/-2 and 6/7 land on the neighbouring typed fields as the raw address did.
+fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
+    let word = c.read_object::<Ai, _>(ai, |a| match being as i32 {
+        -2 => Some(a.podium_actors[0]),
+        -1 => Some(a.podium_actors[1]),
+        0..=5 => Some(a.riders[being as usize]),
+        6 | 7 => Some(a.players[being as usize - 6]),
+        _ => None,
+    });
+    word.unwrap_or_else(|| {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "AI rider index outside the rider table");
+        0
+    })
+}
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -52,8 +75,6 @@ const GP_MANAGER: u32 = 0xce8;
 
 const APP_TIMER_PERIOD: u32 = 0x14;
 const APP_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0x0c;
-const AI_RIDERS: u32 = 0x28;
 
 const MANAGER_BEING: u32 = 0x00;
 const MANAGER_INSTANCE: u32 = 0x290;
@@ -429,10 +450,9 @@ fn rider_query(
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let ai = rd32(c, game.wrapping_add(GAME_AI));
+        let ai = game_ai(c, game);
         let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
-        let pos = ai.wrapping_add(being.wrapping_shl(2));
-        let rider = rd32(c, pos.wrapping_add(AI_RIDERS));
+        let rider = ai_rider(c, ai, being);
         let rider_core = if rider == 0 { 0 } else { rider };
         let vp0 = sx(block[0]);
         let res = if vp0 >= 0x13 {
@@ -512,10 +532,9 @@ fn rider_velocity_pointer(c: &mut Cpu) -> R<u32> {
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let ai = rd32(c, game.wrapping_add(GAME_AI));
+    let ai = game_ai(c, game);
     let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
-    let pos = ai.wrapping_add(being.wrapping_shl(2));
-    let rider = rd32(c, pos.wrapping_add(AI_RIDERS));
+    let rider = ai_rider(c, ai, being);
     let v0 = if rider == 0 {
         0
     } else {
@@ -622,10 +641,9 @@ pub fn wscript_fn_get_rider_state_info(c: &mut Cpu, self_full: u64) -> R<u64> {
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let ai = rd32(c, game.wrapping_add(GAME_AI));
+    let ai = game_ai(c, game);
     let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
-    let pos = ai.wrapping_add(being.wrapping_shl(2));
-    let rider = rd32(c, pos.wrapping_add(AI_RIDERS));
+    let rider = ai_rider(c, ai, being);
     let res = call_full(
         c,
         RIDER_DISPATCH_QUERY_TABLE,
@@ -818,6 +836,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Fixture-side guest offsets (the code under test uses the typed structs).
+    const GAME_AI: u32 = 0x0c;
+    const AI_RIDERS: u32 = 0x28;
+
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;

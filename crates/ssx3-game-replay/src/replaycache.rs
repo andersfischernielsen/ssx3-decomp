@@ -26,6 +26,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,9 +72,12 @@ const REPLAY_CHECK_INSTANT_REPLAY: u32 = 0x0027_05b0;
 /// `SSXApp` pointer (`gp - 0x848`), its `Game` at `+0x84` and the game's world at `+0xc` of that.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_WORLD: u32 = 0xc;
 /// The world: the rider count and the rider pointers.
+#[cfg(test)]
 const WORLD_RIDER_COUNT: u32 = 0x7c;
+#[cfg(test)]
 const WORLD_RIDERS: u32 = 0x40;
 /// A rider's object is at `+0x18`; the object's replay-id part (vtable pointer first) is at
 /// `+0x6c0` and its replay part at `+0x790`.
@@ -154,7 +158,20 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn world_ptr(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    rd32(c, game.wrapping_add(GAME_WORLD))
+    c.read_object::<GameModule, _>(game, |g| g.ai)
+}
+
+/// The `index`th entry of the AI's rider list (`players` then `computers`, one run of words from
+/// `+0x40`), or none past the end of the two arrays.
+fn ai_rider_slot(c: &mut Cpu, world: u32, index: u32) -> Option<u32> {
+    c.read_object::<Ai, _>(world, |a| {
+        let i = index as usize;
+        if i < a.players.len() {
+            Some(a.players[i])
+        } else {
+            a.computers.get(i - a.players.len()).copied()
+        }
+    })
 }
 
 // --- Functions. ---------------------------------------------------------------------------------
@@ -342,7 +359,7 @@ pub fn replay_check_instant_replay(c: &mut Cpu, replay: u32, data: u32, alt: u32
         return Ok(());
     }
     let world = world_ptr(c);
-    if rd32(c, world.wrapping_add(WORLD_RIDER_COUNT)) != 1 {
+    if c.read_object::<Ai, _>(world, |a| a.players_allocated) != 1 {
         return Ok(());
     }
     let (now, start) = if alt == 0 {
@@ -379,7 +396,7 @@ pub fn replay_end_instant_replay(c: &mut Cpu, replay: u32) -> R<()> {
     if rd32(c, replay.wrapping_add(R_INSTANT_REPLAY)) != 0 {
         gcall(c, REPLAY_END_PLAYBACK, [replay])?;
         let world = world_ptr(c);
-        let rider = rd32(c, world.wrapping_add(WORLD_RIDERS));
+        let rider = c.read_object::<Ai, _>(world, |a| a.players[0]);
         let object = rd32(c, rider.wrapping_add(RIDER_OBJECT));
         let part = rd32(c, object.wrapping_add(OBJECT_REPLAY_PART));
         gcall(c, APP_SOMETHING, [part])?;
@@ -407,11 +424,18 @@ pub fn replay_find_rider_index(c: &mut Cpu, id: u32) -> R<u32> {
     let mut index: u32 = 0;
     loop {
         let world = world_ptr(c);
-        let count = rd32(c, world.wrapping_add(WORLD_RIDER_COUNT)) as i32;
+        let count = c.read_object::<Ai, _>(world, |a| a.players_allocated);
         if (index as i32) >= count {
             return Ok(u32::MAX);
         }
-        let rider = rd32(c, world.wrapping_add(WORLD_RIDERS).wrapping_add(index << 2));
+        let Some(rider) = ai_rider_slot(c, world, index) else {
+            (c.hooks.fatal)(
+                c,
+                0x0027_0730,
+                "Replay_FindRiderIndex: the rider index is past the AI's rider lists",
+            );
+            return Ok(u32::MAX);
+        };
         let object = rd32(c, rider.wrapping_add(RIDER_OBJECT));
         let id_part = object.wrapping_add(OBJECT_ID_PART);
         let vtable = rd32(c, id_part);
@@ -806,9 +830,10 @@ pub fn replay_save_build_header(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, header.wrapping_add(0x10), word);
     let word = rd32(c, this.wrapping_add(R_RECORD_TICK));
     wr32(c, header.wrapping_add(0x14), word);
-    let riders = rd32(c, world.wrapping_add(WORLD_RIDER_COUNT));
+    let riders = c.read_object::<Ai, _>(world, |a| a.players_allocated) as u32;
     wr32(c, header, SAVE_MAGIC);
     wr32(c, header.wrapping_add(0x18), riders);
+    c.release_object(world);
     gcall(c, AI_GET_SYNC_WORDS, [world, header.wrapping_add(0x20)])?;
     wr32(c, this.wrapping_add(SV_SRC), 0);
     wr32(c, this.wrapping_add(SV_LEFT), 0);

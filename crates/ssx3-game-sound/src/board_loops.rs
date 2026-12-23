@@ -19,6 +19,7 @@ use crate::{soundsys_14, soundsys_20, soundsys_21, soundsys_9};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,6 +79,7 @@ const SYS_EDGE_LEVELS: u32 = 0x5990;
 const SYS_SURFACE_LEVELS: u32 = 0x59b8;
 
 /// The game module's replay object.
+#[cfg(test)]
 const MODULE_REPLAY: u32 = 0x28;
 
 /// The surface group whose sounds rail slides play, and the sound type outside every group that
@@ -565,7 +567,7 @@ fn is_paused(c: &mut Cpu) -> R<bool> {
         return Ok(true);
     }
     let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
-    let replay = c.lw(module.wrapping_add(MODULE_REPLAY));
+    let replay = sx(c.read_object::<GameModule, _>(module, |g| g.replay));
     Ok(call_words(c, REPLAY_IS_PAUSED, &[replay])? != 0)
 }
 

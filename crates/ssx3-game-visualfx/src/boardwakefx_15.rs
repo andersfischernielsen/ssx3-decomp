@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,7 +132,9 @@ const F_ONE_BITS: u32 = 0x3f80_0000;
 
 const GP_WORLD: u32 = 0x848;
 const WORLD_GFX: u32 = 0x84;
+#[cfg(test)]
 const GFX_CFG: u32 = 0x0c;
+#[cfg(test)]
 const CFG_DETAIL: u32 = 0x7c;
 const DETAIL_THRESHOLD: i32 = 2;
 const GP_SNOW_FIRST: u32 = 0x3a10;
@@ -473,8 +476,8 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
 
     let world = c.bus.read32(gp.wrapping_sub(GP_WORLD));
     let gfx = c.bus.read32(world.wrapping_add(WORLD_GFX));
-    let cfg = c.bus.read32(gfx.wrapping_add(GFX_CFG));
-    let level = c.bus.read32(cfg.wrapping_add(CFG_DETAIL)) as i32;
+    let cfg = c.read_object::<GameModule, _>(gfx, |g| g.ai);
+    let level = c.read_object::<Ai, _>(cfg, |a| a.players_allocated);
     if level >= DETAIL_THRESHOLD {
         let snow_box = gcall(c, EA_MEM_ALLOC_NAMED, [SNOW_BOX_SIZE, SNOW_BOX_NAME])?;
         place_snow_box(

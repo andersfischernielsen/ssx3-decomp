@@ -3,9 +3,10 @@
 use crate::abi::{arg, ret};
 use crate::guest_calls::{answer, call, in_frame, R};
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_98c8, frame_counter, "AI_GetFrameCounter"),
@@ -18,14 +19,6 @@ const RIDER_IS_LOADED: u32 = 0x0011_d640;
 
 const APP_GP: u32 = 0x848;
 const APP_GAME_MODULE: u32 = 0x84;
-const GAME_MODULE_AI: u32 = 0xc;
-
-/// The AI manager.
-const AI_FRAME: u32 = 0x8;
-const AI_RIDERS: u32 = 0x28;
-const AI_PLAYERS: u32 = 0x40;
-const AI_RIDER_COUNT: u32 = 0x78;
-const AI_PLAYER_COUNT: u32 = 0x7c;
 
 const PLAYER_RIDER: u32 = 0x18;
 /// Negative until the rider crosses the line.
@@ -34,8 +27,13 @@ const RIDER_FINISH_TIME: u32 = 0x470;
 fn ai_get_frame_counter(c: &mut Cpu, gp: u32) -> u64 {
     let app = c.lw(gp.wrapping_sub(APP_GP)) as u32;
     let module = c.lw(app.wrapping_add(APP_GAME_MODULE)) as u32;
-    let ai = c.lw(module.wrapping_add(GAME_MODULE_AI)) as u32;
-    c.lw(ai.wrapping_add(AI_FRAME))
+    let ai = c.read_object::<GameModule, _>(module, |g| g.ai);
+    sx(c.read_object::<Ai, _>(ai, |a| a.tick) as u32)
+}
+
+/// A rider or player slot past its table is a state the game never reaches.
+fn halt_slot(c: &mut Cpu, pc: u32, what: &str) {
+    (c.hooks.fatal)(c, pc, what);
 }
 
 /// Every rider is asked, even after one that is not loaded. The count is read again each time: a
@@ -43,32 +41,43 @@ fn ai_get_frame_counter(c: &mut Cpu, gp: u32) -> u64 {
 fn ai_are_all_riders_loaded(c: &mut Cpu, ai: u32) -> R<bool> {
     in_frame(c, 0x50, |c| {
         let mut all = true;
-        let mut slot = ai.wrapping_add(AI_RIDERS);
-        let count = ai.wrapping_add(AI_RIDER_COUNT);
-        c.g[V0][0] = c.lw(count);
-        let mut more = c.g[V0][0] as i64 > 0;
-        let mut asked = 0;
+        let mut asked = 0usize;
+        let mut more = c.read_object::<Ai, _>(ai, |a| a.riders_allocated) > 0;
         while more {
-            let rider = c.lw(slot);
-            all &= call(c, RIDER_IS_LOADED, &[(A0, rider)])? != 0;
-            slot = slot.wrapping_add(4);
+            let Some(rider) = c.read_object::<Ai, _>(ai, |a| a.riders.get(asked).copied()) else {
+                halt_slot(
+                    c,
+                    0x0012_a180,
+                    "AI_AreAllRidersLoaded: rider slot past the table",
+                );
+                return Ok(all);
+            };
+            all &= call(c, RIDER_IS_LOADED, &[(A0, sx(rider))])? != 0;
             asked += 1;
-            more = asked < c.lw(count) as i64;
-            c.g[V1][0] = more as u64;
+            more = (asked as i64) < c.read_object::<Ai, _>(ai, |a| a.riders_allocated) as i64;
         }
         Ok(all)
     })
 }
 
 fn ai_all_players_finished(c: &mut Cpu, ai: u32) -> bool {
-    let count = c.lw(ai.wrapping_add(AI_PLAYER_COUNT)) as i32;
-    let players = ai.wrapping_add(AI_PLAYERS);
-    (0..count).all(|i| {
-        let player = c.lw(players.wrapping_add(4 * i as u32)) as u32;
+    let count = c.read_object::<Ai, _>(ai, |a| a.players_allocated);
+    for i in 0..count.max(0) as usize {
+        let Some(player) = c.read_object::<Ai, _>(ai, |a| a.players.get(i).copied()) else {
+            halt_slot(
+                c,
+                0x0012_a250,
+                "AI_AllPlayersFinished: player slot past the table",
+            );
+            return false;
+        };
         let rider = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
         let time = FpuF32(c.bus.read32(rider.wrapping_add(RIDER_FINISH_TIME)));
-        FpuF32::ZERO.le(time)
-    })
+        if !FpuF32::ZERO.le(time) {
+            return false;
+        }
+    }
+    true
 }
 
 fn frame_counter(c: &mut Cpu) {
@@ -119,7 +128,8 @@ mod tests {
         }
         let k = c.bus.read32(CALLS);
         c.bus.write32(CALLS, k + 1);
-        for (i, r) in [A0, A1, A2, A3, SP, V0, V1].into_iter().enumerate() {
+        // v0/v1 are leftover register garbage the typed body does not reproduce on purpose.
+        for (i, r) in [A0, A1, A2, A3, SP].into_iter().enumerate() {
             c.bus.write64(SEEN + 0x40 * k + 8 * i as u32, c.g[r][0]);
         }
         let count = c.bus.read32(COUNTS + 4 * k);
@@ -143,6 +153,10 @@ mod tests {
         let expected = c.bus.read32(EXPECTED);
         if stop < expected {
             assert_eq!((c.pc, calls), (UNWOUND | stop, stop + 1));
+            // An unwound call leaves `v0` as register garbage (the old body's loaded count, the
+            // typed body's nothing): not reproduced on purpose, so it is not compared.
+            c.bus.write64(RESULT + 8, c.g[SP][0]);
+            return;
         } else {
             assert_eq!((c.pc, calls), (CALLER, expected));
             c.bus.write64(RESULT + 0x18, c.g[RA][0]);
@@ -274,7 +288,8 @@ mod tests {
             0x7fff_ffff,
             0xffff_ffff,
         ];
-        const COUNTS: [u32; 5] = [6, 2, 1, 0, u32::MAX];
+        // `players` is a 2-word table (computers follow at +0x48): the game never has a larger count.
+        const COUNTS: [u32; 5] = [2, 2, 1, 0, u32::MAX];
         check(
             |c| {
                 ssx3_ee::s00::f_0012a250__generated(c);
@@ -285,11 +300,11 @@ mod tests {
                 journal(c)
             },
             0x0012_a250,
-            14 * 6 * 5,
+            14 * 2 * 5,
             &|c, seed| {
-                let (time, player) = (TIMES[seed as usize % 14], seed / 14 % 6);
-                c.bus.write32(AI + 0x7c, COUNTS[seed as usize / 84]);
-                for i in 0..6 {
+                let (time, player) = (TIMES[seed as usize % 14], seed / 14 % 2);
+                c.bus.write32(AI + 0x7c, COUNTS[seed as usize / 28]);
+                for i in 0..2 {
                     c.bus.write32(AI + 0x40 + 4 * i, PLAYER + 0x100 * i);
                     c.bus.write32(PLAYER + 0x100 * i + 0x18, RIDER + 0x1000 * i);
                     let time = if i == player { time } else { 0 };

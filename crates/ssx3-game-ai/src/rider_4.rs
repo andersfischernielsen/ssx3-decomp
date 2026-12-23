@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -106,12 +107,10 @@ const R_INDEX: u32 = 0x86c;
 const R_ATTRIB: u32 = 0xb34;
 /// The rider's sphere tree.
 const R_SPHERE_TREE: u32 = 0xaa0;
-/// The world singleton (`gp - 0x848`), its AI rider list (`+0x84`), the list's roster (`+0xc`)
-/// and the roster's rider pointers (`+0x28`, four bytes a slot).
+/// The world singleton (`gp - 0x848`), its game module (`+0x84`), whose AI (`GameModule::ai`)
+/// holds the rider pointers (`Ai::riders`).
 const GP_WORLD: u32 = 0x848;
 const WORLD_AI_LIST: u32 = 0x84;
-const LIST_ROSTER: u32 = 0xc;
-const ROSTER_RIDERS: u32 = 0x28;
 /// The animation controller's sequence record keeps its flag word at `+0xb0`.
 const SEQ_FLAGS: u32 = 0xb0;
 /// The layer the rider's animation state lives in.
@@ -347,8 +346,8 @@ fn collisions(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let list = rd32(c, world.wrapping_add(WORLD_AI_LIST));
-        let roster = rd32(c, list.wrapping_add(LIST_ROSTER));
-        let other = rd32(c, roster.wrapping_add(i << 2).wrapping_add(ROSTER_RIDERS));
+        let roster = c.read_object::<GameModule, _>(list, |g| g.ai);
+        let other = c.read_object::<Ai, _>(roster, |a| a.riders[i as usize]);
         if rd32(c, other.wrapping_add(R_OUT)) != 0 {
             continue;
         }
@@ -1146,7 +1145,7 @@ mod tests {
                 c.g[GP][0] = GAME_GP as u64;
                 put32(c, GAME_GP - GP_WORLD, WORLD);
                 put32(c, WORLD + WORLD_AI_LIST, LIST);
-                put32(c, LIST + LIST_ROSTER, ROSTER);
+                put32(c, LIST + 0xc, ROSTER);
                 put32(c, FX_FC_NOW, 1000);
                 // The `.lit4` constants.
                 put32(c, GAME_GP - LIT_BUMP_SELF, between(r, 0.1, 3.0));
@@ -1185,7 +1184,7 @@ mod tests {
                     let slot = if r.next_u32() % 6 == 0 { 0 } else { 1 + i };
                     put32(c, THIS + PAIR_STRIDE * i, slot);
                     let other = OTHERS + 0x1000 * i;
-                    put32(c, ROSTER + ROSTER_RIDERS + 4 * i, other);
+                    put32(c, ROSTER + 0x28 + 4 * i, other);
                     let index = r.next_u32() % 6;
                     rider_fill(c, r, other, ANIM_OTHERS + 0x100 * i, index, false);
                     put32(c, other + R_OUT, (r.next_u32() % 6 == 0) as u32);

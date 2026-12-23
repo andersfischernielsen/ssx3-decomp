@@ -28,11 +28,13 @@
 //! bodies bounce through their stack frames.
 
 use crate::abi::{arg, ret, set_ret};
+use crate::ai::{list_count, list_get, RiderList};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -119,15 +121,19 @@ const LIT_SETTLE_BRAKE_MAX: i32 = -0x77e0;
 /// stopped (`gp + 0x1b9c`).
 const G_STOP_SPEED: i32 = 0x1b9c;
 
-/// The AI manager (`cAI`): the state (`+0`; 5 is the end of the race), the two sync words
-/// (`+0x20`), the roster of riders (`+0x28`, count `+0x78`) and the list of controllers
-/// (`+0x40`, count `+0x7c`).
+/// The AI manager (`cAI`) is the typed `Ai`: the state (5 is the end of the race), the two sync
+/// words (`podium_actors`), the roster of riders (`riders`) and the list of controllers
+/// (`players`).
+const AI_STATE_RACE_END: i32 = 5;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_STATE: u32 = 0x00;
-const AI_STATE_RACE_END: u32 = 5;
-const AI_SYNC_WORDS: u32 = 0x20;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_ROSTER: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_ROSTER_COUNT: u32 = 0x78;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_CONTROLLERS: u32 = 0x40;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_CONTROLLER_COUNT: u32 = 0x7c;
 /// A rider controller record: its rider (`+0x18`).
 const CTRL_RIDER: u32 = 0x18;
@@ -177,14 +183,18 @@ const FINISH_RIDER: u32 = 0x04;
 const WIPEOUT_METER: u32 = 0x70;
 const WIPEOUT_RIDER: u32 = 0x80;
 
-/// The game module (`gp - 0x848`) `+0x84` is the world; the world's `+0xc` is the race manager
-/// (its first word is the race state, 5 while racing; `+0xc` the frame counter) and its `+0x28`
-/// the replay (`ForceFinishRiders` reads it through the same `+0x84` link).
+/// The app (`gp - 0x848`) `+0x84` is the typed `GameModule`; its `ai` is the race manager (its
+/// `state` is the race state, 5 while racing; `event_timer_tick` the frame counter) and its
+/// `replay` the replay (`ForceFinishRiders` reads it through the same `+0x84` link).
 const GAME_WORLD: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const WORLD_RACE: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const WORLD_REPLAY: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_STATE: u32 = 0x00;
-const RACE_STATE_RACING: u32 = 5;
+const RACE_STATE_RACING: i32 = 5;
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_FRAMES: u32 = 0x0c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -212,9 +222,6 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
 }
 
 /// A signed count word.
-fn count(c: &mut Cpu, a: u32) -> i32 {
-    rd32(c, a) as i32
-}
 
 /// A VU result as an FPU value (the bits move through `cfc2` / `mtc1`).
 fn fp(v: VuF32) -> FpuF32 {
@@ -291,15 +298,15 @@ const MINUS_ONE_BITS: u32 = 0xbf80_0000;
 /// than 10 seconds from the finish line gets the replay recording stopped, its force-finish
 /// word set and its finish handler run; the first rider that is 10 or more away ends the walk.
 pub fn ai_force_finish_riders(c: &mut Cpu, ai: u32) -> R<()> {
-    if rd32(c, ai + AI_STATE) != AI_STATE_RACE_END {
+    if c.read_object::<Ai, _>(ai, |a| a.state) != AI_STATE_RACE_END {
         return Ok(());
     }
     let comm = gp_word(c, G_COMM);
     gcall(c, GAMECOMM_ON_RACE_START_RESET, [comm])?;
     let far = FpuF32::from_f32(10.0);
     let mut i = 0u32;
-    while (i as i32) < count(c, ai + AI_CONTROLLER_COUNT) {
-        let ctrl = rd32(c, ai + AI_CONTROLLERS + 4 * i);
+    while (i as i32) < list_count(c, ai, RiderList::Players) {
+        let ctrl = list_get(c, ai, RiderList::Players, i);
         let rider = rd32(c, ctrl + CTRL_RIDER);
         if rd32(c, rider + RIDER_FINISHED) == 0 {
             let remaining = rdf(c, rider + RIDER_FINISH_TIME);
@@ -307,8 +314,8 @@ pub fn ai_force_finish_riders(c: &mut Cpu, ai: u32) -> R<()> {
                 return Ok(());
             }
             let game = gp_word(c, G_GAME);
-            let world = rd32(c, game + GAME_WORLD);
-            let replay = rd32(c, world + WORLD_REPLAY);
+            let module = rd32(c, game + GAME_WORLD);
+            let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
             gcall(c, REPLAY_STOP_RECORDING, [replay])?;
             let rider = rd32(c, ctrl + CTRL_RIDER);
             wr32(c, rider + RIDER_FORCE_FINISH, 1);
@@ -325,8 +332,8 @@ pub fn ai_force_finish_riders(c: &mut Cpu, ai: u32) -> R<()> {
 pub fn ai_get_sync_checksum(c: &mut Cpu, ai: u32) -> R<u32> {
     let mut sum = gcall(c, AI_RAND, [ai])?;
     let mut i = 0u32;
-    while (i as i32) < count(c, ai + AI_ROSTER_COUNT) {
-        let rider = rd32(c, ai + AI_ROSTER + 4 * i);
+    while (i as i32) < list_count(c, ai, RiderList::Roster) {
+        let rider = list_get(c, ai, RiderList::Roster, i);
         let v = gcall(c, RIDER_GET_SYNC_CHECKSUM, [rider])?;
         sum = sum.wrapping_add(v);
         i += 1;
@@ -380,8 +387,8 @@ pub fn ai_apply_computer_rider_settings(c: &mut Cpu, _ai: u32, ctrl: u32) -> R<(
 /// of the roster.
 pub fn ai_refresh_rider_overlaps(c: &mut Cpu, ai: u32) -> R<()> {
     let mut i = 0u32;
-    while (i as i32) < count(c, ai + AI_ROSTER_COUNT) {
-        let rider = rd32(c, ai + AI_ROSTER + 4 * i);
+    while (i as i32) < list_count(c, ai, RiderList::Roster) {
+        let rider = list_get(c, ai, RiderList::Roster, i);
         gcall(c, RIDER_REFRESH_OVERLAPS, [rider])?;
         i += 1;
     }
@@ -391,27 +398,31 @@ pub fn ai_refresh_rider_overlaps(c: &mut Cpu, ai: u32) -> R<()> {
 /// `void AI_SetSyncWords(cAI *ai, int *src)` (0x12bac0): copy two words into the AI's sync block
 /// (word by word, read then write, as the old loop did).
 pub fn ai_set_sync_words(c: &mut Cpu, ai: u32, src: u32) {
-    for i in 0..2 {
+    for i in 0..2u32 {
+        // `src` may point into the AI block itself: read it from the written-back block.
+        c.release_object(ai);
         let v = rd32(c, src.wrapping_add(4 * i));
-        wr32(c, ai + AI_SYNC_WORDS + 4 * i, v);
+        c.object::<Ai>(ai).podium_actors[i as usize] = v;
     }
 }
 
 /// `void AI_GetSyncWords(cAI *ai, int *dst)` (0x12baf0): copy the AI's sync block out.
 pub fn ai_get_sync_words(c: &mut Cpu, ai: u32, dst: u32) {
-    for i in 0..2 {
-        let v = rd32(c, ai + AI_SYNC_WORDS + 4 * i);
+    for i in 0..2u32 {
+        let v = c.read_object::<Ai, _>(ai, |a| a.podium_actors[i as usize]);
+        // `dst` may point into the AI block itself: write the block, not a stale view.
+        c.release_object(ai);
         wr32(c, dst.wrapping_add(4 * i), v);
     }
 }
 
 // --- The rider gate. ---------------------------------------------------------------------------
 
-/// The race manager: the module's world's race record.
+/// The race manager: the app's game module's AI.
 fn race_manager(c: &mut Cpu) -> u32 {
     let game = gp_word(c, G_GAME);
-    let world = rd32(c, game + GAME_WORLD);
-    rd32(c, world + WORLD_RACE)
+    let module = rd32(c, game + GAME_WORLD);
+    c.read_object::<GameModule, _>(module, |g| g.ai)
 }
 
 /// `bool RiderGateSub_IsStartTimeReached(RiderGateSub *gate)` (0x12c028): only while the race is
@@ -419,10 +430,10 @@ fn race_manager(c: &mut Cpu) -> u32 {
 /// reached the gate rider's start time (`+0xb30`).
 pub fn ridergate_sub_is_start_time_reached(c: &mut Cpu, gate: u32) -> bool {
     let race = race_manager(c);
-    if rd32(c, race + RACE_STATE) != RACE_STATE_RACING {
+    if c.read_object::<Ai, _>(race, |a| a.state) != RACE_STATE_RACING {
         return false;
     }
-    let frames = rd32(c, race + RACE_FRAMES) as i32;
+    let frames = c.read_object::<Ai, _>(race, |a| a.event_timer_tick);
     let step = lit(c, LIT_GATE_CLOCK_STEP);
     let rider = rd32(c, gate + GATE_RIDER);
     let seconds = (FpuF32::from_i32(frames) * step).to_i32();
@@ -434,7 +445,7 @@ pub fn ridergate_sub_is_start_time_reached(c: &mut Cpu, gate: u32) -> bool {
 /// state 5; otherwise true when the gate rider's timer (`+0x470`) is not negative.
 pub fn rider_gate_sub_can_start(c: &mut Cpu, gate: u32) -> bool {
     let race = race_manager(c);
-    if rd32(c, race + RACE_STATE) == RACE_STATE_RACING {
+    if c.read_object::<Ai, _>(race, |a| a.state) == RACE_STATE_RACING {
         return true;
     }
     let rider = rd32(c, gate + GATE_RIDER);
@@ -1228,7 +1239,7 @@ mod tests {
         };
         let n = cnt(r, 3);
         put32(c, AI + AI_ROSTER_COUNT, n);
-        let n = cnt(r, 3);
+        let n = cnt(r, 2);
         put32(c, AI + AI_CONTROLLER_COUNT, n);
         for i in 0..3 {
             let k = i + r.next_u32() % 3;

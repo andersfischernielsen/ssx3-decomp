@@ -36,6 +36,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,6 +114,7 @@ const RING_READ: u32 = 0x5988;
 const AUDIO_TICK: u32 = 0x260;
 const AUDIO_BANK_MONITOR: u32 = 0x1d8;
 const ENGINE_EVENTS: u32 = 0xacc;
+#[cfg(test)]
 const RACE_MAN_STATE: u32 = 0x28;
 const RACE_LOOP_ID: u32 = 0x430;
 const RACE_PHASE: u32 = 0x434;
@@ -652,7 +654,7 @@ fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
 /// race events.
 pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
     let race_man = gcall(c, SSX_AUDIO_GET_RACE_MAN, [this])?;
-    let race_state = rd32(c, race_man.wrapping_add(RACE_MAN_STATE));
+    let race_state = c.read_object::<Ai, _>(race_man as u32, |a| a.riders[0]);
     let loop_id = rd32(c, race_state.wrapping_add(RACE_LOOP_ID));
     if loop_id == 0xffff_ffff {
         return Ok(());

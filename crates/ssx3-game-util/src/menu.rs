@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1654,11 +1655,17 @@ const GP_DEGREES: u32 = 0x3fb4;
 /// The world pointer (`gp - 0x848`).
 const GP_WORLD: u32 = 0x848;
 
-/// The world's rider list: `world + 0x84` holds a record whose `+0xc` is the list; the count is at
-/// `list + 0x78`, the rider slots at `list + 0x28 + 4 * index`; a rider is at `slot + 0x6c0`.
-const WD_RIDERS: u32 = 0x84;
-const RD_LIST: u32 = 0xc;
-const LS_COUNT: u32 = 0x78;
+/// `App + 0x84`: the pointer to the game module; its `+0xc` is the AI (`Ai.riders` hold the rider slots; a rider
+/// is at `slot + 0x6c0`).
+const GAME_MODULE_AT: u32 = 0x84;
+#[cfg(test)]
+const WD_RIDERS: u32 = GAME_MODULE_AT;
+/// `GameModule.ai`.
+#[cfg(test)]
+const WD_AI: u32 = 0xc;
+#[cfg(test)]
+const RD_LIST: u32 = WD_AI;
+#[cfg(test)]
 const LS_SLOTS: u32 = 0x28;
 const RIDER_OFFSET: u32 = 0x6c0;
 
@@ -2016,25 +2023,41 @@ pub fn wscript_man_run_obj_script5_hook(c: &mut Cpu, obj: u32) -> R<u32> {
     gcall(c, WSCRIPT_RUN_OBJ_SCRIPT5, [man, obj])
 }
 
-/// The world's rider list record.
-fn world_rider_list(c: &mut Cpu) -> u32 {
+/// The game module (the pointer at `App + 0x84`, `App` at `gp - 0x848`).
+fn world_holder(c: &mut Cpu) -> u32 {
     let g = gp(c);
     let world = rd32(c, g.wrapping_sub(GP_WORLD));
-    let holder = rd32(c, world.wrapping_add(WD_RIDERS));
-    rd32(c, holder.wrapping_add(RD_LIST))
+    rd32(c, world.wrapping_add(GAME_MODULE_AT))
+}
+
+/// The world's rider list record: the game module's AI.
+fn world_rider_list(c: &mut Cpu) -> u32 {
+    let holder = world_holder(c);
+    c.read_object::<GameModule, _>(holder, |g| g.ai)
+}
+
+/// The AI's rider slot `index`; a slot past the table halts (`pc` names the function).
+fn ai_rider_slot(c: &mut Cpu, ai: u32, index: u32, pc: u32) -> Option<u32> {
+    if index >= 6 {
+        c.fatal(pc, "AI rider slot past the rider table");
+        return None;
+    }
+    Some(c.read_object::<Ai, _>(ai, |a| a.riders[index as usize]))
 }
 
 /// `int World_GetRiderCount()` (0x2d1af0): the world's rider list count.
 pub fn world_get_rider_count(c: &mut Cpu) -> u32 {
     let list = world_rider_list(c);
-    rd32(c, list.wrapping_add(LS_COUNT))
+    c.read_object::<Ai, _>(list, |a| a.riders_allocated as u32)
 }
 
 /// `Rider* World_GetRider(int index)` (0x2d1b08): the rider of a slot of the world's rider list
 /// (slot content + 0x6c0), 0 when the slot is empty.
 pub fn world_get_rider(c: &mut Cpu, index: u32) -> u32 {
     let list = world_rider_list(c);
-    let slot = rd32(c, list.wrapping_add(index << 2).wrapping_add(LS_SLOTS));
+    let Some(slot) = ai_rider_slot(c, list, index, 0x002d_1b08) else {
+        return 0;
+    };
     if slot == 0 {
         0
     } else {
@@ -2155,11 +2178,8 @@ const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_NEW_RACE_GET_TRACK_PEAK: u32 = 0x0014_4c98;
 
-/// The world's AI manager record: the flag manager at `+0x70`.
+#[cfg(test)]
 const WD_FLAG_MANAGER: u32 = 0x70;
-/// The current AI (the rider list record): its frame count and its focus manager.
-const LS_AI_FRAMES: u32 = 0x8;
-const LS_FOCUS_MAN: u32 = 0xa4;
 /// The font: the shadow offset (two floats) and the colour (four).
 const FONT_SHADOW: u32 = 0x28;
 const FONT_COLOR: u32 = 0x40;
@@ -2199,13 +2219,6 @@ fn copy16(c: &mut Cpu, dst: u32, src: u32) {
     }
 }
 
-/// The world's AI manager record (`World` at `gp - 0x848`, `+0x84`).
-fn world_holder(c: &mut Cpu) -> u32 {
-    let g = gp(c);
-    let world = rd32(c, g.wrapping_sub(GP_WORLD));
-    rd32(c, world.wrapping_add(WD_RIDERS))
-}
-
 /// `void MenuSysItem_OnFocus(item, mode)` (0x2ca368): nothing. (`OnBlur` at 0x2ca370 is the
 /// same.)
 pub fn menu_sys_item_on_focus(_c: &mut Cpu, _item: u32, _mode: u32) {}
@@ -2229,7 +2242,9 @@ pub fn mod_obj_call_slot7(c: &mut Cpu, obj: u32) -> R<u32> {
 /// `this`. Returns the callee's `v0`.
 pub fn world_get_rider_position(c: &mut Cpu, index: u32) -> R<u32> {
     let list = world_rider_list(c);
-    let slot = rd32(c, list.wrapping_add(index << 2).wrapping_add(LS_SLOTS));
+    let Some(slot) = ai_rider_slot(c, list, index, 0x002d_1b58) else {
+        return Ok(0);
+    };
     let rider = slot.wrapping_add(RIDER_OFFSET);
     gvcall(c, rider, 0, RIDER_POSITION_SLOT, &[])
 }
@@ -2237,13 +2252,13 @@ pub fn world_get_rider_position(c: &mut Cpu, index: u32) -> R<u32> {
 /// `int World_GetAIFrameCount()` (0x2d1c98): the current AI's frame counter.
 pub fn world_get_ai_frame_count(c: &mut Cpu) -> u32 {
     let ai = world_rider_list(c);
-    rd32(c, ai.wrapping_add(LS_AI_FRAMES))
+    c.read_object::<Ai, _>(ai, |a| a.tick as u32)
 }
 
 /// `FlagManager* World_GetFlagManager()` (0x2d1cb0): the AI manager's flag manager.
 pub fn world_get_flag_manager(c: &mut Cpu) -> u32 {
     let holder = world_holder(c);
-    rd32(c, holder.wrapping_add(WD_FLAG_MANAGER))
+    c.read_object::<GameModule, _>(holder, |g| g.flag_manager)
 }
 
 /// `int World_GetPeakNumber()` (0x2d1ba0): the current track's peak counted from 1: the new-race
@@ -2271,7 +2286,7 @@ pub fn wscript_man_try_run_kill_script(c: &mut Cpu, id: u32) -> R<u32> {
 /// takes the object.
 pub fn world_add_focus_object(c: &mut Cpu, obj: u32) -> R<u32> {
     let ai = world_rider_list(c);
-    let focus = rd32(c, ai.wrapping_add(LS_FOCUS_MAN));
+    let focus = c.read_object::<Ai, _>(ai, |a| a.focus_man);
     gcall(c, FOCUS_MAN_ADD_OBJECT, [focus, obj])
 }
 
@@ -6114,14 +6129,14 @@ mod tests {
         });
     }
 
-    /// Slots 0..19, full and empty.
+    /// Slots 0..5 (the AI's rider table), full and empty.
     #[test]
     fn world_get_rider_boundary() {
         store_v0!(o, ssx3_ee::s09::f_002d1b08__generated);
         store_v0!(t, a_world_get_rider);
         run(o, t, 0x002d_1b08, SEEDS * 2, &|c, r, _| {
             world_fix(c, r);
-            let index = r.next_u32() % 20;
+            let index = r.next_u32() % 6;
             args(c, &[index]);
         });
     }

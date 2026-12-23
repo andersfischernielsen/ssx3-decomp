@@ -12,6 +12,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameCamera;
 use ssx3_game_base::tick;
 
 pub(crate) const WORLD_UP: Addr = Addr(0x004f_f160);
@@ -322,10 +323,6 @@ fn a_compute_angles(c: &mut Cpu) {
 
 const PRESETS: Addr = Addr(0x004c_53e0);
 const FLAGS: Addr = Addr(0x004c_5430);
-const PRESET: u32 = 0x450;
-const STRENGTH: u32 = 0x454;
-const REQUEST: u32 = 0x458;
-const LAST_REQUEST: u32 = 0x45c;
 
 /// Ramp from zero at 60 to full strength at 120.
 fn speed_factor(c: &mut Cpu, velocity: Vec4) -> FpuF32 {
@@ -374,9 +371,14 @@ fn request_shake(c: &mut Cpu, camera: u64, target: Addr, boost: FpuF32) -> Flow 
     call_ptr(c, 0x0015_e360, resume)
 }
 
+/// `mShaking` as the sign-extended word a load leaves in a register.
+fn request_word(c: &mut Cpu, camera: u32) -> u64 {
+    c.read_object::<GameCamera, _>(camera, |g| g.shaking) as i64 as u64
+}
+
 fn update_shake(c: &mut Cpu, camera: u64) -> Flow {
     let cam = Addr(camera as u32);
-    let controller = Addr(cam.off(0xa8).read_u32(c));
+    let controller = Addr(c.read_object::<GameCamera, _>(camera as u32, |g| g.chase_controller));
     let target = controller.off(0x20).lw(c);
     let table = Addr(target as u32).lw(c);
     let method = VSlot::read(c, table, 0x88);
@@ -393,22 +395,19 @@ fn update_shake(c: &mut Cpu, camera: u64) -> Flow {
             request_shake(c, camera, Addr(target as u32), boost)?;
         }
     }
-    let preset = cam.off(PRESET).read_u32(c);
+    let (preset, strength) =
+        c.read_object::<GameCamera, _>(camera as u32, |g| (g.shake_type, g.shake_variance));
     let flag_at = FLAGS.off(preset << 2);
     let flag = flag_at.lw(c);
     let settings = PRESETS.off(preset << 4);
-    let parameters = [
-        settings.read_u32(c),
-        settings.off(4).read_u32(c),
-        cam.off(STRENGTH).read_u32(c),
-    ];
+    let parameters = [settings.read_u32(c), settings.off(4).read_u32(c), strength];
     let algorithm = cam.off(0xc0);
-    let request = cam.off(REQUEST);
-    let current = request.lw(c);
+    let current = request_word(c, camera as u32);
     abi::set_word(c, V1, flag_at.0);
     abi::set_reg(c, V0, current);
     if current != 0 {
-        let previous = cam.off(LAST_REQUEST).lw(c);
+        let previous =
+            c.read_object::<GameCamera, _>(camera as u32, |g| g.shaking_last_frame) as i64 as u64;
         abi::set_reg(c, V0, previous);
         if previous == 0 {
             abi::set_word(c, A0, algorithm.0);
@@ -418,17 +417,18 @@ fn update_shake(c: &mut Cpu, camera: u64) -> Flow {
             call_ptr(c, 0x0016_56b0, 0x0015_e618)?;
         }
     }
-    let active = request.lw(c);
+    let active = request_word(c, camera as u32);
     abi::set_word(c, A0, algorithm.0);
     abi::set_reg(c, A1, active);
     abi::set_reg(c, A2, flag);
     c.f[12..15].copy_from_slice(&parameters);
     call_ptr(c, 0x0016_5938, 0x0015_e634)?;
-    let last = request.lw(c);
+    let last = request_word(c, camera as u32);
     abi::set_reg(c, V0, last);
-    cam.off(STRENGTH).write_u32(c, 0);
-    cam.off(LAST_REQUEST).sw(c, last);
-    request.write_u32(c, 0);
+    let state = c.object::<GameCamera>(camera as u32);
+    state.shake_variance = 0;
+    state.shaking_last_frame = last as u32 as i32;
+    state.shaking = 0;
     Ok(())
 }
 
@@ -471,6 +471,11 @@ pub(crate) mod tests {
     use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
+
+    const PRESET: u32 = 0x450;
+    const STRENGTH: u32 = 0x454;
+    const REQUEST: u32 = 0x458;
+    const LAST_REQUEST: u32 = 0x45c;
 
     const GATE: u32 = DATA + 0x72_0000;
     const MAGIC: u32 = 0x1681_505a;

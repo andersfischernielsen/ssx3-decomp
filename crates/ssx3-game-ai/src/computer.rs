@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -93,8 +94,8 @@ const COMPUTER_ACTOR_RIDER_INIT: u32 = 0x0010_8e88;
 
 /// The value of `gp` the game runs with (globals and `.lit4` constants are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
-/// The AI manager pointer, at `gp - 0x848`.
-const AI_MANAGER_PTR: u32 = GP_BASE - 0x848;
+/// The application object, at `gp - 0x848` (`+0x84` is its `GameModule`).
+const APP_PTR: u32 = GP_BASE - 0x848;
 /// The motion basis the steering falls back to when the rider's own up vector points down
 /// (`0x500000 - 0xea0`).
 const WORLD_UP_2: u32 = 0x004f_f160;
@@ -149,11 +150,8 @@ const SLOT_FORWARD: u32 = 2;
 const SLOT_BASIS: u32 = 5;
 /// The rival path interface's "jump is on" method (`+0x40` of its vtable).
 const SLOT_PATH_JUMP: u32 = 8;
-/// The AI manager: the rider list holder (`+0x84`), its array (`+0xc`), the entry words start at
-/// `+0x28` of the array (one pointer to the rival actor per index).
-const AIM_HOLDER: u32 = 0x84;
-const HOLDER_ARRAY: u32 = 0xc;
-const ARRAY_ENTRIES: u32 = 0x28;
+/// The application's game module pointer.
+const APP_GAME_MODULE: u32 = 0x84;
 
 /// The spin plan (fields of the `ComputerActorRider`).
 const AI_TRICK_STICK: u32 = 0xdf0;
@@ -582,11 +580,18 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
         return Ok(());
     }
     // Ask the rival's path interface whether a jump is on.
-    let manager = rd32(c, AI_MANAGER_PTR);
-    let holder = rd32(c, manager.wrapping_add(AIM_HOLDER));
+    let app = rd32(c, APP_PTR);
+    let module = rd32(c, app.wrapping_add(APP_GAME_MODULE));
     let dir = rd32(c, rider + R_DIR);
-    let array = rd32(c, holder.wrapping_add(HOLDER_ARRAY));
-    let rival = rd32(c, array.wrapping_add(dir << 2).wrapping_add(ARRAY_ENTRIES));
+    let ai = c.read_object::<GameModule, _>(module, |g| g.ai);
+    let Some(rival) = c.read_object::<Ai, _>(ai, |a| a.riders.get(dir as usize).copied()) else {
+        (c.hooks.fatal)(
+            c,
+            0x0010_0680,
+            "ComputerActorRider_CruiseFollowPath: rival index past the AI's rider table",
+        );
+        return Err(Unwound);
+    };
     let on = gvcall(c, rival.wrapping_add(R_PATH_IFACE), 0, SLOT_PATH_JUMP, &[])?;
     if on != 0 {
         return Ok(());
@@ -1219,11 +1224,11 @@ mod tests {
         let min_near = pickf(r, &[0.9, 0.9, 2.0, -3.0]);
         put_lit(c, 0x7fc8, min_near);
         // The rival chain of the path query.
-        put32(c, AI_MANAGER_PTR, AIMGR);
-        put32(c, AIMGR + AIM_HOLDER, HOLDER);
-        put32(c, HOLDER + HOLDER_ARRAY, ARRAY);
+        put32(c, APP_PTR, AIMGR);
+        put32(c, AIMGR + APP_GAME_MODULE, HOLDER);
+        put32(c, HOLDER + 0xc, ARRAY);
         for i in 0..4 {
-            put32(c, ARRAY + ARRAY_ENTRIES + 4 * i, RIVAL);
+            put32(c, ARRAY + 0x28 + 4 * i, RIVAL);
         }
         put32(c, RIVAL + R_PATH_IFACE, RIVAL_VT);
         let delta = (r.next_u32() as i16 as i32 & !3) as u32;

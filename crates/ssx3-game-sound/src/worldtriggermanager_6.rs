@@ -10,29 +10,25 @@
 //! function stays a call by address (`call_words64`) so the call logs match the generated
 //! bodies, including the same-unit calls until their old bodies are deleted.
 //!
-//! **Held (rule 4; not in `TYPED`).**
-//! - `cWorldSound_InsertEmitter` (`0x002b7318`): calls legacy
-//!   `cWorldSound_ComputeRegionBounds` (`0x002b6cf8`) with the lo/hi output vectors on its
-//!   private stack frame, then copies those floats into the `tBoundBox` on the same frame, and
-//!   calls `nash_Nash_findkey` (`0x00328f28`) with a stack cell key that it reads back at
-//!   `+4/+8/+0xc` to choose the octant and passes on to `nash_Octant_addnode` (`0x00328c20`).
-//!   The exact frontier is the `ComputeRegionBounds`/`nash_Nash_findkey` stack out-records.
-//! - `cWorldSound_ComputeRegionBounds` (`0x002b6cf8`): calls legacy
-//!   `cWorldSound_CalcAudioVolumeBox` (`0x002b6f40`) with stack `recMin`/`recMax` vectors
-//!   (`sp+0`, `sp+0x10`), reads them back six times per volume to merge the ripples into the
-//!   caller's lo/hi vectors. Exact frontier: the `GetShapeBounds` stack out-records.
-//! - `WorldTriggerManager_IsType3` (`0x002b6918`): passes a stack `int bank` out-record to
-//!   legacy `WorldTriggerManager_GetTriggerInfo` (`0x002b63d0`) and reads it back after the
-//!   call to test `bank == 3`.
-//! The held typed bodies and their boundary tests stay in this file; their adapters are
-//! test-only.
+//! **Native since n45.** `cWorldSound_ComputeRegionBounds` (`0x002b6cf8`) merges the volume
+//! boxes through the owned-result core `calc_audio_volume_box_value`; its own core
+//! `region_bounds_value` returns the corners as Rust values (the adapter stores them into the
+//! caller's vectors), so no stack `recMin`/`recMax` is lent to `CalcAudioVolumeBox` any more.
+//!
+//! `cWorldSound_InsertEmitter` (`0x002b7318`) is native too: the region corners are the Rust
+//! value of `region_bounds_value`, the cell key is the owned result of
+//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value` (the core of
+//! `SpatialKey_FromAABB`, which stays installed in its own unit), and only the key lent to the
+//! register-level `nash_Octant_addnode` is a one-call `with_stack` cell this body fills.
+//! `WorldTriggerManager_IsType3` (`0x002b6918`) reads the bank word of
+//! `worldtriggermanager::trigger_to_patch_value`'s `TriggerPatch`, no stack out-record.
 //!
 //! Floats: `cWorldSound_CalcAudioVolumeBox` and `cWorldSound_ComputeRegionBounds` use
 //! `FpuF32` in the exact PS2 operation order for every multiply/add/sub/sqrt/div and the total
 //! order `lt` for the min/max comparisons; the initial corners are read from the GP-relative
-//! constants at `gp-0x4544`/`gp-0x4540` as the old body does. `cWorldSound_InsertEmitter` only
-//! copies float bits. Not reproduced on purpose: cycle charges, guest stack frames and register
-//! saves (apart from the accepted compatibility scratch above), stale argument registers for
+//! constants at `gp-0x4544`/`gp-0x4540` as the old body does. `cWorldSound_InsertEmitter` hands the
+//! corners' bits on to the key core. Not reproduced on purpose: cycle charges, guest stack frames
+//! and register saves (apart from the one-call key cell above), stale argument registers for
 //! callees that ignore them, and loop event deliveries beyond the old `event_due` checks. Kernel
 //! services: none.
 
@@ -40,10 +36,13 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::worldtriggermanager::trigger_to_patch_value;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
+use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,15 +51,11 @@ type R<T> = Result<T, Unwound>;
 const WORLD_TRIGGER_MANAGER_CTOR: u32 = 0x002b_58d0;
 const WORLD_TRIGGER_MANAGER_STOP_ALL: u32 = 0x002b_5e68;
 const WORLD_TRIGGER_MANAGER_RESET_PLAYED: u32 = 0x002b_6900;
-const WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO: u32 = 0x002b_63d0;
 const WORLD_TRIGGER_MANAGER_GET_SPECIAL_TRIGGER_NAME: u32 = 0x002b_6628;
 const WORLD_TRIGGER_INSTANCE_DTOR: u32 = 0x002b_4be0;
 const WORLD_TRIGGER_INSTANCE_STOP: u32 = 0x002b_5758;
-const WORLD_SOUND_COMPUTE_REGION_BOUNDS: u32 = 0x002b_6cf8;
-const WORLD_SOUND_CALC_AUDIO_VOLUME_BOX: u32 = 0x002b_6f40;
 const WORLD_SOUND_INSERT_EMITTERS: u32 = 0x002b_6c90;
 const AUDIO_GET_GAME: u32 = 0x0028_b1c8;
-const NASH_FINDKEY: u32 = 0x0032_8f28;
 const NASH_OCTANT_ADDNODE: u32 = 0x0032_8c20;
 const CMEM_ALLOC: u32 = 0x0031_7d70;
 const BXFILE_EXISTS: u32 = 0x0031_7f38;
@@ -122,6 +117,7 @@ const INSTANCE_AUDIO_LINK: u32 = 0x8c;
 const INSTANCE_TRANSFORM: u32 = 0x40;
 
 /// `cWorldSound` cGame field holding the Nash root.
+#[cfg(test)]
 const GAME_NASH: u32 = 0x20;
 
 /// Tag strings passed to the memory allocators.
@@ -321,10 +317,141 @@ pub fn cworld_sound_calc_audio_volume_box(c: &mut Cpu, vol: u32, out_min: u32, o
     write_f(c, out_max.wrapping_add(8), f0);
 }
 
+/// The owned-result core of `cWorldSound::CalcAudioVolumeBox`: the local min/max corners of one
+/// volume record as Rust values, for typed callers (`region_bounds_value`) whose `recMin` and
+/// `recMax` were private stack vectors. The same reads and the same operation order as the
+/// pointer form, without its output stores (so without its output/volume aliasing). `None` for
+/// an unknown volume type, where the pointer form leaves its outputs untouched.
+pub fn calc_audio_volume_box_value(c: &mut Cpu, vol: u32) -> Option<([FpuF32; 3], [FpuF32; 3])> {
+    let typ = c.lw(vol) as i64;
+    if typ == VOL_TYPE_ELLIPSE {
+        let axis = [
+            read_f(c, vol.wrapping_add(VOL_DIR0)),
+            read_f(c, vol.wrapping_add(VOL_DIR1)),
+            read_f(c, vol.wrapping_add(VOL_DIR2)),
+        ];
+        // sideDir = Cross((0, 0, 1), axisDir), then normalised.
+        let zx = FpuF32::ZERO;
+        let zy = FpuF32::ZERO;
+        let zz = ELLIPSE_ONE;
+        let side_x = (zy * axis[2]) - (zz * axis[1]);
+        let side_z = (zx * axis[1]) - (zy * axis[0]);
+        let side_y = (zz * axis[0]) - (zx * axis[2]);
+        let len2 = ((side_x * side_x) + (side_y * side_y)) + (side_z * side_z);
+        let inv = ELLIPSE_ONE.div(len2.sqrt());
+        let side = [side_x * inv, side_y * inv, side_z * inv];
+        // upDir = Cross(axisDir, sideDir)
+        let up_x = (axis[1] * side[2]) - (axis[2] * side[1]);
+        let up_z = (axis[0] * side[1]) - (axis[1] * side[0]);
+        let up_y = (axis[2] * side[0]) - (axis[0] * side[2]);
+        let up = [up_x, up_y, up_z];
+        let pos = [
+            read_f(c, vol.wrapping_add(VOL_POS)),
+            read_f(c, vol.wrapping_add(VOL_POS + 4)),
+            read_f(c, vol.wrapping_add(VOL_POS + 8)),
+        ];
+        let r1 = read_f(c, vol.wrapping_add(VOL_RADIUS1));
+        let r0 = read_f(c, vol.wrapping_add(VOL_RADIUS0));
+        let r2 = read_f(c, vol.wrapping_add(VOL_RADIUS2));
+        // axis * r0 + side * r1 + up * r2, per component (the old body computes it twice, for
+        // the min and the max, with the same operands).
+        let w = [
+            ((axis[0] * r0) + (side[0] * r1)) + (up[0] * r2),
+            ((axis[1] * r0) + (side[1] * r1)) + (up[1] * r2),
+            ((axis[2] * r0) + (side[2] * r1)) + (up[2] * r2),
+        ];
+        let min = [pos[0] - w[0], pos[1] - w[1], pos[2] - w[2]];
+        let max = [pos[0] + w[0], pos[1] + w[1], pos[2] + w[2]];
+        return Some((min, max));
+    }
+    if typ != VOL_TYPE_SPHERE && typ != VOL_TYPE_CONE && typ != VOL_TYPE_AMBIENT {
+        return None;
+    }
+    let radius = read_f(c, vol.wrapping_add(VOL_RADIUS0));
+    let pos = [
+        read_f(c, vol.wrapping_add(VOL_POS)),
+        read_f(c, vol.wrapping_add(VOL_POS + 4)),
+        read_f(c, vol.wrapping_add(VOL_POS + 8)),
+    ];
+    Some((
+        [pos[0] - radius, pos[1] - radius, pos[2] - radius],
+        [pos[0] + radius, pos[1] + radius, pos[2] + radius],
+    ))
+}
+
+/// The owned result of `cWorldSound_ComputeRegionBounds`: the world-space corners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegionBounds {
+    pub lo: [FpuF32; 3],
+    pub hi: [FpuF32; 3],
+}
+
+/// The owned-result core of `cWorldSound::CalcInstAudioBoundingBox` (0x002b6cf8): merge the
+/// local boxes of the entry's volume records (stride by type) into the initial corners from the
+/// GP constants, then add the instance's world translation to both corners. For a volume of an
+/// unknown type `CalcAudioVolumeBox` writes nothing, so the old body merges its stack record
+/// again: the box of the volume before it. The core does the same; with no volume before it
+/// (stack bytes nobody wrote) it merges nothing.
+pub fn region_bounds_value(c: &mut Cpu, entry: u32) -> RegionBounds {
+    let data = rd32(c, entry.wrapping_add(IA_AUDIO_DATA));
+    let num_coll = rd32(c, data.wrapping_add(AUDIO_DATA_COLLISIONS));
+    let mut cursor = sx(data
+        .wrapping_add(AUDIO_DATA_RECORDS)
+        .wrapping_add(num_coll.wrapping_shl(2))) as u32;
+    let num_vol = c.lw(data.wrapping_add(AUDIO_DATA_VOLUMES));
+    let init_lo = FpuF32(c.lw(gp_minus(c, GP_BOX_INIT_LO)) as u32);
+    let init_hi = FpuF32(c.lw(gp_minus(c, GP_BOX_INIT_HI)) as u32);
+    let mut lo = [init_lo; 3];
+    let mut hi = [init_hi; 3];
+    if (num_vol as i64) > 0 {
+        let mut index: i64 = 0;
+        let mut last: Option<([FpuF32; 3], [FpuF32; 3])> = None;
+        loop {
+            if let Some(b) = calc_audio_volume_box_value(c, cursor) {
+                last = Some(b);
+            }
+            if let Some((min, max)) = last {
+                for i in 0..3 {
+                    if min[i].lt(lo[i]) {
+                        lo[i] = min[i];
+                    }
+                }
+                for i in 0..3 {
+                    if hi[i].lt(max[i]) {
+                        hi[i] = max[i];
+                    }
+                }
+            }
+            let typ = c.lw(cursor) as i64;
+            cursor = match typ {
+                VOL_TYPE_SPHERE => sx(cursor.wrapping_add(VOL_SIZE_SPHERE)) as u32,
+                VOL_TYPE_ELLIPSE => sx(cursor.wrapping_add(VOL_SIZE_ELLIPSE)) as u32,
+                VOL_TYPE_CONE => sx(cursor.wrapping_add(VOL_SIZE_CONE)) as u32,
+                VOL_TYPE_AMBIENT => sx(cursor.wrapping_add(VOL_SIZE_AMBIENT)) as u32,
+                _ => cursor,
+            };
+            let num_now = c.lw(data.wrapping_add(AUDIO_DATA_VOLUMES));
+            index = sx((index as u32).wrapping_add(1)) as i64;
+            if index >= (num_now as i64) {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x002b_6db0);
+            }
+        }
+    }
+    let obj = rd32(c, entry.wrapping_add(IA_INSTANCE));
+    for i in 0..3u32 {
+        let t = read_f(c, obj.wrapping_add(INSTANCE_TRANSFORM + 4 * i));
+        lo[i as usize] = lo[i as usize] + t;
+        hi[i as usize] = hi[i as usize] + t;
+    }
+    RegionBounds { lo, hi }
+}
+
 /// `void cWorldSound::CalcInstAudioBoundingBox(tInstanceAudio* entry, t3Vector* lo,
-/// t3Vector* hi)` (0x002b6cf8). Held out of `TYPED` under rule 4: the legacy
-/// `cWorldSound_CalcAudioVolumeBox` writes `recMin`/`recMax` into private stack scratch that
-/// this body reads back to merge the bounds.
+/// t3Vector* hi)` (0x002b6cf8): `region_bounds_value`, stored into the caller's vectors. The
+/// stores come last (the vectors are the caller's own and never alias the entry's records).
 pub fn cworld_sound_compute_region_bounds(
     c: &mut Cpu,
     this: u64,
@@ -332,118 +459,26 @@ pub fn cworld_sound_compute_region_bounds(
     lo: u32,
     hi: u32,
 ) -> R<()> {
-    with_stack(c, 0xc0, |c, frame| -> R<()> {
-        let data = rd32(c, entry.wrapping_add(IA_AUDIO_DATA));
-        let num_coll = rd32(c, data.wrapping_add(AUDIO_DATA_COLLISIONS));
-        let cursor_base = sx(data
-            .wrapping_add(AUDIO_DATA_RECORDS)
-            .wrapping_add(num_coll.wrapping_shl(2))) as u32;
-        let num_vol = c.lw(data.wrapping_add(AUDIO_DATA_VOLUMES));
-        let init_lo = c.lw(gp_minus(c, GP_BOX_INIT_LO));
-        wr32(c, lo, init_lo as u32);
-        wr32(c, lo.wrapping_add(4), init_lo as u32);
-        wr32(c, lo.wrapping_add(8), init_lo as u32);
-        let init_hi = c.lw(gp_minus(c, GP_BOX_INIT_HI));
-        wr32(c, hi, init_hi as u32);
-        wr32(c, hi.wrapping_add(4), init_hi as u32);
-        wr32(c, hi.wrapping_add(8), init_hi as u32);
-        let mut cursor = cursor_base;
-        if (num_vol as i64) > 0 {
-            let mut index: i64 = 0;
-            loop {
-                call_words64(
-                    c,
-                    WORLD_SOUND_CALC_AUDIO_VOLUME_BOX,
-                    [
-                        this,
-                        sx(cursor) as u64,
-                        sx(frame) as u64,
-                        sx(frame.wrapping_add(0x10)) as u64,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
-                let rec_min_x = read_f(c, frame);
-                if rec_min_x.lt(read_f(c, lo)) {
-                    write_f(c, lo, rec_min_x);
-                }
-                let rec_min_y = read_f(c, frame.wrapping_add(4));
-                if rec_min_y.lt(read_f(c, lo.wrapping_add(4))) {
-                    write_f(c, lo.wrapping_add(4), rec_min_y);
-                }
-                let rec_min_z = read_f(c, frame.wrapping_add(8));
-                if rec_min_z.lt(read_f(c, lo.wrapping_add(8))) {
-                    write_f(c, lo.wrapping_add(8), rec_min_z);
-                }
-                let rec_max_x = read_f(c, frame.wrapping_add(0x10));
-                if read_f(c, hi).lt(rec_max_x) {
-                    write_f(c, hi, rec_max_x);
-                }
-                let rec_max_y = read_f(c, frame.wrapping_add(0x14));
-                if read_f(c, hi.wrapping_add(4)).lt(rec_max_y) {
-                    write_f(c, hi.wrapping_add(4), rec_max_y);
-                }
-                let rec_max_z = read_f(c, frame.wrapping_add(0x18));
-                if read_f(c, hi.wrapping_add(8)).lt(rec_max_z) {
-                    write_f(c, hi.wrapping_add(8), rec_max_z);
-                }
-                let typ = c.lw(cursor) as i64;
-                cursor = match typ {
-                    VOL_TYPE_SPHERE => sx(cursor.wrapping_add(VOL_SIZE_SPHERE)) as u32,
-                    VOL_TYPE_ELLIPSE => sx(cursor.wrapping_add(VOL_SIZE_ELLIPSE)) as u32,
-                    VOL_TYPE_CONE => sx(cursor.wrapping_add(VOL_SIZE_CONE)) as u32,
-                    VOL_TYPE_AMBIENT => sx(cursor.wrapping_add(VOL_SIZE_AMBIENT)) as u32,
-                    _ => cursor,
-                };
-                let num_now = c.lw(data.wrapping_add(AUDIO_DATA_VOLUMES));
-                index = sx((index as u32).wrapping_add(1)) as i64;
-                let more = index < (num_now as i64);
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x002b_6db0);
-                    }
-                } else {
-                    break;
-                }
-            }
-        }
-        // Add the instance's world translation to both corners in the old read/add/store order.
-        let obj = rd32(c, entry.wrapping_add(IA_INSTANCE));
-        let f1 = read_f(c, lo);
-        let f0 = read_f(c, obj.wrapping_add(INSTANCE_TRANSFORM));
-        let mut f2 = read_f(c, lo.wrapping_add(4));
-        let f1 = f1 + f0;
-        let mut f3 = read_f(c, lo.wrapping_add(8));
-        write_f(c, lo, f1);
-        let f0 = read_f(c, obj.wrapping_add(INSTANCE_TRANSFORM + 4));
-        f2 = f2 + f0;
-        write_f(c, lo.wrapping_add(4), f2);
-        let f0 = read_f(c, obj.wrapping_add(INSTANCE_TRANSFORM + 8));
-        f3 = f3 + f0;
-        write_f(c, lo.wrapping_add(8), f3);
-        let f1 = read_f(c, obj.wrapping_add(INSTANCE_TRANSFORM));
-        let f0 = read_f(c, hi);
-        let mut f2 = read_f(c, hi.wrapping_add(4));
-        let f0 = f0 + f1;
-        let mut f3 = read_f(c, hi.wrapping_add(8));
-        write_f(c, hi, f0);
-        let f1 = read_f(c, obj.wrapping_add(INSTANCE_TRANSFORM + 4));
-        f2 = f2 + f1;
-        write_f(c, hi.wrapping_add(4), f2);
-        let f0 = read_f(c, obj.wrapping_add(INSTANCE_TRANSFORM + 8));
-        f3 = f3 + f0;
-        write_f(c, hi.wrapping_add(8), f3);
-        Ok(())
-    })
+    let _ = this;
+    let b = region_bounds_value(c, entry);
+    for i in 0..3u32 {
+        write_f(c, lo.wrapping_add(4 * i), b.lo[i as usize]);
+    }
+    for i in 0..3u32 {
+        write_f(c, hi.wrapping_add(4 * i), b.hi[i as usize]);
+    }
+    Ok(())
 }
 
 /// `void cWorldSound::AddInstanceToGrid(cWorldSound* self, tInstanceAudio* entry)`
-/// (0x002b7318, list name `cWorldSound_InsertEmitter`). Held out of `TYPED` under rule 4:
-/// `cWorldSound_ComputeRegionBounds` and `nash_Nash_findkey` write private stack scratch
-/// (lo/hi vectors, cell key) that this body reads back.
+/// (0x002b7318, list name `cWorldSound_InsertEmitter`). The region corners are Rust values
+/// (`region_bounds_value`), the cell key of the box is an owned result
+/// (`spatial_key_from_aabb_value`, the core of `SpatialKey_FromAABB`), so there is no private
+/// stack scratch a register-level callee writes. Only the key lent to the register-level
+/// `nash_Octant_addnode` is a one-call `with_stack` copy that this body fills (the accepted
+/// bridge).
 pub fn c_world_sound_insert_emitter(c: &mut Cpu, this: u64, entry: u64) -> R<()> {
+    let _ = this;
     if entry == 0 {
         return Ok(());
     }
@@ -455,62 +490,29 @@ pub fn c_world_sound_insert_emitter(c: &mut Cpu, this: u64, entry: u64) -> R<()>
     if c.lw(audio.wrapping_add(AUDIO_DATA_VOLUMES)) == 0 {
         return Ok(());
     }
-    with_stack(c, 0x80, |c, frame| -> R<()> {
-        call_words64(
-            c,
-            WORLD_SOUND_COMPUTE_REGION_BOUNDS,
-            [
-                this,
-                entry,
-                sx(frame) as u64,
-                sx(frame.wrapping_add(0x10)) as u64,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        let game = call_words64(c, AUDIO_GET_GAME, [0, 0, 0, 0, 0, 0, 0, 0])?;
-        let nash = c.lw((game as u32).wrapping_add(GAME_NASH));
-        let lo_x = c.bus.read32(frame);
-        let lo_y = c.bus.read32(frame.wrapping_add(4));
-        let lo_z = c.bus.read32(frame.wrapping_add(8));
-        let hi_x = c.bus.read32(frame.wrapping_add(0x10));
-        let hi_y = c.bus.read32(frame.wrapping_add(0x14));
-        let hi_z = c.bus.read32(frame.wrapping_add(0x18));
-        wr32(c, entry32.wrapping_add(0x8), 5);
-        let bounds_box = frame.wrapping_add(0x20);
-        let one = 0x3f80_0000u32;
-        c.bus.write32(bounds_box, lo_x);
-        c.bus.write32(bounds_box.wrapping_add(4), lo_y);
-        c.bus.write32(bounds_box.wrapping_add(8), lo_z);
-        c.bus.write32(bounds_box.wrapping_add(0x10), hi_x);
-        c.bus.write32(bounds_box.wrapping_add(0x14), hi_y);
-        c.bus.write32(bounds_box.wrapping_add(0x18), hi_z);
-        c.bus.write32(bounds_box.wrapping_add(0x1c), one);
-        c.bus.write32(bounds_box.wrapping_add(0xc), one);
-        let key = frame.wrapping_add(0x40);
-        call_words64(
-            c,
-            NASH_FINDKEY,
-            [sx(key) as u64, sx(bounds_box) as u64, 0, 0, 0, 0, 0, 0],
-        )?;
-        let x = c.lw(key.wrapping_add(4)) as i64;
-        let y = c.lw(key.wrapping_add(8)) as i64;
-        let z = c.lw(key.wrapping_add(0xc)) as i64;
-        let nash_low = nash as u32;
-        let mut v1 = sx(nash_low.wrapping_add(0x50)) as u64;
-        if x >= 0 {
-            v1 = nash;
-        }
-        let a0_y = sx((v1 as u32).wrapping_add(0x28)) as u64;
-        let a0 = if y >= 0 { v1 } else { a0_y };
-        let a0_z = sx((a0 as u32).wrapping_add(0x14)) as u64;
-        let octant = if z >= 0 { a0 } else { a0_z };
+    let bounds = region_bounds_value(c, entry32);
+    let game = call_words64(c, AUDIO_GET_GAME, [0; 8])?;
+    let nash = sx(c.read_object::<GameModule, _>(game as u32, |g| g.nash)) as u64;
+    wr32(c, entry32.wrapping_add(0x8), 5);
+    let key = spatial_key_from_aabb_value(c, bounds.lo.map(|v| v.0), bounds.hi.map(|v| v.0))?;
+    let nash_low = nash as u32;
+    let mut v1 = sx(nash_low.wrapping_add(0x50)) as u64;
+    if key.x >= 0 {
+        v1 = nash;
+    }
+    let a0_y = sx((v1 as u32).wrapping_add(0x28)) as u64;
+    let a0 = if key.y >= 0 { v1 } else { a0_y };
+    let a0_z = sx((a0 as u32).wrapping_add(0x14)) as u64;
+    let octant = if key.z >= 0 { a0 } else { a0_z };
+    with_stack(c, 0x10, |c, cell| -> R<()> {
+        wr32(c, cell, key.level as u32);
+        wr32(c, cell.wrapping_add(4), key.x as u32);
+        wr32(c, cell.wrapping_add(8), key.y as u32);
+        wr32(c, cell.wrapping_add(0xc), key.z as u32);
         call_words64(
             c,
             NASH_OCTANT_ADDNODE,
-            [octant, 2, entry, sx(key) as u64, 0, 0, 0, 0],
+            [octant, 2, entry, sx(cell) as u64, 0, 0, 0, 0],
         )?;
         Ok(())
     })
@@ -848,22 +850,13 @@ pub fn world_trigger_manager_get_special_trigger_name() -> u64 {
 }
 
 /// `bool cWorldTriggerManager::SwapTrigger(int trigger)` (0x002b6918, list name
-/// `WorldTriggerManager_IsType3`). Held out of `TYPED` under rule 4: the legacy
-/// `WorldTriggerManager_GetTriggerInfo` writes the bank out-record on the stack and this body
-/// reads it back.
+/// `WorldTriggerManager_IsType3`): whether the trigger's bank word, as `GetTriggerInfo` resolves
+/// it (`check` set, so no special lookup), is 3. The bank is the owned `TriggerPatch` of
+/// `trigger_to_patch_value`; a trigger type the lookup leaves unresolved leaves the bank word
+/// untouched, and the old body read stale stack there: that is bank 0 here (not 3).
 pub fn world_trigger_manager_is_type3(c: &mut Cpu, this: u64, trigger: u64) -> R<u64> {
-    with_stack(c, 0x20, |c, frame| -> R<u64> {
-        let a2 = sx(frame) as u64;
-        let a3 = (sx(frame) | 4) as u64;
-        let t0 = (sx(frame) | 8) as u64;
-        call_words64(
-            c,
-            WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO,
-            [this, trigger, a2, a3, t0, 0, 2, 0],
-        )?;
-        let bank = c.lw(frame) ^ 3;
-        Ok((bank < 1) as u64)
-    })
+    let info = trigger_to_patch_value(c, this as u32, trigger, 0, 2)?;
+    Ok((info.bank.unwrap_or(0) == 3) as u64)
 }
 
 // --- Register adapters. ------------------------------------------------------------------------
@@ -949,21 +942,18 @@ fn a_world_trigger_manager_get_special_trigger_name(c: &mut Cpu) {
     ret(c);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_c_world_sound_insert_emitter(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_world_sound_insert_emitter(c, arg64(c, 0), arg64(c, 1));
     done_void(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_cworld_sound_compute_region_bounds(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = cworld_sound_compute_region_bounds(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     done_void(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_world_trigger_manager_is_type3(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_trigger_manager_is_type3(c, arg64(c, 0), arg64(c, 1));
@@ -976,6 +966,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002b_6f40,
         a_cworld_sound_calc_audio_volume_box,
         "cWorldSound_CalcAudioVolumeBox",
+    ),
+    (
+        0x002b_6cf8,
+        a_cworld_sound_compute_region_bounds,
+        "cWorldSound_ComputeRegionBounds",
     ),
     (
         0x002b_4b08,
@@ -1022,6 +1017,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_world_trigger_manager_get_special_trigger_name,
         "WorldTriggerManager_GetSpecialTriggerName",
     ),
+    (
+        0x002b_7318,
+        a_c_world_sound_insert_emitter,
+        "cWorldSound_InsertEmitter",
+    ),
+    (
+        0x002b_6918,
+        a_world_trigger_manager_is_type3,
+        "WorldTriggerManager_IsType3",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -1045,11 +1050,8 @@ mod tests {
     const RES: u32 = FIX;
 
     // Control words read by the gated fakes.
-    const C_MIN: u32 = FIX + 0x100;
-    const C_MAX: u32 = FIX + 0x110;
     const C_GAME: u32 = FIX + 0x120;
     const C_COUNTER: u32 = FIX + 0x124;
-    const C_KEY: u32 = FIX + 0x130;
     const C_ALLOC: u32 = FIX + 0x160;
     const C_CTOR: u32 = FIX + 0x168;
     const C_EXISTS: u32 = FIX + 0x170;
@@ -1057,10 +1059,6 @@ mod tests {
     const C_TABLEPTR: u32 = FIX + 0x178;
     const C_SPECIAL: u32 = FIX + 0x180;
     const C_RELOC: u32 = FIX + 0x188;
-    const C_BANK: u32 = FIX + 0x190;
-    const C_T0: u32 = FIX + 0x1a0;
-    const C_T1: u32 = FIX + 0x1a8;
-    const C_T2: u32 = FIX + 0x1b0;
     const C_BOXES: u32 = FIX + 0x200;
 
     // cWorldSound_CalcAudioVolumeBox fixture.
@@ -1073,6 +1071,9 @@ mod tests {
     const IE_NASH: u32 = FIX + 0x2040;
     const IE_ENTRY: u32 = FIX + 0x2200;
     const IE_AUDIO: u32 = FIX + 0x2300;
+    const IE_OBJ: u32 = FIX + 0x2400;
+    const GP_KEY_SCALE: u32 = 0x2df8;
+    const GP_KEY_MARGIN: u32 = 0x2df4;
 
     // cWorldSound_ComputeRegionBounds fixture.
     const RB_ENTRY: u32 = FIX + 0x3000;
@@ -1179,18 +1180,28 @@ mod tests {
         };
     }
 
-    gated_fake!(fake_002b6cf8, s08, f_002b6cf8__generated, |c| {
-        let a2 = c.g[A2][0] as u32;
-        let a3 = c.g[A3][0] as u32;
-        for i in 0..3u32 {
-            let lo = c.bus.read32(C_MIN.wrapping_add(4 * i));
-            let hi = c.bus.read32(C_MAX.wrapping_add(4 * i));
-            c.bus.write32(a2.wrapping_add(4 * i), lo);
-            c.bus.write32(a3.wrapping_add(4 * i), hi);
+    /// The region corners of the old body's call come from the same core the typed
+    /// `InsertEmitter` uses (`cworld_sound_compute_region_bounds`, proven against the generated
+    /// body by its own boundary test), folded: the typed side computes them in Rust.
+    fn fold_region_bounds(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let (this, entry, lo, hi) = (arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+        assert!(cworld_sound_compute_region_bounds(c, this, entry, lo, hi).is_ok());
+        c.g[V0][0] = 0;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+
+    fn fake_002b6cf8(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002b6cf8),
+                ssx3_ee::s08::f_002b6cf8__generated,
+            );
         }
-        zero_args(c);
-        0u64
-    });
+        fakes::fold(c, fold_region_bounds);
+    }
 
     gated_fake!(fake_0028b1c8, s07, f_0028b1c8__generated, |c| {
         let v = c.bus.read32(C_GAME);
@@ -1198,36 +1209,36 @@ mod tests {
         sx(v)
     });
 
-    gated_fake!(fake_00328f28, s10, f_00328f28__generated, |c| {
-        let out = c.g[A0][0] as u32;
-        for i in 0..4u32 {
-            let v = c.bus.read32(C_KEY.wrapping_add(4 * i));
-            c.bus.write32(out.wrapping_add(4 * i), v);
+    /// `SpatialKey_FromAABB` runs for real, folded: the typed `InsertEmitter` takes the key from
+    /// `spatial_key_from_aabb_value` (proven against this body in the intersect crate).
+    fn fake_00328f28(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_00328f28),
+                ssx3_ee::s10::f_00328f28__generated,
+            );
         }
-        zero_args(c);
-        0u64
-    });
+        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
+    }
 
     gated_fake!(fake_00328c20, s10, f_00328c20__generated, |c| {
         zero_args(c);
         0u64
     });
 
-    gated_fake!(fake_002b6f40, s08, f_002b6f40__generated, |c| {
-        let a2 = c.g[A2][0] as u32;
-        let a3 = c.g[A3][0] as u32;
-        let n = c.bus.read32(C_COUNTER);
-        c.bus.write32(C_COUNTER, n.wrapping_add(1));
-        let base = C_BOXES.wrapping_add((n % 8).wrapping_mul(0x20));
-        for i in 0..3u32 {
-            let lo = c.bus.read32(base.wrapping_add(4 * i));
-            let hi = c.bus.read32(base.wrapping_add(0x10 + 4 * i));
-            c.bus.write32(a2.wrapping_add(4 * i), lo);
-            c.bus.write32(a3.wrapping_add(4 * i), hi);
+    /// `CalcAudioVolumeBox` runs for real, folded: the typed `ComputeRegionBounds` computes the
+    /// boxes in Rust (`calc_audio_volume_box_value`), so the old body's call is not compared.
+    fn fake_002b6f40(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002b6f40),
+                ssx3_ee::s08::f_002b6f40__generated,
+            );
         }
-        zero_args(c);
-        0u64
-    });
+        fakes::fold(c, ssx3_ee::s08::f_002b6f40__generated);
+    }
 
     gated_fake!(fake_00317d70, s10, f_00317d70__generated, |c| {
         let v = c.bus.read64(C_ALLOC);
@@ -1309,16 +1320,18 @@ mod tests {
 
     gated_fake!(fake_002b5758, s08, f_002b5758__generated, |_c| { 0u64 });
 
-    gated_fake!(fake_002b63d0, s08, f_002b63d0__generated, |c| {
-        let a2 = c.g[A2][0] as u32;
-        let bank = c.bus.read32(C_BANK);
-        c.bus.write32(a2, bank);
-        c.bus.write64(C_T0, c.g[T0][0]);
-        c.bus.write64(C_T1, c.g[T1][0]);
-        c.bus.write64(C_T2, c.g[T2][0]);
-        zero_args(c);
-        0u64
-    });
+    /// `GetTriggerInfo` runs for real, folded: the typed `IsType3` reads the bank from
+    /// `trigger_to_patch_value` (the fixtures keep to the types that call nothing).
+    fn fake_002b63d0(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002b63d0),
+                ssx3_ee::s08::f_002b63d0__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s08::f_002b63d0__generated);
+    }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -1506,14 +1519,16 @@ mod tests {
         );
     }
 
-    // --- cWorldSound_ComputeRegionBounds (held under rule 4). ---------------------------------
+    // --- cWorldSound_ComputeRegionBounds. -----------------------------------------------------
     // Branches: no volumes / negative volume count; volume types 0, 1 (degenerate and generic
-    // axis), 2, 3 and unknown; min/max updates both taken and not; GP initial corners constant
-    // and very large; translation application. 160 seeds.
+    // axis), 2, 3, and an unknown type after a known one (the box before it merges again; an
+    // unknown first volume merges stack bytes nobody wrote, so the fixtures have none); min/max
+    // updates both taken and not; GP initial corners constant and very large; translation
+    // application. The old body's `CalcAudioVolumeBox` calls run real code (folded). 160 seeds.
 
     #[test]
     fn cworld_sound_compute_region_bounds_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s08::f_002b6cf8__generated,
             a_cworld_sound_compute_region_bounds,
             160,
@@ -1555,9 +1570,13 @@ mod tests {
                 } else {
                     num_vol.min(6)
                 };
-                let types = [0u32, 1, 2, 3, 4];
+                let types = [0u32, 1, 2, 3, 0];
                 for i in 0..n {
-                    let typ = types[((seed as usize) + i as usize * 2) % 5];
+                    let typ = if seed % 7 == 3 && i >= 1 {
+                        4
+                    } else {
+                        types[((seed as usize) + i as usize * 2) % 5]
+                    };
                     c.bus.write32(cur, typ);
                     let words = match typ {
                         0 => 7,
@@ -1587,12 +1606,19 @@ mod tests {
                 }
                 set_args(c, &[0x1234, RB_ENTRY, RB_LO, RB_HI]);
             },
+            fakes::kernel_map,
+            &[],
         );
     }
 
-    // --- cWorldSound_InsertEmitter (held under rule 4). ---------------------------------------
-    // Branches: null entry; null instance; zero volumes; valid entry; all eight octant sign
-    // combinations of the cell key. 120 seeds.
+    // --- cWorldSound_InsertEmitter. -------------------------------------------------------
+    // Branches: null entry; null instance; zero volumes; valid entry with one to three sphere,
+    // cone and ambient volumes (the old body's region bounds and `SpatialKey_FromAABB` run real
+    // code, folded; the typed side computes both in Rust); all eight octant sign combinations of
+    // the cell centre; boxes under several size factors, margins and spans (some straddle a cell
+    // border, so the key is grown). The old body's key cell is `findkey`'s own output; the typed
+    // body fills a one-call cell for `Octant_addnode`, whose pointer counts as equal (stack).
+    // 120 seeds. Not reached: an ellipse volume (its box core has its own boundary test).
 
     #[test]
     fn c_world_sound_insert_emitter_boundary() {
@@ -1602,48 +1628,54 @@ mod tests {
             120,
             &|c, seed| {
                 let mut r = mach(c, seed, 0x002b_7318);
-                for i in 0..3u32 {
-                    c.bus.write32(C_MIN.wrapping_add(4 * i), r.edge_f32());
-                    c.bus.write32(C_MAX.wrapping_add(4 * i), r.edge_f32());
-                }
+                let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
+                let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
+                let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+                c.bus.write32(GAME_GP - GP_KEY_SCALE, factor.to_bits());
+                c.bus.write32(GAME_GP - GP_KEY_MARGIN, margin.to_bits());
+                c.bus
+                    .write32(GAME_GP - GP_BOX_INIT_LO, 10000.0f32.to_bits());
+                c.bus
+                    .write32(GAME_GP - GP_BOX_INIT_HI, (-10000.0f32).to_bits());
                 c.bus.write32(C_GAME, IE_GAME);
                 c.bus.write32(IE_GAME + GAME_NASH, IE_NASH);
                 random_words(c, &mut r, IE_ENTRY, 0x10);
-                random_words(c, &mut r, IE_AUDIO, 0x10);
-                let x = match seed % 4 {
-                    0 => 0i32,
-                    1 => -1,
-                    2 => 1,
-                    _ => (r.next_u32() & 0x7fff_ffff) as i32,
-                };
-                let y = match (seed / 4) % 4 {
-                    0 => 0i32,
-                    1 => -1,
-                    2 => 1,
-                    _ => (r.next_u32() | 0x8000_0000) as i32,
-                };
-                let z = match (seed / 16) % 4 {
-                    0 => 0i32,
-                    1 => -1,
-                    2 => 1,
-                    _ => (r.next_u32() | 0x8000_0000) as i32,
-                };
-                c.bus.write32(C_KEY, 0);
-                c.bus.write32(C_KEY + 4, x as u32);
-                c.bus.write32(C_KEY + 8, y as u32);
-                c.bus.write32(C_KEY + 12, z as u32);
-                let this = 0x0000_0001_0000_1234u64;
+                random_words(c, &mut r, IE_NASH, 0x40);
                 let case = seed % 12;
                 let entry = if case == 0 { 0u64 } else { IE_ENTRY as u64 };
-                c.bus.write32(
-                    IE_ENTRY + IA_INSTANCE,
-                    if case == 1 { 0 } else { FIX + 0x2400 },
-                );
+                c.bus
+                    .write32(IE_ENTRY + IA_INSTANCE, if case == 1 { 0 } else { IE_OBJ });
                 c.bus.write32(IE_ENTRY + IA_AUDIO_DATA, IE_AUDIO);
-                c.bus.write32(
-                    IE_AUDIO + AUDIO_DATA_VOLUMES,
-                    if case == 2 { 0 } else { 1 + seed % 3 },
-                );
+                // The instance's world translation.
+                for i in 0..3u32 {
+                    c.bus
+                        .write32(IE_OBJ + INSTANCE_TRANSFORM + 4 * i, r.f32(span * 0.05));
+                }
+                let num_vol = if case == 2 { 0 } else { 1 + seed % 3 };
+                let num_coll = seed % 3;
+                c.bus.write32(IE_AUDIO + AUDIO_DATA_COLLISIONS, num_coll);
+                c.bus.write32(IE_AUDIO + AUDIO_DATA_VOLUMES, num_vol);
+                let mut cur = IE_AUDIO + AUDIO_DATA_RECORDS + 4 * num_coll;
+                for i in 0..num_vol {
+                    let typ = [0u32, 3, 2][((seed + i) % 3) as usize];
+                    random_words(c, &mut r, cur, 12);
+                    c.bus.write32(cur, typ);
+                    for k in 0..3u32 {
+                        // The centre's sign follows the seed (all eight octants).
+                        let sign = if (seed >> k) & 1 == 0 { 1.0f32 } else { -1.0 };
+                        let m = f32::from_bits(r.f32(span * 0.25)).abs();
+                        c.bus
+                            .write32(cur + VOL_POS + 4 * k, (sign * (span * 0.25 + m)).to_bits());
+                    }
+                    let radius = 1.0 + f32::from_bits(r.f32(span * 0.1)).abs();
+                    c.bus.write32(cur + VOL_RADIUS0, radius.to_bits());
+                    cur += match typ {
+                        0 => VOL_SIZE_SPHERE,
+                        2 => VOL_SIZE_CONE,
+                        _ => VOL_SIZE_AMBIENT,
+                    };
+                }
+                let this = 0x0000_0001_0000_1234u64;
                 set_args64(c, &[this, entry]);
             },
         );
@@ -2087,9 +2119,12 @@ mod tests {
         );
     }
 
-    // --- WorldTriggerManager_IsType3 (held under rule 4). -------------------------------------
-    // Branches: the stack bank word equal 3 (returns 1) versus every other value (returns 0);
-    // whole 64-bit manager/trigger pass-through and T0/T1/T2 journals. 80 seeds.
+    // --- WorldTriggerManager_IsType3. ---------------------------------------------------------
+    // The old body's `GetTriggerInfo` runs real code (folded). Branches: a swap trigger (bank 3,
+    // true), a banked trigger with bank 3 and with other banks (including 0x8000_0003), a trigger
+    // type the lookup leaves unresolved with `check` set (the bank word stays untouched: zero
+    // stack, so false), indices past the count (bank 0) including a 64-bit index whose low word
+    // is in range. Not reached: the random type (calls the audio system). 84 seeds.
 
     v0_pair!(
         old_is_type3,
@@ -2100,35 +2135,39 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_is_type3_boundary() {
-        fakes::boundary(old_is_type3, new_is_type3, 80, &|c, seed| {
-            let mut r = mach(c, seed, 0x002b_6918);
-            let bank = match seed % 6 {
-                0 => 3u32,
-                1 => 0,
-                2 => 1,
-                3 => 4,
-                4 => 0x8000_0003,
-                _ => r.next_u32(),
-            };
-            c.bus.write32(C_BANK, bank);
-            let w0 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            let w1 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            let w2 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            c.bus.write64(C_T0, w0);
-            c.bus.write64(C_T1, w1);
-            c.bus.write64(C_T2, w2);
-            let this: u64 = match seed % 3 {
-                0 => IT3_MGR as u64,
-                1 => 0x0000_0001_0000_1234u64,
-                _ => r.next_u32() as u64,
-            };
-            let trig: u64 = match seed % 4 {
-                0 => 0,
-                1 => 2,
-                2 => 0xffff_ffff_ffff_ffffu64,
-                _ => (seed as u64) * 5,
-            };
-            set_args64(c, &[this, trig]);
-        });
+        fakes::boundary_mapped(
+            old_is_type3,
+            new_is_type3,
+            84,
+            &|c, seed| {
+                let mut r = mach(c, seed, 0x002b_6918);
+                const TABLE: u32 = IT3_MGR + 0x100;
+                const OBJ: u32 = IT3_MGR + 0x200;
+                c.bus.write32(IT3_MGR + 0x33c, TABLE);
+                c.bus.write32(IT3_MGR + 0x340, 5);
+                let types = [3u32, 1, 1, 0, 4];
+                for k in 0..5u32 {
+                    let obj = OBJ + 0x40 * k;
+                    random_words(c, &mut r, obj, 0x10);
+                    let bank = match (seed + k) % 5 {
+                        0 | 1 => 3u32,
+                        2 => 0x8000_0003,
+                        3 => 1,
+                        _ => r.next_u32(),
+                    };
+                    c.bus.write32(obj + 0x10, bank);
+                    c.bus.write32(TABLE + 8 * k, types[k as usize]);
+                    c.bus.write32(TABLE + 8 * k + 4, obj);
+                }
+                let trig: u64 = match seed % 7 {
+                    5 => 5 + (seed as u64 % 3),
+                    6 => 0x0000_0001_0000_0002,
+                    k => k as u64,
+                };
+                set_args64(c, &[IT3_MGR as u64, trig]);
+            },
+            fakes::kernel_map,
+            &[],
+        );
     }
 }

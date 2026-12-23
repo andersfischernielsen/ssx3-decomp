@@ -31,11 +31,13 @@
 //! there); the decompiler shows it taking the float, the rider and the constant 1.
 
 use crate::abi::{arg, set_ret};
+use crate::ai::{list_count, list_get, RiderList};
 use crate::call::{gcall, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,14 +99,19 @@ const SESSION_REPLAY: u32 = 0x28;
 const RACE_ACTIVE: u32 = 0x0053_4b30;
 const RACE_MODE: u32 = 0x0053_5c12;
 
-/// The AI manager: its state (5: racing, 3: waiting for the session), the race ticks (`+8`),
-/// the countdown after the first finisher (`+0x18`, -1: done), the actor array (`+0x40`) and its
-/// count (`+0x7c`). An actor points at its rider at `+0x18`; the rider holds its finish time
-/// (`+0x470`, negative: not finished) and the forced-finish flag (`+0x480`).
+/// The AI manager is a typed object (`ssx3_game_base::race::Ai`): its state (5: racing, 3:
+/// waiting for the session), the race ticks, the countdown after the first finisher (-1: done)
+/// and the player list with its count. An entry points at its rider at `+0x18`; the rider holds
+/// its finish time (`+0x470`, negative: not finished) and the forced-finish flag (`+0x480`).
+#[cfg(test)]
 const AI_STATE: u32 = 0x0;
+#[cfg(test)]
 const AI_TIMER: u32 = 0x8;
+#[cfg(test)]
 const AI_COUNTDOWN: u32 = 0x18;
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x40;
+#[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x7c;
 const ACTOR_RIDER: u32 = 0x18;
 const RIDER_FINISH_TIME: u32 = 0x470;
@@ -177,20 +184,18 @@ enum Limit {
 /// (`Rider_OnFinishRace` with the forced flag set).
 fn force_finish_all(c: &mut Cpu, this: u32) -> R<()> {
     let mut i = 0i32;
-    let mut slot = this + AI_RIDERS;
     loop {
-        let actor = rd32(c, slot);
+        let actor = list_get(c, this, RiderList::Players, i as u32);
         let rider = rd32(c, actor + ACTOR_RIDER);
         let time = FpuF32(rd32(c, rider + RIDER_FINISH_TIME));
         if !FpuF32(0).le(time) {
             wr32(c, rider + RIDER_FORCED_FINISH, 1);
-            let actor = rd32(c, slot);
+            let actor = list_get(c, this, RiderList::Players, i as u32);
             let rider = rd32(c, actor + ACTOR_RIDER);
             gcall(c, RIDER_ON_FINISH_RACE, [rider])?;
         }
-        let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+        let count = list_count(c, this, RiderList::Players);
         i = i.wrapping_add(1);
-        slot += 4;
         if i >= count {
             return Ok(());
         }
@@ -203,23 +208,23 @@ fn start_countdown(c: &mut Cpu, this: u32, count: i32) {
     let gp = c.g[GP][0] as u32;
     let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
     let mut left = count;
-    let mut slot = this + AI_RIDERS;
+    let mut i = 0u32;
     loop {
-        let actor = rd32(c, slot);
+        let actor = list_get(c, this, RiderList::Players, i);
         let rider = rd32(c, actor + ACTOR_RIDER);
         let finished = FpuF32(0).le(FpuF32(rd32(c, rider + RIDER_FINISH_TIME)));
         left = left.wrapping_sub(1);
         if finished && rd32(c, comm + 0x8c) == 0 && rd32(c, comm + 0x48) == 0 {
-            let timer = rd32(c, this + AI_TIMER);
+            let timer = c.read_object::<Ai, _>(this, |a| a.tick as u32);
             let remaining = TIME_LIMIT.wrapping_sub(timer) as i32;
             let v = if remaining < 7201 {
                 remaining
             } else {
                 MAX_COUNTDOWN
             };
-            wr32(c, this + AI_COUNTDOWN, v as u32);
+            c.object::<Ai>(this).end_of_race_timer = v;
         }
-        slot += 4;
+        i += 1;
         if left == 0 {
             return;
         }
@@ -232,11 +237,11 @@ fn countdown_step(c: &mut Cpu, this: u32, countdown: i32) -> R<Limit> {
         return Ok(Limit::Join);
     }
     let left = countdown.wrapping_sub(1);
-    wr32(c, this + AI_COUNTDOWN, left as u32);
+    c.object::<Ai>(this).end_of_race_timer = left;
     if left > 0 {
         return Ok(Limit::Join);
     }
-    let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+    let count = list_count(c, this, RiderList::Players);
     if count > 0 {
         force_finish_all(c, this)?;
     }
@@ -246,16 +251,16 @@ fn countdown_step(c: &mut Cpu, this: u32, countdown: i32) -> R<Limit> {
 /// No countdown yet: start one when someone has finished before tick 0xd32b; at the hard limit
 /// force everyone to finish.
 fn time_limit_step(c: &mut Cpu, this: u32) -> R<Limit> {
-    let mut timer = rd32(c, this + AI_TIMER) as i32;
+    let mut timer = c.read_object::<Ai, _>(this, |a| a.tick);
     if timer <= LAST_COUNTDOWN_START {
         let all = gcall64(c, AI_ALL_PLAYERS_FINISHED, &[this])?;
         if all == 0 {
-            let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+            let count = list_count(c, this, RiderList::Players);
             if count > 0 {
                 start_countdown(c, this, count);
             }
         }
-        timer = rd32(c, this + AI_TIMER) as i32;
+        timer = c.read_object::<Ai, _>(this, |a| a.tick);
     }
     if timer < TIME_LIMIT as i32 {
         return Ok(Limit::Tail);
@@ -263,7 +268,7 @@ fn time_limit_step(c: &mut Cpu, this: u32) -> R<Limit> {
     if gcall64(c, AI_ALL_PLAYERS_FINISHED, &[this])? != 0 {
         return Ok(Limit::Tail);
     }
-    let count = rd32(c, this + AI_RIDER_COUNT) as i32;
+    let count = list_count(c, this, RiderList::Players);
     if count > 0 {
         force_finish_all(c, this)?;
     }
@@ -285,12 +290,12 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, RACE_ACTIVE) == 0 {
         return Ok(());
     }
-    let timer = rd32(c, this + AI_TIMER) as i32;
+    let timer = c.read_object::<Ai, _>(this, |a| a.tick);
     let mut checksum = 0u32;
     if timer % SYNC_PERIOD == 0 {
         checksum = gcall(c, AI_GET_SYNC_CHECKSUM, [this])?;
     }
-    let state = rd32(c, this + AI_STATE);
+    let state = c.read_object::<Ai, _>(this, |a| a.state as u32);
     if state != 5 {
         if state != 3 {
             return Ok(());
@@ -305,7 +310,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, BE_GET_INTERFACE, [instance, 0])?;
     let mode = c.lb(RACE_MODE) as u8;
     let limit = if mode == 0 || mode == 4 {
-        let countdown = rd32(c, this + AI_COUNTDOWN) as i32;
+        let countdown = c.read_object::<Ai, _>(this, |a| a.end_of_race_timer);
         if countdown >= 0 {
             countdown_step(c, this, countdown)?
         } else {
@@ -320,7 +325,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
         let session = rd32(c, world + WORLD_SESSION);
         let replay = rd32(c, session + SESSION_REPLAY);
         gcall(c, REPLAY_STOP_RECORDING, [replay])?;
-        wr32(c, this + AI_COUNTDOWN, u32::MAX);
+        c.object::<Ai>(this).end_of_race_timer = -1;
     }
     // Send the sync check every second unless the replay is busy (states 1-9).
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
@@ -330,7 +335,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
     if replay_state != 0 && replay_state < 10 {
         return Ok(());
     }
-    let timer = rd32(c, this + AI_TIMER);
+    let timer = c.read_object::<Ai, _>(this, |a| a.tick as u32);
     if (timer as i32) % SYNC_PERIOD != 0 {
         return Ok(());
     }
@@ -1016,9 +1021,10 @@ mod tests {
         put32(c, MANAGER + AI_TIMER, timer);
         let countdown = pick(r, &[u32::MAX, u32::MAX, u32::MAX, 0, 1, 2, 5, 100]);
         put32(c, MANAGER + AI_COUNTDOWN, countdown);
-        let count = pick(r, &[0, 1, 2, 3, 6]);
+        // The game has at most two players (`players` is two words).
+        let count = pick(r, &[0, 1, 2, 2, 1]);
         put32(c, MANAGER + AI_RIDER_COUNT, count);
-        for k in 0..6u32 {
+        for k in 0..2u32 {
             let actor = ACTORS + 0x40 * k;
             let rider = RIDERS + 0x1000 * k;
             put32(c, MANAGER + AI_RIDERS + 4 * k, actor);

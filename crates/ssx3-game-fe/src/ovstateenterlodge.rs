@@ -11,6 +11,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{self, WArg};
 
@@ -32,7 +33,9 @@ const WIDGET_DATA: u32 = 0x18;
 const WIDGET_NAME: u32 = 0x38;
 const ENGINE_STACK: u32 = 0x18;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_CUT_SCENE: u32 = 0x64;
+#[cfg(test)]
 const GAME_OVERLAY: u32 = 0x200;
 const OVERLAY_DONE: u32 = 8;
 const SCRIPT_QUEUE: u32 = 0x1c4;
@@ -573,7 +576,8 @@ pub fn overlay_shutdown(c: &mut Cpu, this: u64, globals: u32) -> Flow {
     if cut_scene != 0 {
         let game = c.lw(field(app, APP_GAME));
         if game != 0 {
-            let manager = c.lw(field(game, GAME_CUT_SCENE));
+            let manager =
+                sx(c.read_object::<GameModule, _>(game as u32, |g| g.cut_scene_transition_man));
             call(c, END_CUT_SCENE, &[manager])?;
             c.sw(field(this, CUT_SCENE), 0);
         }
@@ -793,7 +797,7 @@ pub fn enter_lodge_action(c: &mut Cpu, this: u64, widget: u64, action: u64, glob
         5 => {
             let app = c.lw(global(globals, APP));
             let game = c.lw(field(app, APP_GAME));
-            let overlay = c.lw(field(game, GAME_OVERLAY));
+            let overlay = sx(c.read_object::<GameModule, _>(game as u32, |g| g.current_state));
             c.sw(field(overlay, OVERLAY_DONE), 1);
             match c.lw(field(widget, WIDGET_DATA)) {
                 0 => {
@@ -818,7 +822,7 @@ pub fn enter_lodge_action(c: &mut Cpu, this: u64, widget: u64, action: u64, glob
             let app = c.lw(global(globals, APP));
             c.sw(field(this, REMOVE_PDA), 1);
             let game = c.lw(field(app, APP_GAME));
-            let overlay = c.lw(field(game, GAME_OVERLAY));
+            let overlay = sx(c.read_object::<GameModule, _>(game as u32, |g| g.current_state));
             c.sw(field(overlay, OVERLAY_DONE), 1);
             let engine = c.lw(field(this, ENGINE));
             call(

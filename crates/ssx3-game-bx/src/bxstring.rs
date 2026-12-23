@@ -11,6 +11,14 @@
 //! cycle charges, guest stack frames and saved registers, incidental void `v0` leftovers, and
 //! stale argument registers for callees that ignore them. Kernel services: none.
 //!
+//! Owned text values (n45): typed code that holds a `cBXString` keeps its text pointer as a `u32`
+//! (`bx_string_*_value`: a fresh buffer with refcount 1, or the shared empty string) instead of a
+//! 4-byte guest cell. `cBXString_OpPlusStrCStr` (0x00318630) and `cBXString_OpPlusCStrStr`
+//! (0x003186d0) are typed on top of them: the `ConcatCopy` temporary is a Rust value, the net of
+//! `ctor_copy(self, &tmp)` + `dtor(&tmp, 2)` is inlined (the temporary's count goes up and down
+//! again; only the shared-empty result takes the `AssignCStr` call, as `ctor_copy` does), and the
+//! allocation, `memcpy`, `strlen` and free calls stay the same guest calls in the same order.
+//!
 //! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
 //! read back by typed code or passed on to another callee across calls; the old register-level
 //! bodies stay in `ssx3-game`):
@@ -19,12 +27,6 @@
 //!   `frame+0` whose text pointer is written by legacy `cBXString_ConcatCopy` (0x00318540) and then
 //!   passed on to legacy `cBXString_ctor_copy` (0x00317fe8) and `cBXString_dtor` (0x00318260).
 //!   Frontier: the 4-byte text pointer at `frame+0`.
-//! - `cBXString_OpPlusStrCStr` (0x00318630): its `0x60`-byte frame holds the same temporary at
-//!   `frame+0`, written by `cBXString_ConcatCopy` and passed to `ctor_copy`/`dtor`. Frontier: the
-//!   4-byte text pointer at `frame+0`.
-//! - `cBXString_OpPlusCStrStr` (0x003186d0): its `0x50`-byte frame holds the temporary at
-//!   `frame+0`, written by `cBXString_ConcatCopy` and passed to `ctor_copy`/`dtor`. Frontier: the
-//!   4-byte text pointer at `frame+0`.
 //! - `cBXString_GetBuffer` (0x003189d0): its `0x50`-byte frame holds the temporary at `frame+0`,
 //!   written by legacy `cBXString_ctor_copy` (0x00317fe8); the body reads its text pointer back
 //!   and its length header (`*(int*)(text - 8)`), then passes the temporary on to `dtor`. Frontier:
@@ -557,6 +559,302 @@ pub fn bx_string_set_at(c: &mut Cpu, this_full: u64, idx: u32, ch: u8) -> R<()> 
     Ok(())
 }
 
+// --- Owned text values (n45). ------------------------------------------------------------------
+//
+// A `cBXString` that only typed code holds is its text pointer. The functions below are the
+// guest-object operations above on that value: the same guest calls (`operator_new_named`,
+// `memcpy`, `strlen`, `EA_MemFree`) in the same order, the same buffer header writes, no object
+// cell for a legacy callee to fill and typed code to read back.
+
+/// Run `f` with a one-word `cBXString` cell below `sp` holding `text`: scratch that typed code
+/// fills and lends to one call (the rare `AssignCStr` path), `sp` restored on a normal return.
+fn with_cell<T>(c: &mut Cpu, text: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let sp = c.g[SP][0];
+    let cell = (sp as u32).wrapping_sub(0x10) & !0xf;
+    c.g[SP][0] = sx(cell);
+    c.sw(cell, sx(text));
+    let r = f(c, cell);
+    if r.is_ok() {
+        c.g[SP][0] = sp;
+    }
+    r
+}
+
+/// `cBXString_AllocBuffer` on a value: the text of a new buffer of `size` characters (refcount 1,
+/// length and capacity `size`, terminated), or the shared empty string for a zero (64-bit) size.
+pub fn bx_string_alloc_buffer_value(c: &mut Cpu, size_full: u64) -> R<u32> {
+    if size_full == 0 {
+        return Ok(lw(c, gp_empty(c)) as u32);
+    }
+    let size = size_full as u32;
+    let alloc_size = sx(size.wrapping_add(0xd));
+    let p = call_full(
+        c,
+        OPERATOR_NEW_NAMED,
+        [alloc_size, 0x0048_d850, 0x2000_0000, 0, 0, 0, 0, 0],
+    )?;
+    let p_low = p as u32;
+    c.sw(p_low, 1);
+    let text = p_low.wrapping_add(0xc);
+    let end = sx(text.wrapping_add(size));
+    c.sb(end as u32, 0);
+    c.sw(p_low.wrapping_add(8), size_full);
+    c.sw(p_low.wrapping_add(4), size_full);
+    Ok(text)
+}
+
+/// `cBXString_ctor_cstr` on a value: the shared empty string for a null or empty `str`, else a
+/// new buffer holding a copy of it.
+pub fn bx_string_ctor_cstr_value(c: &mut Cpu, str_full: u64) -> R<u32> {
+    let empty = lw(c, gp_empty(c)) as u32;
+    let len = if str_full == 0 {
+        0
+    } else {
+        call_full(c, STRLEN, [str_full, 0, 0, 0, 0, 0, 0, 0])?
+    };
+    if len == 0 {
+        return Ok(empty);
+    }
+    let text = bx_string_alloc_buffer_value(c, len)?;
+    call_full(c, MEMCPY, [sx(text), str_full, len, 0, 0, 0, 0, 0])?;
+    Ok(text)
+}
+
+/// `cBXString_ConcatCopy` on a value: `tmp0` (the temporary's initial text) when the 32-bit
+/// length sum is zero, else a new buffer holding the two pieces.
+pub fn bx_string_concat_copy_value(
+    c: &mut Cpu,
+    tmp0: u32,
+    len1_full: u64,
+    s1_full: u64,
+    len2_full: u64,
+    s2_full: u64,
+) -> R<u32> {
+    let total = sx((len1_full as u32).wrapping_add(len2_full as u32));
+    if total == 0 {
+        return Ok(tmp0);
+    }
+    let text = bx_string_alloc_buffer_value(c, total)?;
+    call_full(c, MEMCPY, [sx(text), s1_full, len1_full, 0, 0, 0, 0, 0])?;
+    let dst2 = sx(text.wrapping_add(len1_full as u32));
+    call_full(c, MEMCPY, [dst2, s2_full, len2_full, 0, 0, 0, 0, 0])?;
+    Ok(text)
+}
+
+/// `cBXString_Release` on a value: drop the buffer's reference (free its block at zero) and
+/// answer the text the string has afterwards (the shared empty string, unless it already was).
+pub fn bx_string_release_value(c: &mut Cpu, text: u32) -> R<u32> {
+    if text == EMPTY_STRING {
+        return Ok(text);
+    }
+    let rc_at = text.wrapping_add(REFCOUNT_BACK);
+    let rc = lw(c, rc_at);
+    let next = sx((rc as u32).wrapping_sub(1));
+    let live = next != 0;
+    c.sw(rc_at, next);
+    if !live {
+        let block = text.wrapping_sub(0xc);
+        if block != 0 {
+            call_full(c, EA_MEM_FREE, [sx(block), 0, 0, 0, 0, 0, 0, 0])?;
+        }
+    }
+    Ok(lw(c, gp_empty(c)) as u32)
+}
+
+/// `cBXString_dtor(&s, 2)` on a value: drop the buffer's reference and free its block when the
+/// count is no longer positive (nothing for the shared empty string, never a delete).
+pub fn bx_string_dtor_value(c: &mut Cpu, text: u32) -> R<()> {
+    if text != EMPTY_STRING {
+        let rc_at = text.wrapping_add(REFCOUNT_BACK);
+        let rc = lw(c, rc_at);
+        let next = sx((rc as u32).wrapping_sub(1));
+        let alive = (next as i64) > 0;
+        c.sw(rc_at, next);
+        if !alive {
+            let block = text.wrapping_sub(0xc);
+            if block != 0 {
+                call_full(c, EA_MEM_FREE, [sx(block), 0, 0, 0, 0, 0, 0, 0])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `cBXString_AssignCopy` on a value: make room for `len` characters (`AllocBeforeWrite`: rebuild
+/// when shared or too small), then unless the string is the shared empty one copy `len` bytes
+/// from `str_full`, store the length and terminate. Answers the new text.
+pub fn bx_string_assign_copy_value(c: &mut Cpu, text: u32, len_full: u64, str_full: u64) -> R<u32> {
+    let rc = lw(c, text.wrapping_add(REFCOUNT_BACK));
+    let rebuild = if (rc as i64) >= 2 {
+        true
+    } else {
+        let cap = lw(c, text.wrapping_add(CAPACITY_BACK));
+        (cap as i64) < (len_full as i64)
+    };
+    let mut cur = text;
+    if rebuild {
+        bx_string_release_value(c, text)?;
+        cur = bx_string_alloc_buffer_value(c, len_full)?;
+    }
+    if cur != EMPTY_STRING {
+        call_full(c, MEMCPY, [sx(cur), str_full, len_full, 0, 0, 0, 0, 0])?;
+        c.sw(cur.wrapping_add(LENGTH_BACK), len_full);
+        let end = sx(cur.wrapping_add(len_full as u32));
+        c.sb(end as u32, 0);
+    }
+    Ok(cur)
+}
+
+/// `cBXString::operator=` on values: the text `dst` has after being assigned `src` (share the
+/// buffer and count it, or copy through `AssignCopy` when a header is not writable).
+pub fn bx_string_assign_value(c: &mut Cpu, dst: u32, src: u32) -> R<u32> {
+    if dst == src {
+        return Ok(dst);
+    }
+    let lhs_rc = lw(c, dst.wrapping_add(REFCOUNT_BACK));
+    let copy;
+    if (lhs_rc as i64) >= 0 {
+        let rhs_rc = lw(c, src.wrapping_add(REFCOUNT_BACK));
+        copy = (rhs_rc as i64) < 0;
+    } else if dst != EMPTY_STRING {
+        copy = true;
+    } else {
+        let rhs_rc = lw(c, src.wrapping_add(REFCOUNT_BACK));
+        copy = (rhs_rc as i64) < 0;
+    }
+    if copy {
+        let len = lw(c, src.wrapping_add(LENGTH_BACK));
+        bx_string_assign_copy_value(c, dst, len, sx(src))
+    } else {
+        bx_string_release_value(c, dst)?;
+        let rc = lw(c, src.wrapping_add(REFCOUNT_BACK));
+        let next = sx((rc as u32).wrapping_add(1));
+        c.sw(src.wrapping_add(REFCOUNT_BACK), next);
+        Ok(src)
+    }
+}
+
+/// `cBXString_ctor_copy(self, &tmp)` then `cBXString_dtor(&tmp, 2)` for the temporary of an
+/// `OpPlus`, on a value: the text `self` gets. A fresh buffer is shared (count up) and the
+/// temporary then dropped (count down), so it stays at its count; a buffer with a negative count
+/// (the shared empty string) goes through `AssignCStr` on a one-call cell, as `ctor_copy` does.
+pub fn bx_string_temp_to_value(c: &mut Cpu, tmp: u32) -> R<u32> {
+    let rc = lw(c, tmp.wrapping_add(REFCOUNT_BACK));
+    let text = if (rc as i64) < 0 {
+        let empty = lw(c, gp_empty(c)) as u32;
+        with_cell(c, empty, |c, cell| {
+            call_full(
+                c,
+                BXSTRING_ASSIGN_CSTR,
+                [sx(cell), sx(tmp), 0, 0, 0, 0, 0, 0],
+            )?;
+            Ok(lw(c, cell) as u32)
+        })?
+    } else {
+        let rc2 = lw(c, tmp.wrapping_add(REFCOUNT_BACK));
+        c.sw(
+            tmp.wrapping_add(REFCOUNT_BACK),
+            sx((rc2 as u32).wrapping_add(1)),
+        );
+        tmp
+    };
+    bx_string_dtor_value(c, tmp)?;
+    Ok(text)
+}
+
+/// The same for an `OpPlus` that constructs into the guest object `this` (the register entry
+/// points): `ctor_copy`'s stores go to `this`, the `AssignCStr` call gets `this`.
+fn bx_string_temp_into(c: &mut Cpu, this_full: u64, tmp: u32) -> R<()> {
+    let this = this_full as u32;
+    let rc = lw(c, tmp.wrapping_add(REFCOUNT_BACK));
+    if (rc as i64) < 0 {
+        let empty = lw(c, gp_empty(c));
+        c.sw(this, empty);
+        call_full(
+            c,
+            BXSTRING_ASSIGN_CSTR,
+            [this_full, sx(tmp), 0, 0, 0, 0, 0, 0],
+        )?;
+    } else {
+        c.sw(this, sx(tmp));
+        let rc2 = lw(c, tmp.wrapping_add(REFCOUNT_BACK));
+        c.sw(
+            tmp.wrapping_add(REFCOUNT_BACK),
+            sx((rc2 as u32).wrapping_add(1)),
+        );
+    }
+    bx_string_dtor_value(c, tmp)
+}
+
+// --- cBXString_OpPlusStrCStr (0x318630). ------------------------------------------------------
+
+/// The `ConcatCopy` temporary of `a + str`: the text of the new buffer (or the initial text,
+/// `gp + 0xda0`'s shared empty string, when both parts are empty). `str` is null or a C string.
+fn op_plus_str_cstr_temp(c: &mut Cpu, a_text: u32, str_full: u64) -> R<u32> {
+    let tmp0 = lw(c, gp_empty(c)) as u32;
+    let len2 = if str_full == 0 {
+        0
+    } else {
+        call_full(c, STRLEN, [str_full, 0, 0, 0, 0, 0, 0, 0])?
+    };
+    let len1 = lw(c, a_text.wrapping_sub(8));
+    bx_string_concat_copy_value(c, tmp0, len1, sx(a_text), len2, str_full)
+}
+
+/// `a + str` on values: the text of the sum (`a_text` is the text of `a`).
+pub fn bx_string_op_plus_str_cstr_value(c: &mut Cpu, a_text: u32, str_full: u64) -> R<u32> {
+    let tmp = op_plus_str_cstr_temp(c, a_text, str_full)?;
+    bx_string_temp_to_value(c, tmp)
+}
+
+/// `cBXString* cBXString_OpPlusStrCStr(cBXString* self, const cBXString* a, const char* str)`
+/// (0x318630): construct `self` as `a + str`. Returns the whole incoming `self`.
+pub fn bx_string_op_plus_str_cstr(
+    c: &mut Cpu,
+    this_full: u64,
+    a_full: u64,
+    str_full: u64,
+) -> R<u64> {
+    let a_text = lw(c, a_full as u32) as u32;
+    let tmp = op_plus_str_cstr_temp(c, a_text, str_full)?;
+    bx_string_temp_into(c, this_full, tmp)?;
+    Ok(this_full)
+}
+
+// --- cBXString_OpPlusCStrStr (0x3186d0). ------------------------------------------------------
+
+/// The `ConcatCopy` temporary of `str + b`.
+fn op_plus_cstr_str_temp(c: &mut Cpu, str_full: u64, b_text: u32) -> R<u32> {
+    let tmp0 = lw(c, gp_empty(c)) as u32;
+    let len1 = if str_full == 0 {
+        0
+    } else {
+        call_full(c, STRLEN, [str_full, 0, 0, 0, 0, 0, 0, 0])?
+    };
+    let len2 = lw(c, b_text.wrapping_sub(8));
+    bx_string_concat_copy_value(c, tmp0, len1, str_full, len2, sx(b_text))
+}
+
+/// `str + b` on values: the text of the sum (`b_text` is the text of `b`).
+pub fn bx_string_op_plus_cstr_str_value(c: &mut Cpu, str_full: u64, b_text: u32) -> R<u32> {
+    let tmp = op_plus_cstr_str_temp(c, str_full, b_text)?;
+    bx_string_temp_to_value(c, tmp)
+}
+
+/// `cBXString* cBXString_OpPlusCStrStr(cBXString* self, const char* str, const cBXString* b)`
+/// (0x3186d0): construct `self` as `str + b`. Returns the whole incoming `self`.
+pub fn bx_string_op_plus_cstr_str(
+    c: &mut Cpu,
+    this_full: u64,
+    str_full: u64,
+    b_full: u64,
+) -> R<u64> {
+    let b_text = lw(c, b_full as u32) as u32;
+    let tmp = op_plus_cstr_str_temp(c, str_full, b_text)?;
+    bx_string_temp_into(c, this_full, tmp)?;
+    Ok(this_full)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -690,6 +988,18 @@ fn a_bx_string_set_at(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_bx_string_op_plus_str_cstr(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bx_string_op_plus_str_cstr(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_bx_string_op_plus_cstr_str(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bx_string_op_plus_cstr_str(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_7fe8, a_bx_string_ctor_copy, "cBXString_ctor_copy"),
@@ -729,6 +1039,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0031_8d28, a_bx_string_make_upper, "cBXString_MakeUpper"),
     (0x0031_8e68, a_bx_string_set_at, "cBXString_SetAt"),
+    (
+        0x0031_8630,
+        a_bx_string_op_plus_str_cstr,
+        "cBXString_OpPlusStrCStr",
+    ),
+    (
+        0x0031_86d0,
+        a_bx_string_op_plus_cstr_str,
+        "cBXString_OpPlusCStrStr",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -736,7 +1056,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -1685,5 +2005,191 @@ mod tests {
             c.g[A1][0] = (seed % 8) as u64;
             c.g[A2][0] = high_bits(&mut r, seed / 2) | 0xa5c3_5a3c_7e5d_3a00 | ch as u64;
         });
+    }
+
+    // --- cBXString_OpPlusStrCStr / cBXString_OpPlusCStrStr (n45). --------------------------------
+    // The old bodies run for real (generated `ConcatCopy`, `AllocBuffer`, `ctor_copy`, `dtor`,
+    // and for an empty sum `AssignCStr` and what it calls); only the leaves answer from here
+    // under their own gate: `operator_new_named` (the next buffer, `P_NEW`), `EA_MemFree`,
+    // `memcpy` and `strlen` (real answers). The typed side folds `ConcatCopy`, `AllocBuffer`,
+    // `ctor_copy` and `dtor` into Rust, so the map drops their records; what they wrote stays in
+    // the whole-RAM diff, and every leaf call is compared in order.
+
+    const GATE_P: u32 = FIX + 0x20;
+    const MAGIC_P: u32 = 0x5e45_0001;
+    const P_NEW: u32 = FIX + 0x24;
+
+    macro_rules! gated_p {
+        ($c:ident, $name:ident, $gen:path) => {
+            if $c.bus.read32(GATE_P) != MAGIC_P {
+                return fall_back($c, prev_cell($name), $gen);
+            }
+        };
+    }
+
+    fn p_fake_new(c: &mut Cpu) {
+        gated_p!(c, p_fake_new, ssx3_ee::s10::f_00317e30__generated);
+        c.g[V0][0] = c.bus.read32(P_NEW) as u64;
+        ret(c);
+    }
+
+    fn p_fake_free(c: &mut Cpu) {
+        gated_p!(c, p_fake_free, ssx3_ee::s10::f_00317e98__generated);
+        c.g[V0][0] = 0;
+        ret(c);
+    }
+
+    fn p_fake_memcpy(c: &mut Cpu) {
+        gated_p!(c, p_fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let n = u32::min(c.g[A2][0] as u32, 0x400);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        c.g[V0][0] = c.g[A0][0];
+        ret(c);
+    }
+
+    fn p_fake_strlen(c: &mut Cpu) {
+        gated_p!(c, p_fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        let ptr = c.g[A0][0] as u32;
+        let mut n = 0u32;
+        while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
+            n += 1;
+        }
+        c.g[V0][0] = n as u64;
+        ret(c);
+    }
+
+    fn arm_p(c: &mut Cpu) {
+        use std::ptr::addr_of_mut;
+        hook(
+            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            p_fake_new,
+            prev_cell(p_fake_new),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+            p_fake_free,
+            prev_cell(p_fake_free),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+            p_fake_memcpy,
+            prev_cell(p_fake_memcpy),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+            p_fake_strlen,
+            prev_cell(p_fake_strlen),
+        );
+        c.bus.write32(GATE_P, MAGIC_P);
+    }
+
+    fn plus_map(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            // ConcatCopy, AllocBuffer, ctor_copy, dtor.
+            0x0031_8540 | 0x0031_8040 | 0x0031_7fe8 | 0x0031_8260 => Map::Drop(0),
+            _ => Map::Keep,
+        }
+    }
+
+    /// 24 seeds: the string object's header length 0, 2 or 5 (`seed % 3`; the bytes are "hello"),
+    /// the C string null, empty, "xy" or "abc!" (`seed / 3 % 4`), high register bits on the
+    /// pointer lanes or none (`seed / 12`). An empty sum (length 0 and a null or empty C string)
+    /// leaves the temporary on the shared empty string (negative count in the fixture), so
+    /// `ctor_copy` takes the `AssignCStr` path; the other sums share a fresh buffer and drop the
+    /// temporary's extra count.
+    fn setup_plus(c: &mut Cpu, seed: u32, entry: u32, str_first: bool) {
+        let mut r = fakes::machine(c, seed, MAGIC_P as u64 ^ entry as u64, 0);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        put64(c, RESULT, 0);
+        put32(c, GAME_GP.wrapping_add(GP_EMPTY_STRING), EMPTY_STRING);
+        put32(c, EMPTY_STRING.wrapping_sub(0xc), 0xffff_ffff);
+        put32(c, EMPTY_STRING.wrapping_sub(8), 0);
+        put32(c, EMPTY_STRING.wrapping_sub(4), 0);
+        put8(c, EMPTY_STRING, 0);
+        put32(c, P_NEW, NEWBUF);
+        arm_p(c);
+        clear(c, SELF, 4);
+        clear(c, OTHER, 4);
+        clear(c, BUF.wrapping_sub(0x10), 0x20);
+        clear(c, NEWBUF.wrapping_sub(0x10), 0x40);
+        clear(c, STRSRC.wrapping_sub(0x10), 0x40);
+        put32(c, SELF, 0x1234_5678);
+        let text_len = [0u32, 2, 5][(seed % 3) as usize];
+        string_obj(c, OTHER, BUF, 1, text_len, 0x100);
+        put_bytes(c, BUF, b"hello\0");
+        let high = if (seed / 12) % 2 == 1 {
+            high_bits(&mut r, seed)
+        } else {
+            0
+        };
+        let str_full = match (seed / 3) % 4 {
+            0 => 0,
+            1 => {
+                put8(c, STRSRC, 0);
+                high | STRSRC as u64
+            }
+            2 => {
+                put_bytes(c, STRSRC, b"xy\0");
+                high | STRSRC as u64
+            }
+            _ => {
+                put_bytes(c, STRSRC, b"abc!\0");
+                high | STRSRC as u64
+            }
+        };
+        let this_full = high_bits(&mut r, seed / 2) | SELF as u64;
+        let object_full = high_bits(&mut r, seed / 4) | OTHER as u64;
+        c.g[A0][0] = this_full;
+        if str_first {
+            c.g[A1][0] = str_full;
+            c.g[A2][0] = object_full;
+        } else {
+            c.g[A1][0] = object_full;
+            c.g[A2][0] = str_full;
+        }
+    }
+
+    pair!(
+        old_op_plus_str_cstr,
+        new_op_plus_str_cstr,
+        ssx3_ee::s10::f_00318630__generated,
+        a_bx_string_op_plus_str_cstr
+    );
+
+    #[test]
+    fn bx_string_op_plus_str_cstr_boundary() {
+        fakes::boundary_mapped(
+            old_op_plus_str_cstr,
+            new_op_plus_str_cstr,
+            24,
+            &|c, seed| setup_plus(c, seed, 0x0031_8630, false),
+            plus_map,
+            &[],
+        );
+    }
+
+    pair!(
+        old_op_plus_cstr_str,
+        new_op_plus_cstr_str,
+        ssx3_ee::s10::f_003186d0__generated,
+        a_bx_string_op_plus_cstr_str
+    );
+
+    #[test]
+    fn bx_string_op_plus_cstr_str_boundary() {
+        fakes::boundary_mapped(
+            old_op_plus_cstr_str,
+            new_op_plus_cstr_str,
+            24,
+            &|c, seed| setup_plus(c, seed, 0x0031_86d0, true),
+            plus_map,
+            &[],
+        );
     }
 }

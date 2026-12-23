@@ -32,6 +32,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -108,9 +109,6 @@ const SLOT_RACING: u32 = 8;
 /// `+0x84` the race state record, `+0x214` the race phase; `+0xc0` the settings record.
 const GP_GAME: u32 = 0x848;
 const G_WORLD: u32 = 0x84;
-const W_CLOCK: u32 = 0xc;
-const W_TRANSITIONS: u32 = 0x84;
-const W_PHASE: u32 = 0x214;
 const G_SETTINGS: u32 = 0xc0;
 const S_DEADLINE_ON: u32 = 0x88;
 const S_SECONDS: u32 = 0x78;
@@ -168,6 +166,12 @@ fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 fn game(c: &mut Cpu) -> u32 {
     let g = gp(c);
     rd32(c, g.wrapping_sub(GP_GAME))
+}
+
+/// The race's tick count: the game module's AI's `event_timer_tick`.
+fn event_ticks(c: &mut Cpu, module: u32) -> u32 {
+    let ai = c.read_object::<GameModule, _>(module, |m| m.ai);
+    c.read_object::<Ai, _>(ai, |a| a.event_timer_tick) as u32
 }
 
 fn rdq(c: &mut Cpu, a: u32) -> V4 {
@@ -244,8 +248,7 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 pub fn rider_estimate_finish_time(c: &mut Cpu, r: u32) -> R<u32> {
     let g = game(c);
     let world = rd32(c, g.wrapping_add(G_WORLD));
-    let clock = rd32(c, world.wrapping_add(W_CLOCK));
-    let ticks = rd32(c, clock.wrapping_add(W_CLOCK));
+    let ticks = event_ticks(c, world);
     gcall(c, GET_START_DIST, [r])?;
     let start = FpuF32(c.f[0]);
     let est = rdf(c, r.wrapping_add(R_DIST_ESTIMATE));
@@ -405,7 +408,7 @@ fn a_quat_from_euler(c: &mut Cpu) {
 pub fn rider_stop_transition(c: &mut Cpu, r: u32) -> R<()> {
     let g = game(c);
     let world = rd32(c, g.wrapping_add(G_WORLD));
-    if rd32(c, world.wrapping_add(W_TRANSITIONS)) == 0 {
+    if c.read_object::<GameModule, _>(world, |m| m.view_man) == 0 {
         return Ok(());
     }
     let index = rd32(c, r.wrapping_add(R_TRANSITION));
@@ -492,8 +495,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
             if (flags as i32 >> 9) & 1 == 0 {
                 let world = rd32(c, g.wrapping_add(G_WORLD));
                 let secs = rd32(c, settings.wrapping_add(S_SECONDS));
-                let clock = rd32(c, world.wrapping_add(W_CLOCK));
-                let limit = rd32(c, clock.wrapping_add(W_CLOCK));
+                let limit = event_ticks(c, world);
                 // An unsigned-to-float conversion: a negative count is halved (keeping the low
                 // bit) and doubled.
                 let f = if (secs as i32) >= 0 {
@@ -518,7 +520,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
         if rd32(c, r.wrapping_add(R_QUIT)) == 1 {
             let g = game(c);
             let world = rd32(c, g.wrapping_add(G_WORLD));
-            if rd32(c, world.wrapping_add(W_PHASE)) == 4 {
+            if c.read_object::<GameModule, _>(world, |m| m.current_state_id) == 4 {
                 gcall(c, ON_FINISH_RACE, [r])?;
             }
         }
@@ -1298,13 +1300,13 @@ mod tests {
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x122d78);
             rider_noise(c, &mut r);
             c.bus.write32(G + G_WORLD, WORLD);
-            c.bus.write32(WORLD + W_CLOCK, CLOCK1);
+            c.bus.write32(WORLD + 0xc, CLOCK1);
             let ticks = match r.next_u32() % 5 {
                 0 => 0,
                 1 => r.next_u32() % 10,
                 _ => 1 + r.next_u32() % 6000,
             };
-            c.bus.write32(CLOCK1 + W_CLOCK, ticks);
+            c.bus.write32(CLOCK1 + 0xc, ticks);
             let dist = fl(&mut r, 5000.0);
             let est = fl(&mut r, 5000.0);
             c.bus.write32(RIDER + 0x4d8, dist);
@@ -1325,8 +1327,8 @@ mod tests {
             let mut r = init(&mut c, 1, 0x5e07_0041_9999);
             let _ = &mut r;
             c.bus.write32(G + G_WORLD, WORLD);
-            c.bus.write32(WORLD + W_CLOCK, CLOCK1);
-            c.bus.write32(CLOCK1 + W_CLOCK, 10);
+            c.bus.write32(WORLD + 0xc, CLOCK1);
+            c.bus.write32(CLOCK1 + 0xc, 10);
             c.bus.write32(RIDER + 0x4d8, 140.0f32.to_bits());
             c.bus.write32(RIDER + R_DIST_ESTIMATE, 40.0f32.to_bits());
             let mut rng = Rng(7);
@@ -1431,7 +1433,7 @@ mod tests {
             } else {
                 r.next_u32() | 1
             };
-            c.bus.write32(WORLD + W_TRANSITIONS, have);
+            c.bus.write32(WORLD + 0x84, have);
             let index = if r.next_u32() % 4 == 0 {
                 -1 - (r.next_u32() % 4) as i32
             } else {
@@ -1508,9 +1510,9 @@ mod tests {
             c.bus.write32(SETTINGS_FLAGS, r.next_u32());
             c.bus.write32(G + G_WORLD, WORLD);
             c.bus.write32(G + G_SETTINGS, SETTINGS);
-            c.bus.write32(WORLD + W_CLOCK, CLOCK1);
+            c.bus.write32(WORLD + 0xc, CLOCK1);
             c.bus.write32(
-                WORLD + W_PHASE,
+                WORLD + 0x214,
                 if r.next_u32() % 2 == 0 {
                     4
                 } else {
@@ -1531,7 +1533,7 @@ mod tests {
                 1 => est,
                 _ => est.saturating_mul(2).saturating_add(1),
             };
-            c.bus.write32(CLOCK1 + W_CLOCK, limit);
+            c.bus.write32(CLOCK1 + 0xc, limit);
             for slot in [SL_SPEECH, SL_FIND, SL_REPLAY, SL_CTX, SL_ID] {
                 put_ans(c, slot, &[1, 1, 1]);
             }

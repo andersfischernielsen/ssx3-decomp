@@ -1,0 +1,186 @@
+//! Guest structs as Rust structs: [`guest_struct!`](crate::guest_struct) declares a struct with
+//! named fields at fixed offsets of its old guest layout and implements
+//! [`GuestObject`](crate::GuestObject) for it (`docs/plans/typed-state.md`).
+//!
+//! `load` takes the whole block, parses the named fields and keeps the bytes of everything else
+//! (the bytes no typed code names yet), so `store` writes back exactly the old layout. Ranges
+//! listed under `skip` belong to another typed object embedded in this one (a sub-object with its
+//! own methods and its own table entry): `store` leaves them alone, so flushing the two objects
+//! in either order gives the same bytes.
+
+/// A field type of a [`guest_struct!`](crate::guest_struct): its size and little-endian bytes.
+pub trait GuestField: Sized {
+    const SIZE: usize;
+    fn from_le(b: &[u8]) -> Self;
+    fn to_le(&self, out: &mut [u8]);
+}
+
+macro_rules! int_field {
+    ($($t:ty),*) => {$(
+        impl GuestField for $t {
+            const SIZE: usize = std::mem::size_of::<$t>();
+            fn from_le(b: &[u8]) -> Self {
+                <$t>::from_le_bytes(b[..Self::SIZE].try_into().expect("field bytes"))
+            }
+            fn to_le(&self, out: &mut [u8]) {
+                out[..Self::SIZE].copy_from_slice(&self.to_le_bytes());
+            }
+        }
+    )*};
+}
+
+int_field!(u8, i8, u16, i16, u32, i32, u64, i64);
+
+impl<T: GuestField, const N: usize> GuestField for [T; N] {
+    const SIZE: usize = T::SIZE * N;
+    fn from_le(b: &[u8]) -> Self {
+        std::array::from_fn(|i| T::from_le(&b[i * T::SIZE..]))
+    }
+    fn to_le(&self, out: &mut [u8]) {
+        for (i, v) in self.iter().enumerate() {
+            v.to_le(&mut out[i * T::SIZE..]);
+        }
+    }
+}
+
+/// Copy `src` into `dst` except the `skip` ranges (`(offset, len)`).
+pub fn copy_skipping(dst: &mut [u8], src: &[u8], skip: &[(usize, usize)]) {
+    let mut at = 0;
+    let mut ranges: Vec<(usize, usize)> = skip.to_vec();
+    ranges.sort_unstable();
+    for (off, len) in ranges {
+        if off > at {
+            dst[at..off].copy_from_slice(&src[at..off]);
+        }
+        at = at.max(off + len);
+    }
+    if at < src.len() {
+        dst[at..].copy_from_slice(&src[at..]);
+    }
+}
+
+/// Declare a guest struct:
+///
+/// ```ignore
+/// guest_struct! {
+///     /// The race manager (`cAI`).
+///     pub struct Ai: 0xd0 {
+///         0x0c => pub game_module: u32,
+///         0x28 => pub riders: [u32; 6],
+///     }
+///     skip [(0x40, 0x10)]
+///     snapshot: true
+/// }
+/// ```
+///
+/// Offsets are byte offsets in the guest block; fields must not overlap each other or a skip
+/// range (checked by `check_layout`, which every struct's test should call).
+#[macro_export]
+macro_rules! guest_struct {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident : $size:literal {
+            $( $off:literal => $(#[$fmeta:meta])* $fvis:vis $field:ident : $ty:ty ),* $(,)?
+        }
+        $( skip [ $( ($soff:literal, $slen:literal) ),* $(,)? ] )?
+        $( snapshot: $snap:literal )?
+    ) => {
+        $(#[$meta])*
+        $vis struct $name {
+            $( $(#[$fmeta])* $fvis $field: $ty, )*
+            /// The block's bytes at load time: everything no field names.
+            raw: Box<[u8]>,
+        }
+
+        impl $name {
+            /// The block's size.
+            pub const SIZE: u32 = $size;
+            /// Ranges another typed object owns: `(offset, len)`.
+            pub const SKIP: &'static [(usize, usize)] = &[ $( $( ($soff, $slen), )* )? ];
+            /// The named fields: `(name, offset, size)`.
+            pub const FIELDS: &'static [(&'static str, usize, usize)] = &[
+                $( (stringify!($field), $off, <$ty as $crate::guest_struct::GuestField>::SIZE), )*
+            ];
+
+            /// Panics when two fields overlap, a field overlaps a skip range or leaves the block.
+            pub fn check_layout() {
+                let mut spans: Vec<(usize, usize, &str)> = Self::FIELDS
+                    .iter()
+                    .map(|&(n, o, s)| (o, o + s, n))
+                    .chain(Self::SKIP.iter().map(|&(o, l)| (o, o + l, "skip")))
+                    .collect();
+                spans.sort_unstable();
+                for w in spans.windows(2) {
+                    assert!(w[0].1 <= w[1].0, "{} overlaps {}", w[0].2, w[1].2);
+                }
+                if let Some(last) = spans.last() {
+                    assert!(last.1 <= $size as usize, "{} leaves the block", last.2);
+                }
+            }
+        }
+
+        impl $crate::GuestObject for $name {
+            $( const SNAPSHOT: bool = $snap; )?
+            fn load(bus: &mut $crate::Bus, addr: u32) -> Self {
+                let raw = bus.read_bytes(addr, $size as usize);
+                Self {
+                    $( $field: <$ty as $crate::guest_struct::GuestField>::from_le(&raw[$off..]), )*
+                    raw: raw.into_boxed_slice(),
+                }
+            }
+
+            fn store(&self, bus: &mut $crate::Bus, addr: u32) {
+                let mut bytes = self.raw.to_vec();
+                $( $crate::guest_struct::GuestField::to_le(&self.$field, &mut bytes[$off..]); )*
+                if Self::SKIP.is_empty() {
+                    bus.write_bytes(addr, &bytes);
+                } else {
+                    let mut out = bus.read_bytes(addr, $size as usize);
+                    $crate::guest_struct::copy_skipping(&mut out, &bytes, Self::SKIP);
+                    bus.write_bytes(addr, &out);
+                }
+            }
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cpu, GuestObject};
+
+    crate::guest_struct! {
+        struct Demo: 0x20 {
+            0x00 => pub a: u32,
+            0x04 => pub b: i16,
+            0x06 => pub c: u8,
+            0x08 => pub v: [u32; 2],
+        }
+        skip [(0x10, 0x8)]
+    }
+
+    #[test]
+    fn layout_is_valid() {
+        Demo::check_layout();
+        assert_eq!(Demo::SIZE, 0x20);
+    }
+
+    #[test]
+    fn round_trips_and_skips() {
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        let bytes: Vec<u8> = (0..0x20u8).collect();
+        c.bus.write_bytes(base, &bytes);
+        let mut d = Demo::load(&mut c.bus, base);
+        assert_eq!(d.a, 0x0302_0100);
+        assert_eq!(d.b, 0x0504);
+        assert_eq!(d.c, 6);
+        assert_eq!(d.v, [0x0b0a_0908, 0x0f0e_0d0c]);
+        d.a = 0xdead_beef;
+        // Something else owns 0x10..0x18 and changed it meanwhile.
+        c.bus.write32(base + 0x10, 0x1111_1111);
+        d.store(&mut c.bus, base);
+        assert_eq!(c.bus.read32(base), 0xdead_beef);
+        assert_eq!(c.bus.read32(base + 0x10), 0x1111_1111);
+        assert_eq!(c.bus.read32(base + 0x18), 0x1b1a_1918);
+    }
+}

@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
 
@@ -553,7 +554,7 @@ fn close_pop_last(c: &mut Cpu, this: u64) -> R<u64> {
 fn open_popup(c: &mut Cpu) -> R<u64> {
     let app = gpw(c, GP_APP);
     let manager = rd(c, app, 0x84);
-    let owner = rd(c, manager, 0x48);
+    let owner = sx(c.read_object::<GameModule, _>(manager as u32, |g| g.ui_engine));
     let memory = call(c, MEM_ALLOC_NAMED, &[0x80, STR_POPUP as u64, 0, 0])?;
     let popup = call(c, POPUP_CTOR, &[memory, owner, 0, 0])?;
     let state = rd(c, popup, 0x1c);
@@ -1174,8 +1175,8 @@ pub fn race_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
     let count = {
         let world = gpw(c, GP_APP);
         let v1 = rd(c, world, 0x84);
-        let v0 = rd(c, v1, 0xc);
-        rd(c, v0, 0x78)
+        let ai = c.read_object::<GameModule, _>(v1 as u32, |g| g.ai);
+        sx(c.read_object::<Ai, _>(ai, |a| a.riders_allocated as u32))
     };
     let mut row: u64 = 0;
     loop {

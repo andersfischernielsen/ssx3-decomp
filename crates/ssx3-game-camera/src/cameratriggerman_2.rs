@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::{RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,9 +70,8 @@ const CLASSIFY_AABB: u32 = 0x0032_8360;
 /// `gp` as the game runs; `SSXApp` is the pointer at `gp - 0x848`.
 const GAME_GP: u32 = 0x004a_30f0;
 const SSX_APP: u32 = GAME_GP - 0x848;
-/// `SSXApp -> Game` (`+0x84`) and `Game -> spatial root` (`+0x20`).
+/// `SSXApp -> Game` (`+0x84`); the game module's `nash` (`+0x20`) is the spatial root.
 const APP_GAME: u32 = 0x84;
-const GAME_ROOT: u32 = 0x20;
 
 // The cam/rider object `A1`.
 const CAM_INDEX: u32 = 0x870;
@@ -171,7 +171,7 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app.wrapping_add(APP_GAME));
         let pose = rd32(c, cam.wrapping_add(CAM_POSE));
-        let root = rd32(c, game.wrapping_add(GAME_ROOT));
+        let root = c.read_object::<GameModule, _>(game, |g| g.nash);
         wr32(c, ctx, list_addr);
         wr32(c, ctx.wrapping_add(4), cam);
 
@@ -638,7 +638,7 @@ mod tests {
         // Real global chain SSXApp -> Game -> spatial root, all private fixture objects below.
         put32(c, GAME_GP.wrapping_sub(0x848), APP);
         put32(c, APP + APP_GAME, GAME);
-        put32(c, GAME + GAME_ROOT, ROOT);
+        put32(c, GAME + 0x20, ROOT);
 
         // The cam/rider: index slot, gate words and the pose vtable pointer.
         let idx = (seed / 16) % 2;

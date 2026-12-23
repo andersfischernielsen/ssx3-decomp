@@ -29,6 +29,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -117,6 +118,7 @@ const GP_GR_MAN: u32 = 0x854;
 // The application, its game (`+0x84`) and the game's cut scene manager (`+0x64`, state `+0x10`:
 // 0 regular mode, 2 transition to regular mode).
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_CUT_SCENE_MAN: u32 = 0x64;
 const CUT_SCENE_STATE: u32 = 0x10;
 const CUT_SCENE_REGULAR: u32 = 0;
@@ -246,7 +248,7 @@ pub fn script_movie_start(c: &mut Cpu, this: u32) -> R<u32> {
     let flags = rd32(c, PAUSE_FLAGS_TABLE.wrapping_add(PAUSE_STATE_VIDEO << 2));
     let game = rd32(c, app.wrapping_add(APP_GAME));
     wr32(c, gp.wrapping_sub(GP_PAUSE_FLAGS), flags);
-    let cut_scene = rd32(c, game.wrapping_add(GAME_CUT_SCENE_MAN));
+    let cut_scene = c.read_object::<GameModule, _>(game, |g| g.cut_scene_transition_man);
     wr32(c, idx_at, n);
     wr32(c, this.wrapping_add(MOVIE_RESTORE_CUT_SCENE), 0);
     let state = rd32(c, cut_scene.wrapping_add(CUT_SCENE_STATE));

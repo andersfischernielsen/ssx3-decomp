@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -190,9 +191,12 @@ const CAM_OWNER: u32 = 0x10;
 const W_GAME_MODE_MAN: u32 = 0xc0;
 const GMM_LAST_HEAT: u32 = 0x98;
 const W_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x84;
 const VIEW_MAN_COUNT: u32 = 0x10;
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
+#[cfg(test)]
 const AI_FOCUS: u32 = 0xa4;
 // The AI: the riders by AI index (`+0x28`, six), the slots (`+0x40`), the first slot (`+0x48`),
 // the other slot (`+0x5c`), the counts (`+0x78` riders, `+0x7c` slots, `+0x80` first, `+0x84`
@@ -200,11 +204,17 @@ const AI_FOCUS: u32 = 0xa4;
 // `+0x6c0`: slot 7 gives the AI index, slot 8 whether the rider is human.
 const AI_RIDERS: u32 = 0x28;
 const AI_SLOTS: u32 = 0x40;
+#[cfg(test)]
 const AI_FIRST: u32 = 0x48;
+#[cfg(test)]
 const AI_OTHER: u32 = 0x5c;
+#[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x78;
+#[cfg(test)]
 const AI_SLOT_COUNT: u32 = 0x7c;
+#[cfg(test)]
 const AI_FIRST_COUNT: u32 = 0x80;
+#[cfg(test)]
 const AI_OTHER_COUNT: u32 = 0x84;
 const SLOT_RIDER: u32 = 0x18;
 const RIDER_SUB: u32 = 0x6c0;
@@ -267,6 +277,45 @@ fn global_engine(c: &mut Cpu) -> u32 {
 fn world(c: &mut Cpu) -> u32 {
     let gp = c.g[GP][0] as u32;
     rd32(c, gp.wrapping_sub(GP_WORLD))
+}
+
+/// Word `index` of the run the old bodies indexed from `Ai+0x28`: the riders, the players, the
+/// computers, then the actors (`+0x28..+0x70`, 18 words). An index past it is a state the game
+/// never reaches and halts.
+fn ai_run_word(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
+    let word = c.read_object::<Ai, _>(ai, |a| {
+        // A rank of -1 (past the riders) reads the word before `riders`: `podium_actors[1]`.
+        if (index as i32) == -1 {
+            return Some(a.podium_actors[1]);
+        }
+        if (index as i32) == -2 {
+            return Some(a.podium_actors[0]);
+        }
+        let i = index as usize;
+        if i < 6 {
+            Some(a.riders[i])
+        } else if i < 8 {
+            Some(a.players[i - 6])
+        } else if i < 13 {
+            Some(a.computers[i - 8])
+        } else if i < 18 {
+            Some(a.actors[i - 13])
+        } else {
+            None
+        }
+    });
+    match word {
+        Some(w) => Ok(w),
+        None => {
+            let pc = c.pc;
+            (c.hooks.fatal)(
+                c,
+                pc,
+                "ScriptEngine_QueueRaceCutscene: index past the AI tables",
+            );
+            Err(Unwound)
+        }
+    }
 }
 
 /// A call with the registers `t0..t3` (the fifth to eighth argument) set too.
@@ -518,8 +567,8 @@ pub fn script_view_obj_activate(c: &mut Cpu, this: u32, flag: u32, a2: u32, a3: 
     let w = world(c);
     if playing != 0 {
         let game = rd32(c, w.wrapping_add(W_GAME));
-        let ai = rd32(c, game.wrapping_add(GAME_AI));
-        let focus = rd32(c, ai.wrapping_add(AI_FOCUS));
+        let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let focus = c.read_object::<Ai, _>(ai, |a| a.focus_man);
         gcall(
             c,
             FOCUS_ADD_BOX,
@@ -646,18 +695,18 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
         return Ok(());
     }
     let game = rd32(c, w.wrapping_add(W_GAME));
-    let view_man = rd32(c, game.wrapping_add(GAME_VIEW_MAN));
+    let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
     if rd32(c, view_man.wrapping_add(VIEW_MAN_COUNT)) != 1 {
         return Ok(());
     }
-    let ai = rd32(c, game.wrapping_add(GAME_AI));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
 
     // A human in the top three of the ranking (career path only).
     let mut found = false;
-    if c.lb(NEW_RACE + RACE_PATH) == 0 && (rd32(c, ai.wrapping_add(AI_SLOT_COUNT)) as i32) > 0 {
+    if c.lb(NEW_RACE + RACE_PATH) == 0 && c.read_object::<Ai, _>(ai, |a| a.players_allocated) > 0 {
         let mut i = 0u32;
         loop {
-            let slot = rd32(c, ai.wrapping_add(AI_SLOTS).wrapping_add(i << 2));
+            let slot = ai_run_word(c, ai, (AI_SLOTS - AI_RIDERS) / 4 + i)?;
             let rider = rd32(c, slot.wrapping_add(SLOT_RIDER));
             let index = rider_call(c, rider, SUB_SLOT_AI_INDEX)?;
             i += 1;
@@ -666,7 +715,7 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
                 found = true;
                 break;
             }
-            if (i as i32) >= (rd32(c, ai.wrapping_add(AI_SLOT_COUNT)) as i32) {
+            if (i as i32) >= c.read_object::<Ai, _>(ai, |a| a.players_allocated) {
                 break;
             }
         }
@@ -680,11 +729,11 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
         for (j, id) in ids.iter_mut().enumerate() {
             let rank = rd32(c, CHAR_RANK.wrapping_add(4 * j as u32));
             *id = rank;
-            let count = rd32(c, ai.wrapping_add(AI_RIDER_COUNT)) as i32;
+            let count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
             if (rank as i32) >= count {
                 *id = u32::MAX;
             } else {
-                let rider = rd32(c, ai.wrapping_add(AI_RIDERS).wrapping_add(rank << 2));
+                let rider = ai_run_word(c, ai, rank)?;
                 if rider_call(c, rider, SUB_SLOT_HUMAN)? != 0 {
                     best = j as u32;
                 }
@@ -693,7 +742,7 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
         let category = if best != 0 {
             rd32(c, PODIUM_TABLE.wrapping_add(4 * best))
         } else {
-            let champion = rd32(c, ai.wrapping_add(AI_RIDERS).wrapping_add(ids[0] << 2));
+            let champion = ai_run_word(c, ai, ids[0])?;
             let index = rider_call(c, champion, SUB_SLOT_AI_INDEX)?;
             let cheat = gcall(c, BE_GET_CHEAT_CHARACTER, [index])?;
             if is_cheat_range(cheat) || cheat == 0x1c {
@@ -737,12 +786,12 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
         return Ok(());
     }
     let mut rival = u32::MAX;
-    if (rd32(c, ai.wrapping_add(AI_FIRST_COUNT)) as i32) > 0 {
-        let slot = rd32(c, ai.wrapping_add(AI_FIRST));
+    if c.read_object::<Ai, _>(ai, |a| a.computers_allocated) > 0 {
+        let slot = c.read_object::<Ai, _>(ai, |a| a.computers[0]);
         let rider = rd32(c, slot.wrapping_add(SLOT_RIDER));
         rival = rider_call(c, rider, SUB_SLOT_AI_INDEX)?;
-    } else if (rd32(c, ai.wrapping_add(AI_OTHER_COUNT)) as i32) > 0 {
-        let slot = rd32(c, ai.wrapping_add(AI_OTHER));
+    } else if c.read_object::<Ai, _>(ai, |a| a.actors_allocated) > 0 {
+        let slot = c.read_object::<Ai, _>(ai, |a| a.actors[0]);
         let rider = rd32(c, slot.wrapping_add(SLOT_RIDER));
         rival = rider_call(c, rider, SUB_SLOT_AI_INDEX)?;
     }

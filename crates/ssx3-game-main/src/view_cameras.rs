@@ -5,15 +5,18 @@ use crate::abi;
 use crate::call::{call_ptr, Flow, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, S0, S1, S2, SP, V0, V1};
+use ssx3_ee_rt::cpu::{
+    reg::{A0, A1, A2, RA, S0, S1, S2, SP, V0, V1},
+    sx,
+};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameCamera;
 
 const CAMERAS: u32 = 4;
 const CAMERA_COUNT: u32 = 0x10;
 const CAMERA_VTABLE: u32 = 0x90;
 const UPDATE: u32 = 0x18;
-const READY: u32 = 0xb4;
 
 /// The pointers and counters advance with 32-bit additions. The loop test
 /// compares the resulting sign-extended values as unsigned 64-bit integers.
@@ -109,7 +112,7 @@ fn all_views_ready(c: &mut Cpu, manager: u64) -> bool {
     let mut views = Views::first(manager);
     loop {
         let camera = Addr(views.camera(c) as u32);
-        let ready = camera.off(READY).lw(c);
+        let ready = sx(c.read_object::<GameCamera, _>(camera.0, |k| k.stream_ready) as u32);
         views.index = abi::addu(views.index, 1);
         abi::set_reg(c, V1, ready);
         abi::set_reg(c, A1, views.index);

@@ -37,6 +37,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -114,12 +115,6 @@ const APP_GAME: u32 = 0x84;
 const APP_MODE_MAN: u32 = 0xc0;
 
 /// `GameModule` fields.
-const MODULE_RACE: u32 = 0x0c;
-const MODULE_WORLD: u32 = 0x10;
-const MODULE_REPLAY: u32 = 0x28;
-const MODULE_UI: u32 = 0x48;
-const MODULE_SECTION_MAN: u32 = 0x78;
-const MODULE_VIEWS: u32 = 0x84;
 
 /// `World` field: the `cWorldCache*`.
 /// `cWorldCache`: view slot stride, active flag at +0x250, streamer object at +0x10.
@@ -128,16 +123,9 @@ const CACHE_SLOT_ACTIVE: u32 = 0x250;
 const CACHE_STREAMER: u32 = 0x10;
 /// `GameViewMan` fields (camera array +0x4; camera view count at +0xb0).
 const VIEWS_CAMERA0: u32 = 0x4;
-const CAMERA_VIEW_ID: u32 = 0xb0;
 
 /// `cAI` race-manager fields used by the game states.
-const AI_PLAYER_BASE: u32 = 0x7c;
-const AI_COMPUTER_ALLOCATED: u32 = 0x80;
-const AI_ACTORS_ALLOCATED: u32 = 0x84;
 const AI_COUNTDOWN_FRAMES: u32 = 0x1c;
-const AI_PLAYERS: u32 = 0x40;
-const AI_COMPUTERS_ACTIVE: u32 = 0x14;
-const AI_ACTORS_ACTIVE: u32 = 0x8c;
 /// `sRacePlayer` field: the rider pointer.
 const PLAYER_RIDER: u32 = 0x18;
 
@@ -197,6 +185,13 @@ fn rd8s(c: &mut Cpu, a: u32) -> i64 {
     c.bus.read8(a) as i8 as i64
 }
 
+/// Call a register-level `cAI` function: the callee reads and writes the AI block itself, so
+/// the typed view is written back and dropped first (`regs[0]` is the AI).
+fn call_ai(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    c.release_object(regs[0] as u32);
+    call_full(c, target, regs)
+}
+
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -246,7 +241,7 @@ pub fn game_state_play_script_event(c: &mut Cpu, name_full: u64) -> R<()> {
     let iface = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
     let app = c.lw(gp_at(c, GP_APP));
     let game = c.lw((app as u32).wrapping_add(APP_GAME));
-    let section_man = c.lw((game as u32).wrapping_add(MODULE_SECTION_MAN));
+    let section_man = c.read_object::<GameModule, _>(game as u32, |g| sx(g.section_man));
     let track = call_full(c, TRACK_INFO, [iface, 0, 0, 0, 0, 0, 0, 0])?;
     let track_id = c.lw(track as u32);
     let section = call_full(c, GET_SECTION, [section_man, track_id, 0, 0, 0, 0, 0, 0])?;
@@ -268,18 +263,18 @@ pub fn game_state_countdown_update(c: &mut Cpu, self_full: u64) -> R<()> {
     let race = if module == 0 {
         0
     } else {
-        rd32(c, module.wrapping_add(MODULE_RACE))
+        c.read_object::<GameModule, _>(module, |g| g.ai)
     };
     if race != 0 {
         let timer = race.wrapping_add(AI_COUNTDOWN_FRAMES);
-        let value = rd32(c, timer);
+        let value = c.read_object::<Ai, _>(race, |a| a.countdown_ticks_left as u32);
         if !ssx3_game_base::tick::value_changed(c, timer, value) && (value as i32) > 0 {
             return Ok(());
         }
     }
 
     let module = c.lw(gp_at(c, GP_GAME));
-    let replay = c.lw((module as u32).wrapping_add(MODULE_REPLAY));
+    let replay = c.read_object::<GameModule, _>(module as u32, |g| sx(g.replay));
     let paused = call_full(c, REPLAY_PAUSED, [replay, 0, 0, 0, 0, 0, 0, 0])?;
     if paused != 0 {
         return Ok(());
@@ -291,13 +286,13 @@ pub fn game_state_countdown_update(c: &mut Cpu, self_full: u64) -> R<()> {
     }
 
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    let frames = c.lw((race as u32).wrapping_add(AI_COUNTDOWN_FRAMES));
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    let frames = c.read_object::<Ai, _>(race as u32, |a| sx(a.countdown_ticks_left as u32));
     if (frames as i64) <= 0 {
         let hash = call_full(c, STR_HASH, [0x0047_c048, 0, 0, 0, 0, 0, 0, 0])?;
         call_full(c, PLAY_SCRIPT_EVENT, [self_full, hash, 0, 0, 0, 0, 0, 0])?;
         let module = c.lw(gp_at(c, GP_GAME));
-        let ui = c.lw((module as u32).wrapping_add(MODULE_UI));
+        let ui = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ui_engine));
         let ui_plus = sx((ui as u32).wrapping_add(0x18));
         let hash = call_full(c, STR_HASH, [0x004a_2ab0, 0, 0, 0, 0, 0, 0, 0])?;
         let obj = call_full(c, UI_FIND_STATE, [ui_plus, hash, 0, 0, 0, 0, 0, 0])?;
@@ -316,8 +311,8 @@ pub fn game_state_countdown_update(c: &mut Cpu, self_full: u64) -> R<()> {
     }
 
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    let frames = c.lw((race as u32).wrapping_add(AI_COUNTDOWN_FRAMES)) as u32;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    let frames = c.read_object::<Ai, _>(race as u32, |a| sx(a.countdown_ticks_left as u32)) as u32;
     let (q, r) = div(c, frames, 60);
     let f20 = FpuF32::from_i32(q as i32);
     if r != 0 {
@@ -336,25 +331,25 @@ pub fn game_state_countdown_update(c: &mut Cpu, self_full: u64) -> R<()> {
 /// the finish screen if the replay mode is not a valid race mode.
 pub fn game_state_race_enter(c: &mut Cpu) -> R<()> {
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    call_full(c, AI_SET_RACE_STATE, [race, 5, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    call_ai(c, AI_SET_RACE_STATE, [race, 5, 0, 0, 0, 0, 0, 0])?;
     let be = call_full(c, BE_INSTANCE, [0; 8])?;
     let _iface = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
     if rd8s(c, D_WORLD_TYPE) != 4 {
         let module = c.lw(gp_at(c, GP_GAME));
-        let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-        c.sw((race as u32).wrapping_add(AI_COMPUTERS_ACTIVE), 1);
+        let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+        c.object::<Ai>(race as u32).computers_active = 1;
         let module = c.lw(gp_at(c, GP_GAME));
-        let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-        c.sw((race as u32).wrapping_add(AI_ACTORS_ACTIVE), 0);
+        let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+        c.object::<Ai>(race as u32).computer_actors_active = 0;
     }
     call_full(c, BE_SET_STATE, [1, 0, 0, 0, 0, 0, 0, 0])?;
     let module = c.lw(gp_at(c, GP_GAME));
-    let replay = c.lw((module as u32).wrapping_add(MODULE_REPLAY));
+    let replay = c.read_object::<GameModule, _>(module as u32, |g| sx(g.replay));
     let n = c.lw(replay as u32) as i64;
     let ok = n != 0 && n < 10;
     if !ok {
-        let ui = c.lw((module as u32).wrapping_add(MODULE_UI));
+        let ui = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ui_engine));
         call_full(
             c,
             UI_CLOSE_ALL,
@@ -396,7 +391,7 @@ fn overlay_step0(c: &mut Cpu, this: u32) -> R<()> {
     let app = c.lw(gp_at(c, GP_APP));
     let flag = c.lw(this.wrapping_add(GS_FLAG14));
     let game = c.lw((app as u32).wrapping_add(APP_GAME));
-    let section_man = c.lw((game as u32).wrapping_add(MODULE_SECTION_MAN));
+    let section_man = c.read_object::<GameModule, _>(game as u32, |g| sx(g.section_man));
     let location = c.lw((section_man as u32).wrapping_add(SECTION_LOCATION));
     let in_range = sx((location as u32).wrapping_sub(14)) < 3u64;
     if flag == 0 {
@@ -461,14 +456,14 @@ fn overlay_step1(c: &mut Cpu, this: u32) -> R<()> {
 
 fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    let r = call_full(c, AI_COMPUTER_SLOTS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    let r = call_ai(c, AI_COMPUTER_SLOTS, [race, 0, 0, 0, 0, 0, 0, 0])?;
     if r == 0 {
         return Ok(());
     }
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    let r = call_full(c, AI_ACTOR_SLOTS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    let r = call_ai(c, AI_ACTOR_SLOTS, [race, 0, 0, 0, 0, 0, 0, 0])?;
     if r == 0 {
         return Ok(());
     }
@@ -490,11 +485,11 @@ fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
         )?;
     }
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
     let num_ai_raw = c.lw((gm as u32).wrapping_add(GM_NUMBER_AI));
     let sim_ai = c.lw((gm as u32).wrapping_add(GM_SIM_AI));
     let num_ai = sx((num_ai_raw as u32).wrapping_sub(sim_ai as u32));
-    let base = rd32(c, (race as u32).wrapping_add(AI_PLAYER_BASE));
+    let base = c.read_object::<Ai, _>(race as u32, |a| a.players_allocated as u32);
 
     call_full(c, SET_NUM_AI, [new_race, num_ai, 0, 0, 0, 0, 0, 0])?;
     iface_submit(c, new_race)?;
@@ -522,11 +517,11 @@ fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
 
     iface_submit(c, new_player)?;
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    call_full(c, AI_REMOVE_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    call_ai(c, AI_REMOVE_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    call_full(c, AI_REMOVE_ACTORS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    call_ai(c, AI_REMOVE_ACTORS, [race, 0, 0, 0, 0, 0, 0, 0])?;
 
     let world_type = rd8s(c, D_WORLD_TYPE);
     let mut module = c.lw(gp_at(c, GP_GAME));
@@ -536,8 +531,8 @@ fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
         quick_flag = (quick == 0) as u64;
         module = c.lw(gp_at(c, GP_GAME));
     }
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    call_full(c, AI_SETUP_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    call_ai(c, AI_SETUP_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
 
     if num_ai != 0 {
         c.sw(this.wrapping_add(GS_STEP), 3);
@@ -550,20 +545,20 @@ fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
     let world_type2 = rd8s(c, D_WORLD_TYPE);
     let module = c.lw(gp_at(c, GP_GAME));
     let actor_mode = if world_type2 != 0 { 2u64 } else { 0 };
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    call_full(c, AI_SETUP_ACTORS, [race, actor_mode, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    call_ai(c, AI_SETUP_ACTORS, [race, actor_mode, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(GS_STEP), 3);
     Ok(())
 }
 
 fn overlay_step3(c: &mut Cpu, this: u32) -> R<()> {
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    let ready = call_full(c, AI_ALL_LOADED, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    let ready = call_ai(c, AI_ALL_LOADED, [race, 0, 0, 0, 0, 0, 0, 0])?;
     let module = c.lw(gp_at(c, GP_GAME));
     if ready == 0 {
-        let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-        call_full(c, AI_LOAD_NEXT, [race, 0, 0, 0, 0, 0, 0, 0])?;
+        let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+        call_ai(c, AI_LOAD_NEXT, [race, 0, 0, 0, 0, 0, 0, 0])?;
         return Ok(());
     }
     let be = call_full(c, BE_INSTANCE, [0; 8])?;
@@ -571,19 +566,20 @@ fn overlay_step3(c: &mut Cpu, this: u32) -> R<()> {
     let world_type = rd8s(c, D_WORLD_TYPE);
     if world_type == 0 {
         let module = c.lw(gp_at(c, GP_GAME));
-        let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-        call_full(c, AI_RESET_DEFAULT, [race, 0, 0, 0, 0, 0, 0, 0])?;
+        let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+        call_ai(c, AI_RESET_DEFAULT, [race, 0, 0, 0, 0, 0, 0, 0])?;
         let module = c.lw(gp_at(c, GP_GAME));
-        let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-        let computers = c.lw((race as u32).wrapping_add(AI_COMPUTER_ALLOCATED)) as i64;
+        let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+        let computers =
+            c.read_object::<Ai, _>(race as u32, |a| sx(a.computers_allocated as u32)) as i64;
         if computers > 0 {
-            c.sw((race as u32).wrapping_add(AI_COMPUTERS_ACTIVE), 1);
+            c.object::<Ai>(race as u32).computers_active = 1;
         }
         let module = c.lw(gp_at(c, GP_GAME));
-        let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-        let actors = c.lw((race as u32).wrapping_add(AI_ACTORS_ALLOCATED)) as i64;
+        let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+        let actors = c.read_object::<Ai, _>(race as u32, |a| sx(a.actors_allocated as u32)) as i64;
         if actors > 0 {
-            c.sw((race as u32).wrapping_add(AI_ACTORS_ACTIVE), 1);
+            c.object::<Ai>(race as u32).computer_actors_active = 1;
         }
     }
     if world_type != 5 {
@@ -595,8 +591,8 @@ fn overlay_step3(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let module = c.lw(gp_at(c, GP_GAME));
-    let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-    call_full(c, AI_RESET_ORDER, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+    call_ai(c, AI_RESET_ORDER, [race, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(GS_STEP), 4);
     Ok(())
 }
@@ -667,7 +663,7 @@ pub fn game_state_reset_update(c: &mut Cpu, self_full: u64) -> R<()> {
         if busy == 0 {
             let app = c.lw(gp_at(c, GP_APP));
             let game = c.lw((app as u32).wrapping_add(APP_GAME));
-            let section_man = c.lw((game as u32).wrapping_add(MODULE_SECTION_MAN));
+            let section_man = c.read_object::<GameModule, _>(game as u32, |g| sx(g.section_man));
             c.sw((section_man as u32).wrapping_add(SECTION_RESET_SIGNAL), 1);
             c.sw(this.wrapping_add(GS_FLAG1C), 0);
             play_engine = c.lw(gp_at(c, GP_SCRIPT_ENGINE));
@@ -709,28 +705,28 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
     let app = c.lw(gp_at(c, GP_APP));
     let game = c.lw((app as u32).wrapping_add(APP_GAME));
     let step = c.lw(this.wrapping_add(GS_STEP));
-    let views = c.lw((game as u32).wrapping_add(MODULE_VIEWS));
-    let world = c.lw((game as u32).wrapping_add(MODULE_WORLD));
+    let views = c.read_object::<GameModule, _>(game as u32, |g| sx(g.view_man));
+    let world = c.read_object::<GameModule, _>(game as u32, |g| sx(g.world));
     let cam0 = c.lw((views as u32).wrapping_add(VIEWS_CAMERA0));
-    let view_id = c.lw((cam0 as u32).wrapping_add(CAMERA_VIEW_ID));
+    let view_id = sx(c.read_object::<GameCamera, _>(cam0 as u32, |g| g.stream_focus_id) as u32);
     let view_idx = (view_id < 1) as u64;
 
     if step == 1 {
-        let race = c.lw((game as u32).wrapping_add(MODULE_RACE));
-        let ready = call_full(c, AI_ALL_LOADED, [race, 0, 0, 0, 0, 0, 0, 0])?;
+        let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
+        let ready = call_ai(c, AI_ALL_LOADED, [race, 0, 0, 0, 0, 0, 0, 0])?;
         let app = c.lw(gp_at(c, GP_APP));
         let game = c.lw((app as u32).wrapping_add(APP_GAME));
-        let race = c.lw((game as u32).wrapping_add(MODULE_RACE));
+        let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
         if ready == 0 {
-            call_full(c, AI_LOAD_NEXT, [race, 0, 0, 0, 0, 0, 0, 0])?;
+            call_ai(c, AI_LOAD_NEXT, [race, 0, 0, 0, 0, 0, 0, 0])?;
             return Ok(());
         }
-        call_full(c, AI_RESET_DEFAULT, [race, 0, 0, 0, 0, 0, 0, 0])?;
+        call_ai(c, AI_RESET_DEFAULT, [race, 0, 0, 0, 0, 0, 0, 0])?;
         let offset = CACHE_SLOT_STRIDE.wrapping_mul(view_idx as u32);
         let module = c.lw(gp_at(c, GP_GAME));
         let app = c.lw(gp_at(c, GP_APP));
-        let race = c.lw((module as u32).wrapping_add(MODULE_RACE));
-        c.sw((race as u32).wrapping_add(AI_COMPUTERS_ACTIVE), 1);
+        let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
+        c.object::<Ai>(race as u32).computers_active = 1;
         let cache = c.lw(world as u32);
         c.sw(
             (cache as u32)
@@ -739,8 +735,8 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
             1,
         );
         let game = c.lw((app as u32).wrapping_add(APP_GAME));
-        let race = c.lw((game as u32).wrapping_add(MODULE_RACE));
-        let player0 = c.lw((race as u32).wrapping_add(AI_PLAYERS));
+        let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
+        let player0 = c.read_object::<Ai, _>(race as u32, |a| sx(a.players[0] as u32));
         let rider = c.lw((player0 as u32).wrapping_add(PLAYER_RIDER));
         call_full(c, RIDER_START_POS, [sx(frame), rider, 0, 0, 0, 0, 0, 0])?;
         let cache = c.lw(world as u32);
@@ -768,27 +764,27 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
         if step != 0 {
             return Ok(());
         }
-        let race = c.lw((game as u32).wrapping_add(MODULE_RACE));
-        let r = call_full(c, AI_COMPUTER_SLOTS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+        let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
+        let r = call_ai(c, AI_COMPUTER_SLOTS, [race, 0, 0, 0, 0, 0, 0, 0])?;
         let app = c.lw(gp_at(c, GP_APP));
         if r == 0 {
             return Ok(());
         }
         let game = c.lw((app as u32).wrapping_add(APP_GAME));
-        let race = c.lw((game as u32).wrapping_add(MODULE_RACE));
-        call_full(c, AI_REMOVE_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+        let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
+        call_ai(c, AI_REMOVE_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
         let count = c.lw(D_AI_RIDER_COUNT) as i64;
         let few = count < 2;
         let mut app = c.lw(gp_at(c, GP_APP));
         if !few {
             let game = c.lw((app as u32).wrapping_add(APP_GAME));
-            let race = c.lw((game as u32).wrapping_add(MODULE_RACE));
-            call_full(c, AI_REMOVE_ACTORS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+            let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
+            call_ai(c, AI_REMOVE_ACTORS, [race, 0, 0, 0, 0, 0, 0, 0])?;
             app = c.lw(gp_at(c, GP_APP));
         }
         let game = c.lw((app as u32).wrapping_add(APP_GAME));
-        let race = c.lw((game as u32).wrapping_add(MODULE_RACE));
-        call_full(c, AI_SETUP_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
+        let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
+        call_ai(c, AI_SETUP_COMPUTERS, [race, 0, 0, 0, 0, 0, 0, 0])?;
         c.sw(this.wrapping_add(GS_STEP), 1);
         return Ok(());
     }
@@ -875,7 +871,7 @@ pub fn game_state_restart_race_update(c: &mut Cpu, self_full: u64) -> R<()> {
 pub fn game_state_restart_race_exit(c: &mut Cpu) -> R<()> {
     let app = c.lw(gp_at(c, GP_APP));
     let game = c.lw((app as u32).wrapping_add(APP_GAME));
-    let indicator = c.lw((game as u32).wrapping_add(0x94));
+    let indicator = c.read_object::<GameModule, _>(game as u32, |g| sx(g.load_indicator));
     call_full(c, LOAD_CLEAR_BUSY, [indicator, 3, 0, 0, 0, 0, 0, 0])?;
     Ok(())
 }
@@ -1006,6 +1002,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // Guest offsets the fixtures write (the code reads them through the typed structs).
+    const CAMERA_VIEW_ID: u32 = 0xb0;
+    const MODULE_RACE: u32 = 0x0c;
+    const MODULE_WORLD: u32 = 0x10;
+    const MODULE_REPLAY: u32 = 0x28;
+    const MODULE_UI: u32 = 0x48;
+    const MODULE_SECTION_MAN: u32 = 0x78;
+    const MODULE_VIEWS: u32 = 0x84;
+    const AI_PLAYER_BASE: u32 = 0x7c;
+    const AI_COMPUTER_ALLOCATED: u32 = 0x80;
+    const AI_ACTORS_ALLOCATED: u32 = 0x84;
+    const AI_PLAYERS: u32 = 0x40;
+    const AI_COMPUTERS_ACTIVE: u32 = 0x14;
+    const AI_ACTORS_ACTIVE: u32 = 0x8c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};

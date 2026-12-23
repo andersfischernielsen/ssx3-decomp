@@ -696,3 +696,17 @@ kernel services the function no longer uses, and anything uncertain.
 - **Orchestrator: after a prune.** Use `native_batch/cleanup_warnings.py` (dry run, then `--write`)
   on `cargo check --tests` logs until clean, then `gate_lib_only.py` on a `--lib` log. Never strip
   attributes by pattern: an attribute separated from its item by a blank line still applies to it.
+- **A typed object is a whole class, not every object that starts with its fields.** The front
+  end embeds plain `CameraBase`s in its modules, with module fields right after the base: a typed
+  base method that adopted them as a 0x4b0-byte `GameCamera` wrote stale module words back at
+  every release and broke the heap. Methods of a base class work on a base-sized view
+  (`camera_base`, `Cpu::with_view`), changing the derived object only when one is typed there.
+- **The census sees only the paths its runs take.** Sweep the struct's named offsets statically
+  too (every `rd32(x + OFF)` whose base is the struct), and rerun the census after each wave: a
+  directly called Rust callee's raw reads count as its caller's.
+- **A fixture's `v0` must be a value the callee can return** (a sign-extended `int`, not any
+  64-bit pattern), and a custom RAM comparison must flush the typed objects first, as the
+  harnesses do.
+- **Replay records carry dead stack bytes.** The recorder copies records with uninitialised pad
+  halfwords from its stack, so a change in stack use changes those bytes in the replay buffers
+  (`Frame Block`): compare two runs of one build before calling such a difference a bug.

@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -383,7 +384,7 @@ pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     let g = (c.g[GP][0] as u32).wrapping_sub(GP_GAME);
     let game = rd32(c, g);
     let world = rd32(c, game.wrapping_add(0x84));
-    let grid = rd32(c, world.wrapping_add(0x20));
+    let grid = c.read_object::<GameModule, _>(world, |g| g.nash);
     wr32(c, list.wrapping_add(0x210), NONE);
     wr32(c, list, grid);
     wr32(c, at(0x860), list);

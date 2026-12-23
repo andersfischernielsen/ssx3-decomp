@@ -297,7 +297,7 @@ pub fn init(c: &mut Cpu, this: u64, globals: u32) -> Flow {
         [0.0, 0.0, 80.0, 1.0].map(|v: f32| VuF32(v.to_bits())),
     )?;
     let fov = c.lwu(globals.wrapping_sub(CAMERA_FOV_GP_OFFSET));
-    c.sw(field(module, CAMERA), fov);
+    ssx3_game_base::race::camera_base(c, field(module, CAMERA), |cam| cam.fov = fov as u32);
     let mut engine = c.lw(field(this, STATE_ENGINE));
     for (name, destination) in [
         (0x0045_da38, ANIMATION_LEFT),

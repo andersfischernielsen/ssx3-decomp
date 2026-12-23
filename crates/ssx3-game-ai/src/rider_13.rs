@@ -26,6 +26,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -120,9 +121,7 @@ const POSITION: u32 = 0x110;
 const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const LIST_STAMP: u32 = 0x4;
 const APP_MODULE: u32 = 0x84;
-const MODULE_TREE: u32 = 0x20;
 const TREE_STAMP: u32 = 0xa0;
-const MODULE_CONTROL: u32 = 0x34;
 const CONTROL_MODE: u32 = 0x70;
 const DEFAULT_MODEL_OFFSET: u32 = 0x0050_0000 - 0xee0;
 const IMPULSE: u32 = 0x3e0;
@@ -640,12 +639,12 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         let list = rd32(c, r + OVERLAPS);
         let module = rd32(c, app + APP_MODULE);
         let list_stamp = rd32(c, list + LIST_STAMP);
-        let tree = rd32(c, module + MODULE_TREE);
+        let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
         let tree_stamp = rd32(c, tree + TREE_STAMP);
         if list_stamp != tree_stamp {
             true
         } else {
-            let control = rd32(c, module + MODULE_CONTROL);
+            let control = c.read_object::<GameModule, _>(module, |g| g.playback_man);
             if gcall(c, IS_CONTROL_MODE3, [control])? != 0 {
                 true
             } else {
@@ -1137,8 +1136,8 @@ mod tests {
                 let gp = c.g[GP][0] as u32;
                 c.bus.write32(gp - GP_APP, APP);
                 c.bus.write32(APP + APP_MODULE, MODULE);
-                c.bus.write32(MODULE + MODULE_TREE, TREE);
-                c.bus.write32(MODULE + MODULE_CONTROL, CONTROL);
+                c.bus.write32(MODULE + 0x20, TREE);
+                c.bus.write32(MODULE + 0x34, CONTROL);
                 c.bus.write32(RIDER + OVERLAPS, LIST);
                 let stamp = r.next_u32();
                 c.bus.write32(TREE + TREE_STAMP, stamp);

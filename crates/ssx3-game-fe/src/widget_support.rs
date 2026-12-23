@@ -8,6 +8,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 pub type UiVec3 = [f32; 3];
 pub type UiColor = [f32; 4];
@@ -65,6 +66,7 @@ const SCROLL_PIXEL_OFFSET: u32 = 0xcc;
 const SCROLL_VTABLE: u32 = 0x0049_4278;
 const OVERLAY_PDA: u32 = 0x50;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_TRANSITION: u32 = 0x64;
 const TRANSITION_MODE: u32 = 0x10;
 const MANAGER_STATES: u32 = 0x18;
@@ -422,7 +424,8 @@ pub fn cov_state_overlay_init(c: &mut Cpu, state: u64, app: u32) -> Flow {
     c.sw(at(state, OVERLAY_PDA), 0);
     let game = c.lw(app.wrapping_add(APP_GAME));
     if game != 0 {
-        let transition = c.lw(at(game, GAME_TRANSITION));
+        let transition =
+            sx(c.read_object::<GameModule, _>(game as u32, |g| g.cut_scene_transition_man));
         let mode = c.lw(at(transition, TRANSITION_MODE));
         if mode != 0 {
             call(c, TRANSITION_FORCE_OFF, &[transition])?;

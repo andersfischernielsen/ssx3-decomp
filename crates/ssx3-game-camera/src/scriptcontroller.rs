@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,6 +76,7 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// The SSXApp pointer (`gp - 0x848`), its game (`+0x84`) and the camera list.
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
 /// The boot-time identity matrix and world axes.
 const IDENTITY_MAT: u32 = 0x004f_f1a0;
@@ -426,9 +428,9 @@ pub fn script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, this + 0x14, 0);
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let cams = rd32(c, game.wrapping_add(GAME_CAMERAS));
+    let cams = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let first = rd32(c, cams.wrapping_add(4));
-    let index = rd32(c, first.wrapping_add(0xac));
+    let index = c.read_object::<GameCamera, _>(first, |g| g.script_controller);
     wr32(c, this + 0x18, index);
     let axis = rdq(c, DEFAULT_AXIS);
     wrq(c, this + 0x20, axis);

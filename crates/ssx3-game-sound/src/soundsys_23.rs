@@ -15,12 +15,11 @@
 //! before `SndPlayParams_SetRadiusVanish`, and `OnStartLight` sets `2.0f` for `MusicPlayer_FadeOut`;
 //! no FPU arithmetic happens here.
 //!
-//! Held (not in `TYPED`), Rule 4:
-//! - `SSXAudioSystem_LoadTriggerBank` (0x29b818): its legacy `sprintf` (0x417828) writes the bank
-//!   path into a private 0x100-byte guest-stack buffer (the old frame at `sp`, size 0x110) and
-//!   that buffer is then passed across a call to the legacy `SndBankMan_LoadBankAsync` (0x28bd10).
-//!   The typed body and its boundary test are kept here for the frontier record; the old body
-//!   stays installed.
+//! `SSXAudioSystem_LoadTriggerBank` (0x29b818) is native: the bank path is formatted by the
+//! owned `sprintf` (`ssx3_game_sys::printf::sprintf_guest_format`, `"%s%s%s%s"` over the guest
+//! strings `data/`, `sys+0x587c`, `name` and `.bnk`) into a Rust byte vector; only the single
+//! `SndBankMan_LoadBankAsync` (0x28bd10) call gets a `with_stack` buffer that typed code filled
+//! (the accepted bridge). No legacy callee writes that scratch and no typed code reads it back.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the `v0`/`v1`
 //! leftovers of void functions, and stale argument registers left for callees that do not read
@@ -32,6 +31,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,6 +55,7 @@ const SSX_AUDIO_RESET_MUSIC_FADE_IN: u32 = 0x0028_f108;
 const STRCMP: u32 = 0x0041_65a8;
 const SND_BANK_UNLOAD: u32 = 0x0028_bce8;
 const STRCPY: u32 = 0x0041_66f4;
+#[cfg(all(test, feature = "ee-reference"))]
 const SPRINTF: u32 = 0x0041_7828;
 const SND_BANK_LOAD_ASYNC: u32 = 0x0028_bd10;
 
@@ -335,7 +336,7 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
     Ok(())
 }
 
-// --- SSXAudioSystem_LoadTriggerBank (held: legacy sprintf scratch passed across calls). --------
+// --- SSXAudioSystem_LoadTriggerBank. -----------------------------------------------------------
 
 /// Run `f` with a scratch frame of `bytes` bytes below `sp`; restore `sp` only when `f` succeeded.
 fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
@@ -358,17 +359,25 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// frame's 0x100-byte buffer and starts `SndBankMan_LoadBankAsync`; every other outcome returns
 /// -1.
 ///
-/// Held out of `TYPED` (Rule 4): the path buffer is private guest-stack scratch written by the
-/// legacy `sprintf` and consumed across calls by the legacy `SndBankMan_LoadBankAsync`.
-#[allow(dead_code)]
+/// The path is an owned byte vector (the owned `sprintf`); the one `LoadBankAsync` call is lent
+/// a typed-filled, NUL-terminated copy (at least the old 0x110-byte frame).
 pub fn ssx_audio_system_load_trigger_bank(c: &mut Cpu, sys: u32, name: u32, rec: u32) -> R<u32> {
-    wr32(c, rec, 3);
+    wr32(c, rec, TRIGGER_BANK);
+    load_trigger_bank_core(c, sys, name)
+}
+
+/// The bank record the trigger loader always uses (`*rec = 3`).
+const TRIGGER_BANK: u32 = 3;
+
+/// [`ssx_audio_system_load_trigger_bank`] on a value: the record is always
+/// [`TRIGGER_BANK`], so typed callers pass no record word.
+pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
     let _ = gcall(c, STRCMP, [name, sys.wrapping_add(SELF_BANK_NAME)])?;
     let cmp = c.g[V0][0];
 
     if cmp != 0 {
         let holder = rd32(c, sys.wrapping_add(SELF_HOLDER));
-        let rec_word = rd32(c, rec);
+        let rec_word = TRIGGER_BANK;
         let root = rd32(c, holder);
         let bank_table = rd32(c, root.wrapping_add(MGR_BANK_TABLE));
         let entry = rec_word.wrapping_mul(0x60).wrapping_add(bank_table);
@@ -378,7 +387,7 @@ pub fn ssx_audio_system_load_trigger_bank(c: &mut Cpu, sys: u32, name: u32, rec:
                 let first = c.lbu(EMPTY_NAME) as u32;
                 c.sb(sys.wrapping_add(SELF_BANK_NAME), first as u64);
                 let root2 = rd32(c, holder);
-                let rec2 = rd32(c, rec);
+                let rec2 = TRIGGER_BANK;
                 let _ = gcall(c, SND_BANK_UNLOAD, [root2, rec2])?;
             } else if status == 2 {
                 return Ok(0xffff_ffff);
@@ -387,7 +396,7 @@ pub fn ssx_audio_system_load_trigger_bank(c: &mut Cpu, sys: u32, name: u32, rec:
     }
 
     let holder = rd32(c, sys.wrapping_add(SELF_HOLDER));
-    let rec_word = rd32(c, rec);
+    let rec_word = TRIGGER_BANK;
     let root = rd32(c, holder);
     let bank_table = rd32(c, root.wrapping_add(MGR_BANK_TABLE));
     let entry = rec_word.wrapping_mul(0x60).wrapping_add(bank_table);
@@ -400,22 +409,25 @@ pub fn ssx_audio_system_load_trigger_bank(c: &mut Cpu, sys: u32, name: u32, rec:
     }
 
     let _ = gcall(c, STRCPY, [sys.wrapping_add(SELF_BANK_NAME), name])?;
-    with_stack(c, 0x110, |c, buf| {
-        let _ = gcall(
-            c,
-            SPRINTF,
-            [
-                buf,
-                PATH_FORMAT,
-                DATA_PREFIX,
-                sys.wrapping_add(SELF_PATH_PREFIX),
-                name,
-                BNK_SUFFIX,
-            ],
-        )?;
+    let path = sprintf_guest_format(
+        c,
+        PATH_FORMAT,
+        &[
+            Arg::GuestStr(DATA_PREFIX),
+            Arg::GuestStr(sys.wrapping_add(SELF_PATH_PREFIX)),
+            Arg::GuestStr(name),
+            Arg::GuestStr(BNK_SUFFIX),
+        ],
+    );
+    let size = (path.len() as u32).wrapping_add(0x11).max(0x110);
+    with_stack(c, size, |c, buf| {
+        for (i, b) in path.iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), *b as u64);
+        }
+        c.sb(buf.wrapping_add(path.len() as u32), 0);
         let holder = rd32(c, sys.wrapping_add(SELF_HOLDER));
         let root = rd32(c, holder);
-        let rec_word = rd32(c, rec);
+        let rec_word = TRIGGER_BANK;
         let _ = gcall(c, SND_BANK_LOAD_ASYNC, [root, rec_word, buf, 0x100])?;
         Ok(())
     })?;
@@ -504,8 +516,6 @@ fn a_ssx_audio_system_on_rider_reset(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// The adapter for 0x0029b818 (held from `TYPED` by the Rule 4 sprintf scratch frontier).
-#[allow(dead_code)]
 fn a_ssx_audio_system_load_trigger_bank(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ssx_audio_system_load_trigger_bank(c, arg(c, 0), arg(c, 1), arg(c, 2));
@@ -527,8 +537,7 @@ fn a_ssx_audio_on_start_light(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). `LoadTriggerBank` is held out by
-/// Rule 4.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_89a8,
@@ -539,6 +548,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0029_a220,
         a_ssx_audio_system_on_rider_reset,
         "SSXAudioSystem_OnRiderReset",
+    ),
+    (
+        0x0029_b818,
+        a_ssx_audio_system_load_trigger_bank,
+        "SSXAudioSystem_LoadTriggerBank",
     ),
     (
         0x0029_b960,
@@ -579,7 +593,7 @@ mod tests {
     const CFG_TAG: u32 = 0x30;
 
     const LOG_TRACK: u32 = LOG;
-    const LOG_SPRINTF: u32 = LOG + 0x40;
+    const LOG_LOAD: u32 = DATA + 0x10800;
     const LOG_PLAY: u32 = LOG + 0x60;
 
     const SELF: u32 = DATA + 0x20000;
@@ -623,6 +637,35 @@ mod tests {
 
     fn put64(c: &mut Cpu, a: u32, v: u64) {
         c.bus.write64(a, v);
+    }
+
+    /// The NUL-terminated string at `a` (bounded; fixture strings are short).
+    fn cstr_at(c: &mut Cpu, a: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        for i in 0..0x200u32 {
+            let b = c.bus.read8(a.wrapping_add(i));
+            if b == 0 {
+                break;
+            }
+            out.push(b);
+        }
+        out
+    }
+
+    /// Write `s` and a NUL at `at`.
+    fn put_str(c: &mut Cpu, at: u32, s: &[u8]) {
+        for (i, b) in s.iter().enumerate() {
+            c.bus.write8(at + i as u32, *b);
+        }
+        c.bus.write8(at + s.len() as u32, 0);
+    }
+
+    fn drop_sprintf(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == SPRINTF {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
     }
 
     fn answer(c: &mut Cpu, v: u32) {
@@ -705,12 +748,36 @@ mod tests {
         };
         fake_unload s07 OVERRIDE_0028BCE8 f_0028bce8__generated |c| answer(c, 0);
         fake_strcpy s15 OVERRIDE_004166F4 f_004166f4__generated |c| answer(c, 0);
+        // The old body's `sprintf(buf, "%s%s%s%s", a2, a3, t0, t1)`, formatted independently of
+        // the owned `sprintf` under test; the typed side makes no such call (dropped by the map).
         fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
-            c.bus.write64(LOG_SPRINTF, c.g[T0][0]);
-            c.bus.write64(LOG_SPRINTF + 8, c.g[T1][0]);
+            let dest = c.g[A0][0] as u32;
+            let mut out = Vec::new();
+            for r in [A2, A3, T0, T1] {
+                let at = c.g[r][0] as u32;
+                out.extend(cstr_at(c, at));
+            }
+            for (i, b) in out.iter().enumerate() {
+                c.bus.write8(dest.wrapping_add(i as u32), *b);
+            }
+            c.bus.write8(dest.wrapping_add(out.len() as u32), 0);
             answer(c, 0)
         };
-        fake_load_bank s07 OVERRIDE_0028BD10 f_0028bd10__generated |c| answer(c, 0);
+        // `SndBankMan_LoadBankAsync(root, rec, path, 0x100)`: journal every argument lane and
+        // the path text the callee would read.
+        fake_load_bank s07 OVERRIDE_0028BD10 f_0028bd10__generated |c| {
+            for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
+                let v = if i == 2 { 0xfeed_0000 } else { c.g[r][0] };
+                c.bus.write64(LOG_LOAD + 8 * i as u32, v);
+            }
+            let at = c.g[A2][0] as u32;
+            let path = cstr_at(c, at);
+            c.bus.write32(LOG_LOAD + 0x20, path.len() as u32);
+            for (i, b) in path.iter().enumerate() {
+                c.bus.write8(LOG_LOAD + 0x24 + i as u32, *b);
+            }
+            answer(c, 0)
+        };
         fake_song_tag s08 OVERRIDE_002B49E0 f_002b49e0__generated |c| {
             let v = c.bus.read64(CFG + CFG_TAG);
             answer64(c, v)
@@ -888,17 +955,20 @@ mod tests {
         );
     }
 
-    // --- SSXAudioSystem_LoadTriggerBank (held). -------------------------------------------------
+    // --- SSXAudioSystem_LoadTriggerBank. --------------------------------------------------------
 
     // Branches: strcmp equal, nonzero, high-word-only nonzero and -1; first status negative, 0,
     // 1, 2 and >2 (unload only for 0/1; status 2 returns -1 before the second block; other
     // outcomes reach the block); second status 1 (return 1), 2/>2/negative (return -1), and 0
-    // (strcpy, sprintf into the 0x100-byte scratch, LoadBankAsync, return -1); the empty-name
-    // byte at the real .rodata address is seeded nonzero/zero. The result is journaled to RESULT
-    // because the boundary does not compare v0 itself.
+    // (strcpy, owned sprintf, LoadBankAsync, return -1); the empty-name byte at the real .rodata
+    // address is seeded nonzero/zero. The result is journaled to RESULT because the boundary does
+    // not compare v0 itself. The old body's `sprintf` call is dropped from the comparison (the
+    // typed side formats the path itself); the path text and every `LoadBankAsync` argument are
+    // journaled in RAM by the fake, so the owned formatting is compared against the old frame
+    // buffer's contents. Not reachable: nothing (every branch is reached by the seeds).
     #[test]
     fn ssx_audio_system_load_trigger_bank_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_load_trigger_bank,
             new_load_trigger_bank,
             40,
@@ -944,11 +1014,35 @@ mod tests {
                     (r.next_u32() & 0xff) as u8
                 };
                 c.bus.write8(EMPTY_NAME, empty);
+                // The .rodata the old `sprintf` was given and the owned one reads, plus short
+                // NUL-terminated path prefix and name strings.
+                // `MB_CUR_MAX` (0x455140) as the game has it: the owned `sprintf` reads it.
+                put32(c, 0x0045_5140, 1);
+                put_str(c, PATH_FORMAT, b"%s%s%s%s");
+                put_str(c, DATA_PREFIX, b"data/");
+                put_str(c, BNK_SUFFIX, b".bnk");
+                let prefix_len = 1 + r.next_u32() as usize % 12;
+                let prefix: Vec<u8> = (0..prefix_len)
+                    .map(|_| b'a' + (r.next_u32() % 26) as u8)
+                    .collect();
+                put_str(
+                    c,
+                    SYS + SELF_PATH_PREFIX,
+                    if seed % 7 == 3 { &[][..] } else { &prefix[..] },
+                );
+                let name_len = r.next_u32() as usize % 24;
+                let name: Vec<u8> = (0..name_len)
+                    .map(|_| b'0' + (r.next_u32() % 40) as u8)
+                    .collect();
+                put_str(c, NAME, &name);
+                c.bus.write64(LOG_LOAD, 0);
                 c.g[A0][0] = sx(SYS);
                 c.g[A1][0] = sx(NAME);
                 c.g[A2][0] = sx(REC);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             },
+            drop_sprintf,
+            &[],
         );
     }
 

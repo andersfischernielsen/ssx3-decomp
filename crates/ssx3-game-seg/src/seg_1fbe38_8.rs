@@ -28,8 +28,31 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
+
+/// `GameModule.ai` of the game module at `game`.
+fn game_ai(c: &mut Cpu, game: u32) -> u32 {
+    c.read_object::<GameModule, _>(game, |g| g.ai)
+}
+
+/// `Ai.riders[being]`: the word at `ai + 0x28 + 4 * being`. An index the game does not produce
+/// halts; -1/-2 and 6/7 land on the neighbouring typed fields as the raw address did.
+fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
+    let word = c.read_object::<Ai, _>(ai, |a| match being as i32 {
+        -2 => Some(a.podium_actors[0]),
+        -1 => Some(a.podium_actors[1]),
+        0..=5 => Some(a.riders[being as usize]),
+        6 | 7 => Some(a.players[being as usize - 6]),
+        _ => None,
+    });
+    word.unwrap_or_else(|| {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "AI rider index outside the rider table");
+        0
+    })
+}
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -62,8 +85,6 @@ const GP_WORLD_CACHE: u32 = 0x16c8;
 
 /// `SSXApp::Game` (`+0x84`), game `AI` (`+0x0c`), AI `Riders` (`+0x28` stride 4).
 const APP_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0x0c;
-const AI_RIDERS: u32 = 0x28;
 
 /// `cWScriptMan` fields.
 const MANAGER_BEING: u32 = 0x00;
@@ -439,13 +460,8 @@ fn rider_at_object(
                 };
                 let app = rd32(c, gp.wrapping_sub(GP_APP));
                 let wobj = rd32(c, app.wrapping_add(APP_GAME));
-                let riders = rd32(c, wobj.wrapping_add(GAME_AI));
-                let rider = rd32(
-                    c,
-                    riders
-                        .wrapping_add(rider_index.wrapping_shl(2))
-                        .wrapping_add(AI_RIDERS),
-                );
+                let ai = game_ai(c, wobj);
+                let rider = ai_rider(c, ai, rider_index);
                 let core = rider.wrapping_add(RIDER_CORE);
                 vcall(c, core, 0, slot, &[root])?;
             }
@@ -642,6 +658,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Fixture-side guest offsets (the code under test uses the typed structs).
+    const GAME_AI: u32 = 0x0c;
+    const AI_RIDERS: u32 = 0x28;
+
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;

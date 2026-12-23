@@ -5,13 +5,13 @@ use super::{
     COMPUTE_ANGLES, DEFAULT3_CTOR, DEFAULT3_DTOR, GET_VIEW, R, V4,
 };
 
+use ssx3_game_base::race::camera_base;
+
 const LEGACY_ABI_BYTES: u32 = 0x450;
 const ALGORITHM_LOOK: u32 = 0x20;
 const ALGORITHM_POSITION: u32 = 0x40;
 const OUTPUT_VIEW: u32 = 0x390;
 const VIEW_ROTATION: u32 = 0x10;
-const CAMERA_POSITION: u32 = 0x20;
-const CAMERA_ROTATION: u32 = 0x30;
 const W_LANE: u32 = 0x0c;
 
 enum Inputs {
@@ -29,6 +29,8 @@ pub fn snap_to_default_chase_view(
 }
 
 pub(super) fn from_addresses(c: &mut Cpu, camera: u32, position: u32, look: u32) -> R<()> {
+    // The two vectors may point into the camera's own block.
+    c.release_object(camera);
     legacy_algorithm_bridge(c, camera, Inputs::Addresses { position, look })
 }
 
@@ -58,8 +60,10 @@ fn snap(c: &mut Cpu, camera: u32, algorithm: u32, inputs: Inputs) -> R<()> {
     gcall(c, GET_VIEW, [output, algorithm])?;
     let position = rdq(c, output);
     let rotation = rdq(c, output + VIEW_ROTATION);
-    wrq(c, camera + CAMERA_POSITION, position);
-    wrq(c, camera + CAMERA_ROTATION, rotation);
+    camera_base(c, camera, |g| {
+        g.eye = position.map(|l| l.0);
+        g.orientation = rotation.map(|l| l.0);
+    });
     build_view_matrix(c, camera);
     gcall(c, DEFAULT3_DTOR, [algorithm, 2])?;
     Ok(())

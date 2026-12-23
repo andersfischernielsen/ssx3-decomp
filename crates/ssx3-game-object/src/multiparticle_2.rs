@@ -8,17 +8,12 @@
 //! with whole 64-bit argument lanes (same-unit calls included), so the call logs match the
 //! generated bodies' and live argument lanes are forwarded unchanged.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back / passed on across calls; the old register-level body stays in `ssx3-game`):
-//!
-//! - `RailMan_DisableRail` (0x0035_8780): the legacy `0x328f28` find-key call receives `a0 =
-//!   frame+0x20` and `a1 = frame+0` (the typed-filled box) and writes its 16-byte hash out-record
-//!   at `frame+0x20..frame+0x2f`; the body reads `frame+0x24`, `frame+0x28` and `frame+0x2c` back
-//!   to select the hash node (`manager+0x50`/`manager+0x28`/`manager+0x14`,
-//!   `frame+0x14..frame+0x27` selection) and passes `frame+0x20` as `a3` to the legacy
-//!   `0x3284b8` spatial-hash removal call. Frontier: the callee-written 16-byte out-record at
-//!   `frame+0x20..frame+0x2f` (the box at `frame+0..frame+0x1f` is typed-filled and lent to the
-//!   one find-key call).
+//! `RailMan_DisableRail` (0x0035_8780) is native since n45: the spatial key of each particle
+//! node's box is the owned result of `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`
+//! (the core of `SpatialKey_FromAABB`), so the 16-byte key record the legacy callee wrote into
+//! the frame is a Rust value. The key lent to the one register-level `SpatialHash_Remove` call
+//! is a one-call cell that typed code fills (`multiparticle::remove_from_cell`, shared with
+//! `FlexRail_UnregisterSpaceNode`).
 //!
 //! Floats: `SplineModifier_ctor`, `AnimCombo_ctor` and the two `AnimCombo_v15`/`AnimDelta_v15`
 //! clock steps use [`FpuF32`] for their scalar `mul.s`/`div.s`/`add.s`/`sub.s`/`abs.s` and PS2
@@ -39,10 +34,12 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::multiparticle::{bump_cell_counter, rail_node_box, rail_ref_part, remove_from_cell};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,6 +55,7 @@ const EMITTER_SET_TEMPLATE: u32 = 0x0037_05e0;
 const RAIL_MAN_CTOR: u32 = 0x0035_84f0;
 const RAIL_MAN_ENABLE: u32 = 0x0035_8998;
 const RAIL_MAN_DISABLE: u32 = 0x0035_8780;
+const WORLD_CELL_GET: u32 = 0x002d_1be0;
 const ANIM_OBJECT_CTOR: u32 = 0x0034_1aa0;
 const ANIM_OBJECT_CTOR_2: u32 = 0x0034_1c80;
 const ANIM_OBJECT_V15: u32 = 0x0034_1d48;
@@ -125,6 +123,10 @@ const MP_TEMPLATE_SOURCE: u32 = 0x004f_f1a0;
 // `cRailManNode` fields used by `SetRailEnabled`.
 const RAIL_TABLE: u32 = 0x18;
 const RAIL_SLOTS: u32 = 128;
+/// The rail's particle part (count at `+0x20`, first node at `+0x24`) and a node's next link.
+const RAIL_PART_COUNT: u32 = 0x20;
+const RAIL_PART_FIRST: u32 = 0x24;
+const RAIL_NODE_NEXT: u32 = 0x64;
 const RAIL_MAN_SIZE: u32 = 0x218;
 const RAIL_MAN_TAG: u32 = 0x004a_4048;
 
@@ -432,7 +434,41 @@ pub fn boost_modifier_base_ctor_2(c: &mut Cpu, this_full: u64, obj_full: u64) ->
     Ok(this_full)
 }
 
-// --- RailMan_DisableRail (0x00358780) is held (see module docs). ------------------------------
+// --- RailMan_DisableRail (0x00358780). ---------------------------------------------------------
+
+/// `void cRailManNode::disableRail(int idx)` (0x00358780): remove every particle node of the rail
+/// slot's part from the world's spatial hash: bump the cell's counter, take the key of the node's
+/// box (a Rust value), remove the node from the octant root the key picks and free that root's
+/// table when it is left empty. The count word is re-read after every removal, as the old loop
+/// does. Not reproduced: the stale `v0` the old body leaves.
+pub fn rail_man_disable_rail(c: &mut Cpu, this_full: u64, idx_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let slot = this
+        .wrapping_add((idx_full as u32).wrapping_shl(2))
+        .wrapping_add(RAIL_TABLE);
+    let id = rd32(c, slot);
+    let part = rail_ref_part(c, id)?;
+    let count = c.lw(part.wrapping_add(RAIL_PART_COUNT)) as i64;
+    let mut node = rd32(c, part.wrapping_add(RAIL_PART_FIRST));
+    if count <= 0 {
+        return Ok(());
+    }
+    let mut done: u32 = 0;
+    loop {
+        let (min, max) = rail_node_box(c, node);
+        let cell = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
+        bump_cell_counter(c, cell);
+        let key = spatial_key_from_aabb_value(c, min, max)?;
+        remove_from_cell(c, cell, node, key)?;
+        done = done.wrapping_add(1);
+        let count = c.lw(part.wrapping_add(RAIL_PART_COUNT)) as i64;
+        node = rd32(c, node.wrapping_add(RAIL_NODE_NEXT));
+        if !((sx(done) as i64) < count) {
+            break;
+        }
+    }
+    Ok(())
+}
 
 // --- RailMan_SetRailEnabled (0x00358b28). ------------------------------------------------------
 
@@ -763,6 +799,13 @@ pub fn anim_delta_v15(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -787,6 +830,12 @@ fn a_boost_modifier_base_ctor_2(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = boost_modifier_base_ctor_2(c, arg64(c, 0), arg64(c, 1));
     done_u64(c, ra, r);
+}
+
+fn a_rail_man_disable_rail(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rail_man_disable_rail(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
 }
 
 fn a_rail_man_set_rail_enabled(c: &mut Cpu) {
@@ -837,6 +886,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_rail_man_set_rail_enabled,
         "RailMan_SetRailEnabled",
     ),
+    (0x0035_8780, a_rail_man_disable_rail, "RailMan_DisableRail"),
     (0x0035_8c80, a_anim_combo_ctor, "AnimCombo_ctor"),
     (0x0035_8eb8, a_anim_combo_v15, "AnimCombo_v15"),
     (0x0035_9270, a_anim_delta_ctor_2, "AnimDelta_ctor_2"),
@@ -1012,6 +1062,27 @@ mod tests {
             c.g[V0][0] = this;
             c.pc = c.g[RA][0] as u32;
         };
+        fake_world_get s09 OVERRIDE_002D1BD8 f_002d1bd8__generated |c| {
+            c.g[V0][0] = sx(RAIL_HOLDER);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_cell_get s09 OVERRIDE_002D1BE0 f_002d1be0__generated |c| {
+            c.g[V0][0] = sx(RAIL_CELL);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_findkey s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
+            // The real `SpatialKey_FromAABB`, folded: the typed side takes the key from its
+            // owned-result core (proven against the generated body in the intersect crate).
+            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+        };
+        fake_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_builtin_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
         fake_rail_man_enable s11 OVERRIDE_00358998 f_00358998__generated |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_ENABLE_RET);
             c.pc = c.g[RA][0] as u32;
@@ -1041,6 +1112,17 @@ mod tests {
         fake_anim_object_fire_end s11 OVERRIDE_0034EBA0 f_0034eba0__generated |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_FEND_RET);
             c.pc = c.g[RA][0] as u32;
+        };
+    }
+
+    macro_rules! pair_void {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+            }
         };
     }
 
@@ -1813,6 +1895,123 @@ mod tests {
             };
             put16(c, s + DELTA_FLAGS, flags);
             c.g[A0][0] = high_bits(&mut r, seed) | s as u64;
+        });
+    }
+
+    // --- RailMan_DisableRail. ------------------------------------------------------------------
+    // The rail fixture: a rail manager whose slot `idx` holds a reference id, resolved through the
+    // world's tables (`func_002D1BD8`'s fake answers the holder) to a particle part with a chain
+    // of one to four nodes (a box each, centre signs from the seed: all eight octants, some boxes
+    // straddle a cell border so the key grows), and the spatial cell (`func_002D1BE0`'s fake) with
+    // eight roots whose tables are empty (freed after the removal) or hold one live word. The old
+    // body's `SpatialKey_FromAABB` runs real code, folded; `SpatialHash_Remove` and the delete
+    // are recording fakes.
+    // Branches: count 0 / negative / 1..4; the reference's table absent or its entry absent (a
+    // null part: count read at address 0x20, zero); idx 0..3 with whole-register junk in the high
+    // lanes; empty and non-empty root tables. Not reached: a key no cell holds (the old body
+    // would not end either).
+
+    const RAIL_THIS: u32 = FIX + 0x1_5000;
+    const RAIL_HOLDER: u32 = FIX + 0x1_5400;
+    const RAIL_MGR: u32 = FIX + 0x1_5500;
+    const RAIL_TABLES: u32 = FIX + 0x1_5600;
+    const RAIL_REFTAB: u32 = FIX + 0x1_5700;
+    const RAIL_ENTRIES: u32 = FIX + 0x1_5800;
+    const RAIL_PART: u32 = FIX + 0x1_5900;
+    const RAIL_NODES: u32 = FIX + 0x1_5a00;
+    const RAIL_CELL: u32 = FIX + 0x1_7000;
+    const RAIL_OCTS: u32 = FIX + 0x1_8000;
+    const GP_KEY_SCALE: u32 = 0x2df8;
+    const GP_KEY_MARGIN: u32 = 0x2df4;
+
+    fn rail_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
+        let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
+        let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+        put32(c, GAME_GP - GP_KEY_SCALE, factor.to_bits());
+        put32(c, GAME_GP - GP_KEY_MARGIN, margin.to_bits());
+        put32(c, RAIL_HOLDER, RAIL_MGR);
+        put32(c, RAIL_MGR + 8, RAIL_TABLES);
+        // Reference id: table selector 0 or 1 (the low byte), entry index 1..3.
+        let sel = seed % 2;
+        let index = 1 + seed % 3;
+        let idx = (seed / 2) % 4;
+        put32(
+            c,
+            RAIL_TABLES + 4 * sel,
+            if seed % 11 == 0 { 0 } else { RAIL_REFTAB },
+        );
+        put32(c, RAIL_REFTAB + 0x44, RAIL_ENTRIES);
+        let entry = if seed % 7 == 6 {
+            0
+        } else {
+            ((RAIL_PART >> 2) << 8) | (r.next_u32() & 0xff)
+        };
+        put32(c, RAIL_ENTRIES + 4 * index, entry);
+        put32(c, RAIL_THIS + RAIL_TABLE + 4 * idx, (index << 8) | sel);
+        let count: u32 = match seed % 13 {
+            0 => 0xffff_fffe,
+            1 => 0,
+            k => 1 + k % 4,
+        };
+        put32(c, RAIL_PART + RAIL_PART_COUNT, count);
+        put32(c, RAIL_PART + RAIL_PART_FIRST, RAIL_NODES);
+        for k in 0..4u32 {
+            let node = RAIL_NODES + 0x100 * k;
+            fill(c, r, node, 0x88 / 4);
+            let next = if k < 3 {
+                RAIL_NODES + 0x100 * (k + 1)
+            } else {
+                RAIL_NODES
+            };
+            put32(c, node + RAIL_NODE_NEXT, next);
+            for ax in 0..3u32 {
+                let sign = if (seed >> (ax + k)) & 1 == 0 {
+                    1.0f32
+                } else {
+                    -1.0
+                };
+                let centre = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
+                let half = 0.5 + f32::from_bits(r.f32(span * 0.1)).abs();
+                put32(c, node + 0x6c + 4 * ax, (centre - half).to_bits());
+                put32(c, node + 0x78 + 4 * ax, (centre + half).to_bits());
+            }
+        }
+        // The null part reads address 0x20 / 0x24.
+        put32(c, 0x20, 0);
+        put32(c, 0x24, 0);
+        // The spatial cell: the counter and eight roots (tables empty or with one live word).
+        put32(c, RAIL_CELL + 0xa0, r.next_u32());
+        for root in 0..8u32 {
+            let at = RAIL_CELL
+                + if root & 1 != 0 { 0x50 } else { 0 }
+                + if root & 2 != 0 { 0x28 } else { 0 }
+                + if root & 4 != 0 { 0x14 } else { 0 };
+            let table = RAIL_OCTS + 0x100 * root;
+            put32(c, at + 0x10, table);
+            for w in 0..12u32 {
+                put32(c, table + 4 * w, 0);
+            }
+            if (seed + root) % 3 == 0 {
+                put32(c, table + 4 * ((seed + root) % 11), 0x1234_5678);
+            }
+        }
+        c.g[A0][0] = high_bits(r, seed) | RAIL_THIS as u64;
+        c.g[A1][0] = high_bits(r, seed / 3) | idx as u64;
+    }
+
+    pair_void!(
+        old_disable_rail,
+        new_disable_rail,
+        ssx3_ee::s11::f_00358780__generated,
+        a_rail_man_disable_rail
+    );
+
+    #[test]
+    fn rail_man_disable_rail_boundary() {
+        fakes::boundary(old_disable_rail, new_disable_rail, 156, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_8780);
+            rail_fixture(c, &mut r, seed);
         });
     }
 }

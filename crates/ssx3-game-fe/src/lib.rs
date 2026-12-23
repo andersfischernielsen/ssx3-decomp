@@ -85,6 +85,12 @@ pub mod festatestore;
 pub mod festatetransition;
 pub mod festatetrophyroom;
 pub mod hud_elements;
+pub mod hud_render;
+pub mod hud_render_after;
+pub mod hud_render_combos;
+pub mod hud_render_meters;
+pub mod hud_render_misc;
+pub mod hud_render_sprites;
 pub mod input_contract_support;
 pub mod input_tree_support;
 pub mod input_visitor_support;
@@ -200,6 +206,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         festatetransition::TYPED,
         festatetrophyroom::TYPED,
         hud_elements::TYPED,
+        hud_render::TYPED,
         input_contract_support::TYPED,
         input_tree_support::TYPED,
         input_visitor_support::TYPED,

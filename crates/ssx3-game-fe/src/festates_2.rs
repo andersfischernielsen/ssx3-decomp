@@ -7,22 +7,30 @@
 //!
 //! The HUD state object keeps its address and layout while register-level code still reads it:
 //! every field is read and written through the named offsets of `mod hud`. Everything else is
-//! Rust: loop counters, switches, float temporaries (PS2 floats through `FpuF32`). The vectors,
-//! sizes and colours that the legacy HUD helpers (`HUD_GetElem*`, `HUD_AlignElemPos`,
-//! `HUD_DrawSprite`) fill or read live in a few words of scratch below the stack pointer for
-//! the duration of one draw function (`with_stack`), never in a frame of this unit. Cycle
-//! charges and saved-register spills are absent. Calls into code that is still register-level
-//! go through [`call`] by address with every argument register the old body set up that the
-//! callee takes (a0..a3, then t0..t3); the lanes past the last argument are left to the
-//! dropped-argument audit.
+//! Rust: loop counters, switches, float temporaries (PS2 floats through `FpuF32`). The three
+//! draw helpers get their element vectors as owned values from the `hud_elements` cores
+//! (`elem_position_value`, `elem_size_value`, `elem_scale_value`, `elem_colour_value`,
+//! `align_elem_position_value`) and format their texts with the owned `sprintf`
+//! (`sprintf_guest_format`); no stack out-vector is written by a register-level callee and read
+//! back. Only finished vectors and texts are lent, for one call each, to `HUD_DrawSprite` and
+//! the font draws (`with_stack`). Cycle charges and saved-register spills are absent. Calls into
+//! code that is still register-level go through [`call`] by address with every argument register
+//! the old body set up that the callee takes (a0..a3, then t0..t3); the lanes past the last
+//! argument are left to the dropped-argument audit.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::hud_elements::{
+    align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
+    elem_size_value,
+};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 /// A call into register-level code that can unwind.
 pub type Res<T> = Result<T, Unwound>;
@@ -157,11 +165,6 @@ pub const BE_TOTAL_COLLECTIBLES: u32 = 0x0015_3350;
 pub const BE_IS_MISSION_COMPLETE: u32 = 0x0015_3d78;
 pub const BE_FIND_MISSION: u32 = 0x0015_4240;
 pub const SECTION_IS_EVENT_READY: u32 = 0x0022_d390;
-pub const HUD_GET_ELEM_COLOR: u32 = 0x001e_91a8;
-pub const HUD_GET_ELEM_POS: u32 = 0x001e_91f8;
-pub const HUD_GET_ELEM_SIZE: u32 = 0x001e_9220;
-pub const HUD_GET_ELEM_SCALE: u32 = 0x001e_9290;
-pub const HUD_ALIGN_ELEM_POS: u32 = 0x001f_10f8;
 pub const HUD_DRAW_SPRITE: u32 = 0x001f_1190;
 pub const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
 pub const FONT_DRAW_TEXT_CENTERED: u32 = 0x0039_2908;
@@ -251,9 +254,12 @@ pub const GP_UI: i32 = -0x854;
 pub const UI_RENDER_STATE: u32 = 0xe84;
 pub const RENDER_LAYER_WORD: u32 = 0x8;
 pub const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 pub const GAME_PLAYERS: u32 = 0xc;
+#[cfg(test)]
 pub const GAME_SECTIONS: u32 = 0x78;
 pub const SECTION_EVENT: u32 = 0x1bc;
+#[cfg(test)]
 pub const PLAYERS_SLOTS: u32 = 0x28;
 /// The vtable pointer of a player's score object (`player + 0x6c0`), the slot at +0x38.
 pub const PLAYER_SCORE: u32 = 0x6c0;
@@ -467,10 +473,74 @@ fn draw_text_font_scale(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
     wrf(c, font, font_at::SCALE + 4, height);
 }
 
+/// A pair of floats a draw call takes by pointer: a finished value the typed code lends for the
+/// one call, or a pointer to guest memory that stays (a function-static pair).
+enum Pair {
+    Value([FpuF32; 2]),
+    Guest(u64),
+}
+
+/// `HUD_DrawSprite(hud, texture, pos, size, scale, colour)`: the finished vectors are lent to
+/// this one call (typed code fills them; the callee only reads).
+fn draw_sprite(
+    c: &mut Cpu,
+    this: u64,
+    texture: u64,
+    pos: Pair,
+    size: Pair,
+    scale: Pair,
+    colour: [FpuF32; 4],
+) -> Res<u64> {
+    fn lend(c: &mut Cpu, base: u64, slot: u32, pair: Pair) -> u64 {
+        match pair {
+            Pair::Value(v) => {
+                wrf(c, base, slot, v[0]);
+                wrf(c, base, slot + 4, v[1]);
+                sub(base, slot)
+            }
+            Pair::Guest(pointer) => pointer,
+        }
+    }
+    with_stack(c, 0x40, |c, buffer| {
+        let base = sx(buffer);
+        let pos = lend(c, base, 0, pos);
+        let size = lend(c, base, 8, size);
+        let scale = lend(c, base, 0x10, scale);
+        for (i, v) in colour.into_iter().enumerate() {
+            wrf(c, base, 0x20 + 4 * i as u32, v);
+        }
+        call(
+            c,
+            HUD_DRAW_SPRITE,
+            &[this, texture, pos, size, scale, sub(base, 0x20)],
+        )
+    })
+}
+
+/// A text the typed code formatted, lent to one draw call as a NUL-terminated guest string.
+fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T>) -> Res<T> {
+    with_stack(c, (text.len() as u32 + 16) & !15, |c, buffer| {
+        for (i, &byte) in text.iter().enumerate() {
+            c.bus.write8(buffer + i as u32, byte);
+        }
+        c.bus.write8(buffer + text.len() as u32, 0);
+        f(c, sx(buffer))
+    })
+}
+
+/// Four colour floats at a guest constant.
+fn colour_at(c: &mut Cpu, address: u32) -> [FpuF32; 4] {
+    [0, 4, 8, 12].map(|i| FpuF32(c.lwu(address.wrapping_add(i)) as u32))
+}
+
 /// `cOVStateHUD1P_DrawRaceTime(this, elems, rider, x, flag)` (0x21f660): the plate sprite of the
 /// race clock; without `flag` also the clock text (`h:mm:ss` from the player's time, or the
 /// score plus the rider's base score in the other game modes), centred on the plate. Returns the
 /// last `v0` (the sprite call's with `flag`, the font pointer without).
+///
+/// The element's position, size, scale and colour and the aligned place are owned values
+/// (`hud_elements` cores); the text is formatted natively. Only the sprite vectors and the text
+/// are lent to their one draw call each.
 pub fn hud1p_draw_race_time(
     c: &mut Cpu,
     this: u64,
@@ -482,9 +552,14 @@ pub fn hud1p_draw_race_time(
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
     let slot = rd(c, rider, 0);
-    let players = rd(c, game, GAME_PLAYERS);
-    let entry = sx((players as u32).wrapping_add((slot as u32) << 2));
-    let player = rd(c, entry, PLAYERS_SLOTS);
+    let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
+    let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
+    // A slot past the six-entry rider table is a state the game never reaches: halt.
+    let Some(&player) = riders.get(slot as u32 as usize) else {
+        c.fatal(0x0021_f660, "player slot past the AI rider table");
+        return Ok(0);
+    };
+    let player = sx(player);
     let mut texture = rd(c, this, hud::TEX_TIME);
     let mut element = TIME_ELEM;
     if flag != 0 {
@@ -492,109 +567,80 @@ pub fn hud1p_draw_race_time(
         element = TIME_ELEM_ALT;
     }
     let elem = sx(((element as u32).wrapping_mul(hud_elem::STRIDE)).wrapping_add(elems as u32));
-    with_stack(c, 0xa0, |c, base| {
-        let sb = sx(base);
-        // The unit scale at +0, the clock text's position/size/scale/colour scratch behind it.
-        wrf(c, sb, 4, ONE);
-        wrf(c, sb, 0, ONE);
-        call(c, HUD_GET_ELEM_POS, &[elem, sub(sb, 0x20)])?;
-        call(c, HUD_GET_ELEM_SIZE, &[elem, sub(sb, 0x30), texture])?;
-        call(c, HUD_GET_ELEM_SCALE, &[elem, sub(sb, 0x40)])?;
-        let width = rdf(c, sb, 0x30) * rdf(c, sb, 0x40);
-        let height = rdf(c, sb, 0x34) * rdf(c, sb, 0x44);
-        wrf(c, sb, 0x30, width);
-        wrf(c, sb, 0x34, height);
-        let align_h = c.lb(at(elem, hud_elem::ALIGN_H));
-        let align_v = c.lb(at(elem, hud_elem::ALIGN_V));
-        call(
+    let element = elem as u32;
+    // The plate: the element's size times its scale, aligned from its position.
+    let position = elem_position_value(c, element);
+    let size = elem_size_value(c, element, texture as u32);
+    let scale = elem_scale_value(c, element);
+    let size = [size[0] * scale[0], size[1] * scale[1]];
+    let align_h = c.lb(at(elem, hud_elem::ALIGN_H));
+    let align_v = c.lb(at(elem, hud_elem::ALIGN_V));
+    let place =
+        align_elem_position_value(c, position, size, [ONE, ONE], this, x, align_h, align_v)?;
+    let colour = elem_colour_value(c, element);
+    let layer = c.lb(at(elem, hud_elem::LAYER));
+    set_draw_layer(c, layer);
+    let sprite = draw_sprite(
+        c,
+        this,
+        texture,
+        Pair::Value(place),
+        Pair::Value(size),
+        Pair::Value([ONE, ONE]),
+        colour,
+    )?;
+    if flag != 0 {
+        return Ok(sprite);
+    }
+    let instance = call(c, BE_GET, &[])?;
+    call(c, BE_INTERFACE, &[instance, 0])?;
+    let table = rd(c, player, PLAYER_SCORE);
+    let mode = c.lb(GAME_MODE);
+    let delta = c.lh(at(table, SCORE_SLOT));
+    let method = c.lw(at(table, SCORE_SLOT + 4)) as u32;
+    let receiver = sx(at(player, PLAYER_SCORE).wrapping_add(delta as u32));
+    let index = call(c, method, &[receiver])?;
+    let value_at = sx(((index as u32) << 2).wrapping_add(TIME_TABLE));
+    let value = rd(c, value_at, 0);
+    let text = if mode == 0 || mode == 5 {
+        // The clock: the table's ticks times the tick length, as h:mm:ss.
+        let ticks = FpuF32::from_i32(value as u32 as i32) * gp_float(c, -0x5344);
+        let total = ticks.to_i32();
+        let hours = total / 3600;
+        let rest = total % 3600;
+        sprintf_guest_format(
             c,
-            HUD_ALIGN_ELEM_POS,
+            FMT_CLOCK,
             &[
-                this,
-                sub(sb, 0x10),
-                sub(sb, 0x20),
-                sub(sb, 0x30),
-                sb,
-                align_h,
-                align_v,
-                x,
+                Arg::Int(sx(hours as u32)),
+                Arg::Int(sx((rest / 60) as u32)),
+                Arg::Int(sx((rest % 60) as u32)),
             ],
-        )?;
-        call(c, HUD_GET_ELEM_COLOR, &[elem, sub(sb, 0x50)])?;
-        let layer = c.lb(at(elem, hud_elem::LAYER));
-        set_draw_layer(c, layer);
-        let sprite = call(
-            c,
-            HUD_DRAW_SPRITE,
-            &[
-                this,
-                texture,
-                sub(sb, 0x10),
-                sub(sb, 0x30),
-                sb,
-                sub(sb, 0x50),
-            ],
-        )?;
-        if flag != 0 {
-            return Ok(sprite);
-        }
-        let instance = call(c, BE_GET, &[])?;
-        call(c, BE_INTERFACE, &[instance, 0])?;
-        let table = rd(c, player, PLAYER_SCORE);
-        let mode = c.lb(GAME_MODE);
-        let delta = c.lh(at(table, SCORE_SLOT));
-        let method = c.lw(at(table, SCORE_SLOT + 4)) as u32;
-        let receiver = sx(at(player, PLAYER_SCORE).wrapping_add(delta as u32));
-        let index = call(c, method, &[receiver])?;
-        let value_at = sx(((index as u32) << 2).wrapping_add(TIME_TABLE));
-        let value = rd(c, value_at, 0);
-        let text = sub(sb, 0x60);
-        if mode == 0 || mode == 5 {
-            // The clock: the table's ticks times the tick length, as h:mm:ss.
-            let ticks = FpuF32::from_i32(value as u32 as i32) * gp_float(c, -0x5344);
-            let total = ticks.to_i32();
-            let hours = total / 3600;
-            let rest = total % 3600;
-            call(
-                c,
-                SPRINTF,
-                &[
-                    text,
-                    sx(FMT_CLOCK),
-                    sx(hours as u32),
-                    sx((rest / 60) as u32),
-                    sx((rest % 60) as u32),
-                ],
-            )?;
-        } else {
-            let base_score = rd(c, rider, RIDER_BASE_SCORE);
-            let score = sx((value as u32).wrapping_add(base_score as u32));
-            call(c, SPRINTF, &[text, sx(FMT_INT), score])?;
-        }
-        // The text sits at the plate's middle, one plate height down, in the clock colour.
-        let middle = rdf(c, sb, 0x10) + rdf(c, sb, 0x30) * HALF;
-        let below = rdf(c, sb, 0x14) + rdf(c, sb, 0x34);
-        let text_scale = gp_float(c, -0x5340);
-        let scale_y = rdf(c, sb, 0x44) * text_scale;
-        let scale_x = rdf(c, sb, 0x40) * text_scale;
-        wrf(c, sb, 0x10, middle);
-        wrf(c, sb, 0x14, below);
-        wrf(c, sb, 0x44, scale_y);
-        wrf(c, sb, 0x40, scale_x);
-        let font = rd(c, this, hud::FONT);
-        draw_text_font_scale(c, font, scale_x, scale_y);
-        let font = rd(c, this, hud::FONT);
-        copy_words(c, COLOR_TIME_TEXT, at(font, font_at::COLOR), 4);
-        let font = rd(c, this, hud::FONT);
-        c.f[12] = middle.0;
-        c.f[13] = below.0;
-        call(c, FONT_DRAW_TEXT_CENTERED, &[font, text])?;
-        let font = rd(c, this, hud::FONT);
-        let unit_x = rdf(c, sb, 0);
-        let unit_y = rdf(c, sb, 4);
-        draw_text_font_scale(c, font, unit_x, unit_y);
-        Ok(font)
-    })
+        )
+    } else {
+        let base_score = rd(c, rider, RIDER_BASE_SCORE);
+        let score = sx((value as u32).wrapping_add(base_score as u32));
+        sprintf_guest_format(c, FMT_INT, &[Arg::Int(score)])
+    };
+    // The text sits at the plate's middle, one plate height down, in the clock colour.
+    let middle = place[0] + size[0] * HALF;
+    let below = place[1] + size[1];
+    let text_scale = gp_float(c, -0x5340);
+    let scale_y = scale[1] * text_scale;
+    let scale_x = scale[0] * text_scale;
+    let font = rd(c, this, hud::FONT);
+    draw_text_font_scale(c, font, scale_x, scale_y);
+    let font = rd(c, this, hud::FONT);
+    copy_words(c, COLOR_TIME_TEXT, at(font, font_at::COLOR), 4);
+    let font = rd(c, this, hud::FONT);
+    c.f[12] = middle.0;
+    c.f[13] = below.0;
+    lend_text(c, &text, |c, text| {
+        call(c, FONT_DRAW_TEXT_CENTERED, &[font, text])
+    })?;
+    let font = rd(c, this, hud::FONT);
+    draw_text_font_scale(c, font, ONE, ONE);
+    Ok(font)
 }
 
 /// `cOVStateHUD1P_DrawCollectedCount(anim, this, elems, rider, x)` (0x21f9b0): when the
@@ -602,6 +648,8 @@ pub fn hud1p_draw_race_time(
 /// `gp - 0x533c` threshold, scaled through the shake table, and takes its colour from the
 /// element once `anim` is above it) and its `n/total` text. Returns the last `v0` (0 when the
 /// event is not ready, else the font pointer).
+///
+/// Owned values as in [`hud1p_draw_race_time`]; the text is formatted natively.
 pub fn hud1p_draw_collected_count(
     c: &mut Cpu,
     anim: FpuF32,
@@ -612,116 +660,88 @@ pub fn hud1p_draw_collected_count(
 ) -> Res<u64> {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
-    let section = rd(c, game, GAME_SECTIONS);
+    let section = sx(c.read_object::<GameModule, _>(game as u32, |g| g.section_man));
     let event = rd(c, section, SECTION_EVENT);
     let ready = call(c, SECTION_IS_EVENT_READY, &[section, event])?;
     if ready == 0 {
         return Ok(ready);
     }
     let threshold = gp_float(c, -0x533c);
-    with_stack(c, 0xa0, |c, base| {
-        let sb = sx(base);
-        wrf(c, sb, 0, ONE);
-        wrf(c, sb, 4, ONE);
-        let instance = call(c, BE_GET, &[])?;
-        let iface = call(c, BE_INTERFACE, &[instance, 0xa])?;
-        // The pop-in: a shaken scale while the animation runs, then 1.
-        let mut scale = ONE;
-        if anim.lt(threshold) {
-            let t = anim * gp_float(c, -0x5338);
-            let a = t * gp_float(c, -0x5334);
-            let b = t * t;
-            let a = a * gp_float(c, -0x5330);
-            let falloff = ONE - b;
-            let index = (a.to_i32() as u32) & 0x1ff;
-            let shake = FpuF32(c.lwu(POP_TABLE.wrapping_add(index << 2)) as u32);
-            scale = shake * gp_float(c, -0x532c) * falloff + ONE;
-        }
-        let elem = sub(elems, COLLECTED_ELEM);
-        call(c, HUD_GET_ELEM_POS, &[elem, sub(sb, 0x20)])?;
-        let texture = rd(c, this, hud::TEX_COLLECTED);
-        call(c, HUD_GET_ELEM_SIZE, &[elem, sub(sb, 0x30), texture])?;
-        call(c, HUD_GET_ELEM_SCALE, &[elem, sub(sb, 0x40)])?;
-        let width = rdf(c, sb, 0x30) * scale;
-        let height = rdf(c, sb, 0x34) * scale;
-        let scale_x = rdf(c, sb, 0x40) * scale;
-        let scale_y = rdf(c, sb, 0x44) * scale;
-        let align_h = c.lb(at(elems, COLLECTED_ALIGN_H));
-        let align_v = c.lb(at(elems, COLLECTED_ALIGN_V));
-        wrf(c, sb, 0x30, width);
-        wrf(c, sb, 0x34, height);
-        wrf(c, sb, 0x40, scale_x);
-        wrf(c, sb, 0x44, scale_y);
-        call(
-            c,
-            HUD_ALIGN_ELEM_POS,
-            &[
-                this,
-                sub(sb, 0x10),
-                sub(sb, 0x20),
-                sub(sb, 0x30),
-                sb,
-                align_h,
-                align_v,
-                x,
-            ],
-        )?;
-        let layer = c.lb(at(elems, COLLECTED_LAYER));
-        set_draw_layer(c, layer);
-        for lane in [0x5c, 0x50, 0x54, 0x58] {
-            wrf(c, sb, lane, ONE);
-        }
-        let texture = rd(c, this, hud::TEX_COLLECTED);
-        call(
-            c,
-            HUD_DRAW_SPRITE,
-            &[
-                this,
-                texture,
-                sub(sb, 0x10),
-                sub(sb, 0x30),
-                sb,
-                sub(sb, 0x50),
-            ],
-        )?;
-        // The text: right of the plate, vertically centred on it.
-        let next_x = rdf(c, sb, 0x10) + rdf(c, sb, 0x30);
-        let font = rd(c, this, hud::FONT);
-        let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
-        wrf(c, sb, 0x10, next_x);
-        let text_height = line_height * rdf(c, font, font_at::BASE_SCALE + 4) * rdf(c, sb, 0x44);
-        let centred = rdf(c, sb, 0x14) + (rdf(c, sb, 0x34) - text_height) * HALF;
-        wrf(c, sb, 0x14, centred);
-        if threshold.lt(anim) {
-            call(c, HUD_GET_ELEM_COLOR, &[elem, sub(sb, 0x50)])?;
-        } else {
-            copy_words(c, COLOR_COLLECTED_DIM, at(sb, 0x50), 4);
-        }
-        let font = rd(c, this, hud::FONT);
-        let (scale_x, scale_y) = (rdf(c, sb, 0x40), rdf(c, sb, 0x44));
-        draw_text_font_scale(c, font, scale_x, scale_y);
-        let font = rd(c, this, hud::FONT);
-        copy_words(c, at(sb, 0x50), at(font, font_at::COLOR), 4);
-        let index = virtual_call(c, sub(rider, PLAYER_SCORE), 0, SCORE_SLOT)?;
-        let collected = call(c, BE_TRACK_COLLECTED_COUNT, &[iface, index, event])?;
-        let total = call(c, BE_TOTAL_COLLECTIBLES, &[iface, event])?;
-        let text = sub(sb, 0x60);
-        call(c, SPRINTF, &[text, sx(FMT_COUNT), collected, total])?;
-        let font = rd(c, this, hud::FONT);
-        c.f[12] = rdf(c, sb, 0x10).0;
-        c.f[13] = rdf(c, sb, 0x14).0;
-        call(c, FONT_DRAW_TEXT, &[font, text])?;
-        let font = rd(c, this, hud::FONT);
-        let (unit_x, unit_y) = (rdf(c, sb, 0), rdf(c, sb, 4));
-        draw_text_font_scale(c, font, unit_x, unit_y);
-        Ok(font)
-    })
+    let instance = call(c, BE_GET, &[])?;
+    let iface = call(c, BE_INTERFACE, &[instance, 0xa])?;
+    // The pop-in: a shaken scale while the animation runs, then 1.
+    let mut pop = ONE;
+    if anim.lt(threshold) {
+        let t = anim * gp_float(c, -0x5338);
+        let a = t * gp_float(c, -0x5334);
+        let b = t * t;
+        let a = a * gp_float(c, -0x5330);
+        let falloff = ONE - b;
+        let index = (a.to_i32() as u32) & 0x1ff;
+        let shake = FpuF32(c.lwu(POP_TABLE.wrapping_add(index << 2)) as u32);
+        pop = shake * gp_float(c, -0x532c) * falloff + ONE;
+    }
+    let elem = sub(elems, COLLECTED_ELEM);
+    let element = elem as u32;
+    let position = elem_position_value(c, element);
+    let texture = rd(c, this, hud::TEX_COLLECTED);
+    let size = elem_size_value(c, element, texture as u32);
+    let scale = elem_scale_value(c, element);
+    let size = [size[0] * pop, size[1] * pop];
+    let scale = [scale[0] * pop, scale[1] * pop];
+    let align_h = c.lb(at(elems, COLLECTED_ALIGN_H));
+    let align_v = c.lb(at(elems, COLLECTED_ALIGN_V));
+    let place =
+        align_elem_position_value(c, position, size, [ONE, ONE], this, x, align_h, align_v)?;
+    let layer = c.lb(at(elems, COLLECTED_LAYER));
+    set_draw_layer(c, layer);
+    let texture = rd(c, this, hud::TEX_COLLECTED);
+    draw_sprite(
+        c,
+        this,
+        texture,
+        Pair::Value(place),
+        Pair::Value(size),
+        Pair::Value([ONE, ONE]),
+        [ONE; 4],
+    )?;
+    // The text: right of the plate, vertically centred on it.
+    let next_x = place[0] + size[0];
+    let font = rd(c, this, hud::FONT);
+    let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
+    let text_height = line_height * rdf(c, font, font_at::BASE_SCALE + 4) * scale[1];
+    let centred = place[1] + (size[1] - text_height) * HALF;
+    let colour = if threshold.lt(anim) {
+        elem_colour_value(c, element)
+    } else {
+        colour_at(c, COLOR_COLLECTED_DIM)
+    };
+    let font = rd(c, this, hud::FONT);
+    draw_text_font_scale(c, font, scale[0], scale[1]);
+    let font = rd(c, this, hud::FONT);
+    for (i, v) in colour.into_iter().enumerate() {
+        wrf(c, font, font_at::COLOR + 4 * i as u32, v);
+    }
+    let index = virtual_call(c, sub(rider, PLAYER_SCORE), 0, SCORE_SLOT)?;
+    let collected = call(c, BE_TRACK_COLLECTED_COUNT, &[iface, index, event])?;
+    let total = call(c, BE_TOTAL_COLLECTIBLES, &[iface, event])?;
+    let text = sprintf_guest_format(c, FMT_COUNT, &[Arg::Int(collected), Arg::Int(total)]);
+    let font = rd(c, this, hud::FONT);
+    c.f[12] = next_x.0;
+    c.f[13] = centred.0;
+    lend_text(c, &text, |c, text| call(c, FONT_DRAW_TEXT, &[font, text]))?;
+    let font = rd(c, this, hud::FONT);
+    draw_text_font_scale(c, font, ONE, ONE);
+    Ok(font)
 }
 
 /// `cOVStateHUD1P_DrawMissionStatus(this, hud)` (0x21fd38): the mission plate and its icon
 /// (green when the mission is complete) and the mission number text on it. The function's three
 /// static float pairs (offset 6, 6; scale 1, 1; size 34, 34 at `gp + 0x2a40..`) are set on the
 /// first call. Returns the font pointer.
+///
+/// Owned values as in [`hud1p_draw_race_time`]; the static pairs stay in guest memory (their
+/// initialisation is observable) and the two sprite calls get pointers to them.
 pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u64> {
     // The function-local statics and their "initialised" words.
     if gp_word(c, GP_STATIC_SCALE_INIT) == 0 {
@@ -748,118 +768,96 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
             c.sw(address, u64::from(SIZE_DEFAULT.0));
         }
     }
-    with_stack(c, 0x60, |c, base| {
-        let sb = sx(base);
-        let size_x = gp_float(c, GP_STATIC_SIZE) * HALF;
-        let elem = sub(hud_data, MISSION_ELEM);
-        let size_y = gp_float(c, GP_STATIC_SIZE + 4) * HALF;
-        let offset_x = gp_float(c, GP_STATIC_OFFSET);
-        let offset_y = gp_float(c, GP_STATIC_OFFSET + 4);
-        let layer = c.lb(at(hud_data, MISSION_LAYER));
-        let text_x = offset_x + size_x;
-        let text_y = offset_y + size_y;
-        wrf(c, sb, 0x10, size_x);
-        wrf(c, sb, 0x14, size_y);
-        wrf(c, sb, 0, text_x);
-        wrf(c, sb, 4, text_y);
-        let unit = sx(gp_addr(c, GP_STATIC_SCALE));
-        call(c, HUD_GET_ELEM_POS, &[elem, sub(sb, 0x30)])?;
-        let texture = rd(c, this, hud::TEX_MISSION);
-        call(c, HUD_GET_ELEM_SIZE, &[elem, sub(sb, 0x40), texture])?;
-        let align_h = c.lb(at(hud_data, MISSION_ALIGN_H));
-        let align_v = c.lb(at(hud_data, MISSION_ALIGN_V));
-        call(
-            c,
-            HUD_ALIGN_ELEM_POS,
-            &[
-                this,
-                sub(sb, 0x10),
-                sub(sb, 0x30),
-                sub(sb, 0x40),
-                unit,
-                align_h,
-                align_v,
-                0,
-            ],
-        )?;
-        call(c, HUD_GET_ELEM_COLOR, &[elem, sub(sb, 0x20)])?;
-        set_draw_layer(c, layer);
-        let texture = rd(c, this, hud::TEX_MISSION);
-        call(
-            c,
-            HUD_DRAW_SPRITE,
-            &[
-                this,
-                texture,
-                sub(sb, 0x10),
-                sub(sb, 0x40),
-                unit,
-                sub(sb, 0x20),
-            ],
-        )?;
-        let instance = call(c, BE_GET, &[])?;
-        let iface = call(c, BE_INTERFACE, &[instance, 0xa])?;
-        let mission = rd(c, this, hud::MISSION);
-        let complete = call(c, BE_IS_MISSION_COMPLETE, &[iface, mission])?;
-        let colour = if complete != 0 {
+    let size_x = gp_float(c, GP_STATIC_SIZE) * HALF;
+    let elem = sub(hud_data, MISSION_ELEM);
+    let size_y = gp_float(c, GP_STATIC_SIZE + 4) * HALF;
+    let offset_x = gp_float(c, GP_STATIC_OFFSET);
+    let offset_y = gp_float(c, GP_STATIC_OFFSET + 4);
+    let layer = c.lb(at(hud_data, MISSION_LAYER));
+    let text_x = offset_x + size_x;
+    let text_y = offset_y + size_y;
+    let unit = sx(gp_addr(c, GP_STATIC_SCALE));
+    let element = elem as u32;
+    let position = elem_position_value(c, element);
+    let texture = rd(c, this, hud::TEX_MISSION);
+    let size = elem_size_value(c, element, texture as u32);
+    let align_h = c.lb(at(hud_data, MISSION_ALIGN_H));
+    let align_v = c.lb(at(hud_data, MISSION_ALIGN_V));
+    let scale = [
+        gp_float(c, GP_STATIC_SCALE),
+        gp_float(c, GP_STATIC_SCALE + 4),
+    ];
+    let place = align_elem_position_value(c, position, size, scale, this, 0, align_h, align_v)?;
+    let colour = elem_colour_value(c, element);
+    set_draw_layer(c, layer);
+    let texture = rd(c, this, hud::TEX_MISSION);
+    draw_sprite(
+        c,
+        this,
+        texture,
+        Pair::Value(place),
+        Pair::Value(size),
+        Pair::Guest(unit),
+        colour,
+    )?;
+    let instance = call(c, BE_GET, &[])?;
+    let iface = call(c, BE_INTERFACE, &[instance, 0xa])?;
+    let mission = rd(c, this, hud::MISSION);
+    let complete = call(c, BE_IS_MISSION_COMPLETE, &[iface, mission])?;
+    let colour = colour_at(
+        c,
+        if complete != 0 {
             COLOR_MISSION_DONE
         } else {
             COLOR_MISSION_OPEN
-        };
-        copy_words(c, colour, at(sb, 0x20), 4);
-        // The check-mark icon: just above and left of the plate by the offset pair.
-        let left = rdf(c, sb, 0x10);
-        let icon_x = left + gp_float(c, GP_STATIC_OFFSET);
-        let icon_y = left + gp_float(c, GP_STATIC_OFFSET + 4);
-        let layer = sx((layer as u32).wrapping_add(1));
-        wrf(c, sb, 0x50, icon_x);
-        wrf(c, sb, 0x54, icon_y);
-        set_draw_layer(c, layer);
-        let icon = rd(c, this, hud::TEX_MISSION_ICON);
-        call(
-            c,
-            HUD_DRAW_SPRITE,
-            &[
-                this,
-                icon,
-                sub(sb, 0x50),
-                sx(gp_addr(c, GP_STATIC_SIZE)),
-                unit,
-                sub(sb, 0x20),
-            ],
-        )?;
-        // The mission number, centred on the plate in the mission text colour.
-        let font = rd(c, this, hud::FONT);
-        let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
-        let text_height =
-            line_height * rdf(c, font, font_at::BASE_SCALE + 4) * gp_float(c, -0x5328);
-        let mission = rd(c, this, hud::MISSION);
-        let number = call(c, BE_FIND_MISSION, &[iface, mission])?;
-        let font = rd(c, this, hud::FONT);
-        copy_words(c, COLOR_MISSION_TEXT, at(font, font_at::COLOR), 4);
-        let layer = sx((layer as u32).wrapping_add(2));
-        let label = sx((number as u32).wrapping_add(1));
-        let font = rd(c, this, hud::FONT);
-        let label_scale = gp_float(c, -0x5324);
-        draw_text_font_scale(c, font, label_scale, label_scale);
-        set_draw_layer(c, layer);
-        let centre_x = rdf(c, sb, 0x10) + rdf(c, sb, 0);
-        let centre_y = rdf(c, sb, 0x14) + rdf(c, sb, 4);
-        let font = rd(c, this, hud::FONT);
-        c.f[12] = centre_x.0;
-        c.f[13] = (centre_y - text_height).0;
-        call(
-            c,
-            FONT_DRAW_TEXT_CENTERED_VARARGS,
-            &[font, sx(FMT_INT), label],
-        )?;
-        let font = rd(c, this, hud::FONT);
-        let width = rdf(c, font, font_at::BASE_SCALE);
-        let height = rdf(c, font, font_at::BASE_SCALE + 4);
-        wrf(c, font, font_at::SCALE, width);
-        wrf(c, font, font_at::SCALE + 4, height);
-        Ok(font)
-    })
+        },
+    );
+    // The check-mark icon: just above and left of the plate by the offset pair.
+    let left = place[0];
+    let icon_x = left + gp_float(c, GP_STATIC_OFFSET);
+    let icon_y = left + gp_float(c, GP_STATIC_OFFSET + 4);
+    let layer = sx((layer as u32).wrapping_add(1));
+    set_draw_layer(c, layer);
+    let icon = rd(c, this, hud::TEX_MISSION_ICON);
+    draw_sprite(
+        c,
+        this,
+        icon,
+        Pair::Value([icon_x, icon_y]),
+        Pair::Guest(sx(gp_addr(c, GP_STATIC_SIZE))),
+        Pair::Guest(unit),
+        colour,
+    )?;
+    // The mission number, centred on the plate in the mission text colour.
+    let font = rd(c, this, hud::FONT);
+    let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
+    let text_height = line_height * rdf(c, font, font_at::BASE_SCALE + 4) * gp_float(c, -0x5328);
+    let mission = rd(c, this, hud::MISSION);
+    let number = call(c, BE_FIND_MISSION, &[iface, mission])?;
+    let font = rd(c, this, hud::FONT);
+    copy_words(c, COLOR_MISSION_TEXT, at(font, font_at::COLOR), 4);
+    let layer = sx((layer as u32).wrapping_add(2));
+    let label = sx((number as u32).wrapping_add(1));
+    let font = rd(c, this, hud::FONT);
+    let label_scale = gp_float(c, -0x5324);
+    draw_text_font_scale(c, font, label_scale, label_scale);
+    set_draw_layer(c, layer);
+    let centre_x = place[0] + text_x;
+    let centre_y = place[1] + text_y;
+    let font = rd(c, this, hud::FONT);
+    c.f[12] = centre_x.0;
+    c.f[13] = (centre_y - text_height).0;
+    call(
+        c,
+        FONT_DRAW_TEXT_CENTERED_VARARGS,
+        &[font, sx(FMT_INT), label],
+    )?;
+    let font = rd(c, this, hud::FONT);
+    let width = rdf(c, font, font_at::BASE_SCALE);
+    let height = rdf(c, font, font_at::BASE_SCALE + 4);
+    wrf(c, font, font_at::SCALE, width);
+    wrf(c, font, font_at::SCALE + 4, height);
+    Ok(font)
 }
 
 /// The function-static words of `DrawMissionStatus` and the pairs they guard (gp-relative).
@@ -958,18 +956,8 @@ pub fn hud1p_draw_mission_status_a(c: &mut Cpu) {
     }
 }
 
-/// This unit's replacements: none yet. The orchestrator installs a candidate only after its
-/// boundary test, its argument audit and the runtime gate pass.
+/// This unit's replacements.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
-    (0x001e_9a30, hud1p_ctor_a, "cOVStateHUD1P_ctor"),
-    (0x001e_c1f0, hud1p_handle_event_a, "cOVStateHUD1P_v24"),
-    (0x0021_cba0, hud1p_ctor_2_a, "cOVStateHUD1P_ctor_2"),
-    (0x0021_cc40, hud1p_dtor_a, "cOVStateHUD1P_dtor"),
-];
-
-/// Authored adapters, installed by tests only (address, adapter, name).
-#[cfg(test)]
-pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
     (0x001e_9a30, hud1p_ctor_a, "cOVStateHUD1P_ctor"),
     (0x001e_c1f0, hud1p_handle_event_a, "cOVStateHUD1P_v24"),
     (0x0021_cba0, hud1p_ctor_2_a, "cOVStateHUD1P_ctor_2"),
@@ -998,8 +986,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 // HUD state object, two fonts, the HUD data table, the rider, the application/game/players/
 // section chain, the interfaces, the score object's vtable, song titles, the render state, the
 // player objects and the journal of what the fakes saw); gate word 0x0144f000, magic 0x4e313702.
-// The fakes write deterministic floats through the out-pointers of the `HUD_GetElem*` /
-// `HUD_AlignElemPos` helpers and journal what `HUD_AlignElemPos`, `HUD_DrawSprite` and the font
+// The fakes journal what the alignment helpers, `HUD_DrawSprite` and the font
 // draws read through their pointer arguments (vectors, scales, colours, the formatted text, the
 // font's scale and colour, the render state's layer word) at call time, so the scratch the
 // typed side lends is compared with the old frame's contents, not just the pointer values.
@@ -1043,6 +1030,10 @@ mod tests {
     const PLAYER_OBJ: u32 = AREA + 0x6400; // four players of 0x800 bytes
     const JOURNAL: u32 = AREA + 0xa000; // 0x100 bytes per fake call
     const MAX_CALLS: u32 = 40;
+    /// The alignment helpers `HUD_AlignElemPos` calls (faked on both sides; the typed side calls
+    /// them from `align_elem_position_value`).
+    const ALIGN_X: u32 = 0x0021_e750;
+    const ALIGN_Y: u32 = 0x0021_e7a8;
     /// The score object's virtual method (a fake target, answered by the `miss` hook).
     const VIRTUAL_SCORE: u32 = fakes::FAKE + 0x10;
 
@@ -1131,42 +1122,9 @@ mod tests {
     }
 
     /// What the fake of `target` writes through its pointers and journals of what it read.
-    fn record(c: &mut Cpu, target: u32, n: u32, h: u64, regs: [u64; 8]) {
-        let [_a0, a1, a2, a3, t0, t1, t2, t3] = regs;
+    fn record(c: &mut Cpu, target: u32, n: u32, _h: u64, regs: [u64; 8]) {
+        let [_a0, a1, a2, a3, t0, t1, _t2, _t3] = regs;
         match target {
-            HUD_GET_ELEM_POS | HUD_GET_ELEM_SIZE | HUD_GET_ELEM_SCALE => {
-                for k in 0..2 {
-                    c.bus.write32((a1 as u32) + 4 * k, nice(h, k));
-                }
-            }
-            HUD_GET_ELEM_COLOR => {
-                for k in 0..4 {
-                    c.bus.write32((a1 as u32) + 4 * k, nice(h, k));
-                }
-            }
-            HUD_ALIGN_ELEM_POS => {
-                for k in 0..2u32 {
-                    let pos = c.bus.read32((a2 as u32) + 4 * k);
-                    let size = c.bus.read32((a3 as u32) + 4 * k);
-                    let scale = c.bus.read32((t0 as u32) + 4 * k);
-                    let out_before = c.bus.read32((a1 as u32) + 4 * k);
-                    jw(c, n, k, pos);
-                    jw(c, n, 2 + k, size);
-                    jw(c, n, 4 + k, scale);
-                    jw(c, n, 14 + k, out_before);
-                }
-                jw(c, n, 6, marker(t0));
-                jw(c, n, 7, t1 as u32);
-                jw(c, n, 8, (t1 >> 32) as u32);
-                jw(c, n, 9, t2 as u32);
-                jw(c, n, 10, (t2 >> 32) as u32);
-                jw(c, n, 11, t3 as u32);
-                jw(c, n, 12, (t3 >> 32) as u32);
-                jw(c, n, 13, marker(a1));
-                for k in 0..2 {
-                    c.bus.write32((a1 as u32) + 4 * k, nice(h, k + 2));
-                }
-            }
             HUD_DRAW_SPRITE => {
                 for k in 0..2u32 {
                     let pos = c.bus.read32((a2 as u32) + 4 * k);
@@ -1184,6 +1142,12 @@ mod tests {
                 jw(c, n, 6, marker(t0));
                 jw(c, n, 11, layer);
                 jw(c, n, 12, marker(t1));
+            }
+            // The place numbers the owned alignment hands to the helper (`f12..f14`).
+            ALIGN_X | ALIGN_Y => {
+                for k in 0..3u32 {
+                    jw(c, n, k, c.f[12 + k as usize]);
+                }
             }
             FONT_DRAW_TEXT | FONT_DRAW_TEXT_CENTERED | FONT_DRAW_TEXT_CENTERED_VARARGS => {
                 let font = regs[0] as u32;
@@ -1206,21 +1170,8 @@ mod tests {
                     }
                 }
             }
-            SPRINTF => {
-                let text = match a1 as u32 {
-                    FMT_CLOCK => format!("{:x}|{:x}|{:x}", a2 as u32, a3 as u32, t0 as u32),
-                    FMT_INT => format!("{:x}", a2 as u32),
-                    FMT_COUNT => format!("{:x}/{:x}", a2 as u32, a3 as u32),
-                    _ => format!("?{:x}", a1 as u32),
-                };
-                put_text(c, a0_of(regs), &text);
-            }
             _ => {}
         }
-    }
-
-    fn a0_of(regs: [u64; 8]) -> u32 {
-        regs[0] as u32
     }
 
     fn answer(c: &mut Cpu, target: u32, h: u64, regs: [u64; 8]) -> u64 {
@@ -1284,6 +1235,10 @@ mod tests {
         }
         c.f[12] = fakes::mix(target as u64 ^ n as u64) as u32;
         c.f[13] = fakes::mix(target as u64 ^ n as u64 ^ 0x1234) as u32;
+        // The alignment helpers answer a coordinate in `f0`.
+        if target == ALIGN_X || target == ALIGN_Y {
+            c.f[0] = nice(h, 5);
+        }
         c.g[V0][0] = value;
         if n == c.bus.read32(UNWIND_AT) {
             c.pc = 0xdead_0000 | n << 4;
@@ -1300,6 +1255,17 @@ mod tests {
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                    }
+                    // The typed side calls the cores of the getters, `HUD_AlignElemPos` and the
+                    // owned `sprintf`: the old side folds the getters and `sprintf` and runs
+                    // `HUD_AlignElemPos` for real (its own entry is dropped by `map`; the two
+                    // helpers it calls are faked and compared).
+                    match $address {
+                        0x001e_91a8 | 0x001e_91f8 | 0x001e_9220 | 0x001e_9290 | SPRINTF => {
+                            return fakes::fold(c, $old);
+                        }
+                        0x001f_10f8 => return $old(c),
+                        _ => {}
                     }
                     fake(c, $address);
                 }
@@ -1461,6 +1427,18 @@ mod tests {
             ssx3_ee::s15::OVERRIDE_00417828,
             ssx3_ee::s15::f_00417828__generated,
             0x0041_7828,
+        ),
+        (
+            fake_0021e750,
+            ssx3_ee::s05::OVERRIDE_0021E750,
+            ssx3_ee::s05::f_0021e750__generated,
+            0x0021_e750,
+        ),
+        (
+            fake_0021e7a8,
+            ssx3_ee::s05::OVERRIDE_0021E7A8,
+            ssx3_ee::s05::f_0021e7a8__generated,
+            0x0021_e7a8,
         ),
     );
 
@@ -1741,8 +1719,25 @@ mod tests {
         args(c, seed, entry);
     }
 
+    /// The old body's `HUD_AlignElemPos` runs for real (its own entry is not compared; the two
+    /// alignment helpers it calls are).
+    fn map(_: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x001f_10f8 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
     fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry));
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| setup(c, seed, entry),
+            map,
+            &[],
+        );
     }
 
     macro_rules! boundary_test {
@@ -1773,11 +1768,15 @@ mod tests {
     //   and down from random words (signed 64-bit test), the song title (none, empty, text,
     //   noncanonical pointer) with equal/different/noncanonical hashes, both text slots;
     // - draw_race_time: flag 0/1/high-word, game mode 0/5 (clock) and the others (score), the
-    //   four player slots, noncanonical delta/index, unwinds at each of the 11 calls;
+    //   four player slots, noncanonical delta/index, unwinds at each call (the two alignment
+    //   helpers, the sprite, the audio interface, the score method, the text draw);
     // - draw_collected_count: event ready or not, `anim` below/at/above the threshold (pop-in and
-    //   colour paths), shake table indexes, unwinds at each of the 13 calls;
+    //   colour paths), shake table indexes, unwinds at each call;
     // - draw_mission_status: each of the three statics initialised or not, mission complete or
-    //   not, unwinds at each of the 14 calls.
+    //   not, unwinds at each call.
+    // The old side folds the element getters and `sprintf` (so the vectors and the text the
+    // typed side owns are compared through what the sprite and font draws read) and runs
+    // `HUD_AlignElemPos` for real over the faked alignment helpers.
     // All: fake answers keyed by call index and target; mutations behind the caller's back.
     boundary_test!(
         hud1p_ctor_boundary,

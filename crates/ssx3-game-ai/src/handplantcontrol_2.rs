@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -71,11 +72,10 @@ const UPDATE_BOARD_LEAN: u32 = 0x0011_fa10;
 
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
-/// `gp - 0x848`: the app's game object (`+0x84` the world, whose `+0x44` is the section table of
-/// 0xb0-byte records).
+/// `gp - 0x848`: the app's game object (`+0x84` the `GameModule`, whose `surf_prop_cache`
+/// (`+0x44`) is the section table of 0xb0-byte records).
 const GP_GAME: u32 = 0x848;
 const GAME_WORLD: u32 = 0x84;
-const WORLD_SECTIONS: u32 = 0x44;
 const SECTION_SIZE: u32 = 0xb0;
 /// A section record's word that is non-zero for a section the air steering leaves alone.
 const SECTION_BLOCKED: u32 = 0x44;
@@ -333,7 +333,7 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let predictor = rd32(c, rider + R_PREDICTOR);
     let world = rd32(c, game + GAME_WORLD);
     let section = rd32(c, predictor + PD_SECTION);
-    let sections = rd32(c, world + WORLD_SECTIONS);
+    let sections = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     // `lh` sign-extended: -1 means no flags.
     let flags = c.lh(predictor + PD_FLAGS) as u32;
     let boost = flags != u32::MAX && flags & 0x8 != 0;
@@ -606,6 +606,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
+    const WORLD_SECTIONS: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{put_vec, Rng, DATA, GAME_GP};

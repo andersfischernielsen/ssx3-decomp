@@ -34,6 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -393,9 +394,9 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
     let _ = gcall(c, MUSIC_PLAYER_RESUME, [self_.wrapping_add(S_MUSIC_HOLDER)])?;
     let _ = gcall(c, SSX_AUDIO_SYSTEM_RESET_MUSIC_STATE, [self_])?;
     let game_module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [self_])?;
-    let module2 = rd32(c, game_module.wrapping_add(0xc));
+    let module2 = c.read_object::<GameModule, _>(game_module as u32, |g| g.ai);
     let event_vtable = rd32(c, self_.wrapping_add(S_EVENT_VTABLE));
-    let game_value = rd32(c, module2.wrapping_add(0x8));
+    let game_value = c.read_object::<Ai, _>(module2, |a| a.tick) as u32;
     wr32(c, self_.wrapping_add(S_GAME_VALUE), game_value);
     let delta = c.lh(event_vtable.wrapping_add(0x8)) as u32;
     let event_fn = rd32(c, event_vtable.wrapping_add(0xc));

@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL, MODEL_SKEL_SCALED};
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -578,7 +579,7 @@ pub fn ps2_visual_effects_man_apply_world_painter(c: &mut Cpu, index: u64) -> R<
 
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let game = rd32(c, world.wrapping_add(0x84));
-        let st = rd32(c, game.wrapping_add(0x28));
+        let st = c.read_object::<GameModule, _>(game, |g| g.replay);
         let on = if rd32(c, st) == 1 {
             1u32
         } else {

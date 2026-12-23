@@ -3,13 +3,12 @@
 //! `HUD_DrawPanelSegment` / `HUD_DrawPositionPanel` pair.
 //!
 //! The vectors, sizes, colours and vertex arrays the old bodies kept in their stack frames are
-//! Rust values here. The register-level HUD getters (`HUD_GetElem*`, `Font_MeasureText*`,
-//! `HUD_AlignElemPos`) always write every lane of their out vector, so each call lends a few words
-//! of scratch below the stack pointer for that one call and the result is read straight back into
-//! Rust (`elem_pos`, `elem_scale`, `elem_color`, `measure`, `align`); a vector a later callee reads
-//! through a pointer (position, size, scale, colour, vertex array) is written into fresh scratch
-//! for that one call, the way the old frame held it. Nothing of the state lives in the guest
-//! stack across calls. Guest objects (the HUD state, the fonts, the element table, the render
+//! Rust values here. The HUD getters, the font measures and `HUD_AlignElemPos` are owned results
+//! (`hud_elements::elem_*_value` / `align_elem_position_value`, `text_draw::measure_text_value`,
+//! `text_layout::font_measure_text_w`): nothing a register-level callee wrote is read back from
+//! the stack. A vector a later callee reads through a pointer (position, size, scale, colour,
+//! vertex array, line text) is written by typed code into scratch lent to that one call, the way
+//! the old frame held it. Guest objects (the HUD state, the fonts, the element table, the render
 //! state) keep their layout and are read and written through named offsets at the old body's
 //! points. Calls into code that is still register-level go through [`call`] by address with every
 //! argument register the old body set, whole-register where the old body passed a register on
@@ -17,19 +16,23 @@
 //! with `lw`. Floats go through the PS2 float helpers (`FpuF32`; `VuF32` for the VU0 colour
 //! blend). Cycle charges, saved-register spills and the old frames are absent.
 //!
-//! `HUD_DrawRiderIndicator` (n43) takes the HUD getters as owned results (`hud_elements`:
-//! `elem_colour_value`, `elem_position_value`, `elem_size_value`, `elem_scale_value`,
-//! `align_elem_position_value`), so it lends no out-vector to them; the sprite and panel draws
-//! still get their input vectors lent for one call each.
+//! `HUD_DrawTextLerp(W)` and `HUD_DrawWrappedText(W)` also have rect-returning cores
+//! (`hud_draw_text_lerp_rect`, `hud_draw_wrapped_text_w_rect`, ...): the pointer-taking functions
+//! run the same body and store the rectangle through `out` at the points the old body did.
+//!
+//! The sprite and panel draws still get their input vectors lent for one call each.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::hud_elements;
 use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
+use crate::text_layout;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_render::text_draw::measure_text_value;
 
 /// A call into register-level code that can unwind.
 pub type Res<T> = Result<T, Unwound>;
@@ -216,93 +219,74 @@ pub const ONE_TWENTY_EIGHT: FpuF32 = FpuF32(0x4300_0000);
 pub const SIX_FORTY: FpuF32 = FpuF32(0x4420_0000);
 
 // ---------------------------------------------------------------------------------------------
-// Typed owners of the always-initialising register-level getters: one lent word group, one call,
-// read straight back.
+// The HUD getters, the measure and the alignment as owned results (no lent out-vectors).
 
-/// `HUD_GetElemPos(elem, out)`: the element's position.
-fn elem_pos(c: &mut Cpu, elem: u64) -> Res<[FpuF32; 2]> {
-    with_stack(c, 0x10, |c, buf| {
-        call(c, HUD_GET_ELEM_POS, &[elem, sx(buf)])?;
-        Ok([rdf(c, sx(buf), 0), rdf(c, sx(buf), 4)])
-    })
+/// `HUD_GetElemPos(elem)`: the element's position.
+fn elem_pos(c: &mut Cpu, elem: u64) -> [FpuF32; 2] {
+    hud_elements::elem_position_value(c, elem as u32)
 }
 
-/// `HUD_GetElemScale(elem, out)`: the element's scale.
-fn elem_scale(c: &mut Cpu, elem: u64) -> Res<[FpuF32; 2]> {
-    with_stack(c, 0x10, |c, buf| {
-        call(c, HUD_GET_ELEM_SCALE, &[elem, sx(buf)])?;
-        Ok([rdf(c, sx(buf), 0), rdf(c, sx(buf), 4)])
-    })
+/// `HUD_GetElemScale(elem)`: the element's scale.
+fn elem_scale(c: &mut Cpu, elem: u64) -> [FpuF32; 2] {
+    hud_elements::elem_scale_value(c, elem as u32)
 }
 
-/// `HUD_GetElemSize(elem, out, 0)`: the element's size with no texture to take it from.
-fn elem_size(c: &mut Cpu, elem: u64) -> Res<[FpuF32; 2]> {
-    with_stack(c, 0x10, |c, buf| {
-        call(c, HUD_GET_ELEM_SIZE, &[elem, sx(buf), 0])?;
-        Ok([rdf(c, sx(buf), 0), rdf(c, sx(buf), 4)])
-    })
+/// `HUD_GetElemSize(elem, 0)`: the element's size with no texture to take it from.
+fn elem_size(c: &mut Cpu, elem: u64) -> [FpuF32; 2] {
+    hud_elements::elem_size_value(c, elem as u32, 0)
 }
 
-/// `HUD_GetElemColor(elem, out)` (`rotated` is `HUD_GetElemColorRotated`): the element's RGBA.
-fn elem_color(c: &mut Cpu, target: u32, elem: u64) -> Res<[FpuF32; 4]> {
-    with_stack(c, 0x10, |c, buf| {
-        call(c, target, &[elem, sx(buf)])?;
-        Ok(read_colour(c, sx(buf)))
-    })
+/// `HUD_GetElemColor(elem)`: the element's RGBA.
+fn elem_color(c: &mut Cpu, elem: u64) -> [FpuF32; 4] {
+    hud_elements::elem_colour_value(c, elem as u32)
 }
 
-/// `Font_MeasureText(W)(font, text, out, 0)` with the font's effective scale in `f12`/`f13`: the
-/// four words of the measured rectangle (the callee always clears and fills all four).
-fn measure(c: &mut Cpu, target: u32, font: u64, text: u64, scale: [FpuF32; 2]) -> Res<[FpuF32; 4]> {
-    c.f[12] = scale[0].0;
-    c.f[13] = scale[1].0;
-    with_stack(c, 0x10, |c, buf| {
-        call(c, target, &[font, text, sx(buf), 0])?;
-        Ok(read_colour(c, sx(buf)))
-    })
+/// `HUD_GetElemColorRotated(elem)` (0x1e91d0): the channels rotated by one, `{ g, b, a, r }`.
+fn elem_color_rotated(c: &mut Cpu, elem: u64) -> [FpuF32; 4] {
+    let [r, g, b, a] = hud_elements::elem_colour_value(c, elem as u32);
+    [g, b, a, r]
 }
 
-/// `HUD_AlignElemPos(hud, out, pos, size, scale, h, v, x)`: the screen position of an element.
-/// The position and the size (and the unit-scale pair when `scale` is `None`: a guest pointer
-/// otherwise) are lent to this one call; the result is read back.
+/// `Font_MeasureText(W)(font, text, out, 0)` at the scale `scale`: the measured rectangle
+/// (`x0 y0 x1 y1`; `x1` is also the answer in `f0`).
+fn measure(c: &mut Cpu, wide: bool, font: u64, text: u64, scale: [FpuF32; 2]) -> [FpuF32; 4] {
+    if wide {
+        let r = text_layout::font_measure_text_w(
+            c,
+            font as u32,
+            text as u32,
+            false,
+            scale[0],
+            scale[1],
+        );
+        [r.x0, r.y0, r.x1, r.y1]
+    } else {
+        measure_text_value(c, font as u32, text as u32, false, scale).0
+    }
+}
+
+/// `HUD_AlignElemPos(hud, out, pos, size, scale, h, v, x)` with the scale at the guest pointer
+/// `scale`, read per axis at the point the old body's helper calls read it (the second axis after
+/// the first helper returned).
 #[allow(clippy::too_many_arguments)]
-fn align_scaled(
+fn align_guest_scale(
     c: &mut Cpu,
     hud: u64,
     pos: [FpuF32; 2],
     size: [FpuF32; 2],
-    scale: Option<u64>,
+    scale: u64,
     h: u64,
     v: u64,
     x: u64,
 ) -> Res<[FpuF32; 2]> {
-    with_stack(c, 0x40, |c, buf| {
-        let base = sx(buf);
-        wrf(c, base, 0, ONE);
-        wrf(c, base, 4, ONE);
-        wrf(c, base, 0x10, pos[0]);
-        wrf(c, base, 0x14, pos[1]);
-        wrf(c, base, 0x20, size[0]);
-        wrf(c, base, 0x24, size[1]);
-        call(
-            c,
-            HUD_ALIGN_ELEM_POS,
-            &[
-                hud,
-                sub(base, 0x30),
-                sub(base, 0x10),
-                sub(base, 0x20),
-                scale.unwrap_or(base),
-                h,
-                v,
-                x,
-            ],
-        )?;
-        Ok([rdf(c, base, 0x30), rdf(c, base, 0x34)])
-    })
+    let mut place = |c: &mut Cpu, axis: u32| {
+        let i = axis as usize;
+        [pos[i], size[i], rdf(c, scale, 4 * axis)]
+    };
+    hud_elements::align_elem_position_with(c, &mut place, hud, x, h, v, true, &mut |_, _, _| {})
 }
 
-/// `HUD_AlignElemPos` with the unit scale.
+/// `HUD_AlignElemPos` with the unit scale: the screen position of an element.
 fn align(
     c: &mut Cpu,
     hud: u64,
@@ -312,20 +296,17 @@ fn align(
     v: u64,
     x: u64,
 ) -> Res<[FpuF32; 2]> {
-    align_scaled(c, hud, pos, size, None, h, v, x)
+    hud_elements::align_elem_position_value(c, pos, size, [ONE, ONE], hud, x, h, v)
 }
 
-/// `HUD_AlignElemPos` with the unit scale, as an owned result (the typed core: no lent vectors).
-fn align_unit(
-    c: &mut Cpu,
-    hud: u64,
-    pos: [FpuF32; 2],
-    size: [FpuF32; 2],
-    h: u64,
-    v: u64,
-    x: u64,
-) -> Res<[FpuF32; 2]> {
-    hud_elements::align_elem_position_value(c, pos, size, [ONE, ONE], hud, x, h, v)
+/// The rectangle the HUD text draws report: where the text went and how large it is. In guest
+/// memory it is `{ x, y, width, height }` at `+0, +4, +8, +12`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: FpuF32,
+    pub y: FpuF32,
+    pub width: FpuF32,
+    pub height: FpuF32,
 }
 
 /// The font's effective scale (`+0x38`, `+0x3c`) from its base scale (`+0x30`, `+0x34`) times
@@ -417,8 +398,15 @@ fn blend_colours(c: &mut Cpu, a: [FpuF32; 4], b: [FpuF32; 4], t: FpuF32) -> [Fpu
 /// (0x1f1e28) and its wide-text twin `HUD_DrawTextLerpW` (0x1f25e0; only the measure and draw
 /// callees differ): draws `text` between the positions and scales of elements `a` and `b`
 /// (`t`), in the elements' colour blend or a given colour faded by `1 - t`, and reports the drawn
-/// rectangle. Returns the draw call's `v0`.
-fn text_lerp(c: &mut Cpu, args: &TextLerp, measure_target: u32, draw_target: u32) -> Res<u64> {
+/// rectangle. The rectangle goes to `report` at the point the old body stored it (before the
+/// draw). Returns the draw call's `v0`.
+fn text_lerp(
+    c: &mut Cpu,
+    args: &TextLerp,
+    wide: bool,
+    draw_target: u32,
+    report: &mut dyn FnMut(&mut Cpu, Rect),
+) -> Res<u64> {
     let TextLerp {
         t,
         hud,
@@ -431,7 +419,7 @@ fn text_lerp(c: &mut Cpu, args: &TextLerp, measure_target: u32, draw_target: u32
         scale,
         offset,
         colour,
-        out,
+        out: _,
         h_override,
         v_override,
     } = *args;
@@ -443,20 +431,20 @@ fn text_lerp(c: &mut Cpu, args: &TextLerp, measure_target: u32, draw_target: u32
     let font_y = rdf(c, font, font_at::BASE_SCALE + 4);
     wrf(c, font, font_at::SCALE, font_x);
     wrf(c, font, font_at::SCALE + 4, font_y);
-    let rect = measure(c, measure_target, font, text, [font_x, font_y])?;
+    let rect = measure(c, wide, font, text, [font_x, font_y]);
     let (width, height) = (rect[2], rect[3]);
     // Element A: position and scale (times the optional scale).
     let elem_a = element(elems, index_a);
-    let pos_a = elem_pos(c, elem_a)?;
-    let mut scale_a = elem_scale(c, elem_a)?;
+    let pos_a = elem_pos(c, elem_a);
+    let mut scale_a = elem_scale(c, elem_a);
     if scale != 0 {
         let (sx_, sy_) = (rdf(c, scale, 0), rdf(c, scale, 4));
         scale_a = [scale_a[0] * sx_, scale_a[1] * sy_];
     }
     // Element B.
     let elem_b = element(elems, index_b);
-    let pos_b = elem_pos(c, elem_b)?;
-    let mut scale_b = elem_scale(c, elem_b)?;
+    let pos_b = elem_pos(c, elem_b);
+    let mut scale_b = elem_scale(c, elem_b);
     if scale != 0 {
         let (sx_, sy_) = (rdf(c, scale, 0), rdf(c, scale, 4));
         scale_b = [scale_b[0] * sx_, scale_b[1] * sy_];
@@ -481,17 +469,20 @@ fn text_lerp(c: &mut Cpu, args: &TextLerp, measure_target: u32, draw_target: u32
         let (off_x, off_y) = (rdf(c, offset, 0), rdf(c, offset, 4));
         pos = [pos[0] + off_x, pos[1] + off_y];
     }
-    if out != 0 {
-        wrf(c, out, 0, pos[0]);
-        wrf(c, out, 4, pos[1]);
-        wrf(c, out, 12, height * blend_scale[1]);
-        wrf(c, out, 8, width * blend_scale[0]);
-    }
+    report(
+        c,
+        Rect {
+            x: pos[0],
+            y: pos[1],
+            width: width * blend_scale[0],
+            height: height * blend_scale[1],
+        },
+    );
     // The colour: the two elements' blend, or the given colour with its first lane faded.
     let mut text_colour;
     if colour == 0 {
-        let col_a = elem_color(c, HUD_GET_ELEM_COLOR_ROTATED, elem_a)?;
-        let col_b = elem_color(c, HUD_GET_ELEM_COLOR_ROTATED, elem_b)?;
+        let col_a = elem_color_rotated(c, elem_a);
+        let col_b = elem_color_rotated(c, elem_b);
         text_colour = blend_colours(c, col_a, col_b, t);
     } else {
         text_colour = read_colour(c, colour);
@@ -513,14 +504,48 @@ fn text_lerp(c: &mut Cpu, args: &TextLerp, measure_target: u32, draw_target: u32
     Ok(drawn)
 }
 
-/// `HUD_DrawTextLerp` (0x1f1e28).
+/// The old body's store of the drawn rectangle through `out`: `x`, `y`, then the height at `+12`
+/// and the width at `+8`.
+fn store_lerp_rect(c: &mut Cpu, out: u64, rect: Rect) {
+    wrf(c, out, 0, rect.x);
+    wrf(c, out, 4, rect.y);
+    wrf(c, out, 12, rect.height);
+    wrf(c, out, 8, rect.width);
+}
+
+/// `HUD_DrawTextLerp` (0x1f1e28): the rectangle is stored through `args.out` when it is not null.
 pub fn hud_draw_text_lerp(c: &mut Cpu, args: &TextLerp) -> Res<u64> {
-    text_lerp(c, args, FONT_MEASURE_TEXT, FONT_DRAW_TEXT)
+    let out = args.out;
+    text_lerp(c, args, false, FONT_DRAW_TEXT, &mut |c, rect| {
+        if out != 0 {
+            store_lerp_rect(c, out, rect);
+        }
+    })
 }
 
 /// `HUD_DrawTextLerpW` (0x1f25e0): the same body over wide text.
 pub fn hud_draw_text_lerp_w(c: &mut Cpu, args: &TextLerp) -> Res<u64> {
-    text_lerp(c, args, FONT_MEASURE_TEXT_W, FONT_DRAW_TEXT_W)
+    let out = args.out;
+    text_lerp(c, args, true, FONT_DRAW_TEXT_W, &mut |c, rect| {
+        if out != 0 {
+            store_lerp_rect(c, out, rect);
+        }
+    })
+}
+
+/// The rect-returning core of `HUD_DrawTextLerp`: the draw call's `v0` and the drawn rectangle
+/// (what the pointer version stores through `out`, which this ignores).
+pub fn hud_draw_text_lerp_rect(c: &mut Cpu, args: &TextLerp) -> Res<(u64, Rect)> {
+    let mut rect = Rect::default();
+    let drawn = text_lerp(c, args, false, FONT_DRAW_TEXT, &mut |_, r| rect = r)?;
+    Ok((drawn, rect))
+}
+
+/// The rect-returning core of `HUD_DrawTextLerpW`.
+pub fn hud_draw_text_lerp_w_rect(c: &mut Cpu, args: &TextLerp) -> Res<(u64, Rect)> {
+    let mut rect = Rect::default();
+    let drawn = text_lerp(c, args, true, FONT_DRAW_TEXT_W, &mut |_, r| rect = r)?;
+    Ok((drawn, rect))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -577,8 +602,8 @@ pub fn hud_draw_text_elem_w(c: &mut Cpu, args: &TextElemW) -> Res<u64> {
     let text_word = sx(text as u32);
     let x_word = sx(x as u32);
     let elem = element(elems, index);
-    let pos = elem_pos(c, elem)?;
-    let mut scale_v = elem_scale(c, elem)?;
+    let pos = elem_pos(c, elem);
+    let mut scale_v = elem_scale(c, elem);
     if scale != 0 {
         let (sx_, sy_) = (rdf(c, scale, 0), rdf(c, scale, 4));
         scale_v = [scale_v[0] * sx_, scale_v[1] * sy_];
@@ -588,7 +613,7 @@ pub fn hud_draw_text_elem_w(c: &mut Cpu, args: &TextElemW) -> Res<u64> {
     let font_y = rdf(c, font, font_at::BASE_SCALE + 4) * scale_v[1];
     wrf(c, font, font_at::SCALE, font_x);
     wrf(c, font, font_at::SCALE + 4, font_y);
-    let rect = measure(c, FONT_MEASURE_TEXT_W, font, text_word, [font_x, font_y])?;
+    let rect = measure(c, true, font, text_word, [font_x, font_y]);
     let h = if h_override == 0x7f {
         elem_byte(c, elem, hud_elem::ALIGN_H)
     } else {
@@ -612,7 +637,7 @@ pub fn hud_draw_text_elem_w(c: &mut Cpu, args: &TextElemW) -> Res<u64> {
         wrf(c, out, 8, rect[2]);
     }
     let text_colour = if colour == 0 {
-        elem_color(c, HUD_GET_ELEM_COLOR, elem)?
+        elem_color(c, elem)
     } else {
         read_colour(c, colour)
     };
@@ -810,17 +835,17 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     };
     let mut colour = [gp_float(c, GP_UBER_TINT), ONE, ONE, ONE];
     if kind_word == 2 {
-        colour = elem_color(c, HUD_GET_ELEM_COLOR, element(elems, def_index))?;
+        colour = elem_color(c, element(elems, def_index));
     }
     // The letter.
     let letters = gp_word(c, GP_UBER_LETTERS);
     let letter = c.lbu((letters as u32).wrapping_add(index as u32));
     let letter_def = element(elems, def_index);
-    let letter_pos = elem_pos(c, letter_def)?;
-    let letter_size = elem_size(c, letter_def)?;
+    let letter_pos = elem_pos(c, letter_def);
+    let letter_size = elem_size(c, letter_def);
     let h = elem_byte(c, letter_def, hud_elem::ALIGN_H);
     let v = elem_byte(c, letter_def, hud_elem::ALIGN_V);
-    let draw_pos = align_scaled(c, hud, letter_pos, letter_size, Some(scale), h, v, mode)?;
+    let draw_pos = align_guest_scale(c, hud, letter_pos, letter_size, scale, h, v, mode)?;
     // The letter's scale, in place: scale * (1/18) * size.
     let grow = gp_float(c, GP_UBER_LETTER_SCALE);
     let (scale_x, scale_y) = (rdf(c, scale, 0), rdf(c, scale, 4));
@@ -854,14 +879,14 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     }
     // The background sprite.
     let background = element(elems, def_index.wrapping_add(1));
-    let bg_pos = elem_pos(c, background)?;
-    let bg_raw_size = elem_size(c, background)?;
+    let bg_pos = elem_pos(c, background);
+    let bg_raw_size = elem_size(c, background);
     let (factor_x, factor_y) = (rdf(c, background_word, 0), rdf(c, background_word, 4));
     let bg_size = [bg_raw_size[0] * factor_x, bg_raw_size[1] * factor_y];
     let h = elem_byte(c, letter_def, hud_elem::ALIGN_H);
     let v = elem_byte(c, letter_def, hud_elem::ALIGN_V);
     let bg_draw = align(c, hud, bg_pos, bg_size, h, v, mode)?;
-    let bg_colour = elem_color(c, HUD_GET_ELEM_COLOR, background)?;
+    let bg_colour = elem_color(c, background);
     let font = rd(c, hud, hud::FONT);
     write_colour_at(c, font, font_at::COLOR, bg_colour);
     let bg_layer = elem_byte(c, background, hud_elem::LAYER);
@@ -988,7 +1013,6 @@ const LINE_UNITS: u32 = 0x32;
 /// What differs between the narrow and the wide wrapped text.
 #[derive(Clone, Copy, Debug)]
 struct WrapKind {
-    measure: u32,
     draw: u32,
     find: u32,
     /// Wide text: the lines are halfword strings (the old frame spaced them 0x64 bytes apart).
@@ -1061,7 +1085,7 @@ fn find_line(c: &mut Cpu, kind: &WrapKind, font: u64, rest: u64) -> Res<(Vec<u8>
 /// element's horizontal byte (mirrored around 640 with flag 1, the alignment flipped unless flag
 /// 2), and reports `{ left, top, widest, block height }`. Resets the font's scale to its base.
 /// Returns `0` after drawing, the vertical alignment byte when there was no text.
-fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind) -> Res<u64> {
+fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut) -> Res<u64> {
     let Wrapped {
         hud,
         font,
@@ -1069,7 +1093,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind) -> Res<u64> {
         index,
         text,
         flags,
-        rect,
+        rect: _,
     } = *args;
     let flags_word = sx(flags as u32);
     let elem = element(elems, index);
@@ -1077,9 +1101,9 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind) -> Res<u64> {
         Some(offset) => sx(at(elems, offset)),
         None => elem,
     };
-    let wrap_size = elem_size(c, wrap_elem)?;
-    let pos = elem_pos(c, elem)?;
-    let scale = elem_scale(c, elem)?;
+    let wrap_size = elem_size(c, wrap_elem);
+    let pos = elem_pos(c, elem);
+    let scale = elem_scale(c, elem);
     // The wrap font measures at its base scale times the element's.
     let wrap_font = rd(c, hud, HUD_WRAP_FONT);
     let wrap_x = rdf(c, wrap_font, font_at::BASE_SCALE) * scale[0];
@@ -1104,7 +1128,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind) -> Res<u64> {
         }
     }
     // The colour, the layer and the block's height and top.
-    let colour = elem_color(c, HUD_GET_ELEM_COLOR, elem)?;
+    let colour = elem_color(c, elem);
     write_colour_at(c, font, font_at::COLOR, colour);
     let line_count = FpuF32::from_i32(lines.len() as i32);
     let layer = elem_byte(c, elem, hud_elem::LAYER);
@@ -1120,12 +1144,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind) -> Res<u64> {
     } else if (vertical as i64) > 0 {
         y = y - block;
     }
-    if rect != 0 {
-        wrf(c, rect, 12, block);
-        wrf(c, rect, 0, FAR_LEFT);
-        wrf(c, rect, 4, y);
-        c.sw(at(rect, 8), 0);
-    }
+    rect.begin(c, block, y);
     if lines.is_empty() {
         font_reset_scale(c, font);
         return Ok(vertical);
@@ -1133,14 +1152,16 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind) -> Res<u64> {
     let mirrored = flags_word & 1 != 0;
     let keep_alignment = flags_word & 2 != 0;
     for line in &lines {
-        c.f[12] = rdf(c, font, font_at::SCALE).0;
-        c.f[13] = rdf(c, font, font_at::SCALE + 4).0;
+        let line_scale = [
+            rdf(c, font, font_at::SCALE),
+            rdf(c, font, font_at::SCALE + 4),
+        ];
+        // The line is typed-filled scratch lent to the one measure.
         let width = with_stack(c, line.len() as u32, |c, buf| {
             for (i, byte) in line.iter().enumerate() {
                 c.sb(buf + i as u32, u64::from(*byte));
             }
-            call(c, kind.measure, &[font, sx(buf), 0, 0])?;
-            Ok(FpuF32(c.f[0]))
+            Ok(measure(c, kind.wide, font, sx(buf), line_scale)[2])
         })?;
         let mut x = pos[0];
         let mut horizontal = elem_byte(c, elem, hud_elem::ALIGN_H);
@@ -1164,16 +1185,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind) -> Res<u64> {
             }
             call(c, kind.draw, &[font, sx(buf)])
         })?;
-        if rect != 0 {
-            let left = rdf(c, rect, 0);
-            if abi::c_lt_s(c, x, left) {
-                wrf(c, rect, 0, x);
-            }
-            let widest = rdf(c, rect, 8);
-            if abi::c_lt_s(c, widest, width) {
-                wrf(c, rect, 8, width);
-            }
-        }
+        rect.widen(c, x, width);
         y = y + line_height;
     }
     font_reset_scale(c, font);
@@ -1188,28 +1200,120 @@ fn font_reset_scale(c: &mut Cpu, font: u64) {
     wrf(c, font, font_at::SCALE, base_x);
 }
 
-/// `HUD_DrawWrappedText` (0x1f2aa0).
-pub fn hud_draw_wrapped_text(c: &mut Cpu, args: &Wrapped) -> Res<u64> {
-    let kind = WrapKind {
-        measure: FONT_MEASURE_TEXT,
+/// Where the wrapped text's `{ left, top, widest, height }` goes: nowhere (null `rect`), the
+/// guest rectangle (stored and compared at the old body's points) or an owned value.
+enum RectOut {
+    Skip,
+    Guest(u64),
+    Own(Rect),
+}
+
+impl RectOut {
+    fn guest(rect: u64) -> Self {
+        if rect == 0 {
+            Self::Skip
+        } else {
+            Self::Guest(rect)
+        }
+    }
+
+    /// The block's height and top, with the left edge at `65536.0` and no width yet.
+    fn begin(&mut self, c: &mut Cpu, block: FpuF32, top: FpuF32) {
+        match self {
+            Self::Skip => {}
+            Self::Guest(rect) => {
+                let rect = *rect;
+                wrf(c, rect, 12, block);
+                wrf(c, rect, 0, FAR_LEFT);
+                wrf(c, rect, 4, top);
+                c.sw(at(rect, 8), 0);
+            }
+            Self::Own(rect) => {
+                *rect = Rect {
+                    x: FAR_LEFT,
+                    y: top,
+                    width: FpuF32::ZERO,
+                    height: block,
+                }
+            }
+        }
+    }
+
+    /// A drawn line at `x`, `width` wide: the left edge and the widest line only grow outwards.
+    fn widen(&mut self, c: &mut Cpu, x: FpuF32, width: FpuF32) {
+        match self {
+            Self::Skip => {}
+            Self::Guest(rect) => {
+                let rect = *rect;
+                let left = rdf(c, rect, 0);
+                if abi::c_lt_s(c, x, left) {
+                    wrf(c, rect, 0, x);
+                }
+                let widest = rdf(c, rect, 8);
+                if abi::c_lt_s(c, widest, width) {
+                    wrf(c, rect, 8, width);
+                }
+            }
+            Self::Own(rect) => {
+                if abi::c_lt_s(c, x, rect.x) {
+                    rect.x = x;
+                }
+                if abi::c_lt_s(c, rect.width, width) {
+                    rect.width = width;
+                }
+            }
+        }
+    }
+}
+
+fn narrow_wrap() -> WrapKind {
+    WrapKind {
         draw: FONT_DRAW_TEXT,
         find: FONT_FIND_LINE_BREAK,
         wide: false,
         wrap_element: None,
-    };
-    wrapped_text(c, args, kind)
+    }
 }
 
-/// `HUD_DrawWrappedTextW` (0x1f2db0): wide text, its wrap width from the element `elems + 0x414`.
-pub fn hud_draw_wrapped_text_w(c: &mut Cpu, args: &Wrapped) -> Res<u64> {
-    let kind = WrapKind {
-        measure: FONT_MEASURE_TEXT_W,
+/// Wide text, its wrap width from the element `elems + 0x414`.
+fn wide_wrap() -> WrapKind {
+    WrapKind {
         draw: FONT_DRAW_TEXT_W,
         find: FONT_FIND_LINE_BREAK_W,
         wide: true,
         wrap_element: Some(0x414),
+    }
+}
+
+/// `HUD_DrawWrappedText` (0x1f2aa0): the rectangle goes to `args.rect` when it is not null.
+pub fn hud_draw_wrapped_text(c: &mut Cpu, args: &Wrapped) -> Res<u64> {
+    wrapped_text(c, args, narrow_wrap(), &mut RectOut::guest(args.rect))
+}
+
+/// `HUD_DrawWrappedTextW` (0x1f2db0): the rectangle goes to `args.rect` when it is not null.
+pub fn hud_draw_wrapped_text_w(c: &mut Cpu, args: &Wrapped) -> Res<u64> {
+    wrapped_text(c, args, wide_wrap(), &mut RectOut::guest(args.rect))
+}
+
+/// The rect-returning core of `HUD_DrawWrappedText`: the answer and `{ left, top, widest,
+/// height }` (what the pointer version stores through `rect`, which this ignores).
+pub fn hud_draw_wrapped_text_rect(c: &mut Cpu, args: &Wrapped) -> Res<(u64, Rect)> {
+    let mut rect = RectOut::Own(Rect::default());
+    let answer = wrapped_text(c, args, narrow_wrap(), &mut rect)?;
+    let RectOut::Own(rect) = rect else {
+        unreachable!("an owned rectangle stays owned")
     };
-    wrapped_text(c, args, kind)
+    Ok((answer, rect))
+}
+
+/// The rect-returning core of `HUD_DrawWrappedTextW`.
+pub fn hud_draw_wrapped_text_w_rect(c: &mut Cpu, args: &Wrapped) -> Res<(u64, Rect)> {
+    let mut rect = RectOut::Own(Rect::default());
+    let answer = wrapped_text(c, args, wide_wrap(), &mut rect)?;
+    let RectOut::Own(rect) = rect else {
+        unreachable!("an owned rectangle stays owned")
+    };
+    Ok((answer, rect))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1511,9 +1615,9 @@ pub fn hud_draw_control_hint(c: &mut Cpu, args: &ControlHint) -> Res<u64> {
     let alt = call(c, BE_NEW_PLAYER_CONTROLLER_MAPPING, &[interface, rider])?;
     if icon != 0 {
         let icon_elem = sub(elems, HUD_CONTROL_HINT_ICON_ELEM);
-        let icon_pos = elem_pos(c, icon_elem)?;
-        let icon_scale = elem_scale(c, icon_elem)?;
-        let icon_colour = elem_color(c, HUD_GET_ELEM_COLOR, icon_elem)?;
+        let icon_pos = elem_pos(c, icon_elem);
+        let icon_scale = elem_scale(c, icon_elem);
+        let icon_colour = elem_color(c, icon_elem);
         let text = if alt == 0 {
             sx((hud as u32).wrapping_add(HUD_CONTROL_HINT_ICON_TEXT))
         } else {
@@ -1524,9 +1628,9 @@ pub fn hud_draw_control_hint(c: &mut Cpu, args: &ControlHint) -> Res<u64> {
         let _ = icon_text_call(c, text, icon_pos, icon_scale, icon_colour, align_x, align_y)?;
     }
     let gauge_elem = sub(elems, HUD_CONTROL_HINT_GAUGE_ELEM);
-    let pos = elem_pos(c, gauge_elem)?;
-    let raw_size = elem_size(c, gauge_elem)?;
-    let raw_scale = elem_scale(c, gauge_elem)?;
+    let pos = elem_pos(c, gauge_elem);
+    let raw_size = elem_size(c, gauge_elem);
+    let raw_scale = elem_scale(c, gauge_elem);
     let input_scale = [rdf(c, scale, 0), rdf(c, scale, 4)];
     let sc = [raw_scale[0] * input_scale[0], raw_scale[1] * input_scale[1]];
     let mut t = [raw_size[0] * sc[0], raw_size[1] * sc[1]];
@@ -1619,10 +1723,20 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let align_word = sx(align_arg as u32);
     let world = gp_word(c, GP_RIDER_WORLD);
     let race = rd(c, world, 0x84);
-    let slots = rd(c, race, 0x0c);
+    let ai = c.read_object::<GameModule, _>(race as u32, |g| g.ai);
     let index = rd(c, rider, RIDER_INDEX);
-    let slot_addr = sx((slots as u32).wrapping_add((index as u32) << 2));
-    let slot = rd(c, slot_addr as u64, 0x28);
+    // `ai + 0x28 + index * 4`: the rider table; an index past it is a state the game never reaches.
+    let Some(rider_slot) =
+        c.read_object::<Ai, _>(ai, |a| a.riders.get(index as u32 as usize).copied())
+    else {
+        (c.hooks.fatal)(
+            c,
+            0x0021_e1b0,
+            "HUD_DrawRiderIndicator: rider index past the AI rider table",
+        );
+        return Err(Unwound);
+    };
+    let slot = sx(rider_slot);
     let style = rd(c, slot, 0xec);
     let style_elem = element(HUD_RIDER_INDICATOR_ELEMS as u64, style);
     let mut colour = hud_elements::elem_colour_value(c, style_elem as u32);
@@ -1670,7 +1784,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let mut dim = [size2[0] + size1[0], size2[1]];
     let h_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_H);
     let v_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_V);
-    let mut p = align_unit(c, hud, pos, dim, h_align, v_align, align_word)?;
+    let mut p = align(c, hud, pos, dim, h_align, v_align, align_word)?;
     p = [p[0] + size2[0], p[1] + size1[1]];
     let row = elem_byte(c, obj, RIDER_OBJ_LAYER);
     set_draw_layer(c, row);
@@ -1711,7 +1825,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     }
     let h_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_H);
     let v_align = elem_byte(c, obj, RIDER_OBJ_ALIGN_V);
-    p = align_unit(c, hud, pos, dim, h_align, v_align, align_word)?;
+    p = align(c, hud, pos, dim, h_align, v_align, align_word)?;
     let row = elem_byte(c, obj, RIDER_OBJ_LAYER);
     set_draw_layer(c, row);
     let style_arrow = rd(c, slot, 0xec);
@@ -1905,17 +2019,10 @@ pub fn hud_draw_rider_indicator_a(c: &mut Cpu) {
     finish(c, ra, result);
 }
 
-/// This unit's replacements: none yet. The orchestrator installs a candidate only after its
-/// boundary test, its argument audit and the runtime gate pass.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[(
-    0x0021_e1b0,
-    hud_draw_rider_indicator_a,
-    "HUD_DrawRiderIndicator",
-)];
-
-/// Authored adapters, installed by tests only (address, adapter, name).
-#[cfg(test)]
-pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
+/// This unit's replacements. The HUD getters, the measure and the alignment are owned results
+/// (`hud_elements`, `text_draw::measure_text_value`, `text_layout::font_measure_text_w`), so none
+/// of these bodies reads a callee-written stack vector back.
+pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001f_1e28, hud_draw_text_lerp_a, "HUD_DrawTextLerp"),
     (0x001f_22e8, hud_draw_text_elem_w_a, "HUD_DrawTextElemW"),
     (0x001f_25e0, hud_draw_text_lerp_w_a, "HUD_DrawTextLerpW"),
@@ -1927,16 +2034,24 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x0021_d9a0, hud_draw_control_hint_a, "HUD_DrawControlHint"),
     (
-        0x0021_ea00,
-        hud_draw_panel_segment_a,
-        "HUD_DrawPanelSegment",
-    ),
-    (
         0x0021_ed48,
         hud_draw_position_panel_a,
         "HUD_DrawPositionPanel",
     ),
+    (
+        0x0021_e1b0,
+        hud_draw_rider_indicator_a,
+        "HUD_DrawRiderIndicator",
+    ),
 ];
+
+/// Authored adapters, installed by tests only (address, adapter, name).
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[(
+    0x0021_ea00,
+    hud_draw_panel_segment_a,
+    "HUD_DrawPanelSegment",
+)];
 
 // ---------------------------------------------------------------------------------------------
 // Boundary tests: every candidate against its generated twin (the old body), with the callees
@@ -1971,9 +2086,10 @@ mod tests {
     const VU: u32 = AREA + 0x30; // vf3..vf5 after the run (0x30 bytes)
     const FIND_COUNT: u32 = AREA + 0x60; // line-break calls so far
     const FIND_LIMIT: u32 = AREA + 0x64; // the call after which the text is done
-    /// `MAGIC` when the HUD getters run real code (the typed side calls their cores): the old
-    /// side folds the four getters and runs `HUD_AlignElemPos` for real, so only the alignment
-    /// helpers `0x21e750` / `0x21e7a8` are faked, on both sides.
+    /// `MAGIC` when the HUD getters, the measure and the alignment run real code (the typed side
+    /// calls their owned cores): the old side folds the five getters and the two measures and runs
+    /// `HUD_AlignElemPos` for real, so only the alignment helpers `0x21e750` / `0x21e7a8` are
+    /// faked, on both sides. Every boundary test of this unit runs this way (`setup`).
     const NATIVE: u32 = AREA + 0x68;
     const HUD: u32 = AREA + 0x1000; // the HUD state object (0x1000 bytes)
     const FONT: u32 = AREA + 0x2000; // two fonts of 0x100 bytes
@@ -1989,6 +2105,7 @@ mod tests {
     const BG_SCALE_V: u32 = AREA + 0x3e80;
     const PANEL_POS_V: u32 = AREA + 0x3ea0;
     const LETTERS: u32 = AREA + 0x3ec0;
+    const GLYPHS: u32 = AREA + 0x4000; // the fonts' shared glyph table (95 glyphs of 12 bytes)
     const UI: u32 = AREA + 0x5000; // the UI object: render state at +0xe84, graphics vtable at +0x10d8
     const RSTATE: u32 = AREA + 0x6200;
     const GFX_VTABLE: u32 = AREA + 0x6300; // slot 0x238 (0x240 bytes)
@@ -2396,7 +2513,8 @@ mod tests {
                     }
                     if c.bus.read32(NATIVE) == MAGIC {
                         match $address {
-                            0x001e_91a8 | 0x001e_91f8 | 0x001e_9220 | 0x001e_9290 => {
+                            0x001e_91a8 | 0x001e_91d0 | 0x001e_91f8 | 0x001e_9220
+                            | 0x001e_9290 | 0x0039_1fb0 | 0x0039_21f0 => {
                                 return fakes::fold(c, $old);
                             }
                             0x001f_10f8 => return $old(c),
@@ -3006,7 +3124,33 @@ mod tests {
             c.bus.write32(difftest::SP - 0x1000 + off, 0);
         }
         world(c, seed, &mut rng);
+        c.bus.write32(NATIVE, MAGIC);
+        native_fonts(c, seed);
         args(c, seed, entry);
+    }
+
+    /// The fonts as the real measure needs them: glyphs `0x20..=0x7e` in order at the start of a
+    /// table (no higher ones, so a halfword character above `0x7e` takes the fallback glyph, the
+    /// second of the table), small deterministic glyph metrics.
+    fn native_fonts(c: &mut Cpu, seed: u32) {
+        for k in 0..95u32 {
+            let glyph = GLYPHS + 12 * k;
+            let h = fakes::mix((seed as u64) << 16 | k as u64);
+            c.bus.write16(glyph, 0x20 + k as u16);
+            c.bus.write8(glyph + 2, 3 + (h & 7) as u8);
+            c.bus.write8(glyph + 3, 4 + (h >> 4 & 7) as u8);
+            c.bus.write8(glyph + 8, 4 + (h >> 8 & 7) as u8);
+            c.bus.write8(glyph + 9, (h >> 12 & 3) as u8);
+            c.bus
+                .write8(glyph + 10, ((h >> 16 & 3) as u8).wrapping_sub(1));
+        }
+        for font in [FONT, FONT_2, WRAP_FONT] {
+            c.bus.write32(font, 95);
+            c.bus.write32(font + 4, GLYPHS);
+            c.bus.write32(font + 8, GLYPHS + 12);
+            c.bus.write32(font + 0xc, 0x20);
+            c.bus.write32(font + 0x10, 0x7e);
+        }
     }
 
     /// `v0` and the three VU0 registers the colour blend uses, stored for the RAM compare.
@@ -3021,8 +3165,27 @@ mod tests {
         }
     }
 
+    /// `HUD_AlignElemPos` runs for real on the old side (its entry is not compared: the typed side
+    /// calls the alignment core, whose helper calls are the same ones).
+    fn map(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] == 0x001f_10f8 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    /// The old measure writes its rectangle through a null pointer for the wrapped text (the
+    /// typed owner keeps it in a value): the low words are not compared.
     fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry));
+        fakes::boundary_mapped(
+            old,
+            typed,
+            seeds,
+            &|c, seed| setup(c, seed, entry),
+            map,
+            &[0..0x10],
+        );
     }
 
     macro_rules! boundary_test {
@@ -3148,23 +3311,13 @@ mod tests {
             hud_draw_rider_indicator_a(c);
             store_result(c);
         }
-        fn map(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
-            if call[0] == 0x001f_10f8 {
-                fakes::Map::Drop(0)
-            } else {
-                fakes::Map::Keep
-            }
-        }
         fakes::boundary_mapped(
             old,
             typed,
             256,
-            &|c, seed| {
-                setup(c, seed, 0x0021_e1b0);
-                c.bus.write32(NATIVE, MAGIC);
-            },
+            &|c, seed| setup(c, seed, 0x0021_e1b0),
             map,
-            &[],
+            &[0..0x10],
         );
     }
 }

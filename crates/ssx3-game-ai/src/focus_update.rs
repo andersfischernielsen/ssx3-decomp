@@ -63,6 +63,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -74,10 +75,10 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 const FOCUS_LEAVE: u32 = 0x0030_a460;
 const FOCUS_ENTER: u32 = 0x0030_a3a0;
 
-/// `World* g_world` is at `gp - 0x848`; its `+0x84` is the systems, whose `+0x20` the octree.
+/// The application is at `gp - 0x848`; its `+0x84` is the `GameModule` (`race::GameModule`), whose
+/// `nash` (`+0x20`) is the octree.
 const WORLD: u32 = 0x848;
 const WORLD_SYSTEMS: u32 = 0x84;
-const SYSTEMS_OCTREE: u32 = 0x20;
 /// The level margins (`.lit4` words) are `gp - 0x7f90 + 4 * level`.
 const MARGINS: u32 = 0x7f90;
 /// The half-extent quad of a focus box (`D_004A61E0`).
@@ -302,7 +303,7 @@ impl Walk<'_> {
     fn octree(&mut self, c: &mut Cpu) -> R<()> {
         let world = rd32(c, self.env.world_slot);
         let systems = rd32(c, at(world, WORLD_SYSTEMS));
-        let octree = rd32(c, at(systems, SYSTEMS_OCTREE));
+        let octree = c.read_object::<GameModule, _>(systems, |g| g.nash);
         for level in 0..LEVELS {
             let desc = at(octree, LEVEL_SIZE * level);
             let node = rd32(c, at(desc, LEVEL_NODE));
@@ -523,6 +524,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
+    const SYSTEMS_OCTREE: u32 = 0x20;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{fresh, Rng, DATA, GAME_GP, RA as TEST_RA, SP as STACK_TOP};

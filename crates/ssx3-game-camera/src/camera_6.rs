@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -81,8 +82,10 @@ const GP_BASE: u32 = 0x004a_30f0;
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
 const APP_PADS: u32 = 0xb0;
+#[cfg(test)]
 const GAME_PLAYERS: u32 = 0x28;
 const PLAYERS_PAD_INDEX: u32 = 0x28;
+#[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
 /// The identity matrix (`0x4ff1a0`), the free camera's pitch axis (`0x4ff150`), world up
 /// (`0x4ff160`) and the side axis next to it (`0x4ff140`).
@@ -98,6 +101,7 @@ const G_DISTANCE: u32 = GP_BASE - 0x1e6c;
 // The camera object: the first camera (`+4`), its controller (`+0xa4`) and the controller's
 // input reader (`+0xc`).
 const CAMS_FIRST: u32 = 4;
+#[cfg(test)]
 const CAM_CONTROLLER_A: u32 = 0xa4;
 const CONTROLLER_INPUT: u32 = 0xc;
 
@@ -494,9 +498,9 @@ pub fn manual_cam_algo_base_get_view(c: &mut Cpu, out: u32, src: u32) -> R<u32> 
 pub fn manual_cam_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
-    let cams = rd32(c, game + GAME_CAMERAS);
+    let cams = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let cam = rd32(c, cams + CAMS_FIRST);
-    let controller = rd32(c, cam + CAM_CONTROLLER_A);
+    let controller = c.read_object::<GameCamera, _>(cam, |g| g.manual_controller);
     let input = rd32(c, controller + CONTROLLER_INPUT);
     let speed = input_value(c, input, 0x34)?;
     let look_y = input_value(c, input, 0x31)?;
@@ -574,7 +578,7 @@ pub fn manual_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, GATHER_RIDER_STATE, [this, buf])?;
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app + APP_GAME);
-        let players = rd32(c, game + GAME_PLAYERS);
+        let players = c.read_object::<GameModule, _>(game, |g| g.replay);
         let index = rd32(c, players + PLAYERS_PAD_INDEX);
         let input = rd32(c, app.wrapping_add(index << 2).wrapping_add(APP_PADS));
         let turn_x = input_value(c, input, 0xbe)?;

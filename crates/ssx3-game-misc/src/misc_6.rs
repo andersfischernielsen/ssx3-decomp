@@ -20,6 +20,16 @@
 //! `0x80`-byte frame's 16-byte colour buffer and lends it to the read-only `HUD_DrawPanelSegment`
 //! colour argument.
 //!
+//! `HUD_DrawMeterBar` (0x0021d1a0, n45) is native: the element getters and `HUD_AlignElemPos`
+//! are the owned `ssx3_game_fe::hud_elements` cores (`elem_position_value`, `elem_size_value`,
+//! `elem_scale_value`, `align_elem_position_value`; `ssx3-game-misc` already depends on
+//! `ssx3-game-fe`, which does not depend on misc), so no scratch vector remains. The only guest
+//! buffer is the four-vertex quad (typed code fills it, `DrawPrims` only reads it). The rect it
+//! writes to its out-pointer is an owned result: [`hud_draw_meter_bar_value`] answers
+//! `[x, y, w, h]`, [`hud_draw_meter_bar`] (the adapter's function) stores the same words in the
+//! same order, and [`hud_draw_meter_bar_with`] hands the `(offset, value)` pairs to a callback at
+//! the point the original stores them. `cOVStateHUD1P_Render` calls the value core.
+//!
 //! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a callee and read
 //! back / passed on; the old register-level bodies stay in `ssx3-game`):
 //! - `StreamFile_ReleaseChunk` (0x003e13e8): the `StreamFile_Validate` (0x003dfbd0) out-words at
@@ -47,7 +57,7 @@
 //! services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
@@ -56,6 +66,10 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_fe::hud_elements::{
+    align_elem_position_value, elem_position_value, elem_scale_value, elem_size_value,
+};
 
 const RIDER_PROBE_RAIL_ENTRY: u32 = 0x0010_86b8;
 
@@ -141,6 +155,7 @@ const STATUS_EIE: u32 = 0x0001_0000;
 
 /// `RaceStateRace_Update`: AI frame counter (`+0xc`), the world (`gp-0x848`) and game module
 /// (`+0x84`), the finished AI state (6) and the end-of-race module state (5).
+#[cfg(test)]
 const RACE_STATE_FRAMES: u32 = 0x0c;
 const RACE_WORLD_GP: u32 = 0x848;
 const RACE_WORLD_GAME_MODULE: u32 = 0x84;
@@ -166,6 +181,7 @@ const HUD_TWO: u32 = 0x4000_0000;
 /// (`+0x90`) and the instance flags word (`+0x8`).
 const LIGHT_WORLD_GP: u32 = 0x848;
 const LIGHT_GAME_MODULE: u32 = 0x84;
+#[cfg(test)]
 const LIGHT_MAN: u32 = 0x90;
 const INSTANCE_FLAGS: u32 = 0x08;
 
@@ -358,8 +374,8 @@ pub fn memcmp(c: &mut Cpu, a: u32, b: u32, n: u64) -> u64 {
 /// 6 and request the game module's end-of-race state (`world->module, 5, 0, 0`).
 pub fn race_state_race_update(c: &mut Cpu, ai: u64) -> R<()> {
     let addr = ai as u32;
-    let frames = (c.lw(addr.wrapping_add(RACE_STATE_FRAMES)) as u32).wrapping_add(1);
-    c.sw(addr.wrapping_add(RACE_STATE_FRAMES), frames as u64);
+    let state = c.object::<Ai>(addr);
+    state.event_timer_tick = state.event_timer_tick.wrapping_add(1);
     let finished = call_full(c, AI_ALL_PLAYERS_FINISHED, [ai, 0, 0, 0, 0, 0, 0, 0])?;
     if finished != 1 {
         return Ok(());
@@ -503,6 +519,390 @@ pub fn hud_draw_stretched_panel(
     })
 }
 
+// --- HUD_DrawMeterBar (0x21d1a0). --------------------------------------------------------------
+
+/// `HUDState` field: the sprite table, 12 bytes (top cap, segment, bottom cap pointers) per style.
+const MB_HUD_SPRITES: u32 = 0x4fc;
+/// `gp - 0x854`: the renderer; its render-state record pointer and vtable pointer.
+const MB_GP_RENDERER: u32 = 0x854;
+const MB_RENDERER_STATE: u32 = 0xe84;
+const MB_RENDERER_VPTR: u32 = 0x10d8;
+/// Renderer vtable slot 71 (`+0x238`): `DrawPrims(count, vertices, 0)`.
+const MB_SLOT_DRAW_PRIMS: u32 = 71;
+/// Render-state record: the flag word (blend bits 5..9) and the texture id (a short).
+const MB_STATE_FLAGS: u32 = 0x08;
+const MB_STATE_TEXTURE: u32 = 0x10;
+/// `tHUDDef` record (0x24 bytes): alignment bytes and the blend byte.
+const MB_ELEM_SIZE: u32 = 0x24;
+const MB_ELEM_HALIGN: u32 = 0x20;
+const MB_ELEM_VALIGN: u32 = 0x21;
+const MB_ELEM_BLEND: u32 = 0x22;
+/// `sHudSprite` fields: texture id and the UV rectangle.
+const MB_TEX_ID: u32 = 0x00;
+const MB_TEX_V0: u32 = 0x0c;
+const MB_TEX_U0: u32 = 0x10;
+const MB_TEX_U1: u32 = 0x14;
+const MB_TEX_V1: u32 = 0x18;
+/// `sGaugeBar`: the segment scale and the number of middle segments.
+const MB_BAR_COUNT: u32 = 4;
+/// `sHudVertex` (0x30 bytes): `u, v, q`, the colour words (R, G, B, A), `x, y, 0, 1`.
+const MB_VERTEX: u32 = 0x30;
+const MB_V_U: u32 = 0x00;
+const MB_V_V: u32 = 0x04;
+const MB_V_Q: u32 = 0x08;
+const MB_V_COLOUR: u32 = 0x10;
+const MB_V_X: u32 = 0x20;
+const MB_V_Y: u32 = 0x24;
+const MB_V_ZERO: u32 = 0x28;
+const MB_V_ONE: u32 = 0x2c;
+/// Bottom cap and segment height (23.0), top cap height (31.0), the colour scale (128.0).
+const MB_SEGMENT_H: u32 = 0x41b8_0000;
+const MB_TOP_CAP_H: u32 = 0x41f8_0000;
+const MB_COLOUR_SCALE: u32 = 0x4300_0000;
+
+/// The arguments of `HUD_DrawMeterBar` (the register-level order: `a0..a3`, `t0..t2`, `f12..f14`;
+/// the rect pointer `t3` is the caller's: see [`hud_draw_meter_bar`] and
+/// [`hud_draw_meter_bar_value`]).
+#[derive(Clone, Copy)]
+pub struct MeterBar {
+    /// `a0`: the `HUDState` (the sprite table lives in it; it is also the alignment's screen).
+    pub hud: u32,
+    /// `a1`: the layout element table (`tHUDDef` records).
+    pub elems: u32,
+    /// `a2`: the signed element index.
+    pub elem: i8,
+    /// `a3`: the sprite style (0..3).
+    pub style: u32,
+    /// `t0`: the `sGaugeBar` (`float scale; int count`).
+    pub seg: u32,
+    /// `t1`: the colour (`A, R, G, B` floats, 0..1).
+    pub colour: u32,
+    /// `t2`: the alignment flags (the whole register: `HUD_AlignElemPos`'s mirror/reflect word).
+    pub flags: u64,
+    /// `f12`: the fill fraction; exactly 1.0 draws the whole stack.
+    pub fill: FpuF32,
+    /// `f13`: extra x scale.
+    pub scale_x: FpuF32,
+    /// `f14`: extra y scale.
+    pub scale_y: FpuF32,
+}
+
+/// The sprite's fields as the quads use them.
+struct MbSprite {
+    id: u32,
+    v0: FpuF32,
+    u0: FpuF32,
+    u1: FpuF32,
+    v1: FpuF32,
+}
+
+fn mb_sprite(c: &mut Cpu, sprite: u32) -> MbSprite {
+    MbSprite {
+        id: c.lw(sprite.wrapping_add(MB_TEX_ID)) as u32,
+        v0: Addr(sprite.wrapping_add(MB_TEX_V0)).read_fpu(c),
+        u0: Addr(sprite.wrapping_add(MB_TEX_U0)).read_fpu(c),
+        u1: Addr(sprite.wrapping_add(MB_TEX_U1)).read_fpu(c),
+        v1: Addr(sprite.wrapping_add(MB_TEX_V1)).read_fpu(c),
+    }
+}
+
+/// The renderer (`*(gp - 0x854)`).
+fn mb_renderer(c: &mut Cpu) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    c.lw(gp.wrapping_sub(MB_GP_RENDERER)) as u32
+}
+
+/// Make the sprite's texture current: the id goes to the render state's texture short.
+fn mb_bind(c: &mut Cpu, sprite: &MbSprite) {
+    let renderer = mb_renderer(c);
+    let state = c.lw(renderer.wrapping_add(MB_RENDERER_STATE)) as u32;
+    c.sh(state.wrapping_add(MB_STATE_TEXTURE), sprite.id as u64);
+}
+
+fn mb_vertex_f(c: &mut Cpu, quad: u32, i: u32, field: u32, v: FpuF32) {
+    Addr(quad.wrapping_add(MB_VERTEX * i).wrapping_add(field)).write_fpu(c, v);
+}
+
+/// The four texture coordinates of the quad, the top edge at `v_top`.
+fn mb_put_uvs(c: &mut Cpu, quad: u32, sprite: &MbSprite, v_top: FpuF32) {
+    for (i, u, v) in [
+        (0, sprite.u0, v_top),
+        (1, sprite.u1, v_top),
+        (2, sprite.u0, sprite.v1),
+        (3, sprite.u1, sprite.v1),
+    ] {
+        mb_vertex_f(c, quad, i, MB_V_U, u);
+        mb_vertex_f(c, quad, i, MB_V_V, v);
+    }
+}
+
+/// The four screen corners of the quad.
+fn mb_put_xy(c: &mut Cpu, quad: u32, x0: FpuF32, x1: FpuF32, top: FpuF32, bottom: FpuF32) {
+    for (i, x, y) in [(0, x0, top), (1, x1, top), (2, x0, bottom), (3, x1, bottom)] {
+        mb_vertex_f(c, quad, i, MB_V_X, x);
+        mb_vertex_f(c, quad, i, MB_V_Y, y);
+    }
+}
+
+/// `renderer->DrawPrims(4, quad, 0)` (the quad is only read).
+fn mb_draw_quad(c: &mut Cpu, quad: u32) -> R<()> {
+    let renderer = mb_renderer(c);
+    gvcall(
+        c,
+        renderer,
+        MB_RENDERER_VPTR,
+        MB_SLOT_DRAW_PRIMS,
+        &[4, quad, 0],
+    )?;
+    Ok(())
+}
+
+/// A partial bar's cap whose top `top` may reach above the fill line: the top edge moves down
+/// to the fill line and the sprite's top `v` moves in proportion. Answers `(top, v_top, clipped)`.
+fn mb_clip_cap(
+    sprite: &MbSprite,
+    top: FpuF32,
+    fill_line: FpuF32,
+    piece: FpuF32,
+) -> (FpuF32, FpuF32, bool) {
+    if top.le(fill_line) {
+        let cut = fill_line - top;
+        let dv = ((sprite.v1 - sprite.v0) * cut).div(piece);
+        (fill_line, sprite.v0 + dv, true)
+    } else {
+        (top, sprite.v0, false)
+    }
+}
+
+/// `HUD_DrawMeterBar` (0x21d1a0) with the rectangle it reports given to `rect` as
+/// `(offset, value)` pairs in the order the register-level body stores them to its out-pointer
+/// (`x, y, w, h` at `+0, +4, +8, +12`): the full bar's element rectangle, or the partial bar's
+/// filled part. `rect` is called once, at the point the original stores it (after the vertex
+/// set-up, before the first quad).
+///
+/// Draws a vertical meter at a HUD layout element: the element's position, size and scale (`y`
+/// scale also times the gauge's segment scale) are aligned on the screen, the colour (times 128,
+/// as ints) goes into the four vertices and the element's blend byte into the render state. A
+/// full bar (`fill == 1.0`) is the bottom cap (sprite 2, 23 high), `count` segments (sprite 1,
+/// 23 each) and the top cap (sprite 0, 31), bottom to top; a partial bar fills up to
+/// `y + h * (1 - fill)`: the piece that crosses the fill line is cut there and the drawing stops.
+/// Each quad is one `DrawPrims` call; the quad is a one-call-at-a-time bridge buffer filled here
+/// and only read by the renderer.
+///
+/// The element getters and `HUD_AlignElemPos` are the owned cores (`hud_elements::*_value`): no
+/// scratch vectors. Not reproduced on purpose: cycle charges, the no-op `a2` countdown, event
+/// delivery at the loop back edges, register residue.
+pub fn hud_draw_meter_bar_with(
+    c: &mut Cpu,
+    bar: &MeterBar,
+    rect: &mut dyn FnMut(&mut Cpu, [(u32, FpuF32); 4]),
+) -> R<()> {
+    let elem = bar
+        .elems
+        .wrapping_add((bar.elem as i32 as u32).wrapping_mul(MB_ELEM_SIZE));
+    let sprites = bar
+        .hud
+        .wrapping_add(bar.style.wrapping_mul(12))
+        .wrapping_add(MB_HUD_SPRITES);
+
+    // The element's position, size and scale; scaled by (sx, sy) and the segment scale.
+    let position = elem_position_value(c, elem);
+    let size = elem_size_value(c, elem, 0);
+    let scale = elem_scale_value(c, elem);
+    let scale_x = scale[0] * bar.scale_x;
+    let scale_y = scale[1] * bar.scale_y;
+    let seg_scale = Addr(bar.seg).read_fpu(c);
+    let width = size[0] * scale_x;
+    let height = size[1] * scale_y;
+    let piece_scale = scale_y * seg_scale;
+
+    // Where it starts on the screen (unit scale).
+    let h_align = c.lb(elem.wrapping_add(MB_ELEM_HALIGN));
+    let v_align = c.lb(elem.wrapping_add(MB_ELEM_VALIGN));
+    let [x, mut y] = align_elem_position_value(
+        c,
+        position,
+        [width, height],
+        [FpuF32::ONE, FpuF32::ONE],
+        sx(bar.hud),
+        bar.flags,
+        h_align,
+        v_align,
+    )?;
+
+    // The element's blend byte into bits 5..9 of the render state.
+    let renderer = mb_renderer(c);
+    let blend = c.lb(elem.wrapping_add(MB_ELEM_BLEND)) as u32;
+    let state = c.lw(renderer.wrapping_add(MB_RENDERER_STATE)) as u32;
+    let flags_at = state.wrapping_add(MB_STATE_FLAGS);
+    let flags = (c.lw(flags_at) as u32 & 0xffff_fc1f) | ((blend << 5) & 0x3e0);
+    c.sw(flags_at, flags as u64);
+
+    with_stack(c, 4 * MB_VERTEX, |c, quad| -> R<()> {
+        // The colour as ints (times 128) and the constant fields of the four vertices.
+        let k = FpuF32(MB_COLOUR_SCALE);
+        let alpha = (Addr(bar.colour).read_fpu(c) * k).to_i32() as u32;
+        let red = (Addr(bar.colour.wrapping_add(4)).read_fpu(c) * k).to_i32() as u32;
+        let green = (Addr(bar.colour.wrapping_add(8)).read_fpu(c) * k).to_i32() as u32;
+        let blue = (Addr(bar.colour.wrapping_add(12)).read_fpu(c) * k).to_i32() as u32;
+        for i in 0..4 {
+            let v = quad.wrapping_add(MB_VERTEX * i);
+            c.sw(v.wrapping_add(MB_V_COLOUR), red as u64);
+            c.sw(v.wrapping_add(MB_V_COLOUR + 4), green as u64);
+            c.sw(v.wrapping_add(MB_V_COLOUR + 8), blue as u64);
+            c.sw(v.wrapping_add(MB_V_COLOUR + 12), alpha as u64);
+            mb_vertex_f(c, quad, i, MB_V_Q, FpuF32::ONE);
+            c.sw(v.wrapping_add(MB_V_ZERO), 0);
+            mb_vertex_f(c, quad, i, MB_V_ONE, FpuF32::ONE);
+        }
+
+        let segment_h = FpuF32(MB_SEGMENT_H);
+        let top_cap_h = FpuF32(MB_TOP_CAP_H);
+        if bar.fill.eq_s(FpuF32::ONE) {
+            // ---- Full bar, drawn from the element's bottom up.
+            rect(c, [(0, x), (12, height), (4, y), (8, width)]);
+
+            // Bottom cap (sprite 2).
+            let sprite = c.lw(sprites.wrapping_add(8)) as u32;
+            let sprite = mb_sprite(c, sprite);
+            y = y + height;
+            mb_bind(c, &sprite);
+            let piece = piece_scale * segment_h;
+            let top = y - piece;
+            mb_put_uvs(c, quad, &sprite, sprite.v0);
+            mb_put_xy(c, quad, x, x + width, top, y);
+            mb_draw_quad(c, quad)?;
+
+            // Segments (sprite 1), `count` of them, each `piece` high.
+            y = y - piece;
+            let sprite = c.lw(sprites.wrapping_add(4)) as u32;
+            let sprite = mb_sprite(c, sprite);
+            mb_bind(c, &sprite);
+            mb_put_uvs(c, quad, &sprite, sprite.v0);
+            let mut drawn = 0i32;
+            if (c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32) > 0 {
+                loop {
+                    let top = y - piece;
+                    mb_put_xy(c, quad, x, x + width, top, y);
+                    drawn = drawn.wrapping_add(1);
+                    mb_draw_quad(c, quad)?;
+                    y = y - piece;
+                    if drawn >= c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32 {
+                        break;
+                    }
+                }
+            }
+
+            // Top cap (sprite 0), 31 high.
+            let sprite = c.lw(sprites) as u32;
+            let sprite = mb_sprite(c, sprite);
+            mb_bind(c, &sprite);
+            let top = y - piece_scale * top_cap_h;
+            mb_put_uvs(c, quad, &sprite, sprite.v0);
+            mb_put_xy(c, quad, x, x + width, top, y);
+            mb_draw_quad(c, quad)
+        } else {
+            // ---- Partial bar, up to the fill line y + h * (1 - fill).
+            let empty = height * (FpuF32::ONE - bar.fill);
+            let mut bottom = y + height;
+            let fill_line = y + empty;
+            rect(
+                c,
+                [(0, x), (12, bottom - fill_line), (8, width), (4, fill_line)],
+            );
+
+            // Bottom cap (sprite 2), clipped at the fill line.
+            let sprite = c.lw(sprites.wrapping_add(8)) as u32;
+            let sprite = mb_sprite(c, sprite);
+            let piece = piece_scale * segment_h;
+            let (top, v_top, clipped) = mb_clip_cap(&sprite, bottom - piece, fill_line, piece);
+            mb_bind(c, &sprite);
+            mb_put_uvs(c, quad, &sprite, v_top);
+            mb_put_xy(c, quad, x, x + width, top, bottom);
+            mb_draw_quad(c, quad)?;
+            bottom = top;
+            if clipped {
+                return Ok(());
+            }
+
+            // Segments (sprite 1) until one crosses the fill line.
+            let sprite = c.lw(sprites.wrapping_add(4)) as u32;
+            let sprite = mb_sprite(c, sprite);
+            mb_bind(c, &sprite);
+            mb_put_uvs(c, quad, &sprite, sprite.v0);
+            let mut crossed = false;
+            if (c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32) > 0 {
+                let mut drawn = 0i32;
+                let mut top = bottom - piece;
+                loop {
+                    let clipped = top.le(fill_line);
+                    if clipped {
+                        let cut = fill_line - top;
+                        top = fill_line;
+                        let dv = ((sprite.v1 - sprite.v0) * cut).div(piece);
+                        let v_top = sprite.v0 + dv;
+                        mb_vertex_f(c, quad, 1, MB_V_V, v_top);
+                        mb_vertex_f(c, quad, 0, MB_V_V, v_top);
+                    }
+                    mb_put_xy(c, quad, x, x + width, top, bottom);
+                    mb_draw_quad(c, quad)?;
+                    bottom = top;
+                    if clipped {
+                        crossed = true;
+                        break;
+                    }
+                    drawn = drawn.wrapping_add(1);
+                    if drawn < c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32 {
+                        top = bottom - piece;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if crossed {
+                return Ok(());
+            }
+
+            // Top cap (sprite 0), clipped at the fill line.
+            let sprite = c.lw(sprites) as u32;
+            let sprite = mb_sprite(c, sprite);
+            let piece = piece_scale * top_cap_h;
+            let (top, v_top, _) = mb_clip_cap(&sprite, bottom - piece, fill_line, piece);
+            mb_bind(c, &sprite);
+            mb_put_uvs(c, quad, &sprite, v_top);
+            mb_put_xy(c, quad, x, x + width, top, bottom);
+            mb_draw_quad(c, quad)
+        }
+    })
+}
+
+/// `HUD_DrawMeterBar` with the rectangle it reports answered as a value: `[x, y, w, h]` of the
+/// element (full bar) or of the filled part (partial bar). Callers that read the old out-rect
+/// back call this instead of lending a stack buffer.
+pub fn hud_draw_meter_bar_value(c: &mut Cpu, bar: &MeterBar) -> R<[FpuF32; 4]> {
+    let mut out = [FpuF32::ZERO; 4];
+    hud_draw_meter_bar_with(c, bar, &mut |_, pairs| {
+        for (offset, v) in pairs {
+            out[(offset / 4) as usize] = v;
+        }
+    })?;
+    Ok(out)
+}
+
+/// `void HUD_DrawMeterBar(HUDState*, tHUDDef*, s8, int, const sGaugeBar*, const float* colour,
+/// int flags, float* rect_out, float fill, float sx, float sy)` (0x21d1a0): the register-level
+/// entry's typed form. The rectangle goes to `rect_out` when it is not null, as [`hud_draw_meter_bar_with`]
+/// gives it, in the same order.
+pub fn hud_draw_meter_bar(c: &mut Cpu, bar: &MeterBar, rect_out: u32) -> R<()> {
+    hud_draw_meter_bar_with(c, bar, &mut |c, pairs| {
+        if rect_out != 0 {
+            for (offset, v) in pairs {
+                Addr(rect_out.wrapping_add(offset)).write_fpu(c, v);
+            }
+        }
+    })
+}
+
 // --- WorldLightMan_LightInstanceCB (0x2f5148). -------------------------------------------------
 
 /// `void WorldLightMan_LightInstanceCB(Instance* inst)` (0x2f5148): the world's per-instance
@@ -512,7 +912,7 @@ pub fn world_light_man_light_instance_cb(c: &mut Cpu, inst: u64) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let world = c.lw(gp.wrapping_sub(LIGHT_WORLD_GP)) as u32;
     let game = c.lw(world.wrapping_add(LIGHT_GAME_MODULE)) as u32;
-    let light_man = c.lw(game.wrapping_add(LIGHT_MAN)) as u32;
+    let light_man = c.read_object::<GameModule, _>(game, |g| g.world_light_man);
     let flags = c.lw((inst as u32).wrapping_add(INSTANCE_FLAGS)) as u32;
     let force = ((flags as i32) >> 12) as u32 & 1;
     call_full(
@@ -956,6 +1356,25 @@ fn a_hud_draw_stretched_panel(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_hud_draw_meter_bar(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let bar = MeterBar {
+        hud: arg(c, 0),
+        elems: arg(c, 1),
+        elem: c.g[A2][0] as u8 as i8,
+        style: arg(c, 3),
+        seg: arg(c, 4),
+        colour: arg(c, 5),
+        flags: arg64(c, 6),
+        fill: farg(c, 0),
+        scale_x: farg(c, 1),
+        scale_y: farg(c, 2),
+    };
+    let rect_out = arg(c, 7);
+    let r = hud_draw_meter_bar(c, &bar, rect_out);
+    done_void(c, ra, r);
+}
+
 fn a_world_light_man_light_instance_cb(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let inst = arg64(c, 0);
@@ -1010,6 +1429,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_hud_draw_stretched_panel,
         "HUD_DrawStretchedPanel",
     ),
+    (0x0021_d1a0, a_hud_draw_meter_bar, "HUD_DrawMeterBar"),
     (
         0x002f_5148,
         a_world_light_man_light_instance_cb,
@@ -2020,6 +2440,327 @@ mod tests {
             c.g[A0][0] = ssx3_ee_rt::cpu::sx(SF_ST);
             c.g[A1][0] = ssx3_ee_rt::cpu::sx(n);
         });
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // HUD_DrawMeterBar boundary.
+
+    const MB_BASE: u32 = F + 0x1_0000;
+    const MB_HUD: u32 = MB_BASE;
+    const MB_ELEMS: u32 = MB_BASE + 0x1000;
+    const MB_SEG: u32 = MB_BASE + 0x1400;
+    const MB_COLOUR: u32 = MB_BASE + 0x1410;
+    const MB_RECT: u32 = MB_BASE + 0x1420;
+    const MB_SPRITE: u32 = MB_BASE + 0x1500;
+    const MB_RENDERER_F: u32 = MB_BASE + 0x2000;
+    const MB_STATE_F: u32 = MB_BASE + 0x4000;
+    const MB_VT: u32 = MB_BASE + 0x4100;
+    const MB_JLOG: u32 = MB_BASE + 0x5000;
+    const MB_JCOUNT: u32 = MB_BASE + 0x6000;
+    /// The `DrawPrims` method of the fixture's renderer: `Font_DrawText`'s address, hooked.
+    const MB_DRAW_PRIMS_FN: u32 = 0x0039_1cb0;
+
+    fn mb_get_pos(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(mb_get_pos),
+                ssx3_ee::s04::f_001e91f8__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s04::f_001e91f8__generated);
+    }
+
+    fn mb_get_size(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(mb_get_size),
+                ssx3_ee::s04::f_001e9220__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s04::f_001e9220__generated);
+    }
+
+    fn mb_get_scale(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(mb_get_scale),
+                ssx3_ee::s04::f_001e9290__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s04::f_001e9290__generated);
+    }
+
+    /// The old body's `HUD_AlignElemPos` runs for real (its entry is dropped by the map, the
+    /// two alignment helpers it calls are compared).
+    fn mb_align(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(mb_align), ssx3_ee::s04::f_001f10f8__generated);
+        }
+        ssx3_ee::s04::f_001f10f8__generated(c);
+    }
+
+    /// An alignment helper answers a coordinate in `f0` that depends on its real arguments (the
+    /// vertical helper has no `a2`).
+    fn mb_align_answer(c: &mut Cpu, target: u32) {
+        let h = fakes::mix(
+            c.f[12] as u64
+                ^ (c.f[13] as u64) << 32
+                ^ (c.f[14] as u64).rotate_left(11)
+                ^ c.g[A0][0]
+                ^ c.g[A1][0].rotate_left(7)
+                ^ if target == 0x0021_e750 {
+                    c.g[A2][0].rotate_left(13)
+                } else {
+                    0
+                },
+        );
+        c.f[0] = (((h % 2001) as i32 - 1000) as f32).to_bits();
+        fakes::fake_call(c, target);
+    }
+
+    fn mb_align_x(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(mb_align_x),
+                ssx3_ee::s05::f_0021e750__generated,
+            );
+        }
+        mb_align_answer(c, 0x0021_e750);
+    }
+
+    fn mb_align_y(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(mb_align_y),
+                ssx3_ee::s05::f_0021e7a8__generated,
+            );
+        }
+        mb_align_answer(c, 0x0021_e7a8);
+    }
+
+    /// `DrawPrims`: journals the quad's words (without the vertex padding) and the render
+    /// state's texture short, then answers like any fake.
+    fn mb_draw_prims(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(mb_draw_prims),
+                ssx3_ee::s12::f_00391cb0__generated,
+            );
+        }
+        let n = c.bus.read32(MB_JCOUNT);
+        c.bus.write32(MB_JCOUNT, n.wrapping_add(1));
+        let rec = MB_JLOG + 0x100 * (n % 15);
+        let quad = c.g[A2][0] as u32;
+        let mut at = rec;
+        for v in 0..4u32 {
+            for w in [0u32, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11] {
+                let word = c.bus.read32(quad.wrapping_add(0x30 * v + 4 * w));
+                c.bus.write32(at, word);
+                at += 4;
+            }
+        }
+        let state = c.bus.read32(MB_RENDERER_F + MB_RENDERER_STATE);
+        let tex = c.bus.read16(state + MB_STATE_TEXTURE) as u32;
+        c.bus.write32(at, tex);
+        fakes::fake_call(c, MB_DRAW_PRIMS_FN);
+    }
+
+    fn arm_meter(c: &mut Cpu) {
+        arm_gate(c);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E91F8),
+            mb_get_pos,
+            prev_cell(mb_get_pos),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E9220),
+            mb_get_size,
+            prev_cell(mb_get_size),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E9290),
+            mb_get_scale,
+            prev_cell(mb_get_scale),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001F10F8),
+            mb_align,
+            prev_cell(mb_align),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021E750),
+            mb_align_x,
+            prev_cell(mb_align_x),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021E7A8),
+            mb_align_y,
+            prev_cell(mb_align_y),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391CB0),
+            mb_draw_prims,
+            prev_cell(mb_draw_prims),
+        );
+    }
+
+    fn mb_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0021_d1a0, 8);
+        crate::difftest::elf_image(c);
+        arm_meter(c);
+        c.pc = 0x0021_d1a0;
+        c.bus.write32(MB_JCOUNT, 0);
+        let step = |r: &mut Rng, lo: f32, steps: u32, step: f32| {
+            (lo + (r.next_u32() % steps) as f32 * step).to_bits()
+        };
+        // Sprites: id, v0, u0, u1, v1.
+        for k in 0..4 {
+            let s = MB_SPRITE + 0x20 * k;
+            c.bus.write32(s, r.next_u32());
+            for off in [0xc, 0x10, 0x14, 0x18] {
+                c.bus.write32(s + off, r.f32(1.0));
+            }
+        }
+        for style in 0..4 {
+            for i in 0..3 {
+                let p = MB_SPRITE + 0x20 * (r.next_u32() % 4);
+                c.bus
+                    .write32(MB_HUD + MB_HUD_SPRITES + 0xc * style + 4 * i, p);
+            }
+        }
+        // Layout elements -1..4.
+        for i in 0..6u32 {
+            let e = MB_ELEMS - 0x24 + 0x24 * i;
+            c.bus.write16(e, (r.next_u32() % 640) as u16);
+            c.bus.write16(e + 2, (r.next_u32() % 448) as u16);
+            c.bus.write16(e + 4, (1 + r.next_u32() % 64) as u16);
+            let h = if r.next_u32() % 8 == 0 {
+                -((r.next_u32() % 16) as i16)
+            } else {
+                (8 + r.next_u32() % 293) as i16
+            };
+            c.bus.write16(e + 6, h as u16);
+            for off in [8, 0xc] {
+                let s = step(&mut r, 0.25, 8, 0.25);
+                c.bus.write32(e + off, s);
+            }
+            for off in [0x10, 0x14, 0x18, 0x1c] {
+                c.bus.write32(e + off, r.f32(1.0));
+            }
+            c.bus.write8(e + MB_ELEM_HALIGN, (r.next_u32() % 4) as u8);
+            c.bus.write8(e + MB_ELEM_VALIGN, (r.next_u32() % 4) as u8);
+            c.bus.write8(e + MB_ELEM_BLEND, r.next_u32() as u8);
+        }
+        let seg_scale = step(&mut r, 0.5, 5, 0.25);
+        c.bus.write32(MB_SEG, seg_scale);
+        c.bus
+            .write32(MB_SEG + 4, ((r.next_u32() % 7) as i32 - 1) as u32);
+        for i in 0..4 {
+            c.bus.write32(MB_COLOUR + 4 * i, r.f32(1.0));
+        }
+        // The renderer: render state and the vtable's DrawPrims.
+        c.bus.write32(GAME_GP - MB_GP_RENDERER, MB_RENDERER_F);
+        c.bus.write32(MB_RENDERER_F + MB_RENDERER_STATE, MB_STATE_F);
+        c.bus.write32(MB_STATE_F + MB_STATE_FLAGS, r.next_u32());
+        c.bus.write32(MB_RENDERER_F + MB_RENDERER_VPTR, MB_VT);
+        let slot = MB_VT + 8 * MB_SLOT_DRAW_PRIMS;
+        c.bus.write16(slot, ((r.next_u32() % 16) * 4) as u16);
+        c.bus.write32(slot + 4, MB_DRAW_PRIMS_FN);
+        // Arguments.
+        let idx = (r.next_u32() % 6) as i32 - 1;
+        c.g[A0][0] = MB_HUD as u64;
+        c.g[A1][0] = MB_ELEMS as u64;
+        c.g[A2][0] = (r.next_u32() & !0xff) as u64 | (idx as u8) as u64;
+        c.g[A3][0] = (r.next_u32() % 4) as u64;
+        c.g[T0][0] = MB_SEG as u64;
+        c.g[T1][0] = MB_COLOUR as u64;
+        c.g[T2][0] = (r.next_u32() % 4) as u64;
+        c.g[T3][0] = if seed % 4 == 0 { 0 } else { MB_RECT as u64 };
+        c.f[12] = if seed % 3 == 0 {
+            0x3f80_0000
+        } else {
+            ((r.next_u32() % 1101) as f32 / 1000.0).to_bits()
+        };
+        c.f[13] = step(&mut r, 0.5, 7, 0.25);
+        c.f[14] = step(&mut r, 0.5, 7, 0.25);
+    }
+
+    fn mb_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            // The old body's `HUD_AlignElemPos` runs for real: its entry is not compared, the
+            // alignment helpers it calls are.
+            0x001f_10f8 => fakes::Map::Drop(0),
+            // DrawPrims: the quad is a stack buffer (journalled by the fake), `f12`/`f13` are
+            // whatever the alignment left.
+            MB_DRAW_PRIMS_FN => fakes::Map::As([r[0], r[1], r[2], 0, r[4], 0, 0]),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn old_meter(c: &mut Cpu) {
+        ssx3_ee::s05::f_0021d1a0__generated(c);
+    }
+
+    fn new_meter(c: &mut Cpu) {
+        a_hud_draw_meter_bar(c);
+    }
+
+    /// The value core instead of the pointer-taking function: the rect it answers is stored
+    /// (`x, y, w, h`) when the caller lent a pointer.
+    fn new_meter_value(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let bar = MeterBar {
+            hud: arg(c, 0),
+            elems: arg(c, 1),
+            elem: c.g[A2][0] as u8 as i8,
+            style: arg(c, 3),
+            seg: arg(c, 4),
+            colour: arg(c, 5),
+            flags: arg64(c, 6),
+            fill: farg(c, 0),
+            scale_x: farg(c, 1),
+            scale_y: farg(c, 2),
+        };
+        let rect_out = arg(c, 7);
+        let r = hud_draw_meter_bar_value(c, &bar).map(|rect| {
+            if rect_out != 0 {
+                for (i, v) in rect.into_iter().enumerate() {
+                    Addr(rect_out + 4 * i as u32).write_fpu(c, v);
+                }
+            }
+        });
+        done_void(c, ra, r);
+    }
+
+    /// `HUD_DrawMeterBar` against the generated body. The old side's getters run for real
+    /// unrecorded (folded) and so does its `HUD_AlignElemPos` (entry dropped); the alignment
+    /// helpers and `DrawPrims` are answered deterministically, and `DrawPrims` journals the
+    /// quad's vertex words and the bound texture on every call, so the vertex set-up, the
+    /// colour ints and the UV/position values are compared, not just the call arguments.
+    ///
+    /// Branches reached: element index -1..4 (the byte comes with junk upper bits), heights 8..300
+    /// and negative (no texture: 0), random align/blend bytes and flags; fill exactly 1.0 on every
+    /// third seed (full bar: bottom cap, `count` segments for count -1..5, top cap); other fills
+    /// 0..1.1 (partial bar: bottom cap clipped or not, a segment crossing the fill line or the
+    /// loop ending at the count, top cap clipped or not, the early returns); the rect pointer
+    /// null on every fourth seed; an unwind at a random call (an alignment helper or a quad).
+    /// Not reached: NaN/inf fills (the PS2 has none).
+    #[test]
+    fn hud_draw_meter_bar_boundary() {
+        fakes::boundary_mapped(old_meter, new_meter, 300, &mb_setup, mb_map, &[]);
+    }
+
+    /// The same, through `hud_draw_meter_bar_value` (the rect as a value, stored by the test
+    /// adapter): the owned rect equals what the old body wrote to its out-pointer.
+    #[test]
+    fn hud_draw_meter_bar_value_boundary() {
+        fakes::boundary_mapped(old_meter, new_meter_value, 300, &mb_setup, mb_map, &[]);
     }
 }
 

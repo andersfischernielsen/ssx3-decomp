@@ -47,6 +47,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -211,7 +212,9 @@ const GP_EVENT_FLAG: u32 = 0xa70;
 const GP_MAIN_BANK_NAME: u32 = 0x3ac;
 /// The world's manager (`+0x84`), its rider table (`+0xc`) and the table's focus manager (`+0xa4`).
 const W_MANAGER: u32 = 0x84;
+#[cfg(test)]
 const M_RIDERS: u32 = 0xc;
+#[cfg(test)]
 const RIDERS_FOCUS: u32 = 0xa4;
 
 /// The engine.
@@ -514,8 +517,8 @@ pub fn script_view_obj_deactivate(c: &mut Cpu, this: u32, player: u32) -> R<()> 
         let gp = c.g[GP][0] as u32;
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let manager = rd32(c, world.wrapping_add(W_MANAGER));
-        let riders = rd32(c, manager.wrapping_add(M_RIDERS));
-        let focus = rd32(c, riders.wrapping_add(RIDERS_FOCUS));
+        let riders = c.read_object::<GameModule, _>(manager, |g| g.ai);
+        let focus = c.read_object::<Ai, _>(riders, |a| a.focus_man);
         gcall(c, REMOVE_BOX, [focus, this.wrapping_add(V_FOCUS_BOX)])?;
         wr32(c, this.wrapping_add(V_FOCUS_ON), 0);
     }

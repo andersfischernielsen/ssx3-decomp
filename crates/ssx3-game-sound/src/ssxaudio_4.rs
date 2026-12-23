@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -134,12 +135,9 @@ const AUD_PLAYLIST_ACTIVE: u32 = 0x510;
 const GAME_AUDIO_STATE: u32 = 0x0053_5c11;
 
 /// `Rider`/`RaceMan`/`World` field offsets read by `EnterGame` and `ResetRaceSounds`.
-const RACE_MAN_RIDERS: u32 = 0x28;
-const RACE_MAN_RIDER_COUNT: u32 = 0x78;
 const RIDER_VTABLE2: u32 = 0x6c0;
 const RIDER_VTABLE2_SLOT: u32 = 7;
 const WORLD_MODULE: u32 = 0x84;
-const MODULE_UI: u32 = 0x10;
 const UI_PAINTER: u32 = 0x8;
 
 /// Constants the `LoadFrontEndAudio` body passes to `IniParser_GetString` / `SND_BANK_MAN_LOAD_BANK`.
@@ -301,7 +299,7 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
     let instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let reward = gcall(c, BE_GET_INTERFACE, [instance, 0xd])?;
     let race_man = gcall(c, GET_RACE_MAN, NO_ARGS)?;
-    let rider = rd32(c, race_man.wrapping_add(RACE_MAN_RIDERS));
+    let rider = c.read_object::<Ai, _>(race_man, |a| a.riders[0]);
     let character = gcall(c, RIDER_GET_CHARACTER, [rider])?;
     let playlist = gcall(c, REWARD_ENABLED_SONGS, [reward, 0, character])?;
     let audio_setting = gcall(c, REWARD_AUDIO_SETTING, [reward, 0, character])?;
@@ -347,7 +345,7 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
     let key_mix = g.wrapping_add(0x2180);
     let world = rd32(c, g.wrapping_sub(GP_WORLD));
     let module = rd32(c, world.wrapping_add(WORLD_MODULE));
-    let ui = rd32(c, module.wrapping_add(MODULE_UI));
+    let ui = c.read_object::<GameModule, _>(module, |g| g.world);
     let painter = rd32(c, ui.wrapping_add(UI_PAINTER));
 
     let q1 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_music])?;
@@ -384,7 +382,7 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
             let i = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
             let flag_iface = gcall(c, BE_GET_INTERFACE, [i, 1])?;
             let race_man = gcall(c, GET_RACE_MAN, NO_ARGS)?;
-            let obj = rd32(c, race_man.wrapping_add(RACE_MAN_RIDERS));
+            let obj = c.read_object::<Ai, _>(race_man, |a| a.riders[0]);
             let value = gvcall(
                 c,
                 obj.wrapping_add(RIDER_VTABLE2),
@@ -424,6 +422,22 @@ fn a_ssx_audio_system_enter_game(c: &mut Cpu) {
 
 // --- SSXAudioSystem_ResetRaceSounds (0x2871b0). -----------------------------------------------
 
+/// `Ai.riders[idx]`; an index past the table is a state the game never reaches.
+fn ai_rider(c: &mut Cpu, ai: u32, idx: u32) -> R<u32> {
+    let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
+    match riders.get(idx as usize) {
+        Some(&r) => Ok(r),
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x0028_71b0,
+                "SSXAudioSystem_ResetRaceSounds: rider index past the AI table",
+            );
+            Err(Unwound)
+        }
+    }
+}
+
 /// `void SSXAudioSystem_ResetRaceSounds(SSXAudioSystem* self)` (0x2871b0): clear the rider air
 /// flags, stop the trick-meter sound, duck to the stream (`SetFadeMode(3, 0.5, 1.0)`), reset the
 /// world trigger played list, stop the two wipeout loops for each race-manager entry, then
@@ -438,17 +452,15 @@ pub fn ssx_audio_system_reset_race_sounds(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, WORLD_TRIGGER_RESET_PLAYED_LIST, [played])?;
 
     let race_man = gcall(c, GET_RACE_MAN, NO_ARGS)?;
-    let count = c.lw(race_man.wrapping_add(RACE_MAN_RIDER_COUNT)) as i64;
+    let count = c.read_object::<Ai, _>(race_man, |a| a.riders_allocated) as i64;
     if count > 0 {
         let mut idx = 0i64;
         loop {
             let rm = gcall(c, GET_RACE_MAN, NO_ARGS)?;
-            let entry = rm.wrapping_add((idx as u32).wrapping_shl(2));
-            let rider = rd32(c, entry.wrapping_add(RACE_MAN_RIDERS));
+            let rider = ai_rider(c, rm, idx as u32)?;
             gcall(c, STOP_WIPEOUT_LOOP, [this, rider])?;
             let rm = gcall(c, GET_RACE_MAN, NO_ARGS)?;
-            let entry = rm.wrapping_add((idx as u32).wrapping_shl(2));
-            let rider = rd32(c, entry.wrapping_add(RACE_MAN_RIDERS));
+            let rider = ai_rider(c, rm, idx as u32)?;
             gcall(c, STOP_WIPEOUT_LOOP2, [this, rider])?;
             idx += 1;
             if idx < count {

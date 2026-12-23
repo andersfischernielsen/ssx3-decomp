@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,12 +98,11 @@ const CHECK_RIDER_COLLISIONS: u32 = 0x0010_7888;
 
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
-/// `gp - 0x848`: the app's game object (`+0x10` an int scale, `+0x84` the game, whose `+0x44` is
-/// the material table of 0xb0-byte entries).
+/// `gp - 0x848`: the app's game object (`+0x10` an int scale, `+0x84` the `GameModule`, whose
+/// `surf_prop_cache` (`+0x44`) is the material table of 0xb0-byte entries).
 const GP_GAME: u32 = 0x848;
 const GAME_SCALE: u32 = 0x10;
 const GAME_WORLD: u32 = 0x84;
-const WORLD_MATERIALS: u32 = 0x44;
 const MATERIAL_SIZE: u32 = 0xb0;
 /// `gp + 0xce8`: the WScript manager. `gp - 0x1fd0`: the id word stored in the rider's wall
 /// record while the wall collision runs.
@@ -365,7 +365,7 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     // The material of the hit: a resetting material or surface sends the rider back.
     let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
     let world = rd32(c, game + GAME_WORLD);
-    let materials = rd32(c, world + WORLD_MATERIALS);
+    let materials = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
     let material = rd32(c, hit + H_MATERIAL);
     let entry = materials.wrapping_add(material.wrapping_mul(MATERIAL_SIZE));
     let surface = rd32(c, hit + H_SURFACE);
@@ -760,6 +760,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
+    const WORLD_MATERIALS: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{put_vec, Rng, DATA, GAME_GP};

@@ -8,6 +8,7 @@
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::{cpu::reg::GP, funcs::GuestFn, Cpu};
+use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002d_1be0, get_nash, "World_GetNash"),
@@ -16,13 +17,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 const APP_GP: u32 = 0x848;
 const APP_GAME_MODULE: u32 = 0x84;
-const GAME_MODULE_NASH: u32 = 0x20;
 
 /// Return the current game module's Nash spatial index.
 fn world_get_nash(c: &mut Cpu, gp: u32) -> u32 {
     let app = c.bus.read32(gp.wrapping_sub(APP_GP));
     let module = c.bus.read32(app.wrapping_add(APP_GAME_MODULE));
-    c.bus.read32(module.wrapping_add(GAME_MODULE_NASH))
+    c.read_object::<GameModule, _>(module, |g| g.nash)
 }
 
 fn get_nash(c: &mut Cpu) {

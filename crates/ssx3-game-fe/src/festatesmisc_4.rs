@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, WArg};
 
 type R<T> = Result<T, Unwound>;
@@ -1477,8 +1478,8 @@ pub fn session_transition_in(c: &mut Cpu, this: u64, on: u64) -> R<u64> {
     let app = gpw(c, GP_APP);
     let game = rd(c, app, APP_GAME_MODULE_OWNER);
     if game != 0 {
-        let scene = rd(c, game, 0x0c);
-        let rider = rd(c, scene, 0x28);
+        let scene = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
+        let rider = sx(c.read_object::<Ai, _>(scene as u32, |a| a.riders[0]));
         let position = vcall(c, addi(rider, 0x6c0), 0, 0x28, &[])?;
         // The position vector is copied word by word into a scratch the marker search reads
         // (x, y and z only): the one stack buffer that stays, lent to that one call.
@@ -1691,7 +1692,7 @@ pub fn replay_menu_init(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, REPLAY_UPDATE_CAMERA_TEXT, &[this])?;
     let app = gpw(c, GP_APP);
     let owner = rd(c, app, APP_GAME_MODULE_OWNER);
-    let replay = rd(c, owner, 0x28);
+    let replay = sx(c.read_object::<GameModule, _>(owner as u32, |g| g.replay));
     let camera = rd(c, replay, 0x608);
     wr(c, this, 0xb4, (camera != 0) as u64);
     let hash = hash_of(c, STR_REPLAY_MENU)?;

@@ -35,6 +35,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,8 +76,11 @@ const RIDER_PENDING: u32 = 0x874;
 const RIDER_PENDING_COUNT: u32 = 0x87c;
 
 /// `GameModule.raceType` (`+0x214`, 4 is a race) and `SSXRaceMan`'s two racer counts.
+#[cfg(test)]
 const MODULE_RACE_TYPE: u32 = 0x214;
+#[cfg(test)]
 const RACE_MAN_COUNT_A: u32 = 0x7c;
+#[cfg(test)]
 const RACE_MAN_COUNT_B: u32 = 0x80;
 
 /// `BankMonitor`: the push queue (`+0x1d8`), its inline 24-byte record template (`+0x1dc`), the
@@ -289,7 +293,7 @@ pub fn ssx_audio_system_on_race_position_change(
         return Ok(());
     }
     let module = gcall(c, GET_GAME_MODULE, [])?;
-    if rd(c, module.wrapping_add(MODULE_RACE_TYPE)) != 4 {
+    if c.read_object::<GameModule, _>(module as u32, |g| g.current_state_id) != 4 {
         return Ok(());
     }
 
@@ -304,9 +308,9 @@ pub fn ssx_audio_system_on_race_position_change(
     }
 
     let race_man = gcall(c, GET_RACE_MAN, [])?;
-    let count_a = rd(c, race_man.wrapping_add(RACE_MAN_COUNT_A));
+    let count_a = c.read_object::<Ai, _>(race_man as u32, |a| a.players_allocated) as u32;
     let race_man = gcall(c, GET_RACE_MAN, [])?;
-    let count_b = rd(c, race_man.wrapping_add(RACE_MAN_COUNT_B));
+    let count_b = c.read_object::<Ai, _>(race_man as u32, |a| a.computers_allocated) as u32;
     let total = sx(count_a.wrapping_add(count_b)) as i64;
     if total < 2 {
         return Ok(());

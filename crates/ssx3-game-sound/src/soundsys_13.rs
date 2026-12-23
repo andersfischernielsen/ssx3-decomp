@@ -9,11 +9,11 @@
 //! function stay `gcall`/`call_ptr` by address, so the call logs match the old bodies' (same-unit
 //! calls included).
 //!
-//! `SSXAudioSystem_RiderSay207D` (0x2a0560) is held out of `TYPED` (rule 4): its typed body
-//! would have to pass the two stack pointers (`sp+0x10`, `sp+0x14`) to the legacy
-//! `Math_SinCos` (0x31be50), read the sine/cosine back into VU0 vectors and feed the direction
-//! dot product (`0x2a076c`..`0x2a0794`). That private guest-stack out-record belongs to a
-//! register-level callee and is not typed native scratch.
+//! `SSXAudioSystem_RiderSay207D` (0x2a0560) is native: `Math_SinCos` is the pure core
+//! `ssx3_game_util::math_sincos::sin_cos` (no stack words), the heading vector `(cos, sin, 0, 0)`
+//! is a Rust value loaded straight into `vf3`, and the two direction dot products run the old VU0
+//! macro sequence on it and the riders' direction vectors; every other callee is still a `gcall`
+//! by address.
 //!
 //! Floats: the VU0 distance math of `IsCloserToSecondView` keeps the exact VU0 macro sequence and
 //! stack-vector scratch of the old body; the wipeout progress test uses `FpuF32` (`c.le.s` total
@@ -33,6 +33,8 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,6 +60,10 @@ const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 const RIDER_GET_CHARACTER: u32 = 0x0012_3128;
 const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 const SPCH_MAKE_ID: u32 = 0x003d_8008;
+const RIDER_GET_STATE: u32 = 0x0012_3168;
+const GET_RACE_CLOCK_OWNER: u32 = 0x0028_b1c8;
+const GET_RIDER_VOICE_MASK: u32 = 0x002a_1d48;
+const GET_RIDER_RIVALRY: u32 = 0x002a_1820;
 
 // --- Guest state. ------------------------------------------------------------------------------
 
@@ -104,10 +110,33 @@ const RIDER_LOCAL: u32 = 0x87c;
 /// Scripting-object vtable slots used here: `IsAI` (`+0x48`) and `GetPosition` (`+0x28`).
 const VT_IS_AI: u32 = 0x48;
 const VT_POSITION: u32 = 0x28;
+/// The scripting object's direction getter slot (`+0x10`) and the rider's heading (`+0x4cc`).
+const VT_DIRECTION: u32 = 0x10;
+const RIDER_HEADING: u32 = 0x4cc;
+/// `SSXAudioSystem`: the last-say time (`+0x582c`) and the world clock object field it is
+/// compared with (`clock + 0xc` -> `+8`).
+const AUDIO_LAST_SAY: u32 = 0x582c;
+#[cfg(test)]
+const CLOCK_TIME_PTR: u32 = 0xc;
+#[cfg(test)]
+const CLOCK_TIME: u32 = 0x8;
+/// `RiderSay207D`: the minimum gap since the last say, in 60 Hz frames (10 s at any rate).
+const SAY_MIN_GAP_FRAMES60: u32 = 600;
+/// The speech lines of the overtake exchange.
+const LINE_PASSED_RIVAL: u32 = 0x2080;
+const LINE_PASSER_RIVAL: u32 = 0x207d;
+const LINE_PASSED_ENEMY: u32 = 0x2081;
+const LINE_PASSER_ENEMY: u32 = 0x207f;
 
 /// `gp`-relative speech post-hook pointer (`+0x173c`) and listener radius (`+0x5e8`).
 const GP_SPEECH_POST_HOOK: u32 = 0x173c;
 const GP_LISTENER_RADIUS: u32 = 0x5e8;
+/// `gp`-relative game-state word (`-0x84c`, whose `+0x550` word must be 2), and the three
+/// heading-difference thresholds (`-0x456c`, `-0x4568`, `-0x4564`) of `RiderSay207D`.
+const GP_SAY_STATE: u32 = 0x84c;
+const GP_SAY_NEAR: u32 = 0x456c;
+const GP_SAY_FAR: u32 = 0x4568;
+const GP_SAY_CLOSE: u32 = 0x4564;
 
 /// The speech lines posted by `SpeechWipeoutRecover` for the three track categories.
 const LINE_CAT1: u32 = 0x2088;
@@ -193,7 +222,8 @@ pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R
     with_stack(c, 0x30, |c, base| -> R<u32> {
         let _ = gcall(c, GET_VIEW_POS, [this, 0])?;
         let p0 = c.g[V0][0] as u32;
-        c.lqc2(3, p0);
+        let eye = c.read_object::<GameCamera, _>(p0.wrapping_sub(0x20), |g| g.eye);
+        c.vu0().set_vf(3, eye);
         c.lqc2(4, pos);
         c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
         c.sqc2(5, base.wrapping_add(0x10));
@@ -201,7 +231,8 @@ pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R
         c.sq(2, base);
         let _ = gcall(c, GET_VIEW_POS, [this, 1])?;
         let p1 = c.g[V0][0] as u32;
-        c.lqc2(3, p1);
+        let eye = c.read_object::<GameCamera, _>(p1.wrapping_sub(0x20), |g| g.eye);
+        c.vu0().set_vf(3, eye);
         c.lqc2(4, pos);
         c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
         c.sqc2(5, base.wrapping_add(0x20));
@@ -468,6 +499,203 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     Ok(())
 }
 
+// --- SSXAudioSystem_RiderSay207D (0x2a0560). ----------------------------------------------------
+
+/// Call the scripting object's virtual method at `slot` (`{ short delta; short; fn }`): the
+/// object is `rider + 0x6c0`, its vtable pointer is read now, `this = obj + delta`.
+fn script_vcall(c: &mut Cpu, rider: u32, slot: u32) -> R<u64> {
+    let obj = rider.wrapping_add(RIDER_SCRIPT_OBJ);
+    let vt = rd32(c, obj);
+    let delta = c.lh(vt.wrapping_add(slot)) as u32;
+    let target = rd32(c, vt.wrapping_add(slot).wrapping_add(4));
+    let _ = gcall(c, target, [obj.wrapping_add(delta)])?;
+    Ok(c.g[V0][0])
+}
+
+/// `IsAI() || !local`: the rider speaks for itself only when it is an AI rider or not a local
+/// human (the scripting object's `IsAI`, then the local flag `rider + 0x87c`).
+fn is_ai_or_nonlocal(c: &mut Cpu, rider: u32) -> R<bool> {
+    if script_vcall(c, rider, VT_IS_AI)? != 0 {
+        return Ok(true);
+    }
+    Ok(c.lw(rider.wrapping_add(RIDER_LOCAL)) == 0)
+}
+
+/// `dir . *vec` as the old VU0 macro sequence computes it (`vmul`, then the x lane of
+/// `adda`/`madda`/`madd` over y, z and w): the four-lane dot product of the heading `dir` and
+/// the 16-byte vector at `at`.
+fn heading_dot(c: &mut Cpu, dir: [u32; 4], at: u32) -> FpuF32 {
+    c.vu0().set_vf(3, dir);
+    c.lqc2(5, at);
+    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+    c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
+    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+    FpuF32(c.vu0().vf(4)[0])
+}
+
+/// Post a speech line through the post hook (`gp + 0x173c`) with `argc` arguments: the
+/// `SPCH_MakeId(1, 0, line)` id, `argc`, the speech mask and the priority (and `extra` in `t0`
+/// for the three-argument form).
+fn speech_post_say(
+    c: &mut Cpu,
+    line: u32,
+    argc: u64,
+    mask: u64,
+    priority: u64,
+    extra: Option<u64>,
+) -> R<()> {
+    let _ = gcall(c, SPCH_MAKE_ID, [1, 0, line])?;
+    let id = c.g[V0][0];
+    let hook = c.lw(gp(c).wrapping_add(GP_SPEECH_POST_HOOK)) as u32;
+    c.g[A0][0] = id;
+    c.g[A1][0] = argc;
+    c.g[A2][0] = mask;
+    c.g[A3][0] = priority;
+    if let Some(t0) = extra {
+        c.g[T0][0] = t0;
+    }
+    call_ptr(c, hook, JOB_RA)?;
+    Ok(())
+}
+
+/// `void SSXAudioSystem_RiderSay207D(SSXAudioSystem* sys, Rider* a, Rider* b)` (0x2a0560,
+/// `cSSXAudio_SpeakOvertake`): the taunt exchange when rider `a` passes rider `b`. Only with
+/// speech volume on, the game state word at `gp - 0x84c` equal to 2, outside replays, with both
+/// riders in a state `0x123168` accepts, at least 600 clock ticks after the last say, both
+/// riders before the finish (progress below 0), the pair audible to the followed rider (one of
+/// them is the followed rider unless both are AI or non-local humans), the speech instance
+/// ready and both riders in the same listener view. The heading `(cos, sin)` of `b` is dotted
+/// with both riders' direction vectors; the difference must lie between the near and far
+/// thresholds. Then, by their rivalry (`GetRiderRivalry`): 2 posts lines 0x2081 (for `a`, if its
+/// event context is accepted) and 0x207f (for `b`); 0 or 1 posts 0x2080 (for `a`, three-argument
+/// form with the voice mask `| 0x1000`) and 0x207d (for `b`); anything else says nothing. The
+/// priority word is 2 when the difference reaches the close threshold, else 1.
+///
+/// `Math_SinCos` is the pure core (no stack out-words); the heading vector is a Rust value loaded
+/// into `vf3`. The `t0` word of the two-argument posts is not set (the hook reads it only for
+/// `argc == 3`).
+pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) -> R<()> {
+    let _ = gcall(c, IS_SPEECH_VOLUME_ON, [sys])?;
+    if c.g[V0][0] == 0 {
+        return Ok(());
+    }
+    let g = gp(c);
+    let state = rd32(c, g.wrapping_sub(GP_SAY_STATE));
+    if (c.lw(state.wrapping_add(0x550)) ^ 2) != 0 {
+        return Ok(());
+    }
+    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    if c.g[V0][0] != 0 {
+        return Ok(());
+    }
+    let _ = gcall(c, RIDER_GET_STATE, [a])?;
+    if c.g[V0][0] != 0 {
+        return Ok(());
+    }
+    let _ = gcall(c, RIDER_GET_STATE, [b])?;
+    if c.g[V0][0] != 0 {
+        return Ok(());
+    }
+    let _ = gcall(c, GET_RACE_CLOCK_OWNER, [b])?;
+    let clock = c.g[V0][0] as u32;
+    let time_ptr = c.read_object::<GameModule, _>(clock, |g| g.ai);
+    let last = rd32(c, sys.wrapping_add(AUDIO_LAST_SAY));
+    let now = c.read_object::<Ai, _>(time_ptr, |a| a.tick) as u32;
+    let gap = ssx3_game_base::tick::ticks_from_frames60(c, SAY_MIN_GAP_FRAMES60);
+    if i64::from(now.wrapping_sub(last) as i32) < i64::from(gap) {
+        return Ok(());
+    }
+    if FpuF32::ZERO.le(FpuF32(c.lw(a.wrapping_add(RIDER_PROGRESS)) as u32)) {
+        return Ok(());
+    }
+    if FpuF32::ZERO.le(FpuF32(c.lw(b.wrapping_add(RIDER_PROGRESS)) as u32)) {
+        return Ok(());
+    }
+    let a_self = is_ai_or_nonlocal(c, a)?;
+    let b_self = is_ai_or_nonlocal(c, b)?;
+    let _ = gcall(c, FIND_RIDER, [sys, u32::MAX])?;
+    let followed = c.g[V0][0];
+    if a_self && b_self && sx(a) != followed && sx(b) != followed {
+        return Ok(());
+    }
+    let speech = sys.wrapping_add(AUDIO_SPEECH_SYS);
+    let _ = gcall(c, SPEECH_IS_INSTANCE_READY, [speech, 0])?;
+    if c.g[V0][0] == 0 {
+        return Ok(());
+    }
+    // Both riders must be heard by the same listener view.
+    let pos_a = script_vcall(c, a, VT_POSITION)? as u32;
+    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos_a])?;
+    let view_a = c.g[V0][0];
+    if (view_a as i64) < 0 {
+        return Ok(());
+    }
+    let pos_b = script_vcall(c, b, VT_POSITION)? as u32;
+    c.lwc1(12, gp(c).wrapping_add(GP_LISTENER_RADIUS));
+    let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos_b])?;
+    if view_a != c.g[V0][0] {
+        return Ok(());
+    }
+    // Heading of b against both riders' directions.
+    let heading = FpuF32(c.lw(b.wrapping_add(RIDER_HEADING)) as u32);
+    let (sin, cos) = sin_cos(heading);
+    let dir = [cos.0, sin.0, 0, 0];
+    let dir_a = script_vcall(c, a, VT_DIRECTION)? as u32;
+    let dot_a = heading_dot(c, dir, dir_a);
+    let dir_b = script_vcall(c, b, VT_DIRECTION)? as u32;
+    let dot_b = heading_dot(c, dir, dir_b);
+    let diff = dot_a - dot_b;
+    let near = FpuF32(c.lw(gp(c).wrapping_sub(GP_SAY_NEAR)) as u32);
+    if !near.lt(diff) {
+        return Ok(());
+    }
+    let far = FpuF32(c.lw(gp(c).wrapping_sub(GP_SAY_FAR)) as u32);
+    if !diff.lt(far) {
+        return Ok(());
+    }
+    let _ = gcall(c, GET_RIDER_SPEECH_MASK, [a])?;
+    let mask_a = c.g[V0][0];
+    let _ = gcall(c, GET_RIDER_VOICE_MASK, [sys, b])?;
+    let voice_b = c.g[V0][0];
+    let _ = gcall(c, GET_RIDER_SPEECH_MASK, [b])?;
+    let mask_b = c.g[V0][0];
+    let close = FpuF32(c.lw(gp(c).wrapping_sub(GP_SAY_CLOSE)) as u32);
+    let priority = if close.le(diff) { 2u64 } else { 1 };
+    let _ = gcall(c, GET_RIDER_RIVALRY, [sys, a, b])?;
+    let rivalry = c.g[V0][0];
+    if rivalry == 2 {
+        if speech_set_context(c, speech, a, LINE_PASSED_ENEMY)? {
+            speech_post_say(c, LINE_PASSED_ENEMY, 2, mask_a, priority, None)?;
+        }
+        if !speech_set_context(c, speech, b, LINE_PASSER_ENEMY)? {
+            return Ok(());
+        }
+        speech_post_say(c, LINE_PASSER_ENEMY, 2, mask_b, priority, None)?;
+        return Ok(());
+    }
+    if rivalry >= 2 {
+        return Ok(());
+    }
+    if speech_set_context(c, speech, a, LINE_PASSED_RIVAL)? {
+        speech_post_say(
+            c,
+            LINE_PASSED_RIVAL,
+            3,
+            mask_a,
+            priority,
+            Some(voice_b | 0x1000),
+        )?;
+    }
+    if !speech_set_context(c, speech, b, LINE_PASSER_RIVAL)? {
+        return Ok(());
+    }
+    speech_post_say(c, LINE_PASSER_RIVAL, 2, mask_b, priority, None)?;
+    Ok(())
+}
+
 /// Read a 32-bit word as a `lw` leaves it (sign-extended).
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -526,8 +754,19 @@ fn a_ssx_audio_speech_wipeout_recover(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_ssx_audio_system_rider_say_207d(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ssx_audio_system_rider_say_207d(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002a_0560,
+        a_ssx_audio_system_rider_say_207d,
+        "SSXAudioSystem_RiderSay207D",
+    ),
     (
         0x002a_5cd8,
         a_crowd_audio_instance_set_source_param,
@@ -592,6 +831,17 @@ mod tests {
     const CFG_CTX_ACCEPT: u32 = 0x3c;
     const CFG_CHARACTER: u32 = 0x40;
     const CFG_CTX_CALLS: u32 = 0x44;
+    // RiderSay207D words.
+    const CFG_STATE_A: u32 = 0x48;
+    const CFG_STATE_B: u32 = 0x4c;
+    const CFG_CLOCK: u32 = 0x50;
+    const CFG_VOICE_MASK: u32 = 0x54;
+    const CFG_RIVALRY: u32 = 0x58;
+    const CFG_SPEECH_MASK_B: u32 = 0x60;
+    const CFG_VIEW_N: u32 = 0x64;
+    const CFG_VIEW_SPLIT: u32 = 0x68;
+    const CFG_VIEW_RESULT2: u32 = 0x6c;
+    const CFG_HOOK_N: u32 = 0x70;
 
     // Fixture objects: DATA + 0x20000 .. 0x30000 (the rider spans +0x21000..+0x218a0).
     const SYS: u32 = DATA + 0x20000;
@@ -603,6 +853,18 @@ mod tests {
     const VIEW1: u32 = DATA + 0x21c00;
     const POS: u32 = DATA + 0x21d00;
     const TRACK: u32 = DATA + 0x21e00;
+
+    // `RiderSay207D` fixture: two riders with their own scripting vtables and direction
+    // vectors, the clock objects and the game-state word.
+    const RIDER_A: u32 = DATA + 0x28000;
+    const VT_A: u32 = DATA + 0x28a00;
+    const VEC_A: u32 = DATA + 0x28b00;
+    const RIDER_B: u32 = DATA + 0x2a000;
+    const VT_B: u32 = DATA + 0x2aa00;
+    const VEC_B: u32 = DATA + 0x2ab00;
+    const CLOCK: u32 = DATA + 0x2c000;
+    const TIME_OBJ: u32 = DATA + 0x2c100;
+    const SAY_STATE: u32 = DATA + 0x2c200;
 
     const MON: u32 = DATA + 0x22000;
     const MON2: u32 = DATA + 0x22400;
@@ -736,12 +998,21 @@ mod tests {
         f_002b0e28__generated,
         CFG_INSTANCE_READY
     );
+    // `GetRiderSpeechMask(rider)`: rider B has its own word (`RiderSay207D` asks for both).
     gated_fake!(
         fake_speech_mask,
         s08,
         OVERRIDE_0029F330,
-        f_0029f330__generated,
-        CFG_SPEECH_MASK
+        f_0029f330__generated | c | {
+            let who = c.g[A0][0] as u32;
+            let at = if who == RIDER_B {
+                CFG_SPEECH_MASK_B
+            } else {
+                CFG_SPEECH_MASK
+            };
+            let v = c.bus.read32(CFG + at);
+            answer(c, v);
+        }
     );
     gated_fake!(
         fake_group5,
@@ -757,12 +1028,22 @@ mod tests {
         f_002a4040__generated,
         CFG_MODE4
     );
+    // `FindViewInRange`: the second call answers its own word when `CFG_VIEW_SPLIT` is set.
     gated_fake!(
         fake_view_result,
         s07,
         OVERRIDE_00288B40,
-        f_00288b40__generated,
-        CFG_VIEW_RESULT
+        f_00288b40__generated | c | {
+            let n = c.bus.read32(CFG + CFG_VIEW_N);
+            c.bus.write32(CFG + CFG_VIEW_N, n.wrapping_add(1));
+            let at = if n == 1 && c.bus.read32(CFG + CFG_VIEW_SPLIT) != 0 {
+                CFG_VIEW_RESULT2
+            } else {
+                CFG_VIEW_RESULT
+            };
+            let v = c.bus.read32(CFG + at);
+            answer(c, v);
+        }
     );
     gated_fake!(
         fake_be_library,
@@ -814,7 +1095,8 @@ mod tests {
                 c.bus.write64(base + 8 * i as u32, c.g[r][0]);
             }
             c.bus.write32(base + 0x38, c.f[12]);
-            let accepted = c.bus.read32(CFG + CFG_CTX_ACCEPT);
+            // One acceptance bit per call, in call order.
+            let accepted = (c.bus.read32(CFG + CFG_CTX_ACCEPT) >> (idx & 31)) & 1;
             answer(c, accepted);
         }
     );
@@ -831,6 +1113,68 @@ mod tests {
             let id = (a0 & 0xff) << 24 | (a1 & 0xff) << 16 | (line & 0xffff);
             c.g[V0][0] = sx(id);
             c.pc = c.g[RA][0] as u32;
+        }
+    );
+
+    // --- RiderSay207D fakes. -------------------------------------------------------------------
+
+    // `0x123168(rider)`: a rider state, answered per rider.
+    gated_fake!(
+        fake_rider_state,
+        s00,
+        OVERRIDE_00123168,
+        f_00123168__generated | c | {
+            let who = c.g[A0][0] as u32;
+            let at = if who == RIDER_B {
+                CFG_STATE_B
+            } else {
+                CFG_STATE_A
+            };
+            let v = c.bus.read32(CFG + at);
+            answer(c, v);
+        }
+    );
+    gated_fake!(
+        fake_clock_owner,
+        s07,
+        OVERRIDE_0028B1C8,
+        f_0028b1c8__generated,
+        CFG_CLOCK
+    );
+    gated_fake!(
+        fake_voice_mask,
+        s08,
+        OVERRIDE_002A1D48,
+        f_002a1d48__generated,
+        CFG_VOICE_MASK
+    );
+    // `GetRiderRivalry`: a whole 64-bit answer.
+    gated_fake!(
+        fake_rivalry,
+        s08,
+        OVERRIDE_002A1820,
+        f_002a1820__generated | c | {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_RIVALRY);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
+    // The speech post hook of the `RiderSay207D` test (a real function address whose slot this
+    // fake takes over): journal `(a0, a1, a2, a3, t0)`, `t0` only for the three-argument form.
+    gated_fake!(
+        fake_post_hook,
+        s08,
+        OVERRIDE_002B49E0,
+        f_002b49e0__generated | c | {
+            let n = c.bus.read32(CFG + CFG_HOOK_N);
+            c.bus.write32(CFG + CFG_HOOK_N, n.wrapping_add(1));
+            let base = DATA + 0x18400 + (n & 3) * 0x40;
+            let argc = c.g[A1][0];
+            for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
+                c.bus.write64(base + 8 * i as u32, c.g[r][0]);
+            }
+            let t0 = if argc == 3 { c.g[T0][0] } else { 0 };
+            c.bus.write64(base + 0x20, t0);
+            answer(c, 0);
         }
     );
 
@@ -936,6 +1280,31 @@ mod tests {
                 std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D8008),
                 fake_make_id,
                 prev_cell(fake_make_id),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00123168),
+                fake_rider_state,
+                prev_cell(fake_rider_state),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1C8),
+                fake_clock_owner,
+                prev_cell(fake_clock_owner),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A1D48),
+                fake_voice_mask,
+                prev_cell(fake_voice_mask),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A1820),
+                fake_rivalry,
+                prev_cell(fake_rivalry),
+            );
+            hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B49E0),
+                fake_post_hook,
+                prev_cell(fake_post_hook),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -1241,6 +1610,218 @@ mod tests {
                 c.g[A3][0] = 0;
                 c.g[GP][0] = GAME_GP as u64;
             },
+        );
+    }
+
+    // --- SSXAudioSystem_RiderSay207D boundary. -------------------------------------------------
+
+    fn drop_sin_cos(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x0031_be50 {
+            fakes::Map::Drop(0)
+        } else if r[0] as u32 == 0x0014_0ce0 || r[0] as u32 == 0x0014_06c0 {
+            // The virtual targets of the fixture (`GetSelf`, `Return0`) read only `this`
+            // (`a0`); the old body leaves stale values in `a1`..`a3`, `f12` and `f13` (the
+            // `Math_SinCos` out pointers, the other rider, a previous float) that a real
+            // scripting-object getter never reads. Compare `this` alone.
+            fakes::Map::As([r[0], r[1], 0, 0, 0, 0, 0])
+        } else {
+            match fakes::kernel_map(c, r) {
+                // Integer-only callees (all but the two that may take a float): the old body
+                // leaves the `Math_SinCos` floats in `f12`/`f13`, the pure core leaves others.
+                // Their integer lanes are still compared (stale trailing lanes by the
+                // trailing-zero rule).
+                fakes::Map::Keep
+                    if ![FIND_VIEW_IN_RANGE, CROWD_UPDATE_PITCH_BEND].contains(&(r[0] as u32)) =>
+                {
+                    fakes::Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0])
+                }
+                m => m,
+            }
+        }
+    }
+
+    // Branches (each gate fails in some seeds, a third of the seeds pass every early gate):
+    // speech volume off; state word != 2; replay; either rider's `0x123168` nonzero; clock gap
+    // below 600 (also negative as i32) or at/above it; either rider's progress >= 0; every
+    // AI/local combination for both riders with the followed rider A, B or neither (the pair is
+    // dropped only when both are AI/non-local and neither is followed); instance not ready;
+    // view of rider A negative, view of B different (split) or equal; the heading difference
+    // below the near threshold, above the far one, or between with and without reaching the
+    // close threshold (priority 2 or 1); rivalry 2 (lines 0x2081 and 0x207f, every
+    // acceptance combination), 0 and 1 (lines 0x2080 with argc 3 and the voice mask `| 0x1000`,
+    // 0x207d), 3, `1 << 32 | 2` and -1 (nothing said). `Math_SinCos` is the pure core on the
+    // typed side (the old body's call is dropped and runs for real with the `.lit4` words); the
+    // hook journals `a0..a3` and `t0` (argc 3 only), the event context fake journals every lane.
+    #[test]
+    fn ssx_audio_system_rider_say_207d_boundary() {
+        const RETURN_0: u32 = 0x0014_06c0;
+        const GET_SELF: u32 = 0x0014_0ce0;
+        const POST_HOOK: u32 = 0x002b_49e0;
+        fakes::boundary_mapped(
+            ssx3_ee::s08::f_002a0560__generated,
+            a_ssx_audio_system_rider_say_207d,
+            480,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x2a0560, 0);
+                c.pc = 0x002a_0560;
+                arm(c);
+                let gp = GAME_GP;
+                c.g[GP][0] = gp as u64;
+                // The `.lit4` words of the old `Math_SinCos`.
+                for (off, w) in [
+                    (0x2ec0u32, 0x3f22_f983u32),
+                    (0x2ebc, 0x3fc9_0fdb),
+                    (0x2eb8, 0x3638_ef1f),
+                    (0x2eb4, 0xb950_0d03),
+                    (0x2eb0, 0x3c08_8889),
+                    (0x2eac, 0xbe2a_aaab),
+                ] {
+                    put32(c, gp.wrapping_sub(off), w);
+                }
+                fill(c, &mut r, SYS, 0x80 / 4);
+                // A gate passes in every "deep" seed and in five of six others.
+                let deep = seed % 3 == 0;
+                let pass = |r: &mut Rng| deep || r.next_u32() % 6 != 0;
+                put32(c, CFG + CFG_VOL_ON, pass(&mut r) as u32);
+                put32(c, gp.wrapping_sub(GP_SAY_STATE), SAY_STATE);
+                let state_word = if pass(&mut r) {
+                    2
+                } else {
+                    [0u32, 1, 3, 0x8000_0002, 0xffff_fffd][(r.next_u32() % 5) as usize]
+                };
+                put32(c, SAY_STATE + 0x550, state_word);
+                put32(c, CFG + CFG_REPLAY, (!pass(&mut r)) as u32);
+                put32(c, CFG + CFG_STATE_A, (!pass(&mut r)) as u32);
+                put32(
+                    c,
+                    CFG + CFG_STATE_B,
+                    (!pass(&mut r)) as u32 * (1 + r.next_u32() % 3),
+                );
+                // Clock: now - last as an i32 around 600.
+                put32(c, CFG + CFG_CLOCK, CLOCK);
+                put32(c, CLOCK + CLOCK_TIME_PTR, TIME_OBJ);
+                let gap: u32 = if pass(&mut r) {
+                    [600u32, 601, 5000, 0x7fff_0000][(r.next_u32() % 4) as usize]
+                } else {
+                    [0u32, 599, 1, 0xffff_fffb, 0x8000_0000][(r.next_u32() % 5) as usize]
+                };
+                let last = r.next_u32();
+                put32(c, SYS + AUDIO_LAST_SAY, last);
+                put32(c, TIME_OBJ + CLOCK_TIME, last.wrapping_add(gap));
+                // Riders.
+                for (rider, vt, vec) in [(RIDER_A, VT_A, VEC_A), (RIDER_B, VT_B, VEC_B)] {
+                    fill(c, &mut r, rider, 0x8a0 / 4);
+                    fill(c, &mut r, vt, 0x60 / 4);
+                    for i in 0..4u32 {
+                        put32(c, vec + 4 * i, r.f32(2.0));
+                    }
+                    let progress = if pass(&mut r) {
+                        -1.0f32 - (r.next_u32() % 100) as f32
+                    } else if r.next_u32() % 2 == 0 {
+                        0.0
+                    } else {
+                        1.0 + (r.next_u32() % 4) as f32
+                    };
+                    put32(c, rider + RIDER_PROGRESS, progress.to_bits());
+                    put32(c, rider + RIDER_SCRIPT_OBJ, vt);
+                    put32(c, rider + RIDER_LOCAL, r.next_u32() % 2);
+                    let is_ai = r.next_u32() % 2 == 0;
+                    let obj = rider + RIDER_SCRIPT_OBJ;
+                    vtable_slot(
+                        c,
+                        vt,
+                        VT_IS_AI,
+                        (r.next_u32() % 3) as i16 * 4 - 4,
+                        if is_ai { GET_SELF } else { RETURN_0 },
+                    );
+                    vtable_slot(
+                        c,
+                        vt,
+                        VT_POSITION,
+                        (r.next_u32() % 3) as i16 * 4 - 4,
+                        if r.next_u32() % 2 == 0 {
+                            GET_SELF
+                        } else {
+                            RETURN_0
+                        },
+                    );
+                    // The direction getter answers its own `this` = the vector, or null.
+                    let delta = vec.wrapping_sub(obj) as i16;
+                    vtable_slot(
+                        c,
+                        vt,
+                        VT_DIRECTION,
+                        delta,
+                        if r.next_u32() % 9 == 0 {
+                            RETURN_0
+                        } else {
+                            GET_SELF
+                        },
+                    );
+                }
+                put32(c, RIDER_B + RIDER_HEADING, r.f32(7.0));
+                // The followed rider.
+                let followed = match r.next_u32() % 4 {
+                    0 => RIDER_A,
+                    1 => RIDER_B,
+                    2 => RIDER_A ^ 0x10,
+                    _ => 0,
+                };
+                put32(
+                    c,
+                    CFG + CFG_FIND_RIDER,
+                    if deep && r.next_u32() % 4 != 0 {
+                        RIDER_A
+                    } else {
+                        followed
+                    },
+                );
+                put32(c, CFG + CFG_INSTANCE_READY, pass(&mut r) as u32);
+                // Listener views.
+                let view_a = if pass(&mut r) {
+                    r.next_u32() % 4
+                } else {
+                    [0xffff_ffffu32, 0x8000_0000][(r.next_u32() % 2) as usize]
+                };
+                put32(c, CFG + CFG_VIEW_RESULT, view_a);
+                let split = r.next_u32() % 4 == 0 && !deep || (deep && r.next_u32() % 8 == 0);
+                put32(c, CFG + CFG_VIEW_SPLIT, split as u32);
+                put32(c, CFG + CFG_VIEW_RESULT2, view_a.wrapping_add(1) % 5);
+                put32(c, gp.wrapping_add(GP_LISTENER_RADIUS), r.next_u32());
+                // Thresholds: pass the near and far checks, fail one, with the close one on
+                // either side.
+                let (near, far, close) = match (seed / 3) % 5 {
+                    0 => (-100.0f32, 100.0f32, -100.0f32),
+                    1 => (-100.0, 100.0, 100.0),
+                    2 => (100.0, 200.0, 0.0),
+                    3 => (-100.0, -100.0, 0.0),
+                    _ => (-100.0, 100.0, -100.0),
+                };
+                put32(c, gp.wrapping_sub(GP_SAY_NEAR), near.to_bits());
+                put32(c, gp.wrapping_sub(GP_SAY_FAR), far.to_bits());
+                put32(c, gp.wrapping_sub(GP_SAY_CLOSE), close.to_bits());
+                // Masks, rivalry, acceptance.
+                put32(c, CFG + CFG_SPEECH_MASK, r.next_u32());
+                put32(c, CFG + CFG_SPEECH_MASK_B, r.next_u32());
+                put32(c, CFG + CFG_VOICE_MASK, r.next_u32());
+                let rivalry: u64 = [0, 1, 2, 2, 3, (1u64 << 32) | 2, u64::MAX, 0, 1, 2]
+                    [(r.next_u32() % 10) as usize];
+                c.bus.write64(CFG + CFG_RIVALRY, rivalry);
+                put32(c, CFG + CFG_CTX_ACCEPT, r.next_u32() & 0xf);
+                put32(c, CFG + CFG_CTX_CALLS, 0);
+                put32(c, CFG + CFG_VIEW_N, 0);
+                put32(c, CFG + CFG_HOOK_N, 0);
+                put32(c, CFG + CFG_CHARACTER, r.next_u32() % 16);
+                put32(c, gp.wrapping_add(GP_SPEECH_POST_HOOK), POST_HOOK);
+                fill(c, &mut r, CTX_JOURNAL, 0x200 / 4);
+                fill(c, &mut r, DATA + 0x18400, 0x100 / 4);
+                c.g[A0][0] = sx(SYS);
+                c.g[A1][0] = sx(RIDER_A);
+                c.g[A2][0] = sx(RIDER_B);
+                c.g[A3][0] = 0;
+            },
+            drop_sin_cos,
+            &[],
         );
     }
 }

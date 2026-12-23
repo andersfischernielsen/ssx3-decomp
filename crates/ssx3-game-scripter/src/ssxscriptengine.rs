@@ -46,6 +46,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -191,6 +192,7 @@ const GP_ENGINE: u32 = 0x84c;
 const E_ANIM_BANKS: u32 = 0xa28;
 const E_SOUND_BANKS: u32 = 0xa38;
 /// The rider table's rider limit (`+0x78`; `+0x7c` is the other count).
+#[cfg(test)]
 const R_LIMIT: u32 = 0x78;
 /// A script node: three rider indices (`+0`, `+4`, `+8`).
 const NODE_RIDER_B: u32 = 0x4;
@@ -261,11 +263,11 @@ const VIEW_WORD: u32 = 0x4;
 // The world (`gp - 0x848`).
 const GP_WORLD: u32 = 0x848;
 const W_MANAGER: u32 = 0x84;
+#[cfg(test)]
 const M_RIDERS: u32 = 0xc;
-const M_HUD_OWNER: u32 = 0x48;
-const M_SECTION_NAME: u32 = 0x78;
-const M_HUD_TARGET: u32 = 0x94;
+#[cfg(test)]
 const R_COUNT: u32 = 0x7c;
+#[cfg(test)]
 const R_SLOTS: u32 = 0x40;
 /// A rider's input map, and the HUD owner's state table offset.
 const RIDER_INPUT: u32 = 0xdf0;
@@ -308,6 +310,32 @@ fn world(c: &mut Cpu) -> u32 {
 fn manager(c: &mut Cpu) -> u32 {
     let w = world(c);
     rd32(c, w.wrapping_add(W_MANAGER))
+}
+
+/// The AI's word `index` of the run the old bodies indexed from `+0x40`: the players, then the
+/// computers, then the actors (`+0x40..+0x70`). An index past the run is a state the game never
+/// reaches and halts.
+fn player_at(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
+    let word = c.read_object::<Ai, _>(ai, |a| {
+        let i = index as usize;
+        if i < 2 {
+            Some(a.players[i])
+        } else if i < 7 {
+            Some(a.computers[i - 2])
+        } else if i < 12 {
+            Some(a.actors[i - 7])
+        } else {
+            None
+        }
+    });
+    match word {
+        Some(rider) => Ok(rider),
+        None => {
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, "ScriptEngine_Update: rider slot past the AI tables");
+            Err(Unwound)
+        }
+    }
 }
 
 /// A call with the registers `t0..t3` (the fifth to eighth argument) set too.
@@ -375,7 +403,7 @@ pub fn script_engine_set_locator_table(
     a3: u32,
 ) -> R<()> {
     let m = manager(c);
-    let name = rd32(c, m.wrapping_add(M_SECTION_NAME));
+    let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
     let index = gcall(c, FIND_LOGICAL_SECTION, [name, key, value, a3])?;
     let slot = this.wrapping_add(index << 2);
     wr32(c, slot.wrapping_add(E_LOCATORS), value);
@@ -392,7 +420,7 @@ pub fn script_engine_clear_locator_table(
     a3: u32,
 ) -> R<()> {
     let m = manager(c);
-    let name = rd32(c, m.wrapping_add(M_SECTION_NAME));
+    let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
     let index = gcall(c, FIND_LOGICAL_SECTION, [name, key, a2, a3])?;
     let slot = this.wrapping_add(index << 2);
     wr32(c, slot.wrapping_add(E_LOCATORS), 0);
@@ -648,13 +676,12 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
         let skippable = gcall(c, CAN_SKIP, [list, a1, a2, a3])?;
         if skippable != 0 {
             let m = manager(c);
-            let riders = rd32(c, m.wrapping_add(M_RIDERS));
-            let count = rd32(c, riders.wrapping_add(R_COUNT)) as i32;
+            let riders = c.read_object::<GameModule, _>(m, |g| g.ai);
+            let count = c.read_object::<Ai, _>(riders, |a| a.players_allocated);
             if count > 0 {
-                let mut slot = riders.wrapping_add(R_SLOTS);
                 let mut seen = 0i32;
                 loop {
-                    let rider = rd32(c, slot);
+                    let rider = player_at(c, riders, seen as u32)?;
                     let input = rd32(c, rider.wrapping_add(RIDER_INPUT));
                     // The binding's pad (`cInput::Pad`) has buttons.
                     let pad = rd32(c, input);
@@ -669,7 +696,6 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
                         gcall(c, SKIP_CURRENT, [list, a1, a2, a3])?;
                         break;
                     }
-                    slot = slot.wrapping_add(4);
                     if seen >= count {
                         break;
                     }
@@ -683,14 +709,14 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
         }
         // The HUD busy flag, when the HUD state is on the UI stack.
         let m = manager(c);
-        let owner = rd32(c, m.wrapping_add(M_HUD_OWNER));
+        let owner = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
         let states = owner.wrapping_add(HUD_OWNER_STATES);
         let hash = gcall(c, STR_HASH, [HUD_STATE_NAME, a1, a2, a3])?;
         a1 = hash;
         if gcall(c, UI_STATE_FIND, [states, a1, a2, a3])? != 0 {
             let paused = gcall(c, IS_PAUSED, [list, a1, a2, a3])? != 0;
             let m = manager(c);
-            let target = rd32(c, m.wrapping_add(M_HUD_TARGET));
+            let target = c.read_object::<GameModule, _>(m, |g| g.load_indicator);
             let f = if paused { HUD_BUSY_SET } else { HUD_BUSY_CLEAR };
             gcall(c, f, [target, 1, a2, a3])?;
         }
@@ -833,8 +859,8 @@ pub fn script_engine_spawn_script(
     t0: u32,
 ) -> R<u32> {
     let m = manager(c);
-    let riders = rd32(c, m.wrapping_add(M_RIDERS));
-    let limit = rd32(c, riders.wrapping_add(R_LIMIT)) as i32;
+    let riders = c.read_object::<GameModule, _>(m, |g| g.ai);
+    let limit = c.read_object::<Ai, _>(riders, |a| a.riders_allocated);
     let clamp = |x: u32| -> u32 {
         if (x as i32) < 0 || (x as i32) >= limit {
             u32::MAX
@@ -974,7 +1000,7 @@ pub fn script_engine_v12(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
 /// section name (`a2` and `a3` are the caller's registers).
 pub fn script_engine_get_world_section2b(c: &mut Cpu, a2: u32, a3: u32) -> R<u32> {
     let m = manager(c);
-    let name = rd32(c, m.wrapping_add(M_SECTION_NAME));
+    let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
     gcall(c, SECTION_WORLD_INDEX, [name, WORLD_SECTION_2B, a2, a3])
 }
 

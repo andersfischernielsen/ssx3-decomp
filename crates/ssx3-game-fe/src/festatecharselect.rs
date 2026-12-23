@@ -194,7 +194,9 @@ pub fn init(c: &mut Cpu, this: u64) -> Flow {
         [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE],
     )?;
     let fov = c.lwu(global(c, FOV_GLOBAL));
-    c.sw(field(manager, FRONT_END_CAMERA), fov);
+    ssx3_game_base::race::camera_base(c, field(manager, FRONT_END_CAMERA), |cam| {
+        cam.fov = fov as u32
+    });
     let manager = front_end(c);
     let index = player(c, this);
     let preview = call(c, GET_PREVIEW, &[pointer(manager, FRONT_END_RIDERS), index])?;

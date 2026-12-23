@@ -3,13 +3,11 @@
 //! `cWorldSound_Update`, `WorldSound_ComputeFalloff`, `cWorldSound_GetTriggerIds` and
 //! `WorldTriggerInstance_Stop`.
 //!
-//! `WorldTriggerManager_PlayTriggerSound` (0x002b5f60) is implemented and bounded against its
-//! generated body but is **held out of `TYPED`** (Rule 4): legacy
-//! `WorldTriggerManager_GetTriggerInfo` (0x002b63d0) writes a private three-word contract
-//! record (`bank`, `sample`, `extra`) into the caller's guest stack, and the body reads `extra`
-//! back and passes `bank`/`sample` on into the audio system's push arrays. Its frontier is that
-//! out-record at `sp+0`, `sp+4`, `sp+8` around the 0x2b6004 call; no other function here hands
-//! private stack scratch to a callee.
+//! `WorldTriggerManager_PlayTriggerSound` (0x002b5f60) is native since n45: the trigger info
+//! it pushes on the audio system's bank-monitor queue is the owned `TriggerPatch` of
+//! `worldtriggermanager::trigger_to_patch_value` (the core of `GetTriggerInfo`), so no private
+//! three-word out-record is lent to a register-level callee any more. (`world_sound_trigger_ids_value`
+//! is the owned-result core of `cWorldSound_GetTriggerIds`.)
 //!
 //! Game state stays in guest RAM at its address and layout through the named offsets below
 //! (`cWorldSound` listener lists of 0x120 bytes, the falloff `.lit4` constants and jump table,
@@ -31,6 +29,7 @@ use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::worldtriggermanager::trigger_to_patch_value;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -44,7 +43,6 @@ const CWORLD_REFRESH_NEARBY_EMITTERS: u32 = 0x002b_75d0;
 const CWORLD_PROCESS_EMITTER: u32 = 0x002b_7908;
 const WTM_ANY_TRIGGER_FLAGGED: u32 = 0x002b_6740;
 const WTM_MARK_PLAYED: u32 = 0x002b_6868;
-const WTM_GET_TRIGGER_INFO: u32 = 0x002b_63d0;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const MEMSET: u32 = 0x0041_6210;
 const AUDIO_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
@@ -131,18 +129,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` only when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- 0x002b7848 cWorldSound_Update -------------------------------------------------------------
@@ -232,7 +218,7 @@ pub fn world_sound_compute_falloff(c: &mut Cpu, curve: FpuF32, t: FpuF32) -> Fpu
     result
 }
 
-// --- 0x002b5f60 WorldTriggerManager_PlayTriggerSound (held, Rule 4) ---------------------------
+// --- 0x002b5f60 WorldTriggerManager_PlayTriggerSound ---------------------------
 
 /// `int WorldTriggerManager_PlayTriggerSound(WorldTriggerManager* m, void* event, int id,
 /// Rider* rider, int volume)` (0x2b5f60): play world trigger `id`. Muted triggers (type 3) return
@@ -242,9 +228,10 @@ pub fn world_sound_compute_falloff(c: &mut Cpu, curve: FpuF32, t: FpuF32) -> Fpu
 /// the position source and listener, then `Audio_PlayPushedSound` is called. Returns the play
 /// handle or -1.
 ///
-/// Held out of `TYPED` under Rule 4: `GetTriggerInfo` writes its private out-record
-/// (`bank`/`sample`/`extra`) into the stack frame, and this body reads `extra` back and passes
-/// `bank`/`sample` into the push arrays. Kept and boundary-tested as an open candidate.
+/// The trigger info (`bank`, `sample`, the "no audio" word and the answer) is the owned
+/// `TriggerPatch` of `trigger_to_patch_value` (`GetTriggerInfo`'s core): no guest-stack
+/// out-record. The old body's call also cleared the "no audio" word first; that word is the
+/// core's `no_audio`.
 pub fn world_trigger_manager_play_trigger_sound(
     c: &mut Cpu,
     manager: u32,
@@ -272,244 +259,238 @@ pub fn world_trigger_manager_play_trigger_sound(
         }
     }
 
-    with_stack(c, 0x10, |c, out| -> R<u32> {
-        let sample_slot = out.wrapping_add(4);
-        let extra_slot = out.wrapping_add(8);
-        let found = gcall(
-            c,
-            WTM_GET_TRIGGER_INFO,
-            [manager, id, out, sample_slot, extra_slot, 1, 0],
-        )?;
-        if found == 0 {
-            return Ok(u32::MAX);
-        }
-        if rd32(c, extra_slot) != 0 {
-            return Ok(u32::MAX);
-        }
+    // The trigger's info is the owned `TriggerPatch` of `trigger_to_patch_value` (the viewport
+    // argument is 1, `check` is clear), so there is no out-record on the stack.
+    let info = trigger_to_patch_value(c, manager, sx(id) as u64, 1, 0)?;
+    if info.found as u32 == 0 {
+        return Ok(u32::MAX);
+    }
+    if info.no_audio != 0 {
+        return Ok(u32::MAX);
+    }
+    // Push a new entry on the monitor's queue.
+    let sys = gcall(c, AUDIO_GET_INSTANCE, [])?;
+    // `check` is clear, so every path of the lookup wrote both words.
+    let bank = info.bank.unwrap_or(0);
+    let sample = info.patch.unwrap_or(0);
+    let monitor = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let queue = monitor.wrapping_add(BM_QUEUE);
 
-        // Push a new entry on the monitor's queue.
-        let sys = gcall(c, AUDIO_GET_INSTANCE, [])?;
-        let bank = rd32(c, out);
-        let sample = rd32(c, sample_slot);
-        let monitor = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
-        let queue = monitor.wrapping_add(BM_QUEUE);
+    let count_old = rd32(c, queue.wrapping_add(Q_COUNT));
+    wr32(c, queue.wrapping_add(Q_COUNT), count_old.wrapping_add(1));
+    let count = rd32(c, queue.wrapping_add(Q_COUNT));
+    let records = rd32(c, queue.wrapping_add(Q_RECORDS));
+    let record = records.wrapping_add(count.wrapping_mul(BM_RECORD_SIZE));
+    for k in 0..3u32 {
+        let src = monitor
+            .wrapping_add(BM_TEMPLATE_OFFSET)
+            .wrapping_add(k.wrapping_mul(8));
+        let q = Addr(src).read_u64_unaligned(c);
+        Addr(record.wrapping_add(k.wrapping_mul(8))).write_u64_unaligned(c, q);
+    }
 
-        let count_old = rd32(c, queue.wrapping_add(Q_COUNT));
-        wr32(c, queue.wrapping_add(Q_COUNT), count_old.wrapping_add(1));
-        let count = rd32(c, queue.wrapping_add(Q_COUNT));
-        let records = rd32(c, queue.wrapping_add(Q_RECORDS));
-        let record = records.wrapping_add(count.wrapping_mul(BM_RECORD_SIZE));
-        for k in 0..3u32 {
-            let src = monitor
-                .wrapping_add(BM_TEMPLATE_OFFSET)
-                .wrapping_add(k.wrapping_mul(8));
-            let q = Addr(src).read_u64_unaligned(c);
-            Addr(record.wrapping_add(k.wrapping_mul(8))).write_u64_unaligned(c, q);
+    // Inline handles[count] = 0, table 0x34[count] = 0.
+    let c_handles = rd32(c, queue.wrapping_add(Q_COUNT));
+    wr32(
+        c,
+        monitor
+            .wrapping_add(BM_HANDLES_OFFSET)
+            .wrapping_add(c_handles.wrapping_mul(4)),
+        0,
+    );
+    let c34 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t34 = rd32(c, queue.wrapping_add(Q_TABLE_34));
+    wr32(c, t34.wrapping_add(c34.wrapping_mul(4)), 0);
+
+    // table 0x38[count] = sign-extended first byte of the record.
+    let c38 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let rec_slot =
+        rd32(c, queue.wrapping_add(Q_RECORDS)).wrapping_add(c38.wrapping_mul(BM_RECORD_SIZE));
+    let first_byte = c.lb(rec_slot);
+    let t38 = rd32(c, queue.wrapping_add(Q_TABLE_38));
+    wr32(c, t38.wrapping_add(c38.wrapping_mul(4)), first_byte as u32);
+
+    // table 0x3c[count] = 0.
+    let c3c = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t3c = rd32(c, queue.wrapping_add(Q_TABLE_3C));
+    wr32(c, t3c.wrapping_add(c3c.wrapping_mul(4)), 0);
+
+    // memset(&queue.slots[count], 0, 8).
+    let c_slots = rd32(c, queue.wrapping_add(Q_COUNT));
+    let slots_dest = queue
+        .wrapping_add(c_slots.wrapping_mul(8))
+        .wrapping_add(Q_SLOTS);
+    gcall(c, MEMSET, [slots_dest, 0, 8])?;
+
+    // The entry's parameters (the old body sets these five registers, then stores).
+    let c60 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t60 = rd32(c, queue.wrapping_add(Q_TABLE_60));
+    wr32(c, t60.wrapping_add(c60.wrapping_mul(4)), 0);
+
+    let c64 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t64 = rd32(c, queue.wrapping_add(Q_TABLE_64));
+    wr32(c, t64.wrapping_add(c64.wrapping_mul(4)), 0);
+
+    let c68 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t68 = rd32(c, queue.wrapping_add(Q_TABLE_68));
+    wr32(c, t68.wrapping_add(c68.wrapping_mul(4)), 0);
+
+    let c6c = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t6c = rd32(c, queue.wrapping_add(Q_TABLE_6C));
+    wr32(c, t6c.wrapping_add(c6c.wrapping_mul(4)), 0);
+
+    let c70a = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t70a = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    wr32(
+        c,
+        t70a.wrapping_add(c70a.wrapping_mul(16)).wrapping_add(4),
+        0,
+    );
+    let c70b = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t70b = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    wr32(c, t70b.wrapping_add(c70b.wrapping_mul(16)), 0x64);
+    let c70c = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t70c = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    wr32(
+        c,
+        t70c.wrapping_add(c70c.wrapping_mul(16)).wrapping_add(8),
+        0x5a,
+    );
+    let c70d = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t70d = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    wr32(
+        c,
+        t70d.wrapping_add(c70d.wrapping_mul(16)).wrapping_add(0xc),
+        0x32,
+    );
+
+    let c74 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t74 = rd32(c, queue.wrapping_add(Q_TABLE_74));
+    wr32(c, t74.wrapping_add(c74.wrapping_mul(4)), 0);
+    let c80 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t80 = rd32(c, queue.wrapping_add(Q_TABLE_80));
+    wr32(c, t80.wrapping_add(c80.wrapping_mul(4)), 0);
+    let c84 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t84 = rd32(c, queue.wrapping_add(Q_TABLE_84));
+    wr32(c, t84.wrapping_add(c84.wrapping_mul(4)), 0);
+    let c78 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t78 = rd32(c, queue.wrapping_add(Q_TABLE_78));
+    wr32(c, t78.wrapping_add(c78.wrapping_mul(4)), 0x7f);
+    let c7c = rd32(c, queue.wrapping_add(Q_COUNT));
+    let t7c = rd32(c, queue.wrapping_add(Q_TABLE_7C));
+    wr32(c, t7c.wrapping_add(c7c.wrapping_mul(4)), 0x1);
+
+    // sys->pushBank[count] = bank; sys->pushSample[count] = sample.
+    let m_bank = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let bank_count = rd32(c, m_bank.wrapping_add(0x1f4));
+    let push_bank = rd32(c, sys.wrapping_add(AUDIO_PUSH_BANK));
+    wr32(c, push_bank.wrapping_add(bank_count.wrapping_mul(4)), bank);
+    let m_sample = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let sample_count = rd32(c, m_sample.wrapping_add(0x1f4));
+    let push_sample = rd32(c, sys.wrapping_add(AUDIO_PUSH_SAMPLE));
+    wr32(
+        c,
+        push_sample.wrapping_add(sample_count.wrapping_mul(4)),
+        sample,
+    );
+
+    // queue.volume[count] = volume; record.volume = clamp(volume, 0, 127).
+    let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+    let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+    let monitor2 = rd32(c, root);
+    let queue2 = monitor2.wrapping_add(BM_QUEUE);
+    let v_count = rd32(c, queue2.wrapping_add(Q_COUNT));
+    let v_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+    wr32(c, v_table.wrapping_add(v_count.wrapping_mul(4)), volume);
+
+    let rec_index = rd32(c, queue2.wrapping_add(Q_COUNT));
+    let vol_index = rd32(c, queue2.wrapping_add(Q_COUNT));
+    let vol_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+    let rec_base = rd32(c, queue2.wrapping_add(Q_RECORDS));
+    let vol_word = c.lw(vol_table.wrapping_add(vol_index.wrapping_mul(4))) as i64;
+    let rec_ptr = rec_base.wrapping_add(rec_index.wrapping_mul(BM_RECORD_SIZE));
+    let clamped: u64 = if vol_word < 127 {
+        let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
+        let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+        let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
+        if word < 0 {
+            0
+        } else {
+            let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
+            let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+            let word2 = c.lw(table2.wrapping_add(idx2.wrapping_mul(4))) as i64;
+            if word2 < 127 {
+                let idx3 = rd32(c, queue2.wrapping_add(Q_COUNT));
+                let table3 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+                c.lbu(table3.wrapping_add(idx3.wrapping_mul(4)))
+            } else {
+                0x7f
+            }
         }
+    } else {
+        let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
+        let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+        let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
+        if word < 127 {
+            let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
+            let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+            c.lbu(table2.wrapping_add(idx2.wrapping_mul(4)))
+        } else {
+            0x7f
+        }
+    };
+    c.sb(rec_ptr, clamped);
 
-        // Inline handles[count] = 0, table 0x34[count] = 0.
-        let c_handles = rd32(c, queue.wrapping_add(Q_COUNT));
+    // queue.gain[count] = SSXAudioSystem_GetChannelGainPtr(sys, 7, 0).
+    let audio1 = gcall(c, AUDIO_GET_INSTANCE, [])?;
+    let root1 = rd32(c, audio1.wrapping_add(AUDIO_CHANNELS));
+    let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
+    let gain = gcall(c, AUDIO_GET_CHANNEL_GAIN_PTR, [audio2, 7, 0])?;
+    let gain_monitor = rd32(c, root1);
+    let gain_count = rd32(c, gain_monitor.wrapping_add(0x1f4));
+    let gain_table = rd32(c, gain_monitor.wrapping_add(0x214));
+    wr32(c, gain_table.wrapping_add(gain_count.wrapping_mul(4)), gain);
+
+    if rider != 0 {
+        // A rider: the position source (rider + 0x110), its listener, and the
+        // "positional" flag.
+        let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+        let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+        let monitor = rd32(c, root);
+        let count = rd32(c, monitor.wrapping_add(0x1f4));
+        let source = rider.wrapping_add(RIDER_POS_SOURCE);
         wr32(
             c,
             monitor
                 .wrapping_add(BM_HANDLES_OFFSET)
-                .wrapping_add(c_handles.wrapping_mul(4)),
-            0,
-        );
-        let c34 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t34 = rd32(c, queue.wrapping_add(Q_TABLE_34));
-        wr32(c, t34.wrapping_add(c34.wrapping_mul(4)), 0);
-
-        // table 0x38[count] = sign-extended first byte of the record.
-        let c38 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let rec_slot =
-            rd32(c, queue.wrapping_add(Q_RECORDS)).wrapping_add(c38.wrapping_mul(BM_RECORD_SIZE));
-        let first_byte = c.lb(rec_slot);
-        let t38 = rd32(c, queue.wrapping_add(Q_TABLE_38));
-        wr32(c, t38.wrapping_add(c38.wrapping_mul(4)), first_byte as u32);
-
-        // table 0x3c[count] = 0.
-        let c3c = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t3c = rd32(c, queue.wrapping_add(Q_TABLE_3C));
-        wr32(c, t3c.wrapping_add(c3c.wrapping_mul(4)), 0);
-
-        // memset(&queue.slots[count], 0, 8).
-        let c_slots = rd32(c, queue.wrapping_add(Q_COUNT));
-        let slots_dest = queue
-            .wrapping_add(c_slots.wrapping_mul(8))
-            .wrapping_add(Q_SLOTS);
-        gcall(c, MEMSET, [slots_dest, 0, 8])?;
-
-        // The entry's parameters (the old body sets these five registers, then stores).
-        let c60 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t60 = rd32(c, queue.wrapping_add(Q_TABLE_60));
-        wr32(c, t60.wrapping_add(c60.wrapping_mul(4)), 0);
-
-        let c64 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t64 = rd32(c, queue.wrapping_add(Q_TABLE_64));
-        wr32(c, t64.wrapping_add(c64.wrapping_mul(4)), 0);
-
-        let c68 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t68 = rd32(c, queue.wrapping_add(Q_TABLE_68));
-        wr32(c, t68.wrapping_add(c68.wrapping_mul(4)), 0);
-
-        let c6c = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t6c = rd32(c, queue.wrapping_add(Q_TABLE_6C));
-        wr32(c, t6c.wrapping_add(c6c.wrapping_mul(4)), 0);
-
-        let c70a = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t70a = rd32(c, queue.wrapping_add(Q_TABLE_70));
-        wr32(
-            c,
-            t70a.wrapping_add(c70a.wrapping_mul(16)).wrapping_add(4),
-            0,
-        );
-        let c70b = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t70b = rd32(c, queue.wrapping_add(Q_TABLE_70));
-        wr32(c, t70b.wrapping_add(c70b.wrapping_mul(16)), 0x64);
-        let c70c = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t70c = rd32(c, queue.wrapping_add(Q_TABLE_70));
-        wr32(
-            c,
-            t70c.wrapping_add(c70c.wrapping_mul(16)).wrapping_add(8),
-            0x5a,
-        );
-        let c70d = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t70d = rd32(c, queue.wrapping_add(Q_TABLE_70));
-        wr32(
-            c,
-            t70d.wrapping_add(c70d.wrapping_mul(16)).wrapping_add(0xc),
-            0x32,
+                .wrapping_add(count.wrapping_mul(4)),
+            source,
         );
 
-        let c74 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t74 = rd32(c, queue.wrapping_add(Q_TABLE_74));
-        wr32(c, t74.wrapping_add(c74.wrapping_mul(4)), 0);
-        let c80 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t80 = rd32(c, queue.wrapping_add(Q_TABLE_80));
-        wr32(c, t80.wrapping_add(c80.wrapping_mul(4)), 0);
-        let c84 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t84 = rd32(c, queue.wrapping_add(Q_TABLE_84));
-        wr32(c, t84.wrapping_add(c84.wrapping_mul(4)), 0);
-        let c78 = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t78 = rd32(c, queue.wrapping_add(Q_TABLE_78));
-        wr32(c, t78.wrapping_add(c78.wrapping_mul(4)), 0x7f);
-        let c7c = rd32(c, queue.wrapping_add(Q_COUNT));
-        let t7c = rd32(c, queue.wrapping_add(Q_TABLE_7C));
-        wr32(c, t7c.wrapping_add(c7c.wrapping_mul(4)), 0x1);
-
-        // sys->pushBank[count] = bank; sys->pushSample[count] = sample.
-        let m_bank = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
-        let bank_count = rd32(c, m_bank.wrapping_add(0x1f4));
-        let push_bank = rd32(c, sys.wrapping_add(AUDIO_PUSH_BANK));
-        wr32(c, push_bank.wrapping_add(bank_count.wrapping_mul(4)), bank);
-        let m_sample = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
-        let sample_count = rd32(c, m_sample.wrapping_add(0x1f4));
-        let push_sample = rd32(c, sys.wrapping_add(AUDIO_PUSH_SAMPLE));
-        wr32(
-            c,
-            push_sample.wrapping_add(sample_count.wrapping_mul(4)),
-            sample,
-        );
-
-        // queue.volume[count] = volume; record.volume = clamp(volume, 0, 127).
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
         let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-        let monitor2 = rd32(c, root);
-        let queue2 = monitor2.wrapping_add(BM_QUEUE);
-        let v_count = rd32(c, queue2.wrapping_add(Q_COUNT));
-        let v_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-        wr32(c, v_table.wrapping_add(v_count.wrapping_mul(4)), volume);
-
-        let rec_index = rd32(c, queue2.wrapping_add(Q_COUNT));
-        let vol_index = rd32(c, queue2.wrapping_add(Q_COUNT));
-        let vol_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-        let rec_base = rd32(c, queue2.wrapping_add(Q_RECORDS));
-        let vol_word = c.lw(vol_table.wrapping_add(vol_index.wrapping_mul(4))) as i64;
-        let rec_ptr = rec_base.wrapping_add(rec_index.wrapping_mul(BM_RECORD_SIZE));
-        let clamped: u64 = if vol_word < 127 {
-            let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
-            let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-            let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
-            if word < 0 {
-                0
-            } else {
-                let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
-                let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-                let word2 = c.lw(table2.wrapping_add(idx2.wrapping_mul(4))) as i64;
-                if word2 < 127 {
-                    let idx3 = rd32(c, queue2.wrapping_add(Q_COUNT));
-                    let table3 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-                    c.lbu(table3.wrapping_add(idx3.wrapping_mul(4)))
-                } else {
-                    0x7f
-                }
-            }
-        } else {
-            let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
-            let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-            let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
-            if word < 127 {
-                let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
-                let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-                c.lbu(table2.wrapping_add(idx2.wrapping_mul(4)))
-            } else {
-                0x7f
-            }
-        };
-        c.sb(rec_ptr, clamped);
-
-        // queue.gain[count] = SSXAudioSystem_GetChannelGainPtr(sys, 7, 0).
-        let audio1 = gcall(c, AUDIO_GET_INSTANCE, [])?;
-        let root1 = rd32(c, audio1.wrapping_add(AUDIO_CHANNELS));
         let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
-        let gain = gcall(c, AUDIO_GET_CHANNEL_GAIN_PTR, [audio2, 7, 0])?;
-        let gain_monitor = rd32(c, root1);
-        let gain_count = rd32(c, gain_monitor.wrapping_add(0x1f4));
-        let gain_table = rd32(c, gain_monitor.wrapping_add(0x214));
-        wr32(c, gain_table.wrapping_add(gain_count.wrapping_mul(4)), gain);
+        let listener = gcall(c, AUDIO_GET_RIDER_LISTENER_INDEX, [audio2, rider])?;
+        let monitor = rd32(c, root);
+        let count = rd32(c, monitor.wrapping_add(0x1f4));
+        let listener_table = rd32(c, monitor.wrapping_add(0x23c));
+        wr32(
+            c,
+            listener_table.wrapping_add(count.wrapping_mul(4)),
+            listener,
+        );
 
-        if rider != 0 {
-            // A rider: the position source (rider + 0x110), its listener, and the
-            // "positional" flag.
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-            let monitor = rd32(c, root);
-            let count = rd32(c, monitor.wrapping_add(0x1f4));
-            let source = rider.wrapping_add(RIDER_POS_SOURCE);
-            wr32(
-                c,
-                monitor
-                    .wrapping_add(BM_HANDLES_OFFSET)
-                    .wrapping_add(count.wrapping_mul(4)),
-                source,
-            );
-
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-            let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            let listener = gcall(c, AUDIO_GET_RIDER_LISTENER_INDEX, [audio2, rider])?;
-            let monitor = rd32(c, root);
-            let count = rd32(c, monitor.wrapping_add(0x1f4));
-            let listener_table = rd32(c, monitor.wrapping_add(0x23c));
-            wr32(
-                c,
-                listener_table.wrapping_add(count.wrapping_mul(4)),
-                listener,
-            );
-
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-            let monitor = rd32(c, root);
-            let count = rd32(c, monitor.wrapping_add(0x1f4));
-            let flag_table = rd32(c, monitor.wrapping_add(0x20c));
-            wr32(c, flag_table.wrapping_add(count.wrapping_mul(4)), 0x1);
-        }
-
-        // return Audio_PlayPushedSound(sys).
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-        gcall(c, AUDIO_PLAY_PUSHED_SOUND, [audio])
-    })
+        let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+        let monitor = rd32(c, root);
+        let count = rd32(c, monitor.wrapping_add(0x1f4));
+        let flag_table = rd32(c, monitor.wrapping_add(0x20c));
+        wr32(c, flag_table.wrapping_add(count.wrapping_mul(4)), 0x1);
+    }
+
+    // return Audio_PlayPushedSound(sys).
+    let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+    gcall(c, AUDIO_PLAY_PUSHED_SOUND, [audio])
 }
 
 // --- 0x002b8190 cWorldSound_GetTriggerIds ------------------------------------------------------
@@ -520,6 +501,39 @@ pub fn world_trigger_manager_play_trigger_sound(
 /// are fewer). The record-pointer list the old body kept in its stack frame is a Rust `Vec`
 /// here; the outputs are zeroed before any id is stored, as before.
 pub fn world_sound_get_trigger_ids(c: &mut Cpu, obj: u32, o0: u32, o1: u32, o2: u32, o3: u32) {
+    let records = trigger_records(c, obj);
+    wr32(c, o0, 0);
+    wr32(c, o1, 0);
+    wr32(c, o2, 0);
+    wr32(c, o3, 0);
+    for (i, &rec) in records.iter().enumerate() {
+        let id = rd32(c, rec.wrapping_add(4));
+        match i {
+            0 => wr32(c, o0, id),
+            1 => wr32(c, o1, id),
+            2 => wr32(c, o2, id),
+            3 => wr32(c, o3, id),
+            _ => {}
+        }
+    }
+}
+
+/// The owned-result core of `cWorldSound_GetTriggerIds`: the ids of the first four trigger
+/// records of `obj` (0 when there are fewer), for typed callers whose four-id vector is a Rust
+/// value (`WorldTriggerManager_AnyTriggerFlagged`). Same reads as the pointer form, without the
+/// output stores.
+pub fn world_sound_trigger_ids_value(c: &mut Cpu, obj: u32) -> [u32; 4] {
+    let records = trigger_records(c, obj);
+    let mut ids = [0u32; 4];
+    for (slot, &rec) in ids.iter_mut().zip(records.iter()) {
+        *slot = rd32(c, rec.wrapping_add(4));
+    }
+    ids
+}
+
+/// The record pointers of `obj`'s trigger list: `{type, id}` records with a type-dependent
+/// stride, `count` of them (none when `count <= 0`).
+fn trigger_records(c: &mut Cpu, obj: u32) -> Vec<u32> {
     let tdata = rd32(c, obj.wrapping_add(OC325_SOUND_TDATA));
     let hdr = rd32(c, tdata.wrapping_add(OC325_TRIGGER_HDR));
     let count = c.lw(hdr.wrapping_add(4)) as i64;
@@ -542,22 +556,7 @@ pub fn world_sound_get_trigger_ids(c: &mut Cpu, obj: u32, o0: u32, o1: u32, o2: 
             ptr = ptr.wrapping_add(stride);
         }
     }
-    wr32(c, o0, 0);
-    wr32(c, o1, 0);
-    wr32(c, o2, 0);
-    wr32(c, o3, 0);
-    if count > 0 {
-        for (i, &rec) in records.iter().enumerate() {
-            let id = rd32(c, rec.wrapping_add(4));
-            match i {
-                0 => wr32(c, o0, id),
-                1 => wr32(c, o1, id),
-                2 => wr32(c, o2, id),
-                3 => wr32(c, o3, id),
-                _ => {}
-            }
-        }
-    }
+    records
 }
 
 // --- 0x002b5758 WorldTriggerInstance_Stop -----------------------------------------------------
@@ -637,8 +636,6 @@ fn a_world_trigger_instance_stop(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-// Held candidate (Rule 4): its test and adapter stay for the boundary, but it is not installed.
-#[allow(dead_code)]
 fn a_world_trigger_manager_play_trigger_sound(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_trigger_manager_play_trigger_sound(
@@ -674,6 +671,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_world_trigger_instance_stop,
         "WorldTriggerInstance_Stop",
     ),
+    (
+        0x002b_5f60,
+        a_world_trigger_manager_play_trigger_sound,
+        "WorldTriggerManager_PlayTriggerSound",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -684,7 +686,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, fill, Rng, DATA};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `worldtriggermanager_4`).
@@ -694,10 +696,6 @@ mod tests {
 
     const CFG: u32 = DATA + 0x10000;
     const CFG_AUDIO: u32 = 0x00;
-    const CFG_FOUND: u32 = 0x04;
-    const CFG_EXTRA: u32 = 0x08;
-    const CFG_BANK: u32 = 0x0c;
-    const CFG_SAMPLE: u32 = 0x10;
     const CFG_FLAG: u32 = 0x14;
     const CFG_GAIN: u32 = 0x18;
     const CFG_LISTENER: u32 = 0x1c;
@@ -705,9 +703,6 @@ mod tests {
     const CFG_MUTATE: u32 = 0x24;
     const CFG_AFTER: u32 = 0x28;
     const CFG_J_REFRESH_A1: u32 = 0x2c;
-    const CFG_J_T0_DIFF: u32 = 0x30;
-    const CFG_J_T1: u32 = 0x34;
-    const CFG_J_T2: u32 = 0x38;
 
     const UPDATE_ENTRY: u32 = 0x002b_7848;
     const FALLOFF_ENTRY: u32 = 0x002b_82b8;
@@ -763,28 +758,9 @@ mod tests {
         };
         fake_mark_played s08 OVERRIDE_002B6868 f_002b6868__generated |c| answer(c, 0);
         fake_get_trigger_info s08 OVERRIDE_002B63D0 f_002b63d0__generated |c| {
-            let base = c.g[SP][0] as u32;
-            let t0 = c.g[T0][0] as u32;
-            put(c, CFG + CFG_J_T0_DIFF, t0.wrapping_sub(base));
-            put(c, CFG + CFG_J_T1, c.g[T1][0] as u32);
-            put(c, CFG + CFG_J_T2, c.g[T2][0] as u32);
-            let bank_ptr = c.g[A2][0] as u32;
-            let sample_ptr = c.g[A3][0] as u32;
-            let extra_ptr = t0;
-            let found = c.bus.read32(CFG + CFG_FOUND);
-            c.bus.write32(extra_ptr, 0);
-            if found != 0 {
-                let bank = c.bus.read32(CFG + CFG_BANK);
-                let sample = c.bus.read32(CFG + CFG_SAMPLE);
-                let extra = c.bus.read32(CFG + CFG_EXTRA);
-                c.bus.write32(bank_ptr, bank);
-                c.bus.write32(sample_ptr, sample);
-                c.bus.write32(extra_ptr, extra);
-            } else {
-                c.bus.write32(bank_ptr, 0);
-                c.bus.write32(sample_ptr, 0);
-            }
-            answer(c, found)
+            // The real `GetTriggerInfo`, folded: the typed side runs its core in Rust. The
+            // fixtures keep to the types that call nothing (banked, unresolved, out of range).
+            fakes::fold(c, ssx3_ee::s08::f_002b63d0__generated)
         };
         fake_get_instance s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
             let v = c.bus.read32(CFG + CFG_AUDIO);
@@ -1086,10 +1062,13 @@ mod tests {
         run_calls(old_stop, new_stop, STOP_ENTRY, 80, setup_stop);
     }
 
-    // --- WorldTriggerManager_PlayTriggerSound (held, Rule 4 candidate). ------------------------
+    // --- WorldTriggerManager_PlayTriggerSound. -------------------------------------------------
     // Branches: muted (type 3); event null/same/new with AnyTriggerFlagged false/true and
-    // MarkPlayed; GetTriggerInfo not found, extra word set, and found; volume negative / 0 /
-    // 0..126 / 127 / 128 / large; rider absent and present; push queue count 0..2.
+    // MarkPlayed; the trigger info not found (unresolved type, id past the count) and found
+    // (banked: the bank and patch words of the record; the old body's `GetTriggerInfo` runs real
+    // code, folded); volume negative / 0 / 0..126 / 127 / 128 / large; rider absent and present;
+    // push queue count 0..2. Not reached: the random type and the PA announcement (they call the
+    // audio system from inside the lookup) and so the "no audio" early return.
 
     fn setup_play(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let mgr = DATA + 0x1_1000;
@@ -1123,25 +1102,28 @@ mod tests {
         put(c, root, monitor);
 
         put(c, mgr + WTM_TRIGGERS, triggers);
+        // The trigger count word (`+0x340`): 8, or 4 on some seeds (ids past it are out of range).
+        put(c, mgr + 0x340, if seed % 5 == 4 { 4 } else { 8 });
         for i in 0..8u32 {
             let ty = if i == 0 {
                 3
             } else if i == 1 {
                 0
-            } else if i == 2 {
+            } else if i == 2 || i == 3 {
                 1
-            } else if i == 3 {
-                2
             } else {
-                match (seed as u32 + i) % 4 {
+                match (seed as u32 + i) % 3 {
                     0 => 3,
                     1 => 0,
-                    2 => 1,
-                    _ => 2,
+                    _ => 1,
                 }
             };
             put(c, triggers + 8 * i, ty);
-            put(c, triggers + 8 * i + 4, DATA + 0x1_9000 + 0x40 * i);
+            let obj = DATA + 0x1_9000 + 0x40 * i;
+            put(c, triggers + 8 * i + 4, obj);
+            // The banked record's bank and first patch.
+            put(c, obj + 0x10, r.next_u32());
+            put(c, obj + 0x14, r.next_u32());
         }
         let id = (seed % 8) as u32;
         let ev_case = ((seed / 24) % 5) as u32;
@@ -1155,27 +1137,16 @@ mod tests {
         put(c, mgr + WTM_LAST_EVENT, last_event);
         put(c, CFG + CFG_FLAG, flag);
 
-        let found = if seed % 9 == 8 { 0 } else { 1 };
-        let extra = if seed % 7 == 6 { r.next_u32() | 1 } else { 0 };
-        let bank = r.next_u32();
-        let sample = r.next_u32();
         let gain = DATA + 0x1_a000 + 0x20 * (seed % 4);
         let listener = r.next_u32() % 4;
         let play = r.next_u32();
         put(c, CFG + CFG_AUDIO, audio);
-        put(c, CFG + CFG_FOUND, found);
-        put(c, CFG + CFG_EXTRA, extra);
-        put(c, CFG + CFG_BANK, bank);
-        put(c, CFG + CFG_SAMPLE, sample);
         put(c, CFG + CFG_GAIN, gain);
         put(c, CFG + CFG_LISTENER, listener);
         put(c, CFG + CFG_PLAY, play);
         put(c, CFG + CFG_MUTATE, 0);
         put(c, CFG + CFG_AFTER, 0);
         put(c, CFG + CFG_J_REFRESH_A1, 0);
-        put(c, CFG + CFG_J_T0_DIFF, 0);
-        put(c, CFG + CFG_J_T1, 0);
-        put(c, CFG + CFG_J_T2, 0);
 
         fill(c, r, monitor, 0x100);
         for k in 0..6u32 {

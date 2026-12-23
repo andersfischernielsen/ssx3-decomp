@@ -438,7 +438,9 @@ fn init_preview(c: &mut Cpu, this: u64) -> Flow {
         [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE],
     )?;
     let fov = c.lwu(global(c, PREVIEW_FOV));
-    c.sw(field(manager, FRONT_END_CAMERA), fov);
+    ssx3_game_base::race::camera_base(c, field(manager, FRONT_END_CAMERA), |cam| {
+        cam.fov = fov as u32
+    });
     call(c, SET_PREVIEW_ACTIVE, &[this, 1])?;
     c.sw(field(this, PREVIEW_FIRST_FRAME), 1);
     call(c, UPDATE_PREVIEW, &[this])?;

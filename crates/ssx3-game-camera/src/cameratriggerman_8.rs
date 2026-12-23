@@ -36,6 +36,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,10 +70,12 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// `SSXApp`'s slot (`gp - 0x848`), `SSXApp->Game` and `Game->ViewMan`.
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
 
 // `GameViewMan`: the `GameCamera*` array at +0x4; a `GameCamera`'s chase controller at +0xa8.
 const VIEW_CAMERAS: u32 = 0x4;
+#[cfg(test)]
 const CAMERA_CHASE: u32 = 0xa8;
 /// `cRider::mViewIndex` (sign-extended by the old body's `lw`).
 const RIDER_VIEW_INDEX: u32 = 0x870;
@@ -159,7 +162,7 @@ fn switch_mode(switch_type: u32) -> u32 {
 pub fn camera_trigger_apply_action(c: &mut Cpu, action: u32, rider: u32) -> R<u64> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let view_man = rd32(c, game.wrapping_add(GAME_CAMERAS));
+    let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let view_index = rd32(c, rider.wrapping_add(RIDER_VIEW_INDEX));
     let camera = rd32(
         c,
@@ -167,7 +170,7 @@ pub fn camera_trigger_apply_action(c: &mut Cpu, action: u32, rider: u32) -> R<u6
             .wrapping_add(view_index.wrapping_shl(2))
             .wrapping_add(VIEW_CAMERAS),
     );
-    let chase = rd32(c, camera.wrapping_add(CAMERA_CHASE));
+    let chase = c.read_object::<GameCamera, _>(camera, |g| g.chase_controller);
 
     let action_type = c.lw(action);
     match action_type {

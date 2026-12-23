@@ -25,6 +25,7 @@ pub mod exec;
 pub mod float;
 pub mod fpu;
 pub mod funcs;
+pub mod guest_struct;
 pub mod mmi;
 pub mod platform;
 pub mod prof;

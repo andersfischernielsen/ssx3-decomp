@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,13 +90,17 @@ const GAME_GP: u32 = 0x004a_30f0;
 const SSX_APP: u32 = GAME_GP - 0x848;
 const APP_GAME: u32 = 0x84;
 /// The camera manager `{ int count; Camera* slot0; Camera* slot1 }` (`Game + 0x84`).
+#[cfg(test)]
 const GAME_CAMERA_MAN: u32 = 0x84;
 const CM_COUNT: u32 = 0x0;
 const CM_SLOT0: u32 = 0x4;
 const CM_SLOT1: u32 = 0x8;
 /// A camera: its controller word, and two words the reset clears and sets.
+#[cfg(test)]
 const CAM_CHASE: u32 = 0xa8;
+#[cfg(test)]
 const CAM_FOLLOW_STATE: u32 = 0x460;
+#[cfg(test)]
 const CAM_COLLISION_FLAG: u32 = 0x4a4;
 /// The chase controller's method table word and its slot with the snap method.
 const CHASE_VTABLE: u32 = 0x14;
@@ -103,6 +108,7 @@ const CHASE_VT_SNAP: u32 = 0x20;
 /// The camera trigger manager (a global object).
 const TRIGGER_MAN: u32 = 0x004c_5830;
 /// `Game + 0x28`: pointer to the camera net's replay count.
+#[cfg(test)]
 const GAME_NET_COUNT: u32 = 0x28;
 
 // The chase controller (`ChaseCamController`).
@@ -170,7 +176,12 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 fn camera_manager(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
-    rd32(c, game + GAME_CAMERA_MAN)
+    c.read_object::<GameModule, _>(game, |g| g.view_man)
+}
+
+/// `GameCamera + 0xa8`: the chase controller.
+fn camera_chase(c: &mut Cpu, cam: u32) -> u32 {
+    c.read_object::<GameCamera, _>(cam, |g| g.chase_controller)
 }
 
 /// Call the snap method of the chase controller `chase` (slot `+0x20` of its table at `+0x14`,
@@ -190,7 +201,7 @@ fn snap_chase(c: &mut Cpu, chase: u32) -> R<()> {
 pub fn game_camera_set_collision_flag4a4(c: &mut Cpu) {
     let man = camera_manager(c);
     let cam = rd32(c, man + CM_SLOT0);
-    wr32(c, cam + CAM_COLLISION_FLAG, 1);
+    c.object::<GameCamera>(cam).safe_position_invalid = 1;
 }
 
 /// `void GameCamera_ResetAll(void)` (0x15db58, `cCamera_onRestart`): reset the trigger manager,
@@ -203,26 +214,26 @@ pub fn game_camera_reset_all(c: &mut Cpu) -> R<()> {
     let man = camera_manager(c);
     let count = rd32(c, man + CM_COUNT) as i32;
     let cam = rd32(c, man + CM_SLOT0);
-    let chase = rd32(c, cam + CAM_CHASE);
+    let chase = camera_chase(c, cam);
     gcall(c, CHASE_RESET_TO_DEFAULT, [chase])?;
     let cam = rd32(c, man + CM_SLOT0);
-    let chase = rd32(c, cam + CAM_CHASE);
+    let chase = camera_chase(c, cam);
     snap_chase(c, chase)?;
     let cam = rd32(c, man + CM_SLOT0);
-    wr32(c, cam + CAM_FOLLOW_STATE, 0);
+    c.object::<GameCamera>(cam).last_ground_move = 0;
     let cam = rd32(c, man + CM_SLOT0);
-    wr32(c, cam + CAM_COLLISION_FLAG, 1);
+    c.object::<GameCamera>(cam).safe_position_invalid = 1;
     if count < 2 {
         return Ok(());
     }
     let cam = rd32(c, man + CM_SLOT1);
-    let chase = rd32(c, cam + CAM_CHASE);
+    let chase = camera_chase(c, cam);
     gcall(c, CHASE_RESET_TO_DEFAULT, [chase])?;
     let cam = rd32(c, man + CM_SLOT1);
-    let chase = rd32(c, cam + CAM_CHASE);
+    let chase = camera_chase(c, cam);
     snap_chase(c, chase)?;
     let cam = rd32(c, man + CM_SLOT1);
-    wr32(c, cam + CAM_FOLLOW_STATE, 0);
+    c.object::<GameCamera>(cam).last_ground_move = 0;
     Ok(())
 }
 
@@ -232,11 +243,11 @@ pub fn game_camera_reset_all_chase_algorithms(c: &mut Cpu) -> R<()> {
     let man = camera_manager(c);
     let cam = rd32(c, man + CM_SLOT0);
     let count = rd32(c, man + CM_COUNT) as i32;
-    let chase = rd32(c, cam + CAM_CHASE);
+    let chase = camera_chase(c, cam);
     snap_chase(c, chase)?;
     if count >= 2 {
         let cam = rd32(c, man + CM_SLOT1);
-        let chase = rd32(c, cam + CAM_CHASE);
+        let chase = camera_chase(c, cam);
         snap_chase(c, chase)?;
     }
     Ok(())
@@ -298,7 +309,7 @@ fn build_relative_fixed(c: &mut Cpu, kind: u32) -> R<u32> {
 fn build_superpipe_or_bounded(c: &mut Cpu, ctx: u32) -> R<u32> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
-    let net = rd32(c, game + GAME_NET_COUNT);
+    let net = c.read_object::<GameModule, _>(game, |g| g.replay);
     let replays = rd32(c, net) as i32;
     let busy = replays != 0 && replays < 10;
     if !busy {

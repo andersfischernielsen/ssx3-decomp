@@ -6,6 +6,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 const VTABLE: u32 = 8;
 const OVERLAY_PDA: u32 = 0x54;
@@ -13,6 +14,7 @@ const APP_GAME: u32 = 0x84;
 const ENGINE_STATES: u32 = 0x18;
 const APP_GLOBAL: i32 = -0x848;
 const HASH: u32 = 0x0031_7670;
+#[cfg(test)]
 const GAME_ENGINE: u32 = 0x48;
 const STATE_FLAGS: u32 = 0x1c;
 const STATE_NAME: u32 = 0x0c;
@@ -201,7 +203,7 @@ fn construct_overlay(
 pub fn game_ui_open_screen(c: &mut Cpu, kind: u64, globals: u32) -> Flow {
     let app = c.lw(globals.wrapping_add_signed(APP_GLOBAL));
     let game = c.lw(field(app, APP_GAME));
-    let engine = c.lw(field(game, GAME_ENGINE));
+    let engine = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ui_engine));
     let state = match overlay_layout(kind) {
         Some((size, table)) => construct_overlay(c, kind, engine, size, table)?,
         // The original explicitly initializes its result to null and still

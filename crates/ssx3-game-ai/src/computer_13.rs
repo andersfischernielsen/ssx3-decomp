@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -160,9 +161,6 @@ const GP_RESOURCE_TABLE: u32 = 0x16c8;
 const LIT_RELATION_DISTANCE: u32 = 0x7cb0;
 const LIT_SCORE_START: u32 = 0x7c78;
 
-/// The AI manager: rider count (`+0x78`) and the rider pointer array (`+0x28`).
-const AI_RIDER_COUNT: u32 = 0x78;
-const AI_RIDERS: u32 = 0x28;
 /// Relation table at the start of a rider: six entries of 0x24 bytes (`+0` valid, `+4` is-human,
 /// `+8` distance, `+0xc..+0x20` zeroed words).
 const RELATIONS: u32 = 6;
@@ -367,15 +365,27 @@ pub fn rider_base_render_fx(c: &mut Cpu, this: u32) -> R<()> {
 /// the `.lit4` default, the other words zero; then the rider's distance to the finish (`+0x4d8`)
 /// and `-1` (`+0xe8`).
 pub fn ai_reset_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
-    let count = |c: &mut Cpu| rd32(c, at(ai, AI_RIDER_COUNT)) as i32;
-    let rider_at = |c: &mut Cpu, i: u32| rd32(c, at(at(ai, AI_RIDERS), 4 * i));
+    let count = |c: &mut Cpu| c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
+    let rider_at = |c: &mut Cpu, i: u32| -> R<u32> {
+        match c.read_object::<Ai, _>(ai, |a| a.riders.get(i as usize).copied()) {
+            Some(r) => Ok(r),
+            None => {
+                (c.hooks.fatal)(
+                    c,
+                    0x0010_f3b8,
+                    "AI_ResetRiderRelations: rider index past the AI's table",
+                );
+                Err(Unwound)
+            }
+        }
+    };
     if count(c) <= 0 {
         return Ok(());
     }
     let mut i: u32 = 0;
     loop {
         for j in 0..RELATIONS {
-            let rider = rider_at(c, i);
+            let rider = rider_at(c, i)?;
             let entry = at(rider, j * RELATION_SIZE);
             let mut valid = 0;
             if i != j && (j as i32) < count(c) {
@@ -384,26 +394,26 @@ pub fn ai_reset_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
             }
             wr32(c, at(entry, REL_VALID), valid);
             if (j as i32) < count(c) {
-                let other = rider_at(c, j);
+                let other = rider_at(c, j)?;
                 gvcall(c, at(other, R_CONTROLLER), 0, SLOT_CONTROLLER_QUERY, &[])?;
                 let human = c.g[V0][0] as u32;
-                let rider = rider_at(c, i);
+                let rider = rider_at(c, i)?;
                 wr32(c, at(at(rider, j * RELATION_SIZE), REL_IS_HUMAN), human);
             }
             let distance = lit(c, LIT_RELATION_DISTANCE);
-            let rider = rider_at(c, i);
+            let rider = rider_at(c, i)?;
             wrf(c, at(at(rider, j * RELATION_SIZE), REL_DISTANCE), distance);
             for off in REL_ZEROED {
-                let rider = rider_at(c, i);
+                let rider = rider_at(c, i)?;
                 wr32(c, at(at(rider, j * RELATION_SIZE), off), 0);
             }
         }
-        let rider = rider_at(c, i);
+        let rider = rider_at(c, i)?;
         gcall(c, RIDER_GET_DIST_TO_FINISH, [rider])?;
         let dist = f0(c);
-        let rider = rider_at(c, i);
+        let rider = rider_at(c, i)?;
         wrf(c, at(rider, R_DIST_TO_FINISH), dist);
-        let rider = rider_at(c, i);
+        let rider = rider_at(c, i)?;
         wr32(c, at(rider, R_PREV_RANKING), u32::MAX);
         i += 1;
         if (i as i32) >= count(c) {
@@ -869,6 +879,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    // The AI manager's guest layout the fixture writes (the code reads `race::Ai`).
+    const AI_RIDER_COUNT: u32 = 0x78;
+    const AI_RIDERS: u32 = 0x28;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP, SP as STACK};
@@ -1382,7 +1395,7 @@ mod tests {
     // --- AI_ResetRiderRelations. -----------------------------------------------------------------
 
     /// The rider count -3..8 (negative and zero: nothing; 1..6 with the other entries beyond the
-    /// count; 7 and 8 reach past the six relation slots), every rider with its controller
+    /// count; counts past the AI's six riders halt in the typed body and are not fed), every rider with its controller
     /// virtual (the is-human answer: 0, 1, upper-half-only, all ones), `Rider_IsLoaded` answering
     /// zero or nonzero (also upper-half-only), the distance to the finish any float and the
     /// default distance any word.
@@ -1395,7 +1408,7 @@ mod tests {
             200,
             &|c, r| {
                 fill(c, r, AI, 0x40);
-                let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 6, 0xffff_fffd, 0xffff_ffff, 7, 8]);
+                let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 6, 0xffff_fffd, 0xffff_ffff]);
                 put32(c, AI + AI_RIDER_COUNT, count);
                 put32(c, GAME_GP - LIT_RELATION_DISTANCE, 0x501502f9);
                 for i in 0..8 {

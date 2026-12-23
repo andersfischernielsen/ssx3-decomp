@@ -31,6 +31,7 @@ use crate::ps2f::{Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,7 +79,9 @@ const WP_KEY_LAST_WORD: u64 = 0x0b0b;
 /// manager (`gp + 0x2a90`, v-table at `+0x10d8`, slot `+0x248` = `DrawLineStrip(n, verts)`).
 const GP_APP_SUB: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_AI: u32 = 0x0c;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PLAYER0: u32 = 0x40;
 const PLAYER_RIDER: u32 = 0x18;
 const RIDER_VTABLE: u32 = 0x6c0;
@@ -231,8 +234,8 @@ fn debug_draw_leaf(c: &mut Cpu, out_full: u64, vec0_full: u64, vec1_full: u64) -
     let app = rd32(c, gp.wrapping_sub(GP_APP_SUB));
     let gfx = rd32(c, gp.wrapping_add(GP_GFX));
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let ai = rd32(c, game.wrapping_add(GAME_AI));
-    let player = rd32(c, ai.wrapping_add(AI_PLAYER0));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let player = c.read_object::<Ai, _>(ai, |a| a.players[0]);
     let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
     let vt = rd32(c, rider.wrapping_add(RIDER_VTABLE));
     let slot = VSlot::read(c, vt as u64, RIDER_GET_POSITION_SLOT);

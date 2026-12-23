@@ -29,8 +29,31 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
+
+/// `GameModule.ai` of the game module at `game`.
+fn game_ai(c: &mut Cpu, game: u32) -> u32 {
+    c.read_object::<GameModule, _>(game, |g| g.ai)
+}
+
+/// `Ai.riders[being]`: the word at `ai + 0x28 + 4 * being`. An index the game does not produce
+/// halts; -1/-2 and 6/7 land on the neighbouring typed fields as the raw address did.
+fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
+    let word = c.read_object::<Ai, _>(ai, |a| match being as i32 {
+        -2 => Some(a.podium_actors[0]),
+        -1 => Some(a.podium_actors[1]),
+        0..=5 => Some(a.riders[being as usize]),
+        6 | 7 => Some(a.players[being as usize - 6]),
+        _ => None,
+    });
+    word.unwrap_or_else(|| {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "AI rider index outside the rider table");
+        0
+    })
+}
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -60,9 +83,6 @@ const GP_MULTIPARTICLE_MAN: u32 = 0x0f38;
 
 /// `SSXApp::Game` and `Game::AI` / `Game::SectionMan`.
 const APP_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0x0c;
-const GAME_SECTION_MAN: u32 = 0x78;
-const AI_RIDERS: u32 = 0x28;
 
 /// Rider `cBeing` subobject at `+0x6c0` and its v-table slot `{i16 delta; i16; u32 fn}`.
 const RIDER_BEING: u32 = 0x6c0;
@@ -343,9 +363,8 @@ pub fn w_script_fn_section_event_command(
         let mut ok = 0u64;
         if being != u64::MAX {
             let game = rd32(c, app.wrapping_add(APP_GAME));
-            let ai = rd32(c, game.wrapping_add(GAME_AI));
-            let pos = ai.wrapping_add((being as u32).wrapping_shl(2));
-            let rider = rd32(c, pos.wrapping_add(AI_RIDERS));
+            let ai = game_ai(c, game);
+            let rider = ai_rider(c, ai, being as u32);
             let vt = rd32(c, rider.wrapping_add(RIDER_BEING));
             let delta = c.lh(vt.wrapping_add(BEING_VT_DELTA)) as u32;
             let target = rd32(c, vt.wrapping_add(BEING_VT_FN));
@@ -364,7 +383,7 @@ pub fn w_script_fn_section_event_command(
         let iface = call_full(c, BE_GET_INTERFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
         let app = rd32(c, gp.wrapping_sub(GP_SSXAPP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let ui = rd32(c, game.wrapping_add(GAME_SECTION_MAN));
+        let ui = c.read_object::<GameModule, _>(game, |g| g.section_man);
         let mut name = 0u64;
         if sel < 8 {
             let w = rd32(
@@ -417,9 +436,8 @@ pub fn rider_in_tunnel_func(c: &mut Cpu, out_full: u64) -> u64 {
     if being != u64::MAX {
         let app = rd32(c, gp.wrapping_sub(GP_SSXAPP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let ai = rd32(c, game.wrapping_add(GAME_AI));
-        let pos = ai.wrapping_add((being as u32).wrapping_shl(2));
-        let rider = rd32(c, pos.wrapping_add(AI_RIDERS));
+        let ai = game_ai(c, game);
+        let rider = ai_rider(c, ai, being as u32);
         c.sw(rider.wrapping_add(RIDER_IN_TUNNEL), 1);
     }
     write_luno_nil(c, out_full as u32);
@@ -562,6 +580,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Fixture-side guest offsets (the code under test uses the typed structs).
+    const GAME_AI: u32 = 0x0c;
+    const GAME_SECTION_MAN: u32 = 0x78;
+    const AI_RIDERS: u32 = 0x28;
+
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;

@@ -315,3 +315,12 @@ target	name	lane	status	sites	evidence
 00420e28	__mcmp	t0,t2	HARMLESS	00422694	No read before return 00420e3c,00420e4c,00420e88.
 004247d8	InvalidDCache	t1,t2,t3	HARMLESS	00365fb8	No read before return 0042484c,0042c0d0.
 00425638	libkernl_vprintf	t2,t3	OPEN	00425ca0	Live at indirect call 00425bc0 in libkernl_vprintf. 16 unresolved PCs.
+0014dc80	cBE_getBE	t0,t1,t2,t3	HARMLESS	001f036c	Not read in the body or its callees to depth 4 (n46 HUD render).
+0020eda0	cHUDRadar_renderTracker	t2	HARMLESS	001f03c0	Not read in the body or its callees to depth 4 (n46 HUD render).
+0020fb40	cHUDRadar_renderSplitTracker	t2	HARMLESS	001f03e0	Not read in the body or its callees to depth 4 (n46 HUD render).
+0021d9a0	cOVStateHUD1P_renderWipeoutMeter	t2,t3	HARMLESS	001efc34	Not read in the body or its callees to depth 4 (n46 HUD render).
+0021f9b0	cOVStateHUD1P_renderCollectibles	t2,t3	HARMLESS	001f03fc	Not read in the body or its callees to depth 4 (n46 HUD render).
+0021fd38	cOVStateHUD1P_renderMissionIndicator	t2,t3	HARMLESS	001f0428	Not read in the body or its callees to depth 4 (n46 HUD render).
+002200c0	cOVStateHUD1P_renderSpeed	t0,t1,t2,t3	HARMLESS	001f0274	Not read in the body or its callees to depth 4 (n46 HUD render).
+002204a0	func_002204A0	t1	HARMLESS	001ec884	Not read in the body or its callees to depth 4 (n46 HUD render).
+00220ad0	cOVStateHUD1P_renderNISSkipMessage	t1	HARMLESS	001ec8a4	Not read in the body or its callees to depth 4 (n46 HUD render).

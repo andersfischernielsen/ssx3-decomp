@@ -26,6 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,6 +108,7 @@ const CORNER_W_ONE: u64 = 0x3f80_0000;
 /// `World` chain used by `cWorldPainterMan_DebugDraw`.
 const GP_WORLD: i32 = -0x848;
 const WORLD_PAINTER_MAN: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const MAN_CURRENT_PAINTER: u32 = 0x10;
 const PAINTER_NODES: u32 = 0x08;
 
@@ -322,7 +324,7 @@ pub fn world_painter_man_debug_draw(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let world = c.lw(gp.wrapping_add(GP_WORLD as u32)) as u32;
     let man = c.lw(world.wrapping_add(WORLD_PAINTER_MAN)) as u32;
-    let painter_full = c.lw(man.wrapping_add(MAN_CURRENT_PAINTER));
+    let painter_full = sx(c.read_object::<GameModule, _>(man, |g| g.world));
     let painter = painter_full as u32;
     let nodes_full = c.lw(painter.wrapping_add(PAINTER_NODES));
     call_full(

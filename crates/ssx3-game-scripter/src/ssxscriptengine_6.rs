@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -570,13 +571,51 @@ pub fn script_engine_is_hud_allowed(c: &mut Cpu, this: u32) -> R<u32> {
 fn game_ai(c: &mut Cpu) -> u32 {
     let app = rd_gp_minus(c, GP_APP);
     let game = rd32(c, app.wrapping_add(0x84));
-    rd32(c, game.wrapping_add(0xc))
+    c.read_object::<GameModule, _>(game, |g| g.ai)
+}
+
+/// Word `index` of the run the old bodies indexed from `Ai+0x28`: the riders, the players, the
+/// computers, then the actors (`+0x28..+0x70`, 18 words). An index past it is a state the game
+/// never reaches and halts.
+fn ai_run_word(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
+    let word = c.read_object::<Ai, _>(ai, |a| {
+        let i = index as usize;
+        if i < 6 {
+            Some(a.riders[i])
+        } else if i < 8 {
+            Some(a.players[i - 6])
+        } else if i < 13 {
+            Some(a.computers[i - 8])
+        } else if i < 18 {
+            Some(a.actors[i - 13])
+        } else {
+            None
+        }
+    });
+    match word {
+        Some(w) => Ok(w),
+        None => {
+            let pc = c.pc;
+            (c.hooks.fatal)(
+                c,
+                pc,
+                "ScriptEngine_GetTargetObject: index past the AI tables",
+            );
+            Err(Unwound)
+        }
+    }
+}
+
+/// The word `j` of the AI table that starts at byte `off` (`+0x28` riders, `+0x40` players,
+/// `+0x48` computers, `+0x5c` actors).
+fn ai_table_word(c: &mut Cpu, ai: u32, off: u32, j: u32) -> R<u32> {
+    ai_run_word(c, ai, (off - 0x28) / 4 + j)
 }
 
 /// The rider `index` (a word index) of the AI's rider list (`+0x28`).
-fn ai_rider(c: &mut Cpu, index: u32) -> u32 {
+fn ai_rider(c: &mut Cpu, index: u32) -> R<u32> {
     let ai = game_ai(c);
-    rd32(c, ai.wrapping_add(index << 2).wrapping_add(0x28))
+    ai_run_word(c, ai, index)
 }
 
 /// The object entry `entry` (or null) as `GetTargetObject` answers it: the word at `+0x18`.
@@ -605,24 +644,25 @@ pub fn script_engine_get_target_object(c: &mut Cpu, this: u32, slot: u32, player
             if (index as i32) < 0 {
                 return Ok(0);
             }
-            Ok(ai_rider(c, index))
+            ai_rider(c, index)
         }
         3 | 4 => {
             let j = slot - 3;
             let ai = game_ai(c);
-            let n = rd32(c, ai.wrapping_add(0x7c));
-            if (j as i32) >= (n as i32) {
+            let n = c.read_object::<Ai, _>(ai, |a| a.players_allocated);
+            if (j as i32) >= n {
                 return Ok(0);
             }
-            let entry = rd32(c, ai.wrapping_add(j << 2).wrapping_add(0x40));
+            let entry = ai_table_word(c, ai, 0x40, j)?;
             Ok(entry_object(c, entry))
         }
         5..=14 => {
             let first_group_b = slot < 10;
             let j = if first_group_b { slot - 5 } else { slot - 10 };
             let ai = game_ai(c);
-            let n80 = rd32(c, ai.wrapping_add(0x80));
-            let n84 = rd32(c, ai.wrapping_add(0x84));
+            let (n80, n84) = c.read_object::<Ai, _>(ai, |a| {
+                (a.computers_allocated as u32, a.actors_allocated as u32)
+            });
             if (j as i32) >= (n80.wrapping_add(n84) as i32) {
                 return Ok(0);
             }
@@ -634,21 +674,21 @@ pub fn script_engine_get_target_object(c: &mut Cpu, this: u32, slot: u32, player
                 (n84, 0x5c, 0x48)
             };
             let entry = if (j as i32) < (first_n as i32) {
-                rd32(c, ai.wrapping_add(j << 2).wrapping_add(first_off))
+                ai_table_word(c, ai, first_off, j)?
             } else {
                 let k = j.wrapping_sub(first_n);
-                rd32(c, ai.wrapping_add(k << 2).wrapping_add(second_off))
+                ai_table_word(c, ai, second_off, k)?
             };
             Ok(entry_object(c, entry))
         }
         _ => {
             let j = slot - 15;
             let ai = game_ai(c);
-            let n = rd32(c, ai.wrapping_add(0x78));
-            if (j as i32) >= (n as i32) {
+            let n = c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
+            if (j as i32) >= n {
                 return Ok(0);
             }
-            Ok(rd32(c, ai.wrapping_add(j << 2).wrapping_add(0x28)))
+            ai_table_word(c, ai, 0x28, j)
         }
     }
 }
@@ -658,7 +698,7 @@ pub fn script_engine_get_target_object(c: &mut Cpu, this: u32, slot: u32, player
 fn drop_to_ground(c: &mut Cpu, pos: u32) -> R<()> {
     let app = rd_gp_minus(c, GP_APP);
     let game = rd32(c, app.wrapping_add(0x84));
-    let nash = rd32(c, game.wrapping_add(0x20));
+    let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
     scratch(c, 0x20, |c, base| {
         let hit = base.wrapping_add(0x10);
         let hit_at = gcall(c, GROUND_HEIGHT, [nash, pos, hit, base])?;

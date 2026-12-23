@@ -34,6 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -347,7 +348,7 @@ pub fn finish_trick(
         }
         let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
         let managers = rd32(c, block.wrapping_add(0x84));
-        let ai = rd32(c, managers.wrapping_add(0xc));
+        let ai = c.read_object::<GameModule, _>(managers, |g| g.ai);
         gcall(c, AI_ALL_PLAYERS_FINISHED, [ai])?;
         // Compared as a whole register.
         if c.g[V0][0] != 0 {

@@ -62,6 +62,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_render::irradiance_samples::{
     add_value, read_sample, scale_in_place_value, write_sample, Sample,
 };
@@ -551,11 +552,7 @@ const GP_FADE_THRESHOLD: i32 = -0x3960;
 /// key at `+0x1bc`), section table pointer at `+0x10` (`*table + section * 8`, kind word at
 /// `+0x24`) and rider slots (`+0xc`, one word per view from `+0x28`).
 const GAME_PLAYER_BLOCK: u32 = 0x84;
-const BLOCK_SECTION_OWNER: u32 = 0x78;
 const OWNER_SECTION_KEY: u32 = 0x1bc;
-const BLOCK_SECTIONS: u32 = 0x10;
-const BLOCK_RIDERS: u32 = 0xc;
-const RIDER_SLOT_BASE: u32 = 0x28;
 const SECTION_KIND: u32 = 0x24;
 const SECTION_KIND_EVENT: u32 = 6;
 
@@ -830,12 +827,12 @@ fn irradiance(c: &mut Cpu, view: u64, record: u32) -> R<()> {
 fn follow_event_section(c: &mut Cpu) -> R<()> {
     let game = gp_word(c, GP_GAME);
     let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
-    let owner = c.lw(block.wrapping_add(BLOCK_SECTION_OWNER)) as u32;
+    let owner = c.read_object::<GameModule, _>(block, |g| g.section_man);
     let key = c.lw(owner.wrapping_add(OWNER_SECTION_KEY)) as u32;
     let section = gcall(c, SECTION_GET_EVENT_WORLD_SECTION, [owner, key])?;
     let game = gp_word(c, GP_GAME);
     let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
-    let sections = c.lw(block.wrapping_add(BLOCK_SECTIONS)) as u32;
+    let sections = c.read_object::<GameModule, _>(block, |g| g.world);
     let table = c.lw(sections) as u32;
     let kind = c.lw(table.wrapping_add(section << 3).wrapping_add(SECTION_KIND)) as u32;
     if kind == SECTION_KIND_EVENT && section != gp_word(c, GP_LAYER_B) {
@@ -878,11 +875,10 @@ pub fn world_painter_update_view(c: &mut Cpu, view: u64, x: FpuF32, y: FpuF32, z
     let game = gp_word(c, GP_GAME);
     let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
     let scale = gp_float(c, GP_BRIGHTNESS_SCALE);
-    let riders = c.lw(block.wrapping_add(BLOCK_RIDERS)) as u32;
+    let ai = c.read_object::<GameModule, _>(block, |g| g.ai);
     let level = read_f32(c, record.wrapping_add(VIEW_FADE));
-    let rider = c.lw(riders
-        .wrapping_add(index << 2)
-        .wrapping_add(RIDER_SLOT_BASE)) as u32;
+    // `view < UV_PLAYER_VIEWS` (6) here, so the index is inside `Ai.riders`.
+    let rider = c.read_object::<Ai, _>(ai, |a| a.riders[index as usize]);
     let scaled = level * scale;
     let brightness = if c.lw(rider.wrapping_add(RIDER_BOOSTED)) != 0 {
         scaled + gp_float(c, GP_BRIGHTNESS_BOOST)

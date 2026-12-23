@@ -13,12 +13,16 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::{Bus, Cpu};
 
 /// A guest object kept as a Rust value: `load` reads it from its block (the first time typed
 /// code touches it), `store` writes the old layout back.
 pub trait GuestObject: 'static {
+    /// The renderer's frame snapshot reads this struct from guest RAM: its view is written
+    /// back before every snapshot ([`Cpu::flush_snapshot_objects`]).
+    const SNAPSHOT: bool = false;
     fn load(bus: &mut Bus, addr: u32) -> Self;
     fn store(&self, bus: &mut Bus, addr: u32);
 }
@@ -32,6 +36,7 @@ pub trait GuestArray: 'static {
 
 /// What a table needs of its values: write the old layout back.
 trait Store: 'static {
+    const SNAPSHOT: bool = false;
     fn put(&self, bus: &mut Bus, addr: u32);
 }
 
@@ -41,6 +46,7 @@ struct Obj<T>(T);
 struct Arr<T>(T);
 
 impl<T: GuestObject> Store for Obj<T> {
+    const SNAPSHOT: bool = T::SNAPSHOT;
     fn put(&self, bus: &mut Bus, addr: u32) {
         self.0.store(bus, addr);
     }
@@ -55,6 +61,8 @@ impl<T: GuestArray> Store for Arr<T> {
 /// The objects of one type, by block address.
 trait Table: Any {
     fn flush(&self, bus: &mut Bus);
+    /// Whether the renderer's frame snapshot reads these objects.
+    fn snapshot(&self) -> bool;
     /// Write back and drop the objects in `[start, end)`.
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
     fn forget(&mut self, start: u32, end: u32);
@@ -68,6 +76,10 @@ impl<S: Store> Table for Objects<S> {
         for (&addr, v) in &self.0 {
             v.put(bus, addr);
         }
+    }
+
+    fn snapshot(&self) -> bool {
+        S::SNAPSHOT
     }
 
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32) {
@@ -91,10 +103,34 @@ impl<S: Store> Table for Objects<S> {
     }
 }
 
+/// `TypeId` is already a hash: keep its bits instead of hashing them again (the tables are
+/// looked up on every typed field access).
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(b);
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 ^= v;
+    }
+    fn write_u128(&mut self, v: u128) {
+        self.0 ^= v as u64 ^ (v >> 64) as u64;
+    }
+}
+
+type ById<V> = HashMap<TypeId, V, BuildHasherDefault<IdHasher>>;
+
 #[derive(Default)]
 pub struct State {
-    map: HashMap<TypeId, Box<dyn Any>>,
-    objects: HashMap<TypeId, Box<dyn Table>>,
+    map: ById<Box<dyn Any>>,
+    objects: ById<Box<dyn Table>>,
     /// Every live allocation: start address to size.
     blocks: BTreeMap<u32, u32>,
     /// Bumped by [`Cpu::wake`]: the frame driver polls the jobs again while it changes.
@@ -152,6 +188,29 @@ impl Cpu {
             Some(v) => f(&v.0),
             None => f(&T::load(&mut self.bus, addr)),
         }
+    }
+
+    /// The typed object of type `T` at `addr`, if one lives there (nothing is loaded).
+    pub fn live_object<T: GuestObject>(&mut self, addr: u32) -> Option<&mut T> {
+        self.state
+            .objects
+            .get_mut(&TypeId::of::<Obj<T>>())
+            .and_then(|t| t.as_any_mut().downcast_mut::<Objects<Obj<T>>>())
+            .and_then(|t| t.0.get_mut(&addr))
+            .map(|v| &mut v.0)
+    }
+
+    /// Change the guest object of type `T` at `addr` without adopting its block: the typed
+    /// object when one lives there, else a value loaded from the block and written back at
+    /// once (a view of an object whose other users still read the block).
+    pub fn with_view<T: GuestObject, R>(&mut self, addr: u32, f: impl FnOnce(&mut T) -> R) -> R {
+        if let Some(v) = self.live_object::<T>(addr) {
+            return f(v);
+        }
+        let mut v = T::load(&mut self.bus, addr);
+        let r = f(&mut v);
+        v.store(&mut self.bus, addr);
+        r
     }
 
     /// The guest array of type `T` at `addr`, loaded the first time with the bytes left in its
@@ -218,6 +277,16 @@ impl Cpu {
     pub fn flush_objects(&mut self) {
         for t in self.state.objects.values() {
             t.flush(&mut self.bus);
+        }
+    }
+
+    /// Write the views the renderer reads ([`GuestObject::SNAPSHOT`]) into their blocks, before
+    /// the frame snapshot copies guest RAM. The objects stay typed.
+    pub fn flush_snapshot_objects(&mut self) {
+        for t in self.state.objects.values() {
+            if t.snapshot() {
+                t.flush(&mut self.bus);
+            }
         }
     }
 

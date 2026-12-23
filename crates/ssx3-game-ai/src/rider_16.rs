@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,7 +114,6 @@ const PRED_STATE: u32 = 0xac;
 /// (`0xb0` bytes per surface, a plane pointer at `+0x44` of an entry).
 const GP_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
-const GAME_SURFACES: u32 = 0x44;
 const SURFACE_SIZE: u32 = 0xb0;
 const SURFACE_PLANE: u32 = 0x44;
 /// The surface whose landing plane is the rider's own.
@@ -374,7 +374,7 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
     let surface = rd32(c, pred.wrapping_add(PRED_SURFACE));
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let up = rdq(c, rider.wrapping_add(R_UP));
-    let table = rd32(c, game.wrapping_add(GAME_SURFACES));
+    let table = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
     let entry = table.wrapping_add(surface.wrapping_mul(SURFACE_SIZE));
     let own_plane = if surface == SURFACE_OWN_PLANE {
         true
@@ -567,7 +567,7 @@ pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
     let mut flag = 0u32;
     if vibration {
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let p = rd32(c, game.wrapping_add(0x28));
+        let p = c.read_object::<GameModule, _>(game, |g| g.replay);
         let setting = rd32(c, p) as i32;
         let low = setting != 0 && setting < 10;
         flag = (!low) as u32;
@@ -1570,7 +1570,7 @@ mod tests {
             &|c, r, seed| {
                 fill_rider(c, r);
                 set_world(c);
-                put32(c, GAME + GAME_SURFACES, TABLE);
+                put32(c, GAME + 0x44, TABLE);
                 for off in (0..0x1000).step_by(4) {
                     let w = r.next_u32();
                     put32(c, TABLE + off, w);

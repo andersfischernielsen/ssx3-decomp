@@ -14,6 +14,7 @@ use ssx3_ee_rt::{
     funcs::GuestFn,
     Cpu,
 };
+use ssx3_game_base::race::GameModule;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -110,8 +111,6 @@ const NO_HEIGHT_GP: u32 = 0x7910;
 const SCRIPT_MAN_GP: u32 = 0xce8;
 
 const APP_GAME_MODULE: u32 = 0x84;
-const MODULE_SECTIONS: u32 = 0x78;
-const MODULE_LIGHTS: u32 = 0x90;
 
 /// Run `body` on the object whose whole register is in `a0`.
 fn adapt(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> R<u64>) {
@@ -272,7 +271,8 @@ fn update_surface_fx(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
             // The lookup takes only the low byte of the id.
             let id = c.lbu(poly);
             let module = game_module(c, gp);
-            let sections = c.lw(module.wrapping_add(MODULE_SECTIONS));
+            let sections = c.read_object::<GameModule, _>(module, |g| g.section_man);
+            let sections = sx(sections);
             let material = call(c, FIND_LOGICAL_SECTION, &[(A0, sections), (A1, id)])?;
             c.sw(at.wrapping_add(GROUND_MATERIAL), material);
         }
@@ -309,8 +309,9 @@ fn find_nearby_lights(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
         c.bus.write128(position as u32, hips.to_bits());
         let app = c.lw(gp.wrapping_sub(APP_GP));
         let module = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
+        let lights = sx(c.read_object::<GameModule, _>(module as u32, |g| g.world_light_man));
         let args = [
-            (A0, c.lw((module as u32).wrapping_add(MODULE_LIGHTS))),
+            (A0, lights),
             (A1, position),
             (A2, c.lw(at.wrapping_add(OVERLAP_LIST))),
             (A3, sx(at.wrapping_add(LIGHTS))),
@@ -746,6 +747,8 @@ pub(crate) mod scripted {
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    const MODULE_SECTIONS: u32 = 0x78;
+    const MODULE_LIGHTS: u32 = 0x90;
     use super::scripted::{entry_tests, pointer, put, Call, Entry, ANSWERS, WORDS};
     use super::*;
     use crate::difftest::fakes::{self, Map, FAKE};

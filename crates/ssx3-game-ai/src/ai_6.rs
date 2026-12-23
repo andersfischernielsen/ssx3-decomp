@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -111,27 +112,11 @@ const BODY_SCALE: u32 = 0x140;
 const POSE_POS: u32 = 0x0;
 const POSE_ROT: u32 = 0x10;
 
-/// The AI manager: whether the computers are shown (`+0x14`), the riders whose light slot is
-/// checked (`+0x28`, count `+0x78`), the human actors (`+0x40`, count `+0x7c`), the computer
-/// actors (`+0x48`, count `+0x80`), the other actors (`+0x5c`, count `+0x84`), the viewed actor
-/// (`+0x70`), whether only one view is drawn (`+0x88`) and whether the others are shown
-/// (`+0x8c`). An actor points at its rider at `+0x18`.
-const AI_SHOW_COMPUTERS: u32 = 0x14;
-const AI_RENDER_LIST: u32 = 0x28;
-const AI_HUMANS: u32 = 0x40;
-const AI_COMPUTERS: u32 = 0x48;
-const AI_OTHERS: u32 = 0x5c;
-const AI_VIEWED: u32 = 0x70;
-const AI_RENDER_COUNT: u32 = 0x78;
-const AI_HUMAN_COUNT: u32 = 0x7c;
-const AI_COMPUTER_COUNT: u32 = 0x80;
-const AI_OTHER_COUNT: u32 = 0x84;
-const AI_SINGLE_VIEW: u32 = 0x88;
-const AI_SHOW_OTHERS: u32 = 0x8c;
+/// An actor points at its rider at `+0x18` (the AI manager is `ssx3_game_base::race::Ai`).
 const ACTOR_RIDER: u32 = 0x18;
-/// The application object's world record chain: `app[0x84][0x34]` and its `+0x70`.
-const APP_WORLD: u32 = 0x84;
-const WORLD_SECTION: u32 = 0x34;
+/// The application object's game module (`app[0x84]`, a typed `GameModule`).
+const APP_GAME_MODULE: u32 = 0x84;
+/// The playback manager's hold word (`GameModule.playback_man + 0x70`).
 const SECTION_HOLD: u32 = 0x70;
 /// The rider: its effects owner (`+0x77c`), visible flag (`+0x884`) and light slot (`+0x888`,
 /// -1: none yet).
@@ -391,13 +376,28 @@ fn actor_rider(c: &mut Cpu, actor: u32) -> u32 {
     }
 }
 
-/// Append the riders of `count` actors of the array at `array`.
-fn push_actors(c: &mut Cpu, riders: &mut Vec<u32>, array: u32, count: u32) {
+/// The rider at `index` of the AI's render list (`riders`).
+fn ai_rider(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
+    match c.read_object::<Ai, _>(ai, |a| a.riders.get(index as usize).copied()) {
+        Some(r) => Ok(r),
+        None => {
+            (c.hooks.fatal)(c, 0x0012_91e0, "AI_Render: rider index past the AI's table");
+            Err(Unwound)
+        }
+    }
+}
+
+/// Append the riders of the first `count` actors of `list` (an AI actor table).
+fn push_actors(c: &mut Cpu, riders: &mut Vec<u32>, list: &[u32], count: u32) -> R<()> {
     for i in 0..count {
-        let actor = rd32(c, array + 4 * i);
+        let Some(&actor) = list.get(i as usize) else {
+            (c.hooks.fatal)(c, 0x0012_91e0, "AI_Render: actor index past the AI's table");
+            return Err(Unwound);
+        };
         let rider = actor_rider(c, actor);
         riders.push(rider);
     }
+    Ok(())
 }
 
 /// `void AI_Render(self)` (0x1291e0): give every rider of the render list that is not visible
@@ -411,20 +411,20 @@ fn push_actors(c: &mut Cpu, riders: &mut Vec<u32>, array: u32, count: u32) {
 pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, RENDER_FRAME, |c, buf| {
         // The light slots.
-        let count = rd32(c, this + AI_RENDER_COUNT) as i32;
+        let count = c.read_object::<Ai, _>(this, |a| a.riders_allocated);
         if count > 0 {
             let mut i = 0u32;
             loop {
-                let rider = rd32(c, this + AI_RENDER_LIST + 4 * i);
+                let rider = ai_rider(c, this, i)?;
                 let visible = rd32(c, rider + RIDER_VISIBLE);
                 if visible == 0 && rd32(c, rider + RIDER_LIGHT_SLOT) == 0xffff_ffff {
                     let gfx = rd32(c, GP_BASE.wrapping_add(GP_GFX as u32));
                     let slot = gvcall(c, gfx, GFX_VTABLE, GFX_ALLOC_LIGHT_SLOT, &[gfx])?;
-                    let rider = rd32(c, this + AI_RENDER_LIST + 4 * i);
+                    let rider = ai_rider(c, this, i)?;
                     wr32(c, rider + RIDER_LIGHT_SLOT, slot.wrapping_add(4));
                 }
                 i += 1;
-                if (i as i32) >= rd32(c, this + AI_RENDER_COUNT) as i32 {
+                if (i as i32) >= c.read_object::<Ai, _>(this, |a| a.riders_allocated) {
                     break;
                 }
             }
@@ -432,35 +432,38 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
 
         // The riders to draw.
         let mut riders: Vec<u32> = Vec::new();
-        let single = rd32(c, this + AI_SINGLE_VIEW) as i32;
-        let humans = rd32(c, this + AI_HUMAN_COUNT) as i32;
+        let (single, humans) =
+            c.read_object::<Ai, _>(this, |a| (a.mission_riders_loaded, a.players_allocated));
         if single > 0 && humans > 0 {
             let app = rd32(c, GP_BASE.wrapping_add(GP_APP as u32));
-            let world = rd32(c, app + APP_WORLD);
-            let section = rd32(c, world + WORLD_SECTION);
+            let module = rd32(c, app + APP_GAME_MODULE);
+            let section = c.read_object::<GameModule, _>(module, |g| g.playback_man);
             if section != 0 && rd32(c, section + SECTION_HOLD) == 0 {
-                let actor = rd32(c, this + AI_HUMANS);
+                let actor = c.read_object::<Ai, _>(this, |a| a.players[0]);
                 let rider = actor_rider(c, actor);
                 riders.push(rider);
             } else {
-                let actor = rd32(c, this + AI_VIEWED);
+                let actor = c.read_object::<Ai, _>(this, |a| a.mission_rider);
                 let rider = actor_rider(c, actor);
                 riders.push(rider);
             }
         } else {
             if humans > 0 {
-                push_actors(c, &mut riders, this + AI_HUMANS, humans as u32);
+                let list = c.read_object::<Ai, _>(this, |a| a.players);
+                push_actors(c, &mut riders, &list, humans as u32)?;
             }
-            if rd32(c, this + AI_SHOW_COMPUTERS) != 0 {
-                let n = rd32(c, this + AI_COMPUTER_COUNT) as i32;
+            if c.read_object::<Ai, _>(this, |a| a.computers_active) != 0 {
+                let n = c.read_object::<Ai, _>(this, |a| a.computers_allocated);
                 if n > 0 {
-                    push_actors(c, &mut riders, this + AI_COMPUTERS, n as u32);
+                    let list = c.read_object::<Ai, _>(this, |a| a.computers);
+                    push_actors(c, &mut riders, &list, n as u32)?;
                 }
             }
-            if rd32(c, this + AI_SHOW_OTHERS) != 0 {
-                let n = rd32(c, this + AI_OTHER_COUNT) as i32;
+            if c.read_object::<Ai, _>(this, |a| a.computer_actors_active) != 0 {
+                let n = c.read_object::<Ai, _>(this, |a| a.actors_allocated);
                 if n > 0 {
-                    push_actors(c, &mut riders, this + AI_OTHERS, n as u32);
+                    let list = c.read_object::<Ai, _>(this, |a| a.actors);
+                    push_actors(c, &mut riders, &list, n as u32)?;
                 }
             }
         }
@@ -555,6 +558,22 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+
+    // The AI manager's guest layout the fixture writes (the code reads `race::Ai`).
+    const AI_SHOW_COMPUTERS: u32 = 0x14;
+    const AI_RENDER_LIST: u32 = 0x28;
+    const AI_HUMANS: u32 = 0x40;
+    const AI_COMPUTERS: u32 = 0x48;
+    const AI_OTHERS: u32 = 0x5c;
+    const AI_VIEWED: u32 = 0x70;
+    const AI_RENDER_COUNT: u32 = 0x78;
+    const AI_HUMAN_COUNT: u32 = 0x7c;
+    const AI_COMPUTER_COUNT: u32 = 0x80;
+    const AI_OTHER_COUNT: u32 = 0x84;
+    const AI_SINGLE_VIEW: u32 = 0x88;
+    const AI_SHOW_OTHERS: u32 = 0x8c;
+    const APP_WORLD: u32 = APP_GAME_MODULE;
+    const WORLD_SECTION: u32 = 0x34;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};

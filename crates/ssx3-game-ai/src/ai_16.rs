@@ -28,11 +28,13 @@
 //! the FPU condition bit and the scratch FPU registers the old bodies leave behind.
 
 use crate::abi::{arg, ret, set_fret, set_ret};
+use crate::ai::{list_count, list_get, RiderList};
 use crate::call::{gcall, gvcall, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,22 +115,18 @@ const END_ANIM_FIRST: u32 = 0x175;
 const END_ANIM_COUNT: u32 = 10;
 const END_ANIM_DELTA: u32 = 0x18f - 0x175;
 
-/// The AI manager (`cAI`): the state (`+0`), the next state (`+4`), the lists of controllers
-/// (players `+0x40`, computers `+0x48`, actors `+0x5c`, mission riders `+0x70`; each entry holds
-/// its rider at `+0x18`), their counts (`+0x7c`, `+0x80`, `+0x84`, `+0x88`) and the previous state
-/// handler (`+0x9c`, copied from `+0x98`).
-const AI_STATE: u32 = 0x00;
-const AI_NEXT_STATE: u32 = 0x04;
+/// The AI manager (`cAI`) is a typed object (`ssx3_game_base::race::Ai`); the offsets below only
+/// place the fixtures' words.
+#[cfg(test)]
 const AI_PLAYERS: u32 = 0x40;
-const AI_COMPUTERS: u32 = 0x48;
-const AI_ACTORS: u32 = 0x5c;
-const AI_MISSION: u32 = 0x70;
+#[cfg(test)]
 const AI_PLAYER_COUNT: u32 = 0x7c;
+#[cfg(test)]
 const AI_COMPUTER_COUNT: u32 = 0x80;
+#[cfg(test)]
 const AI_ACTOR_COUNT: u32 = 0x84;
+#[cfg(test)]
 const AI_MISSION_COUNT: u32 = 0x88;
-const AI_STATE_HANDLER: u32 = 0x98;
-const AI_PREVIOUS_STATE_HANDLER: u32 = 0x9c;
 /// A controller list entry: its rider (`+0x18`).
 const ENTRY_RIDER: u32 = 0x18;
 
@@ -220,11 +218,6 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
     FpuF32(rd32(c, GP_BASE.wrapping_add(off as u32)))
 }
 
-/// A signed count word.
-fn count(c: &mut Cpu, a: u32) -> i32 {
-    rd32(c, a) as i32
-}
-
 /// A float constant (`lui` + `mtc1` in the old bodies).
 fn konst(x: f32) -> FpuF32 {
     FpuF32::from_f32(x)
@@ -243,14 +236,14 @@ pub fn ai_reset_riders_default(c: &mut Cpu, ai: u32) -> R<()> {
 /// vtable at `rider + 0x6c0`) is in the special list. The count is read again after every entry.
 pub fn ai_listed_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
     let mut ok = 1;
-    if count(c, ai + AI_COMPUTER_COUNT) > 0 {
+    if list_count(c, ai, RiderList::Computers) > 0 {
         let mut i = 0u32;
         loop {
-            let entry = rd32(c, ai + AI_COMPUTERS + 4 * i);
+            let entry = list_get(c, ai, RiderList::Computers, i);
             let rider = rd32(c, entry + ENTRY_RIDER);
             let safe = gcall(c, RIDER_HAS_RENDER_SLOT, [rider])?;
             if safe == 0 {
-                let entry = rd32(c, ai + AI_COMPUTERS + 4 * i);
+                let entry = list_get(c, ai, RiderList::Computers, i);
                 let rider = rd32(c, entry + ENTRY_RIDER);
                 let index = gvcall(c, rider + RIDER_AI_INDEX_OBJECT, 0, 7, &[])?;
                 let listed = gcall(c, AI_IS_RIDER_IN_SPECIAL_LIST, [ai, index])?;
@@ -259,7 +252,7 @@ pub fn ai_listed_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
                 }
             }
             i += 1;
-            if (i as i32) >= count(c, ai + AI_COMPUTER_COUNT) {
+            if (i as i32) >= list_count(c, ai, RiderList::Computers) {
                 break;
             }
         }
@@ -271,17 +264,17 @@ pub fn ai_listed_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
 /// at `+0x70`, count `+0x88`) is not safe to delete.
 pub fn ai_mission_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
     let mut ok = 1;
-    if count(c, ai + AI_MISSION_COUNT) > 0 {
+    if list_count(c, ai, RiderList::Missions) > 0 {
         let mut i = 0u32;
         loop {
-            let entry = rd32(c, ai + AI_MISSION + 4 * i);
+            let entry = list_get(c, ai, RiderList::Missions, i);
             let rider = rd32(c, entry + ENTRY_RIDER);
             let safe = gcall(c, RIDER_HAS_RENDER_SLOT, [rider])?;
             if safe == 0 {
                 ok = 0;
             }
             i += 1;
-            if (i as i32) >= count(c, ai + AI_MISSION_COUNT) {
+            if (i as i32) >= list_count(c, ai, RiderList::Missions) {
                 break;
             }
         }
@@ -291,18 +284,18 @@ pub fn ai_mission_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
 
 /// One list of `AI_LoadState`: every entry's rider reads its state back from the replay frame,
 /// through slot 3 of the vtable of the object at `rider + 0x77c` (itself at `+0xde8`).
-fn load_list(c: &mut Cpu, ai: u32, list: u32, count_off: u32, frame: u32) -> R<()> {
-    if count(c, ai + count_off) <= 0 {
+fn load_list(c: &mut Cpu, ai: u32, list: RiderList, frame: u32) -> R<()> {
+    if list_count(c, ai, list) <= 0 {
         return Ok(());
     }
     let mut i = 0u32;
     loop {
-        let entry = rd32(c, ai + list + 4 * i);
+        let entry = list_get(c, ai, list, i);
         let rider = rd32(c, entry + ENTRY_RIDER);
         let iface = rd32(c, rider + RIDER_LOAD_INTERFACE);
         gvcall(c, iface, INTERFACE_VTABLE, 3, &[frame])?;
         i += 1;
-        if (i as i32) >= count(c, ai + count_off) {
+        if (i as i32) >= list_count(c, ai, list) {
             return Ok(());
         }
     }
@@ -314,16 +307,17 @@ fn load_list(c: &mut Cpu, ai: u32, list: u32, count_off: u32, frame: u32) -> R<(
 /// computers and actors read their state from the frame, and the world painter loads its view
 /// state.
 pub fn ai_load_state(c: &mut Cpu, ai: u32, frame: u32) -> R<()> {
+    // The frame's slot 2 streams the header (bytes 0..0x28) into the block: the view goes back.
+    c.release_object(ai);
     gvcall(c, frame, 0, 2, &[ai, 0x28])?;
-    let next = rd32(c, ai + AI_NEXT_STATE);
-    let state = rd32(c, ai + AI_STATE);
+    let (next, state) = c.read_object::<Ai, _>(ai, |a| (a.previous_state as u32, a.state as u32));
     gcall(c, AI_SELECT_RACE_STATE, [ai, next])?;
-    let handler = rd32(c, ai + AI_STATE_HANDLER);
-    wr32(c, ai + AI_PREVIOUS_STATE_HANDLER, handler);
+    let handler = c.read_object::<Ai, _>(ai, |a| a.handler);
+    c.object::<Ai>(ai).previous_handler = handler;
     gcall(c, AI_SELECT_RACE_STATE, [ai, state])?;
-    load_list(c, ai, AI_PLAYERS, AI_PLAYER_COUNT, frame)?;
-    load_list(c, ai, AI_COMPUTERS, AI_COMPUTER_COUNT, frame)?;
-    load_list(c, ai, AI_ACTORS, AI_ACTOR_COUNT, frame)?;
+    load_list(c, ai, RiderList::Players, frame)?;
+    load_list(c, ai, RiderList::Computers, frame)?;
+    load_list(c, ai, RiderList::Actors, frame)?;
     gcall(c, WORLD_PAINTER_LOAD_VIEW_STATE, [frame])?;
     Ok(())
 }
@@ -1079,7 +1073,8 @@ mod tests {
         put32(c, AI + AI_COMPUTER_COUNT, n);
         let n = cnt(r, 5);
         put32(c, AI + AI_ACTOR_COUNT, n);
-        let n = cnt(r, 3);
+        // The game loads at most one mission rider (`mission_rider` is one word).
+        let n = cnt(r, 1);
         put32(c, AI + AI_MISSION_COUNT, n);
         for i in 0..15 {
             let k = i + r.next_u32() % 3;

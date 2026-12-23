@@ -2312,6 +2312,7 @@ dependencies = [
  "ssx3-game-input",
  "ssx3-game-mem",
  "ssx3-game-render",
+ "ssx3-game-seg",
  "ssx3-game-sys",
  "ssx3-game-util",
  "ssx3-ps2",
@@ -2371,7 +2372,9 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-base",
+ "ssx3-game-bx",
  "ssx3-game-input",
+ "ssx3-game-render",
  "ssx3-game-world",
  "ssx3-ps2",
  "ssx3-vu",
@@ -2425,6 +2428,7 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-base",
+ "ssx3-game-intersect",
  "ssx3-ps2",
 ]
 
@@ -2494,7 +2498,9 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-base",
+ "ssx3-game-intersect",
  "ssx3-game-sys",
+ "ssx3-game-util",
  "ssx3-game-visualfx",
  "ssx3-ps2",
 ]

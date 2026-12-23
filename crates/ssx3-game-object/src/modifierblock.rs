@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,6 +60,7 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 const GP_SSX_APP: u32 = 0x848; // gp - 0x848
 const APP_GAME: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_VIEW_MAN: u32 = 0x84;
 const VIEW_MAN_CURRENT_VIEW: u32 = 0x14;
 const VIEW_MAN_CAMERAS: u32 = 0x04;
@@ -215,7 +217,7 @@ pub fn world_get_camera_eye(c: &mut Cpu, view: u32) -> u32 {
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_SSX_APP));
     let viewer = rd32(c, world.wrapping_add(APP_GAME));
-    let table = rd32(c, viewer.wrapping_add(GAME_VIEW_MAN));
+    let table = c.read_object::<GameModule, _>(viewer, |g| g.view_man);
     let entry = table.wrapping_add(view.wrapping_shl(2));
     let eye = rd32(c, entry.wrapping_add(VIEW_MAN_CAMERAS));
     eye.wrapping_add(CAMERA_POSE)
@@ -227,7 +229,7 @@ pub fn world_get_current_view_index(c: &mut Cpu) -> u32 {
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_SSX_APP));
     let viewer = rd32(c, world.wrapping_add(APP_GAME));
-    let table = rd32(c, viewer.wrapping_add(GAME_VIEW_MAN));
+    let table = c.read_object::<GameModule, _>(viewer, |g| g.view_man);
     rd32(c, table.wrapping_add(VIEW_MAN_CURRENT_VIEW))
 }
 
@@ -738,7 +740,9 @@ pub fn skybox_render(c: &mut Cpu, this_full: u64) -> R<()> {
         }
         let view_index = call_full(c, WORLD_GET_VIEW_INDEX, [0; 8])?;
         let eye_ptr = call_full(c, WORLD_GET_CAMERA_EYE, [view_index, 0, 0, 0, 0, 0, 0, 0])?;
-        let eye = c.bus.read128(eye_ptr as u32);
+        let [e0, e1, e2, e3] =
+            c.read_object::<GameCamera, _>((eye_ptr as u32).wrapping_sub(CAMERA_POSE), |g| g.eye);
+        let eye = e0 as u128 | (e1 as u128) << 32 | (e2 as u128) << 64 | (e3 as u128) << 96;
         c.bus.write128(frame.wrapping_add(0x30), eye);
 
         // Push: copy the top 0x14-byte record over the next one (bytewise: the record stride

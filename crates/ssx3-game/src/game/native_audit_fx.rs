@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::{skel_matrix, BoneMatrix, MODEL_SKEL};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -470,6 +471,11 @@ fn world_game(c: &mut Cpu) -> u32 {
     rd32(c, world.wrapping_add(0x84))
 }
 
+/// `GameModule.view_man`.
+fn game_view_man(c: &mut Cpu, game: u32) -> u32 {
+    c.read_object::<GameModule, _>(game, |g| g.view_man)
+}
+
 /// The slot of the view `i` (the rider `other` of the view is not null): its anger level from the
 /// two riders' AI, its colour, its intensity ramp and the three glow counters with the glows they
 /// index. `true` when the update ends (the slot was cleared because the player is out or the
@@ -478,7 +484,7 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
     let rider = rd32(c, this);
     let slot = rd32(c, this.wrapping_add(4)).wrapping_add(i.wrapping_mul(SLOT_SIZE));
     let split = {
-        let p = rd32(c, game.wrapping_add(0x28));
+        let p = c.read_object::<GameModule, _>(game, |g| g.replay);
         rd32(c, p)
     };
     if rd32(c, rider.wrapping_add(0xac4)) != 0 || (split != 0 && (split as i32) < 10) {
@@ -567,16 +573,16 @@ pub fn anger_update(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let game = world_game(c);
-    let viewman = rd32(c, game.wrapping_add(0x84));
+    let viewman = game_view_man(c, game);
     if rd32(c, viewman.wrapping_add(0x10)) == 0 {
         return Ok(());
     }
     let mut i = 0u32;
     loop {
         let game = world_game(c);
-        let viewman = rd32(c, game.wrapping_add(0x84));
+        let viewman = game_view_man(c, game);
         let view = rd32(c, viewman.wrapping_add(4).wrapping_add(i << 2));
-        let a = rd32(c, view.wrapping_add(0xa8));
+        let a = c.read_object::<GameCamera, _>(view, |v| v.chase_controller);
         let b = rd32(c, a.wrapping_add(0x20));
         let other = rd32(c, b.wrapping_add(4));
         if other != 0 && anger_view(c, this, game, i, other)? {
@@ -584,7 +590,7 @@ pub fn anger_update(c: &mut Cpu, this: u32) -> R<()> {
         }
         i = i.wrapping_add(1);
         let game = world_game(c);
-        let viewman = rd32(c, game.wrapping_add(0x84));
+        let viewman = game_view_man(c, game);
         if i >= rd32(c, viewman.wrapping_add(0x10)) {
             return Ok(());
         }
@@ -697,7 +703,7 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let game = world_game(c);
-    let viewman = rd32(c, game.wrapping_add(0x84));
+    let viewman = game_view_man(c, game);
     let cur = rd32(c, viewman.wrapping_add(0x14));
     let st = rd32(c, this.wrapping_add(4)).wrapping_add(cur.wrapping_mul(SLOT_SIZE));
     if rdf(c, st).eq_s(FpuF32::ZERO) {
@@ -786,13 +792,13 @@ const BE_GET: u32 = 0x0014_dc80;
 pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     let world = gp_rd(c, -0x848);
     let game = rd32(c, world.wrapping_add(0x84));
-    let session = rd32(c, game.wrapping_add(0xc));
+    let session = c.read_object::<GameModule, _>(game, |g| g.ai);
     let mut show = false;
-    if (rd32(c, session.wrapping_add(0x7c)) as i32) >= 2 {
+    if c.read_object::<Ai, _>(session, |a| a.players_allocated) >= 2 {
         let rider = rd32(c, this);
         if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
             let game = world_game(c);
-            let viewman = rd32(c, game.wrapping_add(0x84));
+            let viewman = game_view_man(c, game);
             if rd32(c, viewman.wrapping_add(0x10)) >= 2 {
                 let rider = rd32(c, this);
                 show = rd32(c, viewman.wrapping_add(0x14)) != rd32(c, rider.wrapping_add(0x870));
@@ -813,7 +819,7 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
             let mode = c.lb(0x0053_0000 + 0x5c12) as u32;
             if mode.wrapping_sub(4) < 2 {
                 let game = world_game(c);
-                let player = rd32(c, game.wrapping_add(0x78));
+                let player = c.read_object::<GameModule, _>(game, |g| g.section_man);
                 show = rd32(c, player.wrapping_add(0x1bc)).wrapping_sub(0xe) < 3;
             }
         }
@@ -986,7 +992,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
         put_vec(c, at(to), row);
     }
     let table = rd32(c, world.wrapping_add(0x84));
-    let base = rd32(c, table.wrapping_add(0x44));
+    let base = c.read_object::<GameModule, _>(table, |g| g.surf_prop_cache);
     let view = rd32(c, rider.wrapping_add(0x438));
     wr32(c, at(0xd0), base.wrapping_add(view.wrapping_mul(0xb0)));
     let fast = lit(c, -0x3b84);

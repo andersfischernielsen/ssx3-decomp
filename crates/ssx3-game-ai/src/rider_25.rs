@@ -30,6 +30,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -474,7 +475,7 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
         let g = gp(c);
         let game = rd32(c, g.wrapping_sub(GP_GAME));
         let a = rd32(c, game.wrapping_add(0x84));
-        let settings = rd32(c, a.wrapping_add(0x28));
+        let settings = c.read_object::<GameModule, _>(a, |g| g.replay);
         let replay = gcall(c, INPUT_CREATE, [settings])?;
         wr32(c, this.wrapping_add(P_REPLAY), replay);
         Ok(this)
@@ -526,8 +527,8 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
         let g = gp(c);
         let game = rd32(c, g.wrapping_sub(GP_GAME));
         let a = rd32(c, game.wrapping_add(0x84));
-        let b = rd32(c, a.wrapping_add(0xc));
-        let man = rd32(c, b.wrapping_add(0xa4));
+        let b = c.read_object::<GameModule, _>(a, |g| g.ai);
+        let man = c.read_object::<Ai, _>(b, |ai| ai.focus_man);
         gcall(c, FOCUS_REMOVE_BOX, [man, focus])?;
     }
     let p = rd32(c, rider.wrapping_add(R_FOCUS_BOX));
@@ -691,7 +692,7 @@ pub fn rider_draw_screen_overlay(c: &mut Cpu) -> R<()> {
     }
     let game = rd32(c, g.wrapping_sub(GP_GAME));
     let a = rd32(c, game.wrapping_add(0x84));
-    let font = rd32(c, a.wrapping_add(0x24));
+    let font = c.read_object::<GameModule, _>(a, |g| g.debug_font);
     let pair = Addr(font.wrapping_add(0x30)).read_u64_unaligned(c);
     Addr(font.wrapping_add(0x38)).write_u64_unaligned(c, pair);
     gm_call(c, VT_PUSH_VIEWPORT, &[])?;

@@ -27,12 +27,14 @@
 //!   frame+0x10..frame+0x13, read back as the scan bound. Frontier: frame+0x00..frame+0x13.
 
 use crate::abi::{arg, ret, set_fret};
+use crate::chase_post::{store_tuning, ChaseTuning};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
-/// The word `GetTuning` clears in the tuning block.
+/// The word `GetTuning` clears in the tuning block (the fixtures read it).
+#[cfg(test)]
 const TUNING_CLEARED: u32 = 0x10;
 
 // --- DebugPrintf stubs (straight-line leaves). -------------------------------------------------
@@ -76,7 +78,17 @@ pub fn post_race_1_chase_camera_algorithm_get_eye_drop_00178b98() -> FpuF32 {
 /// `void Post_Race_1ChaseCameraAlgorithm_GetTuning(this, out)` (0x178ba8): clears the word at
 /// `out + 0x10`.
 pub fn post_race_1_chase_camera_algorithm_get_tuning_00178ba8(c: &mut Cpu, out: u32) {
-    c.sw(out.wrapping_add(TUNING_CLEARED), 0);
+    store_tuning(
+        c,
+        out,
+        post_race_1_chase_camera_algorithm_get_tuning_value(),
+    );
+}
+
+/// The owned core of the getter above (`ChaseCameraAlgorithm_PostUpdate` calls it directly):
+/// no tuning.
+pub fn post_race_1_chase_camera_algorithm_get_tuning_value() -> ChaseTuning {
+    None
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

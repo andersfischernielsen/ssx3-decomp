@@ -29,6 +29,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx, Cpu};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL, MODEL_SKEL_SCALED};
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -119,6 +120,7 @@ const MATS_QUAD_1: u32 = 0x20;
 const MATS_QUAD_2: u32 = 0x30;
 
 const WORLD_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_RACE: u32 = 0x44;
 const VIEW_DATA_STRIDE: u32 = 0xb0;
 const RACE_DISTANCE: u32 = 0x48;
@@ -329,7 +331,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let rider_word = c.lw(self_ptr);
         let game = c.bus.read32(world.wrapping_add(WORLD_GAME));
         let view_idx = c.bus.read32((rider_word as u32).wrapping_add(RIDER_VIEW));
-        let race_base = c.bus.read32(game.wrapping_add(GAME_RACE));
+        let race_base = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
         let s3 = race_base.wrapping_add(view_idx.wrapping_mul(VIEW_DATA_STRIDE));
         let live = c.lw(self_ptr.wrapping_add(WAKE_LIVE)) as i64;
 

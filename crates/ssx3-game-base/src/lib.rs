@@ -20,5 +20,6 @@ pub mod guest;
 pub mod mmi;
 pub mod object_calls;
 pub mod ps2f;
+pub mod race;
 pub mod tick;
 pub mod waits;
