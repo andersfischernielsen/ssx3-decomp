@@ -25,17 +25,6 @@
 //!   `sp+0x10`, written by legacy `DirtyRpc_InitRequest` (0x003f4c98) and passed on to
 //!   `DirtyRpc_Call` (0x003f4c68), and the reply word at `sp+0x20`, written by legacy
 //!   `DirtyRpc_Call` and read back by typed code as the result.
-//! - `ProtoPingCreate` (0x003e7340): its old `0x40` frame holds the DirtyRpc request record at
-//!   `sp+0x10`, written by legacy `DirtyRpc_InitRequest` and passed on to `DirtyRpc_Call`.
-//! - `ProtoPingDestroy` (0x003e73e0): same request record at `sp+0x10` written by
-//!   `DirtyRpc_InitRequest` and passed to `DirtyRpc_Call`.
-//! - `ProtoPingRequest` (0x003e7450): its old `0x80` frame holds the request record at
-//!   `sp+0x10` written by legacy `DirtyRpc_InitRequest` and passed to `DirtyRpc_Call`, plus the
-//!   reply word at `sp+0x20` written by `DirtyRpc_Call` and read back by typed code.
-//! - `LobbyApi_DebugPrintf` (0x003e76a8): its old `0x1090` frame holds the varargs save area at
-//!   `sp+0x1050` (typed code fills it) and the 0x1000-byte formatted text buffer at `sp+0`,
-//!   written by legacy `vsprintf` (0x004186c8) and passed to the debug callback at
-//!   `api+0x548`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves
 //! (apart from the scratch frames and stack arguments above), event delivery timing (native code
@@ -44,8 +33,11 @@
 //! the live values matched below. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::buddyapi::debug_print;
+use crate::buddyapi_4::Request;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -56,9 +48,7 @@ type R<T> = Result<T, Unwound>;
 
 const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
 const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
-#[cfg(all(test, feature = "ee-reference"))]
 const NET_RPC_ALLOC: u32 = 0x0025_6bb0;
-#[cfg(all(test, feature = "ee-reference"))]
 const NET_RPC_FREE: u32 = 0x0025_6bd8;
 const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
@@ -66,8 +56,6 @@ const MEMSET: u32 = 0x0041_6210;
 const MEMCPY: u32 = 0x0041_605c;
 const INVALID_DCACHE: u32 = 0x0042_47d8;
 const NET_TICK: u32 = 0x003f_4de8;
-#[cfg(all(test, feature = "ee-reference"))]
-const VSPRINTF: u32 = 0x0041_86c8;
 const SPRINTF: u32 = 0x0041_7828;
 const STRCMP: u32 = 0x0041_65a8;
 const LOBBY_API_POP_REQUEST: u32 = 0x003e_77f0;
@@ -85,9 +73,7 @@ const LOBBY_API_TABLES: u32 = 0x310;
 const LOBBY_API_TABLES2: u32 = 0x314;
 const LOBBY_API_REQUESTS: u32 = 0x53c;
 const LOBBY_API_PING_COUNT: u32 = 0x540;
-#[cfg(all(test, feature = "ee-reference"))]
 const LOBBY_API_DEBUG_ARG: u32 = 0x544;
-#[cfg(all(test, feature = "ee-reference"))]
 const LOBBY_API_DEBUG_CB: u32 = 0x548;
 const LOBBY_API_REQ_ID: u32 = 0x54c;
 const LOBBY_SLOT_SIZE: u32 = 0x14;
@@ -120,16 +106,11 @@ const PING_BUFFER: u32 = 0x10;
 
 /// Four-char codes and constants.
 const TAG_PING: u32 = 0x7069_6e67;
+const PING_MODULE: &[u8; 4] = b"ping";
 #[cfg(all(test, feature = "ee-reference"))]
 const TAG_GMUT: u32 = 0x676d_7574;
 #[cfg(all(test, feature = "ee-reference"))]
 const TAG_QUER: u32 = 0x7175_6572;
-#[cfg(all(test, feature = "ee-reference"))]
-const TAG_CREA: u32 = 0x6372_6561;
-#[cfg(all(test, feature = "ee-reference"))]
-const TAG_DEST: u32 = 0x6465_7374;
-#[cfg(all(test, feature = "ee-reference"))]
-const TAG_REQU: u32 = 0x7265_7175;
 const TAG_RESP: u32 = 0x7265_7370;
 const TAG_DQUE: u64 = 0x4451_5545;
 const PING_RESPONSE_RECORD: u32 = 0x0051_eee8;
@@ -138,10 +119,6 @@ const PING_RESPONSE_SIZE: u32 = 0x800;
 #[cfg(all(test, feature = "ee-reference"))]
 const DEFAULT_QUERY_NAME: u32 = 0x004a_4868;
 const ROOM_COUNT_FORMAT: u32 = 0x004a_4870;
-#[cfg(all(test, feature = "ee-reference"))]
-const PING_SIZE: u32 = 0x854;
-#[cfg(all(test, feature = "ee-reference"))]
-const PING_ALIGN: u64 = 0xffff_ffff_ffff_ffc0;
 const REQ_ID_MASK: u64 = 0x7fff_ffff;
 #[cfg(all(test, feature = "ee-reference"))]
 const ALLOC_ONE: u64 = 1;
@@ -230,76 +207,43 @@ pub fn net_game_util_query(c: &mut Cpu, ctx: u64, name: u64, a: u64, b: u64) -> 
     })
 }
 
-// --- ProtoPingCreate (0x003e7340), held under Rule 4. ------------------------------------------
+// --- ProtoPingCreate, ProtoPingDestroy, ProtoPingRequest. --------------------------------------
 
-/// `ProtoPing* ProtoPingCreate()` (0x3e7340), held under Rule 4: its stack frame holds the
-/// legacy `DirtyRpc_InitRequest` record passed to `DirtyRpc_Call`. Kept as typed code for the
-/// record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `ProtoPing* ProtoPingCreate(void)` (0x3e7340): a pinger, whose handle the ping module writes
+/// into the block.
 pub fn proto_ping_create(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x40, |c, frame| {
-        let alloc = call_full(c, NET_RPC_ALLOC, [PING_SIZE as u64, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, MEMSET, [alloc, 0, PING_SIZE as u64, 0, 0, 0, 0, 0])?;
-        let alloc_lo = alloc as u32;
-        let aligned = sx(alloc_lo.wrapping_add(0x53)) & PING_ALIGN;
-        c.sw(alloc_lo.wrapping_add(PING_BUFFER), aligned);
-        let req = sx(frame.wrapping_add(0x10));
-        call_full(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            [req, TAG_PING as u64, TAG_CREA as u64, 0, 0, 0, 0, 0],
-        )?;
-        let handle_slot = sx(alloc_lo.wrapping_add(PING_HANDLE));
-        c.sw(frame, ALLOC_ONE);
-        c.sw(frame.wrapping_add(8), handle_slot);
-        call_full(c, DIRTY_RPC_CALL, [req, 1, 0, 0, 0, 0, 0, 0])?;
-        Ok(alloc)
+    const PING_SIZE: u64 = 0x854;
+    /// The replies' buffer behind the pinger starts on a cache line.
+    const PING_REPLIES: u32 = 0x14;
+    request_frame(c, 0x40, |c, sp| {
+        let ping = call_wide(c, NET_RPC_ALLOC, [PING_SIZE])?;
+        call_wide(c, MEMSET, [ping, 0, PING_SIZE])?;
+        let at = ping as u32;
+        let replies = at.wrapping_add(PING_REPLIES + 0x3f) & !0x3f;
+        c.sw(at.wrapping_add(PING_BUFFER), sx(replies));
+        let handle = at.wrapping_add(PING_HANDLE);
+        Request::new(c, sp, PING_MODULE, b"crea").send(c, handle, [1, 0, 0, 0, 0, 0, 0])?;
+        Ok(ping)
     })
 }
 
-// --- ProtoPingDestroy (0x003e73e0), held under Rule 4. -----------------------------------------
-
-/// `void ProtoPingDestroy(ping)` (0x3e73e0), held under Rule 4: its stack frame holds the legacy
-/// `DirtyRpc_InitRequest` record passed to `DirtyRpc_Call`. Kept as typed code for the record
-/// (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
-pub fn proto_ping_destroy(c: &mut Cpu, ping: u64) -> R<()> {
-    with_frame(c, 0x40, |c, frame| {
-        let req = sx(frame.wrapping_add(0x10));
-        call_full(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            [req, TAG_PING as u64, TAG_DEST as u64, 0, 0, 0, 0, 0],
-        )?;
+/// `void ProtoPingDestroy(ProtoPing* ping)` (0x3e73e0). What the release leaves in `v0` stays.
+pub fn proto_ping_destroy(c: &mut Cpu, ping: u64) -> R<u64> {
+    request_frame(c, 0x40, |c, sp| {
         let handle = c.lw((ping as u32).wrapping_add(PING_HANDLE));
-        c.sw(frame, ALLOC_ONE);
-        c.sw(frame.wrapping_add(8), 0);
-        call_full(c, DIRTY_RPC_CALL, [req, 0, handle, 0, 0, 0, 0, 0])?;
-        call_full(c, NET_RPC_FREE, [ping, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
+        Request::new(c, sp, PING_MODULE, b"dest").send(c, 0, [0, handle, 0, 0, 0, 0, 0])?;
+        call_wide(c, NET_RPC_FREE, [ping])
     })
 }
 
-// --- ProtoPingRequest (0x003e7450), held under Rule 4. -----------------------------------------
-
-/// `u32 ProtoPingRequest(ping, a1, a2, a3)` (0x3e7450), held under Rule 4: its stack frame holds
-/// the legacy `DirtyRpc_InitRequest` record and the legacy `DirtyRpc_Call` reply word. Kept as
-/// typed code for the record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
-pub fn proto_ping_request(c: &mut Cpu, ping: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
-    with_frame(c, 0x80, |c, frame| {
-        let req = sx(frame.wrapping_add(0x10));
-        call_full(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            [req, TAG_PING as u64, TAG_REQU as u64, 0, 0, 0, 0, 0],
-        )?;
-        let handle = c.lw((ping as u32).wrapping_add(PING_HANDLE));
-        let reply_slot = sx(frame.wrapping_add(0x20));
-        c.sw(frame.wrapping_add(8), reply_slot);
-        c.sw(frame, ALLOC_ONE);
-        call_full(c, DIRTY_RPC_CALL, [req, 1, handle, a1, a2, a3, 0, 0])?;
-        Ok(c.lw(frame.wrapping_add(0x20)))
+/// `int ProtoPingRequest(ProtoPing* ping, int address, const void* data, int size)` (0x3e7450):
+/// ping `address` with this data; returns the sequence number that the reply will have.
+pub fn proto_ping_request(c: &mut Cpu, ping: u32, address: u64, data: u64, size: u64) -> R<u64> {
+    const ANSWER: u32 = 0x20;
+    request_frame(c, 0x80, |c, sp| {
+        let handle = c.lw(ping.wrapping_add(PING_HANDLE));
+        let args = [1, handle, address, data, size, 0, 0];
+        Request::new(c, sp, PING_MODULE, b"requ").ask(c, sp + ANSWER, args)
     })
 }
 
@@ -395,58 +339,19 @@ pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64
     })
 }
 
-// --- LobbyApi_DebugPrintf (0x003e76a8), held under Rule 4. -------------------------------------
+// --- LobbyApi_DebugPrintf (0x003e76a8). --------------------------------------------------------
 
-/// `void LobbyApi_DebugPrintf(api, fmt, ...)` (0x3e76a8), held under Rule 4: legacy `vsprintf`
-/// writes the formatted text into the private frame buffer and the callback receives it. Kept
-/// as typed code for the record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `void LobbyApi_DebugPrintf(LobbyApi* api, const char* format, ...)` (0x3e76a8): as
+/// [`debug_print`], with the arguments in `a2`..`t3` and at `stack`.
 pub fn lobby_api_debug_printf(
     c: &mut Cpu,
     api: u32,
-    fmt: u64,
-    a2: u64,
-    a3: u64,
-    t0: u64,
-    t1: u64,
-    t2: u64,
-    t3: u64,
-) -> R<()> {
-    with_frame(c, 0x1090, |c, frame| {
-        c.sd(frame.wrapping_add(0x1060), a2);
-        c.sd(frame.wrapping_add(0x1068), a3);
-        c.sd(frame.wrapping_add(0x1070), t0);
-        c.sd(frame.wrapping_add(0x1078), t1);
-        c.sd(frame.wrapping_add(0x1080), t2);
-        c.sd(frame.wrapping_add(0x1088), t3);
-        c.swc1(12, frame.wrapping_add(0x1050));
-        c.swc1(14, frame.wrapping_add(0x1054));
-        c.swc1(16, frame.wrapping_add(0x1058));
-        c.swc1(18, frame.wrapping_add(0x105c));
-        call_full(
-            c,
-            VSPRINTF,
-            [
-                sx(frame),
-                fmt,
-                sx(frame.wrapping_add(0x1060)),
-                a3,
-                t0,
-                t1,
-                t2,
-                t3,
-            ],
-        )?;
-        let callback = c.lw(api.wrapping_add(LOBBY_API_DEBUG_CB));
-        let target = callback as u32;
-        if target == 0 {
-            c.g[V0][0] = callback;
-        } else {
-            let debug_arg = c.lw(api.wrapping_add(LOBBY_API_DEBUG_ARG));
-            call_full(c, target, [debug_arg, sx(frame), 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+    format: u32,
+    regs: [u64; 6],
+    stack: u32,
+) -> R<u64> {
+    let hook = [LOBBY_API_DEBUG_CB, LOBBY_API_DEBUG_ARG].map(|field| api.wrapping_add(field));
+    debug_print(c, hook, format, &regs, stack)
 }
 
 // --- LobbyApi_AddRequest (0x003e7718). ---------------------------------------------------------
@@ -894,46 +799,42 @@ fn a_net_game_util_query(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_proto_ping_create(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = proto_ping_create(c);
     done_u64(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_proto_ping_destroy(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = proto_ping_destroy(c, arg64(c, 0));
-    done_void(c, ra, r);
-}
-
-#[cfg(all(test, feature = "ee-reference"))]
-fn a_proto_ping_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = proto_ping_request(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
     done_u64(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
+fn a_proto_ping_request(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = proto_ping_request(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
 fn a_lobby_api_debug_printf(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_api_debug_printf(
-        c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_void(c, ra, r);
+    let regs = std::array::from_fn(|i| arg64(c, 2 + i));
+    let stack = c.g[SP][0] as u32;
+    let r = lobby_api_debug_printf(c, arg(c, 0), arg(c, 1), regs, stack);
+    done_u64(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_7340, a_proto_ping_create, "ProtoPingCreate"),
+    (0x003e_73e0, a_proto_ping_destroy, "ProtoPingDestroy"),
+    (0x003e_7450, a_proto_ping_request, "ProtoPingRequest"),
+    (
+        0x003e_76a8,
+        a_lobby_api_debug_printf,
+        "LobbyApi_DebugPrintf",
+    ),
     (0x003e_7500, a_proto_ping_response, "ProtoPingResponse"),
     (0x003e_7718, a_lobby_api_add_request, "LobbyApi_AddRequest"),
     (0x003e_77f0, a_lobby_api_pop_request, "LobbyApi_PopRequest"),
@@ -1009,10 +910,7 @@ mod tests {
     const J_RPC_INIT: u32 = JOURNAL + 0x080;
     const J_MEMSET: u32 = JOURNAL + 0x0c0;
     const J_MEMCPY: u32 = JOURNAL + 0x100;
-    const J_ALLOC: u32 = JOURNAL + 0x140;
-    const J_FREE: u32 = JOURNAL + 0x180;
     const J_INVDC: u32 = JOURNAL + 0x200;
-    const J_VSPRINTF: u32 = JOURNAL + 0x240;
     const J_STRCMP: u32 = JOURNAL + 0x280;
     const J_SPRINTF: u32 = JOURNAL + 0x2c0;
     const J_HASHFIND: u32 = JOURNAL + 0x300;
@@ -1087,17 +985,6 @@ mod tests {
         c.g[V0][0] = sx(c.bus.read32(CFG_RPC_RET));
     });
 
-    gated_fake!(fake_00256bb0_alloc, s06, f_00256bb0__generated, |c| {
-        journal(c, J_ALLOC, &[c.g[A0][0]]);
-        let p = c.bus.read32(CFG_ALLOC);
-        c.g[V0][0] = sx(p);
-    });
-
-    gated_fake!(fake_00256bd8_free, s06, f_00256bd8__generated, |c| {
-        journal(c, J_FREE, &[c.g[A0][0]]);
-        c.g[V0][0] = 0;
-    });
-
     gated_fake!(fake_00416210_memset, s15, f_00416210__generated, |c| {
         journal(c, J_MEMSET, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let a0 = c.g[A0][0] as u32;
@@ -1125,11 +1012,6 @@ mod tests {
         let v = next_script(c, CFG_CNT_TICK, SCRIPT_TICK, 0);
         journal(c, J_TICK, &[sx(v)]);
         c.g[V0][0] = sx(v);
-    });
-
-    gated_fake!(fake_004186c8_vsprintf, s15, f_004186c8__generated, |c| {
-        journal(c, J_VSPRINTF, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
-        c.g[V0][0] = 0;
     });
 
     gated_fake!(fake_002591e8_lalloc, s06, f_002591e8__generated, |c| {
@@ -1195,13 +1077,10 @@ mod tests {
             }
             hook_one!(s14, OVERRIDE_003F4C98, fake_003f4c98_init);
             hook_one!(s14, OVERRIDE_003F4C68, fake_003f4c68_call);
-            hook_one!(s06, OVERRIDE_00256BB0, fake_00256bb0_alloc);
-            hook_one!(s06, OVERRIDE_00256BD8, fake_00256bd8_free);
             hook_one!(s15, OVERRIDE_00416210, fake_00416210_memset);
             hook_one!(s15, OVERRIDE_0041605C, fake_0041605c_memcpy);
             hook_one!(s15, OVERRIDE_004247D8, fake_004247d8_invdc);
             hook_one!(s14, OVERRIDE_003F4DE8, fake_003f4de8_nettick);
-            hook_one!(s15, OVERRIDE_004186C8, fake_004186c8_vsprintf);
             hook_one!(s06, OVERRIDE_002591E8, fake_002591e8_lalloc);
             hook_one!(s06, OVERRIDE_00259210, fake_00259210_lfree);
             hook_one!(s14, OVERRIDE_003E77F0, fake_003e77f0_popreq);
@@ -1295,105 +1174,6 @@ mod tests {
                 let a = (0x1234_5678u64 << 32) | seed as u64;
                 let b = r64(r);
                 set_args(c, &[ctx, name, a, b]);
-            },
-        );
-    }
-
-    // --- ProtoPingCreate (held). ---------------------------------------------------------------
-    // Calls: NET_RPC_ALLOC, MEMSET, DirtyRpc_InitRequest, DirtyRpc_Call (stack args + reply into
-    // object handle slot). No branches; alloc alignment and reply word vary.
-
-    v0_pair!(
-        old_proto_ping_create,
-        new_proto_ping_create,
-        ssx3_ee::s14::f_003e7340__generated,
-        a_proto_ping_create
-    );
-
-    #[test]
-    fn proto_ping_create_boundary() {
-        run(
-            old_proto_ping_create,
-            new_proto_ping_create,
-            0x003e_7340,
-            32,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, ALLOC, 0x400);
-                write32(c, CFG_ALLOC, ALLOC + 0x40 * (seed % 4));
-                write32(c, CFG_RPC_REPLY, r.next_u32());
-                write32(c, CFG_RPC_RET, r.next_u32());
-            },
-        );
-    }
-
-    // --- ProtoPingDestroy (held). --------------------------------------------------------------
-    // Calls: DirtyRpc_InitRequest, DirtyRpc_Call, NET_RPC_FREE; whole 64-bit ping pointer
-    // forwarded to the free.
-
-    v0_pair!(
-        old_proto_ping_destroy,
-        new_proto_ping_destroy,
-        ssx3_ee::s14::f_003e73e0__generated,
-        a_proto_ping_destroy
-    );
-
-    #[test]
-    fn proto_ping_destroy_boundary() {
-        run(
-            old_proto_ping_destroy,
-            new_proto_ping_destroy,
-            0x003e_73e0,
-            32,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, PING, 0x40);
-                write32(c, PING + PING_HANDLE, r.next_u32());
-                write32(c, CFG_RPC_REPLY, r.next_u32());
-                write32(c, CFG_RPC_RET, r.next_u32());
-                let ping = if seed % 4 == 0 {
-                    (0x0000_0005u64 << 32) | PING as u64
-                } else {
-                    sx(PING)
-                };
-                set_args(c, &[ping]);
-            },
-        );
-    }
-
-    // --- ProtoPingRequest (held). --------------------------------------------------------------
-    // Calls: DirtyRpc_InitRequest, DirtyRpc_Call with a1/a2/a3 forwarded whole as a3/t0/t1 and
-    // stack arg + reply word; whole reply read back.
-
-    v0_pair!(
-        old_proto_ping_request,
-        new_proto_ping_request,
-        ssx3_ee::s14::f_003e7450__generated,
-        a_proto_ping_request
-    );
-
-    #[test]
-    fn proto_ping_request_boundary() {
-        run(
-            old_proto_ping_request,
-            new_proto_ping_request,
-            0x003e_7450,
-            32,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, PING, 0x40);
-                write32(c, PING + PING_HANDLE, r.next_u32());
-                write32(c, CFG_RPC_REPLY, r.next_u32());
-                write32(c, CFG_RPC_RET, r.next_u32());
-                let ping = if seed % 5 == 0 {
-                    (0x0000_0002u64 << 32) | PING as u64
-                } else {
-                    sx(PING)
-                };
-                let a1 = r64(r);
-                let a2 = r64(r);
-                let a3 = r64(r);
-                set_args(c, &[ping, a1, a2, a3]);
             },
         );
     }
@@ -1555,50 +1335,6 @@ mod tests {
                 write_script(c, SCRIPT_TICK, &ticks);
                 write32(c, CFG_CNT_TICK, 0);
                 set_args(c, &[sx(PING), dst, lenp, out]);
-            },
-        );
-    }
-
-    // --- LobbyApi_DebugPrintf (held). ----------------------------------------------------------
-    // Branches: debug callback 0 (no callback call) / nonzero (miss FAKE callback with arg from
-    // +0x544 and buffer pointer); varargs save area and fmt/vararg lanes forwarded to vsprintf.
-
-    v0_pair!(
-        old_lobby_api_debug_printf,
-        new_lobby_api_debug_printf,
-        ssx3_ee::s14::f_003e76a8__generated,
-        a_lobby_api_debug_printf
-    );
-
-    #[test]
-    fn lobby_api_debug_printf_boundary() {
-        run(
-            old_lobby_api_debug_printf,
-            new_lobby_api_debug_printf,
-            0x003e_76a8,
-            32,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, API, 0x160);
-                let debug_arg = r.next_u32();
-                write32(c, API + LOBBY_API_DEBUG_ARG, debug_arg);
-                write32(
-                    c,
-                    API + LOBBY_API_DEBUG_CB,
-                    if seed % 2 == 0 { FAKE } else { 0 },
-                );
-                let fmt = if seed % 3 == 0 {
-                    (0x0000_0009u64 << 32) | ROOM_COUNT_FORMAT as u64
-                } else {
-                    sx(ROOM_COUNT_FORMAT)
-                };
-                let a2 = r64(r);
-                let a3 = r64(r);
-                let t0 = r64(r);
-                let t1 = r64(r);
-                let t2 = r64(r);
-                let t3 = r64(r);
-                set_args(c, &[sx(API), fmt, a2, a3, t0, t1, t2, t3]);
             },
         );
     }
@@ -2093,5 +1829,120 @@ mod tests {
                 set_args(c, &[sx(API)]);
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod request_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::net_fakes::*;
+    use crate::ssx3_ee::s14;
+
+    const API: u32 = OTHER;
+
+    fn ping(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let at = OBJECT + [0, 0x10, 0x2c, 0x3f][(seed % 4) as usize];
+        s.always(BLOCK_ALLOC, pointer(r, at));
+        match seed % 6 {
+            // An answer that never comes: the original finds what the stack held.
+            5 => clear_stack(c),
+            4 => {
+                no_clients(c);
+                answers(s, 0x55);
+            }
+            n => answers(s, [0, 7, 0x8000_0001, u32::MAX][n as usize]),
+        }
+        // The handle, then the memory for the reply.
+        c.bus.write32(OBJECT + PING_HANDLE, r.next_u32());
+        let data = text(c, 0, &letters(0x40));
+        let size = pick(r, &[0, 1, 0x20, u64::MAX]);
+        let words = [pointer(r, OBJECT), rand64(r), pointer(r, data), size];
+        args(c, &words);
+    }
+
+    #[test]
+    fn proto_ping_create_boundary() {
+        let old = (0x003e_7340, s14::f_003e7340__generated as GuestFn);
+        check(row(
+            TYPED,
+            old,
+            24,
+            ping,
+            &[(&[BLOCK_ALLOC, CLEAR, SEND], None)],
+        ));
+    }
+
+    #[test]
+    fn proto_ping_destroy_boundary() {
+        let old = (0x003e_73e0, s14::f_003e73e0__generated as GuestFn);
+        check(row(TYPED, old, 18, ping, &[(&[SEND, BLOCK_FREE], None)]));
+    }
+
+    #[test]
+    fn proto_ping_request_boundary() {
+        let old = (0x003e_7450, s14::f_003e7450__generated as GuestFn);
+        check(row(TYPED, old, 24, ping, &[(&[SEND], Some(0))]));
+    }
+
+    /// An answer that never comes is 0, whatever the stack held.
+    #[test]
+    fn proto_ping_request_without_an_answer() {
+        fn lost(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            ping(c, r, s, 5);
+            dirty_stack(c);
+        }
+        let old = (0x003e_7450, s14::f_003e7450__generated as GuestFn);
+        let (outcome, _) = alone(row(TYPED, old, 1, lost, &[]), 0);
+        assert_eq!((outcome.calls.len(), outcome.v0), (1, 0));
+    }
+
+    fn debug_printf(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        const LENGTHS: [usize; 4] = [0xfff, 0xffe, 0x1000, 0x1100];
+        let hook = if seed % 4 == 3 { 0 } else { HOOK };
+        c.bus.write32(API + LOBBY_API_DEBUG_CB, hook);
+        let word = text(c, 1, b"rider");
+        let format = match seed {
+            0..=3 => text(c, 0, b"%s %d %x %c %u %i|%d %s %x\n"),
+            4..=7 => text(c, 0, b""),
+            // The longest texts, from an argument.
+            _ => {
+                text(c, 1, &letters(LENGTHS[seed as usize / 4 - 2]));
+                text(c, 0, b"%s")
+            }
+        };
+        let mut words = [sx(API), pointer(r, format), sx(word), 0, 0, 0, 0, 0];
+        for word in &mut words[3..] {
+            *word = sx(r.next_u32());
+        }
+        args(c, &words);
+        let sp = c.g[SP][0] as u32;
+        for (at, value) in [(0, r.next_u32()), (8, word), (0x10, r.next_u32())] {
+            c.bus.write64(sp + at, sx(value));
+        }
+    }
+
+    const DEBUG_PRINTF: Row = Row {
+        entry: 0x003e_76a8,
+        old: s14::f_003e76a8__generated,
+        table: TYPED,
+        // Up to the last length that the original has room for.
+        seeds: 16,
+        fixture: debug_printf,
+        exits: &[(&[HOOK], None), (&[], Some(0))],
+    };
+
+    #[test]
+    fn lobby_api_debug_printf_boundary() {
+        check(DEBUG_PRINTF);
+    }
+
+    /// Longer texts are cut where the original's buffer ends.
+    #[test]
+    fn lobby_api_debug_printf_cuts_long_text() {
+        for seed in [16, 20] {
+            let (outcome, _) = alone(DEBUG_PRINTF, seed);
+            assert_eq!(outcome.calls[0].lent, [letters(0xfff)]);
+        }
     }
 }

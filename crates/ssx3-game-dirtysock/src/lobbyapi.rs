@@ -19,36 +19,15 @@
 //!   through four stack bytes), and the two caller stack words are written by typed code and
 //!   lent to the single `DirtyRpc_Call`.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay installed; no typed
-//! bodies are installed for them):
-//! - `NetGameLinkCreate` (0x003e66f0): its private `0x70` frame carries the 0x10-byte
-//!   `DirtyRpc_InitRequest` request record at `frame+0x10`, written by that legacy callee and
-//!   passed on to `DirtyRpc_Call` (the two stack words `frame+0`/`frame+8` are also passed to
-//!   it). Frontier: the request record and stack words at `frame+0x10`, `frame+0`, `frame+8`.
-//! - `NetGameLinkRecv` (0x003e6b10): its `0x60` frame holds the `NetGameLink_CheckRecvBuf`
-//!   length out-record at `frame+0x10` (written by that callee and read back by typed code to
-//!   update the write cursor) and the `PeekPacket` out-pointer word at `frame+0x14` (written by
-//!   `PeekPacket` when empty, read back by the body); the old body also passes the static
-//!   request block and stack words to the RPC helpers.
-//! - `NetGameLinkControl` (0x003e6d78): its `0x60` frame holds the `DirtyRpc_Call` reply
-//!   out-word at `frame+0x14` (written by that callee, read back for the return value), the
-//!   argument word at `frame+0x10` passed via `t0`, and the reply pointer/count stack words.
-//! - `NetGameUtilCreate` (0x003e6e08): private `0x40` frame holds the `DirtyRpc_InitRequest`
-//!   request record at `frame+0x10` (passed on to `DirtyRpc_Call`) and the reply out-word at
-//!   `frame+0x20` (written by `DirtyRpc_Call`, read back for the return value).
-//! - `NetGameUtilDestroy` (0x003e6e70), `NetGameUtilReset` (0x003e6ed8),
-//!   `NetGameUtilStat` (0x003e70b8), `NetGameUtilWithdraw` (0x003e71b0): each private `0x40`
-//!   frame holds the `DirtyRpc_InitRequest` request record at `frame+0x10`, written by that
-//!   callee and passed across to `DirtyRpc_Call` (the stack words `frame+0`/`frame+8` are lent
-//!   to the same call).
-//! - `NetGameUtilConnect` (0x003e6f40), `NetGameUtilComplete` (0x003e6fc8),
-//!   `NetGameUtilStatus` (0x003e7038), `NetGameUtilLocate` (0x003e7218): private `0x70`/`0x50`/
-//!   `0x60`/`0x60` frames hold the `DirtyRpc_InitRequest` request record at `frame+0x10`
-//!   (passed to `DirtyRpc_Call`) and the reply out-word at `frame+0x20` (written by
-//!   `DirtyRpc_Call`, read back for the return value).
-//! - `NetGameUtilAdvert` (0x003e7120): private `0x150` frame holds the `sprintf` formatted
-//!   text buffer at `frame+0x10` (written by the legacy `sprintf` and passed to `DirtyRpc_Call`)
-//!   and the request record at `frame+0x110` (written by `DirtyRpc_InitRequest` and passed on).
+//! - `NetGameLinkCreate` (0x003e66f0), `NetGameLinkRecv` (0x003e6b10).
+//! - `NetGameUtilCreate` (0x003e6e08), `NetGameUtilDestroy` (0x003e6e70), `NetGameUtilConnect`
+//!   (0x003e6f40), `NetGameUtilComplete` (0x003e6fc8), `NetGameUtilAdvert` (0x003e7120),
+//!   `NetGameUtilLocate` (0x003e7218): requests to the game finder on the I/O processor.
+//!
+//! Held out of `TYPED` under Rule 4, and called by nothing: `NetGameLinkControl` (0x003e6d78),
+//! `NetGameUtilReset` (0x003e6ed8), `NetGameUtilStatus` (0x003e7038), `NetGameUtilStat`
+//! (0x003e70b8) and `NetGameUtilWithdraw` (0x003e71b0). Their private frames hold the request
+//! record that `DirtyRpc_InitRequest` writes and `DirtyRpc_Call` reads, and the answer.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the caller stack words the rewritten functions lend to their single callee),
@@ -57,12 +36,17 @@
 //! none (the RPC/libc calls are guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
+use crate::buddyapi_4::Request;
+use crate::buddyapi_5::received;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::tags::write_text;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,7 +54,11 @@ type R<T> = Result<T, Unwound>;
 
 const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
 const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
+const DIRTY_RPC_SYNC_DCACHE: u32 = 0x003f_4e80;
+const NET_TICK: u32 = 0x003f_4de8;
+const NET_RPC_ALLOC: u32 = 0x0025_6bb0;
 const NET_RPC_FREE: u32 = 0x0025_6bd8;
+const MEMSET: u32 = 0x0041_6210;
 const NET_GAME_LINK_COPY_STATS: u32 = 0x003e_6878;
 const MEMCPY: u32 = 0x0041_605c;
 
@@ -79,6 +67,7 @@ const MEMCPY: u32 = 0x0041_605c;
 /// Static `DirtyRpc` request blocks in the game's `.bss` request page (`0x0052_0000`).
 const RPC_DESTROY_REQUEST: u32 = 0x0051_ee98; // 'gmlk'/'dest'
 const RPC_STATUS_REQUEST: u32 = 0x0051_eea8; // 'gmlk'/'stat'
+const RPC_RECV_REQUEST: u32 = 0x0051_eeb8; // 'gmlk'/'recv'
 const RPC_SEND_REQUEST: u32 = 0x0051_eec8; // 'gmlk'/'send'
 
 // `NetGameLinkRefT` fields used here.
@@ -86,9 +75,12 @@ const L_INTOPREF: u32 = 0x00;
 const L_STATSTATE: u32 = 0x04;
 const L_STATAREA: u32 = 0x08;
 const L_STATS: u32 = 0x158;
+const L_RECV_SEQ: u32 = 0x15c;
 const L_RECV_READ: u32 = 0x160;
 const L_RECV_WRITE: u32 = 0x164;
+const L_RECV_SIZE: u32 = 0x168;
 const L_RECV_BUF: u32 = 0x16c;
+const L_RECV_TICK: u32 = 0x170;
 const L_SEND_WINDOW: u32 = 0x174;
 const L_SEND_POS: u32 = 0x178;
 const L_SEND_READPOS: u32 = 0x17c;
@@ -99,6 +91,16 @@ const TAG_GMLK: u32 = 0x676d_6c6b;
 const CODE_DEST: u32 = 0x6465_7374;
 const CODE_STAT: u32 = 0x7374_6174;
 const CODE_SEND: u32 = 0x7365_6e64;
+
+/// The modules on the I/O processor, the length argument for a text, and where the answer to a
+/// request is in the frame.
+const GAME_LINK: &[u8; 4] = b"gmlk";
+const GAME_UTIL: &[u8; 4] = b"gmut";
+const TEXT: u64 = u64::MAX;
+const ANSWER: u32 = 0x20;
+
+const ADVERT_FORMAT: u32 = 0x004a_4860;
+const EMPTY_TEXT: u32 = 0x004a_4868;
 
 /// Uncached alias mask and segment.
 const UNCACHED_MASK: u32 = 0x0fff_ffff;
@@ -176,6 +178,44 @@ fn write_u32_unaligned(c: &mut Cpu, a: u32, v: u32) {
     let mem = c.bus.read32(a & !3);
     let w = (mem & SWR_MASK[s]) | (v << SWR_SHIFT[s]);
     c.bus.write32(a & !3, w);
+}
+
+// --- NetGameLinkCreate. ------------------------------------------------------------------------
+
+/// `NetGameLink* NetGameLinkCreate(NetGameUtil* util, int, int window)` (0x3e66f0): make a link
+/// over the connection of `util`, with a receive buffer of `window` bytes. The I/O processor
+/// writes the link's handle, statistics, packets and how much it sent into the block itself.
+pub fn net_game_link_create(c: &mut Cpu, util: u64, window: u64) -> R<u64> {
+    const LINK_SIZE: u32 = 0x180;
+    const SENT_SIZE: u32 = 4;
+    /// The buffers behind the link, with room to start each of them on a cache line.
+    const BUFFERS: u32 = 0x394;
+    fn line(at: u32) -> u32 {
+        at.wrapping_add(0x3f) & !0x3f
+    }
+    request_frame(c, 0x70, |c, sp| {
+        let bytes = window as u32;
+        let size = sx(bytes.wrapping_add(BUFFERS));
+        let link = call_wide(c, NET_RPC_ALLOC, [size])?;
+        call_wide(c, MEMSET, [link, 0, size])?;
+        let at = link as u32;
+        let packets = line(at.wrapping_add(LINK_SIZE));
+        let stats = line(packets.wrapping_add(bytes));
+        let sent = line(stats.wrapping_add(STATS_SIZE));
+        wr32(c, at.wrapping_add(L_RECV_BUF), packets);
+        wr32(c, at.wrapping_add(L_STATSTATE), u32::MAX);
+        wr32(c, at.wrapping_add(L_RECV_SIZE), bytes);
+        wr32(c, at.wrapping_add(L_SEND_WINDOW), bytes);
+        wr32(c, at.wrapping_add(L_STATS), stats);
+        wr32(c, at.wrapping_add(L_SEND_READPOS), sent);
+        for (buffer, size) in [(stats, STATS_SIZE), (packets, bytes), (sent, SENT_SIZE)] {
+            call_wide(c, DIRTY_RPC_SYNC_DCACHE, [sx(buffer), sx(size)])?;
+        }
+        let sent = sx(at.wrapping_add(L_SEND_READPOS));
+        let args = [1, util, window, sent, SENT_SIZE.into(), 0, 0];
+        Request::new(c, sp, GAME_LINK, b"crea").send(c, at, args)?;
+        Ok(link)
+    })
 }
 
 // --- NetGameLinkDestroy. -----------------------------------------------------------------------
@@ -355,22 +395,87 @@ pub fn net_game_link_peek_packet(c: &mut Cpu, link: u32, out: u64) -> R<u32> {
             c.sw(out as u32, 0);
             read_v = c.lw(link.wrapping_add(L_RECV_READ));
         } else {
-            let recv_buf = rd32(c, link.wrapping_add(L_RECV_BUF));
-            let head_src = (recv_buf.wrapping_add(read as u32) & UNCACHED_MASK) | UNCACHED_BASE;
             let dest = c.lw(out as u32);
-            let head = read_u32_unaligned(c, head_src);
-            write_u32_unaligned(c, dest as u32, head);
-            let dest2 = c.lw(out as u32);
-            let recv_buf2 = rd32(c, link.wrapping_add(L_RECV_BUF));
-            let read2 = rd32(c, link.wrapping_add(L_RECV_READ));
-            let src = (recv_buf2.wrapping_add(read2) & UNCACHED_MASK) | UNCACHED_BASE;
-            let len = c.lh(dest2 as u32);
-            gcall(c, MEMCPY, [dest2 as u32, src, len as u32, UNCACHED_BASE])?;
+            copy_packet(c, link, read as u32, dest as u32)?;
             read_v = c.lw(link.wrapping_add(L_RECV_READ));
         }
     }
     let write_v = c.lw(link.wrapping_add(L_RECV_WRITE));
     Ok((write_v as u32).wrapping_sub(read_v as u32))
+}
+
+/// Copy the packet at the read position to `dest` and return its length, its first halfword.
+fn copy_packet(c: &mut Cpu, link: u32, read: u32, dest: u32) -> R<u32> {
+    let packet = rd32(c, link.wrapping_add(L_RECV_BUF)).wrapping_add(read);
+    let packet = packet & UNCACHED_MASK | UNCACHED_BASE;
+    let head = read_u32_unaligned(c, packet);
+    write_u32_unaligned(c, dest, head);
+    let len = c.lh(dest) as u32;
+    gcall(c, MEMCPY, [dest, packet, len, UNCACHED_BASE])?;
+    Ok(len)
+}
+
+// --- NetGameLinkRecv. --------------------------------------------------------------------------
+
+/// `int NetGameLinkRecv(NetGameLink* link, void* buf, int max)` (0x3e6b10): take one packet if
+/// `max` is 1, else all that was received if it fits in `max` bytes. Returns how many bytes it
+/// took. When nothing is left the I/O processor gets the buffer back for the next packets.
+pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, max: u64) -> R<u32> {
+    const ONE_PACKET: u64 = 1;
+    /// The packets follow the record of the receive.
+    const RECORD_SIZE: u32 = 0x10;
+    let field = |offset: u32| link.wrapping_add(offset);
+    request_frame(c, 0x60, |c, sp| {
+        if (rd32(c, field(L_RECV_WRITE)) as i32) < 0 {
+            let record = c.lw(field(L_RECV_BUF));
+            if let Ok((seq, len)) = received(c, record) {
+                if seq as i64 >= 0 && seq != c.lw(field(L_RECV_SEQ)) {
+                    wr32(c, field(L_RECV_READ), RECORD_SIZE);
+                    wr32(c, field(L_RECV_SEQ), seq as u32);
+                    wr32(
+                        c,
+                        field(L_RECV_WRITE),
+                        (len as u32).wrapping_add(RECORD_SIZE),
+                    );
+                }
+            }
+        }
+        let [read, write] = [L_RECV_READ, L_RECV_WRITE].map(|offset| rd32(c, field(offset)));
+        let left = write.wrapping_sub(read);
+        let mut taken = 0;
+        if (read as i32) < write as i32 {
+            if max == ONE_PACKET {
+                taken = copy_packet(c, link, read, buf)?;
+                wr32(c, field(L_RECV_READ), read.wrapping_add(taken));
+            } else if sx(left) as i64 <= max as i64 {
+                taken = left;
+                let packets = rd32(c, field(L_RECV_BUF)).wrapping_add(read);
+                let packets = packets & UNCACHED_MASK | UNCACHED_BASE;
+                call_wide(c, MEMCPY, [sx(buf), sx(packets), sx(left)])?;
+                wr32(c, field(L_RECV_READ), write);
+            }
+        }
+        if rd32(c, field(L_RECV_READ)) == write {
+            wr32(c, field(L_RECV_READ), 0);
+            wr32(c, field(L_RECV_WRITE), u32::MAX);
+            let now = call_wide(c, NET_TICK, [])?;
+            wr32(c, field(L_RECV_TICK), now as u32);
+            let request = sx(RPC_RECV_REQUEST);
+            let [module, function] = [GAME_LINK, b"recv"].map(|tag| u32::from_be_bytes(*tag));
+            call_wide(
+                c,
+                DIRTY_RPC_INIT_REQUEST,
+                [request, module.into(), function.into()],
+            )?;
+            // Nobody waits for this one.
+            wr32(c, sp, 0);
+            wr32(c, sp.wrapping_add(8), 0);
+            let [handle, packets] = [L_INTOPREF, L_RECV_BUF].map(|offset| c.lw(field(offset)));
+            let args = [request, 1, handle, packets, 0, 0, 0, 0];
+            call_wide(c, DIRTY_RPC_CALL, args)?;
+        }
+        Ok(taken)
+    })
 }
 
 // --- NetGameLinkSend. --------------------------------------------------------------------------
@@ -417,6 +522,64 @@ pub fn net_game_link_send(c: &mut Cpu, link: u32, buf: u64, len: u64) -> R<u32> 
             &[sx(RPC_SEND_REQUEST), 1, handle, 0, buf, len, 0, 0],
         )?;
         Ok(1)
+    })
+}
+
+// --- NetGameUtil. ------------------------------------------------------------------------------
+
+/// `NetGameUtil* NetGameUtilCreate(void)` (0x3e6e08): a handle for finding and joining games.
+pub fn net_game_util_create(c: &mut Cpu) -> R<u64> {
+    request_frame(c, 0x40, |c, sp| {
+        Request::new(c, sp, GAME_UTIL, b"crea").ask(c, sp + ANSWER, [1, 0, 0, 0, 0, 0, 0])
+    })
+}
+
+/// `void NetGameUtilDestroy(NetGameUtil* util)` (0x3e6e70).
+pub fn net_game_util_destroy(c: &mut Cpu, util: u64) -> R<u64> {
+    request_frame(c, 0x40, |c, sp| {
+        Request::new(c, sp, GAME_UTIL, b"dest").send(c, 0, [1, util, 0, 0, 0, 0, 0])
+    })
+}
+
+/// `int NetGameUtilConnect(NetGameUtil* util, int flags, const char* address)` (0x3e6f40): start
+/// to connect to the game at `address`, or to wait for a player.
+pub fn net_game_util_connect(c: &mut Cpu, util: u64, flags: u64, address: u64) -> R<u64> {
+    request_frame(c, 0x70, |c, sp| {
+        let args = [1, util, flags, address, TEXT, 0, 0];
+        Request::new(c, sp, GAME_UTIL, b"conn").ask(c, sp + ANSWER, args)
+    })
+}
+
+/// `void* NetGameUtilComplete(NetGameUtil* util)` (0x3e6fc8): the connection, or 0 while there is
+/// none.
+pub fn net_game_util_complete(c: &mut Cpu, util: u64) -> R<u64> {
+    request_frame(c, 0x50, |c, sp| {
+        let args = [1, util, 0, 0, 0, 0, 0];
+        Request::new(c, sp, GAME_UTIL, b"comp").ask(c, sp + ANSWER, args)
+    })
+}
+
+/// `void NetGameUtilAdvert(NetGameUtil* util, const char* kind, const char* name)` (0x3e7120):
+/// tell the local network about a game.
+pub fn net_game_util_advert(c: &mut Cpu, util: u64, kind: u64, name: u64) -> R<u64> {
+    const ADVERT: u32 = 0x10;
+    const RECORD: u32 = 0x110;
+    request_frame(c, 0x150, |c, sp| {
+        let texts = [kind, name].map(|text| Arg::GuestStr(text as u32));
+        let advert = sprintf_guest_format(c, ADVERT_FORMAT, &texts);
+        write_text(c, sp + ADVERT, &advert);
+        let args = [1, util, 0, sx(sp + ADVERT), TEXT, 0, 0];
+        Request::at(c, sp, RECORD, GAME_UTIL, b"advt").send(c, 0, args)
+    })
+}
+
+/// `int NetGameUtilLocate(NetGameUtil* util, int, const char* name)` (0x3e7218): the address of
+/// the local game `name`, or 0. No name is the same as an empty one.
+pub fn net_game_util_locate(c: &mut Cpu, util: u64, name: u64) -> R<u64> {
+    request_frame(c, 0x60, |c, sp| {
+        let name = if name != 0 { name } else { sx(EMPTY_TEXT) };
+        let args = [1, util, 0, name, TEXT, 0, 0];
+        Request::new(c, sp, GAME_UTIL, b"loca").ask(c, sp + ANSWER, args)
     })
 }
 
@@ -476,8 +639,64 @@ fn a_net_game_link_send(c: &mut Cpu) {
     }
 }
 
+fn a_net_game_link_create(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_link_create(c, arg64(c, 0), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_link_recv(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_link_recv(c, arg(c, 0), arg(c, 1), arg64(c, 2));
+    done_u64(c, ra, r.map(sx));
+}
+
+fn a_net_game_util_create(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_create(c);
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_destroy(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_destroy(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_connect(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_connect(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_complete(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_complete(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_advert(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_advert(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_locate(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_locate(c, arg64(c, 0), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_66f0, a_net_game_link_create, "NetGameLinkCreate"),
+    (0x003e_6b10, a_net_game_link_recv, "NetGameLinkRecv"),
+    (0x003e_6e08, a_net_game_util_create, "NetGameUtilCreate"),
+    (0x003e_6e70, a_net_game_util_destroy, "NetGameUtilDestroy"),
+    (0x003e_6f40, a_net_game_util_connect, "NetGameUtilConnect"),
+    (0x003e_6fc8, a_net_game_util_complete, "NetGameUtilComplete"),
+    (0x003e_7120, a_net_game_util_advert, "NetGameUtilAdvert"),
+    (0x003e_7218, a_net_game_util_locate, "NetGameUtilLocate"),
     (0x003e_67f8, a_net_game_link_destroy, "NetGameLinkDestroy"),
     (
         0x003e_6878,
@@ -909,5 +1128,234 @@ mod tests {
             c.g[A1][0] = buf;
             c.g[A2][0] = len;
         });
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod request_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::net_fakes::*;
+    use crate::ssx3_ee::s14;
+
+    const LINK: u32 = OTHER;
+    const BUFFER: u32 = OBJECT + 0x3000;
+    const DEST: u32 = OBJECT;
+    const WORDS: [u32; 6] = [0, 1, 0x0123_4567, 0x7fff_ffff, 0x8000_0000, u32::MAX];
+
+    // --- Create. ---
+
+    fn create(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let window = [0x800, 0x801, 0x83f, 0, 0x1000][(seed % 5) as usize];
+        let at = BUFFER + [0, 0x10, 0x3f, 0x24][(seed % 4) as usize];
+        s.always(BLOCK_ALLOC, pointer(r, at));
+        answers(s, WORDS[(seed % 6) as usize]);
+        if seed % 7 == 6 {
+            no_clients(c);
+        }
+        let words = [rand64(r), rand64(r), pointer(r, window), rand64(r)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn net_game_link_create_boundary() {
+        check(row(
+            TYPED,
+            (0x003e_66f0, s14::f_003e66f0__generated),
+            40,
+            create,
+            &[(&[BLOCK_ALLOC, CLEAR, SYNC, SYNC, SYNC, SEND], None)],
+        ));
+    }
+
+    // --- Recv. ---
+
+    /// The record of a receive: the address of its end, a number, a length; then the packets.
+    /// At its end the address of the record, and the number again.
+    fn put_record(c: &mut Cpu, seq: u32, len: u32) {
+        let end = BUFFER + 0x10 + len.next_multiple_of(0x10);
+        for (at, word) in [
+            (BUFFER, end),
+            (BUFFER + 8, seq),
+            (BUFFER + 0xc, len),
+            (end, BUFFER),
+            (end + 8, seq),
+        ] {
+            c.bus.write32(at, word);
+        }
+    }
+
+    /// Packets of these sizes, with their length in the first halfword.
+    fn put_packets(c: &mut Cpu, sizes: &[u32]) -> u32 {
+        let mut at = BUFFER + 0x10;
+        for &size in sizes {
+            c.bus.write16(at, size as u16);
+            at += size;
+        }
+        at - BUFFER - 0x10
+    }
+
+    const ALL: u64 = 0x2000;
+
+    fn recv(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let sizes: &[u32] = [&[0x14][..], &[0x20, 0x14], &[0x110, 4, 0x18], &[0x1c, 0x24]]
+            [(seed / 12 % 4) as usize];
+        let len = put_packets(c, sizes);
+        let mut seq = pick(r, &[1, 7, 0x7fff_ffff]);
+        let [mut last, mut read, mut write] = [seq - 1, 0, u32::MAX];
+        let mut max = [1, ALL][(seed / 48 % 2) as usize];
+        match seed % 12 {
+            // New packets, in a buffer that is empty.
+            0..=2 => {}
+            // The same receive as before, and one without a number.
+            3 => last = seq,
+            4 => seq = u32::MAX,
+            // The next packet, and the last one.
+            5 => [read, write] = [0x10, len + 0x10],
+            6 => [read, write] = [0x10 + len - sizes[sizes.len() - 1], len + 0x10],
+            // Nothing is left, though the buffer was not given back.
+            7 => [read, write] = [0x40, 0x40],
+            8 => [read, write] = [0x44, 0x40],
+            // The bytes fit exactly, or one is too many.
+            9 => max = len.into(),
+            10 => max = u64::from(len) - 1,
+            _ => max = pick(r, &[0, u64::MAX, 0x1_0000_0001, 0x8000_0000_0000_0000]),
+        }
+        put_record(c, seq, len);
+        if seed % 12 == 1 && seed / 12 % 4 == 3 {
+            // A receive that is still going on.
+            c.bus.write32(BUFFER, 0);
+        }
+        // The buffer's address, as the game and as the I/O processor have it.
+        let buffer = [BUFFER, BUFFER | 0x2000_0000][(seed & 1) as usize];
+        for (field, word) in [
+            (L_INTOPREF, r.next_u32()),
+            (L_RECV_SEQ, last),
+            (L_RECV_READ, read),
+            (L_RECV_WRITE, write),
+            (L_RECV_BUF, buffer),
+        ] {
+            c.bus.write32(LINK + field, word);
+        }
+        if seed % 5 == 4 {
+            no_clients(c);
+        }
+        s.always(TICK, rand64(r));
+        // The packet's place can be unaligned.
+        let dest = DEST + 2 * (seed / 12 % 4);
+        let words = [pointer(r, LINK), pointer(r, dest), max, rand64(r)];
+        args(c, &words);
+    }
+
+    const RECV: Row = Row {
+        entry: 0x003e_6b10,
+        old: s14::f_003e6b10__generated,
+        table: TYPED,
+        seeds: 96,
+        fixture: recv,
+        exits: &[
+            (&[], Some(0)),
+            (&[], Some(0x20)),
+            (&[TICK, SEND], Some(0)),
+            (&[TICK, SEND], Some(0x14)),
+        ],
+    };
+
+    #[test]
+    fn net_game_link_recv_boundary() {
+        check(RECV);
+    }
+
+    // --- The game finder. ---
+
+    fn util(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const TEXTS: [&[u8]; 4] = [b"SSX3", b"", b"10.0.0.7:3658", b"Rider's \"game\"\t%s"];
+        match seed % 8 {
+            // An answer that never comes: the original finds what the stack held.
+            7 => clear_stack(c),
+            6 => {
+                no_clients(c);
+                answers(s, 0x55);
+            }
+            n => answers(s, WORDS[n as usize]),
+        }
+        let texts = [seed / 2, seed / 3].map(|n| TEXTS[(n % 4) as usize]);
+        let kind = text(c, 0, texts[0]);
+        let name = text(c, 1, texts[1]);
+        let words = [rand64(r), pointer(r, kind), pointer(r, name), rand64(r)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn net_game_util_create_boundary() {
+        let old = (0x003e_6e08, s14::f_003e6e08__generated as GuestFn);
+        check(row(TYPED, old, 16, util, &[(&[SEND], Some(0))]));
+    }
+
+    #[test]
+    fn net_game_util_destroy_boundary() {
+        let old = (0x003e_6e70, s14::f_003e6e70__generated as GuestFn);
+        check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
+    }
+
+    #[test]
+    fn net_game_util_connect_boundary() {
+        fn connect(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            util(c, r, s, seed);
+            let flags = pick(r, &[0, 1, 0x0001_0003, u64::MAX]);
+            (c.g[A1][0], c.g[A3][0]) = (flags, rand64(r));
+        }
+        let old = (0x003e_6f40, s14::f_003e6f40__generated as GuestFn);
+        check(row(TYPED, old, 24, connect, &[(&[SEND], Some(0))]));
+    }
+
+    #[test]
+    fn net_game_util_complete_boundary() {
+        let old = (0x003e_6fc8, s14::f_003e6fc8__generated as GuestFn);
+        check(row(TYPED, old, 16, util, &[(&[SEND], Some(0))]));
+    }
+
+    #[test]
+    fn net_game_util_advert_boundary() {
+        fn advert(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            util(c, r, s, seed);
+            if seed == 24 {
+                // The longest text that fits.
+                text(c, 0, &letters(0x80));
+                text(c, 1, &letters(0x7e));
+            }
+        }
+        let old = (0x003e_7120, s14::f_003e7120__generated as GuestFn);
+        check(row(TYPED, old, 25, advert, &[(&[SEND], None)]));
+    }
+
+    #[test]
+    fn net_game_util_locate_boundary() {
+        fn locate(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            util(c, r, s, seed);
+            if seed % 5 == 4 {
+                c.g[A2][0] = 0;
+            }
+        }
+        let old = (0x003e_7218, s14::f_003e7218__generated as GuestFn);
+        check(row(TYPED, old, 40, locate, &[(&[SEND], Some(0))]));
+    }
+
+    /// An answer that never comes is 0, whatever the stack held.
+    #[test]
+    fn lost_answers_are_zero() {
+        fn lost(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            util(c, r, s, 7);
+            dirty_stack(c);
+        }
+        for old in [
+            (0x003e_6e08, s14::f_003e6e08__generated as GuestFn),
+            (0x003e_6f40, s14::f_003e6f40__generated),
+            (0x003e_6fc8, s14::f_003e6fc8__generated),
+            (0x003e_7218, s14::f_003e7218__generated),
+        ] {
+            let (outcome, _) = alone(row(TYPED, old, 1, lost, &[]), 0);
+            assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "{:#x}", old.0);
+        }
     }
 }
