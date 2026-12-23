@@ -6,7 +6,9 @@
 use crate::abi::{arg64, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
-use crate::tags::TagRecord;
+use crate::tags::{tag_field_find, write_text, TagRecord};
+use crate::tags_3::{string_value, tag_field_get_number, FieldString};
+use crate::tags_4::{binary_words, text_words};
 use ssx3_ee_rt::cpu::{reg::*, sx, Cpu};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
@@ -234,9 +236,23 @@ pub(crate) fn post_event(
     size: u32,
     fill: impl FnOnce(&mut Cpu, u32) -> u64,
 ) -> R<u64> {
-    let event = gcall(c, EA_MEM_ALLOC, [size, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
-    let head = c.lw(this.wrapping_add(L_EVENT_HEAD));
+    let event = alloc_event(c, size)?;
+    let head = event_list(c, this);
     c.g[V0][0] = fill(c, event);
+    queue_event(c, head, event)
+}
+
+pub(crate) fn alloc_event(c: &mut Cpu, size: u32) -> R<u32> {
+    gcall(c, EA_MEM_ALLOC, [size, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])
+}
+
+/// The head of the lobby's event list.
+pub(crate) fn event_list(c: &mut Cpu, this: u32) -> u64 {
+    c.lw(this.wrapping_add(L_EVENT_HEAD))
+}
+
+/// Link `event` at the end of the list at `head` and return `head`.
+pub(crate) fn queue_event(c: &mut Cpu, head: u64, event: u32) -> R<u64> {
     c.g[V1][0] = head;
     let node = gcall(c, EA_MEM_ALLOC, [12, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
     if node.wrapping_add(8) != 0 {
@@ -260,6 +276,153 @@ pub(crate) fn post_plain_event(c: &mut Cpu, this: u32, event_type: u32) -> R<u64
         wr32(c, event.wrapping_add(4), EVENT_VTABLE);
         sx(EVENT_VTABLE)
     })
+}
+
+const EVENT_ERROR: u32 = 0x102;
+
+/// Queue an error event with a status that is already known.
+pub(crate) fn post_error(c: &mut Cpu, this: u32, status: u64) -> R<u64> {
+    post_event(c, this, 12, |c, event| {
+        wr32(c, event, EVENT_ERROR);
+        wr32(c, event.wrapping_add(4), ERROR_EVENT_VTABLE);
+        c.sw(event.wrapping_add(8), status);
+        sx(ERROR_EVENT_VTABLE)
+    })
+}
+
+/// Queue an error event with the status that `msg` holds once the event is allocated.
+pub(crate) fn post_reply_error(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
+    let event = alloc_event(c, 12)?;
+    let status = reply_status(c, msg);
+    let head = event_list(c, this);
+    c.sw(event.wrapping_add(8), status);
+    wr32(c, event, EVENT_ERROR);
+    wr32(c, event.wrapping_add(4), ERROR_EVENT_VTABLE);
+    c.g[V0][0] = sx(ERROR_EVENT_VTABLE);
+    queue_event(c, head, event)
+}
+
+// --- Reading a server reply (`sMessage`: status at `+8`, tag record at `+0xc`). ----------------
+
+pub(crate) const EMPTY_STRING: u32 = 0x004a_2f40;
+
+pub(crate) fn reply_status(c: &mut Cpu, msg: u32) -> u64 {
+    c.lw(msg.wrapping_add(8))
+}
+
+/// The value of `key`, or null.
+pub(crate) fn reply_field(c: &mut Cpu, msg: u32, key: u32) -> u32 {
+    let record = c.lw(msg.wrapping_add(0xc)) as u32;
+    tag_field_find(c, record, key)
+}
+
+/// The size of the buffer for a text that has no smaller limit.
+pub(crate) const TEXT_SIZE: i64 = 0x100;
+
+pub(crate) fn reply_text(c: &mut Cpu, msg: u32, key: u32) -> FieldString {
+    reply_string(c, msg, key, TEXT_SIZE)
+}
+
+/// At most `limit - 1` characters of `key`. A missing key reads as an empty text.
+pub(crate) fn reply_string(c: &mut Cpu, msg: u32, key: u32, limit: i64) -> FieldString {
+    let field = reply_field(c, msg, key);
+    string_value(c, field, limit, EMPTY_STRING)
+}
+
+pub(crate) fn reply_number(c: &mut Cpu, msg: u32, key: u32, default: u64) -> u64 {
+    let field = reply_field(c, msg, key);
+    tag_field_get_number(c, field, default)
+}
+
+/// How many words the game reads from a player's record. It uses four of the first seven.
+const RECORD_WORDS: usize = 16;
+const LONG_WORDS: u64 = 0x004a_2f30; // "l*"
+
+/// A player's record, sent as a list of hexadecimal words.
+pub(crate) struct GameStats {
+    pub wins: u32,
+    pub games: u32,
+    pub disconnects: u32,
+}
+
+impl GameStats {
+    pub(crate) fn from_text(c: &mut Cpu, text: &[u8]) -> Self {
+        Self::from_words(text_words(c, text, LONG_WORDS))
+    }
+
+    /// The record at `data`, or zeros if that is null.
+    pub(crate) fn from_field(c: &mut Cpu, data: u64) -> Self {
+        Self::from_words(binary_words(c, data, LONG_WORDS))
+    }
+
+    fn from_words(words: Option<[u32; RECORD_WORDS]>) -> Self {
+        let [_, _, wins, losses, draws, _, disconnects, ..] =
+            words.expect("the template fills every word");
+        Self {
+            wins,
+            games: wins.wrapping_add(losses).wrapping_add(draws),
+            disconnects,
+        }
+    }
+}
+
+/// Have the string routine `target` (a constructor or an assignment) copy `text` into the
+/// `cBXString` at `string`. It reads the text at `at`, in the caller's frame.
+pub(crate) fn set_string(c: &mut Cpu, target: u32, string: u32, at: u32, text: &[u8]) -> R<()> {
+    write_text(c, at, text);
+    gcall(c, target, [string, at])?;
+    Ok(())
+}
+
+pub(crate) const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
+pub(crate) const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
+
+/// The loop heads of a name list, where a due event is delivered.
+pub(crate) struct NameLoops {
+    pub next_name: u32,
+    pub next_byte: u32,
+}
+
+/// Assign the names in the comma-separated `list` to the strings at `slots` and count them at
+/// `count`. The count is reloaded after each name. Four names are the most.
+pub(crate) fn assign_names(
+    c: &mut Cpu,
+    loops: NameLoops,
+    count: u32,
+    slots: u32,
+    mut at: u32,
+    mut list: &[u8],
+) -> R<()> {
+    const MAX_NAMES: i64 = 4;
+    wr32(c, count, 0);
+    while !list.is_empty() {
+        let comma = list.iter().position(|&byte| byte == b',');
+        let name = &list[..comma.unwrap_or(list.len())];
+        for _ in name.iter().skip(1) {
+            if event_due(c) {
+                deliver_event_here(c, loops.next_byte);
+            }
+        }
+        let n = rd32(c, count);
+        wr32(c, count, n.wrapping_add(1));
+        c.g[V0][0] = sx(n.wrapping_add(1));
+        let slot = slots.wrapping_add(n.wrapping_shl(2));
+        set_string(c, C_BX_STRING_ASSIGN_CSTR, slot, at, name)?;
+        let used = name.len() + usize::from(comma.is_some());
+        list = &list[used..];
+        at = at.wrapping_add(used as u32);
+        if list.is_empty() {
+            break;
+        }
+        if c.lw(count) as i64 >= MAX_NAMES {
+            c.g[V0][0] = 0;
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, loops.next_name);
+        }
+    }
+    Ok(())
 }
 
 /// Send one account request, then queue its event. Only the send sees a pointer to the record.
@@ -1141,7 +1304,8 @@ pub(crate) mod lobby_fixture {
     pub(crate) const LOBBY: u32 = BASE + 0x14;
     /// Room for another structure that a request reads.
     pub(crate) const INFO: u32 = BASE + 0x428;
-    const OLD_LIST: u32 = BASE + 0x638;
+    pub(crate) const OLD_LIST: u32 = BASE + 0x638;
+    pub(crate) const LIST_HEAD: u32 = LOBBY + super::L_EVENT_HEAD;
     // Loaded with its sign, so a list head that loses its upper half shows.
     const LIST: u32 = 0x8000_0000 | (BASE + 0x538);
     const EVENT: u32 = BASE + 0x724;
@@ -1155,24 +1319,31 @@ pub(crate) mod lobby_fixture {
     const CALLS: u32 = CONTROL + 8;
     const EVENT_CALLS: u32 = CONTROL + 0xc;
     const POKES: u32 = CONTROL + 0x10;
-    const IN_DATE: u32 = CONTROL + 0x14;
+    const IN_FOLD: u32 = CONTROL + 0x14;
     const LOGGED: u32 = CONTROL + 0x18;
     const LIMIT: u32 = CONTROL + 0x1c;
     const NODE_ANSWER: u32 = CONTROL + 0x20;
-    const CLOCK_ANSWER: u32 = CONTROL + 0x24;
+    const REPLY: u32 = CONTROL + 0x28;
+    const EVENT_AT: u32 = CONTROL + 0x2c;
     const CLOCK_CALLS: u32 = CONTROL + 0x30;
-    const CLOCK_LOG: u32 = CONTROL + 0x38;
+    const CLOCK_ANSWER: u32 = CONTROL + 0x34;
+    const HEADS: u32 = CONTROL + 0x38;
     const ANSWERS: u32 = CONTROL + 0x100;
     const POKE_LIST: u32 = CONTROL + 0x200;
+    const CLOCK_LOG: u32 = CONTROL + 0x300;
+    const CLOCK_SIZE: u32 = 0x50;
     const CALL_LOG: u32 = BASE + 0x9000;
     const CALL_SIZE: u32 = 0x80;
     const TEXT_LOG: u32 = BASE + 0xa000;
     const RESULT: u32 = BASE + 0xf000;
     const VECTORS: u32 = RESULT + 0x100;
+    const HEAD_LOG: u32 = BASE + 0x1_0000;
     const UNWOUND: u32 = 0xdead_0100;
     const CLOCK_UNWOUND: u32 = 0xdead_0200;
     const TIME: u64 = 0x3f84_1c37;
     const DS_TIMEINSECS: u64 = 0x003e_f088;
+    const DS_TIMETOSECS: u64 = 0x003e_b090;
+    const DS_SECSTOTIME: u64 = 0x003e_aeb8;
 
     pub(crate) fn put32(c: &mut Cpu, at: u32, value: u32) {
         c.bus.write32(at, value);
@@ -1181,7 +1352,10 @@ pub(crate) mod lobby_fixture {
     /// Write `bytes` in text slot `slot` and return its address.
     pub(crate) fn text(c: &mut Cpu, slot: u32, bytes: &[u8]) -> u32 {
         assert!(bytes.len() < 0x400);
-        let at = TEXTS + 0x400 * slot;
+        put_text(c, TEXTS + 0x400 * slot, bytes)
+    }
+
+    fn put_text(c: &mut Cpu, at: u32, bytes: &[u8]) -> u32 {
         for (i, &byte) in bytes.iter().chain(&[0]).enumerate() {
             c.bus.write8(at + i as u32, byte);
         }
@@ -1203,11 +1377,18 @@ pub(crate) mod lobby_fixture {
         }
     }
 
-    /// Take the `n`th interruption of a request that makes `calls` calls: each call in turn leaves
-    /// `v0` alone, returning in the first round and unwinding in the second.
+    /// The rounds of [`interrupt`].
+    pub(crate) const ROUNDS: u32 = 3;
+
+    /// Take the `n`th interruption of a request that makes `calls` calls. In the first round each
+    /// call in turn leaves `v0` alone and returns, in the second it leaves `v0` alone and unwinds,
+    /// and in the third it answers and unwinds.
     pub(crate) fn interrupt(c: &mut Cpu, n: u32, calls: u32) {
-        put32(c, KEEP, n % calls);
-        if n / calls % 2 == 1 {
+        let round = n / calls % ROUNDS;
+        if round < 2 {
+            put32(c, KEEP, n % calls);
+        }
+        if round > 0 {
             put32(c, STOP, n % calls);
         }
     }
@@ -1225,13 +1406,24 @@ pub(crate) mod lobby_fixture {
         put32(c, CLOCK_ANSWER, answer as u32);
     }
 
-    /// The date runs folded on the old side, so its one call has a log of its own.
-    fn clock_call(c: &mut Cpu) {
+    /// The date runs folded on the old side, so its last call has a log of its own.
+    fn clock_call(c: &mut Cpu, target: u64) {
+        const TIME_WORDS: u32 = 9;
         let n = c.bus.read32(CLOCK_CALLS);
         put32(c, CLOCK_CALLS, n + 1);
-        c.bus.write64(CLOCK_LOG, c.g[SP][0]);
-        c.bus.write64(CLOCK_LOG + 8, c.g[V0][0]);
-        put32(c, CLOCK_LOG + 0x10, c.f[0]);
+        let at = CLOCK_LOG + CLOCK_SIZE * n;
+        assert!(at < CALL_LOG);
+        put32(c, at, target as u32);
+        put32(c, at + 4, c.f[0]);
+        c.bus.write64(at + 8, c.g[SP][0]);
+        c.bus.write64(at + 0x10, c.g[V0][0]);
+        if target == DS_TIMETOSECS {
+            c.bus.write64(at + 0x18, c.g[A0][0]);
+            for i in 0..TIME_WORDS {
+                let word = c.bus.read32(c.g[A0][0] as u32 + 4 * i);
+                put32(c, at + 0x20 + 4 * i, word);
+            }
+        }
         let answer = c.bus.read32(CLOCK_ANSWER);
         if answer == Clock::Answers as u32 {
             c.g[V0][0] = TIME;
@@ -1284,7 +1476,7 @@ pub(crate) mod lobby_fixture {
         put32(c, LOGGED, out);
     }
 
-    fn call(c: &mut Cpu, target: u32, args: usize, text: Option<usize>) {
+    fn call(c: &mut Cpu, target: u32, args: usize, texts: &[usize]) {
         let i = c.bus.read32(CALLS);
         put32(c, CALLS, i + 1);
         let at = CALL_LOG + CALL_SIZE * i;
@@ -1296,10 +1488,10 @@ pub(crate) mod lobby_fixture {
         c.f[0] = 0x4100_0000 + i;
         c.bus.write64(at + 8, c.g[SP][0]);
         c.bus.write64(at + 0x10, c.g[V0][0]);
-        for (n, r) in [A0, A1, A2, A3, T0].into_iter().take(args).enumerate() {
+        for (n, r) in [A0, A1, A2, A3, T0, T1].into_iter().take(args).enumerate() {
             c.bus.write64(at + 0x18 + 8 * n as u32, c.g[r][0]);
         }
-        if let Some(r) = text {
+        for &r in texts {
             log_text(c, c.g[r][0] as u32);
         }
         for n in 0..c.bus.read32(POKES) {
@@ -1319,9 +1511,11 @@ pub(crate) mod lobby_fixture {
                 if n == 0 { LIST } else { OLD_LIST },
             );
             if n == 0 {
-                result = 0x1234_5678_0000_0000 | sx(EVENT);
+                result = 0x1234_5678_0000_0000 | sx(c.bus.read32(EVENT_AT));
             } else {
-                c.bus.write64(at + 0x40, c.g[V1][0]);
+                if c.bus.read32(REPLY) == 0 {
+                    c.bus.write64(at + 0x48, c.g[V1][0]);
+                }
                 result = c.bus.read64(NODE_ANSWER);
             }
         }
@@ -1364,28 +1558,86 @@ pub(crate) mod lobby_fixture {
         };
     }
 
+    /// Leave out a producer that the typed side runs natively, with everything it calls.
+    fn produce(c: &mut Cpu, body: GuestFn) {
+        if c.bus.read32(IN_FOLD) != 0 {
+            return body(c);
+        }
+        put32(c, IN_FOLD, 1);
+        fakes::fold(c, body);
+        put32(c, IN_FOLD, 0);
+    }
+
+    macro_rules! produce {
+        ($c:ident, $($shard:ident $slot:ident $original:ident;)*) => {
+            $(intercept!($c, $shard $slot $original, |c| {
+                if c.bus.read32(REPLY) == 0 {
+                    $shard::$original(c)
+                } else {
+                    produce(c, $shard::$original)
+                }
+            });)*
+        };
+    }
+
+    fn reply_hooks() {
+        record! { c,
+            s10 OVERRIDE_003182D8 f_003182d8__generated 0x0031_82d8 2 &[A1];
+            s10 OVERRIDE_00318448 f_00318448__generated 0x0031_8448 2 &[];
+            s10 OVERRIDE_003180B8 f_003180b8__generated 0x0031_80b8 1 &[];
+            s14 OVERRIDE_003EFD30 f_003efd30__generated 0x003e_fd30 4 &[A0];
+            s14 OVERRIDE_003EE560 f_003ee560__generated 0x003e_e560 2 &[];
+            s15 OVERRIDE_004187C0 f_004187c0__generated 0x0041_87c0 1 &[];
+            s06 OVERRIDE_0025E0C8 f_0025e0c8__generated 0x0025_e0c8 2 &[];
+            s06 OVERRIDE_00261460 f_00261460__generated 0x0026_1460 1 &[];
+            s06 OVERRIDE_00261248 f_00261248__generated 0x0026_1248 6 &[A1, T1];
+            s06 OVERRIDE_0025FC48 f_0025fc48__generated 0x0025_fc48 1 &[];
+            s06 OVERRIDE_0025FC70 f_0025fc70__generated 0x0025_fc70 3 &[];
+            s06 OVERRIDE_0025A730 f_0025a730__generated 0x0025_a730 3 &[A1];
+            s06 OVERRIDE_00259098 f_00259098__generated 0x0025_9098 3 &[];
+            s01 OVERRIDE_00144DF0 f_00144df0__generated 0x0014_4df0 2 &[];
+            s01 OVERRIDE_001451E8 f_001451e8__generated 0x0014_51e8 2 &[];
+            s01 OVERRIDE_00144D98 f_00144d98__generated 0x0014_4d98 2 &[];
+        }
+        produce! { c,
+            s14 OVERRIDE_003EB6D8 f_003eb6d8__generated;
+            s14 OVERRIDE_003ED378 f_003ed378__generated;
+            s14 OVERRIDE_003ECF30 f_003ecf30__generated;
+            s14 OVERRIDE_003ECFF8 f_003ecff8__generated;
+            s14 OVERRIDE_003EDB08 f_003edb08__generated;
+            s15 OVERRIDE_00416810 f_00416810__generated;
+            s15 OVERRIDE_004165A8 f_004165a8__generated;
+            s15 OVERRIDE_004166F4 f_004166f4__generated;
+        }
+    }
+
     fn hooks(c: &mut Cpu) {
         record! { c,
-            s06 OVERRIDE_0025B608 f_0025b608__generated 0x0025_b608 5 Some(A3);
-            s14 OVERRIDE_003E8B10 f_003e8b10__generated 0x003e_8b10 5 Some(A2);
-            s14 OVERRIDE_003E7FF0 f_003e7ff0__generated 0x003e_7ff0 3 Some(A0);
-            s06 OVERRIDE_0025FB80 f_0025fb80__generated 0x0025_fb80 3 Some(A2);
-            s10 OVERRIDE_00317D70 f_00317d70__generated 0x0031_7d70 4 None;
-            s06 OVERRIDE_00259198 f_00259198__generated 0x0025_9198 0 None;
-            s14 OVERRIDE_003F3F78 f_003f3f78__generated 0x003f_3f78 0 None;
-            s10 OVERRIDE_003184E8 f_003184e8__generated 0x0031_84e8 2 None;
-            s14 OVERRIDE_003E8248 f_003e8248__generated 0x003e_8248 4 None;
-            s06 OVERRIDE_0025A778 f_0025a778__generated 0x0025_a778 1 None;
-            s14 OVERRIDE_003E85B0 f_003e85b0__generated 0x003e_85b0 4 None;
-            s14 OVERRIDE_003E8D70 f_003e8d70__generated 0x003e_8d70 2 None;
-            s15 OVERRIDE_0041AA88 f_0041aa88__generated 0x0041_aa88 2 None;
-            s06 OVERRIDE_002591D0 f_002591d0__generated 0x0025_91d0 0 None;
-            s07 OVERRIDE_00263BA8 f_00263ba8__generated 0x0026_3ba8 2 None;
-            s01 OVERRIDE_0014DC80 f_0014dc80__generated 0x0014_dc80 0 None;
-            s01 OVERRIDE_0014DD58 f_0014dd58__generated 0x0014_dd58 2 None;
-            s01 OVERRIDE_00144BE0 f_00144be0__generated 0x0014_4be0 1 None;
-            s06 OVERRIDE_00255A10 f_00255a10__generated 0x0025_5a10 1 None;
+            s06 OVERRIDE_0025B608 f_0025b608__generated 0x0025_b608 5 &[A3];
+            s14 OVERRIDE_003E8B10 f_003e8b10__generated 0x003e_8b10 5 &[A2];
+            s14 OVERRIDE_003E7FF0 f_003e7ff0__generated 0x003e_7ff0 3 &[A0];
+            s06 OVERRIDE_0025FB80 f_0025fb80__generated 0x0025_fb80 3 &[A2];
+            s10 OVERRIDE_00317D70 f_00317d70__generated 0x0031_7d70 4 &[];
+            s06 OVERRIDE_00259198 f_00259198__generated 0x0025_9198 0 &[];
+            s14 OVERRIDE_003F3F78 f_003f3f78__generated 0x003f_3f78 0 &[];
+            s14 OVERRIDE_003E8248 f_003e8248__generated 0x003e_8248 4 &[];
+            s06 OVERRIDE_0025A778 f_0025a778__generated 0x0025_a778 1 &[];
+            s14 OVERRIDE_003E85B0 f_003e85b0__generated 0x003e_85b0 4 &[];
+            s14 OVERRIDE_003E8D70 f_003e8d70__generated 0x003e_8d70 2 &[];
+            s15 OVERRIDE_0041AA88 f_0041aa88__generated 0x0041_aa88 2 &[];
+            s06 OVERRIDE_002591D0 f_002591d0__generated 0x0025_91d0 0 &[];
+            s07 OVERRIDE_00263BA8 f_00263ba8__generated 0x0026_3ba8 2 &[];
+            s01 OVERRIDE_0014DC80 f_0014dc80__generated 0x0014_dc80 0 &[];
+            s01 OVERRIDE_0014DD58 f_0014dd58__generated 0x0014_dd58 2 &[];
+            s01 OVERRIDE_00144BE0 f_00144be0__generated 0x0014_4be0 1 &[];
+            s06 OVERRIDE_00255A10 f_00255a10__generated 0x0025_5a10 1 &[];
         }
+        intercept!(c, s10 OVERRIDE_003184E8 f_003184e8__generated, |c| {
+            // A request passes the caller's own text, null among them.
+            let lent = c.bus.read32(REPLY) != 0;
+            call(c, super::C_BX_STRING_ASSIGN_CSTR, 2, if lent { &[A1] } else { &[] })
+        });
+        reply_hooks();
         intercept!(c, s06 OVERRIDE_00259288 f_00259288__generated, |c| {
             fakes::fold(c, s06::f_00259288__generated)
         });
@@ -1393,19 +1645,20 @@ pub(crate) mod lobby_fixture {
             fakes::fold(c, s15::f_004139f8__generated)
         });
         intercept!(c, s14 OVERRIDE_003EC7E0 f_003ec7e0__generated, |c| {
-            put32(c, IN_DATE, 1);
+            put32(c, IN_FOLD, 1);
             fakes::fold(c, s14::f_003ec7e0__generated);
-            put32(c, IN_DATE, 0);
+            put32(c, IN_FOLD, 0);
         });
         intercept!(c, s15 OVERRIDE_00417828 f_00417828__generated, |c| {
             // The date is already folded with everything it calls.
-            if c.bus.read32(IN_DATE) != 0 {
+            if c.bus.read32(IN_FOLD) != 0 {
                 format(c)
             } else {
                 fakes::fold(c, format)
             }
         });
-        intercept!(c, s14 OVERRIDE_003EF088 f_003ef088__generated, clock_call);
+        intercept!(c, s14 OVERRIDE_003EF088 f_003ef088__generated, |c| clock_call(c, DS_TIMEINSECS));
+        intercept!(c, s14 OVERRIDE_003EB090 f_003eb090__generated, |c| clock_call(c, DS_TIMETOSECS));
         put32(c, GATE, MAGIC);
     }
 
@@ -1422,15 +1675,16 @@ pub(crate) mod lobby_fixture {
         }
         fill(c, &mut rng, LOBBY, 0x300 / 4);
         fill(c, &mut rng, INFO, 0x100 / 4);
-        fill(c, &mut rng, EVENT, 4);
-        fill(c, &mut rng, NODE, 4);
+        fill(c, &mut rng, EVENT - 0x10, (NODE - EVENT) / 4);
+        fill(c, &mut rng, NODE - 0x10, 0x30 / 4);
         fill(c, &mut rng, crate::difftest::SP - 0x900, 0x900 / 4);
-        for i in 0..16 {
+        for i in 0..24 {
             answer(c, i, fakes::mix(u64::from(seed) << 8 | u64::from(i) + 1));
         }
         put32(c, KEEP, u32::MAX);
         put32(c, STOP, u32::MAX);
         put32(c, LIMIT, limit);
+        put32(c, EVENT_AT, EVENT);
         // The node may also be the one address whose event field is null.
         let node = if seed == 3 { sx(0xffff_fff8) } else { sx(NODE) };
         c.bus.write64(NODE_ANSWER, node);
@@ -1451,6 +1705,80 @@ pub(crate) mod lobby_fixture {
         rng
     }
 
+    pub(crate) const VALUES: u32 = 10;
+
+    /// Values for a text field that is read with a buffer of `limit` bytes: missing, empty, plain,
+    /// the longest that fits, one more, quoted, a decoded NUL, every byte, the upper half as it is,
+    /// and broken escapes.
+    pub(crate) fn value(case: u32, limit: usize) -> Option<Vec<u8>> {
+        Some(match case % VALUES {
+            0 => return None,
+            1 => Vec::new(),
+            2 => b"big air".to_vec(),
+            3 => (0..limit - 1).map(|i| b'a' + (i % 26) as u8).collect(),
+            4 => (0..limit).map(|i| b'a' + (i % 26) as u8).collect(),
+            5 => b"\"in, quotes\" out".to_vec(),
+            6 => b"cut%00short".to_vec(),
+            7 => (1..=255)
+                .flat_map(|b: u8| format!("%{b:02X}").into_bytes())
+                .collect(),
+            8 => (128..=255).collect(),
+            _ => b"%41%4z%4".to_vec(),
+        })
+    }
+
+    /// Leave out the readers that the typed side runs natively. An event is due at every loop head,
+    /// and those of the reply and of the field readers are logged with the calls made so far. The
+    /// typed side has no loops for the library's string routines, and the field finder does not
+    /// deliver at the head of a match.
+    pub(crate) fn as_reply(c: &mut Cpu) {
+        put32(c, REPLY, 1);
+        c.next_event = 0;
+        c.hooks.event = |c| {
+            const FIND_MATCH: u32 = 0x003e_b758;
+            let logged = matches!(c.pc, 0x0025_0000..0x0027_0000 | 0x003e_a000..0x003f_0000);
+            if logged && c.pc != FIND_MATCH {
+                let n = c.bus.read32(HEADS);
+                put32(c, HEADS, n + 1);
+                assert!(n < 0x2_0000);
+                put32(c, HEAD_LOG + 8 * n, c.pc);
+                let calls = c.bus.read32(CALLS);
+                put32(c, HEAD_LOG + 8 * n + 4, calls);
+            }
+            false
+        };
+    }
+
+    /// One field of a reply. `None` leaves it out.
+    pub(crate) type Field<'a> = (&'a str, Option<&'a [u8]>);
+
+    /// The lobby of [`setup`] with a server reply in `a1`.
+    pub(crate) fn reply(c: &mut Cpu, seed: u32, entry: u32, status: u32, fields: &[Field]) -> Rng {
+        let rng = setup(c, seed, entry, 0x400);
+        as_reply(c);
+        let mut record = Vec::new();
+        for (key, value) in fields {
+            if let Some(value) = value {
+                record.extend_from_slice(key.as_bytes());
+                record.push(b'=');
+                record.extend_from_slice(value);
+                record.push(b'\n');
+            }
+        }
+        assert!(TEXTS + (record.len() as u32) < ROOM);
+        let record = put_text(c, TEXTS, &record);
+        put32(c, INFO + 8, status);
+        put32(c, INFO + 0xc, record);
+        c.g[A1][0] = 0x5a5a_aa55_0000_0000 | sx(INFO);
+        rng
+    }
+
+    /// Have the first allocation answer `at`, for an event of `size` bytes that needs more room.
+    pub(crate) fn event_at(c: &mut Cpu, at: u32, size: u32) {
+        fill(c, &mut Rng(at.into()), at - 0x10, size / 4 + 8);
+        put32(c, EVENT_AT, at);
+    }
+
     fn capture(c: &mut Cpu, run: GuestFn) {
         run(c);
         let stop = c.bus.read32(STOP);
@@ -1463,7 +1791,9 @@ pub(crate) mod lobby_fixture {
         } else {
             c.bus.write64(RESULT + 0x10, c.g[RA][0]);
         }
-        if c.bus.read32(EVENT_CALLS) == 2 {
+        // A reply leaves its own leftovers in v1 while the node is allocated.
+        let v1_is_set = c.bus.read32(REPLY) == 0 || stop == u32::MAX;
+        if c.bus.read32(EVENT_CALLS) == 2 && v1_is_set {
             c.bus.write64(RESULT + 8, c.g[V1][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1519,8 +1849,8 @@ pub(crate) mod lobby_fixture {
 
     fn calls_that_stay(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
         match call[0] {
-            // Only the typed date asks for the time outside a fold. See `clock_call`.
-            DS_TIMEINSECS => fakes::Map::Drop(0),
+            // Only the typed dates call these outside a fold. For the time, see `clock_call`.
+            DS_TIMEINSECS | DS_TIMETOSECS | DS_SECSTOTIME => fakes::Map::Drop(0),
             _ => fakes::kernel_map(c, call),
         }
     }

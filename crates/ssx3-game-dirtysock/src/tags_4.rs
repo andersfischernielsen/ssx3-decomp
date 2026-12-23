@@ -328,33 +328,66 @@ pub fn tag_field_get_binary(c: &mut Cpu, data: u64, buffer: u64, len: i64, tmpl:
             buf_low.wrapping_add(0xffff)
         };
         let buf_base = if buffer == 0 { local } else { buf_low };
-        read_binary(c, data, buf_base, limit, tmpl, None)
+        read_binary(c, field_text(data), guest_byte, buf_base, limit, tmpl, None)
     })
 }
+
+/// The hexadecimal digits that one `l` of a template takes at most.
+const LONG_WORD_DIGITS: i32 = 8;
 
 /// Decode a long-word template. An empty or short template leaves some output
 /// unwritten. An empty value, by contrast, supplies zero for every requested word.
 pub(crate) fn binary_words<const N: usize>(c: &mut Cpu, data: u64, tmpl: u64) -> Option<[u32; N]> {
+    read_words(c, field_text(data), guest_byte, tmpl)
+}
+
+/// [`binary_words`] of an owned text.
+pub(crate) fn text_words<const N: usize>(c: &mut Cpu, text: &[u8], tmpl: u64) -> Option<[u32; N]> {
+    let byte = |_: &mut Cpu, at| text.get(at as usize).copied().unwrap_or(0);
+    read_words(c, 0, byte, tmpl)
+}
+
+fn read_words<const N: usize>(
+    c: &mut Cpu,
+    data: u32,
+    load: impl Fn(&mut Cpu, u32) -> u8,
+    tmpl: u64,
+) -> Option<[u32; N]> {
     let mut words = [0; N];
     let bytes = std::mem::size_of_val(&words) as u32;
-    if bytes == 0 || read_binary(c, data, 0, bytes, tmpl, Some(&mut words)) == bytes {
+    if bytes == 0 || read_binary(c, data, load, 0, bytes, tmpl, Some(&mut words)) == bytes {
         Some(words)
     } else {
         None
     }
 }
 
+/// The text of a field. A missing one reads as empty.
+fn field_text(data: u64) -> u32 {
+    if data == 0 {
+        EMPTY_NAME
+    } else {
+        data as u32
+    }
+}
+
+fn guest_byte(c: &mut Cpu, at: u32) -> u8 {
+    c.lbu(at) as u8
+}
+
 // Keep guest stores interleaved with the reads because the template and data
 // may overlap the destination. With owned output the cursor is a byte offset.
+// Numbers come from `load`; the other items are only read from guest memory.
 fn read_binary(
     c: &mut Cpu,
-    data: u64,
+    data: u32,
+    load: impl Fn(&mut Cpu, u32) -> u8,
     buf_base: u32,
     limit: u32,
     tmpl: u64,
     mut words: Option<&mut [u32]>,
 ) -> u32 {
-    let mut data_ptr = if data == 0 { EMPTY_NAME } else { data as u32 };
+    let mut data_ptr = data;
     let mut cursor = buf_base;
     let mut fmt = tmpl as u32;
     if c.lbu(fmt) == 0 {
@@ -417,11 +450,11 @@ fn read_binary(
         let size: i32 = match cur_u as u8 {
             b'b' => 2,
             b'w' => 4,
-            b'l' => 8,
+            b'l' => LONG_WORD_DIGITS,
             _ => 0,
         };
         if size > 0 {
-            let stored = read_number(c, &mut data_ptr, size);
+            let stored = read_number(c, &mut data_ptr, size, &load);
             if cur_s == b'b' as i64 {
                 c.sb(cursor, stored as u64);
                 cursor = cursor.wrapping_add(1);
@@ -504,9 +537,15 @@ fn read_binary(
     cursor.wrapping_sub(buf_base)
 }
 
-fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
+fn read_number(
+    c: &mut Cpu,
+    cursor: &mut u32,
+    size: i32,
+    load: impl Fn(&mut Cpu, u32) -> u8,
+) -> u32 {
+    let signed = |c: &mut Cpu, at| i64::from(load(c, at) as i8);
     let mut data_ptr = *cursor;
-    let orig_first = c.lb(data_ptr) as i64;
+    let orig_first = signed(c, data_ptr);
     let data_plus_one = data_ptr.wrapping_add(1);
     let negative = orig_first == b'-' as i64;
     if negative {
@@ -514,15 +553,15 @@ fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
     }
     let mut value: u32 = 0;
     let mut rem = size;
-    let first_signed = c.lb(data_ptr) as i64;
-    let mut byte_u = c.lbu(data_ptr);
+    let first_signed = signed(c, data_ptr);
+    let mut byte_u = load(c, data_ptr);
     if first_signed < 48 {
-        if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
+        if rem > 0 && signed(c, data_ptr) == b',' as i64 {
             data_ptr = data_ptr.wrapping_add(1);
         }
     } else {
         loop {
-            let signed_idx = ((byte_u as u8) as i8) as i32 as u32;
+            let signed_idx = (byte_u as i8) as u32;
             let table_addr = HEX_DECODE_LO.wrapping_add(signed_idx);
             data_ptr = data_ptr.wrapping_add(1);
             rem = rem.wrapping_sub(1);
@@ -531,10 +570,10 @@ fn read_number(c: &mut Cpu, cursor: &mut u32, size: i32) -> u32 {
             if rem <= 0 {
                 break;
             }
-            let next_signed = c.lb(data_ptr) as i64;
-            byte_u = c.lbu(data_ptr);
+            let next_signed = signed(c, data_ptr);
+            byte_u = load(c, data_ptr);
             if next_signed < 48 {
-                if rem > 0 && c.lb(data_ptr) as i64 == b',' as i64 {
+                if rem > 0 && signed(c, data_ptr) == b',' as i64 {
                     data_ptr = data_ptr.wrapping_add(1);
                 }
                 break;
@@ -1812,6 +1851,8 @@ fn binary_words_matches_pointer() {
         b"1,2",
         b"",
         b"123456789abcdef0",
+        b"-",
+        b"1\xff2,3",
     ] {
         for (i, byte) in bytes.iter().copied().chain([0]).enumerate() {
             c.sb(DATA + 3 + i as u32, byte.into());
@@ -1821,6 +1862,7 @@ fn binary_words_matches_pointer() {
         }
         let data = u64::from(DATA + 3);
         let words = binary_words::<2>(&mut c, data, template).unwrap();
+        assert_eq!(text_words(&mut c, bytes, template), Some(words));
         assert_eq!(
             tag_field_get_binary(&mut c, data, out.into(), 8, template),
             8

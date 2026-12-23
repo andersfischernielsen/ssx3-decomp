@@ -3,39 +3,21 @@
 //! five reply/stats handlers.
 //!
 //! `LobbyMan` state stays in guest RAM at its real address and layout (`0x300` bytes), read and
-//! written through the named field offsets below. Calls to every other function stay `call_full`
-//! calls by address (same-unit functions included) so the call logs match the generated twins'.
-//!
-//! Installed in `TYPED`:
-//! - `LobbyMan_GetRankListCount` (0x25f338)
-//! - `LobbyMan_ChallengeRoomUser` (0x25f478)
-//! - `LobbyMan_CancelChallenge` (0x25f628)
-//! - `LobbyMan_CancelQuickPlay` (0x25eed8)
-//! - `LobbyMan_SendChallenge` (0x25f4c0)
-//! - `LobbyMan_ClearChallengeLock` (0x25f740)
-//!
-//! **Held (Rule 4; not in `TYPED`, old register-level bodies stay installed; the typed bodies,
-//! adapters and boundary tests below stay test-only/exported for the frontier):**
-//! - `LobbyMan_OnUserStatsReply` (0x25eb00): its `0x430`-byte frame has four `TagFieldGetString`
-//!   buffers at `frame+0`, `+0x100`, `+0x200`, `+0x300` and a `TagFieldGetBinary` record at
-//!   `frame+0x320`; the typed body reads words back from the decoder record and passes the three
-//!   name buffers across `strcpy` calls. Frontier: those stack out-records.
-//! - `LobbyMan_GetRoomUserStats` (0x25f288): its `0x70`-byte frame's `0x40`-byte record at
-//!   `frame+0` is written by legacy `TagFieldGetBinary` (0x3ed678) and read back word-wise.
-//!   Frontier: the record at `frame+0`.
-//! - `LobbyMan_OnChalReply` (0x25f8a0): its `0x70`-byte frame's 16-byte buffer at `frame+0` is
-//!   written by legacy `TagFieldGetString` (0x3ed378) and passed to legacy `strcmp` (0x4165a8).
-//!   Frontier: the mode buffer at `frame+0`.
+//! written through the named field offsets below. The calls that stay are made by address. The
+//! tag-field readers run natively.
 //!
 //! Floats: none (the 20.0f timer stores are raw `0x41a0_0000` words; no FPU arithmetic).
 //! Not reproduced on purpose: cycle charges, stack frames and register saves (apart from the
-//! held prototypes' buffers), and stale argument lanes for callees that ignore them.
+//! frames the lent texts lie in), and stale argument lanes for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::arg64;
+use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::tags::{write_text, TagRecord};
-use crate::tagsunk_17::post_plain_event;
+use crate::tagsunk_17::{
+    alloc_event, event_list, post_error, post_plain_event, post_reply_error, queue_event,
+    reply_number, reply_status, reply_string, reply_text, GameStats,
+};
 use crate::tagsunk_2::{call_wide, request_frame, send_direct};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -56,13 +38,7 @@ const LOBBY_MAN_SEND_PRIVATE_MESSAGE: u32 = 0x0025_fb80;
 const LOBBY_LIST_COUNT: u32 = 0x003e_e550;
 const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
 const LOBBY_API_CANCEL_REQUEST: u32 = 0x003e_8d70;
-const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
-const TAG_FIELD_GET_STRING: u32 = 0x003e_d378;
-const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
-const TAG_FIELD_GET_BINARY: u32 = 0x003e_d678;
 const ATOI: u32 = 0x0041_87c0;
-const STRCMP: u32 = 0x0041_65a8;
-const STRCPY: u32 = 0x0041_66f4;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_GET_BE: u32 = 0x0014_dc80;
@@ -102,6 +78,8 @@ const RECORD_SIZE: u32 = 0x100;
 // Values of the lobby state.
 const STATE_DOWN: u32 = 0;
 const STATE_READY: u32 = 1;
+const STATE_CHALLENGE_HOST: u32 = 0x15;
+const STATE_CHALLENGE_JOIN: u32 = 0x18;
 const STATE_GAME_SETUP: u32 = 0x19;
 
 /// Global match options word (`0x5308d0`), comm version word (`0x534b34`) and local profile.
@@ -117,21 +95,15 @@ const GP_CHALLENGE_TIMER: u32 = 0x2064;
 const NET_EVENT_TAG: u32 = 0x0048_0488;
 const NODE_TAG: u32 = 0x0048_04a8;
 const EVENT_VTABLE: u32 = 0x0048_12b0;
-const ERROR_EVENT_VTABLE: u32 = 0x0048_1290;
 const CHAT_EVENT_VTABLE: u32 = 0x0048_1110;
-const FMT_EMPTY: u32 = 0x004a_2f40;
-const FMT_BINARY: u32 = 0x004a_2f30;
 const TAG_MODE: u32 = 0x004a_3220;
-const MODE_CHAL: u32 = 0x004a_3228;
-const MODE_IDLE: u32 = 0x004a_3230;
-const MODE_PLAY: u32 = 0x004a_3238;
-const TAG_NAME1: u32 = 0x004a_31d8;
-const TAG_NAME2: u32 = 0x004a_2f38;
-const TAG_NAME3: u32 = 0x004a_31e0;
-const TAG_COUNT1: u32 = 0x004a_31e8;
-const TAG_COUNT2: u32 = 0x004a_31f0;
-const TAG_RAW: u32 = 0x004a_31f8;
-const TAG_COUNT3: u32 = 0x004a_3130;
+const KEY_M: u32 = 0x004a_31d8;
+const KEY_N: u32 = 0x004a_2f38;
+const KEY_A: u32 = 0x004a_31e0;
+const KEY_F: u32 = 0x004a_31e8;
+const KEY_P: u32 = 0x004a_31f0;
+const KEY_S: u32 = 0x004a_31f8;
+const KEY_R: u32 = 0x004a_3130;
 const KEY_PERS: u32 = 0x004a_3108;
 const KEY_KIND: u32 = 0x004a_3200;
 /// "*" stands for no player in particular.
@@ -155,20 +127,11 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` returns
-/// normally (an unwinding callee leaves the frame open, as the old epilogue did).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+#[inline]
+fn wr32(c: &mut Cpu, at: u32, value: u32) {
+    c.sw(at, value.into());
 }
 
-#[inline]
 fn gp_minus(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_sub(off)
 }
@@ -291,58 +254,43 @@ pub fn lobby_man_cancel_challenge(
     Ok(Some(head))
 }
 
-// --- Held (Rule 4): LobbyMan_GetRoomUserStats (0x25f288). --------------------------------------
+// --- LobbyMan_GetRoomUserStats (0x25f288). ----------------------------------------------------
 
-/// `void LobbyMan_GetRoomUserStats(LobbyMan* self, int index, void* out)` (0x25f288). Held: the
-/// `TagFieldGetBinary` record at `frame+0` is legacy stack scratch read back here.
-pub fn lobby_man_get_room_user_stats(c: &mut Cpu, this: u64, index: u64, out: u64) -> R<u64> {
-    let self_ = this as u32;
-    let out_lo = out as u32;
-    if c.lw(self_.wrapping_add(L_STATE)) == 0 {
+/// `void LobbyMan_GetRoomUserStats(LobbyMan* self, int index, void* out)` (0x25f288): the rank and
+/// the record of a player in the room, zeros for none.
+pub fn lobby_man_get_room_user_stats(c: &mut Cpu, this: u32, index: u64, out: u32) -> R<u64> {
+    const FRAME: u32 = 0x70;
+    const ENTRY_RANK_TEXT: u32 = 0x28;
+    const ENTRY_WORD: u32 = 0x34;
+    const ENTRY_STATS: u32 = 0x38;
+    let state = c.lw(this.wrapping_add(L_STATE));
+    if state == 0 {
         return Ok(0);
     }
-    with_stack(c, 0x70, |c, frame| -> R<u64> {
-        let room_list = c.lw(self_.wrapping_add(L_ROOM_LIST));
-        let entry = call_full(c, LOBBY_LIST_GET_AT, [room_list, index, 0, 0, 0, 0, 0, 0])?;
-        let entry_lo = entry as u32;
-        let record = if entry != 0 {
-            let r = sx(entry_lo.wrapping_add(0x38));
-            if r != 0 {
-                let word = c.lw(entry_lo.wrapping_add(0x34));
-                c.sw(out_lo, word);
-                let parsed = call_full(
-                    c,
-                    ATOI,
-                    [sx(entry_lo.wrapping_add(0x28)), 0, 0, 0, 0, 0, 0, 0],
-                )?;
-                c.sw(out_lo.wrapping_add(0x10), parsed);
-                r
-            } else {
-                c.sw(out_lo, 0);
-                c.sw(out_lo.wrapping_add(0x10), 0);
-                0
-            }
+    request_frame(c, FRAME, |c, _| {
+        let players = c.lw(this.wrapping_add(L_ROOM_LIST));
+        c.g[V0][0] = state;
+        let entry = call_wide(c, LOBBY_LIST_GET_AT, [players, index])?;
+        let mut text = 0;
+        if entry != 0 {
+            text = sx((entry as u32).wrapping_add(ENTRY_STATS));
+        }
+        if text != 0 {
+            let word = c.lw((entry as u32).wrapping_add(ENTRY_WORD));
+            c.sw(out, word);
+            c.g[V0][0] = word;
+            let rank = sx((entry as u32).wrapping_add(ENTRY_RANK_TEXT));
+            let rank = call_wide(c, ATOI, [rank])?;
+            c.sw(out.wrapping_add(0x10), rank);
         } else {
-            c.sw(out_lo, 0);
-            c.sw(out_lo.wrapping_add(0x10), 0);
-            0
-        };
-        call_full(
-            c,
-            TAG_FIELD_GET_BINARY,
-            [record, sx(frame), 0x40, FMT_BINARY as u64, 0, 0, 0, 0],
-        )?;
-        let first = c.lw(frame.wrapping_add(8));
-        let second = c.lw(frame.wrapping_add(0xc));
-        let third = c.lw(frame.wrapping_add(0x10));
-        let sixth = c.lw(frame.wrapping_add(0x18));
-        let sum = sx((first as u32)
-            .wrapping_add(second as u32)
-            .wrapping_add(third as u32));
-        c.sw(out_lo.wrapping_add(4), first);
-        c.sw(out_lo.wrapping_add(0xc), sixth);
-        c.sw(out_lo.wrapping_add(8), sum);
-        Ok(sum)
+            c.sw(out, 0);
+            c.sw(out.wrapping_add(0x10), 0);
+        }
+        let stats = GameStats::from_field(c, text);
+        c.sw(out.wrapping_add(4), stats.wins.into());
+        c.sw(out.wrapping_add(0xc), stats.disconnects.into());
+        c.sw(out.wrapping_add(8), stats.games.into());
+        Ok(sx(stats.games))
     })
 }
 
@@ -488,309 +436,106 @@ pub fn lobby_man_send_challenge(c: &mut Cpu, this: u64, name: u64, match_type: u
     })
 }
 
-// --- Held (Rule 4): LobbyMan_OnChalReply (0x25f8a0). -------------------------------------------
+// --- LobbyMan_OnChalReply (0x25f8a0). ---------------------------------------------------------
 
-/// `void LobbyMan_OnChalReply(LobbyMan* self, int* msg)` (0x25f8a0). Held: the `MODE` tag read by
-/// `TagFieldGetString` into the 16-byte buffer at `frame+0` is legacy stack scratch passed to
-/// `strcmp`.
-pub fn lobby_man_on_chal_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
-    let self_ = this as u32;
-    let msg_lo = msg as u32;
-    with_stack(c, 0x70, |c, frame| -> R<u64> {
-        let field = c.lw(msg_lo.wrapping_add(0xc));
-        let found = call_full(
-            c,
-            TAG_FIELD_FIND,
-            [field, TAG_MODE as u64, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(
-            c,
-            TAG_FIELD_GET_STRING,
-            [found, sx(frame), 0x10, FMT_EMPTY as u64, 0, 0, 0, 0],
-        )?;
-        let code = c.lw(msg_lo.wrapping_add(8));
-        if code != 0 {
-            if c.lw(self_.wrapping_add(L_STATE)) != 0x15 {
-                return Ok(0x15);
+/// `void LobbyMan_OnChalReply(LobbyMan* self, sMessage* msg)` (0x25f8a0): lock the challenge the
+/// server took, or wait for the game it starts.
+pub fn lobby_man_on_chal_reply(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
+    const FRAME: u32 = 0x70;
+    let lobby = this as u32;
+    let state_at = lobby.wrapping_add(L_STATE);
+    request_frame(c, FRAME, |c, _| {
+        let mode = reply_string(c, msg, TAG_MODE, 0x10);
+        let failed = reply_status(c, msg) != 0;
+        let mode = mode.text();
+        if !failed && mode != b"chal" {
+            if mode == b"idle" {
+                return Ok(0);
             }
-            c.sw(self_.wrapping_add(L_STATE), 1);
-            call_full(c, LOBBY_MAN_SEND_ABORT_CHAL, [this, 0, 0, 0, 0, 0, 0, 0])?;
-            let event = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                [0xc, NET_EVENT_TAG as u64, 0x2000_0000, 0, 0, 0, 0, 0],
-            )?;
-            let event_lo = event as u32;
-            let code2 = c.lw(msg_lo.wrapping_add(8));
-            let head = c.lw(self_.wrapping_add(L_EVENT_HEAD));
-            c.sw(event_lo.wrapping_add(8), code2);
-            c.sw(event_lo, 0x102);
-            c.sw(event_lo.wrapping_add(4), ERROR_EVENT_VTABLE as u64);
-            let node = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                [0xc, NODE_TAG as u64, 0x2000_0000, 0, 0, 0, 0, 0],
-            )?;
-            let node_lo = node as u32;
-            if sx(node_lo.wrapping_add(8)) != 0 {
-                c.sw(node_lo.wrapping_add(8), event);
+            if mode != b"play" {
+                return Ok(text_difference(mode, b"play"));
             }
-            c.sw(node_lo, head);
-            let prev = c.lw((head as u32).wrapping_add(4));
-            c.sw(node_lo.wrapping_add(4), prev);
-            let prev2 = c.lw((head as u32).wrapping_add(4));
-            c.sw(prev2 as u32, node);
-            c.sw((head as u32).wrapping_add(4), node);
-            return Ok(head);
         }
-        let cmp_chal = call_full(c, STRCMP, [sx(frame), MODE_CHAL as u64, 0, 0, 0, 0, 0, 0])?;
-        if cmp_chal == 0 {
-            if c.lw(self_.wrapping_add(L_STATE)) != 0x15 {
-                return Ok(0x15);
-            }
-            let peer = c.lw(self_.wrapping_add(L_PEER_NAME));
-            return call_full(
+        if c.lw(state_at) != STATE_CHALLENGE_HOST.into() {
+            return Ok(STATE_CHALLENGE_HOST.into());
+        }
+        if failed {
+            c.sw(state_at, STATE_READY.into());
+            c.g[V0][0] = STATE_READY.into();
+            call_wide(c, LOBBY_MAN_SEND_ABORT_CHAL, [this])?;
+            return post_reply_error(c, lobby, msg);
+        }
+        if mode == b"chal" {
+            let peer = c.lw(lobby.wrapping_add(L_PEER_NAME));
+            c.g[V0][0] = STATE_CHALLENGE_HOST.into();
+            return call_wide(
                 c,
                 LOBBY_MAN_SEND_LOCK_CHAL,
-                [this, peer, CHAL_LOCK_ID as u64, 0, 0, 0, 0, 0],
+                [this, peer, CHAL_LOCK_ID.into()],
             );
         }
-        let cmp_idle = call_full(c, STRCMP, [sx(frame), MODE_IDLE as u64, 0, 0, 0, 0, 0, 0])?;
-        if cmp_idle == 0 {
-            return Ok(0);
-        }
-        let cmp_play = call_full(c, STRCMP, [sx(frame), MODE_PLAY as u64, 0, 0, 0, 0, 0, 0])?;
-        if cmp_play != 0 {
-            return Ok(cmp_play);
-        }
-        if c.lw(self_.wrapping_add(L_STATE)) != 0x15 {
-            return Ok(0x15);
-        }
-        c.sw(self_.wrapping_add(L_STATE), 0x18);
-        c.sw(self_.wrapping_add(L_TIMER), TIME_20_F32 as u64);
-        let timer_addr = (c.g[GP][0] as u32).wrapping_add(GP_CHALLENGE_TIMER);
-        c.sw(timer_addr, TIME_20_F32 as u64);
-        Ok(0x18)
+        c.sw(state_at, STATE_CHALLENGE_JOIN.into());
+        start_reply_timer(c, lobby);
+        let countdown = (c.g[GP][0] as u32).wrapping_add(GP_CHALLENGE_TIMER);
+        c.sw(countdown, TIME_20_F32.into());
+        Ok(STATE_CHALLENGE_JOIN.into())
     })
 }
 
-// --- Held (Rule 4): LobbyMan_OnUserStatsReply (0x25eb00). -------------------------------------
+/// What `strcmp` answers for two texts without a NUL.
+fn text_difference(a: &[u8], b: &[u8]) -> u64 {
+    let at = |text: &[u8], i| u32::from(text.get(i).copied().unwrap_or(0));
+    let i = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    sx(at(a, i).wrapping_sub(at(b, i)))
+}
 
-/// `void LobbyMan_OnUserStatsReply(LobbyMan* self, void* msg)` (0x25eb00). Held: the
-/// `TagFieldGetString`/`TagFieldGetBinary` out-records in the `0x430`-byte frame are legacy stack
-/// scratch read back and passed on to `strcpy`. Returns the posted event-list head, or
-/// `0x75757372` for an ignored `uusr` reply.
-pub fn lobby_man_on_user_stats_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
-    let self_ = this as u32;
-    let msg_lo = msg as u32;
-    let reply_type = c.lw(msg_lo.wrapping_add(8));
-    if reply_type == 0 {
-        with_stack(c, 0x430, |c, frame| -> R<u64> {
-            let field = c.lw(msg_lo.wrapping_add(0xc));
-            let found = call_full(
-                c,
-                TAG_FIELD_FIND,
-                [field, TAG_NAME1 as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                [found, sx(frame), 0x100, FMT_EMPTY as u64, 0, 0, 0, 0],
-            )?;
-            let field = c.lw(msg_lo.wrapping_add(0xc));
-            let found = call_full(
-                c,
-                TAG_FIELD_FIND,
-                [field, TAG_NAME2 as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                [
-                    found,
-                    sx(frame.wrapping_add(0x100)),
-                    0x100,
-                    FMT_EMPTY as u64,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let field = c.lw(msg_lo.wrapping_add(0xc));
-            let found = call_full(
-                c,
-                TAG_FIELD_FIND,
-                [field, TAG_NAME3 as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                [
-                    found,
-                    sx(frame.wrapping_add(0x200)),
-                    0x100,
-                    FMT_EMPTY as u64,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let field = c.lw(msg_lo.wrapping_add(0xc));
-            let found = call_full(
-                c,
-                TAG_FIELD_FIND,
-                [field, TAG_COUNT1 as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-            let count1 = call_full(c, TAG_FIELD_GET_NUMBER, [found, u64::MAX, 0, 0, 0, 0, 0, 0])?;
-            let field = c.lw(msg_lo.wrapping_add(0xc));
-            let found = call_full(
-                c,
-                TAG_FIELD_FIND,
-                [field, TAG_COUNT2 as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-            let count2 = call_full(c, TAG_FIELD_GET_NUMBER, [found, u64::MAX, 0, 0, 0, 0, 0, 0])?;
-            let field = c.lw(msg_lo.wrapping_add(0xc));
-            let found = call_full(c, TAG_FIELD_FIND, [field, TAG_RAW as u64, 0, 0, 0, 0, 0, 0])?;
-            call_full(
-                c,
-                TAG_FIELD_GET_STRING,
-                [
-                    found,
-                    sx(frame.wrapping_add(0x300)),
-                    0x14,
-                    FMT_EMPTY as u64,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let field = c.lw(msg_lo.wrapping_add(0xc));
-            let found = call_full(
-                c,
-                TAG_FIELD_FIND,
-                [field, TAG_COUNT3 as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-            let count3 = call_full(c, TAG_FIELD_GET_NUMBER, [found, 0, 0, 0, 0, 0, 0, 0])?;
-            call_full(
-                c,
-                TAG_FIELD_GET_BINARY,
-                [
-                    sx(frame.wrapping_add(0x300)),
-                    sx(frame.wrapping_add(0x320)),
-                    0x40,
-                    FMT_BINARY as u64,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let st2 = c.lw(frame.wrapping_add(0x328));
-            let st3 = c.lw(frame.wrapping_add(0x32c));
-            let st4 = c.lw(frame.wrapping_add(0x330));
-            let st6 = c.lw(frame.wrapping_add(0x338));
-            let sum = sx((st2 as u32)
-                .wrapping_add(st3 as u32)
-                .wrapping_add(st4 as u32));
-            let out_msg = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                [0x164, NET_EVENT_TAG as u64, 0x2000_0000, 0, 0, 0, 0, 0],
-            )?;
-            let out_lo = out_msg as u32;
-            c.sw(out_lo.wrapping_add(4), CHAT_EVENT_VTABLE as u64);
-            c.sw(out_lo, 0x10d);
-            c.sw(out_lo.wrapping_add(0x148), count2);
-            c.sw(out_lo.wrapping_add(0x14c), count1);
-            call_full(
-                c,
-                STRCPY,
-                [sx(out_lo.wrapping_add(8)), sx(frame), 0, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                STRCPY,
-                [
-                    sx(out_lo.wrapping_add(0x28)),
-                    sx(frame.wrapping_add(0x100)),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            call_full(
-                c,
-                STRCPY,
-                [
-                    sx(out_lo.wrapping_add(0x48)),
-                    sx(frame.wrapping_add(0x200)),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let head = c.lw(self_.wrapping_add(L_EVENT_HEAD));
-            c.sw(out_lo.wrapping_add(0x150), count3);
-            c.sw(out_lo.wrapping_add(0x154), st2);
-            c.sw(out_lo.wrapping_add(0x158), sum);
-            c.sw(out_lo.wrapping_add(0x15c), st6);
-            c.sw(out_lo.wrapping_add(0x160), count1);
-            let node = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                [0xc, NODE_TAG as u64, 0x2000_0000, 0, 0, 0, 0, 0],
-            )?;
-            let node_lo = node as u32;
-            if sx(node_lo.wrapping_add(8)) != 0 {
-                c.sw(node_lo.wrapping_add(8), out_msg);
-            }
-            c.sw(node_lo, head);
-            let prev = c.lw((head as u32).wrapping_add(4));
-            c.sw(node_lo.wrapping_add(4), prev);
-            let prev2 = c.lw((head as u32).wrapping_add(4));
-            c.sw(prev2 as u32, node);
-            c.sw((head as u32).wrapping_add(4), node);
-            Ok(head)
-        })
-    } else if reply_type == 0x7575_7372 {
-        Ok(0x7575_7372)
-    } else {
-        let err_msg = call_full(
-            c,
-            EA_MEM_ALLOC_NAMED,
-            [0xc, NET_EVENT_TAG as u64, 0x2000_0000, 0, 0, 0, 0, 0],
-        )?;
-        let err_lo = err_msg as u32;
-        let head = c.lw(self_.wrapping_add(L_EVENT_HEAD));
-        c.sw(err_lo, 0x102);
-        c.sw(err_lo.wrapping_add(4), ERROR_EVENT_VTABLE as u64);
-        c.sw(err_lo.wrapping_add(8), reply_type);
-        let node = call_full(
-            c,
-            EA_MEM_ALLOC_NAMED,
-            [0xc, NODE_TAG as u64, 0x2000_0000, 0, 0, 0, 0, 0],
-        )?;
-        let node_lo = node as u32;
-        if sx(node_lo.wrapping_add(8)) != 0 {
-            c.sw(node_lo.wrapping_add(8), err_msg);
+// --- LobbyMan_OnUserStatsReply (0x25eb00). ----------------------------------------------------
+
+/// `void LobbyMan_OnUserStatsReply(LobbyMan* self, sMessage* msg)` (0x25eb00): report a player's
+/// texts and record. A `uusr` answer means there is no such player and is dropped.
+pub fn lobby_man_on_user_stats_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
+    const FRAME: u32 = 0x430;
+    const EVENT_USER_STATS: u32 = 0x10d;
+    const EVENT_SIZE: u32 = 0x164;
+    const TEXT_M_AT: u32 = 8;
+    const TEXT_N_AT: u32 = 0x28;
+    const TEXT_A_AT: u32 = 0x48;
+    const STATUS_UNKNOWN_USER: u32 = 0x7575_7372;
+    request_frame(c, FRAME, |c, _| {
+        let status = reply_status(c, msg);
+        if status == STATUS_UNKNOWN_USER.into() {
+            return Ok(status);
         }
-        c.sw(node_lo, head);
-        let prev = c.lw((head as u32).wrapping_add(4));
-        c.sw(node_lo.wrapping_add(4), prev);
-        let prev2 = c.lw((head as u32).wrapping_add(4));
-        c.sw(prev2 as u32, node);
-        c.sw((head as u32).wrapping_add(4), node);
-        Ok(head)
-    }
+        if status != 0 {
+            c.g[V0][0] = STATUS_UNKNOWN_USER.into();
+            return post_error(c, this, status);
+        }
+        let texts = [KEY_M, KEY_N, KEY_A].map(|key| reply_text(c, msg, key));
+        let count_f = reply_number(c, msg, KEY_F, u64::MAX);
+        let count_p = reply_number(c, msg, KEY_P, u64::MAX);
+        let text = reply_string(c, msg, KEY_S, 0x14);
+        let rank = reply_number(c, msg, KEY_R, 0) as u32;
+        let stats = GameStats::from_text(c, text.text());
+        c.g[V0][0] = sx(stats.games);
+        let event = alloc_event(c, EVENT_SIZE)?;
+        wr32(c, event.wrapping_add(4), CHAT_EVENT_VTABLE);
+        wr32(c, event, EVENT_USER_STATS);
+        c.sw(event.wrapping_add(0x148), count_p);
+        c.sw(event.wrapping_add(0x14c), count_f);
+        // A text longer than its field runs on into the next one, which is written after it. The
+        // last field has room for TEXT_SIZE bytes, up to the numbers at 0x148.
+        for (field, text) in [TEXT_M_AT, TEXT_N_AT, TEXT_A_AT].into_iter().zip(&texts) {
+            write_text(c, event.wrapping_add(field), text.text());
+        }
+        let head = event_list(c, this);
+        wr32(c, event.wrapping_add(0x150), rank);
+        wr32(c, event.wrapping_add(0x154), stats.wins);
+        wr32(c, event.wrapping_add(0x158), stats.games);
+        wr32(c, event.wrapping_add(0x15c), stats.disconnects);
+        c.sw(event.wrapping_add(0x160), count_f);
+        c.g[V0][0] = u64::from(stats.wins) << 32 | u64::from(rank);
+        queue_event(c, head, event)
+    })
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -849,34 +594,41 @@ fn a_lobby_man_send_challenge(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-// Test-only adapters for the entries held out of `TYPED` under Rule 4.
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_get_room_user_stats(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_man_get_room_user_stats(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    let r = lobby_man_get_room_user_stats(c, arg(c, 0), arg64(c, 1), arg(c, 2));
     done_u64(c, ra, r);
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_on_chal_reply(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_man_on_chal_reply(c, arg64(c, 0), arg64(c, 1));
+    let r = lobby_man_on_chal_reply(c, arg64(c, 0), arg(c, 1));
     done_u64(c, ra, r);
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_on_user_stats_reply(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_man_on_user_stats_reply(c, arg64(c, 0), arg64(c, 1));
+    let r = lobby_man_on_user_stats_reply(c, arg(c, 0), arg(c, 1));
     done_u64(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). The three Rule 4 entries are held out
-/// (legacy stack out-records), so the old register-level bodies stay installed.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0025_eb00,
+        a_lobby_man_on_user_stats_reply,
+        "LobbyMan_OnUserStatsReply",
+    ),
+    (
+        0x0025_f288,
+        a_lobby_man_get_room_user_stats,
+        "LobbyMan_GetRoomUserStats",
+    ),
+    (
+        0x0025_f8a0,
+        a_lobby_man_on_chal_reply,
+        "LobbyMan_OnChalReply",
+    ),
     (
         0x0025_f338,
         a_lobby_man_get_rank_list_count,
@@ -915,7 +667,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{fill, Rng, DATA};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -929,64 +681,23 @@ mod tests {
     const CFG: u32 = DATA + 0x10100;
     const CFG_CNT_ALLOC: u32 = 0x00;
     const CFG_ALLOC_TABLE: u32 = 0x08;
-    const CFG_CNT_GSTR: u32 = 0x48;
-    const CFG_STR_TABLE: u32 = 0x50;
-    const CFG_CNT_GETNUM: u32 = 0x70;
-    const CFG_NUM_TABLE: u32 = 0x78;
-    const CFG_CNT_BIN: u32 = 0x98;
-    const CFG_BIN_SEED: u32 = 0x9c;
     const CFG_COUNT_RET: u32 = 0xa0;
-    const CFG_GETAT_RET: u32 = 0xa8;
-    const CFG_ATOI_RET: u32 = 0xb0;
-    const CFG_FIND_RET: u32 = 0xb8;
-    const CFG_ADD_REQ_RET: u32 = 0xc0;
     const CFG_CANCEL_RET: u32 = 0xc8;
     const CFG_RESET_RET: u32 = 0xd0;
     const CFG_CLEAR_RET: u32 = 0xd8;
     const CFG_ABORT_RET: u32 = 0xe0;
-    const CFG_LOCK_RET: u32 = 0xe8;
     const CFG_NAME_RET: u32 = 0xf0;
     const CFG_SEND_CHAL_RET: u32 = 0xf8;
-    const CFG_SETUP_RET: u32 = 0x100;
-    const CFG_NET_ABORT_RET: u32 = 0x108;
-    const CFG_IFACE_RET: u32 = 0x110;
-    const CFG_BE_RET: u32 = 0x118;
-    const CFG_TRACK_RET: u32 = 0x120;
-    const CFG_VERSION_RET: u32 = 0x128;
-    const CFG_SPRINTF_RET: u32 = 0x130;
-    const CFG_SENDMSG_RET: u32 = 0x138;
-    const CFG_TAG_STR_PTR: u32 = 0x140;
-    const CFG_GSTR_RET: u32 = 0x148;
 
     const SELF: u32 = DATA + 0x20000;
     const API: u32 = DATA + 0x20400;
     const HEAD: u32 = DATA + 0x21000;
     const PREV: u32 = DATA + 0x21200;
     const MSG: u32 = DATA + 0x22000;
-    const OUT: u32 = DATA + 0x23000;
     const NODE: u32 = DATA + 0x24000;
-    const NODE2: u32 = DATA + 0x24200;
-    const USER: u32 = DATA + 0x25000;
-    const PEER: u32 = DATA + 0x25200;
-    const OUT_MSG: u32 = DATA + 0x27000;
-    const ERR_MSG: u32 = DATA + 0x27400;
-    const EVENT_BUF: u32 = DATA + 0x28000;
-    const STR_POOL: u32 = DATA + 0x30000;
-    const TAGS: u32 = DATA + 0x31000;
 
     fn put32(c: &mut Cpu, at: u32, v: u32) {
         c.bus.write32(at, v);
-    }
-
-    fn put_str(c: &mut Cpu, at: u32, bytes: &[u8]) {
-        for (i, b) in bytes.iter().enumerate() {
-            c.bus.write8(at.wrapping_add(i as u32), *b);
-        }
-        c.bus.write8(at.wrapping_add(bytes.len() as u32), 0);
-    }
-
-    fn set_str_slot(c: &mut Cpu, slot: u32, at: u32) {
-        c.bus.write32(CFG + CFG_STR_TABLE + 4 * slot, at);
     }
 
     fn full64(r: &mut Rng) -> u64 {
@@ -1032,14 +743,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn zret_sx(c: &mut Cpu, v: u32) {
-        c.g[V0][0] = sx(v);
-        for r in [A0, A1, A2, A3, T0, T1, T2, T3] {
-            c.g[r][0] = 0;
-        }
-        c.pc = c.g[RA][0] as u32;
-    }
-
     fn next_cnt(c: &mut Cpu, off: u32) -> u32 {
         let n = c.bus.read32(CFG + off);
         c.bus.write32(CFG + off, n.wrapping_add(1));
@@ -1075,119 +778,9 @@ mod tests {
             let v = c.bus.read64(CFG + CFG_COUNT_RET);
             zret(c, v)
         };
-        fake_lobby_list_get_at s14 OVERRIDE_003EE560 f_003ee560__generated |c| {
-            let v = c.bus.read64(CFG + CFG_GETAT_RET);
-            zret(c, v)
-        };
-        fake_atoi s15 OVERRIDE_004187C0 f_004187c0__generated |c| {
-            let v = c.bus.read64(CFG + CFG_ATOI_RET);
-            zret(c, v)
-        };
-        fake_tag_field_binary s14 OVERRIDE_003ED678 f_003ed678__generated |c| {
-            let n = next_cnt(c, CFG_CNT_BIN);
-            let dst = c.g[A1][0] as u32;
-            let seed = c.bus.read32(CFG + CFG_BIN_SEED);
-            for i in 0..16u32 {
-                let w = seed
-                    .wrapping_mul(0x9e37_79b9)
-                    .wrapping_add(n.wrapping_mul(0x0101_0101))
-                    .wrapping_add(i.wrapping_mul(0x85eb_ca6b))
-                    .wrapping_add(0x1234_5678);
-                c.bus.write32(dst.wrapping_add(4 * i), w);
-            }
-            zret(c, 0x40)
-        };
-        fake_tag_field_find s14 OVERRIDE_003EB6D8 f_003eb6d8__generated |c| {
-            let v = c.bus.read64(CFG + CFG_FIND_RET);
-            zret(c, v)
-        };
-        fake_tag_field_get_string s14 OVERRIDE_003ED378 f_003ed378__generated |c| {
-            let n = next_cnt(c, CFG_CNT_GSTR);
-            let dst = c.g[A1][0] as u32;
-            let limit = c.g[A2][0] as u32;
-            let src = c.bus.read32(CFG + CFG_STR_TABLE + 4 * (n % 8));
-            let mut i = 0u32;
-            if limit > 0 {
-                while i + 1 < limit {
-                    let b = c.bus.read8(src.wrapping_add(i));
-                    c.bus.write8(dst.wrapping_add(i), b);
-                    if b == 0 {
-                        break;
-                    }
-                    i += 1;
-                }
-                c.bus.write8(dst.wrapping_add(i), 0);
-            }
-            let v = c.bus.read64(CFG + CFG_GSTR_RET);
-            zret(c, v)
-        };
-        fake_tag_field_get_number s14 OVERRIDE_003ECF30 f_003ecf30__generated |c| {
-            let n = next_cnt(c, CFG_CNT_GETNUM) % 4;
-            let v = c.bus.read64(CFG + CFG_NUM_TABLE + 8 * n);
-            zret(c, v)
-        };
         fake_alloc s10 OVERRIDE_00317D70 f_00317d70__generated |c| {
             let n = next_cnt(c, CFG_CNT_ALLOC) % 8;
             let v = c.bus.read64(CFG + CFG_ALLOC_TABLE + 8 * n);
-            zret(c, v)
-        };
-        fake_strcpy s15 OVERRIDE_004166F4 f_004166f4__generated |c| {
-            let dst = c.g[A0][0] as u32;
-            let src = c.g[A1][0] as u32;
-            let mut i = 0u32;
-            while i < 0x100 {
-                let b = c.bus.read8(src.wrapping_add(i));
-                c.bus.write8(dst.wrapping_add(i), b);
-                if b == 0 {
-                    break;
-                }
-                i += 1;
-            }
-            zret(c, sx(dst))
-        };
-        fake_strcmp s15 OVERRIDE_004165A8 f_004165a8__generated |c| {
-            let a = c.g[A0][0] as u32;
-            let b = c.g[A1][0] as u32;
-            let mut i = 0u32;
-            let mut out = 0u32;
-            while i < 0x40 {
-                let x = c.bus.read8(a.wrapping_add(i));
-                let y = c.bus.read8(b.wrapping_add(i));
-                if x != y {
-                    out = (x as i32 - y as i32) as u32;
-                    break;
-                }
-                if x == 0 {
-                    break;
-                }
-                i += 1;
-            }
-            zret_sx(c, out)
-        };
-        fake_tag_field_set_string s14 OVERRIDE_003EC180 f_003ec180__generated |c| {
-            let dst = c.g[A0][0] as u32;
-            let limit = c.g[A1][0] as u32;
-            let src = c.bus.read32(CFG + CFG_TAG_STR_PTR);
-            let mut i = 0u32;
-            if limit > 0 {
-                while i + 1 < limit {
-                    let b = c.bus.read8(src.wrapping_add(i));
-                    c.bus.write8(dst.wrapping_add(i), b);
-                    if b == 0 {
-                        break;
-                    }
-                    i += 1;
-                }
-                c.bus.write8(dst.wrapping_add(i), 0);
-            }
-            zret(c, 0)
-        };
-        fake_lobby_api_add_request s14 OVERRIDE_003E8B10 f_003e8b10__generated |c| {
-            let v = c.bus.read64(CFG + CFG_ADD_REQ_RET);
-            zret(c, v)
-        };
-        fake_send_private_message s06 OVERRIDE_0025FB80 f_0025fb80__generated |c| {
-            let v = c.bus.read64(CFG + CFG_SENDMSG_RET);
             zret(c, v)
         };
         fake_send_abort_chal s06 OVERRIDE_0025FC48 f_0025fc48__generated |c| {
@@ -1202,10 +795,6 @@ mod tests {
             let v = c.bus.read64(CFG + CFG_CLEAR_RET);
             zret(c, v)
         };
-        fake_send_lock_chal s06 OVERRIDE_0025FC70 f_0025fc70__generated |c| {
-            let v = c.bus.read64(CFG + CFG_LOCK_RET);
-            zret(c, v)
-        };
         fake_get_room_user_name s06 OVERRIDE_0025F1E0 f_0025f1e0__generated |c| {
             let v = c.bus.read64(CFG + CFG_NAME_RET);
             zret(c, v)
@@ -1216,45 +805,6 @@ mod tests {
         };
         fake_cancel_request s14 OVERRIDE_003E8D70 f_003e8d70__generated |c| {
             let v = c.bus.read64(CFG + CFG_CANCEL_RET);
-            zret(c, v)
-        };
-        fake_net_get_setup s06 OVERRIDE_002591D0 f_002591d0__generated |c| {
-            let v = c.bus.read64(CFG + CFG_SETUP_RET);
-            zret(c, v)
-        };
-        fake_net_abort_setup s07 OVERRIDE_00263BA8 f_00263ba8__generated |c| {
-            let v = c.bus.read64(CFG + CFG_NET_ABORT_RET);
-            zret(c, v)
-        };
-        fake_be_get_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| {
-            let v = c.bus.read64(CFG + CFG_IFACE_RET);
-            zret(c, v)
-        };
-        fake_be_get_be s01 OVERRIDE_0014DC80 f_0014dc80__generated |c| {
-            let v = c.bus.read64(CFG + CFG_BE_RET);
-            zret(c, v)
-        };
-        fake_be_get_track s01 OVERRIDE_00144BE0 f_00144be0__generated |c| {
-            let v = c.bus.read64(CFG + CFG_TRACK_RET);
-            zret(c, v)
-        };
-        fake_comm_version s06 OVERRIDE_00255A10 f_00255a10__generated |c| {
-            let v = c.bus.read64(CFG + CFG_VERSION_RET);
-            zret(c, v)
-        };
-        fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
-            let dst = c.g[A0][0] as u32;
-            let src = c.bus.read32(CFG + CFG_TAG_STR_PTR);
-            let mut i = 0u32;
-            while i < 0x80 {
-                let b = c.bus.read8(src.wrapping_add(i));
-                c.bus.write8(dst.wrapping_add(i), b);
-                if b == 0 {
-                    break;
-                }
-                i += 1;
-            }
-            let v = c.bus.read64(CFG + CFG_SPRINTF_RET);
             zret(c, v)
         };
     }
@@ -1399,191 +949,6 @@ mod tests {
             };
             c.g[A1][0] = ((seed / 8) % 2) as u64;
             c.g[A2][0] = ((seed / 16) % 2) as u64;
-            c.g[A3][0] = 0;
-            arm(c);
-        });
-    }
-
-    // --- LobbyMan_GetRoomUserStats (held under Rule 4). -----------------------------------
-    // Branches: lobby down, live with no entry, entry wrapping its record pointer to zero, valid
-    // entry (whole entry compare with high bits), atoi result, and the binary record words.
-
-    pair!(
-        old_room_stats,
-        new_room_stats,
-        ssx3_ee::s06::f_0025f288__generated,
-        a_lobby_man_get_room_user_stats
-    );
-
-    #[test]
-    fn lobby_man_get_room_user_stats_boundary() {
-        fakes::boundary(old_room_stats, new_room_stats, 32, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0025_f288);
-            fill(c, &mut r, SELF, 0x100 / 4);
-            fill(c, &mut r, OUT, 0x40 / 4);
-            fill(c, &mut r, USER, 0x80 / 4);
-            put32(c, SELF + L_STATE, if seed % 4 == 0 { 0 } else { 1 });
-            put32(c, SELF + L_ROOM_LIST, DATA + 0x27000);
-            put32(c, USER + 0x34, 0x5150_0000 ^ seed);
-            put_str(c, USER + 0x28, b"1234");
-            let entry = match seed % 5 {
-                0 => 0u64,
-                1 => 0xffff_ffc8u64,
-                _ => {
-                    if seed % 2 == 0 {
-                        0x1234_5678_0000_0000u64 | USER as u64
-                    } else {
-                        USER as u64
-                    }
-                }
-            };
-            c.bus.write64(CFG + CFG_GETAT_RET, entry);
-            c.bus.write64(CFG + CFG_ATOI_RET, pick_full(&mut r, seed));
-            put32(c, CFG + CFG_BIN_SEED, seed);
-            c.g[A0][0] = if seed % 3 == 0 {
-                0x1111_2222_0000_0000u64 | SELF as u64
-            } else {
-                SELF as u64
-            };
-            c.g[A1][0] = if seed % 7 == 0 {
-                0x3333_4444_0000_0000u64 | (seed % 4) as u64
-            } else {
-                (seed % 4) as u64
-            };
-            c.g[A2][0] = if seed % 6 == 0 {
-                0x5555_6666_0000_0000u64 | OUT as u64
-            } else {
-                OUT as u64
-            };
-            c.g[A3][0] = 0;
-            arm(c);
-        });
-    }
-
-    // --- LobbyMan_OnChalReply (held under Rule 4). ----------------------------------------
-    // Branches: error code with state 0x15 (abort + event post) and other state; code 0 crossed
-    // with mode chal/idle/play/none and state 0x15/3 (lock sent, idle no-op, play locks with
-    // 20.0f timers, unknown mode returns the strcmp difference).
-
-    pair!(
-        old_chal_reply,
-        new_chal_reply,
-        ssx3_ee::s06::f_0025f8a0__generated,
-        a_lobby_man_on_chal_reply
-    );
-
-    #[test]
-    fn lobby_man_on_chal_reply_boundary() {
-        fakes::boundary(old_chal_reply, new_chal_reply, 64, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0025_f8a0);
-            elf_image(c);
-            for i in 0..(0x200 / 4) {
-                c.bus.write32(CFG + 4 * i, 0);
-            }
-            c.bus.write64(RESULT, 0);
-            fill(c, &mut r, SELF, 0x200 / 4);
-            fill(c, &mut r, MSG, 0x40 / 4);
-            fill(c, &mut r, HEAD, 0x40 / 4);
-            fill(c, &mut r, PREV, 0x40 / 4);
-            fill(c, &mut r, EVENT_BUF, 0x100 / 4);
-            fill(c, &mut r, NODE2, 0x100 / 4);
-            let mode = ((seed / 2) % 4) as usize;
-            let code = if (seed / 8) % 2 == 0 { 0 } else { 5 };
-            let state = if (seed / 16) % 2 == 0 { 0x15 } else { 3 };
-            put32(c, SELF + L_STATE, state);
-            put32(c, SELF + L_PEER_NAME, PEER);
-            put32(c, SELF + L_TIMER, 0x3f80_0000);
-            put32(c, GAME_GP.wrapping_add(GP_CHALLENGE_TIMER), 0x1122_3344);
-            msg_list(c, SELF);
-            put32(c, MSG + 0xc, TAGS);
-            put32(c, MSG + 8, code);
-            put_str(c, TAGS, b"MODE=chal");
-            let modes: [&[u8]; 4] = [&b"chal"[..], &b"idle"[..], &b"play"[..], &b"none"[..]];
-            let mode_at = STR_POOL + 0x40 * mode as u32;
-            put_str(c, mode_at, modes[mode]);
-            set_str_slot(c, 0, mode_at);
-            c.bus.write64(CFG + CFG_FIND_RET, (DATA + 0x3a000) as u64);
-            c.bus.write64(CFG + CFG_LOCK_RET, pick_full(&mut r, seed));
-            c.bus
-                .write64(CFG + CFG_ABORT_RET, pick_full(&mut r, seed / 2));
-            c.bus.write64(CFG + CFG_ALLOC_TABLE, EVENT_BUF as u64);
-            c.bus.write64(CFG + CFG_ALLOC_TABLE + 8, NODE2 as u64);
-            c.g[A0][0] = if seed % 5 == 0 {
-                0x1111_0000_0000_0000u64 | SELF as u64
-            } else {
-                SELF as u64
-            };
-            c.g[A1][0] = if seed % 7 == 0 {
-                0x2222_0000_0000_0000u64 | MSG as u64
-            } else {
-                MSG as u64
-            };
-            c.g[A2][0] = 0;
-            c.g[A3][0] = 0;
-            arm(c);
-        });
-    }
-
-    // --- LobbyMan_OnUserStatsReply (held under Rule 4). -----------------------------------
-    // Branches: `uusr` ignored, other type posts a kind-0x102 error event, type 0 parses three
-    // names, three counts and the binary stats record into a kind-0x10D event; both posted paths
-    // splice a list node and return the list head.
-
-    pair!(
-        old_on_user_stats,
-        new_on_user_stats,
-        ssx3_ee::s06::f_0025eb00__generated,
-        a_lobby_man_on_user_stats_reply
-    );
-
-    #[test]
-    fn lobby_man_on_user_stats_reply_boundary() {
-        fakes::boundary(old_on_user_stats, new_on_user_stats, 48, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0025_eb00);
-            fill(c, &mut r, SELF, 0x200 / 4);
-            fill(c, &mut r, MSG, 0x40 / 4);
-            fill(c, &mut r, HEAD, 0x40 / 4);
-            fill(c, &mut r, PREV, 0x40 / 4);
-            fill(c, &mut r, OUT_MSG, 0x200 / 4);
-            fill(c, &mut r, ERR_MSG, 0x40 / 4);
-            fill(c, &mut r, NODE, 0x100 / 4);
-            msg_list(c, SELF);
-            let ty = [0u32, 0x7575_7372, 7 + seed][(seed % 3) as usize];
-            put32(c, MSG + 8, ty);
-            put32(c, MSG + 0xc, DATA + 0x3a000);
-            let strings: [&[u8]; 4] = [
-                &b"mike"[..],
-                &b"nina"[..],
-                &b"anna"[..],
-                &b"0102030405060708"[..],
-            ];
-            for (k, s) in strings.iter().enumerate() {
-                let at = STR_POOL + 0x40 * k as u32;
-                put_str(c, at, s);
-                set_str_slot(c, k as u32, at);
-            }
-            for k in 0..4u32 {
-                c.bus
-                    .write64(CFG + CFG_NUM_TABLE + 8 * k, pick_full(&mut r, seed + k));
-            }
-            put32(c, CFG + CFG_BIN_SEED, seed);
-            c.bus.write64(CFG + CFG_FIND_RET, (DATA + 0x3a000) as u64);
-            c.bus
-                .write64(CFG + CFG_GSTR_RET, pick_full(&mut r, seed / 2));
-            let first = if ty == 0 { OUT_MSG } else { ERR_MSG };
-            c.bus.write64(CFG + CFG_ALLOC_TABLE, first as u64);
-            c.bus.write64(CFG + CFG_ALLOC_TABLE + 8, NODE as u64);
-            c.g[A0][0] = if seed % 2 == 0 {
-                0xaaaa_0000_0000_0000u64 | SELF as u64
-            } else {
-                SELF as u64
-            };
-            c.g[A1][0] = if seed % 3 == 0 {
-                0xbbbb_0000_0000_0000u64 | MSG as u64
-            } else {
-                MSG as u64
-            };
-            c.g[A2][0] = 0;
             c.g[A3][0] = 0;
             arm(c);
         });
@@ -1796,6 +1161,172 @@ mod request_tests {
                     None => {}
                     Some(case @ 0..=1) => put32(c, LOBBY + L_STATE, case * 0x1_0000),
                     Some(_) => interrupt(c, seed - NORMAL, CALLS),
+                }
+            },
+        );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod reply_tests {
+    use super::*;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{
+        answer, as_reply, boundary, event_at, interrupt, poke, put32, reply, setup, text, value,
+        INFO, LOBBY, ROOM, ROUNDS, VALUES,
+    };
+
+    const RECORDS: [Option<&[u8]>; 8] = [
+        None,
+        Some(b""),
+        Some(b"1,2,3,4,5,6,7,8"),
+        Some(b"0,0,-1,2,ffffffff,1,80000000"),
+        Some(b"0,0,1"),
+        // Cut within the fifth word.
+        Some(b"1,2,3,4,56789abcdef,6,7"),
+        Some(b"0,0,1,1,1,1,-7fffffff"),
+        // Words that nobody uses are read as well, up to the sixteenth.
+        Some(b"10,11,12,13,14,15,16,17,18,19,1a,1b,1c,1d,1e,1f,20"),
+    ];
+
+    // Every kind of text in each field, long ones that run into the next field among them.
+    #[test]
+    fn lobby_man_on_user_stats_reply_boundary() {
+        const NUMBERS: [Option<&[u8]>; 4] = [None, Some(b"12"), Some(b"-2"), Some(b"$80000000")];
+        const NORMAL: u32 = 8 * VALUES;
+        /// The end of the first text stays behind the second one.
+        const LONG_THEN_SHORT: u32 = 0;
+        const FAILED: u32 = NORMAL + ROUNDS * 2;
+        const STATUSES: [u32; 2] = [0x7575_7372, 0x8000_0003];
+        boundary(
+            s06::f_0025eb00__generated,
+            a_lobby_man_on_user_stats_reply,
+            FAILED + 2 + ROUNDS * 2,
+            &|c, seed| {
+                let n = seed as usize;
+                let step = seed / VALUES;
+                let mut texts = [0, 1, 2].map(|i| value(seed + i * step, 0x100));
+                if seed == LONG_THEN_SHORT {
+                    texts = [value(3, 0x100), Some(b"short".to_vec()), value(3, 0x100)];
+                }
+                let fields = [
+                    ("M", texts[0].as_deref()),
+                    ("N", texts[1].as_deref()),
+                    ("A", texts[2].as_deref()),
+                    ("F", NUMBERS[n % 4]),
+                    ("P", NUMBERS[n / 4 % 4]),
+                    ("S", RECORDS[n % 8]),
+                    ("R", NUMBERS[n / 16 % 4]),
+                ];
+                let status = match seed.checked_sub(FAILED) {
+                    None => 0,
+                    Some(0) => STATUSES[0],
+                    Some(_) => STATUSES[1],
+                };
+                reply(c, seed, 0x0025_eb00, status, &fields);
+                event_at(c, ROOM, 0x164);
+                poke(c, 0, INFO + 8, 0x7788_99aa);
+                match (seed.checked_sub(NORMAL), seed.checked_sub(FAILED + 2)) {
+                    (_, Some(n)) => interrupt(c, n, 2),
+                    (Some(n), None) if seed < FAILED => interrupt(c, n, 2),
+                    _ => {}
+                }
+            },
+        );
+    }
+
+    // Down, no entry, an entry whose record would be at null, and each kind of record.
+    #[test]
+    fn lobby_man_get_room_user_stats_boundary() {
+        const ENTRIES: [u64; 3] = [0, 0xffff_ffff_ffff_ffc8, 1 << 32];
+        const NORMAL: u32 = 2 + (ENTRIES.len() + RECORDS.len()) as u32;
+        boundary(
+            s06::f_0025f288__generated,
+            a_lobby_man_get_room_user_stats,
+            NORMAL + ROUNDS * 2,
+            &|c, seed| {
+                setup(c, seed, 0x0025_f288, 0x400);
+                as_reply(c);
+                put32(c, LOBBY + L_ROOM_LIST, 0x8abc_0001);
+                put32(c, LOBBY + L_STATE, [0x8000_0000, 0][usize::from(seed == 0)]);
+                c.g[A1][0] = 0x1234_5678_8000_0007;
+                c.g[A2][0] = 0x5a5a_0000_0000_0000 | sx(ROOM);
+                for i in 0..6 {
+                    put32(c, ROOM + 4 * i, 0x7777_0000 + i);
+                }
+                let n = seed.saturating_sub(2) as usize;
+                let entry = match ENTRIES.get(n) {
+                    Some(&entry) if seed < NORMAL => entry,
+                    _ => {
+                        let record = RECORDS[(n + 2) % RECORDS.len()].unwrap_or(b"-5,,1,1");
+                        let entry: Vec<u8> = (0..0x38).map(|i| b'0' + i % 10).collect();
+                        let padded = [&entry[..], record].concat();
+                        // The word before the record is an aligned load.
+                        let at = text(c, 0, &[&b"x"[..], &padded].concat()) + 1;
+                        0x7777_0000_0000_0000 | sx(at)
+                    }
+                };
+                // Without a record nobody may read one at null.
+                for (i, byte) in (0..).zip(*b"7,7,7,7,7,7,7\0") {
+                    c.bus.write8(i, byte);
+                }
+                answer(c, 0, entry);
+                if let Some(n) = seed.checked_sub(NORMAL) {
+                    // An untouched v0 makes the state the entry.
+                    put32(c, LOBBY + L_STATE, ROOM + 0x100);
+                    interrupt(c, n, 2);
+                }
+            },
+        );
+    }
+
+    // Each mode, near misses and other texts, in and out of the state that waits for them.
+    #[test]
+    fn lobby_man_on_chal_reply_boundary() {
+        const MODES: [Option<&[u8]>; 16] = [
+            Some(b"chal"),
+            Some(b"idle"),
+            Some(b"play"),
+            None,
+            Some(b""),
+            Some(b"cha"),
+            Some(b"chalk"),
+            Some(b"idles"),
+            Some(b"pla"),
+            Some(b"playing"),
+            Some(b"pl\xe1y"),
+            Some(b"PLAY"),
+            Some(b"zzz"),
+            Some(b"play%00er"),
+            Some(b"\"chal\"x"),
+            Some(b"a mode longer than its buffer"),
+        ];
+        const STATES: [u32; 3] = [STATE_CHALLENGE_HOST, STATE_READY, 0x1_0015];
+        const NORMAL: u32 = 2 * (MODES.len() * STATES.len()) as u32;
+        const LOCKS: u32 = NORMAL + ROUNDS;
+        boundary(
+            s06::f_0025f8a0__generated,
+            a_lobby_man_on_chal_reply,
+            LOCKS + ROUNDS * 3,
+            &|c, seed| {
+                let normal = seed < NORMAL;
+                let case = if normal { seed as usize } else { 0 };
+                let failed = if normal {
+                    case >= NORMAL as usize / 2
+                } else {
+                    seed >= LOCKS
+                };
+                let mode = MODES[case % MODES.len()];
+                let status = u32::from(failed) << 31;
+                reply(c, seed, 0x0025_f8a0, status, &[("MODE", mode)]);
+                put32(c, LOBBY + L_STATE, STATES[case / MODES.len() % 3]);
+                put32(c, LOBBY + L_PEER_NAME, 0x8765_4321);
+                poke(c, seed % 2, INFO + 8, 0x7788_99aa);
+                if !normal {
+                    match seed.checked_sub(LOCKS) {
+                        None => interrupt(c, seed - NORMAL, 1),
+                        Some(n) => interrupt(c, n, 3),
+                    }
                 }
             },
         );

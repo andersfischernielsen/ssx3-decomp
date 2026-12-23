@@ -609,6 +609,14 @@ pub struct FieldString {
     pub result: u64,
 }
 
+impl FieldString {
+    /// The text up to its first NUL, which is where a C reader stops: `%00` decodes to one.
+    pub(crate) fn text(&self) -> &[u8] {
+        let end = self.bytes.iter().position(|&byte| byte == 0);
+        &self.bytes[..end.unwrap_or(self.bytes.len())]
+    }
+}
+
 /// Copy a string value under the same length and default rules as TagFieldGetString.
 pub fn string_value(c: &mut Cpu, data: u32, len: i64, dflt: u32) -> FieldString {
     let mut bytes = Vec::new();

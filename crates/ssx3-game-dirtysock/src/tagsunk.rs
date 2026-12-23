@@ -2,11 +2,9 @@
 //! `list-n21-dirtysock-tagsunk-1`): the tag-field escaped string pair, the lobby manager's
 //! disconnect/reply/config helpers and the small buddy/voip constructors.
 //!
-//! `LobbyMan` state stays in guest RAM at its real address and layout (`0x300` bytes),
-//! reached through the named field offsets below. Calls to every other function stay
-//! `call_full` calls by address (same-file functions included) so the call logs match the
-//! generated twins'. Every register lane the old body forwards (whole 64-bit pointers and
-//! arguments) is passed.
+//! `LobbyMan` state stays in guest RAM at its real address and layout (`0x300` bytes), reached
+//! through the named field offsets below. The calls that stay are made by address. The tag-field
+//! readers run natively.
 //!
 //! Accepted Rule 4 bridge: `TagFieldSetStringEscaped` builds the escaped string in Rust and lends
 //! it to its single `TagFieldSetString` call, in a frame of the old size (`0x140`) or as much
@@ -16,31 +14,20 @@
 //! `LobbyMan_OnLostByNameReply`) share one native reply builder; their old private list-head
 //! stack word is kept as a Rust value.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee
-//! and read back or passed across calls; the old register-level bodies stay in `ssx3-game`):
-//! - `TagFieldGetStringUnescaped` (0x00259310): its variable-length frame buffer at the old
-//!   `sp` (size `align16((a2 + 1) & 0x1fffffff)`) is written by legacy `TagFieldGetString`
-//!   (0x003ed378), read back by the typed `lb(sp)` backquote test, and passed to legacy
-//!   `strcpy` (0x004166f4). Frontier: the VLA buffer at `frame+0`.
-//! - `LobbyMan_ParseNameSuggestions` (0x0025bc48): its `0x140`-byte frame's `0x100`-byte `buf`
-//!   at `sp+0` is written by legacy `TagFieldGetString` (0x003ed378), read back by the typed
-//!   scanning loop, and passed as `a1` to legacy `cBXString_operator=` (0x003184e8).
-//!   Frontier: `buf` at `frame+0`.
-//!
-//! Floats: `LobbyMan_SendRequest` only copies its `f12` argument raw to `self+0xe0` (no
-//! arithmetic; passed as `FpuF32` and stored with `sw`). Not reproduced on purpose: cycle
-//! charges, guest stack frames and register saves (apart from the escaped-string scratch
-//! frame), event back-edge delivery timing (native code charges no cycles; the 60 Hz
-//! boundary fixtures never make an event due), and the unreachable placement-new
-//! `node + 8 == 0` skip branch (only taken for pointer `0xfffffff8`). Kernel services: none.
+//! Floats: `LobbyMan_SendRequest` only copies its `f12` argument raw to `self+0xe0` (no arithmetic;
+//! passed as `FpuF32` and stored with `sw`). Not reproduced on purpose: cycle charges, guest stack
+//! frames and register saves (apart from the escaped-string scratch frame), event back-edge
+//! delivery timing (native code charges no cycles), and the unreachable placement-new `node + 8 ==
+//! 0` skip branch (only taken for pointer `0xfffffff8`). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use crate::tags::{lend_field, TagRecord};
+use crate::tags::{lend_field, write_text, TagRecord};
 use crate::tags_2::escaped_text;
-use crate::tagsunk_17::post_plain_event;
+use crate::tags_3::string_value;
+use crate::tagsunk_17::{assign_names, post_plain_event, reply_text, NameLoops};
 use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -606,6 +593,62 @@ pub fn lobby_man_edit_account(c: &mut Cpu, this: u64, info: u32) -> R<u64> {
     })
 }
 
+// --- TagFieldGetStringUnescaped (0x259310) and LobbyMan_ParseNameSuggestions (0x25bc48). -------
+
+/// `char* TagFieldGetStringUnescaped(const char* data, char* buf, int size, const char* dflt)`
+/// (0x259310): copy a text value to `buf` without the backquote that `TagFieldSetStringEscaped`
+/// may have put before it.
+///
+/// The original put the NUL of a text of `size` characters one byte past `buf`, and copied its own
+/// unwritten stack when `data` and `dflt` are both null. This cuts the first at `size - 1`
+/// characters and answers -1 with an empty text for the second.
+pub fn tag_field_get_string_unescaped(
+    c: &mut Cpu,
+    data: u32,
+    buf: u64,
+    size: u32,
+    dflt: u32,
+) -> u64 {
+    const NO_TEXT: u64 = u64::MAX;
+    // One more, for the backquote.
+    let limit = sx(size.wrapping_add(1)) as i64;
+    if limit <= 0 {
+        return NO_TEXT;
+    }
+    let value = string_value(c, data, limit, dflt);
+    let text = value.text();
+    let text = text.strip_prefix(b"`").unwrap_or(text);
+    if let Some(room) = size.checked_sub(1) {
+        write_text(c, buf as u32, &text[..text.len().min(room as usize)]);
+    }
+    if value.result == NO_TEXT {
+        NO_TEXT
+    } else {
+        buf
+    }
+}
+
+/// `void LobbyMan_ParseNameSuggestions(LobbyMan* self, sMessage* msg)` (0x25bc48): keep the names
+/// the server offers in place of a taken one.
+pub fn lobby_man_parse_name_suggestions(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
+    const FRAME: u32 = 0x140;
+    const KEY_OPTS: u32 = 0x004a_3090;
+    const SUGGESTIONS: u32 = 0x274;
+    const NUM_SUGGESTIONS: u32 = 0x284;
+    request_frame(c, FRAME, |c, sp| {
+        let names = reply_text(c, msg, KEY_OPTS);
+        c.g[V0][0] = names.result;
+        let count = this.wrapping_add(NUM_SUGGESTIONS);
+        let slots = this.wrapping_add(SUGGESTIONS);
+        let loops = NameLoops {
+            next_name: 0x0025_bca0,
+            next_byte: 0x0025_bcb8,
+        };
+        assign_names(c, loops, count, slots, sp, names.text())?;
+        Ok(c.g[V0][0])
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -745,8 +788,31 @@ fn a_lobby_man_edit_account(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_tag_field_get_string_unescaped(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (data, buf, size, dflt) = (arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
+    let v = tag_field_get_string_unescaped(c, data, buf, size, dflt);
+    done_u64(c, ra, Ok(v));
+}
+
+fn a_lobby_man_parse_name_suggestions(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_parse_name_suggestions(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0025_9310,
+        a_tag_field_get_string_unescaped,
+        "TagFieldGetStringUnescaped",
+    ),
+    (
+        0x0025_bc48,
+        a_lobby_man_parse_name_suggestions,
+        "LobbyMan_ParseNameSuggestions",
+    ),
     (
         0x0025_9288,
         a_tag_field_set_string_escaped,
@@ -2017,5 +2083,145 @@ mod request_tests {
                 assert!(same(&mut c, lent, guest), "case {case}");
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod reply_tests {
+    use super::*;
+    use crate::difftest::fresh;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{
+        as_reply, boundary, interrupt, poke, reply, setup, text, LOBBY, ROOM, ROUNDS,
+    };
+
+    // Texts with and without the backquote, up to the size of the buffer. The default for null.
+    #[test]
+    fn tag_field_get_string_unescaped_boundary() {
+        const SIZE: usize = 0x20;
+        let long = |first: &[u8], len: usize| [first, &vec![b'e'; len]].concat();
+        let texts = [
+            b"".to_vec(),
+            b"plain".to_vec(),
+            b"`quoted".to_vec(),
+            b"``twice".to_vec(),
+            b"%60decoded".to_vec(),
+            b"`".to_vec(),
+            b"`%00after".to_vec(),
+            b"%00after".to_vec(),
+            b"\"`in\" out".to_vec(),
+            long(b"", SIZE - 1),
+            long(b"`", SIZE - 1),
+            long(b"`", SIZE),
+            (128..=150).collect(),
+        ];
+        boundary(
+            s06::f_00259310__generated,
+            a_tag_field_get_string_unescaped,
+            2 * texts.len() as u32,
+            &|c, seed| {
+                setup(c, seed, 0x0025_9310, 0x400);
+                as_reply(c);
+                let value = &texts[(seed / 2) as usize];
+                let value = text(c, 0, value);
+                let other = text(c, 1, b"`other");
+                let (data, dflt) = if seed % 2 == 0 {
+                    (value, other)
+                } else {
+                    (0, value)
+                };
+                c.g[A0][0] = sx(data);
+                c.g[A1][0] = 0x1234_5678_0000_0000 | sx(ROOM + 3);
+                c.g[A2][0] = SIZE as u64;
+                c.g[A3][0] = sx(dflt);
+            },
+        );
+    }
+
+    // Where the original leaves the buffer or reads its own stack.
+    #[test]
+    fn tag_field_get_string_unescaped_stays_in_its_buffer() {
+        const FILL: u8 = 0xad;
+        let run = |data: Option<&[u8]>, size: u32| {
+            let mut c = fresh();
+            crate::difftest::elf_image(&mut c);
+            for i in 0..16 {
+                c.bus.write8(ROOM + i, FILL);
+            }
+            let data = data.map_or(0, |data| text(&mut c, 0, data));
+            let v = tag_field_get_string_unescaped(&mut c, data, sx(ROOM + 4), size, 0);
+            let bytes: [u8; 12] = std::array::from_fn(|i| c.bus.read8(ROOM + 4 + i as u32));
+            assert_eq!(c.bus.read32(ROOM), u32::from_le_bytes([FILL; 4]));
+            let mut written = bytes.to_vec();
+            while written.last() == Some(&FILL) {
+                written.pop();
+            }
+            (v, written)
+        };
+        let buf = sx(ROOM + 4);
+        assert_eq!(run(Some(b"abcd"), 5), (buf, b"abcd\0".to_vec()));
+        assert_eq!(run(Some(b"abcde"), 5), (buf, b"abcd\0".to_vec()));
+        assert_eq!(run(Some(b"abcdefgh"), 5), (buf, b"abcd\0".to_vec()));
+        assert_eq!(run(Some(b"`abcdefgh"), 5), (buf, b"abcd\0".to_vec()));
+        assert_eq!(run(Some(b"abc"), 1), (buf, b"\0".to_vec()));
+        assert_eq!(run(Some(b"abc"), 0), (buf, vec![]));
+        for size in [u32::MAX, 0x8000_0000, 0x7fff_ffff] {
+            assert_eq!(run(Some(b"abc"), size), (u64::MAX, vec![]));
+        }
+        assert_eq!(run(None, 5), (u64::MAX, b"\0".to_vec()));
+        assert_eq!(run(None, 1), (u64::MAX, b"\0".to_vec()));
+        assert_eq!(run(None, 0), (u64::MAX, vec![]));
+        assert_eq!(run(None, u32::MAX), (u64::MAX, vec![]));
+    }
+
+    // One to six names, empty ones among them, the longest list and one cut in a name, decoded
+    // commas and NULs, and a count that another routine changes.
+    #[test]
+    fn lobby_man_parse_name_suggestions_boundary() {
+        let long = [&[b'e'; 0xfe][..], b",tail"].concat();
+        let cut = [&[b'e'; 0xff][..], b",tail"].concat();
+        let lists: [Option<&[u8]>; 16] = [
+            None,
+            Some(b""),
+            Some(b"one"),
+            Some(b"one,two"),
+            Some(b"one,two,three,four"),
+            Some(b"one,two,three,four,five,six"),
+            Some(b","),
+            Some(b",,"),
+            Some(b"one,"),
+            Some(b",,,,,,"),
+            Some(b"one,two,three,four,"),
+            Some(b"%2cdecoded%2C,x"),
+            Some(b"%00hidden,x"),
+            Some(b"one%00hidden,x"),
+            Some(&long),
+            Some(&cut),
+        ];
+        const COUNTS: [u32; 5] = [0, 3, 4, 0xffff_fff0, 0x4000_0002];
+        const CALLS: u32 = 4;
+        let normal = lists.len() as u32;
+        boundary(
+            s06::f_0025bc48__generated,
+            a_lobby_man_parse_name_suggestions,
+            normal + COUNTS.len() as u32 + ROUNDS * CALLS,
+            &|c, seed| {
+                let list = lists.get(seed as usize).copied().unwrap_or(lists[4]);
+                reply(
+                    c,
+                    seed,
+                    0x0025_bc48,
+                    0,
+                    &[("X", Some(b"1")), ("OPTS", list)],
+                );
+                let Some(n) = seed.checked_sub(normal) else {
+                    return;
+                };
+                match COUNTS.get(n as usize) {
+                    Some(&count) => poke(c, 1, LOBBY + 0x284, count),
+                    None => interrupt(c, n - COUNTS.len() as u32, CALLS),
+                }
+            },
+        );
     }
 }
