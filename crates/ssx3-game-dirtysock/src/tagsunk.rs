@@ -8,10 +8,9 @@
 //! generated twins'. Every register lane the old body forwards (whole 64-bit pointers and
 //! arguments) is passed.
 //!
-//! Accepted Rule 4 bridge: `TagFieldSetStringEscaped` builds the escaped string itself in a
-//! scratch frame of the old size (`0x140`) and lends that buffer to its single
-//! `TagFieldSetString` call; the old `strcpy` call that wrote the same buffer is folded out
-//! (dropped in the boundary map).
+//! Accepted Rule 4 bridge: `TagFieldSetStringEscaped` builds the escaped string in Rust and lends
+//! it to its single `TagFieldSetString` call, in a frame of the old size (`0x140`) or as much
+//! larger as a long text needs; the old `strcpy` call is folded out (dropped in the boundary map).
 //!
 //! The three reply callbacks (`LobbyMan_OnEditAccountReply`, `LobbyMan_OnLostByEmailReply`,
 //! `LobbyMan_OnLostByNameReply`) share one native reply builder; their old private list-head
@@ -23,19 +22,10 @@
 //!   `sp` (size `align16((a2 + 1) & 0x1fffffff)`) is written by legacy `TagFieldGetString`
 //!   (0x003ed378), read back by the typed `lb(sp)` backquote test, and passed to legacy
 //!   `strcpy` (0x004166f4). Frontier: the VLA buffer at `frame+0`.
-//! - `LobbyMan_SendChat` (0x0025aae0): its `0x220`-byte frame's `0x200`-byte `buf` at `sp+0`
-//!   is written through its `a0` pointer by callee `TagFieldSetStringEscaped` (0x00259288,
-//!   typed in this module) and then passed as `a2` to `LobbyApi_sendCommand` (0x003e8b10).
-//!   Frontier: `buf` at `frame+0` (the callee fills it and the caller passes it on).
 //! - `LobbyMan_ParseNameSuggestions` (0x0025bc48): its `0x140`-byte frame's `0x100`-byte `buf`
 //!   at `sp+0` is written by legacy `TagFieldGetString` (0x003ed378), read back by the typed
 //!   scanning loop, and passed as `a1` to legacy `cBXString_operator=` (0x003184e8).
 //!   Frontier: `buf` at `frame+0`.
-//! - `LobbyMan_EditAccount` (0x0025bf18): its `0x270`-byte frame holds the `0x200`-byte tag
-//!   `buf` at `sp+0` written across several legacy `TagFieldSetString` (0x003ec180) calls
-//!   and passed as `a3` to legacy `LobbyMan_SendRequest` (0x0025b608); the `sprintf`
-//!   (0x00417828) line at `sp+0x200` is passed on to `TagFieldSetString`. Frontier:
-//!   `buf` at `frame+0` and the formatted line at `frame+0x200`.
 //!
 //! Floats: `LobbyMan_SendRequest` only copies its `f12` argument raw to `self+0xe0` (no
 //! arithmetic; passed as `FpuF32` and stored with `sw`). Not reproduced on purpose: cycle
@@ -48,9 +38,14 @@ use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::tags::{lend_field, TagRecord};
+use crate::tags_2::escaped_text;
+use crate::tagsunk_17::post_plain_event;
+use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -149,30 +144,15 @@ fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
 // --- TagFieldSetStringEscaped. -----------------------------------------------------------------
 
 /// `int TagFieldSetStringEscaped(char* buf, int size, const char* key, const char* value)`
-/// (0x259288): when `value` starts with an apostrophe, copy backquote + `value` into a
-/// scratch frame buffer and pass that buffer, else pass `value` unchanged; returns
-/// `TagFieldSetString`'s result. The old `strcpy` is folded into the typed copy.
+/// (0x259288): store `value` with `TagFieldSetString`, or its escaped copy from this frame. The
+/// original had room for 255 characters of the copy, this makes the room the text needs.
 pub fn tag_field_set_string_escaped(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
-    let quoted = c.lb(a3 as u32) == 0x27;
-    with_frame(c, 0x140, |c, frame| {
-        if quoted {
-            c.sb(frame, 0x60);
-            let mut src = a3 as u32;
-            let mut dst = frame.wrapping_add(1);
-            loop {
-                let b = c.lbu(src);
-                c.sb(dst, b);
-                if b == 0 {
-                    break;
-                }
-                src = src.wrapping_add(1);
-                dst = dst.wrapping_add(1);
-            }
-            call_full(c, TAG_FIELD_SET_STRING, [a0, a1, a2, sx(frame), 0, 0, 0, 0])
-        } else {
-            call_full(c, TAG_FIELD_SET_STRING, [a0, a1, a2, a3, 0, 0, 0, 0])
-        }
-    })
+    const FRAME: u32 = 0x140;
+    let set = |c: &mut Cpu, value| call_wide(c, TAG_FIELD_SET_STRING, [a0, a1, a2, value]);
+    match escaped_text(c, a3 as u32) {
+        Some(text) => lend_field(c, FRAME, 0, &text, |c, at| set(c, sx(at))),
+        None => with_frame(c, FRAME, |c, _| set(c, a3)),
+    }
 }
 
 // --- Small leaf functions. ---------------------------------------------------------------------
@@ -546,6 +526,86 @@ pub fn lobby_man_on_lost_by_name_reply(c: &mut Cpu, this: u64, reply: u64) -> R<
     reply_with_tag(c, this, reply, 0xd2)
 }
 
+// --- Chat and account requests. ----------------------------------------------------------------
+
+/// `int LobbyMan_SendChat(LobbyMan* self, const char* text)` (0x25aae0).
+/// Say `text` in the current room, while the lobby is up.
+pub fn lobby_man_send_chat(c: &mut Cpu, this: u64, text: u64) -> R<u64> {
+    const FRAME: u32 = 0x220;
+    const KEY_TEXT: u64 = 0x004a_3010;
+    request_frame(c, FRAME, |c, sp| {
+        if c.lw((this as u32).wrapping_add(L_STATE)) == 0 {
+            return Ok(0);
+        }
+        let mut record = TagRecord::new(0x200);
+        c.g[V0][0] = record.set_string_escaped(c, KEY_TEXT, text)?;
+        let command = u32::from_be_bytes(*b"mesg");
+        send_direct(c, this, sp, &record, command, 0, 0)
+    })
+}
+
+/// `void* LobbyMan_EditAccount(LobbyMan* self, const void* info)` (0x25bf18).
+/// Name the account and send only the parts that `info` marks as changed.
+pub fn lobby_man_edit_account(c: &mut Cpu, this: u64, info: u32) -> R<u64> {
+    const FRAME: u32 = 0x270;
+    const STATE_EDIT_ACCOUNT: u32 = 5;
+    const EDIT_ACCOUNT_CALLBACK: u32 = 0x0026_8bf8;
+    const EVENT_EDITING_ACCOUNT: u32 = 0xcd;
+    // The signed-in account in `LobbyMan`.
+    const USER_NAME: u32 = 0x48;
+    const PASSWORD: u32 = 0x4c;
+    // `info`: the new values, then a flag for each group.
+    const NEW_PASSWORD: u32 = 0x4;
+    const NEW_MAIL: u32 = 0xc;
+    const SPAM0: u32 = 0x38;
+    const SPAM1: u32 = 0x3c;
+    const PASSWORD_CHANGED: u32 = 0x44;
+    const SPAM_CHANGED: u32 = 0x48;
+    const MAIL_CHANGED: u32 = 0x4c;
+    const SPAM_FORMAT: u32 = 0x004a_3030;
+    const KEY_NAME: u64 = 0x004a_2f58;
+    const KEY_PASS: u64 = 0x004a_3040;
+    const KEY_CHNG: u64 = 0x004a_30a0;
+    const KEY_SPAM: u64 = 0x004a_3048;
+    const KEY_MAIL: u64 = 0x004a_3050;
+    let lobby = this as u32;
+    request_frame(c, FRAME, |c, sp| {
+        let field = |c: &mut Cpu, offset| c.lw(info.wrapping_add(offset));
+        let mut record = TagRecord::new(0x200);
+        let name = c.lw(lobby.wrapping_add(USER_NAME));
+        record.set_string(c, KEY_NAME, name)?;
+        if field(c, PASSWORD_CHANGED) != 0 {
+            let password = c.lw(lobby.wrapping_add(PASSWORD));
+            record.set_string(c, KEY_PASS, password)?;
+            let new_password = field(c, NEW_PASSWORD);
+            record.set_string(c, KEY_CHNG, new_password)?;
+        }
+        if field(c, SPAM_CHANGED) != 0 {
+            let yn = |flag: u64| Arg::Int(u64::from(if flag != 0 { b'Y' } else { b'N' }));
+            let prefs = [yn(field(c, SPAM0)), yn(field(c, SPAM1))];
+            let spam = sprintf_guest_format(c, SPAM_FORMAT, &prefs);
+            record.set_bytes(c, KEY_SPAM, &spam)?;
+        }
+        // The mail flag is the last value in v0 before the send, unless its field is set.
+        c.g[V0][0] = if field(c, MAIL_CHANGED) != 0 {
+            let mail = field(c, NEW_MAIL);
+            record.set_string(c, KEY_MAIL, mail)?
+        } else {
+            0
+        };
+        send_request(
+            c,
+            this,
+            sp,
+            &record,
+            STATE_EDIT_ACCOUNT,
+            u32::from_be_bytes(*b"edit"),
+            EDIT_ACCOUNT_CALLBACK,
+        )?;
+        post_plain_event(c, lobby, EVENT_EDITING_ACCOUNT)
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -673,6 +733,18 @@ fn a_lobby_man_on_lost_by_name_reply(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_lobby_man_send_chat(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_send_chat(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_man_edit_account(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_edit_account(c, arg64(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -743,6 +815,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0025_c4f0,
         a_lobby_man_on_lost_by_name_reply,
         "LobbyMan_OnLostByNameReply",
+    ),
+    (0x0025_aae0, a_lobby_man_send_chat, "LobbyMan_SendChat"),
+    (
+        0x0025_bf18,
+        a_lobby_man_edit_account,
+        "LobbyMan_EditAccount",
     ),
 ];
 
@@ -1751,4 +1829,193 @@ mod tests {
         0x0025_c4f0,
         lobby_man_on_lost_by_name_reply_boundary
     );
+}
+
+// The requests, with the shared fixture.
+#[cfg(all(test, feature = "ee-reference"))]
+mod request_tests {
+    use super::*;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{
+        alone, boundary, interrupt, name, put32, setup, text, INFO, LOBBY, NAMES,
+    };
+
+    /// An apostrophe-led text of `len` characters. The original has room for 254.
+    fn quoted(len: usize) -> Vec<u8> {
+        [&b"'"[..], &vec![b'e'; len - 1]].concat()
+    }
+
+    // Down, up, and a state with an empty low half. Then every kind of text, and the longest one
+    // that the original escapes within its buffer.
+    #[test]
+    fn lobby_man_send_chat_boundary() {
+        const NORMAL: u32 = NAMES + 2;
+        const LONGEST: u32 = NORMAL + 2;
+        boundary(
+            s06::f_0025aae0__generated,
+            a_lobby_man_send_chat,
+            LONGEST + 2,
+            &|c, seed| {
+                setup(c, seed, 0x0025_aae0, 0x200);
+                c.g[A1][0] = name(c, seed, 0, 0x200);
+                match seed.checked_sub(NAMES) {
+                    None => {}
+                    Some(0) => put32(c, LOBBY + L_STATE, 0),
+                    Some(1) => put32(c, LOBBY + L_STATE, 0x1_0000),
+                    Some(_) if seed >= LONGEST => {
+                        c.g[A1][0] = sx(text(c, 0, &quoted(253 + (seed - LONGEST) as usize)));
+                    }
+                    Some(_) => {
+                        c.g[A1][0] = name(c, 6, 0, 0x200);
+                        interrupt(c, seed - NORMAL, 1);
+                    }
+                }
+            },
+        );
+    }
+
+    // Past the original's buffer: the whole text is sent while the record has room for it, then
+    // none of it.
+    #[test]
+    fn lobby_man_send_chat_long_quoted_text() {
+        for (len, stop) in [
+            (254, false),
+            (255, false),
+            (255, true),
+            (504, false),
+            (505, false),
+        ] {
+            let mut c = crate::difftest::fresh();
+            setup(&mut c, 0, 0x0025_aae0, 0x200);
+            let chat = quoted(len);
+            c.g[A1][0] = sx(text(&mut c, 0, &chat));
+            if stop {
+                interrupt(&mut c, 1, 1);
+            }
+            let sent = alone(&mut c, a_lobby_man_send_chat, 0x220);
+            let (line, answer) = if len == 505 {
+                (Vec::new(), u64::MAX)
+            } else {
+                let line = [&b"TEXT=`"[..], &chat, b"\n"].concat();
+                // The setter does not count the divider.
+                let length = line.len() as u64 - 1;
+                (line, length)
+            };
+            assert_eq!(sent.text, line, "{len}");
+            assert_eq!(sent.v0, answer, "{len}");
+            assert_eq!(sent.returned, !stop);
+        }
+    }
+
+    // Each set of changed groups with each pair of preferences, and every kind of name.
+    #[test]
+    fn lobby_man_edit_account_boundary() {
+        const NORMAL: u32 = 44;
+        const CALLS: u32 = 3;
+        boundary(
+            s06::f_0025bf18__generated,
+            a_lobby_man_edit_account,
+            // Interrupt it with the mail unchanged, then changed.
+            NORMAL + 4 * CALLS,
+            &|c, seed| {
+                setup(c, seed, 0x0025_bf18, 0x200);
+                c.g[A1][0] = 0x1122_3344_0000_0000 | u64::from(INFO);
+                let user = name(c, seed, 0, 0x200) as u32;
+                put32(c, LOBBY + 0x48, user);
+                for (slot, at, value) in [
+                    (1, LOBBY + 0x4c, &b"old pass"[..]),
+                    (2, INFO + 4, b"n3w=%"),
+                    (3, INFO + 0xc, b"rider@example.test"),
+                ] {
+                    let value = text(c, slot, value);
+                    put32(c, at, value);
+                }
+                let mut groups = seed;
+                if let Some(n) = seed.checked_sub(NORMAL) {
+                    interrupt(c, n, CALLS);
+                    groups = if n / (2 * CALLS) == 0 { 3 } else { 7 };
+                }
+                for (bit, at) in [(0, 0x44), (1, 0x48), (2, 0x4c), (3, 0x38), (4, 0x3c)] {
+                    put32(c, INFO + at, (groups >> bit & 1) * 0x10_0000);
+                }
+            },
+        );
+    }
+
+    /// The owned record and the pointer entry store the same field. The pointer entry's frame grows
+    /// with an escaped text and leaves the caller's alone.
+    #[test]
+    fn set_string_escaped_matches_pointer() {
+        const KEY: u64 = 0x004a_3010;
+        const FRAME: u32 = 0x200;
+        // The length of a text and the frame its copy needs.
+        const LONG: [(usize, u32); 6] = [
+            (254, 0x140),
+            (255, 0x140),
+            (318, 0x140),
+            (319, 0x150),
+            (504, 0x200),
+            (505, 0x200),
+        ];
+        const SETTER_FRAME: u32 = 0xa40;
+        for case in 0..NAMES + LONG.len() as u32 {
+            for before in [&b""[..], b"TEXT=old\nNAME=x\n"] {
+                let mut c = crate::difftest::fresh();
+                setup(&mut c, 0, 0x0025_9288, 0x200);
+                let (value, frame) = match case.checked_sub(NAMES) {
+                    None => (name(&mut c, case, 0, 0x200), 0x140),
+                    Some(i) => {
+                        let (len, frame) = LONG[i as usize];
+                        (sx(text(&mut c, 0, &quoted(len))), frame)
+                    }
+                };
+                let first = sx(text(&mut c, 1, before));
+                let guest = text(&mut c, 2, before);
+                let mut owned = TagRecord::new(0x200);
+                for line in before.split_inclusive(|&b| b == b'\n') {
+                    let at = line.iter().position(|&b| b == b'=').unwrap();
+                    let key = text(&mut c, 3, &line[..at]);
+                    let end = line.len() - 1;
+                    owned
+                        .set_bytes(&mut c, sx(key), &line[at + 1..end])
+                        .unwrap();
+                }
+                let lent = crate::difftest::DATA + 0x4_0000;
+                owned.lend(&mut c, lent);
+                let start = sx(lent);
+                let same = |c: &mut Cpu, a: u32, b: u32| {
+                    (0..FRAME).all(|i| {
+                        c.bus.read8(a + i) == c.bus.read8(b + i)
+                            || (0..i).any(|j| c.bus.read8(a + j) == 0 && c.bus.read8(b + j) == 0)
+                    })
+                };
+                // The fixture divides fields as the record does.
+                assert!(before.is_empty() || same(&mut c, start as u32, first as u32));
+                let a = owned.set_string_escaped(&mut c, KEY, value).unwrap();
+                let sp = c.g[SP][0] as u32;
+                let caller: [u32; 16] = std::array::from_fn(|i| c.bus.read32(sp + 4 * i as u32));
+                let b = tag_field_set_string_escaped(&mut c, sx(guest), 0x200, KEY, value).unwrap();
+                assert_eq!(c.g[SP][0], sx(sp));
+                let begins = |c: &mut Cpu, at: u32, text: &[u8]| {
+                    (at..).zip(text).all(|(at, &byte)| c.bus.read8(at) == byte)
+                };
+                if value as u32 != 0 {
+                    // The setter's own frame lies right under this one.
+                    assert!(
+                        begins(&mut c, sp - frame - SETTER_FRAME, b"TEXT="),
+                        "case {case}"
+                    );
+                    if c.bus.read8(value as u32) == b'\'' {
+                        assert!(begins(&mut c, sp - frame, b"`'"), "case {case}");
+                    }
+                }
+                for (i, word) in caller.into_iter().enumerate() {
+                    assert_eq!(c.bus.read32(sp + 4 * i as u32), word, "case {case}");
+                }
+                owned.lend(&mut c, lent);
+                assert_eq!(a, b, "case {case}");
+                assert!(same(&mut c, lent, guest), "case {case}");
+            }
+        }
+    }
 }

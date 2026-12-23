@@ -359,11 +359,6 @@ pub(crate) mod callee {
         f: ee::s10::f_00318260,
     };
 
-    pub const LOBBY_MAN_SEND_REQUEST: Callee = Callee {
-        addr: 0x0025_b608,
-        f: ee::s06::f_0025b608,
-    };
-
     pub const MESSAGE_CENTER_SET_FLAG: u32 = 0x001e_3a78;
 
     pub const OVSCREEN_PDA_TEMPLATE_CLOSE: u32 = 0x0020_d190;

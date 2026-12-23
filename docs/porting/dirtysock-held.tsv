@@ -8,33 +8,18 @@ entry	name	unit	blocker
 00259468	LobbyMan_CompareRankAsc	tagsunk_12	Old frame 8-byte TagFieldGetStructure out-records at sp+0/sp+0x10 are written by legacy callee and read back to compare ranks.
 00259b10	LobbyMan_OnMessage	tagsunk_14	Old frame legacy TagFieldGetString/sscanf/cBXString out-records at sp+0.. are read back or passed across calls.
 0025a1d0	LobbyMan_OnGameStart	tagsunk_14	Old frame legacy TagFieldGetString/sscanf/cBXString out-records at sp+0.. are read back or passed across calls.
-0025a948	LobbyMan_CreateLobbyApi	tagsunk_15	Old frame sprintf/version text and tag record built by legacy callees are passed to legacy TagFieldSetString/LobbyApi_create.
-0025aae0	LobbyMan_SendChat	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
 0025ab40	LobbyMan_PostChatEvent	tagsunk_15	Old frame sprintf/version text and tag record built by legacy callees are passed to legacy TagFieldSetString/LobbyApi_create.
 0025bc48	LobbyMan_ParseNameSuggestions	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
-0025bf18	LobbyMan_EditAccount	tagsunk	Old frame tag/string buffers at frame+0 are written by legacy TagFieldGetString/TagFieldSetStringEscaped/sprintf and read back or passed across calls.
 0025c8a8	LobbyMan_OnLoginReply	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
-0025cd50	LobbyMan_SelectPersona	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
 0025d048	LobbyMan_OnOwnStatsReply	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
-0025d1b8	LobbyMan_CreatePersona	tagsunk_18	Old frame tag records/buffers built by legacy TagFieldSetString/TagFieldGetString/cBXString callees are read back or passed across calls.
-0025d428	LobbyMan_DeletePersona	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025d860	LobbyMan_MoveToRoom	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
 0025d8f8	LobbyMan_OnMoveToRoomReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
 0025db80	LobbyMan_OnCreateRoomReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
 0025dde0	LobbyMan_OnPingReply	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
-0025df00	LobbyMan_ReportUser	tagsunk_19	Old frame tag/string buffers built by legacy TagFieldSetString/TagFieldGetString are read back or passed to legacy SendRequest/cBXString calls.
 0025e138	LobbyMan_OnNewsReply	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
-0025e420	LobbyMan_SendSnapshot	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
-0025e6d0	LobbyMan_LookupUser	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
 0025e7f0	LobbyMan_OnLookupUserReply	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
-0025eaa0	LobbyMan_QueryUserStats	tagsunk_20	Old frame tag/string/binary buffers built by legacy TagFieldGetString/SetString/SetNumber/SetBinary are read back or passed across calls.
 0025eb00	LobbyMan_OnUserStatsReply	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025eed8	LobbyMan_CancelQuickPlay	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
 0025f288	LobbyMan_GetRoomUserStats	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025f4c0	LobbyMan_SendChallenge	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025f740	LobbyMan_ClearChallengeLock	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
 0025f8a0	LobbyMan_OnChalReply	tagsunk_21	Old frame tag/string/binary/sprintf buffers built by legacy TagFieldGetString/SetString/SetBinary/sprintf are passed across calls.
-0025fd50	LobbyMan_SendRaceReport	tagsunk_7	Old 0x800 frame report buffer at frame+0 is built across legacy TagFieldSetDate/String/Number calls and passed as a3 to legacy LobbyMan_SendRequest.
 00261248	BuddyMan_Connect	tagsunk_22	Old frame cBXString login-string temporaries are built/read/destroyed by legacy cBXString calls and passed to BuddyApi_Connect.
 00261a28	BuddyMan_OnMessageReceived	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
 00261cd0	BuddyMan_AddMessage	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.

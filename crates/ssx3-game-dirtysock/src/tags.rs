@@ -750,7 +750,7 @@ pub(crate) enum TagRecord {
     Owned { bytes: Vec<u8>, limit: usize },
 }
 
-fn append_text(c: &mut Cpu, bytes: &mut Vec<u8>, mut at: u32) {
+pub(crate) fn append_text(c: &mut Cpu, bytes: &mut Vec<u8>, mut at: u32) {
     loop {
         let byte = c.lbu(at) as u8;
         if byte == 0 {
@@ -761,7 +761,8 @@ fn append_text(c: &mut Cpu, bytes: &mut Vec<u8>, mut at: u32) {
     }
 }
 
-fn write_text(c: &mut Cpu, dst: u32, bytes: &[u8]) {
+/// Write `bytes` and a NUL where the next guest call reads them.
+pub(crate) fn write_text(c: &mut Cpu, dst: u32, bytes: &[u8]) {
     for (i, &byte) in bytes.iter().enumerate() {
         c.sb(dst.wrapping_add(i as u32), byte.into());
     }
@@ -769,7 +770,7 @@ fn write_text(c: &mut Cpu, dst: u32, bytes: &[u8]) {
 }
 
 // Preserve the depth of the old call, growing the lend for unbounded names or values.
-fn lend_field(
+pub(crate) fn lend_field(
     c: &mut Cpu,
     frame: u32,
     offset: u32,

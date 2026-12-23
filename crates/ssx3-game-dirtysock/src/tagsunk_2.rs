@@ -178,6 +178,19 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+/// `gcall` with whole registers: the unused ones of `a0`..`a3` are cleared, `t0` and up are left
+/// alone unless given.
+pub(crate) fn call_wide<const N: usize>(c: &mut Cpu, target: u32, args: [u64; N]) -> R<u64> {
+    for r in [A0, A1, A2, A3] {
+        c.g[r][0] = 0;
+    }
+    for (r, value) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(args) {
+        c.g[r][0] = value;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
 // --- LobbyMan accessors and requests. ---------------------------------------------------------
 
 const LOBBY_MAN_SEND_REQUEST: u32 = 0x0025_b608;
@@ -204,7 +217,11 @@ const HOST_NO: u64 = 0x004a_3250;
 
 /// Keep the original depth at guest calls, including on unwind. Only the final send
 /// gets a pointer into this frame.
-fn request_frame(c: &mut Cpu, size: u32, body: impl FnOnce(&mut Cpu, u32) -> R<u64>) -> R<u64> {
+pub(crate) fn request_frame(
+    c: &mut Cpu,
+    size: u32,
+    body: impl FnOnce(&mut Cpu, u32) -> R<u64>,
+) -> R<u64> {
     let stack = c.g[SP][0] as u32;
     let sp = stack.wrapping_sub(size);
     c.g[SP][0] = sx(sp);
@@ -213,17 +230,9 @@ fn request_frame(c: &mut Cpu, size: u32, body: impl FnOnce(&mut Cpu, u32) -> R<u
     Ok(answer)
 }
 
-fn lookup(c: &mut Cpu, target: u32, object: u64, index: u64) -> R<u64> {
-    c.g[A0][0] = object;
-    c.g[A1][0] = index;
-    c.g[A2][0] = 0;
-    c.g[A3][0] = 0;
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
-}
-
-/// The caller's last setter supplies v0 when the send leaves it alone.
-fn send_request(
+/// Send `record` through the lobby manager, which keeps `state` until the reply. The caller's last
+/// setter supplies v0 when the send leaves it alone.
+pub(crate) fn send_request(
     c: &mut Cpu,
     this: u64,
     sp: u32,
@@ -243,7 +252,8 @@ fn send_request(
     Ok(c.g[V0][0])
 }
 
-fn send_direct(
+/// Send `record` straight to the lobby API, with `user` for its callback.
+pub(crate) fn send_direct(
     c: &mut Cpu,
     this: u64,
     sp: u32,
@@ -294,7 +304,7 @@ pub fn lobby_man_peek_room(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
             sx(STR_EMPTY_I)
         } else {
             c.g[V0][0] = u64::MAX;
-            lookup(c, LOBBY_MAN_GET_ROOM_NAME, this, index)?
+            call_wide(c, LOBBY_MAN_GET_ROOM_NAME, [this, index])?
         };
         c.g[V0][0] = record.set_string(c, KEY_NAME, name)?;
         send_direct(c, this, sp, &record, u32::from_be_bytes(*b"peek"), 0, 0)
@@ -407,7 +417,7 @@ pub fn lobby_man_get_rank_list_entry(
         let table = this.wrapping_add((c.lw(mode) as u32).wrapping_mul(4));
         let list = c.lw(table.wrapping_add(LOBBY_RANK_LISTS));
         c.g[V0][0] = sx(table);
-        let entry = lookup(c, LOBBY_LIST_GET_AT, list, index)?;
+        let entry = call_wide(c, LOBBY_LIST_GET_AT, [list, index])?;
         if entry != 0 {
             let data = (entry as u32).wrapping_add(RANK_DATA);
             let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS)
@@ -2888,7 +2898,7 @@ mod tests {
             setup(&mut c, 1, 0x0025_cfe0);
             c.g[A1][0] = 91;
             c.g[A2][0] = 73;
-            lookup(&mut c, LOBBY_LIST_GET_AT, sx(OWNER), 42).unwrap();
+            call_wide(&mut c, LOBBY_LIST_GET_AT, [sx(OWNER), 42]).unwrap();
             assert_eq!(c.bus.read64(LOOKUP + 32), 42);
             assert_eq!(c.g[A2][0], 0);
             c.g[A0][0] = 77;
@@ -3184,4 +3194,43 @@ mod tests {
             );
         }
     }
+}
+
+/// The registers that `call_wide` gives, clears and leaves alone.
+#[cfg(test)]
+#[test]
+fn call_wide_registers() {
+    const LOG: u32 = 0x8000;
+    const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
+    const LEFT: u64 = 0x1111_2222_3333_4400;
+    fn check<const N: usize>() {
+        let mut c = Cpu::detached();
+        c.hooks.miss = |c, _| {
+            for (i, r) in REGS.into_iter().enumerate() {
+                c.bus.write64(LOG + 8 * i as u32, c.g[r][0]);
+            }
+            c.g[V0][0] = 0x8765_4321_0000_0007;
+            c.pc = c.g[RA][0] as u32;
+        };
+        for (i, r) in REGS.into_iter().enumerate() {
+            c.g[r][0] = LEFT + i as u64;
+        }
+        let given = |i: usize| 0x5a5a_0000_8000_0000 + i as u64;
+        let args: [u64; N] = std::array::from_fn(given);
+        let answer = call_wide(&mut c, 0x4000, args).unwrap();
+        assert_eq!(answer, 0x8765_4321_0000_0007);
+        for i in 0..8 {
+            let expected = match i {
+                _ if i < N => given(i),
+                0..=3 => 0,
+                _ => LEFT + i as u64,
+            };
+            assert_eq!(c.bus.read64(LOG + 8 * i as u32), expected, "{i} of {N}");
+        }
+    }
+    check::<0>();
+    check::<1>();
+    check::<4>();
+    check::<6>();
+    check::<8>();
 }

@@ -225,6 +225,43 @@ struct AccountRequest {
     vtable_first: bool,
 }
 
+/// Queue an event of `size` bytes at the tail of the lobby's event list. `fill` writes the event
+/// and answers what `v0` holds while the list node is allocated. Returns the list head and leaves
+/// the former tail in `v1`, as the original does.
+pub(crate) fn post_event(
+    c: &mut Cpu,
+    this: u32,
+    size: u32,
+    fill: impl FnOnce(&mut Cpu, u32) -> u64,
+) -> R<u64> {
+    let event = gcall(c, EA_MEM_ALLOC, [size, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
+    let head = c.lw(this.wrapping_add(L_EVENT_HEAD));
+    c.g[V0][0] = fill(c, event);
+    c.g[V1][0] = head;
+    let node = gcall(c, EA_MEM_ALLOC, [12, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+    if node.wrapping_add(8) != 0 {
+        wr32(c, node.wrapping_add(8), event);
+    }
+    c.sw(node, head);
+    let back = (head as u32).wrapping_add(4);
+    let tail = c.lw(back);
+    c.sw(node.wrapping_add(4), tail);
+    let prev = rd32(c, back);
+    wr32(c, prev, node);
+    wr32(c, back, node);
+    c.g[V1][0] = tail;
+    Ok(head)
+}
+
+/// Queue an event that carries only its type.
+pub(crate) fn post_plain_event(c: &mut Cpu, this: u32, event_type: u32) -> R<u64> {
+    post_event(c, this, 8, |c, event| {
+        wr32(c, event, event_type);
+        wr32(c, event.wrapping_add(4), EVENT_VTABLE);
+        sx(EVENT_VTABLE)
+    })
+}
+
 /// Send one account request, then queue its event. Only the send sees a pointer to the record.
 /// Keep the original call depth on an unwind, including in the language and hardware queries.
 fn account_request(
@@ -233,7 +270,7 @@ fn account_request(
     frame: u32,
     request: AccountRequest,
     build: impl FnOnce(&mut Cpu, &mut TagRecord) -> R<u64>,
-) -> R<(u64, u64)> {
+) -> R<u64> {
     let stack = c.g[SP][0];
     let base = (stack as u32).wrapping_sub(frame);
     c.g[SP][0] = sx(base);
@@ -249,38 +286,24 @@ fn account_request(
     c.g[T0][0] = request.callback;
     call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)?;
 
-    let event = gcall(c, EA_MEM_ALLOC, [8, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
-    let head = c.lw((this as u32).wrapping_add(L_EVENT_HEAD));
-    // Login initializes the vtable first and loads the page of the allocation label into v0.
-    if request.vtable_first {
-        wr32(c, event.wrapping_add(4), EVENT_VTABLE);
-        wr32(c, event, request.event);
-        c.g[V0][0] = 0x0048_0000;
+    let head = if request.vtable_first {
+        // Login writes the vtable first and loads the page of the allocation label into v0.
+        post_event(c, this as u32, 8, |c, event| {
+            wr32(c, event.wrapping_add(4), EVENT_VTABLE);
+            wr32(c, event, request.event);
+            0x0048_0000
+        })?
     } else {
-        wr32(c, event, request.event);
-        wr32(c, event.wrapping_add(4), EVENT_VTABLE);
-        c.g[V0][0] = sx(EVENT_VTABLE);
-    }
-    c.g[V1][0] = head;
-    let node = gcall(c, EA_MEM_ALLOC, [12, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
-    if node.wrapping_add(8) != 0 {
-        wr32(c, node.wrapping_add(8), event);
-    }
-    c.sw(node, head);
-    let back = (head as u32).wrapping_add(4);
-    let tail = c.lw(back);
-    c.sw(node.wrapping_add(4), tail);
-    let prev = rd32(c, back);
-    wr32(c, prev, node);
-    wr32(c, back, node);
+        post_plain_event(c, this as u32, request.event)?
+    };
     c.g[SP][0] = stack;
-    Ok((head, tail))
+    Ok(head)
 }
 
 /// `void* LobbyMan_CreateAccount(LobbyMan* self, const void* info)` (0x25b9c8).
 /// Format the contact preferences, gender and birth date
 /// before building the account record. PMAIL is optional according to its cBXString length.
-fn lobby_man_create_account(c: &mut Cpu, this: u64, info: u32) -> R<(u64, u64)> {
+fn lobby_man_create_account(c: &mut Cpu, this: u64, info: u32) -> R<u64> {
     const ACCOUNT_NAME: u32 = 0;
     const PASSWORD: u32 = 4;
     const MAIL: u32 = 0xc;
@@ -349,7 +372,7 @@ fn lobby_man_create_account(c: &mut Cpu, this: u64, info: u32) -> R<(u64, u64)> 
 /// `void* LobbyMan_SendLostByEmail(LobbyMan* self, const char* email)` (0x25c1e0) and
 /// `void* LobbyMan_SendLostByName(LobbyMan* self, const char* name)` (0x25c3f8).
 /// Identify the account by one field.
-fn lobby_man_send_lost(c: &mut Cpu, this: u64, value: u64, by_email: bool) -> R<(u64, u64)> {
+fn lobby_man_send_lost(c: &mut Cpu, this: u64, value: u64, by_email: bool) -> R<u64> {
     let (key, state, callback, event) = if by_email {
         (KEY_MAIL, STATE_LOST_BY_EMAIL, LOST_BY_EMAIL_CALLBACK, 0xd1)
     } else {
@@ -429,7 +452,7 @@ fn login_hardware(c: &mut Cpu) -> R<(u64, u64)> {
 
 /// `void* LobbyMan_Login(LobbyMan* self)` (0x25c610).
 /// Send credentials, the MAC, product ID and hardware bits for "auth".
-fn lobby_man_login(c: &mut Cpu, this: u64) -> R<(u64, u64)> {
+fn lobby_man_login(c: &mut Cpu, this: u64) -> R<u64> {
     const USER_NAME: u32 = 0x48;
     const PASSWORD: u32 = 0x4c;
     const KEY_TOS: u64 = 0x004a_30c0;
@@ -484,10 +507,9 @@ fn a_lobby_man_on_create_account_reply(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-fn finish_request(c: &mut Cpu, ra: u64, result: R<(u64, u64)>) {
-    if let Ok((head, tail)) = result {
-        c.g[V0][0] = head;
-        c.g[V1][0] = tail;
+fn done_u64(c: &mut Cpu, ra: u64, result: R<u64>) {
+    if let Ok(v) = result {
+        c.g[V0][0] = v;
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -496,25 +518,25 @@ fn finish_request(c: &mut Cpu, ra: u64, result: R<(u64, u64)>) {
 fn a_lobby_man_create_account(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_create_account(c, arg64(c, 0), arg64(c, 1) as u32);
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 fn a_lobby_man_send_lost_by_email(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_send_lost(c, arg64(c, 0), arg64(c, 1), true);
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 fn a_lobby_man_send_lost_by_name(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_send_lost(c, arg64(c, 0), arg64(c, 1), false);
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 fn a_lobby_man_login(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let result = lobby_man_login(c, arg64(c, 0));
-    finish_request(c, ra, result);
+    done_u64(c, ra, result);
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -1097,6 +1119,432 @@ mod tests {
             |c| capture_request(c, a_lobby_man_login),
             136,
             &|c, seed| setup_request(c, seed, 0x0025_c610, 126, 5),
+        );
+    }
+}
+
+/// The fixture of the lobby requests. The calls that stay are recorded with their registers and the
+/// text they are given. The producers that the typed side owns run for real on the old side.
+#[cfg(all(test, feature = "ee-reference"))]
+pub(crate) mod lobby_fixture {
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee::{s01, s06, s07, s10, s14, s15};
+    use ssx3_ee_rt::cpu::{reg::*, sx};
+    use ssx3_ee_rt::funcs::GuestFn;
+    use ssx3_ee_rt::Cpu;
+    use std::ptr::addr_of_mut;
+
+    const GATE: u32 = DATA + 0x2c40;
+    const MAGIC: u32 = 0x25aa_e0f7;
+    const BASE: u32 = DATA + 0x5_0000;
+    pub(crate) const LOBBY: u32 = BASE + 0x14;
+    /// Room for another structure that a request reads.
+    pub(crate) const INFO: u32 = BASE + 0x428;
+    const OLD_LIST: u32 = BASE + 0x638;
+    // Loaded with its sign, so a list head that loses its upper half shows.
+    const LIST: u32 = 0x8000_0000 | (BASE + 0x538);
+    const EVENT: u32 = BASE + 0x724;
+    const NODE: u32 = BASE + 0x828;
+    const TEXTS: u32 = BASE + 0x1003;
+    /// Room for what one request needs alone.
+    pub(crate) const ROOM: u32 = BASE + 0x6000;
+    const CONTROL: u32 = BASE + 0x8000;
+    const KEEP: u32 = CONTROL;
+    const STOP: u32 = CONTROL + 4;
+    const CALLS: u32 = CONTROL + 8;
+    const EVENT_CALLS: u32 = CONTROL + 0xc;
+    const POKES: u32 = CONTROL + 0x10;
+    const IN_DATE: u32 = CONTROL + 0x14;
+    const LOGGED: u32 = CONTROL + 0x18;
+    const LIMIT: u32 = CONTROL + 0x1c;
+    const NODE_ANSWER: u32 = CONTROL + 0x20;
+    const CLOCK_ANSWER: u32 = CONTROL + 0x24;
+    const CLOCK_CALLS: u32 = CONTROL + 0x30;
+    const CLOCK_LOG: u32 = CONTROL + 0x38;
+    const ANSWERS: u32 = CONTROL + 0x100;
+    const POKE_LIST: u32 = CONTROL + 0x200;
+    const CALL_LOG: u32 = BASE + 0x9000;
+    const CALL_SIZE: u32 = 0x80;
+    const TEXT_LOG: u32 = BASE + 0xa000;
+    const RESULT: u32 = BASE + 0xf000;
+    const VECTORS: u32 = RESULT + 0x100;
+    const UNWOUND: u32 = 0xdead_0100;
+    const CLOCK_UNWOUND: u32 = 0xdead_0200;
+    const TIME: u64 = 0x3f84_1c37;
+    const DS_TIMEINSECS: u64 = 0x003e_f088;
+
+    pub(crate) fn put32(c: &mut Cpu, at: u32, value: u32) {
+        c.bus.write32(at, value);
+    }
+
+    /// Write `bytes` in text slot `slot` and return its address.
+    pub(crate) fn text(c: &mut Cpu, slot: u32, bytes: &[u8]) -> u32 {
+        assert!(bytes.len() < 0x400);
+        let at = TEXTS + 0x400 * slot;
+        for (i, &byte) in bytes.iter().chain(&[0]).enumerate() {
+            c.bus.write8(at + i as u32, byte);
+        }
+        at
+    }
+
+    /// The register of call `i` that replaces its result, unless the call keeps `v0`.
+    pub(crate) fn answer(c: &mut Cpu, i: u32, value: u64) {
+        c.bus.write64(ANSWERS + 8 * i, value);
+    }
+
+    /// Have call `i` store `value` at `at`, so a load on the wrong side of the call shows.
+    pub(crate) fn poke(c: &mut Cpu, i: u32, at: u32, value: u32) {
+        let n = c.bus.read32(POKES);
+        assert!(n < 16);
+        put32(c, POKES, n + 1);
+        for (j, word) in [i, at, value].into_iter().enumerate() {
+            put32(c, POKE_LIST + 12 * n + 4 * j as u32, word);
+        }
+    }
+
+    /// Take the `n`th interruption of a request that makes `calls` calls: each call in turn leaves
+    /// `v0` alone, returning in the first round and unwinding in the second.
+    pub(crate) fn interrupt(c: &mut Cpu, n: u32, calls: u32) {
+        put32(c, KEEP, n % calls);
+        if n / calls % 2 == 1 {
+            put32(c, STOP, n % calls);
+        }
+    }
+
+    /// What the clock does when a date asks for the time.
+    #[derive(Clone, Copy, PartialEq)]
+    pub(crate) enum Clock {
+        Answers,
+        AnswersZero,
+        KeepsV0,
+        Unwinds,
+    }
+
+    pub(crate) fn clock(c: &mut Cpu, answer: Clock) {
+        put32(c, CLOCK_ANSWER, answer as u32);
+    }
+
+    /// The date runs folded on the old side, so its one call has a log of its own.
+    fn clock_call(c: &mut Cpu) {
+        let n = c.bus.read32(CLOCK_CALLS);
+        put32(c, CLOCK_CALLS, n + 1);
+        c.bus.write64(CLOCK_LOG, c.g[SP][0]);
+        c.bus.write64(CLOCK_LOG + 8, c.g[V0][0]);
+        put32(c, CLOCK_LOG + 0x10, c.f[0]);
+        let answer = c.bus.read32(CLOCK_ANSWER);
+        if answer == Clock::Answers as u32 {
+            c.g[V0][0] = TIME;
+        } else if answer == Clock::AnswersZero as u32 {
+            c.g[V0][0] = 0;
+        }
+        c.pc = if answer == Clock::Unwinds as u32 {
+            CLOCK_UNWOUND
+        } else {
+            c.g[RA][0] as u32
+        };
+    }
+
+    pub(crate) const NAMES: u32 = 11;
+
+    /// Names for a field with a four-letter key in a record of `limit` bytes: null, empty, plain,
+    /// the longest that fits, one more, far too long, quoted, a null low word, every byte, and an
+    /// apostrophe alone.
+    pub(crate) fn name(c: &mut Cpu, case: u32, slot: u32, limit: usize) -> u64 {
+        let every = |bytes: std::ops::RangeInclusive<u8>| bytes.collect::<Vec<u8>>();
+        // The key, '=', a divider and the NUL take the other seven bytes.
+        let bytes = match case % NAMES {
+            0 => return 0,
+            7 => return 1 << 32,
+            1 => Vec::new(),
+            2 => b"big air:80%".to_vec(),
+            3 => vec![b'e'; limit - 7],
+            4 => vec![b'e'; limit - 6],
+            5 => vec![b'x'; 0x3ff],
+            6 => b"'tis me".to_vec(),
+            8 => every(1..=127),
+            9 => every(128..=255),
+            _ => b"'".to_vec(),
+        };
+        0x5a5a_1234_0000_0000 | sx(text(c, slot, &bytes))
+    }
+
+    fn log_text(c: &mut Cpu, at: u32) {
+        let limit = c.bus.read32(LIMIT);
+        let mut out = c.bus.read32(LOGGED);
+        for i in 0.. {
+            assert!(i < limit, "text of {limit} bytes or more at {at:#x}");
+            let byte = c.bus.read8(at.wrapping_add(i));
+            c.bus.write8(TEXT_LOG + out, byte);
+            out += 1;
+            if byte == 0 {
+                break;
+            }
+        }
+        put32(c, LOGGED, out);
+    }
+
+    fn call(c: &mut Cpu, target: u32, args: usize, text: Option<usize>) {
+        let i = c.bus.read32(CALLS);
+        put32(c, CALLS, i + 1);
+        let at = CALL_LOG + CALL_SIZE * i;
+        assert!(at < TEXT_LOG);
+        put32(c, at, target);
+        put32(c, at + 4, c.f[0]);
+        // A float register that was written before the call instead of after it, or the other way
+        // round, now differs.
+        c.f[0] = 0x4100_0000 + i;
+        c.bus.write64(at + 8, c.g[SP][0]);
+        c.bus.write64(at + 0x10, c.g[V0][0]);
+        for (n, r) in [A0, A1, A2, A3, T0].into_iter().take(args).enumerate() {
+            c.bus.write64(at + 0x18 + 8 * n as u32, c.g[r][0]);
+        }
+        if let Some(r) = text {
+            log_text(c, c.g[r][0] as u32);
+        }
+        for n in 0..c.bus.read32(POKES) {
+            let [when, at, value] = [0, 4, 8].map(|j| c.bus.read32(POKE_LIST + 12 * n + j));
+            if when == i {
+                put32(c, at, value);
+            }
+        }
+        let mut result = c.bus.read64(ANSWERS + 8 * i);
+        if target == super::EA_MEM_ALLOC {
+            let n = c.bus.read32(EVENT_CALLS);
+            put32(c, EVENT_CALLS, n + 1);
+            // Only a load between the two allocations sees LIST.
+            put32(
+                c,
+                LOBBY + super::L_EVENT_HEAD,
+                if n == 0 { LIST } else { OLD_LIST },
+            );
+            if n == 0 {
+                result = 0x1234_5678_0000_0000 | sx(EVENT);
+            } else {
+                c.bus.write64(at + 0x40, c.g[V1][0]);
+                result = c.bus.read64(NODE_ANSWER);
+            }
+        }
+        if c.bus.read32(KEEP) != i {
+            c.g[V0][0] = result;
+        }
+        c.pc = if c.bus.read32(STOP) == i {
+            UNWOUND + 4 * i
+        } else {
+            c.g[RA][0] as u32
+        };
+    }
+
+    fn format(c: &mut Cpu) {
+        let slots = [A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
+        let [out, format, sp] = [A0, A1, SP].map(|r| c.g[r][0] as u32);
+        let n = ssx3_game_sys::printf::sprintf_entry(c, out, format, &slots, sp);
+        crate::abi::set_ret(c, n);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! intercept {
+        ($c:ident, $shard:ident $slot:ident $original:ident, $body:expr) => {{
+            fn fake(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell(fake), $shard::$original);
+                }
+                let body: fn(&mut Cpu) = $body;
+                body(c)
+            }
+            hook(addr_of_mut!($shard::$slot), fake, prev_cell(fake));
+        }};
+    }
+
+    /// Record the calls that stay, with the arguments each one reads.
+    macro_rules! record {
+        ($c:ident, $($shard:ident $slot:ident $original:ident $target:literal $args:literal
+           $text:expr;)*) => {
+            $(intercept!($c, $shard $slot $original, |c| call(c, $target, $args, $text));)*
+        };
+    }
+
+    fn hooks(c: &mut Cpu) {
+        record! { c,
+            s06 OVERRIDE_0025B608 f_0025b608__generated 0x0025_b608 5 Some(A3);
+            s14 OVERRIDE_003E8B10 f_003e8b10__generated 0x003e_8b10 5 Some(A2);
+            s14 OVERRIDE_003E7FF0 f_003e7ff0__generated 0x003e_7ff0 3 Some(A0);
+            s06 OVERRIDE_0025FB80 f_0025fb80__generated 0x0025_fb80 3 Some(A2);
+            s10 OVERRIDE_00317D70 f_00317d70__generated 0x0031_7d70 4 None;
+            s06 OVERRIDE_00259198 f_00259198__generated 0x0025_9198 0 None;
+            s14 OVERRIDE_003F3F78 f_003f3f78__generated 0x003f_3f78 0 None;
+            s10 OVERRIDE_003184E8 f_003184e8__generated 0x0031_84e8 2 None;
+            s14 OVERRIDE_003E8248 f_003e8248__generated 0x003e_8248 4 None;
+            s06 OVERRIDE_0025A778 f_0025a778__generated 0x0025_a778 1 None;
+            s14 OVERRIDE_003E85B0 f_003e85b0__generated 0x003e_85b0 4 None;
+            s14 OVERRIDE_003E8D70 f_003e8d70__generated 0x003e_8d70 2 None;
+            s15 OVERRIDE_0041AA88 f_0041aa88__generated 0x0041_aa88 2 None;
+            s06 OVERRIDE_002591D0 f_002591d0__generated 0x0025_91d0 0 None;
+            s07 OVERRIDE_00263BA8 f_00263ba8__generated 0x0026_3ba8 2 None;
+            s01 OVERRIDE_0014DC80 f_0014dc80__generated 0x0014_dc80 0 None;
+            s01 OVERRIDE_0014DD58 f_0014dd58__generated 0x0014_dd58 2 None;
+            s01 OVERRIDE_00144BE0 f_00144be0__generated 0x0014_4be0 1 None;
+            s06 OVERRIDE_00255A10 f_00255a10__generated 0x0025_5a10 1 None;
+        }
+        intercept!(c, s06 OVERRIDE_00259288 f_00259288__generated, |c| {
+            fakes::fold(c, s06::f_00259288__generated)
+        });
+        intercept!(c, s15 OVERRIDE_004139F8 f_004139f8__generated, |c| {
+            fakes::fold(c, s15::f_004139f8__generated)
+        });
+        intercept!(c, s14 OVERRIDE_003EC7E0 f_003ec7e0__generated, |c| {
+            put32(c, IN_DATE, 1);
+            fakes::fold(c, s14::f_003ec7e0__generated);
+            put32(c, IN_DATE, 0);
+        });
+        intercept!(c, s15 OVERRIDE_00417828 f_00417828__generated, |c| {
+            // The date is already folded with everything it calls.
+            if c.bus.read32(IN_DATE) != 0 {
+                format(c)
+            } else {
+                fakes::fold(c, format)
+            }
+        });
+        intercept!(c, s14 OVERRIDE_003EF088 f_003ef088__generated, clock_call);
+        put32(c, GATE, MAGIC);
+    }
+
+    /// A lobby that is up, a list with one other event, and random answers. `limit` is the size
+    /// of the record.
+    pub(crate) fn setup(c: &mut Cpu, seed: u32, entry: u32, limit: u32) -> Rng {
+        let mut rng = fakes::machine(c, seed, entry.into(), 0);
+        c.pc = entry;
+        elf_image(c);
+        crate::tags::writer_fixture(c);
+        hooks(c);
+        for i in (1..=16).chain([18, 22]) {
+            c.vu0().write_ctrl(i, rng.next_u32());
+        }
+        fill(c, &mut rng, LOBBY, 0x300 / 4);
+        fill(c, &mut rng, INFO, 0x100 / 4);
+        fill(c, &mut rng, EVENT, 4);
+        fill(c, &mut rng, NODE, 4);
+        fill(c, &mut rng, crate::difftest::SP - 0x900, 0x900 / 4);
+        for i in 0..16 {
+            answer(c, i, fakes::mix(u64::from(seed) << 8 | u64::from(i) + 1));
+        }
+        put32(c, KEEP, u32::MAX);
+        put32(c, STOP, u32::MAX);
+        put32(c, LIMIT, limit);
+        // The node may also be the one address whose event field is null.
+        let node = if seed == 3 { sx(0xffff_fff8) } else { sx(NODE) };
+        c.bus.write64(NODE_ANSWER, node);
+        put32(c, LOBBY, 1);
+        put32(c, LOBBY + 0x54, 0x8abe_002c);
+        put32(c, LOBBY + super::L_EVENT_HEAD, OLD_LIST);
+        for list in [LIST, OLD_LIST] {
+            put32(c, list, list);
+            put32(
+                c,
+                list + 4,
+                if seed % 2 == 0 { list } else { OLD_LIST + 0x28 },
+            );
+        }
+        c.g[V0][0] = 0x1234_5678_fedc_ba98;
+        c.g[A0][0] = 0x5a5a_aa55_0000_0000 | sx(LOBBY);
+        c.g[GP][0] = GAME_GP.into();
+        rng
+    }
+
+    fn capture(c: &mut Cpu, run: GuestFn) {
+        run(c);
+        let stop = c.bus.read32(STOP);
+        if c.bus.read32(CLOCK_ANSWER) == Clock::Unwinds as u32 {
+            assert_eq!(c.pc, CLOCK_UNWOUND);
+            assert_eq!(c.bus.read32(CLOCK_CALLS), 1);
+        } else if stop != u32::MAX {
+            assert_eq!(c.pc, UNWOUND + 4 * stop);
+            assert_eq!(c.bus.read32(CALLS), stop + 1);
+        } else {
+            c.bus.write64(RESULT + 0x10, c.g[RA][0]);
+        }
+        if c.bus.read32(EVENT_CALLS) == 2 {
+            c.bus.write64(RESULT + 8, c.g[V1][0]);
+        }
+        c.bus.write64(RESULT, c.g[V0][0]);
+        c.bus.write64(RESULT + 0x18, c.g[SP][0]);
+        put32(c, RESULT + 0x20, c.pc);
+        put32(c, RESULT + 0x24, c.f[0]);
+        crate::tags::journal_vectors(c, VECTORS);
+    }
+
+    /// The text that a request on its own gave to its last call, and `v0` there.
+    pub(crate) struct Sent {
+        pub text: Vec<u8>,
+        pub v0: u64,
+        /// Whether it returned, or left with the unwound call.
+        pub returned: bool,
+    }
+
+    /// Run `typed` alone, for a text that makes the original overwrite its own frame of `frame`
+    /// bytes. The last call takes its text in `a2`. Nothing else on the stack may change.
+    pub(crate) fn alone(c: &mut Cpu, typed: GuestFn, frame: u32) -> Sent {
+        let stack = c.g[SP][0] as u32;
+        let ra = c.g[RA][0] as u32;
+        let around = stack - 0x900..stack + 0x100;
+        let before: Vec<u8> = around.clone().map(|at| c.bus.read8(at)).collect();
+        typed(c);
+        let last = c.bus.read32(CALLS) - 1;
+        let call = CALL_LOG + CALL_SIZE * last;
+        let lent = c.bus.read64(call + 0x18 + 0x10) as u32;
+        let text: Vec<u8> = (lent..)
+            .map(|at| c.bus.read8(at))
+            .take_while(|&byte| byte != 0)
+            .collect();
+        let written = lent..lent + text.len() as u32 + 1;
+        for (at, byte) in around.zip(before) {
+            if !written.contains(&at) {
+                assert_eq!(c.bus.read8(at), byte, "{at:#x} is outside the text");
+            }
+        }
+        assert_eq!(c.bus.read64(call + 8), sx(stack - frame));
+        let returned = c.bus.read32(STOP) == u32::MAX;
+        let (pc, sp) = if returned {
+            (ra, stack)
+        } else {
+            (UNWOUND + 4 * last, stack - frame)
+        };
+        assert_eq!((c.pc, c.g[SP][0]), (pc, sx(sp)));
+        Sent {
+            text,
+            v0: c.bus.read64(call + 0x10),
+            returned,
+        }
+    }
+
+    fn calls_that_stay(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] {
+            // Only the typed date asks for the time outside a fold. See `clock_call`.
+            DS_TIMEINSECS => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, call),
+        }
+    }
+
+    thread_local! {
+        static BODIES: std::cell::Cell<[GuestFn; 2]> = const { std::cell::Cell::new([|_| (); 2]) };
+    }
+
+    /// Compare `typed` with `old` over `seeds` fixtures.
+    pub(crate) fn boundary(
+        old: GuestFn,
+        typed: GuestFn,
+        seeds: u32,
+        fixture: &dyn Fn(&mut Cpu, u32),
+    ) {
+        BODIES.with(|b| b.set([old, typed]));
+        fakes::boundary_mapped(
+            |c| capture(c, BODIES.with(|b| b.get())[0]),
+            |c| capture(c, BODIES.with(|b| b.get())[1]),
+            seeds,
+            fixture,
+            calls_that_stay,
+            // The setters under the race report's frame leave their own dead frames down here.
+            &[crate::difftest::SP - 0x2000..crate::difftest::SP - 0x1000],
         );
     }
 }
