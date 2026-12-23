@@ -14,6 +14,8 @@
 //! - `LobbyMan_OnCreatePersonaReply` (0x25d2d8): success bumps `mNumPersonas` and posts event
 //!   0xd6; a `"dupl"` failure calls `LobbyMan_ParseNameSuggestions` first; any failure posts the
 //!   0x102 error event with the reply status.
+//! - `LobbyMan_SelectPersona` (0x25cd50) and `LobbyMan_CreatePersona` (0x25d1b8) own their
+//!   request record until the send, then post events 0xd9 and 0xd5.
 //!
 //! Held out of `TYPED` under Rule 4 (the old register-level bodies stay installed in
 //! `ssx3-game`; typed bodies are implemented and boundary-tested here for the record):
@@ -25,16 +27,11 @@
 //!   `TagFieldGetString`, passed to legacy `strlen` 0x416810 and `LobbyUtil_hashMemoryRanges`
 //!   0x3efd30). The lock path buffers `lockDate`/`intro` are handed to legacy
 //!   `cBXString::cBXString` 0x3182d8. Frontier: a native tag-field string reader/writer.
-//! - `LobbyMan_SelectPersona` (0x25cd50): its `0x260`-byte frame holds the `0x200`-byte tag
-//!   record at `sp+0`, initialised by typed `sb` and then filled by legacy `TagFieldSetString`
-//!   (0x3ec180) three or four times and passed on to legacy `LobbyMan_SendRequest` (0x25b608).
 //! - `LobbyMan_OnOwnStatsReply` (0x25d048): its `0x180`-byte frame holds the `0x100`-byte STAT
 //!   text at `sp+0`, written by legacy `TagFieldGetString` and passed to legacy
 //!   `TagFieldGetStructure` (0x3ed678), whose `0x40`-byte out-record at `sp+0x100` is then read
 //!   back by typed code (`st[2]`, `st[3]`, `st[4]`, `st[6]`). Frontier: a native `"l*"`
 //!   tag-field structure decoder.
-//! - `LobbyMan_CreatePersona` (0x25d1b8): the same `0x200`-byte tag record at `sp+0`, filled by
-//!   legacy `TagFieldSetString` and passed to legacy `LobbyMan_SendRequest`.
 //!
 //! Floats: only the two requests store the exact `20.0f` bit pattern (`0x41a00000`) into `f12`
 //! before calling `LobbyMan_SendRequest`; no FPU arithmetic. Not reproduced on purpose: cycle
@@ -44,8 +41,11 @@
 //! due), stale argument registers for callees that ignore them, and the dead `v0` leftovers of
 //! the void functions. Kernel services: none (all callees are guest functions).
 
-use crate::abi::arg;
+use crate::abi::{arg, arg64};
 use crate::call::{gcall, Unwound};
+use crate::tags::TagRecord;
+use crate::tagsunk_17::post_plain_event;
+use crate::tagsunk_2::{call_wide, request_frame, send_request};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -58,7 +58,6 @@ const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
 const TAG_FIELD_GET_STRING: u32 = 0x003e_d378;
 const TAG_FIELD_GET_BINARY: u32 = 0x003e_d678;
 const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
-const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
 const NET_CONN_MAC: u32 = 0x003f_3f78;
 const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
@@ -66,7 +65,6 @@ const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
 const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const LIBC_STRLEN: u32 = 0x0041_6810;
 const EA_MEM_ALLOC: u32 = 0x0031_7d70;
-const LOBBY_MAN_SEND_REQUEST: u32 = 0x0025_b608;
 const LOBBY_MAN_QUERY_OWN_STATS: u32 = 0x0025_cfe0;
 const LOBBY_MAN_REQUEST_NEWS: u32 = 0x0025_e0c8;
 const LOBBY_MAN_PARSE_NAME_SUGGESTIONS: u32 = 0x0025_bc48;
@@ -98,11 +96,8 @@ const PID_VALUE: u32 = RODATA_PAGE + 0x13a0;
 const EMPTY_STRING: u32 = LOBBY_STRINGS_PAGE + 0x2f40;
 const STAT_FORMAT: u32 = LOBBY_STRINGS_PAGE + 0x2f30;
 
-const TAG_PERS_TEXT: u32 = 0x7065_7273; // "pers"
-const TAG_CPER_TEXT: u32 = 0x6370_6572; // "cper"
 const CALLBACK_ON_PERSONA_SELECTED: u32 = 0x0026_8c98; // 0x270000 - 0x7368
 const CALLBACK_ON_PERSONA_CREATED: u32 = 0x0026_8ce8; // 0x270000 - 0x7318
-const TIMEOUT_20_BITS: u32 = 0x41a0_0000;
 
 const STATUS_LOCK: u32 = 0x6c6f_636b; // "lock"
 const STATUS_DUPL: u32 = 0x6475_706c; // "dupl"
@@ -410,47 +405,6 @@ pub fn lobby_man_on_login_reply(c: &mut Cpu, self_: u32, msg: u32) -> R<()> {
     })
 }
 
-// --- LobbyMan_SelectPersona (0x25cd50), held under Rule 4. -------------------------------------
-
-/// `void LobbyMan_SelectPersona(LobbyMan* self, const char* name)` (0x25cd50), held under Rule 4
-/// (legacy `TagFieldSetString` fills the private stack tag record passed to
-/// `LobbyMan_SendRequest`; see the module header).
-#[allow(dead_code)]
-pub fn lobby_man_select_persona(c: &mut Cpu, self_: u32, name: u32) -> R<()> {
-    with_stack(c, 0x260, |c, base| {
-        gcall(
-            c,
-            C_BX_STRING_ASSIGN_CSTR,
-            [self_.wrapping_add(LOBBY_PERSONA), name],
-        )?;
-        c.sb(base, 0);
-        gcall(c, TAG_FIELD_SET_STRING, [base, 0x200, TAG_PERS, name])?;
-        let mac = gcall(c, NET_CONN_MAC, [0u32; 0])?;
-        gcall(c, TAG_FIELD_SET_STRING, [base, 0x200, TAG_MID, mac])?;
-        gcall(c, TAG_FIELD_SET_STRING, [base, 0x200, TAG_PID, PID_VALUE])?;
-        if c.lw(self_.wrapping_add(LOBBY_HAVE_CPAT)) != 0 {
-            gcall(
-                c,
-                TAG_FIELD_SET_STRING,
-                [base, 0x200, TAG_CDEV, self_.wrapping_add(LOBBY_CPAT)],
-            )?;
-        }
-        c.f[12] = TIMEOUT_20_BITS;
-        gcall(
-            c,
-            LOBBY_MAN_SEND_REQUEST,
-            [self_, 9, TAG_PERS_TEXT, base, CALLBACK_ON_PERSONA_SELECTED],
-        )?;
-        let event = alloc_named(c, 8, NET_EVENT_TAG)?;
-        let head = c.lw(self_.wrapping_add(LOBBY_EVENT_HEAD)) as u32;
-        c.sw(event, EVENT_PERSONA_SELECT_REQUESTED as u64);
-        c.sw(event.wrapping_add(4), NET_EVENT_VTABLE as u64);
-        let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-        link_event_node(c, head, event, node);
-        Ok(())
-    })
-}
-
 // --- LobbyMan_OnOwnStatsReply (0x25d048), held under Rule 4. -----------------------------------
 
 /// `void LobbyMan_OnOwnStatsReply(LobbyMan* self, sMessage* msg)` (0x25d048), held under Rule 4
@@ -499,35 +453,69 @@ pub fn lobby_man_on_own_stats_reply(c: &mut Cpu, self_: u32, msg: u32) -> R<()> 
     })
 }
 
-// --- LobbyMan_CreatePersona (0x25d1b8), held under Rule 4. -------------------------------------
+// --- Persona requests. -------------------------------------------------------------------------
 
-/// `void LobbyMan_CreatePersona(LobbyMan* self, const char* name)` (0x25d1b8), held under Rule 4
-/// (legacy `TagFieldSetString` fills the private stack tag record passed to
-/// `LobbyMan_SendRequest`; see the module header).
-#[allow(dead_code)]
-pub fn lobby_man_create_persona(c: &mut Cpu, self_: u32, name: u32) -> R<()> {
-    with_stack(c, 0x260, |c, base| {
-        if c.lw(self_.wrapping_add(LOBBY_STATE)) == 0 {
-            return Ok(());
+const PERSONA_FRAME: u32 = 0x260;
+const PERSONA_RECORD: u32 = 0x200;
+
+/// `void* LobbyMan_SelectPersona(LobbyMan* self, const char* name)` (0x25cd50).
+/// Take `name` as the current persona and log it in with the MAC, the product and, once the
+/// login reply has given one, the device token.
+pub fn lobby_man_select_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    const STATE_SELECT_PERSONA: u32 = 9;
+    let lobby = this as u32;
+    request_frame(c, PERSONA_FRAME, |c, sp| {
+        let string = sx(lobby.wrapping_add(LOBBY_PERSONA));
+        call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
+        let mut record = TagRecord::new(PERSONA_RECORD);
+        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+        gcall(c, NET_CONN_MAC, [])?;
+        let mac = c.g[V0][0];
+        record.set_string(c, TAG_MID.into(), mac)?;
+        c.g[V0][0] = record.set_string(c, TAG_PID.into(), PID_VALUE.into())?;
+        if c.lw(lobby.wrapping_add(LOBBY_HAVE_CPAT)) != 0 {
+            let device = sx(lobby.wrapping_add(LOBBY_CPAT));
+            c.g[V0][0] = record.set_string(c, TAG_CDEV.into(), device)?;
         }
-        c.sb(base, 0);
-        gcall(c, TAG_FIELD_SET_STRING, [base, 0x200, TAG_PERS, name])?;
-        c.f[12] = TIMEOUT_20_BITS;
-        gcall(
+        send_request(
             c,
-            LOBBY_MAN_SEND_REQUEST,
-            [self_, 0xa, TAG_CPER_TEXT, base, CALLBACK_ON_PERSONA_CREATED],
+            this,
+            sp,
+            &record,
+            STATE_SELECT_PERSONA,
+            u32::from_be_bytes(*b"pers"),
+            CALLBACK_ON_PERSONA_SELECTED,
         )?;
-        let count = c.lw(self_.wrapping_add(LOBBY_NUM_PERSONAS)) as u32;
-        let dest = self_.wrapping_add(count.wrapping_shl(2).wrapping_add(LOBBY_PERSONAS));
-        gcall(c, C_BX_STRING_ASSIGN_CSTR, [dest, name])?;
-        let event = alloc_named(c, 8, NET_EVENT_TAG)?;
-        let head = c.lw(self_.wrapping_add(LOBBY_EVENT_HEAD)) as u32;
-        c.sw(event, EVENT_PERSONA_CREATE_REQUESTED as u64);
-        c.sw(event.wrapping_add(4), NET_EVENT_VTABLE as u64);
-        let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-        link_event_node(c, head, event, node);
-        Ok(())
+        post_plain_event(c, lobby, EVENT_PERSONA_SELECT_REQUESTED)
+    })
+}
+
+/// `void* LobbyMan_CreatePersona(LobbyMan* self, const char* name)` (0x25d1b8).
+/// Ask for a new persona, while the lobby is up, and keep its name in the next slot.
+pub fn lobby_man_create_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    const STATE_CREATE_PERSONA: u32 = 0xa;
+    let lobby = this as u32;
+    request_frame(c, PERSONA_FRAME, |c, sp| {
+        if c.lw(lobby.wrapping_add(LOBBY_STATE)) == 0 {
+            return Ok(0);
+        }
+        let mut record = TagRecord::new(PERSONA_RECORD);
+        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+        send_request(
+            c,
+            this,
+            sp,
+            &record,
+            STATE_CREATE_PERSONA,
+            u32::from_be_bytes(*b"cper"),
+            CALLBACK_ON_PERSONA_CREATED,
+        )?;
+        // Like the original, this does not check the count against the four slots.
+        let count = c.lw(lobby.wrapping_add(LOBBY_NUM_PERSONAS)) as u32;
+        let slot = count.wrapping_shl(2).wrapping_add(LOBBY_PERSONAS);
+        let string = sx(lobby.wrapping_add(slot));
+        call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
+        post_plain_event(c, lobby, EVENT_PERSONA_CREATE_REQUESTED)
     })
 }
 
@@ -560,14 +548,6 @@ fn a_lobby_man_on_login_reply(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `LobbyMan_SelectPersona` (Rule 4); boundary test only.
-#[cfg(test)]
-fn a_lobby_man_select_persona(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_select_persona(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
-}
-
 /// Adapter of the held `LobbyMan_OnOwnStatsReply` (Rule 4); boundary test only.
 #[cfg(test)]
 fn a_lobby_man_on_own_stats_reply(c: &mut Cpu) {
@@ -576,19 +556,30 @@ fn a_lobby_man_on_own_stats_reply(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `LobbyMan_CreatePersona` (Rule 4); boundary test only.
-#[cfg(test)]
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_lobby_man_select_persona(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_select_persona(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
 fn a_lobby_man_create_persona(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_man_create_persona(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    let r = lobby_man_create_persona(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
 ///
 /// Held out under Rule 4 (the old register-level bodies stay installed; see the module header):
-/// `LobbyMan_OnLoginReply` (0x25c8a8), `LobbyMan_SelectPersona` (0x25cd50),
-/// `LobbyMan_OnOwnStatsReply` (0x25d048) and `LobbyMan_CreatePersona` (0x25d1b8).
+/// `LobbyMan_OnLoginReply` (0x25c8a8) and `LobbyMan_OnOwnStatsReply` (0x25d048).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_ceb0,
@@ -599,6 +590,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0025_d2d8,
         a_lobby_man_on_create_persona_reply,
         "LobbyMan_OnCreatePersonaReply",
+    ),
+    (
+        0x0025_cd50,
+        a_lobby_man_select_persona,
+        "LobbyMan_SelectPersona",
+    ),
+    (
+        0x0025_d1b8,
+        a_lobby_man_create_persona,
+        "LobbyMan_CreatePersona",
     ),
 ];
 
@@ -616,7 +617,6 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_18`).
     const GATE: u32 = DATA + 0x29f0;
     const MAGIC: u32 = 0x5e21_0030;
-    const LOBBY_CPAT_SIZE: u32 = 0x24;
 
     // Fixture control words: DATA + 0x10000 .. 0x10200.
     const CFG: u32 = DATA + 0x10000;
@@ -653,7 +653,6 @@ mod tests {
     const DATE_SRC: u32 = DATA + 0x22400;
     const INTRO_SRC: u32 = DATA + 0x22500;
     const STAT_SRC: u32 = DATA + 0x22600;
-    const NAME_SRC: u32 = DATA + 0x22700;
     const MAC_SRC: u32 = DATA + 0x22800;
     const ST_SRC: u32 = DATA + 0x22900;
 
@@ -1263,41 +1262,6 @@ mod tests {
         );
     }
 
-    // --- LobbyMan_SelectPersona (0x25cd50), held under Rule 4. ------------------------------
-    // Branches: mHaveCPAT == 0 (PERS/MID/PID tag writes) and != 0 (also CDEV = mCPAT); the
-    // SendRequest timeout f12 and callback t0 are journaled; allocator mutation checks the
-    // saved list head; the node+8 null guard is not exercised.
-
-    #[test]
-    fn lobby_man_select_persona_boundary() {
-        run_boundary(
-            ssx3_ee::s06::f_0025cd50__generated,
-            a_lobby_man_select_persona,
-            0x0025_cd50,
-            24,
-            &|c, r, seed| {
-                init_self(c, r, seed);
-                c.bus.write32(
-                    SELF + LOBBY_HAVE_CPAT,
-                    if seed % 2 == 0 { 0 } else { 1 + (seed % 3) },
-                );
-                for i in 0..LOBBY_CPAT_SIZE {
-                    c.bus
-                        .write8(SELF + LOBBY_CPAT + i, 0x30 + ((seed + i as u32) % 16) as u8);
-                }
-                let name = [b'P', b'A' + (seed % 26) as u8, b'0' + (seed % 10) as u8];
-                put_str(c, NAME_SRC, &name);
-                let mac = [b'M', b'A', b'C', b'0' + (seed % 10) as u8];
-                put_str(c, MAC_SRC, &mac);
-                let event = HEAP + 0x40 + 0x40 * (seed % 4);
-                let node = HEAP + 0x200 + 0x40 * (seed % 4);
-                put_alloc_answers(c, event, node);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(NAME_SRC);
-            },
-        );
-    }
-
     // --- LobbyMan_OnOwnStatsReply (0x25d048), held under Rule 4. ----------------------------
     // Branches: status == 0 success (STAT find/get_string/get_binary, st[2]/st[3]/st[4]/st[6]
     // stores including wrapping sums, R find + get_number, RequestNews) and status != 0 failure
@@ -1340,36 +1304,69 @@ mod tests {
             },
         );
     }
+}
 
-    // --- LobbyMan_CreatePersona (0x25d1b8), held under Rule 4. ------------------------------
-    // Branches: mState == 0 (returns without calls) and != 0 (PERS tag write, SendRequest with
-    // "cper"/state 0xa/callback 0x268ce8/timeout 20.0, persona assign with varied counts
-    // including 0xffffffff wrapping, event 0xd5 and node link); allocator mutation checks the
-    // saved list head. The node+8 null guard is not exercised.
+// The requests, with the shared fixture.
+#[cfg(all(test, feature = "ee-reference"))]
+mod request_tests {
+    use super::*;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{
+        answer, boundary, interrupt, name, poke, put32, setup, text, LOBBY, NAMES,
+    };
 
+    // Every kind of name, with and without the device token, which the MAC query switches.
+    #[test]
+    fn lobby_man_select_persona_boundary() {
+        const NORMAL: u32 = 2 * NAMES;
+        const CALLS: u32 = 5;
+        boundary(
+            s06::f_0025cd50__generated,
+            a_lobby_man_select_persona,
+            NORMAL + 4 * CALLS,
+            &|c, seed| {
+                setup(c, seed, 0x0025_cd50, PERSONA_RECORD);
+                c.g[A1][0] = name(c, seed, 0, 0x200);
+                let mut token = seed / NAMES % 2;
+                if let Some(n) = seed.checked_sub(NORMAL) {
+                    c.g[A1][0] = name(c, 2, 0, 0x200);
+                    interrupt(c, n, CALLS);
+                    token = n / (2 * CALLS);
+                }
+                let mac = text(c, 1, b"$0123 456789ab");
+                answer(c, 1, 0x7654_3210_0000_0000 | sx(mac));
+                put32(c, LOBBY + LOBBY_HAVE_CPAT, 1 - token);
+                poke(c, 1, LOBBY + LOBBY_HAVE_CPAT, token << 16);
+                put32(c, LOBBY + LOBBY_CPAT, u32::from_le_bytes(*b"a1b\0"));
+            },
+        );
+    }
+
+    // Down and up, every kind of name, and the count the send leaves, in and far past the four
+    // slots.
     #[test]
     fn lobby_man_create_persona_boundary() {
-        run_boundary(
-            ssx3_ee::s06::f_0025d1b8__generated,
+        const NORMAL: u32 = NAMES + 2;
+        const CALLS: u32 = 4;
+        boundary(
+            s06::f_0025d1b8__generated,
             a_lobby_man_create_persona,
-            0x0025_d1b8,
-            24,
-            &|c, r, seed| {
-                init_self(c, r, seed);
-                c.bus.write32(
-                    SELF + LOBBY_STATE,
-                    if seed % 3 == 0 { 0 } else { 1 + (seed % 2) },
+            NORMAL + 2 * CALLS,
+            &|c, seed| {
+                setup(c, seed, 0x0025_d1b8, PERSONA_RECORD);
+                c.g[A1][0] = name(c, seed, 0, 0x200);
+                poke(
+                    c,
+                    0,
+                    LOBBY + LOBBY_NUM_PERSONAS,
+                    (seed % 2) << 28 | seed % 6,
                 );
-                if seed % 8 == 0 {
-                    c.bus.write32(SELF + LOBBY_NUM_PERSONAS, 0xffff_ffff);
+                match seed.checked_sub(NAMES) {
+                    None => {}
+                    Some(0) => put32(c, LOBBY + LOBBY_STATE, 0),
+                    Some(1) => put32(c, LOBBY + LOBBY_STATE, 0x1_0000),
+                    Some(_) => interrupt(c, seed - NORMAL, CALLS),
                 }
-                let name = [b'P', b'B' + (seed % 26) as u8, b'0' + (seed % 10) as u8];
-                put_str(c, NAME_SRC, &name);
-                let event = HEAP + 0x40 + 0x40 * (seed % 4);
-                let node = HEAP + 0x200 + 0x40 * (seed % 4);
-                put_alloc_answers(c, event, node);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(NAME_SRC);
             },
         );
     }

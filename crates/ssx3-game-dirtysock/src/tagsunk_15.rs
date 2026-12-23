@@ -1,4 +1,4 @@
-//! `tagsunk_15` (dirtysock): the `LobbyMan` list-creation and chat-event helpers, native
+//! `tagsunk_15` (dirtysock): the `LobbyMan` lobby API and list creation, native
 //! (`docs/plans/single-loop.md`, cluster n21, list `list-n21-dirtysock-tagsunk-15`).
 //!
 //! `LobbyMan` state stays in guest RAM at its real address and layout, reached through the
@@ -9,15 +9,6 @@
 //!
 //! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee
 //! and passed across calls; the old register-level bodies stay installed in `ssx3-game`):
-//!
-//! - `LobbyMan_CreateLobbyApi` (0x0025a948): its `0x180`-byte frame holds two legacy-written
-//!   regions:
-//!   - `sp+0..sp+0x3f`: the version line, written by legacy `sprintf` (0x00417828) at
-//!     0x0025a9ac and passed as `a3` to legacy `TagFieldSetString` (0x003ec180) at 0x0025a9c4.
-//!   - `sp+0x40..sp+0x13f`: the 0x100-byte session tag record, filled by the four legacy
-//!     `TagFieldSetString` calls (`0x003ec180`) and passed across them as `a0`, then handed to
-//!     legacy `LobbyApi_create` (0x003e7ff0) at 0x0025aa14.
-//!   Frontier: the `sprintf` line at `frame+0` and the tag record at `frame+0x40`.
 //!
 //! - `LobbyMan_PostChatEvent` (0x0025ab40): its `0x90`-byte frame holds two 0x10-byte
 //!   `C_BX_String` temporaries at `sp+0` and `sp+0x10`, constructed by legacy
@@ -34,9 +25,13 @@
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::TagRecord;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -140,6 +135,61 @@ pub fn lobby_man_create_lists(c: &mut Cpu, this: u64) -> R<u64> {
     Ok(u64::MAX)
 }
 
+// --- LobbyMan_CreateLobbyApi. ------------------------------------------------------------------
+
+/// `void LobbyMan_CreateLobbyApi(LobbyMan* self)` (0x25a948): open the lobby API with the
+/// product, version, language and disc, hook up its four callbacks and create the lists.
+/// Returns what `LobbyMan_CreateLists` leaves in `v0`.
+pub fn lobby_man_create_lobby_api(c: &mut Cpu, this: u64) -> R<u64> {
+    const FRAME: u32 = 0x180;
+    const RECORD: u32 = 0x40;
+    const LOBBY_API_CREATE: u32 = 0x003e_7ff0;
+    const LOBBY_API_SET_CALLBACK: u32 = 0x003e_8248;
+    const LOBBY_MAN_GET_LANGUAGE: u32 = 0x0025_9198;
+    const LOBBY_MAN_CREATE_LISTS: u32 = 0x0025_a778;
+    const NULL_CALLBACK: u64 = 0x0025_9390;
+    // Slot in the lobby API, callback.
+    const DEBUG: (u64, u64) = (0, 0x0026_8b08);
+    const MESSAGE: (u64, u64) = (1, 0x0026_8b30);
+    const DISCONNECT: (u64, u64) = (3, 0x0026_8b58);
+    const GAME_START: (u64, u64) = (4, 0x0026_8b80);
+    const KEY_PROD: u64 = 0x004a_2fc8;
+    const KEY_VERS: u64 = 0x004a_2fd8;
+    const KEY_LANG: u64 = 0x004a_2fe0;
+    const KEY_SLUS: u64 = 0x004a_2fe8;
+    const PRODUCT: u64 = 0x0048_13a0; // "SSX-PS2-2004"
+    const DISC: u64 = 0x0048_1390; // "SLUS_20772"
+    const VERSION_FORMAT: u32 = 0x0048_0818; // "%s/%s-%s"
+    const PLATFORM: u32 = 0x004a_2fd0;
+    const VERSION: u32 = 0x0048_13b0;
+    const BUILD_DATE: u32 = 0x0048_0828;
+    let api_field = (this as u32).wrapping_add(L_LOBBY_API);
+    request_frame(c, FRAME, |c, sp| {
+        let mut record = TagRecord::new(0x100);
+        record.set_string(c, KEY_PROD, PRODUCT)?;
+        let parts = [PLATFORM, VERSION, BUILD_DATE].map(Arg::GuestStr);
+        let version = sprintf_guest_format(c, VERSION_FORMAT, &parts);
+        c.g[V0][0] = record.set_bytes(c, KEY_VERS, &version)?;
+        let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
+        record.set_string(c, KEY_LANG, language)?;
+        c.g[V0][0] = record.set_string(c, KEY_SLUS, DISC)?;
+        let at = sp.wrapping_add(RECORD);
+        record.lend(c, at);
+        let mut api = call_wide(c, LOBBY_API_CREATE, [sx(at), 0, NULL_CALLBACK])?;
+        c.sw(api_field, api);
+        for (i, (slot, callback)) in [DEBUG, MESSAGE, DISCONNECT, GAME_START]
+            .into_iter()
+            .enumerate()
+        {
+            if i != 0 {
+                api = c.lw(api_field);
+            }
+            call_wide(c, LOBBY_API_SET_CALLBACK, [api, slot, callback, this])?;
+        }
+        call_wide(c, LOBBY_MAN_CREATE_LISTS, [this])
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -156,12 +206,25 @@ fn a_lobby_man_create_lists(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_lobby_man_create_lobby_api(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_create_lobby_api(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[(
-    0x0025_a778,
-    a_lobby_man_create_lists,
-    "LobbyMan_CreateLists",
-)];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0025_a778,
+        a_lobby_man_create_lists,
+        "LobbyMan_CreateLists",
+    ),
+    (
+        0x0025_a948,
+        a_lobby_man_create_lobby_api,
+        "LobbyMan_CreateLobbyApi",
+    ),
+];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -295,5 +358,44 @@ mod tests {
             c.g[A0][0] = hi | OBJ as u64;
             arm(c);
         });
+    }
+}
+
+// The requests, with the shared fixture.
+#[cfg(all(test, feature = "ee-reference"))]
+mod request_tests {
+    use super::*;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{answer, boundary, interrupt, poke, setup, text, LOBBY};
+
+    // The API field changes at every callback, and each call is interrupted in turn. Long languages
+    // then leave no room for the disc.
+    #[test]
+    fn lobby_man_create_lobby_api_boundary() {
+        const NORMAL: u32 = 2;
+        const CALLS: u32 = 7;
+        const INTERRUPTED: u32 = NORMAL + 2 * CALLS;
+        const LONG: u32 = 12;
+        boundary(
+            s06::f_0025a948__generated,
+            a_lobby_man_create_lobby_api,
+            INTERRUPTED + LONG,
+            &|c, seed| {
+                setup(c, seed, 0x0025_a948, 0x100);
+                let language = match seed.checked_sub(INTERRUPTED) {
+                    Some(n) => vec![b'e'; 0xa8 + 4 * n as usize],
+                    None if seed == 1 => Vec::new(),
+                    None => b"e n".to_vec(),
+                };
+                let language = text(c, 0, &language);
+                answer(c, 0, sx(language));
+                for i in 2..6 {
+                    poke(c, i, LOBBY + L_LOBBY_API, 0x8000_0000 | 0x100 * i);
+                }
+                if (NORMAL..INTERRUPTED).contains(&seed) {
+                    interrupt(c, seed - NORMAL, CALLS);
+                }
+            },
+        );
     }
 }

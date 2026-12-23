@@ -9,14 +9,6 @@
 //! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
 //! passed across calls; the old register-level bodies stay installed in `ssx3-game`):
 //!
-//! - `LobbyMan_DeletePersona` (0x0025d428): its `0x260`-byte frame holds the `0x200`-byte `"dper"`
-//!   tag record at `frame+0`, written by legacy `TagFieldSetString` (0x003ec180) and passed as
-//!   `a3` to legacy `LobbyMan_SendRequest` (0x0025b608). Frontier: the `0x200`-byte tag buffer at
-//!   `frame+0`.
-//! - `LobbyMan_MoveToRoom` (0x0025d860): its `0x130`-byte frame holds the `0x100`-byte `"move"`
-//!   tag record at `frame+0`, written by legacy `TagFieldSetString` calls and passed as `a3` to
-//!   legacy `LobbyMan_SendRequest` (0x0025b608). Frontier: the `0x100`-byte tag buffer at
-//!   `frame+0`.
 //! - `LobbyMan_OnMoveToRoomReply` (0x0025d8f8): its `0x160`-byte frame holds the `0x100`-byte
 //!   room-name string at `frame+0`, written by legacy `TagFieldGetString` (0x003ed378) and passed
 //!   as `a1` to legacy `C_BxString_AssignCstr` (0x003184e8). Frontier: the string buffer at
@@ -27,14 +19,9 @@
 //! - `LobbyMan_OnPingReply` (0x0025dde0): its `0x80`-byte frame holds the `0x20`-byte user-name
 //!   string at `frame+0`, written by legacy `TagFieldGetString` (0x003ed378) and passed as `a1` to
 //!   legacy `C_BxString_CtorCstr` (0x003182d8). Frontier: the string buffer at `frame+0`.
-//! - `LobbyMan_ReportUser` (0x0025df00): its `0x130`-byte frame holds the `0x100`-byte `"rept"`
-//!   tag record at `frame+0`, written by legacy `TagFieldSetString` calls and passed as `a3` to
-//!   legacy `LobbyMan_SendRequest` (0x0025b608). Frontier: the `0x100`-byte tag buffer at
-//!   `frame+0`.
 //!
-//! The four installed bodies (`LobbyMan_OnDeletePersonaReply`, `LobbyMan_OnUserListChanged`,
-//! `LobbyMan_PingSelectedRoomUser`, `LobbyMan_OnReportUserReply`) allocate no guest-stack scratch
-//! at all; their event/head temporaries are Rust locals.
+//! `LobbyMan_DeletePersona`, `LobbyMan_MoveToRoom` and `LobbyMan_ReportUser` own their tag record
+//! until the send. The other installed bodies use no guest-stack scratch.
 //!
 //! Floats: the request timeout is the raw bits `0x41a00000` (20.0f) copied through `mtc1`; no float
 //! arithmetic is performed here. Not reproduced on purpose: cycle charges, guest stack frames
@@ -46,6 +33,9 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::TagRecord;
+use crate::tagsunk_17::post_plain_event;
+use crate::tagsunk_2::{call_wide, request_frame, send_request};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -59,7 +49,6 @@ const C_BX_STRING_RELEASE: u32 = 0x0031_80b8;
 const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
 const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
-const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
 const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
 const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
 const TAG_FIELD_GET_STRING: u32 = 0x003e_d378;
@@ -67,7 +56,6 @@ const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
 const LOBBY_API_PING: u32 = 0x003e_8dc0;
 const LOBBY_MAN_GET_LANGUAGE: u32 = 0x0025_9198;
 const LOBBY_MAN_LOOKUP_PEER_ADDR: u32 = 0x0025_a730;
-const LOBBY_MAN_SEND_REQUEST: u32 = 0x0025_b608;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -97,17 +85,11 @@ const TAG_LANG: u32 = 0x004a_2fe0;
 const TAG_PING: u32 = 0x004a_3168;
 const DEFAULT_STRING: u32 = 0x004a_2f40;
 
-/// Request names and the four-character request words (`"dper"`, `"move"`, `"rept"`).
-const KEY_DPER: u32 = 0x0026_8d10;
-const KEY_MOVE: u32 = 0x0026_8d38;
-const KEY_REPT: u32 = 0x0026_8db0;
+/// Reply callbacks of the requests, and the ping's.
+const DELETE_PERSONA_CALLBACK: u32 = 0x0026_8d10;
+const MOVE_TO_ROOM_CALLBACK: u32 = 0x0026_8d38;
+const REPORT_USER_CALLBACK: u32 = 0x0026_8db0;
 const KEY_PING: u32 = 0x0026_8d88;
-const REQ_DPER: u32 = 0x6470_6572;
-const REQ_MOVE: u32 = 0x6d6f_7665;
-const REQ_REPT: u32 = 0x7265_7074;
-
-/// `20.0f` timeout moved into `f12` through `mtc1`.
-const TIMEOUT_20_BITS: u32 = 0x41a0_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -167,46 +149,35 @@ fn alloc_named(c: &mut Cpu, size: u32, tag: u32) -> R<u32> {
     Ok(v as u32)
 }
 
-// --- LobbyMan_DeletePersona (0x25d428), held under Rule 4. -------------------------------------
+// --- LobbyMan_DeletePersona (0x25d428). --------------------------------------------------------
 
-/// `void LobbyMan_DeletePersona(LobbyMan* self, int idx)` (0x25d428): when connected, send
-/// request 0xb ("dper") naming persona `idx`, store `idx` at `self+0x50`, and post the 0xd7
-/// event. Held under Rule 4: the `0x200`-byte tag record at `frame+0` is written by legacy
-/// `TagFieldSetString` and passed as `a3` to legacy `LobbyMan_SendRequest`.
-pub fn lobby_man_delete_persona(c: &mut Cpu, this: u64, idx: u64) -> R<u64> {
-    let s = this as u32;
-    with_stack(c, 0x260, |c, frame| -> R<u64> {
-        if rd32(c, s) == 0 {
+/// `void* LobbyMan_DeletePersona(LobbyMan* self, int index)` (0x25d428).
+/// Ask for the persona in slot `index` to be deleted, while the lobby is up, and remember the slot
+/// for the reply.
+pub fn lobby_man_delete_persona(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
+    const FRAME: u32 = 0x260;
+    const STATE_DELETE_PERSONA: u32 = 0xb;
+    const EVENT_DELETING_PERSONA: u32 = 0xd7;
+    let lobby = this as u32;
+    request_frame(c, FRAME, |c, sp| {
+        if rd32(c, lobby.wrapping_add(L_STATE)) == 0 {
             return Ok(0);
         }
-        c.sb(frame, 0);
-        let off = s
-            .wrapping_add(L_PERSONA)
-            .wrapping_add((idx as u32).wrapping_shl(2));
-        let persona = c.lw(off);
-        call_full(
+        let slot = lobby.wrapping_add((index as u32).wrapping_shl(2));
+        let name = c.lw(slot.wrapping_add(L_PERSONA));
+        let mut record = TagRecord::new(0x200);
+        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+        send_request(
             c,
-            TAG_FIELD_SET_STRING,
-            [sx(frame), 0x200, sx(TAG_PERS), persona, 0, 0, 0, 0],
+            this,
+            sp,
+            &record,
+            STATE_DELETE_PERSONA,
+            u32::from_be_bytes(*b"dper"),
+            DELETE_PERSONA_CALLBACK,
         )?;
-        c.f[12] = TIMEOUT_20_BITS;
-        call_full(
-            c,
-            LOBBY_MAN_SEND_REQUEST,
-            [this, 0xb, sx(REQ_DPER), sx(frame), sx(KEY_DPER), 0, 0, 0],
-        )?;
-        wr32(c, s.wrapping_add(L_DELETED_IDX), idx as u32);
-        let event = alloc_named(c, 8, NET_EVENT_TAG)?;
-        let head = rd32(c, s.wrapping_add(L_EVENT_HEAD));
-        wr32(c, event, 0xd7);
-        wr32(c, event.wrapping_add(4), NET_EVENT_VTABLE);
-        let node = alloc_named(c, 0xc, STL_BLOCK_TAG)?;
-        let probe = node.wrapping_add(8);
-        if probe != 0 {
-            wr32(c, probe, event);
-        }
-        splice(c, node, head);
-        Ok(sx(head))
+        wr32(c, lobby.wrapping_add(L_DELETED_IDX), index as u32);
+        post_plain_event(c, lobby, EVENT_DELETING_PERSONA)
     })
 }
 
@@ -291,38 +262,31 @@ pub fn lobby_man_on_user_list_changed(c: &mut Cpu, this: u32) -> R<u64> {
     Ok(sx(head))
 }
 
-// --- LobbyMan_MoveToRoom (0x25d860), held under Rule 4. ---------------------------------------
+// --- LobbyMan_MoveToRoom (0x25d860). -----------------------------------------------------------
 
-/// `void LobbyMan_MoveToRoom(LobbyMan* self, const char* room, const char* password)`
-/// (0x25d860): when connected, tag the room as NAME and, when given, the password as PASS, then
-/// send request 0xc ("move"). Held under Rule 4: the `0x100`-byte tag record at `frame+0` is
-/// written by legacy `TagFieldSetString` and passed as `a3` to legacy `LobbyMan_SendRequest`.
-pub fn lobby_man_move_to_room(c: &mut Cpu, this: u64, room: u64, password: u64) -> R<u64> {
-    let s = this as u32;
-    with_stack(c, 0x130, |c, frame| -> R<u64> {
-        if rd32(c, s) == 0 {
+/// `int LobbyMan_MoveToRoom(LobbyMan* self, const char* name, const char* password)` (0x25d860).
+/// Enter a room, with a password if there is one, while the lobby is up.
+pub fn lobby_man_move_to_room(c: &mut Cpu, this: u64, name: u64, password: u64) -> R<u64> {
+    const FRAME: u32 = 0x130;
+    const STATE_MOVE_TO_ROOM: u32 = 0xc;
+    request_frame(c, FRAME, |c, sp| {
+        if rd32(c, (this as u32).wrapping_add(L_STATE)) == 0 {
             return Ok(0);
         }
-        c.sb(frame, 0);
-        call_full(
-            c,
-            TAG_FIELD_SET_STRING,
-            [sx(frame), 0x100, sx(TAG_NAME), room, 0, 0, 0, 0],
-        )?;
+        let mut record = TagRecord::new(0x100);
+        c.g[V0][0] = record.set_string(c, TAG_NAME.into(), name)?;
         if password != 0 {
-            call_full(
-                c,
-                TAG_FIELD_SET_STRING,
-                [sx(frame), 0x100, sx(TAG_PASS), password, 0, 0, 0, 0],
-            )?;
+            c.g[V0][0] = record.set_string(c, TAG_PASS.into(), password)?;
         }
-        c.f[12] = TIMEOUT_20_BITS;
-        let v = call_full(
+        send_request(
             c,
-            LOBBY_MAN_SEND_REQUEST,
-            [this, 0xc, sx(REQ_MOVE), sx(frame), sx(KEY_MOVE), 0, 0, 0],
-        )?;
-        Ok(v)
+            this,
+            sp,
+            &record,
+            STATE_MOVE_TO_ROOM,
+            u32::from_be_bytes(*b"move"),
+            MOVE_TO_ROOM_CALLBACK,
+        )
     })
 }
 
@@ -530,37 +494,30 @@ pub fn lobby_man_on_ping_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     })
 }
 
-// --- LobbyMan_ReportUser (0x25df00), held under Rule 4. --------------------------------------
+// --- LobbyMan_ReportUser (0x25df00). -----------------------------------------------------------
 
-/// `void LobbyMan_ReportUser(LobbyMan* self, const char* name)` (0x25df00): when connected, tag
-/// the reported name as PERS and the lobby language as LANG, then send request 0x10 ("rept").
-/// Held under Rule 4: the `0x100`-byte tag record at `frame+0` is written by legacy
-/// `TagFieldSetString` and passed as `a3` to legacy `LobbyMan_SendRequest`.
+/// `int LobbyMan_ReportUser(LobbyMan* self, const char* name)` (0x25df00).
+/// Report a player, with the language of the lobby, while it is up.
 pub fn lobby_man_report_user(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
-    let s = this as u32;
-    with_stack(c, 0x130, |c, frame| -> R<u64> {
-        if rd32(c, s) == 0 {
+    const FRAME: u32 = 0x130;
+    const STATE_REPORT_USER: u32 = 0x10;
+    request_frame(c, FRAME, |c, sp| {
+        if rd32(c, (this as u32).wrapping_add(L_STATE)) == 0 {
             return Ok(0);
         }
-        c.sb(frame, 0);
-        call_full(
+        let mut record = TagRecord::new(0x100);
+        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+        let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
+        c.g[V0][0] = record.set_string(c, TAG_LANG.into(), language)?;
+        send_request(
             c,
-            TAG_FIELD_SET_STRING,
-            [sx(frame), 0x100, sx(TAG_PERS), name, 0, 0, 0, 0],
-        )?;
-        let lang = call_full(c, LOBBY_MAN_GET_LANGUAGE, [0, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(
-            c,
-            TAG_FIELD_SET_STRING,
-            [sx(frame), 0x100, sx(TAG_LANG), lang, 0, 0, 0, 0],
-        )?;
-        c.f[12] = TIMEOUT_20_BITS;
-        let v = call_full(
-            c,
-            LOBBY_MAN_SEND_REQUEST,
-            [this, 0x10, sx(REQ_REPT), sx(frame), sx(KEY_REPT), 0, 0, 0],
-        )?;
-        Ok(v)
+            this,
+            sp,
+            &record,
+            STATE_REPORT_USER,
+            u32::from_be_bytes(*b"rept"),
+            REPORT_USER_CALLBACK,
+        )
     })
 }
 
@@ -634,23 +591,25 @@ fn a_lobby_man_ping_selected_room_user(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-// Test-only adapters of the held entries (Rule 4); used by the boundary tests only.
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_delete_persona(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_delete_persona(c, arg64(c, 0), arg64(c, 1));
     done_u64(c, ra, r);
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn a_lobby_man_move_to_room(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_man_move_to_room(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
     done_u64(c, ra, r);
 }
 
+fn a_lobby_man_report_user(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_man_report_user(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+// Test-only adapters of the held entries (Rule 4); used by the boundary tests only.
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
 fn a_lobby_man_on_move_to_room_reply(c: &mut Cpu) {
@@ -675,17 +634,9 @@ fn a_lobby_man_on_ping_reply(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
-fn a_lobby_man_report_user(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_report_user(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
-}
-
 /// The replacements of this unit: (address, adapter, name).
 ///
-/// The six held entries listed in the module header are left out of `TYPED` under Rule 4; their
+/// The three held entries listed in the module header are left out of `TYPED` under Rule 4; their
 /// old bodies stay installed in `ssx3-game`.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -708,6 +659,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_lobby_man_on_report_user_reply,
         "LobbyMan_OnReportUserReply",
     ),
+    (
+        0x0025_d428,
+        a_lobby_man_delete_persona,
+        "LobbyMan_DeletePersona",
+    ),
+    (0x0025_d860, a_lobby_man_move_to_room, "LobbyMan_MoveToRoom"),
+    (0x0025_df00, a_lobby_man_report_user, "LobbyMan_ReportUser"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -762,9 +720,6 @@ mod tests {
     const TAIL: u32 = DATA + 0x23000;
     const ENTRY: u32 = DATA + 0x24000;
     const FIELD: u32 = DATA + 0x25000;
-    const STR_ROOM: u32 = DATA + 0x26000;
-    const STR_PASS: u32 = DATA + 0x26100;
-    const STR_NAME: u32 = DATA + 0x26200;
     const LIST_PTR: u32 = DATA + 0x27000;
     const API_PTR: u32 = DATA + 0x27100;
 
@@ -980,35 +935,6 @@ mod tests {
         };
     }
 
-    // --- LobbyMan_DeletePersona (held under Rule 4). ------------------------------------------
-    // Branches: disconnected (`self+0 == 0`: no calls, v0 = 0) and connected (TagFieldSetString
-    // with the persona name from self+0x70+4*idx, LobbyMan_SendRequest with the whole self lane,
-    // store idx at self+0x50, post 0xd7 event with 8-byte event + 12-byte list node, and both
-    // head-next shapes HEAD / TAIL). The placement-new guard `node + 8 == 0` needs an allocation
-    // answer of 0xfffffff8 and is not exercised.
-
-    pair!(
-        old_delete_persona,
-        new_delete_persona,
-        ssx3_ee::s06::f_0025d428__generated,
-        a_lobby_man_delete_persona
-    );
-
-    #[test]
-    fn lobby_man_delete_persona_boundary() {
-        fakes::boundary(old_delete_persona, new_delete_persona, 32, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0025_d428);
-            fill(c, &mut r, OBJ, 0x300 / 4);
-            arm_list_fixture(c, &mut r, seed);
-            put32(c, OBJ, if seed % 4 == 0 { 0 } else { 1 + (seed % 3) });
-            put32(c, OBJ + L_EVENT_HEAD, HEAD);
-            c.g[A0][0] = with_hi(hi_sel(seed, 0), OBJ);
-            let idx = (seed % 4) as u32;
-            c.g[A1][0] = with_hi(hi_sel(seed, 1), idx);
-            arm(c);
-        });
-    }
-
     // --- LobbyMan_OnDeletePersonaReply. -------------------------------------------------------
     // Branches: failure (nonzero status, including sign-extended negative words; 0x102 event
     // with the reloaded status) and success (decrement self+0x6c; shift loop with 0, 1 or more
@@ -1087,38 +1013,6 @@ mod tests {
                 arm(c);
             },
         );
-    }
-
-    // --- LobbyMan_MoveToRoom (held under Rule 4). ---------------------------------------------
-    // Branches: disconnected (`self+0 == 0`: no calls, v0 = 0); connected without password (one
-    // TagFieldSetString + LobbyMan_SendRequest); connected with password (two
-    // TagFieldSetString calls); whole (possibly noncanonical) room/password/self lanes and
-    // noncanonical SendRequest answer preserved in v0. No placement-new branch here.
-
-    pair!(
-        old_move_to_room,
-        new_move_to_room,
-        ssx3_ee::s06::f_0025d860__generated,
-        a_lobby_man_move_to_room
-    );
-
-    #[test]
-    fn lobby_man_move_to_room_boundary() {
-        fakes::boundary(old_move_to_room, new_move_to_room, 48, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0025_d860);
-            fill(c, &mut r, OBJ, 0x100 / 4);
-            arm_list_fixture(c, &mut r, seed);
-            put32(c, OBJ, if seed % 3 == 0 { 0 } else { 1 + (seed % 4) });
-            put32(c, OBJ + L_LOBBY_API, API_PTR);
-            c.g[A0][0] = with_hi(hi_sel(seed, 0), OBJ);
-            c.g[A1][0] = with_hi(hi_sel(seed, 1), STR_ROOM);
-            c.g[A2][0] = if seed / 3 % 2 == 0 {
-                0
-            } else {
-                with_hi(hi_sel(seed, 2), STR_PASS)
-            };
-            arm(c);
-        });
     }
 
     // --- LobbyMan_OnMoveToRoomReply (held under Rule 4). --------------------------------------
@@ -1308,32 +1202,6 @@ mod tests {
         });
     }
 
-    // --- LobbyMan_ReportUser (held under Rule 4). ---------------------------------------------
-    // Branches: disconnected (`self+0 == 0`: no calls, v0 = 0) and connected (two
-    // TagFieldSetString calls: PERS with the whole name pointer, then LANG with the whole
-    // LobbyMan_GetLanguage answer; LobbyMan_SendRequest with the whole self lane; noncanonical
-    // SendRequest answer preserved in v0).
-
-    pair!(
-        old_report_user,
-        new_report_user,
-        ssx3_ee::s06::f_0025df00__generated,
-        a_lobby_man_report_user
-    );
-
-    #[test]
-    fn lobby_man_report_user_boundary() {
-        fakes::boundary(old_report_user, new_report_user, 32, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0025_df00);
-            fill(c, &mut r, OBJ, 0x100 / 4);
-            arm_list_fixture(c, &mut r, seed);
-            put32(c, OBJ, if seed % 4 == 0 { 0 } else { 1 + (seed % 3) });
-            c.g[A0][0] = with_hi(hi_sel(seed, 0), OBJ);
-            c.g[A1][0] = with_hi(hi_sel(seed, 1), STR_NAME);
-            arm(c);
-        });
-    }
-
     // --- LobbyMan_OnReportUserReply. ----------------------------------------------------------
     // Branches: success (0xe8 event with the head) and failure (0x102 event carrying the initial
     // status word), both head-next shapes HEAD / TAIL. The placement-new guard `node + 8 == 0`
@@ -1370,6 +1238,98 @@ mod tests {
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = sx(MSG);
                 arm(c);
+            },
+        );
+    }
+}
+
+// The requests, with the shared fixture.
+#[cfg(all(test, feature = "ee-reference"))]
+mod request_tests {
+    use super::*;
+    use crate::ssx3_ee::s06;
+    use crate::tagsunk_17::lobby_fixture::{
+        answer, boundary, interrupt, name, poke, put32, setup, text, LOBBY, NAMES,
+    };
+
+    /// The states that matter: down, and up with an empty low half.
+    fn state(c: &mut Cpu, case: u32) {
+        put32(c, LOBBY + L_STATE, case * 0x1_0000);
+    }
+
+    // Each slot, every kind of name, and an index with an upper half. The send changes the slot
+    // that is remembered.
+    #[test]
+    fn lobby_man_delete_persona_boundary() {
+        const NORMAL: u32 = NAMES + 2;
+        const CALLS: u32 = 3;
+        boundary(
+            s06::f_0025d428__generated,
+            a_lobby_man_delete_persona,
+            NORMAL + 2 * CALLS,
+            &|c, seed| {
+                setup(c, seed, 0x0025_d428, 0x200);
+                let slot = seed % 4;
+                c.g[A1][0] = 0x1234_5678_0000_0000 | u64::from(slot);
+                let persona = name(c, seed, 0, 0x200) as u32;
+                put32(c, LOBBY + L_PERSONA + 4 * slot, persona);
+                poke(c, 0, LOBBY + L_DELETED_IDX, 9);
+                match seed.checked_sub(NAMES) {
+                    None => {}
+                    Some(case @ 0..=1) => state(c, case),
+                    Some(_) => interrupt(c, seed - NORMAL, CALLS),
+                }
+            },
+        );
+    }
+
+    // Every kind of name against every kind of password, null and null in the low half included.
+    #[test]
+    fn lobby_man_move_to_room_boundary() {
+        const NORMAL: u32 = NAMES * NAMES + 2;
+        boundary(
+            s06::f_0025d860__generated,
+            a_lobby_man_move_to_room,
+            NORMAL + 4,
+            &|c, seed| {
+                setup(c, seed, 0x0025_d860, 0x100);
+                c.g[A1][0] = name(c, seed, 0, 0x100);
+                c.g[A2][0] = name(c, seed / NAMES, 1, 0x100);
+                match seed.checked_sub(NAMES * NAMES) {
+                    None => {}
+                    Some(case @ 0..=1) => state(c, case),
+                    Some(_) => {
+                        let n = seed - NORMAL;
+                        c.g[A1][0] = name(c, 2, 0, 0x100);
+                        c.g[A2][0] = name(c, n / 2 * 2, 1, 0x100);
+                        interrupt(c, n, 1);
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn lobby_man_report_user_boundary() {
+        const NORMAL: u32 = NAMES + 2;
+        const CALLS: u32 = 2;
+        boundary(
+            s06::f_0025df00__generated,
+            a_lobby_man_report_user,
+            NORMAL + 2 * CALLS,
+            &|c, seed| {
+                setup(c, seed, 0x0025_df00, 0x100);
+                c.g[A1][0] = name(c, seed, 0, 0x100);
+                let language = text(c, 1, b"en");
+                answer(c, 0, 0x7654_3210_0000_0000 | sx(language));
+                match seed.checked_sub(NAMES) {
+                    None => {}
+                    Some(case @ 0..=1) => state(c, case),
+                    Some(_) => {
+                        c.g[A1][0] = name(c, 2, 0, 0x100);
+                        interrupt(c, seed - NORMAL, CALLS);
+                    }
+                }
             },
         );
     }

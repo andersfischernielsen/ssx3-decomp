@@ -7,7 +7,7 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
-use crate::tags::TagRecord;
+use crate::tags::{append_text, TagRecord};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -110,6 +110,17 @@ fn push_hex(c: &mut Cpu, field: &mut Vec<u8>, byte: u8) {
     field.push(c.lbu(HEX_LOW + u32::from(byte)) as u8);
 }
 
+/// A leading apostrophe marks a quoted value, so the text that is sent has a backquote before it.
+/// `None` for any other text, which is sent as it is.
+pub(crate) fn escaped_text(c: &mut Cpu, text: u32) -> Option<Vec<u8>> {
+    if c.lbu(text) != u64::from(b'\'') {
+        return None;
+    }
+    let mut escaped = vec![b'`'];
+    append_text(c, &mut escaped, text);
+    Some(escaped)
+}
+
 impl TagRecord {
     /// `int TagFieldSetToken(char* record, int len, const char* name, unsigned token)` (0x3ec0f8).
     /// Store a four-byte token most significant byte first, skipping spaces and controls.
@@ -143,6 +154,15 @@ impl TagRecord {
             return self.delete(c, name, STRING_FRAME);
         }
         self.write_string(c, name, |c, i| c.lbu((value as u32).wrapping_add(i)) as u8)
+    }
+
+    /// `int TagFieldSetStringEscaped(char* record, int len, const char* name, const char* value)`
+    /// (0x259288), for a record of its own.
+    pub(crate) fn set_string_escaped(&mut self, c: &mut Cpu, name: u64, value: u64) -> R<u64> {
+        match escaped_text(c, value as u32) {
+            Some(text) => self.set_bytes(c, name, &text),
+            None => self.set_string(c, name, value),
+        }
     }
 
     /// Store a formatted string directly from its bytes, stopping at any embedded NUL.
