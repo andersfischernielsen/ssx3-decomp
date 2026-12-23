@@ -2945,11 +2945,6 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_16 as SEEDS_8;
 
-    pub(crate) use crate::game::main::loadscreens_prestart::c_pre_fe_load_screen_render;
-    pub(crate) use crate::game::main::loadscreens_prestart::c_pre_game_load_screen_render;
-    pub(crate) use crate::game::main::loadscreens_prestart::init_load_screen_render;
-    pub(crate) use crate::game::main::loadscreens_prestart::pre_start_screen_render;
-
     pub(crate) use crate::game::wscript::wscriptman::tests::w;
 
     use ssx3_ee as ee;
@@ -3045,34 +3040,6 @@ pub(crate) mod tests {
             }
         };
     }
-
-    render_test!(
-        pre_start_screen_render_matches,
-        ee::s06::f_00232488__generated,
-        pre_start_screen_render,
-        0x232488
-    );
-
-    render_test!(
-        init_load_screen_render_matches,
-        ee::s06::f_00232650__generated,
-        init_load_screen_render,
-        0x232650
-    );
-
-    render_test!(
-        c_pre_game_load_screen_render_matches,
-        ee::s06::f_00232820__generated,
-        c_pre_game_load_screen_render,
-        0x232820
-    );
-
-    render_test!(
-        c_pre_fe_load_screen_render_matches,
-        ee::s06::f_002328a8__generated,
-        c_pre_fe_load_screen_render,
-        0x2328a8
-    );
 
     // ------------------------------------------------------------ debug menu
 

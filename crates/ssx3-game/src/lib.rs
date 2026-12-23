@@ -27,8 +27,6 @@ pub mod camera;
 pub mod capture;
 /// `SSX3_EVENT`: boot straight into an event (a development aid).
 pub mod career_guard;
-#[cfg(feature = "chase")]
-pub mod chase;
 pub mod debug;
 #[cfg(test)]
 pub use ssx3_game_base::difftest;
@@ -94,8 +92,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(render::OVERRIDES);
     #[cfg(feature = "util")]
     v.extend_from_slice(util::OVERRIDES);
-    #[cfg(feature = "chase")]
-    v.extend_from_slice(chase::OVERRIDES);
     #[cfg(feature = "ui")]
     v.extend_from_slice(ui::OVERRIDES);
     #[cfg(feature = "audio")]

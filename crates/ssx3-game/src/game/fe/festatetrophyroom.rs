@@ -110,22 +110,6 @@ pub(crate) fn r(c: &Cpu, reg: usize) -> u32 {
     c.g[reg][0] as u32
 }
 
-/// `lw`/`lh`/`sw` into a named register, and `lwc1`/`swc1`. Methods on the CPU
-/// so that the address may read the registers (two-phase borrows).
-pub(crate) trait Ops {
-    /// `lw reg, [a]`, leaving the sign-extended value in the register.
-    fn lw_r_2(&mut self, reg: usize, a: u32) -> u64;
-}
-
-impl Ops for Cpu {
-    #[inline(always)]
-    fn lw_r_2(&mut self, reg: usize, a: u32) -> u64 {
-        let v = self.lw(a);
-        self.g[reg][0] = v;
-        v
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Front-end states and screens.
 

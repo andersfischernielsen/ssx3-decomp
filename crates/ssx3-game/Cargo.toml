@@ -57,7 +57,7 @@ png = "0.18.1"
 # breaking each other's builds; reviewed packages are added to `default`.
 [features]
 default = ["packages", "ee-threads"]
-packages = ["camera", "render", "util", "ui", "audio", "chase", "rider_logic", "graphics", "streaming", "audio_system"]
+packages = ["camera", "render", "util", "ui", "audio", "rider_logic", "graphics", "streaming", "audio_system"]
 ee-threads = ["dep:ssx3-ee-threads"]
 # The real generated code (differential tests, SSX3_SHADOW): see crates/ssx3-ee.
 ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference", "ssx3-game-sys/ee-reference", "ssx3-game-path/ee-reference", "ssx3-game-misc/ee-reference", "ssx3-game-seg/ee-reference", "ssx3-game-world/ee-reference", "ssx3-game-bx/ee-reference", "ssx3-game-ui/ee-reference", "ssx3-game-visualfx/ee-reference", "ssx3-game-worldpainter/ee-reference", "ssx3-game-render/ee-reference", "ssx3-game-main/ee-reference", "ssx3-game-be/ee-reference", "ssx3-game-object/ee-reference", "ssx3-game-dirtysock/ee-reference", "ssx3-game-sound/ee-reference", "ssx3-game-fe/ee-reference", "ssx3-game-intersect/ee-reference", "ssx3-game-lib/ee-reference", "ssx3-game-ai/ee-reference", "ssx3-game-scripter/ee-reference", "ssx3-game-camera/ee-reference", "ssx3-game-replay/ee-reference", "ssx3-game-util/ee-reference", "ssx3-game-wscript/ee-reference", "ssx3-game-movie/ee-reference", "ssx3-game-animation/ee-reference", "ssx3-game-input/ee-reference", "ssx3-game-mem/ee-reference"]
@@ -67,8 +67,6 @@ shadow-trace = ["ssx3-ee-rt/calltrace"]
 camera = []
 render = []
 util = []
-# chase uses camera's typed views.
-chase = ["camera"]
 ui = []
 audio = []
 

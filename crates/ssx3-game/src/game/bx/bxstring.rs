@@ -40,16 +40,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         c_bx_string_op_plus_str_str,
         "cBXString_OpPlusStrStr",
     ),
-    (
-        0x0031_8630,
-        cbxstring_op_plus_str_cstr,
-        "cBXString_OpPlusStrCStr",
-    ),
-    (
-        0x0031_86d0,
-        c_bx_string_op_plus_c_str_str,
-        "cBXString_OpPlusCStrStr",
-    ),
     (0x0031_89d0, cbx_string_get_buffer, "cBXString_GetBuffer"),
     (0x0031_9028, c_bx_string_right, "cBXString_Right"),
     (0x0031_90a8, cbx_string_left, "cBXString_Left"),
@@ -266,109 +256,8 @@ pub fn c_bx_string_right(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // cBXString.
 
-/// `cBXString* cBXString_OpPlusCStrStr(cBXString* self, char* str,
-/// cBXString* b)` (0x3186d0): `*self = str + *b` through a temporary string.
-pub fn c_bx_string_op_plus_c_str_str(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x50);
-        c.g[V0][0] = Addr(gp_3(c, 0xda0)).lw(c);
-        frame.save(c, S0, 0x40);
-        frame.save(c, S1, 0x30);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save(c, S2, 0x20);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save_ra(c, 0x10);
-        c.g[S2][0] = c.g[A0][0];
-        Addr(r32(c, SP)).sw(c, c.g[V0][0]);
-        let mut len = 0u64;
-        if c.g[S0][0] != 0 {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x0041_6810, 0x0031_8704)?;
-            len = c.g[V0][0];
-        } else {
-            c.cycles += 1;
-        }
-        c.g[A1][0] = len;
-        c.cycles += 19;
-        c.g[V0][0] = Addr(r32(c, S1)).lw(c);
-        c.g[A2][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A3][0] = Addr(r32(c, V0).wrapping_sub(8)).lw(c);
-        c.g[T0][0] = c.g[V0][0];
-        callee::CBX_STRING_CONCAT_COPY.call(c, 0x0031_8728)?;
-        c.g[A1][0] = c.g[SP][0];
-        c.g[A0][0] = c.g[S2][0];
-        callee::CBX_STRING_CTOR_COPY_2.call(c, 0x0031_8734)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = 2;
-        callee::CBX_STRING_DTOR_2.call(c, 0x0031_8740)?;
-        c.g[V0][0] = c.g[S2][0];
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Strings.
-
-/// `cBXString cBXString::operator+(const char* rhs)` (0x318630): concatenate
-/// `rhs` after this string and return the result object.
-pub fn cbxstring_op_plus_str_cstr(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x60);
-        c.g[V0][0] = lw_2(c, gp(c, 0xda0));
-        frame.save(c, S0, 0x50);
-        frame.save(c, S1, 0x40);
-        c.g[S0][0] = c.g[A2][0];
-        frame.save(c, S2, 0x30);
-        frame.save(c, S3, 0x20);
-        frame.save_ra(c, 0x10);
-        c.g[S3][0] = c.g[A0][0];
-        c.g[S1][0] = c.g[A1][0];
-        c.g[V1][0] = lw_2(c, c.g[S1][0] as u32);
-        sw_2(c, c.g[SP][0] as u32, c.g[V0][0]);
-        let nil = c.g[S0][0] == 0;
-        c.g[S2][0] = sx((c.g[V1][0] as u32).wrapping_sub(8));
-        let len: u64;
-        if !nil {
-            c.cycles += 4;
-            c.g[A0][0] = c.g[S0][0];
-            call_ptr(c, 0x0041_6810, 0x0031_8670)?; // strlen
-            len = c.g[V0][0];
-        } else {
-            c.cycles += 2;
-            len = 0;
-        }
-        c.g[A2][0] = lw_2(c, c.g[S1][0] as u32);
-        c.cycles += 19;
-        c.g[T0][0] = c.g[S0][0];
-        c.g[A1][0] = lw_2(c, c.g[S2][0] as u32);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A3][0] = len;
-        call_ptr(c, 0x0031_8540, 0x0031_8694)?; // ConcatCopy
-        c.g[A1][0] = c.g[SP][0];
-        c.g[A0][0] = c.g[S3][0];
-        call_ptr(c, 0x0031_7fe8, 0x0031_86a0)?; // ctor_copy
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = 2;
-        call_ptr(c, 0x0031_8260, 0x0031_86ac)?; // dtor
-        c.g[V0][0] = c.g[S3][0];
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    });
-}
 
 // ---------------------------------------------------------------------------
 // cBXString.
@@ -910,36 +799,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn c_bx_string_op_plus_c_str_str_matches() {
-        check(
-            ee::s10::f_003186d0__generated,
-            c_bx_string_op_plus_c_str_str,
-            100,
-            &|c, seed| {
-                let _ = base_4(c, seed, 0x31_86d0);
-                globals(c);
-                pool(c);
-                heap_init_4(c);
-                // A cBXString at DATA+0x2000 whose buffer has a length word at -8.
-                const BUF: u32 = DATA + 0x2100;
-                w_6(c, DATA + 0x2000, BUF);
-                w_6(c, BUF - 8, 4);
-                for i in 0..8u32 {
-                    c.bus.write8(BUF + i, b'x' + i as u8);
-                }
-                // The global stack temporary (a cBXString) starts out empty.
-                w_6(c, 0x004a_3e90, 0);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = if seed % 2 == 0 { sx(DATA + 0x3000) } else { 0 };
-                for i in 0..8u32 {
-                    c.bus.write8(DATA + 0x3000 + i, b'a' + i as u8);
-                }
-                c.g[A2][0] = sx(DATA + 0x2000);
-            },
-        );
-    }
-
     /// `DLHeap_InitArena(&MEM_HEAP, arena, size)` over a test arena, for the
     /// paths that allocate.
     pub(crate) fn heap(c: &mut Cpu) {
@@ -989,31 +848,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------------- equipment
 
     // ---------------------------------------------------------------- strings
-
-    #[test]
-    fn cbxstring_op_plus_str_cstr_matches() {
-        check(
-            ssx3_ee::s10::f_00318630__generated,
-            cbxstring_op_plus_str_cstr,
-            12,
-            &|c, seed| {
-                let _ = base_5(c, seed, 0x0031_8630);
-                heap(c);
-                let src_obj = DATA + 0x100;
-                let dst_obj = DATA + 0x110;
-                let da = alloc(c, 0x120);
-                let data = if da == 0 { DATA + 0x2000 } else { da + 0x10 };
-                string_block(c, data, 2, "hello");
-                w_7(c, src_obj, data);
-                w_7(c, dst_obj, 0);
-                put_str_2(c, DATA + 0x3000, " world");
-                w_7(c, GAME_GP.wrapping_add(0xda0), 0x0048_dcd4);
-                c.g[A0][0] = sx(dst_obj);
-                c.g[A1][0] = sx(src_obj);
-                c.g[A2][0] = if seed % 4 == 0 { 0 } else { sx(DATA + 0x3000) };
-            },
-        );
-    }
 
     // ---------------------------------------------------------- cBXString
 

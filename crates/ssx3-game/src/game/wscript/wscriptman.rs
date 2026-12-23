@@ -20,11 +20,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
-    0x0030_b9a0,
-    w_script_man_collect_item,
-    "WScriptMan_CollectItem",
-)];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Callees.
@@ -108,97 +104,6 @@ pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
 // ---------------------------------------------------------------------------
 // WScriptMan_CollectItem (0x000030b9a0).
 
-/// `WScriptMan_CollectItem`: collect a world script item: add it to the inventory and fire its events.
-pub fn w_script_man_collect_item(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2c0));
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[V1][0] = 0u64;
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[S2][0] = sx((c.g[A1][0] as u32) << 2);
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        'l_30b9c0: loop {
-            'b_30ba6c: {
-                'b_30ba60: {
-                    c.cycles += 3;
-                    c.g[V0][0] = c.lw(c.g[A0][0] as u32);
-                    let t = c.g[V0][0] != c.g[A2][0];
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                    if t {
-                        break 'b_30ba60;
-                    } else {
-                        c.cycles += 37;
-                        c.g[A1][0] = c.g[A3][0];
-                        call_ptr(c, 0x0030c3e0, 0x0030b9d4)?;
-                        call_ptr(c, 0x0028b180, 0x0030b9dc)?;
-                        c.g[AT][0] = 0x3f800000;
-                        c.mtc1(1, 12);
-                        c.g[A2][0] = 0u64;
-                        c.g[A0][0] = c.g[V0][0];
-                        c.g[A1][0] = 0x5;
-                        call_ptr(c, 0x0029ced8, 0x0030b9f4)?;
-                        call_ptr(c, 0x0014dc80, 0x0030b9fc)?;
-                        c.g[A0][0] = c.g[V0][0];
-                        c.g[A1][0] = 0u64;
-                        call_ptr(c, 0x0014dd58, 0x0030ba08)?;
-                        c.g[S0][0] = c.g[V0][0];
-                        call_ptr(c, 0x0014dc80, 0x0030ba10)?;
-                        c.g[A1][0] = 0xb;
-                        c.g[A0][0] = c.g[V0][0];
-                        call_ptr(c, 0x0014dd58, 0x0030ba1c)?;
-                        c.g[A0][0] = c.g[S0][0];
-                        c.g[S1][0] = c.g[V0][0];
-                        call_ptr(c, 0x00144c98, 0x0030ba28)?;
-                        c.g[S0][0] = c.g[V0][0];
-                        c.g[A0][0] = c.g[S1][0];
-                        c.g[A1][0] = c.g[S0][0];
-                        call_ptr(c, 0x00151178, 0x0030ba38)?;
-                        c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                        c.g[A2][0] = c.g[V0][0];
-                        c.g[A1][0] = c.g[S0][0];
-                        c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
-                        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc));
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x28));
-                        call_ptr(c, 0x0010f338, 0x0030ba58)?;
-                        let t = true;
-                        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                        if t {
-                            break 'b_30ba6c;
-                        } else {
-                            break 'b_30ba60;
-                        }
-                    }
-                }
-                c.cycles += 2;
-                let t = (c.g[V1][0] as i64) <= 0;
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x10c));
-                if t {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0030b9c0);
-                    }
-                    continue 'l_30b9c0;
-                } else {
-                    c.cycles += 1;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    break 'b_30ba6c;
-                }
-            }
-            c.cycles += 5;
-            c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-            let t = c.g[RA][0] as u32;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-            c.pc = t;
-            return Ok(());
-        }
-    });
-}
-
 // ---------------------------------------------------------------------------
 // WScriptMan_CallFunc (0x309c88, wscriptman.cpp)
 
@@ -218,57 +123,6 @@ pub(crate) const WSM_LUNO_VM_PASS_THROUGH: u32 = 0x0022_24a8;
 pub(crate) const WSM_LUNO_VM_CALL: u32 = 0x0022_24b8;
 
 pub(crate) const WSM_LUNO_VM_REGISTER_DTOR: u32 = 0x0022_5b90;
-
-/// `void WScriptMan_CallFunc(WScriptMan* self, ScriptHandle* handle)`
-/// (0x309c88): looks up the scripted function `handle` names in the world's
-/// script cache, wraps it in a Luno value and calls it on the section's
-/// script table with an empty result value, which is destroyed afterwards.
-pub fn wscript_man_call_func(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 37;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        frame.save(c, S1, 0x50);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x40);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0x30);
-        // func = World_GetSectionScriptFunc(self->world, handle)
-        c.g[A0][0] = Addr(r32(c, S0).wrapping_add(WSM_WORLD)).lw(c);
-        call_ptr(c, WSM_WORLD_GET_SECTION_SCRIPT_FUNC, 0x0030_9cac)?;
-        // arg = {func, 0} at sp
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = c.g[V0][0];
-        c.g[A2][0] = 0;
-        call_ptr(c, WSM_LUNO_VM_REGISTER_SET_RAW, 0x0030_9cbc)?;
-        let section = Addr(r32(c, S1)).lbu(c);
-        c.g[V0][0] = section;
-        c.g[S2][0] = sx(sp(c).wrapping_add(0x20));
-        Addr(sp(c).wrapping_add(0x18)).sw(c, 0);
-        c.g[A0][0] = c.g[S2][0];
-        Addr(sp(c).wrapping_add(0x10)).sw(c, 0);
-        c.g[V0][0] = sx((section as u32) << 2);
-        c.g[S0][0] = sx(r32(c, S0).wrapping_add(c.g[V0][0] as u32));
-        c.g[S1][0] = Addr(r32(c, S0).wrapping_add(WSM_SECTION_TABLES)).lw(c);
-        call_ptr(c, WSM_LUNO_VM_PASS_THROUGH, 0x0030_9ce0)?;
-        // LunoVM_Call(&call, &arg, table, &result)
-        c.g[S0][0] = sx(sp(c).wrapping_add(0x10));
-        c.g[A0][0] = c.g[S2][0];
-        c.g[A3][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[SP][0];
-        call_ptr(c, WSM_LUNO_VM_CALL, 0x0030_9cf8)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 2;
-        call_ptr(c, WSM_LUNO_VM_REGISTER_DTOR, 0x0030_9d04)?;
-        frame.restore(c, S0, 0x60);
-        frame.restore(c, S1, 0x50);
-        frame.restore(c, S2, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // WScriptMan_FocusLeave (0x30a460, wscriptman.cpp)
@@ -302,113 +156,6 @@ pub(crate) mod wsm_save {}
 // ---------------------------------------------------------------------------
 // WScriptMan_MissionCommand
 // ---------------------------------------------------------------------------
-
-/// The lookup at the top of each `WScriptMan_ProcessCommand` case:
-/// `obj = FindById(self + list, id)`, except that `id == -1` keeps the current
-/// process (`A1`).
-pub(crate) fn oc557_command_lookup(c: &mut Cpu, list: u32, ret_addr: u32) -> Flow {
-    c.cycles += 4;
-    c.g[V0][0] = u64::MAX;
-    if c.g[V1][0] != c.g[V0][0] {
-        c.cycles += 4;
-        c.g[A1][0] = c.g[V1][0];
-        c.g[A0][0] = sx(r32(c, S0).wrapping_add(list));
-        call_ptr(c, 0x0030_b320, ret_addr)?;
-        c.g[A1][0] = c.g[V0][0];
-    }
-    Ok(())
-}
-
-/// `void WScriptMan_ProcessCommand(WScriptMan* self, u32 id, int kind)`
-/// (0x30a728): kind 1 starts an idle process, 0 stops an active one, 2 ends
-/// its task (`NextTask`), 18 terminates it. `id == -1` acts on the current
-/// process.
-pub fn wscript_man_process_command(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        c.g[V1][0] = c.g[A1][0];
-        frame.save(c, S0, 0x10);
-        c.g[V0][0] = 1;
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let kind = c.g[A2][0];
-        c.g[A1][0] = Addr(r32(c, S0).wrapping_add(0x2a4)).lw(c);
-        if kind == 1 {
-            // Start: the idle list, then WScriptMan_StartProcess.
-            oc557_command_lookup(c, 0x2b4, 0x0030_a798)?;
-            c.cycles += 2;
-            if c.g[A1][0] == 0 {
-                frame.restore(c, S0, 0x10);
-            } else {
-                c.cycles += 4;
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x0030_9750, 0x0030_a7ac)?;
-                frame.restore(c, S0, 0x10);
-            }
-        } else {
-            c.cycles += 3;
-            if (kind as i64) < 2 {
-                c.g[V0][0] = 1;
-                c.cycles += 2;
-                if kind == 0 {
-                    // Stop: the active list, then WScriptMan_StopProcess.
-                    oc557_command_lookup(c, 0x2b8, 0x0030_a7d0)?;
-                    c.cycles += 2;
-                    if c.g[A1][0] == 0 {
-                        frame.restore(c, S0, 0x10);
-                    } else {
-                        c.cycles += 4;
-                        c.g[A0][0] = c.g[S0][0];
-                        call_ptr(c, 0x0030_9798, 0x0030_a7e4)?;
-                        frame.restore(c, S0, 0x10);
-                    }
-                } else {
-                    c.cycles += 2;
-                    frame.restore(c, S0, 0x10);
-                }
-            } else {
-                c.g[V0][0] = 2;
-                c.cycles += 2;
-                let two = kind == 2;
-                c.g[V0][0] = 0x12;
-                if two {
-                    // End task: the active list, then WScriptProcess_NextTask.
-                    oc557_command_lookup(c, 0x2b8, 0x0030_a808)?;
-                    c.cycles += 2;
-                    frame.restore(c, S0, 0x10);
-                    if c.g[A1][0] != 0 {
-                        c.cycles += 4;
-                        c.g[A0][0] = c.g[A1][0];
-                        call_ptr(c, 0x0030_7e10, 0x0030_a81c)?;
-                        frame.restore(c, S0, 0x10);
-                    }
-                } else {
-                    c.cycles += 2;
-                    if kind == 0x12 {
-                        // Terminate: the active list, then WScriptProcess_Terminate.
-                        oc557_command_lookup(c, 0x2b8, 0x0030_a840)?;
-                        c.cycles += 2;
-                        frame.restore(c, S0, 0x10);
-                        if c.g[A1][0] != 0 {
-                            c.cycles += 3;
-                            c.g[A0][0] = c.g[A1][0];
-                            call_ptr(c, 0x0030_7d78, 0x0030_a854)?;
-                            frame.restore(c, S0, 0x10);
-                        }
-                    } else {
-                        c.cycles += 2;
-                        frame.restore(c, S0, 0x10);
-                    }
-                }
-            }
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -529,27 +276,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------ WScript manager
-
-    #[test]
-    fn w_script_man_collect_item_matches() {
-        diff(
-            ee::s10::f_0030b9a0__generated,
-            w_script_man_collect_item,
-            30,
-            &|c, seed| {
-                let mut r = fe_base(c, seed, 0x30_b9a0);
-                let item = (seed % 4) as u32;
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = (seed % 3) as u64;
-                c.g[A2][0] = item as u64;
-                c.g[A3][0] = sx(DATA + 0x2000);
-                w(c, DATA + 0x2c0, if seed % 2 == 0 { item } else { item ^ 1 });
-                for i in 0..4 {
-                    w(c, DATA + 0x2c0 + 0x10c * i, r.next_u32());
-                }
-            },
-        );
-    }
 
     use crate::difftest::fakes::{self};
 
