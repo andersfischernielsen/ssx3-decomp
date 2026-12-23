@@ -388,9 +388,10 @@ pub struct RegionBounds {
 
 /// The owned-result core of `cWorldSound::CalcInstAudioBoundingBox` (0x002b6cf8): merge the
 /// local boxes of the entry's volume records (stride by type) into the initial corners from the
-/// GP constants, then add the instance's world translation to both corners. A volume of an
-/// unknown type is not a valid record: the machine halts with a message (the old body merged
-/// the stale stack record there) and the record is skipped.
+/// GP constants, then add the instance's world translation to both corners. For a volume of an
+/// unknown type `CalcAudioVolumeBox` writes nothing, so the old body merges its stack record
+/// again: the box of the volume before it. The core does the same; with no volume before it
+/// (stack bytes nobody wrote) it merges nothing.
 pub fn region_bounds_value(c: &mut Cpu, entry: u32) -> RegionBounds {
     let data = rd32(c, entry.wrapping_add(IA_AUDIO_DATA));
     let num_coll = rd32(c, data.wrapping_add(AUDIO_DATA_COLLISIONS));
@@ -404,25 +405,22 @@ pub fn region_bounds_value(c: &mut Cpu, entry: u32) -> RegionBounds {
     let mut hi = [init_hi; 3];
     if (num_vol as i64) > 0 {
         let mut index: i64 = 0;
+        let mut last: Option<([FpuF32; 3], [FpuF32; 3])> = None;
         loop {
-            match calc_audio_volume_box_value(c, cursor) {
-                Some((min, max)) => {
-                    for i in 0..3 {
-                        if min[i].lt(lo[i]) {
-                            lo[i] = min[i];
-                        }
-                    }
-                    for i in 0..3 {
-                        if hi[i].lt(max[i]) {
-                            hi[i] = max[i];
-                        }
+            if let Some(b) = calc_audio_volume_box_value(c, cursor) {
+                last = Some(b);
+            }
+            if let Some((min, max)) = last {
+                for i in 0..3 {
+                    if min[i].lt(lo[i]) {
+                        lo[i] = min[i];
                     }
                 }
-                None => (c.hooks.fatal)(
-                    c,
-                    0x002b_6cf8,
-                    "cWorldSound_ComputeRegionBounds: volume record of an unknown type",
-                ),
+                for i in 0..3 {
+                    if hi[i].lt(max[i]) {
+                        hi[i] = max[i];
+                    }
+                }
             }
             let typ = c.lw(cursor) as i64;
             cursor = match typ {
@@ -436,6 +434,9 @@ pub fn region_bounds_value(c: &mut Cpu, entry: u32) -> RegionBounds {
             index = sx((index as u32).wrapping_add(1)) as i64;
             if index >= (num_now as i64) {
                 break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x002b_6db0);
             }
         }
     }
@@ -1520,7 +1521,8 @@ mod tests {
 
     // --- cWorldSound_ComputeRegionBounds. -----------------------------------------------------
     // Branches: no volumes / negative volume count; volume types 0, 1 (degenerate and generic
-    // axis), 2, 3 (an unknown type halts the typed body, so the fixtures have none); min/max
+    // axis), 2, 3, and an unknown type after a known one (the box before it merges again; an
+    // unknown first volume merges stack bytes nobody wrote, so the fixtures have none); min/max
     // updates both taken and not; GP initial corners constant and very large; translation
     // application. The old body's `CalcAudioVolumeBox` calls run real code (folded). 160 seeds.
 
@@ -1570,7 +1572,11 @@ mod tests {
                 };
                 let types = [0u32, 1, 2, 3, 0];
                 for i in 0..n {
-                    let typ = types[((seed as usize) + i as usize * 2) % 5];
+                    let typ = if seed % 7 == 3 && i >= 1 {
+                        4
+                    } else {
+                        types[((seed as usize) + i as usize * 2) % 5]
+                    };
                     c.bus.write32(cur, typ);
                     let words = match typ {
                         0 => 7,
