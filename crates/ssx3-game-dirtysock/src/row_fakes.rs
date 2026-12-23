@@ -35,7 +35,7 @@ const TEXT_SIZE: u32 = 0x1200;
 const STACK: Range<u32> = difftest::SP - 0x4000..difftest::SP;
 const HEAP: Range<u32> = difftest::SP - 0x1_0000..difftest::SP - 0x4000;
 
-const MAX_CALLS: usize = 200;
+const MAX_CALLS: usize = 6000;
 const UNWOUND_PC: u32 = 0xdead_0000;
 
 /// Memory that a callee reads.
@@ -49,6 +49,10 @@ pub(crate) enum Look {
     TextAt(usize, u32),
     /// The text in this argument, which the two sides keep at different addresses.
     MovedText(usize),
+    /// The word at this offset from `sp`, where the callee's stack arguments are.
+    Stack(u32),
+    /// Nothing: this callee always answers, so `v0` before it is not compared.
+    Answers,
     /// Nothing: the caller drops the answer of this callee, so `v0` before it is not compared.
     Dropped,
 }
@@ -66,6 +70,7 @@ pub(crate) struct Call {
 }
 
 type Effect = Box<dyn Fn(&mut Cpu, u32)>;
+type Reply = fn(&mut Cpu) -> u64;
 
 /// The script of one run: what the fakes answer and do, and what they saw.
 #[derive(Default)]
@@ -74,6 +79,7 @@ pub(crate) struct Script {
     answers: BTreeMap<(u32, u32), u64>,
     always: BTreeMap<u32, u64>,
     effects: BTreeMap<u32, Effect>,
+    replies: BTreeMap<u32, Reply>,
     keep_v0: bool,
     unwind_at: Option<usize>,
     times: BTreeMap<u32, u32>,
@@ -96,6 +102,11 @@ impl Script {
     /// `target` answers `v0` on every call.
     pub(crate) fn always(&mut self, target: u32, v0: u64) {
         self.always.insert(target, v0);
+    }
+
+    /// `target` answers what `reply` makes of its arguments.
+    pub(crate) fn reply(&mut self, target: u32, reply: Reply) {
+        self.replies.insert(target, reply);
     }
 
     /// `target` also runs `effect`, which gets how often it was called before.
@@ -186,7 +197,11 @@ pub(crate) fn answer(c: &mut Cpu, target: u32, lanes: usize, looks: &[Look]) {
     let mut lent = Vec::new();
     for &look in looks {
         lent.push(match look {
-            Dropped => continue,
+            Dropped | Answers => continue,
+            Stack(offset) => {
+                let at = c.g[SP][0] as u32 + offset;
+                c.bus.read32(at).to_le_bytes().to_vec()
+            }
             Text(i) if words[i] == 0 => Vec::new(),
             Text(i) => text_at(c, words[i] as u32),
             MovedText(i) => text_at(c, std::mem::take(&mut words[i]) as u32),
@@ -201,7 +216,7 @@ pub(crate) fn answer(c: &mut Cpu, target: u32, lanes: usize, looks: &[Look]) {
         });
     }
     let pointer = suite().virtuals.iter().any(|(at, ..)| *at == target);
-    let dropped = looks.iter().any(|look| matches!(look, Dropped));
+    let dropped = looks.iter().any(|look| matches!(look, Dropped | Answers));
     let answers = dropped || suite().always_answer && !pointer;
     let v0 = if answers { 0 } else { c.g[V0][0] };
     let (n, time, effect) = with_script(|s| {
@@ -221,6 +236,10 @@ pub(crate) fn answer(c: &mut Cpu, target: u32, lanes: usize, looks: &[Look]) {
     if let Some(effect) = effect {
         effect(c, time);
         with_script(|s| s.effects.insert(target, effect));
+    }
+    if let Some(reply) = with_script(|s| s.replies.get(&target).copied()) {
+        let v0 = reply(c);
+        with_script(|s| s.always.insert(target, v0));
     }
     let unwinds = with_script(|s| s.unwind_at) == Some(n);
     if unwinds {
@@ -524,6 +543,12 @@ fn unwinds(seeds: u32) {
 
 /// Runs `row` in every way the module documentation lists.
 pub(crate) fn check(suite: &'static Suite, row: Row) {
+    check_answers(suite, row);
+    unwinds(row.seeds);
+}
+
+/// [`check`] without unwinding calls, for a function that makes thousands of them.
+pub(crate) fn check_answers(suite: &'static Suite, row: Row) {
     SUITE.set(Some(suite));
     ROW.set(Some(row));
     EXITS.with(|e| e.borrow_mut().clear());
@@ -543,7 +568,6 @@ pub(crate) fn check(suite: &'static Suite, row: Row) {
         events: true,
         unwind_at: None,
     });
-    unwinds(row.seeds);
 }
 
 /// Runs the installed form of `row` alone, for inputs on which it differs from the original.

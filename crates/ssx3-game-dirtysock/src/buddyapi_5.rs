@@ -371,15 +371,28 @@ pub fn dirty_rpc_is_started(c: &mut Cpu) -> u64 {
 /// at `buf` through its uncached alias; return its sequence word (and store the length) or -1
 /// (no record/bad length), -2 (bad link) or -3 (sequence mismatch).
 pub fn net_game_link_check_recv_buf(c: &mut Cpu, buf: u64, len_ptr: u64) -> u64 {
+    match received(c, buf) {
+        Ok((seq, len)) => {
+            if len_ptr != 0 {
+                c.sw(len_ptr as u32, len);
+            }
+            seq
+        }
+        Err(code) => code,
+    }
+}
+
+/// The sequence number and the length of the receive record at `buf`, or why there is none.
+pub(crate) fn received(c: &mut Cpu, buf: u64) -> Result<(u64, u64), u64> {
     let mask = 0x0fff_ffffu64;
     let alias = ((buf & mask) | 0x2000_0000) as u32;
     let next_ptr = c.lw(alias);
     if next_ptr == 0 {
-        return u64::MAX;
+        return Err(u64::MAX);
     }
     let len = c.lw(alias.wrapping_add(0xc));
     if (len as i64) < 0 || (0x8000i64) < (len as i64) {
-        return u64::MAX;
+        return Err(u64::MAX);
     }
     let rounded = sx((len as u32).wrapping_add(0xf));
     let v1 = sx((rounded as u32) & 0x7fff_fff0);
@@ -388,20 +401,17 @@ pub fn net_game_link_check_recv_buf(c: &mut Cpu, buf: u64, len_ptr: u64) -> u64 
     let misplaced = next_alias != expected;
     let seq = c.lw(alias.wrapping_add(8));
     if misplaced {
-        return (-2i64) as u64;
+        return Err((-2i64) as u64);
     }
     let back = (((c.lw(next_alias as u32) as u32) & 0x0fff_ffff) | 0x2000_0000) as u64;
     if back != alias as u64 {
-        return (-2i64) as u64;
+        return Err((-2i64) as u64);
     }
     let next_seq = c.lw((next_alias as u32).wrapping_add(8));
     if seq != next_seq {
-        return (-3i64) as u64;
+        return Err((-3i64) as u64);
     }
-    if len_ptr != 0 {
-        c.sw(len_ptr as u32, len);
-    }
-    seq
+    Ok((seq, len))
 }
 
 // --- ProtoAries socket helpers. ----------------------------------------------------------------
