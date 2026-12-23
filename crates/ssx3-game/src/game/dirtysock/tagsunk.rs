@@ -18,12 +18,6 @@ use crate::events::back_edge_unwinds;
 use crate::events::deliver_event_here;
 use crate::events::event_due;
 
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::at as at_2;
-
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw_at as lw_at_5;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::open;
-pub(crate) use crate::game::camera::trigger::cameratriggerfactory::spv;
-
 pub(crate) use crate::game::fe::feasyncfile::gp_7 as gp_11;
 
 pub(crate) use crate::game::fe::feasyncfile::gpa;
@@ -80,39 +74,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "LobbyMan_ParseNameSuggestions",
     ),
     (0x0025_bf18, lobbyman_edit_account, "LobbyMan_EditAccount"),
-    (
-        0x0025_cfe0,
-        lobbyman_query_own_stats,
-        "LobbyMan_QueryOwnStats",
-    ),
-    (0x0025_d770, lobby_man_peek_room, "LobbyMan_PeekRoom"),
-    (0x0025_dac0, lobby_man_create_room, "LobbyMan_CreateRoom"),
-    (0x0025_e0c8, lobby_man_request_news, "LobbyMan_RequestNews"),
-    (
-        0x0025_ee20,
-        lobby_man_start_quick_play,
-        "LobbyMan_StartQuickPlay",
-    ),
-    (
-        0x0025_f388,
-        lobby_man_get_rank_list_entry,
-        "LobbyMan_GetRankListEntry",
-    ),
-    (
-        0x0025_fa48,
-        lobby_man_chal_request_host,
-        "LobbyMan_ChalRequestHost",
-    ),
-    (
-        0x0025_fad0,
-        lobby_man_chal_request_join,
-        "LobbyMan_ChalRequestJoin",
-    ),
-    (
-        0x0025_fb80,
-        lobby_man_send_private_message,
-        "LobbyMan_SendPrivateMessage",
-    ),
     (
         0x0026_3128,
         buddy_man_has_challenger,
@@ -183,22 +144,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         lobby_man_post_chat_event,
         "LobbyMan_PostChatEvent",
     ),
-    (
-        0x0025_b9c8,
-        lobby_man_create_account,
-        "LobbyMan_CreateAccount",
-    ),
-    (
-        0x0025_c1e0,
-        lobby_man_send_lost_by_email,
-        "LobbyMan_SendLostByEmail",
-    ),
-    (
-        0x0025_c3f8,
-        lobby_man_send_lost_by_name,
-        "LobbyMan_SendLostByName",
-    ),
-    (0x0025_c610, lobby_man_login, "LobbyMan_Login"),
     (
         0x0025_c8a8,
         lobby_man_on_login_reply,
@@ -328,8 +273,6 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::bx::bxstringctor::callee::EA_MEM_ALLOC_NAMED;
 
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::LOBBY_API_SEND;
-    pub(crate) use crate::game::camera::trigger::cameratriggerfactory::callee::LOBBY_GET_ROOM_NAME;
     pub(crate) use crate::game::fe::feasyncfile::callee::ATOI;
 
     pub(crate) use crate::game::fe::feasyncfile::callee::C_COMM_SYSTEM_CHANNEL_SEND;
@@ -932,12 +875,6 @@ pub(crate) mod callee {
         f: ee::s06::LobbyMan_CreateLists,
     };
 
-    /// Connection-flags getter (0x266f38).
-    pub const C_VOIP_MAN_GET_SHARED_STATUS: Callee = Callee {
-        addr: 0x0026_6f38,
-        f: ee::s07::f_00266f38,
-    };
-
     /// Lobby-list allocator by index (0x3e85b0).
     pub const LOBBY_API_CREATE_LIST: Callee = Callee {
         addr: 0x003e_85b0,
@@ -1485,42 +1422,6 @@ pub fn lobby_man_send_chat(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Net / lobby / UI.
 
-/// `void LobbyMan_QueryOwnStats(LobbyMan* self)` (0x25cfe0): format the
-/// player's stats into a tag string and queue request 0x1b.
-pub fn lobbyman_query_own_stats(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 25;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x220));
-        c.g[A2][0] = 0x004a_0000;
-        c.sq(S0, p_m2(c.g[SP][0] as u32, 0x210));
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3108));
-        c.sd(p_m2(c.g[SP][0] as u32, 0x200), c.g[RA][0]);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = 0x200;
-        c.g[A3][0] = Addr(p_m2(c.g[S0][0] as u32, 0x80)).lw(c);
-        c.g[RA][0] = sx(0x0025_d00c);
-        c.sb(c.g[SP][0] as u32, 0);
-        call_ptr(c, 0x003e_c180, 0x0025_d00c)?;
-        c.g[T0][0] = 0x0027_0000;
-        c.g[A2][0] = 0x6f6e_0000;
-        c.g[AT][0] = 0x41a0_0000;
-        c.mtc1(AT, 12);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_sub(0x7340));
-        c.g[A1][0] = 0x1b;
-        c.g[A2][0] = c.g[A2][0] | 0x6c6e;
-        c.g[A3][0] = c.g[SP][0];
-        call_ptr(c, 0x0025_b608, 0x0025_d034)?;
-        c.lq(S0, p_m2(c.g[SP][0] as u32, 0x210));
-        c.g[RA][0] = c.ld(p_m2(c.g[SP][0] as u32, 0x200));
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x220));
-        c.pc = ra;
-        Ok(())
-    })
-}
-
 /// `cSharedLoginMan_McMkdir(self, name, code)` 0x266170: fill the memory-card
 /// error record, copy the name into a local buffer and ask the MC layer to
 /// create the directory; record the pending request kind.
@@ -1598,47 +1499,6 @@ pub fn c_shared_login_man_mc_delete_file(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Net and buddy manager.
 
-/// `cSetupMan` quit-event hook helpers.
-
-/// `LobbyMan_RequestNews(self, value)` (0x25e0c8): when the lobby manager is
-/// connected, format the tag-encoded "news" request and send it.
-pub fn lobby_man_request_news(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x120);
-        frame.save(c, S0, 0x110);
-        frame.save_ra(c, 0x100);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[V0][0] = Addr(c.g[S0][0] as u32).lw(c);
-        let idle = c.g[V0][0] == 0;
-        c.g[A2][0] = 0x4a0000;
-        if !idle {
-            c.cycles += 16;
-            c.g[A3][0] = c.g[A1][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x2f58));
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = 0x100;
-            Addr(c.g[SP][0] as u32).sb(c, 0);
-            call_ptr(c, 0x003e_be40, 0x0025_e0fc)?;
-            c.g[T0][0] = 0x270000;
-            c.g[A2][0] = 0x6e650000;
-            c.g[AT][0] = 0x41a00000;
-            c.mtc1(AT, 12);
-            c.g[A0][0] = c.g[S0][0];
-            c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_sub(0x7228));
-            c.g[A1][0] = 0xe;
-            c.g[A2][0] = c.g[A2][0] | 0x7773;
-            c.g[A3][0] = c.g[SP][0];
-            call_ptr(c, 0x0025_b608, 0x0025_e124)?;
-        }
-        c.cycles += 4;
-        frame.restore(c, S0, 0x110);
-        frame.restore_ra(c, 0x100);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `int cSharedLoginMan_McOpen(cSharedLoginMan* m, void* a, char* buf,
 /// int slot)` (0x002660c8): format the slot's name into a stack buffer, then
 /// ask the memory card manager to open it; returns 4.
@@ -1680,134 +1540,8 @@ pub fn c_shared_login_man_mc_open(c: &mut Cpu) {
     })
 }
 
-/// `void LobbyMan_ChalRequestJoin(LobbyMan* self, const char* name)`
-/// (0x25fad0): build the challenge tag record and send a join request.
-pub fn lobby_man_chal_request_join(c: &mut Cpu) {
-    guest(c, |c| {
-        lobby_chal_request(
-            c,
-            0x004a_3250,
-            0x18,
-            [0x0025_fafc, 0x0025_fb18, 0x0025_fb48],
-        )
-    });
-}
-
-/// `void LobbyMan_ChalRequestHost(LobbyMan* self, const char* name)`
-/// (0x25fa48): build the challenge tag record and send a host request.
-pub fn lobby_man_chal_request_host(c: &mut Cpu) {
-    guest(c, |c| {
-        lobby_chal_request(
-            c,
-            0x004a_3240,
-            0x15,
-            [0x0025_fa74, 0x0025_fa90, 0x0025_fac0],
-        )
-    });
-}
-
-/// Shared body of the two challenge requests: a 0x100-byte tag buffer with
-/// the name and the "chal" field, then `LobbyMan_SendRequest(self, kind,
-/// 0x6368616c, buf, 20.0f)`.
-pub(crate) fn lobby_chal_request(c: &mut Cpu, tag: u32, kind: u64, rets: [u32; 3]) -> Flow {
-    c.cycles += 34;
-    let frame = Frame::open(c, 0x120);
-    c.g[A3][0] = c.g[A1][0];
-    frame.save(c, S0, 0x110);
-    c.g[A2][0] = 0x4a_0000;
-    c.g[S0][0] = c.g[A0][0];
-    frame.save_ra(c, 0x100);
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A2][0] = sx(0x004a_3108);
-    c.sb(r32(c, SP), 0);
-    c.g[RA][0] = sx(rets[0]);
-    c.g[A1][0] = 0x100;
-    call_ptr(c, 0x003e_c180, rets[0])?;
-    c.g[A2][0] = 0x4a_0000;
-    c.g[A3][0] = 0x4a_0000;
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A2][0] = sx(0x004a_2f68);
-    c.g[A3][0] = sx(tag);
-    c.g[RA][0] = sx(rets[1]);
-    c.g[A1][0] = 0x100;
-    call_ptr(c, 0x003e_c180, rets[1])?;
-    c.g[V1][0] = 0x1;
-    c.g[T0][0] = 0x27_0000;
-    c.g[A2][0] = 0x6368_0000;
-    c.g[AT][0] = 0x41a0_0000;
-    c.mtc1(1, 12);
-    Addr(r32(c, S0)).sw(c, c.g[V1][0]);
-    c.g[A0][0] = c.g[S0][0];
-    c.g[T0][0] = sx(0x0026_8ea0);
-    c.g[A1][0] = kind;
-    c.g[A2][0] = c.g[A2][0] | 0x616c;
-    c.g[RA][0] = sx(rets[2]);
-    c.g[A3][0] = c.g[SP][0];
-    callee::LOBBY_MAN_SEND_REQUEST.call(c, rets[2])?;
-    frame.restore(c, S0, 0x110);
-    frame.restore_ra(c, 0x100);
-    frame.close(c);
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Buddy manager.
-
-/// `void LobbyMan_PeekRoom(LobbyMan* self, int room)` (0x25d770): build the
-/// room name and send the "peek" lobby request.
-pub fn lobby_man_peek_room(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        open(c, 0x130);
-        let sp0 = spv(c);
-        c.sq(16, at_2(sp0, 0x120));
-        c.sq(17, at_2(sp0, 0x110));
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(at_2(sp0, 0x100), c.g[RA][0]);
-        let this = c.g[S0][0];
-        c.g[V0][0] = lw_at_5(c, this, 0);
-        c.g[V1][0] = 0x4a0000;
-        let nolist = c.g[V0][0] == 0;
-        if !nolist {
-            // The two name sources: the room name (or the empty name).
-            c.cycles += 4;
-            c.sb(sp0, 0);
-            c.g[V0][0] = u64::MAX;
-            let unnamed = c.g[A1][0] == c.g[V0][0];
-            c.g[S1][0] = sx(at_2(c.g[V1][0] as u32, 0x2f58));
-            if !unnamed {
-                c.cycles += 4;
-                callee::LOBBY_GET_ROOM_NAME.call(c, 0x0025_d7a8)?;
-                c.g[A2][0] = c.g[S1][0];
-            } else {
-                c.cycles += 3;
-                c.g[V0][0] = 0x4a0000;
-                c.g[V0][0] = sx(at_2(c.g[V0][0] as u32, 0x2f40));
-                c.g[A2][0] = c.g[S1][0];
-            }
-            c.cycles += 11;
-            c.g[A3][0] = c.g[V0][0];
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = 0x100;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_d7cc)?;
-            c.g[A1][0] = 0x70650000;
-            c.g[A0][0] = lw_at_5(c, this, 0x54);
-            c.g[A1][0] = c.g[A1][0] | 0x656b;
-            c.g[A2][0] = c.g[SP][0];
-            c.g[A3][0] = 0;
-            c.g[T0][0] = 0;
-            call_ptr(c, callee::LOBBY_API_SEND, 0x0025_d7e8)?;
-        }
-        c.cycles += 5;
-        c.lq(16, at_2(sp0, 0x120));
-        c.lq(17, at_2(sp0, 0x110));
-        c.g[RA][0] = c.ld(at_2(sp0, 0x100));
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(at_2(sp0, 0x130));
-        c.pc = ra;
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Network lock message.
@@ -1875,119 +1609,6 @@ pub fn buddy_man_is_same_product_at(c: &mut Cpu) {
     })
 }
 
-/// `void LobbyMan_SendPrivateMessage(Lobby*, char* to, char* message)`
-/// (0x25fb80): build a 0x100-byte request tag from `to` (field 0x4a3258) and
-/// `message` (field 0x4a3010) with the 0x40004000 flags, then send the request
-/// (`0x6d657367`) to the lobby name at_3 `lobby+0x54`.
-pub fn lobby_man_send_private_message(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 39;
-        let frame = Frame::open(c, 0x130);
-        c.g[A3][0] = c.g[A1][0];
-        frame.save(c, S0, 0x120);
-        c.g[A1][0] = 0x100;
-        frame.save(c, S1, 0x110);
-        c.g[S0][0] = c.g[A2][0];
-        c.g[S1][0] = c.g[A0][0];
-        c.g[A2][0] = 0x004a_0000;
-        frame.save_ra(c, 0x100);
-        c.g[A0][0] = c.g[SP][0];
-        Addr(c.g[SP][0] as u32).sb(c, 0);
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3258));
-        call_ptr(c, 0x003e_c180, 0x0025_fbb4)?; // TagFieldSetString
-        c.g[A2][0] = 0x004a_0000;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A3][0] = c.g[S0][0];
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3010));
-        c.g[A1][0] = 0x100;
-        call_ptr(c, 0x003e_c180, 0x0025_fbcc)?;
-        c.g[A2][0] = 0x004a_0000;
-        c.g[A3][0] = 0x4000_4000;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3260));
-        c.g[A1][0] = 0x100;
-        call_ptr(c, 0x003e_bf28, 0x0025_fbe8)?; // TagFieldSetFlags
-        c.g[A0][0] = lw(c, p_m2(c.g[S1][0] as u32, 0x54));
-        c.g[A3][0] = 0x0027_0000;
-        c.g[A1][0] = 0x6d65_0000;
-        c.g[T0][0] = c.g[S1][0];
-        c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_sub(0x7138));
-        c.g[A1][0] |= 0x7367;
-        c.g[A2][0] = c.g[SP][0];
-        call_ptr(c, 0x003e_8b10, 0x0025_fc08)?; // LobbyApi_Send
-        frame.restore(c, S0, 0x120);
-        frame.restore(c, S1, 0x110);
-        frame.restore_ra(c, 0x100);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void* LobbyMan_GetRankListEntry(self, outIndex, outSlot, outField)`
-/// (0x25f388): resolve the current rank-list handle to its tag structure and
-/// hand back its two fields.
-pub fn lobby_man_get_rank_list_entry(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 11;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S1, 0x40);
-        frame.save(c, S2, 0x30);
-        c.g[S1][0] = c.g[A0][0];
-        frame.save(c, S3, 0x20);
-        c.g[S2][0] = c.g[A2][0];
-        frame.save(c, S0, 0x50);
-        frame.save_ra(c, 0x10);
-        c.g[V0][0] = Addr(r32(c, S1)).lw(c);
-        let active = c.g[V0][0] != 0;
-        c.g[S3][0] = c.g[A3][0];
-        let entry: u64;
-        if !active {
-            c.cycles += 2;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 8;
-            c.g[V0][0] = Addr(p_m2(r32(c, S1), 0xf8)).lw(c);
-            c.g[V0][0] = sx(r32(c, V0) << 2);
-            c.g[V0][0] = sx(p_m2(r32(c, S1), r32(c, V0)));
-            c.g[A0][0] = Addr(p_m2(r32(c, V0), 0x1ec)).lw(c);
-            call_ptr(c, 0x003e_e560, 0x0025f3d0)?;
-            c.g[S0][0] = c.g[V0][0];
-            let missing = c.g[S0][0] == 0;
-            c.g[A3][0] = sx(0x004a_0000);
-            entry = c.g[S0][0];
-            if !missing {
-                c.cycles += 10;
-                c.g[A0][0] = sx(p_m2(r32(c, S0), 0x28));
-                c.g[A3][0] = sx(0x004a_2f30);
-                c.g[A1][0] = c.g[SP][0];
-                c.g[A2][0] = 8;
-                call_ptr(c, 0x003e_d678, 0x0025f3f0)?;
-                c.g[V1][0] = Addr(p_m2(r32(c, SP), 4)).lw(c);
-                Addr(r32(c, S3)).sw(c, c.g[V1][0]);
-                c.g[V0][0] = Addr(p_m2(r32(c, S1), 0xf8)).lw(c);
-                let slot = c.g[V0][0] != 0;
-                c.g[V0][0] = Addr(r32(c, SP)).lw(c);
-                if !slot {
-                    c.cycles += 1;
-                    c.g[V0][0] = Addr(r32(c, S0)).lw(c);
-                }
-                c.cycles += 1;
-                Addr(r32(c, S2)).sw(c, c.g[V0][0]);
-            }
-            c.cycles += 1;
-            c.g[V0][0] = entry;
-        }
-        c.cycles += 7;
-        frame.restore(c, S0, 0x50);
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S2, 0x30);
-        frame.restore(c, S3, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Lobby manager: create the peer table.
 
@@ -2045,69 +1666,6 @@ pub fn chat_event_clone(c: &mut Cpu) {
         c.lq(16, frame.at(c, 0x50));
         c.lq(18, frame.at(c, 0x30));
         frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `void LobbyMan_StartQuickPlay(self, request, int mode)` (0x25ee20): when
-/// the lobby manager is idle, build the quick-play request tags and send it.
-pub fn lobby_man_start_quick_play(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 9;
-        let frame = Frame::open(c, 0x130);
-        frame.save(c, S0, 0x120);
-        frame.save(c, S1, 0x110);
-        c.g[V1][0] = c.g[A2][0];
-        let this = c.g[A0][0];
-        c.g[S0][0] = this;
-        frame.save_ra(c, 0x100);
-        c.g[V0][0] = Addr(this as u32).lw(c);
-        let idle = c.g[V0][0] == 0;
-        c.g[S1][0] = c.g[A1][0];
-        let mut tail = 1;
-        if !idle {
-            c.cycles += 3;
-            c.g[V0][0] = c.g[V0][0] ^ 0x1;
-            if c.g[V0][0] != 0 {
-                tail = 0;
-            } else {
-                c.cycles += 28;
-                c.sw(p_m2(c.g[S0][0] as u32, 0xa4), c.g[V1][0]);
-                c.g[A2][0] = 0x4a0000;
-                c.g[A3][0] = 0x480000;
-                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3200));
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x8d0));
-                c.sb(c.g[SP][0] as u32, 0);
-                c.g[A1][0] = 0x100;
-                call_ptr(c, 0x003e_c180, 0x0025_ee74)?;
-                c.g[A2][0] = 0x4a0000;
-                c.g[T1][0] = 0x4a0000;
-                c.g[T0][0] = 0x14;
-                c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3208));
-                c.g[A3][0] = c.g[S1][0];
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A1][0] = 0x100;
-                c.g[T1][0] = sx((c.g[T1][0] as u32).wrapping_add(0x2f30));
-                call_ptr(c, 0x003e_c3c0, 0x0025_ee98)?;
-                c.g[T0][0] = 0x270000;
-                c.g[A2][0] = 0x71750000;
-                c.g[AT][0] = 0x41a00000;
-                c.mtc1(1, 12);
-                c.g[A0][0] = c.g[S0][0];
-                c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_sub(0x7188));
-                c.g[A1][0] = 0x12;
-                c.g[A2][0] = c.g[A2][0] | 0x696b;
-                c.g[A3][0] = c.g[SP][0];
-                call_ptr(c, 0x0025_b608, 0x0025_eec0)?;
-            }
-        }
-        c.cycles += tail;
-        frame.restore(c, S0, 0x120);
-        c.cycles += 4;
-        frame.restore(c, S1, 0x110);
-        frame.restore_ra(c, 0x100);
         frame.close(c);
         Ok(())
     })
@@ -2254,91 +1812,6 @@ pub fn buddy_man_has_challenger(c: &mut Cpu) {
                 }
             }
         }
-    })
-}
-
-// ---------------------------------------------------------------------------
-// `LobbyMan_CreateRoom` (0x0025dac0).
-//
-// `void LobbyMan_CreateRoom(LobbyMan* self, char* name, int players, int mode)`:
-// format the room name, append the optional password and send the create
-// request.
-
-pub fn lobby_man_create_room(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_25db68: {
-            c.cycles += 11;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x240));
-            c.g[V1][0] = c.g[A2][0];
-            c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x220));
-            c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x210));
-            c.g[S1][0] = c.g[A3][0];
-            c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x230));
-            c.g[S2][0] = c.g[A0][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x200), c.g[RA][0]);
-            c.g[V0][0] = c.lw(c.g[S2][0] as u32);
-            let t = c.g[V0][0] == 0u64;
-            c.g[A0][0] = c.g[A1][0];
-            if t {
-                break 'b_25db68;
-            } else {
-                'b_25db40: {
-                    c.cycles += 16;
-                    c.g[A2][0] = c.g[A0][0];
-                    c.g[S0][0] = sx((c.g[SP][0] as u32).wrapping_add(0x100));
-                    c.g[A1][0] = 0x4a0000;
-                    c.g[A3][0] = c.g[V1][0];
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3150));
-                    c.g[RA][0] = sx(0x0025db08);
-                    c.g[A0][0] = c.g[S0][0];
-                    call_ptr(c, 0x00417828, 0x0025db08)?;
-                    c.g[A2][0] = 0x4a0000;
-                    c.g[A3][0] = c.g[S0][0];
-                    c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x2f58));
-                    c.sb(c.g[SP][0] as u32, 0u64);
-                    c.g[A0][0] = c.g[SP][0];
-                    c.g[RA][0] = sx(0x0025db24);
-                    c.g[A1][0] = 0x100;
-                    call_ptr(c, 0x003ec180, 0x0025db24)?;
-                    let t = c.g[S1][0] == 0u64;
-                    c.g[A2][0] = 0x4a0000;
-                    if t {
-                        break 'b_25db40;
-                    } else {
-                        c.cycles += 5;
-                        c.g[A3][0] = c.g[S1][0];
-                        c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3040));
-                        c.g[A0][0] = c.g[SP][0];
-                        c.g[RA][0] = sx(0x0025db40);
-                        c.g[A1][0] = 0x100;
-                        call_ptr(c, 0x003ec180, 0x0025db40)?;
-                        break 'b_25db40;
-                    }
-                }
-                c.cycles += 10;
-                c.g[T0][0] = 0x270000;
-                c.g[A2][0] = 0x726f0000;
-                c.g[AT][0] = 0x41a00000;
-                c.mtc1(1, 12);
-                c.g[A0][0] = c.g[S2][0];
-                c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_sub(0x72a0));
-                c.g[A1][0] = 0x11;
-                c.g[A2][0] = c.g[A2][0] | 0x6f6d;
-                c.g[RA][0] = sx(0x0025db68);
-                c.g[A3][0] = c.g[SP][0];
-                call_ptr(c, 0x0025b608, 0x0025db68)?;
-                break 'b_25db68;
-            }
-        }
-        c.cycles += 6;
-        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x230));
-        c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x220));
-        c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x210));
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x200));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x240));
-        c.pc = t;
-        Ok(())
     })
 }
 
@@ -8765,9 +8238,6 @@ pub fn lobby_man_on_login_reply(c: &mut Cpu) {
 
 // The LobbyMan fields `LobbyMan_Update` reads and writes.
 
-/// Event-check head of the slot scan loop in `LobbyMan_Login`.
-pub(crate) const LOGIN_SLOT_SCAN_HEAD: u32 = 0x0025_c740;
-
 /// `void LobbyMan_CreateLobbyApi(LobbyMan* self)` (0x25a948): build the
 /// session tag record (PROD, VERS "PS2/Beta 1.04-Sep 17 2003", LANG and
 /// SLUS), create the lobby API on it, register its four callbacks, then
@@ -8939,522 +8409,6 @@ pub fn lobby_man_post_chat_event(c: &mut Cpu) {
         c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x30));
         c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A1][0]);
         c.sw((c.g[SP][0] as u32).wrapping_add(0x20), c.g[A1][0]);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// `void LobbyMan_CreateAccount(LobbyMan* self, AccountInfo* info)` (0x25b9c8):
-/// build the "acct" tag record (NAME, PASS, SPAM as two Y/N letters, MAIL,
-/// PMAIL when non-empty, GEND M/F, BORN as YYYYMMDD, DEFPER, ALTS, MINAGE
-/// and LANG), send it as request 4, then post a 0xca message.
-pub fn lobby_man_create_account(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x2b0);
-        'sent: {
-            c.cycles += 67;
-            c.g[V0][0] = 0x59;
-            frame.save(c, S0, 0x2a0);
-            c.g[A2][0] = 0x4e;
-            frame.save(c, S1, 0x290);
-            c.g[S0][0] = c.g[A1][0];
-            frame.save(c, S2, 0x280);
-            c.g[S1][0] = sx((c.g[SP][0] as u32).wrapping_add(0x200));
-            frame.save(c, S3, 0x270);
-            c.g[A1][0] = LOBBY_STRINGS_PAGE;
-            frame.save(c, S4, 0x260);
-            c.g[A3][0] = 0x4e;
-            frame.save_ra(c, 0x250);
-            c.g[S4][0] = c.g[A0][0];
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3030));
-            c.g[A0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x38));
-            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x3c));
-            if c.g[A0][0] != 0 {
-                c.g[A2][0] = c.g[V0][0];
-            }
-            if c.g[V1][0] != 0 {
-                c.g[A3][0] = c.g[V0][0];
-            }
-            c.g[A0][0] = c.g[S1][0];
-            callee::SPRINTF_6.call(c, 0x0025_ba1c)?;
-            c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x34));
-            c.g[S3][0] = sx((c.g[SP][0] as u32).wrapping_add(0x210));
-            c.g[V0][0] = 0x4d;
-            c.g[A1][0] = LOBBY_STRINGS_PAGE;
-            c.g[A2][0] = 0x46;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x3038));
-            if c.g[V1][0] == 0 {
-                c.g[A2][0] = c.g[V0][0];
-            }
-            c.g[A0][0] = c.g[S3][0];
-            callee::SPRINTF_6.call(c, 0x0025_ba40)?;
-            c.g[S2][0] = sx((c.g[SP][0] as u32).wrapping_add(0x220));
-            c.g[T0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x2c));
-            c.g[A2][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x30));
-            c.g[A1][0] = RODATA_PAGE;
-            c.g[A3][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x28));
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x870));
-            c.g[A0][0] = c.g[S2][0];
-            callee::SPRINTF_6.call(c, 0x0025_ba60)?;
-            c.g[A3][0] = c.lw(c.g[S0][0] as u32);
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.sb(c.g[SP][0] as u32, 0);
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x2f58));
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_ba7c)?;
-            c.g[A3][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x4));
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3040));
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_ba94)?;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3048));
-            c.g[A3][0] = c.g[S1][0];
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_baac)?;
-            c.g[A3][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0xc));
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3050));
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_bac4)?;
-            c.g[A3][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x10));
-            c.g[V0][0] = c.lw((c.g[A3][0] as u32).wrapping_sub(0x8));
-            let empty_extra = c.g[V0][0] == 0;
-            c.g[A0][0] = c.g[SP][0];
-            if empty_extra {
-                break 'sent;
-            }
-            c.cycles += 4;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3058));
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_bae4)?;
-            break 'sent;
-        }
-        'posted: {
-            c.cycles += 72;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3060));
-            c.g[A3][0] = c.g[S3][0];
-            c.g[A1][0] = 0x200;
-            c.g[S1][0] = 0xca;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_bb00)?;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3068));
-            c.g[A3][0] = c.g[S2][0];
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_bb18)?;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3070));
-            c.g[A1][0] = 0x200;
-            c.g[A3][0] = 0;
-            callee::TAG_FIELD_SET_NUMBER.call(c, 0x0025_bb30)?;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3078));
-            c.g[A1][0] = 0x200;
-            c.g[A3][0] = 0x4;
-            callee::TAG_FIELD_SET_NUMBER.call(c, 0x0025_bb48)?;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3080));
-            c.g[A1][0] = 0x200;
-            c.g[A3][0] = 0xd;
-            callee::TAG_FIELD_SET_NUMBER.call(c, 0x0025_bb60)?;
-            c.g[S0][0] = LOBBY_STRINGS_PAGE;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x2fe0));
-            callee::LOBBY_MAN_GET_LANGUAGE.call(c, 0x0025_bb6c)?;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = c.g[S0][0];
-            c.g[A3][0] = c.g[V0][0];
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_bb80)?;
-            c.g[AT][0] = 0x41a0_0000;
-            c.mtc1(1, 12);
-            c.g[T0][0] = 0x270000;
-            c.g[A2][0] = 0x6163_0000;
-            c.g[A3][0] = c.g[SP][0];
-            c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_sub(0x7430));
-            c.g[A1][0] = 0x4;
-            c.g[A0][0] = c.g[S4][0];
-            c.g[A2][0] |= 0x6374;
-            callee::LOBBY_MAN_SEND_REQUEST.call(c, 0x0025_bba8)?;
-            c.g[A1][0] = RODATA_PAGE;
-            c.g[A0][0] = 0x8;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x488));
-            c.g[A2][0] = 0x2000_0000;
-            c.g[A3][0] = 0;
-            callee::EA_MEM_ALLOC.call(c, 0x0025_bbc0)?;
-            c.g[S0][0] = c.g[V0][0];
-            c.g[V1][0] = c.lw((c.g[S4][0] as u32).wrapping_add(LOBBY_MSG_LIST));
-            c.g[V0][0] = RODATA_PAGE;
-            c.sw(c.g[S0][0] as u32, c.g[S1][0]);
-            c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x12b0));
-            c.g[A1][0] = RODATA_PAGE;
-            c.sw((c.g[S0][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x4a8));
-            c.sw((c.g[SP][0] as u32).wrapping_add(0x240), c.g[V1][0]);
-            c.g[A0][0] = 0xc;
-            c.g[A2][0] = 0x2000_0000;
-            c.g[A3][0] = 0;
-            callee::EA_MEM_ALLOC.call(c, 0x0025_bbf4)?;
-            c.g[A1][0] = c.g[V0][0];
-            c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x8));
-            if c.g[V0][0] != 0 {
-                c.sw((c.g[A1][0] as u32).wrapping_add(0x8), c.g[S0][0]);
-            }
-            break 'posted;
-        }
-        c.cycles += 17;
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x240));
-        frame.restore(c, S0, 0x2a0);
-        c.sw(c.g[A1][0] as u32, c.g[V0][0]);
-        frame.restore(c, S1, 0x290);
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x4));
-        frame.restore(c, S2, 0x280);
-        c.sw((c.g[A1][0] as u32).wrapping_add(0x4), c.g[V1][0]);
-        frame.restore(c, S3, 0x270);
-        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x4));
-        frame.restore(c, S4, 0x260);
-        c.sw(c.g[A0][0] as u32, c.g[A1][0]);
-        frame.restore_ra(c, 0x250);
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x240));
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A1][0]);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x230), c.g[A1][0]);
-        frame.close(c);
-        Ok(())
-    });
-}
-
-/// Shared body of the two "lost account" requests: build a one-field tag
-/// record from `a1`, send the "lost" request, and post the reply message.
-/// The siblings differ only in the tag key, message type, request id,
-/// callback and return addresses (all parameters here).
-pub(crate) fn lobby_man_send_lost(
-    c: &mut Cpu,
-    key: u32,
-    msg_type: u64,
-    request_id: u64,
-    callback_delta: u32,
-    rets: [u32; 4],
-) -> crate::call::Flow {
-    let frame = Frame::open(c, 0x260);
-    'posted: {
-        c.cycles += 47;
-        c.g[A3][0] = c.g[A1][0];
-        frame.save(c, S0, 0x250);
-        c.g[A2][0] = 0x4a0000;
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S1, 0x240);
-        frame.save(c, S2, 0x230);
-        c.g[A0][0] = c.g[SP][0];
-        frame.save_ra(c, 0x220);
-        c.g[A2][0] = sx(key);
-        c.sb(c.g[SP][0] as u32, 0);
-        c.g[A1][0] = 0x200;
-        call_ptr(c, callee::TAG_FIELD_SET_STRING, rets[0])?;
-        c.g[S1][0] = msg_type;
-        c.g[AT][0] = 0x41a0_0000;
-        c.mtc1(1, 12);
-        c.g[T0][0] = 0x270000;
-        c.g[A2][0] = 0x6c6f_0000;
-        c.g[A3][0] = c.g[SP][0];
-        c.g[T0][0] = sx((c.g[T0][0] as u32).wrapping_sub(callback_delta));
-        c.g[A1][0] = request_id;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] |= 0x7374;
-        callee::LOBBY_MAN_SEND_REQUEST.call(c, rets[1])?;
-        c.g[A1][0] = 0x480000;
-        c.g[A0][0] = 0x8;
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x488));
-        c.g[A2][0] = 0x2000_0000;
-        c.g[A3][0] = 0;
-        callee::EA_MEM_ALLOC.call(c, rets[2])?;
-        c.g[S2][0] = c.g[V0][0];
-        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(LOBBY_MSG_LIST));
-        c.g[V0][0] = 0x480000;
-        c.sw(c.g[S2][0] as u32, c.g[S1][0]);
-        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(0x12b0));
-        c.g[A1][0] = 0x480000;
-        c.sw((c.g[S2][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x4a8));
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x210), c.g[V1][0]);
-        c.g[A0][0] = 0xc;
-        c.g[A2][0] = 0x2000_0000;
-        c.g[A3][0] = 0;
-        callee::EA_MEM_ALLOC.call(c, rets[3])?;
-        c.g[A1][0] = c.g[V0][0];
-        c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x8));
-        if c.g[V0][0] != 0 {
-            c.sw((c.g[A1][0] as u32).wrapping_add(0x8), c.g[S2][0]);
-        }
-        break 'posted;
-    }
-    c.cycles += 15;
-    c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x210));
-    frame.restore(c, S0, 0x250);
-    c.sw(c.g[A1][0] as u32, c.g[V0][0]);
-    frame.restore(c, S1, 0x240);
-    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x4));
-    frame.restore(c, S2, 0x230);
-    c.sw((c.g[A1][0] as u32).wrapping_add(0x4), c.g[V1][0]);
-    frame.restore_ra(c, 0x220);
-    c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x4));
-    c.sw(c.g[A0][0] as u32, c.g[A1][0]);
-    c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x210));
-    c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A1][0]);
-    c.sw((c.g[SP][0] as u32).wrapping_add(0x200), c.g[A1][0]);
-    frame.close(c);
-    Ok(())
-}
-
-/// `void LobbyMan_SendLostByEmail(LobbyMan* self, const char* email)`
-/// (0x25c1e0): ask the lobby for the account that owns `email` ("lost"
-/// request 6) and post the by-e-mail reply message (type 0xd1).
-pub fn lobby_man_send_lost_by_email(c: &mut Cpu) {
-    guest(c, |c| {
-        lobby_man_send_lost(
-            c,
-            0x004a_3050,
-            0xd1,
-            0x6,
-            0x73e0,
-            [0x0025_c214, 0x0025_c240, 0x0025_c258, 0x0025_c28c],
-        )
-    });
-}
-
-/// `void LobbyMan_SendLostByName(LobbyMan* self, const char* name)`
-/// (0x25c3f8): ask the lobby for the account called `name` ("lost" request
-/// 7) and post the by-name reply message (type 0xd0).
-pub fn lobby_man_send_lost_by_name(c: &mut Cpu) {
-    guest(c, |c| {
-        lobby_man_send_lost(
-            c,
-            tag::NAME,
-            0xd0,
-            0x7,
-            0x73b8,
-            [0x0025_c42c, 0x0025_c458, 0x0025_c470, 0x0025_c4a4],
-        )
-    });
-}
-
-/// `void LobbyMan_Login(LobbyMan* self)` (0x25c610): build the "auth" tag
-/// record (NAME and PASS from `self+0x48`/`+0x4c`, TOS=1, MID from
-/// `NetConnMAC`, PID "SSX-PS2-2004", and the HWFLAG/HWMASK bits from the
-/// connection flags, the flagged peer slots and the VoIP status), send it as
-/// request 8, then post a 0xd3 message.
-pub fn lobby_man_login(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x2c0);
-        'sent: {
-            c.cycles += 53;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            frame.save(c, S0, 0x2b0);
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x2f58));
-            frame.save(c, S1, 0x2a0);
-            c.g[A1][0] = 0x200;
-            frame.save(c, S2, 0x290);
-            c.g[S1][0] = 0;
-            frame.save(c, S3, 0x280);
-            c.g[S2][0] = 0;
-            frame.save(c, S4, 0x270);
-            c.g[S3][0] = c.g[A0][0];
-            frame.save(c, S5, 0x260);
-            c.g[A0][0] = c.g[SP][0];
-            frame.save(c, S6, 0x250);
-            frame.save(c, S7, 0x240);
-            frame.save(c, FP, 0x230);
-            frame.save_ra(c, 0x220);
-            c.g[A3][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0x48));
-            c.sb(c.g[SP][0] as u32, 0);
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_c664)?;
-            c.g[A3][0] = c.lw((c.g[S3][0] as u32).wrapping_add(0x4c));
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x3040));
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_c67c)?;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x30c0));
-            c.g[A1][0] = 0x200;
-            c.g[A3][0] = 0x1;
-            callee::TAG_FIELD_SET_NUMBER.call(c, 0x0025_c694)?;
-            c.g[S0][0] = LOBBY_STRINGS_PAGE;
-            c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x30c8));
-            callee::NET_CONN_MAC.call(c, 0x0025_c6a0)?;
-            c.g[A2][0] = c.g[S0][0];
-            c.g[A3][0] = c.g[V0][0];
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_c6b4)?;
-            c.g[A2][0] = LOBBY_STRINGS_PAGE;
-            c.g[A3][0] = RODATA_PAGE;
-            c.g[A2][0] = sx((c.g[A2][0] as u32).wrapping_add(0x30d0));
-            c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x13a0));
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = 0x200;
-            call_ptr(c, callee::TAG_FIELD_SET_STRING, 0x0025_c6d0)?;
-            c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x238));
-            c.g[V0][0] = 0x1;
-            c.g[V1][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x30));
-            let plain = c.g[V1][0] == c.g[V0][0];
-            c.g[V0][0] = c.g[V1][0] & 0x10;
-            if plain {
-                break 'sent;
-            }
-            'flags: {
-                c.cycles += 4;
-                c.g[S2][0] = 0x1_0000;
-                c.g[S1][0] = c.g[V1][0] & 0x4;
-                let no_flag10 = c.g[V0][0] == 0;
-                c.g[S2][0] |= 0x24;
-                if no_flag10 {
-                    break 'flags;
-                }
-                c.cycles += 2;
-                c.g[V0][0] = 0x1_0000;
-                c.g[S1][0] |= c.g[V0][0];
-                break 'flags;
-            }
-            c.cycles += 3;
-            c.g[V1][0] = c.g[V1][0] & 0x8;
-            c.g[V0][0] = c.g[S1][0] | 0x20;
-            if c.g[V1][0] != 0 {
-                c.g[S1][0] = c.g[V0][0];
-            }
-            break 'sent;
-        }
-        'posted: {
-            'scanned: {
-                c.cycles += 13;
-                c.g[V1][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x300));
-                c.g[S2][0] |= 0x800;
-                c.g[A1][0] = 0;
-                c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_add(0x304));
-                c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x88));
-                c.g[A2][0] = c.g[V1][0];
-                c.g[S4][0] = LOBBY_STRINGS_PAGE;
-                c.g[S5][0] = LOBBY_STRINGS_PAGE;
-                c.g[V0][0] &= 0x1;
-                c.g[S6][0] = 0x270000;
-                c.g[S7][0] = RODATA_PAGE;
-                let first_flagged = c.g[V0][0] != 0;
-                c.g[FP][0] = sx((c.g[S3][0] as u32).wrapping_add(0xec));
-                if first_flagged {
-                    break 'scanned;
-                }
-                c.cycles += 1;
-                c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                'scan: loop {
-                    c.cycles += 3;
-                    c.g[V0][0] = ((c.g[A1][0] as i64) < 8i64) as u64;
-                    let out = c.g[V0][0] == 0;
-                    c.g[V0][0] = 0x8c;
-                    if out {
-                        break 'posted;
-                    }
-                    c.cycles += 6;
-                    c.mult(0, 3, 5, 2);
-                    c.g[V0][0] = sx((c.g[V1][0] as u32).wrapping_add(c.g[A2][0] as u32));
-                    c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x88));
-                    c.g[V1][0] &= 0x1;
-                    let clear = c.g[V1][0] == 0;
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                    if clear {
-                        if event_due(c) {
-                            deliver_event_here(c, LOGIN_SLOT_SCAN_HEAD);
-                        }
-                        continue 'scan;
-                    }
-                    break 'scanned;
-                }
-            }
-            c.cycles += 1;
-            c.g[S1][0] |= 0x800;
-        }
-        'linked: {
-            c.cycles += 46;
-            c.g[S2][0] |= 0x100;
-            callee::C_VOIP_MAN_GET_SHARED_STATUS.call(c, 0x0025_c770)?;
-            c.g[V0][0] &= 0x10;
-            c.g[A3][0] = c.g[S1][0] | 0x100;
-            c.g[A0][0] = c.g[SP][0];
-            if c.g[V0][0] == 0 {
-                c.g[A3][0] = c.g[S1][0];
-            }
-            c.g[A2][0] = sx((c.g[S4][0] as u32).wrapping_add(0x30d8));
-            c.g[A1][0] = 0x200;
-            callee::TAG_FIELD_SET_NUMBER.call(c, 0x0025_c78c)?;
-            c.g[S0][0] = 0xd3;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx((c.g[S5][0] as u32).wrapping_add(0x30e0));
-            c.g[A3][0] = c.g[S2][0];
-            c.g[A1][0] = 0x200;
-            callee::TAG_FIELD_SET_NUMBER.call(c, 0x0025_c7a4)?;
-            c.g[AT][0] = 0x41a0_0000;
-            c.mtc1(1, 12);
-            c.g[A2][0] = 0x6175_0000;
-            c.g[A3][0] = c.g[SP][0];
-            c.g[T0][0] = sx((c.g[S6][0] as u32).wrapping_sub(0x7390));
-            c.g[A0][0] = c.g[S3][0];
-            c.g[A1][0] = 0x8;
-            c.g[A2][0] |= 0x7468;
-            callee::LOBBY_MAN_SEND_REQUEST.call(c, 0x0025_c7c8)?;
-            c.g[A0][0] = 0x8;
-            c.g[A1][0] = sx((c.g[S7][0] as u32).wrapping_add(0x488));
-            c.g[A2][0] = 0x2000_0000;
-            c.g[A3][0] = 0;
-            callee::EA_MEM_ALLOC.call(c, 0x0025_c7dc)?;
-            c.g[S1][0] = c.g[V0][0];
-            c.g[A0][0] = RODATA_PAGE;
-            c.g[V1][0] = c.lw((c.g[FP][0] as u32).wrapping_add(0x4));
-            c.g[V0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x12b0));
-            c.sw((c.g[S1][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-            c.g[A0][0] = 0xc;
-            c.sw(c.g[S1][0] as u32, c.g[S0][0]);
-            c.g[V0][0] = RODATA_PAGE;
-            c.g[A1][0] = sx((c.g[V0][0] as u32).wrapping_add(0x4a8));
-            c.sw((c.g[SP][0] as u32).wrapping_add(0x210), c.g[V1][0]);
-            c.g[A2][0] = 0x2000_0000;
-            c.g[A3][0] = 0;
-            callee::EA_MEM_ALLOC.call(c, 0x0025_c810)?;
-            c.g[A1][0] = c.g[V0][0];
-            c.g[V0][0] = sx((c.g[A1][0] as u32).wrapping_add(0x8));
-            if c.g[V0][0] != 0 {
-                c.sw((c.g[A1][0] as u32).wrapping_add(0x8), c.g[S1][0]);
-            }
-            break 'linked;
-        }
-        c.cycles += 21;
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x210));
-        frame.restore(c, S0, 0x2b0);
-        c.sw(c.g[A1][0] as u32, c.g[V0][0]);
-        frame.restore(c, S1, 0x2a0);
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x4));
-        frame.restore(c, S2, 0x290);
-        c.sw((c.g[A1][0] as u32).wrapping_add(0x4), c.g[V1][0]);
-        frame.restore(c, S3, 0x280);
-        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x4));
-        frame.restore(c, S4, 0x270);
-        c.sw(c.g[A0][0] as u32, c.g[A1][0]);
-        frame.restore(c, S5, 0x260);
-        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0x210));
-        frame.restore(c, S6, 0x250);
-        c.sw((c.g[V0][0] as u32).wrapping_add(0x4), c.g[A1][0]);
-        frame.restore(c, S7, 0x240);
-        frame.restore(c, FP, 0x230);
-        frame.restore_ra(c, 0x220);
-        c.sw((c.g[SP][0] as u32).wrapping_add(0x200), c.g[A1][0]);
         frame.close(c);
         Ok(())
     });
@@ -10655,30 +9609,20 @@ pub(crate) mod tests {
     use crate::difftest::elf_image;
     use crate::difftest::fakes;
     use crate::difftest::fakes::machine;
-    use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
-    use crate::difftest::fakes::LOG_RESULTS;
     use crate::difftest::fill;
     use crate::difftest::GAME_GP;
     use crate::difftest::RA as SENTINEL_RA;
     use crate::difftest::RA as TEST_RA;
 
     pub(crate) use crate::game::be::beintstat::tests::allocator;
-    pub(crate) use crate::game::bx::bxstring::tests::heap;
 
-    pub(crate) use crate::game::bx::bxstring::tests::put_str_2 as bxstring_put_str;
     pub(crate) use crate::game::bx::bxstringctor::tests::alloc_base as ctor_alloc_base;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_12 as async_pool_base;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_15 as async_quick_play_base;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_16 as async_world_base;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::base_2 as async_alloc_base;
-    pub(crate) use crate::game::fe::feasyncfile::tests::base_3;
     pub(crate) use crate::game::fe::feasyncfile::tests::base_6 as async_ui_phase_base;
-    pub(crate) use crate::game::fe::feasyncfile::tests::be_library_4 as async_be_library;
-    pub(crate) use crate::game::fe::feasyncfile::tests::be_library_5 as async_be_library_far;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::diff;
 
@@ -10686,33 +9630,17 @@ pub(crate) mod tests {
 
     pub(crate) use crate::game::fe::feasyncfile::tests::globals_4 as async_globals;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::pool;
-
     pub(crate) use crate::game::fe::feasyncfile::tests::put_str_6 as async_put_bytes;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::strict;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::string_4 as async_put_cstr;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::w_2;
     pub(crate) use crate::game::fe::feasyncfile::tests::w_3;
 
     pub(crate) use crate::game::fe::feasyncfile::tests::wb;
-    pub(crate) use crate::game::fe::feasyncfile::tests::world;
 
-    pub(crate) use crate::game::fe::feasyncfile::tests::world_4;
     pub(crate) use crate::game::fe::feasyncfile::tests::BE;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2_3 as RANK_ENTRY_OUT;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ2_4 as QUICK_PLAY_ARG;
     pub(crate) use crate::game::fe::feasyncfile::tests::OBJ3;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_2;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::OBJ_4;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::SEEDS_11 as CHAL_SEEDS;
 
     pub(crate) use crate::game::fe::festaterewards::tests::base_4 as rewards_heap_base;
 
@@ -10723,8 +9651,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::gp_at;
 
     pub(crate) use crate::game::sound::bankmonitor::tests::SEEDS_4;
-    pub(crate) use crate::game::wscript::wscriptman::tests::base_6 as wscript_base;
-    pub(crate) use crate::game::wscript::wscriptman::tests::clear_5 as wscript_clear;
     use ssx3_ee as ee;
     use ssx3_ee_rt::funcs::GuestFn;
 
@@ -11060,25 +9986,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn lobbyman_query_own_stats_matches() {
-        check(
-            ee::s06::f_0025cfe0__generated,
-            lobbyman_query_own_stats,
-            8,
-            &|c, seed| {
-                machine(c, seed, 0x0025_cfe0, 2);
-                async_be_library(c);
-                world(c);
-                pool(c);
-                c.g[A0][0] = DATA as u64;
-                c.bus.write32(DATA + 0x80, DATA + 0x1000);
-                c.bus.write32(DATA + 0x1000, 0x78); // "x\0"
-                c.bus.write32(DATA + 0x54, 0);
-            },
-        );
-    }
-
-    #[test]
     fn c_shared_login_man_mc_mkdir_matches() {
         check(
             ee::s07::f_00266170__generated,
@@ -11117,21 +10024,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------- net and buddies
 
     #[test]
-    fn lobby_man_request_news_matches() {
-        check(
-            ee::s06::f_0025e0c8__generated,
-            lobby_man_request_news,
-            6,
-            &|c, seed| {
-                let mut r = base_3(c, seed, 0x0025_e0c8, 2);
-                c.g[A0][0] = OBJ_2 as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                w(c, OBJ_2, if seed % 2 == 0 { 0 } else { 1 });
-            },
-        );
-    }
-
-    #[test]
     fn c_shared_login_man_mc_open_matches() {
         check(
             ee::s07::f_002660c8__generated,
@@ -11157,83 +10049,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------------
     // Lobby / buddy.
-
-    #[test]
-    fn lobby_man_chal_request_host_matches() {
-        check(
-            ssx3_ee::s06::f_0025fa48__generated,
-            lobby_man_chal_request_host,
-            CHAL_SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x25fa48, 3);
-                async_be_library_far(c);
-                world_4(c);
-                let this = DATA + 0x100;
-                c.g[A0][0] = this as u64;
-                let name = DATA + 0x200;
-                async_put_cstr(c, name, "rider");
-                c.g[A1][0] = name as u64;
-                let _ = r.next_u32();
-            },
-        );
-    }
-
-    #[test]
-    fn lobby_man_chal_request_join_matches() {
-        check(
-            ssx3_ee::s06::f_0025fad0__generated,
-            lobby_man_chal_request_join,
-            CHAL_SEEDS,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x25fad0, 3);
-                async_be_library_far(c);
-                world_4(c);
-                let this = DATA + 0x100;
-                c.g[A0][0] = this as u64;
-                let name = DATA + 0x200;
-                async_put_cstr(c, name, "rider");
-                c.g[A1][0] = name as u64;
-                let _ = r.next_u32();
-            },
-        );
-    }
-
-    /// The lazily built BE singleton at_2 `gp-0x1f04` (a zeroed dummy), the
-    /// current interface index at_2 `gp-0x1efc`, and interface 0 of the
-    /// `0x5308a8` table pointing at_2 a test object whose `+8` vtable slot calls
-    /// the fake. Returns the interface object.
-    pub(crate) fn be_library_6(c: &mut Cpu, r: &mut Rng) -> u32 {
-        c.bus
-            .write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x30_0000);
-        c.bus.write32(GAME_GP.wrapping_sub(0x1efc), 0);
-        let obj = DATA + 0x20_0000;
-        let vt = vtable(c, r, &[0x8]);
-        c.bus.write32(obj + 4, vt);
-        c.bus.write32(0x0053_08a8, obj);
-        obj
-    }
-
-    #[test]
-    fn lobby_man_peek_room_matches() {
-        check(
-            ee::s06::f_0025d770__generated,
-            lobby_man_peek_room,
-            40,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x25d770, 2);
-                be_library_6(c, &mut r);
-                c.bus.write32(LOG_RESULTS, 0x11);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = if seed % 3 == 0 {
-                    u64::MAX
-                } else {
-                    (seed % 8) as u64
-                };
-                c.bus.write32(DATA, if seed % 4 == 0 { 0 } else { 1 });
-                c.bus.write32(DATA + 0x54, DATA + 0x1000);
-            },
-        );
-    }
 
     pub(crate) fn w8(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write8(a, v as u8);
@@ -11269,93 +10084,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// The engine's size-class pool_7 allocator: `gp + 0xdd8` ready plus four
-    /// free nodes per size class.
-    pub(crate) fn pool_7(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w(c, GAME_GP.wrapping_add(0xdd8), 1);
-        let nodes = DATA + 0x80_0000;
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let pool_7 = DATA + 0x40_0000 + 0x4_0000 * i as u32;
-            let base_9 = nodes + 0x4000 * i as u32;
-            for n in 0..4u32 {
-                let node = base_9 + 0x40 * n;
-                w(c, node, if n == 3 { 0 } else { node + 0x40 });
-            }
-            w(c, pool_7 + head, base_9);
-            w(c, GAME_GP + slot, pool_7);
-        }
-    }
-
-    #[test]
-    fn lobby_man_send_private_message_matches() {
-        check(
-            ssx3_ee::s06::f_0025fb80__generated,
-            lobby_man_send_private_message,
-            8,
-            &|c, seed| {
-                let _ = wscript_base(c, seed, 0x0025_fb80);
-                elf_image(c);
-                heap(c);
-                pool_7(c);
-                let lobby = DATA + 0x100;
-                let service = DATA + 0x4000;
-                wscript_clear(c, lobby, 0x60);
-                wscript_clear(c, service, 0x600);
-                bxstring_put_str(c, DATA + 0x3000, "player_one");
-                bxstring_put_str(c, DATA + 0x3100, "hello there");
-                w(c, lobby + 0x54, service);
-                w(c, service + 0xc, 0x6964_6c65); // "idle"
-                c.g[A0][0] = sx(lobby);
-                c.g[A1][0] = sx(DATA + 0x3000);
-                c.g[A2][0] = sx(DATA + 0x3100);
-            },
-        );
-    }
-
     pub(crate) fn put_text(c: &mut Cpu, at_3: u32, text: &[u8]) {
         for (i, b) in text.iter().enumerate() {
             c.bus.write8(at_3 + i as u32, *b);
         }
         c.bus.write8(at_3 + text.len() as u32, 0);
-    }
-
-    pub(crate) const LIST: u32 = DATA + 0x7000;
-
-    pub(crate) const LISTARR: u32 = DATA + 0x7100;
-
-    pub(crate) const ENTRY: u32 = DATA + 0x7200;
-
-    #[test]
-    fn lobby_man_get_rank_list_entry_matches() {
-        check(
-            ee::s06::f_0025f388__generated,
-            lobby_man_get_rank_list_entry,
-            6,
-            &|c, seed| {
-                let _ = async_pool_base(c, seed, 0x25f388, 2);
-                c.g[A0][0] = OBJ_3 as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = RANK_ENTRY_OUT as u64;
-                c.g[A3][0] = (RANK_ENTRY_OUT + 4) as u64;
-                w(c, OBJ_3, (seed % 4 != 0) as u32);
-                w(c, OBJ_3 + 0xf8, (seed % 3) as u32);
-                w(c, OBJ_3 + 0x1ec, LIST);
-                w(c, LIST + 0x18, 4);
-                w(c, LIST + 0x40, LISTARR);
-                w(c, LISTARR, if seed % 2 == 0 { ENTRY } else { 0 });
-                w(c, ENTRY, ENTRY);
-                w(c, 0x004a_2f30, 0);
-            },
-        );
     }
 
     // ----------------------------------------------------------------- lobby
@@ -11376,24 +10109,6 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------- lobbies and audio
-
-    #[test]
-    fn lobby_man_start_quick_play_matches() {
-        check(
-            ee::s06::f_0025ee20__generated,
-            lobby_man_start_quick_play,
-            6,
-            &|c, seed| {
-                let _ = async_quick_play_base(c, seed, 0x0025_ee20, 3);
-                c.g[A0][0] = OBJ_4 as u64;
-                c.g[A1][0] = QUICK_PLAY_ARG as u64;
-                c.g[A2][0] = (seed % 3) as u64;
-                w(c, OBJ_4, if seed % 4 == 0 { 1 } else { (seed % 3) as u32 });
-                w(c, OBJ_4 + 0xa4, 0);
-                w(c, OBJ_4 + 0xa0, 0);
-            },
-        );
-    }
 
     // ---------------------------------------------------------- buddy list
 
@@ -11428,25 +10143,6 @@ pub(crate) mod tests {
                 }
                 let _ = r.next_u32();
                 c.g[A1][0] = (DATA + 0x900) as u64;
-            },
-        );
-    }
-
-    #[test]
-    fn lobby_man_create_room_matches() {
-        strict(
-            ee::s06::f_0025dac0__generated,
-            lobby_man_create_room,
-            30,
-            &|c, seed| {
-                let mut r = Rng(0x0025_dac0 ^ (seed as u64) << 8);
-                scramble(c, &mut r);
-                c.g[GP][0] = GAME_GP as u64;
-                c.bus.write32(DATA, 0);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(DATA + 0x100);
-                c.g[A2][0] = (r.next_u32() % 4) as u64;
-                c.g[A3][0] = (r.next_u32() % 2) as u64;
             },
         );
     }
@@ -14619,10 +13315,6 @@ pub(crate) mod tests {
 
     driven!(gen_lobby_man_create_lists, ee::s06::f_0025a778__generated);
 
-    driven!(gen_lobby_man_login, ee::s06::f_0025c610__generated);
-
-    driven!(hand_lobby_man_login, lobby_man_login);
-
     /// Lobby object at `DATA+0x1000`, session at `DATA+0x2000`, a self-linked
     /// message-list head at `DATA+0x3000`; the game image (tag keys, format
     /// strings, the tag parser's tables), BELibrary dummy, world, pool
@@ -14647,27 +13339,6 @@ pub(crate) mod tests {
             c.bus.write8(at + i, b'a' + ((seed + i) % 26) as u8);
         }
         c.bus.write8(at + 8, 0);
-    }
-
-    /// [`same_event_cycles`], and for `Deliver` seeds with `own(seed)`, whose
-    /// due cycle the setup put on one of the function's own loop checks, the
-    /// generated body delivered exactly there (the machine polls again 20000
-    /// cycles later). Returns the number of those seeds.
-    pub(crate) fn lobby_own_check_delivers(
-        gen: GuestFn,
-        hand: GuestFn,
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32) -> Events,
-        own: &dyn Fn(u32) -> bool,
-    ) -> u32 {
-        let mut delivered = 0;
-        same_event_cycles(gen, hand, seeds, setup, &mut |seed, mode, due, a, _| {
-            if mode == Events::Deliver && own(seed) {
-                assert_eq!(a.next_event, due + 20_000, "seed {seed}: own check");
-                delivered += 1;
-            }
-        });
-        delivered
     }
 
     #[test]
@@ -14706,189 +13377,6 @@ pub(crate) mod tests {
             &[1515],
             &setup,
         );
-    }
-
-    /// NAME, PASS and MAIL three different strings; PMAIL empty or set
-    /// (seed % 2); GEND (seed / 2) % 2 and the two SPAM letters (seed / 4) % 2
-    /// and (seed / 8) % 2 independent; BORN from fixed-width year, month, day.
-    #[test]
-    fn lobby_man_create_account_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let _r = lobby_base(c, seed, 0x25b9c8);
-            c.pc = 0x0025_b9c8;
-            let info = DATA + 0x4000;
-            put_str_at(c, DATA + 0x6000, seed);
-            put_str_at(c, DATA + 0x6100, seed.wrapping_add(5));
-            put_str_at(c, DATA + 0x6200, seed.wrapping_add(11));
-            c.bus.write32(info, DATA + 0x6000);
-            c.bus.write32(info + 4, DATA + 0x6100);
-            c.bus.write32(info + 0xc, DATA + 0x6200);
-            // PMAIL: the string at *(info+0x10), skipped when the word at -8 is 0.
-            put_str_at(c, DATA + 0x5000, seed.wrapping_add(17));
-            c.bus.write32(info + 0x10, DATA + 0x5000);
-            c.bus
-                .write32(DATA + 0x5000 - 8, if seed % 2 == 0 { 0 } else { 0x11 });
-            c.bus.write32(info + 0x28, 1 + seed % 12);
-            c.bus.write32(info + 0x2c, 1 + seed % 28);
-            c.bus.write32(info + 0x30, 1970 + seed % 30);
-            c.bus.write32(info + 0x34, seed / 2 % 2);
-            c.bus.write32(info + 0x38, seed / 4 % 2);
-            c.bus.write32(info + 0x3c, seed / 8 % 2);
-            c.g[A0][0] = sx(DATA + 0x1000);
-            c.g[A1][0] = sx(info);
-        };
-        // PMAIL skipped: 12203 / 12336 / 12479; PMAIL sent: 13976 / 14112 / 14257
-        // (the three by BORN's month and day widths in sprintf).
-        check_paths(
-            ee::s06::f_0025b9c8__generated,
-            lobby_man_create_account,
-            32,
-            &[12203, 12336, 12479, 13976, 14112, 14257],
-            &setup,
-        );
-    }
-
-    #[test]
-    fn lobby_man_send_lost_by_email_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let _r = lobby_base(c, seed, 0x25c1e0);
-            c.pc = 0x0025_c1e0;
-            put_str_at(c, DATA + 0x6000, seed);
-            c.g[A0][0] = sx(DATA + 0x1000);
-            c.g[A1][0] = sx(DATA + 0x6000);
-        };
-        // One path (the node+8 == 0 arm needs an allocator failure).
-        check_paths(
-            ee::s06::f_0025c1e0__generated,
-            lobby_man_send_lost_by_email,
-            24,
-            &[1064],
-            &setup,
-        );
-    }
-
-    #[test]
-    fn lobby_man_send_lost_by_name_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let _r = lobby_base(c, seed, 0x25c3f8);
-            c.pc = 0x0025_c3f8;
-            put_str_at(c, DATA + 0x6000, seed);
-            c.g[A0][0] = sx(DATA + 0x1000);
-            c.g[A1][0] = sx(DATA + 0x6000);
-        };
-        // One path (the node+8 == 0 arm needs an allocator failure).
-        check_paths(
-            ee::s06::f_0025c3f8__generated,
-            lobby_man_send_lost_by_name,
-            24,
-            &[1064],
-            &setup,
-        );
-    }
-
-    /// Connection flags words for [`login_fixture`]: plain (== 1) or
-    /// capability bits (0x10, 0x8, 0x4).
-    pub(crate) const LOGIN_FLAGS: [u32; 5] = [1, 0x1c, 0x14, 0x8, 0];
-
-    /// `LobbyMan_Login` on the lobby of [`lobby_base`]: NAME and PASS two
-    /// strings; connection flags `LOGIN_FLAGS[seed % 5]`; peer slot
-    /// `(seed / 15) % 9` flagged (8: none; the others hold even words); VoIP
-    /// status with or without 0x10 (`(seed / 135) % 2`). With `events`,
-    /// entered on a guest thread with the event schedule for `seed`.
-    pub(crate) fn login_fixture(c: &mut Cpu, seed: u32, events: bool) -> Events {
-        let mut r = lobby_base(c, seed, 0x25c610);
-        c.pc = 0x0025_c610;
-        let self_ = DATA + 0x1000;
-        put_str_at(c, DATA + 0x6000, seed);
-        put_str_at(c, DATA + 0x6100, seed.wrapping_add(7));
-        c.bus.write32(self_ + 0x48, DATA + 0x6000);
-        c.bus.write32(self_ + 0x4c, DATA + 0x6100);
-        let conn = DATA + 0x7000;
-        c.bus.write32(GAME_GP.wrapping_sub(0x238), conn);
-        c.bus.write32(conn + 0x30, LOGIN_FLAGS[(seed % 5) as usize]);
-        let slots = DATA + 0x8000;
-        c.bus.write32(GAME_GP.wrapping_add(0x300), slots);
-        c.bus.write32(GAME_GP.wrapping_add(0x304), DATA + 0x2000);
-        let flagged = seed / 15 % 9;
-        for i in 0..8 {
-            c.bus.write32(
-                slots + 0x8c * i + 0x88,
-                if i == flagged { 1 } else { 2 * (i + 1) },
-            );
-        }
-        let voip = DATA + 0x7100;
-        c.bus.write32(GAME_GP.wrapping_add(0x2a28), voip);
-        c.bus
-            .write32(voip, if seed / 135 % 2 == 0 { 0x2 } else { 0x12 });
-        c.g[A0][0] = sx(self_);
-        if !events {
-            return Events::Off;
-        }
-        let m = schedule(c, &mut r, seed, 0x0025_c610);
-        if m != Events::Off {
-            c.next_event = c.cycles + login_scan_check(seed, 1 + seed / 3 % 7);
-        }
-        m
-    }
-
-    /// Cycles from entry to the slot scan's check after slot `k` (1-7): the
-    /// 4169 cycles before the flags block (its callees cost the same at any
-    /// start), the flags block, 13 + 1 to the loop, then 9 per slot.
-    pub(crate) fn login_scan_check(seed: u32, k: u32) -> u64 {
-        let flags = LOGIN_FLAGS[(seed % 5) as usize];
-        let block = match flags {
-            1 => 0,
-            f if f & 0x10 != 0 => 9,
-            _ => 7,
-        };
-        4169 + block + 14 + 9 * k as u64
-    }
-
-    /// The scan checks after slots 1 .. f-1 (all seven with no flagged slot),
-    /// so `1 + (seed / 3) % 7` lands on one of them when it is below the
-    /// flagged slot `f`.
-    pub(crate) fn login_own_check(seed: u32) -> bool {
-        let f = seed / 15 % 9;
-        let k = 1 + seed / 3 % 7;
-        f >= 2 && (f == 8 || k < f)
-    }
-
-    /// Every slot flagged in turn (or none), crossed with the flags words and
-    /// the event modes (`seed % 3` against `seed % 5` and `(seed / 15) % 9`);
-    /// event seeds have the event due at one of the scan's checks, so with a
-    /// clear slot ahead the port's own check delivers it. Totals (events off):
-    /// flags plain, slot 0..7 / none: 6882 6890 6889 6896 6902 6919 6927 6943
-    /// / 6804 (6901 with the VoIP bit); flags 0x1c or 0x14: 6962 6962 6977
-    /// 6990 6993 7004 7019 7018 / 7018; flags 0x8 or 0: 6923 6919 6928 6937
-    /// 6950 6962 6962 6983 / 6950 (0x8: 6901, 0: 6846 without the VoIP bit).
-    #[test]
-    fn lobby_man_login_events() {
-        check_events(
-            gen_lobby_man_login,
-            hand_lobby_man_login,
-            270,
-            &|c, seed| login_fixture(c, seed, true),
-        );
-        crate::difftest::require_paths(
-            ee::s06::f_0025c610__generated,
-            270,
-            &[
-                6804, 6846, 6882, 6889, 6890, 6896, 6901, 6902, 6919, 6923, 6927, 6928, 6937, 6943,
-                6950, 6962, 6977, 6983, 6990, 6993, 7004, 7018, 7019,
-            ],
-            &|c, seed| {
-                login_fixture(c, seed, false);
-            },
-        );
-        let own = lobby_own_check_delivers(
-            gen_lobby_man_login,
-            hand_lobby_man_login,
-            270,
-            &|c, seed| login_fixture(c, seed, true),
-            &login_own_check,
-        );
-        eprintln!("login: {own} deliver seeds at the own scan check");
-        assert_eq!(own, 40);
     }
 
     /// Gate word for this fixture's callee fakes (its own cell).

@@ -14,8 +14,6 @@ use crate::call::Frame;
 
 pub(crate) use crate::game::fe::feasyncfile::p_6 as p_3;
 
-pub(crate) use crate::game::fe::festatetrophyroom::r;
-
 pub(crate) use crate::game::fe::ovstatelodge::fe_state_world;
 
 use crate::guest::Addr;
@@ -80,16 +78,6 @@ pub(crate) mod callee {
     pub const SCRIPT_LIST_ON_SEQ_START: Callee = Callee {
         addr: 0x0027_72c0,
         f: ee::s07::f_002772c0,
-    };
-
-    pub const TAG_FIELD_COPY_TAG: Callee = Callee {
-        addr: 0x003e_b198,
-        f: ee::s14::TagFieldCopyTag,
-    };
-
-    pub const TAG_FIELD_SET_RAW: Callee = Callee {
-        addr: 0x003e_b1e0,
-        f: ee::s14::TagFieldSetRaw,
     };
 }
 
@@ -655,7 +643,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::vtable;
     use crate::difftest::fakes::FAKE;
 
-    use crate::difftest::seed_count;
     use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
@@ -667,7 +654,6 @@ pub(crate) mod tests {
     pub(crate) use crate::game::movie::movieplayer::tests::W;
 
     use ssx3_ee as ee;
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // -----------------------------------------------------------------------
     // 0x1d11a8 .. 0x1d1808 reward gallery InitButtons.
@@ -850,33 +836,6 @@ pub(crate) mod tests {
         w(c, p + 4, v0);
         w(c, p + 8, f0);
         w(c, p + 0xc, 0);
-    }
-
-    /// Strict comparison: hard, soft and LO/HI must all match.
-    pub(crate) fn strict(
-        generated: GuestFn,
-        hand: GuestFn,
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        for seed in 0..seed_count(seeds) {
-            let report = crate::difftest::compare(generated, hand, &|c| setup(c, seed));
-            assert!(
-                report.hard.is_empty(),
-                "seed {seed}: hard {:#?}",
-                report.hard
-            );
-            assert!(
-                report.soft.is_empty(),
-                "seed {seed}: soft {:#?}",
-                report.soft
-            );
-            assert!(
-                report.lohi.is_empty(),
-                "seed {seed}: LO/HI {:#?}",
-                report.lohi
-            );
-        }
     }
 
     /// Scrambled registers, a game-like `gp_4`, the BE_7 singleton, a world with

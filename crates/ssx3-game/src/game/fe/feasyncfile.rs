@@ -27974,12 +27974,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------------- rate: front-end timers
 
-    /// The lazily built BELibrary singleton (`gp - 0x1f04`): a zeroed dummy,
-    /// so nothing tries to read the file system for it.
-    pub(crate) fn be_library_4(c: &mut Cpu) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x3_0000);
-    }
-
     /// A dummy world (`gp - 0x848`) with one rider, so rider loops in the
     /// callees terminate.
     pub(crate) fn world(c: &mut Cpu) {
@@ -27991,33 +27985,6 @@ pub(crate) mod tests {
         c.bus.write32(arr + 8, 20);
         c.bus.write32(arr + 0x28, DATA + 0x8_3000);
         c.bus.write32(arr + 0x7c, 1);
-    }
-
-    /// The engine's size-class pool allocator: `gp + 0xdd8` ready plus eight
-    /// free nodes per size class. The front-end constructors allocate a screen
-    /// and its lists through it; a zeroed heap would walk garbage.
-    pub(crate) fn pool(c: &mut Cpu) {
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let pool = DATA + 0x4_0000 + 0x1000 * i;
-            let base = DATA + 0x6_0000 + 0x2000 * i;
-            for n in 0..8u32 {
-                let node = base + 0x400 * n;
-                c.bus.write32(node, if n == 7 { 0 } else { node + 0x400 });
-            }
-            c.bus.write32(pool + head, base);
-            c.bus.write32(GAME_GP + slot, pool);
-        }
     }
 
     pub(crate) const OBJ: u32 = DATA + 0x1000;
@@ -28053,64 +28020,11 @@ pub(crate) mod tests {
         w_3(c, race + 0x7c, 0);
     }
 
-    /// The object under test.
-    pub(crate) const OBJ_2: u32 = DATA;
-
     /// The zeroed BELibrary dummy.
     pub(crate) const BE: u32 = DATA + 0x3_0000;
 
     /// The dummy world.
     pub(crate) const WORLD_2: u32 = DATA + 0x8_0000;
-
-    /// The BELibrary singleton (`gp_8 - 0x1f04`, a zeroed dummy so nothing reads
-    /// the disc) and the world (`gp_8 - 0x848`, with no riders).
-    pub(crate) fn globals_5(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), BE);
-        w(c, GAME_GP.wrapping_sub(0x848), WORLD_2);
-        let game = WORLD_2 + 0x1000;
-        w(c, WORLD_2 + 0x84, game);
-        let race = WORLD_2 + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-    }
-
-    /// The engine's size-class pool_2 allocator: `gp_8 + 0xdd8` ready plus eight
-    /// free nodes per size class (a zeroed heap walks garbage).
-    pub(crate) fn pool_2(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w(c, GAME_GP.wrapping_add(0xdd8), 1);
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            // One 0x40000-byte region per pool_2 (its largest head is at 0x32000)
-            // and one node array well away from it, so the head slots never
-            // overwrite a free node.
-            let pool_2 = DATA + 0x40_0000 + 0x4_0000 * i;
-            let base_3 = DATA + 0x80_0000 + 0x4000 * i;
-            for n in 0..8u32 {
-                let node = base_3 + 0x400 * n;
-                w(c, node, if n == 7 { 0 } else { node + 0x400 });
-            }
-            w(c, pool_2 + head, base_3);
-            w(c, GAME_GP + slot, pool_2);
-        }
-    }
-
-    /// Scrambled state, fake call hooks, a game-like `gp_8` and the standard
-    /// fixtures.
-    pub(crate) fn base_3(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = machine(c, seed, salt, calls);
-        globals_5(c);
-        pool_2(c);
-        r
-    }
 
     // ---------------------------------------------------------------- front end
 
@@ -28235,8 +28149,6 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------------
     // Net/online front-end states.
 
-    pub(crate) const SEEDS_11: u32 = 40;
-
     /// The zeroed BE-library singleton at `gp_11-0x1f04` (else the FE helpers walk
     /// into the lazy disc load).
     pub(crate) fn be_library_7(c: &mut Cpu) {
@@ -28252,14 +28164,6 @@ pub(crate) mod tests {
         w(c, DATA + 0x1200 + 0x28, DATA + 0x1400);
         w(c, DATA + 0x1200 + 0x78, 0);
         w(c, wld + 0x7c, DATA + 0x1500);
-    }
-
-    /// A NUL-terminated string_4 at `a`.
-    pub(crate) fn string_4(c: &mut Cpu, a: u32, s: &str) {
-        for (i, ch) in s.bytes().enumerate() {
-            b(c, a + i as u32, ch);
-        }
-        b(c, a + s.len() as u32, 0);
     }
 
     // ------------------------------------------------------------------
@@ -28548,65 +28452,6 @@ pub(crate) mod tests {
         w_4(c, node + 0x38, 0);
     }
 
-    // ------------------------------------------------------------------
-    // Front end / online states.
-
-    /// Objects and buffers in the test data area (below the fixtures'
-    /// reserved blocks: BE at +0x30000, WORLD_5 at +0x80000, the fake log at
-    /// 0x900000 and the pools above +0x400000).
-    pub(crate) const OBJ_3: u32 = DATA;
-
-    pub(crate) const OBJ2_3: u32 = DATA + 0x800;
-
-    pub(crate) const WORLD_5: u32 = DATA + 0x8_0000;
-
-    /// The BELibrary singleton (`gp_15 - 0x1f04`, zeroed so nothing waits for
-    /// the disc) and the world (`gp_15 - 0x848`, a dummy with no riders).
-    pub(crate) fn globals_10(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), BE);
-        w(c, GAME_GP.wrapping_sub(0x848), WORLD_5);
-        let game = WORLD_5 + 0x1000;
-        w(c, WORLD_5 + 0x84, game);
-        let race = WORLD_5 + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-    }
-
-    /// The engine's size-class pool_8 allocator (same fixture as the other
-    /// waves): `gp_15 + 0xdd8` ready plus eight free nodes per size class.
-    pub(crate) fn pool_8(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w(c, GAME_GP.wrapping_add(0xdd8), 1);
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let pool_8 = DATA + 0x40_0000 + 0x4_0000 * i;
-            let base_12 = DATA + 0x80_0000 + 0x4000 * i;
-            for n in 0..8u32 {
-                let node = base_12 + 0x400 * n;
-                w(c, node, if n == 7 { 0 } else { node + 0x400 });
-            }
-            w(c, pool_8 + head, base_12);
-            w(c, GAME_GP + slot, pool_8);
-        }
-    }
-
-    /// Scrambled state, fake call hooks, a game-like `gp_15` and the standard
-    /// fixtures.
-    pub(crate) fn base_12(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = machine(c, seed, salt, calls);
-        globals_10(c);
-        pool_8(c);
-        r
-    }
-
     // ---------------------------------------------------------------- front end
 
     pub(crate) const SEEDS_14: u32 = 40;
@@ -28702,62 +28547,6 @@ pub(crate) mod tests {
         r
     }
 
-    // ------------------------------------------------------- ASCII formatting
-
-    // Objects and buffers in the test data area (below the fixtures'
-    // reserved blocks: BE at +0x30000, WORLD_6 at +0x80000, the fake log at
-    // 0x900000 and the pools above +0x400000).
-    pub(crate) const OBJ_4: u32 = DATA;
-
-    pub(crate) const OBJ2_4: u32 = DATA + 0x800;
-
-    pub(crate) const WORLD_6: u32 = DATA + 0x8_0000;
-
-    /// The BELibrary singleton (`gp - 0x1f04`, zeroed so nothing waits for
-    /// the disc) and the world (`gp - 0x848`, a dummy with no riders).
-    pub(crate) fn globals_11(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), BE);
-        w(c, GAME_GP.wrapping_sub(0x848), WORLD_6);
-        let game = WORLD_6 + 0x1000;
-        w(c, WORLD_6 + 0x84, game);
-        let race = WORLD_6 + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-    }
-
-    /// The engine's size-class pool_9 allocator: `gp + 0xdd8` ready plus eight
-    /// free nodes per size class.
-    pub(crate) fn pool_9(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w(c, GAME_GP.wrapping_add(0xdd8), 1);
-        for (i, (slot, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let pool_9 = DATA + 0x40_0000 + 0x4_0000 * i;
-            let base_15 = DATA + 0x80_0000 + 0x4000 * i;
-            for n in 0..8u32 {
-                let node = base_15 + 0x400 * n;
-                w(c, node, if n == 7 { 0 } else { node + 0x400 });
-            }
-            w(c, pool_9 + head, base_15);
-            w(c, GAME_GP + slot, pool_9);
-        }
-    }
-
-    pub(crate) fn base_15(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = machine(c, seed, salt, calls);
-        globals_11(c);
-        pool_9(c);
-        r
-    }
-
     // ---------------------------------------------------------------- front end
 
     /// The zeroed BELibrary dummy and the world singleton.
@@ -28833,21 +28622,6 @@ pub(crate) mod tests {
         pool_allocator_11(c);
         heap_init_11(c);
         r
-    }
-
-    /// Compare against the generated body and require *everything* to match:
-    /// hard state, caller-saved registers (`soft`) and LO/HI.
-    pub(crate) fn strict(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        for seed in 0..seeds {
-            let r = crate::difftest::compare(g, h, &|c| setup(c, seed));
-            assert!(
-                r.hard.is_empty() && r.soft.is_empty() && r.lohi.is_empty(),
-                "seed {seed}: hard={:#?} soft={:#?} lohi={:#?}",
-                r.hard,
-                r.soft,
-                r.lohi
-            );
-        }
     }
 
     pub(crate) const SEEDS_16: u32 = 200;
