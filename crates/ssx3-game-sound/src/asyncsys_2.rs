@@ -16,25 +16,20 @@
 //! bank handle loaded from the file layer, the queue argument handed to the bank manager's
 //! vtable method).
 //!
-//! The one stack word of `SndBank_Load` (`int size`, filled by `EAFile_LoadFileGetSize` and read
-//! back on the "kept the handle" path) lives in a scratch frame of the old frame's size (0x70)
-//! at the old offsets. Event delivery inside the cancellation and flush loops is not
-//! reproduced (native code charges no cycles); the typed bodies start at their entry address
-//! only (the old resume entries belong to unwinding register-level code). The stale argument
-//! registers the old bodies leave behind for callees that do not read them, cycle charges, stack
-//! frames and saved registers are not reproduced.
-//!
-//! Uncertain: the virtual call in `SndBank_Load` (slots 0x30/0x38 of the sound manager's object
-//! at `gp + 0x524`, +0x1d8) passes the receiver object in `a2` as well (it is left in the
-//! register by the old body's `this` calculation) and leaves `a3` stale; the callee's signature
-//! has only the adjusted `this` and the one explicit argument, so `a3` is not forwarded.
+//! Event delivery inside the cancellation and flush loops is not reproduced (native code charges
+//! no cycles); the typed bodies start at their entry address only (the old resume entries belong
+//! to unwinding register-level code). The stale argument registers the old bodies leave behind for
+//! callees that do not read them, cycle charges, stack frames and saved registers are not
+//! reproduced.
 
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::guest_call;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::eafile::{ea_file_load_file_get_size_value, LoadedFile};
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,10 +69,25 @@ const BANK_DATA: u32 = 0x10;
 const BANK_SIZE: u32 = 0x14;
 const BANK_NAME: u32 = 0x20;
 
+/// `BANK_LOCATION`.
+const LOCATION_HEAP: u32 = 0;
+const LOCATION_BUFFER: u32 = 1;
+const LOCATION_STREAM: u32 = 2;
+const STREAM_BANK_ALIGN: u32 = 0x100;
+
+/// What `SND_BankAdd` answers when only the header has to stay in memory, and when the whole file
+/// has to.
+const BANK_ADD_UPLOADED: u64 = 7;
+const BANK_ADD_KEPT: u64 = 8;
+
 /// `gp + 0x524`: the sound manager pointer; `+0x1d8` holds a pointer to the word holding the
 /// object with the vtable used by `SndBank_Load`.
 const GP_SOUND_MANAGER: u32 = 0x524;
 const MANAGER_OBJECT: u32 = 0x1d8;
+/// Vtable offsets of that object's methods: before a bank is added to stream memory, and after any
+/// bank was.
+const SLOT_BEFORE_STREAM_BANK: u32 = 0x30;
+const SLOT_BANK_LOADED: u32 = 0x38;
 
 /// The allocator name handed to `operator_new_named` (0x00482988, a string in `.rodata`).
 const NEW_NAMED_NAME: u64 = 0x0048_2988;
@@ -95,10 +105,8 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `SndBank_Unload(bank)` and `SndBank_UnloadLinked(bank)`.
 const BANK_UNLOAD: u32 = 0x0028_b528;
 const BANK_UNLOAD_LINKED: u32 = 0x0028_b2d0;
-/// `EAFile_LoadFileInto(file, buffer, size)` and `EAFile_LoadFileGetSize(file, int* size,
-/// align)` (the latter returns the loaded-file handle).
+/// `EAFile_LoadFileInto(file, buffer, size)`.
 const EA_FILE_LOAD_INTO: u32 = 0x003e_1bb8;
-const EA_FILE_GET_SIZE: u32 = 0x003e_1a70;
 /// `SND_BankAdd(bankHandleSlot, handle)`, `SND_BankGetSize(bankIndex)`,
 /// `SND_BankMove(dst, bankIndex)`.
 const BANK_ADD: u32 = 0x003b_6098;
@@ -119,17 +127,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`, at the old body's frame base; `sp`
-/// is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The signed 32-bit `div` remainder as the EE leaves it (`HI` of `div rs, rt`); a zero divisor
@@ -292,111 +289,127 @@ pub fn snd_load_queue_cancel_bank(c: &mut Cpu, this: u32, bank: u64) -> R<()> {
 // --- SndBank_Load. -----------------------------------------------------------------------------
 
 /// `void SndBank_Load(Bank* self, char* file, int align)` (0x0028_b320, the C++
-/// `cBankInstance_Load`): unloads the bank, loads its data from disc by allocation location
-/// (heap: `EAFile_LoadFileGetSize`; preloaded buffer: `EAFile_LoadFileInto`; stream memory:
-/// `EAFile_LoadFileGetSize` with align 0x100; other: no load), registers it with the sound
-/// driver (`SND_BankAdd`), then either moves the buffer into the driver's memory (stream memory
-/// or status 7), keeps the loaded handle and size (status 8 on the heap), or frees the handle
-/// (any other status except location 1). The sound manager's vtable slot 6 prepares stream
-/// memory before the add and slot 7 runs after the bank is recorded; the file name is copied to
-/// `self + 0x20`.
-pub fn snd_bank_load(c: &mut Cpu, this: u32, file: u32, align: u32) -> R<()> {
-    framed(c, 0x70, |c, buf| bank_load_body(c, this, file, align, buf))
+/// `cBankInstance_Load`): replaces the bank's data with a sound bank file and hands it to the
+/// sound driver. Where the file is loaded depends on the bank's location: a new heap block, the
+/// buffer the bank already has, or a temporary block whose header moves to the bank's buffer. The
+/// driver keeps the block, or copies the samples and leaves only the header to keep, or refuses
+/// the bank. The sound manager hears before a stream-memory bank is added and after any bank.
+///
+/// `this`, `file` and `align` are whole registers because callees get them unchanged. Returns the
+/// `v0` that `strcpy` leaves, or 0 when the file does not load.
+pub fn snd_bank_load(c: &mut Cpu, this: u64, file: u64, align: u64) -> R<u64> {
+    guest_call::with_stack(c, 0x70, |c| {
+        let bank = this as u32;
+        call_words(c, BANK_UNLOAD, [this, 0, 0, 0])?;
+        call_words(c, BANK_UNLOAD_LINKED, [this, 0, 0, 0])?;
+        let loaded = match rd32(c, bank.wrapping_add(BANK_LOCATION)) {
+            LOCATION_HEAP => load_into_new_block(c, file, align as u32)?,
+            LOCATION_BUFFER => load_into_bank_buffer(c, bank, file)?,
+            LOCATION_STREAM => load_into_new_block(c, file, STREAM_BANK_ALIGN)?,
+            // Nothing is loaded, but the bank is still added.
+            location => return add_bank(c, this, file, NOTHING_LOADED, location),
+        };
+        let Some(loaded) = loaded else {
+            return Ok(0);
+        };
+        let location = rd32(c, bank.wrapping_add(BANK_LOCATION));
+        add_bank(c, this, file, loaded, location)
+    })
 }
 
-fn bank_load_body(c: &mut Cpu, this: u32, file: u32, align: u32, buf: u32) -> R<()> {
-    gcall(c, BANK_UNLOAD, [this])?;
-    gcall(c, BANK_UNLOAD_LINKED, [this])?;
-    let location = rd32(c, this.wrapping_add(BANK_LOCATION)) as i32;
-    wr32(c, buf, 0);
-    let mut loaded: u64 = 0;
-    if location == 1 {
-        let bank_data = rd32(c, this.wrapping_add(BANK_DATA));
-        let bank_size = rd32(c, this.wrapping_add(BANK_SIZE));
-        gcall(c, EA_FILE_LOAD_INTO, [file, bank_data, bank_size])?;
-        if c.g[V0][0] == 0 {
-            return Ok(());
+const NOTHING_LOADED: LoadedFile = LoadedFile { buffer: 0, size: 0 };
+
+/// `None` when the file does not load.
+fn load_into_new_block(c: &mut Cpu, file: u64, align: u32) -> R<Option<LoadedFile>> {
+    let loaded = ea_file_load_file_get_size_value(c, file as u32, align)?;
+    Ok((loaded.buffer != 0).then_some(loaded))
+}
+
+/// Loads `file` to the buffer the bank has; `None` when that fails. The game goes by the answer of
+/// the call alone: the bank's fields are read again afterwards and are not tested.
+fn load_into_bank_buffer(c: &mut Cpu, bank: u32, file: u64) -> R<Option<LoadedFile>> {
+    let buffer = c.lw(bank.wrapping_add(BANK_DATA));
+    let size = c.lw(bank.wrapping_add(BANK_SIZE));
+    if call_words(c, EA_FILE_LOAD_INTO, [file, buffer, size, 0])? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(LoadedFile {
+        buffer: c.lw(bank.wrapping_add(BANK_DATA)),
+        size: rd32(c, bank.wrapping_add(BANK_SIZE)),
+    }))
+}
+
+/// The part of `SndBank_Load` after the file is in memory. The location is read again after each
+/// call that may change it.
+fn add_bank(c: &mut Cpu, this: u64, file: u64, loaded: LoadedFile, location: u32) -> R<u64> {
+    let bank = this as u32;
+    if location == LOCATION_STREAM {
+        let stream_field = c.lw(bank.wrapping_add(BANK_STREAM_FIELD));
+        // The object is in `a2` too, left from working out `this`.
+        call_sound_manager(c, SLOT_BEFORE_STREAM_BANK, |object| {
+            [stream_field, object, 0]
+        })?;
+    }
+    let added = call_words(
+        c,
+        BANK_ADD,
+        [sx(bank.wrapping_add(BANK_HANDLE)), loaded.buffer, 0, 0],
+    )?;
+    let location = rd32(c, bank.wrapping_add(BANK_LOCATION));
+    let is_loaded = match added {
+        BANK_ADD_UPLOADED => {
+            keep_header(c, bank, file, loaded)?;
+            true
         }
-        loaded = c.lw(this.wrapping_add(BANK_DATA));
-        let size = rd32(c, this.wrapping_add(BANK_SIZE));
-        wr32(c, buf, size);
-    } else if location < 2 {
-        if location == 0 {
-            gcall(c, EA_FILE_GET_SIZE, [file, buf, align])?;
-            let ret = c.g[V0][0];
-            if ret == 0 {
-                return Ok(());
+        BANK_ADD_KEPT => {
+            if location == LOCATION_HEAP {
+                wr32(c, bank.wrapping_add(BANK_DATA), loaded.buffer as u32);
+                wr32(c, bank.wrapping_add(BANK_SIZE), loaded.size);
             }
-            loaded = ret;
+            true
         }
-    } else if location == 2 {
-        gcall(c, EA_FILE_GET_SIZE, [file, buf, 0x100])?;
-        let ret = c.g[V0][0];
-        if ret == 0 {
-            return Ok(());
+        _ => {
+            if location != LOCATION_BUFFER {
+                call_words(c, MEM_FREE, [loaded.buffer, 0, 0, 0])?;
+            }
+            false
         }
-        loaded = ret;
-    }
+    };
+    wr32(c, bank.wrapping_add(BANK_LOADED), is_loaded.into());
+    call_sound_manager(c, SLOT_BANK_LOADED, |object| [object, 0, 0])?;
+    call_words(c, STRCPY, [sx(bank.wrapping_add(BANK_NAME)), file, 0, 0])
+}
 
-    let location_after = rd32(c, this.wrapping_add(BANK_LOCATION)) as i32;
-    if location_after == 2 {
-        let gp = c.g[GP][0] as u32;
-        let manager = rd32(c, gp.wrapping_add(GP_SOUND_MANAGER));
-        let slot = rd32(c, manager.wrapping_add(MANAGER_OBJECT));
-        let obj = rd32(c, slot);
-        let vt = rd32(c, obj);
-        let delta = c.lh(vt.wrapping_add(0x30)) as u32;
-        let method = rd32(c, vt.wrapping_add(0x34));
-        let stream_field = rd32(c, this.wrapping_add(BANK_STREAM_FIELD));
-        gcall(c, method, [obj.wrapping_add(delta), stream_field, obj])?;
+/// The driver has the samples: the header moves to the stream memory the bank has, or to a heap
+/// block of its own size.
+fn keep_header(c: &mut Cpu, bank: u32, file: u64, loaded: LoadedFile) -> R<()> {
+    let handle = c.lw(bank.wrapping_add(BANK_HANDLE));
+    let size = call_words(c, BANK_GET_SIZE, [handle, 0, 0, 0])?;
+    if rd32(c, bank.wrapping_add(BANK_LOCATION)) == LOCATION_STREAM {
+        let buffer = c.lw(bank.wrapping_add(BANK_DATA));
+        let handle = c.lw(bank.wrapping_add(BANK_HANDLE));
+        call_words(c, BANK_MOVE, [buffer, handle, 0, 0])?;
+        return Ok(());
     }
-
-    let bank_arg = sx(this.wrapping_add(BANK_HANDLE));
-    let status = call_words(c, BANK_ADD, [bank_arg, loaded, 0, 0])?;
-    if status == 7 {
-        let handle = rd32(c, this.wrapping_add(BANK_HANDLE));
-        gcall(c, BANK_GET_SIZE, [handle])?;
-        let size64 = c.g[V0][0];
-        let location_status = rd32(c, this.wrapping_add(BANK_LOCATION)) as i32;
-        if location_status == 2 {
-            let dst = rd32(c, this.wrapping_add(BANK_DATA));
-            let bank = rd32(c, this.wrapping_add(BANK_HANDLE));
-            call_words(c, BANK_MOVE, [sx(dst), sx(bank), 0, 0])?;
-        } else {
-            let ptr = call_words(c, MEM_ALLOC_NAMED128, [sx(file), size64, 0, 0])?;
-            let bank = rd32(c, this.wrapping_add(BANK_HANDLE));
-            wr32(c, this.wrapping_add(BANK_DATA), ptr as u32);
-            call_words(c, BANK_MOVE, [ptr, sx(bank), 0, 0])?;
-            call_words(c, MEM_FREE, [loaded, 0, 0, 0])?;
-            wr32(c, this.wrapping_add(BANK_SIZE), size64 as u32);
-        }
-        wr32(c, this.wrapping_add(BANK_LOADED), 1);
-    } else if status == 8 {
-        let location_status = rd32(c, this.wrapping_add(BANK_LOCATION)) as i32;
-        if location_status == 0 {
-            let size = rd32(c, buf);
-            wr32(c, this.wrapping_add(BANK_DATA), loaded as u32);
-            wr32(c, this.wrapping_add(BANK_SIZE), size);
-        }
-        wr32(c, this.wrapping_add(BANK_LOADED), 1);
-    } else {
-        let location_status = rd32(c, this.wrapping_add(BANK_LOCATION)) as i32;
-        if location_status != 1 {
-            call_words(c, MEM_FREE, [loaded, 0, 0, 0])?;
-        }
-        wr32(c, this.wrapping_add(BANK_LOADED), 0);
-    }
-
-    let gp = c.g[GP][0] as u32;
-    let manager = rd32(c, gp.wrapping_add(GP_SOUND_MANAGER));
-    let slot = rd32(c, manager.wrapping_add(MANAGER_OBJECT));
-    let obj = rd32(c, slot);
-    let vt = rd32(c, obj);
-    let delta = c.lh(vt.wrapping_add(0x38)) as u32;
-    let method = rd32(c, vt.wrapping_add(0x3c));
-    gcall(c, method, [obj.wrapping_add(delta), obj])?;
-    gcall(c, STRCPY, [this.wrapping_add(BANK_NAME), file])?;
+    let buffer = call_words(c, MEM_ALLOC_NAMED128, [file, size, 0, 0])?;
+    let handle = c.lw(bank.wrapping_add(BANK_HANDLE));
+    wr32(c, bank.wrapping_add(BANK_DATA), buffer as u32);
+    call_words(c, BANK_MOVE, [buffer, handle, 0, 0])?;
+    call_words(c, MEM_FREE, [loaded.buffer, 0, 0, 0])?;
+    wr32(c, bank.wrapping_add(BANK_SIZE), size as u32);
     Ok(())
+}
+
+/// A virtual call on the sound manager's object; `args` gets the object and gives `a1..a3`.
+fn call_sound_manager(c: &mut Cpu, slot: u32, args: impl FnOnce(u64) -> [u64; 3]) -> R<u64> {
+    let manager = rd32(c, (c.g[GP][0] as u32).wrapping_add(GP_SOUND_MANAGER));
+    let holder = rd32(c, manager.wrapping_add(MANAGER_OBJECT));
+    let object = rd32(c, holder);
+    let method = rd32(c, object).wrapping_add(slot);
+    let this = object.wrapping_add(c.lh(method) as u32);
+    let target = rd32(c, method.wrapping_add(4));
+    let [a1, a2, a3] = args(sx(object));
+    call_words(c, target, [sx(this), a1, a2, a3])
 }
 
 // --- SndLoadQueue_AllocAsyncBuffer. ------------------------------------------------------------
@@ -519,11 +532,14 @@ fn a_snd_load_queue_cancel_bank(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_snd_bank_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = snd_bank_load(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    let r = snd_bank_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
 }
 
 fn a_snd_load_queue_alloc_async_buffer(c: &mut Cpu) {
@@ -591,6 +607,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_snd_load_queue_finish_current_fail,
         "SndLoadQueue_FinishCurrentFail",
     ),
+    (0x0028_b320, a_snd_bank_load, "SndBank_Load"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -601,8 +618,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::driver_fakes::{self, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A, VIRTUAL_B};
     use crate::ssx3_ee as ee;
 
     /// The gate word of this module's fakes (the old bodies run when it is off) and magic.
@@ -612,14 +630,9 @@ mod tests {
     /// Fixture region (inside DATA + 0x10000..0x40000): config words, the object structs, the
     /// ring data arrays, the vtables / manager chain, the strings and extra words.
     const CFG: u32 = DATA + 0x10000;
-    const CFG_LOAD_ZERO: u32 = CFG;
-    const CFG_LOAD_SIZE: u32 = CFG + 4;
-    const CFG_BANK_ADD_STATUS: u32 = CFG + 8;
-    const CFG_BANK_GET_SIZE: u32 = CFG + 0xc;
     const CFG_FINISH_DECREMENT: u32 = CFG + 0x10;
     const OBJ: u32 = DATA + 0x11000;
     const ARR: u32 = DATA + 0x12000;
-    const EXTRA: u32 = DATA + 0x13000;
     const VTABLE: u32 = DATA + 0x14000;
     const STR: u32 = DATA + 0x15000;
 
@@ -652,46 +665,6 @@ mod tests {
         OPERATOR_NEW_NAMED
     );
     gated_fake!(
-        fake_bank_unload,
-        s07::OVERRIDE_0028B528 / f_0028b528__generated,
-        BANK_UNLOAD
-    );
-    gated_fake!(
-        fake_bank_unload_linked,
-        s07::OVERRIDE_0028B2D0 / f_0028b2d0__generated,
-        BANK_UNLOAD_LINKED
-    );
-    gated_fake!(
-        fake_load_into,
-        s14::OVERRIDE_003E1BB8 / f_003e1bb8__generated,
-        EA_FILE_LOAD_INTO
-    );
-    gated_fake!(
-        fake_bank_add,
-        s13::OVERRIDE_003B6098 / f_003b6098__generated,
-        BANK_ADD
-    );
-    gated_fake!(
-        fake_bank_get_size,
-        s13::OVERRIDE_003B6528 / f_003b6528__generated,
-        BANK_GET_SIZE
-    );
-    gated_fake!(
-        fake_bank_move,
-        s13::OVERRIDE_003B6548 / f_003b6548__generated,
-        BANK_MOVE
-    );
-    gated_fake!(
-        fake_alloc_named,
-        s06::OVERRIDE_00252FA0 / f_00252fa0__generated,
-        MEM_ALLOC_NAMED128
-    );
-    gated_fake!(
-        fake_mem_free,
-        s06::OVERRIDE_002523A8 / f_002523a8__generated,
-        MEM_FREE
-    );
-    gated_fake!(
         fake_timer_delay,
         s14::OVERRIDE_003E4FB0 / f_003e4fb0__generated,
         TIMER_DELAY
@@ -722,24 +695,6 @@ mod tests {
         fakes::fake_call(c, LOAD_QUEUE_FINISH_CURRENT);
     }
 
-    /// `EAFile_LoadFileGetSize` logs the call and writes the configured size through its out
-    /// pointer.
-    fn fake_load_get_size(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC as u32 {
-            return fall_back(
-                c,
-                prev_cell(fake_load_get_size),
-                ee::s14::f_003e1a70__generated,
-            );
-        }
-        let out = c.g[A1][0] as u32;
-        if out != 0 {
-            let v = c.bus.read32(CFG_LOAD_SIZE);
-            c.bus.write32(out, v);
-        }
-        fakes::fake_call(c, EA_FILE_GET_SIZE);
-    }
-
     fn install() {
         macro_rules! hook_fake {
             ($slot:path, $fake:ident) => {
@@ -747,36 +702,11 @@ mod tests {
             };
         }
         hook_fake!(ee::s07::OVERRIDE_00289DF0, fake_finish_current);
-        hook_fake!(ee::s14::OVERRIDE_003E1A70, fake_load_get_size);
         hook_fake!(ee::s07::OVERRIDE_0028A298, fake_start_next);
         hook_fake!(ee::s15::OVERRIDE_004166F4, fake_strcpy);
         hook_fake!(ee::s10::OVERRIDE_00317E30, fake_new_named);
-        hook_fake!(ee::s07::OVERRIDE_0028B528, fake_bank_unload);
-        hook_fake!(ee::s07::OVERRIDE_0028B2D0, fake_bank_unload_linked);
-        hook_fake!(ee::s14::OVERRIDE_003E1BB8, fake_load_into);
-        hook_fake!(ee::s13::OVERRIDE_003B6098, fake_bank_add);
-        hook_fake!(ee::s13::OVERRIDE_003B6528, fake_bank_get_size);
-        hook_fake!(ee::s13::OVERRIDE_003B6548, fake_bank_move);
-        hook_fake!(ee::s06::OVERRIDE_00252FA0, fake_alloc_named);
-        hook_fake!(ee::s06::OVERRIDE_002523A8, fake_mem_free);
         hook_fake!(ee::s14::OVERRIDE_003E4FB0, fake_timer_delay);
         hook_fake!(ee::s10::OVERRIDE_00317E98, fake_ea_mem_free);
-    }
-
-    /// The deterministic forced results and the early-return controls of the bank-load test.
-    fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        match r[0] as u32 {
-            EA_FILE_LOAD_INTO | EA_FILE_GET_SIZE => {
-                if c.bus.read32(CFG_LOAD_ZERO) != 0 {
-                    Map::AsWith(*r, 0)
-                } else {
-                    Map::Keep
-                }
-            }
-            BANK_ADD => Map::AsWith(*r, c.bus.read32(CFG_BANK_ADD_STATUS) as u64),
-            BANK_GET_SIZE => Map::AsWith(*r, c.bus.read32(CFG_BANK_GET_SIZE) as u64),
-            _ => Map::Keep,
-        }
     }
 
     fn arm(c: &mut Cpu) {
@@ -886,97 +816,213 @@ mod tests {
             a_snd_load_queue_cancel_bank,
             300,
             &cancel_setup,
-            map,
+            fakes::kernel_map,
             &[],
         );
     }
 
     // --- SndBank_Load. -------------------------------------------------------------------------
 
-    /// All allocation locations (0, 1, 2, 3, 4, -1), the file-layer early returns, the three
-    /// status values handled specially (7, 8, 1, other), the stream-memory vtable call and the
-    /// final vtable slot/strcpy. The vtable targets are the miss fake.
-    fn bank_load_setup(c: &mut Cpu, seed: u32) {
-        let _ = fakes::machine(c, seed, MAGIC ^ 0x0b32, 0);
-        arm(c);
-        let mut r = Rng(MAGIC ^ 0x28b320 ^ ((seed as u64) << 32));
-        fill(c, &mut r, OBJ, 0x60 / 4);
-        let location = match seed % 6 {
-            0 => 0i32,
-            1 => 1,
-            2 => 2,
-            3 => 3,
-            4 => 4,
-            _ => -1,
+    /// Every location with each answer of the driver, files that do not load, whole registers from
+    /// the loader and the allocator, and one seed in two a call that changes a word of the bank.
+    fn bank_load_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const BANK_WORDS: [u32; 5] = [
+            BANK_LOCATION,
+            BANK_HANDLE,
+            BANK_STREAM_FIELD,
+            BANK_DATA,
+            BANK_SIZE,
+        ];
+        fill(c, r, OBJECT, 0x40);
+        fill(c, r, OTHER, 0x40);
+        let location = [0, 1, 2, 3, u32::MAX][seed as usize % 5];
+        c.bus.write32(OBJECT + BANK_LOCATION, location);
+        let loads = seed / 5 % 6 != 0;
+        let buffer = if loads {
+            driver_fakes::rand64(r) | 1
+        } else {
+            0
         };
-        let q = seed / 6;
-        let load_zero = q % 5 == 0;
-        let status = [7u32, 8, 1, 3][(q % 4) as usize];
-        let load_size = 0x80 + r.next_u32() % 0x400;
-        let bank_size = 0x40 + r.next_u32() % 0x200;
-        c.bus.write32(CFG_LOAD_ZERO, load_zero as u32);
-        c.bus.write32(CFG_LOAD_SIZE, load_size);
-        c.bus.write32(CFG_BANK_ADD_STATUS, status);
-        c.bus.write32(CFG_BANK_GET_SIZE, bank_size);
-        c.bus.write32(CFG_FINISH_DECREMENT, 0);
+        driver_fakes::loaded_file(s, buffer, r.next_u32());
+        s.answers(EA_FILE_LOAD_INTO, &[buffer]);
+        let random = driver_fakes::rand64(r);
+        let added = [7, 8, 1, 7 | 1 << 32, 8 | 1 << 32, 7, 8, random][(seed / 30 % 8) as usize];
+        s.answers(BANK_ADD, &[added]);
+        s.answers(BANK_GET_SIZE, &[driver_fakes::rand64(r)]);
 
-        let this = OBJ;
-        c.bus.write32(this + BANK_LOCATION, location as u32);
-        c.bus.write32(this + BANK_HANDLE, r.next_u32());
-        c.bus.write32(this + BANK_STREAM_FIELD, r.next_u32());
-        c.bus.write32(this + BANK_DATA, ARR + 0x40);
-        c.bus.write32(this + BANK_SIZE, r.next_u32());
-        c.bus.write32(this + BANK_LOADED, r.next_u32());
-        for off in (BANK_NAME..BANK_NAME + 0x20).step_by(4) {
-            c.bus.write32(this + off, r.next_u32());
-        }
-        // The sound manager chain at gp + 0x524.
-        let manager = EXTRA;
-        let slot = EXTRA + 0x40;
-        let obj = EXTRA + 0x80;
-        let vt = EXTRA + 0x100;
+        let (manager, holder, object, vtable) =
+            (OTHER, OTHER + 0x200, OTHER + 0x240, OTHER + 0x280);
         c.bus.write32(GAME_GP + GP_SOUND_MANAGER, manager);
-        c.bus.write32(manager + MANAGER_OBJECT, slot);
-        c.bus.write32(slot, obj);
-        c.bus.write32(obj, vt);
-        let d1 = ((r.next_u32() as i16) & !3_i16) as u16;
-        let d2 = ((r.next_u32() as i16) & !3_i16) as u16;
-        c.bus.write16(vt + 0x30, d1);
-        c.bus.write32(vt + 0x34, fakes::FAKE);
-        c.bus.write16(vt + 0x38, d2);
-        c.bus.write32(vt + 0x3c, fakes::FAKE);
-        // The fixture string area (strcpy is faked; the `file` pointer only needs to be valid
-        // and aligned).
-        for i in 0..32u32 {
-            c.bus.write8(STR + i, b'f');
-        }
+        c.bus.write32(manager + MANAGER_OBJECT, holder);
+        c.bus.write32(holder, object);
+        c.bus.write32(object, vtable);
+        driver_fakes::method(c, r, vtable + SLOT_BEFORE_STREAM_BANK, VIRTUAL_A);
+        driver_fakes::method(c, r, vtable + SLOT_BANK_LOADED, VIRTUAL_B);
+        s.virtual_lanes(VIRTUAL_A, 3);
+        s.virtual_lanes(VIRTUAL_B, 2);
 
-        let align = match seed % 7 {
-            0 => 0x100,
-            3 => 0x204,
-            _ => 0,
-        };
-        c.g[A0][0] = sx(this);
-        c.g[A1][0] = sx(STR);
-        c.g[A2][0] = sx(align);
-        c.pc = 0x0028_b320;
+        if r.next_u32() % 2 == 0 {
+            let word = driver_fakes::pick(r, &BANK_WORDS);
+            let value = if word == BANK_LOCATION {
+                r.next_u32() % 4
+            } else {
+                r.next_u32()
+            };
+            s.store_at(r.next_u32() % 8, OBJECT + word, value);
+        }
+        c.g[A0][0] = driver_fakes::pointer(r, OBJECT);
+        c.g[A1][0] = driver_fakes::rand64(r);
+        c.g[A2][0] = driver_fakes::rand64(r);
     }
 
-    /// `SndBank_Load`: all load locations, early returns of both file loaders, the three status
-    /// arms and their type-dependent sub-arms, the stream vtable call and the final vtable slot
-    /// and `strcpy`. Not reached: an unpredicted non-zero upper half of a returned handle
-    /// through the fake (the deterministic fake's results are canonical) and unwinding callees.
     #[test]
     fn snd_bank_load_boundary() {
-        install();
-        fakes::boundary_mapped(
-            ee::s07::f_0028b320__generated,
-            a_snd_bank_load,
-            240,
-            &bank_load_setup,
-            map,
-            &[],
-        );
+        const LOAD: u32 = driver_fakes::CALL_WITH_PRIORITY;
+        driver_fakes::check(Row {
+            entry: 0x0028_b320,
+            old: ee::s07::f_0028b320__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 960,
+            unwind_seeds: 240,
+            fixture: bank_load_fixture,
+            exits: &[
+                // The file does not load.
+                (&[BANK_UNLOAD, BANK_UNLOAD_LINKED, LOAD], Some(0)),
+                (
+                    &[BANK_UNLOAD, BANK_UNLOAD_LINKED, EA_FILE_LOAD_INTO],
+                    Some(0),
+                ),
+                // The driver keeps the block.
+                (
+                    &[
+                        BANK_UNLOAD,
+                        BANK_UNLOAD_LINKED,
+                        LOAD,
+                        BANK_ADD,
+                        VIRTUAL_B,
+                        STRCPY,
+                    ],
+                    None,
+                ),
+                // The header moves to a new block, and to stream memory.
+                (
+                    &[
+                        BANK_UNLOAD,
+                        BANK_UNLOAD_LINKED,
+                        LOAD,
+                        BANK_ADD,
+                        BANK_GET_SIZE,
+                        MEM_ALLOC_NAMED128,
+                        BANK_MOVE,
+                        MEM_FREE,
+                        VIRTUAL_B,
+                        STRCPY,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        BANK_UNLOAD,
+                        BANK_UNLOAD_LINKED,
+                        LOAD,
+                        VIRTUAL_A,
+                        BANK_ADD,
+                        BANK_GET_SIZE,
+                        BANK_MOVE,
+                        VIRTUAL_B,
+                        STRCPY,
+                    ],
+                    None,
+                ),
+                // The driver refuses the bank in the bank's own buffer, and nothing at all.
+                (
+                    &[
+                        BANK_UNLOAD,
+                        BANK_UNLOAD_LINKED,
+                        EA_FILE_LOAD_INTO,
+                        BANK_ADD,
+                        VIRTUAL_B,
+                        STRCPY,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        BANK_UNLOAD,
+                        BANK_UNLOAD_LINKED,
+                        BANK_ADD,
+                        MEM_FREE,
+                        VIRTUAL_B,
+                        STRCPY,
+                    ],
+                    None,
+                ),
+            ],
+            kept: &[],
+            watch: &[],
+        });
+    }
+
+    /// A bank with its own buffer, which is 0 all along, is set to 0 by the load, or which the driver
+    /// turns into a heap block.
+    fn own_buffer_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        // The seeds of `bank_load_fixture` whose bank has a buffer, all with files that load.
+        let nth = seed / 5 * 6 + seed % 5 + 1;
+        bank_load_fixture(c, r, s, nth * 5 + 1);
+        match seed % 3 {
+            0 => {
+                c.bus.write32(OBJECT + BANK_DATA, 0);
+                s.store_at(0, OBJECT + BANK_HANDLE, r.next_u32());
+            }
+            1 => s.store_at(2, OBJECT + BANK_DATA, 0),
+            _ => s.store_at(3, OBJECT + BANK_LOCATION, LOCATION_HEAP),
+        }
+    }
+
+    /// The load has succeeded whatever the buffer is, so the bank is added.
+    #[test]
+    fn snd_bank_load_own_buffer() {
+        driver_fakes::check(Row {
+            entry: 0x0028_b320,
+            old: ee::s07::f_0028b320__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 240,
+            unwind_seeds: 80,
+            fixture: own_buffer_fixture,
+            exits: &[
+                // The driver keeps the block or refuses the bank, and the header moves.
+                (
+                    &[
+                        BANK_UNLOAD,
+                        BANK_UNLOAD_LINKED,
+                        EA_FILE_LOAD_INTO,
+                        BANK_ADD,
+                        VIRTUAL_B,
+                        STRCPY,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        BANK_UNLOAD,
+                        BANK_UNLOAD_LINKED,
+                        EA_FILE_LOAD_INTO,
+                        BANK_ADD,
+                        BANK_GET_SIZE,
+                        MEM_ALLOC_NAMED128,
+                        BANK_MOVE,
+                        MEM_FREE,
+                        VIRTUAL_B,
+                        STRCPY,
+                    ],
+                    None,
+                ),
+            ],
+            kept: &[],
+            watch: &[],
+        });
     }
 
     // --- SndLoadQueue_AllocAsyncBuffer. --------------------------------------------------------
@@ -1018,7 +1064,7 @@ mod tests {
             a_snd_load_queue_alloc_async_buffer,
             120,
             &alloc_setup,
-            map,
+            fakes::kernel_map,
             &[],
         );
     }
@@ -1081,7 +1127,7 @@ mod tests {
             a_snd_load_queue_push,
             240,
             &push_setup,
-            map,
+            fakes::kernel_map,
             &[],
         );
     }
@@ -1154,7 +1200,7 @@ mod tests {
             a_snd_bank_man_notify_queue_heads,
             120,
             &notify_setup,
-            map,
+            fakes::kernel_map,
             &[],
         );
     }
@@ -1189,7 +1235,7 @@ mod tests {
             a_snd_load_queue_flush,
             64,
             &flush_setup,
-            map,
+            fakes::kernel_map,
             &[],
         );
     }
@@ -1215,7 +1261,7 @@ mod tests {
             a_snd_load_queue_finish_current_ok,
             24,
             &|c, seed| finish_setup(c, seed, 0x002b_9e70),
-            map,
+            fakes::kernel_map,
             &[],
         );
     }
@@ -1230,7 +1276,7 @@ mod tests {
             a_snd_load_queue_finish_current_fail,
             24,
             &|c, seed| finish_setup(c, seed, 0x002b_9e90),
-            map,
+            fakes::kernel_map,
             &[],
         );
     }

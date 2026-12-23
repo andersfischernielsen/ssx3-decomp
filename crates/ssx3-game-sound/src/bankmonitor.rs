@@ -11,22 +11,23 @@
 //! volume queries, `memset`, the instance reset/fade/poll helpers, the allocator and the
 //! `SNDSTRM_overhead` query) stays a call by address so the call logs match the old bodies.
 //!
-//! `PATH_PlatRefreshStatus` (`pathxSND_refreshAll`) lends its old frame's scratch area below `sp` to
-//! the header/status calls that fill output structs the body reads back; that scratch is a bridge
-//! only, no state lives there. Its bank-position elapsed milliseconds go through `FpuF32` in the
-//! old operation order (including the unsigned-int conversion sequence for samples with the sign
-//! bit set).
+//! `PATH_PlatRefreshStatus` (`pathxSND_refreshAll`) gets the driver's status records by value. Its
+//! elapsed milliseconds of a bank sound go through `FpuF32` in the old operation order.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, event delivery at
 //! loop back edges, and stale caller-saved argument registers a callee does not read.
 
 use crate::abi::{self, arg, arg64, farg, set_ret};
 use crate::call::{gcall, Unwound};
+use crate::events::{deliver_event_here, event_due};
+use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::streamsys::{STATE_INACTIVE, STATE_PLAYING, STATE_QUEUED};
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::snd_util::get_sound_info_value;
+use ssx3_game_sys::sndstrm::{get_request_status_value, get_status_value};
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,11 +51,8 @@ const SNDSTRM_OVERHEAD: u32 = 0x003b_7b00;
 const SNDSTRM_MODIFY_HOLD: u32 = 0x003b_7d80;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-const SNDBANK_READ_PATCH_HEADER: u32 = 0x003b_6670;
 const SND_TIME_REMAINING: u32 = 0x003b_8ad8;
 const SND_GET_VOLUME: u32 = 0x003b_86c0;
-const SNDSTRM_STATUS: u32 = 0x003b_7b48;
-const SNDSTRM_REQUEST_STATUS: u32 = 0x003b_7c40;
 const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
 
 // --- Guest data and layouts. -------------------------------------------------------------------
@@ -122,17 +120,14 @@ const BK_MEMORY: u32 = 0x14;
 const BK_USED: u32 = 0x1c;
 const BK_LAST_PLAY: u32 = 0x24;
 
-/// The `PATH_PlatRefreshStatus` scratch frame offsets (its old frame layout).
-const RF_FRAME_SIZE: u32 = 0x170;
-const RF_INFO: u32 = 0x0;
-const RF_ST: u32 = 0x10;
-const RF_ST_STATE: u32 = 0x0;
-const RF_ST_A: u32 = 0x4;
-const RF_ST_B: u32 = 0x8;
-const RF_ST_C: u32 = 0xc;
-const RF_HDR: u32 = 0x20;
-const RF_BUF: u32 = 0x30;
-const RF_POS_SAMPLES: u32 = 0xa0;
+/// What the sound library answers about a bank or stream it does not know.
+const SOUND_UNKNOWN: u32 = -8i32 as u32;
+/// A request's handle once its voice or stream request is gone.
+const NO_HANDLE: u32 = u32::MAX;
+/// `SND_TimeRemaining` counts in 10 ms ticks.
+const MS_PER_TICK: u32 = 10;
+/// 1000.0.
+const MS_PER_SECOND: u32 = 0x447a_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -160,19 +155,6 @@ fn player_base(idx: u32) -> u32 {
 
 fn bank_slot(index: u32) -> u32 {
     PATH_BANKS.wrapping_add(index.wrapping_mul(PATH_BANK_STRIDE))
-}
-
-/// Runs `f` with scratch below `sp` (a register-level callee's output pointers need guest memory;
-/// no state lives there) and puts `sp` back on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // --- FileParser. -------------------------------------------------------------------------------
@@ -560,194 +542,200 @@ pub fn path_plat_mark_track_dirty(c: &mut Cpu, idx: u32) -> u32 {
     1
 }
 
-/// `pathxSND_refreshAll(reset)` (0x2aefa8): under the sound lock, either mark every open player
-/// dirty (reset != 0) or refresh every slot's status and play position.
-pub fn path_plat_refresh_status(c: &mut Cpu, reset: u32) -> R<()> {
-    with_stack(c, RF_FRAME_SIZE, |c, frame| {
+/// The `idx`th request of a player. Its address is read from the player each time: the sound
+/// calls in between may replace the table.
+fn request(c: &mut Cpu, player: u32, idx: u32) -> u32 {
+    rd32(c, player.wrapping_add(PL_REQUESTS)).wrapping_add(idx.wrapping_mul(RQ_STRIDE))
+}
+
+/// What a refresh finds out about a player's sound.
+struct PlayPosition {
+    /// The sound library's answer about the bank or stream; `SOUND_UNKNOWN` when it was not asked.
+    status: u32,
+    elapsed_ms: u32,
+    remaining_ms: u32,
+}
+
+impl PlayPosition {
+    const UNKNOWN: Self = Self {
+        status: SOUND_UNKNOWN,
+        elapsed_ms: 0,
+        remaining_ms: 0,
+    };
+}
+
+/// `pathxSND_refreshAll(reset)` (0x2aefa8): under the sound lock, bring every open player's
+/// status, volume and play position up to date, or with `reset` mark every one dirty. Returns the
+/// `v0` that `SND_Unlock` leaves.
+pub fn path_plat_refresh_status(c: &mut Cpu, reset: u32) -> R<u64> {
+    guest_call::with_stack(c, 0x170, |c| {
         gcall(c, SND_LOCK, [])?;
-        for i in 0..PATH_PLAYER_COUNT {
-            let slot = player_base(i);
-            let m = rd32(c, slot);
-            if m == 0 {
+        for idx in 0..PATH_PLAYER_COUNT {
+            if idx != 0 && event_due(c) {
+                deliver_event_here(c, 0x002a_eff0);
+            }
+            let player = rd32(c, player_base(idx));
+            if player == 0 {
                 continue;
             }
             if reset != 0 {
-                wr32(c, m.wrapping_add(PL_STATUS), 0);
-                c.sb(m.wrapping_add(PL_DIRTY), 1);
+                wr32(c, player.wrapping_add(PL_STATUS), 0);
+                c.sb(player.wrapping_add(PL_DIRTY), 1);
                 continue;
             }
-            let mut elapsed = 0u32;
-            let mut remaining = 0u32;
-            let mut status_result = -8i32;
-            let handle = rd32(c, m.wrapping_add(PL_HANDLE)) as i32;
-            wr32(c, m.wrapping_add(PL_BUSY), 1);
-            if handle < 0 {
-                // Nothing to query: done stores below.
-                wr32(c, m.wrapping_add(PL_ELAPSED), elapsed);
-                wr32(c, m.wrapping_add(PL_REMAINING), remaining);
-                wr32(c, m.wrapping_add(PL_STATUS), status_result as u32);
-                c.sb(m.wrapping_add(PL_DIRTY), 0);
-                continue;
-            }
-            if c.lb(m.wrapping_add(PL_IS_BANK)) != 0 {
-                let patch = rd32(c, m.wrapping_add(PL_PATCH)) as i32;
-                if patch >= 0 {
-                    let reqs = rd32(c, m.wrapping_add(PL_REQUESTS));
-                    let req_handle = rd32(c, reqs.wrapping_add(RQ_HANDLE)) as i32;
-                    if req_handle >= 0 {
-                        let rc = gcall(
-                            c,
-                            SNDBANK_READ_PATCH_HEADER,
-                            [
-                                handle as u32,
-                                patch as u32,
-                                frame.wrapping_add(RF_HDR),
-                                frame.wrapping_add(RF_BUF),
-                                frame.wrapping_add(RF_POS_SAMPLES),
-                            ],
-                        )?;
-                        status_result = rc as i32;
-                        // Re-read the request table after each guest call, as the old body does.
-                        let after_header = rd32(c, m.wrapping_add(PL_REQUESTS));
-                        if status_result >= 0 {
-                            let handle_word = rd32(c, after_header.wrapping_add(RQ_HANDLE));
-                            let rem = gcall(c, SND_TIME_REMAINING, [handle_word])? as i32;
-                            if rem < 0 {
-                                remaining = 0;
-                                let after_timer = rd32(c, m.wrapping_add(PL_REQUESTS));
-                                wr32(c, after_timer.wrapping_add(RQ_HANDLE), 0xffff_ffff);
-                            } else {
-                                remaining = (rem as u32).wrapping_mul(10);
-                                let samples = rd32(c, frame.wrapping_add(RF_POS_SAMPLES));
-                                let samples_f = if (samples as i32) < 0 {
-                                    let half = (samples >> 1) | (samples & 1);
-                                    let f = FpuF32::from_i32(half as i32);
-                                    f + f
-                                } else {
-                                    FpuF32::from_i32(samples as i32)
-                                };
-                                let rate = c.lhu(frame.wrapping_add(RF_HDR)) as i32;
-                                let rate_f = FpuF32::from_i32(rate);
-                                let ms = samples_f.div(rate_f) * FpuF32(0x447a_0000);
-                                elapsed = (ms.to_i32() as u32).wrapping_sub(remaining);
-                                let after_timer = rd32(c, m.wrapping_add(PL_REQUESTS));
-                                wr32(c, after_timer.wrapping_add(RQ_POSITION), remaining);
-                                let reqs_len = rd32(c, m.wrapping_add(PL_REQUESTS));
-                                let buffered = rd32(c, reqs_len.wrapping_add(RQ_LENGTH));
-                                wr32(c, m.wrapping_add(PL_BUFFERED), buffered);
-                                let req_handle = rd32(c, reqs_len.wrapping_add(RQ_HANDLE));
-                                let vol = gcall(c, SND_GET_VOLUME, [req_handle])?;
-                                wr32(c, m.wrapping_add(PL_VOLUME), vol);
-                                let after_vol = rd32(c, m.wrapping_add(PL_REQUESTS));
-                                let current = rd32(c, after_vol.wrapping_add(RQ_HANDLE));
-                                wr32(c, m.wrapping_add(PL_CURRENT), current);
-                            }
-                        } else {
-                            wr32(c, after_header.wrapping_add(RQ_POSITION), 0);
-                            let reqs_len = rd32(c, m.wrapping_add(PL_REQUESTS));
-                            let buffered = rd32(c, reqs_len.wrapping_add(RQ_LENGTH));
-                            wr32(c, m.wrapping_add(PL_BUFFERED), buffered);
-                            let req_handle = rd32(c, reqs_len.wrapping_add(RQ_HANDLE));
-                            let vol = gcall(c, SND_GET_VOLUME, [req_handle])?;
-                            wr32(c, m.wrapping_add(PL_VOLUME), vol);
-                            let after_vol = rd32(c, m.wrapping_add(PL_REQUESTS));
-                            let current = rd32(c, after_vol.wrapping_add(RQ_HANDLE));
-                            wr32(c, m.wrapping_add(PL_CURRENT), current);
-                        }
-                    }
-                }
+            let handle = rd32(c, player.wrapping_add(PL_HANDLE));
+            wr32(c, player.wrapping_add(PL_BUSY), 1);
+            let position = if (handle as i32) < 0 {
+                PlayPosition::UNKNOWN
+            } else if c.lb(player.wrapping_add(PL_IS_BANK)) != 0 {
+                refresh_bank_player(c, player, handle)?
             } else {
-                let info = frame.wrapping_add(RF_INFO);
-                let st = frame.wrapping_add(RF_ST);
-                let rc = gcall(c, SNDSTRM_STATUS, [handle as u32, info])?;
-                status_result = rc as i32;
-                wr32(c, m.wrapping_add(PL_BUFFERED), 0);
-                let req_count = c.lb(m.wrapping_add(PL_REQUEST_COUNT)) as i32;
-                let info_count = rd32(c, info) as i32;
-                if !(info_count < req_count) {
-                    wr32(c, m.wrapping_add(PL_BUSY), 0);
-                }
-                let count = c.lb(m.wrapping_add(PL_REQUEST_COUNT)) as i32;
-                if count > 0 {
-                    let mut done = 0i32;
-                    let mut off = 0u32;
-                    loop {
-                        let reqs = rd32(c, m.wrapping_add(PL_REQUESTS));
-                        let sub = reqs.wrapping_add(off);
-                        wr32(c, sub.wrapping_add(RQ_POSITION), 0);
-                        let sub_handle = rd32(c, m.wrapping_add(PL_REQUESTS)).wrapping_add(off);
-                        let h = rd32(c, sub_handle.wrapping_add(RQ_HANDLE)) as i32;
-                        if h >= 0 {
-                            gcall(c, SNDSTRM_REQUEST_STATUS, [h as u32, st])?;
-                            let state = rd32(c, st.wrapping_add(RF_ST_STATE)) as i32;
-                            if state == 1 {
-                                let sub = rd32(c, m.wrapping_add(PL_REQUESTS)).wrapping_add(off);
-                                let len = rd32(c, sub.wrapping_add(RQ_LENGTH));
-                                wr32(c, sub.wrapping_add(RQ_POSITION), len);
-                                let sub2 = rd32(c, m.wrapping_add(PL_REQUESTS)).wrapping_add(off);
-                                let len2 = rd32(c, sub2.wrapping_add(RQ_LENGTH));
-                                let ptotal =
-                                    rd32(c, m.wrapping_add(PL_POS_TOTAL)).wrapping_add(len2);
-                                wr32(c, m.wrapping_add(PL_POS_TOTAL), ptotal);
-                                wr32(c, m.wrapping_add(PL_BUSY), 0);
-                                let st_c = rd32(c, st.wrapping_add(RF_ST_C));
-                                let buffered =
-                                    rd32(c, m.wrapping_add(PL_BUFFERED)).wrapping_add(st_c);
-                                wr32(c, m.wrapping_add(PL_BUFFERED), buffered);
-                                let chan = rd32(c, sub2.wrapping_add(RQ_HANDLE));
-                                wr32(c, m.wrapping_add(PL_CURRENT), chan);
-                            } else if state == 0 || state == 2 {
-                                let st_a = rd32(c, st.wrapping_add(RF_ST_A));
-                                let st_b = rd32(c, st.wrapping_add(RF_ST_B));
-                                let sub = rd32(c, m.wrapping_add(PL_REQUESTS)).wrapping_add(off);
-                                if st_a == 0 && st_b == 0 {
-                                    let len = rd32(c, sub.wrapping_add(RQ_LENGTH));
-                                    elapsed = st_b;
-                                    remaining = len;
-                                } else {
-                                    elapsed = st_a;
-                                    remaining = st_b;
-                                }
-                                wr32(c, sub.wrapping_add(RQ_POSITION), remaining);
-                                let ptotal =
-                                    rd32(c, m.wrapping_add(PL_POS_TOTAL)).wrapping_add(remaining);
-                                wr32(c, m.wrapping_add(PL_POS_TOTAL), ptotal);
-                                let st_c = rd32(c, st.wrapping_add(RF_ST_C));
-                                let buffered =
-                                    rd32(c, m.wrapping_add(PL_BUFFERED)).wrapping_add(st_c);
-                                wr32(c, m.wrapping_add(PL_BUFFERED), buffered);
-                                if (st_c as i32) < (st_b as i32) {
-                                    wr32(c, m.wrapping_add(PL_BUSY), 0);
-                                }
-                                let sub_cur =
-                                    rd32(c, m.wrapping_add(PL_REQUESTS)).wrapping_add(off);
-                                let chan = rd32(c, sub_cur.wrapping_add(RQ_HANDLE));
-                                wr32(c, m.wrapping_add(PL_CURRENT), chan);
-                            } else {
-                                let sub = rd32(c, m.wrapping_add(PL_REQUESTS)).wrapping_add(off);
-                                wr32(c, sub.wrapping_add(RQ_HANDLE), 0xffff_ffff);
-                            }
-                        }
-                        done += 1;
-                        let next_count = c.lb(m.wrapping_add(PL_REQUEST_COUNT)) as i32;
-                        if done < next_count {
-                            off = off.wrapping_add(RQ_STRIDE);
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                let vol = gcall(c, SNDSTRM_GET_VOLUME, [handle as u32])?;
-                wr32(c, m.wrapping_add(PL_VOLUME), vol);
-            }
-            wr32(c, m.wrapping_add(PL_ELAPSED), elapsed);
-            wr32(c, m.wrapping_add(PL_REMAINING), remaining);
-            wr32(c, m.wrapping_add(PL_STATUS), status_result as u32);
-            c.sb(m.wrapping_add(PL_DIRTY), 0);
+                refresh_stream_player(c, player, handle)?
+            };
+            wr32(c, player.wrapping_add(PL_ELAPSED), position.elapsed_ms);
+            wr32(c, player.wrapping_add(PL_REMAINING), position.remaining_ms);
+            wr32(c, player.wrapping_add(PL_STATUS), position.status);
+            c.sb(player.wrapping_add(PL_DIRTY), 0);
         }
-        gcall(c, SND_UNLOCK, [])?;
-        Ok(())
+        // `SND_Unlock` may leave `v0` alone; the game has the players' upper address half in it.
+        c.g[V0][0] = u64::from(PATH_PLAYERS & 0xffff_0000);
+        guest_call::call_words(c, SND_UNLOCK, &[])
     })
+}
+
+/// A player of a bank's sound `PL_PATCH`, which it plays as its first request.
+fn refresh_bank_player(c: &mut Cpu, player: u32, bank: u32) -> R<PlayPosition> {
+    let patch = rd32(c, player.wrapping_add(PL_PATCH));
+    if (patch as i32) < 0 {
+        return Ok(PlayPosition::UNKNOWN);
+    }
+    let first = request(c, player, 0);
+    if (rd32(c, first.wrapping_add(RQ_HANDLE)) as i32) < 0 {
+        return Ok(PlayPosition::UNKNOWN);
+    }
+    let sound = get_sound_info_value(c, bank, patch)?;
+    let mut position = PlayPosition {
+        status: sound.code as u32,
+        ..PlayPosition::UNKNOWN
+    };
+    if sound.code >= 0 {
+        let first = request(c, player, 0);
+        let voice = c.lw(first.wrapping_add(RQ_HANDLE));
+        let ticks = guest_call::call_words(c, SND_TIME_REMAINING, &[voice])?;
+        if (ticks as i64) < 0 {
+            let first = request(c, player, 0);
+            wr32(c, first.wrapping_add(RQ_HANDLE), NO_HANDLE);
+            return Ok(position);
+        }
+        position.remaining_ms = (ticks as u32).wrapping_mul(MS_PER_TICK);
+        let seconds = float_from_u32(sound.sample_count).div(FpuF32::from_i32(sound.rate.into()));
+        let length_ms = (seconds * FpuF32(MS_PER_SECOND)).to_i32() as u32;
+        position.elapsed_ms = length_ms.wrapping_sub(position.remaining_ms);
+    }
+    let first = request(c, player, 0);
+    wr32(c, first.wrapping_add(RQ_POSITION), position.remaining_ms);
+    let length = rd32(c, first.wrapping_add(RQ_LENGTH));
+    wr32(c, player.wrapping_add(PL_BUFFERED), length);
+    let voice = rd32(c, first.wrapping_add(RQ_HANDLE));
+    let volume = gcall(c, SND_GET_VOLUME, [voice])?;
+    wr32(c, player.wrapping_add(PL_VOLUME), volume);
+    let first = request(c, player, 0);
+    let voice = rd32(c, first.wrapping_add(RQ_HANDLE));
+    wr32(c, player.wrapping_add(PL_CURRENT), voice);
+    Ok(position)
+}
+
+/// A player of a stream: its position is that of the last request that is playing.
+fn refresh_stream_player(c: &mut Cpu, player: u32, stream: u32) -> R<PlayPosition> {
+    let stream = get_status_value(c, stream)?;
+    let mut position = PlayPosition {
+        status: stream.code,
+        ..PlayPosition::UNKNOWN
+    };
+    wr32(c, player.wrapping_add(PL_BUFFERED), 0);
+    if stream.state as i32 >= request_count(c, player) {
+        wr32(c, player.wrapping_add(PL_BUSY), 0);
+    }
+    let mut idx = 0;
+    let mut more = request_count(c, player) > 0;
+    while more {
+        refresh_stream_request(c, player, idx, &mut position)?;
+        idx += 1;
+        more = (idx as i32) < request_count(c, player);
+        if more && event_due(c) {
+            deliver_event_here(c, 0x002a_f160);
+        }
+    }
+    let handle = rd32(c, player.wrapping_add(PL_HANDLE));
+    let volume = gcall(c, SNDSTRM_GET_VOLUME, [handle])?;
+    wr32(c, player.wrapping_add(PL_VOLUME), volume);
+    Ok(position)
+}
+
+fn request_count(c: &mut Cpu, player: u32) -> i32 {
+    c.lb(player.wrapping_add(PL_REQUEST_COUNT)) as i32
+}
+
+fn refresh_stream_request(
+    c: &mut Cpu,
+    player: u32,
+    idx: u32,
+    position: &mut PlayPosition,
+) -> R<()> {
+    let entry = request(c, player, idx);
+    wr32(c, entry.wrapping_add(RQ_POSITION), 0);
+    let handle = rd32(c, entry.wrapping_add(RQ_HANDLE));
+    if (handle as i32) < 0 {
+        return Ok(());
+    }
+    let status = get_request_status_value(c, handle)?;
+    let entry = request(c, player, idx);
+    let length = rd32(c, entry.wrapping_add(RQ_LENGTH));
+    let left_ms = match status.state {
+        STATE_QUEUED => {
+            wr32(c, player.wrapping_add(PL_BUSY), 0);
+            length
+        }
+        STATE_INACTIVE | STATE_PLAYING => {
+            // A request that has not started has no times yet.
+            (position.elapsed_ms, position.remaining_ms) =
+                if status.position_ms == 0 && status.remaining_ms == 0 {
+                    (0, length)
+                } else {
+                    (status.position_ms, status.remaining_ms)
+                };
+            if (status.outstanding_ms as i32) < status.remaining_ms as i32 {
+                wr32(c, player.wrapping_add(PL_BUSY), 0);
+            }
+            position.remaining_ms
+        }
+        _ => {
+            wr32(c, entry.wrapping_add(RQ_HANDLE), NO_HANDLE);
+            return Ok(());
+        }
+    };
+    wr32(c, entry.wrapping_add(RQ_POSITION), left_ms);
+    add_to_word(c, player.wrapping_add(PL_POS_TOTAL), left_ms);
+    add_to_word(c, player.wrapping_add(PL_BUFFERED), status.outstanding_ms);
+    let handle = rd32(c, entry.wrapping_add(RQ_HANDLE));
+    wr32(c, player.wrapping_add(PL_CURRENT), handle);
+    Ok(())
+}
+
+fn add_to_word(c: &mut Cpu, addr: u32, amount: u32) {
+    let sum = rd32(c, addr).wrapping_add(amount);
+    wr32(c, addr, sum);
+}
+
+/// The compiler's unsigned conversion: a word with the top bit set is halved, rounding to odd,
+/// and the float doubled.
+fn float_from_u32(v: u32) -> FpuF32 {
+    if (v as i32) < 0 {
+        let half = FpuF32::from_i32((v >> 1 | v & 1) as i32);
+        half + half
+    } else {
+        FpuF32::from_i32(v as i32)
+    }
 }
 
 // --- Register adapters (the override table). ---------------------------------------------------
@@ -1000,12 +988,12 @@ fn a_path_plat_mark_track_dirty(c: &mut Cpu) {
     abi::ret(c);
 }
 
-#[allow(dead_code)]
 fn a_path_plat_refresh_status(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let reset = arg(c, 0);
-    if path_plat_refresh_status(c, reset).is_ok() {
+    if let Ok(v) = path_plat_refresh_status(c, reset) {
         c.g[RA][0] = ra;
+        c.g[V0][0] = v;
         abi::ret(c);
     }
 }
@@ -1121,6 +1109,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_path_plat_mark_track_dirty,
         "PATH_PlatMarkTrackDirty",
     ),
+    (
+        0x002a_efa8,
+        a_path_plat_refresh_status,
+        "PATH_PlatRefreshStatus",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -1131,7 +1124,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, T0, V0};
+    use crate::driver_fakes::{self, Returns, Row, Script, OBJECT, OTHER};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
@@ -1146,18 +1140,8 @@ mod tests {
     const S_RAND_ANS: u32 = DATA + 0x10044;
     const S_OVERHEAD_ANS: u32 = DATA + 0x10048;
     const S_REMOVE_BANK_ANS: u32 = DATA + 0x1004c;
-    const S_BANK_VOLUME_ANS: u32 = DATA + 0x10054;
-    const S_TIMER_POS: u32 = DATA + 0x10058;
-    const S_TIMER_NEG: u32 = DATA + 0x1005c;
-    const S_SAMPLES_POS: u32 = DATA + 0x10060;
-    const S_SAMPLES_NEG: u32 = DATA + 0x10064;
-    const S_RATE_POS: u32 = DATA + 0x10068;
-    const S_INFO_COUNT: u32 = DATA + 0x1006c;
-    const S_STREAM_RC: u32 = DATA + 0x10070;
-    const S_RFS_VOLUME: u32 = DATA + 0x10074;
     const CNT_FIND: u32 = DATA + 0x10080;
     const FIND_ANS: u32 = DATA + 0x10100;
-    const REQ_TABLE: u32 = DATA + 0x11000;
 
     // --- Fixture helpers. -------------------------------------------------------------------
 
@@ -1185,14 +1169,6 @@ mod tests {
     fn answer(c: &mut Cpu, v: u32) {
         c.g[V0][0] = sx(v);
         c.pc = c.g[RA][0] as u32;
-    }
-
-    fn req_table_entry(c: &mut Cpu, idx: u32, state: u32, a: u32, b: u32, cc: u32) {
-        let e = REQ_TABLE + 16 * idx;
-        put32(c, e, state);
-        put32(c, e + 4, a);
-        put32(c, e + 8, b);
-        put32(c, e + 12, cc);
     }
 
     // --- Gated fakes: deterministic answers; the generated bodies run when the gate is off. ----
@@ -1263,57 +1239,6 @@ mod tests {
             c.bus.read32(S_OVERHEAD_ANS)
         };
         fake_modify_hold s13 OVERRIDE_003B7D80 f_003b7d80__generated |_c| 0;
-        fake_snd_lock s13 OVERRIDE_003B58A0 f_003b58a0__generated |_c| 0;
-        fake_snd_unlock s13 OVERRIDE_003B58D8 f_003b58d8__generated |_c| 0;
-        fake_read_patch_header s13 OVERRIDE_003B6670 f_003b6670__generated |c| {
-            let handle = c.g[A0][0] as u32;
-            let hdr = c.g[A2][0] as u32;
-            let pos = c.g[T0][0] as u32;
-            let mut rc = 0u32;
-            let mut samples = c.bus.read32(S_SAMPLES_POS);
-            let mut rate = c.bus.read32(S_RATE_POS) as u16;
-            if handle == 0x20 {
-                rc = 0xffff_fffb;
-            } else if handle == 0x24 {
-                samples = c.bus.read32(S_SAMPLES_NEG);
-            } else if handle == 0x26 {
-                samples = 0;
-                rate = 0;
-            }
-            c.bus.write16(hdr, rate);
-            c.bus.write32(pos, samples);
-            rc
-        };
-        fake_time_remaining s13 OVERRIDE_003B8AD8 f_003b8ad8__generated |c| {
-            let handle = c.g[A0][0] as u32;
-            if handle & 1 != 0 {
-                c.bus.read32(S_TIMER_NEG)
-            } else {
-                c.bus.read32(S_TIMER_POS)
-            }
-        };
-        fake_snd_get_volume s13 OVERRIDE_003B86C0 f_003b86c0__generated |c| {
-            c.bus.read32(S_BANK_VOLUME_ANS)
-        };
-        fake_stream_status s13 OVERRIDE_003B7B48 f_003b7b48__generated |c| {
-            let out = c.g[A1][0] as u32;
-            let count = c.bus.read32(S_INFO_COUNT);
-            c.bus.write32(out, count);
-            c.bus.read32(S_STREAM_RC)
-        };
-        fake_request_status s13 OVERRIDE_003B7C40 f_003b7c40__generated |c| {
-            let handle = c.g[A0][0] as u32;
-            let out = c.g[A1][0] as u32;
-            let ent = REQ_TABLE + 16 * (handle & 7);
-            for k in 0..4 {
-                let v = c.bus.read32(ent + 4 * k);
-                c.bus.write32(out + 4 * k, v);
-            }
-            0
-        };
-        fake_stream_volume s13 OVERRIDE_003B7F18 f_003b7f18__generated |c| {
-            c.bus.read32(S_RFS_VOLUME)
-        };
     }
 
     // --- Result wrappers. -------------------------------------------------------------------
@@ -2444,115 +2369,125 @@ mod tests {
 
     // --- PATH_PlatRefreshStatus. -------------------------------------------------------------
 
-    /// The player slot addresses and request tables for a refresh fixture: slots 0..12 exercise
-    /// bank and stream paths (see the setup below); the remaining slots stay null.
+    /// One to three players over a sound library whose answers are random: each is without a
+    /// handle, plays a bank's sound, or plays a stream of up to three requests. One seed in two, a
+    /// call moves a player to other requests, another handle or another request count.
+    fn players_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const PLAYER_SPAN: u32 = 0x100;
+        const REQUESTS_SPAN: u32 = 0x40;
+        const NO_REQUEST: u32 = 0x8000_0001;
+        let requests_of = |player: u32| OTHER + player * REQUESTS_SPAN;
+        driver_fakes::sound_library(r, s);
+        driver_fakes::playing_requests(c, r, s);
+        let edges = [
+            0,
+            1,
+            0x7fff_ffff,
+            0x8000_0001,
+            u32::MAX,
+            44_100,
+            r.next_u32(),
+        ];
+        let samples = driver_fakes::pick(r, &edges);
+        let rate = driver_fakes::pick(r, &[0, 1, 22_050, 48_000, u16::MAX]);
+        driver_fakes::sound_header(s, rate, samples);
+        for idx in 0..PATH_PLAYER_COUNT {
+            put32(c, player_base(idx), 0);
+        }
+        // Past the table: a player nobody may touch.
+        for idx in PATH_PLAYER_COUNT..PATH_PLAYER_COUNT + 8 {
+            put32(c, player_base(idx), OBJECT);
+        }
+        fill(c, r, OBJECT, PLAYER_SPAN);
+        fill(c, r, OTHER, 4 * REQUESTS_SPAN / 4);
+        for q in (0..4 * REQUESTS_SPAN).step_by(REQUESTS_SPAN as usize) {
+            for idx in 0..4 {
+                let handle = driver_fakes::pick(r, &[1, 0x7fff_ff00, NO_REQUEST, 5, 0]);
+                put32(c, OTHER + q + idx * RQ_STRIDE + RQ_HANDLE, handle);
+            }
+        }
+        let players = 1 + seed / 8 % 3;
+        for n in 0..players {
+            let player = OBJECT + n * PLAYER_SPAN;
+            let shape = if n == 0 { seed % 8 } else { r.next_u32() % 8 };
+            let slot = [0, 7, 23][n as usize];
+            put32(c, player_base(slot), player);
+            put32(c, player + PL_REQUESTS, requests_of(n));
+            let handle = [NO_REQUEST, 2, 0, 4, 0, 6, 7, 8][shape as usize];
+            put32(c, player + PL_HANDLE, handle);
+            let bank = (1..=3).contains(&shape);
+            put8(c, player + PL_IS_BANK, if bank { 0xff } else { 0 });
+            let patch = [3, u32::MAX, 0, 3][shape as usize % 4];
+            put32(c, player + PL_PATCH, patch);
+            if shape == 3 {
+                put32(c, requests_of(n) + RQ_HANDLE, r.next_u32() % 2);
+            }
+            let count = [3, 0, 0xff, 1, 2][r.next_u32() as usize % 5];
+            put8(c, player + PL_REQUEST_COUNT, count);
+        }
+        let word = [
+            (PL_REQUESTS, requests_of(3)),
+            (PL_HANDLE, 0x1234),
+            (PL_REQUEST_COUNT, r.next_u32() & 0xffff_ff03),
+        ][r.next_u32() as usize % 3];
+        if r.next_u32() % 2 == 0 {
+            s.store_at(
+                r.next_u32() % 10,
+                OBJECT + (word.0 & !3),
+                if word.0 & 3 == 0 {
+                    word.1
+                } else {
+                    c.bus.read32(OBJECT + (word.0 & !3)) & 0xff00_ffff | (word.1 & 3) << 16
+                },
+            );
+        }
+        let reset = if seed % 11 == 0 {
+            driver_fakes::pick(r, &[1, 0x8000_0000])
+        } else {
+            0
+        };
+        c.g[A0][0] = driver_fakes::pointer(r, reset);
+    }
+
     #[test]
     fn path_plat_refresh_status_boundary() {
-        run(
-            ssx3_ee::s08::f_002aefa8__generated,
-            a_path_plat_refresh_status,
-            0x002a_efa8,
-            120,
-            &|c, r, seed| {
-                let per = 0x200u32;
-                let objs = DATA + 0x20000;
-                let reqs_base = DATA + 0x24000;
-                // Scripts.
-                put32(c, S_INFO_COUNT, 1);
-                put32(c, S_STREAM_RC, seed.wrapping_mul(0x9e37_79b9));
-                put32(c, S_RFS_VOLUME, r.next_u32());
-                put32(c, S_BANK_VOLUME_ANS, r.next_u32());
-                put32(c, S_TIMER_POS, (r.next_u32() % 5000) + 1);
-                put32(c, S_TIMER_NEG, 0xffff_ff00u32.wrapping_sub(seed & 0xff));
-                let samples_pos = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x7fff_ffff,
-                    _ => r.next_u32() & 0x7fff_ffff,
-                };
-                put32(c, S_SAMPLES_POS, samples_pos);
-                let samples_neg = match seed % 4 {
-                    0 => 0x8000_0000,
-                    1 => 0xffff_ffff,
-                    2 => 0xc000_0000,
-                    _ => r.next_u32() | 0x8000_0000,
-                };
-                put32(c, S_SAMPLES_NEG, samples_neg);
-                put32(
-                    c,
-                    S_RATE_POS,
-                    match seed % 4 {
-                        0 => 44100,
-                        1 => 48000,
-                        2 => (r.next_u32() % 65535) + 1,
-                        _ => 65535,
-                    },
-                );
-                // Request status table indexed by handle & 7.
-                req_table_entry(c, 0, 1, 0, 0, 9);
-                req_table_entry(c, 1, 0, 3, 12, 4);
-                req_table_entry(c, 2, 3, 0, 0, 0);
-                req_table_entry(c, 3, 2, 0, 0, 0);
-                req_table_entry(c, 4, 2, 7, (-2i32) as u32, 5);
-                req_table_entry(c, 5, 0, 7, 20, 5);
-                req_table_entry(c, 6, 2, 9, 8, 7);
-                req_table_entry(c, 7, 0, 0, 0, 0);
-                for i in 0..24u32 {
-                    put32(c, PATH_PLAYERS + 4 * i, 0);
-                }
-                for slot in 0..13u32 {
-                    let p = objs + slot * per;
-                    let reqs = reqs_base + slot * 0x40;
-                    put32(c, PATH_PLAYERS + 4 * slot, p);
-                    fill(c, r, p, 0x70 / 4);
-                    fill(c, r, reqs, 0x10);
-                    put32(c, p + PL_REQUESTS, reqs);
-                    let (is_bank, handle, patch, count): (u8, u32, u32, i8) = match slot {
-                        0 => (1u8, 0x21u32, 0xffff_ffffu32, 0i8),
-                        1 => (1, 0x22, 5, 0),
-                        2 => (1, 0x20, 5, 0),
-                        3 => (1, 0x21, 5, 0),
-                        4 => (1, 0x22, 5, 0),
-                        5 => (1, 0x24, 5, 0),
-                        6 => (1, 0x26, 5, 0),
-                        7 => (0, 0x30, 0, 0),
-                        8 => (0, 0x31, 0, -1),
-                        9 => (0, 0x32, 0, 2),
-                        10 => (0, 0x33, 0, 3),
-                        11 => (0, 0x34, 0, 2),
-                        _ => (0, 0x35, 0, 2),
-                    };
-                    put8(c, p + PL_IS_BANK, is_bank);
-                    put8(c, p + PL_REQUEST_COUNT, count as u8);
-                    put32(c, p + PL_HANDLE, handle);
-                    put32(c, p + PL_PATCH, patch);
-                    let reqs_list: &[(u32, u32)] = match slot {
-                        0 => &[(100, 5)],
-                        1 => &[(200, 0xffff_ffff)],
-                        2 => &[(300, 0x100)],
-                        3 => &[(400, 0x101)],
-                        4 => &[(500, 0x102)],
-                        5 => &[(600, 0x104)],
-                        6 => &[(700, 0x106)],
-                        9 => &[(800, 0xffff_ffff), (801, 0xffff_fffe)],
-                        10 => &[(111, 0), (222, 1), (333, 2)],
-                        11 => &[(444, 3), (555, 4)],
-                        12 => &[(666, 5), (777, 6)],
-                        _ => &[],
-                    };
-                    for (j, &(len, h)) in reqs_list.iter().enumerate() {
-                        let q = reqs + (j as u32) * RQ_STRIDE;
-                        put32(c, q + RQ_LENGTH, len);
-                        put32(c, q + RQ_HANDLE, h);
-                    }
-                }
-                let reset = match seed % 8 {
-                    0 => 1u32,
-                    1 => 0xffff_ffff,
-                    _ => 0,
-                };
-                set_args(c, &[reset]);
-            },
-        );
+        driver_fakes::check(Row {
+            entry: 0x002a_efa8,
+            old: ssx3_ee::s08::f_002aefa8__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 600,
+            unwind_seeds: 33,
+            fixture: players_fixture,
+            exits: &[
+                (&[SND_LOCK, SND_UNLOCK], None),
+                // A bank's sound that is unknown, one whose voice is gone, and one that plays.
+                (&[SND_LOCK, SND_GET_VOLUME, SND_UNLOCK], None),
+                (
+                    &[
+                        SND_LOCK,
+                        SND_LOCK,
+                        SND_UNLOCK,
+                        SND_TIME_REMAINING,
+                        SND_UNLOCK,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        SND_LOCK,
+                        SND_LOCK,
+                        SND_UNLOCK,
+                        SND_TIME_REMAINING,
+                        SND_GET_VOLUME,
+                        SND_UNLOCK,
+                    ],
+                    None,
+                ),
+                (&[SND_LOCK, SNDSTRM_GET_VOLUME, SND_UNLOCK], None),
+            ],
+            kept: &[],
+            watch: &[PATH_PLAYERS..PATH_PLAYERS + 4 * PATH_PLAYER_COUNT],
+        });
     }
 }

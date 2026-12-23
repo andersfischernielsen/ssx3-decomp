@@ -43,6 +43,7 @@ use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::streamsys::{
     stream_buffer_get_request_status_value, stream_buffer_get_status_value, STATE_PLAYING,
+    STATE_QUEUED,
 };
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -133,9 +134,6 @@ const BM_MON_OFF: u32 = BM_MON;
 const PLAY_OPT_SIZE: u32 = 0x18;
 const DELAY_OPT_SIZE: u32 = 0x10;
 const OPT_VOL: u32 = 0x00;
-
-/// `RequestStatus::state` of a request that waits for its turn.
-const STATE_QUEUED: u32 = 1;
 
 /// The sound system allocation tag `"StreamBuffer"`/`"StreamArray"` and object size.
 const STREAM_BUFFER_TAG: u32 = 0x0048_3228;

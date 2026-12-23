@@ -7,23 +7,22 @@
 //!
 //! Guest state (`cAsyncSys`, the bank records, the four ring queues and the filename slots)
 //! stays in guest RAM at its address and layout because other areas are still register-level;
-//! fields are accessed through named offsets. The scratch words `AsyncFile_GetResult` writes
-//! through live in a 0x60-byte scratch frame below `sp`, as large and at the offsets the old
-//! body's frame gave them. Calls still go through `gcall`/`gvcall` by address so the call
-//! sequence and arguments match the old bodies (calls to this file's own functions are by
-//! address too).
+//! fields are accessed through named offsets. Calls still go by address so the call sequence and
+//! arguments match the old bodies (calls to this file's own functions are by address too).
 //!
 //! Not reproduced on purpose: cycle charges, event delivery in the unload/list loops, the
-//! register saves and frames of the old bodies (except the scratch frame), the scratch
-//! registers and `v0` leftovers of the void functions, and stale argument registers the
-//! callees ignore (handled by the dropped-argument audit).
+//! register saves and frames of the old bodies, the scratch registers and `v0` leftovers of the
+//! void functions other than `Update`, and stale argument registers the callees ignore (handled by
+//! the dropped-argument audit).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{gcall, gvcall, Unwound};
+use crate::guest_call;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,13 +79,20 @@ const MEM_MAIN: i32 = 1;
 const MEM_SOUND: i32 = 2;
 
 /// `eAsyncFileResult`: Invalid -1, Pending 0, Done 1.
-const ASYNC_DONE: u32 = 1;
+const ASYNC_DONE: u64 = 1;
 /// `eSndBankAddResult`: Uploaded 7 (only the header stays resident).
-const SNDBANK_ADD_UPLOADED: u32 = 7;
+const SNDBANK_ADD_UPLOADED: u64 = 7;
+
+/// The owner's methods that `SndLoadQueue_Update` calls, by vtable slot.
+const OWNER_ALLOCATE: u32 = 3;
+const OWNER_LOAD_DONE: u32 = 5;
+/// The bank and result the owner hears of; a failed load has no bank.
+const NO_BANK: u64 = u64::MAX;
+const LOAD_OK: u64 = 0;
+const LOAD_FAILED: u64 = 2;
 
 /// The callees of the async sound system (all still register-level).
 const ASYNC_FILE_IS_DONE: u32 = 0x003d_f980;
-const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 const ASYNC_FILE_LOADAT: u32 = 0x003d_f748;
 const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
 const SND_BANK_ADD: u32 = 0x003b_6098;
@@ -94,7 +100,7 @@ const SND_BANK_REMOVE: u32 = 0x003b_6300;
 const SND_BANK_HEADER_SIZE: u32 = 0x003b_6528;
 const SND_BANK_HEADER_COPY: u32 = 0x003b_6548;
 const EA_MEM_COPY: u32 = 0x003e_6574;
-const ASYNC_DO_CANCEL: u32 = 0x0028_9df0;
+const LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
 const SND_LOAD_QUEUE_START_NEXT: u32 = 0x0028_a298;
 
 /// The bank instance callees (`cBankInstance_Unload`, `_UnshareBank`, `_DeallocMem` and
@@ -103,9 +109,6 @@ const SND_BANK_UNLOAD: u32 = 0x0028_b528;
 const SND_BANK_UNLINK: u32 = 0x0028_b730;
 const SND_BANK_FREE_MEMORY: u32 = 0x0028_b650;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
-/// The scratch frame the old bodies opened (the two pointer pairs `AsyncFile_GetResult` writes).
-const SCRATCH_FRAME: u32 = 0x60;
 
 // --- Helpers. -------------------------------------------------------------------------------
 
@@ -124,16 +127,6 @@ fn wr8(c: &mut Cpu, a: u32, v: u8) {
     c.sb(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// A `cCircBuffer`'s oldest element (Peek), -1 (`u32::MAX`) when the head equals the tail.
 fn peek_queue(c: &mut Cpu, q: u32) -> u32 {
     let head = rd32(c, q.wrapping_add(QUEUE_HEAD));
@@ -147,20 +140,20 @@ fn peek_queue(c: &mut Cpu, q: u32) -> u32 {
     }
 }
 
-/// Advance a non-empty queue's tail (wrapping to 0 at the array size); a no-op when head equals
-/// tail. The comparison is the old body's signed 32-bit `<` (`sx` of both words).
-fn pop_queue(c: &mut Cpu, q: u32) {
+/// Advance a non-empty queue's tail, wrapping to 0 at the array size (a signed comparison).
+/// Returns what the game's inlined copies leave in `v0`: the next index for an empty queue, else
+/// whether it is below the size.
+fn pop_queue(c: &mut Cpu, q: u32) -> u64 {
     let head = rd32(c, q.wrapping_add(QUEUE_HEAD));
     let tail = rd32(c, q.wrapping_add(QUEUE_TAIL));
-    if head != tail {
-        let next = tail.wrapping_add(1);
-        let size = rd32(c, q.wrapping_add(QUEUE_SIZE));
-        if (next as i32) < (size as i32) {
-            wr32(c, q.wrapping_add(QUEUE_TAIL), next);
-        } else {
-            wr32(c, q.wrapping_add(QUEUE_TAIL), 0);
-        }
+    let next = tail.wrapping_add(1);
+    if head == tail {
+        return sx(next);
     }
+    let size = rd32(c, q.wrapping_add(QUEUE_SIZE));
+    let below = (next as i32) < (size as i32);
+    wr32(c, q.wrapping_add(QUEUE_TAIL), if below { next } else { 0 });
+    below.into()
 }
 
 /// The filename slot pointer `self->mFilename[index]` with the old body's 32-bit wrapping
@@ -272,164 +265,113 @@ pub fn snd_bank_unload_linked(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Asynchronous sound load queue. ---------------------------------------------------------
 
-/// The shared-buffer path (mem types Dynamic 0 and Sound 2) of `SndLoadQueue::Update` for a
-/// completed read: register the bank, move or keep its header, notify the owner, then pop the
-/// four queues and start the next load.
-fn shared_load_done(c: &mut Cpu, this: u32, buf: u32, size: u32) -> R<()> {
-    let add = gcall(c, SND_BANK_ADD, [this, buf])?;
-    if add != SNDBANK_ADD_UPLOADED {
-        let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-        gcall(c, SND_BANK_REMOVE, [handle])?;
-        // The owner's slot 3 (OnAsyncMainMemAlloc): the full size in new main memory.
-        let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-        let flags = peek_queue(c, this.wrapping_add(ASYNC_MAIN_MEM_FLAGS));
-        let alloc = gvcall(c, this, ASYNC_VTABLE, 3, &[user, size, flags])?;
-        gcall(c, EA_MEM_COPY, [alloc, buf, size])?;
-        gcall(c, SND_BANK_ADD, [this, alloc])?;
-        let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-        let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
-        let filename = filename_ptr(this, index);
-        let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-        gvcall(
-            c,
-            this,
-            ASYNC_VTABLE,
-            5,
-            &[user, handle, 0, filename, alloc, size],
-        )?;
-    } else {
-        let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-        let header_size = gcall(c, SND_BANK_HEADER_SIZE, [handle])?;
-        // Only the header stays resident: the owner allocates that much and the header copies.
-        let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-        let flags = peek_queue(c, this.wrapping_add(ASYNC_MAIN_MEM_FLAGS));
-        let alloc = gvcall(c, this, ASYNC_VTABLE, 3, &[user, header_size, flags])?;
-        let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-        gcall(c, SND_BANK_HEADER_COPY, [alloc, handle])?;
-        let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-        let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
-        let filename = filename_ptr(this, index);
-        let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-        gvcall(
-            c,
-            this,
-            ASYNC_VTABLE,
-            5,
-            &[user, handle, 0, filename, alloc, header_size],
-        )?;
-    }
-    finish_queue_update(c, this)
+/// The oldest entry of one of the queue's four rings as a whole register.
+fn front(c: &mut Cpu, queue: u32, ring: u32) -> u64 {
+    sx(peek_queue(c, queue.wrapping_add(ring)))
 }
 
-/// Clear `mBusy`, pop the tails of the four queues, and start the next load.
-fn finish_queue_update(c: &mut Cpu, this: u32) -> R<()> {
-    wr32(c, this.wrapping_add(ASYNC_BUSY), 0);
-    pop_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-    pop_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
-    pop_queue(c, this.wrapping_add(ASYNC_MEM_TYPE));
-    pop_queue(c, this.wrapping_add(ASYNC_MAIN_MEM_FLAGS));
-    gcall(c, SND_LOAD_QUEUE_START_NEXT, [this])?;
+/// The owner's method `slot` with the front load's user handle, then `args`.
+fn call_owner(c: &mut Cpu, queue: u32, slot: u32, args: &[u64]) -> R<u64> {
+    let method = rd32(c, queue.wrapping_add(ASYNC_VTABLE)).wrapping_add(slot * 8);
+    let this = queue.wrapping_add(c.lh(method) as u32);
+    let target = rd32(c, method.wrapping_add(4));
+    let mut words = vec![sx(this), front(c, queue, ASYNC_USER_HANDLE)];
+    words.extend_from_slice(args);
+    guest_call::call_words(c, target, &words)
+}
+
+/// `void SndLoadQueue::Update()` (0x0028aaf8): once the front load's file is read, hand the bank
+/// to the sound driver, tell the owner, and start the next load. A file that failed goes to
+/// `SndLoadQueue_FinishCurrent`. `this` is a whole register because callees get it unchanged.
+/// Returns the `v0` that the game leaves.
+pub fn snd_load_queue_update(c: &mut Cpu, this: u64) -> R<u64> {
+    guest_call::with_stack(c, 0x60, |c| {
+        let queue = this as u32;
+        if rd32(c, queue.wrapping_add(ASYNC_BUSY)) == 0 {
+            return Ok(0);
+        }
+        let in_shared_buffer = match peek_queue(c, queue.wrapping_add(ASYNC_MEM_TYPE)) as i32 {
+            MEM_DYNAMIC | MEM_SOUND => true,
+            MEM_MAIN => false,
+            kind => return Ok(if kind < MEM_SOUND { 1 } else { 2 }),
+        };
+        let request = c.lw(queue.wrapping_add(ASYNC_HANDLE));
+        let status = guest_call::call_words(c, ASYNC_FILE_IS_DONE, &[request])?;
+        if status == 0 {
+            return Ok(0);
+        }
+        if status != ASYNC_DONE {
+            // What the game has in `v0` when `SndLoadQueue_FinishCurrent` leaves it alone.
+            c.g[V0][0] = if in_shared_buffer { 1 } else { status };
+            return guest_call::call_words(c, LOAD_QUEUE_FINISH_CURRENT, &[this, 0]);
+        }
+        finish_read(c, this, in_shared_buffer)?;
+        wr32(c, queue.wrapping_add(ASYNC_BUSY), 0);
+        pop_queue(c, queue.wrapping_add(ASYNC_USER_HANDLE));
+        pop_queue(c, queue.wrapping_add(ASYNC_FILENAME_INDEX));
+        pop_queue(c, queue.wrapping_add(ASYNC_MEM_TYPE));
+        c.g[V0][0] = pop_queue(c, queue.wrapping_add(ASYNC_MAIN_MEM_FLAGS));
+        guest_call::call_words(c, SND_LOAD_QUEUE_START_NEXT, &[this])
+    })
+}
+
+/// The front load's file is read: add its bank to the sound driver and tell the owner how the load
+/// ended and where the bank's memory is.
+fn finish_read(c: &mut Cpu, this: u64, in_shared_buffer: bool) -> R<()> {
+    let queue = this as u32;
+    let request = c.lw(queue.wrapping_add(ASYNC_HANDLE));
+    // The game's two words start out 0, and stay so for a request the file layer does not know.
+    let (data, bytes) = async_file_get_result_value(c, request)?
+        .read
+        .map_or((0, 0), |read| (sx(read.data), sx(read.bytes)));
+    let (bank, result, data, bytes) = if bytes as i64 <= 0 {
+        let data = if in_shared_buffer { 0 } else { data };
+        (NO_BANK, LOAD_FAILED, data, 0)
+    } else {
+        let (data, bytes) = if in_shared_buffer {
+            move_to_main_memory(c, this, data, bytes)?
+        } else {
+            guest_call::call_words(c, SND_BANK_ADD, &[this, data])?;
+            (data, bytes)
+        };
+        let bank = c.lw(queue.wrapping_add(ASYNC_HANDLE));
+        (bank, LOAD_OK, data, bytes)
+    };
+    let index = peek_queue(c, queue.wrapping_add(ASYNC_FILENAME_INDEX));
+    let filename = sx(filename_ptr(queue, index));
+    call_owner(
+        c,
+        queue,
+        OWNER_LOAD_DONE,
+        &[bank, result, filename, data, bytes],
+    )?;
     Ok(())
 }
 
-/// `void SndLoadQueue::Update()` (0x0028aaf8): poll the load in progress by its front memory
-/// type and file status, handle completion or failure, pop the queues and start the next load.
-pub fn snd_load_queue_update(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(ASYNC_BUSY)) == 0 {
-        return Ok(());
+/// Adds the bank in the shared buffer to the sound driver and moves what has to stay in memory to
+/// a block from the owner: the header, or the whole file, which is then added again from there.
+/// Returns the block and its size.
+fn move_to_main_memory(c: &mut Cpu, this: u64, data: u64, bytes: u64) -> R<(u64, u64)> {
+    let queue = this as u32;
+    let added = guest_call::call_words(c, SND_BANK_ADD, &[this, data])?;
+    let bank = c.lw(queue.wrapping_add(ASYNC_HANDLE));
+    if added == SNDBANK_ADD_UPLOADED {
+        let bytes = guest_call::call_words(c, SND_BANK_HEADER_SIZE, &[bank])?;
+        let block = allocate_main_memory(c, queue, bytes)?;
+        let bank = c.lw(queue.wrapping_add(ASYNC_HANDLE));
+        guest_call::call_words(c, SND_BANK_HEADER_COPY, &[block, bank])?;
+        return Ok((block, bytes));
     }
-    let kind = peek_queue(c, this.wrapping_add(ASYNC_MEM_TYPE)) as i32;
-    match kind {
-        MEM_DYNAMIC | MEM_SOUND => {
-            let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-            let status = gcall(c, ASYNC_FILE_IS_DONE, [handle])?;
-            if status == 0 {
-                return Ok(());
-            }
-            if (status as i32) <= 0 || status != ASYNC_DONE {
-                gcall(c, ASYNC_DO_CANCEL, [this, 0])?;
-                return Ok(());
-            }
-            framed(c, SCRATCH_FRAME, |c, base| {
-                c.sw(base, 0);
-                c.sw(base.wrapping_add(4), 0);
-                let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-                gcall(
-                    c,
-                    ASYNC_FILE_GET_RESULT,
-                    [handle, base, base.wrapping_add(4)],
-                )?;
-                let size = rd32(c, base.wrapping_add(4));
-                let buf = rd32(c, base);
-                if (size as i32) <= 0 {
-                    let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-                    let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
-                    let filename = filename_ptr(this, index);
-                    gvcall(
-                        c,
-                        this,
-                        ASYNC_VTABLE,
-                        5,
-                        &[user, u32::MAX, 2, filename, 0, 0],
-                    )?;
-                    finish_queue_update(c, this)
-                } else {
-                    shared_load_done(c, this, buf, size)
-                }
-            })
-        }
-        MEM_MAIN => {
-            let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-            let status = gcall(c, ASYNC_FILE_IS_DONE, [handle])?;
-            if status == 0 {
-                return Ok(());
-            }
-            if (status as i32) <= 0 || status != ASYNC_DONE {
-                gcall(c, ASYNC_DO_CANCEL, [this, 0])?;
-                return Ok(());
-            }
-            framed(c, SCRATCH_FRAME, |c, base| {
-                c.sw(base.wrapping_add(8), 0);
-                c.sw(base.wrapping_add(12), 0);
-                let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-                gcall(
-                    c,
-                    ASYNC_FILE_GET_RESULT,
-                    [handle, base.wrapping_add(8), base.wrapping_add(12)],
-                )?;
-                let size = rd32(c, base.wrapping_add(12));
-                let buf = rd32(c, base.wrapping_add(8));
-                if (size as i32) <= 0 {
-                    // An empty file reports handle -1 and end state 2 (error) with the buffer.
-                    let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-                    let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
-                    let filename = filename_ptr(this, index);
-                    gvcall(
-                        c,
-                        this,
-                        ASYNC_VTABLE,
-                        5,
-                        &[user, u32::MAX, 2, filename, buf, 0],
-                    )?;
-                } else {
-                    gcall(c, SND_BANK_ADD, [this, buf])?;
-                    let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-                    let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
-                    let filename = filename_ptr(this, index);
-                    let handle = rd32(c, this.wrapping_add(ASYNC_HANDLE));
-                    gvcall(
-                        c,
-                        this,
-                        ASYNC_VTABLE,
-                        5,
-                        &[user, handle, 0, filename, buf, size],
-                    )?;
-                }
-                finish_queue_update(c, this)
-            })
-        }
-        _ => Ok(()),
-    }
+    guest_call::call_words(c, SND_BANK_REMOVE, &[bank])?;
+    let block = allocate_main_memory(c, queue, bytes)?;
+    guest_call::call_words(c, EA_MEM_COPY, &[block, data, bytes])?;
+    guest_call::call_words(c, SND_BANK_ADD, &[this, block])?;
+    Ok((block, bytes))
+}
+
+fn allocate_main_memory(c: &mut Cpu, queue: u32, bytes: u64) -> R<u64> {
+    let flags = front(c, queue, ASYNC_MAIN_MEM_FLAGS);
+    call_owner(c, queue, OWNER_ALLOCATE, &[bytes, flags])
 }
 
 /// `void SndLoadQueue::StartNext()` (0x0028a298, `cAsyncSys::ASYNCSYS_StartLoad`): when idle
@@ -552,10 +494,10 @@ fn a_snd_bank_unload_linked(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_snd_load_queue_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = snd_load_queue_update(c, arg(c, 0));
+    let r = snd_load_queue_update(c, arg64(c, 0));
+    let r = r.map(|v| c.g[V0][0] = v);
     done(c, ra, r);
 }
 
@@ -610,6 +552,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_snd_load_queue_start_next,
         "SndLoadQueue_StartNext",
     ),
+    (0x0028_aaf8, a_snd_load_queue_update, "SndLoadQueue_Update"),
 ];
 
 #[cfg(all(test, feature = "ee-reference"))]
@@ -617,6 +560,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::driver_fakes::{self, Returns, Row, Script, OBJECT, OTHER, VIRTUAL_A, VIRTUAL_B};
 
     /// The gate word of this unit's fakes and its magic.
     const GATE: u32 = DATA + 0x2100;
@@ -625,18 +569,12 @@ mod tests {
     const RESULT: u32 = DATA + 0x10f00;
     const CFG: u32 = DATA + 0x11000;
     const CFG_SELF: u32 = CFG;
-    const CFG_IS_DONE: u32 = CFG + 0x4;
     const CFG_SIZE: u32 = CFG + 0x8;
-    const CFG_BUF: u32 = CFG + 0xc;
-    const CFG_ADD_RESULT: u32 = CFG + 0x10;
-    const CFG_HSIZE: u32 = CFG + 0x14;
     const CFG_ALLOC: u32 = CFG + 0x18;
     const CFG_LOADAT_HANDLE: u32 = CFG + 0x1c;
     const CFG_LOAD_HANDLE: u32 = CFG + 0x20;
-    const CFG_HANDLE_BASE: u32 = CFG + 0x24;
     const CFG_EMPTY_HANDLE: u32 = CFG + 0x28;
     const CFG_EMPTY_FLAGS: u32 = CFG + 0x2c;
-    const ADD_COUNTER: u32 = CFG + 0x30;
 
     /// The fixture blocks (inside DATA + 0x10000 .. 0x40000).
     const SELF: u32 = DATA + 0x20000;
@@ -649,7 +587,6 @@ mod tests {
     const ALLOC: u32 = DATA + 0x25000;
 
     const LEAF_SEEDS: u32 = 40;
-    const CALL_SEEDS: u32 = 600;
     const START_SEEDS: u32 = 400;
 
     fn pick(r: &mut Rng, of: &[u32]) -> u32 {
@@ -683,37 +620,7 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_is_done s14 OVERRIDE_003DF980 f_003df980__generated |c| {
-            let v = c.bus.read32(CFG_IS_DONE);
-            answer(c, v)
-        };
-        fake_get_result s14 OVERRIDE_003DF9D8 f_003df9d8__generated |c| {
-            let a1 = c.g[A1][0] as u32;
-            let a2 = c.g[A2][0] as u32;
-            let buf = c.bus.read32(CFG_BUF);
-            let size = c.bus.read32(CFG_SIZE);
-            c.sw(a1, buf as u64);
-            c.sw(a2, size as u64);
-            answer(c, 0)
-        };
-        fake_bank_add s13 OVERRIDE_003B6098 f_003b6098__generated |c| {
-            let a0 = c.g[A0][0] as u32;
-            let n = c.bus.read32(ADD_COUNTER);
-            c.bus.write32(ADD_COUNTER, n.wrapping_add(1));
-            let base = c.bus.read32(CFG_HANDLE_BASE);
-            c.sw(a0, base.wrapping_add(n) as u64);
-            let r = c.bus.read32(CFG_ADD_RESULT);
-            answer(c, r)
-        };
         fake_bank_remove s13 OVERRIDE_003B6300 f_003b6300__generated |c| answer(c, 0);
-        fake_bank_header_size s13 OVERRIDE_003B6528 f_003b6528__generated |c| {
-            let v = c.bus.read32(CFG_HSIZE);
-            answer(c, v)
-        };
-        fake_bank_header_copy s13 OVERRIDE_003B6548 f_003b6548__generated |c| answer(c, 0);
-        fake_mem_copy s14 OVERRIDE_003E6574 f_003e6574__generated |c| answer(c, 0);
-        fake_do_cancel s07 OVERRIDE_00289DF0 f_00289df0__generated |c| answer(c, 0);
-        fake_start_next s07 OVERRIDE_0028A298 f_0028a298__generated |c| answer(c, 0);
         fake_begin_load s07 OVERRIDE_0028BEB8 f_0028beb8__generated |c| {
             let this = c.bus.read32(CFG_SELF);
             if c.bus.read32(CFG_EMPTY_HANDLE) != 0 {
@@ -1008,31 +915,6 @@ mod tests {
         c.bus.write32(q.wrapping_add(QUEUE_TAIL), tail);
     }
 
-    fn random_queue(c: &mut Cpu, r: &mut Rng, q: u32, arr: u32) {
-        let size = pick(r, &[4, 6, 6, 1, 0, 0xffff_ffff]);
-        let v1 = r.next_u32() & 7;
-        let v2 = r.next_u32() & 7;
-        let v3 = r.next_u32() & 0xf;
-        let tail = pick(
-            r,
-            &[
-                0,
-                size.wrapping_sub(1),
-                0xffff_ffff,
-                v1 | 0x4000_0000,
-                v2,
-                v3,
-            ],
-        );
-        let empty = r.next_u32() % 3 == 0;
-        if empty {
-            set_queue(c, q, arr, size, tail, tail);
-        } else {
-            let step = 1 + r.next_u32() % 5;
-            set_queue(c, q, arr, size, tail.wrapping_add(step), tail);
-        }
-    }
-
     fn kind_queue(c: &mut Cpu, r: &mut Rng, empty: bool, kind: u32) {
         let size = 6u32;
         let tail = r.next_u32() % 4;
@@ -1065,66 +947,6 @@ mod tests {
             c.bus.write16(VT + off, delta);
             c.bus.write32(VT + off + 4, func);
         }
-    }
-
-    fn update_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        fill(c, r, SELF, 0x1d8 / 4);
-        fill_arrays(c, r);
-        set_vtable(c, r);
-        let busy = if seed % 23 == 0 {
-            0
-        } else {
-            pick(r, &[1, 1, 2, 0xffff_ffff])
-        };
-        c.bus.write32(SELF + ASYNC_BUSY, busy);
-        c.bus.write32(SELF + ASYNC_HANDLE, r.next_u32());
-        let buf_ptr = BUF.wrapping_add(r.next_u32() & 0xff);
-        c.bus.write32(SELF + ASYNC_BUFFER, buf_ptr);
-        c.bus.write32(SELF + ASYNC_BUFFER_SIZE, r.next_u32());
-        let ksel = seed % 8;
-        let (empty, kind) = match ksel {
-            0 => (true, 0),
-            1 => (false, 0),
-            2 => (false, 1),
-            3 => (false, 2),
-            4 => (false, 3),
-            5 => (false, 0xffff_ffff),
-            6 => (false, 0),
-            _ => (false, 2),
-        };
-        kind_queue(c, r, empty, kind);
-        random_queue(c, r, SELF.wrapping_add(ASYNC_USER_HANDLE), ARR_USER);
-        random_queue(c, r, SELF.wrapping_add(ASYNC_FILENAME_INDEX), ARR_FNAME);
-        random_queue(c, r, SELF.wrapping_add(ASYNC_MAIN_MEM_FLAGS), ARR_FLAGS);
-        let status = [0u32, 1, 1, 2, 0xffff_ffff][((seed / 8) % 5) as usize];
-        let size = [0x40u32, 0, 0x100, 0xffff_ffff, 0x8000_0000][((seed / 40) % 5) as usize];
-        let add = [7u32, 8, 0][((seed / 200) % 3) as usize];
-        c.bus.write32(CFG_SELF, SELF);
-        c.bus.write32(CFG_IS_DONE, status);
-        c.bus.write32(CFG_SIZE, size);
-        let buf = match r.next_u32() % 5 {
-            0 => 0,
-            1 => BUF.wrapping_add(r.next_u32() & 0xff),
-            2 => 0xffff_ffff,
-            3 => r.next_u32(),
-            _ => BUF,
-        };
-        c.bus.write32(CFG_BUF, buf);
-        c.bus.write32(CFG_ADD_RESULT, add);
-        let extra = r.next_u32();
-        let hsize = pick(r, &[0, 0x20, 0x100, 0xffff_ffff, extra]);
-        c.bus.write32(CFG_HSIZE, hsize);
-        let extra = r.next_u32() & 0xff;
-        let alloc = pick(r, &[0, ALLOC.wrapping_add(extra), 0xdead_beef]);
-        c.bus.write32(CFG_ALLOC, alloc);
-        c.bus.write32(CFG_LOADAT_HANDLE, r.next_u32());
-        c.bus.write32(CFG_LOAD_HANDLE, r.next_u32());
-        let base = 0x2000u32.wrapping_add(r.next_u32() & 0xfff);
-        c.bus.write32(CFG_HANDLE_BASE, base);
-        c.bus.write32(CFG_EMPTY_HANDLE, 0);
-        c.bus.write32(CFG_EMPTY_FLAGS, 0);
-        c.bus.write32(ADD_COUNTER, 0);
-        c.g[A0][0] = sx(SELF);
     }
 
     fn start_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1243,31 +1065,144 @@ mod tests {
         c.bus.write32(CFG_SIZE, size);
         c.bus.write32(CFG_LOADAT_HANDLE, r.next_u32());
         c.bus.write32(CFG_LOAD_HANDLE, r.next_u32());
-        c.bus.write32(CFG_IS_DONE, 0);
-        c.bus.write32(CFG_BUF, 0);
-        c.bus.write32(CFG_ADD_RESULT, 0);
-        c.bus.write32(CFG_HSIZE, 0);
-        c.bus.write32(CFG_HANDLE_BASE, 0);
-        c.bus.write32(ADD_COUNTER, 0);
         c.g[A0][0] = sx(SELF);
     }
 
-    /// `SndLoadQueue_Update`: busy/idle; kinds Dynamic (0), Main (1), Sound (2), other and empty;
-    /// file status Pending (0), Done (1), Invalid/other; completed reads with size <= 0 and
-    /// positive; `SNDbankadd` 7 (header only) or not 7 (reallocate, copy, add again); every
-    /// queue empty, non-empty and wrapping its tail; `DoCancel` on invalid status; the owner's
-    /// virtual slots called at their real implementations (faked) with adjusted `this`.
+    /// Every kind of load, file status, answer about the read and answer of the driver, and one
+    /// seed in two a call that changes the file or bank handle or a ring's tail. The four rings are
+    /// empty, wrap, or have a size of 0 or -1.
+    fn update_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const RINGS: [u32; 4] = [
+            ASYNC_USER_HANDLE,
+            ASYNC_FILENAME_INDEX,
+            ASYNC_MEM_TYPE,
+            ASYNC_MAIN_MEM_FLAGS,
+        ];
+        const ENTRIES: u32 = 8;
+        fill(c, r, OBJECT, 0x1d8 / 4);
+        fill(c, r, OTHER, 4 * ENTRIES);
+        let kind = [0, 2, 1, 1, 0, 2, 3, u32::MAX, 0x8000_0000][seed as usize % 9];
+        for (n, ring) in (0..).zip(RINGS) {
+            let entries = OTHER + n * 4 * ENTRIES;
+            let size = driver_fakes::pick(r, &[ENTRIES, 4, 1, 0, u32::MAX]);
+            let tail = r.next_u32() % (ENTRIES - 1);
+            let empty = ring != ASYNC_MEM_TYPE && r.next_u32() % 4 == 0;
+            let head = if empty { tail } else { tail + 1 };
+            set_queue(c, OBJECT + ring, entries, size, head, tail);
+            if ring == ASYNC_MEM_TYPE {
+                c.bus.write32(entries + 4 * tail, kind);
+            }
+        }
+        let busy = if seed % 23 == 22 {
+            0
+        } else {
+            1 + r.next_u32() % 2
+        };
+        c.bus.write32(OBJECT + ASYNC_BUSY, busy);
+
+        let vtable = OTHER + 0x400;
+        c.bus.write32(OBJECT + ASYNC_VTABLE, vtable);
+        driver_fakes::method(c, r, vtable + 8 * OWNER_ALLOCATE, VIRTUAL_A);
+        driver_fakes::method(c, r, vtable + 8 * OWNER_LOAD_DONE, VIRTUAL_B);
+        s.virtual_lanes(VIRTUAL_A, 4);
+        s.virtual_lanes(VIRTUAL_B, 7);
+
+        let shape = seed / 9 % 12;
+        let status = [0, u64::MAX, 2, 1 | 1 << 32, 1, 1, 1, 1, 1, 1, 1, 1][shape as usize];
+        s.answers(ASYNC_FILE_IS_DONE, &[status]);
+        let random = r.next_u32() >> 1;
+        let bytes = [
+            0,
+            u32::MAX,
+            0x8000_0000,
+            1,
+            0x7fff_ffff,
+            random,
+            random,
+            random,
+        ];
+        let bytes = driver_fakes::pick(r, &bytes);
+        driver_fakes::async_read(c, r, s, r_shape(shape), bytes);
+        let added = [7, 8, 7 | 1 << 32, 7][(seed / 108 % 4) as usize];
+        s.answers(SND_BANK_ADD, &[added]);
+        s.answers(SND_BANK_HEADER_SIZE, &[driver_fakes::rand64(r)]);
+        // `SND_BankAdd` stores the bank's handle over the file request's.
+        let bank = r.next_u32();
+        s.effect(SND_BANK_ADD, move |c, time| {
+            let at = c.g[A0][0] as u32;
+            c.bus.write32(at, bank.wrapping_add(time));
+        });
+        if r.next_u32() % 2 == 0 {
+            let ring = driver_fakes::pick(r, &RINGS);
+            let word = driver_fakes::pick(r, &[ASYNC_HANDLE, ring + QUEUE_TAIL]);
+            s.store_at(r.next_u32() % 10, OBJECT + word, r.next_u32() % ENTRIES);
+        }
+        c.g[A0][0] = driver_fakes::pointer(r, OBJECT);
+    }
+
+    /// Most of the reads succeed.
+    fn r_shape(shape: u32) -> u32 {
+        shape.saturating_sub(8)
+    }
+
     #[test]
     fn snd_load_queue_update_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_0028aaf8__generated,
-            a_snd_load_queue_update,
-            0x0028_aaf8,
-            CALL_SEEDS,
-            &|c, r, seed| {
-                update_fixture(c, r, seed);
-            },
-        );
+        const READ: &[u32] = &[ASYNC_FILE_IS_DONE, VIRTUAL_B, SND_LOAD_QUEUE_START_NEXT];
+        driver_fakes::check(Row {
+            entry: 0x0028_aaf8,
+            old: ssx3_ee::s07::f_0028aaf8__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 1300,
+            unwind_seeds: 216,
+            fixture: update_fixture,
+            exits: &[
+                (&[], Some(0)),
+                (&[], Some(1)),
+                (&[], Some(2)),
+                (&[ASYNC_FILE_IS_DONE], Some(0)),
+                (&[ASYNC_FILE_IS_DONE, LOAD_QUEUE_FINISH_CURRENT], None),
+                // Nothing was read.
+                (READ, None),
+                // To the bank's own memory; from the shared buffer, the header and all of it.
+                (
+                    &[
+                        ASYNC_FILE_IS_DONE,
+                        SND_BANK_ADD,
+                        VIRTUAL_B,
+                        SND_LOAD_QUEUE_START_NEXT,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        ASYNC_FILE_IS_DONE,
+                        SND_BANK_ADD,
+                        SND_BANK_HEADER_SIZE,
+                        VIRTUAL_A,
+                        SND_BANK_HEADER_COPY,
+                        VIRTUAL_B,
+                        SND_LOAD_QUEUE_START_NEXT,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        ASYNC_FILE_IS_DONE,
+                        SND_BANK_ADD,
+                        SND_BANK_REMOVE,
+                        VIRTUAL_A,
+                        EA_MEM_COPY,
+                        SND_BANK_ADD,
+                        VIRTUAL_B,
+                        SND_LOAD_QUEUE_START_NEXT,
+                    ],
+                    None,
+                ),
+            ],
+            kept: &[],
+            watch: &[],
+        });
     }
 
     /// `SndLoadQueue_StartNext`: busy and empty queue returns; notify slot 2; kinds Dynamic (0),

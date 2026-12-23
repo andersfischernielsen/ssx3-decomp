@@ -176,9 +176,11 @@ const LISTENER_METHODS: u32 = 0x8d8;
 
 /// The handle of the request that is playing, in a stream status record (`SndStreamStatus`).
 const STATUS_REQUEST: u32 = 0x4;
-/// `RequestStatus::state` of the request that is playing.
+/// `RequestStatus::state`: a request that is not in use, one that waits for its turn, the one
+/// that is playing, and one the driver no longer knows.
+pub(crate) const STATE_INACTIVE: u32 = 0;
+pub(crate) const STATE_QUEUED: u32 = 1;
 pub(crate) const STATE_PLAYING: u32 = 2;
-/// `RequestStatus::state` of a request the driver no longer knows.
 pub(crate) const STATE_UNKNOWN: u32 = 3;
 
 /// `.lit4` words the doppler pitch reads around `gp`.
