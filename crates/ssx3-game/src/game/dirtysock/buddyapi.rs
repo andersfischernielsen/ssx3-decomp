@@ -117,11 +117,6 @@ pub(crate) mod callee {
         f: ee::s15::strlen,
     };
 
-    pub const VSPRINTF: Callee = Callee {
-        addr: 0x0041_86c8,
-        f: ee::s15::vsprintf,
-    };
-
     pub const LOBBY_LIST_CREATE: Callee = Callee {
         addr: 0x003e_e1e8,
         f: ee::s14::Lobby_ListCreate,
@@ -240,21 +235,6 @@ pub(crate) mod callee {
     pub const DIRTY_RPC_CALL: Callee = Callee {
         addr: 0x003f_4c68,
         f: ee::s14::DirtyRpc_Call,
-    };
-
-    pub const NET_TICK: Callee = Callee {
-        addr: 0x003f_4de8,
-        f: ee::s14::NetTick,
-    };
-
-    pub const NET_RPC_ALLOC: Callee = Callee {
-        addr: 0x0025_6bb0,
-        f: ee::s06::Net_RpcAlloc,
-    };
-
-    pub const NET_RPC_FREE: Callee = Callee {
-        addr: 0x0025_6bd8,
-        f: ee::s06::Net_RpcFree,
     };
 
     pub const DIRTY_RPC_INIT_REQUEST: Callee = Callee {
