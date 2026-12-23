@@ -20,9 +20,16 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # On ARM as well: ssx3-vu has NEON code that x86-64 never runs.
   smoke-test:
-    name: Smoke Test
-    runs-on: ubuntu-latest
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Smoke Test, os: ubuntu-latest }
+          - { name: Smoke Test (ARM), os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
