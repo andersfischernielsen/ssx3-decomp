@@ -118,9 +118,9 @@ kernel services the function no longer uses, and anything uncertain.
 - **A wait for something the machine finishes over time must let time pass.** Native code
   charges no cycles, so a loop that polls a hardware register, an IOP answer (a SIF register)
   or a timer tick never sees it change unless each round advances the clock and delivers what is
-  due: `c.cycles += HSYNC_CYCLES; if c.cycles >= c.next_event { c.event(); }` (one scanline,
-  `294_912_000 * 1001 / 60_000 / 263`), with a bound of about a second of scanlines and a halt
-  after it. A loop over guest state only the game changes (a list walk) needs no time.
+  due. Do that through `ssx3_game_base::waits` (`wait_round` is the bounded poll), never by
+  adding to `c.cycles`, with a bound of about a second of scanlines and a halt after it. A loop
+  over guest state only the game changes (a list walk) needs no time.
 - **`SP` in a sys test module is the difftest stack constant** (`crate::difftest::SP`, a `u32`),
   not the register index: write `c.g[ssx3_ee_rt::cpu::reg::SP]` there.
 - **Jump tables and other `.rodata` the old body reads are zero in the test machine.** A
@@ -152,7 +152,7 @@ kernel services the function no longer uses, and anything uncertain.
   for its destructor target (`0x001d5428`); follow the target's reads, not just the header.
 - **A wait on the machine advances to the next event, at most a scanline.** A fixed scanline
   per poll overshoots the old polling loop and shifts the game's timing (the gate drifts by
-  megabytes); `step = (next_event - cycles).clamp(1, HSYNC_CYCLES)` keeps it close.
+  megabytes); `waits::pass_to_event` keeps it close.
 
 - **A fake's log may skip only what the callee really ignores.** A table of "arguments this
   callee takes" that is one short hides a dropped argument (`World_GetSectionScriptFunc(cache,
