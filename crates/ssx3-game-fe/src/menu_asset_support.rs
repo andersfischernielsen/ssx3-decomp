@@ -2,6 +2,7 @@
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::waits::{pass_to_event, At, SCANLINE_CYCLES};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -38,8 +39,7 @@ const EXECUTION_SAVE_SLOT: u32 = 0x60;
 const TIMER_SERVICE: u32 = 0x003e_5928;
 const THREAD_YIELD: u32 = 0x003e_5398;
 const WAIT_IDLE: u32 = 0x0036_9c28;
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_CYCLES: u64 = HSYNC_CYCLES * 263 * 60;
+const MAX_WAIT_CYCLES: u64 = SCANLINE_CYCLES * 263 * 60;
 const MAX_WAIT_POLLS: u32 = 1_000_000;
 
 // Keep unspecified lanes untouched at the remaining legacy boundary. This is
@@ -166,13 +166,7 @@ fn advance_render_wait(c: &mut Cpu, started: u64, polls: u32) -> Flow {
     // EndFrame's native kick finishes both phases. Its remaining buffer release
     // is owned by VBlank -> gfxman::on_vblank_start -> Hooks::kick. Deliver the
     // next event rather than spinning on that live buffer state.
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles = c.cycles.saturating_add(step);
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        c.event();
-        c.pc = pc;
-    }
+    pass_to_event(c, At::Here);
     Ok(())
 }
 
@@ -963,7 +957,7 @@ mod tests {
         let n = c.bus.read32(EVENT_COUNT) + 1;
         c.bus.write32(EVENT_COUNT, n);
         ssx3_game_sys::gfxman::on_vblank_start(c, OBJECT);
-        c.next_event = c.cycles + HSYNC_CYCLES;
+        c.next_event = c.cycles + SCANLINE_CYCLES;
         false
     }
 
@@ -1040,5 +1034,51 @@ mod tests {
             call_contract,
             &[],
         );
+    }
+
+    /// To the event or a scanline a poll, `pc` put back after an event, the halt after sixty
+    /// frames.
+    #[test]
+    fn advance_render_wait_stops_at_each_event() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        let poll = |c: &mut Cpu, most: u32| {
+            let started = c.cycles;
+            (1..=most)
+                .take_while(|&n| advance_render_wait(c, started, n).is_ok())
+                .count()
+        };
+        let mut c = difftest::fresh();
+        c.pc = 0x1234;
+        let w = watch(
+            &mut c,
+            40_000,
+            |_, _| {},
+            |c| {
+                assert_eq!(poll(c, 6), 6);
+            },
+        );
+        assert_eq!(w.events, [(40_000, 0x1234), (80_000, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end.1), (0, 0x1234));
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| {
+                assert_eq!(poll(c, u32::MAX), 263 * 60);
+            },
+        );
+        assert_eq!(w.halts.len(), 1);
+        assert_eq!((w.halts[0].0, w.halts[0].1), (263 * 60 * LINE, WAIT_IDLE));
+        // An event always due: the count of polls is the bound.
+        let w = watch(
+            &mut c,
+            0,
+            |_, _| {},
+            |c| {
+                assert_eq!(poll(c, u32::MAX), 999_999);
+            },
+        );
+        assert_eq!((w.events.len(), w.halts.len()), (999_999, 1));
+        assert_eq!((w.halts[0].0, w.halts[0].1), (999_999, WAIT_IDLE));
     }
 }

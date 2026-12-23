@@ -30,7 +30,7 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::events::deliver_event_here;
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
@@ -151,10 +151,6 @@ const EXEC_SLOT_HALT_FN: u32 = 0x6c;
 const FORWARD_DELTA_FIELD: u32 = 0x8;
 const FORWARD_OBJ: u32 = 0x8;
 
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`) and the wait bound.
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -189,22 +185,6 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
         c.g[SP][0] = old;
     }
     r
-}
-
-/// Let a polling round advance to the next event (at most a scanline) and deliver what is due
-/// at `head`; halt after about a second of rounds.
-fn wait_round(c: &mut Cpu, round: &mut u32, head: u32, what: &str) -> bool {
-    *round += 1;
-    if *round > MAX_WAIT_ROUNDS {
-        (c.hooks.fatal)(c, head, what);
-        return false;
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        deliver_event_here(c, head);
-    }
-    true
 }
 
 /// `(ptr - base) < size` as the pool range checks do (sign-extended diffs stay negative).
