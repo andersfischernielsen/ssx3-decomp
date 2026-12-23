@@ -22,8 +22,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
 type R<T> = Result<T, Unwound>;
 
