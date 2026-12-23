@@ -417,11 +417,6 @@ pub(crate) mod callee {
         f: ee::s01::f_0015a818,
     };
 
-    pub const ATOI: Callee = Callee {
-        addr: 0x0041_87c0,
-        f: ee::s15::f_004187c0,
-    };
-
     pub const BXSTRING_CTOR_COPY: Callee = Callee {
         addr: 0x0031_7fe8,
         f: ee::s10::cBXString_ctor_copy,
@@ -28715,13 +28710,6 @@ pub(crate) mod tests {
 
     /// The dummy world.
     pub(crate) const WORLD_8: u32 = DATA + 0x8_0000;
-
-    pub(crate) fn put_str_6(c: &mut Cpu, a: u32, s: &[u8]) {
-        for (i, b) in s.iter().enumerate() {
-            c.bus.write8(a + i as u32, *b);
-        }
-        c.bus.write8(a + s.len() as u32, 0);
-    }
 
     /// The BELibrary singleton (`gp - 0x1f04`, a zeroed dummy so nothing reads
     /// the disc) and the world (`gp - 0x848`, with no riders).
