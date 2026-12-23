@@ -452,8 +452,6 @@ pub(crate) mod tex_load_info {}
 
 pub(crate) mod tex_load_man {}
 
-pub(crate) const TEX_LOAD_STRNCPY: u32 = 0x0041_6ce0;
-
 // ---------------------------------------------------------------------------
 // TexMan_DestroyNBTexInfoArray (0x367230)
 

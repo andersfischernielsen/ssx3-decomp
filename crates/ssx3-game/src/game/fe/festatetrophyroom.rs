@@ -83,11 +83,6 @@ pub(crate) mod callee {
         f: ee::s08::WorldTriggerManager_GetTriggerInfo,
     };
 
-    pub const MEMSET: Callee = Callee {
-        addr: 0x0041_6210,
-        f: ee::s15::memset,
-    };
-
     pub const SPRINTF: Callee = Callee {
         addr: 0x0041_7828,
         f: ee::s15::sprintf,

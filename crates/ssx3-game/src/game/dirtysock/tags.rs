@@ -10,29 +10,8 @@ use ssx3_ee_rt::Cpu;
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 pub(crate) mod callee {
-    pub(crate) use crate::game::dirtysock::tagsunk::callee::TAG_FIELD_FIND;
-    pub(crate) use crate::game::fe::festatetrophyroom::callee::MEMSET;
-    pub(crate) use crate::game::fe::festatetrophyroom::callee::SPRINTF;
-    pub(crate) use crate::game::fe::ovstatehud::callee::STRCPY;
-
-    pub(crate) use crate::game::movie::movieplayer::callee::TAG_FIELD_GET_STRING;
-
     use crate::call::Callee;
     use ssx3_ee as ee;
-
-    pub const TAG_FIELD_SET_NUMBER: Callee = Callee {
-        addr: 0x003e_be40,
-        f: ee::s14::TagFieldSetNumber,
-    };
-
-    pub const TAG_FIELD_SET_ADDRESS: Callee = Callee {
-        addr: 0x003e_bfc8,
-        f: ee::s14::TagFieldSetAddress,
-    };
-    pub const TAG_FIELD_SET_STRING: Callee = Callee {
-        addr: 0x003e_c180,
-        f: ee::s14::TagFieldSetString,
-    };
 
     pub const STRCAT: Callee = Callee {
         addr: 0x0041_62d0,
