@@ -136,6 +136,9 @@ The view (`GuestObject::store`) is written back only at:
 | `BoneChannelOffset` (`cAnimModel::boneChannelIndex`, one word per bone) | `ssx3_game_animation::animmodel::BoneChannelIndex` (`GuestArray`) | `RiderModel_Setup` (writer), `RiderModel_BlendAnimPose` (one read per call, 1.86M raw reads per census run before), `RiderModel_SamplePartTransform` | the pointer at `cAnimModel+0x20` stays a guest word |
 | `BoneOffset`, `BoneQuaternion` (`cAnimModel::localPos`, `localRot`: the local pose, one 16-byte entry per bone) | `ssx3_game_animation::animmodel::BonePose` (`GuestArray`, `local_pose_entry`/`set_local_pose_entry`) | `RiderModel_BlendAnimPose` (the writer: both arrays taken once per call and stored back at the end), `RiderModel_ApplyPose`, `Rider_UpdateSkeleton`, `Rider_SolveLegIK`, `Rider_UpdateBoardLean`, `RiderSpinSub_ApplyPoseRotation`, `Rider_StartWipeout`, `RiderWipeoutSub_StartGetUp`, `Rider_TryAirReverse`, `Rider_ApplyScriptTrack`, `FEModule_RiderPreviewApplyTransform` | 13.7M raw accesses per census run before; the pointers at `+0x24`/`+0x28` stay guest words; `RiderModel_ApplyPose` reads without adopting (its fixtures alias the arrays with the bones); replay RAM identical |
 | `SkelPoses` (`cAnimModel::bones`, 32 bytes a bone: position, rotation) and `SkelMatrices` (`SkelMatrices`, `SkelMatricesScaled`: a `t4Matrix` a bone, two blocks) | `ssx3_game_animation::animmodel::SkelPoses`, `SkelMatrices` (both `WordRecords<N>`, the `GuestArray` of fixed-size word records that `BonePose` now also is; `skel_bone`, `skel_matrix` and their setters) | writers: `RiderModel_Setup`, `RiderModel_ApplyPose`, `RiderModel_BuildBoneMatrix`, `RiderModel_Translate`, `Rider_UpdateSkeleton`, `Rider_SolveLegIK`; readers: the two render passes, `RiderModel_GetPartPointWorld`, the rider's rail, wall, ground, light, hips, wipeout, script-track and load-step code, `RiderSphereTree_UpdateFromBones`, `BoaderShadow_ComputeProjection`, `Rider_DrawShadow`, the board spray, wake, spark, trail, streamer, attack, anger and pulse effects | 36.3M raw accesses per census run before (20.5M of them the render passes); the three pointers stay guest words; the replay-frame transfer (`RiderModel_SaveState`/`LoadState`) and the callees that still take a bone pointer (`OverlapList_FindNearestRail`, `Quat_Slerp`, the sphere-tree update, `PROBE_GROUND`, the wipeout root override, `PHYS_INIT`) release the skeleton first; replay RAM identical |
+| `GameModule` (`cGame`, 0x22c) | `ssx3_game_base::race::GameModule` | every reader and writer of its own fields in the area crates (cluster n46): the module's managers, view manager, replay, state words; the AppModule base (vtable, fade timer, exit flag) and the overlay state objects stay guest (`skip`) | the renderer's snapshot reads it, so it flushes before every frame snapshot (`snapshot: true`) |
+| `AI` (`cAI`, the race manager, 0xd0) | `ssx3_game_base::race::Ai` | state, ticks, the rider/player/computer/actor tables and counts, the handler words, focus and danger managers (n46) | the embedded state handlers and the vtable stay guest; an index the game produces past a table (-1/-2 on the riders) maps field by field (`podium_actors`), one it never produces halts |
+| `GameCamera` (0x4b0) and `CameraBase` (its first 0xa0 bytes) | `ssx3_game_base::race::{GameCamera, CameraBase}` | the camera crate (compute view, shake, safe position, stream view, controllers), the sound listeners, the snowfall, the FE preview cameras (n46) | the chase algorithm at `+0xc0` and the collision hint stay guest. The front end embeds plain `CameraBase`s in its modules with the module's fields right after: the base methods use `camera_base`/`read_camera_base`, which change the live `GameCamera` when one is typed there and otherwise only the 0xa0 base bytes, never adopting a whole camera |
 
 ## Blocked (as of the census)
 
@@ -187,6 +190,15 @@ and `_UpdateView`, the computer rider's cruise, air, spin-plan and marker functi
 - `GameModule_LoadWorld`: `cBXString` temporaries.
 - The sound rows (`SSXAudioSystem_RiderSay207D`, `cWorldSound_InsertEmitter`, the trigger manager)
   and `ChaseCameraAlgorithm_PostUpdate` are claimed by brad-richardson (#217).
+
+Clusters n45 and n46 typed the remaining blockers (the sound rows, `ChaseCameraAlgorithm_PostUpdate`,
+`Nash_GatherVisible`'s callers, `GameModule_LoadWorld`'s strings, the trick name and line-break
+text, and `cOVStateHUD1P_Render` itself: its ~50 item arms are typed in six `hud_render*` files on
+value-taking draw cores) and moved `GameModule`, `AI` and `GameCamera` (table above). The replay is
+deterministic and its RAM equals the n45 run except for the two pad bytes of some replay records,
+which the recorder copies from its stack (dead stack bytes, like the stacks themselves).
+`ChaseAlgorithm` is declared but still guest; `Player`/`ComputerRider` (the rider base and its
+sub-objects) come next.
 
 Cluster n44 moved the model's skeleton and bone matrices (`SkelPoses`, `SkelMatrices`) into Rust
 (table above): every accessor was already typed, so the work was switching about 45 functions in
