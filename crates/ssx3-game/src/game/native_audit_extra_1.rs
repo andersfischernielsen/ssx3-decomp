@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,11 +55,15 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 /// The application object (`gp - 0x848`): its manager (`+0x84`) and the manager's AI (`+0xc`).
 const GP_APP: u32 = 0x848;
 const APP_MANAGER: u32 = 0x84;
+#[cfg(test)]
 const MANAGER_AI: u32 = 0xc;
 
 /// The AI manager: the six rider pointers, their count, and the "rivalries on" flag.
+#[cfg(test)]
 const AI_RIDERS: u32 = 0x28;
+#[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x78;
+#[cfg(test)]
 const AI_RIVALS_ENABLED: u32 = 0x80;
 /// The rider's rival record: sworn-rival flag, rival index, level towards the last rider.
 const RIVAL_FLAG: u32 = 0xf0;
@@ -222,9 +227,20 @@ pub fn computer_actor_rider_get_human_rider(c: &mut Cpu, this: u32) -> R<u32> {
     }
     let app = rd32(c, GP_BASE.wrapping_sub(GP_APP));
     let manager = rd32(c, app.wrapping_add(APP_MANAGER));
-    let ai = rd32(c, manager.wrapping_add(MANAGER_AI));
-    let offset = (index as u32) << 2;
-    Ok(rd32(c, ai.wrapping_add(AI_RIDERS).wrapping_add(offset)))
+    let ai = c.read_object::<GameModule, _>(manager, |g| g.ai);
+    rider_slot(c, ai, index as u32 as usize)
+}
+
+/// `ai.riders[i]`; an index past the table is a state the game never reaches: halt.
+fn rider_slot(c: &mut Cpu, ai: u32, i: usize) -> R<u32> {
+    match c.read_object::<Ai, _>(ai, |a| a.riders.get(i).copied()) {
+        Some(v) => Ok(v),
+        None => {
+            let pc = c.pc;
+            (c.hooks.fatal)(c, pc, "AI rider index past the six rider slots");
+            Err(Unwound)
+        }
+    }
 }
 
 /// `void AI_UpdateRivals(AI* ai)` (0x10f878): when rivalries are on, give every rider its rival:
@@ -233,22 +249,21 @@ pub fn computer_actor_rider_get_human_rider(c: &mut Cpu, this: u32) -> R<u32> {
 /// may change them. The level is the whole 64-bit `v0` of `GetRivalLevel`: only exactly 4 makes a
 /// rival, and its low word is what is stored; the instance is handed on as the whole register.
 pub fn ai_update_rivals(c: &mut Cpu, ai: u32) -> R<()> {
-    if (rd32(c, ai.wrapping_add(AI_RIVALS_ENABLED)) as i32) <= 0 {
+    if c.read_object::<Ai, _>(ai, |a| a.computers_allocated) <= 0 {
         return Ok(());
     }
-    let count_at = ai.wrapping_add(AI_RIDER_COUNT);
-    let mut count = rd32(c, count_at) as i32;
+    let read_count = |c: &mut Cpu| c.read_object::<Ai, _>(ai, |a| a.riders_allocated);
+    let mut count = read_count(c);
     if count <= 0 {
         return Ok(());
     }
     let mut i: i32 = 0;
     loop {
-        let slot = ai.wrapping_add(AI_RIDERS).wrapping_add((i as u32) << 2);
-        let rider = rd32(c, slot);
+        let rider = rider_slot(c, ai, i as u32 as usize)?;
         wr32(c, rider.wrapping_add(RIVAL_FLAG), 0);
-        let rider = rd32(c, slot);
+        let rider = rider_slot(c, ai, i as u32 as usize)?;
         wr32(c, rider.wrapping_add(RIVAL_INDEX), u32::MAX);
-        count = rd32(c, count_at) as i32;
+        count = read_count(c);
         if count > 0 {
             let mut j: i32 = 0;
             loop {
@@ -256,19 +271,19 @@ pub fn ai_update_rivals(c: &mut Cpu, ai: u32) -> R<()> {
                     let instance = gcall_wide(c, AGGRESSION_INSTANCE, [0; 4])?;
                     let level =
                         gcall_wide(c, RIVAL_LEVEL, [instance, sx(i as u32), sx(j as u32), 0])?;
-                    let mut rider = rd32(c, slot);
+                    let mut rider = rider_slot(c, ai, i as u32 as usize)?;
                     if level == 4 {
                         wr32(c, rider.wrapping_add(RIVAL_FLAG), 1);
-                        rider = rd32(c, slot);
+                        rider = rider_slot(c, ai, i as u32 as usize)?;
                         wr32(c, rider.wrapping_add(RIVAL_INDEX), j as u32);
-                        rider = rd32(c, slot);
+                        rider = rider_slot(c, ai, i as u32 as usize)?;
                     }
                     wr32(c, rider.wrapping_add(RIVAL_LEVEL_OF), level as u32);
                 }
-                count = rd32(c, count_at) as i32;
+                count = read_count(c);
                 j = j.wrapping_add(1);
                 if j >= count {
-                    count = rd32(c, count_at) as i32;
+                    count = read_count(c);
                     break;
                 }
             }
@@ -804,8 +819,7 @@ mod tests {
 
     /// The human index the AI keeps at `+0x28`; the result is the rider pointer, or 0 when there
     /// is no human. The index is a whole 64-bit `v0`: eight kinds by seed, canonical and not
-    /// (a high word on a valid index, positive or negative; a low word with its top bit set and
-    /// no high word, which is positive as a 64-bit value; the canonical negatives).
+    /// (a high word on a valid index, positive or negative; the canonical negatives).
     #[test]
     fn get_human_rider_boundary() {
         store_v0!(o, ssx3_ee::s00::f_0010deb0__generated);
@@ -815,16 +829,19 @@ mod tests {
             put32(c, APP + APP_MANAGER, MANAGER);
             put32(c, MANAGER + MANAGER_AI, AI);
             put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
-            let valid = r.next_u32() % 0x40;
+            // The human's index is a rider slot (0..5); the typed port halts past the six slots.
+            let valid = r.next_u32() % 6;
             let negative_low = pick(r, &[u32::MAX, 0x8000_0000, 0xffff_fff0, 0xc000_0001]);
             let (low, high) = match seed % 8 {
                 0 | 1 => (valid, 0),
                 2 => (negative_low, u32::MAX),
                 3 => (valid, pick(r, &[1, 0x7fff_ffff, 0x1234_5678])),
                 4 => (valid, pick(r, &[u32::MAX, 0x8000_0000, 0xdead_beef])),
-                5 => (negative_low, 0),
-                6 => (pick(r, &[0x4000_0001, 0x8000_0003, 0xffff_fff0]), 0),
-                _ => (negative_low, pick(r, &[1, 0x7fff_ffff])),
+                // A negative low word always comes sign-extended (`FindHumanRiderIndex`
+                // returns an `int`); another high word under it is not a value the game makes.
+                5 => (negative_low, u32::MAX),
+                6 => (valid, 0),
+                _ => (valid, pick(r, &[1, 0x7fff_ffff])),
             };
             put32(c, ANS + 4 * A_INDEX, low);
             put32(c, ANS + 4 * A_INDEX_HI, high);

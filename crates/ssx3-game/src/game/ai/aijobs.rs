@@ -5,20 +5,15 @@
 //! the frame sleep between rider load steps. They replace the register-level bodies as the job's
 //! code; those stay as the differential references (`boundary` tests).
 
-use crate::call::{gcall, gvcall, Flow};
+use crate::call::{gcall, gvcall, Flow, Unwound};
 use ssx3_ee_rt::exec::Ctx;
+use ssx3_game_base::race::{Ai, GameModule};
 
 #[cfg(test)]
 thread_local! {
     /// Test seam: `ai_create_players` calls the guest `Rider_Load` instead of awaiting the typed one.
     pub(crate) static RIDER_LOAD_AS_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-
-// `cAI` fields.
-const AI_RIDERS: u32 = 0x28;
-const AI_OBJS: u32 = 0x40;
-const AI_NUM: u32 = 0x78;
-const AI_COUNT: u32 = 0x7c;
 
 // Globals.
 const NET_OPT: u32 = 0x0053_4b30; // [0] network game, [2] host
@@ -42,22 +37,29 @@ pub(crate) async fn rider_load(cx: &mut Ctx, rider: u32, immediate: bool) -> Flo
 /// animation data, create the players (virtual slot 6) and reset the riders.
 pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
     let c = cx.cpu();
-    let a4 = c.lw(this + 0xa4) as u32;
-    gcall(c, 0x0010_3358, [a4])?;
-    let a8 = c.lw(this + 0xa8) as u32;
-    gcall(c, 0x0010_1688, [a8])?;
-    for off in [
-        0x10, 0x14, 0x90, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x1c, 0x98, 0x00,
-    ] {
-        c.sw(this + off, 0);
+    let (focus_man, danger_man) = c.read_object::<Ai, _>(this, |a| (a.focus_man, a.danger_man));
+    gcall(c, 0x0010_3358, [focus_man])?;
+    gcall(c, 0x0010_1688, [danger_man])?;
+    {
+        let a = c.object::<Ai>(this);
+        a.ready_to_race = 0;
+        a.computers_active = 0;
+        a.mission_riders_active = 0;
+        a.riders_allocated = 0;
+        a.players_allocated = 0;
+        a.computers_allocated = 0;
+        a.actors_allocated = 0;
+        a.mission_riders_loaded = 0;
+        a.countdown_ticks_left = 0;
+        a.handler = 0;
+        a.state = 0;
     }
     gcall(c, 0x0011_3b10, [this, 1])?; // cAI_setAIState
-    for i in 0..6 {
-        c.sw(this + 0x28 + 4 * i, 0);
-    }
-    c.sw(this + 0x70, 0);
-    for i in 0..5 {
-        c.sw(this + 0x48 + 4 * i, 0);
+    {
+        let a = c.object::<Ai>(this);
+        a.riders = [0; 6];
+        a.mission_rider = 0;
+        a.computers = [0; 5];
     }
     gcall(c, 0x0012_b280, [this])?; // cAI_loadAnims
                                     // `vt[6]`: cAI::initPlayers.
@@ -71,8 +73,7 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
     }
     let c = cx.cpu();
     gcall(c, 0x0012_97c8, [this, 1])?; // AI_ResetRiders
-    c.sw(this + 0x20, 0);
-    c.sw(this + 0x24, 0);
+    c.object::<Ai>(this).podium_actors = [0; 2];
     Ok(())
 }
 
@@ -81,8 +82,7 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
 /// channel), give it a focus box, metrix and the race settings, load it, and assign its slot.
 pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
     let c = cx.cpu();
-    c.sw(this + AI_OBJS, 0);
-    c.sw(this + AI_OBJS + 4, 0);
+    c.object::<Ai>(this).players = [0; 2];
     let be = gcall(c, 0x0014_dc80, [])?;
     let rm = gcall(c, 0x0014_dd58, [be, 0])?; // the race manager (BE interface 0)
     let be = gcall(c, 0x0014_dc80, [])?;
@@ -103,9 +103,10 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         )?;
         let obj = gcall(c, 0x0012_5c70, [mem, 1])?; // Player_ctor
         let rider = if obj == 0 { 0 } else { c.lw(obj + 0x18) as u32 };
-        c.sw(this + AI_RIDERS + 4 * i, rider as u64);
+        let slot = ai_slot(c, i as usize, 6)?;
+        c.object::<Ai>(this).riders[slot] = rider;
         c.sw(rider + 0x86c, id as u64);
-        let slot_rider = c.lw(this + AI_RIDERS + 4 * i) as u32;
+        let slot_rider = rider;
         c.sw(slot_rider + 0x870, id as u64);
         let t = gcall(c, 0x0014_7618, [iface, id])?;
         let gp = c.g[28][0] as u32;
@@ -127,19 +128,19 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             c.sw(input + 4, map as u64);
             c.sw(obj + 0xdf0, input as u64);
             c.sw(obj + 0xdf4, device as u64);
-            let r = c.lw(this + AI_RIDERS + 4 * i) as u32;
+            let r = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
             c.sw(r + 0x870, id as u64);
         } else if !remote_pad {
             c.sw(input + 4, map as u64);
             let game = c.lw(app + 0x84) as u32;
-            let sync = c.lw(game + 0x7c) as u32;
+            let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
             let v = gcall(c, 0x0023_7140, [sync, input])?; // InputSync_AddLocalPad
             c.sw(obj + 0xdf0, v as u64);
             c.sw(obj + 0xdf4, device as u64);
         } else {
             c.sw(rider + 0x87c, 0);
             let game = c.lw(app + 0x84) as u32;
-            let sync = c.lw(game + 0x7c) as u32;
+            let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
             let v = gcall(c, 0x0023_7280, [sync, map])?; // InputSync_AddRemotePad
             c.sw(obj + 0xdf0, v as u64);
             c.sw(obj + 0xdf4, 0);
@@ -151,7 +152,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         gcall(c, 0x0012_b498, [this, obj, i])?; // AI_ApplyPlayerRiderSettings
         let rider = c.lw(obj + 0x18) as u32;
         c.sw(rider + 0x2f8, 0);
-        let slot_rider = c.lw(this + AI_RIDERS + 4 * i) as u32;
+        let slot_rider = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
         #[cfg(test)]
         if RIDER_LOAD_AS_CALL.with(|f| f.get()) {
             // The boundary test compares the typed function with the old body, which calls the
@@ -165,22 +166,34 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         let c = cx.cpu();
         gcall(c, 0x0014_4d70, [rm, id, id])?;
         id += 1;
-        c.sw(this + AI_OBJS + 4 * num, obj as u64);
+        let pslot = ai_slot(c, num as usize, 2)?;
+        c.object::<Ai>(this).players[pslot] = obj;
         num += 1;
     }
     let c = cx.cpu();
     if c.lw(NET_OPT) != 0 {
         let host = c.lw(NET_OPT + 8) != 0;
         let (first, second): (i32, i32) = if host { (0, -2) } else { (-2, 0) };
-        let o0 = c.lw(this + AI_OBJS) as u32;
-        let o1 = c.lw(this + AI_OBJS + 4) as u32;
+        let [o0, o1] = c.read_object::<Ai, _>(this, |a| a.players);
         let r0 = c.lw(o0 + 0x18) as u32;
         c.sw(r0 + 0x870, first as u32 as u64);
         let r1 = c.lw(o1 + 0x18) as u32;
         c.sw(r1 + 0x870, second as u32 as u64);
     }
     gvcall(c, rm, 0xc, 1, &[])?;
-    c.sw(this + AI_COUNT, id as u64);
-    c.sw(this + AI_NUM, num as u64);
+    let a = c.object::<Ai>(this);
+    a.players_allocated = id as i32;
+    a.riders_allocated = num as i32;
     Ok(())
+}
+
+/// An index into an `Ai` table of `len` entries (the old code did not bound it): out of range
+/// halts instead of reading past the struct.
+fn ai_slot(c: &mut ssx3_ee_rt::Cpu, i: usize, len: usize) -> Result<usize, Unwound> {
+    if i < len {
+        return Ok(i);
+    }
+    let pc = c.pc;
+    (c.hooks.fatal)(c, pc, "AI_CreatePlayers: slot past the AI table");
+    Err(Unwound)
 }

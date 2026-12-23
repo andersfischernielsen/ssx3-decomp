@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_ai::ridermetrix::{lit, rd32, rdf, rdq, vlength, wr32, GP_BASE, V4};
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,9 +74,13 @@ const OWNER_SUB_STATE: u32 = 0xde4;
 const OWNER_AUTO_RESET: u32 = 0x350;
 
 // The AI manager (`AI`): the race state and its object, the previous ones.
+#[cfg(test)]
 const AI_STATE: u32 = 0;
+#[cfg(test)]
 const AI_PREV_STATE: u32 = 4;
+#[cfg(test)]
 const AI_STATE_OBJ: u32 = 0x98;
+#[cfg(test)]
 const AI_PREV_STATE_OBJ: u32 = 0x9c;
 /// Race-state object virtuals (`{ delta, fn }` slots at `+8 * slot` of the vtable at `+0`):
 /// `(ai, object)` each.
@@ -102,6 +107,7 @@ const RIDER_PATH: u32 = 0xab8;
 /// `gp - 0x848`: the game object whose `+0x84` object holds the replay at `+0x28`.
 const GP_GAME: u32 = 0x848;
 const GAME_REPLAY_HOLDER: u32 = 0x84;
+#[cfg(test)]
 const HOLDER_REPLAY: u32 = 0x28;
 
 // The HUD messages (`RiderMetrix`): an array of 0x9c-byte entries whose first word is the
@@ -197,13 +203,15 @@ pub fn rider_base_set_sub_state(c: &mut Cpu, owner: u32, state: u32) -> R<()> {
 /// `void AI_SetRaceState(AI* ai, int state)` (0x113b10): a change keeps the previous state and
 /// its object, then selects the new state (which installs its object).
 pub fn ai_set_race_state(c: &mut Cpu, ai: u32, state: u32) -> R<()> {
-    let cur = rd32(c, ai.wrapping_add(AI_STATE));
+    let (cur, obj) = c.read_object::<Ai, _>(ai, |a| (a.state as u32, a.handler));
     if state == cur {
         return Ok(());
     }
-    let obj = rd32(c, ai.wrapping_add(AI_STATE_OBJ));
-    wr32(c, ai.wrapping_add(AI_PREV_STATE), cur);
-    wr32(c, ai.wrapping_add(AI_PREV_STATE_OBJ), obj);
+    {
+        let a = c.object::<Ai>(ai);
+        a.previous_state = cur as i32;
+        a.previous_handler = obj;
+    }
     gcall(c, AI_SELECT_RACE_STATE, [ai, state, cur])?;
     Ok(())
 }
@@ -212,19 +220,20 @@ pub fn ai_set_race_state(c: &mut Cpu, ai: u32, state: u32) -> R<()> {
 /// object (if there is one) and enters the new one, then the previous state is forgotten; the
 /// current state's object is updated every time. Each object is read again after the calls.
 pub fn ai_update_race_state(c: &mut Cpu, ai: u32) -> R<()> {
-    let state = |c: &mut Cpu, off: u32| rd32(c, ai.wrapping_add(off));
-    if state(c, AI_PREV_STATE) != state(c, AI_STATE) {
-        let prev = state(c, AI_PREV_STATE_OBJ);
-        if prev != 0 {
-            gvcall(c, prev, STATE_VTABLE, STATE_SLOT_EXIT, &[ai, prev])?;
+    let (prev_state, state, prev_obj) =
+        c.read_object::<Ai, _>(ai, |a| (a.previous_state, a.state, a.previous_handler));
+    if prev_state != state {
+        if prev_obj != 0 {
+            gvcall(c, prev_obj, STATE_VTABLE, STATE_SLOT_EXIT, &[ai, prev_obj])?;
         }
-        let obj = state(c, AI_STATE_OBJ);
+        let obj = c.read_object::<Ai, _>(ai, |a| a.handler);
         gvcall(c, obj, STATE_VTABLE, STATE_SLOT_ENTER, &[ai, obj])?;
-        let cur = state(c, AI_STATE);
-        wr32(c, ai.wrapping_add(AI_PREV_STATE_OBJ), 0);
-        wr32(c, ai.wrapping_add(AI_PREV_STATE), cur);
+        let cur = c.read_object::<Ai, _>(ai, |a| a.state);
+        let a = c.object::<Ai>(ai);
+        a.previous_handler = 0;
+        a.previous_state = cur;
     }
-    let obj = state(c, AI_STATE_OBJ);
+    let obj = c.read_object::<Ai, _>(ai, |a| a.handler);
     gvcall(c, obj, STATE_VTABLE, STATE_SLOT_UPDATE, &[ai, obj])?;
     Ok(())
 }
@@ -264,9 +273,9 @@ pub fn rider_check_reset_path(c: &mut Cpu, rider: u32, force: u32, reason: u32) 
     gcall(c, RIDER_SET_MAIN_STATE, [rider, MAIN_STATE_RESET])?;
     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
     gcall(c, AUDIO_ON_RIDER_RESET, [audio, rider])?;
-    let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
-    let holder = rd32(c, game.wrapping_add(GAME_REPLAY_HOLDER));
-    let replay = rd32(c, holder.wrapping_add(HOLDER_REPLAY));
+    let app = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
+    let module = rd32(c, app.wrapping_add(GAME_REPLAY_HOLDER));
+    let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
     let index = rd32(c, rider.wrapping_add(RIDER_INDEX));
     gcall(c, REPLAY_ON_RIDER_RESET, [replay, index])?;
     Ok(1)
