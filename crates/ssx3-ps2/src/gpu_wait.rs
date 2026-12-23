@@ -35,6 +35,7 @@ sites! {
     GfxTakeDepth "gfx-take-depth" false,
     GfxFlush "gfx-flush" false,
     GfxRenderQueue "gfx-render-queue" false,
+    GfxSubmit "gfx-submit" false,
     GsProf "gs-prof" true,
     GsInflightCap "gs-inflight-cap" true,
     GsLatentIdx "gs-latent-idx" true,
