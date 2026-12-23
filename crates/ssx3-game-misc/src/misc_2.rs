@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::skel_bone;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -88,8 +89,7 @@ const RIDER_SLEW0_RATE: u32 = 0x1f4;
 const RIDER_SLEW0_TARGET: u32 = 0x1f8;
 const RIDER_MAIN_STATE: u32 = 0x438;
 
-/// `Rider` path fields and probe constants.
-const PATH_NODES: u32 = 0x2c;
+/// `Rider` probe constants.
 const OUT_VEC_STRIDE: u32 = 0x10;
 const RAIL_MASK: u32 = 1;
 const RAIL_RADIUS: u32 = 0x4396_0000; // 300.0
@@ -248,10 +248,21 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
     }
     framed(c, 0x60, |c, buf| {
         let path = rd32(c, rider.wrapping_add(RIDER_PATH));
-        let nodes = rd32(c, path.wrapping_add(PATH_NODES));
         let index = rd32(c, rider.wrapping_add(RIDER_NODE));
-        let node_addr = nodes.wrapping_add(index << 5);
-        let node = rdq(c, node_addr);
+        // The model's skeleton bone (its position, words 0..4).
+        let Some(bone) = skel_bone(c, path, index) else {
+            c.fatal(
+                0x0010_8a48,
+                "Rider_FindRail: skeleton array missing or bone past its block",
+            );
+            return Ok(0);
+        };
+        let node: V4 = [
+            VuF32(bone[0]),
+            VuF32(bone[1]),
+            VuF32(bone[2]),
+            VuF32(bone[3]),
+        ];
         let probe = rdq(c, rider.wrapping_add(RIDER_PROBE_OFFSET));
         let p: V4 = [
             node[0] + probe[0],
@@ -1158,7 +1169,8 @@ mod tests {
             c.bus.write64(FR_FLAGS, flags);
             // Rider, path and probe point.
             c.bus.write32(FR_ME + RIDER_PATH, FR_PATH);
-            c.bus.write32(FR_PATH + PATH_NODES, FR_NODES);
+            c.bus.write32(FR_PATH + 0x2c, FR_NODES);
+            c.note_block(FR_NODES, 4 * 0x20);
             c.bus.write32(FR_ME + RIDER_NODE, r.next_u32() % 4);
             for i in 0..4u32 {
                 for k in 0..4u32 {
