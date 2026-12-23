@@ -1049,7 +1049,7 @@ fn wait_for_irq_count(c: &mut Cpu, end: i32) {
             );
             return;
         }
-        let step = c.next_event.saturating_sub(c.cycles).max(1);
+        let step = c.next_event.saturating_sub(c.now()).max(1);
         let pc = c.pc;
         pass_cycles(c, step, At::Head(pc));
     }

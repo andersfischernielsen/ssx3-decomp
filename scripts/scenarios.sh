@@ -2,7 +2,8 @@
 # Review harness (docs/plans/port-architecture.md, task 1): run the scripted
 # scenarios of tools/scenarios.py with the ports under review installed and
 # skipped (SSX3_SKIP_OVERRIDES), compare the RAM at the end. Deterministic
-# (the generated light query). Prints one line per scenario.
+# (the generated light query). A skipped port whose generated body waits by
+# charging halts: set SSX3_CHARGES=1 for the whole script then. Prints one line per scenario.
 #   scripts/scenarios.sh OUTDIR SKIPLIST [NAME...]
 # SKIPLIST: file with one hex address per line (the ports under review).
 set -e

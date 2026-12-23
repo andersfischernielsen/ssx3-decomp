@@ -557,9 +557,9 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             arg(c, 1),
             arg(c, 2),
             arg(c, 3),
-            m!(c).kernel.current,
+            crate::mr!(c).kernel.current,
             c.g[31][0] as u32,
-            c.cycles
+            c.now()
         );
     }
     match n {

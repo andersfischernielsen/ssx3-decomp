@@ -357,7 +357,7 @@ pub fn voip_rpc_get_shared_status(c: &mut Cpu) -> u32 {
 /// `cycles + 13` in the low word.
 pub fn dirty_rpc_intc_handler(c: &mut Cpu, state: u32) -> u32 {
     let last = c.lw(state.wrapping_add(DIRTY_RPC_LAST_COUNT)) as u32;
-    let count = c.cycles.wrapping_add(DIRTY_RPC_COUNT_SKEW) as u32;
+    let count = c.now().wrapping_add(DIRTY_RPC_COUNT_SKEW) as u32;
     let total = c.ld(state.wrapping_add(DIRTY_RPC_TOTAL));
     let delta = count.wrapping_sub(last) as u64;
     c.sd(

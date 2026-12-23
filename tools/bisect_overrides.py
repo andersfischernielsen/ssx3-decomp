@@ -12,7 +12,8 @@ through (use SSX3_DEBUG_LENSFX_VIS=1 as the scenario runs do; SSX3_CARD is
 the memory card each run starts from a copy of: default saves/ssx3-mc0.ps2,
 `fresh` for none, as `tools/scenarios.py card NAME`; BISECT_SKIP=addr,...
 stays skipped in every run, e.g. the native libmpeg, which differs by
-design). Then shadow
+design; SSX3_CHARGES=1, for REF as well, if a skipped port's generated body
+waits by charging: it halts otherwise). Then shadow
 the culprit: SSX3_SHADOW=addr shows its first differing call.
 """
 import filecmp, os, shutil, subprocess, sys

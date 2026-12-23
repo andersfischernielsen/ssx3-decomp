@@ -155,7 +155,7 @@ fn execution_context(c: &mut Cpu, app_global: u32, slot: u32) -> Flow {
 }
 
 fn advance_render_wait(c: &mut Cpu, started: u64, polls: u32) -> Flow {
-    if polls >= MAX_WAIT_POLLS || c.cycles.saturating_sub(started) >= MAX_WAIT_CYCLES {
+    if polls >= MAX_WAIT_POLLS || c.now().saturating_sub(started) >= MAX_WAIT_CYCLES {
         (c.hooks.fatal)(
             c,
             WAIT_IDLE,
@@ -171,7 +171,7 @@ fn advance_render_wait(c: &mut Cpu, started: u64, polls: u32) -> Flow {
 }
 
 pub fn wait_for_render_idle(c: &mut Cpu, this: u32, app_global: u32) -> Flow {
-    let started = c.cycles;
+    let started = c.now();
     let mut polls = 0;
     loop {
         let (adjusted, target) = virtual_slot(c, this, GRAPHICS_VTABLE, GRAPHICS_IDLE_SLOT);

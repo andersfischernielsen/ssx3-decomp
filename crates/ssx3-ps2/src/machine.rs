@@ -98,8 +98,10 @@ pub struct Sched {
     pub misses: std::collections::BTreeMap<u32, u64>,
     pub gs_crt: (u32, u32, u32),
     pub trace_calls: bool,
-    /// Host clock mode (`SSX3_HOST_CLOCK=1`), see [`follow_host_clock`].
-    pub host_clock: Option<HostClock>,
+    /// The time at the last early event check, and the work charged since time last moved
+    /// ([`drop_charges`]).
+    pub stalled_at: u64,
+    pub stalled: u64,
     /// Nesting of `service_events` calls on the frame driver's own stack (token 0).
     /// Coroutines have stacks of their own, and a call suspended there must not
     /// leave the count raised for the next context.
@@ -109,62 +111,31 @@ pub struct Sched {
     pub driving: u32,
 }
 
-/// Emulated time following the host clock (phase 3 frame loop,
-/// `docs/archive/phase3-frame-loop.md`).
-#[derive(Clone, Copy, Debug)]
-pub struct HostClock {
-    pub start: web_time::Instant,
-    /// EE cycle at `start`.
-    pub base: u64,
-    /// EE cycles skipped to catch up with the host.
-    pub skipped: u64,
-    pub jumps: u64,
-}
+/// Work charged while time stands still before the machine halts: ten seconds of EE time. The
+/// longest stretch seen in the game is a loading step of 0.003 s.
+const STALL_CYCLES: u64 = 10 * EE_CLOCK;
 
-/// Behind the host clock by more than this: skip ahead (~0.5 ms).
-const HOST_CLOCK_SLACK: u64 = EE_CLOCK / 2000;
-/// At most this much at once (~100 ms; longer host stalls are forgotten).
-const HOST_CLOCK_MAX_JUMP: u64 = EE_CLOCK / 10;
-
-/// Host clock mode: when the EE runs slower than real time, advance its
-/// cycle counter to the host clock. VBlanks, audio ticks and timers then stay
-/// on time, and the game's own frame loop catches up (`App_RunModuleLoop`
-/// runs up to 12 logic updates per rendered frame, one per VBlank tick), so
-/// the game runs at full speed and renders less. When the EE is faster, the
-/// front end's frame pacing waits.
-/// Host clock mode and the next VBlank is already due by the host clock.
-fn host_clock_behind(c: &mut Cpu) -> bool {
-    let Some(hc) = m!(c).sched.host_clock else {
+/// An event check before anything is due: only charges brought `cycles` this far, and they are not
+/// time. Drop them. A loop that keeps coming back waits for time to pass without letting it:
+/// halt, and panic if the loop goes on regardless (a structured loop ignores the unwind).
+fn drop_charges(c: &mut Cpu) -> bool {
+    let charged = c.cycles.saturating_sub(c.now());
+    let now = c.settle();
+    let sched = &mut m!(c).sched;
+    if sched.stalled_at != now {
+        (sched.stalled_at, sched.stalled) = (now, 0);
+    }
+    sched.stalled += charged.max(1);
+    if sched.stalled <= STALL_CYCLES {
         return false;
-    };
-    let target = hc.base + (hc.start.elapsed().as_secs_f64() * EE_CLOCK as f64) as u64;
-    target >= m!(c).sched.next_vblank
-}
-
-fn follow_host_clock(c: &mut Cpu) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| ssx3_core::config::var("SSX3_HOST_CLOCK").is_some_and(|v| v != "0")) {
-        return;
     }
-    let now = web_time::Instant::now();
-    let hc = m!(c).sched.host_clock.get_or_insert(HostClock {
-        start: now,
-        base: c.cycles,
-        skipped: 0,
-        jumps: 0,
-    });
-    let target = hc.base + (now.duration_since(hc.start).as_secs_f64() * EE_CLOCK as f64) as u64;
-    if target > c.cycles + HOST_CLOCK_SLACK {
-        let behind = target - c.cycles;
-        let jump = behind.min(HOST_CLOCK_MAX_JUMP);
-        if behind > HOST_CLOCK_MAX_JUMP {
-            // A long stall: forget the rest instead of fast-forwarding.
-            hc.base -= behind - jump;
-        }
-        hc.skipped += jump;
-        hc.jumps += 1;
-        c.cycles += jump;
-    }
+    sched.stalled = 0;
+    let pc = c.pc;
+    let msg = "a loop waits for time that never passes (wait through ssx3_game_base::waits; \
+               generated code needs SSX3_CHARGES=1)";
+    assert!(m!(c).kernel.halted.is_none(), "{msg} at {pc:#010x}");
+    fatal(c, pc, msg);
+    true
 }
 
 /// A debug switch read once (`getenv` takes a process-wide lock and scans
@@ -229,7 +200,7 @@ pub fn run_nested(c: &mut Cpu, stop: u32) {
             }
             _ => {}
         }
-        if c.cycles >= c.next_event && service_events(c) {
+        if c.now() >= c.next_event && service_events(c) {
             continue;
         }
         c.depth = 0;
@@ -241,9 +212,12 @@ pub fn run_nested(c: &mut Cpu, stop: u32) {
     }
 }
 
-/// Advance hardware time and deliver interrupts. Returns true when the current
-/// thread must unwind (thread switch, or the host wants a frame).
+/// Bring the hardware up to the time and deliver interrupts, if anything is due. Returns true
+/// when the current thread must unwind (thread switch, or the host wants a frame).
 pub fn service_events(c: &mut Cpu) -> bool {
+    if c.clock.is_some_and(|now| now < c.next_event) {
+        return drop_charges(c);
+    }
     m!(c).sched.service_depth += 1;
     let r = service_events_inner(c);
     m!(c).sched.service_depth -= 1;
@@ -258,12 +232,12 @@ fn service_events_inner(c: &mut Cpu) -> bool {
             m!(c).kernel.current
         );
     }
-    follow_host_clock(c);
-    m!(c).hw.now = c.cycles;
+    let now = c.settle();
+    m!(c).hw.now = now;
     // VBlank start/end.
-    if c.cycles >= m!(c).sched.next_vblank {
+    if now >= m!(c).sched.next_vblank {
         m!(c).sched.next_vblank += frame_cycles();
-        m!(c).sched.next_vblank_end = c.cycles + VBLANK_CYCLES;
+        m!(c).sched.next_vblank_end = now + VBLANK_CYCLES;
         m!(c).sched.in_vblank = true;
         m!(c).sched.frames += 1;
         m!(c).sched.field ^= 1;
@@ -279,7 +253,7 @@ fn service_events_inner(c: &mut Cpu) -> bool {
             f(c);
         }
     }
-    if m!(c).sched.in_vblank && c.cycles >= m!(c).sched.next_vblank_end {
+    if m!(c).sched.in_vblank && now >= m!(c).sched.next_vblank_end {
         m!(c).sched.in_vblank = false;
         m!(c).hw.raise(crate::hw::int::VBOF);
     }
@@ -292,19 +266,20 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     crate::sif::pump(c);
     m!(c).hw.irq_dirty = false;
     kernel::service(c);
-    // Schedule the next check.
+    // Schedule the next check. (The handlers may have charged cycles, or waited.)
+    let now = c.settle();
     let mut next = m!(c).sched.next_vblank;
     if m!(c).sched.in_vblank {
         next = next.min(m!(c).sched.next_vblank_end);
     }
     if let Some(t) = m!(c).hw.next_timer_event() {
-        next = next.min(t.max(c.cycles + 1));
+        next = next.min(t.max(now + 1));
     }
     if let Some(t) = snd_tick {
-        next = next.min(t.max(c.cycles + 1));
+        next = next.min(t.max(now + 1));
     }
     // Poll at least every ~20k cycles so pending I/O interrupts get delivered.
-    next = next.min(c.cycles + 20_000);
+    next = next.min(now + 20_000);
     c.next_event = next;
     if m!(c).kernel.trace_threads {
         eprintln!(
@@ -340,20 +315,12 @@ pub fn set_gs_crt(c: &mut Cpu, interlace: u32, mode: u32, ffmd: u32) {
 
 /// Run until a VBlank (one video field) has passed or the machine halts. A
 /// thread's slice cannot hand control back mid-way, so more than one VBlank
-/// can pass (and the late-frame skipping below runs several on purpose):
-/// `sched.frames` says how many have. Returns false once halted.
+/// can pass: `sched.frames` says how many have. Returns false once halted.
 pub fn run_frame(c: &mut Cpu) -> bool {
-    // In host clock mode, VBlanks that are already late are run without
-    // presenting them (the host skips frames; the game catches up itself).
-    for _ in 0..8 {
-        m!(c).sched.frame_ready = false;
-        m!(c).sched.driving += 1;
-        run_frame_threads(c);
-        m!(c).sched.driving -= 1;
-        if m!(c).kernel.halted.is_some() || !host_clock_behind(c) {
-            break;
-        }
-    }
+    m!(c).sched.frame_ready = false;
+    m!(c).sched.driving += 1;
+    run_frame_threads(c);
+    m!(c).sched.driving -= 1;
     // Finish background rasterization so `vram` / `display()` are current.
     m!(c).hw.gs.sync();
     m!(c).kernel.halted.is_none()
@@ -377,9 +344,7 @@ fn run_frame_threads(c: &mut Cpu) {
             );
         }
         c.pc = IDLE;
-        if c.cycles < c.next_event {
-            c.cycles = c.next_event;
-        }
+        c.pass(c.next_event.saturating_sub(c.now()));
         service_events(c);
     }
 }
@@ -397,6 +362,9 @@ pub fn boot(c: &mut Cpu, elf: &[u8], argv0: &str) -> Result<u32, String> {
     kernel::start_main_thread(c, entry, 1, argv);
     m!(c).sched.next_vblank = frame_cycles();
     c.next_event = 0;
+    // Charges are not time, unless generated code runs: it waits by charging.
+    let charges = ssx3_core::config::var("SSX3_CHARGES").is_some_and(|v| v != "0");
+    c.clock = (!charges).then_some(c.cycles);
     Ok(entry)
 }
 
@@ -424,4 +392,121 @@ pub fn jump_out(c: &mut Cpu, pc: u32, start: u32, end: u32) {
     }
     c.pc = pc;
     call_indirect(c, pc);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::register_native_handler;
+
+    const LOOP: u32 = 0x0010_0040;
+    const HANDLER: u32 = 0x0000_7200;
+
+    /// A booted machine that has serviced its first event: nothing is due.
+    fn machine(clock: Option<u64>) -> Box<Cpu> {
+        let mut c = crate::new_cpu();
+        c.clock = clock;
+        c.pc = LOOP;
+        m!(&mut c).sched.driving = 1;
+        m!(&mut c).sched.next_vblank = FRAME_CYCLES;
+        c.event();
+        c
+    }
+
+    /// The event check of a register-level loop.
+    fn loop_check(c: &mut Cpu, charge: u64) -> bool {
+        c.cycles += charge;
+        c.cycles >= c.next_event && c.event()
+    }
+
+    #[test]
+    fn charges_are_not_time() {
+        let mut c = machine(Some(0));
+        let next = c.next_event;
+        for _ in 0..3 {
+            assert!(!loop_check(&mut c, 2 * FRAME_CYCLES));
+            assert_eq!((c.cycles, c.now(), c.next_event), (0, 0, next));
+        }
+        assert_eq!(m!(&mut c).sched.frames, 0);
+        c.cycles += 7;
+        c.pass(FRAME_CYCLES);
+        assert_eq!((c.cycles, c.now()), (FRAME_CYCLES, FRAME_CYCLES));
+        c.event();
+        assert_eq!(m!(&mut c).sched.frames, 1);
+    }
+
+    /// `SSX3_CHARGES=1`, and every unit test of a function.
+    #[test]
+    fn charges_are_time_without_a_clock() {
+        let mut c = machine(None);
+        loop_check(&mut c, FRAME_CYCLES + 7);
+        assert_eq!(c.now(), FRAME_CYCLES + 7);
+        assert_eq!(m!(&mut c).sched.frames, 1);
+    }
+
+    #[test]
+    fn a_requested_event_comes_at_the_next_check() {
+        fn count(c: &mut Cpu, _: u32, _: u32) -> u32 {
+            let n = c.bus.read32(0x2000);
+            c.bus.write32(0x2000, n + 1);
+            // What a handler charges is not time either.
+            c.cycles += 50_000;
+            0
+        }
+        register_native_handler(HANDLER, count);
+        let mut c = machine(Some(1_000));
+        kernel::add_handler_hook(&mut c, false, 3, HANDLER, 0);
+        kernel::irq_enable_hook(&mut c, false, 3, true);
+        c.cop0[12] = 1;
+        c.cycles += 300;
+        m!(&mut c).hw.i_stat |= 1 << 3;
+        c.ei();
+        loop_check(&mut c, 0);
+        assert_eq!(c.bus.read32(0x2000), 1);
+        assert_eq!((c.cycles, c.now()), (1_000, 1_000));
+        assert!(c.next_event > 1_000);
+    }
+
+    #[test]
+    fn hardware_and_the_cpu_counter_read_the_time() {
+        let mut c = machine(Some(512));
+        c.cycles += 100_000;
+        c.mfc0(2, 9);
+        assert_eq!(c.g[2][0], 512);
+        c.lw(0x1000_0000);
+        assert_eq!(m!(&mut c).hw.now, 512);
+    }
+
+    /// Charge until the machine halts; what it had charged by then.
+    fn spin(c: &mut Cpu) -> u64 {
+        for n in 1.. {
+            if loop_check(c, EE_CLOCK) {
+                return n * EE_CLOCK;
+            }
+        }
+        unreachable!()
+    }
+
+    #[test]
+    fn a_loop_that_waits_on_charges_halts_with_its_address() {
+        let mut c = machine(Some(0));
+        for _ in 0..3 {
+            for _ in 0..10 {
+                assert!(!loop_check(&mut c, EE_CLOCK));
+            }
+            // Time passes: the count starts again.
+            c.pass(1);
+        }
+        assert_eq!(spin(&mut c), STALL_CYCLES + EE_CLOCK);
+        let halted = m!(&mut c).kernel.halted.clone().unwrap();
+        assert!(halted.ends_with("at 0x00100040"), "{halted}");
+    }
+
+    #[test]
+    #[should_panic(expected = "a loop waits for time that never passes")]
+    fn a_loop_that_ignores_the_halt_panics() {
+        let mut c = machine(Some(0));
+        spin(&mut c);
+        spin(&mut c);
+    }
 }

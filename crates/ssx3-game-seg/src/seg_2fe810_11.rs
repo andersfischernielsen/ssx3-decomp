@@ -180,7 +180,7 @@ pub fn libmpeg_get_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
     let dec = dec_full as u32;
     if ipu_busy(c) {
         let mut wait_count: i32 = 0;
-        let started = c.cycles;
+        let started = c.now();
         loop {
             let below = (wait_count as i64) < 5001;
             wait_count = wait_count.wrapping_add(1);
@@ -195,7 +195,7 @@ pub fn libmpeg_get_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
             // Let time pass as the old 12-cycle poll loop did, and deliver due events at the
             // loop head; halt rather than spin if the IPU never becomes idle.
             pass_cycles(c, WAIT_POLL_CYCLES, At::Head(GET_BITS_WAIT_HEAD));
-            if c.cycles.saturating_sub(started) >= MAX_WAIT_CYCLES {
+            if c.now().saturating_sub(started) >= MAX_WAIT_CYCLES {
                 (c.hooks.fatal)(c, GET_BITS_WAIT_HEAD, "libmpeg_GetBits: IPU stays busy");
                 return Err(Unwound);
             }

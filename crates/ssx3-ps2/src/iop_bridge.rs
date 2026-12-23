@@ -78,7 +78,7 @@ fn ensure(c: &mut Cpu) {
         return;
     }
     let mut iop = Iop::new();
-    iop.cycles = c.cycles / 8;
+    iop.cycles = c.now() / 8;
     iop.spu.next_tick =
         iop.cycles + ssx3_iop::spu2::BATCH as u64 * ssx3_iop::spu2::CYCLES_PER_SAMPLE;
     // With native sound the IOP's SPU2 is idle and must not open a second
@@ -242,7 +242,7 @@ pub fn command(c: &mut Cpu, w: &[u32], data_addr: u32, src: u32) -> bool {
             if m!(c).sif.trace {
                 eprintln!("[iop-bridge] bind {server:#x} queued for the IOP");
             }
-            c.next_event = c.cycles;
+            c.request_event();
             true
         }
         0x8000_000A => {
@@ -277,7 +277,7 @@ pub fn command(c: &mut Cpu, w: &[u32], data_addr: u32, src: u32) -> bool {
                 .sif
                 .incoming
                 .push_back(Incoming::Call { words, data });
-            c.next_event = c.cycles;
+            c.request_event();
             true
         }
         cid if cid & 0x8000_0000 == 0 => {
@@ -298,7 +298,7 @@ pub fn command(c: &mut Cpu, w: &[u32], data_addr: u32, src: u32) -> bool {
                 .sif
                 .incoming
                 .push_back(Incoming::UserCmd { cid, packet });
-            c.next_event = c.cycles;
+            c.request_event();
             true
         }
         _ => false,
@@ -318,10 +318,10 @@ pub fn vblank(c: &mut Cpu) {
 /// Run the IOP up to the EE's clock (EE cycles / 8). Called from the EE event
 /// service (`machine::service_events`).
 pub fn sync(c: &mut Cpu) {
+    let target = c.now() / 8;
     let Some(side) = m!(c).sif.iop.as_mut() else {
         return;
     };
-    let target = c.cycles / 8;
     if side.iop.halted.is_some()
         || target <= side.iop.cycles
             && side.iop.sif.incoming.is_empty()

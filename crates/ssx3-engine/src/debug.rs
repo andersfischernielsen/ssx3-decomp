@@ -7,7 +7,7 @@ pub fn status(c: &Cpu) -> String {
     format!(
         "frame {} cycles {}M jobs {} prims {}",
         ssx3_ps2::mr!(c).sched.frames,
-        c.cycles / 1_000_000,
+        c.now() / 1_000_000,
         ssx3_ps2::mr!(c).jobs.pending(),
         ssx3_ps2::mr!(c).hw.gs.prims_drawn(),
     )

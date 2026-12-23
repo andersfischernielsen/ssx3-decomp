@@ -217,7 +217,7 @@ fn init_iop_loop(c: &mut Cpu, frame: u32, at_poll: bool) -> R<()> {
         call_regs(c, DIRTY_RPC_PROCESS_REPLIES, &[])?;
     }
     let mut head = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_HEAD));
-    let started = c.cycles;
+    let started = c.now();
     loop {
         let tail = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_TAIL));
         if head == tail {
@@ -231,7 +231,7 @@ fn init_iop_loop(c: &mut Cpu, frame: u32, at_poll: bool) -> R<()> {
                 return Err(Unwound);
             }
         }
-        if c.cycles.saturating_sub(started) >= DIRTY_RPC_BOOT_TIMEOUT as u64 {
+        if c.now().saturating_sub(started) >= DIRTY_RPC_BOOT_TIMEOUT as u64 {
             (c.hooks.fatal)(
                 c,
                 DIRTY_RPC_INIT_IOP_ENTRY,
@@ -319,7 +319,7 @@ fn wait_iop_loop(
         if reply != 0 {
             return finish_wait_iop(c, frame, result);
         }
-        let count = c.cycles as u32;
+        let count = c.now() as u32;
         let elapsed = sx(count.wrapping_sub(start));
         if (DIRTY_RPC_BOOT_TIMEOUT as u64) < elapsed {
             return finish_wait_iop(c, frame, 0);

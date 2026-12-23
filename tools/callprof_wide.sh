@@ -8,10 +8,10 @@ P=target/gate/prof; mkdir -p $P
 CARGO_TARGET_DIR=target-callprof caffeinate -s cargo build --profile game -p ssx3 --bin ssx3-headless --features callprof > $P/build.log 2>&1
 B=target-callprof/game/ssx3-headless
 IN="$(python3 tools/integrate_wave.py race-input)"
-SSX3_NO_OVERRIDES=1 SSX3_INPUT="$IN" SSX3_CALLPROF=$P/replay.tsv:1:6000 caffeinate -s $B 6000 > $P/replay.log 2>&1 || echo "replay failed"
+SSX3_NO_OVERRIDES=1 SSX3_CHARGES=1 SSX3_INPUT="$IN" SSX3_CALLPROF=$P/replay.tsv:1:6000 caffeinate -s $B 6000 > $P/replay.log 2>&1 || echo "replay failed"
 for e in ARA1 BRA2 CRA3 DRA4 ERA5 ASS1 ABA1 BHP1 ABC1:6; do
   n=$(echo $e | tr ':' '_')
-  SSX3_NO_OVERRIDES=1 SSX3_EVENT=$e SSX3_CALLPROF=$P/ev-$n.tsv:400:1600 caffeinate -s $B 1600 > $P/ev-$n.log 2>&1 || echo "$e failed"
+  SSX3_NO_OVERRIDES=1 SSX3_CHARGES=1 SSX3_EVENT=$e SSX3_CALLPROF=$P/ev-$n.tsv:400:1600 caffeinate -s $B 1600 > $P/ev-$n.log 2>&1 || echo "$e failed"
 done
 python3 - <<'PY'
 import glob, re

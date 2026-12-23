@@ -1,10 +1,11 @@
 //! Waits: the one place for the explicit time steps of typed code.
 //!
-//! Typed code charges no cycles, so a loop that polls the machine (a DMA channel, the IOP, the
-//! timer tick) has to move the clock itself, or what it waits for never happens. Every such loop
-//! does it here: [`pass_cycles`] moves the clock and delivers what is due, and the other steps
-//! are lengths of it. How long a wait may last differs per loop, so the bound stays with the
-//! loop; [`wait_round`] is the common bounded one.
+//! What code charges to `c.cycles` is not time (`Cpu::now`), and typed code charges nothing, so a
+//! loop that polls the machine (a DMA channel, the IOP, the timer tick) has to move the clock
+//! itself, or what it waits for never happens. Every such loop does it here: [`pass_cycles`] moves
+//! the clock and delivers what is due, and the other steps are lengths of it. How long a wait may
+//! last differs per loop, so the bound stays with the loop; [`wait_round`] is the common bounded
+//! one.
 //!
 //! Deadlines and steps must fit in the 64-bit clock: no step here handles an overflow.
 //!
@@ -34,7 +35,7 @@ pub enum At {
 
 /// Let `cycles` pass, then deliver the events that are due.
 pub fn pass_cycles(c: &mut Cpu, cycles: u64, at: At) {
-    c.cycles = c.cycles.saturating_add(cycles);
+    c.pass(cycles);
     if !event_due(c) {
         return;
     }
@@ -56,12 +57,12 @@ pub fn pass_scanline(c: &mut Cpu, at: At) {
 /// Let `lines` scanlines pass, delivering each event when it falls due. `pc` is left as the
 /// events leave it.
 pub fn pass_scanlines(c: &mut Cpu, lines: u32) {
-    let target = c.cycles + lines as u64 * SCANLINE_CYCLES;
-    while c.cycles < target {
+    let target = c.now() + lines as u64 * SCANLINE_CYCLES;
+    while c.now() < target {
         let step = c
             .next_event
-            .saturating_sub(c.cycles)
-            .clamp(1, target - c.cycles);
+            .saturating_sub(c.now())
+            .clamp(1, target - c.now());
         let pc = c.pc;
         pass_cycles(c, step, At::Head(pc));
     }
@@ -70,7 +71,7 @@ pub fn pass_scanlines(c: &mut Cpu, lines: u32) {
 /// The time to the next event: at least one cycle, at most a scanline.
 pub fn cycles_to_event(c: &Cpu) -> u64 {
     c.next_event
-        .saturating_sub(c.cycles)
+        .saturating_sub(c.now())
         .clamp(1, SCANLINE_CYCLES)
 }
 
@@ -82,7 +83,7 @@ pub fn pass_to_event(c: &mut Cpu, at: At) {
 /// Move the clock to the next event (at most a scanline) and deliver nothing: for a loop whose
 /// own event check can unwind.
 pub fn advance_to_event(c: &mut Cpu) {
-    c.cycles = c.cycles.saturating_add(cycles_to_event(c));
+    c.pass(cycles_to_event(c));
 }
 
 /// One round of a bounded poll at the loop head `head`: time passes to the next event (at most a
@@ -224,6 +225,29 @@ mod tests {
                 ((passed, START), 0),
                 "due in {every}"
             );
+        }
+    }
+
+    /// In the game, what register-level code charged before a wait is not time: it neither makes
+    /// an event due nor counts towards the wait.
+    #[test]
+    fn a_wait_starts_from_the_time() {
+        let steps: [(fn(&mut Cpu), u64, usize); 5] = [
+            (|c| pass_cycles(c, 9, At::Here), 9, 0),
+            (|c| pass_scanline(c, At::Here), LINE, 1),
+            (|c| pass_scanlines(c, 2), 2 * LINE, 3),
+            (|c| pass_to_event(c, At::Here), 12_000, 1),
+            (advance_to_event, 12_000, 0),
+        ];
+        for (n, (wait, passed, events)) in steps.into_iter().enumerate() {
+            let mut c = machine();
+            c.clock = Some(c.cycles);
+            let w = watch(&mut c, 12_000, quiet, |c| {
+                c.cycles += 500_000;
+                wait(c);
+            });
+            assert_eq!((w.end.0, w.events.len()), (passed, events), "step {n}");
+            assert_eq!(c.now(), c.cycles, "step {n}");
         }
     }
 

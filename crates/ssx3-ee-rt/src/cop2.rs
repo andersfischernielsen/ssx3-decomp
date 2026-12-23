@@ -55,7 +55,7 @@ impl Cpu {
     }
     pub fn ei(&mut self) {
         self.cop0[12] |= 0x1_0000;
-        self.next_event = self.cycles;
+        self.request_event();
     }
     pub fn di(&mut self) {
         self.cop0[12] &= !0x1_0000;

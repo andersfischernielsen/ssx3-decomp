@@ -16,7 +16,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 - **Time model: new.** Native code charges no cycles. One call of the main frame function is one
   VSync; game time is frames over the game rate. Code that is still register-level keeps the
   cycle counter, advanced by a fixed budget per frame, for the remaining cycle-based consumers
-  (SPU2, timers).
+  (SPU2, timers). Built: `Cpu::clock` is the time; only the frame driver and
+  `ssx3_game_base::waits` move it, and nothing reads what register-level code charges.
 - **The gate is re-baselined per step**, old copies kept in `target/gate/base/` (`ds1-*.bin`),
   said in the PR. Equivalence is judged by the nine events, the eight scenarios, the replay
   without a halt, and screenshots.

@@ -49,6 +49,7 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::waits::advance_to_event;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -192,6 +193,8 @@ fn net_conn_sleep_wait(c: &mut Cpu, mut resumed: bool) -> R<()> {
         if back_edge_unwinds(c, NET_CONN_SLEEP_HEAD) {
             return Err(Unwound);
         }
+        // The old loop's charges moved the clock it polls.
+        advance_to_event(c);
         resumed = true;
     }
 }
@@ -273,7 +276,7 @@ pub fn net_tick(c: &mut Cpu) -> R<u64> {
         loop {
             let count_sample = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
             let epoch_sample = c.ld(DIRTY_RPC_STATE.wrapping_add(NET_TICK_EPOCH));
-            let sample = c.cycles.wrapping_add(skew) as u32;
+            let sample = c.now().wrapping_add(skew) as u32;
             let reload_count = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
             if count_sample != reload_count {
                 if event_due(c) {
@@ -1275,6 +1278,23 @@ mod tests {
                 }
             },
         );
+    }
+
+    /// The clock `NetTick` reads moves only when the sleep lets it: a scanline each round.
+    #[test]
+    fn net_conn_sleep_lets_time_pass() {
+        let mut c = crate::difftest::fresh();
+        fakes::machine(&mut c, 0, MAGIC as u64, 0);
+        arm(&mut c);
+        c.clock = Some(c.cycles);
+        c.next_event = u64::MAX;
+        c.g[RA][0] = sx(0x0040_0000);
+        // The deadline is 5; the first of each later pair of answers is dropped.
+        script_tick(&mut c, &[0, 1, 9, 4, 9, 5]);
+        let start = c.now();
+        assert!(net_conn_sleep_entry(&mut c, 5).is_ok());
+        assert_eq!(c.now() - start, 2 * crate::waits::SCANLINE_CYCLES);
+        assert_eq!(c.pc, 0x0040_0000);
     }
 
     // --- NetConnIdle. --------------------------------------------------------------------------

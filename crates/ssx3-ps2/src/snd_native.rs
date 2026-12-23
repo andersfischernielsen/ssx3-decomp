@@ -79,13 +79,13 @@ pub fn rpc(c: &mut Cpu, fno: u32, args: u32, size: u32) {
     if m!(c).sif.trace {
         eprintln!("[snd] init {p:?}");
     }
-    let now = c.cycles;
+    let now = c.now();
     let s = state(c);
     s.drv.init(p);
     s.next_tick = Some(now);
-    c.next_event = c.cycles;
+    c.request_event();
     if m!(c).kernel.trace_threads {
-        eprintln!("[thread] force cyc {}", c.cycles);
+        eprintln!("[thread] force cyc {}", c.now());
     }
 }
 
@@ -157,7 +157,7 @@ pub fn service(c: &mut Cpu) -> Option<u64> {
     }
     let s = m!(c).sif.native_snd.as_mut()?;
     let mut due = s.next_tick?;
-    while c.cycles >= due {
+    while c.now() >= due {
         run_tick(c);
         due += TICK_EE_CYCLES;
         m!(c).sif.native_snd.as_mut().unwrap().next_tick = Some(due);
@@ -179,20 +179,20 @@ pub fn service(c: &mut Cpu) -> Option<u64> {
     let last = m!(c).sif.native_snd.as_ref().unwrap().last_tick;
     let front = ssx3_iop::audio::front_buffered_frames();
     let (ring, ring_lead) = ring_share(queued(c), lead, front);
-    if extra_due(c.cycles, last, ring, ring_lead, fresh(c)) {
+    if extra_due(c.now(), last, ring, ring_lead, fresh(c)) {
         // One tick per fresh buffer, spaced at least MIN_EXTRA_GAP apart; the
         // EE answers within its own time and a later service call runs another.
         run_tick(c);
         due += TICK_EE_CYCLES;
         m!(c).sif.native_snd.as_mut().unwrap().next_tick = Some(due);
     }
-    Some(due.min(c.cycles + RT_POLL_CYCLES))
+    Some(due.min(c.now() + RT_POLL_CYCLES))
 }
 
 /// One sound driver tick: mix 512 frames from the tag buffer the EE last
 /// sent, write the status back, signal the EE.
 fn run_tick(c: &mut Cpu) {
-    let now = c.cycles;
+    let now = c.now();
     let iop = std::mem::take(&mut m!(c).iop);
     let tag = &iop[TAG_RX as usize..TAG_RX as usize + TAG_MAX];
     let s = m!(c).sif.native_snd.as_mut().unwrap();
@@ -216,7 +216,7 @@ fn run_tick(c: &mut Cpu) {
 pub fn reply(c: &mut Cpu, opt: u32, kind: u32) {
     if crate::kernel::native_handler(USER_CMD1_HANDLER).is_some() {
         m!(c).kernel.user_cmds.push_back((opt, kind));
-        c.next_event = c.cycles;
+        c.request_event();
     } else {
         crate::sif::send_user_cmd1(c, opt, kind);
     }
