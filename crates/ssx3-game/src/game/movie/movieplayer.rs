@@ -68,11 +68,6 @@ pub(crate) mod callee {
         f: ee::s14::f_003ed378,
     };
 
-    pub const STRCPY_2: Callee = Callee {
-        addr: 0x0041_66f4,
-        f: ee::s15::f_004166f4,
-    };
-
     pub const MC_MANAGER_GET_PRODUCT_CODE: Callee = Callee {
         addr: 0x0024_1aa0,
         f: ee::s06::MCManager_GetProductCode,

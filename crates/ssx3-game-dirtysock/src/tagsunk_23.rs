@@ -1,6 +1,6 @@
 //! `tagsunk_23` (dirtysock), native (cluster n21, list
-//! `list-n21-dirtysock-tagsunk-23`): `BuddyMan_ChangeRosterEntry` (0x261ef8) and
-//! `BuddyMan_FindRosterEntryNoCase` (0x2624f8).
+//! `list-n21-dirtysock-tagsunk-23`): the buddy manager's roster entries, received messages and
+//! presence.
 //!
 //! `BuddyMan_ChangeRosterEntry` moves a roster entry between the buddy/blocked/temporary classes
 //! through guest calls by address (`BuddyApi_Find`, `BuddyApi_Del`, `BuddyMan_HasChallenger`,
@@ -16,70 +16,31 @@
 //! (0x41aa88), with the old event check at loop head 0x262540. Its result is the matched index or
 //! -1. It uses no stack scratch beyond the old body's `0x50` frame (replaced by a Rust value).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! then read back by typed code or passed across calls; the old register-level bodies stay
-//! installed in `ssx3-game`):
-//!
-//! - `BuddyMan_OnMessageReceived` (0x00261a28): its `0x1230`-byte frame holds legacy-written
-//!   tag buffers and out-records:
-//!   - `sp+0x10d0..0x110f` (`USER`, 0x40 bytes): written by legacy `TagFieldGetString`
-//!     (0x003ed378) at 0x261aac, then passed across `BuddyMan_IsBlocked` (0x002623b0),
-//!     `BuddyMan_AddMessage` (0x00261cd0), `BuddyMan_CountMessagesFrom` (0x00262a08) and
-//!     `strcmp` (0x004165a8).
-//!   - `sp+0x800..0x10cf` (`SUBJ`, 0x8cf bytes): written by `TagFieldGetString` at 0x261af4;
-//!     `sp+0..0x7ff` (`BODY`, 0x800 bytes): written by legacy `TagFieldGetStringUnescaped`
-//!     (0x00259310) at 0x261b1c; legacy `strcat` (0x004162d0) at 0x261b28 appends `sp+0` to
-//!     `sp+0x800`, and the joined text is passed to `BuddyMan_AddMessage`.
-//!   - `sp+0x1180..0x1197` (six out-words): written by legacy `TagFieldGetDateYMDHMS`
-//!     (0x003edd70) at 0x261b5c, then read back by typed `lw`s at 0x261b68..0x261b7c and passed
-//!     to `sprintf` (0x00417828) at 0x261b84.
-//!   - `sp+0x1110..0x114f` (date text): written by legacy `sprintf` and passed to
-//!     `BuddyMan_AddMessage` (0x00261cd0) at 0x261b98.
-//!   (The `TYPE` buffer at `sp+0x1150`, written by `TagFieldGetString` at 0x261a84, is never read
-//!   again.) Frontier: `frame+0x0..0x7ff`, `frame+0x800..0x10cf`, `frame+0x10d0..0x110f`,
-//!   `frame+0x1110..0x114f` and `frame+0x1180..0x1197`, plus the `sp+0x1150` tag string.
-//!
-//! - `BuddyMan_AddMessage` (0x00261cd0): its `0xd0`-byte frame's out-word at `sp+0x20` is written
-//!   by legacy `BuddyMan_AddRosterEntry` (0x002620d8) at 0x261d5c (`a3 = sp+0x20`) and read back
-//!   by typed `lw sp+0x20` (`err == 2` test at 0x261d60/0x261d68); the second `AddRosterEntry`
-//!   call at 0x261dcc also passes `sp+0x20` as its out-word (not read afterwards). Frontier:
-//!   `sp+0x20` after the temporary-roster `BuddyMan_AddRosterEntry` out-record. (`sp+0x24`, the
-//!   new message pointer lent to the legacy message-vector insert 0x00267128, and `sp+0x10`,
-//!   the lobby event head, are filled by typed code and are not part of this frontier.)
-//!
-//! - `BuddyMan_AddRosterEntry` (0x002620d8): its `0x140`-byte frame holds a tag record at `sp+0`
-//!   whose name field (`sp+0`, written by legacy `strcpy` 0x004166f4 at 0x262170), own-name field
-//!   (`sp+0x40`, written by `strcpy` at 0x262180) and flags word (`sp+0xa8`, seeded from the old
-//!   stack word reloaded in each class-limit path and ORed with 4/0x200/0x900000) are passed as
-//!   `a1 = sp` to legacy `BuddyApi_Add` (0x003f0e38) at 0x262258 (`t0 = 0x258`), together with the
-//!   NUL typed code writes at `sp+0x20`. Frontier: the tag record at `frame+0` with its name,
-//!   own-name and flags fields at `+0`, `+0x40`, `+0xa8` (and the stale stack seed of `+0xa8`),
-//!   plus the byte at `+0x20`.
-//!
-//! - `BuddyMan_SendMessage` (0x00262690): its `0x1040`-byte frame holds a `0x1000`-byte tag
-//!   buffer at `sp+0` (typed NUL at `sp+0`) built across legacy `TagFieldSetString`
-//!   (0x003ec180) calls at 0x2626d0/0x2626ec/0x262704, legacy `TagFieldSetStringEscaped`
-//!   (0x00259288) at 0x26271c and legacy `TagFieldSetNumber` (0x003ebe40) at 0x262734, then
-//!   passed as `a1 = sp` to legacy `BuddyApi_Send` (0x003f16d8) at 0x262750. Frontier:
-//!   `frame+0..+0xfff` across the tag-setter calls and into `BuddyApi_Send`.
-//!
-//! - `BuddyMan_SetPresence` (0x00262768): its `0xc0`-byte frame holds a `0x50`-byte presence tag
-//!   buffer at `sp+0` (typed NUL at `sp+0`) written across legacy `TagFieldSetString`
-//!   (0x003ec180) at 0x2627c4/0x262810/0x26282c/0x262848 and legacy `TagFieldSetNumber`
-//!   (0x003ebe40) at 0x2627dc/0x2627f4, then passed as `a1 = sp` to legacy
-//!   `BuddyApi_SetPresenceText` (0x003f1548) at 0x26285c. Frontier: `frame+0..+0x4f` across the
-//!   tag-setter calls and into `BuddyApi_SetPresenceText`.
+//! Records and texts are Rust values, written to the old frame only for the calls that read
+//! them. `BuddyMan_AddRosterEntry` also exists as a value form, [`add_roster_entry`], for callers
+//! that keep the error themselves.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers,
 //! stale argument registers for callees that ignore them, and the old `v0` leftovers of the void
 //! `BuddyMan_ChangeRosterEntry`. Kernel services: none in either old body.
 
 use crate::abi::{arg64, set_ret};
+use crate::buddyapi::{
+    guest_text, ENTRY_FLAGS, ENTRY_GROUP, ENTRY_PRODUCT_NAME, ROSTER_ENTRY_SIZE,
+};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags::{tag_field_find, write_text, TagRecord};
+use crate::tags_2::poll;
+use crate::tags_3::{string_value, FieldString};
+use crate::tags_4::date_value;
+use crate::tagsunk::unescaped_string;
+use crate::tagsunk_17::{event_list, post_event};
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,6 +54,27 @@ const BUDDY_MAN_REMOVE_CHALLENGER: u32 = 0x0026_3018;
 const BUDDY_MAN_GET_ROSTER_COUNT: u32 = 0x0026_2598;
 const BUDDY_MAN_GET_ROSTER_ENTRY: u32 = 0x0026_25c8;
 const STR_CASE_CMP: u32 = 0x0041_aa88;
+const BUDDY_MAN_ADD_MESSAGE: u32 = 0x0026_1cd0;
+const BUDDY_MAN_COUNT_PERMANENT_ENTRIES: u32 = 0x0026_2280;
+const BUDDY_MAN_COUNT_TEMP_ENTRIES: u32 = 0x0026_22f0;
+const BUDDY_MAN_IS_BUDDY: u32 = 0x0026_2360;
+const BUDDY_MAN_IS_BLOCKED: u32 = 0x0026_23b0;
+const BUDDY_MAN_IS_TEMP_AT: u32 = 0x0026_2400;
+const BUDDY_MAN_IS_TEMP: u32 = 0x0026_2438;
+const BUDDY_MAN_MAP_PRESENCE_STATE: u32 = 0x0026_28c0;
+const BUDDY_MAN_COUNT_MESSAGES_FROM: u32 = 0x0026_2a08;
+const BUDDY_MAN_REMOVE_TEMP_ENTRY_AT: u32 = 0x0026_2ec0;
+const BUDDY_MAN_DELETE_MESSAGE_AT: u32 = 0x0026_35a8;
+const BUDDY_MAN_GET_MESSAGE: u32 = 0x0026_3630;
+const MESSAGE_VECTOR_INSERT: u32 = 0x0026_7128;
+const EA_MEM_ALLOC: u32 = 0x0031_7d70;
+const CBX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
+const BUDDY_API_ADD: u32 = 0x003f_0e38;
+const BUDDY_API_CLEAR_PRESENCE: u32 = 0x003f_1538;
+const BUDDY_API_SET_PRESENCE_TEXT: u32 = 0x003f_1548;
+const BUDDY_API_SET_PRESENCE_FIELD: u32 = 0x003f_1578;
+const BUDDY_API_SET_PRESENCE: u32 = 0x003f_15c8;
+const BUDDY_API_SEND: u32 = 0x003f_16d8;
 
 // --- Guest state, frame sizes and constants. --------------------------------------------------
 
@@ -130,6 +112,453 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+// --- Shared by the rows below. -----------------------------------------------------------------
+
+/// More `BuddyMan` fields: the vector of received messages, the time allowed for a send and this
+/// game's product text.
+const BUDDY_MESSAGES: u32 = 0xa8;
+const BUDDY_SEND_SECONDS: u32 = 0xa4;
+const BUDDY_RESOURCE: u32 = 0xec;
+
+const LOBBY_PERSONA: u32 = 0x80;
+
+/// Field names, values and formats of the buddy server's records.
+const KEY_TYPE: u64 = 0x004a_3358;
+const KEY_USER: u64 = 0x004a_3360;
+const KEY_SUBJECT: u64 = 0x004a_3368; // "SUBJ"
+const KEY_BODY: u64 = 0x004a_3370;
+const KEY_TIME: u64 = 0x004a_3378;
+const KEY_SECONDS: u64 = 0x004a_3398; // "SECS"
+const KEY_PRODUCT: u64 = 0x004a_31f8; // "S"
+const KEY_SKU: u64 = 0x004a_33a8; // "SSXID"
+const KEY_LOCATION: u64 = 0x004a_33b0; // "LOCID"
+const KEY_LOCATION_NAMES: [u64; 3] = [0x004a_33b8, 0x004a_33c0, 0x004a_33c8]; // "SZ1".."SZ3"
+const TYPE_CHAT: u64 = 0x004a_3390; // "C"
+const LANGUAGE_FIELD: u64 = 0x0048_0ea8;
+const LANGUAGE_NAME: u64 = 0x004a_2f18; // "en"
+const NO_TEXT: u64 = 0x004a_2f40;
+const NOT_PRESENT: u32 = 0x0048_0e68;
+const NO_SUBJECT: u32 = 0x004a_2ed0; // " "
+const DATE_FORMAT: u32 = 0x0048_0e78; // "%02d/%02d/%02d, %02d:%02d GMT"
+
+const ALLOC_FLAGS: u64 = 0x2000_0000;
+
+/// The word at `gp - 0xc8`: the lobby manager.
+pub(crate) fn lobby_manager(c: &mut Cpu) -> u64 {
+    const GP_LOBBY_MAN: u32 = 0xc8;
+    c.lw((c.g[GP][0] as u32).wrapping_sub(GP_LOBBY_MAN))
+}
+
+/// Post an event without data to the lobby manager. Returns the event list.
+pub(crate) fn post_buddy_event(c: &mut Cpu, lobby: u32, event_type: u32) -> R<u64> {
+    const EVENT_VTABLE: u32 = 0x0048_12b0;
+    const EVENT_SIZE: u32 = 8;
+    post_event(c, lobby, EVENT_SIZE, |c, event| {
+        c.sw(event, event_type.into());
+        c.sw(event.wrapping_add(4), EVENT_VTABLE.into());
+        // Unlike in the lobby's own events, the original has the list in `v0` here.
+        event_list(c, lobby)
+    })
+}
+
+/// Append `item` to a vector of pointers, calling `insert` when it is full. `slot` is where that
+/// call reads the item. Returns the new end, or what `insert` answers.
+pub(crate) fn push_pointer(
+    c: &mut Cpu,
+    vector: u32,
+    item: u64,
+    slot: u32,
+    insert: u32,
+    before_insert: impl FnOnce(&mut Cpu) -> u64,
+) -> R<u64> {
+    const END: u32 = 0x8;
+    const CAPACITY: u32 = 0xc;
+    let end = c.lw(vector.wrapping_add(END));
+    if end == c.lw(vector.wrapping_add(CAPACITY)) {
+        c.g[V0][0] = before_insert(c);
+        c.sw(slot, item);
+        return call_wide(c, insert, [sx(vector), end, sx(slot)]);
+    }
+    if end != 0 {
+        c.sw(end as u32, item);
+    }
+    let end = sx((end as u32).wrapping_add(4));
+    c.sw(vector.wrapping_add(END), end);
+    Ok(end)
+}
+
+// --- BuddyMan_AddRosterEntry (0x2620d8). -------------------------------------------------------
+
+/// The lists that `BuddyMan_AddRosterEntry` takes.
+const KIND_BUDDY: u64 = 0;
+const KIND_BLOCKED: u64 = 1;
+const KIND_TEMPORARY: u64 = 2;
+
+/// Why an entry was not added.
+const ERROR_PERMANENT_FULL: u32 = 1;
+const ERROR_TEMPORARY_FULL: u32 = 2;
+const ERROR_OWN_NAME: u32 = 3;
+
+const FLAG_BUDDY: u32 = 0x4;
+const FLAG_BLOCKED: u32 = 0x200;
+const FLAG_TEMPORARY: u32 = 0x10_0000;
+const FLAG_WATCHED: u32 = 0x80_0000;
+
+/// `int BuddyMan_AddRosterEntry(BuddyMan* self, const char* name, int kind, int* err,
+/// RosterEntry* old)` (0x2620d8): put a player on a list of the roster unless it is full. `old` is
+/// the entry the player had until now, or null. `report` stores the error, before the API gets
+/// the entry. Returns 0, or what `BuddyApi_Add` answers.
+///
+/// The original gave the API an entry that was only partly written, with the name and the product
+/// copied without a limit. This starts from zeros and cuts the name where the product starts, and
+/// the product where the presence bytes start.
+pub(crate) fn add_roster_entry(
+    c: &mut Cpu,
+    this: u64,
+    name: u64,
+    kind: u64,
+    old: u64,
+    mut report: impl FnMut(&mut Cpu, u32),
+) -> R<u64> {
+    const FRAME: u32 = 0x140;
+    const MAX_PERMANENT: i64 = 40;
+    const MAX_TEMPORARY: i64 = 10;
+    const MAX_NAME: usize = 0x3f;
+    const MAX_PRODUCT: usize = 0x63;
+    const ADD_REPLY: u32 = 0x0026_8fb8;
+    let man = this as u32;
+    request_frame(c, FRAME, |c, sp| {
+        let lobby = lobby_manager(c);
+        let own_name = c.lw((lobby as u32).wrapping_add(LOBBY_PERSONA));
+        c.g[V0][0] = lobby;
+        if call_wide(c, STR_CASE_CMP, [own_name, name])? == 0 {
+            report(c, ERROR_OWN_NAME);
+            return Ok(0);
+        }
+        // An entry that only changes lists of one sort is already counted there.
+        let temporary = u64::from(FLAG_TEMPORARY);
+        let old_flags = |c: &mut Cpu| c.lw((old as u32).wrapping_add(ENTRY_FLAGS));
+        let new_permanent = old == 0 || old_flags(c) & temporary != 0;
+        let new_temporary = old == 0 || old_flags(c) & temporary == 0;
+
+        let mut entry = [0u8; ROSTER_ENTRY_SIZE];
+        let name = guest_text(c, name as u32);
+        let product = c.lw(man.wrapping_add(BUDDY_RESOURCE)) as u32;
+        let product = guest_text(c, product);
+        for (at, text, max) in [
+            (0, name, MAX_NAME),
+            (ENTRY_PRODUCT_NAME as usize, product, MAX_PRODUCT),
+        ] {
+            let length = text.len().min(max);
+            entry[at..at + length].copy_from_slice(&text[..length]);
+        }
+        entry[ENTRY_GROUP as usize] = 0;
+
+        // `v0` before each count is what the original's comparisons left there.
+        let copied = sx(sp.wrapping_add(ENTRY_PRODUCT_NAME));
+        let permanent = (
+            BUDDY_MAN_COUNT_PERMANENT_ENTRIES,
+            new_permanent,
+            MAX_PERMANENT,
+            ERROR_PERMANENT_FULL,
+        );
+        let temporary = (
+            BUDDY_MAN_COUNT_TEMP_ENTRIES,
+            new_temporary,
+            MAX_TEMPORARY,
+            ERROR_TEMPORARY_FULL,
+        );
+        let list = match kind {
+            KIND_BUDDY => Some((permanent, 2, FLAG_BUDDY)),
+            KIND_BLOCKED => Some((permanent, copied, FLAG_BLOCKED)),
+            KIND_TEMPORARY => Some((temporary, 2, FLAG_TEMPORARY | FLAG_WATCHED)),
+            _ => None,
+        };
+        let mut before_add = 2;
+        if let Some(((count, is_new, max, error), v0, flags)) = list {
+            c.g[V0][0] = v0;
+            let count = call_wide(c, count, [this])? as u32;
+            if sx(count.wrapping_add(is_new.into())) as i64 > max {
+                report(c, error);
+                return Ok(0);
+            }
+            let at = ENTRY_FLAGS as usize;
+            entry[at..at + 4].copy_from_slice(&flags.to_le_bytes());
+            before_add = flags.into();
+        }
+        report(c, 0);
+        for (at, &byte) in (sp..).zip(&entry) {
+            c.sb(at, byte.into());
+        }
+        let api = c.lw(man.wrapping_add(BUDDY_SESSION));
+        c.g[V0][0] = before_add;
+        call_wide(
+            c,
+            BUDDY_API_ADD,
+            [api, sx(sp), sx(ADD_REPLY), this, ADD_ROSTER_T0],
+        )
+    })
+}
+
+/// Put a player nobody here knows on the temporary list. When that is full, its first entry that
+/// may go makes room. `head` is the loop's event head and `before_count` what `v0` holds there
+/// first.
+pub(crate) fn add_temporary_entry(
+    c: &mut Cpu,
+    this: u64,
+    name: u64,
+    head: u32,
+    before_count: u64,
+) -> R<bool> {
+    const EVENT_ROSTER_CHANGED: u32 = 0x108;
+    let mut error = 0;
+    add_roster_entry(c, this, name, KIND_TEMPORARY, 0, |_, e| error = e)?;
+    if error != ERROR_TEMPORARY_FULL {
+        return Ok(false);
+    }
+    c.g[V0][0] = before_count;
+    let mut n = 0;
+    while (n as i64) < call_wide(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])? as i64 {
+        c.g[V0][0] = 1;
+        if call_wide(c, BUDDY_MAN_IS_TEMP_AT, [this, n])? != 0 {
+            call_wide(c, BUDDY_MAN_REMOVE_TEMP_ENTRY_AT, [this, n])?;
+            break;
+        }
+        poll(c, head);
+        n += 1;
+    }
+    // The original ignores the second error.
+    let added = add_roster_entry(c, this, name, KIND_TEMPORARY, 0, |_, _| ())?;
+    let lobby = lobby_manager(c) as u32;
+    c.g[V0][0] = added;
+    c.g[V0][0] = post_buddy_event(c, lobby, EVENT_ROSTER_CHANGED)?;
+    Ok(true)
+}
+
+// --- Messages. ---------------------------------------------------------------------------------
+
+/// `void BuddyMan_AddMessage(BuddyMan* self, const char* from, const char* text,
+/// const char* date)` (0x261cd0): keep a received message. A sender who is neither a buddy, nor
+/// blocked, nor known already goes on the temporary list. Returns the vector's new end.
+pub fn buddy_man_add_message(c: &mut Cpu, this: u64, from: u64, text: u64, date: u64) -> R<u64> {
+    const FRAME: u32 = 0xd0;
+    const LENT_SLOT: u32 = 0x24;
+    const MESSAGE_SIZE: u64 = 0x10;
+    const MESSAGE_TAG: u64 = 0x0048_0e98;
+    const MESSAGE_VTABLE: u64 = 0x0046_d8c0;
+    const TEMPORARY_HEAD: u32 = 0x0026_1d80;
+    const ADDRESS_LEFTOVER: u64 = 0x0048_0000;
+    let man = this as u32;
+    request_frame(c, FRAME, |c, sp| {
+        let mut known = false;
+        for check in [BUDDY_MAN_IS_BUDDY, BUDDY_MAN_IS_BLOCKED, BUDDY_MAN_IS_TEMP] {
+            if check == BUDDY_MAN_IS_TEMP {
+                c.g[V0][0] = ADDRESS_LEFTOVER;
+            }
+            if call_wide(c, check, [this, from])? != 0 {
+                known = true;
+                break;
+            }
+        }
+        if !known {
+            add_temporary_entry(c, this, from, TEMPORARY_HEAD, ADDRESS_LEFTOVER)?;
+        }
+        c.g[V0][0] = ADDRESS_LEFTOVER;
+        let args = [MESSAGE_SIZE, MESSAGE_TAG, ALLOC_FLAGS, 0];
+        let message = call_wide(c, EA_MEM_ALLOC, args)?;
+        let at = message as u32;
+        c.sw(at.wrapping_add(0xc), MESSAGE_VTABLE);
+        c.g[V0][0] = MESSAGE_VTABLE;
+        call_wide(c, CBX_STRING_CTOR_CSTR, [message, from])?;
+        call_wide(c, CBX_STRING_CTOR_CSTR, [sx(at.wrapping_add(4)), text])?;
+        // The date's pointer was kept as a word.
+        let date = sx(date as u32);
+        call_wide(c, CBX_STRING_CTOR_CSTR, [sx(at.wrapping_add(8)), date])?;
+        let vector = man.wrapping_add(BUDDY_MESSAGES);
+        let slot = sp.wrapping_add(LENT_SLOT);
+        push_pointer(c, vector, message, slot, MESSAGE_VECTOR_INSERT, |c| {
+            c.lw(vector.wrapping_add(0xc))
+        })
+    })
+}
+
+/// `void BuddyMan_OnMessageReceived(BuddyMan* self, Packet* msg)` (0x261a28): keep a message from
+/// the buddy server unless its sender is blocked. A sender's oldest message goes when there are
+/// more than 30.
+///
+/// The original joined subject and body without a limit, let a body of 2048 characters run into
+/// the subject, and printed a missing date from words that nobody had written. This cuts both
+/// texts at the end of their buffers and leaves such a date empty.
+pub fn buddy_man_on_message_received(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
+    const FRAME: u32 = 0x1230;
+    const LENT_TEXT: u32 = 0x800;
+    const LENT_SENDER: u32 = 0x10d0;
+    const LENT_DATE: u32 = 0x1110;
+    const TYPE_SIZE: i64 = 2;
+    const SENDER_SIZE: i64 = 0x40;
+    const BODY_SIZE: u32 = 0x800;
+    const SUBJECT_SIZE: i64 = 0x8cf;
+    const MAX_TEXT: usize = 0x8cf;
+    const MAX_MESSAGES: i64 = 30;
+    const FIND_MESSAGE_HEAD: u32 = 0x0026_1bd0;
+    const EVENT_MESSAGE: u32 = 0x109;
+    let field = |c: &mut Cpu, key: u64| {
+        let record = c.lw(msg.wrapping_add(0xc)) as u32;
+        tag_field_find(c, record, key as u32)
+    };
+    let text = |c: &mut Cpu, key, size, default| -> FieldString {
+        let data = field(c, key);
+        string_value(c, data, size, default)
+    };
+    request_frame(c, FRAME, |c, sp| {
+        // The game reads the type and does nothing with it.
+        text(c, KEY_TYPE, TYPE_SIZE, NOT_PRESENT);
+        let sender = text(c, KEY_USER, SENDER_SIZE, NOT_PRESENT);
+        let lent_sender = sp.wrapping_add(LENT_SENDER);
+        let lend_sender = |c: &mut Cpu| {
+            write_text(c, lent_sender, sender.text());
+            sx(lent_sender)
+        };
+        let from = lend_sender(c);
+        c.g[V0][0] = sender.result;
+        let blocked = call_wide(c, BUDDY_MAN_IS_BLOCKED, [this, from])?;
+        if blocked != 0 {
+            return Ok(blocked);
+        }
+
+        let mut message = text(c, KEY_SUBJECT, SUBJECT_SIZE, NO_SUBJECT)
+            .text()
+            .to_vec();
+        let body = field(c, KEY_BODY);
+        message.extend(unescaped_string(c, body, BODY_SIZE, NOT_PRESENT));
+        message.truncate(MAX_TEXT);
+        let time = field(c, KEY_TIME);
+        c.g[V0][0] = sx(time);
+        let date = match date_value(c, sx(time), 0)? {
+            Some(date) => {
+                let args = [date.month, date.day, date.year, date.hour, date.minute];
+                sprintf_guest_format(c, DATE_FORMAT, &args.map(|n| Arg::Int(sx(n))))
+            }
+            None => Vec::new(),
+        };
+        let from = lend_sender(c);
+        let [lent_text, lent_date] = [LENT_TEXT, LENT_DATE].map(|at| sp.wrapping_add(at));
+        write_text(c, lent_text, &message);
+        write_text(c, lent_date, &date);
+        c.g[V0][0] = date.len() as u64;
+        let args = [this, from, sx(lent_text), sx(lent_date)];
+        call_wide(c, BUDDY_MAN_ADD_MESSAGE, args)?;
+        let from = lend_sender(c);
+        let count = call_wide(c, BUDDY_MAN_COUNT_MESSAGES_FROM, [this, from])? as i64;
+        if count > MAX_MESSAGES {
+            delete_first_message(c, this, sender.text(), FIND_MESSAGE_HEAD)?;
+        } else {
+            c.g[V0][0] = 1;
+        }
+        let lobby = lobby_manager(c) as u32;
+        post_buddy_event(c, lobby, EVENT_MESSAGE)
+    })
+}
+
+/// Delete the first message from `sender`.
+fn delete_first_message(c: &mut Cpu, this: u64, sender: &[u8], head: u32) -> R<()> {
+    let count = |c: &mut Cpu| {
+        let messages = (this as u32).wrapping_add(BUDDY_MESSAGES);
+        let end = c.lw(messages.wrapping_add(8)) as u32;
+        let begin = c.lw(messages.wrapping_add(4)) as u32;
+        sx((end.wrapping_sub(begin) as i32 >> 2) as u32)
+    };
+    let mut before = count(c);
+    c.g[V0][0] = before;
+    let mut n = 0;
+    while before != 0 {
+        let message = call_wide(c, BUDDY_MAN_GET_MESSAGE, [this, sx(n)])? as u32;
+        if message != 0 {
+            let from = c.lw(message) as u32;
+            if guest_text(c, from) == sender {
+                c.g[V0][0] = 0;
+                call_wide(c, BUDDY_MAN_DELETE_MESSAGE_AT, [this, sx(n)])?;
+                return Ok(());
+            }
+        }
+        n += 1;
+        before = u64::from(sx(n) < count(c));
+        c.g[V0][0] = before;
+        if before != 0 {
+            poll(c, head);
+        }
+    }
+    Ok(())
+}
+
+/// `int BuddyMan_SendMessage(BuddyMan* self, const char* to, const char* text)` (0x262690): send a
+/// chat message to a player.
+pub fn buddy_man_send_message(c: &mut Cpu, this: u64, to: u64, text: u64) -> R<u64> {
+    const FRAME: u32 = 0x1040;
+    const RECORD_SIZE: u32 = 0x1000;
+    const SEND_REPLY: u32 = 0x0026_8fe0;
+    let man = this as u32;
+    request_frame(c, FRAME, |c, sp| {
+        let seconds = |c: &mut Cpu| c.lw(man.wrapping_add(BUDDY_SEND_SECONDS));
+        let mut record = TagRecord::new(RECORD_SIZE);
+        record.set_string(c, KEY_TYPE, TYPE_CHAT)?;
+        record.set_string(c, KEY_SUBJECT, NO_TEXT)?;
+        record.set_string(c, KEY_USER, to)?;
+        record.set_string_escaped(c, KEY_BODY, text)?;
+        let allowed = seconds(c);
+        c.g[V0][0] = record.set_number(c, KEY_SECONDS, allowed)?;
+        record.lend(c, sp);
+        let api = c.lw(man.wrapping_add(BUDDY_SESSION));
+        let args = [api, sx(sp), sx(SEND_REPLY), this, seconds(c)];
+        call_wide(c, BUDDY_API_SEND, args)
+    })
+}
+
+/// `void BuddyMan_SetPresence(BuddyMan* self, int state, int location, const char* name1,
+/// const char* name2, const char* name3)` (0x262768): tell the buddy server where this player is.
+/// The names end at the first null one.
+pub fn buddy_man_set_presence(
+    c: &mut Cpu,
+    this: u64,
+    state: u64,
+    location: u64,
+    names: [u64; 3],
+) -> R<u64> {
+    const FRAME: u32 = 0xc0;
+    const RECORD_SIZE: u32 = 0x50;
+    const SSX3: u64 = 3;
+    const DELAY_MS: u64 = 2000;
+    let man = this as u32;
+    let api = |c: &mut Cpu| c.lw(man.wrapping_add(BUDDY_SESSION));
+    if api(c) == 0 {
+        return Ok(0);
+    }
+    request_frame(c, FRAME, |c, sp| {
+        let mut record = TagRecord::new(RECORD_SIZE);
+        let product = c.lw(man.wrapping_add(BUDDY_RESOURCE));
+        record.set_string(c, KEY_PRODUCT, product)?;
+        record.set_number(c, KEY_SKU, SSX3)?;
+        c.g[V0][0] = record.set_number(c, KEY_LOCATION, location)?;
+        for (key, name) in KEY_LOCATION_NAMES.into_iter().zip(names) {
+            if name == 0 {
+                break;
+            }
+            c.g[V0][0] = record.set_string(c, key, name)?;
+        }
+        let args = [api(c)];
+        call_wide(c, BUDDY_API_CLEAR_PRESENCE, args)?;
+        record.lend(c, sp);
+        let args = [api(c), sx(sp)];
+        call_wide(c, BUDDY_API_SET_PRESENCE_TEXT, args)?;
+        let args = [api(c), LANGUAGE_FIELD, LANGUAGE_NAME];
+        call_wide(c, BUDDY_API_SET_PRESENCE_FIELD, args)?;
+        let product = c.lw(man.wrapping_add(BUDDY_RESOURCE));
+        let show = call_wide(c, BUDDY_MAN_MAP_PRESENCE_STATE, [this, state])?;
+        let args = [api(c), product, show, DELAY_MS];
+        call_wide(c, BUDDY_API_SET_PRESENCE, args)
+    })
 }
 
 // --- BuddyMan_ChangeRosterEntry (0x261ef8). ----------------------------------------------------
@@ -344,6 +773,48 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_buddy_man_on_message_received(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_man_on_message_received(c, arg64(c, 0), arg64(c, 1) as u32);
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_man_add_message(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_man_add_message(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_man_add_roster_entry(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [this, name, kind, error, old] = std::array::from_fn(|i| arg64(c, i));
+    let r = add_roster_entry(c, this, name, kind, old, |c, e| {
+        c.sw(error as u32, e.into())
+    });
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_man_send_message(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_man_send_message(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_man_set_presence(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let names = std::array::from_fn(|i| arg64(c, 3 + i));
+    let r = buddy_man_set_presence(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), names);
+    done_u64(c, ra, r);
+}
+
 fn a_buddy_man_change_roster_entry(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = buddy_man_change_roster_entry(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
@@ -356,9 +827,29 @@ fn a_buddy_man_find_roster_entry_no_case(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). The five held functions are absent
-/// under Rule 4 (see the module note); their old bodies stay installed.
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0026_1a28,
+        a_buddy_man_on_message_received,
+        "BuddyMan_OnMessageReceived",
+    ),
+    (0x0026_1cd0, a_buddy_man_add_message, "BuddyMan_AddMessage"),
+    (
+        0x0026_20d8,
+        a_buddy_man_add_roster_entry,
+        "BuddyMan_AddRosterEntry",
+    ),
+    (
+        0x0026_2690,
+        a_buddy_man_send_message,
+        "BuddyMan_SendMessage",
+    ),
+    (
+        0x0026_2768,
+        a_buddy_man_set_presence,
+        "BuddyMan_SetPresence",
+    ),
     (
         0x0026_1ef8,
         a_buddy_man_change_roster_entry,
@@ -883,5 +1374,523 @@ mod tests {
     #[test]
     fn buddy_man_find_roster_entry_no_case_boundary() {
         fakes::boundary(old_find, new_find, 64, &|c, seed| find_fixture(c, seed));
+    }
+}
+
+// The functions that keep records and texts of their own.
+#[cfg(all(test, feature = "ee-reference"))]
+mod record_tests {
+    use super::*;
+    use crate::buddy_fakes::*;
+    use crate::difftest::Rng;
+    use crate::ssx3_ee::{s06, s07};
+
+    const MAN: u32 = OBJECT;
+    const PACKET: u32 = OTHER;
+    const OLD_ENTRY: u32 = OTHER + 0x100;
+    const ERROR: u32 = OTHER + 0x200;
+    const MESSAGE: u32 = OTHER + 0x300;
+    const VECTOR: u32 = OTHER + 0x400;
+    const PRODUCT_SLOT: u32 = 5;
+
+    // --- AddRosterEntry. ---
+
+    const LONGEST_NAME: usize = 0x3f;
+    const LONGEST_PRODUCT: usize = 0x63;
+
+    /// Kinds in the low digit, then the entry the player had, then how full the list is.
+    fn add_entry(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const KINDS: [u64; 5] = [0, 1, 2, 3, 0x1_0000_0000];
+        // The original's entry holds what the stack held: here zeros.
+        clear_stack(c);
+        s.always(STR_CASE_CMP, u64::from(seed % 45 != 44));
+        let old = match seed / 5 % 3 {
+            0 => {
+                // The flags of a null entry are not read.
+                c.bus.write32(ENTRY_FLAGS, [0, !0][seed as usize % 2]);
+                0
+            }
+            1 => {
+                c.bus.write32(OLD_ENTRY + ENTRY_FLAGS, 0x10_0000);
+                sx(OLD_ENTRY)
+            }
+            _ => {
+                c.bus.write32(OLD_ENTRY + ENTRY_FLAGS, 0xffef_ffff);
+                sx(OLD_ENTRY)
+            }
+        };
+        let around = seed / 15 % 4;
+        s.always(BUDDY_MAN_COUNT_PERMANENT_ENTRIES, (38 + around).into());
+        s.always(BUDDY_MAN_COUNT_TEMP_ENTRIES, (8 + around).into());
+        let turn = seed as usize / 60;
+        let name = letters([5, 0x1f, 0x20, LONGEST_NAME, 0][turn % 5]);
+        let name = text(c, 0, &name);
+        let product = letters([8, LONGEST_PRODUCT, 0x20][turn % 3]);
+        let product = text(c, PRODUCT_SLOT, &product);
+        c.bus.write32(MAN + BUDDY_RESOURCE, product);
+        let words = [
+            pointer(r, MAN),
+            pointer(r, name),
+            KINDS[seed as usize % 5],
+            sx(ERROR),
+            old,
+        ];
+        args(c, &words);
+    }
+
+    const ADD_ENTRY: Row = Row {
+        entry: 0x0026_20d8,
+        old: s07::f_002620d8__generated,
+        table: TYPED,
+        seeds: 5 * 60,
+        fixture: add_entry,
+        exits: &[
+            (&[STR_CASE_CMP], Some(0)),
+            (&[STR_CASE_CMP, BUDDY_API_ADD], None),
+            (&[STR_CASE_CMP, BUDDY_MAN_COUNT_PERMANENT_ENTRIES], Some(0)),
+            (&[STR_CASE_CMP, BUDDY_MAN_COUNT_TEMP_ENTRIES], Some(0)),
+            (
+                &[
+                    STR_CASE_CMP,
+                    BUDDY_MAN_COUNT_PERMANENT_ENTRIES,
+                    BUDDY_API_ADD,
+                ],
+                None,
+            ),
+            (
+                &[STR_CASE_CMP, BUDDY_MAN_COUNT_TEMP_ENTRIES, BUDDY_API_ADD],
+                None,
+            ),
+        ],
+    };
+
+    #[test]
+    fn buddy_man_add_roster_entry_boundary() {
+        check(ADD_ENTRY);
+    }
+
+    /// A longer name or product does not reach the next field, and nothing of the stack does.
+    #[test]
+    fn buddy_man_add_roster_entry_cuts_long_texts() {
+        fn longer(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            add_entry(c, r, s, 0);
+            dirty_stack(c);
+            let more = [1, 0x40, 0x100][seed as usize];
+            text(c, 0, &letters(LONGEST_NAME + more));
+            text(c, PRODUCT_SLOT, &letters(LONGEST_PRODUCT + more));
+        }
+        let mut entry = [0; ROSTER_ENTRY_SIZE];
+        entry[..LONGEST_NAME].copy_from_slice(&letters(LONGEST_NAME));
+        entry[0x20] = 0;
+        entry[0x40..0x40 + LONGEST_PRODUCT].copy_from_slice(&letters(LONGEST_PRODUCT));
+        entry[0xa8] = FLAG_BUDDY as u8;
+        for seed in 0..3 {
+            let row = Row {
+                fixture: longer,
+                ..ADD_ENTRY
+            };
+            let (outcome, _) = alone(row, seed);
+            assert_eq!(outcome.calls.last().unwrap().lent, [entry.to_vec()]);
+        }
+    }
+
+    // --- AddMessage. ---
+
+    fn add_message(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        clear_stack(c);
+        c.bus.write32(ENTRY_FLAGS, !0);
+        let product = text(c, PRODUCT_SLOT, b"ssx3");
+        c.bus.write32(MAN + BUDDY_RESOURCE, product);
+        s.answers(EA_MEM_ALLOC, &[sx(MESSAGE)]);
+        s.always(STR_CASE_CMP, 1);
+        // Known as a buddy, as blocked or as a temporary entry; the rest are not.
+        let known = seed % 10;
+        for (n, check) in (0..).zip([BUDDY_MAN_IS_BUDDY, BUDDY_MAN_IS_BLOCKED, BUDDY_MAN_IS_TEMP]) {
+            s.always(check, if known == n { 0x1_0000_0000 } else { 0 });
+        }
+        let full = known >= 5;
+        s.answers(BUDDY_MAN_COUNT_TEMP_ENTRIES, &[if full { 10 } else { 9 }]);
+        s.always(
+            BUDDY_MAN_COUNT_TEMP_ENTRIES,
+            if known == 9 { 10 } else { 9 },
+        );
+        if known == 4 {
+            s.always(STR_CASE_CMP, 0);
+        }
+        // Which entry may go: the first, the third or none.
+        s.always(BUDDY_MAN_GET_ROSTER_COUNT, 4);
+        match known {
+            6 => s.answers(BUDDY_MAN_IS_TEMP_AT, &[0, 0, 1]),
+            7 => {}
+            8 => s.always(BUDDY_MAN_GET_ROSTER_COUNT, 0),
+            _ => s.answers(BUDDY_MAN_IS_TEMP_AT, &[1]),
+        }
+        s.always(BUDDY_MAN_IS_TEMP_AT, 0);
+        vector(c, MAN + BUDDY_MESSAGES, seed / 10);
+        let texts = [0, 1, 2].map(|slot| {
+            let at = text(c, slot, &letters(5 + 9 * slot as usize));
+            pointer(r, at)
+        });
+        let words = [pointer(r, MAN), texts[0], texts[1], texts[2]];
+        args(c, &words);
+    }
+
+    /// A vector of pointers at `at` with room, full, or empty without memory.
+    fn vector(c: &mut Cpu, at: u32, shape: u32) {
+        let (end, capacity) = match shape % 3 {
+            0 => (VECTOR + 8, VECTOR + 0x10),
+            1 => (VECTOR + 8, VECTOR + 8),
+            _ => (0, VECTOR),
+        };
+        for (offset, word) in [(4, VECTOR), (8, end), (0xc, capacity)] {
+            c.bus.write32(at + offset, word);
+        }
+    }
+
+    const CTOR: u32 = CBX_STRING_CTOR_CSTR;
+
+    #[test]
+    fn buddy_man_add_message_boundary() {
+        check(Row {
+            entry: 0x0026_1cd0,
+            old: s06::f_00261cd0__generated,
+            table: TYPED,
+            seeds: 30,
+            fixture: add_message,
+            exits: &[
+                (
+                    &[BUDDY_MAN_IS_BUDDY, EA_MEM_ALLOC, CTOR, CTOR, CTOR],
+                    Some((VECTOR + 12) as u64),
+                ),
+                (
+                    &[
+                        BUDDY_MAN_IS_BUDDY,
+                        BUDDY_MAN_IS_BLOCKED,
+                        EA_MEM_ALLOC,
+                        CTOR,
+                        CTOR,
+                        CTOR,
+                        MESSAGE_VECTOR_INSERT,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        BUDDY_MAN_IS_BUDDY,
+                        BUDDY_MAN_IS_BLOCKED,
+                        BUDDY_MAN_IS_TEMP,
+                        STR_CASE_CMP,
+                        BUDDY_MAN_COUNT_TEMP_ENTRIES,
+                        BUDDY_API_ADD,
+                        EA_MEM_ALLOC,
+                        CTOR,
+                        CTOR,
+                        CTOR,
+                    ],
+                    Some(4),
+                ),
+                // The third entry makes room.
+                (
+                    &[
+                        BUDDY_MAN_IS_BUDDY,
+                        BUDDY_MAN_IS_BLOCKED,
+                        BUDDY_MAN_IS_TEMP,
+                        STR_CASE_CMP,
+                        BUDDY_MAN_COUNT_TEMP_ENTRIES,
+                        BUDDY_MAN_GET_ROSTER_COUNT,
+                        BUDDY_MAN_IS_TEMP_AT,
+                        BUDDY_MAN_GET_ROSTER_COUNT,
+                        BUDDY_MAN_IS_TEMP_AT,
+                        BUDDY_MAN_GET_ROSTER_COUNT,
+                        BUDDY_MAN_IS_TEMP_AT,
+                        BUDDY_MAN_REMOVE_TEMP_ENTRY_AT,
+                        STR_CASE_CMP,
+                        BUDDY_MAN_COUNT_TEMP_ENTRIES,
+                        BUDDY_API_ADD,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                        CTOR,
+                        CTOR,
+                        CTOR,
+                    ],
+                    None,
+                ),
+                // Nothing makes room, and the roster is still full.
+                (
+                    &[
+                        BUDDY_MAN_IS_BUDDY,
+                        BUDDY_MAN_IS_BLOCKED,
+                        BUDDY_MAN_IS_TEMP,
+                        STR_CASE_CMP,
+                        BUDDY_MAN_COUNT_TEMP_ENTRIES,
+                        BUDDY_MAN_GET_ROSTER_COUNT,
+                        BUDDY_MAN_IS_TEMP_AT,
+                        BUDDY_MAN_REMOVE_TEMP_ENTRY_AT,
+                        STR_CASE_CMP,
+                        BUDDY_MAN_COUNT_TEMP_ENTRIES,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                        EA_MEM_ALLOC,
+                        CTOR,
+                        CTOR,
+                        CTOR,
+                    ],
+                    None,
+                ),
+            ],
+        });
+    }
+
+    // --- OnMessageReceived. ---
+
+    const GET_DATE: u32 = 0x003e_db08;
+    /// The longest text that the original has room for.
+    const LONGEST_TEXT: usize = 0x8cf;
+
+    fn received(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let long = letters(0x3f);
+        let sender = [&b"rider"[..], b"", b"a%20b", &long][seed as usize % 4];
+        let (subject, body) = match seed / 4 % 5 {
+            0 => (b"hello".to_vec(), b"there %26 you".to_vec()),
+            1 => (Vec::new(), b"`'quoted".to_vec()),
+            2 => (letters(3), Vec::new()),
+            // As long as it may be.
+            3 => (letters(LONGEST_TEXT - 0x7ff), letters(0x7ff)),
+            _ => (letters(LONGEST_TEXT - 1), b"x".to_vec()),
+        };
+        let mut record = Vec::new();
+        for (name, value) in [
+            (&b"FROM=x\nTYPE"[..], &b"C"[..]),
+            (b"USER", sender),
+            (b"SUBJ", &subject),
+            (b"BODY", &body),
+            (b"TIME", b"2003.10.21 1:02:03"),
+        ] {
+            // The defaults are for missing fields.
+            if !value.is_empty() {
+                record.extend_from_slice(&[name, b"=", value, b"\n"].concat());
+            }
+        }
+        let record = text(c, 0, &record);
+        c.bus.write32(PACKET + 0xc, record);
+        s.always(
+            BUDDY_MAN_IS_BLOCKED,
+            if seed % 13 == 12 { 0x8000_0000 } else { 0 },
+        );
+        s.always(GET_DATE, pick(r, &[2, 1_066_698_123, 0x7fff_ffff, 86_399]));
+        let counts = [30, 31, u64::from(u32::MAX), -5i64 as u64];
+        s.always(BUDDY_MAN_COUNT_MESSAGES_FROM, counts[seed as usize / 3 % 4]);
+        let messages = [0, 1, 3][seed as usize / 2 % 3];
+        c.bus.write32(MAN + BUDDY_MESSAGES + 4, VECTOR);
+        c.bus
+            .write32(MAN + BUDDY_MESSAGES + 8, VECTOR + 4 * messages);
+        // The sender's first message is the last one, or there is none.
+        let from = if seed % 4 == 2 { b"a b" } else { sender };
+        let from = text(c, 3, &from[..from.len().min(0x3f)]);
+        // A null message has no sender.
+        c.bus.write32(0, from);
+        let other = text(c, 4, b"rider2");
+        let last = MESSAGE + 0x20 * messages.saturating_sub(1);
+        for at in (MESSAGE..last).step_by(0x20) {
+            c.bus.write32(at, other);
+        }
+        c.bus
+            .write32(last, if seed % 7 == 6 { other } else { from });
+        let first = if seed % 5 == 4 { 0 } else { sx(MESSAGE) };
+        let answers = [first, sx(MESSAGE + 0x20), sx(MESSAGE + 0x40)];
+        s.answers(BUDDY_MAN_GET_MESSAGE, &answers);
+        s.always(BUDDY_MAN_GET_MESSAGE, 0);
+        let words = [pointer(r, MAN), pointer(r, PACKET)];
+        args(c, &words);
+    }
+
+    const RECEIVED: Row = Row {
+        entry: 0x0026_1a28,
+        old: s06::f_00261a28__generated,
+        table: TYPED,
+        seeds: 120,
+        fixture: received,
+        exits: &[
+            (&[BUDDY_MAN_IS_BLOCKED], Some(0x8000_0000)),
+            (
+                &[
+                    BUDDY_MAN_IS_BLOCKED,
+                    GET_DATE,
+                    BUDDY_MAN_ADD_MESSAGE,
+                    BUDDY_MAN_COUNT_MESSAGES_FROM,
+                    EA_MEM_ALLOC,
+                    EA_MEM_ALLOC,
+                ],
+                None,
+            ),
+            // The third message goes.
+            (
+                &[
+                    BUDDY_MAN_IS_BLOCKED,
+                    GET_DATE,
+                    BUDDY_MAN_ADD_MESSAGE,
+                    BUDDY_MAN_COUNT_MESSAGES_FROM,
+                    BUDDY_MAN_GET_MESSAGE,
+                    BUDDY_MAN_GET_MESSAGE,
+                    BUDDY_MAN_GET_MESSAGE,
+                    BUDDY_MAN_DELETE_MESSAGE_AT,
+                    EA_MEM_ALLOC,
+                    EA_MEM_ALLOC,
+                ],
+                None,
+            ),
+            // None of them is the sender's.
+            (
+                &[
+                    BUDDY_MAN_IS_BLOCKED,
+                    GET_DATE,
+                    BUDDY_MAN_ADD_MESSAGE,
+                    BUDDY_MAN_COUNT_MESSAGES_FROM,
+                    BUDDY_MAN_GET_MESSAGE,
+                    BUDDY_MAN_GET_MESSAGE,
+                    BUDDY_MAN_GET_MESSAGE,
+                    EA_MEM_ALLOC,
+                    EA_MEM_ALLOC,
+                ],
+                None,
+            ),
+        ],
+    };
+
+    #[test]
+    fn buddy_man_on_message_received_boundary() {
+        check(RECEIVED);
+    }
+
+    /// The text ends where the original's buffer does, and a missing or bad date is empty.
+    #[test]
+    fn buddy_man_on_message_received_differences() {
+        fn longer(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            received(c, r, s, 0);
+            let subject = letters(LONGEST_TEXT - 1);
+            let body = letters(2 + 0x7f0 * (seed as usize & 1));
+            let date: &[u8] = if seed & 2 == 0 { b"" } else { b"TIME=never\n" };
+            let sender = letters(0x3f + seed as usize);
+            let record = [b"USER=", &sender[..], b"\nBODY=", &body, b"\n", date];
+            let record = [&record.concat()[..], b"\nSUBJ=", &subject].concat();
+            text(c, 0, &record);
+            s.always(GET_DATE, 1);
+        }
+        let row = Row {
+            fixture: longer,
+            ..RECEIVED
+        };
+        for seed in 0..4 {
+            let (outcome, _) = alone(row, seed);
+            let added = |call: &&Call| call.target == BUDDY_MAN_ADD_MESSAGE;
+            let added = outcome.calls.iter().find(added).unwrap();
+            let kept = [&letters(LONGEST_TEXT - 1)[..], b"a"].concat();
+            assert_eq!(added.lent, [letters(0x3f), kept, Vec::new()]);
+        }
+    }
+
+    /// A body on its own ends one character before its buffer does.
+    #[test]
+    fn buddy_man_on_message_received_cuts_a_long_body() {
+        fn longer(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            received(c, r, s, 0);
+            let body = letters(0x7ff + seed as usize);
+            text(c, 0, &[b"BODY=", &body[..]].concat());
+        }
+        let row = Row {
+            fixture: longer,
+            ..RECEIVED
+        };
+        for seed in 0..3 {
+            let (outcome, _) = alone(row, seed);
+            // A missing subject is a blank.
+            let kept = [b" ", &letters(0x7ff)[..]].concat();
+            assert_eq!(outcome.calls[2].lent[1], kept);
+        }
+    }
+
+    // --- SendMessage and SetPresence. ---
+
+    fn send_message(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        let to = text(c, 0, &letters(3 * seed as usize));
+        let body = match seed {
+            0 => Vec::new(),
+            1 => b"'quoted' & 50%\n".to_vec(),
+            2 => letters(300),
+            _ => b"hello".to_vec(),
+        };
+        let body = text(c, 1, &body);
+        let seconds = [0, 7, 123_456, 0xffff_fffe][seed as usize % 4];
+        c.bus.write32(MAN + BUDDY_SEND_SECONDS, seconds);
+        let words = [pointer(r, MAN), pointer(r, to), pointer(r, body)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn buddy_man_send_message_boundary() {
+        check(Row {
+            entry: 0x0026_2690,
+            old: s07::f_00262690__generated,
+            table: TYPED,
+            seeds: 8,
+            fixture: send_message,
+            exits: &[(&[BUDDY_API_SEND], None)],
+        });
+    }
+
+    fn set_presence(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        let product = text(c, PRODUCT_SLOT, b"PS2/ssx3");
+        c.bus.write32(MAN + BUDDY_RESOURCE, product);
+        c.bus
+            .write32(MAN + BUDDY_SESSION, if seed == 0 { 0 } else { 0x8123_4567 });
+        // Names that fill the record end it early.
+        let length = match seed {
+            0..16 => 4,
+            16..32 => 30,
+            _ => (seed as usize - 32) / 8 + 0xc,
+        };
+        let names = [0, 1, 2].map(|slot| {
+            let at = text(c, slot, &letters(length + slot as usize));
+            if seed >> slot & 1 == 0 {
+                0
+            } else {
+                pointer(r, at)
+            }
+        });
+        let location = pick(r, &[0, 12, -3i64 as u64, 0x1_0000_0002]);
+        let words = [
+            pointer(r, MAN),
+            rand64(r),
+            location,
+            names[0],
+            names[1],
+            names[2],
+        ];
+        args(c, &words);
+    }
+
+    #[test]
+    fn buddy_man_set_presence_boundary() {
+        check(Row {
+            entry: 0x0026_2768,
+            old: s07::f_00262768__generated,
+            table: TYPED,
+            seeds: 32 + 8 * 0x20,
+            fixture: set_presence,
+            exits: &[
+                (&[], Some(0)),
+                (
+                    &[
+                        BUDDY_API_CLEAR_PRESENCE,
+                        BUDDY_API_SET_PRESENCE_TEXT,
+                        BUDDY_API_SET_PRESENCE_FIELD,
+                        BUDDY_MAN_MAP_PRESENCE_STATE,
+                        BUDDY_API_SET_PRESENCE,
+                    ],
+                    None,
+                ),
+            ],
+        });
     }
 }

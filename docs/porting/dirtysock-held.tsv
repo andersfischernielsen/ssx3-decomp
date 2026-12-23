@@ -5,16 +5,8 @@ entry	name	unit	blocker
 00258cb0	cGameComm_UpdateWaitPopup	gamecomm_4	Old 0x150 frame string buffer at sp+0 is written by legacy USTR_COPY from a legacy StrHash result and passed as a2 to UI state virtual show/update/hide calls.
 00259b10	LobbyMan_OnMessage	tagsunk_14	Old frame legacy TagFieldGetString/sscanf/cBXString out-records at sp+0.. are read back or passed across calls.
 0025ab40	LobbyMan_PostChatEvent	tagsunk_15	Old frame sprintf/version text and tag record built by legacy callees are passed to legacy TagFieldSetString/LobbyApi_create.
-00261248	BuddyMan_Connect	tagsunk_22	Old frame cBXString login-string temporaries are built/read/destroyed by legacy cBXString calls and passed to BuddyApi_Connect.
-00261a28	BuddyMan_OnMessageReceived	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
-00261cd0	BuddyMan_AddMessage	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
-002620d8	BuddyMan_AddRosterEntry	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
-00262690	BuddyMan_SendMessage	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
-00262768	BuddyMan_SetPresence	tagsunk_23	Old frame tag/string buffers built by legacy TagFieldGetString/SetString/strcpy are read back or passed across calls.
-00262af0	BuddyMan_OnChallengeReceived	tagsunk_24	Old frame BuddyMan_AddRosterEntry err out-word / cBXString temporary or incoming stack args are read back/passed across legacy calls.
 00262ec0	BuddyMan_RemoveTempEntryAt	tagsunk_24	Old frame BuddyMan_AddRosterEntry err out-word / cBXString temporary or incoming stack args are read back/passed across legacy calls.
 00263128	BuddyMan_HasChallenger	tagsunk_3	Old stack cBXString temporary at sp+0 is constructed by legacy cBXString_ctor_cstr and destroyed by legacy cBXString_dtor across calls.
-002633f8	BuddyMan_IsSameProductAt	tagsunk_3	Old 0x10 stack buffer at sp+0 is written by legacy TagFieldGetString and passed to legacy strcmp.
 002642b8	cSetupMan_Update	tagsunk_9	Old frame+0..0x13 popped-message out-record is written by legacy cSetupMan_PopPacket and read back; the kind-0x10 peer record at frame+0x20 is consumed.
 00264be8	cSetupMan_SendPacket	tagsunk_9	Old frame+0..4+size packet buffer is written by legacy EA_MEM_COPY and passed across cCommSystem_ChannelSend/EA_MEM_COPY calls.
 00265a68	cSharedLoginMan_Update	tagsunk_10	Old 0x30 frame status word at sp+0 is written by legacy SLogin_Poll and read back to decide the state transition.
@@ -53,14 +45,6 @@ entry	name	unit	blocker
 003ef210	Lobby_MergeSort	lobbyutil_2	Legacy callee writes the RTC timestamp struct / merge-sort item scratch into private guest stack and typed code reads it back or passes it across calls.
 003efba0	Utf8TranslateTo8Bit	lobbyutil_3	Legacy callee writes private guest-stack scratch (UTF-8 decode word / MD5 context / ParseHexRange out-records) that typed code reads back or passes across calls.
 003efd30	Lobby_HashMemoryRanges	lobbyutil_3	Legacy callee writes private guest-stack scratch (UTF-8 decode word / MD5 context / ParseHexRange out-records) that typed code reads back or passes across calls.
-003efed0	BuddyApi_DebugPrintf	buddyapi	Legacy vsprintf writes the formatted text and varargs spill into the private 0x1090 stack frame, then the same buffer is passed to the debug hook callback.
-003f0198	BuddyApi_DispatchMessage	buddyapi	0x800-byte stack tag copy and 0x100 user buffer are written by legacy TagField* calls and passed across TagField calls/strchr; msg->data points at the private copy.
-003f02d0	BuddyApi_ParsePresence	buddyapi	0x100-byte stack text buffer at sp+0x10 is written by legacy TagFieldGetString and passed across TagFieldFind/TagFieldGetString calls.
-003f0568	BuddyApi_SendPresence	buddyapi	0x200-byte stack packet record is built by legacy TagFieldStrnzcpy/TagFieldSetString and passed across calls to SendPacket.
-003f08e8	BuddyApi_Connect	buddyapi_2	Old 0x2a0 frame: strncpy/strchr buffer at sp+0x100 and TagFieldStrnzcpy-built tag record at sp+0 are written by legacy callees and passed to strlen/strcat/TagFieldSetString.
-003f0c90	BuddyApi_GetRoster	buddyapi_2	Old 0x180 frame tag record at sp+0 is built across legacy TagFieldSetString/TagFieldSetNumber calls and passed to legacy BuddyApi_SendPacket.
-003f0e38	BuddyApi_Add	buddyapi_2	Old 0x160 frame tag record at sp+0 is built across legacy TagFieldSetString/TagFieldSetNumber calls and passed to legacy BuddyApi_SendPacket for the B/I/P lists.
-003f11f8	BuddyApi_Del	buddyapi_3	Old 0x100 tag record at sp+0 is built across legacy TagFieldSetNumber/TagFieldSetString calls and passed to legacy BuddyApi_SendPacket.
 003f17d8	BuddyApi_Process	buddyapi_4	Old 0x1a0 frame: TagFieldGetString/BuddyApi_StripUserName name buffer is read back, ProtoAriesPeek event record is read back and passed to callbacks, and the 0xb8 entry copy is lent to memcmp.
 003f35d0	Lobby_EncryptString	lobbyutil_5	Old 0x1b0/0x50/0x70 frame: legacy CipherInit/CipherApply or DirtyRpc_InitRequest/Call writes cipher state/out-records that typed code reads back or passes on.
 003f3748	Lobby_DecryptString	lobbyutil_5	Old 0x1b0/0x50/0x70 frame: legacy CipherInit/CipherApply or DirtyRpc_InitRequest/Call writes cipher state/out-records that typed code reads back or passes on.

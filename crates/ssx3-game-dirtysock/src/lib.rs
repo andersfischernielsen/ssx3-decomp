@@ -14,6 +14,8 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f, waits};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+#[cfg(all(test, feature = "ee-reference"))]
+mod buddy_fakes;
 pub mod buddyapi;
 pub mod buddyapi_2;
 pub mod buddyapi_3;

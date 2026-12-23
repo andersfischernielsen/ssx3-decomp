@@ -7,15 +7,6 @@
 //! function stay `call_full` calls by address (whole 64-bit registers are forwarded where the
 //! old body does, and the callee's whole 64-bit `v0` is kept where the old body keeps it).
 //!
-//! Held under Rule 4 (the old body stays, not in `TYPED`): `BuddyApi_Del` (0x003f11f8). Its old
-//! frame (`0x170` bytes) owns a 0x100-byte tag record at `sp+0` (`record = sp`), cleared with
-//! `sb(sp, 0)`, composed by the legacy `TagFieldSetNumber` (0x003ebe40) and two-to-five
-//! `TagFieldSetString` (0x003ec180) calls per list branch, and then handed as `a2` to the legacy
-//! `BuddyApi_SendPacket` (0x003f00d8) for each B/I/P list bit. The private guest-stack record is
-//! written by legacy callees and passed across calls (`TagFieldSet*` -> `BuddyApi_SendPacket`),
-//! so the exact frontier is `BuddyApi_Del`'s stack record at `sp+0` (bytes 0..0x100; the old
-//! body's `sb(sp, 0)` and its later `TagFieldSet*`/`SendPacket` calls).
-//!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers, the stale argument registers for callees that ignore them, and the `v0` leftovers
 //! of void functions. Kernel services: none.

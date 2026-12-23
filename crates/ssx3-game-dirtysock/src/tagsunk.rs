@@ -26,7 +26,7 @@ use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::tags::{lend_field, write_text, TagRecord};
 use crate::tags_2::escaped_text;
-use crate::tags_3::string_value;
+use crate::tags_3::{string_value, FieldString};
 use crate::tagsunk_17::{assign_names, post_plain_event, reply_text, NameLoops};
 use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -616,16 +616,27 @@ pub fn tag_field_get_string_unescaped(
         return NO_TEXT;
     }
     let value = string_value(c, data, limit, dflt);
-    let text = value.text();
-    let text = text.strip_prefix(b"`").unwrap_or(text);
-    if let Some(room) = size.checked_sub(1) {
-        write_text(c, buf as u32, &text[..text.len().min(room as usize)]);
+    if size != 0 {
+        write_text(c, buf as u32, unescaped(&value, size));
     }
     if value.result == NO_TEXT {
         NO_TEXT
     } else {
         buf
     }
+}
+
+/// The text of `value`, read with a limit of `size + 1`, as it fits in `size` bytes.
+fn unescaped(value: &FieldString, size: u32) -> &[u8] {
+    let text = value.text();
+    let text = text.strip_prefix(b"`").unwrap_or(text);
+    &text[..text.len().min(size as usize - 1)]
+}
+
+/// [`tag_field_get_string_unescaped`] as a value, with a default.
+pub(crate) fn unescaped_string(c: &mut Cpu, data: u32, size: u32, dflt: u32) -> Vec<u8> {
+    let value = string_value(c, data, i64::from(size) + 1, dflt);
+    unescaped(&value, size).to_vec()
 }
 
 /// `void LobbyMan_ParseNameSuggestions(LobbyMan* self, sMessage* msg)` (0x25bc48): keep the names
@@ -2136,6 +2147,24 @@ mod reply_tests {
                 c.g[A3][0] = sx(dflt);
             },
         );
+    }
+
+    #[test]
+    fn unescaped_string_matches_pointer() {
+        let mut c = fresh();
+        crate::difftest::elf_image(&mut c);
+        let buf = ROOM + 4;
+        for value in [&b""[..], b"`", b"abcde", b"`abcde", b"``abcde", b"%60abcde"] {
+            let data = text(&mut c, 0, value);
+            for (data, dflt) in [(data, 0), (0, data)] {
+                for size in 1..9 {
+                    tag_field_get_string_unescaped(&mut c, data, sx(buf), size, dflt);
+                    let copied = crate::buddyapi::guest_text(&mut c, buf);
+                    let owned = unescaped_string(&mut c, data, size, dflt);
+                    assert_eq!(owned, copied, "{value:?} in {size}");
+                }
+            }
+        }
     }
 
     // Where the original leaves the buffer or reads its own stack.

@@ -40,8 +40,6 @@ pub(crate) mod callee {
     // Cross-shard calls the generator emitted as `call_indirect` (direct
     // `jal`s whose target lives in another shard).
 
-    pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
-
     pub const STR_HASH: u32 = 0x0031_7670;
 }
 

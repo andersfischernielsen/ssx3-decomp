@@ -97,14 +97,6 @@ pub(crate) mod table_callee {
 
     pub const UI_ENGINE_GET_INTERFACE: u32 = 0x0025_6c50;
 
-    pub const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
-
-    pub const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
-
-    pub const TAG_FIELD_GET_STRING4: u32 = 0x003e_d378;
-
-    pub const BUDDY_PRODUCT_COMPARE: u32 = 0x0041_65a8;
-
     pub const BXSTRING_CTOR: u32 = 0x0031_82d8;
 
     pub const BXSTRING_DTOR: u32 = 0x0031_8260;
@@ -702,71 +694,6 @@ pub(crate) mod tests {
     // -------------------------------------------------------- video and misc
 
     // ---------------------------------------------------------------- gallery
-
-    /// The BELibrary singleton (`gp - 0x1f04`, a zeroed dummy so nothing reads
-    /// the disc) and the world (`gp - 0x848`, with no riders).
-    pub(crate) fn globals_3(c: &mut Cpu) {
-        let be = DATA + 0x30_0000;
-        let world = DATA + 0x8_0000;
-        w(c, GAME_GP.wrapping_sub(0x1f04), be);
-        w(c, GAME_GP.wrapping_sub(0x848), world);
-        let game = world + 0x1000;
-        w(c, world + 0x84, game);
-        let race = world + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-    }
-
-    /// The engine's size-class pool_4 allocator: `gp + 0xdd8` ready plus eight
-    /// free nodes per size class (a zeroed heap walks garbage).
-    pub(crate) fn pool_4(c: &mut Cpu) {
-        const POOLS: [(u32, u32); 7] = [
-            (0x2a70, 0x800),
-            (0x2a60, 0x2000),
-            (0x2a6c, 0x6000),
-            (0x2a7c, 0x32000),
-            (0x2a84, 0x25800),
-            (0x2a78, 0x20000),
-            (0x2a68, 0x20000),
-        ];
-        w(c, GAME_GP.wrapping_add(0xdd8), 1);
-        for (i, (slot_2, head)) in POOLS.into_iter().enumerate() {
-            let i = i as u32;
-            let p = DATA + 0x40_0000 + 0x4_0000 * i;
-            let base_4 = DATA + 0x80_0000 + 0x4000 * i;
-            for n in 0..8u32 {
-                let node = base_4 + 0x400 * n;
-                w(c, node, if n == 7 { 0 } else { node + 0x400 });
-            }
-            w(c, p + head, base_4);
-            w(c, GAME_GP + slot_2, p);
-        }
-    }
-
-    /// `DLHeap_InitArena(&MEM_HEAP, arena, size)` over a test arena, for paths
-    /// that allocate beyond the size-class pools.
-    pub(crate) fn heap_init_3(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        const RET: u64 = 0x0012_3450;
-        c.g[A0][0] = MEM_HEAP as u64;
-        c.g[A1][0] = (DATA + 0x4_0000) as u64;
-        c.g[A2][0] = 0x20_0000;
-        c.g[RA][0] = RET;
-        c.pc = 0x0031_ff60;
-        ee::s10::DLHeap_InitArena(c);
-        assert_eq!(c.pc, RET as u32, "DLHeap_InitArena did not return");
-    }
-
-    /// Scrambled state, fake call hooks, the game `gp`, a working heap and the
-    /// standard fixtures.
-    pub(crate) fn base_4(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        c.g[GP][0] = GAME_GP as u64;
-        heap_init_3(c);
-        let r = machine(c, seed, salt, calls);
-        globals_3(c);
-        pool_4(c);
-        r
-    }
 
     // ------------------------------------------------------- reward preview
 

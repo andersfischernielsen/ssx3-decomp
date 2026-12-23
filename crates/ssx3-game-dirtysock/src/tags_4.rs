@@ -838,32 +838,56 @@ pub fn tag_field_get_date_ymdhms(
     s: u64,
     off: u64,
 ) -> R<u64> {
-    with_stack(c, 0xb0, |c, _local| -> R<u64> {
-        let secs = call_full(c, TAG_FIELD_GET_DATE, [data, 1, 0, 0, 0, 0, 0, 0])?;
+    let Some(date) = date_value(c, data, off)? else {
+        return Ok(u64::MAX);
+    };
+    for (at, value) in [y, mo, d, h, mi, s].into_iter().zip(date.fields()) {
+        if at != 0 {
+            c.sw(at as u32, sx(value));
+        }
+    }
+    Ok(0)
+}
+
+/// A date as a player reads it: the full year, and months and days from 1.
+pub(crate) struct DateValue {
+    pub year: u32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
+impl DateValue {
+    fn fields(&self) -> [u32; 6] {
+        [
+            self.year,
+            self.month,
+            self.day,
+            self.hour,
+            self.minute,
+            self.second,
+        ]
+    }
+}
+
+/// The date in a field, `offset` seconds later, or `None` if it is missing or not a date.
+pub(crate) fn date_value(c: &mut Cpu, data: u64, offset: u64) -> R<Option<DateValue>> {
+    with_stack(c, 0xb0, |c, _local| {
+        let secs = call_wide(c, TAG_FIELD_GET_DATE, [data, 1])?;
         if secs < 2 {
-            return Ok(u64::MAX);
+            return Ok(None);
         }
-        let secs_off = (secs as u32).wrapping_add(off as u32);
-        let tm = seconds_to_calendar(c, secs_off);
-        if y != 0 {
-            c.sw(y as u32, sx(tm.year.wrapping_add(1900)));
-        }
-        if mo != 0 {
-            c.sw(mo as u32, sx(tm.mon.wrapping_add(1)));
-        }
-        if d != 0 {
-            c.sw(d as u32, sx(tm.mday));
-        }
-        if h != 0 {
-            c.sw(h as u32, sx(tm.hour));
-        }
-        if mi != 0 {
-            c.sw(mi as u32, sx(tm.min));
-        }
-        if s != 0 {
-            c.sw(s as u32, sx(tm.sec));
-        }
-        Ok(0)
+        let tm = seconds_to_calendar(c, (secs as u32).wrapping_add(offset as u32));
+        Ok(Some(DateValue {
+            year: tm.year.wrapping_add(1900),
+            month: tm.mon.wrapping_add(1),
+            day: tm.mday,
+            hour: tm.hour,
+            minute: tm.min,
+            second: tm.sec,
+        }))
     })
 }
 

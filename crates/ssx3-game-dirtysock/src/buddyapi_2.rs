@@ -1,5 +1,5 @@
 //! `buddyapi_2` (dirtysock, `src/dirtysock/buddyapi.cpp`), native (cluster n21, list
-//! `list-n21-dirtysock-buddyapi-2`): `BuddyApi_Disconnect` and `BuddyApi_FlushRoster`.
+//! `list-n21-dirtysock-buddyapi-2`): connecting, disconnecting and the roster.
 //!
 //! The `BuddyApiT` object stays in guest RAM at its address and layout because other areas are
 //! still register-level; its fields are reached through the named offsets below. Calls to every
@@ -11,20 +11,8 @@
 //! as the old generated epilogue did). The loop keeps `back_edge_unwinds` at the old resume head
 //! `0x3f0c08`; a non-entry resume is handed to the generated body through `jump_out`.
 //!
-//! Held under Rule 4 (the old register-level bodies stay in `ssx3-game`):
-//! - `BuddyApi_Connect` (0x003f08e8): its old `0x2a0` frame holds a 0x100-byte copy of the login
-//!   at `sp+0x100`, written by legacy `strncpy` (0x416ce0) and read by legacy `strchr`
-//!   (0x416404), with typed code writing the NUL at the found colon and reading back the byte at
-//!   `colon+1` to test `$`; a second 0x100-byte buffer at `sp+0` is written by legacy
-//!   `TagFieldStrnzcpy` (0x3ebb60) and consumed across calls by legacy `strlen` (0x416810),
-//!   `strcat` (0x4162d0) and `TagFieldSetString` (0x3ec180).
-//! - `BuddyApi_GetRoster` (0x003f0c90): its old `0x180` frame holds the 0x100-byte `RGET` tag
-//!   record at `sp+0`, written by legacy `TagFieldSetString` (0x3ec180) and `TagFieldSetNumber`
-//!   (0x3ebe40) across four calls and then passed to legacy `BuddyApi_SendPacket` (0x3f00d8)
-//!   for each of the two requests.
-//! - `BuddyApi_Add` (0x003f0e38): its old `0x160` frame holds the 0x100-byte `RADD`/`PADD` tag
-//!   record at `sp+0`, written by legacy `TagFieldSetString` and `TagFieldSetNumber` across
-//!   calls and passed to legacy `BuddyApi_SendPacket` for the B, I and P lists.
+//! Requests and the parts of the login are Rust values. Each is written to the old frame only for
+//! the one call that reads it.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the callback message scratch above), event delivery timing (native code charges
@@ -32,9 +20,15 @@
 //! leftover `v0` of the void functions other than the old final loaded/call values. Kernel
 //! services: none.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, arg64, set_ret};
+use crate::buddyapi::{
+    guest_text, send_record, ENTRY_FLAGS, ENTRY_GROUP, KEY_PRODUCT, KEY_USER, ROSTER_ENTRY_SIZE,
+};
 use crate::call::{gcall, Unwound};
 use crate::events::back_edge_unwinds;
+use crate::tags::{tag_field_strnzcpy, write_text, TagRecord};
+use crate::tags_2::poll;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -52,6 +46,20 @@ const LOBBY_LIST_REMOVE: u32 = 0x003e_e480;
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
 const LOBBY_HASH_DESTROY: u32 = 0x003e_e820;
 const LOBBY_LIST_DESTROY: u32 = 0x003e_e260;
+const LOBBY_LIST_CREATE: u32 = 0x003e_e1e8;
+const LOBBY_LIST_ADD: u32 = 0x003e_e320;
+const LOBBY_LIST_GET_DATA: u32 = 0x003e_e468;
+const LOBBY_LIST_MARK_DIRTY: u32 = 0x003e_e600;
+const LOBBY_HASH_CREATE: u32 = 0x003e_e778;
+const LOBBY_HASH_ADD_STR: u32 = 0x003e_eb30;
+const LOBBY_HASH_FIND_STR: u32 = 0x003e_ec88;
+const LOBBY_HASH_DEL_STR: u32 = 0x003e_ed08;
+const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
+const BUDDY_API_DISCONNECT: u32 = 0x003f_0b50;
+const BUDDY_API_SET_PENDING_OP: u32 = 0x003f_0658;
+const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
+const SOCKET_LOOKUP: u32 = 0x003f_3a98;
+const TAG_FIELD_SET_STRING: u32 = 0x003e_c180;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -69,7 +77,59 @@ const BUDDY_ROSTER_LIST: u32 = 0x4a8;
 const BUDDY_ROSTER_ARG: u32 = 0x4b4;
 const BUDDY_ROSTER_FN: u32 = 0x4b8;
 
+/// Also: the time at which connecting is given up (`+0xc`), the port, the tick, whether names may
+/// hold a dot, the time and value of the last presence, the client's product, version and
+/// presence texts, the login record, the state callback's data, this client's resource name, and
+/// the ids of the last add and remove requests.
+const BUDDY_CONNECT_DEADLINE: u32 = 0xc;
+const BUDDY_PORT: u32 = 0x10;
+const BUDDY_TICK: u32 = 0x14;
+const BUDDY_ACCEPT_DOTTED: u32 = 0x18;
+const BUDDY_PRESENCE_SHOW: u32 = 0x2c4;
+const BUDDY_PRES: u32 = 0x2c8;
+const BUDDY_PRODUCT_NAME: u32 = 0x314;
+const BUDDY_VERSION: u32 = 0x354;
+const BUDDY_LOGIN: u32 = 0x394;
+const BUDDY_RESOURCE: u32 = 0x494;
+const BUDDY_STATE_ARG: u32 = 0x4c0;
+const BUDDY_ADD_ID: u32 = 0x4cc;
+const BUDDY_REMOVE_ID: u32 = 0x4e0;
+
+/// Field names and values of the buddy server's records.
+const KEY_PASSWORD: u64 = 0x004a_4aa0; // "PASS"
+const KEY_VERSION: u64 = 0x004a_4b20; // "VERS"
+const KEY_PRESENCE: u64 = 0x004a_4b28; // "PRES"
+const KEY_LOGIN_KEY: u64 = 0x004a_4b30; // "LKEY"
+const KEY_RESOURCE: u64 = 0x004a_4b38; // "LRSC"
+const KEY_LIST: u64 = 0x004a_4b40;
+const LIST_BUDDIES: u64 = 0x004a_4b48; // "B"
+const YES: u64 = 0x004a_4b50; // "Y"
+const KEY_ID: u64 = 0x004a_4b58;
+const LIST_IGNORED: u64 = 0x004a_4b60; // "I"
+const KEY_GROUP: u64 = 0x004a_4b68;
+
+/// Flags of a roster entry: the lists it is on, and whether the server has been told.
+const ENTRY_BUDDY: u64 = 0x4;
+const ENTRY_IGNORED: u64 = 0x200;
+const ENTRY_PENDING: u64 = 0x1_0000;
+const ENTRY_WATCHED: u64 = 0x80_0000;
+const ENTRY_TEMPORARY: u64 = 0x10_0000;
+const ENTRY_REQUEST_ID: u32 = 0xac;
+
+/// The answers for a request that cannot be made.
+const NO_ENTRY: u64 = -2i64 as u64;
+const BAD_NAME: u64 = -3i64 as u64;
+
+/// The loop of `TagFieldStrnzcpy`.
+const COPY_TEXT_HEAD: u32 = 0x003e_bb70;
+const COPY_UNALIGNED_HEAD: u32 = 0x003f_0f28;
+const COPY_ALIGNED_HEAD: u32 = 0x003f_0f80;
+
+/// The size of a request about one player, and of the login record.
+const REQUEST_SIZE: u32 = 0x100;
+
 /// Client states and packet/message kinds.
+const BUDDY_STATE_LOOKUP: u32 = 1;
 const BUDDY_STATE_LINK_UP: u32 = 5;
 const BUDDY_STATE_LINK_DOWN: u32 = 6;
 const BUDDY_KIND_DISC: u32 = 0x4449_5343;
@@ -103,6 +163,358 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = stack;
     }
     r
+}
+
+// --- BuddyApi_Connect. -------------------------------------------------------------------------
+
+/// `int BuddyApi_Connect(BuddyApiT* api, const char* server, int port, int timeout,
+/// const char* login, const char* resource, StateProc proc, void* data)` (0x3f08e8): disconnect,
+/// fill in the login record and look the server up. `login` is `name:password`, or
+/// `name:$key`, or a key alone. Returns 0.
+pub fn buddy_api_connect(
+    c: &mut Cpu,
+    this: u64,
+    server: u64,
+    port: u64,
+    timeout: u64,
+    [login, resource, callback, callback_arg]: [u64; 4],
+) -> R<u64> {
+    const FRAME: u32 = 0x2a0;
+    const LENT_LOGIN: u32 = 0x100;
+    const MAX_TEXT: usize = 0xff;
+    const RESOURCE_SIZE: u32 = 0x10;
+    const MS_PER_SECOND: u32 = 1000;
+    let api = this as u32;
+    let own = |at: u32| sx(api.wrapping_add(at));
+    let set = |c: &mut Cpu, key, value| {
+        let record = own(BUDDY_LOGIN);
+        call_wide(
+            c,
+            TAG_FIELD_SET_STRING,
+            [record, REQUEST_SIZE.into(), key, value],
+        )
+    };
+    request_frame(c, FRAME, |c, sp| {
+        call_wide(c, BUDDY_API_DISCONNECT, [this])?;
+        c.sw(api.wrapping_add(BUDDY_STATE_ARG), callback_arg);
+        c.sw(api.wrapping_add(BUDDY_STATE_FN), callback);
+        c.sw(api.wrapping_add(BUDDY_PORT), port);
+        c.sb(api.wrapping_add(BUDDY_LOGIN), 0);
+        set(c, KEY_PRODUCT, own(BUDDY_PRODUCT_NAME))?;
+        set(c, KEY_VERSION, own(BUDDY_VERSION))?;
+        set(c, KEY_PRESENCE, own(BUDDY_PRES))?;
+
+        let mut text = guest_text(c, login as u32);
+        if !text.contains(&b':') {
+            c.g[V0][0] = 0;
+            set(c, KEY_USER, resource)?;
+            set(c, KEY_LOGIN_KEY, login)?;
+        } else {
+            text.truncate(MAX_TEXT);
+            // A colon that was cut off leaves the record without a login.
+            if let Some(colon) = text.iter().position(|&byte| byte == b':') {
+                let mut user = text[..colon].to_vec();
+                for _ in &user {
+                    poll(c, COPY_TEXT_HEAD);
+                }
+                let place = guest_text(c, resource as u32);
+                c.g[V0][0] = if user.len() + place.len() <= MAX_TEXT {
+                    user.extend_from_slice(&place);
+                    sx(sp)
+                } else {
+                    place.len() as u64
+                };
+                write_text(c, sp, &user);
+                set(c, KEY_USER, sx(sp))?;
+                let secret = &text[colon + 1..];
+                let (key, secret) = match secret.strip_prefix(b"$") {
+                    Some(login_key) => (KEY_LOGIN_KEY, login_key),
+                    None => (KEY_PASSWORD, secret),
+                };
+                let lent = sp + LENT_LOGIN + (text.len() - secret.len()) as u32;
+                write_text(c, lent, secret);
+                c.g[V0][0] = b'$'.into();
+                set(c, key, sx(lent))?;
+            }
+        }
+
+        // The resource without its leading slash, up to the next one.
+        let name = api.wrapping_add(BUDDY_RESOURCE);
+        tag_field_strnzcpy(c, name, RESOURCE_SIZE, resource as u32);
+        let mut kept = guest_text(c, name);
+        if kept.first() == Some(&b'/') {
+            kept.remove(0);
+            write_text(c, name, &kept);
+        }
+        c.g[V0][0] = match kept.iter().position(|&byte| byte == b'/') {
+            Some(slash) => {
+                let end = name.wrapping_add(slash as u32);
+                c.sb(end, 0);
+                sx(end)
+            }
+            None => 0,
+        };
+        let timeout = (timeout as u32).wrapping_mul(MS_PER_SECOND);
+        let lookup = call_wide(c, SOCKET_LOOKUP, [server, sx(timeout)])?;
+        c.sw(api.wrapping_add(BUDDY_LOOKUP), lookup);
+        call_wide(c, BUDDY_API_SET_STATE, [this, BUDDY_STATE_LOOKUP.into()])?;
+        let aries = c.lw(api.wrapping_add(BUDDY_ARIES));
+        let now = call_wide(c, PROTO_ARIES_TICK, [aries])?;
+        let deadline = (now as u32).wrapping_add(timeout);
+        c.sw(api.wrapping_add(BUDDY_CONNECT_DEADLINE), deadline.into());
+        c.sw(api.wrapping_add(BUDDY_PRESENCE_SHOW), u64::MAX);
+        Ok(0)
+    })
+}
+
+// --- BuddyApi_GetRoster. -----------------------------------------------------------------------
+
+/// `LobbyList* BuddyApi_GetRoster(BuddyApiT* api, RosterProc proc, void* data)` (0x3f0c90): the
+/// roster list. The first call creates it and asks the server for both lists.
+pub fn buddy_api_get_roster(c: &mut Cpu, this: u64, proc_: u64, data: u64) -> R<u64> {
+    const FRAME: u32 = 0x180;
+    const HASH_ENTRIES: u64 = 1000;
+    const HASH_BUCKETS: u64 = 2000;
+    const LIST_ENTRIES: u64 = 100;
+    let api = this as u32;
+    let roster = api.wrapping_add(BUDDY_ROSTER_LIST);
+    let list = c.lw(roster);
+    if list != 0 {
+        return Ok(list);
+    }
+    request_frame(c, FRAME, |c, sp| {
+        c.sw(api.wrapping_add(BUDDY_ROSTER_FN), proc_);
+        c.sw(api.wrapping_add(BUDDY_ROSTER_ARG), data);
+        c.g[V0][0] = 0;
+        let hash = call_wide(c, LOBBY_HASH_CREATE, [HASH_ENTRIES, HASH_BUCKETS])?;
+        c.sw(api.wrapping_add(BUDDY_ROSTER_HASH), hash);
+        let list = call_wide(c, LOBBY_LIST_CREATE, [LIST_ENTRIES, LIST_ENTRIES, 0])?;
+        c.sw(roster, list);
+        for (id, list) in [(1, LIST_BUDDIES), (2, LIST_IGNORED)] {
+            let mut record = TagRecord::new(REQUEST_SIZE);
+            record.set_string(c, KEY_RESOURCE, sx(api.wrapping_add(BUDDY_RESOURCE)))?;
+            record.set_string(c, KEY_LIST, list)?;
+            record.set_string(c, KEY_PRESENCE, YES)?;
+            c.g[V0][0] = record.set_number(c, KEY_ID, id)?;
+            send_record(c, this, sp, b"RGET", &record)?;
+        }
+        let list = c.lw(roster);
+        call_wide(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
+        Ok(c.lw(roster))
+    })
+}
+
+// --- BuddyApi_Add and BuddyApi_Del. ------------------------------------------------------------
+
+/// Whether the server takes `name`: one without a resource, a domain or, unless allowed, a dot.
+/// Leaves `v0` as the original has it when the request is noted.
+fn valid_name(c: &mut Cpu, api: u32, name: &[u8]) -> bool {
+    if name.contains(&b'/') || name.contains(&b'@') {
+        return false;
+    }
+    let accept_dotted = c.lw(api.wrapping_add(BUDDY_ACCEPT_DOTTED));
+    c.g[V0][0] = if accept_dotted != 0 {
+        accept_dotted
+    } else {
+        BAD_NAME
+    };
+    accept_dotted != 0 || !name.contains(&b'.')
+}
+
+/// What a request does to one of this client's lists.
+enum ListChange {
+    Add,
+    Remove,
+}
+
+/// Tell the server that the player `entry` is added to or removed from `list`.
+fn send_list_change(
+    c: &mut Cpu,
+    this: u64,
+    sp: u32,
+    change: ListChange,
+    entry: u64,
+    list: u64,
+) -> R<u64> {
+    let api = this as u32;
+    let mut record = TagRecord::new(REQUEST_SIZE);
+    let resource = sx(api.wrapping_add(BUDDY_RESOURCE));
+    let kind = match change {
+        ListChange::Add => {
+            record.set_string(c, KEY_RESOURCE, resource)?;
+            let id = c.lw(api.wrapping_add(BUDDY_ADD_ID));
+            record.set_number(c, KEY_ID, id)?;
+            b"RADD"
+        }
+        ListChange::Remove => {
+            let id = c.lw(api.wrapping_add(BUDDY_REMOVE_ID));
+            record.set_number(c, KEY_ID, id)?;
+            record.set_string(c, KEY_RESOURCE, resource)?;
+            b"RDEL"
+        }
+    };
+    record.set_string(c, KEY_LIST, list)?;
+    c.g[V0][0] = if list == LIST_BUDDIES {
+        record.set_string(c, KEY_PRESENCE, YES)?;
+        record.set_string(c, KEY_USER, entry)?;
+        let group = sx((entry as u32).wrapping_add(ENTRY_GROUP));
+        record.set_string(c, KEY_GROUP, group)?
+    } else {
+        record.set_string(c, KEY_USER, entry)?
+    };
+    send_record(c, this, sp, kind, &record)
+}
+
+/// Copy a roster entry, delivering events where the original's copy loops do. Leaves the last
+/// words in `v0` as the original does.
+fn copy_entry(c: &mut Cpu, to: u32, from: u32) {
+    const BLOCK: usize = 0x20;
+    let head = if (to | from) & 7 == 0 {
+        COPY_ALIGNED_HEAD
+    } else {
+        COPY_UNALIGNED_HEAD
+    };
+    let blocks = ROSTER_ENTRY_SIZE / BLOCK;
+    for block in 0..=blocks {
+        let start = block * BLOCK;
+        for at in (start..ROSTER_ENTRY_SIZE.min(start + BLOCK)).map(|at| at as u32) {
+            let byte = c.lbu(from.wrapping_add(at));
+            c.sb(to.wrapping_add(at), byte);
+        }
+        if block + 1 < blocks {
+            poll(c, head);
+        }
+    }
+    let tail = from.wrapping_add((blocks * BLOCK) as u32);
+    let tail = std::array::from_fn(|i| c.lbu(tail.wrapping_add(i as u32)) as u8);
+    c.g[V0][0] = u64::from_le_bytes(tail);
+}
+
+/// `int BuddyApi_Add(BuddyApiT* api, RosterEntry* entry, OpProc proc, void* data, int timeout)`
+/// (0x3f0e38): add a player to the roster, or to more of its lists, and tell the server. Returns
+/// 0, or -3 for an entry without a list or with a name the server does not take.
+pub fn buddy_api_add(
+    c: &mut Cpu,
+    this: u64,
+    entry: u64,
+    proc_: u64,
+    data: u64,
+    timeout: u64,
+) -> R<u64> {
+    const FRAME: u32 = 0x160;
+    const OP_ADD: u64 = 0;
+    let api = this as u32;
+    let flags_at = (entry as u32).wrapping_add(ENTRY_FLAGS);
+    if entry == 0 || c.lw(flags_at) == 0 {
+        return Ok(BAD_NAME);
+    }
+    let name = guest_text(c, entry as u32);
+    if name.is_empty() || !valid_name(c, api, &name) {
+        return Ok(BAD_NAME);
+    }
+    request_frame(c, FRAME, |c, sp| {
+        let args = [this, OP_ADD, proc_, data, timeout];
+        call_wide(c, BUDDY_API_SET_PENDING_OP, args)?;
+        if c.lw(api.wrapping_add(BUDDY_ROSTER_LIST)) == 0 {
+            return Ok(0);
+        }
+        let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
+        c.g[V0][0] = 0;
+        let found = call_wide(c, LOBBY_HASH_FIND_STR, [hash, entry])?;
+        let known = if found != 0 {
+            let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+            let known = call_wide(c, LOBBY_LIST_GET_DATA, [list, found])? as u32;
+            let flags = c.lw(flags_at) | c.lw(known.wrapping_add(ENTRY_FLAGS));
+            c.sw(known.wrapping_add(ENTRY_FLAGS), flags);
+            known
+        } else {
+            let new = call_wide(c, LOBBY_MEM_ALLOC, [ROSTER_ENTRY_SIZE as u64])?;
+            copy_entry(c, new as u32, entry as u32);
+            let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+            let node = call_wide(c, LOBBY_LIST_ADD, [list, new])?;
+            let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
+            call_wide(c, LOBBY_HASH_ADD_STR, [hash, new, node])?;
+            new as u32
+        };
+        c.sw(known.wrapping_add(ENTRY_REQUEST_ID), 0);
+
+        for (flag, list) in [(ENTRY_BUDDY, LIST_BUDDIES), (ENTRY_IGNORED, LIST_IGNORED)] {
+            if c.lw(flags_at) & flag != 0 {
+                send_list_change(c, this, sp, ListChange::Add, entry, list)?;
+                let flags = c.lw(known.wrapping_add(ENTRY_FLAGS));
+                c.sw(known.wrapping_add(ENTRY_FLAGS), flags | ENTRY_PENDING);
+                let id = c.lw(api.wrapping_add(BUDDY_TICK));
+                c.sw(known.wrapping_add(ENTRY_REQUEST_ID), id);
+            }
+        }
+        if c.lw(flags_at) & ENTRY_WATCHED != 0 {
+            let mut record = TagRecord::new(REQUEST_SIZE);
+            c.g[V0][0] = record.set_string(c, KEY_USER, entry)?;
+            send_record(c, this, sp, b"PADD", &record)?;
+        }
+        Ok(0)
+    })
+}
+
+/// `int BuddyApi_Del(BuddyApiT* api, RosterEntry* entry, OpProc proc, void* data, int timeout)`
+/// (0x3f11f8): take a player off the lists that `entry` names and tell the server. One that is on
+/// no list any more leaves the roster. Returns 0, -2 without a roster or a match, or -3 for a name
+/// the server does not take.
+pub fn buddy_api_del(
+    c: &mut Cpu,
+    this: u64,
+    entry: u64,
+    proc_: u64,
+    data: u64,
+    timeout: u64,
+) -> R<u64> {
+    const FRAME: u32 = 0x170;
+    const OP_REMOVE: u64 = 1;
+    const ANY_LIST: u64 = ENTRY_BUDDY | ENTRY_IGNORED | ENTRY_TEMPORARY;
+    let api = this as u32;
+    if entry == 0 || c.lw(api.wrapping_add(BUDDY_ROSTER_LIST)) == 0 {
+        return Ok(NO_ENTRY);
+    }
+    let name = guest_text(c, entry as u32);
+    if !valid_name(c, api, &name) {
+        return Ok(BAD_NAME);
+    }
+    request_frame(c, FRAME, |c, sp| {
+        let args = [this, OP_REMOVE, proc_, data, timeout];
+        call_wide(c, BUDDY_API_SET_PENDING_OP, args)?;
+        let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
+        let node = call_wide(c, LOBBY_HASH_FIND_STR, [hash, entry])?;
+        if node == 0 {
+            return Ok(NO_ENTRY);
+        }
+        let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+        c.g[V0][0] = NO_ENTRY;
+        let known = call_wide(c, LOBBY_LIST_GET_DATA, [list, node])? as u32;
+        let flags = c.lw(known.wrapping_add(ENTRY_FLAGS));
+        let removed = flags & c.lw((entry as u32).wrapping_add(ENTRY_FLAGS));
+        c.sw(known.wrapping_add(ENTRY_FLAGS), flags ^ removed);
+
+        for (flag, list) in [(ENTRY_BUDDY, LIST_BUDDIES), (ENTRY_IGNORED, LIST_IGNORED)] {
+            if removed & flag != 0 {
+                send_list_change(c, this, sp, ListChange::Remove, entry, list)?;
+            }
+        }
+        if removed & ENTRY_WATCHED != 0 {
+            let mut record = TagRecord::new(REQUEST_SIZE);
+            record.set_string(c, KEY_RESOURCE, sx(api.wrapping_add(BUDDY_RESOURCE)))?;
+            c.g[V0][0] = record.set_string(c, KEY_USER, entry)?;
+            send_record(c, this, sp, b"PDEL", &record)?;
+        }
+        if c.lw(known.wrapping_add(ENTRY_FLAGS)) & ANY_LIST == 0 {
+            let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
+            c.g[V0][0] = ANY_LIST;
+            call_wide(c, LOBBY_HASH_DEL_STR, [hash, entry])?;
+            let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+            let freed = call_wide(c, LOBBY_LIST_REMOVE, [list, node])?;
+            call_wide(c, LOBBY_MEM_FREE, [freed])?;
+        }
+        Ok(0)
+    })
 }
 
 // --- BuddyApi_Disconnect. ----------------------------------------------------------------------
@@ -194,6 +606,42 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_buddy_api_connect(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [this, server, port, timeout] = std::array::from_fn(|i| arg64(c, i));
+    let rest = std::array::from_fn(|i| arg64(c, 4 + i));
+    let r = buddy_api_connect(c, this, server, port, timeout, rest);
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_api_get_roster(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_api_get_roster(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_api_add(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [this, entry, proc_, data, timeout] = std::array::from_fn(|i| arg64(c, i));
+    let r = buddy_api_add(c, this, entry, proc_, data, timeout);
+    done_u64(c, ra, r);
+}
+
+fn a_buddy_api_del(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [this, entry, proc_, data, timeout] = std::array::from_fn(|i| arg64(c, i));
+    let r = buddy_api_del(c, this, entry, proc_, data, timeout);
+    done_u64(c, ra, r);
+}
+
 fn a_buddy_api_disconnect(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = buddy_api_disconnect(c, arg(c, 0));
@@ -216,6 +664,10 @@ fn a_buddy_api_flush_roster(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003f_08e8, a_buddy_api_connect, "BuddyApi_Connect"),
+    (0x003f_0c90, a_buddy_api_get_roster, "BuddyApi_GetRoster"),
+    (0x003f_0e38, a_buddy_api_add, "BuddyApi_Add"),
+    (0x003f_11f8, a_buddy_api_del, "BuddyApi_Del"),
     (0x003f_0b50, a_buddy_api_disconnect, "BuddyApi_Disconnect"),
     (
         0x003f_0be0,
@@ -437,5 +889,303 @@ mod tests {
             200,
             &setup_flush_roster,
         );
+    }
+}
+
+// The functions that keep records of their own.
+#[cfg(all(test, feature = "ee-reference"))]
+mod record_tests {
+    use super::*;
+    use crate::buddy_fakes::*;
+    use crate::difftest::Rng;
+    use crate::ssx3_ee::s14;
+
+    const API: u32 = OBJECT;
+    const NEW: u32 = OBJECT + 0x800;
+    const KNOWN: u32 = OBJECT + 0x900;
+    const ENTRY: u32 = OTHER;
+    const SEND: u32 = 0x003f_00d8;
+
+    fn row(entry: u32, old: GuestFn, seeds: u32, fixture: Fixture, exits: Exits) -> Row {
+        Row {
+            entry,
+            old,
+            table: TYPED,
+            seeds,
+            fixture,
+            exits,
+        }
+    }
+
+    // --- Connect. ---
+
+    const LOGINS: &[&[u8]] = &[
+        b"rider:secret",
+        b"rider:$1234",
+        b"key-only",
+        b":",
+        b"rider:",
+        b"rider:$",
+        b"a:b:c",
+        b"",
+    ];
+    const RESOURCES: &[&[u8]] = &[
+        b"/PS2/ssx3",
+        b"/",
+        b"",
+        b"plain",
+        b"plain/more",
+        b"//x",
+        b"/abcdefghijklmnop/q",
+        b"abcdefghijklmno/q",
+    ];
+
+    fn connect(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        let shapes = LOGINS.len() * RESOURCES.len();
+        let (login, resource) = match (seed as usize).checked_sub(shapes) {
+            None => {
+                let seed = seed as usize;
+                let resource = RESOURCES[seed / LOGINS.len()];
+                (LOGINS[seed % LOGINS.len()].to_vec(), resource.to_vec())
+            }
+            // The name and the resource fit in the original's buffer together, or they do not.
+            Some(n @ 0..=3) => (b"rider:x".to_vec(), letters(0xf9 + n)),
+            // The colon is the last character that is kept, or it is cut off.
+            Some(n @ 4..=7) => {
+                let name = letters(0xfd + n - 4);
+                let login = [&name[..], b":secret"].concat();
+                (login, b"/r".to_vec())
+            }
+            Some(_) => {
+                let login = [b"rider:", &letters(0x100)[..]].concat();
+                (login, b"/r".to_vec())
+            }
+        };
+        let server = text(c, 0, b"buddy.example.test");
+        let login = text(c, 1, &login);
+        let resource = text(c, 2, &resource);
+        for at in [BUDDY_PRODUCT_NAME, BUDDY_VERSION, BUDDY_PRES] {
+            put_text(c, API + at, &letters(at as usize % 13));
+        }
+        let timeout = pick(r, &[30, 0, 0xffff_ffff, 0x1_0000_0005]);
+        let words = [
+            pointer(r, API),
+            pointer(r, server),
+            rand64(r),
+            timeout,
+            sx(login),
+            sx(resource),
+            rand64(r),
+            rand64(r),
+        ];
+        args(c, &words);
+    }
+
+    const SET: u32 = TAG_FIELD_SET_STRING;
+
+    #[test]
+    fn buddy_api_connect_boundary() {
+        check(row(
+            0x003f_08e8,
+            s14::f_003f08e8__generated,
+            (LOGINS.len() * RESOURCES.len()) as u32 + 9,
+            connect,
+            &[
+                (
+                    &[
+                        BUDDY_API_DISCONNECT,
+                        SET,
+                        SET,
+                        SET,
+                        SET,
+                        SET,
+                        SOCKET_LOOKUP,
+                        BUDDY_API_SET_STATE,
+                        PROTO_ARIES_TICK,
+                    ],
+                    Some(0),
+                ),
+                // The colon was cut off.
+                (
+                    &[
+                        BUDDY_API_DISCONNECT,
+                        SET,
+                        SET,
+                        SET,
+                        SOCKET_LOOKUP,
+                        BUDDY_API_SET_STATE,
+                        PROTO_ARIES_TICK,
+                    ],
+                    Some(0),
+                ),
+            ],
+        ));
+    }
+
+    // --- GetRoster. ---
+
+    fn get_roster(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        let list = if seed % 4 == 0 { r.next_u32() | 1 } else { 0 };
+        c.bus.write32(API + BUDDY_ROSTER_LIST, list);
+        put_text(c, API + BUDDY_RESOURCE, &letters(seed as usize % 16));
+        let words = [pointer(r, API), rand64(r), rand64(r)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn buddy_api_get_roster_boundary() {
+        check(row(
+            0x003f_0c90,
+            s14::f_003f0c90__generated,
+            16,
+            get_roster,
+            &[
+                (&[], None),
+                (
+                    &[
+                        LOBBY_HASH_CREATE,
+                        LOBBY_LIST_CREATE,
+                        SEND,
+                        SEND,
+                        LOBBY_LIST_MARK_DIRTY,
+                    ],
+                    None,
+                ),
+            ],
+        ));
+    }
+
+    // --- Add and Del. ---
+
+    const NAMES: &[&[u8]] = &[
+        b"rider",
+        b"MiXed & \"odd\" %",
+        b"a.b",
+        b"a/b",
+        b"a@b",
+        b"",
+        b"a.b/c",
+    ];
+    const LISTS: &[u64] = &[
+        ENTRY_BUDDY,
+        ENTRY_IGNORED,
+        ENTRY_BUDDY | ENTRY_IGNORED,
+        ENTRY_WATCHED | ENTRY_TEMPORARY,
+        ENTRY_BUDDY | ENTRY_IGNORED | ENTRY_WATCHED,
+        1,
+        0,
+    ];
+
+    /// Every list with each name shape: `LISTS` in the low digit. Then what only the roster's
+    /// state decides.
+    fn roster(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let names = LISTS.len();
+        let name = NAMES[(seed as usize / names) % NAMES.len()];
+        let turn = seed as usize / names / NAMES.len();
+        // The original copies whole or unaligned doublewords.
+        let entry = ENTRY + 4 * (turn as u32 & 1);
+        put_text(c, entry, name);
+        put_text(c, entry + ENTRY_GROUP, &letters(seed as usize % 0x1f));
+        let flags = LISTS[seed as usize % names] as u32;
+        c.bus.write32(entry + ENTRY_FLAGS, flags);
+        c.bus
+            .write32(API + BUDDY_ACCEPT_DOTTED, [1, 0, 0x8000_0000][turn % 3]);
+        put_text(c, API + BUDDY_RESOURCE, b"cso/ssx3");
+        for at in [BUDDY_ADD_ID, BUDDY_REMOVE_ID] {
+            let id = pick(r, &[0, 7, 123_456, u32::MAX]);
+            c.bus.write32(API + at, id);
+        }
+        match turn {
+            1 => c.bus.write32(API + BUDDY_ROSTER_LIST, 0x0123_0000),
+            2 => c.bus.write32(API + BUDDY_ROSTER_LIST, 0),
+            _ => {}
+        }
+        // What the roster had: nothing, the same lists, others, or more.
+        let known = [flags, 0, !0, flags | 0x0100_4000, flags | 1][(seed / 3 % 5) as usize];
+        c.bus.write32(KNOWN + ENTRY_FLAGS, known);
+        s.always(
+            LOBBY_HASH_FIND_STR,
+            if seed % 5 < 2 { 0 } else { sx(0x1234_5670) },
+        );
+        s.always(LOBBY_LIST_GET_DATA, sx(KNOWN));
+        s.always(LOBBY_MEM_ALLOC, sx(NEW + 4 * (seed & 1)));
+        if turn == 3 {
+            // The server's answer to the first packet changes the lists.
+            s.effect(SEND, move |c, n| {
+                let word = c.bus.read32(entry + ENTRY_FLAGS);
+                c.bus.write32(entry + ENTRY_FLAGS, word ^ 0x80_0200 << n);
+                c.bus.write32(KNOWN + ENTRY_FLAGS, word);
+            });
+        }
+        let null = seed as usize == 4 * names * NAMES.len();
+        // A null entry is not read, though a good one is there.
+        put_text(c, 0, b"rider");
+        c.bus.write32(ENTRY_FLAGS, ENTRY_BUDDY as u32);
+        let words = [
+            pointer(r, API),
+            if null { 0 } else { sx(entry) },
+            rand64(r),
+            rand64(r),
+            rand64(r),
+        ];
+        args(c, &words);
+    }
+
+    const ROSTER_SEEDS: u32 = (4 * LISTS.len() * NAMES.len()) as u32 + 1;
+    const NOTE: u32 = BUDDY_API_SET_PENDING_OP;
+    const FIND: u32 = LOBBY_HASH_FIND_STR;
+    const DATA: u32 = LOBBY_LIST_GET_DATA;
+
+    #[test]
+    fn buddy_api_add_boundary() {
+        const ALLOC: u32 = LOBBY_MEM_ALLOC;
+        const LIST: u32 = LOBBY_LIST_ADD;
+        const HASH: u32 = LOBBY_HASH_ADD_STR;
+        check(row(
+            0x003f_0e38,
+            s14::f_003f0e38__generated,
+            ROSTER_SEEDS,
+            roster,
+            &[
+                (&[], Some(BAD_NAME)),
+                (&[NOTE], Some(0)),
+                (&[NOTE, FIND, ALLOC, LIST, HASH], Some(0)),
+                (&[NOTE, FIND, ALLOC, LIST, HASH, SEND, SEND, SEND], Some(0)),
+                (&[NOTE, FIND, DATA], Some(0)),
+                (&[NOTE, FIND, DATA, SEND], Some(0)),
+                (&[NOTE, FIND, DATA, SEND, SEND], Some(0)),
+                (&[NOTE, FIND, DATA, SEND, SEND, SEND], Some(0)),
+            ],
+        ));
+    }
+
+    #[test]
+    fn buddy_api_del_boundary() {
+        check(row(
+            0x003f_11f8,
+            s14::f_003f11f8__generated,
+            ROSTER_SEEDS,
+            roster,
+            &[
+                (&[], Some(NO_ENTRY)),
+                (&[], Some(BAD_NAME)),
+                (&[NOTE, FIND], Some(NO_ENTRY)),
+                (&[NOTE, FIND, DATA], Some(0)),
+                (&[NOTE, FIND, DATA, SEND], Some(0)),
+                (&[NOTE, FIND, DATA, SEND, SEND, SEND], Some(0)),
+                (
+                    &[
+                        NOTE,
+                        FIND,
+                        DATA,
+                        SEND,
+                        LOBBY_HASH_DEL_STR,
+                        LOBBY_LIST_REMOVE,
+                        LOBBY_MEM_FREE,
+                    ],
+                    Some(0),
+                ),
+            ],
+        ));
     }
 }

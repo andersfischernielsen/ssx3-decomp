@@ -19,26 +19,23 @@
 //! `BuddyMan_ChangeRosterEntry` call; the callee writes that record, but neither typed nor old
 //! code ever reads it back or passes it on.
 //!
-//! Held under Rule 4 (the old body stays): `BuddyMan_Connect` (0x00261248). Its old frame holds
-//! two 16-byte legacy `cBXString` objects at `sp+0` and `sp+0x10`, initialised with the global
-//! empty-string word `gp+0xda0` and then written through the legacy `cBXString_assign_cstr`
-//! (0x3184e8) and `cBXString_AppendCStr` (0x318910) calls; the typed body reads their first
-//! words back (`lw sp`, `lw sp+0x10`) and passes them across calls to legacy
-//! `BuddyApi_Connect` (0x3f08e8) as `t0`/`t1`, and the objects are finally destroyed by legacy
-//! `cBXString_dtor` (0x318260). The typed body and boundary test are kept here for the record,
-//! but the entry is not in `TYPED` and its adapter is test-only.
+//! `BuddyMan_Connect` keeps its two login texts as Rust values and lends them to
+//! `BuddyApi_Connect`. The original built them as strings on the game's heap.
 //!
-//! Floats: `BuddyMan_Connect` stores the constant `30.0f` (`0x41f00000`) into `miTimeout`
-//! directly from the old constant word (no PS2 float arithmetic). Not reproduced on purpose:
+//! Floats: `BuddyMan_Connect` stores the constant `30.0f` (`0x41f00000`) into `miTimeout` and
+//! leaves it in `f0`, as the original does (no PS2 float arithmetic). Not reproduced on purpose:
 //! cycle charges, guest stack frames/register saves (apart from the accepted scratch frame
-//! above and the held `cBXString` frame), event back-edge delivery in the 60 Hz boundary
+//! above), event back-edge delivery in the 60 Hz boundary
 //! fixtures (the check is kept in the typed loop), the dead stack store after each list splice,
 //! and the stale argument registers for callees that take no such argument. Kernel services:
 //! none.
 
 use crate::abi::{arg, arg64};
+use crate::buddyapi::guest_text;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::back_edge_unwinds;
+use crate::tags::write_text;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -65,18 +62,14 @@ const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
 const BUDDY_MAN_CREATE_API: u32 = 0x0026_14e8;
 const LOBBY_MAN_GET_LANGUAGE: u32 = 0x0025_9198;
 const BUDDY_API_CONFIG: u32 = 0x003f_0818;
-const STRCMPY: u32 = 0x0041_66f4;
 const CBX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
-const CBX_STRING_APPEND_CSTR: u32 = 0x0031_8910;
 const BUDDY_API_CONNECT: u32 = 0x003f_08e8;
-const CBX_STRING_DTOR: u32 = 0x0031_8260;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
 const GP_SSX_APP: i32 = -0x848;
 const GP_LOBBY_MAN: i32 = -0xc8;
 const GP_BUDDY_MAN: i32 = 0x238;
-const GP_EMPTY_STRING: i32 = 0xda0;
 const RANKED_FLAG: u32 = 0x0053_4b34;
 
 /// `LobbyMan`: the outbound message list head (`+0xf0`).
@@ -95,6 +88,7 @@ const BUDDY_DISCONNECTED: u32 = 0xdc;
 const BUDDY_LOGGED_IN: u32 = 0xe0;
 const BUDDY_ROSTER_DONE: u32 = 0xe8;
 const BUDDY_RESOURCE: u32 = 0xec;
+const BUDDY_SERVER: u32 = 0x0;
 const BUDDY_PORT: u32 = 0x40;
 const BUDDY_USER: u32 = 0x44;
 const BUDDY_PASSWORD: u32 = 0x64;
@@ -141,19 +135,6 @@ fn call_full(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// and left lowered when it unwinds, as the old prologue/epilogue pair did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Splice a 12-byte event node in front of `head`: `node[0] = head`, `node[4] = head[4]`,
@@ -490,86 +471,85 @@ pub fn buddy_man_on_roster_remove_reply(c: &mut Cpu) -> R<u64> {
     post_roster_reply_event(c, 0x10b)
 }
 
-// --- BuddyMan_Connect (0x00261248, held under Rule 4). ---------------------------------------
+// --- BuddyMan_Connect (0x00261248). ------------------------------------------------------------
 
-/// `void BuddyMan_Connect(BuddyMan* self, char* name, int port, char* user, char* password,
-/// char* resource)` (0x261248): create and configure the buddy API when absent, copy the
-/// server/user/password strings into the object, store the port, clear the error/disconnected/
-/// logged-in words, set the 30-second timeout and state 1, build the two stack `cBXString`
-/// login strings, register with `BuddyApi_Connect` and destroy the strings.
+/// `void BuddyMan_Connect(BuddyMan* self, const char* server, int port, const char* user,
+/// const char* password, const char* resource)` (0x261248): keep the address and the login for a
+/// reconnect, creating the buddy API if there is none, and connect to the buddy server.
 ///
-/// Held under Rule 4: the two `cBXString` objects at the old frame's `sp+0` and `sp+0x10` are
-/// written by legacy `cBXString_assign_cstr`/`AppendCStr` and their first words are read back
-/// and passed across calls to legacy `BuddyApi_Connect` and `cBXString_dtor`.
+/// The original copied the three texts without a limit, a long user name over the password and a
+/// long password over the fields after it. This cuts the kept copies; the login itself uses the
+/// texts whole.
 pub fn buddy_man_connect(
     c: &mut Cpu,
-    self_full: u64,
-    name_full: u64,
-    port_full: u64,
-    user_full: u64,
-    password_full: u64,
-    resource_full: u64,
-) -> R<()> {
-    let self_ = self_full as u32;
-    with_stack(c, 0x90, |c, base| -> R<()> {
-        if c.lw(self_.wrapping_add(BUDDY_API)) == 0 {
-            call_full(c, BUDDY_MAN_CREATE_API, &[self_full, resource_full])?;
-            let lang = call_full(c, LOBBY_MAN_GET_LANGUAGE, &[])?;
-            let api = c.lw(self_.wrapping_add(BUDDY_API));
-            call_full(
+    this: u64,
+    server: u64,
+    port: u64,
+    [user, password, resource]: [u64; 3],
+) -> R<u64> {
+    const FRAME: u32 = 0x90;
+    const RESOURCE_TEXT: u32 = 0x10;
+    const PRODUCT_ID: u32 = u32::from_be_bytes(*b"ssx3");
+    const MAX_SERVER: usize = 0x3f;
+    const MAX_USER: usize = 0x1f;
+    const MAX_PASSWORD: usize = 0x3f;
+    let man = this as u32;
+    request_frame(c, FRAME, |c, sp| {
+        if c.lw(man.wrapping_add(BUDDY_API)) == 0 {
+            c.g[V0][0] = 0;
+            call_wide(c, BUDDY_MAN_CREATE_API, [this, resource])?;
+            let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
+            let api = c.lw(man.wrapping_add(BUDDY_API));
+            call_wide(
                 c,
                 BUDDY_API_CONFIG,
-                &[api, resource_full, 0x7373_7833, lang, 0],
+                [api, resource, PRODUCT_ID.into(), language, 0],
             )?;
         }
-        call_full(c, STRCMPY, &[self_full, name_full])?;
-        c.sw(self_.wrapping_add(BUDDY_PORT), port_full);
-        call_full(c, STRCMPY, &[sx(self_.wrapping_add(BUDDY_USER)), user_full])?;
-        call_full(
-            c,
-            STRCMPY,
-            &[sx(self_.wrapping_add(BUDDY_PASSWORD)), password_full],
-        )?;
-        let empty = c.lw(gp(c, GP_EMPTY_STRING));
-        c.sw(self_.wrapping_add(BUDDY_ERROR), 0);
-        c.sw(self_.wrapping_add(BUDDY_DISCONNECTED), 0);
-        c.sw(self_.wrapping_add(BUDDY_LOGGED_IN), 0);
-        c.sw(base, empty);
-        c.sw(self_.wrapping_add(BUDDY_TIMEOUT), TIMEOUT_30 as u64);
-        c.sw(self_.wrapping_add(BUDDY_STATE), 1);
-        call_full(c, CBX_STRING_ASSIGN_CSTR, &[sx(base), user_full])?;
-        call_full(c, CBX_STRING_APPEND_CSTR, &[sx(base), 0x004a_3330])?;
-        call_full(c, CBX_STRING_APPEND_CSTR, &[sx(base), password_full])?;
-        let empty = c.lw(gp(c, GP_EMPTY_STRING));
-        let obj2 = base.wrapping_add(0x10);
-        c.sw(obj2, empty);
-        call_full(c, CBX_STRING_ASSIGN_CSTR, &[sx(obj2), 0x004a_3338])?;
-        call_full(c, CBX_STRING_APPEND_CSTR, &[sx(obj2), resource_full])?;
-        call_full(
-            c,
-            CBX_STRING_ASSIGN_CSTR,
-            &[sx(self_.wrapping_add(BUDDY_RESOURCE)), resource_full],
-        )?;
-        let login = c.lw(base.wrapping_add(0x10));
-        let api = c.lw(self_.wrapping_add(BUDDY_API));
-        let login0 = c.lw(base);
-        call_full(
+        // On a reconnect the texts are the kept copies themselves.
+        let [user, password] = [user, password].map(|text| guest_text(c, text as u32));
+        for (at, text, max) in [
+            (BUDDY_SERVER, &guest_text(c, server as u32), MAX_SERVER),
+            (BUDDY_USER, &user, MAX_USER),
+            (BUDDY_PASSWORD, &password, MAX_PASSWORD),
+        ] {
+            write_text(c, man.wrapping_add(at), &text[..text.len().min(max)]);
+        }
+        c.sw(man.wrapping_add(BUDDY_PORT), port);
+        c.sw(man.wrapping_add(BUDDY_ERROR), 0);
+        c.sw(man.wrapping_add(BUDDY_DISCONNECTED), 0);
+        c.sw(man.wrapping_add(BUDDY_LOGGED_IN), 0);
+        c.f[0] = TIMEOUT_30;
+        c.sw(man.wrapping_add(BUDDY_TIMEOUT), TIMEOUT_30.into());
+        c.sw(man.wrapping_add(BUDDY_STATE), 1);
+        let login = [user.as_slice(), b":", &password].concat();
+        let place = [b"/cso/", guest_text(c, resource as u32).as_slice()].concat();
+
+        c.g[V0][0] = sx(sp.wrapping_add(RESOURCE_TEXT));
+        let kept = sx(man.wrapping_add(BUDDY_RESOURCE));
+        call_wide(c, CBX_STRING_ASSIGN_CSTR, [kept, resource])?;
+        let api = c.lw(man.wrapping_add(BUDDY_API));
+        // The texts were on the heap, so they need room below the old frame.
+        let lent_login = sp.wrapping_sub(login.len() as u32 + 1);
+        let lent_place = lent_login.wrapping_sub(place.len() as u32 + 1);
+        write_text(c, lent_login, &login);
+        write_text(c, lent_place, &place);
+        c.g[SP][0] = sx(lent_place & !0xf);
+        call_wide(
             c,
             BUDDY_API_CONNECT,
-            &[
+            [
                 api,
-                name_full,
-                port_full,
+                server,
+                port,
                 CONNECT_TIMEOUT,
-                login0,
-                login,
+                sx(lent_login),
+                sx(lent_place),
                 CONNECT_THUNK,
-                self_full,
+                this,
             ],
         )?;
-        call_full(c, CBX_STRING_DTOR, &[sx(obj2), 2])?;
-        call_full(c, CBX_STRING_DTOR, &[sx(base), 2])?;
-        Ok(())
+        Ok(0)
     })
 }
 
@@ -625,30 +605,17 @@ fn a_buddy_man_on_roster_remove_reply(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `BuddyMan_Connect` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_buddy_man_connect(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = buddy_man_connect(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    let [this, server, port] = std::array::from_fn(|i| arg64(c, i));
+    let texts = std::array::from_fn(|i| arg64(c, 3 + i));
+    let r = buddy_man_connect(c, this, server, port, texts);
+    done_u64(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `BuddyMan_Connect` (0x00261248) is held out under Rule 4 (the legacy `cBXString` objects in
-/// the private guest frame; see the module header); its old body stays installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0026_1248, a_buddy_man_connect, "BuddyMan_Connect"),
     (
         0x0026_0c68,
         a_lobby_man_on_rank_reply,
@@ -708,8 +675,6 @@ mod tests {
     const CFG_DISC_CNT: u32 = 0x18;
     const CFG_CHANGE_CNT: u32 = 0x1c;
     const CFG_ADDSEND_CNT: u32 = 0x20;
-    const CFG_ASSIGN_CNT: u32 = 0x24;
-    const CFG_APPEND_CNT: u32 = 0x28;
     const CFG_COUNT: u32 = 0x30; // u64 getMessageCount answer
     const CFG_CREATE_MGR: u32 = 0x38; // u32 written to gp+0x238 by Create
     const CFG_CONN_SCRIPT: u32 = 0x40; // 8 x u64 IsConnected answers
@@ -719,15 +684,8 @@ mod tests {
     const CFG_DISC_WRITE: u32 = 0xc8;
     const CFG_DISC_MGR: u32 = 0xcc;
     const CFG_ROSTER: u32 = 0xd0; // u64
-    const CFG_LANG: u32 = 0xd8; // u64
-    const CFG_CREATEAPI_API: u32 = 0xe0;
-    const CFG_CREATEAPI_RET: u32 = 0xe8; // u64
     const CFG_PRESENCE_RET: u32 = 0xf0; // u64
     const CFG_SORT_RET: u32 = 0xf8; // u64
-    const CFG_CONFIG_RET: u32 = 0x100; // u64
-    const CFG_CONNECT_RET: u32 = 0x108; // u64
-    const CFG_DTOR_RET: u32 = 0x110; // u64
-    const CFG_ASSIGN_RET: u32 = 0x118; // u64
     const CFG_RECONN_RET: u32 = 0x120; // u64
     const CFG_DISC_RET: u32 = 0x128; // u64
     const CFG_CHANGE_RET: u32 = 0x130; // u64
@@ -745,10 +703,6 @@ mod tests {
     const MGR: u32 = DATA + 0x20600;
     const MESSAGES: u32 = DATA + 0x20700;
     const HEAP: u32 = DATA + 0x22000;
-    const STR_NAME: u32 = DATA + 0x23000;
-    const STR_USER: u32 = DATA + 0x23100;
-    const STR_PASS: u32 = DATA + 0x23200;
-    const STR_RES: u32 = DATA + 0x23300;
 
     fn gpo(off: i32) -> u32 {
         GAME_GP.wrapping_add(off as u32)
@@ -782,13 +736,6 @@ mod tests {
     fn answer_cfg(c: &mut Cpu, off: u32) {
         let v = cfg64(c, off);
         answer64(c, v);
-    }
-
-    fn write_cstr(c: &mut Cpu, at: u32, bytes: &[u8]) {
-        for (i, b) in bytes.iter().enumerate() {
-            c.bus.write8(at.wrapping_add(i as u32), *b);
-        }
-        c.bus.write8(at.wrapping_add(bytes.len() as u32), 0);
     }
 
     fn full_lane(low: u32, seed: u32, r: &mut Rng) -> u64 {
@@ -902,58 +849,6 @@ mod tests {
             c.bus.write64(JOURNAL + 8, c.g[T1][0]);
             answer_cfg(c, CFG_PRESENCE_RET);
         };
-        fake_create_api s06 OVERRIDE_002614E8 f_002614e8__generated |c| {
-            let self_ = c.g[A0][0] as u32;
-            let api = cfg32(c, CFG_CREATEAPI_API);
-            c.bus.write32(self_.wrapping_add(BUDDY_API), api);
-            answer_cfg(c, CFG_CREATEAPI_RET);
-        };
-        fake_get_language s06 OVERRIDE_00259198 f_00259198__generated |c| {
-            answer_cfg(c, CFG_LANG);
-        };
-        fake_config s14 OVERRIDE_003F0818 f_003f0818__generated |c| {
-            c.bus.write64(JOURNAL + 0x40, c.g[A3][0]);
-            c.bus.write64(JOURNAL + 0x48, c.g[T0][0]);
-            answer_cfg(c, CFG_CONFIG_RET);
-        };
-        fake_strcpy s15 OVERRIDE_004166F4 f_004166f4__generated |c| {
-            let dst = c.g[A0][0] as u32;
-            let src = c.g[A1][0] as u32;
-            for i in 0..0x40u32 {
-                let b = c.bus.read8(src.wrapping_add(i));
-                c.bus.write8(dst.wrapping_add(i), b);
-                if b == 0 {
-                    break;
-                }
-            }
-            answer64(c, dst as u64);
-        };
-        fake_assign_cstr s10 OVERRIDE_003184E8 f_003184e8__generated |c| {
-            let n = cfg32(c, CFG_ASSIGN_CNT);
-            put32(c, CFG + CFG_ASSIGN_CNT, n.wrapping_add(1));
-            let obj = c.g[A0][0] as u32;
-            let w = 0x9000_0000u32.wrapping_add(n.wrapping_mul(0x100));
-            c.bus.write32(obj, w);
-            answer_cfg(c, CFG_ASSIGN_RET);
-        };
-        fake_append_cstr s10 OVERRIDE_00318910 f_00318910__generated |c| {
-            let n = cfg32(c, CFG_APPEND_CNT);
-            put32(c, CFG + CFG_APPEND_CNT, n.wrapping_add(1));
-            let obj = c.g[A0][0] as u32;
-            let w = 0x8000_0000u32.wrapping_add(n.wrapping_mul(0x200));
-            c.bus.write32(obj, w);
-            answer_cfg(c, CFG_ASSIGN_RET);
-        };
-        fake_connect_api s14 OVERRIDE_003F08E8 f_003f08e8__generated |c| {
-            c.bus.write64(JOURNAL + 0x10, c.g[T0][0]);
-            c.bus.write64(JOURNAL + 0x18, c.g[T1][0]);
-            c.bus.write64(JOURNAL + 0x20, c.g[T2][0]);
-            c.bus.write64(JOURNAL + 0x28, c.g[T3][0]);
-            answer_cfg(c, CFG_CONNECT_RET);
-        };
-        fake_cbx_dtor s10 OVERRIDE_00318260 f_00318260__generated |c| {
-            answer_cfg(c, CFG_DTOR_RET);
-        };
     }
 
     macro_rules! wrapped {
@@ -993,7 +888,6 @@ mod tests {
         put32(c, gpo(GP_SSX_APP), SSXAPP);
         put32(c, SSXAPP + 0x78, 0x8000_1234);
         put32(c, RANKED_FLAG, 0);
-        put32(c, gpo(GP_EMPTY_STRING), 0x1234_5678);
         for i in 0..4u32 {
             put32(c, MESSAGES + 0x20 * i, DATA + 0x21000 + 0x10 * i);
         }
@@ -1280,60 +1174,108 @@ mod tests {
             arm(c);
         });
     }
+}
 
-    // --- BuddyMan_Connect (held under Rule 4). --------------------------------------------
-    // Branches: mpBuddyApi already present (no CreateApi/GetLanguage/Config) and empty (calls
-    // CreateApi with whole self/resource, GetLanguage whose whole noncanonical answer is
-    // forwarded into Config A3, Config with `ssx3` and t0 0); three strcpy calls with whole
-    // name/user/password lanes and computed destination addresses; the two stack cBXString
-    // objects initialised with gp+0xda0 and mutated by assign/append fakes, then their first
-    // words read back into t0/t1 of BuddyApi_Connect and journaled; dtor calls; final v0 is the
-    // last callee's answer. Held under Rule 4: the stack cBXString objects are legacy-written
-    // and passed across calls.
+#[cfg(all(test, feature = "ee-reference"))]
+mod connect_tests {
+    use super::*;
+    use crate::buddy_fakes::*;
+    use crate::difftest::Rng;
+    use crate::ssx3_ee::s06;
 
-    wrapped!(old_connect, ssx3_ee::s06::f_00261248__generated);
-    wrapped!(new_connect, a_buddy_man_connect);
+    const MAN: u32 = OBJECT;
+    /// The longest server, user name and password that the original has room for.
+    const LONGEST: [usize; 3] = [0x3f, 0x1f, 0x3f];
+
+    fn connect(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        c.bus
+            .write32(MAN + BUDDY_API, if seed & 1 == 0 { 0 } else { 0x8123_0000 });
+        s.effect(BUDDY_MAN_CREATE_API, |c, _| {
+            c.bus.write32(MAN + BUDDY_API, 0x7654_3210)
+        });
+        // Its own frame must not reach the texts, nor they the frame above.
+        s.effect(BUDDY_API_CONNECT, |c, _| {
+            const ABOVE: u32 = crate::difftest::SP - 0x90;
+            let sp = c.g[SP][0] as u32;
+            assert_eq!(sp % 0x10, 0, "sp");
+            for at in [T0, T1].map(|r| c.g[r][0] as u32) {
+                let end = at + guest_text(c, at).len() as u32 + 1;
+                assert!(end <= sp - 0x1000 || sp <= at && end <= ABOVE, "{at:#x}");
+            }
+        });
+        let lengths = match seed / 2 {
+            0 => [18, 5, 6],
+            1 => [0; 3],
+            2 | 3 => LONGEST,
+            n => LONGEST.map(|length| length + 1 + 0x30 * (n as usize - 4)),
+        };
+        let mut texts = [0; 3];
+        for (i, length) in lengths.into_iter().enumerate() {
+            texts[i] = text(c, i as u32, &letters(length));
+        }
+        if seed / 2 == 3 {
+            // A reconnect with the kept copies.
+            let kept = [BUDDY_SERVER, BUDDY_USER, BUDDY_PASSWORD].map(|at| MAN + at);
+            for (at, length) in kept.into_iter().zip(lengths) {
+                put_text(c, at, &letters(length));
+            }
+            texts = kept;
+        }
+        let resource = text(c, 3, &letters(7 * (seed as usize % 4)));
+        let [server, user, password] = texts.map(|at| pointer(r, at));
+        let words = [
+            pointer(r, MAN),
+            server,
+            rand64(r),
+            user,
+            password,
+            pointer(r, resource),
+        ];
+        args(c, &words);
+    }
+
+    const CONNECT: Row = Row {
+        entry: 0x0026_1248,
+        old: s06::f_00261248__generated,
+        table: TYPED,
+        seeds: 8,
+        fixture: connect,
+        exits: &[
+            (
+                &[
+                    BUDDY_MAN_CREATE_API,
+                    LOBBY_MAN_GET_LANGUAGE,
+                    BUDDY_API_CONFIG,
+                    CBX_STRING_ASSIGN_CSTR,
+                    BUDDY_API_CONNECT,
+                ],
+                Some(0),
+            ),
+            (&[CBX_STRING_ASSIGN_CSTR, BUDDY_API_CONNECT], Some(0)),
+        ],
+    };
 
     #[test]
     fn buddy_man_connect_boundary() {
-        fakes::boundary(old_connect, new_connect, 64, &|c, seed| {
-            let mut r = base(c, seed, 0x0026_1248);
-            write_cstr(c, STR_NAME, b"srv");
-            write_cstr(c, STR_USER, b"usr");
-            write_cstr(c, STR_PASS, b"pw");
-            write_cstr(c, STR_RES, b"res");
-            put32(
-                c,
-                SELF + BUDDY_API,
-                if seed % 2 == 0 {
-                    0
-                } else {
-                    r.next_u32() | 0x8000_0000
-                },
-            );
-            put32(c, CFG + CFG_CREATEAPI_API, r.next_u32() | 0x8000_0000);
-            put64(c, CFG + CFG_CREATEAPI_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_LANG, rnd64(&mut r));
-            put64(c, CFG + CFG_CONFIG_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_CONNECT_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_DTOR_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_ASSIGN_RET, rnd64(&mut r));
-            put32(c, gpo(GP_EMPTY_STRING), r.next_u32() | 0x8000_0000);
-            let self_full = full_lane(SELF, seed, &mut r);
-            let name_full = full_lane(STR_NAME, seed / 2, &mut r);
-            let port_full = full_lane(r.next_u32(), seed / 3, &mut r);
-            let user_full = full_lane(STR_USER, seed / 4, &mut r);
-            let password_full = full_lane(STR_PASS, seed, &mut r);
-            let resource_full = full_lane(STR_RES, seed / 5, &mut r);
-            c.g[A0][0] = self_full;
-            c.g[A1][0] = name_full;
-            c.g[A2][0] = port_full;
-            c.g[A3][0] = user_full;
-            c.g[T0][0] = password_full;
-            c.g[T1][0] = resource_full;
-            c.g[T2][0] = rnd64(&mut r);
-            c.g[T3][0] = rnd64(&mut r);
-            arm(c);
-        });
+        check(CONNECT);
+    }
+
+    /// The API gets longer texts whole. The kept copies are cut before the next field.
+    #[test]
+    fn buddy_man_connect_cuts_the_kept_copies() {
+        for (seed, more) in [(8, 1), (9, 1), (10, 0x31)] {
+            let (outcome, mut c) = alone(CONNECT, seed);
+            let [_, user, password] = LONGEST.map(|length| letters(length + more));
+            let call = outcome.calls.last().unwrap();
+            assert_eq!(call.lent[0], letters(LONGEST[0] + more));
+            assert_eq!(call.lent[1], [&user[..], b":", &password].concat());
+            let kept = [BUDDY_SERVER, BUDDY_USER, BUDDY_PASSWORD];
+            for (at, length) in kept.into_iter().zip(LONGEST) {
+                assert_eq!(guest_text(&mut c, MAN + at), letters(length));
+            }
+            assert_eq!(c.bus.read32(MAN + BUDDY_PORT), call.words[2] as u32);
+            assert_eq!(c.bus.read32(MAN + BUDDY_TIMEOUT), TIMEOUT_30);
+            assert_eq!(outcome.sp, sx(crate::difftest::SP));
+        }
     }
 }

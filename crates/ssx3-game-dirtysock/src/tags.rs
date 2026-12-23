@@ -346,6 +346,7 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
 const FIND_NAME_END: u32 = 0x003e_b718;
 const FIND_SCAN: u32 = 0x003e_b7ec;
 const FIND_BACK: u32 = 0x003e_b798;
+const FIND_MATCH: u32 = 0x003e_b758;
 
 /// `char* TagFieldFind(char* record, const char* name)` (0x3eb6d8): find `name` (compared
 /// case-insensitively through the fold table) before `=` or `:`, returning the value pointer
@@ -397,6 +398,9 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
         };
         if !proceed {
             return 0;
+        }
+        if event_due(c) {
+            deliver_event_here(c, FIND_MATCH);
         }
         // 0x3eb758: match attempt, then walk back over the name.
         let mut a2 = a2;
@@ -455,6 +459,47 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
         // 0x3eb7e8
         p = sx((p as u32).wrapping_add(1)) as u32;
     }
+}
+
+/// [`tag_field_find`] in an owned text: where the value of `name` starts. Nothing before the text
+/// or the name counts as part of it. The original read the byte before its buffer there.
+pub(crate) fn find_in_text(c: &mut Cpu, text: &[u8], name: &[u8]) -> Option<usize> {
+    let poll = |c: &mut Cpu, head| {
+        if event_due(c) {
+            deliver_event_here(c, head);
+        }
+    };
+    let class = |c: &mut Cpu, byte: u8| c.lbu(TAG_FOLD_TABLE + u32::from(byte));
+    if text.is_empty() || name.is_empty() {
+        return None;
+    }
+    for _ in 1..name.len() {
+        poll(c, FIND_NAME_END);
+    }
+    for (at, &byte) in text.iter().enumerate() {
+        if !matches!(byte, b'=' | b':') {
+            poll(c, FIND_SCAN);
+            continue;
+        }
+        let next = text.get(at + 1).copied().unwrap_or(0);
+        let blank_before = |i: usize| i == 0 || text[i - 1] < 0x21;
+        if next < 0x20 && blank_before(at) {
+            return None;
+        }
+        poll(c, FIND_MATCH);
+        for (n, &letter) in name.iter().rev().enumerate() {
+            if n == at || class(c, text[at - 1 - n]) != class(c, letter) {
+                break;
+            }
+            if n > 0 {
+                poll(c, FIND_BACK);
+            }
+            if n + 1 == name.len() && blank_before(at - n - 1) {
+                return Some(at + 1 + usize::from(next == b' '));
+            }
+        }
+    }
+    None
 }
 
 // --- TagFieldFindSkipWs. -----------------------------------------------------------------------
@@ -740,7 +785,7 @@ const FLAGS_SHIFT: u32 = 0x003e_bf70;
 const ADDRESS_OCTET: u32 = 0x003e_c030;
 
 /// The limit includes the terminating NUL. Owned bytes exclude it until the send.
-/// The owned editor accepts records built by the lobby setters with a nonzero divider.
+/// The owned editor takes any record up to its first NUL, a server's too, with a nonzero divider.
 /// Delete takes a single-token name. It excludes records where '=' or ':' precedes
 /// a space, or where the separator starts a token (at the start or after a blank
 /// or control) and is followed by a control or NUL.
@@ -2991,5 +3036,46 @@ mod writer_tests {
         };
         assert_eq!(strnzcpy_value(&mut c, 4, NAME), b"hel\0");
         assert_eq!(c.bus.read32(RESULT), 3);
+    }
+
+    /// Both searches against the generated one, with the loop heads they pass, on every short text.
+    #[test]
+    fn searches_on_short_texts() {
+        use std::cell::RefCell;
+        thread_local! {
+            static HEADS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+        }
+        let mut c = edit_machine();
+        c.next_event = 0;
+        c.hooks.event = |c| {
+            HEADS.with(|heads| {
+                heads.borrow_mut().push(c.pc);
+                assert!(heads.borrow().len() < 100, "a search without an end");
+            });
+            false
+        };
+        let mut found = 0;
+        for name in [&b"A"[..], b"BA", b"a~B", b"\x80"] {
+            // The original looks at the byte before each buffer. A zero there ends both.
+            c.sb(NAME - 1, 0);
+            write_text(&mut c, NAME, name);
+            words::<4>(|text| {
+                c.sb(RECORD - 1, 0);
+                write_text(&mut c, RECORD, text);
+                for (r, word) in [(A0, RECORD), (A1, NAME), (RA, 0x0012_3450)] {
+                    c.g[r][0] = sx(word);
+                }
+                c.pc = 0x003e_b6d8;
+                s14::f_003eb6d8__generated(&mut c);
+                let want = (c.g[V0][0] as u32, HEADS.take());
+                let pointer = tag_field_find(&mut c, RECORD, NAME);
+                assert_eq!((pointer, HEADS.take()), want, "{name:x?} in {text:x?}");
+                let owned = find_in_text(&mut c, text, name);
+                let owned = owned.map_or(0, |at| RECORD + at as u32);
+                assert_eq!((owned, HEADS.take()), want, "{name:x?} in {text:x?}, owned");
+                found += u32::from(owned != 0);
+            });
+        }
+        assert!(found > 1000, "{found}");
     }
 }
