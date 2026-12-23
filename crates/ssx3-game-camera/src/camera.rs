@@ -4,8 +4,10 @@
 //! getters, the camera algorithm constructors, the roll jitterer (`CameraWobble`) and the chase
 //! algorithm's jump and landing curve blend.
 //!
-//! The camera (`GameCamera`), its algorithms and the rider camera target stay in guest RAM where
-//! the register-level code still reads them, through named offsets. Calls into code that is
+//! The camera's own words (`GameCamera`, typed state: `ssx3_game_base::race`) are Rust values;
+//! its embedded chase algorithm, its vtable and collision hint, the controllers, the algorithms
+//! and the rider camera target stay in guest RAM where the register-level code still reads
+//! them, through named offsets. Calls into code that is
 //! still register-level (the controller functions, the algorithm constructors, the maths
 //! library, the collision world, the spline library, the rig's virtual methods) stay `gcall`s /
 //! `gvcall`s by address, so the call logs match the old bodies'; the float arguments of those
@@ -37,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{camera_base, Ai, GameCamera, GameModule};
 use ssx3_game_base::tick;
 
 pub mod preview;
@@ -92,7 +95,9 @@ const GP_BASE: u32 = 0x004a_30f0;
 /// camera object (`+0x84`).
 const SSX_APP: u32 = GP_BASE - 0x848;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_WORLD: u32 = 0x20;
+#[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
 /// World up (`0x4ff160`), the side axis next to it (`0x4ff140`), the zero offset
 /// (`0x4ff120`), the manual camera's axis quad (`0x4ff130`).
@@ -103,20 +108,28 @@ const MANUAL_AXIS: u32 = 0x004f_f130;
 
 // The camera (`GameCamera`).
 const CAM_VTABLE: u32 = 0x90;
+#[cfg(test)]
 const CAM_CONTROLLER_A: u32 = 0xa4;
+#[cfg(test)]
 const CAM_CONTROLLER_B: u32 = 0xa8;
+#[cfg(test)]
 const CAM_CONTROLLER_C: u32 = 0xac;
-const CAM_DEFAULT3: u32 = 0xc0;
+const CAM_DEFAULT3: u32 = GameCamera::ALGORITHM;
 /// The collision avoidance's fields: the look-at point and the eye (vec4), the lift along world
 /// up (f32, decayed per update), the last contact's normal (vec4), the hit-info argument, the
 /// script camera's last clear eye (vec4) and its two flags.
 const CAM_LOOK_AT: u32 = 0xe0;
 const CAM_EYE: u32 = 0x100;
+#[cfg(test)]
 const CAM_LIFT: u32 = 0x460;
+#[cfg(test)]
 const CAM_CONTACT_NORMAL: u32 = 0x470;
-const CAM_IGNORE: u32 = 0x480;
+const CAM_IGNORE: u32 = GameCamera::HINT;
+#[cfg(test)]
 const CAM_SAFE_EYE: u32 = 0x490;
+#[cfg(test)]
 const CAM_BLOCKED: u32 = 0x4a0;
+#[cfg(test)]
 const CAM_SNAP: u32 = 0x4a4;
 /// The vtables the destructor installs.
 const CAM_VTABLE_DESTROYING: u32 = 0x0045_b888;
@@ -234,6 +247,50 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     c.bus.write128(a, q);
 }
 
+/// A quadword's four words (the typed camera's vector fields).
+fn lanes(q: u128) -> [u32; 4] {
+    [
+        q as u32,
+        (q >> 32) as u32,
+        (q >> 64) as u32,
+        (q >> 96) as u32,
+    ]
+}
+
+fn q_lanes(v: V4) -> [u32; 4] {
+    v.map(|l| l.0)
+}
+
+fn lanes_q(bits: [u32; 4]) -> V4 {
+    bits.map(VuF32)
+}
+
+/// A word of the typed `GameCamera` (a reader never adopts the block).
+fn cam_word(c: &mut Cpu, cam: u32, f: impl FnOnce(&GameCamera) -> u32) -> u32 {
+    c.read_object::<GameCamera, _>(cam, f)
+}
+
+fn cam_f(c: &mut Cpu, cam: u32, f: impl FnOnce(&GameCamera) -> u32) -> FpuF32 {
+    FpuF32(cam_word(c, cam, f))
+}
+
+fn cam_q(c: &mut Cpu, cam: u32, f: impl FnOnce(&GameCamera) -> [u32; 4]) -> V4 {
+    lanes_q(c.read_object::<GameCamera, _>(cam, f))
+}
+
+/// The three controllers (manual, chase, script).
+fn cam_controllers(c: &mut Cpu, cam: u32) -> [u32; 3] {
+    c.read_object::<GameCamera, _>(cam, |g| {
+        [g.manual_controller, g.chase_controller, g.script_controller]
+    })
+}
+
+/// The game module (`SSXApp + 0x84`).
+fn game_module(c: &mut Cpu) -> u32 {
+    let app = rd32(c, SSX_APP);
+    rd32(c, app + APP_GAME)
+}
+
 /// `vadd.xyzw` / `vsub.xyzw`.
 fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
@@ -314,18 +371,17 @@ pub fn manual_cam_controller_select_algorithm(c: &mut Cpu, this: u32, msg: u32) 
 /// `void GameCamera_ResetAllChaseControllers(void)` (0x15dc18): reset the primary chase
 /// controller and, when the camera object holds two or more, the secondary one.
 pub fn game_camera_reset_all_chase_controllers(c: &mut Cpu) -> R<()> {
-    let app = rd32(c, SSX_APP);
-    let game = rd32(c, app + APP_GAME);
-    let cameras = rd32(c, game + GAME_CAMERAS);
+    let game = game_module(c);
+    let cameras = c.read_object::<GameModule, _>(game, |g| g.view_man);
     if cameras == 0 {
         return Ok(());
     }
     let first = rd32(c, cameras + 4);
-    let controller = rd32(c, first + 0xa8);
+    let controller = cam_word(c, first, |g| g.chase_controller);
     gcall(c, RESET_STATE, [controller])?;
     if (rd32(c, cameras) as i32) >= 2 {
         let second = rd32(c, cameras + 8);
-        let controller = rd32(c, second + 0xa8);
+        let controller = cam_word(c, second, |g| g.chase_controller);
         gcall(c, RESET_STATE, [controller])?;
     }
     Ok(())
@@ -337,12 +393,12 @@ pub fn game_camera_reset_all_chase_controllers(c: &mut Cpu) -> R<()> {
 /// install the base vtable and free the object when `flags & 1`.
 pub fn game_camera_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + CAM_VTABLE, CAM_VTABLE_DESTROYING);
-    for off in [CAM_CONTROLLER_A, CAM_CONTROLLER_B, CAM_CONTROLLER_C] {
-        let controller = rd32(c, this + off);
+    for i in 0..3 {
+        let controller = cam_controllers(c, this)[i];
         gcall(c, CLEAR_ALGORITHMS, [controller])?;
     }
-    for off in [CAM_CONTROLLER_A, CAM_CONTROLLER_B, CAM_CONTROLLER_C] {
-        let controller = rd32(c, this + off);
+    for i in 0..3 {
+        let controller = cam_controllers(c, this)[i];
         if controller != 0 {
             gvcall(c, controller, 0x14, 1, &[3])?;
         }
@@ -381,9 +437,8 @@ pub fn game_camera_avoid_collision(c: &mut Cpu, cam: u32) -> R<()> {
 }
 
 fn game_world(c: &mut Cpu) -> u32 {
-    let app = rd32(c, SSX_APP);
-    let game = rd32(c, app + APP_GAME);
-    rd32(c, game + GAME_WORLD)
+    let game = game_module(c);
+    c.read_object::<GameModule, _>(game, |g| g.nash)
 }
 
 fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
@@ -394,7 +449,7 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     let up = rdq(c, WORLD_UP);
 
     // The sweep segment's geometry: the sine of the eye's elevation seen from the look-at point.
-    let lift = rdf(c, cam + CAM_LIFT);
+    let lift = cam_f(c, cam, |g| g.last_ground_move);
     let eye = rdq(c, cam + CAM_EYE);
     let lifted = vadd(eye, vscale(up, vu(lift)));
     let target = rdq(c, cam + CAM_LOOK_AT);
@@ -410,7 +465,7 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     // f25: the eye's distance from the look-at point.
     let distance = fp(vlength(to_target));
     let ratio = hl.div(root);
-    let lift = rdf(c, cam + CAM_LIFT);
+    let lift = cam_f(c, cam, |g| g.last_ground_move);
     let eye = rdq(c, cam + CAM_EYE);
     let centre = vadd(eye, vscale(up, vu(lift)));
     let least = lit(c, 0x6c58);
@@ -425,7 +480,7 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
 
     // The side of the view, towards the last contact normal.
     let side = vcross(d, up);
-    let normal = rdq(c, cam + CAM_CONTACT_NORMAL);
+    let normal = cam_q(c, cam, |g| g.last_ground_normal);
     let facing = fp(vdot(normal, side));
     let sign = if zero.lt(facing) { fc(-1.0) } else { one };
     let push = sign * fc(50.0);
@@ -448,7 +503,7 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     if zero.lt(fraction) {
         // Correct the lift.
         let up_z = rdf(c, fb + 0x18);
-        let mut lift = rdf(c, cam + CAM_LIFT);
+        let mut lift = cam_f(c, cam, |g| g.last_ground_move);
         let twice = fraction + fraction;
         if half.lt(fraction) {
             let v = span * (twice - one);
@@ -475,13 +530,13 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
                 lift = lift - f;
             }
         }
-        wrf(c, cam + CAM_LIFT, lift);
+        c.object::<GameCamera>(cam).last_ground_move = lift.0;
         let contact_normal = c.bus.read128(fb + 0x10);
-        c.bus.write128(cam + CAM_CONTACT_NORMAL, contact_normal);
+        c.object::<GameCamera>(cam).last_ground_normal = lanes(contact_normal);
     }
 
     // Lift the eye, keep its distance, decay the lift.
-    let lift = rdf(c, cam + CAM_LIFT);
+    let lift = cam_f(c, cam, |g| g.last_ground_move);
     let eye = rdq(c, cam + CAM_EYE);
     let eye = vadd(eye, vscale(up, vu(lift)));
     wrq(c, cam + CAM_EYE, eye);
@@ -494,14 +549,15 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     let away = fp(vlength(eye_to_target));
     let back = distance.div(away);
     let eye = vsub(target, vscale(eye_to_target, vu(back)));
-    let lift = rdf(c, cam + CAM_LIFT);
-    let controller = rd32(c, cam + CAM_CONTROLLER_B);
+    let lift = cam_f(c, cam, |g| g.last_ground_move);
+    let controller = cam_word(c, cam, |g| g.chase_controller);
     wrq(c, cam + CAM_EYE, eye);
-    wrf(c, cam + CAM_LIFT, lift * keep);
+    c.object::<GameCamera>(cam).last_ground_move = (lift * keep).0;
     let active = gcall(c, IS_SCRIPT_ACTIVE, [controller])?;
     if active == 0 {
-        wr32(c, cam + CAM_BLOCKED, 0);
-        wr32(c, cam + CAM_SNAP, 0);
+        let g = c.object::<GameCamera>(cam);
+        g.using_safe_position = 0;
+        g.safe_position_invalid = 0;
         return Ok(());
     }
 
@@ -517,12 +573,12 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     gcall(c, FIND_CLOSEST_CONTACT, [world, fb + 0x1f0, fb + 0x2a0, 0])?;
     let fraction = FpuF32(c.f[0]);
     if !zero.lt(fraction) {
-        wr32(c, cam + CAM_BLOCKED, 0);
+        c.object::<GameCamera>(cam).using_safe_position = 0;
     } else {
-        if rd32(c, cam + CAM_SNAP) == 0 {
+        if cam_word(c, cam, |g| g.safe_position_invalid as u32) == 0 {
             // Back to the last clear eye.
-            let safe = c.bus.read128(cam + CAM_SAFE_EYE);
-            c.bus.write128(cam + CAM_EYE, safe);
+            let safe = cam_q(c, cam, |g| g.last_safe_position);
+            wrq(c, cam + CAM_EYE, safe);
         } else {
             // 180 above and beside the look-at point.
             let above = vadd(target, vscale(up, vu(fc(180.0))));
@@ -530,14 +586,14 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
             let beside = vscale(side, vu(fc(180.0)));
             wrq(c, cam + CAM_EYE, vadd(above, beside));
         }
-        if rd32(c, cam + CAM_BLOCKED) == 0 {
+        if cam_word(c, cam, |g| g.using_safe_position as u32) == 0 {
             // The first blocked update: 50 along the contact normal.
             let hit_normal = rdq(c, fb + 0x2b0);
             let nudge = vscale(hit_normal, vu(fc(50.0)));
             let eye = rdq(c, cam + CAM_EYE);
             wrq(c, cam + CAM_EYE, vadd(eye, nudge));
         }
-        wr32(c, cam + CAM_BLOCKED, 1);
+        c.object::<GameCamera>(cam).using_safe_position = 1;
         let eye = rdq(c, cam + CAM_EYE);
         let e = vsub(target, eye);
         let e_len = fp(vlength(e));
@@ -552,8 +608,9 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
         }
     }
     let eye = c.bus.read128(cam + CAM_EYE);
-    c.bus.write128(cam + CAM_SAFE_EYE, eye);
-    wr32(c, cam + CAM_SNAP, 0);
+    let g = c.object::<GameCamera>(cam);
+    g.last_safe_position = lanes(eye);
+    g.safe_position_invalid = 0;
     Ok(())
 }
 
@@ -2374,12 +2431,6 @@ const ROT_PITCH_AXIS: u32 = 0x004f_f150;
 const VIEW_BASE_MATRIX: u32 = 0x004c_53a0;
 const CA_SPLINE_C: u32 = 0x334;
 /// The camera's view parameters and the rider index, the fields of the script camera.
-const CAM_PARAM_A: u32 = 0xc;
-const CAM_PARAM_B: u32 = 0x10;
-const CAM_PARAM_C: u32 = 0x14;
-const CAM_RIDER_INDEX: u32 = 0x18;
-const CAM_STREAM_VIEW: u32 = 0xb0;
-const CAM_STREAM_BLOCKED: u32 = 0xb4;
 
 /// `float InputBinding_EvalFloat(InputBinding* this, int a1)` (0x320bf0): the binding's map
 /// (`+4`) evaluated with its code (`+0`) and `a1` (`InputMap_EvalFloat(map, code, a1)`; the
@@ -2543,11 +2594,10 @@ pub fn world_cache_streamer_set_view(
 ///
 /// The streamer's two outputs live in a 0x70-byte frame at the old offsets (`+0x0`, `+0x10`).
 pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
-    let app = rd32(c, SSX_APP);
-    let game = rd32(c, app + APP_GAME);
-    let cameras = rd32(c, game + GAME_CAMERAS);
+    let game = game_module(c);
+    let cameras = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let mode = rd32(c, cameras + 0x10);
-    let raw = rdf(c, this + 8);
+    let raw = cam_f(c, this, |g| g.far);
     let r = if mode != 1 {
         let top = lit(c, 0x6c68);
         if FpuF32::ZERO.le(raw) {
@@ -2567,16 +2617,18 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
         floor
     };
     c.f[12] = (r * fc(1.5)).0;
-    let view = rd32(c, this + CAM_STREAM_VIEW);
+    let view = cam_word(c, this, |g| g.stream_focus_id as u32);
     let holder = rd32(c, GP_WORLD_CACHE);
     let cache = rd32(c, holder);
     wr32(c, cache.wrapping_add(view.wrapping_mul(0x50)) + 0x250, 1);
     let cache = rd32(c, holder);
-    let view = rd32(c, this + CAM_STREAM_VIEW);
+    let view = cam_word(c, this, |g| g.stream_focus_id as u32);
+    // The streamer reads the eye (`this + 0x20`) from guest RAM.
+    c.release_object(this);
     gcall(c, STREAMER_SET_VIEW, [cache + 0x10, view, this + 0x20])?;
-    wr32(c, this + CAM_STREAM_BLOCKED, 0);
+    c.object::<GameCamera>(this).stream_ready = 0;
     framed(c, 0x70, |c, buf| {
-        let view = rd32(c, this + CAM_STREAM_VIEW);
+        let view = cam_word(c, this, |g| g.stream_focus_id as u32);
         let cache = rd32(c, holder);
         let found = gcall(
             c,
@@ -2585,7 +2637,7 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
         )?;
         let clearance = rdf(c, buf + 0x10);
         if found != 0 && (near.le(clearance) || r.le(clearance)) {
-            wr32(c, this + CAM_STREAM_BLOCKED, 1);
+            c.object::<GameCamera>(this).stream_ready = 1;
         }
         Ok(())
     })
@@ -2630,29 +2682,34 @@ pub fn rider_camera_target_v23(c: &mut Cpu, this: u32) -> R<FpuF32> {
 pub fn game_camera_ctor(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
     gcall(c, CAMERA_BASE_CTOR, [this, a1])?;
     wr32(c, this + CAM_VTABLE, CAM_VTABLE_DESTROYING);
+    // The register-level constructors below get the camera's address.
+    c.release_object(this);
     gcall(c, DEFAULT3_CTOR, [this + CAM_DEFAULT3])?;
     let object = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_b748, 0, 0])?;
     let manual = gcall(c, MANUAL_CONTROLLER_CTOR, [object, this])?;
-    wr32(c, this + CAM_CONTROLLER_A, manual);
+    c.object::<GameCamera>(this).manual_controller = manual;
+    c.release_object(this);
     let object = gcall(c, MEM_ALLOC_NAMED, [0x44, 0x0045_b760, 0, 0])?;
     let chase = gcall(c, CHASE_CONTROLLER_CTOR, [object, a1, this])?;
-    wr32(c, this + CAM_CONTROLLER_B, chase);
+    c.object::<GameCamera>(this).chase_controller = chase;
+    c.release_object(this);
     let object = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_b778, 0, 0])?;
     let script = gcall(c, SCRIPT_CONTROLLER_CTOR, [object, a1, this])?;
-    wr32(c, this + CAM_CONTROLLER_C, script);
-    wr32(c, this + CAM_STREAM_VIEW, 0xffff_ffff);
-    wr32(c, this + CAM_STREAM_BLOCKED, 0);
-    wr32(c, this + 0x454, 0);
-    wr32(c, this + 0x458, 0);
-    wr32(c, this + 0x45c, 0);
-    wr32(c, this + 0x450, 0);
-    wr32(c, this + CAM_LIFT, 0);
-    let up = c.bus.read128(WORLD_UP);
-    c.bus.write128(this + CAM_CONTACT_NORMAL, up);
-    let axis = c.bus.read128(MANUAL_AXIS);
-    wr32(c, this + CAM_SNAP, 1);
-    c.bus.write128(this + CAM_SAFE_EYE, axis);
-    wr32(c, this + CAM_BLOCKED, 0);
+    let up = lanes(c.bus.read128(WORLD_UP));
+    let axis = lanes(c.bus.read128(MANUAL_AXIS));
+    let g = c.object::<GameCamera>(this);
+    g.script_controller = script;
+    g.stream_focus_id = -1;
+    g.stream_ready = 0;
+    g.shake_variance = 0;
+    g.shaking = 0;
+    g.shaking_last_frame = 0;
+    g.shake_type = 0;
+    g.last_ground_move = 0;
+    g.last_ground_normal = up;
+    g.safe_position_invalid = 1;
+    g.last_safe_position = axis;
+    g.using_safe_position = 0;
     Ok(this)
 }
 
@@ -2676,45 +2733,72 @@ pub fn game_camera_init(
 ) -> R<()> {
     let app = rd32(c, SSX_APP);
     let slot = index << 2;
-    wrf(c, this + CAM_PARAM_B, f13);
-    wrf(c, this + CAM_PARAM_C, f14);
-    wrf(c, this + CAM_PARAM_A, f12);
-    wr32(c, this + CAM_RIDER_INDEX, index);
-    wr32(c, this + CAM_LIFT, 0);
-    let manual = rd32(c, this + CAM_CONTROLLER_A);
+    {
+        let g = c.object::<GameCamera>(this);
+        g.min_near = f13.0;
+        g.max_far = f14.0;
+        g.max_fov = f12.0;
+        g.view_index = index as i32;
+        g.last_ground_move = 0;
+    }
+    let [manual, _, _] = cam_controllers(c, this);
     let viewport = rd32(c, app + 0xb0);
     wr32(c, manual + 0xc, viewport);
-    let manual = rd32(c, this + CAM_CONTROLLER_A);
+    let [manual, _, _] = cam_controllers(c, this);
     gcall(c, MANUAL_SELECT_ALGORITHM, [manual, 0x51])?;
     let app = rd32(c, SSX_APP);
-    let chase = rd32(c, this + CAM_CONTROLLER_B);
+    let [_, chase, _] = cam_controllers(c, this);
     let viewport = rd32(c, app.wrapping_add(slot) + 0xb0);
     wr32(c, chase + 0xc, viewport);
     let target = gcall(c, MEM_ALLOC_NAMED, [8, 0x0045_b790, 0, 0])?;
     wr32(c, target, 0x0045_b7a8);
-    let app = rd32(c, SSX_APP);
-    let game = rd32(c, app + APP_GAME);
-    let chase = rd32(c, this + CAM_CONTROLLER_B);
-    let riders = rd32(c, game + 0xc);
-    let rider = rd32(c, riders.wrapping_add(slot) + 0x28);
+    let game = game_module(c);
+    let [_, chase, _] = cam_controllers(c, this);
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    // The rider table starts at `+0x28` of the AI; the old body took whatever `index << 2`
+    // addressed from there (index -1 reads the second podium actor).
+    let rider_at = 0x28u32.wrapping_add(slot);
+    let rider = match rider_at {
+        0x20..=0x3f => c.read_object::<Ai, _>(ai, |a| {
+            let at = ((rider_at - 0x20) / 4) as usize;
+            if at < 2 {
+                a.podium_actors[at]
+            } else {
+                a.riders[at - 2]
+            }
+        }),
+        _ => {
+            (c.hooks.fatal)(
+                c,
+                0x0015_de60,
+                &format!("GameCamera_Init: rider index {index:#x} is past the AI's rider table"),
+            );
+            return Err(Unwound);
+        }
+    };
     wr32(c, target + 4, rider);
     gcall(c, CHASE_SET_TARGET_AT, [chase, target])?;
     c.f[12] = FpuF32::ONE.0;
-    let chase = rd32(c, this + CAM_CONTROLLER_B);
+    let [_, chase, _] = cam_controllers(c, this);
     gcall(c, CHASE_SET_OVERRIDE, [chase, 0x4c, 0])?;
     gcall(c, RIDER_ALGORITHM_SET_TARGET, [this + CAM_DEFAULT3, target])?;
+    // The default-chase reset reads and writes the camera in guest RAM.
+    c.release_object(this);
     gcall(c, CAMERA_RESET_DEFAULT_CHASE, [this])?;
-    wr32(c, this + 0x454, 0);
-    wr32(c, this + 0x458, 0);
-    wr32(c, this + 0x45c, 0);
-    match index {
-        0 => wr32(c, this + CAM_STREAM_VIEW, 0),
-        1 => wr32(c, this + CAM_STREAM_VIEW, 1),
-        _ => {}
+    {
+        let g = c.object::<GameCamera>(this);
+        g.shake_variance = 0;
+        g.shaking = 0;
+        g.shaking_last_frame = 0;
+        match index {
+            0 => g.stream_focus_id = 0,
+            1 => g.stream_focus_id = 1,
+            _ => {}
+        }
+        g.stream_ready = 0;
     }
-    wr32(c, this + CAM_STREAM_BLOCKED, 0);
     let app = rd32(c, SSX_APP);
-    let script = rd32(c, this + CAM_CONTROLLER_C);
+    let [_, _, script] = cam_controllers(c, this);
     let viewport = rd32(c, app + 0xb0);
     wr32(c, script + 0xc, viewport);
     Ok(())
@@ -2941,37 +3025,32 @@ fn quat_rows(q: V4) -> [V4; 4] {
 /// that, and the forward vector (column z of the first three rows, w 0) at `+0x80`.
 fn build_view_matrix(c: &mut Cpu, this: u32) {
     let base = rdq4(c, VIEW_BASE_MATRIX);
-    for (i, row) in base.iter().enumerate() {
-        wrq(c, this + 0x40 + 0x10 * i as u32, *row);
-    }
-    let q = rdq(c, this + 0x30);
+    let q = camera_base(c, this, |g| {
+        for (i, row) in base.iter().enumerate() {
+            g.view_matrix[4 * i..4 * i + 4].copy_from_slice(&q_lanes(*row));
+        }
+        lanes_q(g.orientation)
+    });
     let rot = quat_rows(q);
-    let base = rdq4(c, this + 0x40);
     let m = [
         vmat_row(&base, rot[0]),
         vmat_row(&base, rot[1]),
         vmat_row(&base, rot[2]),
         vmat_row(&base, rot[3]),
     ];
-    for (i, row) in m.iter().enumerate() {
-        wrq(c, this + 0x40 + 0x10 * i as u32, *row);
-    }
-    let (px, py, pz) = (
-        rdf(c, this + 0x20),
-        rdf(c, this + 0x24),
-        rdf(c, this + 0x28),
-    );
+    let (px, py, pz) = camera_base(c, this, |g| {
+        for (i, row) in m.iter().enumerate() {
+            g.view_matrix[4 * i..4 * i + 4].copy_from_slice(&q_lanes(*row));
+        }
+        (FpuF32(g.eye[0]), FpuF32(g.eye[1]), FpuF32(g.eye[2]))
+    });
     let neg = [vu(-px), vu(-py), vu(-pz), VuF32::ONE];
-    let m = rdq4(c, this + 0x40);
     let row3 = vmat_row(&m, neg);
-    wrq(c, this + 0x70, row3);
-    let forward = [
-        VuF32(rd32(c, this + 0x48)),
-        VuF32(rd32(c, this + 0x58)),
-        VuF32(rd32(c, this + 0x68)),
-        VuF32::ZERO,
-    ];
-    wrq(c, this + 0x80, forward);
+    camera_base(c, this, |g| {
+        g.view_matrix[12..16].copy_from_slice(&q_lanes(row3));
+        // The forward vector: column z of the first three rows.
+        g.direction = [g.view_matrix[2], g.view_matrix[6], g.view_matrix[10], 0];
+    });
 }
 
 /// `void GameCamera_SnapToDefaultChaseView(this, const Vec4* position, const Vec4* look)`
@@ -3427,10 +3506,13 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     wr32(c, buf + 0x28, 0);
     wrf(c, buf + 0x2c, one);
     let unit = rdq(c, buf + 0x20);
-    wrq(c, this + 0x30, unit);
-    let axis = c.bus.read128(MANUAL_AXIS);
-    c.bus.write128(this + 0x20, axis);
-    let ctrl = rd32(c, this + 0xa0);
+    let axis = lanes(c.bus.read128(MANUAL_AXIS));
+    {
+        let g = c.object::<GameCamera>(this);
+        g.orientation = q_lanes(unit);
+        g.eye = axis;
+    }
+    let ctrl = cam_word(c, this, |g| g.controller);
     let list = rd32(c, ctrl + 8);
     let count = rd32(c, list + 4);
     let head = rd32(c, list);
@@ -3441,10 +3523,12 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         alg_out_call(c, first, 0x10, buf + 0x30)?;
         let position = rdq(c, buf + 0x30);
         let orientation = rdq(c, buf + 0x40);
-        let current = rd32(c, this + 0xa0);
-        let chase = rd32(c, this + 0xa8);
-        wrq(c, this + 0x30, orientation);
-        wrq(c, this + 0x20, position);
+        let (current, chase) = cam_current_and_chase(c, this);
+        {
+            let g = c.object::<GameCamera>(this);
+            g.orientation = q_lanes(orientation);
+            g.eye = q_lanes(position);
+        }
         if current == chase {
             wrq(c, this + 0x100, position);
             alg_out_call(c, first, 0x30, buf + 0x20)?;
@@ -3496,15 +3580,18 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         gcall(c, GET_VIEW, [buf + 0x20, default])?;
         let position = rdq(c, buf + 0x20);
         let orientation = rdq(c, buf + 0x30);
-        wrq(c, this + 0x20, position);
-        wrq(c, this + 0x30, orientation);
+        {
+            let g = c.object::<GameCamera>(this);
+            g.eye = q_lanes(position);
+            g.orientation = q_lanes(orientation);
+        }
         chase_view = true;
     }
     if chase_view {
-        let current = rd32(c, this + 0xa0);
-        let chase = rd32(c, this + 0xa8);
+        let (current, chase) = cam_current_and_chase(c, this);
         if current == chase {
             let default = this + 0xc0;
+            // The collision avoidance and the shake update read the typed camera.
             gcall(c, AVOID_COLLISION, [this])?;
             gcall(c, UPDATE_SHAKE, [this])?;
             gcall(c, COMPUTE_ANGLES, [default, 0])?;
@@ -3512,18 +3599,22 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
             gcall(c, GET_VIEW, [buf + 0x20, default])?;
             let position = rdq(c, buf + 0x20);
             let orientation = rdq(c, buf + 0x30);
-            wrq(c, this + 0x20, position);
-            wrq(c, this + 0x30, orientation);
+            let g = c.object::<GameCamera>(this);
+            g.eye = q_lanes(position);
+            g.orientation = q_lanes(orientation);
         }
     }
 
     build_view_matrix(c, this);
 
     // The field-of-view words, blended over the list.
-    wr32(c, this, 0);
-    wr32(c, this + 4, 0);
-    wr32(c, this + 8, 0);
-    let ctrl = rd32(c, this + 0xa0);
+    {
+        let g = c.object::<GameCamera>(this);
+        g.fov = 0;
+        g.near = 0;
+        g.far = 0;
+    }
+    let ctrl = cam_word(c, this, |g| g.controller);
     let list = rd32(c, ctrl + 8);
     let mut node = rd32(c, list);
     if node != 0 {
@@ -3533,23 +3624,23 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
             if !w.eq_s(zero) {
                 total = total + w;
                 let alg = rd32(c, node);
-                let f2 = rdf(c, this);
+                let f2 = cam_f(c, this, |g| g.fov);
                 let f0 = rdf(c, alg);
                 let t = w.div(total);
-                let f4 = rdf(c, this + 4);
-                let f5 = rdf(c, this + 8);
+                let f4 = cam_f(c, this, |g| g.near);
+                let f5 = cam_f(c, this, |g| g.far);
                 let inv = one - t;
                 let blend0 = t * f0;
                 let keep0 = inv * f2;
                 let keep1 = inv * f4;
                 let keep2 = inv * f5;
-                wrf(c, this, blend0 + keep0);
+                c.object::<GameCamera>(this).fov = (blend0 + keep0).0;
                 let alg = rd32(c, node);
                 let a4 = rdf(c, alg + 4);
-                wrf(c, this + 4, t * a4 + keep1);
+                c.object::<GameCamera>(this).near = (t * a4 + keep1).0;
                 let alg = rd32(c, node);
                 let a8 = rdf(c, alg + 8);
-                wrf(c, this + 8, t * a8 + keep2);
+                c.object::<GameCamera>(this).far = (t * a8 + keep2).0;
             }
             node = rd32(c, node + 0x14);
             if node == 0 {
@@ -3559,34 +3650,40 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     }
 
     // The world painter's view, and the clamps.
-    let index = rd32(c, this + 0x18);
-    c.f[12] = rdf(c, this + 0x20).0;
-    c.f[13] = rdf(c, this + 0x24).0;
+    let index = cam_word(c, this, |g| g.view_index as u32);
+    let eye = cam_q(c, this, |g| g.eye);
+    c.f[12] = eye[0].0;
+    c.f[13] = eye[1].0;
     c.f[14] = lit(c, 0x6c6c).0;
     gcall(c, WORLD_PAINTER_UPDATE_VIEW, [index.wrapping_add(6)])?;
-    let index = rd32(c, this + 0x18);
+    let index = cam_word(c, this, |g| g.view_index as u32);
     gcall(c, WORLD_PAINTER_GET_CAMERA, [index.wrapping_add(6)])?;
     let hi = FpuF32(c.f[0]);
-    let low = rdf(c, this + 0x10);
-    let v8 = rdf(c, this + 8);
+    let low = cam_f(c, this, |g| g.min_near);
+    let v8 = cam_f(c, this, |g| g.far);
     let clamped8 = if low.le(v8) { v8.min(hi) } else { low };
-    let v0 = rdf(c, this);
-    wrf(c, this + 8, clamped8);
+    let v0 = cam_f(c, this, |g| g.fov);
+    c.object::<GameCamera>(this).far = clamped8.0;
     wrf(c, GP_BASE + 0xa78, clamped8);
-    let hi0 = rdf(c, this + 0xc);
+    let hi0 = cam_f(c, this, |g| g.max_fov);
     let clamped0 = if zero.le(v0) { v0.min(hi0) } else { zero };
-    let v4 = rdf(c, this + 4);
-    wrf(c, this, clamped0);
-    let hi4 = rdf(c, this + 0x14);
+    let v4 = cam_f(c, this, |g| g.near);
+    c.object::<GameCamera>(this).fov = clamped0.0;
+    let hi4 = cam_f(c, this, |g| g.max_far);
     let clamped4 = if low.le(v4) { v4.min(hi4) } else { low };
-    wrf(c, this + 4, clamped4);
+    c.object::<GameCamera>(this).near = clamped4.0;
     let final8 = if low.le(clamped8) {
         clamped8.min(hi4)
     } else {
         low
     };
-    wrf(c, this + 8, final8);
+    c.object::<GameCamera>(this).far = final8.0;
     Ok(())
+}
+
+/// The camera's current controller and its chase controller.
+fn cam_current_and_chase(c: &mut Cpu, this: u32) -> (u32, u32) {
+    c.read_object::<GameCamera, _>(this, |g| (g.controller, g.chase_controller))
 }
 
 // Adapters of list 4.
@@ -4739,6 +4836,7 @@ mod tests {
             put_f(&mut c, OBJ + CAM_LIFT, 100.0);
             tick::set_for_test(&mut c, hz);
             a_game_camera_avoid_collision(&mut c);
+            c.flush_objects();
             let got = c.bus.read32(OBJ + CAM_LIFT);
             let k = if hz == 60 {
                 fc(0.97)

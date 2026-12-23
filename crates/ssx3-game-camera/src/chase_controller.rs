@@ -9,6 +9,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 const LIST: u32 = 8;
 const CURRENT: u32 = 0x18;
@@ -26,11 +27,11 @@ const TARGET_VELOCITY: u32 = 0x18;
 const ALGORITHM_ID: u32 = 0xc;
 const ALGORITHM_VTABLE: u32 = 0x10;
 const ALGORITHM_TICK: u32 = 0x48;
-const VIEW_MANAGER: u32 = 0x84;
-const RACE_STATE: u32 = 0x28;
 const RACE_STARTED: u32 = 0x484;
 const FREEZE_GP: u32 = 0x6a0;
 const MODULE_GP: u32 = 0x848;
+/// `SSXApp -> GameModule`.
+const APP_GAME: u32 = 0x84;
 const OVERRIDE_STEP_GP: u32 = 0x6b24;
 const KMH_GP: u32 = 0x6b28;
 
@@ -323,11 +324,11 @@ impl Fade {
 
 /// Count the timed override only while racing with a different algorithm.
 /// The host scales the step in the constant pool when changing tick rate.
-fn override_timer(c: &mut Cpu, controller: u64, module: Addr) -> Flow {
+fn override_timer(c: &mut Cpu, controller: u64, app: Addr) -> Flow {
     let ctl = Addr(controller as u32);
     let timer = ctl.off(TIMER);
-    let manager = Addr(module.off(VIEW_MANAGER).read_u32(c));
-    let race = Addr(manager.off(RACE_STATE).read_u32(c));
+    let game = app.off(APP_GAME).read_u32(c);
+    let race = Addr(c.read_object::<GameModule, _>(game, |g| g.replay));
     let active = |state: u64| state != 0 && (state as i64) < 10;
     let running = active(race.lw(c));
     let clear = running && race.off(RACE_STARTED).lw(c) == 0;
@@ -400,8 +401,8 @@ fn chase_cam_controller_update(c: &mut Cpu, mut controller: u64) -> Flow {
             controller = fade.controller;
         }
     }
-    let module = Addr(pool(c, MODULE_GP).read_u32(c));
-    override_timer(c, controller, module)
+    let app = Addr(pool(c, MODULE_GP).read_u32(c));
+    override_timer(c, controller, app)
 }
 
 fn a_chase_cam_controller_update(c: &mut Cpu) {

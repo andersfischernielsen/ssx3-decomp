@@ -6,6 +6,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{GameCamera, GameModule};
 
 /// Five presets of four floats: two waveform words, amplitude, range.
 const PRESETS: Addr = Addr(0x004c_53e0);
@@ -22,15 +23,10 @@ const NO_RANGE: FpuF32 = FpuF32(0xbf80_0000);
 const TWO: FpuF32 = FpuF32(0x4000_0000);
 
 const GP_GAME_MODULE: u32 = 0x848;
-const MODULE_VIEW_MANAGER: u32 = 0x84;
-const VIEW_MANAGER_STATE: u32 = 0x28;
+/// `SSXApp -> GameModule`.
+const APP_GAME: u32 = 0x84;
 /// Below this non-zero state, presets 1 to 4 are ignored.
 const STATE_SHAKES_ALLOWED: i64 = 10;
-
-/// The strongest shake requested this frame.
-const SHAKE_PRESET: u32 = 0x450;
-const SHAKE_STRENGTH: u32 = 0x454;
-const SHAKE_REQUESTED: u32 = 0x458;
 
 /// `CameraWobble` fields.
 const GP_WOBBLE_SCALE: u32 = 0x6c1c;
@@ -103,13 +99,14 @@ fn fade(c: &mut Cpu, distance: FpuF32, range: FpuF32) -> FpuF32 {
 
 /// Request a shake for this frame. The strongest request wins.
 fn add_shake(c: &mut Cpu, camera: Addr, preset: u32, intensity: FpuF32, distance: FpuF32) {
-    let module = Addr(gp_off(c, GP_GAME_MODULE).read_u32(c));
-    let manager = module.off(MODULE_VIEW_MANAGER).lw(c);
-    let state = Addr(Addr(manager as u32).off(VIEW_MANAGER_STATE).read_u32(c)).lw(c) as i64;
+    let app = gp_off(c, GP_GAME_MODULE).read_u32(c);
+    let module = Addr(app).off(APP_GAME).lw(c);
+    let replay = c.read_object::<GameModule, _>(module as u32, |g| g.replay);
+    let state = Addr(replay).lw(c) as i64;
     let restricted = state != 0 && state < STATE_SHAKES_ALLOWED;
     if restricted && (1..=4).contains(&preset) {
         abi::set_fret(c, distance);
-        abi::set_reg(c, V1, manager);
+        abi::set_reg(c, V1, module);
         abi::set_reg(c, A2, 1);
         return;
     }
@@ -118,14 +115,15 @@ fn add_shake(c: &mut Cpu, camera: Addr, preset: u32, intensity: FpuF32, distance
     let entry = PRESETS.off(offset);
     let range = entry.off(PRESET_RANGE).read_fpu(c);
     let share = fade(c, distance, range);
-    let current = camera.off(SHAKE_STRENGTH).read_fpu(c);
+    let current = FpuF32(c.read_object::<GameCamera, _>(camera.0, |g| g.shake_variance));
     let amplitude = entry.off(PRESET_AMPLITUDE).read_fpu(c);
     let strength = intensity * share * amplitude;
     if abi::c_lt_s(c, current, strength) {
-        camera.off(SHAKE_PRESET).write_u32(c, preset);
-        camera.off(SHAKE_STRENGTH).write_fpu(c, strength);
+        let cam = c.object::<GameCamera>(camera.0);
+        cam.shake_type = preset;
+        cam.shake_variance = strength.0;
     }
-    camera.off(SHAKE_REQUESTED).write_u32(c, 1);
+    c.object::<GameCamera>(camera.0).shaking = 1;
 
     c.f[0..3].copy_from_slice(&[amplitude.0, current.0, strength.0]);
     abi::set_fpr(c, 4, FpuF32::ZERO);
@@ -330,6 +328,8 @@ mod tests {
             c.g[A0][0] = u64::from(CAMERA);
             c.g[A1][0] = 0;
             a_add_shake(&mut c);
+            // Write the typed camera back, then drop it so the next round reloads its fixture.
+            c.release_object(CAMERA);
             assert_eq!(c.bus.read32(CAMERA + 0x450), preset);
             assert_eq!(c.bus.read32(CAMERA + 0x454), 0x3fc0_0000);
         }

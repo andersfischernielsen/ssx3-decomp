@@ -8,15 +8,10 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameCamera;
 
 const COMPUTE_VIEW: u32 = 0x0015_e668;
 const GET_HIPS_POSITION: u32 = 0x0011_ff48;
-
-/// `GameCamera` controllers: the active one, then one per mode.
-const ACTIVE_CONTROLLER: u32 = 0xa0;
-const MANUAL_CONTROLLER: u32 = 0xa4;
-const CHASE_CONTROLLER: u32 = 0xa8;
-const SCRIPT_CONTROLLER: u32 = 0xac;
 
 /// Vtable pointers of the two class families.
 const CONTROLLER_VTABLE: u32 = 0x14;
@@ -39,6 +34,11 @@ const TARGET_RIDER: u32 = 4;
 const RIDER_INTERFACE: u64 = 0x6c0;
 const RIDER_VELOCITY: u32 = 0x10;
 const RIDER_INDEX: u32 = 0x38;
+
+/// A loaded word as the register the game holds (sign-extended).
+fn word(v: u32) -> u64 {
+    v as i32 as i64 as u64
+}
 
 /// Run `body` on a stack frame of `size` bytes and return to the caller. If a
 /// callee unwinds, the frame and return address stay as they were at the call.
@@ -86,7 +86,7 @@ fn a_manual_controller_update(c: &mut Cpu) {
 
 /// Update the active controller, then compute the view from its result.
 fn game_camera_update(c: &mut Cpu, camera: u64) -> Flow {
-    let controller = Addr(camera as u32).off(ACTIVE_CONTROLLER).lw(c);
+    let controller = word(c.read_object::<GameCamera, _>(camera as u32, |g| g.controller));
     abi::set_reg(c, A1, controller);
     call_method(
         c,
@@ -107,16 +107,15 @@ fn a_game_camera_update(c: &mut Cpu) {
 /// Activate the controller for `mode`: 1 manual, 2 chase, 3 script. Returns the
 /// controller, or for any other mode the constant the last comparison used.
 fn set_controller(c: &mut Cpu, camera: Addr, mode: i64) -> u64 {
-    let field = match mode {
-        1 => MANUAL_CONTROLLER,
-        2 => CHASE_CONTROLLER,
-        3 => SCRIPT_CONTROLLER,
+    let controller = match mode {
+        1 => c.read_object::<GameCamera, _>(camera.0, |g| g.manual_controller),
+        2 => c.read_object::<GameCamera, _>(camera.0, |g| g.chase_controller),
+        3 => c.read_object::<GameCamera, _>(camera.0, |g| g.script_controller),
         _ if mode < 3 => return 1,
         _ => return 3,
     };
-    let controller = camera.off(field).lw(c);
-    camera.off(ACTIVE_CONTROLLER).sw(c, controller);
-    controller
+    c.object::<GameCamera>(camera.0).controller = controller;
+    word(controller)
 }
 
 fn a_set_controller(c: &mut Cpu) {
@@ -129,11 +128,11 @@ fn a_set_controller(c: &mut Cpu) {
 
 /// Point the chase controller's target at `rider` and reset the controller.
 fn set_target_rider(c: &mut Cpu, camera: Addr, rider: u32) -> Flow {
-    let chase = Addr(camera.off(CHASE_CONTROLLER).read_u32(c));
+    let chase = Addr(c.read_object::<GameCamera, _>(camera.0, |g| g.chase_controller));
     let target = Addr(chase.off(CHASE_TARGET).read_u32(c));
     target.off(TARGET_RIDER).write_u32(c, rider);
     // The game reads the controller again after the store.
-    let chase = camera.off(CHASE_CONTROLLER).lw(c);
+    let chase = word(c.read_object::<GameCamera, _>(camera.0, |g| g.chase_controller));
     abi::set_reg(c, A1, chase);
     call_method(c, chase, CONTROLLER_VTABLE, CONTROLLER_RESET, 0x0015_edf4)
 }

@@ -11,13 +11,10 @@ use ssx3_ee_rt::cpu::reg::{A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{camera_base, read_camera_base};
 
 const VTABLE: u32 = 0x0045_b8b0;
-const EYE: u32 = 0x20;
-const ROTATION: u32 = 0x30;
 const VIEW: u32 = 0x40;
-const VIEW_TRANSLATION: u32 = 0x70;
-const FORWARD: u32 = 0x80;
 const VTABLE_FIELD: u32 = 0x90;
 
 const DEFAULT_FORWARD: Addr = Addr(0x004f_f140);
@@ -41,6 +38,11 @@ const ONLY_Y: u8 = 0b0100;
 const ONLY_Z: u8 = 0b0010;
 const ONLY_W: u8 = 0b0001;
 
+/// A quadword as the camera's four-word field.
+fn lanes(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
+
 /// Reset the eye, rotation and forward direction. Returns the three vectors.
 fn construct(c: &mut Cpu, camera: Addr) -> [Vec4; 3] {
     let eye = Vec4::default();
@@ -51,10 +53,15 @@ fn construct(c: &mut Cpu, camera: Addr) -> [Vec4; 3] {
         w: VuF32::ONE,
     };
     camera.off(VTABLE_FIELD).write_u32(c, VTABLE);
-    camera.off(EYE).write_vec4(c, eye);
-    camera.off(ROTATION).write_vec4(c, rotation);
+    camera_base(c, camera.0, |cam| {
+        cam.eye = lanes(eye);
+        cam.orientation = lanes(rotation);
+    });
+    // The default direction may lie inside the camera's own block: read it from guest RAM
+    // as the writes above left it.
+    c.release_object(camera.0);
     let forward = DEFAULT_FORWARD.read_vec4(c);
-    camera.off(FORWARD).write_vec4(c, forward);
+    camera_base(c, camera.0, |cam| cam.direction = lanes(forward));
     [eye, rotation, forward]
 }
 
@@ -77,8 +84,8 @@ fn gp_float(c: &mut Cpu, below: u32) -> FpuF32 {
 
 /// Yaw of the camera's rotation quaternion, in radians.
 fn yaw(c: &mut Cpu, camera: Addr) -> Result<FpuF32, Unwound> {
-    let q = camera.off(ROTATION);
-    let [x, y, z, w] = [0, 4, 8, 12].map(|lane| q.off(lane).read_fpu(c));
+    let q = read_camera_base(c, camera.0, |g| g.orientation);
+    let [x, y, z, w] = q.map(FpuF32);
     let (xx, zz) = (x * x, z * z);
     let (wx, wz) = (w * x, w * z);
     let half = y * x - wz;
@@ -132,18 +139,6 @@ fn a_yaw(c: &mut Cpu) {
     });
 }
 
-fn load_matrix(c: &mut Cpu, first: usize, at: Addr) {
-    for i in 0..4 {
-        c.lqc2(first + i, at.off(16 * i as u32).0);
-    }
-}
-
-fn store_matrix(c: &mut Cpu, first: usize, at: Addr) {
-    for i in 0..4 {
-        c.sqc2(first + i, at.off(16 * i as u32).0);
-    }
-}
-
 /// Rotation rows of the quaternion in VF4, into the xyz of VF10 to VF12. VF1
 /// becomes one, VF6 the doubled squares, VF7 the doubled products with w and
 /// VF8 the doubled products of two axes. A wider mask writes only lanes that are
@@ -191,14 +186,26 @@ fn transform(vu: &mut dyn Vu0, out: u8, row: u8) {
 /// Rebuild the view matrix: the rotation times the axis permutation, then the
 /// negated eye transformed by that for the translation. Returns the eye.
 fn update_matrices(c: &mut Cpu, camera: Addr) -> [FpuF32; 3] {
-    let view = camera.off(VIEW);
-    load_matrix(c, 1, AXIS_REMAP);
-    store_matrix(c, 1, view);
-    c.lqc2(4, camera.off(ROTATION).0);
-    rotation_rows(c.vu0());
-
-    load_matrix(c, 4, view);
+    let remap: [[u32; 4]; 4] = std::array::from_fn(|i| {
+        let row = AXIS_REMAP.off(16 * i as u32);
+        [0, 4, 8, 12].map(|lane| row.off(lane).read_u32(c))
+    });
+    let orientation = camera_base(c, camera.0, |cam| {
+        for (i, row) in remap.iter().enumerate() {
+            cam.view_matrix[4 * i..4 * i + 4].copy_from_slice(row);
+        }
+        cam.orientation
+    });
     let vu = c.vu0();
+    for (i, row) in remap.iter().enumerate() {
+        vu.set_vf(1 + i, *row);
+    }
+    vu.set_vf(4, orientation);
+    rotation_rows(vu);
+
+    for (i, row) in remap.iter().enumerate() {
+        vu.set_vf(4 + i, *row);
+    }
     // The rows and the constant VF0 as the last row move to VF8 to VF11.
     let rows = [10, 11, 12, 0].map(|r| vu.vf(r));
     for (i, row) in rows.into_iter().enumerate() {
@@ -207,15 +214,26 @@ fn update_matrices(c: &mut Cpu, camera: Addr) -> [FpuF32; 3] {
     for i in 0..4 {
         transform(vu, 12 + i, 8 + i);
     }
-    store_matrix(c, 12, view);
+    let view: [[u32; 4]; 4] = std::array::from_fn(|i| vu.vf(12 + i));
+    let eye = camera_base(c, camera.0, |cam| {
+        for (i, row) in view.iter().enumerate() {
+            cam.view_matrix[4 * i..4 * i + 4].copy_from_slice(row);
+        }
+        let [x, y, z, _] = cam.eye;
+        [x, y, z].map(FpuF32)
+    });
 
-    let eye = [0, 4, 8].map(|lane| camera.off(EYE + lane).read_fpu(c));
-    load_matrix(c, 4, view);
-    let [x, y, z] = eye.map(|v| (-v).0);
     let vu = c.vu0();
+    for (i, row) in view.iter().enumerate() {
+        vu.set_vf(4 + i, *row);
+    }
+    let [x, y, z] = eye.map(|v| (-v).0);
     vu.set_vf(8, [x, y, z, FpuF32::ONE.0]);
     transform(vu, 12, 8);
-    c.sqc2(12, camera.off(VIEW_TRANSLATION).0);
+    let translation = vu.vf(12);
+    camera_base(c, camera.0, |cam| {
+        cam.view_matrix[12..16].copy_from_slice(&translation)
+    });
     eye
 }
 

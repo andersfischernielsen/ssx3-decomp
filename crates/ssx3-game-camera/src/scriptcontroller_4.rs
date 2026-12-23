@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,7 +84,9 @@ const GP_BASE: u32 = 0x004a_30f0;
 const GP_SCRIPT_ENGINE: u32 = 0x84c;
 const GP_SSX_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_RACE: u32 = 0x0c;
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
 
 /// The script camera controller (`ScriptCamController`) and the script camera object's chain.
@@ -391,8 +394,8 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     } else {
         let app = rd32(c, GP_BASE.wrapping_sub(GP_SSX_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let race = rd32(c, game.wrapping_add(GAME_RACE));
-        rd32(c, race.wrapping_add(RACE_RIDERS))
+        let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+        c.read_object::<Ai, _>(race, |a| a.riders[0])
     };
 
     wrf(c, this.wrapping_add(SC_X4), near);
@@ -613,8 +616,8 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         let app = rd32(c, GP_BASE.wrapping_sub(GP_SSX_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let race = rd32(c, game.wrapping_add(GAME_RACE));
-        rd32(c, race.wrapping_add(RACE_RIDERS))
+        let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+        c.read_object::<Ai, _>(race, |a| a.riders[0])
     };
     wrf(c, this.wrapping_add(SC_X4), near);
     let far = rdf(c, header.wrapping_add(HDR_FAR));
