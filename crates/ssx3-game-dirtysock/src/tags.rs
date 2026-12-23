@@ -461,6 +461,47 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
     }
 }
 
+/// [`tag_field_find`] in an owned text: where the value of `name` starts. Nothing before the text
+/// or the name counts as part of it. The original read the byte before its buffer there.
+pub(crate) fn find_in_text(c: &mut Cpu, text: &[u8], name: &[u8]) -> Option<usize> {
+    let poll = |c: &mut Cpu, head| {
+        if event_due(c) {
+            deliver_event_here(c, head);
+        }
+    };
+    let class = |c: &mut Cpu, byte: u8| c.lbu(TAG_FOLD_TABLE + u32::from(byte));
+    if text.is_empty() || name.is_empty() {
+        return None;
+    }
+    for _ in 1..name.len() {
+        poll(c, FIND_NAME_END);
+    }
+    for (at, &byte) in text.iter().enumerate() {
+        if !matches!(byte, b'=' | b':') {
+            poll(c, FIND_SCAN);
+            continue;
+        }
+        let next = text.get(at + 1).copied().unwrap_or(0);
+        let blank_before = |i: usize| i == 0 || text[i - 1] < 0x21;
+        if next < 0x20 && blank_before(at) {
+            return None;
+        }
+        poll(c, FIND_MATCH);
+        for (n, &letter) in name.iter().rev().enumerate() {
+            if n == at || class(c, text[at - 1 - n]) != class(c, letter) {
+                break;
+            }
+            if n > 0 {
+                poll(c, FIND_BACK);
+            }
+            if n + 1 == name.len() && blank_before(at - n - 1) {
+                return Some(at + 1 + usize::from(next == b' '));
+            }
+        }
+    }
+    None
+}
+
 // --- TagFieldFindSkipWs. -----------------------------------------------------------------------
 
 /// `char* TagFieldFindSkipWs(char* record)` (0x3eb8b8): look up `"~~"`, then skip bytes 1..0x20;
@@ -2997,7 +3038,7 @@ mod writer_tests {
         assert_eq!(c.bus.read32(RESULT), 3);
     }
 
-    /// The search against the generated one, with the loop heads it passes, on every short text.
+    /// Both searches against the generated one, with the loop heads they pass, on every short text.
     #[test]
     fn searches_on_short_texts() {
         use std::cell::RefCell;
@@ -3029,7 +3070,10 @@ mod writer_tests {
                 let want = (c.g[V0][0] as u32, HEADS.take());
                 let pointer = tag_field_find(&mut c, RECORD, NAME);
                 assert_eq!((pointer, HEADS.take()), want, "{name:x?} in {text:x?}");
-                found += u32::from(pointer != 0);
+                let owned = find_in_text(&mut c, text, name);
+                let owned = owned.map_or(0, |at| RECORD + at as u32);
+                assert_eq!((owned, HEADS.take()), want, "{name:x?} in {text:x?}, owned");
+                found += u32::from(owned != 0);
             });
         }
         assert!(found > 1000, "{found}");

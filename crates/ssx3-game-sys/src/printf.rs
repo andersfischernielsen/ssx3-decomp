@@ -372,6 +372,17 @@ fn halt_on_flags(c: &mut Cpu, out: &ssx3_printf::Formatted) {
 /// arguments, or the `va_list`). Not reproduced: the guest FILE and va_list spill, `f12`..`f18`,
 /// a format or `%s` argument that aliases `dest`.
 pub fn sprintf_entry(c: &mut Cpu, dest: u32, fmt: u32, regs: &[u64], ap: u32) -> u32 {
+    let out = format_slots(c, fmt, regs, ap);
+    write_terminated(c, dest, &out.bytes, out.bytes.len());
+    out.result
+}
+
+/// [`sprintf_entry`] into an owned buffer: the formatted bytes, without the NUL.
+pub fn sprintf_slots(c: &mut Cpu, fmt: u32, regs: &[u64], ap: u32) -> Vec<u8> {
+    format_slots(c, fmt, regs, ap).bytes
+}
+
+fn format_slots(c: &mut Cpu, fmt: u32, regs: &[u64], ap: u32) -> ssx3_printf::Formatted {
     let loc = locale(c);
     let format = cstring(c, fmt);
     let out = {
@@ -379,8 +390,7 @@ pub fn sprintf_entry(c: &mut Cpu, dest: u32, fmt: u32, regs: &[u64], ap: u32) ->
         ssx3_printf::format(&loc, &format, &mut source)
     };
     halt_on_flags(c, &out);
-    write_terminated(c, dest, &out.bytes, out.bytes.len());
-    out.result
+    out
 }
 
 /// `vsnprintf` (0x418720): the engine with room `n` ([`ssx3_printf::format_bounded`]): the

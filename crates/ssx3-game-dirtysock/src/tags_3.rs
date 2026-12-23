@@ -344,14 +344,23 @@ pub fn tag_field_get_address(c: &mut Cpu, data: u32, defval: u64) -> u64 {
 /// (bytes 33..126) into a FourCC starting from four spaces (0x20202020); empty, control-start,
 /// high-byte-start or `data == 0` returns `defval` whole.
 pub fn tag_field_get_token(c: &mut Cpu, data: u32, defval: u64) -> u64 {
+    read_token(c, data, defval, guest_byte)
+}
+
+/// [`tag_field_get_token`] of the value at `at` in an owned text.
+pub(crate) fn token_in_text(c: &mut Cpu, text: &[u8], at: usize) -> u64 {
+    read_token(c, at as u32 + 1, 0, text_byte(text))
+}
+
+fn read_token(c: &mut Cpu, data: u32, defval: u64, load: impl Fn(&mut Cpu, u32) -> u8) -> u64 {
     if data == 0 {
         return defval;
     }
-    let first_signed = lb(c, data);
+    let first_signed = i64::from(load(c, data) as i8);
     if first_signed < 33 {
         return defval;
     }
-    let first = lbu(c, data) as u32;
+    let first = u32::from(load(c, data));
     if first_signed >= 127 {
         return defval;
     }
@@ -366,11 +375,11 @@ pub fn tag_field_get_token(c: &mut Cpu, data: u32, defval: u64) -> u64 {
         if (0x20ff_fffeu32 as i64) < (tok as i32 as i64) {
             return sx64(tok);
         }
-        let ch = lb(c, p);
+        let ch = i64::from(load(c, p) as i8);
         if ch < 33 {
             return sx64(tok);
         }
-        let next = lbu(c, p) as u32;
+        let next = u32::from(load(c, p));
         if ch >= 127 {
             return sx64(tok);
         }
@@ -596,9 +605,17 @@ pub fn tag_field_get_delim(
 /// -1 when there is no data and no default or on a copy with `iLength <= 0`; the `strlen`
 /// measurement answer keeps its full 64-bit register.
 pub fn tag_field_get_string(c: &mut Cpu, data: u32, buf: u32, len: i64, dflt: u32) -> R<u64> {
-    read_string(c, data, len, dflt, buf == 0, |c, offset, byte| {
-        c.sb(buf.wrapping_add(offset), byte);
-    })
+    read_string(
+        c,
+        data,
+        len,
+        dflt,
+        buf == 0,
+        guest_byte,
+        |c, offset, byte| {
+            c.sb(buf.wrapping_add(offset), byte);
+        },
+    )
 }
 
 /// Decoded field bytes, including the final NUL when one was written. Empty
@@ -619,8 +636,24 @@ impl FieldString {
 
 /// Copy a string value under the same length and default rules as TagFieldGetString.
 pub fn string_value(c: &mut Cpu, data: u32, len: i64, dflt: u32) -> FieldString {
+    copied_string(c, data, len, dflt, guest_byte)
+}
+
+/// [`string_value`] of the value at `at` in an owned text.
+pub(crate) fn string_in_text(c: &mut Cpu, text: &[u8], at: usize, len: i64) -> FieldString {
+    // A null pointer means a missing field, so offsets count from 1.
+    copied_string(c, at as u32 + 1, len, 0, text_byte(text))
+}
+
+fn copied_string(
+    c: &mut Cpu,
+    data: u32,
+    len: i64,
+    dflt: u32,
+    load: impl Fn(&mut Cpu, u32) -> u8,
+) -> FieldString {
     let mut bytes = Vec::new();
-    let result = read_string(c, data, len, dflt, false, |_, _, byte| {
+    let result = read_string(c, data, len, dflt, false, load, |_, _, byte| {
         bytes.push(byte as u8)
     })
     .expect("only the measurement path calls strlen");
@@ -631,12 +664,22 @@ pub fn string_value(c: &mut Cpu, data: u32, len: i64, dflt: u32) -> FieldString 
     }
 }
 
+fn guest_byte(c: &mut Cpu, at: u32) -> u8 {
+    c.lbu(at) as u8
+}
+
+/// The bytes of `text` at offsets that count from 1, then NULs.
+fn text_byte(text: &[u8]) -> impl Fn(&mut Cpu, u32) -> u8 + '_ {
+    move |_, at| text.get(at as usize - 1).copied().unwrap_or(0)
+}
+
 fn read_string(
     c: &mut Cpu,
     data: u32,
     len: i64,
     dflt: u32,
     measure: bool,
+    load: impl Fn(&mut Cpu, u32) -> u8,
     mut write: impl FnMut(&mut Cpu, u32, u64),
 ) -> R<u64> {
     if data == 0 {
@@ -671,13 +714,13 @@ fn read_string(
         }
     }
     let mut a3 = data;
-    let first = lb(c, a3);
+    let first = i64::from(load(c, a3) as i8);
     let quote: u32;
     if first == b'"' as i64 {
-        quote = lbu(c, a3);
+        quote = u32::from(load(c, a3));
         a3 = a3.wrapping_add(1);
     } else if first == b'\'' as i64 {
-        quote = lbu(c, a3);
+        quote = u32::from(load(c, a3));
         a3 = a3.wrapping_add(1);
     } else {
         quote = 0;
@@ -693,7 +736,7 @@ fn read_string(
             write(c, t2, 0);
             return Ok(sx64((t0 as u32).wrapping_sub(1)));
         }
-        let first_ch = lbu(c, a3);
+        let first_ch = u32::from(load(c, a3));
         let first_v = first_ch & 0xff;
         if first_v == quote || first_v < 0x20 {
             write(c, t2, 0);
@@ -703,20 +746,20 @@ fn read_string(
         loop {
             let v0: u32;
             if v1 != b'%' as u32 {
-                v0 = lbu(c, a3);
+                v0 = u32::from(load(c, a3));
                 t0 = sx64((t0 as u32).wrapping_add(1));
                 a3 = a3.wrapping_add(1);
             } else {
-                let b1 = lbu(c, a3.wrapping_add(1));
+                let b1 = u32::from(load(c, a3.wrapping_add(1)));
                 if b1 != b'%' as u32 {
                     if b1 < 0x20 {
-                        v0 = lbu(c, a3);
+                        v0 = u32::from(load(c, a3));
                         t0 = sx64((t0 as u32).wrapping_add(1));
                         a3 = a3.wrapping_add(1);
                     } else {
-                        let b2 = lbu(c, a3.wrapping_add(2));
+                        let b2 = u32::from(load(c, a3.wrapping_add(2)));
                         if b2 < 0x20 {
-                            v0 = lbu(c, a3);
+                            v0 = u32::from(load(c, a3));
                             t0 = sx64((t0 as u32).wrapping_add(1));
                             a3 = a3.wrapping_add(1);
                         } else {
@@ -739,7 +782,7 @@ fn read_string(
                 write(c, t2, 0);
                 return Ok(sx64((t0 as u32).wrapping_sub(1)));
             }
-            let ch = lbu(c, a3);
+            let ch = u32::from(load(c, a3));
             let v = ch & 0xff;
             if v == quote || v < 0x20 {
                 write(c, t2, 0);
@@ -1388,6 +1431,7 @@ mod tests {
             b"ABCDEFGH",
             b"\x7fA",
             b"\x80A",
+            b"A!~B",
         ];
         fakes::boundary_mapped(
             old_get_token,

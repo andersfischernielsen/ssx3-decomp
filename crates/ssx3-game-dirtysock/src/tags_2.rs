@@ -99,7 +99,8 @@ const STRUCTURE_DIGIT: u32 = 0x003e_c560;
 const STRUCTURE_COPY: u32 = 0x003e_c598;
 const STRUCTURE_STRING: u32 = 0x003e_c5e8;
 
-fn poll(c: &mut Cpu, head: u32) {
+/// Deliver an event that is due at the loop head `head`.
+pub(crate) fn poll(c: &mut Cpu, head: u32) {
     if event_due(c) {
         deliver_event_here(c, head);
     }
