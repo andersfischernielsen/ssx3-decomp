@@ -34,8 +34,48 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
+
+/// `GameModule.ai` of the game module at `game`.
+fn game_ai(c: &mut Cpu, game: u32) -> u32 {
+    c.read_object::<GameModule, _>(game, |g| g.ai)
+}
+
+/// `Ai.riders[being]`: the word at `ai + 0x28 + 4 * being`. An index the game does not produce
+/// halts; -1/-2 and 6/7 land on the neighbouring typed fields as the raw address did.
+fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
+    let word = c.read_object::<Ai, _>(ai, |a| match being as i32 {
+        -2 => Some(a.podium_actors[0]),
+        -1 => Some(a.podium_actors[1]),
+        0..=5 => Some(a.riders[being as usize]),
+        6 | 7 => Some(a.players[being as usize - 6]),
+        _ => None,
+    });
+    word.unwrap_or_else(|| {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "AI rider index outside the rider table");
+        0
+    })
+}
+
+/// The word at `ai + 0x40 + 4 * index` (`Ai.players`, running on into `computers`, `actors` and
+/// the mission rider as the raw address did). An index past those halts.
+fn ai_player(c: &mut Cpu, ai: u32, index: u32) -> u32 {
+    let word = c.read_object::<Ai, _>(ai, |a| match index {
+        0..=1 => Some(a.players[index as usize]),
+        2..=6 => Some(a.computers[index as usize - 2]),
+        7..=11 => Some(a.actors[index as usize - 7]),
+        12 => Some(a.mission_rider),
+        _ => None,
+    });
+    word.unwrap_or_else(|| {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "AI player index outside the player table");
+        0
+    })
+}
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -58,13 +98,6 @@ const GP_AVALANCHE_BAD_COOKIE: u32 = 0x09d4;
 
 /// App / game / AI / view-manager chain.
 const APP_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0x0c;
-const GAME_VIEW_MAN: u32 = 0x84;
-
-/// AI arrays: player records at `AI + 0x40 + 4*i`, count at `+0x7c`, riders at `AI + 0x28 + 4*i`.
-const AI_PLAYERS: u32 = 0x40;
-const AI_PLAYER_COUNT: u32 = 0x7c;
-const AI_RIDERS: u32 = 0x28;
 
 /// Player record -> rider base (`+0x18`); rider `cBeing` subobject at `+0x6c0`; view index at
 /// `+0x870`; local flag at `+0x87c`.
@@ -306,10 +339,10 @@ fn shake_by_distance(
         return Ok(());
     }
     let mut index: u32 = 0;
-    let mut ai = rd32(c, game.wrapping_add(GAME_AI));
+    let mut ai = game_ai(c, game);
     loop {
         let offset = index.wrapping_shl(2);
-        let player = c.lw(ai.wrapping_add(offset).wrapping_add(AI_PLAYERS)) as u32;
+        let player = ai_player(c, ai, offset.wrapping_shr(2));
         let core = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
         let base = core.wrapping_add(RIDER_BEING);
         let vt = c.lw(base) as u32;
@@ -341,13 +374,13 @@ fn shake_by_distance(
         // local flag, so the next iteration's virtual calls observe it even when no shake runs.
         c.f[13] = dist.0;
 
-        let ai2 = rd32(c, game.wrapping_add(GAME_AI));
-        let player2 = c.lw(ai2.wrapping_add(offset).wrapping_add(AI_PLAYERS)) as u32;
+        let ai2 = game_ai(c, game);
+        let player2 = ai_player(c, ai2, offset.wrapping_shr(2));
         let core2 = c.lw(player2.wrapping_add(PLAYER_RIDER)) as u32;
         let local = c.lw(core2.wrapping_add(RIDER_IS_LOCAL)) != 0;
         let view = c.lw(core2.wrapping_add(RIDER_VIEW_INDEX)) as u32;
         if local {
-            let viewman = rd32(c, game.wrapping_add(GAME_VIEW_MAN));
+            let viewman = c.read_object::<GameModule, _>(game, |g| g.view_man);
             let voff = view.wrapping_shl(2);
             let scaled = (FpuF32(dist.0) * FpuF32(scale_bits)).0;
             let shake_type = c.lw(gp.wrapping_add(GP_SHAKE_TYPE));
@@ -366,7 +399,7 @@ fn shake_by_distance(
         if !(next < limit) {
             break;
         }
-        ai = rd32(c, game.wrapping_add(GAME_AI));
+        ai = game_ai(c, game);
         if event_due(c) {
             deliver_event_here(c, CAMERA_BY_DISTANCE_HEAD);
         }
@@ -382,10 +415,10 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
         return Ok(());
     }
     let mut index: u32 = 0;
-    let mut ai = rd32(c, game.wrapping_add(GAME_AI));
+    let mut ai = game_ai(c, game);
     loop {
         let offset = index.wrapping_shl(2);
-        let player = c.lw(ai.wrapping_add(offset).wrapping_add(AI_PLAYERS)) as u32;
+        let player = ai_player(c, ai, offset.wrapping_shr(2));
         let core = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
         let base = core.wrapping_add(RIDER_BEING);
         let vt = c.lw(base) as u32;
@@ -396,15 +429,15 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
         let matched = res == being;
         index = index.wrapping_add(1);
         if matched {
-            let ai2 = rd32(c, game.wrapping_add(GAME_AI));
-            let player2 = c.lw(ai2.wrapping_add(offset).wrapping_add(AI_PLAYERS)) as u32;
+            let ai2 = game_ai(c, game);
+            let player2 = ai_player(c, ai2, offset.wrapping_shr(2));
             let core2 = c.lw(player2.wrapping_add(PLAYER_RIDER)) as u32;
             let local = c.lw(core2.wrapping_add(RIDER_IS_LOCAL)) != 0;
             let view = c.lw(core2.wrapping_add(RIDER_VIEW_INDEX)) as u32;
             if !local {
                 return Ok(());
             }
-            let viewman = rd32(c, game.wrapping_add(GAME_VIEW_MAN));
+            let viewman = c.read_object::<GameModule, _>(game, |g| g.view_man);
             let voff = view.wrapping_shl(2);
             let shake_type = c.lw(gp.wrapping_add(GP_SHAKE_TYPE));
             let camera = c.lw(viewman.wrapping_add(voff).wrapping_add(VIEW_PLAYER_CAMERA));
@@ -419,7 +452,7 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
         }
         let next = index as i32 as i64;
         if next < limit {
-            ai = rd32(c, game.wrapping_add(GAME_AI));
+            ai = game_ai(c, game);
             if event_due(c) {
                 deliver_event_here(c, CAMERA_BEING_HEAD);
             }
@@ -481,8 +514,8 @@ pub fn wscript_fn_camera_shake(c: &mut Cpu, out_full: u64, count: u64, params: u
         if keyword == 0 {
             let app = rd32(c, gp.wrapping_sub(GP_APP));
             let game = rd32(c, app.wrapping_add(APP_GAME));
-            let ai = rd32(c, game.wrapping_add(GAME_AI));
-            let count_word = rd32(c, ai.wrapping_add(AI_PLAYER_COUNT));
+            let ai = game_ai(c, game);
+            let count_word = c.read_object::<Ai, _>(ai, |a| a.players_allocated) as u32;
             let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
             let being = c.lw(manager);
             if obj != 0 {
@@ -537,11 +570,8 @@ pub fn wscript_screen_flash(c: &mut Cpu, out_full: u64, count: u64, params: u64)
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         if being != u64::MAX {
             let game = rd32(c, app.wrapping_add(APP_GAME));
-            let ai = rd32(c, game.wrapping_add(GAME_AI));
-            let slot = ai
-                .wrapping_add((being as u32).wrapping_shl(2))
-                .wrapping_add(AI_RIDERS);
-            let rider = c.lw(slot);
+            let ai = game_ai(c, game);
+            let rider = sx(ai_rider(c, ai, being as u32));
             let base = if rider == 0 {
                 0
             } else {
@@ -845,6 +875,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Fixture-side guest offsets (the code under test uses the typed structs).
+    const GAME_AI: u32 = 0x0c;
+    const GAME_VIEW_MAN: u32 = 0x84;
+    const AI_PLAYERS: u32 = 0x40;
+    const AI_PLAYER_COUNT: u32 = 0x7c;
+    const AI_RIDERS: u32 = 0x28;
+
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{Rng, DATA, GAME_GP};
     use crate::ssx3_ee;

@@ -22,6 +22,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -36,12 +37,6 @@ const AI_DESTROY_ALL_RIDERS: u32 = 0x0012_b090;
 
 /// `gp - 0x204`: `cGameComm_mGameComm` (`D_004A2EEC`).
 const GP_GAME_COMM_POINTER: u32 = 0x0204;
-
-/// `cAI` fields.
-const AI_RACE_TICKS: u32 = 0x0c;
-
-/// `cAIStateHandler` field (`cPreRaceHandler::mState`).
-const HANDLER_STATE: u32 = 0x04;
 
 /// `Trick_BuildName`'s table base registers: `t0 = 0x0044_0000` (`D_0043D160` at
 /// `t0 - 0x2ea0`) and the grab-name table at `gp - 0x2100` (`D_004A0FF0`).
@@ -300,10 +295,12 @@ pub fn race_state_end_race_enter(c: &mut Cpu) -> R<()> {
 // --- RaceStatePreRace_Enter (0x113d18). --------------------------------------------------------
 
 /// `void cPreRaceHandler::OnGainState(cAI& ai)` (0x113d18): clear the AI's `raceTicks`
-/// (`ai + 0x0c`) and the handler's `mState` (`this + 0x04`).
+/// (`Ai::event_timer_tick`) and the handler's `mState` (`Ai::pre_race_state`, `this` is the
+/// embedded handler `ai + Ai::PRE_RACE_HANDLER`).
 pub fn race_state_pre_race_enter_00113d18(c: &mut Cpu, this: u32, ai: u32) {
-    c.sw(ai.wrapping_add(AI_RACE_TICKS), 0);
-    c.sw(this.wrapping_add(HANDLER_STATE), 0);
+    c.object::<Ai>(ai).event_timer_tick = 0;
+    let handler_ai = Ai::of_handler(this, Ai::PRE_RACE_HANDLER);
+    c.object::<Ai>(handler_ai).pre_race_state = 0;
 }
 
 // --- RaceStatePreRace_Update (0x113d28). -------------------------------------------------------
@@ -769,10 +766,11 @@ mod tests {
                 let mut r = prepare(c, seed, ENTRY_PRE_RACE_ENTER);
                 fill(c, &mut r, HANDLER, 0x40 / 4);
                 fill(c, &mut r, AI, 0x40 / 4);
-                let (this, ai) = match seed % 3 {
-                    0 => (HANDLER, AI),
-                    1 => (AI.wrapping_add(8), AI),
-                    _ => (HANDLER, HANDLER.wrapping_sub(8)),
+                // The handler is embedded in the AI block (`this = ai + 0xb4`): a typed AI view
+                // is one block, so every placement keeps that relation.
+                let (this, ai) = match seed % 2 {
+                    0 => (AI + Ai::PRE_RACE_HANDLER, AI),
+                    _ => (HANDLER + Ai::PRE_RACE_HANDLER, HANDLER),
                 };
                 let this_hi = if seed % 4 == 0 {
                     0xdead_beef_0000_0000u64

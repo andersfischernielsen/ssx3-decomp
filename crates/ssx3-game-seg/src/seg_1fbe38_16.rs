@@ -30,6 +30,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,18 +68,10 @@ const SECTION_ENTRIES: u32 = 0x1c;
 /// `gp - 0x848`: `SSXApp*`; `+0x84` -> game; game `+0x0c` -> AI, `+0x78` -> SectionMan.
 const GP_APP_SUB: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0x0c;
-const GAME_SECTION_MAN: u32 = 0x78;
 /// `gp - 0x84c`: script engine; `+0x550` = playing-NIS flag (2 selects the viewer loops).
 const GP_SCRIPT_ENGINE: u32 = 0x84c;
 const ENGINE_NIS_PLAYING: u32 = 0x550;
 
-/// `cAI` fields: riders, players and mission riders, plus their counts.
-const AI_RIDERS: u32 = 0x28;
-const AI_PLAYERS: u32 = 0x40;
-const AI_PLAYERS_COUNT: u32 = 0x7c;
-const AI_MISSION_RIDERS: u32 = 0x70;
-const AI_MISSION_COUNT: u32 = 0x88;
 /// A player record's rider pointer; the rider's `cBeing` subobject at `+0x6c0` and its v-table
 /// slots `isComputer` (`+0x48`) and `getPosition` (`+0x28`).
 const PLAYER_RIDER: u32 = 0x18;
@@ -312,10 +305,19 @@ fn call_being_entry(c: &mut Cpu, being: u32) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let app = rd32(c, gp.wrapping_sub(GP_APP_SUB));
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let ai = rd32(c, game.wrapping_add(GAME_AI));
-    let rider = c.lw(ai
-        .wrapping_add(AI_RIDERS)
-        .wrapping_add(being.wrapping_shl(2)));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
+    let rider = match riders.get(being as usize) {
+        Some(r) => sx(*r),
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x002f_e840,
+                "script rider index outside the AI rider table",
+            );
+            0
+        }
+    };
     let mut v1 = sx((rider as u32).wrapping_add(RIDER_BEING));
     if rider == 0 {
         v1 = 0;
@@ -344,7 +346,18 @@ fn near_viewer(c: &mut Cpu, gp: u32, pos: [VuF32; 4], active: bool) -> R<bool> {
     }
     let app = rd32(c, gp.wrapping_sub(GP_APP_SUB));
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let ai = rd32(c, game.wrapping_add(GAME_AI));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    // One read of the AI's player and mission tables (the loops only run native code and
+    // guest callees that do not write the AI).
+    let (players_count, players_tab, mission_count, mission_rider) =
+        c.read_object::<Ai, _>(ai, |a| {
+            (
+                a.players_allocated,
+                a.players,
+                a.mission_riders_loaded,
+                a.mission_rider,
+            )
+        });
     let (plim_off, mlim_off, phead, mhead) = if active {
         (
             GP_DIST_ACTIVE_PLAYERS,
@@ -360,16 +373,15 @@ fn near_viewer(c: &mut Cpu, gp: u32, pos: [VuF32; 4], active: bool) -> R<bool> {
             AP_MISSION_LOOP_STATIC,
         )
     };
-    let players = c.lw(ai.wrapping_add(AI_PLAYERS_COUNT)) as i64;
+    let players = players_count as i64;
     if players > 0 {
         let limit = FpuF32(rd32(c, gp.wrapping_sub(plim_off)));
         let mut i: u64 = 0;
         while (i as i64) < players {
-            let entry = rd32(
-                c,
-                ai.wrapping_add(AI_PLAYERS)
-                    .wrapping_add((i as u32).wrapping_shl(2)),
-            );
+            let Some(&entry) = players_tab.get(i as usize) else {
+                (c.hooks.fatal)(c, 0x0030_2048, "AI player index outside the player table");
+                return Ok(false);
+            };
             if near_entry(c, entry, pos, limit)? {
                 return Ok(true);
             }
@@ -379,16 +391,16 @@ fn near_viewer(c: &mut Cpu, gp: u32, pos: [VuF32; 4], active: bool) -> R<bool> {
             }
         }
     }
-    let mission = c.lw(ai.wrapping_add(AI_MISSION_COUNT)) as i64;
+    let mission = mission_count as i64;
     if mission > 0 {
         let limit = FpuF32(rd32(c, gp.wrapping_sub(mlim_off)));
         let mut i: u64 = 0;
         while (i as i64) < mission {
-            let entry = rd32(
-                c,
-                ai.wrapping_add(AI_MISSION_RIDERS)
-                    .wrapping_add((i as u32).wrapping_shl(2)),
-            );
+            if i != 0 {
+                (c.hooks.fatal)(c, 0x0030_2048, "AI mission rider index outside the table");
+                return Ok(false);
+            }
+            let entry = mission_rider;
             if near_entry(c, entry, pos, limit)? {
                 return Ok(true);
             }
@@ -682,7 +694,8 @@ pub fn wscript_fn_start_event(c: &mut Cpu, out_full: u64, count: u64, params: u6
             let id_in_range = mode_arg < 8u64;
             let app = rd32(c, gp.wrapping_sub(GP_APP_SUB));
             let game = rd32(c, app.wrapping_add(APP_GAME));
-            let section_full = c.lw(game.wrapping_add(GAME_SECTION_MAN));
+            let section_full = c.read_object::<GameModule, _>(game, |g| g.section_man);
+            let section_full = sx(section_full);
             let mut mode: u64 = 0;
             if id_in_range {
                 let table = SECTION_MODE_TABLE.wrapping_add((mode_arg as u32).wrapping_shl(2));
@@ -766,6 +779,15 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    // Fixture-side guest offsets (the code under test uses the typed structs).
+    const GAME_AI: u32 = 0x0c;
+    const GAME_SECTION_MAN: u32 = 0x78;
+    const AI_RIDERS: u32 = 0x28;
+    const AI_PLAYERS: u32 = 0x40;
+    const AI_PLAYERS_COUNT: u32 = 0x7c;
+    const AI_MISSION_RIDERS: u32 = 0x70;
+    const AI_MISSION_COUNT: u32 = 0x88;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row
     /// `seg_1fbe38_16`).

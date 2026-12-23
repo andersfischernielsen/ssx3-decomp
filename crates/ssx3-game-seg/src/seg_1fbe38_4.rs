@@ -33,6 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,8 +86,6 @@ const IS_TYPE_DEAD: u64 = 6;
 /// App / game / AI / rider chain (`SSXApp::Game` at +0x84, game `AI` at +0x0c, `Riders` at
 /// +0x28 stride 4).
 const APP_GAME: u32 = 0x84;
-const GAME_AI: u32 = 0x0c;
-const AI_RIDERS: u32 = 0x28;
 
 /// `eLunoVar_Float`: the type table value that requests int-to-float conversion.
 const LUNO_TYPE_FLOAT: u32 = 2;
@@ -593,11 +592,16 @@ pub fn wscript_fn_rider_command(c: &mut Cpu, out_full: u64, count: u64, params: 
         }
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let ai = rd32(c, game.wrapping_add(GAME_AI));
-        let rider_slot = ai
-            .wrapping_add(block[0].wrapping_shl(2))
-            .wrapping_add(AI_RIDERS);
-        let rider = rd32(c, rider_slot);
+        let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
+        let Some(&rider) = riders.get(block[0] as usize) else {
+            (c.hooks.fatal)(
+                c,
+                0x002f_f850,
+                "script rider index outside the AI rider table",
+            );
+            return Ok(out_full);
+        };
         c.f[12] = block[2];
         call_full(
             c,
@@ -1192,11 +1196,11 @@ mod tests {
         put32(c, CACHE, SECTIONS);
         put32(c, SECTIONS.wrapping_add(CACHE_SECTIONS), ARRAY);
         put32(c, APP.wrapping_add(APP_GAME), GAME);
-        put32(c, GAME.wrapping_add(GAME_AI), AI);
+        put32(c, GAME.wrapping_add(0x0c), AI);
         for i in 0..4u32 {
             put32(
                 c,
-                AI.wrapping_add(AI_RIDERS).wrapping_add(4 * i),
+                AI.wrapping_add(0x28).wrapping_add(4 * i),
                 RIDER.wrapping_add(0x20 * i),
             );
         }
