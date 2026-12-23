@@ -55,15 +55,15 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 /// The application object (`gp - 0x848`): its manager (`+0x84`) and the manager's AI (`+0xc`).
 const GP_APP: u32 = 0x848;
 const APP_MANAGER: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MANAGER_AI: u32 = 0xc;
 
 /// The AI manager: the six rider pointers, their count, and the "rivalries on" flag.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDERS: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDER_COUNT: u32 = 0x78;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIVALS_ENABLED: u32 = 0x80;
 /// The rider's rival record: sworn-rival flag, rival index, level towards the last rider.
 const RIVAL_FLAG: u32 = 0xf0;

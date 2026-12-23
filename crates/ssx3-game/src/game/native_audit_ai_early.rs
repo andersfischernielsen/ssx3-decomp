@@ -74,13 +74,13 @@ const OWNER_SUB_STATE: u32 = 0xde4;
 const OWNER_AUTO_RESET: u32 = 0x350;
 
 // The AI manager (`AI`): the race state and its object, the previous ones.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_STATE: u32 = 0;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PREV_STATE: u32 = 4;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_STATE_OBJ: u32 = 0x98;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PREV_STATE_OBJ: u32 = 0x9c;
 /// Race-state object virtuals (`{ delta, fn }` slots at `+8 * slot` of the vtable at `+0`):
 /// `(ai, object)` each.
@@ -107,7 +107,7 @@ const RIDER_PATH: u32 = 0xab8;
 /// `gp - 0x848`: the game object whose `+0x84` object holds the replay at `+0x28`.
 const GP_GAME: u32 = 0x848;
 const GAME_REPLAY_HOLDER: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const HOLDER_REPLAY: u32 = 0x28;
 
 // The HUD messages (`RiderMetrix`): an array of 0x9c-byte entries whose first word is the
