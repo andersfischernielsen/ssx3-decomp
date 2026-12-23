@@ -8,24 +8,15 @@
 //! register-level stay `gcall` calls by address with whole 64-bit return values where the old
 //! body returns them.
 //!
-//! Held: `GameModule_LoadWorld` (0x0022f6b0), Rule 4. Its old 0x110-byte frame carries seven
-//! 16-byte `cBXString` temporaries at `frame+0x00..frame+0x6f` (`name`, `a`/`path`/`dir`, `b` at
-//! `+0x20` or `+0x30`, `a`/`b` at `+0x40`/`+0x50`, and `path` at `+0x60`). Legacy
-//! `cBXString_ctor_cstr` (0x3182d8), `cBXString_OpPlusCStrStr` (0x3186d0),
-//! `cBXString_OpPlusStrCStr` (0x318630) and `cBXString_assign` (0x318448) write them, the body
-//! reads the first word back (`lw(sp+0x10)`) and passes the stack objects across calls to
-//! `BigFile_Mount` (0x316978), `World_Load` (0x3a6ae0), `CameraTriggerMan_EmptyHook` (0x16ca10)
-//! and `cBXString_dtor` (0x318260). Frontier: `frame+0x00..frame+0x6f`.
-//!
-//! n43 status: still held. The producers are not owned-result yet: `cBXString_OpPlusCStrStr`
-//! (0x3186d0) and `cBXString_OpPlusStrCStr` (0x318630) are themselves held in `bxstring.rs`
-//! (Rule 4: their `ConcatCopy` temporary lives in their own frame) and have no typed port or
-//! owned-text core; `cBXString_ctor_cstr`/`assign`/`dtor` are typed but only as guest-object
-//! operations (text pointer in the object, refcounted buffer in the guest heap), and the callees
-//! (`BigFile_Mount`, `World_Load`, `CameraTriggerMan_EmptyHook`) take the `cBXString` by guest
-//! pointer. Needed first: owned `OpPlusCStrStr`/`OpPlusStrCStr` cores in `bxstring.rs`
-//! (concatenation of a C string and a string to a Rust value, with the guest buffer built only
-//! when lent) and a pointer-lending form for the three consumers.
+//! `GameModule_LoadWorld` (0x0022f6b0, n45): every `cBXString` local of the old 0x110-byte frame
+//! (`name`, `dir`, the two temporaries of each `data/worlds/<location>` sum, `path`, and the
+//! `|<dir>.cam` pair) is a Rust `u32` text pointer, built and dropped by the owned value
+//! operations of `ssx3_game_bx::bxstring` (`bx_string_*_value`: the same `operator_new_named`,
+//! `memcpy`, `strlen` and `EA_MemFree` guest calls in the same order, no object cell). The
+//! consumers take the text, not a `cBXString*` (`BigFile_Mount` 0x316978 the path text,
+//! `World_Load` 0x3a6ae0 the name text, `CameraTriggerMan_EmptyHook` 0x16ca10 the `.cam` text), so
+//! no stack cell is lent at all. The section wait is a polling loop of the old body: each round
+//! lets time pass (up to a scanline, the next event) and halts after a bound instead of spinning.
 //!
 //! The unload copies (aligned `ld`/`sd`, unaligned `ldl`/`ldr`/`sdl`/`sdr`) keep the old
 //! 32-byte all-loads-before-stores grouping and the 12-byte tail; the opponent-stats aligned
@@ -42,6 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -59,6 +51,27 @@ const GRAPHICS_MAN_SNAPSHOT_TEXTURES: u32 = 0x0036_9ff8;
 const WORLD_ON_GAME_ENTER: u32 = 0x003a_67e0;
 const WORLD_TRIGGER_MAN_RESET: u32 = 0x002b_68d0;
 const SSX_AUDIO_ENTER_GAME: u32 = 0x0028_67e8;
+
+// GameModule_LoadWorld.
+const BE_GET_BE: u32 = 0x0014_dc80;
+const BE_RACE_RECORD: u32 = 0x0014_4bc0;
+const BIG_FILE_OPEN: u32 = 0x0031_6978;
+const WORLD_LOAD: u32 = 0x003a_6ae0;
+const MEM_ALLOC: u32 = 0x0031_7d70;
+const SKY_BOX_CTOR: u32 = 0x0035_3ac0;
+const SECTION_MAN_CTOR: u32 = 0x0022_cce8;
+const SURF_PROP_CACHE_INIT_DEFAULTS: u32 = 0x002c_2f18;
+const WORLD_SOUND_CTOR: u32 = 0x002b_6aa0;
+const NASH_CREATE_FWD_DIFF: u32 = 0x0033_4800;
+const SECTION_MAN_LOAD_SECTION: u32 = 0x0022_d088;
+const SECTION_MAN_IS_LOADED: u32 = 0x0022_d278;
+const SECTION_MAN_UPDATE: u32 = 0x0022_d8d8;
+const WORLD_UPDATE: u32 = 0x003a_6928;
+const EA_THREAD_YIELD: u32 = 0x003e_5398;
+const CAMERA_TRIGGER_MAN_EMPTY_HOOK: u32 = 0x0016_ca10;
+const FOG_PARTICLE_MAN_CTOR: u32 = 0x002d_bf80;
+const LENS_FX_MAN_CONSTRUCT: u32 = 0x002e_c3e0;
+const VIEW_QUERIES_CREATE: u32 = 0x002e_d048;
 
 // GameModule_Unload.
 const BELIBRARY_SET_PHASE: u32 = 0x0014_de68;
@@ -118,6 +131,30 @@ const GP_TIMER_BLOCK: u32 = 0x2a74; // gp+0x2a74: D_004A5B64
 const GP_ENTER_FLAG_12D8: u32 = 0x12d8; // gp+0x12d8: D_004A43C8
 const GP_ENTER_FLAG_1234: u32 = 0x1234; // gp+0x1234: D_004A4324
 const GP_ENTER_FLAG_14E8: u32 = 0x14e8; // gp+0x14e8: D_004A45D8
+
+/// `GameModule_LoadWorld`: `gp - 0x1f38` selects the race record's location name (`+0x44`, or
+/// `+0x34` when zero), the shared empty string is `gp + 0xda0`'s word (`D_004A3E90`).
+const GP_LOCATION_FLAG: u32 = 0x1f38;
+const GP_EMPTY_STRING: u32 = 0xda0;
+/// The C strings the world and camera-trigger paths are built from, and the allocation tags.
+const STR_DATA_WORLDS: u32 = 0x0047_b480; // D_0047B480: "data/worlds/"
+const STR_BIG_EXT: u32 = 0x004a_2a90; // D_004A2A90: ".big"
+const STR_SKY_BOX: u32 = 0x004a_2a98; // D_004A2A98
+const STR_CAM_PREFIX: u32 = 0x004a_2aa0; // D_004A2AA0: "|"
+const STR_CAM_EXT: u32 = 0x004a_2aa8; // D_004A2AA8: ".cam"
+const TAG_SECTION_MAN: u32 = 0x0047_b728; // D_0047B728
+const TAG_SURF_PROPS: u32 = 0x0047_b738; // D_0047B738
+const TAG_WORLD_SOUND: u32 = 0x0047_b748; // D_0047B748
+const TAG_FOG: u32 = 0x0047_b758; // D_0047B758
+/// The fog particle manager's vtable word (`D_004882E0`) at `+4`.
+const FOG_VTABLE: u32 = 0x0048_82e0;
+/// The race record's location-name offsets.
+const RECORD_NAME_SHORT: u32 = 0x34;
+const RECORD_NAME_LONG: u32 = 0x44;
+/// `World` +0 -> world data; its word at `+0x3d4` is the section-wait flag.
+const WORLD_DATA_LOADING: u32 = 0x3d4;
+/// `SectionMan` flag set to 1 once its first section is requested.
+const SECTION_MAN_FLAG_1A4: u32 = 0x1a4;
 
 /// Global objects passed by address.
 const CAMERA_TRIGGER_MAN: u32 = 0x004c_5830; // D_004C5830
@@ -686,6 +723,160 @@ pub fn game_module_cancel_overlay_state(c: &mut Cpu, game: u32) -> R<u64> {
     Ok(ret)
 }
 
+// --- GameModule_LoadWorld (0x0022f6b0). ---------------------------------------------------------
+
+/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`) and the bound of the
+/// section wait.
+const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+const MAX_WAIT_ROUNDS: u32 = 0x0100_0000;
+
+/// `operator new(size, tag, 0, 0)` (`cMemMan_alloc`).
+fn alloc(c: &mut Cpu, size: u32, tag: u32) -> R<u32> {
+    gcall(c, MEM_ALLOC, [size, tag, 0, 0])
+}
+
+/// `target = "data/worlds/" + cBXString(record(iface) + offset)`: the location-name temporary and
+/// the sum are dropped again. Answers the text `target` has afterwards.
+fn assign_world_path(c: &mut Cpu, iface: u32, offset: u32, target: u32) -> R<u32> {
+    let record = gcall(c, BE_RACE_RECORD, [iface])?;
+    let location = bx::bx_string_ctor_cstr_value(c, sx(record.wrapping_add(offset)))?;
+    let sum = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_DATA_WORLDS), location)?;
+    let target = bx::bx_string_assign_value(c, target, sum)?;
+    bx::bx_string_dtor_value(c, sum)?;
+    bx::bx_string_dtor_value(c, location)?;
+    Ok(target)
+}
+
+/// One round of the section wait: up to a scanline of time passes (to the next event if that is
+/// sooner) and the events due by then are delivered. Halts after [`MAX_WAIT_ROUNDS`].
+fn wait_round(c: &mut Cpu, round: &mut u32) -> R<()> {
+    *round += 1;
+    if *round > MAX_WAIT_ROUNDS {
+        let pc = c.pc;
+        (c.hooks.fatal)(
+            c,
+            pc,
+            "GameModule_LoadWorld: the first section never loaded",
+        );
+        return Err(Unwound);
+    }
+    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
+    c.cycles += step;
+    if c.cycles >= c.next_event {
+        let pc = c.pc;
+        deliver_event_here(c, pc);
+    }
+    Ok(())
+}
+
+/// `void GameModule_LoadWorld(GameModule* self)` (0x22f6b0, C++ `cGame_loadTrack`): load the race
+/// track's world. Builds the world name `data/worlds/<location>` from the race interface's record
+/// (`+0x44`, or `+0x34` when `gp - 0x1f38` is zero), mounts `<name>.big` in the game's big file,
+/// loads the world, then creates the sky box (+0x14), the section manager (+0x78), the
+/// surface-property cache (+0x44), the world sound (+0x4c) and the forward-diff cache, requests the
+/// race's first section and runs `SectionMan_Update` / `World_Update` / `EAThread_Yield(0)` until
+/// it is loaded, loads the camera triggers (`<dir>` as `|<dir>.cam`), creates the fog particle
+/// manager (+0x18, 0x3010 bytes), the lens effects (+0x1c) and the view queries. The old body's
+/// `v0` is the last `cBXString_dtor` call's (nothing reads it).
+pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
+    let be = gcall(c, BE_GET_BE, [])?;
+    let iface = gcall(c, BELIBRARY_GET_INTERFACE, [be, 0])?;
+    let mut name = lw(c, gp_at(c, GP_EMPTY_STRING));
+    let flag = lw(c, gp_minus(c, GP_LOCATION_FLAG));
+    let offset = if flag == 0 {
+        RECORD_NAME_SHORT
+    } else {
+        RECORD_NAME_LONG
+    };
+    name = assign_world_path(c, iface, offset, name)?;
+
+    // Mount `<name>.big`.
+    let path = bx::bx_string_op_plus_str_cstr_value(c, name, sx(STR_BIG_EXT))?;
+    let big_file = lw(c, this.wrapping_add(GM_BIG_FILE));
+    gcall(c, BIG_FILE_OPEN, [big_file, path, 0])?;
+    bx::bx_string_dtor_value(c, path)?;
+
+    // The world, sky box, section manager, surface-property cache, world sound, forward-diff.
+    let world = lw(c, this.wrapping_add(GM_WORLD));
+    let nash = lw(c, this.wrapping_add(GM_NASH));
+    gcall(c, WORLD_LOAD, [world, name, nash])?;
+    let sky = alloc(c, 0x18, STR_SKY_BOX)?;
+    let sky = gcall(c, SKY_BOX_CTOR, [sky])?;
+    wr32(c, this.wrapping_add(GM_SKYBOX), sky);
+    let section_man = alloc(c, 0x1d4, TAG_SECTION_MAN)?;
+    let section_man = gcall(c, SECTION_MAN_CTOR, [section_man, this])?;
+    wr32(c, this.wrapping_add(GM_SECTION_MAN), section_man);
+    let surf_props = alloc(c, 0xd10, TAG_SURF_PROPS)?;
+    wr32(c, this.wrapping_add(GM_SURF_PROPS), surf_props);
+    let surf_props = lw(c, this.wrapping_add(GM_SURF_PROPS));
+    gcall(c, SURF_PROP_CACHE_INIT_DEFAULTS, [surf_props])?;
+    let world_sound = alloc(c, 0x250, TAG_WORLD_SOUND)?;
+    let world_sound = gcall(c, WORLD_SOUND_CTOR, [world_sound, 0])?;
+    wr32(c, this.wrapping_add(GM_WORLD_SOUND), world_sound);
+    let nash = lw(c, this.wrapping_add(GM_NASH));
+    gcall(c, NASH_CREATE_FWD_DIFF, [nash])?;
+
+    // `dir` = "data/worlds/<location>" again (the section loads from it); the world is flagged
+    // as loading while it is.
+    let mut dir = lw(c, gp_at(c, GP_EMPTY_STRING));
+    let world = lw(c, this.wrapping_add(GM_WORLD));
+    let world_data = lw(c, world);
+    wr32(c, world_data.wrapping_add(WORLD_DATA_LOADING), 0);
+    dir = assign_world_path(c, iface, RECORD_NAME_SHORT, dir)?;
+
+    // Request the race's first section and wait for it.
+    let record = gcall(c, BE_RACE_RECORD, [iface])?;
+    let section_id = lw(c, record);
+    let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+    gcall(c, SECTION_MAN_LOAD_SECTION, [section_man, section_id, 0])?;
+    let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+    wr32(c, section_man.wrapping_add(SECTION_MAN_FLAG_1A4), 1);
+    let mut round = 0u32;
+    loop {
+        let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+        let loaded = call_full(
+            c,
+            SECTION_MAN_IS_LOADED,
+            [sx(section_man), sx(section_id), 0, 0, 0, 0, 0, 0],
+        )?;
+        if loaded != 0 {
+            break;
+        }
+        let section_man = lw(c, this.wrapping_add(GM_SECTION_MAN));
+        gcall(c, SECTION_MAN_UPDATE, [section_man])?;
+        let world = lw(c, this.wrapping_add(GM_WORLD));
+        gcall(c, WORLD_UPDATE, [world])?;
+        gcall(c, EA_THREAD_YIELD, [0])?;
+        wait_round(c, &mut round)?;
+    }
+    let world = lw(c, this.wrapping_add(GM_WORLD));
+    let world_data = lw(c, world);
+    wr32(c, world_data.wrapping_add(WORLD_DATA_LOADING), 1);
+
+    // The camera triggers: `|<dir>` + ".cam".
+    let prefixed = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_CAM_PREFIX), dir)?;
+    let cam_path = bx::bx_string_op_plus_str_cstr_value(c, prefixed, sx(STR_CAM_EXT))?;
+    gcall(
+        c,
+        CAMERA_TRIGGER_MAN_EMPTY_HOOK,
+        [CAMERA_TRIGGER_MAN, cam_path],
+    )?;
+    bx::bx_string_dtor_value(c, cam_path)?;
+    bx::bx_string_dtor_value(c, prefixed)?;
+
+    // The fog particle manager, lens effects and view queries.
+    let fog = alloc(c, 0x3010, TAG_FOG)?;
+    gcall(c, FOG_PARTICLE_MAN_CTOR, [fog])?;
+    wr32(c, fog.wrapping_add(4), FOG_VTABLE);
+    wr32(c, this.wrapping_add(GM_FOG), fog);
+    let lens = gcall(c, LENS_FX_MAN_CONSTRUCT, [])?;
+    wr32(c, this.wrapping_add(GM_LENS), lens);
+    gcall(c, VIEW_QUERIES_CREATE, [])?;
+    bx::bx_string_dtor_value(c, dir)?;
+    bx::bx_string_dtor_value(c, name)?;
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -694,6 +885,19 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_game_module_load_world(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = game_module_load_world(c, arg(c, 0));
+    done_void(c, ra, r);
 }
 
 fn a_game_module_create_section_script_table(c: &mut Cpu) {
@@ -730,6 +934,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0023_0050, a_game_module_enter, "GameModule_Enter"),
     (0x0022_fa98, a_game_module_unload, "GameModule_Unload"),
     (
+        0x0022_f6b0,
+        a_game_module_load_world,
+        "GameModule_LoadWorld",
+    ),
+    (
         0x0023_1280,
         a_game_module_cancel_overlay_state,
         "GameModule_CancelOverlayState",
@@ -744,7 +953,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::funcs::{register_functions, FnEntry};
     use std::ptr::addr_of_mut;
 
@@ -1354,5 +1563,292 @@ mod tests {
             return;
         }
         in_child("game_module_cancel_overlay_state_boundary", CHILD_ENV);
+    }
+
+    // --- GameModule_LoadWorld boundary. ------------------------------------------------------
+    // The old body runs for real together with the generated `cBXString` family (so its strings
+    // are real); the allocation, free, `memcpy` and `strlen` leaves, the race-record getter and
+    // the section-loaded query answer from here, every other callee answers from the call index
+    // (`fake_det`). The typed side keeps the strings as Rust values, so the map drops the records
+    // of the `cBXString` entry points and of what they call among themselves; what those wrote
+    // stays in the whole-RAM diff, and the leaf calls are compared in order.
+
+    const ENTRY_LOAD: u32 = 0x0022_f6b0;
+    const L_NEXT: u32 = F + 0x20;
+    const L_CNT: u32 = F + 0x24;
+    const L_LIMIT: u32 = F + 0x28;
+    const L_SELF: u32 = F + 0x100;
+    const L_HOLD: u32 = F + 0x400;
+    const L_WORLD: u32 = F + 0x500;
+    const L_BIG: u32 = F + 0x1000;
+    const L_REC: u32 = F + 0x1100;
+    const L_ALT: u32 = F + 0x1400;
+    const L_HEAP: u32 = F + 0x8000;
+    const EMPTY_STRING: u32 = 0x0048_dcd4;
+
+    fn fake_alloc_named(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_alloc_named),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        let p = c.bus.read32(L_NEXT);
+        c.bus.write32(L_NEXT, p.wrapping_add(0x80));
+        c.g[V0][0] = p as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_free(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_memcpy(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_memcpy),
+                ssx3_ee::s15::f_0041605c__generated,
+            );
+        }
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let n = u32::min(c.g[A2][0] as u32, 0x400);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        c.g[V0][0] = c.g[A0][0];
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_strlen(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_strlen),
+                ssx3_ee::s15::f_00416810__generated,
+            );
+        }
+        let ptr = c.g[A0][0] as u32;
+        let mut n = 0u32;
+        while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
+            n += 1;
+        }
+        c.g[V0][0] = n as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// `func_00144BC0(iface)`: the race record.
+    fn fake_race_record(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_race_record),
+                ssx3_ee::s01::f_00144bc0__generated,
+            );
+        }
+        c.g[V0][0] = L_REC as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// `func_0022D278(sectionMan, id)`: not loaded for the first `L_LIMIT` queries.
+    fn fake_section_loaded(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_section_loaded),
+                ssx3_ee::s05::f_0022d278__generated,
+            );
+        }
+        let n = c.bus.read32(L_CNT);
+        c.bus.write32(L_CNT, n.wrapping_add(1));
+        c.g[V0][0] = (n >= c.bus.read32(L_LIMIT)) as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn arm_load(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                fake_alloc_named,
+                prev_cell(fake_alloc_named),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_free,
+                prev_cell(fake_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+                fake_memcpy,
+                prev_cell(fake_memcpy),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+                fake_strlen,
+                prev_cell(fake_strlen),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
+                fake_race_record,
+                prev_cell(fake_race_record),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D278),
+                fake_section_loaded,
+                prev_cell(fake_section_loaded),
+            );
+        });
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    /// The functions that run real code in this test: the `cBXString` family and the leaves and
+    /// queries above (everything else is a fake callee).
+    fn load_table() -> &'static [FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<FnEntry>> = std::sync::OnceLock::new();
+        TABLE
+            .get_or_init(|| {
+                const REAL: [u32; 20] = [
+                    0x0014_4bc0,
+                    0x0022_d278,
+                    0x0031_7e30,
+                    0x0031_7e98,
+                    0x0031_7fe8,
+                    0x0031_8040,
+                    0x0031_80b8,
+                    0x0031_8120,
+                    0x0031_8188,
+                    0x0031_81e8,
+                    0x0031_8260,
+                    0x0031_82d8,
+                    0x0031_83d8,
+                    0x0031_8448,
+                    0x0031_84e8,
+                    0x0031_8540,
+                    0x0031_8630,
+                    0x0031_86d0,
+                    0x0041_605c,
+                    0x0041_6810,
+                ];
+                ssx3_ee::FUNCTIONS
+                    .iter()
+                    .filter(|e| REAL.contains(&e.start))
+                    .copied()
+                    .collect()
+            })
+            .as_slice()
+    }
+
+    fn put_text(c: &mut Cpu, a: u32, text: &[u8]) {
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(a.wrapping_add(i as u32), *b);
+        }
+        c.bus.write8(a.wrapping_add(text.len() as u32), 0);
+    }
+
+    /// A static string: negative count, length and capacity words, the characters.
+    fn put_static_string(c: &mut Cpu, text_at: u32, text: &[u8]) {
+        put32(c, text_at.wrapping_sub(0xc), 0xffff_ffff);
+        put32(c, text_at.wrapping_sub(8), text.len() as u32);
+        put32(c, text_at.wrapping_sub(4), text.len() as u32);
+        put_text(c, text_at, text);
+    }
+
+    fn load_map(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            // The cBXString entry points (ctor_cstr, OpPlus x2, assign, dtor) and what they call
+            // among themselves (ctor_copy, AllocBuffer, Release, AllocBeforeWrite, AllocCopy,
+            // AssignCopy, AssignCStr, ConcatCopy, CopyBeforeWrite).
+            0x0031_7fe8 | 0x0031_8040 | 0x0031_80b8 | 0x0031_8120 | 0x0031_8188 | 0x0031_81e8
+            | 0x0031_8260 | 0x0031_82d8 | 0x0031_83d8 | 0x0031_8448 | 0x0031_84e8 | 0x0031_8540
+            | 0x0031_8630 | 0x0031_86d0 => Map::Drop(0),
+            _ => Map::Keep,
+        }
+    }
+
+    /// 36 seeds: `gp - 0x1f38` zero or not (the record's `+0x34` or `+0x44` name; the second
+    /// location name is always `+0x34`), 0..2 section-wait rounds, the shared empty string as
+    /// `gp + 0xda0`'s word or a static string of its own (an empty location name then yields that
+    /// string, and `assign` takes the `AssignCopy` branch), and three pairs of names (both empty,
+    /// short, 11 characters).
+    fn setup_load(c: &mut Cpu, seed: u32) {
+        register_functions(load_table());
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_LOAD as u64, 0);
+        c.pc = ENTRY_LOAD;
+        arm_load(c);
+
+        fill(c, &mut r, L_SELF, 0x240 / 4);
+        put32(c, L_SELF + GM_BIG_FILE, L_BIG);
+        put32(c, L_SELF + GM_WORLD, L_HOLD);
+        put32(c, L_HOLD, L_WORLD);
+        fill(c, &mut r, L_WORLD, 0x400 / 4);
+
+        put32(c, L_NEXT, L_HEAP);
+        put32(c, L_CNT, 0);
+        put32(c, L_LIMIT, (seed >> 1) % 3);
+
+        // The shared empty string and the literals the world paths are built from.
+        put_static_string(c, EMPTY_STRING, b"");
+        put_text(c, STR_DATA_WORLDS, b"data/worlds/");
+        put_text(c, STR_BIG_EXT, b".big");
+        put_text(c, STR_CAM_PREFIX, b"|");
+        put_text(c, STR_CAM_EXT, b".cam");
+        put_static_string(c, L_ALT, b"alt");
+        let empty = if (seed >> 3) & 1 != 0 {
+            L_ALT
+        } else {
+            EMPTY_STRING
+        };
+        put32(c, GAME_GP.wrapping_add(GP_EMPTY_STRING), empty);
+        put32(c, GAME_GP.wrapping_sub(GP_LOCATION_FLAG), seed & 1);
+
+        // The race record: id, the short (+0x34) and long (+0x44) location names.
+        put32(c, L_REC, 0x1234_0000 | seed);
+        let (short, long): (&[u8], &[u8]) = match (seed >> 4) % 3 {
+            0 => (b"", b""),
+            1 => (b"ab", b"alaska"),
+            _ => (b"mesablanca1", b"peak3"),
+        };
+        put_text(c, L_REC + RECORD_NAME_SHORT, short);
+        put_text(c, L_REC + RECORD_NAME_LONG, long);
+        c.g[A0][0] = sx(L_SELF);
+    }
+
+    fn old_load(c: &mut Cpu) {
+        ssx3_ee::s06::f_0022f6b0__generated(c);
+    }
+
+    fn new_load(c: &mut Cpu) {
+        a_game_module_load_world(c);
+    }
+
+    /// Branches: both location-name offsets, empty and non-empty names, `gp + 0xda0` as the
+    /// shared empty string and as a static string (`ctor_cstr` of an empty name answers it,
+    /// `dtor` frees its block, `assign` copies), 0..2 rounds of the section wait (the update,
+    /// world update and yield calls, the first pass skipping them). Not reached: callee unwinds
+    /// (the deterministic boundary fake never unwinds), an empty `OpPlus` sum (the literals are
+    /// never empty), the wait bound.
+    #[test]
+    fn game_module_load_world_boundary() {
+        const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_LOAD_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            fakes::boundary_mapped(
+                old_load,
+                new_load,
+                36,
+                &|c, seed| setup_load(c, seed),
+                load_map,
+                &[],
+            );
+            return;
+        }
+        in_child("game_module_load_world_boundary", CHILD_ENV);
     }
 }
