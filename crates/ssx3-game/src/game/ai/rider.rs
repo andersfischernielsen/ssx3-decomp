@@ -1501,30 +1501,7 @@ pub(crate) mod tests {
     /// renderer (`gp-0x854`: vtable at +0x10d8, packet pointer at +0xe84),
     /// the HUD font (`gp-0x98c`), the meter definition (`gp-0x9a0`) and the
     /// course markers (`gp-0x998`).
-    pub(crate) mod meter {
-        /// Away from the fakes' random pointers (DATA..+1 MiB) and log.
-        const B: u32 = 0x00b0_0000;
-        pub const HUD: u32 = B;
-        pub const PLAYER: u32 = B + 0x1000;
-        pub const WORLD: u32 = B + 0x3000;
-        pub const RACE_MAN: u32 = B + 0x3400;
-        pub const RACE: u32 = B + 0x3800;
-        pub const MODE: u32 = B + 0x3c00;
-        pub const RENDERER: u32 = B + 0x4000;
-        pub const PACKET: u32 = B + 0x7000;
-        pub const FONT: u32 = B + 0x8000;
-        pub const METER: u32 = B + 0x9000;
-        pub const MARKERS: u32 = B + 0xa000;
-        pub const STYLES: u32 = B + 0xb000;
-        pub const RACERS: u32 = B + 0xc000;
-        /// Per-racer progress entries (6 x 0x18) and the colour/style table
-        /// (16-byte entries with a pointer at +0xc) in .bss.
-        pub const PROGRESS: u32 = 0x004c_8bc8;
-        pub const STYLE_TABLE: u32 = 0x004c_8c58;
-        /// The two smoothing vectors (0x4c6868, 0x4c6878) and the bit-9 flag word.
-        pub const VECS: u32 = 0x004c_6868;
-        pub const FLAGS: u32 = 0x0053_08d0;
-    }
+    pub(crate) mod meter {}
 
     // ---- Rider_HandleBoostInput (0x114130) ----
 

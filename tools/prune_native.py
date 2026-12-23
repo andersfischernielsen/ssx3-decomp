@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """prune_native.py CRATE AREA [--write]: remove replaced, unreachable old bodies.
 
+AREA is a folder `game/AREA/` or a single file `game/AREA.rs`.
+
 The typed crate's TYPED tables define the replaced addresses. Keep old bodies
 reachable from remaining overrides or direct callers outside the old area.
 Remove the deleted bodies' old tests; the typed crate keeps their boundary tests.
@@ -345,11 +347,13 @@ def main():
         parser.error("expected an area name, not a path")
     typed_dir = Path("crates") / args.crate / "src"
     old_dir = Path("crates/ssx3-game/src/game") / args.area
-    if not typed_dir.is_dir() or not old_dir.is_dir():
+    old_file = old_dir.with_suffix(".rs")
+    if not typed_dir.is_dir() or not (old_dir.is_dir() or old_file.is_file()):
         parser.error("typed crate or old area does not exist")
+    old_paths = list(old_dir.rglob("*.rs")) if old_dir.is_dir() else [old_file]
     addresses = {address for path in typed_dir.rglob("*.rs")
                  for address, *_ in table_entries(path.read_text(), "TYPED")}
-    sources = {path: path.read_text() for path in old_dir.rglob("*.rs")
+    sources = {path: path.read_text() for path in old_paths
                if table_entries(path.read_text(), "OVERRIDES")}
     external = "\n".join(path.read_text() for path in Path("crates/ssx3-game/src").rglob("*.rs")
                          if path not in sources)

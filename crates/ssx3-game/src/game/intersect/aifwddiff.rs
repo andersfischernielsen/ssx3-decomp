@@ -39,18 +39,6 @@ pub(crate) mod callee {}
 
 pub(crate) mod oc230_shm_callee {}
 
-/// `reg + off` (the low word of a GPR as a base address).
-#[inline(always)]
-pub(crate) fn oc230_at(c: &Cpu, reg: usize, off: u32) -> u32 {
-    (c.g[reg][0] as u32).wrapping_add(off)
-}
-
-/// `sx(a + b)` of two GPR low words.
-#[inline(always)]
-pub(crate) fn oc230_add(c: &Cpu, a: usize, b: usize) -> u64 {
-    sx(r32(c, a).wrapping_add(r32(c, b)))
-}
-
 /// `sx(reg << n)`.
 #[inline(always)]
 pub(crate) fn oc230_sll(c: &Cpu, reg: usize, n: u32) -> u64 {

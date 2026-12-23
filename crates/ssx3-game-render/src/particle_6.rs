@@ -17,7 +17,8 @@
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::irradiance_samples::Sample;
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -155,25 +156,40 @@ pub fn irradiance_add_scaled_w(c: &mut Cpu, dst: u32, src: u32, dt: FpuF32) {
 
 // --- Irradiance_Scale (0x003897a0). ------------------------------------------------------------
 
+/// `Irradiance_Scale` as a value: every lane of the ten vectors times `scale` (`vmulx`-style
+/// lane multiplies on [`VuF32`]).
+pub fn irradiance_scale_value(src: &Sample, scale: FpuF32) -> Sample {
+    let scalar = VuF32(scale.0);
+    let mut scaled = [Vec4::default(); VEC_COUNT as usize];
+    for (out, q) in scaled.iter_mut().zip(src) {
+        *out = Vec4 {
+            x: q.x * scalar,
+            y: q.y * scalar,
+            z: q.z * scalar,
+            w: q.w * scalar,
+        };
+    }
+    scaled
+}
+
 /// `sPartVec4x10 Irradiance_Scale(Vec4* out, const Vec4* in, float scale)` (0x003897a0):
 /// scale ten vectors by `scale` through the old stack buffer and copy them to `out`. All ten
 /// source vectors are read before `out` is written (the old body fills the buffer first).
 pub fn irradiance_scale(c: &mut Cpu, out: u32, src: u32, scale: FpuF32) {
-    let scalar = VuF32(scale.0);
-    let mut scaled = [[VuF32::ZERO; 4]; VEC_COUNT as usize];
+    let mut sample = [Vec4::default(); VEC_COUNT as usize];
     for i in 0..VEC_COUNT {
         let a = src.wrapping_add(i.wrapping_mul(VEC4_STRIDE));
-        let q = [
-            VuF32(c.bus.read32(a)),
-            VuF32(c.bus.read32(a.wrapping_add(VEC_Y))),
-            VuF32(c.bus.read32(a.wrapping_add(VEC_Z))),
-            VuF32(c.bus.read32(a.wrapping_add(VEC_W))),
-        ];
-        scaled[i as usize] = [q[0] * scalar, q[1] * scalar, q[2] * scalar, q[3] * scalar];
+        sample[i as usize] = Vec4 {
+            x: VuF32(c.bus.read32(a)),
+            y: VuF32(c.bus.read32(a.wrapping_add(VEC_Y))),
+            z: VuF32(c.bus.read32(a.wrapping_add(VEC_Z))),
+            w: VuF32(c.bus.read32(a.wrapping_add(VEC_W))),
+        };
         if i + 1 < VEC_COUNT && event_due(c) {
             deliver_event_here(c, SCALE_FIRST_LOOP);
         }
     }
+    let scaled = irradiance_scale_value(&sample, scale);
     for i in 0..VEC_COUNT / 2 {
         let base = i.wrapping_mul(2 * VEC4_STRIDE);
         for k in 0..2u32 {
@@ -181,10 +197,10 @@ pub fn irradiance_scale(c: &mut Cpu, out: u32, src: u32, scale: FpuF32) {
             let d = out
                 .wrapping_add(base)
                 .wrapping_add(k.wrapping_mul(VEC4_STRIDE));
-            c.bus.write32(d, v[0].0);
-            c.bus.write32(d.wrapping_add(VEC_Y), v[1].0);
-            c.bus.write32(d.wrapping_add(VEC_Z), v[2].0);
-            c.bus.write32(d.wrapping_add(VEC_W), v[3].0);
+            c.bus.write32(d, v.x.0);
+            c.bus.write32(d.wrapping_add(VEC_Y), v.y.0);
+            c.bus.write32(d.wrapping_add(VEC_Z), v.z.0);
+            c.bus.write32(d.wrapping_add(VEC_W), v.w.0);
         }
         if i + 1 < VEC_COUNT / 2 && event_due(c) {
             deliver_event_here(c, SCALE_SECOND_LOOP);
@@ -916,6 +932,51 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The owned-result core stores the bytes the adapter stores.
+    #[test]
+    fn irradiance_scale_value_matches_adapter() {
+        for seed in 0..32u32 {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, seed, ENTRY_SCALE);
+            let mut sample = [Vec4::default(); 10];
+            for (i, q) in sample.iter_mut().enumerate() {
+                let w = |c: &mut Cpu, r: &mut Rng, k: u32| {
+                    let bits = if seed % 2 == 0 {
+                        r.f32(4.0)
+                    } else {
+                        r.edge_f32()
+                    };
+                    c.bus.write32(SCALE_SRC + i as u32 * 0x10 + k * 4, bits);
+                    VuF32(bits)
+                };
+                *q = Vec4 {
+                    x: w(&mut c, &mut r, 0),
+                    y: w(&mut c, &mut r, 1),
+                    z: w(&mut c, &mut r, 2),
+                    w: w(&mut c, &mut r, 3),
+                };
+            }
+            let scale = FpuF32(if seed % 3 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(3.0)
+            });
+            c.f[12] = scale.0;
+            c.g[A0][0] = u64::from(SCALE_OUT);
+            c.g[A1][0] = u64::from(SCALE_SRC);
+            a_irradiance_scale(&mut c);
+            let mut stored = [Vec4::default(); 10];
+            for (i, q) in stored.iter_mut().enumerate() {
+                *q = Vec4::from_bits(c.bus.read128(SCALE_OUT + i as u32 * 0x10));
+            }
+            assert_eq!(
+                irradiance_scale_value(&sample, scale),
+                stored,
+                "seed {seed}"
+            );
+        }
     }
 
     fn spot_setup(c: &mut Cpu, r: &mut Rng, seed: u32, aliased: bool) {

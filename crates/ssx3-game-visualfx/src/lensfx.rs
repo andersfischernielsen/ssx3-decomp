@@ -27,37 +27,45 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due). Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed on to another legacy callee across calls; the old register-level body
-//! stays in `ssx3-game`):
-//!
-//! - `WorldPainter_UpdateView` (0x002e_d490): its old `0x330`-byte frame holds
-//!   - two 16-byte colour vectors at `frame+0x00` and `frame+0x10`: `WorldPainter_SampleSurfaceColours`
-//!     (0x002e_db20) writes both, and the body reads them back and passes them as `a1`/`a2` to
-//!     `WorldPainter_LerpViewColours` (0x002e_d338) in the rider-state-1 path and to
-//!     `WorldPainter_BlendViewColours` (0x002e_d1d0) in the rider-state-4/other path (the state-1
-//!     default/blend pair at the same offsets is lent to `LerpViewColours` across the factor
-//!     helper);
-//!   - the `0xa0`-byte irradiance vectors at `frame+0x00`, `frame+0x20`, `frame+0xa0`,
-//!     `frame+0xc0`, `frame+0x160` and `frame+0x200`: the body copies the records returned by
-//!     `WorldPainter_GetIrradiance0/1/2` (0x002e_e318/0x002e_e340/0x002e_e368) into the stack,
-//!     passes those buffers to `Irradiance_Scale` (0x0038_97a0), `Irradiance_ScaleInPlace`
-//!     (0x0038_9810) and `Irradiance_Add` (0x0038_9730) across consecutive calls, passes the
-//!     callee-written outputs on again to the next scale/add, and copies the final vector back
-//!     into `view+0x50`.
-//!
-//!   Frontier: the callee-written colour vectors at `frame+0x00..0x20` (between
-//!   `SampleSurfaceColours` and `LerpViewColours`/`BlendViewColours`) and the callee-written
-//!   irradiance vectors at `frame+0x00..0x2a0` across the `GetIrradiance*`/`Scale`/`ScaleInPlace`/
-//!   `Add` calls up to the copy into `view+0x50`.
+//! `WorldPainter_UpdateView` (0x002e_d490) is typed (n43, [`world_painter_update_view`], installed
+//! by the orchestrator through `CANDIDATES` once its boundary test passes): the nine painters'
+//! virtual position update, then for views 0..5 the event-section follow, the view brightness, the
+//! rider's surface colours and the irradiance mix. The old body's private guest-stack vectors are
+//! owned Rust values now: the surface-colour pair comes from
+//! `lensfx_2::world_painter_sample_surface_colours_value` (and is lent to `LerpViewColours` /
+//! `BlendViewColours`, which read it, through a one-call `with_stack` buffer); the irradiance
+//! records returned by `WorldPainter_GetIrradiance0/1/2` (`lensfx_2`, owned pointers to records
+//! that are only read) are read into `[Vec4; 10]` samples and chained through
+//! `ssx3_game_render::irradiance_samples::{add_value, scale_in_place_value}` and
+//! `ssx3_game_render::particle_6::irradiance_scale_value`; only the final sample is stored at
+//! `view+0x50` (the old in-place scalings of that record were overwritten by the copy-back).
+//! Callees still register-level (`Rider_GetMainState`, `SectionMan_GetEventWorldSection`,
+//! `WorldPainter_ComputeColourFactor`/`GetLighting28`, `Lerp`/`BlendViewColours`, the painters'
+//! virtual 0x10 slot) stay `gcall`/`gvcall` by address. Not reproduced on purpose: cycle charges,
+//! the guest frame and saved registers, `c.le.s`/`c.lt.s` condition flag leftovers, stale
+//! argument registers of callees that ignore them, event delivery inside the old copy loops (the
+//! loops are Rust copies now; the painter loop keeps its event check), the VU0 `vf3` z/w lanes
+//! the old `ScaleInPlace` took from the previous `v0`, and the stale stack bytes the old body
+//! would pass to `BlendViewColours` if the sampler wrote nothing (unreachable: the sampler runs
+//! exactly when the tile is painted).
+//! Dependency added: `ssx3-game-render` (`irradiance_samples`, `particle_6`).
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::guest::Addr;
+use crate::lensfx_2::{
+    world_painter_get_irradiance0, world_painter_get_irradiance1, world_painter_get_irradiance2,
+    world_painter_sample_surface_colours_value,
+};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_render::irradiance_samples::{
+    add_value, read_sample, scale_in_place_value, write_sample, Sample,
+};
+use ssx3_game_render::particle_6::irradiance_scale_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -498,6 +506,405 @@ pub fn irradiance_ref_resolve(c: &mut Cpu, r_full: u64) -> R<u64> {
     Ok(handle)
 }
 
+// --- WorldPainter_UpdateView (0x002ed490). -----------------------------------------------------
+
+const SECTION_GET_EVENT_WORLD_SECTION: u32 = 0x0022_e098;
+const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
+const BLEND_VIEW_COLOURS: u32 = 0x002e_d1d0;
+const LERP_VIEW_COLOURS: u32 = 0x002e_d338;
+const COMPUTE_COLOUR_FACTOR: u32 = 0x002e_df00;
+const GET_LIGHTING28: u32 = 0x002e_eff0;
+
+/// The painter loop's event check head.
+const UV_NOTIFY_LOOP: u32 = 0x002e_d4e8;
+/// The nine painters of a view (pointers at `view+0`..`view+0x20`) and the position update's
+/// vtable slot (`vt+0x10`, slot 2 of 8-byte entries; vtable pointer at `obj+4`).
+const UV_PAINTERS: u32 = 9;
+const UV_VTABLE: u32 = 4;
+const UV_UPDATE_SLOT: u32 = 2;
+/// Views below this are the player views.
+const UV_PLAYER_VIEWS: u64 = 6;
+
+/// View record: the fade/brightness float and the irradiance sample.
+const VIEW_FADE: u32 = 0x24;
+const VIEW_IRRADIANCE: u32 = 0x50;
+const VIEW_COLOUR1_FACTOR: u32 = 0x38;
+
+/// `gp`-relative words: the game object, the event-section layer pair, the painted-colour
+/// pending flag and the world tables.
+const GP_GAME: i32 = -0x848;
+const GP_EVENT_SECTIONS: i32 = 0xa6c;
+const GP_LAYER_A: i32 = 0x770;
+const GP_LAYER_B: i32 = 0xa7c;
+const GP_PENDING: i32 = 0xa68;
+const GP_WORLD_TABLES: i32 = 0x16c8;
+const GP_IRRADIANCE_FADE: i32 = 0xa80;
+/// `gp`-relative float literals (brightness scale and boost, lerp default/caps, fade threshold).
+const GP_BRIGHTNESS_SCALE: i32 = -0x3974;
+const GP_BRIGHTNESS_BOOST: i32 = -0x3970;
+const GP_LERP_DEFAULT: i32 = -0x396c;
+const GP_LERP_CAP_FAR: i32 = -0x3968;
+const GP_LERP_CAP_NEAR: i32 = -0x3964;
+const GP_FADE_THRESHOLD: i32 = -0x3960;
+
+/// Game object: the player block (`+0x84`), whose event-section owner is at `+0x78` (its section
+/// key at `+0x1bc`), section table pointer at `+0x10` (`*table + section * 8`, kind word at
+/// `+0x24`) and rider slots (`+0xc`, one word per view from `+0x28`).
+const GAME_PLAYER_BLOCK: u32 = 0x84;
+const BLOCK_SECTION_OWNER: u32 = 0x78;
+const OWNER_SECTION_KEY: u32 = 0x1bc;
+const BLOCK_SECTIONS: u32 = 0x10;
+const BLOCK_RIDERS: u32 = 0xc;
+const RIDER_SLOT_BASE: u32 = 0x28;
+const SECTION_KIND: u32 = 0x24;
+const SECTION_KIND_EVENT: u32 = 6;
+
+/// Rider fields.
+const RIDER_BOOSTED: u32 = 0x3fc;
+const RIDER_SURFACE_ID: u32 = 0x430;
+const RIDER_BOARD: u32 = 0x788;
+const RIDER_POSITION: u32 = 0xaac;
+/// Board fields: surface id, sample position, travel span/position and surface kind.
+const BOARD_SURFACE: u32 = 0x30;
+const BOARD_SAMPLE_U: u32 = 0x34;
+const BOARD_SAMPLE_V: u32 = 0x38;
+const BOARD_SPAN: u32 = 0x98;
+const BOARD_TRAVEL: u32 = 0xa0;
+const BOARD_KIND: u32 = 0xac;
+
+/// World tables: `*gp[0x16c8]` is the world; its layer array is at `+8`; a layer's tile table
+/// at `+0xc`; a tile's surface index (byte) at `+0x155` and material index (short) at `+0x156`;
+/// the surface table (8-byte entries, kind word at `+0x24`) and material table (0x18-byte
+/// entries, kind word at `+0x3f0`) are at the world base.
+const WORLD_LAYERS: u32 = 8;
+const LAYER_TILES: u32 = 0xc;
+const TILE_SURFACE: u32 = 0x155;
+const TILE_MATERIAL: u32 = 0x156;
+const SURFACE_ENTRY_KIND: u32 = 0x24;
+const SURFACE_KIND_PAINTED: u32 = 6;
+const MATERIAL_ENTRY_KIND: u32 = 0x3f0;
+const MATERIAL_KIND_PAINTED: u32 = 3;
+
+/// The default and blend colour constants (16 bytes each).
+const DEFAULT_COLOURS: u32 = 0x004f_ab20;
+const BLEND_COLOURS: u32 = 0x004f_ab40;
+
+/// The colour pair lent to `LerpViewColours`/`BlendViewColours`: scale then ratio, as words.
+type ColourPair = [u32; 8];
+
+fn gp_at(c: &Cpu, off: i32) -> u32 {
+    (c.g[GP][0] as u32).wrapping_add(off as u32)
+}
+
+fn gp_word(c: &mut Cpu, off: i32) -> u32 {
+    let a = gp_at(c, off);
+    c.lw(a) as u32
+}
+
+fn gp_float(c: &mut Cpu, off: i32) -> FpuF32 {
+    let a = gp_at(c, off);
+    read_f32(c, a)
+}
+
+/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
+/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(buffer);
+    let result = f(c, buffer);
+    if result.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    result
+}
+
+fn store_pair(c: &mut Cpu, at: u32, pair: &ColourPair) {
+    for (i, w) in pair.iter().enumerate() {
+        c.sw(at.wrapping_add(4 * i as u32), u64::from(*w));
+    }
+}
+
+fn colour_words(v: [FpuF32; 4]) -> [u32; 4] {
+    v.map(|f| f.0)
+}
+
+/// The tile of the world's layer/tile tables for surface id `id` (0 when the layer or the tile
+/// is missing): `layer = layers[id & 0xff]`, `entry = layer.tiles[id >> 8]`, tile = `(entry >>
+/// 8) << 2`.
+fn surface_tile(c: &mut Cpu, id: u32) -> u32 {
+    let root = gp_word(c, GP_WORLD_TABLES);
+    let world = c.lw(root) as u32;
+    let layers = c.lw(world.wrapping_add(WORLD_LAYERS)) as u32;
+    let layer = c.lw(layers.wrapping_add((id & 0xff) << 2)) as u32;
+    if layer == 0 {
+        return 0;
+    }
+    let tiles = c.lw(layer.wrapping_add(LAYER_TILES)) as u32;
+    let entry = c.lw(tiles.wrapping_add((id >> 8) << 2)) as u32;
+    (entry >> 8) << 2
+}
+
+/// Whether the tile's surface and material are both of the painted kind (and the material index
+/// is not negative): when the sampler runs.
+fn tile_is_painted(c: &mut Cpu, tile: u32) -> bool {
+    let material = c.lh(tile.wrapping_add(TILE_MATERIAL)) as i64;
+    if material < 0 {
+        return false;
+    }
+    let root = gp_word(c, GP_WORLD_TABLES);
+    let base = c.lw(root) as u32;
+    let surface = c.lbu(tile.wrapping_add(TILE_SURFACE)) as u32;
+    let entry = base.wrapping_add(surface << 3);
+    if c.lw(entry.wrapping_add(SURFACE_ENTRY_KIND)) as u32 != SURFACE_KIND_PAINTED {
+        return false;
+    }
+    let entry = base.wrapping_add((material as u32).wrapping_mul(0x18));
+    c.lw(entry.wrapping_add(MATERIAL_ENTRY_KIND)) as u32 == MATERIAL_KIND_PAINTED
+}
+
+/// The lerp factor of the rider's board (the old `wp_lerp_factor`): the travel `span - pos`, a
+/// soft limit `clamp(span / 2, 2, span)`; beyond it a ratio of the remaining span, below it the
+/// sampled surface colours (stored into `pair`) and a ratio of the limit. A board without a
+/// surface keeps `default`.
+fn lerp_factor(c: &mut Cpu, rider: u32, pair: &mut ColourPair, default: FpuF32) -> R<FpuF32> {
+    let board = c.lw(rider.wrapping_add(RIDER_BOARD)) as u32;
+    let surface = c.lw(board.wrapping_add(BOARD_SURFACE)) as u32;
+    let span = read_f32(c, board.wrapping_add(BOARD_SPAN));
+    let position = read_f32(c, board.wrapping_add(BOARD_TRAVEL));
+    let travel = span - position;
+    if surface == u32::MAX {
+        return Ok(default);
+    }
+    let half = FpuF32(0x3f00_0000);
+    let two = FpuF32(0x4000_0000);
+    let limit = (span * half).max(two).min(span);
+    let beyond = limit.lt(travel);
+    let rest = span - limit;
+    let capped = |ratio: FpuF32, cap: FpuF32| {
+        if FpuF32::ZERO.le(ratio) {
+            ratio.min(cap)
+        } else {
+            FpuF32::ZERO
+        }
+    };
+    if beyond {
+        let cap = gp_float(c, GP_LERP_CAP_FAR);
+        let d = travel - limit;
+        let ratio = (rest - d).div(rest);
+        return Ok(capped(ratio, cap));
+    }
+    let tile = surface_tile(c, surface);
+    let u = read_f32(c, board.wrapping_add(BOARD_SAMPLE_U));
+    let v = read_f32(c, board.wrapping_add(BOARD_SAMPLE_V));
+    if let Some(colours) = world_painter_sample_surface_colours_value(c, tile, u, v)? {
+        pair[..4].copy_from_slice(&colour_words(colours.scale));
+        pair[4..].copy_from_slice(&colour_words(colours.ratio));
+    }
+    if FpuF32::ZERO.lt(limit) {
+        let d = limit - travel;
+        let cap = gp_float(c, GP_LERP_CAP_NEAR);
+        let ratio = d.div(limit);
+        Ok(capped(ratio, cap))
+    } else {
+        Ok(FpuF32::ONE)
+    }
+}
+
+/// Rider state 1: the default colour pair, replaced by the sampled surface colours on the
+/// board's surface kinds 1 and 3, lerped into the view by the lerp factor.
+fn lerp_colours(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
+    let mut pair: ColourPair = [0; 8];
+    for k in 0..4u32 {
+        pair[k as usize] = c.lw(DEFAULT_COLOURS + 4 * k) as u32;
+        pair[4 + k as usize] = c.lw(BLEND_COLOURS + 4 * k) as u32;
+    }
+    let mut factor = gp_float(c, GP_LERP_DEFAULT);
+    let board = c.lw(rider.wrapping_add(RIDER_BOARD)) as u32;
+    let kind = c.lw(board.wrapping_add(BOARD_KIND)) as u32;
+    if kind == 1 || kind == 3 {
+        factor = lerp_factor(c, rider, &mut pair, factor)?;
+    }
+    with_stack(c, 0x20, |c, buf| {
+        store_pair(c, buf, &pair);
+        c.f[12] = factor.0;
+        gcall(c, LERP_VIEW_COLOURS, [record, buf, buf.wrapping_add(0x10)])?;
+        Ok(())
+    })
+}
+
+/// The rider's surface colours into the view (`gp+0xa68`: blend pending).
+fn surface_colours(c: &mut Cpu, rider: u32, tile: u32, record: u32) -> R<()> {
+    let position = rider.wrapping_add(RIDER_POSITION);
+    let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
+    if state == 1 {
+        lerp_colours(c, rider, record)?;
+        c.sw(gp_at(c, GP_PENDING), 1);
+        return Ok(());
+    }
+    if tile == 0 || !tile_is_painted(c, tile) {
+        // Not on a painted surface: blend toward the fixed colours.
+        c.sw(gp_at(c, GP_PENDING), 1);
+        let one = FpuF32::ONE.0;
+        return with_stack(c, 0x10, |c, buf| {
+            for (i, w) in [0, one, one, one].into_iter().enumerate() {
+                c.sw(buf.wrapping_add(4 * i as u32), u64::from(w));
+            }
+            gcall(c, BLEND_VIEW_COLOURS, [record, buf, BLEND_COLOURS, 0])?;
+            Ok(())
+        });
+    }
+    if gcall(c, RIDER_GET_MAIN_STATE, [rider])? == 4 {
+        c.sw(gp_at(c, GP_PENDING), 1);
+        return Ok(());
+    }
+    let u = read_f32(c, position);
+    let v = read_f32(c, position.wrapping_add(4));
+    let colours = world_painter_sample_surface_colours_value(c, tile, u, v)?;
+    let pending = gp_word(c, GP_PENDING);
+    with_stack(c, 0x20, |c, buf| {
+        if let Some(colours) = colours {
+            let mut pair: ColourPair = [0; 8];
+            pair[..4].copy_from_slice(&colour_words(colours.scale));
+            pair[4..].copy_from_slice(&colour_words(colours.ratio));
+            store_pair(c, buf, &pair);
+        }
+        gcall(
+            c,
+            BLEND_VIEW_COLOURS,
+            [record, buf, buf.wrapping_add(0x10), pending],
+        )?;
+        Ok(())
+    })?;
+    c.sw(gp_at(c, GP_PENDING), 0);
+    Ok(())
+}
+
+/// The view's irradiance (`view+0x50`): a cross-fade of set 2 into the previous mix (fade above
+/// the threshold), or the lighting-weighted mix of sets 0 and 1 cross-faded with it.
+fn irradiance(c: &mut Cpu, view: u64, record: u32) -> R<()> {
+    let dest = Addr(record.wrapping_add(VIEW_IRRADIANCE));
+    let threshold = gp_float(c, GP_FADE_THRESHOLD);
+    let fade = read_f32(c, record.wrapping_add(VIEW_FADE));
+    if threshold.lt(fade) {
+        let set2 = world_painter_get_irradiance2(c, view)? as u32;
+        let t = gp_float(c, GP_IRRADIANCE_FADE);
+        let sample = read_sample(c, Addr(set2));
+        let incoming = irradiance_scale_value(&sample, t);
+        let t = gp_float(c, GP_IRRADIANCE_FADE);
+        let current = read_sample(c, dest);
+        let outgoing = scale_in_place_value(c, &current, FpuF32::ONE - t);
+        let mixed = add_value(c, &incoming, &outgoing);
+        write_sample(c, dest, &mixed);
+        return Ok(());
+    }
+    let set0: Sample = {
+        let at = world_painter_get_irradiance0(c, view)? as u32;
+        read_sample(c, Addr(at))
+    };
+    let set1: Sample = {
+        let at = world_painter_get_irradiance1(c, view)? as u32;
+        read_sample(c, Addr(at))
+    };
+    let colour = sx(record.wrapping_add(VIEW_COLOUR1_FACTOR));
+    call_full(c, COMPUTE_COLOUR_FACTOR, [colour, 0, 0, 0, 0, 0, 0, 0])?;
+    let factor = FpuF32(c.f[0]);
+    call_full(c, GET_LIGHTING28, [view, 0, 0, 0, 0, 0, 0, 0])?;
+    let lighting = FpuF32(c.f[0]);
+    let weight = factor * lighting;
+    let first = scale_in_place_value(c, &set0, weight);
+    let second = scale_in_place_value(c, &set1, FpuF32::ONE - weight);
+    let mix = add_value(c, &first, &second);
+    let t = gp_float(c, GP_IRRADIANCE_FADE);
+    let mix = scale_in_place_value(c, &mix, t);
+    let t = gp_float(c, GP_IRRADIANCE_FADE);
+    let current = read_sample(c, dest);
+    let current = scale_in_place_value(c, &current, FpuF32::ONE - t);
+    let out = add_value(c, &mix, &current);
+    write_sample(c, dest, &out);
+    Ok(())
+}
+
+/// The event world section of view 0 (when sections are on): remember it when it is an event
+/// section that differs from the remembered one.
+fn follow_event_section(c: &mut Cpu) -> R<()> {
+    let game = gp_word(c, GP_GAME);
+    let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
+    let owner = c.lw(block.wrapping_add(BLOCK_SECTION_OWNER)) as u32;
+    let key = c.lw(owner.wrapping_add(OWNER_SECTION_KEY)) as u32;
+    let section = gcall(c, SECTION_GET_EVENT_WORLD_SECTION, [owner, key])?;
+    let game = gp_word(c, GP_GAME);
+    let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
+    let sections = c.lw(block.wrapping_add(BLOCK_SECTIONS)) as u32;
+    let table = c.lw(sections) as u32;
+    let kind = c.lw(table.wrapping_add(section << 3).wrapping_add(SECTION_KIND)) as u32;
+    if kind == SECTION_KIND_EVENT && section != gp_word(c, GP_LAYER_B) {
+        c.sw(gp_at(c, GP_LAYER_A), u64::from(section));
+        c.sw(gp_at(c, GP_LAYER_B), u64::from(section));
+    }
+    Ok(())
+}
+
+/// `void WorldPainter_UpdateView(int view, float x /*f12*/, float y, float z)` (0x2ed490): tell
+/// the view's nine painters the position (virtual slot at `vt+0x10`); for the player views
+/// (below 6) also follow the event world section (view 0), set the view's brightness, blend the
+/// rider's surface colours into the view and mix the irradiance (see the module doc).
+pub fn world_painter_update_view(c: &mut Cpu, view: u64, x: FpuF32, y: FpuF32, z: FpuF32) -> R<()> {
+    let index = view as u32;
+    let record = VIEW_QUERY_TABLE.wrapping_add(index.wrapping_mul(VIEW_SIZE));
+    let mut at = record;
+    let mut painter = c.lw(at) as u32;
+    for i in 0..UV_PAINTERS {
+        c.f[12] = x.0;
+        c.f[13] = y.0;
+        c.f[14] = z.0;
+        gvcall(c, painter, UV_VTABLE, UV_UPDATE_SLOT, &[])?;
+        at = at.wrapping_add(4);
+        if i + 1 == UV_PAINTERS {
+            break;
+        }
+        painter = c.lw(at) as u32;
+        if event_due(c) {
+            deliver_event_here(c, UV_NOTIFY_LOOP);
+        }
+    }
+    if view >= UV_PLAYER_VIEWS {
+        return Ok(());
+    }
+    if gp_word(c, GP_EVENT_SECTIONS) != 0 && view == 0 {
+        follow_event_section(c)?;
+    }
+    // The view's brightness and the rider's ground tile.
+    let game = gp_word(c, GP_GAME);
+    let block = c.lw(game.wrapping_add(GAME_PLAYER_BLOCK)) as u32;
+    let scale = gp_float(c, GP_BRIGHTNESS_SCALE);
+    let riders = c.lw(block.wrapping_add(BLOCK_RIDERS)) as u32;
+    let level = read_f32(c, record.wrapping_add(VIEW_FADE));
+    let rider = c.lw(riders
+        .wrapping_add(index << 2)
+        .wrapping_add(RIDER_SLOT_BASE)) as u32;
+    let scaled = level * scale;
+    let brightness = if c.lw(rider.wrapping_add(RIDER_BOOSTED)) != 0 {
+        scaled + gp_float(c, GP_BRIGHTNESS_BOOST)
+    } else {
+        scaled
+    };
+    c.sw(record.wrapping_add(VIEW_FADE), u64::from(brightness.0));
+    let id = c.lw(rider.wrapping_add(RIDER_SURFACE_ID)) as u32;
+    let tile = if id == u32::MAX {
+        0
+    } else {
+        let tile = surface_tile(c, id);
+        if view == 0 {
+            c.sw(gp_at(c, GP_LAYER_A), u64::from(id & 0xff));
+            c.sw(gp_at(c, GP_LAYER_B), u64::from(id & 0xff));
+        }
+        tile
+    };
+    surface_colours(c, rider, tile, record)?;
+    irradiance(c, view, record)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
@@ -586,6 +993,15 @@ fn a_irradiance_ref_resolve(c: &mut Cpu) {
     done_u64_result(c, ra, r);
 }
 
+fn a_world_painter_update_view(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_painter_update_view(c, arg64(c, 0), farg(c, 0), farg(c, 1), farg(c, 2));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        ret(c);
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -640,7 +1056,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_irradiance_ref_resolve,
         "IrradianceRef_Resolve",
     ),
+    (
+        0x002e_d490,
+        a_world_painter_update_view,
+        "WorldPainter_UpdateView",
+    ),
 ];
+
+/// Authored adapters, installed by tests only (address, adapter, name); the orchestrator moves
+/// an entry to [`TYPED`] once its boundary test passes.
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -1360,6 +1786,379 @@ mod tests {
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
+        );
+    }
+
+    // --- WorldPainter_UpdateView. ---------------------------------------------------------------
+    // Callees still register-level run as the old body ran them: `Rider_GetMainState`,
+    // `SectionMan_GetEventWorldSection`, `ComputeColourFactor`, `GetLighting28`, the three
+    // irradiance name getters and `IrradianceRef_GetEntry` are gated fakes in their override slots
+    // (answers from fixture words), `Lerp`/`BlendViewColours` run their generated bodies on both
+    // sides (the RAM diff checks the lent colour pair), the painters' virtual slot and the sampler
+    // are `miss` fakes. What the typed side does in Rust is dropped from the old side's log by
+    // `uv_map`: `WorldPainter_GetIrradiance0/1/2` (their inner name/entry calls stay compared),
+    // `Irradiance_Add/Scale/ScaleInPlace` (the RAM diff checks the mix) and
+    // `WorldPainter_SampleSurfaceColours` (the sampler call inside stays compared). Stale
+    // `f12`/`f13` of callees that take no float are zeroed in both logs.
+    // Branches reached over the seeds: views 0..5 (player) and 6, 7 (painters only); events on/off,
+    // view 0 with a same/different/non-event section; boosted and plain brightness; no surface id,
+    // missing layer, missing tile; main state 1 (lerp: board kind 1/3 with no surface, beyond the
+    // limit with a positive/negative ratio, below it with a positive/zero limit, painted and
+    // unpainted tile, and board kind 0/2), a non-painted tile (fixed blend), a painted tile with
+    // state 4 and with the sample blend; fade above/below the threshold (cross-fade or lighting
+    // mix); normal and edge float bits in the samples. Not reached: a sampler that unwinds.
+
+    const UV_GATE: u32 = DATA + 0x3ef0;
+    const UV_MAGIC: u32 = 0x5e43_0101;
+    /// Fixture base: `DATA + 0x176_0000`.
+    const U: u32 = DATA + 0x176_0000;
+    const U_GAME: u32 = U + 0x100;
+    const U_BLOCK: u32 = U + 0x200;
+    const U_OWNER: u32 = U + 0x300;
+    const U_SECTION_PTR: u32 = U + 0x340;
+    const U_SECTIONS: u32 = U + 0x400;
+    const U_RIDERS: u32 = U + 0x500;
+    const U_ROOT: u32 = U + 0x600;
+    const U_WORLD: u32 = U + 0x700;
+    const U_LAYERS: u32 = U + 0xc00;
+    const U_LAYER: u32 = U + 0xd00;
+    const U_TILE_TABLE: u32 = U + 0xe00;
+    const U_RIDER: u32 = U + 0x1000;
+    const U_BOARD: u32 = U + 0x8000;
+    const U_TILE: u32 = U + 0x9000;
+    const U_PAINTER: u32 = U + 0x1_0000;
+    const U_SAMPLER: u32 = U + 0x1_1000;
+    const U_REC: u32 = U + 0x1_3000;
+    const UV_NAMES: [u32; 3] = [0x00c0_0001, 0x00c0_0002, 0x00c0_0003];
+
+    fn uv_return(c: &mut Cpu) {
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn uv_fake_state(c: &mut Cpu) {
+        if c.bus.read32(UV_GATE) != UV_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(uv_fake_state),
+                ssx3_ee::s00::f_0011fe98__generated,
+            );
+        }
+        let n = c.bus.read32(U);
+        c.bus.write32(U, n + 1);
+        let state = c.bus.read32(U + 4 + 4 * n.min(1));
+        c.g[V0][0] = sx(state);
+        uv_return(c);
+    }
+
+    fn uv_fake_section(c: &mut Cpu) {
+        if c.bus.read32(UV_GATE) != UV_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(uv_fake_section),
+                ssx3_ee::s05::f_0022e098__generated,
+            );
+        }
+        c.g[V0][0] = sx(c.bus.read32(U + 0xc));
+        uv_return(c);
+    }
+
+    fn uv_fake_factor(c: &mut Cpu) {
+        if c.bus.read32(UV_GATE) != UV_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(uv_fake_factor),
+                ssx3_ee::s09::f_002edf00__generated,
+            );
+        }
+        c.f[0] = c.bus.read32(U + 0x10);
+        uv_return(c);
+    }
+
+    fn uv_fake_lighting(c: &mut Cpu) {
+        if c.bus.read32(UV_GATE) != UV_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(uv_fake_lighting),
+                ssx3_ee::s09::f_002eeff0__generated,
+            );
+        }
+        c.f[0] = c.bus.read32(U + 0x14);
+        uv_return(c);
+    }
+
+    fn uv_fake_name(c: &mut Cpu, index: usize, generated: fn(&mut Cpu), fake: fn(&mut Cpu)) {
+        if c.bus.read32(UV_GATE) != UV_MAGIC {
+            return fall_back(c, prev_cell(fake), generated);
+        }
+        c.g[V0][0] = sx(UV_NAMES[index]);
+        uv_return(c);
+    }
+
+    fn uv_fake_name0(c: &mut Cpu) {
+        uv_fake_name(c, 0, ssx3_ee::s09::f_002ef0e8__generated, uv_fake_name0);
+    }
+
+    fn uv_fake_name1(c: &mut Cpu) {
+        uv_fake_name(c, 1, ssx3_ee::s09::f_002ef140__generated, uv_fake_name1);
+    }
+
+    fn uv_fake_name2(c: &mut Cpu) {
+        uv_fake_name(c, 2, ssx3_ee::s09::f_002ef198__generated, uv_fake_name2);
+    }
+
+    fn uv_fake_entry(c: &mut Cpu) {
+        if c.bus.read32(UV_GATE) != UV_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(uv_fake_entry),
+                ssx3_ee::s09::f_002ee010__generated,
+            );
+        }
+        let tag = c.g[A0][0] as u32;
+        let k = UV_NAMES.iter().position(|n| *n == tag).unwrap_or(2) as u32;
+        c.g[V0][0] = sx(U_REC + 0x100 * k);
+        uv_return(c);
+    }
+
+    fn arm_update_view(c: &mut Cpu) {
+        macro_rules! arm {
+            ($slot:path, $fake:ident) => {
+                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake))
+            };
+        }
+        arm!(ssx3_ee::s00::OVERRIDE_0011FE98, uv_fake_state);
+        arm!(ssx3_ee::s05::OVERRIDE_0022E098, uv_fake_section);
+        arm!(ssx3_ee::s09::OVERRIDE_002EDF00, uv_fake_factor);
+        arm!(ssx3_ee::s09::OVERRIDE_002EEFF0, uv_fake_lighting);
+        arm!(ssx3_ee::s09::OVERRIDE_002EF0E8, uv_fake_name0);
+        arm!(ssx3_ee::s09::OVERRIDE_002EF140, uv_fake_name1);
+        arm!(ssx3_ee::s09::OVERRIDE_002EF198, uv_fake_name2);
+        arm!(ssx3_ee::s09::OVERRIDE_002EE010, uv_fake_entry);
+        c.bus.write32(UV_GATE, UV_MAGIC);
+    }
+
+    /// Virtual calls and the sampler: logged by the deterministic fakes; the sampler (the first
+    /// vtable slot, `FAKE`) also writes a call-index-dependent colour through `a0`.
+    fn uv_miss(c: &mut Cpu, target: u32) {
+        let out = c.g[A0][0] as u32;
+        fakes::fake_call(c, target);
+        if target == fakes::FAKE {
+            let h = c.g[ssx3_ee_rt::cpu::reg::V1][0];
+            for k in 0..4u32 {
+                let m = fakes::mix(h ^ (u64::from(k) << 56));
+                let bits = if m % 8 == 0 {
+                    (m >> 8) as u32
+                } else {
+                    (((m >> 8) as u32 % 8192) as f32 / 1024.0 - 4.0).to_bits()
+                };
+                c.bus.write32(out.wrapping_add(4 * k), bits);
+            }
+        }
+    }
+
+    fn uv_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        use fakes::Map;
+        match r[0] as u32 {
+            // The typed side makes these in Rust.
+            0x002e_e318 | 0x002e_e340 | 0x002e_e368 | 0x0038_9730 | 0x0038_97a0 | 0x0038_9810
+            | 0x002e_db20 => Map::Drop(0),
+            // No float arguments: the stale `f12`/`f13` are not compared.
+            0x0011_fe98 | 0x0022_e098 | 0x002e_df00 | 0x002e_eff0 | 0x002e_f0e8 | 0x002e_f140
+            | 0x002e_f198 | 0x002e_e010 | 0x002e_d1d0 => {
+                Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0])
+            }
+            // `t` in `f12` is the argument; `f13` is stale.
+            0x002e_d338 => Map::As([r[0], r[1], r[2], r[3], r[4], r[5], 0]),
+            _ => Map::Keep,
+        }
+    }
+
+    fn uv_pos(r: &mut Rng, max: f32) -> u32 {
+        f32::from_bits(r.f32(max)).abs().to_bits()
+    }
+
+    fn uv_float(r: &mut Rng, edge: bool, max: f32) -> u32 {
+        if edge {
+            r.edge_f32()
+        } else {
+            r.f32(max)
+        }
+    }
+
+    /// A surface id: layer index low byte, tile index above; `u32::MAX` for none.
+    fn uv_surface(r: &mut Rng) -> u32 {
+        match r.next_u32() % 6 {
+            0 => u32::MAX,
+            _ => ((r.next_u32() % 4) << 8) | (r.next_u32() % 4),
+        }
+    }
+
+    fn setup_update_view(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, u64::from(UV_MAGIC), 0);
+        c.hooks.miss = uv_miss;
+        arm_update_view(c);
+        c.pc = 0x002e_d490;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        let gp = |off: i32| GAME_GP.wrapping_add(off as u32);
+        let view = seed % 8;
+        let edge = seed % 5 == 4;
+        c.g[A0][0] = sx(view);
+        c.f[12] = r.f32(100.0);
+        c.f[13] = r.f32(100.0);
+        c.f[14] = r.f32(100.0);
+        // The game object chain, sections and riders.
+        put32(c, gp(-0x848), U_GAME);
+        put32(c, U_GAME + 0x84, U_BLOCK);
+        put32(c, U_BLOCK + 0x78, U_OWNER);
+        put32(c, U_OWNER + 0x1bc, r.next_u32());
+        put32(c, U_BLOCK + 0x10, U_SECTION_PTR);
+        put32(c, U_SECTION_PTR, U_SECTIONS);
+        put32(c, U_BLOCK + 0xc, U_RIDERS);
+        let section = r.next_u32() % 4;
+        put32(c, U + 0xc, section);
+        for s in 0..4 {
+            let kind = if r.next_u32() % 3 != 0 { 6 } else { 7 };
+            put32(c, U_SECTIONS + 8 * s + 0x24, kind);
+        }
+        put32(c, gp(0xa6c), r.next_u32() % 2);
+        put32(c, gp(0xa68), r.next_u32() % 2);
+        let remembered = if r.next_u32() % 2 == 0 {
+            section
+        } else {
+            r.next_u32()
+        };
+        put32(c, gp(0xa7c), remembered);
+        put32(c, gp(0x770), r.next_u32());
+        // Float literals and the fade.
+        put32(c, gp(-0x3974), uv_pos(&mut r, 2.0));
+        put32(c, gp(-0x3970), uv_pos(&mut r, 0.5));
+        put32(c, gp(-0x396c), uv_pos(&mut r, 1.0));
+        put32(c, gp(-0x3968), uv_pos(&mut r, 1.0));
+        put32(c, gp(-0x3964), uv_pos(&mut r, 1.0));
+        put32(c, gp(-0x3960), uv_pos(&mut r, 1.0));
+        put32(c, gp(0xa80), uv_pos(&mut r, 1.0));
+        // The painters of the view.
+        let vt = fakes::vtable(c, &mut r, &[0, 0x10]);
+        let row = VIEW_QUERY_TABLE + view * VIEW_SIZE;
+        for i in 0..9u32 {
+            let obj = U_PAINTER + 0x100 * i;
+            put32(c, row + 4 * i, obj);
+            put32(c, obj + 4, vt);
+        }
+        put32(c, row + 0x24, uv_pos(&mut r, 1.0));
+        for k in 0..8 {
+            put32(c, row + 0x28 + 4 * k, uv_float(&mut r, edge, 2.0));
+        }
+        for k in 0..40 {
+            put32(c, row + 0x50 + 4 * k, uv_float(&mut r, edge, 2.0));
+        }
+        // The irradiance records the getters return.
+        for k in 0..3 {
+            for w in 0..40 {
+                put32(c, U_REC + 0x100 * k + 4 * w, uv_float(&mut r, edge, 2.0));
+            }
+        }
+        // Rider, board and the mocked callee answers.
+        let rider = U_RIDER + 0x1000 * view.min(5);
+        put32(c, U_RIDERS + 0x28 + 4 * view.min(5), rider);
+        put32(c, rider + 0x3fc, r.next_u32() % 2);
+        put32(c, rider + 0x430, uv_surface(&mut r));
+        let board = U_BOARD + 0x200 * view.min(5);
+        put32(c, rider + 0x788, board);
+        put32(c, rider + 0xaac, r.f32(1.5));
+        put32(c, rider + 0xab0, r.f32(1.5));
+        put32(c, board + 0x30, uv_surface(&mut r));
+        put32(c, board + 0x34, uv_pos(&mut r, 1.5));
+        put32(c, board + 0x38, uv_pos(&mut r, 1.5));
+        let span = 1.0 + f32::from_bits(uv_pos(&mut r, 9.0));
+        put32(c, board + 0x98, span.to_bits());
+        put32(c, board + 0xa0, uv_pos(&mut r, 12.0));
+        put32(
+            c,
+            board + 0xac,
+            [1, 3, 0, 2, 1, 3][(r.next_u32() % 6) as usize],
+        );
+        put32(c, U + 4, [1, 1, 0, 4, 2, 3][(r.next_u32() % 6) as usize]);
+        put32(c, U + 8, [4, 0, 2][(r.next_u32() % 3) as usize]);
+        put32(c, U + 0x10, uv_pos(&mut r, 1.0));
+        put32(c, U + 0x14, uv_pos(&mut r, 1.0));
+        // The world tables: layers, tiles, surface and material kinds.
+        put32(c, gp(0x16c8), U_ROOT);
+        put32(c, U_ROOT, U_WORLD);
+        put32(c, U_WORLD + 8, U_LAYERS);
+        for l in 0..4u32 {
+            let layer = if r.next_u32() % 6 == 0 {
+                0
+            } else {
+                U_LAYER + 0x40 * l
+            };
+            put32(c, U_LAYERS + 4 * l, layer);
+            put32(c, U_LAYER + 0x40 * l + 0xc, U_TILE_TABLE + 0x40 * l);
+            for t in 0..4u32 {
+                let entry = if r.next_u32() % 6 == 0 {
+                    0
+                } else {
+                    (((U_TILE + 0x400 * t) >> 2) << 8) | (r.next_u32() & 0xff)
+                };
+                put32(c, U_TILE_TABLE + 0x40 * l + 4 * t, entry);
+            }
+        }
+        for k in 0..4u32 {
+            let surface = if r.next_u32() % 5 != 0 {
+                6
+            } else {
+                r.next_u32() % 8
+            };
+            put32(c, U_WORLD + 8 * k + 0x24, surface);
+            let material = if r.next_u32() % 5 != 0 {
+                3
+            } else {
+                r.next_u32() % 5
+            };
+            put32(c, U_WORLD + 0x18 * k + 0x3f0, material);
+        }
+        for t in 0..4u32 {
+            let tile = U_TILE + 0x400 * t;
+            c.bus.write8(tile + 0x155, (r.next_u32() % 4) as u8);
+            let index = if r.next_u32() % 6 == 0 {
+                0x8000 | (r.next_u32() % 4)
+            } else {
+                r.next_u32() % 4
+            };
+            c.bus.write16(tile + 0x156, index as u16);
+            let mut kinds = r.next_u32() & !0x1ff;
+            for i in 0..3 {
+                kinds |= [5u32, 1, 5, 1, 0, 7][(r.next_u32() % 6) as usize] << (3 * i);
+            }
+            put32(c, tile + 0xc, kinds);
+            for i in 0..3 {
+                c.bus.write16(tile + 0x1a0 + 2 * i, r.next_u32() as u16);
+            }
+            for k in 0..12 {
+                put32(c, tile + 0x10 + 4 * k, r.f32(64.0));
+            }
+        }
+        // The sampler and the colour constants.
+        put32(c, gp(-0x854), U_SAMPLER);
+        let iface = fakes::vtable(c, &mut r, &[0x1d0]);
+        put32(c, U_SAMPLER + 0x10d8, iface);
+        for k in 0..4 {
+            put32(c, 0x004f_ab00 + 4 * k, r.f32(2.0));
+        }
+        for k in 0..8 {
+            put32(c, 0x004f_ab20 + 4 * k, r.f32(2.0));
+        }
+    }
+
+    #[test]
+    fn world_painter_update_view_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s09::f_002ed490__generated,
+            a_world_painter_update_view,
+            240,
+            &setup_update_view,
+            uv_map,
+            &[],
         );
     }
 }

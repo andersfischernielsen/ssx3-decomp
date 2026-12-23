@@ -396,6 +396,23 @@ pub fn path_query_events_reversed(
     )
 }
 
+/// The owned core of `Path_QueryEventsReversed` for typed callers that need the records
+/// (`[type, value, lo, hi]` words): the same range `[base - a, base - b]`, answered by
+/// [`crate::bxstringctor_3::path_query_events_value`] instead of through a guest buffer. The
+/// adapter above keeps the by-address call to `Path_QueryEvents` for register-level callers.
+pub fn path_query_events_reversed_value(
+    c: &mut Cpu,
+    path: u32,
+    max_full: u64,
+    a: FpuF32,
+    b: FpuF32,
+) -> Vec<[u32; 4]> {
+    let base = rdf(c, path.wrapping_add(PATH_BASE_TIME));
+    let hi = base - b;
+    let lo = base - a;
+    crate::bxstringctor_3::path_query_events_value(c, path, max_full, lo, hi)
+}
+
 // --- Path_HasEventInRangeReversed (0x26a0b8). -------------------------------------------------
 
 /// `int Path_HasEventInRangeReversed(void* path, float a, float b)` (0x26a0b8): clamp the
@@ -1418,6 +1435,73 @@ mod tests {
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
         });
+    }
+
+    // --- Path_QueryEventsReversed, the owned core. ---------------------------------------------
+    // The old body runs for real, its `Path_QueryEvents` call (0x26aa80, real generated code,
+    // not a fake: the gate is off) mapped out of the comparison; the typed side asks
+    // `path_query_events_reversed_value` and stores the records at `out`. Same RAM and result.
+    // Branches: random list counts 0..4 (also negative), ranges random edge floats, max 0..3.
+    fn new_query_rev_value(c: &mut Cpu) {
+        let (path, out) = (arg64(c, 0) as u32, arg64(c, 1) as u32);
+        let records =
+            path_query_events_reversed_value(c, path, arg64(c, 2), farg(c, 0), farg(c, 1));
+        for (n, rec) in records.iter().enumerate() {
+            for (j, w) in rec.iter().enumerate() {
+                c.bus
+                    .write32(out.wrapping_add(16 * n as u32 + 4 * j as u32), *w);
+            }
+        }
+        c.g[V0][0] = sx(records.len() as u32);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn drop_query_events(_: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == PATH_QUERY_EVENTS {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    #[test]
+    fn path_query_events_reversed_value_boundary() {
+        fakes::boundary_mapped(
+            old_query_rev,
+            new_query_rev_value,
+            120,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a091, 0);
+                c.pc = 0x0026_a090;
+                fill(c, &mut r, PATH, 0x40 / 4);
+                fill(c, &mut r, ENTRIES, 0x40 / 4);
+                fill(c, &mut r, QUERY_OUT, 0x80 / 4);
+                let base = ((seed % 7) as f32) * 2.0;
+                c.bus.write32(PATH + PATH_BASE_TIME, base.to_bits());
+                // The range list the path's `Path_QueryEvents` scans: `{count, items}` at `PATH`.
+                c.bus
+                    .write32(PATH + RANGE_COUNT, (seed % 6).wrapping_sub(1));
+                c.bus.write32(PATH + RANGE_ENTRIES, ENTRIES);
+                for i in 0..4u32 {
+                    let item = ENTRIES + 16 * i;
+                    let lo = ((seed + i) % 9) as f32 - 4.0;
+                    c.bus.write32(item + RANGE_LO, lo.to_bits());
+                    c.bus.write32(
+                        item + RANGE_HI,
+                        (lo + ((seed / 3 + i) % 4) as f32).to_bits(),
+                    );
+                }
+                c.g[A0][0] = PATH as u64;
+                c.g[A1][0] = QUERY_OUT as u64;
+                c.g[A2][0] = [0u64, 1, 2, 12, 0xdead_beef_0000_0003][(seed / 6 % 5) as usize];
+                c.g[A3][0] = 0;
+                c.f[12] = ((seed % 5) as f32).to_bits();
+                c.f[13] = ((seed % 3) as f32 - 1.0).to_bits();
+            },
+            drop_query_events,
+            &[],
+        );
     }
 
     // --- Path_HasEventInRangeReversed (0x26a0b8). ---------------------------------------------

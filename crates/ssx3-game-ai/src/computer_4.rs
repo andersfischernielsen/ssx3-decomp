@@ -655,16 +655,73 @@ pub fn computer_actor_rider_find_jump_marker(
 ) -> R<u32> {
     // The old frame: the marker records at sp (12 * 0x10), the point result at sp + 0xc0.
     framed(c, 0xe0, |c, buf| {
-        find_jump_marker(c, this, speed_out, below_out, [f3, f2, f1, f0], buf)
+        let mut outs = JumpOuts::guest(below_out, [f3, f2, f1, f0]);
+        find_jump_marker(c, this, speed_out, &mut outs, buf)
     })
+}
+
+/// What `FindJumpMarker` reports besides the speed (which goes to the speed word it is given, a
+/// live field of the AI actor): whether the marker starts at or behind the rider, and its flag
+/// bits 3, 2, 1 and 0 (each 0 or 1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JumpMarker {
+    pub below: u32,
+    pub flags: [u32; 4],
+}
+
+/// `FindJumpMarker` for typed callers: the five out words as an owned value, `None` when there is
+/// no jump marker ahead. The speed still goes to `speed_out` (the actor's `+0xdf0`, read later by
+/// other steps), the points to the actor's `+0xe50` / `+0xe60`, at the same points as before.
+pub fn computer_actor_rider_find_jump_marker_value(
+    c: &mut Cpu,
+    this: u32,
+    speed_out: u32,
+) -> R<Option<JumpMarker>> {
+    framed(c, 0xe0, |c, buf| {
+        let mut outs = JumpOuts::default();
+        let found = find_jump_marker(c, this, speed_out, &mut outs, buf)?;
+        Ok((found != 0).then_some(outs.value))
+    })
+}
+
+/// Where the five out words go: the owned value, and also the guest words when a register-level
+/// caller gave pointers (written at the old points, between the speed store and the point calls).
+#[derive(Default)]
+struct JumpOuts {
+    guest: Option<(u32, [u32; 4])>,
+    value: JumpMarker,
+}
+
+impl JumpOuts {
+    fn guest(below: u32, flags: [u32; 4]) -> JumpOuts {
+        JumpOuts {
+            guest: Some((below, flags)),
+            value: JumpMarker::default(),
+        }
+    }
+
+    fn set_flags(&mut self, c: &mut Cpu, bits: [u32; 4]) {
+        self.value.flags = bits;
+        if let Some((_, flags)) = self.guest {
+            for (at, bit) in flags.into_iter().zip(bits) {
+                wr32(c, at, bit);
+            }
+        }
+    }
+
+    fn set_below(&mut self, c: &mut Cpu, below: u32) {
+        self.value.below = below;
+        if let Some((at, _)) = self.guest {
+            wr32(c, at, below);
+        }
+    }
 }
 
 fn find_jump_marker(
     c: &mut Cpu,
     this: u32,
     speed_out: u32,
-    below_out: u32,
-    flag_out: [u32; 4],
+    outs: &mut JumpOuts,
     buf: u32,
 ) -> R<u32> {
     let point = buf.wrapping_add(0xc0);
@@ -689,13 +746,18 @@ fn find_jump_marker(
         c.f[12] = start.0;
         let speed = FpuF32::from_i32(flags >> 4) * unit;
         wrf(c, speed_out, speed);
-        wr32(c, flag_out[0], (flags >> 3) as u32 & 1);
-        wr32(c, flag_out[1], (flags >> 2) as u32 & 1);
-        wr32(c, flag_out[2], (flags >> 1) as u32 & 1);
-        wr32(c, flag_out[3], flags as u32 & 1);
+        outs.set_flags(
+            c,
+            [
+                (flags >> 3) as u32 & 1,
+                (flags >> 2) as u32 & 1,
+                (flags >> 1) as u32 & 1,
+                flags as u32 & 1,
+            ],
+        );
         let rider = rd32(c, this.wrapping_add(AI_RIDER));
         let now = rdf(c, rider.wrapping_add(R_TRACK_DIST));
-        wr32(c, below_out, start.le(now) as u32);
+        outs.set_below(c, start.le(now) as u32);
         gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, track, 0])?;
         copy_quad(c, point, this.wrapping_add(AI_JUMP_FROM));
         let end = rdf(c, record.wrapping_add(0xc));

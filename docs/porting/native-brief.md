@@ -667,3 +667,24 @@ kernel services the function no longer uses, and anything uncertain.
   no longer calls (`EA_MemSet` clearing new entries) is dropped with a map, and its fake must do
   the real work so the old side's RAM matches. Give a fixture's creators distinct blocks: a flush
   writes the whole object back over anything placed inside it.
+
+- **Owned-result cores (n43).** When a held caller is blocked by a callee that fills a stack
+  out-value, give the callee a `*_value` core returning the value and make its adapter call the
+  core and store the same bytes; the typed caller calls the core. Do not reproduce register residue
+  (stale f12/f13, a2/a3) in a core or typed caller: if the old body left it and a test compares it,
+  normalise it in that test's map (`Map::As`) for callees that take no such argument. Maps apply to
+  journalling fakes too, but only in the test module whose `keep`/map you edited: with several
+  boundary modules in one file, edit the right one.
+- **Fixture traps (n43).** Read-only data (jump tables in `.rodata`, gp literals) is zero in the
+  test machine: write the table the old body indexes into the fixture. A fake answer must hash
+  only real arguments (the vertical HUD alignment helper takes `(screen, vertical)`; hashing its
+  stale a2 made identical inputs answer differently). `fakes::fold` does not nest: fold the
+  outermost real producer (the `sprintf` that calls `strlen`), not each level.
+- **Orchestrator: the replay base.** Compare a cluster's replay with the replay of its own parent
+  (the branch it sits on), not with an older gate file; bisect with `SSX3_SKIP_TYPED` on the exact
+  addresses (`a-a+4`), since a wide range also drops functions whose old bodies are pruned (the
+  run panics in the skeleton build). Padding bytes of records built from stack temporaries,
+  job-stack residue and the cycle-dependent word at 0xe7cb84 change with typed code by design.
+- **Orchestrator: after a prune.** Use `native_batch/cleanup_warnings.py` (dry run, then `--write`)
+  on `cargo check --tests` logs until clean, then `gate_lib_only.py` on a `--lib` log. Never strip
+  attributes by pattern: an attribute separated from its item by a blank line still applies to it.

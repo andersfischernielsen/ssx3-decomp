@@ -22,19 +22,22 @@
 //!
 //! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a callee and read
 //! back / passed on; the old register-level bodies stay in `ssx3-game`):
-//! - `Rider_ProbeRail` (0x001086b8): the 16-byte `sHit_86B8 hit.pos` at frame+0x70..frame+0x7f
-//!   (out pointer `a2`) is written by `OverlapList_FindNearestRail` (0x00334680) and read back
-//!   from `frame+0x70` for the final distance comparison. Frontier: frame+0x70..frame+0x7f.
 //! - `StreamFile_ReleaseChunk` (0x003e13e8): the `StreamFile_Validate` (0x003dfbd0) out-words at
 //!   frame+0x00..frame+0x07 (`a1=frame`, `a2=frame+4`); the stream header at frame+0x00..+0x03
 //!   is read back and passed on to `StreamFile_ConsumeBytes` (0x3dfc48), `EAMutex_Lock` /
 //!   `EAMutex_Unlock` (0x3e5700 / 0x3e5760) and `StreamFile_IssueRead` (0x3e03d0). Frontier:
 //!   frame+0x00..frame+0x07.
-//! - `ComputerActorRider_CruiseApproachJump` (0x001009e0): the 16-byte `GetSteerTarget`
-//!   (0x00100610) out vector at frame+0x00..frame+0x0f is passed on as `a1` to `ComputeSteer`
-//!   (0x00100348); `FindJumpMarker` (0x0010b980) fills the five out-words at frame+0x10..+0x23
-//!   (`a2`, `a3`, `t0`, `t1`, `t2`), read back and passed on to `PlanAirTricks` (0x0010bfa8).
-//!   Frontier: frame+0x00..frame+0x0f and frame+0x10..frame+0x23.
+//!
+//! `ComputerActorRider_CruiseApproachJump` (0x001009e0) is typed (test-only `CANDIDATES`, not yet
+//! in `TYPED`): `ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value` answers
+//! the five out words as an owned `JumpMarker`, `ssx3_game_ai::computer_think::steer_target_value`
+//! and `ssx3_game_ai::computer::computer_actor_rider_compute_steer_value` pass the steering
+//! target as a value. No guest scratch remains.
+//!
+//! `Rider_ProbeRail` (0x001086b8) is typed (test-only `CANDIDATES`): the rail search answers
+//! its count and nearest point as owned values
+//! (`ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_hit`); the one buffer
+//! lent to it is the probe point it searches around.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the read-only scratch frames above and the held bodies), event back-edge delivery timing in
@@ -47,7 +50,7 @@ use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -573,6 +576,309 @@ pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
     Ok(1)
 }
 
+// --- ComputerActorRider_CruiseApproachJump (0x001009e0). -------------------------------------
+
+/// `ComputerActorRider_CruiseFollowPath(self, pad)`, `ComputerActorRider_PlanAirTricks(self, f1,
+/// f0, f2, f3)` and `ComputerActorRider_CrouchAndBoost(self, pad)`.
+const CAJ_CRUISE_FOLLOW_PATH: u32 = 0x0010_0680;
+const CAJ_PLAN_AIR_TRICKS: u32 = 0x0010_bfa8;
+const CAJ_CROUCH_AND_BOOST: u32 = 0x0010_c140;
+/// The AI actor: its rider (+0x18), the cruise speed word (+0xdf0, which `FindJumpMarker` fills),
+/// the think state (`short`, +0xf38) and the think handler (+0xf44, an 8-byte member pointer).
+const CAJ_AI_RIDER: u32 = 0x18;
+const CAJ_SPEED: u32 = 0xdf0;
+const CAJ_THINK_STATE: u32 = 0xf38;
+const CAJ_THINK_FN: u32 = 0xf44;
+/// The think-handler table; entry 1 (cruise) at +8.
+const CAJ_THINK_TABLE: u32 = 0x0043_cf20;
+/// The rider's velocity (+0x1e0) and height above the ground (+0x4c8).
+const CAJ_RIDER_VELOCITY: u32 = 0x1e0;
+const CAJ_RIDER_HEIGHT: u32 = 0x4c8;
+/// `gp - 0x7fc4`: the height limit (10000.0); `gp - 0x7fc0`: the speed band (138.8889).
+const CAJ_HEIGHT_LIMIT_GP: u32 = 0x7fc4;
+const CAJ_SPEED_BAND_GP: u32 = 0x7fc0;
+
+fn caj_rd(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn caj_wr(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn caj_rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(caj_rd(c, a))
+}
+
+/// The length of the vector at `a` the way the old body builds it on VU0: `vmul`, then the lane
+/// sum through `vadda`/`vmadda`/`vmadd` with `vf6.x = 1`, then `sqrt` (Q).
+fn caj_length(c: &mut Cpu, a: u32) -> FpuF32 {
+    let q = c.bus.read128(a);
+    let v = [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ];
+    let p = [v[0] * v[0], v[1] * v[1], v[2] * v[2], v[3] * v[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    let sum = VuF32::madd(acc, VuF32::ONE, p[3]);
+    FpuF32(VuF32::sqrt(sum).0)
+}
+
+/// An unaligned eight-byte copy (the old body's `ldl`/`ldr` pair into an `sdl`/`sdr` pair).
+fn caj_copy8(c: &mut Cpu, dst: u32, src: u32) {
+    let mut bytes = [0u8; 8];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = c.bus.read8(src.wrapping_add(i as u32));
+    }
+    for (i, b) in bytes.into_iter().enumerate() {
+        c.bus.write8(dst.wrapping_add(i as u32), b);
+    }
+}
+
+/// `void ComputerActorRider_CruiseApproachJump(ComputerActorRider* self, Pad* pad)` (0x1009e0):
+/// approaching a jump marker while cruising. No marker ahead: back to the cruise think state
+/// (handler = table[1], state 1) and follow the path. Otherwise steer to the target (stick x, 6
+/// bits at bit 20 of pad word 0), and if the marker is below, the rider is not too high and the
+/// steer is small, plan the air tricks and press both trick buttons (bits 14-15); else crouch and
+/// boost when slower than the marker speed by more than the band, or set the pad's slow-down
+/// bits (0x1f) when faster by more.
+///
+/// Not reproduced on purpose: the VU0 registers the old macro code left behind, `v0` of the
+/// last call (the handler is `void`). The `|steer| >= 1` case cannot happen with the real
+/// `ComputeSteer` (it clamps to 0.98), the branch is kept.
+pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32) -> R<()> {
+    let Some(marker) = ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value(
+        c,
+        me,
+        me.wrapping_add(CAJ_SPEED),
+    )?
+    else {
+        // Back to cruising.
+        caj_copy8(
+            c,
+            me.wrapping_add(CAJ_THINK_FN),
+            CAJ_THINK_TABLE.wrapping_add(8),
+        );
+        c.sh(me.wrapping_add(CAJ_THINK_STATE), 1);
+        gcall(c, CAJ_CRUISE_FOLLOW_PATH, [me, pad])?;
+        return Ok(());
+    };
+
+    let gp = c.g[GP][0] as u32;
+    let (target, _) = ssx3_game_ai::computer_think::steer_target_value(c, me, gp);
+    let steer = ssx3_game_ai::computer::computer_actor_rider_compute_steer_value(c, me, target)?;
+    // Stick x = (int)(steer * 31), 6 bits at bit 20 of pad word 0.
+    let word = caj_rd(c, pad);
+    let bits = (steer * FpuF32(0x41f8_0000)).to_i32() as u32 & 0x3f;
+    caj_wr(c, pad, word & 0xfc0f_ffff | bits << 20);
+
+    let rider = caj_rd(c, me.wrapping_add(CAJ_AI_RIDER));
+    let len = caj_length(c, rider.wrapping_add(CAJ_RIDER_VELOCITY));
+    // Marker below, rider low enough and a small steer: air tricks.
+    let mut tricks = false;
+    if marker.below != 0 {
+        let height = caj_rdf(c, rider.wrapping_add(CAJ_RIDER_HEIGHT));
+        let limit = caj_rdf(c, gp.wrapping_sub(CAJ_HEIGHT_LIMIT_GP));
+        tricks = height.lt(limit) && steer.abs().lt(FpuF32::ONE);
+    }
+    if tricks {
+        // `PlanAirTricks(self, o5, o6, o4, o3)`: the flag bits 1, 0, 2, 3.
+        let [f3, f2, f1, f0] = marker.flags;
+        gcall(c, CAJ_PLAN_AIR_TRICKS, [me, f1, f0, f2, f3])?;
+        let word = caj_rd(c, pad);
+        caj_wr(c, pad, word | 0xc000);
+        return Ok(());
+    }
+    let speed = caj_rdf(c, me.wrapping_add(CAJ_SPEED));
+    let band = caj_rdf(c, gp.wrapping_sub(CAJ_SPEED_BAND_GP));
+    if len.lt(speed - band) {
+        gcall(c, CAJ_CROUCH_AND_BOOST, [me, pad])?;
+    } else if (speed + band).lt(len) {
+        let word = caj_rd(c, pad.wrapping_add(4));
+        caj_wr(c, pad.wrapping_add(4), word & 0xffff_ffc0 | 0x1f);
+    }
+    Ok(())
+}
+
+// --- Rider_ProbeRail (0x001086b8). -----------------------------------------------------------
+
+/// Rider: the path (+0x780: nodes of 0x20 bytes, position then rotation at +0x2c), the current
+/// node index (+0x8a0), the probe offset (+0x9d0), the near/far blend (+0x25c), the short far
+/// radius flag (+0x330) and the overlap list (+0x860); `gp - 0x7e3c`: 0.001, the "parallel" limit.
+const PR_PATH: u32 = 0x780;
+const PR_NODE: u32 = 0x8a0;
+const PR_OFFSET: u32 = 0x9d0;
+const PR_BLEND: u32 = 0x25c;
+const PR_SHORT: u32 = 0x330;
+const PR_OVERLAP: u32 = 0x860;
+const PR_PARALLEL_GP: u32 = 0x7e3c;
+/// `OverlapList_FindNearestRail`'s search radius.
+const PR_RADIUS: u32 = 0x4396_0000;
+
+type Pq = [VuF32; 4];
+
+fn pr_rdq(c: &mut Cpu, a: u32) -> Pq {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn pr_wrq(c: &mut Cpu, a: u32, v: Pq) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a, q);
+}
+
+fn pr_add(a: Pq, b: Pq) -> Pq {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+fn pr_sub(a: Pq, b: Pq) -> Pq {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+fn pr_scale(a: Pq, s: VuF32) -> Pq {
+    [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
+}
+
+/// The VU0 dot idiom of the old body (all four lanes: `vmul`, `adda` x+y, `madda` z, `madd` w
+/// with a `vf6.x` of 1), the sum in lane x.
+fn pr_dot(a: Pq, b: Pq) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+fn pr_fpu(v: VuF32) -> FpuF32 {
+    FpuF32(v.0)
+}
+
+fn pr_vu(f: FpuF32) -> VuF32 {
+    VuF32(f.0)
+}
+
+/// `|v| <= near` (`vsqrt` of the dot into Q, then `c.le.s`).
+fn pr_within(v: Pq, near: FpuF32) -> bool {
+    pr_fpu(VuF32::sqrt(pr_dot(v, v))).le(near)
+}
+
+/// Clamp the parameter `u` of a point on the probe to `[lo, hi]`: `lo` when `u < lo`, else
+/// `min(u, hi)` (the old body's `c.le.s lo, u` then `min.s`).
+fn pr_clamp(u: FpuF32, lo: FpuF32, hi: FpuF32) -> FpuF32 {
+    if lo.le(u) {
+        u.min(hi)
+    } else {
+        lo
+    }
+}
+
+/// A scratch quadword below `sp`, lent to the rail search for one call.
+fn pr_framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
+}
+
+/// `int Rider_ProbeRail(Rider* self, const sVec4* target, const sVec4* dir)` (0x1086b8): whether a
+/// rail runs close to the rider's probe point. The probe is the current path node's position plus
+/// the probe offset, looking along the node rotation's forward axis; the near radius is
+/// `lerp(30, 50, blend)` and the far one `lerp(100 or 50, 170, blend)`. The point on the probe
+/// segment (clamped to `near - far ..= far - near`) closest to `target` within the near radius is
+/// a hit; otherwise, unless `dir` is (nearly) parallel to the probe, the point closest to the line
+/// through `target` along `dir` is asked for the nearest rail in the overlap list (radius 300),
+/// and that rail must lie within the near radius. Returns 1 or 0.
+///
+/// Not reproduced on purpose: the VU0 and FPU registers the old macro code left behind, the
+/// stack temporaries, the argument registers of the last call.
+pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<u32> {
+    let gp = c.g[GP][0] as u32;
+    let path = c.lw(me.wrapping_add(PR_PATH)) as u32;
+    let index = c.lw(me.wrapping_add(PR_NODE)) as u32;
+    let nodes = c.lw(path.wrapping_add(0x2c)) as u32;
+    let node = nodes.wrapping_add(index << 5);
+    let one = FpuF32::ONE;
+    // The forward axis of the node rotation (x, y, z, w at +0x10): (1 - 2(y^2 + z^2),
+    // 2(xy + wz), 2(xz - wy)), w lane 0.
+    let qx = FpuF32(c.lw(node.wrapping_add(0x10)) as u32);
+    let qy = FpuF32(c.lw(node.wrapping_add(0x14)) as u32);
+    let qz = FpuF32(c.lw(node.wrapping_add(0x18)) as u32);
+    let qw = FpuF32(c.lw(node.wrapping_add(0x1c)) as u32);
+    let yz = qy * qy + qz * qz;
+    let fx = one - (yz + yz);
+    let xy_wz = qx * qy + qw * qz;
+    let fy = xy_wz + xy_wz;
+    let xz_wy = qx * qz - qw * qy;
+    let fz = xz_wy + xz_wy;
+    let fwd: Pq = [pr_vu(fx), pr_vu(fy), pr_vu(fz), VuF32::ZERO];
+    // The probe point: the node position plus the probe offset.
+    let node_pos = pr_rdq(c, node);
+    let offset = pr_rdq(c, me.wrapping_add(PR_OFFSET));
+    let pos = pr_add(node_pos, offset);
+    // Radii: near = 50 t + 30 (1 - t); far = 170 t + (100 or 50) (1 - t).
+    let t = FpuF32(c.lw(me.wrapping_add(PR_BLEND)) as u32);
+    let inv = one - t;
+    let short = c.lw(me.wrapping_add(PR_SHORT)) as u32;
+    let near = t * FpuF32(0x4248_0000) + inv * FpuF32(0x41f0_0000);
+    let far = if short == 0 {
+        t * FpuF32(0x432a_0000) + inv * FpuF32(0x42c8_0000)
+    } else {
+        t * FpuF32(0x432a_0000) + inv * FpuF32(0x4248_0000)
+    };
+    let lo = near - far;
+    let hi = far - near;
+
+    // The point on the probe closest to the target; within the near radius is a hit.
+    let target = pr_rdq(c, target_at);
+    let u = pr_clamp(pr_fpu(pr_dot(fwd, pr_sub(target, pos))), lo, hi);
+    let closest = pr_add(pos, pr_scale(fwd, pr_vu(u)));
+    if pr_within(pr_sub(closest, target), near) {
+        return Ok(1);
+    }
+
+    // Else the point of the probe closest to the line through the target along `dir`, unless the
+    // two are parallel.
+    let dir = pr_rdq(c, dir_at);
+    let dd = pr_fpu(pr_dot(dir, fwd));
+    let den = one - dd * dd;
+    let limit = FpuF32(c.lw(gp.wrapping_sub(PR_PARALLEL_GP)) as u32);
+    if den.lt(limit) {
+        return Ok(0);
+    }
+    let q = VuF32::div(VuF32::ONE, pr_vu(den));
+    let ratio = pr_scale(pr_sub(pos, target), q);
+    let slope = pr_sub(pr_scale(dir, pr_vu(dd)), fwd);
+    let u = pr_clamp(pr_fpu(pr_dot(ratio, slope)), lo, hi);
+    let probe = pr_add(pos, pr_scale(fwd, pr_vu(u)));
+    // The nearest rail around that point (the point is lent in a scratch quadword).
+    let list = c.lw(me.wrapping_add(PR_OVERLAP));
+    let (count, hit) = pr_framed(c, 0x10, |c, buf| {
+        pr_wrq(c, buf, probe);
+        ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_hit(
+            c,
+            list,
+            buf as u64,
+            1,
+            FpuF32(PR_RADIUS),
+        )
+    })?;
+    if count == 0 {
+        return Ok(0);
+    }
+    // The rail point must lie within the near radius of the probe point.
+    Ok(pr_within(pr_sub(probe, hit), near) as u32)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -659,6 +965,21 @@ fn a_stream_file_consume_bytes(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_rider_probe_rail(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = rider_probe_rail(c, arg(c, 0), arg(c, 1), arg(c, 2)) {
+        c.g[V0][0] = v as u64;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_computer_actor_rider_cruise_approach_jump(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = computer_actor_rider_cruise_approach_jump(c, arg(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name). The three held functions above are
 /// not installed; the old register-level bodies stay in `ssx3-game`.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -686,7 +1007,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_stream_file_consume_bytes,
         "StreamFile_ConsumeBytes",
     ),
+    (
+        0x0010_09e0,
+        a_computer_actor_rider_cruise_approach_jump,
+        "ComputerActorRider_CruiseApproachJump",
+    ),
+    (0x0010_86b8, a_rider_probe_rail, "Rider_ProbeRail"),
 ];
+
+/// Typed and tested, not yet installed (the orchestrator moves a row into `TYPED` after the
+/// strict tests pass).
+#[cfg(test)]
+pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -1673,6 +2005,469 @@ mod tests {
             );
             c.g[A0][0] = ssx3_ee_rt::cpu::sx(SF_ST);
             c.g[A1][0] = ssx3_ee_rt::cpu::sx(n);
+        });
+    }
+}
+
+/// `ComputerActorRider_CruiseApproachJump` against its generated twin. The old twin runs the real
+/// `FindJumpMarker`, `GetSteerTarget` and `ComputeSteer`; the typed body calls their owned cores,
+/// so those three old call records (0x10b980, 0x100610, 0x100348) are folded away (gated fakes
+/// pop the entry and run the real body) and everything they call stays compared (the marker query and the point-at-distance call are gated fakes that
+/// journal their arguments into RAM, the motion object's two virtual slots are boundary fakes,
+/// `Math_Atan` runs real). `CruiseFollowPath`, `PlanAirTricks` and `CrouchAndBoost` are gated
+/// fakes that journal their argument registers.
+///
+/// Branches reached: no marker (count 0, negative, or no type 0x10 record: back to cruising);
+/// a marker with the rider below it or not (start before / after the rider's distance), the
+/// rider high (20000, 10000) or low, the stick packing, velocity length under, inside and over
+/// the speed band (crouch and boost, nothing, slow-down bits), every flag-bit pattern for the
+/// air-trick arguments; a virtual call of `ComputeSteer` that unwinds. Not reached: `|steer| >=
+/// 1` (the real `ComputeSteer` clamps to 0.98).
+#[cfg(all(test, feature = "ee-reference"))]
+mod approach_jump_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map, FAKE};
+    use crate::difftest::{elf_image, fill, put_words, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_ee_rt::cpu::sx;
+    use std::ptr::addr_of_mut;
+
+    const GATE: u32 = DATA + 0x4a40;
+    const MAGIC: u32 = 0x5e43_0c01;
+    const JOURNAL: u32 = DATA + 0x7_0000;
+    const ME: u32 = DATA + 0x8_0000;
+    const RIDER: u32 = DATA + 0x9_0000;
+    const PAD: u32 = DATA + 0xa_0000;
+    const TRACK: u32 = DATA + 0xb_0000;
+    const VT_TRACK: u32 = DATA + 0xb_1000;
+    const MARKERS: u32 = DATA + 0xb_2000;
+    const COUNT: u32 = DATA + 0xb_2400;
+    const POINT: u32 = DATA + 0xb_2410;
+    const VT_MOTION: u32 = DATA + 0xc_0000;
+    const QUERY_FN: u32 = 0x0014_06c0;
+
+    fn answer(c: &mut Cpu, v: u32) {
+        c.g[V0][0] = sx(v);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn journal(c: &mut Cpu, slot: u32, words: &[u64]) {
+        for (i, w) in words.iter().enumerate() {
+            c.bus.write64(JOURNAL + 0x40 * slot + 8 * i as u32, *w);
+        }
+    }
+
+    fn fake_query(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_query),
+                ssx3_ee::s01::f_001406c0__generated,
+            );
+        }
+        let buf = c.g[A1][0] as u32;
+        for i in 0..48u32 {
+            let w = c.bus.read32(MARKERS + 4 * i);
+            c.bus.write32(buf + 4 * i, w);
+        }
+        let regs = [c.f[12] as u64, c.f[13] as u64, c.g[A2][0], c.g[A0][0]];
+        journal(c, 0, &regs);
+        let n = c.bus.read32(COUNT);
+        answer(c, n);
+    }
+
+    fn fake_point_at(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_point_at),
+                ssx3_ee::s07::f_0026ab20__generated,
+            );
+        }
+        let out = c.g[A0][0] as u32;
+        let w = [
+            c.f[12],
+            c.bus.read32(POINT),
+            c.bus.read32(POINT + 4),
+            c.bus.read32(POINT + 8),
+        ];
+        put_words(c, out, &w);
+        let regs = [c.f[12] as u64, c.g[A1][0], c.g[A2][0]];
+        journal(c, 1, &regs);
+        answer(c, 0);
+    }
+
+    fn fake_follow(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_follow),
+                ssx3_ee::s00::f_00100680__generated,
+            );
+        }
+        let regs = [c.g[A0][0], c.g[A1][0]];
+        journal(c, 2, &regs);
+        answer(c, 0);
+    }
+
+    fn fake_plan(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_plan), ssx3_ee::s00::f_0010bfa8__generated);
+        }
+        let regs = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
+        journal(c, 3, &regs);
+        answer(c, 0);
+    }
+
+    fn fake_crouch(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_crouch),
+                ssx3_ee::s00::f_0010c140__generated,
+            );
+        }
+        let regs = [c.g[A0][0], c.g[A1][0]];
+        journal(c, 4, &regs);
+        answer(c, 0);
+    }
+
+    fn arm(c: &mut Cpu) {
+        hook(
+            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
+            fake_query,
+            prev_cell(fake_query),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AB20),
+            fake_point_at,
+            prev_cell(fake_point_at),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100680),
+            fake_follow,
+            prev_cell(fake_follow),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010BFA8),
+            fake_plan,
+            prev_cell(fake_plan),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C140),
+            fake_crouch,
+            prev_cell(fake_crouch),
+        );
+        for (slot, f) in [
+            (
+                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010B980),
+                fake_find_jump_marker as fn(&mut Cpu),
+            ),
+            (
+                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100610),
+                fake_get_steer_target,
+            ),
+            (
+                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100348),
+                fake_compute_steer,
+            ),
+        ] {
+            hook(slot, f, prev_cell(f));
+        }
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    /// Callees that take no float: their stale `f12`/`f13` are register residue, not compared.
+    fn keep(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            0x0010_bfa8 | 0x0010_c140 | 0x0010_c0a8 | 0x0011_2a50 | 0x0010_0680 => {
+                Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0])
+            }
+            _ => Map::Keep,
+        }
+    }
+
+    /// The producers the typed side folds into Rust: pop the entry the trace recorded for the
+    /// call and run the real body (its own callees stay recorded).
+    fn fake_find_jump_marker(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_find_jump_marker),
+                ssx3_ee::s00::f_0010b980__generated,
+            );
+        }
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s00::f_0010b980__generated(c);
+    }
+
+    fn fake_get_steer_target(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_get_steer_target),
+                ssx3_ee::s00::f_00100610__generated,
+            );
+        }
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s00::f_00100610__generated(c);
+    }
+
+    fn fake_compute_steer(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_compute_steer),
+                ssx3_ee::s00::f_00100348__generated,
+            );
+        }
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s00::f_00100348__generated(c);
+    }
+
+    fn old_approach(c: &mut Cpu) {
+        ssx3_ee::s00::f_001009e0__generated(c);
+    }
+
+    fn new_approach(c: &mut Cpu) {
+        a_computer_actor_rider_cruise_approach_jump(c);
+    }
+
+    fn put_f32s(c: &mut Cpu, a: u32, v: [f32; 4]) {
+        put_words(c, a, &v.map(f32::to_bits));
+    }
+
+    fn pick<T: Copy>(r: &mut Rng, v: &[T]) -> T {
+        v[r.next_u32() as usize % v.len()]
+    }
+
+    #[test]
+    fn computer_actor_rider_cruise_approach_jump_boundary() {
+        fakes::boundary_mapped(
+            old_approach,
+            new_approach,
+            300,
+            &|c, seed| {
+                elf_image(c);
+                let mut r = fakes::machine(c, seed, 0x0010_09e0, 2);
+                c.pc = 0x0010_09e0;
+                // The boundary fakes answer a hashed pointer into the first 0x40000 bytes of the
+                // test data: random quads for the two virtual slots to return.
+                fill(c, &mut r, DATA, 0x1_0000);
+                fill(c, &mut r, ME + 0xd00, 0x100);
+                fill(c, &mut r, PAD, 4);
+                for off in [0u32, 0x40, 0x80, 0xc0, 0x100] {
+                    put_words(c, JOURNAL + off, &[0; 8]);
+                }
+                c.g[A0][0] = sx(ME);
+                c.g[A1][0] = sx(PAD);
+                c.bus.write32(ME + CAJ_AI_RIDER, RIDER);
+                // The rider: steering inputs, the up axis (z positive or not), the motion object
+                // with its two virtual slots, the track and the track position.
+                for off in [0x110u32, 0x490, 0x4b0] {
+                    let v = [
+                        f32::from_bits(r.f32(2.0)),
+                        f32::from_bits(r.f32(2.0)),
+                        0.0,
+                        0.0,
+                    ];
+                    put_f32s(c, RIDER + off, v);
+                }
+                c.bus.write32(RIDER + 0x6c0, VT_MOTION);
+                for (slot, f) in [(0x10u32, FAKE), (0x28, FAKE + 0x10)] {
+                    let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+                    c.bus.write16(VT_MOTION + slot, delta);
+                    c.bus.write32(VT_MOTION + slot + 4, f);
+                }
+                let up_z = if seed % 3 == 0 {
+                    1.0
+                } else {
+                    -f32::from_bits(r.f32(1.0))
+                };
+                put_f32s(
+                    c,
+                    RIDER + 0x1c0,
+                    [
+                        f32::from_bits(r.f32(2.0)),
+                        f32::from_bits(r.f32(2.0)),
+                        up_z,
+                        0.0,
+                    ],
+                );
+                let speed = pick(
+                    &mut r,
+                    &[0.0f32, 10.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0],
+                );
+                put_f32s(c, RIDER + CAJ_RIDER_VELOCITY, [speed, 0.0, 0.0, 0.0]);
+                let dist = pick(&mut r, &[0.0f32, 50.0, 100.0, -10.0, 300.0]);
+                c.bus.write32(RIDER + 0x4c0, r.f32(100.0));
+                c.bus.write32(RIDER + 0x4c4, dist.to_bits());
+                let height = pick(&mut r, &[5.0f32, 20000.0, 9999.0, 10000.0, -3.0]);
+                c.bus.write32(RIDER + CAJ_RIDER_HEIGHT, height.to_bits());
+                c.bus.write32(RIDER + 0xab8, TRACK);
+                c.bus.write32(TRACK + 0x34, VT_TRACK);
+                let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+                c.bus.write16(VT_TRACK + 8, delta);
+                c.bus.write32(VT_TRACK + 0xc, QUERY_FN);
+                c.bus.write32(
+                    COUNT,
+                    pick(&mut r, &[0u32, 0xffff_ffff, 1, 2, 3, 5, 12, 12]),
+                );
+                for i in 0..12u32 {
+                    let ty = pick(&mut r, &[0x10u32, 0x10, 0, 1, 2, 0x10]);
+                    let flags = (r.next_u32() % 300) << 4 | r.next_u32() & 0xf;
+                    let start = pick(&mut r, &[0.0f32, 40.0, 100.0, 200.0, -5.0, 60.0, 50.0]);
+                    c.bus.write32(MARKERS + 16 * i, ty);
+                    c.bus.write32(MARKERS + 16 * i + 4, flags);
+                    c.bus.write32(MARKERS + 16 * i + 8, start.to_bits());
+                    c.bus.write32(MARKERS + 16 * i + 12, r.f32(300.0));
+                }
+                for i in 0..3 {
+                    let w = r.f32(100.0);
+                    c.bus.write32(POINT + 4 * i, w);
+                }
+                // The `.lit4` speed unit `FindJumpMarker` scales the marker speed with.
+                c.bus.write32(GAME_GP - 0x7e08, 1.0f32.to_bits());
+                arm(c);
+            },
+            keep,
+            &[],
+        );
+    }
+}
+
+/// `Rider_ProbeRail` against its generated twin, on the old test's fixture: the probe node and
+/// rotation (identity or random), the offset, the blend, the short-far flag, a target near / at
+/// mid range / far from the probe point, a direction parallel to the probe or not, and an overlap
+/// list with one plain rail whose mask passes or not, or with none. The overlap query is real on
+/// both sides (its calls are compared; the typed side lends a different scratch frame, which the
+/// RAM comparison skips). Branches: the first hit, parallel, no rail in the list, a rail beyond
+/// the near radius, a rail within it.
+#[cfg(all(test, feature = "ee-reference"))]
+mod probe_rail_tests {
+    use super::*;
+    use crate::difftest::fakes;
+    use crate::difftest::{elf_image, put_vec, DATA};
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
+    use ssx3_ee_rt::cpu::sx;
+
+    const RESULT: u32 = DATA + 0x7_0000;
+    const GATE: u32 = DATA + 0x4b00;
+    const MAGIC: u32 = 0x5e43_0c04;
+
+    /// The rail search the typed side runs through its owned core: pop the entry the trace
+    /// recorded for the old side's call and run the real body (its callees stay recorded).
+    fn fold_nearest_rail(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fold_nearest_rail),
+                ssx3_ee::s11::f_00334680__generated,
+            );
+        }
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
+        ssx3_ee::s11::f_00334680__generated(c);
+    }
+
+    fn old_probe(c: &mut Cpu) {
+        ssx3_ee::s00::f_001086b8__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new_probe(c: &mut Cpu) {
+        a_rider_probe_rail(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    #[test]
+    fn rider_probe_rail_boundary() {
+        fakes::boundary(old_probe, new_probe, 300, &|c, seed| {
+            elf_image(c);
+            let mut r = fakes::machine(c, seed, 0x1086_b8, 0);
+            let me = DATA + 0x1000;
+            let path = DATA + 0x3000;
+            let nodes = DATA + 0x3100;
+            let list = DATA + 0x4000;
+            let rail = DATA + 0x5000;
+            let rail_flags = DATA + 0x5200;
+            let target = DATA + 0x7000;
+            let dir = DATA + 0x7100;
+            c.bus.write64(RESULT, 0);
+            fakes::hook(
+                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00334680),
+                fold_nearest_rail,
+                fakes::prev_cell(fold_nearest_rail),
+            );
+            c.bus.write32(GATE, MAGIC);
+            c.bus.write32(me + PR_PATH, path);
+            c.bus.write32(path + 0x2c, nodes);
+            let node = r.next_u32() % 4;
+            c.bus.write32(me + PR_NODE, node);
+            let identity = seed % 5 == 0;
+            let mut node_pos = [0f32; 3];
+            for i in 0..4 {
+                let p = [r.f32(100.0), r.f32(100.0), r.f32(100.0)];
+                if i == node {
+                    node_pos = p.map(f32::from_bits);
+                }
+                put_vec(c, nodes + 0x20 * i, [p[0], p[1], p[2], 0]);
+                let q = if identity {
+                    [0, 0, 0, 1.0f32.to_bits()]
+                } else {
+                    [r.f32(0.7), r.f32(0.7), r.f32(0.7), r.f32(1.0)]
+                };
+                put_vec(c, nodes + 0x20 * i + 0x10, q);
+            }
+            let off = [r.f32(5.0), r.f32(5.0), r.f32(5.0)];
+            put_vec(c, me + PR_OFFSET, [off[0], off[1], off[2], 0]);
+            c.bus
+                .write32(me + PR_BLEND, (f32::from_bits(r.f32(0.5)) + 0.5).to_bits());
+            c.bus.write32(me + PR_SHORT, r.next_u32() & 1);
+            // The target: near the probe point, mid range, or far.
+            let spread = [8.0f32, 60.0, 400.0][(seed / 5 % 3) as usize];
+            let t: Vec<u32> = (0..3)
+                .map(|i| {
+                    let d = f32::from_bits(r.f32(spread));
+                    (node_pos[i] + f32::from_bits(off[i]) + d).to_bits()
+                })
+                .collect();
+            put_vec(c, target, [t[0], t[1], t[2], 0]);
+            let d = if identity && seed % 2 == 0 {
+                [1.0f32.to_bits(), 0, 0, 0]
+            } else {
+                [r.f32(1.0), r.f32(1.0), r.f32(1.0), 0]
+            };
+            put_vec(c, dir, d);
+            // The overlap list: one plain rail (type 1) or none.
+            c.bus.write32(me + PR_OVERLAP, list);
+            c.bus.write32(list + 0x210, (seed % 7 != 0) as u32);
+            c.bus.write32(list + 0x214, rail);
+            c.bus.write32(rail + 8, 1);
+            c.bus.write32(rail + 0x68, rail_flags);
+            c.bus.write32(rail_flags + 0x1c, (seed % 11 != 5) as u32);
+            c.bus.write32(rail_flags + 0x28, r.next_u32());
+            for off in [0x6c, 0x70, 0x74] {
+                c.bus.write32(rail + off, (-1.0e4f32).to_bits());
+            }
+            for off in [0x78, 0x7c, 0x80] {
+                c.bus.write32(rail + off, 1.0e4f32.to_bits());
+            }
+            for i in 0..4 {
+                let w = if i == 3 { 1.0f32.to_bits() } else { 0 };
+                let base = if i == 3 { node_pos } else { [0.0; 3] };
+                let v: Vec<u32> = (0..3)
+                    .map(|k| (base[k] + f32::from_bits(r.f32(50.0))).to_bits())
+                    .collect();
+                put_vec(c, rail + 0x10 + 0x10 * i, [v[0], v[1], v[2], w]);
+            }
+            c.g[A0][0] = sx(me);
+            c.g[A1][0] = sx(target);
+            c.g[A2][0] = sx(dir);
+            c.pc = 0x0010_86b8;
         });
     }
 }

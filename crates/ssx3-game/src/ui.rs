@@ -4,7 +4,7 @@
 
 use ssx3_ee_rt::funcs::GuestFn;
 
-pub(crate) use ssx3_game_fe::hud_elements::{hud_slide_x, HUD_ORTHO_W};
+pub(crate) use ssx3_game_fe::hud_elements::HUD_ORTHO_W;
 
 /// Replacements in this package: none are left at register level.
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];

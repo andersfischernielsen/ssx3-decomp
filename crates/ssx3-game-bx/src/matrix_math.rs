@@ -27,7 +27,10 @@ const HALF: Float = Float(0x3f00_0000);
 const ROW: u32 = 16;
 const POSITION: u32 = 3 * ROW;
 const ROTATION: u32 = 16;
-type Quad = [u32; 4];
+/// The matrix `mat4_inverse_value` lends to the in-place determinant and adjoint callees.
+const MATRIX_BYTES: u32 = 0x40;
+/// One matrix row (x, y, z, w as raw 32-bit words).
+pub type Quad = [u32; 4];
 type ResultOf<T> = Result<T, Unwound>;
 
 fn pack([x, y, z, w]: Quad) -> u128 {
@@ -129,6 +132,25 @@ fn a_inverse(c: &mut Cpu) {
         abi::set_fret(c, reciprocal);
         abi::ret(c);
     }
+}
+
+/// `Mat4_Inverse` (0x0031b6c8) on a Rust matrix: the four rows in, the four inverted rows out.
+/// The determinant and adjoint callees are still register-level and work in place, so the rows
+/// go through a scratch matrix that this function fills, lends to those calls and reads back
+/// before it returns (nothing of it outlives the call). Division by zero uses the EE saturated
+/// reciprocal, and the VU0 state the old body left behind is left the same way.
+pub fn mat4_inverse_value(c: &mut Cpu, rows: [Quad; 4]) -> ResultOf<[Quad; 4]> {
+    with_frame(c, MATRIX_BYTES + INVERSE_FRAME, |c, base| {
+        let matrix = base.wrapping_add(INVERSE_FRAME);
+        for (i, row) in rows.into_iter().enumerate() {
+            c.bus
+                .write128(matrix.wrapping_add(ROW * i as u32), pack(row));
+        }
+        inverse(c, matrix)?;
+        Ok(std::array::from_fn(|i| {
+            read_quad(c, matrix.wrapping_add(ROW * i as u32))
+        }))
+    })
 }
 
 /// The positive trace path interleaves stores with loads. If the output
@@ -622,6 +644,52 @@ mod tests {
                 }
                 c.g[A0][0] = 0x3344_5566_0000_0000 | MATRIX as u64;
             },
+        );
+    }
+
+    /// The old body on a stack copy of the matrix (the typed core's scratch is on the stack
+    /// too, so the callees' pointer arguments compare equal) and the value core, both reading
+    /// and writing the matrix at `MATRIX`.
+    #[test]
+    fn mat4_inverse_value_boundary() {
+        const SCRATCH_BELOW_SP: u32 = 0x800;
+        fakes::boundary_mapped(
+            |c| {
+                let buf = (c.g[SP][0] as u32).wrapping_sub(SCRATCH_BELOW_SP);
+                for i in 0..16 {
+                    let v = c.bus.read32(MATRIX + 4 * i);
+                    c.bus.write32(buf + 4 * i, v);
+                }
+                c.g[A0][0] = buf as u64;
+                s10::f_0031b6c8__generated(c);
+                for i in 0..16 {
+                    let v = c.bus.read32(buf + 4 * i);
+                    c.bus.write32(MATRIX + 4 * i, v);
+                }
+            },
+            |c| {
+                let rows: [Quad; 4] = std::array::from_fn(|r| read_quad(c, MATRIX + 16 * r as u32));
+                if let Ok(out) = mat4_inverse_value(c, rows) {
+                    for (r, row) in out.into_iter().enumerate() {
+                        c.bus.write128(MATRIX + 16 * r as u32, pack(row));
+                    }
+                    c.pc = difftest::RA;
+                }
+            },
+            32,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x4d34_5631, 0);
+                for i in 0..16 {
+                    c.bus.write32(MATRIX + 4 * i, number(&mut r));
+                }
+                // A zero first row: the saturated reciprocal of a zero determinant.
+                if seed % 8 == 0 {
+                    c.bus.write128(MATRIX, 0);
+                }
+                c.pc = 0x0031_b6c8;
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
         );
     }
 

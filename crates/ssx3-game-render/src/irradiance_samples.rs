@@ -49,24 +49,48 @@ fn lanes(v: Vec4) -> [u32; 4] {
     [v.x.0, v.y.0, v.z.0, v.w.0]
 }
 
-/// Sum two complete samples before storing any coefficient. The destination
-/// can overlap either input by a fraction of a sample.
-fn add(c: &mut Cpu, out: Addr, lhs: Addr, rhs: Addr) -> Vec4 {
+/// One irradiance sample as an owned value: ten coefficient quadwords (`0xa0` bytes).
+pub type Sample = [Vec4; QUADS];
+
+/// Read the ten quadwords of the sample at `at`.
+pub fn read_sample(c: &mut Cpu, at: Addr) -> Sample {
+    let mut sample = [Vec4::default(); QUADS];
+    for (i, quad) in sample.iter_mut().enumerate() {
+        *quad = at.off(i as u32 * QUAD_SIZE).read_vec4(c);
+    }
+    sample
+}
+
+/// Store a sample as ten quadwords at `at`.
+pub fn write_sample(c: &mut Cpu, at: Addr, sample: &Sample) {
+    for (i, quad) in sample.iter().enumerate() {
+        at.off(i as u32 * QUAD_SIZE).write_vec4(c, *quad);
+    }
+}
+
+/// `Irradiance_Add` as a value: the lane-wise sum `lhs + rhs` of two samples, computed through
+/// VU0 `vadd` quad by quad as the old body did (so the VU0 `vf3`..`vf5` and flag state it leaves
+/// behind is the same).
+pub fn add_value(c: &mut Cpu, lhs: &Sample, rhs: &Sample) -> Sample {
     let mut sums = [Vec4::default(); QUADS];
     for (i, sum) in sums.iter_mut().enumerate() {
-        let offset = i as u32 * QUAD_SIZE;
-        let a = lhs.off(offset).read_vec4(c);
-        let b = rhs.off(offset).read_vec4(c);
         let vu = c.vu0();
-        vu.set_vf(3, lanes(a));
-        vu.set_vf(4, lanes(b));
+        vu.set_vf(3, lanes(lhs[i]));
+        vu.set_vf(4, lanes(rhs[i]));
         vu.add(XYZW, 5, 3, Src::Vec(4));
         let [x, y, z, w] = vu.vf(5).map(VuF32);
         *sum = Vec4 { x, y, z, w };
     }
-    for (i, sum) in sums.iter().enumerate() {
-        out.off(i as u32 * QUAD_SIZE).write_vec4(c, *sum);
-    }
+    sums
+}
+
+/// Sum two complete samples before storing any coefficient. The destination
+/// can overlap either input by a fraction of a sample.
+fn add(c: &mut Cpu, out: Addr, lhs: Addr, rhs: Addr) -> Vec4 {
+    let a = read_sample(c, lhs);
+    let b = read_sample(c, rhs);
+    let sums = add_value(c, &a, &b);
+    write_sample(c, out, &sums);
     sums[QUADS - 1]
 }
 
@@ -82,21 +106,37 @@ fn a_add(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// Scale all ten coefficient vectors by the same factor, including w.
-fn scale_in_place(c: &mut Cpu, sample: Addr, factor: FpuF32, upper: u64) {
+/// `Irradiance_ScaleInPlace` as a value, with the upper half of the old `v0` that the VU0
+/// broadcast register keeps in its z and w lanes (`vf3` = `[factor, sign, upper]`; only the
+/// x lane scales).
+fn scale_lanes(c: &mut Cpu, sample: &Sample, factor: FpuF32, upper: u64) -> Sample {
     // The scalar transfer sign-extends into y and leaves zw intact.
     let sign = (factor.0 as i32 >> 31) as u32;
     let scale = [factor.0, sign, upper as u32, (upper >> 32) as u32];
-    for i in 0..QUADS {
-        let at = sample.off(i as u32 * QUAD_SIZE);
-        let value = at.read_vec4(c);
+    let mut scaled = [Vec4::default(); QUADS];
+    for (out, value) in scaled.iter_mut().zip(sample) {
         let vu = c.vu0();
-        vu.set_vf(4, lanes(value));
+        vu.set_vf(4, lanes(*value));
         vu.set_vf(3, scale);
         vu.mul(XYZW, 5, 4, Src::Bc(3, X));
         let [x, y, z, w] = vu.vf(5).map(VuF32);
-        at.write_vec4(c, Vec4 { x, y, z, w });
+        *out = Vec4 { x, y, z, w };
     }
+    scaled
+}
+
+/// `Irradiance_ScaleInPlace` as a value: every lane of all ten coefficient vectors times
+/// `factor` (through VU0 `vmulx`, as the old body). The broadcast register's z and w lanes
+/// (the old `v0` upper half, which the result does not depend on) are left zero.
+pub fn scale_in_place_value(c: &mut Cpu, sample: &Sample, factor: FpuF32) -> Sample {
+    scale_lanes(c, sample, factor, 0)
+}
+
+/// Scale all ten coefficient vectors by the same factor, including w.
+fn scale_in_place(c: &mut Cpu, sample: Addr, factor: FpuF32, upper: u64) {
+    let value = read_sample(c, sample);
+    let scaled = scale_lanes(c, &value, factor, upper);
+    write_sample(c, sample, &scaled);
 }
 
 fn a_scale_in_place(c: &mut Cpu) {
@@ -395,6 +435,66 @@ mod tests {
             |_, _| fakes::Map::Keep,
             &[],
         );
+    }
+
+    // The owned-result cores store exactly the bytes the adapters store (VU0 state is the
+    // same too: the adapters run the cores).
+    #[test]
+    fn add_value_matches_adapter() {
+        for seed in 0..32u32 {
+            let mut c = crate::difftest::fresh();
+            let mut r = setup(&mut c, 0x0038_9730, seed);
+            for i in 0..40 {
+                let (l, h) = if seed % 2 == 0 {
+                    (r.f32(8.0), r.f32(8.0))
+                } else {
+                    (r.edge_f32(), r.edge_f32())
+                };
+                c.bus.write32(LEFT + i * 4, l);
+                c.bus.write32(RIGHT + i * 4, h);
+            }
+            let (l, h) = (
+                read_sample(&mut c, Addr(LEFT)),
+                read_sample(&mut c, Addr(RIGHT)),
+            );
+            c.g[A0][0] = u64::from(DEST);
+            c.g[A1][0] = u64::from(LEFT);
+            c.g[A2][0] = u64::from(RIGHT);
+            a_add(&mut c);
+            let stored = read_sample(&mut c, Addr(DEST));
+            assert_eq!(add_value(&mut c, &l, &h), stored, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn scale_in_place_value_matches_adapter() {
+        for seed in 0..32u32 {
+            let mut c = crate::difftest::fresh();
+            let mut r = setup(&mut c, 0x0038_9810, seed);
+            for i in 0..40 {
+                let bits = if seed % 2 == 0 {
+                    r.f32(4.0)
+                } else {
+                    r.edge_f32()
+                };
+                c.bus.write32(DEST + i * 4, bits);
+            }
+            let factor = FpuF32(if seed % 3 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(3.0)
+            });
+            c.f[12] = factor.0;
+            c.g[A0][0] = u64::from(DEST);
+            let before = read_sample(&mut c, Addr(DEST));
+            a_scale_in_place(&mut c);
+            let stored = read_sample(&mut c, Addr(DEST));
+            assert_eq!(
+                scale_in_place_value(&mut c, &before, factor),
+                stored,
+                "seed {seed}"
+            );
+        }
     }
 
     // Above, below and exactly on the count, negative and empty databases,

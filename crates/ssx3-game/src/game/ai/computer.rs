@@ -4,7 +4,7 @@
 use crate::abi::r32;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Callee;
+
 use crate::call::Flow;
 use crate::call::Frame;
 
@@ -13,7 +13,6 @@ pub(crate) use crate::game::visualfx::boardtrailfx::add32 as add32_2;
 pub(crate) use crate::game::visualfx::boardtrailfx::shl32_2;
 use crate::guest::Addr;
 
-use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -84,40 +83,7 @@ pub(crate) mod table {
 // ---------------------------------------------------------------------------
 // ComputerActorRider_CruiseFollowPath (0x00100680)
 
-pub(crate) mod cruise {
-    use super::ee;
-    use super::Callee;
-
-    pub const GET_STEER_TARGET: Callee = Callee {
-        addr: 0x0010_0610,
-        f: ee::s00::ComputerActorRider_GetSteerTarget,
-    };
-
-    pub const COMPUTE_STEER: Callee = Callee {
-        addr: 0x0010_0348,
-        f: ee::s00::ComputerActorRider_ComputeSteer,
-    };
-
-    pub const CROUCH_AND_BOOST: Callee = Callee {
-        addr: 0x0010_c140,
-        f: ee::s00::ComputerActorRider_CrouchAndBoost,
-    };
-
-    pub const SET_CRUISE_CROUCH: Callee = Callee {
-        addr: 0x0010_c0a8,
-        f: ee::s00::ComputerActorRider_SetCruiseCrouch,
-    };
-
-    pub const FIND_JUMP_MARKER: Callee = Callee {
-        addr: 0x0010_b980,
-        f: ee::s00::ComputerActorRider_FindJumpMarker,
-    };
-
-    pub const SELECT_TARGET_RIDER: Callee = Callee {
-        addr: 0x0010_bd10,
-        f: ee::s00::ComputerActorRider_SelectTargetRider,
-    };
-}
+pub(crate) mod cruise {}
 
 // ---------------------------------------------------------------------------
 // Riders.
@@ -859,38 +825,8 @@ pub(crate) fn rider_add_boost_finish(c: &mut Cpu, frame: &Frame) {
 // ---------------------------------------------------------------------------
 // Rider fields used here (see docs/investigation/structs/rider.md).
 
-/// The 8-byte jump descriptor copied in.
-pub(crate) const R_JUMP_DESC: u32 = 0xf44;
-
 // The jump descriptors the original copies live at `0x450000 - 0x30e0`
 // (`0x43cf20`), at `+0x18` (selected) and at `+0x10` (default).
-
-/// The VU0 macro sequence that writes the squared length of the vector
-/// loaded into VF3 to the accumulator (`madd` into VF4) and its square root
-/// into Q (`sqrt`); the original then reads Q with `cfc2 rt, vi22`.
-#[inline]
-pub(crate) fn vu0_length_sq(c: &mut Cpu) {
-    use ssx3_ee_rt::vu0::{Src, W, Y, Z};
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-}
-
-/// `ldl/ldr` an 8-byte descriptor at `src + lo` / `src + hi` into GPR `reg`,
-/// then `sdl/sdr` it to the rider's jump descriptor (the `ldl`/`sdl` at +7,
-/// the `ldr`/`sdr` at +0).
-#[inline]
-pub(crate) fn jump_desc_copy(c: &mut Cpu, reg: usize, src: u32, lo: u32, hi: u32) {
-    c.ldl(reg, src.wrapping_add(lo));
-    c.ldr(reg, src.wrapping_add(hi));
-    let dst = (c.g[S0][0] as u32).wrapping_add(R_JUMP_DESC);
-    c.sdl(reg, dst.wrapping_add(7));
-    c.sdr(reg, dst);
-}
 
 // ---------------------------------------------------------------------------
 // Rider FX.
@@ -1022,11 +958,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fakes::FAKE;
-    use crate::difftest::fakes::LOG_RESULTS;
-
-    use crate::difftest::fill;
-    use crate::difftest::put_vec;
     use crate::difftest::put_words;
     use crate::difftest::scramble;
     use crate::difftest::Rng;
@@ -1165,80 +1096,8 @@ pub(crate) mod tests {
 
     // Fixture addresses (well above the fake callees' returned pointers,
     // `DATA + (hash & 0x3fff0)`).
-    pub(crate) const RIDER_2: u32 = DATA + 0x8_0000;
-
-    pub(crate) const STATE: u32 = DATA + 0x8_1000;
-
-    pub(crate) const MODEL: u32 = DATA + 0x8_2000;
-
-    pub(crate) const WORLD: u32 = DATA + 0x8_5000;
 
     // ------------------------------------------------------- cruise follow
-
-    pub(crate) const RIDER_ENTRY: u32 = DATA + 0x8_8000;
-
-    pub(crate) const PMF: u32 = DATA + 0x8_9000;
-
-    /// The cruise step's inputs: the rider (`a0`: model at `+0x18`, the
-    /// marker/jump fields) and its control block (`a1`: flags at `+0`,
-    /// steering at `+4`, model and rival slot at `+0x18`/`+0x80`). The AI
-    /// manager (gp - 0x848 -> world -> game module -> AI) has a few riders
-    /// whose `+0x6c0` path interface is a fake PMF, so the "is a jump on"
-    /// answer comes from the test machine.
-    pub(crate) fn cruise_setup(c: &mut Cpu, seed: u32) {
-        let mut r = machine(c, seed, 0x107, 6);
-        put_words(c, LOG_RESULTS, &[1, 2, 1, 3, 1, 1, 2, 1]);
-
-        c.bus.write32(GAME_GP - 0x848, WORLD);
-        c.bus.write32(WORLD + 0x84, WORLD + 0x100);
-        c.bus.write32(WORLD + 0x100 + 0xc, WORLD + 0x200);
-        c.bus.write32(WORLD + 0x200 + 0x28, WORLD + 0x300);
-        let riders = if seed % 3 == 0 { 0 } else { 1 + seed % 3 };
-        c.bus.write32(WORLD + 0x200 + 0x78, riders);
-        c.bus.write32(WORLD + 0x200 + 0x7c, riders);
-        c.bus.write32(WORLD + 0x200 + 8, r.next_u32() % 64);
-        for i in 0..3u32 {
-            let entry = RIDER_ENTRY + 0x100 * i;
-            c.bus.write32(WORLD + 0x300 + 4 * i, entry);
-            c.bus.write32(entry + 0x6c0, PMF);
-            fill(c, &mut r, entry, 8);
-        }
-        c.bus.write16(PMF + 0x40, 0);
-        c.bus.write32(PMF + 0x44, FAKE + 0x20);
-
-        // The rider: model, marker distances, board press, jump state.
-        c.bus.write32(RIDER_2 + 0x18, MODEL);
-        c.bus.write32(RIDER_2 + 0xdf0, r.edge_f32());
-        c.bus.write32(RIDER_2 + 0xdf8, r.edge_f32());
-        c.bus.write32(RIDER_2 + 0xe40, r.next_u32() % 4);
-        c.bus.write16(RIDER_2 + 0xf38, (r.next_u32() % 4) as u16);
-        c.bus.write32(RIDER_2 + 0xe70, r.next_u32());
-        // The control block: flags, steering byte, model, rival slot.
-        c.bus.write32(STATE, r.next_u32() & !0x000c_0000);
-        c.bus.write32(STATE + 0x4, r.next_u32());
-        c.bus.write32(STATE + 0x18, MODEL);
-        c.bus.write32(STATE + 0x80, r.next_u32() % 3);
-
-        // The model: the marker list owner (a fake virtual at +0xab8), the
-        // forward axis, the crouch distances and the steer-target corners.
-        c.bus.write32(MODEL + 0xab8, 0);
-        put_vec(
-            c,
-            MODEL + 0x1e0,
-            [r.f32(100.0), r.f32(100.0), r.f32(100.0), 0],
-        );
-        c.bus.write32(MODEL + 0x4c0, r.f32(100.0));
-        c.bus.write32(MODEL + 0x4c4, r.f32(100.0));
-        c.bus.write32(MODEL + 0x2f0, r.f32(1000.0));
-        c.bus.write32(MODEL + 0x2f8, r.f32(1000.0));
-        c.bus.write32(MODEL + 0x110, r.edge_f32());
-        c.bus.write32(MODEL + 0x490, r.edge_f32());
-        c.bus.write32(MODEL + 0x4b0, r.edge_f32());
-
-        c.g[A0][0] = RIDER_2 as u64;
-        c.g[A1][0] = STATE as u64;
-        c.pc = 0x0010_0680;
-    }
 
     pub(crate) fn wb(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);

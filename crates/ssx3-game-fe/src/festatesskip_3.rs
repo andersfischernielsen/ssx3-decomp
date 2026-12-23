@@ -8,7 +8,9 @@
 //! addresses and field offsets and are reached through named offsets; every temporary is a Rust
 //! local. Calls into code that is not typed here stay address bridges that prepare the argument
 //! lanes the old body had defined. The private `sprintf` + `StrHash` of a stack buffer is folded
-//! into the native `str_hash_bytes`. Nothing here charges cycles, opens guest stack frames or
+//! into the native `str_hash_bytes`; `OVScreenRacePre_Init` also builds its title (owned UTF-16
+//! formatter) and its `rider%d` / `"%s (%s)"` texts (owned `sprintf`) as Rust values and only lends
+//! copies to the two register-level setters. Nothing here charges cycles, opens guest stack frames or
 //! services kernel objects.
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
@@ -22,6 +24,8 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1006,13 +1010,90 @@ const RIDER_NAME_14EEC8: u32 = 0x0014_eec8;
 const SOUND_PLAY_294F78: u32 = 0x0029_4f78;
 const CAMERA_TAIL_2A31C0: u32 = 0x002a_31c0;
 
+/// A NUL-terminated guest byte string at `address`.
+fn guest_cstr(c: &mut Cpu, address: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = c.lbu(address.wrapping_add(bytes.len() as u32)) as u8;
+        if byte == 0 {
+            return bytes;
+        }
+        bytes.push(byte);
+    }
+}
+
+/// A NUL-terminated guest UTF-16 string at `address`.
+fn guest_wide(c: &mut Cpu, address: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    loop {
+        let unit = c.lhu(address.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 {
+            return units;
+        }
+        units.push(unit);
+    }
+}
+
+/// Lends `units` (and their NUL) as a scratch buffer below the stack pointer to the one callee
+/// `f` calls (the accepted Rule 4 bridge: a register-level setter reads the text through a
+/// pointer); the buffer is not read back.
+fn lend_wide<T>(c: &mut Cpu, units: &[u16], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
+    with_stack(c, 2 * units.len() as u32 + 0x10, |c, buffer| {
+        for (k, &unit) in units.iter().enumerate() {
+            c.sh(buffer + 2 * k as u32, u64::from(unit));
+        }
+        c.sh(buffer + 2 * units.len() as u32, 0);
+        f(c, sx(buffer))
+    })
+}
+
+/// [`lend_wide`] for a byte string.
+fn lend_bytes<T>(c: &mut Cpu, bytes: &[u8], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
+    with_stack(c, bytes.len() as u32 + 0x10, |c, buffer| {
+        for (k, &byte) in bytes.iter().enumerate() {
+            c.sb(buffer + k as u32, u64::from(byte));
+        }
+        c.sb(buffer + bytes.len() as u32, 0);
+        f(c, sx(buffer))
+    })
+}
+
+/// The race pre-event screen's title: `UStr_FromAscii_2` of the track name (bytes widened with
+/// sign extension, up to the NUL) and the localised string, joined by the ASCII format at
+/// `RP_FORMAT` (`UStr_SprintfAsciiFmt_2`). Both private stack buffers of the old body are owned
+/// values; the localised pointer is read after its getter has run.
+fn race_pre_title(c: &mut Cpu, track_name: u64) -> R<Vec<u16>> {
+    let track: Vec<u16> = guest_cstr(c, track_name as u32)
+        .into_iter()
+        .map(|b| b as i8 as i16 as u16)
+        .collect();
+    let locale = locale_text(c, RP_LOCALE_KEY)?;
+    let locale = (locale as u32 != 0).then(|| guest_wide(c, locale as u32));
+    let format = guest_cstr(c, RP_FORMAT);
+    match ustr_sprintf_ascii_checked(
+        &format,
+        &[
+            WArg::Wide(Some(track.as_slice())),
+            WArg::Wide(locale.as_deref()),
+        ],
+    ) {
+        Ok(units) => Ok(units),
+        Err(fault) => {
+            c.fatal(0x001f_b6b8, &format!("OVScreenRacePre_Init: {fault:?}"));
+            Err(Unwound)
+        }
+    }
+}
+
 /// `OVScreenRacePre_Init(this)`: creates and starts the race pre-event screen and its dark
 /// overlay, initialises the overlay menu, fetches the back-end interfaces (players, names, track,
 /// interface 8), sets the track title, the objective-mode widgets and caption (by the multiplayer
 /// flag `0x535c11` and the player-0 word at `world+0xc0`), the six rider rows (player name for the
 /// human riders in two-player mode), the high-score text, the FE sound 0xe and the race-intro
-/// announcer line. The name/wide buffers are scratch the legacy string callees fill and read in
-/// turn; this body never reads them. Returns the last camera call's `v0`.
+/// announcer line. Every private text of the old frame is an owned value now: the title, the
+/// `rider%d` widget names (hashed natively) and the two-player `"%s (%s)"` text; the only guest
+/// buffers left are the copies lent to the two register-level setters. Returns the last camera
+/// call's `v0`.
 pub fn race_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
     let engine = rd(c, this, ENGINE);
     let hash = call(c, STR_HASH, &[RP_SCREEN_NAME as u64])?;
@@ -1045,104 +1126,101 @@ pub fn race_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
     let screen = rd(c, this, SCREEN);
     let widget = call(c, FIND_OBJECT, &[screen, hash])?;
     let track_name = call(c, TRACK_NAME, &[track])?;
-    with_stack(c, 0x2f0, |c, base| {
-        let buf20 = sx(base + 0x20);
-        call(c, WIDE_FROM_ASCII, &[buf20, track_name])?;
-        let locale = locale_text(c, RP_LOCALE_KEY)?;
-        let buf90 = sx(base + 0x90);
-        call(c, WIDE_FORMAT, &[buf90, RP_FORMAT as u64, buf20, locale])?;
-        call(c, SET_WIDE, &[widget, buf90])?;
-        let s3 = RP_SHOW_428 as u64;
-        let s2 = RP_SHOW_418 as u64;
-        let s1 = RP_SHOW_408 as u64;
-        call(c, SHOW_WIDGET_39E8B8, &[this, s3])?;
-        call(c, SHOW_WIDGET_39E8B8, &[this, s2])?;
-        call(c, SHOW_WIDGET_39E8B8, &[this, s1])?;
-        let mp = c.lb(PRE_MP) as i64;
-        if mp != 0 {
-            let hash = call(c, STR_HASH, &[RP_WIDGET_MP as u64])?;
-            let screen = rd(c, this, SCREEN);
-            let w = call(c, FIND_OBJECT, &[screen, hash])?;
-            let key = if c.lb(PRE_MP) as i64 == 2 {
-                RP_KEY_MP2
-            } else {
-                RP_KEY_MPOTHER
-            };
-            let hash = call(c, STR_HASH, &[key as u64])?;
-            call(c, SET_TEXT_ID, &[w, hash])?;
-        } else {
-            let p = player0 as i64;
-            if p == 2 {
-                call(c, SHOW_WIDGET_39E948, &[this, s2])?;
-            } else if p == 0 || p == 1 {
-                call(c, SHOW_WIDGET_39E948, &[this, s3])?;
-            } else if p == 3 {
-                call(c, SHOW_WIDGET_39E948, &[this, s1])?;
-            }
-            call(c, SHOW_WIDGET_39E8B8, &[this, RP_WIDGET_MP as u64])?;
-        }
-        let hash = call(c, STR_HASH, &[RP_CAPTION_WIDGET as u64])?;
+    let title = race_pre_title(c, track_name)?;
+    lend_wide(c, &title, |c, text| call(c, SET_WIDE, &[widget, text]))?;
+    let s3 = RP_SHOW_428 as u64;
+    let s2 = RP_SHOW_418 as u64;
+    let s1 = RP_SHOW_408 as u64;
+    call(c, SHOW_WIDGET_39E8B8, &[this, s3])?;
+    call(c, SHOW_WIDGET_39E8B8, &[this, s2])?;
+    call(c, SHOW_WIDGET_39E8B8, &[this, s1])?;
+    let mp = c.lb(PRE_MP) as i64;
+    if mp != 0 {
+        let hash = call(c, STR_HASH, &[RP_WIDGET_MP as u64])?;
         let screen = rd(c, this, SCREEN);
         let w = call(c, FIND_OBJECT, &[screen, hash])?;
-        let key = if player0 == 1 {
-            RP_KEY_CAP1
-        } else if player0 == 2 {
-            RP_KEY_CAP2
+        let key = if c.lb(PRE_MP) as i64 == 2 {
+            RP_KEY_MP2
         } else {
-            RP_KEY_CAPOTHER
+            RP_KEY_MPOTHER
         };
         let hash = call(c, STR_HASH, &[key as u64])?;
         call(c, SET_TEXT_ID, &[w, hash])?;
-        let arr_a = sx((rider_ptr as u32).wrapping_add(0x40));
-        let arr_b = sx((rider_ptr as u32).wrapping_add(0x18));
-        let count = {
-            let world = gpw(c, GP_APP);
-            let v1 = rd(c, world, 0x84);
-            let v0 = rd(c, v1, 0xc);
-            rd(c, v0, 0x78)
-        };
-        let mut row: u64 = 0;
-        loop {
-            let idx = (row as u32) << 2;
-            let next = sx((row as u32).wrapping_add(1));
-            let name1 = c.lw(at(arr_a, idx));
-            let s0val = c.lw(at(arr_b, idx));
-            call(c, SPRINTF_FN, &[sx(base), RP_NAME_FMT as u64, next])?;
-            let hash = call(c, STR_HASH, &[sx(base)])?;
-            let screen = rd(c, this, SCREEN);
-            let w = call(c, FIND_OBJECT, &[screen, hash])?;
-            if (row as i64) < (count as i64) {
-                let mp = c.lb(PRE_MP) as i64;
-                let special = mp == 2 && (row == rider0 || row == rider1);
-                let v = call(c, RIDER_NAME_14EEC8, &[names, s0val, name1])?;
-                if special {
-                    let p = call(c, GET_RIDER_146F88, &[players, row])?;
-                    let buf = sx(base + 0x160);
-                    call(c, SPRINTF_FN, &[buf, RP_PLAYER_FMT as u64, v, p])?;
-                    call(c, SET_ASCII, &[w, buf])?;
-                } else {
-                    call(c, SET_ASCII, &[w, v])?;
-                }
-            } else {
-                let table = rd(c, w, VTABLE) as u32;
-                vcall_in(c, table, w, 0x48, &[0])?;
-            }
-            row = next;
-            if (row as i64) >= 6 {
-                break;
-            }
+    } else {
+        let p = player0 as i64;
+        if p == 2 {
+            call(c, SHOW_WIDGET_39E948, &[this, s2])?;
+        } else if p == 0 || p == 1 {
+            call(c, SHOW_WIDGET_39E948, &[this, s3])?;
+        } else if p == 3 {
+            call(c, SHOW_WIDGET_39E948, &[this, s1])?;
         }
-        let hash = call(c, STR_HASH, &[RP_HIGH_WIDGET as u64])?;
+        call(c, SHOW_WIDGET_39E8B8, &[this, RP_WIDGET_MP as u64])?;
+    }
+    let hash = call(c, STR_HASH, &[RP_CAPTION_WIDGET as u64])?;
+    let screen = rd(c, this, SCREEN);
+    let w = call(c, FIND_OBJECT, &[screen, hash])?;
+    let key = if player0 == 1 {
+        RP_KEY_CAP1
+    } else if player0 == 2 {
+        RP_KEY_CAP2
+    } else {
+        RP_KEY_CAPOTHER
+    };
+    let hash = call(c, STR_HASH, &[key as u64])?;
+    call(c, SET_TEXT_ID, &[w, hash])?;
+    let arr_a = sx((rider_ptr as u32).wrapping_add(0x40));
+    let arr_b = sx((rider_ptr as u32).wrapping_add(0x18));
+    let count = {
+        let world = gpw(c, GP_APP);
+        let v1 = rd(c, world, 0x84);
+        let v0 = rd(c, v1, 0xc);
+        rd(c, v0, 0x78)
+    };
+    let mut row: u64 = 0;
+    loop {
+        let idx = (row as u32) << 2;
+        let next = sx((row as u32).wrapping_add(1));
+        let name1 = c.lw(at(arr_a, idx));
+        let s0val = c.lw(at(arr_b, idx));
+        let widget_name = sprintf_guest_format(c, RP_NAME_FMT, &[Arg::Int(next)]);
+        let hash = sx(str_hash_bytes(&widget_name));
         let screen = rd(c, this, SCREEN);
         let w = call(c, FIND_OBJECT, &[screen, hash])?;
-        let v = call(c, VALUE_155130, &[misc, 0])?;
-        let text = call(c, FORMAT_TEXT_20A1A8, &[v])?;
-        call(c, SET_ASCII, &[w, text])?;
-        let cam = call(c, CAMERA_MANAGER, &[])?;
-        call(c, SOUND_PLAY_294F78, &[cam, 0xe])?;
-        let cam = call(c, CAMERA_MANAGER, &[])?;
-        call(c, CAMERA_TAIL_2A31C0, &[cam])
-    })
+        if (row as i64) < (count as i64) {
+            let mp = c.lb(PRE_MP) as i64;
+            let special = mp == 2 && (row == rider0 || row == rider1);
+            let v = call(c, RIDER_NAME_14EEC8, &[names, s0val, name1])?;
+            if special {
+                let p = call(c, GET_RIDER_146F88, &[players, row])?;
+                let text = sprintf_guest_format(
+                    c,
+                    RP_PLAYER_FMT,
+                    &[Arg::GuestStr(v as u32), Arg::GuestStr(p as u32)],
+                );
+                lend_bytes(c, &text, |c, buf| call(c, SET_ASCII, &[w, buf]))?;
+            } else {
+                call(c, SET_ASCII, &[w, v])?;
+            }
+        } else {
+            let table = rd(c, w, VTABLE) as u32;
+            vcall_in(c, table, w, 0x48, &[0])?;
+        }
+        row = next;
+        if (row as i64) >= 6 {
+            break;
+        }
+    }
+    let hash = call(c, STR_HASH, &[RP_HIGH_WIDGET as u64])?;
+    let screen = rd(c, this, SCREEN);
+    let w = call(c, FIND_OBJECT, &[screen, hash])?;
+    let v = call(c, VALUE_155130, &[misc, 0])?;
+    let text = call(c, FORMAT_TEXT_20A1A8, &[v])?;
+    call(c, SET_ASCII, &[w, text])?;
+    let cam = call(c, CAMERA_MANAGER, &[])?;
+    call(c, SOUND_PLAY_294F78, &[cam, 0xe])?;
+    let cam = call(c, CAMERA_MANAGER, &[])?;
+    call(c, CAMERA_TAIL_2A31C0, &[cam])
 }
 value_adapter!(race_pre_init_a, race_pre_init, this = 0);
 
@@ -1169,7 +1247,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
     ),
     (0x001f_e9a8, save_records_init_a, "OVScreenSaveRecords_Init"),
     (0x001f_c878, mfpre_init_a, "OVScreenMultiFreestylePre_Init"),
-    (0x001f_b6b8, race_pre_init_a, "OVScreenRacePre_Init"),
 ];
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
@@ -1186,6 +1263,7 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "OVScreenPauseFreeride_OnWidgetAction",
     ),
     (0x001f_e9a8, save_records_init_a, "OVScreenSaveRecords_Init"),
+    (0x001f_b6b8, race_pre_init_a, "OVScreenRacePre_Init"),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -1213,6 +1291,10 @@ mod tests {
     const RESULT: u32 = AREA + 0x20;
     /// A word the fakes read to answer: bit 0 lets `FindObject` answer null.
     const KNOB: u32 = AREA + 0x40;
+    /// Nonzero: the old body's private text producers (`sprintf`, the wide `FromAscii` and
+    /// `SprintfAsciiFmt` on stack buffers) run for real, folded, because the typed side makes
+    /// them owned values.
+    const FOLD_TEXT: u32 = AREA + 0x44;
     const THIS: u32 = AREA + 0x1000; // a state object (0x1000 bytes)
     const OBJECTS: u32 = AREA + 0x2000; // eight objects of 0x400 bytes
     const VTABLES: u32 = AREA + 0x4000; // eight vtables of 0x300 bytes
@@ -1330,6 +1412,15 @@ mod tests {
         (difftest::SP - 0x4000..difftest::SP).contains(&(pointer as u32))
     }
 
+    /// Runs a producer's generated body for real with the gated fakes off (every callee inside
+    /// is real code) and out of the boundary trace; the body returns to the caller itself.
+    fn fold_real(c: &mut Cpu, body: fn(&mut Cpu)) -> bool {
+        c.bus.write32(GATE, 0);
+        fakes::fold(c, body);
+        c.bus.write32(GATE, MAGIC);
+        true
+    }
+
     /// Calls the typed side folds away (`sprintf` into a stack buffer and the `StrHash` of that
     /// buffer): the fake performs them without counting or logging them, so both sides see the
     /// same call sequence and the same hash of the real text.
@@ -1338,11 +1429,17 @@ mod tests {
         if !in_stack(a0) {
             return false;
         }
+        let fold_text = c.bus.read32(FOLD_TEXT) != 0;
         match target {
             STR_HASH => {
                 let hash = crate::ui_boundaries::str_hash(c, a0 as u32);
                 c.g[V0][0] = sx(hash);
             }
+            SPRINTF if fold_text => return fold_real(c, ssx3_ee::s15::f_00417828__generated),
+            WIDE_FROM_ASCII if fold_text => {
+                return fold_real(c, ssx3_ee::s08::f_002c2540__generated)
+            }
+            WIDE_FORMAT if fold_text => return fold_real(c, ssx3_ee::s08::f_002c27c0__generated),
             SPRINTF => {
                 // The only formats of these bodies: `"%dmemory card"` and `"%d"`.
                 let format = c.g[A1][0] as u32;
@@ -1399,6 +1496,18 @@ mod tests {
     /// setter was handed (its characters up to the terminator, 0x3c at most), so the two sides'
     /// text content is compared through RAM although the buffers sit at different addresses.
     fn observe(c: &mut Cpu, target: u32, n: u32) {
+        if target == SET_ASCII && in_stack(c.g[A0 + 1][0]) {
+            // An ASCII text lent through the stack (the two-player rider name).
+            let text = c.g[A0 + 1][0] as u32;
+            let journal = JOURNAL + 0x80 * n;
+            for i in 0..0x3c {
+                let byte = c.bus.read8(text.wrapping_add(i));
+                c.bus.write8(journal + i, byte);
+                if byte == 0 {
+                    break;
+                }
+            }
+        }
         if target != SET_WIDE {
             return;
         }
@@ -1721,6 +1830,7 @@ mod tests {
         c.bus.write32(SEED, seed ^ entry);
         c.bus.write32(CALL_COUNT, 0);
         c.bus.write32(KNOB, 0);
+        c.bus.write32(FOLD_TEXT, 0);
         c.bus.write32(
             UNWIND_AT,
             if seed % 4 != 3 {
@@ -2086,6 +2196,12 @@ mod tests {
     /// event kind `0x535c12` 0, 4 and other; unwinds at calls 0..11.
     fn race_pre_init_setup(c: &mut Cpu, seed: u32, entry: u32) {
         base(c, seed, entry);
+        c.bus.write32(FOLD_TEXT, 1);
+        strings(c);
+        // A track name with a high byte (the widening sign-extends it) and a long locale text.
+        for (k, byte) in b"Big\xe9 Air\0".iter().enumerate() {
+            c.bus.write8(ASCII_STRINGS + 0x20 * 3 + k as u32, *byte);
+        }
         c.bus
             .write8(PRE_MP, sel(seed, 3, &[0u8, 0, 0, 2, 1, 3, 0xff, 2]));
         set_gp(c, GP_APP, obj(0));

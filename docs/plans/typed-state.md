@@ -165,6 +165,28 @@ After the crate-root batches (census of the merged `main`): 396 tags have only t
 hundreds of functions each; the rider model's arrays come first (`BoneChannelOffset`, then the
 local pose), then `SkelPoses`/`SkelMatrices` (read by about a dozen effect, script and FE units).
 
+With the chase camera port (#268) no crate-root accessor is left on the race objects. Their held
+accessors were held under Rule 4 because a register-level callee filled a private stack out-value;
+those callees are typed now, so cluster n43 gave them owned-result cores (`*_value`: the HUD
+element getters, `Font_MeasureText`, the steer target and steer, the jump/speed/board-press marker
+queries on the path objects, the spin/flip progress, the nearest-rail hit, the surface colours,
+the irradiance mix, the viewport, the spatial key, the camera-trigger bounds, `Mat4_Inverse`) and
+typed 22 of the 25 blockers on them: the four spray emitters, `WorldPainter_SampleSurfaceColours`
+and `_UpdateView`, the computer rider's cruise, air, spin-plan and marker functions,
+`Rider_ProbeRail`, `HUD_DrawSpeedometer`, `HUD_DrawRiderIndicator`, `cOVStateHUD1P_Init`,
+`_Update` and `_DrawProgressMeter`, `cSplashManager_Render`, `OVScreenRacePre_Init`,
+`cPS2ChunkResolve_Resolve`, `CameraTriggerMan_UpdateTriggers`. Left (reasons in the ledgers):
+
+- `cOVStateHUD1P_Render` (all four race objects): no C++, an 8.5k-line old body whose ~90 draw
+  helpers take vectors by pointer. Either give the draw helpers value-taking cores and type it
+  per item arm, or keep it as a register-level reader with a view at its boundary (flush the
+  typed objects before it runs, reload after: once per frame).
+- `GameModule_Render` (`GameModule`, `GameCamera`, `AI`): the held `Nash_GatherVisible` fills the
+  0x81d0-byte `sWorld` the render passes take as a guest pointer; the graphics slot-43 matrix.
+- `GameModule_LoadWorld`: `cBXString` temporaries.
+- The sound rows (`SSXAudioSystem_RiderSay207D`, `cWorldSound_InsertEmitter`, the trigger manager)
+  and `ChaseCameraAlgorithm_PostUpdate` are claimed by brad-richardson (#217).
+
 Each struct: census and static pass (the reference C++ users of the class, the Rust readers of
 its offsets), the typed struct and its view, the accessors switched to it, the boundary tests
 (they stay as they are; a fixture's fake that the typed side no longer calls is dropped from the

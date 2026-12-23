@@ -400,25 +400,46 @@ pub fn camera_trigger_read_action_type3(c: &mut Cpu, out: u32) {
 
 // --- The trigger bounds. ----------------------------------------------------------------------
 
-/// `CameraSphereTrigger_GetBounds` / `CameraBoxTrigger_GetBounds` (0x1721c0 / 0x172840): the
-/// hidden-return body writes the expanded AABB to `out` (`a0`) from the trigger `src` (`a1`):
-/// centre at `src + 0`, `+4`, `+8`, scale at `src + 0x18`, `+0x1c`, `+0x20`; `out + 0` receives
-/// `(centre - radius, 1.0)`, `out + 0x10` `(centre + radius, 1.0)`. Returns `out`.
-fn camera_trigger_get_bounds(c: &mut Cpu, out: u32, src: u32) -> R<u32> {
+/// The value core of `CameraSphereTrigger_GetBounds` / `CameraBoxTrigger_GetBounds` (0x1721c0 /
+/// 0x172840): the expanded AABB of the trigger `src` as eight float words, `(min xyz, 1.0, max
+/// xyz, 1.0)`: centre at `src + 0`, `+4`, `+8`, radius the largest component of the scale at
+/// `src + 0x18` (`Vec3_MaxComponent`, still a register-level call). Reads only; the adapters
+/// store it.
+pub fn camera_trigger_get_bounds_value(c: &mut Cpu, src: u32) -> R<[u32; 8]> {
     gcall(c, VEC3_MAX_COMPONENT, [src.wrapping_add(TRIGGER_SCALE)])?;
     let radius = FpuF32(c.f[0]);
     let x = rdf(c, src);
     let y = rdf(c, src + 4);
     let z = rdf(c, src + 8);
-    let max_z = z + radius;
-    let max_x = x + radius;
-    let max_y = y + radius;
-    let min_x = x - radius;
-    let min_y = y - radius;
-    let min_z = z - radius;
     let one = FpuF32::ONE;
-    wrf_quad(c, out.wrapping_add(0x10), [max_x, max_y, max_z, one]);
-    wrf_quad(c, out, [min_x, min_y, min_z, one]);
+    Ok([
+        (x - radius).0,
+        (y - radius).0,
+        (z - radius).0,
+        one.0,
+        (x + radius).0,
+        (y + radius).0,
+        (z + radius).0,
+        one.0,
+    ])
+}
+
+/// `CameraSphereTrigger_GetBounds` / `CameraBoxTrigger_GetBounds` (0x1721c0 / 0x172840): the
+/// hidden-return body writes the [`camera_trigger_get_bounds_value`] AABB to `out` (`a0`) from
+/// the trigger `src` (`a1`): `out + 0` receives `(min, 1.0)`, `out + 0x10` `(max, 1.0)`.
+/// Returns `out`.
+fn camera_trigger_get_bounds(c: &mut Cpu, out: u32, src: u32) -> R<u32> {
+    let b = camera_trigger_get_bounds_value(c, src)?;
+    let q = |i: usize| {
+        [
+            FpuF32(b[i]),
+            FpuF32(b[i + 1]),
+            FpuF32(b[i + 2]),
+            FpuF32(b[i + 3]),
+        ]
+    };
+    wrf_quad(c, out.wrapping_add(0x10), q(4));
+    wrf_quad(c, out, q(0));
     Ok(out)
 }
 
@@ -1116,6 +1137,43 @@ mod tests {
             box_bounds_old,
             box_bounds_typed,
             0x0017_2840,
+            SEEDS,
+            &|c, r, _| {
+                for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
+                    put32(c, SRC + off, rf(r));
+                }
+                for i in 0..8 {
+                    put32(c, OUT + 4 * i, r.next_u32());
+                }
+                args(c, &[OUT, SRC]);
+            },
+        );
+    }
+
+    /// The value core on its own: its eight words stored as the adapter lays them out (min quad
+    /// at `out`, max quad at `out + 0x10`) leave the adapter's RAM, calls and result.
+    fn bounds_core_typed(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let (out, src) = (arg(c, 0), arg(c, 1));
+        let r = camera_trigger_get_bounds_value(c, src).map(|b| {
+            for i in 0..4u32 {
+                put32(c, out + 4 * i, b[i as usize]);
+                put32(c, out + 0x10 + 4 * i, b[4 + i as usize]);
+            }
+            out
+        });
+        done(c, ra, r);
+        let v = c.g[V0][0];
+        c.bus.write64(RES, v);
+    }
+
+    /// `camera_trigger_get_bounds_value` against the adapter (the generated sphere body).
+    #[test]
+    fn camera_trigger_get_bounds_value_boundary() {
+        run(
+            sphere_bounds_old,
+            bounds_core_typed,
+            0x0017_21c0,
             SEEDS,
             &|c, r, _| {
                 for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
