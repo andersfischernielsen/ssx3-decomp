@@ -34,6 +34,7 @@ use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::waits::{pass_scanline, At};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -93,8 +94,7 @@ const GIF_MODE: u32 = 0x1000_3010;
 const GIF_TADR: u32 = 0x1000_a030;
 const GIF_CHCR: u32 = 0x1000_a000;
 const CHCR_STR: u32 = 0x100;
-/// One scanline of the NTSC frame and the wait bound (about a second).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
+/// The wait bound (about a second of scanlines).
 const WAIT_LINES: u32 = 263 * 60;
 
 /// `TexMan_SwizzleT4Block`: the 4-bit nibble table (`D_0044B9E0`).
@@ -242,12 +242,7 @@ fn wait_gif_idle(c: &mut Cpu) -> R<()> {
             return Err(Unwound);
         }
         lines += 1;
-        c.cycles += HSYNC_CYCLES;
-        if c.cycles >= c.next_event {
-            let pc = c.pc;
-            c.event();
-            c.pc = pc;
-        }
+        pass_scanline(c, At::Here);
     }
     Ok(())
 }
@@ -900,5 +895,27 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The channel idles with the second event, or never: a scanline between two polls, `pc`
+    /// put back after an event, the halt after sixty frames.
+    #[test]
+    fn wait_gif_idle_lets_a_scanline_pass() {
+        use crate::waits::testing::{watch, LINE, NEVER};
+        use ssx3_ps2::platform::machine_of;
+        fn set_busy(c: &mut Cpu, busy: bool) {
+            machine_of(&mut c.bus.plat).hw.ch[2].chcr = (busy as u32) << 8;
+        }
+        let mut c = crate::difftest::fresh();
+        c.pc = 0x1234;
+        set_busy(&mut c, true);
+        let idle = |c: &mut Cpu, n: usize| set_busy(c, n < 2);
+        let w = watch(&mut c, 40_000, idle, |c| assert!(wait_gif_idle(c).is_ok()));
+        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, 0x1234)]);
+        assert_eq!((w.halts.len(), w.end), (0, (6 * LINE, 0x1234)));
+        set_busy(&mut c, true);
+        let w = watch(&mut c, NEVER, idle, |c| assert!(wait_gif_idle(c).is_err()));
+        assert_eq!(w.halts.len(), 1);
+        assert_eq!((w.halts[0].0, w.halts[0].1), (263 * 60 * LINE, 0x1234));
     }
 }

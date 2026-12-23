@@ -27,6 +27,7 @@ use crate::abi::{arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -129,9 +130,6 @@ const HEAD_CSR_MODE_AFTER_DMA: u32 = 0x002e_c838;
 const HEAD_PIXEL_LOOP: u32 = 0x002e_c8d0;
 const HEAD_ROW_LOOP: u32 = 0x002e_c898;
 
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -149,15 +147,8 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 fn wait_hw(c: &mut Cpu, head: u32, what: &str, mut probe: impl FnMut(&mut Cpu) -> bool) -> R<()> {
     let mut rounds = 0u32;
     while probe(c) {
-        rounds += 1;
-        if rounds > MAX_WAIT_ROUNDS {
-            c.fatal(head, what);
+        if !wait_round(c, &mut rounds, head, what) {
             return Err(Unwound);
-        }
-        let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-        c.cycles += step;
-        if c.cycles >= c.next_event {
-            deliver_event_here(c, head);
         }
     }
     Ok(())

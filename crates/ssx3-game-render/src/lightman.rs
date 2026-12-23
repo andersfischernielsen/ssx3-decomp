@@ -8,6 +8,7 @@ use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -144,10 +145,6 @@ const VU0_HEAD_B_SECOND: u32 = 0x0039_13e8;
 /// `Font_Load` writes its name into the font object at +0x64.
 const FONT_NAME_BUFFER: u32 = 0x64;
 
-/// One scanline of the NTSC frame and the wait-round bound (about a second).
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x4000;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit lanes in `a0`..`a3`, `t0`..`t3`; return its whole `v0`.
@@ -157,22 +154,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Let a polling round advance to the next event (at most one scanline) and deliver events
-/// due at `head`; halt after about a second of rounds.
-fn wait_round(c: &mut Cpu, round: &mut u32, head: u32, what: &str) -> bool {
-    *round += 1;
-    if *round > MAX_WAIT_ROUNDS {
-        (c.hooks.fatal)(c, head, what);
-        return false;
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        deliver_event_here(c, head);
-    }
-    true
 }
 
 /// Poll a DMA channel's `CHCR` busy bit, letting time pass between polls.
@@ -1755,7 +1736,7 @@ mod tests {
 
     /// Branches reached: channel idle immediately (no loop) and channel busy at entry, polled
     /// until an event clears the busy bit. The stuck-channel fatal arm is not reachable in a
-    /// boundary run (the old body would spin forever); it is halted after `MAX_WAIT_ROUNDS`.
+    /// boundary run (the old body would spin forever); it is halted after `WAIT_ROUNDS`.
     #[test]
     fn dma_wait_from_scratchpad_boundary() {
         fn old(c: &mut Cpu) {

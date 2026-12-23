@@ -2,8 +2,8 @@
 
 use crate::abi::{self, arg, arg64};
 use crate::call::{call_ptr, Flow, Unwound};
-use crate::events::deliver_event_here;
 use crate::guest::Addr;
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -56,21 +56,13 @@ const DOWNLOAD: Channel = Channel {
 /// Return the address left by the poll. Only a busy first read enters the
 /// loop, where events can complete the transfer. Bound it as in lightman.
 fn wait_idle(c: &mut Cpu, control: Addr, head: u32) -> Result<u32, Unwound> {
-    const HSYNC: u64 = 294_912_000 * 1001 / 60_000 / 263;
-    const MAX_ROUNDS: u32 = 0x4000;
     if control.lw(c) as u32 & START == 0 {
         return Ok(MMIO);
     }
     let mut rounds = 0;
     while control.lw(c) as u32 & START != 0 {
-        if rounds == MAX_ROUNDS {
-            (c.hooks.fatal)(c, head, "Scratchpad DMA channel never idles");
+        if !wait_round(c, &mut rounds, head, "Scratchpad DMA channel never idles") {
             return Err(Unwound);
-        }
-        rounds += 1;
-        c.cycles += c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC);
-        if c.cycles >= c.next_event {
-            deliver_event_here(c, head);
         }
     }
     Ok(control.0)
