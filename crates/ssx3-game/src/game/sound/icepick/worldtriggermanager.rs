@@ -80,9 +80,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::fe::feasyncfile::callee::WORLD_TRIGGER_IS_FLAG4;
 
     pub(crate) use crate::game::fe::festatetrophyroom::callee::WORLD_TRIGGER_MANAGER_GET_TRIGGER_INFO;
-
-    /// `StreamBuffer_GetStatus`.
-    pub const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
 }
 
 /// Cross-shard calls the generator emitted as `call_indirect(c, addr)`: they

@@ -66,11 +66,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         ssxaudio_avalanche_sound_callback,
         "SSXAudioSystem_AvalancheSoundCallback",
     ),
-    (
-        0x002a_3aa0,
-        ssx_audio_system_crowd_stream_done_callback,
-        "SSXAudioSystem_CrowdStreamDoneCallback",
-    ),
 ];
 
 // ---------------------------------------------------------------------------
@@ -3703,66 +3698,8 @@ pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Callees and globals.
 
-/// `CrowdAudio_PlayTrick(self, arg, voice)` (0x2a73a8).
-pub(crate) const CROWD_PLAY_TRICK: Callee = Callee {
-    addr: 0x002a_73a8,
-    f: ee::s08::CrowdAudio_PlayTrick,
-};
-
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_CrowdStreamDoneCallback
-
-/// `bool SSXAudioSystem_CrowdStreamDoneCallback(CrowdAudio *self, Monitor *m)`
-/// (0x2a3aa0): the crowd stream's done callback. Enter the sound critical
-/// section, ask the monitor's stream (`m->mData1`, `+0x1c`) for its request
-/// status, leave the section; when the request reports done (`kSNDREQUEST_Done`
-/// = 3), play the crowd trick sample of voice 0 and return 1. Otherwise return 0.
-/// A negative status returns 0 without touching the sample.
-pub fn ssx_audio_system_crowd_stream_done_callback(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save_ra(c, 0x10);
-        c.g[S1][0] = c.g[A0][0];
-        // SNDSYS_entercritical()
-        call_ptr(c, 0x003b_58a0, 0x002a_3abc)?;
-        // SNDSTRM_requeststatus(m->mData1, st)
-        c.g[A0][0] = Addr((c.g[S0][0] as u32).wrapping_add(0x1c)).lw(c);
-        c.g[A1][0] = c.g[SP][0];
-        call_ptr(c, 0x003b_7c40, 0x002a_3ac8)?;
-        c.g[S0][0] = c.g[V0][0];
-        // SNDSYS_leavecritical()
-        call_ptr(c, 0x003b_58d8, 0x002a_3ad0)?;
-        let failed = (c.g[S0][0] as i64) < 0;
-        c.g[V1][0] = Addr(sp(c)).lw(c); // st[0]
-        if failed {
-            c.cycles += 1;
-            c.g[V0][0] = 0;
-        } else {
-            c.cycles += 3;
-            c.g[V0][0] = 3; // kSNDREQUEST_Done
-            let not_done = c.g[V1][0] != c.g[V0][0];
-            c.g[V0][0] = 0;
-            if !not_done {
-                c.cycles += 6;
-                c.g[A0][0] = c.g[S1][0];
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                CROWD_PLAY_TRICK.call(c, 0x002a_3af4)?;
-                c.g[V0][0] = 1;
-            }
-        }
-        c.cycles += 5;
-        frame.restore(c, S0, 0x30);
-        frame.restore(c, S1, 0x20);
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // SSXAudioSystem_IsSectionSpeechPending
@@ -5001,8 +4938,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine_rt;
 
-    use crate::difftest::SP as STACK;
-
     pub(crate) const OC1026_CTRL: u32 = DATA + 0xf_0000;
 
     pub(crate) const OC1026_MAGIC: u32 = 0x1026_c0de;
@@ -5276,37 +5211,6 @@ pub(crate) mod tests {
                 c.bus.write32(avalanche + 0x6c0, rec);
                 c.bus.write32(GAME_GP + 0x173c, FAKE + 0x20);
             },
-        );
-    }
-
-    /// The crowd object (`self`) of the stream callback and the monitor.
-    pub(crate) const CROWD: u32 = DATA + 0x1000;
-
-    pub(crate) const MONITOR: u32 = DATA + 0x2000;
-
-    /// The stream callback: the status array is at the callee's `sp`
-    /// (`SP - 0x40`). `requeststatus` is the fake's second call (index 1) and
-    /// its forced result is a non-negative status (0 keeps the fake's hash).
-    pub(crate) fn stream_setup(c: &mut Cpu, seed: u32, salt: u64) {
-        let _ = machine(c, seed, salt, 4);
-        c.g[A0][0] = sx(CROWD);
-        c.g[A1][0] = sx(MONITOR);
-        c.bus.write32(MONITOR + 0x1c, DATA + 0x3000);
-        // No voices: the play call returns at once.
-        c.bus.write32(CROWD + 0x18, 0);
-        c.bus
-            .write32(STACK - 0x40, [3u32, 2, 0, 3][seed as usize % 4]);
-        c.bus
-            .write32(LOG_RESULTS + 4, [0u32, 1, 0x7fff_0000][seed as usize % 3]);
-    }
-
-    #[test]
-    fn ssx_audio_system_crowd_stream_done_callback_matches() {
-        check(
-            ee::s08::f_002a3aa0__generated,
-            ssx_audio_system_crowd_stream_done_callback,
-            120,
-            &|c, seed| stream_setup(c, seed, 0x2a3aa0),
         );
     }
 

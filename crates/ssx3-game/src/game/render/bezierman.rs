@@ -20,22 +20,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 pub(crate) mod callee {
 
     // Cross-shard calls the generator emitted as `call_indirect`.
-
-    pub const SND_LOCK: u32 = 0x003b_58a0;
-
-    pub const SND_UNLOCK: u32 = 0x003b_58d8;
-
-    pub const SND_STREAM_POSITION: u32 = 0x003b_6670;
-
-    pub const SND_SUB_TIME: u32 = 0x003b_8ad8;
-
-    pub const SND_SUB_STATUS: u32 = 0x003b_86c0;
-
-    pub const SND_STREAM_INFO: u32 = 0x003b_7b48;
-
-    pub const SND_SUB_STATE: u32 = 0x003b_7c40;
-
-    pub const SND_STATUS: u32 = 0x003b_7f18;
 }
 
 /// `gp`-relative globals used here.

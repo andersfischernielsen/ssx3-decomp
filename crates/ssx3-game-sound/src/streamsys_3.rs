@@ -39,11 +39,17 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{gcall, Unwound};
+use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::streamsys::{
+    stream_buffer_get_request_status_value, stream_buffer_get_status_value, STATE_PLAYING,
+    STATE_QUEUED,
+};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,7 +62,6 @@ const SNDSTRM_QUEUE_FILE: u32 = 0x003b_78d8;
 const SNDSTRM_MODIFY_HOLD: u32 = 0x003b_7d80;
 const SNDSTRM_PITCH_MULT: u32 = 0x003b_7fb8;
 const SNDSTRM_TIME_MULT: u32 = 0x003b_80e0;
-const BIG_LOCATE_ENTRY: u32 = 0x003e_2ce0;
 const MEMSET: u32 = 0x0041_6210;
 const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
 const OPERATOR_NEW: u32 = 0x0031_7e30;
@@ -68,8 +73,6 @@ const SPEECH_SYS_CTOR: u32 = 0x002b_07f8;
 const STREAM_ARRAY_CTOR: u32 = 0x002a_a490;
 const STREAM_ARRAY_CREATE_STREAM: u32 = 0x002a_a7f0;
 const STREAM_BUFFER_CTOR_2: u32 = 0x002a_9c00;
-const STREAM_GET_STATUS: u32 = 0x002a_a020;
-const STREAM_GET_REQUEST_STATUS: u32 = 0x002a_a068;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -132,12 +135,6 @@ const PLAY_OPT_SIZE: u32 = 0x18;
 const DELAY_OPT_SIZE: u32 = 0x10;
 const OPT_VOL: u32 = 0x00;
 
-/// Result status record fields (`SndRequestStatus`/`SndStreamStatus`).
-const STATUS_STATE: u32 = 0x0;
-const STATUS_TIME: u32 = 0x4;
-const STATUS_REMAINING: u32 = 0x8;
-const REQUEST_PLAYING: u32 = 2;
-
 /// The sound system allocation tag `"StreamBuffer"`/`"StreamArray"` and object size.
 const STREAM_BUFFER_TAG: u32 = 0x0048_3228;
 const STREAM_ARRAY_TAG: u32 = 0x0048_3218;
@@ -198,20 +195,6 @@ fn copy_table(c: &mut Cpu, src: u32, dst: u32, count: u32) {
         let v = c.ld(src.wrapping_add(i * 8));
         c.sd(dst.wrapping_add(i * 8), v);
     }
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer and restores the stack pointer on
-/// success (a callee that unwinds leaves the old frame's lowered `sp`, which the typed code
-/// keeps too).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The old bodies' `mtc1`/`cvt.s.w` of a status word: the raw word as a signed integer.
@@ -669,49 +652,45 @@ pub fn stream_buffer_ctor_2(
 // --- Small stream queries. ---------------------------------------------------------------------
 
 /// `float cStreamInstance::GetTime()` (0x002aa0c0, `StreamBuffer_GetRequestPosition`): the
-/// played time of the current request while it plays (state 2), else 0.0.
+/// played milliseconds of the current request while it plays, else 0.0.
 pub fn stream_buffer_get_request_position(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    with_stack(c, 0x20, |c, status| {
-        gcall(c, STREAM_GET_REQUEST_STATUS, [this, status, 0])?;
-        let state = rd32(c, status.wrapping_add(STATUS_STATE));
-        if state == REQUEST_PLAYING {
-            Ok(status_float(rd32(c, status.wrapping_add(STATUS_TIME))))
+    guest_call::with_stack(c, 0x20, |c| {
+        let request = stream_buffer_get_request_status_value(c, this)?;
+        Ok(if request.state == STATE_PLAYING {
+            status_float(request.position_ms)
         } else {
-            Ok(FpuF32::ZERO)
-        }
+            FpuF32::ZERO
+        })
     })
 }
 
 /// `bool cStreamInstance::IsBufferFilled(int minVal)` (0x002aa150,
-/// `StreamBuffer_HasBuffered`): whether status word 1 (`+8`, signed) is at least `minVal`
-/// (the whole incoming 64-bit argument).
-pub fn stream_buffer_has_buffered(c: &mut Cpu, this: u32, min_val: u64) -> R<u32> {
-    with_stack(c, 0x30, |c, status| {
-        gcall(c, STREAM_GET_STATUS, [this, status])?;
-        let value = c.lw(status.wrapping_add(STATUS_REMAINING)) as i64;
-        let below = value < (min_val as i64);
-        Ok((below as u32) ^ 1)
+/// `StreamBuffer_HasBuffered`): whether the stream has at least `min_ms` milliseconds buffered.
+/// `min_ms` is compared as a whole signed register.
+pub fn stream_buffer_has_buffered(c: &mut Cpu, this: u32, min_ms: u64) -> R<bool> {
+    guest_call::with_stack(c, 0x30, |c| {
+        let stream = stream_buffer_get_status_value(c, this)?;
+        Ok(i64::from(stream.buffered_ms as i32) >= min_ms as i64)
     })
 }
 
 /// `bool cStreamInstance::IsCurrRequestedRead()` (0x002aa188, `StreamBuffer_IsRequestPending`):
-/// whether the current request's state is 1 (`kSNDREQUEST_Queued`).
-pub fn stream_buffer_is_request_pending(c: &mut Cpu, this: u32) -> R<u32> {
-    with_stack(c, 0x20, |c, status| {
-        gcall(c, STREAM_GET_REQUEST_STATUS, [this, status, 0])?;
-        let state = c.lw(status.wrapping_add(STATUS_STATE));
-        Ok(((state ^ 1) < 1) as u32)
+/// whether the current request is still queued.
+pub fn stream_buffer_is_request_pending(c: &mut Cpu, this: u32) -> R<bool> {
+    guest_call::with_stack(c, 0x20, |c| {
+        Ok(stream_buffer_get_request_status_value(c, this)?.state == STATE_QUEUED)
     })
 }
 
-/// `void cStreamInstance::ReleaseHold()` (0x002aa1e8, `StreamBuffer_ClearPrebuffer`):
-/// `SNDSTRM_modifyhold(status.request, 0)` after reading the stream status.
-pub fn stream_buffer_clear_prebuffer(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x20, |c, status| {
-        gcall(c, STREAM_GET_STATUS, [this, status])?;
-        let request = c.lw(status.wrapping_add(STATUS_TIME)) as u32;
-        gcall(c, SNDSTRM_MODIFY_HOLD, [request, 0])?;
-        Ok(())
+/// `void cStreamInstance::ReleaseHold()` (0x002aa1e8, `StreamBuffer_ClearPrebuffer`): let the
+/// stream's current request play without waiting for more data. Returns the `v0` that
+/// `SNDSTRM_modifyhold` leaves.
+pub fn stream_buffer_clear_prebuffer(c: &mut Cpu, this: u32) -> R<u64> {
+    guest_call::with_stack(c, 0x20, |c| {
+        let stream = stream_buffer_get_status_value(c, this)?;
+        // `SNDSTRM_modifyhold` may leave `v0` alone; the game has the status code in it.
+        c.g[V0][0] = sx(stream.code);
+        guest_call::call_words(c, SNDSTRM_MODIFY_HOLD, &[sx(stream.request_handle), 0])
     })
 }
 
@@ -723,19 +702,16 @@ pub fn stream_buffer_clear_prebuffer_handle(c: &mut Cpu, handle: u32) -> R<()> {
 }
 
 /// `float cStreamInstance::GetRequestLength()` (0x002aa260, `StreamBuffer_GetRequestLength`):
-/// the sum of the current request's played and remaining times while it plays (state 2), else
-/// 0.0.
+/// the sum of the current request's played and remaining milliseconds while it plays, else 0.0.
+/// They are added as 32-bit integers.
 pub fn stream_buffer_get_request_length(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    with_stack(c, 0x20, |c, status| {
-        gcall(c, STREAM_GET_REQUEST_STATUS, [this, status, 0])?;
-        let state = rd32(c, status.wrapping_add(STATUS_STATE));
-        if state == REQUEST_PLAYING {
-            let a = rd32(c, status.wrapping_add(STATUS_TIME));
-            let b = rd32(c, status.wrapping_add(STATUS_REMAINING));
-            Ok(status_float(a.wrapping_add(b)))
+    guest_call::with_stack(c, 0x20, |c| {
+        let request = stream_buffer_get_request_status_value(c, this)?;
+        Ok(if request.state == STATE_PLAYING {
+            status_float(request.position_ms.wrapping_add(request.remaining_ms))
         } else {
-            Ok(FpuF32::ZERO)
-        }
+            FpuF32::ZERO
+        })
     })
 }
 
@@ -760,31 +736,28 @@ pub fn stream_buffer_resume(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 /// `int cStreamInstance::Queue1(int holdTime, int element, int off)` (0x002aa398,
-/// `StreamBuffer_QueueFromBig`): with a big-file decoder, looks up the element's size `n` and
-/// queues the big-file name at `off + n`; without one, returns 0. Returns the driver's whole
-/// `v0`.
+/// `StreamBuffer_QueueFromBig`): queue entry `element` of the open big file on the buffer's
+/// stream, from `off` past the entry's start; an entry the big file does not have starts at 0.
+/// Returns 0 without a big file, else the `v0` that `SNDSTRM_queuefile` leaves.
 pub fn stream_buffer_queue_from_big(
     c: &mut Cpu,
     this: u32,
-    hold_time: u32,
+    hold_time: u64,
     element: u32,
     off: u32,
 ) -> R<u64> {
-    let decoder = rd32(c, this.wrapping_add(SB_BIG_HEADER));
-    if decoder == 0 {
-        return Ok(0);
-    }
-    with_stack(c, 0x50, |c, scratch| {
-        gcall(c, BIG_LOCATE_ENTRY, [decoder, 0, element, scratch, 0])?;
-        let n = c.lw(scratch) as u32;
-        let handle = rd32(c, this.wrapping_add(SB_HANDLE));
-        let name = this.wrapping_add(SB_BIG_NAME);
-        gcall(
-            c,
-            SNDSTRM_QUEUE_FILE,
-            [handle, hold_time, name, off.wrapping_add(n)],
-        )?;
-        Ok(c.g[V0][0])
+    guest_call::with_stack(c, 0x50, |c| {
+        let big_file = rd32(c, this.wrapping_add(SB_BIG_HEADER));
+        if big_file == 0 {
+            return Ok(0);
+        }
+        let entry = big_find_entry_value(c, big_file, 0, element)?;
+        // `SNDSTRM_queuefile` may leave `v0` alone; the game has the lookup's answer in it.
+        c.g[V0][0] = sx(entry.name);
+        let handle = sx(rd32(c, this.wrapping_add(SB_HANDLE)));
+        let name = sx(this.wrapping_add(SB_BIG_NAME));
+        let off = sx(off.wrapping_add(entry.offset));
+        guest_call::call_words(c, SNDSTRM_QUEUE_FILE, &[handle, hold_time, name, off])
     })
 }
 
@@ -859,7 +832,6 @@ fn done_whole(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-#[allow(dead_code)]
 fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
     if let Ok(v) = r {
         c.f[0] = v.0;
@@ -908,32 +880,28 @@ fn a_stream_buffer_ctor_2(c: &mut Cpu) {
     done_whole(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_stream_buffer_get_request_position(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_get_request_position(c, arg(c, 0));
     done_float(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_stream_buffer_has_buffered(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_has_buffered(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    done_u32(c, ra, r.map(u32::from));
 }
 
-#[allow(dead_code)]
 fn a_stream_buffer_is_request_pending(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_is_request_pending(c, arg(c, 0));
-    done_u32(c, ra, r);
+    done_u32(c, ra, r.map(u32::from));
 }
 
-#[allow(dead_code)]
 fn a_stream_buffer_clear_prebuffer(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_clear_prebuffer(c, arg(c, 0));
-    done(c, ra, r);
+    done_whole(c, ra, r);
 }
 
 fn a_stream_buffer_clear_prebuffer_handle(c: &mut Cpu) {
@@ -943,7 +911,6 @@ fn a_stream_buffer_clear_prebuffer_handle(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_stream_buffer_get_request_length(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = stream_buffer_get_request_length(c, arg(c, 0));
@@ -962,10 +929,9 @@ fn a_stream_buffer_resume(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_stream_buffer_queue_from_big(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = stream_buffer_queue_from_big(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = stream_buffer_queue_from_big(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
     done_whole(c, ra, r);
 }
 
@@ -1023,6 +989,36 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_stream_array_create_stream_ex,
         "StreamArray_CreateStreamEx",
     ),
+    (
+        0x002a_a0c0,
+        a_stream_buffer_get_request_position,
+        "StreamBuffer_GetRequestPosition",
+    ),
+    (
+        0x002a_a150,
+        a_stream_buffer_has_buffered,
+        "StreamBuffer_HasBuffered",
+    ),
+    (
+        0x002a_a188,
+        a_stream_buffer_is_request_pending,
+        "StreamBuffer_IsRequestPending",
+    ),
+    (
+        0x002a_a1e8,
+        a_stream_buffer_clear_prebuffer,
+        "StreamBuffer_ClearPrebuffer",
+    ),
+    (
+        0x002a_a260,
+        a_stream_buffer_get_request_length,
+        "StreamBuffer_GetRequestLength",
+    ),
+    (
+        0x002a_a398,
+        a_stream_buffer_queue_from_big,
+        "StreamBuffer_QueueFromBig",
+    ),
 ];
 
 #[cfg(test)]
@@ -1031,6 +1027,10 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
+    use crate::driver_fakes::{
+        self, Returns, Row, Script, BIG_ENTRIES, LOCK, OBJECT, OTHER, REQUEST_SHAPES,
+        STREAM_SHAPES, UNLOCK,
+    };
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2};
     use ssx3_ee_rt::cpu::sx;
@@ -1256,44 +1256,6 @@ mod tests {
         finish(c, n);
     }
 
-    fn fake_get_status(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_status),
-                ee::s08::f_002aa020__generated,
-            );
-        }
-        let n = next_call(c);
-        let out = c.g[A1][0] as u32;
-        for i in 0..4 {
-            let v = script_word(c, i);
-            c.bus.write32(out.wrapping_add(4 * i), v);
-        }
-        let v = script_word(c, 4);
-        c.g[V0][0] = sx(v);
-        finish(c, n);
-    }
-
-    fn fake_get_request_status(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_request_status),
-                ee::s08::f_002aa068__generated,
-            );
-        }
-        let n = next_call(c);
-        let out = c.g[A1][0] as u32;
-        for i in 0..4 {
-            let v = script_word(c, i);
-            c.bus.write32(out.wrapping_add(4 * i), v);
-        }
-        let v = script_word(c, 4);
-        c.g[V0][0] = sx(v);
-        finish(c, n);
-    }
-
     fn fake_modify_hold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -1349,37 +1311,6 @@ mod tests {
         }
         let n = next_call(c);
         let v = whole_script(c, 0);
-        c.g[V0][0] = v;
-        finish(c, n);
-    }
-
-    fn fake_big_locate(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_big_locate),
-                ee::s14::f_003e2ce0__generated,
-            );
-        }
-        let n = next_call(c);
-        log_t0(c, n);
-        let out = c.g[A3][0] as u32;
-        let v = script_word(c, 0);
-        c.bus.write32(out, v);
-        c.g[V0][0] = 0;
-        finish(c, n);
-    }
-
-    fn fake_queue_file(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_queue_file),
-                ee::s13::f_003b78d8__generated,
-            );
-        }
-        let n = next_call(c);
-        let v = whole_script(c, 1);
         c.g[V0][0] = v;
         finish(c, n);
     }
@@ -1449,16 +1380,6 @@ mod tests {
                 prev_cell(fake_ctor_2),
             );
             hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002AA020),
-                fake_get_status,
-                prev_cell(fake_get_status),
-            );
-            hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002AA068),
-                fake_get_request_status,
-                prev_cell(fake_get_request_status),
-            );
-            hook(
                 addr_of_mut!(ee::s13::OVERRIDE_003B7D80),
                 fake_modify_hold,
                 prev_cell(fake_modify_hold),
@@ -1482,16 +1403,6 @@ mod tests {
                 addr_of_mut!(ee::s13::OVERRIDE_003B80E0),
                 fake_time_mult,
                 prev_cell(fake_time_mult),
-            );
-            hook(
-                addr_of_mut!(ee::s14::OVERRIDE_003E2CE0),
-                fake_big_locate,
-                prev_cell(fake_big_locate),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003B78D8),
-                fake_queue_file,
-                prev_cell(fake_queue_file),
             );
         });
     }
@@ -1574,18 +1485,6 @@ mod tests {
         f(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
-    }
-
-    fn old_into_f0(c: &mut Cpu, f: fn(&mut Cpu)) {
-        f(c);
-        let v = c.f[0];
-        c.bus.write32(RESULT, v);
-    }
-
-    fn new_into_f0(c: &mut Cpu, f: fn(&mut Cpu)) {
-        f(c);
-        let v = c.f[0];
-        c.bus.write32(RESULT, v);
     }
 
     // --- StreamArray_ctor. ---------------------------------------------------------------------
@@ -1907,184 +1806,122 @@ mod tests {
         );
     }
 
-    // --- StreamBuffer_GetRequestPosition / GetRequestLength / IsRequestPending / queries. ------
+    // --- StreamBuffer_GetRequestPosition / GetRequestLength / IsRequestPending / queries. -------
 
-    const OBJ5: u32 = DATA + 0x10000;
+    /// The calls of a stream query, and of a request query.
+    const STREAM_QUERY: &[u32] = &[LOCK, UNLOCK];
+    const REQUEST_QUERY: &[u32] = &[LOCK, UNLOCK, LOCK, UNLOCK];
 
-    fn old_request_position(c: &mut Cpu) {
-        old_into_f0(c, ee::s08::f_002aa0c0__generated);
+    /// Every shape of a stream with every shape of its request; the times cover the edges of the
+    /// signed conversion and sums that wrap.
+    fn request_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let (stream, request) = (seed % STREAM_SHAPES, seed / STREAM_SHAPES % REQUEST_SHAPES);
+        driver_fakes::stream_buffer(c, r, s, stream, request);
     }
 
-    fn new_request_position(c: &mut Cpu) {
-        new_into_f0(c, a_stream_buffer_get_request_position);
-    }
-
-    // Branches: state 2 (returns the played time converted with cvt.s.w, including values with
-    // the high bit set) and other states (0, 1, 3, -1: returns 0.0); the status call unwinding.
     #[test]
     fn stream_buffer_get_request_position_boundary() {
-        fakes::boundary_mapped(
-            old_request_position,
-            new_request_position,
-            64,
-            &|c, seed| {
-                let mut r = begin(c, seed, 0x002a_a0c0);
-                c.bus
-                    .write32(UNWIND_AT, if seed % 7 == 0 { 0 } else { u32::MAX });
-                let state = match seed % 6 {
-                    0 | 1 => 2u32,
-                    2 => 0,
-                    3 => 1,
-                    4 => 3,
-                    _ => 0xffff_ffff,
-                };
-                c.bus.write32(SCRIPT, state);
-                c.bus.write32(SCRIPT + 4, r.next_u32());
-                c.bus.write32(SCRIPT + 8, r.next_u32());
-                c.bus.write32(SCRIPT + 12, r.next_u32());
-                c.bus.write32(SCRIPT + 16, r.next_u32());
-                fill(c, &mut r, OBJ5, 0x10);
-                c.g[A0][0] = u64::from(OBJ5);
-                c.g[A1][0] = u64::from(r.next_u32());
-                c.g[A2][0] = u64::from(r.next_u32());
-                c.g[A3][0] = u64::from(r.next_u32());
-            },
-            fakes::kernel_map,
-            &[],
-        );
+        driver_fakes::check(Row {
+            entry: 0x002a_a0c0,
+            old: ssx3_ee::s08::f_002aa0c0__generated,
+            table: TYPED,
+            returns: Returns::Float,
+            seeds: 288,
+            unwind_seeds: 36,
+            fixture: request_fixture,
+            exits: &[(REQUEST_QUERY, None)],
+            kept: &[],
+            watch: &[],
+        });
     }
 
-    fn old_has_buffered(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002aa150__generated);
-    }
-
-    fn new_has_buffered(c: &mut Cpu) {
-        new_into_v0(c, a_stream_buffer_has_buffered);
-    }
-
-    // Branches: the buffered word (+8, signed) below vs equal to or above `minVal`, with
-    // minVal low words 0, 5, 10 and whole-register values including -1, a high-half-only
-    // value, a negative value with low 10 and random 64-bit values; the status call unwinding.
     #[test]
-    fn stream_buffer_has_buffered_boundary() {
-        fakes::boundary_mapped(
-            old_has_buffered,
-            new_has_buffered,
-            80,
-            &|c, seed| {
-                let mut r = begin(c, seed, 0x002a_a150);
-                c.bus
-                    .write32(UNWIND_AT, if seed % 7 == 0 { 0 } else { u32::MAX });
-                let min_val: u64 = match seed % 8 {
-                    0 => 0,
-                    1 => 5,
-                    2 => 0xffff_ffff_ffff_ffff,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 10,
-                    5 => 0xffff_ffff_0000_000a,
-                    6 => 0x0000_0000_8000_0000,
-                    _ => (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32()),
-                };
-                c.bus.write32(SCRIPT, r.next_u32());
-                c.bus.write32(SCRIPT + 4, r.next_u32());
-                let buffered: i32 =
-                    [-1, 0, 5, 10, 127, i32::MAX, i32::MIN][(seed as usize / 8) % 7];
-                c.bus.write32(SCRIPT + 8, buffered as u32);
-                c.bus.write32(SCRIPT + 12, r.next_u32());
-                c.bus.write32(SCRIPT + 16, r.next_u32());
-                fill(c, &mut r, OBJ5, 0x10);
-                c.g[A0][0] = u64::from(OBJ5);
-                c.g[A1][0] = min_val;
-                c.g[A2][0] = u64::from(r.next_u32());
-                c.g[A3][0] = u64::from(r.next_u32());
-            },
-            fakes::kernel_map,
-            &[],
-        );
+    fn stream_buffer_get_request_length_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x002a_a260,
+            old: ssx3_ee::s08::f_002aa260__generated,
+            table: TYPED,
+            returns: Returns::Float,
+            seeds: 288,
+            unwind_seeds: 36,
+            fixture: request_fixture,
+            exits: &[(REQUEST_QUERY, None)],
+            kept: &[],
+            watch: &[],
+        });
     }
 
-    fn old_is_request_pending(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002aa188__generated);
-    }
-
-    fn new_is_request_pending(c: &mut Cpu) {
-        new_into_v0(c, a_stream_buffer_is_request_pending);
-    }
-
-    // Branches: state 1 (true) vs 2, 0, 3, -1, 0x8000_0000 (false); the status call unwinding.
     #[test]
     fn stream_buffer_is_request_pending_boundary() {
-        fakes::boundary_mapped(
-            old_is_request_pending,
-            new_is_request_pending,
-            48,
-            &|c, seed| {
-                let mut r = begin(c, seed, 0x002a_a188);
-                c.bus
-                    .write32(UNWIND_AT, if seed % 5 == 0 { 0 } else { u32::MAX });
-                let state = match seed % 6 {
-                    0 | 1 => 1u32,
-                    2 => 0,
-                    3 => 2,
-                    4 => 3,
-                    _ => 0x8000_0000,
-                };
-                c.bus.write32(SCRIPT, state);
-                for i in 1..5 {
-                    c.bus.write32(SCRIPT + 4 * i, r.next_u32());
-                }
-                fill(c, &mut r, OBJ5, 0x10);
-                c.g[A0][0] = u64::from(OBJ5);
-                c.g[A1][0] = u64::from(r.next_u32());
-                c.g[A2][0] = u64::from(r.next_u32());
-                c.g[A3][0] = u64::from(r.next_u32());
+        driver_fakes::check(Row {
+            entry: 0x002a_a188,
+            old: ssx3_ee::s08::f_002aa188__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 144,
+            unwind_seeds: 36,
+            fixture: request_fixture,
+            exits: &[(REQUEST_QUERY, Some(0)), (REQUEST_QUERY, Some(1))],
+            kept: &[],
+            watch: &[],
+        });
+    }
+
+    /// Every shape of a stream, against limits around what a buffer of 1,000 frames at 1,000 Hz
+    /// holds, around 0, and ones that only the upper half of the register makes large, small or
+    /// negative.
+    #[test]
+    fn stream_buffer_has_buffered_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x002a_a150,
+            old: ssx3_ee::s08::f_002aa150__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 288,
+            unwind_seeds: 24,
+            fixture: |c, r, s, seed| {
+                driver_fakes::stream_buffer(c, r, s, seed % STREAM_SHAPES, 0);
+                driver_fakes::buffered(c, s, 1000);
+                let random = driver_fakes::rand64(r);
+                c.g[A1][0] = [
+                    999,
+                    1000,
+                    1001,
+                    0,
+                    1,
+                    u64::MAX,
+                    1 << 32,
+                    1 << 63 | 2000,
+                    0x8000_0000,
+                    random,
+                ][(seed / STREAM_SHAPES % 10) as usize];
             },
-            fakes::kernel_map,
-            &[],
-        );
+            exits: &[(STREAM_QUERY, Some(0)), (STREAM_QUERY, Some(1))],
+            kept: &[],
+            watch: &[],
+        });
     }
 
-    fn old_clear_prebuffer(c: &mut Cpu) {
-        ee::s08::f_002aa1e8__generated(c);
-    }
-
-    fn new_clear_prebuffer(c: &mut Cpu) {
-        a_stream_buffer_clear_prebuffer(c);
-    }
-
-    // Branches: the status word 1 request handle (including negative/high-bit values); the
-    // status call or the modifyhold call unwinding.
+    /// Every shape of a stream; the hold is cleared for request 0 when it has none.
     #[test]
     fn stream_buffer_clear_prebuffer_boundary() {
-        fakes::boundary_mapped(
-            old_clear_prebuffer,
-            new_clear_prebuffer,
-            48,
-            &|c, seed| {
-                let mut r = begin(c, seed, 0x002a_a1e8);
-                c.bus.write32(
-                    UNWIND_AT,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        _ => u32::MAX,
-                    },
-                );
-                c.bus.write32(SCRIPT, r.next_u32());
-                c.bus.write32(SCRIPT + 4, r.next_u32());
-                c.bus.write32(SCRIPT + 8, r.next_u32());
-                c.bus.write32(SCRIPT + 12, r.next_u32());
-                c.bus.write32(SCRIPT + 16, r.next_u32());
-                fill(c, &mut r, OBJ5, 0x10);
-                c.g[A0][0] = u64::from(OBJ5);
-                c.g[A1][0] = u64::from(r.next_u32());
-                c.g[A2][0] = u64::from(r.next_u32());
-                c.g[A3][0] = u64::from(r.next_u32());
+        driver_fakes::check(Row {
+            entry: 0x002a_a1e8,
+            old: ssx3_ee::s08::f_002aa1e8__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 120,
+            unwind_seeds: 24,
+            fixture: |c, r, s, seed| {
+                driver_fakes::stream_buffer(c, r, s, seed % STREAM_SHAPES, 0);
             },
-            fakes::kernel_map,
-            &[],
-        );
+            exits: &[(&[LOCK, UNLOCK, SNDSTRM_MODIFY_HOLD], None)],
+            kept: &[],
+            watch: &[],
+        });
     }
+
+    const OBJ5: u32 = DATA + 0x10000;
 
     fn old_clear_prebuffer_handle(c: &mut Cpu) {
         ee::s08::f_002aa240__generated(c);
@@ -2112,55 +1949,6 @@ mod tests {
                 } else {
                     (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32())
                 };
-                c.g[A2][0] = u64::from(r.next_u32());
-                c.g[A3][0] = u64::from(r.next_u32());
-            },
-            fakes::kernel_map,
-            &[],
-        );
-    }
-
-    fn old_request_length(c: &mut Cpu) {
-        old_into_f0(c, ee::s08::f_002aa260__generated);
-    }
-
-    fn new_request_length(c: &mut Cpu) {
-        new_into_f0(c, a_stream_buffer_get_request_length);
-    }
-
-    // Branches: state 2 (returned as `(float)(int)(a + b)` with the 32-bit sum wrapping and
-    // sign-extended) vs other states (0.0); the two status words sum over overflow/negative
-    // pairs; the status call unwinding.
-    #[test]
-    fn stream_buffer_get_request_length_boundary() {
-        fakes::boundary_mapped(
-            old_request_length,
-            new_request_length,
-            64,
-            &|c, seed| {
-                let mut r = begin(c, seed, 0x002a_a260);
-                c.bus
-                    .write32(UNWIND_AT, if seed % 7 == 0 { 0 } else { u32::MAX });
-                let state = match seed % 4 {
-                    0 | 1 => 2u32,
-                    2 => 0,
-                    _ => 3,
-                };
-                let (a, b): (u32, u32) = match seed % 5 {
-                    0 => (0x7fff_ffff, 1),
-                    1 => ((-5i32) as u32, 3),
-                    2 => (r.next_u32(), r.next_u32()),
-                    3 => (0x8000_0000, 0x8000_0000),
-                    _ => (r.next_u32(), r.next_u32()),
-                };
-                c.bus.write32(SCRIPT, state);
-                c.bus.write32(SCRIPT + 4, a);
-                c.bus.write32(SCRIPT + 8, b);
-                c.bus.write32(SCRIPT + 12, r.next_u32());
-                c.bus.write32(SCRIPT + 16, r.next_u32());
-                fill(c, &mut r, OBJ5, 0x10);
-                c.g[A0][0] = u64::from(OBJ5);
-                c.g[A1][0] = u64::from(r.next_u32());
                 c.g[A2][0] = u64::from(r.next_u32());
                 c.g[A3][0] = u64::from(r.next_u32());
             },
@@ -2290,60 +2078,38 @@ mod tests {
         );
     }
 
-    // --- StreamBuffer_QueueFromBig. ------------------------------------------------------------
+    // --- StreamBuffer_QueueFromBig. -------------------------------------------------------------
 
-    fn old_queue_from_big(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002aa398__generated);
-    }
-
-    fn new_queue_from_big(c: &mut Cpu) {
-        new_into_v0(c, a_stream_buffer_queue_from_big);
-    }
-
-    // Branches: no big-file decoder (returns whole 0, no calls); a decoder (BIG_locateentry
-    // writes its offset word into the stack slot, then queuefile gets the big-file name at
-    // this+0x14 and off+n, and its whole 64-bit answer is returned); each call unwinding.
+    /// Without a big file (nothing is called, 0 is returned); with one and the index of each of
+    /// its entries, the one after the last, or -1. `hold_time` has a random upper half.
     #[test]
     fn stream_buffer_queue_from_big_boundary() {
-        fakes::boundary_mapped(
-            old_queue_from_big,
-            new_queue_from_big,
-            64,
-            &|c, seed| {
-                let mut r = begin(c, seed, 0x002a_a398);
-                let has_decoder = seed % 3 != 0;
-                let unwind = if !has_decoder {
+        driver_fakes::check(Row {
+            entry: 0x002a_a398,
+            old: ssx3_ee::s08::f_002aa398__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 140,
+            unwind_seeds: 28,
+            fixture: |c, r, s, seed| {
+                driver_fakes::stream_buffer(c, r, s, 0, 0);
+                driver_fakes::big_file(c, r, 0);
+                let shape = seed % (BIG_ENTRIES + 3);
+                let big_file = if shape == BIG_ENTRIES + 2 { 0 } else { OTHER };
+                c.bus.write32(OBJECT + SB_BIG_HEADER, big_file);
+                let index = if shape == BIG_ENTRIES + 1 {
                     u32::MAX
                 } else {
-                    match seed % 5 {
-                        0 => u32::MAX,
-                        1 => 0,
-                        2 => 1,
-                        _ => u32::MAX,
-                    }
+                    shape
                 };
-                c.bus.write32(UNWIND_AT, unwind);
-                c.bus.write32(SCRIPT, r.next_u32());
-                c.bus.write32(SCRIPT + 4, r.next_u32());
-                c.bus.write32(SCRIPT + 8, r.next_u32());
-                fill(c, &mut r, OBJ5, 0x100);
-                c.bus.write32(
-                    OBJ5 + SB_BIG_HEADER,
-                    if has_decoder { r.next_u32() | 1 } else { 0 },
-                );
-                c.bus.write32(OBJ5 + SB_HANDLE, r.next_u32());
-                c.g[A0][0] = u64::from(OBJ5);
-                c.g[A1][0] = u64::from(r.next_u32());
-                c.g[A2][0] = u64::from(r.next_u32());
-                c.g[A3][0] = if seed % 4 == 0 {
-                    (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32())
-                } else {
-                    u64::from(r.next_u32())
-                };
+                c.g[A1][0] = driver_fakes::rand64(r);
+                c.g[A2][0] = sx(index);
+                c.g[A3][0] = driver_fakes::rand64(r);
             },
-            fakes::kernel_map,
-            &[],
-        );
+            exits: &[(&[], Some(0)), (&[SNDSTRM_QUEUE_FILE], None)],
+            kept: &[],
+            watch: &[],
+        });
     }
 
     // --- StreamArray_CreateStreamEx. -----------------------------------------------------------

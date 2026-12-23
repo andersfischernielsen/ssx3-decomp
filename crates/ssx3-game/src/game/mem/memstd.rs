@@ -203,13 +203,6 @@ pub(crate) mod tests {
 
     driven!(vdts_ctor_gen, ee::s06::f_00254410__generated);
 
-    /// The `miss` hook with a fixed 4-cycle cost.
-    pub(crate) fn norm_miss(c: &mut Cpu, target: u32) {
-        let before = c.cycles;
-        crate::difftest::fakes::fake_call(c, target);
-        c.cycles = before + 4;
-    }
-
     driven!(upl_gen, ee::s06::f_00254c48__generated);
 
     use crate::difftest::events::driven;

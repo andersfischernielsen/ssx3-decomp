@@ -3525,8 +3525,16 @@ pub fn ea_file_load_file_get_size_worker(
     })
 }
 
-/// The get-size loads: the worker's request, and the size it recorded stored at `size_out`
-/// (when not null).
+/// A file loaded into memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadedFile {
+    /// The buffer as the loader's whole register, 0 when the load failed.
+    pub buffer: u64,
+    /// The file's size. After a failed load the game leaves a stale word here: do not use it then.
+    pub size: u32,
+}
+
+/// The get-size loads with the size stored at `size_out` (when not null).
 fn load_get_size(
     c: &mut Cpu,
     path: u32,
@@ -3534,21 +3542,28 @@ fn load_get_size(
     tag: u32,
     flag: u32,
 ) -> Result<u32, Unwound> {
+    let file = load_with_size(c, path, tag, flag)?;
+    if size_out != 0 {
+        ww(c, size_out, file.size);
+    }
+    Ok(file.buffer as u32)
+}
+
+/// Run the get-size worker and read back what it recorded.
+fn load_with_size(c: &mut Cpu, path: u32, tag: u32, flag: u32) -> Result<LoadedFile, Unwound> {
     framed(c, 0x40, |c, sp| {
         ww(c, sp + LREQ_PATH, path);
         ww(c, sp + LREQ_ARG, tag);
         ww(c, sp + LREQ_FLAG, flag);
         let priority = rw(c, OPT_SYNC_PRIORITY);
-        let buf = gcall(
+        gcall(
             c,
             EA_FILE_CALL_WITH_PRIORITY,
             [EA_FILE_LOAD_FILE_GET_SIZE_WORKER, 0, priority, sp],
         )?;
-        if size_out != 0 {
-            let size = rw(c, sp + LREQ_SIZE);
-            ww(c, size_out, size);
-        }
-        Ok(buf)
+        let buffer = c.g[V0][0];
+        let size = rw(c, sp + LREQ_SIZE);
+        Ok(LoadedFile { buffer, size })
     })
 }
 
@@ -3570,6 +3585,15 @@ pub fn ea_file_load_file_get_size(
     tag: u32,
 ) -> Result<u32, Unwound> {
     load_get_size(c, path, size_out, tag, 0)
+}
+
+/// [`ea_file_load_file_get_size`] for typed callers: the size comes back by value.
+pub fn ea_file_load_file_get_size_value(
+    c: &mut Cpu,
+    path: u32,
+    tag: u32,
+) -> Result<LoadedFile, Unwound> {
+    load_with_size(c, path, tag, 0)
 }
 
 /// `int EAFile_LoadFileIntoWorker(priority, request)`: `request` holds the path (+0), the
@@ -5938,6 +5962,18 @@ mod tests {
             c.bus.write32(FS_LOG + 4 + 8 * n, t0);
             c.bus.write32(FS_LOG + 8 + 8 * n, t1);
         }
+        if addr == EA_FILE_CALL_WITH_PRIORITY
+            && c.g[A0][0] as u32 == EA_FILE_LOAD_FILE_GET_SIZE_WORKER
+        {
+            // The request is on the stack, which nobody compares.
+            let request = c.g[A3][0] as u32;
+            let n = c.bus.read32(FS_LOG);
+            c.bus.write32(FS_LOG, n + 2);
+            for (i, field) in (0..).zip([LREQ_PATH, LREQ_ARG, LREQ_FLAG]) {
+                let v = c.bus.read32(request + field);
+                c.bus.write32(FS_LOG + 4 + 8 * n + 4 * i, v);
+            }
+        }
         fakes::fake(c, addr, ra);
         if let Some(slot) = FS_CALLEES.iter().position(|&a| a == addr) {
             let base = FS_SCRIPTS + slot as u32 * 0x40;
@@ -8196,6 +8232,31 @@ mod tests {
             typed,
             4,
             &|c, seed| size_fixture(c, seed, 0x3e1a70, 0x003e_1a70),
+            lmap,
+            &[],
+        );
+    }
+
+    /// The value form against the pointer form: the same request, buffer and size.
+    #[test]
+    fn load_file_get_size_value_matches_pointer() {
+        const OUT: u32 = FX_MISC + 0x200;
+        fn pointer(c: &mut Cpu) {
+            let (path, tag) = (arg(c, 0), arg(c, 2));
+            let buffer = ea_file_load_file_get_size(c, path, OUT, tag).unwrap();
+            c.bus.write32(RESULT, buffer);
+        }
+        fn owned(c: &mut Cpu) {
+            let (path, tag) = (arg(c, 0), arg(c, 2));
+            let file = ea_file_load_file_get_size_value(c, path, tag).unwrap();
+            c.bus.write32(OUT, file.size);
+            c.bus.write32(RESULT, file.buffer as u32);
+        }
+        fakes::boundary_mapped(
+            pointer,
+            owned,
+            8,
+            &|c, seed| size_fixture(c, seed, 0x3e1a71, 0x003e_1a70),
             lmap,
             &[],
         );

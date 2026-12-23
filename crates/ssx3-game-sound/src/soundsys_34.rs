@@ -17,19 +17,15 @@
 //! out-of-range `0x580c` index in `PlayDJResultChatter` (real values are -1 or 0..2; anything
 //! else read the old stack frame beyond the three candidate flags). Kernel services: none
 //! (the crowd callback's lock calls are guest calls).
-//!
-//! Held (Rule 4 frontier): `SSXAudioSystem_CrowdStreamDoneCallback` (0x2a3aa0). Its typed
-//! body (and boundary test) is present for the record, but it reads the
-//! `SNDSTRM_GetRequestStatus` out-record from a private stack buffer after the legacy callee
-//! wrote it, so its old body stays installed and it is not in `TYPED`.
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::streamsys::{locked_request_status, STATE_UNKNOWN};
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -61,7 +57,6 @@ const FOCUS_RIDER: u32 = 0x0028_5d98;
 const CROWD_PLAY_TRICK: u32 = 0x002a_73a8;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
 const PLAY_DJ_CHATTER: u32 = 0x002a_2e50;
 const PLAY_DJ_RESULT_CHATTER: u32 = 0x002a_4770;
 const DJ_SAY_20CA: u32 = 0x002a_2188;
@@ -143,18 +138,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 #[inline]
 fn gp(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The tail of `PlayDJChatter` (`0x2a313c`): set bit `s5` of the used-line mask, dispatch the
@@ -639,29 +622,30 @@ pub fn ssx_audio_system_is_section_speech_pending(c: &mut Cpu, this: u32) -> R<u
     Ok((0u64 < c.g[V0][0]) as u32)
 }
 
-// --- Held: crowd stream done callback (Rule 4). ------------------------------------------------
+// --- Crowd stream done callback. ---------------------------------------------------------------
 
-/// `bool SSXAudioSystem_CrowdStreamDoneCallback(CrowdAudio* self, Monitor* m)` (0x2a3aa0):
-/// under the SND lock, ask the monitor's stream (`m + 0x1c`) for its request status into a
-/// private out-record, unlock, and play the crowd trick sample of voice 0 when the status is
-/// not negative and its state is 3. Held out of `TYPED`: the legacy `SNDSTRM_GetRequestStatus`
-/// writes the status out-record that the typed body then reads back (Rule 4).
-pub fn ssx_audio_system_crowd_stream_done_callback(c: &mut Cpu, this: u32, monitor: u32) -> R<u32> {
-    with_stack(c, 0x40, |c, status| {
-        let _ = gcall(c, SND_LOCK, [])?;
+/// `bool SSXAudioSystem_CrowdStreamDoneCallback(CrowdAudio* self, Monitor* m)` (0x2a3aa0): play
+/// the crowd's first trick sample once the driver no longer knows the monitor's stream request;
+/// false while the request lives, and for a request without a stream.
+///
+/// `this` is a whole register because `CrowdAudio_PlayTrick` gets it unchanged.
+pub fn ssx_audio_system_crowd_stream_done_callback(
+    c: &mut Cpu,
+    this: u64,
+    monitor: u32,
+) -> R<bool> {
+    guest_call::with_stack(c, 0x40, |c| {
+        gcall(c, SND_LOCK, [])?;
         let handle = rd32(c, monitor.wrapping_add(MONITOR_STREAM));
-        let _ = gcall(c, SNDSTRM_GET_REQUEST_STATUS, [handle, status])?;
-        let code = c.g[V0][0];
-        let _ = gcall(c, SND_UNLOCK, [])?;
-        let state = rd32(c, status);
-        if (code as i64) < 0 {
-            return Ok(0);
+        let request = locked_request_status(c, handle)?;
+        gcall(c, SND_UNLOCK, [])?;
+        if (request.code as i32) < 0 || request.state != STATE_UNKNOWN {
+            return Ok(false);
         }
-        if state != 3 {
-            return Ok(0);
-        }
-        let _ = gcall(c, CROWD_PLAY_TRICK, [this, 0, 0])?;
-        Ok(1)
+        // What the game has in `v0` when it calls.
+        c.g[V0][0] = 0;
+        guest_call::call_words(c, CROWD_PLAY_TRICK, &[this, 0, 0])?;
+        Ok(true)
     })
 }
 
@@ -724,11 +708,10 @@ fn a_ssx_audio_system_is_section_speech_pending(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_ssx_audio_system_crowd_stream_done_callback(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = ssx_audio_system_crowd_stream_done_callback(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    let r = ssx_audio_system_crowd_stream_done_callback(c, arg64(c, 0), arg(c, 1));
+    done_u32(c, ra, r.map(u32::from));
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -768,6 +751,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_ssx_audio_system_is_section_speech_pending,
         "SSXAudioSystem_IsSectionSpeechPending",
     ),
+    (
+        0x002a_3aa0,
+        a_ssx_audio_system_crowd_stream_done_callback,
+        "SSXAudioSystem_CrowdStreamDoneCallback",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -777,6 +765,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{Rng, DATA, GAME_GP};
+    use crate::driver_fakes::{self, Returns, Row, LOCK, OBJECT, REQUEST_SHAPES, UNLOCK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -812,8 +801,6 @@ mod tests {
     const CFG_G5: u32 = 0x60;
     const CFG_CHAR_SPK_LO: u32 = 0x64;
     const CFG_FOCUS_LO: u32 = 0x6c;
-    const CFG_STATE: u32 = 0x74;
-    const CFG_CODE: u32 = 0x78;
     const CFG_RESULT_LO: u32 = 0x7c;
     const CFG_BE2: u32 = 0x84;
     const CFG_RACE_MAN: u32 = 0x88;
@@ -839,7 +826,6 @@ mod tests {
     const RACE_MAN: u32 = DATA + 0x28500;
     const RIDER: u32 = DATA + 0x28600;
     const OBJ: u32 = DATA + 0x28700;
-    const MONITOR: u32 = DATA + 0x28800;
 
     /// `SPCH_QueueEvent` (0x003d76f0), the real post-hook target installed at `gp + 0x173c`.
     const POST_HOOK: u32 = 0x003d_76f0;
@@ -998,19 +984,6 @@ mod tests {
             answer(c, 0)
         };
         fake_snd_unlock s13 OVERRIDE_003B58D8 f_003b58d8__generated |c| {
-            answer(c, 0)
-        };
-        fake_get_request_status s13 OVERRIDE_003B7C40 f_003b7c40__generated |c| {
-            let out = c.g[A1][0] as u32;
-            let state = c.bus.read32(CFG + CFG_STATE);
-            c.sw(out, state as u64);
-            c.sw(out.wrapping_add(4), 0);
-            c.sw(out.wrapping_add(8), 0);
-            c.sw(out.wrapping_add(12), 0);
-            let v = c.bus.read32(CFG + CFG_CODE);
-            answer(c, v)
-        };
-        fake_crowd_play_trick s08 OVERRIDE_002A73A8 f_002a73a8__generated |c| {
             answer(c, 0)
         };
         fake_play_dj_result s08 OVERRIDE_002A4770 f_002a4770__generated |c| {
@@ -1559,33 +1532,32 @@ mod tests {
         );
     }
 
-    // --- Held: SSXAudioSystem_CrowdStreamDoneCallback (0x2a3aa0). ------------------------------
-    // Branches: negative request status (0), non-3 state (0 without playing), state 3 with a
-    // non-negative status (plays the trick voice and returns 1). The status out-record is the
-    // Rule 4 frontier (kept out of TYPED).
+    // --- SSXAudioSystem_CrowdStreamDoneCallback (0x2a3aa0). -------------------------------------
 
-    fn old_crowd_done(c: &mut Cpu) {
-        ssx3_ee::s08::f_002a3aa0__generated(c);
-        c.bus.write32(RESULT, c.g[V0][0] as u32);
-    }
-    fn new_crowd_done(c: &mut Cpu) {
-        a_ssx_audio_system_crowd_stream_done_callback(c);
-        c.bus.write32(RESULT, c.g[V0][0] as u32);
-    }
-
+    /// Every shape of a request. Its handle in the monitor may change when the lock is taken; the
+    /// receiver has a random upper half.
     #[test]
     fn ssx_audio_system_crowd_stream_done_callback_boundary() {
-        fakes::boundary(old_crowd_done, new_crowd_done, 80, &|c, seed| {
-            let mut r = base_fixture(c, seed, 0x2a3aa0, 0x002a_3aa0);
-            put32(c, MONITOR + MONITOR_STREAM, r.next_u32());
-            cfg(c, CFG_STATE, [3u32, 0, 1, 2][seed as usize % 4]);
-            cfg(
-                c,
-                CFG_CODE,
-                [0u32, 1, 0xffff_ffff, 0x8000_0000][(seed / 4 % 4) as usize],
-            );
-            c.g[A0][0] = sx(THIS);
-            c.g[A1][0] = sx(MONITOR);
+        driver_fakes::check(Row {
+            entry: 0x002a_3aa0,
+            old: ssx3_ee::s08::f_002a3aa0__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 96,
+            unwind_seeds: 24,
+            fixture: |c, r, s, seed| {
+                let handle = driver_fakes::driver_stream(c, r, s, None, seed % REQUEST_SHAPES);
+                put32(c, OBJECT + MONITOR_STREAM, handle);
+                driver_fakes::change_under_lock(r, s, OBJECT + MONITOR_STREAM);
+                c.g[A0][0] = driver_fakes::rand64(r);
+                c.g[A1][0] = driver_fakes::pointer(r, OBJECT);
+            },
+            exits: &[
+                (&[LOCK, UNLOCK], Some(0)),
+                (&[LOCK, UNLOCK, CROWD_PLAY_TRICK], Some(1)),
+            ],
+            kept: &[],
+            watch: &[],
         });
     }
 }

@@ -1,6 +1,6 @@
 //! `BankMonitorInstance`, native: one playing sound of the bank monitor. Asks the sound driver
-//! whether it has ended, frees it, works out its volume from the distance to the listener, and
-//! sends pan, pitch and volume changes that are large enough to matter.
+//! whether it has ended, frees it, places it around the listener each frame, works out its volume
+//! from the distance, and sends pan, pitch and volume changes that are large enough to matter.
 //!
 //! An instance plays through one of three back ends, chosen by the word at `+0`: a sound-bank
 //! voice (1), a MIDI player (2) or a stream buffer (3). The first two are driven under the sound
@@ -11,17 +11,18 @@
 //!
 //! The setters are `void` in the game, but the value they leave in `v0` differs by exit and is
 //! kept: each returns it. Left out on purpose: the saved registers, the other scratch registers,
-//! and the stack record of the stream status query, which is a Rust value here.
+//! and the stack records of the stream status query and the 3D pan, which are Rust values here.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, with_stack};
 use crate::ps2f::FpuF32;
+use crate::ssxaudio::{ssx_audio_system_compute_3d_pan_value, Pan3D};
+use crate::streamsys::{locked_request_status, STATE_PLAYING, STATE_UNKNOWN};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::sndstrm::get_request_status_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,6 +51,14 @@ const STREAM_BUFFER_STOP: u32 = 0x002a_a408;
 const INSTANCE_IS_DONE: u32 = 0x002a_ba40;
 const INSTANCE_RESET: u32 = 0x002a_bb38;
 const CALC_FALLOFF_VOLUME: u32 = 0x002a_bc18;
+const GET_FALLOFF_VOLUME: u32 = 0x002a_bc80;
+const CALC_DOPPLER_PITCH: u32 = 0x002a_bca0;
+const INSTANCE_SET_PAN: u32 = 0x002a_bd90;
+const INSTANCE_SET_PITCH: u32 = 0x002a_be78;
+const INSTANCE_SET_VOLUME: u32 = 0x002a_bf60;
+const INSTANCE_UPDATE_RANGE: u32 = 0x002a_c7f0;
+/// Called through the listener's method table.
+const COMPUTE_3D_PAN: u32 = 0x0028_5930;
 
 // --- `BankMonitorInstance` fields. -------------------------------------------------------------
 
@@ -57,10 +66,27 @@ const CALC_FALLOFF_VOLUME: u32 = 0x002a_bc18;
 const INST_KIND: u32 = 0x0;
 /// The voice, MIDI or stream request handle.
 const INST_HANDLE: u32 = 0x4;
+/// Nonzero while the sound plays, not faded out for being out of range.
+const INST_PLAYING: u32 = 0x8;
 /// The `StreamBuffer` of a stream.
 const INST_STREAM: u32 = 0xc;
+/// Nonzero: the voice runs out; the instance is cleared once it is done.
+const INST_FADING: u32 = 0x54;
+/// The last distance to the listener (float), `DISTANCE_UNKNOWN` before the first.
+const INST_DISTANCE: u32 = 0x5c;
+/// The address of a further gain (float), or 0.
+const INST_GAIN_PTR: u32 = 0x60;
+const INST_VOLUME: u32 = 0x64;
+/// The address of the sound's position, or 0 for one that is not placed.
+const INST_POSITION: u32 = 0x68;
+/// The distance at which the sound is silent (float); 0 stands for `DEFAULT_RADIUS`.
+const INST_RADIUS: u32 = 0x88;
 /// Gain applied to volumes (float); a negative gain leaves them as they are.
 const INST_GAIN: u32 = 0x90;
+/// Nonzero: the distance does not change the volume.
+const INST_FIXED_VOLUME: u32 = 0x94;
+/// The volume, out of `VOLUME_MAX`, that counts as full.
+const INST_VOLUME_SCALE: u32 = 0x98;
 /// Nonzero: free the instance once its sound has ended.
 const INST_CLOSE_ON_END: u32 = 0x9c;
 /// The pitch, volume and pan last sent (the volume is negative before the first one).
@@ -68,14 +94,13 @@ const INST_LAST_PITCH: u32 = 0xb0;
 const INST_LAST_VOLUME: u32 = 0xb4;
 const INST_LAST_PAN: u32 = 0xb8;
 
+const KIND_FREE: u32 = 0;
 const KIND_VOICE: u32 = 1;
 const KIND_MIDI: u32 = 2;
 const KIND_STREAM: u32 = 3;
 
 /// `SNDMIDI_GetStatus`: the player has stopped.
 const MIDI_STATUS_STOPPED: u64 = 2;
-/// `SNDSTRM_GetRequestStatus`: the driver no longer knows the request.
-const REQUEST_STATE_UNKNOWN: u32 = 3;
 
 /// Changes up to these sizes are not sent.
 const PAN_STEP: u32 = 0x1ff;
@@ -89,6 +114,18 @@ const VOLUME_STOP: u64 = u64::MAX;
 
 /// A sound this near the listener has its full volume.
 const FULL_VOLUME_DISTANCE: FpuF32 = FpuF32(0x3f00_0000); // 0.5
+const DEFAULT_RADIUS: FpuF32 = FpuF32(0x41f0_0000); // 30.0
+const DISTANCE_UNKNOWN: FpuF32 = FpuF32(0xbf80_0000); // -1.0
+/// The pitch that leaves a sound as it is.
+const PITCH_ONE: FpuF32 = FpuF32(0x4580_0000); // 4096.0
+
+// --- `BankMonitor` fields. ---------------------------------------------------------------------
+
+/// The method table of the listener, with the 3D pan at `SLOT_COMPUTE_3D_PAN`.
+const MONITOR_LISTENER: u32 = 0x8d8;
+const SLOT_COMPUTE_3D_PAN: u32 = 0x30;
+const MONITOR_DOPPLER: u32 = 0x8e0;
+const MONITOR_3D: u32 = 0x8e4;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -98,6 +135,19 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, u64::from(v));
+}
+
+fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(rd32(c, a))
+}
+
+/// The quotient of the EE's signed 32-bit division, which has one for every pair of numbers.
+fn div_i32(n: i32, d: i32) -> i32 {
+    match d {
+        0 if n < 0 => 1,
+        0 => -1,
+        _ => n.wrapping_div(d),
+    }
 }
 
 /// Call a driver function on the instance's handle under the sound lock, with `rest` after the
@@ -156,9 +206,9 @@ pub fn bank_monitor_instance_is_done(c: &mut Cpu, this: u32) -> R<bool> {
         KIND_STREAM => {
             call_words(c, SND_LOCK, &[])?;
             let handle = rd32(c, this.wrapping_add(INST_HANDLE));
-            let request = get_request_status_value(c, handle)?;
+            let request = locked_request_status(c, handle)?;
             call_words(c, SND_UNLOCK, &[])?;
-            Ok((request.code as i32) < 0 || request.state == REQUEST_STATE_UNKNOWN)
+            Ok((request.code as i32) < 0 || request.state == STATE_UNKNOWN)
         }
         _ => Ok(true),
     })
@@ -319,6 +369,151 @@ pub fn bank_monitor_instance_set_volume(c: &mut Cpu, this: u32, volume: u64) -> 
     })
 }
 
+// --- The update of each frame. ------------------------------------------------------------------
+
+/// `void BankMonitorInstance_Update3D(BankMonitorInstance *self, BankMonitor *monitor, float dt)`
+/// (0x002ac868): sends a playing sound's pan, pitch and volume for this frame. One that fades out
+/// is only cleared once it is done. A free instance, and a stream that does not play yet, are left
+/// alone.
+///
+/// `this` and `monitor` are whole registers because the calls get them unchanged. Returns the
+/// `v0` that the game leaves.
+pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt: FpuF32) -> R<u64> {
+    let inst = this as u32;
+    with_stack(c, 0x90, |c| {
+        match rd32(c, inst.wrapping_add(INST_KIND)) {
+            KIND_FREE => return Ok(c.g[V0][0]),
+            KIND_STREAM => {
+                call_words(c, SND_LOCK, &[])?;
+                let handle = rd32(c, inst.wrapping_add(INST_HANDLE));
+                let request = locked_request_status(c, handle)?;
+                call_words(c, SND_UNLOCK, &[])?;
+                if request.code as i32 <= 0 && request.state != STATE_PLAYING {
+                    return Ok(2);
+                }
+            }
+            _ => {}
+        }
+        let is_placed = rd32(c, (monitor as u32).wrapping_add(MONITOR_3D)) != 0
+            && rd32(c, inst.wrapping_add(INST_POSITION)) != 0;
+        let volume = if is_placed {
+            place(c, this, monitor, dt)?
+        } else {
+            c.lw(inst.wrapping_add(INST_VOLUME))
+        };
+
+        let fading = c.lw(inst.wrapping_add(INST_FADING));
+        if fading != 0 {
+            c.g[V0][0] = fading;
+            if call_words(c, INSTANCE_IS_DONE, &[this])? != 0 {
+                wr32(c, inst.wrapping_add(INST_PLAYING), 0);
+                wr32(c, inst.wrapping_add(INST_HANDLE), u32::MAX);
+                wr32(c, inst.wrapping_add(INST_FADING), 0);
+            }
+            return Ok(u64::MAX);
+        }
+        let gain = c.lw(inst.wrapping_add(INST_GAIN_PTR));
+        let volume = if gain != 0 {
+            let scaled = FpuF32::from_i32(volume as i32) * rdf(c, gain as u32);
+            sx(scaled.to_i32() as u32)
+        } else {
+            volume
+        };
+        // `SetVolume` always answers; the game has the address in `v0` when it calls.
+        c.g[V0][0] = gain;
+        call_words(c, INSTANCE_SET_VOLUME, &[this, volume])
+    })
+}
+
+/// Sends the pan and pitch of a sound that has a position, stores its distance, and returns its
+/// volume, `0..=VOLUME_MAX`.
+fn place(c: &mut Cpu, this: u64, monitor: u64, dt: FpuF32) -> R<u64> {
+    let inst = this as u32;
+    let (distance, pan) = listen(c, inst, monitor as u32)?;
+    let is_in_range = rd32(c, inst.wrapping_add(INST_FIXED_VOLUME)) != 0 || {
+        c.f[12] = distance.0;
+        call_words(c, INSTANCE_UPDATE_RANGE, &[this, monitor])? != 0
+    };
+    let volume = if is_in_range {
+        let pitch = doppler(c, this, monitor as u32, distance, dt)?;
+        send_place(c, this, distance, pan, pitch)?
+    } else {
+        0
+    };
+    wr32(c, inst.wrapping_add(INST_DISTANCE), distance.0);
+    Ok((volume as i64).clamp(0, VOLUME_MAX) as u64)
+}
+
+/// The distance from the listener and the direction.
+///
+/// The game calls a virtual method. `SSXAudioSystem` is the only class that has one there: the two
+/// abstract tables hold `__pure_virtual`.
+fn listen(c: &mut Cpu, inst: u32, monitor: u32) -> R<(FpuF32, Pan3D)> {
+    let method = rd32(c, monitor.wrapping_add(MONITOR_LISTENER)).wrapping_add(SLOT_COMPUTE_3D_PAN);
+    let listener = monitor.wrapping_add(c.lh(method) as u32);
+    let target = rd32(c, method.wrapping_add(4));
+    if target != COMPUTE_3D_PAN {
+        return Err(halt(c, &format!("unknown listener method {target:#x}")));
+    }
+    let placement = ssx_audio_system_compute_3d_pan_value(c, listener, inst)?;
+    // Without a game module the game sends what its stack holds; 0, 0 is its pan when disabled.
+    let pan = placement.pan.unwrap_or_default();
+    Ok((placement.distance_squared.sqrt(), pan))
+}
+
+/// The pitch factor for the change of distance since the last frame; 1 for the first frame or with
+/// the effect off.
+fn doppler(c: &mut Cpu, this: u64, monitor: u32, distance: FpuF32, dt: FpuF32) -> R<FpuF32> {
+    let last = rdf(c, (this as u32).wrapping_add(INST_DISTANCE));
+    if last.eq_s(DISTANCE_UNKNOWN) {
+        return Ok(FpuF32::ONE);
+    }
+    if rd32(c, monitor.wrapping_add(MONITOR_DOPPLER)) == 0 {
+        return Ok(FpuF32::ONE);
+    }
+    c.f[12] = (last - distance).0;
+    c.f[13] = dt.0;
+    call_words(c, CALC_DOPPLER_PITCH, &[this])?;
+    Ok(FpuF32(c.f[0]))
+}
+
+/// Sends the pan and pitch of a sound in range. Returns the volume at its distance.
+fn send_place(c: &mut Cpu, this: u64, distance: FpuF32, pan: Pan3D, pitch: FpuF32) -> R<u64> {
+    let inst = this as u32;
+    let azimuth = u64::from(pan.azimuth);
+    let elevation = i64::from(pan.elevation) as u64;
+    call_words(c, INSTANCE_SET_PAN, &[this, azimuth, elevation])?;
+    let pitch = sx((pitch * PITCH_ONE).to_i32() as u32);
+    call_words(c, INSTANCE_SET_PITCH, &[this, pitch])?;
+
+    let volume = c.lw(inst.wrapping_add(INST_VOLUME));
+    if rd32(c, inst.wrapping_add(INST_FIXED_VOLUME)) != 0 {
+        return Ok(volume);
+    }
+    let radius = rdf(c, inst.wrapping_add(INST_RADIUS));
+    let radius = if radius.eq_s(FpuF32::ZERO) {
+        DEFAULT_RADIUS
+    } else {
+        radius
+    };
+    c.f[12] = distance.0;
+    c.f[13] = radius.0;
+    let volume = call_words(c, GET_FALLOFF_VOLUME, &[this, volume])?;
+    let scale = rd32(c, inst.wrapping_add(INST_VOLUME_SCALE)) as i32;
+    if i64::from(scale) == VOLUME_MAX {
+        return Ok(volume);
+    }
+    let scaled = (volume as i32).wrapping_mul(VOLUME_MAX as i32);
+    Ok(sx(div_i32(scaled, scale) as u32))
+}
+
+/// Stops the game with a message where the port does not know what the game would do.
+fn halt(c: &mut Cpu, what: &str) -> Unwound {
+    let pc = c.pc;
+    c.fatal(pc, what);
+    Unwound
+}
+
 // --- Register adapters. ------------------------------------------------------------------------
 
 /// Leaves the result in `v0` and returns to `ra`; an unwound call leaves the machine as it is.
@@ -372,6 +567,12 @@ fn a_set_volume(c: &mut Cpu) {
     finish(c, ra, r);
 }
 
+fn a_update_3d(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bank_monitor_instance_update_3d(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
+    finish(c, ra, r);
+}
+
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_ba40, a_is_done, "BankMonitorInstance_IsDone"),
@@ -389,6 +590,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_bd90, a_set_pan, "BankMonitorInstance_SetPan"),
     (0x002a_be78, a_set_pitch, "BankMonitorInstance_SetPitch"),
     (0x002a_bf60, a_set_volume, "BankMonitorInstance_SetVolume"),
+    (0x002a_c868, a_update_3d, "BankMonitorInstance_Update3D"),
 ];
 
 #[cfg(test)]
@@ -1489,5 +1691,260 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+/// `BankMonitorInstance_Update3D`, on the harness for functions that get their records by value.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod update_3d_tests {
+    use super::*;
+    use crate::difftest::{fill, Rng, GAME_GP};
+    use crate::driver_fakes::{
+        self, pick, rand64, Returns, Row, Script, LOCK, OBJECT, OTHER, UNLOCK,
+    };
+
+    const POSITION: u32 = OBJECT + 0x200;
+    const GAIN: u32 = OBJECT + 0x210;
+    const MONITOR: u32 = OTHER;
+    const VTABLE: u32 = OTHER + 0x1000;
+    const APP: u32 = OTHER + 0x1100;
+    const MODULE: u32 = OTHER + 0x1200;
+    const PLAYERS: u32 = OTHER + 0x1300;
+    const PLAYER: u32 = OTHER + 0x1400;
+    /// The listener's flag for 3D pan, from the object the method gets.
+    const PAN_ENABLED: u32 = 0x62b0;
+    /// The azimuth and elevation in the stack record that the game lends the listener.
+    const STACK_PAN: u32 = crate::difftest::SP - 0x90 + 0x18;
+
+    fn f32_in(r: &mut Rng, of: &[f32]) -> u32 {
+        let random = r.f32(200.0);
+        let n = r.next_u32() as usize % (of.len() + 2);
+        of.get(n).map_or(random, |v| v.to_bits())
+    }
+
+    /// The listener, whose answer `ssxaudio` tests: here it only has to differ by seed, with
+    /// distances from 0 up.
+    fn listener(c: &mut Cpu, r: &mut Rng, s: &mut Script) {
+        fill(c, r, APP, 0xc0);
+        fill(c, r, PLAYER, 0x40);
+        c.bus.write32(APP + 0x84, MODULE);
+        c.bus.write32(MODULE + 0x84, PLAYERS);
+        for (n, row) in (0..).zip([
+            [1.0f32, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0; 3],
+        ]) {
+            for (lane, v) in (0..).zip(row) {
+                c.bus
+                    .write32(PLAYER + 0x40 + 0x10 * n + 4 * lane, v.to_bits());
+            }
+        }
+        for player in 0..4 {
+            c.bus.write32(PLAYERS + 4 + 4 * player, PLAYER);
+        }
+        for off in (0x4630..=0x4658).step_by(4) {
+            let v = r.f32(4.0);
+            c.bus.write32(GAME_GP - off, v);
+        }
+        for lane in 0..3 {
+            let v = f32_in(r, &[0.0, 1.0, -30.0]);
+            c.bus.write32(POSITION + 4 * lane, v);
+        }
+        s.always(driver_fakes::GET_APP, sx(APP));
+        s.always(driver_fakes::GET_GAME_MODULE, sx(MODULE));
+        s.float(driver_fakes::MATH_ATAN, f32_in(r, &[0.0]));
+    }
+
+    fn update_3d_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        fill(c, r, OBJECT, 0x40);
+        let kind = [1, 3, 2, 3, 1, 3, 1, 4][seed as usize % 8];
+        let kind = if seed % 41 == 40 { 0 } else { kind };
+        c.bus.write32(OBJECT + INST_KIND, kind);
+        let handle =
+            driver_fakes::driver_stream(c, r, s, None, seed / 8 % driver_fakes::REQUEST_SHAPES);
+        c.bus.write32(OBJECT + INST_HANDLE, handle);
+        listener(c, r, s);
+
+        let flag = |r: &mut Rng, one_in: u32| u32::from(r.next_u32() % one_in == 0);
+        let is_placed = flag(r, 6) == 0;
+        c.bus
+            .write32(OBJECT + INST_POSITION, if is_placed { POSITION } else { 0 });
+        let three_d = 1 - flag(r, 6);
+        c.bus
+            .write32(MONITOR + MONITOR_3D, three_d << (r.next_u32() % 32));
+        let on = flag(r, 2);
+        c.bus
+            .write32(MONITOR + MONITOR_DOPPLER, on << (r.next_u32() % 32));
+        c.bus.write32(MONITOR + MONITOR_LISTENER, VTABLE);
+        let offset = pick(r, &[0, 4, 0xffc0]);
+        c.bus.write16(VTABLE + SLOT_COMPUTE_3D_PAN, offset);
+        c.bus
+            .write32(VTABLE + SLOT_COMPUTE_3D_PAN + 4, COMPUTE_3D_PAN);
+        let this = MONITOR.wrapping_add_signed(i32::from(offset as u16 as i16));
+        let pan_enabled = 1 - flag(r, 4);
+        c.bus.write32(this + PAN_ENABLED, pan_enabled);
+
+        let random = r.next_u32();
+        let volume = pick(
+            r,
+            &[
+                0,
+                1,
+                0x7f,
+                0x80,
+                u32::MAX,
+                random,
+                random % 0x80,
+                random % 0x80,
+            ],
+        );
+        c.bus.write32(OBJECT + INST_VOLUME, volume);
+        let last = f32_in(r, &[-1.0, 0.0, -2.0]);
+        c.bus.write32(OBJECT + INST_DISTANCE, last);
+        let radius = f32_in(r, &[0.0, -0.0, 30.0]);
+        c.bus.write32(OBJECT + INST_RADIUS, radius);
+        let fixed = flag(r, 4);
+        c.bus.write32(OBJECT + INST_FIXED_VOLUME, fixed);
+        let scale = pick(r, &[0x7f, 0x7f, 0, 1, u32::MAX, 0x40, random]);
+        c.bus.write32(OBJECT + INST_VOLUME_SCALE, scale);
+        c.bus.write32(OBJECT + 0x84, r.next_u32() % 4);
+        c.bus.write32(OBJECT + 0xa0, flag(r, 4));
+        let has_gain = flag(r, 2);
+        c.bus.write32(OBJECT + INST_GAIN_PTR, has_gain * GAIN);
+        let gain = f32_in(r, &[0.0, 1.0, 0.5, -1.0, 1.0e30]);
+        c.bus.write32(GAIN, gain);
+        let fading = flag(r, 3) * random;
+        c.bus.write32(OBJECT + INST_FADING, fading);
+
+        let whole = rand64(r);
+        let falloff = pick(
+            r,
+            &[
+                0,
+                1,
+                0x7f,
+                0x80,
+                u64::MAX,
+                1 << 32,
+                0x0200_0000,
+                whole,
+                0x40,
+                0x23,
+            ],
+        );
+        s.answers(GET_FALLOFF_VOLUME, &[falloff]);
+        let range = pick(r, &[0, 0, 1, 1, 1, 1 << 32, whole]);
+        s.answers(INSTANCE_UPDATE_RANGE, &[range]);
+        let done = pick(r, &[0, 1, 1 << 32, whole]);
+        // Otherwise what the harness answers, which may be to leave `v0` alone.
+        if seed % 4 != 0 {
+            s.answers(INSTANCE_IS_DONE, &[done]);
+        }
+        s.float(CALC_DOPPLER_PITCH, f32_in(r, &[0.0, 1.0, 1.5, 1.0e30]));
+
+        if r.next_u32() % 4 == 0 {
+            // No game module: the listener writes no pan, and the game sends what the record holds.
+            c.bus.write32(APP + 0x84, 0);
+            c.bus.write32(STACK_PAN, 0);
+        } else if r.next_u32() % 2 == 0 {
+            let at = pick(
+                r,
+                &[
+                    OBJECT + INST_HANDLE,
+                    OBJECT + INST_VOLUME,
+                    OBJECT + INST_DISTANCE,
+                    OBJECT + INST_RADIUS,
+                    OBJECT + INST_FIXED_VOLUME,
+                    OBJECT + INST_VOLUME_SCALE,
+                    OBJECT + INST_FADING,
+                    MONITOR + MONITOR_DOPPLER,
+                    MONITOR + MONITOR_3D,
+                    GAIN,
+                ],
+            );
+            s.store_at(r.next_u32() % 12, at, pick(r, &[0, 1, 0x7f, random]));
+        }
+        c.g[A0][0] = driver_fakes::pointer(r, OBJECT);
+        c.g[A1][0] = driver_fakes::pointer(r, MONITOR);
+        c.f[12] = f32_in(r, &[0.0, 0.016]);
+    }
+
+    #[test]
+    fn update_3d_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x002a_c868,
+            old: ssx3_ee::s08::f_002ac868__generated,
+            table: TYPED,
+            returns: Returns::LastCall,
+            seeds: 2400,
+            unwind_seeds: 160,
+            fixture: update_3d_fixture,
+            exits: &[
+                // Free; a stream that does not play.
+                (&[], None),
+                (&[LOCK, UNLOCK], Some(2)),
+                // Not placed: the volume alone, or the end of a fade.
+                (&[INSTANCE_SET_VOLUME], None),
+                (&[LOCK, UNLOCK, INSTANCE_SET_VOLUME], None),
+                (&[INSTANCE_IS_DONE], Some(u64::MAX)),
+                // Out of range.
+                (&[INSTANCE_UPDATE_RANGE, INSTANCE_SET_VOLUME], None),
+                // In range, with and without the doppler effect.
+                (
+                    &[
+                        INSTANCE_UPDATE_RANGE,
+                        INSTANCE_SET_PAN,
+                        INSTANCE_SET_PITCH,
+                        GET_FALLOFF_VOLUME,
+                        INSTANCE_SET_VOLUME,
+                    ],
+                    None,
+                ),
+                (
+                    &[
+                        INSTANCE_UPDATE_RANGE,
+                        CALC_DOPPLER_PITCH,
+                        INSTANCE_SET_PAN,
+                        INSTANCE_SET_PITCH,
+                        GET_FALLOFF_VOLUME,
+                        INSTANCE_SET_VOLUME,
+                    ],
+                    None,
+                ),
+                // A fixed volume.
+                (
+                    &[INSTANCE_SET_PAN, INSTANCE_SET_PITCH, INSTANCE_SET_VOLUME],
+                    None,
+                ),
+                (
+                    &[
+                        CALC_DOPPLER_PITCH,
+                        INSTANCE_SET_PAN,
+                        INSTANCE_SET_PITCH,
+                        INSTANCE_IS_DONE,
+                    ],
+                    Some(u64::MAX),
+                ),
+            ],
+            kept: &[],
+            watch: &[],
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown listener method 0x41d1a8")]
+    fn update_3d_halts_on_another_listener() {
+        driver_fakes::run_typed(0x002a_c868, a_update_3d, |c, r, s| {
+            listener(c, r, s);
+            c.bus.write32(OBJECT + INST_KIND, KIND_VOICE);
+            c.bus.write32(OBJECT + INST_POSITION, POSITION);
+            c.bus.write32(MONITOR + MONITOR_3D, 1);
+            c.bus.write32(MONITOR + MONITOR_LISTENER, VTABLE);
+            c.bus.write32(VTABLE + SLOT_COMPUTE_3D_PAN + 4, 0x0041_d1a8);
+            c.g[A0][0] = sx(OBJECT);
+            c.g[A1][0] = sx(MONITOR);
+        });
     }
 }

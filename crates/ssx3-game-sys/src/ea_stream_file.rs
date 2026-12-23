@@ -1,7 +1,7 @@
-//! The EA library's small file and stream helpers: finding an async file request by its handle and
-//! asking whether it has finished, checking a stream handle, the stream ring's range test, the
-//! callback of an opened stream, telling archive headers apart, the platform read and the tick
-//! counter.
+//! The EA library's small file and stream helpers: finding an async file request by its handle,
+//! asking whether it has finished and collecting what it read, checking a stream handle, the
+//! stream ring's range test, the callback of an opened stream, telling archive headers apart, the
+//! platform read and the tick counter.
 //!
 //! The async request pool, the stream blocks, the pending host read and the tick counter stay in
 //! guest memory at their game addresses, because the rest of the file layer reads them there.
@@ -25,6 +25,7 @@ type R<T> = Result<T, Unwound>;
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003d_ef70, a_from_handle, "AsyncFile_FromHandle"),
     (0x003d_f980, a_is_done, "AsyncFile_IsDone"),
+    (0x003d_f9d8, a_get_result, "AsyncFile_GetResult"),
     (0x003d_fbd0, a_validate, "StreamFile_Validate"),
     (0x003d_fc08, a_ring_in_range, "StreamFile_RingInRange"),
     (0x003e_00d8, a_on_open, "StreamFile_OnOpen"),
@@ -39,10 +40,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 const ASYNC_MUTEX: u32 = 0x0051_9c08;
 const ASYNC_COUNT: u32 = 0x0051_9bf0;
 const ASYNC_SLOTS: u32 = 0x0045_0c34;
-/// A request slot: its handle comes first; `ASYNC_OP` is the operation still running, 0 when the
-/// request has finished.
+/// A request slot: its handle comes first, then the bytes read so far, whether somebody waits for
+/// the request, whether it was cancelled, the operation still running (0 when the request has
+/// finished) and where the next read would go.
 const ASYNC_SLOT_SIZE: u32 = 0x30;
+const ASYNC_BYTES: u32 = 0x8;
+const ASYNC_WAITED: u32 = 0xc;
+const ASYNC_CANCELLED: u32 = 0x10;
 const ASYNC_OP: u32 = 0x1c;
+const ASYNC_CURSOR: u32 = 0x2c;
 /// A handle is a serial number in the upper bits and the slot index in the low byte; the first
 /// serial is `0x100`.
 const ASYNC_FIRST_HANDLE: i64 = 0x100;
@@ -79,6 +85,8 @@ const TIMER_TICKS: u32 = 0x0045_0dcc;
 const EA_MUTEX_LOCK: u32 = 0x003e_5700;
 const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 const ASYNC_FILE_FROM_HANDLE: u32 = 0x003d_ef70;
+const ASYNC_FILE_FREE: u32 = 0x003d_efc0;
+const EA_FILE_WAIT_REQUEST: u32 = 0x003d_d1d8;
 const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
 const STREAM_FILE_ISSUE_READ: u32 = 0x003e_03d0;
 const EA_FILE_CD_READ: u32 = 0x003e_4648;
@@ -153,6 +161,131 @@ pub fn async_file_is_done(c: &mut Cpu, handle: u64) -> R<i32> {
 fn a_is_done(c: &mut Cpu) {
     let handle = arg64(c, 0);
     finish(c, |c| async_file_is_done(c, handle).map(|v| sx(v as u32)));
+}
+
+/// What a finished request read: the start of the data and its size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AsyncFileRead {
+    pub data: u32,
+    pub bytes: u32,
+}
+
+/// The answer of `AsyncFile_GetResult`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AsyncFileResult {
+    /// 1 for a finished request; -1 for a cancelled or an unknown one.
+    pub code: i32,
+    /// Both words 0 for a request cancelled during the wait. `None` when the handle was unknown or
+    /// already cancelled: the game then leaves its caller's words alone.
+    pub read: Option<AsyncFileRead>,
+}
+
+/// Where the two words of a result go.
+enum ReadOutput<'a> {
+    Owned(&'a mut Option<AsyncFileRead>),
+    /// The caller's two pointers, each tested as a whole register; a null one is skipped.
+    Guest {
+        data: u64,
+        bytes: u64,
+    },
+}
+
+impl ReadOutput<'_> {
+    /// Store both words. Each is worked out just before its own store, because a guest pointer can
+    /// point into the request.
+    fn write(
+        &mut self,
+        c: &mut Cpu,
+        data: impl FnOnce(&mut Cpu) -> u32,
+        bytes: impl FnOnce(&mut Cpu) -> u32,
+    ) {
+        match self {
+            Self::Owned(read) => {
+                **read = Some(AsyncFileRead {
+                    data: data(c),
+                    bytes: bytes(c),
+                })
+            }
+            Self::Guest {
+                data: data_out,
+                bytes: bytes_out,
+            } => {
+                if *data_out != 0 {
+                    let v = data(c);
+                    wr32(c, *data_out as u32, v);
+                }
+                if *bytes_out != 0 {
+                    let v = bytes(c);
+                    wr32(c, *bytes_out as u32, v);
+                }
+            }
+        }
+    }
+}
+
+/// `int AsyncFile_GetResult(int handle, void **data, int *bytes)` (0x3df9d8): wait for a request
+/// to finish, say where its data starts and how long it is, and give the request back to the
+/// pool. 1 on success, -1 when the handle is unknown or the request was cancelled. A request that
+/// was cancelled before the call is left to whoever cancelled it.
+pub fn async_file_get_result(c: &mut Cpu, handle: u64, data: u64, bytes: u64) -> R<i32> {
+    get_result(c, handle, &mut ReadOutput::Guest { data, bytes })
+}
+
+/// [`async_file_get_result`] for typed callers: the two words come back by value.
+pub fn async_file_get_result_value(c: &mut Cpu, handle: u64) -> R<AsyncFileResult> {
+    let mut read = None;
+    let code = get_result(c, handle, &mut ReadOutput::Owned(&mut read))?;
+    Ok(AsyncFileResult { code, read })
+}
+
+fn get_result(c: &mut Cpu, handle: u64, out: &mut ReadOutput<'_>) -> R<i32> {
+    with_stack(c, 0x60, |c| {
+        gcall(c, EA_MUTEX_LOCK, [ASYNC_MUTEX])?;
+        // The whole answer is tested and handed on, as the game does.
+        let found = call_words(c, ASYNC_FILE_FROM_HANDLE, &[handle])?;
+        let request = found as u32;
+        let mut cancelled = false;
+        if found != 0 {
+            cancelled = rd32(c, request.wrapping_add(ASYNC_CANCELLED)) != 0;
+            if !cancelled {
+                wr32(c, request.wrapping_add(ASYNC_WAITED), 1);
+            }
+        }
+        gcall(c, EA_MUTEX_UNLOCK, [ASYNC_MUTEX])?;
+        if found == 0 || cancelled {
+            return Ok(-1);
+        }
+        loop {
+            let op = rd32(c, request.wrapping_add(ASYNC_OP));
+            if op == 0 {
+                break;
+            }
+            gcall(c, EA_FILE_WAIT_REQUEST, [op])?;
+        }
+        let code = if rd32(c, request.wrapping_add(ASYNC_CANCELLED)) != 0 {
+            out.write(c, |_| 0, |_| 0);
+            -1
+        } else {
+            out.write(
+                c,
+                |c| {
+                    let end = rd32(c, request.wrapping_add(ASYNC_CURSOR));
+                    end.wrapping_sub(rd32(c, request.wrapping_add(ASYNC_BYTES)))
+                },
+                |c| rd32(c, request.wrapping_add(ASYNC_BYTES)),
+            );
+            1
+        };
+        call_words(c, ASYNC_FILE_FREE, &[found])?;
+        Ok(code)
+    })
+}
+
+fn a_get_result(c: &mut Cpu) {
+    let (handle, data, bytes) = (arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    finish(c, |c| {
+        async_file_get_result(c, handle, data, bytes).map(|v| sx(v as u32))
+    });
 }
 
 // --- Stream files. -----------------------------------------------------------------------------
@@ -500,6 +633,20 @@ mod tests {
             &[(A0, true), (A1, true), (A2, true), (A3, true), (T0, true)],
             0
         ),
+        (
+            fake_wait_request,
+            f_003dd1d8__generated,
+            OVERRIDE_003DD1D8,
+            &[(A0, true)],
+            0
+        ),
+        (
+            fake_async_free,
+            f_003defc0__generated,
+            OVERRIDE_003DEFC0,
+            &[(A0, true)],
+            0
+        ),
     );
 
     // --- Harness. ------------------------------------------------------------------------------
@@ -757,6 +904,105 @@ mod tests {
         calls(0x003d_f980, old, typed, 400, &is_done_fix);
         reaches(0x003d_f980, 400, &is_done_fix, &is_done_decisions);
         unwinds(0x003d_f980, old, typed, 50, &is_done_fix, 3);
+    }
+
+    /// Calls: 0 lock, 1 lookup, 2 unlock, then none to two waits, then the free. Digits: the
+    /// waits (none, none with the request cancelled at the unlock, one, two; the last wait clears
+    /// the operation), the lookup's answer (none, a record, one under a stray upper word, an
+    /// upper word alone, one with the sign bit), whether the request was already cancelled, the
+    /// data pointer (set, null, set under a stray upper word, on the record's own byte count) and
+    /// the size pointer (set, null, an upper word alone, on the record's cursor).
+    fn get_result_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let mut k = seed;
+        for i in 0..0x30 / 4 {
+            let v = nz(r);
+            put32(c, RECORD + 4 * i, v);
+        }
+        let waits = digit(&mut k, 4) as u32;
+        let up = (nz(r) as u64) << 32;
+        let answer = match digit(&mut k, 5) {
+            0 => 0,
+            1 => RECORD as u64,
+            2 => up | RECORD as u64,
+            3 => up,
+            _ => sx(RECORD | 0x8000_0000),
+        };
+        c.bus.write64(ANSWERS + 8, answer);
+        let request = answer as u32;
+        let cancelled = digit(&mut k, 3) == 2;
+        put32(c, request + 0x10, if cancelled { nz(r) } else { 0 });
+        put32(c, request + 0x1c, if waits < 2 { 0 } else { nz(r) });
+        let (at, field, v) = match waits {
+            0 => (u32::MAX, 0, 0),
+            1 => (2, 0x10, nz(r)),
+            _ => (waits + 1, 0x1c, 0),
+        };
+        put32(c, MUT_AT, at);
+        put32(c, MUT_ADDR, request + field);
+        put32(c, MUT_VAL, v);
+        for out in [OUT_A, OUT_B] {
+            let v = nz(r);
+            put32(c, out, v);
+        }
+        let handle = r.next_u32();
+        c.g[A0][0] = wide(r, handle);
+        c.g[A1][0] = [OUT_A as u64, 0, up | OUT_A as u64, request as u64 + 8][digit(&mut k, 4)];
+        c.g[A2][0] = [OUT_B as u64, 0, up, request as u64 + 0x2c][digit(&mut k, 4)];
+    }
+
+    const GET_RESULT_SEEDS: u32 = 4 * 5 * 3 * 4 * 4;
+
+    fn get_result_decisions(c: &mut Cpu) -> Vec<Option<bool>> {
+        let answer = c.bus.read64(ANSWERS + 8);
+        let request = answer as u32;
+        let found = answer != 0;
+        let live = found && c.bus.read32(request + 0x10) == 0;
+        let waits = c.bus.read32(request + 0x1c) != 0;
+        let cancelled = c.bus.read32(MUT_AT) == 2;
+        vec![
+            Some(found),
+            found.then_some(live),
+            live.then_some(waits),
+            live.then_some(cancelled),
+            live.then_some(c.g[A1][0] == 0),
+            live.then_some(c.g[A2][0] == 0),
+            (live && !cancelled).then_some(c.g[A1][0] as u32 == request + 8),
+        ]
+    }
+
+    #[test]
+    fn async_file_get_result_boundary() {
+        let old: fn(&mut Cpu) = |c| observed(c, ssx3_ee::s14::f_003df9d8__generated);
+        let typed: fn(&mut Cpu) = |c| observed(c, a_get_result);
+        calls(0x003d_f9d8, old, typed, GET_RESULT_SEEDS, &get_result_fix);
+        reaches(
+            0x003d_f9d8,
+            GET_RESULT_SEEDS,
+            &get_result_fix,
+            &get_result_decisions,
+        );
+        unwinds(0x003d_f9d8, old, typed, 120, &get_result_fix, 6);
+    }
+
+    /// The value form against the pointer form, whose two words start out nonzero: the same
+    /// calls, code and words, and `None` exactly where the pointer form leaves both alone.
+    #[test]
+    fn async_file_get_result_value_matches_pointer() {
+        fn pointer(c: &mut Cpu) {
+            let handle = arg64(c, 0);
+            let code = async_file_get_result(c, handle, OUT_A as u64, OUT_B as u64).unwrap();
+            put32(c, RESULT, code as u32);
+        }
+        fn owned(c: &mut Cpu) {
+            let handle = arg64(c, 0);
+            let result = async_file_get_result_value(c, handle).unwrap();
+            if let Some(read) = result.read {
+                put32(c, OUT_A, read.data);
+                put32(c, OUT_B, read.bytes);
+            }
+            put32(c, RESULT, result.code as u32);
+        }
+        calls(0x003d_f9d8, pointer, owned, 4 * 5 * 3, &get_result_fix);
     }
 
     // --- Stream files. -------------------------------------------------------------------------

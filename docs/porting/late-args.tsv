@@ -63,6 +63,9 @@ target	name	lane	status	sites	evidence
 002a8140	MIDIBanks_ctor	t0	OPEN	002a6a08	Live at indirect call 002adec8 in SoundManagerRef_ctor. 3 unresolved PCs.
 002aad78	StreamArray_Queue	t1,t2,t3	OPEN	00285554	Live at indirect call 003b58b0 in SND_Lock. 5 unresolved PCs.
 002ab1a0	SpeechSystem_ClearPrebufferCallback	t0	OPEN	002b1250	Live at indirect call 003b58b0 in SND_Lock. 2 unresolved PCs.
+002abd90	BankMonitorInstance_SetPan	a3	HARMLESS	002ac97c	Live only at the lock hook in SND_Lock 003b58a0, closed as not read (sound-final-args.tsv).
+002ac7f0	BankMonitorInstance_UpdateRange	a2	HARMLESS	002ac924	Live only at the lock hook in SND_Lock 003b58a0, closed as not read (sound-final-args.tsv).
+002ac7f0	BankMonitorInstance_UpdateRange	a3	HARMLESS	002ac924	Play 002ac220 overwrites it with an ldl/ldr pair (002ac2a4, 002ac550) before any use.
 002ad550	BankMonitor_FindInstance	t0	OPEN	002951b8,002a520c,002a5634,002a5c4c	Live at indirect call 003b58b0 in SND_Lock. 2 unresolved PCs.
 002ad550	BankMonitor_FindInstance	t1,t3	OPEN	002a520c,002a5634,002a5c4c	Live at indirect call 003b58b0 in SND_Lock. 2 unresolved PCs.
 002ad5f0	BankMonitor_StopHandle	t0	OPEN	00295e98	Live at indirect call 003b58b0 in SND_Lock. 4 unresolved PCs.
@@ -203,6 +206,7 @@ target	name	lane	status	sites	evidence
 003b3308	SHP_DXTAlphaIsOpaque	t0	HARMLESS	003b3410	No read before return 003b335c,003b3364,003b33a4.
 003b58d8	SND_Unlock	t0	OPEN	003b5a04,003b5b04	Live at indirect call 003b58fc in SND_Unlock.
 003b78d8	SNDSTRM_Queue	t1	OPEN	002ae958	Live at indirect call 003b58b0 in SND_Lock. 5 unresolved PCs.
+003b78d8	SNDSTRM_Queue	t2	HARMLESS	002aa378,002aa3e8	No read before a write.
 003b78f8	SNDSTRM_Stop	t1	OPEN	002ae8d4	Live at indirect call 003b58b0 in SND_Lock. 8 unresolved PCs.
 003b7e10	SNDSTRM_QueueFileOffset	t1	OPEN	002ae93c	Live at indirect call 003b58b0 in SND_Lock. 5 unresolved PCs.
 003b89e0	SND_Stop	t2,t3	OPEN	003ba41c	Live at indirect call 003c8528 in SND_EeVoiceStop.

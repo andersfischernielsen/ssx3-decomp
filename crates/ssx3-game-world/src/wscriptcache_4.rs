@@ -20,9 +20,9 @@
 //! implemented and boundary-tested here for the record):
 //!
 //! - `tWScriptCache_PollLoad` (0x003acad0): its `0x40`-byte frame holds two 32-bit out-words at
-//!   `frame+0` (released data pointer) and `frame+4` (pack size). Legacy `AsyncFile_GetResult`
-//!   (0x003df9d8, whose installed native owner in `ssx3-game-fe` still has a pointer-only out
-//!   interface) writes both through the caller's pointers; the body reads them back (`null` /
+//!   `frame+0` (released data pointer) and `frame+4` (pack size). `AsyncFile_GetResult`
+//!   (0x003df9d8, `ssx3_game_sys::ea_stream_file`, which can also return the two words by
+//!   value) writes both through the caller's pointers; the body reads them back (`null` /
 //!   `<= 0` tests, allocation sizes, copy sizes) and passes `frame+0` on to legacy
 //!   `EAC_GetUnpackedSize` (0x003b4818), `EAC_Unpack` (0x003b47f8), `EA_MemCopy` (0x003e6574)
 //!   and `MEM_free` (0x002523a8). Exact frontier: the two-word out-pair `frame+0..frame+7` /

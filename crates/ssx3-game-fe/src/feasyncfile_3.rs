@@ -168,7 +168,6 @@ const FILESYS_CLOSE: u32 = 0x003d_d5a0;
 const FILESYS_READ: u32 = 0x003d_d648;
 const FILESYS_SIZE: u32 = 0x003d_d7e0;
 const FILESYS_CANCEL: u32 = 0x003d_d148;
-const FILESYS_WAIT: u32 = 0x003d_d1d8;
 const FILESYS_CALLBACK: u32 = 0x003d_cf70;
 const ASYNC_POOL_PUSH: u32 = 0x003d_ee70;
 const ASYNC_POOL_POP: u32 = 0x003d_eed8;
@@ -588,57 +587,6 @@ pub fn async_file_set_callback(c: &mut Cpu, id: u64, callback: u64) -> Flow {
     Ok(())
 }
 
-/// `AsyncFile_GetResult(id, size_out, done_out)`: wait for the request, report and free it.
-/// 1 on success; -1 when it is unknown, cancelled or failed.
-pub fn async_file_get_result(
-    c: &mut Cpu,
-    id: u64,
-    size_out: u64,
-    done_out: u64,
-) -> Result<u64, Unwound> {
-    call(c, MUTEX_LOCK, &[sx(FILE_MUTEX)])?;
-    let mut cancelled = 0;
-    let request = call(c, ASYNC_LOCATE, &[id])?;
-    if request != 0 {
-        cancelled = rd(c, request, req::CANCELLED);
-        if cancelled == 0 {
-            wr(c, request, req::WAITED, 1);
-        }
-    }
-    call(c, MUTEX_UNLOCK, &[sx(FILE_MUTEX)])?;
-    if request == 0 || cancelled != 0 {
-        return Ok(u64::MAX);
-    }
-    while rd(c, request, req::OP) != 0 {
-        let op = rd(c, request, req::OP);
-        call(c, FILESYS_WAIT, &[op])?;
-    }
-    if rd(c, request, req::CANCELLED) != 0 {
-        if size_out != 0 {
-            c.sw(size_out as u32, 0);
-        }
-        if done_out != 0 {
-            c.sw(done_out as u32, 0);
-        }
-        call(c, ASYNC_FREE, &[request])?;
-        return Ok(u64::MAX);
-    }
-    if size_out != 0 {
-        let cursor = rd(c, request, req::CURSOR);
-        let done = rd(c, request, req::DONE);
-        c.sw(
-            size_out as u32,
-            sx((cursor as u32).wrapping_sub(done as u32)),
-        );
-    }
-    if done_out != 0 {
-        let done = rd(c, request, req::DONE);
-        c.sw(done_out as u32, done);
-    }
-    call(c, ASYNC_FREE, &[request])?;
-    Ok(1)
-}
-
 /// `AsyncFile_Cancel(id)`: mark the request cancelled; 1 when it was (or will be) released,
 /// -1 when it is unknown or already cancelled.
 pub fn async_file_cancel(c: &mut Cpu, id: u64) -> Result<u64, Unwound> {
@@ -721,13 +669,6 @@ flow_adapter!(
     async_file_set_callback,
     id = 0,
     callback = 1
-);
-value_adapter!(
-    async_file_get_result_a,
-    async_file_get_result,
-    id = 0,
-    size_out = 1,
-    done_out = 2
 );
 value_adapter!(async_file_cancel_a, async_file_cancel, id = 0);
 
@@ -3040,7 +2981,6 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         async_file_set_callback_a,
         "AsyncFile_SetCallback",
     ),
-    (0x003d_f9d8, async_file_get_result_a, "AsyncFile_GetResult"),
     (0x003d_faf0, async_file_cancel_a, "AsyncFile_Cancel"),
     (
         0x001bbe00,
@@ -3301,7 +3241,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         async_file_set_callback_a,
         "AsyncFile_SetCallback",
     ),
-    (0x003d_f9d8, async_file_get_result_a, "AsyncFile_GetResult"),
     (0x003d_faf0, async_file_cancel_a, "AsyncFile_Cancel"),
 ];
 
@@ -4484,7 +4423,6 @@ mod tests {
             0x003d_f748 => [0, ITEM as u64, ITEM as u64, 7, 0x1_0000_0000, 1].to_vec(),
             0x003d_f808 => [0, ITEM as u64, ITEM as u64, 7, 0x1_0000_0000, 1].to_vec(),
             0x003d_f8e8 => [ITEM as u64, 0, ITEM as u64, ITEM as u64].to_vec(),
-            0x003d_f9d8 => [ITEM as u64, ITEM as u64, 0, ITEM as u64, ITEM as u64, 1].to_vec(),
             0x003d_faf0 => [ITEM as u64, ITEM as u64, 0, 1, 5].to_vec(),
             _ => Vec::new(),
         }
@@ -4830,19 +4768,6 @@ mod tests {
                     .write32(ITEM + 0x18, [0, 0, 5, 0][seed as usize / 2 % 4]);
                 c.bus.write32(ITEM + 0x1c, seed / 4 % 2 * 3);
             }
-            0x003d_f9d8 => {
-                c.g[A0][0] = wide(0x77, seed);
-                c.g[A1][0] = [
-                    0,
-                    SCRATCH as u64 + 0x40,
-                    0,
-                    0x1_0000_0000 | SCRATCH as u64 + 0x80,
-                ][seed as usize % 4];
-                c.g[A2][0] =
-                    [0, 0, SCRATCH as u64 + 0xc0, SCRATCH as u64 + 0xe0][seed as usize / 2 % 4];
-                c.bus.write32(ITEM + 0x10, seed / 8 % 2);
-                c.bus.write32(ITEM + 0x1c, seed / 16 % 2 * 3);
-            }
             0x003d_faf0 => {
                 c.g[A0][0] = wide(0x77, seed);
                 c.bus.write32(ITEM + 0x10, seed / 8 % 2);
@@ -5030,12 +4955,6 @@ mod tests {
         new_003df808,
         ssx3_ee::s14::f_003df808__generated,
         async_file_read_range_a
-    );
-    return_pair!(
-        old_003df9d8,
-        new_003df9d8,
-        ssx3_ee::s14::f_003df9d8__generated,
-        async_file_get_result_a
     );
     return_pair!(
         old_003dfaf0,
@@ -5559,11 +5478,6 @@ mod tests {
             0x003d_f8e8,
             48,
         );
-    }
-
-    #[test]
-    fn t_003df9d8_asyncfilegetresult() {
-        boundary(old_003df9d8, new_003df9d8, 0x003d_f9d8, 64);
     }
 
     #[test]

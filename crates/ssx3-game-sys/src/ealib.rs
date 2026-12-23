@@ -520,6 +520,64 @@ pub fn big_find_entry(
     out_offset: u32,
     out_size: u32,
 ) -> Result<u32, Unwound> {
+    find_entry(
+        c,
+        big,
+        name,
+        index,
+        OffsetOutput::Guest(out_offset),
+        out_size,
+    )
+}
+
+/// A BIG archive entry: its name in the directory and where its data starts, both 0 when the
+/// archive has no such entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BigEntry {
+    pub name: u32,
+    pub offset: u32,
+}
+
+/// [`big_find_entry`] for typed callers, who want the offset and not the size.
+pub fn big_find_entry_value(
+    c: &mut Cpu,
+    big: u32,
+    name: u32,
+    index: u32,
+) -> Result<BigEntry, Unwound> {
+    let mut offset = 0;
+    let name = find_entry(c, big, name, index, OffsetOutput::Owned(&mut offset), 0)?;
+    Ok(BigEntry { name, offset })
+}
+
+/// Where the offset goes: a guest pointer that may be null, or a typed caller's own word.
+enum OffsetOutput<'a> {
+    Owned(&'a mut u32),
+    Guest(u32),
+}
+
+impl OffsetOutput<'_> {
+    /// Store the offset `read` works out; a null pointer reads and stores nothing.
+    fn write(self, c: &mut Cpu, read: impl FnOnce(&mut Cpu) -> u32) {
+        match self {
+            Self::Owned(offset) => *offset = read(c),
+            Self::Guest(0) => {}
+            Self::Guest(at) => {
+                let value = read(c);
+                ww(c, at, value);
+            }
+        }
+    }
+}
+
+fn find_entry(
+    c: &mut Cpu,
+    big: u32,
+    name: u32,
+    index: u32,
+    out_offset: OffsetOutput<'_>,
+    out_size: u32,
+) -> Result<u32, Unwound> {
     let mut dir = big.wrapping_add(0x10);
     let mut offset_width = 4i32;
     let mut size_width = 4i32;
@@ -570,24 +628,21 @@ pub fn big_find_entry(
         }
     }
     let Some(name_at) = found else {
-        if out_offset != 0 {
-            ww(c, out_offset, 0);
-        }
+        out_offset.write(c, |_| 0);
         if out_size != 0 {
             ww(c, out_size, 0);
         }
         return Ok(0);
     };
-    if out_offset != 0 {
-        let value = if offset_width < 5 {
+    out_offset.write(c, |c| {
+        if offset_width < 5 {
             be_field(c, entry, offset_width)
         } else {
             // Wider than 4 bytes: the low 32 bits are the last four.
             let low = entry.wrapping_add(offset_width as u32).wrapping_sub(4);
             be_field(c, low, 4)
-        };
-        ww(c, out_offset, value);
-    }
+        }
+    });
     if out_size != 0 {
         let size_at = entry.wrapping_add(offset_width as u32);
         let value = be_field(c, size_at, size_width);
@@ -3306,69 +3361,93 @@ mod tests {
     const BIG: u32 = DATA + 0x1000;
 
     // EAFile_BigFindEntry: archive types BIGF (4/4), C0FB (3/3), `BIG<digit>` with digits 4
-    // (4/4), 7 (7/4: the offset keeps its low 32 bits), 2 (2/2) and 0 (no widths), an unknown
-    // type (defaults); a footer or none; by name found at entry 0..3 or not found; by index
-    // found at 0..3 or past the end; null or set out pointers (not found writes 0 through them),
+    // (4/4), 5 (5/4) and 7 (7/4: the offset keeps its low 32 bits), 2 (2/2) and 0 (no widths), an
+    // unknown type (defaults); a footer or none; by name found at entry 0..3 or not found; by index
+    // found at 0..3 or past the end; an archive without entries; null or set out pointers (not found writes 0 through them),
     // and only the size pointer set.
     typed_test!(
         big_find_entry_matches,
         ssx3_ee::s14::f_003e2768__generated,
         adapt_big_find_entry,
-        336,
+        384,
         true,
-        |c: &mut Cpu, seed: u32| {
-            let mut r = base(c, seed, 0x003e_2768);
-            // (type, digit, offset width, size width, directory start)
-            let kinds: [(u32, u8, u32, u32, u32); 7] = [
-                (2, b'x', 4, 4, 0x10),
-                (1, b'x', 3, 3, 6),
-                (3, b'4', 4, 4, 0x10),
-                (3, b'7', 7, 4, 0x10),
-                (3, b'2', 2, 2, 0x10),
-                (3, b'0', 0, 0, 0x10),
-                (5, b'x', 4, 4, 0x10),
-            ];
-            let (kind, digit, w_off, w_size, start) = kinds[(seed % 7) as usize];
-            let by_name = seed / 7 % 2 == 0;
-            let found_at = (seed / 14) % 5; // 4: not found
-            let footer = if seed / 70 % 2 == 0 { 0 } else { 8 };
-            let outs = seed / 140 % 2 == 0;
-            let n = 4u32;
-            let name_len = 3u32;
-            let entry = w_off + w_size + name_len + 1;
-            // Header: signature words, the digit, then the entries with random fields.
-            fill(c, &mut r, BIG, 8);
-            c.bus.write8(BIG + 3, digit);
-            for i in 0..n {
-                let at = BIG + start + i * entry;
-                for b in 0..w_off + w_size {
-                    c.bus.write8(at + b, r.next_u32() as u8);
-                }
-                for b in 0..name_len {
-                    c.bus.write8(at + w_off + w_size + b, b'a' + (i + b) as u8);
-                }
-                c.bus.write8(at + w_off + w_size + name_len, 0);
-            }
-            script(c, BIG_GET_FOOTER, &[footer]);
-            script(c, BIG_GET_HEADER_SIZE, &[start + n * entry + footer]);
-            script(c, BIG_GET_TYPE, &[kind]);
-            let mut icmp = vec![1u32; found_at.min(4) as usize];
-            icmp.push(if found_at < n { 0 } else { 1 });
-            script(c, EA_FILE_STR_ICMP, &icmp);
-            script(c, STRLEN, &[name_len]);
-            let out = DATA + 0x6000;
-            pattern(c, out, 4);
-            c.g[A0][0] = BIG as u64;
-            c.g[A1][0] = if by_name { (DATA + 0x1800) as u64 } else { 0 };
-            c.g[A2][0] = found_at as u64;
-            c.g[A3][0] = if outs { out as u64 } else { 0 };
-            c.g[T0][0] = if outs || seed % 3 == 0 {
-                (out + 4) as u64
-            } else {
-                0
-            };
-        }
+        big_fixture
     );
+
+    /// An archive of four entries for [`big_find_entry_matches`], by the seed's digits.
+    fn big_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = base(c, seed, 0x003e_2768);
+        // (type, digit, offset width, size width, directory start)
+        let kinds: [(u32, u8, u32, u32, u32); 8] = [
+            (2, b'x', 4, 4, 0x10),
+            (1, b'x', 3, 3, 6),
+            (3, b'4', 4, 4, 0x10),
+            (3, b'5', 5, 4, 0x10),
+            (3, b'7', 7, 4, 0x10),
+            (3, b'2', 2, 2, 0x10),
+            (3, b'0', 0, 0, 0x10),
+            (5, b'x', 4, 4, 0x10),
+        ];
+        let (kind, digit, w_off, w_size, start) = kinds[(seed % 8) as usize];
+        let by_name = seed / 8 % 2 == 0;
+        let found_at = seed / 16 % 6; // 4: not found, 5: no entries
+        let footer = if seed / 96 % 2 == 0 { 0 } else { 8 };
+        let outs = seed / 192 % 2 == 0;
+        let n = if found_at == 5 { 0 } else { 4u32 };
+        // What a store through a null pointer would change.
+        c.bus.write32(0, 0x1357_9bdf);
+        let name_len = 3u32;
+        let entry = w_off + w_size + name_len + 1;
+        // Header: signature words, the digit, then the entries with random fields.
+        fill(c, &mut r, BIG, 8);
+        c.bus.write8(BIG + 3, digit);
+        for i in 0..n {
+            let at = BIG + start + i * entry;
+            for b in 0..w_off + w_size {
+                c.bus.write8(at + b, r.next_u32() as u8);
+            }
+            for b in 0..name_len {
+                c.bus.write8(at + w_off + w_size + b, b'a' + (i + b) as u8);
+            }
+            c.bus.write8(at + w_off + w_size + name_len, 0);
+        }
+        script(c, BIG_GET_FOOTER, &[footer]);
+        script(c, BIG_GET_HEADER_SIZE, &[start + n * entry + footer]);
+        script(c, BIG_GET_TYPE, &[kind]);
+        let mut icmp = vec![1u32; found_at.min(4) as usize];
+        icmp.push(if found_at < n { 0 } else { 1 });
+        script(c, EA_FILE_STR_ICMP, &icmp);
+        script(c, STRLEN, &[name_len]);
+        let out = DATA + 0x6000;
+        pattern(c, out, 4);
+        c.g[A0][0] = BIG as u64;
+        c.g[A1][0] = if by_name { (DATA + 0x1800) as u64 } else { 0 };
+        c.g[A2][0] = found_at as u64;
+        c.g[A3][0] = if outs { out as u64 } else { 0 };
+        c.g[T0][0] = if outs || seed % 3 == 0 {
+            (out + 4) as u64
+        } else {
+            0
+        };
+    }
+
+    /// The value form against the pointer form without a size pointer, over the same archives.
+    #[test]
+    fn big_find_entry_value_matches_pointer() {
+        const OUT: u32 = DATA + 0x6000;
+        fn pointer(c: &mut Cpu) {
+            let (big, name, index) = (arg(c, 0), arg(c, 1), arg(c, 2));
+            let found = big_find_entry(c, big, name, index, OUT, 0).unwrap();
+            c.bus.write32(RESULT, found);
+        }
+        fn owned(c: &mut Cpu) {
+            let (big, name, index) = (arg(c, 0), arg(c, 1), arg(c, 2));
+            let entry = big_find_entry_value(c, big, name, index).unwrap();
+            c.bus.write32(OUT, entry.offset);
+            c.bus.write32(RESULT, entry.name);
+        }
+        fakes::boundary_mapped(pointer, owned, 384, &big_fixture, map, &[]);
+    }
 
     // strchr: every alignment of the string (16-byte aligned: the quad scan; 8-byte aligned:
     // the double scan; others: bytes), the character at the start, in the middle, past 16 bytes,
