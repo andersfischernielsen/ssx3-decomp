@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
@@ -68,8 +69,7 @@ const RIDER_SPEED: u32 = 0x2ec;
 const RIDER_MODEL: u32 = 0x77c;
 const RIDER_SKELETON: u32 = 0x780;
 const RIDER_BONE: u32 = 0x8a4;
-/// The skeleton's node transform array pointer and its 0x40-byte stride shift.
-const SKELETON_NODES: u32 = 0x30;
+/// The 0x40-byte stride shift of the trail history slots.
 const NODE_SHIFT: u32 = 6;
 /// The model's glow trail object (`model + 0xd30`).
 const MODEL_TRAIL: u32 = 0xd30;
@@ -384,20 +384,26 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
             ssx3_game_base::tick::frame60_ran(c, key, new_count);
         }
 
-        let node_ptr = |c: &mut Cpu| {
+        // Load vf2 (`lq`) with a row of the rider's bone matrix (`cAnimModel::SkelMatrices`).
+        let load_row = |c: &mut Cpu, at: usize| {
             let skel = rd32(c, rider.wrapping_add(RIDER_SKELETON));
             let bone = rd32(c, rider.wrapping_add(RIDER_BONE));
-            let nodes = rd32(c, skel.wrapping_add(SKELETON_NODES));
-            nodes.wrapping_add(bone.wrapping_shl(NODE_SHIFT))
+            let m = skel_matrix(c, skel, MODEL_SKEL, bone).unwrap_or_else(|| {
+                (c.hooks.fatal)(
+                    c,
+                    0x002e_add0,
+                    "RiderBase_UpdatePowerUpTrail: skeleton array missing or bone past its block",
+                );
+                [0; 16]
+            });
+            let w = |i: usize| m[at + i] as u64;
+            c.g[2] = [w(0) | (w(1) << 32), w(2) | (w(3) << 32)];
         };
-        let pos_node = node_ptr(c);
-        c.lq(2, pos_node.wrapping_add(0x30));
+        load_row(c, 12);
         c.sq(2, base);
-        let fwd_node = node_ptr(c);
-        c.lq(2, fwd_node);
+        load_row(c, 0);
         c.sq(2, base.wrapping_add(0x20));
-        let side_node = node_ptr(c);
-        c.lq(2, side_node.wrapping_add(0x20));
+        load_row(c, 8);
         c.sq(2, base.wrapping_add(0x30));
 
         // edge0 = pos - side * 12
@@ -1219,7 +1225,8 @@ mod tests {
             put32(c, RIDER + RIDER_MODEL, MODEL);
             put32(c, RIDER + RIDER_SKELETON, SKEL);
             put32(c, RIDER + RIDER_BONE, (seed / 13) % 4);
-            put32(c, SKEL + SKELETON_NODES, NODES);
+            put32(c, SKEL + MODEL_SKEL, NODES);
+            c.note_block(NODES, 0x100);
             let unwind_case = seed % 17;
             let override_on = unwind_case >= 13 || (seed / 7) % 3 == 0;
             put32(c, GAME_GP + GP_TRAIL_OVERRIDE, override_on as u32);

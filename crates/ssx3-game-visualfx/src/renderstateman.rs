@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL, MODEL_SKEL_SCALED};
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,10 +93,8 @@ const RIDER_BONE_BOARD_CHILD: u32 = 0x8a4;
 const RIDER_VELOCITY: u32 = 0x1e0;
 
 /// `cAnimModel` (rider model) bone-matrix array pointers.
-const MODEL_BONES_PRIMARY: u32 = 0x30;
-const MODEL_BONES_SECONDARY: u32 = 0x34;
 /// Bone-matrix stride used by the ribbon read (`index << 6`).
-const BONE_SHIFT: u32 = 6;
+const UPDATE_ENTRY: u32 = 0x002e_f6d0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -132,13 +131,20 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn quad_bits(q: u128) -> [u32; 4] {
-    [
-        q as u32,
-        (q >> 32) as u32,
-        (q >> 64) as u32,
-        (q >> 96) as u32,
-    ]
+/// The row `row` (0..4) of bone `bone`'s matrix in the array the model keeps at `field`, as raw
+/// words.
+fn bone_row(c: &mut Cpu, model: u32, field: u32, bone: u32, row: usize) -> [u32; 4] {
+    match skel_matrix(c, model, field, bone) {
+        Some(m) => [m[4 * row], m[4 * row + 1], m[4 * row + 2], m[4 * row + 3]],
+        None => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_ENTRY,
+                "cAirStreamerFX_Update: skeleton array missing or bone past its block",
+            );
+            [0; 4]
+        }
+    }
 }
 
 fn quad_from_bits(v: [u32; 4]) -> u128 {
@@ -395,21 +401,15 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
 
         let model_a = c.lw(rider.wrapping_add(RIDER_MODEL)) as u32;
         let bone_a = c.lw(rider.wrapping_add(RIDER_BONE_HIPS)) as u32;
-        let base_a = c.lw(model_a.wrapping_add(MODEL_BONES_PRIMARY)) as u32;
-        let addr_a = base_a.wrapping_add(bone_a.wrapping_shl(BONE_SHIFT));
-        let a = quad_bits(c.bus.read128(addr_a.wrapping_add(0x30)));
+        let a = bone_row(c, model_a, MODEL_SKEL, bone_a, 3);
 
         let model_b = c.lw(rider.wrapping_add(RIDER_MODEL)) as u32;
         let bone_b = c.lw(rider.wrapping_add(RIDER_BONE_BOARD_CHILD)) as u32;
-        let base_b = c.lw(model_b.wrapping_add(MODEL_BONES_PRIMARY)) as u32;
-        let addr_b = base_b.wrapping_add(bone_b.wrapping_shl(BONE_SHIFT));
-        let b = quad_bits(c.bus.read128(addr_b.wrapping_add(0x30)));
+        let b = bone_row(c, model_b, MODEL_SKEL, bone_b, 3);
 
         let model_c = c.lw(rider.wrapping_add(RIDER_MODEL)) as u32;
         let bone_c = c.lw(rider.wrapping_add(RIDER_BONE_BOARD_CHILD)) as u32;
-        let base_c = c.lw(model_c.wrapping_add(MODEL_BONES_SECONDARY)) as u32;
-        let addr_c = base_c.wrapping_add(bone_c.wrapping_shl(BONE_SHIFT));
-        let cv = quad_bits(c.bus.read128(addr_c));
+        let cv = bone_row(c, model_c, MODEL_SKEL_SCALED, bone_c, 0);
 
         // d = b - a * scale
         vu_set(c, 4, a);
@@ -1359,12 +1359,13 @@ mod tests {
             c.bus.write32(RIDER.wrapping_add(RIDER_BONE_HIPS), seed % 4);
             c.bus
                 .write32(RIDER.wrapping_add(RIDER_BONE_BOARD_CHILD), (seed / 4) % 4);
+            c.bus.write32(MODEL.wrapping_add(MODEL_SKEL), BONES_A);
             c.bus
-                .write32(MODEL.wrapping_add(MODEL_BONES_PRIMARY), BONES_A);
-            c.bus
-                .write32(MODEL.wrapping_add(MODEL_BONES_SECONDARY), BONES_B);
+                .write32(MODEL.wrapping_add(MODEL_SKEL_SCALED), BONES_B);
             fill(c, &mut r, BONES_A, 0x200 / 4);
             fill(c, &mut r, BONES_B, 0x200 / 4);
+            c.note_block(BONES_A, 0x200);
+            c.note_block(BONES_B, 0x200);
             let vel: [u32; 4] = match seed % 4 {
                 0 => [
                     3.0f32.to_bits(),
@@ -1451,12 +1452,13 @@ mod tests {
         c.bus.write32(RIDER.wrapping_add(RIDER_MODEL), MODEL);
         c.bus.write32(RIDER.wrapping_add(RIDER_BONE_HIPS), 0);
         c.bus.write32(RIDER.wrapping_add(RIDER_BONE_BOARD_CHILD), 1);
+        c.bus.write32(MODEL.wrapping_add(MODEL_SKEL), BONES_A);
         c.bus
-            .write32(MODEL.wrapping_add(MODEL_BONES_PRIMARY), BONES_A);
-        c.bus
-            .write32(MODEL.wrapping_add(MODEL_BONES_SECONDARY), BONES_B);
+            .write32(MODEL.wrapping_add(MODEL_SKEL_SCALED), BONES_B);
         fill(c, &mut r, BONES_A, 0x200 / 4);
         fill(c, &mut r, BONES_B, 0x200 / 4);
+        c.note_block(BONES_A, 0x200);
+        c.note_block(BONES_B, 0x200);
         for (i, w) in [100.0f32.to_bits(), 0, 0, 0].iter().enumerate() {
             c.bus
                 .write32(RIDER.wrapping_add(RIDER_VELOCITY) + 4 * i as u32, *w);

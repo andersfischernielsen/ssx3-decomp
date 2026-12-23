@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, BoneMatrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,6 +77,32 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
 
 fn vec_at(c: &mut Cpu, a: u32) -> Vec4 {
     Vec4::from_bits(c.bus.read128(a))
+}
+
+/// The matrix of bone `bone` in the rider model's `SkelMatrices`; a missing array or a bone past
+/// it halts (`entry`, `name`) and gives zeros.
+fn skel_bone_matrix(c: &mut Cpu, model: u32, bone: u32, entry: u32, name: &str) -> BoneMatrix {
+    match skel_matrix(c, model, MODEL_SKEL, bone) {
+        Some(m) => m,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                entry,
+                &format!("{name}: skeleton array missing or bone past its block"),
+            );
+            [0; 16]
+        }
+    }
+}
+
+/// Row `row` of a bone matrix as a vector.
+fn matrix_row(m: &BoneMatrix, row: usize) -> Vec4 {
+    Vec4 {
+        x: VuF32(m[4 * row]),
+        y: VuF32(m[4 * row + 1]),
+        z: VuF32(m[4 * row + 2]),
+        w: VuF32(m[4 * row + 3]),
+    }
 }
 
 fn put_vec(c: &mut Cpu, a: u32, v: Vec4) {
@@ -679,10 +706,10 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
     let gfx = gp_rd(c, -0x854);
     let m = gvcall(c, gfx, GFX_SUB, GFX_MATRIX, &[])?;
     let rider = rd32(c, this);
-    let bones = rd32(c, rider.wrapping_add(0x780));
+    let model = rd32(c, rider.wrapping_add(0x780));
     let bone = rd32(c, rider.wrapping_add(0x8a8));
-    let table = rd32(c, bones.wrapping_add(0x30));
-    let head = vec_at(c, table.wrapping_add(bone << 6).wrapping_add(0x30));
+    let matrix = skel_bone_matrix(c, model, bone, 0x002d_5048, "cAngerFX_Render");
+    let head = matrix_row(&matrix, 3);
     let rows = [
         vec_at(c, m),
         vec_at(c, m.wrapping_add(0x10)),
@@ -809,10 +836,10 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     let right = column(c, 0);
     let up = column(c, 4);
     let rider = rd32(c, this);
-    let bones = rd32(c, rider.wrapping_add(0x780));
+    let model = rd32(c, rider.wrapping_add(0x780));
     let bone = rd32(c, rider.wrapping_add(0x8a8));
-    let table = rd32(c, bones.wrapping_add(0x30));
-    let head = vec_at(c, table.wrapping_add(bone << 6).wrapping_add(0x30));
+    let matrix = skel_bone_matrix(c, model, bone, 0x002e_3af8, "cPlayerPulseFX_Render");
+    let head = matrix_row(&matrix, 3);
     let near = vadd(head, vscale(up, VuF32(lit(c, -0x3a24).0)));
     let mid = vadd(head, vscale(up, VuF32(lit(c, -0x3a20).0)));
     let far = vadd(head, vscale(up, VuF32(0x4302_0000)));
@@ -950,12 +977,12 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     }
 
     let world = gp_rd(c, -0x848);
-    let bones = rd32(c, rider.wrapping_add(0x780));
-    let rows =
-        rd32(c, bones.wrapping_add(0x30)).wrapping_add(rd32(c, rider.wrapping_add(0x8a4)) << 6);
+    let model = rd32(c, rider.wrapping_add(0x780));
+    let spray_bone = rd32(c, rider.wrapping_add(0x8a4));
+    let rows = skel_bone_matrix(c, model, spray_bone, 0x002d_f920, "cDynamicSprayFX_Update");
     let accel = (rdf(c, at(0x74)) - speed) * lit(c, -0x3b88);
     for (k, to) in [(0, 0x50), (1, 0x30), (2, 0x40), (3, 0xa0)] {
-        let row = vec_at(c, rows.wrapping_add(0x10 * k));
+        let row = matrix_row(&rows, k);
         put_vec(c, at(to), row);
     }
     let table = rd32(c, world.wrapping_add(0x84));
@@ -1359,6 +1386,7 @@ mod tests {
     fn bones(c: &mut Cpu, r: &mut Rng, field: u32) -> u32 {
         put32(c, RIDER + 0x780, BONES);
         put32(c, BONES + 0x30, TABLE);
+        c.note_block(TABLE, 0x100);
         floats(c, r, TABLE, 0x40, &POOL);
         let idx = r.next_u32() % 4;
         put32(c, RIDER + field, idx);

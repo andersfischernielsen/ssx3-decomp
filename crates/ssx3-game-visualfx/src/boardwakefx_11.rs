@@ -44,6 +44,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
@@ -98,8 +99,6 @@ const SPRAY_SLOT_9: u32 = 0x1290;
 const RIDER_ANIM_MODEL: u32 = 0x780;
 const RIDER_IDLE_BONE: u32 = 0x89c;
 const RIDER_VELOCITY: u32 = 0x1e0;
-const MATRIX_ROW3: u32 = 0x30;
-const BONE_STRIDE: u32 = 0x40;
 const SPRAY_RING_WRAP: i64 = 30;
 /// `gp - 0x3a4c`: the spray speed limit.
 const GP_SPRAY_SPEED_LIMIT: u32 = 0x3a4c;
@@ -215,6 +214,24 @@ fn copy16_unaligned(c: &mut Cpu, src: u32, dst: u32) {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 #[inline]
+/// Row 3 (the position quad) of bone `bone`'s matrix in the model's `SkelMatrices`; a pointer in
+/// no live block or a bone past the block halts.
+fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> u128 {
+    match skel_matrix(c, model, MODEL_SKEL, bone) {
+        Some(m) => {
+            (m[12] as u128) | (m[13] as u128) << 32 | (m[14] as u128) << 64 | (m[15] as u128) << 96
+        }
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x002e_2260,
+                "DynamicSprayFX_UpdateEmitter9: skeleton array missing or bone past its block",
+            );
+            0
+        }
+    }
+}
+
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
         c.g[r][0] = v;
@@ -425,9 +442,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         let bone = c.lw(bones.wrapping_add(ring.wrapping_shl(2))) as u32;
         let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
         let model = c.lw(obj.wrapping_add(RIDER_ANIM_MODEL)) as u32;
-        let holder = c.lw(model.wrapping_add(MATRIX_ROW3)) as u32;
-        let mat = holder.wrapping_add(bone.wrapping_mul(BONE_STRIDE));
-        let pos_quad = c.bus.read128(mat.wrapping_add(MATRIX_ROW3));
+        let pos_quad = bone_position(c, model, bone);
         let curve = c.lw(fx.wrapping_add(SPRAY_CURVE)) as u32;
         let scale = rd_f32(c, curve.wrapping_add(0x900));
         let sign_ext = if scale.0 & 0x8000_0000 != 0 {
@@ -477,9 +492,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
         let model = c.lw(obj.wrapping_add(RIDER_ANIM_MODEL)) as u32;
         let bone_index = c.lw(obj.wrapping_add(RIDER_IDLE_BONE)) as u32;
-        let mats = c.lw(model.wrapping_add(MATRIX_ROW3)) as u32;
-        let mat = mats.wrapping_add(bone_index.wrapping_shl(6));
-        let pos_quad = c.bus.read128(mat.wrapping_add(MATRIX_ROW3));
+        let pos_quad = bone_position(c, model, bone_index);
         let dt = rd_f32(c, gp_at(gp, GP_SPRAY_DT_IDLE));
         with_stack(c, 0x10, |c, base| -> R<u64> {
             c.bus.write128(base, pos_quad);
@@ -1433,7 +1446,8 @@ mod tests {
                     put32(c, S_BONES + 4 * k, r.next_u32() % 16);
                 }
                 put32(c, S_OBJ + RIDER_ANIM_MODEL, S_HOLDER);
-                put32(c, S_HOLDER + MATRIX_ROW3, S_MATS);
+                put32(c, S_HOLDER + MODEL_SKEL, S_MATS);
+                c.note_block(S_MATS, 0x1000);
                 put32(c, S_OBJ + RIDER_IDLE_BONE, r.next_u32() % 16);
                 let ret = full64(&mut r);
                 c.bus.write64(CFG + CFG_SPAWN_RET, ret);

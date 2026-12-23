@@ -31,6 +31,7 @@ use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,9 +120,7 @@ const RIDER_MODEL: u32 = 0x780;
 const RIDER_BONE_A: u32 = 0x89c;
 const RIDER_BONE_B: u32 = 0x8b0;
 const RIDER_BONE_C: u32 = 0x8b8;
-const MODEL_BONE_BASE: u32 = 0x30;
-const BONE_STRIDE: u32 = 0x40;
-const BONE_VECTOR_OFF: u32 = 0x30;
+const UPDATE_ENTRY: u32 = 0x002e_66b8;
 
 /// gp-relative `.lit4` scalars and global words of the streamer update.
 const GP_STREAMER_SCALE: i32 = -0x3a00;
@@ -243,12 +242,19 @@ fn vu_dot(a: [VuF32; 4], b: [VuF32; 4]) -> FpuF32 {
     FpuF32(acc.0)
 }
 
-/// Load the 16-byte bone vector at `base + index * 0x40 + 0x30`.
-fn bone_vec(c: &mut Cpu, base: u32, index: u32) -> [VuF32; 4] {
-    let addr = base
-        .wrapping_add(index.wrapping_mul(BONE_STRIDE))
-        .wrapping_add(BONE_VECTOR_OFF);
-    load_q(c, addr)
+/// Row 3 (the position) of bone `index`'s matrix in the model's `SkelMatrices` array.
+fn bone_vec(c: &mut Cpu, model: u32, index: u32) -> [VuF32; 4] {
+    match skel_matrix(c, model, MODEL_SKEL, index) {
+        Some(m) => [VuF32(m[12]), VuF32(m[13]), VuF32(m[14]), VuF32(m[15])],
+        None => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_ENTRY,
+                "cSpeedBoostStreamerFX_Update: skeleton array missing or bone past its block",
+            );
+            [VuF32::ZERO; 4]
+        }
+    }
 }
 
 // --- SnowBox_WrapOffset (0x2e5430). ------------------------------------------------------------
@@ -751,13 +757,12 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         if count_after > 0 {
             let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
             let model = c.bus.read32(rider.wrapping_add(RIDER_MODEL));
-            let base = c.bus.read32(model.wrapping_add(MODEL_BONE_BASE));
             let idx_a = c.bus.read32(rider.wrapping_add(RIDER_BONE_A));
             let idx_b = c.bus.read32(rider.wrapping_add(RIDER_BONE_B));
             let idx_c = c.bus.read32(rider.wrapping_add(RIDER_BONE_C));
-            let bone_a = bone_vec(c, base, idx_a);
-            let bone_b = bone_vec(c, base, idx_b);
-            let bone_c = bone_vec(c, base, idx_c);
+            let bone_a = bone_vec(c, model, idx_a);
+            let bone_b = bone_vec(c, model, idx_b);
+            let bone_c = bone_vec(c, model, idx_c);
             let dot_c = vu_dot(bone_c, direction);
             let dot_b = vu_dot(bone_b, direction);
             let not_behind = dot_b.lt(dot_c);
@@ -1446,7 +1451,8 @@ mod tests {
             c.bus.write32(RIDER + RIDER_TIMER_2, timer2.to_bits());
             c.bus.write32(RIDER + RIDER_PHASE, ty);
             c.bus.write32(RIDER + RIDER_MODEL, MODEL);
-            c.bus.write32(MODEL + MODEL_BONE_BASE, BONES);
+            c.note_block(BONES, 0x400);
+            c.bus.write32(MODEL + MODEL_SKEL, BONES);
             c.bus.write32(RIDER + RIDER_BONE_A, 0);
             c.bus.write32(RIDER + RIDER_BONE_B, 1);
             c.bus.write32(RIDER + RIDER_BONE_C, 2);
@@ -1467,9 +1473,7 @@ mod tests {
                 (1, bone_b),
                 (2, bone_c),
             ] {
-                let addr = BONES
-                    .wrapping_add(idx.wrapping_shl(6))
-                    .wrapping_add(BONE_VECTOR_OFF);
+                let addr = BONES.wrapping_add(idx.wrapping_shl(6)).wrapping_add(0x30);
                 let words = [
                     vals[0].to_bits(),
                     vals[1].to_bits(),

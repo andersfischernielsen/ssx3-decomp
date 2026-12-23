@@ -30,6 +30,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL_SCALED};
 
 type R<T> = Result<T, Unwound>;
 
@@ -72,8 +73,6 @@ const RIDER_AI_DELTA: u32 = 0x38;
 const RIDER_AI_FN: u32 = 0x3c;
 
 /// `RiderModel::SkelMatricesScaled` and the `0x40`-byte matrix stride.
-const MODEL_SKELETONS: u32 = 0x34;
-const BONE_SHIFT: u32 = 6;
 
 /// `cDynamicColourEmitter` fields: vtable pointer, rate and the restart method slot (`+0x18`).
 const EMITTER_RATE: u32 = 0x58;
@@ -152,6 +151,16 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.bus.write32(a, v);
+}
+
+/// Row at word `at` of a bone matrix as a vector.
+fn row(m: &[u32; 16], at: usize) -> Vec4 {
+    Vec4 {
+        x: VuF32(m[at]),
+        y: VuF32(m[at + 1]),
+        z: VuF32(m[at + 2]),
+        w: VuF32(m[at + 3]),
+    }
 }
 
 #[inline]
@@ -428,14 +437,17 @@ pub fn c_board_spark_fx_update(c: &mut Cpu, fx: u32) -> R<()> {
             let rider_sp = rd32(c, fx.wrapping_add(FX_RIDER));
             let skel = rd32(c, rider_sp.wrapping_add(RIDER_MODEL));
             let bone_index = rd32(c, rider_sp.wrapping_add(RIDER_BONE));
-            let bones = rd32(c, skel.wrapping_add(MODEL_SKELETONS));
-            let bone = bones.wrapping_add(bone_index.wrapping_shl(BONE_SHIFT));
-            let side = rd_vec(c, bone.wrapping_add(0x20));
-            let skel2 = rd32(c, rider_sp.wrapping_add(RIDER_MODEL));
-            let bone_index2 = rd32(c, rider_sp.wrapping_add(RIDER_BONE));
-            let bones2 = rd32(c, skel2.wrapping_add(MODEL_SKELETONS));
-            let bone2 = bones2.wrapping_add(bone_index2.wrapping_shl(BONE_SHIFT));
-            let front = rd_vec(c, bone2);
+            let (side, front) = match skel_matrix(c, skel, MODEL_SKEL_SCALED, bone_index) {
+                Some(m) => (row(&m, 8), row(&m, 0)),
+                None => {
+                    (c.hooks.fatal)(
+                        c,
+                        0x002d_abc8,
+                        "cBoardSparkFX_Update: skeleton array missing or bone past its block",
+                    );
+                    (Vec4::default(), Vec4::default())
+                }
+            };
 
             let boost_toggle = rd32(c, gp.wrapping_add(GP_SUPER_UBER_STATE_TEST));
             let hot_uber = if boost_toggle != 0 {
@@ -1007,6 +1019,7 @@ mod tests {
         put32(c, APP + 0x84, GAME);
         put32(c, GAME + 0x44, SURF);
         put32(c, MODEL + 0x34, BONES);
+        c.note_block(BONES, 0x400);
 
         // FX fields.
         put32(c, FX + FX_RIDER, RIDER);

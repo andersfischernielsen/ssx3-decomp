@@ -45,6 +45,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,9 +80,7 @@ const RIDER_MODEL: u32 = 0x780;
 const RIDER_ANIM: u32 = 0x784;
 const RIDER_BONE_A: u32 = 0x8b0;
 const RIDER_BONE_B: u32 = 0x8b8;
-const MODEL_BONES: u32 = 0x30;
-const BONE_STRIDE: u32 = 0x40;
-const BONE_TRANSLATION: u32 = 0x30;
+const UPDATE_ATTACK_ENTRY: u32 = 0x002f_1150;
 
 /// Anim states of the punches and the anim-table type that marks the track-1 sequence flags.
 const PUNCH_A: u64 = 0x146;
@@ -252,19 +251,22 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     // D_004FF120. The multiply keeps the VU0 mula/madda/madda/madd order per lane.
     let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
     let model = lw_u32(c, owner.wrapping_add(RIDER_MODEL));
-    let bones = lw_u32(c, model.wrapping_add(MODEL_BONES));
-    let bone_addr = bones.wrapping_add(bone.wrapping_shl(6));
-    let base = [
-        lw_u32(c, bone_addr.wrapping_add(BONE_TRANSLATION)),
-        lw_u32(c, bone_addr.wrapping_add(BONE_TRANSLATION + 4)),
-        lw_u32(c, bone_addr.wrapping_add(BONE_TRANSLATION + 8)),
-        lw_u32(c, bone_addr.wrapping_add(BONE_TRANSLATION + 12)),
-    ];
+    let matrix = match skel_matrix(c, model, MODEL_SKEL, bone) {
+        Some(m) => m,
+        None => {
+            (c.hooks.fatal)(
+                c,
+                UPDATE_ATTACK_ENTRY,
+                "RiderBase_UpdateAttackFX: skeleton array missing or bone past its block",
+            );
+            [0; 16]
+        }
+    };
+    let base = [matrix[12], matrix[13], matrix[14], matrix[15]];
     let mut rows = [[VuF32::ZERO; 4]; 4];
-    for r in 0..4u32 {
-        for k in 0..4u32 {
-            rows[r as usize][k as usize] =
-                VuF32(lw_u32(c, bone_addr.wrapping_add(BONE_STRIDE * r + 4 * k)));
+    for r in 0..4usize {
+        for k in 0..4usize {
+            rows[r][k] = VuF32(matrix[4 * r + k]);
         }
     }
     let mut origin = [VuF32::ZERO; 4];
@@ -720,7 +722,8 @@ mod tests {
                     c.bus.write32(ORIGIN_ROW + 4 * k, r.f32(2.0));
                 }
                 c.bus.write32(ATTACK_FX + AFX_OWNER, ATTACK_RIDER);
-                c.bus.write32(ATTACK_MODEL + MODEL_BONES, ATTACK_BONES);
+                c.note_block(ATTACK_BONES, 0x100);
+                c.bus.write32(ATTACK_MODEL + MODEL_SKEL, ATTACK_BONES);
                 c.bus
                     .write32(GAME_GP.wrapping_sub(GP_COLOUR_SCALE), 0.9f32.to_bits());
                 c.bus.write32(GAME_GP + GP_RAND_SEED, r.next_u32());

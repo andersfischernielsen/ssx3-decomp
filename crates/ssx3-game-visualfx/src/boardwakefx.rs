@@ -28,6 +28,7 @@ use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx, Cpu};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL, MODEL_SKEL_SCALED};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -113,8 +114,6 @@ const RIDER_R3: u32 = 0x3b0;
 const RIDER_MODEL: u32 = 0x780;
 const RIDER_BONE: u32 = 0x8a4;
 
-const MODEL_MATS_A: u32 = 0x30;
-const MODEL_MATS_B: u32 = 0x34;
 const MATS_QUAD_0: u32 = 0x00;
 const MATS_QUAD_1: u32 = 0x20;
 const MATS_QUAD_2: u32 = 0x30;
@@ -237,6 +236,30 @@ fn vu_cross(a: V4, b: V4) -> V4 {
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 #[inline]
+/// One row (byte offset `row`) of bone `bone`'s matrix in the model's array at `field`; a pointer
+/// in no live block or a bone past the block halts.
+fn mat_row(c: &mut Cpu, model: u32, field: u32, bone: u32, row: u32) -> V4 {
+    match skel_matrix(c, model, field, bone) {
+        Some(m) => {
+            let at = (row / 4) as usize;
+            [
+                VuF32(m[at]),
+                VuF32(m[at + 1]),
+                VuF32(m[at + 2]),
+                VuF32(m[at + 3]),
+            ]
+        }
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x002d_d0b8,
+                "cBoardWakeFX_Update: skeleton array missing or bone past its block",
+            );
+            [VuF32(0); 4]
+        }
+    }
+}
+
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
         c.g[r][0] = v;
@@ -410,9 +433,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let f21 = -f_a;
         let bone_idx = c.bus.read32(rider.wrapping_add(RIDER_BONE));
         let f1_a = f21.abs();
-        let model_b = c.bus.read32(model.wrapping_add(MODEL_MATS_B));
-        let base_b = model_b.wrapping_add(bone_idx.wrapping_shl(6));
-        let mut quad_vec = rdq(c, base_b);
+        let mut quad_vec = mat_row(c, model, MODEL_SKEL_SCALED, bone_idx, MATS_QUAD_0);
         wrq(c, frame.wrapping_add(FRAME_QUAD), quad_vec);
         let grind = c.bus.read32(rider.wrapping_add(RIDER_GRIND));
         let f22 = f1_a * f2_1;
@@ -456,21 +477,17 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let model = c.bus.read32(rider.wrapping_add(RIDER_MODEL));
 
         let bone_idx = c.bus.read32(rider.wrapping_add(RIDER_BONE));
-        let mats_a = c.bus.read32(model.wrapping_add(MODEL_MATS_A));
-        let base_a = mats_a.wrapping_add(bone_idx.wrapping_shl(6));
-        let quad1 = rdq(c, base_a.wrapping_add(MATS_QUAD_2));
+        let quad1 = mat_row(c, model, MODEL_SKEL, bone_idx, MATS_QUAD_2);
         let f0_val = rdf(c, rider.wrapping_add(RIDER_208)).abs() * FpuF32(K_118) + FpuF32(K_NEG_40);
         let f1_15 = FpuF32(K_15);
         let model2 = c.bus.read32(rider.wrapping_add(RIDER_MODEL));
         let bone_idx2 = c.bus.read32(rider.wrapping_add(RIDER_BONE));
-        let mats_a2 = c.bus.read32(model2.wrapping_add(MODEL_MATS_A));
-        let base_a2 = mats_a2.wrapping_add(bone_idx2.wrapping_shl(6));
-        let quad0 = rdq(c, base_a2.wrapping_add(MATS_QUAD_0));
+        let quad0 = mat_row(c, model2, MODEL_SKEL, bone_idx2, MATS_QUAD_0);
         let f21_lt_f5 = f21.lt(FpuF32::ZERO);
         let q0_scaled = vscale(quad0, VuF32(f0_val.0));
         let q0_signed = vscale(q0_scaled, VuF32(f4.0));
         let res60 = vadd(quad1, q0_signed);
-        let quad2 = rdq(c, base_a2.wrapping_add(MATS_QUAD_1));
+        let quad2 = mat_row(c, model2, MODEL_SKEL, bone_idx2, MATS_QUAD_1);
         let q2_15 = vscale(quad2, VuF32(f1_15.0));
         let f2 = if f21_lt_f5 {
             FpuF32(K_NEG_ONE)
@@ -764,6 +781,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
     use ssx3_ee_rt::Cpu;
+    use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED};
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx`).
     const GATE: u32 = DATA + 0x3d90;
@@ -786,6 +804,7 @@ mod tests {
     const MODEL: u32 = F + 0x5000;
     const MATS_A: u32 = F + 0x6000;
     const MATS_B: u32 = F + 0x7000;
+    const MATS_LEN: u32 = 0x400;
     const STRIPS: u32 = F + 0x8000;
     const ROWS: u32 = F + 0x9000;
     const ROW_STRIDE_MEM: u32 = 0x1000;
@@ -1216,8 +1235,10 @@ mod tests {
             put32(c, s3 + RACE_SCALE, scale_bits);
             put32(c, s3 + RACE_HAS_GRIND, race84);
 
-            put32(c, MODEL + MODEL_MATS_A, MATS_A);
-            put32(c, MODEL + MODEL_MATS_B, MATS_B);
+            put32(c, MODEL + MODEL_SKEL, MATS_A);
+            c.note_block(MATS_A, MATS_LEN);
+            put32(c, MODEL + MODEL_SKEL_SCALED, MATS_B);
+            c.note_block(MATS_B, MATS_LEN);
 
             put32(c, RIDER + RIDER_MODEL, MODEL);
             put32(c, RIDER + RIDER_BONE, seed % 3);

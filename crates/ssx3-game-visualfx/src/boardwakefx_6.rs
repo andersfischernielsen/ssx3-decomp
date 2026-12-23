@@ -25,6 +25,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -59,11 +60,11 @@ const RIDER_VTABLE_6C0: u32 = 0x6c0;
 const RIDER_MODEL: u32 = 0x780;
 const RIDER_ANIM: u32 = 0x784;
 const RIDER_BONE_INDEX: u32 = 0x8a4;
-const MODEL_BONE_BASE: u32 = 0x30;
-const BONE_STRIDE: u32 = 0x40;
-const BONE_POS: u32 = 0x30;
-const BONE_UP: u32 = 0x20;
-const BONE_SIDE: u32 = 0x00;
+const UPDATE_POINTS_ENTRY: u32 = 0x002e_6c08;
+/// The rows of a bone matrix: the side (row 0), the up (row 2) and the position (row 3).
+const BONE_SIDE: usize = 0;
+const BONE_UP: usize = 8;
+const BONE_POS: usize = 12;
 /// Slot 5 at `vt + 0x28` (`{i16 delta; i16; u32 fn}`) returns a vector pointer.
 const VT_SLOT_GET_POSITION: u32 = 5;
 
@@ -268,11 +269,28 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
             let rider = rd32(c, this.wrapping_add(SELF_RIDER));
             let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
             let bone_index = rd32(c, rider.wrapping_add(RIDER_BONE_INDEX));
-            let bone_base = rd32(c, model.wrapping_add(MODEL_BONE_BASE))
-                .wrapping_add(bone_index.wrapping_mul(BONE_STRIDE));
-            let bpos = rdq(c, bone_base.wrapping_add(BONE_POS));
-            let up = rdq(c, bone_base.wrapping_add(BONE_UP));
-            let mut side = rdq(c, bone_base.wrapping_add(BONE_SIDE));
+            let bone = match skel_matrix(c, model, MODEL_SKEL, bone_index) {
+                Some(m) => m,
+                None => {
+                    (c.hooks.fatal)(
+                        c,
+                        UPDATE_POINTS_ENTRY,
+                        "cSpeedBoostStreamerFX_UpdatePoints: skeleton array missing or bone past its block",
+                    );
+                    [0; 16]
+                }
+            };
+            let row = |at: usize| -> V4 {
+                [
+                    VuF32(bone[at]),
+                    VuF32(bone[at + 1]),
+                    VuF32(bone[at + 2]),
+                    VuF32(bone[at + 3]),
+                ]
+            };
+            let bpos = row(BONE_POS);
+            let up = row(BONE_UP);
+            let mut side = row(BONE_SIDE);
             if rd32(c, rider.wrapping_add(RIDER_FLAG_320)) != 0 {
                 side = vscale(side, VuF32(K_NEG_ONE));
             }
@@ -557,10 +575,10 @@ mod tests {
     /// triples so the simple basis `vel=[1,0,0,0]`, `axis=[0,0,1,0]` yields
     /// `k_i = -(p_i.y - base.y)`.
     fn set_bones_y(c: &mut Cpu, index: u32, side_y: f32, up_y: f32, bpos_y: f32) {
-        let base = BONES + index * BONE_STRIDE;
-        put_vec_rows(c, base + BONE_SIDE, [0.0, side_y, 0.0, 0.0]);
-        put_vec_rows(c, base + BONE_UP, [0.0, up_y, 0.0, 0.0]);
-        put_vec_rows(c, base + BONE_POS, [0.0, bpos_y, 0.0, 0.0]);
+        let base = BONES + index * 0x40;
+        put_vec_rows(c, base + 4 * BONE_SIDE as u32, [0.0, side_y, 0.0, 0.0]);
+        put_vec_rows(c, base + 4 * BONE_UP as u32, [0.0, up_y, 0.0, 0.0]);
+        put_vec_rows(c, base + 4 * BONE_POS as u32, [0.0, bpos_y, 0.0, 0.0]);
     }
 
     fn put_vec_rows(c: &mut Cpu, a: u32, v: [f32; 4]) {
@@ -782,10 +800,10 @@ mod tests {
         if random_geom {
             for i in 0..3u32 {
                 let idx = bone_index;
-                let base = BONES + idx * BONE_STRIDE;
-                put32(c, base + BONE_SIDE + 4 * i, r.edge_f32());
-                put32(c, base + BONE_UP + 4 * i, r.edge_f32());
-                put32(c, base + BONE_POS + 4 * i, r.edge_f32());
+                let base = BONES + idx * 0x40;
+                put32(c, base + 4 * BONE_SIDE as u32 + 4 * i, r.edge_f32());
+                put32(c, base + 4 * BONE_UP as u32 + 4 * i, r.edge_f32());
+                put32(c, base + 4 * BONE_POS as u32 + 4 * i, r.edge_f32());
             }
         }
         put32(c, RIDER + 0x6c0, VT);
@@ -794,7 +812,8 @@ mod tests {
         put32(c, RIDER + RIDER_BONE_INDEX, bone_index);
         put32(c, RIDER + RIDER_FLAG_320, flip320);
         put32(c, RIDER + RIDER_FLAG_330, dir_flag);
-        put32(c, MODEL + MODEL_BONE_BASE, BONES);
+        c.note_block(BONES, 0x200);
+        put32(c, MODEL + MODEL_SKEL, BONES);
         let delta: i16 = match variant % 4 {
             0 => 0,
             1 => -0x6c0,

@@ -27,6 +27,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL_SCALED};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -85,9 +86,7 @@ const R_HIDDEN_NIS: u32 = 0xad0;
 const R_NIS_BOARD_FX: u32 = 0xafc;
 const R_ON_GROUND_NIS: u32 = 0xb00;
 
-/// Skeleton node field holding the array of `0x40`-byte bone rows; row offsets in a bone.
-const SKELETON_NODES: u32 = 0x34;
-const BONE_SHIFT: u32 = 6;
+/// Row offsets in a bone matrix (the array is `cAnimModel::SkelMatricesScaled`, typed).
 const BONE_ROW0: u32 = 0x00;
 const BONE_ROW2: u32 = 0x20;
 const BONE_ROW3: u32 = 0x30;
@@ -266,9 +265,25 @@ fn vertex_off(index: u32) -> u32 {
 fn bone_row(c: &mut Cpu, rider: u32, bone_field: u32, row: u32) -> V4 {
     let node = rd32(c, rider.wrapping_add(R_SKELETON));
     let index = rd32(c, rider.wrapping_add(bone_field));
-    let table = rd32(c, node.wrapping_add(SKELETON_NODES));
-    let entry = table.wrapping_add(index.wrapping_shl(BONE_SHIFT));
-    rdq(c, entry.wrapping_add(row))
+    match skel_matrix(c, node, MODEL_SKEL_SCALED, index) {
+        Some(m) => {
+            let at = (row / 4) as usize;
+            [
+                VuF32(m[at]),
+                VuF32(m[at + 1]),
+                VuF32(m[at + 2]),
+                VuF32(m[at + 3]),
+            ]
+        }
+        None => {
+            (c.hooks.fatal)(
+                c,
+                0x002e_8938,
+                "cBoardTrailFX_Update: skeleton array missing or bone past its block",
+            );
+            [VuF32(0); 4]
+        }
+    }
 }
 
 /// Write a strip vertex position at `strip[index]`.
@@ -1278,7 +1293,8 @@ mod tests {
         put32(c, RIDER + R_SNOW_OFFSET, snow);
         put32(c, RIDER + R_SKELETON, SKEL_NODE);
         put32(c, RIDER + R_ANIM, ANIM_OBJ);
-        put32(c, SKEL_NODE + SKELETON_NODES, ANIM_TABLE);
+        put32(c, SKEL_NODE + MODEL_SKEL_SCALED, ANIM_TABLE);
+        c.note_block(ANIM_TABLE, 0x100);
         for off in [
             R_BOARD_BONE,
             R_HAND_LEFT,
