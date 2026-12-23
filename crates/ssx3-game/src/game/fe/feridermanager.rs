@@ -427,6 +427,8 @@ pub fn fe_module_rider_preview_render(c: &mut Cpu) {
             c.g[A2][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0x2c));
             c.g[A1][0] = sx(sp_.wrapping_add(0xa0));
             c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[A2][0] as u32));
+            // The skeleton is a typed array: write it back before reading its block.
+            c.release_object(c.g[A2][0] as u32);
             c.lq(V1, c.g[V0][0] as u32);
             c.sq(V1, sp_.wrapping_add(0xa0));
             call_ptr(c, 0x0038_9cb8, 0x0019_f090)?; // Irradiance_AddCameraRelativeLight
@@ -1358,11 +1360,7 @@ pub(crate) mod tests {
         ee::s09::f_002f2088__generated
     );
 
-    /// The preview render: not ready (pending, no model, not posed) or every
-    /// rider type with and without the outfit override; the root bone found
-    /// or not (real lookup, `strcmp`); with and without a layer.
-    #[test]
-    fn fe_module_rider_preview_render_matches() {
+    fn hook_preview_render_callees() {
         hook(
             addr_of_mut!(ee::s12::OVERRIDE_00389260),
             oc396_fake_irr_clear,
@@ -1393,82 +1391,116 @@ pub(crate) mod tests {
             oc396_fake_fx_render,
             &OC396_PREV_FX_RENDER,
         );
+    }
+
+    fn preview_render_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = machine(c, seed, 0x0019_ee88, 7);
+        c.pc = 0x0019_ee88;
+        c.bus.write32(OC396_CTRL, OC396_MAGIC);
+        fill(c, &mut r, OC396_RET, 8);
+        put_words(
+            c,
+            0x0046_0b40,
+            &[
+                0x19ef30, 0x19ef44, 0x19ef58, 0x19ef6c, 0x19ef80, 0x19ef94, 0x19efa8, 0x19efbc,
+                0x19efd0, 0x19efe4,
+            ],
+        );
+        let this = DATA + 0x100;
+        let model = DATA + 0x1000;
+        let ready = seed % 8 != 0;
+        c.bus.write32(
+            this + RIDER_PREVIEW_PENDING,
+            if ready { u32::MAX } else { seed % 3 },
+        );
+        c.bus.write32(
+            this + RIDER_PREVIEW_MODEL,
+            if seed % 16 == 1 { 0 } else { model },
+        );
+        c.bus.write32(
+            this + RIDER_PREVIEW_DIRTY,
+            if seed % 16 == 2 { 0 } else { 1 },
+        );
+        c.bus
+            .write32(this + RIDER_PREVIEW_TYPE, (seed / 2 % 13).wrapping_sub(1));
+        c.bus.write32(this + RIDER_PREVIEW_OUTFIT, seed % 2);
+        c.bus.write32(
+            this + RIDER_PREVIEW_LAYER,
+            if r.next_u32() % 3 == 0 {
+                u32::MAX
+            } else {
+                r.next_u32() % 32
+            },
+        );
+        c.bus.write32(this + RIDER_PREVIEW_FX, r.next_u32());
+        // The model's skeleton: the root bone's name list.
+        put_str_oc396(c, 0x004a_1978, b"root");
+        c.bus.write32(model + 0x1c, DATA + 0x1100);
+        c.bus.write32(DATA + 0x1100, 0);
+        c.bus.write32(model + 0xc, DATA + 0x1200);
+        let skel = DATA + 0x1200;
+        let n = r.next_u32() % 3;
+        c.bus.write32(skel + 0x44, n);
+        c.bus.write32(skel + 0x38, DATA + 0x1400);
+        c.bus.write32(skel + 4, r.next_u32() % 4);
+        for k in 0..2 {
+            let name: &[u8] = if r.next_u32() % 2 == 0 {
+                b"root"
+            } else {
+                b"spine"
+            };
+            put_str_oc396(c, DATA + 0x1400 + 0x50 * k, name);
+        }
+        c.bus.write32(model + 0x2c, DATA + 0x1800);
+        fill(c, &mut r, DATA + 0x17e0, 0x30);
+        // The graphics manager: vtable slot 0x228, draw state.
+        let gr = DATA + 0x2000;
+        c.bus.write32(GAME_GP - 0x854, gr);
+        c.bus.write32(gr + 0x10d8, DATA + 0x2100);
+        c.bus.write16(DATA + 0x2100 + 0x228, 0);
+        c.bus
+            .write32(DATA + 0x2100 + 0x22c, crate::difftest::fakes::FAKE);
+        c.bus.write32(gr + 0xe84, DATA + 0x2200);
+        c.bus.write32(DATA + 0x2208, r.next_u32());
+        c.g[A0][0] = sx(this);
+    }
+
+    /// The preview render: not ready (pending, no model, not posed) or every
+    /// rider type with and without the outfit override; the root bone found
+    /// or not (real lookup, `strcmp`); with and without a layer.
+    #[test]
+    fn fe_module_rider_preview_render_matches() {
+        hook_preview_render_callees();
         covered(
             ee::s03::f_0019ee88__generated,
             fe_module_rider_preview_render,
             300,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0019_ee88, 7);
-                c.pc = 0x0019_ee88;
-                c.bus.write32(OC396_CTRL, OC396_MAGIC);
-                fill(c, &mut r, OC396_RET, 8);
-                put_words(
-                    c,
-                    0x0046_0b40,
-                    &[
-                        0x19ef30, 0x19ef44, 0x19ef58, 0x19ef6c, 0x19ef80, 0x19ef94, 0x19efa8,
-                        0x19efbc, 0x19efd0, 0x19efe4,
-                    ],
-                );
-                let this = DATA + 0x100;
-                let model = DATA + 0x1000;
-                let ready = seed % 8 != 0;
-                c.bus.write32(
-                    this + RIDER_PREVIEW_PENDING,
-                    if ready { u32::MAX } else { seed % 3 },
-                );
-                c.bus.write32(
-                    this + RIDER_PREVIEW_MODEL,
-                    if seed % 16 == 1 { 0 } else { model },
-                );
-                c.bus.write32(
-                    this + RIDER_PREVIEW_DIRTY,
-                    if seed % 16 == 2 { 0 } else { 1 },
-                );
-                c.bus
-                    .write32(this + RIDER_PREVIEW_TYPE, (seed / 2 % 13).wrapping_sub(1));
-                c.bus.write32(this + RIDER_PREVIEW_OUTFIT, seed % 2);
-                c.bus.write32(
-                    this + RIDER_PREVIEW_LAYER,
-                    if r.next_u32() % 3 == 0 {
-                        u32::MAX
-                    } else {
-                        r.next_u32() % 32
-                    },
-                );
-                c.bus.write32(this + RIDER_PREVIEW_FX, r.next_u32());
-                // The model's skeleton: the root bone's name list.
-                put_str_oc396(c, 0x004a_1978, b"root");
-                c.bus.write32(model + 0x1c, DATA + 0x1100);
-                c.bus.write32(DATA + 0x1100, 0);
-                c.bus.write32(model + 0xc, DATA + 0x1200);
-                let skel = DATA + 0x1200;
-                let n = r.next_u32() % 3;
-                c.bus.write32(skel + 0x44, n);
-                c.bus.write32(skel + 0x38, DATA + 0x1400);
-                c.bus.write32(skel + 4, r.next_u32() % 4);
-                for k in 0..2 {
-                    let name: &[u8] = if r.next_u32() % 2 == 0 {
-                        b"root"
-                    } else {
-                        b"spine"
-                    };
-                    put_str_oc396(c, DATA + 0x1400 + 0x50 * k, name);
-                }
-                c.bus.write32(model + 0x2c, DATA + 0x1800);
-                fill(c, &mut r, DATA + 0x17e0, 0x30);
-                // The graphics manager: vtable slot 0x228, draw state.
-                let gr = DATA + 0x2000;
-                c.bus.write32(GAME_GP - 0x854, gr);
-                c.bus.write32(gr + 0x10d8, DATA + 0x2100);
-                c.bus.write16(DATA + 0x2100 + 0x228, 0);
-                c.bus
-                    .write32(DATA + 0x2100 + 0x22c, crate::difftest::fakes::FAKE);
-                c.bus.write32(gr + 0xe84, DATA + 0x2200);
-                c.bus.write32(DATA + 0x2208, r.next_u32());
-                c.g[A0][0] = sx(this);
-            },
+            &preview_render_fixture,
         );
+    }
+
+    /// The skeleton's typed array has moved on from its block: the light goes where the bone is.
+    #[test]
+    fn preview_light_is_at_the_typed_root_bone() {
+        use crate::difftest::fakes::LOG_UNWIND_AT;
+        use ssx3_game_animation::animmodel::SkelPoses;
+        const BONES: u32 = DATA + 0x1800;
+        hook_preview_render_callees();
+        let mut c = crate::difftest::fresh();
+        preview_render_fixture(&mut c, 3);
+        c.bus.write32(LOG_UNWIND_AT, u32::MAX);
+        // The model's one bone, number 0, is the root.
+        c.bus.write32(DATA + 0x1200 + 0x4, 0);
+        c.bus.write32(DATA + 0x1200 + 0x44, 1);
+        put_str_oc396(&mut c, DATA + 0x1400, b"root");
+        c.note_block(BONES, 0x20);
+        let bone = [40f32, 50.0, -60.0, 1.0, 0.0, 0.0, 0.0, 1.0].map(f32::to_bits);
+        assert!(c.array::<SkelPoses>(BONES).unwrap().set(0, bone));
+        fe_module_rider_preview_render(&mut c);
+        // The position lent to `Irradiance_AddCameraRelativeLight`, at 0xa0 of the 0xe0 frame.
+        let at = crate::difftest::SP - 0xe0 + 0xa0;
+        let light = [0, 4, 8, 12].map(|i| c.bus.read32(at + i));
+        assert_eq!(light, bone[..4]);
     }
 
     pub(crate) use crate::game::sound::soundsys::tests::oc749_gate;

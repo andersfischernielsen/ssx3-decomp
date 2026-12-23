@@ -158,6 +158,8 @@ fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
     let hip = Addr(bones as u32).off(index << 5);
     abi::set_reg(c, A1, bones);
     abi::set_word(c, A2, hip.0);
+    // The skeleton is a typed array: write it back before reading its block.
+    c.release_object(bones as u32);
     hip.read_vec4(c)
 }
 
@@ -733,6 +735,30 @@ pub(crate) mod tests {
             assert_eq!(hips(&mut c, Addr(RIDER)).to_bits(), expected);
             assert_eq!([abi::reg(&c, A1), abi::reg(&c, A2)], leftover);
         }
+    }
+
+    /// Stands in for the typed skeleton, whose type is in a crate this one does not use.
+    struct Skeleton([u32; 4]);
+
+    impl ssx3_ee_rt::GuestObject for Skeleton {
+        fn load(bus: &mut ssx3_ee_rt::Bus, addr: u32) -> Self {
+            Skeleton([0, 4, 8, 12].map(|at| bus.read32(addr + at)))
+        }
+        fn store(&self, bus: &mut ssx3_ee_rt::Bus, addr: u32) {
+            for (at, word) in [0, 4, 8, 12].into_iter().zip(self.0) {
+                bus.write32(addr + at, word);
+            }
+        }
+    }
+
+    #[test]
+    fn hips_come_from_the_typed_skeleton() {
+        let mut c = fresh();
+        skeleton(&mut c, 0);
+        let moved = [40f32, 50.0, -60.0, 1.0].map(f32::to_bits);
+        c.object::<Skeleton>(BONES).0 = moved;
+        let hip = hips(&mut c, Addr(RIDER));
+        assert_eq!([hip.x.0, hip.y.0, hip.z.0, hip.w.0], moved);
     }
 
     #[test]
