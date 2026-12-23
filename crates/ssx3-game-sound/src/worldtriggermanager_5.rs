@@ -3,33 +3,28 @@
 //! `WorldTriggerInstance_Update` (0x002b4c38), the per-frame update of one active world sound
 //! trigger.
 //!
-//! The typed rewrite below is held from `TYPED` by the Rule 4 frontier: the function hands a
-//! private frame out-record (`sp+0` bank/type, `sp+4` sample, `sp+8` deferred) to the legacy
-//! `WorldTrigger_GetInfo`, reads it back to store `self+0x60`/`self+0x64`, branch on the found,
-//! deferred and type flags, and passes the same buffer to legacy `SSXAudioSystem_LoadTriggerBank`
-//! (which overwrites `sp+0` with the trigger type 3, read back for the type-3 loaded check). It
-//! also passes the legacy out-record's sample word (`sp+4`) to `CrowdAudio_AddSource` at the end
-//! of the crowd path. That is legacy out-record scratch read back by typed code and passed across
-//! calls, so the old body stays installed; the typed body and its boundary test are kept here for
-//! the frontier record.
+//! The trigger's `GetTriggerInfo` out-record (bank, sample, deferred) is a Rust value from the
+//! owned-result core `trigger_to_patch_value` (`worldtriggermanager`), `WorldTrigger_IsType5` is
+//! its `world_trigger_is_type5` core and the bank loader is `soundsys_23`'s
+//! `load_trigger_bank_core`: no private guest-stack scratch is lent to a register-level callee
+//! any more.
 //!
 //! The world trigger instance, the trigger manager (`gp+0x21e4`) and the audio system/queue
 //! structures stay in guest RAM at their addresses and layout because other areas are still
-//! register-level; fields are accessed through named offsets. Every callee stays a `gcall` by
-//! address so the call log matches the twin (including the `t0`-`t2` argument lanes of
-//! `WorldTrigger_GetInfo` and the `.lit4` fade word `gp-0x4548` copied into `f12` before
-//! `BankMonitor_StopHandle`). The volume scaling `(int)(volume * 127)` uses `FpuF32` in the exact
-//! PS2 FPU operation order.
+//! register-level; fields are accessed through named offsets. Every other callee stays a `gcall`
+//! by address so the call log matches the twin (including the `.lit4` fade word `gp-0x4548`
+//! copied into `f12` before `BankMonitor_StopHandle`). The volume scaling `(int)(volume * 127)`
+//! uses `FpuF32` in the exact PS2 FPU operation order.
 //!
 //! Not reproduced on purpose: cycle charges, the old stack frame and saved registers, the `v0`
 //! leftover of a void function, stale argument registers for callees that do not read them, and
 //! FPU scratch residue (`f0`, `f1`, `f2`). Kernel services: none.
 
-#![allow(dead_code)]
-
 use crate::call::{gcall, Unwound};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::soundsys_23::load_trigger_bank_core;
+use crate::worldtriggermanager::{trigger_to_patch_value, world_trigger_is_type5};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -38,16 +33,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-const IS_TYPE5: u32 = 0x002b_5838;
 const IS_DUPLICATE_ACTIVE: u32 = 0x002b_66e8;
-const GET_INFO: u32 = 0x002b_5818;
 const RESET: u32 = 0x002b_5898;
 const GET_AUDIO: u32 = 0x0028_b180;
 const FIND_RIDER: u32 = 0x0028_5d98;
 const COUNT_ACTIVE_OTHERS: u32 = 0x002b_6630;
 const STRCMP: u32 = 0x0041_65a8;
 const GET_NAME: u32 = 0x002b_5878;
-const LOAD_TRIGGER_BANK: u32 = 0x0029_b818;
 const IS_TRIGGER_FLAG4: u32 = 0x002b_67d8;
 const WAS_PLAYED: u32 = 0x002b_6808;
 const IS_TRIGGER_FLAG8: u32 = 0x002b_6988;
@@ -110,18 +102,6 @@ fn fade_word(c: &mut Cpu) -> u32 {
     rd32(c, at)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` only when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 #[inline]
 fn scaled_volume(c: &mut Cpu, this: u32) -> i32 {
     let volume = rd32(c, this.wrapping_add(WTI_VOLUME));
@@ -142,20 +122,18 @@ fn queue_store(c: &mut Cpu, mgr: u32, q: u32, off: u32, shift: u32, field: u32, 
 
 /// Open a new slot on the audio system's push queue (the inlined `SFX_PushDefault`): copy the
 /// 24-byte default entry, reset the slot's per-sound tables (fade 100/90/50, volume 127, flag 1)
-/// and set its bank and sample, taken from the frame's out-record (`from_frame`) or the instance.
-/// Returns the audio system from the block's final `SSXAudioSystem_GetInstance`.
-fn queue_sound(c: &mut Cpu, this: u32, scratch: u32, from_frame: bool) -> R<u32> {
+/// and set its bank and sample, taken from the trigger info just resolved (`info`) or from the
+/// instance. Returns the audio system from the block's final `SSXAudioSystem_GetInstance`.
+fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
     let audio = gcall(c, GET_AUDIO, [])?;
-    let bank = if from_frame {
-        rd32(c, scratch)
-    } else {
-        rd32(c, this.wrapping_add(WTI_BANK))
+    let bank = match info {
+        Some((bank, _)) => bank,
+        None => rd32(c, this.wrapping_add(WTI_BANK)),
     };
     let mgr = rd32(c, audio);
-    let sample = if from_frame {
-        rd32(c, scratch.wrapping_add(4))
-    } else {
-        rd32(c, this.wrapping_add(WTI_SAMPLE))
+    let sample = match info {
+        Some((_, sample)) => sample,
+        None => rd32(c, this.wrapping_add(WTI_SAMPLE)),
     };
     let cur = rd32(c, mgr.wrapping_add(0x1f4));
     let q = mgr.wrapping_add(0x1d8);
@@ -311,7 +289,7 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
             c.f[12] = fade_word(c);
             gcall(c, STOP_HANDLE, [a0, handle as u32, 1])?;
         }
-        let audio = queue_sound(c, this, 0, false)?;
+        let audio = queue_sound(c, this, None)?;
         let (entry, clamped) = volume_and_entry(c, audio, this);
         let audio = voice_tail(c, this, entry, clamped)?;
         let handle = gcall(c, PLAY_PUSHED_SOUND, [audio])?;
@@ -343,125 +321,121 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 /// `void WorldTriggerInstance_Update(WorldTriggerInstance* self)` (0x002b4c38).
+///
+/// The trigger info (`GetTriggerInfo`'s bank, sample and deferred words and its answer) is the
+/// owned `TriggerPatch` of `trigger_to_patch_value`; the bank loader's `*rec = 3` write went to
+/// the same frame word the bank already held (the loader runs only for bank 3).
 pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x20, |c, scratch| {
-        let handle = rd32(c, this.wrapping_add(WTI_HANDLE)) as i32;
-        if handle != HANDLE_IDLE {
-            return running(c, this);
-        }
-        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
-        let is_type5 = gcall(c, IS_TYPE5, [this, idx])?;
-        let crowd = is_type5 != 0;
-        wr32(c, this.wrapping_add(WTI_CROWD), crowd as u32);
-        if !crowd {
-            let manager = trigger_manager(c);
-            let id = rd32(c, this.wrapping_add(WTI_ID));
-            let key = rd32(c, this.wrapping_add(WTI_KEY));
-            let dup = gcall(c, IS_DUPLICATE_ACTIVE, [manager, id, key, this])?;
-            if dup != 0 {
-                gcall(c, RESET, [this])?;
-                return Ok(());
-            }
-        }
-        let a3 = scratch | 4;
-        let t0 = scratch | 8;
-        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
-        let owner = rd32(c, this.wrapping_add(WTI_OWNER));
-        let found = gcall(c, GET_INFO, [this, idx, scratch, a3, t0, owner, 0])?;
-        let bank = rd32(c, scratch);
-        let sample = rd32(c, scratch.wrapping_add(4));
-        wr32(c, this.wrapping_add(WTI_BANK), bank);
-        wr32(c, this.wrapping_add(WTI_SAMPLE), sample);
-        if found == 0 {
+    let handle = rd32(c, this.wrapping_add(WTI_HANDLE)) as i32;
+    if handle != HANDLE_IDLE {
+        return running(c, this);
+    }
+    let idx = c.lw(this.wrapping_add(WTI_INDEX));
+    let crowd = world_trigger_is_type5(c, idx)? != 0;
+    wr32(c, this.wrapping_add(WTI_CROWD), crowd as u32);
+    if !crowd {
+        let manager = trigger_manager(c);
+        let id = rd32(c, this.wrapping_add(WTI_ID));
+        let key = rd32(c, this.wrapping_add(WTI_KEY));
+        let dup = gcall(c, IS_DUPLICATE_ACTIVE, [manager, id, key, this])?;
+        if dup != 0 {
             gcall(c, RESET, [this])?;
             return Ok(());
         }
-        if rd32(c, scratch.wrapping_add(8)) != 0 {
+    }
+    let manager = trigger_manager(c);
+    let idx = c.lw(this.wrapping_add(WTI_INDEX));
+    let viewport = c.lw(this.wrapping_add(WTI_OWNER));
+    let info = trigger_to_patch_value(c, manager, idx, viewport, 0)?;
+    // `check` is clear, so every path of the lookup writes both words.
+    let bank = info.bank.unwrap_or(0);
+    let sample = info.patch.unwrap_or(0);
+    wr32(c, this.wrapping_add(WTI_BANK), bank);
+    wr32(c, this.wrapping_add(WTI_SAMPLE), sample);
+    if info.found == 0 {
+        gcall(c, RESET, [this])?;
+        return Ok(());
+    }
+    if info.no_audio != 0 {
+        wr32(c, this.wrapping_add(WTI_HANDLE), HANDLE_NONE as u32);
+        return Ok(());
+    }
+    let mut load_result = 0xffff_ffffu32;
+    if bank == BANKED_TYPE {
+        let audio = gcall(c, GET_AUDIO, [])?;
+        let rider = gcall(c, FIND_RIDER, [audio, 0xffff_ffff])?;
+        let rider_owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
+        let owner = rd32(c, this.wrapping_add(WTI_OWNER));
+        if rider_owner != owner {
+            gcall(c, RESET, [this])?;
+            return Ok(());
+        }
+        let manager = trigger_manager(c);
+        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+        let others = gcall(c, COUNT_ACTIVE_OTHERS, [manager, idx])?;
+        if (others as i32) > 0 {
+            gcall(c, RESET, [this])?;
+            return Ok(());
+        }
+        let bank_name = this.wrapping_add(WTI_BANK_NAME);
+        let cmp = gcall(c, STRCMP, [bank_name, EMPTY_NAME])?;
+        if cmp == 0 {
+            let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+            let named = gcall(c, GET_NAME, [this, idx, bank_name])?;
+            if named == 0 {
+                gcall(c, RESET, [this])?;
+                return Ok(());
+            }
+        }
+        let audio = gcall(c, GET_AUDIO, [])?;
+        load_result = load_trigger_bank_core(c, audio, bank_name)?;
+    }
+    let manager = trigger_manager(c);
+    let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+    let flag4 = gcall(c, IS_TRIGGER_FLAG4, [manager, idx])?;
+    if flag4 != 0 {
+        let manager = trigger_manager(c);
+        let id = rd32(c, this.wrapping_add(WTI_ID));
+        let played = gcall(c, WAS_PLAYED, [manager, id])?;
+        if played == 0 {
+            gcall(c, RESET, [this])?;
+            return Ok(());
+        }
+    }
+    if bank == BANKED_TYPE && load_result != 1 {
+        return Ok(());
+    }
+    let manager = trigger_manager(c);
+    let idx = rd32(c, this.wrapping_add(WTI_INDEX));
+    let flag8 = gcall(c, IS_TRIGGER_FLAG8, [manager, idx])?;
+    if flag8 != 0 {
+        let manager = trigger_manager(c);
+        let id = rd32(c, this.wrapping_add(WTI_ID));
+        let crossed = gcall(c, CHECK_CROSSING, [manager, id, this])?;
+        if crossed == 0 {
             wr32(c, this.wrapping_add(WTI_HANDLE), HANDLE_NONE as u32);
             return Ok(());
         }
-        let mut load_result = 0xffff_ffffu32;
-        if bank == BANKED_TYPE {
-            let audio = gcall(c, GET_AUDIO, [])?;
-            let rider = gcall(c, FIND_RIDER, [audio, 0xffff_ffff])?;
-            let rider_owner = rd32(c, rider.wrapping_add(RIDER_OWNER));
-            let owner = rd32(c, this.wrapping_add(WTI_OWNER));
-            if rider_owner != owner {
-                gcall(c, RESET, [this])?;
-                return Ok(());
-            }
-            let manager = trigger_manager(c);
-            let idx = rd32(c, this.wrapping_add(WTI_INDEX));
-            let others = gcall(c, COUNT_ACTIVE_OTHERS, [manager, idx])?;
-            if (others as i32) > 0 {
-                gcall(c, RESET, [this])?;
-                return Ok(());
-            }
-            let bank_name = this.wrapping_add(WTI_BANK_NAME);
-            let cmp = gcall(c, STRCMP, [bank_name, EMPTY_NAME])?;
-            if cmp == 0 {
-                let idx = rd32(c, this.wrapping_add(WTI_INDEX));
-                let named = gcall(c, GET_NAME, [this, idx, bank_name])?;
-                if named == 0 {
-                    gcall(c, RESET, [this])?;
-                    return Ok(());
-                }
-            }
-            let audio = gcall(c, GET_AUDIO, [])?;
-            load_result = gcall(c, LOAD_TRIGGER_BANK, [audio, bank_name, scratch])?;
-        }
-        let manager = trigger_manager(c);
-        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
-        let flag4 = gcall(c, IS_TRIGGER_FLAG4, [manager, idx])?;
-        if flag4 != 0 {
-            let manager = trigger_manager(c);
-            let id = rd32(c, this.wrapping_add(WTI_ID));
-            let played = gcall(c, WAS_PLAYED, [manager, id])?;
-            if played == 0 {
-                gcall(c, RESET, [this])?;
-                return Ok(());
-            }
-        }
-        if rd32(c, scratch) == BANKED_TYPE && load_result != 1 {
-            return Ok(());
-        }
-        let manager = trigger_manager(c);
-        let idx = rd32(c, this.wrapping_add(WTI_INDEX));
-        let flag8 = gcall(c, IS_TRIGGER_FLAG8, [manager, idx])?;
-        let crowd_flag;
-        if flag8 != 0 {
-            let manager = trigger_manager(c);
-            let id = rd32(c, this.wrapping_add(WTI_ID));
-            let crossed = gcall(c, CHECK_CROSSING, [manager, id, this])?;
-            if crossed == 0 {
-                wr32(c, this.wrapping_add(WTI_HANDLE), HANDLE_NONE as u32);
-                return Ok(());
-            }
-            crowd_flag = rd32(c, this.wrapping_add(WTI_CROWD));
-        } else {
-            crowd_flag = rd32(c, this.wrapping_add(WTI_CROWD));
-        }
-        if crowd_flag != 0 {
-            let audio = gcall(c, GET_AUDIO, [])?;
-            gcall(c, PUSH_PLAY_PARAMS, [audio])?;
-            let audio = gcall(c, GET_AUDIO, [])?;
-            let (entry, clamped) = volume_and_entry(c, audio, this);
-            let audio = voice_tail(c, this, entry, clamped)?;
-            let sample = rd32(c, scratch.wrapping_add(4));
-            let handle = gcall(c, ADD_SOURCE, [audio, sample])?;
-            wr32(c, this.wrapping_add(WTI_HANDLE), handle);
-        } else {
-            let audio = queue_sound(c, this, scratch, true)?;
-            let (entry, clamped) = volume_and_entry(c, audio, this);
-            let audio = voice_tail(c, this, entry, clamped)?;
-            let handle = gcall(c, PLAY_PUSHED_SOUND, [audio])?;
-            wr32(c, this.wrapping_add(WTI_HANDLE), handle);
-        }
-        Ok(())
-    })
+    }
+    if rd32(c, this.wrapping_add(WTI_CROWD)) != 0 {
+        let audio = gcall(c, GET_AUDIO, [])?;
+        gcall(c, PUSH_PLAY_PARAMS, [audio])?;
+        let audio = gcall(c, GET_AUDIO, [])?;
+        let (entry, clamped) = volume_and_entry(c, audio, this);
+        let audio = voice_tail(c, this, entry, clamped)?;
+        let handle = gcall(c, ADD_SOURCE, [audio, sample])?;
+        wr32(c, this.wrapping_add(WTI_HANDLE), handle);
+    } else {
+        let audio = queue_sound(c, this, Some((bank, sample)))?;
+        let (entry, clamped) = volume_and_entry(c, audio, this);
+        let audio = voice_tail(c, this, entry, clamped)?;
+        let handle = gcall(c, PLAY_PUSHED_SOUND, [audio])?;
+        wr32(c, this.wrapping_add(WTI_HANDLE), handle);
+    }
+    Ok(())
 }
 
-/// The adapter for 0x002b4c38 (held from `TYPED` by the Rule 4 out-record frontier).
+/// The adapter for 0x002b4c38.
 fn a_world_trigger_instance_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if world_trigger_instance_update(c, c.g[A0][0] as u32).is_ok() {
@@ -470,16 +444,19 @@ fn a_world_trigger_instance_update(c: &mut Cpu) {
     }
 }
 
-/// The replacements of this unit: empty, because `WorldTriggerInstance_Update` is held by the
-/// Rule 4 legacy out-record frontier.
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[(
+    0x002b_4c38,
+    a_world_trigger_instance_update,
+    "WorldTriggerInstance_Update",
+)];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{fill, DATA, GAME_GP};
 
     const GATE: u32 = DATA + 0x2620;
@@ -487,15 +464,9 @@ mod tests {
     const SEEDS: u32 = 160;
 
     const CFG: u32 = DATA + 0x10000;
-    const CFG_IS_TYPE5: u32 = 0x00;
     const CFG_IS_DUP: u32 = 0x04;
-    const CFG_FOUND: u32 = 0x08;
-    const CFG_GET_BANK: u32 = 0x0c;
-    const CFG_GET_SAMPLE: u32 = 0x10;
-    const CFG_GET_DEFERRED: u32 = 0x14;
     const CFG_STRCMP: u32 = 0x18;
     const CFG_GETNAME: u32 = 0x1c;
-    const CFG_LOAD_RESULT: u32 = 0x20;
     const CFG_FLAG4: u32 = 0x24;
     const CFG_WAS_PLAYED: u32 = 0x28;
     const CFG_FLAG8: u32 = 0x2c;
@@ -508,11 +479,10 @@ mod tests {
     const CFG_PLAY_PUSHED: u32 = 0x48;
     const CFG_FIND_INSTANCE: u32 = 0x4c;
     const CFG_NAME_WRITE: u32 = 0x50;
-    const CFG_JOURNAL_T1: u32 = 0x60;
-    const CFG_JOURNAL_T2: u32 = 0x68;
+    const CFG_PASAY: u32 = 0x58;
 
     const SELF: u32 = DATA + 0x12000;
-    const MANAGER: u32 = DATA + 0x12400;
+    const MANAGER: u32 = DATA + 0x31000;
     const RIDER: u32 = DATA + 0x12600;
     const INSTANCE: u32 = DATA + 0x13000;
     const AUDIO: u32 = DATA + 0x20000;
@@ -522,6 +492,16 @@ mod tests {
     const BANKS: u32 = DATA + 0x22100;
     const SAMPLES: u32 = DATA + 0x22200;
     const TABLES: u32 = DATA + 0x23000;
+    /// The bank manager's record table (`MGR + 0xacc`, stride 0x60); the loader reads record 3.
+    const BANK_TABLE: u32 = DATA + 0x21800;
+    /// The world trigger manager's trigger table (8 bytes per trigger) and its data objects.
+    const TRIG_TABLE: u32 = DATA + 0x30000;
+    const TRIG_OBJ: u32 = DATA + 0x30400;
+    const WTM_TRIGGER_TABLE: u32 = 0x33c;
+    const WTM_NUM_TRIGGERS: u32 = 0x340;
+    const OBJ_BANK: u32 = 0x10;
+    const OBJ_PATCH0: u32 = 0x14;
+    const MGR_BANK_TABLE: u32 = 0xacc;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -551,30 +531,16 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_is_type5 s08 OVERRIDE_002B5838 f_002b5838__generated |c| {
-            let v = c.bus.read32(CFG + CFG_IS_TYPE5);
-            answer(c, v)
-        };
         fake_is_dup s08 OVERRIDE_002B66E8 f_002b66e8__generated |c| {
             let v = c.bus.read32(CFG + CFG_IS_DUP);
             answer(c, v)
         };
-        fake_get_info s08 OVERRIDE_002B5818 f_002b5818__generated |c| {
-            let a2 = c.g[A2][0] as u32;
-            let a3 = c.g[A3][0] as u32;
-            let t0 = c.g[T0][0] as u32;
-            let bank = c.bus.read32(CFG + CFG_GET_BANK);
-            let sample = c.bus.read32(CFG + CFG_GET_SAMPLE);
-            let deferred = c.bus.read32(CFG + CFG_GET_DEFERRED);
-            c.bus.write32(a2, bank);
-            c.bus.write32(a3, sample);
-            c.bus.write32(t0, deferred);
-            c.sd(CFG + CFG_JOURNAL_T1, c.g[T1][0]);
-            c.sd(CFG + CFG_JOURNAL_T2, c.g[T2][0]);
-            let v = c.bus.read32(CFG + CFG_FOUND);
+        fake_reset s08 OVERRIDE_002B5898 f_002b5898__generated |c| answer(c, 0);
+        fake_pasay s08 OVERRIDE_002A34D0 f_002a34d0__generated |c| {
+            let v = c.bus.read32(CFG + CFG_PASAY);
             answer(c, v)
         };
-        fake_reset s08 OVERRIDE_002B5898 f_002b5898__generated |c| answer(c, 0);
+        fake_unload s07 OVERRIDE_0028BCE8 f_0028bce8__generated |c| answer(c, 0);
         fake_audio s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
             let v = c.bus.read32(CFG + CFG_AUDIO);
             answer(c, v)
@@ -596,12 +562,6 @@ mod tests {
             let w = c.bus.read32(CFG + CFG_NAME_WRITE);
             c.bus.write32(a2, w);
             let v = c.bus.read32(CFG + CFG_GETNAME);
-            answer(c, v)
-        };
-        fake_load_trigger_bank s08 OVERRIDE_0029B818 f_0029b818__generated |c| {
-            let a2 = c.g[A2][0] as u32;
-            c.bus.write32(a2, 3);
-            let v = c.bus.read32(CFG + CFG_LOAD_RESULT);
             answer(c, v)
         };
         fake_flag4 s08 OVERRIDE_002B67D8 f_002b67d8__generated |c| {
@@ -646,6 +606,25 @@ mod tests {
         put32(c, q.wrapping_add(off), table);
     }
 
+    /// The old body runs the legacy lookups for real (`IsType5`, `GetInfo`, the manager's
+    /// `GetTriggerInfo`/special lookup and `LoadTriggerBank`): the typed body folds them into
+    /// Rust, so their own entries are not compared. The leaf callees take no float argument.
+    fn update_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            0x002b_5838 | 0x002b_5818 | 0x002b_63d0 | 0x002b_6550 | 0x0029_b818 => Map::Drop(0),
+            0x0028_b180 | 0x002a_34d0 | 0x002b_67d8 => {
+                Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0])
+            }
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    // The trigger info comes from the real manager table: `idx` 1 is a banked trigger (bank and
+    // sample from its data object), an unknown type 4 (not found, bank 0) or, for the deferred
+    // case, the PA trigger 0x4d (an unknown type: noaudio set, found = the `PA_Say` answer). A
+    // crowd (type 5) trigger is a banked one with bank 5, so the crowd cases never have bank 3.
+    // The bank loader runs for real over a bank table whose record 3 has status 1 (loaded:
+    // answer 1) or 2 (answer -1); with a nonzero `strcmp` answer it also calls the unload fake.
     // Branches: idle vs running handle; start crowd/sound; duplicate reset; GetInfo not found
     // reset, deferred store, banked rider mismatch/count-active reset, named/unnamed GetName
     // reset/success, LoadTriggerBank result 1/not-1, flag-4 WasPlayed reset, both flag-8
@@ -654,7 +633,7 @@ mod tests {
     // volume clamp negative/in-range/large, target on/off, queue slot indices 0..3.
     #[test]
     fn world_trigger_instance_update_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s08::f_002b4c38__generated,
             a_world_trigger_instance_update,
             SEEDS,
@@ -694,7 +673,7 @@ mod tests {
                 match case {
                     0 => {
                         is_type5 = 1;
-                        found = 0;
+                        is_dup = 1;
                     }
                     1 => {
                         is_dup = 1;
@@ -769,7 +748,6 @@ mod tests {
                         getname_ret = 0;
                     }
                     15 => {
-                        is_type5 = 1;
                         bank = 3;
                         strcmp_ret = 0;
                         getname_ret = 1;
@@ -867,7 +845,6 @@ mod tests {
                         vol_bits = 0xbf00_0000;
                     }
                     29 => {
-                        is_type5 = 1;
                         bank = 3;
                         others = (-3i32) as u32;
                         load_result = 1;
@@ -883,7 +860,7 @@ mod tests {
                         was_played = 0;
                     }
                     _ => {
-                        is_type5 = 0xdead_beef;
+                        is_type5 = 1;
                         has_target = true;
                         cur = 1;
                         vol_bits = 0x3f00_0000;
@@ -931,7 +908,8 @@ mod tests {
                 );
                 put32(c, SELF + WTI_ID, r.next_u32() | 1);
                 put32(c, SELF + WTI_KEY, r.next_u32());
-                put32(c, SELF + WTI_INDEX, 1 + (r.next_u32() % 16));
+                let idx: u32 = if deferred != 0 { 0x4d } else { 1 };
+                put32(c, SELF + WTI_INDEX, idx);
                 put32(c, SELF + WTI_VOLUME, vol_bits);
                 put32(
                     c,
@@ -972,16 +950,40 @@ mod tests {
                     },
                 );
 
+                // The real manager: its trigger table holds the entry `idx` selects.
                 let sample = r.next_u32();
-                put32(c, CFG + CFG_IS_TYPE5, is_type5);
+                fill(c, &mut r, MANAGER, 0x344 / 4);
+                fill(c, &mut r, TRIG_TABLE, 0x280 / 4);
+                fill(c, &mut r, TRIG_OBJ, 0x80 / 4);
+                put32(c, MANAGER + WTM_TRIGGER_TABLE, TRIG_TABLE);
+                put32(c, MANAGER + WTM_NUM_TRIGGERS, 0x50);
+                let entry = TRIG_TABLE + 8 * idx;
+                if deferred != 0 {
+                    put32(c, entry, 7);
+                } else if found == 0 {
+                    put32(c, entry, 4);
+                } else {
+                    put32(c, entry, 1);
+                    put32(c, entry + 4, TRIG_OBJ);
+                    put32(c, TRIG_OBJ + OBJ_BANK, if is_type5 != 0 { 5 } else { bank });
+                    put32(c, TRIG_OBJ + OBJ_PATCH0, sample);
+                }
+                put32(c, CFG + CFG_PASAY, r.next_u32() | 1);
+                // The bank loader's record 3: status 1 (loaded) or 2.
+                put32(c, MGR + MGR_BANK_TABLE, BANK_TABLE);
+                fill(c, &mut r, BANK_TABLE, 0x400 / 4);
+                put32(
+                    c,
+                    BANK_TABLE + 3 * 0x60,
+                    if load_result == 1 { 1 } else { 2 },
+                );
+                // Words the old body reads but never writes (the lookups' frames).
+                for a in (crate::difftest::SP - 0x400..crate::difftest::SP).step_by(4) {
+                    c.bus.write32(a, 0);
+                }
                 put32(c, CFG + CFG_IS_DUP, is_dup);
-                put32(c, CFG + CFG_FOUND, found);
-                put32(c, CFG + CFG_GET_BANK, bank);
-                put32(c, CFG + CFG_GET_SAMPLE, sample);
-                put32(c, CFG + CFG_GET_DEFERRED, deferred);
                 put32(c, CFG + CFG_STRCMP, strcmp_ret);
                 put32(c, CFG + CFG_GETNAME, getname_ret);
-                put32(c, CFG + CFG_LOAD_RESULT, load_result);
                 put32(c, CFG + CFG_FLAG4, flag4);
                 put32(c, CFG + CFG_WAS_PLAYED, was_played);
                 put32(c, CFG + CFG_FLAG8, flag8);
@@ -994,10 +996,10 @@ mod tests {
                 put32(c, CFG + CFG_PLAY_PUSHED, r.next_u32());
                 put32(c, CFG + CFG_FIND_INSTANCE, find_instance);
                 put32(c, CFG + CFG_NAME_WRITE, r.next_u32() | 1);
-                put32(c, CFG + CFG_JOURNAL_T1, 0);
-                put32(c, CFG + CFG_JOURNAL_T2, 0);
                 c.g[A0][0] = sx(SELF);
             },
+            update_map,
+            &[],
         );
     }
 }
