@@ -14,10 +14,6 @@
 //! the old size (`0xb0`) at the old offsets, and stores those frame pointers in the objects as
 //! the old body does. Floats: none of these functions computes floats.
 //!
-//! Held (Rule 4): `IniParser_ReadInt` (0x2a7ea8) is not rewritten and not in `TYPED`. Its old
-//! body calls `sscanf` (0x4178b0) with a private guest-stack int out-record (`a2 = sp`) and then
-//! reads that stack word back as its return value; the old body stays in place.
-//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and register saves (apart from
 //! the `MIDIBanks_BaseCtor` stack copies), the `v0` leftovers of void functions, and stale
 //! argument registers for callees that ignore them. Kernel services: none (no semaphore, thread,
