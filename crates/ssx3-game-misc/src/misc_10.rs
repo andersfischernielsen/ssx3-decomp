@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use std::ops::Neg;
 
 type R<T> = Result<T, Unwound>;
@@ -108,7 +109,6 @@ const NO_ANIM: u64 = 0x1b6;
 /// gp-relative constants (`gp - off` unless noted).
 const GP_SURFACE_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
-const GAME_SURFACES: u32 = 0x44;
 const SURFACE_STRIDE: u32 = 0xb0;
 const SURFACE_FATAL: u32 = 0x44;
 const GP_STEEP_NORMAL_Z: u32 = 0x7f08;
@@ -600,7 +600,7 @@ pub fn rider_handle_impact(
         let gp = c.g[GP][0] as u32;
         let world = rd32(c, gp.wrapping_sub(GP_SURFACE_WORLD));
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
-        let surfaces = rd32(c, game.wrapping_add(GAME_SURFACES));
+        let surfaces = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
         let offset = (surface_full as u32).wrapping_mul(SURFACE_STRIDE);
         let entry = surfaces.wrapping_add(offset);
         if c.lw(entry.wrapping_add(SURFACE_FATAL)) != 0 {
@@ -885,6 +885,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
+    /// `GameModule.surf_prop_cache`.
+    const GAME_SURFACES: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, DATA, GAME_GP};

@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -286,8 +287,6 @@ const CHASE_SLOT_READY: u32 = 9;
 /// object's rider array (+0x28).
 const CHASE_MANAGER_GP: u32 = 0x848;
 const CHASE_MGR_HOLDER: u32 = 0x84;
-const CHASE_HOLDER_AI: u32 = 0xc;
-const CHASE_AI_RIDERS: u32 = 0x28;
 /// `.lit4` constants (`gp - off`): 1/2pi, 2pi, pi/2 (twice), pi.
 const CHASE_INV_TWO_PI_GP: u32 = 0x7fa8;
 const CHASE_TWO_PI_GP: u32 = 0x7fa4;
@@ -368,13 +367,16 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
     let mgr = chase_rd(c, gp.wrapping_sub(CHASE_MANAGER_GP));
     let model_heading = chase_rdf(c, model.wrapping_add(CHASE_MODEL_HEADING));
     let holder = chase_rd(c, mgr.wrapping_add(CHASE_MGR_HOLDER));
+    let ai_obj = c.read_object::<GameModule, _>(holder, |g| g.ai);
     let rec = model.wrapping_add(slot.wrapping_mul(CHASE_REC_SIZE));
-    let ai_obj = chase_rd(c, holder.wrapping_add(CHASE_HOLDER_AI));
     let rec_heading = chase_rdf(c, rec.wrapping_add(CHASE_REC_HEADING));
-    let tgt = chase_rd(
-        c,
-        ai_obj.wrapping_add(slot << 2).wrapping_add(CHASE_AI_RIDERS),
-    );
+    let Some(tgt) = c.read_object::<Ai, _>(ai_obj, |a| a.riders.get(slot as usize).copied()) else {
+        c.fatal(
+            0x0010_0f88,
+            "ComputerActorRider_CruiseChaseRider: target rider slot past the AI's rider table",
+        );
+        return Err(Unwound);
+    };
     let diff = rec_heading - model_heading;
     // floor(diff / 2pi + 0.5): truncate, then step down when that rounded up.
     let plus_half = diff * inv_two_pi + FpuF32(0x3f00_0000);

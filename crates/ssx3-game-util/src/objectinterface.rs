@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,7 +53,9 @@ const GP_ADDR: u32 = 0x004a_30f0;
 /// block (`+0x88`) and occlusion manager (`+0x8c`).
 const WORLD_PTR: u32 = GP_ADDR - 0x848;
 const WORLD_INSTANCES_MAN: u32 = 0x84;
+#[cfg(test)]
 const MAN_INSTANCES: u32 = 0x88;
+#[cfg(test)]
 const MAN_OCCLUSION: u32 = 0x8c;
 /// The occlusion manager: the instance count (`+0x10c`), the candidate mask (`+0x110`) and the
 /// instance pointers (`+0x8`, 8 bytes apart).
@@ -132,7 +135,7 @@ fn gvcall_t(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a: &[u32], t: &[u32]) 
 pub fn world_get_instances_man(c: &mut Cpu) -> u32 {
     let world = rd32(c, WORLD_PTR);
     let man = rd32(c, world + WORLD_INSTANCES_MAN);
-    rd32(c, man + MAN_INSTANCES)
+    c.read_object::<GameModule, _>(man, |g| g.instance_man)
 }
 
 /// `void* World_GetAvalancheMatrix(void* a0, void* a1)` (0x2d1cf0): forwards its arguments
@@ -148,7 +151,7 @@ pub fn world_get_avalanche_matrix(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
 pub fn world_is_occluded(c: &mut Cpu, p: u32) -> bool {
     let world = rd32(c, WORLD_PTR);
     let man = rd32(c, world + WORLD_INSTANCES_MAN);
-    let occ = rd32(c, man + MAN_OCCLUSION);
+    let occ = c.read_object::<GameModule, _>(man, |g| g.occlusion_man);
     let count = rd32(c, occ + OCC_COUNT) as i32;
     let mask = rd32(c, occ + OCC_MASK);
     for i in 0..count.max(0) as u32 {

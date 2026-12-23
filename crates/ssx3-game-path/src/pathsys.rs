@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,6 +94,7 @@ const NEAREST_START: u32 = 0x0049_e6b4;
 /// section manager's BE location id (`+0x1bc`).
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_SECTION_MAN: u32 = 0x78;
 const SECTION_LOCATION: u32 = 0x1bc;
 /// The BE interface kind of the mission interface.
@@ -216,7 +218,7 @@ pub fn find_nearest_marker(c: &mut Cpu, this: u32, pos: u32) -> R<u32> {
             let game = rd32(c, app + APP_GAME);
             let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
             let id = rd32(c, entry + SP_ARG);
-            let section_man = rd32(c, game + GAME_SECTION_MAN);
+            let section_man = c.read_object::<GameModule, _>(game, |g| g.section_man);
             let location = rd32(c, section_man + SECTION_LOCATION);
             if gcall(c, IS_SESSION_POINT, [iface, id, location])? != 0 {
                 let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);

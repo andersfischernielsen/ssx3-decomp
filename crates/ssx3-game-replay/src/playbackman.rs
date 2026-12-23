@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,6 +92,7 @@ const PROCESS_LIST_NEXT: u32 = 0x0035_4ef8;
 /// `SSXApp` pointer (`gp - 0x848`): its `Game` at `+0x84`, the game's replay at `+0x28` of that.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_REPLAY: u32 = 0x28;
 const GAME_RACE: u32 = 0x84;
 /// The process manager (`gp + 0x2898`).
@@ -135,8 +137,11 @@ const STREAM_PAYLOAD: u32 = 0x1_c200;
 // The game: the race (`+0x84`) with its camera (`+0x4`); the level: `+0x8`, `+0x28` and the
 // current rider `+0x70` (its camera target `+0x18`).
 const RACE_CAMERA: u32 = 0x4;
+#[cfg(test)]
 const LEVEL_FIELD8: u32 = 0x8;
+#[cfg(test)]
 const LEVEL_FIELD28: u32 = 0x28;
+#[cfg(test)]
 const LEVEL_RIDER: u32 = 0x70;
 const RIDER_TARGET: u32 = 0x18;
 
@@ -213,13 +218,13 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 fn game_replay(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    rd32(c, game.wrapping_add(GAME_REPLAY))
+    c.read_object::<GameModule, _>(game, |g| g.replay)
 }
 
 /// The replay of a manager: `this->game->replay`.
 fn pbm_replay(c: &mut Cpu, this: u32) -> u32 {
     let game = rd32(c, this + PBM_GAME);
-    rd32(c, game + GAME_REPLAY)
+    c.read_object::<GameModule, _>(game, |g| g.replay)
 }
 
 // --- Playback manager. -------------------------------------------------------------------------
@@ -278,8 +283,10 @@ pub fn playbackman_start_playback(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let level = rd32(c, this + PBM_LEVEL);
+    c.release_object(level);
     gcall(c, AI_DESTROY_MISSION_RIDERS, [level])?;
     let level = rd32(c, this + PBM_LEVEL);
+    c.release_object(level);
     gcall(c, AI_SETUP_MISSION_RIDER, [level])?;
     let replay = pbm_replay(c, this);
     // `replay->saved = replay->state`, and the state word stays in `a2` for the callee.
@@ -294,10 +301,10 @@ pub fn playbackman_start_playback(c: &mut Cpu, this: u32) -> R<()> {
     let block = rd32(c, this + PBM_STREAM);
     let level = rd32(c, this + PBM_LEVEL);
     let frame = rd32(c, block + STREAM_RANDOM_FRAME);
-    wr32(c, level + LEVEL_FIELD8, frame);
+    c.object::<Ai>(level).tick = frame as i32;
     wr32(c, this + PBM_MODE, MODE_PLAY);
     let level = rd32(c, this + PBM_LEVEL);
-    let rider = rd32(c, level + LEVEL_RIDER);
+    let rider = c.read_object::<Ai, _>(level, |a| a.mission_rider);
     let target = if rider != 0 {
         rd32(c, rider + RIDER_TARGET)
     } else {
@@ -318,8 +325,10 @@ pub fn playback_man_stop_playback(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let level = rd32(c, this + PBM_LEVEL);
+    c.release_object(level);
     gcall(c, AI_DESTROY_MISSION_RIDERS, [level])?;
     let level = rd32(c, this + PBM_LEVEL);
+    c.release_object(level);
     gcall(c, AI_SETUP_MISSION_RIDER, [level])?;
     let replay = pbm_replay(c, this);
     let saved = rd32(c, replay + R_SAVED_STATE);
@@ -329,7 +338,7 @@ pub fn playback_man_stop_playback(c: &mut Cpu, this: u32) -> R<()> {
     let game = rd32(c, this + PBM_GAME);
     let level = rd32(c, this + PBM_LEVEL);
     let race = rd32(c, game + GAME_RACE);
-    let target = rd32(c, level + LEVEL_FIELD28);
+    let target = c.read_object::<Ai, _>(level, |a| a.riders[0]);
     let camera = rd32(c, race + RACE_CAMERA);
     gcall(c, CAMERA_SET_TARGET_RIDER, [camera, target])?;
     Ok(())
@@ -926,6 +935,7 @@ const PBM_ENTRY_COUNT: u32 = 0x50;
 const PBM_MAX_FILES: u32 = 0x54;
 const PBM_PAIR: u32 = 0x6c;
 /// The `Game`'s level (`+0xc`, the playback world).
+#[cfg(test)]
 const GAME_LEVEL: u32 = 0xc;
 /// The allocation tags of the save data, the stream block, the file table, the pad words, the
 /// value pair and the big file.
@@ -943,6 +953,7 @@ const FILE_NAME_FORMAT: u32 = 0x004a_3430;
 const ENTRY_KEY: u32 = 0x0;
 const NODE_ENTRY_FREE: u32 = u32::MAX;
 /// The world state of `PlaybackMan_ctor`'s level: its pad table (`+0x40`, then `+0xdf0`).
+#[cfg(test)]
 const LEVEL_PADS: u32 = 0x40;
 const PADS_TABLE: u32 = 0xdf0;
 /// The game's vtable slot of the object save (`+0x40`) and the playback world's (`+0xcc`, slot
@@ -950,6 +961,7 @@ const PADS_TABLE: u32 = 0xdf0;
 const VT_GAME_SAVE: u32 = 8;
 const WORLD_VTABLE: u32 = 0xcc;
 const VT_WORLD_SAVE: u32 = 7;
+#[cfg(test)]
 const WORLD_RIDERS: u32 = 0xa4;
 /// The save data's size, the stream block's `ReplayStream` payload size and the file table's
 /// entry size.
@@ -973,7 +985,7 @@ fn copy4(c: &mut Cpu, src: u32, dst: u32) {
 fn game_level(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    rd32(c, game.wrapping_add(GAME_LEVEL))
+    c.read_object::<GameModule, _>(game, |g| g.ai)
 }
 
 /// `Snapshot* Replay_RecordSnapshot(replay, desc)` (0x26d760): take a free snapshot, copy the
@@ -1009,10 +1021,12 @@ pub fn world_state_write(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         // `game->Save(stream)` and `playbackWorld->Save(stream)`.
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app.wrapping_add(APP_GAME));
+        c.release_object(game);
         gvcall(c, game, 0, VT_GAME_SAVE, &[stream])?;
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let world = rd32(c, game.wrapping_add(GAME_LEVEL));
+        let world = c.read_object::<GameModule, _>(game, |g| g.ai);
+        c.release_object(world);
         gvcall(c, world, WORLD_VTABLE, VT_WORLD_SAVE, &[stream])?;
         gcall(c, AVALANCHE_SAVE_STATE, [stream])?;
         for (global, saver) in [
@@ -1027,7 +1041,7 @@ pub fn world_state_write(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         gcall(c, WORLD_STATE_WRITE_OBJECTS, [this, stream, 1])?;
         gcall(c, WORLD_STATE_WRITE_DEAD_OBJECTS, [this, stream])?;
         let level = game_level(c);
-        let riders = rd32(c, level.wrapping_add(WORLD_RIDERS));
+        let riders = c.read_object::<Ai, _>(level, |a| a.focus_man);
         // `a1` still holds the stream from the load above: the saver takes `(riders, stream)`.
         gcall(c, FOCUS_SAVE_STATE, [riders, stream])?;
         Ok(())
@@ -1301,7 +1315,7 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
     wr32(c, this.wrapping_add(PBM_GAME), game);
-    let level = rd32(c, game.wrapping_add(GAME_LEVEL));
+    let level = c.read_object::<GameModule, _>(game, |g| g.ai);
     wr32(c, this.wrapping_add(PBM_HANDLE), u32::MAX);
     wr32(c, this.wrapping_add(PBM_CURRENT), u32::MAX);
     wr32(c, this.wrapping_add(PBM_MAX_FILES), max_files);
@@ -1312,7 +1326,7 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     wr32(c, this.wrapping_add(PBM_ENTRY_COUNT), 0);
     wr32(c, this.wrapping_add(PBM_ENTRIES), 0);
     wr32(c, this.wrapping_add(PBM_MODE), 0);
-    let pads = rd32(c, level.wrapping_add(LEVEL_PADS));
+    let pads = c.read_object::<Ai, _>(level, |a| a.players[0]);
     let table = rd32(c, pads.wrapping_add(PADS_TABLE));
     let live = rd32(c, table);
     let second = rd32(c, table.wrapping_add(4));

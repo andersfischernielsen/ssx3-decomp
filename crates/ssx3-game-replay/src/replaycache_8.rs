@@ -23,6 +23,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,10 +79,12 @@ const REPLAY_CACHE_READ: u32 = 0x0026_d558;
 /// `SSXApp` pointer (`gp - 0x848`), its `Game` at `+0x84` and the game's world at `+0xc` of that.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_WORLD: u32 = 0xc;
 /// The game's view list (`GameViews`) at `+0x84` of the game; its first view is at `+4`, which
 /// has the view's controller at `+0xa8`, whose vtable pointer is at `+0x14` (slot `+0x20` is
 /// the redraw).
+#[cfg(test)]
 const GAME_VIEWS: u32 = 0x84;
 const VIEWS_FIRST: u32 = 0x4;
 const VIEW_CONTROLLER: u32 = 0xa8;
@@ -181,7 +184,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn world_ptr(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    rd32(c, game.wrapping_add(GAME_WORLD))
+    c.read_object::<GameModule, _>(game, |g| g.ai)
 }
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
@@ -481,7 +484,7 @@ pub fn replay_step_frame(c: &mut Cpu, replay: u32, reset: u32) -> R<()> {
     gcall(c, REPLAY_STEP_FRAME, [replay, 1])?;
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let views = rd32(c, game.wrapping_add(GAME_VIEWS));
+    let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let first = rd32(c, views.wrapping_add(VIEWS_FIRST));
     let controller = rd32(c, first.wrapping_add(VIEW_CONTROLLER));
     gcall(c, CHASE_CLEAR_OVERRIDE, [controller])?;

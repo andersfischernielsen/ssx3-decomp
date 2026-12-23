@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -63,7 +64,9 @@ const RIDER_SET_INPUT_ENABLED: u32 = 0x0015_dfd8;
 /// manager at `+0x88` of the game.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_RIDERS: u32 = 0x84;
+#[cfg(test)]
 const GAME_INSTANCES: u32 = 0x88;
 const RIDERS_COUNT: u32 = 0x0;
 const RIDERS_ARRAY: u32 = 0x4;
@@ -139,7 +142,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 fn riders(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    rd32(c, game.wrapping_add(GAME_RIDERS))
+    c.read_object::<GameModule, _>(game, |g| g.view_man)
 }
 
 // --- Functions. --------------------------------------------------------------------------------
@@ -230,7 +233,7 @@ pub fn replay_stream_read_object_ref(c: &mut Cpu, this: u32) -> R<u32> {
         }
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let manager = rd32(c, game.wrapping_add(GAME_INSTANCES));
+        let manager = c.read_object::<GameModule, _>(game, |g| g.instance_man);
         let found = gcall(c, RESOLVE_HANDLE, [manager, id])?;
         if found != 0 {
             return Ok(found);
@@ -595,11 +598,14 @@ const AUDIO_ON_REPLAY_BEGIN: u32 = 0x0028_f200;
 /// `SSXApp +0xb0`: the input of each player (pointer array).
 const APP_INPUTS: u32 = 0xb0;
 /// `Game +0x48 -> +0x14`: the replay speed controller (else the one at `gp + 0x2968`).
+#[cfg(test)]
 const GAME_SPEED_HOLDER: u32 = 0x48;
 const SPEED_HOLDER_CONTROLLER: u32 = 0x14;
 const SPEED_CONTROLLER_DEFAULT: u32 = 0x004a_5a58;
 /// `Game +0xc -> +0x7c`: the AI's number of players allocated.
+#[cfg(test)]
 const GAME_AI: u32 = 0xc;
+#[cfg(test)]
 const AI_PLAYERS_ALLOCATED: u32 = 0x7c;
 /// Vtable slots (`{ i16 delta; i16; u32 fn }`): the speed controller's set (`+0x10`), a frame's
 /// destructor (`+0x38`), a chase controller's `snapCurrent` (`+0x20`, its vtable at `+0x14`).
@@ -774,7 +780,7 @@ fn speed_command(c: &mut Cpu, this: u32, speed: u32, at_start_only: bool, comman
 pub fn replay_handle_input(c: &mut Cpu, this: u32, can_exit: u32) -> R<u32> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let holder = rd32(c, game.wrapping_add(GAME_SPEED_HOLDER));
+    let holder = c.read_object::<GameModule, _>(game, |g| g.ui_engine);
     let held = rd32(c, holder.wrapping_add(SPEED_HOLDER_CONTROLLER));
     let speed = if held != 0 {
         held
@@ -826,6 +832,7 @@ pub fn replay_handle_input(c: &mut Cpu, this: u32, can_exit: u32) -> R<u32> {
         if can_exit != 0 {
             let app = rd32(c, SSX_APP);
             let game = rd32(c, app.wrapping_add(APP_GAME));
+            c.release_object(game);
             gcall(c, GAME_END_REPLAY_PLAYBACK, [game])?;
             wr32(c, this + R_CMD, CMD_STOP);
         } else if rd32(c, this + R_STATE) != S_PLAYBACK_INPUT {
@@ -1133,8 +1140,8 @@ pub fn replay_reset(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, this + R_INSTANT_CAMERA, 0);
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
-    let ai = rd32(c, game.wrapping_add(GAME_AI));
-    if rd32(c, ai.wrapping_add(AI_PLAYERS_ALLOCATED)) != 1 {
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    if c.read_object::<Ai, _>(ai, |a| a.players_allocated) != 1 {
         wr32(c, this + R_MAX_HIGHLIGHTS, 1);
         wr32(c, this + R_MAX_CHAPTERS, 0);
     } else {

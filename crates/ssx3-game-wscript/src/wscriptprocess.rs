@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -935,11 +936,10 @@ fn mission_command(c: &mut Cpu, man: u32, cmd: u32, forced: u32) -> R<u32> {
     gcall(c, MAN_MISSION_COMMAND, [man, mission, cmd, forced])
 }
 
-/// The game object's field chain `game->+0x84->+off` (`gp - 0x848` holds the game).
-fn game_field(c: &mut Cpu, off: u32) -> u32 {
+/// The game module (`gp - 0x848` holds the app, whose `+0x84` is the module).
+fn game_module(c: &mut Cpu) -> u32 {
     let game = rd32(c, GAME_PTR);
-    let g = rd32(c, game + 0x84);
-    rd32(c, g + off)
+    rd32(c, game + 0x84)
 }
 
 /// `WScriptMan_ProcessPendingRequest(man)` (0x309118): carry out the queued request (kind 1:
@@ -956,7 +956,10 @@ pub fn man_process_pending_request(c: &mut Cpu, this: u32) -> R<()> {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
             let id = rd32(c, this + WM_CURRENT_MISSION);
             gcall(c, AUDIO_ON_MISSION_END, [audio, id])?;
-            let replay = game_field(c, 0x28);
+            let replay = {
+                let g = game_module(c);
+                c.read_object::<GameModule, _>(g, |m| m.replay)
+            };
             gcall(c, REPLAY_ON_MISSION, [replay])?;
         }
         2 => {
@@ -969,7 +972,10 @@ pub fn man_process_pending_request(c: &mut Cpu, this: u32) -> R<()> {
             gcall(c, AUDIO_FE_SOUND, [audio, 1])?;
         }
         5 => {
-            let playback = game_field(c, 0x34);
+            let playback = {
+                let g = game_module(c);
+                c.read_object::<GameModule, _>(g, |m| m.playback_man)
+            };
             gcall(c, PLAYBACK_ON_MISSION, [playback])?;
             mission_command(c, this, 1, 1)?;
             gcall(c, MAN_RUN_SETUP, [this])?;
@@ -1086,13 +1092,19 @@ pub fn man_create_local_table(c: &mut Cpu, this: u32, i: u32) -> R<u32> {
 /// definitions 0x54 bytes apart) and tell the playback manager the track location; always run
 /// the mission setup scripts.
 pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
-    let playback = game_field(c, 0x34);
+    let playback = {
+        let g = game_module(c);
+        c.read_object::<GameModule, _>(g, |m| m.playback_man)
+    };
     gcall(c, PLAYBACK_PURGE_LOCATION, [playback])?;
     let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
     let interface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
     if (c.lb(GAME_MODE) as i8) == 4 {
-        let ai = game_field(c, 0xc);
-        if rd32(c, ai + 0x7c) == 1 {
+        let ai = {
+            let g = game_module(c);
+            c.read_object::<GameModule, _>(g, |m| m.ai)
+        };
+        if c.read_object::<Ai, _>(ai, |a| a.players_allocated) == 1 {
             let n = section_count(c, this)?;
             for s in 0..n {
                 let section = s as u32;
@@ -1107,7 +1119,10 @@ pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
                     def = def.wrapping_add(MISSION_DEF_SIZE);
                 }
             }
-            let playback = game_field(c, 0x34);
+            let playback = {
+                let g = game_module(c);
+                c.read_object::<GameModule, _>(g, |m| m.playback_man)
+            };
             let info = gcall(c, BE_TRACK_INFO, [interface])?;
             gcall(
                 c,

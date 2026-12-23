@@ -35,6 +35,7 @@ use crate::ps2f::{vu0_scratch, FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -121,6 +122,7 @@ const VT_VFX_RENDER: u32 = 0x18;
 /// `*(gp-0x848) + 0x84 -> +0x84 -> +0x10` (view count), painter indices at `gp+0xab8`.
 const GP_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
+#[cfg(test)]
 const GAME_PLAYERS: u32 = 0x84;
 const PLAYERS_VIEW_COUNT: u32 = 0x10;
 const GP_VIEW_PAINTER_INDEX: u32 = 0xab8;
@@ -475,7 +477,7 @@ pub fn ps2_fog_particle_man_render(c: &mut Cpu, man: u32) -> R<()> {
 fn vfx_view_count(c: &mut Cpu, gp: u32) -> u64 {
     let world = c.lw(gp.wrapping_sub(GP_WORLD)) as u32;
     let game = c.lw(world.wrapping_add(WORLD_GAME)) as u32;
-    let players = c.lw(game.wrapping_add(GAME_PLAYERS)) as u32;
+    let players = c.read_object::<GameModule, _>(game, |g| g.view_man);
     c.lw(players.wrapping_add(PLAYERS_VIEW_COUNT))
 }
 

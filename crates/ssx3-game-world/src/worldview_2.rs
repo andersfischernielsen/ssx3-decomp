@@ -31,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
@@ -640,7 +641,7 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
         }
         13 => {
             let module = call_full(c, AUDIO_GAME_MODULE, [0; 8])?;
-            let sound = c.lw((module as u32).wrapping_add(0x4c));
+            let sound = sx(c.read_object::<GameModule, _>(module as u32, |g| g.world_sound));
             call_full(
                 c,
                 WORLD_SOUND_ON_SECTION_LOADED,
@@ -650,7 +651,7 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
         14 => {
             let world = c.lw(gp.wrapping_sub(GP_WORLD_NEG)) as u32;
             let app_game = c.lw(world.wrapping_add(0x84)) as u32;
-            let paths = c.lw(app_game.wrapping_add(0x0c));
+            let paths = sx(c.read_object::<GameModule, _>(app_game, |g| g.ai));
             let kept = call_full(
                 c,
                 AI_SET_TRACK_PATHS_BUFFER,

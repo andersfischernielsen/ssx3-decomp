@@ -34,6 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,11 +74,16 @@ const RCMP_DECODER_INIT_CALLBACKS: u32 = 0x003b_0738;
 const GP_SSX_APP: u32 = 0x848;
 const SSX_APP_GAME: u32 = 0x84;
 /// Game module fields.
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_OCCLUSION_MAN: u32 = 0x8c;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_WORLD_LIGHT_MAN: u32 = 0x90;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_AI: u32 = 0x0c;
 /// `cAI` fields: the rider pointers and their count.
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDERS: u32 = 0x28;
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDER_COUNT: u32 = 0x78;
 
 /// `D_004A47B8` (`gp + 0x16c8`), the relocation table pointer.
@@ -525,14 +531,14 @@ pub fn ssx_app_get_game_module(c: &mut Cpu) -> u32 {
 pub fn game_module_get_occlusion_man(c: &mut Cpu) -> u32 {
     let app = rd32(c, (c.g[GP][0] as u32).wrapping_sub(GP_SSX_APP));
     let game = rd32(c, app.wrapping_add(SSX_APP_GAME));
-    rd32(c, game.wrapping_add(GAME_OCCLUSION_MAN))
+    c.read_object::<GameModule, _>(game, |g| g.occlusion_man)
 }
 
 /// `void World_ResetLights()` (0x3ad1a8).
 pub fn world_reset_lights(c: &mut Cpu) -> R<()> {
     let app = rd32(c, (c.g[GP][0] as u32).wrapping_sub(GP_SSX_APP));
     let game = rd32(c, app.wrapping_add(SSX_APP_GAME));
-    let lights = c.lw(game.wrapping_add(GAME_WORLD_LIGHT_MAN));
+    let lights = sx(c.read_object::<GameModule, _>(game, |g| g.world_light_man));
     let _ = call_full(
         c,
         WORLD_LIGHT_MAN_RESET_REGIONS,
@@ -540,23 +546,31 @@ pub fn world_reset_lights(c: &mut Cpu) -> R<()> {
     )?;
     let app = rd32(c, (c.g[GP][0] as u32).wrapping_sub(GP_SSX_APP));
     let game = rd32(c, app.wrapping_add(SSX_APP_GAME));
-    let ai = c.lw(game.wrapping_add(GAME_AI));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
     if ai != 0 {
-        let count = c.lw((ai as u32).wrapping_add(AI_RIDER_COUNT)) as i64;
+        let count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated) as i64;
         if count > 0 {
-            let mut slot = (ai as u32).wrapping_add(AI_RIDERS);
-            let mut rider = c.lw(slot);
+            let mut rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
             let mut i: i32 = 0;
             loop {
                 i = i.wrapping_add(1);
-                slot = slot.wrapping_add(4);
-                let _ = call_full(c, RIDER_CLEAR_NEARBY_LIGHTS, [rider, 0, 0, 0, 0, 0, 0, 0])?;
-                let count = c.lw((ai as u32).wrapping_add(AI_RIDER_COUNT)) as i64;
+                let _ = call_full(
+                    c,
+                    RIDER_CLEAR_NEARBY_LIGHTS,
+                    [sx(rider), 0, 0, 0, 0, 0, 0, 0],
+                )?;
+                let count = c.read_object::<Ai, _>(ai, |a| a.riders_allocated) as i64;
                 let more = (i as i64) < count;
                 if !more {
                     break;
                 }
-                rider = c.lw(slot);
+                match c.read_object::<Ai, _>(ai, |a| a.riders.get(i as usize).copied()) {
+                    Some(r) => rider = r,
+                    None => {
+                        (c.hooks.fatal)(c, 0x003a_d1f8, "AI rider index past the rider table");
+                        return Ok(());
+                    }
+                }
                 if event_due(c) {
                     deliver_event_here(c, 0x003a_d1f8);
                 }

@@ -42,6 +42,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -68,6 +69,7 @@ const GP_QUERY_LIST_HEAD: u32 = 0x790; // gp + 0x790 (D_004A3880)
 
 // The header chain `*(*(*(gp-0x848)+0x84)+0x10)+8` and its sections.
 const WORLD_PAINT_MAN: u32 = 0x84;
+#[cfg(all(test, feature = "ee-reference"))]
 const WORLD_HEADER_OWNER: u32 = 0x10;
 const WORLD_HEADER: u32 = 0x08;
 const HEADER_SECTIONS: u32 = 0x04;
@@ -319,7 +321,7 @@ pub fn world_painter_query_update_at_pos(
     let obj_full = c.lw(query_lo.wrapping_add(QUERY_OBJ));
     let p2 = rd32(c, p1.wrapping_add(WORLD_PAINT_MAN));
     let acc = FpuF32(rd32(c, (obj_full as u32).wrapping_add(OBJ_DIST)));
-    let p3 = rd32(c, p2.wrapping_add(WORLD_HEADER_OWNER));
+    let p3 = c.read_object::<GameModule, _>(p2, |g| g.world);
     let fresh = acc.eq_s(fresh_value);
     let hdr = rd32(c, p3.wrapping_add(WORLD_HEADER));
     if !fresh {
