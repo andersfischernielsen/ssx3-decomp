@@ -2031,23 +2031,6 @@ pub(crate) mod tests {
 
     // ------------------------------------------- GameUI_OpenScreenForState.
 
-    /// The mailbox word of the fake for `addr` (0: the fake's own pointer).
-    pub(crate) fn oc784_mail(addr: u32) -> u32 {
-        DATA + 0x30_1000 + (addr & 0xffc)
-    }
-
-    /// Make the fake for `addr` return `v` in `v0` (stored +3).
-    pub(crate) fn oc784_force(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(oc784_mail(addr), v.wrapping_add(3));
-    }
-
-    /// Make the fake for `addr` return 0.
-    pub(crate) fn oc784_force_zero(c: &mut Cpu, addr: u32) {
-        c.bus.write32(oc784_mail(addr), 1);
-    }
-
-    pub(crate) const OC784_FILE: u32 = DATA + 0x2_0000;
-
     use crate::difftest::fakes::LOG_COUNT;
     use crate::difftest::fakes::LOG_RESULTS;
     use crate::difftest::fresh;

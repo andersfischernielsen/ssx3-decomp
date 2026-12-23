@@ -1668,18 +1668,6 @@ pub(crate) mod tests {
     // Fixture objects in DATA+0x200000 and up, clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return.
 
-    /// The word that arms oc784's callee fakes in a machine's RAM.
-    pub(crate) const OC784_CTRL: u32 = DATA + 0x30_0000;
-
-    pub(crate) const OC784_MAGIC: u32 = 0x0784_f4ce;
-
-    /// Arm the gated fakes in this machine.
-    pub(crate) fn oc784_arm(c: &mut Cpu) {
-        c.bus.write32(OC784_CTRL, OC784_MAGIC);
-    }
-
-    pub(crate) const OC784_OBJ: u32 = DATA + 0x1_0000;
-
     use crate::difftest::elf_image;
 
     use std::ptr::addr_of_mut;
