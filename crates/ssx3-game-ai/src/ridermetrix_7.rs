@@ -174,15 +174,22 @@ fn a_finish_handplant(c: &mut Cpu) {
     done_f(c, ra, r);
 }
 
+/// `AwardPoints`' kinds (`eRiderMetrixCashSource`): where the cash comes from.
+const CASH_TRICK: u64 = 0;
+const CASH_BONUS: u64 = 1;
+const CASH_COMBO: u64 = 2;
+const CASH_COLLECTIBLE: u64 = 3;
+
 /// `float RiderMetrix_AwardPoints(m, kind, cash)` (0x119ef8, `evAddCash`; `a3` is the caller's,
 /// passed on to the callees as the old body leaves it): unless `cash` is 0, or the player count
 /// (`*(*(*(world) + 0x84) + 0x28)`) is 1..9, the cash is credited to the rider's character
 /// profile through the BE (`GetInstance`, `GetInterface(be, 13)`, the rider's id twice from the
 /// virtual method at vtable + 0x38, the cash message check and `AddPointsForRider`), HUD number
-/// 0x18 is shown (scale `gp - 0x79fc`), and by `kind` (compared as an unsigned 64-bit value) the
-/// source of the cash: 0 shows 0x31 (scale 1.5, with `cash` as the last argument too), 1 and 2
-/// 0x2e and 0x2f (scale 2.5), 3 0x30 (scale 2.5, with the combo count +0x9c); other kinds show
-/// nothing. 0.0.
+/// 0x18 is shown (scale `gp - 0x79fc`), and by `kind` (compared as an unsigned 64-bit value,
+/// then through the jump table at 0x457870) the source of the cash: a trick (0) shows 0x2f and a
+/// bonus (1) 0x2e (scale 2.5), a combo (2) 0x30 (scale 2.5, with the combo count +0x9c), a
+/// collectible (3) 0x31, the "Collect +$" popup (scale 1.5, with `cash` as the last argument
+/// too); a mission (4) and other kinds show nothing. 0.0.
 pub fn award_points(c: &mut Cpu, m: u32, kind: u64, cash: u32, a3: u32) -> R<FpuF32> {
     if cash == 0 {
         return Ok(FpuF32::ZERO);
@@ -203,19 +210,19 @@ pub fn award_points(c: &mut Cpu, m: u32, kind: u64, cash: u32, a3: u32) -> R<Fpu
     c.f[12] = lit(c, LIT_CASH_SCALE);
     gcall(c, SHOW_HUD_NUMBER, [m, 0x18, cash, 0])?;
     match kind {
-        0 => {
-            c.f[12] = F_1_5;
-            gcall(c, SHOW_HUD_NUMBER, [m, 0x31, cash, cash])?;
-        }
-        1 | 2 => {
+        CASH_TRICK | CASH_BONUS => {
             c.f[12] = F_2_5;
-            let number = if kind == 1 { 0x2e } else { 0x2f };
+            let number = if kind == CASH_TRICK { 0x2f } else { 0x2e };
             gcall(c, SHOW_HUD_NUMBER, [m, number, cash, 0])?;
         }
-        3 => {
+        CASH_COMBO => {
             let combos = rd32(c, m + RM_COMBO_COUNT);
             c.f[12] = F_2_5;
             gcall(c, SHOW_HUD_NUMBER, [m, 0x30, cash, combos])?;
+        }
+        CASH_COLLECTIBLE => {
+            c.f[12] = F_1_5;
+            gcall(c, SHOW_HUD_NUMBER, [m, 0x31, cash, cash])?;
         }
         _ => {}
     }
@@ -612,7 +619,7 @@ mod tests {
     // (nothing happens), 10 and above and negative; the kind 0..4 (each switch case), 5, a
     // large one and one whose low half is a valid case (the 64-bit compare); vtable deltas
     // around zero; random scale constant; unwind in any of the up to eight calls. The jump
-    // table is written (the old body reads it). Not reached: a kind that passes the compare with
+    // table is written with the ELF's words (the old body reads it). Not reached: a kind that passes the compare with
     // a table word outside the five code addresses (the table is read-only).
     store_f0!(award_old, ssx3_ee::s00::f_00119ef8__generated);
     store_f0!(award_new, a_award_points);
@@ -636,11 +643,12 @@ mod tests {
                 pick(r, &[1, 5, 9, 10, 11, 100, -3])
             };
             put32(c, COUNT, count);
+            // The table as it is in the ELF (trick, bonus, combo, collectible, mission).
             for (k, w) in [
-                0x0011_9fec,
-                0x0011_a010,
                 0x0011_a028,
+                0x0011_a010,
                 0x0011_a04c,
+                0x0011_9fec,
                 0x0011_a068,
             ]
             .iter()
