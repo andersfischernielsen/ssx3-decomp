@@ -691,7 +691,9 @@ pub fn lobby_api_ping(
         let deadline = sx((now as u32).wrapping_add(time as u32));
         c.sw(field(LOBBY_REQ_DEADLINE), deadline);
         let mut kept = guest_text(c, name as u32);
-        kept.resize(LOBBY_REQ_NAME_SIZE as usize - 1, 0);
+        // The original left the last byte as it was: a longer name had no end.
+        kept.truncate(LOBBY_REQ_NAME_SIZE as usize - 1);
+        kept.resize(LOBBY_REQ_NAME_SIZE as usize, 0);
         for (byte, at) in kept.into_iter().zip(field(LOBBY_REQ_NAME)..) {
             c.sb(at, byte.into());
         }
@@ -1689,6 +1691,8 @@ mod send_tests {
         put(c, API, &words);
         let request = if case == 4 { 0 } else { pointer(r, REQUEST) };
         s.always(ADD_REQUEST, request);
+        // The end of the name, which only the port writes.
+        c.bus.write8(REQUEST + LOBBY_REQ_NAME + 0x1f, 0);
         let names: [&[u8]; 4] = [b"mac", b"", b"thirty letters and not one mor", b"a b=c"];
         let name = text(c, 0, names[seed as usize % 4]);
         let words = [
@@ -1720,6 +1724,27 @@ mod send_tests {
     #[test]
     fn lobby_api_ping_boundary() {
         check(PING_ROW);
+    }
+
+    /// The request keeps the start of a long name, with its end.
+    #[test]
+    fn lobby_api_ping_ends_a_long_name() {
+        fn long(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            ping(c, r, s, 0);
+            text(c, 0, &letters(0x1e + seed as usize));
+            c.bus.write32(REQUEST + LOBBY_REQ_NAME + 0x1c, 0xffff_ffff);
+            c.bus.write32(REQUEST + LOBBY_REQ_NAME + 0x20, 0xffff_ffff);
+        }
+        let row = Row {
+            fixture: long,
+            ..PING_ROW
+        };
+        for seed in 0..4 {
+            let (_, mut c) = alone(row, seed);
+            let kept = guest_text(&mut c, REQUEST + LOBBY_REQ_NAME);
+            assert_eq!(kept, letters(0x1f.min(0x1e + seed as usize)));
+            assert_eq!(c.bus.read32(REQUEST + LOBBY_REQ_NAME + 0x20), 0xffff_ffff);
+        }
     }
 
     /// What follows the text in the packet is zeros, whatever the stack held.

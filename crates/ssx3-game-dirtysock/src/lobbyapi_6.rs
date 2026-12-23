@@ -11,7 +11,7 @@ use crate::abi::arg64;
 use crate::buddyapi::guest_text;
 use crate::buddyapi_4::tag;
 use crate::call::Unwound;
-use crate::lobbyapi_2::set_room_count;
+use crate::lobbyapi_2::{set_ping_text, set_room_count};
 use crate::lobbyapi_3::{notify, NO_TEXT};
 use crate::lobbyapi_4::{clear_list, SNAPSHOT_LISTS};
 use crate::tags::{strnzcpy_value, tag_field_find, write_text, TagRecord};
@@ -654,7 +654,7 @@ impl Lobby {
             let unknown = c.lw(UNKNOWN_PING);
             c.sw(at(PING), unknown);
         } else if ping > 0 {
-            write_text(c, at(PING), format!("~{ping}ms").as_bytes());
+            set_ping_text(c, at(PING), format!("~{ping}ms").as_bytes());
         }
 
         let [hash, _] = self.list(c, ROOM_LIST);
@@ -672,7 +672,7 @@ impl Lobby {
                 // A time that we measured ourselves is better than the server's.
                 let shown = guest_text(c, (old as u32).wrapping_add(PING));
                 if shown.first().is_some_and(u8::is_ascii_digit) {
-                    write_text(c, at(PING), &shown);
+                    set_ping_text(c, at(PING), &shown);
                 }
             }
             call_wide(c, LOBBY_MEM_FREE, [old])?;
@@ -1341,5 +1341,40 @@ mod update_tests {
                 ),
             ],
         ));
+    }
+
+    /// Counts and times that are too long for their texts, and what the room has behind them.
+    #[test]
+    fn lobby_api_update_limits_room_texts() {
+        const ROOMS: [(&[u8], &[u8], &[u8]); 4] = [
+            (b"I=3 N=lodge T=1000 A=1.2.3.4 P=10000", b"999", b"~10000m"),
+            (
+                b"I=3 N=lodge T=-2147483648 A=1.2.3.4 P=2147483647",
+                b"-99",
+                b"~214748",
+            ),
+            (
+                b"I=3 N=lodge T=12345678 A=1.2.3.4 P=9999",
+                b"999",
+                b"~9999ms",
+            ),
+            // The old room's own time, which is as long as its text can be.
+            (b"I=3 N=lodge T=-100 A=1.2.3.4 P=5", b"-99", b"1234567"),
+        ];
+        fn room(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            online(c, r, s);
+            packets(c, s, &[(b"+rom", 0, ROOMS[seed as usize].0)]);
+            s.always(HASH_FIND, if seed == 3 { sx(NODE) } else { 0 });
+            put_text(c, OBJECT + 0x5c, b"123456789ms");
+            s.always(LIST_DATA, sx(OBJECT));
+        }
+        for (seed, (_, count, ping)) in (0..).zip(ROOMS) {
+            let (_, mut c) = alone(update(4, room, &[]), seed);
+            assert_eq!(guest_text(&mut c, NEW + 0x14), count);
+            assert_eq!(guest_text(&mut c, NEW + 0x18), b"No");
+            assert_eq!(guest_text(&mut c, NEW + 0x1c), b"lodge");
+            assert_eq!(guest_text(&mut c, NEW + 0x5c), ping);
+            assert_eq!(c.bus.read32(NEW + 0x64), 0x0102_0304);
+        }
     }
 }

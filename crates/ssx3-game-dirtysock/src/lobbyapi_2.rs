@@ -681,6 +681,13 @@ pub(crate) fn set_room_count(c: &mut Cpu, room: u32, count: i32) {
     write_text(c, room.wrapping_add(ROOM_COUNT_TEXT), text.as_bytes());
 }
 
+/// Write how long a ping took, as the player sees it. The room's or the user's address follows the
+/// 8 bytes of the text; the original ran over it for a time that does not fit.
+pub(crate) fn set_ping_text(c: &mut Cpu, at: u32, text: &[u8]) {
+    const SIZE: usize = 8;
+    write_text(c, at, &text[..text.len().min(SIZE - 1)]);
+}
+
 // --- LobbyApi_SortLists (0x003e7ba0). ----------------------------------------------------------
 
 /// `void LobbyApi_SortLists(api)` (0x3e7ba0): for each of the 8 list slots at `api+0x310` that

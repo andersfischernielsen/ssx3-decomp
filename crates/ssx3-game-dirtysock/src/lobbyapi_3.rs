@@ -23,6 +23,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::lobbyapi_2::set_ping_text;
 use crate::tags::{strnzcpy_value, tag_field_find, write_text, TagRecord};
 use crate::tags_2::poll;
 use crate::tags_3::{string_value, tag_field_get_address};
@@ -291,7 +292,7 @@ pub fn lobby_api_process_pings(c: &mut Cpu, api: u64) -> R<u64> {
                 let mut index = 0;
                 while let Some(room) = entry(c, ROOMS, index)? {
                     if c.lw(room.wrapping_add(ROOM_ADDRESS)) == address {
-                        write_text(c, room.wrapping_add(ROOM_PING), shown.as_bytes());
+                        set_ping_text(c, room.wrapping_add(ROOM_PING), shown.as_bytes());
                         let list = c.lw(object.wrapping_add(ROOMS.0));
                         let visible = call_wide(c, LOBBY_LIST_VISIBLE_COUNT, [list])?;
                         if i64::from(index) < visible as i64 {
@@ -307,7 +308,7 @@ pub fn lobby_api_process_pings(c: &mut Cpu, api: u64) -> R<u64> {
                 while let Some(user) = entry(c, USERS, index)? {
                     let args = [sx(user.wrapping_add(USER_NAME)), sx(name_at)];
                     if call_wide(c, STRCASECMP, args)? == 0 {
-                        write_text(c, user.wrapping_add(USER_PING), shown.as_bytes());
+                        set_ping_text(c, user.wrapping_add(USER_PING), shown.as_bytes());
                         let list = c.lw(object.wrapping_add(USERS.0));
                         call_wide(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
                     }
@@ -1724,6 +1725,33 @@ mod connection_tests {
             let (outcome, _) = alone(row, seed);
             let mut pops = outcome.calls.iter().filter(|call| call.target == POP_PING);
             assert!(pops.all(|call| call.lent[0] == name));
+        }
+    }
+
+    /// A time that is too long for its text ends before the address behind it.
+    #[test]
+    fn lobby_api_process_pings_limits_the_text() {
+        fn long_times(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            pings(c, r, s, seed, TIMES.split_at(4).1);
+            put(
+                c,
+                USER_ENTRIES + ENTRY_SIZE,
+                &[(USER_PING + 8, 0x0a00_0009)],
+            );
+        }
+        let row = Row {
+            fixture: long_times,
+            ..PROCESS_PINGS_ROW
+        };
+        // One reply, from the first room and the second user.
+        let (_, mut c) = alone(row, 1);
+        let ends = [
+            (ROOM_ENTRIES + ROOM_PING, 0x0102_0304),
+            (USER_ENTRIES + ENTRY_SIZE + USER_PING, 0x0a00_0009),
+        ];
+        for (at, address) in ends {
+            assert_eq!(guest_text(&mut c, at), b"-214748");
+            assert_eq!(c.bus.read32(at + 8), address);
         }
     }
 

@@ -588,8 +588,8 @@ impl Buddies {
             call_wide(c, PROTO_ARIES_SEND, args)?;
         }
         if self.is(c, b"AUTH") {
-            c.sw(self.event, sx(tag(b"auth")));
-            self.notify(c, BUDDY_STATE_FN)?;
+            // After a login that took too long nobody waits. The original called address 0 then.
+            self.notify_as(c, BUDDY_STATE_FN, b"auth")?;
             let code = self.code(c);
             c.sw(self.at(BUDDY_LOGIN_DEADLINE), 0);
             if code != 0 {
@@ -1503,5 +1503,30 @@ mod process_tests {
                 ),
             ],
         ));
+    }
+
+    /// An answer to a login that took too long comes when nobody waits for it any more.
+    #[test]
+    fn buddy_api_process_takes_a_late_login() {
+        fn late(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            idle(c, r, s);
+            packets(c, s, &[(b"AUTH", seed, b"")]);
+            put(c, API, &[(BUDDY_LOGIN_DEADLINE, NOW - 1)]);
+        }
+        const TIMED_OUT: [u32; 6] = [
+            TICK,
+            NOP,
+            BUDDY_SET_STATE,
+            TYPE_CALLBACK,
+            TYPE_CALLBACK,
+            TYPE_CALLBACK,
+        ];
+        for (seed, answer) in [(0, &[][..]), (1, &[0x003f_0b50])] {
+            let (outcome, mut c) = alone(process(2, late, &[]), seed);
+            let targets: Vec<_> = outcome.calls.iter().map(|call| call.target).collect();
+            let end = [RECEIVE, PEEK, LIST_SORT];
+            assert_eq!(targets, [&TIMED_OUT, &[PEEK][..], answer, &end].concat());
+            assert_eq!(c.bus.read32(API + BUDDY_LOGIN_DEADLINE), 0);
+        }
     }
 }
