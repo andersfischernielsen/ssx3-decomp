@@ -1,7 +1,6 @@
 //! `src/dirtysock/buddyapi.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::addu;
 use crate::abi::r32;
 #[cfg(test)]
 use crate::abi::ret;
@@ -15,8 +14,6 @@ use crate::call::Frame;
 
 use crate::call::Unwound;
 use crate::events::back_edge_unwinds;
-use crate::events::deliver_event_here;
-use crate::events::event_due;
 use crate::guest::Addr;
 
 use ssx3_ee as ee;
@@ -27,26 +24,6 @@ use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x003e_fed0, buddy_api_debug_printf, "BuddyApi_DebugPrintf"),
-    (
-        0x003f_0198,
-        buddy_api_dispatch_message,
-        "BuddyApi_DispatchMessage",
-    ),
-    (
-        0x003f_02d0,
-        buddy_api_parse_presence,
-        "BuddyApi_ParsePresence",
-    ),
-    (
-        0x003f_0568,
-        buddy_api_send_presence,
-        "BuddyApi_SendPresence",
-    ),
-    (0x003f_08e8, buddy_api_connect, "BuddyApi_Connect"),
-    (0x003f_0c90, buddy_api_get_roster, "BuddyApi_GetRoster"),
-    (0x003f_0e38, buddy_api_add, "BuddyApi_Add"),
-    (0x003f_11f8, buddy_api_del, "BuddyApi_Del"),
     (0x003f_17d8, buddy_api_process, "BuddyApi_Process"),
     (0x003f_5da8, usb_kb_load_modules, "UsbKb_LoadModules"),
     (0x003f_6838, usb_kb_is_key_down, "UsbKb_IsKeyDown"),
@@ -62,39 +39,14 @@ pub(crate) mod callee {
     pub(crate) use crate::game::dirtysock::tagsunk::callee::TAG_FIELD_FIND;
     pub(crate) use crate::game::dirtysock::tagsunk::callee::TAG_FIELD_GET_NUMBER;
 
-    pub const TAG_FIELD_DELETE: Callee = Callee {
-        addr: 0x003e_b918,
-        f: ee::s14::TagFieldDelete,
-    };
-
     pub const TAG_FIELD_STRNZCPY: Callee = Callee {
         addr: 0x003e_bb60,
         f: ee::s14::TagFieldStrnzcpy,
     };
 
-    pub const TAG_FIELD_SET_TOKEN: Callee = Callee {
-        addr: 0x003e_c0f8,
-        f: ee::s14::TagFieldSetToken,
-    };
-
-    pub const TAG_FIELD_SET_STRING: Callee = Callee {
-        addr: 0x003e_c180,
-        f: ee::s14::TagFieldSetString,
-    };
-
-    pub const TAG_FIELD_GET_TOKEN: Callee = Callee {
-        addr: 0x003e_d070,
-        f: ee::s14::TagFieldGetToken,
-    };
-
     pub const TAG_FIELD_GET_STRING: Callee = Callee {
         addr: 0x003e_d378,
         f: ee::s14::TagFieldGetString,
-    };
-
-    pub const BUDDY_API_LOOKUP_PRODUCT: Callee = Callee {
-        addr: 0x003e_fe20,
-        f: ee::s14::BuddyApi_LookupProduct,
     };
 
     pub const BUDDY_API_DEBUG_PRINTF: Callee = Callee {
@@ -120,11 +72,6 @@ pub(crate) mod callee {
     pub const BUDDY_API_DISCONNECT: Callee = Callee {
         addr: 0x003f_0b50,
         f: ee::s14::BuddyApi_Disconnect,
-    };
-
-    pub const SOCKET_LOOKUP: Callee = Callee {
-        addr: 0x003f_3a98,
-        f: ee::s14::SocketLookup,
     };
 
     pub const PROTO_ARIES_SEND: Callee = Callee {
@@ -162,6 +109,7 @@ pub(crate) mod callee {
         f: ee::s15::strchr,
     };
 
+    #[cfg(test)]
     pub const STRCMP: Callee = Callee {
         addr: 0x0041_65a8,
         f: ee::s15::strcmp,
@@ -177,19 +125,9 @@ pub(crate) mod callee {
         f: ee::s15::strlen,
     };
 
-    pub const STRNCPY: Callee = Callee {
-        addr: 0x0041_6ce0,
-        f: ee::s15::strncpy,
-    };
-
     pub const VSPRINTF: Callee = Callee {
         addr: 0x0041_86c8,
         f: ee::s15::vsprintf,
-    };
-
-    pub const TAG_FIELD_SET_NUMBER: Callee = Callee {
-        addr: 0x003e_be40,
-        f: ee::s14::TagFieldSetNumber,
     };
 
     pub const LOBBY_LIST_CREATE: Callee = Callee {
@@ -255,11 +193,6 @@ pub(crate) mod callee {
     pub const BUDDY_API_SEND_PRESENCE: Callee = Callee {
         addr: 0x003f_0568,
         f: ee::s14::BuddyApi_SendPresence,
-    };
-
-    pub const BUDDY_API_SET_PENDING_OP: Callee = Callee {
-        addr: 0x003f_0658,
-        f: ee::s14::BuddyApi_SetPendingOp,
     };
 
     pub const PROTO_ARIES_UNCONNECT: Callee = Callee {
@@ -386,56 +319,16 @@ pub(crate) const BUDDY_LOGIN_DEADLINE: u32 = 0xc;
 /// The server port (`Connect`'s third argument).
 pub(crate) const BUDDY_PORT: u32 = 0x10;
 
-/// The op counter: `Create` starts it at 100, `SetPendingOp` bumps it.
-pub(crate) const BUDDY_OP_COUNTER: u32 = 0x14;
-
 /// `Config`'s last argument: non-zero accepts buddy names containing a `.`.
 pub(crate) const BUDDY_ACCEPT_DOTTED: u32 = 0x18;
-
-/// The product id (`Config`); presence packets carry it as `P`.
-pub(crate) const BUDDY_PRODUCT: u32 = 0x1c;
-
-/// The presence text (0x100 bytes), sent as `PROD` in presence packets.
-pub(crate) const BUDDY_PRESENCE_TEXT: u32 = 0x40;
-
-/// The status record (a 0x100-byte tag record), sent as `STAT`; it carries
-/// `P`.
-pub(crate) const BUDDY_STATUS: u32 = 0x140;
-
-/// The presence record (a tag record: `RSRC` and `SHOW`) `SendPresence`
-/// starts its packet from.
-pub(crate) const BUDDY_PRESENCE: u32 = 0x240;
 
 /// The tick at which the presence goes out (0: none scheduled); cleared once
 /// `SendPresence` has sent.
 pub(crate) const BUDDY_PRESENCE_DUE: u32 = 0x2c0;
 
-/// The last presence show value (`Connect` sets it to -1).
-pub(crate) const BUDDY_PRESENCE_SHOW: u32 = 0x2c4;
-
-/// `Config`'s first string (0x40 bytes), sent as `PRES` at connect;
-/// `SetPresenceText` only sets the text while it is not empty.
-pub(crate) const BUDDY_PRES: u32 = 0x2c8;
-
-/// How many two-letter codes `Config` stored (at most 4).
-pub(crate) const BUDDY_CODE_COUNT: u32 = 0x308;
-
-/// The two-letter codes, one halfword each, first letter in the high byte.
-pub(crate) const BUDDY_CODES: u32 = 0x30c;
-
-/// `Create`'s first string (0x40 bytes), sent as `PROD` at connect.
-pub(crate) const BUDDY_PRODUCT_NAME: u32 = 0x314;
-
-/// `Create`'s second string (0x40 bytes), sent as `VERS` at connect.
-pub(crate) const BUDDY_VERSION: u32 = 0x354;
-
 /// The login record `Connect` builds (0x100 bytes), sent in the `AUTH`
 /// packet.
 pub(crate) const BUDDY_LOGIN: u32 = 0x394;
-
-/// The user name `Connect` keeps (0x10 bytes): no leading `/`, nothing
-/// from the next `/` on. Roster requests send it as `LRSC`.
-pub(crate) const BUDDY_USER: u32 = 0x494;
 
 /// The roster: a name hash (name -> list node) and the list of entries.
 pub(crate) const BUDDY_ROSTER_HASH: u32 = 0x4a4;
@@ -483,11 +376,6 @@ pub(crate) const BUDDY_OP_ARG: u32 = 0xc;
 
 pub(crate) const BUDDY_OP_FN: u32 = 0x10;
 
-/// Pending-op kinds (`SetPendingOp`'s second argument).
-pub(crate) const BUDDY_OP_KIND_ADD: u64 = 0;
-
-pub(crate) const BUDDY_OP_KIND_DEL: u64 = 1;
-
 /// The op slots answered by `RADD`, `RDEL` and `SEND` replies.
 pub(crate) const BUDDY_OP_SLOT_ADD: u32 = BUDDY_OPS;
 
@@ -496,13 +384,10 @@ pub(crate) const BUDDY_OP_SLOT_DEL: u32 = BUDDY_OPS + BUDDY_OP_SIZE;
 pub(crate) const BUDDY_OP_SLOT_SEND: u32 = BUDDY_OPS + 2 * BUDDY_OP_SIZE;
 
 /// Debug print hook: its context and function (0: no debug output).
+#[cfg(test)]
 pub(crate) const BUDDY_DEBUG_ARG: u32 = 0x504;
 
 pub(crate) const BUDDY_DEBUG_FN: u32 = 0x508;
-
-/// The object's size.
-#[cfg(test)]
-pub(crate) const BUDDY_SIZE: u32 = 0x50c;
 
 /// A roster entry (0xb8 bytes, copied from the caller's buddy by `Add`): the
 /// user name at 0 (at most 0x1f characters), the group string at 0x20, then
@@ -517,17 +402,9 @@ pub(crate) const ROSTER_ENTRY_GROUP: u32 = 0x20;
 
 pub(crate) const ROSTER_ENTRY_PRODUCT: u32 = 0x40;
 
-pub(crate) const ROSTER_ENTRY_PRODUCT_SIZE: u32 = 0x14;
-
 pub(crate) const ROSTER_ENTRY_PRESENCE: u32 = 0x54;
 
-pub(crate) const ROSTER_ENTRY_PRESENCE_SIZE: u32 = 0x50;
-
 pub(crate) const ROSTER_ENTRY_LANG: u32 = 0xa4;
-
-pub(crate) const ROSTER_ENTRY_LANG_LO: u32 = 0xa5;
-
-pub(crate) const ROSTER_ENTRY_LANG_END: u32 = 0xa6;
 
 pub(crate) const ROSTER_ENTRY_SHOW: u32 = 0xa7;
 
@@ -548,47 +425,18 @@ pub(crate) const ROSTER_FLAG_LIST_B: u64 = 0x4;
 
 pub(crate) const ROSTER_FLAG_LIST_I: u64 = 0x200;
 
-pub(crate) const ROSTER_FLAG_LIST_P: u64 = 0x80_0000;
-
-pub(crate) const ROSTER_FLAG_HAS_TEXT: u64 = 0x2000;
-
 pub(crate) const ROSTER_FLAG_ADDING: u64 = 0x1_0000;
-
-/// Entry flags that keep an entry in the roster after a delete.
-pub(crate) const ROSTER_FLAG_KEEP: u64 = 0x10_0204;
 
 /// The mask a `ROST` entry's flag update applies (it clears 0x10_0000).
 pub(crate) const ROSTER_FLAG_ROST_CLEARS: u64 = 0xffff_ffff_ffef_ffff;
 
-pub(crate) const BUDDY_LOGIN_SIZE: u32 = 0x100;
-
-pub(crate) const BUDDY_USER_SIZE: u32 = 0x10;
-
-/// The state `Connect` sets once the lookup is under way.
-pub(crate) const BUDDY_STATE_CONNECT_STARTED: u32 = 1;
-
-pub(crate) const BUDDY_MS_PER_SECOND: u64 = 1000;
-
-/// A packet, message or event record: its four-char type, kind, code and
-/// data pointer.
-pub(crate) const BUDDY_PACKET_TYPE: u32 = 0x0;
-
-pub(crate) const BUDDY_PACKET_DATA: u32 = 0xc;
-
 // Four-char codes, as the words the code compares and stores.
-/// "chat"
-pub(crate) const BUDDY_TYPE_CHAT: u32 = 0x6368_6174;
-
-/// "PSET"
-pub(crate) const BUDDY_KIND_PSET: u32 = 0x5053_4554;
 
 /// The code of a link-status packet (kind -1) when the link went down;
 /// `DebugPacket` prints it as "disc".
 pub(crate) const BUDDY_CODE_DISCONNECTED: u32 = 0xfefe_fefe;
 
 // Tag names (game strings).
-/// "PASS"
-pub(crate) const BUDDY_TAG_PASS: u32 = 0x004a_4aa0;
 
 /// "USER"
 pub(crate) const BUDDY_TAG_USER: u32 = 0x004a_4ae0;
@@ -596,62 +444,12 @@ pub(crate) const BUDDY_TAG_USER: u32 = 0x004a_4ae0;
 /// ""
 pub(crate) const BUDDY_STR_EMPTY: u32 = 0x004a_4ae8;
 
-/// "DOMN"
-pub(crate) const BUDDY_TAG_DOMN: u32 = 0x004a_4af0;
-
-/// "RSRC"
-pub(crate) const BUDDY_TAG_RSRC: u32 = 0x004a_4af8;
-
-/// "SHOW"
-pub(crate) const BUDDY_TAG_SHOW: u32 = 0x004a_4b00;
-
-/// "PROD"
-pub(crate) const BUDDY_TAG_PROD: u32 = 0x004a_4b08;
-
-/// "STAT"
-pub(crate) const BUDDY_TAG_STAT: u32 = 0x004a_4b10;
-
-/// "P"
-pub(crate) const BUDDY_TAG_P: u32 = 0x004a_4b18;
-
-/// "VERS"
-pub(crate) const BUDDY_TAG_VERS: u32 = 0x004a_4b20;
-
-/// "PRES"
-pub(crate) const BUDDY_TAG_PRES: u32 = 0x004a_4b28;
-
-/// "LKEY"
-pub(crate) const BUDDY_TAG_LKEY: u32 = 0x004a_4b30;
-
 // Debug formats (game strings).
-
-pub(crate) const BUDDY_SHOW_NAMES: u32 = 0x0045_12c0;
-
-pub(crate) const BUDDY_SHOW_NAME_COUNT: i64 = 6;
-
-#[cfg(test)]
-pub(crate) const BUDDY_PRODUCT_TABLE: u32 = 0x0045_12d8;
-
-/// A product-table entry: the product id, a code (halfword) and the name
-/// pointer; the table ends at an id of 0.
-#[cfg(test)]
-pub(crate) const BUDDY_PRODUCT_ENTRY_SIZE: u32 = 0xc;
-
-#[cfg(test)]
-pub(crate) const PRODUCT_ENTRY_CODE: u32 = 0x4;
-
-#[cfg(test)]
-pub(crate) const PRODUCT_ENTRY_NAME: u32 = 0x8;
 
 /// `lui` of an address or four-char code: the high half the register holds
 /// before the `addiu`/`ori` (every low half here is below 0x8000).
 pub(crate) fn buddy_lui(word: u32) -> u64 {
     sx(word & 0xffff_0000)
-}
-
-/// `addiu rd, base, %lo(addr)` from a register holding `addr`'s high half.
-pub(crate) fn buddy_lo(base: u64, addr: u32) -> u64 {
-    addu(base, (addr & 0xffff) as u64)
 }
 
 /// The field at `off` of the object whose address is in register `reg`.
@@ -665,51 +463,6 @@ pub(crate) fn buddy_field(c: &Cpu, reg: usize, off: u32) -> Addr {
 // ---------------------------------------------------------------------------
 // BuddyApi_DebugPrintf (0x3efed0)
 
-/// Where `DebugPrintf` spills its variable arguments (a2..t3, then the
-/// caller's stack words follow) and the float arguments f12/f14/f16/f18.
-pub(crate) const BUDDY_PRINTF_VARARGS: u32 = 0x1060;
-
-pub(crate) const BUDDY_PRINTF_FLOATS: u32 = 0x1050;
-
-/// `void BuddyApi_DebugPrintf(BuddyApi* self, const char* fmt, ...)`
-/// (0x3efed0): format into a 4 KiB stack buffer with `vsprintf`, then pass
-/// the text to the debug hook at +0x508 (with its context from +0x504) when
-/// one is set.
-pub fn buddy_api_debug_printf(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 20;
-        let frame = Frame::open(c, 0x1090);
-        frame.save(c, S0, 0x1010);
-        c.g[S0][0] = c.g[A0][0];
-        c.sd(frame.at(c, BUDDY_PRINTF_VARARGS), c.g[A2][0]);
-        frame.save_ra(c, 0x1000);
-        c.g[A0][0] = c.g[SP][0];
-        c.sd(frame.at(c, BUDDY_PRINTF_VARARGS + 8), c.g[A3][0]);
-        c.g[A2][0] = sx(frame.at(c, BUDDY_PRINTF_VARARGS));
-        for (i, reg) in [T0, T1, T2, T3].into_iter().enumerate() {
-            let slot = frame.at(c, BUDDY_PRINTF_VARARGS + 0x10 + 8 * i as u32);
-            c.sd(slot, c.g[reg][0]);
-        }
-        for (i, f) in [12, 14, 16, 18].into_iter().enumerate() {
-            frame.save_fpr(c, f, BUDDY_PRINTF_FLOATS + 4 * i as u32);
-        }
-        callee::VSPRINTF.call(c, 0x003e_ff14)?;
-        c.g[V0][0] = buddy_field(c, S0, BUDDY_DEBUG_FN).lw(c);
-        if c.g[V0][0] != 0 {
-            c.cycles += 4;
-            c.g[A0][0] = buddy_field(c, S0, BUDDY_DEBUG_ARG).lw(c);
-            let hook = r32(c, V0);
-            c.g[A1][0] = c.g[SP][0];
-            call_ptr(c, hook, 0x003e_ff2c)?;
-        }
-        frame.restore(c, S0, 0x1010);
-        c.cycles += 3;
-        frame.restore_ra(c, 0x1000);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // BuddyApi_DebugPacket (0x3eff40)
 
@@ -722,490 +475,11 @@ pub fn buddy_api_debug_printf(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // BuddyApi_DispatchMessage (0x3f0198)
 
-/// The stack copy of the message's tags and the user name buffer.
-pub(crate) const BUDDY_MSG_TAGS_SIZE: u32 = 0x800;
-
-pub(crate) const BUDDY_MSG_USER: u32 = 0x800;
-
-pub(crate) const BUDDY_MSG_USER_SIZE: u32 = 0x100;
-
-/// `void BuddyApi_DispatchMessage(BuddyApi* self, Message* msg)` (0x3f0198):
-/// copy the message's tags to the stack, split its `USER` value
-/// `name@domain/resource` into `USER`, `DOMN` and `RSRC` fields, point the
-/// message at the copy, mark it `chat` and pass it to the message callback
-/// (`cb(self, msg, ctx)`).
-pub fn buddy_api_dispatch_message(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 35;
-        let frame = Frame::open(c, 0x960);
-        frame.save(c, S0, 0x950);
-        frame.save(c, S1, 0x940);
-        frame.save(c, S2, 0x930);
-        frame.save(c, S3, 0x920);
-        frame.save(c, S4, 0x910);
-        c.g[S3][0] = c.g[A1][0];
-        frame.save_ra(c, 0x900);
-        c.g[S4][0] = c.g[A0][0];
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = BUDDY_MSG_TAGS_SIZE as u64;
-        c.g[A2][0] = buddy_field(c, S3, BUDDY_PACKET_DATA).lw(c);
-        callee::TAG_FIELD_STRNZCPY.call(c, 0x003f_01cc)?;
-        c.g[V1][0] = buddy_lui(BUDDY_TAG_USER);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[S2][0] = sx(BUDDY_TAG_USER);
-        c.g[A1][0] = c.g[S2][0];
-        callee::TAG_FIELD_FIND.call(c, 0x003f_01e0)?;
-        c.g[S0][0] = sx(frame.at(c, BUDDY_MSG_USER));
-        c.g[A3][0] = sx(BUDDY_STR_EMPTY);
-        c.g[A2][0] = BUDDY_MSG_USER_SIZE as u64;
-        c.g[A1][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[V0][0];
-        callee::TAG_FIELD_GET_STRING.call(c, 0x003f_01fc)?;
-        c.g[S1][0] = c.g[S0][0];
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = c.g[S2][0];
-        callee::TAG_FIELD_DELETE.call(c, 0x003f_020c)?;
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A1][0] = b'@' as u64;
-        callee::STRCHR.call(c, 0x003f_0218)?;
-        c.g[S0][0] = c.g[V0][0];
-        if c.g[S0][0] != 0 {
-            Addr(r32(c, S0)).sb(c, 0);
-        }
-        c.cycles += 7;
-        c.g[A2][0] = c.g[S2][0];
-        c.g[A3][0] = c.g[S1][0];
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = BUDDY_MSG_TAGS_SIZE as u64;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0238)?;
-        let no_domain = c.g[S0][0] == 0;
-        c.g[S1][0] = addu(c.g[S0][0], 1);
-        if !no_domain {
-            c.cycles += 6;
-            c.g[A1][0] = b'/' as u64;
-            c.g[A0][0] = c.g[S1][0];
-            callee::STRCHR.call(c, 0x003f_024c)?;
-            c.g[S0][0] = c.g[V0][0];
-            if c.g[S0][0] != 0 {
-                Addr(r32(c, S0)).sb(c, 0);
-            }
-            c.cycles += 8;
-            c.g[A2][0] = sx(BUDDY_TAG_DOMN);
-            c.g[A3][0] = c.g[S1][0];
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A1][0] = BUDDY_MSG_TAGS_SIZE as u64;
-            callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0270)?;
-            let no_resource = c.g[S0][0] == 0;
-            c.g[A2][0] = buddy_lui(BUDDY_TAG_RSRC);
-            if !no_resource {
-                c.cycles += 5;
-                c.g[A3][0] = addu(c.g[S0][0], 1);
-                c.g[A2][0] = sx(BUDDY_TAG_RSRC);
-                c.g[A0][0] = c.g[SP][0];
-                c.g[A1][0] = BUDDY_MSG_TAGS_SIZE as u64;
-                callee::TAG_FIELD_SET_STRING.call(c, 0x003f_028c)?;
-            }
-        }
-        c.cycles += 17;
-        buddy_field(c, S3, BUDDY_PACKET_DATA).sw(c, c.g[SP][0]);
-        c.g[V0][0] = BUDDY_TYPE_CHAT as u64;
-        c.g[A0][0] = c.g[S4][0];
-        buddy_field(c, S3, BUDDY_PACKET_TYPE).sw(c, c.g[V0][0]);
-        c.g[A1][0] = c.g[S3][0];
-        c.g[V0][0] = buddy_field(c, S4, BUDDY_MESSAGE_FN).lw(c);
-        let callback = r32(c, V0);
-        c.g[A2][0] = buddy_field(c, A0, BUDDY_MESSAGE_ARG).lw(c);
-        call_ptr(c, callback, 0x003f_02b0)?;
-        frame.restore(c, S0, 0x950);
-        frame.restore(c, S1, 0x940);
-        frame.restore(c, S2, 0x930);
-        frame.restore(c, S3, 0x920);
-        frame.restore(c, S4, 0x910);
-        frame.restore_ra(c, 0x900);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // BuddyApi_ParsePresence (0x3f02d0)
 
-/// `ParsePresence`'s entry (its dispatch's first arm).
-pub(crate) const BUDDY_PARSE_ENTRY: u32 = callee::BUDDY_API_PARSE_PRESENCE.addr;
-
-/// Back-edge heads (the function is re-entered there after an unwind): the
-/// state-name scan, a code found in the status record, and the code scan.
-pub(crate) const BUDDY_PARSE_STATE_HEAD: u32 = 0x003f_0350;
-
-pub(crate) const BUDDY_PARSE_CODE_FOUND: u32 = 0x003f_03f8;
-
-pub(crate) const BUDDY_PARSE_CODE_HEAD: u32 = 0x003f_04b0;
-
-pub(crate) const BUDDY_PARSE_END: u32 = 0x003f_0564;
-
-pub(crate) const BUDDY_PARSE_FRAME: u32 = 0x1b0;
-
-/// Stack buffers: the code being looked up (two letters and a NUL), the
-/// `SHOW`/`STAT` text (0x100 bytes) and the found code as a halfword.
-pub(crate) const BUDDY_PARSE_CODE_NAME: u32 = 0x0;
-
-pub(crate) const BUDDY_PARSE_TEXT: u32 = 0x10;
-
-pub(crate) const BUDDY_PARSE_TEXT_SIZE: u32 = 0x100;
-
-pub(crate) const BUDDY_PARSE_CODE: u32 = 0x110;
-
-/// `void BuddyApi_ParsePresence(BuddyApi* self, Message* msg, Presence* out)`
-/// (0x3f02d0): decode a presence packet: the `SHOW` state's index among the
-/// six state names, the `PROD` text and, when there is no text, the product
-/// `P` from the `STAT` record and the first of our codes the record has a
-/// field for (its value replaces the text); then the product name and code
-/// via `LookupProduct`.
-///
-/// Dispatcher-shaped: an event at a back edge may unwind, and the function
-/// is re-entered at that head with its state in s0-s7.
-pub fn buddy_api_parse_presence(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame {
-            size: BUDDY_PARSE_FRAME,
-        };
-        let mut stage = c.pc;
-        loop {
-            stage = match stage {
-                BUDDY_PARSE_ENTRY => {
-                    c.cycles += 32;
-                    let _ = Frame::open(c, BUDDY_PARSE_FRAME);
-                    frame.save(c, S2, 0x180);
-                    frame.save(c, S0, 0x1a0);
-                    c.g[S2][0] = c.g[A2][0];
-                    frame.save(c, S1, 0x190);
-                    frame.save(c, S3, 0x170);
-                    c.g[S1][0] = buddy_lui(BUDDY_STR_EMPTY);
-                    frame.save(c, S4, 0x160);
-                    c.g[S3][0] = 0;
-                    frame.save(c, S6, 0x140);
-                    c.g[S4][0] = c.g[A0][0];
-                    frame.save(c, S5, 0x150);
-                    c.g[S6][0] = c.g[A1][0];
-                    frame.save(c, S7, 0x130);
-                    frame.save_ra(c, 0x120);
-                    c.g[A1][0] = sx(BUDDY_TAG_SHOW);
-                    for off in [
-                        ROSTER_ENTRY_SHOW,
-                        ROSTER_ENTRY_LANG,
-                        ROSTER_ENTRY_PRESENCE,
-                        ROSTER_ENTRY_PRODUCT,
-                    ] {
-                        buddy_field(c, S2, off).sb(c, 0);
-                    }
-                    c.g[A0][0] = buddy_field(c, S6, BUDDY_PACKET_DATA).lw(c);
-                    callee::TAG_FIELD_FIND.call(c, 0x003f_032c)?;
-                    c.g[S0][0] = sx(frame.at(c, BUDDY_PARSE_TEXT));
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[A1][0] = c.g[S0][0];
-                    c.g[A2][0] = BUDDY_PARSE_TEXT_SIZE as u64;
-                    c.g[A3][0] = buddy_lo(c.g[S1][0], BUDDY_STR_EMPTY);
-                    callee::TAG_FIELD_GET_STRING.call(c, 0x003f_0344)?;
-                    c.g[S5][0] = c.g[S0][0];
-                    c.g[S0][0] = buddy_lui(BUDDY_TAG_PROD);
-                    BUDDY_PARSE_STATE_HEAD
-                }
-                BUDDY_PARSE_STATE_HEAD => {
-                    c.cycles += 3;
-                    c.g[V0][0] = ((c.g[S3][0] as i64) < BUDDY_SHOW_NAME_COUNT) as u64;
-                    let past_end = c.g[V0][0] == 0;
-                    c.g[V0][0] = buddy_lui(BUDDY_SHOW_NAMES);
-                    if !past_end {
-                        c.cycles += 8;
-                        c.g[V1][0] = sx(r32(c, S3) << 2);
-                        c.g[V0][0] = sx(BUDDY_SHOW_NAMES);
-                        c.g[A1][0] = c.g[S5][0];
-                        c.g[V1][0] = addu(c.g[V1][0], c.g[V0][0]);
-                        c.g[A0][0] = Addr(r32(c, V1)).lw(c);
-                        callee::STRCMP.call(c, 0x003f_0374)?;
-                        if c.g[V0][0] != 0 {
-                            c.g[S3][0] = addu(c.g[S3][0], 1);
-                            if back_edge_unwinds(c, BUDDY_PARSE_STATE_HEAD) {
-                                return Ok(());
-                            }
-                            continue;
-                        }
-                        c.cycles += 1;
-                        buddy_field(c, S2, ROSTER_ENTRY_SHOW).sb(c, c.g[S3][0]);
-                    }
-                    // The presence text.
-                    c.cycles += 6;
-                    c.g[A0][0] = buddy_field(c, S6, BUDDY_PACKET_DATA).lw(c);
-                    c.g[A1][0] = buddy_lo(c.g[S0][0], BUDDY_TAG_PROD);
-                    callee::TAG_FIELD_FIND.call(c, 0x003f_038c)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    let no_text = c.g[A0][0] == 0;
-                    c.g[A1][0] = addu(c.g[S2][0], ROSTER_ENTRY_PRESENCE as u64);
-                    if !no_text {
-                        c.cycles += 3;
-                        c.g[V0][0] = buddy_field(c, S2, ROSTER_ENTRY_FLAGS).lw(c);
-                        c.g[V0][0] |= ROSTER_FLAG_HAS_TEXT;
-                        buddy_field(c, S2, ROSTER_ENTRY_FLAGS).sw(c, c.g[V0][0]);
-                    }
-                    c.cycles += 8;
-                    c.g[S0][0] = buddy_lo(c.g[S1][0], BUDDY_STR_EMPTY);
-                    c.g[S7][0] = c.g[A1][0];
-                    c.g[A2][0] = ROSTER_ENTRY_PRESENCE_SIZE as u64;
-                    c.g[A3][0] = c.g[S0][0];
-                    callee::TAG_FIELD_GET_STRING.call(c, 0x003f_03b8)?;
-                    c.g[V1][0] = buddy_field(c, S2, ROSTER_ENTRY_PRESENCE).lb(c);
-                    let empty = c.g[V1][0] == 0;
-                    c.g[A2][0] = addu(c.g[S4][0], BUDDY_CODES as u64);
-                    if !empty {
-                        // Text: our product, with our first code.
-                        c.cycles += 13;
-                        c.g[A1][0] = buddy_field(c, S4, BUDDY_PRODUCT).lw(c);
-                        c.g[A0][0] = c.g[S4][0];
-                        c.g[A3][0] = 1;
-                        c.g[T0][0] = addu(c.g[S2][0], ROSTER_ENTRY_PRODUCT as u64);
-                        c.g[T1][0] = ROSTER_ENTRY_PRODUCT_SIZE as u64;
-                        callee::BUDDY_API_LOOKUP_PRODUCT.call(c, 0x003f_03dc)?;
-                        c.g[V1][0] = buddy_field(c, S4, BUDDY_CODES).lhu(c);
-                        c.g[V1][0] = sx(r32(c, V1) >> 8);
-                        buddy_field(c, S2, ROSTER_ENTRY_LANG).sb(c, c.g[V1][0]);
-                        c.g[V0][0] = buddy_field(c, S4, BUDDY_CODES).lh(c);
-                        buddy_field(c, S2, ROSTER_ENTRY_LANG_END).sb(c, 0);
-                        buddy_field(c, S2, ROSTER_ENTRY_LANG_LO).sb(c, c.g[V0][0]);
-                        buddy_parse_presence_leave(c, frame);
-                        return Ok(());
-                    }
-                    // No text: the product from the status record, then our
-                    // codes against its fields.
-                    c.cycles += 21;
-                    c.g[A0][0] = buddy_field(c, S6, BUDDY_PACKET_DATA).lw(c);
-                    c.g[A1][0] = sx(BUDDY_TAG_STAT);
-                    c.g[S3][0] = 0;
-                    callee::TAG_FIELD_FIND.call(c, 0x003f_046c)?;
-                    c.g[A3][0] = c.g[S0][0];
-                    c.g[A2][0] = BUDDY_PARSE_TEXT_SIZE as u64;
-                    c.g[A1][0] = c.g[S5][0];
-                    c.g[A0][0] = c.g[V0][0];
-                    callee::TAG_FIELD_GET_STRING.call(c, 0x003f_0480)?;
-                    c.g[A1][0] = sx(BUDDY_TAG_P);
-                    c.g[A0][0] = c.g[S5][0];
-                    callee::TAG_FIELD_FIND.call(c, 0x003f_0490)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[A1][0] = 0;
-                    callee::TAG_FIELD_GET_TOKEN.call(c, 0x003f_049c)?;
-                    c.g[S6][0] = c.g[V0][0];
-                    c.g[V0][0] = buddy_field(c, S4, BUDDY_CODE_COUNT).lw(c);
-                    let no_codes = (c.g[V0][0] as i64) <= 0;
-                    c.g[S0][0] = addu(c.g[S4][0], BUDDY_CODES as u64);
-                    if no_codes {
-                        buddy_parse_presence_no_code(c, frame)?;
-                        return Ok(());
-                    }
-                    c.cycles += 1;
-                    BUDDY_PARSE_CODE_HEAD
-                }
-                BUDDY_PARSE_CODE_HEAD => {
-                    // Look the code at s0 up as a field name.
-                    c.cycles += 13;
-                    c.g[V0][0] = Addr(r32(c, S0)).lhu(c);
-                    c.g[A0][0] = c.g[S5][0];
-                    Addr(frame.at(c, BUDDY_PARSE_CODE_NAME + 2)).sb(c, 0);
-                    c.g[A1][0] = c.g[SP][0];
-                    c.g[V0][0] = sx(r32(c, V0) << 16);
-                    c.g[V1][0] = sx((r32(c, V0) as i32 >> 24) as u32);
-                    c.g[V0][0] = sx((r32(c, V0) as i32 >> 16) as u32);
-                    Addr(frame.at(c, BUDDY_PARSE_CODE_NAME)).sb(c, c.g[V1][0]);
-                    Addr(frame.at(c, BUDDY_PARSE_CODE_NAME + 1)).sb(c, c.g[V0][0]);
-                    callee::TAG_FIELD_FIND.call(c, 0x003f_04d8)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    let found = c.g[A0][0] != 0;
-                    c.g[S3][0] = addu(c.g[S3][0], 1);
-                    if found {
-                        if back_edge_unwinds(c, BUDDY_PARSE_CODE_FOUND) {
-                            return Ok(());
-                        }
-                        BUDDY_PARSE_CODE_FOUND
-                    } else {
-                        c.cycles += 4;
-                        c.g[V0][0] = buddy_field(c, S4, BUDDY_CODE_COUNT).lw(c);
-                        c.g[V0][0] = ((c.g[S3][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                        let more = c.g[V0][0] != 0;
-                        c.g[S0][0] = addu(c.g[S0][0], 2);
-                        if !more {
-                            buddy_parse_presence_no_code(c, frame)?;
-                            return Ok(());
-                        }
-                        if back_edge_unwinds(c, BUDDY_PARSE_CODE_HEAD) {
-                            return Ok(());
-                        }
-                        BUDDY_PARSE_CODE_HEAD
-                    }
-                }
-                BUDDY_PARSE_CODE_FOUND => {
-                    // The field's value (a0) becomes the text; the code is the
-                    // record's code.
-                    c.cycles += 24;
-                    c.g[A3][0] = buddy_lo(c.g[S1][0], BUDDY_STR_EMPTY);
-                    c.g[A2][0] = ROSTER_ENTRY_PRESENCE_SIZE as u64;
-                    c.g[A1][0] = c.g[S7][0];
-                    callee::TAG_FIELD_GET_STRING.call(c, 0x003f_0408)?;
-                    c.g[A3][0] = Addr(frame.at(c, BUDDY_PARSE_CODE_NAME + 1)).lbu(c);
-                    c.g[A0][0] = c.g[S4][0];
-                    c.g[A2][0] = Addr(frame.at(c, BUDDY_PARSE_CODE_NAME)).lbu(c);
-                    c.g[A1][0] = c.g[S6][0];
-                    c.g[V0][0] = sx(r32(c, A3) << 24);
-                    buddy_field(c, S2, ROSTER_ENTRY_LANG_LO).sb(c, c.g[A3][0]);
-                    c.g[V1][0] = sx(r32(c, A2) << 24);
-                    c.g[V0][0] = sx((r32(c, V0) as i32 >> 8) as u32);
-                    c.g[V0][0] |= c.g[V1][0];
-                    buddy_field(c, S2, ROSTER_ENTRY_LANG).sb(c, c.g[A2][0]);
-                    buddy_field(c, S2, ROSTER_ENTRY_LANG_END).sb(c, 0);
-                    c.g[V0][0] = sx((r32(c, V0) as i32 >> 16) as u32);
-                    Addr(frame.at(c, BUDDY_PARSE_CODE)).sh(c, c.g[V0][0]);
-                    c.g[A2][0] = sx(frame.at(c, BUDDY_PARSE_CODE));
-                    c.g[A3][0] = 1;
-                    c.g[T0][0] = addu(c.g[S2][0], ROSTER_ENTRY_PRODUCT as u64);
-                    c.g[T1][0] = ROSTER_ENTRY_PRODUCT_SIZE as u64;
-                    callee::BUDDY_API_LOOKUP_PRODUCT.call(c, 0x003f_0450)?;
-                    c.g[V0][0] = buddy_field(c, S2, ROSTER_ENTRY_LANG).lb(c);
-                    buddy_parse_presence_finish(c, frame)?;
-                    return Ok(());
-                }
-                pc => {
-                    c.jump_out(pc, BUDDY_PARSE_ENTRY, BUDDY_PARSE_END);
-                    return Ok(());
-                }
-            };
-        }
-    })
-}
-
-/// `ParsePresence` without a code found (0x3f04f4): reload the code's first
-/// letter and finish.
-pub(crate) fn buddy_parse_presence_no_code(c: &mut Cpu, frame: Frame) -> Flow {
-    c.cycles += 1;
-    c.g[V0][0] = buddy_field(c, S2, ROSTER_ENTRY_LANG).lb(c);
-    buddy_parse_presence_finish(c, frame)
-}
-
-/// `ParsePresence`'s finish (0x3f04f8, v0 = the code's first letter): with
-/// no code yet, the product `P` (s6) with any of our codes.
-pub(crate) fn buddy_parse_presence_finish(c: &mut Cpu, frame: Frame) -> Flow {
-    c.cycles += 2;
-    let have_code = c.g[V0][0] != 0;
-    frame.restore(c, S0, 0x1a0);
-    if have_code {
-        buddy_parse_presence_epilogue(c, frame);
-        return Ok(());
-    }
-    c.cycles += 14;
-    c.g[A0][0] = c.g[S4][0];
-    c.g[A1][0] = c.g[S6][0];
-    c.g[A3][0] = buddy_field(c, A0, BUDDY_CODE_COUNT).lw(c);
-    c.g[A2][0] = addu(c.g[A0][0], BUDDY_CODES as u64);
-    c.g[T0][0] = addu(c.g[S2][0], ROSTER_ENTRY_PRODUCT as u64);
-    c.g[T1][0] = ROSTER_ENTRY_PRODUCT_SIZE as u64;
-    callee::BUDDY_API_LOOKUP_PRODUCT.call(c, 0x003f_051c)?;
-    buddy_field(c, S2, ROSTER_ENTRY_LANG_END).sb(c, 0);
-    c.g[V1][0] = sx(r32(c, V0) << 16);
-    Addr(frame.at(c, BUDDY_PARSE_CODE)).sh(c, c.g[V0][0]);
-    c.g[V0][0] = sx((r32(c, V1) as i32 >> 24) as u32);
-    c.g[V1][0] = sx((r32(c, V1) as i32 >> 16) as u32);
-    buddy_field(c, S2, ROSTER_ENTRY_LANG).sb(c, c.g[V0][0]);
-    buddy_field(c, S2, ROSTER_ENTRY_LANG_LO).sb(c, c.g[V1][0]);
-    buddy_parse_presence_leave(c, frame);
-    Ok(())
-}
-
-/// `ParsePresence`'s common exit (0x3f0538).
-pub(crate) fn buddy_parse_presence_leave(c: &mut Cpu, frame: Frame) {
-    c.cycles += 1;
-    frame.restore(c, S0, 0x1a0);
-    buddy_parse_presence_epilogue(c, frame);
-}
-
-/// `ParsePresence`'s epilogue (0x3f053c; s0 is already restored).
-pub(crate) fn buddy_parse_presence_epilogue(c: &mut Cpu, frame: Frame) {
-    c.cycles += 10;
-    frame.restore(c, S1, 0x190);
-    frame.restore(c, S2, 0x180);
-    frame.restore(c, S3, 0x170);
-    frame.restore(c, S4, 0x160);
-    frame.restore(c, S5, 0x150);
-    frame.restore(c, S6, 0x140);
-    frame.restore(c, S7, 0x130);
-    frame.restore_ra(c, 0x120);
-    frame.close(c);
-}
-
 // ---------------------------------------------------------------------------
 // BuddyApi_SendPresence (0x3f0568)
-
-/// The record `SendPresence` builds on the stack.
-pub(crate) const BUDDY_PRESENCE_PACKET_SIZE: u32 = 0x200;
-
-pub(crate) const BUDDY_STATUS_SIZE: u32 = 0x100;
-
-/// `void BuddyApi_SendPresence(BuddyApi* self)` (0x3f0568): put the product
-/// into the status record as `P` (when there is one), build a `PSET` packet
-/// from the presence record plus `STAT` (the status record) and `PROD` (the
-/// presence text) when they are not empty, send it and clear +0x2c0.
-pub fn buddy_api_send_presence(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x220);
-        frame.save(c, S0, 0x210);
-        frame.save_ra(c, 0x200);
-        c.g[S0][0] = c.g[A0][0];
-        c.g[A3][0] = buddy_field(c, S0, BUDDY_PRODUCT).lw(c);
-        let no_product = c.g[A3][0] == 0;
-        c.g[A2][0] = buddy_lui(BUDDY_TAG_P);
-        if !no_product {
-            c.cycles += 4;
-            c.g[A0][0] = addu(c.g[S0][0], BUDDY_STATUS as u64);
-            c.g[A2][0] = sx(BUDDY_TAG_P);
-            c.g[A1][0] = BUDDY_STATUS_SIZE as u64;
-            callee::TAG_FIELD_SET_TOKEN.call(c, 0x003f_0594)?;
-        }
-        c.cycles += 7;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = BUDDY_PRESENCE_PACKET_SIZE as u64;
-        c.g[A2][0] = addu(c.g[S0][0], BUDDY_PRESENCE as u64);
-        callee::TAG_FIELD_STRNZCPY.call(c, 0x003f_05a4)?;
-        c.g[V1][0] = buddy_field(c, S0, BUDDY_STATUS).lb(c);
-        let no_status = c.g[V1][0] == 0;
-        c.g[A2][0] = buddy_lui(BUDDY_TAG_STAT);
-        if !no_status {
-            c.cycles += 5;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx(BUDDY_TAG_STAT);
-            c.g[A1][0] = BUDDY_PRESENCE_PACKET_SIZE as u64;
-            c.g[A3][0] = addu(c.g[S0][0], BUDDY_STATUS as u64);
-            callee::TAG_FIELD_SET_STRING.call(c, 0x003f_05c4)?;
-        }
-        c.cycles += 3;
-        c.g[V0][0] = buddy_field(c, S0, BUDDY_PRESENCE_TEXT).lb(c);
-        let no_text = c.g[V0][0] == 0;
-        c.g[A2][0] = buddy_lui(BUDDY_TAG_PROD);
-        if !no_text {
-            c.cycles += 5;
-            c.g[A0][0] = c.g[SP][0];
-            c.g[A2][0] = sx(BUDDY_TAG_PROD);
-            c.g[A1][0] = BUDDY_PRESENCE_PACKET_SIZE as u64;
-            c.g[A3][0] = addu(c.g[S0][0], BUDDY_PRESENCE_TEXT as u64);
-            callee::TAG_FIELD_SET_STRING.call(c, 0x003f_05e4)?;
-        }
-        c.cycles += 10;
-        c.g[A1][0] = BUDDY_KIND_PSET as u64;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[SP][0];
-        callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_05f8)?;
-        buddy_field(c, S0, BUDDY_PRESENCE_DUE).sw(c, 0);
-        frame.restore(c, S0, 0x210);
-        frame.restore_ra(c, 0x200);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // BuddyApi_SetState (0x3f0610)
@@ -1225,950 +499,22 @@ pub fn buddy_api_send_presence(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // BuddyApi_Connect (0x3f08e8)
 
-/// `Connect`'s stack buffers: the user part of `user:secret` (at sp, 0x100
-/// bytes) and the copy of the login string it is split from (0x100 bytes).
-pub(crate) const BUDDY_CONNECT_SPLIT: u32 = 0x100;
-
-pub(crate) const BUDDY_CONNECT_SPLIT_SIZE: u32 = 0x100;
-
-/// `TagFieldSetString(self->login, 0x100, tag, value)` with the registers
-/// `Connect` leaves at those calls (a0 = s4, the login record).
-pub(crate) fn buddy_connect_set_login(c: &mut Cpu, tag: u32, value: u64, ret: u32) -> Flow {
-    c.g[A0][0] = c.g[S4][0];
-    c.g[A1][0] = BUDDY_LOGIN_SIZE as u64;
-    c.g[A2][0] = sx(tag);
-    c.g[A3][0] = value;
-    callee::TAG_FIELD_SET_STRING.call(c, ret)
-}
-
-/// `int BuddyApi_Connect(BuddyApi* self, const char* host, int arg,
-/// int timeout, const char* login, const char* user, void* state_cb,
-/// void* state_ctx)` (0x3f08e8): disconnect, keep the state callback, build
-/// the login record (`PROD`, `VERS`, `PRES`, then `USER` and `LKEY` from a
-/// login without `:`, or from `name:secret` the `USER` `name` + `user` and
-/// `LKEY` for a `$`-prefixed secret, `PASS` otherwise), keep the user name
-/// (no leading `/`, cut at the next `/`), start the host lookup with
-/// `timeout` seconds, enter state 1 and set the deadline; returns 0.
-pub fn buddy_api_connect(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 48;
-        let frame = Frame::open(c, 0x2a0);
-        frame.save(c, S3, 0x260);
-        c.g[S3][0] = c.g[A0][0];
-        frame.save(c, S0, 0x290);
-        frame.save(c, S1, 0x280);
-        c.g[S0][0] = c.g[T3][0];
-        frame.save(c, S2, 0x270);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save(c, S5, 0x240);
-        c.g[S2][0] = c.g[T2][0];
-        frame.save(c, S6, 0x230);
-        c.g[S5][0] = c.g[T0][0];
-        frame.save(c, S7, 0x220);
-        c.g[S6][0] = c.g[T1][0];
-        frame.save(c, FP, 0x210);
-        c.g[S7][0] = c.g[A1][0];
-        frame.save(c, S4, 0x250);
-        frame.save_ra(c, 0x200);
-        c.g[FP][0] = c.g[A3][0];
-        callee::BUDDY_API_DISCONNECT.call(c, 0x003f_0938)?;
-        c.g[S4][0] = addu(c.g[S3][0], BUDDY_LOGIN as u64);
-        buddy_field(c, S3, BUDDY_STATE_ARG).sw(c, c.g[S0][0]);
-        buddy_field(c, S3, BUDDY_STATE_FN).sw(c, c.g[S2][0]);
-        buddy_field(c, S3, BUDDY_PORT).sw(c, c.g[S1][0]);
-        buddy_field(c, S3, BUDDY_LOGIN).sb(c, 0);
-        let product = addu(c.g[S3][0], BUDDY_PRODUCT_NAME as u64);
-        buddy_connect_set_login(c, BUDDY_TAG_PROD, product, 0x003f_0964)?;
-        let version = addu(c.g[S3][0], BUDDY_VERSION as u64);
-        buddy_connect_set_login(c, BUDDY_TAG_VERS, version, 0x003f_097c)?;
-        let pres = addu(c.g[S3][0], BUDDY_PRES as u64);
-        buddy_connect_set_login(c, BUDDY_TAG_PRES, pres, 0x003f_0994)?;
-        c.g[A0][0] = c.g[S5][0];
-        c.g[A1][0] = b':' as u64;
-        callee::STRCHR.call(c, 0x003f_09a0)?;
-        let has_colon = c.g[V0][0] != 0;
-        c.g[S0][0] = sx(frame.at(c, BUDDY_CONNECT_SPLIT));
-        'name: {
-            'plain: {
-                'key: {
-                    if !has_colon {
-                        // The login is a key: USER = user, LKEY = login.
-                        c.cycles += 11;
-                        let user = c.g[S6][0];
-                        buddy_connect_set_login(c, BUDDY_TAG_USER, user, 0x003f_09c0)?;
-                        c.g[A3][0] = c.g[S5][0];
-                        break 'key;
-                    }
-                    // `name:secret` (from a copy cut at 255 characters).
-                    c.cycles += 11;
-                    c.g[A1][0] = c.g[S5][0];
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A2][0] = (BUDDY_CONNECT_SPLIT_SIZE - 1) as u64;
-                    callee::STRNCPY.call(c, 0x003f_09e4)?;
-                    Addr(frame.at(c, BUDDY_CONNECT_SPLIT + BUDDY_CONNECT_SPLIT_SIZE - 1)).sb(c, 0);
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A1][0] = b':' as u64;
-                    callee::STRCHR.call(c, 0x003f_09f4)?;
-                    c.g[S1][0] = c.g[V0][0];
-                    let lost = c.g[S1][0] == 0;
-                    c.g[A2][0] = c.g[S0][0];
-                    if lost {
-                        break 'plain;
-                    }
-                    c.cycles += 14;
-                    Addr(r32(c, S1)).sb(c, 0);
-                    c.g[A0][0] = c.g[SP][0];
-                    c.g[A1][0] = BUDDY_LOGIN_SIZE as u64;
-                    callee::TAG_FIELD_STRNZCPY.call(c, 0x003f_0a10)?;
-                    c.g[S1][0] = addu(c.g[S1][0], 1);
-                    c.g[A0][0] = c.g[SP][0];
-                    callee::STRLEN.call(c, 0x003f_0a1c)?;
-                    c.g[S0][0] = c.g[V0][0];
-                    c.g[A0][0] = c.g[S6][0];
-                    callee::STRLEN.call(c, 0x003f_0a28)?;
-                    c.g[S0][0] = addu(c.g[S0][0], c.g[V0][0]);
-                    c.g[S0][0] = (c.g[S0][0] < BUDDY_LOGIN_SIZE as u64) as u64;
-                    let fits = c.g[S0][0] != 0;
-                    c.g[A0][0] = c.g[SP][0];
-                    if fits {
-                        c.cycles += 2;
-                        c.g[A1][0] = c.g[S6][0];
-                        callee::STRCAT.call(c, 0x003f_0a40)?;
-                    }
-                    c.cycles += 10;
-                    let name = c.g[SP][0];
-                    buddy_connect_set_login(c, BUDDY_TAG_USER, name, 0x003f_0a58)?;
-                    c.g[V1][0] = Addr(r32(c, S1)).lb(c);
-                    c.g[V0][0] = b'$' as u64;
-                    let password = c.g[V1][0] != c.g[V0][0];
-                    c.g[A2][0] = buddy_lui(BUDDY_TAG_LKEY);
-                    if password {
-                        c.cycles += 5;
-                        let secret = c.g[S1][0];
-                        buddy_connect_set_login(c, BUDDY_TAG_PASS, secret, 0x003f_0a9c)?;
-                        break 'plain;
-                    }
-                    c.cycles += 4;
-                    c.g[A3][0] = addu(c.g[S1][0], 1);
-                }
-                // LKEY = the key (a3).
-                c.cycles += 4;
-                let key = c.g[A3][0];
-                buddy_connect_set_login(c, BUDDY_TAG_LKEY, key, 0x003f_0a80)?;
-                c.g[S0][0] = addu(c.g[S3][0], BUDDY_USER as u64);
-                break 'name;
-            }
-            c.cycles += 1;
-            c.g[S0][0] = addu(c.g[S3][0], BUDDY_USER as u64);
-        }
-        // The user name: no leading '/', nothing from the next '/' on.
-        c.cycles += 8;
-        c.g[A2][0] = c.g[S6][0];
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = BUDDY_USER_SIZE as u64;
-        callee::TAG_FIELD_STRNZCPY.call(c, 0x003f_0ab0)?;
-        c.g[V1][0] = buddy_field(c, S3, BUDDY_USER).lb(c);
-        c.g[V0][0] = b'/' as u64;
-        let slash = c.g[V1][0] == c.g[V0][0];
-        c.g[A0][0] = c.g[S0][0];
-        if slash {
-            c.cycles += 3;
-            c.g[A1][0] = addu(c.g[S3][0], (BUDDY_USER + 1) as u64);
-            callee::STRCPY.call(c, 0x003f_0ac8)?;
-            c.g[A0][0] = c.g[S0][0];
-        }
-        c.cycles += 5;
-        c.g[A1][0] = b'/' as u64;
-        callee::STRCHR.call(c, 0x003f_0ad4)?;
-        c.g[S1][0] = c.g[V0][0];
-        if c.g[S1][0] != 0 {
-            Addr(r32(c, S1)).sb(c, 0);
-        }
-        c.cycles += 28;
-        c.g[S0][0] = BUDDY_MS_PER_SECOND;
-        c.g[A0][0] = c.g[S7][0];
-        c.mult(0, S0, FP, S0);
-        c.g[A1][0] = c.g[S0][0];
-        callee::SOCKET_LOOKUP.call(c, 0x003f_0af4)?;
-        buddy_field(c, S3, BUDDY_LOOKUP).sw(c, c.g[V0][0]);
-        c.g[A0][0] = c.g[S3][0];
-        c.g[A1][0] = BUDDY_STATE_CONNECT_STARTED as u64;
-        callee::BUDDY_API_SET_STATE.call(c, 0x003f_0b04)?;
-        c.g[A0][0] = buddy_field(c, S3, BUDDY_ARIES).lw(c);
-        callee::PROTO_ARIES_TICK.call(c, 0x003f_0b0c)?;
-        c.g[V1][0] = addu(c.g[V0][0], c.g[S0][0]);
-        frame.restore(c, S1, 0x280);
-        c.g[V0][0] = u64::MAX;
-        buddy_field(c, S3, BUDDY_LOGIN_DEADLINE).sw(c, c.g[V1][0]);
-        buddy_field(c, S3, BUDDY_PRESENCE_SHOW).sw(c, c.g[V0][0]);
-        frame.restore(c, S0, 0x290);
-        c.g[V0][0] = 0;
-        frame.restore(c, S2, 0x270);
-        frame.restore(c, S3, 0x260);
-        frame.restore(c, S4, 0x250);
-        frame.restore(c, S5, 0x240);
-        frame.restore(c, S6, 0x230);
-        frame.restore(c, S7, 0x220);
-        frame.restore(c, FP, 0x210);
-        frame.restore_ra(c, 0x200);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Roster, presence and message constants and helpers.
 
-/// `-2`: no roster or no such buddy; `-3`: refused name.
-pub(crate) const BUDDY_ERR_NONE: u64 = 0xffff_ffff_ffff_fffe;
-
-pub(crate) const BUDDY_ERR_NAME: u64 = 0xffff_ffff_ffff_fffd;
-
 // Tag names and values in the game's data.
-/// "LRSC"
-pub(crate) const BUDDY_TAG_LRSC: u32 = 0x004a_4b38;
-
-/// "LIST"
-pub(crate) const BUDDY_TAG_LIST: u32 = 0x004a_4b40;
-
-/// "B"
-pub(crate) const BUDDY_STR_B: u32 = 0x004a_4b48;
-
-/// "Y"
-pub(crate) const BUDDY_STR_Y: u32 = 0x004a_4b50;
 
 /// "ID"
 pub(crate) const BUDDY_TAG_ID: u32 = 0x004a_4b58;
 
-/// "I"
-pub(crate) const BUDDY_STR_I: u32 = 0x004a_4b60;
-
 /// "GROUP"
 pub(crate) const BUDDY_TAG_GROUP: u32 = 0x004a_4b68;
-
-/// A tag record buffer's size (the 0x100-byte stack records).
-pub(crate) const BUDDY_RECORD_LEN: u64 = 0x100;
-
-/// `reg + off`, sign-extended (`addiu`).
-#[inline]
-pub(crate) fn buddy_addr(c: &Cpu, reg: usize, off: u32) -> u64 {
-    sx(r32(c, reg).wrapping_add(off))
-}
 
 // ---------------------------------------------------------------------------
 // Connection and roster.
 
-/// `ListT* BuddyApi_GetRoster(BuddyApiT* api, RosterProc proc, void* data)`
-/// (0x3f0c90): return the roster list, first creating it. Without one, keep
-/// the roster callback and its data (+0x4b8, +0x4b4), create the roster hash
-/// (`Lobby_HashCreate(1000, 2000)`) and list (`Lobby_ListCreate(100, 100,
-/// 0)`), ask the server for both rosters with two 'RGET' packets (`LRSC` =
-/// the user name, `LIST` = "B" then "I", `PRES` = "Y", `ID` = 1 then 2)
-/// and mark the list changed.
-pub fn buddy_api_get_roster(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x180);
-        c.cycles += 13;
-        frame.save(c, S6, 0x110);
-        frame.save(c, S0, 0x170);
-        c.g[S6][0] = c.g[A0][0];
-        frame.save(c, S1, 0x160);
-        frame.save(c, S2, 0x150);
-        frame.save(c, S3, 0x140);
-        frame.save(c, S4, 0x130);
-        frame.save(c, S5, 0x120);
-        frame.save_ra(c, 0x100);
-        c.g[V0][0] = buddy_field(c, S6, BUDDY_ROSTER_LIST).lw(c);
-        let have = c.g[V0][0] != 0;
-        frame.restore(c, S0, 0x170);
-        if !have {
-            buddy_get_roster_request(c, frame)?;
-        }
-        c.cycles += 9;
-        frame.restore(c, S1, 0x160);
-        frame.restore(c, S2, 0x150);
-        frame.restore(c, S3, 0x140);
-        frame.restore(c, S4, 0x130);
-        frame.restore(c, S5, 0x120);
-        frame.restore(c, S6, 0x110);
-        frame.restore_ra(c, 0x100);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `BuddyApi_GetRoster` without a roster: create it and send the requests.
-pub(crate) fn buddy_get_roster_request(c: &mut Cpu, frame: Frame) -> Flow {
-    c.cycles += 81;
-    let (proc_, data) = (c.g[A1][0], c.g[A2][0]);
-    buddy_field(c, S6, BUDDY_ROSTER_FN).sw(c, proc_);
-    c.g[A0][0] = 1000;
-    buddy_field(c, S6, BUDDY_ROSTER_ARG).sw(c, data);
-    c.g[A1][0] = 2000;
-    callee::LOBBY_HASH_CREATE.call(c, 0x003f_0cd8)?;
-    c.g[S5][0] = buddy_addr(c, S6, BUDDY_USER);
-    c.g[A0][0] = 100;
-    c.g[A1][0] = 100;
-    c.g[A2][0] = 0;
-    let hash = c.g[V0][0];
-    buddy_field(c, S6, BUDDY_ROSTER_HASH).sw(c, hash);
-    callee::LOBBY_LIST_CREATE.call(c, 0x003f_0cf0)?;
-    let list = c.g[V0][0];
-    buddy_field(c, S6, BUDDY_ROSTER_LIST).sw(c, list);
-    // First request: LRSC=user LIST=B PRES=Y ID=1.
-    c.g[S4][0] = sx(BUDDY_TAG_LRSC);
-    c.g[A0][0] = c.g[SP][0];
-    let record = sp(c);
-    c.sb(record, 0);
-    c.g[A3][0] = c.g[S5][0];
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    c.g[A2][0] = c.g[S4][0];
-    callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0d14)?;
-    c.g[S3][0] = sx(BUDDY_TAG_LIST);
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A3][0] = sx(BUDDY_STR_B);
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    c.g[A2][0] = c.g[S3][0];
-    callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0d34)?;
-    c.g[S1][0] = sx(BUDDY_TAG_PRES);
-    c.g[S2][0] = sx(BUDDY_STR_Y);
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    c.g[A2][0] = c.g[S1][0];
-    c.g[A3][0] = c.g[S2][0];
-    callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0d58)?;
-    c.g[S0][0] = sx(BUDDY_TAG_ID);
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A3][0] = 1;
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    c.g[A2][0] = c.g[S0][0];
-    callee::TAG_FIELD_SET_NUMBER.call(c, 0x003f_0d74)?;
-    c.g[A1][0] = sx(BUDDY_KIND_RGET);
-    c.g[A2][0] = c.g[SP][0];
-    c.g[A0][0] = c.g[S6][0];
-    callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_0d88)?;
-    // Second request: LRSC=user LIST=I PRES=Y ID=2.
-    c.g[A0][0] = c.g[SP][0];
-    let record = sp(c);
-    c.sb(record, 0);
-    c.g[A3][0] = c.g[S5][0];
-    c.g[A2][0] = c.g[S4][0];
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0da0)?;
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A2][0] = c.g[S3][0];
-    c.g[A3][0] = sx(BUDDY_STR_I);
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0db8)?;
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A2][0] = c.g[S1][0];
-    c.g[A3][0] = c.g[S2][0];
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    callee::TAG_FIELD_SET_STRING.call(c, 0x003f_0dcc)?;
-    c.g[A0][0] = c.g[SP][0];
-    c.g[A2][0] = c.g[S0][0];
-    c.g[A1][0] = BUDDY_RECORD_LEN;
-    c.g[A3][0] = 2;
-    callee::TAG_FIELD_SET_NUMBER.call(c, 0x003f_0de0)?;
-    c.g[A1][0] = sx(BUDDY_KIND_RGET);
-    c.g[A0][0] = c.g[S6][0];
-    c.g[A2][0] = c.g[SP][0];
-    callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_0df4)?;
-    c.g[A0][0] = buddy_field(c, S6, BUDDY_ROSTER_LIST).lw(c);
-    c.g[A1][0] = 1;
-    callee::LOBBY_LIST_MARK_DIRTY.call(c, 0x003f_0e00)?;
-    c.g[V0][0] = buddy_field(c, S6, BUDDY_ROSTER_LIST).lw(c);
-    frame.restore(c, S0, 0x170);
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Adding and deleting buddies.
-
-/// `BuddyApi_Add`'s copy loop heads (aligned and unaligned record copies).
-pub(crate) const BUDDY_ADD_COPY_ALIGNED: u32 = 0x003f_0f80;
-
-pub(crate) const BUDDY_ADD_COPY_UNALIGNED: u32 = 0x003f_0f28;
-
-/// `int BuddyApi_Add(BuddyApiT* api, BuddyT* buddy, a2, a3, t0)` (0x3f0e38):
-/// add a buddy to the server lists its flags (+0xa8) name. Refuses (-3) a
-/// missing buddy, one without flags, an empty name or a name with '/' or
-/// '@' (or with '.' while the word at +0x18 is zero). Otherwise records the
-/// add as the pending operation (`a2`, `a3` and the timeout `t0` go to
-/// `BuddyApi_SetPendingOp`) and, with a roster, merges the flags into the
-/// roster record of that name or adds a copy of the buddy (0xb8 bytes) to
-/// the roster list and hash; then sends 'RADD' for the B list (flag 4: also
-/// `PRES`=Y and the `GROUP` at +0x20) and the I list (0x200), marking the
-/// record sent with the current sequence number, and 'PADD' for flag
-/// 0x800000. Returns 0.
-///
-/// The record copy loops check events at their heads (0x3f0f80 aligned,
-/// 0x3f0f28 unaligned) and carry on.
-pub fn buddy_api_add(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x160);
-        'done: {
-            c.cycles += 13;
-            frame.save(c, S0, 0x150);
-            frame.save(c, S1, 0x140);
-            c.g[S0][0] = c.g[A1][0];
-            frame.save(c, S2, 0x130);
-            c.g[S1][0] = c.g[A0][0];
-            frame.save(c, S3, 0x120);
-            c.g[S2][0] = c.g[A2][0];
-            frame.save(c, S4, 0x110);
-            c.g[S3][0] = c.g[A3][0];
-            frame.save_ra(c, 0x100);
-            c.g[S4][0] = c.g[T0][0];
-            // The name checks.
-            'checked: {
-                'refuse: {
-                    if c.g[S0][0] == 0 {
-                        break 'refuse;
-                    }
-                    c.cycles += 3;
-                    c.g[V0][0] = buddy_field(c, S0, ROSTER_ENTRY_FLAGS).lw(c);
-                    let no_flags = c.g[V0][0] == 0;
-                    c.g[V0][0] = BUDDY_ERR_NAME;
-                    if no_flags {
-                        break 'done;
-                    }
-                    c.cycles += 3;
-                    c.g[V0][0] = c.lb(r32(c, S0));
-                    let empty = c.g[V0][0] == 0;
-                    c.g[A0][0] = c.g[S0][0];
-                    if empty {
-                        break 'refuse;
-                    }
-                    c.cycles += 4;
-                    c.g[A1][0] = b'/' as u64;
-                    callee::STRCHR.call(c, 0x003f_0e8c)?;
-                    let slash = c.g[V0][0] != 0;
-                    c.g[V0][0] = BUDDY_ERR_NAME;
-                    if slash {
-                        break 'done;
-                    }
-                    c.cycles += 5;
-                    c.g[A0][0] = c.g[S0][0];
-                    c.g[A1][0] = b'@' as u64;
-                    callee::STRCHR.call(c, 0x003f_0ea0)?;
-                    if c.g[V0][0] == 0 {
-                        c.g[V0][0] = buddy_field(c, S1, BUDDY_ACCEPT_DOTTED).lw(c);
-                        break 'checked;
-                    }
-                }
-                c.cycles += 2;
-                c.g[V0][0] = BUDDY_ERR_NAME;
-                break 'done;
-            }
-            c.cycles += 2;
-            let allow_dot = c.g[V0][0] != 0;
-            c.g[A2][0] = c.g[S2][0];
-            if !allow_dot {
-                c.cycles += 5;
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = b'.' as u64;
-                callee::STRCHR.call(c, 0x003f_0ec4)?;
-                let dot = c.g[V0][0] != 0;
-                c.g[V0][0] = BUDDY_ERR_NAME;
-                if dot {
-                    break 'done;
-                }
-                c.cycles += 1;
-                c.g[A2][0] = c.g[S2][0];
-            }
-            c.cycles += 8;
-            c.g[A3][0] = c.g[S3][0];
-            c.g[T0][0] = c.g[S4][0];
-            c.g[A0][0] = c.g[S1][0];
-            c.g[A1][0] = BUDDY_OP_KIND_ADD;
-            callee::BUDDY_API_SET_PENDING_OP.call(c, 0x003f_0ee4)?;
-            c.g[V0][0] = buddy_field(c, S1, BUDDY_ROSTER_LIST).lw(c);
-            let no_roster = c.g[V0][0] == 0;
-            c.g[V0][0] = 0;
-            if no_roster {
-                break 'done;
-            }
-            buddy_add_roster_entry(c)?;
-            buddy_add_send_lists(c)?;
-            c.cycles += 1;
-            c.g[V0][0] = 0;
-        }
-        c.cycles += 8;
-        frame.restore(c, S0, 0x150);
-        frame.restore(c, S1, 0x140);
-        frame.restore(c, S2, 0x130);
-        frame.restore(c, S3, 0x120);
-        frame.restore(c, S4, 0x110);
-        frame.restore_ra(c, 0x100);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `BuddyApi_Add` with a roster: find the record of the buddy's name and
-/// merge its flags, or add a copy of the buddy; `s2` = the record.
-pub(crate) fn buddy_add_roster_entry(c: &mut Cpu) -> Flow {
-    c.cycles += 5;
-    c.g[A0][0] = buddy_field(c, S1, BUDDY_ROSTER_HASH).lw(c);
-    c.g[A1][0] = c.g[S0][0];
-    callee::LOBBY_HASH_FIND_STR.call(c, 0x003f_0efc)?;
-    if c.g[V0][0] != 0 {
-        // Known: merge the flags.
-        c.g[A0][0] = buddy_field(c, S1, BUDDY_ROSTER_LIST).lw(c);
-        c.cycles += 8;
-        c.g[A1][0] = c.g[V0][0];
-        callee::LOBBY_LIST_GET_DATA.call(c, 0x003f_1008)?;
-        c.g[S2][0] = c.g[V0][0];
-        c.g[V1][0] = buddy_field(c, S0, ROSTER_ENTRY_FLAGS).lw(c);
-        c.g[V0][0] = buddy_field(c, S2, ROSTER_ENTRY_FLAGS).lw(c);
-        c.g[V0][0] |= c.g[V1][0];
-        let flags = c.g[V0][0];
-        buddy_field(c, S2, ROSTER_ENTRY_FLAGS).sw(c, flags);
-        buddy_field(c, S2, ROSTER_ENTRY_OP_ID).sw(c, 0);
-        return Ok(());
-    }
-    // New: copy the buddy into a fresh record, add it to the list and hash.
-    c.cycles += 8;
-    c.g[A0][0] = ROSTER_ENTRY_SIZE;
-    callee::LOBBY_MEM_ALLOC.call(c, 0x003f_0f0c)?;
-    c.g[S2][0] = c.g[V0][0];
-    c.g[V1][0] = c.g[S0][0];
-    c.g[V0][0] = (c.g[S0][0] | c.g[S2][0]) & 0x7;
-    let aligned = c.g[V0][0] == 0;
-    c.g[A0][0] = c.g[S2][0];
-    c.cycles += 1;
-    c.g[V0][0] = buddy_addr(c, S0, 0xa0);
-    if aligned {
-        loop {
-            c.cycles += 11;
-            c.g[A1][0] = c.ld(r32(c, V1));
-            c.g[A2][0] = c.ld(r32(c, V1).wrapping_add(0x8));
-            c.g[A3][0] = c.ld(r32(c, V1).wrapping_add(0x10));
-            c.g[T0][0] = c.ld(r32(c, V1).wrapping_add(0x18));
-            c.sd(r32(c, A0), c.g[A1][0]);
-            c.sd(r32(c, A0).wrapping_add(0x8), c.g[A2][0]);
-            c.sd(r32(c, A0).wrapping_add(0x10), c.g[A3][0]);
-            c.sd(r32(c, A0).wrapping_add(0x18), c.g[T0][0]);
-            c.g[V1][0] = buddy_addr(c, V1, 0x20);
-            let more = c.g[V1][0] != c.g[V0][0];
-            c.g[A0][0] = buddy_addr(c, A0, 0x20);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, BUDDY_ADD_COPY_ALIGNED);
-            }
-        }
-    } else {
-        loop {
-            c.cycles += 19;
-            for (i, rt) in [A1, A2, A3, T0].into_iter().enumerate() {
-                let from = r32(c, V1).wrapping_add(8 * i as u32);
-                buddy_load_unaligned(c, rt, from);
-            }
-            for (i, rt) in [A1, A2, A3, T0].into_iter().enumerate() {
-                let to = r32(c, A0).wrapping_add(8 * i as u32);
-                buddy_store_unaligned(c, rt, to);
-            }
-            c.g[V1][0] = buddy_addr(c, V1, 0x20);
-            let more = c.g[V1][0] != c.g[V0][0];
-            c.g[A0][0] = buddy_addr(c, A0, 0x20);
-            if !more {
-                c.cycles += 2;
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, BUDDY_ADD_COPY_UNALIGNED);
-            }
-        }
-    }
-    // The last 0x18 bytes.
-    c.cycles += 21;
-    for (i, rt) in [V0, A1, A2].into_iter().enumerate() {
-        let from = r32(c, V1).wrapping_add(8 * i as u32);
-        buddy_load_unaligned(c, rt, from);
-    }
-    for (i, rt) in [V0, A1, A2].into_iter().enumerate() {
-        let to = r32(c, A0).wrapping_add(8 * i as u32);
-        buddy_store_unaligned(c, rt, to);
-    }
-    c.g[A0][0] = buddy_field(c, S1, BUDDY_ROSTER_LIST).lw(c);
-    c.g[A1][0] = c.g[S2][0];
-    callee::LOBBY_LIST_ADD.call(c, 0x003f_0fe8)?;
-    c.g[A0][0] = buddy_field(c, S1, BUDDY_ROSTER_HASH).lw(c);
-    c.g[A2][0] = c.g[V0][0];
-    c.g[A1][0] = c.g[S2][0];
-    callee::LOBBY_HASH_ADD_STR.call(c, 0x003f_0ff8)?;
-    buddy_field(c, S2, ROSTER_ENTRY_OP_ID).sw(c, 0);
-    Ok(())
-}
-
-/// `ldl rt, 7(at); ldr rt, 0(at)`.
-#[inline]
-pub(crate) fn buddy_load_unaligned(c: &mut Cpu, rt: usize, at: u32) {
-    c.ldl(rt, at.wrapping_add(7));
-    c.ldr(rt, at);
-}
-
-/// `sdl rt, 7(at); sdr rt, 0(at)`.
-#[inline]
-pub(crate) fn buddy_store_unaligned(c: &mut Cpu, rt: usize, at: u32) {
-    c.sdl(rt, at.wrapping_add(7));
-    c.sdr(rt, at);
-}
-
-/// `BuddyApi_Add`'s requests for the record `s2` of the buddy `s0`.
-pub(crate) fn buddy_add_send_lists(c: &mut Cpu) -> Flow {
-    let record = sp(c);
-    // The B list (flag 4).
-    c.cycles += 4;
-    c.g[V0][0] = buddy_field(c, S0, ROSTER_ENTRY_FLAGS).lw(c) & ROSTER_FLAG_LIST_B;
-    c.g[A0][0] = c.g[SP][0];
-    if c.g[V0][0] != 0 {
-        c.cycles += 49;
-        c.sb(record, 0);
-        c.g[A2][0] = sx(BUDDY_TAG_LRSC);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = buddy_addr(c, S1, BUDDY_USER);
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1048)?;
-        c.g[A3][0] = buddy_field(c, S1, BUDDY_OPS + BUDDY_OP_ID).lw(c);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_ID);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_NUMBER.call(c, 0x003f_1060)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_LIST);
-        c.g[A3][0] = sx(BUDDY_STR_B);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_107c)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_PRES);
-        c.g[A3][0] = sx(BUDDY_STR_Y);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1098)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_USER);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = c.g[S0][0];
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_10b0)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_GROUP);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = buddy_addr(c, S0, ROSTER_ENTRY_GROUP);
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_10c8)?;
-        c.g[A1][0] = sx(BUDDY_KIND_RADD);
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A2][0] = c.g[SP][0];
-        callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_10dc)?;
-        buddy_add_mark_sent(c);
-    }
-    // The I list (flag 0x200).
-    c.cycles += 4;
-    c.g[V0][0] = buddy_field(c, S0, ROSTER_ENTRY_FLAGS).lw(c) & ROSTER_FLAG_LIST_I;
-    c.g[A0][0] = c.g[SP][0];
-    if c.g[V0][0] != 0 {
-        c.cycles += 36;
-        c.sb(record, 0);
-        c.g[A2][0] = sx(BUDDY_TAG_LRSC);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = buddy_addr(c, S1, BUDDY_USER);
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_111c)?;
-        c.g[A3][0] = buddy_field(c, S1, BUDDY_OPS + BUDDY_OP_ID).lw(c);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_ID);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_NUMBER.call(c, 0x003f_1134)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_LIST);
-        c.g[A3][0] = sx(BUDDY_STR_I);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1150)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_USER);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = c.g[S0][0];
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1168)?;
-        c.g[A1][0] = sx(BUDDY_KIND_RADD);
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A2][0] = c.g[SP][0];
-        callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_117c)?;
-        buddy_add_mark_sent(c);
-    }
-    // The P list (flag 0x800000).
-    c.cycles += 5;
-    c.g[V0][0] = buddy_field(c, S0, ROSTER_ENTRY_FLAGS).lw(c);
-    c.g[V1][0] = ROSTER_FLAG_LIST_P;
-    c.g[V0][0] &= c.g[V1][0];
-    c.g[A0][0] = c.g[SP][0];
-    if c.g[V0][0] != 0 {
-        c.cycles += 11;
-        c.g[A2][0] = sx(BUDDY_TAG_USER);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = c.g[S0][0];
-        c.sb(record, 0);
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_11c0)?;
-        c.g[A1][0] = sx(BUDDY_KIND_PADD);
-        c.g[A0][0] = c.g[S1][0];
-        c.g[A2][0] = c.g[SP][0];
-        callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_11d4)?;
-    }
-    Ok(())
-}
-
-/// After a 'RADD': flag the record (`s2`) sent and stamp it with the
-/// current sequence number.
-pub(crate) fn buddy_add_mark_sent(c: &mut Cpu) {
-    c.g[V0][0] = buddy_field(c, S2, ROSTER_ENTRY_FLAGS).lw(c);
-    c.g[V1][0] = ROSTER_FLAG_ADDING;
-    c.g[V0][0] |= c.g[V1][0];
-    let flags = c.g[V0][0];
-    buddy_field(c, S2, ROSTER_ENTRY_FLAGS).sw(c, flags);
-    c.g[V1][0] = buddy_field(c, S1, BUDDY_OP_COUNTER).lw(c);
-    let seq = c.g[V1][0];
-    buddy_field(c, S2, ROSTER_ENTRY_OP_ID).sw(c, seq);
-}
-
-/// `int BuddyApi_Del(BuddyApiT* api, BuddyT* buddy, a2, a3, t0)` (0x3f11f8):
-/// take a buddy off the server lists its flags (+0xa8) name. Returns -2
-/// for a missing buddy, no roster or a name not in the roster, and -3 for a
-/// name with '/' or '@' (or with '.' while the word at +0x18 is zero).
-/// Otherwise records the delete as the pending operation (`a2`, `a3`,
-/// timeout `t0`), clears those flags of the roster record and sends 'RDEL'
-/// for the B list (flag 4: also `PRES`=Y and the `GROUP` at +0x20) and the I
-/// list (0x200), and 'PDEL' for flag 0x800000, each stamped with the delete
-/// slot's sequence number (`ID`, not for 'PDEL'). A record left without
-/// flags 0x100204 is removed from the hash and list and freed. Returns 0.
-pub fn buddy_api_del(c: &mut Cpu) {
-    guest(c, |c| {
-        let frame = Frame::open(c, 0x170);
-        'done: {
-            'result: {
-                c.cycles += 15;
-                frame.save(c, S0, 0x160);
-                frame.save(c, S1, 0x150);
-                c.g[S0][0] = c.g[A0][0];
-                frame.save(c, S2, 0x140);
-                c.g[S1][0] = c.g[A1][0];
-                frame.save(c, S3, 0x130);
-                c.g[S2][0] = c.g[A2][0];
-                frame.save(c, S4, 0x120);
-                c.g[S3][0] = c.g[A3][0];
-                frame.save(c, S5, 0x110);
-                c.g[S4][0] = c.g[T0][0];
-                frame.save_ra(c, 0x100);
-                c.g[S5][0] = BUDDY_ERR_NONE;
-                if c.g[S1][0] == 0 {
-                    break 'result;
-                }
-                c.cycles += 3;
-                c.g[V0][0] = buddy_field(c, S0, BUDDY_ROSTER_LIST).lw(c);
-                let no_roster = c.g[V0][0] == 0;
-                c.g[V0][0] = c.g[S5][0];
-                if no_roster {
-                    break 'done;
-                }
-                // The name checks.
-                c.cycles += 5;
-                c.g[A0][0] = c.g[S1][0];
-                c.g[A1][0] = b'/' as u64;
-                callee::STRCHR.call(c, 0x003f_124c)?;
-                let slash = c.g[V0][0] != 0;
-                c.g[V0][0] = BUDDY_ERR_NAME;
-                if slash {
-                    break 'done;
-                }
-                c.cycles += 5;
-                c.g[A0][0] = c.g[S1][0];
-                c.g[A1][0] = b'@' as u64;
-                callee::STRCHR.call(c, 0x003f_1260)?;
-                if c.g[V0][0] != 0 {
-                    c.cycles += 2;
-                    c.g[V0][0] = BUDDY_ERR_NAME;
-                    break 'done;
-                }
-                c.g[V0][0] = buddy_field(c, S0, BUDDY_ACCEPT_DOTTED).lw(c);
-                c.cycles += 2;
-                let allow_dot = c.g[V0][0] != 0;
-                c.g[T0][0] = c.g[S4][0];
-                if !allow_dot {
-                    c.cycles += 5;
-                    c.g[A0][0] = c.g[S1][0];
-                    c.g[A1][0] = b'.' as u64;
-                    callee::STRCHR.call(c, 0x003f_1284)?;
-                    let dot = c.g[V0][0] != 0;
-                    c.g[V0][0] = BUDDY_ERR_NAME;
-                    if dot {
-                        break 'done;
-                    }
-                    c.cycles += 1;
-                    c.g[T0][0] = c.g[S4][0];
-                }
-                c.cycles += 11;
-                c.g[A2][0] = c.g[S2][0];
-                c.g[A3][0] = c.g[S3][0];
-                c.g[A0][0] = c.g[S0][0];
-                c.g[A1][0] = BUDDY_OP_KIND_DEL;
-                callee::BUDDY_API_SET_PENDING_OP.call(c, 0x003f_12a4)?;
-                c.g[A0][0] = buddy_field(c, S0, BUDDY_ROSTER_HASH).lw(c);
-                c.g[A1][0] = c.g[S1][0];
-                callee::LOBBY_HASH_FIND_STR.call(c, 0x003f_12b0)?;
-                c.g[S4][0] = c.g[V0][0];
-                let unknown = c.g[S4][0] == 0;
-                c.g[V0][0] = c.g[S5][0];
-                if unknown {
-                    break 'done;
-                }
-                // Clear the buddy's flags on the roster record (s3); s2 =
-                // the flags cleared.
-                c.cycles += 11;
-                c.g[A0][0] = buddy_field(c, S0, BUDDY_ROSTER_LIST).lw(c);
-                c.g[A1][0] = c.g[S4][0];
-                callee::LOBBY_LIST_GET_DATA.call(c, 0x003f_12c8)?;
-                c.g[S3][0] = c.g[V0][0];
-                c.g[V0][0] = buddy_field(c, S1, ROSTER_ENTRY_FLAGS).lw(c);
-                c.g[V1][0] = buddy_field(c, S3, ROSTER_ENTRY_FLAGS).lw(c);
-                c.g[S2][0] = c.g[V1][0] & c.g[V0][0];
-                c.g[V1][0] ^= c.g[S2][0];
-                let kept = c.g[V1][0];
-                buddy_field(c, S3, ROSTER_ENTRY_FLAGS).sw(c, kept);
-                buddy_del_send_lists(c)?;
-                // Drop a record no list keeps.
-                c.cycles += 6;
-                c.g[V1][0] = buddy_field(c, S3, ROSTER_ENTRY_FLAGS).lw(c);
-                c.g[V0][0] = ROSTER_FLAG_KEEP;
-                c.g[V1][0] &= c.g[V0][0];
-                let keep = c.g[V1][0] != 0;
-                c.g[S5][0] = 0;
-                if keep {
-                    break 'result;
-                }
-                c.cycles += 9;
-                c.g[A0][0] = buddy_field(c, S0, BUDDY_ROSTER_HASH).lw(c);
-                c.g[A1][0] = c.g[S1][0];
-                callee::LOBBY_HASH_DEL_STR.call(c, 0x003f_1494)?;
-                c.g[A0][0] = buddy_field(c, S0, BUDDY_ROSTER_LIST).lw(c);
-                c.g[A1][0] = c.g[S4][0];
-                callee::LOBBY_LIST_REMOVE.call(c, 0x003f_14a0)?;
-                c.g[A0][0] = c.g[V0][0];
-                callee::LOBBY_MEM_FREE.call(c, 0x003f_14a8)?;
-                c.g[S5][0] = 0;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = c.g[S5][0];
-        }
-        c.cycles += 9;
-        frame.restore(c, S0, 0x160);
-        frame.restore(c, S1, 0x150);
-        frame.restore(c, S2, 0x140);
-        frame.restore(c, S3, 0x130);
-        frame.restore(c, S4, 0x120);
-        frame.restore(c, S5, 0x110);
-        frame.restore_ra(c, 0x100);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `BuddyApi_Del`'s requests for the flags `s2` cleared from the record of
-/// the buddy `s1`.
-pub(crate) fn buddy_del_send_lists(c: &mut Cpu) -> Flow {
-    let record = sp(c);
-    let del_seq = BUDDY_OPS + BUDDY_OP_SIZE + BUDDY_OP_ID;
-    // The B list (flag 4).
-    c.g[V0][0] = c.g[S2][0] & ROSTER_FLAG_LIST_B;
-    if c.g[V0][0] != 0 {
-        c.cycles += 44;
-        c.g[A3][0] = buddy_field(c, S0, del_seq).lw(c);
-        c.g[A0][0] = c.g[SP][0];
-        c.sb(record, 0);
-        c.g[A2][0] = sx(BUDDY_TAG_ID);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_NUMBER.call(c, 0x003f_1304)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_LRSC);
-        c.g[A3][0] = buddy_addr(c, S0, BUDDY_USER);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_131c)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_LIST);
-        c.g[A3][0] = sx(BUDDY_STR_B);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1338)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_PRES);
-        c.g[A3][0] = sx(BUDDY_STR_Y);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1354)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_USER);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = c.g[S1][0];
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_136c)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_GROUP);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = buddy_addr(c, S1, ROSTER_ENTRY_GROUP);
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1384)?;
-        c.g[A1][0] = sx(BUDDY_KIND_RDEL);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[SP][0];
-        callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_1398)?;
-    }
-    // The I list (flag 0x200).
-    c.cycles += 3;
-    c.g[V0][0] = c.g[S2][0] & ROSTER_FLAG_LIST_I;
-    c.g[A0][0] = c.g[SP][0];
-    if c.g[V0][0] != 0 {
-        c.cycles += 30;
-        c.g[A3][0] = buddy_field(c, S0, del_seq).lw(c);
-        c.sb(record, 0);
-        c.g[A2][0] = sx(BUDDY_TAG_ID);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_NUMBER.call(c, 0x003f_13bc)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_LRSC);
-        c.g[A3][0] = buddy_addr(c, S0, BUDDY_USER);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_13d4)?;
-        c.g[A2][0] = sx(BUDDY_TAG_LIST);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A3][0] = sx(BUDDY_STR_I);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_13f0)?;
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A2][0] = sx(BUDDY_TAG_USER);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = c.g[S1][0];
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1408)?;
-        c.g[A1][0] = sx(BUDDY_KIND_RDEL);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[SP][0];
-        callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_141c)?;
-    }
-    // The P list (flag 0x800000).
-    c.cycles += 4;
-    c.g[V0][0] = c.g[S2][0] & ROSTER_FLAG_LIST_P;
-    c.g[A0][0] = c.g[SP][0];
-    if c.g[V0][0] != 0 {
-        c.cycles += 17;
-        c.g[A2][0] = sx(BUDDY_TAG_LRSC);
-        c.sb(record, 0);
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = buddy_addr(c, S0, BUDDY_USER);
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_1444)?;
-        c.g[A2][0] = sx(BUDDY_TAG_USER);
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = BUDDY_RECORD_LEN;
-        c.g[A3][0] = c.g[S1][0];
-        callee::TAG_FIELD_SET_STRING.call(c, 0x003f_145c)?;
-        c.g[A1][0] = sx(BUDDY_KIND_PDEL);
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[SP][0];
-        callee::BUDDY_API_SEND_PACKET.call(c, 0x003f_1470)?;
-    }
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Presence.
@@ -2226,12 +572,6 @@ pub(crate) const BUDDY_KIND_RADD: u32 = 0x5241_4444;
 
 /// "RDEL"
 pub(crate) const BUDDY_KIND_RDEL: u32 = 0x5244_454c;
-
-/// "PADD"
-pub(crate) const BUDDY_KIND_PADD: u32 = 0x5041_4444;
-
-/// "PDEL"
-pub(crate) const BUDDY_KIND_PDEL: u32 = 0x5044_454c;
 
 // Tags of the messages handed to the callbacks.
 /// "auth"
@@ -3894,16 +2234,12 @@ pub fn usb_kb_is_key_down(c: &mut Cpu) {
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::check;
-    use crate::difftest::check_lohi;
-    use crate::difftest::check_paths;
 
     use crate::difftest::elf_image;
     use crate::difftest::events::check_events;
     use crate::difftest::events::driven;
     use crate::difftest::events::schedule;
     use crate::difftest::events::Events;
-    use crate::difftest::fakes;
-    use crate::difftest::fakes::covered;
 
     use crate::difftest::fakes::fall_back;
     use crate::difftest::fakes::hook;
@@ -3912,7 +2248,6 @@ pub(crate) mod tests {
     use crate::difftest::fakes::prev_cell;
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::LOG_COUNT;
-    use crate::difftest::fakes::LOG_RESULTS;
     use crate::difftest::fakes::LOG_START;
     use crate::difftest::fakes::LOG_UNWIND_AT;
     use crate::difftest::fill;
@@ -3925,11 +2260,8 @@ pub(crate) mod tests {
     use crate::difftest::CYCLE_BUDGET;
     use crate::difftest::DATA;
 
-    use crate::game::dirtysock::tagsunk::tests::same_event_cycles;
-
     use std::collections::BTreeSet;
     use std::ptr::addr_of_mut;
-    use std::sync::atomic::AtomicUsize;
 
     /// `NetTick`'s clock in the transport state block: the count register at
     /// the base (a word) and the base itself in count ticks (a doubleword).
@@ -3945,17 +2277,6 @@ pub(crate) mod tests {
         c.bus.write8(at + s.len() as u32, 0);
     }
 
-    /// A BuddyApi object at `at` with junk in every word.
-    pub(crate) fn buddy_junk_object(c: &mut Cpu, r: &mut Rng, at: u32) {
-        fill(c, r, at, BUDDY_SIZE / 4 + 1);
-    }
-
-    /// Junk in the stack below the test machine's `sp` (the functions'
-    /// stack buffers), so a missing store or NUL shows.
-    pub(crate) fn buddy_junk_stack(c: &mut Cpu, r: &mut Rng, bytes: u32) {
-        fill(c, r, crate::difftest::SP - bytes, bytes / 4);
-    }
-
     /// Junk in the part of a `frame`-byte frame below the 0x100 bytes
     /// `machine` fills under `sp`, so a first zero store there shows. From
     /// a generator of its own: the fixture's other random values stay.
@@ -3964,224 +2285,18 @@ pub(crate) mod tests {
         fill(c, &mut r, crate::difftest::SP - frame, (frame - 0x100) / 4);
     }
 
-    /// An Aries connection at `at` whose +4 points at a 0x20-byte buffer
-    /// (`ProtoAriesUnconnect` clears it), stored in the object at DATA.
-    pub(crate) fn buddy_aries(c: &mut Cpu, r: &mut Rng, at: u32) {
-        fill(c, r, at, 0x10);
-        c.bus.write32(at + 4, at + 0x100);
-        fill(c, r, at + 0x100, 8);
-        c.bus.write32(DATA + BUDDY_ARIES, at);
-    }
-
-    /// The object at DATA for `Disconnect` (run by `Destroy` and `Connect`)
-    /// on short paths: the Aries connection, no roster, and as asked a
-    /// pending lookup (released through a fake), state 5 (Disconnect then
-    /// sets 6 before 0), a state callback and the debug hook (fakes).
-    pub(crate) fn buddy_connected_object(
-        c: &mut Cpu,
-        r: &mut Rng,
-        lookup: bool,
-        state5: bool,
-        cb: bool,
-        debug: bool,
-    ) {
-        buddy_junk_object(c, r, DATA);
-        buddy_aries(c, r, DATA + 0x1000);
-        let pending = DATA + 0x3000;
-        fill(c, r, pending, 8);
-        c.bus.write32(pending + LOOKUP_RELEASE, FAKE);
-        c.bus
-            .write32(DATA + BUDDY_LOOKUP, if lookup { pending } else { 0 });
-        c.bus
-            .write32(DATA + BUDDY_STATE, if state5 { 5 } else { 3 });
-        c.bus
-            .write32(DATA + BUDDY_STATE_FN, if cb { FAKE + 0x10 } else { 0 });
-        c.bus.write32(DATA + BUDDY_ROSTER_LIST, 0);
-        c.bus
-            .write32(DATA + BUDDY_DEBUG_FN, if debug { FAKE + 0x20 } else { 0 });
-    }
-
     // Scripted fakes for callees with override slots: call n returns script
     // word n (0 allowed), logs its target and a0..t0 and costs a fixed
     // BUDDY_FAKE_CYCLES, so arms through them have known cycle totals. Two
     // gates (magic words in the machine's RAM): the allocator group
     // (operator_new_named, EA_MemFree) and the tag group (TagFieldFind,
     // TagFieldGetString, strcmp, TagFieldGetToken).
-    pub(crate) const BUDDY_FAKES_CTRL: u32 = DATA + 0xf_0000;
-
-    pub(crate) const BUDDY_FAKES_MAGIC: u32 = 0xb0dd_7e57;
-
-    pub(crate) const BUDDY_ALLOC_FAKES: u32 = BUDDY_FAKES_CTRL;
-
-    pub(crate) const BUDDY_TAG_FAKES: u32 = BUDDY_FAKES_CTRL + 8;
-
-    pub(crate) const BUDDY_FAKE_COUNT: u32 = BUDDY_FAKES_CTRL + 4;
-
-    pub(crate) const BUDDY_FAKE_SCRIPT: u32 = BUDDY_FAKES_CTRL + 0x10;
-
-    pub(crate) const BUDDY_FAKE_LOG: u32 = BUDDY_FAKES_CTRL + 0x100;
-
-    pub(crate) const BUDDY_FAKE_CYCLES: u64 = 4;
-
-    pub(crate) fn buddy_fake_call(c: &mut Cpu, target: u32) {
-        let n = c.bus.read32(BUDDY_FAKE_COUNT);
-        c.bus.write32(BUDDY_FAKE_COUNT, n + 1);
-        let i = n & 31;
-        let log = BUDDY_FAKE_LOG + 0x18 * i;
-        c.bus.write32(log, target);
-        for (k, reg) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
-            c.bus.write32(log + 4 + 4 * k as u32, c.g[reg][0] as u32);
-        }
-        c.g[V0][0] = sx(c.bus.read32(BUDDY_FAKE_SCRIPT + 4 * i));
-        c.cycles += BUDDY_FAKE_CYCLES;
-        ret(c);
-    }
-
-    pub(crate) fn buddy_gate(c: &mut Cpu, gate: u32) -> bool {
-        c.bus.read32(gate) == BUDDY_FAKES_MAGIC
-    }
-
-    pub(crate) fn buddy_fake_new(c: &mut Cpu) {
-        if !buddy_gate(c, BUDDY_ALLOC_FAKES) {
-            return fall_back(c, prev_cell(buddy_fake_new), ee::s10::f_00317e30__generated);
-        }
-        buddy_fake_call(c, 0x0031_7e30);
-    }
-
-    pub(crate) fn buddy_fake_free(c: &mut Cpu) {
-        if !buddy_gate(c, BUDDY_ALLOC_FAKES) {
-            return fall_back(
-                c,
-                prev_cell(buddy_fake_free),
-                ee::s10::f_00317e98__generated,
-            );
-        }
-        buddy_fake_call(c, 0x0031_7e98);
-    }
-
-    pub(crate) fn buddy_fake_find(c: &mut Cpu) {
-        if !buddy_gate(c, BUDDY_TAG_FAKES) {
-            return fall_back(
-                c,
-                prev_cell(buddy_fake_find),
-                ee::s14::f_003eb6d8__generated,
-            );
-        }
-        buddy_fake_call(c, 0x003e_b6d8);
-    }
-
-    /// Also writes the script word's low byte (and a NUL) to the buffer.
-    pub(crate) fn buddy_fake_get_string(c: &mut Cpu) {
-        if !buddy_gate(c, BUDDY_TAG_FAKES) {
-            return fall_back(
-                c,
-                prev_cell(buddy_fake_get_string),
-                ee::s14::f_003ed378__generated,
-            );
-        }
-        let dst = r32(c, A1);
-        buddy_fake_call(c, 0x003e_d378);
-        c.bus.write8(dst, c.g[V0][0] as u8);
-        c.bus.write8(dst + 1, 0);
-    }
-
-    pub(crate) fn buddy_fake_strcmp(c: &mut Cpu) {
-        if !buddy_gate(c, BUDDY_TAG_FAKES) {
-            return fall_back(
-                c,
-                prev_cell(buddy_fake_strcmp),
-                ee::s15::f_004165a8__generated,
-            );
-        }
-        buddy_fake_call(c, 0x0041_65a8);
-    }
-
-    pub(crate) fn buddy_fake_get_token(c: &mut Cpu) {
-        if !buddy_gate(c, BUDDY_TAG_FAKES) {
-            return fall_back(
-                c,
-                prev_cell(buddy_fake_get_token),
-                ee::s14::f_003ed070__generated,
-            );
-        }
-        buddy_fake_call(c, 0x003e_d070);
-    }
-
-    /// Hook the fakes (once per process) and open `gate` with `script`.
-    pub(crate) fn buddy_scripted(c: &mut Cpu, gate: u32, script: &[u32]) {
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            buddy_fake_new,
-            prev_cell(buddy_fake_new),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E98),
-            buddy_fake_free,
-            prev_cell(buddy_fake_free),
-        );
-        hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003EB6D8),
-            buddy_fake_find,
-            prev_cell(buddy_fake_find),
-        );
-        hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003ED378),
-            buddy_fake_get_string,
-            prev_cell(buddy_fake_get_string),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_004165A8),
-            buddy_fake_strcmp,
-            prev_cell(buddy_fake_strcmp),
-        );
-        hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003ED070),
-            buddy_fake_get_token,
-            prev_cell(buddy_fake_get_token),
-        );
-        c.bus.write32(gate, BUDDY_FAKES_MAGIC);
-        c.bus.write32(BUDDY_FAKE_COUNT, 0);
-        for (i, w) in script.iter().enumerate() {
-            c.bus.write32(BUDDY_FAKE_SCRIPT + 4 * i as u32, *w);
-        }
-    }
 
     // -----------------------------------------------------------------------
     // BuddyApi_LookupProduct
 
-    pub(crate) const BUDDY_TEST_PRODUCT: u32 = 0x5353_5833;
     // "SSX3"
-    pub(crate) const BUDDY_TEST_OTHER_PRODUCT: u32 = 0x4e42_4133;
     // "NBA3"
-
-    /// The product table with `entries` entries: entry i is the test product
-    /// when bit i of `ids` is set (another product otherwise), with code
-    /// `codes[i]` and a name of 5, 16 or 27 characters.
-    pub(crate) fn buddy_product_table(
-        c: &mut Cpu,
-        r: &mut Rng,
-        entries: u32,
-        ids: u32,
-        codes: &[u16],
-    ) {
-        for i in 0..entries {
-            let e = BUDDY_PRODUCT_TABLE + BUDDY_PRODUCT_ENTRY_SIZE * i;
-            let id = if ids >> i & 1 == 1 {
-                BUDDY_TEST_PRODUCT
-            } else {
-                BUDDY_TEST_OTHER_PRODUCT
-            };
-            c.bus.write32(e, id);
-            c.bus.write16(e + PRODUCT_ENTRY_CODE, codes[i as usize]);
-            c.bus
-                .write16(e + PRODUCT_ENTRY_CODE + 2, r.next_u32() as u16);
-            let name = DATA + 0x3000 + 0x40 * i;
-            c.bus.write32(e + PRODUCT_ENTRY_NAME, name);
-            put_cstr(c, name, &vec![b'a' + i as u8; 5 + 11 * i as usize]);
-        }
-        c.bus
-            .write32(BUDDY_PRODUCT_TABLE + BUDDY_PRODUCT_ENTRY_SIZE * entries, 0);
-    }
 
     // Steering: seed % 4 table entries; seed / 4 % 5 the code count (1, 2,
     // 0, 3, -1); seed / 20 % 8 which entries are our product; entry codes
@@ -4202,41 +2317,6 @@ pub(crate) mod tests {
     // seed % 2: the debug hook (a fake that sometimes unwinds); seed / 2 % 4:
     // the format (plain, %d:%s:%c, seven conversions reading a2..t3 and the
     // caller's stack, empty). vsprintf runs for real, so no cycle totals.
-    #[test]
-    fn buddy_api_debug_printf_matches() {
-        covered(
-            ee::s14::f_003efed0__generated,
-            buddy_api_debug_printf,
-            48,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3e_fed0, 1);
-                elf_image(c);
-                buddy_junk_object(c, &mut r, DATA);
-                buddy_junk_stack(c, &mut r, 0x1200);
-                c.bus
-                    .write32(DATA + BUDDY_DEBUG_FN, if seed % 2 == 0 { 0 } else { FAKE });
-                let fmt = DATA + 0x1000;
-                let text = DATA + 0x1100;
-                put_cstr(c, text, b"rider");
-                let format: &[u8] = match seed / 2 % 4 {
-                    0 => b"plain text\n",
-                    1 => b"%d:%s:%c",
-                    2 => b"%x %d %d %d %d %d %d",
-                    _ => b"",
-                };
-                put_cstr(c, fmt, format);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(fmt);
-                c.g[A2][0] = (r.next_u32() % 100_000) as u64;
-                c.g[A3][0] = sx(text);
-                c.g[T0][0] = (b'A' as u32 + seed % 26) as u64;
-                for reg in [T1, T2, T3] {
-                    c.g[reg][0] = sx(r.next_u32());
-                }
-                c.pc = 0x003e_fed0;
-            },
-        );
-    }
 
     // -----------------------------------------------------------------------
     // BuddyApi_DebugPacket
@@ -4270,285 +2350,20 @@ pub(crate) mod tests {
     // seed % 8: the message's tags (USER plain, with domain, with domain and
     // resource, missing, "@/", '/' before '@', empty, old DOMN/RSRC fields).
     // The tag functions run real; the message callback is a fake.
-    #[test]
-    fn buddy_api_dispatch_message_matches() {
-        covered(
-            ee::s14::f_003f0198__generated,
-            buddy_api_dispatch_message,
-            48,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3f_0198, 1);
-                elf_image(c);
-                buddy_junk_object(c, &mut r, DATA);
-                buddy_junk_stack(c, &mut r, 0xc00);
-                c.bus.write32(DATA + BUDDY_MESSAGE_FN, FAKE);
-                let msg = DATA + 0x1000;
-                let tags = DATA + 0x2000;
-                fill(c, &mut r, msg, 4);
-                c.bus.write32(msg + BUDDY_PACKET_DATA, tags);
-                let record: &[u8] = match seed % 8 {
-                    0 => b"USER=bob\nBODY=hi\n",
-                    1 => b"USER=bob@ea.com\nBODY=hi\n",
-                    2 => b"BODY=yo\nUSER=bob@ea.com/ps2\n",
-                    3 => b"BODY=no user\n",
-                    4 => b"USER=@/\n",
-                    5 => b"USER=a/b@c\n",
-                    6 => b"",
-                    _ => b"RSRC=old\nUSER=x@y/z/w\nDOMN=old\n",
-                };
-                put_cstr(c, tags, record);
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(msg);
-                c.pc = 0x003f_0198;
-            },
-        );
-    }
 
     // -----------------------------------------------------------------------
     // BuddyApi_ParsePresence
 
-    pub(crate) const BUDDY_TEST_FOUND: u32 = DATA + 0x5000;
-
-    pub(crate) const BUDDY_TEST_TOKEN: u32 = BUDDY_TEST_PRODUCT;
-
-    /// Scripted runs (tag fakes on): the callees' results in call order,
-    /// our code count and codes, and the cycle total (fakes cost 4,
-    /// `LookupProduct` with the empty table 15).
-    ///
-    /// Call order: find SHOW, get SHOW, strcmp per state name, find PROD,
-    /// get text; with no text find STAT, get STAT, find P, get token, then
-    /// one find per code and, for a found code, get its value.
-    pub(crate) const BUDDY_PARSE_SCRIPTS: [(&[u32], u32, [u16; 3], u64); 8] = [
-        // State 0, no PROD, text: our product and first code.
-        (
-            &[BUDDY_TEST_FOUND, 0x43, 0, 0, 0x41],
-            2,
-            [0x656e, 0x6672, 0],
-            117,
-        ),
-        // No state matches, PROD found, text.
-        (
-            &[
-                BUDDY_TEST_FOUND,
-                0x43,
-                1,
-                1,
-                1,
-                1,
-                1,
-                1,
-                BUDDY_TEST_FOUND,
-                0x41,
-            ],
-            2,
-            [0x656e, 0x6672, 0],
-            197,
-        ),
-        // No text, no codes: the token with our codes.
-        (
-            &[
-                BUDDY_TEST_FOUND,
-                0x43,
-                0,
-                0,
-                0,
-                BUDDY_TEST_FOUND,
-                0x50,
-                BUDDY_TEST_FOUND,
-                BUDDY_TEST_TOKEN,
-            ],
-            0,
-            [0x656e, 0x6672, 0],
-            158,
-        ),
-        // No text, the first of two codes found.
-        (
-            &[
-                BUDDY_TEST_FOUND,
-                0x43,
-                0,
-                0,
-                0,
-                BUDDY_TEST_FOUND,
-                0x50,
-                BUDDY_TEST_FOUND,
-                BUDDY_TEST_TOKEN,
-                BUDDY_TEST_FOUND,
-                0x78,
-            ],
-            2,
-            [0x656e, 0x6672, 0],
-            188,
-        ),
-        // No text, neither of two codes found.
-        (
-            &[
-                BUDDY_TEST_FOUND,
-                0x43,
-                0,
-                0,
-                0,
-                BUDDY_TEST_FOUND,
-                0x50,
-                BUDDY_TEST_FOUND,
-                BUDDY_TEST_TOKEN,
-                0,
-                0,
-            ],
-            2,
-            [0x656e, 0x6672, 0],
-            201,
-        ),
-        // State 2, PROD found, text.
-        (
-            &[BUDDY_TEST_FOUND, 0x43, 1, 1, 0, BUDDY_TEST_FOUND, 0x41],
-            2,
-            [0x656e, 0x6672, 0],
-            150,
-        ),
-        // No text, a found code whose first byte is 0 (then the token).
-        (
-            &[
-                BUDDY_TEST_FOUND,
-                0x43,
-                0,
-                0,
-                0,
-                BUDDY_TEST_FOUND,
-                0x50,
-                BUDDY_TEST_FOUND,
-                BUDDY_TEST_TOKEN,
-                BUDDY_TEST_FOUND,
-                0x78,
-            ],
-            1,
-            [0x0065, 0, 0],
-            218,
-        ),
-        // No text, the third of three codes found.
-        (
-            &[
-                BUDDY_TEST_FOUND,
-                0x43,
-                0,
-                0,
-                0,
-                BUDDY_TEST_FOUND,
-                0x50,
-                BUDDY_TEST_FOUND,
-                BUDDY_TEST_TOKEN,
-                0,
-                0,
-                BUDDY_TEST_FOUND,
-                0x78,
-            ],
-            3,
-            [0x656e, 0x6672, 0x6465],
-            230,
-        ),
-    ];
-
-    /// The object at DATA, the message at DATA+0x1000 (tags at +0xc), the
-    /// output record at DATA+0x6000, all junk, and the arguments.
-    pub(crate) fn buddy_parse_presence_base(c: &mut Cpu, r: &mut Rng) {
-        buddy_junk_object(c, r, DATA);
-        buddy_junk_stack(c, r, 0x400);
-        let msg = DATA + 0x1000;
-        fill(c, r, msg, 4);
-        let out = DATA + 0x6000;
-        fill(c, r, out, 0x30);
-        c.g[A0][0] = sx(DATA);
-        c.g[A1][0] = sx(msg);
-        c.g[A2][0] = sx(out);
-        c.pc = BUDDY_PARSE_ENTRY;
-    }
-
-    pub(crate) fn buddy_parse_presence_scripted(c: &mut Cpu, r: &mut Rng, config: usize) {
-        buddy_parse_presence_base(c, r);
-        let (script, count, codes, _) = BUDDY_PARSE_SCRIPTS[config];
-        buddy_scripted(c, BUDDY_TAG_FAKES, script);
-        c.bus.write32(DATA + BUDDY_CODE_COUNT, count);
-        for (i, code) in codes.iter().enumerate() {
-            c.bus.write16(DATA + BUDDY_CODES + 2 * i as u32, *code);
-        }
-    }
-
-    /// Real runs: real tag functions on a presence message (seed / 2 % 8),
-    /// a product table, our code count (seed / 16 % 4) and codes.
-    pub(crate) fn buddy_parse_presence_real(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        elf_image(c);
-        buddy_parse_presence_base(c, r);
-        buddy_product_table(c, r, 3, 0b011, &[0x656e, 0x6672, 0x656e]);
-        c.bus.write32(DATA + BUDDY_PRODUCT, BUDDY_TEST_PRODUCT);
-        c.bus.write32(DATA + BUDDY_CODE_COUNT, seed / 16 % 4);
-        let ours: [u16; 3] =
-            [[0x6672, 0x656e, 0x6465], [0x6465, 0x6672, 0x656e]][(seed / 64 % 2) as usize];
-        for (i, code) in ours.iter().enumerate() {
-            c.bus.write16(DATA + BUDDY_CODES + 2 * i as u32, *code);
-        }
-        let tags = DATA + 0x2000;
-        let record: &[u8] = match seed / 2 % 8 {
-            0 => b"SHOW=CHAT\nPROD=riding\n",
-            1 => b"SHOW=AWAY\nSTAT=\"P=SSX3 fr=Salut\"\n",
-            2 => b"SHOW=BUSY\nSTAT=\"P=SSX3 en=Hello de=Hallo\"\n",
-            3 => b"STAT=\"P=NBA3\"\n",
-            4 => b"SHOW=PASS\nPROD=\nSTAT=\"en=x\"\n",
-            5 => b"",
-            6 => b"SHOW=DND\nPROD=big air\nSTAT=\"P=SSX3 en=y\"\n",
-            _ => b"SHOW=XA\nSTAT=P=SSX3\n",
-        };
-        put_cstr(c, tags, record);
-        c.bus.write32(DATA + 0x1000 + BUDDY_PACKET_DATA, tags);
-    }
-
     // Odd seeds: scripted run (seed / 2 % 8), with the totals listed; even
     // seeds: real tag functions on real records (no totals).
-    #[test]
-    fn buddy_api_parse_presence_matches() {
-        let totals: Vec<u64> = BUDDY_PARSE_SCRIPTS.iter().map(|s| s.3).collect();
-        check_paths(
-            ee::s14::f_003f02d0__generated,
-            buddy_api_parse_presence,
-            128,
-            &totals,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3f_02d0, 0);
-                if seed % 2 == 1 {
-                    buddy_parse_presence_scripted(c, &mut r, (seed / 2 % 8) as usize);
-                } else {
-                    buddy_parse_presence_real(c, &mut r, seed);
-                }
-            },
-        );
-    }
 
     driven!(buddy_gen_parse_presence, ee::s14::f_003f02d0__generated);
-
-    driven!(buddy_hand_parse_presence, buddy_api_parse_presence);
 
     // First unwind at each head, (seed / 3) % 3: 0 the state-name scan
     // (0x3f0350, script 1: no state matches), 1 the code scan (0x3f04b0,
     // script 4: no code found), 2 a found code (0x3f03f8, script 3). The
     // callees are scripted fakes with no loops, so these are the first back
     // edges; the event is due 1..4 cycles in.
-    #[test]
-    fn buddy_api_parse_presence_events() {
-        check_events(
-            buddy_gen_parse_presence,
-            buddy_hand_parse_presence,
-            36,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3f_02d1, 0);
-                let config = [1usize, 4, 3][(seed / 3 % 3) as usize];
-                buddy_parse_presence_scripted(c, &mut r, config);
-                let mode = schedule(c, &mut r, seed, BUDDY_PARSE_ENTRY);
-                if mode != Events::Off {
-                    c.next_event = c.cycles + 1 + (seed / 9 % 4) as u64;
-                }
-                mode
-            },
-        );
-    }
 
     // -----------------------------------------------------------------------
     // BuddyApi_SendPresence
@@ -4556,51 +2371,6 @@ pub(crate) mod tests {
     // seed % 2: the debug hook; seed / 2 % 2: a product (SetToken); seed / 4
     // % 3: the status record (empty, "P=NBA3", another field); seed / 12 %
     // 2: the presence record; seed / 24 % 2: the presence text.
-    #[test]
-    fn buddy_api_send_presence_matches() {
-        covered(
-            ee::s14::f_003f0568__generated,
-            buddy_api_send_presence,
-            48,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x3f_0568, 3);
-                elf_image(c);
-                buddy_junk_object(c, &mut r, DATA);
-                buddy_junk_stack(c, &mut r, 0x1400);
-                buddy_aries(c, &mut r, DATA + 0x1000);
-                c.bus
-                    .write32(DATA + BUDDY_DEBUG_FN, if seed % 2 == 0 { 0 } else { FAKE });
-                c.bus.write32(
-                    DATA + BUDDY_PRODUCT,
-                    if seed / 2 % 2 == 0 {
-                        0
-                    } else {
-                        BUDDY_TEST_PRODUCT
-                    },
-                );
-                let status: &[u8] = match seed / 4 % 3 {
-                    0 => b"",
-                    1 => b"P=NBA3\n",
-                    _ => b"en=Hello world\n",
-                };
-                put_cstr(c, DATA + BUDDY_STATUS, status);
-                let presence: &[u8] = if seed / 12 % 2 == 0 {
-                    b"SHOW=CHAT\n"
-                } else {
-                    b""
-                };
-                put_cstr(c, DATA + BUDDY_PRESENCE, presence);
-                let text: &[u8] = if seed / 24 % 2 == 0 {
-                    b""
-                } else {
-                    b"Big Air at Peak 3"
-                };
-                put_cstr(c, DATA + BUDDY_PRESENCE_TEXT, text);
-                c.g[A0][0] = sx(DATA);
-                c.pc = 0x003f_0568;
-            },
-        );
-    }
 
     // -----------------------------------------------------------------------
     // BuddyApi_SetState
@@ -4642,36 +2412,6 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------------
     // BuddyApi_Connect
 
-    /// Logins: a key, name:secret, name:$key, a ':' past the 255-character
-    /// copy, an empty secret (a 6-character name: with the 250-character
-    /// user exactly 0x100, one too many to append), a 16-character name
-    /// with a secret.
-    pub(crate) fn buddy_connect_login(variant: u32) -> Vec<u8> {
-        match variant {
-            0 => b"LOGINKEY123".to_vec(),
-            1 => b"bob:secret".to_vec(),
-            2 => b"bob:$keyvalue".to_vec(),
-            3 => {
-                let mut v = vec![b'a'; 300];
-                v.extend_from_slice(b":x");
-                v
-            }
-            4 => b"bobcat:".to_vec(),
-            _ => b"riderfromthepeak:pw".to_vec(),
-        }
-    }
-
-    /// Users: plain, a leading '/', a '/suffix', 250 characters (no room to
-    /// append to the 16-character name).
-    pub(crate) fn buddy_connect_user(variant: u32) -> Vec<u8> {
-        match variant {
-            0 => b"Rider".to_vec(),
-            1 => b"/Rider".to_vec(),
-            2 => b"Rider/2".to_vec(),
-            _ => vec![b'n'; 250],
-        }
-    }
-
     // seed % 6: the login; seed / 6 % 4: the user; seed / 24 % 2: the lookup
     // allocation fails (scripted 0); seed / 5 % 3: the timeout (0, 1, 30 s);
     // seed / 7 % 2: a new state callback; the Disconnect it starts with from
@@ -4679,432 +2419,13 @@ pub(crate) mod tests {
     // debug hook). Everything else runs real (SocketLookup and the RPCs
     // find no IOP and return). A second run compares LO/HI (the timeout's
     // `mult`; `covered` does not).
-    #[test]
-    fn buddy_api_connect_matches() {
-        let setup = buddy_api_connect_fixture;
-        covered(
-            ee::s14::f_003f08e8__generated,
-            buddy_api_connect,
-            96,
-            &setup,
-        );
-        check_lohi(
-            ee::s14::f_003f08e8__generated,
-            buddy_api_connect,
-            96,
-            &setup,
-        );
-    }
-
-    pub(crate) fn buddy_api_connect_fixture(c: &mut Cpu, seed: u32) {
-        let mut r = machine(c, seed, 0x3f_08e8, 8);
-        elf_image(c);
-        buddy_connected_object(
-            c,
-            &mut r,
-            seed / 11 % 2 == 1,
-            seed / 13 % 2 == 0,
-            seed / 17 % 2 == 1,
-            seed / 19 % 2 == 1,
-        );
-        buddy_junk_stack(c, &mut r, 0x1800);
-        let block = DATA + 0x2_0000;
-        fill(c, &mut r, block, 0x18);
-        let lookup = if seed / 24 % 2 == 0 { block } else { 0 };
-        buddy_scripted(c, BUDDY_ALLOC_FAKES, &[lookup]);
-        put_cstr(c, DATA + BUDDY_PRES, b"Big Air");
-        put_cstr(c, DATA + BUDDY_PRODUCT_NAME, b"SSX3");
-        put_cstr(c, DATA + BUDDY_VERSION, b"1.0");
-        let host = DATA + 0x4000;
-        put_cstr(c, host, b"ps2ssx03.ea.com");
-        let login = DATA + 0x4100;
-        put_cstr(c, login, &buddy_connect_login(seed % 6));
-        let user = DATA + 0x4300;
-        put_cstr(c, user, &buddy_connect_user(seed / 6 % 4));
-        c.g[A0][0] = sx(DATA);
-        c.g[A1][0] = sx(host);
-        c.g[A2][0] = sx(r.next_u32());
-        c.g[A3][0] = [0u64, 1, 30][(seed / 5 % 3) as usize];
-        c.g[T0][0] = sx(login);
-        c.g[T1][0] = sx(user);
-        c.g[T2][0] = if seed / 7 % 2 == 0 {
-            0
-        } else {
-            sx(FAKE + 0x30)
-        };
-        c.g[T3][0] = sx(r.next_u32());
-        c.pc = 0x003f_08e8;
-    }
 
     // Fixture layout (all inside DATA..DATA+0xfffff, above the fakes'
     // default results).
-    pub(crate) const BUDDY_T_CTRL: u32 = DATA + 0xf_f000;
-
-    pub(crate) const BUDDY_T_MAGIC: u32 = 0xb0dd_1e51;
-
-    pub(crate) const BUDDY_T_API: u32 = DATA + 0x4_0000;
-
-    pub(crate) const BUDDY_T_ARIES: u32 = DATA + 0x4_1000;
-
-    pub(crate) const BUDDY_T_HASH: u32 = DATA + 0x4_2000;
-
-    pub(crate) const BUDDY_T_LIST: u32 = DATA + 0x4_3000;
-
-    pub(crate) const BUDDY_T_RECORDS: u32 = DATA + 0x4_4000;
-
-    pub(crate) const BUDDY_T_BUDDY: u32 = DATA + 0x4_8000;
-
-    /// Forced allocation results, 0x4000 apart.
-    pub(crate) const BUDDY_T_HEAP: u32 = DATA + 0x5_0000;
-
-    /// `Lobby_HashStrCmpNoCase`, the hash's compare function.
-    pub(crate) const BUDDY_T_HASH_CMP: u32 = 0x003e_eab8;
-
-    /// Roster names (distinct under the hash's case folding).
-    pub(crate) const BUDDY_T_NAMES: [&[u8]; 5] = [b"Kaori", b"mac", b"Elise", b"zoe", b"Moby"];
-
-    pub(crate) static BUDDY_PREV_NEW: AtomicUsize = AtomicUsize::new(0);
-
-    pub(crate) static BUDDY_PREV_FREE: AtomicUsize = AtomicUsize::new(0);
-
-    /// `operator_new_named` under the buddy fixtures: a logged fake whose
-    /// result the fixture forces (`LOG_RESULTS`).
-    pub(crate) fn buddy_t_fake_new(c: &mut Cpu) {
-        if c.bus.read32(BUDDY_T_CTRL) != BUDDY_T_MAGIC {
-            return fakes::fall_back(c, &BUDDY_PREV_NEW, ee::s10::f_00317e30__generated);
-        }
-        let ra = r32(c, RA);
-        fakes::fake(c, 0x0031_7e30, ra);
-    }
-
-    /// `EA_MemFree` under the buddy fixtures: logged, nothing freed.
-    pub(crate) fn buddy_t_fake_free(c: &mut Cpu) {
-        if c.bus.read32(BUDDY_T_CTRL) != BUDDY_T_MAGIC {
-            return fakes::fall_back(c, &BUDDY_PREV_FREE, ee::s10::f_00317e98__generated);
-        }
-        let ra = r32(c, RA);
-        fakes::fake(c, 0x0031_7e98, ra);
-    }
-
-    /// Hook the allocator fakes and turn them on for this machine.
-    pub(crate) fn buddy_fakes_on(c: &mut Cpu) {
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            buddy_t_fake_new,
-            &BUDDY_PREV_NEW,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E98),
-            buddy_t_fake_free,
-            &BUDDY_PREV_FREE,
-        );
-        c.bus.write32(BUDDY_T_CTRL, BUDDY_T_MAGIC);
-    }
-
-    /// The bucket `Lobby_HashString` picks for `name`.
-    pub(crate) fn buddy_t_bucket(name: &[u8], buckets: u32) -> u32 {
-        let mut h: u32 = 0;
-        for &b in name {
-            if (b as i8) >= 33 {
-                h = h.wrapping_mul(0x83).wrapping_add((b & 0x5f) as u32);
-            }
-        }
-        (h & 0x7fff_ffff) % buckets
-    }
-
-    /// The API object at BUDDY_T_API (random words; the Aries object's RPC
-    /// requests fail at once on the empty RPC tables; debug dumps off; a
-    /// user name; short presence records; no roster) on a fake-hooked
-    /// machine. `a0` = the object, `pc` = `entry`.
-    pub(crate) fn buddy_api_fixture(
-        c: &mut Cpu,
-        seed: u32,
-        entry: u32,
-        calls: u32,
-        elf: bool,
-    ) -> Rng {
-        let mut r = machine(c, seed, entry as u64, calls);
-        if elf {
-            elf_image(c);
-        }
-        buddy_fakes_on(c);
-        let api = BUDDY_T_API;
-        fill(c, &mut r, api, 0x510 / 4);
-        c.bus.write32(api + BUDDY_ARIES, BUDDY_T_ARIES);
-        fill(c, &mut r, BUDDY_T_ARIES, 0x48);
-        c.bus.write32(BUDDY_T_ARIES + 4, BUDDY_T_ARIES + 0x100);
-        c.bus.write32(api + BUDDY_DEBUG_FN, 0);
-        c.bus.write32(api + BUDDY_PRODUCT, 0);
-        put_cstr(c, api + BUDDY_USER, b"skier");
-        put_cstr(c, api + BUDDY_PRESENCE_TEXT, b"riding");
-        put_cstr(c, api + BUDDY_STATUS, b"LV=3");
-        put_cstr(c, api + BUDDY_PRESENCE, b"SHOW=chat");
-        c.bus.write32(api + BUDDY_ROSTER_HASH, 0);
-        c.bus.write32(api + BUDDY_ROSTER_LIST, 0);
-        c.g[A0][0] = api as u64;
-        c.pc = entry;
-        r
-    }
-
-    /// A roster of `count` records (names from BUDDY_T_NAMES, flags
-    /// `flags`) in a Lobby hash of `buckets` chains with its pop cursor at
-    /// `cursor`, and a Lobby list whose first `visible` entries are
-    /// visible; both pools keep free nodes (no growing).
-    pub(crate) fn buddy_roster_fixture(
-        c: &mut Cpu,
-        r: &mut Rng,
-        count: u32,
-        buckets: u32,
-        cursor: u32,
-        visible: u32,
-        flags: u32,
-    ) {
-        let (hash, list) = (BUDDY_T_HASH, BUDDY_T_LIST);
-        let (heads, hpool) = (hash + 0x100, hash + 0x200);
-        let (entries, lpool) = (list + 0x100, list + 0x200);
-        fill(c, r, hash, 0x40);
-        fill(c, r, list, 0x40);
-        fill(c, r, entries, 0x40);
-        for b in 0..buckets {
-            c.bus.write32(heads + 4 * b, 0);
-        }
-        c.bus.write32(hpool, 0);
-        c.bus.write32(lpool, 0);
-        for i in 0..count {
-            let name = BUDDY_T_NAMES[i as usize];
-            let rec = BUDDY_T_RECORDS + 0xc0 * i;
-            fill(c, r, rec, 0x30);
-            put_cstr(c, rec, name);
-            put_cstr(c, rec + ROSTER_ENTRY_GROUP, b"crew");
-            c.bus.write32(rec + ROSTER_ENTRY_FLAGS, flags);
-            let lnode = lpool + 4 + 4 * i;
-            c.bus.write32(lnode, rec);
-            c.bus.write32(entries + 4 * i, lnode);
-            let hnode = hpool + 0xc + 0xc * i;
-            let head = heads + 4 * buddy_t_bucket(name, buckets);
-            let next = c.bus.read32(head);
-            c.bus.write32(hnode, next);
-            c.bus.write32(hnode + 4, lnode);
-            c.bus.write32(hnode + 8, rec);
-            c.bus.write32(head, hnode);
-        }
-        let (mut hfree, mut lfree) = (0, 0);
-        for i in (count..8).rev() {
-            let hnode = hpool + 0xc + 0xc * i;
-            c.bus.write32(hnode, hfree);
-            hfree = hnode;
-            let lnode = lpool + 4 + 4 * i;
-            c.bus.write32(lnode, lfree);
-            lfree = lnode;
-        }
-        c.bus.write32(hash, count);
-        c.bus.write32(hash + 4, cursor);
-        c.bus.write32(hash + 0x10, buckets);
-        c.bus.write32(hash + 0x14, heads);
-        c.bus.write32(hash + 0x18, hpool);
-        c.bus.write32(hash + 0x1c, hfree);
-        c.bus.write32(hash + 0x20, BUDDY_T_HASH_CMP);
-        c.bus.write32(list + 0x10, 8 - count);
-        c.bus.write32(list + 0x14, visible);
-        c.bus.write32(list + 0x18, count);
-        c.bus.write32(list + 0x24, 0);
-        c.bus.write32(list + 0x38, lfree);
-        c.bus.write32(list + 0x3c, lpool);
-        c.bus.write32(list + 0x40, entries);
-        c.bus.write32(BUDDY_T_API + BUDDY_ROSTER_HASH, hash);
-        c.bus.write32(BUDDY_T_API + BUDDY_ROSTER_LIST, list);
-    }
-
-    /// A caller's buddy at `at`: random bytes, then `name`, the group and
-    /// `flags`.
-    pub(crate) fn buddy_t_buddy(c: &mut Cpu, r: &mut Rng, at: u32, name: &[u8], flags: u32) {
-        fill(c, r, at, 0x30);
-        put_cstr(c, at, name);
-        put_cstr(c, at + ROSTER_ENTRY_GROUP, b"lodge");
-        c.bus.write32(at + ROSTER_ENTRY_FLAGS, flags);
-    }
 
     thread_local! {
         /// Re-entries of the hand `BuddyApi_FlushRoster` at its pop loop head.
         static FLUSH_ROSTER_HAND_RESUMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    }
-
-    /// GetRoster: an existing list (22 cycles) or the create path, whose
-    /// six allocations (hash, buckets, hash pool, list, list pool, entries)
-    /// are fakes with forced results (some unwind). Creation, the tag
-    /// records and the packets run real.
-    #[test]
-    fn buddy_api_get_roster_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let mut r = buddy_api_fixture(c, seed, 0x003f_0c90, 6, true);
-            if seed % 2 == 1 {
-                c.bus.write32(BUDDY_T_API + BUDDY_ROSTER_LIST, BUDDY_T_LIST);
-            }
-            for i in 0..6 {
-                let block = BUDDY_T_HEAP + 0x4000 * i;
-                fill(c, &mut r, block, 0x10);
-                c.bus.write32(LOG_RESULTS + 4 * i, block);
-            }
-            c.g[A1][0] = (FAKE + 0x40) as u64;
-            c.g[A2][0] = r.next_u32() as u64;
-        };
-        fakes::covered(
-            ee::s14::f_003f0c90__generated,
-            buddy_api_get_roster,
-            32,
-            &setup,
-        );
-        require_paths(ee::s14::f_003f0c90__generated, 32, &[22], &setup);
-    }
-
-    /// Add's buddy kinds (`kind`): 0 null (23 cycles), 1 no flags (24),
-    /// 2 empty name (29), 3 '/', 4 '@', 5 '.', 6 a known name in other
-    /// case, 7 a new name copied aligned, 8 from a 4-aligned buddy, 9 to a
-    /// 4-aligned record. `roster`: 0 none, 1 three buddies in one bucket,
-    /// 2 in four buckets. The record allocation is a fake with a forced
-    /// result.
-    pub(crate) fn buddy_add_setup(
-        c: &mut Cpu,
-        seed: u32,
-        kind: u32,
-        allow_dot: u32,
-        roster: u32,
-        flags: u32,
-        calls: u32,
-    ) -> Rng {
-        let mut r = buddy_api_fixture(c, seed, 0x003f_0e38, calls, true);
-        buddy_api_junk_frame(c, seed, 0x160);
-        c.bus.write32(BUDDY_T_API + BUDDY_ACCEPT_DOTTED, allow_dot);
-        match roster {
-            0 => {}
-            1 => buddy_roster_fixture(c, &mut r, 3, 1, 0, 1, 0x10_0000),
-            _ => buddy_roster_fixture(c, &mut r, 3, 4, 2, 2, 0x10_0000),
-        }
-        let buddy = BUDDY_T_BUDDY + if kind == 8 { 4 } else { 0 };
-        let name: &[u8] = match kind {
-            2 => b"",
-            3 => b"Ka/ori",
-            4 => b"kaori@ea",
-            5 => b"j.d",
-            6 => b"KAORI",
-            _ => b"Psymon",
-        };
-        buddy_t_buddy(c, &mut r, buddy, name, if kind == 1 { 0 } else { flags });
-        c.g[A1][0] = if kind == 0 { 0 } else { buddy as u64 };
-        let record = BUDDY_T_HEAP + if kind == 9 { 4 } else { 0 };
-        fill(c, &mut r, BUDDY_T_HEAP, 0x30);
-        c.bus.write32(LOG_RESULTS, record);
-        c.g[A2][0] = r.next_u32() as u64;
-        c.g[A3][0] = r.next_u32() as u64;
-        c.g[T0][0] = sx(seed % 7).wrapping_sub(3);
-        r
-    }
-
-    /// Record flags the Add/Del buddies carry: no list bit, B+P, I, B+I+P.
-    pub(crate) const BUDDY_T_ADD_FLAGS: [u32; 4] = [0x1, 0x80_0004, 0x200, 0x80_0204];
-
-    #[test]
-    fn buddy_api_add_matches() {
-        let setup = |c: &mut Cpu, seed: u32| {
-            let flags = BUDDY_T_ADD_FLAGS[(seed / 60 % 4) as usize];
-            buddy_add_setup(c, seed, seed % 10, seed / 10 % 2, seed / 20 % 3, flags, 1);
-        };
-        fakes::covered(ee::s14::f_003f0e38__generated, buddy_api_add, 240, &setup);
-        require_paths(ee::s14::f_003f0e38__generated, 240, &[23, 24, 29], &setup);
-    }
-
-    /// The cycle count logged at the first fake call (the record
-    /// allocation) of `BuddyApi_Add` from the state `setup` builds, events
-    /// off.
-    pub(crate) fn buddy_add_alloc_cycles(setup: &dyn Fn(&mut Cpu)) -> u64 {
-        let mut p = fresh();
-        setup(&mut p);
-        p.next_event = u64::MAX;
-        ee::s14::f_003f0e38__generated(&mut p);
-        let lo = p.bus.read32(LOG_START + 8) as u64;
-        let hi = p.bus.read32(LOG_START + 12) as u64;
-        hi << 32 | lo
-    }
-
-    /// New buddies copied aligned (head 0x3f0f80: seed / 3 % 3 == 0) or
-    /// unaligned (head 0x3f0f28: from a 4-aligned buddy, == 1, or to a
-    /// 4-aligned record, == 2), with a roster and no list bits. The due
-    /// event is put 22 cycles after the allocation call (measured on a
-    /// probe run of the same state), so the first or second back edge of
-    /// the copy loop meets it, past the strchr calls (whose loops unwind
-    /// mid-call).
-    #[test]
-    fn buddy_api_add_events() {
-        driven!(gen, ee::s14::f_003f0e38__generated);
-        driven!(hand, buddy_api_add);
-        let state = |c: &mut Cpu, seed: u32| -> Events {
-            let kind = 7 + seed / 3 % 3;
-            let mut r = buddy_add_setup(c, seed, kind, seed / 9 % 2, 1 + seed / 18 % 2, 0x1, 0);
-            schedule(c, &mut r, seed, 0x003f_0e38)
-        };
-        let setup = |c: &mut Cpu, seed: u32| {
-            let mode = state(c, seed);
-            if mode != Events::Off {
-                let at = buddy_add_alloc_cycles(&|p| {
-                    state(p, seed);
-                });
-                c.next_event = at + 22;
-            }
-            mode
-        };
-        check_events(gen, hand, 60, &setup);
-        // Both sides must deliver at the same cycles (equal `next_event`):
-        // a delivery the port's own loop check misses or adds shows here.
-        same_event_cycles(gen, hand, 60, &setup, &mut |_, _, _, _, _| {});
-    }
-
-    /// Del's buddy kinds (seed % 6): null (25 cycles), '/', '@', '.', an
-    /// unknown name, the known "ELISE"; '.' allowed or not; no roster (27
-    /// cycles) or three buddies in one or four buckets; the roster record's
-    /// flags (B+I+P, B+0x100000, B+I) crossed with the buddy's (all, I+P),
-    /// so packets go out for each list bit and the record is kept or
-    /// removed. The free is a fake.
-    #[test]
-    fn buddy_api_del_matches() {
-        check_paths(
-            ee::s14::f_003f11f8__generated,
-            buddy_api_del,
-            216,
-            &[25, 27],
-            &|c, seed| {
-                let mut r = buddy_api_fixture(c, seed, 0x003f_11f8, 1, true);
-                buddy_api_junk_frame(c, seed, 0x170);
-                c.bus
-                    .write32(BUDDY_T_API + BUDDY_ACCEPT_DOTTED, seed / 6 % 2);
-                let kept = [0x80_0204, 0x10_0004, 0x204][(seed / 36 % 3) as usize];
-                match seed / 12 % 3 {
-                    0 => {}
-                    1 => buddy_roster_fixture(c, &mut r, 3, 1, 0, 1, kept),
-                    _ => buddy_roster_fixture(c, &mut r, 3, 4, 3, 2, kept),
-                }
-                let name: &[u8] = match seed % 6 {
-                    1 => b"El/ise",
-                    2 => b"elise@ea",
-                    3 => b"e.lise",
-                    4 => b"Psymon",
-                    _ => b"ELISE",
-                };
-                let flags = if seed / 108 % 2 == 0 {
-                    0xffff_ffff
-                } else {
-                    0x80_0200
-                };
-                buddy_t_buddy(c, &mut r, BUDDY_T_BUDDY, name, flags);
-                c.g[A1][0] = if seed % 6 == 0 {
-                    0
-                } else {
-                    BUDDY_T_BUDDY as u64
-                };
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-                c.g[T0][0] = sx(seed % 5).wrapping_sub(2);
-            },
-        );
     }
 
     // Fixture layout (all inside DATA..DATA+0xfffff).

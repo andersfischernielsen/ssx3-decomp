@@ -78,21 +78,6 @@ pub(crate) mod callee {
         f: ee::s03::cFEStateNetConfig_StartCardScan,
     };
 
-    pub const LOBBY_MAN_GET_LANGUAGE: Callee = Callee {
-        addr: 0x0025_9198,
-        f: ee::s06::LobbyMan_GetLanguage,
-    };
-
-    pub const BUDDY_MAN_GET_ROSTER_COUNT: Callee = Callee {
-        addr: 0x0026_2598,
-        f: ee::s07::BuddyMan_GetRosterCount,
-    };
-
-    pub const BUDDY_MAN_GET_ROSTER_ENTRY: Callee = Callee {
-        addr: 0x0026_25c8,
-        f: ee::s07::BuddyMan_GetRosterEntry,
-    };
-
     pub const MPEG2_GET_BITS: Callee = Callee {
         addr: 0x003b_1300,
         f: ee::s13::MPEG2_Get_Bits,
