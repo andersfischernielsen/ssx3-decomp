@@ -35,6 +35,7 @@ pub use options::{Aa, Ao, Bloom, Options};
 pub use shadow::{set_debug_knob, DEBUG_KNOBS};
 
 use ssx3_core::hash::HashMap;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use ssx3_ps2::frame_sink::Depth;
@@ -3126,6 +3127,20 @@ impl Inner {
 /// program, and the VU memory after the chunk.
 type VuChunk = (Vec<(usize, CallOut)>, Box<[u8; 16384]>);
 
+/// How many calls a worker runs before it hands their outputs over: the
+/// renderer then draws the start of a long chunk (terrain: hundreds of calls)
+/// while the worker is still on the rest.
+const VU_PAGE: usize = 96;
+
+/// Ordered outputs of up to `VU_PAGE` calls, or a whole offloaded chunk.
+struct VuPage {
+    /// The event of the page's last call.
+    last: usize,
+    outs: VecDeque<(usize, CallOut)>,
+    /// The VU memory after the chunk: with its last page.
+    mem: Option<Box<[u8; 16384]>>,
+}
+
 /// A frame's VU1 calls split into chunks run by worker threads. Chunks
 /// start only where a draw of a different program begins (programs pass
 /// state within a draw, and terrain patches across draws), from the VU
@@ -3138,9 +3153,8 @@ struct VuPlan<'a> {
     calls: Vec<ssx3_render::vujob::JobItem<'a>>,
     bounds: Vec<usize>,
     starts: Vec<std::sync::Mutex<Option<Box<[u8; 16384]>>>>,
-    done: Vec<(std::sync::Mutex<Option<VuChunk>>, std::sync::Condvar)>,
-    /// Event index → chunk.
-    chunk_of: HashMap<usize, usize>,
+    /// Per chunk, its pages not yet taken.
+    done: Vec<(Mutex<VecDeque<VuPage>>, std::sync::Condvar)>,
     next: std::sync::atomic::AtomicUsize,
     threads: usize,
 }
@@ -3187,11 +3201,33 @@ impl VuPlan<'_> {
             return true;
         };
         let e = self.bounds.get(j + 1).copied().unwrap_or(self.calls.len());
-        let r = Self::run(&self.calls[self.bounds[j]..e], st);
-        let (slot, cv) = &self.done[j];
-        *slot.lock().unwrap() = Some(r);
-        cv.notify_all();
+        let (mut mem, mut calls) = (st, &self.calls[self.bounds[j]..e]);
+        while calls.len() > VU_PAGE {
+            let (page, rest) = calls.split_at(VU_PAGE);
+            let (outs, after) = Self::run(page, mem);
+            self.hand_over(j, page, outs, None);
+            (mem, calls) = (after, rest);
+        }
+        let (outs, mem) = Self::run(calls, mem);
+        self.hand_over(j, calls, outs, Some(mem));
         true
+    }
+
+    /// Only the last page carries the chunk's final VU memory.
+    fn hand_over(
+        &self,
+        j: usize,
+        calls: &[ssx3_render::vujob::JobItem],
+        outs: Vec<(usize, CallOut)>,
+        mem: Option<Box<[u8; 16384]>>,
+    ) {
+        let (pages, cv) = &self.done[j];
+        pages.lock().unwrap().push_back(VuPage {
+            last: calls.last().map_or(0, |c| c.event()),
+            outs: outs.into(),
+            mem,
+        });
+        cv.notify_all();
     }
 
     /// Whether the chunks go to the installed [`VuOffload`] (the browser's
@@ -3241,14 +3277,17 @@ impl VuPlan<'_> {
             "VU offload must return one result per chunk"
         );
         for (j, r) in results.into_iter().enumerate() {
-            *self.done[j].0.lock().unwrap() = Some(ssx3_render::vujob::decode(&r));
+            let e = self.bounds.get(j + 1).copied().unwrap_or(self.calls.len());
+            let (outs, mem) = ssx3_render::vujob::decode(&r);
+            self.hand_over(j, &self.calls[self.bounds[j]..e], outs, Some(mem));
         }
         // A rebuilt plan still has start images even when its jobs ran as prefetch.
         self.next
             .store(self.done.len(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn wait(&self, j: usize) -> VuChunk {
+    /// Chunk `j`'s next page.
+    fn wait(&self, j: usize) -> VuPage {
         // Chunks up to `j` no worker has taken yet: run them here rather
         // than wait for one to get to them.
         while self.next.load(std::sync::atomic::Ordering::Relaxed) <= j {
@@ -3256,43 +3295,60 @@ impl VuPlan<'_> {
                 break;
             }
         }
-        let (slot, cv) = &self.done[j];
-        let mut g = slot.lock().unwrap();
+        let (pages, cv) = &self.done[j];
+        let mut g = pages.lock().unwrap();
         loop {
-            if let Some(r) = g.take() {
-                return r;
+            if let Some(page) = g.pop_front() {
+                return page;
             }
             g = cv.wait(g).unwrap();
         }
     }
 }
 
-/// The consuming side of a `VuPlan`: chunks merged in order as calls need
+/// The consuming side of a `VuPlan`: pages taken in order as calls need
 /// them.
 #[derive(Default)]
 struct VuReceiver {
+    /// Chunks taken to their last page.
     merged: usize,
-    outs: HashMap<usize, CallOut>,
+    /// The event of the last call in the pages taken (none yet).
+    last: Option<usize>,
+    /// The current page's outputs not yet taken.
+    outs: VecDeque<(usize, CallOut)>,
     last_mem: Option<Box<[u8; 16384]>>,
-    /// `SSX3_GFX_VUCHECK`: every output, for the comparison in `finish`.
+    /// `SSX3_GFX_VUCHECK`: outputs taken by the renderer, for `finish`.
     seen: Option<HashMap<usize, CallOut>>,
 }
 
 impl VuReceiver {
-    fn merge_to(&mut self, plan: &VuPlan, j: usize) {
-        while self.merged <= j && self.merged < plan.done.len() {
-            let (outs, mem) = plan.wait(self.merged);
-            self.outs.extend(outs);
+    /// Chunk `merged`'s next page; returns its outputs.
+    fn next_page(&mut self, plan: &VuPlan) -> VecDeque<(usize, CallOut)> {
+        let page = plan.wait(self.merged);
+        self.last = Some(page.last);
+        if let Some(mem) = page.mem {
             self.last_mem = Some(mem);
             self.merged += 1;
         }
+        page.outs
     }
 
     /// The output of the call at event `i` (None: no native program).
+    /// Events are asked for in increasing order; some may be left out.
     fn take(&mut self, plan: &VuPlan, i: usize) -> Option<CallOut> {
-        let j = *plan.chunk_of.get(&i)?;
-        self.merge_to(plan, j);
-        let out = self.outs.remove(&i);
+        while self.last.is_none_or(|last| last < i) {
+            if self.merged == plan.done.len() {
+                return None;
+            }
+            self.outs = self.next_page(plan);
+        }
+        while self.outs.front().is_some_and(|(event, _)| *event < i) {
+            self.outs.pop_front();
+        }
+        let out = match self.outs.front() {
+            Some((event, _)) if *event == i => self.outs.pop_front().map(|(_, o)| o),
+            _ => None,
+        };
         if plan.bounds.len() > 1 && debug::get().vucheck {
             if let Some(o) = &out {
                 self.seen
@@ -3313,20 +3369,16 @@ impl VuReceiver {
         };
         let n = plan.done.len();
         while self.merged < n {
-            let (outs, mem) = plan.wait(self.merged);
-            match all.as_mut() {
-                Some(a) => a.extend(outs),
-                None => {}
+            let outs = self.next_page(plan);
+            if let Some(a) = all.as_mut() {
+                a.extend(outs);
             }
-            self.last_mem = Some(mem);
-            self.merged += 1;
         }
         if let Some(m) = self.last_mem.take() {
             *vu = m;
         }
         if let Some(all) = all {
-            // Debug: which calls differ from a sequential run (only the calls
-            // not yet consumed are compared).
+            // Compare matching events from taken outputs and pages drained here.
             let (seq, _) = VuPlan::run(&plan.calls, plan.vu0.clone());
             let bad = seq
                 .iter()
@@ -3467,8 +3519,7 @@ impl Build {
         b.display_fbp = (split > 0)
             .then(|| d.draw_fbp + (d.fb_width.div_ceil(64) * d.fb_height.div_ceil(32)).max(1));
         let mode = dbg.path3;
-        let mut p3: std::collections::VecDeque<(Vec<u128>, Option<ssx3_render::direct::PostKind>)> =
-            std::collections::VecDeque::new();
+        let mut p3: VecDeque<(Vec<u128>, Option<ssx3_render::direct::PostKind>)> = VecDeque::new();
         // A PATH3 packet through the GS, tagged with its post pass.
         let path3 =
             |gs: &mut gs::Gs, (pk, post): (Vec<u128>, Option<ssx3_render::direct::PostKind>)| {
@@ -3641,6 +3692,7 @@ impl Build {
             }
             vu.finish(&plan, &mut b.vu);
         });
+        b.gs.gpu.index_triangles();
         // Whatever is left runs before the next frame.
         label(&mut b.gs, "path3".into());
         while let Some(pk) = p3.pop_front() {
@@ -3773,21 +3825,13 @@ impl Build {
             bounds.push(0);
             starts.push(std::sync::Mutex::new(Some(b.vu.clone())));
         }
-        let chunk_of: HashMap<usize, usize> = calls
-            .iter()
-            .enumerate()
-            .map(|(k, c)| (c.event(), bounds.partition_point(|&b| b <= k) - 1))
-            .collect();
-        let done = (0..bounds.len())
-            .map(|_| (std::sync::Mutex::new(None), std::sync::Condvar::new()))
-            .collect();
+        let done = (0..bounds.len()).map(|_| Default::default()).collect();
         VuPlan {
             vu0: b.vu.clone(),
             calls,
             bounds,
             starts,
             done,
-            chunk_of,
             next: std::sync::atomic::AtomicUsize::new(0),
             threads,
         }
@@ -3881,6 +3925,133 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn one_chunk(calls: Vec<ssx3_render::vujob::JobItem<'_>>) -> VuPlan<'_> {
+        let vu0 = Box::new([7; ssx3_render::vujob::MEM]);
+        VuPlan {
+            starts: vec![Mutex::new(Some(vu0.clone()))],
+            vu0,
+            calls,
+            bounds: vec![0],
+            done: vec![Default::default()],
+            next: Default::default(),
+            threads: 1,
+        }
+    }
+
+    // Mat6 entry 0x40 kicks the tag at qw 0x392. Zero loops and EOP make
+    // a one-qword packet. With PRE clear we can number them in PRIM.
+    fn kick(tag: Option<u128>) -> ssx3_render::vif::VuCall {
+        ssx3_render::vif::VuCall {
+            entry: Some(0x40),
+            top: 0,
+            itop: 0,
+            input: tag.into_iter().map(|v| (0x392, v)).collect(),
+            shared: None,
+            src: None,
+            native: false,
+            capture: None,
+        }
+    }
+
+    #[test]
+    fn vu_pages_equal_one_run() {
+        use ssx3_render::{mat6, vujob::JobItem};
+
+        let tag = |k: usize| 0x8000 | ((k as u128) << 47);
+        let full = 3 * VU_PAGE;
+        for count in [full, full + 20] {
+            // Page starts kick the previous page's last write. Page three
+            // writes inputs but produces no output.
+            let mut writes: Vec<_> = (0..count)
+                .map(|k| kick((k == 0 || k % VU_PAGE != 0).then(|| tag(k))))
+                .collect();
+            // This write survives only in the final memory image.
+            writes[0].input.push((0x3ff, 0x1234));
+            let calls = writes
+                .iter()
+                .enumerate()
+                .map(|(k, call)| {
+                    let emits = k / VU_PAGE != 2 && (k + 1) % VU_PAGE != 0;
+                    JobItem::Call((2 * k, call, emits.then_some(mat6::HASH), None))
+                })
+                .collect();
+            let plan = one_chunk(calls);
+            let (expected, expected_mem) = VuPlan::run(&plan.calls, plan.vu0.clone());
+            plan.work();
+            {
+                let pages = plan.done[0].0.lock().unwrap();
+                assert_eq!(pages.len(), count.div_ceil(VU_PAGE));
+                assert!(pages[2].outs.is_empty());
+            }
+            let mut receiver = VuReceiver::default();
+            // Skip draws, ask for a gap and cross the first page boundary.
+            for event in [0, 3, 2 * (VU_PAGE - 2), 2 * (VU_PAGE - 1)] {
+                let want = expected.iter().find(|(i, _)| *i == event);
+                let got = receiver.take(&plan, event);
+                assert_eq!(got.as_ref(), want.map(|(_, o)| o), "event {event}");
+            }
+            let gif = |k| Some(CallOut::Gif(vec![tag(k)]));
+            assert_eq!(receiver.take(&plan, 2 * VU_PAGE), gif(VU_PAGE - 1));
+            // On the exact multiple, leave the last page for finish.
+            if count > full {
+                assert_eq!(receiver.take(&plan, 4 * VU_PAGE), None);
+                assert_eq!(receiver.take(&plan, 2 * full), gif(full - 1));
+                assert_eq!(receiver.take(&plan, 2 * (count - 1)), gif(count - 1));
+            }
+            let mut vu = plan.vu0.clone();
+            receiver.finish(&plan, &mut vu);
+            assert!(vu == expected_mem);
+        }
+    }
+
+    #[test]
+    fn first_page_wakes_the_renderer_before_the_chunk_ends() {
+        use ssx3_render::{mat6, vujob::JobItem};
+
+        let call = kick(Some(0x8000));
+        let plan = one_chunk(
+            (0..=VU_PAGE)
+                .map(|i| JobItem::Call((i, &call, Some(mat6::HASH), None)))
+                .collect(),
+        );
+        let (page, tail) = plan.calls.split_at(VU_PAGE);
+        let (pages, cv) = &plan.done[0];
+        let mut receiver = VuReceiver::default();
+        std::thread::scope(|sc| {
+            let (release, held) = std::sync::mpsc::channel();
+            // Hold the queue lock until the wait starts, so the producer
+            // cannot notify before the renderer is listening.
+            let mut queue = pages.lock().unwrap();
+            let worker = &plan;
+            sc.spawn(move || {
+                let (outs, mem) = VuPlan::run(page, worker.vu0.clone());
+                worker.hand_over(0, page, outs, None);
+                let taken = held.recv_timeout(Duration::from_secs(10));
+                let (outs, mem) = VuPlan::run(tail, mem);
+                worker.hand_over(0, tail, outs, Some(mem));
+                assert!(taken.is_ok(), "renderer did not take the first page");
+            });
+            // The test worker has claimed the only chunk.
+            plan.next.store(1, std::sync::atomic::Ordering::Relaxed);
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while queue.is_empty() {
+                let (q, timeout) = cv
+                    .wait_timeout(
+                        queue,
+                        until.saturating_duration_since(std::time::Instant::now()),
+                    )
+                    .unwrap();
+                assert!(!timeout.timed_out(), "first page did not wake the renderer");
+                queue = q;
+            }
+            drop(queue);
+            assert_eq!(receiver.take(&plan, 0), Some(CallOut::Gif(vec![0x8000])));
+            release.send(()).unwrap();
+        });
+        let mut vu = plan.vu0.clone();
+        receiver.finish(&plan, &mut vu);
+    }
+
     #[test]
     fn prefetched_vu_results_are_not_recomputed() {
         use ssx3_render::{vif::VuCall, vujob};
@@ -3916,7 +4087,6 @@ mod tests {
                 .map(|mem| Mutex::new(Some(mem.clone())))
                 .into(),
             done: (0..2).map(|_| Default::default()).collect(),
-            chunk_of: [(0, 0), (1, 1)].into_iter().collect(),
             next: Default::default(),
             threads: 1,
         };
@@ -3935,6 +4105,188 @@ mod tests {
                 .all(|start| start.lock().unwrap().is_some()),
             "the receiver reran a prefetched chunk"
         );
+    }
+
+    struct EmptyFrameMem;
+    impl Mem for EmptyFrameMem {
+        fn qword(&self, _: u32) -> u128 {
+            0
+        }
+    }
+
+    #[test]
+    fn frame_build_indexes_native_strips() {
+        use ssx3_render::direct::{Cmd, Recorded};
+
+        // Two untextured strips at the centre of the clip volume (w = 1).
+        let mut frame = frame::build(&EmptyFrameMem, 0, &Default::default());
+        let mut header = [0; 6];
+        header[3] = (1.0f32.to_bits() as u128) << 96;
+        for n in [4, 3] {
+            let index = frame.direct.len() as u32;
+            Arc::make_mut(&mut frame.direct).push(Recorded {
+                start: 0,
+                end: 0,
+                first_tag: 0,
+                cmd: Cmd::Strip {
+                    entry: 0x12b8,
+                    prim: 0x4c,
+                    verts: vec![[0, 0, header[3]]; n],
+                },
+            });
+            frame.events.push((
+                Owner::Unattributed,
+                Event::Native {
+                    index,
+                    regs: ssx3_render::vif::VifRegs {
+                        tops: 0x10,
+                        ..Default::default()
+                    },
+                    header,
+                },
+            ));
+        }
+        let (dev, queue) = wgpu::Device::noop(&Default::default());
+        let mut b = Renderer::new(dev, queue).0.lock().unwrap().take_build();
+        Build::run(&mut b, &frame, &EmptyFrameMem);
+        let g = &b.gs.gpu;
+        assert_eq!((g.call_start[0], g.verts), (2, 9));
+        assert_eq!(&g.call_start[1 + 5 * 2..], &[0, 0, 1]);
+    }
+
+    // The old lookup picked the last call starting at or before the vertex.
+    fn triangle_owners(gs: &mut gs::Gs, short: bool) -> Vec<u32> {
+        use ssx3_render::gpu::{tri_mode, GpuCall, Link, Program, UNIFORM_QWORDS};
+
+        gs.begin((64, 64), 0, 0);
+        let mut draw = |program, indices, index_mode| {
+            gs.gpu_draw(GpuCall {
+                program,
+                pre: vec![],
+                tag: 0,
+                uniforms: [[0; 4]; UNIFORM_QWORDS],
+                data: vec![],
+                indices,
+                index_mode,
+                alpha_max: 128.0,
+                link: Link::None,
+                split: None,
+                mesh_key: None,
+            })
+        };
+        // A degenerate triangle, a skipped strip vertex and an empty call.
+        draw(Program::Mat3Mesh, vec![0, 0, 1, 3, 4, 5], 0);
+        draw(Program::Bezier, vec![], tri_mode(3, 2));
+        if !short {
+            draw(Program::Bezier, vec![2], tri_mode(21, 5));
+        }
+        draw(Program::Bezier, vec![5], tri_mode(3, 2));
+        let g = &mut gs.gpu;
+        let starts: &[u32] = if short { &[0, 6] } else { &[0, 6, 27] };
+        assert_eq!(g.verts, if short { 9 } else { 30 });
+        assert_eq!(g.call_start[0] as usize, starts.len());
+        let records = g.call_start.clone();
+        for (record, &start) in records[1..].chunks_exact(5).zip(starts) {
+            assert_eq!(record[0], start);
+        }
+        g.index_triangles();
+        let (prefix, owners) = g.call_start.split_at(records.len());
+        assert_eq!(prefix, records);
+        assert_eq!(owners.len() * 3, g.verts as usize);
+        (0..g.verts)
+            .map(|k| {
+                let want = starts.iter().rposition(|&start| start <= k).unwrap() as u32;
+                assert_eq!(owners[k as usize / 3], want, "vertex {k}");
+                want
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_triangle_names_its_call() {
+        let mut gs = gs::Gs::new();
+        triangle_owners(&mut gs, false);
+        let storage = gs.gpu.call_start.as_ptr();
+        triangle_owners(&mut gs, true);
+        assert_eq!(gs.gpu.call_start.as_ptr(), storage);
+    }
+
+    /// Run separately: creating the shared device counts as a device wait
+    /// in depth_thread_without_device_waits. The noop device cannot run WGSL.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn shader_reads_uploaded_triangle_owners() {
+        let gpu = ssx3_ps2::gpu::context().expect("GPU adapter");
+        let (dev, queue) = (&gpu.device, &gpu.queue);
+        let renderer = Renderer::new(dev.clone(), queue.clone());
+        let mut inner = renderer.0.lock().unwrap();
+
+        // Run the vertex helper once per vertex against draw_built's buffer.
+        let (lookup, _) = include_str!("gpuvu.wgsl")
+            .split_once("fn call_index(")
+            .unwrap();
+        let src = lookup.to_owned()
+            + "
+            @group(0) @binding(0) var<storage, read_write> owners: array<u32>;
+            @compute @workgroup_size(1)
+            fn probe(@builtin(global_invocation_id) id: vec3<u32>) {
+                owners[id.x] = call_of(id.x);
+            }";
+        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        });
+        let pipe = dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("probe"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let group = |index, binding, buf: &wgpu::Buffer| {
+            dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipe.get_bind_group_layout(index),
+                entries: &[wgpu::BindGroupEntry {
+                    binding,
+                    resource: buf.as_entire_binding(),
+                }],
+            })
+        };
+        for short in [false, true] {
+            let want = triangle_owners(&mut inner.gs, short);
+            // Only upload the calls. The fixture has no vertex attributes.
+            inner.gs.batches.clear();
+            inner.draw_built(&EmptyFrameMem);
+            let table = group(1, 3, inner.gbuf[3].as_ref().unwrap());
+            let out = dev.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: std::mem::size_of_val(want.as_slice()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let mut enc = dev.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&pipe);
+                pass.set_bind_group(0, &group(0, 0, &out), &[]);
+                pass.set_bind_group(1, &table, &[]);
+                pass.dispatch_workgroups(inner.gs.gpu.verts, 1, 1);
+            }
+            queue.submit([enc.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            wgpu::util::DownloadBuffer::read_buffer(dev, queue, &out.slice(..), move |result| {
+                tx.send(result).unwrap();
+            });
+            dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let bytes = rx.recv().unwrap().unwrap();
+            let got: Vec<_> = bytes
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            assert_eq!(got, want);
+        }
     }
 
     #[test]

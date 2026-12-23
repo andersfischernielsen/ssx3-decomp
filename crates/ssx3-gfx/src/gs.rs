@@ -195,6 +195,7 @@ pub struct GpuFrame {
     /// its first entry in `indices`, its index mode, its first qword in
     /// `calls`, its program uniform count} (draws merge runs of calls; the
     /// shader finds a vertex's call, index and uniforms from this).
+    /// `index_triangles` adds each triangle's call at the end.
     pub call_start: Vec<u32>,
     /// The vertices drawn so far (`GpuBatch::first`).
     pub verts: u32,
@@ -206,6 +207,28 @@ pub struct GpuFrame {
     pub last_split: Option<(usize, usize)>,
     /// Data kept from frame to frame (shared by `Gs` copies).
     pub arena: std::sync::Arc<std::sync::Mutex<MeshArena>>,
+}
+
+impl GpuFrame {
+    /// Once every call is in: append each triangle's call number to
+    /// `call_start`, so the vertex shader reads it (gpuvu.wgsl `call_of`)
+    /// instead of searching the calls for every vertex.
+    pub(super) fn index_triangles(&mut self) {
+        let calls = self.call_start[0] as usize;
+        let records = 1 + 5 * calls;
+        debug_assert_eq!(self.call_start.len(), records);
+        self.call_start.reserve(self.verts as usize / 3);
+        for c in 0..calls {
+            // A call's triangles end where the next call's begin.
+            let end = if c + 1 < calls {
+                self.call_start[1 + 5 * (c + 1)]
+            } else {
+                self.verts
+            };
+            debug_assert_eq!(end % 3, 0);
+            self.call_start.resize(records + end as usize / 3, c as u32);
+        }
+    }
 }
 
 /// Vertex data that is the same every frame (`GpuCall::mesh_key`), kept on

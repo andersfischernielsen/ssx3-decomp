@@ -8,24 +8,14 @@
 // The calls' triangle lists (`ssx3_render::gpu::GpuCall::indices`);
 // gstart[0] = the number of calls, then per call {its first vertex in the
 // draw, its first entry in gidx, its index mode, its first uniform qword in
-// `calls`, its program uniform count}. `vs_<program>` wrappers
-// find a vertex's call (the last one starting at or before it) and the
-// call's vertex index.
+// `calls`, its program uniform count}, then every triangle's call
+// (`GpuFrame::index_triangles`).
 @group(1) @binding(2) var<storage, read> gidx: array<u32>;
 @group(1) @binding(3) var<storage, read> gstart: array<u32>;
 
+// The call that vertex `k` of the draw belongs to.
 fn call_of(k: u32) -> u32 {
-    var lo = 0u;
-    var hi = gstart[0];
-    while (hi - lo > 1u) {
-        let mid = (lo + hi) / 2u;
-        if (gstart[1u + 5u * mid] <= k) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    return lo;
+    return gstart[1u + 5u * gstart[0] + k / 3u];
 }
 
 // Vertex `k` of the draw as call `c`'s vertex index: its triangle list
