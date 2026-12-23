@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,7 +124,9 @@ const SYS_RING_WRITE: u32 = 0x5984;
 const SYS_RING_READ: u32 = 0x5988;
 
 /// `RaceMan`: rider count and rider pointer array.
+#[cfg(test)]
 const RACE_COUNT: u32 = 0x78;
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
 
 /// `Rider` / `cController` fields.
@@ -143,6 +146,7 @@ const ANIM_AIR_MODE: u32 = 0xac;
 const F_TWO: FpuF32 = FpuF32(0x4000_0000);
 
 /// `SSXAudioSystem` speech/uber mode fields.
+#[cfg(test)]
 const UBER_GAME_MODE: u32 = 0x214;
 const UBER_RIDER_PLAYER_ID: u32 = 0x870;
 
@@ -311,16 +315,24 @@ pub fn ssx_audio_system_flush_pending_speech(c: &mut Cpu, this64: u64) -> R<()> 
     if rd32(c, this.wrapping_add(SPEECH_RIDER_20B9)) != 0 {
         let race = call_words(c, GET_RACE_MAN, &[])? as u32;
         let idx = rd32(c, this.wrapping_add(SPEECH_RIDER_20B9_INDEX));
-        let at = race
-            .wrapping_add(idx.wrapping_shl(2))
-            .wrapping_add(RACE_RIDERS);
-        let rider = c.lw(at);
+        let rider = ai_rider(c, race, idx, 0x002a_43b8)?;
         if rider != 0 {
             call_words(c, RIDER_SAY_20B9, &[this64, rider])?;
         }
         wr32(c, this.wrapping_add(SPEECH_RIDER_20B9), 0);
     }
     Ok(())
+}
+
+/// The AI's rider pointer `index` as a `lw` leaves it (sign-extended); an index past the AI's six
+/// riders halts at `pc`.
+fn ai_rider(c: &mut Cpu, race: u32, index: u32, pc: u32) -> R<u64> {
+    if index >= 6 {
+        c.fatal(pc, "SSXAudioSystem: rider index past the AI's six riders");
+        return Err(Unwound);
+    }
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[index as usize]);
+    Ok(sx(rider))
 }
 
 // --- SSXAudioSystem_UpdateAirborneRiders (0x2947b0). ------------------------------------------
@@ -337,15 +349,12 @@ pub fn ssx_audio_system_update_airborne_riders(c: &mut Cpu, this64: u64) -> R<()
         let flag = rd32(c, flag_at);
         if flag != 0 {
             let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-            let count = c.lw(race.wrapping_add(RACE_COUNT)) as i64;
+            let count = c.read_object::<Ai, _>(race, |a| a.riders_allocated) as i64;
             let in_range = (sx(i) as i64) < count;
             let mut updated = false;
             if in_range {
                 let race2 = call_words(c, GET_RACE_MAN, &[])? as u32;
-                let rider_at = race2
-                    .wrapping_add(i.wrapping_mul(4))
-                    .wrapping_add(RACE_RIDERS);
-                let rider = c.lw(rider_at);
+                let rider = ai_rider(c, race2, i, 0x0029_47b0)?;
                 if rider != 0 {
                     call_words(
                         c,
@@ -390,7 +399,7 @@ pub fn ssx_audio_update_uber_speech(c: &mut Cpu, this64: u64) -> R<()> {
             let last = c.lw(this.wrapping_add(SYS_UBER_LAST_STATE));
             if last != state {
                 let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
-                let mode = c.lw(module.wrapping_add(UBER_GAME_MODE));
+                let mode = c.read_object::<GameModule, _>(module, |g| g.current_state_id);
                 if mode == 4 {
                     call_words(c, ARCADE_SAY_2133, &[this64, rider64, 2])?;
                 }

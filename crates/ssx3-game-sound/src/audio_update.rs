@@ -22,6 +22,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -113,8 +114,11 @@ const APP_GAME_MODULE: u32 = 0x84;
 const APP_GAME_MODE_MAN: u32 = 0xc0;
 /// The game module: the race manager, the replay and the module's state (4: riders in the air are
 /// updated).
+#[cfg(test)]
 const MODULE_RACE_MAN: u32 = 0xc;
+#[cfg(test)]
 const MODULE_REPLAY: u32 = 0x28;
+#[cfg(test)]
 const MODULE_STATE: u32 = 0x214;
 const MODULE_STATE_AIR_UPDATES: u64 = 4;
 /// A replay's state (its first word): 0 is stopped, 1..9 are the playing ones.
@@ -128,10 +132,15 @@ const OPTION_NO_COUNTDOWN_BIT: u32 = 9;
 
 /// The race manager: the ticks raced, the rider pointers, the view a replay is watched through,
 /// and the numbers of riders and players.
+#[cfg(test)]
 const RACE_TICKS: u32 = 0xc;
+#[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
+#[cfg(test)]
 const RACE_REPLAY_VIEW: u32 = 0x40;
+#[cfg(test)]
 const RACE_RIDER_COUNT: u32 = 0x78;
+#[cfg(test)]
 const RACE_PLAYER_COUNT: u32 = 0x7c;
 const VIEW_RIDER: u32 = 0x18;
 
@@ -196,13 +205,28 @@ fn is_local_player(c: &mut Cpu, rider: u32) -> bool {
 /// The race manager's rider `index` (the race manager is asked for each time).
 fn race_rider(c: &mut Cpu, index: u32) -> R<u64> {
     let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-    Ok(c.lw(race.wrapping_add(index << 2).wrapping_add(RACE_RIDERS)))
+    if index >= 6 {
+        c.fatal(
+            FIND_RIDER,
+            "SSXAudioSystem rider table index past the AI's six riders",
+        );
+        return Err(Unwound);
+    }
+    let rider = c.read_object::<Ai, _>(race, |a| a.riders[index as usize]);
+    Ok(sx(rider))
 }
 
-/// Whether `index` is below the race manager's count at `field`.
-fn below_race_count(c: &mut Cpu, index: u32, field: u32) -> R<bool> {
+/// Whether `index` is below the race manager's player count (`players`) or rider count.
+fn below_race_count(c: &mut Cpu, index: u32, players: bool) -> R<bool> {
     let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-    Ok((index as i32) < c.lw(race.wrapping_add(field)) as i32)
+    let count = c.read_object::<Ai, _>(race, |a| {
+        if players {
+            a.players_allocated
+        } else {
+            a.riders_allocated
+        }
+    });
+    Ok((index as i32) < count)
 }
 
 // --- The per-frame update. ----------------------------------------------------------------------
@@ -278,7 +302,8 @@ fn update_race(c: &mut Cpu, this: u64) -> R<()> {
     }
     call_words(c, UPDATE_TRACKED_SOUNDS, &[this])?;
     let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
-    let riders = if c.lw(module.wrapping_add(MODULE_STATE)) == MODULE_STATE_AIR_UPDATES {
+    let state = c.read_object::<GameModule, _>(module, |g| g.current_state_id);
+    let riders = if sx(state as u32) == MODULE_STATE_AIR_UPDATES {
         UPDATE_AIRBORNE_RIDERS
     } else {
         CLEAR_RIDER_AIR_FLAGS
@@ -322,7 +347,7 @@ pub fn ssx_audio_system_find_rider(c: &mut Cpu, which: u64) -> R<u64> {
     with_stack(c, 0x50, |c| {
         if call_words(c, IS_REPLAY_PLAYING, &[])? != 0 {
             let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-            let view = c.lw(race.wrapping_add(RACE_REPLAY_VIEW)) as u32;
+            let view = c.read_object::<Ai, _>(race, |a| a.players[0]);
             if view == 0 {
                 return Ok(0);
             }
@@ -332,7 +357,7 @@ pub fn ssx_audio_system_find_rider(c: &mut Cpu, which: u64) -> R<u64> {
             let mut leader = 0;
             let mut best = WORST_RANKING;
             let mut i = 0;
-            while below_race_count(c, i, RACE_PLAYER_COUNT)? {
+            while below_race_count(c, i, true)? {
                 let rider = race_rider(c, i)? as u32;
                 if is_local_player(c, rider) {
                     let ranking = c.lw(rider.wrapping_add(RIDER_RANKING)) as i64;
@@ -346,7 +371,7 @@ pub fn ssx_audio_system_find_rider(c: &mut Cpu, which: u64) -> R<u64> {
             return race_rider(c, leader);
         }
         let mut i = 0;
-        while below_race_count(c, i, RACE_RIDER_COUNT)? {
+        while below_race_count(c, i, false)? {
             let rider = race_rider(c, i)?;
             let found = if which == FIRST_PLAYER {
                 is_local_player(c, rider as u32)
@@ -387,11 +412,11 @@ pub fn ssx_audio_system_is_replay_playing(c: &mut Cpu) -> R<bool> {
             return Ok(false);
         }
         let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
-        if c.lw(module.wrapping_add(MODULE_REPLAY)) == 0 {
+        if c.read_object::<GameModule, _>(module, |g| g.replay) == 0 {
             return Ok(false);
         }
         let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
-        let replay = c.lw(module.wrapping_add(MODULE_REPLAY)) as u32;
+        let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
         let state = c.lw(replay) as i64;
         Ok(state != 0 && state < REPLAY_NOT_PLAYING_FROM)
     })
@@ -408,7 +433,7 @@ pub fn ssx_audio_system_get_game_module(c: &mut Cpu) -> u32 {
 pub fn ssx_audio_system_get_race_man(c: &mut Cpu) -> u32 {
     let app = c.lw(gp(c).wrapping_sub(GP_APP)) as u32;
     let module = c.lw(app.wrapping_add(APP_GAME_MODULE)) as u32;
-    c.lw(module.wrapping_add(MODULE_RACE_MAN)) as u32
+    c.read_object::<GameModule, _>(module, |g| g.ai)
 }
 
 // --- Mix and music. -----------------------------------------------------------------------------
@@ -553,7 +578,7 @@ pub fn ssx_audio_system_update_countdown_beeps(c: &mut Cpu, this: u64) -> R<u64>
         }
 
         let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-        let raced = FpuF32::from_i32(c.lw(race.wrapping_add(RACE_TICKS)) as i32);
+        let raced = FpuF32::from_i32(c.read_object::<Ai, _>(race, |a| a.event_timer_tick));
         let step = FpuF32(c.lw(gp(c).wrapping_sub(GP_RACE_TIME_STEP)) as u32);
         let limit = unsigned_to_float(c.lw(mode.wrapping_add(MODE_TIME_LIMIT)) as u32);
         let raced_seconds = (raced * step).to_i32();

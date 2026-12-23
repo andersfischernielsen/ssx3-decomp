@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -37,6 +38,7 @@ type R<T> = Result<T, Unwound>;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const BE_GET_BE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const UPDATE_BOOST_METER_SOUNDS: u32 = 0x0029_ab40;
 const GET_RACE_MAN: u32 = 0x0028_b1d8;
 const GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const REPLAY_BUSY: u32 = 0x0027_0280;
@@ -76,8 +78,11 @@ const METER_VALUES: u32 = 0x3a8;
 
 /// The race manager's rider pointer slots (`+0x28`), the game module's replay pointer
 /// (`+0x28`) and race state (`+0x214`), the gp-relative race flags word (`gp - 0x6a0`).
+#[cfg(test)]
 const RACE_MAN_RIDERS: u32 = 0x28;
+#[cfg(test)]
 const MODULE_REPLAY: u32 = 0x28;
+#[cfg(test)]
 const MODULE_STATE: u32 = 0x214;
 const GP_RACE_FLAGS: u32 = 0x6a0;
 
@@ -342,14 +347,14 @@ fn boost_meter_step_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         enabled = false;
     } else {
         let module = call_ret(c, GET_GAME_MODULE, &[])? as u32;
-        let replay = rd32(c, module.wrapping_add(MODULE_REPLAY));
+        let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
         let busy = call_ret(c, REPLAY_BUSY, &[sx(replay)])?;
         if busy != 0 {
             enabled = false;
         }
     }
     let module = call_ret(c, GET_GAME_MODULE, &[])? as u32;
-    let state = rd32(c, module.wrapping_add(MODULE_STATE));
+    let state = c.read_object::<GameModule, _>(module, |g| g.current_state_id) as u32;
     if state != 4 {
         enabled = false;
     }
@@ -359,15 +364,26 @@ fn boost_meter_step_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     Ok(())
 }
 
+/// The AI's rider pointer for the slot at `slot_offset` (`4 * slot`); a slot past the AI's six
+/// riders halts.
+fn race_rider(c: &mut Cpu, race: u32, slot_offset: u32) -> R<u32> {
+    let index = (slot_offset / 4) as usize;
+    if slot_offset % 4 != 0 || index >= 6 {
+        c.fatal(
+            UPDATE_BOOST_METER_SOUNDS,
+            "SSXAudioSystem_UpdateBoostMeterSounds: rider slot past the AI's six riders",
+        );
+        return Err(Unwound);
+    }
+    Ok(c.read_object::<Ai, _>(race, |a| a.riders[index]))
+}
+
 /// One rider slot (`slot_offset = 4 * slot`): skip non-human or non-local riders; otherwise
 /// update the slot's boost level (ticking the timer when it rose above zero), store it, update
 /// the half-step floor and trigger the step sound on the transition.
 fn boost_meter_rider(c: &mut Cpu, this: u32, slot_offset: u32, pitch_base: u32) -> R<()> {
     let race = call_ret(c, GET_RACE_MAN, &[])? as u32;
-    let rider = rd32(
-        c,
-        race.wrapping_add(slot_offset).wrapping_add(RACE_MAN_RIDERS),
-    );
+    let rider = race_rider(c, race, slot_offset)?;
     let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
     let local = if human == 0 {
         0
@@ -378,10 +394,7 @@ fn boost_meter_rider(c: &mut Cpu, this: u32, slot_offset: u32, pitch_base: u32) 
         return Ok(());
     }
     let race = call_ret(c, GET_RACE_MAN, &[])? as u32;
-    let rider = rd32(
-        c,
-        race.wrapping_add(slot_offset).wrapping_add(RACE_MAN_RIDERS),
-    );
+    let rider = race_rider(c, race, slot_offset)?;
 
     // The boost meter: level = floor(cur / max * 10).
     let owner = rd32(c, rider.wrapping_add(RIDER_OWNER));

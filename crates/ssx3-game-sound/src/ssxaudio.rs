@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -335,24 +336,23 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
     }
     let module = call_v0(c, GET_GAME_MODULE, &[this])? as u32;
     let player = rd32(c, emitter.wrapping_add(0x84));
-    let players = rd32(c, module.wrapping_add(0x84));
+    let players = c.read_object::<GameModule, _>(module, |g| g.view_man);
     let pos_ptr = rd32(c, emitter.wrapping_add(0x68));
     let slot = players.wrapping_add(player.wrapping_shl(2));
     let z = Addr(pos_ptr.wrapping_add(8)).read_fpu(c);
     let x = Addr(pos_ptr).read_fpu(c);
     let y = Addr(pos_ptr.wrapping_add(4)).read_fpu(c);
     let listener = rd32(c, slot.wrapping_add(4));
-    let matrix = listener.wrapping_add(0x40);
-    let m0 = Addr(matrix).read_vec4(c);
-    let m1 = Addr(matrix.wrapping_add(0x10)).read_vec4(c);
-    let m2 = Addr(matrix.wrapping_add(0x20)).read_vec4(c);
-    let m3 = Addr(matrix.wrapping_add(0x30)).read_vec4(c);
-    let rows = [
-        [m0.x, m0.y, m0.z, m0.w],
-        [m1.x, m1.y, m1.z, m1.w],
-        [m2.x, m2.y, m2.z, m2.w],
-        [m3.x, m3.y, m3.z, m3.w],
-    ];
+    let m = c.read_object::<GameCamera, _>(listener, |g| g.view_matrix);
+    let row = |i: usize| {
+        [
+            VuF32(m[i * 4]),
+            VuF32(m[i * 4 + 1]),
+            VuF32(m[i * 4 + 2]),
+            VuF32(m[i * 4 + 3]),
+        ]
+    };
+    let rows = [row(0), row(1), row(2), row(3)];
     let vec = [VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32::ONE];
     let mut p = [VuF32::ZERO; 4];
     for (i, lane) in p.iter_mut().enumerate() {
@@ -505,8 +505,8 @@ pub fn ssx_audio_system_enter_game_init(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, WORLD_TRIGGER_RESET_PLAYED, [played])?;
     gcall(c, RESTART_ALL_BOARD_LOOPS, [this])?;
     let module = call_v0(c, GET_GAME_MODULE, &[this])? as u32;
-    let table = rd32(c, module.wrapping_add(0xc));
-    let value = rd32(c, table.wrapping_add(8));
+    let table = c.read_object::<GameModule, _>(module, |g| g.ai);
+    let value = c.read_object::<Ai, _>(table, |a| a.tick);
     c.sw(this.wrapping_add(0x582c), value as u64);
     let instance = call_v0(c, BE_LIBRARY_GET_INSTANCE, NO_ARGS)? as u32;
     gcall(c, BE_LIBRARY_GET_INTERFACE, [instance, 0])?;

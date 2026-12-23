@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,12 +147,10 @@ fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
 
 // --- SSXAudioSystem_LoadGruntBank. -------------------------------------------------------------
 
-const GET_SND_LIBRARY: u32 = 0x0028_b1d8;
+const GET_RACE_MAN: u32 = 0x0028_b1d8;
 const GET_GRUNT_VOICE: u32 = 0x0029_f378;
 const SND_BANK_LOAD_BANK: u32 = 0x0028_bc58;
 
-/// The library object field passed on to `GetGruntVoice` (`+0x28`).
-const LIB_GRUNT_ARG: u32 = 0x28;
 /// The common path prefix (`.rodata` 0x482e88) of every grunt bank.
 const GRUNT_DIR: &[u8] = b"data/audio/";
 /// The bank slots `SndBankMan_LoadBank` is asked for: the voice's grunt bank and the AI bank.
@@ -202,8 +201,8 @@ fn load_grunt_slot(c: &mut Cpu, sys: u32, slot: u32, file: &[u8]) -> R<()> {
 /// grunt bank into slot 0xf. `GetSndLibrary` (0x28b1d8) is called with the caller's `a0` still
 /// in place, as the old body leaves it.
 pub fn ssx_audio_system_load_grunt_bank(c: &mut Cpu, sys: u32) -> R<()> {
-    let lib = gcall(c, GET_SND_LIBRARY, [sys])?;
-    let arg1 = rd32(c, lib.wrapping_add(LIB_GRUNT_ARG));
+    let race = gcall(c, GET_RACE_MAN, [sys])? as u32;
+    let arg1 = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     let _ = gcall(c, GET_GRUNT_VOICE, [sys, arg1])?;
     let voice = c.g[V0][0];
     load_grunt_slot(c, sys, GRUNT_SLOT, grunt_bank_file(voice))?;

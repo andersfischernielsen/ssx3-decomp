@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -36,9 +37,11 @@ const AUDIO_APP_GP: i32 = -0x848;
 /// app's `+0x10` the listener/view count, the app's `+0x84` the player-camera array (padded by
 /// one word, entries at `+4`).
 const WORLD_AUDIO: u32 = 0x84;
+#[cfg(test)]
 const APP_WORLD: u32 = 0x84;
 const APP_BE: u32 = 0x78;
 const APP_VIEW_COUNT: u32 = 0x10;
+#[cfg(test)]
 const APP_VIEWS: u32 = 0x84;
 const VIEW_PAD: u32 = 0x4;
 
@@ -198,7 +201,7 @@ pub fn ssx_audio_system_get_be_library(c: &mut Cpu) -> u32 {
 pub fn ssx_audio_system_get_view_count(c: &mut Cpu) -> u32 {
     let world = rd32(c, gp(c, AUDIO_APP_GP));
     let audio = rd32(c, world.wrapping_add(WORLD_AUDIO));
-    let app = rd32(c, audio.wrapping_add(APP_WORLD));
+    let app = c.read_object::<GameModule, _>(audio, |g| g.view_man);
     rd32(c, app.wrapping_add(APP_VIEW_COUNT))
 }
 
@@ -207,7 +210,7 @@ pub fn ssx_audio_system_get_view_count(c: &mut Cpu) -> u32 {
 pub fn ssx_audio_system_get_view(c: &mut Cpu, i: u32) -> u32 {
     let world = rd32(c, gp(c, AUDIO_APP_GP));
     let audio = rd32(c, world.wrapping_add(WORLD_AUDIO));
-    let views = rd32(c, audio.wrapping_add(APP_VIEWS));
+    let views = c.read_object::<GameModule, _>(audio, |g| g.view_man);
     let at = views.wrapping_add(i.wrapping_shl(2));
     rd32(c, at.wrapping_add(VIEW_PAD))
 }

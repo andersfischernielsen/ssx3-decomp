@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -692,19 +693,23 @@ pub fn ssx_audio_system_restart_all_board_loops(c: &mut Cpu, this: u32) -> R<()>
     gcall(c, STOP_BOARD_LOOPS, [this])?;
     let mut index: u32 = 0;
     loop {
-        let race = gcall(c, SSX_AUDIO_SYSTEM_GET_RACE_MAN, NO_ARGS)?;
-        let count = c.lw(race.wrapping_add(0x78));
+        let race = gcall(c, SSX_AUDIO_SYSTEM_GET_RACE_MAN, NO_ARGS)? as u32;
+        let count = c.read_object::<Ai, _>(race, |a| a.riders_allocated);
         if !((sx(index) as i64) < count as i64) {
             break;
         }
         if event_due(c) {
             deliver_event_here(c, 0x0029_2a00);
         }
-        let race = gcall(c, SSX_AUDIO_SYSTEM_GET_RACE_MAN, NO_ARGS)?;
-        let rider = rd32(
-            c,
-            race.wrapping_add(0x28).wrapping_add(index.wrapping_shl(2)),
-        );
+        let race = gcall(c, SSX_AUDIO_SYSTEM_GET_RACE_MAN, NO_ARGS)? as u32;
+        if index >= 6 {
+            c.fatal(
+                0x0029_2a00,
+                "SSXAudioSystem_RestartAllBoardLoops: rider index past the AI's six riders",
+            );
+            return Err(Unwound);
+        }
+        let rider = c.read_object::<Ai, _>(race, |a| a.riders[index as usize]);
         index = index.wrapping_add(1);
         gcall(c, SSX_AUDIO_SYSTEM_START_RIDER_BOARD_LOOPS, [this, rider])?;
     }

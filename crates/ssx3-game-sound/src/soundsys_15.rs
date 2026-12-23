@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,6 +75,7 @@ const GRR_OBJECT: u32 = 0x6c0;
 const GRR_V07: u32 = 0x38;
 
 /// The AI object whose `+0x78` word is the rider-count / track mode (2 means no rivalry).
+#[cfg(test)]
 const AI_TRACK_MODE: u32 = 0x78;
 
 /// `CrowdAudio`: the instance array pointer at `+0x18`, instances of 0x190 bytes.
@@ -295,7 +297,7 @@ pub fn ssx_audio_system_get_rider_rivalry(
     rider_b: u32,
 ) -> R<u32> {
     let ai = gcall(c, AUDIO_GET_AI, [this, rider_a, rider_b])?;
-    let track_mode = rd32(c, ai.wrapping_add(AI_TRACK_MODE)) as i64;
+    let track_mode = c.read_object::<Ai, _>(ai as u32, |a| a.riders_allocated) as u32 as i64;
     if track_mode == 2 {
         return Ok(2);
     }

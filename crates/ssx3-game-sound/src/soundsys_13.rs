@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -115,7 +116,9 @@ const RIDER_HEADING: u32 = 0x4cc;
 /// `SSXAudioSystem`: the last-say time (`+0x582c`) and the world clock object field it is
 /// compared with (`clock + 0xc` -> `+8`).
 const AUDIO_LAST_SAY: u32 = 0x582c;
+#[cfg(test)]
 const CLOCK_TIME_PTR: u32 = 0xc;
+#[cfg(test)]
 const CLOCK_TIME: u32 = 0x8;
 /// `RiderSay207D`: the minimum gap (in clock ticks) since the last say.
 const SAY_MIN_GAP: i32 = 600;
@@ -219,7 +222,8 @@ pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R
     with_stack(c, 0x30, |c, base| -> R<u32> {
         let _ = gcall(c, GET_VIEW_POS, [this, 0])?;
         let p0 = c.g[V0][0] as u32;
-        c.lqc2(3, p0);
+        let eye = c.read_object::<GameCamera, _>(p0.wrapping_sub(0x20), |g| g.eye);
+        c.vu0().set_vf(3, eye);
         c.lqc2(4, pos);
         c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
         c.sqc2(5, base.wrapping_add(0x10));
@@ -227,7 +231,8 @@ pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R
         c.sq(2, base);
         let _ = gcall(c, GET_VIEW_POS, [this, 1])?;
         let p1 = c.g[V0][0] as u32;
-        c.lqc2(3, p1);
+        let eye = c.read_object::<GameCamera, _>(p1.wrapping_sub(0x20), |g| g.eye);
+        c.vu0().set_vf(3, eye);
         c.lqc2(4, pos);
         c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
         c.sqc2(5, base.wrapping_add(0x20));
@@ -595,9 +600,9 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     }
     let _ = gcall(c, GET_RACE_CLOCK_OWNER, [b])?;
     let clock = c.g[V0][0] as u32;
-    let time_ptr = rd32(c, clock.wrapping_add(CLOCK_TIME_PTR));
+    let time_ptr = c.read_object::<GameModule, _>(clock, |g| g.ai);
     let last = rd32(c, sys.wrapping_add(AUDIO_LAST_SAY));
-    let now = rd32(c, time_ptr.wrapping_add(CLOCK_TIME));
+    let now = c.read_object::<Ai, _>(time_ptr, |a| a.tick) as u32;
     if (now.wrapping_sub(last) as i32) < SAY_MIN_GAP {
         return Ok(());
     }

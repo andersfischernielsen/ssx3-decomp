@@ -37,11 +37,12 @@ use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::worldtriggermanager::trigger_to_patch_value;
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
+use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -116,6 +117,7 @@ const INSTANCE_AUDIO_LINK: u32 = 0x8c;
 const INSTANCE_TRANSFORM: u32 = 0x40;
 
 /// `cWorldSound` cGame field holding the Nash root.
+#[cfg(test)]
 const GAME_NASH: u32 = 0x20;
 
 /// Tag strings passed to the memory allocators.
@@ -489,13 +491,9 @@ pub fn c_world_sound_insert_emitter(c: &mut Cpu, this: u64, entry: u64) -> R<()>
     }
     let bounds = region_bounds_value(c, entry32);
     let game = call_words64(c, AUDIO_GET_GAME, [0; 8])?;
-    let nash = c.lw((game as u32).wrapping_add(GAME_NASH));
+    let nash = sx(c.read_object::<GameModule, _>(game as u32, |g| g.nash)) as u64;
     wr32(c, entry32.wrapping_add(0x8), 5);
-    let key = spatial_key_from_aabb_value(
-        c,
-        bounds.lo.map(|v| v.0),
-        bounds.hi.map(|v| v.0),
-    )?;
+    let key = spatial_key_from_aabb_value(c, bounds.lo.map(|v| v.0), bounds.hi.map(|v| v.0))?;
     let nash_low = nash as u32;
     let mut v1 = sx(nash_low.wrapping_add(0x50)) as u64;
     if key.x >= 0 {
@@ -1639,10 +1637,8 @@ mod tests {
                 random_words(c, &mut r, IE_NASH, 0x40);
                 let case = seed % 12;
                 let entry = if case == 0 { 0u64 } else { IE_ENTRY as u64 };
-                c.bus.write32(
-                    IE_ENTRY + IA_INSTANCE,
-                    if case == 1 { 0 } else { IE_OBJ },
-                );
+                c.bus
+                    .write32(IE_ENTRY + IA_INSTANCE, if case == 1 { 0 } else { IE_OBJ });
                 c.bus.write32(IE_ENTRY + IA_AUDIO_DATA, IE_AUDIO);
                 // The instance's world translation.
                 for i in 0..3u32 {

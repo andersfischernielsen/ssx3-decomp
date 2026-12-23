@@ -22,6 +22,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,6 +71,7 @@ const RIDER_HUMAN: u32 = 0x874;
 const RIDER_LOCAL: u32 = 0x87c;
 
 /// The race-manager AI rider 0 pointer (`((cAI*)cAudioInterface_getAI())->Riders[0]`).
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDERS_0: u32 = 0x28;
 
 /// `cBankManager` / `cBankMonitor`: the monitor/queue base inside the manager (`+0x1d8`), the
@@ -312,12 +314,12 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
 
     let _ = gcall(c, C_AUDIO_INTERFACE_GET_AI, [])?;
     let ai = c.g[V0][0] as u32;
-    let rider = rd32(c, ai.wrapping_add(AI_RIDERS_0));
+    let rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
     let _ = gcall(c, SSX_AUDIO_WIPEOUT_SLIDE_END, [sys, rider])?;
 
     let _ = gcall(c, C_AUDIO_INTERFACE_GET_AI, [])?;
     let ai = c.g[V0][0] as u32;
-    let rider = rd32(c, ai.wrapping_add(AI_RIDERS_0));
+    let rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
     let _ = gcall(c, SSX_AUDIO_WIPEOUT_TUMBLE_END, [sys, rider])?;
 
     let _ = gcall(c, SSX_AUDIO_END_UBER_SPIN, [sys, 0])?;

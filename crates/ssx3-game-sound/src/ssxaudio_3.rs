@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameCamera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -424,14 +425,9 @@ fn a_ssx_audio_system_get_rider_listener_index(c: &mut Cpu) {
 /// `vf6.x = vf0 + vf0.w = 1.0`): `((x² + y²) + z²) + w²`. Returns the x-lane bits of the
 /// squared distance and the z difference.
 fn view_delta(c: &mut Cpu, view: u32, pos: u32) -> (VuF32, VuF32) {
-    let vq = c.bus.read128(view);
+    // `view` is `GetViewPos` = the camera's eye (`GameCamera + 0x20`).
+    let v = c.read_object::<GameCamera, _>(view.wrapping_sub(0x20), |g| g.eye);
     let pq = c.bus.read128(pos);
-    let v = [
-        vq as u32,
-        (vq >> 32) as u32,
-        (vq >> 64) as u32,
-        (vq >> 96) as u32,
-    ];
     let p = [
         pq as u32,
         (pq >> 32) as u32,
