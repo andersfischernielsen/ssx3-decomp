@@ -15,7 +15,9 @@
 //! charges no cycles so the boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::arg64;
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
+use crate::tagsunk_2::call_through;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -31,6 +33,9 @@ const CARD_PHASE: u32 = 0x04;
 /// Answers of the card sync-result translators.
 const SYNC_WRONG_PHASE: u64 = 0x12;
 const SYNC_BAD_RESULT: u64 = 0x10;
+
+/// `Crc32_Final`, the third method of the CRC-32 interface.
+pub(crate) const CRC32_FINAL: u32 = 0x003f_b558;
 
 /// CRC state (`0x0045_1518`): table pointer (`+0`), digest descriptor size (`+4`) and address
 /// (`+8`), running CRC (`+0xc`).
@@ -176,25 +181,50 @@ pub fn crc32_update_buffer(c: &mut Cpu, buf: u64, n: u64) -> u64 {
 }
 
 /// `int Crc32_Final(u32** out)` (0x003f_b558): return 6 without a table, 2 for a null out;
-/// otherwise complete the state's digest descriptor (`+4` = 4, `+8` = the global), store the
-/// inverted CRC into `gp + 0x2a2c` and write `*out = &state[+4]`; returns 0. The store order is
-/// the old order (out may alias the state or the global).
+/// otherwise store the descriptor's address from [`crc32_descriptor`] and return 0.
 pub fn crc32_final_out(c: &mut Cpu, out: u64) -> u64 {
-    let table = c.lw(CRC_STATE);
-    if table == 0 {
-        return CRC_ERR_NO_TABLE;
-    }
-    if out == 0 {
+    if out == 0 && c.lw(CRC_STATE) != 0 {
         return CRC_ERR_NULL;
+    }
+    match crc32_descriptor(c) {
+        Ok(at) => {
+            c.sw(out as u32, at as u64);
+            CRC_OK
+        }
+        Err(error) => error,
+    }
+}
+
+/// Complete the state's digest descriptor (`+4` = 4, `+8` = the global) and store the inverted CRC
+/// into `gp + 0x2a2c`, in the old order. Returns the descriptor's address, or the error.
+fn crc32_descriptor(c: &mut Cpu) -> Result<u32, u64> {
+    if c.lw(CRC_STATE) == 0 {
+        return Err(CRC_ERR_NO_TABLE);
     }
     let crc = c.lw(CRC_STATE.wrapping_add(CRC_STATE_CRC)) as u32;
     let global = gp_slot(c, CRC_GLOBAL_GP);
     c.sw(CRC_STATE.wrapping_add(CRC_STATE_PTR), global as u64);
     c.sw(CRC_STATE.wrapping_add(CRC_STATE_SIZE), CRC_DIGEST_SIZE);
     c.sw(global, (!crc) as u64);
-    let digest_ptr = CRC_STATE.wrapping_add(CRC_STATE_SIZE);
-    c.sw(out as u32, digest_ptr as u64);
-    CRC_OK
+    Ok(CRC_STATE.wrapping_add(CRC_STATE_SIZE))
+}
+
+/// End a checksum through its interface's third method, `finish`: the address of the digest
+/// descriptor `{ size, address }`, or the error. The game's only interface has [`crc32_final_out`]
+/// there; any other method gets the word at `slot` to store the address in.
+pub(crate) fn finish_checksum(
+    c: &mut Cpu,
+    finish: u64,
+    slot: u32,
+) -> Result<Result<u32, u64>, Unwound> {
+    if finish as u32 == CRC32_FINAL {
+        return Ok(crc32_descriptor(c));
+    }
+    let error = call_through(c, finish, [sx(slot)])?;
+    if error != 0 {
+        return Ok(Err(error));
+    }
+    Ok(Ok(c.lw(slot) as u32))
 }
 
 /// `int Crc32_GetDigestSize(u32* out)` (0x003f_b5b0): return 6 without a table, 2 for a null

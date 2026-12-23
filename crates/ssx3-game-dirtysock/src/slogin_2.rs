@@ -7,14 +7,6 @@
 //! the named offsets below. Calls to every other function stay `call_lanes`/`call_ptr` by address
 //! (same-unit and same-file functions included) so the call logs match the generated twins'.
 //!
-//! Held under Rule 4 (the old register-level body stays in `ssx3-game`):
-//! - `SLogin_VerifyIconChecksum` (0x003f7de0): its old `0x50` frame has the checksum interface's
-//!   third method (`Crc32_Final`, 0x003fb558) write its out-pointer into the private stack word
-//!   at `sp+0`, which legacy `Crc32_Final` fills through `a0 = sp`; the typed body would read that
-//!   word back (`lw a1, 0(sp)`), dereference `a1+4` and compare the digest. Frontier: the
-//!   4-byte out-record at `frame_sp+0` (the `a0` argument of the third checksum method and the
-//!   `lw` read back after it). `SLogin_Create` still calls it by address.
-//!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers,
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due), and stale argument lanes for callees that ignore them. Kernel
@@ -23,6 +15,8 @@
 use crate::abi::{arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::slogin_10::finish_checksum;
+use crate::tagsunk_2::{call_through, call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -48,10 +42,14 @@ const SLOGIN_CLEAR_ACTIVE: u32 = 0x003f_6c60;
 const SLOGIN_START_OP: u32 = 0x003f_6e98;
 const SLOGIN_VERIFY_ICON_CHECKSUM: u32 = 0x003f_7de0;
 const SLOGIN_SETUP_ICON_SYS: u32 = 0x003f_8258;
+const CRC32_GET_INTERFACE: u32 = 0x003f_b5e8;
 const SLOGIN_FINISH_OP: u32 = 0x003f_7a30;
 const SLOGIN_STORE_GET_BLOCK_SIZE: u32 = 0x003f_cf98;
 
 // --- Guest data tables and callback addresses. -----------------------------------------------
+
+/// The size of the save icon.
+pub(crate) const ICON_BYTES: u64 = 0x296e;
 
 const DATA_PAGE: u32 = 0x0049_0000;
 const STEP_DONE_TABLE: u32 = DATA_PAGE + 0x70c0;
@@ -523,6 +521,36 @@ pub fn slogin_shutdown(c: &mut Cpu) -> R<()> {
     Ok(())
 }
 
+/// `int SLogin_VerifyIconChecksum(const void* icon)` (0x003f7de0): whether the save icon is the
+/// game's own: 0, 0x15 for another one, 0x18 when the checksum fails.
+pub fn slogin_verify_icon_checksum(c: &mut Cpu, icon: u64) -> R<u64> {
+    const FRAME: u32 = 0x50;
+    const RESET: u32 = 0xc;
+    const UPDATE: u32 = 0x10;
+    const FINISH: u32 = 0x14;
+    const ICON_CHECKSUM: u32 = 0x0836_c71d;
+    const WRONG_ICON: u64 = 0x15;
+    const CHECKSUM_FAILED: u64 = 0x18;
+    request_frame(c, FRAME, |c, sp| {
+        let iface = call_wide(c, CRC32_GET_INTERFACE, [])? as u32;
+        let reset = c.lw(iface.wrapping_add(RESET));
+        if call_through(c, reset, [])? != 0 {
+            return Ok(CHECKSUM_FAILED);
+        }
+        let update = c.lw(iface.wrapping_add(UPDATE));
+        if call_through(c, update, [icon, ICON_BYTES])? != 0 {
+            return Ok(CHECKSUM_FAILED);
+        }
+        let finish = c.lw(iface.wrapping_add(FINISH));
+        let Ok(digest) = finish_checksum(c, finish, sp)? else {
+            return Ok(CHECKSUM_FAILED);
+        };
+        let checksum = rd32(c, digest.wrapping_add(4));
+        let same = rd32(c, checksum) == ICON_CHECKSUM;
+        Ok(if same { 0 } else { WRONG_ICON })
+    })
+}
+
 /// `int SLogin_Create(const void* icon, const char* account_and_password)` (0x3f7f48): copy the
 /// fixed 17-byte account/password fields when either pointer is given, validate and set up the
 /// icon, then start creating the account record; returns the first error.
@@ -819,6 +847,12 @@ fn a_slogin_get_record_alloc_size(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_slogin_verify_icon_checksum(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = slogin_verify_icon_checksum(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -864,6 +898,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x003f_7d98,
         a_slogin_clear_step_funcs,
         "SLogin_ClearStepFuncs",
+    ),
+    (
+        0x003f_7de0,
+        a_slogin_verify_icon_checksum,
+        "SLogin_VerifyIconChecksum",
     ),
     (0x003f_7e90, a_slogin_str_copy_n, "SLogin_StrCopyN"),
     (0x003f_7ee0, a_slogin_init, "SLogin_Init"),
@@ -1869,5 +1908,81 @@ mod tests {
                 };
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod icon_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::login_fakes::*;
+    use crate::slogin_10::CRC32_FINAL;
+    use crate::ssx3_ee::s14;
+
+    const DIGEST: u32 = SPARE;
+    const CHECKSUM_AT: u32 = SPARE + 0x10;
+    const GAME_CHECKSUM: u32 = 0x0836_c71d;
+    /// The running checksum: its table and its value before the last inversion.
+    const RUNNING: u32 = 0x0045_1518;
+
+    fn verify_icon(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        s.always(CRC32_GET_INTERFACE, pointer(r, CHECKSUM));
+        let failures = [0, 5, 0x1_0000_0000];
+        let shape = seed as usize % 9;
+        for (n, call) in (0..).zip([CHECKSUM_RESET, CHECKSUM_UPDATE, CHECKSUM_FINAL]) {
+            s.always(
+                call,
+                if shape / 2 == n {
+                    failures[shape % 2 + 1]
+                } else {
+                    0
+                },
+            );
+        }
+        let checksum = [GAME_CHECKSUM, GAME_CHECKSUM ^ 1, GAME_CHECKSUM ^ 1 << 31];
+        let checksum = checksum[seed as usize / 9 % 3];
+        c.bus.write32(DIGEST + 4, CHECKSUM_AT);
+        c.bus.write32(CHECKSUM_AT, checksum);
+        s.effect(CHECKSUM_FINAL, |c, _| {
+            let at = c.g[A0][0] as u32;
+            c.bus.write32(at, DIGEST);
+        });
+        if seed >= 27 {
+            // The game's own checksum, with and without its table.
+            c.bus.write32(CHECKSUM + 0x14, CRC32_FINAL);
+            c.bus.write32(RUNNING, u32::from(seed % 2 == 0));
+            c.bus.write32(RUNNING + 0xc, !checksum);
+        }
+        args(c, &[rand64(r)]);
+    }
+
+    #[test]
+    fn slogin_verify_icon_checksum_boundary() {
+        const GET: u32 = CRC32_GET_INTERFACE;
+        check(Row {
+            entry: 0x003f_7de0,
+            old: s14::f_003f7de0__generated,
+            table: TYPED,
+            seeds: 54,
+            fixture: verify_icon,
+            exits: &[
+                (&[GET, CHECKSUM_RESET], Some(0x18)),
+                (&[GET, CHECKSUM_RESET, CHECKSUM_UPDATE], Some(0x18)),
+                (&[GET, CHECKSUM_RESET, CHECKSUM_UPDATE], Some(0x15)),
+                (&[GET, CHECKSUM_RESET, CHECKSUM_UPDATE], Some(0)),
+                (
+                    &[GET, CHECKSUM_RESET, CHECKSUM_UPDATE, CHECKSUM_FINAL],
+                    Some(0x18),
+                ),
+                (
+                    &[GET, CHECKSUM_RESET, CHECKSUM_UPDATE, CHECKSUM_FINAL],
+                    Some(0x15),
+                ),
+                (
+                    &[GET, CHECKSUM_RESET, CHECKSUM_UPDATE, CHECKSUM_FINAL],
+                    Some(0),
+                ),
+            ],
+        });
     }
 }

@@ -22,16 +22,11 @@
 //! function start; the typed poll re-reads `a0`/`a1` for the prologue arguments), and stale
 //! argument registers for callees that ignore them. Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4: `cSharedLoginMan_Update` (0x00265a68). Its old `0x30`-byte
-//! frame holds a 4-byte status word at `sp+0`, zeroed before the legacy `SLogin_Poll`
-//! (0x003f80e0) call; the callee writes the status word through that pointer and the caller
-//! reads it back (`lw v1, 0(sp)`) after the call to compare against 2 and choose state+1 vs an
-//! early exit. Typed body and boundary test are kept here for the record; the old body stays
-//! installed.
 
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -79,9 +74,6 @@ const MC_POLL_TABLE: u32 = 0x0048_0fa0;
 const MC_UPDATE_TABLE: u32 = 0x0048_0f40;
 const MC_POLL_ENTRY: u32 = 0x0026_6358;
 const MC_POLL_END: u32 = 0x0026_654c;
-const MC_UPDATE_ENTRY: u32 = 0x0026_5a68;
-const MC_UPDATE_END: u32 = 0x0026_5cac;
-const MC_UPDATE_TABLE_VALUE: u32 = 0x0048_0f40;
 
 const CARD_DEVICE_WORD: u32 = 0xc;
 const CARD_DIR_COUNT: u32 = 0x54;
@@ -483,102 +475,87 @@ pub fn c_setup_man_send_quit(c: &mut Cpu, this_full: u64, id_full: u64) -> R<u64
     })
 }
 
-// --- cSharedLoginMan_Update (0x00265a68), held out of TYPED under Rule 4. ---------------------
+// --- cSharedLoginMan_Update (0x00265a68). ------------------------------------------------
 
-/// `void cSharedLoginMan_Update(cSharedLoginMan* self)` (0x00265a68): advance the shared-login
-/// state machine: call the card object's vtable slot 0x18, then for states below 0x17 dispatch
-/// through the table at 0x480f40: the Do* stages run when the card is not busy (slot 0x58), the
-/// poll stage stores `SLogin_Poll`'s result at `+4` and steps the state, and the last stages
-/// pick the next state from the card's answer and `gp+0x850`. Returns the old body's final `v0`.
-///
-/// Held out of `TYPED` under Rule 4: the legacy `SLogin_Poll` writes the 4-byte status record in
-/// the private frame at `sp+0` and the typed body reads it back to decide state+1 vs exit.
+/// `cSharedLoginMan::Update(this)` (0x00265a68): update the card and take the next step of the
+/// login's state.
 pub fn c_shared_login_man_update(c: &mut Cpu, this_full: u64) -> R<u64> {
-    let this = this_full as u32;
-    let card = c.lw(gp(c, GP_MEMCARD));
-    card_vcall(c, card, CARD_VT_UPDATE, card, None)?;
-    let state = c.lw(this.wrapping_add(SETUP_STATE));
-    if !(state < 0x17) {
-        return Ok(0);
-    }
-    let table_addr = MC_UPDATE_TABLE.wrapping_add((state as u32).wrapping_shl(2));
-    let table_word = c.lw(table_addr);
-    let t = table_word as u32;
-    c.g[V0][0] = sx(MC_UPDATE_TABLE_VALUE);
-    c.g[V1][0] = sx(table_addr);
-    c.g[A0][0] = table_word;
-    let do_arm = |c: &mut Cpu, stage: u32| -> R<u64> {
-        let busy_card = c.lw(gp(c, GP_MEMCARD));
-        let busy = card_vcall(c, busy_card, CARD_VT_IS_BUSY, busy_card, None)?;
+    const FRAME: u32 = 0x30;
+    const STATE_COUNT: u64 = 0x17;
+    const STATE_FORMATTED: u64 = 0x14;
+    const STATE_RETRY: u64 = 0x15;
+    const STATE_GIVE_UP: u64 = 0x16;
+    const POLL_DONE: u64 = 2;
+    let state_at = (this_full as u32).wrapping_add(SETUP_STATE);
+    let error_at = (this_full as u32).wrapping_add(4);
+    request_frame(c, FRAME, |c, sp| {
+        card_method(c, CARD_VT_UPDATE)?;
+        let state = c.lw(state_at);
+        if state >= STATE_COUNT {
+            return Ok(0);
+        }
+        let polls = matches!(state, 0x3 | 0x7 | 0xb | 0xf);
+        if !polls
+            && !matches!(
+                state,
+                0x2 | 0x4 | 0x6 | 0x8 | 0xa | 0xc | 0xe | 0x10 | 0x12..=0x15
+            )
+        {
+            // The original leaves the address of its jump table.
+            return Ok(MC_UPDATE_TABLE as u64);
+        }
+        if polls {
+            c.sw(sp, 0);
+            let error = call_wide(c, SLOGIN_POLL, [sx(sp)])?;
+            c.sw(error_at, error);
+            if error == 0 && c.lw(sp) != POLL_DONE {
+                return Ok(POLL_DONE);
+            }
+            let next = c.lw(state_at) as u32;
+            let next = sx(next.wrapping_add(if error != 0 { 2 } else { 1 }));
+            c.sw(state_at, next);
+            return Ok(next);
+        }
+        let busy = card_method(c, CARD_VT_IS_BUSY)?;
         if busy != 0 {
             return Ok(busy);
         }
-        call_full(c, stage, &[this_full])
+        let next = match state {
+            0x2 => return call_wide(c, SHARED_LOGIN_MAN_DO_LOAD, [this_full]),
+            0x6 => return call_wide(c, SHARED_LOGIN_MAN_DO_UPDATE, [this_full]),
+            0xa => return call_wide(c, SHARED_LOGIN_MAN_DO_CREATE, [this_full]),
+            0xe => return call_wide(c, SHARED_LOGIN_MAN_DO_DELETE, [this_full]),
+            0x12 => return call_wide(c, SHARED_LOGIN_MAN_DO_FINISH, [this_full]),
+            0x13 => {
+                card_method(c, CARD_VT_FORMAT)?;
+                STATE_FORMATTED
+            }
+            0x14 if c.lw(gp(c, GP_SAVED_RESULT)) != 0 => STATE_GIVE_UP,
+            0x14 => STATE_RETRY,
+            _ => {
+                return card_method(c, CARD_VT_CHECK_DEVICE);
+            }
+        };
+        c.sw(state_at, next);
+        Ok(next)
+    })
+}
+
+/// Call this method of the card object with a zero argument, which only the device check reads.
+fn card_method(c: &mut Cpu, method: u32) -> R<u64> {
+    let card = c.lw(gp(c, GP_MEMCARD)) as u32;
+    let table = c.lw(card);
+    let slot = (table as u32).wrapping_add(method);
+    let this = card.wrapping_add(c.lh(slot) as u32);
+    let target = c.lw(slot.wrapping_add(4));
+    // What a method without a result leaves in `v0`.
+    let left = if method == CARD_VT_IS_BUSY {
+        target
+    } else {
+        table
     };
-    match t {
-        0x0026_5abc => do_arm(c, SHARED_LOGIN_MAN_DO_LOAD),
-        0x0026_5aec => do_arm(c, SHARED_LOGIN_MAN_DO_UPDATE),
-        0x0026_5b1c => do_arm(c, SHARED_LOGIN_MAN_DO_CREATE),
-        0x0026_5b4c => do_arm(c, SHARED_LOGIN_MAN_DO_DELETE),
-        0x0026_5b7c => do_arm(c, SHARED_LOGIN_MAN_DO_FINISH),
-        0x0026_5bac => {
-            let (poll_ret, status) = with_stack(c, 0x30, |c, frame| -> R<(u64, u64)> {
-                c.sw(frame, 0);
-                let ret = call_full(c, SLOGIN_POLL, &[sx(frame)])?;
-                let status = if ret == 0 { c.lw(frame) } else { 0 };
-                Ok((ret, status))
-            })?;
-            let nz = poll_ret != 0;
-            c.sw(this.wrapping_add(4), poll_ret);
-            if nz {
-                let v0 = sx((c.lw(this.wrapping_add(SETUP_STATE)) as u32).wrapping_add(2));
-                c.sw((this as u32).wrapping_add(SETUP_STATE), v0 as u64);
-                Ok(v0)
-            } else if status != 2 {
-                Ok(2)
-            } else {
-                let v0 = sx((c.lw(this.wrapping_add(SETUP_STATE)) as u32).wrapping_add(1));
-                c.sw((this as u32).wrapping_add(SETUP_STATE), v0 as u64);
-                Ok(v0)
-            }
-        }
-        0x0026_5be4 => {
-            let busy_card = c.lw(gp(c, GP_MEMCARD));
-            let busy = card_vcall(c, busy_card, CARD_VT_IS_BUSY, busy_card, None)?;
-            if busy != 0 {
-                return Ok(busy);
-            }
-            let card = c.lw(gp(c, GP_MEMCARD));
-            card_vcall(c, card, CARD_VT_CHECK_DEVICE, 0, Some(card))
-        }
-        0x0026_5c28 => {
-            let busy_card = c.lw(gp(c, GP_MEMCARD));
-            let busy = card_vcall(c, busy_card, CARD_VT_IS_BUSY, busy_card, None)?;
-            if busy != 0 {
-                return Ok(busy);
-            }
-            let card = c.lw(gp(c, GP_MEMCARD));
-            card_vcall(c, card, CARD_VT_FORMAT, card, None)?;
-            c.sw(this.wrapping_add(SETUP_STATE), 0x14);
-            Ok(0x14)
-        }
-        0x0026_5c68 => {
-            let busy_card = c.lw(gp(c, GP_MEMCARD));
-            let busy = card_vcall(c, busy_card, CARD_VT_IS_BUSY, busy_card, None)?;
-            if busy != 0 {
-                return Ok(busy);
-            }
-            let saved = c.lw(gp(c, GP_SAVED_RESULT));
-            let v0 = if saved != 0 { 0x16u32 } else { 0x15u32 };
-            c.sw((this as u32).wrapping_add(SETUP_STATE), v0 as u64);
-            Ok(v0 as u64)
-        }
-        0x0026_5c9c => Ok(MC_UPDATE_TABLE_VALUE as u64),
-        _ => {
-            c.jump_out(t, MC_UPDATE_ENTRY, MC_UPDATE_END);
-            Ok(c.g[V0][0])
-        }
-    }
+    c.g[V0][0] = left;
+    call_wide(c, target as u32, [sx(this), 0])
 }
 
 // --- cSharedLoginMan_McPoll (0x00266358). ------------------------------------------------------
@@ -769,8 +746,6 @@ fn a_c_setup_man_send_quit(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `cSharedLoginMan_Update` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_c_shared_login_man_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_shared_login_man_update(c, arg64(c, 0));
@@ -784,10 +759,6 @@ fn a_c_shared_login_man_mc_poll(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `cSharedLoginMan_Update` (0x00265a68) is held out under Rule 4 (the legacy `SLogin_Poll`
-/// status record in the private guest frame; see the module header); its old body stays
-/// installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0026_5018,
@@ -815,6 +786,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "cSetupMan_SendBragMsg8",
     ),
     (0x0026_5768, a_c_setup_man_send_quit, "cSetupMan_SendQuit"),
+    (
+        0x0026_5a68,
+        a_c_shared_login_man_update,
+        "cSharedLoginMan_Update",
+    ),
     (
         0x0026_6358,
         a_c_shared_login_man_mc_poll,
@@ -1455,106 +1431,6 @@ mod tests {
         });
     }
 
-    // --- cSharedLoginMan_Update (held under Rule 4). ---------------------------------------
-    // Branches: all real table states 0..22 (slot 0x18 call always; out-of-range 23/0x80000000/
-    // 0xffffffff return 0; DoLoad/Update/Create/Delete/Finish with busy 0/1/high-word-only;
-    // poll arm with SLogin_Poll nonzero/high-only-nonzero, zero with status 2 vs !=2; card slot
-    // 0x28 CheckDevice, 0x40 Format (state stored 20), 0x58 busy stage and 0x68 (state 0x15/0x16
-    // from gp+0x850); 0x265c9c returns the table base; forged table word leaves through jump_out.
-
-    wrapped!(old_login_update, ssx3_ee::s07::f_00265a68__generated);
-    wrapped!(new_login_update, a_c_shared_login_man_update);
-
-    #[test]
-    fn c_shared_login_man_update_boundary() {
-        fakes::boundary(old_login_update, new_login_update, 130, &|c, seed| {
-            let mut r = card_base(c, seed, 0x0026_5a68);
-            let states = [
-                0u32,
-                1,
-                2,
-                3,
-                4,
-                5,
-                6,
-                7,
-                8,
-                9,
-                10,
-                11,
-                12,
-                13,
-                14,
-                15,
-                16,
-                17,
-                18,
-                19,
-                20,
-                21,
-                22,
-                23,
-                0x8000_0000,
-                0xffff_ffff,
-            ];
-            if seed < 104 {
-                let state = states[(seed as usize) % states.len()];
-                let round = (seed / 26) % 4;
-                put32(c, SETUP + SETUP_STATE, state);
-                let busy = match round {
-                    0 | 2 => 0u64,
-                    1 => 1,
-                    _ => 1u64 << 32,
-                };
-                put64(c, CFG + CFG_BUSY_SCRIPT, busy);
-                put64(
-                    c,
-                    CFG + CFG_POLL_RET,
-                    match round {
-                        0 | 1 => 0,
-                        2 => 1,
-                        _ => 1u64 << 32,
-                    },
-                );
-                put32(
-                    c,
-                    CFG + CFG_POLL_STATUS,
-                    match round {
-                        0 => 2,
-                        1 => 1,
-                        2 => 0,
-                        _ => 2,
-                    },
-                );
-                let saved = match round {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                put32(c, gpo(GP_SAVED_RESULT), saved);
-            } else {
-                let state = (seed - 104) as u32 % 23;
-                put32(c, SETUP + SETUP_STATE, state);
-                put64(c, CFG + CFG_BUSY_SCRIPT, 0);
-                put32(c, MC_UPDATE_TABLE.wrapping_add(4 * state), 0x0014_06c0);
-            }
-            put64(c, CFG + CFG_UPDATE_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_STAGE_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_CHECK_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_FORMAT_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_FREE_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_MAP_RET, rnd64(&mut r));
-            put64(c, CFG + CFG_INFO_RET, rnd64(&mut r));
-            let this = self_full(seed, &mut r);
-            c.g[A0][0] = this;
-            c.g[A1][0] = full_lane(r.next_u32(), seed, &mut r);
-            c.g[A2][0] = r.next_u32() as u64;
-            c.g[A3][0] = r.next_u32() as u64;
-            arm(c);
-        });
-    }
-
     // --- cSharedLoginMan_McPoll. -----------------------------------------------------------
     // Branches: mode 10 (status 2, result 0x800), modes 3/15/16 (status 2), other modes ask card
     // slot 0x58: answered non-zero (full 64-bit, including high-word-only) sets status 1;
@@ -1695,6 +1571,72 @@ mod tests {
             c.g[A2][0] = r.next_u32() as u64;
             c.g[A3][0] = r.next_u32() as u64;
             arm(c);
+        });
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod update_tests {
+    use super::*;
+    use crate::difftest::{Rng, GAME_GP};
+    use crate::login_fakes::*;
+    use crate::ssx3_ee::s07;
+
+    const THIS: u32 = OBJECT;
+    const CARD_UPDATE: u32 = CARD_CALL + CARD_VT_UPDATE;
+    const CHECK_DEVICE: u32 = CARD_CALL + CARD_VT_CHECK_DEVICE;
+    const FORMAT: u32 = CARD_CALL + CARD_VT_FORMAT;
+    const IS_BUSY: u32 = CARD_CALL + CARD_VT_IS_BUSY;
+
+    fn update(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let state = match seed % 25 {
+            0x18 => 0xffff_ffff,
+            state => state,
+        };
+        c.bus.write32(THIS, state);
+        let shape = seed / 25;
+        s.always(IS_BUSY, [0, 1, 0, 1 << 32, 0, 0][shape as usize]);
+        let error = [0, 0, 0, 5, 1 << 32, 0][shape as usize];
+        s.always(SLOGIN_POLL, error);
+        let status = [2, 1, 0, 2, 2, 0x8000_0002][shape as usize];
+        s.effect(SLOGIN_POLL, move |c, _| {
+            let at = c.g[A0][0] as u32;
+            c.bus.write32(at, status);
+        });
+        let saved = if shape % 2 == 0 { 0 } else { r.next_u32() | 1 };
+        c.bus.write32(GAME_GP + GP_SAVED_RESULT as u32, saved);
+        dirty_stack(c);
+        args(c, &[pointer(r, THIS)]);
+    }
+
+    #[test]
+    fn c_shared_login_man_update_boundary() {
+        check(Row {
+            entry: 0x0026_5a68,
+            old: s07::f_00265a68__generated,
+            table: TYPED,
+            seeds: 150,
+            fixture: update,
+            exits: &[
+                (&[CARD_UPDATE], Some(0)),
+                (&[CARD_UPDATE], Some(0x0048_0f40)),
+                (&[CARD_UPDATE, SLOGIN_POLL], Some(2)),
+                (&[CARD_UPDATE, SLOGIN_POLL], Some(4)),
+                (&[CARD_UPDATE, SLOGIN_POLL], Some(5)),
+                (&[CARD_UPDATE, SLOGIN_POLL], Some(0x10)),
+                (&[CARD_UPDATE, SLOGIN_POLL], Some(0x11)),
+                (&[CARD_UPDATE, IS_BUSY], Some(1)),
+                (&[CARD_UPDATE, IS_BUSY], Some(1 << 32)),
+                (&[CARD_UPDATE, IS_BUSY], Some(0x15)),
+                (&[CARD_UPDATE, IS_BUSY], Some(0x16)),
+                (&[CARD_UPDATE, IS_BUSY, FORMAT], Some(0x14)),
+                (&[CARD_UPDATE, IS_BUSY, CHECK_DEVICE], None),
+                (&[CARD_UPDATE, IS_BUSY, SHARED_LOGIN_MAN_DO_LOAD], None),
+                (&[CARD_UPDATE, IS_BUSY, SHARED_LOGIN_MAN_DO_UPDATE], None),
+                (&[CARD_UPDATE, IS_BUSY, SHARED_LOGIN_MAN_DO_CREATE], None),
+                (&[CARD_UPDATE, IS_BUSY, SHARED_LOGIN_MAN_DO_DELETE], None),
+                (&[CARD_UPDATE, IS_BUSY, SHARED_LOGIN_MAN_DO_FINISH], None),
+            ],
         });
     }
 }

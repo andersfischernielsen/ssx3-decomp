@@ -13,26 +13,6 @@
 //! read back or passed on (accepted Rule 4 bridge: a buffer typed code fills and lends to one
 //! call). All other frames below `sp` are absent from the typed code.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed across calls; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `SLoginStore_HashDirectory` (0x003f_bbe0): its old `0x30`-byte frame passes the word at
-//!   `sp+0` as the `a2` out-record to legacy `SLoginStore_Hash` (0x003f_bb50), whose checksum
-//!   interface's finish method writes the 8-byte digest block pointer there; the typed body would
-//!   read `sp+0` back (`lw v1, 0(sp)`), dereference `v1+4` and copy the 4 digest bytes to `*out`.
-//!   Frontier: the 4-byte out slot at `frame_sp+0` (the `a2` argument of `SLoginStore_Hash` and
-//!   the `lw v1, 0(sp)` / `lw v0, 4(v1)` read-back). Type the checksum interface's finish output as
-//!   a typed result (or a shared native `SLoginStore_Hash` API returning the digest pointer in
-//!   Rust) to close it.
-//! - `SLoginStore_VerifyRecord` (0x003f_bfe0): its old `0x40`-byte frame passes `sp+0` and `sp+4`
-//!   as the kind/size out-words of legacy `SLoginStore_GetRecordHeader` (0x003f_b9d0) and reads
-//!   them back (`lw v1, 0(sp)`, `lw a1, 4(sp)`) for the expected-record check; it also passes
-//!   `sp+8` as the 8-byte digest out-block to legacy `SLoginStore_Hash` (0x003f_bb50), whose
-//!   finish writes a block pointer there, then dereferences `lw a0, 8(sp)` -> `lw v0, 0(a0)` (tag
-//!   check) and `lw a0, 4(a0)` (digest pointer) for `memcmp`. Frontier: the kind/size slots at
-//!   `frame_sp+0/+4` and the digest out-block at `frame_sp+8` (tag at +0, digest pointer at +4);
-//!   needs typed `GetRecordHeader`/`Hash` result APIs.
-//!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the two accepted scratch frames), event back-edge delivery in the directory loops
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due), stale
@@ -43,6 +23,8 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::slogin_10::finish_checksum;
+use crate::tagsunk_2::{call_through, call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -84,7 +66,8 @@ const MEMCMP: u32 = 0x0041_5fc8;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 const DATA_PAGE: u32 = 0x0049_0000;
-const ALIGNMENT_FIRST: u32 = 4;
+/// The alignment of a block, for every format.
+pub(crate) const ALIGNMENT_FIRST: u32 = 4;
 const ALIGNMENT_UNIT: u32 = 1;
 
 /// The 12-byte sentinel template at `0x497550` (`"TAG SENTINEL"`) and the block header size.
@@ -294,18 +277,17 @@ pub fn slogin_store_write_sentinel(c: &mut Cpu, block: u32) {
 /// `void SLoginStore_GetRecordHeader(const RecordHeader* header, uint* kind, uint* size, uint* crc)`
 /// (0x3fb9d0): copy each requested header word to its optional output pointer.
 pub fn slogin_store_get_record_header(c: &mut Cpu, header: u32, kind: u64, size: u64, crc: u64) {
-    if kind != 0 {
-        let w = rd32_le(c, header);
-        wr32_le(c, kind as u32, w);
+    for (n, out) in (0..).zip([kind, size, crc]) {
+        if out != 0 {
+            let word = record_header_word(c, header, n);
+            wr32_le(c, out as u32, word);
+        }
     }
-    if size != 0 {
-        let w = rd32_le(c, header.wrapping_add(4));
-        wr32_le(c, size as u32, w);
-    }
-    if crc != 0 {
-        let w = rd32_le(c, header.wrapping_add(8));
-        wr32_le(c, crc as u32, w);
-    }
+}
+
+/// Word `n` of the record header: its kind, its size, its checksum.
+fn record_header_word(c: &mut Cpu, header: u32, n: u32) -> u32 {
+    rd32_le(c, header.wrapping_add(4 * n))
 }
 
 // --- Directory helpers. -----------------------------------------------------------------------
@@ -422,24 +404,99 @@ pub fn slogin_store_add_record(c: &mut Cpu, kind: u32, size: u32, crc: u32) -> u
 /// `int SLoginStore_Hash(const void* data, uint size, void* out)` (0x3fbb50): begin/update/final
 /// on the checksum interface; failing steps are mapped into the store's range.
 pub fn slogin_store_hash(c: &mut Cpu, data: u64, size: u64, out: u64) -> R<u64> {
+    let iface = match hash_data(c, [data, size, out, 0])? {
+        Ok(iface) => iface,
+        Err(error) => return Ok(error),
+    };
+    let finish = c.lw(iface.wrapping_add(HASH_FINAL));
+    match call_through(c, finish, [out, size, out, 0])? {
+        0 => Ok(0),
+        error => map_hash_error(c, error),
+    }
+}
+
+/// Run the checksum interface over the data of `lanes`: the interface, or the store's error.
+fn hash_data(c: &mut Cpu, lanes: [u64; 4]) -> R<Result<u32, u64>> {
     let state = c.lw(gp(c, STATE_GP)) as u32;
     let iface = c.lw(state.wrapping_add(HASH_IFACE)) as u32;
-    let begin = c.lw(iface.wrapping_add(HASH_RESET)) as u32;
-    let r0 = call_lanes(c, begin, [data, size, out, 0])?;
-    if r0 != 0 {
-        return call_lanes(c, SLOGIN_STORE_MAP_HASH_ERROR, [r0, 0, 0, 0]);
+    for method in [HASH_RESET, HASH_UPDATE] {
+        let method = c.lw(iface.wrapping_add(method));
+        let error = call_through(c, method, lanes)?;
+        if error != 0 {
+            return Ok(Err(map_hash_error(c, error)?));
+        }
     }
-    let update = c.lw(iface.wrapping_add(HASH_UPDATE)) as u32;
-    let r1 = call_lanes(c, update, [data, size, out, 0])?;
-    if r1 != 0 {
-        return call_lanes(c, SLOGIN_STORE_MAP_HASH_ERROR, [r1, 0, 0, 0]);
+    Ok(Ok(iface))
+}
+
+fn map_hash_error(c: &mut Cpu, error: u64) -> R<u64> {
+    call_lanes(c, SLOGIN_STORE_MAP_HASH_ERROR, [error, 0, 0, 0])
+}
+
+/// The digest that [`slogin_store_hash`] finds for `size` bytes at `data`, or the store's error.
+/// `slot` is a free word on the caller's stack for a checksum other than the game's.
+pub(crate) fn store_digest(c: &mut Cpu, data: u64, size: u64, slot: u32) -> R<Result<Digest, u64>> {
+    const FRAME: u32 = 0x50;
+    request_frame(c, FRAME, |c, _| {
+        let iface = match hash_data(c, [data, size, 0, 0])? {
+            Ok(iface) => iface,
+            Err(error) => return Ok(Err(error)),
+        };
+        let finish = c.lw(iface.wrapping_add(HASH_FINAL));
+        Ok(match finish_checksum(c, finish, slot)? {
+            Ok(at) => Ok(Digest { at }),
+            Err(error) => Err(map_hash_error(c, error)?),
+        })
+    })
+}
+
+/// A finished checksum: the descriptor `{ size, address }` at `at`.
+pub(crate) struct Digest {
+    at: u32,
+}
+
+impl Digest {
+    fn size(&self, c: &mut Cpu) -> u64 {
+        c.lw(self.at)
     }
-    let finish = c.lw(iface.wrapping_add(HASH_FINAL)) as u32;
-    let r2 = call_lanes(c, finish, [out, size, out, 0])?;
-    if r2 != 0 {
-        return call_lanes(c, SLOGIN_STORE_MAP_HASH_ERROR, [r2, 0, 0, 0]);
+
+    /// Where the checksum is.
+    fn address(&self, c: &mut Cpu) -> u64 {
+        c.lw(self.at.wrapping_add(4))
     }
-    Ok(0)
+
+    /// The first four bytes of the checksum.
+    pub(crate) fn word(&self, c: &mut Cpu) -> u32 {
+        let at = self.address(c);
+        rd32_le(c, at as u32)
+    }
+}
+
+/// `void SLoginStore_HashDirectory(uint* out)` (0x3fbbe0): store the checksum of the directory
+/// entries at `out`, at any alignment. Leaves `v0` as the original does.
+pub fn slogin_store_hash_directory(c: &mut Cpu, out: u32) -> R<u64> {
+    let (checksum, v0) = directory_checksum(c)?;
+    wr32_le(c, out, checksum);
+    Ok(v0)
+}
+
+/// The checksum of the directory entries, 0 without any, and what the original leaves in `v0`.
+pub(crate) fn directory_checksum(c: &mut Cpu) -> R<(u32, u64)> {
+    const FRAME: u32 = 0x30;
+    request_frame(c, FRAME, |c, sp| {
+        let state = c.lw(gp(c, STATE_GP)) as u32;
+        let count = c.lw(state.wrapping_add(RECORD_COUNT));
+        let size = sx((count as u32) << RECORD_STRIDE.ilog2());
+        if size == 0 {
+            return Ok((0, count));
+        }
+        let records = c.lw(state.wrapping_add(RECORDS));
+        Ok(match store_digest(c, records, size, sp)? {
+            Ok(digest) => (digest.word(c), digest.address(c)),
+            // The original goes on with a pointer that nobody wrote.
+            Err(_) => (0, 0),
+        })
+    })
 }
 
 fn cipher_pass(c: &mut Cpu, data: u64, size: u64, transform_slot: u32) -> R<u64> {
@@ -608,6 +665,57 @@ pub fn slogin_store_read_record(c: &mut Cpu) -> R<u64> {
     let state2 = c.lw(gp(c, STATE_GP));
     let r = call_lanes(c, SLOGIN_MC_START_READ, [state2, header, block, 0])?;
     call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [r, 0, 0, 0])
+}
+
+/// `int SLoginStore_VerifyRecord(void)` (0x3fbfe0): decrypt the record that was read and compare
+/// its kind, size and checksum with the directory's.
+pub fn slogin_store_verify_record(c: &mut Cpu) -> R<u64> {
+    const FRAME: u32 = 0x40;
+    const STEP_VERIFY: u64 = 0xa;
+    const WRONG_CHECKSUM: u64 = 0xa;
+    const WRONG_KIND: u64 = 0xb;
+    const WRONG_SIZE: u64 = 0x6e;
+    const DIGEST_SIZE: u64 = 4;
+    const DIGEST_SLOT: u32 = 8;
+    request_frame(c, FRAME, |c, sp| {
+        let state = c.lw(gp(c, STATE_GP)) as u32;
+        let record = c.lw(state.wrapping_add(RECORD_BUFFER));
+        c.sw(state.wrapping_add(STEP), STEP_VERIFY);
+        let header = call_wide(c, SLOGIN_STORE_GET_BLOCK_HEADER, [record, 0])?;
+        let error = call_wide(c, SLOGIN_STORE_DECRYPT, [header, BLOCK_HEADER_BYTES as u64])?;
+        if error != 0 {
+            return Ok(error);
+        }
+        let [kind, size, crc] = [0, 1, 2].map(|n| record_header_word(c, header as u32, n));
+        let state = c.lw(gp(c, STATE_GP)) as u32;
+        wr32_le(c, state.wrapping_add(RECORD_CRC), crc);
+        if c.lw(state.wrapping_add(RECORD_KIND)) as u32 != kind {
+            return Ok(WRONG_KIND);
+        }
+        if c.lw(state.wrapping_add(RECORD_SIZE)) as u32 != size {
+            return Ok(WRONG_SIZE);
+        }
+        let record = c.lw(state.wrapping_add(RECORD_BUFFER));
+        let error = call_wide(c, SLOGIN_STORE_DECRYPT, [record, sx(size)])?;
+        if error != 0 {
+            return Ok(error);
+        }
+        let state = c.lw(gp(c, STATE_GP)) as u32;
+        let size = c.lw(state.wrapping_add(RECORD_SIZE));
+        let record = c.lw(state.wrapping_add(RECORD_BUFFER));
+        let digest = match store_digest(c, record, size, sp + DIGEST_SLOT)? {
+            Ok(digest) => digest,
+            Err(error) => return Ok(error),
+        };
+        if digest.size(c) != DIGEST_SIZE {
+            return Ok(WRONG_KIND);
+        }
+        let state = c.lw(gp(c, STATE_GP)) as u32;
+        let found = digest.address(c);
+        let expected = sx(state.wrapping_add(RECORD_CRC));
+        let differs = call_wide(c, MEMCMP, [found, expected, DIGEST_SIZE])?;
+        Ok(if differs == 0 { 0 } else { WRONG_CHECKSUM })
+    })
 }
 
 // --- Lifecycle. -------------------------------------------------------------------------------
@@ -972,6 +1080,18 @@ fn a_slogin_store_open(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_slogin_store_hash_directory(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = slogin_store_hash_directory(c, arg(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_slogin_store_verify_record(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = slogin_store_verify_record(c);
+    done_u64(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -1025,6 +1145,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SLoginStore_AddRecord",
     ),
     (0x003f_bb50, a_slogin_store_hash, "SLoginStore_Hash"),
+    (
+        0x003f_bbe0,
+        a_slogin_store_hash_directory,
+        "SLoginStore_HashDirectory",
+    ),
     (0x003f_bc40, a_slogin_store_encrypt, "SLoginStore_Encrypt"),
     (0x003f_bcd8, a_slogin_store_decrypt, "SLoginStore_Decrypt"),
     (
@@ -1056,6 +1181,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x003f_bf80,
         a_slogin_store_read_record,
         "SLoginStore_ReadRecord",
+    ),
+    (
+        0x003f_bfe0,
+        a_slogin_store_verify_record,
+        "SLoginStore_VerifyRecord",
     ),
     (
         0x003f_c0d8,
@@ -2565,6 +2695,209 @@ mod tests {
             c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
             c.g[A2][0] = ((r.next_u32() as u64) << 32) | (r.next_u32() | 1) as u64;
             c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+pub(crate) mod checksum_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::login_fakes::*;
+    use crate::ssx3_ee::s15;
+
+    const MAP_HASH: u32 = SLOGIN_STORE_MAP_HASH_ERROR;
+
+    /// What the checksum interface does: each of its three calls may fail, then the digest's size
+    /// and checksum. From 7 on it is the game's own last call, with and without its table.
+    pub(crate) fn checksum(c: &mut Cpu, s: &mut Script, shape: u32, value: u32) {
+        /// The running checksum: its table and its value before the last inversion.
+        const RUNNING: u32 = 0x0045_1518;
+        const DIGEST: u32 = SPARE + 0x80;
+        let failures = [5, 0x1_0000_0000];
+        for (n, call) in (0..).zip([CHECKSUM_RESET, CHECKSUM_UPDATE, CHECKSUM_FINAL]) {
+            let fails = shape < 6 && shape / 2 == n;
+            s.always(
+                call,
+                if fails {
+                    failures[shape as usize % 2]
+                } else {
+                    0
+                },
+            );
+        }
+        c.bus.write32(DIGEST, 4);
+        c.bus.write32(DIGEST + 4, DIGEST + 0x11);
+        put32_unaligned(c, DIGEST + 0x11, value);
+        s.effect(CHECKSUM_FINAL, |c, _| {
+            let at = c.g[A0][0] as u32;
+            c.bus.write32(at, DIGEST);
+        });
+        if shape >= 7 {
+            c.bus
+                .write32(CHECKSUM + 0x14, crate::slogin_10::CRC32_FINAL);
+            c.bus.write32(RUNNING, u32::from(shape == 7));
+            c.bus.write32(RUNNING + 0xc, !value);
+        }
+    }
+
+    pub(crate) fn put32_unaligned(c: &mut Cpu, at: u32, value: u32) {
+        for (at, byte) in (at..).zip(value.to_le_bytes()) {
+            c.bus.write8(at, byte);
+        }
+    }
+
+    fn hash_directory(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let count = [1, 3, 0, 0x1000_0000, 0x0fff_ffff][seed as usize / 9 % 5];
+        c.bus.write32(STORE + RECORD_COUNT, count);
+        // The original reads through a pointer that nobody wrote after an error.
+        let shape = [6, 6, 7][seed as usize % 3];
+        checksum(c, s, shape, r.next_u32());
+        clear_stack(c);
+        // Without entries the 0 goes out as one word, which needs an aligned address.
+        let odd = if count << 4 == 0 { 0 } else { seed % 4 };
+        args(c, &[pointer(r, SPARE + odd)]);
+    }
+
+    #[test]
+    fn slogin_store_hash_directory_boundary() {
+        check(Row {
+            entry: 0x003f_bbe0,
+            old: s15::f_003fbbe0__generated,
+            table: TYPED,
+            seeds: 45,
+            fixture: hash_directory,
+            exits: &[
+                (&[], Some(0)),
+                (&[], Some(0x1000_0000)),
+                (&[CHECKSUM_RESET, CHECKSUM_UPDATE], None),
+                (&[CHECKSUM_RESET, CHECKSUM_UPDATE, CHECKSUM_FINAL], None),
+            ],
+        });
+    }
+
+    /// Both forms of the hash, on the game's own checksum, with and without its table.
+    #[test]
+    fn store_digest_matches_pointer() {
+        use crate::difftest::{elf_image, fresh, DATA, GAME_GP};
+        /// The running checksum starts with the address of its table.
+        const RUNNING: u32 = 0x0045_1518;
+        const STATE: u32 = DATA + 0x100;
+        const TABLE: u32 = DATA + 0x1000;
+        const TEXT: u32 = DATA + 0x2001;
+        const OUT: u32 = DATA + 0x3000;
+        let mut c = fresh();
+        elf_image(&mut c);
+        c.g[GP][0] = sx(GAME_GP);
+        c.bus.write32(GAME_GP + STATE_GP, STATE);
+        let checksum = crate::slogin_6::crc32_get_interface() as u32;
+        c.bus.write32(STATE + HASH_IFACE, checksum);
+        assert!(crate::slogin_6::crc32_build_table(&mut c, TABLE.into()).is_ok());
+        for (at, byte) in (TEXT..).zip(*b"123456789") {
+            c.bus.write8(at, byte);
+        }
+        for (table, size, expected) in [(TABLE, 9, 0xcbf4_3926), (TABLE, 0, 0), (0, 9, 0)] {
+            c.bus.write32(RUNNING, table);
+            let Ok(error) = slogin_store_hash(&mut c, TEXT.into(), size, OUT.into()) else {
+                panic!("unwound");
+            };
+            let Ok(digest) = store_digest(&mut c, TEXT.into(), size, OUT) else {
+                panic!("unwound");
+            };
+            match digest {
+                Ok(digest) => {
+                    assert_eq!((error, digest.at), (0, c.bus.read32(OUT)));
+                    assert_eq!(digest.word(&mut c), expected);
+                }
+                Err(same) => assert_eq!((error, table), (same, 0)),
+            }
+        }
+    }
+
+    /// Without a digest the directory's checksum is 0.
+    #[test]
+    fn hash_directory_after_an_error() {
+        fn failing(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            hash_directory(c, r, s, 0);
+            checksum(c, s, [0, 1, 2, 3, 4, 5, 8][seed as usize], 7);
+            dirty_stack(c);
+            c.bus.write32(SPARE, 0x5555_5555);
+        }
+        for seed in 0..7 {
+            let row = Row {
+                entry: 0x003f_bbe0,
+                old: s15::f_003fbbe0__generated,
+                table: TYPED,
+                seeds: 7,
+                fixture: failing,
+                exits: &[],
+            };
+            let (outcome, mut c) = alone(row, seed);
+            assert_eq!(outcome.calls.last().map(|call| call.target), Some(MAP_HASH));
+            assert_eq!(c.bus.read32(SPARE), 0, "seed {seed}");
+            assert_eq!(outcome.v0, 0, "seed {seed}");
+        }
+    }
+
+    fn verify_record(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let header = SPARE + 0x40 + seed % 4;
+        s.always(SLOGIN_STORE_GET_BLOCK_HEADER, sx(header));
+        let shape = seed / 9;
+        let [kind, size, crc] = [r.next_u32(), r.next_u32(), r.next_u32()];
+        for (at, word) in (header..).step_by(4).zip([kind, size, crc]) {
+            put32_unaligned(c, at, word);
+        }
+        c.bus
+            .write32(STORE + RECORD_KIND, kind ^ u32::from(shape == 1));
+        c.bus
+            .write32(STORE + RECORD_SIZE, size ^ u32::from(shape == 2) << 31);
+        let errors = match shape {
+            3 => [0x1_0000_0000, 0],
+            4 => [0, 9],
+            _ => [0, 0],
+        };
+        s.answers(SLOGIN_STORE_DECRYPT, &errors);
+        checksum(c, s, seed % 9, crc);
+        c.bus.write32(SPARE + 0x80, if shape == 5 { 3 } else { 4 });
+        s.always(MEMCMP, [0, 1, 0x1_0000_0000][seed as usize / 2 % 3]);
+        dirty_stack(c);
+    }
+
+    #[test]
+    fn slogin_store_verify_record_boundary() {
+        const HEADER: u32 = SLOGIN_STORE_GET_BLOCK_HEADER;
+        const DECRYPT: u32 = SLOGIN_STORE_DECRYPT;
+        const RESET: u32 = CHECKSUM_RESET;
+        const UPDATE: u32 = CHECKSUM_UPDATE;
+        const FINAL: u32 = CHECKSUM_FINAL;
+        check(Row {
+            entry: 0x003f_bfe0,
+            old: s15::f_003fbfe0__generated,
+            table: TYPED,
+            seeds: 72,
+            fixture: verify_record,
+            exits: &[
+                (&[HEADER, DECRYPT], Some(0x1_0000_0000)),
+                (&[HEADER, DECRYPT], Some(0xb)),
+                (&[HEADER, DECRYPT], Some(0x6e)),
+                (&[HEADER, DECRYPT, DECRYPT], Some(9)),
+                (&[HEADER, DECRYPT, DECRYPT, RESET, MAP_HASH], None),
+                (&[HEADER, DECRYPT, DECRYPT, RESET, UPDATE, MAP_HASH], None),
+                (
+                    &[HEADER, DECRYPT, DECRYPT, RESET, UPDATE, FINAL, MAP_HASH],
+                    None,
+                ),
+                (&[HEADER, DECRYPT, DECRYPT, RESET, UPDATE, FINAL], Some(0xb)),
+                (
+                    &[HEADER, DECRYPT, DECRYPT, RESET, UPDATE, FINAL, MEMCMP],
+                    Some(0),
+                ),
+                (
+                    &[HEADER, DECRYPT, DECRYPT, RESET, UPDATE, FINAL, MEMCMP],
+                    Some(0xa),
+                ),
+                (&[HEADER, DECRYPT, DECRYPT, RESET, UPDATE, MEMCMP], Some(0)),
+            ],
         });
     }
 }

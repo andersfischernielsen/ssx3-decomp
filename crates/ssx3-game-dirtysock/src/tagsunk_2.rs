@@ -191,6 +191,13 @@ pub(crate) fn call_wide<const N: usize>(c: &mut Cpu, target: u32, args: [u64; N]
     Ok(c.g[V0][0])
 }
 
+/// [`call_wide`] through a function pointer. The original loads it into `v0`, where a callee
+/// without a result leaves it.
+pub(crate) fn call_through<const N: usize>(c: &mut Cpu, target: u64, args: [u64; N]) -> R<u64> {
+    c.g[V0][0] = target;
+    call_wide(c, target as u32, args)
+}
+
 // --- LobbyMan accessors and requests. ---------------------------------------------------------
 
 const LOBBY_MAN_SEND_REQUEST: u32 = 0x0025_b608;
@@ -217,11 +224,11 @@ const HOST_NO: u64 = 0x004a_3250;
 
 /// Keep the original depth at guest calls, including on unwind. Only the final send
 /// gets a pointer into this frame.
-pub(crate) fn request_frame(
+pub(crate) fn request_frame<T>(
     c: &mut Cpu,
     size: u32,
-    body: impl FnOnce(&mut Cpu, u32) -> R<u64>,
-) -> R<u64> {
+    body: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
     let stack = c.g[SP][0] as u32;
     let sp = stack.wrapping_sub(size);
     c.g[SP][0] = sx(sp);

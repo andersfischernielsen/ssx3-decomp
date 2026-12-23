@@ -21,6 +21,7 @@
 //! stale caller-saved registers left for argumentless callees. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::buddyapi::guest_text;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -437,6 +438,23 @@ fn sext_char_u16(b: u8) -> u64 {
 /// `void SLoginMc_AsciiToSjis(char* src, unsigned short* dst)` (0x3fa380): convert ASCII text to
 /// full-width Shift-JIS halfwords (byte-swapped in memory), no terminator written.
 pub fn slogin_mc_ascii_to_sjis(c: &mut Cpu, src: u32, dst: u32) -> u64 {
+    each_sjis_halfword(c, src, |c, count, halfword| {
+        let at = dst.wrapping_add((count << 1) & 0xffff_ffff);
+        c.sh(at, halfword);
+    })
+}
+
+/// The text that [`slogin_mc_ascii_to_sjis`] writes for the one at `src`.
+pub(crate) fn sjis_text(c: &mut Cpu, src: u32) -> Vec<u8> {
+    let mut text = Vec::new();
+    each_sjis_halfword(c, src, |_, _, halfword| {
+        text.extend_from_slice(&(halfword as u16).to_le_bytes());
+    });
+    text
+}
+
+/// Convert the text at `src` and hand each halfword to `put` with its number, which wraps at 256.
+fn each_sjis_halfword(c: &mut Cpu, src: u32, mut put: impl FnMut(&mut Cpu, u32, u64)) -> u64 {
     let sp = c.g[SP][0] as u32;
     let base = sp.wrapping_sub(0x30);
     let first = c.lbu(src) as u8;
@@ -495,8 +513,7 @@ pub fn slogin_mc_ascii_to_sjis(c: &mut Cpu, src: u32, dst: u32) -> u64 {
             let v0 = sx(((a0 & 0xff) as u32) << 8);
             let hi = sx((a0 as u32) >> 8);
             let out = hi | v0;
-            let at = dst.wrapping_add((count << 1) & 0xffff_ffff);
-            c.sh(at, out);
+            put(c, count, out);
             count = count.wrapping_add(1) & 0xff;
             let next = c.lbu(p) as u8;
             a0 = sext_char_u16(next);
@@ -599,6 +616,18 @@ pub fn slogin_mc_build_dir_path(c: &mut Cpu, out: u32, _unused: u32, name: u32) 
     )?;
     let len = call_full(c, LIBC_STRLEN, [sx(name), 0, 0, 0, 0, 0, 0, 0])?;
     Ok(sx(out.wrapping_add(1).wrapping_add(len as u32)))
+}
+
+/// What [`slogin_mc_build_dir_path`] writes for the name at `name`. The original copies a name of
+/// any length into the 32 bytes; a longer one is cut here.
+pub(crate) fn dir_path(c: &mut Cpu, name: u32) -> [u8; PATH_BYTES as usize] {
+    const MAX_NAME: usize = PATH_BYTES as usize - 2;
+    let mut path = [0; PATH_BYTES as usize];
+    path[0] = c.lbu(PATH_LEAD) as u8;
+    let name = guest_text(c, name);
+    let name = &name[..name.len().min(MAX_NAME)];
+    path[1..=name.len()].copy_from_slice(name);
+    path
 }
 
 /// `int SLoginMc_BuildFilePaths(char* path_a, char* path_b, int, const char* name)` (0x3fa818):
@@ -1343,15 +1372,15 @@ mod tests {
     }
 
     // --- AsciiToSjis. -------------------------------------------------------------------------
-    // 17 first characters covering every conversion branch (<0x30, digits, 0x3a..0x40,
+    // 19 first characters covering every conversion branch (<0x30, digits, 0x3a..0x40,
     // uppercase, 0x5b..0x60, lowercase, 0x7b..0x7f, and the high-byte sign-extended path used by
     // 0x81/0x98/0xff) crossed with empty, one-, two- and three-character strings. The
     // double-byte 0x81..0x98 arm of the sign-extended char is unreachable from byte input (as in
     // the old body) and is implemented for completeness.
 
-    const SJIS_INPUTS: [u8; 17] = [
-        0x20, 0x2f, 0x30, 0x39, 0x3a, 0x40, 0x41, 0x5a, 0x5b, 0x60, 0x61, 0x7a, 0x7b, 0x7f, 0x81,
-        0x98, 0xff,
+    const SJIS_INPUTS: [u8; 19] = [
+        0x20, 0x21, 0x2f, 0x30, 0x39, 0x3a, 0x40, 0x41, 0x5a, 0x5b, 0x60, 0x61, 0x7a, 0x7b, 0x7e,
+        0x7f, 0x81, 0x98, 0xff,
     ];
 
     fn sjis_fixture(c: &mut Cpu, seed: u32) {
@@ -1362,10 +1391,10 @@ mod tests {
         for i in 0..0x40u32 {
             c.bus.write8(OUTBUF + i, 0xa5);
         }
-        let first = SJIS_INPUTS[(seed % 17) as usize];
-        let variant = (seed / 17) % 6;
-        let second = SJIS_INPUTS[((seed / 17).wrapping_mul(5).wrapping_add(3) % 17) as usize];
-        let third = SJIS_INPUTS[((seed / 17).wrapping_mul(7).wrapping_add(9) % 17) as usize];
+        let first = SJIS_INPUTS[(seed % 19) as usize];
+        let variant = (seed / 19) % 6;
+        let second = SJIS_INPUTS[((seed / 19).wrapping_mul(5).wrapping_add(3) % 19) as usize];
+        let third = SJIS_INPUTS[((seed / 19).wrapping_mul(7).wrapping_add(9) % 19) as usize];
         let mut chars = [0u8; 3];
         let len = match variant {
             0 => {
@@ -1414,7 +1443,7 @@ mod tests {
         fakes::boundary_mapped(
             old_sjis,
             new_sjis,
-            102,
+            114,
             &|c, seed| {
                 sjis_fixture(c, seed);
             },
@@ -1601,6 +1630,49 @@ mod tests {
         fakes::boundary(old_build_dir, new_build_dir, 160, &|c, seed| {
             build_dir_fixture(c, seed);
         });
+    }
+
+    #[test]
+    fn dir_path_matches_pointer() {
+        let mut c = crate::difftest::fresh();
+        crate::difftest::elf_image(&mut c);
+        let name = |c: &mut Cpu, len: u32| {
+            for i in 0..len {
+                c.bus.write8(NAMEBUF + i, b'A' + (i % 26) as u8);
+            }
+            c.bus.write8(NAMEBUF + len, 0);
+        };
+        for len in 0..=30 {
+            name(&mut c, len);
+            assert!(slogin_mc_build_dir_path(&mut c, OUTBUF, 0, NAMEBUF).is_ok());
+            let copied: [u8; 32] = std::array::from_fn(|i| c.bus.read8(OUTBUF + i as u32));
+            assert_eq!(dir_path(&mut c, NAMEBUF), copied);
+        }
+        let longest = dir_path(&mut c, NAMEBUF);
+        for len in [31, 32, 60] {
+            name(&mut c, len);
+            assert_eq!(dir_path(&mut c, NAMEBUF), longest);
+        }
+    }
+
+    #[test]
+    fn sjis_text_matches_pointer() {
+        let mut c = crate::difftest::fresh();
+        crate::difftest::elf_image(&mut c);
+        for text in [&b""[..], b"SSX 3", b"az AZ 09", b"-.!\x7f\x80\xff"] {
+            for (at, &byte) in (NAMEBUF..).zip(text.iter().chain(&[0])) {
+                c.bus.write8(at, byte);
+            }
+            for i in 0..0x40 {
+                c.bus.write8(OUTBUF + i, 0xa5);
+            }
+            slogin_mc_ascii_to_sjis(&mut c, NAMEBUF, OUTBUF);
+            let mut written: Vec<u8> = (0..0x40).map(|i| c.bus.read8(OUTBUF + i)).collect();
+            while written.last() == Some(&0xa5) {
+                written.pop();
+            }
+            assert_eq!(sjis_text(&mut c, NAMEBUF), written);
+        }
     }
 
     // --- BuildFilePaths. ----------------------------------------------------------------------
