@@ -19,16 +19,12 @@
 //! typed owner (`instancenode`) always writes all `0x40` bytes on every path; the body reads the
 //! translation row at `frame+0x30..frame+0x3f` and stores it to `node+0x20`/`node+0x30`.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee, read
-//! back by the caller and passed on to another callee; the old register-level body stays in
-//! `ssx3-game`):
-//!
-//! - `FlexRail_UnregisterSpaceNode` (0x00348c48): its `0x50`-byte frame at `sp+0` is handed to
-//!   `nash_Nash_findkey` (0x00328f28) as the output pointer (`a0`); the callee writes the 16-byte
-//!   key record at `frame+0..frame+0x10`, the old body reads back `frame+4`, `frame+8` and
-//!   `frame+0xc` to pick one of the eight octant cells (`S0 + 0x50/0x28/0x14`), and the same
-//!   `frame+0` is passed as `a3` to `nash_Octant_remove` (0x003284b8). Frontier: the
-//!   callee-written key record at `frame+0..frame+0x10`.
+//! `FlexRail_UnregisterSpaceNode` (0x00348c48) is native since n45: the spatial key of the
+//! rail's box is the owned result of `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`
+//! (the core of `SpatialKey_FromAABB`, which stays installed in its own unit), so the 16-byte key
+//! record the legacy callee wrote into the frame is a Rust value. The key lent to the one
+//! register-level `SpatialHash_Remove` call is a one-call cell that typed code fills
+//! (`multiparticle::remove_from_cell`, shared with `RailMan_DisableRail`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the accepted reset matrix frame), the old VU0/FPU register and condition-bit leftovers, event
@@ -39,7 +35,9 @@
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::multiparticle::{bump_cell_counter, remove_from_cell};
 use crate::ps2f::VuF32;
+use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -62,6 +60,8 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const WORLD_GET_INSTANCE: u32 = 0x002d_1bd8;
 const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
 const INSTANCE_GET_NODE_MATRIX: u32 = 0x0034_fed8;
+const WORLD_CELL_GET: u32 = 0x002d_1be0;
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -93,6 +93,12 @@ const SPRING_NODE_POS_B: u32 = 0x30;
 const SPRING_NODE_FORCE: u32 = 0x40;
 const SPRING_NODE_LINK_ID: u32 = 0x50;
 const SPRING_NODE_BONE: u32 = 0x54;
+
+/// The rail's space-hash node (`+0x54`) and the box it was hashed with (`+0x30` minimum, `+0x40`
+/// maximum corner).
+const RAIL_SPACE_NODE: u32 = 0x54;
+const RAIL_SPACE_BOX_MIN: u32 = 0x30;
+const RAIL_SPACE_BOX_MAX: u32 = 0x40;
 
 /// Float-rail nodes: 0x50 bytes each; the spring-rail constructor's nodes are 0x60 bytes with
 /// the link at `+0x50` and the bone at `+0x54`.
@@ -588,6 +594,27 @@ pub fn float_rail_ctor(c: &mut Cpu, this_full: u64, a1_full: u64, desc_full: u64
     Ok(this_full)
 }
 
+// --- FlexRail_UnregisterSpaceNode. ---------------------------------------------------------------
+
+/// `void cFlexRailNode::remSpaceHash()` (0x00348c48, `FlexRail_UnregisterSpaceNode`): take the
+/// rail out of the world's spatial hash: bump the spatial cell's counter, take the key of the
+/// rail's box (a Rust value), remove the space node from the octant root the key picks (freeing
+/// that root's table when it is left empty), then free the node and clear `+0x54`.
+pub fn flex_rail_unregister_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let cell = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
+    let node = c.lw(this.wrapping_add(RAIL_SPACE_NODE)) as u32;
+    bump_cell_counter(c, cell);
+    let min = [0, 4, 8].map(|o| c.lw(this.wrapping_add(RAIL_SPACE_BOX_MIN + o)) as u32);
+    let max = [0, 4, 8].map(|o| c.lw(this.wrapping_add(RAIL_SPACE_BOX_MAX + o)) as u32);
+    let key = spatial_key_from_aabb_value(c, min, max)?;
+    remove_from_cell(c, cell, node, key)?;
+    let node = c.lw(this.wrapping_add(RAIL_SPACE_NODE));
+    call_full(c, BUILTIN_DELETE, [node, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(RAIL_SPACE_NODE), 0);
+    Ok(())
+}
+
 // --- FloatRail_ResetPosFromInstance. ----------------------------------------------------------
 
 /// `void FloatRail_ResetPosFromInstance(FloatRail* self, Node* node)` (0x349220): look the
@@ -902,6 +929,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+fn a_flex_rail_unregister_space_node(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = flex_rail_unregister_space_node(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_spring_rail_node_update_nodes(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = spring_rail_node_update_nodes(c, arg64(c, 0));
@@ -939,13 +972,16 @@ fn a_spring_rail_ctor_2_2(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `FlexRail_UnregisterSpaceNode` (0x0034_8c48) is held (Rule 4, frame+0..frame+0x10 key record).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0034_a8c8,
         a_spring_rail_node_update_nodes,
         "SpringRail_v47",
+    ),
+    (
+        0x0034_8c48,
+        a_flex_rail_unregister_space_node,
+        "FlexRail_UnregisterSpaceNode",
     ),
     (0x0034_8fa0, a_float_rail_ctor_2, "FloatRail_ctor_2"),
     (0x0034_8d98, a_float_rail_ctor, "FloatRail_ctor"),
@@ -976,6 +1012,12 @@ mod tests {
     const RESULT: u32 = F;
     const ALLOC: u32 = F + 0x8000;
     const WCELL: u32 = F + 0xa200;
+    const U_THIS: u32 = F + 0xd000;
+    const U_NODE: u32 = F + 0xd200;
+    const U_CELL: u32 = F + 0xd800;
+    const U_OCTS: u32 = F + 0xe000;
+    const GP_KEY_SCALE: u32 = 0x2df8;
+    const GP_KEY_MARGIN: u32 = 0x2df4;
 
     fn full64(r: &mut Rng) -> u64 {
         ((r.next_u32() as u64) << 32) | r.next_u32() as u64
@@ -1014,6 +1056,17 @@ mod tests {
     fn fake_world_body(c: &mut Cpu) {
         c.g[V0][0] = sx(WCELL);
         c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_cell_body(c: &mut Cpu) {
+        c.g[V0][0] = sx(U_CELL);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The real `SpatialKey_FromAABB`, folded: the typed side takes the key from its
+    /// owned-result core (proven against the generated body in the intersect crate).
+    fn fake_findkey_body(c: &mut Cpu) {
+        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
     }
 
     fn fake_node_matrix_body(c: &mut Cpu) {
@@ -1117,6 +1170,34 @@ mod tests {
         fake_world_body
     );
     gated_fake!(
+        fake_cell,
+        s09,
+        OVERRIDE_002D1BE0,
+        f_002d1be0__generated,
+        fake_cell_body
+    );
+    gated_fake!(
+        fake_findkey,
+        s10,
+        OVERRIDE_00328F28,
+        f_00328f28__generated,
+        fake_findkey_body
+    );
+    gated_fake!(
+        fake_hash_remove,
+        s10,
+        OVERRIDE_003284B8,
+        f_003284b8__generated,
+        fake_void_body
+    );
+    gated_fake!(
+        fake_delete,
+        s10,
+        OVERRIDE_00317E50,
+        f_00317e50__generated,
+        fake_void_body
+    );
+    gated_fake!(
         fake_node_matrix,
         s11,
         OVERRIDE_0034FED8,
@@ -1182,6 +1263,26 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
                 fake_world,
                 prev_cell(fake_world),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
+                fake_cell,
+                prev_cell(fake_cell),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328F28),
+                fake_findkey,
+                prev_cell(fake_findkey),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8),
+                fake_hash_remove,
+                prev_cell(fake_hash_remove),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                fake_delete,
+                prev_cell(fake_delete),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FED8),
@@ -1528,5 +1629,59 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    // --- FlexRail_UnregisterSpaceNode. ----------------------------------------------------------
+    // A rail whose box (`+0x30` minimum, `+0x40` maximum) is hashed into the spatial cell
+    // (`func_002D1BE0`'s fake) and whose space node is at `+0x54`; eight roots whose tables are
+    // empty (freed after the removal) or hold one live word. The old body's
+    // `SpatialKey_FromAABB` runs real code, folded; `SpatialHash_Remove` and the deletes are
+    // recording fakes.
+    // Branches: all eight octants (the centre's signs follow the seed), boxes that straddle a
+    // cell border (the key grows), empty and non-empty root tables, whole-register junk in the
+    // high lanes of `a0`. Not reached: a key no cell holds (the old body would not end either).
+
+    #[test]
+    fn flex_rail_unregister_space_node_boundary() {
+        pair_void!(
+            old_unregister,
+            new_unregister,
+            ssx3_ee::s11::f_00348c48__generated,
+            a_flex_rail_unregister_space_node
+        );
+        fakes::boundary(old_unregister, new_unregister, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_8c48);
+            let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
+            let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
+            let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+            c.bus.write32(GAME_GP - GP_KEY_SCALE, factor.to_bits());
+            c.bus.write32(GAME_GP - GP_KEY_MARGIN, margin.to_bits());
+            fill(c, &mut r, U_THIS, 0x80 / 4);
+            c.bus.write32(U_THIS + 0x54, U_NODE);
+            fill(c, &mut r, U_NODE, 0x40 / 4);
+            for ax in 0..3u32 {
+                let sign = if (seed >> ax) & 1 == 0 { 1.0f32 } else { -1.0 };
+                let centre = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
+                let half = 0.5 + f32::from_bits(r.f32(span * 0.1)).abs();
+                c.bus.write32(U_THIS + 0x30 + 4 * ax, (centre - half).to_bits());
+                c.bus.write32(U_THIS + 0x40 + 4 * ax, (centre + half).to_bits());
+            }
+            c.bus.write32(U_CELL + 0xa0, r.next_u32());
+            for root in 0..8u32 {
+                let at = U_CELL
+                    + if root & 1 != 0 { 0x50 } else { 0 }
+                    + if root & 2 != 0 { 0x28 } else { 0 }
+                    + if root & 4 != 0 { 0x14 } else { 0 };
+                let table = U_OCTS + 0x100 * root;
+                c.bus.write32(at + 0x10, table);
+                for w in 0..12u32 {
+                    c.bus.write32(table + 4 * w, 0);
+                }
+                if (seed + root) % 3 == 0 {
+                    c.bus.write32(table + 4 * ((seed + root) % 11), 0x1234_5678);
+                }
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | U_THIS as u64;
+        });
     }
 }
