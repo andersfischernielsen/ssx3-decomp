@@ -1711,6 +1711,7 @@ mod connection_tests {
             s.effect(PING_RESPONSE, |c, time| {
                 if time == 0 {
                     let at = c.g[A1][0] as u32;
+                    assert!((at..=at + 0x100).all(|at| c.bus.read8(at) == 0));
                     for (at, byte) in (at..).zip(*b"NAME=zoe") {
                         c.bus.write8(at, byte);
                     }

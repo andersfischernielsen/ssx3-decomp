@@ -1359,7 +1359,11 @@ mod process_tests {
     const SCENES: [&[Packet]; 32] = [
         &[(CONNECTED, u32::MAX, b"")],
         &[(CONNECTED, BROKEN, b"")],
-        &[(CONNECTED, 5, b""), (b"NONE", u32::MAX, b"")],
+        &[
+            (CONNECTED, 5, b""),
+            (b"NONE", u32::MAX, b""),
+            (&[1, 2, 0xff, 0xff], u32::MAX, b""),
+        ],
         &[(b"PING", 0, b"TIME=1"), (b"PING", 7, b"")],
         &[(b"AUTH", 0, b"")],
         &[(b"AUTH", 0x7573_6572, b"")],
@@ -1397,7 +1401,7 @@ mod process_tests {
         put(c, API, &[(BUDDY_DEBUG_FN, seed / 256)]);
         for (n, at) in (0..).zip(ENTRIES) {
             // The second is one to add, and so is the third, by another request.
-            let flags = [0x4, 0x1_0204, 0x10_0204 | 0x1_0000][n as usize];
+            let flags = [0x5, 0x1_0204, 0x10_0204 | 0x1_0000][n as usize];
             let id = [REQUEST_ID, REQUEST_ID, 0][n as usize];
             put(c, at, &[(ENTRY_FLAGS, flags), (ENTRY_OP_ID, id)]);
             put_text(c, at, [&b"mac"[..], b"zoe", b"kaori"][n as usize]);
@@ -1449,7 +1453,7 @@ mod process_tests {
         }
         if variant != 0 {
             // Every byte of the entry counts, up to the last.
-            let at = [0, 0xb7, 0x20, 0xa7][(variant % 4) as usize];
+            let at = [0, 0xb7, 0x20, 0xa7][(variant / 2) as usize];
             s.effect(BUDDY_PRESENCE, move |c, _| {
                 let at = c.g[A2][0] as u32 + at;
                 let byte = c.bus.read8(at);
@@ -1503,6 +1507,48 @@ mod process_tests {
                 ),
             ],
         ));
+    }
+
+    /// Callbacks that change the connection and the state: both are read again after each.
+    #[test]
+    fn buddy_api_process_sees_changes() {
+        // The state before and after the change: online, lost, and timed out.
+        const STATES: [[u32; 2]; 4] = [[3, 5], [5, 3], [5, 6], [6, 5]];
+        fn changes(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            idle(c, r, s);
+            let [before, after] = STATES[seed as usize % STATES.len()];
+            put(
+                c,
+                LOOKUP,
+                &[(4, r.next_u32()), (8, LOOKUP_DONE), (0xc, LOOKUP_FREE)],
+            );
+            let words = [
+                (BUDDY_LOOKUP, LOOKUP),
+                (BUDDY_STATE, before),
+                (BUDDY_PRESENCE_DUE, NOW),
+                (OP_SEND + OP_DEADLINE, NOW - 1),
+            ];
+            put(c, API, &words);
+            let change = |connection: u32| {
+                move |c: &mut Cpu, time| {
+                    let connection = (BUDDY_ARIES, connection + time);
+                    put(c, API, &[connection, (BUDDY_STATE, after)]);
+                }
+            };
+            let done = [1, 0, u64::MAX][seed as usize / 4 % 3];
+            s.always(LOOKUP_DONE, done);
+            s.effect(LOOKUP_DONE, change(0x5550_0000));
+            s.effect(TYPE_CALLBACK, change(0x5560_0000));
+            let sent: &[Packet] = &[
+                (b"SEND", 0, b"ID=1"),
+                (b"PING", 0, b"TIME=1"),
+                (b"AUTH", 0, b""),
+            ];
+            // Nobody waits for the login after a failed lookup. The original calls address 0 then.
+            let answered = if done == u64::MAX { 2 } else { 3 };
+            packets(c, s, &sent[..answered]);
+        }
+        check(process(12, changes, &[]));
     }
 
     /// An answer to a login that took too long comes when nobody waits for it any more.

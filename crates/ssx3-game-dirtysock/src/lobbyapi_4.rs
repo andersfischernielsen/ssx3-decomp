@@ -1605,12 +1605,24 @@ mod send_tests {
             API + LOBBY_API_MASK,
             [&b"0123456789"[..], b""][seed as usize / 16 % 2],
         );
-        let own: [&[u8]; 3] = [b"VERS=ssx3\nMAC=$aabb\n", b"", b"SKU=PS2"];
-        put_text(c, API + LOBBY_API_TAG_BUF, own[seed as usize % 3]);
+        // Our own fields end at one that starts with `=` or `:`.
+        let own: [&[u8]; 5] = [
+            b"VERS=ssx3\nMAC=$aabb\n",
+            b"",
+            b"SKU=PS2",
+            b" 0DAY=1\n=VERS=x",
+            b"SKU=PS2\n:VERS=y",
+        ];
+        put_text(c, API + LOBBY_API_TAG_BUF, own[seed as usize % 5]);
         let login: Vec<u8> = match seed / 8 % 3 {
             0 => LOGIN.to_vec(),
             1 => [b"PASS=", &letters(0x28)[..], b" NAME=zoe"].concat(),
-            _ => [b"NAME=", &letters(0x1f0)[..]].concat(),
+            // Just short of the record's size, and past it.
+            _ => [
+                b"NAME=",
+                &letters([0x1f0, 0x220][seed as usize / 24 % 2])[..],
+            ]
+            .concat(),
         };
         let snapshot: &[u8] =
             [PLAIN, b"CHAN=3", b"CHAN=7", b"START=1", b"CHAN=8"][seed as usize / 4 % 5];
@@ -1621,7 +1633,11 @@ mod send_tests {
         };
         let body = text(c, 0, &fields(body));
         for list in SNAPSHOT_LISTS {
-            let hash = if seed == 38 { 0 } else { 0x4444_0000 + list };
+            let hash = if seed == 51 {
+                0
+            } else {
+                0x4440_0000 + (list << 16)
+            };
             let slot = LOBBY_API_TABLES + list * LOBBY_SLOT_SIZE;
             put(
                 c,
@@ -1678,13 +1694,17 @@ mod send_tests {
         };
         let count = match case {
             2 => pick(r, &[64, 65, 0x7fff_ffff]),
-            _ => pick(r, &[0, 63, u32::MAX]),
+            _ => pick(r, &[0, 63, u32::MAX, 0x8001_2345]),
         };
         let words = [
             (LOBBY_API_STATE_TAG, state),
             (
                 LOBBY_API_PING_CHAN,
-                if case == 3 { 0 } else { r.next_u32() | 1 },
+                if case == 3 {
+                    0
+                } else {
+                    r.next_u32() << 16 | 0x1_0000
+                },
             ),
             (LOBBY_API_PING_COUNT, count),
         ];
@@ -1693,8 +1713,18 @@ mod send_tests {
         s.always(ADD_REQUEST, request);
         // The end of the name, which only the port writes.
         c.bus.write8(REQUEST + LOBBY_REQ_NAME + 0x1f, 0);
-        let names: [&[u8]; 4] = [b"mac", b"", b"thirty letters and not one mor", b"a b=c"];
-        let name = text(c, 0, names[seed as usize % 4]);
+        // Just within the packet, just past it, and far past it.
+        let long = [0xe0, 0xfc, 0x120].map(letters);
+        let names: [&[u8]; 7] = [
+            b"mac",
+            b"",
+            b"thirty letters and not one mor",
+            b"a b=c",
+            &long[0],
+            &long[1],
+            &long[2],
+        ];
+        let name = text(c, 0, names[seed as usize % 7]);
         let words = [
             pointer(r, API),
             sx(name),

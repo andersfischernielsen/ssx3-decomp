@@ -62,6 +62,8 @@ pub(crate) const CALLBACK: u32 = HOOKS;
 pub(crate) const PACKET_CALLBACK: u32 = HOOKS + 0x10;
 pub(crate) const TYPE_CALLBACK: u32 = HOOKS + 0x20;
 pub(crate) const ROSTER_CALLBACK: u32 = HOOKS + 0x30;
+/// One at an address whose lower half is 0.
+pub(crate) const EVEN_CALLBACK: u32 = 0x0102_0000;
 /// The functions of a lookup.
 pub(crate) const LOOKUP_DONE: u32 = HOOKS + 0x40;
 pub(crate) const LOOKUP_FREE: u32 = HOOKS + 0x50;
@@ -182,6 +184,7 @@ static SUITE: Suite = Suite {
     virtuals: &[
         (CALLBACK, 3, EVENT),
         (PACKET_CALLBACK, 3, EVENT),
+        (EVEN_CALLBACK, 3, EVENT),
         (TYPE_CALLBACK, 3, &[Bytes(1, 0x10)]),
         (ROSTER_CALLBACK, 3, &[Bytes(1, 0x10)]),
         (LOOKUP_DONE, 1, &[]),
@@ -247,7 +250,10 @@ pub(crate) fn packets(c: &mut Cpu, script: &mut Script, packets: &[Packet]) {
         .collect();
     let mut sizes: Vec<_> = packets
         .iter()
-        .map(|packet| packet.2.len() as u64 + 1)
+        .map(|packet| match packet.2.len() as u64 {
+            0 => 0,
+            text => text + 1,
+        })
         .collect();
     sizes.push(u64::MAX);
     script.answers(PEEK, &sizes);

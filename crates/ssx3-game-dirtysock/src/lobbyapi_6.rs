@@ -812,7 +812,7 @@ impl Lobby {
     }
 
     /// A line of a ranking. The original does not clear it, and the bytes behind the texts are
-    /// those of the last block in this place. Nothing reads them.
+    /// those of the last block in this place.
     fn rank_line(self, c: &mut Cpu, text: u32, keys: [u32; 2]) -> R<u64> {
         const MAX_RANK: i64 = 0x1fff;
         let [rank, extra] = keys;
@@ -939,7 +939,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x003e_95c8, a_lobby_api_update, "
 mod update_tests {
     use super::*;
     use crate::difftest::Rng;
-    use crate::lobby_fakes::{CONNECTED, *};
+    use crate::lobby_fakes::{CONNECTED, PACKET_CALLBACK, *};
     use crate::ssx3_ee::s14;
 
     const API: u32 = LOBBY;
@@ -959,7 +959,7 @@ mod update_tests {
     fn online(c: &mut Cpu, r: &mut Rng, s: &mut Script) {
         let words = [
             (super::CONNECTION, r.next_u32() | 1),
-            (CHANGES, 0),
+            (CHANGES, 0x0120_0000),
             (STATE, tag(b"idle")),
             (DEADLINE, NOW + 100),
             (LAST_UPDATE, NOW - 16),
@@ -978,7 +978,10 @@ mod update_tests {
             put(
                 c,
                 API,
-                &[(slot, 0x3333_0000 + list), (slot + 4, 0x4444_0000 + list)],
+                &[
+                    (slot, 0x3330_0000 + (list << 16)),
+                    (slot + 4, 0x4440_0000 + (list << 16)),
+                ],
             );
         }
         for callback in HEARD {
@@ -1064,7 +1067,7 @@ mod update_tests {
     // --- Connecting, logging in, and pings. ---
 
     const BROKEN: u32 = super::BROKEN;
-    const LOGIN: [&[Packet]; 30] = [
+    const LOGIN: [&[Packet]; 33] = [
         &[
             (CONNECTED, u32::MAX, b""),
             (b"skey", 0, b"SKEY=$000102030405060708090a0b0c0d0e0f10"),
@@ -1105,6 +1108,9 @@ mod update_tests {
         &[(b"room", 0, b"LIDENT=5 LCOUNT=3 IDENT=8")],
         &[(b"room", 0, b""), (b"room", 1, b"LIDENT=5")],
         &[(b"NONE", 0, b"text")],
+        &[(b"sele", 0, b"")],
+        &[(b"room", 0, b"LIDENT=5")],
+        &[(b"@dir", 0, b"ADDR=1.2.0.0 PORT=5")],
     ];
 
     fn login(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
@@ -1127,6 +1133,9 @@ mod update_tests {
                 .for_each(|callback| put(c, API, &[(*callback, 0)]));
             put(c, API, &[(SERVER_PING, [0, 123][seed as usize % 2])]);
         }
+        if variant == 3 {
+            put(c, API, &[(SNAPSHOTS, 0x1_0001)]);
+        }
         if variant == 4 {
             // No server to stay with.
             put(c, API, &[(PEER_ADDRESS, 0), (PEER_PORT, 0)]);
@@ -1135,7 +1144,7 @@ mod update_tests {
             // Someone waits for this answer.
             s.effect(POP_REQUEST, |c, time| {
                 let request = c.g[A1][0] as u32;
-                put(c, request, &[(0x38, CALLBACK), (0x3c, 0x77 + time)]);
+                put(c, request, &[(0x38, CALLBACK), (0x3c, 0x55aa_0077 + time)]);
             });
         }
         s.answers(STATUS, &[3658, sx(0xc0a8_0102)]);
@@ -1162,7 +1171,7 @@ mod update_tests {
             SORT_LISTS,
         ];
         check(update(
-            180,
+            198,
             login,
             &[
                 (MOVED, Some(0)),
@@ -1179,16 +1188,17 @@ mod update_tests {
     fn lobby_api_update_answers_long_pings() {
         fn long(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
             online(c, r, s);
-            put(c, API, &[(SERVER_PING, 123_456)]);
-            let body = letters([0xe0, 0xf0, 0xf5, 0xfe, 0xff, 0x100, 0x180][seed as usize]);
+            let time = [123_456, 0xffff][seed as usize / 7];
+            put(c, API, &[(SERVER_PING, time)]);
+            let body = letters([0xe0, 0xf0, 0xf5, 0xfe, 0xff, 0x100, 0x180][seed as usize % 7]);
             packets(c, s, &[(b"~png", seed, &body)]);
         }
-        check(update(7, long, &[]));
+        check(update(14, long, &[]));
     }
 
     // --- Rooms, players, rankings and races. ---
 
-    const NEWS: [&[Packet]; 48] = [
+    const NEWS: [&[Packet]; 55] = [
         &[(b"+ses", 0, b"NAME=game SELF=mac HOST=zoe OPPO=kaori P1=a P2=b P3=c P4=d AUTH=xyz ADDR=1.2.3.4 FROM=5.6.7.8 SEED=99 WHEN=\"2003.10.21 13:05:09\"")],
         &[(b"+ses", 0, b"P1=seventeen-letters P2=0123456789abcdefgh SELF=a-name-of-more-than-thirty-one-letters")],
         &[(b"+ses", 0, b"")],
@@ -1237,6 +1247,15 @@ mod update_tests {
         &[(b"+xyz", 0, b"I=6 N=zoe")],
         &[(b"+usr", 0, b"I=70000 N=\"a rider name of more than thirty-one letters\" R=70000")],
         &[(b"+rnk", 0, b"A=3 N=\"a rider name of more than thirty-one letters\"")],
+        // Flags beside those that count, and the one for the player's own entry.
+        &[(b"+msg", 0, b"F=D")],
+        &[(b"+rom", 0, b"I=3 N=lodge F=@ P=1")],
+        &[(b"+usr", 0, b"I=6 N=mac F=U T=8")],
+        &[(b"+usr", 0, b"I=6 N=zoe F=@")],
+        // Ranks whose lower halves say something else.
+        &[(b"+rnk", 0, b"A=70000 N=zoe")],
+        &[(b"+rnk", 0, b"A=-60000 N=zoe")],
+        &[(b"+snp", 0, b"P=70000 N=zoe")],
     ];
 
     fn news(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
@@ -1253,7 +1272,7 @@ mod update_tests {
         put_text(c, old + 0x5c, shown[(seed % 3) as usize]);
         s.always(LIST_DATA, sx(old));
         s.answers(HASH_POP, &[rand64(r) | 1, rand64(r) | 1, 0]);
-        let list = [5, 4, 7, 5, 3, 8, 0, 5][(variant % 8) as usize];
+        let list = [5, 4, 7, 0x1_0005, 3, 8, 0, 5][(variant % 8) as usize];
         put(c, API, &[(SNAPSHOT_LIST, list)]);
         match variant {
             // No lists.
@@ -1272,6 +1291,9 @@ mod update_tests {
             }
             _ => {}
         }
+        if variant == 2 {
+            put(c, API, &[(ROOM, 0x1_0000 + OWN_ROOM)]);
+        }
         if variant == 3 {
             // Places for new entries that are not at an even place either.
             s.always(MEM_ALLOC, sx(NEW + 4));
@@ -1282,7 +1304,7 @@ mod update_tests {
     fn lobby_api_update_takes_news() {
         const HEAD: [u32; 4] = [TICK, PROCESS_PINGS, PEEK, CALLBACK];
         check(update(
-            384,
+            440,
             news,
             &[
                 (
@@ -1341,6 +1363,96 @@ mod update_tests {
                 ),
             ],
         ));
+    }
+
+    /// Callbacks that change the connection and the state: both are read again after each.
+    #[test]
+    fn lobby_api_update_sees_changes() {
+        const REDIRECT: Packet = (b"@dir", 0, b"ADDR=1.2.3.4 PORT=10900 SESS=77 MASK=01");
+        const MESSAGE: Packet = (b"+msg", 0, b"F=A T=hello");
+        // The packets, and the state before and after the change.
+        const CASES: [(&[Packet], &[u8; 4], &[u8; 4]); 6] = [
+            (&[REDIRECT, MESSAGE], b"idle", b"rdir"),
+            (&[REDIRECT, MESSAGE], b"rdir", b"idle"),
+            (&[(b"skey", 0, b"SKEY=$aa"), MESSAGE], b"idle", b"skey"),
+            (&[(b"skey", 0, b"SKEY=$aa"), MESSAGE], b"skey", b"idle"),
+            (&[(CONNECTED, BROKEN, b""), MESSAGE], b"idle", b"conn"),
+            (
+                &[(b"~png", 0, b"REF=1"), (CONNECTED, BROKEN, b"")],
+                b"conn",
+                b"idle",
+            ),
+        ];
+        fn changes(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            online(c, r, s);
+            let (sent, before, after) = CASES[seed as usize % CASES.len()];
+            packets(c, s, sent);
+            let words = [
+                (STATE, tag(before)),
+                (super::PACKET_CALLBACK, PACKET_CALLBACK),
+                (MESSAGE_CALLBACK, EVEN_CALLBACK),
+            ];
+            put(c, API, &words);
+            let change = move |c: &mut Cpu, time| {
+                let connection = (super::CONNECTION, 0x5550_0000 + time);
+                put(c, API, &[connection, (STATE, tag(after))]);
+            };
+            match seed / CASES.len() as u32 {
+                0 => s.effect(PACKET_CALLBACK, change),
+                1 => {
+                    // The callback of the request that this answers.
+                    s.effect(POP_REQUEST, |c, _| {
+                        let request = c.g[A1][0] as u32;
+                        put(c, request, &[(0x38, CALLBACK), (0x3c, 0x55aa_0077)]);
+                    });
+                    s.effect(CALLBACK, change);
+                }
+                2 => s.effect(PROCESS_PINGS, change),
+                _ => s.effect(TERMINATE, change),
+            }
+        }
+        check(update(CASES.len() as u32 * 4, changes, &[]));
+    }
+
+    /// Every text that is stored, longer than its place.
+    #[test]
+    fn lobby_api_update_cuts_long_texts() {
+        const LONG: [(&[u8; 4], &str); 10] = [
+            (b"auth", "NAME"),
+            (b"@dir", "MASK DOWN"),
+            (b"pers", "PERS"),
+            (b"+ses", "NAME SELF HOST OPPO P1 P2 P3 P4 AUTH"),
+            (b"+who", "N R"),
+            (b"move", "NAME"),
+            (b"+rom", "I=3 N H"),
+            (b"+usr", "I=6 N P S X"),
+            (b"+rnk", "A=5 N S"),
+            (b"+snp", "P=5 N S"),
+        ];
+        fn long(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            online(c, r, s);
+            s.answers(HASH_POP, &[rand64(r) | 1, 0]);
+            let Some(&(kind, keys)) = LONG.get(seed as usize) else {
+                let pairs = ["Z=", &"12:3/".repeat(0x80)].concat();
+                return packets(c, s, &[(b"+pop", 0, pairs.as_bytes())]);
+            };
+            if kind == b"@dir" {
+                put(c, API, &[(STATE, tag(b"rdir"))]);
+            }
+            // Nine texts of the full length would take too many steps to search.
+            let length = if kind == b"+ses" { 0x60 } else { 0x120 };
+            let mut body = Vec::new();
+            for key in keys.split(' ') {
+                body.extend(key.bytes());
+                if !key.contains('=') {
+                    body.push(b'=');
+                    body.extend(letters(length));
+                }
+                body.push(b' ');
+            }
+            packets(c, s, &[(kind, 0, &body)]);
+        }
+        check(update(LONG.len() as u32 + 1, long, &[]));
     }
 
     /// Counts and times that are too long for their texts, and what the room has behind them.
