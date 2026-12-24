@@ -2629,7 +2629,6 @@ dependencies = [
 name = "ssx3-gs"
 version = "0.1.0"
 dependencies = [
- "pollster",
  "ssx3-core",
  "wgpu",
  "winit",
