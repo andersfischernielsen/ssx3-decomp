@@ -310,6 +310,24 @@ pub struct State {
     windows: Vec<Window>,
 }
 
+/// The runs `[a, b)` where `before` and `after` differ.
+fn changed_runs(before: &[u8], after: &[u8]) -> Vec<(u32, u32)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < before.len() {
+        if before[i] == after[i] {
+            i += 1;
+            continue;
+        }
+        let a = i;
+        while i < before.len() && before[i] != after[i] {
+            i += 1;
+        }
+        runs.push((a as u32, i as u32));
+    }
+    runs
+}
+
 /// An open window: offsets `[lo, hi)` of the object of table `id` at `base`.
 #[derive(Clone, Copy, PartialEq)]
 struct Window {
@@ -418,8 +436,9 @@ impl Cpu {
     /// Run `f`, raw code that reads or writes guest bytes through pointers (ones it was given or
     /// kept: a callee's out parameter, an emitter's source position), with the parts of typed
     /// objects it can reach handed to it: [`POINTER_WINDOW`] bytes at each of `addrs` are written
-    /// back before `f` and loaded again after it. The objects stay typed: typed accessors inside
-    /// `f` must leave the fields in those windows alone.
+    /// back before `f`, and the bytes `f` changed there are loaded again after it. The objects stay
+    /// typed: typed accessors inside `f` (a typed callee) change the objects themselves, and keep
+    /// their changes unless raw code inside `f` also wrote the same bytes.
     pub fn lend_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
         let spans: Vec<(u32, u32)> = addrs.iter().map(|&a| (a, POINTER_WINDOW)).collect();
         self.with_windows(&spans, true, f)
@@ -497,8 +516,20 @@ impl Cpu {
             t.open_window(&mut self.bus, w.base, w.lo, w.hi);
             self.state.windows.push(w);
         }
+        // The bytes as written back: on closing, only what raw code changed is loaded again, so a
+        // typed callee's changes to the live object (RAM untouched) are kept.
+        let written: Vec<Vec<u8>> = if reload {
+            mine.iter()
+                .map(|w| {
+                    self.bus
+                        .read_bytes(w.base.wrapping_add(w.lo), (w.hi - w.lo) as usize)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let r = f(self);
-        for w in mine.into_iter().rev() {
+        for (k, w) in mine.into_iter().enumerate().rev() {
             if let Some(k) = self.state.windows.iter().rposition(|&o| o == w) {
                 self.state.windows.remove(k);
             }
@@ -508,7 +539,12 @@ impl Cpu {
                 .collect();
             if let Some(t) = self.state.objects.get_mut(&w.id) {
                 if reload {
-                    t.refresh(&mut self.bus, w.base, w.lo, w.hi);
+                    let now = self
+                        .bus
+                        .read_bytes(w.base.wrapping_add(w.lo), (w.hi - w.lo) as usize);
+                    for (a, b) in changed_runs(&written[k], &now) {
+                        t.refresh(&mut self.bus, w.base, w.lo + a, w.lo + b);
+                    }
                 }
                 t.close_window(&mut self.bus, w.base, w.lo, w.hi, &open);
             }
@@ -699,6 +735,23 @@ mod tests {
             let [a, b] = self.0.map(u32::to_le_bytes);
             bus.write_bytes(addr, &[a, b].concat());
         }
+        // Word by word, as `guest_struct!` does field by field.
+        fn store_range(&self, bus: &mut Bus, addr: u32, lo: u32, hi: u32) {
+            for (i, w) in self.0.iter().enumerate() {
+                let off = 4 * i as u32;
+                if off < hi && lo < off + 4 {
+                    bus.write_bytes(addr + off, &w.to_le_bytes());
+                }
+            }
+        }
+        fn load_range(&mut self, bus: &mut Bus, addr: u32, lo: u32, hi: u32) {
+            for (i, w) in self.0.iter_mut().enumerate() {
+                let off = 4 * i as u32;
+                if off < hi && lo < off + 4 {
+                    *w = u32::from_le_bytes(bus.read_bytes(addr + off, 4).try_into().unwrap());
+                }
+            }
+        }
         fn guard_ranges() -> Vec<(u32, u32)> {
             vec![(0, 8)]
         }
@@ -723,8 +776,10 @@ mod tests {
         assert_eq!(c.object::<Pair>(at).0, [1, 5]);
         // A pointer past the owned bytes lends nothing; a span reaching in from before does.
         c.object::<Pair>(at).0[0] = 6;
+        // (Bulk reads: the guard does not see them.)
+        let before = c.bus.read_bytes(at, 4);
         c.peek_span(at + 8, 4, |c| {
-            assert_eq!(c.bus.read_bytes(at, 1)[0], 1, "nothing written back")
+            assert_eq!(c.bus.read_bytes(at, 4), before, "nothing written back")
         });
         c.lend_span(at - 4, 8, |c| c.bus.write32(at, 7));
         c.peek_span(at - 4, 0, |_| ());
@@ -736,6 +791,14 @@ mod tests {
             c.bus.write32(at + 4, 10);
         });
         assert_eq!(c.object::<Pair>(at).0, [7, 10]);
+        // A typed callee inside a lend changes the object itself: kept, since raw code left
+        // those bytes alone; a raw write next to it still comes back.
+        c.lend_at(&[at], |c| {
+            c.object::<Pair>(at).0[1] = 11;
+            c.bus.write32(at, 12);
+        });
+        assert_eq!(c.object::<Pair>(at).0, [12, 11]);
+        c.object::<Pair>(at).0[0] = 7;
         c.object::<Pair>(at).0[1] = 5;
         assert_eq!(c.object::<Pair>(at).0, [7, 5]);
         // Whole objects, for callees that use typed accessors too.
