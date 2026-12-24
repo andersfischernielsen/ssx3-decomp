@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,7 +63,6 @@ const MEMBER_DTORS: [(u32, u32); 11] = [
 /// The world pointer (`gp - 0x848`); its `+0x84` is the stage, whose `+0x28` is the replay.
 const GP_WORLD: u32 = 0x848;
 const WORLD_STAGE: u32 = 0x84;
-const STAGE_REPLAY: u32 = 0x28;
 /// The player: the virtual base pointer (`+0x18`), its vtable word (`+0xde8`) and the replay
 /// cache (`+0xdf8`).
 const P_VBASE: u32 = 0x18;
@@ -256,7 +256,7 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-        let replay = rd32(c, stage.wrapping_add(STAGE_REPLAY));
+        let replay = c.read_object::<GameModule, _>(stage, |g| g.replay);
         let cache = rd32(c, this.wrapping_add(P_REPLAY_CACHE));
         gcall(c, REPLAY_REMOVE_CACHE, [replay, cache])?;
 
@@ -325,6 +325,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, DATA, GAME_GP, SP as TEST_SP};
+
+    const STAGE_REPLAY: u32 = 0x28;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6510;

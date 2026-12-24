@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
 
@@ -165,7 +166,7 @@ pub fn ssxaudio_rider_say_20d3(c: &mut Cpu, this: u64, rider: u64, a2: u64) -> R
     let mut s1 = rider;
     if s1 == 0 {
         let ai = call_r(c, GET_AI, [be, 0, a2, 0, 0, 0, 0, 0])?;
-        s1 = c.lw((ai as u32).wrapping_add(0x2c));
+        s1 = sx(c.read_object::<Ai, _>(ai as u32, |a| a.riders[1]));
     }
     let mut s3 = a2;
     let vt;
@@ -173,7 +174,7 @@ pub fn ssxaudio_rider_say_20d3(c: &mut Cpu, this: u64, rider: u64, a2: u64) -> R
         vt = c.lw((s1 as u32).wrapping_add(RIDER_SUB_OBJECT));
     } else {
         let ai = call_r(c, GET_AI, [be, 0, a2, 0, 0, 0, 0, 0])?;
-        s3 = c.lw((ai as u32).wrapping_add(0x28));
+        s3 = sx(c.read_object::<Ai, _>(ai as u32, |a| a.riders[0]));
         vt = c.lw((s1 as u32).wrapping_add(RIDER_SUB_OBJECT));
     }
     let object = sx((s1 as u32).wrapping_add(RIDER_SUB_OBJECT));
@@ -392,7 +393,7 @@ pub fn ssx_audio_system_trigger_speech_event(c: &mut Cpu, this: u64, event: u64)
     }
     if event == 5 {
         let ai = call_r(c, GET_AI, [this, event, 0, 0, 0, 0, 0, 0])?;
-        let word = c.lw((ai as u32).wrapping_add(0x28));
+        let word = sx(c.read_object::<Ai, _>(ai as u32, |a| a.riders[0]));
         call_r(c, PA_SAY_20C5, [this, word, 0, 0, 0, 0, 0, 0])?;
         return Ok(1);
     }

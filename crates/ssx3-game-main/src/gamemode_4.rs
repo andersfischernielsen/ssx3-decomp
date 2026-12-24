@@ -24,6 +24,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,9 +84,8 @@ const GM_F94: u32 = 0x94;
 const GM_F98: u32 = 0x98;
 const GM_F9C: u32 = 0x9c;
 
-/// The world -> game chain and the game's AI/rider-count pointer field (`game + 0x28`).
+/// The world -> game chain.
 const WORLD_GAME: u32 = 0x84;
-const GAME_F28: u32 = 0x28;
 
 /// The handler finish callback slot (`void(void*, int)`): signed halfword delta at `+0x40`,
 /// method at `+0x44`.
@@ -275,7 +275,7 @@ pub fn gm_handler1_setup_rider_slots(c: &mut Cpu, self_full: u64) -> R<()> {
 
 /// `void GameModeMan_OnRiderFinished(self, int rider, void* stats)` (0x238358): tell the
 /// current mode handler's finish callback (`vt + 0x40`) that `rider` finished, then — unless
-/// the race is not a normal race on a known course (`*modeLevel < 17` and the AI rider count
+/// the race is not a normal race on a known course (`*modeLevel < 17` and the replay's state
 /// is zero or >= 10) — submit the standings value, and for rider 0 the profile/character
 /// result and, when `self->f9C` is set, the rank/time value to the score interfaces.
 pub fn game_mode_man_on_rider_finished(
@@ -306,9 +306,9 @@ pub fn game_mode_man_on_rider_finished(
 
     let world = read_gp32(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let n_ptr = rd32(c, game.wrapping_add(GAME_F28));
-    let n_full = c.lw(n_ptr);
-    let normal = n_full != 0 && (n_full as i64) < 10;
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
+    let state = c.lw(replay);
+    let normal = state != 0 && (state as i64) < 10;
     if normal {
         return Ok(());
     }
@@ -567,6 +567,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA};
     use ssx3_ee_rt::cpu::sx;
+
+    const GAME_F28: u32 = 0x28;
 
     /// This module's gate word and magic (prompt for `list-n24-main-gamemode-4`).
     const GATE: u32 = DATA + 0x34a0;

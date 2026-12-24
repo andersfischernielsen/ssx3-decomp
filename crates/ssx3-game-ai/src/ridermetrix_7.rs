@@ -28,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
 
@@ -196,7 +197,7 @@ pub fn award_points(c: &mut Cpu, m: u32, kind: u64, cash: u32, a3: u32) -> R<Fpu
     }
     let world = rd32(c, GP_BASE.wrapping_sub(GP_WORLD));
     let p1 = rd32(c, world.wrapping_add(0x84));
-    let p2 = rd32(c, p1.wrapping_add(0x28));
+    let p2 = c.read_object::<GameModule, _>(p1, |g| g.replay);
     let players = rd32(c, p2) as i32;
     if players != 0 && players < 10 {
         return Ok(FpuF32::ZERO);

@@ -2,7 +2,7 @@
 //! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-soundsys-25`): the
 //! `SSXAudioSystem` grunt-bank loader, speech context mask, track category, PA race-intro /
 //! 20BB lines, arcade 2145 line, intro-music scheduler, and the `CrowdAudio` sample-list add,
-//! instance init, constructor and load.
+//! instance init and constructor.
 //!
 //! The audio system, crowd objects, crowd sample lists, speech system and speech post hook stay
 //! in guest RAM at their addresses and layout because other areas are still register-level;
@@ -14,12 +14,6 @@
 //! `data/audio/` and a `GRNT_*.bnk` name picked by the grunt voice) are Rust byte strings; each
 //! `SndBankMan_LoadBank` (0x28bc58) call is lent its own `with_stack` buffer that typed code
 //! filled (the accepted bridge), so no legacy `sprintf` writes guest-stack scratch.
-//!
-//! `CrowdAudio_Load` (0x002a6d78) is native: the `.inf` file is an owned [`IniParser`] value
-//! (`IniParser::open`/`close`, `find_section` and `crowd_audio_parse_config_value` of
-//! `soundsys_27`), a Rust local instead of a guest object on the stack. The sample-list add has
-//! an owned-path core, [`crowd_audio_add_sample_file_value`], that lends its one
-//! `EAFile_LoadFile` call the path (the accepted bridge).
 //!
 //! Floats: `SSXAudioSystem_ArcadeSay2145`'s `0 <= value` test uses `FpuF32` total order; the
 //! explicit `f12 = 0` (from `mtc1 $0, $f12` or `mov.s $f12, $f20` with `f20 = 0`) is set at the
@@ -35,8 +29,6 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use crate::soundsys_27::crowd_audio_parse_config_value;
-use crate::soundsys_7::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -69,9 +61,6 @@ const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
 const SND_BANK_MAN_CTOR: u32 = 0x0028_b9b8;
 const MIDI_BANKS_CTOR: u32 = 0x002a_8140;
 const CROWD_INIT_SAMPLE_LIST: u32 = 0x002a_4ba8;
-const CROWD_INIT_INSTANCE: u32 = 0x002a_4d68;
-const CROWD_LOAD_INIT_LIST: u32 = 0x002a_4cf8;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 
 // --- Guest state and offsets. ----------------------------------------------------------------
 
@@ -110,22 +99,6 @@ const SAMPLE_LIST_ITEMS: u32 = 0x4;
 const SAMPLE_LIST_MAX: i64 = 5;
 const CROWD_ENTRY_BASE: u32 = 0x1c;
 const CROWD_ENTRY_STRIDE: u32 = 0x54;
-
-/// `CrowdAudio_Load`: the voice count (`+0x14`), the voice array (`+0x18`), the per-source
-/// entries (stride `0x54`: sample lists at `+0x1c`, `+0x34`, `+0x4c`, floats at `+0x64`,
-/// `+0x68`, `+0x6c`), the voice size, the cheer-bank word of a voice (`+0xd8`), the heap name
-/// the voices are allocated under (`.rodata` 0x483108) and the ini section every file starts
-/// with (`GLOBAL`, 0x4a3570).
-const CROWD_VOICE_COUNT: u32 = 0x14;
-const CROWD_VOICES: u32 = 0x18;
-const CROWD_LISTS: [u32; 3] = [0x4c, 0x34, 0x1c];
-const CROWD_FLOATS: [u32; 3] = [0x64, 0x68, 0x6c];
-const CROWD_VOICE_SIZE: u32 = 0x190;
-const CROWD_VOICE_BANK: u32 = 0xd8;
-const CROWD_VOICE_HEAP: u32 = 0x0048_3108;
-const GLOBAL_SECTION: u32 = 0x004a_3570;
-/// The `.inf` file's load flags.
-const CROWD_FILE_FLAGS: u64 = 0x100;
 
 // --- Helpers. --------------------------------------------------------------------------------
 
@@ -491,95 +464,6 @@ pub fn crowd_audio_add_sample_file(c: &mut Cpu, list: u32, name: u32, flags: u32
     }
 }
 
-/// [`crowd_audio_add_sample_file`] with an owned name: the text is lent to the one
-/// `EAFile_LoadFile` call in a `with_stack` buffer typed code filled (the accepted bridge).
-pub fn crowd_audio_add_sample_file_value(
-    c: &mut Cpu,
-    list: u32,
-    name: &[u8],
-    flags: u32,
-) -> R<u32> {
-    let size = (name.len() as u32 + 1 + 0xf) & !0xf;
-    with_stack(c, size, |c, buffer| {
-        for (i, b) in name.iter().enumerate() {
-            c.sb(buffer.wrapping_add(i as u32), u64::from(*b));
-        }
-        c.sb(buffer.wrapping_add(name.len() as u32), 0);
-        crowd_audio_add_sample_file(c, list, buffer, flags)
-    })
-}
-
-/// The NUL-terminated guest string at `at` (bounded; ini section names are short).
-fn guest_cstr(c: &mut Cpu, at: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    for i in 0..0x1000u32 {
-        let b = c.lbu(at.wrapping_add(i)) as u8;
-        if b == 0 {
-            break;
-        }
-        out.push(b);
-    }
-    out
-}
-
-/// `void CrowdAudio_Load(CrowdSys* self, char* name, char* key, int n, int a4)` (0x2a6d78):
-/// allocate `n` crowd voices (0x190 bytes each, a count word before the array), initialise them
-/// and the three per-source entries, set every voice's cheer bank word to `a4`, then read the
-/// `.inf` file `name`: the `GLOBAL` section and the section `key` (each through
-/// `CrowdAudio_ParseConfig` when found; the file is searched from its start each time).
-/// A zero-size file (a null parser the old body read through) and a negative count are not
-/// reproduced.
-pub fn crowd_audio_load(
-    c: &mut Cpu,
-    this: u32,
-    name: u32,
-    key: u32,
-    count64: u64,
-    bank: u32,
-) -> R<()> {
-    let count = count64 as u32;
-    wr32(c, this.wrapping_add(CROWD_VOICE_COUNT), count);
-    let size = count.wrapping_mul(CROWD_VOICE_SIZE).wrapping_add(0x10);
-    let block = gcall(c, OPERATOR_NEW_NAMED, [size, CROWD_VOICE_HEAP, 0, 0])?;
-    let voices = block.wrapping_add(0x10);
-    wr32(c, block, count);
-    if count64 != 0 {
-        for i in 0..count {
-            let voice = voices.wrapping_add(i.wrapping_mul(CROWD_VOICE_SIZE));
-            gcall(c, CROWD_INIT_INSTANCE, [voice])?;
-        }
-    }
-    wr32(c, this.wrapping_add(CROWD_VOICES), voices);
-    for entry in 0..3u32 {
-        let at = this.wrapping_add(entry * CROWD_ENTRY_STRIDE);
-        for float in CROWD_FLOATS {
-            wr32(c, at.wrapping_add(float), 0);
-        }
-        for list in CROWD_LISTS {
-            gcall(c, CROWD_LOAD_INIT_LIST, [at.wrapping_add(list)])?;
-        }
-    }
-    if (count64 as i64) > 0 {
-        for i in 0..count {
-            let table = rd32(c, this.wrapping_add(CROWD_VOICES));
-            let voice = table.wrapping_add(i.wrapping_mul(CROWD_VOICE_SIZE));
-            wr32(c, voice.wrapping_add(CROWD_VOICE_BANK), bank);
-        }
-    }
-    let mut parser = IniParser::open(c, name, CROWD_FILE_FLAGS)?;
-    parser.ptr = parser.base;
-    let global = guest_cstr(c, GLOBAL_SECTION);
-    if parser.find_section(c, &global) {
-        crowd_audio_parse_config_value(c, this, &mut parser)?;
-    }
-    parser.ptr = parser.base;
-    let section = guest_cstr(c, key);
-    if parser.find_section(c, &section) {
-        crowd_audio_parse_config_value(c, this, &mut parser)?;
-    }
-    parser.close(c)
-}
-
 /// `CrowdAudio* CrowdAudio_InitInstance(CrowdAudio* self)` (0x2a4d68): clear the instance
 /// fields, the 12-byte entries from +0x20 to +0xdc, and the three 0x30-byte slots; returns
 /// `self`.
@@ -809,12 +693,6 @@ fn a_crowd_audio_add_sample_file(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-fn a_crowd_audio_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_load(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3), arg(c, 4));
-    done_void(c, ra, r);
-}
-
 fn a_crowd_audio_init_instance(c: &mut Cpu) {
     let v = crowd_audio_init_instance(c, arg(c, 0));
     set_ret(c, v);
@@ -888,7 +766,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "CrowdAudio_InitInstance",
     ),
     (0x002a_69a0, a_crowd_audio_ctor, "CrowdAudio_ctor"),
-    (0x002a_6d78, a_crowd_audio_load, "CrowdAudio_Load"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -1748,191 +1625,6 @@ mod tests {
             },
             drop_sprintf,
             &[],
-        );
-    }
-
-    // --- CrowdAudio_Load. ---------------------------------------------------------------------
-    //
-    // The old body runs against the real parser: `IniParser_ctor`, `IniParser_dtor` and
-    // `CrowdAudio_ParseConfig` run for real (their own entries are dropped from the comparison;
-    // the calls they make to allocation, file and `EAFile_LoadFile` services stay compared),
-    // `IniParser_FindSection` and the producers inside `ParseConfig` run for real and unlogged
-    // (`soundsys_27::tests::arm_fold`: the typed side owns them). The allocator, file size and
-    // file load are faked (a bump allocator over the fixture's RAM, the text served from RAM), so
-    // the voice array, the file buffer and the sample lists are compared in RAM.
-
-    const LGATE: u32 = DATA + 0x2468;
-    const LMAGIC: u32 = 0x5e20_0059;
-    const LCFG: u32 = DATA + 0x44000;
-    const LCFG_TEXT_LEN: u32 = LCFG;
-    const LCFG_ALLOC_CTR: u32 = LCFG + 4;
-    const LTHIS: u32 = DATA + 0x41000;
-    const LTEXT: u32 = DATA + 0x45000;
-    const LNAME: u32 = DATA + 0x45800;
-    const LKEY: u32 = DATA + 0x45900;
-    const LALLOC: u32 = DATA + 0x48000;
-
-    macro_rules! load_fakes {
-        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
-            $(
-                fn $name($c: &mut Cpu) {
-                    if $c.bus.read32(LGATE) != LMAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
-                    }
-                    $body
-                }
-            )*
-
-            fn arm_load(c: &mut Cpu) {
-                static ONCE: std::sync::Once = std::sync::Once::new();
-                ONCE.call_once(|| {
-                    $(hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
-                        $name,
-                        prev_cell($name),
-                    );)*
-                });
-                c.bus.write32(LGATE, LMAGIC);
-                c.bus.write32(LCFG_ALLOC_CTR, 0);
-            }
-        };
-    }
-
-    load_fakes! {
-        // `operator new`: a bump allocator, 0x1000 bytes a block.
-        fake_l_new s10 OVERRIDE_00317E30 f_00317e30__generated |c| {
-            let n = c.bus.read32(LCFG_ALLOC_CTR);
-            c.bus.write32(LCFG_ALLOC_CTR, n.wrapping_add(1));
-            answer(c, LALLOC + 0x1000 * (n % 8))
-        };
-        // `BXFILE_size`: the text length.
-        fake_l_bxfile_size s10 OVERRIDE_00317F98 f_00317f98__generated |c| {
-            let v = c.bus.read32(LCFG_TEXT_LEN);
-            answer(c, v)
-        };
-        // `FILE_loadat(name, dest, size)`: the text into `dest`.
-        fake_l_loadat s14 OVERRIDE_003E1B68 f_003e1b68__generated |c| {
-            let dest = c.g[A1][0] as u32;
-            let len = c.bus.read32(LCFG_TEXT_LEN);
-            for i in 0..len {
-                let b = c.bus.read8(LTEXT.wrapping_add(i));
-                c.bus.write8(dest.wrapping_add(i), b);
-            }
-            answer(c, 0)
-        };
-        // `EA_MemFree`.
-        fake_l_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| answer(c, 0);
-    }
-
-    /// The ini text of a load fixture and the section key the call asks for.
-    fn load_text(seed: u32) -> (Vec<u8>, &'static [u8]) {
-        let global = "[GLOBAL]\nTRICK1 = \"g_trick.wav\"\nFALL1 = \"g_fall\"\nATTACK1 = 2.5\n";
-        let snow =
-            "[SNOW]\nTRICK2 = \"s_trick\"\nANTICIPATE2 = \"s_ant\"\nDECAY2 = 4\nMAXBEND3 = 9.5\n";
-        let other = "[OTHER]\nTRICK3 = \"o_trick\"\n";
-        let mut text = String::new();
-        match seed % 5 {
-            // GLOBAL, SNOW and another section.
-            0 => {
-                text.push_str(global);
-                text.push_str(snow);
-                text.push_str(other);
-            }
-            // The key section first, GLOBAL after it (the search restarts from the start).
-            1 => {
-                text.push_str(snow);
-                text.push_str(global);
-            }
-            // No GLOBAL section.
-            2 => {
-                text.push_str(other);
-                text.push_str(snow);
-            }
-            // No key section.
-            3 => {
-                text.push_str(global);
-                text.push_str(other);
-            }
-            // Neither.
-            _ => text.push_str(other),
-        }
-        let key: &[u8] = match (seed / 5) % 4 {
-            0 => b"SNOW",
-            1 => b"snow",
-            2 => b"GLOBAL",
-            _ => b"MISSING",
-        };
-        (text.into_bytes(), key)
-    }
-
-    // Branches: voice counts 0 (no init loop, no bank loop), 1, 2 and 4 (one init call and one
-    // bank store per voice, the `a4` word stored low-32-only); the three entry clears and list
-    // inits; both sections found/missing in every order, the key equal to GLOBAL (parsed twice)
-    // and a mixed-case key; ParseConfig through the owned parser; the file buffer freed.
-    #[test]
-    fn crowd_audio_load_boundary() {
-        fn load_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-            match r[0] as u32 {
-                // The parser constructor/destructor and ParseConfig run for real; the sample
-                // list add is a Rust call on the typed side.
-                0x002a_77f8 | 0x002a_7890 | 0x002a_7040 | 0x002a_4c28 => fakes::Map::Drop(0),
-                _ => fakes::kernel_map(c, r),
-            }
-        }
-        const SEEDS: u32 = 200;
-        fakes::boundary_mapped(
-            ssx3_ee::s08::f_002a6d78__generated,
-            a_crowd_audio_load,
-            SEEDS,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, LMAGIC as u64 ^ 0x002a_6d78, 0);
-                crate::difftest::elf_image(c);
-                crate::soundsys_27::tests::arm_fold(c);
-                arm_load(c);
-                fill(c, &mut r, LTHIS, 0x200 / 4);
-                // The sample lists' counts bound `FreeSampleList`'s loop (a random count loops
-                // for ever): 0..2 samples, a negative count on some seeds.
-                for entry in 0..3u32 {
-                    for (n, list) in CROWD_LISTS.iter().enumerate() {
-                        let at = LTHIS + entry * CROWD_ENTRY_STRIDE + list;
-                        let count = if seed % 7 == 6 && n == 0 {
-                            0xffff_ffff
-                        } else {
-                            (seed + entry + n as u32) % 3
-                        };
-                        put32(c, at, count);
-                    }
-                }
-                let (text, key) = load_text(seed);
-                for (i, b) in text.iter().enumerate() {
-                    c.bus.write8(LTEXT + i as u32, *b);
-                }
-                put32(c, LCFG_TEXT_LEN, text.len() as u32);
-                put_str(c, LNAME, b"data/audio/crowd.inf");
-                put_str(c, LKEY, key);
-                let counts = [0u64, 1, 2, 4];
-                let count = counts[(seed as usize / 20) % counts.len()];
-                c.pc = 0x002a_6d78;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                c.g[A0][0] = sx(LTHIS);
-                c.g[A1][0] = sx(LNAME);
-                c.g[A2][0] = sx(LKEY);
-                c.g[A3][0] = count;
-                c.g[T0][0] = if seed % 3 == 0 {
-                    0
-                } else {
-                    r.next_u32() as u64
-                };
-            },
-            load_map,
-            // newlib's stdio/reent statics the old body's `sscanf` initialises (see soundsys_22).
-            &[
-                0x0045_4000..0x0045_5000,
-                // The old frames below the compared stack window: the parser object (a 0x810-byte
-                // local of the old body) and the frames of its `sscanf`/`sprintf` callees; the
-                // typed side owns the parser as a Rust value.
-                crate::difftest::SP - 0x4000..crate::difftest::SP - 0x1000,
-            ],
         );
     }
 }

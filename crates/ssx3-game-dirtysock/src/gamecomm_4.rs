@@ -22,6 +22,7 @@ use crate::call::{gcall, Unwound};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,8 +77,6 @@ const APP_TIMER_HZ: u32 = 0x10;
 const APP_TIMER_TICK: u32 = 0x18;
 const APP_BE: u32 = 0x78;
 const APP_GAME_MODULE: u32 = 0x84;
-const GAME_MODULE_RACE_MGR: u32 = 0xc;
-const GAME_MODULE_GENERATION: u32 = 0x214;
 
 /// `cGameComm` fields (C++ names from `include/online/gamecomm.h`).
 #[cfg(all(test, feature = "ee-reference"))]
@@ -356,14 +355,14 @@ pub fn c_game_comm_send_string(c: &mut Cpu, this: u32, text: u32) -> R<()> {
 pub fn c_game_comm_send_sync_check(c: &mut Cpu, this: u32, frame: u32, value: u32) -> R<()> {
     let app = rd32(c, gp_below(c, GP_APP));
     let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-    let race = rd32(c, game.wrapping_add(GAME_MODULE_RACE_MGR));
-    let state = rd32(c, race);
+    let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let state = c.read_object::<Ai, _>(race, |a| a.state) as u32;
     let ok = if state == RACE_STATE_RACE {
         true
     } else if state != RACE_STATE_RECV_SETTINGS {
         false
     } else {
-        rd32(c, game.wrapping_add(GAME_MODULE_GENERATION)) == state
+        c.read_object::<GameModule, _>(game, |g| g.current_state_id) as u32 == state
     };
     if !ok {
         return Ok(());
@@ -689,6 +688,9 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
+
+    const GAME_MODULE_RACE_MGR: u32 = 0xc;
+    const GAME_MODULE_GENERATION: u32 = 0x214;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `gamecomm_4`).
     const GATE: u32 = DATA + 0x27b0;

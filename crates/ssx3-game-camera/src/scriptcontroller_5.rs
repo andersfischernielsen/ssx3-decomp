@@ -25,6 +25,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -97,8 +98,6 @@ const MODEL_ROT: u32 = 0x140;
 const GP_SCRIPT_ENGINE: u32 = 0x84c;
 const GP_SSX_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-const GAME_RACE: u32 = 0x0c;
-const RACE_RIDERS: u32 = 0x28;
 
 /// `.lit4` offsets (`gp - off`) read by the reset: degree/radian factors and the atan2 constants
 /// (yaw uses the first set, pitch the second).
@@ -348,8 +347,8 @@ pub fn algorithmic_script_camera_algo_reset_for_rider(c: &mut Cpu, this: u32) ->
     } else {
         let app = rd32(c, GP_BASE.wrapping_sub(GP_SSX_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
-        let race = rd32(c, game.wrapping_add(GAME_RACE));
-        rd32(c, race.wrapping_add(RACE_RIDERS))
+        let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+        c.read_object::<Ai, _>(race, |a| a.riders[0])
     };
     let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
     let rot = rdq(c, model.wrapping_add(MODEL_ROT));
@@ -515,6 +514,10 @@ mod tests {
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{fill, put_vec, Rng, DATA, GAME_GP, SP};
     use ssx3_ee_rt::cpu::sx;
+
+    const RACE_RIDERS: u32 = 0x28;
+
+    const GAME_RACE: u32 = 0x0c;
 
     /// This module's gate word and magic, and the private fixture range.
     const GATE: u32 = DATA + 0x4740;

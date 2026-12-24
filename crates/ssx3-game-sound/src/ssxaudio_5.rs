@@ -1,38 +1,31 @@
 //! `src/sound/ssxAudio.cpp`, native (cluster n20, list `list-n20-sound-ssxaudio-5`):
-//! the `cSSXAudio` constructor (`SSXAudioSystem_ctor`, 0x00284c68) and the world audio load
-//! (`SSXAudioSystem_LoadWorldAudio`, 0x002862a8).
+//! the `cSSXAudio` constructor (`SSXAudioSystem_ctor`, 0x00284c68).
 //!
 //! The audio system and the objects it points at stay in guest RAM at their layout, through the
 //! named offsets from `sound/ssxaudio.h`.
 //! The constructor's not-in-charge vtable copies are compatibility writes: g++ 2.95 stores
 //! pointers to the copied and rebased tables in the object's vptr fields, so they live at the old
 //! frame's offsets below `sp` (the typed body opens a frame of the old size, 0x130), with the
-//! same content and rebased deltas as the old body. The world load owns its `banks.inf` parser
-//! ([`IniParser`]) and its base path, bank-name value and message strings as Rust values; only the
-//! `WORLD` word lent to `CrowdSys_Init` and each message lent to `SND_BANK_MAN_LOAD_BANK` are
-//! guest stack buffers (one call each).
+//! same content and rebased deltas as the old body.
 //!
 //! Calls into every other function stay `call_ptr` calls by address with all eight argument
 //! registers set explicitly (several arguments are whole 64-bit registers the old body forwards
-//! untouched: the audio mode, heap, bank/stream counts, the `be` object and the applied-volume
-//! pointer), so the call logs match the old bodies. `.lit4` constants and the `.data` strings
-//! copied or passed by address are read from guest memory as the old bodies do.
+//! untouched: the audio mode, heap, bank/stream counts and the applied-volume pointer), so the
+//! call logs match the old bodies. `.lit4` constants and the `.data` strings passed by address are
+//! read from guest memory as the old bodies do.
 //!
 //! Not reproduced on purpose: cycle charges, register saves, the stale argument registers the
 //! old bodies leave for callees that do not read them, the event timing of the three fixed
 //! member-clear loops in the constructor beyond their old `event_due` back-edge checks (their
 //! body writes no state in the first loop and fixed memory ranges in the others), and the
-//! constructor's dead no-op loop (`l_284fc0`) with its 3 register-only iterations. The world
-//! load's parser loops keep the old `event_due` back-edge checks. Kernel services: none.
+//! constructor's dead no-op loop (`l_284fc0`) with its 3 register-only iterations. Kernel
+//! services: none.
 
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::events::{deliver_event_here, event_due};
-use crate::soundsys_7::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,15 +52,6 @@ const SPEECH_CREATE_INSTANCE: u32 = 0x002b_0e60;
 const LOAD_LOADING_SCREEN_BANK: u32 = 0x0028_f700;
 /// `cSSXAudio_HandleUserChunk`, passed as the user-data client callback.
 const HANDLE_USER_CHUNK: u32 = 0x0028_9650;
-
-const INIT_SOUND_LEVELS: u32 = 0x0028_8d18;
-const ASYNC_INIT: u32 = 0x0028_a1e8;
-const BANK_SYNC_LOAD: u32 = 0x0028_bc58;
-const BANK_ALLOC_MEM: u32 = 0x0028_bda8;
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const CROWD_SYS_INIT: u32 = 0x002a_6d78;
-const LOAD_GRUNT_BANKS: u32 = 0x0029_f3f8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -127,9 +111,6 @@ const A_SCRIPTED_DJ_LINE: u32 = 0x5818;
 const A_LAST_UBER_LEVEL: u32 = 0x581c;
 const A_UBER_VIEW_INDEX: u32 = 0x5820;
 const A_STOP_SPEECH_ON_RESUME: u32 = 0x5828;
-const A_USED_BANK: u32 = 0x5838;
-const A_NEXT_USED_BANK: u32 = 0x5878;
-const A_SWAP_BASE_PATH: u32 = 0x587c;
 const A_PLAY_HISTORY_SIZE: u32 = 0x597c;
 const A_PLAY_HISTORY_ARRAY: u32 = 0x5980;
 const A_PLAY_HISTORY_HEAD: u32 = 0x5984;
@@ -178,40 +159,16 @@ const A_TRACK_BANK_LOADED: u32 = 0x6c70;
 const A_TRACK_BANK_LOADED_SECTION: u32 = 0x6c78;
 const A_PLAY_INTRO_MOVIE_WITH_DJ: u32 = 0x6c88;
 
-/// Guest strings and globals used by the world load: the `sprintf` format and its `data/`
-/// argument (read from the guest, as the old body passed them) and the empty string.
-const GAME_PATH_BYTE: u32 = 0x0053_5c11;
-const STR_FORMAT: u32 = 0x004a_3588;
-const STR_DATA_PREFIX: u32 = 0x004a_3590;
-const STR_EMPTY: u32 = 0x004a_35a8;
 /// `cSpeechSys_CreateInstance`'s name argument (`str_CHAR`).
 const STR_CHAR: u32 = 0x004a_3568;
-/// The `.lit4` constants the constructors load: the master volume at `gp - 0x4660`, the
-/// world banks file pointer at `gp + 0x464` and `str_H` at `gp + 0x468`.
+/// The `.lit4` constant the constructors load: the master volume at `gp - 0x4660`.
 const GP_MASTER_VOLUME: i32 = -0x4660;
-const GP_BANKS_INF: u32 = 0x464;
-const GP_STR_H: u32 = 0x468;
 
 /// The constructor's frame size and the offsets of its stack vtable copies.
 const CTOR_FRAME: u32 = 0x130;
 const FRAME_SOUND_VT: u32 = 0x000;
 const FRAME_MONITOR_VT: u32 = 0x020;
 const FRAME_BANK_VT: u32 = 0x060;
-
-/// The lent message buffer of one `SND_BANK_MAN_LOAD_BANK` call.
-const MSG_FRAME: u32 = 0x100;
-/// The world-load bank table keys (matched without case) and their bank slots.
-const BANK_SLOTS: [(&[u8], u32); 9] = [
-    (b"MAIN", 0),
-    (b"BOARD", 1),
-    (b"SPUBOARD", 0x10),
-    (b"CROWD", 5),
-    (b"AUX", 6),
-    (b"TRICKY", 7),
-    (b"MOUNTAIN", 2),
-    (b"TRANSPORT", 4),
-    (b"LAND", 10),
-];
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -251,13 +208,6 @@ fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     for i in 0..count {
         let v = c.ld(src.wrapping_add(8 * i));
         c.sd(dst.wrapping_add(8 * i), v);
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
     }
 }
 
@@ -617,151 +567,9 @@ fn a_ssx_audio_system_ctor(c: &mut Cpu) {
     done_v0_64(c, ra, r);
 }
 
-// --- SSXAudioSystem_LoadWorldAudio. ------------------------------------------------------------
-
-/// `void cSSXAudio_InGameLoad(cSSXAudio* self)` (0x002862a8): parses `banks.inf` (the GLOBAL
-/// BASEPATH, then the WORLD section's keys and their `data/` + path + value bank names), queues
-/// the MAIN, BOARD, SPUBOARD, CROWD, AUX, TRICKY, MOUNTAIN, TRANSPORT and LAND banks,
-/// reserves slots 3 and 12, loads the crowd sounds for the race type and the grunt banks, marks
-/// race music on and closes the parser.
-///
-/// The parser is an owned [`IniParser`] value and the base path, the bank-name value and the
-/// message are Rust byte strings; the only guest buffers are the `WORLD` word lent to
-/// `CrowdSys_Init` and each message lent to `SND_BANK_MAN_LOAD_BANK` (one call each). The old
-/// body's key and name buffers were never cleared, so a world with no `BASEPATH` key reads them
-/// uninitialised there; here they start empty.
-pub fn ssx_audio_system_load_world_audio(c: &mut Cpu, self_: u64) -> R<()> {
-    let t = self_ as u32;
-    call_full(c, INIT_SOUND_LEVELS, [self_, 1, 0, 0, 0, 0, 0, 0])?;
-
-    let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-    let queue = c.lw(root);
-    call_full(c, ASYNC_INIT, [queue, 0, 0, 0, 0, 0, 0, 0])?;
-
-    let used0 = c.lbu(STR_EMPTY) as u8;
-    wr32(c, t.wrapping_add(A_NEXT_USED_BANK), 0);
-    c.sb(t.wrapping_add(A_USED_BANK), u64::from(used0));
-    let gp = c.g[GP][0] as u32;
-    let banks_inf = c.lw(gp.wrapping_add(GP_BANKS_INF)) as u32;
-    let mut parser = IniParser::open(c, banks_inf, 0x100)?;
-    parser.ptr = parser.base;
-
-    let mut key: Vec<u8> = Vec::new();
-    if parser.find_section(c, b"GLOBAL") {
-        while !parser.at_section_end(c) {
-            if event_due(c) {
-                deliver_event_here(c, 0x0028_6360);
-            }
-            let token = parser.read_token(c).to_vec();
-            if token.eq_ignore_ascii_case(b"BASEPATH") {
-                if let Some(value) = parser.get_string(c, b"BASEPATH") {
-                    key = value;
-                }
-            }
-        }
-    }
-    parser.ptr = parser.base;
-
-    // The base path of the section being read (`dir`) and the last bank-name value (`val`).
-    let mut name: Vec<u8>;
-    let mut val: Vec<u8> = Vec::new();
-    while let Some(section) = parser.next_section(c) {
-        if event_due(c) {
-            deliver_event_here(c, 0x0028_63c0);
-        }
-        if section != b"WORLD" {
-            continue;
-        }
-        name = key.clone();
-        put_cstr(c, t.wrapping_add(A_SWAP_BASE_PATH), &name);
-
-        while !parser.at_section_end(c) {
-            if event_due(c) {
-                deliver_event_here(c, 0x0028_63f0);
-            }
-            parser.read_token(c);
-            if let Some(path) = parser.get_string(c, b"BASEPATH") {
-                name = path;
-            }
-            // The token buffer, as `BASEPATH = "x"` left it (the value when it matched).
-            let token = parser.token().to_vec();
-            let Some(&(bank_key, slot)) = BANK_SLOTS
-                .iter()
-                .find(|(bank_key, _)| token.eq_ignore_ascii_case(bank_key))
-            else {
-                continue;
-            };
-            if let Some(value) = parser.get_string(c, bank_key) {
-                val = value;
-            }
-            let msg = sprintf_guest_format(
-                c,
-                STR_FORMAT,
-                &[
-                    Arg::GuestStr(STR_DATA_PREFIX),
-                    Arg::Str(&name),
-                    Arg::Str(&val),
-                ],
-            );
-            let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-            let bank = c.lw(root);
-            // A lent buffer: the message text for one `SND_BANK_MAN_LOAD_BANK` call.
-            with_stack(c, MSG_FRAME, |c, buf| -> R<u64> {
-                put_cstr(c, buf, &msg);
-                call_full(
-                    c,
-                    BANK_SYNC_LOAD,
-                    [bank, u64::from(slot), sx(buf), 0, 0, 0, 0, 0],
-                )
-            })?;
-        }
-    }
-
-    let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-    let bank = c.lw(root);
-    call_full(c, BANK_ALLOC_MEM, [bank, 3, 0x19000, 0, 0, 0, 0, 0])?;
-    let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-    let bank = c.lw(root);
-    call_full(c, BANK_ALLOC_MEM, [bank, 0xc, 0x6a400, 0, 0, 0, 0, 0])?;
-    let be = call_full(c, BE_GET_INSTANCE, [0, 0, 0, 0, 0, 0, 0, 0])?;
-    call_full(c, BE_GET_INTERFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
-    let path_byte = c.lb(GAME_PATH_BYTE);
-    let gp = c.g[GP][0] as u32;
-    let str_h = c.lw(gp.wrapping_add(GP_STR_H));
-    let mode = if path_byte == 2 { 2 } else { 1 };
-    // A lent buffer: the `WORLD` name for one `CrowdSys_Init` call.
-    with_stack(c, 0x10, |c, ext| -> R<u64> {
-        put_cstr(c, ext, b"WORLD");
-        call_full(c, CROWD_SYS_INIT, [self_, str_h, sx(ext), mode, 5, 0, 0, 0])
-    })?;
-    call_full(c, LOAD_GRUNT_BANKS, [self_, 0, 0, 0, 0, 0, 0, 0])?;
-    wr32(c, t.wrapping_add(A_RACE_MUSIC_ON), 1);
-    parser.close(c)
-}
-
-/// Write `text` and a NUL at the guest address `at`.
-fn put_cstr(c: &mut Cpu, at: u32, text: &[u8]) {
-    for (i, b) in text.iter().enumerate() {
-        c.sb(at.wrapping_add(i as u32), u64::from(*b));
-    }
-    c.sb(at.wrapping_add(text.len() as u32), 0);
-}
-
-fn a_ssx_audio_system_load_world_audio(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_load_world_audio(c, crate::abi::arg64(c, 0));
-    done_void(c, ra, r);
-}
-
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x0028_4c68, a_ssx_audio_system_ctor, "SSXAudioSystem_ctor"),
-    (
-        0x0028_62a8,
-        a_ssx_audio_system_load_world_audio,
-        "SSXAudioSystem_LoadWorldAudio",
-    ),
-];
+pub const TYPED: &[(u32, GuestFn, &str)] =
+    &[(0x0028_4c68, a_ssx_audio_system_ctor, "SSXAudioSystem_ctor")];
 
 #[cfg(test)]
 #[cfg(feature = "ee-reference")]
@@ -789,30 +597,9 @@ mod tests {
     const COUNTER: u32 = CTRL;
     const UNWIND_AT: u32 = CTRL + 0x04;
     const GAIN_ANSWER: u32 = CTRL + 0x20;
-    const BE_ANSWER: u32 = CTRL + 0x28;
-    const IFACE_ANSWER: u32 = CTRL + 0x30;
-    const ALLOC_N: u32 = CTRL + 0x54;
-    const CROWD_N: u32 = CTRL + 0x58;
-    const ALLOC_T0_LOG: u32 = CTRL + 0x440;
-    const CROWD_T0_LOG: u32 = CTRL + 0x480;
     const CREATE_JOURNAL: u32 = CTRL + 0x4c0;
     const STREAM_SYS_T0_LOG: u32 = CTRL + 0x500;
     const CONTROLLER_T0_LOG: u32 = CTRL + 0x508;
-    const NAME_POOL: u32 = DATA + 0x25000;
-    const MSG_N: u32 = CTRL + 0x5c;
-    /// Set while a folded producer runs: nested leaf fakes then run their real body unfolded.
-    const IN_FOLD: u32 = CTRL + 0x60;
-    /// The `banks.inf` text the fakes serve: its length (a 64-bit word) and the text itself.
-    const INI_LEN: u32 = CTRL + 0x68;
-    const INI_TEXT: u32 = DATA + 0x26000;
-    /// The `SND_BANK_MAN_LOAD_BANK` journal: eight entries of the slot and the message text.
-    const MSG_JOURNAL: u32 = DATA + 0x27000;
-    const MSG_ENTRY: u32 = 0x60;
-    const BXFILE_SIZE: u32 = 0x0031_7f98;
-    const FILE_LOADAT: u32 = 0x003e_1b68;
-    const EA_MEM_FREE: u32 = 0x0031_7e98;
-    const INI_CTOR: u32 = 0x002a_77f8;
-    const INI_DTOR: u32 = 0x002a_7890;
 
     const SOUND_VTABLE: [u64; 4] = [
         0x1111_2222_0000_fff4,
@@ -849,12 +636,6 @@ mod tests {
     fn next_call(c: &mut Cpu) -> u32 {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n.wrapping_add(1));
-        n
-    }
-
-    fn next_for(c: &mut Cpu, at: u32) -> u32 {
-        let n = c.bus.read32(at);
-        c.bus.write32(at, n.wrapping_add(1));
         n
     }
 
@@ -1019,83 +800,6 @@ mod tests {
             f_0028f700__generated,
             LOAD_LOADING_SCREEN_BANK
         ),
-        (
-            fake_00288d18,
-            s07,
-            OVERRIDE_00288D18,
-            f_00288d18__generated,
-            INIT_SOUND_LEVELS
-        ),
-        (
-            fake_0028a1e8,
-            s07,
-            OVERRIDE_0028A1E8,
-            f_0028a1e8__generated,
-            ASYNC_INIT
-        ),
-        (
-            fake_0028bc58,
-            s07,
-            OVERRIDE_0028BC58,
-            f_0028bc58__generated,
-            BANK_SYNC_LOAD
-        ),
-        (
-            fake_0028bda8,
-            s07,
-            OVERRIDE_0028BDA8,
-            f_0028bda8__generated,
-            BANK_ALLOC_MEM
-        ),
-        (
-            fake_0014dc80,
-            s01,
-            OVERRIDE_0014DC80,
-            f_0014dc80__generated,
-            BE_GET_INSTANCE
-        ),
-        (
-            fake_0014dd58,
-            s01,
-            OVERRIDE_0014DD58,
-            f_0014dd58__generated,
-            BE_GET_INTERFACE
-        ),
-        (
-            fake_002a6d78,
-            s08,
-            OVERRIDE_002A6D78,
-            f_002a6d78__generated,
-            CROWD_SYS_INIT
-        ),
-        (
-            fake_00317f98,
-            s10,
-            OVERRIDE_00317F98,
-            f_00317f98__generated,
-            BXFILE_SIZE
-        ),
-        (
-            fake_003e1b68,
-            s14,
-            OVERRIDE_003E1B68,
-            f_003e1b68__generated,
-            FILE_LOADAT
-        ),
-        (
-            fake_00317e98,
-            s10,
-            OVERRIDE_00317E98,
-            f_00317e98__generated,
-            EA_MEM_FREE
-        ),
-        (
-            fake_0029f3f8,
-            s08,
-            OVERRIDE_0029F3F8,
-            f_0029f3f8__generated,
-            LOAD_GRUNT_BANKS
-        ),
     );
 
     fn dispatch(c: &mut Cpu, target: u32) {
@@ -1133,48 +837,6 @@ mod tests {
                 c.bus.write64(CREATE_JOURNAL + 8, c.g[T1][0]);
                 c.bus.write64(CREATE_JOURNAL + 16, c.g[T2][0]);
             }
-            INIT_SOUND_LEVELS | ASYNC_INIT | LOAD_GRUNT_BANKS => {}
-            BXFILE_SIZE => {
-                v0 = c.bus.read64(INI_LEN);
-            }
-            FILE_LOADAT => {
-                // The file load: the text (and the NUL after it) into the buffer `new` gave.
-                let dst = c.g[A1][0] as u32;
-                let n = c.g[A2][0] as u32;
-                for i in 0..n.min(0x400) {
-                    let b = c.bus.read8(INI_TEXT + i);
-                    c.bus.write8(dst.wrapping_add(i), b);
-                }
-            }
-            EA_MEM_FREE => {}
-            BANK_SYNC_LOAD => {
-                // The bank slot and the message text lent for this call.
-                let i = next_for(c, MSG_N) & 7;
-                let entry = MSG_JOURNAL + MSG_ENTRY * i;
-                c.bus.write64(entry, c.g[A1][0]);
-                let msg = c.g[A2][0] as u32;
-                for k in 0..0x50u32 {
-                    let b = c.bus.read8(msg.wrapping_add(k));
-                    c.bus.write8(entry + 8 + k, b);
-                    if b == 0 {
-                        break;
-                    }
-                }
-            }
-            BANK_ALLOC_MEM => {
-                let i = next_for(c, ALLOC_N) & 7;
-                c.bus.write64(ALLOC_T0_LOG + 8 * i, c.g[T0][0]);
-            }
-            BE_GET_INSTANCE => {
-                v0 = c.bus.read64(BE_ANSWER);
-            }
-            BE_GET_INTERFACE => {
-                v0 = c.bus.read64(IFACE_ANSWER);
-            }
-            CROWD_SYS_INIT => {
-                let i = next_for(c, CROWD_N) & 7;
-                c.bus.write64(CROWD_T0_LOG + 8 * i, c.g[T0][0]);
-            }
             _ => {}
         }
         c.g[V0][0] = v0;
@@ -1201,18 +863,6 @@ mod tests {
     fn new_ctor(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         a_ssx_audio_system_ctor(c);
-        record(c, ra);
-    }
-
-    fn old_load(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ee::s07::f_002862a8__generated(c);
-        record(c, ra);
-    }
-
-    fn new_load(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        a_ssx_audio_system_load_world_audio(c);
         record(c, ra);
     }
 
@@ -1299,246 +949,6 @@ mod tests {
             64,
             &|c, seed| ctor_fixture(c, seed),
             fakes::kernel_map,
-            &[],
-        );
-    }
-
-    // --- The parser and libc leaves the typed side owns. ---------------------------------------
-    //
-    // The old body's `FileParser` methods and `strcasecmp`/`strcmp`/`strcpy`/`sprintf` run for
-    // real, folded (no record, nothing inside recorded): the typed side does the same work in
-    // Rust. A leaf reached inside a folded method (`strcasecmp` from `GetString`) runs its body
-    // directly. The constructor and destructor are not folded: their entries are dropped by
-    // [`world_map`], so their `BXFILE_size`/`operator new`/`FILE_loadat`/free calls still compare
-    // with those of `IniParser::open` and `close`.
-
-    fn folded(c: &mut Cpu, body: fn(&mut Cpu)) {
-        c.bus.write32(IN_FOLD, 1);
-        fakes::fold(c, body);
-        c.bus.write32(IN_FOLD, 0);
-    }
-
-    macro_rules! fold_fakes {
-        ($(($fake:ident, $shard:ident, $slot:ident, $gen:ident, $leaf:expr)),* $(,)?) => {
-            $(
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::$shard::$gen);
-                    }
-                    // Any producer reached inside a folded one (a method calling another method
-                    // or a leaf) runs directly: it is part of the outer fold.
-                    if c.bus.read32(IN_FOLD) != 0 {
-                        return ee::$shard::$gen(c);
-                    }
-                    folded(c, ee::$shard::$gen);
-                }
-            )*
-            fn install_folds() {
-                static ONCE: std::sync::Once = std::sync::Once::new();
-                ONCE.call_once(|| {
-                    $(
-                        hook(
-                            std::ptr::addr_of_mut!(ee::$shard::$slot),
-                            $fake,
-                            prev_cell($fake),
-                        );
-                    )*
-                });
-            }
-        };
-    }
-
-    fold_fakes!(
-        (
-            fold_find_section,
-            s08,
-            OVERRIDE_002A7BF8,
-            f_002a7bf8__generated,
-            false
-        ),
-        (
-            fold_is_eof,
-            s08,
-            OVERRIDE_002A7F90,
-            f_002a7f90__generated,
-            false
-        ),
-        (
-            fold_read_token,
-            s08,
-            OVERRIDE_002A7DA0,
-            f_002a7da0__generated,
-            false
-        ),
-        (
-            fold_get_string,
-            s08,
-            OVERRIDE_002A7FF8,
-            f_002a7ff8__generated,
-            false
-        ),
-        (
-            fold_next_section,
-            s08,
-            OVERRIDE_002A7B08,
-            f_002a7b08__generated,
-            false
-        ),
-        (
-            fold_strcasecmp,
-            s15,
-            OVERRIDE_0041AA88,
-            f_0041aa88__generated,
-            true
-        ),
-        (
-            fold_strcmp,
-            s15,
-            OVERRIDE_004165A8,
-            f_004165a8__generated,
-            true
-        ),
-        (
-            fold_strcpy,
-            s15,
-            OVERRIDE_004166F4,
-            f_004166f4__generated,
-            true
-        ),
-        (
-            fold_sprintf,
-            s15,
-            OVERRIDE_00417828,
-            f_00417828__generated,
-            true
-        ),
-    );
-
-    /// The old body's constructor and destructor entries are the typed side's `open` and `close`:
-    /// drop them, keep what they call.
-    fn world_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        match r[0] as u32 {
-            INI_CTOR | INI_DTOR => fakes::Map::Drop(0),
-            _ => fakes::kernel_map(c, r),
-        }
-    }
-
-    const BANK_KEYS: [&str; 8] = [
-        "BOARD",
-        "SPUBOARD",
-        "CROWD",
-        "AUX",
-        "TRICKY",
-        "MOUNTAIN",
-        "TRANSPORT",
-        "LAND",
-    ];
-
-    /// The `banks.inf` text of fixture `p` (every file with a WORLD section has a GLOBAL
-    /// BASEPATH: the old body reads its buffers uninitialised otherwise, and so does a value
-    /// whose `key = "..."` fails to parse).
-    fn world_text(p: u32) -> String {
-        match p {
-            0 => String::new(),
-            1 => "[GLOBAL]\n".into(),
-            2 => "[GLOBAL]\nBASEPATH = \"d\"\n".into(),
-            3 => "[GLOBAL]\nFOO = \"x\"\nBAR\n  # note\n".into(),
-            4 => "[GLOBAL]\nBASEPATH = \"d\"\n[WORLD]\n".into(),
-            5 => "[GLOBAL]\nBASEPATH = \"base\"\n[OTHER]\nMAIN = \"o\"\n[WORLD]\nMAIN = \"main\"\n"
-                .into(),
-            6..=13 => format!(
-                "[GLOBAL]\nBASEPATH = \"base\"\n[WORLD]\n{} = \"val{p}\"\n",
-                BANK_KEYS[(p - 6) as usize]
-            ),
-            14 => "[GLOBAL]\nBASEPATH = \"base\"\n[WORLD]\nFOO = \"1\"\nBAR = \"2\"\n".into(),
-            _ => "# comment\n[GLOBAL]\nBASEPATH = \"g\"\n[OTHER]\nLAND = \"x\"\n[WORLD]\nBASEPATH = \"w2\"\nCROWD = \"c1\"\nmain = \"m2\"\nFOO\n[WORLD]\nBOARD = \"again\"\n"
-                .into(),
-        }
-    }
-
-    fn load_fixture(c: &mut Cpu, seed: u32) {
-        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0028_62a8, 0);
-        crate::difftest::elf_image(c);
-        install();
-        install_folds();
-        c.pc = 0x0028_62a8;
-        c.g[RA][0] = sx(0x0040_0000 + 8 * (seed & 0x1ff));
-        c.bus.write32(GATE, MAGIC);
-        c.bus.write32(COUNTER, 0);
-        c.bus.write32(IN_FOLD, 0);
-        let p = seed % 16;
-        let group = seed / 16;
-        let unwind = match group {
-            0 => u32::MAX,
-            1 => 0,
-            2 => 3,
-            3 => 7,
-            4 => 10,
-            5 => 14,
-            _ => 21,
-        };
-        c.bus.write32(UNWIND_AT, unwind);
-        c.bus.write64(
-            BE_ANSWER,
-            (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32()),
-        );
-        c.bus.write64(
-            IFACE_ANSWER,
-            (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32()),
-        );
-        let text = world_text(p);
-        for (i, b) in text.bytes().enumerate() {
-            c.bus.write8(INI_TEXT + i as u32, b);
-        }
-        c.bus.write64(INI_LEN, text.len() as u64);
-
-        let path_byte: u8 = if seed % 3 == 0 {
-            2
-        } else {
-            [0u8, 1, 0xfe, 0x7f][((seed / 3) % 4) as usize]
-        };
-        c.bus.write8(GAME_PATH_BYTE, path_byte);
-        c.bus.write8(STR_EMPTY, r.next_u32() as u8);
-        c.bus.write32(
-            GAME_GP.wrapping_add(GP_BANKS_INF),
-            NAME_POOL + 0x800 + 0x10 * (seed % 8),
-        );
-        c.bus.write32(
-            GAME_GP.wrapping_add(GP_STR_H),
-            NAME_POOL + 0x900 + 0x10 * (seed % 8),
-        );
-        fill(c, &mut r, SELF + 0x100, 8);
-        fill(c, &mut r, SELF + A_USED_BANK, 0x48 / 4);
-        fill(c, &mut r, SELF + A_RACE_MUSIC_ON - 4, 3);
-        c.bus.write32(SELF + A_MUSIC_ROOT, ROOT);
-        c.bus.write32(ROOT, BM);
-        let self_ = if seed % 5 == 0 {
-            (u64::from(r.next_u32()) << 32) | u64::from(SELF)
-        } else {
-            u64::from(SELF)
-        };
-        c.g[A0][0] = self_;
-    }
-
-    /// Branches: an empty file (size 0, no load) and a file with only a GLOBAL section; GLOBAL
-    /// with and without a BASEPATH key, with other keys, a key with no value and a comment; no
-    /// WORLD section, an empty one, one after a section of another name, and a repeated one;
-    /// every bank key (MAIN, BOARD, SPUBOARD, CROWD, AUX, TRICKY, MOUNTAIN, TRANSPORT, LAND),
-    /// a key in another case, a non-matching key and a BASEPATH key inside WORLD (the path
-    /// the next messages use); the race-path byte 2 versus other values (CrowdSys_Init 2 vs 1);
-    /// every dispatched call unwinding at indices 0, 3, 7, 10, 14, 21; noncanonical whole args and the
-    /// whole 64-bit `be`/interface answers forwarded. The messages lent to `SND_BANK_MAN_LOAD_BANK`
-    /// are journalled with their slot, so the formatted text is compared. Not covered: a bank
-    /// key whose value fails to parse, and a world with no GLOBAL BASEPATH: the old body reads
-    /// its uninitialised stack buffers there.
-    #[test]
-    fn ssx_audio_system_load_world_audio_boundary() {
-        fakes::boundary_mapped(
-            old_load,
-            new_load,
-            96,
-            &|c, seed| load_fixture(c, seed),
-            world_map,
             &[],
         );
     }

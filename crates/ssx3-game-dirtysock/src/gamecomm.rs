@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,7 +63,6 @@ const APP_TIMER_PERIOD: u32 = 0x14;
 const APP_TIMER_TICK: u32 = 0x18;
 const APP_TIMER_HZ: u32 = 0x10;
 const APP_GAME_MODULE: u32 = 0x84;
-const GAME_MODULE_AI_RACE_MANAGER: u32 = 0xc;
 
 /// `cGameComm` fields (C++ names from `include/online/gamecomm.h`).
 const C_CONNECTED: u32 = 0x0;
@@ -244,8 +244,8 @@ pub fn c_game_comm_check_peer_timeout(c: &mut Cpu, comm: u32) -> R<()> {
             wr32(c, comm.wrapping_add(C_STALL_THRESHOLD), new_late as u32);
             wr32(c, comm.wrapping_add(C_WAITING_TIMER), new_silent as u32);
             let game = c.lw(world.wrapping_add(APP_GAME_MODULE)) as u32;
-            let race_mgr = c.lw(game.wrapping_add(GAME_MODULE_AI_RACE_MANAGER)) as u32;
-            let race_state = c.lw(race_mgr) as u32;
+            let race_mgr = c.read_object::<GameModule, _>(game, |g| g.ai);
+            let race_state = c.read_object::<Ai, _>(race_mgr, |a| a.state) as u32;
             let shifted = sx(race_state.wrapping_sub(RACE_STATE_COUNTDOWN));
             let countdown_or_race = shifted < (RACE_STATE_RACE - RACE_STATE_COUNTDOWN + 1) as u64;
             let late_i64 = new_late as i64;
@@ -722,6 +722,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const GAME_MODULE_AI_RACE_MANAGER: u32 = 0xc;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `gamecomm`).
     const GATE: u32 = DATA + 0x2780;

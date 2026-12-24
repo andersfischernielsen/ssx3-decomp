@@ -174,7 +174,7 @@ static SUITE: Suite = Suite {
     ],
     always_answer: true,
     produces,
-    silent: 0..0,
+    silent: &[],
     lent_below: &[],
     prepare,
 };

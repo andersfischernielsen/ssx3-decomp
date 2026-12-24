@@ -640,6 +640,8 @@ const SPEECH_BANK_SIZE: u64 = 0x4c;
 const SB_NAME: u32 = 4;
 /// The part of the name after its last backslash.
 const SB_BASE_NAME: u32 = 0x40;
+/// The bank's place for the name that [`speech_bank_load`] gets.
+pub(crate) const SPEECH_BANK_NAME_SIZE: usize = (SB_BASE_NAME - SB_NAME) as usize;
 const SB_DATA: u32 = 0x44;
 /// Whether the bank loaded the data itself.
 const SB_OWNS_DATA: u32 = 0x48;

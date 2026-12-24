@@ -976,14 +976,14 @@ impl IniParser {
     pub fn read_int(&mut self, c: &mut Cpu) -> i32 {
         self.skip_whitespace(c);
         let text = self.read_token(c).to_vec();
-        crate::soundsys_22::scan_int(&text).unwrap_or(0)
+        scan_int(&text).unwrap_or(0)
     }
 
     /// `IniParser_ReadFloat` (0x2a7e60): skip blanks, read a token and parse it (`%f`; 0.0 for none).
     pub fn read_float(&mut self, c: &mut Cpu) -> FpuF32 {
         self.skip_whitespace(c);
         let text = self.read_token(c).to_vec();
-        FpuF32(crate::soundsys_26::scan_float(&text).unwrap_or(0))
+        FpuF32(scan_float(&text).unwrap_or(0))
     }
 
     /// The `name = ` prefix of the `Get*` readers: the token equals `name` (case-insensitive) and
@@ -2690,4 +2690,82 @@ mod tests {
         assert_eq!(p.read_int(&mut c), 0);
         assert_eq!(p.read_float(&mut c), FpuF32(0));
     }
+}
+
+/// What `sscanf(text, "%d", &v)` stores in `v` (newlib: leading white space, an optional sign and
+/// the digits go through the 64-bit `strtol`, which saturates there, and the `int` gets its low
+/// word); `None` when the text holds no number.
+fn scan_int(text: &[u8]) -> Option<i32> {
+    let mut i = 0;
+    while text.get(i).is_some_and(|b| matches!(b, b' ' | 9..=13)) {
+        i += 1;
+    }
+    let negative = text.get(i) == Some(&b'-');
+    if matches!(text.get(i), Some(b'-' | b'+')) {
+        i += 1;
+    }
+    let start = i;
+    let mut value: u64 = 0;
+    while let Some(digit) = text.get(i).filter(|b| b.is_ascii_digit()) {
+        value = value
+            .saturating_mul(10)
+            .saturating_add(u64::from(digit - b'0'));
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    let limit = i64::MAX as u64 + u64::from(negative);
+    let value = value.min(limit);
+    let signed = if negative {
+        (value as i64).wrapping_neg()
+    } else {
+        value as i64
+    };
+    Some(signed as i32)
+}
+
+/// What `sscanf(text, "%f", &v)` stores in `v` (newlib: leading white space, then the longest
+/// `[sign] digits [. digits] [e [sign] digits]` with at least one mantissa digit goes through
+/// `strtod`, and the double is cut to a float): its bits; `None` when the text holds no number.
+/// Hexadecimal, `inf` and `nan` spellings are not read.
+fn scan_float(text: &[u8]) -> Option<u32> {
+    let mut i = 0;
+    while text.get(i).is_some_and(|b| matches!(b, b' ' | 9..=13)) {
+        i += 1;
+    }
+    let start = i;
+    if matches!(text.get(i), Some(b'-' | b'+')) {
+        i += 1;
+    }
+    let digits = |i: &mut usize| {
+        let from = *i;
+        while text.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+        *i - from
+    };
+    let mut mantissa = digits(&mut i);
+    if text.get(i) == Some(&b'.') {
+        i += 1;
+        mantissa += digits(&mut i);
+    }
+    if mantissa == 0 {
+        return None;
+    }
+    if matches!(text.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        if matches!(text.get(j), Some(b'-' | b'+')) {
+            j += 1;
+        }
+        if digits(&mut j) != 0 {
+            i = j;
+        }
+    }
+    let number = std::str::from_utf8(&text[start..i]).ok()?;
+    let value: f64 = number.parse().ok()?;
+    // The old `sscanf` negates by subtraction from zero: a zero result is +0.0 whatever the sign
+    // ("-0.0" reads as 0.0).
+    let value = value as f32;
+    Some(if value == 0.0 { 0 } else { value.to_bits() })
 }

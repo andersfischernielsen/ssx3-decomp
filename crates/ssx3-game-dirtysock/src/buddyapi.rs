@@ -31,7 +31,7 @@ use crate::tags::{
 };
 use crate::tags_2::poll;
 use crate::tags_3::{string_in_text, string_value, tag_field_get_string, token_in_text};
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::{call_through, call_wide, request_frame};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -232,19 +232,31 @@ pub fn buddy_api_debug_printf(
     regs: [u64; 6],
     stack: u32,
 ) -> R<u64> {
+    let hook = [BUDDY_DEBUG_FN, BUDDY_DEBUG_ARG].map(|field| this.wrapping_add(field));
+    debug_print(c, hook, format, &regs, stack)
+}
+
+/// Give a formatted text to the debug hook whose function and argument are at `hook`, if it has
+/// a function.
+pub(crate) fn debug_print(
+    c: &mut Cpu,
+    hook: [u32; 2],
+    format: u32,
+    regs: &[u64; 6],
+    stack: u32,
+) -> R<u64> {
     const FRAME: u32 = 0x1090;
     const MAX_TEXT: usize = 0xfff;
-    let mut text = sprintf_slots(c, format, &regs, stack);
+    let mut text = sprintf_slots(c, format, regs, stack);
     text.truncate(MAX_TEXT);
-    let hook = c.lw(this.wrapping_add(BUDDY_DEBUG_FN));
-    if hook == 0 {
+    let function = c.lw(hook[0]);
+    if function == 0 {
         return Ok(0);
     }
     request_frame(c, FRAME, |c, sp| {
-        let arg = c.lw(this.wrapping_add(BUDDY_DEBUG_ARG));
+        let arg = c.lw(hook[1]);
         write_text(c, sp, &text);
-        c.g[V0][0] = hook;
-        call_wide(c, hook as u32, [arg, sx(sp)])
+        call_through(c, function, [arg, sx(sp)])
     })
 }
 

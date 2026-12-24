@@ -12,17 +12,9 @@
 //!
 //! Native since n47 (formerly held under Rule 4):
 //!
-//! - `Lobby_EncryptString` (0x003f35d0) / `Lobby_DecryptString` (0x003f3748): the cipher context
-//!   (`0x108` bytes), the stream byte and the character byte are a lent scratch frame handed to
-//!   this unit's typed `lobby_cipher_init` / `lobby_cipher_apply` (direct Rust calls, no longer
-//!   legacy callees). The shared cipher state stays in guest RAM (`0x0051eef8`). The first
-//!   character byte of `Lobby_EncryptString` with a null input was uninitialised stack in the
-//!   old body: it starts at 0 here.
-//! - `NetConnStartup` (0x003f3b18) / `NetConnQuery` (0x003f3bc8): the request record is filled by
-//!   the owned core [`dirty_rpc_init_request`] (`DirtyRpc_InitRequest`, which stays an unlisted
-//!   generated body for other callers) and lent to `DirtyRpc_Call`. `DirtyRpc_Call` itself is
-//!   the SIF/IOP exchange: a real boundary, so its two outgoing stack words and the reply word
-//!   `NetConnQuery` reads back are an ABI view (a lent scratch frame), by plain address.
+//! - `Lobby_DecryptString` (0x003f3748): the cipher context is Rust's own state, the stream byte
+//!   a Rust local (the typed `cipher_init` / `cipher_apply`, no longer legacy callees). The old
+//!   stream byte was a stale stack byte; it starts at 0 here.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the outgoing `DirtyRpc_Call` stack words), event delivery in the loops (the
@@ -34,6 +26,7 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags_2::poll;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -44,9 +37,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const CRYPT_MD5_TRANSFORM: u32 = 0x003f_2220;
-const DIRTY_RPC_IS_STARTED: u32 = 0x003f_5470;
-const DIRTY_RPC_STARTUP: u32 = 0x003f_5000;
-const DIRTY_RPC_INIT_IOP: u32 = 0x003f_4d68;
 const LOBBY_CIPHER_INIT: u32 = 0x003f_33b0;
 const SOCKET_LOOKUP_CREATE: u32 = 0x003f_39c8;
 const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
@@ -66,36 +56,10 @@ const MD5_STATE_D: u32 = 0x10;
 const MD5_BLOCK: u32 = 0x14;
 const MD5_BLOCK_BYTES: u32 = 64;
 const MD5_LENGTH_FIELD: u32 = MD5_BLOCK + MD5_BLOCK_BYTES - 8;
+const MD5_SIZE: usize = (MD5_BLOCK + MD5_BLOCK_BYTES) as usize;
 const MD5_DIGEST_BYTES: u32 = 16;
 const MD5_HEX_TABLE_GP: u32 = 0x1aa8;
 const MD5_INITIAL_STATE: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-
-/// The DirtyRpc state block, its service directory (begin/end pointers of 16-byte entries) and
-/// the layout of a request handle record (`NetLib_resolveService`).
-const DIRTY_RPC_STATE: u32 = 0x0051_f0c0;
-const RPC_DIRECTORY_BEGIN: u32 = 0x4d88;
-const RPC_DIRECTORY_END: u32 = 0x4d8c;
-const RPC_DIRECTORY_CACHED_ENTRIES: i32 = 129;
-const RPC_ENTRY_SIZE: u32 = 0x10;
-const RPC_HANDLE_INDEX: u32 = 0x0;
-const RPC_HANDLE_MODULE: u32 = 0x4;
-const RPC_HANDLE_FUNC: u32 = 0x8;
-const RPC_HANDLE_ID: u32 = 0xc;
-
-/// `NetConn*` gp-relative state (open flag, IOP module id) and request tags.
-const NET_CONN_OPEN_GP: u32 = 0x1ab0;
-const NET_CONN_MODULE_GP: u32 = 0x1ab4;
-const NET_RPC_SERVICE: u32 = 0x6e65_7477; // "netw"
-const NET_RPC_CREATE: u32 = 0x6372_6561; // "crea"
-const NET_RPC_LIST: u32 = 0x6c69_7374; // "list"
-const NET_RPC_STARTUP_TAG: u32 = 0x3137_3331; // "1731"
-
-/// The key text the shared lobby cipher is stirred with, and its scratch layout in the
-/// `Lobby_EncryptString` / `Lobby_DecryptString` frames.
-const LOBBY_CIPHER_PARANOID_KEY: u32 = 0x0049_7018;
-const LOBBY_CIPHER_FRAME: u32 = 0x1b0;
-const LOBBY_CIPHER_CHAR: u32 = 0x110;
-const LOBBY_CIPHER_STREAM: u32 = 0x111;
 
 /// Loop back-edge heads of the MD5 loops.
 const MD5_UPDATE_STRING: u32 = 0x003f_3168;
@@ -118,6 +82,11 @@ const LOBBY_CIPHER_INIT_FILL: u32 = 0x003f_3418;
 const LOBBY_CIPHER_INIT_KEY_LENGTH: u32 = 0x003f_3458;
 const LOBBY_CIPHER_INIT_SHUFFLE: u32 = 0x003f_3498;
 const LOBBY_CIPHER_APPLY_BYTE: u32 = 0x003f_3550;
+const LOBBY_CIPHER_SIZE: usize = LOBBY_CIPHER_ACCUMULATOR as usize + 4;
+/// A second key for the shared cipher.
+const LOBBY_CIPHER_STIR_TEXT: u32 = 0x0049_7018;
+const LOBBY_ENCRYPT_LETTER: u32 = 0x003f_3670;
+const LOBBY_DECRYPT_LETTER: u32 = 0x003f_37c0;
 
 /// `SocketLookup`: status word, resolved address, the two callbacks, remote handle.
 const LOOKUP_STATUS: u32 = 0x0;
@@ -185,16 +154,117 @@ fn div_rem(n: u32, d: u32) -> u32 {
     }
 }
 
+// --- Digest and cipher states. ----------------------------------------------------------------
+
+/// The state of a digest or a cipher, by offset: a record of the game or bytes of the caller.
+pub(crate) trait State {
+    fn byte(&self, c: &mut Cpu, at: u32) -> u32;
+    fn set_byte(&mut self, c: &mut Cpu, at: u32, value: u32);
+    fn word(&self, c: &mut Cpu, at: u32) -> u32;
+    fn set_word(&mut self, c: &mut Cpu, at: u32, value: u32);
+}
+
+/// A record at this address, whose whole register the block transform gets.
+pub(crate) struct Guest(pub(crate) u64);
+
+impl Guest {
+    fn field(&self, at: u32) -> u32 {
+        (self.0 as u32).wrapping_add(at)
+    }
+}
+
+impl State for Guest {
+    fn byte(&self, c: &mut Cpu, at: u32) -> u32 {
+        c.lbu(self.field(at)) as u32
+    }
+
+    fn set_byte(&mut self, c: &mut Cpu, at: u32, value: u32) {
+        c.sb(self.field(at), value.into());
+    }
+
+    fn word(&self, c: &mut Cpu, at: u32) -> u32 {
+        rd32(c, self.field(at))
+    }
+
+    fn set_word(&mut self, c: &mut Cpu, at: u32, value: u32) {
+        c.sw(self.field(at), value.into());
+    }
+}
+
+impl<const N: usize> State for [u8; N] {
+    fn byte(&self, _: &mut Cpu, at: u32) -> u32 {
+        self[at as usize].into()
+    }
+
+    fn set_byte(&mut self, _: &mut Cpu, at: u32, value: u32) {
+        self[at as usize] = value as u8;
+    }
+
+    fn word(&self, _: &mut Cpu, at: u32) -> u32 {
+        let at = at as usize;
+        u32::from_le_bytes([self[at], self[at + 1], self[at + 2], self[at + 3]])
+    }
+
+    fn set_word(&mut self, _: &mut Cpu, at: u32, value: u32) {
+        let at = at as usize;
+        self[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+/// A digest state, which can take its full block in.
+trait Digest: State {
+    fn transform(&mut self, c: &mut Cpu) -> R<()>;
+}
+
+impl Digest for Guest {
+    fn transform(&mut self, c: &mut Cpu) -> R<()> {
+        call_full(c, CRYPT_MD5_TRANSFORM, [self.0, 0, 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    }
+}
+
+impl Digest for [u8; MD5_SIZE] {
+    fn transform(&mut self, c: &mut Cpu) -> R<()> {
+        crate::lobbyutil_4::transform(c, self);
+        Ok(())
+    }
+}
+
+/// An MD5 digest in progress.
+pub(crate) struct Md5([u8; MD5_SIZE]);
+
+impl Md5 {
+    pub(crate) fn new(c: &mut Cpu) -> Self {
+        let mut state = [0; MD5_SIZE];
+        md5_init(c, &mut state);
+        Self(state)
+    }
+
+    /// Take in `len` bytes at `data`, or its text if `len` is negative.
+    pub(crate) fn update(&mut self, c: &mut Cpu, data: u32, len: u64) -> R<()> {
+        md5_update(c, &mut self.0, data, len)
+    }
+
+    /// Write the digest to `out`, in the form that `size` asks for ([`crypt_md5_final`]).
+    pub(crate) fn finish(mut self, c: &mut Cpu, out: u32, size: u64) -> R<u32> {
+        md5_final(c, &mut self.0, out, size)
+    }
+}
+
 // --- CryptMD5_Init. ---------------------------------------------------------------------------
 
 /// `void CryptMD5_Init(CryptMD5Context* ctx)` (0x3f30f0): seed the four digest words and clear
 /// the byte count. The old epilogue leaves the initial D word in `v0`.
 pub fn crypt_md5_init(c: &mut Cpu, ctx: u32) -> u32 {
-    c.sw(ctx.wrapping_add(MD5_STATE_A), MD5_INITIAL_STATE[0] as u64);
-    c.sw(ctx.wrapping_add(MD5_STATE_D), MD5_INITIAL_STATE[3] as u64);
-    c.sw(ctx.wrapping_add(MD5_STATE_B), MD5_INITIAL_STATE[1] as u64);
-    c.sw(ctx.wrapping_add(MD5_STATE_C), MD5_INITIAL_STATE[2] as u64);
-    c.sw(ctx.wrapping_add(MD5_COUNT), 0);
+    md5_init(c, &mut Guest(ctx.into()))
+}
+
+fn md5_init(c: &mut Cpu, ctx: &mut impl State) -> u32 {
+    ctx.set_word(c, MD5_STATE_A, MD5_INITIAL_STATE[0]);
+    ctx.set_word(c, MD5_STATE_D, MD5_INITIAL_STATE[3]);
+    ctx.set_word(c, MD5_STATE_B, MD5_INITIAL_STATE[1]);
+    ctx.set_word(c, MD5_STATE_C, MD5_INITIAL_STATE[2]);
+    ctx.set_word(c, MD5_COUNT, 0);
     MD5_INITIAL_STATE[3]
 }
 
@@ -205,7 +275,10 @@ pub fn crypt_md5_init(c: &mut Cpu, ctx: u32) -> u32 {
 /// block, calling `CryptMD5_Transform` each time the 64-byte block fills. The context address
 /// is forwarded whole to the transform.
 pub fn crypt_md5_update(c: &mut Cpu, ctx: u64, data: u32, len: u64) -> R<()> {
-    let ctx_addr = ctx as u32;
+    md5_update(c, &mut Guest(ctx), data, len)
+}
+
+fn md5_update(c: &mut Cpu, ctx: &mut impl Digest, data: u32, len: u64) -> R<()> {
     let mut data_ptr = data;
     let mut count_left = len;
     if (count_left as i64) < 0 {
@@ -227,20 +300,19 @@ pub fn crypt_md5_update(c: &mut Cpu, ctx: u64, data: u32, len: u64) -> R<()> {
             }
         }
     }
-    let mut cursor: u64 = (rd32(c, ctx_addr) & (MD5_BLOCK_BYTES - 1)) as u64;
+    let mut cursor: u64 = (ctx.word(c, MD5_COUNT) & (MD5_BLOCK_BYTES - 1)) as u64;
     if (count_left as i64) > 0 {
-        let block = ctx_addr.wrapping_add(MD5_BLOCK);
         let mut byte = c.lbu(data_ptr);
         loop {
-            let at = block.wrapping_add(cursor as u32);
+            let at = MD5_BLOCK + cursor as u32;
             data_ptr = data_ptr.wrapping_add(1);
             cursor = sx((cursor as u32).wrapping_add(1));
-            c.sb(at, byte);
-            let count = rd32(c, ctx_addr).wrapping_add(1);
+            ctx.set_byte(c, at, byte as u32);
+            let count = ctx.word(c, MD5_COUNT).wrapping_add(1);
             let not_full = cursor != u64::from(MD5_BLOCK_BYTES);
-            c.sw(ctx_addr.wrapping_add(MD5_COUNT), count as u64);
+            ctx.set_word(c, MD5_COUNT, count);
             if !not_full {
-                call_full(c, CRYPT_MD5_TRANSFORM, [ctx, 0, 0, 0, 0, 0, 0, 0])?;
+                ctx.transform(c)?;
                 cursor = 0;
             }
             count_left = sx((count_left as u32).wrapping_sub(1));
@@ -265,23 +337,25 @@ pub fn crypt_md5_update(c: &mut Cpu, ctx: u64, data: u32, len: u64) -> R<()> {
 /// `size >= 33`, nothing for non-positive sizes, and the old zero-clear loop otherwise. The
 /// old epilogue leaves 16 (`MD5_DIGEST_BYTES`) in `v0`.
 pub fn crypt_md5_final(c: &mut Cpu, ctx: u64, out: u32, size: u64) -> R<u32> {
-    let ctx_addr = ctx as u32;
+    md5_final(c, &mut Guest(ctx), out, size)
+}
+
+fn md5_final(c: &mut Cpu, ctx: &mut impl Digest, out: u32, size: u64) -> R<u32> {
     let mut out_ptr = out;
-    let block = ctx_addr.wrapping_add(MD5_BLOCK);
-    let mut a2: u64 = (rd32(c, ctx_addr) & (MD5_BLOCK_BYTES - 1)) as u64;
-    let mut pad_byte: u64 = 0x80;
-    let mut at = block.wrapping_add(a2 as u32);
+    let mut a2: u64 = (ctx.word(c, MD5_COUNT) & (MD5_BLOCK_BYTES - 1)) as u64;
+    let mut pad_byte: u32 = 0x80;
+    let mut at = MD5_BLOCK + a2 as u32;
     loop {
-        c.sb(at, pad_byte);
+        ctx.set_byte(c, at, pad_byte);
         a2 = sx((a2 as u32).wrapping_add(1));
         let not_full = a2 != u64::from(MD5_BLOCK_BYTES);
         pad_byte = 0;
         if !not_full {
-            call_full(c, CRYPT_MD5_TRANSFORM, [ctx, 0, 0, 0, 0, 0, 0, 0])?;
+            ctx.transform(c)?;
             a2 = 0;
         }
         let keep_padding = a2 != 0x38;
-        at = block.wrapping_add(a2 as u32);
+        at = MD5_BLOCK + a2 as u32;
         if keep_padding {
             if event_due(c) {
                 deliver_event_here(c, MD5_FINAL_PAD);
@@ -291,26 +365,19 @@ pub fn crypt_md5_final(c: &mut Cpu, ctx: u64, out: u32, size: u64) -> R<u32> {
         }
     }
 
-    let count_word = rd32(c, ctx_addr);
-    let low_byte = c.lbu(ctx_addr) as u32;
-    let length = ctx_addr.wrapping_add(MD5_LENGTH_FIELD);
-    let a3 = count_word >> 29;
-    let a2 = count_word >> 5;
-    let a1 = count_word >> 13;
-    let v1 = (low_byte << 3) & 0xffff_ffff;
-    let v0 = count_word >> 21;
-    c.sb(length.wrapping_add(5), 0);
-    c.sb(length.wrapping_add(6), 0);
-    c.sb(length.wrapping_add(7), 0);
-    c.sb(length.wrapping_add(1), a2 as u64);
-    c.sb(length.wrapping_add(4), a3 as u64);
-    c.sb(length, v1 as u64);
-    c.sb(length.wrapping_add(2), a1 as u64);
-    c.sb(length.wrapping_add(3), v0 as u64);
-    call_full(c, CRYPT_MD5_TRANSFORM, [ctx, 0, 0, 0, 0, 0, 0, 0])?;
+    let count_word = ctx.word(c, MD5_COUNT);
+    let low_byte = ctx.byte(c, MD5_COUNT);
+    ctx.set_byte(c, MD5_LENGTH_FIELD + 5, 0);
+    ctx.set_byte(c, MD5_LENGTH_FIELD + 6, 0);
+    ctx.set_byte(c, MD5_LENGTH_FIELD + 7, 0);
+    ctx.set_byte(c, MD5_LENGTH_FIELD + 1, count_word >> 5);
+    ctx.set_byte(c, MD5_LENGTH_FIELD + 4, count_word >> 29);
+    ctx.set_byte(c, MD5_LENGTH_FIELD, low_byte << 3);
+    ctx.set_byte(c, MD5_LENGTH_FIELD + 2, count_word >> 13);
+    ctx.set_byte(c, MD5_LENGTH_FIELD + 3, count_word >> 21);
+    ctx.transform(c)?;
 
     let as_hex = ((size as i64) < 33) as u64;
-    let state_a = ctx_addr.wrapping_add(MD5_STATE_A);
     let a3b = as_hex;
     let mut a2b: u64 = 0;
     let mut word: u32 = 0;
@@ -318,8 +385,7 @@ pub fn crypt_md5_final(c: &mut Cpu, ctx: u64, out: u32, size: u64) -> R<u32> {
         let lane = (a2b as u32) & 3;
         let word_index = ((a2b as u32) as i32 >> 2) as u32;
         if lane == 0 {
-            let at = state_a.wrapping_add(word_index.wrapping_shl(2));
-            word = rd32(c, at);
+            word = ctx.word(c, MD5_STATE_A + 4 * word_index);
         }
         if size == u64::from(MD5_DIGEST_BYTES) {
             c.sb(out_ptr, word as u64);
@@ -384,6 +450,10 @@ pub fn crypt_md5_final(c: &mut Cpu, ctx: u64, out: u32, size: u64) -> R<u32> {
 /// `rounds`; scan the key for its length when `key_len < 0`; then shuffle the permutation
 /// `(rounds << 8)` times with the CRC table and the key.
 pub fn lobby_cipher_init(c: &mut Cpu, state: u32, key: u32, key_len: u64, rounds: u64) -> R<()> {
+    cipher_init(c, &mut Guest(state.into()), key, key_len, rounds)
+}
+
+fn cipher_init(c: &mut Cpu, state: &mut impl State, key: u32, key_len: u64, rounds: u64) -> R<()> {
     let gp = c.g[GP][0] as u32;
     if rd32(c, gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP)) == 0 {
         c.sw(gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP), 1);
@@ -402,19 +472,17 @@ pub fn lobby_cipher_init(c: &mut Cpu, state: u32, key: u32, key_len: u64, rounds
     let mut s2 = rounds;
     if (s2 as i64) >= 0 {
         let mut t1: u64 = 0xff;
-        let mut at = state.wrapping_add(0xff);
         loop {
-            c.sb(at, t1);
+            state.set_byte(c, t1 as u32, t1 as u32);
             t1 = sx((t1 as u32).wrapping_sub(1));
             let more = (t1 as i64) >= 0;
-            at = at.wrapping_sub(1);
             if more {
                 if event_due(c) {
                     deliver_event_here(c, LOBBY_CIPHER_INIT_FILL);
                 }
             } else {
-                c.sb(state.wrapping_add(LOBBY_CIPHER_CURSOR), 0);
-                c.sw(state.wrapping_add(LOBBY_CIPHER_ACCUMULATOR), 0);
+                state.set_byte(c, LOBBY_CIPHER_CURSOR, 0);
+                state.set_word(c, LOBBY_CIPHER_ACCUMULATOR, 0);
                 break;
             }
         }
@@ -452,9 +520,9 @@ pub fn lobby_cipher_init(c: &mut Cpu, state: u32, key: u32, key_len: u64, rounds
                 let old_t1 = t1;
                 let rem = div_rem(old_t1 as u32, s0 as u32);
                 let a0 = a1 & 0xff;
-                let slot = state.wrapping_add((old_t1 as u32) & LOBBY_CIPHER_MASK);
+                let slot = (old_t1 as u32) & LOBBY_CIPHER_MASK;
                 a1 >>= 8;
-                let a3 = c.lbu(slot) as u32;
+                let a3 = state.byte(c, slot);
                 t1 = sx((old_t1 as u32).wrapping_add(1));
                 let key_byte = c.lbu(key.wrapping_add(rem)) as u32;
                 let idx1 = (a0 ^ key_byte)
@@ -465,10 +533,10 @@ pub fn lobby_cipher_init(c: &mut Cpu, state: u32, key: u32, key_len: u64, rounds
                 a1 >>= 8;
                 let idx2 = v0.wrapping_shl(2).wrapping_add(LOBBY_CIPHER_CRC_TABLE);
                 a1 ^= rd32(c, idx2);
-                let at = state.wrapping_add(a1 & 0xff);
-                let v0b = c.lbu(at) as u32;
-                c.sb(slot, v0b as u64);
-                c.sb(at, a3 as u64);
+                let at = a1 & 0xff;
+                let v0b = state.byte(c, at);
+                state.set_byte(c, slot, v0b);
+                state.set_byte(c, at, a3);
                 if (t1 as i64) < (t2 as i64) {
                     if event_due(c) {
                         deliver_event_here(c, LOBBY_CIPHER_INIT_SHUFFLE);
@@ -488,37 +556,46 @@ pub fn lobby_cipher_init(c: &mut Cpu, state: u32, key: u32, key_len: u64, rounds
 /// bytes of `buf` with the cipher stream, advancing the cursor and accumulator through the
 /// CRC table and swapping the two permutation bytes each round; save cursor/accumulator.
 pub fn lobby_cipher_apply(c: &mut Cpu, state: u32, buf: u32, len: u64) -> R<()> {
-    let mut remaining = len;
-    let mut cursor = c.lbu(state.wrapping_add(LOBBY_CIPHER_CURSOR)) as u32;
-    let mut accumulator = rd32(c, state.wrapping_add(LOBBY_CIPHER_ACCUMULATOR));
     let mut at = buf;
+    cipher_apply(c, &mut Guest(state.into()), len, |c, key| {
+        let input = c.lbu(at) as u32;
+        c.sb(at, (input ^ key).into());
+        at = at.wrapping_add(1);
+    });
+    Ok(())
+}
+
+/// Give the next `len` bytes of the cipher stream to `take`.
+fn cipher_apply(
+    c: &mut Cpu,
+    state: &mut impl State,
+    len: u64,
+    mut take: impl FnMut(&mut Cpu, u32),
+) {
+    let mut remaining = len;
+    let mut cursor = state.byte(c, LOBBY_CIPHER_CURSOR);
+    let mut accumulator = state.word(c, LOBBY_CIPHER_ACCUMULATOR);
     if (remaining as i64) > 0 {
         loop {
             let old_cursor = cursor;
             let acc_low = accumulator & 0xff;
-            let old_slot = state.wrapping_add(old_cursor);
             accumulator >>= 8;
-            let old_byte = c.lbu(old_slot) as u32;
+            let old_byte = state.byte(c, old_cursor);
             cursor = (old_cursor.wrapping_add(1)) & LOBBY_CIPHER_MASK;
             remaining = sx((remaining as u32).wrapping_sub(1));
-            let new_slot = state.wrapping_add(cursor);
-            let new_byte = c.lbu(new_slot) as u32;
+            let new_byte = state.byte(c, cursor);
             let idx = (acc_low ^ old_byte)
                 .wrapping_shl(2)
                 .wrapping_add(LOBBY_CIPHER_CRC_TABLE);
             accumulator ^= rd32(c, idx);
-            let acc_slot = state.wrapping_add(accumulator & 0xff);
-            let acc_byte = c.lbu(acc_slot) as u32;
-            c.sb(new_slot, acc_byte as u64);
+            let acc_slot = accumulator & 0xff;
+            let acc_byte = state.byte(c, acc_slot);
+            state.set_byte(c, cursor, acc_byte);
             let diff = (new_byte.wrapping_sub(acc_byte)) & LOBBY_CIPHER_MASK;
-            c.sb(acc_slot, new_byte as u64);
-            let key_slot = state.wrapping_add(diff);
-            let input = c.lbu(at) as u32;
-            let key_byte = c.lbu(key_slot) as u32;
-            c.sb(at, (input ^ key_byte) as u64);
-            let more = (remaining as i64) > 0;
-            at = at.wrapping_add(1);
-            if more {
+            state.set_byte(c, acc_slot, new_byte);
+            let key_byte = state.byte(c, diff);
+            take(c, key_byte);
+            if (remaining as i64) > 0 {
                 if event_due(c) {
                     deliver_event_here(c, LOBBY_CIPHER_APPLY_BYTE);
                 }
@@ -527,12 +604,125 @@ pub fn lobby_cipher_apply(c: &mut Cpu, state: u32, buf: u32, len: u64) -> R<()> 
             }
         }
     }
-    c.sw(
-        state.wrapping_add(LOBBY_CIPHER_ACCUMULATOR),
-        accumulator as u64,
-    );
-    c.sb(state.wrapping_add(LOBBY_CIPHER_CURSOR), cursor as u64);
-    Ok(())
+    state.set_word(c, LOBBY_CIPHER_ACCUMULATOR, accumulator);
+    state.set_byte(c, LOBBY_CIPHER_CURSOR, cursor);
+}
+
+// --- Lobby_EncryptString. ---------------------------------------------------------------------
+
+/// `int Lobby_EncryptString(char* dst, int size, const char* src, const char* key, int key_len,
+/// int rounds)` (0x3f35d0): encrypt the text at `src` into the `size` bytes at `dst`, as letters
+/// and with a NUL, so `dst` can be `src`. Random letters of the shared cipher, which each key
+/// stirs, fill the rest after the end of the text. The original started them from an unset byte
+/// if there is no text at all; here that byte is 0.
+pub fn lobby_encrypt_string(
+    c: &mut Cpu,
+    dst: u32,
+    size: i32,
+    src: u32,
+    [key, key_len, rounds]: [u64; 3],
+) -> R<()> {
+    /// The letters are ' ' to '~' and, for what is not one, DEL.
+    const FIRST: u32 = b' ' as u32;
+    const LETTERS: u32 = 0x60;
+    const OTHER: u32 = 0x7f;
+    const SHIFT: u32 = 0x40;
+    const FRAME: u32 = 0x1b0;
+    with_stack(c, FRAME, |c, _| {
+        let mut own = [0; LOBBY_CIPHER_SIZE];
+        let mut shared = Guest(LOBBY_CIPHER_STATIC_STATE.into());
+        let key = key as u32;
+        cipher_init(c, &mut own, key, key_len, rounds)?;
+        let stir = sx(0u32.wrapping_sub(rounds as u32));
+        cipher_init(c, &mut shared, key, key_len, stir)?;
+        cipher_init(c, &mut shared, LOBBY_CIPHER_STIR_TEXT, u64::MAX, u64::MAX)?;
+        let [mut src, mut dst] = [src, dst];
+        let mut left = size;
+        let [mut letter, mut stream] = [0; 2];
+        while left > 1 {
+            if src != 0 {
+                letter = c.lbu(src) as u32;
+                src = if letter == 0 { 0 } else { src.wrapping_add(1) };
+            } else {
+                cipher_apply(c, &mut shared, 1, |_, key| letter ^= key);
+                letter = (letter & 0x3f) + FIRST;
+            }
+            if !(FIRST..OTHER).contains(&letter) {
+                letter = OTHER;
+            }
+            left -= 1;
+            cipher_apply(c, &mut own, 1, |_, key| stream ^= key);
+            let shift = stream % LETTERS + SHIFT;
+            c.sb(dst, ((letter + shift) % LETTERS + FIRST).into());
+            dst = dst.wrapping_add(1);
+            if left > 1 {
+                poll(c, LOBBY_ENCRYPT_LETTER);
+            }
+        }
+        if left > 0 {
+            c.sb(dst, 0);
+        }
+        Ok(())
+    })
+}
+
+// --- Lobby_DecryptString. ---------------------------------------------------------------------
+
+/// `int Lobby_DecryptString(char* dst, i64 size, const char* src, const char* key, i64 key_len,
+/// i64 rounds)` (0x3f3748): the inverse of [`lobby_encrypt_string`]: decode `src` into at most
+/// `size - 1` letters, stopping at the NUL of `src` or at a decoded DEL, then a NUL when the scan
+/// stopped short of `size` (compared as the whole 64-bit lane). The cipher is Rust's own state,
+/// stirred by the key alone (not the shared one).
+pub fn lobby_decrypt_string(
+    c: &mut Cpu,
+    dst: u32,
+    size: u64,
+    src: u32,
+    [key, key_len, rounds]: [u64; 3],
+) -> R<()> {
+    const FIRST: u32 = b' ' as u32;
+    const LETTERS: u32 = 0x60;
+    const OTHER: i32 = 0x7f;
+    const SHIFT: u32 = 0x40;
+    const FRAME: u32 = 0x1b0;
+    with_stack(c, FRAME, |c, _| {
+        let mut own = [0; LOBBY_CIPHER_SIZE];
+        cipher_init(c, &mut own, key as u32, key_len, rounds)?;
+        let limit = sx((size as u32).wrapping_sub(1)) as i64;
+        let mut dst = dst;
+        // How many letters of `src` were taken.
+        let mut taken: i64 = 0;
+        // The old frame's stream byte starts at 0 (a stale stack byte in the original).
+        let mut stream = 0u32;
+        if limit > 0 {
+            let mut letter = c.lbu(src) as u32;
+            taken = 1;
+            while letter != 0 {
+                cipher_apply(c, &mut own, 1, |_, key| stream ^= key);
+                let shift = (stream % LETTERS).wrapping_sub(SHIFT);
+                let plain = ((letter.wrapping_sub(shift) as i32) % LETTERS as i32) as u32;
+                let plain = plain.wrapping_add(FIRST);
+                c.sb(dst, plain.into());
+                if plain as u8 as i8 as i32 == OTHER {
+                    break;
+                }
+                dst = dst.wrapping_add(1);
+                if taken >= limit {
+                    break;
+                }
+                letter = c.lbu(src.wrapping_add(taken as u32)) as u32;
+                taken += 1;
+                if letter == 0 {
+                    break;
+                }
+                poll(c, LOBBY_DECRYPT_LETTER);
+            }
+        }
+        if taken < size as i64 {
+            c.sb(dst, 0);
+        }
+        Ok(())
+    })
 }
 
 // --- SocketLookup_Done. -----------------------------------------------------------------------
@@ -693,260 +883,6 @@ pub fn socket_lookup_sync(c: &mut Cpu, host: u64, service: u64) -> R<u64> {
     }
 }
 
-// --- DirtyRpc_InitRequest (owned core). --------------------------------------------------------
-
-/// `int DirtyRpc_InitRequest(handle, module, func)` (0x3f4c98, `NetLib_resolveService`): resolve
-/// the IOP service named by the two tags into the 16-byte `handle` record (index, module tag,
-/// function tag, IOP id), caching it. Returns 0 when the record already names that service and
-/// its cached directory entry still matches, 1 when the directory lists it, -1 when it does not
-/// (the record is then cleared). Owned core: the typed `NetConn*` callers fill their request
-/// records with it instead of through the register-level body, which stays installed for the
-/// callers that have not been rewritten.
-pub(crate) fn dirty_rpc_init_request(c: &mut Cpu, handle: u32, module: u32, func: u32) -> i32 {
-    let state = DIRTY_RPC_STATE;
-    if module == rd32(c, handle.wrapping_add(RPC_HANDLE_MODULE))
-        && func == rd32(c, handle.wrapping_add(RPC_HANDLE_FUNC))
-    {
-        let index = rd32(c, handle.wrapping_add(RPC_HANDLE_INDEX)) as i32;
-        if (0..RPC_DIRECTORY_CACHED_ENTRIES).contains(&index) {
-            let directory = rd32(c, state.wrapping_add(RPC_DIRECTORY_BEGIN));
-            let entry = directory.wrapping_add((index as u32) << 4);
-            if rd32(c, entry.wrapping_add(RPC_HANDLE_ID))
-                == rd32(c, handle.wrapping_add(RPC_HANDLE_ID))
-                && rd32(c, entry.wrapping_add(RPC_HANDLE_MODULE)) == module
-            {
-                return 0;
-            }
-        }
-    }
-    c.sw(handle.wrapping_add(RPC_HANDLE_FUNC), func as u64);
-    c.sw(handle.wrapping_add(RPC_HANDLE_MODULE), module as u64);
-    let mut entry = rd32(c, state.wrapping_add(RPC_DIRECTORY_BEGIN));
-    let end = rd32(c, state.wrapping_add(RPC_DIRECTORY_END));
-    while entry != end {
-        if rd32(c, entry.wrapping_add(RPC_HANDLE_MODULE)) == module
-            && rd32(c, entry.wrapping_add(RPC_HANDLE_FUNC)) == func
-        {
-            let index = c.lw(entry.wrapping_add(RPC_HANDLE_INDEX));
-            c.sw(handle.wrapping_add(RPC_HANDLE_INDEX), index);
-            let id = c.lw(entry.wrapping_add(RPC_HANDLE_ID));
-            c.sw(handle.wrapping_add(RPC_HANDLE_ID), id);
-            return 1;
-        }
-        entry = entry.wrapping_add(RPC_ENTRY_SIZE);
-    }
-    c.sw(handle.wrapping_add(RPC_HANDLE_ID), 0);
-    c.sw(handle.wrapping_add(RPC_HANDLE_INDEX), 0);
-    -1
-}
-
-// --- Lobby_EncryptString. ---------------------------------------------------------------------
-
-/// `int Lobby_EncryptString(char* out, i64 n, const char* in, const char* key, i64 key_len,
-/// i64 rounds)` (0x3f35d0): write up to `n - 1` characters of printable text derived from `in`
-/// (or from the shared cipher's own stream once `in` runs out) shifted by the keystream of a
-/// context seeded from `key`, then a NUL when `n > 0`. The context, the stream byte and the
-/// character byte are a lent frame for the typed cipher; the shared state (`0x0051eef8`) is
-/// stirred with the key and the paranoid key first, as the old body did.
-pub fn lobby_encrypt_string(
-    c: &mut Cpu,
-    out: u32,
-    n: u64,
-    input: u32,
-    key: u32,
-    key_len: u64,
-    rounds: u64,
-) -> R<()> {
-    with_stack(c, LOBBY_CIPHER_FRAME, |c, frame| {
-        let ch_at = frame.wrapping_add(LOBBY_CIPHER_CHAR);
-        let stream_at = frame.wrapping_add(LOBBY_CIPHER_STREAM);
-        let shared = LOBBY_CIPHER_STATIC_STATE;
-        c.sb(stream_at, 0);
-        // The old body read an uninitialised character byte when `in` was null on the first
-        // round: start it at 0.
-        c.sb(ch_at, 0);
-        lobby_cipher_init(c, frame, key, key_len, rounds)?;
-        let negated = sx(0u32.wrapping_sub(rounds as u32));
-        lobby_cipher_init(c, shared, key, key_len, negated)?;
-        lobby_cipher_init(c, shared, LOBBY_CIPHER_PARANOID_KEY, u64::MAX, u64::MAX)?;
-        let mut remaining = n;
-        let mut input = input;
-        let mut out = out;
-        if (remaining as i64) >= 2 {
-            loop {
-                if input != 0 {
-                    let byte = c.lbu(input);
-                    input = input.wrapping_add(1);
-                    c.sb(ch_at, byte);
-                    if byte == 0 {
-                        input = 0;
-                    }
-                } else {
-                    lobby_cipher_apply(c, shared, ch_at, 1)?;
-                    let stream = (c.lbu(ch_at) as u32 & 0x3f).wrapping_add(0x20);
-                    c.sb(ch_at, stream as u64);
-                }
-                let ch = c.lbu(ch_at) as u32;
-                if !(sx(ch.wrapping_sub(0x20)) < 0x5f) {
-                    c.sb(ch_at, 0x7f);
-                }
-                remaining = sx((remaining as u32).wrapping_sub(1));
-                lobby_cipher_apply(c, frame, stream_at, 1)?;
-                let stream = c.lbu(stream_at) as u32;
-                let ch = c.lbu(ch_at) as u32;
-                let shifted = ch.wrapping_add((stream % 0x60).wrapping_add(0x40));
-                let enc = ((shifted as i32) % 0x60) as u32;
-                c.sb(out, enc.wrapping_add(0x20) as u64);
-                let last = (remaining as i64) < 2;
-                out = out.wrapping_add(1);
-                if last {
-                    break;
-                }
-            }
-        }
-        if (remaining as i64) > 0 {
-            c.sb(out, 0);
-        }
-        Ok(())
-    })
-}
-
-// --- Lobby_DecryptString. ---------------------------------------------------------------------
-
-/// `int Lobby_DecryptString(char* out, i64 n, const char* in, const char* key, i64 key_len,
-/// i64 rounds)` (0x3f3748): the inverse of `Lobby_EncryptString`: decode `in` into at most
-/// `n - 1` characters, stopping at the input's NUL or at a decoded 0x7f, then a NUL when the
-/// scan stopped short of `n`. The cipher context and the stream byte are a lent frame for the
-/// typed cipher.
-pub fn lobby_decrypt_string(
-    c: &mut Cpu,
-    out: u32,
-    n: u64,
-    input: u32,
-    key: u32,
-    key_len: u64,
-    rounds: u64,
-) -> R<()> {
-    with_stack(c, LOBBY_CIPHER_FRAME, |c, frame| {
-        let stream_at = frame.wrapping_add(LOBBY_CIPHER_CHAR);
-        c.sb(stream_at, 0);
-        lobby_cipher_init(c, frame, key, key_len, rounds)?;
-        let limit = sx((n as u32).wrapping_sub(1));
-        let mut out = out;
-        let mut index: u64 = 0;
-        let terminate;
-        if (limit as i64) <= 0 {
-            terminate = (index as i64) < (n as i64);
-        } else {
-            let mut current = c.lbu(input) as u32;
-            index = 1;
-            if current != 0 {
-                loop {
-                    lobby_cipher_apply(c, frame, stream_at, 1)?;
-                    let stream = c.lbu(stream_at) as u32;
-                    let shift = (stream % 0x60).wrapping_sub(0x40);
-                    let diff = current.wrapping_sub(shift);
-                    let decoded = (((diff as i32) % 0x60) as u32).wrapping_add(0x20);
-                    c.sb(out, decoded as u64);
-                    if ((decoded << 24) as i32 >> 24) == 0x7f {
-                        break;
-                    }
-                    let more = (index as i64) < (limit as i64);
-                    out = out.wrapping_add(1);
-                    if !more {
-                        break;
-                    }
-                    current = c.lbu(input.wrapping_add(index as u32)) as u32;
-                    index = sx((index as u32).wrapping_add(1));
-                    if current == 0 {
-                        break;
-                    }
-                }
-            }
-            terminate = (index as i64) < (n as i64);
-        }
-        if terminate {
-            c.sb(out, 0);
-        }
-        Ok(())
-    })
-}
-
-// --- NetConnStartup. --------------------------------------------------------------------------
-
-/// `int NetConnStartup(const void* params)` (0x3f3b18): -1 when the connection layer is already
-/// open; otherwise start the DirtyRpc queue if it is not running, resolve `netw.crea` and send
-/// the startup parameters (the answer goes to the module-id word in gp), then mark it open.
-/// The request record is filled by [`dirty_rpc_init_request`]; the two outgoing stack words of
-/// `DirtyRpc_Call` (blocking completion, pointer to the module-id word) are a lent frame.
-pub fn net_conn_startup(c: &mut Cpu, params: u64) -> R<u64> {
-    let gp = c.g[GP][0] as u32;
-    if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) != 0 {
-        return Ok(u64::MAX);
-    }
-    with_stack(c, 0x50, |c, base| {
-        let started = call_full(c, DIRTY_RPC_IS_STARTED, [params, 0, 0, 0, 0, 0, 0, 0])?;
-        if (started as i64) <= 0 {
-            call_full(c, DIRTY_RPC_STARTUP, [0; 8])?;
-            call_full(c, DIRTY_RPC_INIT_IOP, [0; 8])?;
-        }
-        let request = base.wrapping_add(0x10);
-        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_CREATE);
-        let module_slot = gp.wrapping_add(NET_CONN_MODULE_GP);
-        c.sw(base.wrapping_add(8), module_slot as u64);
-        c.sw(base, 1);
-        call_full(
-            c,
-            DIRTY_RPC_CALL,
-            [
-                request as u64,
-                1,
-                0,
-                NET_RPC_STARTUP_TAG as u64,
-                params,
-                u64::MAX,
-                0,
-                0,
-            ],
-        )?;
-        c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 1);
-        Ok(0)
-    })
-}
-
-// --- NetConnQuery. ----------------------------------------------------------------------------
-
-/// `int NetConnQuery(void* self, void* config_list, int max_configs)` (0x3f3bc8): resolve
-/// `netw.list`, send it with the output list (`max_configs << 8` bytes) and return the reply
-/// word. The reply word and the two outgoing stack words are the lent frame of the
-/// `DirtyRpc_Call` boundary; the request record is owned by [`dirty_rpc_init_request`].
-pub fn net_conn_query(c: &mut Cpu, this: u64, config_list: u64, max_configs: u64) -> R<u64> {
-    with_stack(c, 0x70, |c, base| {
-        let request = base.wrapping_add(0x10);
-        let reply = base.wrapping_add(0x20);
-        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_LIST);
-        let gp = c.g[GP][0] as u32;
-        let module = c.lw(gp.wrapping_add(NET_CONN_MODULE_GP));
-        c.sw(base, 1);
-        c.sw(base.wrapping_add(8), reply as u64);
-        call_full(
-            c,
-            DIRTY_RPC_CALL,
-            [
-                request as u64,
-                5,
-                module,
-                0,
-                this,
-                u64::MAX,
-                config_list,
-                sx((max_configs as u32) << 8),
-            ],
-        )?;
-        Ok(c.lw(reply))
-    })
-}
-
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -967,6 +903,27 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_lobby_encrypt_string(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let size = arg(c, 1) as i32;
+    let cipher = [arg64(c, 3), arg64(c, 4), arg64(c, 5)];
+    if lobby_encrypt_string(c, arg(c, 0), size, arg(c, 2), cipher).is_ok() {
+        set_ret(c, 0);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_lobby_decrypt_string(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let cipher = [arg64(c, 3), arg64(c, 4), arg64(c, 5)];
+    if lobby_decrypt_string(c, arg(c, 0), arg64(c, 1), arg(c, 2), cipher).is_ok() {
+        set_ret(c, 0);
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -1034,55 +991,6 @@ fn a_socket_lookup_sync(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-fn a_lobby_encrypt_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_encrypt_string(
-        c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_zero(c, ra, r);
-}
-
-fn a_lobby_decrypt_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_decrypt_string(
-        c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_zero(c, ra, r);
-}
-
-fn a_net_conn_startup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_startup(c, arg64(c, 0));
-    done_u64(c, ra, r);
-}
-
-fn a_net_conn_query(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_query(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
-}
-
-/// Leave with `v0 = 0` (the string functions answer 0).
-fn done_zero(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[V0][0] = 0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_30f0, a_crypt_md5_init, "CryptMD5_Init"),
@@ -1097,8 +1005,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_39c8, a_socket_lookup_create, "SocketLookup_Create"),
     (0x003f_3a98, a_socket_lookup, "SocketLookup"),
     (0x003f_3ab8, a_socket_lookup_sync, "SocketLookupSync"),
-    (0x003f_3b18, a_net_conn_startup, "NetConnStartup"),
-    (0x003f_3bc8, a_net_conn_query, "NetConnQuery"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -1109,7 +1015,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, fill, Rng, DATA};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, T1, T2, T3, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyutil_5`).
@@ -1123,12 +1029,6 @@ mod tests {
     const CFG_LOOKUP: u32 = 0x08;
     const CFG_DONE_LEFT: u32 = 0x10;
     const CFG_FREE_MUTATE: u32 = 0x14;
-    /// Run the real `DirtyRpc_InitRequest` / `Lobby_CipherInit` bodies instead of the journalling
-    /// fakes (the n47 `Lobby_*String` / `NetConn*` tests, whose typed sides fold them in).
-    const CFG_REAL: u32 = 0x18;
-    const CFG_STARTED: u32 = 0x1c;
-    const CFG_REPLY: u32 = 0x20;
-    const CFG_WRITE_REPLY: u32 = 0x24;
 
     const JOURNAL: u32 = DATA + 0x11000;
     const J_CALL_COUNT: u32 = JOURNAL;
@@ -1202,9 +1102,6 @@ mod tests {
                 ssx3_ee::s14::f_003f33b0__generated,
             );
         }
-        if c.bus.read32(CFG + CFG_REAL) != 0 {
-            return ssx3_ee::s14::f_003f33b0__generated(c);
-        }
         let base = next_journal(c, J_CIPHER_COUNT, J_CIPHER_LOG, 0x20, 4);
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus.write64(base + 8 * i as u32, c.g[r][0]);
@@ -1219,9 +1116,6 @@ mod tests {
                 prev_cell(fake_dirty_rpc_init_request),
                 ssx3_ee::s14::f_003f4c98__generated,
             );
-        }
-        if c.bus.read32(CFG + CFG_REAL) != 0 {
-            return ssx3_ee::s14::f_003f4c98__generated(c);
         }
         answer(c, 0);
     }
@@ -1243,44 +1137,6 @@ mod tests {
         let arg1 = c.bus.read32(sp.wrapping_add(8));
         c.bus.write32(base + 0x40, arg0);
         c.bus.write32(base + 0x44, arg1);
-        if c.bus.read32(CFG + CFG_WRITE_REPLY) != 0 && arg0 == 1 && arg1 != 0 {
-            let reply = c.bus.read32(CFG + CFG_REPLY);
-            c.sw(arg1, reply as u64);
-        }
-        answer(c, 0);
-    }
-
-    fn fake_dirty_rpc_is_started(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_is_started),
-                ssx3_ee::s14::f_003f5470__generated,
-            );
-        }
-        let v = c.bus.read32(CFG + CFG_STARTED);
-        answer(c, v);
-    }
-
-    fn fake_dirty_rpc_startup(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_startup),
-                ssx3_ee::s14::f_003f5000__generated,
-            );
-        }
-        answer(c, 0);
-    }
-
-    fn fake_dirty_rpc_init_iop(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_init_iop),
-                ssx3_ee::s14::f_003f4d68__generated,
-            );
-        }
         answer(c, 0);
     }
 
@@ -1402,21 +1258,6 @@ mod tests {
                 prev_cell(fake_dirty_rpc_call),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5470),
-                fake_dirty_rpc_is_started,
-                prev_cell(fake_dirty_rpc_is_started),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5000),
-                fake_dirty_rpc_startup,
-                prev_cell(fake_dirty_rpc_startup),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4D68),
-                fake_dirty_rpc_init_iop,
-                prev_cell(fake_dirty_rpc_init_iop),
-            );
-            hook(
                 addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BB0),
                 fake_net_rpc_alloc,
                 prev_cell(fake_net_rpc_alloc),
@@ -1487,42 +1328,6 @@ mod tests {
                 fix(c, &mut r, seed);
             },
             fakes::kernel_map,
-            &[],
-        );
-    }
-
-    /// The typed side calls the cipher, the request-record core and nothing else the old body
-    /// called: drop those entries (they ran real code on the old side) from the comparison.
-    fn map_native(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        match r[0] as u32 {
-            0x003f_33b0 | 0x003f_3530 | 0x003f_4c98 => fakes::Map::Drop(0),
-            _ => fakes::kernel_map(c, r),
-        }
-    }
-
-    /// `run` for the n47 functions: the old body's cipher and request-record callees run their
-    /// real code and are folded into the typed side.
-    fn run_native(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-                c.pc = entry;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                arm(c);
-                put32(c, CFG + CFG_REAL, 1);
-                c.bus.write64(RESULT, 0);
-                fix(c, &mut r, seed);
-            },
-            map_native,
             &[],
         );
     }
@@ -1975,270 +1780,191 @@ mod tests {
             },
         );
     }
+}
 
-    // --- Lobby_EncryptString / Lobby_DecryptString. -------------------------------------------
-    // The cipher and the request-record callees run real code on the old side and are folded
-    // into the typed side. Branches (encrypt): null input (the shared stream makes the text),
-    // text that ends before `n` (switch to the shared stream mid-string), control/DEL/space
-    // characters (the 0x7f substitution), `n` of 0, 1, 2, and a noncanonical `n` with a high
-    // word; the lazy static cipher initialisation both pending and done. (decrypt): `n` of 0, 1,
-    // 2 and longer, a NUL in the input, a decoded 0x7f stopping the scan, running out of `n`.
-    // The old character byte of a null-input first round was uninitialised stack: the fixture
-    // zeroes the old frame, where the typed side starts it at 0.
+#[cfg(all(test, feature = "ee-reference"))]
+mod encrypt_tests {
+    use super::*;
+    use crate::difftest::{Rng, GAME_GP};
+    use crate::net_fakes::*;
+    use crate::ssx3_ee::s14;
 
-    fn lobby_string_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, decrypt: bool) {
-        const IN: u32 = AUX;
-        const KEY: u32 = AUX + 0x100;
-        elf_image(c);
-        for i in 0..0x6cu32 {
-            put32(c, crate::difftest::SP - 0x1b0 + 4 * i, 0);
-        }
-        let gp = c.g[GP][0] as u32;
-        put32(
-            c,
-            gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP),
-            (seed / 3 % 2) as u32,
-        );
-        fill(c, r, LOBBY_CIPHER_STATIC_STATE, 0x110 / 4);
-        put32(c, CFG + CFG_REAL, 1);
-        for i in 0..0x40u32 {
-            c.bus.write8(OUT + i, 0xcd);
-        }
-        put_cstr(c, KEY, b"secret");
-        let case = seed % 8;
-        let input: Option<Vec<u8>> = if decrypt {
-            let mut text: Vec<u8> = (0..24)
-                .map(|_| 0x20 + (r.next_u32() % 0x60) as u8)
-                .collect();
-            let stop = [5usize, 24, 2, 9, 12, 20, 6, 24][case as usize];
-            text.truncate(stop.min(24));
-            Some(text)
+    const DEST: u32 = OBJECT;
+    const KEY: &[u8] = b"Kaori & Zoe";
+
+    fn encrypt(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        const TEXTS: [&[u8]; 6] = [
+            b"Mountain Pass 7",
+            b"",
+            b" ~\x7f\x80\xff\x1f\t\n!",
+            b"0123456789012345678901234567890123456789",
+            b"a",
+            b"zz",
+        ];
+        const SIZES: [u64; 8] = [0x21, 0x10, 2, 1, 0, u64::MAX, 3, 0x40];
+        let source = text(c, 0, TEXTS[(seed % 6) as usize]);
+        // In place, or no text at all.
+        let source = if seed / 6 == 6 { 0 } else { pointer(r, source) };
+        let dest = if seed / 6 == 5 {
+            source
         } else {
-            match case {
-                0 => None,
-                1 => Some(b"Hello, World!".to_vec()),
-                2 => Some(b"abc".to_vec()),
-                3 => Some(vec![0x01, 0x7f, b'~', b' ']),
-                4 | 5 => Some(b"zz".to_vec()),
-                6 => Some(b"xy".to_vec()),
-                _ => Some(b"abcdefgh".to_vec()),
-            }
+            pointer(r, DEST)
         };
-        let in_ptr = match &input {
-            Some(text) => {
-                put_cstr(c, IN, text);
-                IN
-            }
-            None => 0,
-        };
-        let n: u64 = match (decrypt, case) {
-            (false, 0) => 6,
-            (false, 1) => 20,
-            (false, 2) => 10,
-            (false, 3) => 5,
-            (false, 4) => 0,
-            (false, 5) => 1,
-            (false, 6) => 2,
-            (false, _) => 0x0000_0001_0000_0003,
-            (true, 0) => 0,
-            (true, 1) => 1,
-            (true, 2) => 2,
-            (true, 3) => 6,
-            (true, 4) => 30,
-            (true, 5) => 4,
-            (true, 6) => 0x0000_0001_0000_0004,
-            (true, _) => 12,
-        };
-        c.g[A0][0] = sx(OUT);
-        c.g[A1][0] = n;
-        c.g[A2][0] = sx(in_ptr);
-        c.g[A3][0] = sx(KEY);
-        c.g[T0][0] = [u64::MAX, 6, 6][(seed / 6 % 3) as usize];
-        c.g[T1][0] = [1u64, 2, 0][(seed / 4 % 3) as usize];
+        let key = text(c, 1, KEY);
+        // The key as text or by its length, without one, and some rounds.
+        let length = [u64::MAX, KEY.len() as u64, 0, 3][(seed / 3 % 4) as usize];
+        let rounds = [2, 0, 1, u64::MAX, 3][(seed % 5) as usize];
+        if source == 0 || rounds == u64::MAX {
+            // The original starts from what the stack held.
+            clear_stack(c);
+        }
+        let size = SIZES[(seed % 8) as usize];
+        args(c, &[dest, size, source, pointer(r, key), length, rounds]);
+        // The shared cipher is there already, with some state, or not.
+        let ready = u32::from(seed % 4 != 0);
+        c.bus.write32(GAME_GP + LOBBY_CIPHER_INITIALIZED_GP, ready);
+        if ready != 0 {
+            crate::difftest::fill(
+                c,
+                r,
+                LOBBY_CIPHER_STATIC_STATE,
+                LOBBY_CIPHER_SIZE as u32 / 4,
+            );
+        }
     }
 
-    v0_pair!(
-        old_lobby_encrypt_string,
-        new_lobby_encrypt_string,
-        ssx3_ee::s14::f_003f35d0__generated,
-        a_lobby_encrypt_string
-    );
+    const ENCRYPT: Row = Row {
+        entry: 0x003f_35d0,
+        old: s14::f_003f35d0__generated,
+        table: TYPED,
+        seeds: 48,
+        fixture: encrypt,
+        exits: &[(&[], Some(0))],
+    };
 
     #[test]
     fn lobby_encrypt_string_boundary() {
-        run_native(
-            old_lobby_encrypt_string,
-            new_lobby_encrypt_string,
-            0x003f_35d0,
-            96,
-            &|c, r, seed| lobby_string_fixture(c, r, seed, false),
-        );
+        check(ENCRYPT);
     }
 
-    v0_pair!(
-        old_lobby_decrypt_string,
-        new_lobby_decrypt_string,
-        ssx3_ee::s14::f_003f3748__generated,
-        a_lobby_decrypt_string
-    );
+    /// Branches: `size` of 0, 1, 2, longer, and with a high word; a NUL in the text; a decoded
+    /// DEL; the text outlasting `size`; the cipher keyed by length, by text, and by none.
+    fn decrypt(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        const SIZES: [u64; 8] = [0, 1, 2, 6, 30, 4, 0x1_0000_0004, 12];
+        const STOPS: [usize; 8] = [5, 24, 2, 9, 12, 20, 6, 24];
+        let mut letters: Vec<u8> = (0..24)
+            .map(|_| 0x20 + (r.next_u32() % 0x60) as u8)
+            .collect();
+        letters.truncate(STOPS[(seed % 8) as usize]);
+        let source = text(c, 0, &letters);
+        let key = text(c, 1, KEY);
+        let length = [u64::MAX, KEY.len() as u64, 0][(seed / 6 % 3) as usize];
+        let rounds = [1, 2, 0][(seed / 4 % 3) as usize];
+        // The original starts its stream byte from what the stack held.
+        clear_stack(c);
+        let dest = pointer(r, DEST);
+        let source = pointer(r, source);
+        let key = pointer(r, key);
+        let size = SIZES[(seed % 8) as usize];
+        args(c, &[dest, size, source, key, length, rounds]);
+    }
+
+    const DECRYPT: Row = Row {
+        entry: 0x003f_3748,
+        old: s14::f_003f3748__generated,
+        table: TYPED,
+        seeds: 96,
+        fixture: decrypt,
+        exits: &[(&[], Some(0))],
+    };
 
     #[test]
     fn lobby_decrypt_string_boundary() {
-        run_native(
-            old_lobby_decrypt_string,
-            new_lobby_decrypt_string,
-            0x003f_3748,
-            160,
-            &|c, r, seed| lobby_string_fixture(c, r, seed, true),
-        );
+        check(DECRYPT);
     }
 
-    // --- DirtyRpc request records for NetConnStartup / NetConnQuery. ----------------------------
-    // The service directory is three entries ("netw"/"crea", "netw"/"list", "name"/"look") at
-    // `DIRECTORY`; the old frame's request record is pre-seeded at the (equal) typed address.
-
-    const DIRECTORY: u32 = DATA + 0x28000;
-
-    fn rpc_directory_fixture(c: &mut Cpu, seed: u32, request: u32) {
-        let entries: [[u32; 4]; 3] = [
-            [0, NET_RPC_SERVICE, NET_RPC_CREATE, 0x1111],
-            [1, NET_RPC_SERVICE, NET_RPC_LIST, 0x2222],
-            [2, 0x6e61_6d65, 0x6c6f_6f6b, 0x3333],
-        ];
-        for (i, e) in entries.iter().enumerate() {
-            for (j, w) in e.iter().enumerate() {
-                put32(c, DIRECTORY + 16 * i as u32 + 4 * j as u32, *w);
-            }
+    /// Texts that another implementation made of a text and of none.
+    #[test]
+    fn lobby_encrypt_string_known_text() {
+        fn known(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            encrypt(c, r, s, 0);
+            let source = text(c, 0, b"Mountain Pass 7");
+            let key = text(c, 1, KEY);
+            let (source, size) = if seed == 0 { (source, 0x21) } else { (0, 12) };
+            args(c, &[sx(DEST), size, sx(source), sx(key), u64::MAX, 2]);
+            dirty_stack(c);
         }
-        let state = DIRTY_RPC_STATE;
-        put32(c, state + RPC_DIRECTORY_BEGIN, DIRECTORY);
-        let count = if seed % 5 == 2 { 0 } else { 3 };
-        put32(c, state + RPC_DIRECTORY_END, DIRECTORY + 16 * count);
-        // The request record at `request`: untouched garbage, a cached record naming the
-        // service (index 0 / 1), the same with a stale id, and an out-of-range index.
-        let service_func = if seed % 2 == 0 {
-            [NET_RPC_CREATE, 0u32]
-        } else {
-            [NET_RPC_LIST, 1u32]
-        };
-        match seed % 5 {
-            1 => {
-                put32(c, request + RPC_HANDLE_INDEX, service_func[1]);
-                put32(c, request + RPC_HANDLE_MODULE, NET_RPC_SERVICE);
-                put32(c, request + RPC_HANDLE_FUNC, service_func[0]);
-                put32(
-                    c,
-                    request + RPC_HANDLE_ID,
-                    [0x1111, 0x2222][service_func[1] as usize],
-                );
-            }
-            3 => {
-                put32(c, request + RPC_HANDLE_INDEX, service_func[1]);
-                put32(c, request + RPC_HANDLE_MODULE, NET_RPC_SERVICE);
-                put32(c, request + RPC_HANDLE_FUNC, service_func[0]);
-                put32(c, request + RPC_HANDLE_ID, 0xdead);
-            }
-            4 => {
-                put32(c, request + RPC_HANDLE_INDEX, 200);
-                put32(c, request + RPC_HANDLE_MODULE, NET_RPC_SERVICE);
-                put32(c, request + RPC_HANDLE_FUNC, service_func[0]);
-                put32(c, request + RPC_HANDLE_ID, 0x1111);
-            }
-            _ => {
-                for i in 0..4u32 {
-                    put32(c, request + 4 * i, 0);
+        let texts: [&[u8]; 2] = [
+            b"~xst['9}?z\x22KKTKysW\x22IQ#U$'p]jW:?-\0",
+            b"i=F3'ejOv]v\0",
+        ];
+        for (seed, text) in (0..).zip(texts) {
+            let (_, mut c) = alone(
+                Row {
+                    fixture: known,
+                    ..ENCRYPT
+                },
+                seed,
+            );
+            let found: Vec<u8> = (DEST..)
+                .take(text.len())
+                .map(|at| c.bus.read8(at))
+                .collect();
+            assert_eq!(found, text);
+        }
+    }
+
+    /// The two states of a digest and of a cipher, in the game's memory and in Rust's.
+    #[test]
+    fn owned_states_match_pointer() {
+        let mut c = crate::difftest::fresh();
+        crate::difftest::elf_image(&mut c);
+        c.g[GP][0] = GAME_GP.into();
+        c.next_event = u64::MAX;
+        let c = &mut c;
+        const STATE: u32 = OBJECT;
+        const TEXT: u32 = OTHER;
+        for length in [0, 1, 0x37, 0x38, 0x3f, 0x40, 0x41, 0x90] {
+            put_text(c, TEXT, &letters(length));
+            for size in [0x10, 0x21] {
+                let [owned, guest] = [DEST + 0x400, DEST + 0x500];
+                for at in owned..guest + 0x100 {
+                    c.bus.write8(at, 0xa5);
+                }
+                let mut digest = Md5::new(c);
+                let mut state = Guest(STATE.into());
+                md5_init(c, &mut state);
+                for part in [u64::MAX, length as u64] {
+                    digest.update(c, TEXT, part).ok().unwrap();
+                    md5_update(c, &mut state, TEXT, part).ok().unwrap();
+                }
+                digest.finish(c, owned, size).ok().unwrap();
+                md5_final(c, &mut state, guest, size).ok().unwrap();
+                for at in 0..0x100 {
+                    let [owned, guest] = [owned, guest].map(|base| c.bus.read8(base + at));
+                    assert_eq!(owned, guest, "{length} letters, size {size}, byte {at}");
                 }
             }
         }
-    }
-
-    // --- NetConnStartup. ----------------------------------------------------------------------
-    // Branches: already open (-1, no calls; nonzero and sign-bit flags), not started (IsStarted
-    // answers 0, -1: Startup and InitIop run) and started (1, positive), the request resolved
-    // from the directory (found / cached / stale / out-of-range / absent); the whole 64-bit
-    // parameter lane reaches IsStarted (a0) and DirtyRpc_Call (t0); the module-id pointer and
-    // the blocking completion are the two outgoing stack words.
-
-    v0_pair!(
-        old_net_conn_startup,
-        new_net_conn_startup,
-        ssx3_ee::s14::f_003f3b18__generated,
-        a_net_conn_startup
-    );
-
-    #[test]
-    fn net_conn_startup_boundary() {
-        run_native(
-            old_net_conn_startup,
-            new_net_conn_startup,
-            0x003f_3b18,
-            60,
-            &|c, r, seed| {
-                let gp = c.g[GP][0] as u32;
-                let open = match seed % 6 {
-                    0 | 1 | 2 => 0u32,
-                    3 => 1,
-                    4 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, gp + NET_CONN_OPEN_GP, open);
-                put32(
-                    c,
-                    CFG + CFG_STARTED,
-                    [0u32, 0xffff_ffff, 1, 0x7fff_ffff][(seed / 6 % 4) as usize],
-                );
-                rpc_directory_fixture(c, seed / 3, crate::difftest::SP - 0x50 + 0x10);
-                let params = match seed % 4 {
-                    0 => sx(DATA + 0x29000),
-                    1 => (0x0000_0005u64 << 32) | (DATA + 0x29000) as u64,
-                    2 => 0,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.g[A0][0] = params;
-            },
-        );
-    }
-
-    // --- NetConnQuery. ------------------------------------------------------------------------
-    // Branches: the request resolved from the directory five ways (see the fixture), the reply
-    // word written through the stack pointer and read back sign-extended (0, 4, -1,
-    // 0x80000000), `max_configs << 8` with a wrapping count, the whole 64-bit `self` and
-    // config-list lanes.
-
-    v0_pair!(
-        old_net_conn_query,
-        new_net_conn_query,
-        ssx3_ee::s14::f_003f3bc8__generated,
-        a_net_conn_query
-    );
-
-    #[test]
-    fn net_conn_query_boundary() {
-        run_native(
-            old_net_conn_query,
-            new_net_conn_query,
-            0x003f_3bc8,
-            80,
-            &|c, r, seed| {
-                let gp = c.g[GP][0] as u32;
-                put32(c, gp + NET_CONN_MODULE_GP, r.next_u32());
-                put32(c, CFG + CFG_WRITE_REPLY, 1);
-                put32(
-                    c,
-                    CFG + CFG_REPLY,
-                    [0u32, 4, 0xffff_ffff, 0x8000_0000, 7][(seed / 5 % 5) as usize],
-                );
-                rpc_directory_fixture(c, seed, crate::difftest::SP - 0x70 + 0x10);
-                let this = match seed % 3 {
-                    0 => sx(DATA + 0x29000),
-                    1 => (0x0000_0003u64 << 32) | (DATA + 0x29000) as u64,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.g[A0][0] = this;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A2][0] =
-                    [1u64, 0x7f, 0x0100_0001, 0xffff_ffff_ffff_ffff][(seed / 3 % 4) as usize];
-            },
-        );
+        let key = text(c, 0, KEY);
+        let mut owned = [0xa5; LOBBY_CIPHER_SIZE];
+        let mut guest = Guest(STATE.into());
+        (0..LOBBY_CIPHER_SIZE as u32).for_each(|at| c.bus.write8(STATE + at, 0xa5));
+        // The second call goes on with the state of the first.
+        for rounds in [2, u64::MAX] {
+            cipher_init(c, &mut owned, key, u64::MAX, rounds)
+                .ok()
+                .unwrap();
+            cipher_init(c, &mut guest, key, u64::MAX, rounds)
+                .ok()
+                .unwrap();
+            let [mut from_owned, mut from_guest] = [vec![], vec![]];
+            cipher_apply(c, &mut owned, 300, |_, key| from_owned.push(key));
+            cipher_apply(c, &mut guest, 300, |_, key| from_guest.push(key));
+            assert_eq!(from_owned, from_guest);
+            for at in 0..LOBBY_CIPHER_SIZE as u32 {
+                assert_eq!(owned[at as usize], c.bus.read8(STATE + at), "byte {at}");
+            }
+        }
     }
 }

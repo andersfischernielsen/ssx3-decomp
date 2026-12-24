@@ -1073,7 +1073,7 @@ struct PendingNumbers(Vec<PendingNumber>);
 
 /// Owned counterpart of `tag_field_set_raw`. Class 1 introduces the
 /// value. A tilde starts a block and always appends, even for a repeated key.
-fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field: &[u8]) -> u64 {
+pub(crate) fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field: &[u8]) -> u64 {
     if field.first().copied().unwrap_or(0) < 0x21 {
         return u64::MAX;
     }

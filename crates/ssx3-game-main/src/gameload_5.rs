@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::waits::wait_round;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
 
@@ -759,10 +760,8 @@ pub fn game_module_cancel_overlay_state(c: &mut Cpu, game: u32) -> R<u64> {
 
 // --- GameModule_LoadWorld (0x0022f6b0). ---------------------------------------------------------
 
-/// One scanline of the NTSC frame (`ssx3_ps2::machine::HSYNC_CYCLES`) and the bound of the
-/// section wait.
-const HSYNC_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-const MAX_WAIT_ROUNDS: u32 = 0x0100_0000;
+/// The loop head of the section wait.
+const SECTION_WAIT_HEAD: u32 = 0x0022_f978;
 
 /// `operator new(size, tag, 0, 0)` (`cMemMan_alloc`).
 fn alloc(c: &mut Cpu, size: u32, tag: u32) -> R<u32> {
@@ -779,28 +778,6 @@ fn assign_world_path(c: &mut Cpu, iface: u32, offset: u32, target: u32) -> R<u32
     bx::bx_string_dtor_value(c, sum)?;
     bx::bx_string_dtor_value(c, location)?;
     Ok(target)
-}
-
-/// One round of the section wait: up to a scanline of time passes (to the next event if that is
-/// sooner) and the events due by then are delivered. Halts after [`MAX_WAIT_ROUNDS`].
-fn wait_round(c: &mut Cpu, round: &mut u32) -> R<()> {
-    *round += 1;
-    if *round > MAX_WAIT_ROUNDS {
-        let pc = c.pc;
-        (c.hooks.fatal)(
-            c,
-            pc,
-            "GameModule_LoadWorld: the first section never loaded",
-        );
-        return Err(Unwound);
-    }
-    let step = c.next_event.saturating_sub(c.cycles).clamp(1, HSYNC_CYCLES);
-    c.cycles += step;
-    if c.cycles >= c.next_event {
-        let pc = c.pc;
-        deliver_event_here(c, pc);
-    }
-    Ok(())
 }
 
 /// `void GameModule_LoadWorld(GameModule* self)` (0x22f6b0, C++ `cGame_loadTrack`): load the race
@@ -881,7 +858,10 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
         let world = c.read_object::<GameModule, _>(this, |g| g.world);
         gcall(c, WORLD_UPDATE, [world])?;
         gcall(c, EA_THREAD_YIELD, [0])?;
-        wait_round(c, &mut round)?;
+        let stuck = "GameModule_LoadWorld: the first section never loaded";
+        if !wait_round(c, &mut round, SECTION_WAIT_HEAD, stuck) {
+            return Err(Unwound);
+        }
     }
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
     let world_data = lw(c, world);
@@ -1881,6 +1861,13 @@ mod tests {
                 load_map,
                 &[],
             );
+            // The two rounds of seed 4 are time, not charges.
+            let mut c = crate::difftest::fresh();
+            setup_load(&mut c, 4);
+            let start = c.cycles;
+            (c.clock, c.next_event) = (Some(start), u64::MAX);
+            new_load(&mut c);
+            assert_eq!(c.now() - start, 2 * ssx3_game_base::waits::testing::LINE);
             return;
         }
         in_child("game_module_load_world_boundary", CHILD_ENV);

@@ -1,6 +1,6 @@
 //! `lobbyapi_4` (dirtysock, `src/dirtysock/lobby.cpp`): the lobby list-entry helpers, the record
-//! and status getters, the request-cancel walk, the event pop and the packet debug printer,
-//! native (cluster n21, list `list-n21-dirtysock-lobbyapi-4`).
+//! and status getters, the request-cancel walk, the event pop, the packet debug printer, and the
+//! sending of packets and pings, native (cluster n21, list `list-n21-dirtysock-lobbyapi-4`).
 //!
 //! The `LobbyApi` object, its list slots (`+0x310`, 8 slots of `0x14` bytes) and request queue
 //! (`+0x53c`) stay in guest RAM at their addresses and layouts, reached through the named
@@ -13,13 +13,6 @@
 //! `LobbyApi_DebugPrintf` in a typed-filled scratch frame of the old size (`0x40`), lent to that
 //! one call.
 //!
-//! `LobbyApi_Ping` builds its `{name, addr}` tag record as an owned `TagRecord` and lends it to
-//! the one `ProtoPingRequest` call (the ping channel keeps the pointer until the send). In
-//! `LobbyApi_Send` the packet record is a lent `0x290`-byte frame of the old size: the typed tag
-//! cores (`tag_field_merge`, `TagRecord::guest` writers, the field readers and the cipher) fill it
-//! in place and the one `ProtoAriesSend` reads it (the transport keeps the pointer). The record
-//! is not an owned value because `TagFieldMerge` has no owned-record core yet.
-//!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register
 //! saves (apart from the `LobbyApi_DebugPacket` stack arguments), event delivery timing (native
 //! code charges no cycles; structured loop checks remain at the old heads), stale argument
@@ -27,12 +20,14 @@
 //! from `LobbyApi_DebugPacket`'s last `DebugPrintf` result. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::buddyapi::guest_text;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::lobbyutil_5::lobby_encrypt_string;
-use crate::tags::{tag_field_find, TagRecord};
-use crate::tags_2::tag_field_merge;
-use crate::tags_3::{tag_field_get_number, tag_field_get_string};
+use crate::tags::{strnzcpy_value, tag_field_find, write_text, TagRecord};
+use crate::tags_2::poll;
+use crate::tags_3::tag_field_get_number;
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -56,24 +51,22 @@ const LOBBY_HASH_POP_ANY: u32 = 0x003e_e9a0;
 const PROTO_ARIES_SEND: u32 = 0x003f_5910;
 const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
 const PROTO_PING_REQUEST: u32 = 0x003e_7450;
-const STRNCPY: u32 = 0x0041_6ce0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `LobbyApi` fields used here.
-#[cfg(all(test, feature = "ee-reference"))]
 const LOBBY_API_ARIES: u32 = 0x00;
 const LOBBY_API_PING_CHAN: u32 = 0x04;
-const LOBBY_API_EVENTS: u32 = 0x08;
-const LOBBY_API_KEY: u32 = 0x24;
-const LOBBY_API_PASS_NUMBER: u32 = 0x4b8;
-const LOBBY_API_PASS_CODE: u32 = 0x4bc;
-const LOBBY_API_CONNECT_WORD: u32 = 0x50c;
-const LOBBY_API_PING_COUNT: u32 = 0x540;
+/// The server's key for passwords (16 bytes), empty if it sent none.
+const LOBBY_API_SERVER_KEY: u32 = 0x24;
 const LOBBY_API_TAG_BUF: u32 = 0x34;
-const LOBBY_PINGREQ_ADDR: u32 = 0x08;
-const LOBBY_PINGREQ_DEADLINE: u32 = 0x0c;
-const LOBBY_PINGREQ_NAME: u32 = 0x18;
+const LOBBY_API_SESSION: u32 = 0x4b8;
+const LOBBY_API_MASK: u32 = 0x4bc;
+/// The list that answers to `snap` go to, and how many of these are due.
+const LOBBY_API_SNAPSHOT_LIST: u32 = 0x508;
+const LOBBY_API_SNAPSHOTS: u32 = 0x50c;
+const LOBBY_API_PING_COUNT: u32 = 0x540;
+const LOBBY_API_EVENTS: u32 = 0x08;
 const LOBBY_API_STATE_TAG: u32 = 0x0c;
 const LOBBY_API_USER_RECORD: u32 = 0x134;
 const LOBBY_API_PERS_RECORD: u32 = 0x174;
@@ -95,6 +88,11 @@ const LOBBY_API_REQUESTS: u32 = 0x53c;
 
 /// Request-queue node (`0x44` bytes): id (`+0x00`), reply callback (`+0x38`), next link (`+0x40`).
 const LOBBY_REQ_ID: u32 = 0x0;
+/// A ping request's address, deadline and name.
+const LOBBY_REQ_ADDRESS: u32 = 0x8;
+const LOBBY_REQ_DEADLINE: u32 = 0xc;
+const LOBBY_REQ_NAME: u32 = 0x18;
+const LOBBY_REQ_NAME_SIZE: u32 = 0x20;
 const LOBBY_REQ_ARG2: u32 = 0x38;
 const LOBBY_REQ_NEXT: u32 = 0x40;
 
@@ -104,22 +102,6 @@ const LOBBY_RANKED_RECORD_SIZE: u32 = 0xa8;
 
 /// Four-character tags and debug formats.
 const TAG_STAT: u32 = 0x7374_6174;
-const STATE_IDLE: u32 = 0x6964_6c65;
-const STATE_AUTH: u32 = 0x6175_7468;
-const STATE_ACCT: u32 = 0x6163_6374;
-const STATE_CONN: u32 = 0x636f_6e6e;
-const STATE_SKEY: u32 = 0x736b_6579;
-const TAG_PING: u64 = 0x7069_6e67;
-const TAG_SNAP: u64 = 0x736e_6170;
-const TAG_PASS: u32 = 0x7061_7373;
-/// Lobby string table (page `0x4a0000`): the packet's name key, password key (`0x4a48d8`), default
-/// name, pass-number key, and the snapshot slot key.
-const KEY_NAME: u32 = 0x004a_4880;
-const KEY_ADDRESS: u32 = 0x004a_4890;
-const KEY_PASS: u32 = 0x004a_48d8;
-const DEFAULT_NAME: u32 = 0x004a_4888;
-const KEY_PASS_NUMBER: u32 = 0x004a_48e0;
-const KEY_SLOT: u32 = 0x004a_48e8;
 const TAG_RFLG: u32 = 0x7266_6c67;
 const TAG_EXTN: u32 = 0x6578_746e;
 const TAG_LOCL: u32 = 0x6c6f_636c;
@@ -128,6 +110,19 @@ const TAG_MORE: u32 = 0x6d6f_7265;
 const TAG_SLOT: u32 = 0x736c_6f74;
 const TAG_USER: u32 = 0x7573_6572;
 const TAG_ACCT: u32 = 0x6163_6374;
+const TAG_AUTH: u32 = 0x6175_7468;
+const TAG_CONN: u32 = 0x636f_6e6e;
+const TAG_IDLE: u32 = 0x6964_6c65;
+const TAG_PASS: u32 = 0x7061_7373;
+const TAG_PING: u32 = 0x7069_6e67;
+const TAG_SKEY: u32 = 0x736b_6579;
+const TAG_SNAP: u32 = 0x736e_6170;
+
+const KEY_ADDR: u64 = 0x004a_4890;
+const KEY_CHAN: u32 = 0x004a_48e8;
+const KEY_MASK: u64 = 0x004a_48e0;
+const KEY_NAME: u64 = 0x004a_4880;
+const KEY_PASS: u64 = 0x004a_48d8;
 const TAG_PERS: u32 = 0x7065_7273;
 const TAG_ROOM: u32 = 0x726f_6f6d;
 const TAG_PLAY: u32 = 0x706c_6179;
@@ -547,11 +542,190 @@ pub fn lobby_api_debug_packet(c: &mut Cpu, api: u32, packet: u32) -> R<()> {
     })
 }
 
+// --- LobbyApi_Send. ----------------------------------------------------------------------------
+
+/// `int LobbyApi_Send(LobbyApi* api, int kind, const char* text, Callback* callback, void* arg)`
+/// (0x3e8b10): send a packet, whose answer goes to `callback`. The packets that log in also carry
+/// the client's own fields, and their password is encrypted. Returns the request's id, -1 when the
+/// lobby is not ready, or -2 when there is no memory for the request.
+pub fn lobby_api_send(
+    c: &mut Cpu,
+    api: u64,
+    [kind, text]: [u64; 2],
+    [callback, arg]: [u64; 2],
+) -> R<u64> {
+    const FRAME: u32 = 0x290;
+    let at = |offset: u32| (api as u32).wrapping_add(offset);
+    request_frame(c, FRAME, |c, sp| {
+        let state = c.lw(at(LOBBY_API_STATE_TAG)) as u32;
+        if ![TAG_IDLE, TAG_AUTH, TAG_ACCT, TAG_SKEY].contains(&state) {
+            return Ok(u64::MAX);
+        }
+        let request = call_wide(c, LOBBY_API_ADD_REQUEST, [api, kind, callback, arg])?;
+        if request == 0 {
+            return Ok(-2i64 as u64);
+        }
+        let mut lent = text;
+        if [TAG_AUTH, TAG_ACCT, TAG_PASS].map(sx).contains(&kind) {
+            login_record(c, api as u32, text as u32, sp)?.lend(c, sp);
+            lent = sx(sp);
+        }
+        if kind == sx(TAG_SNAP) {
+            expect_snapshot(c, api as u32, lent as u32)?;
+        }
+        let connection = c.lw(at(LOBBY_API_ARIES));
+        call_wide(c, PROTO_ARIES_SEND, [connection, kind, 0, lent, u64::MAX])?;
+        Ok(c.lw((request as u32).wrapping_add(LOBBY_REQ_ID)))
+    })
+}
+
+/// `text` with the client's own fields and the password encrypted: with the server's key if it
+/// sent one, else with the mask that came with the session. `sp` is the frame of the sender.
+fn login_record(c: &mut Cpu, api: u32, text: u32, sp: u32) -> R<TagRecord> {
+    const RECORD_SIZE: u32 = 0x200;
+    const LENT_PASSWORD: u32 = RECORD_SIZE + 1;
+    const PASSWORD_SIZE: u32 = 0x1f;
+    /// Marks a password that was encrypted with the server's key.
+    const KEY_MARK: u8 = b'~';
+    let mut bytes = strnzcpy_value(c, RECORD_SIZE, text);
+    bytes.pop();
+    let mut record = TagRecord::Owned {
+        bytes,
+        limit: RECORD_SIZE as usize,
+    };
+    record.merge(c, api.wrapping_add(LOBBY_API_TAG_BUF));
+    let password = record.string(c, b"PASS", PASSWORD_SIZE.into());
+    let lent = sp.wrapping_add(LENT_PASSWORD);
+    write_text(c, lent, &password);
+    let key = sx(api.wrapping_add(LOBBY_API_SERVER_KEY));
+    if c.lb(key as u32) == 0 {
+        let mask = sx(api.wrapping_add(LOBBY_API_MASK));
+        record.set_encoded(c, KEY_PASS, mask, sx(lent))?;
+        let session = c.lw(api.wrapping_add(LOBBY_API_SESSION));
+        record.set_number(c, KEY_MASK, session)?;
+    } else {
+        const KEY_SIZE: u64 = 0x10;
+        const ROUNDS: u64 = 0x10;
+        let key = [key, KEY_SIZE, ROUNDS];
+        lobby_encrypt_string(c, lent, PASSWORD_SIZE as i32, lent, key)?;
+        let marked = lent.wrapping_sub(1);
+        c.sb(marked, KEY_MARK.into());
+        record.set_string(c, KEY_PASS, sx(marked))?;
+    }
+    Ok(record)
+}
+
+/// A `snap` packet asks for a part of a ranking: empty the list that the entries will go to.
+fn expect_snapshot(c: &mut Cpu, api: u32, text: u32) -> R<()> {
+    const POP_HEAD: u32 = 0x003e_8d00;
+    let channel = tag_field_find(c, text, KEY_CHAN);
+    let list = tag_field_get_number(c, channel, 0) as u32;
+    let hash_at = slot_base(api, list).wrapping_add(LOBBY_SLOT_HASH);
+    if SNAPSHOT_LISTS.contains(&list) && c.lw(hash_at) != 0 {
+        clear_list(c, hash_at, POP_HEAD)?;
+    }
+    c.sw(api.wrapping_add(LOBBY_API_SNAPSHOT_LIST), 0);
+    let due = c.lw(api.wrapping_add(LOBBY_API_SNAPSHOTS)) as u32;
+    c.sw(
+        api.wrapping_add(LOBBY_API_SNAPSHOTS),
+        sx(due.wrapping_add(1)),
+    );
+    Ok(())
+}
+
+/// The lists that hold parts of a ranking.
+pub(crate) const SNAPSHOT_LISTS: std::ops::Range<u32> = 4..8;
+
+/// Remove and free every entry of the list whose slot is at `slot`. `head` is the loop's poll.
+pub(crate) fn clear_list(c: &mut Cpu, slot: u32, head: u32) -> R<()> {
+    loop {
+        let hash = c.lw(slot.wrapping_add(LOBBY_SLOT_HASH));
+        let entry = call_wide(c, LOBBY_HASH_POP_ANY, [hash])?;
+        if entry == 0 {
+            return Ok(());
+        }
+        let list = c.lw(slot.wrapping_add(LOBBY_SLOT_LIST));
+        poll(c, head);
+        let data = call_wide(c, LOBBY_LIST_REMOVE, [list, entry])?;
+        call_wide(c, LOBBY_MEM_FREE, [data])?;
+    }
+}
+
+// --- LobbyApi_Ping. ----------------------------------------------------------------------------
+
+/// `int LobbyApi_Ping(LobbyApi* api, const char* name, unsigned address, int time, Callback* callback, void* arg)`
+/// (0x3e8dc0): ping `address`. The callback hears the result, after `time` ms at the latest.
+/// Returns the request's id, or why there is none: -1 not connected, -2 no pinger, -3 too many
+/// pings, -4 no memory.
+pub fn lobby_api_ping(
+    c: &mut Cpu,
+    api: u64,
+    name: u64,
+    [address, time]: [u64; 2],
+    [callback, arg]: [u64; 2],
+) -> R<u64> {
+    const FRAME: u32 = 0x160;
+    const RECORD_SIZE: u32 = 0x100;
+    const MAX_PINGS: i64 = 64;
+    let at = |offset: u32| (api as u32).wrapping_add(offset);
+    request_frame(c, FRAME, |c, sp| {
+        let state = c.lw(at(LOBBY_API_STATE_TAG)) as u32;
+        if ![TAG_CONN, TAG_IDLE, TAG_AUTH, TAG_ACCT].contains(&state) {
+            return Ok(u64::MAX);
+        }
+        if c.lw(at(LOBBY_API_PING_CHAN)) == 0 {
+            return Ok(-2i64 as u64);
+        }
+        if c.lw(at(LOBBY_API_PING_COUNT)) as i64 >= MAX_PINGS {
+            return Ok(-3i64 as u64);
+        }
+        let args = [api, sx(TAG_PING), callback, arg];
+        let request = call_wide(c, LOBBY_API_ADD_REQUEST, args)? as u32;
+        if request == 0 {
+            return Ok(-4i64 as u64);
+        }
+        let field = |offset: u32| request.wrapping_add(offset);
+        c.sw(field(LOBBY_REQ_ADDRESS), address);
+        let connection = c.lw(at(LOBBY_API_ARIES));
+        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+        let deadline = sx((now as u32).wrapping_add(time as u32));
+        c.sw(field(LOBBY_REQ_DEADLINE), deadline);
+        let mut kept = guest_text(c, name as u32);
+        // The original left the last byte as it was: a longer name had no end.
+        kept.truncate(LOBBY_REQ_NAME_SIZE as usize - 1);
+        kept.resize(LOBBY_REQ_NAME_SIZE as usize, 0);
+        for (byte, at) in kept.into_iter().zip(field(LOBBY_REQ_NAME)..) {
+            c.sb(at, byte.into());
+        }
+
+        // The rest of what is sent was old stack.
+        (sp..sp + RECORD_SIZE).for_each(|at| c.sb(at, 0));
+        let mut record = TagRecord::new(RECORD_SIZE);
+        record.set_string(c, KEY_NAME, name)?;
+        record.set_address(c, KEY_ADDR, address)?;
+        record.lend(c, sp);
+        let pinger = c.lw(at(LOBBY_API_PING_CHAN));
+        let args = [pinger, address, sx(sp), RECORD_SIZE.into()];
+        call_wide(c, PROTO_PING_REQUEST, args)?;
+        let count = c.lw(at(LOBBY_API_PING_COUNT)) as u32;
+        c.sw(at(LOBBY_API_PING_COUNT), sx(count.wrapping_add(1)));
+        Ok(c.lw(field(LOBBY_REQ_ID)))
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -580,6 +754,20 @@ fn a_lobby_api_has_list_entry(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_api_has_list_entry(c, arg(c, 0), arg64(c, 1), arg(c, 2));
     done_u32(c, ra, r);
+}
+
+fn a_lobby_api_send(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [api, kind, text, callback, arg] = [0, 1, 2, 3, 4].map(|n| arg64(c, n));
+    let r = lobby_api_send(c, api, [kind, text], [callback, arg]);
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_api_ping(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [api, name, address, time, callback, arg] = [0, 1, 2, 3, 4, 5].map(|n| arg64(c, n));
+    let r = lobby_api_ping(c, api, name, [address, time], [callback, arg]);
+    done_u64(c, ra, r);
 }
 
 fn a_lobby_api_get_record(c: &mut Cpu) {
@@ -620,251 +808,8 @@ fn a_lobby_api_debug_packet(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-// --- LobbyApi_Send. ----------------------------------------------------------------------------
-
-/// `int LobbyApi_Send(api, tag, packet, a3, t0)` (0x3e8b10): in state `'idle'`, `'auth'`,
-/// `'acct'` or `'skey'` (else -1) queue a request for `tag` (`a3`, `t0`; -2 when it cannot be
-/// queued) and send `packet` as `tag` over the connection. For `'auth'`, `'acct'` and `'pass'`
-/// the packet is first rebuilt in a lent `0x290`-byte frame: the caller's text, merged with the
-/// login tag buffer, plus the password (the stored key empty: the pass code encoded under the
-/// default key and the pass number; else the password field decoded, tagged `~` and encrypted
-/// with the stored key); a `'snap'` packet (sent as it is) empties the slot its `'slot'` number
-/// selects (4-7) and counts a reconnect (`+0x50c`, clearing `+0x508`). Returns the request's id.
-pub fn lobby_api_send(c: &mut Cpu, api: u64, tag: u64, packet: u64, a3: u64, t0: u64) -> R<u64> {
-    let api32 = api as u32;
-    let state = rd32(c, api32.wrapping_add(LOBBY_API_STATE_TAG));
-    if !matches!(state, STATE_IDLE | STATE_AUTH | STATE_ACCT | STATE_SKEY) {
-        return Ok(u64::MAX);
-    }
-    let request = call_full(c, LOBBY_API_ADD_REQUEST, [api, tag, a3, t0, 0, 0, 0, 0])?;
-    if request == 0 {
-        return Ok(sx(0xffff_fffe));
-    }
-    let tag_word = tag as u32;
-    // The old body compares the whole lane against `'auth'`, `'acct'` and `'pass'` (the
-    // sign-extended 32-bit constants; a noncanonical lane never matches).
-    let rebuilt =
-        tag == u64::from(tag_word) && matches!(tag_word, STATE_AUTH | STATE_ACCT | TAG_PASS);
-    if !rebuilt {
-        // `'snap'` empties the slot its `'slot'` number selects, looked up in the caller's packet.
-        reconnect_slot(c, api32, tag, packet as u32)?;
-        let aries = rd32(c, api32);
-        call_full(
-            c,
-            PROTO_ARIES_SEND,
-            [sx(aries), tag, 0, packet, u64::MAX, 0, 0, 0],
-        )?;
-        return Ok(sx(rd32(c, request as u32)));
-    }
-    with_stack(c, 0x290, |c, frame| {
-        build_packet(c, api32, packet, frame)?;
-        let aries = rd32(c, api32);
-        call_full(
-            c,
-            PROTO_ARIES_SEND,
-            [sx(aries), tag, 0, sx(frame), u64::MAX, 0, 0, 0],
-        )
-    })?;
-    Ok(sx(rd32(c, request as u32)))
-}
-
-/// Rebuild the `'auth'`/`'acct'`/`'snap'` packet at `frame` (`0x200` bytes of record, the password
-/// at `+0x201`).
-fn build_packet(c: &mut Cpu, api: u32, packet: u64, frame: u32) -> R<()> {
-    let mut record = TagRecord::guest(sx(frame), 0x200);
-    let copy = crate::tags::strnzcpy_value(c, 0x200, packet as u32);
-    for (i, &byte) in copy.iter().enumerate() {
-        c.sb(frame.wrapping_add(i as u32), byte.into());
-    }
-    tag_field_merge(c, sx(frame), 0x200, sx(api.wrapping_add(LOBBY_API_TAG_BUF)))?;
-    let field = tag_field_find(c, frame, KEY_PASS);
-    let password = frame.wrapping_add(0x201);
-    tag_field_get_string(c, field, password, 0x1f, DEFAULT_NAME)?;
-    if c.lb(api.wrapping_add(LOBBY_API_KEY)) == 0 {
-        record.set_encoded(
-            c,
-            sx(KEY_PASS),
-            sx(api.wrapping_add(LOBBY_API_PASS_CODE)),
-            sx(password),
-        )?;
-        let number = rd32(c, api.wrapping_add(LOBBY_API_PASS_NUMBER));
-        record.set_number(c, sx(KEY_PASS_NUMBER), sx(number))?;
-    } else {
-        c.sb(frame.wrapping_add(0x200), 0x7e);
-        lobby_encrypt_string(
-            c,
-            password,
-            0x1f,
-            password,
-            api.wrapping_add(LOBBY_API_KEY),
-            0x10,
-            0x10,
-        )?;
-        record.set_string(c, sx(KEY_PASS), sx(frame.wrapping_add(0x200)))?;
-    }
-    Ok(())
-}
-
-/// A `'snap'` packet empties the slot (4-7) its `'slot'` number names and counts a reconnect.
-fn reconnect_slot(c: &mut Cpu, api: u32, tag: u64, packet: u32) -> R<()> {
-    if tag != TAG_SNAP {
-        return Ok(());
-    }
-    let field = tag_field_find(c, packet, KEY_SLOT);
-    let number = tag_field_get_number(c, field, 0);
-    if number.wrapping_sub(4) < 4 {
-        let n = number as u32;
-        let hash_at = slot_base(api, 0).wrapping_add(n.wrapping_mul(LOBBY_SLOT_SIZE));
-        if rd32(c, hash_at) != 0 {
-            let list_at = api
-                .wrapping_add(LOBBY_API_TABLES2)
-                .wrapping_add(n.wrapping_mul(LOBBY_SLOT_SIZE));
-            loop {
-                let hash = rd32(c, hash_at);
-                let popped = call_u32(c, LOBBY_HASH_POP_ANY, &[hash])?;
-                if popped == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x003e_8d00);
-                }
-                let list = rd32(c, list_at);
-                let removed =
-                    call_full(c, LOBBY_LIST_REMOVE, [sx(list), popped, 0, 0, 0, 0, 0, 0])?;
-                call_full(c, LOBBY_MEM_FREE, [removed, 0, 0, 0, 0, 0, 0, 0])?;
-            }
-        }
-    }
-    let word = rd32(c, api.wrapping_add(LOBBY_API_CONNECT_WORD));
-    wr32(c, api.wrapping_add(0x508), 0);
-    wr32(
-        c,
-        api.wrapping_add(LOBBY_API_CONNECT_WORD),
-        word.wrapping_add(1),
-    );
-    Ok(())
-}
-
-// --- LobbyApi_Ping. ----------------------------------------------------------------------------
-
-/// `int LobbyApi_Ping(api, name, addr, timeout, t0, t1)` (0x3e8dc0): in state `'conn'`,
-/// `'idle'`, `'auth'` or `'acct'` (else -1), with a ping channel (else -2) and fewer than 64
-/// pings queued (else -3): queue a `'ping'` request (`t0`, `t1`; -4 when that fails) holding
-/// `addr`, the deadline `ProtoAriesTick + timeout` and `name`, send a ping to `addr` carrying
-/// `name` and `addr` as tag fields, and count it. Returns the request's id.
-///
-/// Boundary: the tag record is an owned value lent in the frame to the one `ProtoPingRequest`.
-pub fn lobby_api_ping(
-    c: &mut Cpu,
-    api: u64,
-    name: u64,
-    addr: u64,
-    timeout: u64,
-    t0: u64,
-    t1: u64,
-) -> R<u64> {
-    let api32 = api as u32;
-    let state = rd32(c, api32.wrapping_add(LOBBY_API_STATE_TAG));
-    if !matches!(state, STATE_CONN | STATE_IDLE | STATE_AUTH | STATE_ACCT) {
-        return Ok(u64::MAX);
-    }
-    let channel = rd32(c, api32.wrapping_add(LOBBY_API_PING_CHAN));
-    if channel == 0 {
-        return Ok(sx(0xffff_fffe));
-    }
-    if (rd32(c, api32.wrapping_add(LOBBY_API_PING_COUNT)) as i32) >= 64 {
-        return Ok(sx(0xffff_fffd));
-    }
-    let request = call_full(
-        c,
-        LOBBY_API_ADD_REQUEST,
-        [api, TAG_PING, t0, t1, 0, 0, 0, 0],
-    )?;
-    if request == 0 {
-        return Ok(sx(0xffff_fffc));
-    }
-    let request = request as u32;
-    wr32(c, request.wrapping_add(LOBBY_PINGREQ_ADDR), addr as u32);
-    let aries = rd32(c, api32);
-    let tick = call_u32(c, PROTO_ARIES_TICK, &[aries])?;
-    wr32(
-        c,
-        request.wrapping_add(LOBBY_PINGREQ_DEADLINE),
-        (tick as u32).wrapping_add(timeout as u32),
-    );
-    call_full(
-        c,
-        STRNCPY,
-        [
-            sx(request.wrapping_add(LOBBY_PINGREQ_NAME)),
-            name,
-            0x1f,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
-    let mut record = TagRecord::new(0x100);
-    record.set_string(c, sx(KEY_NAME), name)?;
-    record.set_address(c, sx(KEY_ADDRESS), addr)?;
-    with_stack(c, 0x100, |c, buf| {
-        record.lend(c, buf);
-        call_full(
-            c,
-            PROTO_PING_REQUEST,
-            [sx(channel), addr, sx(buf), 0x100, 0, 0, 0, 0],
-        )
-    })?;
-    let count = rd32(c, api32.wrapping_add(LOBBY_API_PING_COUNT));
-    wr32(
-        c,
-        api32.wrapping_add(LOBBY_API_PING_COUNT),
-        count.wrapping_add(1),
-    );
-    Ok(sx(rd32(c, request)))
-}
-
-fn a_lobby_api_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_send(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
-}
-
-fn a_lobby_api_ping(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_ping(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64(c, ra, r);
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x003e_8b10, a_lobby_api_send, "LobbyApi_Send"),
-    (0x003e_8dc0, a_lobby_api_ping, "LobbyApi_Ping"),
     (
         0x003e_8778,
         a_lobby_api_add_list_entry,
@@ -881,11 +826,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "LobbyApi_HasListEntry",
     ),
     (0x003e_8a70, a_lobby_api_get_record, "LobbyApi_GetRecord"),
+    (0x003e_8b10, a_lobby_api_send, "LobbyApi_Send"),
     (
         0x003e_8d70,
         a_lobby_api_cancel_request,
         "LobbyApi_CancelRequest",
     ),
+    (0x003e_8dc0, a_lobby_api_ping, "LobbyApi_Ping"),
     (0x003e_8f08, a_lobby_api_status, "LobbyApi_Status"),
     (0x003e_8fb8, a_lobby_api_get_event, "LobbyApi_GetEvent"),
     (
@@ -1069,78 +1016,7 @@ mod tests {
         answer(c, 0);
     });
 
-    // The producers the typed Send/Ping call as cores: the old side runs them folded (their
-    // subtree is hidden), the typed side's inner `TagFieldSetRaw`/`TagFieldFind` calls are
-    // dropped by `send_map`.
-    macro_rules! fold_fake {
-        ($name:ident, $shard:ident, $gen:ident) => {
-            gated!($name, $shard, $gen, |c| {
-                fakes::fold(c, ssx3_ee::$shard::$gen);
-            });
-        };
-    }
-    fold_fake!(fake_003ebb60, s14, f_003ebb60__generated);
-    fold_fake!(fake_003ecb00, s14, f_003ecb00__generated);
-    fold_fake!(fake_003ec6d0, s14, f_003ec6d0__generated);
-    fold_fake!(fake_003ebe40, s14, f_003ebe40__generated);
-    fold_fake!(fake_003ec180, s14, f_003ec180__generated);
-    fold_fake!(fake_003ebfc8, s14, f_003ebfc8__generated);
-    fold_fake!(fake_003eb6d8, s14, f_003eb6d8__generated);
-    fold_fake!(fake_003ecff8, s14, f_003ecff8__generated);
-    fold_fake!(fake_003ed378, s14, f_003ed378__generated);
-    fold_fake!(fake_003f35d0, s14, f_003f35d0__generated);
-    gated!(fake_00416ce0, s15, f_00416ce0__generated, |c| {
-        let dst = c.g[A0][0] as u32;
-        let src = c.g[A1][0] as u32;
-        for i in 0..0x1fu32 {
-            let b = c.bus.read8(src.wrapping_add(i));
-            c.bus.write8(dst.wrapping_add(i), b);
-            if b == 0 {
-                break;
-            }
-        }
-        answer(c, dst);
-    });
-    gated!(fake_003e7718, s14, f_003e7718__generated, |c| {
-        let v = cfgv(c, CFG_ALLOC);
-        answer(c, v);
-    });
-    gated!(fake_003f5910, s14, f_003f5910__generated, |c| {
-        answer(c, 0);
-    });
-    gated!(fake_003f5d88, s14, f_003f5d88__generated, |c| {
-        let v = cfgv(c, CFG_LIST_ADD);
-        answer(c, v);
-    });
-    gated!(fake_003e7450, s14, f_003e7450__generated, |c| {
-        answer(c, 0);
-    });
-
     fn arm(c: &mut Cpu) {
-        macro_rules! arm_more {
-            ($shard:ident, $slot:ident, $fake:ident) => {
-                hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
-                    $fake,
-                    prev_cell($fake),
-                );
-            };
-        }
-        arm_more!(s14, OVERRIDE_003EBB60, fake_003ebb60);
-        arm_more!(s14, OVERRIDE_003ECB00, fake_003ecb00);
-        arm_more!(s14, OVERRIDE_003EC6D0, fake_003ec6d0);
-        arm_more!(s14, OVERRIDE_003EBE40, fake_003ebe40);
-        arm_more!(s14, OVERRIDE_003EC180, fake_003ec180);
-        arm_more!(s14, OVERRIDE_003EBFC8, fake_003ebfc8);
-        arm_more!(s14, OVERRIDE_003EB6D8, fake_003eb6d8);
-        arm_more!(s14, OVERRIDE_003ECFF8, fake_003ecff8);
-        arm_more!(s14, OVERRIDE_003ED378, fake_003ed378);
-        arm_more!(s14, OVERRIDE_003F35D0, fake_003f35d0);
-        arm_more!(s15, OVERRIDE_00416CE0, fake_00416ce0);
-        arm_more!(s14, OVERRIDE_003E7718, fake_003e7718);
-        arm_more!(s14, OVERRIDE_003F5910, fake_003f5910);
-        arm_more!(s14, OVERRIDE_003F5D88, fake_003f5d88);
-        arm_more!(s14, OVERRIDE_003E7450, fake_003e7450);
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EEC88),
             fake_003eec88,
@@ -1688,154 +1564,234 @@ mod tests {
             },
         );
     }
+}
 
-    // --- LobbyApi_Send / LobbyApi_Ping. --------------------------------------------------------
+#[cfg(all(test, feature = "ee-reference"))]
+mod send_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::lobby_fakes::*;
+    use crate::ssx3_ee::s14;
 
-    result_pair!(
-        old_send,
-        new_send,
-        ssx3_ee::s14::f_003e8b10__generated,
-        a_lobby_api_send
-    );
-    result_pair!(
-        old_ping,
-        new_ping,
-        ssx3_ee::s14::f_003e8dc0__generated,
-        a_lobby_api_ping
-    );
+    const API: u32 = LOBBY;
+    const REQUEST: u32 = OBJECT;
 
-    /// The typed cores call these by address inside (`TagFieldSetRaw`, `TagFieldFind`, string
-    /// helpers); the old side hides them with its folds.
-    fn send_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
-        match call[0] as u32 {
-            0x003e_b1e0 | 0x003e_b6d8 | 0x0041_610c | 0x0041_605c => fakes::Map::Drop(0),
-            // `Lobby_CipherInit` / its helper: reached inside the real `Lobby_EncryptString` on
-            // the old side, called by the typed cipher core on the typed side.
-            0x003f_33b0 | 0x003f_3530 => fakes::Map::Drop(0),
-            // `TagFieldGetNumber` (the `'snap'` slot number): the typed side calls the native
-            // `tags_3::tag_field_get_number` directly; its result steers the slot handling,
-            // whose RAM effects are compared.
-            0x003e_cf30 => fakes::Map::Drop(0),
-            _ => fakes::kernel_map(c, call),
+    const LOGIN: &[u8] = b"NAME=mac PASS=\"open sesame\" MAC=$0011";
+    const PLAIN: &[u8] = b"CHAN=5 START=1";
+
+    fn send(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const KINDS: [u32; 8] = [
+            TAG_AUTH, TAG_ACCT, TAG_PASS, TAG_SNAP, TAG_USER, TAG_AUTH, TAG_SNAP, TAG_PASS,
+        ];
+        const STATES: [u32; 4] = [TAG_IDLE, TAG_AUTH, TAG_ACCT, TAG_SKEY];
+        // The request's text, with bytes behind the password that the original finds zeroed.
+        clear_stack(c);
+        let kind = KINDS[seed as usize % 8];
+        let state = match seed / 8 {
+            4 => [TAG_CONN, 0, tag(b"offl"), tag(b"rdir")][seed as usize % 4],
+            n => STATES[n as usize % 4],
+        };
+        put(c, API, &[(LOBBY_API_STATE_TAG, state)]);
+        if seed / 8 == 5 {
+            s.always(ADD_REQUEST, 0);
+        } else {
+            s.always(ADD_REQUEST, pointer(r, REQUEST));
+        }
+        // Encrypted with the server's key, or with the mask.
+        let key = if seed / 8 % 2 == 0 { 0 } else { 0x5a };
+        c.bus.write8(API + LOBBY_API_SERVER_KEY, key);
+        put_text(
+            c,
+            API + LOBBY_API_MASK,
+            [&b"0123456789"[..], b""][seed as usize / 16 % 2],
+        );
+        // Our own fields end at one that starts with `=` or `:`.
+        let own: [&[u8]; 5] = [
+            b"VERS=ssx3\nMAC=$aabb\n",
+            b"",
+            b"SKU=PS2",
+            b" 0DAY=1\n=VERS=x",
+            b"SKU=PS2\n:VERS=y",
+        ];
+        put_text(c, API + LOBBY_API_TAG_BUF, own[seed as usize % 5]);
+        let login: Vec<u8> = match seed / 8 % 3 {
+            0 => LOGIN.to_vec(),
+            1 => [b"PASS=", &letters(0x28)[..], b" NAME=zoe"].concat(),
+            // Just short of the record's size, and past it.
+            _ => [
+                b"NAME=",
+                &letters([0x1f0, 0x220][seed as usize / 24 % 2])[..],
+            ]
+            .concat(),
+        };
+        let snapshot: &[u8] =
+            [PLAIN, b"CHAN=3", b"CHAN=7", b"START=1", b"CHAN=8"][seed as usize / 4 % 5];
+        let body = match kind {
+            TAG_SNAP => snapshot,
+            TAG_USER => PLAIN,
+            _ => &login,
+        };
+        let body = text(c, 0, &fields(body));
+        for list in SNAPSHOT_LISTS {
+            let hash = if seed == 51 {
+                0
+            } else {
+                0x4440_0000 + (list << 16)
+            };
+            let slot = LOBBY_API_TABLES + list * LOBBY_SLOT_SIZE;
+            put(
+                c,
+                API,
+                &[(slot, hash), (slot + LOBBY_SLOT_LIST, 0x5555_0000 + list)],
+            );
+        }
+        s.answers(HASH_POP, &[rand64(r) | 1, rand64(r) | 1, 0]);
+        let kind = if seed % 16 == 13 {
+            rand64(r) << 32 | u64::from(kind)
+        } else {
+            sx(kind)
+        };
+        args(c, &[pointer(r, API), kind, sx(body), rand64(r), rand64(r)]);
+    }
+
+    #[test]
+    fn lobby_api_send_boundary() {
+        const EMPTIED: &[u32] = &[
+            ADD_REQUEST,
+            HASH_POP,
+            LIST_REMOVE,
+            MEM_FREE,
+            HASH_POP,
+            LIST_REMOVE,
+            MEM_FREE,
+            HASH_POP,
+            SEND,
+        ];
+        check(Row {
+            entry: 0x003e_8b10,
+            old: s14::f_003e8b10__generated,
+            table: TYPED,
+            seeds: 96,
+            fixture: send,
+            exits: &[
+                (&[], Some(u64::MAX)),
+                (&[ADD_REQUEST], Some(-2i64 as u64)),
+                (&[ADD_REQUEST, SEND], None),
+                (EMPTIED, None),
+            ],
+        });
+    }
+
+    fn ping(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        const STATES: [u32; 4] = [TAG_CONN, TAG_IDLE, TAG_AUTH, TAG_ACCT];
+        // The record is sent whole, and the original leaves the stack behind its text.
+        clear_stack(c);
+        let case = seed / 4;
+        let state = if case == 1 {
+            TAG_SKEY
+        } else {
+            STATES[seed as usize % 4]
+        };
+        let count = match case {
+            2 => pick(r, &[64, 65, 0x7fff_ffff]),
+            _ => pick(r, &[0, 63, u32::MAX, 0x8001_2345]),
+        };
+        let words = [
+            (LOBBY_API_STATE_TAG, state),
+            (
+                LOBBY_API_PING_CHAN,
+                if case == 3 {
+                    0
+                } else {
+                    r.next_u32() << 16 | 0x1_0000
+                },
+            ),
+            (LOBBY_API_PING_COUNT, count),
+        ];
+        put(c, API, &words);
+        let request = if case == 4 { 0 } else { pointer(r, REQUEST) };
+        s.always(ADD_REQUEST, request);
+        // The end of the name, which only the port writes.
+        c.bus.write8(REQUEST + LOBBY_REQ_NAME + 0x1f, 0);
+        // Just within the packet, just past it, and far past it.
+        let long = [0xe0, 0xfc, 0x120].map(letters);
+        let names: [&[u8]; 7] = [
+            b"mac",
+            b"",
+            b"thirty letters and not one mor",
+            b"a b=c",
+            &long[0],
+            &long[1],
+            &long[2],
+        ];
+        let name = text(c, 0, names[seed as usize % 7]);
+        let words = [
+            pointer(r, API),
+            sx(name),
+            sx(r.next_u32()),
+            rand64(r),
+            rand64(r),
+            rand64(r),
+        ];
+        args(c, &words);
+    }
+
+    const PING_ROW: Row = Row {
+        entry: 0x003e_8dc0,
+        old: s14::f_003e8dc0__generated,
+        table: TYPED,
+        seeds: 40,
+        fixture: ping,
+        exits: &[
+            (&[], Some(u64::MAX)),
+            (&[], Some(-2i64 as u64)),
+            (&[], Some(-3i64 as u64)),
+            (&[ADD_REQUEST], Some(-4i64 as u64)),
+            (&[ADD_REQUEST, TICK, PING_REQUEST], None),
+        ],
+    };
+
+    #[test]
+    fn lobby_api_ping_boundary() {
+        check(PING_ROW);
+    }
+
+    /// The request keeps the start of a long name, with its end.
+    #[test]
+    fn lobby_api_ping_ends_a_long_name() {
+        fn long(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            ping(c, r, s, 0);
+            text(c, 0, &letters(0x1e + seed as usize));
+            c.bus.write32(REQUEST + LOBBY_REQ_NAME + 0x1c, 0xffff_ffff);
+            c.bus.write32(REQUEST + LOBBY_REQ_NAME + 0x20, 0xffff_ffff);
+        }
+        let row = Row {
+            fixture: long,
+            ..PING_ROW
+        };
+        for seed in 0..4 {
+            let (_, mut c) = alone(row, seed);
+            let kept = guest_text(&mut c, REQUEST + LOBBY_REQ_NAME);
+            assert_eq!(kept, letters(0x1f.min(0x1e + seed as usize)));
+            assert_eq!(c.bus.read32(REQUEST + LOBBY_REQ_NAME + 0x20), 0xffff_ffff);
         }
     }
 
-    fn run_mapped(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| {
-                let mut r = setup(c, seed, entry);
-                fix(c, &mut r, seed);
-            },
-            send_map,
-            // The real `TagField*` callees of the old side use deeper frames than the typed
-            // cores' lent frame: dead stack below the compared window.
-            &[(crate::difftest::SP - 0x4000)..(crate::difftest::SP - 0x1000)],
-        );
-    }
-
-    fn lobby_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, states: &[u32]) {
-        fill(c, r, API, 0x580 / 4);
-        put32(
-            c,
-            API + LOBBY_API_STATE_TAG,
-            states[seed as usize % states.len()],
-        );
-        put32(c, API + LOBBY_API_ARIES, 0x5000_0000);
-        put_cstr(c, API + LOBBY_API_TAG_BUF, b"user=bob");
-        // AddRequest answers a node (or 0); Tick answers a word.
-        cfg(c, CFG_ALLOC, if seed % 5 == 4 { 0 } else { node_at(0) });
-        cfg(c, CFG_LIST_ADD, 1000 + seed);
-        put32(c, node_at(0), 0x77 + seed);
-        put_cstr(c, 0x004a_4880, b"name");
-        put_cstr(c, 0x004a_4888, b"?");
-        put_cstr(c, 0x004a_4890, b"addr");
-        put_cstr(c, 0x004a_48d8, b"pass");
-        put_cstr(c, 0x004a_48e0, b"pn");
-        put_cstr(c, 0x004a_48e8, b"slot");
-    }
-
-    // Branches: bad state (-1); AddRequest refuses (-2); a plain tag sends the caller's packet; an
-    // `'auth'`/`'acct'`/`'pass'` packet with the stored key empty (encoded pass code + number) and set
-    // (tilde + encrypted password); a `'snap'` packet with its slot outside 4-7, inside with
-    // no hash and inside with a hash (pop loop); the reconnect word.
+    /// What follows the text in the packet is zeros, whatever the stack held.
     #[test]
-    fn lobby_api_send_boundary() {
-        run_mapped(old_send, new_send, 0x003e_8b10, 240, &|c, r, seed| {
-            lobby_fixture(
-                c,
-                r,
-                seed,
-                &[STATE_IDLE, STATE_AUTH, STATE_ACCT, STATE_SKEY, 0x1234],
-            );
-            put_cstr(
-                c,
-                PACKET,
-                if seed % 3 == 0 {
-                    b"slot=5 x=1"
-                } else {
-                    b"slot=2 y"
-                },
-            );
-            put_cstr(
-                c,
-                API + LOBBY_API_KEY,
-                if seed % 2 == 0 { b"" } else { b"secret" },
-            );
-            put_cstr(c, API + LOBBY_API_PASS_CODE, b"code");
-            put32(c, API + LOBBY_API_PASS_NUMBER, 99);
-            let slot = API + LOBBY_API_TABLES + 5 * LOBBY_SLOT_SIZE;
-            put32(c, slot, if seed % 7 < 3 { 0 } else { 0x9000 });
-            c.g[A0][0] = sx(API);
-            c.g[A1][0] = [
-                0x6175_7468u64,
-                0x6163_6374,
-                0x736e_6170,
-                0x7465_7374,
-                0x7061_7373,
-            ][seed as usize / 5 % 5];
-            c.g[A2][0] = sx(PACKET);
-            c.g[A3][0] = r.next_u32() as u64;
-            c.g[T0][0] = r.next_u32() as u64;
-        });
-    }
-
-    // Branches: each state (4 good, 1 bad); no channel; 63/64 pings; AddRequest refuses; the
-    // name and address fields (a request-sized name and a zero name).
-    #[test]
-    fn lobby_api_ping_boundary() {
-        run_mapped(old_ping, new_ping, 0x003e_8dc0, 160, &|c, r, seed| {
-            lobby_fixture(
-                c,
-                r,
-                seed,
-                &[STATE_CONN, STATE_IDLE, STATE_AUTH, STATE_ACCT, 0x1234],
-            );
-            put32(
-                c,
-                API + LOBBY_API_PING_CHAN,
-                if seed % 6 == 5 { 0 } else { 0x6000_0000 },
-            );
-            put32(
-                c,
-                API + LOBBY_API_PING_COUNT,
-                if seed % 4 == 3 { 64 } else { 63 },
-            );
-            put_cstr(c, STRINGS, if seed % 9 == 8 { b"" } else { b"player one" });
-            c.g[A0][0] = sx(API);
-            c.g[A1][0] = sx(STRINGS);
-            c.g[A2][0] = r.next_u32() as u64;
-            c.g[A3][0] = r.next_u32() as u64;
-            c.g[T0][0] = r.next_u32() as u64;
-            c.g[T1][0] = r.next_u32() as u64;
-        });
+    fn lobby_api_ping_sends_no_old_stack() {
+        fn dirty(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            ping(c, r, s, seed);
+            dirty_stack(c);
+        }
+        let row = Row {
+            fixture: dirty,
+            ..PING_ROW
+        };
+        let (outcome, _) = alone(row, 0);
+        let sent = &outcome.calls[2].lent[0];
+        let end = sent.iter().position(|&byte| byte == 0).expect("an end");
+        assert!(sent.starts_with(b"NAME=mac"));
+        assert!(sent[end..].iter().all(|&byte| byte == 0));
     }
 }

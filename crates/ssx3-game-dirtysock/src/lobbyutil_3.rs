@@ -14,26 +14,20 @@
 //!   (a lead byte of four or more bytes): that read is a stale stack word (0 on the first
 //!   iteration, the previous unit afterwards); the typed local starts at 0 and keeps the
 //!   previous unit the same way, and the fixtures zero the old word.
-//! - `Lobby_HashMemoryRanges` (0x003efd30): the `0x54`-byte MD5 context is a lent scratch frame
-//!   (the old frame's size) passed to this crate's typed `CryptMD5_Init`/`Update`/`Final`
-//!   (`lobbyutil_5`) by direct calls; the range pairs come from the owned cores
-//!   [`parse_hex_range_value`] (a `start:end` parse as a Rust value). A range without a colon
-//!   leaves `end` as it was; the old body read a stale stack word there (the previous range's
-//!   end after the first one), the typed local is `0` before the first range and keeps the
-//!   previous end after it. Fixtures seed the old word to 0.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the MD5 context frame of `Lobby_HashMemoryRanges`), event back-edge delivery
+//! (apart from the old-size scratch frames), event back-edge delivery
 //! in the 60 Hz boundary fixtures (native code charges no cycles), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::{arg, arg64, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyutil_2::{
     utf8_decode_code_pt_value, utf8_get_seq_len, utf8_translate_code_pt, DecodedCodePt,
 };
-use crate::lobbyutil_5::{crypt_md5_final, crypt_md5_init, crypt_md5_update};
+use crate::lobbyutil_5::Md5;
+use crate::tags_2::poll;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -51,18 +45,19 @@ const LOBBY_PARSE_HEX_RANGE: u32 = 0x003e_fcd8;
 
 const UTF8_DECODE_TO_UCS2: u32 = 0x003e_fa48;
 const UTF8_ENCODE_FROM_8_BIT: u32 = 0x003e_faf8;
+#[allow(dead_code)]
 const UTF8_TRANSLATE_TO_8_BIT: u32 = 0x003e_fba0;
 const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 
 const UTF8_DECODE_TO_UCS2_HEAD: u32 = 0x003e_fa90;
 const UTF8_ENCODE_FROM_8_BIT_HEAD: u32 = 0x003e_fb40;
+#[allow(dead_code)]
 const UTF8_TRANSLATE_TO_8_BIT_HEAD: u32 = 0x003e_fbf8;
 const LOBBY_HEX_ENTRY: u32 = 0x003e_fc68;
 const LOBBY_HEX_NEXT_BYTE: u32 = 0x003e_fc70;
 const LOBBY_HEX_END: u32 = 0x003e_fcd8;
 
-/// The `0x54`-byte MD5 context, rounded to the stack alignment.
-const LOBBY_HASH_FRAME: u32 = 0x60;
+const LOBBY_HASH_FRAME: u32 = 0xd0;
 const LOBBY_HASH_MINIMUM_GP: u32 = 0x19a8;
 const LOBBY_HASH_LIMIT_GP: u32 = 0x19ac;
 const LOBBY_HASH_NEXT_RANGE: u32 = 0x003e_fd88;
@@ -286,27 +281,8 @@ pub fn lobby_parse_hex(c: &mut Cpu, cursor: u32, out: u32, acc: u32, advance: bo
     if advance {
         a0 = a0.wrapping_add(1);
     }
-    loop {
-        let raw = c.lbu(a0) as u32;
-        let is_digit = (0x30..=0x39).contains(&raw);
-        let is_lower = (0x61..=0x66).contains(&raw);
-        let is_upper = (0x41..=0x46).contains(&raw);
-        if !is_digit && !is_lower && !is_upper {
-            c.sw(out, v1 as u64);
-            return Ok(a0);
-        }
-        let mut ch = raw;
-        if !is_digit {
-            // The old code loads the byte with `lb` (sign-extended) for the letter branch.
-            ch = c.lb(a0) as u32;
-        }
-        v1 = v1.wrapping_shl(4);
-        if !(ch < 0x3a) {
-            // Letters: (ch + 9) sign-extended from its low byte, then taken modulo 16.
-            let shifted = ch.wrapping_add(9);
-            ch = ((shifted << 24) as i32 >> 24) as u32;
-        }
-        v1 |= ch & 0xf;
+    while let Some(value) = push_hex_digit(c, a0, v1) {
+        v1 = value;
         c.g[A0][0] = sx(a0);
         c.g[V1][0] = sx(v1);
         if back_edge_unwinds(c, LOBBY_HEX_NEXT_BYTE) {
@@ -314,6 +290,25 @@ pub fn lobby_parse_hex(c: &mut Cpu, cursor: u32, out: u32, acc: u32, advance: bo
         }
         a0 = a0.wrapping_add(1);
     }
+    c.sw(out, v1 as u64);
+    Ok(a0)
+}
+
+/// `value` with the hex digit at `at` behind it, if there is one.
+fn push_hex_digit(c: &mut Cpu, at: u32, value: u32) -> Option<u32> {
+    let digit = char::from(c.lbu(at) as u8).to_digit(16)?;
+    Some(value << 4 | digit)
+}
+
+/// The number at `at`, and where it ends ([`lobby_parse_hex`]).
+fn hex_number(c: &mut Cpu, mut at: u32) -> (u32, u32) {
+    let mut number = 0;
+    while let Some(value) = push_hex_digit(c, at, number) {
+        number = value;
+        poll(c, LOBBY_HEX_NEXT_BYTE);
+        at = at.wrapping_add(1);
+    }
+    (number, at)
 }
 
 // --- Lobby_ParseHexRange (0x003efcd8). ---------------------------------------------------------
@@ -337,109 +332,58 @@ pub fn lobby_parse_hex_range(c: &mut Cpu, cursor: u32, start_out: u32, end_out: 
     }
 }
 
+/// The numbers of a range at `at` and where the next range is ([`lobby_parse_hex_range`]).
+/// Without a colon there is no end and no next range.
+fn hex_range(c: &mut Cpu, at: u32) -> (u32, Option<u32>, u32) {
+    let (start, colon) = hex_number(c, at);
+    if c.lbu(colon) as u8 != b':' {
+        return (start, None, 0);
+    }
+    let (end, comma) = hex_number(c, colon.wrapping_add(1));
+    let more = c.lbu(comma) as u8 == b',';
+    (start, Some(end), comma.wrapping_add(more.into()))
+}
+
 // --- Lobby_HashMemoryRanges (0x003efd30). ------------------------------------------------------
 
-/// One `start[:end]` range of the text list.
-pub(crate) struct HexRange {
-    /// The character after the range and its trailing comma; 0 when there is no colon.
-    pub next: u32,
-    pub start: u32,
-    /// The end value, when a colon followed the start.
-    pub end: Option<u32>,
-}
-
-/// The hex digits at `text` as a value and the first unread character (`Lobby_ParseHex`).
-fn parse_hex_value(c: &mut Cpu, text: u32) -> (u32, u32) {
-    let mut at = text;
-    let mut value: u32 = 0;
-    loop {
-        let raw = c.lbu(at) as u32;
-        let digit = match raw {
-            0x30..=0x39 => raw & 0xf,
-            0x61..=0x66 | 0x41..=0x46 => raw.wrapping_add(9) & 0xf,
-            _ => return (at, value),
-        };
-        value = (value << 4) | digit;
-        at = at.wrapping_add(1);
-    }
-}
-
-/// Owned core of `Lobby_ParseHexRange` (0x3efcd8): parse `start`, then `end` when a `:` follows.
-pub(crate) fn parse_hex_range_value(c: &mut Cpu, text: u32) -> HexRange {
-    let (first, start) = parse_hex_value(c, text);
-    if c.lb(first) as u8 != b':' {
-        return HexRange {
-            next: 0,
-            start,
-            end: None,
-        };
-    }
-    let (second, end) = parse_hex_value(c, first.wrapping_add(1));
-    let next = if c.lb(second) as u32 == b',' as u32 {
-        second.wrapping_add(1)
-    } else {
-        second
-    };
-    HexRange {
-        next,
-        start,
-        end: Some(end),
-    }
-}
-
 /// `void Lobby_HashMemoryRanges(const char* ranges, int len, void* out, int out_size)`
-/// (0x3efd30). Initialises the MD5 context (a lent scratch frame for the typed `CryptMD5_*`),
-/// hashes `len` bytes from `ranges`, parses each `start:end` span (hashing spans within
-/// `[gp+0x19a8, gp+0x19ac)` when non-empty and ascending), hashes `ranges` again and writes the
-/// digest.
+/// (0x3efd30): write the digest of the text `ranges`, of the memory that its `start:end` ranges
+/// name and of the text again. A range counts if it is inside the program and not empty; the
+/// first one with a 0 is the last. A last range without an end has that of the one before it, or
+/// 0, where the original used an unset word.
 pub fn lobby_hash_memory_ranges(
     c: &mut Cpu,
     ranges: u32,
-    length: u32,
+    length: u64,
     out: u32,
-    out_size: u32,
-) -> R<()> {
-    with_frame(c, LOBBY_HASH_FRAME, |c, frame| -> R<()> {
-        crypt_md5_init(c, frame);
-        crypt_md5_update(c, sx(frame), ranges, sx(length))?;
-        if ranges != 0 {
-            let mut cursor = ranges;
-            // The end of the last range that had one (a range without a colon keeps it).
-            let mut end: u32 = 0;
-            loop {
-                let range = parse_hex_range_value(c, cursor);
-                let start = range.start;
-                cursor = range.next;
-                if start == 0 {
-                    break;
-                }
-                if let Some(parsed) = range.end {
-                    end = parsed;
-                }
-                if end == 0 {
-                    break;
-                }
-                // The old comparisons ran on the sign-extended words.
-                let (start_word, end_word) = (sx(start), sx(end));
-                let minimum = c.lw((c.g[GP][0] as u32).wrapping_add(LOBBY_HASH_MINIMUM_GP));
-                if !(start_word < minimum) {
-                    let limit = c.lw((c.g[GP][0] as u32).wrapping_add(LOBBY_HASH_LIMIT_GP));
-                    if end_word < limit && start_word < end_word {
-                        let span = end.wrapping_sub(start);
-                        crypt_md5_update(c, sx(frame), start, sx(span))?;
-                    }
-                }
-                if cursor == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, LOBBY_HASH_NEXT_RANGE);
-                }
+    out_size: u64,
+) -> R<u32> {
+    with_frame(c, LOBBY_HASH_FRAME, |c, _| {
+        let mut digest = Md5::new(c);
+        digest.update(c, ranges, length)?;
+        let mut next = ranges;
+        let mut last_end = 0;
+        while next != 0 {
+            let (start, end, after) = hex_range(c, next);
+            let end = end.unwrap_or(last_end);
+            if start == 0 || end == 0 {
+                break;
+            }
+            let [first, limit] = [LOBBY_HASH_MINIMUM_GP, LOBBY_HASH_LIMIT_GP].map(|offset| {
+                let gp = c.g[GP][0] as u32;
+                c.lw(gp.wrapping_add(offset)) as u32
+            });
+            if first <= start && start < end && end < limit {
+                digest.update(c, start, sx(end.wrapping_sub(start)))?;
+            }
+            last_end = end;
+            next = after;
+            if next != 0 {
+                poll(c, LOBBY_HASH_NEXT_RANGE);
             }
         }
-        crypt_md5_update(c, sx(frame), ranges, sx(length))?;
-        crypt_md5_final(c, sx(frame), out, sx(out_size))?;
-        Ok(())
+        digest.update(c, ranges, length)?;
+        digest.finish(c, out, out_size)
     })
 }
 
@@ -448,13 +392,6 @@ pub fn lobby_hash_memory_ranges(
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -508,12 +445,11 @@ fn a_lobby_parse_hex_range(c: &mut Cpu) {
 
 fn a_lobby_hash_memory_ranges(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = lobby_hash_memory_ranges(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    let r = lobby_hash_memory_ranges(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
+    done_u32(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         UTF8_DECODE_TO_UCS2,
@@ -549,7 +485,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, GAME_GP, SP as STACK};
+    use crate::difftest::{DATA, SP as STACK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -564,14 +500,8 @@ mod tests {
     const IN: u32 = DATA + 0x21000;
     const TABLE: u32 = DATA + 0x22000;
     const MAP: u32 = DATA + 0x22200;
-    const DIGEST: u32 = DATA + 0x23000;
-    const RANGES: u32 = DATA + 0x24000;
     const HEX_START: u32 = DATA + 0x25000;
     const HEX_END: u32 = DATA + 0x25004;
-
-    const HASH_MINIMUM: u32 = DATA + 0x30000;
-    const HASH_LIMIT: u32 = DATA + 0x30010;
-    const HASH_DIGEST_BYTES: u32 = 16;
 
     macro_rules! v0_pair {
         ($old:ident, $new:ident, $oldf:path, $newf:path) => {
@@ -864,77 +794,100 @@ mod tests {
             &setup_lobby_parse_hex_range,
         );
     }
+}
 
-    // --- Lobby_HashMemoryRanges. -------------------------------------------
+#[cfg(all(test, feature = "ee-reference"))]
+mod hash_tests {
+    use super::*;
+    use crate::difftest::{Rng, GAME_GP};
+    use crate::net_fakes::*;
+    use crate::ssx3_ee::s14;
 
-    // Branches: empty ranges pointer (skips the parse loop); missing start word; missing end
-    // word; start below the gp minimum; end at/above the gp limit; start >= end; valid span;
-    // start == minimum; start == end; comma-separated two spans (loop back edge and the extra
-    // parse of the NUL pointer); no colon returning cursor 0 with the end slot left unchanged
-    // (pre-seeded in the old frame `sp - 0xd0 + 0x64`) and the `cursor == 0` loop stop after the
-    // valid span. Event back-edge delivery is not reached at 60 Hz.
-    fn setup_lobby_hash_memory_ranges(c: &mut Cpu, seed: u32) {
-        common(c, seed, LOBBY_HASH_MEMORY_RANGES);
-        fill_byte(c, DIGEST, 32, 0xcd);
-        fill_byte(c, RANGES, 128, 0);
-        c.bus.write32(GAME_GP + LOBBY_HASH_MINIMUM_GP, HASH_MINIMUM);
-        c.bus.write32(GAME_GP + LOBBY_HASH_LIMIT_GP, HASH_LIMIT);
-        // The old body's stale range-end word (a missing colon after the first range): 0.
-        c.bus.write32(STACK - 0xd0 + 0x64, 0);
-        let input: &[u8] = match seed % 12 {
-            11 => b"00830001:00830004,00830005\0",
-            0 => b"",
-            1 => b"0:00830003\0",
-            2 => b"00830001:0\0",
-            3 => b"0082ffff:00830002\0",
-            4 => b"00830003:00830010\0",
-            5 => b"00830003:00830002\0",
-            6 => b"00830001:00830004\0",
-            7 => b"00830000:00830004\0",
-            8 => b"00830003:00830003\0",
-            9 => b"00830001:00830004,00830005:00830007\0",
-            _ => b"00830001\0",
-        };
-        let empty = input.is_empty();
-        if !empty {
-            write_bytes(c, RANGES, input);
-        }
-        c.g[A0][0] = sx(if empty { 0 } else { RANGES });
-        c.g[A1][0] = sx(if empty { 0 } else { 1 + (seed % 3) });
-        c.g[A2][0] = sx(DIGEST);
-        c.g[A3][0] = sx(HASH_DIGEST_BYTES);
-    }
+    /// The program's memory, for the fixtures.
+    const FIRST: u32 = 0x0089_0000;
+    const LIMIT: u32 = FIRST + 0x200;
+    const DIGEST: u32 = OTHER;
 
-    // A `void` function: `v0` is whatever the last callee left (not observable), so it is not
-    // journaled into RAM.
-    fn old_lobby_hash_memory_ranges(c: &mut Cpu) {
-        ssx3_ee::s14::f_003efd30__generated(c);
-    }
-    fn typed_lobby_hash_memory_ranges(c: &mut Cpu) {
-        a_lobby_hash_memory_ranges(c);
-    }
+    const RANGES: [&[u8]; 16] = [
+        b"890000:890001",
+        b"890000:8901ff",
+        // At the limit, before the first byte, empty and the wrong way round.
+        b"890000:890200",
+        b"88ffff:890010",
+        b"890010:890010",
+        b"890011:890010",
+        // Two ranges, two with one that does not count, and what follows the last.
+        b"890010:890020,890100:89013f",
+        b"890010:890020,1:2,00890040:00890081",
+        b"890010:890020 890100:890110",
+        // Ranges with a 0, then one that would count.
+        b"0:890020,890010:890020",
+        b"890010:0,890010:890020",
+        b",890010:890020",
+        b"",
+        // A last range without an end has the end before it.
+        b"890010:890040,890020",
+        b"890010:890040,890020,890010:890011",
+        b"890010:890020,",
+    ];
 
-    /// The typed body calls the MD5 entry points of `lobbyutil_5` and the range parser core
-    /// directly: those entries (and the hex parsers inside the old range parser) are dropped
-    /// from the old log. The MD5 transform stays a compared call.
-    fn map_hash(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        match r[0] as u32 {
-            0x003e_fcd8 | 0x003e_fc68 | 0x003f_30f0 | 0x003f_3128 | 0x003f_31f8 => {
-                fakes::Map::Drop(0)
-            }
-            _ => fakes::kernel_map(c, r),
+    fn ranges(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        crate::difftest::fill(c, r, FIRST - 0x10, 0x220 / 4);
+        c.bus.write32(GAME_GP + LOBBY_HASH_MINIMUM_GP, FIRST);
+        c.bus.write32(GAME_GP + LOBBY_HASH_LIMIT_GP, LIMIT);
+        let ranges = RANGES[(seed % 16) as usize];
+        let at = pointer(r, text(c, 0, ranges));
+        // As text or by its length, and only a part of it.
+        let length = [u64::MAX, ranges.len() as u64, 3][(seed / 16 % 3) as usize];
+        // Raw bytes, hex digits, and sizes without room for either.
+        let size = [0x10, 0x21, 0x40, 0, 0x20][(seed % 5) as usize];
+        let size = if size == 0x20 { u64::MAX } else { size };
+        args(c, &[at, length, pointer(r, DIGEST), size]);
+        if seed == 48 {
+            (c.g[A0][0], c.g[A1][0]) = (0, 0);
         }
     }
+
+    const HASH: Row = Row {
+        entry: LOBBY_HASH_MEMORY_RANGES,
+        old: s14::f_003efd30__generated,
+        table: TYPED,
+        seeds: 49,
+        fixture: ranges,
+        exits: &[(&[], Some(0x10))],
+    };
 
     #[test]
     fn lobby_hash_memory_ranges_boundary() {
-        fakes::boundary_mapped(
-            old_lobby_hash_memory_ranges,
-            typed_lobby_hash_memory_ranges,
-            96,
-            &setup_lobby_hash_memory_ranges,
-            map_hash,
-            &[],
-        );
+        check(HASH);
+    }
+
+    fn hash(fixture: Fixture) -> Vec<u8> {
+        let (_, mut c) = alone(Row { fixture, ..HASH }, 0);
+        (0..0x21).map(|i| c.bus.read8(DIGEST + i)).collect()
+    }
+
+    /// The digest of the text, "hello world" and the text again.
+    #[test]
+    fn lobby_hash_memory_ranges_known_digest() {
+        fn known(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            ranges(c, r, s, 0);
+            put_text(c, FIRST, b"hello world");
+            let ranges = text(c, 0, b"00890000:0089000b,0");
+            args(c, &[sx(ranges), u64::MAX, sx(DIGEST), 0x21]);
+        }
+        assert_eq!(hash(known), b"c5b69f22b5038c2c476e1d492d321a37\0");
+    }
+
+    /// A first range without an end, for which the original used what the stack held.
+    #[test]
+    fn lobby_hash_memory_ranges_without_an_end() {
+        fn endless(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            ranges(c, r, s, 0);
+            let ranges = text(c, 0, b"890010");
+            args(c, &[sx(ranges), u64::MAX, sx(DIGEST), 0x21]);
+            dirty_stack(c);
+        }
+        assert_eq!(hash(endless), b"4862e287113ff1b3c9124d2142f68558\0");
     }
 }

@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::race::{ai_table_word, GameModule};
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_units, ustr_sprintf_guest_format, WArg};
 
@@ -241,16 +242,6 @@ mod app {
     pub const BINDINGS: u32 = 0xb0;
     /// The pointer to the front-end settings block whose first word is the rider/event counter.
     pub const STATS: u32 = 0xc0;
-}
-
-/// Game-module fields.
-mod module {
-    /// The overlay state manager.
-    pub const OVERLAY: u32 = 0x48;
-    /// The rider table (`riders[index]` at `+ index * 4`).
-    pub const RIDERS: u32 = 0x0c;
-    /// The controller index word.
-    pub const CONTROLLER: u32 = 0x28;
 }
 
 /// `FEUIInput` fields.
@@ -1827,7 +1818,7 @@ pub fn freestyle_standings_handle_input(
         let application = c.lw(global(c, APPLICATION_GP));
         let controller = c.lbu(at(event, 4));
         let module = rd(c, application, app::MODULE);
-        let target = rd(c, module, module::CONTROLLER);
+        let target = sx(c.read_object::<GameModule, _>(module as u32, |g| g.replay));
         call(c, REPLAY_SET_CONTROLLER, &[target, controller])?;
     }
     Ok(0)
@@ -1895,9 +1886,8 @@ pub fn finish_ov2_update(c: &mut Cpu, this: u64) -> Result<Option<u64>, Unwound>
     let rider = call_keep(c, BE_GET_HUMAN_RIDER, &[interface, 0])?;
     let application = c.lw(global(c, APPLICATION_GP));
     let module = rd(c, application, app::MODULE);
-    let riders = rd(c, module, module::RIDERS);
-    let entry = ptr(riders, (rider as u32) << 2);
-    let object = rd(c, entry, 0x28);
+    let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
+    let object = sx(ai_table_word(c, ai, rider as u32));
     let limit = if rd(c, object, 0x480) == 0 {
         FpuF32::from_f32(3.0)
     } else {
@@ -1918,7 +1908,7 @@ pub fn finish_ov2_update(c: &mut Cpu, this: u64) -> Result<Option<u64>, Unwound>
         return Ok(Some(application));
     }
     let module = rd(c, application, app::MODULE);
-    let overlays = rd(c, module, module::OVERLAY);
+    let overlays = sx(c.read_object::<GameModule, _>(module as u32, |g| g.ui_engine));
     call_keep(c, UI_CLOSE_ALL, &[ptr(overlays, 0x18)])?;
     let application = c.lw(global(c, APPLICATION_GP));
     let module = rd(c, application, app::MODULE);
@@ -1949,7 +1939,7 @@ pub fn finish_ov2_on_widget_action(
         return Ok(Some(application));
     }
     let module = rd(c, application, app::MODULE);
-    let overlays = rd(c, module, module::OVERLAY);
+    let overlays = sx(c.read_object::<GameModule, _>(module as u32, |g| g.ui_engine));
     // `a3` is never set by the old body: the incoming word reaches the close call, and the lanes
     // the close call leaves reach the advance call (which sets only `a0`).
     call_keep(c, UI_CLOSE_ALL, &[ptr(overlays, 0x18), widget, action])?;
@@ -2154,8 +2144,8 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     let application = c.lw(global(c, APPLICATION_GP));
     let module = rd(c, application, app::MODULE);
     let game_mode = c.lb(GAME_SETTINGS + settings::GAME_MODE);
-    let riders = rd(c, module, module::RIDERS);
-    let object = rd(c, ptr(riders, rider4 as u32), 0x28);
+    let ai = c.read_object::<GameModule, _>(module as u32, |g| g.ai);
+    let object = sx(ai_table_word(c, ai, rider as u32));
     let hide_data = if game_mode == 2 || rd(c, object, 0x480) != 0 {
         true
     } else {

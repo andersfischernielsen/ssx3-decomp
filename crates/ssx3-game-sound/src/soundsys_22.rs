@@ -14,10 +14,6 @@
 //! the old size (`0xb0`) at the old offsets, and stores those frame pointers in the objects as
 //! the old body does. Floats: none of these functions computes floats.
 //!
-//! `IniParser_ReadInt` (0x2a7ea8) reads the number as an owned value ([`scan_int`], what
-//! `sscanf(token, "%d", &v)` stores) instead of lending a stack slot to the register-level
-//! `sscanf`; a token with no number gives 0 (the old body returned a stale stack word).
-//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and register saves (apart from
 //! the `MIDIBanks_BaseCtor` stack copies), the `v0` leftovers of void functions, and stale
 //! argument registers for callees that ignore them. Kernel services: none (no semaphore, thread,
@@ -39,7 +35,6 @@ const INI_SKIP_COMMENT: u32 = 0x002a_79c8;
 const INI_GET_CHAR: u32 = 0x002a_78e0;
 const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
 const INI_EXPECT: u32 = 0x002a_7ef0;
-const INI_READ_TOKEN: u32 = 0x002a_7da0;
 const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
 const SND_BANK_MAN_CTOR: u32 = 0x0028_b9b8;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
@@ -203,63 +198,6 @@ pub fn ini_parser_expect_2(c: &mut Cpu, p: u32, text: u32) -> R<u32> {
         v1 = at;
         return Ok(c.lb(v1) as u32);
     }
-}
-
-// --- IniParser_ReadInt (0x2a7ea8). -------------------------------------------------------------
-
-/// What `sscanf(text, "%d", &v)` stores in `v` (newlib: leading white space, an optional sign and
-/// the digits go through the 64-bit `strtol`, which saturates there, and the `int` gets its low
-/// word); `None` when the text holds no number.
-pub(crate) fn scan_int(text: &[u8]) -> Option<i32> {
-    let mut i = 0;
-    while text.get(i).is_some_and(|b| matches!(b, b' ' | 9..=13)) {
-        i += 1;
-    }
-    let negative = text.get(i) == Some(&b'-');
-    if matches!(text.get(i), Some(b'-' | b'+')) {
-        i += 1;
-    }
-    let start = i;
-    let mut value: u64 = 0;
-    while let Some(digit) = text.get(i).filter(|b| b.is_ascii_digit()) {
-        value = value
-            .saturating_mul(10)
-            .saturating_add(u64::from(digit - b'0'));
-        i += 1;
-    }
-    if i == start {
-        return None;
-    }
-    let limit = i64::MAX as u64 + u64::from(negative);
-    let value = value.min(limit);
-    let signed = if negative {
-        (value as i64).wrapping_neg()
-    } else {
-        value as i64
-    };
-    Some(signed as i32)
-}
-
-/// The NUL-terminated text at `at` (the parser's token buffer).
-fn read_text(c: &mut Cpu, at: u32) -> Vec<u8> {
-    let mut text = Vec::new();
-    for i in 0..0x1000u32 {
-        let b = c.lbu(at.wrapping_add(i)) as u8;
-        if b == 0 {
-            break;
-        }
-        text.push(b);
-    }
-    text
-}
-
-/// `int IniParser_ReadInt(IniParser* self)` (0x2a7ea8, `FileParser_GetInt`): skip blanks, read the
-/// next token into the buffer at `self+0xc` and return the number in it (0 for none).
-pub fn ini_parser_read_int(c: &mut Cpu, parser: u32) -> R<i32> {
-    gcall(c, INI_SKIP_WHITESPACE, [parser])?;
-    gcall(c, INI_READ_TOKEN, [parser])?;
-    let text = read_text(c, parser.wrapping_add(INI_TEMP));
-    Ok(scan_int(&text).unwrap_or(0))
 }
 
 // --- IniParser_NextSection (0x2a7b08). ---------------------------------------------------------
@@ -782,15 +720,6 @@ fn a_ini_parser_expect(c: &mut Cpu) {
     }
 }
 
-fn a_ini_parser_read_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = ini_parser_read_int(c, arg(c, 0)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ini_parser_next_section(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if let Ok(v) = ini_parser_next_section(c, arg(c, 0)) {
@@ -830,7 +759,6 @@ fn a_ssx_audio_system_play_rider_bump_sound(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_7ef0, a_ini_parser_expect, "IniParser_Expect"),
-    (0x002a_7ea8, a_ini_parser_read_int, "IniParser_ReadInt"),
     (
         0x002a_7b08,
         a_ini_parser_next_section,
@@ -860,7 +788,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, fill, Rng, DATA, SP};
+    use crate::difftest::{elf_image, fill, Rng, DATA};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -949,25 +877,6 @@ mod tests {
         };
         fake_skip_ws, s08, OVERRIDE_002A78F8, f_002a78f8__generated, |c| {
             finish_value(c, 0);
-        };
-        fake_read_token, s08, OVERRIDE_002A7DA0, f_002a7da0__generated, |c| {
-            // The next token: the text at PARSER_NAME, copied into the parser's buffer.
-            let p = c.g[A0][0] as u32;
-            let mut i = 0;
-            loop {
-                let b = c.bus.read8(PARSER_NAME + i);
-                c.bus.write8(p.wrapping_add(INI_TEMP).wrapping_add(i), b);
-                if b == 0 {
-                    break;
-                }
-                i += 1;
-            }
-            finish_value(c, 0);
-        };
-        fake_sscanf, s15, OVERRIDE_004178B0, f_004178b0__generated, |c| {
-            // The typed `ReadInt` scans the token itself (`scan_int`): the old body's call runs
-            // for real, folded, its out-record being the old frame's private slot.
-            fakes::fold(c, ssx3_ee::s15::f_004178b0__generated)
         };
         fake_expect, s08, OVERRIDE_002A7EF0, f_002a7ef0__generated, |c| {
             let v = c.bus.read32(CTRL_EXPECT);
@@ -1119,71 +1028,6 @@ mod tests {
             a_ini_parser_expect,
             140,
             &|c, seed| setup_expect(c, seed),
-        );
-    }
-
-    // --- IniParser_ReadInt. --------------------------------------------------------------------
-    // Branches: a token with a number (plain, signed, padded with white space, with trailing text,
-    // with leading zeros), a token with none (letters, empty, a lone sign) and numbers past the
-    // 32-bit and the 64-bit range (the old `sscanf` keeps the low word of the saturated 64-bit
-    // `strtol`). The old frame's out slot is zero, so a token without a number gives 0 on both
-    // sides.
-
-    const READ_INT_TOKENS: &[&[u8]] = &[
-        b"42",
-        b"-17",
-        b"  7",
-        b"+5",
-        b"0",
-        b"abc",
-        b"",
-        b"-",
-        b"12ab",
-        b"007",
-        b"2147483648",
-        b"4294967296",
-        b"99999999999",
-        b"-99999999999",
-        b"9223372036854775807",
-        b"9223372036854775808",
-        b"-9223372036854775809",
-        b"\t-3 4",
-    ];
-
-    fn setup_read_int(c: &mut Cpu, seed: u32) {
-        let _ = fakes::machine(c, seed, 0x2a7e_a8, 0);
-        elf_image(c);
-        c.pc = 0x002a_7ea8;
-        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-        arm(c);
-        let mut r = Rng(0x2a7e_a8 ^ (seed as u64) << 8);
-        for a in (SP - 0x100..SP).step_by(4) {
-            c.bus.write32(a, 0);
-        }
-        fill(c, &mut r, PARSER_OBJ, 0x40 / 4);
-        let token = READ_INT_TOKENS[seed as usize % READ_INT_TOKENS.len()];
-        for (i, b) in token.iter().enumerate() {
-            c.bus.write8(PARSER_NAME + i as u32, *b);
-        }
-        c.bus.write8(PARSER_NAME + token.len() as u32, 0);
-        c.g[A0][0] = sx(PARSER_OBJ);
-        c.g[A1][0] = 0;
-        c.g[A2][0] = 0;
-        c.g[A3][0] = 0;
-    }
-
-    #[test]
-    fn ini_parser_read_int_boundary() {
-        // The old body's `sscanf` initialises newlib's stdio/reent statics (0x454690.., 0x454834..);
-        // the owned-value scan never touches them, and only libc code reads them (lazily
-        // initialised), so that range is skipped. The parser object itself is compared.
-        fakes::boundary_mapped(
-            ssx3_ee::s08::f_002a7ea8__generated,
-            a_ini_parser_read_int,
-            36,
-            &|c, seed| setup_read_int(c, seed),
-            fakes::kernel_map,
-            &[0x0045_4000..0x0045_5000],
         );
     }
 

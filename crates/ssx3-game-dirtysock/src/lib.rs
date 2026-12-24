@@ -28,6 +28,8 @@ pub mod gamecomm;
 pub mod gamecomm_2;
 pub mod gamecomm_3;
 pub mod gamecomm_4;
+#[cfg(all(test, feature = "ee-reference"))]
+mod lobby_fakes;
 pub mod lobbyapi;
 pub mod lobbyapi_2;
 pub mod lobbyapi_3;
@@ -44,6 +46,8 @@ pub mod lobbyutil_6;
 mod login_card;
 #[cfg(all(test, feature = "ee-reference"))]
 mod login_fakes;
+#[cfg(all(test, feature = "ee-reference"))]
+mod net_fakes;
 #[cfg(all(test, feature = "ee-reference"))]
 mod row_fakes;
 pub mod slogin;

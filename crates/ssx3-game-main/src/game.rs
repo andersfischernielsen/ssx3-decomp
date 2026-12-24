@@ -485,8 +485,7 @@ pub fn section_man_finish_event_switch(c: &mut Cpu, this: u64) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let manager = c.lw(gp.wrapping_sub(GP_RACE_MANAGER)) as u32;
         let record = c.lw(manager.wrapping_add(0x84)) as u32;
-        let obj_lw = c.lw(record.wrapping_add(0x0c));
-        let obj = obj_lw as u32;
+        let obj = c.read_object::<GameModule, _>(record, |g| g.ai);
         gvcall(c, obj, RACE_OBJECT_VTABLE, RACE_OBJECT_SLOT, &[3])?;
     }
     let game = c.lw(this_lo.wrapping_add(SM_GAME));

@@ -13,25 +13,19 @@
 //! - `ds_timezone` (0x003ef090): the two `0x10`-byte RTC clock records are a lent scratch frame
 //!   handed to the typed `ssx3_game_sys::scf::get_gmt_from_rtc` /
 //!   `get_local_time_from_rtc` by direct Rust calls (no longer legacy callees).
-//! - `Lobby_MergeSort` (0x003ef210): a bottom-up natural merge sort of `n` records of `size`
-//!   bytes over a guest array, written from the old body (there was no C++). The run list and
-//!   the two pointer arrays are Rust vectors, the item scratch a byte vector; only the
-//!   comparator (a registered guest function pointer: a real boundary) is called. Not
-//!   reproduced on purpose: the old body's `Lobby_MemAlloc`/`Lobby_MemFree` calls for the
-//!   scratch of `n >= 512` or `size >= 1025`, its stack arrays and `memcpy` calls (the items
-//!   move through guest memory directly), and the old run list's two-word overflow past its
-//!   `n * 4`-byte buffer when every record starts a run (`n == 511` clobbered a stack pointer).
 //! - `Utf8_DecodeCodePt` gained the owned core [`utf8_decode_code_pt_value`] for the typed
 //!   `Utf8TranslateTo8Bit` of `lobbyutil_3`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register
-//! saves, event delivery timing (native code charges
+//! saves (apart from the held functions' old bodies), event delivery timing (native code charges
 //! no cycles; structured loop checks remain at the old heads), stale argument registers left for
 //! callees that ignore them, and the dead `v0` residues of void bodies. Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::tags_2::poll;
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -76,6 +70,13 @@ const UTF8_TRANSLATION_ROW: u32 = 12;
 /// Loop back-edge heads.
 const HASH_FIND_INT_LOOP: u32 = 0x003e_ef1c;
 const HASH_DEL_INT_LOOP: u32 = 0x003e_ef70;
+const MERGE_SORT_FIND_RUNS: u32 = 0x003e_f308;
+const MERGE_SORT_NEXT_PASS: u32 = 0x003e_f370;
+const MERGE_SORT_NEXT_PAIR: u32 = 0x003e_f3c8;
+const MERGE_SORT_NEXT_ITEM: u32 = 0x003e_f3e8;
+const MERGE_SORT_REST: u32 = 0x003e_f438;
+const MERGE_SORT_NEXT_PLACE: u32 = 0x003e_f4d0;
+const MERGE_SORT_MOVE: u32 = 0x003e_f518;
 const UTF8_GET_SEQ_LEN_HEAD: u32 = 0x003e_f618;
 const UTF8_TRANSLATE_CODE_PT_HEAD: u32 = 0x003e_f788;
 const UTF8_REPLACE_PREFIX_HEAD: u32 = 0x003e_f880;
@@ -303,134 +304,6 @@ fn clock_seconds(c: &mut Cpu, clock: u32) -> u32 {
         .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
         .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
         .wrapping_add(second)
-}
-
-// --- Lobby_MergeSort. --------------------------------------------------------------------------
-
-/// Copy `len` guest bytes from `src` to `dst` (the items `memcpy` moved).
-fn copy_guest(c: &mut Cpu, dst: u32, src: u32, len: u32) {
-    for i in 0..len {
-        let byte = c.lbu(src.wrapping_add(i));
-        c.sb(dst.wrapping_add(i), byte);
-    }
-}
-
-/// `void Lobby_MergeSort(void* ctx, void* base, int n, int size, int (*cmp)(void*, void*,
-/// void*))` (0x3ef210): stable sort of the `n` records of `size` bytes at `base` with the guest
-/// comparator `cmp(ctx, a, b)` (positive when `a` sorts after `b`). It finds the maximal
-/// non-descending runs, merges neighbouring runs pass by pass over arrays of record pointers,
-/// then moves the records into place by following the permutation's cycles. The comparator is
-/// the only guest call (a real boundary).
-pub fn lobby_merge_sort(
-    c: &mut Cpu,
-    ctx: u32,
-    base: u32,
-    count: i32,
-    size: u32,
-    cmp: u32,
-) -> R<()> {
-    if count < 2 || size == 0 {
-        return Ok(());
-    }
-    let n = count as usize;
-    let compare = |c: &mut Cpu, a: u32, b: u32| -> R<bool> {
-        Ok((call_full(c, cmp, [sx(ctx), sx(a), sx(b), 0, 0, 0, 0, 0])? as i64) > 0)
-    };
-
-    // Pointers to every record and the lengths of the runs they form (two zero terminators).
-    let mut first: Vec<u32> = Vec::with_capacity(n);
-    first.push(base);
-    let mut runs: Vec<u32> = vec![1];
-    for index in 1..n as u32 {
-        let record = base.wrapping_add(index.wrapping_mul(size));
-        let previous = first[first.len() - 1];
-        if compare(c, previous, record)? {
-            runs.push(1);
-        } else {
-            let last = runs.len() - 1;
-            runs[last] += 1;
-        }
-        first.push(record);
-    }
-    runs.push(0);
-    runs.push(0);
-
-    // Merge neighbouring runs until one is left, alternating between the two pointer arrays.
-    let mut buffers = [first, vec![0u32; n]];
-    let mut passes = 0usize;
-    if runs[1] != 0 {
-        loop {
-            let (from, to) = (passes & 1, (passes & 1) ^ 1);
-            let source = std::mem::take(&mut buffers[from]);
-            let mut target = std::mem::take(&mut buffers[to]);
-            let (mut read, mut write) = (0usize, 0usize);
-            let (mut start, mut out) = (0usize, 0usize);
-            while runs[read] != 0 {
-                let (len1, len2) = (runs[read] as usize, runs[read + 1] as usize);
-                let (mut i1, mut i2) = (start, start + len1);
-                let (end1, end2) = (i2, i2 + len2);
-                while i1 != end1 {
-                    let take_second = i2 != end2 && compare(c, source[i1], source[i2])?;
-                    if take_second {
-                        target[out] = source[i2];
-                        i2 += 1;
-                    } else {
-                        target[out] = source[i1];
-                        i1 += 1;
-                    }
-                    out += 1;
-                }
-                while i2 != end2 {
-                    target[out] = source[i2];
-                    i2 += 1;
-                    out += 1;
-                }
-                runs[write] = (len1 + len2) as u32;
-                write += 1;
-                read += 2;
-                start = end2;
-            }
-            runs[write] = 0;
-            runs[write + 1] = 0;
-            buffers[from] = source;
-            buffers[to] = target;
-            passes += 1;
-            if runs[1] == 0 {
-                break;
-            }
-        }
-    }
-
-    // Move the records to their sorted slots, one permutation cycle at a time.
-    if passes != 0 {
-        let mut order = std::mem::take(&mut buffers[passes & 1]);
-        let slot = |address: u32| (address.wrapping_sub(base) as i32 / size as i32) as usize;
-        let mut scratch = vec![0u8; size as usize];
-        for i in 0..n {
-            let record = order[i];
-            if record == 0 {
-                continue;
-            }
-            for (k, byte) in scratch.iter_mut().enumerate() {
-                *byte = c.lbu(record.wrapping_add(k as u32)) as u8;
-            }
-            let mut at = i;
-            let mut next = slot(record);
-            while next != i {
-                copy_guest(c, order[at], order[next], size);
-                order[at] = 0;
-                let after = slot(order[next]);
-                at = next;
-                next = after;
-            }
-            let destination = order[at];
-            for (k, byte) in scratch.iter().enumerate() {
-                c.sb(destination.wrapping_add(k as u32), *byte as u64);
-            }
-            order[at] = 0;
-        }
-    }
-    Ok(())
 }
 
 // --- UTF-8 helpers. ----------------------------------------------------------------------------
@@ -760,6 +633,128 @@ pub fn utf8_encode_from_ucs2(c: &mut Cpu, out: u32, size: u32, input: u32) -> R<
     Ok(sx(count.wrapping_add(1)))
 }
 
+// --- Lobby_MergeSort. --------------------------------------------------------------------------
+
+/// `void Lobby_MergeSort(void* context, void* items, int count, int size, Compare* compare)`
+/// (0x3ef210): sort `count` items of `size` bytes in place. `compare(context, a, b)` is above 0 if
+/// `b` goes before `a`; equal items keep their order. It finds the runs that are in order, merges
+/// them two by two and then moves the items. For 511 items without a run the original wrote past
+/// its list of runs.
+pub fn lobby_merge_sort(
+    c: &mut Cpu,
+    context: u64,
+    items: u32,
+    count: i32,
+    size: u32,
+    compare: u32,
+) -> R<()> {
+    const FRAME: u32 = 0x1d00;
+    if count < 2 {
+        return Ok(());
+    }
+    with_stack(c, FRAME, |c, _| {
+        let item = |index: usize| items.wrapping_add((index as u32).wrapping_mul(size));
+        let swapped = |c: &mut Cpu, first: usize, second: usize| -> R<bool> {
+            let args = [context, sx(item(first)), sx(item(second))];
+            Ok(call_wide(c, compare, args)? as i64 > 0)
+        };
+        let count = count as usize;
+        let mut runs = vec![1];
+        for index in 1..count {
+            if swapped(c, index - 1, index)? {
+                runs.push(1);
+            } else {
+                *runs.last_mut().unwrap() += 1;
+            }
+            if index + 1 < count {
+                poll(c, MERGE_SORT_FIND_RUNS);
+            }
+        }
+        if runs.len() == 1 {
+            return Ok(());
+        }
+        // The items by their old index, in the order so far.
+        let mut order: Vec<usize> = (0..count).collect();
+        while runs.len() > 1 {
+            let mut merged = Vec::with_capacity(count);
+            let mut lengths = Vec::with_capacity(runs.len().div_ceil(2));
+            let mut rest = &order[..];
+            for pair in runs.chunks(2) {
+                if !merged.is_empty() {
+                    poll(c, MERGE_SORT_NEXT_PAIR);
+                }
+                let (mut left, mut right);
+                (left, rest) = rest.split_at(pair[0]);
+                (right, rest) = rest.split_at(pair.get(1).copied().unwrap_or(0));
+                lengths.push(left.len() + right.len());
+                while let [first, others @ ..] = left {
+                    match right {
+                        [second, after @ ..] if swapped(c, *first, *second)? => {
+                            merged.push(*second);
+                            right = after;
+                        }
+                        _ => {
+                            merged.push(*first);
+                            left = others;
+                        }
+                    }
+                    if !left.is_empty() {
+                        poll(c, MERGE_SORT_NEXT_ITEM);
+                    }
+                }
+                for index in right {
+                    poll(c, MERGE_SORT_REST);
+                    merged.push(*index);
+                }
+            }
+            order = merged;
+            runs = lengths;
+            if runs.len() > 1 {
+                poll(c, MERGE_SORT_NEXT_PASS);
+            }
+        }
+        // Each cycle of moves starts by taking the item that belongs in its first place.
+        let mut placed = vec![false; count];
+        for first in 0..count {
+            if !placed[first] {
+                let taken = read_bytes(c, item(order[first]), size);
+                let mut slot = first;
+                loop {
+                    placed[slot] = true;
+                    let free = order[slot];
+                    if free == first {
+                        break;
+                    }
+                    let next = read_bytes(c, item(order[free]), size);
+                    write_bytes(c, item(free), &next);
+                    slot = free;
+                    if order[slot] != first {
+                        poll(c, MERGE_SORT_MOVE);
+                    }
+                }
+                write_bytes(c, item(first), &taken);
+            }
+            if first + 1 < count {
+                poll(c, MERGE_SORT_NEXT_PLACE);
+            }
+        }
+        Ok(())
+    })
+}
+
+fn read_bytes(c: &mut Cpu, at: u32, size: u32) -> Vec<u8> {
+    let bytes = 0..size;
+    bytes
+        .map(|offset| c.lbu(at.wrapping_add(offset)) as u8)
+        .collect()
+}
+
+fn write_bytes(c: &mut Cpu, at: u32, bytes: &[u8]) {
+    for (offset, &byte) in (0..).zip(bytes) {
+        c.sb(at.wrapping_add(offset), byte.into());
+    }
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -794,6 +789,15 @@ fn a_lobby_hash_del_int(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_lobby_merge_sort(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [items, count, size, compare] = [arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4)];
+    if lobby_merge_sort(c, sx(arg(c, 0)), items, count as i32, size, compare).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_ds_timeinsecs(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ds_timeinsecs(c);
@@ -804,22 +808,6 @@ fn a_ds_timezone(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ds_timezone(c);
     done_u64(c, ra, r);
-}
-
-fn a_lobby_merge_sort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_merge_sort(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2) as i32,
-        arg(c, 3),
-        arg(c, 4),
-    );
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 fn a_utf8_get_seq_len(c: &mut Cpu) {
@@ -872,12 +860,12 @@ fn a_utf8_encode_from_ucs2(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_f210, a_lobby_merge_sort, "Lobby_MergeSort"),
     (0x003e_eda0, a_lobby_hash_add_int, "Lobby_HashAddInt"),
     (0x003e_eee8, a_lobby_hash_find_int, "Lobby_HashFindInt"),
     (0x003e_ef40, a_lobby_hash_del_int, "Lobby_HashDelInt"),
     (0x003e_f088, a_ds_timeinsecs, "ds_timeinsecs"),
     (0x003e_f090, a_ds_timezone, "ds_timezone"),
-    (0x003e_f210, a_lobby_merge_sort, "Lobby_MergeSort"),
     (0x003e_f600, a_utf8_get_seq_len, "Utf8_GetSeqLen"),
     (0x003e_f640, a_utf8_decode_code_pt, "Utf8_DecodeCodePt"),
     (
@@ -904,14 +892,11 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x2830;
     const MAGIC: u32 = 0x5e21_0014;
-    /// Gate magic of the `Lobby_MergeSort` fixtures only (the comparator fake sits on
-    /// `Utf8_GetSeqLen`'s slot, which every other test needs real).
-    const SORT_MAGIC: u32 = 0x5e21_0015;
 
     const CFG: u32 = DATA + 0x10100;
     const CFG_GROW_OK: u32 = 0x00;
@@ -997,28 +982,7 @@ mod tests {
         }
     }
 
-    /// The `Lobby_MergeSort` comparator (installed over `Utf8_GetSeqLen`'s slot, which the sort
-    /// fixtures never call): 1 when the first word of the first record is greater (signed) than
-    /// the second's, else 0.
-    fn fake_compare(c: &mut Cpu) {
-        if c.bus.read32(GATE) != SORT_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_compare),
-                ssx3_ee::s14::f_003ef600__generated,
-            );
-        }
-        let a = c.bus.read32(c.g[A1][0] as u32) as i32;
-        let b = c.bus.read32(c.g[A2][0] as u32) as i32;
-        answer(c, (a > b) as u32);
-    }
-
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EF600),
-            fake_compare,
-            prev_cell(fake_compare),
-        );
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE900),
             fake_hash_grow,
@@ -1253,62 +1217,6 @@ mod tests {
             },
             map_timezone,
             &[],
-        );
-    }
-
-    // --- Lobby_MergeSort. ----------------------------------------------------------------------
-    // Branches: n < 2 (nothing), already sorted (one run, no pass, no permutation), reverse
-    // sorted (every record its own run: many passes), duplicate keys (stability), random keys,
-    // n odd/even (a lone last run), record sizes 4/8/12/20. The comparator is a fake on a
-    // register-level slot (a real boundary). Alloc-backed n >= 512 / size >= 1025 paths are
-    // typed-only (Vecs) and not exercised.
-
-    const SORT_ITEMS: u32 = DATA + 0x30000;
-
-    fn map_sort(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        match r[0] as u32 {
-            // The records move through guest memory directly.
-            0x0041_605c => fakes::Map::Drop(0),
-            _ => fakes::kernel_map(c, r),
-        }
-    }
-
-    #[test]
-    fn lobby_merge_sort_boundary() {
-        let entry = 0x003e_f210u32;
-        let sp = crate::difftest::SP;
-        fakes::boundary_mapped(
-            ssx3_ee::s14::f_003ef210__generated,
-            a_lobby_merge_sort,
-            120,
-            &|c, seed| {
-                let mut r = setup(c, seed, entry);
-                let counts = [0u32, 1, 2, 3, 4, 5, 8, 17, 64, 255, 300, 7];
-                let n = counts[(seed % 12) as usize];
-                let size = [4u32, 8, 12, 20, 8][(seed / 12 % 5) as usize];
-                let mode = seed / 60 % 2 + (seed / 12 % 3);
-                for i in 0..n {
-                    let key = match mode % 4 {
-                        0 => i,
-                        1 => n - i,
-                        2 => r.next_u32() % 5,
-                        _ => r.next_u32(),
-                    };
-                    let at = SORT_ITEMS + i * size;
-                    put32(c, at, key);
-                    for w in 1..size / 4 {
-                        put32(c, at + 4 * w, i * 16 + w);
-                    }
-                }
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(SORT_ITEMS);
-                c.g[A2][0] = sx(n);
-                c.g[A3][0] = sx(size);
-                c.g[T0][0] = sx(0x003e_f600);
-                c.bus.write32(GATE, SORT_MAGIC);
-            },
-            map_sort,
-            &[(sp - 0x2000)..(sp - 0x1000)],
         );
     }
 
@@ -1592,5 +1500,135 @@ mod tests {
                 let _ = r;
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod sort_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use crate::net_fakes::*;
+    use crate::ssx3_ee::s14;
+
+    const SORT: u32 = 0x003e_f210;
+    const ITEMS: u32 = OBJECT + 0x3000;
+
+    /// The function returns nothing; the original leaves an address of its frame.
+    fn old(c: &mut Cpu) {
+        s14::f_003ef210__generated(c);
+        c.g[V0][0] = 0;
+    }
+
+    fn typed(c: &mut Cpu) {
+        TYPED.iter().find(|row| row.0 == SORT).unwrap().1(c);
+        c.g[V0][0] = 0;
+    }
+
+    const TABLE: Table = &[(SORT, typed, "")];
+
+    fn key(c: &mut Cpu, item: u32) -> i64 {
+        (c.bus.read8(item) as i64) | (c.bus.read8(item + 1) as i64) << 8
+    }
+
+    /// The difference of the two keys, for odd ones in the upper half of the register.
+    fn by_key(c: &mut Cpu) -> u64 {
+        let [first, second] = [A1, A2].map(|r| c.g[r][0] as u32);
+        let [first, second] = [first, second].map(|item| key(c, item));
+        ((first - second) << (32 * (first & 1))) as u64
+    }
+
+    /// The keys of `count` items, by the order they are in.
+    fn keys(r: &mut Rng, order: u32, count: u32) -> Vec<u32> {
+        let from = |key: fn(u32, u32) -> u32| (0..count).map(|i| key(i, count)).collect();
+        match order {
+            0 => from(|i, _| i + 3),
+            1 => from(|i, count| count - i + 3),
+            2 => vec![7; count as usize],
+            // Two runs; runs of three; the last item goes first.
+            3 => from(|i, count| 2 * i % count.max(1)),
+            4 => from(|i, _| i % 3 * 0x100 + i / 3),
+            5 => from(|i, count| if i + 1 == count { 0 } else { i + 1 }),
+            // Many equal items, and hardly any.
+            6 => (0..count).map(|_| r.next_u32() % 4).collect(),
+            _ => (0..count).map(|_| r.next_u32() & 0xffff).collect(),
+        }
+    }
+
+    const ORDERS: u32 = 8;
+
+    /// Items with these keys, and their old index after it.
+    fn put_items(c: &mut Cpu, r: &mut Rng, s: &mut Script, keys: &[u32], size: u32) {
+        for (i, key) in (0u32..).zip(keys) {
+            for (at, value) in (0..).zip([*key, key >> 8, i, i >> 8]) {
+                c.bus.write8(ITEMS + size * i + at, value as u8);
+            }
+        }
+        s.reply(COMPARE, by_key);
+        let words = [
+            rand64(r),
+            pointer(r, ITEMS),
+            keys.len() as u64,
+            size.into(),
+            sx(COMPARE),
+        ];
+        args(c, &words);
+    }
+
+    const COUNTS: [u32; 9] = [0, 1, 2, 3, 4, 5, 8, 11, 17];
+
+    /// Every order with every count: `ORDERS` in the low digit.
+    fn small(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let turn = seed / ORDERS;
+        let count = COUNTS[(turn % 9) as usize];
+        let keys = keys(r, seed % ORDERS, count);
+        let size = [4, 0x14, 5, 0x44][(seed % 4) as usize];
+        put_items(c, r, s, &keys, size);
+        if turn == 9 {
+            c.g[A2][0] = u64::MAX;
+        }
+    }
+
+    #[test]
+    fn lobby_merge_sort_boundary() {
+        let exits: Exits = &[
+            (&[], Some(0)),
+            (&[COMPARE], Some(0)),
+            (&[COMPARE; 2], Some(0)),
+        ];
+        check(row(TABLE, (SORT, old), 10 * ORDERS, small, exits));
+    }
+
+    /// Long lists, which the original keeps on the heap, and items that do not fit in its frame.
+    #[test]
+    fn lobby_merge_sort_big_boundary() {
+        const SHAPES: [(u32, u32); 6] = [
+            (512, 4),
+            (513, 0x14),
+            (300, 0x24),
+            (510, 8),
+            (9, 0x400),
+            (9, 0x401),
+        ];
+        fn big(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            let (count, size) = SHAPES[(seed / ORDERS) as usize];
+            let keys = keys(r, seed % ORDERS, count);
+            put_items(c, r, s, &keys, size);
+        }
+        let seeds = SHAPES.len() as u32 * ORDERS;
+        check_answers(row(TABLE, (SORT, old), seeds, big, &[]));
+    }
+
+    /// 511 runs, which are too many for the original's frame.
+    #[test]
+    fn lobby_merge_sort_most_runs() {
+        fn runs(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            let keys = keys(r, 1, 511);
+            put_items(c, r, s, &keys, 4);
+        }
+        let (_, mut c) = alone(row(TABLE, (SORT, old), 1, runs, &[]), 0);
+        for i in 0..511 {
+            let item = c.bus.read32(ITEMS + 4 * i);
+            assert_eq!(item, (510 - i) << 16 | (i + 4));
+        }
     }
 }

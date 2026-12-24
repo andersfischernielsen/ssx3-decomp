@@ -371,15 +371,28 @@ pub fn dirty_rpc_is_started(c: &mut Cpu) -> u64 {
 /// at `buf` through its uncached alias; return its sequence word (and store the length) or -1
 /// (no record/bad length), -2 (bad link) or -3 (sequence mismatch).
 pub fn net_game_link_check_recv_buf(c: &mut Cpu, buf: u64, len_ptr: u64) -> u64 {
+    match received(c, buf) {
+        Ok((seq, len)) => {
+            if len_ptr != 0 {
+                c.sw(len_ptr as u32, len);
+            }
+            seq
+        }
+        Err(code) => code,
+    }
+}
+
+/// The sequence number and the length of the receive record at `buf`, or why there is none.
+pub(crate) fn received(c: &mut Cpu, buf: u64) -> Result<(u64, u64), u64> {
     let mask = 0x0fff_ffffu64;
     let alias = ((buf & mask) | 0x2000_0000) as u32;
     let next_ptr = c.lw(alias);
     if next_ptr == 0 {
-        return u64::MAX;
+        return Err(u64::MAX);
     }
     let len = c.lw(alias.wrapping_add(0xc));
     if (len as i64) < 0 || (0x8000i64) < (len as i64) {
-        return u64::MAX;
+        return Err(u64::MAX);
     }
     let rounded = sx((len as u32).wrapping_add(0xf));
     let v1 = sx((rounded as u32) & 0x7fff_fff0);
@@ -388,20 +401,17 @@ pub fn net_game_link_check_recv_buf(c: &mut Cpu, buf: u64, len_ptr: u64) -> u64 
     let misplaced = next_alias != expected;
     let seq = c.lw(alias.wrapping_add(8));
     if misplaced {
-        return (-2i64) as u64;
+        return Err((-2i64) as u64);
     }
     let back = (((c.lw(next_alias as u32) as u32) & 0x0fff_ffff) | 0x2000_0000) as u64;
     if back != alias as u64 {
-        return (-2i64) as u64;
+        return Err((-2i64) as u64);
     }
     let next_seq = c.lw((next_alias as u32).wrapping_add(8));
     if seq != next_seq {
-        return (-3i64) as u64;
+        return Err((-3i64) as u64);
     }
-    if len_ptr != 0 {
-        c.sw(len_ptr as u32, len);
-    }
-    seq
+    Ok((seq, len))
 }
 
 // --- ProtoAries socket helpers. ----------------------------------------------------------------
@@ -727,24 +737,21 @@ pub fn proto_aries_send(
     })
 }
 
-/// The record `ProtoAriesPeek` looked at: its two header words, the payload (NUL-terminated in
-/// the receive buffer, or the empty string when the record has no payload) and the payload
-/// length, which is the peek result (negative for a record shorter than its header).
-pub struct PeekedRecord {
-    pub len: u64,
-    pub word0: u32,
-    pub word1: u32,
-    pub data: u64,
+/// Whether a whole record is waiting. The original also took one that ends past the received data,
+/// and wrote a zero at that end.
+fn has_record(c: &mut Cpu, ref_lo: u32) -> bool {
+    let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
+    let fill = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_FILL));
+    if !lt_sw(read, fill) {
+        return false;
+    }
+    let left = fill.wrapping_sub(read);
+    let record = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_BUF)).wrapping_add(read);
+    left >= PROTO_ARIES_RECORD_HEADER
+        && be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_LEN)) <= left
 }
 
-/// Where `ProtoAriesPeek` stores the record: the old out-pointers (each skipped when null).
-struct PeekOut {
-    word0_ptr: u64,
-    word1_ptr: u64,
-    data_out: u64,
-}
-
-fn peek_record(c: &mut Cpu, ref_lo: u32, out: Option<PeekOut>) -> R<PeekedRecord> {
+fn peek_record(c: &mut Cpu, ref_lo: u32, word0_ptr: u64, word1_ptr: u64, data_out: u64) -> R<u64> {
     let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
     let buf = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
     let record = buf.wrapping_add(read);
@@ -761,63 +768,22 @@ fn peek_record(c: &mut Cpu, ref_lo: u32, out: Option<PeekOut>) -> R<PeekedRecord
     } else {
         payload_ptr = sx(PROTO_ARIES_EMPTY_STRING);
     }
-    let word0 = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD0));
-    if let Some(out) = &out {
-        if out.word0_ptr != 0 {
-            c.sw(out.word0_ptr as u32, word0 as u64);
-        }
+    if word0_ptr != 0 {
+        let word = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD0));
+        c.sw(word0_ptr as u32, word as u64);
     }
-    let word1 = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD1));
-    if let Some(out) = &out {
-        if out.word1_ptr != 0 {
-            c.sw(out.word1_ptr as u32, word1 as u64);
-        }
-        if out.data_out != 0 {
-            c.sw(out.data_out as u32, payload_ptr);
-        }
+    if word1_ptr != 0 {
+        let word = be_word(c, record.wrapping_add(PROTO_ARIES_RECORD_WORD1));
+        c.sw(word1_ptr as u32, word as u64);
     }
-    Ok(PeekedRecord {
-        len: payload_sx,
-        word0,
-        word1,
-        data: payload_ptr,
-    })
-}
-
-/// `ProtoAriesPeek` with its out-record as a value: `(result, word0, word1, data)`. The result is
-/// the old `v0` (`-1` when the receive buffer is drained, else the payload length); the three
-/// values are meaningful only when it is not `-1`. The payload's last byte is NUL-terminated in
-/// the buffer, and `data` is the empty-string pointer when the payload length is 0 or less.
-pub fn proto_aries_peek_value(c: &mut Cpu, ref_: u32) -> R<(u64, u32, u32, u32)> {
-    Ok(match peek_value(c, ref_, None)? {
-        Some(r) => (r.len, r.word0, r.word1, r.data as u32),
-        None => (u64::MAX, 0, 0, 0),
-    })
-}
-
-fn peek_value(c: &mut Cpu, ref_: u32, out: Option<PeekOut>) -> R<Option<PeekedRecord>> {
-    with_frame(c, 0x40, |c, frame| {
-        let read = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_READ));
-        let fill = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL));
-        if lt_sw(read, fill) {
-            return peek_record(c, ref_, out).map(Some);
-        }
-        let pending = c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_PENDING));
-        if pending != 0 {
-            return Ok(None);
-        }
-        let read = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_READ));
-        let fill = rd32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL));
-        if lt_sw(read, fill) {
-            return Ok(None);
-        }
-        aries_request_receive(c, frame, ref_, PROTO_ARIES_PEEK_REQUEST)?;
-        Ok(None)
-    })
+    if data_out != 0 {
+        c.sw(data_out as u32, payload_ptr);
+    }
+    Ok(payload_sx)
 }
 
 /// `int32_t ProtoAriesPeek(ProtoAriesRefT* ref, uint32_t* word0, uint32_t* word1, char**
-/// data)` (0x3f5a70): with unread bytes in the receive buffer, look at the record at the read
+/// data)` (0x3f5a70): with a whole record in the receive buffer, look at the one at the read
 /// offset without consuming it (payload length; the payload's last byte is NUL-terminated and
 /// the outputs stored when non-null). Otherwise -1 and, unless a receive is pending, start the
 /// next receive.
@@ -828,12 +794,17 @@ pub fn proto_aries_peek(
     word1_ptr: u64,
     data_out: u64,
 ) -> R<u64> {
-    let out = PeekOut {
-        word0_ptr,
-        word1_ptr,
-        data_out,
-    };
-    Ok(peek_value(c, ref_, Some(out))?.map_or(u64::MAX, |record| record.len))
+    with_frame(c, 0x40, |c, frame| {
+        if has_record(c, ref_) {
+            return peek_record(c, ref_, word0_ptr, word1_ptr, data_out);
+        }
+        let pending = c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_PENDING));
+        if pending != 0 || has_record(c, ref_) {
+            return Ok(u64::MAX);
+        }
+        aries_request_receive(c, frame, ref_, PROTO_ARIES_PEEK_REQUEST)?;
+        Ok(u64::MAX)
+    })
 }
 
 /// `int32_t ProtoAriesRecv(ProtoAriesRefT* ref, uint32_t* word0, uint32_t* word1, char* buf,
@@ -1918,7 +1889,7 @@ mod tests {
 
     // --- ProtoAriesPeek. ---------------------------------------------------------------------
     // Branches: unread record with payload > 0 (NUL-terminated), exactly the header (empty
-    // payload), shorter than the header (negative result) and a huge/negative length; each of
+    // payload), shorter than the header (negative result) and up to the last received byte; each of
     // the three output pointers null/non-null (with high junk); no record with pending receive
     // (returns -1, no calls); no record and no pending receive, either rewinding a positive fill
     // (InvalidDCache + new receive) or skipping the rewind for a zero/negative fill; both read
@@ -1963,7 +1934,7 @@ mod tests {
                         0 => PROTO_ARIES_RECORD_HEADER + 1 + (r.next_u32() % 0x20),
                         1 => PROTO_ARIES_RECORD_HEADER,
                         2 => 5,
-                        _ => 0xffff_fff0,
+                        _ => 0x100,
                     };
                     put_be(c, RECV_BUF + read + PROTO_ARIES_RECORD_LEN, len);
                     (read, read + 0x100, r.next_u32())
@@ -1977,6 +1948,67 @@ mod tests {
             put32(c, SOCKET + PROTO_ARIES_RECV_PENDING, pending);
             c.g[A0][0] = high | SOCKET as u64;
         });
+    }
+
+    /// A record that ends past the received data is absent: the rest is dropped, and the next
+    /// receive starts. Nothing is written past the data.
+    #[test]
+    fn proto_aries_peek_ignores_a_record_without_its_end() {
+        const READ: u32 = 0x20;
+        const OLD: u32 = 0x5a5a_5a5a;
+        // The received bytes, the record's length, and whether it is whole.
+        let cases = [
+            (0x40, 0x40, true),
+            (0x40, 0x41, false),
+            (0x40, 0x1000, false),
+            (0x40, 0x7fff_ffff, false),
+            (0x40, 0xffff_fff0, false),
+            (0x0c, 0x0c, true),
+            (0x0b, 0x05, false),
+            (0x01, 0x01, false),
+        ];
+        for (left, len, whole) in cases {
+            for pending in [0, 1] {
+                let mut c = crate::difftest::fresh();
+                prepare(&mut c, 0, 0x003f_5a70, &|c, _, _| {
+                    (0..0x80).for_each(|n| put32(c, RECV_BUF + 4 * n, OLD));
+                    (0..3).for_each(|n| put32(c, OUT + 4 * n, OLD));
+                    put_be(c, RECV_BUF + READ + PROTO_ARIES_RECORD_WORD0, 0x6175_7468);
+                    put_be(c, RECV_BUF + READ + PROTO_ARIES_RECORD_LEN, len);
+                    put32(c, SOCKET + PROTO_ARIES_RECV_SIZE, 0x1000);
+                    put32(c, SOCKET + PROTO_ARIES_RECV_BUF, RECV_BUF);
+                    put32(c, SOCKET + PROTO_ARIES_RECV_READ, READ);
+                    put32(c, SOCKET + PROTO_ARIES_RECV_FILL, READ + left);
+                    put32(c, SOCKET + PROTO_ARIES_RECV_PENDING, pending);
+                    for (n, r) in (0..).zip([A1, A2, A3]) {
+                        c.g[r][0] = sx(OUT + 4 * n);
+                    }
+                    c.g[A0][0] = sx(SOCKET);
+                });
+                let end = RECV_BUF + READ + left;
+                let behind = |c: &mut Cpu| -> Vec<_> {
+                    (end..RECV_BUF + 0x200).map(|at| c.bus.read8(at)).collect()
+                };
+                let before = behind(&mut c);
+                a_proto_aries_peek(&mut c);
+                assert_eq!(behind(&mut c), before);
+                let size = if whole {
+                    u64::from(len - 0xc)
+                } else {
+                    u64::MAX
+                };
+                assert_eq!(c.g[V0][0], size, "{left:#x} {len:#x}");
+                assert_eq!(c.bus.read32(OUT), if whole { 0x6175_7468 } else { OLD });
+                assert_eq!(c.bus.read32(OUT + 8) == OLD, !whole);
+                // Dropped, unless a receive is on its way already.
+                let starts = !whole && pending == 0;
+                let words = [PROTO_ARIES_RECV_READ, PROTO_ARIES_RECV_FILL];
+                let words = words.map(|word| c.bus.read32(SOCKET + word));
+                assert_eq!(words, if starts { [0; 2] } else { [READ, READ + left] });
+                let now = c.bus.read32(SOCKET + PROTO_ARIES_RECV_PENDING);
+                assert_eq!(now, u32::from(starts || pending == 1));
+            }
+        }
     }
 
     // --- ProtoAriesRecv. ---------------------------------------------------------------------

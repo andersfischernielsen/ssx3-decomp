@@ -124,7 +124,7 @@ static SUITE: Suite = Suite {
     produces: |call| PRODUCERS.contains(&(call[0] as u32)),
     // The loops of the string, token and number writers, which the typed side also runs. It does
     // not run those of the raw store below them, so it makes no event checks there.
-    silent: 0x003e_be40..0x003e_c920,
+    silent: &[0x003e_be40..0x003e_c920],
     lent_below: &[CONNECT],
     prepare,
 };

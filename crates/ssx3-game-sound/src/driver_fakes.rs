@@ -36,6 +36,10 @@ const OTHER_REQUEST: u32 = BASE + 0x480;
 pub(crate) const VIRTUAL_A: u32 = fakes::FAKE;
 pub(crate) const VIRTUAL_B: u32 = fakes::FAKE + 0x10;
 
+/// The stack below the 0x1000 bytes that the comparison skips already, for [`check_folded`]: the
+/// functions that the typed side does in Rust go that deep.
+const DEEP_STACK: Range<u32> = crate::difftest::SP - 0x4000..crate::difftest::SP - 0x1000;
+
 const MAX_CALLS: u32 = 160;
 const UNWOUND_PC: u32 = 0xdead_0000;
 
@@ -80,6 +84,10 @@ pub(crate) struct Script {
     events: Vec<(usize, u32)>,
     /// What callees found in the memory lent to them ([`record`]).
     records: Vec<Vec<u32>>,
+    /// `v0` as the last call found it, if that call left it alone, and whether both sides must
+    /// have the same there ([`Script::compare_kept_v0`]).
+    kept_v0: Option<u64>,
+    compares_kept_v0: bool,
     /// How far the producers now running are below the stack of the typed side.
     hidden: i32,
     /// The memory and `hidden` as the unwinding call left them.
@@ -125,6 +133,11 @@ impl Script {
         self.stack_addresses.extend(at);
     }
 
+    /// Both sides must have the same in `v0` before a last call that leaves it alone.
+    pub(crate) fn compare_kept_v0(&mut self) {
+        self.compares_kept_v0 = true;
+    }
+
     /// Call number `call` also stores `value` at `addr`: a callee that changes the caller's
     /// objects.
     pub(crate) fn store_at(&mut self, call: u32, addr: u32, value: u32) {
@@ -160,6 +173,8 @@ pub(crate) enum Returns {
     /// What the last call left in `v0`, on some path.
     LastCall,
     Float,
+    /// A float in `f0`, and a word in `v0`.
+    FloatAndWord,
     Nothing,
 }
 
@@ -191,9 +206,11 @@ struct Outcome {
     events: Vec<(usize, u32)>,
     records: Vec<Vec<u32>>,
     v0: u64,
+    kept_v0: Option<u64>,
     f0: u32,
     pc: u32,
     sp: u64,
+    ra: u64,
 }
 
 thread_local! {
@@ -202,6 +219,12 @@ thread_local! {
     static OLD: RefCell<Option<Outcome>> = const { RefCell::new(None) };
     static EXITS: RefCell<BTreeSet<(Vec<u32>, u64)>> = const { RefCell::new(BTreeSet::new()) };
     static CASES: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+    static FOLDED: Cell<&'static [u32]> = const { Cell::new(&[]) };
+}
+
+/// Whether [`check_folded`] leaves the calls of `target` out.
+fn is_folded(target: u32) -> bool {
+    FOLDED.with(|f| f.get()).contains(&target)
 }
 
 fn with_script<T>(f: impl FnOnce(&mut Script) -> T) -> T {
@@ -272,9 +295,10 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
     let noise = with_script(|s| {
         let scripted = s.words.get(&(target, time)).or(s.always.get(&target));
         let noise = mix(s.salt ^ u64::from(n + 1) << 40);
+        s.kept_v0 = None;
         match scripted {
             Some(v) => c.g[V0][0] = *v,
-            None if s.keep_v0.contains(&target) => {}
+            None if s.keep_v0.contains(&target) => s.kept_v0 = Some(c.g[V0][0]),
             None => c.g[V0][0] = noise,
         }
         c.f[0] = *s.floats.get(&(target, time)).unwrap_or(&(0x3f80_0001 + n));
@@ -293,10 +317,12 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
     };
 }
 
-/// The event hook of [`Mode::events`]. The loops of other functions are for their own rows.
+/// The event hook of [`Mode::events`]. The loops of other functions are for their own rows, but
+/// for the loop heads that a [`check_folded`] names.
 fn loop_event(c: &mut Cpu) -> bool {
     let function = |pc| ssx3_ee_rt::funcs::lookup(pc).map(|f| f as usize);
-    if active() && function(c.pc) == function(row().entry) {
+    let in_folded = is_folded(c.pc);
+    if active() && (in_folded || function(c.pc) == function(row().entry)) {
         let (n, effect) = with_script(|s| {
             let n = s.events.len() as u32;
             s.events.push((s.calls.len(), c.pc));
@@ -356,7 +382,7 @@ macro_rules! callees {
         producers { $($producer:ident $pshard:ident $pgenerated:ident $pslot:ident $ptarget:literal $frame:literal $table:expr;)* }
     ) => {
         $(fn $fake(c: &mut Cpu) {
-            if !active() {
+            if !active() || is_folded($target) {
                 return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
             }
             answer(c, $target, $lanes, $floats);
@@ -511,6 +537,41 @@ callees! {
         fake_get_race s07 f_0028b1d8__generated OVERRIDE_0028B1D8 0x0028_b1d8 0 0;
         fake_avalanche_volume s08 f_0029e438__generated OVERRIDE_0029E438 0x0029_e438 2 0;
         fake_radius_vanish s08 f_002a9988__generated OVERRIDE_002A9988 0x002a_9988 1 2;
+        fake_load_bank_file s07 f_0028bc58__generated OVERRIDE_0028BC58 0x0028_bc58 4 0;
+        fake_set_bank_memory s07 f_0028bda8__generated OVERRIDE_0028BDA8 0x0028_bda8 5 0;
+        fake_alloc_async s07 f_0028a1e8__generated OVERRIDE_0028A1E8 0x0028_a1e8 3 0;
+        fake_setup_gains s07 f_00288d18__generated OVERRIDE_00288D18 0x0028_8d18 2 0;
+        fake_set_mode s07 f_00285be0__generated OVERRIDE_00285BE0 0x0028_5be0 2 0;
+        fake_set_fade_mode s07 f_00287f00__generated OVERRIDE_00287F00 0x0028_7f00 2 2;
+        fake_set_song_tag s08 f_002b49c0__generated OVERRIDE_002B49C0 0x002b_49c0 2 0;
+        fake_resume_audio s07 f_00289bb8__generated OVERRIDE_00289BB8 0x0028_9bb8 1 0;
+        fake_library_instance s01 f_0014dc80__generated OVERRIDE_0014DC80 0x0014_dc80 0 0;
+        fake_library_interface s01 f_0014dd58__generated OVERRIDE_0014DD58 0x0014_dd58 2 0;
+        fake_load_grunts s08 f_0029f3f8__generated OVERRIDE_0029F3F8 0x0029_f3f8 2 0;
+        fake_clear_playlist s08 f_002b3eb0__generated OVERRIDE_002B3EB0 0x002b_3eb0 1 0;
+        fake_enable_song s08 f_002b3ee8__generated OVERRIDE_002B3EE8 0x002b_3ee8 2 0;
+        fake_playlist_hook s08 f_002b4060__generated OVERRIDE_002B4060 0x002b_4060 1 0;
+        fake_add_sample_file s08 f_002a4c28__generated OVERRIDE_002A4C28 0x002a_4c28 3 0;
+        fake_free_samples s08 f_002a4cf8__generated OVERRIDE_002A4CF8 0x002a_4cf8 1 0;
+        fake_init_crowd s08 f_002a4d68__generated OVERRIDE_002A4D68 0x002a_4d68 1 0;
+        fake_path_size s10 f_00317f98__generated OVERRIDE_00317F98 0x0031_7f98 1 0;
+        fake_load_file_into s14 f_003e1b68__generated OVERRIDE_003E1B68 0x003e_1b68 3 0;
+        fake_free s10 f_00317e98__generated OVERRIDE_00317E98 0x0031_7e98 1 0;
+        fake_atof s15 f_004187a0__generated OVERRIDE_004187A0 0x0041_87a0 1 0;
+        fake_strtol s15 f_0041e9e0__generated OVERRIDE_0041E9E0 0x0041_e9e0 3 0;
+        fake_default_config s13 f_003c0c90__generated OVERRIDE_003C0C90 0x003c_0c90 0 0;
+        fake_set_config s13 f_003b4fc0__generated OVERRIDE_003B4FC0 0x003b_4fc0 1 0;
+        fake_install_dts s13 f_003bc930__generated OVERRIDE_003BC930 0x003b_c930 0 0;
+        fake_load_file_at s14 f_003e1908__generated OVERRIDE_003E1908 0x003e_1908 2 0;
+        fake_archive_entry s14 f_003e2df0__generated OVERRIDE_003E2DF0 0x003e_2df0 2 0;
+        fake_archive_count s14 f_003e2ee0__generated OVERRIDE_003E2EE0 0x003e_2ee0 1 0;
+        fake_add_events s14 f_003d66c0__generated OVERRIDE_003D66C0 0x003d_66c0 2 0;
+        fake_add_speech_bank s08 f_002b0348__generated OVERRIDE_002B0348 0x002b_0348 4 0;
+        fake_set_stream_file s08 f_002aab98__generated OVERRIDE_002AAB98 0x002a_ab98 3 0;
+        fake_song_settings_ctor s08 f_002b1a98__generated OVERRIDE_002B1A98 0x002b_1a98 1 0;
+        fake_sound_ctor s08 f_002ade88__generated OVERRIDE_002ADE88 0x002a_de88 2 0;
+        fake_bank_man_ctor s07 f_0028b9b8__generated OVERRIDE_0028B9B8 0x0028_b9b8 4 0;
+        fake_stream_array_ctor s08 f_002aa490__generated OVERRIDE_002AA490 0x002a_a490 5 0;
     }
     stand_ins {
         fake_sprintf s15 f_00417828__generated OVERRIDE_00417828 0x0041_7828 a_sprintf;
@@ -533,7 +594,10 @@ callees! {
         beat_pos s14 f_003d32b8__generated OVERRIDE_003D32B8 0x003d_32b8 0x70 crate::bankmonitor_17::TYPED;
         find_entry s14 f_003e2768__generated OVERRIDE_003E2768 0x003e_2768 0xe0 ssx3_game_sys::ealib::TYPED;
         find_entry_forward s14 f_003e2ce0__generated OVERRIDE_003E2CE0 0x003e_2ce0 0x10 ssx3_game_sys::ealib::TYPED;
+        parser_close s08 f_002a7890__generated OVERRIDE_002A7890 0x002a_7890 0 crate::bankmonitor::TYPED;
+        parser_at_section_end s08 f_002a7f90__generated OVERRIDE_002A7F90 0x002a_7f90 0 crate::bankmonitor::TYPED;
         bank_type s14 f_003d8330__generated OVERRIDE_003D8330 0x003d_8330 0x10 ssx3_game_sys::speech::TYPED;
+        sound_config s13 f_003b4dd8__generated OVERRIDE_003B4DD8 0x003b_4dd8 0x50 ssx3_game_sys::snd::TYPED;
         avalanche_proximity s09 f_002da1c0__generated OVERRIDE_002DA1C0 0x002d_a1c0 0x60 ssx3_game_visualfx::avalanche_6::TYPED;
     }
 }
@@ -595,7 +659,7 @@ const INNER: [u32; 17] = [
 fn map(c: &mut Cpu, call: &[u64; 7]) -> Map {
     let target = call[0] as u32;
     let replaced = PRODUCERS.contains(&target) || STAND_INS.contains(&target);
-    if replaced && !row().kept.contains(&target) {
+    if replaced && !row().kept.contains(&target) || is_folded(target) {
         return Map::Drop(0);
     }
     if [GET_GAME_MODULE, GET_RACE, IS_REPLAY].contains(&target) {
@@ -663,9 +727,11 @@ fn run(c: &mut Cpu, body: GuestFn) -> (Outcome, Script) {
         events: std::mem::take(&mut script.events),
         records: std::mem::take(&mut script.records),
         v0: c.g[V0][0],
+        kept_v0: script.kept_v0.filter(|_| script.compares_kept_v0),
         f0: c.f[0],
         pc: c.pc,
         sp: c.g[SP][0],
+        ra: c.g[RA][0],
     };
     (outcome, script)
 }
@@ -701,16 +767,17 @@ fn typed_side(c: &mut Cpu) {
     assert_eq!(old.records, typed.records, "{at}: lent memory");
     assert_eq!(old.pc, typed.pc, "{at}: pc");
     assert_eq!(old.sp, typed.sp, "{at}: sp");
-    match row.returns {
-        Returns::Float => assert_eq!(old.f0, typed.f0, "{at}: f0"),
-        Returns::Nothing => {}
-        Returns::Word | Returns::LastCall => {
-            assert_eq!(
-                old.v0, typed.v0,
-                "{at}: v0 {:#x} vs {:#x}",
-                old.v0, typed.v0
-            )
-        }
+    assert_eq!(old.ra, typed.ra, "{at}: ra");
+    assert_eq!(old.kept_v0, typed.kept_v0, "{at}: v0 before the last call");
+    if matches!(row.returns, Returns::Float | Returns::FloatAndWord) {
+        assert_eq!(old.f0, typed.f0, "{at}: f0");
+    }
+    if !matches!(row.returns, Returns::Float | Returns::Nothing) {
+        assert_eq!(
+            old.v0, typed.v0,
+            "{at}: v0 {:#x} vs {:#x}",
+            old.v0, typed.v0
+        );
     }
 }
 
@@ -722,20 +789,26 @@ fn assert_same_calls(old: &[Call], typed: &[Call], at: &str) {
 }
 
 fn compare(mode: Mode) {
+    let skipped: &[Range<u32>] = if FOLDED.with(|f| f.get()).is_empty() {
+        &[]
+    } else {
+        &[DEEP_STACK]
+    };
     fakes::boundary_mapped(
         old_side,
         typed_side,
         row().seeds,
         &|c, seed| setup(c, seed, mode),
         map,
-        &[],
+        skipped,
     );
 }
 
 /// On each seed, every call the run makes unwinds in turn. Both bodies must stop there: no later
 /// call, nothing stored after it, and the same calls, memory, `pc` and `sp` on both sides. `v0`
 /// is compared when the `SND_Unlock` after a status query unwinds, where the game has the code in
-/// it, and when the last call does, for a function that hands on what that call left.
+/// it, and when the last call does, for a function that hands on what that call left. See also
+/// [`Script::compare_kept_v0`].
 fn unwinds(keep_v0: bool) {
     let row = row();
     let mut unwound = BTreeSet::new();
@@ -780,6 +853,12 @@ fn unwinds(keep_v0: bool) {
                 .as_ref()
                 .is_some_and(|(_, hidden)| *hidden != 0);
             let after_query = target == UNLOCK && !in_producer;
+            if n + 1 == total {
+                assert_eq!(
+                    old.0.kept_v0, typed.0.kept_v0,
+                    "{at}: v0 before {target:#x}"
+                );
+            }
             if after_query || n + 1 == total && row.returns == Returns::LastCall {
                 assert_eq!(old.0.v0, typed.0.v0, "{at}: v0 at {target:#x}");
             }
@@ -829,6 +908,15 @@ pub(crate) fn check_cases(row: Row, cases: &[u64]) {
     }
 }
 
+/// As [`check_cases`], for a function that does in Rust what the game calls other functions for:
+/// `folded` are those functions, which run the game's code and are not compared, and the loop
+/// heads in them where the function under test checks for events itself.
+pub(crate) fn check_folded(row: Row, folded: &'static [u32], cases: &[u64]) {
+    FOLDED.with(|f| f.set(folded));
+    check_cases(row, cases);
+    FOLDED.with(|f| f.set(&[]));
+}
+
 /// Runs `f` on `row`'s fixture and returns what it answers, the calls it makes and the memory it
 /// leaves, to compare a value form with the pointer form it shares its body with.
 pub(crate) fn run_form<T>(row: Row, seed: u32, f: impl FnOnce(&mut Cpu) -> T) -> (T, String) {
@@ -840,6 +928,42 @@ pub(crate) fn run_form<T>(row: Row, seed: u32, f: impl FnOnce(&mut Cpu) -> T) ->
     drop_stack_addresses(&mut c, &script);
     let memory = snapshot(&mut c);
     (answer, format!("{:x?} {memory:x?}", script.calls))
+}
+
+/// Runs `f` with the fakes of `script`, for a test with its own machines. `folded` as in
+/// [`check_folded`]. Returns what `f` does, and the calls and lent memory in words.
+pub(crate) fn with_fakes<T>(
+    folded: &'static [u32],
+    script: Script,
+    f: impl FnOnce() -> T,
+) -> (T, String) {
+    arm();
+    FOLDED.with(|f| f.set(folded));
+    SCRIPT.with(|s| *s.borrow_mut() = Some(script));
+    let answer = f();
+    FOLDED.with(|f| f.set(&[]));
+    let script = SCRIPT.with(|s| s.take()).expect("a script");
+    (answer, format!("{:x?} {:x?}", script.calls, script.records))
+}
+
+/// What a typed function did on its own.
+pub(crate) struct Alone {
+    pub calls: Vec<u32>,
+    pub records: Vec<Vec<u32>>,
+    pub c: Box<Cpu>,
+}
+
+/// Runs only the typed function of `row`, for what it does otherwise than the game.
+pub(crate) fn run_alone(row: Row, seed: u32) -> Alone {
+    ROW.with(|r| r.set(Some(row)));
+    let mut c = crate::difftest::fresh();
+    setup(&mut c, seed, Mode::default());
+    let (outcome, _) = run(&mut c, typed_entry(row.table, row.entry));
+    Alone {
+        calls: outcome.calls.iter().map(|call| call.target).collect(),
+        records: outcome.records,
+        c,
+    }
 }
 
 /// Runs a typed function once on its own, for a test that expects it to halt: that panics here.

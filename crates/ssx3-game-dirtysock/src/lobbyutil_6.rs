@@ -20,19 +20,13 @@
 //! - `Lobby_HashStrCmpNoCase` (0x003eeab8): case-insensitive compare through the fold table at
 //!   `0x00496a58`.
 //!
-//! Native since n47 (formerly held under Rule 4):
-//! - `NetConnConnect` (0x003f3c50), `NetConnStatus` (0x003f3cc0), `NetConnDisconnect`
-//!   (0x003f40b8), `NetConnShutdown` (0x003f4118): the request record is filled by the owned core
-//!   `lobbyutil_5::dirty_rpc_init_request` (`DirtyRpc_InitRequest`) and lent to
-//!   `DirtyRpc_Call`. `DirtyRpc_Call` is the SIF/IOP exchange: a real boundary (a plain-address
-//!   register-level body nobody on a list owns), so its two outgoing stack words and the reply
-//!   words it writes (`NetConnConnect`'s result, `NetConnStatus`' reply/status words) are an ABI
-//!   view, a lent scratch frame the typed code reads back after the call.
-//! - `NetConnMAC` (0x003f3f78): calls the typed `net_conn_status` directly with a lent 16-byte
-//!   buffer (the `DirtyRpc_Call` output) and formats the six bytes it reads back.
-//! - `ds_timetosecs` (0x003eb090): the bisection runs on the owned core [`secs_to_tm`]
-//!   (`ds_secstotime`, 0x003eaeb8, which stays a generated body for its other callers); the
-//!   `struct tm` out-record is a Rust value.
+//! - `NetConnStartup` (0x003f3b18), `NetConnQuery` (0x003f3bc8), `NetConnConnect` (0x003f3c50),
+//!   `NetConnStatus` (0x003f3cc0), `NetConnMAC` (0x003f3f78) and `NetConnDisconnect` (0x003f40b8):
+//!   requests to the connection module on the I/O processor.
+//! - `ds_timetosecs` (0x003eb090): the seconds of a date, by bisection.
+//!
+//! - `NetConnShutdown` (0x003f4118): `NetConnDisconnect` called by address, then the
+//!   `netw.dest` request, then the open flag cleared.
 //!
 //! Floats: none (the variadic leaf only spills and discards its FP argument registers). Not
 //! reproduced on purpose: cycle charges, stack frames and register saves (apart from the
@@ -41,9 +35,13 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::buddyapi_4::{answer_at, Request, ANSWER};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
-use crate::lobbyutil_5::dirty_rpc_init_request;
+use crate::tags::write_text;
+use crate::tags_2::poll;
+use crate::tags_4::seconds_to_calendar;
+use crate::tagsunk_2::{call_wide, request_frame};
 use crate::waits::advance_to_event;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -55,6 +53,11 @@ type R<T> = Result<T, Unwound>;
 
 const DIRTY_RPC_PROCESS_REPLIES: u32 = 0x003f_4a78;
 const NET_TICK: u32 = 0x003f_4de8;
+const NET_CONN_STATUS: u32 = 0x003f_3cc0;
+const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
+const DIRTY_RPC_IS_STARTED: u32 = 0x003f_5470;
+const DIRTY_RPC_STARTUP: u32 = 0x003f_5000;
+const DIRTY_RPC_INIT_IOP: u32 = 0x003f_4d68;
 const UDIVDI3: u32 = 0x0041_1538;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
@@ -79,6 +82,19 @@ const NET_CONN_OPEN_GP: u32 = 0x1ab0;
 const NET_CONN_HANDLE_GP: u32 = 0x1ab4;
 const NET_CONN_NEXT_IDLE_GP: u32 = 0x1abc;
 
+/// The connection module, and what its requests have in common: the flag for an answer in the
+/// caller's memory, the length for a text, and where the address is in the frame.
+const NET_CONN: &[u8; 4] = b"netw";
+const ANSWERS_TO: u64 = 5;
+const TEXT: u64 = u64::MAX;
+const ADDRESS_ANSWER: u32 = 0x24;
+
+/// The text of the adapter's address, empty until it is known.
+const NET_CONN_MAC_TEXT: u32 = 0x0045_12e8;
+
+const NET_CONN_STATUS_HEAD: u32 = 0x003f_3dc0;
+const DS_TIMETOSECS_HEAD: u32 = 0x003e_b0c0;
+
 /// The 16-entry idle callback table (`0x00520000 - 0xfd0`), 8 bytes per entry.
 const NET_CONN_IDLE_CALLBACKS: u32 = 0x0051_f030;
 const NET_CONN_IDLE_CALLBACK_COUNT: u32 = 16;
@@ -99,34 +115,6 @@ const LOBBY_ALLOC_HEAP: u64 = 0x2000_0000;
 
 /// The lobby string fold table (byte -> folded byte; 1 means skip, 0 terminates).
 const HASH_STR_FOLD_TABLE: u32 = 0x0049_6a58;
-
-/// `DirtyRpc_Call` (the SIF/IOP exchange) and the `netw` request tags.
-const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
-const NET_RPC_SERVICE: u32 = 0x6e65_7477; // "netw"
-const NET_RPC_START: u32 = 0x7374_6172; // "star"
-const NET_RPC_STOP: u32 = 0x7368_7574; // "shut"
-const NET_RPC_DESTROY: u32 = 0x6465_7374; // "dest"
-const NET_RPC_STAT: u32 = 0x7374_6174; // "stat"
-const RPC_CALL_FLAGS_OUTPUT: u64 = 5;
-const RPC_NUL_TERMINATED: u64 = 0xffff_ffff_ffff_ffff;
-
-/// The selectors `NetConnStatus` understands.
-const NET_STATUS_OPEN: u64 = 0x6f70_656e;
-const NET_STATUS_ONLINE: u64 = 0x6f6e_6c6e;
-const NET_STATUS_CONNECTION: u64 = 0x636f_6e6e;
-const NET_STATUS_HOST: u64 = 0x686f_7374;
-const NET_STATUS_ADDRESS: u64 = 0x6164_6472;
-const NET_STATUS_MAC: u64 = 0x6d61_6378;
-const NET_STATUS_BROADBAND: u64 = 0x6262_6e64;
-const NET_STATUS_TYPE: u64 = 0x7479_7065;
-
-/// The cached `$XXXXXXXXXXXX` adapter address text and the hex digit table.
-const NET_CONN_MAC_CACHE: u32 = 0x0045_12e8;
-const NET_CONN_MAC_HEX: u32 = 0x0049_7028;
-
-/// `LobbyApi_monthDaysTable`: month lengths of a leap year, then of a common year.
-const LEAP_MONTH_DAYS: [i32; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const COMMON_MONTH_DAYS: [i32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -151,6 +139,11 @@ fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
         c.g[SP][0] = stack;
     }
     r
+}
+
+/// The connection module's handle.
+fn handle(c: &mut Cpu) -> u64 {
+    c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_HANDLE_GP))
 }
 
 fn open_frame(c: &mut Cpu, size: u32) -> u32 {
@@ -410,6 +403,183 @@ pub fn lobby_hash_str_cmp_no_case(c: &mut Cpu, a: u32, b: u32) -> u32 {
     }
 }
 
+// --- NetConnStartup, NetConnQuery, NetConnConnect. --------------------------------------------
+
+/// `int NetConnStartup(const char* options)` (0x3f3b18): start the connection module and keep its
+/// handle. Returns 0, or -1 if it is open already.
+pub fn net_conn_startup(c: &mut Cpu, options: u64) -> R<u64> {
+    /// The module checks it ("1731").
+    const VERSION: u64 = 0x3137_3331;
+    request_frame(c, 0x50, |c, sp| {
+        let gp = c.g[GP][0] as u32;
+        if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) != 0 {
+            return Ok(u64::MAX);
+        }
+        if call_wide(c, DIRTY_RPC_IS_STARTED, [])? as i64 <= 0 {
+            call_wide(c, DIRTY_RPC_STARTUP, [0])?;
+            call_wide(c, DIRTY_RPC_INIT_IOP, [])?;
+        }
+        let args = [1, 0, VERSION, options, TEXT, 0, 0];
+        let handle = gp.wrapping_add(NET_CONN_HANDLE_GP);
+        Request::new(c, sp, NET_CONN, b"crea").send(c, handle, args)?;
+        c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 1);
+        Ok(0)
+    })
+}
+
+/// `int NetConnQuery(const char* device, NetConfigRec* list, int count)` (0x3f3bc8): list the
+/// stored network configurations; returns how many there are.
+pub fn net_conn_query(c: &mut Cpu, device: u64, list: u64, count: u64) -> R<u64> {
+    const RECORD_SHIFT: u32 = 8;
+    request_frame(c, 0x70, |c, sp| {
+        let bytes = sx((count as u32) << RECORD_SHIFT);
+        let args = [ANSWERS_TO, handle(c), 0, device, TEXT, list, bytes];
+        Request::new(c, sp, NET_CONN, b"list").ask(c, sp.wrapping_add(ANSWER), args)
+    })
+}
+
+/// `int NetConnConnect(const char* conn)` (0x3f3c50): connect with this configuration.
+pub fn net_conn_connect(c: &mut Cpu, conn: u64) -> R<u64> {
+    request_frame(c, 0x50, |c, sp| {
+        let args = [1, handle(c), 0, conn, TEXT, 0, 0];
+        Request::new(c, sp, NET_CONN, b"star").ask(c, sp.wrapping_add(ANSWER), args)
+    })
+}
+
+// --- NetConnStatus. ----------------------------------------------------------------------------
+
+/// `int NetConnStatus(int kind, void* data, int size)` (0x3f3cc0): what the connection module
+/// says about `kind`, or -1 for a kind it does not know:
+/// - `open`: whether the module is started; asks nothing
+/// - `host`, `addr`: these addresses; `onln`: whether there is a host address
+/// - `conn`: the state of the connection, with text in `data`
+/// - `macx`: 0; the adapter's address goes to `data`
+/// - `type`: the bits of the interface type; `bbnd`: its broadband bit
+pub fn net_conn_status(c: &mut Cpu, kind: u64, data: u64, size: u64) -> R<u64> {
+    const BROADBAND: u64 = 1 << 2;
+    let name = u32::try_from(kind).map_or([0; 4], u32::to_be_bytes);
+    request_frame(c, 0x80, |c, sp| {
+        let handle = handle(c);
+        let ask = |c: &mut Cpu, flags: u64, tag: &[u8; 4], [data, size]: [u64; 2]| {
+            let tag = u32::from_be_bytes(*tag).into();
+            let args = [flags, handle, tag, 0, 0, data, size];
+            Request::new(c, sp, NET_CONN, b"stat").ask(c, sp.wrapping_add(ANSWER), args)
+        };
+        Ok(match &name {
+            b"open" => c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP)),
+            b"onln" => (ask(c, 1, b"host", [0; 2])? != 0).into(),
+            b"conn" => ask(c, ANSWERS_TO, b"conn", [data, size])?,
+            b"host" | b"addr" => {
+                let args = [1, handle, kind, 0, 0, 0, 0];
+                let at = sp.wrapping_add(ADDRESS_ANSWER);
+                Request::new(c, sp, NET_CONN, b"stat").ask(c, at, args)?
+            }
+            b"macx" => {
+                let args = [ANSWERS_TO, handle, kind, 0, 0, data, size];
+                Request::new(c, sp, NET_CONN, b"stat").send(c, 0, args)?;
+                0
+            }
+            b"bbnd" => {
+                let kind = ask(c, 1, b"type", [data, size])?;
+                poll(c, NET_CONN_STATUS_HEAD);
+                (kind & BROADBAND != 0).into()
+            }
+            b"type" => ask(c, 1, b"type", [data, size])?,
+            _ => u64::MAX,
+        })
+    })
+}
+
+// --- NetConnMAC. -------------------------------------------------------------------------------
+
+/// `const char* NetConnMAC(void)` (0x3f3f78): the address of the network adapter as `$` and 12
+/// hex digits. The first answer stays for the session, also the zeros of a request that could not
+/// be sent, for which the original printed old stack bytes.
+pub fn net_conn_mac(c: &mut Cpu) -> R<u64> {
+    const SIZE: usize = 0x10;
+    if c.lb(NET_CONN_MAC_TEXT) == 0 {
+        let answer: [u8; SIZE] = request_frame(c, 0x50, |c, sp| {
+            answer_at(c, sp, |c| {
+                let kind = u32::from_be_bytes(*b"macx").into();
+                call_wide(c, NET_CONN_STATUS, [kind, sx(sp), SIZE as u64])
+            })
+        })?;
+        let digits = answer[..6].iter().map(|byte| format!("{byte:02x}"));
+        let text = format!("${}", digits.collect::<String>());
+        write_text(c, NET_CONN_MAC_TEXT, text.as_bytes());
+    }
+    Ok(sx(NET_CONN_MAC_TEXT))
+}
+
+// --- NetConnDisconnect. ------------------------------------------------------------------------
+
+/// `int NetConnDisconnect(void)` (0x3f40b8): close the connection; returns 0.
+pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
+    request_frame(c, 0x30, |c, sp| {
+        let args = [1, handle(c), 0, 0, 0, 0, 0];
+        Request::new(c, sp, NET_CONN, b"shut").send(c, 0, args)?;
+        Ok(0)
+    })
+}
+
+// --- NetConnShutdown. --------------------------------------------------------------------------
+
+/// `int NetConnShutdown(void)` (0x3f4118): -1 when the connection layer is not open; otherwise
+/// disconnect (by address), send `netw.dest` and clear the open flag; returns 0.
+pub fn net_conn_shutdown(c: &mut Cpu) -> R<u64> {
+    request_frame(c, 0x30, |c, sp| {
+        let open = (c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP);
+        if c.lw(open) == 0 {
+            return Ok(u64::MAX);
+        }
+        call_wide(c, NET_CONN_DISCONNECT, [0; 8])?;
+        let args = [1, handle(c), 0, 0, 0, 0, 0];
+        Request::new(c, sp, NET_CONN, b"dest").send(c, 0, args)?;
+        c.sw(open, 0);
+        Ok(0)
+    })
+}
+
+// --- ds_timetosecs. ----------------------------------------------------------------------------
+
+/// `time_t ds_timetosecs(struct tm* t)` (0x3eb090): the seconds since 1970 of a date and time, or
+/// 0 for one that does not exist. For a date before 1970 or after 2038-01-19 03:14:07 the original
+/// never ended.
+pub fn ds_timetosecs(c: &mut Cpu, time: u32) -> u32 {
+    let [mut low, mut high] = [0, u32::MAX];
+    while low <= high {
+        let middle = low + (high - low) / 2;
+        let tm = seconds_to_calendar(c, middle);
+        let fields = [
+            (0x14, tm.year),
+            (0x10, tm.mon),
+            (0xc, tm.mday),
+            (8, tm.hour),
+            (4, tm.min),
+            (0, tm.sec),
+        ];
+        let mut differences = fields.into_iter().map(|(offset, field)| {
+            let wanted = c.lw(time.wrapping_add(offset)) as u32;
+            field.wrapping_sub(wanted) as i32
+        });
+        let difference = differences.find(|&difference| difference != 0);
+        // There is no time before the first second or after the last.
+        let next = match difference {
+            None => return middle,
+            Some(..0) => middle.checked_add(1).map(|low| (low, high)),
+            Some(_) => middle.checked_sub(1).map(|high| (low, high)),
+        };
+        let Some(bounds) = next else {
+            return 0;
+        };
+        (low, high) = bounds;
+        if low <= high {
+            poll(c, DS_TIMETOSECS_HEAD);
+        }
+    }
+    0
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -489,324 +659,16 @@ fn a_lobby_hash_str_cmp_no_case(c: &mut Cpu) {
     c.pc = c.g[RA][0] as u32;
 }
 
-/// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[
-    (0x003e_b090, a_ds_timetosecs, "ds_timetosecs"),
-    (0x003f_3c50, a_net_conn_connect, "NetConnConnect"),
-    (0x003f_3cc0, a_net_conn_status, "NetConnStatus"),
-    (0x003f_3f78, a_net_conn_mac, "NetConnMAC"),
-    (0x003f_40b8, a_net_conn_disconnect, "NetConnDisconnect"),
-    (0x003f_4118, a_net_conn_shutdown, "NetConnShutdown"),
-    (0x003f_4198, a_net_tick_wrapper, "NetTick_Wrapper"),
-    (0x003f_41b8, a_net_conn_sleep, "NetConnSleep"),
-    (0x003f_42a0, a_net_conn_idle, "NetConnIdle"),
-    (0x003f_4330, a_net_tick_wrapper2, "NetTick_Wrapper2"),
-    (0x003f_43d0, a_net_conn_return_true, "NetConn_ReturnTrue"),
-    (0x003f_4de8, a_net_tick, "NetTick"),
-    (0x0025_91e8, a_lobby_mem_alloc, "Lobby_MemAlloc"),
-    (0x0025_9210, a_lobby_mem_free, "Lobby_MemFree"),
-    (
-        0x003e_eab8,
-        a_lobby_hash_str_cmp_no_case,
-        "Lobby_HashStrCmpNoCase",
-    ),
-];
-
-// --- ds_secstotime (owned core) and ds_timetosecs. ---------------------------------------------
-
-/// The calendar fields `ds_secstotime` writes (weekday and DST are not set).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Tm {
-    pub sec: i32,
-    pub min: i32,
-    pub hour: i32,
-    pub mday: i32,
-    pub mon: i32,
-    pub year: i32,
+fn a_net_conn_startup(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_startup(c, arg64(c, 0));
+    done_u64(c, ra, r);
 }
 
-fn is_leap_year(year: i32) -> bool {
-    year & 3 == 0 && (year % 100 != 0 || year % 400 == 0)
-}
-
-/// `ds_secstotime(struct tm*, seconds)` (0x3eaeb8): seconds since 1970 as UTC calendar fields.
-/// Owned core: the typed bisection of [`ds_timetosecs`] keeps the result as a Rust value; the
-/// register-level body stays installed for its other callers.
-pub(crate) fn secs_to_tm(seconds: u32) -> Tm {
-    let mut days = (seconds / 86400) as i32;
-    let rem = (seconds % 86400) as i32;
-    let sec = rem % 60;
-    let rem = rem / 60;
-    let min = rem % 60;
-    let hour = rem / 60;
-    let mut year = 1970i32;
-    let leap = loop {
-        let leap = is_leap_year(year);
-        if days < if leap { 366 } else { 365 } {
-            break leap;
-        }
-        let mut next = year + days / 366;
-        if next == year {
-            next += 1;
-        }
-        days -= (next - year) * 365;
-        days += (year - 1) / 4 - (year - 1) / 100 + (year - 1) / 400;
-        days -= (next - 1) / 4 - (next - 1) / 100 + (next - 1) / 400;
-        year = next;
-    };
-    let table = if leap {
-        &LEAP_MONTH_DAYS
-    } else {
-        &COMMON_MONTH_DAYS
-    };
-    let mut mon = 0usize;
-    while days >= table[mon] {
-        days -= table[mon];
-        mon += 1;
-    }
-    Tm {
-        sec,
-        min,
-        hour,
-        mday: days + 1,
-        mon: mon as i32,
-        year: year - 1900,
-    }
-}
-
-/// `time_t ds_timetosecs(struct tm* t)` (0x3eb090): bisect the seconds whose calendar fields
-/// equal the six fields of `*t` (year, month, day, hour, minute, second compared in that
-/// order). Returns the matching seconds, 0 when there are none. The bounds keep the old body's
-/// 64-bit sign-extended arithmetic. Two deliberate deviations (#282) keep the search finite: the
-/// midpoint is taken from the distance (for a date past 2038-01-19 03:14:07 the sum of the bounds
-/// does not fit and the original never ends), and a step past the first or the last second
-/// returns 0 (the original wraps and starts over). The back-edge event check of the old loop is
-/// dropped with the cycle charges.
-pub fn ds_timetosecs(c: &mut Cpu, time: u64) -> u64 {
-    let t_ptr = time as u32;
-    let mut s2: u64 = 0xffff_ffff_ffff_ffff;
-    let mut s3: u64 = 0;
-    loop {
-        let (low, high) = (s3 as u32, s2 as u32);
-        let s1 = sx(low.wrapping_add(high.wrapping_sub(low) >> 1));
-        let guess = (s1 << 32) >> 32;
-        let tm = secs_to_tm(guess as u32);
-        let mut diff: u64 = 0;
-        let mut equal = true;
-        for (off, out_word) in [
-            (0x14u32, tm.year),
-            (0x10, tm.mon),
-            (0xc, tm.mday),
-            (8, tm.hour),
-            (4, tm.min),
-            (0, tm.sec),
-        ] {
-            let in_word = c.lw(t_ptr.wrapping_add(off)) as u32;
-            diff = sx((out_word as u32).wrapping_sub(in_word));
-            if diff != 0 {
-                equal = false;
-                break;
-            }
-        }
-        if equal {
-            return guess;
-        }
-        let at_end = if (diff as i64) <= 0 { u32::MAX } else { 0 };
-        if s1 as u32 == at_end {
-            return 0;
-        }
-        if (diff as i64) <= 0 {
-            s3 = sx((s1 as u32).wrapping_add(1));
-        } else {
-            s2 = sx((s1 as u32).wrapping_sub(1));
-        }
-        if s2 < s3 {
-            return 0;
-        }
-    }
-}
-
-// --- NetConn* over DirtyRpc_Call. ---------------------------------------------------------------
-
-/// Send the request in `request` through `DirtyRpc_Call` with the connection handle: the two
-/// outgoing stack words (blocking completion `1` at `frame+0`, the reply pointer at `frame+8`)
-/// are the lent frame of the `DirtyRpc_Call` boundary.
-fn rpc_call(
-    c: &mut Cpu,
-    frame: u32,
-    request: u32,
-    flags: u64,
-    tag: u64,
-    reply_ptr: u32,
-    output: Option<(u64, u64)>,
-) -> R<()> {
-    let handle = c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_HANDLE_GP));
-    c.sw(frame, 1);
-    c.sw(frame.wrapping_add(8), reply_ptr as u64);
-    let (out, len) = output.unwrap_or((0, 0));
-    call_full(
-        c,
-        DIRTY_RPC_CALL,
-        [sx(request), flags, handle, tag, 0, 0, out, len],
-    )?;
-    Ok(())
-}
-
-/// `int NetConnConnect(const char* conn)` (0x3f3c50): resolve `netw.star` and send the
-/// connection string (blocking); the reply word is the result.
-pub fn net_conn_connect(c: &mut Cpu, conn: u64) -> R<u64> {
-    with_frame(c, 0x50, |c, frame| {
-        let request = frame.wrapping_add(0x10);
-        let reply = frame.wrapping_add(0x20);
-        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_START);
-        let handle = c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_HANDLE_GP));
-        c.sw(frame, 1);
-        c.sw(frame.wrapping_add(8), reply as u64);
-        call_full(
-            c,
-            DIRTY_RPC_CALL,
-            [sx(request), 1, handle, 0, conn, RPC_NUL_TERMINATED, 0, 0],
-        )?;
-        Ok(c.lw(reply))
-    })
-}
-
-/// `int NetConnStatus(const char* selector, void* out, int len)` (0x3f3cc0): answer a status
-/// query by selector tag: "open" reads the gp flag; "onln", "conn", "host", "addr", "macx",
-/// "bbnd" and "type" resolve `netw.stat` and send the matching tag (`out`/`len` are the
-/// output buffer where the call has one); -1 for an unknown selector. The reply words are the
-/// lent frame of the `DirtyRpc_Call` boundary. The old broadband branch re-entered itself at an
-/// event; native code charges no cycles, so the branch just computes bit 2 of the reply.
-pub fn net_conn_status(c: &mut Cpu, selector: u64, out: u64, len: u64) -> R<u64> {
-    if selector == NET_STATUS_OPEN {
-        return Ok(c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP)));
-    }
-    with_frame(c, 0x80, |c, frame| {
-        let request = frame.wrapping_add(0x10);
-        let reply = frame.wrapping_add(0x20);
-        let status_word = frame.wrapping_add(0x24);
-        let known = [
-            NET_STATUS_ONLINE,
-            NET_STATUS_CONNECTION,
-            NET_STATUS_HOST,
-            NET_STATUS_ADDRESS,
-            NET_STATUS_MAC,
-            NET_STATUS_BROADBAND,
-            NET_STATUS_TYPE,
-        ]
-        .contains(&selector);
-        if !known {
-            return Ok(u64::MAX);
-        }
-        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_STAT);
-        match selector {
-            NET_STATUS_ONLINE => {
-                rpc_call(c, frame, request, 1, NET_STATUS_HOST, reply, None)?;
-                Ok((c.lw(reply) != 0) as u64)
-            }
-            NET_STATUS_CONNECTION => {
-                let flags = RPC_CALL_FLAGS_OUTPUT;
-                rpc_call(
-                    c,
-                    frame,
-                    request,
-                    flags,
-                    NET_STATUS_CONNECTION,
-                    reply,
-                    Some((out, len)),
-                )?;
-                Ok(c.lw(reply))
-            }
-            NET_STATUS_HOST | NET_STATUS_ADDRESS => {
-                rpc_call(c, frame, request, 1, selector, status_word, None)?;
-                Ok(c.lw(status_word))
-            }
-            NET_STATUS_MAC => {
-                let flags = RPC_CALL_FLAGS_OUTPUT;
-                rpc_call(
-                    c,
-                    frame,
-                    request,
-                    flags,
-                    NET_STATUS_MAC,
-                    0,
-                    Some((out, len)),
-                )?;
-                Ok(0)
-            }
-            _ => {
-                rpc_call(
-                    c,
-                    frame,
-                    request,
-                    1,
-                    NET_STATUS_TYPE,
-                    reply,
-                    Some((out, len)),
-                )?;
-                let word = c.lw(reply);
-                if selector == NET_STATUS_BROADBAND {
-                    Ok((((word as u32) as i32 >> 2) & 1) as u64)
-                } else {
-                    Ok(word)
-                }
-            }
-        }
-    })
-}
-
-/// `const char* NetConnMAC(void)` (0x3f3f78): the cached `$XXXXXXXXXXXX` adapter address,
-/// formatted on first use from the six bytes `NetConnStatus("macx")` writes into a lent
-/// 16-byte buffer.
-pub fn net_conn_mac(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x50, |c, frame| {
-        let cache = NET_CONN_MAC_CACHE;
-        if c.lb(cache) == 0 {
-            net_conn_status(c, NET_STATUS_MAC, sx(frame), 0x10)?;
-            let mut digits = [0u8; 12];
-            for index in 0..6u32 {
-                let byte = c.lbu(frame.wrapping_add(index)) as u32;
-                let hi = c.lbu(NET_CONN_MAC_HEX.wrapping_add(byte >> 4)) as u8;
-                let lo = c.lbu(NET_CONN_MAC_HEX.wrapping_add(byte & 0xf)) as u8;
-                let at = 2 * index as usize;
-                digits[at] = hi;
-                digits[at + 1] = lo;
-            }
-            c.sb(cache, b'$' as u64);
-            for (i, digit) in digits.iter().enumerate() {
-                c.sb(cache.wrapping_add(1 + i as u32), *digit as u64);
-            }
-            c.sb(cache.wrapping_add(13), 0);
-        }
-        Ok(sx(cache))
-    })
-}
-
-/// `void NetConnDisconnect(void)` (0x3f40b8): resolve `netw.shut` and send it.
-pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x30, |c, frame| {
-        let request = frame.wrapping_add(0x10);
-        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_STOP);
-        rpc_call(c, frame, request, 1, 0, 0, None)?;
-        Ok(0)
-    })
-}
-
-/// `int NetConnShutdown(void)` (0x3f4118): -1 when the connection layer is not open; otherwise
-/// disconnect, resolve `netw.dest`, send it and clear the open flag.
-pub fn net_conn_shutdown(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x30, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) == 0 {
-            return Ok(u64::MAX);
-        }
-        net_conn_disconnect(c)?;
-        let request = frame.wrapping_add(0x10);
-        dirty_rpc_init_request(c, request, NET_RPC_SERVICE, NET_RPC_DESTROY);
-        rpc_call(c, frame, request, 1, 0, 0, None)?;
-        c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 0);
-        Ok(0)
-    })
+fn a_net_conn_query(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_query(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
 }
 
 fn a_net_conn_connect(c: &mut Cpu) {
@@ -840,12 +702,35 @@ fn a_net_conn_shutdown(c: &mut Cpu) {
 }
 
 fn a_ds_timetosecs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ds_timetosecs(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    let seconds = ds_timetosecs(c, arg(c, 0));
+    c.g[V0][0] = seconds.into();
+    c.pc = c.g[RA][0] as u32;
 }
+
+/// The replacements of this unit: (address, adapter, name).
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_b090, a_ds_timetosecs, "ds_timetosecs"),
+    (0x003f_3b18, a_net_conn_startup, "NetConnStartup"),
+    (0x003f_3bc8, a_net_conn_query, "NetConnQuery"),
+    (0x003f_3c50, a_net_conn_connect, "NetConnConnect"),
+    (0x003f_3cc0, a_net_conn_status, "NetConnStatus"),
+    (0x003f_3f78, a_net_conn_mac, "NetConnMAC"),
+    (0x003f_40b8, a_net_conn_disconnect, "NetConnDisconnect"),
+    (0x003f_4118, a_net_conn_shutdown, "NetConnShutdown"),
+    (0x003f_4198, a_net_tick_wrapper, "NetTick_Wrapper"),
+    (0x003f_41b8, a_net_conn_sleep, "NetConnSleep"),
+    (0x003f_42a0, a_net_conn_idle, "NetConnIdle"),
+    (0x003f_4330, a_net_tick_wrapper2, "NetTick_Wrapper2"),
+    (0x003f_43d0, a_net_conn_return_true, "NetConn_ReturnTrue"),
+    (0x003f_4de8, a_net_tick, "NetTick"),
+    (0x0025_91e8, a_lobby_mem_alloc, "Lobby_MemAlloc"),
+    (0x0025_9210, a_lobby_mem_free, "Lobby_MemFree"),
+    (
+        0x003e_eab8,
+        a_lobby_hash_str_cmp_no_case,
+        "Lobby_HashStrCmpNoCase",
+    ),
+];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -853,7 +738,7 @@ fn a_ds_timetosecs(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{elf_image, Rng, DATA, GAME_GP};
+    use crate::difftest::{Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -871,7 +756,6 @@ mod tests {
     const RESULT: u32 = DATA + 0x12100;
     const STR_A: u32 = DATA + 0x13000;
     const STR_B: u32 = DATA + 0x13100;
-    const INPUT_TM: u32 = DATA + 0x13200;
     const CALLBACK_TARGET: u32 = DATA + 0x35000;
 
     const CFG_TICK_CNT: u32 = CFG + 0x00;
@@ -879,7 +763,6 @@ mod tests {
     const CFG_REPLY: u32 = CFG + 0x08;
     const CFG_RET64: u32 = CFG + 0x10;
     const CFG_ALLOC64: u32 = CFG + 0x18;
-    const CFG_MAC_BYTES: u32 = CFG + 0x20;
 
     // Real game state seeded by the fixtures.
     const DIRTY_RPC_COUNT: u32 = DIRTY_RPC_STATE + NET_TICK_COUNT;
@@ -895,12 +778,6 @@ mod tests {
 
     fn r64(r: &mut Rng) -> u64 {
         ((r.next_u32() as u64) << 32) | r.next_u32() as u64
-    }
-
-    fn set_args(c: &mut Cpu, vals: &[u64]) {
-        for (i, v) in vals.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0][i]][0] = *v;
-        }
     }
 
     fn script_tick(c: &mut Cpu, vals: &[u64]) {
@@ -940,10 +817,6 @@ mod tests {
         }
     }
 
-    fn write_hex_table(c: &mut Cpu) {
-        write_bytes(c, 0x0049_7028, b"0123456789abcdef");
-    }
-
     // --- Gated fake callees. -------------------------------------------------------------------
 
     macro_rules! gated_fake {
@@ -958,11 +831,8 @@ mod tests {
         };
     }
 
-    // The typed `NetConn*` bodies fill their request record with an owned core; the old body's
-    // `DirtyRpc_InitRequest` runs its real code (and is dropped from the comparison by
-    // `map_native`).
     gated_fake!(fake_init_request, s14, f_003f4c98__generated, |c| {
-        ssx3_ee::s14::f_003f4c98__generated(c);
+        c.g[V0][0] = 0;
     });
 
     gated_fake!(fake_dirty_rpc_call, s14, f_003f4c68__generated, |c| {
@@ -974,17 +844,6 @@ mod tests {
         }
         c.bus.write64(JOURNAL + 0x40, stack0);
         c.bus.write64(JOURNAL + 0x48, stack8);
-        if c.g[A3][0] == NET_STATUS_MAC && c.g[A1][0] == RPC_CALL_FLAGS_OUTPUT {
-            // `netw.stat` "macx": the adapter address bytes land in the caller's buffer (t2).
-            let buf = c.g[T2][0] as u32;
-            let sane = (DATA..DATA + 0x10_0000).contains(&buf)
-                || (crate::difftest::SP - 0x2000..crate::difftest::SP).contains(&buf);
-            let len = if sane { (c.g[T3][0] as u32).min(6) } else { 0 };
-            for i in 0..len {
-                let b = c.bus.read8(CFG_MAC_BYTES + i) as u64;
-                c.sb(buf.wrapping_add(i), b);
-            }
-        }
         if stack0 == 1 && (stack8 as u32) != 0 {
             let reply = c.bus.read32(CFG_REPLY);
             let ptr = stack8 as u32;
@@ -1008,6 +867,10 @@ mod tests {
             c.bus.read64(SCRIPT + 8 * at)
         };
         c.g[V0][0] = value;
+    });
+
+    gated_fake!(fake_net_conn_disconnect, s14, f_003f40b8__generated, |c| {
+        c.g[V0][0] = 0;
     });
 
     gated_fake!(fake_operator_new, s10, f_00317e30__generated, |c| {
@@ -1044,6 +907,7 @@ mod tests {
             hook_one!(s14, OVERRIDE_003F4C68, fake_dirty_rpc_call);
             hook_one!(s14, OVERRIDE_003F4A78, fake_process_replies);
             hook_one!(s14, OVERRIDE_003F4DE8, fake_net_tick);
+            hook_one!(s14, OVERRIDE_003F40B8, fake_net_conn_disconnect);
             hook_one!(s10, OVERRIDE_00317E30, fake_operator_new);
             hook_one!(s10, OVERRIDE_00317E98, fake_ea_mem_free);
             hook_one!(s15, OVERRIDE_00411538, fake_udivdi3);
@@ -1093,75 +957,6 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-    }
-
-    /// The typed side fills its request records with the owned core and calls the sibling
-    /// `NetConn*` bodies directly: drop those entries (they ran real code on the old side).
-    fn map_native(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        match r[0] as u32 {
-            0x003f_4c98 | 0x003f_3cc0 | 0x003f_40b8 | 0x003e_aeb8 => fakes::Map::Drop(0),
-            _ => fakes::kernel_map(c, r),
-        }
-    }
-
-    fn run_native(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-                c.pc = entry;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                arm(c);
-                put64(c, RESULT, 0);
-                for i in 0..0x40u32 {
-                    put64(c, JOURNAL + 8 * i, 0);
-                }
-                fix(c, &mut r, seed);
-            },
-            map_native,
-            &[],
-        );
-    }
-
-    /// A service directory of the four `netw` requests the `NetConn*` bodies send (`star`,
-    /// `stat`, `shut`, `dest`) and, from `seed`, the state of the request record at `request`:
-    /// untouched, cached and current, cached with a stale id, cached with an out-of-range
-    /// index, and (with an empty directory) unresolvable.
-    fn rpc_fixture(c: &mut Cpu, seed: u32, request: u32, which: usize) {
-        const DIRECTORY: u32 = DATA + 0x28000;
-        const FUNCS: [u32; 4] = [NET_RPC_START, NET_RPC_STAT, NET_RPC_STOP, NET_RPC_DESTROY];
-        for (i, func) in FUNCS.iter().enumerate() {
-            let at = DIRECTORY + 16 * i as u32;
-            put32(c, at, i as u32);
-            put32(c, at + 4, NET_RPC_SERVICE);
-            put32(c, at + 8, *func);
-            put32(c, at + 12, 0x1000 + i as u32);
-        }
-        put32(c, DIRTY_RPC_STATE + 0x4d88, DIRECTORY);
-        let end = if seed % 5 == 2 { 0 } else { 16 * 4 };
-        put32(c, DIRTY_RPC_STATE + 0x4d8c, DIRECTORY + end);
-        let words = match seed % 5 {
-            1 => [
-                which as u32,
-                NET_RPC_SERVICE,
-                FUNCS[which],
-                0x1000 + which as u32,
-            ],
-            3 => [which as u32, NET_RPC_SERVICE, FUNCS[which], 0xdead],
-            4 => [200, NET_RPC_SERVICE, FUNCS[which], 0x1000 + which as u32],
-            _ => [0; 4],
-        };
-        for (i, w) in words.iter().enumerate() {
-            put32(c, request + 4 * i as u32, *w);
-        }
     }
 
     macro_rules! v0_pair {
@@ -1666,424 +1461,347 @@ mod tests {
             },
         );
     }
+}
 
-    // --- NetConnConnect. -----------------------------------------------------------------
-    // Calls: DirtyRpc_InitRequest then DirtyRpc_Call (all 8 argument lanes, stack words +0/+8,
-    // reply written through the stack word8 pointer, whole 64-bit conn in t0); whole 64-bit
-    // reply word sign-extended into v0. No branches.
+#[cfg(all(test, feature = "ee-reference"))]
+mod request_tests {
+    use super::*;
+    use crate::difftest::{self, Rng, GAME_GP};
+    use crate::net_fakes::*;
+    use crate::ssx3_ee::s14;
 
-    v0_pair!(
-        old_net_conn_connect,
-        new_net_conn_connect,
-        ssx3_ee::s14::f_003f3c50__generated,
-        a_net_conn_connect
-    );
+    const WORDS: [u32; 6] = [0, 1, 0x0123_4567, 0x7fff_ffff, 0x8000_0000, u32::MAX];
+    const OPEN: u32 = GAME_GP + NET_CONN_OPEN_GP;
+    const HANDLE: u32 = GAME_GP + NET_CONN_HANDLE_GP;
+
+    fn conn(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        match seed % 8 {
+            // An answer that never comes: the original finds what the stack held.
+            7 => clear_stack(c),
+            6 => {
+                no_clients(c);
+                answers(s, 0x55);
+            }
+            n => answers(s, WORDS[n as usize]),
+        }
+        c.bus.write32(HANDLE, r.next_u32());
+        let options = text(
+            c,
+            0,
+            [&b"eth0"[..], b"", b"-pcmcia=1 \"x\""][(seed % 3) as usize],
+        );
+        let words = [pointer(r, options), rand64(r), rand64(r), rand64(r)];
+        args(c, &words);
+    }
+
+    // --- Startup. ---
+
+    fn startup(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        conn(c, r, s, seed);
+        let open = [0, 0, 1, 0, 0x8000_0000, 0, 0][(seed % 7) as usize];
+        c.bus.write32(OPEN, open);
+        let started = [0, 1, u64::MAX, 0x8000_0000, 0xffff_ffff_0000_0000];
+        s.always(IS_STARTED, started[(seed % 5) as usize]);
+    }
+
+    #[test]
+    fn net_conn_startup_boundary() {
+        check(row(
+            TYPED,
+            (0x003f_3b18, s14::f_003f3b18__generated),
+            70,
+            startup,
+            &[
+                (&[], Some(u64::MAX)),
+                (&[IS_STARTED, SEND], Some(0)),
+                (&[IS_STARTED, STARTUP, INIT_IOP, SEND], Some(0)),
+            ],
+        ));
+    }
+
+    // --- Query, Connect, Disconnect. ---
+
+    #[test]
+    fn net_conn_query_boundary() {
+        fn query(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            conn(c, r, s, seed);
+            c.g[A1][0] = pointer(r, OBJECT + 0x3000);
+            let count = [8, 0, 1, 0x1_0000_0002][(seed / 3 % 4) as usize];
+            c.g[A2][0] = count;
+        }
+        let old = (0x003f_3bc8, s14::f_003f3bc8__generated as GuestFn);
+        check(row(TYPED, old, 48, query, &[(&[SEND], Some(0))]));
+    }
 
     #[test]
     fn net_conn_connect_boundary() {
-        run_native(
-            old_net_conn_connect,
-            new_net_conn_connect,
-            0x003f_3c50,
-            24,
-            &|c, r, seed| {
-                rpc_fixture(c, seed, crate::difftest::SP - 0x40, 0);
-                put32(
-                    c,
-                    GAME_GP + NET_CONN_HANDLE_GP,
-                    match seed % 4 {
-                        0 => 0u32,
-                        1 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    },
-                );
-                put32(
-                    c,
-                    CFG_REPLY,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 4,
-                        2 => 0xffff_ffff,
-                        3 => seed,
-                        _ => r.next_u32(),
-                    },
-                );
-                put64(c, CFG_RET64, r64(r));
-                let conn = match seed % 4 {
-                    0 => 0u64,
-                    1 => sx(DATA + 0x14000),
-                    2 => (0x0000_0007u64 << 32) | (DATA + 0x14000) as u64,
-                    _ => r64(r),
-                };
-                c.g[A0][0] = conn;
-            },
-        );
+        let old = (0x003f_3c50, s14::f_003f3c50__generated as GuestFn);
+        check(row(TYPED, old, 24, conn, &[(&[SEND], Some(0))]));
     }
-
-    // --- NetConnStatus. ------------------------------------------------------------------
-    // Branches: "open" (reads gp flag, no calls), "onln" (reply != 0 bool), "conn" (whole reply
-    // word with t2/t3 = out/len forwarded), "host" and "addr" (status word at frame+0x24),
-    // "macx" (stack word8 = 0, returns 0), "bbnd" (reply bit 2 stored back at frame+0x20 through
-    // the resume head), "type" (whole reply with tag "type"), unknown selector (returns -1), and
-    // noncanonical high-word selectors that must not match.
-
-    v0_pair!(
-        old_net_conn_status,
-        new_net_conn_status,
-        ssx3_ee::s14::f_003f3cc0__generated,
-        a_net_conn_status
-    );
-
-    #[test]
-    fn net_conn_status_boundary() {
-        const SELECTORS: [u64; 8] = [
-            NET_STATUS_OPEN,
-            NET_STATUS_ONLINE,
-            NET_STATUS_CONNECTION,
-            NET_STATUS_HOST,
-            NET_STATUS_ADDRESS,
-            NET_STATUS_MAC,
-            NET_STATUS_BROADBAND,
-            NET_STATUS_TYPE,
-        ];
-        run_native(
-            old_net_conn_status,
-            new_net_conn_status,
-            0x003f_3cc0,
-            180,
-            &|c, r, seed| {
-                rpc_fixture(c, seed, crate::difftest::SP - 0x70, 1);
-                put32(
-                    c,
-                    GAME_GP + NET_CONN_OPEN_GP,
-                    match seed % 4 {
-                        0 => 0u32,
-                        1 => 1,
-                        2 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    },
-                );
-                put32(
-                    c,
-                    GAME_GP + NET_CONN_HANDLE_GP,
-                    match seed % 3 {
-                        0 => 0u32,
-                        1 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    },
-                );
-                put32(
-                    c,
-                    CFG_REPLY,
-                    match seed % 6 {
-                        0 => 0,
-                        1 => 4,
-                        2 => 8,
-                        3 => 0xffff_ffff,
-                        4 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    },
-                );
-                put64(c, CFG_RET64, r64(r));
-                let kind = seed % 9;
-                let selector = match kind {
-                    0..=7 => {
-                        if seed / 9 % 5 == 4 {
-                            (0x0000_0001u64 << 32) | SELECTORS[kind as usize]
-                        } else {
-                            SELECTORS[kind as usize]
-                        }
-                    }
-                    _ => match seed / 9 % 4 {
-                        0 => 0u64,
-                        1 => 0xffff_ffff_ffff_ffff,
-                        2 => 0x1234_5678_9abc_def0,
-                        _ => r64(r),
-                    },
-                };
-                let out = match seed / 27 % 3 {
-                    0 => sx(DATA + 0x15000),
-                    1 => (0x0000_0003u64 << 32) | (DATA + 0x15000) as u64,
-                    _ => r64(r),
-                };
-                let len = match seed / 81 % 3 {
-                    0 => 16u64,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    _ => r64(r),
-                };
-                set_args(c, &[selector, out, len]);
-            },
-        );
-    }
-
-    // --- NetConnMAC. ---------------------------------------------------------------------
-    // Branches: cache byte already set (zero/nonzero including sign-bit byte: no call, returns
-    // cache pointer) and cache empty (calls NetConnStatus with a1 = frame, a2 = 16; reads the six
-    // bytes back, formats `$` + 12 hex digits through the table at 0x497028 plus NUL).
-
-    v0_pair!(
-        old_net_conn_mac,
-        new_net_conn_mac,
-        ssx3_ee::s14::f_003f3f78__generated,
-        a_net_conn_mac
-    );
-
-    #[test]
-    fn net_conn_mac_boundary() {
-        run_native(
-            old_net_conn_mac,
-            new_net_conn_mac,
-            0x003f_3f78,
-            40,
-            &|c, r, seed| {
-                rpc_fixture(c, seed, crate::difftest::SP - 0xc0, 1);
-                write_hex_table(c);
-                for i in 0..16u32 {
-                    c.bus.write8(NET_CONN_MAC_CACHE.wrapping_add(i), 0);
-                }
-                match seed % 2 {
-                    0 => {}
-                    _ => {
-                        let cached = match seed % 6 {
-                            1 => b'$',
-                            3 => 1,
-                            _ => 0xff,
-                        };
-                        c.bus.write8(NET_CONN_MAC_CACHE, cached);
-                    }
-                }
-                for i in 0..6u32 {
-                    let b = r.next_u32() as u8;
-                    c.bus.write8(CFG_MAC_BYTES + i, b);
-                }
-                // Zero the old frame window so reads of the status buffer are deterministic
-                // before the fake fills it (the stack window is skipped by the boundary).
-                for i in 0..0x20u32 {
-                    put32(c, crate::difftest::SP - 0x80 + 4 * i, 0);
-                }
-            },
-        );
-    }
-
-    // --- NetConnDisconnect. --------------------------------------------------------------
-    // Calls: DirtyRpc_InitRequest, then DirtyRpc_Call with all argument lanes, stack words
-    // +0 = 1 and +8 = 0; returns 0.
-
-    v0_pair!(
-        old_net_conn_disconnect,
-        new_net_conn_disconnect,
-        ssx3_ee::s14::f_003f40b8__generated,
-        a_net_conn_disconnect
-    );
 
     #[test]
     fn net_conn_disconnect_boundary() {
-        run_native(
-            old_net_conn_disconnect,
-            new_net_conn_disconnect,
-            0x003f_40b8,
-            24,
-            &|c, r, seed| {
-                rpc_fixture(c, seed, crate::difftest::SP - 0x20, 2);
-                put32(
-                    c,
-                    GAME_GP + NET_CONN_HANDLE_GP,
-                    match seed % 3 {
-                        0 => 0u32,
-                        1 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    },
-                );
-                put64(c, CFG_RET64, r64(r));
-            },
-        );
+        let old = (0x003f_40b8, s14::f_003f40b8__generated as GuestFn);
+        check(row(TYPED, old, 16, conn, &[(&[SEND], Some(0))]));
     }
 
-    // --- NetConnShutdown. ----------------------------------------------------------------
-    // Branches: closed (gp+0x1ab0 == 0: no calls, returns whole -1) and open (NetConnDisconnect,
-    // DirtyRpc_InitRequest "dest", DirtyRpc_Call, clears gp+0x1ab0, returns 0).
-
-    v0_pair!(
-        old_net_conn_shutdown,
-        new_net_conn_shutdown,
-        ssx3_ee::s14::f_003f4118__generated,
-        a_net_conn_shutdown
-    );
+    /// Closed (no calls, whole -1) and open (disconnect, then `netw.dest`; the flag cleared).
+    fn shutdown(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        conn(c, r, s, seed);
+        let open = [0, 1, r.next_u32() | 1][(seed % 3) as usize];
+        c.bus.write32(OPEN, open);
+    }
 
     #[test]
     fn net_conn_shutdown_boundary() {
-        run_native(
-            old_net_conn_shutdown,
-            new_net_conn_shutdown,
-            0x003f_4118,
-            40,
-            &|c, r, seed| {
-                rpc_fixture(c, seed, crate::difftest::SP - 0x20, 3);
-                rpc_fixture(c, seed / 2, crate::difftest::SP - 0x50, 2);
-                let open = match seed % 3 {
-                    0 => 0u32,
-                    1 => 1,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, GAME_GP + NET_CONN_OPEN_GP, open);
-                put32(c, GAME_GP + NET_CONN_HANDLE_GP, r.next_u32());
-                put64(c, CFG_RET64, r64(r));
-            },
-        );
+        let old = (0x003f_4118, s14::f_003f4118__generated as GuestFn);
+        let exits: Exits = &[(&[], Some(u64::MAX)), (&[SEND, SEND], Some(0))];
+        check(row(TYPED, old, 40, shutdown, exits));
     }
 
-    // --- ds_timetosecs. ------------------------------------------------------------------------
-    // The old body's `ds_secstotime` runs its real code (the month table comes from the ELF
-    // image); the typed bisection runs on the owned core. Branches: an exact calendar time
-    // (found, including a leap day and the epoch), a time past 0x7fffffff (replaced by the
-    // exact 0x7fffffff target), each of the six compared fields perturbed in both directions
-    // and random fields, kept only when the (non-returning when unmatched) search terminates.
-    // The back-edge event check is not reached (60 Hz).
+    // --- Status. ---
 
-    v0_pair!(
-        old_ds_timetosecs,
-        new_ds_timetosecs,
-        ssx3_ee::s14::f_003eb090__generated,
-        a_ds_timetosecs
-    );
+    const KINDS: [&[u8; 4]; 12] = [
+        b"open",
+        b"onln",
+        b"conn",
+        b"host",
+        b"addr",
+        b"macx",
+        b"type",
+        b"bbnd",
+        b"opeo",
+        b"\0\0\0\0",
+        b"hosu",
+        b"zzzz",
+    ];
 
-    /// Mirror of [`ds_timetosecs`]'s bisection over the six words `[sec, min, hour, mday, mon,
-    /// year]`, capped: whether the search returns (a match, or `s2 < s3`) within 200 probes.
-    fn search_terminates(words: &[u32; 6]) -> bool {
-        let mut s2: u64 = u64::MAX;
-        let mut s3: u64 = 0;
-        for _ in 0..200 {
-            let s1 = sx(((s3 as u32).wrapping_add(s2 as u32)) >> 1);
-            let tm = secs_to_tm(s1 as u32);
-            let mut diff = 0u64;
-            let mut equal = true;
-            for (i, out) in [tm.year, tm.mon, tm.mday, tm.hour, tm.min, tm.sec]
-                .iter()
-                .enumerate()
-            {
-                diff = sx((*out as u32).wrapping_sub(words[5 - i]));
-                if diff != 0 {
-                    equal = false;
-                    break;
-                }
-            }
-            if equal {
-                return true;
-            }
-            if (diff as i64) <= 0 {
-                s3 = sx((s1 as u32).wrapping_add(1));
-            } else {
-                s2 = sx((s1 as u32).wrapping_sub(1));
-            }
-            if s2 < s3 {
-                return true;
+    /// Every kind with every answer: `KINDS` in the low digit.
+    fn status(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let kinds = KINDS.len() as u32;
+        let turn = seed / kinds;
+        conn(c, r, s, turn);
+        if turn % 8 < 6 {
+            answers(
+                s,
+                [0, 4, 3, 0xc0a8_0107, 0xffff_fffb, u32::MAX][(turn % 8) as usize],
+            );
+        }
+        c.bus.write32(OPEN, WORDS[(turn % 6) as usize]);
+        let kind = u32::from_be_bytes(*KINDS[(seed % kinds) as usize]);
+        // A kind is a whole register.
+        let kind = u64::from(kind) | u64::from(turn == 8) << 32;
+        let data = OBJECT + 0x3000;
+        let size = pick(r, &[0, 0x10, 0x40]);
+        args(c, &[kind, pointer(r, data), size, rand64(r)]);
+    }
+
+    const STATUS_ROW: Row = Row {
+        entry: STATUS,
+        old: s14::f_003f3cc0__generated,
+        table: TYPED,
+        seeds: 9 * KINDS.len() as u32,
+        fixture: status,
+        exits: &[
+            (&[], Some(1)),
+            (&[], Some(u64::MAX)),
+            (&[SEND], Some(0)),
+            (&[SEND], Some(1)),
+            (&[SEND], Some(4)),
+        ],
+    };
+
+    #[test]
+    fn net_conn_status_boundary() {
+        check(STATUS_ROW);
+    }
+
+    /// An answer that never comes is 0, whatever the stack held.
+    #[test]
+    fn lost_answers_are_zero() {
+        fn lost(c: &mut Cpu, r: &mut Rng, s: &mut Script, kind: u32) {
+            status(c, r, s, 7 * KINDS.len() as u32 + kind);
+            dirty_stack(c);
+        }
+        for kind in 1..=7 {
+            let row = Row {
+                fixture: lost,
+                ..STATUS_ROW
+            };
+            let (outcome, _) = alone(row, kind);
+            assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "kind {kind}");
+        }
+        for old in [
+            (0x003f_3bc8, s14::f_003f3bc8__generated as GuestFn),
+            (0x003f_3c50, s14::f_003f3c50__generated),
+        ] {
+            let (outcome, _) = alone(row(TYPED, old, 1, lost, &[]), 1);
+            assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "{:#x}", old.0);
+        }
+    }
+
+    // --- MAC. ---
+
+    fn mac(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let known: &[u8] = if seed % 4 == 3 { b"$0123456789ab" } else { b"" };
+        put_text(c, NET_CONN_MAC_TEXT, known);
+        let bytes = [r.next_u32() | 0x8f00_0000, r.next_u32() & 0xffff_0fff];
+        s.effect(STATUS, move |c, _| {
+            let at = c.g[A1][0] as u32;
+            (0..2).for_each(|i| c.bus.write32(at + 4 * i, bytes[i as usize]));
+        });
+        args(c, &[rand64(r), rand64(r)]);
+    }
+
+    const MAC: Row = Row {
+        entry: 0x003f_3f78,
+        old: s14::f_003f3f78__generated,
+        table: TYPED,
+        seeds: 16,
+        fixture: mac,
+        exits: &[
+            (&[], Some(NET_CONN_MAC_TEXT as u64)),
+            (&[STATUS], Some(NET_CONN_MAC_TEXT as u64)),
+        ],
+    };
+
+    #[test]
+    fn net_conn_mac_boundary() {
+        check(MAC);
+    }
+
+    /// Without an answer the address is zeros, and stays that.
+    #[test]
+    fn net_conn_mac_without_an_answer() {
+        fn lost(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            mac(c, r, s, 0);
+            s.effect(STATUS, |_, _| {});
+            dirty_stack(c);
+        }
+        let (_, mut c) = alone(
+            Row {
+                fixture: lost,
+                ..MAC
+            },
+            0,
+        );
+        let text: Vec<u8> = (0..14)
+            .map(|i| c.bus.read8(NET_CONN_MAC_TEXT + i))
+            .collect();
+        assert_eq!(text, b"$000000000000\0");
+    }
+
+    // --- ds_timetosecs. ---
+
+    const DAY: u32 = 86400;
+
+    /// The date of some seconds, or one that does not exist: a word of it is changed. For later
+    /// dates the original's search does not end.
+    fn date(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        let seconds = [
+            0,
+            59,
+            3_600,
+            DAY,
+            30 * DAY,
+            365 * DAY + 1,
+            366 * DAY - 1,
+            1_078_012_800,
+            0x7fff_ffff,
+            r.next_u32() >> 1,
+        ][(seed % 10) as usize];
+        args(c, &[OBJECT.into(), seconds.into()]);
+        let next_event = std::mem::replace(&mut c.next_event, u64::MAX);
+        c.pc = 0x003e_aeb8;
+        s14::f_003eaeb8__generated(c);
+        (c.pc, c.next_event) = (0x003e_b090, next_event);
+        // The seconds, minutes and hours, the day and the month, past their ends.
+        let changes = [
+            (0, 60),
+            (4, 60),
+            (8, 24),
+            (0xc, 32),
+            (0x10, 12),
+            (0, 0x1_0000),
+        ];
+        if let Some(turn) = (seed / 10).checked_sub(2) {
+            let (at, value) = changes[(turn % 6) as usize];
+            if seconds < 0x7000_0000 {
+                c.bus.write32(OBJECT + at, value);
             }
         }
-        false
+        args(c, &[pointer(r, OBJECT)]);
     }
 
     #[test]
     fn ds_timetosecs_boundary() {
-        const TARGETS: [u32; 12] = [
-            0,
-            1,
-            59,
-            3600,
-            86_400,
-            951_782_400,
-            1_000_000,
-            0x1234_5678,
-            0x7fff_fffe,
-            0x7fff_ffff,
-            0x8000_0000,
-            0xdead_beef,
-        ];
-        run_native(
-            old_ds_timetosecs,
-            new_ds_timetosecs,
-            0x003e_b090,
-            120,
-            &|c, r, seed| {
-                elf_image(c);
-                let tm = secs_to_tm(TARGETS[(seed % 12) as usize]);
-                let mut words =
-                    [tm.sec, tm.min, tm.hour, tm.mday, tm.mon, tm.year].map(|w| w as u32);
-                match seed / 12 % 4 {
-                    1 => {
-                        let field = (seed / 48 % 6) as usize;
-                        words[field] = words[field].wrapping_add(1);
-                    }
-                    2 => {
-                        let field = (seed / 48 % 6) as usize;
-                        words[field] = words[field].wrapping_sub(1);
-                    }
-                    3 => words = [(); 6].map(|_| r.next_u32()),
-                    _ => {}
-                }
-                // The old bisection (and the typed one, faithfully) never returns for a record
-                // with no match whose first probes do not drive `s2` below `s3` (its bounds are
-                // 64-bit sign-extended: `s2` resets to -1 whenever the search runs off the low
-                // end). Only terminating records are fixtures; others use the exact target.
-                if !search_terminates(&words) {
-                    let tm = secs_to_tm(TARGETS[(seed % 12) as usize].min(0x7fff_ffff));
-                    words = [tm.sec, tm.min, tm.hour, tm.mday, tm.mon, tm.year].map(|w| w as u32);
-                }
-                for (i, w) in words.iter().enumerate() {
-                    put32(c, INPUT_TM + 4 * i as u32, *w);
-                }
-                let time = match seed % 5 {
-                    1 => (0x0000_0002u64 << 32) | INPUT_TM as u64,
-                    _ => sx(INPUT_TM),
-                };
-                c.g[A0][0] = time;
-            },
-        );
+        check(row(
+            TYPED,
+            (0x003e_b090, s14::f_003eb090__generated),
+            80,
+            date,
+            &[(&[], Some(0)), (&[], Some(59)), (&[], Some(0x7fff_ffff))],
+        ));
     }
 
-    // The owned core against the old body's seconds-to-calendar, field by field: the epoch,
-    // day/year/leap-day edges and a spread of pseudo-random seconds over the whole 32-bit range.
+    // Every year that a reply may name, with the first and the last second of each month, both
+    // sides of the end of a signed count, and dates that do not exist.
     #[test]
-    fn secs_to_tm_matches_ds_secstotime() {
-        const OUT: u32 = DATA + 0x14000;
-        let mut c = crate::difftest::fresh();
-        elf_image(&mut c);
-        let mut seconds: Vec<u32> = vec![
-            0,
-            1,
-            59,
-            60,
-            3599,
-            3600,
-            86_399,
-            86_400,
-            31_535_999,
-            31_536_000,
-            68_083_199,
-            68_169_600,
-            951_782_399,
-            951_782_400,
-            951_868_800,
-            0x7fff_ffff,
-            0x8000_0000,
-            0xffff_ffff,
-        ];
-        let mut x = 0x2545_f491u32;
-        for _ in 0..4000 {
-            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            seconds.push(x);
+    fn ds_timetosecs_ends_for_late_dates() {
+        let find = TYPED.iter().find(|row| row.0 == 0x003e_b090).unwrap().1;
+        let mut c = difftest::fresh();
+        difftest::elf_image(&mut c);
+        c.g[GP][0] = GAME_GP.into();
+        c.next_event = u64::MAX;
+        let mut search = |time: [u32; 6]| {
+            for (i, word) in time.into_iter().enumerate() {
+                c.bus.write32(OBJECT + 4 * i as u32, word);
+            }
+            c.g[A0][0] = OBJECT.into();
+            c.g[RA][0] = 0x0040_0000;
+            c.pc = 0x003e_b090;
+            find(&mut c);
+            assert_eq!(c.pc, 0x0040_0000);
+            c.g[V0][0]
+        };
+        let mut start = 0u32;
+        for year in 1970..2100 {
+            let leap = year % 4 == 0;
+            for (month, days) in [
+                31,
+                28 + u32::from(leap),
+                31,
+                30,
+                31,
+                30,
+                31,
+                31,
+                30,
+                31,
+                30,
+                31,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let [month, year] = [month as u32, year - 1900];
+                let end = start + days * DAY - 1;
+                assert_eq!(search([0, 0, 0, 1, month, year]), start.into());
+                assert_eq!(search([59, 59, 23, days, month, year]), end.into());
+                assert_eq!(search([61, 0, 0, 1, month, year]), 0);
+                if days < 31 {
+                    assert_eq!(search([0, 0, 0, 31, month, year]), 0);
+                }
+                start = end + 1;
+            }
         }
-        for secs in seconds {
-            c.pc = 0x003e_aeb8;
-            c.g[A0][0] = sx(OUT);
-            c.g[A1][0] = sx(secs);
-            ssx3_ee::s14::f_003eaeb8__generated(&mut c);
-            let tm = secs_to_tm(secs);
-            let old: Vec<u32> = [0u32, 4, 8, 0xc, 0x10, 0x14]
-                .iter()
-                .map(|off| c.lw(OUT + off) as u32)
-                .collect();
-            let new = [tm.sec, tm.min, tm.hour, tm.mday, tm.mon, tm.year].map(|w| w as u32);
-            assert_eq!(old, new, "seconds {secs:#x}");
-        }
+        assert_eq!(search([7, 14, 3, 19, 0, 138]), 0x7fff_ffff);
+        assert_eq!(search([8, 14, 3, 19, 0, 138]), 0x8000_0000);
+        // The last second there is, and times before the first and after the last.
+        assert_eq!(search([15, 28, 6, 7, 1, 206]), 0xffff_ffff);
+        assert_eq!(search([16, 28, 6, 7, 1, 206]), 0);
+        assert_eq!(search([0, 0, 0, 1, 0, 207]), 0);
+        assert_eq!(search([59, 59, 23, 31, 11, 69]), 0);
+        assert_eq!(search([0, 0, 0, 1, 0, 69]), 0);
     }
 }

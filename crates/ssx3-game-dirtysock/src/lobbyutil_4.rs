@@ -15,6 +15,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::events::{deliver_event_here, event_due};
+use crate::lobbyutil_5::{Guest, State};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -63,26 +64,29 @@ const MD5_ROTATIONS: [[u32; 4]; 4] = [
 /// block following the digest state into the four state words; returns the updated `B` word
 /// (the old body leaves it in `v0`).
 pub fn crypt_md5_transform(c: &mut Cpu, context: u32) -> u32 {
-    let block = context.wrapping_add(MD5_BLOCK);
+    transform(c, &mut Guest(context.into()))
+}
+
+pub(crate) fn transform(c: &mut Cpu, context: &mut impl State) -> u32 {
     let mut words = [0u32; MD5_WORDS];
     // The compiler's decode loop walks the block from its last word down to its first,
     // assembling each little-endian word from four descending byte loads.
     for index in (0..MD5_WORDS).rev() {
-        let at = block.wrapping_add((index as u32).wrapping_mul(MD5_WORD_BYTES));
-        let byte3 = c.lbu(at.wrapping_add(3)) as u32;
-        let byte2 = c.lbu(at.wrapping_add(2)) as u32;
-        let byte1 = c.lbu(at.wrapping_add(1)) as u32;
-        let byte0 = c.lbu(at) as u32;
+        let at = MD5_BLOCK + index as u32 * MD5_WORD_BYTES;
+        let byte3 = context.byte(c, at + 3);
+        let byte2 = context.byte(c, at + 2);
+        let byte1 = context.byte(c, at + 1);
+        let byte0 = context.byte(c, at);
         words[index] = (byte3 << 24) | (byte2 << 16) | (byte1 << 8) | byte0;
         if index != 0 && event_due(c) {
             deliver_event_here(c, MD5_DECODE_HEAD);
         }
     }
 
-    let init_a = c.lw(context.wrapping_add(MD5_STATE_A)) as u32;
-    let init_b = c.lw(context.wrapping_add(MD5_STATE_B)) as u32;
-    let init_c = c.lw(context.wrapping_add(MD5_STATE_C)) as u32;
-    let init_d = c.lw(context.wrapping_add(MD5_STATE_D)) as u32;
+    let init_a = context.word(c, MD5_STATE_A);
+    let init_b = context.word(c, MD5_STATE_B);
+    let init_c = context.word(c, MD5_STATE_C);
+    let init_d = context.word(c, MD5_STATE_D);
     let (mut a, mut b, mut cw, mut d) = (init_a, init_b, init_c, init_d);
     for step in 0..64usize {
         let round = step / MD5_WORDS;
@@ -106,10 +110,10 @@ pub fn crypt_md5_transform(c: &mut Cpu, context: u32) -> u32 {
     let updated_c = init_c.wrapping_add(cw);
     let updated_d = init_d.wrapping_add(d);
     // The old epilogue writes the state words in the order A, D, C, B.
-    c.sw(context.wrapping_add(MD5_STATE_A), u64::from(updated_a));
-    c.sw(context.wrapping_add(MD5_STATE_D), u64::from(updated_d));
-    c.sw(context.wrapping_add(MD5_STATE_C), u64::from(updated_c));
-    c.sw(context.wrapping_add(MD5_STATE_B), u64::from(updated_b));
+    context.set_word(c, MD5_STATE_A, updated_a);
+    context.set_word(c, MD5_STATE_D, updated_d);
+    context.set_word(c, MD5_STATE_C, updated_c);
+    context.set_word(c, MD5_STATE_B, updated_b);
     updated_b
 }
 
