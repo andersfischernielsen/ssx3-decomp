@@ -20,15 +20,9 @@ entry	name	unit	blocker
 003e70b8	NetGameUtilStat	lobbyapi	Legacy RPC request record at frame+0x10 and/or reply/status out-word at frame+0x14/0x20 written by legacy DirtyRpc_InitRequest/DirtyRpc_Call and passed on or read back.
 003e71b0	NetGameUtilWithdraw	lobbyapi	Legacy RPC request record at frame+0x10 and/or reply/status out-word at frame+0x14/0x20 written by legacy DirtyRpc_InitRequest/DirtyRpc_Call and passed on or read back.
 003e72a0	NetGameUtilQuery	lobbyapi_2	Legacy RPC request/reply out-records at frame+0x10/0x20 written by legacy DirtyRpc_InitRequest/DirtyRpc_Call and read back or passed on.
-003e7c40	LobbyApi_ProcessPings	lobbyapi_3	Legacy callee-written stack record/buffer: see module header; typed body reads back or passes legacy stack scratch across calls.
-003e8260	LobbyApi_Connect	lobbyapi_3	Legacy callee-written stack record/buffer: see module header; typed body reads back or passes legacy stack scratch across calls.
 003e8368	LobbyApi_SelectList	lobbyapi_3	Legacy callee-written stack record/buffer: see module header; typed body reads back or passes legacy stack scratch across calls.
-003e8b10	LobbyApi_Send	lobbyapi_4	Old frame packet/tag buffer at sp+0 is built across legacy TagField*/Lobby_EncryptString/ProtoPingRequest calls and passed across calls.
-003e8dc0	LobbyApi_Ping	lobbyapi_4	Old frame packet/tag buffer at sp+0 is built across legacy TagField*/Lobby_EncryptString/ProtoPingRequest calls and passed across calls.
-003e95c8	LobbyApi_Update	lobbyapi_6	Old 0x420 frame: ProtoAriesPeek/LobbyApi_PopRequest out-records and TagFieldGetString buffer are read back; the legacy-built tag record is passed to sends.
 003ef090	ds_timezone	lobbyutil_2	Legacy callee writes the RTC timestamp struct / merge-sort item scratch into private guest stack and typed code reads it back or passes it across calls.
 003efba0	Utf8TranslateTo8Bit	lobbyutil_3	Legacy callee writes private guest-stack scratch (UTF-8 decode word / MD5 context / ParseHexRange out-records) that typed code reads back or passes across calls.
-003f17d8	BuddyApi_Process	buddyapi_4	Old 0x1a0 frame: TagFieldGetString/BuddyApi_StripUserName name buffer is read back, ProtoAriesPeek event record is read back and passed to callbacks, and the 0xb8 entry copy is lent to memcmp.
 003f3748	Lobby_DecryptString	lobbyutil_5	Old 0x1b0/0x50/0x70 frame: legacy CipherInit/CipherApply or DirtyRpc_InitRequest/Call writes cipher state/out-records that typed code reads back or passes on.
 003f4118	NetConnShutdown	lobbyutil_6	Old frame DirtyRpc request/reply records or ds_secstotime tm out-record are written by legacy callees and read back/passed across calls.
 003fcfd8	DnasRel_Load	slogin_9	Old 0x60 frame DnasRel record at sp+0 is filled by legacy DnasRel_ElfOpen and passed across calls to DnasRel_FindSymbol/DnasRel_RelocateAll.

@@ -113,16 +113,6 @@ pub(crate) mod callee {
     pub(crate) use crate::game::sound::bankmonitor::callee::SLOGIN_MC_GET_PORT_SLOT;
     pub(crate) use crate::game::sound::bankmonitor::callee::STR_CASE_CMP;
 
-    pub const LOBBY_LIST_VISIBLE_COUNT: Callee = Callee {
-        addr: 0x003e_e558,
-        f: ee::s14::Lobby_ListGetVisibleCount,
-    };
-
-    pub const LOBBY_LIST_GET_AT: Callee = Callee {
-        addr: 0x003e_e560,
-        f: ee::s14::Lobby_ListGetAt,
-    };
-
     pub const BUDDY_IS_TEMP_AT: Callee = Callee {
         addr: 0x0026_2400,
         f: ee::s07::BuddyMan_IsTempAt,
@@ -211,11 +201,6 @@ pub(crate) mod callee {
     pub const TAG_FIELD_FIND: Callee = Callee {
         addr: 0x003e_b6d8,
         f: ee::s14::f_003eb6d8,
-    };
-
-    pub const TAG_FIELD_GET_NUMBER: Callee = Callee {
-        addr: 0x003e_cf30,
-        f: ee::s14::f_003ecf30,
     };
 
     // Front-end back-end interface accessors.

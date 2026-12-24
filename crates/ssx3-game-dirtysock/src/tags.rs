@@ -1043,7 +1043,7 @@ impl TagRecord {
 
     /// `int TagFieldSetAddress(char* record, int len, const char* name, unsigned addr)` (0x3ebfc8).
     /// Write the high octet first, without zero padding.
-    fn set_address(&mut self, c: &mut Cpu, name: u64, address: u64) -> R<u64> {
+    pub(crate) fn set_address(&mut self, c: &mut Cpu, name: u64, address: u64) -> R<u64> {
         let mut field = self.prefix(c, name);
         for (i, octet) in (address as u32).to_be_bytes().into_iter().enumerate() {
             if i != 0 {
@@ -1073,7 +1073,7 @@ struct PendingNumbers(Vec<PendingNumber>);
 
 /// Owned counterpart of `tag_field_set_raw`. Class 1 introduces the
 /// value. A tilde starts a block and always appends, even for a repeated key.
-fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field: &[u8]) -> u64 {
+pub(crate) fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field: &[u8]) -> u64 {
     if field.first().copied().unwrap_or(0) < 0x21 {
         return u64::MAX;
     }

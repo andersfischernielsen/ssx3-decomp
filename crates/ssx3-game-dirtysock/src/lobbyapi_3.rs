@@ -1,6 +1,6 @@
 //! `lobbyapi_3` (dirtysock), native (cluster n21, list `list-n21-dirtysock-lobbyapi-3`):
-//! the server-ping reset, terminate/create/reset/destroy lifecycle, callback setter and list
-//! create/destroy pair.
+//! the server-ping reset, terminate/create/reset/destroy lifecycle, connecting, the replies to
+//! pings, callback setter and list create/destroy pair.
 //!
 //! The `LobbyApi` object stays in guest RAM at its address and layout because other areas and
 //! register-level code still read it; fields and slot arrays are reached through the named
@@ -12,21 +12,8 @@
 //! the old size (`0x40`) below `sp` and lends it to the single terminate-callback call; the frame
 //! is restored when the body completes (left lowered on an unwind, as the old epilogue did).
 //!
-//! Held under Rule 4 (the old register-level bodies stay in `ssx3-game`):
-//! - `LobbyApi_ProcessPings` (0x003e7c40): the legacy `ProtoPingResponse` (0x003e7500) writes its
-//!   response record into the private `0x440`-byte frame; typed code reads back the callback
-//!   pointer at `frame+0x168` (and calls it), the callback argument at `frame+0x16c`, the ping
-//!   word at `frame+0`, the field handles at `frame+4`/`frame+0x138`/`frame+0x148` (the last passed
-//!   to `TagFieldSetString`/`TagFieldSetNumber`), and `frame+0x168` is passed to the callback;
-//!   legacy `TagFieldGetString` writes the 0x20-byte name buffer at `frame+0x110` that is passed
-//!   to `strcasecmp` and `LobbyApi_PopPingRequest`; legacy `TagFieldSetString`/`TagFieldSetNumber`
-//!   build the 0x200-byte tag record at `frame+0x190` across calls.
-//! - `LobbyApi_Connect` (0x003e8260): legacy `TagFieldStrnzcpy` (0x003ebb60) copies the login tag
-//!   into the private `0x100`-byte stack buffer at `frame+0`, which is then passed as `a3` to
-//!   legacy `ProtoAriesSend` (0x003f5910).
-//! - `LobbyApi_SelectList` (0x003e8368): the 7-byte name string at `frame+0` is filled by typed
-//!   code from `.rodata`, extended by legacy `strcat` (0x004162d0), read back with `lb` and
-//!   passed as the `a3` payload to legacy `ProtoAriesSend` at `0x003e84a4`/`0x003e8574`.
+//! `LobbyApi_SelectList` (0x003e8368) is held under Rule 4: `strcat` extends a string in its frame.
+//! The old register-level body stays in `ssx3-game`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the outgoing event scratch above), event delivery timing (the 60 Hz boundary
@@ -36,6 +23,11 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::lobbyapi_2::set_ping_text;
+use crate::tags::{strnzcpy_value, tag_field_find, write_text, TagRecord};
+use crate::tags_2::poll;
+use crate::tags_3::{string_value, tag_field_get_address};
+use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -65,6 +57,18 @@ const LOBBY_HASH_CREATE: u32 = 0x003e_e778;
 const LOBBY_LIST_CREATE: u32 = 0x003e_e1e8;
 const LOBBY_LIST_SET_HASH: u32 = 0x003e_e768;
 const LOBBY_LIST_GET_HASH: u32 = 0x003e_e770;
+const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
+const LOBBY_LIST_VISIBLE_COUNT: u32 = 0x003e_e558;
+const LOBBY_LIST_MARK_DIRTY: u32 = 0x003e_e600;
+const LOBBY_API_FLUSH_REQUESTS: u32 = 0x003e_7ac0;
+const LOBBY_API_ADD_REQUEST: u32 = 0x003e_7718;
+const LOBBY_API_POP_PING_REQUEST: u32 = 0x003e_7918;
+const LOBBY_API_DEBUG_PRINTF: u32 = 0x003e_76a8;
+const PROTO_PING_RESPONSE: u32 = 0x003e_7500;
+const PROTO_ARIES_CONNECT: u32 = 0x003f_5638;
+const PROTO_ARIES_SEND: u32 = 0x003f_5910;
+const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
+const STRCASECMP: u32 = 0x0041_aa88;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -73,12 +77,19 @@ const LOBBY_API_ARIES: u32 = 0x00;
 const LOBBY_API_PING_CHAN: u32 = 0x04;
 const LOBBY_API_EVENTS: u32 = 0x08;
 const LOBBY_API_STATE_TAG: u32 = 0x0c;
+const LOBBY_API_DEADLINE: u32 = 0x10;
+const LOBBY_API_LAST_UPDATE: u32 = 0x14;
 const LOBBY_API_SERVER_PING_A: u32 = 0x18;
 const LOBBY_API_SERVER_PING_B: u32 = 0x1c;
 const LOBBY_API_SERVER_PING_C: u32 = 0x20;
 const LOBBY_API_TAG_BUF: u32 = 0x34;
 const LOBBY_API_TABLES: u32 = 0x310;
 const LOBBY_API_TABLES2: u32 = 0x314;
+const LOBBY_API_PEER_PORT: u32 = 0x3b0;
+const LOBBY_API_PEER_HOST: u32 = 0x3b4;
+const LOBBY_API_DOWN_TEXT: u32 = 0x3b8;
+/// How many answers to `snap` are due.
+const LOBBY_API_SNAPSHOTS: u32 = 0x50c;
 const LOBBY_API_REQUESTS: u32 = 0x53c;
 const LOBBY_API_PING_COUNT: u32 = 0x540;
 const LOBBY_API_DEBUG_ARG: u32 = 0x544;
@@ -102,6 +113,7 @@ const LOBBY_REQ_NEXT: u32 = 0x40;
 const STATE_OFFLINE: u32 = 0x6f66_666c;
 const STATE_TERM: u32 = 0x7465_726d;
 const DISC_EVENT_TAG: u32 = 0x6469_7363;
+const TAG_PING: u32 = 0x7069_6e67;
 const DISC_V0_NO_CALLBACK: u32 = 0x6469_0000;
 
 /// The tag key `0x4a48a8` passed to `TagFieldSetString` ("VERS" + pad).
@@ -117,6 +129,28 @@ const DESTROY_LIST_ENTRY: u32 = 0x003e_8688;
 const DESTROY_LIST_REMOVE_HEAD: u32 = 0x003e_86e8;
 const DESTROY_LIST_END: u32 = 0x003e_8774;
 const DESTROY_LOOP_HEAD: u32 = 0x003e_81f0;
+
+/// A room's ping text and address, and a user's name and ping text.
+const ROOM_PING: u32 = 0x5c;
+const ROOM_ADDRESS: u32 = 0x64;
+const USER_NAME: u32 = 0x08;
+const USER_PING: u32 = 0x28;
+
+/// A ping request's address, name, callback and the callback's argument.
+const REQUEST_ADDRESS: u32 = 0x08;
+const REQUEST_NAME: u32 = 0x18;
+const REQUEST_CALLBACK: u32 = 0x38;
+const REQUEST_ARG: u32 = 0x3c;
+
+pub(crate) const NO_TEXT: u32 = 0x004a_4888; // ""
+const KEY_NAME: u32 = 0x004a_4880;
+const KEY_ADDR: u32 = 0x004a_4890;
+const KEY_PING: u32 = 0x004a_4898;
+const KEY_ORIG: u32 = 0x004a_4878;
+const CONNECTING_FORMAT: u32 = 0x0049_5f30;
+
+/// The size of the buffers for names.
+const NAME_SIZE: i64 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -152,6 +186,201 @@ pub fn lobby_api_reset_server_ping(c: &mut Cpu, api: u32) -> u64 {
     c.sw(api.wrapping_add(LOBBY_API_SERVER_PING_A), 0);
     c.sw(api.wrapping_add(LOBBY_API_SERVER_PING_B), 0xffff_ffff);
     u64::MAX
+}
+
+// --- LobbyApi_ProcessPings. --------------------------------------------------------------------
+
+/// Give the four words of `event` to `callback`, lent at `at` in the caller's frame.
+pub(crate) fn notify(
+    c: &mut Cpu,
+    api: u64,
+    at: u32,
+    event: [u32; 4],
+    callback: u64,
+    arg: u64,
+) -> R<u64> {
+    for (word, at) in event.into_iter().zip((at..).step_by(4)) {
+        c.sw(at, sx(word));
+    }
+    call_wide(c, callback as u32, [api, sx(at), arg])
+}
+
+/// A list that is walked by index: its field in the lobby, the poll at the head of the loop.
+const ROOMS: (u32, u32) = (LOBBY_API_TABLES2, 0x003e_7d88);
+const USERS: (u32, u32) = (LOBBY_API_TABLES2 + LOBBY_SLOT_SIZE, 0x003e_7df8);
+
+/// `void LobbyApi_ProcessPings(LobbyApi* api)` (0x3e7c40): take the replies to pings, tell who
+/// asked, and show the time at the room with that address and the user with that name. Then tell
+/// who asked for a ping that got no reply in time.
+pub fn lobby_api_process_pings(c: &mut Cpu, api: u64) -> R<u64> {
+    const FRAME: u32 = 0x440;
+    const LENT_TEXT: u32 = 0x10;
+    const LENT_NAME: u32 = 0x110;
+    const LENT_REQUEST: u32 = 0x130;
+    const LENT_EVENT: u32 = 0x180;
+    const LENT_RECORD: u32 = 0x190;
+    const LENT_LENGTH: u32 = 0x390;
+    const TEXT_SIZE: u32 = 0x100;
+    const RECORD_SIZE: u32 = 0x200;
+    const REPLY_HEAD: u32 = 0x003e_7c88;
+    const TIMEOUT_HEAD: u32 = 0x003e_7e98;
+    /// The address that takes any request whose time is up.
+    const ANY_LATE: u64 = u64::MAX;
+    const LATE: u32 = u32::MAX;
+    let object = api as u32;
+    // The result of a ping for the one who asked, if the request has a callback.
+    let tell = |c: &mut Cpu, sp: u32, name: Option<&[u8]>, status: u32, time: u64| {
+        let request = sp.wrapping_add(LENT_REQUEST);
+        let callback = c.lw(request.wrapping_add(REQUEST_CALLBACK));
+        if callback == 0 {
+            return Ok(());
+        }
+        let mut record = TagRecord::new(RECORD_SIZE);
+        match name {
+            Some(name) => record.set_bytes(c, KEY_NAME.into(), name)?,
+            None => {
+                let name = sx(request.wrapping_add(REQUEST_NAME));
+                record.set_string(c, KEY_NAME.into(), name)?
+            }
+        };
+        let address = c.lw(request.wrapping_add(REQUEST_ADDRESS));
+        record.set_number(c, KEY_ADDR.into(), address)?;
+        record.set_number(c, KEY_PING.into(), time)?;
+        let text = sp.wrapping_add(LENT_RECORD);
+        record.lend(c, text);
+        let event = [0, TAG_PING, status, text];
+        let arg = c.lw(request.wrapping_add(REQUEST_ARG));
+        notify(c, api, sp.wrapping_add(LENT_EVENT), event, callback, arg)?;
+        Ok(())
+    };
+    let entry = |c: &mut Cpu, (list, head): (u32, u32), index: u32| -> R<Option<u32>> {
+        let list = c.lw(object.wrapping_add(list));
+        let entry = call_wide(c, LOBBY_LIST_GET_AT, [list, sx(index)])? as u32;
+        if entry != 0 {
+            poll(c, head);
+        }
+        Ok((entry != 0).then_some(entry))
+    };
+    request_frame(c, FRAME, |c, sp| {
+        let lent = |offset| sx(sp.wrapping_add(offset));
+        let [text, name_at] = [LENT_TEXT, LENT_NAME].map(|offset| sp.wrapping_add(offset));
+        let mut name = Vec::new();
+        loop {
+            let pinger = c.lw(object.wrapping_add(LOBBY_API_PING_CHAN));
+            // The text ends where the reply does, if not before.
+            (text..=text + TEXT_SIZE).for_each(|at| c.sb(at, 0));
+            c.sw(lent(LENT_LENGTH) as u32, TEXT_SIZE.into());
+            let args = [pinger, sx(text), lent(LENT_LENGTH), sx(sp)];
+            // A reply that took 0 ms counts as none.
+            if call_wide(c, PROTO_PING_RESPONSE, args)? == 0 {
+                break;
+            }
+            poll(c, REPLY_HEAD);
+            let [time, sender] = [sp, sp + 4].map(|at| c.lw(at));
+            let origin = tag_field_find(c, text, KEY_ORIG);
+            let address = tag_field_get_address(c, origin, sender);
+            let field = tag_field_find(c, text, KEY_NAME);
+            name = string_value(c, field, NAME_SIZE, NO_TEXT).text().to_vec();
+            write_text(c, name_at, &name);
+
+            let args = [api, lent(LENT_REQUEST), sx(name_at), address, 0];
+            if call_wide(c, LOBBY_API_POP_PING_REQUEST, args)? != 0 {
+                tell(c, sp, Some(&name), 0, time)?;
+            }
+            let shown = format!("{}ms", time as i32);
+            if c.lw(object.wrapping_add(LOBBY_API_TABLES)) != 0 {
+                let mut index = 0;
+                while let Some(room) = entry(c, ROOMS, index)? {
+                    if c.lw(room.wrapping_add(ROOM_ADDRESS)) == address {
+                        set_ping_text(c, room.wrapping_add(ROOM_PING), shown.as_bytes());
+                        let list = c.lw(object.wrapping_add(ROOMS.0));
+                        let visible = call_wide(c, LOBBY_LIST_VISIBLE_COUNT, [list])?;
+                        if i64::from(index) < visible as i64 {
+                            let list = c.lw(object.wrapping_add(ROOMS.0));
+                            call_wide(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
+                        }
+                    }
+                    index += 1;
+                }
+            }
+            if c.lw(object.wrapping_add(LOBBY_API_TABLES + LOBBY_SLOT_SIZE)) != 0 {
+                let mut index = 0;
+                while let Some(user) = entry(c, USERS, index)? {
+                    let args = [sx(user.wrapping_add(USER_NAME)), sx(name_at)];
+                    if call_wide(c, STRCASECMP, args)? == 0 {
+                        set_ping_text(c, user.wrapping_add(USER_PING), shown.as_bytes());
+                        let list = c.lw(object.wrapping_add(USERS.0));
+                        call_wide(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
+                    }
+                    index += 1;
+                }
+            }
+        }
+
+        let connection = c.lw(object.wrapping_add(LOBBY_API_ARIES));
+        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+        write_text(c, name_at, &name);
+        let args = [api, lent(LENT_REQUEST), sx(name_at), ANY_LATE, now];
+        while call_wide(c, LOBBY_API_POP_PING_REQUEST, args)? != 0 {
+            poll(c, TIMEOUT_HEAD);
+            tell(c, sp, None, LATE, 0)?;
+        }
+        Ok(0)
+    })
+}
+
+// --- LobbyApi_Connect. -------------------------------------------------------------------------
+
+/// `int LobbyApi_Connect(LobbyApi* api, unsigned address, int port, Callback* callback, void* arg)`
+/// (0x3e8260): ask the server at `address` which one to use. The callback hears when the
+/// connection stands. Returns 0, or -1 when there is no memory for the request.
+pub fn lobby_api_connect(
+    c: &mut Cpu,
+    api: u64,
+    [address, port]: [u64; 2],
+    [callback, arg]: [u64; 2],
+) -> R<u64> {
+    const FRAME: u32 = 0x140;
+    const TEXT_SIZE: u32 = 0x100;
+    /// How long the connection may take, in ms.
+    const TIME_LIMIT: u32 = 120_000;
+    let at = |offset: u32| (api as u32).wrapping_add(offset);
+    request_frame(c, FRAME, |c, sp| {
+        c.sw(at(LOBBY_API_PEER_HOST), address);
+        c.sw(at(LOBBY_API_PEER_PORT), port);
+        call_wide(c, LOBBY_API_FLUSH_REQUESTS, [api])?;
+        c.sw(at(LOBBY_API_SNAPSHOTS), 0);
+        call_wide(c, LOBBY_API_RESET_SERVER_PING_CALL, [api])?;
+        let key = sx(u32::from_be_bytes(*b"skey"));
+        if call_wide(c, LOBBY_API_ADD_REQUEST, [api, key, callback, arg])? == 0 {
+            return Ok(u64::MAX);
+        }
+        let connection = c.lw(at(LOBBY_API_ARIES));
+        call_wide(c, PROTO_ARIES_UNCONNECT, [connection])?;
+        let connection = c.lw(at(LOBBY_API_ARIES));
+        let peer = [LOBBY_API_PEER_HOST, LOBBY_API_PEER_PORT].map(|field| c.lw(at(field)));
+        call_wide(c, PROTO_ARIES_CONNECT, [connection, peer[0], peer[1]])?;
+        let peer = [LOBBY_API_PEER_HOST, LOBBY_API_PEER_PORT].map(|field| c.lw(at(field)));
+        let args = [api, sx(CONNECTING_FORMAT), peer[0], peer[1]];
+        call_wide(c, LOBBY_API_DEBUG_PRINTF, args)?;
+        let hello = strnzcpy_value(c, TEXT_SIZE, at(LOBBY_API_TAG_BUF));
+        write_text(c, sp, &hello[..hello.len() - 1]);
+        let connection = c.lw(at(LOBBY_API_ARIES));
+        let kind = sx(u32::from_be_bytes(*b"@dir"));
+        call_wide(c, PROTO_ARIES_SEND, [connection, kind, 0, sx(sp), u64::MAX])?;
+        c.sw(at(LOBBY_API_STATE_TAG), sx(u32::from_be_bytes(*b"rdir")));
+        let connection = c.lw(at(LOBBY_API_ARIES));
+        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+        let connection = c.lw(at(LOBBY_API_ARIES));
+        c.sw(
+            at(LOBBY_API_DEADLINE),
+            sx((now as u32).wrapping_add(TIME_LIMIT)),
+        );
+        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+        c.sw(at(LOBBY_API_LAST_UPDATE), now);
+        c.sb(at(LOBBY_API_DOWN_TEXT), 0);
+        Ok(0)
+    })
 }
 
 // --- LobbyApi_Terminate. -----------------------------------------------------------------------
@@ -449,6 +678,19 @@ fn a_lobby_api_reset_server_ping(c: &mut Cpu) {
     c.pc = c.g[RA][0] as u32;
 }
 
+fn a_lobby_api_process_pings(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = lobby_api_process_pings(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_lobby_api_connect(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let [api, address, port, callback, arg] = [0, 1, 2, 3, 4].map(|n| arg64(c, n));
+    let r = lobby_api_connect(c, api, [address, port], [callback, arg]);
+    done_u64(c, ra, r);
+}
+
 fn a_lobby_api_terminate(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = lobby_api_terminate(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
@@ -504,6 +746,11 @@ fn a_lobby_api_destroy_list(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
+        0x003e_7c40,
+        a_lobby_api_process_pings,
+        "LobbyApi_ProcessPings",
+    ),
+    (
         0x003e_7f58,
         a_lobby_api_reset_server_ping,
         "LobbyApi_ResetServerPing",
@@ -517,6 +764,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_lobby_api_set_callback,
         "LobbyApi_SetCallback",
     ),
+    (0x003e_8260, a_lobby_api_connect, "LobbyApi_Connect"),
     (0x003e_85b0, a_lobby_api_create_list, "LobbyApi_CreateList"),
     (
         0x003e_8688,
@@ -1305,5 +1553,248 @@ mod tests {
             96,
             setup_destroy_list,
         );
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod connection_tests {
+    use super::*;
+    use crate::buddyapi::guest_text;
+    use crate::difftest::Rng;
+    use crate::lobby_fakes::*;
+    use crate::ssx3_ee::s14;
+
+    const API: u32 = LOBBY;
+    const ROOM_ENTRIES: u32 = OBJECT;
+    const USER_ENTRIES: u32 = OBJECT + 0x400;
+    const ENTRY_SIZE: u32 = 0x140;
+    const ENTRIES: u32 = 3;
+    /// What the lobby holds as its lists.
+    const ROOM_LIST: u32 = 0x1111_0000;
+    const USER_LIST: u32 = 0x2222_0000;
+
+    fn entry(c: &mut Cpu) -> u64 {
+        let [list, index] = [A0, A1].map(|r| c.g[r][0] as u32);
+        let entries = match list {
+            ROOM_LIST => ROOM_ENTRIES,
+            USER_LIST => USER_ENTRIES,
+            _ => panic!("list {list:#x}"),
+        };
+        if index < ENTRIES {
+            sx(entries + index * ENTRY_SIZE)
+        } else {
+            0
+        }
+    }
+
+    fn compare_names(c: &mut Cpu) -> u64 {
+        let [a, b] = [A0, A1].map(|r| guest_text(c, c.g[r][0] as u32));
+        u64::from(!a.eq_ignore_ascii_case(&b))
+    }
+
+    const REPLIES: [&[u8]; 6] = [
+        b"NAME=Zoe ADDR=1.2.3.4",
+        b"ORIG=1.2.3.4 NAME=mac",
+        b"ORIG=5.6.7.8 NAME=\"a name that is longer than its room\"",
+        b"",
+        b"NAME=kaori ORIG=$01020304",
+        b"NAME= ORIG=0",
+    ];
+    /// Times for whose text the original has room, but for the last two.
+    const TIMES: [u32; 6] = [7, 0, 99_999, -9999i32 as u32, 100_000, i32::MIN as u32];
+
+    /// Bits of a seed: how many replies, late requests, callbacks and lists there are.
+    fn pings(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32, times: &'static [u32]) {
+        // Without a reply the original's name for late requests is what its stack held.
+        clear_stack(c);
+        let replies = seed % 4;
+        let late = seed / 4 % 3;
+        let mut found = vec![1; replies as usize];
+        found.push(0);
+        s.answers(PING_RESPONSE, &found);
+        s.effect(PING_RESPONSE, move |c, time| {
+            let [text, words] = [A1, A3].map(|r| c.g[r][0] as u32);
+            let n = seed + time;
+            if time < replies {
+                put_text(c, text, &fields(REPLIES[n as usize % REPLIES.len()]));
+                let sender = [0x0102_0304, 0x0506_0708][n as usize / 2 % 2];
+                put(
+                    c,
+                    words,
+                    &[(0, times[n as usize % times.len()]), (4, sender)],
+                );
+            }
+        });
+
+        // Each reply takes a request or not; then come the late ones.
+        let mut requests: Vec<_> = (0..replies)
+            .map(|n| u64::from(seed >> n & 1 == 0))
+            .collect();
+        requests.extend(vec![1; late as usize]);
+        requests.push(0);
+        s.answers(POP_PING, &requests);
+        s.effect(POP_PING, move |c, time| {
+            let request = c.g[A1][0] as u32;
+            let callback = if (seed / 12 + time) % 3 == 2 {
+                0
+            } else {
+                CALLBACK
+            };
+            let words = [
+                (REQUEST_ADDRESS, 0x0a00_0001 + time),
+                (REQUEST_CALLBACK, callback),
+                (REQUEST_ARG, 0x55aa_0000 + time),
+            ];
+            put(c, request, &words);
+            put_text(
+                c,
+                request + REQUEST_NAME,
+                [&b"late one"[..], b""][time as usize % 2],
+            );
+        });
+
+        let names: [&[u8]; 3] = [b"zoe", b"MAC", b"a name that is longer than its "];
+        for (n, name) in (0..).zip(names) {
+            let address = [0x0102_0304, 0x0506_0708, 0x0102_0304][n as usize];
+            put(c, ROOM_ENTRIES + n * ENTRY_SIZE, &[(ROOM_ADDRESS, address)]);
+            put_text(c, USER_ENTRIES + n * ENTRY_SIZE + USER_NAME, name);
+        }
+        let set = |set: bool| if set { r_word() } else { 0 };
+        let lists = [
+            (LOBBY_API_TABLES, set(seed / 16 % 4 != 1)),
+            (LOBBY_API_TABLES2, ROOM_LIST),
+            (LOBBY_API_TABLES + LOBBY_SLOT_SIZE, set(seed / 16 % 4 != 2)),
+            (LOBBY_API_TABLES2 + LOBBY_SLOT_SIZE, USER_LIST),
+        ];
+        put(c, API, &lists);
+        s.reply(LIST_AT, entry);
+        s.always(LIST_VISIBLE, pick(r, &[0, 1, 2, u64::MAX]));
+        s.reply(COMPARE_NAMES, compare_names);
+        args(c, &[pointer(r, API)]);
+    }
+
+    const fn r_word() -> u32 {
+        0x3333_0000
+    }
+
+    fn short_times(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        pings(c, r, s, seed, TIMES.split_at(4).0);
+    }
+
+    const PROCESS_PINGS_ROW: Row = Row {
+        entry: 0x003e_7c40,
+        old: s14::f_003e7c40__generated,
+        table: TYPED,
+        seeds: 96,
+        fixture: short_times,
+        exits: &[
+            (&[PING_RESPONSE, TICK, POP_PING], Some(0)),
+            (
+                &[PING_RESPONSE, TICK, POP_PING, CALLBACK, POP_PING],
+                Some(0),
+            ),
+        ],
+    };
+
+    #[test]
+    fn lobby_api_process_pings_boundary() {
+        check(PROCESS_PINGS_ROW);
+    }
+
+    /// A reply's text ends with it, and without a reply a late request is asked for with an empty
+    /// name, whatever the stack held.
+    #[test]
+    fn lobby_api_process_pings_reads_no_old_stack() {
+        fn unended(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            short_times(c, r, s, seed);
+            dirty_stack(c);
+            s.effect(PING_RESPONSE, |c, time| {
+                if time == 0 {
+                    let at = c.g[A1][0] as u32;
+                    assert!((at..=at + 0x100).all(|at| c.bus.read8(at) == 0));
+                    for (at, byte) in (at..).zip(*b"NAME=zoe") {
+                        c.bus.write8(at, byte);
+                    }
+                }
+            });
+        }
+        let row = Row {
+            fixture: unended,
+            ..PROCESS_PINGS_ROW
+        };
+        for (seed, name) in [(0, b"".to_vec()), (1, b"zoe".to_vec())] {
+            let (outcome, _) = alone(row, seed);
+            let mut pops = outcome.calls.iter().filter(|call| call.target == POP_PING);
+            assert!(pops.all(|call| call.lent[0] == name));
+        }
+    }
+
+    /// A time that is too long for its text ends before the address behind it.
+    #[test]
+    fn lobby_api_process_pings_limits_the_text() {
+        fn long_times(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            pings(c, r, s, seed, TIMES.split_at(4).1);
+            put(
+                c,
+                USER_ENTRIES + ENTRY_SIZE,
+                &[(USER_PING + 8, 0x0a00_0009)],
+            );
+        }
+        let row = Row {
+            fixture: long_times,
+            ..PROCESS_PINGS_ROW
+        };
+        // One reply, from the first room and the second user.
+        let (_, mut c) = alone(row, 1);
+        let ends = [
+            (ROOM_ENTRIES + ROOM_PING, 0x0102_0304),
+            (USER_ENTRIES + ENTRY_SIZE + USER_PING, 0x0a00_0009),
+        ];
+        for (at, address) in ends {
+            assert_eq!(guest_text(&mut c, at), b"-214748");
+            assert_eq!(c.bus.read32(at + 8), address);
+        }
+    }
+
+    fn connect(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        let hello: Vec<u8> = match seed % 4 {
+            0 => fields(b"VERS=ssx3 SKU=PS2"),
+            1 => Vec::new(),
+            2 => letters(0xff),
+            _ => letters(0x140),
+        };
+        put_text(c, API + LOBBY_API_TAG_BUF, &hello);
+        if seed / 4 == 1 {
+            s.always(ADD_REQUEST, 0);
+        }
+        s.answers(TICK, &[pick(r, &[5, 0x7fff_fff0, u64::MAX]), rand64(r)]);
+        let words = [pointer(r, API), rand64(r), rand64(r), rand64(r), rand64(r)];
+        args(c, &words);
+    }
+
+    #[test]
+    fn lobby_api_connect_boundary() {
+        const ASKED: &[u32] = &[
+            FLUSH,
+            RESET_PING,
+            ADD_REQUEST,
+            UNCONNECT,
+            CONNECT,
+            PRINT,
+            SEND,
+            TICK,
+            TICK,
+        ];
+        check(Row {
+            entry: 0x003e_8260,
+            old: s14::f_003e8260__generated,
+            table: TYPED,
+            seeds: 24,
+            fixture: connect,
+            exits: &[
+                (ASKED, Some(0)),
+                (&[FLUSH, RESET_PING, ADD_REQUEST], Some(u64::MAX)),
+            ],
+        });
     }
 }

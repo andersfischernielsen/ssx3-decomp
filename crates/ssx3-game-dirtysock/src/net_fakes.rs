@@ -130,7 +130,7 @@ static SUITE: Suite = Suite {
     ],
     always_answer: false,
     produces: |call| PRODUCERS.contains(&(call[0] as u32)),
-    silent: 0..0,
+    silent: &[],
     lent_below: &[],
     prepare,
 };

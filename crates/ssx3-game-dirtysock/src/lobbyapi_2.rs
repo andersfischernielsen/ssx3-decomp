@@ -103,6 +103,8 @@ const PING_FLAG: u32 = 0x4;
 const PING_TICK: u32 = 0x8;
 const PING_HANDLE: u32 = 0xc;
 const PING_BUFFER: u32 = 0x10;
+/// The size of a reply's header.
+const PING_HEAD: i64 = 0x10;
 
 /// Four-char codes and constants.
 const TAG_PING: u32 = 0x7069_6e67;
@@ -253,12 +255,14 @@ pub fn proto_ping_request(c: &mut Cpu, ping: u32, address: u64, data: u64, size:
 /// `u32 ProtoPingResponse(ping, dst, lenp, out)` (0x3e7500): take a queued ping reply, copy the
 /// 16-byte header to `out` and the payload after it to `dst` (capping `*lenp`), clear the count
 /// and tick, then unless flagged or pending or re-armed under 6 ticks ago issue the `ping/resp`
-/// RPC into the ping's reply buffer and return the header word (0 when nothing was queued).
+/// RPC into the ping's reply buffer and return the header word (0 when nothing was queued, or a
+/// reply shorter than its header).
 pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64) -> R<u64> {
     with_frame(c, 0x50, |c, frame| {
         c.sw(frame.wrapping_add(0x10), 0);
         let count = c.lw(ping.wrapping_add(PING_COUNT)) as i64;
-        if count > 0 {
+        // The original copied the text of a shorter reply with a negative length.
+        if count >= PING_HEAD {
             let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
             let word = load_word_unaligned(c, reply);
             store_word_unaligned(c, frame.wrapping_add(0x10), word);
@@ -290,6 +294,8 @@ pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64
                 let src = sx((src_base as u32).wrapping_add(0x10));
                 call_full(c, MEMCPY, [dst, src, len, 0, 0, 0, 0, 0])?;
             }
+        }
+        if count > 0 {
             c.sw(ping.wrapping_add(PING_COUNT), 0);
             c.sw(ping.wrapping_add(PING_TICK), 0);
         }
@@ -679,6 +685,13 @@ pub(crate) fn set_room_count(c: &mut Cpu, room: u32, count: i32) {
     c.sw(room.wrapping_add(ROOM_COUNT), sx(count as u32));
     let text = count.clamp(-99, 999).to_string();
     write_text(c, room.wrapping_add(ROOM_COUNT_TEXT), text.as_bytes());
+}
+
+/// Write how long a ping took, as the player sees it. The room's or the user's address follows the
+/// 8 bytes of the text; the original ran over it for a time that does not fit.
+pub(crate) fn set_ping_text(c: &mut Cpu, at: u32, text: &[u8]) {
+    const SIZE: usize = 8;
+    write_text(c, at, &text[..text.len().min(SIZE - 1)]);
 }
 
 // --- LobbyApi_SortLists (0x003e7ba0). ----------------------------------------------------------
@@ -1252,8 +1265,8 @@ mod tests {
                         ticks[0] = 0x3333_0000 + seed;
                     }
                     9 => {
-                        // nonempty, negative lenp, signed compare, cap true.
-                        count = 0x8;
+                        // nonempty, negative lenp, signed compare, cap false.
+                        count = 0x18;
                         flag = 1;
                         len_val = 0xffff_ffff;
                         have_len = true;
@@ -1273,10 +1286,10 @@ mod tests {
                         have_len = true;
                     }
                     12 => {
-                        // nonempty small count, signed negative compare, cap true.
-                        count = 3;
+                        // nonempty, one byte behind the header, cap true.
+                        count = 0x11;
                         flag = 1;
-                        len_val = 0xffff_ffff;
+                        len_val = 2;
                         have_len = true;
                     }
                     _ => {
@@ -1782,6 +1795,51 @@ mod request_tests {
     fn proto_ping_request_boundary() {
         let old = (0x003e_7450, s14::f_003e7450__generated as GuestFn);
         check(row(TYPED, old, 24, ping, &[(&[SEND], Some(0))]));
+    }
+
+    /// A reply shorter than its header is ignored: nothing is copied, and the next can come.
+    #[test]
+    fn proto_ping_response_ignores_a_short_reply() {
+        const SIZES: [u32; 8] = [0, 1, 4, 0xf, 0x10, 0x11, 0x18, 0x7f];
+        const ROOM: u32 = 0x40;
+        fn reply(c: &mut Cpu, _: &mut Rng, _: &mut Script, seed: u32) {
+            let words = [
+                (PING_COUNT, SIZES[seed as usize]),
+                // No request follows.
+                (PING_FLAG, 1),
+                (PING_TICK, 9),
+                (PING_BUFFER, OTHER),
+            ];
+            for (offset, word) in words {
+                c.bus.write32(OBJECT + offset, word);
+            }
+            c.bus.write32(OBJECT + 0x100, ROOM);
+            (0..0x80).for_each(|n| c.bus.write8(OTHER + n, n as u8 + 1));
+            (0..0x100).for_each(|n| c.bus.write8(LOBBY + 0x800 + n, 0xee));
+            let out = LOBBY + 0x800 + ROOM + 0x10;
+            args(c, &[OBJECT, LOBBY + 0x800, OBJECT + 0x100, out].map(sx));
+        }
+        let old = (0x003e_7500, s14::f_003e7500__generated as GuestFn);
+        let row = row(TYPED, old, SIZES.len() as u32, reply, &[]);
+        for (seed, size) in (0..).zip(SIZES) {
+            let (outcome, mut c) = alone(row, seed);
+            let whole = size >= 0x10;
+            assert_eq!(outcome.v0, if whole { 0x0403_0201 } else { 0 });
+            // Without a reply the time of the last request stays.
+            let state = [PING_COUNT, PING_TICK].map(|word| c.bus.read32(OBJECT + word));
+            assert_eq!(state, [0, if size == 0 { 9 } else { 0 }]);
+            let copied = if whole { ROOM.min(size - 0x10) } else { 0 };
+            let room = c.bus.read32(OBJECT + 0x100);
+            assert_eq!(room, if whole { copied } else { ROOM });
+            let mut want = [0xee; 0x100];
+            (0..copied).for_each(|n| want[n as usize] = n as u8 + 0x11);
+            if whole {
+                (0..0x10).for_each(|n| want[(ROOM + 0x10) as usize + n] = n as u8 + 1);
+            }
+            let bytes = LOBBY + 0x800..LOBBY + 0x900;
+            let got: Vec<_> = bytes.map(|at| c.bus.read8(at)).collect();
+            assert_eq!(got, want, "{size:#x}");
+        }
     }
 
     /// An answer that never comes is 0, whatever the stack held.
