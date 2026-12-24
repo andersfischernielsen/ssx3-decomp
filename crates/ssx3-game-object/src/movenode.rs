@@ -22,8 +22,8 @@
 //! the second slot (it does not overwrite the box's high quadword).
 //!
 //! `ModObj_Render` (0x0035_6298) is typed over three lent stack buffers (accepted Rule 4 bridge,
-//! `with_frame`): the graphics manager's slot-43 virtual (`[lw(gfx+0x10d8)+0x158]`) writes a
-//! 16-byte view vector through its hidden `a0` out pointer and that same buffer is handed on as
+//! `with_frame`): the graphics manager's slot-43 virtual (`[lw(gfx+0x10d8)+0x158]`) writes the
+//! 0x40-byte view matrix through its hidden `a0` out pointer and that same buffer is handed on as
 //! `a3` of the cull call at slot 93 (`[..+0x2ec]`); the box minimum/maximum quads the body fills
 //! for the cull call; and the matrix `UvScroll_GetMatrix` writes through `a1` (its returned
 //! pointer is passed on to the draw call). All callees are virtual slots of unknown class or
@@ -882,8 +882,8 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
         return Ok(());
     }
 
-    // Scratch: box min/max quads (+0/+0x10) and UV matrix (+0..0x40), view vector (+0x40).
-    with_frame(c, 0x50, |c, base| -> R<()> {
+    // Scratch: box min/max quads (+0/+0x10) and UV matrix (+0..0x40), view matrix (+0x40..0x80).
+    with_frame(c, 0x80, |c, base| -> R<()> {
         let (min, max, view) = (base, base.wrapping_add(0x10), base.wrapping_add(0x40));
         let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
         let (delta, func) = slot(c, vt, SLOT_OWN_BOUNDS);
@@ -1744,7 +1744,14 @@ mod tests {
             T_R_HAS => c.g[V0][0] = c.bus.read64(CFG + CFG_R_HAS),
             T_R_OWNM => c.g[V0][0] = c.bus.read64(CFG + CFG_R_OWNM),
             T_R_MATRIX => c.g[V0][0] = c.bus.read64(CFG + CFG_R_MATRIX),
-            T_R_VIEW | T_R_DRAW => {}
+            T_R_VIEW => {
+                // The whole view matrix: a buffer too short for it runs into the caller's stack.
+                let out = c.g[A0][0] as u32;
+                for i in 0..0x10u32 {
+                    c.bus.write32(out.wrapping_add(4 * i), 0x5e1e_0000 + i);
+                }
+            }
+            T_R_DRAW => {}
             _ => {}
         }
     }
@@ -1793,7 +1800,7 @@ mod tests {
     // Branches (by seed): layer off (0xff always on; layer mode != 6; pass mode != 3; negative
     // pass index); no block, block without implementation, implementation kind 7 or not (0x2000);
     // model flag bit 2 clear; hidden; own bounds (slot 0x160) zero (model box into min/max quads,
-    // slot-43 view vector) or non-zero (slot 0x168 bounds, `+0x10` second argument); camera test
+    // slot-43 view matrix) or non-zero (slot 0x168 bounds, `+0x10` second argument); camera test
     // answer 0 / 1 (culled) / 2 / a noncanonical 64-bit lane (0x20 flag); occluded (box case);
     // own matrix slot (identity plus own pointer) or plain matrix; block with/without UV scroll
     // (0x2) and with/without the extra part (+8, else the model's +0x94).
