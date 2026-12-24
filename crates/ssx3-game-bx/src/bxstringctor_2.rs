@@ -22,6 +22,7 @@
 //! Rust value from there to the 21-entry table lookup.
 
 use crate::abi::{arg, arg64, farg};
+use crate::bxstringctor_3::load_raw_u32;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
@@ -305,11 +306,11 @@ pub fn path_read_a_i_field(c: &mut Cpu, dst: u32, src_full: u64, id_full: u64) -
 /// `void Path_ReadEvent(void* unused, const char* src, int* dst)` (0x26a378): read one path event
 /// from `src` into `dst`: `dst[0]` is the index of the word at `src+0` in the key table (0 when it
 /// is not there), `dst[1]` the int at `src+4`, `dst[2]` and `dst[3]` the floats at `src+8` and
-/// `src+0xc`. The key is read in place (`PathData_ReadInt` into a private word was a plain copy
-/// of it); the three field copies stay `PathData_ReadInt`/`PathData_ReadFloat` calls into `dst`.
+/// `src+0xc`. The key is read in place, byte by byte as `src` may be unaligned
+/// (`PathData_ReadInt` into a private word was a plain copy of it); the three field copies stay `PathData_ReadInt`/`PathData_ReadFloat` calls into `dst`.
 /// Leaves the last callee's `v0`.
 pub fn path_read_event(c: &mut Cpu, src_full: u64, dst_full: u64) -> R<()> {
-    let key = c.lw(src_full as u32);
+    let key = sx(load_raw_u32(c, src_full as u32));
     let dst = dst_full as u32;
     wr32(c, dst, 0);
     if c.lw(PATH_EVENT_KEYS) != key {
@@ -1152,7 +1153,7 @@ mod tests {
             // body reads the key back from there.
             let (dst, src) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
             if (SP.wrapping_sub(0x4000)..SP).contains(&dst) {
-                let w = c.bus.read32(src);
+                let w = load_raw_u32(c, src);
                 c.bus.write32(dst, w);
             }
             let v = c.bus.read64(RET_CELL);
@@ -1958,7 +1959,8 @@ mod tests {
 
     // --- Path_ReadEvent (0x26a378). ------------------------------------------------------------
     // Branches: the key is the table's first entry (index stays 0), another entry (index 1..20,
-    // the scan loop), or absent (index 0 after the whole scan; positive and negative keys); high
+    // the scan loop), or absent (index 0 after the whole scan; positive and negative keys); the
+    // source on a word and 1 or 2 bytes past one; high
     // lanes on the source and destination pointers. The old body's `PathData_ReadInt` into its
     // private stack key word is dropped by the map (the typed side reads the key in place); the
     // three field reads into `dst` are compared.
@@ -1988,7 +1990,8 @@ mod tests {
             &|c, seed| {
                 let mut r = setup_clone(c, seed, 0x0026_a378);
                 c.pc = 0x0026_a378;
-                fill(c, &mut r, SRC, 0x10 / 4);
+                let src = SRC + seed / 25;
+                fill(c, &mut r, SRC, 0x14 / 4);
                 fill(c, &mut r, DST, 0x10 / 4);
                 for i in 0..21u32 {
                     c.bus.write32(0x0044_53d0 + 4 * i, i * 3);
@@ -2000,9 +2003,11 @@ mod tests {
                     23 => 0xffff_ffff,
                     _ => 64,
                 };
-                c.bus.write32(SRC, key);
+                for (i, b) in key.to_le_bytes().into_iter().enumerate() {
+                    c.bus.write8(src + i as u32, b);
+                }
                 c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r) | SRC as u64;
+                c.g[A1][0] = high_bits(&mut r) | src as u64;
                 c.g[A2][0] = high_bits(&mut r) | DST as u64;
                 c.g[A3][0] = full64(&mut r);
             },
