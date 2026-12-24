@@ -892,13 +892,14 @@ pub fn world_trigger_manager_was_played(c: &mut Cpu, mgr: u32, id: u64) -> u32 {
         if !negative {
             loop {
                 // The old walk reads the list from its last entry down; a count past the
-                // 200 words (the game caps it in `MarkPlayed`) reads what followed them.
+                // 200 words (the game caps it in `MarkPlayed`) reads what follows them.
                 let word = if index < 200 {
                     sx(c.read_object::<Wtm, _>(mgr, |m| m.hit_objects[index as usize]))
                 } else {
-                    c.lw(mgr
+                    let at = mgr
                         .wrapping_add((index as u32).wrapping_shl(2))
-                        .wrapping_add(WTM_HIT_OBJECTS))
+                        .wrapping_add(WTM_HIT_OBJECTS);
+                    c.peek_at(&[at], |c| c.lw(at))
                 };
                 let hit = word == id;
                 index = index.wrapping_sub(1);
@@ -2833,7 +2834,12 @@ mod tests {
     // 64-bit id comparisons including a high-word-only id.
     #[test]
     fn world_trigger_manager_was_played_boundary() {
-        run_leaf(old_was_played, new_was_played, 120, &|c, r, seed| {
+        // The manager is live, as in the game.
+        let old = |c: &mut Cpu| {
+            c.release_object(FIX + 0x1000);
+            old_was_played(c);
+        };
+        run_leaf(old, new_was_played, 120, &|c, r, seed| {
             let mgr = FIX + 0x1000;
             fill_random(c, r, mgr, 0x340 / 4);
             let count: u32 = match seed % 8 {
@@ -2894,6 +2900,12 @@ mod tests {
             if seed % 11 == 0 {
                 id = sx(last) as u64;
             }
+            if seed % 16 == 7 {
+                // One more than the list holds: its last entry is the count.
+                put32(c, mgr + WTM_NUM_HIT_OBJECTS, 201);
+                id = 201;
+            }
+            adopt_stale::<WorldTriggerManager>(c, mgr);
             raw_args(c, &[sx(mgr) as u64, id, 0, 0, 0, 0, 0, 0]);
         });
     }

@@ -29,7 +29,7 @@ use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
+use crate::sound_state::{WorldSoundList, WorldTriggerInstance, WorldTriggerManager};
 use crate::worldtriggermanager::trigger_to_patch_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -71,7 +71,9 @@ const OC325_TRIGGER_STRIDE: [u32; 4] = [0x1c, 0x30, 0x30, 0x18];
 
 /// `WorldTriggerManager`: trigger table pointer (`+0x33c`), 8-byte `{type, info}` entries, type
 /// 3 muted; last event (`+0x328`).
+#[cfg(all(test, feature = "ee-reference"))]
 const WTM_TRIGGERS: u32 = 0x33c;
+#[cfg(all(test, feature = "ee-reference"))]
 const WTM_LAST_EVENT: u32 = 0x328;
 const WTM_TYPE_MUTED: u32 = 3;
 
@@ -247,22 +249,22 @@ pub fn world_trigger_manager_play_trigger_sound(
     rider: u32,
     volume: u32,
 ) -> R<u32> {
-    let triggers = rd32(c, manager.wrapping_add(WTM_TRIGGERS));
+    let triggers = c.read_object::<WorldTriggerManager, _>(manager, |m| m.trigger_table);
     let trigger_type = rd32(c, triggers.wrapping_add(id.wrapping_shl(3)));
     if trigger_type == WTM_TYPE_MUTED {
         return Ok(u32::MAX);
     }
 
     if event != 0 {
-        let last_event = rd32(c, manager.wrapping_add(WTM_LAST_EVENT));
+        let last_event = c.read_object::<WorldTriggerManager, _>(manager, |m| m.last_hit_object);
         if event == last_event {
-            wr32(c, manager.wrapping_add(WTM_LAST_EVENT), event);
+            c.object::<WorldTriggerManager>(manager).last_hit_object = event;
         } else {
             let flagged = gcall(c, WTM_ANY_TRIGGER_FLAGGED, [manager, event])?;
             if flagged != 0 {
                 gcall(c, WTM_MARK_PLAYED, [manager, event])?;
             }
-            wr32(c, manager.wrapping_add(WTM_LAST_EVENT), event);
+            c.object::<WorldTriggerManager>(manager).last_hit_object = event;
         }
     }
 

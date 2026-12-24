@@ -25,7 +25,7 @@
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
-use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
+use crate::sound_state::{WorldSoundList, WorldTriggerInstance, WorldTriggerManager};
 use ssx3_ee_rt::Cpu;
 
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -65,6 +65,7 @@ const TRIGGER_NAME: u32 = 0x40;
 /// for (`+0x110`) and its refresh flag (`+0x11c`, 0 = always).
 #[cfg(all(test, feature = "ee-reference"))]
 const NEAR_COUNT: u32 = 0x0;
+#[cfg(all(test, feature = "ee-reference"))]
 const NEAR_POS: u32 = 0x110;
 #[cfg(all(test, feature = "ee-reference"))]
 const NEAR_REFRESH: u32 = 0x11c;
@@ -541,63 +542,83 @@ pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32;
     with_stack(c, 0x40, |c, base| -> R<()> {
         let flag = FpuF32(c.read_object::<WorldSoundList, _>(list, |l| l.pos[3]));
         if !flag.eq_s(FpuF32::ZERO) {
-            c.sync_object(list);
-            for (i, w) in pos.iter().enumerate() {
-                wr32(c, base.wrapping_add(0x10 + 4 * i as u32), *w);
-            }
-            c.lqc2(3, base + 0x10);
-            c.lqc2(4, list.wrapping_add(NEAR_POS));
-            c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-            c.sqc2(5, base + 0x10);
-            c.lq(V0, base + 0x10);
-            c.sq(V0, base);
-            c.lqc2(3, base);
-            vlen_vf3(c, V1);
-            c.mtc1(V1, 0);
-            let ten = FpuF32(TEN_F32);
-            if !ten.lt(FpuF32(c.f[0])) {
+            // The vector math works on a stack copy whose address can fall on the list's
+            // own remembered position; that field is lent to it for the block.
+            let moved = c.peek_at(&[list.wrapping_add(0x110)], |c| {
+                refresh_moved(c, list, pos, base)
+            })?;
+            if !moved {
                 return Ok(());
             }
         }
-        c.object::<WorldSoundList>(list).count = 0;
-        // The tree query appends into the list block itself: write the view back and drop the
-        // object before it runs, then load what it appended.
-        c.release_object(list);
-        let module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [])?;
-        let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
-        let ctx = base + 0x20;
-        wr32(c, ctx, list);
-        let pos_copy = base + 0x30;
-        for (i, w) in pos.iter().enumerate() {
-            wr32(c, pos_copy.wrapping_add(4 * i as u32), *w);
-        }
-        wr32(c, ctx + 4, pos_copy);
-        let ctx_pos = ctx + 4;
-        let root_sub = rd32(c, tree.wrapping_add(CELL_SUBTREE));
-        for k in 0..8u32 {
-            let cell = tree.wrapping_add(CELL_SIZE.wrapping_mul(k));
-            let sub = if k == 0 {
-                root_sub
-            } else {
-                rd32(c, cell.wrapping_add(CELL_SUBTREE))
-            };
-            if sub == 0 {
-                continue;
-            }
-            let node = if k == 0 {
-                sub
-            } else {
-                rd32(c, cell.wrapping_add(CELL_SUBTREE))
-            };
-            gcall(
-                c,
-                WORLD_SOUND_QUERY_TREE_NODE,
-                [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
-            )?;
-        }
-        c.object::<WorldSoundList>(list).pos = pos;
-        Ok(())
+        refresh_query(c, list, pos, base)
     })
+}
+
+/// Whether the listener moved more than 10 units since the last build (the stack-copy
+/// vector math of the old body).
+fn refresh_moved(c: &mut Cpu, list: u32, pos: [u32; 4], base: u32) -> R<bool> {
+    c.sync_object(list);
+    for (i, w) in pos.iter().enumerate() {
+        wr32(c, base.wrapping_add(0x10 + 4 * i as u32), *w);
+    }
+    c.lqc2(3, base + 0x10);
+    let near = c.read_object::<WorldSoundList, _>(list, |l| l.pos);
+    for (i, w) in near.iter().enumerate() {
+        wr32(c, base.wrapping_add(0x20 + 4 * i as u32), *w);
+    }
+    c.lqc2(4, base + 0x20);
+    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+    c.sqc2(5, base + 0x10);
+    c.lq(V0, base + 0x10);
+    c.sq(V0, base);
+    c.lqc2(3, base);
+    vlen_vf3(c, V1);
+    c.mtc1(V1, 0);
+    let ten = FpuF32(TEN_F32);
+    Ok(ten.lt(FpuF32(c.f[0])))
+}
+
+/// Clear the list and query each root cell of the sound emitter tree into it.
+fn refresh_query(c: &mut Cpu, list: u32, pos: [u32; 4], base: u32) -> R<()> {
+    c.object::<WorldSoundList>(list).count = 0;
+    // The tree query appends into the list block itself: write the view back and drop the
+    // object before it runs, then load what it appended.
+    c.release_object(list);
+    let module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [])?;
+    let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
+    let ctx = base + 0x20;
+    wr32(c, ctx, list);
+    let pos_copy = base + 0x30;
+    for (i, w) in pos.iter().enumerate() {
+        wr32(c, pos_copy.wrapping_add(4 * i as u32), *w);
+    }
+    wr32(c, ctx + 4, pos_copy);
+    let ctx_pos = ctx + 4;
+    let root_sub = rd32(c, tree.wrapping_add(CELL_SUBTREE));
+    for k in 0..8u32 {
+        let cell = tree.wrapping_add(CELL_SIZE.wrapping_mul(k));
+        let sub = if k == 0 {
+            root_sub
+        } else {
+            rd32(c, cell.wrapping_add(CELL_SUBTREE))
+        };
+        if sub == 0 {
+            continue;
+        }
+        let node = if k == 0 {
+            sub
+        } else {
+            rd32(c, cell.wrapping_add(CELL_SUBTREE))
+        };
+        gcall(
+            c,
+            WORLD_SOUND_QUERY_TREE_NODE,
+            [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
+        )?;
+    }
+    c.object::<WorldSoundList>(list).pos = pos;
+    Ok(())
 }
 
 // --- WorldTriggerManager_Update (0x002b5d78). ---------------------------------------------------
@@ -615,7 +636,9 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
     }
     for i in 0..TRIGGER_COUNT {
         let off = TRIGGER_SIZE.wrapping_mul(i);
-        let list = rd32(c, self_);
+        // The old body reloads the instance list on every pass; a callee in the loop
+        // can repoint it.
+        let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
         let inst = list.wrapping_add(off);
         if c.read_object::<WorldTriggerInstance, _>(inst, |x| x.in_use) != 1 {
             continue;
@@ -626,19 +649,16 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
             // `strcmp` of the swap name against the empty name, in Rust.
             if crate::sound_state::world_trigger_name_cmp(c, inst, EMPTY_TRIGGER_NAME) != 0 {
                 let app = gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [])?;
-                let list = rd32(c, self_);
+                let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
                 let name = list.wrapping_add(off).wrapping_add(TRIGGER_NAME);
-                // The callee reads the name through the address: write the view out first.
-                c.sync_object(inst);
                 gcall(c, SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE, [app, name])?;
             }
-            let list = rd32(c, self_);
+            let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
             let inst = list.wrapping_add(off);
             c.object::<WorldTriggerInstance>(inst).in_use = 0;
-            let list = rd32(c, self_);
             gcall(c, WORLD_TRIGGER_INSTANCE_STOP, [list.wrapping_add(off)])?;
         }
-        let list = rd32(c, self_);
+        let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
         let inst = list.wrapping_add(off);
         c.object::<WorldTriggerInstance>(inst).touch = 0;
     }

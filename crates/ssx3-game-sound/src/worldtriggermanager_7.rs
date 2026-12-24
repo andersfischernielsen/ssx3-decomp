@@ -26,6 +26,8 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::worldtriggermanager_6::region_bounds_value;
 use ssx3_ee_rt::Cpu;
+
+type Wtm = crate::sound_state::WorldTriggerManager;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -63,9 +65,6 @@ const SPATIAL_HASH_LEVEL: u32 = 2;
 const SPATIAL_HASH_BASE: u32 = 0x50;
 const SPATIAL_HASH_WORD_OFFSET: u32 = 0x28;
 const SPATIAL_HASH_LEAF_OFFSET: u32 = 0x14;
-
-/// `WorldTriggerManager`: the trigger-monitor-enabled word at `+0x334`.
-const WTM_ENABLED: u32 = 0x334;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -504,7 +503,7 @@ pub fn cworldsound_static_init(c: &mut Cpu, a0: u64, a1: u64) {
 /// them, `a0` replaced by the instance result).
 pub fn world_trigger_manager_set_enabled(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<()> {
     if a1 == 0 || a2 == 0 {
-        wr32(c, (a0 as u32).wrapping_add(WTM_ENABLED), a1 as u32);
+        c.object::<Wtm>(a0 as u32).monitor_triggers = a1 as u32;
         return Ok(());
     }
     let instance = call_words(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, [a0, a1, a2, a3], None)?;
