@@ -16,21 +16,11 @@
 //! `cBXString_assign_char` keep the old `0x30` frame for the one-character buffer lent to their
 //! single call.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back or passed on to another callee across calls; the old register-level bodies stay in
-//! `ssx3-game`):
-//!
-//! - `cBXString_ConcatInPlace` (0x00318830): its `0x60` frame holds a `cBXString` temporary at
-//!   `frame+0`, written by legacy `cBXString_ctor_copy` (0x00317fe8) and then passed on to legacy
-//!   `cBXString_dtor` (0x00318260) after `cBXString_Release`/`cBXString_ConcatCopy`. Frontier: the
-//!   4-byte text pointer at `frame+0`.
-//! - `cBXString_FreeExtra` (0x00318b40): its `0x40` frame holds a `cBXString` temporary at
-//!   `frame+0`, written by legacy `cBXString_ctor_copy`, read back (its text pointer and the
-//!   `-8` length header) by typed code, and passed to legacy `cBXString_dtor`. Frontier: the
-//!   temporary at `frame+0` and the length read through its text pointer.
-//! - `cBXString_Mid` (0x00318f90): its `0x30` frame holds a `cBXString` temporary at `frame+0`,
-//!   written by legacy `cBXString_AllocCopy` (0x003181e8) and passed to legacy
-//!   `cBXString_ctor_copy` and `cBXString_dtor`. Frontier: the 4-byte text pointer at `frame+0`.
+//! `cBXString_ConcatInPlace` (0x00318830), `cBXString_FreeExtra` (0x00318b40) and
+//! `cBXString_Mid` (0x00318f90) (n47) keep their `cBXString` temporary as a Rust text value
+//! (`bx_string_ctor_copy_value`, `bx_string_alloc_copy_value`, `bx_string_dtor_value` in
+//! `bxstring.rs`); the objects they rebuild (`self`) stay guest objects reached through
+//! `Release`/`AllocBuffer`/`ConcatCopy` calls by address.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the typed-owned Format/FormatV buffers above), incidental void `v0` leftovers (MakeLower,
@@ -39,6 +29,10 @@
 //! fixtures never make an event due). Kernel services: none.
 
 use crate::abi::arg64;
+use crate::bxstring::{
+    bx_string_alloc_copy_value, bx_string_ctor_copy_value, bx_string_dtor_value,
+    bx_string_temp_into,
+};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -50,6 +44,8 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const BXSTRING_ALLOC_BUFFER: u32 = 0x0031_8040;
+const BXSTRING_RELEASE: u32 = 0x0031_80b8;
+const BXSTRING_CONCAT_COPY: u32 = 0x0031_8540;
 const BXSTRING_COPY_BEFORE_WRITE: u32 = 0x0031_8120;
 const BXSTRING_ASSIGN_COPY: u32 = 0x0031_83d8;
 const BXSTRING_CONCAT_IN_PLACE: u32 = 0x0031_8830;
@@ -58,6 +54,7 @@ const BXSTRING_RELEASE_BUFFER: u32 = 0x0031_8a88;
 const BXSTRING_MID: u32 = 0x0031_8f90;
 const BXSTRING_LEFT: u32 = 0x0031_90a8;
 const BXSTRING_FORMAT_V: u32 = 0x0031_91c0;
+const MEMCPY: u32 = 0x0041_605c;
 const MEMSET: u32 = 0x0041_6210;
 const MEMMOVE: u32 = 0x0041_610c;
 const STRLEN: u32 = 0x0041_6810;
@@ -79,6 +76,7 @@ const CTYPE_TABLE: u32 = 0x0049_9c81;
 /// Buffer header words behind the text pointer.
 const REFCOUNT_BACK: u32 = 0xffff_fff4;
 const LENGTH_BACK: u32 = 0xffff_fff8;
+const CAPACITY_BACK: u32 = 0xffff_fffc;
 
 const APPEND_CHAR_FRAME: u32 = 0x30;
 const ASSIGN_CHAR_FRAME: u32 = 0x30;
@@ -132,7 +130,56 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
-// --- cBXString_ConcatInPlace (0x318830): held under Rule 4 (frame+0 temporary). ---------------
+// --- cBXString_ConcatInPlace (0x318830). -------------------------------------------------------
+
+/// `void cBXString_ConcatInPlace(cBXString* self, int len, const char* str)` (0x318830): append
+/// `len` characters of `str`. A private buffer with room takes them in place (`memcpy` past the
+/// length, new length, terminator). A shared buffer, or one without room, is rebuilt: `self`
+/// is released and `ConcatCopy(self, oldLength, oldText, len, str)` allocates the sum, with the
+/// old text kept alive by a value-held copy until it is dropped.
+pub fn bx_string_concat_in_place(
+    c: &mut Cpu,
+    this_full: u64,
+    len_full: u64,
+    str_full: u64,
+) -> R<()> {
+    let this = this_full as u32;
+    let text = lw(c, this) as u32;
+    let rc = lw(c, text.wrapping_add(REFCOUNT_BACK));
+    let mut slow = (rc as i64) >= 2;
+    if !slow {
+        let length = lw(c, text.wrapping_add(LENGTH_BACK));
+        let cap = lw(c, text.wrapping_add(CAPACITY_BACK));
+        let need = sx((length as u32).wrapping_add(len_full as u32));
+        slow = (cap as i64) < (need as i64);
+    }
+    if slow {
+        let old = bx_string_ctor_copy_value(c, text)?;
+        let old_text = lw(c, this);
+        call_full(c, BXSTRING_RELEASE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        let old_len = lw(c, (old_text as u32).wrapping_add(LENGTH_BACK));
+        call_full(
+            c,
+            BXSTRING_CONCAT_COPY,
+            [this_full, old_len, old_text, len_full, str_full, 0, 0, 0],
+        )?;
+        bx_string_dtor_value(c, old)?;
+    } else {
+        let length = lw(c, text.wrapping_add(LENGTH_BACK));
+        let dst = sx(text.wrapping_add(length as u32));
+        call_full(c, MEMCPY, [dst, str_full, len_full, 0, 0, 0, 0, 0])?;
+        let t1 = lw(c, this) as u32;
+        let len_now = lw(c, t1.wrapping_add(LENGTH_BACK));
+        c.sw(
+            t1.wrapping_add(LENGTH_BACK),
+            sx((len_now as u32).wrapping_add(len_full as u32)),
+        );
+        let t2 = lw(c, this) as u32;
+        let len_new = lw(c, t2.wrapping_add(LENGTH_BACK));
+        c.sb(t2.wrapping_add(len_new as u32), 0);
+    }
+    Ok(())
+}
 
 // --- cBXString_AppendChar (0x318968). ---------------------------------------------------------
 
@@ -170,7 +217,31 @@ pub fn bx_string_get_buffer_set_length(c: &mut Cpu, this_full: u64, len_full: u6
     Ok(lw(c, this_full as u32))
 }
 
-// --- cBXString_FreeExtra (0x318b40): held under Rule 4 (frame+0 temporary). -------------------
+// --- cBXString_FreeExtra (0x318b40). -----------------------------------------------------------
+
+/// `void cBXString_FreeExtra(cBXString* self)` (0x318b40): when the buffer has spare capacity
+/// (length differs from capacity), rebuild it at exactly its length: release `self`, allocate
+/// `length` characters and copy the old text (held as a value) over, then drop that copy.
+pub fn bx_string_free_extra(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let text = lw(c, this) as u32;
+    let cap = lw(c, text.wrapping_add(CAPACITY_BACK));
+    let len = lw(c, text.wrapping_add(LENGTH_BACK));
+    if len == cap {
+        return Ok(());
+    }
+    let old = bx_string_ctor_copy_value(c, text)?;
+    let old_len = lw(c, old.wrapping_add(LENGTH_BACK));
+    call_full(c, BXSTRING_RELEASE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        BXSTRING_ALLOC_BUFFER,
+        [this_full, old_len, 0, 0, 0, 0, 0, 0],
+    )?;
+    let dst = lw(c, this);
+    call_full(c, MEMCPY, [dst, sx(old), old_len, 0, 0, 0, 0, 0])?;
+    bx_string_dtor_value(c, old)
+}
 
 // --- cBXString_LockBuffer (0x318bc0). ---------------------------------------------------------
 
@@ -381,7 +452,46 @@ pub fn bx_string_mid_from(c: &mut Cpu, this_full: u64, other_full: u64, start_fu
     Ok(this_full)
 }
 
-// --- cBXString_Mid (0x318f90): held under Rule 4 (frame+0 temporary). -------------------------
+// --- cBXString_Mid (0x318f90). -----------------------------------------------------------------
+
+/// `cBXString* cBXString_Mid(cBXString* self, const cBXString* other, int start, int count)`
+/// (0x318f90): construct `self` as `count` characters of `other` from `start` (negative values
+/// are 0; the end is clamped to the length; a start past the end gives an empty string). The
+/// whole 64-bit lanes are compared signed, the end `start + count` wraps at 32 bits. Returns the
+/// whole incoming `self`.
+pub fn bx_string_mid(
+    c: &mut Cpu,
+    this_full: u64,
+    other_full: u64,
+    start_full: u64,
+    count_full: u64,
+) -> R<u64> {
+    let take0 = if (count_full as i64) > -1 {
+        count_full
+    } else {
+        0
+    };
+    let start = if (start_full as i64) > -1 {
+        start_full
+    } else {
+        0
+    };
+    let text = lw(c, other_full as u32) as u32;
+    let len = lw(c, text.wrapping_sub(8));
+    let end = sx((start as u32).wrapping_add(take0 as u32));
+    let mut take = take0;
+    if (len as i64) < (end as i64) {
+        take = sx((len as u32).wrapping_sub(start as u32));
+    }
+    let count = if (len as i64) < (start as i64) {
+        0
+    } else {
+        take
+    };
+    let tmp = bx_string_alloc_copy_value(c, text, count, start, 0)?;
+    bx_string_temp_into(c, this_full, tmp)?;
+    Ok(this_full)
+}
 
 // --- cBXString_SpanIncluding (0x319120). ------------------------------------------------------
 
@@ -573,6 +683,164 @@ fn format_v_table2_class(index: u32) -> FormatVItem {
     }
 }
 
+/// The size scan of `cBXString_FormatV`: the buffer length (`max_len`, NUL included) that
+/// `fmt` with the argument list `ap` can need. `frame` is the two-word `strtol` end-pointer
+/// scratch of the old frame (`frame+0`, `frame+4`).
+fn format_v_scan(c: &mut Cpu, frame: u32, fmt_full: u64, ap_full: u64) -> R<u32> {
+    let mut p = fmt_full as u32;
+    let mut max_len: u32 = 1;
+    let mut ap_cursor = ap_full as u32;
+    if c.lb(p) != 0 {
+        loop {
+            let ch0 = c.lb(p);
+            if ch0 != 0x25 {
+                max_len = max_len.wrapping_add(1);
+            } else {
+                p = p.wrapping_add(1);
+                let next = c.lb(p);
+                if next == 0x25 {
+                    max_len = max_len.wrapping_add(1);
+                } else {
+                    let mut width: i64 = 0;
+                    let mut precision: i64 = 0;
+                    let mut width_from_arg = false;
+                    if next != 0 {
+                        let mut ch = next as i64;
+                        loop {
+                            if ch == 0x23 {
+                                max_len = max_len.wrapping_add(2);
+                                p = p.wrapping_add(1);
+                            } else if ch == 0x2a {
+                                ap_cursor = ap_cursor.wrapping_add(8);
+                                width_from_arg = true;
+                                width = lw(c, ap_cursor.wrapping_sub(8)) as i64;
+                                p = p.wrapping_add(1);
+                            } else if ch == 0x2d || ch == 0x2b || ch == 0x30 || ch == 0x20 {
+                                p = p.wrapping_add(1);
+                            } else {
+                                break;
+                            }
+                            let back = c.lb(p);
+                            if back == 0 {
+                                break;
+                            }
+                            ch = back as i64;
+                            if event_due(c) {
+                                deliver_event_here(c, FORMAT_V_FLAG_HEAD);
+                            }
+                        }
+                    }
+                    if !width_from_arg {
+                        c.sw(frame, 0);
+                        let a0 = sx(p);
+                        let a1 = sx(frame);
+                        let v = call_full(c, STRTOL, [a0, a1, 10, 0, 0, 0, 0, 0])?;
+                        p = lw(c, frame) as u32;
+                        width = ((v as u32) as i32) as i64;
+                    }
+                    let after_width = c.lb(p);
+                    if after_width as i64 == 0x2e {
+                        p = p.wrapping_add(1);
+                        let star = c.lb(p);
+                        if star as i64 == 0x2a {
+                            ap_cursor = ap_cursor.wrapping_add(8);
+                            p = p.wrapping_add(1);
+                            precision = lw(c, ap_cursor.wrapping_sub(8)) as i64;
+                        } else {
+                            c.sw(frame.wrapping_add(4), 0);
+                            let a0 = sx(p);
+                            let a1 = sx(frame | 4);
+                            let v = call_full(c, STRTOL, [a0, a1, 10, 0, 0, 0, 0, 0])?;
+                            p = lw(c, frame.wrapping_add(4)) as u32;
+                            precision = ((v as u32) as i32) as i64;
+                        }
+                    }
+                    let spec = c.lbu(p) as u8;
+                    let rel = (spec.wrapping_sub(0x46) as i8) as i64;
+                    if (rel as u64) < 0x27 && format_v_table1_skip(rel as u32) {
+                        p = p.wrapping_add(1);
+                    }
+                    let ch = c.lb(p) as i64;
+                    let mut item_len: u64 = 0;
+                    if ch == 0x53 || ch == 0x73 {
+                        ap_cursor = ap_cursor.wrapping_add(8);
+                        let arg = lw(c, ap_cursor.wrapping_sub(8));
+                        let v = call_full(c, STRLEN, [arg, 0, 0, 0, 0, 0, 0, 0])?;
+                        item_len = if (v as i64) > 0 { v } else { 1 };
+                    } else if ch == 0x43 || ch == 0x63 {
+                        item_len = 2;
+                        ap_cursor = ap_cursor.wrapping_add(8);
+                    }
+                    if item_len != 0 {
+                        if !(width < item_len as i64) {
+                            item_len = width as u64;
+                        }
+                        if precision != 0 && !((item_len as i64) < precision) {
+                            item_len = precision as u64;
+                        }
+                    } else {
+                        let spec2 = c.lbu(p) as u8;
+                        let rel2 = (spec2.wrapping_sub(0x47) as i8) as i64;
+                        if (rel2 as u64) < 0x32 {
+                            match format_v_table2_class(rel2 as u32) {
+                                FormatVItem::Float => {
+                                    let sum = sx((width as u32).wrapping_add(precision as u32));
+                                    let base: i64 = 0x80;
+                                    let keep = (sum as i64) < base;
+                                    ap_cursor = ap_cursor.wrapping_add(8);
+                                    item_len = if keep { base as u64 } else { sum };
+                                }
+                                FormatVItem::Int => {
+                                    let sum = sx((width as u32).wrapping_add(precision as u32));
+                                    let base: i64 = 0x20;
+                                    let keep = (sum as i64) < base;
+                                    ap_cursor = ap_cursor.wrapping_add(8);
+                                    item_len = if keep { base as u64 } else { sum };
+                                }
+                                FormatVItem::Count => {
+                                    ap_cursor = ap_cursor.wrapping_add(8);
+                                }
+                                FormatVItem::None => {}
+                            }
+                        }
+                    }
+                    max_len = max_len.wrapping_add(item_len as u32);
+                }
+            }
+            p = p.wrapping_add(1);
+            if c.lb(p) == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, FORMAT_V_SCAN_HEAD);
+            }
+        }
+    }
+    Ok(max_len)
+}
+
+/// `cBXString_FormatV` as a value: the text `vsprintf(fmt, ap)` produces (without its NUL) as an
+/// owned byte string. The size scan is the old one; the text is formatted into a buffer lent
+/// from the stack for that single `vsprintf` call, so no `cBXString` is read or written.
+pub fn bx_string_format_v_value(c: &mut Cpu, fmt_full: u64, ap_full: u64) -> R<Vec<u8>> {
+    let max_len = with_stack(c, FORMAT_V_FRAME, |c, frame| {
+        format_v_scan(c, frame, fmt_full, ap_full)
+    })?;
+    let bytes = (max_len.wrapping_add(15)) & !15;
+    with_stack(c, bytes.max(16), |c, buf| -> R<Vec<u8>> {
+        call_full(c, VSPRINTF, [sx(buf), fmt_full, ap_full, 0, 0, 0, 0, 0])?;
+        let mut text = Vec::new();
+        for i in 0..bytes {
+            let b = c.lbu(buf.wrapping_add(i)) as u8;
+            if b == 0 {
+                break;
+            }
+            text.push(b);
+        }
+        Ok(text)
+    })
+}
+
 /// `void cBXString_FormatV(cBXString* self, const char* fmt, va_list ap)` (0x3191c0): scan `fmt`
 /// estimating the formatted size (flags, `*` and digit widths/precisions through `strtol`,
 /// length-modifier table, `c/C/s/S` chain with `strlen`, and the float/int/count table), then
@@ -580,135 +848,7 @@ fn format_v_table2_class(index: u32) -> FormatVItem {
 /// Returns `ReleaseBuffer`'s live `v0`.
 pub fn bx_string_format_v(c: &mut Cpu, this_full: u64, fmt_full: u64, ap_full: u64) -> R<u64> {
     with_stack(c, FORMAT_V_FRAME, |c, frame| -> R<u64> {
-        let mut p = fmt_full as u32;
-        let mut max_len: u32 = 1;
-        let mut ap_cursor = ap_full as u32;
-        if c.lb(p) != 0 {
-            loop {
-                let ch0 = c.lb(p);
-                if ch0 != 0x25 {
-                    max_len = max_len.wrapping_add(1);
-                } else {
-                    p = p.wrapping_add(1);
-                    let next = c.lb(p);
-                    if next == 0x25 {
-                        max_len = max_len.wrapping_add(1);
-                    } else {
-                        let mut width: i64 = 0;
-                        let mut precision: i64 = 0;
-                        let mut width_from_arg = false;
-                        if next != 0 {
-                            let mut ch = next as i64;
-                            loop {
-                                if ch == 0x23 {
-                                    max_len = max_len.wrapping_add(2);
-                                    p = p.wrapping_add(1);
-                                } else if ch == 0x2a {
-                                    ap_cursor = ap_cursor.wrapping_add(8);
-                                    width_from_arg = true;
-                                    width = lw(c, ap_cursor.wrapping_sub(8)) as i64;
-                                    p = p.wrapping_add(1);
-                                } else if ch == 0x2d || ch == 0x2b || ch == 0x30 || ch == 0x20 {
-                                    p = p.wrapping_add(1);
-                                } else {
-                                    break;
-                                }
-                                let back = c.lb(p);
-                                if back == 0 {
-                                    break;
-                                }
-                                ch = back as i64;
-                                if event_due(c) {
-                                    deliver_event_here(c, FORMAT_V_FLAG_HEAD);
-                                }
-                            }
-                        }
-                        if !width_from_arg {
-                            c.sw(frame, 0);
-                            let a0 = sx(p);
-                            let a1 = sx(frame);
-                            let v = call_full(c, STRTOL, [a0, a1, 10, 0, 0, 0, 0, 0])?;
-                            p = lw(c, frame) as u32;
-                            width = ((v as u32) as i32) as i64;
-                        }
-                        let after_width = c.lb(p);
-                        if after_width as i64 == 0x2e {
-                            p = p.wrapping_add(1);
-                            let star = c.lb(p);
-                            if star as i64 == 0x2a {
-                                ap_cursor = ap_cursor.wrapping_add(8);
-                                p = p.wrapping_add(1);
-                                precision = lw(c, ap_cursor.wrapping_sub(8)) as i64;
-                            } else {
-                                c.sw(frame.wrapping_add(4), 0);
-                                let a0 = sx(p);
-                                let a1 = sx(frame | 4);
-                                let v = call_full(c, STRTOL, [a0, a1, 10, 0, 0, 0, 0, 0])?;
-                                p = lw(c, frame.wrapping_add(4)) as u32;
-                                precision = ((v as u32) as i32) as i64;
-                            }
-                        }
-                        let spec = c.lbu(p) as u8;
-                        let rel = (spec.wrapping_sub(0x46) as i8) as i64;
-                        if (rel as u64) < 0x27 && format_v_table1_skip(rel as u32) {
-                            p = p.wrapping_add(1);
-                        }
-                        let ch = c.lb(p) as i64;
-                        let mut item_len: u64 = 0;
-                        if ch == 0x53 || ch == 0x73 {
-                            ap_cursor = ap_cursor.wrapping_add(8);
-                            let arg = lw(c, ap_cursor.wrapping_sub(8));
-                            let v = call_full(c, STRLEN, [arg, 0, 0, 0, 0, 0, 0, 0])?;
-                            item_len = if (v as i64) > 0 { v } else { 1 };
-                        } else if ch == 0x43 || ch == 0x63 {
-                            item_len = 2;
-                            ap_cursor = ap_cursor.wrapping_add(8);
-                        }
-                        if item_len != 0 {
-                            if !(width < item_len as i64) {
-                                item_len = width as u64;
-                            }
-                            if precision != 0 && !((item_len as i64) < precision) {
-                                item_len = precision as u64;
-                            }
-                        } else {
-                            let spec2 = c.lbu(p) as u8;
-                            let rel2 = (spec2.wrapping_sub(0x47) as i8) as i64;
-                            if (rel2 as u64) < 0x32 {
-                                match format_v_table2_class(rel2 as u32) {
-                                    FormatVItem::Float => {
-                                        let sum = sx((width as u32).wrapping_add(precision as u32));
-                                        let base: i64 = 0x80;
-                                        let keep = (sum as i64) < base;
-                                        ap_cursor = ap_cursor.wrapping_add(8);
-                                        item_len = if keep { base as u64 } else { sum };
-                                    }
-                                    FormatVItem::Int => {
-                                        let sum = sx((width as u32).wrapping_add(precision as u32));
-                                        let base: i64 = 0x20;
-                                        let keep = (sum as i64) < base;
-                                        ap_cursor = ap_cursor.wrapping_add(8);
-                                        item_len = if keep { base as u64 } else { sum };
-                                    }
-                                    FormatVItem::Count => {
-                                        ap_cursor = ap_cursor.wrapping_add(8);
-                                    }
-                                    FormatVItem::None => {}
-                                }
-                            }
-                        }
-                        max_len = max_len.wrapping_add(item_len as u32);
-                    }
-                }
-                p = p.wrapping_add(1);
-                if c.lb(p) == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, FORMAT_V_SCAN_HEAD);
-                }
-            }
-        }
+        let max_len = format_v_scan(c, frame, fmt_full, ap_full)?;
         call_full(
             c,
             BXSTRING_GET_BUFFER,
@@ -739,6 +879,24 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+pub(crate) fn a_bx_string_concat_in_place(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bx_string_concat_in_place(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
+pub(crate) fn a_bx_string_free_extra(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bx_string_free_extra(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+pub(crate) fn a_bx_string_mid(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bx_string_mid(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
 }
 
 fn a_bx_string_append_char(c: &mut Cpu) {
@@ -916,6 +1074,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_94f0, a_bx_string_trim_right, "cBXString_TrimRight"),
     (0x0031_9578, a_bx_string_trim_left, "cBXString_TrimLeft"),
     (0x0031_91c0, a_bx_string_format_v, "cBXString_FormatV"),
+    (
+        0x0031_8830,
+        a_bx_string_concat_in_place,
+        "cBXString_ConcatInPlace",
+    ),
+    (0x0031_8b40, a_bx_string_free_extra, "cBXString_FreeExtra"),
+    (0x0031_8f90, a_bx_string_mid, "cBXString_Mid"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -941,6 +1106,7 @@ mod tests {
     const CFG_ALLOC: u32 = CFG + 0x04;
     const CFG_FMTV_RET: u32 = CFG + 0x08;
     const CFG_JOURNAL: u32 = CFG + 0x20;
+    const CFG_COPY_FMT: u32 = CFG + 0x30;
     const SELF: u32 = FIX + 0x1000;
     const OTHER: u32 = FIX + 0x1100;
     const BUF: u32 = FIX + 0x2000;
@@ -1177,6 +1343,18 @@ mod tests {
 
     fn fake_vsprintf(c: &mut Cpu) {
         gated!(c, fake_vsprintf, ssx3_ee::s15::f_004186c8__generated);
+        if c.bus.read32(CFG_COPY_FMT) != 0 {
+            let (dst, src) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+            let mut i = 0;
+            loop {
+                let b = c.bus.read8(src.wrapping_add(i));
+                c.bus.write8(dst.wrapping_add(i), b);
+                if b == 0 {
+                    break;
+                }
+                i += 1;
+            }
+        }
         c.g[V0][0] = 0;
         ret(c);
     }
@@ -2075,5 +2253,39 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 2) | FMT as u64;
             c.g[A2][0] = high_bits(&mut r, seed / 3) | ARGS as u64;
         });
+    }
+
+    // `bx_string_format_v_value` returns what `vsprintf` wrote: the gated `vsprintf` copies the
+    // format text when `CFG_COPY_FMT` is set, so the value is the format itself; the size scan is
+    // the one `bx_string_format_v_boundary` covers against the old body.
+    #[test]
+    fn bx_string_format_v_value_returns_formatted_text() {
+        for (seed, fmt) in FV_FMTS.iter().enumerate() {
+            let mut c = crate::difftest::fresh();
+            let _ = prepare(&mut c, seed as u32, 0x0031_91c0);
+            for i in 0..39u32 {
+                let target = if matches!(i, 0 | 6 | 8 | 0x22 | 0x26) {
+                    0x0031_9354
+                } else {
+                    0x0031_9358
+                };
+                put32(&mut c, 0x0048_d860 + 4 * i, target);
+            }
+            for i in 0..50u32 {
+                let target = match i {
+                    0 | 30 | 31 | 32 => 0x0031_9414,
+                    17 | 29 | 34 | 40 | 41 | 46 | 49 => 0x0031_9424,
+                    39 => 0x0031_943c,
+                    _ => 0x0031_9440,
+                };
+                put32(&mut c, 0x0048_d900 + 4 * i, target);
+            }
+            put32(&mut c, CFG_COPY_FMT, 1);
+            clear(&mut c, ARGS, 0x80);
+            put_bytes(&mut c, FMT, fmt);
+            put8(&mut c, FMT + fmt.len() as u32, 0);
+            let got = bx_string_format_v_value(&mut *c, FMT as u64, ARGS as u64).unwrap();
+            assert_eq!(got, fmt.to_vec(), "{:?}", String::from_utf8_lossy(fmt));
+        }
     }
 }

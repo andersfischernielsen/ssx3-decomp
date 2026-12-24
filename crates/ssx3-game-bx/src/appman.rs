@@ -22,18 +22,10 @@
 //! `App_LoadProgressUpdate` uses [`FpuF32`] `from_i32`/`mul`/`add` (the PS2 truncating, denormal-
 //! flushing arithmetic), with `expf` still called by address in `f12`/`f0`.
 //!
-//! Held out of `TYPED` (the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `App_Run_MainLoop` (0x00316d60) and `App_RunModuleLoop` (0x00316f00): the asynchronous
-//!   main-thread frame loops. Their native owners are `ssx3-game/src/game/bx/appmain.rs`
-//!   (`app_run`, `app_main_loop`); the frame wait awaits `ssx3_game_sys::execman::wait_frame`
-//!   (the kernel frame semaphore as `ExecSync` state) and the render path updates the TV display
-//!   format through `appmain/view.rs` (`ssx3_render::frame::addr::GM_PTR`), neither of which is
-//!   reachable from `ssx3-game-bx`'s dependencies. Their generated bodies are resumable `match pc`
-//!   dispatchers over register-level state, relying on callee unwinds and events to re-enter at
-//!   resume labels, so they cannot be installed as plain synchronous adapters. Exact frontier:
-//!   the two async job bodies in `ssx3-game/src/game/bx/appmain.rs`, `wait_frame` in
-//!   `ssx3-game-sys/src/execman.rs`, and `appmain/view.rs`.
+//! `App_Run_MainLoop` (0x00316d60) and `App_RunModuleLoop` (0x00316f00), the main-thread frame
+//! loops, run as the async main job (`ssx3-game/src/game/bx/appmain.rs`: `app_run`,
+//! `app_main_loop`, registered for crt0's entry in `loopjobs.rs`), which never calls these
+//! addresses. Their entries here halt with a message: a guest call to either is a bug.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, and volatile FPU/register leftovers (the
@@ -342,6 +334,20 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+/// The message a guest call to one of the main-thread loops halts with.
+const LOOP_IS_A_JOB: &str =
+    "the main-thread loop runs as the native main job (appmain.rs app_run); a guest call to it is a bug";
+
+/// `App_Run_MainLoop` (0x00316d60): never called; see the module docs.
+fn a_app_run_main_loop(c: &mut Cpu) {
+    (c.hooks.fatal)(c, 0x0031_6d60, LOOP_IS_A_JOB);
+}
+
+/// `App_RunModuleLoop` (0x00316f00): never called; see the module docs.
+fn a_app_run_module_loop(c: &mut Cpu) {
+    (c.hooks.fatal)(c, 0x0031_6f00, LOOP_IS_A_JOB);
+}
+
 fn a_app_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let v = app_ctor(c, arg64(c, 0));
@@ -417,6 +423,8 @@ fn a_app_load_progress_update(c: &mut Cpu) {
 /// the module header for the exact frontier.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_6cd0, a_app_ctor, "App_ctor"),
+    (0x0031_6d60, a_app_run_main_loop, "App_Run_MainLoop"),
+    (0x0031_6f00, a_app_run_module_loop, "App_RunModuleLoop"),
     (0x0031_6ef8, a_app_set_next_state, "App_SetNextState"),
     (0x0031_7400, a_app_v02, "App_v02"),
     (0x0031_7458, a_ps2_exec_man_ctor, "PS2ExecMan_ctor"),
@@ -445,6 +453,33 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod loop_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static HALTED_AT: AtomicU32 = AtomicU32::new(0);
+
+    fn record(_: &mut Cpu, pc: u32, msg: &str) {
+        assert_eq!(msg, LOOP_IS_A_JOB);
+        HALTED_AT.store(pc, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn the_main_thread_loops_halt() {
+        for (adapter, at) in [
+            (a_app_run_main_loop as GuestFn, 0x0031_6d60),
+            (a_app_run_module_loop, 0x0031_6f00),
+        ] {
+            let mut c = crate::difftest::fresh();
+            c.hooks.fatal = record;
+            HALTED_AT.store(0, Ordering::SeqCst);
+            adapter(&mut *c);
+            assert_eq!(HALTED_AT.load(Ordering::SeqCst), at);
+        }
+    }
+}
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {

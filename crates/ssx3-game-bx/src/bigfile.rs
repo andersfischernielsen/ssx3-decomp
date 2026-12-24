@@ -12,27 +12,12 @@
 //! block-size division and multiply reproduce the PS2 `div`/`mult` hardware special cases, and
 //! `BlockMan_AlignSize` returns the sign-extended low word of the signed product.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the body; the old register-level bodies stay in `ssx3-game`):
+//! `BigFile_GetFooterVersion` (0x003e2740) takes its version from `big_file_footer_value`, the owned
+//! core of `BigFile_GetFooter` (no stack out-word).
 //!
-//! - `BigFile_GetFooterVersion` (0x003e2740): its `0x20`-byte frame holds the 4-byte version
-//!   out-word at `frame+0x00..frame+0x03`, zeroed then passed as `a1` to legacy
-//!   `BigFile_GetFooter` (0x003e2610, returning to 0x003e2758) and read back by `lw(sp)`. Exact
-//!   frontier: `frame+0x00..frame+0x03`.
-//! - `BigFile_GetEntryOffset` (0x003e2d00): its `0x20`-byte frame holds the 4-byte offset
-//!   out-word at `frame+0x00..frame+0x03`, zeroed then passed as `a3` to legacy
-//!   `BigFile_FindEntry` (0x003e2ce0, returning to 0x003e2d20) and read back. Exact frontier:
-//!   `frame+0x00..frame+0x03`.
-//! - `BigFile_GetEntryOffset_2` (0x003e2d30): the same 4-byte out-word passed as `a3` to legacy
-//!   `EAFile_BigFindEntry` (0x003e2768, returning to 0x003e2d50) and read back. Exact frontier:
-//!   `frame+0x00..frame+0x03`.
-//! - `BigFile_GetEntryDataByIndex` (0x003e2d60): its `0x30`-byte frame holds the 4-byte offset
-//!   out-word at `frame+0x00..frame+0x03`, passed as `a3` to legacy `BigFile_FindEntry`
-//!   (0x003e2ce0, returning to 0x003e2d84) and read back for the base addition. Exact frontier:
-//!   `frame+0x00..frame+0x03`.
-//! - `BigFile_GetEntryDataByIndex_2` (0x003e2da8): the same 4-byte out-word passed as `a3` to
-//!   legacy `EAFile_BigFindEntry` (0x003e2768, returning to 0x003e2dcc) and read back. Exact
-//!   frontier: `frame+0x00..frame+0x03`.
+//! `BigFile_GetEntryOffset`, `_2`, `BigFile_GetEntryDataByIndex` and `_2` take the entry offset from
+//! `ssx3_game_sys::ealib::big_find_entry_value`, the owned result of `EAFile_BigFindEntry` (no
+//! stack out-word).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, and the incidental `v0`/`v1`/LO/HI register
@@ -47,6 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -181,11 +167,16 @@ pub fn big_file_get_header_size(c: &mut Cpu, base_full: u64) -> R<u32> {
 
 // --- BigFile_GetFooter (0x3e2610). -------------------------------------------------------------
 
-/// `int BigFile_GetFooter(void* base, int* num, int* tag)` (0x3e2610): recognise the 8-byte footer
-/// before the header end: a letter and three digits at `headerEnd-8`, and a big-endian tag word
-/// at `headerEnd-4`. Returns 8 and fills `num`/`tag` (whole 64-bit null checks, low word stored)
-/// when present, 0 otherwise.
-pub fn big_file_get_footer(c: &mut Cpu, base_full: u64, num: u64, tag: u64) -> R<u32> {
+/// The footer `BigFile_GetFooter` recognises: the three-digit version and the big-endian tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BigFooter {
+    pub version: u32,
+    pub tag: u32,
+}
+
+/// `BigFile_GetFooter` as an owned result: `None` when there is no footer, else its version and
+/// tag (the two words the guest function stores through its non-null out pointers).
+pub fn big_file_footer_value(c: &mut Cpu, base_full: u64) -> R<Option<BigFooter>> {
     let base = base_full as u32;
     let header_size = call_full(
         c,
@@ -196,28 +187,47 @@ pub fn big_file_get_footer(c: &mut Cpu, base_full: u64, num: u64, tag: u64) -> R
     let ptr = end.wrapping_sub(8);
     let first = c.lbu(ptr) as u8;
     if !(is_ascii_upper(first) || is_ascii_lower(first)) {
-        return Ok(0);
+        return Ok(None);
     }
     let d1 = c.lbu(ptr.wrapping_add(1)) as u8;
     let d2 = c.lbu(ptr.wrapping_add(2)) as u8;
     let d3 = c.lbu(ptr.wrapping_add(3)) as u8;
     if !(is_ascii_digit(d1) && is_ascii_digit(d2) && is_ascii_digit(d3)) {
-        return Ok(0);
+        return Ok(None);
     }
+    let version = (d1 as u32 - 0x30) * 100 + (d2 as u32 - 0x30) * 10 + (d3 as u32 - 0x30);
+    let tptr = end.wrapping_sub(4);
+    let b0 = c.lbu(tptr) as u32;
+    let b1 = c.lbu(tptr.wrapping_add(1)) as u32;
+    let b2 = c.lbu(tptr.wrapping_add(2)) as u32;
+    let b3 = c.lbu(tptr.wrapping_add(3)) as u32;
+    let tag = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+    Ok(Some(BigFooter { version, tag }))
+}
+
+/// `int BigFile_GetFooter(void* base, int* num, int* tag)` (0x3e2610): recognise the 8-byte footer
+/// before the header end: a letter and three digits at `headerEnd-8`, and a big-endian tag word
+/// at `headerEnd-4`. Returns 8 and fills `num`/`tag` (whole 64-bit null checks, low word stored)
+/// when present, 0 otherwise.
+pub fn big_file_get_footer(c: &mut Cpu, base_full: u64, num: u64, tag: u64) -> R<u32> {
+    let Some(footer) = big_file_footer_value(c, base_full)? else {
+        return Ok(0);
+    };
     if num != 0 {
-        let version = (d1 as u32 - 0x30) * 100 + (d2 as u32 - 0x30) * 10 + (d3 as u32 - 0x30);
-        c.sw(num as u32, version as u64);
+        c.sw(num as u32, footer.version as u64);
     }
     if tag != 0 {
-        let tptr = end.wrapping_sub(4);
-        let b0 = c.lbu(tptr) as u32;
-        let b1 = c.lbu(tptr.wrapping_add(1)) as u32;
-        let b2 = c.lbu(tptr.wrapping_add(2)) as u32;
-        let b3 = c.lbu(tptr.wrapping_add(3)) as u32;
-        let word = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
-        c.sw(tag as u32, word as u64);
+        c.sw(tag as u32, footer.tag as u64);
     }
     Ok(8)
+}
+
+// --- BigFile_GetFooterVersion (0x3e2740). ------------------------------------------------------
+
+/// `int BigFile_GetFooterVersion(BigFile* base)` (0x3e2740): the footer's version number, 0 when
+/// there is no footer (the old body zeroed a stack word and had `BigFile_GetFooter` fill it).
+pub fn big_file_get_footer_version(c: &mut Cpu, base_full: u64) -> R<u32> {
+    Ok(big_file_footer_value(c, base_full)?.map_or(0, |f| f.version))
 }
 
 // --- BigFile_FindEntry (0x3e2ce0). -------------------------------------------------------------
@@ -464,6 +474,52 @@ pub fn big_file_mount(c: &mut Cpu, this_full: u64, path_full: u64, memclass_full
     Ok(c.lw(this.wrapping_add(BIGFILE_MOUNTED)) as u32)
 }
 
+// --- BigFile_GetEntryOffset / _2, BigFile_GetEntryDataByIndex / _2. ----------------------------
+
+/// The entry offset of the archive at `base` named `name`, through the owned result of
+/// `EAFile_BigFindEntry` (0 when not found).
+fn entry_offset_by_name(c: &mut Cpu, base_full: u64, name_full: u64) -> R<u32> {
+    if name_full == 0 {
+        return Ok(0);
+    }
+    let entry = big_find_entry_value(c, base_full as u32, name_full as u32, 0)?;
+    Ok(entry.offset)
+}
+
+/// `base + offset` of the entry at `index`, 0 when there is no such entry.
+fn entry_data_by_index(c: &mut Cpu, base_full: u64, index_full: u64) -> R<u32> {
+    let entry = big_find_entry_value(c, base_full as u32, 0, index_full as u32)?;
+    if entry.name != 0 {
+        Ok((base_full as u32).wrapping_add(entry.offset))
+    } else {
+        Ok(0)
+    }
+}
+
+/// `u32 BigFile_GetEntryOffset(base, name)` (0x3e2d00): the offset of the named entry, 0 for a
+/// null name or when it is not found.
+pub fn big_file_get_entry_offset(c: &mut Cpu, base_full: u64, name_full: u64) -> R<u32> {
+    entry_offset_by_name(c, base_full, name_full)
+}
+
+/// `u32 BigFile_GetEntryOffset_2(base, name)` (0x3e2d30): the same, the old body called
+/// `EAFile_BigFindEntry` directly instead of through `BigFile_FindEntry`.
+pub fn big_file_get_entry_offset_2(c: &mut Cpu, base_full: u64, name_full: u64) -> R<u32> {
+    entry_offset_by_name(c, base_full, name_full)
+}
+
+/// `u32 BigFile_GetEntryDataByIndex(base, index)` (0x3e2d60): address of the entry at `index`
+/// (`base + offset`), 0 when there is none.
+pub fn big_file_get_entry_data_by_index(c: &mut Cpu, base_full: u64, index_full: u64) -> R<u32> {
+    entry_data_by_index(c, base_full, index_full)
+}
+
+/// `u32 BigFile_GetEntryDataByIndex_2(base, index)` (0x3e2da8): the same through
+/// `EAFile_BigFindEntry` directly.
+pub fn big_file_get_entry_data_by_index_2(c: &mut Cpu, base_full: u64, index_full: u64) -> R<u32> {
+    entry_data_by_index(c, base_full, index_full)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
@@ -516,6 +572,36 @@ fn a_big_file_get_header_size(c: &mut Cpu) {
 fn a_big_file_get_footer(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = big_file_get_footer(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u32(c, ra, r);
+}
+
+fn a_big_file_get_footer_version(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = big_file_get_footer_version(c, arg64(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_big_file_get_entry_offset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = big_file_get_entry_offset(c, arg64(c, 0), arg64(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_big_file_get_entry_offset_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = big_file_get_entry_offset_2(c, arg64(c, 0), arg64(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_big_file_get_entry_data_by_index(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = big_file_get_entry_data_by_index(c, arg64(c, 0), arg64(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_big_file_get_entry_data_by_index_2(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = big_file_get_entry_data_by_index_2(c, arg64(c, 0), arg64(c, 1));
     done_u32(c, ra, r);
 }
 
@@ -593,12 +679,6 @@ fn a_big_file_mount(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `BigFile_GetFooterVersion` (0x003e_2740), `BigFile_GetEntryOffset` (0x003e_2d00),
-/// `BigFile_GetEntryOffset_2` (0x003e_2d30), `BigFile_GetEntryDataByIndex` (0x003e_2d60) and
-/// `BigFile_GetEntryDataByIndex_2` (0x003e_2da8) are held out under Rule 4 (legacy callee-written
-/// private stack out-words read back by the body; see the module header); their old bodies stay
-/// installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_6898, a_big_file_ctor, "BigFile_ctor"),
     (0x0031_6a00, a_block_man_ctor, "BlockMan_ctor"),
@@ -609,7 +689,32 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "BigFile_GetHeaderSize",
     ),
     (0x003e_2610, a_big_file_get_footer, "BigFile_GetFooter"),
+    (
+        0x003e_2740,
+        a_big_file_get_footer_version,
+        "BigFile_GetFooterVersion",
+    ),
     (0x003e_2ce0, a_big_file_find_entry, "BigFile_FindEntry"),
+    (
+        0x003e_2d00,
+        a_big_file_get_entry_offset,
+        "BigFile_GetEntryOffset",
+    ),
+    (
+        0x003e_2d30,
+        a_big_file_get_entry_offset_2,
+        "BigFile_GetEntryOffset_2",
+    ),
+    (
+        0x003e_2d60,
+        a_big_file_get_entry_data_by_index,
+        "BigFile_GetEntryDataByIndex",
+    ),
+    (
+        0x003e_2da8,
+        a_big_file_get_entry_data_by_index_2,
+        "BigFile_GetEntryDataByIndex_2",
+    ),
     (
         0x003e_2df0,
         a_big_file_get_entry_data,
@@ -645,162 +750,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_6930, a_big_file_unmount, "BigFile_Unmount"),
     (0x0031_6978, a_big_file_mount, "BigFile_Mount"),
 ];
-
-// --- Held functions (Rule 4; implemented and tested for the frontier record). ------------------
-
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::*;
-
-    const BIG_FILE_GET_FOOTER: u32 = 0x003e_2610;
-
-    /// Run `f` with a fresh guest stack frame of `size` bytes (the old frame base); `sp` is
-    /// restored only when the body returns normally, as the generated prologue/epilogue does.
-    fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-        let old = c.g[SP][0];
-        let base = sx((old as u32).wrapping_sub(size));
-        c.g[SP][0] = base;
-        let r = f(c, base as u32);
-        if r.is_ok() {
-            c.g[SP][0] = old;
-        }
-        r
-    }
-
-    /// `int BigFile_GetFooterVersion(BigFile* base)` (0x3e2740). Held under Rule 4: the legacy
-    /// `BigFile_GetFooter` writes the version into the private `0x20`-byte frame's out-word at
-    /// `frame+0..frame+3`, read back after the call. Frontier: the out-word `frame+0..frame+3`.
-    pub fn big_file_get_footer_version(c: &mut Cpu, base_full: u64) -> R<u32> {
-        with_stack(c, 0x20, |c, frame| {
-            let frame_full = sx(frame) as u64;
-            c.sw(frame, 0);
-            call_full(
-                c,
-                BIG_FILE_GET_FOOTER,
-                [base_full, frame_full, 0, 0, 0, 0, 0, 0],
-            )?;
-            Ok(c.lw(frame) as u32)
-        })
-    }
-
-    /// `u32 BigFile_GetEntryOffset(path, name)` (0x3e2d00). Held under Rule 4: the legacy
-    /// `BigFile_FindEntry` writes the offset into the private `0x20`-byte frame's out-word at
-    /// `frame+0..frame+3`, read back after the call. Frontier: the out-word
-    /// `frame+0..frame+3`.
-    pub fn big_file_get_entry_offset(c: &mut Cpu, base_full: u64, name_full: u64) -> R<u32> {
-        with_stack(c, 0x20, |c, frame| {
-            let frame_full = sx(frame) as u64;
-            c.sw(frame, 0);
-            if name_full != 0 {
-                call_full(
-                    c,
-                    BIG_FILE_FIND_ENTRY,
-                    [base_full, name_full, 0, frame_full, 0, 0, 0, 0],
-                )?;
-            }
-            Ok(c.lw(frame) as u32)
-        })
-    }
-
-    /// `u32 BigFile_GetEntryOffset_2(path, name)` (0x3e2d30). Held under Rule 4: the legacy
-    /// `EAFile_BigFindEntry` writes the offset into the private `0x20`-byte frame's out-word at
-    /// `frame+0..frame+3`, read back after the call. Frontier: the out-word
-    /// `frame+0..frame+3`.
-    pub fn big_file_get_entry_offset_2(c: &mut Cpu, base_full: u64, name_full: u64) -> R<u32> {
-        with_stack(c, 0x20, |c, frame| {
-            let frame_full = sx(frame) as u64;
-            c.sw(frame, 0);
-            if name_full != 0 {
-                call_full(
-                    c,
-                    EA_FILE_BIG_FIND_ENTRY,
-                    [base_full, name_full, 0, frame_full, 0, 0, 0, 0],
-                )?;
-            }
-            Ok(c.lw(frame) as u32)
-        })
-    }
-
-    /// `u32 BigFile_GetEntryDataByIndex(base, index)` (0x3e2d60). Held under Rule 4: the legacy
-    /// `BigFile_FindEntry` writes the offset into the private `0x30`-byte frame's out-word at
-    /// `frame+0..frame+3`, read back for the base addition. Frontier: the out-word
-    /// `frame+0..frame+3`.
-    pub fn big_file_get_entry_data_by_index(
-        c: &mut Cpu,
-        base_full: u64,
-        index_full: u64,
-    ) -> R<u32> {
-        with_stack(c, 0x30, |c, frame| {
-            let frame_full = sx(frame) as u64;
-            let found = call_full(
-                c,
-                BIG_FILE_FIND_ENTRY,
-                [base_full, 0, index_full, frame_full, 0, 0, 0, 0],
-            )?;
-            let offset = c.lw(frame) as u32;
-            if found != 0 {
-                Ok((base_full as u32).wrapping_add(offset))
-            } else {
-                Ok(0)
-            }
-        })
-    }
-
-    /// `u32 BigFile_GetEntryDataByIndex_2(base, index)` (0x3e2da8). Held under Rule 4: the
-    /// legacy `EAFile_BigFindEntry` writes the offset into the private `0x30`-byte frame's
-    /// out-word at `frame+0..frame+3`, read back for the base addition. Frontier: the out-word
-    /// `frame+0..frame+3`.
-    pub fn big_file_get_entry_data_by_index_2(
-        c: &mut Cpu,
-        base_full: u64,
-        index_full: u64,
-    ) -> R<u32> {
-        with_stack(c, 0x30, |c, frame| {
-            let frame_full = sx(frame) as u64;
-            let found = call_full(
-                c,
-                EA_FILE_BIG_FIND_ENTRY,
-                [base_full, 0, index_full, frame_full, 0, 0, 0, 0],
-            )?;
-            let offset = c.lw(frame) as u32;
-            if found != 0 {
-                Ok((base_full as u32).wrapping_add(offset))
-            } else {
-                Ok(0)
-            }
-        })
-    }
-
-    pub fn a_big_file_get_footer_version(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = big_file_get_footer_version(c, arg64(c, 0));
-        super::done_u32(c, ra, r);
-    }
-
-    pub fn a_big_file_get_entry_offset(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = big_file_get_entry_offset(c, arg64(c, 0), arg64(c, 1));
-        super::done_u32(c, ra, r);
-    }
-
-    pub fn a_big_file_get_entry_offset_2(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = big_file_get_entry_offset_2(c, arg64(c, 0), arg64(c, 1));
-        super::done_u32(c, ra, r);
-    }
-
-    pub fn a_big_file_get_entry_data_by_index(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = big_file_get_entry_data_by_index(c, arg64(c, 0), arg64(c, 1));
-        super::done_u32(c, ra, r);
-    }
-
-    pub fn a_big_file_get_entry_data_by_index_2(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = big_file_get_entry_data_by_index_2(c, arg64(c, 0), arg64(c, 1));
-        super::done_u32(c, ra, r);
-    }
-}
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -851,6 +800,8 @@ mod tests {
     const CFG_SELF_AFTER: u32 = CFG + 0x88;
     const CFG_SELF_WRITE_FLAG: u32 = CFG + 0x8c;
     const CFG_FOOTER_VERSION: u32 = CFG + 0x90;
+    const CFG_REAL_FOOTER: u32 = CFG + 0x94;
+    const CFG_REAL_FIND: u32 = CFG + 0x98;
 
     const J_TYPE: u32 = JOURNAL + 0x0000;
     const J_HEADER_SIZE: u32 = JOURNAL + 0x1000;
@@ -934,6 +885,18 @@ mod tests {
         }
     }
 
+    /// The archive pointer a leaf callee of the owned `EAFile_BigFindEntry` core receives: the
+    /// core (`big_find_entry_value`) takes a 32-bit `big`, so under `CFG_REAL_FIND` only the low
+    /// lane of the old side's pointer is compared (the callees read it as a 32-bit address).
+    fn jv_big(c: &mut Cpu) -> u64 {
+        let a0 = c.g[A0][0];
+        if c.bus.read32(CFG_REAL_FIND) != 0 {
+            jv(c, a0 as u32 as u64)
+        } else {
+            jv(c, a0)
+        }
+    }
+
     fn note(c: &mut Cpu, area: u32, vals: &[u64]) {
         let n = c.bus.read32(area);
         let at = area + 0x10 + n.wrapping_mul(0x80);
@@ -974,20 +937,23 @@ mod tests {
 
     gated_fakes! {
         fake_get_type s14 OVERRIDE_003E2500 f_003e2500__generated |c| {
-            let a0 = jv(c, c.g[A0][0]);
+            let a0 = jv_big(c);
             note(c, J_TYPE, &[a0]);
             c.g[V0][0] = c.bus.read64(CFG_GET_TYPE_RET);
             c.pc = c.g[RA][0] as u32;
         };
         fake_header_size s14 OVERRIDE_003E2580 f_003e2580__generated |c| {
-            let a0 = jv(c, c.g[A0][0]);
+            let a0 = jv_big(c);
             note(c, J_HEADER_SIZE, &[a0]);
             c.g[V0][0] = c.bus.read64(CFG_HEADER_SIZE_RET);
             c.pc = c.g[RA][0] as u32;
         };
         fake_footer s14 OVERRIDE_003E2610 f_003e2610__generated |c| {
-            let (a0, a1, a2) = (c.g[A0][0], c.g[A1][0], c.g[A2][0]);
-            let ja0 = jv(c, a0);
+            if c.bus.read32(CFG_REAL_FOOTER) != 0 {
+                return fall_back(c, prev_cell(fake_footer), ssx3_ee::s14::f_003e2610__generated);
+            }
+            let (a1, a2) = (c.g[A1][0], c.g[A2][0]);
+            let ja0 = jv_big(c);
             let ja1 = jv(c, a1);
             let ja2 = jv(c, a2);
             note(c, J_FOOTER, &[ja0, ja1, ja2]);
@@ -999,6 +965,9 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_find s14 OVERRIDE_003E2CE0 f_003e2ce0__generated |c| {
+            if c.bus.read32(CFG_REAL_FIND) != 0 {
+                return fall_back(c, prev_cell(fake_find), ssx3_ee::s14::f_003e2ce0__generated);
+            }
             let (a0, a1, a2, a3, t0) =
                 (c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]);
             let (ja0, ja1, ja3) = (jv(c, a0), jv(c, a1), jv(c, a3));
@@ -1011,6 +980,9 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
         };
         fake_ea_find s14 OVERRIDE_003E2768 f_003e2768__generated |c| {
+            if c.bus.read32(CFG_REAL_FIND) != 0 {
+                return fall_back(c, prev_cell(fake_ea_find), ssx3_ee::s14::f_003e2768__generated);
+            }
             let (a0, a1, a2, a3, t0) =
                 (c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]);
             let (ja0, ja1, ja3) = (jv(c, a0), jv(c, a1), jv(c, a3));
@@ -1039,6 +1011,33 @@ mod tests {
             let n = c.bus.read32(J_GET_DATA);
             note(c, J_GET_DATA, &[a0, a1]);
             c.g[V0][0] = 0x0000_0002_0000_0000 | (0x1000 + n as u64);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_icmp s14 OVERRIDE_003E2490 f_003e2490__generated |c| {
+            let (mut p, mut q) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+            let mut d = 0i32;
+            for _ in 0..0x100 {
+                let (x, y) = (
+                    c.bus.read8(p).to_ascii_lowercase(),
+                    c.bus.read8(q).to_ascii_lowercase(),
+                );
+                d = x as i32 - y as i32;
+                if d != 0 || x == 0 {
+                    break;
+                }
+                p = p.wrapping_add(1);
+                q = q.wrapping_add(1);
+            }
+            c.g[V0][0] = sx(d as u32);
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_strlen s15 OVERRIDE_00416810 f_00416810__generated |c| {
+            let p = c.g[A0][0] as u32;
+            let mut n = 0u32;
+            while n < 0x100 && c.bus.read8(p.wrapping_add(n)) != 0 {
+                n += 1;
+            }
+            c.g[V0][0] = n as u64;
             c.pc = c.g[RA][0] as u32;
         };
         fake_strchr s15 OVERRIDE_00416404 f_00416404__generated |c| {
@@ -1360,27 +1359,58 @@ mod tests {
         });
     }
 
-    // --- BigFile_GetFooterVersion (held). ------------------------------------------------------
-    // Branches: always calls BigFile_GetFooter and returns the sign-extended lw of the out-word;
-    // the fake writes 0, 1, 0x1234, -1 and 0x80000000 versions. The whole base lane is forwarded
-    // and `a2 = 0`; frontier: the stack out-word frame+0..frame+3.
+    // --- BigFile_GetFooterVersion. -------------------------------------------------------------
+    // The old body runs the real `BigFile_GetFooter` (its entry is dropped by the map; the
+    // typed side folds it into `big_file_footer_value`); only `BigFile_GetHeaderSize` answers
+    // from the fixture, so both sides call it with the same lane. Branches: footer letter valid
+    // (upper and lower case) and invalid, each digit invalid and all valid (returns the three
+    // digits), header size with high garbage in the callee answer.
+
+    fn footer_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003e_2610 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
 
     pair!(
         old_footer_version,
         new_footer_version,
         ssx3_ee::s14::f_003e2740__generated,
-        held::a_big_file_get_footer_version
+        a_big_file_get_footer_version
     );
 
     #[test]
     fn big_file_get_footer_version_boundary() {
-        fakes::boundary(old_footer_version, new_footer_version, 48, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_FOOTER_VERSION);
-            let versions = [0u32, 1, 0x1234, 0xffff_ffff, 0x8000_0000];
-            put32(c, CFG_FOOTER_VERSION, versions[(seed % 5) as usize]);
-            put64(c, CFG_FOOTER_RET, [0u64, 8][((seed / 5) % 2) as usize]);
-            c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
-        });
+        fakes::boundary_mapped(
+            old_footer_version,
+            new_footer_version,
+            240,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_FOOTER_VERSION);
+                put32(c, CFG_REAL_FOOTER, 1);
+                let sizes = [8u32, 0x10, 0x20, 0x30];
+                let size = sizes[(seed % 4) as usize];
+                let hi = if (seed / 4) % 2 == 1 {
+                    0x0000_0002_0000_0000u64
+                } else {
+                    0
+                };
+                put64(c, CFG_HEADER_SIZE_RET, hi | size as u64);
+                let q = BASE + size - 8;
+                let letters = [b'A', b'z', b'0', b'@', b'`', 0xff];
+                c.bus.write8(q, letters[((seed / 8) % 6) as usize]);
+                let digit_cases: [&[u8; 3]; 5] = [b"359", b"3/9", b"3:9", b"35/", b"000"];
+                let digits = digit_cases[((seed / 48) % 5) as usize];
+                for i in 0..3u32 {
+                    c.bus.write8(q + 1 + i, digits[i as usize]);
+                }
+                put32(c, q + 4, r.next_u32());
+                c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
+            },
+            footer_map,
+            &[],
+        );
     }
 
     // --- BigFile_FindEntry. --------------------------------------------------------------------
@@ -1416,116 +1446,154 @@ mod tests {
         });
     }
 
-    // --- BigFile_GetEntryOffset (held). --------------------------------------------------------
-    // Branches: null name (whole 64-bit zero) skips the lookup; nonzero name (valid pointer or
-    // high-only nonzero) calls FindEntry; the fake writes or leaves the out-word (0x100, -1,
-    // zero). Return is the sign-extended out-word. Frontier: the stack out-word
-    // frame+0..frame+3.
+    // --- BigFile_GetEntryOffset / _2, BigFile_GetEntryDataByIndex / _2. -------------------------
+    // The old bodies run the real `BigFile_FindEntry` and `EAFile_BigFindEntry` (`CFG_REAL_FIND`;
+    // their entries are dropped by the map, the typed side folds them into
+    // `big_find_entry_value`) over a four-entry archive; the leaves (`GetType`, `GetHeaderSize`,
+    // `GetFooter`, `strlen`, `stricmp`) answer from the fixture on both sides. Branches: archive
+    // types BIGF (4/4), C0FB (3/3) and `BIG5` (5/4); with and without a footer; no entries; by name
+    // (found at 1, found at 3, not found) with a null name skipping the lookup; by index inside
+    // and past the end; high lane bits on the base pointer.
+
+    fn find_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003e_2ce0 | 0x003e_2768 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn setup_archive(c: &mut Cpu, seed: u32, entry_pc: u32) -> Rng {
+        let mut r = prepare(c, seed, entry_pc);
+        put32(c, CFG_REAL_FIND, 1);
+        let kinds: [(u32, u8, u32, u32, u32); 3] = [
+            (2, b'x', 4, 4, 0x10),
+            (1, b'x', 3, 3, 6),
+            (3, b'5', 5, 4, 0x10),
+        ];
+        let (kind, digit, w_off, w_size, start) = kinds[(seed % 3) as usize];
+        let footer = if (seed / 3) % 2 == 0 { 0 } else { 8 };
+        let n = if (seed / 6) % 5 == 4 { 0 } else { 4u32 };
+        for i in 0..8u32 {
+            put32(c, BASE + 4 * i, r.next_u32());
+        }
+        c.bus.write8(BASE + 3, digit);
+        let name_len = 3u32;
+        let entry = w_off + w_size + name_len + 1;
+        for i in 0..n {
+            let at = BASE + start + i * entry;
+            for b in 0..w_off + w_size {
+                c.bus.write8(at + b, r.next_u32() as u8);
+            }
+            for b in 0..name_len {
+                c.bus.write8(at + w_off + w_size + b, b'a' + (i + b) as u8);
+            }
+            c.bus.write8(at + w_off + w_size + name_len, 0);
+        }
+        put64(c, CFG_GET_TYPE_RET, kind as u64);
+        put64(c, CFG_HEADER_SIZE_RET, (start + n * entry + footer) as u64);
+        put64(c, CFG_FOOTER_RET, footer as u64);
+        let names: [&str; 4] = ["bcd", "BCD", "def", "zzz"];
+        put_ascii(c, NAME, names[((seed / 6) % 4) as usize]);
+        r
+    }
+
+    fn name_lane(r: &mut Rng, seed: u32) -> u64 {
+        match (seed / 24) % 3 {
+            0 => 0,
+            _ => high_bits(r, seed / 2) | NAME as u64,
+        }
+    }
 
     pair!(
         old_offset,
         new_offset,
         ssx3_ee::s14::f_003e2d00__generated,
-        held::a_big_file_get_entry_offset
+        a_big_file_get_entry_offset
     );
 
     #[test]
     fn big_file_get_entry_offset_boundary() {
-        fakes::boundary(old_offset, new_offset, 96, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_OFFSET);
-            let founds: [u64; 4] = [0, 1, 0xdead_beef_0000_0000, 0xffff_ffff_ffff_ffff];
-            put64(c, CFG_FIND_RET, founds[((seed / 3) % 4) as usize]);
-            put32(c, CFG_OFFSET_WRITE_FLAG, ((seed / 12) % 2) as u32);
-            let writes = [0u32, 0x100, 0x8000_0000, 0xffff_ffff];
-            put32(c, CFG_OFFSET_WRITE, writes[((seed / 24) % 4) as usize]);
-            c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
-            c.g[A1][0] = match seed % 3 {
-                0 => 0,
-                1 => high_bits(&mut r, seed / 2) | NAME as u64,
-                _ => 0xdead_beef_0000_0000,
-            };
-        });
+        fakes::boundary_mapped(
+            old_offset,
+            new_offset,
+            144,
+            &|c, seed| {
+                let mut r = setup_archive(c, seed, ENTRY_OFFSET);
+                c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
+                c.g[A1][0] = name_lane(&mut r, seed);
+            },
+            find_map,
+            &[],
+        );
     }
-
-    // --- BigFile_GetEntryOffset_2 (held). ------------------------------------------------------
-    // The same branches through EAFile_BigFindEntry; frontier: the stack out-word
-    // frame+0..frame+3.
 
     pair!(
         old_offset_2,
         new_offset_2,
         ssx3_ee::s14::f_003e2d30__generated,
-        held::a_big_file_get_entry_offset_2
+        a_big_file_get_entry_offset_2
     );
 
     #[test]
     fn big_file_get_entry_offset_2_boundary() {
-        fakes::boundary(old_offset_2, new_offset_2, 96, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_OFFSET_2);
-            let founds: [u64; 4] = [0, 1, 0xdead_beef_0000_0000, 0xffff_ffff_ffff_ffff];
-            put64(c, CFG_EA_FIND_RET, founds[((seed / 3) % 4) as usize]);
-            put32(c, CFG_OFFSET_WRITE_FLAG, ((seed / 12) % 2) as u32);
-            let writes = [0u32, 0x100, 0x8000_0000, 0xffff_ffff];
-            put32(c, CFG_OFFSET_WRITE, writes[((seed / 24) % 4) as usize]);
-            c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
-            c.g[A1][0] = match seed % 3 {
-                0 => 0,
-                1 => high_bits(&mut r, seed / 2) | NAME as u64,
-                _ => 0xdead_beef_0000_0000,
-            };
-        });
+        fakes::boundary_mapped(
+            old_offset_2,
+            new_offset_2,
+            144,
+            &|c, seed| {
+                let mut r = setup_archive(c, seed, ENTRY_OFFSET_2);
+                c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
+                c.g[A1][0] = name_lane(&mut r, seed);
+            },
+            find_map,
+            &[],
+        );
     }
-
-    // --- BigFile_GetEntryDataByIndex (held). ---------------------------------------------------
-    // Branches: found (whole 64-bit nonzero return, including high-only) returns base low word +
-    // sign-extended out-word (positive, overflow, negative); not found returns 0 even when the
-    // fake wrote a nonzero out-word. Whole base/index lanes are forwarded and journaled, with
-    // `a1 = 0` and the out-word at frame+0..frame+3.
 
     pair!(
         old_by_index,
         new_by_index,
         ssx3_ee::s14::f_003e2d60__generated,
-        held::a_big_file_get_entry_data_by_index
+        a_big_file_get_entry_data_by_index
     );
 
     #[test]
     fn big_file_get_entry_data_by_index_boundary() {
-        fakes::boundary(old_by_index, new_by_index, 64, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_BY_INDEX);
-            let founds: [u64; 4] = [0, 1, 0xdead_beef_0000_0000, 0xffff_ffff_ffff_ffff];
-            put64(c, CFG_FIND_RET, founds[((seed / 4) % 4) as usize]);
-            put32(c, CFG_OFFSET_WRITE_FLAG, ((seed / 8) % 2) as u32);
-            let writes = [0u32, 0x100, 0x8000_0000, 0xffff_ffff];
-            put32(c, CFG_OFFSET_WRITE, writes[(seed % 4) as usize]);
-            c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
-            c.g[A1][0] = full64(&mut r);
-        });
+        fakes::boundary_mapped(
+            old_by_index,
+            new_by_index,
+            120,
+            &|c, seed| {
+                let mut r = setup_archive(c, seed, ENTRY_BY_INDEX);
+                c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
+                c.g[A1][0] = (seed / 6 % 6) as u64;
+            },
+            find_map,
+            &[],
+        );
     }
-
-    // --- BigFile_GetEntryDataByIndex_2 (held). -------------------------------------------------
-    // The same branches through EAFile_BigFindEntry; frontier: the stack out-word
-    // frame+0..frame+3.
 
     pair!(
         old_by_index_2,
         new_by_index_2,
         ssx3_ee::s14::f_003e2da8__generated,
-        held::a_big_file_get_entry_data_by_index_2
+        a_big_file_get_entry_data_by_index_2
     );
 
     #[test]
     fn big_file_get_entry_data_by_index_2_boundary() {
-        fakes::boundary(old_by_index_2, new_by_index_2, 64, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_BY_INDEX_2);
-            let founds: [u64; 4] = [0, 1, 0xdead_beef_0000_0000, 0xffff_ffff_ffff_ffff];
-            put64(c, CFG_EA_FIND_RET, founds[((seed / 4) % 4) as usize]);
-            put32(c, CFG_OFFSET_WRITE_FLAG, ((seed / 8) % 2) as u32);
-            let writes = [0u32, 0x100, 0x8000_0000, 0xffff_ffff];
-            put32(c, CFG_OFFSET_WRITE, writes[(seed % 4) as usize]);
-            c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
-            c.g[A1][0] = full64(&mut r);
-        });
+        fakes::boundary_mapped(
+            old_by_index_2,
+            new_by_index_2,
+            120,
+            &|c, seed| {
+                let mut r = setup_archive(c, seed, ENTRY_BY_INDEX_2);
+                c.g[A0][0] = high_bits(&mut r, seed) | BASE as u64;
+                c.g[A1][0] = (seed / 6 % 6) as u64;
+            },
+            find_map,
+            &[],
+        );
     }
 
     // --- BigFile_GetEntryData. -----------------------------------------------------------------

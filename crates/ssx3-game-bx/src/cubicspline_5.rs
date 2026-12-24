@@ -2,14 +2,8 @@
 //! allocation wrappers, the small-block pool initialisers and the pool-statistics stubs
 //! (`docs/plans/single-loop.md`, cluster n29, list `list-n29-bx-cubicspline-5`).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the caller; the old register-level body stays in `ssx3-game`):
-//!
-//! - `MEM_GetHeapInfo` (0x003199d0): its `0x60`-byte frame's `mallinfo` record at
-//!   `sp+0..sp+0x28` is written by legacy `DLHeap_Mallinfo` (0x0031fc20, `a0 = sp`,
-//!   `a1 = 0x4ff250`) and the body reads the word at `sp+0x1c` (`uordblks`) back after the
-//!   call before subtracting it from the heap total at `gp+0xdd0`. Frontier: the 10-word
-//!   mallinfo record at `sp+0..sp+0x28`.
+//! `MEM_GetHeapInfo` (0x003199d0) (n47) takes the used bytes from `dlheap_mallinfo_value`, the
+//! owned result of `DLHeap_Mallinfo` (`cubicspline_7.rs`): no stack mallinfo record.
 //!
 //! The allocator structures (heap-class records in the table at `0x4d2438`, block headers at
 //! `data-0x10`, free-list links threaded through a block's payload words) keep their guest
@@ -37,6 +31,11 @@ type R<T> = Result<T, Unwound>;
 
 const MUTEX_LOCK: u32 = 0x003e_5700;
 const MUTEX_UNLOCK: u32 = 0x003e_5760;
+/// The main-heap mutex and the main `DLHeap` the heap-info query locks and measures.
+const HEAP_INFO_MUTEX: u32 = 0x0053_8b00;
+const MAIN_DLHEAP: u32 = 0x004f_f250;
+/// `gp + 0xdd0` holds the main heap's total size.
+const GP_HEAP_TOTAL: u32 = 0xdd0;
 const MEM_GET_BLOCK_NAME: u32 = 0x0025_2658;
 const MEM_GET_HEAP_BLOCK_OVERHEAD: u32 = 0x0025_2960;
 const MEM_GET_BLOCK_SIZE: u32 = 0x0031_9b98;
@@ -679,6 +678,21 @@ pub fn mem_pool8_alloc(c: &mut Cpu, pool: u64, a1: u64) -> R<u64> {
 /// this build; leave all registers untouched and return.
 pub fn mem_report_pool_stat(_c: &mut Cpu) {}
 
+/// `int MEM_GetHeapInfo(void)` (0x3199d0): free bytes on the main heap: the heap total at
+/// `gp + 0xdd0` minus the `uordblks` word of the main `DLHeap`'s mallinfo, under the heap mutex.
+pub fn mem_get_heap_info(c: &mut Cpu) -> R<u64> {
+    call_full(c, MUTEX_LOCK, [HEAP_INFO_MUTEX as u64, 0, 0, 0, 0, 0, 0, 0])?;
+    let info = crate::cubicspline_7::dlheap_mallinfo_value(c, MAIN_DLHEAP as u64)?;
+    let total = c.lw((c.g[GP][0] as u32).wrapping_add(GP_HEAP_TOTAL));
+    let free = sx((total as u32).wrapping_sub(info[7]));
+    call_full(
+        c,
+        MUTEX_UNLOCK,
+        [HEAP_INFO_MUTEX as u64, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(free)
+}
+
 // --- Adapters. ----------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -694,6 +708,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_mem_get_heap_info(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = mem_get_heap_info(c);
+    done_u64(c, ra, r);
 }
 
 fn a_mem_heap_free_block(c: &mut Cpu) {
@@ -885,6 +905,7 @@ fn a_mem_report_pool_stat(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0025_23d0, a_mem_heap_free_block, "MEM_HeapFreeBlock"),
+    (0x0031_99d0, a_mem_get_heap_info, "MEM_GetHeapInfo"),
     (
         0x0025_25f8,
         a_mem_get_block_size_locked,
@@ -966,7 +987,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::DATA;
+    use crate::difftest::{DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2595,4 +2616,53 @@ mod tests {
         0x320548,
         0x0032_0548
     );
+
+    // --- MEM_GetHeapInfo (n47). ------------------------------------------------------------------
+    // The old body runs the real `DLHeap_Mallinfo` (its entry is dropped by the map; the typed side
+    // folds it into `dlheap_mallinfo_value`) over a minimal arena: top chunk present, empty fast
+    // bins, 95 self-looped regular bins. Branches: the arena word (and so `uordblks`) varies with
+    // the seed, the heap total is above and below it (positive and wrapped result).
+
+    pair!(
+        old_get_heap_info,
+        new_get_heap_info,
+        ssx3_ee::s10::f_003199d0__generated,
+        a_mem_get_heap_info
+    );
+
+    fn heap_info_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0031_fc20 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn mem_get_heap_info_boundary() {
+        install();
+        fakes::boundary_mapped(
+            old_get_heap_info,
+            new_get_heap_info,
+            12,
+            &|c, seed| {
+                base(c, seed, 0x3199d0);
+                c.pc = 0x0031_99d0;
+                let av = F + 0x0001_0000;
+                let top = F + 0x0001_8000;
+                c.bus.write32(MAIN_DLHEAP, av);
+                c.bus.write32(av + 0x30, top);
+                c.bus.write32(top + 4, 0x1235 + (seed % 4) * 0x10);
+                c.bus.write32(av + 0x368, 0x8000 + seed * 0x40);
+                for k in 1..=95u32 {
+                    let h = av + 0x30 + 8 * k;
+                    c.bus.write32(h + 0xc, h);
+                    c.bus.write32(h + 8, h);
+                }
+                let total = if seed % 3 == 0 { 0x10_0000 } else { 0x40 };
+                c.bus.write32(GAME_GP + GP_HEAP_TOTAL, total);
+            },
+            heap_info_map,
+            &[],
+        );
+    }
 }

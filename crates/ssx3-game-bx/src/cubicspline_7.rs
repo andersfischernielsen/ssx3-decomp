@@ -431,6 +431,20 @@ pub fn dlheap_trim(c: &mut Cpu, heap: u64, pad: u64) -> R<u64> {
 /// `{arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost}`
 /// into `out` (byte-for-byte, so unaligned out pointers work) and return the whole `out`.
 pub fn dlheap_mallinfo(c: &mut Cpu, out: u64, heap: u64) -> R<u64> {
+    let fields = dlheap_mallinfo_value(c, heap)?;
+    let dst = out as u32;
+    for (i, v) in fields.iter().enumerate() {
+        let base = dst.wrapping_add((i * 4) as u32);
+        for k in 0..4u32 {
+            c.sb(base.wrapping_add(k), ((*v >> (8 * k)) & 0xff) as u64);
+        }
+    }
+    Ok(out)
+}
+
+/// `DLHeap_Mallinfo` as an owned result: the ten mallinfo words
+/// `{arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost}`.
+pub fn dlheap_mallinfo_value(c: &mut Cpu, heap: u64) -> R<[u32; 10]> {
     let av_full = sx(rd32(c, heap as u32));
     let av = av_full as u32;
     let mut top = sx(rd32(c, av.wrapping_add(AV_TOP)));
@@ -556,14 +570,7 @@ pub fn dlheap_mallinfo(c: &mut Cpu, out: u64, heap: u64) -> R<u64> {
         avail as u32,
         keep as u32,
     ];
-    let dst = out as u32;
-    for (i, v) in fields.iter().enumerate() {
-        let base = dst.wrapping_add((i * 4) as u32);
-        for k in 0..4u32 {
-            c.sb(base.wrapping_add(k), ((*v >> (8 * k)) & 0xff) as u64);
-        }
-    }
-    Ok(out)
+    Ok(fields)
 }
 
 /// `int DLHeap_Mallopt(DLHeap* heap, int param, int value)` (0x0031fe30): dlmalloc's mallopt
