@@ -3,6 +3,7 @@ name = "ssx3-game-sys"
 description = "The PS2 system libraries of SSX 3 (execution manager, graphics frame handshake, libcdvd, the EA file layer, sceFs, libmc, libusbkb, libkernel) as native Rust: no kernel threads, semaphores or alarms."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

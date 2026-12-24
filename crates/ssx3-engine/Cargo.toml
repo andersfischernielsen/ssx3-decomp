@@ -3,6 +3,7 @@ name = "ssx3-engine"
 description = "SSX 3 (USA) native recompilation as a library: boot, input, stepping and pacing, the renderer and lifecycle hooks for any front end (docs/frontends.md)."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [features]

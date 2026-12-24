@@ -3,6 +3,7 @@ name = "ssx3-game-input"
 description = "SSX 3's input mapping and pad parsing (`src/input`) as typed native Rust."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

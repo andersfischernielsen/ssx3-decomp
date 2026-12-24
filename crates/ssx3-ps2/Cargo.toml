@@ -3,6 +3,7 @@ name = "ssx3-ps2"
 description = "PlayStation 2 machine model for running SSX 3: kernel HLE, DMAC, VIF/VU, GS, IPU, SIF/IOP. The EE core it plugs into is ssx3-ee-rt."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

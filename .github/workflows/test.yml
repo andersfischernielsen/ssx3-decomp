@@ -37,7 +37,9 @@ jobs:
       - name: System libraries (ALSA, udev)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
 
       - uses: Swatinem/rust-cache@v2
 
@@ -64,7 +66,9 @@ jobs:
       - name: System libraries (ALSA, udev)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
 
       - uses: Swatinem/rust-cache@v2
 
@@ -103,8 +107,9 @@ jobs:
       - name: System libraries (ALSA, udev)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           components: clippy
 
       - uses: Swatinem/rust-cache@v2

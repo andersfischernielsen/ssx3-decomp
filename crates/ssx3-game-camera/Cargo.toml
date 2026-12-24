@@ -3,6 +3,7 @@ name = "ssx3-game-camera"
 description = "SSX 3's cameras (`src/camera`: chase, script and replay cameras, camera manager) as typed native Rust."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

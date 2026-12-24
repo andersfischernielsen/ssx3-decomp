@@ -48,7 +48,7 @@ You need:
 - A disc image of SSX 3 (USA) (`SLUS-20772`, Redump `SSX 3 (USA)`, about 3 GB) made
   from a disc you own. Other regions are not supported. Setup checks the executable's
   SHA-256 (`1b49d05ca2793922180851b9e1ce9ae2291d61a7863565ac4e71f12e967af7bc`).
-- Rust (stable, via [rustup](https://rustup.rs)) and Python 3.
+- Rust via [rustup](https://rustup.rs) (it installs the version pinned in `rust-toolchain.toml`) and Python 3.
 - A GPU with Metal, Vulkan or DX12, and about 7 GB of disk.
 - On Linux: `pkg-config`, `libasound2-dev`, `libudev-dev`. On Windows: the MSVC toolchain
   (not WSL).

@@ -3,6 +3,7 @@ name = "ssx3-game-movie"
 description = "SSX 3's movie player (`src/movie`: FMV playback, the MPEG decoder glue) as typed native Rust."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

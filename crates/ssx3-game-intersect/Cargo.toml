@@ -3,6 +3,7 @@ name = "ssx3-game-intersect"
 description = "SSX 3's intersection tests and sphere trees as typed native Rust."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

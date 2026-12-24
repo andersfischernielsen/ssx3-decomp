@@ -101,10 +101,9 @@ the replay for the gate and the scenarios.
   holds on macOS it was recorded on (aarch64) only. A Linux build replays
   deterministically but ends about 365 KB different (game counters off by one,
   then divergence), most likely because the VU EFU's `sin`/`atan2`
-  (`crates/ssx3-vu/src/vu/mod.rs`) use the host libm and the toolchain is not
-  pinned. Accepted: never compare another platform's RAM dumps with it. The fix,
-  if ever wanted: a deterministic EFU (the PS2's polynomials)
-  and a `rust-toolchain.toml`.
+  (`crates/ssx3-vu/src/vu/mod.rs`) use the host libm (the toolchain itself is
+  pinned in `rust-toolchain.toml`). Accepted: never compare another platform's RAM
+  dumps with it. The fix, if ever wanted: a deterministic EFU (the PS2's polynomials).
 - **Scenario harness:** `scripts/scenarios.sh OUT LIST` runs every scenario
   of `tools/scenarios.py` (all races and freestyle events of the three peaks
   with boost and tricks, random menu input, ...) with the ports in `LIST`
