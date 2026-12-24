@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """census.py PREFIX... [--tag TAG] [--top N] [--all]: who touches which guest struct (docs/plans/typed-state.md).
 
+A PREFIX that is a folder (target/gate/census) stands for every run in it: the menu replay, the
+events and the scenarios tools/census_runs.sh recorded.
+
 Reads the census of one or more runs (merged per tag) built with `--features census` (`SSX3_CENSUS=PREFIX:FROM:TO`):
 PREFIX-access.tsv (entry, 16-byte line, reads, writes) and PREFIX-alloc.tsv (named
 allocations). Each accessed line is mapped to the latest named allocation covering it, and
@@ -138,6 +141,14 @@ def owner(starts, spans, addr):
     return None, None, None
 
 
+def runs(prefix):
+    """The run prefixes `prefix` names: itself, or every `*-access.tsv` run in a folder."""
+    p = Path(prefix)
+    if not p.is_dir():
+        return [prefix]
+    return sorted(str(f)[: -len("-access.tsv")] for f in p.glob("*-access.tsv"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("prefix", nargs="+")
@@ -149,6 +160,7 @@ def main():
     ap.add_argument("--own", action="store_true", help="per tag, only its own accessors (#217's table)")
     ap.add_argument("--noise", type=int, default=25, help="with --own: accessors touching this many tags are left out")
     args = ap.parse_args()
+    args.prefix = [q for p in args.prefix for q in runs(p)]
     typed = prune_native.installed_typed_addresses(ROOT)
     holds, syms, root = held(), names(), root_ports()
 

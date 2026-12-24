@@ -36,11 +36,12 @@ named allocation, so each accessed byte is attributed to an allocation tag (the 
 game passes to `EA_MemAllocNamed`) and each accessor to its status.
 
 ```sh
-sh tools/census_runs.sh                      # census build, menu replay + four events (~10 min)
-C=target/gate/census
-python3 tools/census.py $C/replay $C/ev-ARA1 $C/ev-ASS1 $C/ev-ABA1 $C/ev-BHP1 --all > summary.tsv
+sh tools/census_runs.sh                      # census build, menu replay, four events, every scenario (~1 h)
+SSX3_CENSUS_QUICK=1 sh tools/census_runs.sh  # menu replay and four events only (~10 min)
+C=target/gate/census                         # a folder stands for every run recorded in it
+python3 tools/census.py $C --all > summary.tsv
 python3 tools/census.py $C/replay $C/ev-ARA1 --tag InputPad   # one struct: accessors, offsets
-python3 tools/census.py $C/replay $C/ev-ARA1 $C/ev-ASS1 $C/ev-ABA1 $C/ev-BHP1 --own   # structs by own accessors
+python3 tools/census.py $C --own             # structs by own accessors
 ```
 
 - Feature `census` (`crates/ssx3-ee-rt/src/census.rs`, `SSX3_CENSUS=<prefix>:<from>:<to>`): every
