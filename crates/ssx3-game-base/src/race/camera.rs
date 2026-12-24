@@ -79,6 +79,9 @@ macro_rules! copy_base {
     };
 }
 
+/// The bytes of `CameraBase` at the start of every camera.
+const BASE_LEN: u32 = 0xa0;
+
 /// Change the `CameraBase` part of the camera at `addr`: the typed `GameCamera`'s fields when
 /// one lives there, else the 0xa0 base bytes in guest RAM, written back at once. The base
 /// methods run on front-end cameras too, which are no `GameCamera`: they never adopt one.
@@ -90,7 +93,10 @@ pub fn camera_base<R>(
     if c.live_object::<GameCamera>(addr).is_none() {
         return c.with_view::<CameraBase, _>(addr, f);
     }
-    let mut base = <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr);
+    // The bytes the camera owns are written back for the load (and taken from it right after).
+    let mut base = c.peek_span(addr, BASE_LEN, |c| {
+        <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr)
+    });
     let cam = c.live_object::<GameCamera>(addr).expect("checked above");
     copy_base!(cam => base);
     let r = f(&mut base);
@@ -107,7 +113,10 @@ pub fn read_camera_base<R>(
     if c.live_object::<GameCamera>(addr).is_none() {
         return c.read_object::<CameraBase, _>(addr, f);
     }
-    let mut base = <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr);
+    // The bytes the camera owns are written back for the load (and taken from it right after).
+    let mut base = c.peek_span(addr, BASE_LEN, |c| {
+        <CameraBase as ssx3_ee_rt::GuestObject>::load(&mut c.bus, addr)
+    });
     let cam = c.live_object::<GameCamera>(addr).expect("checked above");
     copy_base!(cam => base);
     f(&base)
