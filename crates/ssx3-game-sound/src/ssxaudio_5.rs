@@ -1,28 +1,25 @@
 //! `src/sound/ssxAudio.cpp`, native (cluster n20, list `list-n20-sound-ssxaudio-5`):
-//! the `cSSXAudio` constructor (`SSXAudioSystem_ctor`, 0x00284c68) and the world audio load
-//! (`SSXAudioSystem_LoadWorldAudio`, 0x002862a8).
+//! the `cSSXAudio` constructor (`SSXAudioSystem_ctor`, 0x00284c68).
 //!
 //! The audio system and the objects it points at stay in guest RAM at their layout, through the
-//! named offsets from `sound/ssxaudio.h` and the `cFileParser` layout (`sound/fileparser.h`).
+//! named offsets from `sound/ssxaudio.h`.
 //! The constructor's not-in-charge vtable copies are compatibility writes: g++ 2.95 stores
 //! pointers to the copied and rebased tables in the object's vptr fields, so they live at the old
 //! frame's offsets below `sp` (the typed body opens a frame of the old size, 0x130), with the
-//! same content and rebased deltas as the old body. The world load's parser, `ext`, `key`, `name`,
-//! `val` and `msg` buffers live in a scratch frame of the old size (0xad0) at the old offsets,
-//! because the register-level parser calls and `strcpy`/`sprintf` read and write through them.
+//! same content and rebased deltas as the old body.
 //!
 //! Calls into every other function stay `call_ptr` calls by address with all eight argument
 //! registers set explicitly (several arguments are whole 64-bit registers the old body forwards
-//! untouched: the audio mode, heap, bank/stream counts, the `be` object and the applied-volume
-//! pointer), so the call logs match the old bodies. `.lit4` constants and the `.data` strings
-//! copied or passed by address are read from guest memory as the old bodies do.
+//! untouched: the audio mode, heap, bank/stream counts and the applied-volume pointer), so the
+//! call logs match the old bodies. `.lit4` constants and the `.data` strings passed by address are
+//! read from guest memory as the old bodies do.
 //!
 //! Not reproduced on purpose: cycle charges, register saves, the stale argument registers the
 //! old bodies leave for callees that do not read them, the event timing of the three fixed
 //! member-clear loops in the constructor beyond their old `event_due` back-edge checks (their
 //! body writes no state in the first loop and fixed memory ranges in the others), and the
-//! constructor's dead no-op loop (`l_284fc0`) with its 3 register-only iterations. The world
-//! load's parser loops keep the old `event_due` back-edge checks. Kernel services: none.
+//! constructor's dead no-op loop (`l_284fc0`) with its 3 register-only iterations. Kernel
+//! services: none.
 
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::reg::*;
@@ -55,26 +52,6 @@ const SPEECH_CREATE_INSTANCE: u32 = 0x002b_0e60;
 const LOAD_LOADING_SCREEN_BANK: u32 = 0x0028_f700;
 /// `cSSXAudio_HandleUserChunk`, passed as the user-data client callback.
 const HANDLE_USER_CHUNK: u32 = 0x0028_9650;
-
-const INIT_SOUND_LEVELS: u32 = 0x0028_8d18;
-const ASYNC_INIT: u32 = 0x0028_a1e8;
-const FILE_PARSER_CTOR: u32 = 0x002a_77f8;
-const FILE_PARSER_FIND_SECTION: u32 = 0x002a_7bf8;
-const FILE_PARSER_IS_EOF: u32 = 0x002a_7f90;
-const FILE_PARSER_GET_NAME: u32 = 0x002a_7da0;
-const FILE_PARSER_ASSIGN_STRING: u32 = 0x002a_7ff8;
-const FILE_PARSER_FIND_NEXT_SECTION: u32 = 0x002a_7b08;
-const FILE_PARSER_DTOR: u32 = 0x002a_7890;
-const STRCASECMP: u32 = 0x0041_aa88;
-const STRCMP: u32 = 0x0041_65a8;
-const STRCPY: u32 = 0x0041_66f4;
-const SPRINTF: u32 = 0x0041_7828;
-const BANK_SYNC_LOAD: u32 = 0x0028_bc58;
-const BANK_ALLOC_MEM: u32 = 0x0028_bda8;
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const CROWD_SYS_INIT: u32 = 0x002a_6d78;
-const LOAD_GRUNT_BANKS: u32 = 0x0029_f3f8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -134,9 +111,6 @@ const A_SCRIPTED_DJ_LINE: u32 = 0x5818;
 const A_LAST_UBER_LEVEL: u32 = 0x581c;
 const A_UBER_VIEW_INDEX: u32 = 0x5820;
 const A_STOP_SPEECH_ON_RESUME: u32 = 0x5828;
-const A_USED_BANK: u32 = 0x5838;
-const A_NEXT_USED_BANK: u32 = 0x5878;
-const A_SWAP_BASE_PATH: u32 = 0x587c;
 const A_PLAY_HISTORY_SIZE: u32 = 0x597c;
 const A_PLAY_HISTORY_ARRAY: u32 = 0x5980;
 const A_PLAY_HISTORY_HEAD: u32 = 0x5984;
@@ -185,62 +159,16 @@ const A_TRACK_BANK_LOADED: u32 = 0x6c70;
 const A_TRACK_BANK_LOADED_SECTION: u32 = 0x6c78;
 const A_PLAY_INTRO_MOVIE_WITH_DJ: u32 = 0x6c88;
 
-/// Guest strings and globals used by the world load.
-const GAME_PATH_BYTE: u32 = 0x0053_5c11;
-const STR_GLOBAL: u32 = 0x004a_3570;
-const STR_BASEPATH: u32 = 0x0048_28c0;
-const STR_MAIN: u32 = 0x004a_3580;
-const STR_FORMAT: u32 = 0x004a_3588;
-const STR_DATA_PREFIX: u32 = 0x004a_3590;
-const STR_WORLD_WORD: u32 = 0x004a_35a0;
-const STR_WORLD_SHORT: u32 = 0x004a_35a4;
-const STR_EMPTY: u32 = 0x004a_35a8;
-const STR_BOARD: u32 = 0x004a_35b0;
-const STR_CROWD: u32 = 0x004a_35b8;
-const STR_AUX: u32 = 0x004a_35c0;
-const STR_TRICKY: u32 = 0x004a_35c8;
-const STR_LAND: u32 = 0x004a_35d0;
-const STR_SPUBOARD: u32 = 0x0048_28d0;
-const STR_MOUNTAIN: u32 = 0x0048_28e0;
-const STR_TRANSPORT: u32 = 0x0048_28f0;
 /// `cSpeechSys_CreateInstance`'s name argument (`str_CHAR`).
 const STR_CHAR: u32 = 0x004a_3568;
-/// The `.lit4` constants the constructors load: the master volume at `gp - 0x4660`, the
-/// world banks file pointer at `gp + 0x464` and `str_H` at `gp + 0x468`.
+/// The `.lit4` constant the constructors load: the master volume at `gp - 0x4660`.
 const GP_MASTER_VOLUME: i32 = -0x4660;
-const GP_BANKS_INF: u32 = 0x464;
-const GP_STR_H: u32 = 0x468;
 
 /// The constructor's frame size and the offsets of its stack vtable copies.
 const CTOR_FRAME: u32 = 0x130;
 const FRAME_SOUND_VT: u32 = 0x000;
 const FRAME_MONITOR_VT: u32 = 0x020;
 const FRAME_BANK_VT: u32 = 0x060;
-
-/// The world load's frame size and local buffer offsets.
-const LOAD_FRAME: u32 = 0xad0;
-const LOAD_EXT: u32 = 0x000;
-const LOAD_KEY: u32 = 0x040;
-const LOAD_PARSER: u32 = 0x0c0;
-const LOAD_NAME: u32 = 0x8d0;
-const LOAD_VAL: u32 = 0x950;
-const LOAD_MSG: u32 = 0x9b0;
-const LOAD_NAME_PTR_SLOT: u32 = 0xa20;
-/// `cFileParser` fields relative to the parser object.
-const PARSER_M_BASE_PTR: u32 = 0x04;
-const PARSER_M_PTR: u32 = 0x08;
-/// The world-load bank table keys and their bank slots.
-const BANK_SLOTS: [(u32, u32); 9] = [
-    (STR_MAIN, 0),
-    (STR_BOARD, 1),
-    (STR_SPUBOARD, 0x10),
-    (STR_CROWD, 5),
-    (STR_AUX, 6),
-    (STR_TRICKY, 7),
-    (STR_MOUNTAIN, 2),
-    (STR_TRANSPORT, 4),
-    (STR_LAND, 10),
-];
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -280,14 +208,6 @@ fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     for i in 0..count {
         let v = c.ld(src.wrapping_add(8 * i));
         c.sd(dst.wrapping_add(8 * i), v);
-    }
-}
-
-#[allow(dead_code)]
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
     }
 }
 
@@ -647,209 +567,6 @@ fn a_ssx_audio_system_ctor(c: &mut Cpu) {
     done_v0_64(c, ra, r);
 }
 
-// --- SSXAudioSystem_LoadWorldAudio. ------------------------------------------------------------
-
-/// `void cSSXAudio_InGameLoad(cSSXAudio* self)` (0x002862a8): parses `banks.inf` (the GLOBAL
-/// BASEPATH, then the WORLD section's keys and their `data/` + path + value bank names), queues
-/// the MAIN, BOARD, SPUBOARD, CROWD, AUX, TRICKY, MOUNTAIN, TRANSPORT and LAND banks,
-/// reserves slots 3 and 12, loads the crowd sounds for the race type and the grunt banks, marks
-/// race music on and destroys the parser.
-pub fn ssx_audio_system_load_world_audio(c: &mut Cpu, self_: u64) -> R<()> {
-    let t = self_ as u32;
-    with_stack(c, LOAD_FRAME, |c, frame| -> R<()> {
-        let ext = frame.wrapping_add(LOAD_EXT);
-        let key = frame.wrapping_add(LOAD_KEY);
-        let parser = frame.wrapping_add(LOAD_PARSER);
-        let name = frame.wrapping_add(LOAD_NAME);
-        let val = frame.wrapping_add(LOAD_VAL);
-        let msg = frame.wrapping_add(LOAD_MSG);
-
-        let world_word = c.lw(STR_WORLD_WORD);
-        c.sw(ext, world_word);
-        let world_short = c.lhu(STR_WORLD_SHORT);
-        c.sh(ext.wrapping_add(4), world_short);
-
-        call_full(c, INIT_SOUND_LEVELS, [self_, 1, 0, 0, 0, 0, 0, 0])?;
-
-        let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-        let queue = c.lw(root);
-        call_full(c, ASYNC_INIT, [queue, 0, 0, 0, 0, 0, 0, 0])?;
-
-        let used0 = c.lbu(STR_EMPTY) as u8;
-        wr32(c, t.wrapping_add(A_NEXT_USED_BANK), 0);
-        c.sb(t.wrapping_add(A_USED_BANK), u64::from(used0));
-        let gp = c.g[GP][0] as u32;
-        let banks_inf = c.lw(gp.wrapping_add(GP_BANKS_INF));
-        call_full(
-            c,
-            FILE_PARSER_CTOR,
-            [sx(parser), banks_inf, 0x100, 0, 0, 0, 0, 0],
-        )?;
-
-        let start = c.lw(parser.wrapping_add(PARSER_M_BASE_PTR));
-        c.sw(parser.wrapping_add(PARSER_M_PTR), start);
-        let found = call_full(
-            c,
-            FILE_PARSER_FIND_SECTION,
-            [sx(parser), u64::from(STR_GLOBAL), 0, 0, 0, 0, 0, 0],
-        )?;
-        let mut restart = c.lw(parser.wrapping_add(PARSER_M_BASE_PTR)) as u32;
-        if found != 0 {
-            loop {
-                let eof = call_full(c, FILE_PARSER_IS_EOF, [sx(parser), 0, 0, 0, 0, 0, 0, 0])?;
-                let more = eof == 0;
-                restart = c.lw(parser.wrapping_add(PARSER_M_BASE_PTR)) as u32;
-                if !more {
-                    break;
-                }
-                if crate::events::event_due(c) {
-                    crate::events::deliver_event_here(c, 0x0028_6360);
-                }
-                let k = call_full(c, FILE_PARSER_GET_NAME, [sx(parser), 0, 0, 0, 0, 0, 0, 0])?;
-                let cmp = call_full(
-                    c,
-                    STRCASECMP,
-                    [k, u64::from(STR_BASEPATH), 0, 0, 0, 0, 0, 0],
-                )?;
-                if cmp == 0 {
-                    call_full(
-                        c,
-                        FILE_PARSER_ASSIGN_STRING,
-                        [sx(parser), u64::from(STR_BASEPATH), sx(key), 0, 0, 0, 0, 0],
-                    )?;
-                }
-            }
-        }
-
-        wr32(c, frame.wrapping_add(LOAD_NAME_PTR_SLOT), name);
-        let val_ptr = sx(val);
-        let msg_ptr = sx(msg);
-        wr32(c, parser.wrapping_add(PARSER_M_PTR), restart);
-
-        'sections: loop {
-            let section = call_full(
-                c,
-                FILE_PARSER_FIND_NEXT_SECTION,
-                [sx(parser), 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            if section == 0 {
-                break 'sections;
-            }
-            if crate::events::event_due(c) {
-                crate::events::deliver_event_here(c, 0x0028_63c0);
-            }
-            let cmp = call_full(c, STRCMP, [section, sx(ext), 0, 0, 0, 0, 0, 0])?;
-            let name_ptr = c.lw(frame.wrapping_add(LOAD_NAME_PTR_SLOT));
-            if cmp != 0 {
-                continue 'sections;
-            }
-            call_full(c, STRCPY, [name_ptr, sx(key), 0, 0, 0, 0, 0, 0])?;
-            let name_for_second = c.lw(frame.wrapping_add(LOAD_NAME_PTR_SLOT));
-            call_full(
-                c,
-                STRCPY,
-                [
-                    sx(t.wrapping_add(A_SWAP_BASE_PATH)),
-                    name_for_second,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let loaded_name = c.lw(frame.wrapping_add(LOAD_NAME_PTR_SLOT));
-
-            loop {
-                let eof = call_full(c, FILE_PARSER_IS_EOF, [sx(parser), 0, 0, 0, 0, 0, 0, 0])?;
-                if eof != 0 {
-                    break;
-                }
-                if crate::events::event_due(c) {
-                    crate::events::deliver_event_here(c, 0x0028_63f0);
-                }
-                let k = call_full(c, FILE_PARSER_GET_NAME, [sx(parser), 0, 0, 0, 0, 0, 0, 0])?;
-                call_full(
-                    c,
-                    FILE_PARSER_ASSIGN_STRING,
-                    [
-                        sx(parser),
-                        u64::from(STR_BASEPATH),
-                        loaded_name,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
-                let mut matched = None;
-                for &(key_addr, slot) in BANK_SLOTS.iter() {
-                    let cmp = call_full(c, STRCASECMP, [k, u64::from(key_addr), 0, 0, 0, 0, 0, 0])?;
-                    if cmp == 0 {
-                        matched = Some((key_addr, slot));
-                        break;
-                    }
-                }
-                if let Some((key_addr, slot)) = matched {
-                    call_full(
-                        c,
-                        FILE_PARSER_ASSIGN_STRING,
-                        [sx(parser), u64::from(key_addr), val_ptr, 0, 0, 0, 0, 0],
-                    )?;
-                    call_full(
-                        c,
-                        SPRINTF,
-                        [
-                            msg_ptr,
-                            u64::from(STR_FORMAT),
-                            u64::from(STR_DATA_PREFIX),
-                            loaded_name,
-                            val_ptr,
-                            0,
-                            0,
-                            0,
-                        ],
-                    )?;
-                    let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-                    let bank = c.lw(root);
-                    call_full(
-                        c,
-                        BANK_SYNC_LOAD,
-                        [bank, u64::from(slot), msg_ptr, 0, 0, 0, 0, 0],
-                    )?;
-                }
-            }
-        }
-
-        let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-        let bank = c.lw(root);
-        call_full(c, BANK_ALLOC_MEM, [bank, 3, 0x19000, 0, 0, 0, 0, 0])?;
-        let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-        let bank = c.lw(root);
-        call_full(c, BANK_ALLOC_MEM, [bank, 0xc, 0x6a400, 0, 0, 0, 0, 0])?;
-        let be = call_full(c, BE_GET_INSTANCE, [0, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, BE_GET_INTERFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
-        let path_byte = c.lb(GAME_PATH_BYTE);
-        let gp = c.g[GP][0] as u32;
-        let str_h = c.lw(gp.wrapping_add(GP_STR_H));
-        let mode = if path_byte == 2 { 2 } else { 1 };
-        call_full(c, CROWD_SYS_INIT, [self_, str_h, sx(ext), mode, 5, 0, 0, 0])?;
-        call_full(c, LOAD_GRUNT_BANKS, [self_, 0, 0, 0, 0, 0, 0, 0])?;
-        wr32(c, t.wrapping_add(A_RACE_MUSIC_ON), 1);
-        call_full(c, FILE_PARSER_DTOR, [sx(parser), 2, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
-}
-
-#[allow(dead_code)]
-fn a_ssx_audio_system_load_world_audio(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_load_world_audio(c, crate::abi::arg64(c, 0));
-    done_void(c, ra, r);
-}
-
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x0028_4c68, a_ssx_audio_system_ctor, "SSXAudioSystem_ctor")];
@@ -879,33 +596,10 @@ mod tests {
     const CTRL: u32 = DATA + 0x30000;
     const COUNTER: u32 = CTRL;
     const UNWIND_AT: u32 = CTRL + 0x04;
-    const COPY_MARKER: u32 = CTRL + 0x08;
-    const FIND_GLOBAL: u32 = CTRL + 0x0c;
-    const MATCH_GLOBAL: u32 = CTRL + 0x10;
-    const MATCH_KEY: u32 = CTRL + 0x14;
-    const START_WORD: u32 = CTRL + 0x18;
-    const DTOR_ANSWER: u32 = CTRL + 0x1c;
     const GAIN_ANSWER: u32 = CTRL + 0x20;
-    const BE_ANSWER: u32 = CTRL + 0x28;
-    const IFACE_ANSWER: u32 = CTRL + 0x30;
-    const EOF_N: u32 = CTRL + 0x40;
-    const GETNAME_N: u32 = CTRL + 0x44;
-    const NEXT_N: u32 = CTRL + 0x48;
-    const STRCMP_N: u32 = CTRL + 0x4c;
-    const SPRINTF_N: u32 = CTRL + 0x50;
-    const ALLOC_N: u32 = CTRL + 0x54;
-    const CROWD_N: u32 = CTRL + 0x58;
-    const ISEOF_WORDS: u32 = CTRL + 0x100;
-    const NEXT_WORDS: u32 = CTRL + 0x140;
-    const STRCMP_WORDS: u32 = CTRL + 0x180;
-    const SPRINTF_T0_LOG: u32 = CTRL + 0x400;
-    const ALLOC_T0_LOG: u32 = CTRL + 0x440;
-    const CROWD_T0_LOG: u32 = CTRL + 0x480;
     const CREATE_JOURNAL: u32 = CTRL + 0x4c0;
     const STREAM_SYS_T0_LOG: u32 = CTRL + 0x500;
     const CONTROLLER_T0_LOG: u32 = CTRL + 0x508;
-    const NAME_POOL: u32 = DATA + 0x25000;
-    const SECTION_POOL: u32 = DATA + 0x24000;
 
     const SOUND_VTABLE: [u64; 4] = [
         0x1111_2222_0000_fff4,
@@ -942,12 +636,6 @@ mod tests {
     fn next_call(c: &mut Cpu) -> u32 {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n.wrapping_add(1));
-        n
-    }
-
-    fn next_for(c: &mut Cpu, at: u32) -> u32 {
-        let n = c.bus.read32(at);
-        c.bus.write32(at, n.wrapping_add(1));
         n
     }
 
@@ -1112,139 +800,6 @@ mod tests {
             f_0028f700__generated,
             LOAD_LOADING_SCREEN_BANK
         ),
-        (
-            fake_00288d18,
-            s07,
-            OVERRIDE_00288D18,
-            f_00288d18__generated,
-            INIT_SOUND_LEVELS
-        ),
-        (
-            fake_0028a1e8,
-            s07,
-            OVERRIDE_0028A1E8,
-            f_0028a1e8__generated,
-            ASYNC_INIT
-        ),
-        (
-            fake_002a77f8,
-            s08,
-            OVERRIDE_002A77F8,
-            f_002a77f8__generated,
-            FILE_PARSER_CTOR
-        ),
-        (
-            fake_002a7bf8,
-            s08,
-            OVERRIDE_002A7BF8,
-            f_002a7bf8__generated,
-            FILE_PARSER_FIND_SECTION
-        ),
-        (
-            fake_002a7f90,
-            s08,
-            OVERRIDE_002A7F90,
-            f_002a7f90__generated,
-            FILE_PARSER_IS_EOF
-        ),
-        (
-            fake_002a7da0,
-            s08,
-            OVERRIDE_002A7DA0,
-            f_002a7da0__generated,
-            FILE_PARSER_GET_NAME
-        ),
-        (
-            fake_002a7ff8,
-            s08,
-            OVERRIDE_002A7FF8,
-            f_002a7ff8__generated,
-            FILE_PARSER_ASSIGN_STRING
-        ),
-        (
-            fake_002a7b08,
-            s08,
-            OVERRIDE_002A7B08,
-            f_002a7b08__generated,
-            FILE_PARSER_FIND_NEXT_SECTION
-        ),
-        (
-            fake_0041aa88,
-            s15,
-            OVERRIDE_0041AA88,
-            f_0041aa88__generated,
-            STRCASECMP
-        ),
-        (
-            fake_004165a8,
-            s15,
-            OVERRIDE_004165A8,
-            f_004165a8__generated,
-            STRCMP
-        ),
-        (
-            fake_004166f4,
-            s15,
-            OVERRIDE_004166F4,
-            f_004166f4__generated,
-            STRCPY
-        ),
-        (
-            fake_00417828,
-            s15,
-            OVERRIDE_00417828,
-            f_00417828__generated,
-            SPRINTF
-        ),
-        (
-            fake_0028bc58,
-            s07,
-            OVERRIDE_0028BC58,
-            f_0028bc58__generated,
-            BANK_SYNC_LOAD
-        ),
-        (
-            fake_0028bda8,
-            s07,
-            OVERRIDE_0028BDA8,
-            f_0028bda8__generated,
-            BANK_ALLOC_MEM
-        ),
-        (
-            fake_0014dc80,
-            s01,
-            OVERRIDE_0014DC80,
-            f_0014dc80__generated,
-            BE_GET_INSTANCE
-        ),
-        (
-            fake_0014dd58,
-            s01,
-            OVERRIDE_0014DD58,
-            f_0014dd58__generated,
-            BE_GET_INTERFACE
-        ),
-        (
-            fake_002a6d78,
-            s08,
-            OVERRIDE_002A6D78,
-            f_002a6d78__generated,
-            CROWD_SYS_INIT
-        ),
-        (
-            fake_0029f3f8,
-            s08,
-            OVERRIDE_0029F3F8,
-            f_0029f3f8__generated,
-            LOAD_GRUNT_BANKS
-        ),
-        (
-            fake_002a7890,
-            s08,
-            OVERRIDE_002A7890,
-            f_002a7890__generated,
-            FILE_PARSER_DTOR
-        ),
     );
 
     fn dispatch(c: &mut Cpu, target: u32) {
@@ -1282,74 +837,6 @@ mod tests {
                 c.bus.write64(CREATE_JOURNAL + 8, c.g[T1][0]);
                 c.bus.write64(CREATE_JOURNAL + 16, c.g[T2][0]);
             }
-            INIT_SOUND_LEVELS | ASYNC_INIT | BANK_SYNC_LOAD | LOAD_GRUNT_BANKS => {}
-            FILE_PARSER_CTOR => {
-                let parser = c.g[A0][0] as u32;
-                let start = rd32(c, START_WORD);
-                wr32(c, parser.wrapping_add(PARSER_M_BASE_PTR), start);
-            }
-            FILE_PARSER_FIND_SECTION => {
-                v0 = u64::from(rd32(c, FIND_GLOBAL) & 1);
-            }
-            FILE_PARSER_IS_EOF => {
-                let i = next_for(c, EOF_N) & 15;
-                v0 = u64::from(rd32(c, ISEOF_WORDS + 4 * i) & 1);
-            }
-            FILE_PARSER_GET_NAME => {
-                let i = next_for(c, GETNAME_N) & 15;
-                v0 = sx(NAME_POOL + 8 * i);
-            }
-            FILE_PARSER_ASSIGN_STRING => {
-                let out = c.g[A2][0] as u32;
-                let start = rd32(c, START_WORD);
-                wr32(c, out, start);
-            }
-            FILE_PARSER_FIND_NEXT_SECTION => {
-                let i = next_for(c, NEXT_N) & 15;
-                let w = rd32(c, NEXT_WORDS + 4 * i);
-                v0 = if w == 0 { 0 } else { sx(w) };
-            }
-            STRCASECMP => {
-                let a1 = c.g[A1][0] as u32;
-                let eq = if a1 == STR_BASEPATH {
-                    rd32(c, MATCH_GLOBAL) != 0
-                } else {
-                    let wanted = rd32(c, MATCH_KEY);
-                    wanted != 0 && a1 == wanted
-                };
-                v0 = if eq { 0 } else { 1 };
-            }
-            STRCMP => {
-                let i = next_for(c, STRCMP_N) & 15;
-                v0 = u64::from(rd32(c, STRCMP_WORDS + 4 * i) & 1);
-            }
-            STRCPY => {
-                let dst = c.g[A0][0] as u32;
-                let marker = rd32(c, COPY_MARKER);
-                wr32(c, dst, marker);
-                v0 = sx(dst);
-            }
-            SPRINTF => {
-                let i = next_for(c, SPRINTF_N) & 15;
-                wr32(c, SPRINTF_T0_LOG + 4 * i, c.g[T0][0] as u32);
-            }
-            BANK_ALLOC_MEM => {
-                let i = next_for(c, ALLOC_N) & 7;
-                c.bus.write64(ALLOC_T0_LOG + 8 * i, c.g[T0][0]);
-            }
-            BE_GET_INSTANCE => {
-                v0 = c.bus.read64(BE_ANSWER);
-            }
-            BE_GET_INTERFACE => {
-                v0 = c.bus.read64(IFACE_ANSWER);
-            }
-            CROWD_SYS_INIT => {
-                let i = next_for(c, CROWD_N) & 7;
-                c.bus.write64(CROWD_T0_LOG + 8 * i, c.g[T0][0]);
-            }
-            FILE_PARSER_DTOR => {
-                v0 = sx(rd32(c, DTOR_ANSWER));
-            }
             _ => {}
         }
         c.g[V0][0] = v0;
@@ -1376,18 +863,6 @@ mod tests {
     fn new_ctor(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         a_ssx_audio_system_ctor(c);
-        record(c, ra);
-    }
-
-    fn old_load(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ee::s07::f_002862a8__generated(c);
-        record(c, ra);
-    }
-
-    fn new_load(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        a_ssx_audio_system_load_world_audio(c);
         record(c, ra);
     }
 
@@ -1473,162 +948,6 @@ mod tests {
             new_ctor,
             64,
             &|c, seed| ctor_fixture(c, seed),
-            fakes::kernel_map,
-            &[],
-        );
-    }
-
-    fn load_fixture(c: &mut Cpu, seed: u32) {
-        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0028_62a8, 0);
-        install();
-        c.pc = 0x0028_62a8;
-        c.g[RA][0] = sx(0x0040_0000 + 8 * (seed & 0x1ff));
-        c.bus.write32(GATE, MAGIC);
-        c.bus.write32(COUNTER, 0);
-        let p = seed % 16;
-        let group = seed / 16;
-        let unwind = match group {
-            0 => u32::MAX,
-            1 => 0,
-            2 => 3,
-            3 => 7,
-            4 => 10,
-            5 => 14,
-            _ => 21,
-        };
-        c.bus.write32(UNWIND_AT, unwind);
-        for i in 0..16u32 {
-            wr32(c, ISEOF_WORDS + 4 * i, 1);
-            wr32(c, NEXT_WORDS + 4 * i, 0);
-            wr32(c, STRCMP_WORDS + 4 * i, 1);
-        }
-        wr32(c, FIND_GLOBAL, 0);
-        wr32(c, MATCH_GLOBAL, 0);
-        wr32(c, MATCH_KEY, 0);
-        wr32(c, START_WORD, r.next_u32() | 1);
-        wr32(c, COPY_MARKER, r.next_u32());
-        wr32(c, DTOR_ANSWER, r.next_u32());
-        c.bus.write64(
-            BE_ANSWER,
-            (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32()),
-        );
-        c.bus.write64(
-            IFACE_ANSWER,
-            (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32()),
-        );
-
-        let sec1 = SECTION_POOL;
-        let sec2 = SECTION_POOL + 0x40;
-        match p {
-            0 => {}
-            1 => {
-                wr32(c, FIND_GLOBAL, 1);
-            }
-            2 => {
-                wr32(c, FIND_GLOBAL, 1);
-                wr32(c, ISEOF_WORDS, 0);
-                wr32(c, MATCH_GLOBAL, 1);
-            }
-            3 => {
-                wr32(c, FIND_GLOBAL, 1);
-                wr32(c, ISEOF_WORDS, 0);
-                wr32(c, ISEOF_WORDS + 4, 0);
-            }
-            4 => {
-                wr32(c, NEXT_WORDS, sec1);
-                wr32(c, STRCMP_WORDS, 0);
-            }
-            5 => {
-                wr32(c, NEXT_WORDS, sec1);
-                wr32(c, NEXT_WORDS + 4, sec2);
-                wr32(c, STRCMP_WORDS, 1);
-                wr32(c, STRCMP_WORDS + 4, 0);
-                wr32(c, ISEOF_WORDS, 0);
-                wr32(c, MATCH_KEY, STR_MAIN);
-            }
-            6..=13 => {
-                let keys = [
-                    STR_BOARD,
-                    STR_SPUBOARD,
-                    STR_CROWD,
-                    STR_AUX,
-                    STR_TRICKY,
-                    STR_MOUNTAIN,
-                    STR_TRANSPORT,
-                    STR_LAND,
-                ];
-                wr32(c, NEXT_WORDS, sec1);
-                wr32(c, STRCMP_WORDS, 0);
-                wr32(c, ISEOF_WORDS, 0);
-                wr32(c, MATCH_KEY, keys[(p - 6) as usize]);
-            }
-            14 => {
-                wr32(c, NEXT_WORDS, sec1);
-                wr32(c, STRCMP_WORDS, 0);
-                wr32(c, ISEOF_WORDS, 0);
-                wr32(c, ISEOF_WORDS + 4, 0);
-                wr32(c, MATCH_KEY, 0);
-            }
-            _ => {
-                wr32(c, FIND_GLOBAL, 1);
-                wr32(c, ISEOF_WORDS, 0);
-                wr32(c, ISEOF_WORDS + 4, 0);
-                wr32(c, MATCH_GLOBAL, 1);
-                wr32(c, NEXT_WORDS, sec1);
-                wr32(c, NEXT_WORDS + 4, sec2);
-                wr32(c, STRCMP_WORDS, 1);
-                wr32(c, STRCMP_WORDS + 4, 0);
-                wr32(c, ISEOF_WORDS + 12, 0);
-                wr32(c, ISEOF_WORDS + 16, 0);
-                wr32(c, ISEOF_WORDS + 20, 1);
-                wr32(c, MATCH_KEY, STR_CROWD);
-            }
-        }
-
-        let path_byte: u8 = if seed % 3 == 0 {
-            2
-        } else {
-            [0u8, 1, 0xfe, 0x7f][((seed / 3) % 4) as usize]
-        };
-        c.bus.write8(GAME_PATH_BYTE, path_byte);
-        c.bus.write32(STR_WORLD_WORD, r.next_u32());
-        c.bus.write16(STR_WORLD_SHORT, r.next_u32() as u16);
-        c.bus.write8(STR_EMPTY, r.next_u32() as u8);
-        c.bus.write32(
-            GAME_GP.wrapping_add(GP_BANKS_INF),
-            NAME_POOL + 0x800 + 0x10 * (seed % 8),
-        );
-        c.bus.write32(
-            GAME_GP.wrapping_add(GP_STR_H),
-            NAME_POOL + 0x900 + 0x10 * (seed % 8),
-        );
-        fill(c, &mut r, SELF + 0x100, 8);
-        fill(c, &mut r, SELF + A_USED_BANK, 0x48 / 4);
-        fill(c, &mut r, SELF + A_RACE_MUSIC_ON - 4, 3);
-        c.bus.write32(SELF + A_MUSIC_ROOT, ROOT);
-        c.bus.write32(ROOT, BM);
-        let self_ = if seed % 5 == 0 {
-            (u64::from(r.next_u32()) << 32) | u64::from(SELF)
-        } else {
-            u64::from(SELF)
-        };
-        c.g[A0][0] = self_;
-    }
-
-    /// Branches: the GLOBAL section absent / present and immediately EOF / with matching and
-    /// non-matching BASEPATH keys; the WORLD section list empty, a mismatch section followed by
-    /// a matching one, a matching section with an empty key loop; every bank key (MAIN, BOARD,
-    /// SPUBOARD, CROWD, AUX, TRICKY, MOUNTAIN, TRANSPORT, LAND), a non-matching key and two
-    /// keys in one section; the race-path byte 2 versus other values (CrowdSys_Init 2 vs 1);
-    /// every call unwinding at indices 0, 3, 7, 10, 14, 21; noncanonical whole args and the
-    /// whole 64-bit `be`/interface answers forwarded.
-    #[test]
-    fn ssx_audio_system_load_world_audio_boundary() {
-        fakes::boundary_mapped(
-            old_load,
-            new_load,
-            96,
-            &|c, seed| load_fixture(c, seed),
             fakes::kernel_map,
             &[],
         );

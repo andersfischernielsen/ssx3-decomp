@@ -19,12 +19,6 @@
 //! `deliver_event_here` at the old back-edge heads; the adapter sends non-entry resumes through
 //! `jump_out` (same convention as the other dispatcher-shaped sound functions).
 //!
-//! Held out of `TYPED` under Rule 4: `IniParser_ReadFloat` (0x002a7e60) skips whitespace and
-//! reads a token via legacy callees and then calls legacy `sscanf` (0x004178b0) with the guest
-//! stack slot at `sp + 0` as its float out-record and loads `f0` back from that slot. The out-
-//! record is private guest-stack scratch written by a legacy callee and read back by the typed
-//! body; the old body is kept and the frontier is exactly that `sp+0` out-record.
-//!
 //! Floats: none of the implemented functions does FPU arithmetic (`CrowdAudio_StopAll` sets
 //! `f12` to zero bits before each source-removal call). Not reproduced on purpose: cycle
 //! charges, stack frames and register saves (apart from the constructor's vtable copies), event
@@ -283,13 +277,6 @@ pub fn crowd_audio_stop_all(c: &mut Cpu, this: u32) -> R<u64> {
     let result = call_full(c, target, [recv, key, func, 0, 0, 0, 0, 0])?;
     Ok(result)
 }
-
-// --- IniParser_ReadFloat: held out of TYPED under Rule 4 (see module docs). --------------------
-
-// `float IniParser_ReadFloat(IniParser* self)` (0x002a7e60): legacy `SkipWhitespace`,
-// `ReadToken` and `sscanf` with a stack out-record at `sp+0`, read back as `f0`. Held out of
-// `TYPED` under Rule 4 (legacy callee-written out-record on the private guest frame); the old
-// body stays installed.
 
 // --- MIDIBanks_ctor. ---------------------------------------------------------------------------
 

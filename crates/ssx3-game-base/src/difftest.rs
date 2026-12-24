@@ -638,11 +638,11 @@ pub fn compare_boundary(
     setup(&mut a);
     setup(&mut b);
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
-    ssx3_ee_rt::prof::trace::start();
+    ssx3_ee_rt::prof::trace::start_boundary();
     old(&mut a);
     a.flush_objects();
     let mut calls_a = ssx3_ee_rt::prof::trace::take_boundary();
-    ssx3_ee_rt::prof::trace::start();
+    ssx3_ee_rt::prof::trace::start_boundary();
     typed(&mut b);
     b.flush_objects();
     let mut calls_b = ssx3_ee_rt::prof::trace::take_boundary();
