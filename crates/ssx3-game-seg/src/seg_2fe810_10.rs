@@ -8,30 +8,29 @@
 //! calls by address (`call_full`: `a0`..`a3`, `t0`..`t3`, whole 64-bit `v0`), so the call logs
 //! match the old bodies' (same-unit calls included).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee
-//! and read back by the caller across calls; the old register-level body stays in
-//! `ssx3-game`):
-//!
-//! - `libmpeg_IpuCscDma` (0x0040_8df0): its `0x80`-byte frame holds the `0x14`-byte transfer
-//!   state at `frame+0x20` (`cnt` at +0, `stop` at +4, `size` at +8, `addr` at +0xc, `n` at
-//!   +0x10). Its pointer is passed to the register-level `libmpeg_IpuFromDmaHandler`
-//!   (0x0040_8ca8) through `AddDmacHandler`, and that legacy handler writes `cnt` and `stop`
-//!   through the pointer; the old body reads `cnt`/`stop` back after `DispatchCallback` and,
-//!   when `stop` is set, passes the frame's `0x24` word to `libmpeg_Error`. Frontier: the
-//!   handler-written transfer state at `frame+0x20` (bytes `0x20..0x34`).
+//! `libmpeg_IpuCscDma` (0x0040_8df0) keeps its `0x14`-byte transfer state `{cnt, stop, size,
+//! addr, n}` as the machine's typed [`CscXfer`] (`seg_2fe810_11`), shared with its channel 3
+//! chunk handler `libmpeg_IpuFromDmaHandler` (0x0040_8ca8, native handler
+//! `seg_2fe810_11::ipu_from_dma_handler`, registered through `Hooks::add_handler` with
+//! argument 0 like `ssx3_game_sys::mpeg::convert_picture_csc`; the orchestrator registers the
+//! handler entry).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, register
 //! garbage, event back-edge delivery timing (native code charges no cycles), and the dead
 //! `mult` LO/HI writes in `libmpeg_SetupFrameBuffers`. The two IPU busy polls of
 //! `libmpeg_IpuCsc` have no callback in the original; they are bounded and halt with a
 //! message instead of spinning forever. The other IPU/DMAC waits keep the original
-//! 5002-poll callback cadence (with a callback-count bound). Kernel services: none (the
-//! rewritten functions only use guest calls; `libmpeg_IpuCscDma`'s DMAC handler registration
-//! stays in the held old body).
+//! 5002-poll callback cadence (with a callback-count bound). Kernel services: `libmpeg_IpuCscDma`'s
+//! `AddDmacHandler`/`RemoveDmacHandler` are `Hooks::add_handler`/`remove_handler`; the guarded
+//! `EnableDmac`/`DisableDmac` wrappers stay guest calls. The chunk wait lets time pass to the
+//! next event (`waits::wait_round`) and halts after about a second of scanlines.
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::seg_2fe810_11::CscXfer;
+use crate::seg_2fe810_5::{read_words, write_words};
+use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -54,6 +53,12 @@ const NEXT_START_CODE: u32 = 0x0040_7438;
 const SLICE_HEADER_TAIL: u32 = 0x0040_74b8;
 const SCE_IPU_STOP_DMA: u32 = 0x0040_9400;
 const DINTR: u32 = 0x0042_c078;
+const ENABLE_DMAC: u32 = 0x0042_49b8;
+const DISABLE_DMAC: u32 = 0x0042_4950;
+/// `libmpeg_IpuFromDmaHandler`: the DMAC channel 3 handler of `libmpeg_IpuCscDma`.
+const IPU_FROM_DMA_HANDLER: u32 = 0x0040_8ca8;
+/// `str_CSC_handler_error`.
+const CSC_HANDLER_ERROR_MSG: u32 = 0x0049_80d8;
 const EINTR: u32 = 0x0042_c0c0;
 
 // --- Hardware registers and guest data. --------------------------------------------------------
@@ -64,6 +69,7 @@ const IPU_BP: u32 = 0x1000_2020;
 /// `ld` of 64 bits at `0x10002030`: `IPU_TOP` in the low word, `IPU_TOP_BUSY` in the high word.
 const IPU_TOP_LD: u32 = 0x1000_2030;
 
+const D_STAT: u32 = 0x1000_e010;
 const D3_CHCR: u32 = 0x1000_b000;
 const D3_MADR: u32 = 0x1000_b010;
 const D3_QWC: u32 = 0x1000_b020;
@@ -266,7 +272,88 @@ pub fn libmpeg_ipu_csc(c: &mut Cpu, dec_full: u64, addr_full: u64, n_full: u64) 
     })
 }
 
-// --- libmpeg_IpuCscDma (0x408df0) is held out of TYPED; see the module comment. ----------------
+// --- libmpeg_IpuCscDma (0x408df0). ------------------------------------------------------------
+
+/// `void libmpeg_IpuCscDma(MpegDec* dec, u32 addr, int size)` (0x408df0): the long-picture
+/// variant of `libmpeg_IpuCsc`. Sets up the transfer state (`n = size / 1023 + 1` chunks,
+/// `addr = (addr + 0xffc00) & 0xfffffff`), waits for the IPU (sign bit), registers the chunk
+/// handler on DMAC channel 3 (entry 0x408ca8, argument 0: the state is the machine's
+/// [`CscXfer`]), acknowledges channel 3, enables it, stops interrupts, starts the first
+/// 0xffc0-quadword chunk at `addr & 0xfffffff`, re-enables interrupts when they were on, starts
+/// the IPU CSC command `0x700003ff`, raises callback event 4 (a one-word record lent to the
+/// callback chain: an ABI view at a real boundary), waits until the handler has counted `n`
+/// chunks, reports a handler stop through `libmpeg_Error`, waits for the IPU to go idle, then
+/// disables the channel and removes the handler.
+///
+/// Like the old body, the handler's stop flag is read once, right after the event (before the
+/// wait). Not reproduced: the stack frame (only the event record exists), cycle charges, register
+/// garbage; the busy waits are bounded and halt, the chunk wait passes time to the next event.
+pub fn libmpeg_ipu_csc_dma(c: &mut Cpu, dec_full: u64, addr_full: u64, size_full: u64) -> R<()> {
+    let dec = dec_full as u32;
+    let size = size_full as u32;
+    let n = ((size as i32) / 0x3ff).wrapping_add(1) as u32;
+    *c.state::<CscXfer>() = CscXfer {
+        cnt: 0,
+        stop: 0,
+        size,
+        addr: (addr_full as u32).wrapping_add(0x000f_fc00) & 0x0fff_ffff,
+        n,
+    };
+    wait_ipu_idle_sign(
+        c,
+        0x0040_8e60,
+        "libmpeg_IpuCscDma: the IPU stays busy (initial wait)",
+    )?;
+    let id = (c.hooks.add_handler)(c, true, 3, IPU_FROM_DMA_HANDLER, 0);
+    c.sw(D_STAT, 8);
+    call_full(c, ENABLE_DMAC, [3, 0, 0, 0, 0, 0, 0, 0])?;
+    let intr = call_full(c, DINTR, [0; 8])?;
+    c.sw(D3_MADR, ((addr_full as u32) & 0x0fff_ffff) as u64);
+    c.sw(D3_QWC, 0xffc0);
+    c.sw(D3_CHCR, 0x100);
+    if intr != 0 {
+        call_full(c, EINTR, [0; 8])?;
+    }
+    c.sw(IPU_CMD, 0x7000_03ff);
+    with_stack(c, 0x30, |c, ev| {
+        let ev_full = c.g[SP][0];
+        let cb = rd32(c, dec.wrapping_add(DEC_CALLBACK));
+        c.sw(ev, 4);
+        call_full(c, DISPATCH_CALLBACK, [sx(cb), ev_full, 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    })?;
+    // The old body samples the stop flag and the chunk count here, before the wait.
+    let (stop, n) = {
+        let x = c.state::<CscXfer>();
+        (x.stop, x.n)
+    };
+    let mut rounds = 0u32;
+    while (c.state::<CscXfer>().cnt as i32) < (n as i32) {
+        if !wait_round(
+            c,
+            &mut rounds,
+            0x0040_8f30,
+            "libmpeg_IpuCscDma: the chunk handler never finished",
+        ) {
+            return Err(Unwound);
+        }
+    }
+    if stop != 0 {
+        call_full(
+            c,
+            ERROR,
+            [dec_full, sx(CSC_HANDLER_ERROR_MSG), 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+    wait_ipu_idle_sign(
+        c,
+        0x0040_8f68,
+        "libmpeg_IpuCscDma: the IPU stays busy (final wait)",
+    )?;
+    call_full(c, DISABLE_DMAC, [3, 0, 0, 0, 0, 0, 0, 0])?;
+    (c.hooks.remove_handler)(c, true, id);
+    Ok(())
+}
 
 // --- libmpeg_ClearFrameFlags (0x402bb0). ------------------------------------------------------
 
@@ -447,6 +534,35 @@ pub fn libmpeg_slice_header(
     mb_increment: u32,
     predictors: u32,
 ) -> R<u32> {
+    let mut pos = SlicePos {
+        address: rd32(c, mb_address),
+        increment: rd32(c, mb_increment),
+    };
+    let mut preds = read_words::<8>(c, predictors);
+    let r = libmpeg_slice_header_value(c, self_full, &mut pos, &mut preds);
+    // Words the old body did not reach keep their value.
+    c.sw(mb_address, pos.address as u64);
+    c.sw(mb_increment, pos.increment as u64);
+    write_words(c, predictors, &preds);
+    r
+}
+
+/// The macroblock address and increment a slice header sets (the guest's `mbAddress` and
+/// `mbIncrement` words).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlicePos {
+    pub address: u32,
+    pub increment: u32,
+}
+
+/// The owned core of `libmpeg_SliceHeader`: `pos` and the eight predictor words `predictors`
+/// are in/out values (only written where the old body wrote them).
+pub fn libmpeg_slice_header_value(
+    c: &mut Cpu,
+    self_full: u64,
+    pos: &mut SlicePos,
+    predictors: &mut [u32; 8],
+) -> R<u32> {
     let me = self_full as u32;
     c.sw(me.wrapping_add(DEC_ERROR), 0);
     call_full(c, NEXT_START_CODE, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -467,7 +583,7 @@ pub fn libmpeg_slice_header(
         MACROBLOCK_ADDRESS_INCREMENT,
         [self_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    c.sw(mb_increment, mb_inc_full);
+    pos.increment = mb_inc_full as u32;
     let flagged = rd32(c, me.wrapping_add(DEC_ERROR));
     if flagged != 0 {
         call_full(c, ERROR, [self_full, sx(SLICE_ERR_MSG), 0, 0, 0, 0, 0, 0])?;
@@ -480,13 +596,10 @@ pub fn libmpeg_slice_header(
         .wrapping_sub(1);
     let stride = rd32(c, me.wrapping_add(DEC_ROW_STRIDE));
     let prod = (v1 as i32).wrapping_mul(stride as i32) as u32;
-    let address = prod.wrapping_add(mb_inc_full as u32).wrapping_sub(1);
-    c.sw(mb_address, address as u64);
-    c.sw(mb_increment, 1);
+    pos.address = prod.wrapping_add(mb_inc_full as u32).wrapping_sub(1);
+    pos.increment = 1;
     c.sw(me.wrapping_add(DEC_DONE), 1);
-    for off in [0x08u32, 0x14, 0x10, 0x04, 0x00, 0x1c, 0x18, 0x0c] {
-        c.sw(predictors.wrapping_add(off), 0);
-    }
+    *predictors = [0; 8];
     Ok(0)
 }
 
@@ -671,6 +784,12 @@ fn a_libmpeg_ipu_csc(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_libmpeg_ipu_csc_dma(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libmpeg_ipu_csc_dma(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
 fn a_libmpeg_clear_frame_flags(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = libmpeg_clear_frame_flags(c, arg(c, 0));
@@ -776,6 +895,7 @@ fn a_libmpeg_flush_bits(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_8b80, a_libmpeg_ipu_csc, "libmpeg_IpuCsc"),
+    (0x0040_8df0, a_libmpeg_ipu_csc_dma, "libmpeg_IpuCscDma"),
     (
         0x0040_2bb0,
         a_libmpeg_clear_frame_flags,
@@ -872,6 +992,11 @@ mod tests {
     const CFG_DISPATCH_MUT_VAL: u32 = 0x80; // u32
     const CFG_CALLBACK_COUNT: u32 = 0x84; // u32
     const CFG_DISPATCH_COUNT: u32 = 0x88; // u32
+    /// Nonzero: the first dispatch plays the chunk handler of `libmpeg_IpuCscDma` (the old
+    /// body's stack state at `a1 + 0x20`, the typed side's `CscXfer`): every chunk is fed
+    /// (`cnt = n`) and the stop flag is `CFG_CSC_STOP`.
+    const CFG_CSC_FEED: u32 = 0x8c; // u32
+    const CFG_CSC_STOP: u32 = 0x90; // u32
 
     /// IPU input FIFO (the fixture feeds a quadword through it on some IpuVdec seeds).
     const IPU_IN_FIFO: u32 = 0x1000_7010;
@@ -967,6 +1092,18 @@ mod tests {
                 let val = cfg32(c, CFG_DISPATCH_MUT_VAL);
                 c.bus.write32(addr, val);
             }
+        }
+        if cfg32(c, CFG_CSC_FEED) != 0 {
+            // The old body's state (cnt +0, stop +4, n +0x10 from `a1 + 0x20`); on the typed
+            // side these words are scratch below its event record, and the state is the value.
+            let state = ev_ptr.wrapping_add(0x20);
+            let stop = cfg32(c, CFG_CSC_STOP);
+            let n = c.bus.read32(state + 0x10);
+            c.bus.write32(state, n);
+            c.bus.write32(state + 4, stop);
+            let x = c.state::<CscXfer>();
+            x.cnt = x.n;
+            x.stop = stop;
         }
         // Finish the DMA channel 3 transfer and leave the IPU idle for libmpeg_IpuCsc.
         c.sw(D3_CHCR, 0);
@@ -1287,6 +1424,95 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- libmpeg_IpuCscDma. ------------------------------------------------------------------
+    // Branches reached: DIntr whole-word zero/nonzero (EIntr or not), address masking and the
+    // `+0xffc00` state address, `n = size / 1023 + 1` for sizes below, at and above one chunk
+    // and negative ones, the handler stop flag set (libmpeg_Error with the message) or clear,
+    // event 4 through the one-word record, the handler registration (channel 3, argument 0) and
+    // removal. The first dispatch plays the chunk handler (all chunks fed), so the chunk wait
+    // is not entered; the handler's own steps are tested in `seg_2fe810_11`. Not reached: the
+    // bodies of the two IPU waits and the chunk wait (the fixture IPU is idle and the handler
+    // finished before the wait).
+    pair_void!(
+        old_ipu_csc_dma,
+        new_ipu_csc_dma,
+        ssx3_ee::s15::f_00408df0__generated,
+        a_libmpeg_ipu_csc_dma
+    );
+
+    /// The old body's kernel calls as the typed side makes them: handler registration with
+    /// argument 0 (the old body passed a stack pointer); the guarded `Enable/DisableDmac`
+    /// wrappers are guest calls on both sides.
+    fn csc_dma_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if matches!(r[0] as u32, ENABLE_DMAC | DISABLE_DMAC) {
+            return fakes::Map::Keep;
+        }
+        match fakes::kernel_map(c, r) {
+            fakes::Map::As(mut a) if a[0] == fakes::hook::ADD_HANDLER as u64 => {
+                a[4] = 0;
+                fakes::Map::As(a)
+            }
+            m => m,
+        }
+    }
+
+    #[test]
+    fn libmpeg_ipu_csc_dma_boundary() {
+        install_fakes();
+        fakes::boundary_mapped(
+            old_ipu_csc_dma,
+            new_ipu_csc_dma,
+            64,
+            &|c, seed| {
+                let mut r = begin(c, seed, 0x0040_8df0);
+                let dec = OBJ;
+                c.bus.write32(dec + DEC_CALLBACK, BUF);
+                let intr = match seed % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x0000_0001_0000_0000,
+                    _ => full64(&mut r) | 1,
+                };
+                c.bus.write64(CFG + CFG_DINTR, intr);
+                c.bus.write64(CFG + CFG_EINTR, full64(&mut r));
+                c.bus.write64(CFG + CFG_ERROR_RET, full64(&mut r));
+                c.bus.write64(CFG + CFG_DISPATCH_RET, full64(&mut r));
+                c.bus.write32(CFG + CFG_CSC_FEED, 1);
+                c.bus.write32(CFG + CFG_CSC_STOP, (seed % 3 == 0) as u32);
+                let hi = if seed % 5 == 0 {
+                    0x0000_0001_0000_0000u64
+                } else {
+                    0
+                };
+                c.g[A0][0] = hi | dec as u64;
+                c.g[A1][0] = if seed % 3 == 1 {
+                    full64(&mut r)
+                } else {
+                    r.next_u32() as u64
+                };
+                let size = match seed % 8 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x3ff,
+                    3 => 0x3fe,
+                    4 => 0x2000,
+                    5 => 0xffff_ffff,
+                    6 => 0x8000_0000,
+                    _ => r.next_u32(),
+                };
+                let hi_n = if seed % 2 == 0 {
+                    0
+                } else {
+                    0xffff_ffff_0000_0000u64
+                };
+                c.g[A2][0] = hi_n | size as u64;
+                c.g[A3][0] = full64(&mut r);
+            },
+            csc_dma_map,
             &[],
         );
     }
@@ -1617,19 +1843,12 @@ mod tests {
                 let me = OBJ;
                 c.bus.write32(me + DEC_ROW_STRIDE, 1 + r.next_u32() % 64);
                 c.bus.write32(me + DEC_DONE, r.next_u32());
-                let mut mb_addr = BUF;
-                let mut mb_inc = BUF + 0x10;
-                let mut preds = BUF + 0x20;
-                if seed % 7 == 0 {
-                    mb_addr = BUF + 0x80;
-                    mb_inc = BUF + 0x80;
-                    preds = BUF + 0x80;
-                } else if seed % 7 == 1 {
-                    mb_inc = mb_addr;
-                }
-                if seed % 13 == 0 {
-                    mb_inc = me + DEC_ERROR;
-                }
+                // Separate output words: the typed core owns them (the former classes aliasing
+                // `mbAddress`/`mbIncrement`/the predictors or `mbIncrement` with `self+0x11c`
+                // are gone; the game never aliases them).
+                let mb_addr = BUF;
+                let mb_inc = BUF + 0x10;
+                let preds = BUF + 0x20;
                 c.bus.write32(mb_addr, r.next_u32());
                 c.bus.write32(mb_inc, r.next_u32());
                 for i in 0..8u32 {

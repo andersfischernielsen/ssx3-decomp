@@ -10,27 +10,27 @@
 //! scratch buffer lent to `libmpeg_DispatchCallback` for that single call (old frame size
 //! `0x30`).
 //!
-//! Held out of `TYPED` with its old body in place:
-//! - `__kernel_rem_pio2f` (0x0040ec58): its generated/old frame arrays `iq[20]` (`frame+0x00`),
-//!   `f[20]` (`frame+0x50`), `fq[20]` (`frame+0xa0`) and `q[20]` (`frame+0xf0`) alias each other
-//!   and the words below the frame (`frame-0x0c..frame-0x04`), and the old body reads those
-//!   uninitialised words whenever `init_jk[prec] <= 0` (e.g. the image's `init_jk[3] == 0`) or
-//!   after `chop` drops `jz` below zero (`iq[jz]`, `iq[jz-1]`, `q[-1]`, `fq[-1]`), with the
-//!   observable return/`y[]` depending on that private stack prefill. Exact frontier: the
-//!   private frame's adjacent-array / below-frame reads on those paths (and the private frame
-//!   at `frame+0x00..frame+0x13f`); converting it needs a stack-mirroring hack, not typed
-//!   locals, so it stays held.
+//! `__kernel_rem_pio2f` (0x0040ec58) is native too: fdlibm's reduction of a huge float by pi/2 as
+//! plain Rust over owned arrays (`iq`, `f`, `q`, `fq`, 20 words each, zeroed), PS2 float
+//! arithmetic through [`FpuF32`] in the old operation order. Its inputs stay in guest memory
+//! (`x`, `ipio2`, `init_jk[]`, `PIo2[]`), its output `y[]` is written once at the end. The old
+//! body's frame arrays were adjacent, so on undefined paths (`init_jk[prec] <= 0`, i.e. prec 3,
+//! and `jz < 0` after `chop`) it read neighbouring arrays or words below the frame; the native
+//! arrays read zero out of range and ignore writes out of range, and the two scans that walk
+//! downwards through `iq` (`chop`, the `k` scan) stop at index 0 instead of running on.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
+//! Floats: `__kernel_rem_pio2f` only (PS2 `FpuF32`). Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers, stale argument registers for callees that ignore them, and the dead `v0`
 //! leftovers of void functions (except where the old body returns a loaded word:
 //! `WorkAreaMark`, `WorkAreaRestore`). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::float_bits::floor;
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,7 +48,7 @@ const MPEG_SYS: u32 = 0x40;
 
 /// Callback table entry layout relative to the system block + `8 * index`:
 /// the function pointer at `+0xc`, its argument at `+0x10`.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CB_ENTRY_STRIDE: u32 = 8;
 const CB_FN: u32 = 0x0c;
 const CB_ARG: u32 = 0x10;
@@ -256,8 +256,363 @@ fn a_libmpeg_work_area_alloc(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+// --- __kernel_rem_pio2f (0x0040ec58). ---------------------------------------------------------
+
+/// `init_jk[] = {4, 7, 9}` (0x4995e8): the number of terms per precision; `init_jk[3]` is the
+/// zero word after it.
+const INIT_JK: u32 = 0x0049_95e8;
+/// `PIo2[]` (0x4995f8): pi/2 in 8-bit pieces, as floats.
+const PIO2: u32 = 0x0049_95f8;
+/// Words of each of the old frame's arrays (`iq[20]`, `f[20]`, `fq[20]`, `q[20]`).
+const CHUNKS: usize = 20;
+const TWO8: FpuF32 = FpuF32(0x4380_0000);
+const TWON8: FpuF32 = FpuF32(0x3b80_0000);
+const EIGHTH: FpuF32 = FpuF32(0x3e00_0000);
+const EIGHT: FpuF32 = FpuF32(0x4100_0000);
+const HALF: FpuF32 = FpuF32(0x3f00_0000);
+
+const SIGN: u32 = 0x8000_0000;
+/// `scalbnf` constants (raw PS2 floats), as in the libm unit.
+const SCALBN_2POW25: u32 = 0x4c00_0000;
+const SCALBN_2POWM25: u32 = 0x3300_0000;
+const SCALBN_SMALL: u32 = 0x0da2_4260;
+const SCALBN_BIG: u32 = 0x7149_f2ca;
+const SCALBN_UNDERFLOW_SHIFT: i64 = -50000;
+const SCALBN_OVERFLOW_SHIFT: i64 = 50000;
+
+/// `copysignf(k, x) * k` (the overflow and underflow tails of `scalbnf`).
+fn copysign_mul(xbits: u32, k: u32) -> FpuF32 {
+    FpuF32(k & !SIGN | xbits & SIGN) * FpuF32(k)
+}
+
+/// `float scalbnf(float x, int n)` (0x40f9f8) as a pure function: `x * 2^n` by exponent surgery,
+/// with the old whole-64-bit shift comparisons (`n` is the sign-extended register).
+fn scalbn(x: FpuF32, n: i64) -> FpuF32 {
+    let mut ix = x.0;
+    let a3 = 0x7f80_0000u32;
+    let mut v1 = ((ix & a3) >> 23) as i64;
+    if v1 == 0 {
+        if ix & 0x7fff_ffff == 0 {
+            return x;
+        }
+        let scaled = x * FpuF32(SCALBN_2POW25);
+        ix = scaled.0;
+        v1 = (((ix & a3) >> 23) as i64).wrapping_sub(0x19);
+        if n < SCALBN_UNDERFLOW_SHIFT {
+            return scaled * FpuF32(SCALBN_SMALL);
+        }
+    }
+    if v1 == 0xff {
+        return FpuF32(ix) + FpuF32(ix);
+    }
+    let shifted = sx((v1 as u32).wrapping_add(n as u32)) as i64;
+    if shifted >= 255 {
+        return copysign_mul(ix, SCALBN_BIG);
+    }
+    if shifted <= 0 {
+        if shifted >= -24 {
+            let e = sx(shifted.wrapping_add(0x19) as u32) << 23;
+            let bits = (sx(ix) & 0xffff_ffff_807f_ffffu64) | e;
+            return FpuF32(bits as u32) * FpuF32(SCALBN_2POWM25);
+        }
+        let k = if SCALBN_OVERFLOW_SHIFT < n {
+            SCALBN_BIG
+        } else {
+            SCALBN_SMALL
+        };
+        return copysign_mul(ix, k);
+    }
+    let e = sx(shifted as u32) << 23;
+    let bits = (sx(ix) & 0xffff_ffff_807f_ffffu64) | e;
+    FpuF32(bits as u32)
+}
+
+/// One of the old frame's 20-word arrays: reads out of range answer zero, writes out of range
+/// are dropped (the old arrays were adjacent, so those accesses were undefined).
+struct Chunks<T>([T; CHUNKS]);
+
+impl<T: Copy + Default> Chunks<T> {
+    fn new() -> Self {
+        Chunks([T::default(); CHUNKS])
+    }
+    fn get(&self, i: i32) -> T {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| self.0.get(i))
+            .copied()
+            .unwrap_or_default()
+    }
+    fn set(&mut self, i: i32, v: T) {
+        if let Some(slot) = usize::try_from(i).ok().and_then(|i| self.0.get_mut(i)) {
+            *slot = v;
+        }
+    }
+}
+
+/// `(float) ipio2[i]`.
+fn ipio2_chunk(c: &mut Cpu, ipio2: u32, i: i32) -> FpuF32 {
+    FpuF32::from_i32(c.lw(ipio2.wrapping_add((i as u32) << 2)) as u32 as i32)
+}
+
+/// `sum over j = 0..=jx of x[j] * f[base - j]`, from `fw = 0`, in this order.
+fn x_dot(c: &mut Cpu, x: u32, jx: i32, f: &Chunks<FpuF32>, base: i32) -> FpuF32 {
+    let mut fw = FpuF32::ZERO;
+    for j in 0..=jx {
+        let xj = FpuF32(c.lw(x.wrapping_add((j as u32) << 2)) as u32);
+        fw = fw + xj * f.get(base.wrapping_sub(j));
+    }
+    fw
+}
+
+/// `int __kernel_rem_pio2f(float* x, float* y, int e0, int nx, int prec, const int* ipio2)`
+/// (0x40ec58): fdlibm's reduction of a huge float by pi/2. `x[0..nx]` are the argument's 8-bit
+/// chunks (`x[0] * 2^e0` the leading one); their product with the 2/pi chunks in `ipio2` is
+/// distilled into 8-bit integers (adding terms while the fraction comes out all zero), the
+/// fraction is multiplied by pi/2 and folded into `y[]` (one float for prec 0, two for 1 and 2,
+/// three for 3; nothing for others). Returns `n & 7`, the quadrant.
+///
+/// Native: no frame, owned arrays. Left out on purpose: cycle charges, event delivery at the
+/// loop back edges, every register. Recomputation stops when the arrays are full (the old body
+/// would have written past them).
+pub fn kernel_rem_pio2f(
+    c: &mut Cpu,
+    x: u32,
+    y: u32,
+    e0: i32,
+    nx: i32,
+    prec: i32,
+    ipio2: u32,
+) -> u32 {
+    let jk = c.lw(INIT_JK.wrapping_add((prec as u32) << 2)) as u32 as i32;
+    let jp = jk;
+    let jx = nx.wrapping_sub(1);
+    // jv = (e0 - 3) / 8 rounded toward zero, at least 0.
+    let jv = (e0.wrapping_sub(3) / 8).max(0);
+    let mut q0 = e0.wrapping_sub(jv.wrapping_add(1).wrapping_mul(8));
+    let last = CHUNKS as i32 - 1;
+
+    // f[0..=jx+jk]: the ipio2 chunks the products use.
+    let mut f = Chunks::<FpuF32>::new();
+    let mut j = jv.wrapping_sub(jx);
+    for i in 0..=jx.wrapping_add(jk).min(last) {
+        let v = if j < 0 {
+            FpuF32::ZERO
+        } else {
+            ipio2_chunk(c, ipio2, j)
+        };
+        f.set(i, v);
+        j = j.wrapping_add(1);
+    }
+    // q[0..=jk]: x * f products.
+    let mut q = Chunks::<FpuF32>::new();
+    for i in 0..=jk.min(last) {
+        let fw = x_dot(c, x, jx, &f, jx.wrapping_add(i));
+        q.set(i, fw);
+    }
+
+    let mut jz = jk;
+    let mut iq = Chunks::<i32>::new();
+    let mut n;
+    let mut ih;
+    let mut z;
+    loop {
+        // Distill q[] into iq[] reversingly.
+        z = q.get(jz);
+        let mut i = 0;
+        let mut j = jz;
+        while j > 0 {
+            let fw = FpuF32::from_i32((TWON8 * z).to_i32());
+            iq.set(i, (z - TWO8 * fw).to_i32());
+            z = q.get(j - 1) + fw;
+            i += 1;
+            j -= 1;
+        }
+        // n and ih.
+        z = scalbn(z, q0 as i64);
+        z = z - floor(z * EIGHTH) * EIGHT;
+        n = z.to_i32();
+        z = z - FpuF32::from_i32(n);
+        ih = 0;
+        if q0 > 0 {
+            let top = iq.get(jz - 1);
+            let shift = 8i32.wrapping_sub(q0) as u32;
+            let i = top.wrapping_shr(shift);
+            n = n.wrapping_add(i);
+            let top = top.wrapping_sub(i.wrapping_shl(shift));
+            ih = top.wrapping_shr(7i32.wrapping_sub(q0) as u32);
+            iq.set(jz - 1, top);
+        } else if q0 == 0 {
+            ih = iq.get(jz - 1) >> 8;
+        } else if HALF.le(z) {
+            ih = 2;
+        }
+        // q > 0.5: n += 1 and the chunks become 1 - q.
+        if ih > 0 {
+            n = n.wrapping_add(1);
+            let mut carry = false;
+            for i in 0..jz {
+                let j = iq.get(i);
+                if !carry {
+                    if j != 0 {
+                        carry = true;
+                        iq.set(i, 0x100 - j);
+                    }
+                } else {
+                    iq.set(i, 0xff - j);
+                }
+            }
+            if q0 > 0 {
+                match q0 {
+                    1 => iq.set(jz - 1, iq.get(jz - 1) & 0x7f),
+                    2 => iq.set(jz - 1, iq.get(jz - 1) & 0x3f),
+                    _ => {}
+                }
+            }
+            if ih == 2 {
+                z = FpuF32::ONE - z;
+                if carry {
+                    z = z - scalbn(FpuF32::ONE, q0 as i64);
+                }
+            }
+        }
+        // Recompute with more terms when the fraction is zero and the low chunks are too.
+        if z.eq_s(FpuF32::ZERO) {
+            let mut bits = 0;
+            let mut i = jz - 1;
+            while i >= jk.max(0) {
+                bits |= iq.get(i);
+                i -= 1;
+            }
+            if bits == 0 {
+                // k = the number of terms needed.
+                let mut k = 1;
+                while jk - k >= 0 && iq.get(jk - k) == 0 {
+                    k += 1;
+                }
+                if jz + k > last {
+                    break;
+                }
+                for i in jz + 1..=jz + k {
+                    let v = ipio2_chunk(c, ipio2, jv.wrapping_add(i));
+                    f.set(jx.wrapping_add(i), v);
+                    let fw = x_dot(c, x, jx, &f, jx.wrapping_add(i));
+                    q.set(i, fw);
+                }
+                jz += k;
+                continue;
+            }
+        }
+        break;
+    }
+
+    // Chop off zero terms, or break z into 8-bit chunks.
+    if z.eq_s(FpuF32::ZERO) {
+        jz -= 1;
+        q0 -= 8;
+        while jz >= 0 && iq.get(jz) == 0 {
+            jz -= 1;
+            q0 -= 8;
+        }
+    } else {
+        z = scalbn(z, q0.wrapping_neg() as i64);
+        if TWO8.le(z) {
+            let fw = FpuF32::from_i32((z * TWON8).to_i32());
+            iq.set(jz, (z - fw * TWO8).to_i32());
+            jz += 1;
+            q0 += 8;
+            iq.set(jz, fw.to_i32());
+        } else {
+            iq.set(jz, z.to_i32());
+        }
+    }
+
+    // Convert the integer chunks to floats: q[i] = 2^q0 * 2^(-8(jz-i)) * iq[i].
+    let mut fw = scalbn(FpuF32::ONE, q0 as i64);
+    let mut i = jz;
+    while i >= 0 {
+        q.set(i, fw * FpuF32::from_i32(iq.get(i)));
+        fw = fw * TWON8;
+        i -= 1;
+    }
+
+    // fq[jz - i] = sum of PIo2[k] * q[i + k], k = 0..=min(jp, jz - i).
+    let mut fq = Chunks::<FpuF32>::new();
+    let mut i = jz;
+    while i >= 0 {
+        let mut fw = FpuF32::ZERO;
+        let mut k = 0;
+        while jp >= 0 && k <= jp && k <= jz - i {
+            let pio2 = FpuF32(c.lw(PIO2.wrapping_add((k as u32) << 2)) as u32);
+            fw = fw + pio2 * q.get(i + k);
+            k += 1;
+        }
+        fq.set(jz - i, fw);
+        i -= 1;
+    }
+
+    // Compress fq[] into y[].
+    let signed = |v: FpuF32| if ih == 0 { v } else { -v };
+    match prec {
+        0 => {
+            let mut fw = FpuF32::ZERO;
+            for i in (0..=jz).rev() {
+                fw = fw + fq.get(i);
+            }
+            c.sw(y, signed(fw).0 as u64);
+        }
+        1 | 2 => {
+            let mut fw = FpuF32::ZERO;
+            for i in (0..=jz).rev() {
+                fw = fw + fq.get(i);
+            }
+            c.sw(y, signed(fw).0 as u64);
+            fw = fq.get(0) - fw;
+            for i in 1..=jz {
+                fw = fw + fq.get(i);
+            }
+            c.sw(y.wrapping_add(4), signed(fw).0 as u64);
+        }
+        3 => {
+            // Two renormalising passes, then the sum of the tail.
+            for stop in [0, 1] {
+                let mut i = jz;
+                while i > stop {
+                    let fw = fq.get(i - 1) + fq.get(i);
+                    fq.set(i, fq.get(i) + (fq.get(i - 1) - fw));
+                    fq.set(i - 1, fw);
+                    i -= 1;
+                }
+            }
+            let mut fw = FpuF32::ZERO;
+            for i in (2..=jz).rev() {
+                fw = fw + fq.get(i);
+            }
+            c.sw(y, signed(fq.get(0)).0 as u64);
+            c.sw(y.wrapping_add(4), signed(fq.get(1)).0 as u64);
+            c.sw(y.wrapping_add(8), signed(fw).0 as u64);
+        }
+        _ => {}
+    }
+    (n & 7) as u32
+}
+
+fn a_kernel_rem_pio2f(c: &mut Cpu) {
+    let r = kernel_rem_pio2f(
+        c,
+        arg(c, 0),
+        arg(c, 1),
+        arg(c, 2) as i32,
+        arg(c, 3) as i32,
+        arg(c, 4) as i32,
+        arg(c, 5),
+    );
+    set_ret(c, r);
+    ret(c);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0040_ec58, a_kernel_rem_pio2f, "__kernel_rem_pio2f"),
     (
         0x0040_2c30,
         a_libmpeg_dispatch_callback,
@@ -296,7 +651,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{Rng, DATA};
+    use crate::difftest::{elf_image, Rng, DATA};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -718,5 +1073,131 @@ mod tests {
             c.g[A2][0] = ((r.next_u32() as u64) << 32) | size as u64;
             c.g[A3][0] = ((r.next_u32() as u64) << 32) | align as u64;
         });
+    }
+
+    // --- __kernel_rem_pio2f. --------------------------------------------------------------------
+    // The old body calls `scalbnf` and `floorf` by address; the typed side computes both in
+    // Rust, so the old side runs them folded (gated by `GATE + 4`, real code, unrecorded) and no
+    // call is compared. Fixture: the image's real `init_jk`, `PIo2` and 2/pi tables (`elf_image`),
+    // the stack window zeroed so both sides read the same words, prec 0/1/2, nx 1..=3, `x`
+    // chunks 0..=255 (the leading one odd), random exponents `e0` in 0..120 (q0 below, at and
+    // above zero; `ih` 0, 1 and 2, carry, the q0 = 1/2 masks, z >= 256 splits) and, for a third of
+    // the seeds, a zero-prefixed 2/pi table with an exponent giving q0 in 0..=2, which makes the
+    // fraction exactly zero and takes the recompute (k scan, extra terms) and chop arms.
+    // Not reached on purpose: prec 3 (`init_jk[3] == 0`) and `jz < 0` after chop, where the old
+    // body reads words below its frame or the neighbouring arrays; so the prec 3 fold is not
+    // compared either.
+
+    const KR_X: u32 = F + 0x1000;
+    const KR_Y: u32 = F + 0x1100;
+    const KR_IPIO2: u32 = F + 0x1200;
+    const KR_TWO_OVER_PI: u32 = 0x0049_9228;
+    const KR_TWO_OVER_PI_WORDS: u32 = 66;
+    const ENTRY_KREM: u32 = 0x0040_ec58;
+
+    fn fold_scalbnf(c: &mut Cpu) {
+        if c.bus.read32(GATE + 4) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_scalbnf),
+                ssx3_ee::s15::f_0040f9f8__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_0040f9f8__generated);
+    }
+
+    fn fold_floorf(c: &mut Cpu) {
+        if c.bus.read32(GATE + 4) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_floorf),
+                ssx3_ee::s15::f_0040f8e8__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_0040f8e8__generated);
+    }
+
+    fn install_krem_folds() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F9F8),
+                fold_scalbnf,
+                prev_cell(fold_scalbnf),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F8E8),
+                fold_floorf,
+                prev_cell(fold_floorf),
+            );
+        });
+    }
+
+    pair64!(
+        old_kernel_rem_pio2f,
+        new_kernel_rem_pio2f,
+        ssx3_ee::s15::f_0040ec58__generated,
+        a_kernel_rem_pio2f
+    );
+
+    #[test]
+    fn kernel_rem_pio2f_boundary() {
+        install_krem_folds();
+        fakes::boundary_mapped(
+            old_kernel_rem_pio2f,
+            new_kernel_rem_pio2f,
+            162,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_KREM);
+                elf_image(c);
+                let sp = crate::difftest::SP;
+                for a in (sp - 0x400..sp).step_by(4) {
+                    c.bus.write32(a, 0);
+                }
+                c.bus.write32(GATE + 4, MAGIC);
+                let prec = [2u32, 1, 0][((seed / 3) % 3) as usize];
+                let nx = 1 + (seed / 9) % 3;
+                let zero_prefix = seed % 3 == 2;
+                let jv = 1 + r.next_u32() % 6;
+                let e0 = if zero_prefix {
+                    8 * jv + 8 + r.next_u32() % 3
+                } else {
+                    r.next_u32() % 120
+                };
+                for j in 0..nx {
+                    let v = r.next_u32() % 256;
+                    let v = if j == 0 {
+                        v | 1
+                    } else if r.next_u32() % 4 == 0 {
+                        0
+                    } else {
+                        v
+                    };
+                    c.bus.write32(KR_X + 4 * j, (v as f32).to_bits());
+                }
+                for i in 0..KR_TWO_OVER_PI_WORDS {
+                    let w = c.bus.read32(KR_TWO_OVER_PI + 4 * i);
+                    c.bus.write32(KR_IPIO2 + 4 * i, w);
+                }
+                if zero_prefix {
+                    for i in 0..=jv {
+                        c.bus.write32(KR_IPIO2 + 4 * i, 0);
+                    }
+                    let w = c.bus.read32(KR_IPIO2 + 4 * (jv + 1));
+                    c.bus.write32(KR_IPIO2 + 4 * (jv + 1), w | 1);
+                }
+                for i in 0..4 {
+                    c.bus.write32(KR_Y + 4 * i, 0xa5a5_a5a5);
+                }
+                c.g[A0][0] = KR_X as u64;
+                c.g[A1][0] = KR_Y as u64;
+                c.g[A2][0] = e0 as u64;
+                c.g[A3][0] = nx as u64;
+                c.g[T0][0] = prec as u64;
+                c.g[T1][0] = KR_IPIO2 as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
     }
 }

@@ -1,14 +1,18 @@
 //! `seg_2fe810_11` (segment loader, libmpeg bit readers, output chain and IPU DMA handlers),
 //! native (`docs/plans/single-loop.md`, cluster n31, list `list-n31-seg-seg_2fe810-11`).
 //!
-//! Held out of `TYPED` under Rule 4:
+//! `libmpeg_GetHeader` (0x00407520) lends a 0x18-byte `stampEvent` block (`op` at +0, `l1` at
+//! +8, `l2` at +0x10) to the guest callback chain through `libmpeg_DispatchCallback`
+//! (0x00402c30) and reads the callback-written `l1`/`l2` words back into `decState+0x828`/
+//! `+0x830`: a lent buffer at a real boundary (a registered guest callback), accepted as an ABI
+//! view.
 //!
-//! - `libmpeg_GetHeader` (0x00407520): its 0x18-byte `stampEvent` block on the old frame
-//!   (`op` at +0, `l1` at +8, `l2` at +0x10) is initialized, passed as `a1` to the legacy
-//!   callback dispatcher `libmpeg_DispatchCallback` (0x00402c30), and the callback-written
-//!   `l1`/`l2` words at `sp+8..sp+0x18` are read back into `decState+0x828`/`+0x830`.
-//!   Frontier: the 16-byte callback-written event output at `sp+8..sp+0x18` (the whole
-//!   callback-owned 0x18-byte event block).
+//! `libmpeg_IpuFromDmaHandler` (0x00408ca8) is the DMAC channel 3 handler of
+//! `libmpeg_IpuCscDma`. Its transfer state `{cnt, stop, size, addr, n}` is [`CscXfer`], a value of
+//! the machine's typed state: [`ipu_from_dma_state`] is the core, [`ipu_from_dma_handler`] the
+//! native handler (**the orchestrator must register it** for the entry 0x408ca8 in
+//! `game/bx/handlers.rs`, as for `ipu_to_dma_handler`), and the register-level body at
+//! 0x408ca8 is a pointer adapter that copies the guest words in and out around the core.
 //!
 //! Installed bodies keep the decoder state pointer in guest memory and read/write its fields
 //! through named offsets. Calls to code that is still register-level go through `call_full`
@@ -25,7 +29,7 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::events::back_edge_unwinds;
+use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::waits::{pass_cycles, At, SCANLINE_CYCLES};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -50,6 +54,10 @@ const LIBMPEG_SET_OUTPUT_DONE: u32 = 0x0040_8508;
 const LIBMPEG_OUTPUT_FRAME: u32 = 0x0040_86c0;
 const LIBMPEG_OUTPUT_FIELD_PAIR: u32 = 0x0040_87d0;
 const LIBMPEG_CONVERT_PICTURE_CSC: u32 = 0x0040_9088;
+const LIBMPEG_DISPATCH_CALLBACK: u32 = 0x0040_2c30;
+const LIBMPEG_SEQUENCE_HEADER: u32 = 0x0040_3620;
+const LIBMPEG_PICTURE_HEADER: u32 = 0x0040_7630;
+const LIBMPEG_GROUP_OF_PICTURES: u32 = 0x0040_7ad0;
 
 // --- Guest data, tables and MMIO registers. ----------------------------------------------------
 
@@ -142,6 +150,12 @@ const EXTENSIONS_END: u32 = 0x0040_7820;
 const EXTENSIONS_EVENT_HEAD: u32 = 0x0040_7798;
 const USER_DATA_EVENT_HEAD: u32 = 0x0040_7790;
 
+// `libmpeg_GetHeader`: the loop's event head, the stamp event (`op` 5) and the decoder words.
+const GET_HEADER_EVENT_HEAD: u32 = 0x0040_7560;
+const STAMP_EVENT_OP: u64 = 5;
+const MPEG_STAMP_L1: u32 = 0x828;
+const MPEG_STAMP_L2: u32 = 0x830;
+
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -224,7 +238,73 @@ pub fn libmpeg_get_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
     Ok(bits)
 }
 
-// --- 2. libmpeg_GetHeader (0x00407520) is held (see the module docs). --------------------------
+// --- 2. libmpeg_GetHeader (0x00407520). --------------------------------------------------------
+
+/// Run `f` with `bytes` of scratch below `sp` at `base`; restore `sp` on success (an unwinding
+/// callee leaves the frame open, as the old bodies' early `return` does).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let saved = c.g[SP][0];
+    let base = (saved as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base)?;
+    c.g[SP][0] = saved;
+    Ok(r)
+}
+
+/// `int libmpeg_GetHeader(MpegDec* d)` (0x407520): scan start codes and parse each header: the
+/// sequence header (0x1b3), the group of pictures (0x1b8) and, on 0x100, the picture header
+/// followed by the stamp event to the callback chain; returns the picture coding type
+/// (`d+0x150`) after a picture, 0 at the sequence end (0x1b7). Other codes are skipped.
+///
+/// The stamp event is a 0x18-byte block lent to the callback chain (`op` 5, `l1`/`l2` -1) and
+/// read back into `d+0x828`/`+0x830`: an ABI view at a real boundary (the registered guest
+/// callback writes it). Events are delivered at the loop's back edge (head 0x407560) after a
+/// header or a skipped code; the code compares use the whole 64-bit `v0` of `GetBits`.
+pub fn libmpeg_get_header(c: &mut Cpu, dec_full: u64) -> R<u64> {
+    let dec = dec_full as u32;
+    loop {
+        let _ = call_full(c, LIBMPEG_NEXT_START_CODE, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
+        let code = call_full(c, LIBMPEG_GET_BITS, [dec_full, 0x20, 0, 0, 0, 0, 0, 0])?;
+        match code {
+            0x1b3 => {
+                let _ = call_full(c, LIBMPEG_SEQUENCE_HEADER, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
+            }
+            0x100 => {
+                let _ = call_full(c, LIBMPEG_PICTURE_HEADER, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
+                with_stack(c, 0xa0, |c, ev| {
+                    let ev_full = c.g[SP][0];
+                    let cb = c.lw(dec.wrapping_add(MPEG_HANDLE));
+                    c.sw(ev, STAMP_EVENT_OP);
+                    c.sd(ev.wrapping_add(0x10), u64::MAX);
+                    c.sd(ev.wrapping_add(8), u64::MAX);
+                    let _ = call_full(
+                        c,
+                        LIBMPEG_DISPATCH_CALLBACK,
+                        [cb, ev_full, 0, 0, 0, 0, 0, 0],
+                    )?;
+                    let l2 = c.ld(ev.wrapping_add(0x10));
+                    let l1 = c.ld(ev.wrapping_add(8));
+                    c.sd(dec.wrapping_add(MPEG_STAMP_L2), l2);
+                    c.sd(dec.wrapping_add(MPEG_STAMP_L1), l1);
+                    Ok(())
+                })?;
+                return Ok(c.lw(dec.wrapping_add(MPEG_PICTURE_CODING_TYPE)));
+            }
+            0x1b7 => return Ok(0),
+            0x1b8 => {
+                let _ = call_full(
+                    c,
+                    LIBMPEG_GROUP_OF_PICTURES,
+                    [dec_full, 0, 0, 0, 0, 0, 0, 0],
+                )?;
+            }
+            _ => {}
+        }
+        if event_due(c) {
+            deliver_event_here(c, GET_HEADER_EVENT_HEAD);
+        }
+    }
+}
 
 // --- 3. libmpeg_ExtensionAndUserData (0x004076f8). ---------------------------------------------
 
@@ -563,55 +643,90 @@ pub fn libmpeg_output_field_pair(
 
 // --- 9. libmpeg_IpuFromDmaHandler (0x00408ca8). -----------------------------------------------
 
-/// `int libmpeg_IpuFromDmaHandler(int channel, XferState* x)` (0x408ca8): acknowledge the
-/// channel-3 interrupt, count the finished chunk, stop when the channel is still busy, and
-/// otherwise queue the next 0x3ff-quadword chunk or the remaining data on the last chunk.
-/// Returns 0.
-pub fn libmpeg_ipu_from_dma(c: &mut Cpu, x: u32) -> R<u32> {
-    c.sw(DMAC_D_STAT, 8);
-    let cnt = sx(rd32(c, x).wrapping_add(1));
-    c.sw(x, cnt);
-    let busy = rd32(c, DMAC3_QWC) != 0 || (rd32(c, DMAC3_CHCR) & 0x100) != 0;
-    if busy {
-        c.sw(x.wrapping_add(4), 1);
-        c.ei();
-        return Ok(0);
-    }
-    ipu_from_dma_next_chunk(c, x);
-    c.ei();
-    Ok(0)
+/// The transfer state of `libmpeg_IpuCscDma` and its channel 3 chunk handler
+/// ([`ipu_from_dma_handler`]): chunks done, stop flag, macroblock quadwords left, next address and
+/// the chunk count. Was a `0x14`-byte struct on `IpuCscDma`'s stack (`cnt` +0, `stop` +4,
+/// `size` +8, `addr` +0xc, `n` +0x10) reached through the handler argument; every word is the raw
+/// 32-bit guest word (the compares are signed).
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CscXfer {
+    pub cnt: u32,
+    pub stop: u32,
+    pub size: u32,
+    pub addr: u32,
+    pub n: u32,
 }
 
-/// The chunk start of `libmpeg_IpuFromDmaHandler`: a full 0x3ff-quadword chunk while the chunk
-/// count is below the last chunk index, the remaining macros on the last one, nothing past it.
-fn ipu_from_dma_next_chunk(c: &mut Cpu, x: u32) {
-    let last = sx(rd32(c, x.wrapping_add(0x10)).wrapping_sub(1)) as i64;
-    let count = c.lw(x) as i64;
+/// The core of `libmpeg_IpuFromDmaHandler` (0x408ca8): acknowledge the channel-3 interrupt,
+/// count the finished chunk, stop when the channel is still busy, and otherwise queue the next
+/// 0x3ff-quadword chunk or the remaining data on the last chunk. The register-level body's final
+/// `ei` is the kernel's (or [`libmpeg_ipu_from_dma`]'s) job.
+pub fn ipu_from_dma_state(c: &mut Cpu, x: &mut CscXfer) {
+    c.sw(DMAC_D_STAT, 8);
+    x.cnt = x.cnt.wrapping_add(1);
+    let busy = rd32(c, DMAC3_QWC) != 0 || (rd32(c, DMAC3_CHCR) & 0x100) != 0;
+    if busy {
+        x.stop = 1;
+        return;
+    }
+    // Chunk start: a full 0x3ff-quadword chunk while the chunk count is below the last chunk
+    // index, the remaining macros on the last one, nothing past it (signed compares).
+    let last = x.n.wrapping_sub(1) as i32;
+    let count = x.cnt as i32;
     if count < last {
-        let addr = c.lw(x.wrapping_add(0xc));
-        c.sw(DMAC3_MADR, addr);
+        c.sw(DMAC3_MADR, x.addr as u64);
         c.sw(DMAC3_QWC, 0xffc0);
         c.sw(DMAC3_CHCR, 0x100);
         c.sw(IPU_CMD, 0x7000_03ff);
-        let updated = sx(rd32(c, x.wrapping_add(0xc)).wrapping_add(0x000f_fc00)) & 0x0fff_ffff;
-        c.sw(x.wrapping_add(0xc), updated);
+        x.addr = x.addr.wrapping_add(0x000f_fc00) & 0x0fff_ffff;
         return;
     }
     if count != last {
         return;
     }
-    let cnt = rd32(c, x);
-    let rest = rd32(c, x.wrapping_add(8));
-    let addr = c.lw(x.wrapping_add(0xc));
-    let scale = sx((cnt << 10).wrapping_sub(cnt));
-    let new_rest = sx(rest.wrapping_sub(scale as u32));
-    c.sw(x.wrapping_add(8), new_rest);
-    c.sw(DMAC3_MADR, addr);
-    let rest1 = rd32(c, x.wrapping_add(8));
-    c.sw(DMAC3_QWC, sx(rest1.wrapping_shl(6)));
+    x.size = x
+        .size
+        .wrapping_sub(x.cnt.wrapping_shl(10).wrapping_sub(x.cnt));
+    c.sw(DMAC3_MADR, x.addr as u64);
+    c.sw(DMAC3_QWC, x.size.wrapping_shl(6) as u64);
     c.sw(DMAC3_CHCR, 0x100);
-    let rest2 = rd32(c, x.wrapping_add(8));
-    c.sw(IPU_CMD, sx(rest2 | 0x7000_0000));
+    c.sw(IPU_CMD, (x.size | 0x7000_0000) as u64);
+}
+
+/// The native DMAC channel 3 handler of `libmpeg_IpuCscDma` (entry 0x408ca8, argument ignored):
+/// [`ipu_from_dma_state`] on the machine's [`CscXfer`]; returns 0.
+pub fn ipu_from_dma_handler(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
+    let mut x = *c.state::<CscXfer>();
+    ipu_from_dma_state(c, &mut x);
+    *c.state::<CscXfer>() = x;
+    0
+}
+
+/// `int libmpeg_IpuFromDmaHandler(int channel, XferState* x)` (0x408ca8): the pointer form of
+/// [`ipu_from_dma_state`] for register-level callers: the guest words `x[0..5]` are copied into
+/// a [`CscXfer`] and the changed ones written back. Returns 0.
+pub fn libmpeg_ipu_from_dma(c: &mut Cpu, x: u32) -> R<u32> {
+    let mut st = CscXfer {
+        cnt: rd32(c, x),
+        stop: rd32(c, x.wrapping_add(4)),
+        size: rd32(c, x.wrapping_add(8)),
+        addr: rd32(c, x.wrapping_add(0xc)),
+        n: rd32(c, x.wrapping_add(0x10)),
+    };
+    let before = st;
+    ipu_from_dma_state(c, &mut st);
+    c.sw(x, st.cnt as u64);
+    if st.stop != before.stop {
+        c.sw(x.wrapping_add(4), st.stop as u64);
+    }
+    if st.size != before.size {
+        c.sw(x.wrapping_add(8), st.size as u64);
+    }
+    if st.addr != before.addr {
+        c.sw(x.wrapping_add(0xc), st.addr as u64);
+    }
+    c.ei();
+    Ok(0)
 }
 
 // --- 10. libmpeg_IpuToDmaHandler (0x00408fb0). -------------------------------------------------
@@ -671,6 +786,12 @@ fn a_libmpeg_get_bits(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_libmpeg_get_header(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libmpeg_get_header(c, arg64(c, 0));
+    done_whole(c, ra, r);
+}
+
 fn a_libmpeg_extension_and_user_data(c: &mut Cpu) {
     if c.pc != EXTENSIONS_ENTRY {
         let pc = c.pc;
@@ -727,6 +848,7 @@ fn a_libmpeg_ipu_to_dma(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_72e8, a_libmpeg_get_bits, "libmpeg_GetBits"),
+    (0x0040_7520, a_libmpeg_get_header, "libmpeg_GetHeader"),
     (
         0x0040_76f8,
         a_libmpeg_extension_and_user_data,
@@ -1066,9 +1188,72 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// Stamp event words the fixture's `DispatchCallback` writes (`l1` at +0, `l2` at +8).
+    const STAMP_MAIL: u32 = MAILBOX + 0x10;
+    /// What the dispatch fake saw: the event `op` (u32), `l1` and `l2` as lent (u64 each).
+    const STAMP_SEEN: u32 = FIX + 0x20;
+
+    macro_rules! leaf_fake {
+        ($name:ident, $gen:ident) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                }
+                c.g[V0][0] = sx(0);
+                c.pc = c.g[RA][0] as u32;
+            }
+        };
+    }
+    leaf_fake!(fake_sequence_header, f_00403620__generated);
+    leaf_fake!(fake_picture_header, f_00407630__generated);
+    leaf_fake!(fake_group_of_pictures, f_00407ad0__generated);
+
+    /// `libmpeg_DispatchCallback` for the stamp event: records the lent block and writes the
+    /// callback's `l1`/`l2` answers into it.
+    fn fake_dispatch_callback(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_dispatch_callback),
+                ssx3_ee::s15::f_00402c30__generated,
+            );
+        }
+        let ev = c.g[A1][0] as u32;
+        let op = c.bus.read32(ev);
+        c.bus.write32(STAMP_SEEN, op);
+        let (l1, l2) = (c.bus.read64(ev + 8), c.bus.read64(ev + 0x10));
+        c.bus.write64(STAMP_SEEN + 8, l1);
+        c.bus.write64(STAMP_SEEN + 0x10, l2);
+        let (m1, m2) = (c.bus.read64(STAMP_MAIL), c.bus.read64(STAMP_MAIL + 8));
+        c.bus.write64(ev + 8, m1);
+        c.bus.write64(ev + 0x10, m2);
+        c.g[V0][0] = sx(0);
+        c.pc = c.g[RA][0] as u32;
+    }
+
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403620),
+                fake_sequence_header,
+                prev_cell(fake_sequence_header),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407630),
+                fake_picture_header,
+                prev_cell(fake_picture_header),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407AD0),
+                fake_group_of_pictures,
+                prev_cell(fake_group_of_pictures),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
+                fake_dispatch_callback,
+                prev_cell(fake_dispatch_callback),
+            );
             hook(
                 addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C80),
                 fake_callback_nodata,
@@ -1169,6 +1354,12 @@ mod tests {
         new_get_bits,
         ssx3_ee::s15::f_004072e8__generated,
         a_libmpeg_get_bits
+    );
+    pair_value!(
+        old_get_header,
+        new_get_header,
+        ssx3_ee::s15::f_00407520__generated,
+        a_libmpeg_get_header
     );
     pair_value!(
         old_extension_and_user_data,
@@ -1588,6 +1779,63 @@ mod tests {
         );
     }
 
+    // --- 2. libmpeg_GetHeader. -----------------------------------------------------------------
+    // Branches reached: sequence header (0x1b3), group of pictures (0x1b8), skipped codes (0x5,
+    // 0x1b5, 0x1b4, 0, and a sign-extended 0x80000001 whose whole 64-bit compare fails), the
+    // sequence end (0x1b7: returns 0) and the picture (0x100: header, stamp event with `op` 5
+    // and `l1`/`l2` = -1 lent to the callback, the callback's words copied to `+0x830`/`+0x828`,
+    // the sign-extended coding type returned). The whole incoming `d` lane reaches every callee.
+    // Not reached: the event delivery at the back edge (no event is due in the fixture).
+    #[test]
+    fn libmpeg_get_header_boundary() {
+        const ENTRY: u32 = 0x0040_7520;
+        fakes::boundary_mapped(
+            old_get_header,
+            new_get_header,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, DEC + 0x820, 0x20);
+                let pool = [
+                    0x1b3u32,
+                    0x1b8,
+                    0x5,
+                    0x1b5,
+                    0x8000_0001,
+                    0x1b4,
+                    0,
+                    0x1b3,
+                    0x1b8,
+                ];
+                let len = (seed % 5) as usize;
+                let mut seq: Vec<u32> = (0..len)
+                    .map(|k| pool[(seed as usize / 5 + 3 * k) % pool.len()])
+                    .collect();
+                seq.push(if seed % 2 == 0 { 0x100 } else { 0x1b7 });
+                for (k, v) in seq.iter().enumerate() {
+                    c.bus.write32(BITS_SEQ + 4 * k as u32, *v);
+                }
+                let cb = if seed % 3 == 0 {
+                    0x8000_1230
+                } else {
+                    DEC + 0x2000
+                };
+                c.bus.write32(DEC + MPEG_HANDLE, cb);
+                let coding = if seed % 4 == 0 {
+                    0x8000_0003
+                } else {
+                    r.next_u32() & 7
+                };
+                c.bus.write32(DEC + MPEG_PICTURE_CODING_TYPE, coding);
+                c.bus.write64(STAMP_MAIL, full64(&mut r));
+                c.bus.write64(STAMP_MAIL + 8, full64(&mut r));
+                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
     // --- 9. libmpeg_IpuFromDmaHandler. ---------------------------------------------------------
     // Branches reached: stop because channel QWC is non-zero; stop because CHCR START is set;
     // free channel with count below last chunk (next 0x3ff chunk, address advanced), equal to
@@ -1647,6 +1895,81 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The native handler (`CscXfer` in the machine's state) against the old body on the same
+    /// transfer words: the channel 3 and IPU registers, `D_STAT`, `v0` and the state, over the
+    /// scenarios of the pointer form (busy by QWC or by CHCR START, a chunk, the last chunk, past
+    /// it, negative counts) and addresses with the high bits set.
+    #[test]
+    fn ipu_from_dma_handler_matches_the_generated_body() {
+        for seed in 0..64u32 {
+            let mut r = Rng(0x4ca8_0000 ^ seed as u64);
+            let scenario = seed % 8;
+            let (n, cnt) = match scenario {
+                0 | 1 => (1u32, 0u32),
+                2 => (3, 0),
+                3 => (2, 1),
+                4 => (1, 2),
+                5 => (0, 0xffff_fffe),
+                6 => (1, 0),
+                _ => (5, 1 + (seed / 8) % 3),
+            };
+            let stop = r.next_u32() & 1;
+            let size = r.next_u32();
+            let addr = match (seed / 3) % 4 {
+                0 => 0x01f4_0000 | (r.next_u32() & 0xff0),
+                1 => 0xf1f4_0000,
+                2 => r.next_u32(),
+                _ => 0x0fff_1234,
+            };
+            let qwc = match scenario {
+                0 => 1 + r.next_u32() % 5,
+                _ => 0,
+            };
+            let chcr = if scenario == 1 { 0x100 } else { 0 };
+            let setup = |c: &mut Cpu| {
+                c.bus.write32(DMAC3_QWC, qwc);
+                c.bus.write32(DMAC3_CHCR, chcr);
+            };
+
+            let mut old = crate::difftest::fresh();
+            setup(&mut *old);
+            for (k, w) in [cnt, stop, size, addr, n].into_iter().enumerate() {
+                old.bus.write32(XFER + 4 * k as u32, w);
+            }
+            old.g[A0][0] = 3;
+            old.g[A1][0] = XFER as u64;
+            old.pc = 0x0040_8ca8;
+            ssx3_ee::s15::f_00408ca8__generated(&mut old);
+
+            let mut new = crate::difftest::fresh();
+            setup(&mut *new);
+            *new.state::<CscXfer>() = CscXfer {
+                cnt,
+                stop,
+                size,
+                addr,
+                n,
+            };
+            let v = ipu_from_dma_handler(&mut new, 3, 0);
+
+            assert_eq!(old.g[V0][0] as u32, v, "seed {seed}: result");
+            let st = *new.state::<CscXfer>();
+            let words: Vec<u32> = (0..5).map(|k| old.bus.read32(XFER + 4 * k)).collect();
+            assert_eq!(
+                words,
+                [st.cnt, st.stop, st.size, st.addr, st.n],
+                "seed {seed}: state"
+            );
+            for reg in [DMAC3_MADR, DMAC3_QWC, DMAC3_CHCR, DMAC_D_STAT, IPU_CMD] {
+                assert_eq!(
+                    old.bus.read32(reg),
+                    new.bus.read32(reg),
+                    "seed {seed}: register {reg:#x}"
+                );
+            }
+        }
     }
 
     // --- 10. libmpeg_IpuToDmaHandler. ----------------------------------------------------------
