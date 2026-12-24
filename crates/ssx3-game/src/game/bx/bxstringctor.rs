@@ -1,55 +1,20 @@
 //! `src/bx/bxstringctor.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::call::guest;
-
-use crate::call::Callee;
-
-use crate::call::Frame;
-
-use crate::events::deliver_event_here;
-use crate::events::event_due;
-
-use ssx3_ee as ee;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(0x0026_a378, path_read_event, "Path_ReadEvent")];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Callees, under the names the generated bodies give them.
 
-pub(crate) mod callee {
-
-    use super::ee;
-    use super::Callee;
-
-    pub(crate) use crate::game::sound::bankmonitor::callee::PATH_DATA_READ_INT;
-
-    pub const EA_MEM_ALLOC_NAMED: Callee = Callee {
-        addr: 0x0031_7d70,
-        f: ee::s10::EA_MemAllocNamed,
-    };
-
-    pub const MULTIPARTICLE_MAN_CLEAR: Callee = Callee {
-        addr: 0x0035_7b38,
-        f: ee::s11::f_00357b38,
-    };
-
-    pub const MULTIPARTICLE_CTOR: Callee = Callee {
-        addr: 0x0035_7e80,
-        f: ee::s11::f_00357e80,
-    };
-
-    pub const PATH_DATA_READ_FLOAT_3: Callee = Callee {
-        addr: 0x0026_ba88,
-        f: ee::s07::f_0026ba88,
-    };
-}
+pub(crate) mod callee {}
 
 pub(crate) mod path {}
 
@@ -97,74 +62,6 @@ pub(crate) mod addr {}
 // ---------------------------------------------------------------------------
 // `Path_ReadEvent` (0x26a378): read an event key, look it up in the fixed
 // 21-entry key table into `dst`, then read the event's delta and two floats.
-pub fn path_read_event(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 16;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        c.g[A0][0] = c.g[SP][0];
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A1][0];
-        c.g[S1][0] = c.g[A2][0];
-        frame.save_ra(c, 0x10);
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4));
-        callee::PATH_DATA_READ_INT.call(c, 0x0026_a39c)?;
-        c.sw(c.g[S1][0] as u32, 0u64);
-        c.g[V0][0] = 0x440000;
-        c.g[A2][0] = c.g[V0][0];
-        c.g[A0][0] = c.lw(c.g[SP][0] as u32);
-        c.g[V1][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x53d0));
-        let first_differs = c.g[V1][0] != c.g[A0][0];
-        c.g[A1][0] = 0u64;
-        if !first_differs {
-            c.cycles += 2;
-        } else {
-            c.cycles += 1;
-            c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-            loop {
-                c.cycles += 3;
-                c.g[V0][0] = ((c.g[A1][0] as i64) < 21i64) as u64;
-                let out_of_range = c.g[V0][0] == 0;
-                c.g[V1][0] = sx((c.g[A2][0] as u32).wrapping_add(0x53d0));
-                if out_of_range {
-                    break;
-                }
-                c.cycles += 6;
-                c.g[V0][0] = sx((c.g[A1][0] as u32) << 2);
-                c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[V1][0] as u32));
-                c.g[A0][0] = c.lw(c.g[SP][0] as u32);
-                c.g[V1][0] = c.lw(c.g[V0][0] as u32);
-                if c.g[V1][0] != c.g[A0][0] {
-                    c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(0x1));
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0026_a3c4);
-                    }
-                    continue;
-                }
-                c.cycles += 1;
-                c.sw(c.g[S1][0] as u32, c.g[A1][0]);
-                break;
-            }
-            c.cycles += 1;
-        }
-        c.g[A1][0] = c.g[S0][0];
-        c.cycles += 14;
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x4));
-        callee::PATH_DATA_READ_INT.call(c, 0x0026_a3f8)?;
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4));
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0x8));
-        c.g[A1][0] = c.g[S0][0];
-        callee::PATH_DATA_READ_FLOAT_3.call(c, 0x0026_a408)?;
-        c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_add(0xc));
-        c.g[A1][0] = sx((c.g[S0][0] as u32).wrapping_add(0x4));
-        callee::PATH_DATA_READ_FLOAT_3.call(c, 0x0026_a414)?;
-        c.lq(16, frame.at(c, 0x30));
-        c.lq(17, frame.at(c, 0x20));
-        frame.restore_ra(c, 0x10);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // cSetupMan message handlers.
@@ -187,13 +84,10 @@ pub fn path_read_event(c: &mut Cpu) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
 
     use crate::difftest::fakes::machine;
 
     use crate::difftest::DATA;
-
-    use crate::difftest::fill;
 
     use crate::difftest::Rng;
     use crate::difftest::GAME_GP;
@@ -300,29 +194,6 @@ pub(crate) mod tests {
         r
     }
 
-    #[test]
-    fn path_read_event_matches() {
-        check(
-            ee::s07::f_0026a378__generated,
-            path_read_event,
-            80,
-            &|c, seed| {
-                let mut r = base_3(c, seed, 0x26a3);
-                let src = DATA + 0x1000;
-                let dst = DATA + 0x2000;
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = sx(src);
-                c.g[A2][0] = sx(dst);
-                c.bus.write32(src + 4, (seed % 25) as u32);
-                for i in 0..21u32 {
-                    c.bus.write32(0x0044_53d0 + 4 * i, i * 3);
-                }
-                fill(c, &mut r, dst, 0x20);
-                fill(c, &mut r, src + 8, 0x10);
-            },
-        );
-    }
-
     // ------------------------------------------------------ cSetupMan queue
 
     // be_library is defined in this module
@@ -331,36 +202,10 @@ pub(crate) mod tests {
 
     // Fixture objects, all in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
-    pub(crate) const OC804_CTRL: u32 = DATA + 0x20_0000;
-
-    pub(crate) const OC804_MAGIC: u32 = 0x4f43_3834;
-
-    pub(crate) const OC804_SELF: u32 = DATA + 0x21_0000;
-
-    pub(crate) const OC804_WORLD: u32 = DATA + 0x25_0000;
-
-    /// Scrambled registers, fake hooks, the fakes' gate, stack junk below `sp`
-    /// (half of its words 0), the world at `gp-0x848`.
-    pub(crate) fn oc804_fixture(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let mut r = machine(c, seed, salt, calls);
-        c.bus.write32(OC804_CTRL, OC804_MAGIC);
-        for i in 1..=0x300u32 {
-            let w = if r.next_u32() % 2 == 0 {
-                0
-            } else {
-                r.next_u32()
-            };
-            c.bus.write32(crate::difftest::SP - 4 * i, w);
-        }
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), OC804_WORLD);
-        r
-    }
 
     // ------------------------------------------------------------------
     // `NetEventFD_dtor` (0x269da0), `NetEventFE_dtor` (0x269e20).
     // (`LobbyMan_GlobalCtors` lives in `dirtysock/tagsunk.rs`.)
-
-    use ssx3_ee_rt::cpu::sx;
 
     // Plain fakes: log the call, return the forced result or a hash.
 

@@ -27,7 +27,7 @@ for block in diagnostics:
         r"warning: (?:unused import: `([^`]+)`|"
         r"(constant|function|static|enum|struct) `(\w+)` is never (?:used|constructed))", block)
     if not match:
-        assert not block.startswith("warning:") or "generated " in block, block
+        # Other kinds (unused macros, methods, fields) are left for a hand edit.
         continue
     location = re.search(r"--> ([^:\n]+\.rs):(\d+):(\d+)", block)
     assert location, block

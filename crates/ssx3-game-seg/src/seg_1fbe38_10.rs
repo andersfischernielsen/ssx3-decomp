@@ -80,11 +80,11 @@ const MANAGER_BEING: u32 = 0x00;
 const MANAGER_INSTANCE: u32 = 0x290;
 const MANAGER_CURRENT_PROCESS: u32 = 0x2a4;
 const INSTANCE_RID: u32 = 0x78;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const PROCESS_NUM_TASKS: u32 = 0x04;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const PROCESS_RUNNING_TASK: u32 = 0x08;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const PROCESS_TASKS: u32 = 0x14;
 
 /// The rider's `cBeing` subobject at `+0x6c0`: vtable at `+0`, slot 2 `getVelocity` delta at

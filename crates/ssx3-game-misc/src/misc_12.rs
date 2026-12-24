@@ -21,17 +21,11 @@
 //! 60 Hz fixtures never make an event due), FPU leftovers other than the latency callee's `f0`,
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy
-//! `StreamFile_Validate` (0x003dfbd0) through its two out-pointers and read back; the typed
-//! bodies and boundary tests are kept below in `held`/`tests` for the record):
-//! - `StreamFile_GetChannelBytes` (0x003e14c8): `StreamFile_Validate` writes the 4-byte header
-//!   pointer at `frame+0x00..frame+0x03` and the 4-byte handle pointer at `frame+0x04..frame+0x07`
-//!   (`a1 = frame`, `a2 = frame | 4`); the body reads the handle (`frame+0x04..frame+0x07`) and
-//!   loads `handle+8`. Exact frontier: `frame+0x00..frame+0x07` (the header word at
-//!   `frame+0x00..frame+0x03` is written but not read).
-//! - `StreamFile_IsIdle` (0x003e1530): the same two outputs; the body reads the header
-//!   (`frame+0x00..frame+0x03`, `header+0x38`) and the handle (`frame+0x04..frame+0x07`,
-//!   `handle+8`). Exact frontier: `frame+0x00..frame+0x07`.
+//! `StreamFile_GetChannelBytes` (0x003e14c8) and `StreamFile_IsIdle` (0x003e1530) take the
+//! validated stream block and channel entry from the owned
+//! `ssx3_game_sys::ea_stream_file::stream_file_validate_value` core (no out-pointer scratch), and
+//! read `stream+0x38` and `channel+8` straight from the guest stream structures. Their boundary
+//! tests fold the old side's real `StreamFile_Validate`.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -41,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -997,8 +992,49 @@ fn a_c_comm_system_get_channel_latency(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). The two held entries
-/// (`StreamFile_GetChannelBytes`, `StreamFile_IsIdle`) are not installed.
+// --- StreamFile_GetChannelBytes (0x003e14c8), StreamFile_IsIdle (0x003e1530). ----------------
+
+/// `StreamFile` read state word (`header + 0x38`) and the channel entry's queued byte count
+/// (`handle + 8`).
+const SFILE_HEADER_READ_STATE: u32 = 0x38;
+const SFILE_HANDLE_CHANNEL_BYTES: u32 = 8;
+
+/// `int StreamFile_GetChannelBytes(StreamFile* file)` (0x3e14c8): the channel's queued byte count
+/// (`handle+8`, sign-extended `v0`), 0 for an invalid handle. The handle is tested as the whole
+/// 64-bit register, as `StreamFile_Validate` does.
+pub fn stream_file_get_channel_bytes(c: &mut Cpu, file_full: u64) -> u64 {
+    let Some(valid) = stream_file_validate_value(c, file_full) else {
+        return 0;
+    };
+    c.lw(valid.channel.wrapping_add(SFILE_HANDLE_CHANNEL_BYTES))
+}
+
+fn a_stream_file_get_channel_bytes(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = stream_file_get_channel_bytes(c, arg64(c, 0));
+    done_u64(c, ra, Ok(v));
+}
+
+/// `bool StreamFile_IsIdle(StreamFile* file)` (0x3e1530): a valid stream whose read state
+/// (`header+0x38`) is zero and whose channel has no queued bytes; 0 otherwise.
+pub fn stream_file_is_idle(c: &mut Cpu, file_full: u64) -> u64 {
+    let Some(valid) = stream_file_validate_value(c, file_full) else {
+        return 0;
+    };
+    if c.lw(valid.stream.wrapping_add(SFILE_HEADER_READ_STATE)) != 0 {
+        return 0;
+    }
+    let bytes = c.lw(valid.channel.wrapping_add(SFILE_HANDLE_CHANNEL_BYTES));
+    (bytes == 0) as u64
+}
+
+fn a_stream_file_is_idle(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = stream_file_is_idle(c, arg64(c, 0));
+    done_u64(c, ra, Ok(v));
+}
+
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002f_c420,
@@ -1035,6 +1071,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_computer_actor_rider_roll_random_trick,
         "ComputerActorRider_RollRandomTrick",
     ),
+    (
+        0x003e_14c8,
+        a_stream_file_get_channel_bytes,
+        "StreamFile_GetChannelBytes",
+    ),
+    (0x003e_1530, a_stream_file_is_idle, "StreamFile_IsIdle"),
     (0x0040_f840, a_isnan, "isnan"),
     (0x0010_01d8, a_crt_frame_dummy, "frame_dummy"),
     (0x0025_5860, a_c_comm_system_create, "cCommSystem_Create"),
@@ -1063,87 +1105,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-// --- Held typed bodies (Rule 4; test-only for the record). ------------------------------------
-
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::{call_full, with_stack, R};
-    use crate::abi::arg64;
-    use ssx3_ee_rt::cpu::reg::*;
-    use ssx3_ee_rt::Cpu;
-
-    const SFILE_VALIDATE: u32 = 0x003d_fbd0;
-    const SFILE_FRAME: u32 = 0x20;
-    const SFILE_HEADER_READ_STATE: u32 = 0x38;
-    const SFILE_HANDLE_CHANNEL_BYTES: u32 = 8;
-
-    /// `int StreamFile_GetChannelBytes(StreamFile* file)` (0x3e14c8). Held under Rule 4:
-    /// `StreamFile_Validate` writes the header/handle out-words at `frame+0x00..frame+0x07`,
-    /// and the handle word at `frame+0x04..frame+0x07` is read back.
-    pub(crate) fn stream_file_get_channel_bytes(c: &mut Cpu, file_full: u64) -> R<u64> {
-        with_stack(c, SFILE_FRAME, |c, frame| -> R<u64> {
-            let sp_full = c.g[SP][0];
-            let code = call_full(
-                c,
-                SFILE_VALIDATE,
-                [file_full, sp_full, sp_full | 4, 0, 0, 0, 0, 0],
-            )?;
-            if code != 0 {
-                return Ok(0);
-            }
-            let handle = c.lw(frame.wrapping_add(4)) as u32;
-            Ok(c.lw(handle.wrapping_add(SFILE_HANDLE_CHANNEL_BYTES)))
-        })
-    }
-
-    pub(crate) fn a_stream_file_get_channel_bytes(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        if let Ok(v) = stream_file_get_channel_bytes(c, arg64(c, 0)) {
-            c.g[V0][0] = v;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    }
-
-    /// `bool StreamFile_IsIdle(StreamFile* file)` (0x3e1530). Held under Rule 4: the same
-    /// `StreamFile_Validate` out-words at `frame+0x00..frame+0x07`; both the header
-    /// (`frame+0x00..frame+0x03`) and the handle (`frame+0x04..frame+0x07`) are read back.
-    pub(crate) fn stream_file_is_idle(c: &mut Cpu, file_full: u64) -> R<u64> {
-        with_stack(c, SFILE_FRAME, |c, frame| -> R<u64> {
-            let sp_full = c.g[SP][0];
-            let code = call_full(
-                c,
-                SFILE_VALIDATE,
-                [file_full, sp_full, sp_full | 4, 0, 0, 0, 0, 0],
-            )?;
-            if code != 0 {
-                return Ok(0);
-            }
-            let header = c.lw(frame) as u32;
-            if c.lw(header.wrapping_add(SFILE_HEADER_READ_STATE)) != 0 {
-                return Ok(0);
-            }
-            let handle = c.lw(frame.wrapping_add(4)) as u32;
-            let bytes = c.lw(handle.wrapping_add(SFILE_HANDLE_CHANNEL_BYTES));
-            Ok((bytes == 0) as u64)
-        })
-    }
-
-    pub(crate) fn a_stream_file_is_idle(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        if let Ok(v) = stream_file_is_idle(c, arg64(c, 0)) {
-            c.g[V0][0] = v;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    }
-}
-
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
@@ -1168,9 +1133,6 @@ mod tests {
     const CFG_DSOCK_CTOR_RET: u32 = F + 0x58;
     const CFG_ATTACH_RET: u32 = F + 0x60;
     const CFG_GET_INSTANCE_RET: u32 = F + 0x68;
-    const CFG_VALIDATE_RET: u32 = F + 0x70;
-    const CFG_VALIDATE_HEADER: u32 = F + 0x74;
-    const CFG_VALIDATE_HANDLE: u32 = F + 0x78;
     const CFG_RAND_RET: u32 = F + 0x7c;
     const CFG_FRAME_RET: u32 = F + 0x80;
     const CFG_COMM_DTOR_RET: u32 = F + 0x88;
@@ -1195,7 +1157,6 @@ mod tests {
     const J_OPNEW: u32 = F + 0x190;
     const J_MSET: u32 = F + 0x1b0;
     const J_FRAME: u32 = F + 0x1d0;
-    const J_VALIDATE: u32 = F + 0x1e0;
     const J_MUTEX: u32 = F + 0x1e8;
     const J_DTOR: u32 = F + 0x1f0;
     const J_FREE: u32 = F + 0x200;
@@ -1316,18 +1277,9 @@ mod tests {
             answer(c, fakes::mix(c.g[A0][0] ^ 0x9999_8888_7777_6666));
         };
         fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| {
-            c.bus.write64(J_VALIDATE, c.g[A0][0]);
-            if maybe_unwind(c, 1, 0x7777_0021) {
-                return;
-            }
-            let header_ptr = c.g[A1][0] as u32;
-            let handle_ptr = c.g[A2][0] as u32;
-            let header = cfg32(c, CFG_VALIDATE_HEADER);
-            c.bus.write32(header_ptr, header);
-            let handle = cfg32(c, CFG_VALIDATE_HANDLE);
-            c.bus.write32(handle_ptr, handle);
-            let ret = cfg32(c, CFG_VALIDATE_RET);
-            answer_u32(c, ret);
+            // The typed side takes the stream and channel from the owned core: run the real
+            // `StreamFile_Validate` and leave it out of the comparison.
+            fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
         };
         fake_attach s10 OVERRIDE_002FAE38 f_002fae38__generated |c| {
             c.bus.write64(J_ATTACH, c.g[A0][0]);
@@ -2211,10 +2163,49 @@ mod tests {
         );
     }
 
-    // --- Held StreamFile_GetChannelBytes. ------------------------------------------------------
-    // Branches: Validate invalid (returns 0), valid handle bytes 0 / nonzero / high-bit,
-    // noncanonical full a0 lane preserved, unwinds at Validate. Frontier: frame+0x00..0x07
-    // (both out-words; the handle word at frame+0x04..0x07 is read back).
+    // --- StreamFile_GetChannelBytes. -------------------------------------------------------------
+    // The old side runs the real (folded) `StreamFile_Validate`; the typed side calls no guest
+    // function. Branches: null handle, wrong signature (both return 0), valid handle with channel
+    // bytes 0 / 1 / high-bit / all-ones / random; noncanonical high a0 lane preserved (valid
+    // handles only: a nonzero high lane on a null low word would make both sides read RAM at 0).
+
+    /// The stream signature `StreamFile_Validate` checks.
+    const SIGNATURE: u32 = 0x4d52_5453;
+
+    /// A stream handle fixture: channel entry at `F + 0x2000` (stream pointer, bytes at `+8`),
+    /// stream block at `F + 0x1000` (signature, read state at `+0x38`). Returns the handle low
+    /// word the seed picks (null for `seed % 5 == 0`, a bad signature for `seed % 7 == 0`).
+    fn stream_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, state: u32, bytes: u32) -> u32 {
+        let stream = F + 0x1000;
+        let channel = F + 0x2000;
+        fill(c, r, stream, 0x40 / 4);
+        fill(c, r, channel, 0x20 / 4);
+        put32(c, channel, stream);
+        put32(
+            c,
+            stream,
+            if seed % 7 == 0 {
+                SIGNATURE ^ 1
+            } else {
+                SIGNATURE
+            },
+        );
+        put32(c, stream + 0x38, state);
+        put32(c, channel + 8, bytes);
+        if seed % 5 == 0 {
+            0
+        } else {
+            channel
+        }
+    }
+
+    fn stream_handle(handle: u32, seed: u32) -> u64 {
+        if handle != 0 && seed % 4 == 0 {
+            0xdead_beef_0000_0000u64 | handle as u64
+        } else {
+            handle as u64
+        }
+    }
 
     pair!(
         old_channel_bytes,
@@ -2224,50 +2215,34 @@ mod tests {
     );
 
     #[test]
-    fn stream_file_get_channel_bytes_held_boundary() {
-        fakes::boundary(old_channel_bytes, new_channel_bytes, 96, &|c, seed| {
-            let mut r = prepare(c, seed, 0x003e_14c8);
-            let header = F + 0x1000;
-            let handle = F + 0x2000;
-            fill(c, &mut r, header, 0x40 / 4);
-            fill(c, &mut r, handle, 0x20 / 4);
-            let bytes = match seed % 5 {
-                0 => 0,
-                1 => 1,
-                2 => 0x8000_0000,
-                3 => 0xffff_ffff,
-                _ => r.next_u32(),
-            };
-            put32(c, handle + 8, bytes);
-            put32(
-                c,
-                CFG_VALIDATE_RET,
-                if seed % 5 == 0 {
-                    1
-                } else if seed % 11 == 0 {
-                    0x8000_0000
-                } else {
-                    0
-                },
-            );
-            put32(c, CFG_VALIDATE_HEADER, header);
-            put32(c, CFG_VALIDATE_HANDLE, handle);
-            put32(c, CFG_UNWIND, if seed % 23 == 0 { 1 } else { 0 });
-            c.g[A0][0] = (if seed % 4 == 0 {
-                0xdead_beef_0000_0000u64
-            } else {
-                0
-            }) | (F + 0x3000) as u64;
-            c.g[A1][0] = r.next_u32() as u64;
-            c.g[A2][0] = r.next_u32() as u64;
-            c.g[A3][0] = r.next_u32() as u64;
-        });
+    fn stream_file_get_channel_bytes_boundary() {
+        fakes::boundary_mapped(
+            old_channel_bytes,
+            new_channel_bytes,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003e_14c8);
+                let bytes = match seed % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    3 => 0xffff_ffff,
+                    _ => r.next_u32(),
+                };
+                let handle = stream_fixture(c, &mut r, seed, 0, bytes);
+                c.g[A0][0] = stream_handle(handle, seed);
+                c.g[A1][0] = r.next_u32() as u64;
+                c.g[A2][0] = r.next_u32() as u64;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
     }
 
-    // --- Held StreamFile_IsIdle. --------------------------------------------------------------
-    // Branches: Validate invalid, valid read-state nonzero, read-state zero with channel
-    // bytes 0 / nonzero / high-bit, noncanonical full a0 lane, unwinds at Validate. Frontier:
-    // frame+0x00..0x07 (both out-words are read back).
+    // --- StreamFile_IsIdle. ----------------------------------------------------------------------
+    // Branches: null handle, wrong signature, read state nonzero, read state zero with channel
+    // bytes 0 / nonzero / high-bit, noncanonical high a0 lane.
 
     pair!(
         old_is_idle,
@@ -2277,55 +2252,35 @@ mod tests {
     );
 
     #[test]
-    fn stream_file_is_idle_held_boundary() {
-        fakes::boundary(old_is_idle, new_is_idle, 96, &|c, seed| {
-            let mut r = prepare(c, seed, 0x003e_1530);
-            let header = F + 0x1000;
-            let handle = F + 0x2000;
-            fill(c, &mut r, header, 0x40 / 4);
-            fill(c, &mut r, handle, 0x20 / 4);
-            put32(
-                c,
-                header + 0x38,
-                match seed % 5 {
-                    0 => 0,
+    fn stream_file_is_idle_boundary() {
+        fakes::boundary_mapped(
+            old_is_idle,
+            new_is_idle,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003e_1530);
+                let state = match seed % 5 {
+                    0 | 1 => 0,
+                    2 => 1,
+                    3 => 0x8000_0000,
+                    _ => r.next_u32() | 1,
+                };
+                let bytes = match seed % 6 {
+                    0 | 4 => 0,
                     1 => 1,
                     2 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                },
-            );
-            let bytes = match seed % 6 {
-                0 => 0,
-                1 => 1,
-                2 => 0x8000_0000,
-                3 => 0xffff_ffff,
-                4 => 0,
-                _ => r.next_u32(),
-            };
-            put32(c, handle + 8, bytes);
-            put32(
-                c,
-                CFG_VALIDATE_RET,
-                if seed % 5 == 0 {
-                    1
-                } else if seed % 11 == 0 {
-                    0x8000_0000
-                } else {
-                    0
-                },
-            );
-            put32(c, CFG_VALIDATE_HEADER, header);
-            put32(c, CFG_VALIDATE_HANDLE, handle);
-            put32(c, CFG_UNWIND, if seed % 23 == 0 { 1 } else { 0 });
-            c.g[A0][0] = (if seed % 4 == 0 {
-                0xdead_beef_0000_0000u64
-            } else {
-                0
-            }) | (F + 0x3000) as u64;
-            c.g[A1][0] = r.next_u32() as u64;
-            c.g[A2][0] = r.next_u32() as u64;
-            c.g[A3][0] = r.next_u32() as u64;
-        });
+                    3 => 0xffff_ffff,
+                    _ => r.next_u32(),
+                };
+                let handle = stream_fixture(c, &mut r, seed / 2, state, bytes);
+                c.g[A0][0] = stream_handle(handle, seed);
+                c.g[A1][0] = r.next_u32() as u64;
+                c.g[A2][0] = r.next_u32() as u64;
+                c.g[A3][0] = r.next_u32() as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
     }
 
     // --- ComputerActorRider_RollRandomTrick. ---------------------------------------------------

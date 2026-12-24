@@ -10,13 +10,8 @@
 //! 2.9x slot `{ i16 delta; i16; u32 fn }`, add the signed delta to `this` and pass the same whole
 //! lanes as the generated bodies.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the old body):
-//!
-//! - `RCMP_DECODER_GetChunk` (0x003b06b0): its `0x20`-byte frame passes the private 4-byte word
-//!   at `sp+0` as the result pointer (`a2 = sp`) to the decoder's function at `self+8` with
-//!   `(self, self+4)` (return address 0x003b06d8) and returns the word the callee wrote there.
-//!   Frontier: the callee-written 4-byte out word at the old frame's `sp+0`.
+//! `RCMP_DECODER_GetChunk` (0x003b06b0) lives in `wscriptcache_9` with the AV player callback it
+//! calls (its chunk word comes back by value from that callback's typed core).
 //!
 //! Floats: `mpeg2_sequence_extension` performs the frame-rate and width/height arithmetic
 //! (`cvt.s.w`, `div.s`, `mul.s`) through [`FpuF32`] in the old instruction order;
@@ -1225,7 +1220,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_rcmp_decoder_decode_frame,
         "RCMP_DECODER_DecodeFrame",
     ),
-    // 0x003b_06b0 RCMP_DECODER_GetChunk is held (private stack out word, Rule 4).
+    // 0x003b_06b0 RCMP_DECODER_GetChunk is installed from `wscriptcache_9`.
     (0x003b_0720, a_av_chunk_init, "AV_ChunkInit"),
     (
         0x003b_0738,

@@ -407,6 +407,42 @@ pub fn ps2_graphics_man_emit_depth_fog_clut_upload(c: &mut Cpu, x: u32, y: u32, 
     next
 }
 
+/// [`ps2_graphics_man_emit_depth_fog_clut_upload`] on a cursor value: the packet is appended at
+/// `cursor` and the cursor past it is returned. The pointer form keeps its per-store reload of
+/// `*pp` (a cell that aliases the packet changes what it writes), so it stays a separate body;
+/// for a cell outside the packet both write the same bytes.
+pub fn ps2_graphics_man_emit_depth_fog_clut_upload_value(
+    c: &mut Cpu,
+    x: u32,
+    y: u32,
+    cursor: u32,
+) -> u32 {
+    let p = cursor;
+    c.bus.write128(p, 0x0000_0000_1000_0006u128);
+    c.bus.write64(p.wrapping_add(0x10), 0x1000_0000_0000_0004);
+    c.bus.write64(p.wrapping_add(0x18), 0xe);
+    c.bus
+        .write64(p.wrapping_add(0x20), ((y as u64) << 32) | (0x8000u64 << 33));
+    c.bus.write64(p.wrapping_add(0x28), 0x50);
+    c.bus.write64(p.wrapping_add(0x30), 0);
+    c.bus.write64(p.wrapping_add(0x38), 0x51);
+    c.bus.write64(p.wrapping_add(0x40), (0x10u64 << 32) | 0x10);
+    c.bus.write64(p.wrapping_add(0x48), 0x52);
+    c.bus.write64(p.wrapping_add(0x50), 0);
+    c.bus.write64(p.wrapping_add(0x58), 0x53);
+    c.bus
+        .write128(p.wrapping_add(0x60), 0x0800_0000_0000_0040u128);
+    c.bus
+        .write64(p.wrapping_add(0x70), ((x as u64) << 32) | 0x3000_0040);
+    c.bus.write64(p.wrapping_add(0x78), 0);
+    c.bus.write128(p.wrapping_add(0x80), 0x1000_0002u128);
+    c.bus.write64(p.wrapping_add(0x90), 0x1000_0000_0000_0001);
+    c.bus.write64(p.wrapping_add(0x98), 0xe);
+    c.bus.write64(p.wrapping_add(0xa0), 0);
+    c.bus.write64(p.wrapping_add(0xa8), 0x3f);
+    p.wrapping_add(0xb0)
+}
+
 // --- PS2GraphicsMan_ResetDepthFogParams (0x36aba0). --------------------------------------------
 
 /// `void PS2GraphicsMan_ResetDepthFogParams(PS2GraphicsMan* man, int index)` (0x36aba0): fill the
@@ -1038,6 +1074,38 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = high_bits(&mut r, seed) | pp as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // The cursor-value core against the old body, cell outside the packet.
+    fn new_emit_depth_fog_clut_upload_value(c: &mut Cpu) {
+        let (x, y, pp) = (arg(c, 1), arg(c, 2), arg(c, 3));
+        let cursor = c.lw(pp) as u32;
+        let next = ps2_graphics_man_emit_depth_fog_clut_upload_value(c, x, y, cursor);
+        c.sw(pp, next as u64);
+        set_ret(c, next);
+        c.bus.write64(RESULT, c.g[V0][0]);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    #[test]
+    fn ps2_graphics_man_emit_depth_fog_clut_upload_value_boundary() {
+        const ENTRY: u32 = 0x0036_aa60;
+        fakes::boundary_mapped(
+            old_emit_depth_fog_clut_upload,
+            new_emit_depth_fog_clut_upload_value,
+            24,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                fill(c, &mut r, FIX + 0x4000, 0x400 / 4);
+                put32(c, CLUT_PP, CLUT_DST);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = high_bits(&mut r, seed) | CLUT_PP as u64;
             },
             fakes::kernel_map,
             &[],

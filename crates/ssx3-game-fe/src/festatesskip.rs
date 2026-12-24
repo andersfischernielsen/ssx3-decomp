@@ -553,7 +553,7 @@ const GP_AI: i32 = -0x488;
 const RACE_MODE: u32 = 0x0053_5c10;
 /// The AI manager's rider counts (`+0x80`, `+0x84`) and the flags set from them (`+0x14`,
 /// `+0x8c`); only the fixture writes them by offset.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 mod mgr {
     pub const COUNT_A: u32 = 0x80;
     pub const COUNT_B: u32 = 0x84;

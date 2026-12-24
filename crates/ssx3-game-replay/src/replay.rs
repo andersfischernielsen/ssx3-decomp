@@ -98,11 +98,11 @@ const GP: u32 = 0x004a_30f0;
 /// manager at `+0x84`; the AI's focus manager at `+0xa4`.
 const SSX_APP: u32 = GP - 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_AI: u32 = 0xc;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_VIEWS: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_FOCUS: u32 = 0xa4;
 /// Where the AI's vtable pointer is, and the game's (at `+0x0`).
 const AI_VTABLE: u32 = 0xcc;

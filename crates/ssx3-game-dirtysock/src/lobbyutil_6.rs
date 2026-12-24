@@ -25,8 +25,8 @@
 //!   requests to the connection module on the I/O processor.
 //! - `ds_timetosecs` (0x003eb090): the seconds of a date, by bisection.
 //!
-//! Held out of `TYPED` under Rule 4: `NetConnShutdown` (0x003f4118), which nothing calls. A typed
-//! body and its boundary test are in `held`; the old register-level body stays in `ssx3-game`.
+//! - `NetConnShutdown` (0x003f4118): `NetConnDisconnect` called by address, then the
+//!   `netw.dest` request, then the open flag cleared.
 //!
 //! Floats: none (the variadic leaf only spills and discards its FP argument registers). Not
 //! reproduced on purpose: cycle charges, stack frames and register saves (apart from the
@@ -54,6 +54,7 @@ type R<T> = Result<T, Unwound>;
 const DIRTY_RPC_PROCESS_REPLIES: u32 = 0x003f_4a78;
 const NET_TICK: u32 = 0x003f_4de8;
 const NET_CONN_STATUS: u32 = 0x003f_3cc0;
+const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
 const DIRTY_RPC_IS_STARTED: u32 = 0x003f_5470;
 const DIRTY_RPC_STARTUP: u32 = 0x003f_5000;
 const DIRTY_RPC_INIT_IOP: u32 = 0x003f_4d68;
@@ -521,6 +522,24 @@ pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
     })
 }
 
+// --- NetConnShutdown. --------------------------------------------------------------------------
+
+/// `int NetConnShutdown(void)` (0x3f4118): -1 when the connection layer is not open; otherwise
+/// disconnect (by address), send `netw.dest` and clear the open flag; returns 0.
+pub fn net_conn_shutdown(c: &mut Cpu) -> R<u64> {
+    request_frame(c, 0x30, |c, sp| {
+        let open = (c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP);
+        if c.lw(open) == 0 {
+            return Ok(u64::MAX);
+        }
+        call_wide(c, NET_CONN_DISCONNECT, [0; 8])?;
+        let args = [1, handle(c), 0, 0, 0, 0, 0];
+        Request::new(c, sp, NET_CONN, b"dest").send(c, 0, args)?;
+        c.sw(open, 0);
+        Ok(0)
+    })
+}
+
 // --- ds_timetosecs. ----------------------------------------------------------------------------
 
 /// `time_t ds_timetosecs(struct tm* t)` (0x3eb090): the seconds since 1970 of a date and time, or
@@ -676,6 +695,12 @@ fn a_net_conn_disconnect(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_net_conn_shutdown(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_conn_shutdown(c);
+    done_u64(c, ra, r);
+}
+
 fn a_ds_timetosecs(c: &mut Cpu) {
     let seconds = ds_timetosecs(c, arg(c, 0));
     c.g[V0][0] = seconds.into();
@@ -691,6 +716,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_3cc0, a_net_conn_status, "NetConnStatus"),
     (0x003f_3f78, a_net_conn_mac, "NetConnMAC"),
     (0x003f_40b8, a_net_conn_disconnect, "NetConnDisconnect"),
+    (0x003f_4118, a_net_conn_shutdown, "NetConnShutdown"),
     (0x003f_4198, a_net_tick_wrapper, "NetTick_Wrapper"),
     (0x003f_41b8, a_net_conn_sleep, "NetConnSleep"),
     (0x003f_42a0, a_net_conn_idle, "NetConnIdle"),
@@ -705,55 +731,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "Lobby_HashStrCmpNoCase",
     ),
 ];
-
-// --- Held under Rule 4 (old bodies stay installed; typed bodies/tests for the record). --------
-
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::*;
-    use ssx3_ee_rt::cpu::reg::{GP, RA};
-    use ssx3_ee_rt::cpu::sx;
-    use ssx3_ee_rt::Cpu;
-
-    const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
-    const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
-    const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
-    const NET_RPC_SERVICE: u64 = 0x6e65_7477; // "netw"
-    const NET_RPC_DESTROY: u64 = 0x6465_7374; // "dest"
-
-    /// `void NetConnShutdown(void)` (0x3f4118), held under Rule 4: legacy `NetConnDisconnect`,
-    /// then `DirtyRpc_InitRequest` writes the request record at `frame+0x10` and `DirtyRpc_Call`
-    /// sends it; returns -1 when already closed, else 0.
-    pub fn net_conn_shutdown(c: &mut Cpu) -> R<u64> {
-        with_frame(c, 0x30, |c, frame| {
-            let ra = c.g[RA][0];
-            c.sd(frame.wrapping_add(0x20), ra);
-            let gp = c.g[GP][0] as u32;
-            if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) == 0 {
-                return Ok(u64::MAX);
-            }
-            let _ = call_full(c, NET_CONN_DISCONNECT, [0; 8])?;
-            let req = frame.wrapping_add(0x10);
-            call_full(
-                c,
-                DIRTY_RPC_INIT_REQUEST,
-                [sx(req), NET_RPC_SERVICE, NET_RPC_DESTROY, 0, 0, 0, 0, 0],
-            )?;
-            let handle = c.lw(gp.wrapping_add(NET_CONN_HANDLE_GP));
-            c.sw(frame, 1);
-            c.sw(frame.wrapping_add(8), 0);
-            call_full(c, DIRTY_RPC_CALL, [sx(req), 1, handle, 0, 0, 0, 0, 0])?;
-            c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 0);
-            Ok(0)
-        })
-    }
-
-    pub fn a_net_conn_shutdown(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let r = net_conn_shutdown(c);
-        done_u64(c, ra, r);
-    }
-}
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -1484,37 +1461,6 @@ mod tests {
             },
         );
     }
-
-    // --- Held: NetConnShutdown. ----------------------------------------------------------------
-    // Branches: closed (gp+0x1ab0 == 0: no calls, returns whole -1) and open (NetConnDisconnect,
-    // DirtyRpc_InitRequest "dest", DirtyRpc_Call, clears gp+0x1ab0, returns 0).
-
-    v0_pair!(
-        old_net_conn_shutdown,
-        new_net_conn_shutdown,
-        ssx3_ee::s14::f_003f4118__generated,
-        held::a_net_conn_shutdown
-    );
-
-    #[test]
-    fn net_conn_shutdown_boundary() {
-        run(
-            old_net_conn_shutdown,
-            new_net_conn_shutdown,
-            0x003f_4118,
-            40,
-            &|c, r, seed| {
-                let open = match seed % 3 {
-                    0 => 0u32,
-                    1 => 1,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, GAME_GP + NET_CONN_OPEN_GP, open);
-                put32(c, GAME_GP + NET_CONN_HANDLE_GP, r.next_u32());
-                put64(c, CFG_RET64, r64(r));
-            },
-        );
-    }
 }
 
 #[cfg(all(test, feature = "ee-reference"))]
@@ -1597,6 +1543,20 @@ mod request_tests {
     fn net_conn_disconnect_boundary() {
         let old = (0x003f_40b8, s14::f_003f40b8__generated as GuestFn);
         check(row(TYPED, old, 16, conn, &[(&[SEND], Some(0))]));
+    }
+
+    /// Closed (no calls, whole -1) and open (disconnect, then `netw.dest`; the flag cleared).
+    fn shutdown(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        conn(c, r, s, seed);
+        let open = [0, 1, r.next_u32() | 1][(seed % 3) as usize];
+        c.bus.write32(OPEN, open);
+    }
+
+    #[test]
+    fn net_conn_shutdown_boundary() {
+        let old = (0x003f_4118, s14::f_003f4118__generated as GuestFn);
+        let exits: Exits = &[(&[], Some(u64::MAX)), (&[SEND, SEND], Some(0))];
+        check(row(TYPED, old, 40, shutdown, exits));
     }
 
     // --- Status. ---

@@ -10,15 +10,15 @@
 //! `DIntr`, `EIntr`, `FlushCache` and `scePrintf` stay guest calls; `sceIpuSync`,
 //! `libmpeg_SetIpuMpeg1Bit` and the libmpeg helpers are called by address through their slots.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in `ssx3-game`; the typed
-//! body and boundary test live in `held`/`tests` for the record):
-//! - `libmpeg_Errorf` (0x00403470): its `0x120`-byte frame holds the `0x100`-byte formatted
-//!   message buffer at `frame+0..frame+0xff`, written by legacy `sprintf` (0x00417828) with the
-//!   forwarded varargs (`a2`/`a3`/`t0`..`t3`) and passed on as `a1` to legacy `libmpeg_Error`
-//!   (0x004034a8). Exact frontier: the formatted buffer at `frame+0..frame+0xff`.
+//! `libmpeg_Errorf` (0x00403470) formats its message with the owned `sprintf`
+//! (`ssx3_game_sys::printf::sprintf_entry`) into a lent `0x120`-byte stack frame and hands the
+//! buffer to `libmpeg_Error`; the buffer is lent to that one call (the accepted bridge), no
+//! register-level callee writes it. The varargs `a2`/`a3`/`t0`..`t3` are forwarded as the
+//! register slots, the stack slots are read from the frame start as the old body's `sprintf`
+//! did.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the typed stack buffers `libmpeg_Error` lends to `libmpeg_DispatchCallback` and the held
+//! the typed stack buffers `libmpeg_Error` lends to `libmpeg_DispatchCallback` and the
 //! `libmpeg_Errorf` frame), stale argument registers for callees that ignore them, and dead `v0`
 //! leftovers of void functions whose old epilogue leaves a computed/callee result (the
 //! `0x70001800` leftover of `libmpeg_InitSprBuffers`, the callee results of `libmpeg_ResetIpu`/
@@ -32,6 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::sprintf_entry;
 
 type R<T> = Result<T, Unwound>;
 
@@ -615,7 +616,29 @@ pub fn libmpeg_default_error_print(c: &mut Cpu, message_full: u64) -> R<()> {
     Ok(())
 }
 
-// --- libmpeg_Errorf (0x00403470), held under Rule 4 (see module docs). -------------------------
+// --- libmpeg_Errorf (0x00403470). --------------------------------------------------------------
+
+/// `void libmpeg_Errorf(Mpeg *m, const char *fmt, ...)` (0x403470): format `fmt` with the
+/// forwarded varargs (`a2`, `a3`, `t0`..`t3`) into a `0x100`-byte buffer in a `0x120`-byte
+/// frame and report it through `libmpeg_Error(m, buffer)`. The buffer is lent to that one call.
+pub fn libmpeg_errorf(c: &mut Cpu, mpeg_full: u64, fmt_full: u64, varargs: [u64; 6]) -> R<()> {
+    with_stack(c, 0x120, |c, frame| {
+        // The old `sprintf` read its stack argument slots from the caller's `sp`, which is the
+        // frame start (the buffer itself).
+        sprintf_entry(c, frame, fmt_full as u32, &varargs, frame);
+        call_full(c, LIBMPEG_ERROR, [mpeg_full, sx(frame), 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    })
+}
+
+fn a_libmpeg_errorf(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let varargs = [
+        c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0], c.g[T3][0],
+    ];
+    let r = libmpeg_errorf(c, arg64(c, 0), arg64(c, 1), varargs);
+    done_void(c, ra, r);
+}
 
 // --- libmpeg_Error (0x004034a8). ---------------------------------------------------------------
 
@@ -794,9 +817,8 @@ fn a_libmpeg_set_picture_size(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 ///
-/// `libmpeg_Errorf` (0x00403470) is held out under Rule 4 (legacy `sprintf` frame buffer
-/// passed on to legacy `libmpeg_Error`; see the module docs); its old body stays installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0040_3470, a_libmpeg_errorf, "libmpeg_Errorf"),
     (
         0x0040_2e10,
         a_libmpeg_get_picture_common,
@@ -861,56 +883,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-// --- Held typed body (Rule 4; test-only for the record). ---------------------------------------
-
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::*;
-    use crate::abi::arg64;
-    use ssx3_ee_rt::cpu::reg::{A2, A3, RA, T0, T1, T2, T3};
-
-    const LIBMPEG_SPRINTF: u32 = 0x0041_7828;
-
-    /// Held out of `TYPED` under Rule 4 (the old body in `ssx3-game` stays installed): legacy
-    /// `sprintf` writes the 0x100-byte format buffer at `frame+0..frame+0xff`, which is passed
-    /// on as `a1` to legacy `libmpeg_Error`. Exact frontier: `frame+0..frame+0xff`.
-    pub(crate) fn libmpeg_errorf(
-        c: &mut Cpu,
-        mpeg_full: u64,
-        fmt_full: u64,
-        varargs: [u64; 6],
-    ) -> R<()> {
-        with_stack(c, 0x120, |c, frame| {
-            let frame_full = sx(frame);
-            call_full(
-                c,
-                LIBMPEG_SPRINTF,
-                [
-                    frame_full, fmt_full, varargs[0], varargs[1], varargs[2], varargs[3],
-                    varargs[4], varargs[5],
-                ],
-            )?;
-            call_full(c, LIBMPEG_ERROR, [mpeg_full, frame_full, 0, 0, 0, 0, 0, 0])?;
-            Ok(())
-        })
-    }
-
-    /// Adapter of the held `libmpeg_Errorf` (Rule 4); used by the boundary test only.
-    pub(crate) fn a_libmpeg_errorf(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        let varargs = [
-            c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0], c.g[T3][0],
-        ];
-        let r = libmpeg_errorf(c, arg64(c, 0), arg64(c, 1), varargs);
-        done_void(c, ra, r);
-    }
-}
-
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::a_libmpeg_errorf;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{elf_image, fill, fresh, Rng, DATA, SP};
@@ -930,6 +906,10 @@ mod tests {
     const CFG: u32 = F + 0x100;
     const CFG_DEC_EXIT_AT: u32 = CFG;
     const CFG_DINTR: u32 = CFG + 8;
+    /// Nonzero: the sprintf fake runs the owned `sprintf` (folded, as the typed side does).
+    const CFG_REAL_SPRINTF: u32 = CFG + 16;
+    const FMT: u32 = F + 0x6000;
+    const STR_ARG: u32 = F + 0x6100;
     const JOURNAL: u32 = F + 0x200;
     const JOURNAL_CB: u32 = F + 0x240;
     const JOURNAL_ERR: u32 = F + 0x250;
@@ -1087,8 +1067,30 @@ mod tests {
         }
         let ptr = c.g[A1][0] as u32;
         let w = if ptr != 0 { c.bus.read32(ptr) } else { 0 };
-        c.bus.write64(JOURNAL_ERR, w as u64);
+        // The whole C string (FNV-1a), so a changed message text shows up in the comparison.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        if ptr != 0 {
+            for k in 0..0x200u32 {
+                let b = c.bus.read8(ptr.wrapping_add(k));
+                if b == 0 {
+                    break;
+                }
+                h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        c.bus.write64(JOURNAL_ERR, h);
+        c.bus.write64(JOURNAL_ERR + 8, w as u64);
         answer(c, 0);
+    }
+
+    /// The owned `sprintf` the typed `libmpeg_Errorf` runs natively, as the old side's callee.
+    fn real_sprintf(c: &mut Cpu) {
+        let (dest, fmt) = (arg(c, 0), arg(c, 1));
+        let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
+        let slots = [A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
+        let n = ssx3_game_sys::printf::sprintf_entry(c, dest, fmt, &slots, sp);
+        c.g[V0][0] = n as u64;
+        c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_sprintf(c: &mut Cpu) {
@@ -1098,6 +1100,9 @@ mod tests {
                 prev_cell(fake_sprintf),
                 ssx3_ee::s15::f_00417828__generated,
             );
+        }
+        if c.bus.read32(CFG_REAL_SPRINTF) != 0 {
+            return fakes::fold(c, real_sprintf);
         }
         let dest = c.g[A0][0] as u32;
         c.bus.write32(dest, 0x1234_5678);
@@ -1877,11 +1882,13 @@ mod tests {
         fakes::boundary(old_default_error_print, new_default_error_print, 32, &setup);
     }
 
-    // --- libmpeg_Errorf, held under Rule 4. ----------------------------------------------------
-    // Reached: the straight-line sprintf -> libmpeg_Error path with distinct a2/a3/t0..t3 vararg
-    // lanes; the sprintf fake writes a word into the frame buffer and the Error fake journals it
-    // so both the buffer lifetime and every forwarded vararg lane are compared. Frontier:
-    // frame+0..frame+0xff (legacy sprintf output passed to legacy Error).
+    // --- libmpeg_Errorf. -----------------------------------------------------------------------
+    // Reached: formats with the owned `sprintf` (folded on the old side) from a guest format with
+    // `%d`, `%s`, `%x`, `%u`, `%c` and `%%` directives over the forwarded a2/a3/t0..t3 lanes
+    // (a null `%s` pointer, an empty format, a message of about 0xe0 bytes), then
+    // `libmpeg_Error(m, buffer)` with the whole `a0` lane; the Error fake journals the buffer's
+    // text. Not reproduced: reading the stack slots past the sixth vararg (both sides read the
+    // frame start, which the fixtures never reach).
 
     pair_void!(
         old_errorf,
@@ -1891,31 +1898,59 @@ mod tests {
     );
 
     #[test]
-    fn libmpeg_errorf_held_boundary() {
+    fn libmpeg_errorf_boundary() {
         const ENTRY: u32 = 0x0040_3470;
+        const FORMATS: [&[u8]; 6] = [
+            b"mpeg: %d %s %x %u %c %%\0",
+            b"%d|%s\0",
+            b"plain\0",
+            b"\0",
+            b"%08x:%-6d:%5u\0",
+            b"%d %s %x %u %c %s\0",
+        ];
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = prepare(c, seed, ENTRY);
+            c.bus.write32(CFG_REAL_SPRINTF, 1);
             for i in 0..0x100u32 {
                 c.bus.write32(SP - 0x400 + 4 * i, 0xa5a5_a5a5);
             }
             c.bus.write64(JOURNAL_ERR, 0);
+            c.bus.write64(JOURNAL_ERR + 8, 0);
             for i in 0..8 {
                 c.bus.write64(JOURNAL + 8 * i, 0);
             }
-            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-            c.g[A1][0] = full64(&mut r);
-            let mut lanes = [0u64; 6];
-            for lane in lanes.iter_mut() {
-                *lane = full64(&mut r);
+            let fmt = FORMATS[(seed as usize) % FORMATS.len()];
+            for (i, &b) in fmt.iter().enumerate() {
+                c.bus.write8(FMT + i as u32, b);
             }
-            c.g[A2][0] = lanes[0];
-            c.g[A3][0] = lanes[1];
-            c.g[T0][0] = lanes[2];
-            c.g[T1][0] = lanes[3];
-            c.g[T2][0] = lanes[4];
-            c.g[T3][0] = lanes[5];
+            // A short string, or one that makes the message about 0xe0 bytes long.
+            let text: Vec<u8> = if seed % 5 == 0 {
+                (0..0x60u8).map(|k| b'a' + k % 26).chain([0]).collect()
+            } else {
+                b"snow\0".to_vec()
+            };
+            for (i, &b) in text.iter().enumerate() {
+                c.bus.write8(STR_ARG + i as u32, b);
+            }
+            let fmt_ptr = FMT;
+            let str_ptr: u64 = if seed % 7 == 6 { 0 } else { STR_ARG as u64 };
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = fmt_ptr as u64;
+            let ints = [
+                r.next_u32() as u64,
+                r.next_u32() as u64,
+                r.next_u32() as u64,
+                r.next_u32() as u64,
+            ];
+            // `%d %s %x %u %c`: a2 int, a3 string, t0 int, t1 uint, t2 char; t3 spare.
+            c.g[A2][0] = ints[0];
+            c.g[A3][0] = str_ptr;
+            c.g[T0][0] = ints[1];
+            c.g[T1][0] = ints[2];
+            c.g[T2][0] = 0x41 + (ints[3] % 26);
+            c.g[T3][0] = str_ptr;
         };
-        fakes::boundary(old_errorf, new_errorf, 32, &setup);
+        fakes::boundary(old_errorf, new_errorf, 36, &setup);
     }
 
     // --- libmpeg_Error. ------------------------------------------------------------------------

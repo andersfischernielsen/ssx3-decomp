@@ -25,11 +25,11 @@
 //! return addresses of the trig calls, and the stale argument registers the old bodies leave for
 //! callees that do not read them. Kernel services: none.
 //!
-//! Held (not installed; Rule 4, legacy callee-written scratch read back / passed across calls):
-//! - `CameraTriggerMan_RemoveAllTriggers` (0x16cbe0): the bounds virtual method writes the
-//!   0x20-byte box at frame+0x00..frame+0x1f, passed on to `SpatialKey_FromAABB`, which writes
-//!   the 16-byte key at frame+0x20..frame+0x2f; the key words are read back for the node choice
-//!   and the key is passed on to `SpatialHash_Remove`. Frontier: frame+0x00..frame+0x2f.
+//! `CameraTriggerMan_RemoveAllTriggers` (0x16cbe0) (n47) shares `UpdateTriggers`' owned bounds and
+//! key (below): every registered trigger is taken out of the spatial hash by
+//! [`remove_from_hash`] (the registered word is left set, as in the old body), then the two
+//! trigger stacks, the trigger list (`CameraTriggerMan_Destroy`), both active lists and the chase
+//! controller switches are reset through register-level calls by address.
 //!
 //! `CameraTriggerMan_UpdateTriggers` (0x16cf48) is typed (n43; a candidate, not installed: see
 //! `CANDIDATES`): the volume's slot-6 `boundBox` virtual has two possible targets, the sphere and
@@ -70,8 +70,21 @@ const CTM_RELOAD: u32 = 0x0016_ce30;
 const CTM_RELOAD_IF: u32 = 0x0016_cef0;
 /// `CameraTriggerMan_UpdateTriggers(man, mask)`.
 const CTM_UPDATE_TRIGGERS: u32 = 0x0016_cf48;
+/// `CameraTriggerMan_RemoveAllTriggers(man)`.
+const REMOVE_ALL_TRIGGERS: u32 = 0x0016_cbe0;
 /// `CameraTriggerMan_UpdateTriggersMask2(man)`.
 const CTM_UPDATE_TRIGGERS_MASK2: u32 = 0x0016_d1b8;
+/// `CameraTriggerStack_Clear(stack)`, `CameraTriggerMan_Destroy(man)`,
+/// `ActiveCameraTriggerList_Clear(list)` and `cCamera_resetChaseControllerSwitches()`.
+const STACK_CLEAR: u32 = 0x0016_d200;
+const CTM_DESTROY: u32 = 0x0016_c098;
+const ACTIVE_LIST_CLEAR: u32 = 0x0016_c628;
+const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
+/// The manager's two trigger stacks and two active lists.
+const CTM_STACK_A: u32 = 0x1c;
+const CTM_STACK_B: u32 = 0x3c;
+const CTM_ACTIVE_A: u32 = 0x14;
+const CTM_ACTIVE_B: u32 = 0x18;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -136,11 +149,11 @@ const VT_BOUND_BOX_FN: u32 = 0x34;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
+pub(crate) fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
+pub(crate) fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
@@ -338,20 +351,6 @@ pub fn camera_bound_obj_get_world_point(c: &mut Cpu, out: u64, src: u32, corner:
     })
 }
 
-// --- CameraTriggerMan_RemoveAllTriggers (0x16cbe0): held. -------------------------------------
-//
-// Held (not installed; Rule 4). The bounds virtual method writes the 0x20-byte box at
-// frame+0x00..frame+0x1f, passed on to SpatialKey_FromAABB, which writes the 16-byte key at
-// frame+0x20..frame+0x2f; the key words are read back for the node choice and the key is passed
-// on to SpatialHash_Remove. Frontier: frame+0x00..frame+0x2f.
-
-// --- CameraTriggerMan_UpdateTriggers (0x16cf48): held. ----------------------------------------
-//
-// Held (not installed; Rule 4). The bounds virtual method writes the 0x20-byte box at
-// frame+0x00..frame+0x1f, passed on to SpatialKey_FromAABB, which writes the 16-byte key at
-// frame+0x20..frame+0x2f; the key words are read back for the node choice and the key is passed
-// on to SpatialHash_Insert / SpatialHash_Remove. Frontier: frame+0x00..frame+0x2f.
-
 // --- CameraTriggerMan_EmptyHook (0x16ca10). ---------------------------------------------------
 
 /// `void CameraTriggerMan_EmptyHook()` (0x16ca10): does nothing.
@@ -427,7 +426,11 @@ pub fn camera_trigger_man_update_triggers_mask2(c: &mut Cpu, man: u64) -> R<()> 
 
 /// Run `f` with a scratch frame of `bytes` below `sp` (the buffer a typed body fills and lends
 /// to one register-level call); restored only on normal return, as an epilogue does.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+pub(crate) fn with_stack<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
     let old = c.g[SP][0];
     let base = sx((old as u32).wrapping_sub(bytes));
     c.g[SP][0] = base;
@@ -446,7 +449,7 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// stub at 0x411530; nothing constructs it), and the trigger factory builds only the first two.
 /// Both known targets are the same body, [`camera_trigger_get_bounds_value`], so the virtual call
 /// is a direct call of the core; any other target is not data this port knows and halts.
-fn trigger_bounds(c: &mut Cpu, trigger: u32) -> R<(u32, [u32; 8])> {
+pub(crate) fn trigger_bounds(c: &mut Cpu, trigger: u32, owner: (u32, &str)) -> R<(u32, [u32; 8])> {
     let volume = rd32(c, trigger.wrapping_add(TRIGGER_VOLUME));
     let gp = c.g[GP][0] as u32;
     let app = rd32(c, gp.wrapping_sub(GP_APP));
@@ -458,9 +461,10 @@ fn trigger_bounds(c: &mut Cpu, trigger: u32) -> R<(u32, [u32; 8])> {
     if target != SPHERE_GET_BOUNDS && target != BOX_GET_BOUNDS {
         (c.hooks.fatal)(
             c,
-            CTM_UPDATE_TRIGGERS,
+            owner.0,
             &format!(
-                "CameraTriggerMan_UpdateTriggers: trigger {trigger:#x} has a volume whose boundBox is {target:#x}, not a sphere or box getter"
+                "{}: trigger {trigger:#x} has a volume whose boundBox is {target:#x}, not a sphere or box getter",
+                owner.1
             ),
         );
         return Err(Unwound);
@@ -470,12 +474,12 @@ fn trigger_bounds(c: &mut Cpu, trigger: u32) -> R<(u32, [u32; 8])> {
 }
 
 /// The key of a bounds box.
-fn bounds_key(c: &mut Cpu, b: [u32; 8]) -> R<Key> {
+pub(crate) fn bounds_key(c: &mut Cpu, b: [u32; 8]) -> R<Key> {
     spatial_key_from_aabb_value(c, [b[0], b[1], b[2]], [b[4], b[5], b[6]])
 }
 
 /// The hash root that holds `key`: by the signs of its cell.
-fn hash_root(hash: u32, key: Key) -> u32 {
+pub(crate) fn hash_root(hash: u32, key: Key) -> u32 {
     let [sx_, sy_, sz_] = key.signs();
     hash.wrapping_add(sx_.wrapping_mul(4 * ROOT_STRIDE))
         .wrapping_add(sy_.wrapping_mul(2 * ROOT_STRIDE))
@@ -483,7 +487,7 @@ fn hash_root(hash: u32, key: Key) -> u32 {
 }
 
 /// `key` in a scratch buffer lent to one register-level call (`level`, x, y, z).
-fn with_key<T>(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+pub(crate) fn with_key<T>(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     with_stack(c, 0x10, |c, buf| {
         wr32(c, buf, key.level as u32);
         wr32(c, buf.wrapping_add(4), key.x as u32);
@@ -495,7 +499,7 @@ fn with_key<T>(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> 
 
 /// True when the hash node has none of its eight child words (`+0..+0x1c`) and its three list
 /// words (`+0x20..+0x28`) set.
-fn node_is_empty(c: &mut Cpu, node: u32) -> bool {
+pub(crate) fn node_is_empty(c: &mut Cpu, node: u32) -> bool {
     (0..8u32).all(|i| rd32(c, node.wrapping_add(4 * i)) == 0)
         && (0..3u32).all(|j| rd32(c, node.wrapping_add(0x20 + 4 * j)) == 0)
 }
@@ -504,7 +508,7 @@ fn node_is_empty(c: &mut Cpu, node: u32) -> bool {
 fn register_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
     wr32(c, trigger.wrapping_add(TRIGGER_REGISTERED), trigger);
     let item = trigger.wrapping_add(TRIGGER_SPACE_NODE);
-    let (hash, bounds) = trigger_bounds(c, trigger)?;
+    let (hash, bounds) = trigger_bounds(c, trigger, OWNER_UPDATE_TRIGGERS)?;
     let key = bounds_key(c, bounds)?;
     let root = hash_root(hash, key);
     with_key(c, key, |c, buf| {
@@ -512,11 +516,19 @@ fn register_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
     })
 }
 
-/// Unregister a trigger: count the removal, key its volume's bounds, `SpatialHash_Remove` its
-/// space node, free the root's node when it is left empty and clear the registered word.
-fn unregister_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
+/// The owner a bounds halt names: `UpdateTriggers`.
+const OWNER_UPDATE_TRIGGERS: (u32, &str) = (CTM_UPDATE_TRIGGERS, "CameraTriggerMan_UpdateTriggers");
+/// The owner a bounds halt names: `RemoveAllTriggers`.
+const OWNER_REMOVE_ALL: (u32, &str) = (REMOVE_ALL_TRIGGERS, "CameraTriggerMan_RemoveAllTriggers");
+
+/// Take a trigger's space node out of the game's spatial hash: count the removal, key its
+/// volume's bounds, `SpatialHash_Remove` its space node and free the root's node when it is left
+/// empty (clearing the root's node word). The trigger's own registered word is not touched.
+/// The bounds and key are Rust values; the key is lent to `SpatialHash_Remove` in a one-call
+/// scratch buffer.
+pub(crate) fn remove_from_hash(c: &mut Cpu, trigger: u32, owner: (u32, &str)) -> R<()> {
     let item = trigger.wrapping_add(TRIGGER_SPACE_NODE);
-    let (hash, bounds) = trigger_bounds(c, trigger)?;
+    let (hash, bounds) = trigger_bounds(c, trigger, owner)?;
     let updates = rd32(c, hash.wrapping_add(HASH_UPDATES)).wrapping_add(1);
     wr32(c, hash.wrapping_add(HASH_UPDATES), updates);
     let key = bounds_key(c, bounds)?;
@@ -530,7 +542,40 @@ fn unregister_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
         gcall(c, BUILTIN_DELETE, [node])?;
         wr32(c, root.wrapping_add(ROOT_NODE), 0);
     }
+    Ok(())
+}
+
+/// Unregister a trigger: [`remove_from_hash`], then clear the registered word.
+fn unregister_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
+    remove_from_hash(c, trigger, OWNER_UPDATE_TRIGGERS)?;
     wr32(c, trigger.wrapping_add(TRIGGER_REGISTERED), 0);
+    Ok(())
+}
+
+/// `void CameraTriggerMan_RemoveAllTriggers(CameraTriggerMan* man)` (0x16cbe0): walk the trigger
+/// list (array at +0, count at +4, both re-read every round) and take every registered trigger
+/// (word `+0x20` set) out of the spatial hash ([`remove_from_hash`]; the registered word stays
+/// set). Then clear both trigger stacks (`man + 0x1c`, `man + 0x3c`), destroy the list
+/// (`CameraTriggerMan_Destroy`), clear both active lists (`man + 0x14`, `man + 0x18`) and reset
+/// the chase controller switches, all register-level calls by address. Not reproduced: event
+/// delivery on the loop's back edge.
+pub fn camera_trigger_man_remove_all_triggers(c: &mut Cpu, man: u32) -> R<()> {
+    let mut i: i32 = 0;
+    while (i as i64) < (c.lw(man.wrapping_add(CTM_COUNT)) as i64) {
+        let array = rd32(c, man.wrapping_add(CTM_TRIGGERS));
+        let trigger = rd32(c, array.wrapping_add((i as u32) << 2));
+        if rd32(c, trigger.wrapping_add(TRIGGER_REGISTERED)) != 0 {
+            remove_from_hash(c, trigger, OWNER_REMOVE_ALL)?;
+        }
+        i = i.wrapping_add(1);
+    }
+    gcall(c, STACK_CLEAR, [man.wrapping_add(CTM_STACK_A)])?;
+    gcall(c, STACK_CLEAR, [man.wrapping_add(CTM_STACK_B)])?;
+    gcall(c, CTM_DESTROY, [man])?;
+    gcall(c, ACTIVE_LIST_CLEAR, [man.wrapping_add(CTM_ACTIVE_A)])?;
+    gcall(c, ACTIVE_LIST_CLEAR, [man.wrapping_add(CTM_ACTIVE_B)])?;
+    // The old body leaves the second list's address in `a0` for this argument-less callee.
+    gcall(c, RESET_CHASE_SWITCHES, [man.wrapping_add(CTM_ACTIVE_B)])?;
     Ok(())
 }
 
@@ -629,14 +674,18 @@ fn a_camera_trigger_man_update_triggers(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_camera_trigger_man_remove_all_triggers(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = camera_trigger_man_remove_all_triggers(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_camera_trigger_stack_clear(c: &mut Cpu) {
     camera_trigger_stack_clear(c, arg(c, 0));
     ret(c);
 }
 
-/// The replacements of this unit: (address, adapter, name). `CameraTriggerMan_RemoveAllTriggers`
-/// (0x0016_cbe0) and `CameraTriggerMan_UpdateTriggers` (0x0016_cf48) are held (not installed; see
-/// the header).
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_0d20,
@@ -677,6 +726,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0016_cf48,
         a_camera_trigger_man_update_triggers,
         "CameraTriggerMan_UpdateTriggers",
+    ),
+    (
+        0x0016_cbe0,
+        a_camera_trigger_man_remove_all_triggers,
+        "CameraTriggerMan_RemoveAllTriggers",
     ),
 ];
 
@@ -798,6 +852,17 @@ mod tests {
             answer(c, 0)
         };
         fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
+        // RemoveAllTriggers' tail: stack clears, the list destroy, the active lists and the chase
+        // switches answer 0 (the stack clear writes its two words, as the body does).
+        fake_stack_clear s02 OVERRIDE_0016D200 f_0016d200__generated |c| {
+            let p = c.g[A0][0] as u32;
+            c.bus.write32(p, 0);
+            c.bus.write32(p.wrapping_add(4), 0);
+            answer(c, 0)
+        };
+        fake_ctm_destroy s02 OVERRIDE_0016C098 f_0016c098__generated |c| answer(c, 0);
+        fake_active_clear s02 OVERRIDE_0016C628 f_0016c628__generated |c| answer(c, 0);
+        fake_reset_switches s01 OVERRIDE_0015DC18 f_0015dc18__generated |c| answer(c, 0);
     }
 
     fn run(
@@ -1259,6 +1324,56 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    fn old_remove_all(c: &mut Cpu) {
+        ssx3_ee::s02::f_0016cbe0__generated(c);
+    }
+
+    fn typed_remove_all(c: &mut Cpu) {
+        a_camera_trigger_man_remove_all_triggers(c);
+    }
+
+    /// `CameraTriggerMan_RemoveAllTriggers` against the generated body, on the `UpdateTriggers`
+    /// world (real bounds getters, `SpatialKey_FromAABB` folded on the old side, logging hash
+    /// fakes).
+    ///
+    /// Branches reached: count zero / negative / 1..4 (count and array re-read each round),
+    /// registered and unregistered triggers (the `+0x20` word), sphere and box getters with every
+    /// `this` delta sign, all eight hash roots, every empty-node position (free and clear the
+    /// root's node, or keep it), then the two stack clears, the destroy, the two active-list
+    /// clears and the switch reset with their arguments. Unreached: the back-edge event unwind.
+    #[test]
+    fn camera_trigger_man_remove_all_triggers_boundary() {
+        fakes::boundary_mapped(
+            old_remove_all,
+            typed_remove_all,
+            192,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x16cbe0, 0);
+                c.pc = 0x0016_cbe0;
+                let count = [0u32, 0xffff_ffff, 1, 2, 3, 4, 4, 4][(seed % 8) as usize];
+                update_triggers_world(c, &mut r, seed, count, None);
+                c.g[A0][0] = ((seed as u64 + 1) << 32) | UT_MAN as u64;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// A volume whose `boundBox` is neither getter halts, naming `RemoveAllTriggers`.
+    #[test]
+    fn camera_trigger_man_remove_all_triggers_halts_on_an_unknown_bounds_target() {
+        let mut c = crate::difftest::fresh();
+        let mut r = fakes::machine(&mut c, 0, 0x16cbe0, 0);
+        update_triggers_world(&mut c, &mut r, 0, 2, Some(0x0041_1530));
+        put32(&mut c, UT_TRIGGERS + 0x40 + TRIGGER_REGISTERED, 1);
+        put32(&mut c, UT_TRIGGERS + TRIGGER_REGISTERED, 0);
+        c.hooks.fatal = halting;
+        FATAL_PC.with(|p| p.set(0));
+        let r = camera_trigger_man_remove_all_triggers(&mut c, UT_MAN);
+        assert!(r.is_err());
+        assert_eq!(FATAL_PC.with(|p| p.get()), 0x0016_cbe0);
     }
 
     fn halting(_: &mut Cpu, pc: u32, _: &str) {

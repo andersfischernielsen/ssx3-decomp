@@ -16,6 +16,10 @@
 //! old VU0 MAC order; the old body's intermediate matrix writes before `MulMatrix` are not
 //! observable (the same product overwrites all 0x40 bytes) and are kept in locals.
 //!
+//! The owned core is [`sample_history_value`]: it returns the sampled record as a
+//! [`SampleFrame`]; the adapter stores it at `out` ([`write_sample_frame`]). Typed callers
+//! (`avalanche_6`: `Avalanche_LoadState`, `Avalanche_UpdateInstance`) call the core directly.
+//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
 //! VU0 VF/ACC/Q register leftovers, the FPU scratch registers (including the folded `Math_SinCos`
 //! leftovers), event back-edge delivery timing (native code charges no cycles, so the 60 Hz
@@ -36,63 +40,63 @@ type Mat = [[u32; 4]; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const AVALANCHE_COMPUTE_FADE: u32 = 0x002d_7c00;
-const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
+pub(crate) const AVALANCHE_COMPUTE_FADE: u32 = 0x002d_7c00;
+pub(crate) const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
 /// `gp`-relative avalanche constants.
-const GP_UPDATE_TIME_STEP: u32 = 0x974;
-const GP_PATCH_COLOUR_SCALE2: u32 = 0x9b8;
-const GP_INV_30: u32 = 0x3d10;
-const GP_REPLAY_AXIS_SCALE: u32 = 0x3d14;
-const GP_EMITTER_DT: u32 = 0x3d0c;
-const GP_REPLAY_ANGLE_SCALE: u32 = 0x3d08;
-const GP_FINAL_AXIS_SCALE: u32 = 0x3d04;
-const GP_ANGLE_RAD: u32 = 0x3d00;
-const GP_INV_255: u32 = 0x3cfc;
+pub(crate) const GP_UPDATE_TIME_STEP: u32 = 0x974;
+pub(crate) const GP_PATCH_COLOUR_SCALE2: u32 = 0x9b8;
+pub(crate) const GP_INV_30: u32 = 0x3d10;
+pub(crate) const GP_REPLAY_AXIS_SCALE: u32 = 0x3d14;
+pub(crate) const GP_EMITTER_DT: u32 = 0x3d0c;
+pub(crate) const GP_REPLAY_ANGLE_SCALE: u32 = 0x3d08;
+pub(crate) const GP_FINAL_AXIS_SCALE: u32 = 0x3d04;
+pub(crate) const GP_ANGLE_RAD: u32 = 0x3d00;
+pub(crate) const GP_INV_255: u32 = 0x3cfc;
 
 /// The shared vectors and matrix the old body reads from guest RAM.
-const T4VECT_ZERO: u32 = 0x004f_f120;
-const T4VECT_ORIGIN: u32 = 0x004f_f130;
-const T4MAT_IDENTITY: u32 = 0x004f_f1a0;
+pub(crate) const T4VECT_ZERO: u32 = 0x004f_f120;
+pub(crate) const T4VECT_ORIGIN: u32 = 0x004f_f130;
+pub(crate) const T4MAT_IDENTITY: u32 = 0x004f_f1a0;
 
 /// `sAvAct_5778` fields.
-const AVSH_FRAME: u32 = 0x00;
-const AVSH_POS: u32 = 0x10;
-const AVSH_MAT: u32 = 0x20;
-const AVSH_FADE: u32 = 0xb4;
-const AVSH_EMITTER: u32 = 0xd0;
-const AVSH_LAST_FADE: u32 = 0x1fc;
-const AVSH_DATA: u32 = 0x2e0;
-const AVSH_EMITTING: u32 = 0x2ec;
+pub(crate) const AVSH_FRAME: u32 = 0x00;
+pub(crate) const AVSH_POS: u32 = 0x10;
+pub(crate) const AVSH_MAT: u32 = 0x20;
+pub(crate) const AVSH_FADE: u32 = 0xb4;
+pub(crate) const AVSH_EMITTER: u32 = 0xd0;
+pub(crate) const AVSH_LAST_FADE: u32 = 0x1fc;
+pub(crate) const AVSH_DATA: u32 = 0x2e0;
+pub(crate) const AVSH_EMITTING: u32 = 0x2ec;
 
 /// `sAvData_5778` fields.
-const AVSH_D_START: u32 = 0xe0;
-const AVSH_D_FRAMES: u32 = 0xfc;
-const AVSH_D_LENGTH: u32 = 0x100;
-const AVSH_D_RATE: u32 = 0x10c;
+pub(crate) const AVSH_D_START: u32 = 0xe0;
+pub(crate) const AVSH_D_FRAMES: u32 = 0xfc;
+pub(crate) const AVSH_D_LENGTH: u32 = 0x100;
+pub(crate) const AVSH_D_RATE: u32 = 0x10c;
 
 /// Frame record stride and byte fields.
-const FRAME_SIZE: u32 = 10;
-const FRAME_VEL_X: u32 = 0;
-const FRAME_VEL_Y: u32 = 1;
-const FRAME_VEL_Z: u32 = 2;
-const FRAME_COL_R: u32 = 3;
-const FRAME_COL_G: u32 = 4;
-const FRAME_COL_B: u32 = 5;
-const FRAME_AXIS_X: u32 = 6;
-const FRAME_AXIS_Y: u32 = 7;
-const FRAME_AXIS_Z: u32 = 8;
-const FRAME_ROT: u32 = 9;
+pub(crate) const FRAME_SIZE: u32 = 10;
+pub(crate) const FRAME_VEL_X: u32 = 0;
+pub(crate) const FRAME_VEL_Y: u32 = 1;
+pub(crate) const FRAME_VEL_Z: u32 = 2;
+pub(crate) const FRAME_COL_R: u32 = 3;
+pub(crate) const FRAME_COL_G: u32 = 4;
+pub(crate) const FRAME_COL_B: u32 = 5;
+pub(crate) const FRAME_AXIS_X: u32 = 6;
+pub(crate) const FRAME_AXIS_Y: u32 = 7;
+pub(crate) const FRAME_AXIS_Z: u32 = 8;
+pub(crate) const FRAME_ROT: u32 = 9;
 
-const THIRTY_BITS: u32 = 0x41f0_0000;
-const ONE_128_BITS: u32 = 0x3c00_0000;
+pub(crate) const THIRTY_BITS: u32 = 0x41f0_0000;
+pub(crate) const ONE_128_BITS: u32 = 0x3c00_0000;
 
 // --- Pure `Math_SinCos` core (same constants and order as `ssx3_game_util::math_sincos`). ------
 
-const TWO_OVER_PI: FpuF32 = FpuF32(0x3f22_f983);
-const HALF_PI: FpuF32 = FpuF32(0x3fc9_0fdb);
+pub(crate) const TWO_OVER_PI: FpuF32 = FpuF32(0x3f22_f983);
+pub(crate) const HALF_PI: FpuF32 = FpuF32(0x3fc9_0fdb);
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const SIN_POLY: [FpuF32; 4] = [
     FpuF32(0x3638_ef1f),
@@ -148,7 +152,7 @@ fn quad_words(q: u128) -> [u32; 4] {
     ]
 }
 
-fn words_quad(w: [u32; 4]) -> u128 {
+pub(crate) fn words_quad(w: [u32; 4]) -> u128 {
     (w[0] as u128) | ((w[1] as u128) << 32) | ((w[2] as u128) << 64) | ((w[3] as u128) << 96)
 }
 
@@ -160,7 +164,7 @@ fn read_mat(c: &mut Cpu, at: u32) -> Mat {
     m
 }
 
-fn write_mat(c: &mut Cpu, at: u32, m: &Mat) {
+pub(crate) fn write_mat(c: &mut Cpu, at: u32, m: &Mat) {
     for (i, row) in m.iter().enumerate() {
         c.bus
             .write128(at.wrapping_add(0x10 * i as u32), words_quad(*row));
@@ -283,6 +287,30 @@ fn rotate_frame_rows(c: &mut Cpu, rows: &Mat, axis: [FpuF32; 3], angle: FpuF32) 
 /// `DynamicEmitter_SpawnAt` while `emitting`), and writes the sampled position, colour and
 /// orientation record into `out`. Returns the old body's `v0`: the sign-extended `out` pointer.
 pub fn avalanche_sample_history(c: &mut Cpu, out: u32, self_full: u64, time: FpuF32) -> R<u64> {
+    let frame = sample_history_value(c, self_full, time)?;
+    write_sample_frame(c, out, &frame);
+    Ok(sx(out))
+}
+
+/// The sampled `tFrameData` record (0x60 bytes in guest memory): position at +0x00, colour at
+/// +0x10, orientation matrix at +0x20.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampleFrame {
+    pub pos: [u32; 4],
+    pub col: [u32; 4],
+    pub mat: Mat,
+}
+
+/// Stores a [`SampleFrame`] at `out` with the old body's three quad stores and matrix rows.
+pub fn write_sample_frame(c: &mut Cpu, out: u32, f: &SampleFrame) {
+    c.bus.write128(out.wrapping_add(0x10), words_quad(f.col));
+    c.bus.write128(out, words_quad(f.pos));
+    write_mat(c, out.wrapping_add(0x20), &f.mat);
+}
+
+/// Owned-result core of `Avalanche_SampleHistory`: the same node updates, callee calls and
+/// event delivery, with the sampled record returned as a Rust value instead of stored.
+pub fn sample_history_value(c: &mut Cpu, self_full: u64, time: FpuF32) -> R<SampleFrame> {
     let self_addr = self_full as u32;
     c.f[12] = time.0;
     call_full(c, AVALANCHE_COMPUTE_FADE, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -301,7 +329,6 @@ pub fn avalanche_sample_history(c: &mut Cpu, out: u32, self_full: u64, time: Fpu
     };
     let ifrac = FpuF32::ONE - frac;
     let self_frame = c.lw(self_addr) as i32;
-    let out_mat = out.wrapping_add(0x20);
 
     if frame != self_frame {
         if frame == 0 {
@@ -565,10 +592,11 @@ pub fn avalanche_sample_history(c: &mut Cpu, out: u32, self_full: u64, time: Fpu
     let angle = (frac * (FpuF32::from_i32(angle_byte) * angle_rad_scale)) * inv_255;
     let fd_rot = rotate_frame_rows(c, &fd_rows, axis_f, angle);
 
-    c.bus.write128(out.wrapping_add(0x10), words_quad(col));
-    c.bus.write128(out, words_quad(pos));
-    write_mat(c, out_mat, &fd_rot);
-    Ok(sx(out))
+    Ok(SampleFrame {
+        pos,
+        col,
+        mat: fd_rot,
+    })
 }
 
 // --- Adapter. ----------------------------------------------------------------------------------

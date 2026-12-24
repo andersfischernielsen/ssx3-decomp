@@ -22,6 +22,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -2486,6 +2487,70 @@ pub fn message_center_set_row(
     vcall(c, widget, WIDGET_VTABLE, WIDGET_SET_VISIBLE, &[1])
 }
 
+/// The subject formats of `SetRowSubject`: loss/win percentage, aggression, foreshadow and
+/// beat-the-peak texts (each takes the variant level as `%d`).
+const FMT_SUBJECT_LOSS: u32 = 0x0046_e140;
+const FMT_SUBJECT_WIN: u32 = 0x0046_e160;
+const FMT_SUBJECT_AGGRESSION: u32 = 0x0046_e180;
+const FMT_SUBJECT_FORESHADOW: u32 = 0x0046_e1a0;
+const FMT_SUBJECT_BEAT_PEAK: u32 = 0x0046_e1c0;
+
+/// The subject format of message `id`, or `None` when the old body's private buffer stays
+/// unwritten (a category-3 id outside `0x73..=0x8a`, or an id of none of the four categories).
+/// Category-3 ids alternate loss (even offset from `0x73`) / win (odd offset).
+fn message_center_subject_format(c: &mut Cpu, id: u64) -> Result<Option<u32>, Unwound> {
+    if call(c, MC_IS_MESSAGE_OF_TYPE, &[3, id])? != 0 {
+        let index = (id as u32).wrapping_sub(0x73);
+        return Ok(if index >= 0x18 {
+            None
+        } else if index & 1 == 0 {
+            Some(FMT_SUBJECT_LOSS)
+        } else {
+            Some(FMT_SUBJECT_WIN)
+        });
+    }
+    if call(c, MC_IS_MESSAGE_OF_TYPE, &[5, id])? != 0 {
+        return Ok(Some(FMT_SUBJECT_AGGRESSION));
+    }
+    if call(c, MC_IS_MESSAGE_OF_TYPE, &[4, id])? != 0 {
+        return Ok(Some(FMT_SUBJECT_FORESHADOW));
+    }
+    if call(c, MC_IS_MESSAGE_OF_TYPE, &[8, id])? != 0 {
+        return Ok(Some(FMT_SUBJECT_BEAT_PEAK));
+    }
+    Ok(None)
+}
+
+/// `OVScreenMessageCenter::SetRowSubject(slot, id, level)` (0x1e4f70): set the subject text of
+/// row `slot` to the "level N" text of message `id` and show it. The text is formatted and
+/// hashed natively (the old body formats into a private stack buffer that only `StrHash` reads).
+/// An id of no category leaves the old buffer unwritten (it hashed stack garbage): the natural
+/// code sets and shows nothing.
+pub fn message_center_set_row_subject(
+    c: &mut Cpu,
+    this: u64,
+    slot: u64,
+    id: u64,
+    level: u64,
+) -> Ret {
+    let level = level & 0xff;
+    let format = message_center_subject_format(c, id)?;
+    let offset = sx((slot as u32) << 2);
+    let cell = sx(at(this, mc::ROW_SUBJECT).wrapping_add(offset as u32));
+    let widget = rd(c, cell, 0);
+    let Some(format) = format else {
+        return Ok(offset);
+    };
+    if widget == 0 {
+        return Ok(offset);
+    }
+    let text = sprintf_guest_format(c, format, &[Arg::Int(level)]);
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(&text));
+    call(c, TEXT_SET_ID, &[widget, hash])?;
+    let widget = rd(c, cell, 0);
+    vcall(c, widget, WIDGET_VTABLE, WIDGET_SET_VISIBLE, &[1])
+}
+
 /// `OVScreenMessageCenter::OpenViewPopup(id, arg)` (0x1e50c8): allocate and queue a view popup.
 pub fn message_center_open_view_popup(c: &mut Cpu, this: u64, id: u64, arg: u64) -> Ret {
     let memory = call(c, ALLOC, &[0x70, STR_VIEW_POPUP_TAG, 0, 0])?;
@@ -2526,6 +2591,14 @@ value_adapter!(
 );
 value_adapter!(message_center_init_a, message_center_init, this = 0);
 value_adapter!(message_center_shutdown_a, message_center_shutdown, this = 0);
+value_adapter!(
+    message_center_set_row_subject_a,
+    message_center_set_row_subject,
+    this = 0,
+    slot = 1,
+    id = 2,
+    level = 3
+);
 value_adapter!(
     message_center_on_widget_created_a,
     message_center_on_widget_created,
@@ -3032,6 +3105,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "OVScreenMessageCenter_SetRow",
     ),
     (
+        0x001e_4f70,
+        message_center_set_row_subject_a,
+        "OVScreenMessageCenter_SetRowSubject",
+    ),
+    (
         0x001e_50c8,
         message_center_open_view_popup_a,
         "OVScreenMessageCenter_OpenViewPopup",
@@ -3315,6 +3393,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         ui_input_base_get_cam_rotate_a,
         "UIInputBase_GetCamRotate",
     ),
+    (
+        0x001e_3e30,
+        message_center_shutdown_a,
+        "OVScreenMessageCenter_Shutdown",
+    ),
 ];
 
 #[cfg(test)]
@@ -3564,6 +3647,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         0x001e_4c78,
         message_center_set_row_a,
         "OVScreenMessageCenter_SetRow",
+    ),
+    (
+        0x001e_4f70,
+        message_center_set_row_subject_a,
+        "OVScreenMessageCenter_SetRowSubject",
     ),
     (
         0x001e_50c8,
@@ -3886,12 +3974,20 @@ mod tests {
     const UNWIND_AT: u32 = DATA + 0x5408;
     const SEED: u32 = DATA + 0x540c;
     const RESULT: u32 = DATA + 0x5410;
+    /// The entry under test and, for `SetRowSubject`, the category `IsMessageOfType` accepts.
+    const ENTRY_WORD: u32 = DATA + 0x5414;
+    const SUBJECT_TYPE: u32 = DATA + 0x5418;
     const MAX_CALLS: u32 = 128;
     /// Every virtual slot of the fixture's tables points at this hooked, otherwise unused target.
     const VIRT: u32 = 0x0020_0ac0;
     /// The formats the old body sprintf's a widget name with: a private stack buffer that only
     /// `StrHash` reads. The typed side formats and hashes natively; both calls are mapped away.
-    const LOOKUP_FORMATS: [u32; 6] = [
+    const LOOKUP_FORMATS: [u32; 11] = [
+        0x0046_e140,
+        0x0046_e160,
+        0x0046_e180,
+        0x0046_e1a0,
+        0x0046_e1c0,
         0x0046_e010,
         0x0046_e020,
         0x004a_20f8,
@@ -4562,6 +4658,10 @@ mod tests {
         let mut answer = c.bus.read64(ANSWERS + 8 * n);
         match target {
             STR_HASH => answer = hash,
+            // `SetRowSubject` picks its format from the category the fixture accepts.
+            MC_IS_MESSAGE_OF_TYPE if c.bus.read32(ENTRY_WORD) == 0x001e_4f70 => {
+                answer = (a0 == c.bus.read32(SUBJECT_TYPE) as u64) as u64
+            }
             CREATE_SCREEN => answer = if seed % 5 == 0 { 0 } else { sx(SCREEN) },
             MC_GET_INBOX => answer = sx(INBOX),
             ALLOC | MC_VIEW_POPUP_CTOR => answer = sx(POPUP),
@@ -4670,6 +4770,7 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
         c.pc = entry;
         c.bus.write32(COUNT, 0);
+        c.bus.write32(ENTRY_WORD, entry);
         c.bus.write32(SEED, seed);
         c.bus.write32(
             UNWIND_AT,
@@ -5018,6 +5119,29 @@ mod tests {
                     (seed as u64 / 3) % 8,
                     (seed as u64 / 2) % 8,
                     variants[(seed / 4) as usize % 4],
+                );
+            }
+            // SetRowSubject: each category in turn; category 3 only with ids of its 24-id range
+            // (outside it, and for an id of no category, the old body hashes an unwritten stack
+            // buffer, which the native code does not reproduce).
+            0x001e_4f70 => {
+                message_center_object(c, rng, seed);
+                let category: u32 = [3, 5, 4, 8, 3][seed as usize % 5];
+                c.bus.write32(SUBJECT_TYPE, category);
+                let id = if category == 3 {
+                    0x73 + (seed as u64 / 5) % 24
+                } else {
+                    VALS[(seed / 5) as usize % 8]
+                };
+                let slots: [u64; 5] = [0, 3, 7, 0x1_0000_0002, 5];
+                let levels: [u64; 5] = [0, 9, 0x1ff, 0x1_0000_0003, 0xff];
+                put(
+                    c,
+                    this,
+                    slots[(seed / 3) as usize % 5],
+                    id,
+                    levels[(seed / 7) as usize % 5],
+                    0,
                 );
             }
             0x001e_50c8 => {
@@ -5514,6 +5638,13 @@ mod tests {
         0x001e_4c78,
         ee::s04::f_001e4c78__generated,
         message_center_set_row_a,
+        96
+    );
+    boundary_test!(
+        t_001e4f70_message_center_set_row_subject,
+        0x001e_4f70,
+        ee::s04::f_001e4f70__generated,
+        message_center_set_row_subject_a,
         96
     );
     boundary_test!(

@@ -8,13 +8,13 @@
 //! bodies'. Whole 64-bit argument lanes are forwarded where the old bodies forward them (keys
 //! compared as 64-bit values, `Utf8Strip` forwarding `a0..a2`).
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`):
+//! Native since n47 (formerly held under Rule 4):
 //!
-//! - `ds_timezone` (0x003ef090): its `0x90`-byte frame carries the RTC clock struct at
-//!   `frame+0` (8 bytes): typed code fills day/month/year, legacy `sceScfGetGMTfromRTC`
-//!   (0x0040bfd8) writes the clock fields, typed code reads them back to form the GMT seconds,
-//!   then refills the same struct and passes it to legacy `sceScfGetLocalTimefromRTC`
-//!   (0x0040bfe0), whose output bytes typed code reads back to form the local seconds.
+//! - `ds_timezone` (0x003ef090): the two `0x10`-byte RTC clock records are a lent scratch frame
+//!   handed to the typed `ssx3_game_sys::scf::get_gmt_from_rtc` /
+//!   `get_local_time_from_rtc` by direct Rust calls (no longer legacy callees).
+//! - `Utf8_DecodeCodePt` gained the owned core [`utf8_decode_code_pt_value`] for the typed
+//!   `Utf8TranslateTo8Bit` of `lobbyutil_3`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register
 //! saves (apart from the held functions' old bodies), event delivery timing (native code charges
@@ -29,6 +29,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::scf;
 
 type R<T> = Result<T, Unwound>;
 
@@ -38,8 +39,6 @@ const LOBBY_HASH_GROW_POOL: u32 = 0x003e_e900;
 const UTF8_GET_SEQ_LEN: u32 = 0x003e_f600;
 const UTF8_ENCODE_FROM_UCS2_CODE_PT: u32 = 0x003e_f6f8;
 const UTF8_REPLACE: u32 = 0x003e_f828;
-const SCE_SCF_GET_GMT_FROM_RTC: u32 = 0x0040_bfd8;
-const SCE_SCF_GET_LOCAL_TIME_FROM_RTC: u32 = 0x0040_bfe0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -259,65 +258,52 @@ pub fn ds_timeinsecs(_c: &mut Cpu) -> u64 {
 /// deriving it from the difference between the local and GMT conversion of a fixed RTC date
 /// when unset.
 ///
-/// Held out of `TYPED` under Rule 4: the RTC clock struct lives on the private guest stack and
-/// is written by the legacy `sceScf*fromRTC` callees before typed code reads its fields back
-/// (see the module comment).
+/// The two RTC clock records are a lent scratch frame (the old frame's size) for the typed
+/// `scf` conversions, called directly.
 pub fn ds_timezone(c: &mut Cpu) -> R<u64> {
     const DS_TIMEZONE_GP: u32 = 0x19a4;
-    const SECONDS_PER_MINUTE: u32 = 60;
-    const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
-    const SECONDS_PER_DAY: u32 = 24 * SECONDS_PER_HOUR;
+    const DS_TIMEZONE_FRAME: u32 = 0x20;
     let gp_at = (c.g[GP][0] as u32).wrapping_add(DS_TIMEZONE_GP);
     if c.lw(gp_at) == u64::MAX {
-        with_stack(c, 0x20, |c, base| {
+        with_stack(c, DS_TIMEZONE_FRAME, |c, base| {
             let clock1 = base;
             let clock2 = base.wrapping_add(0x10);
             c.sd(clock1, 0);
             c.sb(clock1.wrapping_add(5), 2);
             c.sb(clock1.wrapping_add(6), 1);
             c.sb(clock1.wrapping_add(7), 1);
-            call_u32(c, SCE_SCF_GET_GMT_FROM_RTC, &[clock1])?;
-            let day_bcd = c.lbu(clock1.wrapping_add(5)) as u32;
-            let hour_bcd = c.lbu(clock1.wrapping_add(3)) as u32;
-            let min_bcd = c.lbu(clock1.wrapping_add(2)) as u32;
-            let sec_bcd = c.lbu(clock1.wrapping_add(1)) as u32;
-            let day = (day_bcd >> 4).wrapping_mul(10).wrapping_add(day_bcd & 0xf);
-            let hour = (hour_bcd >> 4)
-                .wrapping_mul(10)
-                .wrapping_add(hour_bcd & 0xf);
-            let minute = (min_bcd >> 4).wrapping_mul(10).wrapping_add(min_bcd & 0xf);
-            let second = (sec_bcd >> 4).wrapping_mul(10).wrapping_add(sec_bcd & 0xf);
-            let gmt = day
-                .wrapping_mul(SECONDS_PER_DAY)
-                .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
-                .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
-                .wrapping_add(second);
+            scf::get_gmt_from_rtc(c, clock1)?;
+            let gmt = clock_seconds(c, clock1);
             c.sd(clock2, 0);
             c.sb(clock2.wrapping_add(5), 2);
             c.sb(clock2.wrapping_add(6), 1);
             c.sb(clock2.wrapping_add(7), 1);
-            call_u32(c, SCE_SCF_GET_LOCAL_TIME_FROM_RTC, &[clock2])?;
-            let day_bcd = c.lbu(clock2.wrapping_add(5)) as u32;
-            let hour_bcd = c.lbu(clock2.wrapping_add(3)) as u32;
-            let min_bcd = c.lbu(clock2.wrapping_add(2)) as u32;
-            let sec_bcd = c.lbu(clock2.wrapping_add(1)) as u32;
-            let day = (day_bcd >> 4).wrapping_mul(10).wrapping_add(day_bcd & 0xf);
-            let hour = (hour_bcd >> 4)
-                .wrapping_mul(10)
-                .wrapping_add(hour_bcd & 0xf);
-            let minute = (min_bcd >> 4).wrapping_mul(10).wrapping_add(min_bcd & 0xf);
-            let second = (sec_bcd >> 4).wrapping_mul(10).wrapping_add(sec_bcd & 0xf);
-            let local = day
-                .wrapping_mul(SECONDS_PER_DAY)
-                .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
-                .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
-                .wrapping_add(second);
-            let tz = local.wrapping_sub(gmt);
-            wr32(c, gp_at, tz);
+            scf::get_local_time_from_rtc(c, clock2)?;
+            let local = clock_seconds(c, clock2);
+            wr32(c, gp_at, local.wrapping_sub(gmt));
             Ok(())
         })?;
     }
     Ok(c.lw(gp_at))
+}
+
+/// The day/hour/minute/second BCD bytes of an RTC clock record as seconds.
+fn clock_seconds(c: &mut Cpu, clock: u32) -> u32 {
+    const SECONDS_PER_MINUTE: u32 = 60;
+    const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
+    const SECONDS_PER_DAY: u32 = 24 * SECONDS_PER_HOUR;
+    let bcd = |c: &mut Cpu, off: u32| {
+        let byte = c.lbu(clock.wrapping_add(off)) as u32;
+        (byte >> 4).wrapping_mul(10).wrapping_add(byte & 0xf)
+    };
+    let day = bcd(c, 5);
+    let hour = bcd(c, 3);
+    let minute = bcd(c, 2);
+    let second = bcd(c, 1);
+    day.wrapping_mul(SECONDS_PER_DAY)
+        .wrapping_add(hour.wrapping_mul(SECONDS_PER_HOUR))
+        .wrapping_add(minute.wrapping_mul(SECONDS_PER_MINUTE))
+        .wrapping_add(second)
 }
 
 // --- UTF-8 helpers. ----------------------------------------------------------------------------
@@ -354,33 +340,51 @@ pub fn utf8_get_seq_len(c: &mut Cpu, lead: u32) -> u64 {
 /// UTF-8 sequence into UCS-2 and return its input width; an unknown lead byte falls back to
 /// `Utf8_GetSeqLen`.
 pub fn utf8_decode_code_pt(c: &mut Cpu, dest: u32, input: u32) -> R<u64> {
+    match utf8_decode_code_pt_value(c, input) {
+        DecodedCodePt::Unit { width, unit } => {
+            c.sh(dest, unit as u64);
+            Ok(width)
+        }
+        DecodedCodePt::Long { lead } => Ok(sx(call_u32(c, UTF8_GET_SEQ_LEN, &[lead])? as u32)),
+    }
+}
+
+/// What one UTF-8 sequence decodes to (the owned core of [`utf8_decode_code_pt`]).
+pub(crate) enum DecodedCodePt {
+    /// A one-, two- or three-byte sequence: its width and the UCS-2 unit.
+    Unit { width: u64, unit: u16 },
+    /// A lead byte of four or more bytes: nothing is stored; the width is `Utf8_GetSeqLen(lead)`.
+    Long { lead: u32 },
+}
+
+/// Owned core of [`utf8_decode_code_pt`]: decode without storing.
+pub(crate) fn utf8_decode_code_pt_value(c: &mut Cpu, input: u32) -> DecodedCodePt {
     let first = c.lbu(input) as u32;
-    let width: u32;
     if (first & UTF8_HIGH_BIT) == 0 {
-        let value = first & 0xff;
-        width = 1;
-        c.sh(dest, value as u64);
+        DecodedCodePt::Unit {
+            width: 1,
+            unit: (first & 0xff) as u16,
+        }
     } else if (first & 0xe0) == UTF8_TWO_BYTE_PREFIX {
-        let b0 = c.lbu(input) as u32;
-        width = 2;
         let b1 = c.lbu(input.wrapping_add(1)) as u32;
-        let value = ((b0 & 0x1f) << UTF8_CONTINUATION_BITS) | (b1 & UTF8_CONTINUATION_MASK);
-        c.sh(dest, value as u64);
+        let value = ((first & 0x1f) << UTF8_CONTINUATION_BITS) | (b1 & UTF8_CONTINUATION_MASK);
+        DecodedCodePt::Unit {
+            width: 2,
+            unit: value as u16,
+        }
     } else if (first & 0xf0) == UTF8_THREE_BYTE_PREFIX {
-        let b0 = c.lbu(input) as u32;
         let b1 = c.lbu(input.wrapping_add(1)) as u32;
         let b2 = c.lbu(input.wrapping_add(2)) as u32;
-        let value = ((b0 & 0x0f) << (UTF8_CONTINUATION_BITS * 2))
+        let value = ((first & 0x0f) << (UTF8_CONTINUATION_BITS * 2))
             | ((b1 & UTF8_CONTINUATION_MASK) << UTF8_CONTINUATION_BITS)
             | (b2 & UTF8_CONTINUATION_MASK);
-        width = 3;
-        c.sh(dest, value as u64);
+        DecodedCodePt::Unit {
+            width: 3,
+            unit: value as u16,
+        }
     } else {
-        let byte = c.lbu(input) as u32;
-        let seq = call_u32(c, UTF8_GET_SEQ_LEN, &[byte])? as u32;
-        width = seq;
+        DecodedCodePt::Long { lead: first }
     }
-    Ok(sx(width))
 }
 
 /// `int Utf8EncodeFromUCS2CodePt(unsigned char* out, unsigned short code)` (0x3ef6f8): encode one
@@ -800,7 +804,6 @@ fn a_ds_timeinsecs(c: &mut Cpu) {
     done_plain_u64(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_ds_timezone(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ds_timezone(c);
@@ -862,6 +865,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_eee8, a_lobby_hash_find_int, "Lobby_HashFindInt"),
     (0x003e_ef40, a_lobby_hash_del_int, "Lobby_HashDelInt"),
     (0x003e_f088, a_ds_timeinsecs, "ds_timeinsecs"),
+    (0x003e_f090, a_ds_timezone, "ds_timezone"),
     (0x003e_f600, a_utf8_get_seq_len, "Utf8_GetSeqLen"),
     (0x003e_f640, a_utf8_decode_code_pt, "Utf8_DecodeCodePt"),
     (
@@ -1181,15 +1185,23 @@ mod tests {
         );
     }
 
-    // --- ds_timezone (held out of TYPED under Rule 4). -----------------------------------------
+    // --- ds_timezone. ---------------------------------------------------------------------------
     // Branches: cached word unset (cold: both SCE conversions run and rewrite the cache) and
-    // cached 0 / 3600 / -18000 (warm: cache returned unchanged). The clock struct is the
-    // legacy callee's out-record on the guest stack, so this is not installed.
+    // cached 0 / 3600 / -18000 (warm: cache returned unchanged). The two `sceScf*fromRTC`
+    // entries of the old body are not compared (the typed side calls the typed conversions
+    // directly; their own callees are compared as they are called).
+
+    fn map_timezone(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0040_bfd8 | 0x0040_bfe0 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
 
     #[test]
     fn ds_timezone_boundary() {
         let entry = 0x003e_f090u32;
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s14::f_003ef090__generated,
             a_ds_timezone,
             64,
@@ -1203,6 +1215,8 @@ mod tests {
                 let cached = [0xffff_ffffu32, 0, 3600, (-18000i32) as u32][(seed % 4) as usize];
                 put32(c, GAME_GP + 0x19a4, cached);
             },
+            map_timezone,
+            &[],
         );
     }
 

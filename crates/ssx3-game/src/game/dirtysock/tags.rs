@@ -9,15 +9,7 @@ use ssx3_ee_rt::Cpu;
 
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
-pub(crate) mod callee {
-    use crate::call::Callee;
-    use ssx3_ee as ee;
-
-    pub const STRCAT: Callee = Callee {
-        addr: 0x0041_62d0,
-        f: ee::s15::strcat,
-    };
-}
+pub(crate) mod callee {}
 
 /// Month-length table `D_004969E0` that `ds_secstotime` walks (plain year,
 /// then the leap row at word 12).

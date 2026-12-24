@@ -483,32 +483,58 @@ pub fn ui_object_set_anim_params(c: &mut Cpu, this: u32, count_full: u64, pairs:
 /// position (`+0x44..+0x54`) to `out` and add every parent's local position along the `+0x40`
 /// chain through the PS2 `add.s` order.
 pub fn ui_object_get_world_position(c: &mut Cpu, this: u32, out: u32) {
-    let x = c.bus.read32(this.wrapping_add(OBJ_POS_X));
-    let y = c.bus.read32(this.wrapping_add(OBJ_POS_Y));
-    let z = c.bus.read32(this.wrapping_add(OBJ_POS_Z));
-    c.bus.write32(out, x);
-    c.bus.write32(out.wrapping_add(4), y);
-    c.bus.write32(out.wrapping_add(8), z);
+    // The old body accumulates in `out` itself (read, add, store per parent), so an `out` that
+    // aliases a node's position or a parent's sees the partial sums: keep that order.
+    let local = [OBJ_POS_X, OBJ_POS_Y, OBJ_POS_Z].map(|o| c.bus.read32(this.wrapping_add(o)));
+    for (f, v) in local.into_iter().enumerate() {
+        c.bus.write32(out.wrapping_add(4 * f as u32), v);
+    }
+    let mut parent = rd32(c, this.wrapping_add(OBJ_PARENT));
+    while parent != 0 {
+        let mut add = [0u32; 3];
+        for (f, slot) in add.iter_mut().enumerate() {
+            *slot = c
+                .bus
+                .read32(parent.wrapping_add(OBJ_POS_X).wrapping_add(4 * f as u32));
+        }
+        for (f, v) in add.into_iter().enumerate() {
+            let at = out.wrapping_add(4 * f as u32);
+            let sum = FpuF32(c.bus.read32(at)) + FpuF32(v);
+            c.bus.write32(at, sum.0);
+        }
+        parent = rd32(c, parent.wrapping_add(OBJ_PARENT));
+        if parent != 0 && event_due(c) {
+            deliver_event_here(c, WORLD_POS_LOOP_HEAD);
+        }
+    }
+}
+
+/// The owned result of `UIObject_GetWorldPosition`: the `(x, y, z)` float bits the old body
+/// stores at `out` (the object's local position plus every parent's, `add.s` order). Typed
+/// callers use this and keep the vector in Rust instead of lending a stack buffer.
+pub fn ui_object_get_world_position_value(c: &mut Cpu, this: u32) -> [u32; 3] {
+    let mut position = [
+        c.bus.read32(this.wrapping_add(OBJ_POS_X)),
+        c.bus.read32(this.wrapping_add(OBJ_POS_Y)),
+        c.bus.read32(this.wrapping_add(OBJ_POS_Z)),
+    ];
 
     let mut parent = rd32(c, this.wrapping_add(OBJ_PARENT));
     while parent != 0 {
         let px = FpuF32(c.bus.read32(parent.wrapping_add(OBJ_POS_X)));
         let py = FpuF32(c.bus.read32(parent.wrapping_add(OBJ_POS_Y)));
         let pz = FpuF32(c.bus.read32(parent.wrapping_add(OBJ_POS_Z)));
-        let ox = FpuF32(c.bus.read32(out));
-        let oy = FpuF32(c.bus.read32(out.wrapping_add(4)));
-        let oz = FpuF32(c.bus.read32(out.wrapping_add(8)));
-        let nx = ox + px;
-        let ny = oy + py;
-        let nz = oz + pz;
-        c.bus.write32(out, nx.0);
-        c.bus.write32(out.wrapping_add(4), ny.0);
-        c.bus.write32(out.wrapping_add(8), nz.0);
+        position = [
+            (FpuF32(position[0]) + px).0,
+            (FpuF32(position[1]) + py).0,
+            (FpuF32(position[2]) + pz).0,
+        ];
         parent = rd32(c, parent.wrapping_add(OBJ_PARENT));
         if parent != 0 && event_due(c) {
             deliver_event_here(c, WORLD_POS_LOOP_HEAD);
         }
     }
+    position
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

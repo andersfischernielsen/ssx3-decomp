@@ -313,7 +313,6 @@ mod callee {
     pub const COMM_RESET: u32 = 0x0025_5f50;
     pub const COMM_CHANNEL_READY: u32 = 0x0025_5d50;
     pub const COMM_OPEN_CHANNEL: u32 = 0x0025_5bf8;
-    pub const COMM_GET_ADDRESS: u32 = 0x0025_6038;
     pub const COMM_SET_CHANNEL: u32 = 0x0025_6bf8;
     pub const LOBBY_POST_EVENT: u32 = 0x0025_9230;
     pub const NET_SEND_CHAT: u32 = 0x0025_aae0;
@@ -333,7 +332,6 @@ mod callee {
     pub const NET_CANCEL_CHALLENGE: u32 = 0x0025_f628;
     pub const NET_ACCEPT_CHALLENGE: u32 = 0x0025_fb58;
     pub const NET_DECLINE_CHALLENGE: u32 = 0x0025_fc28;
-    pub const NET_MESSAGE_TEXT: u32 = 0x0026_0e50;
     pub const CONTROL_SET_CHANNEL: u32 = 0x0026_6d58;
     pub const CONTROL_START: u32 = 0x0026_6e30;
     pub const MODULE_NEW: u32 = 0x0023_2720;
@@ -845,12 +843,9 @@ fn update_state_step(c: &mut Cpu, this: u64, state: u64) -> Flow {
                 let module = call(c, callee::MODULE_NEW, &[object])?;
                 let app = gp_word(c, GP_APP);
                 call(c, callee::APP_SET_NEXT_MODULE, &[app, module])?;
-                let comm = gp_word(c, GP_COMM);
-                // `int info[4]` of the old frame: the callee always writes `info[0]`.
-                let info = with_stack(c, 0x10, |c, buffer| {
-                    call(c, callee::COMM_GET_ADDRESS, &[comm, sx(buffer)])?;
-                    Ok(c.lw(buffer))
-                })?;
+                // `int info[4]` of the old frame held `info[0]`, the word `GetLocalAddr` writes:
+                // an owned value now (`NetConnStatus("addr")`, asked here).
+                let info = crate::fepopups_8::local_address_value(c)?;
                 let control = gp_word(c, GP_CONTROL);
                 call(c, callee::CONTROL_SET_CHANNEL, &[control, info])?;
                 let control = gp_word(c, GP_CONTROL);
@@ -1239,6 +1234,18 @@ fn ip_args(c: &mut Cpu, base: u32, ip: u64) -> [u64; 4] {
     [sx((ip as u32) >> 24), second, first, ip & 0xff]
 }
 
+/// [`ip_args`] for an address word held as a value (the bytes the old body re-read from the
+/// stack word it had stored: `base + 2` and `base + 1`).
+fn ip_args_value(ip: u64) -> [u64; 4] {
+    let word = ip as u32;
+    [
+        sx(word >> 24),
+        ((word >> 16) & 0xff) as u64,
+        ((word >> 8) & 0xff) as u64,
+        ip & 0xff,
+    ]
+}
+
 /// `LobbyMenu_Render(this)`: the debug text of the current state, then the menu stack and the
 /// comm status line.
 pub fn lobby_menu_render(c: &mut Cpu, this: u64) -> Flow {
@@ -1272,9 +1279,11 @@ pub fn lobby_menu_render(c: &mut Cpu, this: u64) -> Flow {
             set_color(c, font, COLOR_DETAIL);
             let net = gp_word(c, GP_NET);
             let tag = rd(c, this, lm::ERROR);
-            // The message text is a `cBXString` the callee builds in the hidden result slot.
+            // The message text is a `cBXString` the callee builds in the hidden result slot: a
+            // cell lent to the typed `LobbyMan_GetErrorString`, then to the font call and
+            // destroyed (the text itself is guest heap for the font's ABI).
             with_stack(c, 0x10, |c, slot| {
-                call(c, callee::NET_MESSAGE_TEXT, &[sx(slot), net, tag])?;
+                crate::feasyncfile_8::lobby_man_get_error_string(c, sx(slot), net, tag)?;
                 let message = c.lw(slot);
                 draw(
                     c,
@@ -1298,14 +1307,11 @@ pub fn lobby_menu_render(c: &mut Cpu, this: u64) -> Flow {
     }
     let comm = gp_word(c, GP_COMM);
     if rd(c, comm, 0x20) ^ 5 == 0 {
-        // `ip` out-parameter of the old frame: the callee always writes it.
-        let middle = with_stack(c, 0x10, |c, buffer| {
-            call(c, callee::COMM_GET_ADDRESS, &[comm, sx(buffer)])?;
-            set_scale(c, font, fbits::SCALE_DETAIL);
-            set_color(c, font, COLOR_STATUS);
-            let ip = c.lw(buffer);
-            Ok(ip_args(c, buffer, ip))
-        })?;
+        // The `ip` out-parameter of the old frame is an owned value (see `UpdateState`).
+        let ip = crate::fepopups_8::local_address_value(c)?;
+        set_scale(c, font, fbits::SCALE_DETAIL);
+        set_color(c, font, COLOR_STATUS);
+        let middle = ip_args_value(ip);
         draw(
             c,
             callee::FONT_DRAW_PRINTF_STATUS,
@@ -2406,6 +2412,12 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         lobby_menu_start_net_race_a,
         "LobbyMenu_StartNetRace",
     ),
+    (
+        0x0017_db18,
+        lobby_menu_update_state_a,
+        "LobbyMenu_UpdateState",
+    ),
+    (0x0017_e5c8, lobby_menu_render_a, "LobbyMenu_Render"),
 ];
 
 #[cfg(test)]
@@ -3290,6 +3302,30 @@ mod tests {
             0x0031_7e50
         ),
         (
+            fake_00317fe8,
+            ssx3_ee::s10::OVERRIDE_00317FE8,
+            ssx3_ee::s10::f_00317fe8__generated,
+            0x0031_7fe8
+        ),
+        (
+            fake_003182d8,
+            ssx3_ee::s10::OVERRIDE_003182D8,
+            ssx3_ee::s10::f_003182d8__generated,
+            0x0031_82d8
+        ),
+        (
+            fake_003194a8,
+            ssx3_ee::s10::OVERRIDE_003194A8,
+            ssx3_ee::s10::f_003194a8__generated,
+            0x0031_94a8
+        ),
+        (
+            fake_003f3cc0,
+            ssx3_ee::s14::OVERRIDE_003F3CC0,
+            ssx3_ee::s14::f_003f3cc0__generated,
+            0x003f_3cc0
+        ),
+        (
             fake_00318260,
             ssx3_ee::s10::OVERRIDE_00318260,
             ssx3_ee::s10::f_00318260__generated,
@@ -3419,6 +3455,16 @@ mod tests {
                 return ssx3_ee::s15::f_004165a8__generated(c);
             }
         }
+        // `UpdateState` and `Render` own the local address and (for `Render`) the error text
+        // as values: the old side runs the real producers unrecorded (their entries are mapped
+        // away, their `NetConnStatus` / string calls stay journalled on both sides).
+        let current = c.bus.read32(ENTRY_WORD);
+        if matches!(current, 0x0017_db18 | 0x0017_e5c8) && target == 0x0025_6038 {
+            return ssx3_ee::s06::f_00256038__generated(c);
+        }
+        if current == 0x0017_e5c8 && target == 0x0026_0e50 {
+            return ssx3_ee::s06::f_00260e50__generated(c);
+        }
         let n = c.bus.read32(CALL_COUNT);
         assert!(n < MAX_CALLS, "unbounded front-end fixture");
         c.bus.write32(CALL_COUNT, n + 1);
@@ -3461,10 +3507,11 @@ mod tests {
                     c.bus.write32(a0, count - 1);
                 }
             }
-            // The message text callee always builds its `cBXString` in the result slot.
-            0x0026_0e50 => c.bus.write32(a0, fakes::mix(n as u64 ^ 0x7777) as u32),
-            // The comm address getter always writes its out word.
-            0x0025_6038 => c.bus.write32(a1, fakes::mix(n as u64 ^ 0x5555) as u32),
+            // `Render`'s message text: the string constructors the real text producer calls
+            // build the `cBXString` in the result slot.
+            0x0031_82d8 | 0x0031_7fe8 if entry == 0x0017_e5c8 => {
+                c.bus.write32(a0, fakes::mix(n as u64 ^ 0x7777) as u32)
+            }
             _ => {}
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -3651,7 +3698,12 @@ mod tests {
                 c.bus
                     .write32(THIS + 8, [0, 1, 2, 0xffff_ffff][(s / 28) % 4]);
                 c.bus.write32(COMM + 0x20, [5, 5, 0, 1, 5, 7][(s / 3) % 6]);
-                c.bus.write32(THIS + 0x1c14, r.next_u32());
+                // The error tag: the two named tags. An unknown tag's text is an owned value in
+                // the typed `GetErrorString` (its allocations and string calls net out, not
+                // call for call, and the text lives at a different heap address); that path is
+                // compared by `lobby_man_get_error_string_boundary` on a real string world.
+                c.bus
+                    .write32(THIS + 0x1c14, [0x6475_706c, 0x7469_6d65][(s / 2) % 2]);
                 c.bus.write32(NET + 0xb4, [0, 1][(s / 5) % 2]);
             }
             // Page initialisers: owner words.
@@ -3717,6 +3769,27 @@ mod tests {
 
     fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    }
+
+    /// The old `GetLocalAddr` / `GetErrorString` calls ran as real bodies (see `fake`): their
+    /// entries have no typed counterpart, the calls inside them stay.
+    fn owned_value_map(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if matches!(call[0] as u32, 0x0025_6038 | 0x0026_0e50) {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    fn boundary_owned(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary_mapped(
+            old,
+            new,
+            seeds,
+            &|c, seed| setup(c, seed, entry),
+            owned_value_map,
+            &[],
+        );
     }
 
     macro_rules! return_pair {
@@ -3904,7 +3977,7 @@ mod tests {
 
     #[test]
     fn t_0017db18_lobbymenuupdatestate() {
-        boundary(
+        boundary_owned(
             ssx3_ee::s02::f_0017db18__generated,
             lobby_menu_update_state_a,
             0x0017_db18,
@@ -4044,7 +4117,7 @@ mod tests {
 
     #[test]
     fn t_0017e5c8_lobbymenurender() {
-        boundary(
+        boundary_owned(
             ssx3_ee::s02::f_0017e5c8__generated,
             lobby_menu_render_a,
             0x0017_e5c8,

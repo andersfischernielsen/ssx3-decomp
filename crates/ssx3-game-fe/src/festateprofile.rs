@@ -1,11 +1,19 @@
 //! Profile-screen decisions over the live memory-card and UI layouts.
+//!
+//! `RefreshProfileList` (0x0018f2b8) and `OnWidgetAction` (0x0018fd90) own their scratch: the
+//! device text and slot-text buffer is one frame lent to the card manager's text producer, the
+//! text widget and the card's date/time virtual slots (the card is a polymorphic object: the
+//! real boundary), the selectable-row flag is a Rust bool, widget names are hashed natively, and
+//! the empty-name arm formats the default profile name with the owned printf core into a frame
+//! lent to `SetNameBySlot` and `UStr_FromAscii`.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_bytes, Arg};
 
 mod state {
     pub const VTABLE: u32 = 8;
@@ -18,21 +26,27 @@ mod state {
     pub const KEYBOARD: u32 = 0x1a4;
     pub const BUSY: u32 = 0x1a8;
     pub const DONE: u32 = 0x1ac;
+    pub const KEYBOARD_SHOWN: u32 = 0x1a0;
     pub const PREVIOUS_SELECTION: u32 = 0x1bc;
     pub const CARD_STATE: u32 = 0x1c0;
+    pub const SELECTED_ITEM: u32 = 0x1c4;
     pub const PLAYER_SLOT: u32 = 0x1cc;
     pub const CARD_OP_PENDING: u32 = 0x1dc;
+    pub const CLOSING: u32 = 0x1e4;
     pub const ERROR_POPUP: u32 = 0x204;
     pub const STATUS_POPUP: u32 = 0x210;
     pub const DISPLAY_STATE: u32 = 0x214;
+    pub const DEVICE: u32 = 0x21c;
     pub const DELETE_ENABLED: u32 = 0x220;
     pub const CONFIRM_ENABLED: u32 = 0x224;
     pub const PAD_SLOT: u32 = 0x22c;
     pub const SELECTED_PROFILE: u32 = 0x230;
     pub const HIDDEN: u32 = 0x234;
+    pub const TITLE: u32 = 0x238;
     pub const EXIT_MODE: u32 = 0x27c;
     pub const SET_DISPLAY_STATE: u32 = 0x118;
     pub const SHOW_MESSAGE: u32 = 0x120;
+    pub const HIGHLIGHT: u32 = 0x158;
     pub const IS_READY: u32 = 0x150;
 }
 
@@ -42,13 +56,28 @@ mod widget {
     pub const ENABLE: u32 = 0x38;
     pub const STATIC: u32 = 0x40;
     pub const VISIBLE: u32 = 0x48;
+    pub const COLOUR: u32 = 0x88;
     pub const TEXT_ENABLED: u32 = 0xc8;
 }
 
+mod card_slot {
+    pub const TITLE: u32 = 0x70;
+    pub const DATE: u32 = 0x78;
+    pub const TIME: u32 = 0x80;
+    pub const IS_AVAILABLE: u32 = 0x1a8;
+    pub const IS_ACTIONABLE: u32 = 0x1b0;
+    pub const IS_FORMATTED: u32 = 0x1b8;
+    pub const IS_DISABLED: u32 = 0x210;
+    pub const HAS_FILE: u32 = 0x218;
+}
+
 mod manager {
+    pub const FOCUS: u32 = 0xf8;
     pub const POLL_FULL: u32 = 0x11c;
+    pub const PLAYER_NAME: u32 = 0x276;
     pub const SLOT: u32 = 0x428;
     pub const CARD: u32 = 0x434;
+    pub const TABLE_2: u32 = 0x748;
 }
 
 const PROFILE_MODE_GP: u32 = 0x1b08;
@@ -94,6 +123,29 @@ const TITLE_CTOR: u32 = 0x0019_4738;
 const APP_NEXT: u32 = 0x0031_6ef8;
 const BEGIN_SAVE: u32 = 0x0023_cae8;
 const STATUS_TEXT: u32 = 0x0024_1e18;
+const NO_CARDS: u32 = 0x001d_8240;
+const NEXT_DEVICE: u32 = 0x001d_97e0;
+#[cfg(all(test, feature = "ee-reference"))]
+const CARD_ERROR_TEXT: u32 = 0x0024_1710;
+const SET_WRAPPED: u32 = 0x003a_0d00;
+const SET_WIDE_STRING: u32 = 0x003a_0e90;
+const SET_NAME: u32 = 0x0014_7138;
+const GET_NAME: u32 = 0x0014_7170;
+const FROM_ASCII: u32 = 0x002c_2540;
+const KEYBOARD_CTOR: u32 = 0x001c_b030;
+const KEYBOARD_INIT: u32 = 0x001c_d088;
+const KEYBOARD_KEY: u32 = 0x001c_e3c8;
+const KEYBOARD_FLAG: u32 = 0x001c_e408;
+const KEYBOARD_START: u32 = 0x001c_d0b0;
+const KEYBOARD_STATIC: u32 = 0x001c_cf70;
+const KEYBOARD_NAME: u32 = 0x001c_b418;
+const LIST_ADD: u32 = 0x0039_f290;
+const SET_FOCUS: u32 = 0x0023_c8f0;
+const SET_MODE: u32 = 0x0023_d570;
+const BEGIN_CARD_OP: u32 = 0x0018_fc98;
+const COLOUR_SOURCE: u32 = 0x004c_66c8;
+const LOCALE: u32 = 0x8c;
+const KEYBOARD_NAME_FIELD: u32 = 0x74;
 
 fn field(object: u64, offset: u32) -> u32 {
     (object as u32).wrapping_add(offset)
@@ -129,6 +181,75 @@ fn find(c: &mut Cpu, this: u64, name: u32) -> Result<u64, Unwound> {
     let hash = bridge(c, HASH, &[sx(name)])?;
     let screen = read(c, this, state::SCREEN);
     bridge(c, FIND, &[screen, hash])
+}
+
+fn find_text(c: &mut Cpu, this: u64, text: &[u8]) -> Result<u64, Unwound> {
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(text));
+    let screen = read(c, this, state::SCREEN);
+    bridge(c, FIND, &[screen, hash])
+}
+
+fn numbered(prefix: &[u8], number: u32) -> Vec<u8> {
+    let mut text = prefix.to_vec();
+    text.extend(number.to_string().bytes());
+    text
+}
+
+/// A scratch frame of `bytes` below `sp`, restored only when `body` completes (an unwound callee
+/// keeps its stack, as the old body did).
+fn with_stack<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    body: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
+) -> Result<T, Unwound> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let result = body(c, base);
+    if result.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    result
+}
+
+fn guest_cstring(c: &mut Cpu, mut at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = c.lbu(at) as u8;
+        if byte == 0 {
+            return bytes;
+        }
+        bytes.push(byte);
+        at = at.wrapping_add(1);
+    }
+}
+
+/// The low byte of each unit of the zero-terminated UTF-16 string at `at` (`UStr_ToAscii`).
+fn narrow_utf16(c: &mut Cpu, mut at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while c.lhu(at) != 0 {
+        bytes.push(c.lbu(at) as u8);
+        at = at.wrapping_add(2);
+    }
+    bytes
+}
+
+/// The locale's text for `key` (a static name): the text database's virtual lookup slot.
+fn locale_text(c: &mut Cpu, key: u32) -> Result<u64, Unwound> {
+    let app = c.lw(global(c, APP_GP));
+    let locale = read(c, app, LOCALE);
+    let table = read(c, locale, 4);
+    let delta = c.lh(field(table, 0x20)) as u32;
+    let receiver = sx(field(locale, delta));
+    let hash = bridge(c, HASH, &[sx(key)])?;
+    let target = c.lw(field(table, 0x24)) as u32;
+    bridge(c, target, &[receiver, hash])
+}
+
+fn card_method(c: &mut Cpu, manager: u64, slot: u32) -> (u64, u64, u32) {
+    let card = read(c, manager, manager::CARD);
+    let (receiver, target) = method(c, card, 0, slot);
+    (card, receiver, target)
 }
 
 fn widget_flag(c: &mut Cpu, object: u64, slot: u32, value: u64) -> Flow {
@@ -409,10 +530,173 @@ pub fn profile_load_v39(c: &mut Cpu, this: u64, first: u64, second: u64) -> Flow
     Ok(())
 }
 
-// 0x0018f2b8 remains legacy. GetCardErrorText has a legitimate no-write
-// branch, but this caller supplies an uninitialized private frame. The card's
-// title/date/time virtual outputs also lack owned-result APIs. Do not turn
-// those historical bytes into a made-up empty string or a guest scratch frame.
+const DEVICE_TEXT_BYTES: u32 = 0x640;
+
+/// `cFEStateProfileLoad::displayOn` (0x0018f2b8): the profile list of the load screen. With the
+/// screen ready: no card shows the no-cards message and refreshes the slots, otherwise the display
+/// state goes to 3. With it still ready: the selected device's label (the manager writes the text
+/// into the frame, the text widget takes it), then for the six rows the card's title (a virtual
+/// slot fills the shared buffer) and the row's style: an empty formatted slot is selectable (the
+/// first one, outside mode 2) or static, an actionable device shows the slot's date and time, any
+/// other row is static and hides them; the two device arrows follow the next-device lookups.
+pub fn profile_load_refresh_profiles(c: &mut Cpu, this: u64) -> Flow {
+    let app = c.lw(global(c, APP_GP));
+    let manager = bridge(c, GET_MANAGER, &[app])?;
+    let (receiver, target) = method(c, this, state::VTABLE, state::IS_READY);
+    if bridge(c, target, &[receiver])? != 0 {
+        let card = read(c, manager, manager::CARD);
+        let (receiver, target) = method(c, card, 0, card_slot::IS_AVAILABLE);
+        if bridge(c, target, &[receiver, card])? == 0 {
+            // The callback takes no argument: a0/a1 stay as the availability call left them.
+            bridge(c, NO_CARDS, &[])?;
+            bridge(c, REFRESH_SLOTS, &[this])?;
+            return Ok(());
+        }
+        if read(c, this, state::DISPLAY_STATE) != 3 {
+            let (receiver, target) = method(c, this, state::VTABLE, state::SET_DISPLAY_STATE);
+            bridge(c, target, &[receiver, 3])?;
+        }
+    }
+    let (receiver, target) = method(c, this, state::VTABLE, state::IS_READY);
+    if bridge(c, target, &[receiver])? == 0 {
+        return Ok(());
+    }
+    with_stack(c, DEVICE_TEXT_BYTES, |c, frame| {
+        refresh_profile_rows(c, this, manager, sx(frame))
+    })
+}
+
+/// The card's title for `index` into `buffer` (a virtual slot: the real boundary), then the
+/// text widget takes it.
+fn row_title(c: &mut Cpu, manager: u64, object: u64, index: u64, buffer: u64) -> Flow {
+    let (card, receiver, target) = card_method(c, manager, card_slot::TITLE);
+    bridge(c, target, &[receiver, index, buffer, card])?;
+    bridge(c, SET_WIDE_STRING, &[object, buffer])?;
+    Ok(())
+}
+
+fn hide_date_and_time(c: &mut Cpu, this: u64, number: u32) -> Flow {
+    for prefix in [&b"date"[..], &b"time"[..]] {
+        let object = find_text(c, this, &numbered(prefix, number))?;
+        widget_flag(c, object, widget::VISIBLE, 0)?;
+    }
+    Ok(())
+}
+
+/// One of the card's date/time texts: the virtual slot fills `buffer`, the widget takes it and
+/// is shown.
+#[allow(clippy::too_many_arguments)]
+fn show_date_or_time(
+    c: &mut Cpu,
+    this: u64,
+    manager: u64,
+    prefix: &[u8],
+    slot: u32,
+    number: u32,
+    index: u64,
+    buffer: u64,
+) -> Flow {
+    let object = find_text(c, this, &numbered(prefix, number))?;
+    let (card, receiver, target) = card_method(c, manager, slot);
+    bridge(c, target, &[receiver, index, buffer, card])?;
+    bridge(c, SET_WIDE_STRING, &[object, buffer])?;
+    widget_flag(c, object, widget::VISIBLE, 1)
+}
+
+fn refresh_profile_rows(c: &mut Cpu, this: u64, manager: u64, buffer: u64) -> Flow {
+    let device = read(c, manager, manager::SLOT);
+    // The owned `MCManager_GetCardErrorText`: the text goes where the old body gave its frame
+    // (nothing is written when the card answers nothing).
+    if let Some(text) =
+        ssx3_game_movie::movieplayer::get_card_error_text_value(c, manager as u32, device as u32)?
+    {
+        for (i, unit) in text.iter().chain([&0u16]).enumerate() {
+            c.sh(field(buffer, 2 * i as u32), u64::from(*unit));
+        }
+    }
+    let text = find(c, this, 0x0045_e1e8)?;
+    bridge(c, SET_WRAPPED, &[text, buffer])?;
+    let device = read(c, manager, manager::SLOT);
+    c.sw(field(this, state::DEVICE), device);
+    let (receiver, target) = method(c, this, state::VTABLE, state::HIGHLIGHT);
+    bridge(c, target, &[receiver])?;
+    visible(c, this, 0x0045_e1d8, 0)?;
+
+    let title = sx(field(this, state::TITLE));
+    // Only the first selectable row of a load screen outside mode 2 is not static.
+    let mut selected = false;
+    for index in 0..6u64 {
+        let number = index as u32 + 1;
+        let object = find_text(c, this, &numbered(b"player", number))?;
+        for word in 0..4 {
+            let value = c.lw(COLOUR_SOURCE + 4 * word);
+            c.sw(field(object, widget::COLOUR + 4 * word), value);
+        }
+        let mut empty_slot = false;
+        let (card, receiver, target) = card_method(c, manager, card_slot::HAS_FILE);
+        if bridge(c, target, &[receiver, index, card])? == 0 {
+            let (card, receiver, target) = card_method(c, manager, card_slot::IS_DISABLED);
+            if bridge(c, target, &[receiver, index, card])? == 0 {
+                let (card, receiver, target) = card_method(c, manager, card_slot::IS_FORMATTED);
+                empty_slot = bridge(c, target, &[receiver, card])? != 0;
+            }
+        }
+        if empty_slot {
+            row_title(c, manager, object, index, title)?;
+            if c.lw(global(c, PROFILE_MODE_GP)) != 2 && !selected {
+                selected = true;
+                widget_flag(c, object, widget::STATIC, 0)?;
+                widget_flag(c, object, widget::TEXT_ENABLED, 0)?;
+            } else {
+                widget_flag(c, object, widget::TEXT_ENABLED, 1)?;
+                widget_flag(c, object, widget::STATIC, 1)?;
+            }
+            hide_date_and_time(c, this, number)?;
+            continue;
+        }
+        let device = read(c, manager, manager::SLOT);
+        let (card, receiver, target) = card_method(c, manager, card_slot::IS_ACTIONABLE);
+        if bridge(c, target, &[receiver, device, card])? == 0 {
+            row_title(c, manager, object, index, title)?;
+            widget_flag(c, object, widget::TEXT_ENABLED, 1)?;
+            widget_flag(c, object, widget::STATIC, 1)?;
+            hide_date_and_time(c, this, number)?;
+            continue;
+        }
+        row_title(c, manager, object, index, title)?;
+        let (card, receiver, target) = card_method(c, manager, card_slot::IS_DISABLED);
+        let disabled = (bridge(c, target, &[receiver, index, card])? != 0) as u64;
+        widget_flag(c, object, widget::STATIC, disabled)?;
+        widget_flag(c, object, widget::TEXT_ENABLED, disabled)?;
+        show_date_or_time(
+            c,
+            this,
+            manager,
+            b"date",
+            card_slot::DATE,
+            number,
+            index,
+            buffer,
+        )?;
+        show_date_or_time(
+            c,
+            this,
+            manager,
+            b"time",
+            card_slot::TIME,
+            number,
+            index,
+            buffer,
+        )?;
+    }
+
+    for (name, forward) in [(0x0045_e270, 1u64), (0x0045_e280, 0)] {
+        let device = read(c, manager, manager::SLOT);
+        let next = bridge(c, NEXT_DEVICE, &[this, manager, device, forward])?;
+        visible(c, this, name, (next != u64::MAX) as u64)?;
+    }
+    Ok(())
+}
 
 fn find_player(c: &mut Cpu, this: u64, index: u32) -> Result<u64, Unwound> {
     let name = [b'p', b'l', b'a', b'y', b'e', b'r', b'0' + index as u8];
@@ -479,11 +763,195 @@ pub fn profile_load_begin_card_op(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-// 0x0018fd90 remains legacy as a whole. Its empty-name arm uses a localized
-// wide-to-ASCII printf format, then passes the private result to SetNameBySlot
-// and UStr_FromAscii. Those registered owners expose pointer-only inputs;
-// no owned formatter/name producer exists. Retaining an arbitrary fixed ABI
-// buffer, truncating a localized name, or quietly skipping this arm is not valid.
+/// `cFEStateProfileLoad::OnWidgetAction` (0x0018fd90): the profile screen's events. 13: the
+/// typed name (or, empty, the default name of the slot) goes to the player and the manager, then
+/// the card operation starts. 5: a row was picked; on a save screen the name keyboard opens
+/// (built on first use), on the load screen mode 2 confirms. 6: back. 7: a slot was chosen.
+pub fn profile_load_on_widget_action(c: &mut Cpu, this: u64, item: u64, event: u64) -> Flow {
+    match event as u32 {
+        13 => widget_name_entered(c, this),
+        5 => widget_row_picked(c, this, item),
+        6 => widget_back(c, this),
+        7 => widget_slot_chosen(c, this, item),
+        _ => Ok(()),
+    }
+}
+
+fn widget_name_entered(c: &mut Cpu, this: u64) -> Flow {
+    let keyboard = read(c, this, state::KEYBOARD);
+    let name = field(keyboard, KEYBOARD_NAME_FIELD);
+    let app = c.lw(global(c, APP_GP));
+    let manager = bridge(c, GET_MANAGER, &[app])?;
+    let backend = bridge(c, GET_BACKEND, &[])?;
+    let player = bridge(c, GET_INTERFACE, &[backend, 1])?;
+    if !guest_cstring(c, name).is_empty() {
+        let slot = read(c, this, state::PLAYER_SLOT);
+        bridge(c, SET_NAME, &[player, slot, sx(name)])?;
+        bridge(
+            c,
+            FROM_ASCII,
+            &[sx(field(manager, manager::PLAYER_NAME)), sx(name)],
+        )?;
+    } else {
+        // The default name: the locale's format (UTF-16, narrowed) with the 1-based slot.
+        let label = locale_text(c, 0x0045_e2b0)?;
+        let format = narrow_utf16(c, label as u32);
+        let slot = read(c, this, state::PLAYER_SLOT);
+        let text = sprintf_bytes(c, &format, &[Arg::Int(sx((slot as u32).wrapping_add(1)))]);
+        // The formatted name lives in a frame lent to the name setter and the text conversion.
+        let bytes = (text.len() as u32 + 1 + 7) & !7;
+        with_stack(c, bytes, |c, buffer| {
+            for (offset, byte) in text.iter().enumerate() {
+                c.sb(buffer.wrapping_add(offset as u32), *byte as u64);
+            }
+            c.sb(buffer.wrapping_add(text.len() as u32), 0);
+            let slot = read(c, this, state::PLAYER_SLOT);
+            bridge(c, SET_NAME, &[player, slot, sx(buffer)])?;
+            bridge(
+                c,
+                FROM_ASCII,
+                &[sx(field(manager, manager::PLAYER_NAME)), sx(buffer)],
+            )?;
+            Ok(())
+        })?;
+    }
+    let (receiver, target) = method(c, player, 0x0c, 8);
+    bridge(c, target, &[receiver])?;
+    bridge(c, BEGIN_CARD_OP, &[this])?;
+    Ok(())
+}
+
+fn widget_row_picked(c: &mut Cpu, this: u64, item: u64) -> Flow {
+    if item == 0 || read(c, this, state::BUSY) != 0 {
+        return Ok(());
+    }
+    let app = c.lw(global(c, APP_GP));
+    let manager = bridge(c, GET_MANAGER, &[app])?;
+    if read(c, this, state::DISPLAY_STATE) != 3 {
+        return Ok(());
+    }
+    let id = read(c, item, widget::ID);
+    let mode = c.lw(global(c, PROFILE_MODE_GP));
+    c.sw(field(this, state::SELECTED_ITEM), id);
+    c.sw(field(manager, manager::FOCUS), id);
+    match mode {
+        2 => {
+            if read(c, this, state::CONFIRM_ENABLED) == 0 {
+                return Ok(());
+            }
+            bridge(c, SET_FOCUS, &[manager, 1])?;
+            let (receiver, target) = method(c, this, state::VTABLE, 0x160);
+            bridge(c, target, &[receiver])?;
+            Ok(())
+        }
+        1 | 3 => {
+            if read(c, this, state::CARD_STATE) != 1 || read(c, this, state::CONFIRM_ENABLED) == 0 {
+                return Ok(());
+            }
+            open_name_keyboard(c, this)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The save screen's name keyboard: built once, then given the locale's title and the slot's
+/// current name and added to the screen's list.
+fn open_name_keyboard(c: &mut Cpu, this: u64) -> Flow {
+    if read(c, this, state::KEYBOARD) == 0 {
+        let keyboard = bridge(c, ALLOC, &[0x444, 0x0045_e2c8, 0x100, 0])?;
+        let pad_mask = c.lbu(field(this, state::PAD_MASK));
+        let engine = read(c, this, state::ENGINE);
+        let keyboard = bridge(c, KEYBOARD_CTOR, &[keyboard, engine, this, 0, pad_mask])?;
+        c.sw(field(this, state::KEYBOARD), keyboard);
+        c.sw(field(keyboard, 0x140), 0x37);
+        let current = read(c, this, state::KEYBOARD);
+        bridge(c, KEYBOARD_INIT, &[current, 8])?;
+        let current = read(c, this, state::KEYBOARD);
+        bridge(c, KEYBOARD_KEY, &[current, 0x4b, 1, 2])?;
+        let current = read(c, this, state::KEYBOARD);
+        c.sw(field(current, 0x58), 1);
+        let current = read(c, this, state::KEYBOARD);
+        bridge(c, KEYBOARD_FLAG, &[current, 1])?;
+        for key in [0xe, 0x27, 0x28, 0x34, 0x1a, 0x19, 0x35, 0x40, 0x41, 0x42] {
+            let current = read(c, this, state::KEYBOARD);
+            bridge(c, KEYBOARD_KEY, &[current, key, 0, 2])?;
+        }
+        let current = read(c, this, state::KEYBOARD);
+        bridge(c, KEYBOARD_START, &[current, 1])?;
+    }
+    let title = locale_text(c, 0x0045_e2d8)?;
+    let current = read(c, this, state::KEYBOARD);
+    bridge(c, KEYBOARD_STATIC, &[current, title])?;
+    let current = read(c, this, state::KEYBOARD);
+    c.sw(field(current, 0x54), 1);
+    let backend = bridge(c, GET_BACKEND, &[])?;
+    let player = bridge(c, GET_INTERFACE, &[backend, 1])?;
+    let slot = read(c, this, state::PLAYER_SLOT);
+    let name = bridge(c, GET_NAME, &[player, slot])?;
+    let current = read(c, this, state::KEYBOARD);
+    bridge(c, KEYBOARD_NAME, &[current, name])?;
+    let screen = read(c, this, state::SCREEN);
+    let keyboard = read(c, this, state::KEYBOARD);
+    let list = read(c, screen, 0xd0);
+    let list = read(c, list, 0x10);
+    bridge(c, LIST_ADD, &[sx(field(list, 0x18)), keyboard])?;
+    c.sw(field(this, state::KEYBOARD_SHOWN), 1);
+    c.sw(field(this, state::MESSAGE), 0);
+    Ok(())
+}
+
+fn widget_back(c: &mut Cpu, this: u64) -> Flow {
+    let app = c.lw(global(c, APP_GP));
+    let manager = bridge(c, GET_MANAGER, &[app])?;
+    if read(c, this, state::BUSY) == 1 {
+        return Ok(());
+    }
+    let card_state = read(c, this, state::CARD_STATE);
+    if card_state == 6 {
+        return Ok(());
+    }
+    c.sw(field(this, state::CLOSING), 1);
+    if matches!(card_state, 0..=2) {
+        let (receiver, target) = method(c, manager, manager::TABLE_2, 8);
+        bridge(c, target, &[receiver, 0])?;
+    }
+    c.sw(field(this, state::CARD_STATE), 6);
+    Ok(())
+}
+
+fn widget_slot_chosen(c: &mut Cpu, this: u64, item: u64) -> Flow {
+    if read(c, this, state::BUSY) == 1
+        || read(c, this, state::CARD_STATE) == 6
+        || c.lw(global(c, PROFILE_MODE_GP)) == 2
+        || read(c, this, state::DELETE_ENABLED) == 0
+    {
+        return Ok(());
+    }
+    let app = c.lw(global(c, APP_GP));
+    let manager = bridge(c, GET_MANAGER, &[app])?;
+    let device = read(c, manager, manager::SLOT);
+    let (card, receiver, target) = card_method(c, manager, card_slot::IS_ACTIONABLE);
+    if bridge(c, target, &[receiver, device, card])? == 0 {
+        return Ok(());
+    }
+    let id = read(c, item, widget::ID);
+    c.sw(field(this, state::SELECTED_ITEM), id);
+    c.sw(field(manager, manager::FOCUS), id);
+    if read(c, this, state::CARD_STATE) != 1 {
+        return Ok(());
+    }
+    let selected = read(c, this, state::SELECTED_ITEM);
+    let (card, receiver, target) = card_method(c, manager, card_slot::HAS_FILE);
+    if bridge(c, target, &[receiver, selected, card])? == 0 {
+        return Ok(());
+    }
+    c.sw(field(this, state::BUSY), 1);
+    c.sw(field(this, state::CARD_STATE), 4);
+    bridge(c, SET_MODE, &[manager, 0])?;
+    let (receiver, target) = method(c, manager, manager::TABLE_2, 8);
+    bridge(c, target, &[receiver, 0x18])?;
+    Ok(())
+}
 
 pub fn profile_load_setup_titles(c: &mut Cpu, this: u64) -> Flow {
     for name in [
@@ -676,6 +1144,18 @@ flow_adapter!(
     this = 0
 );
 flow_adapter!(
+    profile_load_refresh_profiles_adapter,
+    profile_load_refresh_profiles,
+    this = 0
+);
+flow_adapter!(
+    profile_load_on_widget_action_adapter,
+    profile_load_on_widget_action,
+    this = 0,
+    item = 1,
+    event = 2
+);
+flow_adapter!(
     profile_load_begin_card_op_adapter,
     profile_load_begin_card_op,
     this = 0
@@ -774,6 +1254,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0018_fc70,
         profile_load_shutdown_adapter,
         "cFEStateProfileLoad_Shutdown",
+    ),
+    (
+        0x0018_f2b8,
+        profile_load_refresh_profiles_adapter,
+        "cFEStateProfileLoad_RefreshProfileList",
+    ),
+    (
+        0x0018_fd90,
+        profile_load_on_widget_action_adapter,
+        "cFEStateProfileLoad_OnWidgetAction",
     ),
     (
         0x0018_fc98,
@@ -881,6 +1371,28 @@ mod tests {
     const WIDE_LENGTH: u32 = 0x003d_bca0;
     const WIDE_COPY: u32 = 0x003d_be20;
     const WIDE_NCOPY: u32 = 0x003d_be40;
+    const TO_ASCII: u32 = 0x002c_2580;
+    // The card's virtual slots, the profile screen's own and the player's, as the real tables
+    // list them; the two FAKE addresses stand in for table entries the fixture builds.
+    const CARD_TITLE_FN: u32 = 0x002c_6128;
+    const CARD_DATE_FN: u32 = 0x002c_64a8;
+    const CARD_TIME_FN: u32 = 0x002c_64d0;
+    const CARD_FORMATTED_FN: u32 = 0x002d_38f0;
+    const CARD_DISABLED_FN: u32 = 0x002c_55c0;
+    const CARD_HAS_FILE_FN: u32 = 0x002c_5528;
+    const HIGHLIGHT_FN: u32 = 0x001d_9258;
+    const PROFILE_CONFIRM: u32 = 0x001d_69e0;
+    const PLAYER_COMMIT: u32 = 0x0014_59b8;
+    const LOCALE_FN: u32 = fakes::FAKE + 0x120;
+    const MANAGER_SLOT: u32 = fakes::FAKE + 0x108;
+    const KEYBOARD_OLD: u32 = DATA + 0x6_0000;
+    const KEYBOARD_NEW: u32 = BASE + 0xc800;
+    const LOCALE_OBJ: u32 = DATA + 0x6_1000;
+    const LOCALE_TABLE: u32 = DATA + 0x6_1100;
+    const LOCALE_STRING: u32 = DATA + 0x6_1200;
+    const MANAGER_TABLE: u32 = DATA + 0x6_1400;
+    const SCREEN_LIST: u32 = DATA + 0x6_2000;
+    const SCREEN_LIST_INNER: u32 = DATA + 0x6_2100;
 
     const MOVE_SCREEN: u32 = 1;
     const MOVE_ENGINE: u32 = 2;
@@ -909,6 +1421,13 @@ mod tests {
             CREATE_SCREEN | ALLOC | NEW_ARRAY => 4,
             PLAY_FRAME | CARD_CTOR | BEGIN_SAVE | STATUS_TEXT | NEXT | PREVIOUS => 3,
             MESSAGE => 7,
+            CARD_ERROR_TEXT | NEXT_DEVICE | CARD_TITLE_FN | CARD_DATE_FN | CARD_TIME_FN
+            | KEYBOARD_KEY => 4,
+            KEYBOARD_CTOR => 5,
+            SET_NAME | CARD_HAS_FILE_FN | CARD_DISABLED_FN => 3,
+            SET_WRAPPED | SET_WIDE_STRING | GET_NAME | FROM_ASCII | CARD_FORMATTED_FN
+            | KEYBOARD_INIT | KEYBOARD_FLAG | KEYBOARD_START | KEYBOARD_STATIC | KEYBOARD_NAME
+            | LIST_ADD | SET_FOCUS | SET_MODE | LOCALE_FN | MANAGER_SLOT => 2,
             UI_CTOR | UI_DTOR | CARD_DTOR | GET_INTERFACE | GET_PAD | GET_PAD_MASK | FIND
             | SET_TEXT_ID | SWITCH_STATE | SWITCH_CLOSE | SET_GAME_MODE | SET_GAME_EVENT
             | GET_TRACK | TITLE_CTOR | APP_NEXT | DISPLAY | CARD_USABLE | ENABLE | STATIC
@@ -928,6 +1447,7 @@ mod tests {
                 | SET_WIDE
                 | STRLEN
                 | WIDE_LENGTH
+                | TO_ASCII
                 | COLOR
         ) || (target == HASH && private_stack(pointer))
     }
@@ -1303,6 +1823,195 @@ mod tests {
             f_003a0b90__generated,
             COUNT_LINES
         ),
+        (
+            n47_error_text_f,
+            s06,
+            OVERRIDE_00241710,
+            f_00241710__generated,
+            CARD_ERROR_TEXT
+        ),
+        (
+            n47_no_cards_f,
+            s04,
+            OVERRIDE_001D8240,
+            f_001d8240__generated,
+            NO_CARDS
+        ),
+        (
+            n47_next_device_f,
+            s04,
+            OVERRIDE_001D97E0,
+            f_001d97e0__generated,
+            NEXT_DEVICE
+        ),
+        (
+            n47_wrapped_f,
+            s13,
+            OVERRIDE_003A0D00,
+            f_003a0d00__generated,
+            SET_WRAPPED
+        ),
+        (
+            n47_wide_string_f,
+            s13,
+            OVERRIDE_003A0E90,
+            f_003a0e90__generated,
+            SET_WIDE_STRING
+        ),
+        (
+            n47_title_f,
+            s08,
+            OVERRIDE_002C6128,
+            f_002c6128__generated,
+            CARD_TITLE_FN
+        ),
+        (
+            n47_date_f,
+            s08,
+            OVERRIDE_002C64A8,
+            f_002c64a8__generated,
+            CARD_DATE_FN
+        ),
+        (
+            n47_time_f,
+            s08,
+            OVERRIDE_002C64D0,
+            f_002c64d0__generated,
+            CARD_TIME_FN
+        ),
+        (
+            n47_formatted_f,
+            s09,
+            OVERRIDE_002D38F0,
+            f_002d38f0__generated,
+            CARD_FORMATTED_FN
+        ),
+        (
+            n47_disabled_f,
+            s08,
+            OVERRIDE_002C55C0,
+            f_002c55c0__generated,
+            CARD_DISABLED_FN
+        ),
+        (
+            n47_has_file_f,
+            s08,
+            OVERRIDE_002C5528,
+            f_002c5528__generated,
+            CARD_HAS_FILE_FN
+        ),
+        (
+            n47_highlight_f,
+            s04,
+            OVERRIDE_001D9258,
+            f_001d9258__generated,
+            HIGHLIGHT_FN
+        ),
+        (
+            n47_confirm_f,
+            s04,
+            OVERRIDE_001D69E0,
+            f_001d69e0__generated,
+            PROFILE_CONFIRM
+        ),
+        (
+            n47_commit_f,
+            s01,
+            OVERRIDE_001459B8,
+            f_001459b8__generated,
+            PLAYER_COMMIT
+        ),
+        (
+            n47_set_name_f,
+            s01,
+            OVERRIDE_00147138,
+            f_00147138__generated,
+            SET_NAME
+        ),
+        (
+            n47_get_name_f,
+            s01,
+            OVERRIDE_00147170,
+            f_00147170__generated,
+            GET_NAME
+        ),
+        (
+            n47_from_ascii_f,
+            s08,
+            OVERRIDE_002C2540,
+            f_002c2540__generated,
+            FROM_ASCII
+        ),
+        (
+            n47_keyboard_ctor_f,
+            s04,
+            OVERRIDE_001CB030,
+            f_001cb030__generated,
+            KEYBOARD_CTOR
+        ),
+        (
+            n47_keyboard_init_f,
+            s04,
+            OVERRIDE_001CD088,
+            f_001cd088__generated,
+            KEYBOARD_INIT
+        ),
+        (
+            n47_keyboard_key_f,
+            s04,
+            OVERRIDE_001CE3C8,
+            f_001ce3c8__generated,
+            KEYBOARD_KEY
+        ),
+        (
+            n47_keyboard_flag_f,
+            s04,
+            OVERRIDE_001CE408,
+            f_001ce408__generated,
+            KEYBOARD_FLAG
+        ),
+        (
+            n47_keyboard_start_f,
+            s04,
+            OVERRIDE_001CD0B0,
+            f_001cd0b0__generated,
+            KEYBOARD_START
+        ),
+        (
+            n47_keyboard_static_f,
+            s04,
+            OVERRIDE_001CCF70,
+            f_001ccf70__generated,
+            KEYBOARD_STATIC
+        ),
+        (
+            n47_keyboard_name_f,
+            s04,
+            OVERRIDE_001CB418,
+            f_001cb418__generated,
+            KEYBOARD_NAME
+        ),
+        (
+            n47_list_add_f,
+            s13,
+            OVERRIDE_0039F290,
+            f_0039f290__generated,
+            LIST_ADD
+        ),
+        (
+            n47_focus_f,
+            s06,
+            OVERRIDE_0023C8F0,
+            f_0023c8f0__generated,
+            SET_FOCUS
+        ),
+        (
+            n47_mode_f,
+            s06,
+            OVERRIDE_0023D570,
+            f_0023d570__generated,
+            SET_MODE
+        ),
     );
 
     macro_rules! real_slots {
@@ -1332,6 +2041,7 @@ mod tests {
     // disappear; callbacks, free/allocation/count calls and copied RAM remain.
     real_slots!(
         (format_old, s15, OVERRIDE_00417828, f_00417828__generated),
+        (to_ascii_old, s08, OVERRIDE_002C2580, f_002c2580__generated),
         (string_old, s13, OVERRIDE_003A0C50, f_003a0c50__generated),
         (ascii_old, s13, OVERRIDE_003A0C70, f_003a0c70__generated),
         (convert_old, s13, OVERRIDE_00397AD8, f_00397ad8__generated),
@@ -1368,12 +2078,11 @@ mod tests {
             bytes.push(c.bus.read8(cursor));
             cursor += 1;
         }
-        assert!(bytes == b"%d" || bytes == b"player%d");
-        let output = if bytes == b"%d" {
-            number.to_string()
-        } else {
-            format!("player{number}")
-        };
+        // Every format here is a literal prefix and one "%d" ("%d", "player%d", "date%d", the
+        // fixture's locale name label).
+        assert!(bytes.ends_with(b"%d") && !bytes[..bytes.len() - 2].contains(&b'%'));
+        let prefix = String::from_utf8_lossy(&bytes[..bytes.len() - 2]).into_owned();
+        let output = format!("{prefix}{number}");
         let destination = c.bus.read32(file);
         for (index, byte) in output.bytes().enumerate() {
             c.bus.write8(destination + index as u32, byte);
@@ -1381,6 +2090,72 @@ mod tests {
         c.bus.write32(file, destination + output.len() as u32);
         c.g[V0][0] = output.len() as u64;
         c.pc = c.g[RA][0] as u32;
+    }
+
+    fn often(seed: u32, index: u32, target: u32, m: u64) -> u64 {
+        (fakes::mix((seed as u64) << 32 ^ (index as u64) << 8 ^ target as u64 ^ 0x47) % m != 0)
+            as u64
+    }
+
+    fn rarely(seed: u32, index: u32, target: u32, m: u64) -> u64 {
+        1 - often(seed, index, target, m)
+    }
+
+    /// Two letters and a terminator, from the seed.
+    fn put_text(c: &mut Cpu, at: u32, seed: u32, salt: u32) {
+        let h = fakes::mix((seed as u64) << 20 ^ salt as u64);
+        c.bus.write16(at, 0x41 + (h % 26) as u16);
+        c.bus.write16(at + 2, 0x61 + (h >> 8) as u16 % 26);
+        c.bus.write16(at + 4, 0);
+    }
+
+    fn wide_text_hash(c: &mut Cpu, mut at: u32) -> u32 {
+        let mut hash = 0x811c_9dc5u32;
+        for _ in 0..0x320 {
+            let unit = c.bus.read16(at);
+            if unit == 0 {
+                break;
+            }
+            hash = (hash ^ unit as u32).wrapping_mul(0x0100_0193);
+            at += 2;
+        }
+        hash
+    }
+
+    fn ascii_text_hash(c: &mut Cpu, mut at: u32) -> u32 {
+        let mut hash = 0x811c_9dc5u32;
+        for _ in 0..0x200 {
+            let byte = c.bus.read8(at);
+            if byte == 0 {
+                break;
+            }
+            hash = (hash ^ byte as u32).wrapping_mul(0x0100_0193);
+            at += 1;
+        }
+        hash
+    }
+
+    fn card_error_text_stand_in(c: &mut Cpu) {
+        let ra = c.g[RA][0] as u32;
+        if let Some(entry) = ssx3_ee_rt::prof::trace::pop_last() {
+            assert!(
+                entry.ra == ra,
+                "the last recorded call (ra {:#x}) is not the stand-in's (ra {ra:#x})",
+                entry.ra
+            );
+        }
+        let (manager, slot, dst) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let Ok(text) = ssx3_game_movie::movieplayer::get_card_error_text_value(c, manager, slot)
+        else {
+            return;
+        };
+        if let Some(text) = text {
+            for (i, unit) in text.iter().chain([&0u16]).enumerate() {
+                c.sh(dst + 2 * i as u32, u64::from(*unit));
+            }
+        }
+        c.g[RA][0] = sx(ra);
+        c.pc = ra;
     }
 
     fn fake(c: &mut Cpu, target: u32) {
@@ -1391,6 +2166,12 @@ mod tests {
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0],
             c.g[T3][0],
         ];
+        // `MCManager_GetCardErrorText` is an owned core: the typed side asks it, so the old
+        // side asks the same here, stores the text where the real routine would, and the call
+        // itself leaves the log.
+        if target == CARD_ERROR_TEXT {
+            return card_error_text_stand_in(c);
+        }
         if target == HASH && private_stack(a[0]) {
             let result = sx(crate::ui_boundaries::str_hash(c, a[0] as u32));
             fakes::fake_call(c, target);
@@ -1403,6 +2184,12 @@ mod tests {
         let record = JOURNAL + index * 0x80;
         c.bus.write32(record, target);
         for (lane, &value) in a.iter().take(arguments(target)).enumerate() {
+            // Buffers in the private frame sit at different depths in the two bodies' frames.
+            let value = if private_stack(value) {
+                u64::from(difftest::SP)
+            } else {
+                value
+            };
             c.bus.write64(record + 8 + lane as u32 * 8, value);
         }
         if matches!(target, UI_DTOR | CARD_DTOR) {
@@ -1424,9 +2211,44 @@ mod tests {
             let enabled = c.bus.read32(THIS + state::CONFIRM_ENABLED);
             c.bus.write32(record + 0x50, enabled);
         }
+        if matches!(target, SET_WRAPPED | SET_WIDE_STRING) {
+            let hash = wide_text_hash(c, a[1] as u32);
+            c.bus.write32(record + 0x50, hash);
+        }
+        if matches!(target, SET_NAME | FROM_ASCII) {
+            let pointer = if target == SET_NAME { a[2] } else { a[1] } as u32;
+            let hash = ascii_text_hash(c, pointer);
+            c.bus.write32(record + 0x50, hash);
+        }
         fakes::fake_call(c, target);
         let mut answer = 0xabcd_1234_0000_0000 | target as u64;
         match target {
+            CARD_USABLE if entry == 0x0018_f2b8 => answer = often(seed, index, target, 4),
+            CARD_HAS_FILE_FN => {
+                answer = if entry == 0x0018_fd90 {
+                    often(seed, index, target, 3)
+                } else {
+                    rarely(seed, index, target, 3)
+                }
+            }
+            CARD_DISABLED_FN => answer = rarely(seed, index, target, 3),
+            CARD_FORMATTED_FN => answer = often(seed, index, target, 4),
+            NEXT_DEVICE => {
+                answer = [u64::MAX, 3, 0xffff_ffff]
+                    [(fakes::mix((seed as u64) << 24 ^ (index as u64) << 8 ^ 0x4e) % 3) as usize]
+            }
+            CARD_TITLE_FN | CARD_DATE_FN | CARD_TIME_FN => {
+                put_text(c, a[2] as u32, seed ^ a[1] as u32, target)
+            }
+            CARD_ERROR_TEXT => {
+                // Some seeds leave the lent buffer unwritten (the old frame and the lent frame
+                // both read as zero there).
+                if seed % 4 != 0 {
+                    put_text(c, a[2] as u32, seed, target)
+                }
+            }
+            LOCALE_FN => answer = wide(LOCALE_STRING, seed),
+            KEYBOARD_CTOR => answer = wide(KEYBOARD_NEW, seed),
             HASH => {
                 answer = sx(crate::ui_boundaries::str_hash(c, a[0] as u32));
                 if flags & MOVE_SCREEN != 0 {
@@ -2210,6 +3032,159 @@ mod tests {
                     c.bus.write32(UNWIND_AT, 0);
                 }
             },
+        );
+    }
+
+    /// The FAKE-address table entries (the locale lookup, the manager's second table) land here.
+    fn miss(c: &mut Cpu, target: u32) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fake_call(c, target);
+        }
+        fake(c, target);
+    }
+
+    /// The objects the two card-screen functions reach beyond the shared fixture: the locale text
+    /// database, the manager's second table, the screen's keyboard list, the name keyboard.
+    fn card_ui(c: &mut Cpu, seed: u32) {
+        c.hooks.miss = miss;
+        let bits = fakes::mix(seed as u64 ^ 0x0047_0000);
+        for screen in [SCREEN_A, SCREEN_B] {
+            c.bus.write32(screen + 0xd0, SCREEN_LIST);
+        }
+        c.bus.write32(SCREEN_LIST + 0x10, SCREEN_LIST_INNER);
+        c.bus.write32(ENGINE_A + LOCALE, LOCALE_OBJ);
+        c.bus.write32(LOCALE_OBJ + 4, LOCALE_TABLE);
+        c.bus
+            .write16(LOCALE_TABLE + 0x20, ((bits >> 3) % 9 * 4) as u16);
+        c.bus.write32(LOCALE_TABLE + 0x24, LOCALE_FN);
+        for (i, unit) in "Rider%d".encode_utf16().chain([0]).enumerate() {
+            c.bus.write16(LOCALE_STRING + 2 * i as u32, unit);
+        }
+        for manager in [MANAGER_A, MANAGER_B] {
+            c.bus.write32(manager + manager::TABLE_2, MANAGER_TABLE);
+            c.bus.write32(manager + manager::FOCUS, 0);
+        }
+        c.bus
+            .write16(MANAGER_TABLE + 8, ((bits >> 9) % 9 * 4) as u16);
+        c.bus.write32(MANAGER_TABLE + 0xc, MANAGER_SLOT);
+        c.bus.write32(THIS + state::KEYBOARD, KEYBOARD_OLD);
+        c.bus.write8(THIS + state::PAD_MASK, (bits >> 14) as u8);
+        // The keyboard's typed name: empty or two letters.
+        let name = KEYBOARD_OLD + KEYBOARD_NAME_FIELD;
+        if (bits >> 22) % 2 == 0 {
+            c.bus.write8(name, 0);
+        } else {
+            c.bus.write8(name, b'A');
+            c.bus.write8(name + 1, b'b');
+            c.bus.write8(name + 2, 0);
+        }
+    }
+
+    fn refresh_fixture(c: &mut Cpu, seed: u32) {
+        card_ui(c, seed);
+        // The device text's locale strings substitute the slot name (`%s`).
+        for (i, unit) in "Rider %s".encode_utf16().chain([0]).enumerate() {
+            c.bus.write16(LOCALE_STRING + 2 * i as u32, unit);
+        }
+        let bits = fakes::mix(seed as u64 ^ 0x0018_f2b8);
+        c.bus.write32(
+            THIS + state::DISPLAY_STATE,
+            [3, 3, 0, 1][(bits % 4) as usize],
+        );
+        c.bus.write64(CARD_ANSWER, ((bits >> 4) % 9 != 0) as u64);
+        c.bus.write64(READY_ANSWER, ((bits >> 8) % 11 != 0) as u64);
+        c.bus.write32(
+            difftest::GAME_GP - PROFILE_MODE_GP,
+            [1, 2, 3][((bits >> 12) % 3) as usize],
+        );
+        if (bits >> 16) % 3 == 0 {
+            c.bus.write32(MUTATE, MOVE_SCREEN | CHANGE_TABLE);
+        }
+        if seed >= 100 {
+            c.bus.write32(UNWIND_AT, ((bits >> 20) % 90) as u32);
+        }
+    }
+
+    #[test]
+    fn profile_load_refresh_profiles_boundary() {
+        // Screen not ready; no card (message and slot refresh); display state already 3 or
+        // changed; the unwritten device text (a quarter of the seeds); the six rows in every
+        // card state (empty formatted slot: first selectable row outside mode 2, static
+        // otherwise; actionable device with date and time, disabled or not; static row) with the
+        // shared buffer and the stored static-row flag; both arrows shown and hidden for -1,
+        // wide -1 and a device; live screen and table rereads; unwinds at every call.
+        // Not reproduced: the uninitialised stack words the old body would read when the device
+        // text callee writes nothing (both frames read zero in the fixture).
+        boundary(
+            ee::s02::f_0018f2b8__generated,
+            profile_load_refresh_profiles_adapter,
+            0x0018_f2b8,
+            260,
+            refresh_fixture,
+        );
+    }
+
+    fn widget_action_fixture(c: &mut Cpu, seed: u32) {
+        card_ui(c, seed);
+        let bits = fakes::mix(seed as u64 ^ 0x0018_fd90);
+        let event = [5u64, 6, 7, 13, 5, 7, 13, 6, 5, 8, 12, 14, 4, 15][(bits % 14) as usize];
+        c.g[A2][0] = if (bits >> 60) & 7 == 0 {
+            0x1234_5678_0000_0000 | event
+        } else {
+            event
+        };
+        c.g[A1][0] = if (bits >> 8) % 7 == 0 {
+            0
+        } else {
+            wide(OBJECTS + 0x200 * ((bits >> 12) % 8) as u32, seed)
+        };
+        c.bus.write32(
+            THIS + state::BUSY,
+            [0, 0, 0, 0, 1][((bits >> 16) % 5) as usize],
+        );
+        c.bus.write32(
+            THIS + state::DISPLAY_STATE,
+            if (bits >> 20) % 6 == 0 { 0 } else { 3 },
+        );
+        c.bus.write32(
+            difftest::GAME_GP - PROFILE_MODE_GP,
+            [1, 2, 3, 4][((bits >> 24) % 4) as usize],
+        );
+        c.bus.write32(
+            THIS + state::CARD_STATE,
+            [1, 1, 1, 0, 2, 4, 6][((bits >> 28) % 7) as usize],
+        );
+        c.bus.write32(
+            THIS + state::CONFIRM_ENABLED,
+            ((bits >> 32) % 5 != 0) as u32,
+        );
+        c.bus
+            .write32(THIS + state::DELETE_ENABLED, ((bits >> 36) % 5 != 0) as u32);
+        // Event 5 builds the keyboard when there is none; event 13 needs one.
+        if (bits >> 40) % 3 == 0 && event != 13 {
+            c.bus.write32(THIS + state::KEYBOARD, 0);
+        }
+        c.bus.write64(CARD_ANSWER, ((bits >> 48) % 4 != 0) as u64);
+        if seed >= 200 {
+            c.bus.write32(UNWIND_AT, ((bits >> 52) % 40) as u32);
+        }
+    }
+
+    #[test]
+    fn profile_load_on_widget_action_boundary() {
+        // Events 5, 6, 7, 13 and the ignored ones (also with a high word in the event); 13 with
+        // a typed name and with the empty name (the locale's label formatted with the slot);
+        // 5 with no item, busy, display state not 3, modes 1/3 (keyboard built or reused, state
+        // and confirm gates) and 2 (confirm gate) and others; 6 busy, already closing, each
+        // card state; 7 with each gate, the actionable and has-file answers, and the unwinds at
+        // every call. The empty-name frame lent to SetNameBySlot/UStr_FromAscii is compared by
+        // the text hash the fakes record.
+        boundary(
+            ee::s02::f_0018fd90__generated,
+            profile_load_on_widget_action_adapter,
+            0x0018_fd90,
+            400,
+            widget_action_fixture,
         );
     }
 }

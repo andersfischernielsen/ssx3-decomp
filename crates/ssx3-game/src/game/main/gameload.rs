@@ -27,8 +27,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] =
-    &[(0x0022_f6b0, game_module_load_world, "GameModule_LoadWorld")];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // GameModule_CheckPauseRequest (0x231840).

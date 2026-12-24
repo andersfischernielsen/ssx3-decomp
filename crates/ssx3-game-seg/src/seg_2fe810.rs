@@ -265,6 +265,18 @@ pub fn ieee754_rem_pio2f(c: &mut Cpu, y: u32, x: FpuF32) -> R<u64> {
     })
 }
 
+/// `__ieee754_rem_pio2f` for typed callers: the reduced pair `[y0, y1]` and `n` come back by
+/// value. The body keeps `y` as its working store (and lends it to `__kernel_rem_pio2f` for huge
+/// inputs), so it runs on a private two-word scratch below `sp` that never escapes.
+pub fn ieee754_rem_pio2f_value(c: &mut Cpu, x: FpuF32) -> R<([FpuF32; 2], u64)> {
+    with_stack(c, 8, |c, y| {
+        let n = ieee754_rem_pio2f(c, y, x)?;
+        let y0 = FpuF32(c.lw(y) as u32);
+        let y1 = FpuF32(c.lw(y.wrapping_add(4)) as u32);
+        Ok(([y0, y1], n))
+    })
+}
+
 fn a_ieee754_rem_pio2f(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ieee754_rem_pio2f(c, arg(c, 0), farg(c, 0));

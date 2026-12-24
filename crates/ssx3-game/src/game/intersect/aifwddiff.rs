@@ -1,11 +1,7 @@
 //! `src/intersect/aifwddiff.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -39,12 +35,6 @@ pub(crate) mod callee {}
 
 pub(crate) mod oc230_shm_callee {}
 
-/// `sx(reg << n)`.
-#[inline(always)]
-pub(crate) fn oc230_sll(c: &Cpu, reg: usize, n: u32) -> u64 {
-    sx(r32(c, reg) << n)
-}
-
 pub(crate) mod spatial_insert {}
 
 // ---------------------------------------------------------------------------
@@ -55,15 +45,3 @@ pub(crate) mod spatial_insert {}
 
 // ---------------------------------------------------------------------------
 // cPS2ChunkResolve_ParseHeader (bxSphereTree_Load).
-
-#[cfg(test)]
-pub(crate) mod tests {
-
-    // --------------------------------------------------- assorted leaves
-
-    // ---- Collide_SphereVsBoxEdges (0x329590) ----
-
-    // -- 0x00328660 SpatialHash_InsertAtKey ------------------------------------
-
-    // ------------------------------------------- cPS2ChunkResolve_ParseHeader
-}

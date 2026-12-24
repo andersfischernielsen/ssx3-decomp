@@ -296,17 +296,37 @@ fn a_get_result(c: &mut Cpu) {
 /// otherwise stores the channel, then the stream, and returns 0. The null test looks at all 64
 /// bits of the handle.
 pub fn stream_file_validate(c: &mut Cpu, handle: u64, stream_out: u32, channel_out: u32) -> u32 {
+    match stream_file_validate_value(c, handle) {
+        None => 1,
+        Some(valid) => {
+            wr32(c, channel_out, valid.channel);
+            wr32(c, stream_out, valid.stream);
+            0
+        }
+    }
+}
+
+/// What a valid stream handle answers: its stream block and its channel entry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ValidStream {
+    /// The stream block (`StreamFile*`, the first word of the channel entry).
+    pub stream: u32,
+    /// The channel entry the handle points at.
+    pub channel: u32,
+}
+
+/// [`stream_file_validate`] for typed callers: the two pointers come back by value (`None` where
+/// the handle is invalid), with no out-pointer scratch.
+pub fn stream_file_validate_value(c: &mut Cpu, handle: u64) -> Option<ValidStream> {
     if handle == 0 {
-        return 1;
+        return None;
     }
     let channel = handle as u32;
     let stream = rd32(c, channel);
     if rd32(c, stream) != STREAM_SIGNATURE {
-        return 1;
+        return None;
     }
-    wr32(c, channel_out, channel);
-    wr32(c, stream_out, stream);
-    0
+    Some(ValidStream { stream, channel })
 }
 
 fn a_validate(c: &mut Cpu) {

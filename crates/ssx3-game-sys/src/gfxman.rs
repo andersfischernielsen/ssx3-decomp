@@ -61,7 +61,7 @@ mod gm {
     pub const INTC_HANDLER: u32 = 0x5ac0;
     pub const DMAC_HANDLER: u32 = 0x5ac4;
     /// The kick semaphore (then the queue mutex, then the kick thread): no longer written.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "ee-reference"))]
     pub const KICK_SEMA: u32 = 0x5ac8;
 }
 

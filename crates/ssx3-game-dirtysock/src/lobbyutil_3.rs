@@ -5,15 +5,15 @@
 //! Calls to every other function stay `gcall`s by address (same-file functions included) so the
 //! call logs match the generated twins' argument lanes.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`; the
-//! implementations and boundary tests below are kept for the record):
+//! Native since n47 (formerly held under Rule 4):
 //!
-//! - `Utf8TranslateTo8Bit` (0x003efba0): its `0x90` frame's word at `sp+0` is the private out
-//!   record of legacy `Utf8_DecodeCodePt` (0x003ef640) (the decoded UCS-2 code unit, `lhu(sp)`),
-//!   which typed code reads back and passes as `a2` to legacy `Utf8_TranslateCodePt`
-//!   (0x003ef770) across calls. Frontier: the 2-byte scratch word at `frame_sp+0` (the `a0`
-//!   argument of `Utf8_DecodeCodePt`, the `lhu` read, and the `a2` argument of
-//!   `Utf8_TranslateCodePt`).
+//! - `Utf8TranslateTo8Bit` (0x003efba0): decodes with the owned core
+//!   `lobbyutil_2::utf8_decode_code_pt_value` and maps with the typed
+//!   `lobbyutil_2::utf8_translate_code_pt`, both by direct calls; the decoded code unit is a Rust
+//!   local. The old body read the decoder's stack word back even when the decoder did not store
+//!   (a lead byte of four or more bytes): that read is a stale stack word (0 on the first
+//!   iteration, the previous unit afterwards); the typed local starts at 0 and keeps the
+//!   previous unit the same way, and the fixtures zero the old word.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the old-size scratch frames), event back-edge delivery
@@ -23,6 +23,9 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{gcall, Unwound};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::lobbyutil_2::{
+    utf8_decode_code_pt_value, utf8_get_seq_len, utf8_translate_code_pt, DecodedCodePt,
+};
 use crate::lobbyutil_5::Md5;
 use crate::tags_2::poll;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -35,7 +38,6 @@ type R<T> = Result<T, Unwound>;
 
 const UTF8_DECODE_CODE_PT: u32 = 0x003e_f640;
 const UTF8_ENCODE_FROM_UCS2_CODE_PT: u32 = 0x003e_f6f8;
-const UTF8_TRANSLATE_CODE_PT: u32 = 0x003e_f770;
 const LOBBY_PARSE_HEX: u32 = 0x003e_fc68;
 const LOBBY_PARSE_HEX_RANGE: u32 = 0x003e_fcd8;
 
@@ -113,6 +115,69 @@ pub fn utf8_decode_to_ucs2(c: &mut Cpu, dst: u32, capacity: u32, src: u32) -> R<
     Ok(out_count.wrapping_add(1))
 }
 
+/// Owned core of [`utf8_decode_to_ucs2`]: the decoded units (without the terminator) for the
+/// NUL-terminated UTF-8 string at `src`, at most `capacity - 1` of them (`capacity <= 1`: none).
+/// The same loop, over a Rust vector instead of a guest buffer (no stores, no events: the
+/// register-level body only delivers events at its back edge).
+pub fn utf8_decode_to_ucs2_value(c: &mut Cpu, capacity: u32, src: u32) -> Vec<u16> {
+    utf8_decode_units(c, capacity, &|c, i| c.lbu(src.wrapping_add(i)) as u32)
+}
+
+/// [`utf8_decode_to_ucs2_value`] over owned bytes (reads past the end give NUL).
+pub fn utf8_decode_to_ucs2_bytes(c: &mut Cpu, capacity: u32, text: &[u8]) -> Vec<u16> {
+    utf8_decode_units(c, capacity, &|_, i| {
+        text.get(i as usize).copied().unwrap_or(0) as u32
+    })
+}
+
+fn utf8_decode_units(
+    c: &mut Cpu,
+    capacity: u32,
+    byte_at: &dyn Fn(&mut Cpu, u32) -> u32,
+) -> Vec<u16> {
+    let mut units: Vec<u16> = Vec::new();
+    let mut src_offset: u32 = 0;
+    let limit = sx(capacity.wrapping_sub(1)) as i64;
+    if (byte_at(c, 0) as u8) != 0 && limit > 0 {
+        loop {
+            let first = byte_at(c, src_offset);
+            let b1 = byte_at(c, src_offset.wrapping_add(1));
+            let b2 = byte_at(c, src_offset.wrapping_add(2));
+            let (width, unit): (u64, Option<u16>) = if first & 0x80 == 0 {
+                (1, Some((first & 0xff) as u16))
+            } else if first & 0xe0 == 0xc0 {
+                (2, Some((((first & 0x1f) << 6) | (b1 & 0x3f)) as u16))
+            } else if first & 0xf0 == 0xe0 {
+                (
+                    3,
+                    Some((((first & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)) as u16),
+                )
+            } else {
+                (utf8_get_seq_len(c, first & 0xff), None)
+            };
+            match unit {
+                Some(unit) => units.push(unit),
+                // Nothing is stored. A width above 3 (a real four-byte lead) does not count
+                // the slot; a stray continuation byte (width 2) counts a slot the old buffer
+                // never wrote (undefined old read: a zero unit here).
+                None => {
+                    if !(3i64 < sx(width as u32) as i64) {
+                        units.push(0);
+                    }
+                }
+            }
+            src_offset = src_offset.wrapping_add(width as u32);
+            if (byte_at(c, src_offset) as u8) == 0 {
+                break;
+            }
+            if !((units.len() as i64) < limit) {
+                break;
+            }
+        }
+    }
+    units
+}
+
 // --- Utf8EncodeFrom8Bit (0x003efaf8). ----------------------------------------------------------
 
 /// `int Utf8EncodeFrom8Bit(char* dst, int max_bytes, const char* src, const uint16_t* table)`
@@ -156,13 +221,10 @@ pub fn utf8_encode_from_8_bit(
     Ok(out_count.wrapping_add(1))
 }
 
-// --- Utf8TranslateTo8Bit (0x003efba0), held out of TYPED under Rule 4. -------------------------
+// --- Utf8TranslateTo8Bit (0x003efba0). ---------------------------------------------------------
 
 /// `int Utf8TranslateTo8Bit(char* dst, int max_bytes, const char* src, int repl, const void*
-/// table)` (0x3efba0). Held under Rule 4: the scratch frame's word at `frame+0` is the legacy
-/// `Utf8_DecodeCodePt` out-record read back and passed to `Utf8_TranslateCodePt` (see the module
-/// comment). Writes the terminator at `dst + count` and returns `count + 1`.
-#[allow(dead_code)]
+/// table)` (0x3efba0). Writes the terminator at `dst + count` and returns `count + 1`.
 pub fn utf8_translate_to_8_bit(
     c: &mut Cpu,
     dst: u32,
@@ -176,31 +238,31 @@ pub fn utf8_translate_to_8_bit(
     let mut src_offset: u32 = 0;
     let limit = sx(capacity.wrapping_sub(1)) as i64;
     if c.lb(src) != 0 && limit > 0 {
-        with_frame(c, 0x90, |c, frame| -> R<()> {
-            loop {
-                let consumed = gcall(
-                    c,
-                    UTF8_DECODE_CODE_PT,
-                    [frame, src.wrapping_add(src_offset)],
-                )?;
-                let code_unit = c.lhu(frame) as u32;
-                src_offset = src_offset.wrapping_add(consumed);
-                let out_ptr = dst.wrapping_add(out_count);
-                let written = gcall(c, UTF8_TRANSLATE_CODE_PT, [out_ptr, table, code_unit, repl])?;
-                out_count = out_count.wrapping_add(written);
-                let next = src.wrapping_add(src_offset);
-                if c.lb(next) == 0 {
-                    break;
+        // The code unit of the previous sequence stays when a lead byte stores none.
+        let mut code_unit: u32 = 0;
+        loop {
+            let consumed = match utf8_decode_code_pt_value(c, src.wrapping_add(src_offset)) {
+                DecodedCodePt::Unit { width, unit } => {
+                    code_unit = unit as u32;
+                    width as u32
                 }
-                if !((sx(out_count) as i64) < limit) {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, UTF8_TRANSLATE_TO_8_BIT_HEAD);
-                }
+                DecodedCodePt::Long { lead } => utf8_get_seq_len(c, lead) as u32,
+            };
+            src_offset = src_offset.wrapping_add(consumed);
+            let out_ptr = dst.wrapping_add(out_count);
+            let written = utf8_translate_code_pt(c, out_ptr, table, code_unit, repl) as u32;
+            out_count = out_count.wrapping_add(written);
+            let next = src.wrapping_add(src_offset);
+            if c.lb(next) == 0 {
+                break;
             }
-            Ok(())
-        })?;
+            if !((sx(out_count) as i64) < limit) {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, UTF8_TRANSLATE_TO_8_BIT_HEAD);
+            }
+        }
     }
     let term = dst.wrapping_add(out_count);
     c.sb(term, 0);
@@ -347,7 +409,6 @@ fn a_utf8_encode_from_8_bit(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
-#[allow(dead_code)]
 fn a_utf8_translate_to_8_bit(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = utf8_translate_to_8_bit(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
@@ -389,9 +450,6 @@ fn a_lobby_hash_memory_ranges(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `Utf8TranslateTo8Bit` is held out under Rule 4 (private guest-stack scratch written by legacy
-/// callees; see the module header).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         UTF8_DECODE_TO_UCS2,
@@ -402,6 +460,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         UTF8_ENCODE_FROM_8_BIT,
         a_utf8_encode_from_8_bit,
         "Utf8EncodeFrom8Bit",
+    ),
+    (
+        UTF8_TRANSLATE_TO_8_BIT,
+        a_utf8_translate_to_8_bit,
+        "Utf8TranslateTo8Bit",
     ),
     (LOBBY_HEX_ENTRY, a_lobby_parse_hex, "Lobby_ParseHex"),
     (
@@ -422,7 +485,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::DATA;
+    use crate::difftest::{DATA, SP as STACK};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -575,7 +638,7 @@ mod tests {
         );
     }
 
-    // --- Utf8TranslateTo8Bit (held under Rule 4). ----------------------------------------------
+    // --- Utf8TranslateTo8Bit. ----------------------------------------------
 
     // Branches: empty source; non-positive limit (max_bytes 0, 1); ASCII table map hit ('A' ->
     // 0x31), 2-byte sequence through row 2 (U+00A2 -> 0xf3), row hit with the unmapped sentinel
@@ -585,6 +648,8 @@ mod tests {
     fn setup_utf8_translate_to_8_bit(c: &mut Cpu, seed: u32) {
         common(c, seed, UTF8_TRANSLATE_TO_8_BIT);
         fill_byte(c, OUT, 64, 0xcd);
+        // The old body's decoder out-word (a stale read after a four-byte lead): 0.
+        c.bus.write32(STACK - 0x90, 0);
         // Rows: [0x41, 0x42] -> MAP, [0xa2, 0xa2] -> MAP+2, sentinel (end == 0).
         c.bus.write32(TABLE, b'A' as u32);
         c.bus.write32(TABLE + 4, b'B' as u32);
@@ -596,8 +661,10 @@ mod tests {
         c.bus.write32(TABLE + 28, 0);
         c.bus.write32(TABLE + 32, 0);
         write_bytes(c, MAP, &[0x31, 0xff, 0xf3]);
-        let case = seed % 10;
+        let case = seed % 12;
         let (input, capacity): (&[u8], u32) = match case {
+            10 => (b"\xf0\x9f\x99\x82\0", 96),
+            11 => (b"A\xf0\x9f\x99\x82B\0", 96),
             0 => (b"\0", 96),
             1 => (b"A\0", 0),
             2 => (b"A\0", 1),
@@ -625,13 +692,24 @@ mod tests {
         a_utf8_translate_to_8_bit
     );
 
+    /// The typed body calls the decoder core and the code-point mapper directly: their entries
+    /// (and the sequence-length helper inside the decoder) are dropped from the old log.
+    fn map_translate(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003e_f640 | 0x003e_f770 | 0x003e_f600 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     #[test]
     fn utf8_translate_to_8_bit_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_utf8_translate_to_8_bit,
             typed_utf8_translate_to_8_bit,
-            64,
+            96,
             &setup_utf8_translate_to_8_bit,
+            map_translate,
+            &[],
         );
     }
 

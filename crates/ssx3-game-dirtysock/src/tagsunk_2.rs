@@ -407,6 +407,63 @@ pub fn lobby_man_start_quick_play(
     })
 }
 
+/// The owned result of `LobbyMan_GetRankListEntry`: the entry (0 when the lobby is not up or the
+/// list has none) and, when there is one, what the old body stores through its two out-pointers.
+/// Typed callers keep the two words in Rust instead of lending stack words.
+pub struct RankListEntry {
+    pub entry: u64,
+    pub found: Option<RankWords>,
+}
+
+/// The two words of a found rank entry (`right` is the second out-word as it is; the first is
+/// [`RankListEntry::first_word`]).
+pub struct RankWords {
+    mode: u32,
+    left: u32,
+    pub right: u32,
+}
+
+impl RankListEntry {
+    /// The first out-word: the entry's first word in mode 0, the parsed left word otherwise.
+    /// (Read after the second out-word is stored, as the old body does: the out-pointers may
+    /// alias the mode or the entry.)
+    pub fn first_word(&self, c: &mut Cpu) -> u64 {
+        let words = self.found.as_ref().expect("a found entry");
+        if c.lw(words.mode) == 0 {
+            c.lw(self.entry as u32)
+        } else {
+            sx(words.left)
+        }
+    }
+}
+
+/// `void* LobbyMan_GetRankListEntry(LobbyMan* self, int index)` (0x25f388) as an owned value: the
+/// entry and its two parsed words, nothing stored.
+pub fn lobby_man_get_rank_list_entry_value(c: &mut Cpu, this: u32, index: u64) -> R<RankListEntry> {
+    request_frame(c, 0x60, |c, _| {
+        if c.lw(this) == 0 {
+            return Ok(RankListEntry {
+                entry: 0,
+                found: None,
+            });
+        }
+        let mode = this.wrapping_add(LOBBY_RANK_MODE);
+        let table = this.wrapping_add((c.lw(mode) as u32).wrapping_mul(4));
+        let list = c.lw(table.wrapping_add(LOBBY_RANK_LISTS));
+        c.g[V0][0] = sx(table);
+        let entry = call_wide(c, LOBBY_LIST_GET_AT, [list, index])?;
+        let mut found = None;
+        if entry != 0 {
+            let data = (entry as u32).wrapping_add(RANK_DATA);
+            let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS)
+                .expect("the repeated rank template fills both words");
+            c.g[V1][0] = sx(right);
+            found = Some(RankWords { mode, left, right });
+        }
+        Ok(RankListEntry { entry, found })
+    })
+}
+
 /// `void* LobbyMan_GetRankListEntry(LobbyMan* self, int index, int* first, int* second)` (0x25f388).
 /// Read a ranked entry. The second output can alias the mode or the entry's first word.
 pub fn lobby_man_get_rank_list_entry(
@@ -416,30 +473,13 @@ pub fn lobby_man_get_rank_list_entry(
     first: u32,
     second: u32,
 ) -> R<u64> {
-    request_frame(c, 0x60, |c, _| {
-        if c.lw(this) == 0 {
-            return Ok(0);
-        }
-        let mode = this.wrapping_add(LOBBY_RANK_MODE);
-        let table = this.wrapping_add((c.lw(mode) as u32).wrapping_mul(4));
-        let list = c.lw(table.wrapping_add(LOBBY_RANK_LISTS));
-        c.g[V0][0] = sx(table);
-        let entry = call_wide(c, LOBBY_LIST_GET_AT, [list, index])?;
-        if entry != 0 {
-            let data = (entry as u32).wrapping_add(RANK_DATA);
-            let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS)
-                .expect("the repeated rank template fills both words");
-            c.g[V1][0] = sx(right);
-            c.sw(second, sx(right));
-            let value = if c.lw(mode) == 0 {
-                c.lw(entry as u32)
-            } else {
-                sx(left)
-            };
-            c.sw(first, value);
-        }
-        Ok(entry)
-    })
+    let result = lobby_man_get_rank_list_entry_value(c, this, index)?;
+    if let Some(words) = &result.found {
+        c.sw(second, sx(words.right));
+        let value = result.first_word(c);
+        c.sw(first, value);
+    }
+    Ok(result.entry)
 }
 
 fn challenge(c: &mut Cpu, this: u64, name: u64, host: u64, state: u32) -> R<u64> {

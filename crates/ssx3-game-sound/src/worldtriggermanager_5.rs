@@ -26,7 +26,7 @@ use crate::ps2f::FpuF32;
 use crate::soundsys_23::load_trigger_bank_core;
 use crate::worldtriggermanager::{trigger_to_patch_value, world_trigger_is_type5};
 use ssx3_ee_rt::cpu::reg::*;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;

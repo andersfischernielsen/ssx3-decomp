@@ -85,13 +85,13 @@ const MEDALS: u32 = 0x0053_6730;
 
 /// The world -> game -> race chain offsets.
 const WORLD_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_RACE: u32 = 0x0c;
 /// Race fields: rider pointers, player pointers and (in the finish handler) the human rider's
 /// medal-table offset stored on the old stack at `sp+0`.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_RIDERS: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_PLAYER0: u32 = 0x40;
 /// A player object's rider pointer.
 const PLAYER_RIDER: u32 = 0x18;

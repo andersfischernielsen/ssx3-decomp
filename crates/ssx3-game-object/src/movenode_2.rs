@@ -15,13 +15,10 @@
 //! exact at 60 Hz). Matrix copies (`lqc2`/`sqc2` quadruples) publish VF1..VF4; the update's final
 //! VF3/VF4/VF5 scratch is published too. Raw float bits are copied otherwise.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the body; the old register-level body stays in `ssx3-game`):
-//!
-//! - `MultiParticleMan_Load` (0x0035_7d28): the stream's slot-2 `Read` call receives `a1 =
-//!   frame+0` (the old `int has` slot at `sp`) and the body reads `frame+0` back to choose the
-//!   present/absent branch (`self[i] = 0` versus allocating and constructing a particle). Exact
-//!   frontier: the callee-written 4-byte out-word at `frame+0..frame+3`.
+//! `MultiParticleMan_Load` (0x0035_7d28) is typed with a lent 4-byte stack word (accepted Rule 4
+//! bridge, `with_frame`): the stream's slot-2 `Read` is a virtual call of unknown class that
+//! writes the `has` word through its `a1`, and the body reads it back to choose between a null
+//! slot and an allocated, constructed particle.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, incidental GPR/FPU/VU scratch leftovers apart
@@ -49,6 +46,8 @@ const POSITION_MODIFIER_SAVE: u32 = 0x0035_7000;
 const MOD_OBJ_UPDATE: u32 = 0x0035_6198;
 const MULTI_PARTICLE_DTOR: u32 = 0x0035_7fa0;
 const MULTI_PARTICLE_CTOR: u32 = 0x0035_7dd8;
+const MULTI_PARTICLE_CTOR_2: u32 = 0x0035_7e80;
+const MULTI_PARTICLE_MAN_CLEAR: u32 = 0x0035_7b38;
 const MULTI_PARTICLE_REMOVE_SECTION_INSTANCES: u32 = 0x0035_8140;
 const MULTI_PARTICLE_CREATE_EMITTER: u32 = 0x0035_8020;
 const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
@@ -143,6 +142,7 @@ const RIDER_CHECK_SLOT: u32 = 0x40;
 const MP_MAN_CTOR_LOOP: u32 = 0x0035_79d8;
 const MP_MAN_DTOR_LOOP: u32 = 0x0035_7a28;
 const MP_MAN_CLEAR_LOOP: u32 = 0x0035_7b50;
+const MP_MAN_LOAD_LOOP: u32 = 0x0035_7d58;
 const MP_MAN_UNLOAD_LOOP: u32 = 0x0035_7bb8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -682,7 +682,7 @@ pub fn particle_update(
     Ok(())
 }
 
-// --- MultiParticleMan (0x3579c8 / 0x357a00 / 0x357a78 / 0x357b38 / 0x357b90 / held 0x357d28). ---
+// --- MultiParticleMan (0x3579c8 / 0x357a00 / 0x357a78 / 0x357b38 / 0x357b90 / 0x357d28). ---
 
 /// `MultiParticleMan* MultiParticleMan_ctor(MultiParticleMan* man)` (0x3579c8): publish the
 /// singleton at `gp+0xf38` and clear the four slot pointers at `man+0xc` down to `man+0`; return
@@ -800,6 +800,70 @@ pub fn multi_particle_man_clear(c: &mut Cpu, list_full: u64) -> R<()> {
         }
     }
     Ok(())
+}
+
+/// `void MultiParticleMan_Load(MultiParticle** self, Stream* stream)` (0x357d28): clear the
+/// manager, then for each of the four slots ask the stream (virtual slot 2, `Read(&has, 4)`) whether
+/// a particle is stored; when it is, allocate 0x50 bytes and construct it from the stream
+/// (`MultiParticle_ctor_2`), otherwise store null. The `has` word is a lent stack buffer.
+pub fn multi_particle_man_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
+    const STREAM_READ_SLOT: u32 = 0x10;
+    let stream = stream_full as u32;
+    call_full(
+        c,
+        MULTI_PARTICLE_MAN_CLEAR,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let stack = c.g[SP][0];
+    let has_at = (stack as u32).wrapping_sub(0x10);
+    c.g[SP][0] = sx(has_at);
+    let r = (|| -> R<()> {
+        let mut addr = this_full as u32;
+        let mut count: i32 = 3;
+        loop {
+            let vt = c.lw(stream);
+            vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[sx(has_at), 4])?;
+            let has = c.lw(has_at);
+            if has == 0 {
+                c.sw(addr, 0);
+            } else {
+                let alloc = call_full(
+                    c,
+                    MEM_MAN_ALLOC,
+                    [
+                        MP_SLOT_SIZE as u64,
+                        MP_SLOT_TAG,
+                        MP_SLOT_FLAGS,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )?;
+                let created = call_full(
+                    c,
+                    MULTI_PARTICLE_CTOR_2,
+                    [alloc, stream_full, 0, 0, 0, 0, 0, 0],
+                )?;
+                c.sw(addr, created);
+            }
+            count = count.wrapping_sub(1);
+            let more = count >= 0;
+            addr = addr.wrapping_add(4);
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, MP_MAN_LOAD_LOOP);
+            }
+        }
+        Ok(())
+    })();
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
 }
 
 /// `void MultiParticleMan_OnSectionUnload(self, arg)` (0x357b90): call
@@ -1127,6 +1191,12 @@ fn a_multi_particle_man_create_slot(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_multi_particle_man_load(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = multi_particle_man_load(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
 fn a_multi_particle_man_clear(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = multi_particle_man_clear(c, arg64(c, 0));
@@ -1238,7 +1308,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_multi_particle_man_on_section_unload,
         "MultiParticleMan_OnSectionUnload",
     ),
-    // 0x0035_7d28 MultiParticleMan_Load is held (Rule 4, frame+0 `has` out-word).
+    (
+        0x0035_7d28,
+        a_multi_particle_man_load,
+        "MultiParticleMan_Load",
+    ),
     (0x0035_7dd8, a_multi_particle_ctor, "MultiParticle_ctor"),
     (0x0035_7e80, a_multi_particle_ctor_2, "MultiParticle_ctor_2"),
     (0x0035_7fa0, a_multi_particle_dtor, "MultiParticle_dtor"),
@@ -1277,6 +1351,10 @@ mod tests {
     const CFG_MUT2_VT: u32 = 0x3c;
     const CFG_MUT_ADDR: u32 = 0x40;
     const CFG_MUT_VAL: u32 = 0x44;
+    const CFG_HAS_MASK: u32 = 0x48;
+    const CFG_HAS_N: u32 = 0x4c;
+    /// The stream's slot-2 `Read(&has, 4)`: writes the scripted `has` word through `a1`.
+    const READ_FN: u32 = FAKE + 0x20;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1333,7 +1411,19 @@ mod tests {
     }
 
     fn miss_cfg(c: &mut Cpu, target: u32) {
+        let a1 = c.g[A1][0] as u32;
         fakes::fake_call(c, target);
+        if target == READ_FN {
+            let n = c.bus.read32(CFG + CFG_HAS_N);
+            let mask = c.bus.read32(CFG + CFG_HAS_MASK);
+            let has = if (mask >> n) & 1 != 0 {
+                0x8000_0000 | (n + 1)
+            } else {
+                0
+            };
+            c.bus.write32(a1, has);
+            c.bus.write32(CFG + CFG_HAS_N, n + 1);
+        }
         if c.bus.read32(CFG + CFG_MISS_ZERO) != 0 {
             c.g[V0][0] = 0;
         }
@@ -1392,6 +1482,14 @@ mod tests {
     }
 
     gated_fakes! {
+        fake_multi_particle_man_clear s11 OVERRIDE_00357B38 f_00357b38__generated |c| {
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        };
+        fake_multi_particle_ctor_2 s11 OVERRIDE_00357E80 f_00357e80__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_CTOR_RET);
+            c.pc = c.g[RA][0] as u32;
+        };
         fake_mod_obj_ctor_2 s11 OVERRIDE_003552D8 f_003552d8__generated |c| {
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
@@ -2507,6 +2605,53 @@ mod tests {
                 }
                 c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+        );
+    }
+
+    // --- MultiParticleMan_Load (0x357d28). ------------------------------------------------------
+    // Branches: each of the four stream reads answers present (allocate, construct, store the
+    // constructor's whole result) or absent (store null), over all 16 combinations; the slot-2
+    // delta takes zero, positive, negative and extreme values.
+
+    pair_void!(
+        old_multi_particle_man_load,
+        new_multi_particle_man_load,
+        ssx3_ee::s11::f_00357d28__generated,
+        a_multi_particle_man_load
+    );
+
+    #[test]
+    fn multi_particle_man_load_boundary() {
+        fakes::boundary(
+            old_multi_particle_man_load,
+            new_multi_particle_man_load,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x00357d28);
+                let this = FIX + 0x1000;
+                let stream = FIX + 0x6000;
+                let vt = FIX + 0x6100;
+                fill(c, &mut r, this, 0x20 / 4);
+                fill(c, &mut r, stream, 0x40 / 4);
+                fill(c, &mut r, vt, 0x40 / 4);
+                put32(c, stream, vt);
+                set_slot(c, vt, 0x10, delta_i16(seed, &mut r), READ_FN);
+                put32(c, CFG + CFG_HAS_MASK, seed & 0xf);
+                put64(
+                    c,
+                    CFG + CFG_ALLOC_RET,
+                    ptr_hi(FIX + 0x3000, high_bits(&mut r, seed)),
+                );
+                put64(
+                    c,
+                    CFG + CFG_CTOR_RET,
+                    ptr_hi(FIX + 0x3100, high_bits(&mut r, seed / 2)),
+                );
+                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed + 1));
+                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 3));
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },

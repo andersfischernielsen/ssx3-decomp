@@ -12,13 +12,10 @@
 //! signed `+8` delta and the `+0xc` function slot, then calls with `this = singleton + delta`.
 //! Floats: none.
 //!
-//! Held out of `TYPED` under Rule 4 (`ssx3-game` keeps the old body):
-//! - `BEOptionInt_GetQuickMessageKey` (0x0014f678): its `0x30`-byte frame holds a stack buffer at
-//!   `frame+0` passed as `a0` to legacy `sprintf` (0x00417828) with format `0x0045a6c0` and the
-//!   index in `a2`, then reloaded as `a0` and passed on to legacy `StrHash` (0x00317670), whose
-//!   answer is returned. The buffer is private guest-stack scratch written by a legacy callee and
-//!   consumed by another legacy callee across calls. Exact frontier: the `0x30`-byte frame buffer
-//!   at `frame+0` (`sprintf`/`StrHash`).
+//! `BEOptionInt_GetQuickMessageKey` (0x0014f678) formats the key text (`"kT_206QuickMessage%d"`,
+//! the string at `0x0045a6c0`) as a Rust string and hashes it with the game's string hash (the
+//! owned `str_hash` below, the body of `StrHash` 0x00317670): no stack buffer, no `sprintf`/`StrHash`
+//! calls.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, `mult`
 //! LO/HI leftovers, stale argument registers for callees that ignore them, and event back-edge
@@ -275,6 +272,32 @@ pub fn be_option_int_get_quick_message(c: &mut Cpu, index: u64) -> R<u64> {
     }
 }
 
+// --- BEOptionInt_GetQuickMessageKey (0x14f678). -----------------------------------------------
+
+/// The game's string hash (`StrHash` 0x00317670, `GetHashValue32`): an ELF hash over signed
+/// chars that folds the top nibble back in at bit 5 (`>> 23`, where the textbook hash uses
+/// `>> 24`), over `s` up to its first NUL.
+pub(crate) fn str_hash(s: &[u8]) -> u32 {
+    s.iter().take_while(|&&b| b != 0).fold(0u32, |h, &b| {
+        let h = (h << 4).wrapping_add(b as i8 as i32 as u32);
+        let top = h & 0xf000_0000;
+        if top != 0 {
+            h ^ (top >> 23) ^ top
+        } else {
+            h
+        }
+    })
+}
+
+/// `"kT_206QuickMessage%d"`: the format at `0x0045a6c0` (read-only data).
+const QUICK_KEY_PREFIX: &str = "kT_206QuickMessage";
+
+/// `int BEOptionInt_GetQuickMessageKey(self, index)` (0x14f678): the string hash of
+/// `"kT_206QuickMessage<index>"` (`index` is the low word of the incoming lane, as `%d`).
+pub fn be_option_int_get_quick_message_key(index: u64) -> u32 {
+    str_hash(format!("{QUICK_KEY_PREFIX}{}", index as u32 as i32).as_bytes())
+}
+
 // --- BEOptionInt_ResetQuickMessage (0x14f6e8). ------------------------------------------------
 
 /// `BEOptionInt_ResetQuickMessage(self, index)` (0x14f6e8): look up the quick-message hash for
@@ -498,6 +521,13 @@ fn a_beoption_int_reset_singleton(c: &mut Cpu) {
     done_void(c, ra, v);
 }
 
+fn a_be_option_int_get_quick_message_key(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = be_option_int_get_quick_message_key(arg64(c, 1));
+    set_ret(c, v);
+    finish(c, ra);
+}
+
 fn a_be_option_int_get_quick_message(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let index = arg64(c, 1);
@@ -585,6 +615,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0014_f648,
         a_beoption_int_reset_singleton,
         "BEOptionInt_ResetSingleton",
+    ),
+    (
+        0x0014_f678,
+        a_be_option_int_get_quick_message_key,
+        "BEOptionInt_GetQuickMessageKey",
     ),
     (
         0x0014_f6a8,
@@ -831,6 +866,47 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
                 fake_delete,
                 prev_cell(fake_delete),
+            );
+        });
+    }
+
+    /// `sprintf` and `StrHash` of the old `GetQuickMessageKey`, folded: their real bodies run
+    /// unrecorded (the typed side formats and hashes in Rust). Active only while `GATE + 4`
+    /// holds the magic.
+    fn fold_sprintf(c: &mut Cpu) {
+        if c.bus.read32(GATE + 4) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_sprintf),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+    }
+
+    fn fold_str_hash(c: &mut Cpu) {
+        if c.bus.read32(GATE + 4) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fold_str_hash),
+                ssx3_ee::s10::f_00317670__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+    }
+
+    fn install_folds() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                fold_sprintf,
+                prev_cell(fold_sprintf),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
+                fold_str_hash,
+                prev_cell(fold_str_hash),
             );
         });
     }
@@ -1082,6 +1158,61 @@ mod tests {
                 put32(c, CFG_UNWIND, 1);
             }
         });
+    }
+
+    // --- BEOptionInt_GetQuickMessageKey. ------------------------------------------------------
+    // The old body's `sprintf` and `StrHash` run for real, folded (unrecorded); the typed side
+    // formats and hashes in Rust, so no guest call is compared. Branches: the index low word
+    // zero, one, multi-digit, negative (`%d` of the low word, `-` sign), the INT_MIN and INT_MAX
+    // extremes and random words, high-half garbage on the incoming lane.
+
+    pair!(
+        old_get_quick_message_key,
+        new_get_quick_message_key,
+        ssx3_ee::s01::f_0014f678__generated,
+        a_be_option_int_get_quick_message_key
+    );
+
+    #[test]
+    fn be_option_int_get_quick_message_key_boundary() {
+        fakes::boundary_mapped(
+            old_get_quick_message_key,
+            new_get_quick_message_key,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0014_f678, false);
+                // The real `sprintf` (folded on the old side) reads libc state: the reent
+                // behind `_impure_ptr`, its locale name and `MB_CUR_MAX`. The typed side's
+                // owned printf reads the same words.
+                crate::difftest::elf_image(c);
+                install_folds();
+                c.bus.write32(GATE + 4, MAGIC);
+                for (i, b) in b"kT_206QuickMessage%d\0".iter().enumerate() {
+                    c.bus.write8(0x0045_a6c0 + i as u32, *b);
+                }
+                let idx = match seed % 8 {
+                    0 => 0u32,
+                    1 => 1,
+                    2 => 0x7fff_ffff,
+                    3 => 0x8000_0000,
+                    4 => 0xffff_ffff,
+                    5 => 12345,
+                    _ => r.next_u32(),
+                };
+                let lane = (idx as u64)
+                    | if seed % 3 == 0 {
+                        0xdead_beef_0000_0000
+                    } else {
+                        0
+                    };
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = lane;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            |_, _| fakes::Map::Keep,
+            &[],
+        );
     }
 
     // --- BEOptionInt_GetQuickMessage. ---------------------------------------------------------

@@ -21,6 +21,7 @@
 
 use crate::abi::{arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::seg_2fe810_5::{lib_mpeg_form_predictions_value, read_words, MbVectors};
 use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -37,6 +38,7 @@ const LIBMPEG_ERROR: u32 = 0x0040_34a8;
 const LIBMPEG_SET_PICTURE_SIZE: u32 = 0x0040_3600;
 const LIBMPEG_SETUP_FRAME_BUFFERS: u32 = 0x0040_39f0;
 const LIBMPEG_LOAD_IQ_MATRIX: u32 = 0x0040_3ad0;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIBMPEG_FORM_PREDICTIONS: u32 = 0x0040_4050;
 const LIBMPEG_SET_IPU_MPEG1_BIT: u32 = 0x0040_5b48;
 const LIBMPEG_IPU_COMMAND: u32 = 0x0040_6df0;
@@ -498,16 +500,14 @@ fn a_libmpeg_restart_dma_callback(c: &mut Cpu) {
 /// (`dec[0x6b8..0x6c8 + slot * 0x140]`): done flag, `b == 1 && flags & 2` flag, the intra flag,
 /// and the macroblock buffer address in the frame (`+0x1c0`) or the field (`+0x1e0` for
 /// structure 2, `+0x1d0` otherwise). Returns 1.
-pub fn lib_mpeg_setup_macroblock(
+pub fn lib_mpeg_setup_macroblock_value(
     c: &mut Cpu,
     dec_full: u64,
     mb_addr_full: u64,
     b_full: u64,
     flags_full: u64,
     mtype_full: u64,
-    pmv_full: u64,
-    mvfs_full: u64,
-    dmv_full: u64,
+    vectors: &MbVectors,
 ) -> R<u64> {
     let dec = dec_full as u32;
     let divisor = c.lw(dec.wrapping_add(DEC_F12C)) as i32;
@@ -535,13 +535,7 @@ pub fn lib_mpeg_setup_macroblock(
         }
         let x = sx((r as u32) << 4);
         let y = sx((q as u32) << 4);
-        call_full(
-            c,
-            LIBMPEG_FORM_PREDICTIONS,
-            [
-                dec_full, x, y, flags_full, mtype_full, pmv_full, mvfs_full, dmv_full,
-            ],
-        )?;
+        lib_mpeg_form_predictions_value(c, dec_full, x, y, flags_full as u32, mtype_full, vectors)?;
         wait_dma_idle(
             c,
             WAIT_HEAD_SECOND,
@@ -592,6 +586,36 @@ pub fn lib_mpeg_setup_macroblock(
         c.sw(target, result);
     }
     Ok(1)
+}
+
+/// `int libmpeg_SetupMacroblock(dec, mbAddr, b, flags, mtype, PMV, mvfs, dmv)` (0x403e00) over
+/// the guest's `PMV`/`mvfs`/`dmv` arrays: reads them into owned values (the old body only passed
+/// them on to `libmpeg_FormPredictions`) and runs the core.
+pub fn lib_mpeg_setup_macroblock(
+    c: &mut Cpu,
+    dec_full: u64,
+    mb_addr_full: u64,
+    b_full: u64,
+    flags_full: u64,
+    mtype_full: u64,
+    pmv_full: u64,
+    mvfs_full: u64,
+    dmv_full: u64,
+) -> R<u64> {
+    let vectors = MbVectors {
+        pmv: read_words(c, pmv_full as u32),
+        field_select: read_words(c, mvfs_full as u32),
+        dm_vector: read_words(c, dmv_full as u32),
+    };
+    lib_mpeg_setup_macroblock_value(
+        c,
+        dec_full,
+        mb_addr_full,
+        b_full,
+        flags_full,
+        mtype_full,
+        &vectors,
+    )
 }
 
 fn a_lib_mpeg_setup_macroblock(c: &mut Cpu) {
@@ -659,7 +683,10 @@ mod tests {
     /// Private fixture range: `DATA + 0x174_0000 .. DATA + 0x178_0000`.
     const F: u32 = DATA + 0x174_0000;
     const RESULT: u32 = F;
-    const CFG_FORM_SLOT: u32 = F + 0x80;
+    const PRED_JOURNAL: u32 = F + 0x800;
+    const PMV_AREA: u32 = F + 0x5000;
+    const MVFS_AREA: u32 = F + 0x5100;
+    const DMV_AREA: u32 = F + 0x5200;
     const CFG_FETCH_SLOT: u32 = F + 0x84;
     const CTL_BASE: u32 = F + 0x100;
     const SCRIPT: u32 = F + 0x400;
@@ -725,7 +752,6 @@ mod tests {
             c.bus.write32(CTL_BASE + 8 * i, 0);
             c.bus.write32(CTL_BASE + 8 * i + 4, 0);
         }
-        c.bus.write32(CFG_FORM_SLOT, NONE);
         c.bus.write32(CFG_FETCH_SLOT, NONE);
     }
 
@@ -782,22 +808,37 @@ mod tests {
         }
     }
 
-    fn fake_form_predictions(c: &mut Cpu) {
+    /// `libmpeg_SetupPredBlock` (0x404758), which the real `libmpeg_FormPredictions` calls on the
+    /// old side and the typed `lib_mpeg_form_predictions_value` calls on the new one: journals
+    /// all eight register lanes and the four stack arguments (the last eight calls) and answers
+    /// from the call index. `FormPredictions` itself runs real code on both sides.
+    fn fake_setup_pred_block(c: &mut Cpu) {
         if !armed(c) {
             return fall_back(
                 c,
-                prev_cell(fake_form_predictions),
-                ssx3_ee::s15::f_00404050__generated,
+                prev_cell(fake_setup_pred_block),
+                ssx3_ee::s15::f_00404758__generated,
             );
         }
         if let Some(n) = tick(c, CTL_FORM_PRED) {
-            for (i, reg) in [T0, T1, T2, T3].into_iter().enumerate() {
-                c.bus.write64(JOURNAL + 0x80 + 8 * i as u32, c.g[reg][0]);
-            }
-            let slot = c.bus.read32(CFG_FORM_SLOT);
-            if slot != NONE {
-                let dec = c.g[A0][0] as u32;
-                c.bus.write32(dec.wrapping_add(0x810), slot);
+            let sp = c.g[SP][0] as u32;
+            let regs = [
+                c.g[A0][0],
+                c.g[A1][0],
+                c.g[A2][0],
+                c.g[A3][0],
+                c.g[T0][0],
+                c.g[T1][0],
+                c.g[T2][0],
+                c.g[T3][0],
+                c.lw(sp),
+                c.lw(sp.wrapping_add(8)),
+                c.lw(sp.wrapping_add(0x10)),
+                c.lw(sp.wrapping_add(0x18)),
+            ];
+            let base = PRED_JOURNAL + (n % 8) * 0x80;
+            for (i, v) in regs.into_iter().enumerate() {
+                c.bus.write64(base + 8 * i as u32, v);
             }
             answer(c, fakes::mix(n as u64 ^ 0x50));
         }
@@ -944,9 +985,9 @@ mod tests {
                 prev_cell(fake_errorf),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00404050),
-                fake_form_predictions,
-                prev_cell(fake_form_predictions),
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00404758),
+                fake_setup_pred_block,
+                prev_cell(fake_setup_pred_block),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408988),
@@ -1242,13 +1283,13 @@ mod tests {
 
     // --- libmpeg_SetupMacroblock. --------------------------------------------------------------
     // Branches reached (seeds 0..119): flags&1 set (intra: wait then done=0) and clear
-    // (motion type 1/2/3 valid: FormPredictions with all eight lanes journaled, wait,
+    // (motion type 1/2/3 valid: FormPredictions (real code on both sides, its SetupPredBlock calls journaled), wait,
     // FetchRefBlocks then done=1; motion type 0/4 invalid: Errorf with whole t0, +0x11c=1 and
     // return 0); b == 1 with flags&2 set/clear, b != 1 and b with high bits; all three picture
     // structures 3/2/other with p[0]/p[4] arithmetic; divisor nonzero/zero/-1 with wrapping
     // dividend including i32::MIN; channel-9 busy poll terminating through the event hook
-    // (both wait heads) and idle; FormPredictions-only and FetchRefBlocks-only slot mutations
-    // proving the re-read of dec+0x810; seeds 120..159 repeat with Errorf/FormPredictions/
+    // (both wait heads) and idle; FetchRefBlocks-only slot mutations
+    // proving the re-read of dec+0x810; seeds 120..159 repeat with Errorf/SetupPredBlock/
     // FetchRefBlocks unwinding at a call.
 
     pair_u64!(
@@ -1304,13 +1345,18 @@ mod tests {
             2 => 0xffff_ffff_0000_0000u64 | mtype_base as u64,
             _ => mtype_base as u64,
         };
-        let pmv = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-        let mvfs = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-        let dmv = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        // The arrays are real (the typed side reads them): pointer lanes keep random high bits.
+        fill(c, &mut r, PMV_AREA, 8);
+        fill(c, &mut r, MVFS_AREA, 4);
+        fill(c, &mut r, DMV_AREA, 4);
+        for i in 0..4u32 {
+            let v = r.next_u32() & 1;
+            c.bus.write32(MVFS_AREA + 4 * i, v);
+        }
+        let pmv = ((r.next_u32() as u64) << 32) | PMV_AREA as u64;
+        let mvfs = ((r.next_u32() as u64) << 32) | MVFS_AREA as u64;
+        let dmv = ((r.next_u32() as u64) << 32) | DMV_AREA as u64;
         match seed % 7 {
-            2 => {
-                c.bus.write32(CFG_FORM_SLOT, (seed / 7) % 4);
-            }
             3 => {
                 c.bus.write32(CFG_FETCH_SLOT, (seed / 7) % 4);
             }
@@ -1329,7 +1375,7 @@ mod tests {
                 set_unwind(c, CTL_ERRORF, 1);
             }
             if seed % 17 == 0 {
-                set_unwind(c, CTL_FORM_PRED, 1);
+                set_unwind(c, CTL_FORM_PRED, 1); // unwinds at a SetupPredBlock call
             }
             if seed % 19 == 0 {
                 set_unwind(c, CTL_FETCH_REF, 1);
@@ -1345,8 +1391,24 @@ mod tests {
         c.g[T3][0] = dmv;
     }
 
+    /// The typed side runs `FormPredictions` and `DualPrimeArithmetic` in Rust: the old side's
+    /// real entries for them are not compared (their `SetupPredBlock`/`Errorf` calls are).
+    fn drop_form_predictions(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            LIBMPEG_FORM_PREDICTIONS | 0x0040_5e30 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
     #[test]
     fn lib_mpeg_setup_macroblock_boundary() {
-        fakes::boundary(old_setup_mb, new_setup_mb, 160, &setup_mb_setup);
+        fakes::boundary_mapped(
+            old_setup_mb,
+            new_setup_mb,
+            160,
+            &setup_mb_setup,
+            drop_form_predictions,
+            &[],
+        );
     }
 }

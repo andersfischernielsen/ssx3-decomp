@@ -51,6 +51,7 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
   - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
   - `argreads.py ELF AUDIT` checks dropped and mismatched arguments. Review every non-`no` pair. A skipped site closes nothing and cannot replace a targeted fake. See [the audit procedure](docs/porting/native-brief.md).
   - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Production bodies/callbacks after inline test modules remain production, not fixtures. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
+  - `dead_items.py LOG [--write]`: after a prune, deletes what a `--message-format=short` build log reports dead (imports, constants, statics, functions, macros, fixture-macro rows and whole fixture macro calls). Snapshot the folder first; rerun build and tool until clean; then build the lib too (`#[cfg(test)]`-only users) and gate what only tests use.
   - `native_batch/` (README there): the batch helpers for large FE-style batches: cut lists (`prepare_fe.py`), normalize
     and close writer candidates (`normalize_candidates.py`, `close_clean.py`), reconcile reviewer decisions with the audit
     (`verify_decisions.py`, `promote_open.py`; accepted assumptions live in `docs/porting/native-accepted-decisions.tsv`),

@@ -5163,8 +5163,6 @@ pub(crate) mod tests {
 
     use super::*;
 
-    use crate::difftest::compare;
-
     use crate::difftest::fakes;
     use crate::difftest::fakes::machine;
 
@@ -5176,11 +5174,7 @@ pub(crate) mod tests {
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
-    pub(crate) use crate::game::lib::kernel::tests::SEEDS;
-
     use ssx3_ee as ee;
-
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // -------------------------------------------------------- AI race state
 
@@ -5205,29 +5199,11 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // Wave 36, batch 2.
 
-    pub(crate) fn wf(c: &mut Cpu, a: u32, f: f32) {
-        c.bus.write32(a, f.to_bits());
-    }
-
     // ---------------------------------------------------------------- rider
 
     // ------------------------------------------------------ rider finish line
 
     // --------------------------------------------------- rider wipeout phase
-
-    /// Every compared state must match: hard, caller-saved (`soft`) and LO/HI.
-    pub(crate) fn strict(g: GuestFn, h: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        for seed in 0..seeds {
-            let r = compare(g, h, &|c| setup(c, seed));
-            assert!(
-                r.hard.is_empty() && r.soft.is_empty() && r.lohi.is_empty(),
-                "seed {seed}: hard={:#?} soft={:#?} lohi={:#?}",
-                r.hard,
-                r.soft,
-                r.lohi
-            );
-        }
-    }
 
     // ------------------------------------------------------------------
     // RiderSpinSub_ApplyPoseRotation (0x134dd0).
@@ -5266,84 +5242,9 @@ pub(crate) mod tests {
 
     // ------------------------------------- RiderRailslideSub_CheckAirborne
 
-    /// A block of words that all equal the block's own address ("pointer
-    /// soup"): any pointer field set to it chains to itself, every `lh`
-    /// vtable delta reads 0 (its address has the low 16 bits clear) and every
-    /// vtable function pointer is an address outside the function table, so
-    /// the machine's fake hook answers the call.
-    pub(crate) const OC414_SOUP: u32 = DATA + 0x1_0000;
-
-    pub(crate) fn oc414_soup(c: &mut Cpu) {
-        for i in 0..0x400u32 {
-            c.bus.write32(OC414_SOUP + 4 * i, OC414_SOUP);
-        }
-    }
-
-    /// The BELibrary dummy (`gp-0x1f04`), a one-rider world (`gp-0x848`) and
-    /// the pointer soup.
-    pub(crate) fn oc414_env(c: &mut Cpu) {
-        c.bus.write32(GAME_GP.wrapping_sub(0x1f04), DATA + 0x9_0000);
-        let (w, ail, arr) = (DATA + 0xa_0000, DATA + 0xa_1000, DATA + 0xa_2000);
-        c.bus.write32(GAME_GP.wrapping_sub(0x848), w);
-        c.bus.write32(w + 0x7c, DATA + 0xa_4000);
-        c.bus.write32(w + 0x84, ail);
-        c.bus.write32(ail + 0xc, arr);
-        c.bus.write32(arr + 8, 20);
-        c.bus.write32(arr + 0x28, DATA + 0xa_3000);
-        c.bus.write32(arr + 0x7c, 1);
-        oc414_soup(c);
-        oc414_allocator(c);
-    }
-
-    /// The engine's size-class pool allocator (`gp + 0xdd8`) and the dlmalloc
-    /// arena behind it (heap 0x4ff250 on `DATA+0x40000..+0x80000`); registers
-    /// and `pc` are restored afterwards.
-    pub(crate) fn oc414_allocator(c: &mut Cpu) {
-        let (g, pc) = (c.g, c.pc);
-        c.bus.write32(GAME_GP + 0xdd8, 1);
-        const POOLS: [(u32, u32, u32); 7] = [
-            (0x2a70, 0x800, 8),
-            (0x2a60, 0x2000, 0x10),
-            (0x2a6c, 0x32000, 0x20),
-            (0x2a7c, 0x25800, 0x40),
-            (0x2a84, 0x25800, 0x80),
-            (0x2a78, 0x20000, 0x100),
-            (0x2a68, 0x20000, 0x200),
-        ];
-        let mut nodes = DATA + 0x24_000;
-        for (i, (slot, head, block)) in POOLS.into_iter().enumerate() {
-            let pool = DATA + 0x20_000 + 0x100 * i as u32;
-            for n in 0..16u32 {
-                let node = nodes + block * n;
-                c.bus.write32(node, if n == 15 { 0 } else { node + block });
-            }
-            c.bus.write32(pool + head, nodes);
-            c.bus.write32(GAME_GP + slot, pool);
-            nodes += block * 16;
-        }
-        c.g[A0][0] = 0x004f_f250;
-        c.g[A1][0] = (DATA + 0x4_0000) as u64;
-        c.g[A2][0] = 0x4_0000;
-        c.g[RA][0] = crate::difftest::RA as u64;
-        c.pc = 0x0031_ff60;
-        ee::s10::DLHeap_InitArena(c);
-        c.g = g;
-        c.pc = pc;
-    }
-
-    pub(crate) use crate::game::ai::control::handplantcontrol::tests::OC425_CTRL;
-    pub(crate) use crate::game::ai::control::handplantcontrol::tests::OC425_MAGIC;
-
     // ------------------------------------------------------------ fake callees
 
     // ------------------------------------------------- AI_SetTrackPathsBuffer
-
-    /// Scrambled machine with the fake hooks and this module's gate set.
-    pub(crate) fn oc425_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = machine(c, seed, salt, calls);
-        c.bus.write32(OC425_CTRL, OC425_MAGIC);
-        r
-    }
 
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::oc428_gate;
     pub(crate) use crate::game::scripter::ssxscriptengine::tests::OC428_AUX;
@@ -5429,35 +5330,6 @@ pub(crate) mod tests {
             &oc428_create_players_setup,
         );
     }
-
-    /// Gate word: the oc432 fakes act only on machines whose RAM holds
-    /// `OC432_MAGIC` here (the suite runs tests in parallel; the slots are
-    /// global).
-    pub(crate) const OC432_CTRL: u32 = 0x00a0_0000;
-
-    pub(crate) const OC432_MAGIC: u32 = 0x4f43_4333;
-
-    /// Stamps a gated fake for `$addr` that logs its call (`fakes::fake`) and
-    /// falls back to the previous body in the slot when the gate is off.
-    macro_rules! oc432_fake {
-        ($name:ident, $prev:ident, $gen:path, $addr:expr) => {
-            oc432_fake!($name, $prev, $gen, $addr, |_c: &mut Cpu| {});
-        };
-        ($name:ident, $prev:ident, $gen:path, $addr:expr, $post:expr) => {
-            pub(crate) static $prev: AtomicUsize = AtomicUsize::new(0);
-            pub(crate) fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC432_CTRL) != OC432_MAGIC {
-                    return fakes::fall_back(c, &$prev, $gen);
-                }
-                let ra = c.g[RA][0] as u32;
-                fakes::fake(c, $addr, ra);
-                if c.pc == ra {
-                    ($post)(c);
-                }
-            }
-        };
-    }
-    pub(crate) use oc432_fake;
 
     fn ai_create_players_typed(c: &mut Cpu) {
         let this = c.g[A0][0] as u32;

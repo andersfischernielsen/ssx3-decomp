@@ -12,13 +12,10 @@
 //! [`FpuF32`] (PS2 scalar comparison and arithmetic); the 0.5 constant is the literal
 //! `0x3f00_0000` the old body builds in `AT`/`f2`. All other values are raw 32-bit words.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in `ssx3-game`):
-//!
-//! - `cWorldCache_StreamerUpdate` (0x003a9258): its `0x70`-byte frame holds the 4-byte `ok`
-//!   flag at `frame+0` (the old body's `sp`): the body stores 1 there, passes `a2 = sp` to
-//!   legacy `cWorldCache_StreamerAreNodeHullsFree` (0x003a95c0), and reads the word back at
-//!   `0x003a946c` to decide whether to free the section table. Frontier: the callee-written
-//!   in/out `ok` word at `frame+0..frame+3` (the 0x70-byte frame base, passed in `a2`).
+//! `cWorldCache_StreamerUpdate` (0x003a9258) is native: the node-hull check's in/out `ok` flag is
+//! a Rust `bool` ([`world_cache_streamer_are_node_hulls_free_value`], an iterative walk of the same
+//! tree making the same `cWorldCache_IsHullFree` calls; the adapter of the register entry point
+//! keeps its by-address recursion).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, FPU
 //! register leftovers (`f0`, `f20`), stale argument registers a callee does not read, and
@@ -39,6 +36,15 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const ARE_NODE_HULLS_FREE: u32 = 0x003a_95c0;
+const CREATE_SECTION_TABLE: u32 = 0x003a_81a8;
+const REQUEST_HULL: u32 = 0x003a_8448;
+const SET_HULL_PINNED: u32 = 0x003a_84f8;
+const IS_HULL_RESIDENT: u32 = 0x003a_8618;
+const EXPIRE_HULL: u32 = 0x003a_84c8;
+const RELEASE_NODE_HULLS: u32 = 0x003a_9558;
+const FREE_SECTION_TABLE: u32 = 0x003a_8230;
+const RESET_LIGHTS: u32 = 0x003a_d1a8;
+const STRNCMP: u32 = 0x0041_6b18;
 const IS_HULL_FREE: u32 = 0x003a_8638;
 const STREAMER_UPDATE_VIEW: u32 = 0x003a_9d60;
 const FREE_HULL_PAGE: u32 = 0x003a_8528;
@@ -233,6 +239,228 @@ pub fn world_cache_streamer_are_node_hulls_free(
         )?;
     }
     Ok(())
+}
+
+/// [`world_cache_streamer_are_node_hulls_free`] with the `ok` flag as a value: `true` when every
+/// hull referenced by the node tree below `node` is free (`cWorldCache_IsHullFree` per referenced
+/// hull, preorder, the right child skipped once a busy hull is found). Iterative, with the
+/// siblings re-read after the preceding subtree, as the register-level recursion does.
+pub fn world_cache_streamer_are_node_hulls_free_value(
+    c: &mut Cpu,
+    world_full: u64,
+    node_full: u64,
+) -> R<bool> {
+    let world = world_full as u32;
+    let mut ok = true;
+    // (node, whether its left subtree is done).
+    let mut stack: Vec<(u32, bool)> = vec![(node_full as u32, false)];
+    while let Some((node, left_done)) = stack.pop() {
+        if !ok {
+            break;
+        }
+        if left_done {
+            let right = c.lw(node.wrapping_add(NODE_RIGHT));
+            if right != 0 {
+                stack.push((right as u32, false));
+            }
+            continue;
+        }
+        let hull_ref = c.lw(node.wrapping_add(NODE_HULL_REF));
+        if hull_ref != 0 {
+            let hull_id = c.lhu((hull_ref as u32).wrapping_add(HULL_REF_ID));
+            let cache = c.lw(world);
+            call_full(c, IS_HULL_FREE, [cache, hull_id, 0, 0, 0, 0, 0, 0])?;
+            if c.g[V0][0] == 0 {
+                ok = false;
+                break;
+            }
+        }
+        let left = c.lw(node.wrapping_add(NODE_LEFT));
+        stack.push((node, true));
+        if left != 0 {
+            stack.push((left as u32, false));
+        }
+    }
+    Ok(ok)
+}
+
+// --- cWorldCache_StreamerUpdate (0x003a9258). --------------------------------------------------
+
+const UPDATE_INFO: u32 = 0x4;
+const UPDATE_SECTIONS: u32 = 0x8;
+const UPDATE_ENTRIES: u32 = 0x14;
+const UPDATE_PENDING: u32 = 0x2e0;
+const UPDATE_LOADING: u32 = 0x2e4;
+const INFO_COUNT: u32 = 0x8;
+const SECTION_RECORD: u32 = 0x58;
+const SECTION_ID: u32 = 0x18;
+const SECTION_TREE: u32 = 0x1c;
+const ENTRY_PRIORITY: u32 = 0x4;
+const GP_RENDER: u32 = 0x2a90;
+const RENDER_IFACE: u32 = 0x10d8;
+const RENDER_SECTION_LOADED_SLOT: u32 = 0x330;
+const SKY_NAMES: [u32; 5] = [
+    0x004a_47e8,
+    0x004a_47f0,
+    0x004a_47f8,
+    0x004a_4800,
+    0x004a_4808,
+];
+const UPDATE_SECTIONS_HEAD: u32 = 0x003a_92a0;
+const UPDATE_VIEWS_HEAD: u32 = 0x003a_9520;
+
+const SECTION_UNUSED: u64 = 0;
+const SECTION_NEW: u64 = 1;
+const SECTION_REQUESTED: u64 = 2;
+const SECTION_UNLOADING: u64 = 3;
+const SECTION_WAITING_FREE: u64 = 4;
+const SECTION_RESIDENT: u64 = 5;
+const SECTION_BUSY: u64 = 6;
+
+/// `void cWorldCache_StreamerUpdate(cWorldView* self)` (0x3a9258, C++ `cWorldView::update`): with
+/// the streamer info present (`+4`), clear the resident/loading counters (`+0x2e0`/`+0x2e4`) and
+/// step every section state (`+0x14`, 8-byte entries: state, priority): 1 creates the section
+/// table (type 0 for a section named `ASKY`..`ESKY`, else 2), requests and pins the hull and
+/// moves to 2; 2 waits for the hull, then tells the renderer (slot `+0x330` of
+/// `gp+0x2a90 -> +0x10d8`) and moves to 5; 3 expires the hull and releases the node hulls and
+/// moves to 4; 4 waits for the node hulls to be free, then clears the state, frees the section
+/// table and resets the lights; 5 and 6 count. Then update both views. Answers the last callee's
+/// `v0` (0 when there is no info).
+pub fn world_cache_streamer_update(c: &mut Cpu, this_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let info = c.lw(this.wrapping_add(UPDATE_INFO));
+    if info == 0 {
+        return Ok(0);
+    }
+    c.sw(this.wrapping_add(UPDATE_PENDING), 0);
+    c.sw(this.wrapping_add(UPDATE_LOADING), 0);
+    let count = c.lw((info as u32).wrapping_add(INFO_COUNT));
+    if count != 0 {
+        let mut i: u32 = 0;
+        loop {
+            let entry = this.wrapping_add(UPDATE_ENTRIES).wrapping_add(i << 3);
+            let state = c.lw(entry);
+            let record = |c: &mut Cpu| -> u32 {
+                rd32(c, this.wrapping_add(UPDATE_SECTIONS))
+                    .wrapping_add(i.wrapping_mul(SECTION_RECORD))
+            };
+            if state < 7 {
+                match state {
+                    SECTION_NEW => {
+                        let mut sky = false;
+                        for name in SKY_NAMES {
+                            let section = record(c);
+                            let eq =
+                                call_full(c, STRNCMP, [sx(section), sx(name), 4, 0, 0, 0, 0, 0])?;
+                            if eq == 0 {
+                                sky = true;
+                                break;
+                            }
+                        }
+                        let cache = c.lw(this);
+                        call_full(
+                            c,
+                            CREATE_SECTION_TABLE,
+                            [cache, sx(i), if sky { 0 } else { 2 }, 0, 0, 0, 0, 0],
+                        )?;
+                        let section = record(c);
+                        let priority = rd32(
+                            c,
+                            this.wrapping_add(UPDATE_ENTRIES)
+                                .wrapping_add(i << 3)
+                                .wrapping_add(ENTRY_PRIORITY),
+                        );
+                        let cache = c.lw(this);
+                        let id = c.lw(section.wrapping_add(SECTION_ID));
+                        c.f[12] = priority;
+                        call_full(c, REQUEST_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
+                        let section = record(c);
+                        let cache = c.lw(this);
+                        let id = c.lw(section.wrapping_add(SECTION_ID));
+                        call_full(c, SET_HULL_PINNED, [cache, id, 1, 0, 0, 0, 0, 0])?;
+                        c.sw(entry, SECTION_REQUESTED);
+                    }
+                    SECTION_REQUESTED => {
+                        let cache = c.lw(this);
+                        let section = record(c);
+                        let id = c.lw(section.wrapping_add(SECTION_ID));
+                        let resident =
+                            call_full(c, IS_HULL_RESIDENT, [cache, id, 0, 0, 0, 0, 0, 0])?;
+                        if resident != 0 {
+                            c.sw(entry, SECTION_RESIDENT);
+                            let gp = c.g[GP][0] as u32;
+                            let render = c.lw(gp.wrapping_add(GP_RENDER)) as u32;
+                            let vt = c.lw(render.wrapping_add(RENDER_IFACE)) as u32;
+                            let (this_adj, target) =
+                                vtable_slot(c, vt, RENDER_SECTION_LOADED_SLOT, render);
+                            call_full(c, target, [this_adj, sx(i), 0, 0, 0, 0, 0, 0])?;
+                        }
+                    }
+                    SECTION_UNLOADING => {
+                        let section = record(c);
+                        let cache = c.lw(this);
+                        let id = c.lw(section.wrapping_add(SECTION_ID));
+                        call_full(c, EXPIRE_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
+                        let section = record(c);
+                        let tree = c.lw(section.wrapping_add(SECTION_TREE));
+                        call_full(c, RELEASE_NODE_HULLS, [this_full, tree, 0, 0, 0, 0, 0, 0])?;
+                        c.sw(entry, SECTION_WAITING_FREE);
+                    }
+                    SECTION_WAITING_FREE => {
+                        let cache = c.lw(this);
+                        let section = record(c);
+                        let id = c.lw(section.wrapping_add(SECTION_ID));
+                        let free = call_full(c, IS_HULL_FREE, [cache, id, 0, 0, 0, 0, 0, 0])?;
+                        if free != 0 {
+                            let section = record(c);
+                            let tree = c.lw(section.wrapping_add(SECTION_TREE));
+                            if world_cache_streamer_are_node_hulls_free_value(c, this_full, tree)? {
+                                c.sw(entry, SECTION_UNUSED);
+                                let cache = c.lw(this);
+                                call_full(c, FREE_SECTION_TABLE, [cache, sx(i), 0, 0, 0, 0, 0, 0])?;
+                                call_full(c, RESET_LIGHTS, [0; 8])?;
+                            }
+                        }
+                    }
+                    SECTION_RESIDENT => {
+                        let n = rd32(c, this.wrapping_add(UPDATE_PENDING));
+                        c.sw(this.wrapping_add(UPDATE_PENDING), sx(n.wrapping_add(1)));
+                    }
+                    SECTION_BUSY => {
+                        let n = rd32(c, this.wrapping_add(UPDATE_PENDING));
+                        let m = rd32(c, this.wrapping_add(UPDATE_LOADING));
+                        c.sw(this.wrapping_add(UPDATE_PENDING), sx(n.wrapping_add(1)));
+                        c.sw(this.wrapping_add(UPDATE_LOADING), sx(m.wrapping_add(1)));
+                    }
+                    _ => {}
+                }
+            }
+            i = i.wrapping_add(1);
+            let info = rd32(c, this.wrapping_add(UPDATE_INFO));
+            let count = c.lw(info.wrapping_add(INFO_COUNT));
+            if sx(i) >= count {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, UPDATE_SECTIONS_HEAD);
+            }
+        }
+    }
+    let mut view: u32 = 0;
+    loop {
+        let result = call_full(
+            c,
+            STREAMER_UPDATE_VIEW,
+            [this_full, view as u64, 0, 0, 0, 0, 0, 0],
+        )?;
+        view += 1;
+        if view >= 2 {
+            return Ok(result);
+        }
+        if event_due(c) {
+            deliver_event_here(c, UPDATE_VIEWS_HEAD);
+        }
+    }
 }
 
 // --- View clearance getters. -------------------------------------------------------------------
@@ -616,6 +844,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+fn a_world_cache_streamer_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_cache_streamer_update(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 fn a_world_cache_streamer_are_node_hulls_free(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = world_cache_streamer_are_node_hulls_free(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
@@ -687,6 +921,11 @@ fn a_cworld_cache_release_resource(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
+        0x003a_9258,
+        a_world_cache_streamer_update,
+        "cWorldCache_StreamerUpdate",
+    ),
+    (
         0x003a_95c0,
         a_world_cache_streamer_are_node_hulls_free,
         "cWorldCache_StreamerAreNodeHullsFree",
@@ -729,7 +968,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{elf_image, fill, put_words, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -752,6 +991,7 @@ mod tests {
     const CFG_FREE_MASK: u32 = 0x28;
     const CFG_CLOBBER_ADDR: u32 = 0x30;
     const CFG_CLOBBER_VALUE: u32 = 0x34;
+    const CFG_RESIDENT_MASK: u32 = 0x38;
 
     const VS_ANSWER: u32 = 0x003a_9800;
 
@@ -886,6 +1126,49 @@ mod tests {
             clobber(c);
         };
         fake_ea_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_strncmp s15 OVERRIDE_00416B18 f_00416b18__generated |c| {
+            let a = c.g[A0][0] as u32;
+            let b = c.g[A1][0] as u32;
+            let n = c.g[A2][0] as u32;
+            let mut diff = 0u64;
+            for i in 0..n {
+                let (x, y) = (c.bus.read8(a.wrapping_add(i)), c.bus.read8(b.wrapping_add(i)));
+                if x != y {
+                    diff = (x as u64).wrapping_sub(y as u64);
+                    break;
+                }
+                if x == 0 {
+                    break;
+                }
+            }
+            c.g[V0][0] = diff;
+        };
+        fake_create_section_table s13 OVERRIDE_003A81A8 f_003a81a8__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_request_hull s13 OVERRIDE_003A8448 f_003a8448__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_set_hull_pinned s13 OVERRIDE_003A84F8 f_003a84f8__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_is_hull_resident s13 OVERRIDE_003A8618 f_003a8618__generated |c| {
+            let id = (c.g[A1][0] as u32) & 0xff;
+            let mask = c.bus.read32(CFG + CFG_RESIDENT_MASK);
+            c.g[V0][0] = ((mask >> id) & 1) as u64;
+        };
+        fake_expire_hull s13 OVERRIDE_003A84C8 f_003a84c8__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_release_node_hulls s13 OVERRIDE_003A9558 f_003a9558__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_free_section_table s13 OVERRIDE_003A8230 f_003a8230__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_reset_lights s13 OVERRIDE_003AD1A8 f_003ad1a8__generated |c| {
             c.g[V0][0] = 0;
         };
         fake_vslot_answer s13 OVERRIDE_003A9800 f_003a9800__generated |c| {
@@ -1527,6 +1810,132 @@ mod tests {
                 c.g[A2][0] = kind_full;
                 c.g[A3][0] = handle_full;
             },
+        );
+    }
+
+    // --- 9. cWorldCache_StreamerUpdate (0x3a9258). ---------------------------------------------
+    // The old body runs for real (its `cWorldCache_StreamerAreNodeHullsFree` too, whose records the
+    // map drops: the typed side walks the tree itself and makes the same `IsHullFree` calls).
+    // Branches: no info (early exit), counts 0..4, every state 0..6 plus 7, 0x8000_0000 and -1
+    // (out of range), sky names (`ASKY`..`ESKY`, matching at each position) and other names, hull
+    // resident or not, hull free or not with node trees of null, hull-less and hull-bearing nodes
+    // (a busy hull ends the walk), the render slot call with its `this` delta. Not reached: event
+    // delivery (never due at 60 Hz) and callee unwinds.
+
+    const US_THIS: u32 = FIX + 0x4000;
+    const US_INFO: u32 = FIX + 0x4100;
+    const US_SECTIONS: u32 = FIX + 0x4200;
+    const US_CACHE: u32 = FIX + 0x5000;
+    const US_RENDER: u32 = FIX + 0x5100;
+    const US_VT: u32 = FIX + 0x7000;
+    const US_TREES: u32 = FIX + 0x8000;
+    const US_HULLS: u32 = FIX + 0xa000;
+
+    pair_u64!(
+        old_streamer_update,
+        new_streamer_update,
+        ssx3_ee::s13::f_003a9258__generated,
+        a_world_cache_streamer_update
+    );
+
+    fn update_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == ARE_NODE_HULLS_FREE {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    #[test]
+    fn world_cache_streamer_update_boundary() {
+        const ENTRY: u32 = 0x003a_9258;
+        fakes::boundary_mapped(
+            old_streamer_update,
+            new_streamer_update,
+            256,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                // The old body dispatches on the state through a `.rodata` jump table.
+                elf_image(c);
+                arm(c);
+                let count = (seed / 3) % 5;
+                put32(c, CFG + CFG_FREE_MASK, r.next_u32());
+                put32(c, CFG + CFG_RESIDENT_MASK, r.next_u32());
+                fill(c, &mut r, US_THIS, 0x300 / 4);
+                put32(c, US_THIS, US_CACHE);
+                put32(c, US_THIS + 4, if seed % 16 == 15 { 0 } else { US_INFO });
+                put32(c, US_THIS + 8, US_SECTIONS);
+                put32(c, US_INFO + 8, count);
+                put32(c, GAME_GP + 0x2a90, US_RENDER);
+                put32(c, US_RENDER + 0x10d8, US_VT);
+                set_slot(c, US_VT, 0x330, delta_for(seed / 7, &mut r), VS_ANSWER);
+                let states = [0u32, 1, 2, 3, 4, 5, 6, 7, 0x8000_0000, 0xffff_ffff];
+                let names: [&[u8; 5]; 8] = [
+                    b"ASKY\0", b"BSKY\0", b"CSKY\0", b"DSKY\0", b"ESKY\0", b"FSKY\0", b"mesa\0",
+                    b"ASKX\0",
+                ];
+                for i in 0..4u32 {
+                    let state = states[(r.next_u32() % 10) as usize];
+                    put32(c, US_THIS + 0x14 + 8 * i, state);
+                    put32(c, US_THIS + 0x18 + 8 * i, r.next_u32());
+                    let rec = US_SECTIONS + 0x58 * i;
+                    let name = names[(r.next_u32() % 8) as usize];
+                    for (k, b) in name.iter().enumerate() {
+                        c.bus.write8(rec + k as u32, *b);
+                    }
+                    put32(c, rec + 0x18, r.next_u32() & 0x1f);
+                    // A small tree: root, left child (maybe with a left child of its own), right.
+                    let root = US_TREES + 0x200 * i;
+                    put32(c, rec + 0x1c, root);
+                    for (n, node) in [root, root + 0x60, root + 0xc0, root + 0x120]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let hull = US_HULLS + 0x40 * (4 * i + n as u32);
+                        put16(c, hull + 2, r.next_u32() as u16 & 0x1f);
+                        put32(
+                            c,
+                            node + NODE_HULL_REF,
+                            if r.next_u32() % 3 == 0 { 0 } else { hull },
+                        );
+                        put32(c, node + NODE_LEFT, 0);
+                        put32(c, node + NODE_RIGHT, 0);
+                    }
+                    put32(
+                        c,
+                        root + NODE_LEFT,
+                        if r.next_u32() % 4 == 0 {
+                            0
+                        } else {
+                            root + 0x60
+                        },
+                    );
+                    put32(
+                        c,
+                        root + NODE_RIGHT,
+                        if r.next_u32() % 4 == 0 {
+                            0
+                        } else {
+                            root + 0xc0
+                        },
+                    );
+                    put32(
+                        c,
+                        root + 0x60 + NODE_LEFT,
+                        if r.next_u32() % 2 == 0 {
+                            0
+                        } else {
+                            root + 0x120
+                        },
+                    );
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | US_THIS as u64;
+                c.g[A1][0] = 0;
+                c.g[A2][0] = 0;
+                c.g[A3][0] = 0;
+            },
+            update_map,
+            &[],
         );
     }
 }

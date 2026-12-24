@@ -3,15 +3,18 @@
 //! helpers, the IPU command-result wait, start-code alignment, slice-header tail and picture
 //! header from `src/seg/seg_2fe810.cpp`.
 //!
-//! The `MpegDec` state, output pointers (`mbtype`, `motion_type`, `dct_type`, predictors,
-//! field-select flags, dual-prime vector) and the IPU registers stay in guest RAM/hardware at
-//! their real layouts; every field is reached through a named offset. Calls into code that is
+//! The `MpegDec` state and the IPU registers stay in guest RAM/hardware at their real layouts;
+//! every field is reached through a named offset. The macroblock's output words (`mbtype`,
+//! `motion_type`, `dct_type`, predictors, field-select flags, dual-prime vector) are an owned
+//! [`MbHeader`] in the value cores (`libmpeg_decode_macroblock_value`, `motion_vectors_value`,
+//! `motion_vector_value`, `decode_motion_vector_value`); the guest-pointer entries read the words
+//! (the pointers must not alias each other or `dec`), call the core and store them back. Calls into code that is
 //! still register-level go through whole-lane `call_full` calls by address (`a0`..`a3`,
 //! `t0`..`t3`), and the calls with stack arguments write those arguments into the typed
 //! frame's outgoing area at the old offsets. `libmpeg_MotionVectors` keeps its 11-argument ABI:
 //! the adapter reads the three stack arguments (`sp+0`, `sp+8`, `sp+0x10`, each an `lw`) before
-//! the body runs. `libmpeg_DecodeMacroblock` uses a 0xd0-byte scratch frame for its three
-//! outgoing `MotionVectors` stack arguments.
+//! the body runs. `libmpeg_DecodeMacroblock`'s guest entry keeps a 0xd0-byte frame open (as the
+//! old body's frame was left when a callee unwinds); the core uses none.
 //!
 //! `libmpeg_NextStartCode` is dispatcher-shaped in the generated body (the event unwind at
 //! `0x0040_7480` resumes the loop there). Its adapter keeps a private 0x30-byte frame below
@@ -29,6 +32,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::seg_2fe810_5::{read_words, write_words, MbVectors};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -42,8 +46,11 @@ const LIBMPEG_FLUSH_BITS: u32 = 0x0040_71f8;
 const LIBMPEG_SHOW_BITS: u32 = 0x0040_70f0;
 const LIBMPEG_IPU_VDEC: u32 = 0x0040_6f78;
 const LIBMPEG_ERROR: u32 = 0x0040_34a8;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIBMPEG_MOTION_VECTORS: u32 = 0x0040_6b00;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIBMPEG_MOTION_VECTOR: u32 = 0x0040_6ca0;
+#[cfg(all(test, feature = "ee-reference"))]
 const LIBMPEG_DECODE_MOTION_VECTOR: u32 = 0x0040_6a78;
 const LIBMPEG_DECODE_DM_VECTOR: u32 = 0x0040_5e10;
 const LIBMPEG_IPU_FROM_DMA_START: u32 = 0x0040_8af8;
@@ -85,7 +92,7 @@ const DEC_QUANTISER_SCALE: u32 = 0x1b4;
 const DEC_SLOT_INDEX: u32 = 0x810;
 const DEC_MPEG2: u32 = 0x848;
 const DEC_CALLBACK: u32 = 0x858;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const DEC_RECORD_STRIDE: u32 = 0x140;
 const DEC_CLEAR_OFFSET: u32 = 0x594;
 const DEC_SKIP_OFFSET: u32 = 0x6cc;
@@ -123,24 +130,26 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
-/// Clear the eight predictor words in the order the old body stores them.
-fn clear_pmv(c: &mut Cpu, pmv: u32) {
-    for off in [0x14u32, 0x10, 0x04, 0x00, 0x1c, 0x18, 0x0c, 0x08] {
-        c.sw(pmv.wrapping_add(off), 0);
-    }
-}
-
 // --- 1. libmpeg_DecodeMacroblock (0x4065d0). ---------------------------------------------------
 
+/// The macroblock's header words and vectors as Rust values: what `libmpeg_DecodeMacroblock`
+/// wrote through its `mbtype`, `motion_type`, `dct_type`, `pmv`, `field_select` and `dmvector`
+/// pointers (`libmpeg_DecodeSlice`'s frame). `motion_type` is also read before it is written
+/// (the previous macroblock's value stays when the type bits do not set it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MbHeader {
+    pub mb_type: u32,
+    pub motion_type: u32,
+    pub dct_type: u32,
+    pub vectors: MbVectors,
+}
+
 /// `int libmpeg_DecodeMacroblock(dec, mbtype, motion_type, dct_type, pmv, mvfs, dmvector)`
-/// (0x4065d0): sets the IPU controller picture-coding field, reads the macroblock type (0
-/// reports through `libmpeg_Error` and sets the fault flag), derives the motion type / motion
-/// vector count / format / dual-prime / scale flags, reads the DCT type and quantiser scale,
-/// parses the forward and backward motion vectors through the MPEG-1 or MPEG-2 reader, starts
-/// the IPU block decode for coded blocks (or marks the record skipped), and resets predictors
-/// on intra blocks and P frames without a forward vector. Returns 1, or 0 with the fault flag
-/// set on an error. `dct_type` and `mvfs` are read back from the stack spills as sign-extended
-/// 32-bit words; `pmv`, `dmvector` and `dec` forwards keep their whole register lanes.
+/// (0x4065d0) over the guest's pointers: reads the output words into an [`MbHeader`], runs the
+/// owned core and stores them back (also when a callee unwinds, so a partial result is what the
+/// old body had stored). The frame lent to the old `libmpeg_MotionVectors` calls (their three
+/// stack arguments) is kept open the way an unwinding callee leaves it. The output pointers must
+/// not alias each other or the decoder state.
 pub fn libmpeg_decode_macroblock(
     c: &mut Cpu,
     dec_full: u64,
@@ -151,46 +160,49 @@ pub fn libmpeg_decode_macroblock(
     field_select_full: u64,
     dm_full: u64,
 ) -> R<u64> {
-    let mbtype_ptr = mbtype_full as u32;
-    let motion_type_ptr = motion_type_full as u32;
-    let dct_type_ptr = dct_type_full as u32;
-    let field_select_ptr = field_select_full as u32;
-    with_frame(c, 0xd0, |c, frame| {
-        decode_macroblock_body(
-            c,
-            frame,
-            dec_full,
-            mbtype_ptr,
-            motion_type_ptr,
-            dct_type_ptr,
-            pmv_full,
-            field_select_ptr,
-            dm_full,
-        )
-    })
+    let (mbtype_ptr, motion_type_ptr, dct_type_ptr) = (
+        mbtype_full as u32,
+        motion_type_full as u32,
+        dct_type_full as u32,
+    );
+    let (pmv_ptr, field_ptr, dm_ptr) = (pmv_full as u32, field_select_full as u32, dm_full as u32);
+    let mut io = MbHeader {
+        mb_type: c.lw(mbtype_ptr) as u32,
+        motion_type: c.lw(motion_type_ptr) as u32,
+        dct_type: c.lw(dct_type_ptr) as u32,
+        vectors: MbVectors {
+            pmv: read_words(c, pmv_ptr),
+            field_select: read_words(c, field_ptr),
+            dm_vector: read_words(c, dm_ptr),
+        },
+    };
+    let r = with_frame(c, 0xd0, |c, _frame| {
+        libmpeg_decode_macroblock_value(c, dec_full, &mut io)
+    });
+    // The old body stored the macroblock type first and the vectors through its callees; every
+    // word it can touch goes back (unchanged words keep their value).
+    c.sw(mbtype_ptr, sx(io.mb_type));
+    c.sw(motion_type_ptr, sx(io.motion_type));
+    c.sw(dct_type_ptr, sx(io.dct_type));
+    write_words(c, pmv_ptr, &io.vectors.pmv);
+    write_words(c, field_ptr, &io.vectors.field_select);
+    write_words(c, dm_ptr, &io.vectors.dm_vector);
+    r
 }
 
-fn decode_macroblock_body(
-    c: &mut Cpu,
-    frame: u32,
-    dec_full: u64,
-    mbtype_ptr: u32,
-    motion_type_ptr: u32,
-    dct_type_ptr: u32,
-    pmv_full: u64,
-    field_select_ptr: u32,
-    dm_full: u64,
-) -> R<u64> {
+/// The owned core of `libmpeg_DecodeMacroblock`: parses the macroblock header from the IPU
+/// stream through `io` (see [`MbHeader`]), reads the motion vectors with
+/// [`motion_vectors_value`] / [`motion_vector_value`] and starts the block decode. Returns 1, or
+/// 0 with the fault flag set on an error.
+pub fn libmpeg_decode_macroblock_value(c: &mut Cpu, dec_full: u64, io: &mut MbHeader) -> R<u64> {
     let dec = dec_full as u32;
-    let pmv = pmv_full as u32;
-    let field_full = sx(field_select_ptr);
 
     let pic_type_word = c.lw(dec.wrapping_add(DEC_PICTURE_CODING_TYPE)) as u32;
     let ctrl = (c.lw(IPU_CTRL) as u32 & 0xf8ff_ffff) | (pic_type_word << 24);
     c.sw(IPU_CTRL, ctrl as u64);
 
     let mb_word = call_full(c, LIBMPEG_IPU_VDEC, [dec_full, 1, 0, 0, 0, 0, 0, 0])?;
-    c.sw(mbtype_ptr, mb_word);
+    io.mb_type = mb_word as u32;
     if mb_word == 0 {
         call_full(
             c,
@@ -204,18 +216,18 @@ fn decode_macroblock_body(
     if (mb_word & 0x0c) != 0 {
         let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
         if structure == 3 && c.lw(dec.wrapping_add(DEC_FRAME_PRED_FRAME_DCT)) != 0 {
-            c.sw(motion_type_ptr, 2);
+            io.motion_type = 2;
         } else {
             let v = call_full(c, LIBMPEG_GET_BITS, [dec_full, 2, 0, 0, 0, 0, 0, 0])?;
-            c.sw(motion_type_ptr, v);
+            io.motion_type = v as u32;
         }
     } else if (mb_word & 0x01) != 0 && c.lw(dec.wrapping_add(DEC_CONCEALMENT_MV)) != 0 {
         let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
-        c.sw(motion_type_ptr, if structure == 3 { 2 } else { 1 });
+        io.motion_type = if structure == 3 { 2 } else { 1 };
     }
 
     let picture_structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
-    let motion_type = c.lw(motion_type_ptr);
+    let motion_type = io.motion_type;
     let (mv_count, mv_format) = if picture_structure != 3 {
         (if motion_type == 2 { 2u64 } else { 1u64 }, 0u64)
     } else {
@@ -234,48 +246,55 @@ fn decode_macroblock_body(
     let mut dct_val = 0u64;
     if picture_structure == 3 {
         if c.lw(dec.wrapping_add(DEC_FRAME_PRED_FRAME_DCT)) == 0 {
-            let m = c.lw(mbtype_ptr) & 3;
+            let m = io.mb_type & 3;
             if m != 0 {
                 dct_val = call_full(c, LIBMPEG_GET_BITS, [dec_full, 1, 0, 0, 0, 0, 0, 0])?;
             }
         }
     }
-    c.sw(dct_type_ptr, dct_val);
+    io.dct_type = dct_val as u32;
 
-    let mut mb_bits = c.lw(mbtype_ptr);
-    if (mb_bits & 0x10) != 0 {
+    if (io.mb_type & 0x10) != 0 {
         let q = call_full(c, LIBMPEG_GET_BITS, [dec_full, 5, 0, 0, 0, 0, 0, 0])?;
         c.sw(dec.wrapping_add(DEC_QUANTISER_SCALE), q);
-        mb_bits = c.lw(mbtype_ptr);
     }
 
-    let need_fwd = (mb_bits & 0x08) != 0
-        || ((mb_bits & 0x01) != 0 && c.lw(dec.wrapping_add(DEC_CONCEALMENT_MV)) != 0);
+    let need_fwd = (io.mb_type & 0x08) != 0
+        || ((io.mb_type & 0x01) != 0 && c.lw(dec.wrapping_add(DEC_CONCEALMENT_MV)) != 0);
     let mut v1;
     if need_fwd {
         if c.lw(dec.wrapping_add(DEC_MPEG2)) != 0 {
             let lo = c.lw(dec.wrapping_add(DEC_FORWARD_RSIZE_V));
             let hi = c.lw(dec.wrapping_add(DEC_FORWARD_RSIZE_H));
-            let stack0 = sx((lo as u32).wrapping_sub(1));
-            let t3 = sx((hi as u32).wrapping_sub(1));
-            c.sw(frame.wrapping_add(8), dmv);
-            c.sw(frame, stack0);
-            c.sw(frame.wrapping_add(0x10), mvscale);
-            call_full(
+            let rsize_v = sx((lo as u32).wrapping_sub(1));
+            let rsize_h = sx((hi as u32).wrapping_sub(1));
+            motion_vectors_value(
                 c,
-                LIBMPEG_MOTION_VECTORS,
-                [
-                    dec_full, pmv_full, dm_full, field_full, 0, mv_count, mv_format, t3,
-                ],
+                dec_full,
+                &mut io.vectors,
+                0,
+                mv_count,
+                mv_format,
+                rsize_h,
+                rsize_v,
+                dmv,
+                mvscale,
             )?;
         } else {
             let a3_raw = c.lw(dec.wrapping_add(DEC_FORWARD_F_CODE));
             let t3 = c.lw(dec.wrapping_add(DEC_FORWARD_FULL_PEL));
             let a3 = sx((a3_raw as u32).wrapping_sub(1));
-            call_full(
+            motion_vector_value(
                 c,
-                LIBMPEG_MOTION_VECTOR,
-                [dec_full, pmv_full, dm_full, a3, a3, 0, 0, t3],
+                dec_full,
+                &mut io.vectors.pmv,
+                0,
+                &mut io.vectors.dm_vector,
+                a3,
+                a3,
+                0,
+                0,
+                t3,
             )?;
         }
         v1 = c.lw(dec.wrapping_add(DEC_FAULT));
@@ -286,31 +305,39 @@ fn decode_macroblock_body(
         return Ok(0);
     }
 
-    if (c.lw(mbtype_ptr) & 0x04) != 0 {
+    if (io.mb_type & 0x04) != 0 {
         if c.lw(dec.wrapping_add(DEC_MPEG2)) != 0 {
             let lo = c.lw(dec.wrapping_add(DEC_BACKWARD_RSIZE_V));
             let hi = c.lw(dec.wrapping_add(DEC_BACKWARD_RSIZE_H));
-            let stack0 = sx((lo as u32).wrapping_sub(1));
-            let t3 = sx((hi as u32).wrapping_sub(1));
-            c.sw(frame.wrapping_add(0x10), mvscale);
-            c.sw(frame, stack0);
-            c.sw(frame.wrapping_add(8), 0);
-            call_full(
+            let rsize_v = sx((lo as u32).wrapping_sub(1));
+            let rsize_h = sx((hi as u32).wrapping_sub(1));
+            motion_vectors_value(
                 c,
-                LIBMPEG_MOTION_VECTORS,
-                [
-                    dec_full, pmv_full, dm_full, field_full, 1, mv_count, mv_format, t3,
-                ],
+                dec_full,
+                &mut io.vectors,
+                1,
+                mv_count,
+                mv_format,
+                rsize_h,
+                rsize_v,
+                0,
+                mvscale,
             )?;
         } else {
             let a3_raw = c.lw(dec.wrapping_add(DEC_BACKWARD_F_CODE));
             let t3 = c.lw(dec.wrapping_add(DEC_BACKWARD_FULL_PEL));
             let a3 = sx((a3_raw as u32).wrapping_sub(1));
-            let a1 = sx(pmv.wrapping_add(8));
-            call_full(
+            motion_vector_value(
                 c,
-                LIBMPEG_MOTION_VECTOR,
-                [dec_full, a1, dm_full, a3, a3, 0, 0, t3],
+                dec_full,
+                &mut io.vectors.pmv,
+                2,
+                &mut io.vectors.dm_vector,
+                a3,
+                a3,
+                0,
+                0,
+                t3,
             )?;
         }
         v1 = c.lw(dec.wrapping_add(DEC_FAULT));
@@ -319,14 +346,12 @@ fn decode_macroblock_body(
         return Ok(0);
     }
 
-    let mut mb_after = c.lw(mbtype_ptr);
-    if (mb_after & 0x01) != 0 && c.lw(dec.wrapping_add(DEC_CONCEALMENT_MV)) != 0 {
+    if (io.mb_type & 0x01) != 0 && c.lw(dec.wrapping_add(DEC_CONCEALMENT_MV)) != 0 {
         call_full(c, LIBMPEG_FLUSH_BITS, [dec_full, 1, 0, 0, 0, 0, 0, 0])?;
-        mb_after = c.lw(mbtype_ptr);
     }
 
     let v0_err;
-    if (mb_after & 3) != 0 {
+    if (io.mb_type & 3) != 0 {
         let idx_word = c.lw(dec.wrapping_add(DEC_SLOT_INDEX));
         let prod = (idx_word as u32 as i32).wrapping_mul(0x140) as u32;
         let base = prod.wrapping_add(dec);
@@ -337,15 +362,13 @@ fn decode_macroblock_body(
             [ptr, 0x300, 0, 0, 0, 0, 0, 0],
         )?;
         call_full(c, LIBMPEG_IPU_WAIT_BUSY, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let mb_cmd = c.lw(mbtype_ptr);
         let quant = c.lw(dec.wrapping_add(DEC_QUANTISER_SCALE));
         let dct_field = c.lw(dec.wrapping_add(DEC_DCT_FIELD));
-        let dct_type_word = c.lw(dct_type_ptr);
-        let a1 = sx(((mb_cmd as u32) & 1) << 27)
+        let a1 = sx((io.mb_type & 1) << 27)
             | sx((quant as u32) << 16)
             | sx((dct_field as u32) << 26)
             | 0x2000_0000u64
-            | sx((dct_type_word as u32) << 25);
+            | sx(io.dct_type << 25);
         call_full(c, LIBMPEG_IPU_COMMAND, [dec_full, a1, 0, 0, 0, 0, 0, 0])?;
         v0_err = c.lw(dec.wrapping_add(DEC_FAULT));
     } else {
@@ -360,24 +383,23 @@ fn decode_macroblock_body(
         return Ok(0);
     }
 
-    let mb0 = c.lw(mbtype_ptr) & 0x01;
+    let mb0 = io.mb_type & 0x01;
     let a0;
     if mb0 != 0 {
         if c.lw(dec.wrapping_add(DEC_CONCEALMENT_MV)) != 0 {
             a0 = c.lw(dec.wrapping_add(DEC_PICTURE_CODING_TYPE));
         } else {
-            clear_pmv(c, pmv);
+            io.vectors.pmv = [0; 8];
             a0 = c.lw(dec.wrapping_add(DEC_PICTURE_CODING_TYPE));
         }
     } else {
         c.sw(dec.wrapping_add(DEC_DCT_FIELD), 1);
-        let mb0b = c.lw(mbtype_ptr) & 0x01;
-        if mb0b == 0 {
+        if (io.mb_type & 0x01) == 0 {
             a0 = c.lw(dec.wrapping_add(DEC_PICTURE_CODING_TYPE));
         } else if c.lw(dec.wrapping_add(DEC_CONCEALMENT_MV)) != 0 {
             a0 = c.lw(dec.wrapping_add(DEC_PICTURE_CODING_TYPE));
         } else {
-            clear_pmv(c, pmv);
+            io.vectors.pmv = [0; 8];
             a0 = c.lw(dec.wrapping_add(DEC_PICTURE_CODING_TYPE));
         }
     }
@@ -385,21 +407,21 @@ fn decode_macroblock_body(
     if a0 != 2 {
         return Ok(1);
     }
-    if (c.lw(mbtype_ptr) & 9) != 0 {
+    if (io.mb_type & 9) != 0 {
         return Ok(1);
     }
 
-    c.sw(pmv, 0);
-    c.sw(pmv.wrapping_add(0x14), 0);
-    c.sw(pmv.wrapping_add(0x10), 0);
-    c.sw(pmv.wrapping_add(0x04), 0);
+    io.vectors.pmv[0] = 0;
+    io.vectors.pmv[5] = 0;
+    io.vectors.pmv[4] = 0;
+    io.vectors.pmv[1] = 0;
     let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
     if structure != 3 {
-        c.sw(motion_type_ptr, 1);
+        io.motion_type = 1;
         let structure2 = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
-        c.sw(field_select_ptr, if structure2 == 2 { 1u64 } else { 0u64 });
+        io.vectors.field_select[0] = if structure2 == 2 { 1 } else { 0 };
     } else {
-        c.sw(motion_type_ptr, a0);
+        io.motion_type = a0 as u32;
     }
     Ok(1)
 }
@@ -438,9 +460,31 @@ pub fn libmpeg_decode_motion_vector(
     full_pel_full: u64,
 ) -> u64 {
     let pred_lo = pred as u32;
+    let pred_word = c.lw(pred_lo) as u32;
+    let out = decode_motion_vector_value(
+        pred_word,
+        r_size_full,
+        motion_code_full,
+        residual_full,
+        full_pel_full,
+    );
+    c.sw(pred_lo, out);
+    out
+}
+
+/// The owned core of [`libmpeg_decode_motion_vector`]: the predictor word after applying the
+/// motion code and residual, sign-extended as the old body left it in `v0` (its low word is
+/// what it stored).
+pub fn decode_motion_vector_value(
+    pred_word: u32,
+    r_size_full: u64,
+    motion_code_full: u64,
+    residual_full: u64,
+    full_pel_full: u64,
+) -> u64 {
+    let pred_word = sx(pred_word);
     let r = (r_size_full as u32) & 31;
     let lim = sx(0x10u32 << r);
-    let pred_word = c.lw(pred_lo);
     let half = sx(((pred_word as u32) as i32 >> 1) as u32);
     let mut acc = if full_pel_full != 0 {
         (half as u32) as i32
@@ -478,13 +522,11 @@ pub fn libmpeg_decode_motion_vector(
         }
     }
 
-    let out = if full_pel_full == 0 {
+    if full_pel_full == 0 {
         sx(acc as u32)
     } else {
         sx((acc as u32).wrapping_shl(1))
-    };
-    c.sw(pred_lo, out);
-    out
+    }
 }
 
 fn a_libmpeg_decode_motion_vector(c: &mut Cpu) {
@@ -524,83 +566,101 @@ pub fn libmpeg_motion_vectors(
     dual_prime_full: u64,
     mv_scale_full: u64,
 ) -> R<()> {
-    let x_lo = x_full as u32;
-    let field_lo = field_full as u32;
+    // The decoder only passes 0 (forward) and 1 (backward); the owned arrays hold two pairs.
+    assert!(
+        idx <= 1,
+        "libmpeg_MotionVectors: predictor index {idx} out of range"
+    );
+    let (x_lo, out_lo, field_lo) = (x_full as u32, out_full as u32, field_full as u32);
+    let mut v = MbVectors {
+        pmv: read_words(c, x_lo),
+        field_select: read_words(c, field_lo),
+        dm_vector: read_words(c, out_lo),
+    };
+    let r = motion_vectors_value(
+        c,
+        mpeg_full,
+        &mut v,
+        idx as usize,
+        mv_count_full,
+        k_full,
+        rsize_h_full,
+        rsize_v_full,
+        dual_prime_full,
+        mv_scale_full,
+    );
+    write_words(c, x_lo, &v.pmv);
+    write_words(c, field_lo, &v.field_select);
+    write_words(c, out_lo, &v.dm_vector);
+    r
+}
 
+/// The owned core of [`libmpeg_MotionVectors`](libmpeg_motion_vectors): `idx` (0 forward, 1
+/// backward) selects the predictor pair `pmv[2 * idx..]` and field-select words `idx` and
+/// `idx + 2`; the second vector of a pair sits four words further on.
+pub fn motion_vectors_value(
+    c: &mut Cpu,
+    mpeg_full: u64,
+    v: &mut MbVectors,
+    idx: usize,
+    mv_count_full: u64,
+    k_full: u64,
+    rsize_h_full: u64,
+    rsize_v_full: u64,
+    dual_prime_full: u64,
+    mv_scale_full: u64,
+) -> R<()> {
+    let xi = 2 * idx;
     if mv_count_full != 1 {
         let bit1 = call_full(c, LIBMPEG_GET_BITS, [mpeg_full, 1, 0, 0, 0, 0, 0, 0])?;
-        let s1_off = idx.wrapping_shl(3);
-        let v1_off = idx.wrapping_shl(2);
-        let field_addr = v1_off.wrapping_add(field_lo);
-        let x_addr = x_lo.wrapping_add(s1_off);
-        c.sw(field_addr, bit1);
-        call_full(
+        v.field_select[idx] = bit1 as u32;
+        motion_vector_value(
             c,
-            LIBMPEG_MOTION_VECTOR,
-            [
-                mpeg_full,
-                sx(x_addr),
-                out_full,
-                rsize_h_full,
-                rsize_v_full,
-                dual_prime_full,
-                mv_scale_full,
-                0,
-            ],
+            mpeg_full,
+            &mut v.pmv,
+            xi,
+            &mut v.dm_vector,
+            rsize_h_full,
+            rsize_v_full,
+            dual_prime_full,
+            mv_scale_full,
+            0,
         )?;
         let bit2 = call_full(c, LIBMPEG_GET_BITS, [mpeg_full, 1, 0, 0, 0, 0, 0, 0])?;
-        let s1_off2 = s1_off.wrapping_add(0x10);
-        c.sw(field_addr.wrapping_add(8), bit2);
-        let x_addr2 = x_lo.wrapping_add(s1_off2);
-        call_full(
+        v.field_select[idx + 2] = bit2 as u32;
+        motion_vector_value(
             c,
-            LIBMPEG_MOTION_VECTOR,
-            [
-                mpeg_full,
-                sx(x_addr2),
-                out_full,
-                rsize_h_full,
-                rsize_v_full,
-                dual_prime_full,
-                mv_scale_full,
-                0,
-            ],
+            mpeg_full,
+            &mut v.pmv,
+            xi + 4,
+            &mut v.dm_vector,
+            rsize_h_full,
+            rsize_v_full,
+            dual_prime_full,
+            mv_scale_full,
+            0,
         )?;
     } else {
-        let offset;
-        if k_full != 0 || dual_prime_full != 0 {
-            offset = idx.wrapping_shl(3);
-        } else {
+        if k_full == 0 && dual_prime_full == 0 {
             let bit = call_full(c, LIBMPEG_GET_BITS, [mpeg_full, 1, 0, 0, 0, 0, 0, 0])?;
-            let v1_off = idx.wrapping_shl(2);
-            let field_addr = v1_off.wrapping_add(field_lo);
-            c.sw(field_addr.wrapping_add(8), bit);
-            c.sw(field_addr, bit);
-            offset = idx.wrapping_shl(3);
+            v.field_select[idx + 2] = bit as u32;
+            v.field_select[idx] = bit as u32;
         }
-        let x_addr = x_lo.wrapping_add(offset);
-        let x_arg = sx(x_addr);
-        call_full(
+        motion_vector_value(
             c,
-            LIBMPEG_MOTION_VECTOR,
-            [
-                mpeg_full,
-                x_arg,
-                out_full,
-                rsize_h_full,
-                rsize_v_full,
-                dual_prime_full,
-                mv_scale_full,
-                0,
-            ],
+            mpeg_full,
+            &mut v.pmv,
+            xi,
+            &mut v.dm_vector,
+            rsize_h_full,
+            rsize_v_full,
+            dual_prime_full,
+            mv_scale_full,
+            0,
         )?;
-        let vector = x_arg as u32;
-        let w0 = c.lw(vector);
-        let w1 = c.lw(vector.wrapping_add(4));
-        c.g[V0][0] = w0;
-        c.g[V1][0] = w1;
-        c.sw(vector.wrapping_add(0x10), w0);
-        c.sw(vector.wrapping_add(0x14), w1);
+        // The decoded vector is copied to the second slot of the pair.
+        v.pmv[xi + 4] = v.pmv[xi];
+        v.pmv[xi + 5] = v.pmv[xi + 1];
     }
     Ok(())
 }
@@ -649,9 +709,12 @@ pub fn libmpeg_motion_vector(
     mv_scale_full: u64,
     z_full: u64,
 ) -> R<()> {
-    let x_lo = x_full as u32;
-    let out_lo = out_full as u32;
-
+    // Sequential over guest memory like the old body: `x[0]` and `x[1]` are read where
+    // `DecodeMotionVector` reads them (after the `IpuVdec`/`GetBits`/`DecodeDmVector` calls
+    // before), so a callee that changes them is seen. (`motion_vector_value` is the same flow on
+    // an owned array for callers whose vector cannot change under a callee.)
+    let (x_lo, out_lo) = (x_full as u32, out_full as u32);
+    let x1 = x_lo.wrapping_add(4);
     let code1 = call_full(c, LIBMPEG_IPU_VDEC, [mpeg_full, 2, 0, 0, 0, 0, 0, 0])?;
     let res1 = if rsize_h_full != 0 && code1 != 0 {
         call_full(
@@ -662,11 +725,9 @@ pub fn libmpeg_motion_vector(
     } else {
         0u64
     };
-    call_full(
-        c,
-        LIBMPEG_DECODE_MOTION_VECTOR,
-        [x_full, rsize_h_full, code1, res1, z_full, 0, 0, 0],
-    )?;
+    let x0 = c.lw(x_lo) as u32;
+    let v = decode_motion_vector_value(x0, rsize_h_full, code1, res1, z_full);
+    c.sw(x_lo, v);
     if dual_prime_full != 0 {
         let dmv = call_full(
             c,
@@ -687,20 +748,15 @@ pub fn libmpeg_motion_vector(
         0u64
     };
     if mv_scale_full != 0 {
-        let w = c.lw(x_lo.wrapping_add(4)) as u32;
-        let half = sx(((w as i32) >> 1) as u32);
-        c.sw(x_lo.wrapping_add(4), half);
+        let h = ((c.lw(x1) as u32) as i32) >> 1;
+        c.sw(x1, sx(h as u32));
     }
-    let x1 = sx(x_lo.wrapping_add(4));
-    call_full(
-        c,
-        LIBMPEG_DECODE_MOTION_VECTOR,
-        [x1, rsize_v_full, code2, res2, z_full, 0, 0, 0],
-    )?;
+    let y = c.lw(x1) as u32;
+    let v = decode_motion_vector_value(y, rsize_v_full, code2, res2, z_full);
+    c.sw(x1, v);
     if mv_scale_full != 0 {
-        let w = c.lw(x_lo.wrapping_add(4)) as u32;
-        let doubled = sx(w.wrapping_shl(1));
-        c.sw(x_lo.wrapping_add(4), doubled);
+        let d = (c.lw(x1) as u32).wrapping_shl(1);
+        c.sw(x1, sx(d));
     }
     if dual_prime_full != 0 {
         let dmv = call_full(
@@ -709,6 +765,68 @@ pub fn libmpeg_motion_vector(
             [mpeg_full, 0, 0, 0, 0, 0, 0, 0],
         )?;
         c.sw(out_lo.wrapping_add(4), dmv);
+    }
+    Ok(())
+}
+
+/// The owned core of `libmpeg_MotionVector`: the vector is `pmv[xi]` / `pmv[xi + 1]` (the
+/// guest's `x[0..2]`), the dual-prime differential vector goes to `dm[0]` / `dm[1]`.
+pub fn motion_vector_value(
+    c: &mut Cpu,
+    mpeg_full: u64,
+    pmv: &mut [u32; 8],
+    xi: usize,
+    dm: &mut [u32; 4],
+    rsize_h_full: u64,
+    rsize_v_full: u64,
+    dual_prime_full: u64,
+    mv_scale_full: u64,
+    z_full: u64,
+) -> R<()> {
+    let code1 = call_full(c, LIBMPEG_IPU_VDEC, [mpeg_full, 2, 0, 0, 0, 0, 0, 0])?;
+    let res1 = if rsize_h_full != 0 && code1 != 0 {
+        call_full(
+            c,
+            LIBMPEG_GET_BITS,
+            [mpeg_full, rsize_h_full, 0, 0, 0, 0, 0, 0],
+        )?
+    } else {
+        0u64
+    };
+    pmv[xi] = decode_motion_vector_value(pmv[xi], rsize_h_full, code1, res1, z_full) as u32;
+    if dual_prime_full != 0 {
+        let dmv = call_full(
+            c,
+            LIBMPEG_DECODE_DM_VECTOR,
+            [mpeg_full, 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        dm[0] = dmv as u32;
+    }
+
+    let code2 = call_full(c, LIBMPEG_IPU_VDEC, [mpeg_full, 2, 0, 0, 0, 0, 0, 0])?;
+    let res2 = if rsize_v_full != 0 && code2 != 0 {
+        call_full(
+            c,
+            LIBMPEG_GET_BITS,
+            [mpeg_full, rsize_v_full, 0, 0, 0, 0, 0, 0],
+        )?
+    } else {
+        0u64
+    };
+    if mv_scale_full != 0 {
+        pmv[xi + 1] = ((pmv[xi + 1] as i32) >> 1) as u32;
+    }
+    pmv[xi + 1] = decode_motion_vector_value(pmv[xi + 1], rsize_v_full, code2, res2, z_full) as u32;
+    if mv_scale_full != 0 {
+        pmv[xi + 1] = pmv[xi + 1].wrapping_shl(1);
+    }
+    if dual_prime_full != 0 {
+        let dmv = call_full(
+            c,
+            LIBMPEG_DECODE_DM_VECTOR,
+            [mpeg_full, 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        dm[1] = dmv as u32;
     }
     Ok(())
 }
@@ -1006,9 +1124,6 @@ mod tests {
     const K_ERROR: u32 = 1;
     const K_GET_BITS: u32 = 2;
     const K_FLUSH_BITS: u32 = 3;
-    const K_MOTION_VECTORS: u32 = 4;
-    const K_MOTION_VECTOR: u32 = 5;
-    const K_DECODE_MOTION_VECTOR: u32 = 6;
     const K_DECODE_DM_VECTOR: u32 = 7;
     const K_CALLBACK: u32 = 8;
     const K_SHOW_BITS: u32 = 9;
@@ -1157,66 +1272,6 @@ mod tests {
     );
 
     gated_fake!(
-        fake_motion_vectors,
-        LIBMPEG_MOTION_VECTORS,
-        K_MOTION_VECTORS,
-        f_00406b00__generated,
-        |c, n| {
-            let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
-            let a0 = c.g[A0][0];
-            let a1 = c.g[A1][0];
-            let a2 = c.g[A2][0];
-            let a3 = c.g[A3][0];
-            let t0 = c.g[T0][0];
-            let t1 = c.g[T1][0];
-            let t2 = c.g[T2][0];
-            let t3 = c.g[T3][0];
-            let s0 = c.lw(sp);
-            let s1 = c.lw(sp.wrapping_add(8));
-            let s2 = c.lw(sp.wrapping_add(0x10));
-            journal(
-                c,
-                K_MOTION_VECTORS,
-                n,
-                &[a0, a1, a2, a3, t0, t1, t2, t3, s0, s1, s2],
-            );
-        }
-    );
-
-    gated_fake!(
-        fake_motion_vector,
-        LIBMPEG_MOTION_VECTOR,
-        K_MOTION_VECTOR,
-        f_00406ca0__generated,
-        |c, n| {
-            let a0 = c.g[A0][0];
-            let a1 = c.g[A1][0];
-            let a2 = c.g[A2][0];
-            let a3 = c.g[A3][0];
-            let t0 = c.g[T0][0];
-            let t1 = c.g[T1][0];
-            let t2 = c.g[T2][0];
-            let t3 = c.g[T3][0];
-            journal(c, K_MOTION_VECTOR, n, &[a0, a1, a2, a3, t0, t1, t2, t3]);
-        }
-    );
-
-    gated_fake!(
-        fake_decode_motion_vector,
-        LIBMPEG_DECODE_MOTION_VECTOR,
-        K_DECODE_MOTION_VECTOR,
-        f_00406a78__generated,
-        |c, n| {
-            let a0 = c.g[A0][0];
-            let a1 = c.g[A1][0];
-            let a2 = c.g[A2][0];
-            let a3 = c.g[A3][0];
-            let t0 = c.g[T0][0];
-            journal(c, K_DECODE_MOTION_VECTOR, n, &[a0, a1, a2, a3, t0]);
-        }
-    );
-
-    gated_fake!(
         fake_decode_dm_vector,
         LIBMPEG_DECODE_DM_VECTOR,
         K_DECODE_DM_VECTOR,
@@ -1341,21 +1396,6 @@ mod tests {
             prev_cell(fake_flush_bits),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406B00),
-            fake_motion_vectors,
-            prev_cell(fake_motion_vectors),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406CA0),
-            fake_motion_vector,
-            prev_cell(fake_motion_vector),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406A78),
-            fake_decode_motion_vector,
-            prev_cell(fake_decode_motion_vector),
-        );
-        hook(
             std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405E10),
             fake_decode_dm_vector,
             prev_cell(fake_decode_dm_vector),
@@ -1448,6 +1488,19 @@ mod tests {
         };
     }
 
+    /// The typed side runs the motion-vector readers in Rust (`motion_vectors_value`,
+    /// `motion_vector_value`, `decode_motion_vector_value`): the old side's real entries for them
+    /// (not hooked any more) are not compared, only the `IpuVdec`/`GetBits`/`DecodeDmVector`
+    /// calls they make.
+    fn drop_vector_readers(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            LIBMPEG_MOTION_VECTORS | LIBMPEG_MOTION_VECTOR | LIBMPEG_DECODE_MOTION_VECTOR => {
+                fakes::Map::Drop(0)
+            }
+            _ => fakes::Map::Keep,
+        }
+    }
+
     // --- 1. libmpeg_DecodeMacroblock ---------------------------------------------------------
     // Branches: macroblock type zero (Error + fault, return 0), nonzero with bits covering
     // mbtype & 0xc (GetBits motion type / forced 2), mb & 1 with concealment, all three picture
@@ -1456,13 +1509,14 @@ mod tests {
     // type read (frame_pred_frame_dct and mb & 3 gates), quantiser-scale read, coded block
     // (IpuFromDmaStart / IpuWaitBusy / IpuCommand with full 64-bit sign-extended command lane)
     // and skipped block paths, fault check after the block stage, intra predictor resets, and
-    // the picture-coding-type-2 / mb & 9 predictor resets with structure 2 and 3. Seed classes
-    // alias output pointers to dec fields (motion_type->picture_structure,
-    // mbtype->dec+0x1b0, dct_type->picture_coding_type, field_select->picture_structure,
-    // pmv->dec+0x140) and mutate picture_coding_type / mbtype / fault after calls. Not reached:
-    // the `dec[0x180]`-zero branch after the dec+0x1b0 store when mbtype does not alias it (the
-    // alias class reaches the nonzero re-read), and the fault-flag nonzero branch at the
-    // non-coded block stage (no call happens between the previous check and that store).
+    // the picture-coding-type-2 / mb & 9 predictor resets with structure 2 and 3. The vector
+    // readers (`MotionVectors`, `MotionVector`, `DecodeMotionVector`) run real code on the old
+    // side (their entries are mapped away, the `IpuVdec`/`GetBits` calls inside are compared),
+    // with scripted motion codes; faults come from `IpuVdec`/`GetBits`/`IpuCommand`/
+    // `IpuFromDmaStart`/`IpuWaitBusy` mutations and `picture_coding_type` is mutated after
+    // calls. The output pointers are separate (the typed core owns the words, so the old alias
+    // classes are not tested). Not reached: the fault-flag nonzero branch at the non-coded block
+    // stage (no call happens between the previous check and that store).
 
     pair_u64_pc!(
         old_decode_macroblock,
@@ -1473,7 +1527,7 @@ mod tests {
 
     #[test]
     fn decode_macroblock_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_decode_macroblock,
             new_decode_macroblock,
             256,
@@ -1520,27 +1574,15 @@ mod tests {
                     put32(c, d + DEC_SKIP_OFFSET + k * DEC_RECORD_STRIDE, 0);
                 }
                 let out = AREA;
-                let mut mbtype_ptr = out;
-                let mut motion_type_ptr = out + 0x10;
-                let mut dct_type_ptr = out + 0x20;
-                let mut pmv_lo = out + 0x40;
-                let mut field_ptr = out + 0x100;
+                let mbtype_ptr = out;
+                let motion_type_ptr = out + 0x10;
+                let dct_type_ptr = out + 0x20;
+                let pmv_lo = out + 0x40;
+                let field_ptr = out + 0x100;
                 let dm_ptr = out + 0x140;
-                if seed % 23 == 0 {
-                    motion_type_ptr = d + DEC_PICTURE_STRUCTURE;
-                }
-                if seed % 29 == 1 {
-                    mbtype_ptr = d + DEC_DCT_FIELD;
-                }
-                if seed % 31 == 2 {
-                    dct_type_ptr = d + DEC_PICTURE_CODING_TYPE;
-                }
-                if seed % 37 == 3 {
-                    field_ptr = d + DEC_PICTURE_STRUCTURE;
-                }
-                if seed % 41 == 4 {
-                    pmv_lo = d + 0x140;
-                }
+                // The typed core keeps the output words as Rust values, so the output pointers
+                // must not alias each other or the decoder state (they never do in the game);
+                // the former alias classes are gone.
                 fill(c, &mut r, out, 0x200 / 4);
                 let mb_val = match seed % 16 {
                     0 => 0u64,
@@ -1561,6 +1603,17 @@ mod tests {
                     _ => full64(&mut r),
                 };
                 set_answer(c, K_IPU_VDEC, 0, mb_val);
+                for i in 1..16u32 {
+                    let code = match (seed + i) % 6 {
+                        0 => 0u64,
+                        1 => 1,
+                        2 => 0xffff_ffff_ffff_fffe,
+                        3 => 7,
+                        4 => 0xffff_ffff_ffff_fff0,
+                        _ => full64(&mut r),
+                    };
+                    set_answer(c, K_IPU_VDEC, i, code);
+                }
                 for i in 0..16u32 {
                     let v = match (seed + i) % 10 {
                         0 => 0,
@@ -1574,11 +1627,14 @@ mod tests {
                     };
                     set_answer(c, K_GET_BITS, i, v);
                 }
+                // The motion-vector readers run for real now: the fault is raised from the
+                // `IpuVdec` calls they make (call 1 is the first motion code, 3 the first
+                // backward one).
                 if seed % 7 == 0 {
-                    set_mut(c, 0, K_MOTION_VECTORS, 0, d + DEC_FAULT, 1);
+                    set_mut(c, 0, K_IPU_VDEC, 1, d + DEC_FAULT, 1);
                 }
                 if seed % 11 == 1 {
-                    set_mut(c, 1, K_MOTION_VECTOR, 0, d + DEC_FAULT, 1);
+                    set_mut(c, 1, K_IPU_VDEC, 3, d + DEC_FAULT, 1);
                 }
                 if seed % 13 == 2 {
                     set_mut(c, 2, K_IPU_COMMAND, 0, d + DEC_FAULT, 1);
@@ -1587,7 +1643,7 @@ mod tests {
                     set_mut(c, 3, K_GET_BITS, 0, d + DEC_PICTURE_CODING_TYPE, 2);
                 }
                 if seed % 19 == 4 {
-                    set_mut(c, 4, K_GET_BITS, 1, mbtype_ptr, 0x10);
+                    set_mut(c, 4, K_GET_BITS, 1, d + DEC_FAULT, 1);
                 }
                 if seed % 23 == 5 {
                     set_mut(c, 5, K_IPU_VDEC, 0, d + DEC_FAULT, 1);
@@ -1607,6 +1663,8 @@ mod tests {
                 c.g[T2][0] = high_bits(&mut r, seed / 13) | dm_ptr as u64;
                 c.g[T3][0] = full64(&mut r);
             },
+            drop_vector_readers,
+            &[],
         );
     }
 
@@ -1688,83 +1746,92 @@ mod tests {
 
     #[test]
     fn motion_vectors_boundary() {
-        fakes::boundary(old_motion_vectors, new_motion_vectors, 96, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0040_6b00);
-            let x = AREA + 0x100;
-            let out = AREA + 0x200;
-            let field = AREA + 0x300;
-            fill(c, &mut r, AREA, 0x500 / 4);
-            let mpeg_full = high_bits(&mut r, seed) | DEC as u64;
-            let x_full = high_bits(&mut r, seed / 2) | x as u64;
-            let out_full = high_bits(&mut r, seed / 3) | out as u64;
-            let field_full = high_bits(&mut r, seed / 4) | field as u64;
-            let idx_full = high_bits(&mut r, seed / 5) | ((seed / 5) % 2) as u64;
-            let mv_count_full = match (seed / 2) % 6 {
-                0 => 1u64,
-                1 => 2,
-                2 => 0,
-                3 => 0x0000_0001_0000_0001,
-                4 => 0xffff_ffff_ffff_ffff,
-                _ => full64(&mut r) | 0x0000_0001_0000_0000 | 1,
-            };
-            let k_full = match (seed / 3) % 4 {
-                0 => 0u64,
-                1 => 1,
-                2 => 0x0000_0001_0000_0000,
-                _ => 0xffff_ffff_ffff_ffff,
-            };
-            let rsize_h_full = match (seed / 7) % 4 {
-                0 => 0u64,
-                1 => 1,
-                2 => high_bits(&mut r, seed) | r.next_u32() as u64,
-                _ => full64(&mut r),
-            };
-            let rv_word = match (seed / 5) % 4 {
-                0 => 0,
-                1 => 1,
-                2 => 0x8000_0000,
-                _ => r.next_u32(),
-            };
-            let dp_word = match (seed / 7) % 4 {
-                0 => 0,
-                1 => 1,
-                2 => 0x8000_0000,
-                _ => r.next_u32(),
-            };
-            let ms_word = match (seed / 11) % 4 {
-                0 => 0,
-                1 => 0x8000_0000,
-                _ => r.next_u32(),
-            };
-            put32(c, SP, rv_word);
-            put32(c, SP + 8, dp_word);
-            put32(c, SP + 0x10, ms_word);
-            for i in 0..4u32 {
-                let v = match (seed + i) % 4 {
+        fakes::boundary_mapped(
+            old_motion_vectors,
+            new_motion_vectors,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0040_6b00);
+                let x = AREA + 0x100;
+                let out = AREA + 0x200;
+                let field = AREA + 0x300;
+                fill(c, &mut r, AREA, 0x500 / 4);
+                let mpeg_full = high_bits(&mut r, seed) | DEC as u64;
+                let x_full = high_bits(&mut r, seed / 2) | x as u64;
+                let out_full = high_bits(&mut r, seed / 3) | out as u64;
+                let field_full = high_bits(&mut r, seed / 4) | field as u64;
+                let idx_full = high_bits(&mut r, seed / 5) | ((seed / 5) % 2) as u64;
+                let mv_count_full = match (seed / 2) % 6 {
+                    0 => 1u64,
+                    1 => 2,
+                    2 => 0,
+                    3 => 0x0000_0001_0000_0001,
+                    4 => 0xffff_ffff_ffff_ffff,
+                    _ => full64(&mut r) | 0x0000_0001_0000_0000 | 1,
+                };
+                let k_full = match (seed / 3) % 4 {
                     0 => 0u64,
                     1 => 1,
-                    2 => 0x0000_0001_0000_0001,
+                    2 => 0x0000_0001_0000_0000,
                     _ => 0xffff_ffff_ffff_ffff,
                 };
-                set_answer(c, K_GET_BITS, i, v);
-            }
-            if seed % 5 == 0 {
-                let w = r.next_u32();
-                set_mut(c, 0, K_MOTION_VECTOR, 0, x, w);
-            }
-            if seed % 7 == 1 {
-                let w = r.next_u32();
-                set_mut(c, 1, K_MOTION_VECTOR, 0, x + 4, w);
-            }
-            c.g[A0][0] = mpeg_full;
-            c.g[A1][0] = x_full;
-            c.g[A2][0] = out_full;
-            c.g[A3][0] = field_full;
-            c.g[T0][0] = idx_full;
-            c.g[T1][0] = mv_count_full;
-            c.g[T2][0] = k_full;
-            c.g[T3][0] = rsize_h_full;
-        });
+                let rsize_h_full = match (seed / 7) % 4 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => high_bits(&mut r, seed) | r.next_u32() as u64,
+                    _ => full64(&mut r),
+                };
+                let rv_word = match (seed / 5) % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32(),
+                };
+                let dp_word = match (seed / 7) % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32(),
+                };
+                let ms_word = match (seed / 11) % 4 {
+                    0 => 0,
+                    1 => 0x8000_0000,
+                    _ => r.next_u32(),
+                };
+                put32(c, SP, rv_word);
+                put32(c, SP + 8, dp_word);
+                put32(c, SP + 0x10, ms_word);
+                for i in 0..4u32 {
+                    let v = match (seed + i) % 4 {
+                        0 => 0u64,
+                        1 => 1,
+                        2 => 0x0000_0001_0000_0001,
+                        _ => 0xffff_ffff_ffff_ffff,
+                    };
+                    set_answer(c, K_GET_BITS, i, v);
+                }
+                for i in 0..8u32 {
+                    let code = match (seed + i) % 5 {
+                        0 => 0u64,
+                        1 => 3,
+                        2 => 0xffff_ffff_ffff_fffd,
+                        3 => 0x0000_0001_0000_0000,
+                        _ => full64(&mut r),
+                    };
+                    set_answer(c, K_IPU_VDEC, i, code);
+                }
+                c.g[A0][0] = mpeg_full;
+                c.g[A1][0] = x_full;
+                c.g[A2][0] = out_full;
+                c.g[A3][0] = field_full;
+                c.g[T0][0] = idx_full;
+                c.g[T1][0] = mv_count_full;
+                c.g[T2][0] = k_full;
+                c.g[T3][0] = rsize_h_full;
+            },
+            drop_vector_readers,
+            &[],
+        );
     }
 
     // --- 4. libmpeg_MotionVector -------------------------------------------------------------
@@ -1785,89 +1852,88 @@ mod tests {
 
     #[test]
     fn motion_vector_boundary() {
-        fakes::boundary(old_motion_vector, new_motion_vector, 96, &|c, seed| {
-            let mut r = prepare(c, seed, 0x0040_6ca0);
-            let x = AREA + 0x100;
-            let out = AREA + 0x180;
-            fill(c, &mut r, AREA, 0x300 / 4);
-            for i in 0..4u32 {
-                put32(c, x + 4 * i, edge_word(&mut r, seed + i));
-            }
-            let mpeg_full = high_bits(&mut r, seed) | DEC as u64;
-            let x_full = high_bits(&mut r, seed / 2) | x as u64;
-            let out_full = high_bits(&mut r, seed / 3) | out as u64;
-            let rsize_h_full = match (seed / 4) % 5 {
-                0 => 0u64,
-                1 => 1,
-                2 => 0x0000_0000_8000_0000,
-                3 => 0x0000_0001_0000_0000,
-                _ => full64(&mut r),
-            };
-            let rsize_v_full = match (seed / 5) % 5 {
-                0 => 0u64,
-                1 => 1,
-                2 => 0x0000_0000_8000_0000,
-                3 => 0x0000_0001_0000_0000,
-                _ => full64(&mut r),
-            };
-            let dual_prime_full = match (seed / 6) % 4 {
-                0 => 0u64,
-                1 => 1,
-                2 => 0x0000_0001_0000_0000,
-                _ => full64(&mut r),
-            };
-            let mv_scale_full = match (seed / 7) % 4 {
-                0 => 0u64,
-                1 => 1,
-                2 => 0x0000_0001_0000_0000,
-                _ => full64(&mut r),
-            };
-            let z_full = match (seed / 9) % 4 {
-                0 => 0u64,
-                1 => 1,
-                2 => 0x0000_0001_0000_0000,
-                _ => full64(&mut r),
-            };
-            for i in 0..2u32 {
-                let code = match (seed + i) % 6 {
+        fakes::boundary_mapped(
+            old_motion_vector,
+            new_motion_vector,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0040_6ca0);
+                let x = AREA + 0x100;
+                let out = AREA + 0x180;
+                fill(c, &mut r, AREA, 0x300 / 4);
+                for i in 0..4u32 {
+                    put32(c, x + 4 * i, edge_word(&mut r, seed + i));
+                }
+                let mpeg_full = high_bits(&mut r, seed) | DEC as u64;
+                let x_full = high_bits(&mut r, seed / 2) | x as u64;
+                let out_full = high_bits(&mut r, seed / 3) | out as u64;
+                let rsize_h_full = match (seed / 4) % 5 {
                     0 => 0u64,
                     1 => 1,
-                    2 => 0xffff_ffff,
+                    2 => 0x0000_0000_8000_0000,
                     3 => 0x0000_0001_0000_0000,
                     _ => full64(&mut r),
                 };
-                set_answer(c, K_IPU_VDEC, i, code);
-                let res = match (seed + i * 3) % 4 {
+                let rsize_v_full = match (seed / 5) % 5 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 0x0000_0000_8000_0000,
+                    3 => 0x0000_0001_0000_0000,
+                    _ => full64(&mut r),
+                };
+                let dual_prime_full = match (seed / 6) % 4 {
                     0 => 0u64,
                     1 => 1,
                     2 => 0x0000_0001_0000_0000,
                     _ => full64(&mut r),
                 };
-                set_answer(c, K_GET_BITS, i, res);
-                let dmv = full64(&mut r);
-                set_answer(c, K_DECODE_DM_VECTOR, i, dmv);
-            }
-            if seed % 5 == 0 {
-                let w = edge_word(&mut r, seed);
-                set_mut(c, 0, K_DECODE_MOTION_VECTOR, 0, x + 4, w);
-            }
-            if seed % 7 == 1 {
-                let w = edge_word(&mut r, seed / 2);
-                set_mut(c, 1, K_DECODE_MOTION_VECTOR, 1, x + 4, w);
-            }
-            if seed % 11 == 2 {
-                let w = r.next_u32();
-                set_mut(c, 2, K_DECODE_DM_VECTOR, 0, x + 4, w);
-            }
-            c.g[A0][0] = mpeg_full;
-            c.g[A1][0] = x_full;
-            c.g[A2][0] = out_full;
-            c.g[A3][0] = rsize_h_full;
-            c.g[T0][0] = rsize_v_full;
-            c.g[T1][0] = dual_prime_full;
-            c.g[T2][0] = mv_scale_full;
-            c.g[T3][0] = z_full;
-        });
+                let mv_scale_full = match (seed / 7) % 4 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 0x0000_0001_0000_0000,
+                    _ => full64(&mut r),
+                };
+                let z_full = match (seed / 9) % 4 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 0x0000_0001_0000_0000,
+                    _ => full64(&mut r),
+                };
+                for i in 0..2u32 {
+                    let code = match (seed + i) % 6 {
+                        0 => 0u64,
+                        1 => 1,
+                        2 => 0xffff_ffff,
+                        3 => 0x0000_0001_0000_0000,
+                        _ => full64(&mut r),
+                    };
+                    set_answer(c, K_IPU_VDEC, i, code);
+                    let res = match (seed + i * 3) % 4 {
+                        0 => 0u64,
+                        1 => 1,
+                        2 => 0x0000_0001_0000_0000,
+                        _ => full64(&mut r),
+                    };
+                    set_answer(c, K_GET_BITS, i, res);
+                    let dmv = full64(&mut r);
+                    set_answer(c, K_DECODE_DM_VECTOR, i, dmv);
+                }
+                if seed % 11 == 2 {
+                    let w = r.next_u32();
+                    set_mut(c, 2, K_DECODE_DM_VECTOR, 0, x + 4, w);
+                }
+                c.g[A0][0] = mpeg_full;
+                c.g[A1][0] = x_full;
+                c.g[A2][0] = out_full;
+                c.g[A3][0] = rsize_h_full;
+                c.g[T0][0] = rsize_v_full;
+                c.g[T1][0] = dual_prime_full;
+                c.g[T2][0] = mv_scale_full;
+                c.g[T3][0] = z_full;
+            },
+            drop_vector_readers,
+            &[],
+        );
     }
 
     // --- 5. libmpeg_IpuWaitCmd ---------------------------------------------------------------

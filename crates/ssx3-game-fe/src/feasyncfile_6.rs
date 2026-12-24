@@ -6,7 +6,9 @@
 //! that is still register-level go through `call`, which prepares a0..a3 (then t0..t3) from the
 //! supplied whole-register values and zeroes the unsupplied a-lanes: every lane the old body left
 //! set for a callee that reads it is supplied explicitly, volatile leftovers are not
-//! reproduced. `TYPED` stays empty: registration waits for the n15 boundary and argument audit.
+//! reproduced. The entries of `TYPED` are installed. `cFEStateLobbyMenu_RefreshRoomLists`
+//! (0x1be0a8) keeps its three `cBXString` locals (name, base, extension) and the `Left`/`Right`
+//! temporaries as owned text values (`ssx3_game_bx::bxstring`'s `*_value` cores).
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -14,6 +16,10 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring::{
+    bx_string_alloc_copy_value, bx_string_assign_cstr_value, bx_string_assign_value,
+    bx_string_dtor_value, bx_string_temp_to_value,
+};
 use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, OwnedFault, WArg};
 
 type Call<T> = Result<T, Unwound>;
@@ -1214,9 +1220,9 @@ pub fn net_config_auth_popup_v29() -> u32 {
 // ---------------------------------------------------------------------------------------------
 // cFEStateLobbyMenu.
 //
-// Left register-level (exact frontiers in the report): RefreshRoomLists (0x1be0a8, stack
-// cBXString objects). UpdatePlayersInRoom (0x1be3a8) and FillPlayerList (0x1be540) format the
-// localized "players in room" text into an owned value for the wide text setter.
+// RefreshRoomLists (0x1be0a8) holds its `cBXString` locals as owned text values.
+// UpdatePlayersInRoom (0x1be3a8) and FillPlayerList (0x1be540) format the localized "players
+// in room" text into an owned value for the wide text setter.
 // ---------------------------------------------------------------------------------------------
 
 /// `cFEStateLobbyMenu` fields (after the `NetFEState` base).
@@ -1270,6 +1276,12 @@ const CREATE_ROOM_POPUP_CTOR: u32 = 0x001b_e7d8;
 const CHAT_ROOM_CTOR: u32 = 0x001b_1f88;
 const USTR_SPRINTF: u32 = 0x002c_26d0;
 const LOBBY_REFRESH_ROOM_LISTS: u32 = 0x001b_e0a8;
+const LOBBY_ROOM_COUNT: u32 = 0x0025_f120;
+const LIST_CLEAR: u32 = 0x0039_a670;
+const LIST_ADD_ASCII: u32 = 0x0039_a3f8;
+const LIST_ADD_STRING_ID: u32 = 0x0039_a568;
+const STRCMP: u32 = 0x0041_65a8;
+const STRCHR: u32 = 0x0041_6404;
 const LOBBY_UPDATE_ARROWS: u32 = 0x001b_e720;
 const LOBBY_UPDATE_PLAYERS: u32 = 0x001b_e3a8;
 const LOBBY_REFRESH_PLAYERS: u32 = 0x001b_e510;
@@ -2076,6 +2088,116 @@ pub fn lobby_menu_fill_player_list(c: &mut Cpu, this: u64, room: u64) -> Flow {
             row_flags(c, this, index, 0, 1)?;
         }
     }
+    Ok(())
+}
+
+/// The `gp`-relative words holding the four room-type names (`C` strings) the room file base
+/// names are compared with: list 0 to list 3.
+const ROOM_TYPE_NAMES: [i32; 4] = [-0x1684, -0x1688, -0x168c, -0x1690];
+/// The key of the text shown in a room list that has no entry.
+const NO_ROOMS_KEY: u32 = 0x0046_51b0;
+
+/// `cBXString_Left(&tmp, &name, count)` (0x3190a8) on a value: the first `count` characters of the
+/// text `name` (a negative count is 0, a longer one is clamped to the length).
+fn room_left(c: &mut Cpu, name: u32, count: u64) -> Call<u32> {
+    let mut n = count;
+    if (n as i64) >= 0 {
+        let len = c.lw(name.wrapping_sub(8));
+        if (len as i64) < (n as i64) {
+            n = len;
+        }
+    } else {
+        n = 0;
+    }
+    let tmp = bx_string_alloc_copy_value(c, name, n, 0, 0)?;
+    bx_string_temp_to_value(c, tmp)
+}
+
+/// `cBXString_Right(&tmp, &name, count)` (0x319028) on a value: the last `count` characters of
+/// the text `name` (a negative count is 0, a longer one is clamped to the length).
+fn room_right(c: &mut Cpu, name: u32, count: u64) -> Call<u32> {
+    let mut n = count;
+    if (n as i64) < 0 {
+        n = 0;
+    } else {
+        let len = c.lw(name.wrapping_sub(8));
+        if (len as i64) < (n as i64) {
+            n = len;
+        }
+    }
+    let len = c.lw(name.wrapping_sub(8));
+    let start = sx((len as u32).wrapping_sub(n as u32));
+    let tmp = bx_string_alloc_copy_value(c, name, n, start, 0)?;
+    bx_string_temp_to_value(c, tmp)
+}
+
+/// `cFEStateLobbyMenu_RefreshRoomLists(this)` (0x1be0a8): empties the four room list boxes, then
+/// files every room the lobby manager knows into the list its name's base (the part before the
+/// first '.') names, with the extension as the entry text and the room index as its value; a
+/// list that got nothing shows the "no rooms" text as a static entry. Finally the selections are
+/// clamped.
+///
+/// The three `cBXString` locals of the old frame (name, base, extension) and the `Left`/`Right`
+/// temporaries are owned text values; the per-list counts (uninitialised words of the old frame)
+/// start at zero, so the old `counts[type] == 0` visibility branch (after the increment) cannot be
+/// taken and is not written.
+pub fn lobby_menu_refresh_room_lists(c: &mut Cpu, this: u64) -> Flow {
+    let lobby_man = gp_word(c, GP_LOBBY_MAN);
+    let rooms = call(c, LOBBY_ROOM_COUNT, &[lobby_man])?;
+    let empty = gp_word(c, GP_EMPTY_STRING_SLOT) as u32;
+    let (mut name, mut base, mut ext) = (empty, empty, empty);
+    for index in 0..lobby::LIST_COUNT {
+        let list = element(c, this, lobby::LISTS, index);
+        call(c, LIST_CLEAR, &[list])?;
+    }
+    let mut counts = [0u32; 4];
+    let mut index = 0u64;
+    while (index as i64) < (rooms as i64) {
+        let room_name = call(c, LOBBY_ROOM_NAME, &[lobby_man, index])?;
+        name = bx_string_assign_cstr_value(c, name, room_name)?;
+        let found = call(c, STRCHR, &[sx(name), 0x2e])?;
+        let dot = if found == 0 {
+            u64::MAX
+        } else {
+            sx((found as u32).wrapping_sub(name))
+        };
+        let left = room_left(c, name, dot)?;
+        base = bx_string_assign_value(c, base, left)?;
+        bx_string_dtor_value(c, left)?;
+        let name_len = c.lw(name.wrapping_sub(8));
+        let count = sx((name_len as u32).wrapping_sub(1).wrapping_sub(dot as u32));
+        let right = room_right(c, name, count)?;
+        ext = bx_string_assign_value(c, ext, right)?;
+        bx_string_dtor_value(c, right)?;
+        let mut kind = None;
+        for (candidate, slot) in ROOM_TYPE_NAMES.into_iter().enumerate() {
+            let type_name = gp_word(c, slot);
+            if call(c, STRCMP, &[sx(base), type_name])? == 0 {
+                kind = Some(candidate as u32);
+                break;
+            }
+        }
+        if let Some(kind) = kind {
+            let list = element(c, this, lobby::LISTS, kind);
+            counts[kind as usize] = counts[kind as usize].wrapping_add(1);
+            call(c, LIST_ADD_ASCII, &[list, sx(ext), index])?;
+            vcall(c, list, state::VTABLE, SLOT_STATIC, &[0])?;
+        }
+        index += 1;
+    }
+    for kind in 0..lobby::LIST_COUNT {
+        if counts[kind as usize] == 0 {
+            let key = hash(c, NO_ROOMS_KEY)?;
+            let list = element(c, this, lobby::LISTS, kind);
+            call(c, LIST_ADD_STRING_ID, &[list, key, u64::MAX])?;
+            let list = element(c, this, lobby::LISTS, kind);
+            vcall(c, list, state::VTABLE, SLOT_STATIC, &[1])?;
+        }
+    }
+    call(c, LOBBY_CLAMP_SELECTIONS, &[this])?;
+    bx_string_dtor_value(c, ext)?;
+    bx_string_dtor_value(c, base)?;
+    bx_string_dtor_value(c, name)?;
     Ok(())
 }
 
@@ -2922,6 +3044,11 @@ flow_adapter!(
     a1 = 1
 );
 flow_adapter!(
+    lobby_menu_refresh_room_lists_a,
+    lobby_menu_refresh_room_lists,
+    a0 = 0
+);
+flow_adapter!(
     login_on_widget_created_a,
     login_on_widget_created,
     a0 = 0,
@@ -3615,9 +3742,24 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "cFEStateLobbyMenu_FillPlayerList",
     ),
     (
+        0x001b_e0a8,
+        lobby_menu_refresh_room_lists_a,
+        "cFEStateLobbyMenu_RefreshRoomLists",
+    ),
+    (
         0x001b_ef60,
         login_on_widget_created_a,
         "cFEStateLogin_OnWidgetCreated",
+    ),
+    (
+        0x001b_6798,
+        net_config_auth_popup_update_a,
+        "NetConfigAuthPopup_Update",
+    ),
+    (
+        0x001b_ce38,
+        lobby_menu_on_widget_created_a,
+        "cFEStateLobbyMenu_OnWidgetCreated",
     ),
 ];
 
@@ -6760,6 +6902,299 @@ mod text_tests {
             login_on_widget_created_a,
             144,
             &login_setup,
+            map,
+            &[],
+        );
+    }
+}
+
+/// Boundary test of `cFEStateLobbyMenu_RefreshRoomLists`: the old body runs for real, including
+/// the register-level `cBXString` code it calls (`AssignCStr`, `FindChar`, `Left`, `Right`,
+/// `operator=`, `dtor` and what they call); only the allocator and string leaves (`new`, `free`,
+/// `memcpy`, `strlen`) and the callees outside the string library are faked. The typed side
+/// holds the strings as owned text values, so the register-level `cBXString` entries are
+/// not compared; the leaves, the real `strchr`/`strcmp` and every outside call are, with the
+/// heap (a bump allocator both sides advance alike) and the strings in it.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod room_tests {
+    use super::*;
+    use crate::difftest::{self, fakes, Rng};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, SP};
+    use std::ptr::addr_of_mut;
+
+    // The unit's third private range (0x01160000..0x01170000), own gate and magic.
+    const BASE: u32 = 0x0116_0000;
+    const GATE: u32 = BASE + 0xf000;
+    /// The next free heap address.
+    const BUMP: u32 = GATE + 4;
+    /// The answer of `LobbyMan_GetRoomCount` (a whole register).
+    const ROOMS: u32 = GATE + 8;
+    const MAGIC: u32 = 0x4e33_3744;
+    const THIS: u32 = BASE;
+    const UI_VT: u32 = BASE + 0x1000;
+    const LISTS: u32 = BASE + 0x2000;
+    const LOBBY_MAN: u32 = BASE + 0x1200;
+    const NAMES: u32 = BASE + 0x3000;
+    const TYPES: u32 = BASE + 0x3200;
+    const HEAP: u32 = BASE + 0x4000;
+    /// `D_0048DCD4`, the shared empty string of the string library.
+    const BX_EMPTY: u32 = 0x0048_dcd4;
+
+    macro_rules! hooks {
+        ($(($name:ident, $slot:path, $old:path, |$c:ident| $body:expr)),* $(,)?) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back($c, fakes::prev_cell($name), $old);
+                    }
+                    $body
+                }
+            )*
+
+            fn install() {
+                $(fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    fn leaf_return(c: &mut Cpu) {
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    hooks!(
+        (
+            hook_new,
+            ssx3_ee::s10::OVERRIDE_00317E30,
+            ssx3_ee::s10::f_00317e30__generated,
+            |c| {
+                let size = c.g[A0][0] as u32;
+                let at = c.bus.read32(BUMP);
+                c.bus.write32(BUMP, at + ((size + 0xf) & !0xf));
+                c.g[V0][0] = at as u64;
+                leaf_return(c);
+            }
+        ),
+        (
+            hook_free,
+            ssx3_ee::s10::OVERRIDE_00317E98,
+            ssx3_ee::s10::f_00317e98__generated,
+            |c| {
+                c.g[V0][0] = 0;
+                leaf_return(c);
+            }
+        ),
+        (
+            hook_memcpy,
+            ssx3_ee::s15::OVERRIDE_0041605C,
+            ssx3_ee::s15::f_0041605c__generated,
+            |c| {
+                let destination = c.g[A0][0] as u32;
+                let source = c.g[A1][0] as u32;
+                let count = u32::min(c.g[A2][0] as u32, 0x400);
+                for i in 0..count {
+                    let byte = c.bus.read8(source.wrapping_add(i));
+                    c.bus.write8(destination.wrapping_add(i), byte);
+                }
+                c.g[V0][0] = c.g[A0][0];
+                leaf_return(c);
+            }
+        ),
+        (
+            hook_strlen,
+            ssx3_ee::s15::OVERRIDE_00416810,
+            ssx3_ee::s15::f_00416810__generated,
+            |c| {
+                let at = c.g[A0][0] as u32;
+                let mut n = 0u32;
+                while n < 0x400 && c.bus.read8(at.wrapping_add(n)) != 0 {
+                    n += 1;
+                }
+                c.g[V0][0] = n as u64;
+                leaf_return(c);
+            }
+        ),
+        (
+            hook_hash,
+            ssx3_ee::s10::OVERRIDE_00317670,
+            ssx3_ee::s10::f_00317670__generated,
+            |c| fake(c, STR_HASH)
+        ),
+        (
+            hook_room_count,
+            ssx3_ee::s06::OVERRIDE_0025F120,
+            ssx3_ee::s06::f_0025f120__generated,
+            |c| fake(c, LOBBY_ROOM_COUNT)
+        ),
+        (
+            hook_room_name,
+            ssx3_ee::s06::OVERRIDE_0025F150,
+            ssx3_ee::s06::f_0025f150__generated,
+            |c| fake(c, LOBBY_ROOM_NAME)
+        ),
+        (
+            hook_clear,
+            ssx3_ee::s13::OVERRIDE_0039A670,
+            ssx3_ee::s13::f_0039a670__generated,
+            |c| fake(c, LIST_CLEAR)
+        ),
+        (
+            hook_add_ascii,
+            ssx3_ee::s13::OVERRIDE_0039A3F8,
+            ssx3_ee::s13::f_0039a3f8__generated,
+            |c| fake(c, LIST_ADD_ASCII)
+        ),
+        (
+            hook_add_id,
+            ssx3_ee::s13::OVERRIDE_0039A568,
+            ssx3_ee::s13::f_0039a568__generated,
+            |c| fake(c, LIST_ADD_STRING_ID)
+        ),
+        (
+            hook_clamp,
+            ssx3_ee::s03::OVERRIDE_001BE038,
+            ssx3_ee::s03::f_001be038__generated,
+            |c| fake(c, LOBBY_CLAMP_SELECTIONS)
+        ),
+    );
+
+    fn miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    /// Log the call and answer from the call index; the room count and room names are the
+    /// fixture's.
+    fn fake(c: &mut Cpu, target: u32) {
+        let index = c.g[A1][0];
+        fakes::fake_call(c, target);
+        match target {
+            LOBBY_ROOM_COUNT => c.g[V0][0] = c.bus.read64(ROOMS),
+            LOBBY_ROOM_NAME => {
+                let name = NAMES + 0x20 * (index as u32 % 8);
+                c.g[V0][0] = wide(name, index as u32);
+            }
+            _ => {}
+        }
+    }
+
+    /// The old body's `cBXString` calls the typed side folds into Rust: not compared.
+    fn map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            // ctor_copy, Release, dtor, AllocBuffer, AllocBeforeWrite, AssignCopy, AllocCopy,
+            // assign, AssignCStr, FindChar, Right, Left.
+            0x0031_7fe8 | 0x0031_80b8 | 0x0031_8260 | 0x0031_8040 | 0x0031_8188 | 0x0031_83d8
+            | 0x0031_81e8 | 0x0031_8448 | 0x0031_84e8 | 0x0031_8c18 | 0x0031_9028 | 0x0031_90a8 => {
+                fakes::Map::Drop(0)
+            }
+            _ => fakes::kernel_map(c, call),
+        }
+    }
+
+    /// Whole-register pointer lanes: canonical, high-word garbage, or sign-extended high word.
+    fn wide(address: u32, seed: u32) -> u64 {
+        match seed % 3 {
+            0 => address as u64,
+            1 => 0x1234_5678_0000_0000 | address as u64,
+            _ => 0xffff_ffff_0000_0000 | address as u64,
+        }
+    }
+
+    fn put(c: &mut Cpu, address: u32, value: u32) {
+        c.bus.write32(address, value);
+    }
+
+    fn put_ascii(c: &mut Cpu, at: u32, text: &[u8]) {
+        for (i, byte) in text.iter().chain(&[0]).enumerate() {
+            c.bus.write8(at + i as u32, *byte);
+        }
+    }
+
+    fn list_at(k: u32) -> u32 {
+        LISTS + 0x100 * k
+    }
+
+    /// The room file names: each of the four types, an empty extension, no dot, an unknown base,
+    /// a leading dot, a second dot, and the empty name.
+    const ROOM_NAMES: [&[u8]; 10] = [
+        b"tour.abc",
+        b"free.x",
+        b"race.hello",
+        b"chat.y",
+        b"chat.",
+        b"nodot",
+        b"other.zzz",
+        b".lead",
+        b"tour.a.b",
+        b"",
+    ];
+
+    fn room_setup(c: &mut Cpu, seed: u32) {
+        let mut rng: Rng = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x001b_e0a8, 0);
+        c.hooks.miss = miss;
+        install();
+        put(c, GATE, MAGIC);
+        put(c, BUMP, HEAP);
+        c.pc = 0x001b_e0a8;
+        for offset in (0..0x1000).step_by(4) {
+            put(c, THIS + offset, rng.next_u32());
+        }
+        // The UI vtable: every slot is `{delta, FAKE + slot}`.
+        for slot in (0..0x130).step_by(8) {
+            let delta = ((slot / 8) % 5) as i16 * 4 - 8;
+            c.bus.write16(UI_VT + slot, delta as u16);
+            put(c, UI_VT + slot + 4, fakes::FAKE + slot);
+        }
+        for k in 0..lobby::LIST_COUNT {
+            put(c, list_at(k) + 8, UI_VT);
+            put(c, THIS + lobby::LISTS + 4 * k, list_at(k));
+        }
+        // Globals: the lobby manager, the shared empty string, the four type names.
+        let gp = difftest::GAME_GP;
+        put(c, gp.wrapping_sub(0xc8), LOBBY_MAN);
+        put(c, gp + 0xda0, BX_EMPTY);
+        put(c, BX_EMPTY - 0xc, 0xffff_ffff);
+        put(c, BX_EMPTY - 8, 0);
+        put(c, BX_EMPTY - 4, 0);
+        c.bus.write8(BX_EMPTY, 0);
+        for (k, name) in [b"tour", b"free", b"race", b"chat"].into_iter().enumerate() {
+            put_ascii(c, TYPES + 0x10 * k as u32, name);
+            put(
+                c,
+                gp.wrapping_add(ROOM_TYPE_NAMES[k] as u32),
+                TYPES + 0x10 * k as u32,
+            );
+        }
+        // The old frame's per-list counts are uninitialised stack: start them at zero (the
+        // typed side counts from zero), which keeps the test off those undefined reads.
+        let sp = c.g[SP][0] as u32;
+        for k in 0..4 {
+            put(c, sp.wrapping_sub(0x100).wrapping_add(0x30 + 4 * k), 0);
+        }
+        let rooms: u64 = match seed % 11 {
+            10 => u64::MAX,
+            n => [0u64, 1, 2, 3, 5, 6][n as usize % 6],
+        };
+        c.bus.write64(ROOMS, rooms);
+        for slot in 0..8u32 {
+            let pick = (rng.next_u32() as usize + seed as usize + slot as usize * 3) % 10;
+            put_ascii(c, NAMES + 0x20 * slot, ROOM_NAMES[pick]);
+        }
+        c.g[A0][0] = wide(THIS, seed);
+    }
+
+    // Branches reached: no rooms, a negative count, and one to six rooms of random names from
+    // the table above (every list gets entries or stays empty and shows the "no rooms" entry; a
+    // name with no dot, a leading dot, an empty extension or base, two dots, the empty name;
+    // a base that matches none); the name pointers with high-word garbage or a sign-extended
+    // high word; shared and private buffers through `operator=` (the base and extension strings
+    // are reused from room to room).
+    #[test]
+    fn lobby_menu_refresh_room_lists_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s03::f_001be0a8__generated,
+            lobby_menu_refresh_room_lists_a,
+            132,
+            &room_setup,
             map,
             &[],
         );

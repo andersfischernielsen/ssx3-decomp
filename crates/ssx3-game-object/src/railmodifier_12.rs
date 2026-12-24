@@ -21,18 +21,14 @@
 //! store order and `pkt->cur` rereads), then increments `pkt->count` and advances `pkt->cur` by
 //! `0x10`, returning the sign-extended new cursor.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! handed on to another callee across calls; the old register-level body stays in `ssx3-game`):
-//!
-//! - `DeferMan_EmitStateChange` (0x0036_3c20): the old `0x80`-byte frame holds an `sRmPkt` writer
-//!   at `sp+0` (`count` at `+0`, `cur` at `+4`, `base` at `+8`, initialized by the scissor section
-//!   with `base = *pp` and `cur = base + 0x30`). The legacy packet helpers `GsPkt_AddScissor`
-//!   (0x3623d8), `GsPkt_AddZbuf` (0x362660), `GsPkt_AddTest` (0x3626d8), `GsPkt_AddClamp`
-//!   (0x3625c0) and `GsPkt_AddAlpha` (0x362478) write that writer's `count`/`cur` words and packet
-//!   data, and the same pointer is then passed to `GsPkt_Finish` (0x3627a8, mode 1). Frontier: the
-//!   `sp+0..sp+0xb` writer scratch written by those legacy helpers and handed on to
-//!   `GsPkt_Finish`. (The rest of its state is guest RAM at `self+0x68000..` and the `*pp`
-//!   output.)
+//! `DeferMan_EmitStateChange` (0x0036_3c20) keeps its `sRmPkt` writer (`count` at `+0`, `cur` at
+//! `+4`, `base` at `+8`) in a lent frame buffer (`with_frame(0x80)`, the writer at `frame+0`
+//! like the old `sp+0`), the accepted bridge for the by-address `GsPkt_AddScissor`/`AddZbuf`/
+//! `AddTest`/`AddClamp`; `GsPkt_AddAlpha` and `GsPkt_Finish` are typed and called directly. The
+//! DMA cursor `*pp` is a Rust `u32` (`defer_man_emit_state_change` takes it by `&mut`), lent
+//! through a cell to the register-level `DeferMan_EmitMaterialSetup`. The last-emitted state
+//! block, key, layer and scissor index are `DeferMan` words read and written at their
+//! offsets (`LAST_*`); register-level readers of them remain.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument lanes for callees that ignore them, FPU/VU0 scratch leftovers, and event back-edge
@@ -41,6 +37,7 @@
 use crate::abi::{self, arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::ps2f::FpuF32;
+use crate::railmodifier_3::{gs_pkt_finish, lend_cursor, with_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -83,6 +80,27 @@ const ROLLER_COLLIDE_WORD: u32 = 0x20;
 /// `sGifPacket`/`sRmPkt` writer fields.
 const GS_PKT_COUNT: u32 = 0x00;
 const GS_PKT_CUR: u32 = 0x04;
+const GS_PKT_BASE: u32 = 0x08;
+
+/// `DeferMan` words of the last emitted state: the state block (five words, `+0x69ca8`), the
+/// material key, the layer and the scissor index, and the scissor rectangle table (`u16` x, y,
+/// width, height per index, 8 bytes each).
+const LAST_STATE: u32 = 0x6_9ca8;
+const LAST_KEY: u32 = 0x6_9cbc;
+const LAST_LAYER: u32 = 0x6_9cc0;
+const LAST_SCISSOR: u32 = 0x6_9cc4;
+const SCISSOR_TABLE: u32 = 0x6_aed4;
+/// The old `DeferMan_EmitStateChange` frame size (the writer sits at its base).
+const STATE_CHANGE_FRAME: u32 = 0x80;
+/// Register-level and helper callees.
+const EMIT_MATERIAL_SETUP: u32 = 0x0036_4cd0;
+const GS_PKT_ADD_SCISSOR: u32 = 0x0036_23d8;
+const GS_PKT_ADD_ZBUF: u32 = 0x0036_2660;
+const GS_PKT_ADD_TEST: u32 = 0x0036_26d8;
+const GS_PKT_ADD_CLAMP: u32 = 0x0036_25c0;
+const GP_GRAPHICS_MAN: u32 = 0x2a90;
+const GFX_ZBUF_BASE: u32 = 0x5a80;
+const GFX_ZBUF_FORMAT: u32 = 0x5a40;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -295,6 +313,248 @@ pub fn gs_pkt_add_alpha(c: &mut Cpu, pkt: u32, index: u64, value: u64, ctx: u64)
     sx(new_cur)
 }
 
+// --- DeferMan_EmitStateChange (0x363c20). ------------------------------------------------------
+
+/// What one `DeferMan_EmitStateChange` call works on.
+struct Emit {
+    self_full: u64,
+    this: u32,
+    state: u32,
+    layer_full: u64,
+    cell: u32,
+    cell_full: u64,
+    /// The `sRmPkt` writer (lent frame buffer).
+    w: u32,
+}
+
+impl Emit {
+    /// A packet helper call: `a0` the writer, `a1..a3` and `t0` the arguments.
+    fn pkt_call(&self, c: &mut Cpu, target: u32, a: [u64; 4]) -> R<u64> {
+        call_full(c, target, [sx(self.w), a[0], a[1], a[2], a[3], 0, 0, 0])
+    }
+
+    fn state_word(&self, c: &mut Cpu, off: u32) -> u32 {
+        c.lw(self.state.wrapping_add(off)) as u32
+    }
+
+    fn last_word(&self, c: &mut Cpu, off: u32) -> u32 {
+        c.lw(self.this.wrapping_add(LAST_STATE).wrapping_add(off)) as u32
+    }
+
+    /// `DeferMan_EmitMaterialSetup(self, material, mode, key, pp)` with the cursor lent.
+    fn material_setup(&self, c: &mut Cpu, pkt: &mut u32, mode: u64, key: u32) -> R<()> {
+        let material = (self.state_word(c, 0) & 0x3c0) >> 6;
+        *pkt = lend_cursor(c, self.cell, *pkt, |c| {
+            call_full(
+                c,
+                EMIT_MATERIAL_SETUP,
+                [
+                    self.self_full,
+                    material as u64,
+                    mode,
+                    key as u64,
+                    self.cell_full,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The material block: nothing for material 0; otherwise setup mode 0 when the material
+    /// changed, mode 1 when only the layer changed, then mode 2 when the key word still differs.
+    fn material_section(&self, c: &mut Cpu, pkt: &mut u32) -> R<()> {
+        let material = (self.state_word(c, 0) & 0x3c0) >> 6;
+        if material == 0 {
+            return Ok(());
+        }
+        let last_material = (self.last_word(c, 0) & 0x3c0) >> 6;
+        let key = self.state_word(c, 0xc) & 0x3fff_ffff;
+        let key_at = self.this.wrapping_add(LAST_KEY);
+        let layer_at = self.this.wrapping_add(LAST_LAYER);
+        if last_material != material {
+            c.sw(key_at, key as u64);
+            c.sw(layer_at, self.layer_full);
+            self.material_setup(c, pkt, 0, key)?;
+        } else if self.layer_full != c.lw(layer_at) {
+            c.sw(key_at, key as u64);
+            c.sw(layer_at, self.layer_full);
+            self.material_setup(c, pkt, 1, key)?;
+        }
+        if c.lw(key_at) != key as u64 {
+            c.sw(layer_at, self.layer_full);
+            c.sw(key_at, key as u64);
+            self.material_setup(c, pkt, 2, key)?;
+        }
+        Ok(())
+    }
+
+    /// The writer starts empty at the cursor (`cur = base + 0x30`); the scissor packet when the
+    /// scissor index changed.
+    fn scissor_section(&self, c: &mut Cpu, pkt: u32) -> R<()> {
+        c.sw(self.w.wrapping_add(GS_PKT_COUNT), 0);
+        c.sw(self.w.wrapping_add(GS_PKT_BASE), sx(pkt));
+        c.sw(self.w.wrapping_add(GS_PKT_CUR), sx(pkt.wrapping_add(0x30)));
+        let index = self.state_word(c, 8) & 0x1f;
+        let at = self.this.wrapping_add(LAST_SCISSOR);
+        if c.lw(at) != index as u64 {
+            c.sw(at, index as u64);
+            let rect = self
+                .this
+                .wrapping_add(SCISSOR_TABLE)
+                .wrapping_add(index << 3);
+            let x = c.lhu(rect);
+            let width = c.lhu(rect.wrapping_add(4));
+            let y = c.lhu(rect.wrapping_add(2));
+            let height = c.lhu(rect.wrapping_add(6));
+            self.pkt_call(c, GS_PKT_ADD_SCISSOR, [x, width, y, height])?;
+        }
+        Ok(())
+    }
+
+    /// Both zbuffer packets when the zbuffer-enable bit (`0x400000` of word 1) changed.
+    fn zbuf_section(&self, c: &mut Cpu) -> R<()> {
+        const BIT: u32 = 0x40_0000;
+        let new = self.state_word(c, 4) & BIT;
+        let old = self.last_word(c, 4) & BIT;
+        if old == new {
+            return Ok(());
+        }
+        let gp = c.g[GP][0] as u32;
+        let gs = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
+        let base = c.lw(gs.wrapping_add(GFX_ZBUF_BASE));
+        let format = c.lw(gs.wrapping_add(GFX_ZBUF_FORMAT));
+        self.pkt_call(c, GS_PKT_ADD_ZBUF, [base, format, (new >> 22) as u64, 0])?;
+        let again = self.state_word(c, 4) & BIT;
+        let base = c.lw(gs.wrapping_add(GFX_ZBUF_BASE));
+        let format = c.lw(gs.wrapping_add(GFX_ZBUF_FORMAT));
+        self.pkt_call(c, GS_PKT_ADD_ZBUF, [base, format, (again >> 22) as u64, 1])?;
+        Ok(())
+    }
+
+    /// Both alpha/depth test packets when any of their bit groups of word 1 changed.
+    fn test_section(&self, c: &mut Cpu) -> R<()> {
+        const ALPHA: u32 = 0x180_0000;
+        const DEPTH: u32 = 0x30_0000;
+        const REF: u32 = 0xff000;
+        let new = self.state_word(c, 4);
+        let old = self.last_word(c, 4);
+        if old & ALPHA == new & ALPHA && old & DEPTH == new & DEPTH && old & REF == new & REF {
+            return Ok(());
+        }
+        for context in 0..2u64 {
+            let w1 = self.state_word(c, 4);
+            self.pkt_call(
+                c,
+                GS_PKT_ADD_TEST,
+                [
+                    ((w1 & ALPHA) >> 23) as u64,
+                    ((w1 & DEPTH) >> 20) as u64,
+                    ((w1 & REF) >> 12) as u64,
+                    context,
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A clamp packet when the wrap-mode bits `mask` of word 0 differ from the last state.
+    fn clamp_section(&self, c: &mut Cpu, mask: u32, shift: u32, context: u64) -> R<()> {
+        let new = self.state_word(c, 0) & mask;
+        let old = self.last_word(c, 0) & mask;
+        if old != new {
+            self.pkt_call(c, GS_PKT_ADD_CLAMP, [(new >> shift) as u64, context, 0, 0])?;
+        }
+        Ok(())
+    }
+
+    /// An alpha packet when its word-1 field differs, or when its word-0 value does.
+    fn alpha_section(&self, c: &mut Cpu, w1_mask: u32, w1_shift: u32, w0_shift: u32, context: u64) {
+        let new1 = self.state_word(c, 4) & w1_mask;
+        let old1 = self.last_word(c, 4) & w1_mask;
+        let w0 = self.state_word(c, 0);
+        if old1 == new1 {
+            let old_value = (self.last_word(c, 0) >> w0_shift) & 0xff;
+            if old_value == (w0 >> w0_shift) & 0xff {
+                return;
+            }
+        }
+        gs_pkt_add_alpha(
+            c,
+            self.w,
+            (new1 >> w1_shift) as u64,
+            ((w0 >> w0_shift) & 0xff) as u64,
+            context,
+        );
+    }
+}
+
+/// `void DeferMan_EmitStateChange(DeferMan* self, u32* state, int layer, void** pp)`
+/// (0x363c20), the typed core: write the packets that take the GS state from the last emitted
+/// one (the block at `self + 0x69ca8`) to `state`, at the DMA cursor `*pkt` (updated). The
+/// header block comes first, then the material setup (mode 0 when the material changed, 1 when
+/// only the layer changed, 2 when the key word changed), the scissor, zbuffer, test, clamp and
+/// alpha packets for each field that differs, the last state becomes `state`, and
+/// `GsPkt_Finish` (mode 1) closes the writer. `cell_full` is the guest word holding the cursor
+/// for register-level callees (the caller's own `pp`).
+pub fn defer_man_emit_state_change(
+    c: &mut Cpu,
+    self_full: u64,
+    state_full: u64,
+    layer_full: u64,
+    pkt: &mut u32,
+    cell_full: u64,
+) -> R<()> {
+    with_frame(c, STATE_CHANGE_FRAME, |c, frame| {
+        let e = Emit {
+            self_full,
+            this: self_full as u32,
+            state: state_full as u32,
+            layer_full,
+            cell: cell_full as u32,
+            cell_full,
+            w: frame,
+        };
+        let at = *pkt;
+        c.sd(at, 0x1000_0001);
+        c.sd(at.wrapping_add(0x8), 0);
+        c.sd(at.wrapping_add(0x10), 0);
+        c.sd(at.wrapping_add(0x18), 1 << 60);
+        *pkt = at.wrapping_add(0x20);
+        c.sw(e.cell, sx(*pkt));
+
+        e.material_section(c, pkt)?;
+        e.scissor_section(c, *pkt)?;
+        e.zbuf_section(c)?;
+        e.test_section(c)?;
+        e.clamp_section(c, 0xc, 2, 0)?;
+        e.alpha_section(c, 0x7c, 2, 12, 0);
+        e.clamp_section(c, 0x30, 4, 1)?;
+        e.alpha_section(c, 0xf80, 7, 20, 1);
+
+        // The last state becomes `state`.
+        let words = [
+            c.lw(e.state),
+            c.lw(e.state.wrapping_add(4)),
+            c.lw(e.state.wrapping_add(8)),
+            c.lw(e.state.wrapping_add(0xc)),
+            c.lw(e.state.wrapping_add(0x10)),
+        ];
+        let last = e.this.wrapping_add(LAST_STATE);
+        for (i, w) in words.into_iter().enumerate() {
+            c.sw(last.wrapping_add(4 * i as u32), w);
+        }
+
+        *pkt = lend_cursor(c, e.cell, *pkt, |c| {
+            gs_pkt_finish(c, e.w, e.cell, 1);
+            Ok(0)
+        })?;
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -303,6 +563,22 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_defer_man_emit_state_change(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let pp_full = arg64(c, 3);
+    let mut pkt = c.lw(pp_full as u32) as u32;
+    let r =
+        defer_man_emit_state_change(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), &mut pkt, pp_full);
+    done_void(c, ra, r);
 }
 
 fn a_intersect_info_ctor_5(c: &mut Cpu) {
@@ -389,6 +665,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "IntcHandler_RestoreRegs",
     ),
     (0x0036_2478, a_gs_pkt_add_alpha, "GsPkt_AddAlpha"),
+    (
+        0x0036_3c20,
+        a_defer_man_emit_state_change,
+        "DeferMan_EmitStateChange",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -397,7 +678,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -511,6 +792,43 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    macro_rules! gated_fake {
+        ($name:ident, $generated:ident, $target:expr) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), ssx3_ee::s12::$generated);
+                }
+                let ra = c.g[RA][0] as u32;
+                fakes::fake(c, $target, ra);
+            }
+        };
+    }
+
+    /// A callee the typed body folds into Rust: the old side runs the real producer, off the
+    /// boundary log (`fakes::fold`).
+    macro_rules! folded_fake {
+        ($name:ident, $generated:ident) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), ssx3_ee::s12::$generated);
+                }
+                fakes::fold(c, ssx3_ee::s12::$generated);
+            }
+        };
+    }
+
+    gated_fake!(
+        fake_material_setup,
+        f_00364cd0__generated,
+        EMIT_MATERIAL_SETUP
+    );
+    gated_fake!(fake_add_scissor, f_003623d8__generated, GS_PKT_ADD_SCISSOR);
+    gated_fake!(fake_add_zbuf, f_00362660__generated, GS_PKT_ADD_ZBUF);
+    gated_fake!(fake_add_test, f_003626d8__generated, GS_PKT_ADD_TEST);
+    gated_fake!(fake_add_clamp, f_003625c0__generated, GS_PKT_ADD_CLAMP);
+    folded_fake!(fold_add_alpha, f_00362478__generated);
+    folded_fake!(fold_finish, f_003627a8__generated);
+
     fn arm(c: &mut Cpu) {
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003513D0),
@@ -541,6 +859,41 @@ mod tests {
             std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361E80),
             fake_intc_remove_vif_vu_handlers,
             prev_cell(fake_intc_remove_vif_vu_handlers),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364CD0),
+            fake_material_setup,
+            prev_cell(fake_material_setup),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003623D8),
+            fake_add_scissor,
+            prev_cell(fake_add_scissor),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362660),
+            fake_add_zbuf,
+            prev_cell(fake_add_zbuf),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003626D8),
+            fake_add_test,
+            prev_cell(fake_add_test),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003625C0),
+            fake_add_clamp,
+            prev_cell(fake_add_clamp),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362478),
+            fold_add_alpha,
+            prev_cell(fold_add_alpha),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003627A8),
+            fold_finish,
+            prev_cell(fold_finish),
         );
         c.bus.write32(GATE, MAGIC);
     }
@@ -931,6 +1284,122 @@ mod tests {
                 c.g[A1][0] = index;
                 c.g[A2][0] = value;
                 c.g[A3][0] = context;
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- DeferMan_EmitStateChange. -------------------------------------------------------------
+    // Guest calls: the material setup (fake; modes 0/1/2 and none, material 0..8, key/layer
+    // equal and different), `GsPkt_AddScissor`/`AddZbuf`/`AddTest`/`AddClamp` (fakes, writer at
+    // the old `sp+0`, reproduced by `with_frame(0x80)`). `GsPkt_AddAlpha` and `GsPkt_Finish`
+    // are folded real producers (the typed body calls them directly), so the packets written
+    // through the cursor, the last-state words and the cursor read back are compared in RAM.
+    // Each field group of the last state equals the new state or differs by seed bits, the
+    // scissor index equals the last one or not, and the layer lane carries high bits for a third
+    // of the seeds (the 64-bit layer compare).
+
+    const THIS: u32 = BASE + 0x1_0000;
+    const STATE: u32 = BASE + 0x8_0000;
+    const PP: u32 = BASE + 0x8_1000;
+    const PKT: u32 = BASE + 0x8_2000;
+    const GS_OBJ: u32 = BASE + 0x8_3000;
+
+    fn old_state_change(c: &mut Cpu) {
+        ssx3_ee::s12::f_00363c20__generated(c);
+    }
+    fn new_state_change(c: &mut Cpu) {
+        a_defer_man_emit_state_change(c);
+    }
+
+    #[test]
+    fn defer_man_emit_state_change_boundary() {
+        fakes::boundary_mapped(
+            old_state_change,
+            new_state_change,
+            240,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0036_3c20);
+                for (i, &w) in ALPHA_TABLE.iter().enumerate() {
+                    put32(c, 0x0049_1fb0 + 4 * i as u32, w);
+                }
+                fill(c, &mut r, THIS + LAST_STATE, 0x40 / 4);
+                fill(c, &mut r, THIS + SCISSOR_TABLE - 4, 0x100 / 4);
+                fill(c, &mut r, GS_OBJ + 0x5a00, 0x100 / 4);
+                put32(c, GAME_GP + GP_GRAPHICS_MAN, GS_OBJ);
+                fill(c, &mut r, PP, 0x10 / 4);
+                fill(c, &mut r, PKT, 0x200 / 4);
+                put32(c, PP, PKT + 0x10 * (seed % 4));
+
+                let material = seed % 9;
+                let mut state = [0u32; 5];
+                for w in state.iter_mut() {
+                    *w = r.next_u32();
+                }
+                state[0] = (state[0] & !0x3c0) | (material << 6);
+                state[2] = (state[2] & !0x1f) | ((seed / 7) % 32);
+                put_words(c, STATE, &state);
+                for k in 0..5u32 {
+                    let v = if (seed >> k) & 1 == 0 {
+                        state[k as usize]
+                    } else {
+                        r.next_u32()
+                    };
+                    put32(c, THIS + LAST_STATE + 4 * k, v);
+                }
+                // Equal in the fields the sections compare for some seeds, differing in others.
+                if (seed / 32) % 3 == 0 {
+                    put32(
+                        c,
+                        THIS + LAST_STATE + 4,
+                        state[1] ^ (1 << ((seed / 3) % 32)),
+                    );
+                }
+                if (seed / 32) % 3 == 1 {
+                    put32(
+                        c,
+                        THIS + LAST_STATE,
+                        state[0] ^ (1 << (3 + (seed / 5) % 29)),
+                    );
+                }
+                let layer = (seed / 2) % 3;
+                put32(
+                    c,
+                    THIS + LAST_KEY,
+                    if seed % 3 == 0 {
+                        state[3] & 0x3fff_ffff
+                    } else {
+                        r.next_u32()
+                    },
+                );
+                put32(
+                    c,
+                    THIS + LAST_LAYER,
+                    if seed % 4 < 2 {
+                        layer
+                    } else {
+                        r.next_u32() % 3
+                    },
+                );
+                put32(
+                    c,
+                    THIS + LAST_SCISSOR,
+                    if seed % 5 < 2 {
+                        state[2] & 0x1f
+                    } else {
+                        r.next_u32() % 32
+                    },
+                );
+
+                c.g[A0][0] = THIS as u64;
+                c.g[A1][0] = STATE as u64;
+                c.g[A2][0] = if seed % 3 == 2 {
+                    (r.next_u32() as u64) << 32 | layer as u64
+                } else {
+                    layer as u64
+                };
+                c.g[A3][0] = high_bits(&mut r, seed) | PP as u64;
             },
             fakes::kernel_map,
             &[],

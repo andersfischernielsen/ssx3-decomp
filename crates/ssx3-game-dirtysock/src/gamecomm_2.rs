@@ -8,13 +8,12 @@
 //! (C++ names from `include/online/gamecomm.h`). Calls to every other function stay `gcall` by
 //! address (same-unit calls included) so the call logs match the generated twins'.
 //!
-//! `cGameComm_Update` (0x002570d8) is **held out of `TYPED` under Rule 4**. Its old `0x160`-byte
-//! frame holds a 0x100-byte payload buffer at `sp+0` written by the legacy `PROTO_PING_RESPONSE`
-//! (0x003e7500, which copies the reply payload through `0x0041605c` into the `a1 = sp` pointer),
-//! then read by legacy `STRNCMP` (0x00416b18, `a0 = sp`, `a1 = "SSXPingServer"`,
-//! `a2 = 0xd`). The same response writes a 16-byte header at `sp+0x100` (its `a3` argument); typed
-//! code later reads the word at `sp+0x108` to compare against `mPingID[]`. The function is
-//! therefore left register-level with its old body and the frontier stops at `cGameComm_Update`.
+//! `cGameComm_Update` (0x002570d8) is typed here (cluster n47). The ping phase takes each queued
+//! reply with the owned `lobbyapi_2::proto_ping_reply` core (header words and payload as Rust
+//! values, so no `0x100` payload or 16-byte header lives on the guest stack), compares the payload
+//! with the ping-server tag in Rust and walks the known ping ids; the two ping loops keep their
+//! event back edges (`0x257110`, `0x257158`). The state machine is the two 16-way tables of the
+//! old body (server / client order); every callee stays a `gcall` by address.
 //!
 //! `cGameComm_ReceivePackets` is a dispatcher-shaped drain loop whose back edge at `0x00257d00`
 //! can unwind a VBlank; it keeps the old `0x40` frame (with `ra`/`s0`..`s2` saved) and accepts the
@@ -26,7 +25,8 @@
 
 use crate::abi::{arg, arg64, div, set_ret};
 use crate::call::{gcall, Unwound};
-use crate::events::back_edge_unwinds;
+use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::lobbyapi_2::proto_ping_reply;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -52,6 +52,23 @@ const C_GAME_COMM_SET_TIMEOUT_TIMER: u32 = 0x0025_8870;
 const C_GAME_COMM_ALLOC_PACKET: u32 = 0x0025_8188;
 const C_COMM_SYSTEM_CHANNEL_RECV: u32 = 0x0025_5dc0;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
+const C_GAME_COMM_SET_STATE: u32 = 0x0025_7038;
+const C_GAME_COMM_TICK_COUNTDOWNS: u32 = 0x0025_7750;
+const C_GAME_COMM_CHECK_CONNECTION: u32 = 0x0025_77c8;
+const C_GAME_COMM_FLUSH_SEND_QUEUE: u32 = 0x0025_7dc0;
+const C_GAME_COMM_PROCESS_CONTROL_PACKETS: u32 = 0x0025_7f98;
+const C_GAME_COMM_RECV_BULK_DATA: u32 = 0x0025_81f8;
+const C_GAME_COMM_SEND_BULK_DATA: u32 = 0x0025_82a0;
+const C_GAME_COMM_IS_TIMER_A124_IDLE: u32 = 0x0025_81d8;
+const C_GAME_COMM_SET_TIMER_A124: u32 = 0x0025_81e8;
+const C_GAME_COMM_IS_TIMER_B12C_IDLE: u32 = 0x0025_8280;
+const C_GAME_COMM_SET_TIMER_B12C: u32 = 0x0025_8290;
+const C_GAME_COMM_CHECK_PEER_TIMEOUT: u32 = 0x0025_7a80;
+const C_COMM_SYSTEM_GET_CHANNEL_LATENCY: u32 = 0x0025_5d88;
+const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
+const BE_NETWORK_INT_PACK_PLAYER_DATA: u32 = 0x0014_e2c8;
+const BE_NETWORK_INT_UNPACK_PLAYER_DATA: u32 = 0x0014_e5c8;
+const PROTO_PING_REQUEST: u32 = 0x003e_7450;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -62,13 +79,18 @@ const GP_CONN: u32 = 0x238;
 const GP_VOIP: u32 = 0x304;
 const GP_QUIT_SAVED: u32 = 0x6a0;
 const GP_QUIT_INDEX: u32 = 0x69c;
+/// The per-tick ping-stall step (`.lit4`, `gp - 0x4b78`) and the ping-server tag (`0x481380`).
+const GP_STALL_STEP: u32 = 0x4b78;
+const PING_TAG: u32 = 0x0048_1380;
 
 /// Application and game-module fields: game module (`app + 0x84`), the UI state manager's list
 /// (`game + 0x48`) and the AI race manager (`game + 0x224`).
 const APP_GAME_MODULE: u32 = 0x84;
-#[cfg(test)]
+/// The application's BE library pointer (`app + 0x78`), whose interface 7 drives the handshake.
+const APP_BE_LIBRARY: u32 = 0x78;
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI_STATE: u32 = 0x48;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_RACE_MANAGER: u32 = 0x224;
 
 /// The word read while opening the quit screen (`0x00440000 + 0x2900`) and the quit-screen table
@@ -119,6 +141,21 @@ const C_LOADING: u32 = 0xac;
 const C_STALL_TIMER: u32 = 0xb0;
 const C_PACKET_CACHE: u32 = 0x134;
 const C_UNPAUSE_FLAG: u32 = 0x3f8;
+const C_SERVER: u32 = 0x44;
+const C_PING_COUNT: u32 = 0xb8;
+const C_PING_DELAY: u32 = 0xbc;
+const C_PING_ADDR: u32 = 0xc0;
+const C_PING_ID: u32 = 0xc4;
+const C_SERVER_SETTINGS: u32 = 0xd4;
+const C_CLIENT_BROADBAND: u32 = 0x100;
+const C_LATENCY_SERVER: u32 = 0x114;
+const C_LATENCY_CLIENT: u32 = 0x118;
+const C_PING_TIMER: u32 = 0x138;
+const C_PING_RECEIVED: u32 = 0x13c;
+const C_PING_SOCKET: u32 = 0x140;
+const C_BE_BUFFER: u32 = 0x3ec;
+const C_BE_BUFFER_SIZE: u32 = 0x3f0;
+
 const C_UNPAUSE_TIMER: u32 = 0x3fc;
 
 /// The four receive rings start at `+0x144`; each is `0x88` bytes: head `+0`, tail `+4`, then 32
@@ -435,6 +472,37 @@ pub fn tick_quit_countdown(c: &mut Cpu, this: u32) -> R<()> {
 /// (`length - 4` bytes) to `out`, free the packet, clear the stall counters when `ring == 0`,
 /// rearm the link timeout to `0x708` when it is positive, and return the payload length.
 pub fn pop_packet(c: &mut Cpu, this: u32, ring: u64, out: u32) -> R<u32> {
+    pop_packet_with(c, this, ring, &mut |c, src, count| {
+        gcall(c, EA_MEM_COPY, [out, src, count])?;
+        Ok(())
+    })
+}
+
+/// [`pop_packet`] with the payload as a Rust value (owned-result core): the payload length
+/// (the old `v0`, 0 when nothing was popped) and the payload bytes, read before the packet is
+/// freed. Nothing is written to guest memory for the caller.
+pub fn pop_packet_value(c: &mut Cpu, this: u32, ring: u64) -> R<(u32, Vec<u8>)> {
+    let mut bytes = Vec::new();
+    let len = pop_packet_with(c, this, ring, &mut |c, src, count| {
+        let count = count as i32;
+        if count > 0 {
+            bytes = (0..count as u32)
+                .map(|i| c.lbu(src.wrapping_add(i)) as u8)
+                .collect();
+        }
+        Ok(())
+    })?;
+    Ok((len, bytes))
+}
+
+/// The pop itself; `copy(c, payload_address, payload_length)` takes the payload before the
+/// packet is freed.
+fn pop_packet_with(
+    c: &mut Cpu,
+    this: u32,
+    ring: u64,
+    copy: &mut dyn FnMut(&mut Cpu, u32, u32) -> R<()>,
+) -> R<u32> {
     if c.lw(this.wrapping_add(C_ERROR)) != 0 {
         return Ok(0);
     }
@@ -461,12 +529,7 @@ pub fn pop_packet(c: &mut Cpu, this: u32, ring: u64, out: u32) -> R<u32> {
     let packet = rd32(c, slot.wrapping_add(C_QUEUE_SLOTS));
     let length = c.lhu(packet.wrapping_add(2)) as u32;
     let payload = length.wrapping_sub(4);
-    let payload_sx = sx(payload);
-    gcall(
-        c,
-        EA_MEM_COPY,
-        [out, packet.wrapping_add(4), payload_sx as u32],
-    )?;
+    copy(c, packet.wrapping_add(4), payload)?;
     gcall(c, C_GAME_COMM_FREE_PACKET, [this, packet])?;
     if ring == 0 {
         wr32(c, this.wrapping_add(C_SYNC_INPUT_DELAY), 0);
@@ -603,6 +666,364 @@ fn receive_packets_resume(c: &mut Cpu, this: u32, frame: u32, packet: u32) -> R<
     recv_run(c, this, frame, Some(packet))
 }
 
+// --- cGameComm_Update. -------------------------------------------------------------------------
+
+/// Is `payload` (the ping reply's bytes; the bytes after it count as NUL) the ping-server tag
+/// `strncmp(payload, "SSXPingServer", 13) == 0`? The tag is read from the guest string.
+fn is_ping_server_tag(c: &mut Cpu, payload: &[u8]) -> bool {
+    for i in 0..13u32 {
+        let have = payload.get(i as usize).copied().unwrap_or(0);
+        let want = c.lbu(PING_TAG.wrapping_add(i)) as u8;
+        if have != want {
+            return false;
+        }
+        if have == 0 {
+            return true;
+        }
+    }
+    true
+}
+
+/// The ping phase of `cGameComm_Update`: while the ping timer runs (counted down once per
+/// update), take queued ping replies; a reply that carries the server tag and a known ping id
+/// ends the phase (`mPingTimer = 0`, `mPingReceived = 1`); with no more replies, fewer than four
+/// pings sent and the send delay run out, send the next ping request.
+fn update_ping(c: &mut Cpu, this: u32) -> R<()> {
+    let timer = c.lw(this.wrapping_add(C_PING_TIMER)) as u32 as i32;
+    if timer <= 0 {
+        return Ok(());
+    }
+    wr32(
+        c,
+        this.wrapping_add(C_PING_TIMER),
+        timer.wrapping_sub(1) as u32,
+    );
+    let socket = rd32(c, this.wrapping_add(C_PING_SOCKET));
+    loop {
+        // The old loop head at 0x257190: the response call, then the back-edge event check.
+        let (word, reply) = proto_ping_reply(c, socket, 0x100)?;
+        let Some(reply) = reply.filter(|_| word != 0) else {
+            break;
+        };
+        if event_due(c) {
+            deliver_event_here(c, 0x0025_7110);
+        }
+        if !is_ping_server_tag(c, &reply.payload) {
+            continue;
+        }
+        let count = c.lw(this.wrapping_add(C_PING_COUNT)) as u32 as i32;
+        if count > 0 {
+            let wanted = reply.header[2];
+            let mut found = rd32(c, this.wrapping_add(C_PING_ID)) == wanted;
+            let mut i = 1;
+            while !found && i < count {
+                let id = rd32(c, this.wrapping_add(C_PING_ID + 4 * (i as u32)));
+                if id == wanted {
+                    found = true;
+                } else {
+                    i += 1;
+                    if event_due(c) {
+                        deliver_event_here(c, 0x0025_7158);
+                    }
+                }
+            }
+            if found {
+                wr32(c, this.wrapping_add(C_PING_TIMER), 0);
+                wr32(c, this.wrapping_add(C_PING_RECEIVED), 1);
+            }
+        }
+        if (c.lw(this.wrapping_add(C_PING_TIMER)) as u32 as i32) <= 0 {
+            return Ok(());
+        }
+    }
+    // The loop ended on an empty queue (0x2571b0).
+    if (c.lw(this.wrapping_add(C_PING_TIMER)) as u32 as i32) <= 0 {
+        return Ok(());
+    }
+    if (c.lw(this.wrapping_add(C_PING_COUNT)) as u32 as i32) >= 4 {
+        return Ok(());
+    }
+    let delay = c.lw(this.wrapping_add(C_PING_DELAY)) as u32 as i32;
+    if delay > 0 {
+        wr32(
+            c,
+            this.wrapping_add(C_PING_DELAY),
+            delay.wrapping_sub(1) as u32,
+        );
+        return Ok(());
+    }
+    let addr = rd32(c, this.wrapping_add(C_PING_ADDR));
+    let request = gcall(c, PROTO_PING_REQUEST, [socket, addr, PING_TAG, 0xe])?;
+    let sent = rd32(c, this.wrapping_add(C_PING_COUNT));
+    wr32(
+        c,
+        this.wrapping_add(C_PING_ID.wrapping_add(sent.wrapping_mul(4))),
+        request,
+    );
+    wr32(c, this.wrapping_add(C_PING_COUNT), sent.wrapping_add(1));
+    wr32(c, this.wrapping_add(C_PING_DELAY), 4);
+    Ok(())
+}
+
+fn set_state(c: &mut Cpu, this: u32, state: u32) -> R<()> {
+    gcall(c, C_GAME_COMM_SET_STATE, [this, state])?;
+    Ok(())
+}
+
+/// A bool answer: the callee's whole `v0` is nonzero.
+fn gcall_nonzero(c: &mut Cpu, f: u32, args: [u32; 1]) -> R<bool> {
+    gcall(c, f, args)?;
+    Ok(c.g[V0][0] != 0)
+}
+
+fn timer_a_idle(c: &mut Cpu, this: u32) -> R<bool> {
+    gcall_nonzero(c, C_GAME_COMM_IS_TIMER_A124_IDLE, [this])
+}
+
+fn timer_b_idle(c: &mut Cpu, this: u32) -> R<bool> {
+    gcall_nonzero(c, C_GAME_COMM_IS_TIMER_B12C_IDLE, [this])
+}
+
+fn timer_a_set(c: &mut Cpu, this: u32, data: u32, size: u32) -> R<()> {
+    gcall(c, C_GAME_COMM_SET_TIMER_A124, [this, data, size])?;
+    Ok(())
+}
+
+fn timer_b_set(c: &mut Cpu, this: u32, data: u32, size: u32) -> R<()> {
+    gcall(c, C_GAME_COMM_SET_TIMER_B12C, [this, data, size])?;
+    Ok(())
+}
+
+/// Send (`which` 0) or receive (`which` 1) the BE sync block through the BE network interface.
+fn be_pack(c: &mut Cpu, iface: u32, which: u32, this: u32) -> R<()> {
+    let buffer = rd32(c, this.wrapping_add(C_BE_BUFFER));
+    gcall(c, BE_NETWORK_INT_PACK_PLAYER_DATA, [iface, which, buffer])?;
+    Ok(())
+}
+
+fn be_unpack(c: &mut Cpu, iface: u32, which: u32, this: u32) -> R<()> {
+    let buffer = rd32(c, this.wrapping_add(C_BE_BUFFER));
+    gcall(c, BE_NETWORK_INT_UNPACK_PLAYER_DATA, [iface, which, buffer])?;
+    Ok(())
+}
+
+/// Start sending the BE block (`SetTimerB12C(buffer, size)`).
+fn timer_b_set_be(c: &mut Cpu, this: u32) -> R<()> {
+    let buffer = rd32(c, this.wrapping_add(C_BE_BUFFER));
+    let size = rd32(c, this.wrapping_add(C_BE_BUFFER_SIZE));
+    timer_b_set(c, this, buffer, size)
+}
+
+fn timer_a_set_be(c: &mut Cpu, this: u32) -> R<()> {
+    let buffer = rd32(c, this.wrapping_add(C_BE_BUFFER));
+    let size = rd32(c, this.wrapping_add(C_BE_BUFFER_SIZE));
+    timer_a_set(c, this, buffer, size)
+}
+
+/// Measure the channel latency into the float word at `this + field` (the callee answers it in
+/// `f0`).
+fn store_latency(c: &mut Cpu, this: u32, field: u32) -> R<()> {
+    let conn = rd32(c, gp_below(c, GP_CONN));
+    let channel = rd32(c, this.wrapping_add(C_CHANNEL));
+    gcall(c, C_COMM_SYSTEM_GET_CHANNEL_LATENCY, [conn, channel])?;
+    let latency = c.f[0];
+    wr32(c, this.wrapping_add(field), latency);
+    Ok(())
+}
+
+/// One step of the handshake state machine: the server order when `mServer` is set, the client
+/// order (each send/receive pair swapped) otherwise; states 15 and up do nothing.
+fn update_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
+    let state = rd32(c, this.wrapping_add(C_STATE));
+    if state >= 0x10 {
+        return Ok(());
+    }
+    let server = rd32(c, this.wrapping_add(C_SERVER)) != 0;
+    let settings = this.wrapping_add(C_SERVER_SETTINGS);
+    let broadband = this.wrapping_add(C_CLIENT_BROADBAND);
+    let latency_a = this.wrapping_add(C_LATENCY_SERVER);
+    let latency_b = this.wrapping_add(C_LATENCY_CLIENT);
+    if server {
+        match state {
+            0 => set_state(c, this, 1)?,
+            1 => {
+                timer_b_set(c, this, settings, 0x2c)?;
+                set_state(c, this, 2)?;
+            }
+            2 => {
+                if timer_b_idle(c, this)? {
+                    set_state(c, this, 3)?;
+                }
+            }
+            3 => {
+                timer_a_set(c, this, broadband, 0x14)?;
+                set_state(c, this, 4)?;
+            }
+            4 => {
+                if timer_a_idle(c, this)? {
+                    set_state(c, this, 5)?;
+                }
+            }
+            5 => {
+                be_pack(c, iface, 0, this)?;
+                timer_b_set_be(c, this)?;
+                set_state(c, this, 6)?;
+            }
+            6 => {
+                if timer_b_idle(c, this)? {
+                    set_state(c, this, 7)?;
+                }
+            }
+            7 => {
+                timer_a_set_be(c, this)?;
+                set_state(c, this, 8)?;
+            }
+            8 => {
+                if timer_a_idle(c, this)? {
+                    be_unpack(c, iface, 1, this)?;
+                    set_state(c, this, 9)?;
+                }
+            }
+            9 => {
+                store_latency(c, this, C_LATENCY_SERVER)?;
+                timer_b_set(c, this, latency_a, 4)?;
+                set_state(c, this, 10)?;
+            }
+            10 => {
+                if timer_b_idle(c, this)? {
+                    set_state(c, this, 11)?;
+                }
+            }
+            11 => {
+                timer_a_set(c, this, latency_b, 4)?;
+                set_state(c, this, 12)?;
+            }
+            12 => {
+                if timer_a_idle(c, this)? {
+                    set_state(c, this, 13)?;
+                }
+            }
+            13 => set_state(c, this, 14)?,
+            14 => {
+                gcall(c, C_GAME_COMM_CHECK_PEER_TIMEOUT, [this])?;
+            }
+            _ => {}
+        }
+    } else {
+        match state {
+            0 => set_state(c, this, 3)?,
+            3 => {
+                timer_a_set(c, this, settings, 0x2c)?;
+                set_state(c, this, 4)?;
+            }
+            4 => {
+                if timer_a_idle(c, this)? {
+                    set_state(c, this, 1)?;
+                }
+            }
+            1 => {
+                timer_b_set(c, this, broadband, 0x14)?;
+                set_state(c, this, 2)?;
+            }
+            2 => {
+                if timer_b_idle(c, this)? {
+                    set_state(c, this, 7)?;
+                }
+            }
+            7 => {
+                timer_a_set_be(c, this)?;
+                set_state(c, this, 8)?;
+            }
+            8 => {
+                if timer_a_idle(c, this)? {
+                    be_unpack(c, iface, 0, this)?;
+                    set_state(c, this, 5)?;
+                }
+            }
+            5 => {
+                be_pack(c, iface, 1, this)?;
+                timer_b_set_be(c, this)?;
+                set_state(c, this, 6)?;
+            }
+            6 => {
+                if timer_b_idle(c, this)? {
+                    set_state(c, this, 11)?;
+                }
+            }
+            11 => {
+                timer_a_set(c, this, latency_a, 4)?;
+                set_state(c, this, 12)?;
+            }
+            12 => {
+                if timer_a_idle(c, this)? {
+                    set_state(c, this, 9)?;
+                }
+            }
+            9 => {
+                store_latency(c, this, C_LATENCY_CLIENT)?;
+                timer_b_set(c, this, latency_b, 4)?;
+                set_state(c, this, 10)?;
+            }
+            10 => {
+                if timer_b_idle(c, this)? {
+                    set_state(c, this, 13)?;
+                }
+            }
+            13 => set_state(c, this, 14)?,
+            14 => {
+                gcall(c, C_GAME_COMM_CHECK_PEER_TIMEOUT, [this])?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// `void cGameComm_Update(cGameComm* self)` (0x002570d8): one update of the game link: the ping
+/// phase, the stall timer's per-tick decay (floored at 0), the unpause countdown, the wait popup,
+/// the countdown ticks and connection check, the packet receive/flush/bulk/control passes and a
+/// second connection check (either ends the update when it reports the session over), then one
+/// step of the handshake state machine.
+pub fn update(c: &mut Cpu, this: u32) -> R<()> {
+    update_ping(c, this)?;
+    let stall = FpuF32(rd32(c, this.wrapping_add(C_STALL_TIMER)));
+    let step = FpuF32(rd32(c, gp_below(c, GP_STALL_STEP)));
+    let stall = stall - step;
+    wr32(c, this.wrapping_add(C_STALL_TIMER), stall.0);
+    if stall.lt(FpuF32(0)) {
+        wr32(c, this.wrapping_add(C_STALL_TIMER), 0);
+    }
+    let unpause = c.lw(this.wrapping_add(C_UNPAUSE_TIMER)) as u32 as i32;
+    if unpause > 0 {
+        wr32(
+            c,
+            this.wrapping_add(C_UNPAUSE_TIMER),
+            unpause.wrapping_sub(1) as u32,
+        );
+    }
+    gcall(c, C_GAME_COMM_UPDATE_WAIT_POPUP, [this])?;
+    gcall(c, C_GAME_COMM_TICK_COUNTDOWNS, [this])?;
+    if gcall_nonzero(c, C_GAME_COMM_CHECK_CONNECTION, [this])? {
+        return Ok(());
+    }
+    for pass in [
+        C_GAME_COMM_RECEIVE_PACKETS,
+        C_GAME_COMM_FLUSH_SEND_QUEUE,
+        C_GAME_COMM_RECV_BULK_DATA,
+        C_GAME_COMM_SEND_BULK_DATA,
+        C_GAME_COMM_PROCESS_CONTROL_PACKETS,
+    ] {
+        gcall(c, pass, [this])?;
+    }
+    if gcall_nonzero(c, C_GAME_COMM_CHECK_CONNECTION, [this])? {
+        return Ok(());
+    }
+    let app = rd32(c, gp_below(c, GP_APP));
+    let be = rd32(c, app.wrapping_add(APP_BE_LIBRARY));
+    let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [be, 7])?;
+    update_state(c, this, iface)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -661,6 +1082,12 @@ fn a_tick_quit_countdown(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = update(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_pop_packet(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = pop_packet(c, arg(c, 0), arg64(c, 1), arg(c, 2));
@@ -686,6 +1113,7 @@ fn a_receive_packets(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0025_70d8, a_update, "cGameComm_Update"),
     (0x0025_7610, a_reset_race_sync, "cGameComm_ResetRaceSync"),
     (
         0x0025_7678,
@@ -737,6 +1165,13 @@ mod tests {
 
     const SEEDS: u32 = 128;
     const TICK_SEEDS: u32 = 256;
+
+    /// `cGameComm_Update`'s fake answers (`CFG + 0x40`: the two `CheckConnection` answers, the
+    /// two timer-idle answers, the interface, the latency float, the ping request answer, and the
+    /// `CheckConnection` call counter) and its ping object and reply buffer.
+    const CFG_U: u32 = CFG + 0x40;
+    const UPD_PING: u32 = DATA + 0x24000;
+    const UPD_PBUF: u32 = DATA + 0x24100;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -802,6 +1237,57 @@ mod tests {
             answer(c, sx(v));
         };
         fake_317e50 s10 f_00317e50__generated |c| answer(c, 0);
+        fake_257750 s06 f_00257750__generated |c| answer(c, 0);
+        fake_2577c8 s06 f_002577c8__generated |c| {
+            // Update calls it twice: the first and second answers are two config words.
+            let n = c.bus.read32(CFG_U + 0x1c);
+            c.bus.write32(CFG_U + 0x1c, n.wrapping_add(1));
+            let v = c.bus.read32(CFG_U + 4 * n.min(1));
+            answer(c, sx(v));
+        };
+        fake_257dc0 s06 f_00257dc0__generated |c| answer(c, 0);
+        fake_2581f8 s06 f_002581f8__generated |c| answer(c, 0);
+        fake_2582a0 s06 f_002582a0__generated |c| answer(c, 0);
+        fake_257f98 s06 f_00257f98__generated |c| answer(c, 0);
+        fake_14dd58 s01 f_0014dd58__generated |c| {
+            let v = c.bus.read32(CFG_U + 0x10);
+            answer(c, sx(v));
+        };
+        fake_257038 s06 f_00257038__generated |c| answer(c, 0);
+        fake_2581d8 s06 f_002581d8__generated |c| {
+            let v = c.bus.read32(CFG_U + 8);
+            answer(c, sx(v));
+        };
+        fake_258280 s06 f_00258280__generated |c| {
+            let v = c.bus.read32(CFG_U + 0xc);
+            answer(c, sx(v));
+        };
+        fake_2581e8 s06 f_002581e8__generated |c| answer(c, 0);
+        fake_258290 s06 f_00258290__generated |c| answer(c, 0);
+        fake_14e2c8 s01 f_0014e2c8__generated |c| answer(c, 0);
+        fake_14e5c8 s01 f_0014e5c8__generated |c| answer(c, 0);
+        fake_257a80 s06 f_00257a80__generated |c| answer(c, 0);
+        fake_255d88 s06 f_00255d88__generated |c| {
+            c.f[0] = c.bus.read32(CFG_U + 0x14);
+            answer(c, 0);
+        };
+        fake_3e7450 s14 f_003e7450__generated |c| {
+            let v = c.bus.read32(CFG_U + 0x18);
+            answer(c, sx(v));
+        };
+    }
+
+    /// `ProtoPingResponse` is a producer the typed side folds into the owned
+    /// `proto_ping_reply` core: the old body runs it for real, its calls are not compared.
+    fn fake_3e7500(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_3e7500),
+                ssx3_ee::s14::f_003e7500__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s14::f_003e7500__generated);
     }
 
     fn arm(c: &mut Cpu) {
@@ -883,6 +1369,31 @@ mod tests {
                 fake_317e50,
                 prev_cell(fake_317e50),
             );
+            macro_rules! hook_all {
+                ($($slot:path, $fake:ident;)*) => {
+                    $(hook(addr_of_mut!($slot), $fake, prev_cell($fake));)*
+                };
+            }
+            hook_all! {
+                ssx3_ee::s06::OVERRIDE_00257750, fake_257750;
+                ssx3_ee::s06::OVERRIDE_002577C8, fake_2577c8;
+                ssx3_ee::s06::OVERRIDE_00257DC0, fake_257dc0;
+                ssx3_ee::s06::OVERRIDE_002581F8, fake_2581f8;
+                ssx3_ee::s06::OVERRIDE_002582A0, fake_2582a0;
+                ssx3_ee::s06::OVERRIDE_00257F98, fake_257f98;
+                ssx3_ee::s01::OVERRIDE_0014DD58, fake_14dd58;
+                ssx3_ee::s06::OVERRIDE_00257038, fake_257038;
+                ssx3_ee::s06::OVERRIDE_002581D8, fake_2581d8;
+                ssx3_ee::s06::OVERRIDE_00258280, fake_258280;
+                ssx3_ee::s06::OVERRIDE_002581E8, fake_2581e8;
+                ssx3_ee::s06::OVERRIDE_00258290, fake_258290;
+                ssx3_ee::s01::OVERRIDE_0014E2C8, fake_14e2c8;
+                ssx3_ee::s01::OVERRIDE_0014E5C8, fake_14e5c8;
+                ssx3_ee::s06::OVERRIDE_00257A80, fake_257a80;
+                ssx3_ee::s06::OVERRIDE_00255D88, fake_255d88;
+                ssx3_ee::s14::OVERRIDE_003E7450, fake_3e7450;
+                ssx3_ee::s14::OVERRIDE_003E7500, fake_3e7500;
+            }
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1412,6 +1923,198 @@ mod tests {
             a_receive_packets,
             SEEDS,
             &receive_packets_fixture,
+        );
+    }
+
+    // --- cGameComm_Update. ---------------------------------------------------------------------
+
+    /// The old body's two state jump tables (`.rodata` at `0x480510` for a server, `0x480550`
+    /// for a client; zero in the test machine): the arm of each state.
+    const STATE_TABLE_SERVER: [u32; 16] = [
+        0x0025_7428,
+        0x0025_72e8,
+        0x0025_72f8,
+        0x0025_7310,
+        0x0025_7320,
+        0x0025_7338,
+        0x0025_7464,
+        0x0025_7488,
+        0x0025_7348,
+        0x0025_7370,
+        0x0025_7518,
+        0x0025_738c,
+        0x0025_7398,
+        0x0025_75dc,
+        0x0025_75f0,
+        0x0025_75f8,
+    ];
+    const STATE_TABLE_CLIENT: [u32; 16] = [
+        0x0025_73dc,
+        0x0025_743c,
+        0x0025_7464,
+        0x0025_73f0,
+        0x0025_7418,
+        0x0025_74e0,
+        0x0025_7518,
+        0x0025_7488,
+        0x0025_74ac,
+        0x0025_7584,
+        0x0025_75b8,
+        0x0025_753c,
+        0x0025_7560,
+        0x0025_75dc,
+        0x0025_75f0,
+        0x0025_75f8,
+    ];
+
+    fn put_bytes(c: &mut Cpu, at: u32, bytes: &[u8]) {
+        for (i, b) in bytes.iter().enumerate() {
+            c.sb(at.wrapping_add(i as u32), *b as u64);
+        }
+    }
+
+    /// Ping phase (`(seed / 34) % 8`): 0 timer off; 1 reply with the wrong tag, then an empty
+    /// queue with the send delay run out (a ping request); 2 tag match with no known pings, send
+    /// delay counting down; 3 and 4 tag match with the id at index 0 / 2 of three (ends the phase,
+    /// timer 0); 5 tag match, no id known (full scan), delay counting down; 6 timer 1 (counted
+    /// to 0, nothing queued); 7 reply with a zero first header word, four pings already sent.
+    /// Then the stall timer decay (1.0, 0.1 clamped, 0, -0.0, exactly the step, 4096.0) and the
+    /// unpause countdown (0, 1, 5, -1); the first or second `CheckConnection` answer ends the
+    /// update (`(seed / 272) % 3`); then the state machine: `seed % 34` is server/client times
+    /// state 0..15 and an out-of-range state (unsigned compare), with both timer-idle answers
+    /// taken from the seed so every `if idle` arm is taken and skipped. Not covered: a payload
+    /// shorter than the tag without a NUL (the old body would read stale stack), an event due at
+    /// a back edge (native code charges no cycles).
+    fn update_fixture(c: &mut Cpu, seed: u32) {
+        start(c, seed, 0x0025_70d8);
+        clear_words(c, OBJ, 0x600 / 4);
+        clear_words(c, APP, 0x40);
+        clear_words(c, UPD_PING, 0x40);
+        clear_words(c, UPD_PBUF, 0x80);
+        put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
+        put32(c, GAME_GP.wrapping_sub(GP_CONN), CONN);
+        put32(c, GAME_GP.wrapping_sub(GP_STALL_STEP), 0x3e19_999a);
+        put32(c, APP + APP_BE_LIBRARY, 0x00c1_0000);
+        put_bytes(c, PING_TAG, b"SSXPingServer\0");
+        for i in 0..16usize {
+            put32(c, 0x0048_0510 + 4 * i as u32, STATE_TABLE_SERVER[i]);
+            put32(c, 0x0048_0550 + 4 * i as u32, STATE_TABLE_CLIENT[i]);
+        }
+
+        let state_case = seed % 34;
+        let server = state_case / 17;
+        let state = if state_case % 17 == 16 {
+            0xffff_fff0
+        } else {
+            state_case % 17
+        };
+        let ping_case = (seed / 34) % 8;
+        let chk_case = (seed / 272) % 3;
+        let idle = (seed / 5) % 4;
+
+        put32(c, OBJ + C_STATE, state);
+        put32(c, OBJ + C_SERVER, server);
+        put32(c, OBJ + C_CHANNEL, 7);
+        put32(c, OBJ + C_BE_BUFFER, 0x00c2_0000);
+        put32(c, OBJ + C_BE_BUFFER_SIZE, 0xc44);
+        put32(c, OBJ + C_PING_SOCKET, UPD_PING);
+        put32(c, OBJ + C_PING_ADDR, 0x0a00_0001);
+        let stall = [
+            0x3f80_0000,
+            0x3dcc_cccd,
+            0,
+            0x8000_0000,
+            0x3e19_999a,
+            0x4580_0000,
+        ][(seed % 6) as usize];
+        put32(c, OBJ + C_STALL_TIMER, stall);
+        put32(
+            c,
+            OBJ + C_UNPAUSE_TIMER,
+            [0, 1, 5, 0xffff_ffff][((seed / 7) % 4) as usize],
+        );
+
+        put32(c, CFG_U, if chk_case == 1 { 1 } else { 0 });
+        put32(c, CFG_U + 4, if chk_case == 2 { 1 } else { 0 });
+        put32(c, CFG_U + 8, idle & 1);
+        put32(c, CFG_U + 0xc, idle >> 1);
+        put32(c, CFG_U + 0x10, 0x00c3_0000);
+        put32(c, CFG_U + 0x14, 0x3f00_0000 | seed);
+        put32(c, CFG_U + 0x18, 0x00c4_0000 | seed);
+        put32(c, CFG_U + 0x1c, 0);
+
+        // The ping object: flagged (no re-arm RPC), reply buffer at `UPD_PBUF`.
+        put32(c, UPD_PING + 4, 1);
+        put32(c, UPD_PING + 0x10, UPD_PBUF);
+        let ids = [0x1111_0001, 0x2222_0002, 0x3333_0003];
+        for (i, id) in ids.iter().enumerate() {
+            put32(c, OBJ + C_PING_ID + 4 * i as u32, *id);
+        }
+        let reply = |c: &mut Cpu, word0: u32, id: u32, text: &[u8]| {
+            put32(c, UPD_PBUF, word0);
+            put32(c, UPD_PBUF + 4, 0x0a00_0001);
+            put32(c, UPD_PBUF + 8, id);
+            put32(c, UPD_PBUF + 12, 0x5555_aaaa);
+            put_bytes(c, UPD_PBUF + 0x10, text);
+            put32(c, UPD_PING, 0x10 + text.len() as u32);
+        };
+        let good = b"SSXPingServer\0name=x\0";
+        match ping_case {
+            0 => put32(c, OBJ + C_PING_TIMER, 0),
+            1 => {
+                put32(c, OBJ + C_PING_TIMER, 3);
+                put32(c, OBJ + C_PING_COUNT, 2);
+                put32(c, OBJ + C_PING_DELAY, 0);
+                reply(c, 0x77, ids[0], b"XXXPingServer\0name=x\0");
+            }
+            2 => {
+                put32(c, OBJ + C_PING_TIMER, 3);
+                put32(c, OBJ + C_PING_COUNT, 0);
+                put32(c, OBJ + C_PING_DELAY, 3);
+                reply(c, 0x77, ids[0], good);
+            }
+            3 | 4 | 5 => {
+                put32(c, OBJ + C_PING_TIMER, 2);
+                put32(c, OBJ + C_PING_COUNT, 3);
+                put32(c, OBJ + C_PING_DELAY, 1);
+                let id = match ping_case {
+                    3 => ids[0],
+                    4 => ids[2],
+                    _ => 0x4444_0004,
+                };
+                reply(c, 0x77, id, good);
+            }
+            6 => {
+                put32(c, OBJ + C_PING_TIMER, 1);
+                put32(c, OBJ + C_PING_COUNT, 1);
+            }
+            _ => {
+                put32(c, OBJ + C_PING_TIMER, 4);
+                put32(c, OBJ + C_PING_COUNT, 4);
+                reply(c, 0, ids[0], good);
+            }
+        }
+        c.g[A0][0] = sx(OBJ);
+    }
+
+    // The old body's `STRNCMP` call is the typed side's Rust tag compare, and the old body runs
+    // `ProtoPingResponse` for real (folded): the strncmp call is dropped, its RAM effects stay.
+    fn update_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0041_6b18 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn update_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_002570d8__generated,
+            a_update,
+            816,
+            &update_fixture,
+            update_map,
+            &[],
         );
     }
 }

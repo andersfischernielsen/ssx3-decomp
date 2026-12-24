@@ -17,14 +17,22 @@
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
 //! are listed in the test-only `CANDIDATES`.
+//!
+//! n47: `cFEOptionsCredits_OnActivate`, `cFEOptionsCredits_Render`,
+//! `OVScreenProfileSavePDA_RefreshCardInfo` and `OVScreenProfileSavePDA_OnWidgetAction` are typed
+//! here (the credits' size boxes and the card device's text buffer are lent to virtual slots, real
+//! boundaries; the card text, the default player name and the measured rectangles are Rust values).
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
+use crate::text_layout;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_bytes, sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1747,6 +1755,412 @@ value_adapter!(
 );
 
 // ---------------------------------------------------------------------------------------------
+// OVScreenProfileSavePDA_RefreshCardInfo and _OnWidgetAction (ovstateprofile.cpp).
+
+/// A typed body that calls guest code and returns nothing (`v0` is whatever the last call left).
+macro_rules! void_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            $(let $arg = abi::arg64(c, $index);)*
+            if $native(c $(, $arg)*).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+/// Runs `f` with `text` (UTF-16, NUL-terminated) lent as read-only scratch below `sp`.
+fn with_wide<T>(c: &mut Cpu, text: &[u16], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let bytes = (((text.len() as u32 + 1) * 2) + 15) & !15;
+    with_stack(c, bytes, |c, buffer| {
+        for (index, unit) in text.iter().chain([&0u16]).enumerate() {
+            c.sh(buffer + 2 * index as u32, *unit as u64);
+        }
+        f(c, buffer)
+    })
+}
+
+/// Runs `f` with `text` (bytes) and a NUL lent as read-only scratch below `sp`.
+fn with_bytes<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let bytes = ((text.len() as u32 + 1) + 15) & !15;
+    with_stack(c, bytes, |c, buffer| {
+        for (index, byte) in text.iter().chain([&0u8]).enumerate() {
+            c.sb(buffer + index as u32, *byte as u64);
+        }
+        f(c, buffer)
+    })
+}
+
+/// The card manager's fields: the device object (`+0x434`, its table at `+0`), the selected slot
+/// (`+0x428`) and the word `OnWidgetAction` stores the chosen slot in (`+0xf8`).
+const MC_DEVICE_FIELD: u32 = 0x434;
+const MC_SELECTED_SLOT: u32 = 0x428;
+const MC_CHOSEN_SLOT: u32 = 0xf8;
+/// The manager's own table (`+0x748`), slot `8`.
+const MC_STATE_TABLE: u32 = 0x748;
+/// `cUIText` calls: `SetWrappedWideString(text, wide)`, `SetWideString(text, wide)`.
+const UI_TEXT_SET_WRAPPED_WIDE: u32 = 0x003a_0d00;
+const UI_TEXT_SET_WIDE: u32 = 0x003a_0e90;
+const MC_OVERLAY_CLOSE: u32 = 0x001d_8240;
+const PDA_DIR_INFO_INDEX: u32 = 0x001d_97e0;
+const STR_CARD_DEVICE_TEXT: u32 = la(0x0047_0000, 0x1d78);
+const STR_CARD_DEVICE_NAME: u32 = la(0x0047_0000, 0xf0);
+const STR_CARD_SLOT_FORMAT: u32 = la(0x0047_0000, 0x1d68);
+const STR_CARD_ARROW_A: u32 = la(0x0047_0000, 0x1d90);
+const STR_CARD_ARROW_B: u32 = la(0x0047_0000, 0x1da0);
+/// The colour (4 floats) the device name is drawn in.
+const CARD_NAME_COLOUR: u32 = la(0x004c_0000, 0x66c8);
+/// `cOVScreenProfileSavePDA` fields: the device's slot (`+0x21c`), the slot text (`+0x234`).
+const PDA_DEVICE_SLOT: u32 = 0x21c;
+const PDA_SLOT_TEXT: u32 = 0x234;
+/// Widget slots: `SetStatic` (`+0x40`) and the second state flag (`+0xc8`).
+const WIDGET_SET_STATIC: u32 = 0x40;
+const WIDGET_SET_FLAG: u32 = 0xc8;
+
+/// `OVScreenProfileSavePDA_RefreshCardInfo` (0x211380): refreshes the memory-card page. When the
+/// screen is in the right state (virtual slot `0x150`): with no card the overlay is closed and the
+/// slot list reset (end); otherwise the screen goes to mode 3 (slot `0x118`). Then the device's
+/// text (`MCManager_GetCardErrorText` of the selected slot, an owned value: lent only to the
+/// wrapped-text call), the selected slot into `+0x21c`, the device name object (its colour copied
+/// from rodata, its text filled by the device's slot `0x200` into a lent buffer, a real boundary),
+/// the six slot objects `player<n>` (the slot text the device writes at `+0x234`, then the object
+/// enabled and flagged by the device's predicates) and the two directory arrows (visible when the
+/// directory has an entry before/after). Nothing is returned.
+///
+/// Not reproduced: the stale `a1`..`a3` lanes of calls the old body left unset, and the card text
+/// buffer when the card answers nothing (the old body then passed whatever the stack held; an
+/// empty text is passed instead).
+pub fn ov_screen_profile_save_pda_refresh_card_info(c: &mut Cpu, this: u64) -> R<()> {
+    let app = gpw(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    if vcall(c, this, VTABLE, 0x150, &[])? != 0 {
+        let device = rd(c, manager, MC_DEVICE_FIELD);
+        if vcall(c, device, 0, 0x1a8, &[])? == 0 {
+            call(c, MC_OVERLAY_CLOSE, &[])?;
+            call(c, PDA_RESET_SLOT_LIST, &[this])?;
+            return Ok(());
+        }
+        if rd(c, this, pda::SCREEN_MODE) != 3 {
+            vcall(c, this, VTABLE, 0x118, &[3])?;
+        }
+    }
+    if vcall(c, this, VTABLE, 0x150, &[])? == 0 {
+        return Ok(());
+    }
+    let selected = rd(c, manager, MC_SELECTED_SLOT);
+    let text = ssx3_game_movie::movieplayer::get_card_error_text_value(
+        c,
+        manager as u32,
+        selected as u32,
+    )?
+    .unwrap_or_default();
+    let name = hash_of(c, STR_CARD_DEVICE_TEXT)?;
+    let screen = rd(c, this, SCREEN);
+    let label = call(c, UI_SCREEN_FIND_OBJECT, &[screen, name])?;
+    with_wide(c, &text, |c, buffer| {
+        call(c, UI_TEXT_SET_WRAPPED_WIDE, &[label, buffer as u64])
+    })?;
+    let selected = rd(c, manager, MC_SELECTED_SLOT);
+    wr(c, this, PDA_DEVICE_SLOT, selected);
+    vcall(c, this, VTABLE, 0x158, &[])?;
+    let name = hash_of(c, STR_CARD_DEVICE_NAME)?;
+    let screen = rd(c, this, SCREEN);
+    let device_label = call(c, UI_SCREEN_FIND_OBJECT, &[screen, name])?;
+    for word in 0..4 {
+        let value = c.lw(CARD_NAME_COLOUR + 4 * word);
+        c.sw(at(device_label, 0x88 + 4 * word), value);
+    }
+    let device = rd(c, manager, MC_DEVICE_FIELD);
+    // Real boundary: the device's virtual slot fills the lent buffer, the text call reads it.
+    with_stack(c, 0x640, |c, buffer| {
+        vcall(c, device, 0, 0x200, &[buffer as u64])?;
+        call(c, UI_TEXT_SET_WIDE, &[device_label, buffer as u64])
+    })?;
+    wcall(c, device_label, WIDGET_SET_VISIBLE, &[0])?;
+    let slot_text = addi(this, PDA_SLOT_TEXT as i32);
+    let mut first = false;
+    for number in 1..7u32 {
+        let object_name = sprintf_guest_format(c, STR_CARD_SLOT_FORMAT, &[Arg::Int(number as u64)]);
+        let name = sx(str_hash_bytes(&object_name));
+        let screen = rd(c, this, SCREEN);
+        let row = call(c, UI_SCREEN_FIND_OBJECT, &[screen, name])?;
+        let index = (number - 1) as u64;
+        let device = rd(c, manager, MC_DEVICE_FIELD);
+        vcall(c, device, 0, 0x70, &[index, slot_text])?;
+        call(c, UI_TEXT_SET_WIDE, &[row, slot_text])?;
+        let device = rd(c, manager, MC_DEVICE_FIELD);
+        let mut plain = vcall(c, device, 0, 0x218, &[index])? == 0;
+        if plain {
+            let device = rd(c, manager, MC_DEVICE_FIELD);
+            plain = vcall(c, device, 0, 0x210, &[index])? == 0;
+        }
+        if plain {
+            let device = rd(c, manager, MC_DEVICE_FIELD);
+            plain = vcall(c, device, 0, 0x1b8, &[])? != 0;
+        }
+        if plain {
+            if !first {
+                first = true;
+                wcall(c, row, WIDGET_SET_STATIC, &[0])?;
+            } else {
+                wcall(c, row, WIDGET_SET_FLAG, &[1])?;
+                wcall(c, row, WIDGET_SET_STATIC, &[1])?;
+            }
+            continue;
+        }
+        let selected = rd(c, manager, MC_SELECTED_SLOT);
+        let device = rd(c, manager, MC_DEVICE_FIELD);
+        if vcall(c, device, 0, 0x1b0, &[selected])? != 0 {
+            let device = rd(c, manager, MC_DEVICE_FIELD);
+            if vcall(c, device, 0, 0x210, &[index])? != 0 {
+                wcall(c, row, WIDGET_SET_STATIC, &[1])?;
+                wcall(c, row, WIDGET_SET_FLAG, &[1])?;
+            } else {
+                wcall(c, row, WIDGET_SET_STATIC, &[0])?;
+                wcall(c, row, WIDGET_SET_FLAG, &[0])?;
+            }
+        } else {
+            wcall(c, row, WIDGET_SET_FLAG, &[1])?;
+            wcall(c, row, WIDGET_SET_STATIC, &[1])?;
+        }
+    }
+    for (before, string) in [(1, STR_CARD_ARROW_A), (0, STR_CARD_ARROW_B)] {
+        let selected = rd(c, manager, MC_SELECTED_SLOT);
+        let entry = call(c, PDA_DIR_INFO_INDEX, &[this, manager, selected, before])?;
+        let name = hash_of(c, string)?;
+        let screen = rd(c, this, SCREEN);
+        let arrow = call(c, UI_SCREEN_FIND_OBJECT, &[screen, name])?;
+        wcall(c, arrow, WIDGET_SET_VISIBLE, &[(entry != u64::MAX) as u64])?;
+    }
+    Ok(())
+}
+void_adapter!(
+    ov_screen_profile_save_pda_refresh_card_info_a,
+    ov_screen_profile_save_pda_refresh_card_info,
+    this = 0
+);
+
+/// `OVScreenProfileSavePDA` fields `OnWidgetAction` uses.
+mod pdaw {
+    pub const KEYBOARD_ACTIVE: u32 = 0x19c;
+    pub const KEYBOARD_SHOWN: u32 = 0x1a0;
+    pub const KEYBOARD: u32 = 0x1a4;
+    pub const BUSY: u32 = 0x1a8;
+    pub const STATE: u32 = 0x1c0;
+    pub const CHOSEN: u32 = 0x1c4;
+    pub const SLOT: u32 = 0x1cc;
+    pub const NAME_ENTERED: u32 = 0x1dc;
+    pub const CLOSING: u32 = 0x1e4;
+    pub const SCREEN_MODE: u32 = 0x214;
+}
+const BE_PLAYER_SET_NAME: u32 = 0x0014_7138;
+const BE_PLAYER_GET_NAME: u32 = 0x0014_7170;
+const USTR_FROM_ASCII: u32 = 0x002c_2540;
+const STRLEN: u32 = 0x0041_6810;
+const MC_SET_PLAYER: u32 = 0x0023_cae8;
+const MC_START_ACTION: u32 = 0x0023_d570;
+const KEYBOARD_CTOR: u32 = 0x001c_b030;
+const KEYBOARD_SET_MODE: u32 = 0x001c_d088;
+const KEYBOARD_SET_KEY: u32 = 0x001c_e3c8;
+const KEYBOARD_SET_FLAGS: u32 = 0x001c_e408;
+const KEYBOARD_FINISH: u32 = 0x001c_d0b0;
+const KEYBOARD_SET_STATIC: u32 = 0x001c_cf70;
+const KEYBOARD_SET_NAME: u32 = 0x001c_b418;
+const UI_STATE_MGR_PUSH: u32 = 0x0039_f290;
+const STR_DEFAULT_NAME: u32 = la(0x0047_0000, 0x1dc0);
+const STR_KEYBOARD_ALLOC: u32 = la(0x0047_0000, 0x1dd8);
+const STR_NAME_PROMPT: u32 = la(0x0047_0000, 0x1de8);
+/// The application's text table (`app + 0x8c`): its table sits at `+4`, `GetText(hash)` at `0x20`.
+const APP_TEXT_TABLE: u32 = 0x8c;
+const TEXT_TABLE_VTABLE: u32 = 4;
+const TEXT_TABLE_GET: u32 = 0x20;
+
+/// `GetText(hash of the string at address)` of the application's text table.
+fn pda_text(c: &mut Cpu, string: u32) -> R<u64> {
+    let app = gpw(c, GP_APP);
+    let table = rd(c, app, APP_TEXT_TABLE);
+    let hash = hash_of(c, string)?;
+    vcall(c, table, TEXT_TABLE_VTABLE, TEXT_TABLE_GET, &[hash])
+}
+
+/// `OVScreenProfileSavePDA_OnWidgetAction` (0x211bc8): `event` 5 (a slot was picked: with the
+/// card screen in mode 3 and nothing busy, the slot goes to the state and the manager; a state-1
+/// screen builds the name keyboard once, sets its prompt and name and pushes it), 6 (back: from a
+/// state before 3 tells the manager, then state 6), 7 (a slot was chosen: with the device's
+/// predicates satisfied, state 4 and the manager's action) and 13 (a name was entered: stores it,
+/// or `"<default text> <slot + 1>"` when empty, as the player's name; state 3). Other events do
+/// nothing. Nothing is returned.
+///
+/// The default name is built natively: `UStr_ToAscii` of the text is an owned value and the
+/// sprintf result is lent to the name setter. Not reproduced: the stale `a1` of the player
+/// object's virtual call in event 13.
+pub fn ov_screen_profile_save_pda_on_widget_action(
+    c: &mut Cpu,
+    this: u64,
+    item: u64,
+    event: u64,
+) -> R<()> {
+    match (event as u32).wrapping_sub(5) {
+        0 => pda_slot_picked(c, this, item),
+        1 => pda_back(c, this),
+        2 => pda_slot_chosen(c, this, item),
+        8 => pda_name_entered(c, this),
+        _ => Ok(()),
+    }
+}
+void_adapter!(
+    ov_screen_profile_save_pda_on_widget_action_a,
+    ov_screen_profile_save_pda_on_widget_action,
+    this = 0,
+    item = 1,
+    event = 2
+);
+
+fn pda_slot_picked(c: &mut Cpu, this: u64, item: u64) -> R<()> {
+    if item == 0 || rd(c, this, pdaw::BUSY) != 0 {
+        return Ok(());
+    }
+    let app = gpw(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    if rd(c, this, pdaw::SCREEN_MODE) != 3 {
+        return Ok(());
+    }
+    let chosen = rd(c, item, 0x18);
+    wr(c, this, pdaw::CHOSEN, chosen);
+    wr(c, manager, MC_CHOSEN_SLOT, chosen);
+    if rd(c, this, pdaw::STATE) != 1 {
+        return Ok(());
+    }
+    if rd(c, this, pdaw::KEYBOARD) == 0 {
+        let memory = call(
+            c,
+            MEM_ALLOC_NAMED,
+            &[0x444, STR_KEYBOARD_ALLOC as u64, 0x100, 0],
+        )?;
+        let engine = rd(c, this, ENGINE);
+        let flag = c.lbu(at(this, 0x15));
+        let keyboard = call(c, KEYBOARD_CTOR, &[memory, engine, this, 0, flag])?;
+        wr(c, this, pdaw::KEYBOARD, keyboard);
+        wr(c, keyboard, 0x140, 0x37);
+        let keyboard = rd(c, this, pdaw::KEYBOARD);
+        call(c, KEYBOARD_SET_MODE, &[keyboard, 8])?;
+        let keyboard = rd(c, this, pdaw::KEYBOARD);
+        call(c, KEYBOARD_SET_KEY, &[keyboard, 0x4b, 1, 2])?;
+        let keyboard = rd(c, this, pdaw::KEYBOARD);
+        wr(c, keyboard, 0x58, 1);
+        let keyboard = rd(c, this, pdaw::KEYBOARD);
+        call(c, KEYBOARD_SET_FLAGS, &[keyboard, 1])?;
+        for key in [0xe, 0x27, 0x28, 0x34, 0x1a, 0x19, 0x35, 0x40, 0x41, 0x42] {
+            let keyboard = rd(c, this, pdaw::KEYBOARD);
+            call(c, KEYBOARD_SET_KEY, &[keyboard, key, 0, 2])?;
+        }
+        let keyboard = rd(c, this, pdaw::KEYBOARD);
+        call(c, KEYBOARD_FINISH, &[keyboard, 1])?;
+    }
+    let prompt = pda_text(c, STR_NAME_PROMPT)?;
+    let keyboard = rd(c, this, pdaw::KEYBOARD);
+    call(c, KEYBOARD_SET_STATIC, &[keyboard, prompt])?;
+    let keyboard = rd(c, this, pdaw::KEYBOARD);
+    wr(c, keyboard, 0x54, 1);
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let players = call(c, BE_GET_INTERFACE, &[library, 1])?;
+    let slot = rd(c, this, pdaw::SLOT);
+    let name = call(c, BE_PLAYER_GET_NAME, &[players, slot])?;
+    let keyboard = rd(c, this, pdaw::KEYBOARD);
+    call(c, KEYBOARD_SET_NAME, &[keyboard, name])?;
+    let screen = rd(c, this, SCREEN);
+    let panel = rd(c, screen, 0xd0);
+    let stack = rd(c, panel, 0x10);
+    let keyboard = rd(c, this, pdaw::KEYBOARD);
+    call(c, UI_STATE_MGR_PUSH, &[addi(stack, 0x18), keyboard])?;
+    wr(c, this, pdaw::KEYBOARD_SHOWN, 1);
+    wr(c, this, pdaw::KEYBOARD_ACTIVE, 0);
+    Ok(())
+}
+
+fn pda_back(c: &mut Cpu, this: u64) -> R<()> {
+    let app = gpw(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    if rd(c, this, pdaw::BUSY) == 1 {
+        return Ok(());
+    }
+    let state = rd(c, this, pdaw::STATE);
+    if state == 6 {
+        return Ok(());
+    }
+    wr(c, this, pdaw::CLOSING, 1);
+    if state <= 2 {
+        vcall(c, manager, MC_STATE_TABLE, 8, &[0])?;
+    }
+    wr(c, this, pdaw::STATE, 6);
+    Ok(())
+}
+
+fn pda_slot_chosen(c: &mut Cpu, this: u64, item: u64) -> R<()> {
+    if rd(c, this, pdaw::BUSY) == 1 || rd(c, this, pdaw::STATE) == 6 {
+        return Ok(());
+    }
+    let app = gpw(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    let device = rd(c, manager, MC_DEVICE_FIELD);
+    let selected = rd(c, manager, MC_SELECTED_SLOT);
+    if vcall(c, device, 0, 0x1b0, &[selected])? == 0 {
+        return Ok(());
+    }
+    let chosen = rd(c, item, 0x18);
+    wr(c, this, pdaw::CHOSEN, chosen);
+    wr(c, manager, MC_CHOSEN_SLOT, chosen);
+    let state = rd(c, this, pdaw::STATE);
+    if state != 1 {
+        return Ok(());
+    }
+    let device = rd(c, manager, MC_DEVICE_FIELD);
+    let chosen = rd(c, this, pdaw::CHOSEN);
+    if vcall(c, device, 0, 0x218, &[chosen])? == 0 {
+        return Ok(());
+    }
+    wr(c, this, pdaw::BUSY, state);
+    wr(c, this, pdaw::STATE, 4);
+    call(c, MC_START_ACTION, &[manager, 0])?;
+    vcall(c, manager, MC_STATE_TABLE, 8, &[0x18])?;
+    Ok(())
+}
+
+fn pda_name_entered(c: &mut Cpu, this: u64) -> R<()> {
+    let keyboard = rd(c, this, pdaw::KEYBOARD);
+    let name = addi(keyboard, 0x74);
+    let app = gpw(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    call(c, USTR_FROM_ASCII, &[addi(manager, 0x276), name])?;
+    let library = call(c, BE_GET_INSTANCE, &[])?;
+    let player = call(c, BE_GET_INTERFACE, &[library, 1])?;
+    if call(c, STRLEN, &[name])? != 0 {
+        let slot = rd(c, this, pdaw::SLOT);
+        call(c, BE_PLAYER_SET_NAME, &[player, slot, name])?;
+    } else {
+        let text = pda_text(c, STR_DEFAULT_NAME)?;
+        let format = ssx3_game_worldpainter::quadtree_9::ustr_to_ascii_bytes(c, text);
+        let slot = rd(c, this, pdaw::SLOT);
+        let line = sprintf_bytes(c, &format, &[Arg::Int(add32(slot, 1))]);
+        let slot = rd(c, this, pdaw::SLOT);
+        with_bytes(c, &line, |c, buffer| {
+            call(c, BE_PLAYER_SET_NAME, &[player, slot, buffer as u64])
+        })?;
+    }
+    vcall(c, player, 0xc, 8, &[])?;
+    let app = gpw(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    let slot = rd(c, this, pdaw::SLOT);
+    call(c, MC_SET_PLAYER, &[manager, 1, slot])?;
+    wr(c, this, pdaw::STATE, 3);
+    wr(c, this, pdaw::NAME_ENTERED, 1);
+    wr(c, this, pdaw::BUSY, 1);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
 // cFELoadScreen (festateloadscreen.cpp) and cFEStateProgressiveVerifyPS2 (festateloadhint.cpp).
 
 const LOAD_SCREEN_LOAD_PICTURES: u32 = 0x0023_3640;
@@ -1999,11 +2413,321 @@ value_adapter!(
 );
 
 // ---------------------------------------------------------------------------------------------
+// cFEOptionsCredits (festatecredits.cpp).
+
+/// `cFEOptionsCredits` field: the text-scroll widget found in `OnActivate`.
+const CREDITS_SCROLL: u32 = 0x5c;
+/// `UIWidget` slots (`{ delta, fn }` at these byte offsets of the widget's table).
+const WIDGET_GET_SIZE: u32 = 0xa0;
+const WIDGET_SET_SIZE: u32 = 0xa8;
+const WIDGET_SET_ACTIVE: u32 = 0x48;
+/// `cUIText::SetTextId(widget, hash)`.
+const UI_TEXT_SET_TEXT_ID_HASH: u32 = 0x003a_1f18;
+/// The scroll widget's name and the `"kT_CREDITS%03d"` format.
+const CREDITS_SCROLL_NAME: u32 = 0x0045_dbc0;
+const CREDITS_FORMAT: u32 = 0x0045_dbd0;
+/// The literal text ids (`kT_CREDITS006a` ...), set between the numbered runs.
+const CREDITS_006A: u32 = 0x0045_dbe0;
+const CREDITS_006B: u32 = 0x0045_dbf0;
+const CREDITS_074A: u32 = 0x0045_dc00;
+const CREDITS_087: u32 = 0x0045_dc10;
+const CREDITS_088: u32 = 0x0045_dc20;
+const CREDITS_147: u32 = 0x0045_dc30;
+const CREDITS_148: u32 = 0x0045_dc40;
+/// The scroll area's width (600.0f): the first float of the widget's size vector.
+const CREDITS_SCROLL_WIDTH: u64 = 0x4416_0000;
+
+/// `SetTextId(scroll, hash)` on the scroll widget the state holds now (`+0x5c`, read each time).
+fn credits_set_text_id(c: &mut Cpu, this: u64, hash: u64) -> R<u64> {
+    let scroll = rd(c, this, CREDITS_SCROLL);
+    call(c, UI_TEXT_SET_TEXT_ID_HASH, &[scroll, hash])
+}
+
+/// `SetTextId(scroll, StrHash(<literal at address>))`.
+fn credits_set_literal(c: &mut Cpu, this: u64, address: u32) -> R<()> {
+    let hash = hash_of(c, address)?;
+    credits_set_text_id(c, this, hash)?;
+    Ok(())
+}
+
+/// `SetTextId(scroll, StrHash(sprintf("kT_CREDITS%03d", id)))` for each id: the text and its hash
+/// are private Rust values (the old body formatted them in a stack buffer).
+fn credits_set_ids(c: &mut Cpu, this: u64, ids: impl IntoIterator<Item = u32>) -> R<()> {
+    for id in ids {
+        let text = sprintf_guest_format(c, CREDITS_FORMAT, &[Arg::Int(id as u64)]);
+        let hash = sx(str_hash_bytes(&text));
+        credits_set_text_id(c, this, hash)?;
+    }
+    Ok(())
+}
+
+/// `cFEOptionsCredits_OnActivate` (0x185ba0): finds the `TextScroll` widget (stored at `+0x5c`);
+/// when there is one, sets its size (the size it reports with its width replaced by 600.0; the
+/// 16-byte vector is lent to the two virtual calls, a real boundary), activates it and sets the
+/// text id of every credit line (`kT_CREDITS%03d` for ids 0-6, 7-46, 49-74, 75-80, 90-145,
+/// 150-153 and 154-167, with the literal ids between the runs). Then `cFEState_OnActivate(this,
+/// a1)`; returns its `v0`.
+pub fn credits_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
+    let screen = rd(c, this, SCREEN);
+    let name = hash_of(c, CREDITS_SCROLL_NAME)?;
+    let scroll = call(c, UI_SCREEN_FIND_OBJECT, &[screen, name])?;
+    wr(c, this, CREDITS_SCROLL, scroll);
+    if scroll != 0 {
+        // Real boundary: the vector is filled by the widget's virtual `GetSize` and read by its
+        // virtual `SetSize`.
+        with_stack(c, 0x10, |c, size| {
+            wcall(c, scroll, WIDGET_GET_SIZE, &[size as u64])?;
+            c.sw(size, CREDITS_SCROLL_WIDTH);
+            let widget = rd(c, this, CREDITS_SCROLL);
+            wcall(c, widget, WIDGET_SET_SIZE, &[size as u64])
+        })?;
+        let widget = rd(c, this, CREDITS_SCROLL);
+        wcall(c, widget, WIDGET_SET_ACTIVE, &[0])?;
+        credits_set_ids(c, this, 0..7)?;
+        credits_set_literal(c, this, CREDITS_006A)?;
+        credits_set_literal(c, this, CREDITS_006B)?;
+        credits_set_ids(c, this, 7..47)?;
+        credits_set_ids(c, this, 49..75)?;
+        credits_set_literal(c, this, CREDITS_074A)?;
+        credits_set_ids(c, this, 75..81)?;
+        credits_set_literal(c, this, CREDITS_087)?;
+        credits_set_literal(c, this, CREDITS_088)?;
+        credits_set_ids(c, this, 90..146)?;
+        credits_set_literal(c, this, CREDITS_147)?;
+        credits_set_literal(c, this, CREDITS_148)?;
+        credits_set_ids(c, this, 150..154)?;
+        credits_set_ids(c, this, 154..168)?;
+    }
+    call(c, CFESTATE_ON_ACTIVATE, &[this, a1])
+}
+value_adapter!(credits_on_activate_a, credits_on_activate, this = 0, a1 = 1);
+
+// ---------------------------------------------------------------------------------------------
+// cFEOptionsCredits_Render (festatecredits.cpp).
+
+/// `cFEOptionsCredits` fields: the marker widget (`'~'` lines) and the scroll position and speed.
+const CREDITS_MARKER: u32 = 0x58;
+const CREDITS_POSITION: u32 = 0x60;
+const CREDITS_SPEED: u32 = 0x64;
+/// `TextScroll_GetFont(widget)`, `TextScroll_GetLine(widget, index)`, `Font_DrawTextW` and the
+/// `cUIState` render the credits end with.
+const CREDITS_GET_FONT: u32 = 0x003a_12d0;
+const CREDITS_GET_LINE: u32 = 0x003a_2068;
+const CREDITS_DRAW_TEXT: u32 = 0x0039_1e30;
+const CREDITS_STATE_RENDER: u32 = 0x0039_e6b8;
+/// The graphics manager's render state (`+0xe84`) and the word at its `+8` whose bits 5..9 are the
+/// render mode.
+const GFX_RENDER_STATE: u32 = 0xe84;
+const RENDER_MODE_WORD: u32 = 0x8;
+/// `gp - 0x59ec`: the amount (0.1) the shadow-less lines shrink by.
+const GP_CREDITS_SHRINK: i32 = -0x59ec;
+
+/// The PS2 `div`: `(lo, hi)` with its divide-by-zero and `i32::MIN / -1` answers.
+fn div_pair(n: i32, d: i32) -> (i32, i32) {
+    if d == 0 {
+        (if n < 0 { 1 } else { -1 }, n)
+    } else if n == i32::MIN && d == -1 {
+        (i32::MIN, 0)
+    } else {
+        (n / d, n % d)
+    }
+}
+
+fn rd_float(c: &mut Cpu, address: u32) -> FpuF32 {
+    FpuF32(c.lw(address) as u32)
+}
+
+fn wr_float(c: &mut Cpu, address: u32, value: FpuF32) {
+    c.sw(address, value.0 as u64);
+}
+
+fn rd_floats<const N: usize>(c: &mut Cpu, address: u32) -> [FpuF32; N] {
+    let mut out = [FpuF32::ZERO; N];
+    for (i, value) in out.iter_mut().enumerate() {
+        *value = rd_float(c, address.wrapping_add(4 * i as u32));
+    }
+    out
+}
+
+fn wr_floats(c: &mut Cpu, address: u32, values: &[FpuF32]) {
+    for (i, value) in values.iter().enumerate() {
+        wr_float(c, address.wrapping_add(4 * i as u32), *value);
+    }
+}
+
+/// `cFEOptionsCredits_Render` (0x185f40): with a scroll widget (`+0x5c`) and a font, lays out the
+/// visible credit lines (rows of the font's line height, the scroll position's remainder as the
+/// first row's offset): `'~'` lines move the marker widget (`+0x58`) to the middle of the screen
+/// and show it, `'^'` lines draw in white, the others in the widget's colour at 0.1 less scale;
+/// then hides the marker when no `'~'` line was seen and wraps the scroll position into the text
+/// height. Ends with the `cUIState` render; returns its `v0`. The float work is done in the old
+/// order with the PS2 FPU helpers; the widget's position and size vectors, the box and the colours
+/// are Rust values. The two size boxes are lent to the widgets' virtual `GetSize` (a real
+/// boundary).
+pub fn credits_render(c: &mut Cpu, this: u64) -> R<u64> {
+    let widget = rd(c, this, CREDITS_SCROLL);
+    if widget != 0 {
+        credits_draw(c, this, widget)?;
+    }
+    call(c, CREDITS_STATE_RENDER, &[this])
+}
+
+fn credits_draw(c: &mut Cpu, this: u64, widget: u64) -> R<()> {
+    let position = rd_floats::<3>(c, at(widget, 0x44));
+    let size = rd_floats::<3>(c, at(widget, 0x50));
+    let box_height = with_stack(c, 0x10, |c, buffer| {
+        wcall(c, widget, WIDGET_GET_SIZE, &[buffer as u64])?;
+        Ok(rd_float(c, buffer + 4))
+    })?;
+    let scroll_widget = rd(c, this, CREDITS_SCROLL);
+    let font = call(c, CREDITS_GET_FONT, &[scroll_widget])?;
+    if font == 0 {
+        return Ok(());
+    }
+    let line_height = FpuF32::from_i32(c.lw(at(font, 0x14)) as i32) * rd_float(c, at(font, 0x34));
+    let widget = rd(c, this, CREDITS_SCROLL);
+    let white = [FpuF32::ONE; 4];
+    let colour = rd_floats::<4>(c, at(widget, 0x1c));
+    let height = size[1] * line_height;
+    // The render mode (bits 5..9 of the render state's word) becomes 21.
+    let gfx = gpw(c, GP_GFX);
+    let state = rd(c, gfx, GFX_RENDER_STATE);
+    let mode = rd(c, state, RENDER_MODE_WORD);
+    let rows = ((height.to_i32().wrapping_add(3)) as i8) as i32;
+    wr(
+        c,
+        state,
+        RENDER_MODE_WORD,
+        (mode & 0xffff_ffff_ffff_fc1f) | 0x2a0,
+    );
+    let rows_float = FpuF32::from_i32(rows);
+    let scroll = rd(c, this, CREDITS_POSITION) as i32;
+    let (first, remainder) = div_pair(scroll, rows);
+    let count = (box_height.div(rows_float).to_i32() as i8) as i32;
+    let remainder = if remainder < 0 {
+        div_pair(scroll.wrapping_neg(), rows).1
+    } else {
+        remainder
+    };
+    let mut marker_seen = false;
+    if count > 0 {
+        let half = FpuF32::from_f32(0.5);
+        let screen_width = FpuF32::from_f32(640.0);
+        let shrink_at = gp_at(c, GP_CREDITS_SHRINK);
+        let shrink = rd_float(c, shrink_at);
+        let mut y = position[1];
+        let mut index = 0i32;
+        loop {
+            let scroll_widget = rd(c, this, CREDITS_SCROLL);
+            let line = call(
+                c,
+                CREDITS_GET_LINE,
+                &[scroll_widget, sx((index as u32).wrapping_add(first as u32))],
+            )?;
+            if line != 0 {
+                let offset = FpuF32::from_i32(remainder);
+                let mut text = line;
+                while c.lhu(at(text, 0)) == 0x20 {
+                    text = addi(text, 2);
+                }
+                let scrolled = rd(c, this, CREDITS_POSITION) as i64;
+                let mut at_line = [position[0], y, position[2]];
+                at_line[1] = if scrolled <= 0 {
+                    y + offset
+                } else {
+                    y - offset
+                };
+                let first_char = c.lhu(at(text, 0));
+                let marker = rd(c, this, CREDITS_MARKER);
+                if first_char == 0x7e && marker != 0 {
+                    marker_seen = true;
+                    let width = with_stack(c, 0x10, |c, buffer| {
+                        wcall(c, marker, WIDGET_GET_SIZE, &[buffer as u64])?;
+                        Ok(rd_float(c, buffer))
+                    })?;
+                    at_line[0] = (screen_width - width) * half;
+                    let marker = rd(c, this, CREDITS_MARKER);
+                    wr_floats(c, at(marker, 0x44), &at_line);
+                    let marker = rd(c, this, CREDITS_MARKER);
+                    wcall(c, marker, WIDGET_SET_ACTIVE, &[1])?;
+                } else {
+                    let mut scale = [size[0], size[1]];
+                    if first_char == 0x5e {
+                        wr_floats(c, at(font, 0x40), &white);
+                        text = addi(text, 2);
+                    } else {
+                        wr_floats(c, at(font, 0x40), &colour);
+                        scale = [scale[0] - shrink, scale[1] - shrink];
+                    }
+                    let measured = text_layout::font_measure_text_w(
+                        c,
+                        font as u32,
+                        text as u32,
+                        false,
+                        scale[0],
+                        scale[1],
+                    );
+                    at_line[0] = (screen_width - measured.x1) * half;
+                    let wide = rd_float(c, at(font, 0x30)) * scale[0];
+                    wr_float(c, at(font, 0x38), wide);
+                    let tall = rd_float(c, at(font, 0x34)) * scale[1];
+                    wr_float(c, at(font, 0x3c), tall);
+                    c.f[12] = at_line[0].0;
+                    c.f[13] = at_line[1].0;
+                    call(c, CREDITS_DRAW_TEXT, &[font, text])?;
+                    // The font's scale pair goes back to its base scale.
+                    let base = rd_floats::<2>(c, at(font, 0x30));
+                    wr_floats(c, at(font, 0x38), &base);
+                }
+            }
+            y = y + rows_float;
+            index += 1;
+            if index >= count {
+                break;
+            }
+        }
+    }
+    if !marker_seen {
+        let marker = rd(c, this, CREDITS_MARKER);
+        if marker != 0 {
+            wcall(c, marker, WIDGET_SET_ACTIVE, &[0])?;
+        }
+    }
+    // Wrap the scroll position into the text height.
+    let total = count.wrapping_mul(rows);
+    let widget = rd(c, this, CREDITS_SCROLL);
+    let scroll = rd(c, this, CREDITS_POSITION) as i32;
+    let limit = (c.lhu(at(widget, 0xc8)) as i32)
+        .wrapping_mul(rows)
+        .wrapping_add(total);
+    if scroll < total.wrapping_neg() && (rd(c, this, CREDITS_SPEED) as i32) < 0 {
+        wr(c, this, CREDITS_POSITION, limit as u32 as u64);
+    }
+    let scroll = rd(c, this, CREDITS_POSITION) as i32;
+    if limit < scroll && (rd(c, this, CREDITS_SPEED) as i32) > 0 {
+        wr(
+            c,
+            this,
+            CREDITS_POSITION,
+            total.wrapping_neg() as u32 as u64,
+        );
+    }
+    Ok(())
+}
+value_adapter!(credits_render_a, credits_render, this = 0);
+
+// ---------------------------------------------------------------------------------------------
 // Candidates.
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+    (
+        0x0018_5ba0,
+        credits_on_activate_a,
+        "cFEOptionsCredits_OnActivate",
+    ),
+    (0x0018_5f40, credits_render_a, "cFEOptionsCredits_Render"),
     (
         0x001d_2678,
         mountain_room_ctor_a,
@@ -2119,6 +2843,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0021_1270,
         ov_screen_profile_save_pda_reset_slot_list_a,
         "OVScreenProfileSavePDA_ResetSlotList",
+    ),
+    (
+        0x0021_1380,
+        ov_screen_profile_save_pda_refresh_card_info_a,
+        "OVScreenProfileSavePDA_RefreshCardInfo",
+    ),
+    (
+        0x0021_1bc8,
+        ov_screen_profile_save_pda_on_widget_action_a,
+        "OVScreenProfileSavePDA_OnWidgetAction",
     ),
     (
         0x0021_1850,
@@ -2208,6 +2942,12 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     (
+        0x0018_5ba0,
+        credits_on_activate_a,
+        "cFEOptionsCredits_OnActivate",
+    ),
+    (0x0018_5f40, credits_render_a, "cFEOptionsCredits_Render"),
+    (
         0x001d_2678,
         mountain_room_ctor_a,
         "cFEStateMountainRoom_ctor",
@@ -2322,6 +3062,16 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x0021_1270,
         ov_screen_profile_save_pda_reset_slot_list_a,
         "OVScreenProfileSavePDA_ResetSlotList",
+    ),
+    (
+        0x0021_1380,
+        ov_screen_profile_save_pda_refresh_card_info_a,
+        "OVScreenProfileSavePDA_RefreshCardInfo",
+    ),
+    (
+        0x0021_1bc8,
+        ov_screen_profile_save_pda_on_widget_action_a,
+        "OVScreenProfileSavePDA_OnWidgetAction",
     ),
     (
         0x0021_1850,
@@ -2462,7 +3212,28 @@ mod tests {
     const GVT: u32 = DATA + 0xa000;
     const GVT_BYTES: u32 = 0x400;
     const JOURNAL: u32 = DATA + 0xa400;
-    const MAX_CALLS: u32 = 100;
+    /// The credits' text ids make about 180 calls; the journal records wrap after 100.
+    const MAX_CALLS: u32 = 250;
+
+    /// Fixtures of the credits and the PDA candidates (above the journal, below the gate word).
+    const CREDITS_TEXT: u32 = DATA + 0xe000;
+    const CREDITS_GLYPHS: u32 = DATA + 0xe400;
+    const CREDITS_FONT: u32 = DATA + 0xea00;
+    const RENDER_STATE: u32 = DATA + 0xeb00;
+    const CARD_TEXT_A: u32 = DATA + 0xec00;
+    const CARD_TEXT_B: u32 = DATA + 0xec40;
+    const KEYBOARD_OBJ: u32 = DATA + 0xed00;
+    /// Gate words: the wide text the text table answers (0: the generic answer), the credits'
+    /// `GetSize` writing its box, the screen lookup never answering null.
+    const PDA_TEXT_PTR: u32 = DATA + 0xf010;
+    const BOX_MODE: u32 = DATA + 0xf014;
+    const FIND_MODE: u32 = DATA + 0xf018;
+    /// The generic vtable's entries `0xa0 / 8` (`GetSize`) and `0x20 / 8` (the text table's
+    /// `GetText`).
+    const GET_SIZE_SLOT: u32 = fakes::FAKE + 0x10 * 20;
+    const GET_TEXT_SLOT: u32 = fakes::FAKE + 0x10 * 4;
+    const USTR_TO_ASCII: u32 = 0x002c_2580;
+    const SSX_APP_WORD: u32 = 0x004a_28a8;
 
     const SPRINTF: u32 = 0x0041_7828;
     const MEMSET: u32 = 0x0041_6210;
@@ -2521,7 +3292,7 @@ mod tests {
 
     /// The calls on a private stack buffer the typed side does without.
     fn private(target: u32, a0: u32) -> bool {
-        matches!(target, STR_HASH | SPRINTF | MEMSET) && on_stack(a0)
+        matches!(target, STR_HASH | SPRINTF | MEMSET | USTR_TO_ASCII) && on_stack(a0)
     }
 
     /// The test's `map`: every call is compared as it is, except those on private stack buffers.
@@ -3052,6 +3823,13 @@ mod tests {
             0x003a_1000
         ),
         (
+            fake_003a1f18,
+            s13,
+            OVERRIDE_003A1F18,
+            f_003a1f18__generated,
+            0x003a_1f18
+        ),
+        (
             fake_003e62d0,
             s14,
             OVERRIDE_003E62D0,
@@ -3073,6 +3851,282 @@ mod tests {
             0x0041_7828
         ),
     );
+
+    /// The callees of the credits' and the profile PDA's candidates (a second table: the macro
+    /// above defines its own installer).
+    macro_rules! extra_slots {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident, $target:expr $(,)?)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                    }
+                    fake(c, $target);
+                }
+            )*
+
+            fn install_extra_fakes() {
+                $(fakes::hook(
+                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                );)*
+            }
+        };
+    }
+
+    extra_slots!(
+        (
+            fake_00147138,
+            s01,
+            OVERRIDE_00147138,
+            f_00147138__generated,
+            0x0014_7138
+        ),
+        (
+            fake_00147170,
+            s01,
+            OVERRIDE_00147170,
+            f_00147170__generated,
+            0x0014_7170
+        ),
+        (
+            fake_001cb030,
+            s04,
+            OVERRIDE_001CB030,
+            f_001cb030__generated,
+            0x001c_b030
+        ),
+        (
+            fake_001ccf70,
+            s04,
+            OVERRIDE_001CCF70,
+            f_001ccf70__generated,
+            0x001c_cf70
+        ),
+        (
+            fake_001cb418,
+            s04,
+            OVERRIDE_001CB418,
+            f_001cb418__generated,
+            0x001c_b418
+        ),
+        (
+            fake_001cd088,
+            s04,
+            OVERRIDE_001CD088,
+            f_001cd088__generated,
+            0x001c_d088
+        ),
+        (
+            fake_001cd0b0,
+            s04,
+            OVERRIDE_001CD0B0,
+            f_001cd0b0__generated,
+            0x001c_d0b0
+        ),
+        (
+            fake_001ce3c8,
+            s04,
+            OVERRIDE_001CE3C8,
+            f_001ce3c8__generated,
+            0x001c_e3c8
+        ),
+        (
+            fake_001ce408,
+            s04,
+            OVERRIDE_001CE408,
+            f_001ce408__generated,
+            0x001c_e408
+        ),
+        (
+            fake_001d8240,
+            s04,
+            OVERRIDE_001D8240,
+            f_001d8240__generated,
+            0x001d_8240
+        ),
+        (
+            fake_001d97e0,
+            s04,
+            OVERRIDE_001D97E0,
+            f_001d97e0__generated,
+            0x001d_97e0
+        ),
+        (
+            fake_00241dc8,
+            s06,
+            OVERRIDE_00241DC8,
+            f_00241dc8__generated,
+            0x0024_1dc8
+        ),
+        (
+            fake_0023cae8,
+            s06,
+            OVERRIDE_0023CAE8,
+            f_0023cae8__generated,
+            0x0023_cae8
+        ),
+        (
+            fake_0023d570,
+            s06,
+            OVERRIDE_0023D570,
+            f_0023d570__generated,
+            0x0023_d570
+        ),
+        (
+            fake_002c24d0,
+            s08,
+            OVERRIDE_002C24D0,
+            f_002c24d0__generated,
+            0x002c_24d0
+        ),
+        (
+            fake_002c2508,
+            s08,
+            OVERRIDE_002C2508,
+            f_002c2508__generated,
+            0x002c_2508
+        ),
+        (
+            fake_002c2540,
+            s08,
+            OVERRIDE_002C2540,
+            f_002c2540__generated,
+            0x002c_2540
+        ),
+        (
+            fake_002c26d0,
+            s08,
+            OVERRIDE_002C26D0,
+            f_002c26d0__generated,
+            0x002c_26d0
+        ),
+        (
+            fake_002c2580,
+            s08,
+            OVERRIDE_002C2580,
+            f_002c2580__generated,
+            0x002c_2580
+        ),
+        (
+            fake_0039f290,
+            s13,
+            OVERRIDE_0039F290,
+            f_0039f290__generated,
+            0x0039_f290
+        ),
+        (
+            fake_003a0d00,
+            s13,
+            OVERRIDE_003A0D00,
+            f_003a0d00__generated,
+            0x003a_0d00
+        ),
+        (
+            fake_003a0e90,
+            s13,
+            OVERRIDE_003A0E90,
+            f_003a0e90__generated,
+            0x003a_0e90
+        ),
+        (
+            fake_003a12d0,
+            s13,
+            OVERRIDE_003A12D0,
+            f_003a12d0__generated,
+            0x003a_12d0
+        ),
+        (
+            fake_003a2068,
+            s13,
+            OVERRIDE_003A2068,
+            f_003a2068__generated,
+            0x003a_2068
+        ),
+        (
+            fake_0039e6b8,
+            s13,
+            OVERRIDE_0039E6B8,
+            f_0039e6b8__generated,
+            0x0039_e6b8
+        ),
+        (
+            fake_00391e30,
+            s12,
+            OVERRIDE_00391E30,
+            f_00391e30__generated,
+            0x0039_1e30
+        ),
+        (
+            fake_00416810,
+            s15,
+            OVERRIDE_00416810,
+            f_00416810__generated,
+            0x0041_6810
+        ),
+    );
+
+    /// `Font_MeasureTextW`: the typed credits measure in Rust, so the old side runs the real
+    /// measure here, left out of the comparison (its registers afterwards are the ones the
+    /// typed calls leave: zero).
+    fn fake_003921f0(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_003921f0),
+                ee::s12::f_003921f0__generated,
+            );
+        }
+        fakes::fold(c, ee::s12::f_003921f0__generated);
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
+
+    /// `MCManager_GetCardErrorText`: the typed refresh asks `get_card_error_text_value` (the same
+    /// card calls), so the old side asks the same here, writes the text where the old body gave
+    /// its buffer, and leaves its own entry out of the comparison.
+    fn fake_00241710(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_00241710),
+                ee::s06::f_00241710__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        if let Some(entry) = ssx3_ee_rt::prof::trace::pop_last() {
+            assert!(
+                entry.ra == ra,
+                "the last recorded call is not GetCardErrorText"
+            );
+        }
+        let (manager, slot, destination) =
+            (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let text = ssx3_game_movie::movieplayer::get_card_error_text_value(c, manager, slot);
+        match text {
+            Ok(Some(units)) => {
+                for (index, unit) in units.iter().chain([&0u16]).enumerate() {
+                    c.sh(destination + 2 * index as u32, *unit as u64);
+                }
+            }
+            Ok(None) => {}
+            // An unwound callee: `pc` is already the unwinding address.
+            Err(_) => return,
+        }
+        c.pc = ra;
+    }
+
+    fn install_hand_fakes() {
+        fakes::hook(
+            addr_of_mut!(ee::s12::OVERRIDE_003921F0),
+            fake_003921f0,
+            fakes::prev_cell(fake_003921f0),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s06::OVERRIDE_00241710),
+            fake_00241710,
+            fakes::prev_cell(fake_00241710),
+        );
+    }
 
     /// The floats the fake float getters answer with (PS2-valid: no NaN or infinity).
     const FLOATS: [u32; 8] = [
@@ -3100,10 +4154,27 @@ mod tests {
             match byte {
                 0 => break,
                 b'%' => {
-                    let spec = c.lbu(at) as u8;
+                    let mut spec = c.lbu(at) as u8;
                     at += 1;
+                    // An optional `0` flag and width (`%03d`).
+                    let zero = spec == b'0';
+                    if zero {
+                        spec = c.lbu(at) as u8;
+                        at += 1;
+                    }
+                    let mut width = 0usize;
+                    while spec.is_ascii_digit() {
+                        width = width * 10 + (spec - b'0') as usize;
+                        spec = c.lbu(at) as u8;
+                        at += 1;
+                    }
                     match spec {
-                        b'd' => text.push_str(&format!("{}", arg as u32 as i32)),
+                        b'd' if zero => {
+                            text.push_str(&format!("{:0width$}", arg as u32 as i32, width = width))
+                        }
+                        b'd' => {
+                            text.push_str(&format!("{:width$}", arg as u32 as i32, width = width))
+                        }
                         b'%' => text.push('%'),
                         _ => panic!("fixture format {format:#x} has an unhandled conversion"),
                     }
@@ -3116,10 +4187,14 @@ mod tests {
 
     /// What the fake sees at pointer `a1` when the text consumer is called: the record of call `n`.
     fn journal(c: &mut Cpu, n: u32, target: u32) {
-        let a1 = c.g[A1][0] as u32;
-        let record = JOURNAL + 0x80 * n;
+        let a1 = if target == BE_PLAYER_SET_NAME {
+            c.g[A2][0] as u32
+        } else {
+            c.g[A1][0] as u32
+        };
+        let record = JOURNAL + 0x80 * (n % 100);
         c.bus.write32(record, target);
-        if target != UI_TEXT_SET_STRING || !on_stack(a1) {
+        if (target != UI_TEXT_SET_STRING && target != BE_PLAYER_SET_NAME) || !on_stack(a1) {
             return;
         }
         let mut done = false;
@@ -3147,7 +4222,7 @@ mod tests {
             BE_GET_INTERFACE => IFACE_OBJ as u64,
             MC_MANAGER_GET => MC_OBJ as u64,
             UI_SCREEN_FIND_OBJECT => {
-                if h & 3 == 0 {
+                if h & 3 == 0 && c.bus.read32(FIND_MODE) != MAGIC {
                     0
                 } else {
                     widget((h >> 8) as u32) as u64
@@ -3188,6 +4263,22 @@ mod tests {
                 }
             }
             AUDIO_GET_INSTANCE => pick(h, &[0, 0x1234, 0x1234, 0x1234]),
+            CREDITS_GET_FONT => {
+                if seed % 13 == 0 {
+                    0
+                } else {
+                    CREDITS_FONT as u64
+                }
+            }
+            CREDITS_GET_LINE => {
+                if h % 6 == 0 {
+                    0
+                } else {
+                    (CREDITS_TEXT + 0x40 * ((h >> 8) % 8) as u32) as u64
+                }
+            }
+            KEYBOARD_CTOR => KEYBOARD_OBJ as u64,
+            GET_TEXT_SLOT if c.bus.read32(PDA_TEXT_PTR) != 0 => c.bus.read32(PDA_TEXT_PTR) as u64,
             _ => return None,
         })
     }
@@ -3212,6 +4303,15 @@ mod tests {
                     c.sb(a0 as u32 + text.len() as u32, 0);
                     c.g[V0][0] = text.len() as u64;
                 }
+                USTR_TO_ASCII => {
+                    let text =
+                        ssx3_game_worldpainter::quadtree_9::ustr_to_ascii_bytes(c, a1 as u64);
+                    for (i, byte) in text.iter().enumerate() {
+                        c.sb(a0 as u32 + i as u32, *byte as u64);
+                    }
+                    c.sb(a0 as u32 + text.len() as u32, 0);
+                    c.g[V0][0] = a0;
+                }
                 _ => {}
             }
             c.pc = c.g[RA][0] as u32;
@@ -3222,6 +4322,27 @@ mod tests {
         c.bus.write32(COUNT, n + 1);
         let seed = c.bus.read32(SEED);
         let h = fakes::mix((n as u64) << 32 ^ seed as u64 ^ target as u64);
+        if target == GET_SIZE_SLOT && c.bus.read32(BOX_MODE) == MAGIC {
+            // The credits' `GetSize`: the box (width, height, ...) it fills for the caller.
+            let heights = [
+                0x40c0_0000u32,
+                0x4140_0000,
+                0x41f0_0000,
+                0xc0a0_0000,
+                0,
+                0x4220_0000,
+            ];
+            let a1 = a1_word as u32;
+            c.bus
+                .write32(a1, CREDIT_FLOATS[(h >> 4) as usize % CREDIT_FLOATS.len()]);
+            c.bus
+                .write32(a1 + 4, heights[(h >> 12) as usize % heights.len()]);
+            c.bus.write32(
+                a1 + 8,
+                CREDIT_FLOATS[(h >> 20) as usize % CREDIT_FLOATS.len()],
+            );
+            c.bus.write32(a1 + 12, 0x3f80_0000);
+        }
         journal(c, n, target);
         let hash = if target == STR_HASH {
             sx(crate::ui_boundaries::str_hash(c, a0 as u32))
@@ -3276,8 +4397,13 @@ mod tests {
         let mut rng = fakes::machine(c, seed, 0x4e31_3808_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
         install_fakes();
+        install_extra_fakes();
+        install_hand_fakes();
         c.hooks.miss = fake_miss;
         c.bus.write32(GATE, MAGIC);
+        for gate in [PDA_TEXT_PTR, BOX_MODE, FIND_MODE] {
+            c.bus.write32(gate, 0);
+        }
         c.pc = entry;
         c.bus.write32(COUNT, 0);
         c.bus.write32(SEED, seed);
@@ -4005,6 +5131,33 @@ mod tests {
     );
 
     // -----------------------------------------------------------------------------------------
+    // cFEOptionsCredits.
+
+    /// The state with its screen; the scroll widget is found (or not) by the fake lookup. The
+    /// text lent to `SetTextId` is a hash of private text, answered by the folded fakes.
+    fn credits(c: &mut Cpu, seed: u32) {
+        no_unwind(c, seed);
+        put(c, THIS, 0x5c, [0, pool(1), pool(2)][digit(seed, 1, 3)]);
+        // Some seeds unwind deep into the text-id runs.
+        if seed % 4 != 0 && seed % 3 == 0 {
+            c.bus
+                .write32(UNWIND_AT, [3, 40, 120, 160][digit(seed, 2, 4)] as u32);
+        }
+    }
+
+    // Branches: no scroll widget (lookup answers 0: only `cFEState_OnActivate` runs after the
+    // store), a scroll widget (size get/set, activate, the 7 literal and 7 numbered runs of text
+    // ids), unwinds at every call; the size vector is lent scratch (its address counts as equal).
+    boundary_test!(
+        credits_on_activate_boundary,
+        0x0018_5ba0,
+        ee::s02::f_00185ba0__generated,
+        credits_on_activate_a,
+        100,
+        |c, seed, _rng| credits(c, seed)
+    );
+
+    // -----------------------------------------------------------------------------------------
     // cFELoadScreen and cFEStateProgressiveVerifyPS2.
 
     fn load_screen(c: &mut Cpu, seed: u32) {
@@ -4063,5 +5216,230 @@ mod tests {
         progressive_verify_ps2_update_a,
         100,
         |c, seed, _rng| verify(c, seed)
+    );
+    // -----------------------------------------------------------------------------------------
+    // cFEOptionsCredits_Render.
+
+    /// PS2-valid floats for the widget's position, size and colour words.
+    const CREDIT_FLOATS: [u32; 6] = [
+        0x3f80_0000,
+        0x4000_0000,
+        0x3f00_0000,
+        0x4140_0000,
+        0xc040_0000,
+        0,
+    ];
+
+    /// The font object: glyphs `0x20..=0x7e` in order (small deterministic metrics), the line
+    /// count word, the base scale pair and the colour block.
+    fn credits_font(c: &mut Cpu, seed: u32, rng: &mut difftest::Rng) {
+        for k in 0..95u32 {
+            let glyph = CREDITS_GLYPHS + 12 * k;
+            let h = fakes::mix((seed as u64) << 16 | k as u64);
+            c.bus.write16(glyph, 0x20 + k as u16);
+            c.bus.write8(glyph + 2, 3 + (h & 7) as u8);
+            c.bus.write8(glyph + 3, 4 + (h >> 4 & 7) as u8);
+            c.bus.write8(glyph + 8, 4 + (h >> 8 & 7) as u8);
+            c.bus.write8(glyph + 9, (h >> 12 & 3) as u8);
+            c.bus
+                .write8(glyph + 10, ((h >> 16 & 3) as u8).wrapping_sub(1));
+        }
+        for field in (0..0x80u32).step_by(4) {
+            put(
+                c,
+                CREDITS_FONT,
+                field,
+                CREDIT_FLOATS[rng.next_u32() as usize % CREDIT_FLOATS.len()],
+            );
+        }
+        put(c, CREDITS_FONT, 0, 95);
+        put(c, CREDITS_FONT, 4, CREDITS_GLYPHS);
+        put(c, CREDITS_FONT, 8, CREDITS_GLYPHS + 12);
+        put(c, CREDITS_FONT, 0xc, 0x20);
+        put(c, CREDITS_FONT, 0x10, 0x7e);
+        put(c, CREDITS_FONT, 0x14, 1 + seed % 4);
+        put(
+            c,
+            CREDITS_FONT,
+            0x28,
+            [0, 0xbf00_0000, 0x3f00_0000][digit(seed, 3, 3)],
+        );
+        put(
+            c,
+            CREDITS_FONT,
+            0x2c,
+            [0, 0xbf00_0000, 0x3f00_0000][digit(seed, 4, 3)],
+        );
+        put(
+            c,
+            CREDITS_FONT,
+            0x34,
+            [0x3f80_0000, 0x4000_0000][digit(seed, 5, 2)],
+        );
+    }
+
+    /// The state with its scroll widget (null now and then), marker widget (null now and then),
+    /// scroll position and speed, the widget's rectangles and colour, the font (null for some
+    /// seeds through the `GetFont` answer), the render state word and eight lines of text.
+    fn credits_render_fixture(c: &mut Cpu, seed: u32, rng: &mut difftest::Rng) {
+        no_unwind(c, seed);
+        c.bus.write32(BOX_MODE, MAGIC);
+        let (scroll, marker) = (widget(1), widget(2));
+        put(c, THIS, 0x5c, if seed % 11 == 0 { 0 } else { scroll });
+        put(c, THIS, 0x58, if seed % 3 == 0 { 0 } else { marker });
+        put(c, THIS, 0x60, (rng.next_u32() % 200).wrapping_sub(100));
+        put(c, THIS, 0x64, [0xffff_fffd, 0, 5][digit(seed, 2, 3)]);
+        for field in [0x1c, 0x20, 0x24, 0x28, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58] {
+            put(
+                c,
+                scroll,
+                field,
+                CREDIT_FLOATS[rng.next_u32() as usize % CREDIT_FLOATS.len()],
+            );
+        }
+        put(
+            c,
+            scroll,
+            0x54,
+            [0x3f80_0000, 0x4000_0000, 0x3f00_0000][digit(seed, 6, 3)],
+        );
+        c.bus.write16(scroll + 0xc8, (rng.next_u32() % 50) as u16);
+        credits_font(c, seed, rng);
+        put(c, GFX_OBJ, 0xe84, RENDER_STATE);
+        put(c, RENDER_STATE, 8, rng.next_u32());
+        gp_word(c, -0x59ec, 0x3dcc_cccd);
+        const CHARS: [u16; 6] = [0x20, 0x41, 0x42, 0x7e, 0x5e, 0x20];
+        for line in 0..8u32 {
+            for i in 0..6u32 {
+                let unit = CHARS[(rng.next_u32() % 6) as usize];
+                c.bus.write16(CREDITS_TEXT + 0x40 * line + 2 * i, unit);
+            }
+            c.bus.write16(CREDITS_TEXT + 0x40 * line + 12, 0);
+        }
+    }
+
+    // Branches: no scroll widget (only the `cUIState` render), no font, 1..7 lines of the rows
+    // the box allows (blank lines, `~` with and without the marker widget, `^` white lines,
+    // plain lines, null lines), the marker hidden when no `~` was drawn, the scroll position
+    // wrapping both ways (speed -3 / 5), a zero or negative box (no lines), unwinds at every call.
+    // The box lent to `GetSize` is an ABI view (its address counts as equal).
+    boundary_test!(
+        credits_render_boundary,
+        0x0018_5f40,
+        ee::s02::f_00185f40__generated,
+        credits_render_a,
+        160,
+        |c, seed, rng| credits_render_fixture(c, seed, rng)
+    );
+
+    // -----------------------------------------------------------------------------------------
+    // OVScreenProfileSavePDA_RefreshCardInfo and _OnWidgetAction (void: only the RAM and the
+    // calls are compared, not `v0`).
+
+    macro_rules! void_test {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
+            #[test]
+            fn $name() {
+                fn old(c: &mut Cpu) {
+                    $old(c);
+                    c.bus.write64(RESULT, 0);
+                }
+                fn new(c: &mut Cpu) {
+                    $new(c);
+                    c.bus.write64(RESULT, 0);
+                }
+                let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
+                fakes::boundary_mapped(
+                    old,
+                    new,
+                    $seeds,
+                    &|c, seed| {
+                        let mut rng = setup(c, seed, $entry);
+                        tweak(c, seed, &mut rng);
+                    },
+                    keep,
+                    &[],
+                );
+            }
+        };
+    }
+
+    /// The wide text `text` at `address`.
+    fn put_wide(c: &mut Cpu, address: u32, text: &str) {
+        for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
+            c.bus.write16(address + 2 * i as u32, unit);
+        }
+    }
+
+    /// The objects the PDA bodies reach: the card manager's selected slot (small) and its tables,
+    /// the player interface's table, the screen's panel chain, the keyboard, the locale object
+    /// behind the application word, the wide texts, and a lookup that never answers null.
+    fn pda_objects(c: &mut Cpu, seed: u32, text: u32) {
+        c.bus.write32(FIND_MODE, MAGIC);
+        c.bus.write32(PDA_TEXT_PTR, text);
+        c.bus.write32(SSX_APP_WORD, APP_OBJ);
+        put(c, MC_OBJ, 0x428, [0, 1, 2][digit(seed, 20, 3)]);
+        put(c, MC_OBJ, 0x748, GVT);
+        put(c, IFACE_OBJ, 0xc, GVT);
+        put(c, SCREEN_OBJ, 0xd0, pool(1));
+        put(c, pool(1), 0x10, pool(2));
+        put_wide(c, CARD_TEXT_A, "No card");
+        put_wide(c, CARD_TEXT_B, "Rider %d");
+    }
+
+    fn pda_refresh(c: &mut Cpu, seed: u32) {
+        pda(c, seed);
+        pda_objects(c, seed, CARD_TEXT_A);
+        put(c, THIS, 0x214, [3, 0, 3, 5][digit(seed, 21, 4)]);
+    }
+
+    // Branches: no card (the overlay closes and the list resets), the screen mode switch (mode 3
+    // or not), the card text, the device name object, the six slot objects in every predicate
+    // combination (first plain slot static, later plain slots flagged, disabled / flagged by the
+    // selected slot, the card's slot predicate), the two arrows (visible or not), unwinds at
+    // every call. The card text is composed on the old side (`GetCardErrorText` runs
+    // `get_card_error_text_value`); the device's text buffer is an ABI view.
+    void_test!(
+        pda_refresh_card_info_boundary,
+        0x0021_1380,
+        ee::s05::f_00211380__generated,
+        ov_screen_profile_save_pda_refresh_card_info_a,
+        200,
+        |c, seed, _rng| pda_refresh(c, seed)
+    );
+
+    fn pda_action(c: &mut Cpu, seed: u32) {
+        pda(c, seed);
+        pda_objects(c, seed, CARD_TEXT_B);
+        put(
+            c,
+            THIS,
+            0x1a4,
+            [0, KEYBOARD_OBJ, KEYBOARD_OBJ][digit(seed, 22, 3)],
+        );
+        put(c, THIS, 0x1a8, [0, 0, 1][digit(seed, 23, 3)]);
+        put(c, THIS, 0x1c0, [0, 1, 1, 2, 3, 6][digit(seed, 24, 6)]);
+        put(c, THIS, 0x1cc, [0, 1, 3][digit(seed, 25, 3)]);
+        put(c, THIS, 0x214, [3, 3, 0][digit(seed, 26, 3)]);
+        c.bus.write8(THIS + 0x15, [0, 1][digit(seed, 27, 2)]);
+        put(c, widget(7), 0x18, [0, 2, 5][digit(seed, 28, 3)]);
+        // The event: every case of the table, the unhandled ones and one outside it.
+        c.g[A1][0] = [0, widget(7) as u64, widget(7) as u64][digit(seed, 29, 3)];
+        c.g[A2][0] = [5u64, 5, 6, 7, 7, 8, 12, 13, 13, 14, 15, 4][digit(seed, 30, 12)];
+    }
+
+    // Branches: events 5 (no item, busy, wrong mode, the keyboard built once or present,
+    // the prompt and name, the push), 6 (busy, closing, states 0..2 tell the manager, others
+    // do not), 7 (busy or closing, the device predicates, state 1, the second predicate, the
+    // manager action), 13 (a typed name, an empty one with the default text built natively),
+    // the unhandled events and one outside the table; unwinds at every call. The default name
+    // text is composed from `UStr_ToAscii` on the old side (the dropped private call).
+    void_test!(
+        pda_on_widget_action_boundary,
+        0x0021_1bc8,
+        ee::s05::f_00211bc8__generated,
+        ov_screen_profile_save_pda_on_widget_action_a,
+        240,
+        |c, seed, _rng| pda_action(c, seed)
     );
 }

@@ -19,19 +19,13 @@
 //! word and the whole 64-bit tag words; its matrix copy leaves the source rows in VF1..VF4, which
 //! are published too. The trail packet copy loops keep their old event back-edge checks.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a callee and passed
-//! on across calls; the old register-level body stays in `ssx3-game`):
-//! - `DrawLineStrip` (0x00381ad0, old `PS2GraphicsMan_v73`): the old `0x190`-byte frame's
-//!   line-strip builder context at `frame+0x10..frame+0x23` is written by `LineStrip_Init`
-//!   and read/written across `LineStrip_Begin`, `LineStrip_AddVertex` and `LineStrip_Finish`;
-//!   the per-branch clip arrays are written in place by `PS2GraphicsMan_ClipLineSegment` and the
-//!   modified vertices/points are then passed on to `LineStrip_Begin`/`LineStrip_AddVertex`:
-//!   branch 1 (`code == 0 && prevCode != 0 && i != 0`) uses edge vertices
-//!   `frame+0x50..frame+0xaf`, edge points `frame+0xb0..frame+0xcf` and codes
-//!   `frame+0x40..frame+0x47`; branches 2/3 use edge vertices `frame+0x40..frame+0x9f`, edge
-//!   points `frame+0xa0..frame+0xbf` and codes `frame+0xc0..frame+0xc7`. Frontier: those clip
-//!   arrays and the shared builder context, across the `ClipLineSegment` -> `LineStrip_Begin`/
-//!   `LineStrip_AddVertex` calls.
+//! `DrawLineStrip` (0x00381ad0, old `PS2GraphicsMan_v73`): vertices, the previous point and the
+//! clip codes are Rust values. The old `0x190`-byte frame is lent with the same size and offsets
+//! (builder context at `+0x10`, current point at `+0x30`, per-branch clip arrays) only because the
+//! register-level callees `LineStrip_*` and `ClipLineSegment` take them by pointer: each array is
+//! filled just before its call and the callee's result is not read back except the clip result
+//! `v0`. Accepted bridge: those callees have no value cores yet (they live in `particle_4/5/18/19`,
+//! which this list does not own).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, FPU/GPR
 //! scratch leftovers, `v0` on the unwind paths beyond what the callee left, stale argument
@@ -219,7 +213,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// Append the current draw state and the two packet pointers to the deferred draw ring, exactly
 /// as the shared tail of `DrawTrailB` and `DrawLineShape` does (including the top-state word
 /// update before the count re-read).
-fn append_ring_entry(c: &mut Cpu, ring: u32, top: u32, pkt: u32, next: u32) {
+pub(crate) fn append_ring_entry(c: &mut Cpu, ring: u32, top: u32, pkt: u32, next: u32) {
     let w8 = rd32(c, top.wrapping_add(RS_W2));
     let key_flags = rd32(c, ring.wrapping_add(RING_SCISSOR)) & 0x1f;
     let entries = ring.wrapping_add(RING_ENTRIES) | UNCACHED_ACCEL;
@@ -371,6 +365,202 @@ pub fn ps2_graphics_man_v86(c: &mut Cpu, this: u64, obj: u64) -> R<u64> {
     Ok(sx(fc))
 }
 
+// --- DrawLineStrip / v73 (0x00381ad0). ---------------------------------------------------------
+
+const LS_INIT: u32 = 0x0038_4d98;
+const LS_ADD_VERTEX: u32 = 0x0038_4fd0;
+const LS_BEGIN: u32 = 0x0038_50a8;
+const LS_FINISH: u32 = 0x0038_4e50;
+const LS_CLIP: u32 = 0x0038_3a10;
+/// `cPS2GraphicsMan` fields: screen-world matrix, clip box minimum / maximum (x, y, z floats).
+const GM_SCREEN_WORLD: u32 = 0x6b30;
+const GM_CLIP_MIN: u32 = 0x6b70;
+const GM_CLIP_MAX: u32 = 0x6b80;
+/// Size of one line vertex (`sVtx`), its position quad at `+0x20`.
+const LS_VERTEX: u32 = 0x30;
+const LS_VERTEX_POS: u32 = 0x20;
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
+/// lowered when `f` unwinds (the old prologue/epilogue).
+fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+/// Aligned quadword read (`lq`/`lqc2` ignore the low four address bits).
+fn qr(c: &mut Cpu, a: u32) -> V4 {
+    read_quad(c, a & !0xf)
+}
+
+/// Copy `n` quadwords from `src` to `dst` (the old `lq`/`sq` pairs).
+fn copy_quads(c: &mut Cpu, src: u32, dst: u32, n: u32) {
+    for i in 0..n {
+        let q = c.bus.read128(src.wrapping_add(0x10 * i) & !0xf);
+        c.bus.write128(dst.wrapping_add(0x10 * i) & !0xf, q);
+    }
+}
+
+/// The 4-bit-pair clip code of a projected point: bit 1/0 outside the x range, 8/4 outside y,
+/// and for a point behind the eye (`w < 0`) the old `^ 0x2f` flip instead of the z bits 0x20/0x10.
+fn line_clip_code(c: &mut Cpu, gfx: u32, x: FpuF32, y: FpuF32, z: FpuF32, w: FpuF32) -> u32 {
+    let fl = |c: &mut Cpu, off: u32| FpuF32(c.lw(gfx.wrapping_add(off)) as u32);
+    let (minx, miny, minz) = (
+        fl(c, GM_CLIP_MIN),
+        fl(c, GM_CLIP_MIN + 4),
+        fl(c, GM_CLIP_MIN + 8),
+    );
+    let (maxx, maxy, maxz) = (
+        fl(c, GM_CLIP_MAX),
+        fl(c, GM_CLIP_MAX + 4),
+        fl(c, GM_CLIP_MAX + 8),
+    );
+    let mut code = 0u32;
+    if x.lt(minx) {
+        code = 2;
+    }
+    if maxx.lt(x) {
+        code |= 1;
+    }
+    if y.lt(miny) {
+        code |= 8;
+    }
+    if maxy.lt(y) {
+        code |= 4;
+    }
+    if w.lt(FpuF32::ZERO) {
+        code ^= 0x2f;
+    } else {
+        if minz.lt(z) {
+            code |= 0x20;
+        }
+        if z.lt(maxz) {
+            code |= 0x10;
+        }
+    }
+    code
+}
+
+/// `void PS2GraphicsMan_DrawLineStrip(PS2GraphicsMan* self, int n, const sVtx* vtx)` (0x00381ad0,
+/// the reference's `RenderLineStrip`): refresh the view matrices when invalid, open a line-strip
+/// builder on the packet cursor, project every vertex by the screen-world matrix (perspective
+/// divide, clip code against the clip box) and feed the builder: inside points extend the strip,
+/// a segment that crosses the box is clipped by `ClipLineSegment` and starts, extends or is
+/// dropped from the strip; finally close the strip.
+pub fn ps2_graphics_man_v73(c: &mut Cpu, this: u64, n: u32, vtx: u64) -> R<()> {
+    let gfx = this as u32;
+    with_frame(c, 0x190, |c, sp| -> R<()> {
+        if rd32(c, gfx.wrapping_add(GM_MATRICES_VALID)) == 0 {
+            call_full(c, UPDATE_VIEW_MATRICES, [this, 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        let ctx = sx(sp.wrapping_add(0x10));
+        let cur_at = sp.wrapping_add(0x30);
+        call_full(
+            c,
+            LS_INIT,
+            [ctx, sx(gfx.wrapping_add(GM_CURSOR)), 0, 0, 0, 0, 0, 0],
+        )?;
+        let n = n as i32 as i64;
+        let mut i: i64 = 0;
+        let mut prev_code: u64 = u64::MAX;
+        let mut prev: [u32; 4] = [0; 4];
+        let mut v = vtx;
+        while i < n {
+            let v32 = v as u32;
+            // 'b_381bb4: the VU0 `mula`/`madda`/`madda`/`madd` product with the matrix rows.
+            let pos = qr(c, v32.wrapping_add(LS_VERTEX_POS));
+            let mat = read_mat(c, gfx.wrapping_add(GM_SCREEN_WORLD));
+            let (prod, acc) = combine(&mat, pos);
+            for (k, row) in mat.into_iter().enumerate() {
+                publish_vf(c, 4 + k, row);
+            }
+            publish_vf(c, 8, pos);
+            publish_vf(c, 12, prod);
+            vu0_scratch::set_acc(c, 0b1111, as_vec4(acc));
+            write_quad(c, sp.wrapping_add(0x40), prod);
+
+            let w = FpuF32(prod[3].0);
+            let inv_w = FpuF32::ONE.div(w);
+            let x = FpuF32(prod[0].0) * inv_w;
+            let y = FpuF32(prod[1].0) * inv_w;
+            let z = FpuF32(prod[2].0);
+            let cur = [x.0, y.0, z.0, inv_w.0];
+            for (k, bits) in cur.into_iter().enumerate() {
+                c.sw(cur_at.wrapping_add(4 * k as u32), bits as u64);
+            }
+            let code = line_clip_code(c, gfx, x, y, z, inv_w) as u64;
+
+            // The frame arrays the segment branches hand to `ClipLineSegment` and the builder.
+            let prev_vtx = v32.wrapping_sub(LS_VERTEX);
+            let fill = |c: &mut Cpu, verts: u32, points: u32, codes: u32| {
+                copy_quads(c, prev_vtx, verts, 3);
+                copy_quads(c, v32, verts.wrapping_add(LS_VERTEX), 3);
+                for (k, bits) in prev.into_iter().enumerate() {
+                    c.sw(points.wrapping_add(4 * k as u32), bits as u64);
+                }
+                for (k, bits) in cur.into_iter().enumerate() {
+                    c.sw(points.wrapping_add(0x10 + 4 * k as u32), bits as u64);
+                }
+                c.sw(codes, prev_code);
+                c.sw(codes.wrapping_add(4), code);
+            };
+            let cur_ptr = sx(cur_at);
+            if code == 0 {
+                if prev_code == 0 {
+                    call_full(c, LS_ADD_VERTEX, [ctx, v, cur_ptr, 0, 0, 0, 0, 0])?;
+                } else if i != 0 {
+                    let (verts, points, codes) = (
+                        sp.wrapping_add(0x50),
+                        sp.wrapping_add(0xb0),
+                        sp.wrapping_add(0x40),
+                    );
+                    // Old layout: points[0] at +0xb0, points[1] at +0xc0, codes at +0x40/+0x44.
+                    fill(c, verts, points, codes);
+                    call_full(
+                        c,
+                        LS_CLIP,
+                        [this, sx(verts), sx(points), sx(codes), 0, 0, 0, 0],
+                    )?;
+                    call_full(c, LS_BEGIN, [ctx, sx(verts), sx(points), 0, 0, 0, 0, 0])?;
+                    call_full(c, LS_ADD_VERTEX, [ctx, v, cur_ptr, 0, 0, 0, 0, 0])?;
+                } else {
+                    call_full(c, LS_BEGIN, [ctx, v, cur_ptr, 0, 0, 0, 0, 0])?;
+                }
+            } else if prev_code == 0 || prev_code & code == 0 {
+                let (verts, points, codes) = (
+                    sp.wrapping_add(0x40),
+                    sp.wrapping_add(0xa0),
+                    sp.wrapping_add(0xc0),
+                );
+                fill(c, verts, points, codes);
+                let kept = call_full(
+                    c,
+                    LS_CLIP,
+                    [this, sx(verts), sx(points), sx(codes), 0, 0, 0, 0],
+                )?;
+                let second = (sx(sp.wrapping_add(0x70)), sx(sp.wrapping_add(0xb0)));
+                if prev_code == 0 {
+                    call_full(c, LS_ADD_VERTEX, [ctx, second.0, second.1, 0, 0, 0, 0, 0])?;
+                } else if kept != 0 {
+                    call_full(c, LS_BEGIN, [ctx, sx(verts), sx(points), 0, 0, 0, 0, 0])?;
+                    call_full(c, LS_ADD_VERTEX, [ctx, second.0, second.1, 0, 0, 0, 0, 0])?;
+                }
+            }
+            prev = cur;
+            prev_code = code;
+            v = sx(v32.wrapping_add(LS_VERTEX));
+            i += 1;
+        }
+        call_full(c, LS_FINISH, [ctx, 2, 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    })
+}
+
 // --- DrawLineShape / v75 (0x00381f10). --------------------------------------------------------
 
 /// `void PS2GraphicsMan_DrawLineShape(PS2GraphicsMan* self, const float* m, const float* rgba,
@@ -477,6 +667,19 @@ fn a_ps2_graphics_man_v86(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+fn a_ps2_graphics_man_v73(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = ps2_graphics_man_v73(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
 fn a_ps2_graphics_man_v75(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = ps2_graphics_man_v75(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
@@ -485,6 +688,11 @@ fn a_ps2_graphics_man_v75(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0038_1ad0,
+        a_ps2_graphics_man_v73,
+        "PS2GraphicsMan_DrawLineStrip",
+    ),
     (
         0x0038_16f0,
         a_ps2_graphics_man_v86,
@@ -809,6 +1017,202 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed + 1, MAT);
             c.g[A2][0] = high_bits(&mut r, seed + 2, RGBA);
             c.g[A3][0] = tag;
+        });
+    }
+
+    // --- DrawLineStrip (v73). -----------------------------------------------------------------
+    // The five register-level callees are gated fakes that journal the bytes behind every pointer
+    // they are given (builder context words, vertex and point records, clip arrays, codes), so the
+    // frame offsets and the copied records are compared, not only the pointer values. The clip fake
+    // mutates the arrays in place (the builder calls must then see the mutated data) and answers
+    // `v0` from a per-seed bit mask. Branches reached over the 192 seeds: matrices-valid clear/set
+    // (update call); n <= 0 (open and close only), 1..5 vertices; every vertex inside (strip
+    // extension), the first vertex inside (begin), inside after outside (clip + begin + add),
+    // outside after inside (clip + add), outside after outside with and without a common clip bit
+    // (clip, kept or dropped), the `w < 0` flip; edge floats through the divide; unwind in the
+    // update call, the open call and a mid-loop builder call; a whole 64-bit `vtx` lane and `self`.
+
+    const CTRL_LS_CLIP_BITS: u32 = CTRL + 0x20;
+    const CTRL_LS_CALLS: u32 = CTRL + 0x24;
+    const CTRL_LS_UNWIND_AT: u32 = CTRL + 0x28;
+    const LS_JOURNAL: u32 = F + 0x2_0000;
+    const LS_JOURNAL_N: u32 = LS_JOURNAL;
+    const LS_ENTRY: u32 = 0xa0;
+    const LS_VTXS: u32 = F + 0x16000;
+    const ENTRY_V73: u32 = 0x0038_1ad0;
+
+    fn ls_journal(c: &mut Cpu, target: u32) {
+        let n = c.bus.read32(LS_JOURNAL_N);
+        let at = LS_JOURNAL + 0x10 + LS_ENTRY * n;
+        c.bus.write32(LS_JOURNAL_N, n + 1);
+        c.bus.write32(at, target);
+        let copy = |c: &mut Cpu, src: u32, dst: u32, bytes: u32| {
+            for k in (0..bytes).step_by(4) {
+                let w = c.bus.read32(src.wrapping_add(k));
+                c.bus.write32(dst + k, w);
+            }
+        };
+        let (a1, a2, a3) = (c.g[A1][0] as u32, c.g[A2][0] as u32, c.g[A3][0] as u32);
+        match target {
+            0x0038_4d98 | 0x0038_4e50 => c.bus.write32(at + 4, a1),
+            0x0038_4fd0 | 0x0038_50a8 => {
+                copy(c, a1, at + 0x10, 0x30);
+                copy(c, a2, at + 0x40, 0x10);
+            }
+            _ => {
+                copy(c, a1, at + 0x10, 0x60);
+                copy(c, a2, at + 0x70, 0x20);
+                copy(c, a3, at + 0x90, 8);
+            }
+        }
+    }
+
+    fn ls_fake(c: &mut Cpu, target: u32) {
+        ls_journal(c, target);
+        let calls = c.bus.read32(CTRL_LS_CALLS).wrapping_add(1);
+        c.bus.write32(CTRL_LS_CALLS, calls);
+        c.g[V0][0] = 0;
+        match target {
+            0x0038_4d98 => {
+                let ctx = c.g[A0][0] as u32;
+                for k in 0..5u32 {
+                    c.bus.write32(ctx + 4 * k, 0x0c00_0000 + k);
+                }
+            }
+            0x0038_3a10 => {
+                let (verts, points) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+                let w = c.bus.read32(verts);
+                c.bus
+                    .write32(verts, w ^ (0x1111_1111u32.wrapping_mul(calls)));
+                let w = c.bus.read32(verts + 0x34);
+                c.bus.write32(verts + 0x34, w.wrapping_add(calls));
+                let w = c.bus.read32(points + 8);
+                c.bus.write32(points + 8, w ^ 0x5a5a_5a5a);
+                let w = c.bus.read32(points + 0x10);
+                c.bus.write32(points + 0x10, w ^ 0xa5a5_a5a5);
+                let bits = c.bus.read32(CTRL_LS_CLIP_BITS);
+                c.g[V0][0] = if (bits >> ((calls - 1) % 16)) & 1 == 1 {
+                    0xdead_beef_0000_0001
+                } else {
+                    0xdead_beef_0000_0000
+                };
+            }
+            _ => {}
+        }
+        if c.bus.read32(CTRL_LS_UNWIND_AT) == calls {
+            c.g[V0][0] = UNWIND_MARKER;
+            c.pc = UNWIND_PC;
+        } else {
+            c.pc = c.g[RA][0] as u32;
+        }
+    }
+
+    macro_rules! ls_fakes {
+        ($($name:ident $slot:ident $gen:ident $target:expr;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name), ssx3_ee::s12::$gen);
+                    }
+                    ls_fake(c, $target);
+                }
+            )*
+            fn install_ls_fakes() {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(hook(addr_of_mut!(ssx3_ee::s12::$slot), $name, prev_cell($name));)*
+                });
+            }
+        };
+    }
+
+    ls_fakes! {
+        ls_init OVERRIDE_00384D98 f_00384d98__generated 0x0038_4d98;
+        ls_add OVERRIDE_00384FD0 f_00384fd0__generated 0x0038_4fd0;
+        ls_begin OVERRIDE_003850A8 f_003850a8__generated 0x0038_50a8;
+        ls_finish OVERRIDE_00384E50 f_00384e50__generated 0x0038_4e50;
+        ls_clip OVERRIDE_00383A10 f_00383a10__generated 0x0038_3a10;
+    }
+
+    pair!(
+        old_v73,
+        new_v73,
+        ssx3_ee::s12::f_00381ad0__generated,
+        a_ps2_graphics_man_v73
+    );
+
+    #[test]
+    fn ps2_graphics_man_v73_boundary() {
+        install_fakes();
+        install_ls_fakes();
+        fakes::boundary(old_v73, new_v73, 192, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_V73);
+            let valid = (seed / 2) % 2 == 1;
+            let n: i32 = match seed % 8 {
+                0 => 0,
+                1 => -2,
+                k => k as i32 - 1,
+            };
+            c.bus.write32(GFX + GM_STATE_TOP, TOP);
+            c.bus.write32(GFX + GM_MATRICES_VALID, valid as u32);
+            c.bus
+                .write32(GFX + GM_CURSOR, PKT + 0x10 * ((seed / 32) % 4));
+            fill(c, &mut r, TOP, 0x20 / 4);
+            // Screen-world matrix: mostly identity-like so vertices land inside, perturbed by seed.
+            for row in 0..4u32 {
+                for col in 0..4u32 {
+                    let base = if row == col { 1.0f32 } else { 0.0 };
+                    let v = if seed % 5 == 0 {
+                        r.edge_f32()
+                    } else {
+                        (base + f32::from_bits(r.f32(0.25))).to_bits()
+                    };
+                    c.bus.write32(GFX + GM_SCREEN_WORLD + 16 * row + 4 * col, v);
+                }
+            }
+            // Clip box: x/y in [-1, 1], z in [-2, 2] (min is the near bound).
+            let lim = [-1.0f32, -1.0, -2.0, 1.0, 1.0, 2.0];
+            for (k, f) in lim.into_iter().enumerate() {
+                let off = if k < 3 {
+                    GM_CLIP_MIN + 4 * k as u32
+                } else {
+                    GM_CLIP_MAX + 4 * (k as u32 - 3)
+                };
+                c.bus.write32(GFX + off, f.to_bits());
+            }
+            for k in 0..8u32 {
+                let at = LS_VTXS + 0x30 * k;
+                fill(c, &mut r, at, 0x30 / 4);
+                let spread = if (seed >> (k % 4)) & 1 == 1 { 3.0 } else { 0.8 };
+                for lane in 0..3u32 {
+                    c.bus.write32(at + 0x20 + 4 * lane, r.f32(spread));
+                }
+                c.bus.write32(
+                    at + 0x2c,
+                    if (seed >> (k + 1)) & 7 == 5 {
+                        (-1.0f32).to_bits()
+                    } else {
+                        1.0f32.to_bits()
+                    },
+                );
+            }
+            c.bus.write32(LS_JOURNAL_N, 0);
+            c.bus.write32(CTRL_LS_CLIP_BITS, r.next_u32());
+            c.bus.write32(CTRL_LS_CALLS, 0);
+            c.bus.write32(CTRL_LS_UNWIND_AT, 0);
+            match seed % 32 {
+                5 => c.bus.write32(CTRL_UNWIND_UPDATE, 1),
+                6 => c.bus.write32(CTRL_LS_UNWIND_AT, 1),
+                7 => c.bus.write32(CTRL_LS_UNWIND_AT, 3),
+                _ => {}
+            }
+            if seed % 32 == 5 {
+                c.bus.write32(GFX + GM_MATRICES_VALID, 0);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed, GFX);
+            c.g[A1][0] = full64(&mut r) & 0xffff_ffff_0000_0000 | (n as u32) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed + 2, LS_VTXS + 0x30 * (seed % 2));
+            c.g[A3][0] = full64(&mut r);
         });
     }
 }

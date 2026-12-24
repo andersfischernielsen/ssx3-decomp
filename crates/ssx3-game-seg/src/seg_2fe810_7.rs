@@ -9,32 +9,28 @@
 //! address (`call_full`: `a0`..`a3`, `t0`..`t3`, whole 64-bit `v0`), so the call logs match the
 //! generated bodies' (same-unit calls included).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back by the caller across calls; the old register-level body stays in `ssx3-game`):
-//!
-//! - `libmpeg_DecodeSlice` (0x0040_6318): its `0xb0`-byte frame holds macroblock state passed by
-//!   pointer to legacy callees and read back/passed on afterwards: `pmv[8]` at `frame+0x00`
-//!   (read and passed to `libmpeg_SetupMacroblock`), `fieldSelect[4]` at `frame+0x20`,
-//!   `dmVector[4]` at `frame+0x30`, `mbAddress` at `frame+0x40` and `mbIncrement` at
-//!   `frame+0x44` (written by `_sliceA0` = `libmpeg_SliceHeader` 0x004061e8, re-read by the loop,
-//!   passed to `libmpeg_SetupMacroblock` 0x00403e00 and updated by the caller), `mbType` at
-//!   `frame+0x48`, `motionType` at `frame+0x4c` and `dctType` at `frame+0x50` (written by
-//!   `libmpeg_DecodeMacroblock` 0x004065d0 or `libmpeg_SkippedMacroblock` 0x00406510 and read by
-//!   `libmpeg_SetupMacroblock`). Frontier: the output words at `frame+0x00..0x53` crossing
-//!   `libmpeg_SliceHeader`, `libmpeg_DecodeMacroblock`, `libmpeg_SkippedMacroblock` and
-//!   `libmpeg_SetupMacroblock`.
+//! `libmpeg_DecodeSlice` (0x0040_6318) is typed control flow over the value cores of the
+//! macroblock chain: `libmpeg_slice_header_value`, `libmpeg_decode_macroblock_value`,
+//! [`libmpeg_skipped_macroblock_value`] and `lib_mpeg_setup_macroblock_value`. Its macroblock
+//! state (`mbAddress`, `mbIncrement`, the [`MbHeader`] words, the predictors, field selects and
+//! dual-prime vectors) is a set of Rust locals, no guest frame is lent. The `MbHeader` words
+//! the old frame left uninitialised (read by the next macroblock before they are written) start
+//! at zero.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers (apart from the `0xc0`-byte frame whose two one-word callback records
 //! `libmpeg_WaitBdec` lends to `libmpeg_DispatchCallback`), event back-edge delivery timing
 //! (native code charges no cycles; the hardware-poll waits advance to the next event at most one
 //! scanline and halt after about a second of rounds), and stale argument registers for callees
-//! that ignore them. Kernel services: none; no function except the held `libmpeg_DecodeSlice` is
-//! left out of `TYPED`.
+//! that ignore them. Kernel services: none; every function is in `TYPED`.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::seg_2fe810_10::{libmpeg_slice_header_value, SlicePos};
+use crate::seg_2fe810_4::lib_mpeg_setup_macroblock_value;
+use crate::seg_2fe810_5::{read_words, write_words, MbVectors};
+use crate::seg_2fe810_8::{libmpeg_decode_macroblock_value, MbHeader};
 use crate::waits::wait_round;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -50,6 +46,7 @@ const LIBMPEG_ERRORF: u32 = 0x0040_3470;
 const LIBMPEG_ERROR: u32 = 0x0040_34a8;
 const LIBMPEG_ADD_PRED_AND_STORE: u32 = 0x0040_4b78;
 const LIBMPEG_WAIT_BDEC: u32 = 0x0040_5b70;
+const LIBMPEG_MACROBLOCK_ADDRESS_INCREMENT: u32 = 0x0040_5fb8;
 const LIBMPEG_DECODE_SLICE: u32 = 0x0040_6318;
 const LIBMPEG_IPU_WAIT_BUSY: u32 = 0x0040_6e20;
 const LIBMPEG_IPU_VDEC: u32 = 0x0040_6f78;
@@ -98,6 +95,7 @@ const ERR_WAIT_BDEC: u32 = 0x0049_7eb0;
 const ERR_INVALID_ADDRESS_INCREMENT: u32 = 0x0049_7ed0;
 const ERR_SKIP_TO_NEXT: u32 = 0x0049_7f08;
 const ERR_SKIPPED_MB_I_PICTURE: u32 = 0x0049_7f90;
+const ERR_MB_ADDRESS_RANGE: u32 = 0x0049_7f70;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -297,70 +295,84 @@ fn dp_third(x: u32, pos: bool) -> u32 {
     ((x.wrapping_mul(3).wrapping_add(pos as u32)) as i32 >> 1) as u32
 }
 
-fn dp_bottom_first(c: &mut Cpu, out: u32, inp: u32, a: u64, b: u64) -> u64 {
-    let (a32, b32) = (a as u32, b as u32);
-    let (a_pos, b_pos) = ((a as i64) > 0, (b as i64) > 0);
-    let in0 = c.lw(inp);
-    c.sw(out, sx(dp_third(a32, a_pos).wrapping_add(in0 as u32)));
-    let in1 = c.lw(inp.wrapping_add(4));
-    let out1 = dp_third(b32, b_pos)
-        .wrapping_add(in1 as u32)
-        .wrapping_sub(1);
-    c.sw(out.wrapping_add(4), sx(out1));
-    let in0 = c.lw(inp);
-    c.sw(
-        out.wrapping_add(8),
-        sx(dp_half(a32, a_pos).wrapping_add(in0 as u32)),
-    );
-    let in1 = c.lw(inp.wrapping_add(4));
-    let out3 = sx(dp_half(b32, b_pos).wrapping_add(in1 as u32).wrapping_add(1));
-    c.sw(out.wrapping_add(0xc), out3);
-    out3
+/// The result of the dual-prime arithmetic: the derived vectors, how many words the old body
+/// stored (`words`; four in a frame picture, two otherwise) and the `v0` it left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualPrime {
+    pub out: [u32; 4],
+    pub words: usize,
+    pub v0: u64,
 }
 
-fn dp_top_first(c: &mut Cpu, out: u32, inp: u32, a: u64, b: u64) -> u64 {
+fn dp_bottom_first(inp: [u32; 2], a: u64, b: u64) -> DualPrime {
     let (a32, b32) = (a as u32, b as u32);
     let (a_pos, b_pos) = ((a as i64) > 0, (b as i64) > 0);
-    let in0 = c.lw(inp);
-    c.sw(out, sx(dp_half(a32, a_pos).wrapping_add(in0 as u32)));
-    let in1 = c.lw(inp.wrapping_add(4));
-    let out1 = dp_half(b32, b_pos).wrapping_add(in1 as u32).wrapping_sub(1);
-    c.sw(out.wrapping_add(4), sx(out1));
-    let in0 = c.lw(inp);
-    c.sw(
-        out.wrapping_add(8),
-        sx(dp_third(a32, a_pos).wrapping_add(in0 as u32)),
-    );
-    let in1 = c.lw(inp.wrapping_add(4));
-    let out3 = sx(dp_third(b32, b_pos)
-        .wrapping_add(in1 as u32)
-        .wrapping_add(1));
-    c.sw(out.wrapping_add(0xc), out3);
-    out3
+    let out = [
+        dp_third(a32, a_pos).wrapping_add(inp[0]),
+        dp_third(b32, b_pos).wrapping_add(inp[1]).wrapping_sub(1),
+        dp_half(a32, a_pos).wrapping_add(inp[0]),
+        dp_half(b32, b_pos).wrapping_add(inp[1]).wrapping_add(1),
+    ];
+    DualPrime {
+        out,
+        words: 4,
+        v0: sx(out[3]),
+    }
 }
 
-fn dp_field(c: &mut Cpu, dec: u32, out: u32, inp: u32, a: u64, b: u64) -> u64 {
+fn dp_top_first(inp: [u32; 2], a: u64, b: u64) -> DualPrime {
     let (a32, b32) = (a as u32, b as u32);
     let (a_pos, b_pos) = ((a as i64) > 0, (b as i64) > 0);
-    let in0 = c.lw(inp);
-    c.sw(out, sx(dp_half(a32, a_pos).wrapping_add(in0 as u32)));
-    let in1 = c.lw(inp.wrapping_add(4));
-    let sum = sx(dp_half(b32, b_pos).wrapping_add(in1 as u32));
-    c.sw(out.wrapping_add(4), sum);
-    let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
-    let v = if structure != 1 {
-        sx((sum as u32).wrapping_add(1))
+    let out = [
+        dp_half(a32, a_pos).wrapping_add(inp[0]),
+        dp_half(b32, b_pos).wrapping_add(inp[1]).wrapping_sub(1),
+        dp_third(a32, a_pos).wrapping_add(inp[0]),
+        dp_third(b32, b_pos).wrapping_add(inp[1]).wrapping_add(1),
+    ];
+    DualPrime {
+        out,
+        words: 4,
+        v0: sx(out[3]),
+    }
+}
+
+fn dp_field(structure: u64, inp: [u32; 2], a: u64, b: u64) -> DualPrime {
+    let (a32, b32) = (a as u32, b as u32);
+    let (a_pos, b_pos) = ((a as i64) > 0, (b as i64) > 0);
+    let sum = dp_half(b32, b_pos).wrapping_add(inp[1]);
+    let second = if structure != 1 {
+        sum.wrapping_add(1)
     } else {
-        sx((sum as u32).wrapping_sub(1))
+        sum.wrapping_sub(1)
     };
-    c.sw(out.wrapping_add(4), v);
-    v
+    DualPrime {
+        out: [dp_half(a32, a_pos).wrapping_add(inp[0]), second, 0, 0],
+        words: 2,
+        v0: sx(second),
+    }
+}
+
+/// The dual-prime derived vectors as owned values (MSSG's `calc_DMV`): `inp` is the differential
+/// vector (the guest's `inp[0..2]`), `a` and `b` the horizontal and vertical vectors (whole
+/// 64-bit lanes, tested as signed 64-bit). Reads the picture structure (`dec+0x174`) and
+/// top-field-first flag (`dec+0x178`); stores nothing.
+pub fn dual_prime_value(c: &mut Cpu, dec: u32, inp: [u32; 2], a: u64, b: u64) -> DualPrime {
+    let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
+    if structure == 3 {
+        if c.lw(dec.wrapping_add(DEC_TOP_FIELD_FIRST)) == 0 {
+            dp_bottom_first(inp, a, b)
+        } else {
+            dp_top_first(inp, a, b)
+        }
+    } else {
+        dp_field(structure, inp, a, b)
+    }
 }
 
 /// `void libmpeg_DualPrimeArithmetic(dec, out, inp, a, b)` (0x405e30): the dual-prime derived
-/// motion vectors (MSSG's `calc_DMV`). `dec` (a0) holds the picture structure at `+0x174`
-/// (3 = frame) and top-field-first at `+0x178`; `out` (a1) receives four words, `inp` (a2) holds
-/// the differential vector, `a` (a3) and `b` (t0) the horizontal and vertical vectors.
+/// motion vectors. `dec` (a0) holds the picture structure at `+0x174` (3 = frame) and
+/// top-field-first at `+0x178`; `out` (a1) receives four words (two in a field picture), `inp`
+/// (a2) holds the differential vector, `a` (a3) and `b` (t0) the horizontal and vertical vectors.
 pub fn libmpeg_dual_prime_arithmetic(
     c: &mut Cpu,
     dec: u32,
@@ -369,15 +381,45 @@ pub fn libmpeg_dual_prime_arithmetic(
     a: u64,
     b: u64,
 ) -> u64 {
+    // The old body reads `inp` again after each store and re-reads the picture structure after
+    // its stores, so an `out` overlapping `inp` or `dec` changes later words: keep the order.
     let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
+    let (a32, b32) = (a as u32, b as u32);
+    let (a_pos, b_pos) = ((a as i64) > 0, (b as i64) > 0);
+    let word = |c: &mut Cpu, out: u32, i: u32, v: u32| -> u64 {
+        c.sw(out.wrapping_add(4 * i), sx(v));
+        sx(v)
+    };
+    let rd = |c: &mut Cpu, k: u32| c.lw(inp.wrapping_add(4 * k)) as u32;
     if structure == 3 {
-        if c.lw(dec.wrapping_add(DEC_TOP_FIELD_FIRST)) == 0 {
-            dp_bottom_first(c, out, inp, a, b)
+        let bottom_first = c.lw(dec.wrapping_add(DEC_TOP_FIELD_FIRST)) == 0;
+        let (first, second): (fn(u32, bool) -> u32, fn(u32, bool) -> u32) = if bottom_first {
+            (dp_third, dp_half)
         } else {
-            dp_top_first(c, out, inp, a, b)
-        }
+            (dp_half, dp_third)
+        };
+        let (f0, f1, g0, g1) = (first, first, second, second);
+        let i0 = rd(c, 0);
+        word(c, out, 0, f0(a32, a_pos).wrapping_add(i0));
+        let i1 = rd(c, 1);
+        word(c, out, 1, f1(b32, b_pos).wrapping_add(i1).wrapping_sub(1));
+        let i0 = rd(c, 0);
+        word(c, out, 2, g0(a32, a_pos).wrapping_add(i0));
+        let i1 = rd(c, 1);
+        word(c, out, 3, g1(b32, b_pos).wrapping_add(i1).wrapping_add(1))
     } else {
-        dp_field(c, dec, out, inp, a, b)
+        let i0 = rd(c, 0);
+        word(c, out, 0, dp_half(a32, a_pos).wrapping_add(i0));
+        let i1 = rd(c, 1);
+        let sum = dp_half(b32, b_pos).wrapping_add(i1);
+        word(c, out, 1, sum);
+        let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
+        let second = if structure != 1 {
+            sum.wrapping_add(1)
+        } else {
+            sum.wrapping_sub(1)
+        };
+        word(c, out, 1, second)
     }
 }
 
@@ -562,6 +604,29 @@ pub fn libmpeg_skipped_macroblock(
     field_select: u32,
     mb_type: u32,
 ) -> R<u64> {
+    let mut io = MbHeader {
+        mb_type: c.lw(mb_type) as u32,
+        motion_type: c.lw(motion_type) as u32,
+        dct_type: 0,
+        vectors: MbVectors {
+            pmv: read_words(c, pmv),
+            field_select: read_words(c, field_select),
+            dm_vector: [0; 4],
+        },
+    };
+    let r = libmpeg_skipped_macroblock_value(c, dec_full, &mut io);
+    // Words the old body did not reach keep their value.
+    write_words(c, pmv, &io.vectors.pmv);
+    c.sw(motion_type, sx(io.motion_type));
+    write_words(c, field_select, &io.vectors.field_select);
+    c.sw(mb_type, sx(io.mb_type));
+    r
+}
+
+/// The owned core of `libmpeg_SkippedMacroblock` over an [`MbHeader`] (its `mb_type`,
+/// `motion_type`, `vectors.pmv` and `vectors.field_select` are the old `mbType`, `motion_type`,
+/// `pmv` and `fieldSelect` words; `dct_type` and `dm_vector` are not touched).
+pub fn libmpeg_skipped_macroblock_value(c: &mut Cpu, dec_full: u64, io: &mut MbHeader) -> R<u64> {
     let dec = dec_full as u32;
     let index = c.lw(dec.wrapping_add(DEC_MB_STATE));
     let slot = dec.wrapping_add((index as u32).wrapping_mul(0x140));
@@ -569,25 +634,22 @@ pub fn libmpeg_skipped_macroblock(
     c.sw(dec.wrapping_add(DEC_DONE), 1);
 
     let ptype = c.lw(dec.wrapping_add(DEC_PICTURE_TYPE));
-    let structure;
     if ptype == 2 {
-        c.sw(pmv, 0);
-        c.sw(pmv.wrapping_add(0x14), 0);
-        c.sw(pmv.wrapping_add(0x10), 0);
-        c.sw(pmv.wrapping_add(0x4), 0);
-        structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
-    } else {
-        structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
+        io.vectors.pmv[0] = 0;
+        io.vectors.pmv[5] = 0;
+        io.vectors.pmv[4] = 0;
+        io.vectors.pmv[1] = 0;
     }
+    let structure = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
 
     if structure != 3 {
-        c.sw(motion_type, 1);
+        io.motion_type = 1;
         let reread = c.lw(dec.wrapping_add(DEC_PICTURE_STRUCTURE));
-        let bottom = ((reread ^ 2) < 1u64) as u64;
-        c.sw(field_select, bottom);
-        c.sw(field_select.wrapping_add(4), bottom);
+        let bottom = ((reread ^ 2) < 1u64) as u32;
+        io.vectors.field_select[0] = bottom;
+        io.vectors.field_select[1] = bottom;
     } else {
-        c.sw(motion_type, 2);
+        io.motion_type = 2;
     }
 
     let ptype = c.lw(dec.wrapping_add(DEC_PICTURE_TYPE));
@@ -600,9 +662,140 @@ pub fn libmpeg_skipped_macroblock(
         )?;
         ok = 0;
     }
-    let flags = c.lw(mb_type) & 0xffff_ffff_ffff_fffeu64;
-    c.sw(mb_type, flags);
+    io.mb_type &= !1;
     Ok(ok)
+}
+
+// --- libmpeg_DecodeSlice (0x406318). -----------------------------------------------------------
+
+/// `int libmpeg_DecodeSlice(MpegDec* dec, int n)` (0x406318): decodes one slice of up to `n`
+/// macroblocks. Reads the slice header (a nonzero result is returned at once), then loops per
+/// macroblock: waits for the IPU decoder (`WaitBdec`; on failure returns 4 when the abort flag
+/// `dec+0x10a0` was set, else 2), reads the address increment when it is 0 (`ShowBits(23)`,
+/// `MacroblockAddressIncrement`; returns 3 or 1 on a flagged error `dec+0x11c`), reports a
+/// macroblock past the end (`Error`, 2), decodes a coded macroblock (increment 1) or a skipped
+/// one, sets it up and stores the previous one's prediction (`AddPredAndStore`), then toggles
+/// the buffer index `dec+0x810`. Returns 0 when all `n` macroblocks are done.
+///
+/// The old frame (`mbAddress`, `mbIncrement`, `mbType`, `motionType`, `dctType`, `pmv`,
+/// `fieldSelect`, `dmVector`) is Rust locals; the callees that stay register-level are called by
+/// address with the old arguments.
+pub fn libmpeg_decode_slice(c: &mut Cpu, dec_full: u64, n: u64) -> R<u64> {
+    let dec = dec_full as u32;
+    let mut pos = SlicePos::default();
+    let mut mb = MbHeader::default();
+
+    let header = libmpeg_slice_header_value(c, dec_full, &mut pos, &mut mb.vectors.pmv)?;
+    if header != 0 {
+        return Ok(header as u64);
+    }
+    c.sw(dec.wrapping_add(DEC_ERROR), 0);
+
+    loop {
+        if (sx(pos.address) as i64) >= (n as i64) {
+            return Ok(0);
+        }
+        let slot = c.lw(dec.wrapping_add(DEC_MB_STATE)) as u32;
+        let entry = dec.wrapping_add((slot as i32).wrapping_mul(0x140) as u32);
+        c.sw(entry.wrapping_add(DEC_MB_BLOCK_OFFSET), 0);
+
+        if call_full(c, LIBMPEG_WAIT_BDEC, [dec_full, 0, 0, 0, 0, 0, 0, 0])? == 0 {
+            if c.lw(dec.wrapping_add(DEC_ABORT_FLAG)) == 0 {
+                return Ok(2);
+            }
+            c.sw(dec.wrapping_add(DEC_ABORT_FLAG), 0);
+            return Ok(4);
+        }
+
+        if pos.increment == 0 {
+            let peek = call_full(c, LIBMPEG_SHOW_BITS, [dec_full, 0x17, 0, 0, 0, 0, 0, 0])?;
+            if peek == 0 {
+                c.sw(dec.wrapping_add(DEC_ERROR), 0);
+                return Ok(3);
+            }
+            if c.lw(dec.wrapping_add(DEC_ERROR)) != 0 {
+                c.sw(dec.wrapping_add(DEC_ERROR), 0);
+                return Ok(3);
+            }
+            let inc = call_full(
+                c,
+                LIBMPEG_MACROBLOCK_ADDRESS_INCREMENT,
+                [dec_full, 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            let flagged = c.lw(dec.wrapping_add(DEC_ERROR));
+            pos.increment = inc as u32;
+            if flagged != 0 {
+                c.sw(dec.wrapping_add(DEC_ERROR), 0);
+                return Ok(1);
+            }
+        }
+
+        if (sx(pos.address) as i64) >= (n as i64) {
+            call_full(
+                c,
+                LIBMPEG_ERROR,
+                [dec_full, sx(ERR_MB_ADDRESS_RANGE), 0, 0, 0, 0, 0, 0],
+            )?;
+            return Ok(2);
+        }
+
+        let decoded = if pos.increment == 1 {
+            libmpeg_decode_macroblock_value(c, dec_full, &mut mb)?
+        } else {
+            libmpeg_skipped_macroblock_value(c, dec_full, &mut mb)?
+        };
+        if decoded == 0 {
+            c.sw(dec.wrapping_add(DEC_ERROR), 0);
+            // A coded macroblock that failed returns 1; a skipped one takes the common exit (2)
+            // through the loop's back edge.
+            if pos.increment == 1 {
+                return Ok(1);
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x0040_6414);
+            }
+            return Ok(2);
+        }
+
+        let ready = lib_mpeg_setup_macroblock_value(
+            c,
+            dec_full,
+            sx(pos.address),
+            sx(pos.increment),
+            sx(mb.mb_type),
+            sx(mb.motion_type),
+            &mb.vectors,
+        )?;
+        if ready == 0 {
+            c.sw(dec.wrapping_add(DEC_ERROR), 0);
+            if event_due(c) {
+                deliver_event_here(c, 0x0040_6414);
+            }
+            return Ok(2);
+        }
+
+        if pos.address != 0 {
+            let slot = c.lw(dec.wrapping_add(DEC_MB_STATE));
+            call_full(
+                c,
+                LIBMPEG_ADD_PRED_AND_STORE,
+                [dec_full, slot ^ 1, 0, 0, 0, 0, 0, 0],
+            )?;
+        }
+        pos.address = pos.address.wrapping_add(1);
+        let slot = c.lw(dec.wrapping_add(DEC_MB_STATE));
+        c.sw(dec.wrapping_add(DEC_MB_STATE), slot ^ 1);
+        pos.increment = pos.increment.wrapping_sub(1);
+        if event_due(c) {
+            deliver_event_here(c, 0x0040_6360);
+        }
+    }
+}
+
+fn a_libmpeg_decode_slice(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = libmpeg_decode_slice(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
 }
 
 fn a_libmpeg_skipped_macroblock(c: &mut Cpu) {
@@ -635,6 +828,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "libmpeg_MacroblockAddressIncrement",
     ),
     (0x0040_60c8, a_libmpeg_decode_slices, "libmpeg_DecodeSlices"),
+    (0x0040_6318, a_libmpeg_decode_slice, "libmpeg_DecodeSlice"),
     (
         0x0040_6510,
         a_libmpeg_skipped_macroblock,
@@ -650,7 +844,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_7`).
@@ -1424,20 +1618,16 @@ mod tests {
             fill(c, &mut r, PMV, 0x40 / 4);
             fill(c, &mut r, FIELD_SELECT, 0x40 / 4);
             put32(c, DEC + DEC_MB_STATE, seed % 4);
-            let alias = seed % 8;
-            let (ptype, structure, motion_type, field_select) = match alias {
-                0 => (2u32, 1u32, DEC + DEC_PICTURE_TYPE, FIELD_SELECT),
-                1 => (0u32, 2u32, DEC + DEC_PICTURE_STRUCTURE, FIELD_SELECT),
-                2 => (0u32, 1u32, MOTION_TYPE, DEC + DEC_PICTURE_STRUCTURE),
-                _ => {
-                    let p = if seed % 2 == 0 {
-                        1u32
-                    } else {
-                        [0u32, 2, 3][((seed / 2) % 3) as usize]
-                    };
-                    let s = [0u32, 1, 2, 3, 0x8000_0003][((seed / 5) % 5) as usize];
-                    (p, s, MOTION_TYPE, FIELD_SELECT)
-                }
+            // Separate output words: the typed core owns them (the former classes aliasing
+            // `motion_type` / `field_select` with decoder fields are gone).
+            let (ptype, structure, motion_type, field_select) = {
+                let p = if seed % 2 == 0 {
+                    1u32
+                } else {
+                    [0u32, 2, 3][((seed / 2) % 3) as usize]
+                };
+                let s = [0u32, 1, 2, 3, 0x8000_0003][((seed / 5) % 5) as usize];
+                (p, s, MOTION_TYPE, FIELD_SELECT)
             };
             put32(c, DEC + DEC_PICTURE_TYPE, ptype);
             put32(c, DEC + DEC_PICTURE_STRUCTURE, structure);
@@ -1453,5 +1643,238 @@ mod tests {
             c.g[A3][0] = field_select as u64;
             c.g[T0][0] = high_bits(&mut r, seed / 3) | MB_TYPE as u64;
         });
+    }
+
+    // --- libmpeg_DecodeSlice. -----------------------------------------------------------------
+    // The typed side runs the whole macroblock chain (SliceHeader, DecodeMacroblock,
+    // SkippedMacroblock, SetupMacroblock, FormPredictions, DualPrime, MotionVectors, ...) as value
+    // cores; the old side runs them as real entries, which `drop_slice_chain` removes from its
+    // call log (the leaf calls inside stay compared). The leaves are fakes: the existing scripted
+    // ones (`IpuVdec`, `ShowBits`, `FlushBits`, `WaitBdec`, `Error`, `Errorf`, `AddPredAndStore`,
+    // `IpuWaitBusy`) and, for the bit reads and DMA starts the chain makes, `hashed_fake!`s that
+    // answer from (seed, target, call index), identically on both sides.
+    // Branches: SliceHeader non-zero results (Errorf 2, flagged error 1) and success (address
+    // computed, predictors cleared); WaitBdec failure with and without the abort flag; increment
+    // zero with ShowBits zero / flagged / MacroblockAddressIncrement with and without the error
+    // flag; address past the end (Error, 2); coded macroblocks (all motion types, intra and
+    // inter, both vector readers, faults) and skipped ones (P and B pictures); SetupMacroblock
+    // success and failure (invalid motion type); AddPredAndStore for later macroblocks; the loop
+    // ending at `n`; callee unwinds (Error/Errorf/IpuVdec/GetBits...). Not reproduced: the old
+    // frame's uninitialised words (zeroed in both, the typed side starts them at 0 too).
+
+    const HASH: u32 = FIX + 0x7000;
+
+    fn mix(seed: u32, target: u32, n: u32) -> u64 {
+        let mut x = (seed as u64) << 32 | (target as u64) << 8 | n as u64;
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        x ^ (x >> 33)
+    }
+
+    fn hashed_answer(c: &mut Cpu, target: u32) -> (u32, u64) {
+        let seq = begin_fake(c, target);
+        let seed = c.bus.read32(HASH);
+        let n = c.bus.read32(HASH + 4);
+        c.bus.write32(HASH + 4, n.wrapping_add(1));
+        let h = mix(seed, target, n);
+        let v = match h % 5 {
+            0 => 0,
+            1 => 1,
+            2 => (h >> 8) & 3,
+            3 => (h >> 8) & 0xffff_ffff,
+            _ => h,
+        };
+        (seq, v)
+    }
+
+    macro_rules! hashed_fake {
+        ($name:ident, $target:expr, $generated:path) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), $generated);
+                }
+                let (seq, v) = hashed_answer(c, $target);
+                c.g[V0][0] = v;
+                maybe_unwind(c, seq);
+            }
+        };
+    }
+
+    hashed_fake!(
+        fake_get_bits,
+        0x0040_72e8,
+        ssx3_ee::s15::f_004072e8__generated
+    );
+    hashed_fake!(
+        fake_next_start_code,
+        0x0040_7438,
+        ssx3_ee::s15::f_00407438__generated
+    );
+    hashed_fake!(
+        fake_slice_header_tail,
+        0x0040_74b8,
+        ssx3_ee::s15::f_004074b8__generated
+    );
+    hashed_fake!(
+        fake_ipu_from_dma_start,
+        0x0040_8af8,
+        ssx3_ee::s15::f_00408af8__generated
+    );
+    hashed_fake!(
+        fake_fetch_ref_blocks,
+        0x0040_8988,
+        ssx3_ee::s15::f_00408988__generated
+    );
+    hashed_fake!(
+        fake_setup_pred_block,
+        0x0040_4758,
+        ssx3_ee::s15::f_00404758__generated
+    );
+
+    fn drop_slice_chain(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0040_61e8 | 0x0040_65d0 | 0x0040_6510 | 0x0040_3e00 | 0x0040_4050 | 0x0040_5e30
+            | 0x0040_6b00 | 0x0040_6ca0 | 0x0040_6a78 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    pair!(
+        old_decode_slice,
+        new_decode_slice,
+        ssx3_ee::s15::f_00406318__generated,
+        a_libmpeg_decode_slice
+    );
+
+    #[test]
+    fn libmpeg_decode_slice_boundary() {
+        fakes::boundary_mapped(
+            old_decode_slice,
+            new_decode_slice,
+            512,
+            &|c, seed| {
+                use std::ptr::addr_of_mut;
+                let mut r = prepare(c, seed, 0x0040_6318);
+                arm(c);
+                hook(
+                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_004072E8),
+                    fake_get_bits,
+                    prev_cell(fake_get_bits),
+                );
+                hook(
+                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407438),
+                    fake_next_start_code,
+                    prev_cell(fake_next_start_code),
+                );
+                hook(
+                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_004074B8),
+                    fake_slice_header_tail,
+                    prev_cell(fake_slice_header_tail),
+                );
+                hook(
+                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408AF8),
+                    fake_ipu_from_dma_start,
+                    prev_cell(fake_ipu_from_dma_start),
+                );
+                hook(
+                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408988),
+                    fake_fetch_ref_blocks,
+                    prev_cell(fake_fetch_ref_blocks),
+                );
+                hook(
+                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_00404758),
+                    fake_setup_pred_block,
+                    prev_cell(fake_setup_pred_block),
+                );
+                put32(c, HASH, seed.wrapping_mul(0x9e37_79b9) ^ 0x51ce);
+                put32(c, HASH + 4, 0);
+
+                fill(c, &mut r, DEC, 0x1200 / 4);
+                // The old frame is below `sp`: its uninitialised words read as zero on both sides.
+                let sp = c.g[SP][0] as u32;
+                for k in 0..0x100u32 / 4 {
+                    c.bus.write32(sp.wrapping_sub(0x100) + 4 * k, 0);
+                }
+                put32(c, DEC + DEC_ERROR, 0);
+                put32(c, DEC + DEC_ROW_STRIDE, 1 + (seed / 3) % 6);
+                put32(c, DEC + DEC_HEIGHT, 1 + (seed / 5) % 4);
+                put32(c, DEC + DEC_MB_STATE, (seed / 7) % 2);
+                put32(c, DEC + DEC_ABORT_FLAG, if seed % 3 == 0 { 1 } else { 0 });
+                put32(
+                    c,
+                    DEC + DEC_PICTURE_TYPE,
+                    [1u32, 2, 3, 2][(seed % 4) as usize],
+                );
+                put32(
+                    c,
+                    DEC + DEC_PICTURE_STRUCTURE,
+                    [3u32, 3, 1, 2][((seed / 4) % 4) as usize],
+                );
+                put32(c, DEC + 0x17c, (seed / 9) % 2); // frame_pred_frame_dct
+                put32(c, DEC + 0x180, (seed / 11) % 2); // concealment motion vectors
+                put32(c, DEC + 0x848, (seed / 13) % 2); // MPEG-2 flag
+                for off in [0x164u32, 0x168, 0x16c, 0x170] {
+                    put32(c, DEC + off, (seed / 17 + off) % 4 + 1); // f-codes / r-sizes
+                }
+                // Frame buffers read by `SetupMacroblock`: pointers into the decoder's own words.
+                for off in [0x1c0u32, 0x1d0, 0x1e0] {
+                    put32(c, DEC + off, DEC + 0x1100);
+                }
+                // Scripted leaves.
+                let vlc: Vec<u64> = (0..16u32)
+                    .map(|i| match (seed / 3 + i * 7) % 7 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 0x1f,
+                        3 => 0x0000_0001_0000_0000 | (r.next_u32() as u64 & 0x1f),
+                        4 => 0xffff_ffff_ffff_fff0,
+                        5 => 0x1a,
+                        _ => (r.next_u32() & 0x3f) as u64,
+                    })
+                    .collect();
+                put_script(c, SCRIPT, &vlc, 1);
+                put32(c, CFG_VLC_BASE, SCRIPT);
+                let peek: Vec<u64> = (0..16u32)
+                    .map(|i| {
+                        if (seed + i) % 5 == 0 {
+                            0
+                        } else {
+                            1 + (r.next_u32() & 0xff) as u64
+                        }
+                    })
+                    .collect();
+                put_script(c, PEEK_SCRIPT, &peek, 1);
+                put32(c, CFG_PEEK_BASE, PEEK_SCRIPT);
+                put64(
+                    c,
+                    CFG_WAIT_BDEC_RET,
+                    match seed % 11 {
+                        0 => 0,
+                        1 => 0x0000_0001_0000_0000,
+                        _ => 1,
+                    },
+                );
+                put32(
+                    c,
+                    CFG_UNWIND,
+                    if seed % 17 == 0 {
+                        1 + (seed / 17) % 14
+                    } else {
+                        0
+                    },
+                );
+                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+                c.g[A1][0] = match seed % 6 {
+                    0 => 0x0000_0001_0000_0003,
+                    1 => 0xffff_ffff_ffff_ffff,
+                    2 => 1,
+                    _ => (2 + (seed / 6) % 9) as u64,
+                };
+            },
+            drop_slice_chain,
+            &[],
+        );
     }
 }

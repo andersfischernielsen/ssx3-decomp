@@ -132,6 +132,13 @@ const V_SET_VIEWPORT: u32 = 0xc0; // slot 24
 const V_SET_PROJECTION: u32 = 0xc8; // slot 25
 const V_SET_SCREEN: u32 = 0xd0; // slot 26
 const V_SET_TRANSFORM: u32 = 0x110; // slot 34
+/// `PS2GraphicsMan_LoadMatrix`, the typed implementation of slot 34.
+const LOAD_MATRIX: u32 = 0x0039_5c38;
+
+/// A camera view matrix (16 words, row-major) as the four VU rows `LoadMatrix` copies.
+fn view_rows(m: &[u32; 16]) -> [[VuF32; 4]; 4] {
+    std::array::from_fn(|r| std::array::from_fn(|k| VuF32(m[r * 4 + k])))
+}
 const V_BEGIN_VIEW: u32 = 0x210; // slot 66
 const V_SELECT_VIEW: u32 = 0x3a0; // slot 116
 /// The screen-space transform the overlay pass sets (`D_004FF1A0`).
@@ -346,13 +353,22 @@ fn render_view(c: &mut Cpu, this64: u64, i: u32, frame: u32) -> R<()> {
     );
     let viewport = views.wrapping_add(i.wrapping_shl(4).wrapping_add(VIEWS_VIEWPORTS));
     gfx_call(c, V_SET_VIEWPORT, &[sx(viewport), 1])?;
-    // The transform callee reads the camera's view matrix from its guest bytes.
-    c.release_object(camera);
-    gfx_call(
-        c,
-        V_SET_TRANSFORM,
-        &[sx(camera.wrapping_add(CAMERA_TRANSFORM))],
-    )?;
+    // `gfx->LoadMatrix(&camera->view)`: the typed loader takes the matrix by value; any other
+    // implementation reads it from the camera's guest bytes.
+    let gfx = graphics(c);
+    let vt = c.lw(gfx.wrapping_add(GFX_VTABLE));
+    let s = VSlot::read(c, vt, V_SET_TRANSFORM);
+    if s.func as u32 == LOAD_MATRIX {
+        let rows = c.read_object::<GameCamera, _>(camera, |k| view_rows(&k.view_matrix));
+        ssx3_game_render::font::load_matrix_rows(c, s.this(sx(gfx)) as u32, rows);
+    } else {
+        c.release_object(camera);
+        gfx_call(
+            c,
+            V_SET_TRANSFORM,
+            &[sx(camera.wrapping_add(CAMERA_TRANSFORM))],
+        )?;
+    }
 
     let (fov, far) = c.read_object::<GameCamera, _>(camera, |k| (k.fov, k.far));
     set_f(c, 12, &[fov, ONE, far]);
@@ -722,7 +738,21 @@ mod tests {
     plain_fake!(fake_viewport, 0x0039_5370, s13, f_00395370__generated);
     plain_fake!(fake_projection, 0x0037_6c58, s12, f_00376c58__generated);
     plain_fake!(fake_screen, 0x0037_7458, s12, f_00377458__generated);
-    plain_fake!(fake_transform, 0x0039_5c38, s13, f_00395c38__generated);
+
+    /// The real `LoadMatrix`, uncounted: the typed side loads the camera's matrix by value
+    /// (`load_matrix_rows`) without a call, so the old side's loads write the matrix into RAM
+    /// where the compare sees it (the camera-matrix calls are dropped by `map`).
+    fn fake_transform(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            fall_back(
+                c,
+                prev_cell(fake_transform),
+                ssx3_ee::s13::f_00395c38__generated,
+            );
+            return;
+        }
+        ssx3_ee::s13::f_00395c38__generated(c);
+    }
     plain_fake!(fake_begin_view, 0x0039_5420, s13, f_00395420__generated);
     plain_fake!(fake_select_view, 0x0038_6688, s12, f_00386688__generated);
     plain_fake!(fake_ui_engine, UI_ENGINE_RENDER, s13, f_00397df8__generated);
@@ -959,6 +989,12 @@ mod tests {
         if target == GET_WORLD_TO_CLIP_MATRIX || target == MAT4_INVERSE {
             return Map::Drop(0);
         }
+        // `gfx->LoadMatrix(&camera->view)`: the typed side passes the matrix by value.
+        if target == LOAD_MATRIX
+            && (0..3u32).any(|k| r[2] as u32 == CAMERAS + 0x80 * k + CAMERA_TRANSFORM)
+        {
+            return Map::Drop(0);
+        }
         match fakes::kernel_map(c, r) {
             Map::Keep => {}
             m => return m,
@@ -1040,6 +1076,11 @@ mod tests {
         put32(c, GFX + GFX_PACKET, PACKET);
         put32(c, GFX + GFX_DRAW_BUFFER, r.next_u32() % 4);
         put32(c, GFX + GFX_DISPLAY_BUFFER, r.next_u32() % 4);
+        // The matrix stack top of every receiver the slot deltas can give (`LoadMatrix` writes
+        // there), so the loaded matrix is compared through RAM.
+        for k in 0..5u32 {
+            put32(c, GFX + 0x10 * k - 0x20 + 0x13e4, F + 0x1_8000 + 0x100 * k);
+        }
         fill(c, &mut r, PACKET, 0x40 / 4);
         fill(c, &mut r, GFX_VT, 0x400 / 4);
         for (off, f) in GFX_SLOTS {

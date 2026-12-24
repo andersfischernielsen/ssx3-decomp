@@ -95,13 +95,11 @@ const CHAR_RANK_COUNT: u32 = 6;
 const AI_HOOK_BLOCK: u32 = 0xcc;
 const HOOK_ARG_OFFSET: u32 = 0x30;
 const HOOK_FN: u32 = 0x34;
-#[cfg(test)]
-const AI_RIDERS: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_COMPUTERS: u32 = 0x48;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_RIDERS: u32 = 0x78;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_NUM_COMPUTERS: u32 = 0x80;
 
 /// A computer record's rider (`+0x18`).

@@ -647,27 +647,39 @@ pub fn get_unread_count(c: &mut Cpu) -> Res<u64> {
     }
 }
 
-/// `MessageCenter_GetFirstUnread(out)`: store the position of the first unread entry in `*out` and
-/// answer its message id, or -1 when every entry is read.
-pub fn get_first_unread(c: &mut Cpu, out: u64) -> Res<u64> {
+/// Owned-result core of `MessageCenter_GetFirstUnread`: the message id and the inbox position of
+/// the first unread entry, or `(-1, None)` when every entry is read (the position is then never
+/// written). A register-level caller passes its out word as `store`: the position is written
+/// there before the id lookup, as the old body did; a typed caller passes `None` and keeps the
+/// position in Rust.
+pub fn get_first_unread_value(c: &mut Cpu, store: Option<u64>) -> Res<(u64, Option<u64>)> {
     let inbox = call(c, MC_GET_INBOX, &[])?;
     if c.lbu(at(inbox, INBOX_COUNT)) == 0 {
-        return Ok(u64::MAX);
+        return Ok((u64::MAX, None));
     }
     let mut index: u64 = 0;
     loop {
         let mask = c.lw(at(inbox, INBOX_MASK));
         let bit = sx(1u32 << ((index as u32) & 31));
         if (mask & bit) == 0 {
-            c.sw(out as u32, index);
-            return call(c, MC_GET_MESSAGE_ID, &[index]);
+            if let Some(out) = store {
+                c.sw(out as u32, index);
+            }
+            let id = call(c, MC_GET_MESSAGE_ID, &[index])?;
+            return Ok((id, Some(index)));
         }
         index = inc(index);
         let count = c.lbu(at(inbox, INBOX_COUNT));
         if !((index as i64) < (count as i64)) {
-            return Ok(u64::MAX);
+            return Ok((u64::MAX, None));
         }
     }
+}
+
+/// `MessageCenter_GetFirstUnread(out)`: store the position of the first unread entry in `*out` and
+/// answer its message id, or -1 when every entry is read.
+pub fn get_first_unread(c: &mut Cpu, out: u64) -> Res<u64> {
+    Ok(get_first_unread_value(c, Some(out))?.0)
 }
 
 /// `MessageCenter_GetNextInGroup(message)`: `message + 1` when it is in the same group as

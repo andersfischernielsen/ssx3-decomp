@@ -11,6 +11,12 @@
 //! tests map that one internal call record out while keeping the downstream call and its
 //! arguments compared.
 //!
+//! `IniParser` is also an owned Rust value ([`IniParser`]: the file buffer stays a guest
+//! allocation, the size, cursor and token buffer are Rust). Its methods are the whole legacy ini
+//! reader without guest calls (`open` is in `ssxaudio_2`, `close` in `bankmonitor`); the guest-
+//! pointer functions below stay installed for the register-level callers that still hold a
+//! parser object on a private stack.
+//!
 //! Floats: the instance fade/volume clamps compare through `FpuF32` (PS2 FPU total order) and
 //! keep the exact constants (`0x3e800000`); no float arithmetic is computed.
 //!
@@ -690,6 +696,326 @@ pub fn ini_parser_get_int(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<i3
     let value = gcall(c, INI_READ_INT, [parser])?;
     c.sw(out, value as u64);
     Ok(1)
+}
+
+// --- Owned IniParser value. --------------------------------------------------------------------
+
+/// Size of the guest `IniParser` object: `mFileSize` (+0), `mBasePtr` (+4), `mPtr` (+8) and the
+/// token buffer `mTempStr` (+0xc, `0x804` bytes).
+pub const INI_PARSER_SIZE: u32 = 0x810;
+/// Bytes of the token buffer (`INI_PARSER_SIZE - INI_BUFFER`).
+pub const INI_TOKEN_LEN: usize = 0x804;
+const INI_FILE_SIZE: u32 = 0;
+const INI_BASE_PTR: u32 = 4;
+/// Upper bound for the unbounded copy loops (`[name` and `"text` without a closing mark): the
+/// old body ran on through guest memory, the owned form gives up.
+const INI_SCAN_LIMIT: usize = 1 << 20;
+
+/// The sound system's legacy ini reader (`IniParser`, `FileParser`) as an owned value: the file
+/// size, the guest file buffer (`base`) with the read cursor (`ptr`, a guest address) and the
+/// token buffer. The file buffer stays a guest allocation (`IniParser::open` in `ssxaudio_2`
+/// loads it with `FILE_loadat`; `close` frees it): the text is read through `c.lb`.
+///
+/// Every method follows the C++ (`FileParser_*`, `src/sound/soundsys.cpp` of the reference) and
+/// the old register-level body, without guest calls: `strcasecmp`/`strstr` are plain Rust, the
+/// internal parser calls are direct. `load`/`store` move the value to and from a guest object
+/// (for the register-level adapters while a register-level caller still owns one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IniParser {
+    pub file_size: u32,
+    pub base: u32,
+    pub ptr: u32,
+    token: Vec<u8>,
+}
+
+impl IniParser {
+    /// A parser over an already loaded buffer: cursor at the start, empty token.
+    pub fn from_parts(file_size: u32, base: u32) -> Self {
+        Self {
+            file_size,
+            base,
+            ptr: base,
+            token: vec![0; INI_TOKEN_LEN],
+        }
+    }
+
+    /// Read the guest object at `at`.
+    pub fn load(c: &mut Cpu, at: u32) -> Self {
+        let mut token = Vec::with_capacity(INI_TOKEN_LEN);
+        for i in 0..INI_TOKEN_LEN as u32 {
+            token.push(c.lbu(at.wrapping_add(INI_BUFFER).wrapping_add(i)) as u8);
+        }
+        Self {
+            file_size: rd32(c, at.wrapping_add(INI_FILE_SIZE)),
+            base: rd32(c, at.wrapping_add(INI_BASE_PTR)),
+            ptr: rd32(c, at.wrapping_add(INI_CURSOR)),
+            token,
+        }
+    }
+
+    /// Write the value to the guest object at `at` (size, base, cursor and the whole token buffer).
+    pub fn store(&self, c: &mut Cpu, at: u32) {
+        wr32(c, at.wrapping_add(INI_FILE_SIZE), self.file_size);
+        wr32(c, at.wrapping_add(INI_BASE_PTR), self.base);
+        wr32(c, at.wrapping_add(INI_CURSOR), self.ptr);
+        for (i, b) in self.token.iter().enumerate() {
+            c.sb(
+                at.wrapping_add(INI_BUFFER).wrapping_add(i as u32),
+                *b as u64,
+            );
+        }
+    }
+
+    /// The token buffer up to its first NUL (what `mTempStr` reads as a C string).
+    pub fn token(&self) -> &[u8] {
+        let end = self
+            .token
+            .iter()
+            .position(|b| *b == 0)
+            .unwrap_or(self.token.len());
+        &self.token[..end]
+    }
+
+    /// Replace the token buffer with `text` and a NUL (the bytes after stay).
+    pub fn set_token(&mut self, text: &[u8]) {
+        for (i, b) in text.iter().enumerate() {
+            self.put(i, *b);
+        }
+        self.put(text.len(), 0);
+    }
+
+    fn put(&mut self, i: usize, b: u8) {
+        if let Some(slot) = self.token.get_mut(i) {
+            *slot = b;
+        }
+    }
+
+    fn peek(&self, c: &mut Cpu) -> i32 {
+        c.lb(self.ptr) as i32
+    }
+
+    fn token_is(&self, name: &[u8]) -> bool {
+        self.token().eq_ignore_ascii_case(name)
+    }
+
+    /// `IniParser_GetChar` (0x2a78e0): the signed byte at the cursor, cursor advanced.
+    pub fn get_char(&mut self, c: &mut Cpu) -> i32 {
+        let ch = self.peek(c);
+        self.ptr = self.ptr.wrapping_add(1);
+        ch
+    }
+
+    /// `IniParser_SkipToEol` (0x2a7a90): 1 at the end of the text, 0 at CR/LF (not consumed).
+    pub fn skip_to_eol(&mut self, c: &mut Cpu) -> i32 {
+        while self.peek(c) != 0 {
+            let ch = self.peek(c);
+            if ch == 0xd || ch == 0xa {
+                return 0;
+            }
+            self.get_char(c);
+        }
+        1
+    }
+
+    /// `IniParser_SkipComment` (0x2a79c8): 1 at the end of the text; a `#`/`;` comment runs to the
+    /// end of its line (1 when that is the end of the text); 0 otherwise.
+    pub fn skip_comment(&mut self, c: &mut Cpu) -> i32 {
+        let ch = self.peek(c);
+        if ch == 0 {
+            return 1;
+        }
+        if ch == b'#' as i32 || ch == b';' as i32 {
+            return if self.skip_to_eol(c) != 0 { 1 } else { 0 };
+        }
+        0
+    }
+
+    /// `IniParser_SkipWhitespace` (0x2a78f8): skip comments, blanks and line ends; 1 at the end of
+    /// the text or at a `[`, else 0.
+    pub fn skip_whitespace(&mut self, c: &mut Cpu) -> i32 {
+        while self.peek(c) != 0 {
+            if self.skip_comment(c) == 1 {
+                return 1;
+            }
+            let ch = self.peek(c);
+            if !matches!(ch, 0x20 | 9 | 0xa | 0xd) {
+                return if ch == b'[' as i32 { 1 } else { 0 };
+            }
+            self.get_char(c);
+        }
+        1
+    }
+
+    /// `FileParser_IsEOF` (0x2a7f90): at the end of a section: the cursor is at or past the file
+    /// size, or the next character after blanks is NUL or `[`.
+    pub fn at_section_end(&mut self, c: &mut Cpu) -> bool {
+        let diff = self.ptr.wrapping_sub(self.base) as i32;
+        if !((diff as i64) < (self.file_size as i32 as i64)) {
+            return true;
+        }
+        self.skip_whitespace(c);
+        let ch = self.peek(c);
+        ch == 0 || ch == b'[' as i32
+    }
+
+    /// `IniParser_Expect` (0x2a7ef0): skip blanks, consume `text` while the input matches; 1 on a
+    /// mismatch, else the character of `text` where the loop stopped (0 when all matched).
+    pub fn expect(&mut self, c: &mut Cpu, text: &[u8]) -> u32 {
+        self.skip_whitespace(c);
+        let mut i = 0;
+        while self.peek(c) != 0 && text.get(i).copied().unwrap_or(0) != 0 {
+            if self.get_char(c) != text[i] as i8 as i32 {
+                return 1;
+            }
+            i += 1;
+        }
+        text.get(i).copied().unwrap_or(0) as i8 as i32 as u32
+    }
+
+    /// `IniParser_NextSection` (0x2a7b08): skip to the next `[name]` line; the name is left in the
+    /// token buffer and returned. `None` at the end of the text or when the closing `]` fails.
+    pub fn next_section(&mut self, c: &mut Cpu) -> Option<Vec<u8>> {
+        while self.peek(c) != 0 {
+            self.skip_comment(c);
+            if self.get_char(c) == b'[' as i32 {
+                let mut n = 0;
+                if self.peek(c) != b']' as i32 {
+                    loop {
+                        let ch = self.get_char(c);
+                        self.put(n, ch as u8);
+                        n += 1;
+                        if self.peek(c) == b']' as i32 || n > INI_SCAN_LIMIT {
+                            break;
+                        }
+                    }
+                }
+                if self.expect(c, b"]") == 0 {
+                    self.put(n, 0);
+                    return Some(self.token().to_vec());
+                }
+                break;
+            }
+        }
+        None
+    }
+
+    /// `IniParser_SkipSectionHeaders` (0x2a7a20): skip blanks, walk past consecutive `[...]`
+    /// headers, then test the section end.
+    pub fn skip_section_headers(&mut self, c: &mut Cpu) {
+        self.skip_whitespace(c);
+        while self.peek(c) == b'[' as i32 {
+            self.next_section(c);
+            self.skip_whitespace(c);
+        }
+        self.at_section_end(c);
+    }
+
+    /// `IniParser_FindSection` (0x2a7bf8): advance to the section named `name` (case-insensitive).
+    pub fn find_section(&mut self, c: &mut Cpu, name: &[u8]) -> bool {
+        while self.peek(c) != 0 {
+            match self.next_section(c) {
+                Some(section) if section.eq_ignore_ascii_case(name) => return true,
+                Some(_) => {}
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// `IniParser_FindSectionPrefix` (0x2a7c68): advance to a section whose name and `prefix` are
+    /// prefixes of each other (`strstr(prefix, name) == prefix || strstr(name, prefix) == name`).
+    pub fn find_section_prefix(&mut self, c: &mut Cpu, prefix: &[u8]) -> bool {
+        while self.peek(c) != 0 {
+            match self.next_section(c) {
+                Some(section) if prefix.starts_with(&section) || section.starts_with(prefix) => {
+                    return true
+                }
+                Some(_) => {}
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// `IniParser_ReadToken` (0x2a7da0): skip blanks, copy up to NUL/blank/line end into the token
+    /// buffer and return it.
+    pub fn read_token(&mut self, c: &mut Cpu) -> &[u8] {
+        self.skip_whitespace(c);
+        let mut n = 0;
+        while !matches!(self.peek(c), 0 | 0x20 | 9 | 0xa | 0xd) {
+            let ch = self.get_char(c);
+            self.put(n, ch as u8);
+            n += 1;
+        }
+        self.put(n, 0);
+        self.token()
+    }
+
+    /// `IniParser_ReadQuotedString` (0x2a7cf0): skip blanks, expect `"`, copy through the closing
+    /// `"` (an empty `""` copies nothing), expect it, NUL-terminate; the token buffer is returned.
+    pub fn read_quoted_string(&mut self, c: &mut Cpu) -> &[u8] {
+        self.skip_whitespace(c);
+        self.expect(c, b"\"");
+        let mut n = 0;
+        if self.peek(c) != b'"' as i32 {
+            loop {
+                let ch = self.get_char(c);
+                self.put(n, ch as u8);
+                n += 1;
+                if self.peek(c) == b'"' as i32 || n > INI_SCAN_LIMIT {
+                    break;
+                }
+            }
+        }
+        self.expect(c, b"\"");
+        self.put(n, 0);
+        self.token()
+    }
+
+    /// `IniParser_ReadInt` (0x2a7ea8): skip blanks, read a token and parse it (`%d`; 0 for none).
+    pub fn read_int(&mut self, c: &mut Cpu) -> i32 {
+        self.skip_whitespace(c);
+        let text = self.read_token(c).to_vec();
+        scan_int(&text).unwrap_or(0)
+    }
+
+    /// `IniParser_ReadFloat` (0x2a7e60): skip blanks, read a token and parse it (`%f`; 0.0 for none).
+    pub fn read_float(&mut self, c: &mut Cpu) -> FpuF32 {
+        self.skip_whitespace(c);
+        let text = self.read_token(c).to_vec();
+        FpuF32(scan_float(&text).unwrap_or(0))
+    }
+
+    /// The `name = ` prefix of the `Get*` readers: the token equals `name` (case-insensitive) and
+    /// `=` follows.
+    fn key_matches(&mut self, c: &mut Cpu, name: &[u8]) -> bool {
+        self.token_is(name) && self.expect(c, b"=") == 0
+    }
+
+    /// `IniParser_GetString` (0x2a7ff8): the quoted value after `name =`, `None` when the token is
+    /// not `name` or no `=` follows.
+    pub fn get_string(&mut self, c: &mut Cpu, name: &[u8]) -> Option<Vec<u8>> {
+        if !self.key_matches(c, name) {
+            return None;
+        }
+        Some(self.read_quoted_string(c).to_vec())
+    }
+
+    /// `IniParser_GetInt` (0x2a80d8): the integer after `name =`.
+    pub fn get_int(&mut self, c: &mut Cpu, name: &[u8]) -> Option<i32> {
+        if !self.key_matches(c, name) {
+            return None;
+        }
+        Some(self.read_int(c))
+    }
+
+    /// `IniParser_GetFloat` (0x2a8070): the float after `name =`.
+    pub fn get_float(&mut self, c: &mut Cpu, name: &[u8]) -> Option<FpuF32> {
+        if !self.key_matches(c, name) {
+            return None;
+        }
+        Some(self.read_float(c))
+    }
 }
 
 // --- Register adapters. ------------------------------------------------------------------------
@@ -2170,4 +2496,276 @@ mod tests {
             &|c, r, seed| fix_ini_get_int(c, r, seed),
         );
     }
+    // --- Owned IniParser value. ----------------------------------------------------------------
+
+    fn ini_cpu() -> Box<Cpu> {
+        crate::difftest::fresh()
+    }
+
+    /// A parser over `text` (NUL-terminated at `CSTR`), cursor at the start.
+    fn ini_over(c: &mut Cpu, text: &[u8]) -> IniParser {
+        write_bytes(c, CSTR, text);
+        c.bus.write8(CSTR + text.len() as u32, 0);
+        IniParser::from_parts(text.len() as u32, CSTR)
+    }
+
+    fn consumed(p: &IniParser) -> u32 {
+        p.ptr - CSTR
+    }
+
+    #[test]
+    fn ini_value_load_store_round_trip() {
+        let mut c = ini_cpu();
+        c.bus.write32(PARSER, 0x1234);
+        c.bus.write32(PARSER + 4, CSTR);
+        c.bus.write32(PARSER + INI_CURSOR, CSTR + 3);
+        for i in 0..INI_TOKEN_LEN as u32 {
+            c.bus.write8(PARSER + INI_BUFFER + i, (i * 7 + 1) as u8);
+        }
+        let p = IniParser::load(&mut c, PARSER);
+        assert_eq!((p.file_size, p.base, p.ptr), (0x1234, CSTR, CSTR + 3));
+        let other = PARSER + 0x1000;
+        p.store(&mut c, other);
+        for i in 0..INI_PARSER_SIZE {
+            assert_eq!(
+                c.bus.read8(PARSER + i),
+                c.bus.read8(other + i),
+                "byte {i:#x}"
+            );
+        }
+        assert_eq!(IniParser::load(&mut c, other), p);
+    }
+
+    #[test]
+    fn ini_value_get_char() {
+        let mut c = ini_cpu();
+        let mut p = ini_over(&mut c, b"A\x80");
+        assert_eq!(p.get_char(&mut c), 0x41);
+        assert_eq!(p.get_char(&mut c), -128);
+        assert_eq!(p.get_char(&mut c), 0);
+        assert_eq!(consumed(&p), 3);
+    }
+
+    #[test]
+    fn ini_value_skip_to_eol_and_comment() {
+        let mut c = ini_cpu();
+        let mut p = ini_over(&mut c, b"abc\nx");
+        assert_eq!(p.skip_to_eol(&mut c), 0);
+        assert_eq!(consumed(&p), 3);
+        let mut p = ini_over(&mut c, b"abc");
+        assert_eq!(p.skip_to_eol(&mut c), 1);
+        let mut p = ini_over(&mut c, b"\r");
+        assert_eq!(p.skip_to_eol(&mut c), 0);
+        assert_eq!(consumed(&p), 0);
+        let mut p = ini_over(&mut c, b"");
+        assert_eq!(p.skip_to_eol(&mut c), 1);
+
+        assert_eq!(ini_over(&mut c, b"").skip_comment(&mut c), 1);
+        let mut p = ini_over(&mut c, b"a");
+        assert_eq!(p.skip_comment(&mut c), 0);
+        assert_eq!(consumed(&p), 0);
+        let mut p = ini_over(&mut c, b"# c\ny");
+        assert_eq!(p.skip_comment(&mut c), 0);
+        assert_eq!(consumed(&p), 3);
+        let mut p = ini_over(&mut c, b";only");
+        assert_eq!(p.skip_comment(&mut c), 1);
+    }
+
+    #[test]
+    fn ini_value_skip_whitespace_and_section_end() {
+        let mut c = ini_cpu();
+        let mut p = ini_over(&mut c, b" \t\r\nabc");
+        assert_eq!(p.skip_whitespace(&mut c), 0);
+        assert_eq!(consumed(&p), 4);
+        let mut p = ini_over(&mut c, b"  [sec]");
+        assert_eq!(p.skip_whitespace(&mut c), 1);
+        assert_eq!(consumed(&p), 2);
+        let mut p = ini_over(&mut c, b"   ");
+        assert_eq!(p.skip_whitespace(&mut c), 1);
+        // The comment runs to its line end, then the line end is blank.
+        let mut p = ini_over(&mut c, b"# c\n  x");
+        assert_eq!(p.skip_whitespace(&mut c), 0);
+        assert_eq!(consumed(&p), 6);
+
+        assert!(ini_over(&mut c, b"").at_section_end(&mut c));
+        assert!(ini_over(&mut c, b"  [x").at_section_end(&mut c));
+        assert!(!ini_over(&mut c, b"  x").at_section_end(&mut c));
+        let mut p = ini_over(&mut c, b"abc");
+        p.ptr += 3;
+        assert!(p.at_section_end(&mut c));
+    }
+
+    #[test]
+    fn ini_value_expect() {
+        let mut c = ini_cpu();
+        let mut p = ini_over(&mut c, b"  ab");
+        assert_eq!(p.expect(&mut c, b"ab"), 0);
+        assert_eq!(consumed(&p), 4);
+        let mut p = ini_over(&mut c, b"  ax");
+        assert_eq!(p.expect(&mut c, b"ab"), 1);
+        // The text ends first: the character of `text` where the input ran out.
+        let mut p = ini_over(&mut c, b"a");
+        assert_eq!(p.expect(&mut c, b"ab"), b'b' as u32);
+        let mut p = ini_over(&mut c, b"");
+        assert_eq!(p.expect(&mut c, b"x"), b'x' as u32);
+        let mut p = ini_over(&mut c, b"zz");
+        assert_eq!(p.expect(&mut c, b""), 0);
+        assert_eq!(consumed(&p), 0);
+    }
+
+    #[test]
+    fn ini_value_next_section_and_find() {
+        let mut c = ini_cpu();
+        let mut p = ini_over(&mut c, b"foo\n[Name]\nrest");
+        assert_eq!(p.next_section(&mut c).as_deref(), Some(&b"Name"[..]));
+        assert_eq!(p.token(), b"Name");
+        assert_eq!(consumed(&p), 10);
+        assert_eq!(
+            ini_over(&mut c, b"[]").next_section(&mut c).as_deref(),
+            Some(&b""[..])
+        );
+        assert_eq!(ini_over(&mut c, b"abc").next_section(&mut c), None);
+        assert_eq!(ini_over(&mut c, b"").next_section(&mut c), None);
+
+        let text = b"[A]\n[B]\nx=1";
+        let mut p = ini_over(&mut c, text);
+        assert!(p.find_section(&mut c, b"b"));
+        assert_eq!(consumed(&p), 7);
+        let mut p = ini_over(&mut c, text);
+        assert!(!p.find_section(&mut c, b"zz"));
+
+        let text = b"[Crowd1]\n";
+        assert!(ini_over(&mut c, text).find_section_prefix(&mut c, b"Crowd1x"));
+        assert!(ini_over(&mut c, text).find_section_prefix(&mut c, b"Cr"));
+        assert!(!ini_over(&mut c, text).find_section_prefix(&mut c, b"Zed"));
+    }
+
+    #[test]
+    fn ini_value_skip_section_headers() {
+        let mut c = ini_cpu();
+        let mut p = ini_over(&mut c, b"[A] [B]  x");
+        p.skip_section_headers(&mut c);
+        assert_eq!(consumed(&p), 9);
+        let mut p = ini_over(&mut c, b"  x");
+        p.skip_section_headers(&mut c);
+        assert_eq!(consumed(&p), 2);
+    }
+
+    #[test]
+    fn ini_value_tokens_and_values() {
+        let mut c = ini_cpu();
+        let mut p = ini_over(&mut c, b"  foo bar");
+        assert_eq!(p.read_token(&mut c), b"foo");
+        assert_eq!(consumed(&p), 5);
+        assert_eq!(p.read_token(&mut c), b"bar");
+
+        let mut p = ini_over(&mut c, b"  \"hello world\" x");
+        assert_eq!(p.read_quoted_string(&mut c), b"hello world");
+        assert_eq!(consumed(&p), 15);
+        let mut p = ini_over(&mut c, b"\"\"");
+        assert_eq!(p.read_quoted_string(&mut c), b"");
+
+        let mut p = ini_over(&mut c, b" = \"val\"");
+        p.set_token(b"Name");
+        assert_eq!(p.get_string(&mut c, b"name").as_deref(), Some(&b"val"[..]));
+        let mut p = ini_over(&mut c, b" = \"val\"");
+        p.set_token(b"Name");
+        assert_eq!(p.get_string(&mut c, b"other"), None);
+        assert_eq!(consumed(&p), 0);
+        let mut p = ini_over(&mut c, b" \"val\"");
+        p.set_token(b"Name");
+        assert_eq!(p.get_string(&mut c, b"Name"), None);
+
+        let mut p = ini_over(&mut c, b"= 42\n");
+        p.set_token(b"Count");
+        assert_eq!(p.get_int(&mut c, b"count"), Some(42));
+        let mut p = ini_over(&mut c, b"= -7");
+        p.set_token(b"Count");
+        assert_eq!(p.get_int(&mut c, b"Other"), None);
+        assert_eq!(p.get_int(&mut c, b"Count"), Some(-7));
+        let mut p = ini_over(&mut c, b"= 1.5");
+        p.set_token(b"bpm");
+        assert_eq!(p.get_float(&mut c, b"BPM"), Some(FpuF32(1.5f32.to_bits())));
+        let mut p = ini_over(&mut c, b"= junk");
+        assert_eq!(p.read_int(&mut c), 0);
+        assert_eq!(p.read_float(&mut c), FpuF32(0));
+    }
+}
+
+/// What `sscanf(text, "%d", &v)` stores in `v` (newlib: leading white space, an optional sign and
+/// the digits go through the 64-bit `strtol`, which saturates there, and the `int` gets its low
+/// word); `None` when the text holds no number.
+fn scan_int(text: &[u8]) -> Option<i32> {
+    let mut i = 0;
+    while text.get(i).is_some_and(|b| matches!(b, b' ' | 9..=13)) {
+        i += 1;
+    }
+    let negative = text.get(i) == Some(&b'-');
+    if matches!(text.get(i), Some(b'-' | b'+')) {
+        i += 1;
+    }
+    let start = i;
+    let mut value: u64 = 0;
+    while let Some(digit) = text.get(i).filter(|b| b.is_ascii_digit()) {
+        value = value
+            .saturating_mul(10)
+            .saturating_add(u64::from(digit - b'0'));
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    let limit = i64::MAX as u64 + u64::from(negative);
+    let value = value.min(limit);
+    let signed = if negative {
+        (value as i64).wrapping_neg()
+    } else {
+        value as i64
+    };
+    Some(signed as i32)
+}
+
+/// What `sscanf(text, "%f", &v)` stores in `v` (newlib: leading white space, then the longest
+/// `[sign] digits [. digits] [e [sign] digits]` with at least one mantissa digit goes through
+/// `strtod`, and the double is cut to a float): its bits; `None` when the text holds no number.
+/// Hexadecimal, `inf` and `nan` spellings are not read.
+fn scan_float(text: &[u8]) -> Option<u32> {
+    let mut i = 0;
+    while text.get(i).is_some_and(|b| matches!(b, b' ' | 9..=13)) {
+        i += 1;
+    }
+    let start = i;
+    if matches!(text.get(i), Some(b'-' | b'+')) {
+        i += 1;
+    }
+    let digits = |i: &mut usize| {
+        let from = *i;
+        while text.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+        *i - from
+    };
+    let mut mantissa = digits(&mut i);
+    if text.get(i) == Some(&b'.') {
+        i += 1;
+        mantissa += digits(&mut i);
+    }
+    if mantissa == 0 {
+        return None;
+    }
+    if matches!(text.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        if matches!(text.get(j), Some(b'-' | b'+')) {
+            j += 1;
+        }
+        if digits(&mut j) != 0 {
+            i = j;
+        }
+    }
+    let number = std::str::from_utf8(&text[start..i]).ok()?;
+    let value: f64 = number.parse().ok()?;
+    // The old `sscanf` negates by subtraction from zero: a zero result is +0.0 whatever the sign
+    // ("-0.0" reads as 0.0).
+    let value = value as f32;
+    Some(if value == 0.0 { 0 } else { value.to_bits() })
 }

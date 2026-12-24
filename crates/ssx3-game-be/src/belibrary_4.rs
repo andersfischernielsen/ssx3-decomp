@@ -13,21 +13,13 @@
 //! `ldl`/`ldr`/`sdl`/`sdr`/`lwl`/`lwr` copy grouping, including preserving bytes outside an
 //! unaligned range in both touched aligned words.
 //!
-//! Held out of `TYPED` under Rule 4 (the old bodies remain in `ssx3-game`):
-//! - `BEBoltInt_GetRiderBoltState` (0x0014add8): legacy `BEBoltInt_GetRiderProfileAndChar`
-//!   (0x0014ac70) writes the rider's character id through its out-pointer at the old frame base
-//!   (`frame+0`, 4 bytes), which the caller reads back as the next call's character argument.
-//!   Frontier: the 4-byte out-char word at `frame+0..frame+3`.
-//! - `BEBoltInt_SetBoltEquipped` (0x0014afb0): the old frame saves the character's bolt table in
-//!   a `0x20d`-entry (`0x834`-byte) stack buffer written by `memcpy` and passed back to `memcpy`
-//!   on failure, and keeps the `int n` out-word written by `BE_ValidateExclusiveBolts`
-//!   (0x001520e8) at `frame+0x840` and read back to choose whether to re-run
-//!   `BE_EnsureDefaultBoltsEquipped`. Frontiers: `frame+0..frame+0x833` and
-//!   `frame+0x840..frame+0x843`.
-//! - `BEBoltInt_CharRecordCall52368` (0x0014b1b0): legacy `BEBoltInt_GetRiderProfileAndChar`
-//!   (0x0014ac70) writes the rider's character id through its out-pointer at the old frame base
-//!   (`frame+0`, 4 bytes), which the caller reads back to address the character record.
-//!   Frontier: the 4-byte out-char word at `frame+0..frame+3`.
+//! `BEBoltInt_GetRiderBoltState` (0x0014add8) and `BEBoltInt_CharRecordCall52368` (0x0014b1b0)
+//! take the rider's profile and character from the owned core
+//! `belibrary::rider_profile_and_char_value` (no stack word lent to a register-level callee).
+//! `BEBoltInt_SetBoltEquipped` (0x0014afb0) snapshots the character's bolt table in a Rust array
+//! (restored word by word on refusal, instead of the two `memcpy` calls) and gets the validation
+//! result and its `changed` word from the owned core
+//! `beintecon_2::validate_exclusive_bolts_value`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles; the 60 Hz boundary fixtures never
@@ -36,6 +28,8 @@
 //! and the private stack buffers of the held entries. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
+use crate::beintecon_2::{be_test_char_profile_bolt_flags, validate_exclusive_bolts_value};
+use crate::belibrary::rider_profile_and_char_value;
 use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -56,6 +50,8 @@ const BOLTS_INDEX_TABLE4_BY_CHAR: u32 = 0x0014_c488;
 const BOLTS_LOAD_DB: u32 = 0x0014_c6a0;
 const BOLTS_PREPARE_FOR_GAME: u32 = 0x0014_d068;
 const BE_GET_CHAR_PROFILE_DATA: u32 = 0x0014_ad28;
+const BE_SET_CHAR_PROFILE_BOLT_EQUIPPED: u32 = 0x0015_1c90;
+const BE_ENSURE_DEFAULT_BOLTS_EQUIPPED: u32 = 0x0015_21f0;
 const BE_INIT_CHAR_PROFILE_BOLT_MAP: u32 = 0x0015_1a88;
 const BOLTS_GET_CHAR_BOLT_COUNT: u32 = 0x0014_d988;
 const BOLTS_GET_CHAR_BOLTS: u32 = 0x0014_d998;
@@ -82,6 +78,10 @@ const FLAG_UNLOCKED: u32 = 0x04;
 const FLAG_EQUIPPED: u32 = 0x10;
 /// The forced bolt slot whose entry is always marked equipped.
 const FORCED_SLOT_LOOKUP_OFF: u32 = 8;
+
+/// The flag entries are `0x20d` words (`0x834` bytes) from `RECORD_ENTRIES`; the record's bolt id
+/// lookup pointer is at `RECORD_LOOKUP`.
+const RECORD_ENTRY_WORDS: u32 = 0x20d;
 
 /// `Bolts_GetCharTable3` / `4` row count tables.
 const CHAR_TABLE3_COUNTS: u32 = 0x2fc;
@@ -614,6 +614,108 @@ pub fn bolt_int_get_bolt_state(_c: &mut Cpu, profile: u32, character: u32, slot:
         .wrapping_add(RECORD_ENTRIES)
 }
 
+// --- BEBoltInt_GetRiderBoltState (0x0014add8). ------------------------------------------------
+
+/// `void* BEBoltInt_GetRiderBoltState(self, rider, slot)` (0x0014add8): the bolt state address
+/// of the rider's profile and character (`BEBoltInt_GetBoltState`); the character is a Rust
+/// value, not a stack word.
+pub fn bolt_int_get_rider_bolt_state(c: &mut Cpu, rider: u64, slot: u32) -> R<u32> {
+    let (profile, character) = rider_profile_and_char_value(c, rider)?;
+    Ok(bolt_int_get_bolt_state(c, profile as u32, character, slot))
+}
+
+// --- BEBoltInt_CharRecordCall52368 (0x0014b1b0). ----------------------------------------------
+
+/// `int BEBoltInt_CharRecordCall52368(self, rider, id, mask)` (0x0014b1b0):
+/// `BE_TestCharProfileBoltFlags` on the rider's character record.
+pub fn bolt_int_char_record_call_52368(c: &mut Cpu, rider: u64, id: u32, mask: u64) -> R<u32> {
+    let (profile, character) = rider_profile_and_char_value(c, rider)?;
+    let record = BOLT_PROFILE_LIB
+        .wrapping_add(character.wrapping_mul(BOLT_CHARACTER_STRIDE))
+        .wrapping_add((profile as u32).wrapping_mul(BOLT_PROFILE_STRIDE));
+    Ok(be_test_char_profile_bolt_flags(c, record, id, mask))
+}
+
+// --- BEBoltInt_SetBoltEquipped (0x0014afb0). --------------------------------------------------
+
+/// `int BEBoltInt_SetBoltEquipped(self, profile, character, slot, on)` (0x0014afb0): set or clear
+/// the equipped flag (`0x10`) of a bolt in a character record, then validate the bolt set; a
+/// refused change restores the saved bolt table. The change is refused when
+/// `BE_SetCharProfileBoltEquipped` fails, `BE_EnsureDefaultBoltsEquipped` fails, the exclusive
+/// validation fails or (when it changed something) the second ensure fails. A bolt without an
+/// item (lookup -1) updates the flags at address 2, as the old body did. Returns 1 when the
+/// change stuck, else 0.
+pub fn bolt_int_set_bolt_equipped(
+    c: &mut Cpu,
+    profile: u32,
+    character: u32,
+    slot: u64,
+    on: u64,
+) -> R<u32> {
+    let record = BOLT_PROFILE_LIB
+        .wrapping_add(profile.wrapping_mul(BOLT_PROFILE_STRIDE))
+        .wrapping_add(character.wrapping_mul(BOLT_CHARACTER_STRIDE));
+    let table = record.wrapping_add(RECORD_ENTRIES);
+    let mut saved = [0u32; RECORD_ENTRY_WORDS as usize];
+    for (i, word) in saved.iter_mut().enumerate() {
+        *word = c.lw(table.wrapping_add(4 * i as u32)) as u32;
+    }
+    let applied = 'applied: {
+        let set_ok = call_full(
+            c,
+            BE_SET_CHAR_PROFILE_BOLT_EQUIPPED,
+            [sx(record), slot, on, 0, 0, 0, 0, 0],
+        )?;
+        if set_ok == 0 {
+            break 'applied false;
+        }
+        let lookup = c.lw(record.wrapping_add(RECORD_LOOKUP)) as u32;
+        let index = c.lh((slot as u32).wrapping_shl(1).wrapping_add(lookup));
+        let entry = if (index as i64) < 0 {
+            0
+        } else {
+            record
+                .wrapping_add((index as u32).wrapping_shl(2))
+                .wrapping_add(RECORD_ENTRIES)
+        };
+        let flags = c.lhu(entry.wrapping_add(ENTRY_FLAGS));
+        let flags = if on == 0 {
+            flags & 0xffef
+        } else {
+            flags | FLAG_EQUIPPED as u64
+        };
+        c.sh(entry.wrapping_add(ENTRY_FLAGS), flags);
+        let ensured = call_full(
+            c,
+            BE_ENSURE_DEFAULT_BOLTS_EQUIPPED,
+            [sx(record), 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        if ensured == 0 {
+            break 'applied false;
+        }
+        let (validated, changed) = validate_exclusive_bolts_value(c, sx(record))?;
+        if validated == 0 {
+            break 'applied false;
+        }
+        if changed == 0 {
+            break 'applied true;
+        }
+        let ensured = call_full(
+            c,
+            BE_ENSURE_DEFAULT_BOLTS_EQUIPPED,
+            [sx(record), 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        ensured != 0
+    };
+    if applied {
+        return Ok(1);
+    }
+    for (i, word) in saved.iter().enumerate() {
+        c.sw(table.wrapping_add(4 * i as u32), *word as u64);
+    }
+    Ok(0)
+}
+
 // --- BEBoltInt_CountAvailableBolts (0x0014b2f8). ----------------------------------------------
 
 /// `int BEBoltInt_CountAvailableBolts(characterId)` (0x0014b2f8; the character id is in `a1`):
@@ -727,6 +829,24 @@ fn a_bolt_int_get_bolt_state(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_bolt_int_get_rider_bolt_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bolt_int_get_rider_bolt_state(c, arg64(c, 1), arg(c, 2));
+    done_u32_result(c, ra, r);
+}
+
+fn a_bolt_int_char_record_call_52368(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bolt_int_char_record_call_52368(c, arg64(c, 1), arg(c, 2), arg64(c, 3));
+    done_u32_result(c, ra, r);
+}
+
+fn a_bolt_int_set_bolt_equipped(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = bolt_int_set_bolt_equipped(c, arg(c, 1), arg(c, 2), arg64(c, 3), arg64(c, 4));
+    done_u32_result(c, ra, r);
+}
+
 fn a_bolt_int_count_available_bolts(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = bolt_int_count_available_bolts(c, arg64(c, 1));
@@ -773,6 +893,21 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "BEBoltInt_GetBoltState",
     ),
     (
+        0x0014_add8,
+        a_bolt_int_get_rider_bolt_state,
+        "BEBoltInt_GetRiderBoltState",
+    ),
+    (
+        0x0014_afb0,
+        a_bolt_int_set_bolt_equipped,
+        "BEBoltInt_SetBoltEquipped",
+    ),
+    (
+        0x0014_b1b0,
+        a_bolt_int_char_record_call_52368,
+        "BEBoltInt_CharRecordCall52368",
+    ),
+    (
         0x0014_b2f8,
         a_bolt_int_count_available_bolts,
         "BEBoltInt_CountAvailableBolts",
@@ -787,7 +922,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
@@ -814,6 +949,18 @@ mod tests {
     const CFG_OBJ_MISSION: u32 = 0xa8;
     const CFG_OBJ_SCORE: u32 = 0xb0;
     const CFG_OBJ_CHAR: u32 = 0xb8;
+    const CFG_RIDER_CHAR: u32 = 0xc0;
+    const CFG_RIDER_PROFILE: u32 = 0xc8;
+    const CFG_DB: u32 = 0xd0;
+    const CFG_APPLY: u32 = 0xd8;
+    const CFG_SET_EQUIPPED: u32 = 0xe0;
+    const CFG_ENSURE1: u32 = 0xe8;
+    const CFG_ENSURE2: u32 = 0xf0;
+    const CFG_ENSURE_N: u32 = 0xf8;
+    /// Fixture arrays of the rider-bolt tests (the bolt id lookup shorts and bolt definitions).
+    const SB_LOOKUP: u32 = F + 0x3_0000;
+    const SB_DEFS: u32 = F + 0x3_1000;
+    const SB_FLAGS_LOOKUP: u32 = F + 0x3_2000;
 
     const RULE_TABLES: u32 = F + 0x1000;
     const LOOKUP_ARRAYS: u32 = F + 0x3000;
@@ -972,6 +1119,28 @@ mod tests {
         fake_get_char c s01 OVERRIDE_00147F78 f_00147f78__generated {
             answer_from(c, CFG_OBJ_CHAR);
         }
+        fake_rider_char c s01 OVERRIDE_0014A080 f_0014a080__generated {
+            answer_from(c, CFG_RIDER_CHAR);
+        }
+        fake_rider_profile c s01 OVERRIDE_0014A0E0 f_0014a0e0__generated {
+            answer_from(c, CFG_RIDER_PROFILE);
+        }
+        fake_get_db c s01 OVERRIDE_0014BDB8 f_0014bdb8__generated {
+            answer_from(c, CFG_DB);
+        }
+        fake_apply_deps c s01 OVERRIDE_00151EF0 f_00151ef0__generated {
+            answer_from(c, CFG_APPLY);
+        }
+        fake_set_equipped c s01 OVERRIDE_00151C90 f_00151c90__generated {
+            answer_from(c, CFG_SET_EQUIPPED);
+        }
+        fake_ensure c s01 OVERRIDE_001521F0 f_001521f0__generated {
+            if next_call_unwind(c) { return; }
+            let n = c.bus.read32(CFG + CFG_ENSURE_N);
+            c.bus.write32(CFG + CFG_ENSURE_N, n.wrapping_add(1));
+            c.g[V0][0] = cfg64(c, if n == 0 { CFG_ENSURE1 } else { CFG_ENSURE2 });
+            c.pc = c.g[RA][0] as u32;
+        }
         fake_discard c s01 OVERRIDE_0015BB08 f_0015bb08__generated {
             if next_call_unwind(c) { return; }
             c.g[V0][0] = 0;
@@ -1006,6 +1175,12 @@ mod tests {
             hook_fake!(OVERRIDE_001532A0, fake_get_mission);
             hook_fake!(OVERRIDE_00154948, fake_get_score);
             hook_fake!(OVERRIDE_00147F78, fake_get_char);
+            hook_fake!(OVERRIDE_0014A080, fake_rider_char);
+            hook_fake!(OVERRIDE_0014A0E0, fake_rider_profile);
+            hook_fake!(OVERRIDE_0014BDB8, fake_get_db);
+            hook_fake!(OVERRIDE_00151EF0, fake_apply_deps);
+            hook_fake!(OVERRIDE_00151C90, fake_set_equipped);
+            hook_fake!(OVERRIDE_001521F0, fake_ensure);
             hook_fake!(OVERRIDE_0015BB08, fake_discard);
         });
         c.bus.write32(GATE, MAGIC);
@@ -1098,6 +1273,24 @@ mod tests {
         new_get_bolt_state,
         ssx3_ee::s01::f_0014ada8__generated,
         a_bolt_int_get_bolt_state
+    );
+    pair!(
+        old_get_rider_bolt_state,
+        new_get_rider_bolt_state,
+        ssx3_ee::s01::f_0014add8__generated,
+        a_bolt_int_get_rider_bolt_state
+    );
+    pair!(
+        old_set_bolt_equipped,
+        new_set_bolt_equipped,
+        ssx3_ee::s01::f_0014afb0__generated,
+        a_bolt_int_set_bolt_equipped
+    );
+    pair!(
+        old_char_record_call,
+        new_char_record_call,
+        ssx3_ee::s01::f_0014b1b0__generated,
+        a_bolt_int_char_record_call_52368
     );
     pair!(
         old_count_available,
@@ -1473,5 +1666,214 @@ mod tests {
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = high_bits(&mut r, seed) | (seed % 10) as u64;
         });
+    }
+
+    /// The register-level producers the typed side folds into Rust (or calls directly): the
+    /// real bodies run on the old side and their own entries are not compared.
+    fn map_drop_folded(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0014_ac70 | 0x0014_ada8 | 0x0015_2368 | 0x003e_6574 | 0x0015_20e8 => {
+                fakes::Map::Drop(0)
+            }
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    // --- BEBoltInt_GetRiderBoltState. ---------------------------------------------------------
+    // Branches: none besides the two rider calls (unwound at call 0 and 1); noncanonical whole
+    // profile/character answers (low words used), rider and slot lanes with high garbage. The
+    // old body's `GetRiderProfileAndChar` and `GetBoltState` run for real and are dropped from
+    // the comparison.
+
+    #[test]
+    fn bolt_int_get_rider_bolt_state_boundary() {
+        fakes::boundary_mapped(
+            old_get_rider_bolt_state,
+            new_get_rider_bolt_state,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0014_add8);
+                put64(
+                    c,
+                    CFG + CFG_RIDER_PROFILE,
+                    high_bits(&mut r, seed / 2) | (seed % 3) as u64,
+                );
+                put64(
+                    c,
+                    CFG + CFG_RIDER_CHAR,
+                    high_bits(&mut r, seed / 3) | (seed % 10) as u64,
+                );
+                put32(
+                    c,
+                    CFG + CFG_UNWIND,
+                    if seed % 7 == 6 { (seed / 7) % 2 } else { NEVER },
+                );
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = high_bits(&mut r, seed / 5) | (seed % 16) as u64;
+                c.g[A3][0] = full64(&mut r);
+            },
+            map_drop_folded,
+            &[],
+        );
+    }
+
+    // --- BEBoltInt_CharRecordCall52368. -------------------------------------------------------
+    // Branches: the flag test with every bit of the whole mask set / clear in the record item's
+    // flags (mask 0, one bit, bits absent), lookup index random shorts; rider calls unwound at 0
+    // and 1. `BE_TestCharProfileBoltFlags` runs for real on the old side (entry dropped).
+
+    #[test]
+    fn bolt_int_char_record_call_52368_boundary() {
+        fakes::boundary_mapped(
+            old_char_record_call,
+            new_char_record_call,
+            128,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0014_b1b0);
+                let profile = (seed % 3) as u32;
+                let character = ((seed / 3) % 4) as u32;
+                let record = BOLT_PROFILE_LIB
+                    .wrapping_add(profile * BOLT_PROFILE_STRIDE)
+                    .wrapping_add(character * BOLT_CHARACTER_STRIDE);
+                fill(c, &mut r, record + RECORD_ENTRIES, 64);
+                put32(c, record + RECORD_LOOKUP, SB_FLAGS_LOOKUP);
+                for i in 0..8u32 {
+                    c.bus.write16(
+                        SB_FLAGS_LOOKUP + 2 * i,
+                        [0u16, 1, 2, 3, 0xffff, 5, 6, 7][i as usize],
+                    );
+                }
+                put64(
+                    c,
+                    CFG + CFG_RIDER_PROFILE,
+                    high_bits(&mut r, seed / 2) | profile as u64,
+                );
+                put64(
+                    c,
+                    CFG + CFG_RIDER_CHAR,
+                    high_bits(&mut r, seed / 3) | character as u64,
+                );
+                put32(
+                    c,
+                    CFG + CFG_UNWIND,
+                    if seed % 9 == 8 { (seed / 9) % 2 } else { NEVER },
+                );
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = high_bits(&mut r, seed / 5) | (seed % 8) as u64;
+                c.g[A3][0] = match seed % 5 {
+                    0 => 0,
+                    1 => 0x10,
+                    2 => 0x2,
+                    3 => 1u64 << 40,
+                    _ => full64(&mut r),
+                };
+            },
+            map_drop_folded,
+            &[],
+        );
+    }
+
+    // --- BEBoltInt_SetBoltEquipped. -----------------------------------------------------------
+    // Branches: `BE_SetCharProfileBoltEquipped` answer zero (refuse, table restored) / nonzero;
+    // lookup index valid / -1 (flags at address 2); `on` zero (clear) / nonzero / high-only
+    // (set); first ensure zero / nonzero; the exclusive validation result zero / nonzero and its
+    // `changed` word zero / one (second ensure zero / nonzero); every fake call unwound. The
+    // old body's `memcpy` calls and the real `BE_ValidateExclusiveBolts` entry are not
+    // compared (its GetDB/count/bolts/apply calls are).
+
+    #[test]
+    fn bolt_int_set_bolt_equipped_boundary() {
+        fakes::boundary_mapped(
+            old_set_bolt_equipped,
+            new_set_bolt_equipped,
+            400,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0014_afb0);
+                let profile = (seed % 3) as u32;
+                let character = ((seed / 3) % 4) as u32;
+                let record = BOLT_PROFILE_LIB
+                    .wrapping_add(profile * BOLT_PROFILE_STRIDE)
+                    .wrapping_add(character * BOLT_CHARACTER_STRIDE);
+                fill(c, &mut r, record + RECORD_ENTRIES, RECORD_ENTRY_WORDS);
+                put32(c, record + RECORD_LOOKUP, SB_LOOKUP);
+                for i in 0..8u32 {
+                    let idx: u16 = if (seed / 12 + i) % 4 == 0 {
+                        0xffff
+                    } else {
+                        (i % 4) as u16
+                    };
+                    c.bus.write16(SB_LOOKUP + 2 * i, idx);
+                }
+                // Validation definitions: `id` selects the item through the same lookup.
+                for i in 0..2u32 {
+                    let d = SB_DEFS + 0x38 * i;
+                    for k in 0..0x38 / 4 {
+                        put32(c, d + 4 * k, r.next_u32());
+                    }
+                    c.bus.write16(d + 4, (r.next_u32() % 8) as u16);
+                    let exclusive = (seed / 5 + i) % 2 == 0;
+                    put32(c, d + 0x34, if exclusive { 0x1000 } else { 0 });
+                }
+                c.bus.write8(record + 0xbc0, (seed % 3) as u8);
+                put64(
+                    c,
+                    CFG + CFG_DB,
+                    high_bits(&mut r, seed / 2) | (F + 0x3_3000) as u64,
+                );
+                put64(
+                    c,
+                    CFG + CFG_BOLT_COUNT,
+                    [0u64, 1, 2, u64::MAX][((seed / 7) % 4) as usize],
+                );
+                put64(
+                    c,
+                    CFG + CFG_BOLTS,
+                    SB_DEFS as u64 | high_bits(&mut r, seed / 3),
+                );
+                put64(
+                    c,
+                    CFG + CFG_APPLY,
+                    [1u64, 0, 1u64 << 32][((seed / 11) % 3) as usize],
+                );
+                put64(
+                    c,
+                    CFG + CFG_SET_EQUIPPED,
+                    [1u64, 1, 1u64 << 32, 0][((seed / 13) % 4) as usize],
+                );
+                put64(
+                    c,
+                    CFG + CFG_ENSURE1,
+                    [1u64, 1, 1u64 << 32, 0][((seed / 17) % 4) as usize],
+                );
+                put64(
+                    c,
+                    CFG + CFG_ENSURE2,
+                    [1u64, 0, 1][((seed / 19) % 3) as usize],
+                );
+                put32(
+                    c,
+                    CFG + CFG_UNWIND,
+                    if seed % 11 == 10 {
+                        (seed / 11) % 8
+                    } else {
+                        NEVER
+                    },
+                );
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = high_bits(&mut r, seed / 23) | profile as u64;
+                c.g[A2][0] = high_bits(&mut r, seed / 29) | character as u64;
+                c.g[A3][0] = high_bits(&mut r, seed / 31) | (seed % 8) as u64;
+                c.g[T0][0] = match seed % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 1u64 << 32,
+                    _ => full64(&mut r) | 1,
+                };
+            },
+            map_drop_folded,
+            &[],
+        );
     }
 }

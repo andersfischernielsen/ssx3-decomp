@@ -2,7 +2,6 @@
 //! batch modules by `tools/reorg_modules.py`).
 
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -49,34 +48,10 @@ pub(crate) mod network_interface {}
 // `BEOptionInt_SwapPlayerFlags` (0x14eb08): exchange the two network player
 // slots' flag words and ids (a hand-unrolled 6-word swap).
 
-/// `ldl rt, a+7; ldr rt, a`: one unaligned 8-byte load, merged into `rt`
-/// (the pre-existing bits of `rt` matter, as in the original).
-#[inline(always)]
-pub(crate) fn ldl(c: &mut Cpu, rt: usize, a: u32) {
-    c.ldl(rt, a.wrapping_add(7));
-    c.ldr(rt, a);
-}
-
-/// `sdl rt, a+7; sdr rt, a`: one unaligned 8-byte store.
-#[inline(always)]
-pub(crate) fn sdl(c: &mut Cpu, rt: usize, a: u32) {
-    c.sdl(rt, a.wrapping_add(7));
-    c.sdr(rt, a);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
 
     // ------------------------------------------------- char database singleton
-
-    /// NUL-terminated `s` at `addr`.
-    pub(crate) fn put_str(c: &mut Cpu, addr: u32, s: &str) {
-        for (i, b) in s.bytes().enumerate() {
-            c.bus.write8(addr + i as u32, b);
-        }
-        c.bus.write8(addr + s.len() as u32, 0);
-    }
 
     // ------------------------------------------------------------ front end
 

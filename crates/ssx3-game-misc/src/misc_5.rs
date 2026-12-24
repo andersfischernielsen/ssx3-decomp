@@ -8,17 +8,14 @@
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
 //!
-//! Held (not installed; Rule 4, legacy callee-written scratch read back):
-//! - `tanf` (0x0040d588): `__ieee754_rem_pio2f` (0x0040e878) writes the two reduced floats
-//!   `y[0]`, `y[1]` at `frame+0x00..frame+0x07`, read back into `f12`/`f13` for
-//!   `__kernel_tanf` (0x0040f5a8). Frontier: `frame+0x00..frame+0x07`.
-//! - `WScriptFn_GetObjectSlot32` (0x003019c8): `EA_MemCopy` (0x003e6574) writes the 12-byte
-//!   default-argument buffer at `frame+0x10..frame+0x1b`, then the body writes argument slots into
-//!   it and reads the object id (`frame+0x10`) and time (`frame+0x14`) back.
-//!   Frontier: `frame+0x10..frame+0x1b`.
-//! - `expf` (0x0040d758): the `struct exception` at `frame+0x00..frame+0x23` is passed to legacy
-//!   `matherr` (0x0040f878), which may update `retval` (`frame+0x18..frame+0x1f`) and `err`
-//!   (`frame+0x20..frame+0x23`), both read back after the call. Frontier: `frame+0x00..frame+0x23`.
+//! `WScriptFn_GetObjectSlot32` (0x003019c8) keeps its three script slots (object id, time, third
+//! word) as a Rust array (the old `EA_MemCopy` of the defaults into a stack buffer is a read of
+//! the three default words), and `expf` (0x0040d758) keeps its `struct exception` as Rust
+//! values: the only callee that could change it, `matherr` (0x0040f878, the library's weak stub:
+//! compares `arg1` with itself and returns 0), is handed a lent record and never writes it, so
+//! the result and `err` words are the ones stored before the call. `tanf` (0x0040d588) takes the reduced pair and quadrant from the owned
+//! `ssx3_game_seg::seg_2fe810::ieee754_rem_pio2f_value` core (no `y[]` scratch) and calls
+//! `__kernel_tanf` (0x0040f5a8, register-level) by address.
 //!
 //! `ComputerActorRider_FindBoardPressMarker` (0x0010bbf8) is typed (test-only `CANDIDATES`): the
 //! course query (`rider+0xab8`, vtable `+0x34`, slot 1) is `Path_QueryEvents` or
@@ -33,11 +30,12 @@
 //! (`ssx3_game_ai::computer_4::computer_actor_rider_find_jump_marker_value`) and the selected
 //! rival word an owned pair (`crate::misc_2::computer_actor_rider_select_target_rider_value`).
 
-use crate::abi::{arg, set_ret};
-use crate::call::{gcall, Unwound};
+use crate::abi::{arg, arg64, farg, set_fret, set_ret};
+use crate::call::{call_ptr, gcall, Unwound, VSlot, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
@@ -243,6 +241,293 @@ fn a_ea_timer_rcnt1_handler(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if ea_timer_rcnt1_handler(c).is_ok() {
         set_ret(c, 0);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- Shared helpers. ---------------------------------------------------------------------------
+
+/// Call `target` with whole 64-bit argument lanes (`a0`..`a3`, `t0`..`t3`) and return its whole
+/// 64-bit `v0`.
+fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
+    for (r, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(regs) {
+        c.g[r][0] = v;
+    }
+    call_ptr(c, target, JOB_RA)?;
+    Ok(c.g[V0][0])
+}
+
+/// Run `f` in a scratch frame of `bytes` below `sp` (restored on normal completion; the frame
+/// stays lowered when a callee unwinds).
+fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+// --- WScriptFn_GetObjectSlot32 (0x003019c8). ---------------------------------------------------
+
+/// `gp+0x25fc`: the default arguments are initialised; the defaults (12 bytes: object id -1,
+/// time -1.0, a third word); `gp+0xba8`: the declared argument types (2 = float).
+const SLOT32_GP_DEFAULTS_READY: u32 = 0x25fc;
+const SLOT32_DEFAULTS: u32 = 0x004f_bc00;
+const SLOT32_GP_ARG_TYPES: u32 = 0xba8;
+const SLOT32_TYPE_FLOAT: u32 = 2;
+/// `gp+0x16c8`: the script object manager (`**mgr + 8`: the per-class tables, `+0x1c` of a
+/// class: the handle table); `gp+0xce8`: the world (`+0x290`: the player object, for id -1).
+const SLOT32_GP_OBJECT_MAN: u32 = 0x16c8;
+const SLOT32_GP_WORLD: u32 = 0xce8;
+const SLOT32_WORLD_PLAYER: u32 = 0x290;
+/// `gp-0x3368`: 1/30 (frames to seconds); the controller's slot-32 virtual (`vtable + 0x100`).
+const SLOT32_GP_FRAME_TIME: u32 = 0x3368;
+const SLOT32_CONTROLLER_VSLOT: u32 = 0x100;
+/// `LunoVMRegister_AsInt(reg)` (returns the register's int slot).
+const REGISTER_AS_INT: u32 = 0x0022_6610;
+/// The argument loop head (the back-edge event point).
+const SLOT32_ARG_LOOP_HEAD: u32 = 0x0030_1a60;
+
+/// `LunoVMRegister* WScriptFn_GetObjectSlot32(LunoVMRegister* ret, int n, Arg* args)`
+/// (0x3019c8): script function. The three argument slots (object id, time, a third word) start
+/// from the defaults (-1, -1.0, ..., initialised on first use) and take each passed argument
+/// `{idx, val, _, type}` (an int passed for a float slot is converted; an index past the three
+/// slots was a write past the old 12-byte buffer and is ignored). The object is the player for
+/// id -1, else looked up by class (low byte) and handle (the rest). Answers, as an int register
+/// at `ret`, the object's controller's virtual `+0x100` called with `time / 30`, or 0 without a
+/// controller or object. Returns the whole 64-bit `ret` lane.
+pub fn wscript_fn_get_object_slot32(c: &mut Cpu, ret_full: u64, n: u64, args: u32) -> R<u64> {
+    let ret = ret_full as u32;
+    let gp = c.g[GP][0] as u32;
+    if c.lw(gp.wrapping_add(SLOT32_GP_DEFAULTS_READY)) == 0 {
+        c.sw(SLOT32_DEFAULTS, 0xffff_ffff);
+        c.sw(SLOT32_DEFAULTS.wrapping_add(4), 0xbf80_0000);
+        c.sw(gp.wrapping_add(SLOT32_GP_DEFAULTS_READY), 1);
+    }
+    // The old `EA_MemCopy(buf, defaults, 12)`.
+    let mut slots: [u32; 3] =
+        std::array::from_fn(|i| c.lw(SLOT32_DEFAULTS.wrapping_add(4 * i as u32)) as u32);
+
+    if (n as i64) > 0 {
+        let mut left = n;
+        let mut arg = args;
+        loop {
+            let idx = c.lw(arg) as u32;
+            let ty = c.lw(arg.wrapping_add(0xc)) as u32;
+            let declared = c.lw(gp.wrapping_add(SLOT32_GP_ARG_TYPES).wrapping_add(idx << 2)) as u32;
+            let value = c.lw(arg.wrapping_add(4)) as u32;
+            let word = if ty != declared && declared == SLOT32_TYPE_FLOAT {
+                FpuF32::from_i32(value as i32).0
+            } else {
+                value
+            };
+            if let Some(slot) = slots.get_mut(idx as usize) {
+                *slot = word;
+            }
+            left = sx((left as u32).wrapping_sub(1));
+            arg = arg.wrapping_add(0x10);
+            if left == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, SLOT32_ARG_LOOP_HEAD);
+            }
+        }
+    }
+
+    let id = slots[0];
+    let obj = if id == u32::MAX {
+        let world = c.lw(gp.wrapping_add(SLOT32_GP_WORLD)) as u32;
+        c.lw(world.wrapping_add(SLOT32_WORLD_PLAYER)) as u32
+    } else {
+        let man = c.lw(gp.wrapping_add(SLOT32_GP_OBJECT_MAN)) as u32;
+        let m = c.lw(man) as u32;
+        let tables = c.lw(m.wrapping_add(8)) as u32;
+        let class = c.lw(tables.wrapping_add((id & 0xff) << 2)) as u32;
+        if class != 0 {
+            let handles = c.lw(class.wrapping_add(0x1c)) as u32;
+            let word = c.lw(handles.wrapping_add((id >> 8) << 2)) as u32;
+            (word >> 8) << 2
+        } else {
+            0
+        }
+    };
+
+    let value = if obj == 0 {
+        0
+    } else {
+        let ctrl = c.lw(obj.wrapping_add(0xc)) as u32;
+        if ctrl != 0 {
+            let vt = c.lw(ctrl.wrapping_add(0xc));
+            let seconds_per_frame = FpuF32(c.lw(gp.wrapping_sub(SLOT32_GP_FRAME_TIME)) as u32);
+            let slot = VSlot::read(c, vt, SLOT32_CONTROLLER_VSLOT);
+            c.f[12] = (FpuF32(slots[1]) * seconds_per_frame).0;
+            gcall(c, slot.func as u32, [slot.this(u64::from(ctrl)) as u32])?;
+            c.g[V0][0]
+        } else {
+            0
+        }
+    };
+    c.sw(ret.wrapping_add(8), 1);
+    let int_slot = gcall(c, REGISTER_AS_INT, [ret])?;
+    c.sw(int_slot, value);
+    Ok(ret_full)
+}
+
+fn a_wscript_fn_get_object_slot32(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = wscript_fn_get_object_slot32(c, arg64(c, 0), arg64(c, 1), arg(c, 2)) {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- expf (0x0040d758). ------------------------------------------------------------------------
+
+/// `__ieee754_expf` (0x40e048), `finitef` (0x40f8c0), `__extendsfdf2` (0x413af8), `matherr`
+/// (0x40f878), `__getreent` (0x415fb8), `__truncdfsf2` (0x4127a8).
+const IEEE754_EXPF: u32 = 0x0040_e048;
+const FINITEF: u32 = 0x0040_f8c0;
+const EXTENDSFDF2: u32 = 0x0041_3af8;
+const MATHERR: u32 = 0x0040_f878;
+const GETREENT: u32 = 0x0041_5fb8;
+const TRUNCDFSF2: u32 = 0x0041_27a8;
+/// `_LIB_VERSION` (-1 `_IEEE_`, 0 `_SVID_`, 2 `_POSIX_`), the name `"expf"`, `HUGE`
+/// (3.4e38 as a double) and `HUGE_VAL` (`__infinity`).
+const LIB_VERSION: u32 = 0x0049_9688;
+const EXPF_NAME: u32 = 0x0049_9088;
+const EXPF_HUGE: u32 = 0x0049_9090;
+const EXPF_HUGE_VAL: u32 = 0x0049_9680;
+const LIB_IEEE: u32 = 0xffff_ffff;
+const LIB_SVID: u32 = 0;
+const LIB_POSIX: u32 = 2;
+/// `o_threshold` (88.72...) and `u_threshold` (-103.97...) as raw floats.
+const EXPF_O_THRESHOLD: FpuF32 = FpuF32(0x42b1_7180);
+const EXPF_U_THRESHOLD: FpuF32 = FpuF32(0xc2cf_f1b5);
+/// `struct exception` field offsets and kinds (`math.h`).
+const EXC_TYPE: u32 = 0x0;
+const EXC_NAME: u32 = 0x4;
+const EXC_ARG1: u32 = 0x8;
+const EXC_ARG2: u32 = 0x10;
+const EXC_RETVAL: u32 = 0x18;
+const EXC_ERR: u32 = 0x20;
+const EXC_FRAME: u32 = 0x30;
+const EXC_OVERFLOW: u32 = 3;
+const EXC_UNDERFLOW: u32 = 4;
+const ERANGE: u64 = 34;
+
+/// `float expf(float x)` (0x40d758): `__ieee754_expf` with the library's error handling. Unless
+/// `_LIB_VERSION` is `_IEEE_`, a finite `x` above `o_threshold` (overflow, `HUGE` in SVID mode
+/// else `HUGE_VAL`) or below `u_threshold` (underflow, 0) fills a `struct exception`, asks
+/// `matherr` unless `_POSIX_`, sets `errno = ERANGE` when `matherr` answers 0 (or in POSIX
+/// mode), and answers the record's result truncated to a float.
+pub fn expf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
+    c.f[12] = x.0;
+    call_full(c, IEEE754_EXPF, [0; 8])?;
+    let z = FpuF32(c.f[0]);
+    let version = c.lw(LIB_VERSION) as u32;
+    if version == LIB_IEEE {
+        return Ok(z);
+    }
+    c.f[12] = x.0;
+    call_full(c, FINITEF, [0; 8])?;
+    if c.g[V0][0] == 0 {
+        return Ok(z);
+    }
+    let overflow = EXPF_O_THRESHOLD.lt(x);
+    if !overflow && !x.lt(EXPF_U_THRESHOLD) {
+        return Ok(z);
+    }
+    let kind = if overflow {
+        EXC_OVERFLOW
+    } else {
+        EXC_UNDERFLOW
+    };
+    c.f[12] = x.0;
+    let arg = call_full(c, EXTENDSFDF2, [0; 8])?;
+    let (retval, posix) = if overflow {
+        let retval = if version != LIB_SVID {
+            c.ld(EXPF_HUGE_VAL)
+        } else {
+            c.ld(EXPF_HUGE)
+        };
+        // The old body re-read the version here.
+        (retval, c.lw(LIB_VERSION) as u32 == LIB_POSIX)
+    } else {
+        (0, version == LIB_POSIX)
+    };
+    if !posix {
+        // `matherr` is handed the record (an ABI view, never read back: the stub answers 0 and
+        // writes nothing, so `retval` and `err` stay what was stored).
+        let handled = with_frame(c, EXC_FRAME, |c, exc| {
+            c.sw(exc.wrapping_add(EXC_TYPE), u64::from(kind));
+            c.sw(exc.wrapping_add(EXC_NAME), u64::from(EXPF_NAME));
+            c.sd(exc.wrapping_add(EXC_ARG1), arg);
+            c.sd(exc.wrapping_add(EXC_ARG2), arg);
+            c.sd(exc.wrapping_add(EXC_RETVAL), retval);
+            c.sw(exc.wrapping_add(EXC_ERR), 0);
+            call_full(c, MATHERR, [u64::from(exc), 0, 0, 0, 0, 0, 0, 0])
+        })?;
+        if handled == 0 {
+            set_errno(c, ERANGE)?;
+        }
+    } else {
+        set_errno(c, ERANGE)?;
+    }
+    call_full(c, TRUNCDFSF2, [retval, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(FpuF32(c.f[0]))
+}
+
+/// `*__errno() = value` (`__getreent()` answers the reent whose first word is `errno`).
+fn set_errno(c: &mut Cpu, value: u64) -> R<()> {
+    let reent = call_full(c, GETREENT, [0; 8])?;
+    c.sw(reent as u32, value);
+    Ok(())
+}
+
+fn a_expf(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = expf(c, farg(c, 0)) {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- tanf (0x0040d588). ------------------------------------------------------------------------
+
+/// `__kernel_tanf` (0x40f5a8): `f12 = x`, `f13 = y`, `a0 = iy`, result in `f0`.
+const KERNEL_TANF: u32 = 0x0040_f5a8;
+
+/// `float tanf(float x)` (0x40d588): `|x| <= pi/4` (bits `<= 0x3f490fda`) is `__kernel_tanf(x, 0,
+/// 1)`; infinities and NaNs (bits `> 0x7f7fffff`) answer `x - x`; the rest is reduced by
+/// `__ieee754_rem_pio2f` to `y0 + y1` and a quadrant `n`, then `__kernel_tanf(y0, y1,
+/// 1 - ((n & 1) << 1))`.
+pub fn tanf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
+    let ix = (x.0 & 0x7fff_ffff) as i32;
+    let (a, b, iy) = if ix <= 0x3f49_0fda {
+        (x, FpuF32::ZERO, 1u64)
+    } else if ix > 0x7f7f_ffff {
+        return Ok(x - x);
+    } else {
+        let ([y0, y1], n) = ssx3_game_seg::seg_2fe810::ieee754_rem_pio2f_value(c, x)?;
+        (y0, y1, 1u64.wrapping_sub(((n & 1) << 1) as u64))
+    };
+    c.f[12] = a.0;
+    c.f[13] = b.0;
+    call_full(c, KERNEL_TANF, [iy, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(FpuF32(c.f[0]))
+}
+
+fn a_tanf(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = tanf(c, farg(c, 0)) {
+        set_fret(c, v);
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -541,6 +826,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_ea_timer_rcnt1_handler,
         "EATimer_Rcnt1Handler",
     ),
+    (
+        0x0030_19c8,
+        a_wscript_fn_get_object_slot32,
+        "WScriptFn_GetObjectSlot32",
+    ),
+    (0x0040_d758, a_expf, "expf"),
+    (0x0040_d588, a_tanf, "tanf"),
     (
         0x0010_0f88,
         a_computer_actor_rider_cruise_chase_rider,
@@ -1553,5 +1845,314 @@ mod board_press_tests {
             keep,
             &[],
         );
+    }
+}
+
+/// `WScriptFn_GetObjectSlot32` and `expf`: the generated bodies against the typed ones. The old
+/// `EA_MemCopy` of the defaults is run real and folded (the typed body reads the three words);
+/// everything else (`LunoVMRegister_AsInt`, the libm helpers) runs real on both sides.
+#[cfg(all(test, feature = "ee-reference"))]
+mod slot32_expf_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use std::ptr::addr_of_mut;
+
+    /// This module's gate word and magic (cluster n47).
+    const GATE: u32 = DATA + 0x4c00;
+    const MAGIC: u32 = 0x5e47_0001;
+
+    /// Private fixture range: DATA + 0x175_0000 ..
+    const F: u32 = DATA + 0x175_0000;
+    const RESULT: u32 = F;
+    const RESULT_PC: u32 = F + 8;
+    const RESULT_F0: u32 = F + 16;
+    const OBJ_MAN: u32 = F + 0x100;
+    const OBJ_M: u32 = F + 0x200;
+    const OBJ_TABLES: u32 = F + 0x300;
+    const OBJ_CLASS: u32 = F + 0x400;
+    const OBJ_HANDLES: u32 = F + 0x800;
+    const WORLD: u32 = F + 0xc00;
+    const OBJ: u32 = F + 0x1000;
+    const CTRL: u32 = F + 0x1100;
+    const VT: u32 = F + 0x1200;
+    const ARGS: u32 = F + 0x2000;
+    const RET: u32 = F + 0x3000;
+
+    fn fake_mem_copy(c: &mut Cpu) {
+        if c.bus.read32(GATE) == MAGIC {
+            return fakes::fold(c, ssx3_ee::s14::f_003e6574__generated);
+        }
+        fall_back(
+            c,
+            prev_cell(fake_mem_copy),
+            ssx3_ee::s14::f_003e6574__generated,
+        );
+    }
+
+    fn fake_rem_pio2f(c: &mut Cpu) {
+        if c.bus.read32(GATE) == MAGIC {
+            return fakes::fold(c, ssx3_ee::s15::f_0040e878__generated);
+        }
+        fall_back(
+            c,
+            prev_cell(fake_rem_pio2f),
+            ssx3_ee::s15::f_0040e878__generated,
+        );
+    }
+
+    fn arm(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040E878),
+                fake_rem_pio2f,
+                prev_cell(fake_rem_pio2f),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
+                fake_mem_copy,
+                prev_cell(fake_mem_copy),
+            );
+        });
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        elf_image(c);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.bus.write64(RESULT, 0);
+        c.bus.write64(RESULT_PC, 0);
+        c.bus.write32(RESULT_F0, 0);
+        arm(c);
+        r
+    }
+
+    /// A float-returning function's observable result is `f0` and the return `pc`: `v0` is
+    /// scratch there (the old body leaves whatever its last integer instruction left).
+    fn record_float(c: &mut Cpu) {
+        let (pc, f0) = (c.pc as u64, c.f[0]);
+        c.bus.write64(RESULT, 0);
+        c.bus.write64(RESULT_PC, pc);
+        c.bus.write32(RESULT_F0, f0);
+    }
+
+    /// An integer-returning function's observable result is `v0` and the return `pc`: `f0` is
+    /// scratch there.
+    fn record_int(c: &mut Cpu) {
+        let (v, pc) = (c.g[V0][0], c.pc as u64);
+        c.bus.write64(RESULT, v);
+        c.bus.write64(RESULT_PC, pc);
+        c.bus.write32(RESULT_F0, 0);
+    }
+
+    fn old_slot32(c: &mut Cpu) {
+        ssx3_ee::s10::f_003019c8__generated(c);
+        record_int(c);
+    }
+
+    fn new_slot32(c: &mut Cpu) {
+        a_wscript_fn_get_object_slot32(c);
+        record_int(c);
+    }
+
+    // Branches: defaults initialised or not; n = 0, -1 (both skip the loop) and 1..3 passed
+    // arguments with matching / int-for-float / other types (indices 0..2); ids -1 (the player,
+    // present or absent) and class/handle ids with a missing class or a zero handle or an
+    // object; objects with or without a controller, whose slot-32 method is a call to a synthetic
+    // target (the miss fake answers from the call index); noncanonical high lanes of `ret` and
+    // `n`. Not reproduced: argument indices past the three slots (the old body wrote past its
+    // 12-byte buffer), the loop back edge (no cycles due at 60 Hz).
+    #[test]
+    fn wscript_fn_get_object_slot32_boundary() {
+        fakes::boundary(old_slot32, new_slot32, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_19c8);
+            let gp = |off: i32| GAME_GP.wrapping_add(off as u32);
+            c.bus.write32(gp(0x25fc), (seed % 4 != 0) as u32);
+            let some_id = |r: &mut Rng| -> u32 {
+                if r.next_u32() % 3 == 0 {
+                    0xffff_ffff
+                } else {
+                    (r.next_u32() % 16) << 8 | r.next_u32() % 8
+                }
+            };
+            fill(c, &mut r, 0x004f_bc00, 3);
+            let default_id = some_id(&mut r);
+            c.bus.write32(0x004f_bc00, default_id);
+            c.bus.write32(gp(0xba8), r.next_u32() % 2);
+            c.bus
+                .write32(gp(0xba8 + 4), if seed % 5 == 0 { 1 } else { 2 });
+            c.bus.write32(gp(0xba8 + 8), r.next_u32() % 3);
+            c.bus.write32(gp(-0x3368), (1.0f32 / 30.0).to_bits());
+            c.bus.write32(gp(0x16c8), OBJ_MAN);
+            c.bus.write32(OBJ_MAN, OBJ_M);
+            c.bus.write32(OBJ_M + 8, OBJ_TABLES);
+            for k in 0..8 {
+                let present = r.next_u32() % 4 != 0;
+                c.bus
+                    .write32(OBJ_TABLES + 4 * k, if present { OBJ_CLASS } else { 0 });
+            }
+            c.bus.write32(OBJ_CLASS + 0x1c, OBJ_HANDLES);
+            for k in 0..16 {
+                let word = if r.next_u32() % 4 == 0 {
+                    r.next_u32() & 0xff
+                } else {
+                    ((OBJ >> 2) << 8) | (r.next_u32() & 0xff)
+                };
+                c.bus.write32(OBJ_HANDLES + 4 * k, word);
+            }
+            c.bus.write32(gp(0xce8), WORLD);
+            c.bus
+                .write32(WORLD + 0x290, if seed % 7 == 0 { 0 } else { OBJ });
+            c.bus
+                .write32(OBJ + 0xc, if seed % 5 == 1 { 0 } else { CTRL });
+            c.bus.write32(CTRL + 0xc, VT);
+            c.bus
+                .write16(VT + 0x100, ((r.next_u32() & 0x3f) * 4) as u16);
+            c.bus.write32(VT + 0x104, fakes::FAKE);
+            let n = match seed % 6 {
+                0 => 0,
+                1 => 0xffff_ffff,
+                _ => 1 + r.next_u32() % 3,
+            };
+            for k in 0..3 {
+                let a = ARGS + 0x10 * k;
+                let idx = if k == 0 {
+                    r.next_u32() % 2
+                } else {
+                    r.next_u32() % 3
+                };
+                c.bus.write32(a, idx);
+                let val = if idx == 0 {
+                    some_id(&mut r)
+                } else if r.next_u32() % 2 == 0 {
+                    r.next_u32() % 1000
+                } else {
+                    (((r.next_u32() % 2000) as f32 - 1000.0) / 10.0).to_bits()
+                };
+                c.bus.write32(a + 4, val);
+                c.bus.write32(a + 8, r.next_u32());
+                c.bus.write32(a + 0xc, r.next_u32() % 3);
+            }
+            c.g[A0][0] = if seed % 3 == 0 {
+                0x0000_0001_0000_0000 | RET as u64
+            } else {
+                RET as u64
+            };
+            c.g[A1][0] = sx(n);
+            c.g[A2][0] = ARGS as u64;
+        });
+    }
+
+    fn old_expf(c: &mut Cpu) {
+        ssx3_ee::s15::f_0040d758__generated(c);
+        record_float(c);
+    }
+
+    fn new_expf(c: &mut Cpu) {
+        a_expf(c);
+        record_float(c);
+    }
+
+    // Branches: arguments in range, overflowing, underflowing, at the thresholds and not finite,
+    // under each `_LIB_VERSION` (-1 IEEE returns at once, 0 SVID with `HUGE`, 1 and 2 with
+    // `HUGE_VAL`; 2 POSIX skips `matherr`); the real libm helpers (`matherr` answers 0, so
+    // `errno` is set to 34 whenever the record is built).
+    #[test]
+    fn expf_boundary() {
+        fakes::boundary_mapped(
+            old_expf,
+            new_expf,
+            144,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0040_d758);
+                let version = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
+                c.bus.write32(LIB_VERSION, version);
+                let f = |x: f32| x.to_bits();
+                c.f[12] = match (seed / 4) % 9 {
+                    0 => f(1.5),
+                    1 => f(-2.25),
+                    2 => f(88.8),
+                    3 => f(500.0),
+                    4 => f(-104.5),
+                    5 => f(-2000.0),
+                    6 => f(88.72284),
+                    7 => r.edge_f32(),
+                    _ => f((r.next_u32() % 24000) as f32 / 100.0 - 120.0),
+                };
+            },
+            expf_map,
+            &[],
+        );
+    }
+
+    /// The soft-float helpers' inner calls (`__make_fp` and its callees, 0x412000..0x414000) get
+    /// scratch argument registers that differ between the two sides; `expf`'s own calls to
+    /// `__extendsfdf2` and `__truncdfsf2` are still compared.
+    fn expf_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            // `expf`'s own soft-float calls stay compared.
+            EXTENDSFDF2 | TRUNCDFSF2 => fakes::Map::Keep,
+            // Everything else in the soft-float helper range is `__truncdfsf2`'s and
+            // `__extendsfdf2`'s internals (`__make_fp` and its callees), run real on both sides.
+            0x0041_2000..=0x0041_3fff => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    fn old_tanf(c: &mut Cpu) {
+        ssx3_ee::s15::f_0040d588__generated(c);
+        record_float(c);
+    }
+
+    fn new_tanf(c: &mut Cpu) {
+        a_tanf(c);
+        record_float(c);
+    }
+
+    // Branches: |x| <= pi/4 (direct kernel call, iy = 1), larger angles reduced by the real
+    // `__ieee754_rem_pio2f` on the old side (its call and `y[]` scratch folded away: it is the
+    // owned core on the typed side) with odd and even quadrants, both signs, huge arguments
+    // (`__kernel_rem_pio2f`), infinities and NaNs (`x - x`, no calls).
+    #[test]
+    fn tanf_boundary() {
+        fakes::boundary_mapped(
+            old_tanf,
+            new_tanf,
+            160,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0040_d588);
+                c.bus.write32(GATE, MAGIC);
+                let f = |x: f32| x.to_bits();
+                c.f[12] = match seed % 12 {
+                    0 => f(0.3),
+                    1 => f(-0.7),
+                    2 => f(1.2),
+                    3 => f(-2.5),
+                    4 => f(3.5),
+                    5 => f(100.0),
+                    6 => f(-1.0e5),
+                    7 => f(3.0e9),
+                    8 => 0x7f80_0000,
+                    9 => 0x7fc0_0000,
+                    10 => r.edge_f32(),
+                    _ => f((r.next_u32() % 20000) as f32 / 1000.0 - 10.0),
+                };
+            },
+            tanf_map,
+            &[],
+        );
+    }
+
+    /// The typed side's owned `__ieee754_rem_pio2f` core calls `fabsf`, `scalbnf`, `floorf` and the held
+    /// `__kernel_rem_pio2f` by address; the old side's folded reduction records neither.
+    fn tanf_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0040_f8a0 | 0x0040_ec58 | 0x0040_f9f8 | 0x0040_f8e8 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
     }
 }

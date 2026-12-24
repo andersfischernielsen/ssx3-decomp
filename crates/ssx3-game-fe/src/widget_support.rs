@@ -66,7 +66,7 @@ const SCROLL_PIXEL_OFFSET: u32 = 0xcc;
 const SCROLL_VTABLE: u32 = 0x0049_4278;
 const OVERLAY_PDA: u32 = 0x50;
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_TRANSITION: u32 = 0x64;
 const TRANSITION_MODE: u32 = 0x10;
 const MANAGER_STATES: u32 = 0x18;

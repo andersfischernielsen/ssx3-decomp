@@ -114,9 +114,9 @@ const GFX_DRAW_SLOT: u32 = 71;
 const STATE_TEXID: u32 = 0x10;
 
 /// `cGame` fields touched by the reset, replay and saved-state functions.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_AI: u32 = 0x0c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_UI: u32 = 0x48;
 
 /// AI object v-table at `+0xcc`, slot 5 (offset `0x28`) = partial reset.
@@ -128,9 +128,9 @@ const FOUND_VTABLE: u32 = 0x08;
 const FOUND_STATE_EVENT_SLOT: u32 = 24;
 
 /// Saved-state (`GameModule_LoadState`) fields.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const STATE_LOAD_A: u32 = 0x70;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const STATE_LOAD_B: u32 = 0x74;
 const STATE_CUR_ID: u32 = 0x214;
 const STATE_PREV_ID: u32 = 0x218;

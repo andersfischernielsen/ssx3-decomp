@@ -107,7 +107,7 @@ fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 fn fc(x: f32) -> FpuF32 {
     FpuF32::from_f32(x)
 }

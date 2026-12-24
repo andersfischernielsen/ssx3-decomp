@@ -208,7 +208,10 @@ pub fn boot_movies_update(c: &mut Cpu, this: u64) -> Flow {
                     let app = c.lw(global(c, APP_GP));
                     let input = c.lw(at(app, APP_INPUTS + index * 4));
                     let device = c.lw(input as u32);
-                    if device != 0 && c.lw(device as u32) != 0 {
+                    // The pad is typed state: its block can still say no buttons.
+                    if device != 0
+                        && ssx3_game_input::pad::read(c, device as u32, |pad| pad.count != 0)
+                    {
                         if call(c, INPUT_PRESSED, &[input, 0x70])? != 0
                             || call(c, INPUT_PRESSED, &[input, 0x7a])? != 0
                         {
@@ -564,12 +567,20 @@ unary_value_adapter!(fe_module_ctor_a, fe_module_ctor);
 // (0x0014de28) and SetPhase (0x0014de68).
 // Boundary prototype: tests::fe_module_enter_boundary.
 unary_void_adapter!(fe_module_enter_a, fe_module_enter);
-// Hold 0x001a27a0: boot_movies_update omits unproved a2/a3 at UIUpdate
-// (0x00398038 -> StateMgr_ProcessStates 0x0039ecb0), AsyncUpdate (0x001a39f0),
-// NetUpdate (0x00263828), NetSetup (0x00263cf0), and PreviewUpdate
-// (0x0019f138 via 0x001a0608); LobbyUpdate (0x0025ac50) also leaves a1 open.
-// Boundary prototype: tests::boot_movies_update_boundary.
-unary_void_adapter!(boot_movies_update_a, boot_movies_update);
+// 0x001a27a0: the update continuations (UIEngine_Update 0x398038, FEAsyncManager_Update 0x1a39f0,
+// Net_UpdateConnect 0x263828, Net_UpdateGameSetup 0x263cf0, FEModule_UpdateRiderPreviews 0x1a0608
+// with its per-preview 0x19f138, LobbyMan_Update 0x25ac50) are all typed and read only `this`
+// (a0): their adapters take `arg64(c, 0)` alone, so the stale a1..a3 lanes the old body left are
+// dead and `call` zeroing them changes nothing observable (a2/a3 of 0x398038 and 0x1a39f0 are
+// also closed in docs/porting/main-dropped-args.tsv). Boundary: tests::boot_movies_update_boundary.
+fn boot_movies_update_a(c: &mut Cpu) {
+    let this = abi::arg64(c, 0);
+    let ra = c.g[RA][0];
+    if boot_movies_update(c, this).is_ok() {
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
 
 fn fe_module_load_anim_data_2_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -724,6 +735,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         fe_module_load_anim_data_2_a,
         "FEModule_LoadAnimData",
     ),
+    (0x001a_27a0, boot_movies_update_a, "ssx_BootMoviesUpdate"),
 ];
 
 #[cfg(test)]
@@ -1955,5 +1967,24 @@ mod tests {
             value_internal_calls,
             &[],
         );
+    }
+
+    /// A button ends the movie that plays: the pad's count is the typed pad's, its block still
+    /// holds zero.
+    #[test]
+    fn boot_movies_end_on_a_button_of_the_typed_pad() {
+        for typed_count in [0, 24] {
+            let mut c = difftest::fresh();
+            setup_boot(&mut c, 0, 25, u32::MAX);
+            for pad in [DEVICE, OTHER_DEVICE] {
+                c.bus.write32(pad, 0);
+            }
+            ssx3_game_input::pad::pad(&mut c, DEVICE).count = typed_count;
+            boot_movies_update_a(&mut c);
+            let finished = c.bus.read32(EXIT_THIS + module::BOOT_FINISHED);
+            let player = c.bus.read32(EXIT_THIS + module::BOOT_PLAYER);
+            let want = if typed_count == 0 { (0, MOVIE) } else { (1, 0) };
+            assert_eq!((finished, player), want, "{typed_count} buttons");
+        }
     }
 }

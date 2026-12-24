@@ -223,6 +223,37 @@ pub fn irradiance_spot_light_vector(
     inv: u32,
     plane: u32,
 ) -> bool {
+    let Some(v) = irradiance_spot_light_vector_value(c, surf, light) else {
+        return false;
+    };
+    wr_f(c, plane, v.plane);
+    wr_f(c, dist, v.length);
+    wr_f(c, inv, v.inv);
+    wr_f(c, n.wrapping_add(VEC_W), FpuF32::ONE);
+    wr_f(c, n, v.dir[0]);
+    wr_f(c, n.wrapping_add(VEC_Y), v.dir[1]);
+    wr_f(c, n.wrapping_add(VEC_Z), v.dir[2]);
+    true
+}
+
+/// What the light-vector functions compute: the unit direction (`n.xyz`; `n.w` is 1), the length
+/// (`*dist`), its inverse (`*inv`) and, for the spot light, the plane term (`*plane`; the point
+/// light's is `ZERO` and not stored).
+#[derive(Clone, Copy)]
+pub struct LightVector {
+    pub dir: [FpuF32; 3],
+    pub length: FpuF32,
+    pub inv: FpuF32,
+    pub plane: FpuF32,
+}
+
+/// [`irradiance_spot_light_vector`] as a value: `None` when the surface is outside the light's
+/// maximum distance.
+pub fn irradiance_spot_light_vector_value(
+    c: &mut Cpu,
+    surf: u32,
+    light: u32,
+) -> Option<LightVector> {
     let px = rd_f(c, surf);
     let py = rd_f(c, surf.wrapping_add(VEC_Y));
     let pz = rd_f(c, surf.wrapping_add(VEC_Z));
@@ -239,7 +270,7 @@ pub fn irradiance_spot_light_vector(
     let radius2 = radius * radius;
     let dist_sq = (dx2 + dy2) + dz2;
     if radius2.lt(dist_sq) {
-        return false;
+        return None;
     }
     let (length, k) = if dist_sq.eq_s(FpuF32::ZERO) {
         (FpuF32::ONE, FpuF32::ONE)
@@ -255,14 +286,12 @@ pub fn irradiance_spot_light_vector(
     let diry = rd_f(c, light.wrapping_add(LIGHT_DIRECTION + 4));
     let dirz = rd_f(c, light.wrapping_add(LIGHT_DIRECTION + 8));
     let dot = ((dx * dirx) + (dy * diry)) + (dz * dirz);
-    wr_f(c, plane, -dot);
-    wr_f(c, dist, length);
-    wr_f(c, inv, k);
-    wr_f(c, n.wrapping_add(VEC_W), FpuF32::ONE);
-    wr_f(c, n, dx);
-    wr_f(c, n.wrapping_add(VEC_Y), dy);
-    wr_f(c, n.wrapping_add(VEC_Z), dz);
-    true
+    Some(LightVector {
+        dir: [dx, dy, dz],
+        length,
+        inv: k,
+        plane: -dot,
+    })
 }
 
 // --- Irradiance_PointLightVector (0x0038a618). ------------------------------------------------
@@ -278,6 +307,24 @@ pub fn irradiance_point_light_vector(
     dist: u32,
     inv: u32,
 ) -> bool {
+    let Some(v) = irradiance_point_light_vector_value(c, surf, light) else {
+        return false;
+    };
+    wr_f(c, dist, v.length);
+    wr_f(c, inv, v.inv);
+    wr_f(c, n.wrapping_add(VEC_W), FpuF32::ONE);
+    wr_f(c, n, v.dir[0]);
+    wr_f(c, n.wrapping_add(VEC_Y), v.dir[1]);
+    wr_f(c, n.wrapping_add(VEC_Z), v.dir[2]);
+    true
+}
+
+/// [`irradiance_point_light_vector`] as a value (`plane` is `ZERO`).
+pub fn irradiance_point_light_vector_value(
+    c: &mut Cpu,
+    surf: u32,
+    light: u32,
+) -> Option<LightVector> {
     let px = rd_f(c, surf);
     let py = rd_f(c, surf.wrapping_add(VEC_Y));
     let pz = rd_f(c, surf.wrapping_add(VEC_Z));
@@ -294,20 +341,16 @@ pub fn irradiance_point_light_vector(
     let radius2 = radius * radius;
     let dist_sq = (dx2 + dy2) + dz2;
     if radius2.lt(dist_sq) {
-        return false;
+        return None;
     }
     let length = dist_sq.sqrt();
-    wr_f(c, dist, length);
     let k = FpuF32::ONE.div(length);
-    let dx = dx * k;
-    wr_f(c, inv, k);
-    let dy = dy * k;
-    wr_f(c, n.wrapping_add(VEC_W), FpuF32::ONE);
-    let dz = dz * k;
-    wr_f(c, n, dx);
-    wr_f(c, n.wrapping_add(VEC_Y), dy);
-    wr_f(c, n.wrapping_add(VEC_Z), dz);
-    true
+    Some(LightVector {
+        dir: [dx * k, dy * k, dz * k],
+        length,
+        inv: k,
+        plane: FpuF32::ZERO,
+    })
 }
 
 // --- PS2GraphicsMan_v58 (0x003889f0). ----------------------------------------------------------

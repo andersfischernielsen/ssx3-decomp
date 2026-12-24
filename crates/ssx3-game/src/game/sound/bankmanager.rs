@@ -71,17 +71,12 @@ pub(crate) mod tests {
     use crate::difftest::elf_image;
     use crate::difftest::fakes;
 
-    pub(crate) use crate::game::fe::fepopupmisc::tests::oc782_install_fakes;
-
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
 
     use ssx3_ee as ee;
-
-    pub(crate) const SEEDS: u32 = 120;
 
     // ---------------------------------------------------------------- sound
 
@@ -98,36 +93,6 @@ pub(crate) mod tests {
 
     // --- SSXAudioSystem_UpdateMusicIntensity -------------------------------
 
-    use std::sync::atomic::AtomicUsize;
-
-    pub(crate) use crate::game::fe::festatecharselect::tests::oc762_id;
-
-    pub(crate) use crate::game::fe::festatecharselect::tests::OC762_FORCE;
-
-    pub(crate) use crate::game::worldpainter::worldpainterman::tests::OC762_CTRL;
-    pub(crate) use crate::game::worldpainter::worldpainterman::tests::OC762_MAGIC;
-
-    /// Call counters, one word per callee.
-    pub(crate) const OC762_COUNT: u32 = DATA + 0x80_0000;
-
-    /// The fake callee: logs the call like `fakes::fake_call`, then returns
-    /// the forced result of this call (if any) unless it unwound.
-    pub(crate) fn oc762_fake_call(c: &mut Cpu, addr: u32) {
-        let ra = c.g[RA][0] as u32;
-        let id = oc762_id(addr);
-        let nth = c.bus.read32(OC762_COUNT + id * 4);
-        c.bus.write32(OC762_COUNT + id * 4, nth + 1);
-        let mail = if nth < 16 {
-            c.bus.read32(OC762_FORCE + id * 0x40 + nth * 4)
-        } else {
-            0
-        };
-        fakes::fake_call(c, addr);
-        if c.pc == ra && mail != 0 {
-            c.g[V0][0] = mail.wrapping_sub(3) as u64;
-        }
-    }
-
     macro_rules! oc762_fakes {
         ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
             $(
@@ -139,211 +104,10 @@ pub(crate) mod tests {
                     oc762_fake_call(c, $addr);
                 }
             )*
-            pub(crate) fn oc762_install_fakes() {
-                use std::ptr::addr_of_mut;
-                $( fakes::hook(addr_of_mut!($slot), $fake, &$prev); )*
-            }
         };
     }
 
-    oc762_fakes!(
-        (
-            oc762_fake_00317e30,
-            OC762_PREV_00317E30,
-            ee::s10::OVERRIDE_00317E30,
-            ee::s10::f_00317e30__generated,
-            0x0031_7e30
-        ),
-        (
-            oc762_fake_00317670,
-            OC762_PREV_00317670,
-            ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
-            0x0031_7670
-        ),
-        (
-            oc762_fake_00317e98,
-            OC762_PREV_00317E98,
-            ee::s10::OVERRIDE_00317E98,
-            ee::s10::f_00317e98__generated,
-            0x0031_7e98
-        ),
-        (
-            oc762_fake_00417828,
-            OC762_PREV_00417828,
-            ee::s15::OVERRIDE_00417828,
-            ee::s15::f_00417828__generated,
-            0x0041_7828
-        ),
-        (
-            oc762_fake_00416210,
-            OC762_PREV_00416210,
-            ee::s15::OVERRIDE_00416210,
-            ee::s15::f_00416210__generated,
-            0x0041_6210
-        ),
-        (
-            oc762_fake_00413af8,
-            OC762_PREV_00413AF8,
-            ee::s15::OVERRIDE_00413AF8,
-            ee::s15::f_00413af8__generated,
-            0x0041_3af8
-        ),
-        (
-            oc762_fake_0014dc80,
-            OC762_PREV_0014DC80,
-            ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
-            0x0014_dc80
-        ),
-        (
-            oc762_fake_0014dd58,
-            OC762_PREV_0014DD58,
-            ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
-            0x0014_dd58
-        ),
-        (
-            oc762_fake_00148bc8,
-            OC762_PREV_00148BC8,
-            ee::s01::OVERRIDE_00148BC8,
-            ee::s01::f_00148bc8__generated,
-            0x0014_8bc8
-        ),
-        (
-            oc762_fake_00148c68,
-            OC762_PREV_00148C68,
-            ee::s01::OVERRIDE_00148C68,
-            ee::s01::f_00148c68__generated,
-            0x0014_8c68
-        ),
-        (
-            oc762_fake_00148b78,
-            OC762_PREV_00148B78,
-            ee::s01::OVERRIDE_00148B78,
-            ee::s01::f_00148b78__generated,
-            0x0014_8b78
-        ),
-        (
-            oc762_fake_00148cb8,
-            OC762_PREV_00148CB8,
-            ee::s01::OVERRIDE_00148CB8,
-            ee::s01::f_00148cb8__generated,
-            0x0014_8cb8
-        ),
-        (
-            oc762_fake_00148d58,
-            OC762_PREV_00148D58,
-            ee::s01::OVERRIDE_00148D58,
-            ee::s01::f_00148d58__generated,
-            0x0014_8d58
-        ),
-        (
-            oc762_fake_00148d08,
-            OC762_PREV_00148D08,
-            ee::s01::OVERRIDE_00148D08,
-            ee::s01::f_00148d08__generated,
-            0x0014_8d08
-        ),
-        (
-            oc762_fake_00148c18,
-            OC762_PREV_00148C18,
-            ee::s01::OVERRIDE_00148C18,
-            ee::s01::f_00148c18__generated,
-            0x0014_8c18
-        ),
-        (
-            oc762_fake_0039d860,
-            OC762_PREV_0039D860,
-            ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
-            0x0039_d860
-        ),
-        (
-            oc762_fake_0039c428,
-            OC762_PREV_0039C428,
-            ee::s13::OVERRIDE_0039C428,
-            ee::s13::f_0039c428__generated,
-            0x0039_c428
-        ),
-        (
-            oc762_fake_003a0c70,
-            OC762_PREV_003A0C70,
-            ee::s13::OVERRIDE_003A0C70,
-            ee::s13::f_003a0c70__generated,
-            0x003a_0c70
-        ),
-        (
-            oc762_fake_00398798,
-            OC762_PREV_00398798,
-            ee::s13::OVERRIDE_00398798,
-            ee::s13::f_00398798__generated,
-            0x0039_8798
-        ),
-        (
-            oc762_fake_001a0508,
-            OC762_PREV_001A0508,
-            ee::s03::OVERRIDE_001A0508,
-            ee::s03::f_001a0508__generated,
-            0x001a_0508
-        ),
-        (
-            oc762_fake_003e6448,
-            OC762_PREV_003E6448,
-            ee::s14::OVERRIDE_003E6448,
-            ee::s14::f_003e6448__generated,
-            0x003e_6448
-        ),
-        (
-            oc762_fake_003e6574,
-            OC762_PREV_003E6574,
-            ee::s14::OVERRIDE_003E6574,
-            ee::s14::f_003e6574__generated,
-            0x003e_6574
-        ),
-        (
-            oc762_fake_002b4a20,
-            OC762_PREV_002B4A20,
-            ee::s08::OVERRIDE_002B4A20,
-            ee::s08::f_002b4a20__generated,
-            0x002b_4a20
-        ),
-        (
-            oc762_fake_002b21e0,
-            OC762_PREV_002B21E0,
-            ee::s08::OVERRIDE_002B21E0,
-            ee::s08::f_002b21e0__generated,
-            0x002b_21e0
-        ),
-        (
-            oc762_fake_002c03a8,
-            OC762_PREV_002C03A8,
-            ee::s08::OVERRIDE_002C03A8,
-            ee::s08::f_002c03a8__generated,
-            0x002c_03a8
-        ),
-        (
-            oc762_fake_0028b830,
-            OC762_PREV_0028B830,
-            ee::s07::OVERRIDE_0028B830,
-            ee::s07::f_0028b830__generated,
-            0x0028_b830
-        ),
-        (
-            oc762_fake_0028a728,
-            OC762_PREV_0028A728,
-            ee::s07::OVERRIDE_0028A728,
-            ee::s07::f_0028a728__generated,
-            0x0028_a728
-        ),
-        (
-            oc762_fake_0028b320,
-            OC762_PREV_0028B320,
-            ee::s07::OVERRIDE_0028B320,
-            ee::s07::f_0028b320__generated,
-            0x0028_b320
-        ),
-    );
+    oc762_fakes!();
 
     // -- SSXAudioSystem_PlayMusic ---------------------------------------------
 
@@ -366,40 +130,6 @@ pub(crate) mod tests {
     }
 
     oc772_fakes! {}
-
-    /// Gate word of this module's fakes (clear of the fakes' call log at
-    /// `DATA + 0x10_0000` and pointer range `DATA .. DATA + 0x4_0000`); the
-    /// word after it is the per-seed mask that picks which result-altering
-    /// fake calls return 0 / -1.
-    pub(crate) const OC782_CTRL: u32 = DATA + 0x2c_0000;
-
-    pub(crate) const OC782_MAGIC: u32 = 0x4f43_3738 + 2;
-
-    pub(crate) const OC782_OBJ: u32 = DATA + 0x2e_0000;
-
-    /// Scrambled machine with the fakes on, the gate word and per-seed mask,
-    /// the BELibrary dummy (gp-0x1f04) and a world (gp-0x848) with the
-    /// in-game flag word (+0x84) and a random +0x7c.
-    pub(crate) fn oc782_fixture(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        oc782_install_fakes();
-        let mut r = machine(c, seed, salt, calls);
-        c.bus.write32(OC782_CTRL, OC782_MAGIC);
-        c.bus.write32(OC782_CTRL + 4, r.next_u32());
-        c.bus
-            .write32(GAME_GP.wrapping_sub(0x1f04), OC782_OBJ + 0x8000);
-        c.bus
-            .write32(GAME_GP.wrapping_sub(0x848), OC782_OBJ + 0x9000);
-        c.bus
-            .write32(OC782_OBJ + 0x9000 + 0x7c, r.next_u32() & 0xfff0);
-        c.bus
-            .write32(OC782_OBJ + 0x9000 + 0x84, [0, 1, 2][(seed % 3) as usize]);
-        r
-    }
-
-    /// Forces the result of the `n`th fake call.
-    pub(crate) fn oc782_force(c: &mut Cpu, n: u32, value: u32) {
-        c.bus.write32(fakes::LOG_RESULTS + 4 * n, value);
-    }
 
     use crate::difftest::fresh;
     use crate::difftest::run_generated;

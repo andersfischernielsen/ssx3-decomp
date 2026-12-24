@@ -1,8 +1,6 @@
 //! `src/be/be.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-pub(crate) use crate::game::camera::camera::gp;
-
 use ssx3_ee_rt::funcs::GuestFn;
 
 /// Replacements in this unit: (address, function, name).

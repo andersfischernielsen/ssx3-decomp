@@ -15,6 +15,8 @@ ssx3-game-bx = { path = "../ssx3-game-bx", default-features = false }
 ssx3-game-intersect = { path = "../ssx3-game-intersect", default-features = false }
 ssx3-game-fe = { path = "../ssx3-game-fe", default-features = false }
 ssx3-game-render = { path = "../ssx3-game-render", default-features = false }
+ssx3-game-seg = { path = "../ssx3-game-seg", default-features = false }
+ssx3-game-util = { path = "../ssx3-game-util", default-features = false }
 ssx3-game-sys = { path = "../ssx3-game-sys", default-features = false }
 # The EE function table and slots (the crate root aliases it as `ssx3_ee`).
 ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }

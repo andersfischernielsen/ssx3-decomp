@@ -7,9 +7,7 @@ use crate::abi::r32;
 use crate::call;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
 
-use crate::call::Callee;
 use crate::call::Frame;
 
 use crate::events::deliver_event_here;
@@ -20,7 +18,6 @@ pub(crate) use crate::game::fe::festateloadhint::p_3 as p_2;
 pub(crate) use crate::game::fe::festateloadhint::sqsp;
 
 use crate::guest::Addr;
-use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 
@@ -28,45 +25,10 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
-    (0x003d_4900, path_track_get_beat, "PATH_TrackGetBeat"),
-    (
-        0x003d_53b8,
-        path_find_playing_track_id,
-        "PATH_FindPlayingTrackId",
-    ),
-];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 /// Same-shard direct callees used above.
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const STR_CASE_CMP: Callee = Callee {
-        addr: 0x0041_aa88,
-        f: ee::s15::f_0041aa88,
-    };
-
-    pub const SLOGIN_MC_GET_PORT_SLOT: Callee = Callee {
-        addr: 0x003f_a1d0,
-        f: ee::s14::f_003fa1d0,
-    };
-
-    pub const MEMCARD_REQUEST_GET_INFO_NOW: Callee = Callee {
-        addr: 0x002c_67e8,
-        f: ee::s08::f_002c67e8,
-    };
-
-    pub const PATH_DATA_READ_INT: Callee = Callee {
-        addr: 0x0026_ba68,
-        f: ee::s07::f_0026ba68,
-    };
-
-    pub const USTR_TO_ASCII: Callee = Callee {
-        addr: 0x002c_2580,
-        f: ee::s08::f_002c2580,
-    };
-}
+pub(crate) mod callee {}
 
 /// Cross-shard calls the generator emitted as `call_indirect(c, addr)`: they
 /// resolve through the function table like the original's `jal`.
@@ -121,33 +83,6 @@ pub(crate) mod speech_ctx {}
 #[inline(always)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
-}
-
-/// A `gp`-relative global.
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
-
-/// `lw reg, gp+off`.
-#[inline(always)]
-pub(crate) fn load_gp(c: &mut Cpu, reg: usize, off: i32) {
-    let a = gp(c, off);
-    c.g[reg][0] = Addr(a).lw(c);
-}
-
-/// `addu` of two register values (32-bit, sign-extended).
-#[inline(always)]
-pub(crate) fn add32(a: u64, b: u64) -> u64 {
-    sx((a as u32).wrapping_add(b as u32))
-}
-
-/// The common epilogue tail: `addiu sp, sp, size; jr ra`.
-#[inline(always)]
-pub(crate) fn leave(c: &mut Cpu, size: u32) {
-    let ra = r32(c, RA);
-    c.g[SP][0] = sx(sp(c).wrapping_add(size));
-    c.pc = ra;
 }
 
 // ---------------------------------------------------------------------------
@@ -321,128 +256,6 @@ pub(crate) mod path_ctl {}
 #[allow(dead_code)]
 pub(crate) const MAPS: u32 = 0x0051_7610;
 
-/// `PATH_TrackGetBeatPos(track, out)` (0x3d32b8): the beat position of a track.
-pub(crate) fn track_get_beat_pos() -> Callee {
-    Callee {
-        addr: 0x003d_32b8,
-        f: ssx3_ee::s14::f_003d32b8,
-    }
-}
-
-/// `PATH_GetTrackStream(id)` (0x3d3030): the stream of a track id (`< 0`: none).
-pub(crate) fn get_track_stream() -> Callee {
-    Callee {
-        addr: 0x003d_3030,
-        f: ssx3_ee::s14::f_003d3030,
-    }
-}
-
-/// `PATH_status(id, out)` (0x3d11b8): writes a status word to `out`.
-pub(crate) fn path_status() -> Callee {
-    Callee {
-        addr: 0x003d_11b8,
-        f: ssx3_ee::s14::f_003d11b8,
-    }
-}
-
-/// `PATH_TrackGetBeat(track, out)` (0x3d4900): the track's beat position. A
-/// negative position stores 0 to `*out` (when `out` is not null) and returns -1.
-pub fn path_track_get_beat(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x40);
-        frame.save(c, S0, 0x30);
-        c.g[S0][0] = c.g[A1][0];
-        frame.save_ra(c, 0x20);
-        c.g[A1][0] = c.g[SP][0];
-        track_get_beat_pos().call(c, 0x003d_4918)?;
-        if (c.g[V0][0] as i64) < 0 {
-            c.cycles += 4;
-            Addr(sp(c).wrapping_add(0x4)).sw(c, 0);
-            c.g[V0][0] = u64::MAX;
-            let minus_one = c.g[V0][0];
-            Addr(sp(c).wrapping_add(0x10)).sw(c, minus_one);
-        }
-        c.cycles += 2;
-        let store = c.g[S0][0] != 0;
-        c.g[V0][0] = Addr(sp(c).wrapping_add(0x4)).lw(c);
-        if store {
-            c.cycles += 1;
-            let value = c.g[V0][0];
-            Addr(c.g[S0][0] as u32).sw(c, value);
-        }
-        c.cycles += 5;
-        c.g[V0][0] = Addr(sp(c).wrapping_add(0x10)).lw(c);
-        frame.restore(c, S0, 0x30);
-        frame.restore_ra(c, 0x20);
-        frame.close(c);
-        Ok(())
-    })
-}
-
-/// `PATH_FindPlayingTrackId(track, bit)` (0x3d53b8): looks for a playing track
-/// among the stream ids `(0x10000000 << k) | (0x1000000 << track) + bit` for
-/// k = 1, 0. Returns the first id whose status word is non-negative, else 0.
-pub fn path_find_playing_track_id(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 14;
-        let frame = Frame::open(c, 0x90);
-        c.g[V0][0] = 0x0100_0000;
-        frame.save(c, S1, 0x70);
-        frame.save(c, S2, 0x60);
-        c.g[S1][0] = 1;
-        frame.save(c, S3, 0x50);
-        c.g[S2][0] = sx((c.g[S1][0] as u32) << ((c.g[A1][0] as u32) & 31));
-        frame.save(c, S4, 0x40);
-        c.g[S3][0] = sx((c.g[V0][0] as u32) << ((c.g[A0][0] as u32) & 31));
-        frame.save(c, S0, 0x80);
-        c.g[S4][0] = 0x1000_0000;
-        frame.save_ra(c, 0x30);
-        c.g[V0][0] = sx((c.g[S4][0] as u32) << ((c.g[S1][0] as u32) & 31));
-        loop {
-            c.cycles += 6;
-            c.g[V0][0] |= c.g[S3][0];
-            c.g[S0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-            c.g[A0][0] = c.g[S0][0];
-            get_track_stream().call(c, 0x003d_5400)?;
-            let negative = (c.g[V0][0] as i64) < 0;
-            c.g[A0][0] = c.g[S0][0];
-            if !negative {
-                c.cycles += 5;
-                c.g[A1][0] = c.g[SP][0];
-                path_status().call(c, 0x003d_5410)?;
-                c.g[V1][0] = Addr(sp(c)).lw(c);
-                c.g[V0][0] = c.g[S0][0];
-                if (c.g[V1][0] as i64) >= 0 {
-                    break;
-                }
-            }
-            c.cycles += 3;
-            c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_sub(1));
-            let more = (c.g[S1][0] as i64) >= 0;
-            c.g[V0][0] = sx((c.g[S4][0] as u32) << ((c.g[S1][0] as u32) & 31));
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x003d_53f0);
-                }
-                continue;
-            }
-            c.cycles += 1;
-            c.g[V0][0] = 0;
-            break;
-        }
-        c.cycles += 8;
-        frame.restore(c, S1, 0x70);
-        frame.restore(c, S2, 0x60);
-        frame.restore(c, S3, 0x50);
-        frame.restore(c, S4, 0x40);
-        frame.restore(c, S0, 0x80);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// `&maps[0].id`; map stride 0x928; `loaded` at +4 of it.
 #[allow(dead_code)]
 pub(crate) const PATH_STOP_MAP0_ID: u32 = 0x0051_7640;
@@ -604,8 +417,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fill;
-
     use crate::difftest::DATA;
 
     use ssx3_ee as ee;
@@ -618,8 +429,6 @@ pub(crate) mod tests {
     // ------------------------------------------------------- world triggers
 
     // ----------------------------------------------------------- bank monitor
-
-    pub(crate) const SEEDS_4: u32 = 200;
 
     // --------------------------------------------------------- SPCH callback
 
@@ -659,59 +468,27 @@ pub(crate) mod tests {
     // Fixture objects live in DATA+0x200000 and up: clear of the fake log
     // (DATA+0x100000) and of the pointers the fakes return (DATA..DATA+0x40000).
 
+    macro_rules! oc760_fakes {
+        ($(($fake:ident, $prev:ident, $slot:expr, $gen:expr, $addr:expr)),* $(,)?) => {
+            $(
+                static $prev: AtomicUsize = AtomicUsize::new(0);
+                fn $fake(c: &mut Cpu) {
+                    if c.bus.read32(OC760_CTRL) != OC760_MAGIC {
+                        return fakes::fall_back(c, &$prev, $gen);
+                    }
+                    oc760_fake_call(c, $addr);
+                }
+            )*
+        };
+    }
+
+    oc760_fakes!();
+
     // -- BankMonitor_KillTimersByCallback -----------------------------------
 
     // -- PATH_SetPaused ------------------------------------------------------
 
     use std::ptr::addr_of_mut;
-
-    /// Gate word of this module's callee fakes (their own, unique to oc1043):
-    /// a fake answers only when its machine holds `OC1043_MAGIC` here.
-    pub(crate) const OC1043_CTRL: u32 = DATA + 0x27_1040;
-
-    pub(crate) const OC1043_MAGIC: u32 = 0x1043_7e57;
-
-    /// Mailbox words the setups fill and the fakes read.
-    pub(crate) const OC1043_BOX: u32 = DATA + 0x27_1100;
-
-    pub(crate) fn oc1043_box_w(c: &mut Cpu, k: u32, v: u32) {
-        c.bus.write32(OC1043_BOX + 4 * k, v);
-    }
-
-    pub(crate) fn oc1043_box_r(c: &mut Cpu, k: u32) -> u32 {
-        c.bus.read32(OC1043_BOX + 4 * k)
-    }
-
-    /// A gated callee fake: with the gate off it runs whatever the slot held
-    /// before; with the gate on it logs the call like `fakes::fake` (every
-    /// register the caller set up), then `$post` sets results from the
-    /// arguments it saw (`[a0, a1, a2, a3, t0, t1]`).
-    macro_rules! oc1043_fake {
-        ($name:ident, $prev:ident, $gen:path, $post:expr) => {
-            static $prev: AtomicUsize = AtomicUsize::new(0);
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC1043_CTRL) != OC1043_MAGIC {
-                    return fakes::fall_back(c, &$prev, $gen);
-                }
-                let target = c.pc;
-                let ret = c.g[RA][0] as u32;
-                let args = [
-                    c.g[A0][0] as u32,
-                    c.g[A1][0] as u32,
-                    c.g[A2][0] as u32,
-                    c.g[A3][0] as u32,
-                    c.g[T0][0] as u32,
-                    c.g[T1][0] as u32,
-                ];
-                fakes::fake(c, target, ret);
-                if c.pc == ret {
-                    let post: fn(&mut Cpu, [u32; 6]) = $post;
-                    post(c, args);
-                }
-            }
-        };
-    }
-    pub(crate) use oc1043_fake;
 
     // ----------------------------------------------------------------------
     // PATH_PlatGetTrackStatus.
@@ -883,35 +660,6 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::fakes::machine_rt;
-
-    #[test]
-    fn path_track_get_beat_matches() {
-        check(
-            ssx3_ee::s14::f_003d4900__generated,
-            path_track_get_beat,
-            300,
-            &|c, seed| {
-                let mut r = machine_rt(c, seed, 0x4900, 2);
-                fill(c, &mut r, DATA + 0x7000, 16);
-                c.g[A0][0] = sx(DATA + 0x7000);
-                c.g[A1][0] = if seed % 3 == 0 { 0 } else { sx(DATA + 0x2000) };
-            },
-        );
-    }
-
-    #[test]
-    fn path_find_playing_track_id_matches() {
-        check(
-            ssx3_ee::s14::f_003d53b8__generated,
-            path_find_playing_track_id,
-            300,
-            &|c, seed| {
-                machine_rt(c, seed, 0x53b8, 4);
-                c.g[A0][0] = (seed % 32) as u64;
-                c.g[A1][0] = ((seed / 3) % 32) as u64;
-            },
-        );
-    }
 
     // `PATH_SelectMap`: zero a quarter of the time.
 

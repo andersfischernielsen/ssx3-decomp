@@ -7,14 +7,9 @@
 //! functions in the other tagsunk lists) so the call logs match the generated bodies'. Whole
 //! 64-bit lanes the old bodies forward are preserved in [`call_lanes`].
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed across calls; the old body stays installed):
-//!
-//! - `ChatEvent_Clone` (0x002680a8): its `0x60`-byte frame holds two `0x10`-byte `C_BX_String`
-//!   temporaries at `sp+0` and `sp+0x10`, constructed by legacy `0x00317fe8`, then copied into the
-//!   new event by further `0x00317fe8` calls and destroyed by legacy `0x00318260`.
-//!
-//! Implemented and boundary-tested for the record but not in `TYPED`.
+//! `ChatEvent_Clone` (0x002680a8) holds its two temporary `cBXString`s as Rust text values
+//! (`ssx3_game_bx::bxstring::bx_string_ctor_copy_value` / `bx_string_dtor_value`), no stack
+//! objects.
 //!
 //! Floats: `cDSockChannel_Base_v05` returns the raw `.lit4` word through `FpuF32` (the old body
 //! only does `lwc1`). Not reproduced on purpose: cycle charges, stack frames and register saves,
@@ -34,6 +29,7 @@ use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,7 +46,6 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const MEM_FILL: u32 = 0x003e_6448;
-const C_BX_STRING_COPY: u32 = 0x0031_7fe8;
 const C_BX_STRING_DTOR: u32 = 0x0031_8260;
 
 const USBKB_INIT: u32 = 0x003f_61d0;
@@ -145,18 +140,6 @@ fn call_lanes(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` on normal return.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- Shared-login memory-card callbacks and requests. -----------------------------------------
@@ -631,11 +614,35 @@ pub fn c_voip_man_set_volume(c: &mut Cpu, this: u32, level: u64, max_level: u64)
 /// `void cVoipMan_GetStatus(cVoipMan* self, void* outLevel, void* outMax)` (0x00266f90): when
 /// connected, read the two words through the RPC layer passing both whole pointer lanes.
 pub fn c_voip_man_get_status(c: &mut Cpu, this: u32, out_level: u64, out_max: u64) -> R<()> {
-    let connected = c.lw(this);
-    if connected != 0 {
-        call_lanes(c, VOIP_RPC_GET_STATUS, &[out_level, out_max])?;
+    voip_status(c, this, Some((out_level, out_max))).map(|_| ())
+}
+
+/// `cVoipMan_GetStatus` as an owned pair `(level, max)`: `None` when the manager is not
+/// connected (nothing is read, the old body wrote nothing). The RPC layer is register-level and
+/// writes through pointers, so the two words are lent on the stack (a real boundary).
+pub fn c_voip_man_get_status_value(c: &mut Cpu, this: u32) -> R<Option<(u32, u32)>> {
+    voip_status(c, this, None)
+}
+
+/// The shared body of both forms: with `Some(pointers)` the RPC gets the caller's whole lanes;
+/// with `None` it gets a lent pair that is read back.
+fn voip_status(c: &mut Cpu, this: u32, out: Option<(u64, u64)>) -> R<Option<(u32, u32)>> {
+    if c.lw(this) == 0 {
+        return Ok(None);
     }
-    Ok(())
+    if let Some((level, max)) = out {
+        call_lanes(c, VOIP_RPC_GET_STATUS, &[level, max])?;
+        return Ok(None);
+    }
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(16) & !0xf;
+    c.g[SP][0] = sx(base);
+    c.sw(base, 0);
+    c.sw(base + 4, 0);
+    call_lanes(c, VOIP_RPC_GET_STATUS, &[sx(base), sx(base + 4)])?;
+    let pair = (c.lw(base) as u32, c.lw(base + 4) as u32);
+    c.g[SP][0] = stack;
+    Ok(Some(pair))
 }
 
 // --- DSock channel queries. --------------------------------------------------------------------
@@ -738,30 +745,26 @@ pub fn chat_event_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     Ok(())
 }
 
-/// Held out of `TYPED` under Rule 4 (legacy callee out-records: the two stack `C_BX_String`
-/// temporaries built by `0x00317fe8`, copied into the clone and destroyed by `0x00318260`; see
-/// the module header). Implemented and boundary-tested for the record.
-#[allow(dead_code)]
+/// `NetEvent* ChatEvent_Clone(const ChatEvent* self)` (0x002680a8): a new 0x10-byte event with
+/// code `0xde`, the chat vtable and copies of the two strings at `+8` and `+0xc`. The strings are
+/// copied through two temporaries (Rust text values) that are released afterwards. Answers the
+/// whole allocator `v0`.
 pub fn chat_event_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    with_stack(c, 0x60, |c, base| {
-        let alloc = call_lanes(c, EA_MEM_ALLOC_NAMED, &[0x10, 0x0048_0498, 0x2000_0000, 0])?;
-        let ptr = alloc as u32;
-        let temp0 = base;
-        let temp1 = base.wrapping_add(0x10);
-        call_lanes(c, C_BX_STRING_COPY, &[sx(temp0), sx(this.wrapping_add(8))])?;
-        call_lanes(
-            c,
-            C_BX_STRING_COPY,
-            &[sx(temp1), sx(this.wrapping_add(0xc))],
-        )?;
-        wr32(c, ptr.wrapping_add(4), 0x0048_1230);
-        wr32(c, ptr, 0xde);
-        call_lanes(c, C_BX_STRING_COPY, &[sx(ptr.wrapping_add(8)), sx(temp0)])?;
-        call_lanes(c, C_BX_STRING_COPY, &[sx(ptr.wrapping_add(0xc)), sx(temp1)])?;
-        call_lanes(c, C_BX_STRING_DTOR, &[sx(temp0), 2])?;
-        call_lanes(c, C_BX_STRING_DTOR, &[sx(temp1), 2])?;
-        Ok(alloc)
-    })
+    let alloc = call_lanes(c, EA_MEM_ALLOC_NAMED, &[0x10, 0x0048_0498, 0x2000_0000, 0])?;
+    let ptr = alloc as u32;
+    let first = rd32(c, this.wrapping_add(8));
+    let temp0 = bx::bx_string_ctor_copy_value(c, first)?;
+    let second = rd32(c, this.wrapping_add(0xc));
+    let temp1 = bx::bx_string_ctor_copy_value(c, second)?;
+    wr32(c, ptr.wrapping_add(4), 0x0048_1230);
+    wr32(c, ptr, 0xde);
+    let copy0 = bx::bx_string_ctor_copy_value(c, temp0)?;
+    wr32(c, ptr.wrapping_add(8), copy0);
+    let copy1 = bx::bx_string_ctor_copy_value(c, temp1)?;
+    wr32(c, ptr.wrapping_add(0xc), copy1);
+    bx::bx_string_dtor_value(c, temp0)?;
+    bx::bx_string_dtor_value(c, temp1)?;
+    Ok(alloc)
 }
 
 /// `void NetEventE2_dtor(self, flags)` (0x00268158): destroy the string at `+8`, republish
@@ -988,8 +991,6 @@ fn a_chat_event_dtor(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `ChatEvent_Clone` (Rule 4); boundary test only.
-#[allow(dead_code)]
 fn a_chat_event_clone(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = chat_event_clone(c, arg(c, 0));
@@ -1003,9 +1004,6 @@ fn a_net_event_e2_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// Held out under Rule 4 (see the module header, the old body stays installed):
-/// `ChatEvent_Clone` (0x002680a8).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0026_6240,
@@ -1083,6 +1081,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_7fb8, a_net_error_event_dtor, "NetErrorEvent_dtor"),
     (0x0026_7fe8, a_net_error_event_clone, "NetErrorEvent_Clone"),
     (0x0026_8048, a_chat_event_dtor, "ChatEvent_dtor"),
+    (0x0026_80a8, a_chat_event_clone, "ChatEvent_Clone"),
     (0x0026_8158, a_net_event_e2_dtor, "NetEventE2_dtor"),
 ];
 
@@ -1117,6 +1116,8 @@ mod tests {
     const CFG_KEY_IDX: u32 = 0x98;
     const CFG_SETLVL_FLAG: u32 = 0x9c;
     const CFG_SETLVL_VALUE: u32 = 0xa0;
+    /// Nonzero: the string copy/destroy callees run their real bodies.
+    const CFG_REAL_STR: u32 = 0xb0;
 
     // Fixture regions inside DATA+0x10000..0x40000.
     const KB_DATA_BASE: u32 = DATA + 0x12000;
@@ -1207,8 +1208,18 @@ mod tests {
         fake_new_named s10 OVERRIDE_00317E30 f_00317e30__generated |c| answer_cfg64(c, CFG_ANS_NEW);
         fake_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| answer(c, 0);
         fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
-        fake_str_copy s10 OVERRIDE_00317FE8 f_00317fe8__generated |c| answer(c, 0);
-        fake_str_dtor s10 OVERRIDE_00318260 f_00318260__generated |c| answer(c, 0);
+        fake_str_copy s10 OVERRIDE_00317FE8 f_00317fe8__generated |c| {
+            if c.bus.read32(CFG + CFG_REAL_STR) != 0 {
+                return fall_back(c, prev_cell(fake_str_copy), ssx3_ee::s10::f_00317fe8__generated);
+            }
+            answer(c, 0)
+        };
+        fake_str_dtor s10 OVERRIDE_00318260 f_00318260__generated |c| {
+            if c.bus.read32(CFG + CFG_REAL_STR) != 0 {
+                return fall_back(c, prev_cell(fake_str_dtor), ssx3_ee::s10::f_00318260__generated);
+            }
+            answer(c, 0)
+        };
         fake_memset s14 OVERRIDE_003E6448 f_003e6448__generated |c| answer(c, 0);
         fake_kb_init s14 OVERRIDE_003F61D0 f_003f61d0__generated |c| {
             c.bus.write64(JOURNAL, c.g[T0][0]);
@@ -2404,30 +2415,58 @@ mod tests {
         );
     }
 
-    // --- ChatEvent_Clone (held under Rule 4). ---------------------------------------------------
-    // Branches: none; allocator (0x10, 0x480498, 0x20000000, 0), two stack string temporaries
-    // built/copied/destroyed across the 0x317fe8/0x318260 calls, source words at +8/+0xc copied
-    // into the clone, event code 0xde/vtable 0x00481230 stored, whole allocator v0 returned.
+    // --- ChatEvent_Clone. -----------------------------------------------------------------------
+    // Branches: none; allocator (0x10, 0x480498, 0x20000000, 0), the two strings at +8/+0xc copied
+    // through temporaries and into the clone (real copy and destroy bodies run on the old side, the
+    // entries of both are dropped from its call list as the typed side runs them as bx cores),
+    // event code 0xde/vtable 0x00481230 stored, whole allocator v0 returned. Reference counts of
+    // the source texts are 0..3, so every copy shares its buffer; not reached: the negative
+    // (shared empty string) count, whose `AssignCStr` detour is covered by the bx tests.
 
     wrapped!(old_chat_clone, ssx3_ee::s07::f_002680a8__generated);
     wrapped!(new_chat_clone, a_chat_event_clone);
 
+    fn chat_clone_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0031_7fe8 | 0x0031_8260 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
     #[test]
     fn chat_event_clone_boundary() {
-        run_calls(
+        fakes::boundary_mapped(
             old_chat_clone,
             new_chat_clone,
-            0x0026_80a8,
             16,
-            &|c, r, seed| {
-                fill(c, r, CHAT_CLONE_SRC, 0x40 / 4);
+            &|c, seed| {
+                let entry = 0x0026_80a8;
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+                c.pc = entry;
+                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+                c.bus.write64(RESULT, 0);
+                c.bus.write64(JOURNAL, 0);
+                fill(c, &mut r, CHAT_CLONE_SRC, 0x40 / 4);
+                // Two texts with headers (refcount, length, capacity) in front of them.
+                for (i, slot) in [8u32, 0xc].into_iter().enumerate() {
+                    let text = CHAT_CLONE_SRC + 0x100 + 0x40 * i as u32 + 0xc;
+                    put32(c, text - 0xc, (seed + i as u32) % 4);
+                    put32(c, text - 8, 3);
+                    put32(c, text - 4, 3);
+                    c.bus.write32(text, 0x0063_6261);
+                    put32(c, CHAT_CLONE_SRC + slot, text);
+                }
+                put32(c, CFG + CFG_REAL_STR, 1);
                 let ans = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, ALLOC_BUF);
                 cfg64(c, CFG_ANS_ALLOC, ans);
                 c.g[A0][0] = join_hi(if seed % 4 == 0 { r.next_u32() } else { 0 }, CHAT_CLONE_SRC);
                 c.g[A1][0] = sx(r.next_u32());
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
+                arm(c);
             },
+            chat_clone_map,
+            &[],
         );
     }
 

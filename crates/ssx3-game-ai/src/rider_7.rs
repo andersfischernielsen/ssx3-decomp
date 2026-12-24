@@ -83,7 +83,7 @@ const R_MODEL: u32 = 0x780;
 /// bones (`+0x2c`, 32 bytes a bone: position, then rotation at `+0x10`) and scale (`+0x140`).
 const M_BONE_OFFSETS: u32 = 0x24;
 const M_BONE_ROTATIONS: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const M_BONES: u32 = 0x2c;
 const M_SCALE: u32 = 0x140;
 /// The bone indices: the spine (`+0x8a0`) and the pelvis (`+0x8a4`).
@@ -95,7 +95,7 @@ const R_LEG_B: u32 = 0x910;
 const LEG_OFFSET: u32 = 0x10;
 const LEG_ROTATION: u32 = 0x20;
 /// A bone's rotation quaternion (`+0x10`).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const BONE_ROT: u32 = 0x10;
 /// The sub-state in which the board spins (5) and the one without leg and spin work (13).
 const SUB_STATE_SPIN: u32 = 5;

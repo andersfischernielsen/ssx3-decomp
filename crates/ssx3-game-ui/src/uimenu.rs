@@ -20,17 +20,11 @@
 //! Floats: the render translations use [`FpuF32`] addition in the old FPU operation order
 //! (`x + self.x`, `y + self.y`).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back/lent again across calls; the old register-level body stays in `ssx3-game`):
-//!
-//! - `cUIProgress_SetValue` (0x0039c428): its 0x30-byte frame holds a 12-byte size vector at
-//!   `frame+0` initialised from the static vector `D_004FF0D8` (0x004ff0d8), passed as `a1` to
-//!   the background widget's virtual getter (vtable slot 0xa0, delta `+0xa0`/method `+0xa4`).
-//!   The getter writes the vector; the body reads it back, converts/scales one axis with PS2
-//!   `cvt.s.w`/`div.s`/`mul.s`, and passes the same buffer as `a1` to the knob widget's virtual
-//!   setter (vtable slot 0xa8, delta `+0xa8`/method `+0xac`). Frontier: the callee-written
-//!   12-byte size vector at `frame+0` read back after the getter and lent across calls to the
-//!   setter.
+//! `cUIProgress_SetValue` (0x0039c428) keeps its 12-byte size vector in a lent `with_stack`
+//! buffer: the background widget's virtual size getter (slot 0xa0) writes it, typed code scales
+//! one axis and lends the same buffer to the knob's virtual size setter (slot 0xa8). That is a
+//! real boundary (a virtual slot), so the buffer is an ABI view; the initial vector is the
+//! static `D_004FF0D8`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, event back-edge timing (checks stay at the
@@ -99,6 +93,7 @@ const PROGRESS_ANIM: u32 = 0x0c;
 const PROGRESS_ANIM_MODE: u32 = 0x10;
 const PROGRESS_BACKGROUND: u32 = 0x74;
 const PROGRESS_KNOB: u32 = 0x78;
+const PROGRESS_VALUE: u32 = 0x7c;
 const PROGRESS_NUM_VALUES: u32 = 0x80;
 const PROGRESS_MAX: u32 = 0x84;
 
@@ -116,6 +111,11 @@ const SLOT_REFRESH_TEXT: u32 = 0x80;
 const SLOT_RENDER: u32 = 0x88;
 const SLOT_UPDATE: u32 = 0x98;
 const SLOT_NOTIFY: u32 = 0xa0;
+const SLOT_GET_SIZE: u32 = 0xa0;
+const SLOT_SET_SIZE: u32 = 0xa8;
+
+/// `D_004FF0D8`: the initial size vector (three floats) `cUIProgress_SetValue` starts from.
+const PROGRESS_INITIAL_SIZE: u32 = 0x004f_f0d8;
 
 /// Event back-edge heads.
 const MENU_RENDER_LOOP_HEAD: u32 = 0x0039_b6f8;
@@ -507,6 +507,65 @@ pub fn cui_progress_load(c: &mut Cpu, this: u64, data: u64) -> R<()> {
     Ok(())
 }
 
+// --- cUIProgress_SetValue (0x0039c428). --------------------------------------------------------
+
+/// Run `f` with `bytes` of scratch below the stack pointer, restoring `sp` on success.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+/// `void cUIProgress_SetValue(cUIProgress* self, int pos)` (0x39c428): store the value, start
+/// from the static size vector, let the background (`+0x74`) overwrite it through slot 0xa0,
+/// scale x (attribute bit 0 clear) or y (set) by `value / numValues` and hand the vector to the
+/// knob (`+0x78`) through slot 0xa8. No knob or no `numValues`: nothing is handed over.
+pub fn cui_progress_set_value(c: &mut Cpu, this: u64, value: u64) -> R<()> {
+    let me = this as u32;
+    wr32(c, me.wrapping_add(PROGRESS_VALUE), value as u32);
+    let background = c.lw(me.wrapping_add(PROGRESS_BACKGROUND));
+    let initial = [
+        rd32(c, PROGRESS_INITIAL_SIZE),
+        rd32(c, PROGRESS_INITIAL_SIZE.wrapping_add(4)),
+        rd32(c, PROGRESS_INITIAL_SIZE.wrapping_add(8)),
+    ];
+    // Real boundary: `buf` is the 12-byte size vector lent to the background's virtual size
+    // getter (it writes it), read back here and lent to the knob's virtual size setter.
+    with_stack(c, 0x10, |c, buf| {
+        for (i, word) in initial.into_iter().enumerate() {
+            wr32(c, buf.wrapping_add(4 * i as u32), word);
+        }
+        if background != 0 {
+            vcall_args(c, background, VTABLE_PTR, SLOT_GET_SIZE, &[sx(buf)])?;
+        }
+        let knob = c.lw(me.wrapping_add(PROGRESS_KNOB));
+        if knob == 0 {
+            return Ok(());
+        }
+        let count = rd32(c, me.wrapping_add(PROGRESS_NUM_VALUES));
+        if count == 0 {
+            return Ok(());
+        }
+        let fraction = FpuF32::from_i32(rd32(c, me.wrapping_add(PROGRESS_VALUE)) as i32)
+            .div(FpuF32::from_i32(count as i32));
+        let axis = if rd32(c, me.wrapping_add(OBJECT_FLAGS)) & 1 == 0 {
+            0
+        } else {
+            4
+        };
+        let scaled = rd_f32(c, buf.wrapping_add(axis)) * fraction;
+        wr32(c, buf.wrapping_add(axis), scaled.0);
+        let knob = c.lw(me.wrapping_add(PROGRESS_KNOB));
+        vcall_args(c, knob, VTABLE_PTR, SLOT_SET_SIZE, &[sx(buf)])?;
+        Ok(())
+    })
+}
+
 // --- cUIProgress_Render (0x0039c300). ----------------------------------------------------------
 
 /// `void cUIProgress_Render(cUIProgress* self, float x, float y)` (0x39c300): when both the
@@ -703,6 +762,12 @@ fn a_cui_progress_load(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_cui_progress_set_value(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cui_progress_set_value(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
 fn a_cui_progress_render(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = cui_progress_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
@@ -721,9 +786,13 @@ fn a_ui_menu_set_selection(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). `cUIProgress_SetValue` is held out
-/// (see the module documentation).
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0039_c428,
+        a_cui_progress_set_value,
+        "cUIProgress_SetValue",
+    ),
     (0x0039_b6a0, a_ui_menu_render, "UIMenu_Render"),
     (
         0x0039_b7b0,
@@ -997,6 +1066,45 @@ mod tests {
         answer(c, 0);
     }
 
+    // The background's virtual size getter writes the fixture vector to `a1`; the knob's virtual
+    // size setter copies the 12-byte vector it was lent to the fixture (and counts the call).
+    const SV_GET: u32 = F + 0x28500;
+    const SV_OUT: u32 = F + 0x28520;
+
+    fn fake_get_size_vec(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_get_size_vec),
+                ssx3_ee::s13::f_0039ff50__generated,
+            );
+        }
+        let out = c.g[A1][0] as u32;
+        for i in 0..3u32 {
+            let w = c.bus.read32(SV_GET + 4 * i);
+            c.bus.write32(out + 4 * i, w);
+        }
+        answer(c, 0);
+    }
+
+    fn fake_set_size_vec(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_set_size_vec),
+                ssx3_ee::s13::f_0039c778__generated,
+            );
+        }
+        let src = c.g[A1][0] as u32;
+        for i in 0..3u32 {
+            let w = c.bus.read32(src + 4 * i);
+            c.bus.write32(SV_OUT + 4 * i, w);
+        }
+        let n = c.bus.read32(SV_OUT + 0xc);
+        c.bus.write32(SV_OUT + 0xc, n + 1);
+        answer(c, 0);
+    }
+
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -1059,6 +1167,16 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039AD38),
                 fake_set_current_item,
                 prev_cell(fake_set_current_item),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FF50),
+                fake_get_size_vec,
+                prev_cell(fake_get_size_vec),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C778),
+                fake_set_size_vec,
+                prev_cell(fake_set_size_vec),
             );
         });
     }
@@ -1954,6 +2072,95 @@ mod tests {
                 zero_inputs(c);
                 c.g[A0][0] = high | LO_SELF as u64;
                 c.g[A1][0] = data;
+            },
+        );
+    }
+
+    // --- cUIProgress_SetValue. ----------------------------------------------------------------
+    // Branches reached: background null (the static vector `D_004FF0D8` stays) or present (its
+    // size getter writes the vector); knob null; numValues zero; attribute bit 0 clear (x
+    // scaled) and set (y scaled); negative and large values; whole 64-bit self and value; signed
+    // deltas. The knob's size setter copies the vector it was lent into the fixture.
+
+    const SV_SELF: u32 = F + 0x28000;
+    const SV_BG: u32 = F + 0x28100;
+    const SV_KNOB: u32 = F + 0x28200;
+    const SV_VT_BG: u32 = F + 0x28300;
+    const SV_VT_KNOB: u32 = F + 0x28400;
+
+    fn old_cui_progress_set_value(c: &mut Cpu) {
+        ssx3_ee::s13::f_0039c428__generated(c);
+    }
+
+    fn new_cui_progress_set_value(c: &mut Cpu) {
+        a_cui_progress_set_value(c);
+    }
+
+    #[test]
+    fn cui_progress_set_value_boundary() {
+        fakes::boundary(
+            old_cui_progress_set_value,
+            new_cui_progress_set_value,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0039_c428, 0x39_c428);
+                fill(c, &mut r, SV_SELF, 0x100 / 4);
+                fill(c, &mut r, SV_BG, 0x20 / 4);
+                fill(c, &mut r, SV_KNOB, 0x20 / 4);
+                for i in 0..4u32 {
+                    put32(c, SV_OUT + 4 * i, 0);
+                }
+                for i in 0..3u32 {
+                    put32(c, PROGRESS_INITIAL_SIZE + 4 * i, r.f32(50.0));
+                    put32(c, SV_GET + 4 * i, r.f32(50.0));
+                }
+                slot(
+                    c,
+                    SV_VT_BG,
+                    SLOT_GET_SIZE,
+                    delta_for(seed, &mut r),
+                    0x0039_ff50,
+                );
+                slot(
+                    c,
+                    SV_VT_KNOB,
+                    SLOT_SET_SIZE,
+                    delta_for(seed + 1, &mut r),
+                    0x0039_c778,
+                );
+                put32(c, SV_BG + VTABLE_PTR, SV_VT_BG);
+                put32(c, SV_KNOB + VTABLE_PTR, SV_VT_KNOB);
+                put32(
+                    c,
+                    SV_SELF + PROGRESS_BACKGROUND,
+                    if seed % 5 == 0 { 0 } else { SV_BG },
+                );
+                put32(
+                    c,
+                    SV_SELF + PROGRESS_KNOB,
+                    if seed % 7 == 1 { 0 } else { SV_KNOB },
+                );
+                put32(
+                    c,
+                    SV_SELF + PROGRESS_NUM_VALUES,
+                    if seed % 6 == 2 {
+                        0
+                    } else {
+                        1 + r.next_u32() % 20
+                    },
+                );
+                let attr = (r.next_u32() & !1) | (seed / 2 % 2);
+                put32(c, SV_SELF + OBJECT_FLAGS, attr);
+                let value = match seed % 4 {
+                    0 => (r.next_u32() % 200) as i32,
+                    1 => -((r.next_u32() % 200) as i32),
+                    2 => r.next_u32() as i32,
+                    _ => 0,
+                };
+                let high = if seed % 3 == 0 { high64(&mut r) } else { 0 };
+                zero_inputs(c);
+                c.g[A0][0] = high | SV_SELF as u64;
+                c.g[A1][0] = high64(&mut r) | value as u32 as u64;
             },
         );
     }

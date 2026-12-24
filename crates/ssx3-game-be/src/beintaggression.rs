@@ -19,12 +19,9 @@
 //! kept (reading the typed-owned word back), so a fixture that mutates the source would still be
 //! observed identically.
 //!
-//! Held out of `TYPED` under Rule 4 (`ssx3-game` keeps the old body):
-//! - `BEAggressionInt_LoadState` (0x001561b0): its virtual stream `Read` slot (`vt+0x14`) is
-//!   handed `a1 = frame+0` at the uninitialised stack word `sp-0xb0` and writes the 4-byte rider
-//!   count there; the loop bound is then read back from `frame+0` (`c.lw(sp)`). The out-word is
-//!   private guest-stack scratch written by a legacy callee, not a typed value. Frontier: the
-//!   4-byte stream-read out-word at the old frame base `frame+0`.
+//! `BEAggressionInt_LoadState` (0x001561b0) mirrors `SaveState`: the rider count is read through
+//! the stream's virtual `Read` slot into a 4-byte word lent to that one call and read back into a
+//! Rust local (the stream's out-pointer contract needs real guest memory).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the SaveState count buffer), stale argument registers for callees that ignore them, register
@@ -282,6 +279,67 @@ pub fn be_aggression_int_save_state(c: &mut Cpu, stream: u32) -> R<u32> {
     })
 }
 
+// --- BEAggressionInt_LoadState (0x1561b0). ---------------------------------------------------
+
+/// Call the stream's virtual `Read` slot (`vt+0x14`, `this = stream + lh(vt+0x10)`) for `bytes`
+/// bytes into `dest`.
+fn stream_read(c: &mut Cpu, stream: u32, dest: u32, bytes: u64) -> R<()> {
+    let vt = rd32(c, stream);
+    let delta = c.lh(vt.wrapping_add(0x10)) as u32;
+    let read = c.lw(vt.wrapping_add(0x14)) as u32;
+    let this = stream.wrapping_add(delta);
+    call_full(c, read, [sx(this), sx(dest), bytes, 0, 0, 0, 0, 0])?;
+    Ok(())
+}
+
+/// `void BEAggressionInt::LoadState(cStream* s)` (0x1561b0): the mirror of `SaveState`. Reads the
+/// rider count (4 bytes) and, for each rider and ten slots, the three-byte aggression entry through
+/// the stream's `Read` slot. The returned value is the old epilogue's `v0` (`0x4a0000` when the
+/// count is not positive, else 0).
+///
+/// The count is read into a 4-byte word lent to that one virtual `Read` call (the stream's
+/// out-pointer contract needs real guest memory) and read back right after into a Rust local; it is
+/// not used as storage afterwards. The loop bound is the old frame word re-read after every rider,
+/// which the typed code keeps in that word too, so a stream that overwrites it is observed alike.
+pub fn be_aggression_int_load_state(c: &mut Cpu, stream: u32) -> R<u32> {
+    with_frame(c, 0xb0, |c, frame_sp| {
+        stream_read(c, stream, frame_sp, 4)?;
+        let count = c.lw(frame_sp);
+        if (count as i64) <= 0 {
+            return Ok(0x004a_0000);
+        }
+        let mut i: u32 = 0;
+        loop {
+            let profile = call_full(c, BE_GET_RIDER_PROFILE, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
+            let mut j: u32 = 0;
+            loop {
+                let character = call_full(c, BE_GET_RIDER_CHARACTER, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
+                let entry = AGGRESSION_RECORDS
+                    .wrapping_add(record_offset(profile, character, 0))
+                    .wrapping_add(AGGRESSION_STATE)
+                    .wrapping_add(j.wrapping_mul(3));
+                stream_read(c, stream, entry, 3)?;
+                if j >= 9 {
+                    break;
+                }
+                j = j.wrapping_add(1);
+                if event_due(c) {
+                    deliver_event_here(c, 0x0015_6238);
+                }
+            }
+            i = i.wrapping_add(1);
+            let count = c.lw(frame_sp);
+            if (i as i64) < (count as i64) {
+                if event_due(c) {
+                    deliver_event_here(c, 0x0015_6220);
+                }
+                continue;
+            }
+            return Ok(0);
+        }
+    })
+}
+
 // --- BEAggressionInt_DecayAll (0x155e58). ----------------------------------------------------
 
 /// The aggression state machine of `BEAggressionInt_DecayAll`: state 0 caps at level 2
@@ -444,6 +502,16 @@ fn a_be_aggression_int_save_state(c: &mut Cpu) {
     }
 }
 
+fn a_be_aggression_int_load_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let stream = arg(c, 1);
+    if let Ok(v) = be_aggression_int_load_state(c, stream) {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_be_aggression_int_decay_all(c: &mut Cpu) {
     let ra = c.g[RA][0];
     if let Ok(v) = be_aggression_int_decay_all(c) {
@@ -493,6 +561,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0015_60a0,
         a_be_aggression_int_save_state,
         "BEAggressionInt_SaveState",
+    ),
+    (
+        0x0015_61b0,
+        a_be_aggression_int_load_state,
+        "BEAggressionInt_LoadState",
     ),
     (
         0x0015_5e58,
@@ -943,6 +1016,50 @@ mod tests {
                 _ => (r.next_u32() % 5) as i32 - 1,
             };
             put32(c, RIDER_COUNT, n as u32);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = (STREAM as u64)
+                | if seed % 4 == 0 {
+                    0xdead_beef_0000_0000
+                } else {
+                    0
+                };
+        });
+    }
+
+    // --- BEAggressionInt_LoadState. -----------------------------------------------------------
+    // Branches: stream with random delta; rider count (stack residue at the lent word, the fake
+    // `Read` writes nothing) negative/zero (early return) and positive (the loop bound is the
+    // residue, so counts of 1.. are reached by seeding the stack word), profile/character lookups
+    // per rider and slot, event back-edges are not due at 60 Hz fixtures.
+
+    pair!(
+        old_load_state,
+        new_load_state,
+        ssx3_ee::s01::f_001561b0__generated,
+        a_be_aggression_int_load_state
+    );
+
+    #[test]
+    fn be_aggression_int_load_state_boundary() {
+        fakes::boundary(old_load_state, new_load_state, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_61b0, true);
+            seed_tables(c, seed);
+            put32(c, STREAM, STREAM_VT);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+            put16(c, STREAM_VT + 0x10, delta);
+            put32(c, STREAM_VT + 0x14, fakes::FAKE);
+            let n = match seed % 7 {
+                0 => -1i32,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                _ => (r.next_u32() % 5) as i32 - 1,
+            };
+            // The uninitialised out-word at sp-0xb0 is what the (fake) stream leaves there.
+            let sp = c.g[SP][0] as u32;
+            put32(c, sp.wrapping_sub(0xb0), n as u32);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = (STREAM as u64)
                 | if seed % 4 == 0 {

@@ -14,16 +14,22 @@
 //!
 //! Left legacy (reason in `target/gate/native/n17/festates_5/report.txt`): see the report.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` is the installed set; the test-only `CANDIDATES` lists the same adapters for the boundary
+//! tests. n47 added the trading cards icon (`getIconID`), `OVScreenSaveRecords_v26` and the reward
+//! list's `GetEntryText` / `ShowPage`: the texts the old bodies built in stack buffers are owned
+//! values (`reward_list_entry_value`, the movie crate's card error text core).
+//! n47 g2 added `OVScreenRewardList_TransitionIn` and `OVScreenMultiFreestylePre_Init`: their wide,
+//! ASCII and `sprintf` text buffers are owned values, each lent to the one setter that reads it.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::ui_boundaries::str_hash_bytes;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg as PrintfArg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, ustr_sprintf_checked, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,6 +89,20 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// Runs `f` with `bytes` of scratch below the stack pointer, for a callee that is handed a
+/// pointer to values the typed body built (read by that one call only), and restores the stack
+/// pointer afterwards.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(buffer);
+    let result = f(c, buffer);
+    if result.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    result
 }
 
 /// The `{ i16 delta; i16; u32 fn }` slot at byte offset `slot` of the table at
@@ -2018,6 +2038,416 @@ value_adapter!(
     row = 1
 );
 
+// ---------------------------------------------------------------------------------------------
+// The bolt database walks of `cFEStateCharEquip` (n47): the item pointers `Bolts_CollectByGroup`
+// (0x14d7e8) wrote into a stack array are an owned `Vec`, the package entry names of
+// `SHPS_GetEntryName` (0x3b3d00) are read with `shps_entry_name_word`, and the profile save area
+// of `SetEquipRow` is a Rust copy lent to the one call that reads it back.
+
+const CE_CATEGORY_HAS_FLAGGED_ITEM: u32 = 0x0019_afd0;
+const CE_CATEGORY_ALL_FLAGGED: u32 = 0x0019_b098;
+const BOLT_DB_RESTORE: u32 = 0x0014_acb0;
+const QSORT: u32 = 0x0041_8ef8;
+/// The item order's compare callback (a guest function the sort calls).
+const CE_COMPARE_ITEMS: u32 = 0x0019_8da0;
+const STRING_PREVIEW_ICON_NAME: u32 = la(0x004a_0000, 0x1950);
+/// The texture manager's create-from-data slot and its update slot (`gp - 0x854` object).
+const TEXTURE_FROM_DATA_SLOT: u32 = 0x170;
+const TEXTURE_UPDATE_SLOT: u32 = 0x180;
+
+/// The bolt database layout `Bolts_CollectByGroup` walks: the entries pointer (`+4`), per group
+/// the entry count (`+0x2c`) and first index (`+0xa4`) at `4 * group`, and the `0x38`-byte
+/// entries (category halfword `+8`, id and child `+4`, flags `+0x34`).
+mod bolt_db {
+    pub const ENTRIES: u32 = 0x04;
+    pub const GROUP_COUNT: u32 = 0x2c;
+    pub const GROUP_FIRST: u32 = 0xa4;
+    pub const STRIDE: u32 = 0x38;
+    pub const CATEGORY: u32 = 0x08;
+    pub const CHILD: u32 = 0x04;
+    pub const FLAGS: u32 = 0x34;
+}
+
+/// `Bolts_CollectByGroup(db, group, key, out, depth, all)` (0x14d7e8) as an owned result: appends
+/// to `out` the address of every entry of the group whose category equals the whole 64-bit
+/// `key`; when the whole 64-bit `depth` is nonzero and the entry is not `0x20`-flagged (or `all`
+/// is nonzero) the entry's child id is collected the same way with `depth - 1` right after it.
+pub(crate) fn bolts_collect_items(
+    c: &mut Cpu,
+    db: u64,
+    group: u64,
+    key: u64,
+    depth: u64,
+    all: u64,
+    out: &mut Vec<u32>,
+) {
+    let db_low = db as u32;
+    let table = db_low.wrapping_add((group as u32).wrapping_shl(2));
+    let first = c.lw(table.wrapping_add(bolt_db::GROUP_FIRST)) as i32;
+    let count = c.lw(table.wrapping_add(bolt_db::GROUP_COUNT)) as i32;
+    let end = first.wrapping_add(count);
+    let entries = c.lw(db_low.wrapping_add(bolt_db::ENTRIES)) as u32;
+    if !((first as i64) < (end as i64)) {
+        return;
+    }
+    let mut remaining = end.wrapping_sub(first);
+    let mut entry = entries.wrapping_add((first as u32).wrapping_mul(bolt_db::STRIDE));
+    while remaining != 0 {
+        let category = c.lh(entry.wrapping_add(bolt_db::CATEGORY));
+        if category == key {
+            out.push(entry);
+            if depth != 0 {
+                let flags = c.lw(entry.wrapping_add(bolt_db::FLAGS)) as u32;
+                if flags & 0x20 == 0 || all != 0 {
+                    let child = c.lh(entry.wrapping_add(bolt_db::CHILD));
+                    let next = sx((depth as u32).wrapping_sub(1));
+                    bolts_collect_items(c, db, group, child, next, all, out);
+                }
+            }
+        }
+        remaining = remaining.wrapping_sub(1);
+        entry = entry.wrapping_add(bolt_db::STRIDE);
+    }
+}
+
+/// The profile entry of bolt `id` (a sign-extended halfword): `profile + 0x290 + 4 * index`, the
+/// index being the halfword at `lw(profile + 0x288) + 2 * id`. A negative index gives 0, through
+/// which the old bodies went on to read the flags halfword at address 2.
+fn profile_entry(c: &mut Cpu, profile: u64, id: u64) -> u32 {
+    let table = c.lw(at(profile, 0x288)) as u32;
+    let index = c.lh(table.wrapping_add((id as u32).wrapping_shl(1)));
+    if (index as i64) < 0 {
+        0
+    } else {
+        (profile as u32)
+            .wrapping_add(0x290)
+            .wrapping_add((index as u32).wrapping_shl(2))
+    }
+}
+
+/// The flags halfword of a profile entry (bit 1: owned and free, bit 2: equipped).
+fn profile_entry_flags(c: &mut Cpu, entry: u32) -> u64 {
+    c.lhu(entry.wrapping_add(2))
+}
+
+/// `cFEStateCharEquip_CategoryHasFlaggedItem(this, library, profile, key)` (0x19afd0): whether the
+/// category (`key`) of the character's group holds an equippable item whose profile entry is
+/// owned and which is not itself a category.
+pub fn char_equip_category_has_flagged_item(
+    c: &mut Cpu,
+    this: u64,
+    library: u64,
+    profile: u64,
+    key: u64,
+) -> u64 {
+    let group = rd(c, this, ce::CHAR_ID);
+    let mut items = Vec::new();
+    bolts_collect_items(c, library, group, key, u64::MAX, 1, &mut items);
+    for item in items {
+        if c.lw(item.wrapping_add(ci::ITEM_FLAGS)) & 4 == 0 {
+            continue;
+        }
+        let id = c.lh(item.wrapping_add(ci::ITEM_ID));
+        let entry = profile_entry(c, profile, id);
+        if profile_entry_flags(c, entry) & 2 == 0 {
+            continue;
+        }
+        if c.lw(item.wrapping_add(ci::ITEM_FLAGS)) & 0x20 != 0 {
+            continue;
+        }
+        return 1;
+    }
+    0
+}
+leaf_adapter!(
+    char_equip_category_has_flagged_item_a,
+    char_equip_category_has_flagged_item,
+    this = 0,
+    library = 1,
+    profile = 2,
+    key = 3
+);
+
+/// `cFEStateCharEquip_CategoryAllFlagged(this, library, profile, key)` (0x19b098): 0 when the
+/// category holds an equippable, not yet owned item of the current store category
+/// (`this + 0xcc`) that is not itself a category, else 1.
+pub fn char_equip_category_all_flagged(
+    c: &mut Cpu,
+    this: u64,
+    library: u64,
+    profile: u64,
+    key: u64,
+) -> u64 {
+    let group = rd(c, this, ce::CHAR_ID);
+    let mut items = Vec::new();
+    bolts_collect_items(c, library, group, key, u64::MAX, 1, &mut items);
+    for item in items {
+        if c.lw(item.wrapping_add(ci::ITEM_FLAGS)) & 4 == 0 {
+            continue;
+        }
+        let id = c.lh(item.wrapping_add(ci::ITEM_ID));
+        let entry = profile_entry(c, profile, id);
+        if profile_entry_flags(c, entry) & 2 != 0 {
+            continue;
+        }
+        let slot = c.lb(item.wrapping_add(2));
+        if slot != rd(c, this, ce::STORE_NUM) {
+            continue;
+        }
+        if c.lw(item.wrapping_add(ci::ITEM_FLAGS)) & 0x20 != 0 {
+            continue;
+        }
+        return 0;
+    }
+    1
+}
+leaf_adapter!(
+    char_equip_category_all_flagged_a,
+    char_equip_category_all_flagged,
+    this = 0,
+    library = 1,
+    profile = 2,
+    key = 3
+);
+
+/// Whether the four name bytes `word` (read as a C string with a terminator after byte 4) equal
+/// the C string at `name`.
+fn short_name_equals(c: &mut Cpu, word: u32, name: u64) -> bool {
+    for (offset, byte) in word.to_le_bytes().into_iter().chain([0]).enumerate() {
+        let other = c.lbu(at(name, offset as u32)) as u8;
+        if byte != other {
+            return false;
+        }
+        if byte == 0 {
+            return true;
+        }
+    }
+    unreachable!()
+}
+
+/// `cFEStateCharEquip_GetPreviewTexture(this, name)` (0x19a098): the texture package of the loaded
+/// bolt file is searched for the entry named `name` (four characters); a hit creates the
+/// preview texture from the entry's data (first time: the create slot `0x170` with the preview
+/// name; later: the update slot `0x180` with the stored id) and answers the stored id (`+0xa68`).
+/// -1 without a loaded file, a package or a hit.
+pub fn char_equip_get_preview_texture(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    if rd(c, this, ce::BOLT_FILE_LOADED) == 0 {
+        return Ok(u64::MAX);
+    }
+    let cache = file_cache(c);
+    let char_id = rd(c, this, ce::CHAR_ID);
+    let file = rd(c, this, ce::BOLT_FILE);
+    let package = call(c, BOLT_FILE_GET_DATA, &[cache, char_id, file])?;
+    if package == 0 {
+        return Ok(u64::MAX);
+    }
+    let count = rd(c, package, 8);
+    let mut index: i32 = 0;
+    while (sx(index as u32) as i64) < (count as i64) {
+        let word = crate::module_boundaries::shps_entry_name_word(c, package as u32, index as u64);
+        if short_name_equals(c, word, name) {
+            let offset = rd(
+                c,
+                package,
+                0x14u32.wrapping_add(8u32.wrapping_mul(index as u32)),
+            );
+            let data = add32(package, offset as u32);
+            let id = rd(c, this, ce::ICON_TEXTURE);
+            let owner = gpw(c, GP_RELEASE_OWNER);
+            if id == u64::MAX {
+                let created = vcall(
+                    c,
+                    owner,
+                    RELEASE_OWNER_TABLE,
+                    TEXTURE_FROM_DATA_SLOT,
+                    &[data, STRING_PREVIEW_ICON_NAME as u64, 0, 1, u64::MAX],
+                )?;
+                wr(c, this, ce::ICON_TEXTURE, created);
+            } else {
+                vcall(
+                    c,
+                    owner,
+                    RELEASE_OWNER_TABLE,
+                    TEXTURE_UPDATE_SLOT,
+                    &[id, data, 1],
+                )?;
+            }
+            return Ok(rd(c, this, ce::ICON_TEXTURE));
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(u64::MAX)
+}
+value_adapter!(
+    char_equip_get_preview_texture_a,
+    char_equip_get_preview_texture,
+    this = 0,
+    name = 1
+);
+
+/// `cFEStateCharEquip_BuildItemList(this, category)` (0x19b180): collects the items of the
+/// category for the character (depth unlimited, categories not descended into), keeps the ones
+/// the screen mode shows and sorts them with the compare callback. In the store mode (1) a
+/// category stays when it still holds something to buy, an item when it is equippable, not
+/// owned and of the store category (`+0xcc`, -1: all); in the other modes a category stays when
+/// it holds an owned item, an item when it is owned. The kept pointers are the state's item
+/// array (`+0x124`, a guest array its renderers read), the count `+0x958`. Answers the count.
+pub fn char_equip_build_item_list(c: &mut Cpu, this: u64, category: u64) -> R<u64> {
+    let shop = be_interface(c, 9)?;
+    let library = call(c, GET_ITEM_TABLE, &[])?;
+    let user = c.lb(at(this, ce::USER_NUM));
+    let char_id = rd(c, this, ce::CHAR_ID);
+    let profile = call(c, GET_BOLT_TEXTURES, &[shop, user, char_id])?;
+    let group = rd(c, this, ce::CHAR_ID);
+    let mut found = Vec::new();
+    bolts_collect_items(c, library, group, category, u64::MAX, 0, &mut found);
+    wr(c, this, ci::COUNT, 0);
+    let list = addi(this, ci::ITEMS as i32);
+    call(c, MEM_FILL, &[list, 0, 0x834])?;
+    let store_mode = rd(c, this, ce::EQUIP_MODE) == 1;
+    for item in found {
+        if c.lw(item.wrapping_add(0x14)) == 0 {
+            continue;
+        }
+        let flags = c.lw(item.wrapping_add(ci::ITEM_FLAGS));
+        if flags & 4 == 0 && flags & 0x20 == 0 {
+            continue;
+        }
+        let id = c.lh(item.wrapping_add(ci::ITEM_ID));
+        let entry = profile_entry(c, profile, id);
+        let keep = if store_mode {
+            if flags & 0x20 != 0 {
+                // A category is listed when something in it is still to buy (the old body read
+                // the flags again after the call: they cannot have changed).
+                call(c, CE_CATEGORY_ALL_FLAGGED, &[this, library, profile, id])? == 0
+            } else {
+                let store = rd(c, this, ce::STORE_NUM);
+                profile_entry_flags(c, entry) & 2 == 0
+                    && (store == u64::MAX || store == c.lb(item.wrapping_add(2)))
+            }
+        } else if flags & 0x20 != 0 {
+            call(
+                c,
+                CE_CATEGORY_HAS_FLAGGED_ITEM,
+                &[this, library, profile, id],
+            )? != 0
+        } else {
+            profile_entry_flags(c, entry) & 2 != 0
+        };
+        if keep {
+            let count = rd(c, this, ci::COUNT);
+            c.sw(word_slot(list, count) as u32, item as u64);
+            wr(c, this, ci::COUNT, add32(count, 1));
+        }
+    }
+    let count = rd(c, this, ci::COUNT);
+    call(c, QSORT, &[list, count, 4, CE_COMPARE_ITEMS as u64])?;
+    Ok(rd(c, this, ci::COUNT))
+}
+value_adapter!(
+    char_equip_build_item_list_a,
+    char_equip_build_item_list,
+    this = 0,
+    category = 1
+);
+
+/// `cFEStateCharEquip_SetEquipRow(this, row)` (0x19b7e0): fills visible row `row` of the equip
+/// list: the item is `items[top + row]`, the row's value cell (`+0xa78`) is first marked unknown
+/// (`0xfffe7961`). A category row gets the category icon (`+0xaa0`); for an item the equip
+/// toggle is tried on the profile (the cost in points difference becomes the row's value, the
+/// icon says whether it would free (`+0xa9c`) or lock (`+0xa98`) the item) and the profile is
+/// restored from a copy taken beforehand. The name widget (`+0x8c`) shows the item's name (by
+/// string id for a category), the icon widget (`+0xa4`) the icon or is hidden.
+pub fn char_equip_set_equip_row(c: &mut Cpu, this: u64, row: u64) -> R<()> {
+    let menu = rd(c, this, ci::SELECTION);
+    let top = if menu == 0 {
+        0
+    } else {
+        c.lbu(at(menu, ci::SEL_TOP))
+    };
+    let slot = add32(this, (row as u32) << 2);
+    let item = rd(c, word_slot(this, add32(top, row as u32)), ci::ITEMS);
+    let text = rd(c, slot, ce::BOLT_NAME_WIDGETS);
+    let icon = rd(c, slot, ce::BOLT_CHECK_WIDGETS);
+    let value_cell = add32(this, ce::ROW_POINTS.wrapping_add((row as u32) << 2));
+    c.sw(value_cell as u32, 0xfffe_7961);
+    let flags = rd(c, item, ci::ITEM_FLAGS);
+    let mut texture = 0;
+    if flags & 0x20 != 0 {
+        texture = rd(c, this, 0xaa0);
+    } else {
+        let shop = be_interface(c, 9)?;
+        let user = c.lb(at(this, ce::USER_NUM));
+        let char_id = rd(c, this, ce::CHAR_ID);
+        let profile = call(c, GET_BOLT_TEXTURES, &[shop, user, char_id])?;
+        let id = c.lh(at(item, ci::ITEM_ID));
+        let entry = profile_entry(c, profile, id);
+        // The profile's bolt table, copied before the trial and put back after it.
+        let table = add32(profile, 0x290);
+        let saved: Vec<u32> = (0..0x20d)
+            .map(|k| c.lw((table as u32).wrapping_add(4 * k)) as u32)
+            .collect();
+        let before = call(c, GET_USED_EQUIP_POINTS, &[shop, user, char_id])?;
+        let user = c.lb(at(this, ce::USER_NUM));
+        let char_id = rd(c, this, ce::CHAR_ID);
+        let id = c.lh(at(item, ci::ITEM_ID));
+        let clear = (profile_entry_flags(c, entry) & 4 == 0) as u64;
+        let done = call(c, SET_ITEM_FLAG, &[shop, user, char_id, id, clear])?;
+        if done != 0 {
+            let user = c.lb(at(this, ce::USER_NUM));
+            let char_id = rd(c, this, ce::CHAR_ID);
+            let after = call(c, GET_USED_EQUIP_POINTS, &[shop, user, char_id])?;
+            c.sw(
+                value_cell as u32,
+                sx((after as u32).wrapping_sub(before as u32)),
+            );
+            texture = if profile_entry_flags(c, entry) & 4 == 0 {
+                rd(c, this, 0xa9c)
+            } else {
+                rd(c, this, 0xa98)
+            };
+        }
+        let char_id = rd(c, this, ce::CHAR_ID);
+        let user = c.lb(at(this, ce::USER_NUM));
+        // The saved table is lent to the one call that reads it back.
+        with_stack(c, 0x840, |c, buffer| {
+            for (k, word) in saved.iter().enumerate() {
+                c.sw(buffer + 4 * k as u32, *word as u64);
+            }
+            call(c, BOLT_DB_RESTORE, &[shop, user, char_id, buffer as u64])
+        })?;
+    }
+    if text != 0 {
+        let string = rd(c, item, 0x14);
+        if rd(c, item, ci::ITEM_FLAGS) & 0x20 != 0 {
+            let hash = call(c, STR_HASH, &[string])?;
+            call(c, SET_STRING_ID, &[text, hash])?;
+        } else {
+            call(c, SET_ASCII_STRING, &[text, string])?;
+        }
+        wcall(c, text, 0x48, &[1])?;
+    }
+    if icon != 0 {
+        if texture != 0 {
+            wcall(c, icon, 0x48, &[1])?;
+            wr(c, icon, 0x7c, texture);
+            wr(c, icon, 0x78, u64::MAX);
+        } else {
+            wcall(c, icon, 0x48, &[0])?;
+        }
+    }
+    Ok(())
+}
+pub fn char_equip_set_equip_row_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    let row = abi::arg64(c, 1);
+    if char_equip_set_equip_row(c, this, row).is_ok() {
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
+
 const CE_GET_PREVIEW_TEXTURE: u32 = 0x0019_a098;
 const SET_ITEM_FLAG: u32 = 0x0014_afb0;
 const MENU_SET_COUNT: u32 = 0x0039_b760;
@@ -2913,10 +3343,1009 @@ pub fn reward_list_init(c: &mut Cpu, this: u64) -> R<u64> {
 value_adapter!(reward_list_init_a, reward_list_init, this = 0);
 
 // ---------------------------------------------------------------------------------------------
+// n47: the trading cards icon, OVScreenRewardList_GetEntryText / _ShowPage and
+// OVScreenSaveRecords_v26. The texts the old bodies built in stack buffers (`strncpy`,
+// `UStr_Sprintf`, `UStr_Copy`, `MCManager_GetCardErrorText`) are Rust values: the entry text of
+// the reward list is one owned core, the card error text comes from the movie crate's owned core,
+// and a stack buffer is only lent (filled by this code) to the one call that reads it.
+
+/// A guest-written `void`: the adapter leaves `v0` alone and returns.
+macro_rules! void_adapter {
+    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
+        pub fn $adapter(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            $(let $arg = abi::arg64(c, $index);)*
+            if $native(c $(, $arg)*).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+/// The UTF-16 units of the guest string at `at`, up to its NUL (at most 0x400 units).
+fn units_at(c: &mut Cpu, at: u64) -> Vec<u16> {
+    let at = at as u32;
+    let mut units = Vec::new();
+    while units.len() < 0x400 {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    units
+}
+
+/// The bytes of the guest C string at `at`, up to its NUL (at most 0x400 bytes).
+fn ascii_at(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while bytes.len() < 0x400 {
+        let byte = c.lbu(at.wrapping_add(bytes.len() as u32)) as u8;
+        if byte == 0 {
+            break;
+        }
+        bytes.push(byte);
+    }
+    bytes
+}
+
+/// A guest `%s` argument: the units at `pointer` (a null pointer stays null).
+fn wide_arg(c: &mut Cpu, pointer: u64) -> Option<Vec<u16>> {
+    if pointer as u32 == 0 {
+        None
+    } else {
+        Some(units_at(c, pointer))
+    }
+}
+
+/// `UStr_Sprintf` into an owned text (a fault in the format halts the machine).
+fn fmt_wide(c: &mut Cpu, format: &[u16], args: &[WArg]) -> Vec<u16> {
+    match ustr_sprintf_checked(format, args) {
+        Ok(units) => units,
+        Err(_) => {
+            let pc = c.pc;
+            c.fatal(
+                pc,
+                "reward list: a text format the owned formatter cannot take",
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// `UStr_SprintfAsciiFmt(_2)` into an owned text (a fault in the format halts the machine).
+fn fmt_ascii(c: &mut Cpu, format: &[u8], args: &[WArg]) -> Vec<u16> {
+    match ustr_sprintf_ascii_checked(format, args) {
+        Ok(units) => units,
+        Err(_) => {
+            let pc = c.pc;
+            c.fatal(
+                pc,
+                "reward list: a text format the owned formatter cannot take",
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Stores `units` and the terminating NUL at the guest address `at`.
+fn write_units(c: &mut Cpu, at: u32, units: &[u16]) {
+    for (i, &unit) in units.iter().enumerate() {
+        c.sh(at.wrapping_add(2 * i as u32), u64::from(unit));
+    }
+    c.sh(at.wrapping_add(2 * units.len() as u32), 0);
+}
+
+/// Runs `f` with `text` (and its NUL, cut to fit) in a stack buffer of `bytes` bytes: the buffer
+/// is filled here and lent to the callee that reads it.
+fn with_wide<T>(
+    c: &mut Cpu,
+    text: &[u16],
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
+    with_stack(c, bytes, |c, buffer| {
+        let room = (bytes / 2 - 1) as usize;
+        write_units(c, buffer, &text[..text.len().min(room)]);
+        f(c, buffer)
+    })
+}
+
+/// `wcall` on a widget the lookup may not have found (the old bodies dereferenced it blindly:
+/// undefined; nothing is called here).
+fn wcall_if(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
+    if widget == 0 {
+        return Ok(0);
+    }
+    wcall(c, widget, slot, args)
+}
+
+const GALLERY_FIND_TEXTURE_BY_NAME: u32 = 0x001c_fdd0;
+
+/// `cFEStateRewardGalleryTradingCards_v26(this, slot)` (0x1d1340, `getIconID`): the texture named
+/// by the first four characters of the item's icon name (the record at `this + 0xa28 + 4 * slot`,
+/// its name pointer at `+8`): `strncpy` into a five-byte text, terminated. The text is built here
+/// and lent to the one `FindTextureByName` call. Returns that call's result.
+pub fn trading_cards_get_icon_id(c: &mut Cpu, this: u64, slot: u64) -> R<u64> {
+    let entry = add32(this, (slot as u32) << 2);
+    let record = rd(c, entry, tc::SLOTS);
+    let name = rd(c, record, 8);
+    let mut text = [0u8; 5];
+    for (i, character) in text.iter_mut().take(4).enumerate() {
+        let byte = c.lbu(at(name, i as u32)) as u8;
+        if byte == 0 {
+            break;
+        }
+        *character = byte;
+    }
+    with_stack(c, 0x10, |c, buffer| {
+        for (i, &byte) in text.iter().enumerate() {
+            c.sb(buffer + i as u32, u64::from(byte));
+        }
+        call(c, GALLERY_FIND_TEXTURE_BY_NAME, &[this, sx(buffer)])
+    })
+}
+value_adapter!(
+    trading_cards_get_icon_id_a,
+    trading_cards_get_icon_id,
+    this = 0,
+    slot = 1
+);
+
+/// What one run of `OVScreenRewardList_GetEntryText` leaves: the line count (asked with index
+/// -1: it goes into the screen's `+0x9c` word) or the text of the entry.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RewardEntry {
+    Lines(u32),
+    Text(Vec<u16>),
+}
+
+const REWARD_GET_NEW_REWARDS: u32 = 0x0015_8f20;
+const REWARD_GET_FILE: u32 = 0x0015_a478;
+const REWARD_COUNT_NEW: u32 = 0x0015_a6f0;
+const REWARD_NEW_COUNT: u32 = 0x0015_a750;
+const REWARD_NEW_BITS: u32 = 0x0015_a768;
+const REWARD_TEST_BIT: u32 = 0x0015_a5f0;
+const REWARD_TYPE_TEXT: u32 = 0x0015_af40;
+const REWARD_FIND_RIDER: u32 = 0x0014_a130;
+const REWARD_RIDER_CHARACTER: u32 = 0x0014_a080;
+const REWARD_BOLTS_DB: u32 = 0x0014_bdb8;
+const REWARD_FIND_BOLT: u32 = 0x0014_d448;
+/// Keys and formats in `.rodata`: the money line, the indented `"      %s"`, the two bolt kinds,
+/// the platinum header, the per-type key table (`+4 * type`), the per-category header key table
+/// and the `"%s"` / empty formats.
+const REWARD_MONEY_KEY: u32 = 0x0047_0400;
+const REWARD_PAD_FORMAT: u32 = 0x0047_0418;
+const REWARD_KEY_BOARD_GRAPHIC: u32 = 0x0047_0428;
+const REWARD_KEY_ACCESSORY: u32 = 0x0047_0440;
+const REWARD_KEY_PLATINUM: u32 = 0x0047_0450;
+const REWARD_TYPE_KEYS: u32 = 0x0044_1ce8;
+const REWARD_HEADER_KEYS: u32 = 0x0044_1c68;
+const REWARD_HEADER_FORMAT: u32 = 0x004a_22a0;
+const REWARD_EMPTY_FORMAT: u32 = 0x004a_2560;
+/// The reward categories, the reward types per category and the bolt record size.
+const REWARD_CATEGORIES: i32 = 32;
+const REWARD_TYPES: i32 = 10;
+const REWARD_BOLT_SIZE: u32 = 0x38;
+/// The screen's line count word.
+const REWARD_LINE_COUNT: u32 = 0x9c;
+
+/// The localised string for the key at `key`: `StrHash(key)`, then the string table's lookup
+/// (`world + 0x8c`, its table at `+4`, the `{delta, fn}` slot at `0x20`). The text pointer.
+fn reward_locale_text(c: &mut Cpu, key: u32) -> R<u64> {
+    let world = gpw(c, GP_APP);
+    let locale = rd(c, world, 0x8c);
+    let hash = hash_of(c, key)?;
+    vcall(c, locale, 4, 0x20, &[hash])
+}
+
+/// The wide text `"      " + <localised key text>`, `UStr_SprintfAsciiFmt(.., "      %s", ..)`.
+fn reward_padded(c: &mut Cpu, text: &[u16]) -> Vec<u16> {
+    let pad = ascii_at(c, REWARD_PAD_FORMAT);
+    fmt_ascii(c, &pad, &[WArg::Wide(Some(text))])
+}
+
+/// `OVScreenRewardList_GetEntryText(this, out, index)` (0x1ff7b8, `checkRewardList`) as an owned
+/// result: walks the 32 reward categories of the new rewards and numbers the lines (the money
+/// line first when there is any, then per category a header line and one line per new reward
+/// of the types 0..9) and returns the text of line `index`, or with index -1 the number of
+/// lines. An index past the last line gives the empty "no entry" text. Every callee is asked in
+/// the old body's order; the per-type seen counters (the old body's zeroed stack words) are a
+/// Rust array and the text scratch buffers (`UStr_Copy`, `UStr_Sprintf` into the stack) are
+/// values.
+pub fn reward_list_entry_value(c: &mut Cpu, index: u64) -> R<RewardEntry> {
+    let index = index as u32;
+    // The line the caller wants, counted from 1 like the running line number.
+    let target = index.wrapping_add(1) as i32;
+    let interface = be_interface(c, 0xd)?;
+    let new = call(c, REWARD_GET_NEW_REWARDS, &[interface])?;
+    let file = sx(call(c, REWARD_GET_FILE, &[])? as u32);
+    let any_new = call(c, REWARD_COUNT_NEW, &[new])? != 0;
+    let money = rd(c, interface, 0x10);
+    let mut lines: i32 = 0;
+    if !any_new && money == 0 {
+        return Ok(reward_entry_end(c, index, lines));
+    }
+    // The line number counted so far (the old body's `s0`).
+    let mut line: i32 = 0;
+    if money != 0 {
+        lines = 1;
+        line = 1;
+        if target == 1 {
+            let text = reward_locale_text(c, REWARD_MONEY_KEY)?;
+            let format = units_at(c, text);
+            let cash = call(c, FORMAT_MONEY, &[money])?;
+            let cash = wide_arg(c, cash);
+            return Ok(RewardEntry::Text(fmt_wide(
+                c,
+                &format,
+                &[WArg::Wide(cash.as_deref())],
+            )));
+        }
+    }
+    // How many rewards of each type were seen so far (all categories).
+    let mut seen = [0u32; REWARD_TYPES as usize];
+    for category in 0..REWARD_CATEGORIES {
+        let header = lines.wrapping_add(1);
+        line = line.wrapping_add(1);
+        let mut kind: i32 = 0;
+        while kind < REWARD_TYPES {
+            let count = call(
+                c,
+                REWARD_NEW_COUNT,
+                &[new, sx(category as u32), kind as u64],
+            )?;
+            match kind {
+                8 => {
+                    // The cheat characters: a line for ten or more.
+                    kind += 1;
+                    if (count as i64) >= 10 {
+                        line = line.wrapping_add(1);
+                        if target == line {
+                            return reward_cheat_line(c, file, count);
+                        }
+                    }
+                }
+                9 => {
+                    // Accessories and board graphics: the first of them takes the line.
+                    if (count as i64) <= 0 {
+                        kind += 1;
+                    } else {
+                        line = line.wrapping_add(1);
+                        if target != line {
+                            kind += 1;
+                        } else {
+                            return reward_accessory_line(c, new);
+                        }
+                    }
+                }
+                _ => {
+                    // Bit-tested rewards: one line per set bit not seen yet.
+                    let mut remaining = count;
+                    if (remaining as i64) > 0 {
+                        let bits = call(c, REWARD_NEW_BITS, &[new, kind as u64])?;
+                        let slot = kind as usize;
+                        loop {
+                            let bit = sx(seen[slot]);
+                            let set = call(c, REWARD_TEST_BIT, &[new, bit, bits])? != 0;
+                            if set {
+                                line = line.wrapping_add(1);
+                                remaining = addi(remaining, -1);
+                                if target == line {
+                                    return if kind != 2 {
+                                        reward_trophy_line(c, file, kind, bit)
+                                    } else {
+                                        reward_type2_line(c, file, bit)
+                                    };
+                                }
+                            }
+                            seen[slot] = seen[slot].wrapping_add(1);
+                            if (remaining as i64) <= 0 {
+                                break;
+                            }
+                        }
+                    }
+                    kind += 1;
+                }
+            }
+        }
+        // The end of the category: no reward line drops the header again.
+        if header == line {
+            lines = header.wrapping_sub(1);
+            line = lines;
+        } else if header == target {
+            return reward_header_line(c, category);
+        } else {
+            lines = line;
+        }
+    }
+    Ok(reward_entry_end(c, index, lines))
+}
+
+/// The end of `GetEntryText`: with index -1 the line count, else the empty "no entry" text.
+fn reward_entry_end(c: &mut Cpu, index: u32, lines: i32) -> RewardEntry {
+    if index as i32 == -1 {
+        RewardEntry::Lines(lines as u32)
+    } else {
+        let format = ascii_at(c, REWARD_EMPTY_FORMAT);
+        RewardEntry::Text(fmt_ascii(c, &format, &[]))
+    }
+}
+
+/// The cheat character line: the localised "cheat character" text with the type text of
+/// `count - 10`, indented.
+fn reward_cheat_line(c: &mut Cpu, file: u64, count: u64) -> R<RewardEntry> {
+    let key = c.lw(REWARD_TYPE_KEYS + 0x20) as u32;
+    let text = reward_locale_text(c, key)?;
+    let format = units_at(c, text);
+    let name = call(c, REWARD_TYPE_TEXT, &[file, 8, addi(count, -10)])?;
+    let name = wide_arg(c, name);
+    let inner = fmt_wide(c, &format, &[WArg::Wide(name.as_deref())]);
+    Ok(RewardEntry::Text(reward_padded(c, &inner)))
+}
+
+/// The line of a bit-tested reward type other than 2: the type's localised text (indented) as
+/// the format of the reward's own type text.
+fn reward_trophy_line(c: &mut Cpu, file: u64, kind: i32, bit: u64) -> R<RewardEntry> {
+    let key = c.lw(REWARD_TYPE_KEYS + 4 * kind as u32) as u32;
+    let text = reward_locale_text(c, key)?;
+    let text = units_at(c, text);
+    let format = reward_padded(c, &text);
+    let name = call(c, REWARD_TYPE_TEXT, &[file, kind as u64, bit])?;
+    let name = wide_arg(c, name);
+    Ok(RewardEntry::Text(fmt_wide(
+        c,
+        &format,
+        &[WArg::Wide(name.as_deref())],
+    )))
+}
+
+/// The line of reward type 2: the localised text of the key `GetRewardTypeText` answers, indented.
+fn reward_type2_line(c: &mut Cpu, file: u64, bit: u64) -> R<RewardEntry> {
+    let world = gpw(c, GP_APP);
+    let locale = rd(c, world, 0x8c);
+    let key = call(c, REWARD_TYPE_TEXT, &[file, 2, bit])?;
+    let hash = call(c, STR_HASH, &[key])?;
+    let text = vcall(c, locale, 4, 0x20, &[hash])?;
+    let text = wide_arg(c, text);
+    let pad = ascii_at(c, REWARD_PAD_FORMAT);
+    Ok(RewardEntry::Text(fmt_ascii(
+        c,
+        &pad,
+        &[WArg::Wide(text.as_deref())],
+    )))
+}
+
+/// The line of an accessory or board graphic reward: the kind's localised text (indented) as the
+/// format of the bolt record's name (`+0x14`). The bolt is the one the rider's character and the
+/// new rewards' bolt id name; with none found the record is address 0 (the old body read there).
+fn reward_accessory_line(c: &mut Cpu, new: u64) -> R<RewardEntry> {
+    let rider = call(c, REWARD_FIND_RIDER, &[0])?;
+    let character = call(c, REWARD_RIDER_CHARACTER, &[rider])?;
+    let bolt_id = c.lh(at(new, 4));
+    let database = call(c, REWARD_BOLTS_DB, &[])?;
+    let found = call(c, REWARD_FIND_BOLT, &[database, character, bolt_id])?;
+    let record = if (found as i64) >= 0 {
+        let table = rd(c, database, 4);
+        add32(table, (found as u32).wrapping_mul(REWARD_BOLT_SIZE))
+    } else {
+        0
+    };
+    let flags = rd(c, record, 0x34);
+    let key = if flags & 0x800 == 0 {
+        REWARD_KEY_ACCESSORY
+    } else {
+        REWARD_KEY_BOARD_GRAPHIC
+    };
+    let text = reward_locale_text(c, key)?;
+    let text = units_at(c, text);
+    let format = reward_padded(c, &text);
+    let name = rd(c, record, 0x14);
+    let name = wide_arg(c, name);
+    Ok(RewardEntry::Text(fmt_wide(
+        c,
+        &format,
+        &[WArg::Wide(name.as_deref())],
+    )))
+}
+
+/// The header line of category `category`: its localised title, or "platinum earned" for the
+/// last three categories while the interface's platinum word (`+0x14`) is clear.
+fn reward_header_line(c: &mut Cpu, category: i32) -> R<RewardEntry> {
+    let interface = be_interface(c, 0xd)?;
+    let platinum = if interface != 0 {
+        rd(c, interface, 0x14)
+    } else {
+        u64::MAX
+    };
+    let last_three = add32(sx(category as u32), 0xffff_ffef) < 3;
+    let key = if last_three && platinum == 0 {
+        REWARD_KEY_PLATINUM
+    } else {
+        c.lw(REWARD_HEADER_KEYS.wrapping_add((category as u32) << 2)) as u32
+    };
+    let text = reward_locale_text(c, key)?;
+    let text = wide_arg(c, text);
+    let format = ascii_at(c, REWARD_HEADER_FORMAT);
+    Ok(RewardEntry::Text(fmt_ascii(
+        c,
+        &format,
+        &[WArg::Wide(text.as_deref())],
+    )))
+}
+
+/// `OVScreenRewardList_GetEntryText(this, out, index)` (0x1ff7b8, `checkRewardList`): the text of
+/// line `index` into the wide buffer `out`, or with index -1 the line count into `this + 0x9c`.
+pub fn reward_list_get_entry_text(c: &mut Cpu, this: u64, out: u64, index: u64) -> R<()> {
+    match reward_list_entry_value(c, index)? {
+        RewardEntry::Lines(lines) => wr(c, this, REWARD_LINE_COUNT, u64::from(lines)),
+        RewardEntry::Text(units) => write_units(c, out as u32, &units),
+    }
+    Ok(())
+}
+void_adapter!(
+    reward_list_get_entry_text_a,
+    reward_list_get_entry_text,
+    this = 0,
+    out = 1,
+    index = 2
+);
+
+/// The text of line `index` for a caller that shows it at once; the line count of index -1 goes
+/// into `this + 0x9c`, and the text stays empty (the old buffer was left unwritten).
+fn reward_list_text(c: &mut Cpu, this: u64, index: u64) -> R<Vec<u16>> {
+    Ok(match reward_list_entry_value(c, index)? {
+        RewardEntry::Lines(lines) => {
+            wr(c, this, REWARD_LINE_COUNT, u64::from(lines));
+            Vec::new()
+        }
+        RewardEntry::Text(units) => units,
+    })
+}
+
+const UI_TEXT_SET_WIDE: u32 = 0x003a_0e90;
+const UI_TEXT_SET_WRAPPED: u32 = 0x003a_0d00;
+/// The row names `"0"`..`"8"` (the template's second character is the NUL), the up and down arrow
+/// objects.
+const REWARD_ROW_NAME: u32 = 0x004a_2580;
+const REWARD_ARROW_UP: u32 = 0x004a_2570;
+const REWARD_ARROW_DOWN: u32 = 0x004a_2578;
+const REWARD_ROWS: u32 = 9;
+/// The row text colour words (`gp - 0x553c`, `-0x5538`, `-0x5534`; the first component is 1.0),
+/// the colour block in the text object (`+0x88`), and the widget slots.
+const REWARD_TINT: [i32; 3] = [-0x553c, -0x5538, -0x5534];
+const TEXT_TINT: u32 = 0x88;
+const WIDGET_SET_ENABLED: u32 = 0xc8;
+const WIDGET_SET_STATIC: u32 = 0x40;
+const WIDGET_SET_VISIBLE: u32 = 0x48;
+
+/// `OVScreenRewardList_ShowPage(this, which)` (0x1ffd08, `updateMenu`): the nine text rows of the
+/// reward list show the entries `which..which + 8`; with fewer than ten lines the rows are tinted
+/// and made static (enabled and static flags set); the up arrow is shown unless `which` is 0 and
+/// the down arrow unless the page reaches the last line.
+pub fn reward_list_show_page(c: &mut Cpu, this: u64, which: u64) -> R<()> {
+    let template = [
+        c.lbu(REWARD_ROW_NAME) as u8,
+        c.lbu(REWARD_ROW_NAME + 1) as u8,
+    ];
+    let mut tint = [0x3f80_0000u32; 4];
+    for (word, offset) in tint[1..].iter_mut().zip(REWARD_TINT) {
+        let address = gp_at(c, offset);
+        *word = c.lw(address) as u32;
+    }
+    for row in 0..REWARD_ROWS {
+        let name = [0x30 + row as u8, template[1]];
+        let index = sx(row.wrapping_add(which as u32));
+        let units = reward_list_text(c, this, index)?;
+        let hash = sx(str_hash_bytes(&name));
+        let screen = rd(c, this, SCREEN);
+        let object = call(c, FIND_OBJECT, &[screen, hash])?;
+        if object != 0 {
+            // The text is lent to the one setter call that reads it.
+            with_wide(c, &units, 0x190, |c, text| {
+                call(c, UI_TEXT_SET_WIDE, &[object, sx(text)]).map(|_| ())
+            })?;
+        }
+        if (rd(c, this, REWARD_LINE_COUNT) as i64) < 10 && object != 0 {
+            for (i, &word) in tint.iter().enumerate() {
+                c.sw(at(object, TEXT_TINT + 4 * i as u32), u64::from(word));
+            }
+            wcall(c, object, WIDGET_SET_ENABLED, &[1])?;
+            wcall(c, object, WIDGET_SET_STATIC, &[1])?;
+        }
+    }
+    let hash = hash_of(c, REWARD_ARROW_UP)?;
+    let screen = rd(c, this, SCREEN);
+    let arrow = call(c, FIND_OBJECT, &[screen, hash])?;
+    wcall_if(c, arrow, WIDGET_SET_VISIBLE, &[u64::from(which != 0)])?;
+    let count = rd(c, this, REWARD_LINE_COUNT);
+    let hash = hash_of(c, REWARD_ARROW_DOWN)?;
+    let screen = rd(c, this, SCREEN);
+    let arrow = call(c, FIND_OBJECT, &[screen, hash])?;
+    let more = (add32(which, 9) as i64) < (count as i64);
+    wcall_if(c, arrow, WIDGET_SET_VISIBLE, &[u64::from(more)])?;
+    Ok(())
+}
+void_adapter!(
+    reward_list_show_page_a,
+    reward_list_show_page,
+    this = 0,
+    which = 1
+);
+
+// ---------------------------------------------------------------------------------------------
+// n47 (g2): OVScreenRewardList_TransitionIn and OVScreenMultiFreestylePre_Init. The wide and ASCII
+// text buffers the old bodies filled through `UStr_Copy`, `UStr_FromAscii_2`, `UStr_Sprintf`,
+// `UStr_SprintfAsciiFmt_2`, `strcpy` and `sprintf` are Rust values (the owned formatters); a
+// finished text is lent in a stack buffer to the one setter call that reads it.
+
+/// The pre-event state's mode byte, multiplayer flag byte and event kind byte
+/// (`0x535c10..0x535c12`).
+const PRE_MODE: u32 = la(0x0053_0000, 0x5c10);
+const PRE_MP: u32 = la(0x0053_0000, 0x5c11);
+const PRE_EVENT: u32 = la(0x0053_0000, 0x5c12);
+
+const BE_TRACK_NAME: u32 = 0x0014_4bf0;
+const BE_HUMAN_RIDER: u32 = 0x0014_6e98;
+const BE_RIDER_NAME: u32 = 0x0014_6f88;
+const BE_DISPLAY_NAME: u32 = 0x0014_ee58;
+const EVENT_NAME_TEXT: u32 = 0x001f_d190;
+
+/// `UStr_FromAscii_2`: each (signed) byte of a `char*` text becomes one unit.
+fn widen_bytes(bytes: &[u8]) -> Vec<u16> {
+    bytes.iter().map(|&b| b as i8 as i16 as u16).collect()
+}
+
+/// A guest `%S` argument: the bytes at `pointer` (a null pointer stays null).
+fn ascii_arg(c: &mut Cpu, pointer: u64) -> Option<Vec<u8>> {
+    if pointer as u32 == 0 {
+        None
+    } else {
+        Some(ascii_at(c, pointer as u32))
+    }
+}
+
+/// `StrHash(name)` then `UIScreen_FindObject(*(owner + SCREEN), hash)`: the screen is read after
+/// the hash call.
+fn find_named(c: &mut Cpu, owner: u64, name: u32) -> R<u64> {
+    let hash = hash_of(c, name)?;
+    let screen = rd(c, owner, SCREEN);
+    call(c, FIND_OBJECT, &[screen, hash])
+}
+
+/// The reward screen's "transition done" word, and its strings: the formats `"%S - Jam"`,
+/// `"%S - %s"` and `"%S"`, the widgets `title_rewardlisting` and `1text`, the key
+/// `kT_OVRCMNCongratUser`.
+const RL_DONE: u32 = 0x48;
+const RLT_JAM_FORMAT: u32 = la(0x0047_0000, -0xae0);
+const RLT_NAME_FORMAT: u32 = la(0x004a_0000, 0x2400);
+const RLT_NAME_ONLY: u32 = la(0x004a_0000, 0x2590);
+const RLT_TITLE_WIDGET: u32 = la(0x0047_0000, 0x468);
+const RLT_TEXT_WIDGET: u32 = la(0x004a_0000, 0x2588);
+const RLT_CONGRATS: u32 = la(0x0047_0000, 0x480);
+/// The locale keys of the mode byte's value 0..5 (0 and 5 the same key, 4 none).
+const RLT_MODE_KEYS: [u32; 6] = [
+    la(0x0047_0000, -0x1ab8),
+    la(0x0047_0000, -0x1c68),
+    la(0x0047_0000, -0x1c58),
+    la(0x0047_0000, -0x1c40),
+    0,
+    la(0x0047_0000, -0x1ab8),
+];
+/// The old frame's wide text buffers were 0xd0 bytes (`title[0x68]`) and 0x40 (`num[0x20]`).
+const WIDE_TITLE_BYTES: u32 = 0xd0;
+
+/// `OVScreenRewardList_TransitionIn(this)` (0x1fff78, `onGainTransition`): once (the done word
+/// `+0x48` is set at the end): the title text on `title_rewardlisting`, by the event kind byte
+/// (5: `"%S - Jam"` with the track name; 6 to 11: the event-name text; else `"%S - %s"` with the
+/// track name and the mode's locale text) and the congratulation text on `1text` (the human
+/// rider's name through `"%S"`, into the locale's `kT_OVRCMNCongratUser` format). Every text is
+/// an owned value, lent to the one `UIText_SetWideString` that reads it. A text longer than the
+/// old stack buffer (an overflow there) is cut to fit the lent one. Returns 0.
+pub fn reward_list_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
+    if rd(c, this, RL_DONE) == 0 {
+        let names = be_interface(c, 2)?;
+        let players = be_interface(c, 1)?;
+        let track = be_interface(c, 0)?;
+        let kind = c.lb(PRE_EVENT) as u8 as i8 as i64;
+        let mode = c.lb(PRE_MODE) as u8 as i8 as i64;
+        let title: Vec<u16> = if kind == 5 {
+            let name = call(c, BE_TRACK_NAME, &[track])?;
+            let name = ascii_arg(c, name);
+            let format = ascii_at(c, RLT_JAM_FORMAT);
+            fmt_ascii(c, &format, &[WArg::Ascii(name.as_deref())])
+        } else if (5..12).contains(&kind) {
+            let text = call(c, EVENT_NAME_TEXT, &[kind as u64])?;
+            units_at(c, text)
+        } else {
+            let key = usize::try_from(mode)
+                .ok()
+                .and_then(|m| RLT_MODE_KEYS.get(m).copied())
+                .filter(|&key| key != 0);
+            let sub = match key {
+                Some(key) => reward_locale_text(c, key)?,
+                None => 0,
+            };
+            let name = call(c, BE_TRACK_NAME, &[track])?;
+            let name = ascii_arg(c, name);
+            let sub = wide_arg(c, sub);
+            let format = ascii_at(c, RLT_NAME_FORMAT);
+            fmt_ascii(
+                c,
+                &format,
+                &[WArg::Ascii(name.as_deref()), WArg::Wide(sub.as_deref())],
+            )
+        };
+        let widget = find_named(c, this, RLT_TITLE_WIDGET)?;
+        with_wide(c, &title, WIDE_TITLE_BYTES, |c, text| {
+            call(c, UI_TEXT_SET_WIDE, &[widget, sx(text)]).map(|_| ())
+        })?;
+        let rider = call(c, BE_HUMAN_RIDER, &[players, 0])?;
+        let text_widget = find_named(c, this, RLT_TEXT_WIDGET)?;
+        let rider_name = call(c, BE_DISPLAY_NAME, &[names, rider])?;
+        let rider_name = ascii_arg(c, rider_name);
+        let format = ascii_at(c, RLT_NAME_ONLY);
+        let number = fmt_ascii(c, &format, &[WArg::Ascii(rider_name.as_deref())]);
+        let congrats = reward_locale_text(c, RLT_CONGRATS)?;
+        let format = units_at(c, congrats);
+        let line = fmt_wide(c, &format, &[WArg::Wide(Some(number.as_slice()))]);
+        with_wide(c, &line, WIDE_TITLE_BYTES, |c, text| {
+            call(c, UI_TEXT_SET_WIDE, &[text_widget, sx(text)]).map(|_| ())
+        })?;
+    }
+    wr(c, this, RL_DONE, 1);
+    Ok(0)
+}
+value_adapter!(
+    reward_list_transition_in_a,
+    reward_list_transition_in,
+    this = 0
+);
+
+/// The pre-event screen's string keys and widget names (`MFI_*`).
+const MFI_SCREEN_NAME: u32 = la(0x0047_0000, -0x1f8);
+const MFI_DARK_SCREEN: u32 = la(0x0047_0000, -0x1c88);
+const MFI_WIDGET_A: u32 = la(0x004a_0000, 0x21b0);
+const MFI_TEXT_ID_A: u32 = la(0x0047_0000, -0x3f8);
+const MFI_WIDGET_B: u32 = la(0x004a_0000, 0x21b8);
+const MFI_LOCALE_MODE1: u32 = la(0x0047_0000, -0x1c68);
+const MFI_LOCALE_MODE2: u32 = la(0x0047_0000, -0x1c58);
+const MFI_LOCALE_MODE3: u32 = la(0x0047_0000, -0x1c40);
+const MFI_LOCALE_MODE5: u32 = la(0x0047_0000, -0x1ab8);
+/// The title formats `"%s - %s"` and (mode 6) `"%s - Jam"`.
+const MFI_FORMAT_DEFAULT: u32 = la(0x004a_0000, 0x2140);
+const MFI_FORMAT_6: u32 = la(0x0047_0000, -0x1aa8);
+const MFI_WIDGET_C: u32 = la(0x004a_0000, 0x2520);
+const MFI_WIDGET_D: u32 = la(0x004a_0000, 0x2528);
+const MFI_SHOW_2530: u32 = la(0x004a_0000, 0x2530);
+const MFI_SHOW_2538: u32 = la(0x004a_0000, 0x2538);
+const MFI_KEY_MODE1: u32 = la(0x0047_0000, -0x2c8);
+const MFI_KEY_MODE23: u32 = la(0x0047_0000, -0x2a8);
+const MFI_LOCALE_PLAYER2: u32 = la(0x0047_0000, -0x1e8);
+const MFI_WIDGET_E: u32 = la(0x004a_0000, 0x2540);
+const MFI_HIDE_46E888: u32 = la(0x0047_0000, -0x1778);
+const MFI_HIDE_46FE28: u32 = la(0x0047_0000, -0x1d8);
+const MFI_KEY_CAPTION_4: u32 = la(0x0047_0000, -0x1c8);
+const MFI_KEY_CAPTION_OTHER: u32 = la(0x0047_0000, -0x1b0);
+const MFI_WIDGET_F: u32 = la(0x0047_0000, -0x190);
+const MFI_KEY_EVENT_0_4: u32 = la(0x0047_0000, -0x180);
+const MFI_KEY_EVENT_OTHER: u32 = la(0x0047_0000, -0x168);
+const MFI_RESULT_WIDGET: u32 = la(0x0047_0000, -0x218);
+/// The result text's `"%d"` format.
+const MFI_FORMAT_NUMBER: u32 = la(0x004a_0000, 0x2138);
+const MFI_VALUE: u32 = 0x0015_5130;
+const MFI_FORMAT_TEXT: u32 = 0x0020_a1a8;
+const OV_SHOW_OBJECT: u32 = 0x0039_e948;
+const OV_HIDE_OBJECT: u32 = 0x0039_e8b8;
+/// The old frame's `line[0x68]` (0xd0 bytes), `label[0x130]` (0x260 bytes) and `num[0x20]`
+/// (0x20 bytes) text buffers.
+const MFI_LINE_BYTES: u32 = 0xd0;
+const MFI_LABEL_BYTES: u32 = 0x260;
+const MFI_NUMBER_BYTES: u32 = 0x20;
+
+/// `OVScreenMultiFreestylePre_Init(this)` (0x1fc878, `onCreateScreen`): creates and starts the
+/// pre-event screen and its dark overlay, initialises the overlay, fetches the back-end
+/// interfaces (players, track, names, interface 8), sets the two title/header widgets, builds
+/// the track title (by the mode byte `0x535c10`: modes 1/2/3/5 a locale key, mode 6 its own
+/// format), sets the rider name (by the multiplayer flag `0x535c11`: 2 uses the player name),
+/// shows/hides the mode widgets, builds the second player's line, the caption and the result
+/// text (event kind `0x535c12`: 0/4 or the `"%d"` path). The title, the second player's line and
+/// the number are owned values lent to the one setter that reads each. Returns the last
+/// setter's `v0`.
+pub fn mf_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
+    let engine = rd(c, this, ENGINE);
+    let hash = hash_of(c, MFI_SCREEN_NAME)?;
+    let screen = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
+    wr(c, this, SCREEN, screen);
+    if screen != 0 {
+        call(c, START_SCREEN, &[screen, 0, 0])?;
+    }
+    let engine = rd(c, this, ENGINE);
+    let hash = hash_of(c, MFI_DARK_SCREEN)?;
+    let overlay = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
+    if overlay != 0 {
+        call(c, START_SCREEN, &[overlay, 0, 0])?;
+    }
+    call(c, OV_STATE_INIT, &[this])?;
+    let players = be_interface(c, 1)?;
+    let track = be_interface(c, 0)?;
+    let names = be_interface(c, 2)?;
+    let misc = be_interface(c, 8)?;
+    let event = c.lb(PRE_EVENT) as u8 as i8 as i64;
+    let mode = c.lb(PRE_MODE) as u8 as i8 as i64;
+    let widget_a = find_named(c, this, MFI_WIDGET_A)?;
+    let hash = hash_of(c, MFI_TEXT_ID_A)?;
+    call(c, SET_STRING_ID, &[widget_a, hash])?;
+    let widget_b = find_named(c, this, MFI_WIDGET_B)?;
+    // The track title: the track name widened (`UStr_FromAscii_2`) and the mode's locale text
+    // through `"%s - %s"` (`"%s - Jam"` for mode 6: the second argument is not read).
+    let track_name = call(c, BE_TRACK_NAME, &[track])?;
+    let track_text = widen_bytes(&ascii_at(c, track_name as u32));
+    let key = match mode {
+        1 => Some(MFI_LOCALE_MODE1),
+        2 => Some(MFI_LOCALE_MODE2),
+        3 => Some(MFI_LOCALE_MODE3),
+        5 => Some(MFI_LOCALE_MODE5),
+        _ => None,
+    };
+    let sub = match key {
+        Some(key) => reward_locale_text(c, key)?,
+        None => 0,
+    };
+    let sub = wide_arg(c, sub);
+    let format = ascii_at(
+        c,
+        if mode == 6 {
+            MFI_FORMAT_6
+        } else {
+            MFI_FORMAT_DEFAULT
+        },
+    );
+    let args = [
+        WArg::Wide(Some(track_text.as_slice())),
+        WArg::Wide(sub.as_deref()),
+    ];
+    let title = fmt_ascii(c, &format, if mode == 6 { &args[..1] } else { &args[..] });
+    with_wide(c, &title, MFI_LINE_BYTES, |c, text| {
+        call(c, UI_TEXT_SET_WIDE, &[widget_b, sx(text)]).map(|_| ())
+    })?;
+    let widget_c = find_named(c, this, MFI_WIDGET_C)?;
+    let mp = c.lb(PRE_MP) as u8 as i8 as i64;
+    let name = if mp == 2 {
+        call(c, BE_RIDER_NAME, &[players, 0])?
+    } else {
+        let rider = call(c, BE_HUMAN_RIDER, &[players, 0])?;
+        call(c, BE_DISPLAY_NAME, &[names, rider])?
+    };
+    call(c, SET_ASCII_STRING, &[widget_c, name])?;
+    let widget_d = find_named(c, this, MFI_WIDGET_D)?;
+    if (1..=3).contains(&mode) {
+        call(c, OV_SHOW_OBJECT, &[this, MFI_SHOW_2530 as u64])?;
+        call(c, OV_SHOW_OBJECT, &[this, MFI_SHOW_2538 as u64])?;
+        let widget = find_named(c, this, MFI_SHOW_2530)?;
+        let key = if mode == 1 {
+            MFI_KEY_MODE1
+        } else {
+            MFI_KEY_MODE23
+        };
+        let hash = hash_of(c, key)?;
+        call(c, SET_STRING_ID, &[widget, hash])?;
+    } else {
+        call(c, OV_HIDE_OBJECT, &[this, MFI_SHOW_2530 as u64])?;
+        call(c, OV_HIDE_OBJECT, &[this, MFI_SHOW_2538 as u64])?;
+    }
+    let widget_e = find_named(c, this, MFI_WIDGET_A)?;
+    let hash = hash_of(c, MFI_TEXT_ID_A)?;
+    call(c, SET_STRING_ID, &[widget_e, hash])?;
+    // The second player's line: the player's name (the `strcpy` into the old `rider[0x20]`) as
+    // the `%S` argument of the locale's "vs" format.
+    let mp = c.lb(PRE_MP) as u8 as i8 as i64;
+    let name = if mp == 2 {
+        call(c, BE_RIDER_NAME, &[players, 1])?
+    } else {
+        let rider = call(c, BE_HUMAN_RIDER, &[players, 1])?;
+        call(c, BE_DISPLAY_NAME, &[names, rider])?
+    };
+    let name = ascii_at(c, name as u32);
+    let locale = reward_locale_text(c, MFI_LOCALE_PLAYER2)?;
+    let format = units_at(c, locale);
+    let label = fmt_wide(c, &format, &[WArg::Ascii(Some(name.as_slice()))]);
+    let widget = find_named(c, this, MFI_WIDGET_E)?;
+    with_wide(c, &label, MFI_LABEL_BYTES, |c, text| {
+        call(c, UI_TEXT_SET_WIDE, &[widget, sx(text)]).map(|_| ())
+    })?;
+    if mode == 2 || mode == 3 {
+        call(c, OV_HIDE_OBJECT, &[this, MFI_HIDE_46FE28 as u64])?;
+    } else if mode == 5 || mode == 6 {
+        call(c, OV_HIDE_OBJECT, &[this, MFI_HIDE_46E888 as u64])?;
+        call(c, OV_HIDE_OBJECT, &[this, MFI_HIDE_46FE28 as u64])?;
+    }
+    let key = if event == 4 {
+        MFI_KEY_CAPTION_4
+    } else {
+        MFI_KEY_CAPTION_OTHER
+    };
+    let hash = hash_of(c, key)?;
+    call(c, SET_STRING_ID, &[widget_d, hash])?;
+    let widget = find_named(c, this, MFI_WIDGET_F)?;
+    if event == 0 || event == 4 {
+        let hash = hash_of(c, MFI_KEY_EVENT_0_4)?;
+        call(c, SET_STRING_ID, &[widget, hash])?;
+        let value = call(c, MFI_VALUE, &[misc, 0])?;
+        let result = find_named(c, this, MFI_RESULT_WIDGET)?;
+        let text = call(c, MFI_FORMAT_TEXT, &[value])?;
+        call(c, SET_ASCII_STRING, &[result, text])
+    } else {
+        let hash = hash_of(c, MFI_KEY_EVENT_OTHER)?;
+        call(c, SET_STRING_ID, &[widget, hash])?;
+        let value = call(c, MFI_VALUE, &[misc, 0])?;
+        let result = find_named(c, this, MFI_RESULT_WIDGET)?;
+        // `sprintf(num, "%d", value)`: an owned text, lent to the one setter.
+        let number = sprintf_guest_format(c, MFI_FORMAT_NUMBER, &[PrintfArg::Int(value)]);
+        with_stack(c, MFI_NUMBER_BYTES, |c, buffer| {
+            let room = (MFI_NUMBER_BYTES - 1) as usize;
+            let number = &number[..number.len().min(room)];
+            for (i, &byte) in number.iter().enumerate() {
+                c.sb(buffer + i as u32, u64::from(byte));
+            }
+            c.sb(buffer + number.len() as u32, 0);
+            call(c, SET_ASCII_STRING, &[result, sx(buffer)])
+        })
+    }
+}
+value_adapter!(mf_pre_init_a, mf_pre_init, this = 0);
+
+const MC_MANAGER_GET: u32 = 0x0022_7f80;
+const MC_ON_NO_CARDS: u32 = 0x001d_8240;
+const MC_STEP_SLOT_DIR: u32 = 0x001d_97e0;
+/// `OVScreenSaveRecords_v26` layout: the memory card manager's card (`+0x434`) and selected
+/// device (`+0x428`), the screen's state word (`+0x214`) and the slot name text (`+0x230`).
+mod sr {
+    pub const CARD: u32 = 0x434;
+    pub const DEVICE: u32 = 0x428;
+    pub const STATE: u32 = 0x214;
+    pub const SLOT_NAME: u32 = 0x230;
+    pub const STATE_READY: u64 = 3;
+    /// The screen's slots: `v42` (is the card screen active), `v43` (refresh) and `v35(state)`.
+    pub const SCREEN_ACTIVE: u32 = 0x150;
+    pub const SCREEN_REFRESH: u32 = 0x158;
+    pub const SCREEN_SET_STATE: u32 = 0x118;
+    /// The card's slots.
+    pub const CARD_PRESENT: u32 = 0x1a8;
+    pub const CARD_STATUS_TEXT: u32 = 0x200;
+    pub const CARD_SLOT_NAME: u32 = 0x70;
+    pub const CARD_V67: u32 = 0x218;
+    pub const CARD_V66: u32 = 0x210;
+    pub const CARD_V55: u32 = 0x1b8;
+    pub const CARD_V54: u32 = 0x1b0;
+    /// The text buffers: the device line is 0x320 units.
+    pub const TEXT_BYTES: u32 = 0x640;
+    /// Keys, the slot name format and the arrows in `.rodata`.
+    pub const KEY_INFO_TITLE: u32 = 0x0047_0130;
+    pub const KEY_DEVICE: u32 = 0x0047_00f0;
+    pub const KEY_EMPTY: u32 = 0x0047_0158;
+    pub const SLOT_FORMAT: u32 = 0x0047_0148;
+    pub const ARROW_LEFT: u32 = 0x0047_0168;
+    pub const ARROW_RIGHT: u32 = 0x0047_0178;
+}
+
+/// A call of a memory card slot (the card is read from the manager each time).
+fn sr_card_call(c: &mut Cpu, manager: u64, slot: u32, args: &[u64]) -> R<u64> {
+    let card = rd(c, manager, sr::CARD);
+    vcall(c, card, 0, slot, args)
+}
+
+/// The card error text (`MCManager_GetCardErrorText`) of the selected device as an owned text:
+/// the movie crate's core. A card that answers nothing left the old buffer as it was (undefined);
+/// the text is empty then.
+fn sr_card_error_text(c: &mut Cpu, manager: u64, device: u64) -> R<Vec<u16>> {
+    let text =
+        ssx3_game_movie::movieplayer::get_card_error_text_value(c, manager as u32, device as u32)?;
+    Ok(text.unwrap_or_default())
+}
+
+/// The refresh of the active card screen: the device text on both text objects, the slot name,
+/// the slot widget's enabled and static flags and the two arrows.
+fn save_records_refresh(c: &mut Cpu, this: u64, manager: u64) -> R<()> {
+    wcall(c, this, sr::SCREEN_REFRESH, &[])?;
+    let device = rd(c, manager, sr::DEVICE);
+    let text = sr_card_error_text(c, manager, device)?;
+    // The device text is lent: to the wrapped-text setter, to the card's own text slot (a virtual
+    // slot: a real boundary that may rewrite the buffer) and to the plain setter after it.
+    with_wide(c, &text, sr::TEXT_BYTES, |c, buffer| {
+        let hash = hash_of(c, sr::KEY_INFO_TITLE)?;
+        let screen = rd(c, this, SCREEN);
+        let title = call(c, FIND_OBJECT, &[screen, hash])?;
+        call(c, UI_TEXT_SET_WRAPPED, &[title, sx(buffer)])?;
+        let hash = hash_of(c, sr::KEY_DEVICE)?;
+        let screen = rd(c, this, SCREEN);
+        let info = call(c, FIND_OBJECT, &[screen, hash])?;
+        sr_card_call(c, manager, sr::CARD_STATUS_TEXT, &[sx(buffer)])?;
+        call(c, UI_TEXT_SET_WIDE, &[info, sx(buffer)])?;
+        wcall_if(c, info, WIDGET_SET_VISIBLE, &[0])?;
+        Ok(())
+    })?;
+    // The "empty" string's lookup (its answer is not used).
+    reward_locale_text(c, sr::KEY_EMPTY)?;
+    let slot_name = ascii_name_hash(c)?;
+    let screen = rd(c, this, SCREEN);
+    let slot = call(c, FIND_OBJECT, &[screen, slot_name])?;
+    let name_text = addi(this, sr::SLOT_NAME as i32);
+    sr_card_call(c, manager, sr::CARD_SLOT_NAME, &[0, name_text])?;
+    call(c, UI_TEXT_SET_WIDE, &[slot, name_text])?;
+    if sr_card_call(c, manager, sr::CARD_V67, &[0])? == 0
+        && sr_card_call(c, manager, sr::CARD_V66, &[0])? == 0
+        && sr_card_call(c, manager, sr::CARD_V55, &[])? != 0
+    {
+        wcall_if(c, slot, WIDGET_SET_ENABLED, &[0])?;
+        wcall_if(c, slot, WIDGET_SET_STATIC, &[0])?;
+    } else {
+        let device = rd(c, manager, sr::DEVICE);
+        if sr_card_call(c, manager, sr::CARD_V54, &[device])? == 0 {
+            wcall_if(c, slot, WIDGET_SET_ENABLED, &[1])?;
+            wcall_if(c, slot, WIDGET_SET_STATIC, &[1])?;
+        } else if sr_card_call(c, manager, sr::CARD_V66, &[0])? != 0 {
+            wcall_if(c, slot, WIDGET_SET_STATIC, &[1])?;
+            wcall_if(c, slot, WIDGET_SET_ENABLED, &[1])?;
+        } else {
+            wcall_if(c, slot, WIDGET_SET_STATIC, &[0])?;
+            wcall_if(c, slot, WIDGET_SET_ENABLED, &[0])?;
+        }
+    }
+    for (key, back) in [(sr::ARROW_LEFT, 1u64), (sr::ARROW_RIGHT, 0)] {
+        let device = rd(c, manager, sr::DEVICE);
+        let step = call(c, MC_STEP_SLOT_DIR, &[this, manager, device, back])?;
+        let hash = hash_of(c, key)?;
+        let screen = rd(c, this, SCREEN);
+        let arrow = call(c, FIND_OBJECT, &[screen, hash])?;
+        wcall_if(c, arrow, WIDGET_SET_VISIBLE, &[u64::from(step != u64::MAX)])?;
+    }
+    Ok(())
+}
+
+/// `StrHash(sprintf("%dmemory card", 1))`: the slot widget's name, formatted and hashed in Rust
+/// (the old body built it in a private stack buffer).
+fn ascii_name_hash(c: &mut Cpu) -> R<u64> {
+    let name = sprintf_guest_format(c, sr::SLOT_FORMAT, &[PrintfArg::Int(1)]);
+    Ok(sx(str_hash_bytes(&name)))
+}
+
+/// `OVScreenSaveRecords_v26(this)` (0x1feca0, `displayStatus`): refreshes the memory card status
+/// of the Save Records screen. While the card screen is active (slot `v42`): no card in the slot
+/// shows the "no cards" state, a card puts the screen in state 3. Then, while it is active: the
+/// device text on the two text objects, the slot name, the slot widget's flags and the arrows
+/// (see [`save_records_refresh`]). A screen not in state 3 finally disables its first slot
+/// widget (`"1memory card"`).
+pub fn save_records_v26(c: &mut Cpu, this: u64) -> R<()> {
+    let app = gpw(c, GP_APP);
+    let manager = call(c, MC_MANAGER_GET, &[app])?;
+    if wcall(c, this, sr::SCREEN_ACTIVE, &[])? != 0 {
+        let card = rd(c, manager, sr::CARD);
+        if vcall(c, card, 0, sr::CARD_PRESENT, &[])? == 0 {
+            call(c, MC_ON_NO_CARDS, &[])?;
+        } else if rd(c, this, sr::STATE) != sr::STATE_READY {
+            wcall(c, this, sr::SCREEN_SET_STATE, &[sr::STATE_READY])?;
+        }
+    }
+    if wcall(c, this, sr::SCREEN_ACTIVE, &[])? != 0 {
+        save_records_refresh(c, this, manager)?;
+    }
+    if rd(c, this, sr::STATE) != sr::STATE_READY {
+        let hash = ascii_name_hash(c)?;
+        let screen = rd(c, this, SCREEN);
+        let slot = call(c, FIND_OBJECT, &[screen, hash])?;
+        wcall_if(c, slot, WIDGET_SET_ENABLED, &[0])?;
+        wcall_if(c, slot, WIDGET_SET_STATIC, &[1])?;
+    }
+    Ok(())
+}
+void_adapter!(save_records_v26_a, save_records_v26, this = 0);
+
+// ---------------------------------------------------------------------------------------------
 // Candidates.
 
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
+/// The typed entries (the orchestrator registers them in the override table).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x0018_c0e8, options_hud_ctor_a, "cFEStateOptionsHUD_ctor"),
     (0x0018_c128, options_hud_init_a, "cFEStateOptionsHUD_Init"),
@@ -3199,6 +4628,28 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001f_f310, save_records_v39_a, "OVScreenSaveRecords_v39"),
     (0x001f_f590, reward_list_init_a, "OVScreenRewardList_Init"),
     (
+        0x001d_1340,
+        trading_cards_get_icon_id_a,
+        "cFEStateRewardGalleryTradingCards_v26",
+    ),
+    (0x001f_eca0, save_records_v26_a, "OVScreenSaveRecords_v26"),
+    (
+        0x001f_f7b8,
+        reward_list_get_entry_text_a,
+        "OVScreenRewardList_GetEntryText",
+    ),
+    (
+        0x001f_fd08,
+        reward_list_show_page_a,
+        "OVScreenRewardList_ShowPage",
+    ),
+    (
+        0x001f_ff78,
+        reward_list_transition_in_a,
+        "OVScreenRewardList_TransitionIn",
+    ),
+    (0x001f_c878, mf_pre_init_a, "OVScreenMultiFreestylePre_Init"),
+    (
         0x001f_f6d0,
         reward_list_on_activate_a,
         "OVScreenRewardList_OnActivate",
@@ -3218,6 +4669,31 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x0022_21f0, reward_list_dtor_a, "OVScreenRewardList_dtor"),
     (0x0022_2218, reward_list_ctor_a, "OVScreenRewardList_ctor"),
+    (
+        0x0019_a098,
+        char_equip_get_preview_texture_a,
+        "cFEStateCharEquip_GetPreviewTexture",
+    ),
+    (
+        0x0019_afd0,
+        char_equip_category_has_flagged_item_a,
+        "cFEStateCharEquip_CategoryHasFlaggedItem",
+    ),
+    (
+        0x0019_b098,
+        char_equip_category_all_flagged_a,
+        "cFEStateCharEquip_CategoryAllFlagged",
+    ),
+    (
+        0x0019_b180,
+        char_equip_build_item_list_a,
+        "cFEStateCharEquip_BuildItemList",
+    ),
+    (
+        0x0019_b7e0,
+        char_equip_set_equip_row_a,
+        "cFEStateCharEquip_SetEquipRow",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
@@ -3519,9 +4995,56 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
     ),
     (0x001f_f590, reward_list_init_a, "OVScreenRewardList_Init"),
     (
+        0x001d_1340,
+        trading_cards_get_icon_id_a,
+        "cFEStateRewardGalleryTradingCards_v26",
+    ),
+    (0x001f_eca0, save_records_v26_a, "OVScreenSaveRecords_v26"),
+    (
+        0x001f_f7b8,
+        reward_list_get_entry_text_a,
+        "OVScreenRewardList_GetEntryText",
+    ),
+    (
+        0x001f_fd08,
+        reward_list_show_page_a,
+        "OVScreenRewardList_ShowPage",
+    ),
+    (
+        0x001f_ff78,
+        reward_list_transition_in_a,
+        "OVScreenRewardList_TransitionIn",
+    ),
+    (0x001f_c878, mf_pre_init_a, "OVScreenMultiFreestylePre_Init"),
+    (
         0x0019_ba60,
         char_equip_set_buy_row_a,
         "cFEStateCharEquip_SetBuyRow",
+    ),
+    (
+        0x0019_a098,
+        char_equip_get_preview_texture_a,
+        "cFEStateCharEquip_GetPreviewTexture",
+    ),
+    (
+        0x0019_afd0,
+        char_equip_category_has_flagged_item_a,
+        "cFEStateCharEquip_CategoryHasFlaggedItem",
+    ),
+    (
+        0x0019_b098,
+        char_equip_category_all_flagged_a,
+        "cFEStateCharEquip_CategoryAllFlagged",
+    ),
+    (
+        0x0019_b180,
+        char_equip_build_item_list_a,
+        "cFEStateCharEquip_BuildItemList",
+    ),
+    (
+        0x0019_b7e0,
+        char_equip_set_equip_row_a,
+        "cFEStateCharEquip_SetEquipRow",
     ),
 ];
 
@@ -3552,6 +5075,43 @@ mod tests {
     const UNWIND_AT: u32 = DATA + 0x1f04;
     const SEED: u32 = DATA + 0x1f08;
     const RESULT: u32 = DATA + 0x1f10;
+    /// The bolt tests' flag (the old side folds the walk, the package names and the profile copy)
+    /// and the walk's nesting guard.
+    const FOLD: u32 = DATA + 0x1f14;
+    const FOLD_IN: u32 = DATA + 0x1f18;
+    /// The n47 text tests' gate word, the hash of the text `FindTextureByName` was asked for and
+    /// the rolling digest of the texts handed to the two text setters.
+    const FIX: u32 = DATA + 0x1f1c;
+    const SEEN: u32 = DATA + 0x1f20;
+    const SEEN_TEXT: u32 = DATA + 0x1f24;
+    /// The n47 g2 text tests' extra gate word (the name, event-name and number answers, the digest
+    /// of the ASCII texts handed to `SetString`), the ASCII names the track/rider getters answer
+    /// with and the wide event-name texts.
+    const TEXT2: u32 = DATA + 0x1f28;
+    const NAMES: u32 = DATA + 0xc000;
+    const EVENT_TEXTS: u32 = DATA + 0xc400;
+    /// The reward list output buffer, the memory card manager, its card (and the card's vtable,
+    /// which reaches slot 0x21c), the string table and the fixture texts.
+    const OUT: u32 = DATA + 0xa000;
+    const MP_OBJ: u32 = DATA + 0xa800;
+    const CARD_OBJ: u32 = DATA + 0xad00;
+    const CARD_VT: u32 = DATA + 0xae00;
+    const LOCALE_OBJ: u32 = DATA + 0xb100;
+    const LOCALE_VT: u32 = DATA + 0xb140;
+    const NEW_OBJ: u32 = DATA + 0xb180;
+    const TEXTS: u32 = DATA + 0xb200;
+    const MONEY_TEXT: u32 = DATA + 0xb600;
+    const TYPE_TEXT: u32 = DATA + 0xb680;
+    const ICON_RECORDS: u32 = DATA + 0xb800;
+    const ICON_NAMES: u32 = DATA + 0xb900;
+    /// The string table's lookup slot target (a fake address no `GVT` entry uses).
+    const LOOKUP: u32 = fakes::FAKE + 0x2000;
+    const BOLT_DB: u32 = DATA + 0x6000;
+    const BOLT_ENTRIES: u32 = DATA + 0x6400;
+    const BOLT_PROFILE: u32 = DATA + 0x7000;
+    const BOLT_TABLE: u32 = DATA + 0x7800;
+    const BOLT_PACKAGE: u32 = DATA + 0x7c00;
+    const BOLT_NAME: u32 = DATA + 0x7e00;
     const PREVIEW_OBJ: u32 = DATA + 0x2000;
     const WIDGETS: u32 = DATA + 0x3000;
     /// The generic vtable: every 8-byte entry is `{ i16 delta; i16; u32 fake target }`.
@@ -3622,6 +5182,26 @@ mod tests {
             fakes::Map::Drop(0)
         } else {
             fakes::Map::Keep
+        }
+    }
+
+    /// Runs `body` for real and unrecorded (the typed side does this work in Rust): the gate
+    /// steps every fake aside while it runs, so every callee inside is real code.
+    fn fold_real(c: &mut Cpu, body: fn(&mut Cpu)) {
+        c.bus.write32(GATE, 0);
+        fakes::fold(c, body);
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    /// The map of the n47 text tests: as [`keep`], and the entries of the old body's real
+    /// producers that run with their callees' calls recorded (`GetEntryText`,
+    /// `GetCardErrorText`) and the zeroing of its private counters are not compared (the typed
+    /// side asks the same callees itself).
+    fn keep_text(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        match call[0] as u32 {
+            0x0041_6210 if on_stack(call[1] as u32) => fakes::Map::Drop(0),
+            0x001f_f7b8 | 0x0024_1710 => fakes::Map::Drop(0),
+            _ => keep(c, call),
         }
     }
 
@@ -4759,6 +6339,11 @@ mod tests {
         0x4120_0000,
     ];
 
+    /// The hash of the locale key `kT_OVRCMNVs` (the second player's line).
+    fn vs_key_hash() -> u32 {
+        crate::ui_boundaries::str_hash_bytes(b"kT_OVRCMNVs")
+    }
+
     fn fake_miss(c: &mut Cpu, target: u32) {
         fake(c, target);
     }
@@ -4771,8 +6356,121 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
+        // The n47 text tests: the old bodies' private text work runs real code, folded (the typed
+        // side does it in Rust); the texts handed to the setters and to `FindTextureByName` are
+        // digested into RAM so the two sides' texts are compared; the old `GetEntryText` and
+        // `GetCardErrorText` run real code with their callees' calls recorded.
+        if c.bus.read32(FIX) != 0 {
+            let private = on_stack(a0 as u32);
+            let a1 = c.g[A1][0] as u32;
+            match target {
+                0x0041_6ce0 if private => return fold_real(c, ee::s15::f_00416ce0__generated),
+                0x0041_7828 if private => return fold_real(c, ee::s15::f_00417828__generated),
+                0x0041_6210 if private => {
+                    // A real `memset` of the private buffer (the old body's zeroed counters):
+                    // later calls must not see the stale words of an earlier call's frame.
+                    let fill = c.g[A1][0] as u8;
+                    for i in 0..c.g[A2][0] as u32 {
+                        c.bus.write8((a0 as u32).wrapping_add(i), fill);
+                    }
+                    c.g[V0][0] = a0;
+                    c.pc = c.g[RA][0] as u32;
+                    return;
+                }
+                // The g2 text tests: the private `UStr_FromAscii_2` and `strcpy` buffers, and the
+                // digest of the ASCII text handed to `SetString`.
+                0x002c_2540 if private && c.bus.read32(TEXT2) != 0 => {
+                    return fold_real(c, ee::s08::f_002c2540__generated)
+                }
+                0x0041_66f4 if private && c.bus.read32(TEXT2) != 0 => {
+                    return fold_real(c, ee::s15::f_004166f4__generated)
+                }
+                0x003a_0c50 if c.bus.read32(TEXT2) != 0 => {
+                    let mut digest = 0u32;
+                    for i in 0..0x400u32 {
+                        let byte = c.lbu(a1.wrapping_add(i)) as u32;
+                        if byte == 0 {
+                            break;
+                        }
+                        digest = digest.rotate_left(7) ^ byte;
+                    }
+                    let seen = c.bus.read32(SEEN_TEXT);
+                    c.bus
+                        .write32(SEEN_TEXT, seen.rotate_left(5) ^ digest ^ target ^ 0x5a5a);
+                }
+                0x002c_2508 => return fold_real(c, ee::s08::f_002c2508__generated),
+                0x002c_26d0 => return fold_real(c, ee::s08::f_002c26d0__generated),
+                0x002c_2718 => return fold_real(c, ee::s08::f_002c2718__generated),
+                0x002c_27c0 => return fold_real(c, ee::s08::f_002c27c0__generated),
+                0x001f_f7b8 => return ee::s05::f_001ff7b8__generated(c),
+                // `GetCardErrorText` asks the owned core the typed side asks (the same card
+                // calls, the first one with `a2 = 0`), and writes the text where the old body
+                // gave its buffer; the generated entry the trace recorded is dropped by the map.
+                0x0024_1710 => {
+                    let ra = c.g[RA][0] as u32;
+                    let destination = c.g[A2][0] as u32;
+                    let text =
+                        ssx3_game_movie::movieplayer::get_card_error_text_value(c, a0 as u32, a1);
+                    match text {
+                        Ok(Some(units)) => {
+                            for (index, unit) in units.iter().chain([&0u16]).enumerate() {
+                                c.sh(destination.wrapping_add(2 * index as u32), *unit as u64);
+                            }
+                        }
+                        Ok(None) => {}
+                        // An unwound callee: `pc` is already the unwinding address.
+                        Err(_) => return,
+                    }
+                    c.pc = ra;
+                    return;
+                }
+                0x001c_fdd0 => {
+                    let hash = crate::ui_boundaries::str_hash(c, a1);
+                    c.bus.write32(SEEN, hash);
+                }
+                0x003a_0e90 | 0x003a_0d00 => {
+                    let mut digest = 0u32;
+                    for i in 0..0x400u32 {
+                        let unit = c.lhu(a1.wrapping_add(2 * i)) as u32;
+                        if unit == 0 {
+                            break;
+                        }
+                        digest = digest.rotate_left(7) ^ unit;
+                    }
+                    let seen = c.bus.read32(SEEN_TEXT);
+                    c.bus
+                        .write32(SEEN_TEXT, seen.rotate_left(5) ^ digest ^ target);
+                }
+                _ => {}
+            }
+        }
+        // The bolt tests own the database walk, the package names and the profile copy: the old
+        // side runs the real producers unrecorded (the walk's recursion runs real code too).
+        if c.bus.read32(FOLD) != 0 {
+            match target {
+                0x0014_d7e8 => {
+                    if c.bus.read32(FOLD_IN) != 0 {
+                        return ee::s01::f_0014d7e8__generated(c);
+                    }
+                    c.bus.write32(FOLD_IN, 1);
+                    fakes::fold(c, ee::s01::f_0014d7e8__generated);
+                    c.bus.write32(FOLD_IN, 0);
+                    return;
+                }
+                0x003b_3d00 => return fakes::fold(c, ee::s13::f_003b3d00__generated),
+                // The name compare on `GetEntryName`'s private stack buffer: the typed side
+                // compares natively, so the real `strcmp` runs uncounted and unrecorded.
+                0x0041_65a8 if on_stack(a0 as u32) || on_stack(c.g[A1][0] as u32) => {
+                    return fakes::fold(c, ee::s15::f_004165a8__generated)
+                }
+                0x003e_6574 => return fakes::fold(c, ee::s14::f_003e6574__generated),
+                _ => {}
+            }
+        }
+        let arg1 = c.g[A1][0];
         let n = c.bus.read32(COUNT);
-        assert!(n < 128, "unbounded fixture");
+        let fix = c.bus.read32(FIX) != 0;
+        assert!(n < if fix { 20_000 } else { 128 }, "unbounded fixture");
         c.bus.write32(COUNT, n + 1);
         let seed = c.bus.read32(SEED);
         let hash = if target == STR_HASH {
@@ -4781,13 +6479,45 @@ mod tests {
             0
         };
         fakes::fake_call(c, target);
-        let mut answer = c.bus.read64(ANSWERS + 8 * n);
+        let mut answer = if n < 128 {
+            c.bus.read64(ANSWERS + 8 * n)
+        } else {
+            fakes::mix(n as u64)
+        };
         match target {
             STR_HASH => answer = hash,
+            // The n47 text tests: small deterministic answers (the walks end), the fixture
+            // objects and texts.
+            0x0014_bdb8 if fix => answer = BOLT_DB as u64,
+            0x0014_d448 if fix => answer = (((seed + n) % 5) as i64 - 1) as u64,
+            0x0015_8f20 if fix => answer = NEW_OBJ as u64,
+            0x0015_a6f0 if fix => answer = ((seed + n) % 3) as u64,
+            0x0015_a750 if fix => answer = [0, 0, 1, 2, 3, 0, 11][((seed + n) % 7) as usize],
+            0x0015_a5f0 if fix => answer = ((seed + n) % 3 != 0) as u64,
+            0x0015_af40 if fix => answer = TYPE_TEXT as u64,
+            FORMAT_MONEY if fix => answer = MONEY_TEXT as u64,
+            0x0022_7f80 if fix => answer = MP_OBJ as u64,
+            // The g2 text tests: the "vs" key answers its `%S` format, the name getters ASCII names,
+            // the event-name getter a wide text, the number getter small and large values.
+            LOOKUP if fix && c.bus.read32(TEXT2) != 0 && arg1 as u32 == vs_key_hash() => {
+                answer = (TEXTS + 0x300) as u64
+            }
+            0x0014_4bf0 | 0x0014_ee58 | 0x0014_6f88 | 0x0020_a1a8
+                if fix && c.bus.read32(TEXT2) != 0 =>
+            {
+                answer = (NAMES + 0x40 * ((seed + n) % 4)) as u64
+            }
+            0x001f_d190 if fix && c.bus.read32(TEXT2) != 0 => {
+                answer = (EVENT_TEXTS + 0x80 * ((seed + n) % 3)) as u64
+            }
+            0x0015_5130 if fix && c.bus.read32(TEXT2) != 0 => {
+                answer = [0, 5, 1234, u64::MAX, 0x1_0000_0007, 99_999][((seed + n) % 6) as usize]
+            }
+            LOOKUP if fix => answer = (TEXTS + 0x100 * ((seed + n) % 3)) as u64,
             BE_GET_INSTANCE => answer = APP_OBJ as u64,
             BE_GET_INTERFACE => answer = IFACE_OBJ as u64,
             FIND_OBJECT | 0x0039_8380 => {
-                answer = if answer & 3 == 0 {
+                answer = if answer & 3 == 0 && !fix {
                     0
                 } else {
                     widget(answer as u32) as u64
@@ -4798,6 +6528,15 @@ mod tests {
                     0
                 } else {
                     SCREEN_OBJ as u64
+                }
+            }
+            0x0014_bdb8 if c.bus.read32(FOLD) != 0 => answer = BOLT_DB as u64,
+            0x0014_ad28 if c.bus.read32(FOLD) != 0 => answer = BOLT_PROFILE as u64,
+            0x0019_e2b0 if c.bus.read32(FOLD) != 0 => {
+                answer = if answer & 3 == 0 {
+                    0
+                } else {
+                    BOLT_PACKAGE as u64
                 }
             }
             0x001a_0548 => answer = PREVIEW_OBJ as u64,
@@ -5701,6 +7440,100 @@ mod tests {
     );
 
     /// A test that does not compare `v0` (the old body leaves a path-dependent, dead value).
+    // -----------------------------------------------------------------------------------------
+    // The bolt database walks. Branch coverage: groups 0..3 of 2 or 3 entries with categories
+    // 0..3 (the key matches or not, a wide key never does), ids above their category (the
+    // recursion ends), flags 0/4/0x20/0x24/5 (equippable, category, plain), a profile table with
+    // negative and valid indices (the entry-0 read at address 2), profile flags 0/2/4/6, store
+    // numbers -1/slot/other, mode 1 and the others, names present and absent.
+
+    fn bolt_fixture(c: &mut Cpu, seed: u32) {
+        c.bus.write32(FOLD, 1);
+        c.bus.write32(FOLD_IN, 0);
+        c.bus.write32(THIS + ce::CHAR_ID, seed % 4);
+        c.bus.write32(
+            THIS + ce::STORE_NUM,
+            [u32::MAX, 0, 1, 2][(seed / 4) as usize % 4],
+        );
+        c.bus
+            .write32(THIS + ce::EQUIP_MODE, [1, 0, 2][(seed / 3) as usize % 3]);
+        c.bus.write32(BOLT_DB + bolt_db::ENTRIES, BOLT_ENTRIES);
+        for group in 0..4u32 {
+            let count = if group == 3 {
+                2
+            } else {
+                2 + (seed + group) % 2
+            };
+            c.bus
+                .write32(BOLT_DB + bolt_db::GROUP_FIRST + 4 * group, 2 * group);
+            c.bus
+                .write32(BOLT_DB + bolt_db::GROUP_COUNT + 4 * group, count);
+        }
+        for k in 0..10u32 {
+            let entry = BOLT_ENTRIES + bolt_db::STRIDE * k;
+            let category = (seed / 2 + k * 3 + k / 2) % 4;
+            c.bus.write16(entry + bolt_db::CATEGORY, category as u16);
+            c.bus.write16(
+                entry + bolt_db::CHILD,
+                (category + 1 + (seed + k) % 2) as u16,
+            );
+            c.bus
+                .write8(entry + 2, [0u8, 1, 2, 0xff][((seed + k) / 3) as usize % 4]);
+            c.bus.write32(
+                entry + 0x14,
+                [0, 0x4a0000, 0x4a0010, 0x4a0020][((seed + k) / 7) as usize % 4],
+            );
+            c.bus.write32(
+                entry + bolt_db::FLAGS,
+                [0x20, 4, 0, 0x24, 5, 0x24][((seed + 2 * k) / 5) as usize % 6],
+            );
+        }
+        c.bus.write32(BOLT_PROFILE + 0x288, BOLT_TABLE);
+        for id in 0..8u32 {
+            c.bus.write16(
+                BOLT_TABLE + 2 * id,
+                [0xffffu16, 0, 1, 2, 3][((seed + id) / 2) as usize % 5],
+            );
+        }
+        for index in 0..4u32 {
+            c.bus.write16(
+                BOLT_PROFILE + 0x290 + 4 * index + 2,
+                [0u16, 2, 4, 6][((seed + index) / 3) as usize % 4],
+            );
+        }
+        c.g[A1][0] = BOLT_DB as u64;
+        c.g[A2][0] = BOLT_PROFILE as u64;
+        c.g[A3][0] = [0u64, 1, 2, 3, 0x1_0000_0001][(seed / 5) as usize % 5];
+    }
+
+    boundary_test!(
+        char_equip_category_has_flagged_item_boundary,
+        0x0019_afd0,
+        ee::s03::f_0019afd0__generated,
+        char_equip_category_has_flagged_item_a,
+        240,
+        |c, seed, _rng| bolt_fixture(c, seed)
+    );
+    boundary_test!(
+        char_equip_category_all_flagged_boundary,
+        0x0019_b098,
+        ee::s03::f_0019b098__generated,
+        char_equip_category_all_flagged_a,
+        240,
+        |c, seed, _rng| bolt_fixture(c, seed)
+    );
+    boundary_test!(
+        char_equip_build_item_list_boundary,
+        0x0019_b180,
+        ee::s03::f_0019b180__generated,
+        char_equip_build_item_list_a,
+        240,
+        |c, seed, _rng| {
+            bolt_fixture(c, seed);
+            c.g[A1][0] = [0u64, 1, 2, 3][(seed / 5) as usize % 4];
+        }
+    );
+
     macro_rules! boundary_test_no_value {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
@@ -5720,6 +7553,101 @@ mod tests {
             }
         };
     }
+
+    fn bolt_preview_fixture(c: &mut Cpu, seed: u32) {
+        c.bus.write32(FOLD, 1);
+        c.bus.write32(FOLD_IN, 0);
+        c.bus
+            .write32(THIS + ce::BOLT_FILE_LOADED, [1, 1, 0][seed as usize % 3]);
+        c.bus.write32(
+            THIS + ce::ICON_TEXTURE,
+            [u32::MAX, 5, 0][(seed / 3) as usize % 3],
+        );
+        c.bus
+            .write32(BOLT_PACKAGE + 8, [0, 1, 2, 3][(seed / 9) as usize % 4]);
+        for index in 0..3u32 {
+            let base = BOLT_PACKAGE + 0x10 + 8 * index;
+            let name: &[u8; 4] =
+                [b"abcd", b"abc\0", b"wxyz", b"abcd"][((seed / 4 + index) % 4) as usize];
+            for (k, byte) in name.iter().enumerate() {
+                c.bus.write8(base + k as u32, *byte);
+            }
+            c.bus.write32(base + 4, 0x40 * index);
+        }
+        for (k, byte) in [b'a', b'b', b'c', if seed % 2 == 0 { b'd' } else { b'e' }, 0]
+            .iter()
+            .enumerate()
+        {
+            c.bus.write8(BOLT_NAME + k as u32, *byte);
+        }
+        c.g[A1][0] = BOLT_NAME as u64;
+    }
+    /// The old body compares the entry name with the real `strcmp` (0x4165a8) on the
+    /// `SHPS_GetEntryName` stack buffer; the typed side compares the name word natively, so the
+    /// map drops those entries (the compared result still decides the texture calls).
+    fn keep_preview(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == 0x0041_65a8 && (on_stack(call[1] as u32) || on_stack(call[2] as u32)) {
+            fakes::Map::Drop(0)
+        } else {
+            keep(c, call)
+        }
+    }
+    #[test]
+    fn char_equip_get_preview_texture_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s03::f_0019a098__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new(c: &mut Cpu) {
+            char_equip_get_preview_texture_a(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(
+            old,
+            new,
+            96,
+            &|c, seed| {
+                setup(c, seed, 0x0019_a098);
+                bolt_preview_fixture(c, seed);
+            },
+            keep_preview,
+            &[],
+        );
+    }
+
+    boundary_test_no_value!(
+        char_equip_set_equip_row_boundary,
+        0x0019_b7e0,
+        ee::s03::f_0019b7e0__generated,
+        char_equip_set_equip_row_a,
+        240,
+        |c, seed, rng| {
+            list_fixture(c, seed, rng);
+            bolt_fixture(c, seed);
+            c.g[A1][0] = [0u64, 1, 2, 5, 0x1_0000_0003][seed as usize % 5];
+            c.bus.write32(
+                THIS + ci::SELECTION,
+                [widget(seed), 0, widget(seed + 1)][(seed / 5) as usize % 3],
+            );
+            for row in 0..6u32 {
+                for base in [ce::BOLT_NAME_WIDGETS, ce::BOLT_CHECK_WIDGETS] {
+                    let value = if (seed >> row) % 4 == 0 {
+                        0
+                    } else {
+                        widget(seed + row + base)
+                    };
+                    c.bus.write32(THIS + base + 4 * row, value);
+                }
+            }
+            for field in [0xa98u32, 0xa9c, 0xaa0] {
+                c.bus.write32(
+                    THIS + field,
+                    [0, 5, u32::MAX][((seed + field) / 3) as usize % 3],
+                );
+            }
+        }
+    );
+
     boundary_test_no_value!(
         char_equip_refresh_buy_info_boundary,
         0x0019_ab78,
@@ -6116,4 +8044,307 @@ mod tests {
             // and flags come from the biased contents.
         }
     );
+
+    // -----------------------------------------------------------------------------------------
+    // n47: the trading cards icon, the reward list's entry text and page, and OVScreenSaveRecords_v26.
+    // The old bodies run real code where the typed side works in Rust (see `fake`): the private
+    // `strncpy` / `sprintf` / `UStr_*` calls are folded, the old `GetEntryText` and
+    // `GetCardErrorText` run for real with their callees' calls recorded (and are asked the same
+    // callees by the typed core), and the texts handed to the setters and to `FindTextureByName`
+    // are digested into RAM (`SEEN`, `SEEN_TEXT`), so the texts are compared too.
+
+    fn write_wide(c: &mut Cpu, at: u32, text: &str) {
+        for (i, unit) in text.encode_utf16().chain(std::iter::once(0)).enumerate() {
+            c.bus.write16(at + 2 * i as u32, unit);
+        }
+    }
+
+    /// The machine of the n47 text tests: the gate word, no unwinds, the stack window zeroed (the
+    /// old bodies read counters and scratch they never wrote), the string table behind the
+    /// application's `+0x8c`, the new rewards, the interface's money and platinum words, the bolt
+    /// records, the memory card manager and its card with a vtable that reaches slot 0x21c.
+    fn text_fixture(c: &mut Cpu, seed: u32) {
+        c.bus.write32(FIX, 1);
+        c.bus.write32(UNWIND_AT, u32::MAX);
+        for address in (difftest::SP - 0x1000..difftest::SP).step_by(4) {
+            c.bus.write32(address, 0);
+        }
+        for (k, text) in ["%s", "[%s]", "x%sy"].into_iter().enumerate() {
+            write_wide(c, TEXTS + 0x100 * k as u32, text);
+        }
+        write_wide(c, MONEY_TEXT, "$12,345");
+        // "Ab": the type text is also hashed as a key (type 2) and printed as a wide string.
+        c.bus.write16(TYPE_TEXT, 0x6241);
+        c.bus.write16(TYPE_TEXT + 2, 0);
+        c.bus.write32(APP_OBJ + 0x8c, LOCALE_OBJ);
+        c.bus.write32(LOCALE_OBJ + 4, LOCALE_VT);
+        c.bus
+            .write16(LOCALE_VT + 0x20, [0u16, 8, 4][seed as usize % 3]);
+        c.bus.write32(LOCALE_VT + 0x24, LOOKUP);
+        c.bus
+            .write16(NEW_OBJ + 4, [1u16, 7, 0xfff0, 3][(seed / 2) as usize % 4]);
+        c.bus.write32(
+            IFACE_OBJ + 0x10,
+            [0, 0x1234, 1, 0, 0x8000_0000][(seed / 3) as usize % 5],
+        );
+        c.bus
+            .write32(IFACE_OBJ + 0x14, [0, 1][(seed / 9) as usize % 2]);
+        c.bus.write32(BOLT_DB + 4, BOLT_ENTRIES);
+        for k in 0..5u32 {
+            let record = BOLT_ENTRIES + 0x38 * k;
+            c.bus.write32(record + 0x14, TYPE_TEXT);
+            c.bus.write32(record + 0x34, [0, 0x800][k as usize % 2]);
+        }
+        c.bus.write32(MP_OBJ + 0x434, CARD_OBJ);
+        c.bus.write32(MP_OBJ + 0x428, seed % 4);
+        c.bus.write32(CARD_OBJ, CARD_VT);
+        for entry in 0..0x46u32 {
+            c.bus
+                .write16(CARD_VT + 8 * entry, ((entry + seed) % 5 * 4) as u16);
+            c.bus.write16(CARD_VT + 8 * entry + 2, 0);
+            c.bus.write32(
+                CARD_VT + 8 * entry + 4,
+                fakes::FAKE + 0x10 * (entry % 0x100),
+            );
+        }
+    }
+
+    macro_rules! text_boundary_test {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
+            #[test]
+            fn $name() {
+                let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
+                fakes::boundary_mapped(
+                    $old,
+                    $new,
+                    $seeds,
+                    &|c, seed| {
+                        let mut rng = setup(c, seed, $entry);
+                        text_fixture(c, seed);
+                        tweak(c, seed, &mut rng);
+                    },
+                    keep_text,
+                    &[],
+                );
+            }
+        };
+    }
+
+    // The icon records (names of 0, 1, 2, 4 and 6 characters: the copy stops at the NUL, at four
+    // characters and at the end of the name), the slot from a word with high bits; the text
+    // `FindTextureByName` is asked for is digested into `SEEN`, its answer is the result.
+    #[test]
+    fn trading_cards_get_icon_id_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s04::f_001d1340__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new(c: &mut Cpu) {
+            trading_cards_get_icon_id_a(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fakes::boundary_mapped(
+            old,
+            new,
+            48,
+            &|c, seed| {
+                setup(c, seed, 0x001d_1340);
+                text_fixture(c, seed);
+                for (k, name) in ["", "A", "AB", "ABCD", "ABCDEF"].into_iter().enumerate() {
+                    let k = k as u32;
+                    for (i, byte) in name.bytes().enumerate() {
+                        c.bus.write8(ICON_NAMES + 0x20 * k + i as u32, byte);
+                    }
+                    c.bus
+                        .write32(ICON_RECORDS + 0x10 * k + 8, ICON_NAMES + 0x20 * k);
+                }
+                for slot in 0..8u32 {
+                    c.bus.write32(
+                        THIS + tc::SLOTS + 4 * slot,
+                        ICON_RECORDS + 0x10 * (slot % 5),
+                    );
+                }
+                c.g[A1][0] = [0, 1, 2, 3, 4, 5, 0x1_0000_0002][seed as usize % 7];
+            },
+            keep_text,
+            &[],
+        );
+    }
+
+    // `GetEntryText`: the index walks -1 (the line count, also with high bits), the first lines
+    // (the money line when the interface has cash, then headers and rewards of every type the
+    // answers produce: bit-tested types, type 2, the cheat characters from a count of 11, the
+    // accessories and board graphics with and without a bolt found), and indices past the last
+    // line (the empty text). The interface's platinum word and the category decide the platinum
+    // header. Not reached: a null string table lookup.
+    text_boundary_test!(
+        reward_list_get_entry_text_boundary,
+        0x001f_f7b8,
+        ee::s05::f_001ff7b8__generated,
+        reward_list_get_entry_text_a,
+        240,
+        |c, seed, _rng| {
+            c.g[A1][0] = OUT as u64;
+            c.g[A2][0] = [
+                u64::MAX,
+                0,
+                1,
+                2,
+                3,
+                4,
+                6,
+                9,
+                14,
+                0x1_ffff_ffff,
+                25,
+                40,
+                0x1_0000_0003,
+                120,
+            ][seed as usize % 14];
+            c.bus
+                .write32(THIS + 0x9c, [0, 3, 7][(seed / 14) as usize % 3]);
+        }
+    );
+
+    // `ShowPage`: `which` 0 and not 0 (the up arrow), counts below and above ten (the tint and
+    // the static flags), page ends on both sides of the count (the down arrow). The old body runs
+    // the real `GetEntryText` (its calls recorded, asked again by the typed core) and the nine
+    // texts handed to the setter are digested. Not reached: a negative `which`, and a missing
+    // row or arrow widget (the old body dereferenced it).
+    text_boundary_test!(
+        reward_list_show_page_boundary,
+        0x001f_fd08,
+        ee::s05::f_001ffd08__generated,
+        reward_list_show_page_a,
+        120,
+        |c, seed, _rng| {
+            c.g[A1][0] = [0, 1, 3, 20, 0x1_0000_0001, 2][seed as usize % 6];
+            c.bus
+                .write32(THIS + 0x9c, [0, 5, 9, 10, 15, 30][(seed / 6) as usize % 6]);
+        }
+    );
+
+    // `SaveRecords_v26`: the card screen active or not (twice), a card present or not, the state
+    // word 3 and not, and every card query answer (all four slot predicates, the slot widget's
+    // four flag outcomes), the arrows both ways. The old body runs the real
+    // `MCManager_GetCardErrorText` (its calls recorded, asked again by the typed core). Not
+    // reached: a card that answers nothing (the old buffer was left unwritten), a missing widget.
+    text_boundary_test!(
+        save_records_v26_boundary,
+        0x001f_eca0,
+        ee::s05::f_001feca0__generated,
+        save_records_v26_a,
+        200,
+        |c, seed, _rng| {
+            c.bus
+                .write32(THIS + sr::STATE, [0, 3, 5, 3][(seed / 2) as usize % 4]);
+        }
+    );
+
+    // n47 g2: `TransitionIn` and `MultiFreestylePre_Init`. The old bodies' private text work
+    // (`UStr_Copy`, `UStr_FromAscii_2`, `UStr_Sprintf`, `UStr_SprintfAsciiFmt_2`, `strcpy`,
+    // `sprintf`) runs real code, folded; the wide texts handed to `UIText_SetWideString` and the
+    // ASCII texts handed to `UIText_SetString` are digested into RAM (`SEEN_TEXT`), so the texts
+    // are compared too.
+
+    /// The fixture of the g2 tests: the n47 text machine plus four ASCII names (one with a high
+    /// byte, which the widening sign-extends, and one empty), three wide event-name texts, the
+    /// "vs %S" format behind the `kT_OVRCMNVs` key, and the pre-event bytes.
+    fn names_fixture(c: &mut Cpu, seed: u32, mode: u8, mp: u8, event: u8) {
+        text_fixture(c, seed);
+        c.bus.write32(TEXT2, 1);
+        let names: [&[u8]; 4] = [b"Alpha", b"Mt Tabletop", b"Big\xe9 Air", b""];
+        for (k, name) in names.into_iter().enumerate() {
+            for (i, &byte) in name.iter().chain(&[0u8]).enumerate() {
+                c.bus.write8(NAMES + 0x40 * k as u32 + i as u32, byte);
+            }
+        }
+        for (k, text) in ["Big Air Jam", "Slopestyle Finals", "X"]
+            .into_iter()
+            .enumerate()
+        {
+            write_wide(c, EVENT_TEXTS + 0x80 * k as u32, text);
+        }
+        write_wide(c, TEXTS + 0x300, "vs %S");
+        c.bus.write8(PRE_MODE, mode);
+        c.bus.write8(PRE_MP, mp);
+        c.bus.write8(PRE_EVENT, event);
+        if seed >= 160 {
+            c.bus.write32(UNWIND_AT, seed % 9);
+        }
+    }
+
+    // `TransitionIn`: the done word set (only the word stored) or clear; the event kind byte 5
+    // (the Jam format), 6..11 (the event-name text), 0..4, 12, 13, -1 and 0x80 (the generic
+    // format); the mode byte 0..5 (the keyed locale texts, 4 with none), 6, 7, -1 and 0x80
+    // (none); the names include an empty one and one with a high byte; unwinds at calls 0..8.
+    #[test]
+    fn reward_list_transition_in_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s05::f_001fff78__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new(c: &mut Cpu) {
+            reward_list_transition_in_a(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        const EVENTS: [u8; 16] = [5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 12, 13, 0xff, 0x80];
+        const MODES: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 0xff, 0x80, 0, 3];
+        fakes::boundary_mapped(
+            old,
+            new,
+            240,
+            &|c, seed| {
+                setup(c, seed, 0x001f_ff78);
+                names_fixture(
+                    c,
+                    seed,
+                    MODES[(seed / 16) as usize % 12],
+                    0,
+                    EVENTS[seed as usize % 16],
+                );
+                c.bus
+                    .write32(THIS + RL_DONE, [0, 0, 0, 1, 7][(seed / 5) as usize % 5]);
+            },
+            keep_text,
+            &[],
+        );
+    }
+
+    // `MultiFreestylePre_Init`: the two screens created or null; the mode byte 0..7, -1 and 0x80
+    // (modes 1/2/3/5 locale keys, mode 6 its own format, the rest none); the multiplayer flag
+    // 0, 2, 1, 3 and -1 (player name vs display name); the event kind 0, 4 and other (the two
+    // caption keys, the result text through the number getter or the `"%d"` text of large,
+    // negative and zero values); unwinds at calls 0..8.
+    #[test]
+    fn mf_pre_init_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s04::f_001fc878__generated(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        fn new(c: &mut Cpu) {
+            mf_pre_init_a(c);
+            c.bus.write64(RESULT, c.g[V0][0]);
+        }
+        const MODES: [u8; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 0xff, 0x80];
+        const MPS: [u8; 6] = [0, 2, 2, 1, 3, 0xff];
+        const EVENTS: [u8; 7] = [0, 4, 4, 1, 2, 5, 0xff];
+        fakes::boundary_mapped(
+            old,
+            new,
+            420,
+            &|c, seed| {
+                setup(c, seed, 0x001f_c878);
+                names_fixture(
+                    c,
+                    seed,
+                    MODES[seed as usize % 10],
+                    MPS[(seed / 10) as usize % 6],
+                    EVENTS[(seed / 60) as usize % 7],
+                );
+            },
+            keep_text,
+            &[],
+        );
+    }
 }

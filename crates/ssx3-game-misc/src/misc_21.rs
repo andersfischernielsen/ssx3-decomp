@@ -18,24 +18,16 @@
 //! keep their old trap as a fatal `break` (`c.brk`), which halts the machine in the real run and
 //! is recorded by the test hook. Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back or passed on):
-//! - `EA_DebugMessage` (0x003e6070): `VSPRINTF` (0x004186c8) formats the message into the
-//!   stack buffer at `frame+0x00..frame+0x1ff`, which is then passed to the abort-message hook.
-//!   Exact frontier: `frame+0x00..frame+0x1ff` (the va save area at `frame+0x248..frame+0x28f`
-//!   is typed-filled, not written by the callee).
-//! - `EA_FatalError` (0x003e60e8): the same `VSPRINTF` buffer at `frame+0x00..frame+0x1ff`,
-//!   consumed by both `Debug_Printf` calls. Exact frontier: `frame+0x00..frame+0x1ff`.
-//! - `Serialize_ReadVec3` (0x002d25a0): `Serialize_ReadU32` (0x002d2510) writes the 12-byte
-//!   vector into `frame+0x00..frame+0x0b` through `sp+0/+4/+8`; the body reads it back with
-//!   `ldl`/`ldr`/`lw` and copies it to `out`. Exact frontier: `frame+0x00..frame+0x0b`.
-//! - `Serialize_ReadQuat` (0x002d26f8): `Serialize_ReadU32` writes four words into
-//!   `frame+0x10..frame+0x1f` through `sp+0x10/+0x14/+0x18/+0x1c`; the body reads them back with
-//!   `lwc1`, reorders them on its own scratch and stores the quad to `out`. Exact frontier:
-//!   `frame+0x10..frame+0x1f`.
-//! - `Serialize_ReadString` (0x002d27b0): `Serialize_ReadU8` (0x002d2790) writes one byte at
-//!   `frame+0x00` each iteration; the body reads it back with `lbu` to build the global string
-//!   buffer at `0x004d49b8`. Exact frontier: `frame+0x00..frame+0x00`.
+//! `EA_DebugMessage` (0x003e6070) and `EA_FatalError` (0x003e60e8) format with the owned printf
+//! (`ssx3_game_sys::printf::sprintf_slots`: the saved `a1..t3` slots, then the caller's stack
+//! words) into a Rust `Vec`; the message goes to the guest in a lent stack buffer filled by the
+//! typed code (the abort-message hook is a registered function pointer, a real boundary; the
+//! `Debug_Printf` calls only read it). `Serialize_ReadVec3` (0x002d25a0),
+//! `Serialize_ReadQuat` (0x002d26f8) and `Serialize_ReadString` (0x002d27b0) read the stream
+//! words and bytes with an owned stream reader (`stream_next_u32` / `stream_next_u8`: what
+//! `Serialize_ReadU32` / `Serialize_ReadU8` do to `*stream`, without their out-pointer store),
+//! so no stack scratch is lent to those register-level callees; the string bytes still land in
+//! the global buffer `0x004d49b8`, which `strcpy` reads.
 
 use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
@@ -44,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::sprintf_slots;
 
 type R<T> = Result<T, Unwound>;
 
@@ -118,6 +111,30 @@ const READ_DATA_BLOCK_HEAD: u32 = 0x002d_28f8;
 
 /// `Serialize_ReadVec4` / `Serialize_ReadMatrix`: loop heads.
 const READ_VEC4_HEAD: u32 = 0x002d_2650;
+
+/// `Serialize_ReadVec3` loop head, `Serialize_ReadString` loop head, the global string buffer it
+/// fills (1000 bytes), its heap allocation name, and the `strcpy` it ends with.
+const READ_VEC3_HEAD: u32 = 0x002d_25d0;
+const READ_STRING_HEAD: u32 = 0x002d_27e8;
+const READ_STRING_BUF: u32 = 0x004d_49b8;
+const READ_STRING_MAX: u32 = 1000;
+const READ_STRING_ALLOC_NAME: u32 = 0x0048_6768;
+const READ_STRING_ALLOC_FLAGS: u32 = 0x100;
+const STRCPY: u32 = 0x0041_66f4;
+
+/// `EA_DebugMessage` / `EA_FatalError`: the abort-message hook word, the `"%s"` argument the hook
+/// gets, the `Debug_Printf` formats (`"ERROR %s"`, `"FILE %s LINE %d"`), the abort file name and
+/// line words, and the old message buffer size.
+const ABORT_HOOK: u32 = 0x0045_0dd8;
+const ABORT_HOOK_FMT: u32 = 0x0049_5ee8;
+const FATAL_ERROR_FMT: u32 = 0x0049_5ef0;
+const FATAL_FILE_FMT: u32 = 0x0049_5f00;
+const ABORT_FILE_NAME: u32 = 0x0045_100c;
+const ABORT_LINE_NUM: u32 = 0x0045_1010;
+const FATAL_CHANNEL: u32 = 2;
+const MESSAGE_BUF: u32 = 0x200;
+const DEBUG_PRINTF: u32 = 0x003e_5d30;
+const EA_ABORT: u32 = 0x003e_4a10;
 const READ_MATRIX_HEAD: u32 = 0x002d_26b8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -888,6 +905,216 @@ fn a_eacore_global_ctor(c: &mut Cpu) {
     c.pc = ra as u32;
 }
 
+// --- Serialize_ReadVec3 / Serialize_ReadQuat / Serialize_ReadString. ---------------------------
+
+/// What `Serialize_ReadU32` does to the stream, as a value: the little-endian word at `*stream`
+/// (all four bytes loaded first), then `*stream += 4`.
+fn stream_next_u32(c: &mut Cpu, stream: u32) -> u32 {
+    let buf = c.lw(stream) as u32;
+    let b3 = c.lbu(buf.wrapping_add(3)) as u32;
+    let b2 = c.lbu(buf.wrapping_add(2)) as u32;
+    let b1 = c.lbu(buf.wrapping_add(1)) as u32;
+    let b0 = c.lbu(buf) as u32;
+    let next = (c.lw(stream) as u32).wrapping_add(4);
+    c.sw(stream, next as u64);
+    (b3 << 24) | (b2 << 16) | (b1 << 8) | b0
+}
+
+/// What `Serialize_ReadU8` does to the stream, as a value: the byte at `*stream`, then
+/// `*stream += 1`.
+fn stream_next_u8(c: &mut Cpu, stream: u32) -> u8 {
+    let buf = c.lw(stream) as u32;
+    let byte = c.lbu(buf) as u8;
+    let next = (c.lw(stream) as u32).wrapping_add(1);
+    c.sw(stream, next as u64);
+    byte
+}
+
+/// `int Serialize_ReadVec3(void* stream, float* v)` (0x2d25a0): read 3 words and store them to
+/// `v` (the first 8 bytes byte-exactly as the old `sdl`/`sdr`, then the third word); returns the
+/// sum of the three reads' results (12).
+pub fn serialize_read_vec3(c: &mut Cpu, stream: u32, out: u32) -> u64 {
+    let mut words = [0u32; 3];
+    for i in 0..3 {
+        words[i] = stream_next_u32(c, stream);
+        if i < 2 && event_due(c) {
+            deliver_event_here(c, READ_VEC3_HEAD);
+        }
+    }
+    let low = u64::from(words[0]) | (u64::from(words[1]) << 32);
+    for k in 0..8u32 {
+        c.sb(out.wrapping_add(k), low >> (8 * k));
+    }
+    c.sw(out.wrapping_add(8), u64::from(words[2]));
+    12
+}
+
+fn a_serialize_read_vec3(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = serialize_read_vec3(c, arg(c, 0), arg(c, 1));
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+/// `int Serialize_ReadQuat(void* stream, float* q)` (0x2d26f8): read 4 words `w0..w3` and store
+/// the quad `[w1, w2, w3, w0]` to `q` (a 128-bit store, address rounded down to 16); returns the
+/// sum of the four reads' results (16).
+pub fn serialize_read_quat(c: &mut Cpu, stream: u32, out: u32) -> u64 {
+    let w: [u32; 4] = std::array::from_fn(|_| stream_next_u32(c, stream));
+    let quad = u128::from(w[1])
+        | (u128::from(w[2]) << 32)
+        | (u128::from(w[3]) << 64)
+        | (u128::from(w[0]) << 96);
+    c.bus.write128(out, quad);
+    16
+}
+
+fn a_serialize_read_quat(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let v = serialize_read_quat(c, arg(c, 0), arg(c, 1));
+    c.g[V0][0] = v;
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
+}
+
+/// `int Serialize_ReadString(void* stream, char** out)` (0x2d27b0): read bytes from the stream
+/// into the global buffer `0x4d49b8` up to and including a NUL or 1000 bytes (a 1000-byte read
+/// gets a NUL at offset 999), allocate a named copy (`operator new`), store its pointer at
+/// `*out` and `strcpy` the buffer into it; returns the byte count (including the NUL).
+pub fn serialize_read_string(c: &mut Cpu, stream: u32, out: u32) -> R<u64> {
+    let mut count = 0u32;
+    loop {
+        let byte = stream_next_u8(c, stream);
+        count += 1;
+        c.sb(READ_STRING_BUF.wrapping_add(count - 1), u64::from(byte));
+        if byte == 0 || count >= READ_STRING_MAX {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, READ_STRING_HEAD);
+        }
+    }
+    if count == READ_STRING_MAX {
+        c.sb(READ_STRING_BUF.wrapping_add(READ_STRING_MAX - 1), 0);
+    }
+    let copy = call_full(
+        c,
+        OPERATOR_NEW_NAMED,
+        [
+            u64::from(count),
+            u64::from(READ_STRING_ALLOC_NAME),
+            u64::from(READ_STRING_ALLOC_FLAGS),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    c.sw(out, copy);
+    call_full(
+        c,
+        STRCPY,
+        [copy, u64::from(READ_STRING_BUF), 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(u64::from(count))
+}
+
+fn a_serialize_read_string(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = serialize_read_string(c, arg(c, 0), arg(c, 1)) {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+// --- EA_DebugMessage (0x003e6070) and EA_FatalError (0x003e60e8). ------------------------------
+
+/// Run `f` with a scratch buffer of at least `MESSAGE_BUF` bytes below `sp`, holding `message`
+/// and a NUL (typed code fills it; the callees only read it). The old frame stays lowered when a
+/// callee unwinds.
+fn with_message<T>(c: &mut Cpu, message: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let size = (message.len() as u32 + 1).max(MESSAGE_BUF).wrapping_add(15) & !15;
+    let base = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(base);
+    for (k, &b) in message.iter().enumerate() {
+        c.sb(base.wrapping_add(k as u32), u64::from(b));
+    }
+    c.sb(base.wrapping_add(message.len() as u32), 0);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+/// The formatted message of a varargs call: empty for a null (whole 64-bit) `fmt`, else `fmt`
+/// formatted with the saved argument slots `regs` (`a1..a3`, `t0..t3`) and then the caller's
+/// stack words from `sp`.
+fn abort_message(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> Vec<u8> {
+    if fmt_full == 0 {
+        Vec::new()
+    } else {
+        sprintf_slots(c, fmt_full as u32, regs, sp)
+    }
+}
+
+/// `void EA_DebugMessage(const char* fmt, ...)` (0x3e6070): format the message and hand it to the
+/// abort-message hook (`*0x450dd8`) as `hook("%s"-format, message)`.
+pub fn ea_debug_message(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> R<()> {
+    let message = abort_message(c, fmt_full, regs, sp);
+    with_message(c, &message, |c, buf| {
+        let hook = c.lw(ABORT_HOOK) as u32;
+        // The hook is a registered function pointer: the lent buffer is an ABI view.
+        gcall(c, hook, [ABORT_HOOK_FMT, buf])?;
+        Ok(())
+    })
+}
+
+fn varargs_slots(c: &Cpu) -> [u64; 7] {
+    [A1, A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0])
+}
+
+fn a_ea_debug_message(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let regs = varargs_slots(c);
+    let sp = c.g[SP][0] as u32;
+    if ea_debug_message(c, arg64(c, 0), &regs, sp).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// `void EA_FatalError(const char* fmt, ...)` (0x3e60e8): format the message, print
+/// `"ERROR %s"` and, when an abort file name is set, `"FILE %s LINE %d"` through `Debug_Printf`
+/// (channel 2), then `EA_Abort`.
+pub fn ea_fatal_error(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> R<()> {
+    let message = abort_message(c, fmt_full, regs, sp);
+    with_message(c, &message, |c, buf| {
+        gcall(c, DEBUG_PRINTF, [FATAL_CHANNEL, FATAL_ERROR_FMT, buf])?;
+        let file = c.lw(ABORT_FILE_NAME) as u32;
+        if file != 0 {
+            let line = c.lw(ABORT_LINE_NUM) as u32;
+            gcall(c, DEBUG_PRINTF, [FATAL_CHANNEL, FATAL_FILE_FMT, file, line])?;
+        }
+        gcall(c, EA_ABORT, [0u32; 0])?;
+        Ok(())
+    })
+}
+
+fn a_ea_fatal_error(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let regs = varargs_slots(c);
+    let sp = c.g[SP][0] as u32;
+    if ea_fatal_error(c, arg64(c, 0), &regs, sp).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_7d20, a_ea_mem_alloc_default, "EA_MemAllocDefault"),
@@ -906,6 +1133,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_ea_add_shutdown_handler,
         "EA_AddShutdownHandler",
     ),
+    (0x003e_6070, a_ea_debug_message, "EA_DebugMessage"),
+    (0x003e_60e8, a_ea_fatal_error, "EA_FatalError"),
     (0x003e_6188, a_ea_mem_move, "EA_MemMove"),
     (0x003e_6240, a_ea_is_valid_pointer, "EA_IsValidPointer"),
     (0x003e_62b0, a_ea_assert_not_busy, "EA_AssertNotBusy"),
@@ -928,6 +1157,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_serialize_write_data_block,
         "Serialize_WriteDataBlock",
     ),
+    (0x002d_25a0, a_serialize_read_vec3, "Serialize_ReadVec3"),
+    (0x002d_26f8, a_serialize_read_quat, "Serialize_ReadQuat"),
+    (0x002d_27b0, a_serialize_read_string, "Serialize_ReadString"),
     (0x002d_2628, a_serialize_read_vec4, "Serialize_ReadVec4"),
     (0x002d_2690, a_serialize_read_matrix, "Serialize_ReadMatrix"),
     (
@@ -972,6 +1204,16 @@ mod tests {
     const HANDLER_BASE: u32 = FIX + 0x4000;
     const MOVE_BASE: u32 = FIX + 0x5000;
     const HALT_PC: u32 = 0xdead_0000;
+    /// Test mode word (`MODE_*`) and the `Debug_Printf` message journal.
+    const MODE: u32 = FIX + 0x40;
+    const JOURNAL: u32 = FIX + 0x7000;
+    const FMT: u32 = FIX + 0x1000;
+    const ARG_STR: u32 = FIX + 0x1400;
+    const LONG: u32 = FIX + 0x10000;
+    /// 1: fold the real `Serialize_ReadU32`/`ReadU8` (the typed readers call neither). 2: fold the
+    /// real `vsprintf` and journal the messages `Debug_Printf` (and the abort hook) get.
+    const MODE_READERS: u32 = 1;
+    const MODE_MESSAGES: u32 = 2;
 
     fn gated(c: &mut Cpu) -> bool {
         c.bus.read32(GATE) == MAGIC
@@ -1046,9 +1288,98 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    fn mode(c: &mut Cpu, want: u32) -> bool {
+        gated(c) && c.bus.read32(MODE) == want
+    }
+
+    fn fake_read_u32(c: &mut Cpu) {
+        if mode(c, MODE_READERS) {
+            return fakes::fold(c, ssx3_ee::s09::f_002d2510__generated);
+        }
+        fall_back(
+            c,
+            prev_cell(fake_read_u32),
+            ssx3_ee::s09::f_002d2510__generated,
+        );
+    }
+
+    fn fake_read_u8(c: &mut Cpu) {
+        if mode(c, MODE_READERS) {
+            return fakes::fold(c, ssx3_ee::s09::f_002d2790__generated);
+        }
+        fall_back(
+            c,
+            prev_cell(fake_read_u8),
+            ssx3_ee::s09::f_002d2790__generated,
+        );
+    }
+
+    fn fake_vsprintf(c: &mut Cpu) {
+        if mode(c, MODE_MESSAGES) {
+            return fakes::fold(c, ssx3_ee::s15::f_004186c8__generated);
+        }
+        fall_back(
+            c,
+            prev_cell(fake_vsprintf),
+            ssx3_ee::s15::f_004186c8__generated,
+        );
+    }
+
+    /// `Debug_Printf(2, fmt, message, ..)` and the abort hook `(fmt, message)`: journal the
+    /// message text (the buffer both sides lend), answer and return.
+    fn fake_debug_printf(c: &mut Cpu) {
+        if !mode(c, MODE_MESSAGES) {
+            return fall_back(
+                c,
+                prev_cell(fake_debug_printf),
+                ssx3_ee::s14::f_003e5d30__generated,
+            );
+        }
+        let text = if c.g[A0][0] == 2 {
+            c.g[A2][0]
+        } else {
+            c.g[A1][0]
+        } as u32;
+        let n = c.bus.read32(JOURNAL);
+        c.bus.write32(JOURNAL, n + 1);
+        let dst = JOURNAL + 0x10 + n * 0x240;
+        let mut k = 0u32;
+        while k < 0x23f {
+            let b = c.bus.read8(text.wrapping_add(k));
+            c.bus.write8(dst + k, b);
+            if b == 0 {
+                break;
+            }
+            k += 1;
+        }
+        c.bus.write8(dst + k, 0);
+        c.g[V0][0] = 0x7777_0000 + u64::from(n);
+        c.pc = c.g[RA][0] as u32;
+    }
+
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D2510),
+                fake_read_u32,
+                prev_cell(fake_read_u32),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D2790),
+                fake_read_u8,
+                prev_cell(fake_read_u8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004186C8),
+                fake_vsprintf,
+                prev_cell(fake_vsprintf),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5D30),
+                fake_debug_printf,
+                prev_cell(fake_debug_printf),
+            );
             hook(
                 addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
                 fake_mem_alloc_named,
@@ -1235,6 +1566,36 @@ mod tests {
         new_read_data_block,
         ssx3_ee::s09::f_002d2868__generated,
         a_serialize_read_data_block
+    );
+    pair!(
+        old_read_vec3,
+        new_read_vec3,
+        ssx3_ee::s09::f_002d25a0__generated,
+        a_serialize_read_vec3
+    );
+    pair!(
+        old_read_quat,
+        new_read_quat,
+        ssx3_ee::s09::f_002d26f8__generated,
+        a_serialize_read_quat
+    );
+    pair!(
+        old_read_string,
+        new_read_string,
+        ssx3_ee::s09::f_002d27b0__generated,
+        a_serialize_read_string
+    );
+    pair!(
+        old_debug_message,
+        new_debug_message,
+        ssx3_ee::s14::f_003e6070__generated,
+        a_ea_debug_message
+    );
+    pair!(
+        old_fatal_error,
+        new_fatal_error,
+        ssx3_ee::s14::f_003e60e8__generated,
+        a_ea_fatal_error
     );
     pair!(
         old_eacore_global_ctor,
@@ -1859,6 +2220,235 @@ mod tests {
             c.g[A0][0] = STREAM as u64;
             c.g[A1][0] = OUT as u64;
         });
+    }
+
+    // --- Serialize_ReadVec3 / Serialize_ReadQuat. ----------------------------------------------
+    // The typed readers call no `Serialize_ReadU32`: the old side runs the real one folded
+    // (`MODE_READERS`). Leaves (boundary_mapped). Branches: fixed 3- / 4-word reads; out pointers
+    // 4-byte offset (the old `sdl`/`sdr` store is byte-exact) and, for the quad, off 16 (the
+    // 128-bit store rounds down); varied stream words and the stream pointer's high lane. Not
+    // reached: the Vec3 loop back edge (no cycles due at 60 Hz).
+
+    fn read_stream_fixture(c: &mut Cpu, seed: u32, entry: u32, out: u32) {
+        let mut r = prepare(c, seed, entry);
+        arm();
+        c.bus.write32(MODE, MODE_READERS);
+        c.bus.write32(STREAM, BUF + 4 * (seed % 5));
+        for i in 0..0x40u32 {
+            c.bus.write32(BUF + 4 * i, r.next_u32());
+        }
+        for i in 0..8u32 {
+            c.bus.write32(OUT + 4 * i, 0x2222_0000 + i);
+        }
+        c.g[A0][0] = if seed % 3 == 0 {
+            0x0000_0001_0000_0000 | STREAM as u64
+        } else {
+            STREAM as u64
+        };
+        c.g[A1][0] = out as u64;
+    }
+
+    #[test]
+    fn serialize_read_vec3_boundary() {
+        fakes::boundary_mapped(
+            old_read_vec3,
+            new_read_vec3,
+            48,
+            &|c, seed| {
+                read_stream_fixture(
+                    c,
+                    seed,
+                    0x002d_25a0,
+                    OUT + 4 * (seed % 2) + 0x10 * (seed % 3),
+                );
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn serialize_read_quat_boundary() {
+        fakes::boundary_mapped(
+            old_read_quat,
+            new_read_quat,
+            48,
+            &|c, seed| {
+                read_stream_fixture(
+                    c,
+                    seed,
+                    0x002d_26f8,
+                    OUT + 0x10 * (seed % 2) + 4 * (seed % 4),
+                );
+            },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Serialize_ReadString. -----------------------------------------------------------------
+    // Branches: short string, empty string (one NUL), 999 bytes then NUL, 1000 non-NUL bytes (the
+    // cap: a NUL at offset 999), 1100 bytes (cut at 1000) and random lengths; the allocator fake
+    // answers a fixture block and the real `strcpy` copies the global buffer. Not reached: the
+    // loop back edge (no cycles due at 60 Hz).
+
+    #[test]
+    fn serialize_read_string_boundary() {
+        arm();
+        fakes::boundary(old_read_string, new_read_string, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_27b0);
+            arm();
+            c.bus.write32(MODE, MODE_READERS);
+            let len = match seed % 6 {
+                0 => 5,
+                1 => 0,
+                2 => 999,
+                3 => 1000,
+                4 => 1100,
+                _ => 1 + (r.next_u32() % 400) as usize,
+            };
+            for i in 0..1200u32 {
+                c.bus.write8(LONG + i, 1 + (r.next_u32() % 200) as u8);
+            }
+            if len < 1000 {
+                c.bus.write8(LONG + len as u32, 0);
+            }
+            for i in 0..0x400u32 {
+                c.bus.write8(READ_STRING_BUF + i, 0xee);
+            }
+            c.bus.write32(STREAM, LONG);
+            c.bus.write32(OUT, 0xdead_beef);
+            c.g[A0][0] = if seed % 4 == 1 {
+                0x0000_0007_0000_0000 | STREAM as u64
+            } else {
+                STREAM as u64
+            };
+            c.g[A1][0] = OUT as u64;
+        });
+    }
+
+    // --- EA_DebugMessage / EA_FatalError. ------------------------------------------------------
+    // The old side runs the real `vsprintf` folded and the `Debug_Printf` fake journals the text
+    // both sides lend (`MODE_MESSAGES`); the abort hook points at the same fake. Branches: null
+    // format (empty message, also with a high lane set), plain text, ints/strings/hex, chars and a
+    // double from a register slot, eight ints (the eighth from the caller's stack word), a long
+    // message; for the fatal error also abort file name unset / set with a line. Not reached:
+    // `%n`, a null `%s` pointer (the owned formatter halts where the old read garbage).
+
+    /// The old `vsprintf`'s private statics (the float digit buffer and the `BufferedWrite` iov
+    /// blocks): only it writes and reads them, the owned formatter does not use them.
+    const PRINTF_STATICS: std::ops::Range<u32> = 0x0052_adf0..0x0052_afa0;
+
+    fn message_fixture(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut r = prepare(c, seed, entry);
+        // The folded `vsprintf` reads its tables and `.lit4` constants from the image.
+        crate::difftest::elf_image(c);
+        arm();
+        c.bus.write32(MODE, MODE_MESSAGES);
+        c.hooks.fatal = rec_fatal;
+        c.bus.write32(JOURNAL, 0);
+        c.bus.write32(ABORT_HOOK, 0x003e_5d30);
+        for i in 0..64u32 {
+            c.bus.write32(FATAL_HANDLER_TABLE + 4 * i, 0);
+        }
+        let put = |c: &mut Cpu, at: u32, text: &str| {
+            for (k, b) in text.bytes().enumerate() {
+                c.bus.write8(at + k as u32, b);
+            }
+            c.bus.write8(at + text.len() as u32, 0);
+        };
+        put(c, ARG_STR, "text-arg");
+        put(c, ARG_STR + 0x40, "other");
+        let long: String = (0..300).map(|i| (b'a' + (i % 26) as u8) as char).collect();
+        put(c, ARG_STR + 0x100, &long);
+        let sp = c.g[SP][0] as u32;
+        c.bus.write64(sp, 99);
+        let slot = |r: &mut Rng| r.next_u32() as u64;
+        let (fmt, a): (Option<&str>, [u64; 7]) = match seed % 6 {
+            0 => (None, [slot(&mut r), 0, 0, 0, 0, 0, 0]),
+            1 => (Some("plain message"), [slot(&mut r), 0, 0, 0, 0, 0, 0]),
+            2 => (
+                Some("n=%d s=%s x=%x"),
+                [
+                    42 + seed as u64,
+                    ARG_STR as u64,
+                    0xbeef,
+                    slot(&mut r),
+                    0,
+                    0,
+                    0,
+                ],
+            ),
+            3 => (
+                Some("%c%c %5.1f|%-6d|%s"),
+                [
+                    b'A' as u64,
+                    b'b' as u64,
+                    (2.5f64 + seed as f64).to_bits(),
+                    7,
+                    (ARG_STR + 0x40) as u64,
+                    0,
+                    0,
+                ],
+            ),
+            4 => (Some("%d %d %d %d %d %d %d %d"), [1, 2, 3, 4, 5, 6, 7]),
+            _ => (
+                Some("long: %s!"),
+                [(ARG_STR + 0x100) as u64, 0, 0, 0, 0, 0, 0],
+            ),
+        };
+        c.g[A0][0] = match fmt {
+            None => 0,
+            Some(text) => {
+                put(c, FMT, text);
+                if seed % 5 == 1 {
+                    0x0000_0003_0000_0000 | FMT as u64
+                } else {
+                    FMT as u64
+                }
+            }
+        };
+        for (reg, v) in [A1, A2, A3, T0, T1, T2, T3].into_iter().zip(a) {
+            c.g[reg][0] = v;
+        }
+        // The file name and line the fatal error prints (the debug message ignores them).
+        if seed % 4 < 2 {
+            c.bus.write32(ABORT_FILE_NAME, 0);
+        } else {
+            put(c, ARG_STR + 0x80, "game.c");
+            c.bus.write32(ABORT_FILE_NAME, ARG_STR + 0x80);
+        }
+        c.bus.write32(ABORT_LINE_NUM, 100 + seed);
+    }
+
+    #[test]
+    fn ea_debug_message_boundary() {
+        arm();
+        fakes::boundary_mapped(
+            old_debug_message,
+            new_debug_message,
+            48,
+            &|c, seed| {
+                message_fixture(c, seed, 0x003e_6070);
+            },
+            |_, _| fakes::Map::Keep,
+            &[PRINTF_STATICS],
+        );
+    }
+
+    #[test]
+    fn ea_fatal_error_boundary() {
+        arm();
+        fakes::boundary_mapped(
+            old_fatal_error,
+            new_fatal_error,
+            48,
+            &|c, seed| {
+                message_fixture(c, seed, 0x003e_60e8);
+            },
+            |_, _| fakes::Map::Keep,
+            &[PRINTF_STATICS],
+        );
     }
 
     // --- EACoreGlobal_ctor. --------------------------------------------------------------------

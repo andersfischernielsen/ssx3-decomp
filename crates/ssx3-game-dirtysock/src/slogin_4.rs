@@ -53,7 +53,7 @@ const MC_REQ_DRIVER_GP: u32 = 0x1aec;
 /// offset (`+0x70`).
 const MC_OP: u32 = 0x0;
 const MC_ST: u32 = 0x4;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MC_ERROR: u32 = 0x8;
 const MC_PORT: u32 = 0xc;
 const MC_DEVICE: u32 = 0x10;

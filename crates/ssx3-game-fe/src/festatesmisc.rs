@@ -14,7 +14,15 @@
 //! one call. Nothing here charges cycles, opens guest stack frames or services kernel objects.
 //!
 //! Left legacy (reasons in `target/gate/native/n18/festatesmisc/report.txt`): the functions whose
-//! callees write a stack buffer that later calls read back.
+//! callees write a stack buffer that later calls read back. n47 made four of them native
+//! (`RequestExtraTextures`, `LoadShapeTextures`, `RequestBoltTextures`, `PollModels`): the texture
+//! file name is an owned value (`bolt_texture_name_value`) lent to the one `BoltFile_Acquire`
+//! that reads it, the package entry name is its tag word, and the MDF reader is a lent 16-byte
+//! buffer driven by the typed `MdfFile` cores. `FEModule_RiderPreviewRender` (0x19ee88) is native too: its
+//! 160-byte light set is a Rust value (`IrradianceValue`; `Irradiance_Clear` and
+//! `Irradiance_AddScaled` are folded in, the sun term comes from
+//! `ssx3_game_render::particle_7::irradiance_add_camera_relative_light_value`) and is lent to the
+//! graphics manager's `SetLights` slot, a real virtual boundary.
 //!
 //! The UTF-16 formatter (`UStr_vsprintf`, the `UStr_sprintf`/`UStr_Sprintf`/
 //! `UStr_SprintfAsciiFmt` wrappers and the number field) lives in `ssx3_game_sys::wprintf` on
@@ -25,13 +33,20 @@
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32};
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::{set_local_pose_entry, MODEL_LOCAL_POS, MODEL_LOCAL_ROT};
+use ssx3_game_animation::animsequencer::{
+    mdf_file_create_model_by_name, mdf_file_ctor, mdf_file_dtor, mdf_file_set_borrowed_data,
+};
+use ssx3_game_render::particle_7::{
+    irradiance_add_camera_relative_light_value, irradiance_add_scaled_value, read_irradiance,
+    write_irradiance, IrradianceValue, IRRADIANCE_SIZE,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -211,6 +226,8 @@ const P_SPEECH_B: u32 = 0xc20;
 const P_NEXT_A: u32 = 0xc24;
 const P_NEXT_B: u32 = 0xc28;
 const P_POSE: u32 = 0xc30;
+const P_LAYER: u32 = 0xc2c;
+const P_OUTFIT: u32 = 0xcd0;
 const P_FX_A: u32 = 0xc70;
 const P_FX_B: u32 = 0xc74;
 const P_BONES: u32 = 0xc7c;
@@ -287,6 +304,9 @@ const GET_RIDER_PREVIEW: u32 = 0x001a_0548;
 const EA_MEM_SET: u32 = 0x003e_6448;
 const STRCMP: u32 = 0x0041_65a8;
 const PREVIEW_RENDER: u32 = 0x0019_ee88;
+const IRRADIANCE_GET_ENTRY_BY_NAME: u32 = 0x0038_ac20;
+const RIDER_MODEL_RENDER: u32 = 0x0031_0640;
+const ATTACHED_EMITTER_FX_RENDER: u32 = 0x002f_2088;
 const PREVIEW_LOAD_CHAR: u32 = 0x0019_e960;
 const PREVIEW_FIND_BONES: u32 = 0x0019_e680;
 const PREVIEW_RELEASE_BOLT_FILES: u32 = 0x0019_ec68;
@@ -946,6 +966,515 @@ value_adapter!(
     keep = 4
 );
 
+// ---------------------------------------------------------------------------------------------
+// n47: the preview loads that used callee-written stack scratch (a texture file name, a package
+// entry name, the MDF archive reader).
+
+/// The bolt database (`D_004A6750`): `BEBoltInt_GetBoltTextureName` always asks it, whatever
+/// database the caller holds.
+const BOLT_DB: u32 = 0x004a_6750;
+/// A bolt entry (0x38 bytes): its group byte, its key halfword and its texture name pointer.
+const BOLT_ENTRY_GROUP: u32 = 0x03;
+const BOLT_ENTRY_KEY: u32 = 0x04;
+const BOLT_ENTRY_NAME: u32 = 0x2c;
+/// The bolt record's model name pointer (`+0x18`) and the part's slot byte (`+1`).
+const BOLT_RECORD_NAME: u32 = 0x18;
+const BOLT_RECORD_SLOT: u32 = 0x01;
+/// A profile item's flag halfword (`+2`) and its "owned" bit.
+const ITEM_FLAGS: u32 = 0x02;
+const ITEM_OWNED: u64 = 0x10;
+/// The package header's entry count and the entries (tag word at `+0x10`, data offset at `+0x14`,
+/// eight bytes each) of a shape package.
+const PKG_COUNT: u32 = 0x08;
+const PKG_ENTRY_TAG: u32 = 0x10;
+const PKG_ENTRY_OFFSET: u32 = 0x14;
+/// The texture table of a preview: id at `+0x1c`, name at `+0x20`, twelve bytes an entry.
+const TEX_ID: u32 = 0x1c;
+const TEX_NAME: u32 = 0x20;
+const TEX_STRIDE: u32 = 0xc;
+/// The graphics manager's slots used by the shape texture loader.
+const GFX_SLOT_ADD_SHAPE: u32 = 0x170;
+const GFX_SLOT_REPLACE_SHAPE: u32 = 0x180;
+/// `.rodata` argument of the add-shape slot (`D_004A19B0`).
+const SHAPE_ADD_NAME: u64 = 0x004a_19b0;
+const STRCPY: u32 = 0x0041_66f4;
+const PREVIEW_FIND_TEXTURE: u32 = 0x0019_f878;
+const PREVIEW_RELEASE_BOLT_TEXTURES: u32 = 0x0019_fa78;
+const BOLT_FILE_PRIORITIZE_TEXTURES: u32 = 0x0019_e070;
+const RIDER_MODEL_ADD_PART: u32 = 0x0030_d8b8;
+
+/// Owned core of `BEBoltInt_GetBoltTextureName(this, profile, character, entry, out)` (0x14b988):
+/// the texture file name of bolt `entry` as bytes (with the closing NUL), or `None` where the old
+/// body answered 0 (no group, no name). The name starts as `entry`'s name; each `$` in it is
+/// filled from the same offset of the name of another bolt of the group (a different key) that
+/// the profile owns, the way the old body walked the character's bolts. The queries the old body
+/// made on the way (library, interface, profile record, bolt count and array) are made again, in
+/// order; `strcpy`, `strchr` and the in-place substitution are plain Rust on the returned bytes.
+fn bolt_texture_name_value(
+    c: &mut Cpu,
+    profile: u64,
+    character: u64,
+    entry: u64,
+) -> R<Option<Vec<u8>>> {
+    let e0 = entry as u32;
+    let group = c.lb(e0.wrapping_add(BOLT_ENTRY_GROUP)) as i8;
+    if group == -1 {
+        return Ok(None);
+    }
+    if c.lw(e0.wrapping_add(BOLT_ENTRY_NAME)) == 0 {
+        return Ok(None);
+    }
+    let instance = call(c, BELIB_GET_INSTANCE, &[0; 8])?;
+    let interface = call(c, BELIB_GET_INTERFACE, &[instance, 9, 0, 0, 0, 0, 0, 0])?;
+    let record = call(
+        c,
+        BE_GET_CHAR_PROFILE,
+        &[interface, profile, character, 0, 0, 0, 0, 0],
+    )?;
+    let name = c.lw(e0.wrapping_add(BOLT_ENTRY_NAME)) as u32;
+    // `strcpy(out, name)` into the old frame's 0x100-byte buffer.
+    let mut out = Vec::new();
+    while out.len() < 0xff {
+        let byte = c.lbu(name.wrapping_add(out.len() as u32)) as u8;
+        if byte == 0 {
+            break;
+        }
+        out.push(byte);
+    }
+    out.push(0);
+    // `strchr(out, '$')`.
+    let Some(mut cursor) = out.iter().position(|&b| b == b'$' || b == 0) else {
+        return Ok(Some(out));
+    };
+    if out[cursor] != b'$' {
+        return Ok(Some(out));
+    }
+    let count = call(
+        c,
+        BOLTS_GET_CHAR_BOLT_COUNT,
+        &[BOLT_DB as u64, character, 0, 0, 0, 0, 0, 0],
+    )? as i64;
+    let bolts = call(
+        c,
+        BOLTS_GET_CHAR_BOLTS,
+        &[BOLT_DB as u64, character, 0, 0, 0, 0, 0, 0],
+    )?;
+    if count <= 0 {
+        return Ok(Some(out));
+    }
+    let record = record as u32;
+    let byte_at = |text: &[u8], index: usize| text.get(index).copied().unwrap_or(0);
+    let mut other = bolts as u32;
+    for _ in 0..count {
+        'bolt: {
+            if c.lb(other.wrapping_add(BOLT_ENTRY_GROUP)) as i8 != group {
+                break 'bolt;
+            }
+            let other_name = c.lw(other.wrapping_add(BOLT_ENTRY_NAME)) as u32;
+            if other_name == 0 {
+                break 'bolt;
+            }
+            let other_key = c.lh(other.wrapping_add(BOLT_ENTRY_KEY));
+            let own_key = c.lh(e0.wrapping_add(BOLT_ENTRY_KEY));
+            if other_key == own_key {
+                break 'bolt;
+            }
+            let table = c.lw(record.wrapping_add(PROFILE_BOLT_TABLE)) as u32;
+            let item_index = c.lh(table.wrapping_add((other_key as u32).wrapping_shl(1)));
+            let item = if (item_index as i64) < 0 {
+                0
+            } else {
+                record
+                    .wrapping_add(PROFILE_PARTS)
+                    .wrapping_add((item_index as u32).wrapping_shl(2))
+            };
+            if c.lhu(item.wrapping_add(ITEM_FLAGS)) & ITEM_OWNED == 0 {
+                break 'bolt;
+            }
+            // Fill the `$`s from the other name, from the cursor to the next `.` or the end.
+            let mut at = cursor;
+            let first = byte_at(&out, cursor);
+            if first != 0 && first != b'.' {
+                loop {
+                    let source = c.lbu(other_name.wrapping_add(at as u32)) as u8;
+                    if source != b'$' && byte_at(&out, at) == b'$' {
+                        out[at] = source;
+                    }
+                    at += 1;
+                    let next = byte_at(&out, at);
+                    if next == 0 || next == b'.' {
+                        break;
+                    }
+                }
+            }
+            // Step to the next `$` (or stop at the end or the extension).
+            let mut term = byte_at(&out, cursor);
+            while term != 0 && term != b'$' && term != b'.' {
+                cursor += 1;
+                term = byte_at(&out, cursor);
+            }
+            if term != b'$' {
+                return Ok(Some(out));
+            }
+        }
+        other = other.wrapping_add(0x38);
+    }
+    Ok(Some(out))
+}
+
+/// Lends `text` (a file name with its NUL) in a 0x100-byte buffer for one call: the old frame's
+/// buffer size.
+fn with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    with_stack(c, 0x100, |c, buffer| {
+        for (i, &byte) in text.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), byte as u64);
+        }
+        f(c, buffer)
+    })
+}
+
+/// The profile record's entry for a bolt (`record + 0x290 + 4 * table[bolt.+4]`), or 0 when the
+/// table maps it to a negative index.
+fn profile_entry(c: &mut Cpu, record: u64, bolt: u64) -> u64 {
+    let part_index = c.lh(at(bolt, BOLT_ENTRY_KEY));
+    let table = rd(c, record, PROFILE_BOLT_TABLE);
+    let slot = c.lh(add32(table, (part_index as u32) << 1) as u32);
+    if (slot as i64) < 0 {
+        0
+    } else {
+        add32(record, ((slot as u32) << 2).wrapping_add(PROFILE_PARTS))
+    }
+}
+
+/// Request the texture file of bolt `bolt` for `entry` when its name builds: acquire it and map
+/// the texture slot. `keep` is the fifth argument of the acquire; the result is what the last
+/// call left in `v0` (0 when there is no name).
+fn request_bolt_texture(
+    c: &mut Cpu,
+    this: u64,
+    owner: u64,
+    bolt: u64,
+    entry: u64,
+    keep: u64,
+) -> R<u64> {
+    let profile = rd(c, this, P_PROFILE);
+    let character = rd(c, this, P_CHAR);
+    let Some(name) = bolt_texture_name_value(c, profile, character, bolt)? else {
+        return Ok(0);
+    };
+    let character = rd(c, this, P_CHAR);
+    // The name is a buffer typed code filled, lent to the one call that reads it.
+    let slot = with_text(c, &name, |c, buffer| {
+        call(
+            c,
+            BOLT_FILE_ACQUIRE,
+            &[owner, character, sx(buffer), 0xb, keep, 1],
+        )
+    })?;
+    let part_id = c.lh(at(entry, 0));
+    let manager = gpw(c, GP_BOLT_INDEX);
+    let profile = rd(c, this, P_PROFILE);
+    call(
+        c,
+        BOLT_INDEX_SET_TEXTURE_SLOT,
+        &[manager, profile, part_id, slot],
+    )
+}
+
+/// `FEModule_RiderPreviewRequestExtraTextures` (0x19e7f0): clear the textures-done flag, then
+/// for every bolt of the character of type 6 whose texture is not mapped yet, request its
+/// texture file (`keep` = 1). Returns what the old body left in `v0`: the bolt count when there
+/// are none, else the last bolt's (type byte, slot, 0 for "no name" or the slot-map answer).
+pub fn rider_preview_request_extra_textures(c: &mut Cpu, this: u64) -> R<u64> {
+    let app = gpw(c, GP_APP);
+    let real_fe = rd(c, app, APP_REAL_FE);
+    let owner = addi(real_fe, REAL_FE_BOLTS as i32);
+    let instance = call(c, BELIB_GET_INSTANCE, &[])?;
+    let interface = call(c, BELIB_GET_INTERFACE, &[instance, 9])?;
+    let db = call(c, BOLTS_GET_DB, &[])?;
+    let character = rd(c, this, P_CHAR);
+    let profile = rd(c, this, P_PROFILE);
+    let list = call(c, BE_GET_CHAR_PROFILE, &[interface, profile, character])?;
+    let character = rd(c, this, P_CHAR);
+    let mut bolt = call(c, BOLTS_GET_CHAR_BOLTS, &[db, character])?;
+    let character = rd(c, this, P_CHAR);
+    let count = call(c, BOLTS_GET_CHAR_BOLT_COUNT, &[db, character])?;
+    wr(c, this, P_TEXTURES_DONE, 0);
+    let mut v0 = count;
+    if (count as i64) > 0 {
+        for _ in 0..count as u32 {
+            v0 = c.lb(at(bolt, BOLT_ENTRY_GROUP));
+            if v0 == 6 {
+                let entry = profile_entry(c, list, bolt);
+                let manager = gpw(c, GP_BOLT_INDEX);
+                let profile = rd(c, this, P_PROFILE);
+                let part_id = c.lh(at(entry, 0));
+                let texture = call(c, BOLT_INDEX_GET_TEXTURE_SLOT, &[manager, profile, part_id])?;
+                v0 = texture;
+                if (texture as i64) < 0 {
+                    v0 = request_bolt_texture(c, this, owner, bolt, entry, 1)?;
+                }
+            }
+            bolt = addi(bolt, 0x38);
+        }
+    }
+    Ok(v0)
+}
+value_adapter!(
+    rider_preview_request_extra_textures_a,
+    rider_preview_request_extra_textures,
+    this = 0
+);
+
+/// `FEModule_RiderPreviewRequestBoltTextures` (0x19fbe0): release the textures
+/// (`ReleaseBoltTextures(this, list)`), clear the textures-done and materials-done flags, then
+/// for every bolt of the character whose texture is not mapped yet and whose profile entry is
+/// flagged 0x10, request its texture file (`keep` = the fourth argument). Ends by prioritising
+/// the character's textures and returns that call's answer.
+pub fn rider_preview_request_bolt_textures(c: &mut Cpu, this: u64, list: u64, keep: u64) -> R<u64> {
+    let instance = call(c, BELIB_GET_INSTANCE, &[])?;
+    // The old body fetched the interface and handed it on to the name builder, which asks again.
+    let _interface = call(c, BELIB_GET_INTERFACE, &[instance, 9])?;
+    let db = call(c, BOLTS_GET_DB, &[])?;
+    let app = gpw(c, GP_APP);
+    let real_fe = rd(c, app, APP_REAL_FE);
+    let owner = addi(real_fe, REAL_FE_BOLTS as i32);
+    call(c, PREVIEW_RELEASE_BOLT_TEXTURES, &[this, list])?;
+    wr(c, this, P_TEXTURES_DONE, 0);
+    wr(c, this, P_MATERIALS_DONE, 0);
+    let character = rd(c, this, P_CHAR);
+    let count = call(c, BOLTS_GET_CHAR_BOLT_COUNT, &[db, character])?;
+    let character = rd(c, this, P_CHAR);
+    let mut bolt = call(c, BOLTS_GET_CHAR_BOLTS, &[db, character])?;
+    if (count as i64) > 0 {
+        for _ in 0..count as u32 {
+            let entry = profile_entry(c, list, bolt);
+            let manager = gpw(c, GP_BOLT_INDEX);
+            let profile = rd(c, this, P_PROFILE);
+            let part_id = c.lh(at(entry, 0));
+            let texture = call(c, BOLT_INDEX_GET_TEXTURE_SLOT, &[manager, profile, part_id])?;
+            if (texture as i64) < 0 && c.lhu(at(entry, ITEM_FLAGS)) & ITEM_OWNED != 0 {
+                request_bolt_texture(c, this, owner, bolt, entry, keep)?;
+            }
+            bolt = addi(bolt, 0x38);
+        }
+    }
+    let character = rd(c, this, P_CHAR);
+    call(c, BOLT_FILE_PRIORITIZE_TEXTURES, &[owner, character])
+}
+value_adapter!(
+    rider_preview_request_bolt_textures_a,
+    rider_preview_request_bolt_textures,
+    this = 0,
+    list = 1,
+    keep = 3
+);
+
+/// `FEModule_RiderPreviewLoadShapeTextures` (0x19f908): for every entry of the shape package
+/// `pkg`, take its four-byte tag as the entry name (the old body cleared an eight-byte buffer
+/// and let `SHPS_GetEntryName` store the tag in it: the name is that tag and four zero bytes),
+/// find the texture of that name in the preview's table, and: a new name is copied into the
+/// table and added to the graphics manager (slot 0x170), its id stored and the count bumped; a
+/// known name is replaced in the graphics manager (slot 0x180) when `replace` is set. The name
+/// is a buffer typed code filled and lends to `FindTexture` and `strcpy`. Returns `None` when
+/// the package is empty (the old body left `v0` alone), else 0.
+pub fn rider_preview_load_shape_textures(
+    c: &mut Cpu,
+    this: u64,
+    pkg: u64,
+    replace: u64,
+) -> R<Option<u64>> {
+    let count = rd(c, pkg, PKG_COUNT);
+    if (count as i64) <= 0 {
+        return Ok(None);
+    }
+    let mut index = 0u32;
+    loop {
+        let offset = c.lw(at(pkg, PKG_ENTRY_OFFSET + 8 * index));
+        let data = add32(pkg, offset as u32);
+        let tag = c.lw(at(pkg, PKG_ENTRY_TAG + 8 * index)) as u32;
+        let mut name = [0u8; 8];
+        name[..4].copy_from_slice(&tag.to_le_bytes());
+        with_stack(c, 8, |c, buffer| {
+            for (i, &byte) in name.iter().enumerate() {
+                c.sb(buffer.wrapping_add(i as u32), byte as u64);
+            }
+            let id = call(c, PREVIEW_FIND_TEXTURE, &[this, sx(buffer)])?;
+            if (id as i64) < 0 {
+                let known = rd(c, this, P_TEX_COUNT);
+                let entry = add32(this, (known as u32).wrapping_mul(TEX_STRIDE));
+                call(c, STRCPY, &[addi(entry, TEX_NAME as i32), sx(buffer)])?;
+                let gfx = gpw(c, GP_GFX);
+                let new_id = vcall(
+                    c,
+                    gfx,
+                    GFX_VTABLE,
+                    GFX_SLOT_ADD_SHAPE,
+                    &[data, SHAPE_ADD_NAME, 0, 1, u64::MAX],
+                )?;
+                let known = rd(c, this, P_TEX_COUNT);
+                let entry = add32(this, (known as u32).wrapping_mul(TEX_STRIDE));
+                c.sw(at(entry, TEX_ID), new_id);
+                let known = rd(c, this, P_TEX_COUNT);
+                wr(c, this, P_TEX_COUNT, add32(known, 1));
+            } else if replace != 0 {
+                let gfx = gpw(c, GP_GFX);
+                vcall(c, gfx, GFX_VTABLE, GFX_SLOT_REPLACE_SHAPE, &[id, data, 1])?;
+            }
+            Ok(())
+        })?;
+        index += 1;
+        if (index as i64) >= (count as i64) {
+            return Ok(Some(0));
+        }
+    }
+}
+option_adapter!(
+    rider_preview_load_shape_textures_a,
+    rider_preview_load_shape_textures,
+    this = 0,
+    pkg = 1,
+    replace = 2
+);
+
+/// `FEModule_RiderPreviewPollModels` (0x1a0100): once per poll while the models are not done
+/// (`+0xcbc`): ask whether every model BoltFile of the character's parts is loaded (returns 0
+/// when one is not). When all are, take each mapped model file in turn: open its MDF archive on
+/// the file's data (a 16-byte reader typed code constructs in a lent buffer, fed and read only
+/// by the typed archive cores and the one register-level `MdfFile_CreateModel` they call),
+/// and for every part that maps the same slot: add the model its bolt record names to the
+/// preview's model, release the file and unmap the slot. Returns 1.
+pub fn rider_preview_poll_models(c: &mut Cpu, this: u64) -> R<u64> {
+    if rd(c, this, P_MODELS_DONE) != 0 {
+        return Ok(1);
+    }
+    let instance = call(c, BELIB_GET_INSTANCE, &[])?;
+    let interface = call(c, BELIB_GET_INTERFACE, &[instance, 9])?;
+    let profile = rd(c, this, P_PROFILE);
+    let character = rd(c, this, P_CHAR);
+    let record = sx(call(c, BE_GET_CHAR_PROFILE, &[interface, profile, character])? as u32);
+    let app = gpw(c, GP_APP);
+    let count = rd(c, record, PROFILE_PART_COUNT);
+    let real_fe = rd(c, app, APP_REAL_FE);
+    let owner = addi(real_fe, REAL_FE_BOLTS as i32);
+    let mut loaded = true;
+    if (count as i64) > 0 {
+        let mut entry = addi(record, PROFILE_PARTS as i32);
+        for _ in 0..count as u32 {
+            let manager = gpw(c, GP_BOLT_INDEX);
+            let profile = rd(c, this, P_PROFILE);
+            let part_id = c.lh(at(entry, 0));
+            let slot = call(c, BOLT_INDEX_GET_MODEL_SLOT, &[manager, profile, part_id])?;
+            if (slot as i64) >= 0 {
+                let character = rd(c, this, P_CHAR);
+                let ready = call(c, BOLT_FILE_IS_LOADED, &[owner, character, slot])?;
+                if ready == 0 {
+                    loaded = false;
+                }
+            }
+            entry = addi(entry, 4);
+        }
+    }
+    if !loaded {
+        return Ok(0);
+    }
+    let mut index = 0u64;
+    while (index as i64) < (count as i64) {
+        let entry = addi(record, (PROFILE_PARTS + 4 * index as u32) as i32);
+        let manager = gpw(c, GP_BOLT_INDEX);
+        let profile = rd(c, this, P_PROFILE);
+        let part_id = c.lh(at(entry, 0));
+        let model_slot = call(c, BOLT_INDEX_GET_MODEL_SLOT, &[manager, profile, part_id])?;
+        if (model_slot as i64) >= 0 {
+            poll_model_slot(c, this, owner, count, index, entry, model_slot)?;
+        }
+        index += 1;
+    }
+    Ok(1)
+}
+
+/// One mapped model slot of `PollModels`: its archive reader, then every part from `entry` on
+/// that maps the same slot.
+fn poll_model_slot(
+    c: &mut Cpu,
+    this: u64,
+    owner: u64,
+    count: u64,
+    index: u64,
+    entry: u64,
+    model_slot: u64,
+) -> R<()> {
+    // The reader: buffer, header, model records, second section (`MdfFile`, 16 bytes).
+    with_stack(c, 0x10, |c, reader| {
+        mdf_file_ctor(c, reader);
+        let character = rd(c, this, P_CHAR);
+        let data = call(c, BOLT_FILE_GET_DATA, &[owner, character, model_slot])?;
+        if data != 0 {
+            mdf_file_set_borrowed_data(c, reader, data as u32)?;
+        }
+        if (index as i64) < (count as i64) {
+            let mut remaining = (count as u32).wrapping_sub(index as u32);
+            let mut part = entry;
+            loop {
+                let manager = gpw(c, GP_BOLT_INDEX);
+                let profile = rd(c, this, P_PROFILE);
+                let part_id = c.lh(at(part, 0));
+                let slot = call(c, BOLT_INDEX_GET_MODEL_SLOT, &[manager, profile, part_id])?;
+                if slot != model_slot {
+                    remaining = remaining.wrapping_sub(1);
+                } else {
+                    if data != 0 {
+                        let db = call(c, BOLTS_GET_DB, &[])?;
+                        let character = rd(c, this, P_CHAR);
+                        let part_id = c.lh(at(part, 0));
+                        let found = call(c, BOLTS_FIND_BOLT_INDEX, &[db, character, part_id])?;
+                        let bolt = if (found as i64) >= 0 {
+                            let table = rd(c, db, BOLT_DB_RECORDS);
+                            add32(table, (found as u32).wrapping_mul(BOLT_RECORD_SIZE))
+                        } else {
+                            0
+                        };
+                        let name = rd(c, bolt, BOLT_RECORD_NAME);
+                        if name != 0 {
+                            let model = mdf_file_create_model_by_name(c, reader, name as u32)?;
+                            if model != 0 {
+                                let slot_byte = c.lb(at(bolt, BOLT_RECORD_SLOT));
+                                let target = rd(c, this, P_MODEL);
+                                call(
+                                    c,
+                                    RIDER_MODEL_ADD_PART,
+                                    &[target, 0, model as u64, slot_byte],
+                                )?;
+                            }
+                        }
+                    }
+                    let character = rd(c, this, P_CHAR);
+                    call(c, BOLT_FILE_RELEASE, &[owner, character, model_slot])?;
+                    let manager = gpw(c, GP_BOLT_INDEX);
+                    let profile = rd(c, this, P_PROFILE);
+                    let part_id = c.lh(at(part, 0));
+                    call(
+                        c,
+                        BOLT_INDEX_SET_MODEL_SLOT,
+                        &[manager, profile, part_id, u64::MAX],
+                    )?;
+                    remaining = remaining.wrapping_sub(1);
+                }
+                part = addi(part, 4);
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        mdf_file_dtor(c, reader, 2)
+    })
+}
+value_adapter!(
+    rider_preview_poll_models_a,
+    rider_preview_poll_models,
+    this = 0
+);
+
 /// `FEModule_RiderPreviewPlayPendingSpeech` (0x1a0358): the first pending speech handle
 /// (`+0xc1c`) is said with `*this` and cleared, else the second (`+0xc20`). Returns the speech
 /// call's answer, or the word read when none was pending.
@@ -992,6 +1521,125 @@ leaf_adapter!(
     set_rider_preview_indices,
     this = 0
 );
+
+// ---------------------------------------------------------------------------------------------
+// FEModule_RiderPreviewRender (0x19ee88).
+
+/// The irradiance set the preview's lights come from, the weights `Irradiance_AddScaled` uses,
+/// the entry name per rider type (the old body's jump table at 0x460b40, in type order; any
+/// other type uses `fe_map`) and the name of the root bone.
+const IRRADIANCE_SET: u32 = 0x0050_47f8;
+const IRRADIANCE_WEIGHTS: u32 = 0x0050_4810;
+const PREVIEW_LIGHT_NAMES: [u32; 10] = [
+    0x004a_1620,
+    0x004a_1628,
+    0x004a_1980,
+    0x004a_1638,
+    0x004a_1640,
+    0x004a_1988,
+    0x004a_1650,
+    0x004a_1990,
+    0x004a_1660,
+    0x004a_1998,
+];
+const PREVIEW_LIGHT_NAME_OTHER: u32 = 0x004a_19a0;
+const ROOT_BONE_NAME: u32 = 0x004a_1978;
+/// `RiderModel` field: the bone matrix table (32 bytes a bone, the position quad first).
+const MODEL_BONE_TABLE: u32 = 0x2c;
+/// The graphics manager's `SetLights(lights, count)` slot, its draw state and the draw state's
+/// flag word with the layer in bits 5..9.
+const GFX_SLOT_SET_LIGHTS: u32 = 0x228;
+const GFX_DRAW_STATE: u32 = 0xe84;
+const DRAW_STATE_FLAGS: u32 = 0x8;
+const DRAW_LAYER_MASK: u32 = 0x3e0;
+
+/// The irradiance entry a preview of rider type `kind` is lit with: types 7 and 8 (and type 0
+/// with the outfit override) use type 6's.
+fn preview_light_name(kind: i32, outfit: bool) -> u32 {
+    let kind = if (outfit && kind == 0) || kind == 7 || kind == 8 {
+        6
+    } else {
+        kind
+    };
+    usize::try_from(kind)
+        .ok()
+        .and_then(|k| PREVIEW_LIGHT_NAMES.get(k))
+        .copied()
+        .unwrap_or(PREVIEW_LIGHT_NAME_OTHER)
+}
+
+/// `void FEModule_RiderPreviewRender(FERiderPreview* self)` (0x19ee88): draw the front-end rider
+/// preview once it is loaded and posed: build its light set (the irradiance entry for its type,
+/// plus a light relative to the root bone), set it on the graphics manager (the set is lent to
+/// that virtual call, a real boundary), draw the model (in the preview's layer, if any) and its
+/// attached effects, then restore the draw state's layer field. Returns what the old body left in
+/// `v0`: the loaded word of a failed readiness check, 0, or the restored draw-state word.
+pub fn rider_preview_render(c: &mut Cpu, this: u64) -> R<u64> {
+    let pending = rd(c, this, P_PENDING);
+    if (pending as i64) >= 0 {
+        return Ok(pending);
+    }
+    if rd(c, this, P_MODEL) == 0 || rd(c, this, P_POSED) == 0 {
+        return Ok(0);
+    }
+
+    // The light set: the type's entry scaled by one, then the sun term (the root bone's
+    // position as the camera sees it).
+    let outfit = rd(c, this, P_OUTFIT) != 0;
+    let kind = rd(c, this, P_CHAR) as u32 as i32;
+    let entry = call(
+        c,
+        IRRADIANCE_GET_ENTRY_BY_NAME,
+        &[sx(IRRADIANCE_SET), sx(preview_light_name(kind, outfit))],
+    )?;
+    let entry = read_irradiance(c, entry as u32);
+    let weights = [0, 4, 8, 12].map(|o| FpuF32(c.bus.read32(IRRADIANCE_WEIGHTS + o)));
+    let mut lights: IrradianceValue = [[FpuF32::ZERO; 4]; 10];
+    irradiance_add_scaled_value(&mut lights, &entry, weights, FpuF32::ONE);
+
+    let model = rd(c, this, P_MODEL);
+    let bone = call(c, RIDER_MODEL_FIND_BONE, &[model, 0, sx(ROOT_BONE_NAME)])?;
+    let model = rd(c, this, P_MODEL);
+    let bones = rd(c, model, MODEL_BONE_TABLE);
+    // The skeleton is a typed array: write it back before reading its block.
+    c.release_object(bones as u32);
+    let position = c
+        .bus
+        .read128((bone as u32).wrapping_shl(5).wrapping_add(bones as u32));
+    let sun = [0, 32, 64, 96].map(|shift| VuF32((position >> shift) as u32));
+    irradiance_add_camera_relative_light_value(c, sun, FpuF32::ONE)?.add_to(&mut lights);
+
+    // `GrMan->SetLights(&lights, 1)`: the set is lent to the virtual call.
+    let gfx = gpw(c, GP_GFX);
+    let (receiver, target) = vslot(c, gfx, GFX_VTABLE, GFX_SLOT_SET_LIGHTS);
+    with_stack(c, IRRADIANCE_SIZE, |c, buffer| {
+        write_irradiance(c, buffer, &lights);
+        call(c, target, &[receiver, buffer as u64, 1, gfx])
+    })?;
+
+    // The draw state's layer field (bits 5..9): the preview's layer for the two draws.
+    let gfx = gpw(c, GP_GFX);
+    let state = rd(c, gfx, GFX_DRAW_STATE);
+    let layer = rd(c, this, P_LAYER);
+    let flags = rd(c, state, DRAW_STATE_FLAGS) as u32;
+    let saved_layer = (flags & DRAW_LAYER_MASK) >> 5;
+    if (layer as i64) >= 0 {
+        let word = (flags & !DRAW_LAYER_MASK) | ((layer as u32) << 5 & DRAW_LAYER_MASK);
+        wr(c, state, DRAW_STATE_FLAGS, word as u64);
+    }
+    let model = rd(c, this, P_MODEL);
+    call(c, RIDER_MODEL_RENDER, &[model, 0, 0, 0])?;
+    let fx = rd(c, this, P_FX_A);
+    call(c, ATTACHED_EMITTER_FX_RENDER, &[fx])?;
+
+    let gfx = gpw(c, GP_GFX);
+    let state = rd(c, gfx, GFX_DRAW_STATE);
+    let flags = rd(c, state, DRAW_STATE_FLAGS);
+    let restored = (flags & !(DRAW_LAYER_MASK as u64)) | (saved_layer << 5) as u64;
+    wr(c, state, DRAW_STATE_FLAGS, restored);
+    Ok(restored)
+}
+value_adapter!(rider_preview_render_a, rider_preview_render, this = 0);
 
 /// `FEModule_RenderRiderPreviews` (0x1a0598): point the graphics manager's render words at 0x2e /
 /// 0x2f and its saved word at `+0x1008`, then render each ready preview. Returns 0 (the loop's
@@ -2449,6 +3097,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "FEModule_RiderPreviewSetupModel",
     ),
     (
+        0x0019_ee88,
+        rider_preview_render_a,
+        "FEModule_RiderPreviewRender",
+    ),
+    (
         0x0019_f138,
         rider_preview_update_a,
         "FEModule_RiderPreviewUpdate",
@@ -2487,6 +3140,26 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0019_fd58,
         rider_preview_poll_textures_a,
         "FEModule_RiderPreviewPollTextures",
+    ),
+    (
+        0x0019_e7f0,
+        rider_preview_request_extra_textures_a,
+        "FEModule_RiderPreviewRequestExtraTextures",
+    ),
+    (
+        0x0019_f908,
+        rider_preview_load_shape_textures_a,
+        "FEModule_RiderPreviewLoadShapeTextures",
+    ),
+    (
+        0x0019_fbe0,
+        rider_preview_request_bolt_textures_a,
+        "FEModule_RiderPreviewRequestBoltTextures",
+    ),
+    (
+        0x001a_0100,
+        rider_preview_poll_models_a,
+        "FEModule_RiderPreviewPollModels",
     ),
     (
         0x0019_ff00,
@@ -2664,6 +3337,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         "FEModule_RiderPreviewSetupModel",
     ),
     (
+        0x0019_ee88,
+        rider_preview_render_a,
+        "FEModule_RiderPreviewRender",
+    ),
+    (
         0x0019_f138,
         rider_preview_update_a,
         "FEModule_RiderPreviewUpdate",
@@ -2702,6 +3380,26 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x0019_fd58,
         rider_preview_poll_textures_a,
         "FEModule_RiderPreviewPollTextures",
+    ),
+    (
+        0x0019_e7f0,
+        rider_preview_request_extra_textures_a,
+        "FEModule_RiderPreviewRequestExtraTextures",
+    ),
+    (
+        0x0019_f908,
+        rider_preview_load_shape_textures_a,
+        "FEModule_RiderPreviewLoadShapeTextures",
+    ),
+    (
+        0x0019_fbe0,
+        rider_preview_request_bolt_textures_a,
+        "FEModule_RiderPreviewRequestBoltTextures",
+    ),
+    (
+        0x001a_0100,
+        rider_preview_poll_models_a,
+        "FEModule_RiderPreviewPollModels",
     ),
     (
         0x0019_ff00,
@@ -2883,6 +3581,11 @@ mod tests {
     const MODULE: u32 = DATA + 0x9600;
     const JOURNAL: u32 = DATA + 0xb600;
     const MAX_CALLS: u32 = 100;
+    /// The MDF archives `BoltFile_GetData` answers with and the shape package of the
+    /// `LoadShapeTextures` test (0x200 bytes each), and the file name strings (0x20 bytes each).
+    const MDF_A: u32 = DATA + 0xe800;
+    const MDF_B: u32 = DATA + 0xea00;
+    const TEXT: u32 = DATA + 0xec00;
 
     fn widget(k: u32) -> u32 {
         WIDGETS + 0x100 * (k % 16)
@@ -2939,15 +3642,76 @@ mod tests {
 
     /// The calls on a private stack buffer the typed side does without.
     fn private(target: u32, a0: u32) -> bool {
-        matches!(target, STR_HASH | SPRINTF | USTR_SPRINTF_ASCII | EA_MEM_SET) && on_stack(a0)
+        matches!(
+            target,
+            STR_HASH | SPRINTF | USTR_SPRINTF_ASCII | EA_MEM_SET | STRCHR | MEMSET | STRCPY
+        ) && on_stack(a0)
     }
 
+    const IRRADIANCE_ROTATE: u32 = 0x0038_9840;
+    const IRRADIANCE_ADD_SCALED_W: u32 = 0x0038_9620;
+    const MATH_SIN_COS: u32 = 0x0031_be50;
+    const MATH_ASIN: u32 = 0x0031_c128;
+    const MATH_ATAN: u32 = 0x0031_c228;
     const SPRINTF: u32 = 0x0041_7828;
     const USTR_SPRINTF_ASCII: u32 = 0x002c_27c0;
+    const STRCHR: u32 = 0x0041_6404;
+    const MEMSET: u32 = 0x0041_6210;
+    /// The producers the typed side folds into Rust (n47): the texture name builder, the package
+    /// entry name, and the four `MdfFile` entry points it calls as typed cores (whose callees
+    /// are still compared).
+    const BOLT_TEXTURE_NAME: u32 = 0x0014_b988;
+    const SHPS_GET_ENTRY_NAME: u32 = 0x003b_3d00;
+    const MDF_CTOR: u32 = 0x0031_4978;
+    const MDF_DTOR: u32 = 0x0031_4988;
+    const MDF_SET_BORROWED_DATA: u32 = 0x0031_4a40;
+    const MDF_CREATE_BY_NAME: u32 = 0x0031_4c00;
+    const MDF_FILE_CREATE_MODEL: u32 = 0x0031_4cb0;
 
-    /// The test's `map`: every call is compared as it is, except those on private stack buffers.
+    /// The test's `map`: every call is compared as it is, except those on private stack buffers
+    /// and the entry points of the folded producers.
     fn keep(_c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
-        if private(call[0] as u32, call[1] as u32) {
+        let target = call[0] as u32;
+        // The sun term's rotation and add are Rust values on the typed side (the old
+        // `Irradiance_AddCameraRelativeLight` runs them for real); the math leaves read `f12`
+        // only, so `f13` (a stale temporary of the old body) is not compared for them.
+        if matches!(target, IRRADIANCE_ROTATE | IRRADIANCE_ADD_SCALED_W) {
+            return fakes::Map::Drop(0);
+        }
+        if matches!(target, MATH_SIN_COS | MATH_ASIN | MATH_ATAN) {
+            let mut x = *call;
+            x[6] = 0;
+            return fakes::Map::As(x);
+        }
+        // Integer-only callees (`FindBone(model, 0, name)`, `SetLights(gfx, set, 1, gfx)`, the
+        // model and emitter renders): after
+        // the old body's real float code (`Irradiance_*` run inside `fold`) `f12`/`f13` hold
+        // whatever that code left, while the typed side's values are the last fake's: stale
+        // float lanes the callee never reads, so they are not compared.
+        if matches!(
+            target,
+            RIDER_MODEL_FIND_BONE
+                | SET_LIGHTS_TARGET
+                | CAMERA_VIEW_TARGET
+                | RIDER_MODEL_RENDER
+                | ATTACHED_EMITTER_FX_RENDER
+        ) {
+            let mut x = *call;
+            x[5] = 0;
+            x[6] = 0;
+            return fakes::Map::As(x);
+        }
+        if private(target, call[1] as u32)
+            || matches!(
+                target,
+                BOLT_TEXTURE_NAME
+                    | SHPS_GET_ENTRY_NAME
+                    | MDF_CTOR
+                    | MDF_DTOR
+                    | MDF_SET_BORROWED_DATA
+                    | MDF_CREATE_BY_NAME
+            )
+        {
             fakes::Map::Drop(0)
         } else {
             fakes::Map::Keep
@@ -3169,6 +3933,13 @@ mod tests {
             OVERRIDE_0019DF20,
             f_0019df20__generated,
             0x0019_df20
+        ),
+        (
+            fake_0019e070,
+            s03,
+            OVERRIDE_0019E070,
+            f_0019e070__generated,
+            0x0019_e070
         ),
         (
             fake_0019e238,
@@ -3689,6 +4460,27 @@ mod tests {
             0x0031_0c48
         ),
         (
+            fake_00310640,
+            s10,
+            OVERRIDE_00310640,
+            f_00310640__generated,
+            0x0031_0640
+        ),
+        (
+            fake_002f2088,
+            s09,
+            OVERRIDE_002F2088,
+            f_002f2088__generated,
+            0x002f_2088
+        ),
+        (
+            fake_0038ac20,
+            s12,
+            OVERRIDE_0038AC20,
+            f_0038ac20__generated,
+            0x0038_ac20
+        ),
+        (
             fake_00311110,
             s10,
             OVERRIDE_00311110,
@@ -3750,6 +4542,20 @@ mod tests {
             OVERRIDE_00312AB0,
             f_00312ab0__generated,
             0x0031_2ab0
+        ),
+        (
+            fake_0030d8b8,
+            s10,
+            OVERRIDE_0030D8B8,
+            f_0030d8b8__generated,
+            0x0030_d8b8
+        ),
+        (
+            fake_00314cb0,
+            s10,
+            OVERRIDE_00314CB0,
+            f_00314cb0__generated,
+            0x0031_4cb0
         ),
         (
             fake_00314fe8,
@@ -3973,8 +4779,17 @@ mod tests {
     /// What the fake sees at pointer `address` when a consumer is called: the record for call `n`.
     fn journal(c: &mut Cpu, n: u32, target: u32) {
         let a1 = c.g[A1][0] as u32;
+        let a2 = c.g[A2][0] as u32;
         let record = JOURNAL + 0x80 * n;
         c.bus.write32(record, target);
+        // The light set lent to `SetLights` (a real virtual boundary): its bytes at call time.
+        if target == SET_LIGHTS_TARGET {
+            for i in 0..IRRADIANCE_SIZE {
+                let byte = c.lbu(a1 + i) as u8;
+                c.bus.write8(LIGHTS_JOURNAL + i, byte);
+            }
+            return;
+        }
         let (source, bytes, text) = match target {
             RIDER_MODEL_APPLY_POSE => (a1, 0x40, false),
             OVERLAY_PLAY_OBJECT_ANIM | UI_TEXT_SET_STRING | UI_TEXT_SET_WIDE_STRING
@@ -3982,6 +4797,8 @@ mod tests {
             {
                 (a1, 0x40, true)
             }
+            // The texture file name the acquire reads from the lent buffer.
+            BOLT_FILE_ACQUIRE if on_stack(a2) => (a2, 0x40, true),
             _ => return,
         };
         let mut done = false;
@@ -4013,7 +4830,8 @@ mod tests {
                 pick(h, &[u64::MAX, 0, 1, 2, 3, 3, 5, 0x1_0000_0003])
             }
             BOLT_FILE_ACQUIRE => pick(h, &[u64::MAX, 0, 3, 7, 0x1_0000_0002]),
-            BOLT_FILE_GET_DATA => pick(h, &[0, pool(3) as u64, pool(5) as u64]),
+            BOLT_FILE_GET_DATA => pick(h, &[0, MDF_A as u64, MDF_B as u64]),
+            MDF_FILE_CREATE_MODEL => pick(h, &[0, pool(2) as u64, pool(4) as u64]),
             BOLT_FILE_IS_LOADED => pick(h, &[0, 1, 1, 1, 0x1_0000_0000]),
             UI_SCREEN_FIND_OBJECT => {
                 if h & 3 == 0 {
@@ -4032,6 +4850,32 @@ mod tests {
             MEM_ALLOC_NAMED => pool(n + 1) as u64,
             AUDIO_GET_INSTANCE => AUDIO_OBJ as u64,
             GFX_COUNT_TARGET => pick(h, &[0, 1, 2, 3, 5]),
+            _ => return None,
+        })
+    }
+
+    /// The graphics manager's `SetLights` slot (generic vtable entry 0x228 / 8) and the camera's
+    /// view-matrix slot (entry 35), their fake targets; the journal of the lent light set; the
+    /// word that switches the `RiderPreviewRender` answers on; its view matrix, bone table and
+    /// irradiance entries.
+    const SET_LIGHTS_TARGET: u32 = fakes::FAKE + 0x10 * (0x228 / 8);
+    const CAMERA_VIEW_TARGET: u32 = fakes::FAKE + 0x10 * 35;
+    const LIGHTS_JOURNAL: u32 = DATA + 0x1_0000;
+    const RENDER_FLAG: u32 = DATA + 0xc;
+    const VIEW_MATRIX: u32 = DATA + 0x1_0200;
+    const BONE_TABLE: u32 = DATA + 0x1_0400;
+    const ENTRIES: u32 = DATA + 0x1_0800;
+
+    /// The answers of the `RiderPreviewRender` fixture: bounded bone indices, the irradiance
+    /// entries and the camera's view matrix (all in float-filled areas).
+    fn render_special(target: u32, h: u64) -> Option<u64> {
+        Some(match target {
+            IRRADIANCE_GET_ENTRY_BY_NAME => pick(
+                h,
+                &[ENTRIES as u64, ENTRIES as u64 + 0x10, ENTRIES as u64 + 0x40],
+            ),
+            RIDER_MODEL_FIND_BONE => pick(h, &[0, 1, 2, 5, 9]),
+            CAMERA_VIEW_TARGET => VIEW_MATRIX as u64,
             _ => return None,
         })
     }
@@ -4085,6 +4929,11 @@ mod tests {
         }
         if let Some(special) = special(target, n, h) {
             answer = special;
+        }
+        if c.bus.read32(RENDER_FLAG) != 0 {
+            if let Some(special) = render_special(target, h) {
+                answer = special;
+            }
         }
         c.g[V0][0] = answer;
         c.f[0] = FLOATS[(fakes::mix((n as u64) << 8 ^ target as u64) % 8) as usize];
@@ -4259,6 +5108,153 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------------------------
+    // `RiderPreviewRender`: the old body's `Irradiance_Clear` and `Irradiance_AddScaled` are Rust
+    // values on the typed side, so on the old side they run real code inside `fold` (their RAM
+    // effects stay in the diff, their entries and subtree are not compared; the gate is off
+    // inside so the real `strcmp` and friends run). `Irradiance_AddCameraRelativeLight` is
+    // typed as a core that makes the same guest calls (camera view slot, math leaves), so only
+    // its own entry is removed here and its inner calls stay in the comparison.
+
+    fn fold_real(c: &mut Cpu, body: fn(&mut Cpu)) {
+        c.bus.write32(GATE, 0);
+        fakes::fold(c, body);
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn fake_irradiance_clear(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_irradiance_clear),
+                ee::s12::f_00389260__generated,
+            );
+        }
+        fold_real(c, ee::s12::f_00389260__generated);
+    }
+
+    fn fake_irradiance_add_scaled(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_irradiance_add_scaled),
+                ee::s12::f_00389590__generated,
+            );
+        }
+        fold_real(c, ee::s12::f_00389590__generated);
+    }
+
+    fn fake_irradiance_camera_light(c: &mut Cpu) {
+        if c.bus.read32(GATE) == MAGIC {
+            // The trace recorded this entry before the override ran: the typed core is not a
+            // guest call.
+            ssx3_ee_rt::prof::trace::pop_last();
+        }
+        fakes::fall_back(
+            c,
+            fakes::prev_cell(fake_irradiance_camera_light),
+            ee::s12::f_00389cb8__generated,
+        );
+    }
+
+    fn install_render_fakes() {
+        fakes::hook(
+            addr_of_mut!(ee::s12::OVERRIDE_00389260),
+            fake_irradiance_clear,
+            fakes::prev_cell(fake_irradiance_clear),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s12::OVERRIDE_00389590),
+            fake_irradiance_add_scaled,
+            fakes::prev_cell(fake_irradiance_add_scaled),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s12::OVERRIDE_00389CB8),
+            fake_irradiance_camera_light,
+            fakes::prev_cell(fake_irradiance_camera_light),
+        );
+    }
+
+    /// Float-filled areas and the camera/constants the sun term reads: the view matrix, the bone
+    /// table, the irradiance entries, the camera (the graphics object, whose method table has
+    /// the view slot) and the image's constant vectors, matrices and the axis-swap static.
+    fn render_scene(c: &mut Cpu, seed: u32, rng: &mut difftest::Rng) {
+        install_render_fakes();
+        c.bus.write32(RENDER_FLAG, 1);
+        let quad = |rng: &mut difftest::Rng, range: f32| {
+            [
+                rng.f32(range),
+                rng.f32(range),
+                rng.f32(range),
+                rng.f32(range),
+            ]
+        };
+        let overhead = seed % 5 == 0;
+        for i in 0..4 {
+            let view = if overhead { [0; 4] } else { quad(rng, 2.0) };
+            difftest::put_vec(c, VIEW_MATRIX + 0x10 * i, view);
+        }
+        for i in 0..32 {
+            let bone = quad(rng, 100.0);
+            difftest::put_vec(c, BONE_TABLE + 0x10 * i, bone);
+        }
+        if overhead {
+            // The sun straight above the camera: no horizontal part.
+            for k in 0..32u32 {
+                difftest::put_vec(c, BONE_TABLE + 0x20 * k, [0, 0, 0x4000_0000, 0x3f80_0000]);
+            }
+        }
+        for i in 0..40 {
+            let word = rng.f32(2.0);
+            c.bus.write32(ENTRIES + 4 * i, word);
+        }
+        for model in [pool(1), pool(2)] {
+            c.bus.write32(model + MODEL_BONE_TABLE, BONE_TABLE);
+        }
+        c.bus.write32(GAME_GP + 0x2a90, GFX_OBJ);
+        let pole = match seed % 7 {
+            1 => [0; 4],
+            2 | 4 => quad(rng, 1e25),
+            _ => quad(rng, 1.0),
+        };
+        difftest::put_vec(c, 0x004f_f140, pole);
+        for at in [0x004f_f150, 0x004f_f160, 0x004f_f130] {
+            let v = quad(rng, 1.0);
+            difftest::put_vec(c, at, v);
+        }
+        for i in 0..4 {
+            let frame = quad(rng, 2.0);
+            difftest::put_vec(c, 0x004f_f1a0 + 0x10 * i, frame);
+            let swap = quad(rng, 2.0);
+            difftest::put_vec(c, 0x0050_0c60 + 0x10 * i, swap);
+        }
+        c.bus.write32(GAME_GP + 0x28b4, seed & 1);
+        // The preview: pending (negative = loaded), model, posed, type, outfit, layer.
+        put(
+            c,
+            P_PENDING,
+            [u32::MAX, u32::MAX, u32::MAX, u32::MAX, 0, 1][digit(seed, 100, 6)],
+        );
+        put(
+            c,
+            P_MODEL,
+            [pool(1), pool(2), pool(1), 0][digit(seed, 101, 4)],
+        );
+        put(c, P_POSED, [1, 1, 1, 0, 2][digit(seed, 102, 5)]);
+        put(
+            c,
+            P_CHAR,
+            [u32::MAX, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12][digit(seed, 103, 14)],
+        );
+        put(c, P_OUTFIT, [0, 1, 0, 7][digit(seed, 104, 4)]);
+        put(
+            c,
+            P_LAYER,
+            [u32::MAX, 0, 3, 31, 40, 0x8000_0000, 1][digit(seed, 105, 7)],
+        );
+        c.g[A0][0] = wide(THIS, seed);
+    }
+
+    // -----------------------------------------------------------------------------------------
     // The FEModule rider previews. `rider` draws the fields the bodies branch on: the character
     // and profile (negative, small, out of range), the model, animation and effect objects (null or
     // pool objects whose vtables answer), the stage flags, the pending load and the pose words.
@@ -4367,6 +5363,62 @@ mod tests {
             }
         }
     );
+    // The render: not loaded (pending, no model, not posed) or drawn for every rider type with
+    // and without the outfit override (types 0, 7, 8 and the rest, a negative and an
+    // out-of-table one), with and without a layer, the camera sun directly overhead (no
+    // azimuth), a zero pole (tiny length product), a huge pole (both clamps), either sign of
+    // the sun's `y`, and the swap matrix built or not. The light set is compared through the
+    // bytes the `SetLights` fake sees. Not reproduced on purpose: the old stack scratch
+    // (`Irradiance_Clear`'s zeroed set, the sun quad and the lobe), whose contents the
+    // typed side keeps as values.
+    boundary_test!(
+        render_boundary,
+        0x0019_ee88,
+        ee::s03::f_0019ee88__generated,
+        rider_preview_render_a,
+        400,
+        |c, seed, rng| {
+            rider(c, seed);
+            render_scene(c, seed, rng);
+        }
+    );
+    /// The root bone is read from the typed skeleton: its block still holds the old poses until
+    /// the render writes it back.
+    #[test]
+    fn render_writes_the_typed_skeleton_back() {
+        use ssx3_game_animation::animmodel::SkelPoses;
+        let mut c = difftest::fresh();
+        let mut rng = setup(&mut c, 1, 0x0019_ee88);
+        render_scene(&mut c, 1, &mut rng);
+        put(&mut c, P_PENDING, u32::MAX);
+        put(&mut c, P_MODEL, pool(1));
+        put(&mut c, P_POSED, 1);
+        c.note_block(BONE_TABLE, 0x400);
+        let moved = |k: u32| {
+            [
+                0x4000_0000 | k,
+                0x4100_0000,
+                0x4200_0000,
+                0x3f80_0000,
+                0,
+                0,
+                0,
+                0,
+            ]
+        };
+        for k in 0..32u32 {
+            assert!(c.array::<SkelPoses>(BONE_TABLE).unwrap().set(k, moved(k)));
+        }
+        rider_preview_render_a(&mut c);
+        for k in 0..32u32 {
+            let block = [0, 4, 8, 12].map(|o| c.bus.read32(BONE_TABLE + 0x20 * k + o));
+            assert_eq!(
+                block,
+                [moved(k)[0], moved(k)[1], moved(k)[2], moved(k)[3]],
+                "bone {k}"
+            );
+        }
+    }
     boundary_test!(
         get_anim_id_boundary,
         0x0019_f740,
@@ -4442,6 +5494,150 @@ mod tests {
             c.g[T0][0] = (rng.next_u32() as u64) << 32 | rng.next_u32() as u64;
         }
     );
+    /// The file name strings the bolt entries and bolt records point at (`TEXT + 0x20 * k`): no
+    /// placeholder, one and two groups of `$`, a name that is all placeholders, a `$` before the
+    /// extension, and a name that matches the archive's first model (case-insensitively).
+    const NAME_STRINGS: [&[u8]; 6] = [
+        b"plain.bin\0",
+        b"a$$b.bin\0",
+        b"x$y$z.bin\0",
+        b"$$\0",
+        b"k.$$.bin\0",
+        b"abcdef.rgb\0",
+    ];
+
+    fn text(k: usize) -> u32 {
+        TEXT + 0x20 * k as u32
+    }
+
+    fn write_strings(c: &mut Cpu) {
+        for (k, string) in NAME_STRINGS.iter().enumerate() {
+            for (i, &byte) in string.iter().enumerate() {
+                c.bus.write8(text(k) + i as u32, byte);
+            }
+        }
+    }
+
+    /// The bolt entries of `BoltsDB_GetCharBolts` (`PARTS_OBJ`, 0x38 bytes each): the group byte
+    /// (type 6 for the extra textures; -1 is the entry without a group) and the name pointer
+    /// (none, or one of the strings).
+    fn bolt_names(c: &mut Cpu, seed: u32) {
+        write_strings(c);
+        for index in 0..6u32 {
+            let part = PARTS_OBJ + 0x38 * index;
+            c.bus
+                .write8(part + 3, [6, 6, 6, 0xff, 1, 6][digit(seed, index + 100, 6)]);
+            let name = [0, text(0), text(1), text(2), text(3), text(4), text(1)]
+                [digit(seed, index + 110, 7)];
+            c.bus.write32(part + 0x2c, name);
+        }
+    }
+
+    boundary_test!(
+        request_extra_textures_boundary,
+        0x0019_e7f0,
+        ee::s03::f_0019e7f0__generated,
+        rider_preview_request_extra_textures_a,
+        240,
+        |c, seed, _rng| {
+            rider(c, seed);
+            bolt_names(c, seed);
+        }
+    );
+    // Branches the fixtures reach: no bolts (count 0), a part of another type, a mapped texture
+    // slot, an entry with no name or no group (the name builder answers 0), a name without `$`
+    // (taken as it is), and `$` names filled from the other owned bolts of the group (the
+    // fixture's owned flag, group and key words vary per seed). Which of the substitution
+    // endings (the extension, the end, a second `$`) each seed reaches is not controlled.
+    boundary_test!(
+        request_bolt_textures_boundary,
+        0x0019_fbe0,
+        ee::s03::f_0019fbe0__generated,
+        rider_preview_request_bolt_textures_a,
+        240,
+        |c, seed, _rng| {
+            rider(c, seed);
+            bolt_names(c, seed);
+            c.g[A1][0] = wide(PROFILE_OBJ, seed);
+            c.g[A3][0] = [0, 1, 5, 0x1_0000_0001][digit(seed, 94, 4)];
+        }
+    );
+
+    /// A shape package at `MDF_A`: the entry count (none, one to three, a negative count) and
+    /// per entry a tag and a data offset.
+    fn shape_package(c: &mut Cpu, seed: u32) {
+        let count = [0u32, 1, 2, 3, 3, u32::MAX][digit(seed, 95, 6)];
+        c.bus.write32(MDF_A + PKG_COUNT, count);
+        for index in 0..4u32 {
+            let tag = 0x6161_6100 | (digit(seed, 96 + index, 6) as u32 + 0x30);
+            c.bus.write32(MDF_A + PKG_ENTRY_TAG + 8 * index, tag);
+            c.bus
+                .write32(MDF_A + PKG_ENTRY_OFFSET + 8 * index, 0x40 * (index + 1));
+        }
+        c.g[A1][0] = wide(MDF_A, seed);
+        c.g[A2][0] = [0, 1, 0x1_0000_0000, 7][digit(seed, 100, 4)];
+    }
+
+    // Branches: an empty or negative-count package (the old body leaves `v0`), a name the
+    // texture table does not know (copied, added through slot 0x170, the id and the count
+    // stored) and a known one with and without `replace` (slot 0x180 or nothing); `FindTexture`
+    // and `strcmp` answer per seed, so both outcomes occur.
+    boundary_test!(
+        load_shape_textures_boundary,
+        0x0019_f908,
+        ee::s03::f_0019f908__generated,
+        rider_preview_load_shape_textures_a,
+        240,
+        |c, seed, _rng| {
+            rider(c, seed);
+            shape_package(c, seed);
+        }
+    );
+
+    /// The MDF archives `BoltFile_GetData` answers with (`MDF_A`, `MDF_B`: header, model records
+    /// at `+0x40`, 0x60 bytes each, the name first) and the bolt records' model names.
+    fn mdf_archives(c: &mut Cpu, seed: u32) {
+        write_strings(c);
+        for (base, salt) in [(MDF_A, 0u32), (MDF_B, 1)] {
+            let models = digit(seed, 150 + salt, 3) as u16;
+            c.bus.write16(base + 4, models);
+            c.bus.write16(base + 6, 0x40);
+            c.bus.write32(base + 8, 0x80);
+            for (i, string) in [&b"ABCDEF.RGB\0"[..], &b"other.rgb\0"[..]]
+                .iter()
+                .enumerate()
+            {
+                for (k, &byte) in string.iter().enumerate() {
+                    c.bus.write8(base + 0x40 + 0x60 * i as u32 + k as u32, byte);
+                }
+            }
+        }
+        for index in 0..8u32 {
+            let record = DB_RECORDS + 0x38 * index;
+            c.bus.write32(
+                record + 0x18,
+                [0, text(5), text(1), text(5)][digit(seed, index + 160, 4)],
+            );
+        }
+    }
+
+    // Branches: models done (returns 1), a model file not loaded (0), no parts, a part with no
+    // slot, a file with no data, a file with data whose parts' bolt records name a model that
+    // the archive has (added to the preview's model), has not, or that has no name, and the
+    // parts that share the slot (released and unmapped).
+    boundary_test!(
+        poll_models_boundary,
+        0x001a_0100,
+        ee::s03::f_001a0100__generated,
+        rider_preview_poll_models_a,
+        240,
+        |c, seed, _rng| {
+            rider(c, seed);
+            put(c, P_MODELS_DONE, [0, 0, 0, 1][digit(seed, 140, 4)]);
+            mdf_archives(c, seed);
+        }
+    );
+
     boundary_test!(
         play_pending_speech_boundary,
         0x001a_0358,

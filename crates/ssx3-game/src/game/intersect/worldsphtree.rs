@@ -332,7 +332,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
 
     use ssx3_ee as ee;
@@ -730,12 +729,4 @@ pub(crate) mod tests {
     }
 
     // Gather fixtures.
-
-    /// Sixteen random floats at `addr` (a 4x4 matrix or four vectors).
-    pub(crate) fn oc686_put_floats(c: &mut Cpu, r: &mut Rng, addr: u32, n: u32, range: f32) {
-        for i in 0..n {
-            let v = r.f32(range);
-            c.bus.write32(addr + 4 * i, v);
-        }
-    }
 }

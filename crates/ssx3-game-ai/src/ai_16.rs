@@ -117,15 +117,15 @@ const END_ANIM_DELTA: u32 = 0x18f - 0x175;
 
 /// The AI manager (`cAI`) is a typed object (`ssx3_game_base::race::Ai`); the offsets below only
 /// place the fixtures' words.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PLAYERS: u32 = 0x40;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_PLAYER_COUNT: u32 = 0x7c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_COMPUTER_COUNT: u32 = 0x80;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_ACTOR_COUNT: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_MISSION_COUNT: u32 = 0x88;
 /// A controller list entry: its rider (`+0x18`).
 const ENTRY_RIDER: u32 = 0x18;

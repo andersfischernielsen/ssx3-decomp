@@ -120,7 +120,7 @@ const MATS_QUAD_1: u32 = 0x20;
 const MATS_QUAD_2: u32 = 0x30;
 
 const WORLD_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_RACE: u32 = 0x44;
 const VIEW_DATA_STRIDE: u32 = 0xb0;
 const RACE_DISTANCE: u32 = 0x48;

@@ -18,20 +18,13 @@
 //! unwind/resume points (their adapters accept the old loop-head PCs). `cGameComm_FlushSendQueue`
 //! is a structured loop (`deliver_event_here` at `0x257df8`).
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`):
-//! - `cGameComm_SendPacket` (0x00257e98): its private `0x140`-byte frame holds the 4-byte packet
-//!   header + payload at `sp+0`; legacy `EA_Mem_Copy` (0x003e6574) writes the payload bytes at
-//!   `sp+4`, and that private buffer is then passed across calls to legacy
-//!   `cCommSystem_ChannelSend` (0x00255e00) or (after `cGameComm_AllocPacket`) to a second legacy
-//!   `EA_Mem_Copy` (0x003e6574). The exact frontier is `SendPacket`'s stack buffer
-//!   `sp+0..sp+4+len` (the header sb/sh/sb at `sp`, the first `EA_Mem_Copy` payload at `sp+4`,
-//!   and the later `ChannelSend`/`EA_Mem_Copy` reads of `sp`).
-//! - `cGameComm_ProcessControlPackets` (0x00257f98): legacy `cGameComm_PopPacket` (0x00257bd8)
-//!   fills the private 12-byte command record at `sp+0`, whose type byte `sp+0` selects the
-//!   dispatch and whose `AITick`/`CheckSum` at `sp+4`/`sp+8` are read back by the typed body
-//!   (case 4 writes them to `mCheckSumReceived`/`mAITick[1]`/`mCheckSumBuffer`). The exact
-//!   frontier is `ProcessControlPackets`'s stack record `sp+0..sp+0xc` (the `PopPacket` call and
-//!   the case 0..5 reads of it).
+//! `cGameComm_SendPacket` and `cGameComm_ProcessControlPackets` are typed here (cluster n47).
+//! `SendPacket` builds the packet (4-byte header and payload) in Rust and lends it, in a scratch
+//! frame of the old frame size (`0x140`, so the address matches the old body's `sp`), to the
+//! register-level `ChannelSend` or to the one `EA_MemCopy` into the queued packet; the old
+//! payload copy into the stack buffer is a Rust read of the source. `ProcessControlPackets`
+//! pops each command through the owned `gamecomm_2::pop_packet_value` core and reads its type,
+//! `AITick` and `CheckSum` from the returned bytes (the old 12-byte stack record is gone).
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart from the
 //! resumable frames and the 12-byte command buffer lent to the single `SendPacket` call in
@@ -39,9 +32,10 @@
 //! (native code charges no cycles), and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, arg64, div, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::gamecomm_2::pop_packet_value;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -59,6 +53,9 @@ const C_GAME_COMM_LATCH_RESULT_FLAGS: u32 = 0x0025_7678;
 const C_GAME_COMM_END_SESSION: u32 = 0x0025_78f8;
 const C_GAME_COMM_POP_PACKET: u32 = 0x0025_7bd8;
 const C_GAME_COMM_SEND_PACKET: u32 = 0x0025_7e98;
+const C_GAME_COMM_FLUSH_SEND_QUEUE: u32 = 0x0025_7dc0;
+const C_GAME_COMM_ALLOC_PACKET: u32 = 0x0025_8188;
+const EA_MEM_COPY: u32 = 0x003e_6574;
 const C_GAME_COMM_FREE_PACKET: u32 = 0x0025_81b8;
 const C_GAME_COMM_SET_TIMEOUT_TIMER: u32 = 0x0025_8870;
 const C_GAME_COMM_UPDATE_IDLE_KICK_TIMER: u32 = 0x0025_88a8;
@@ -95,7 +92,9 @@ const STRNCPY: u32 = 0x0041_6ce0;
 const GP_COMM_SYSTEM: u32 = 0x238;
 const GP_APP: u32 = 0x848;
 const APP_BE: u32 = 0x78;
+const APP_TIMER_HZ: u32 = 0x10;
 const APP_TIMER_PERIOD: u32 = 0x14;
+const APP_TIMER_TICK: u32 = 0x18;
 const APP_GAME_MODULE: u32 = 0x84;
 const COMM_SYS_BROADBAND: u32 = 0x2c;
 
@@ -128,6 +127,16 @@ const C_SERVER_SIGNATURE: u32 = 0xf0;
 const C_BE_BUFFER: u32 = 0x3ec;
 const C_BE_BUFFER_SIZE: u32 = 0x3f0;
 const C_SYNC_WAIT_COMPLETE: u32 = 0x3f4;
+const C_REMOTE_DISCONNECTED: u32 = 0x14;
+const C_REMOTE_END_TIME: u32 = 0x3c;
+const C_PAUSE_COUNT_1: u32 = 0x50;
+const C_REMOTE_UNPLUG_COUNT: u32 = 0x58;
+const C_OVERLAY_TIMEOUT: u32 = 0x64;
+const C_REMOTE_EXIT_GAME: u32 = 0x88;
+const C_REMOTE_END_GAME: u32 = 0x8c;
+const C_CHECKSUM_RECEIVED: u32 = 0x404;
+const C_AI_TICK_PEER: u32 = 0x40c;
+const C_CHECKSUM_BUFFER: u32 = 0x500;
 const C_UNPAUSE_FLAG: u32 = 0x3f8;
 const C_UNPAUSE_TIMER: u32 = 0x3fc;
 const C_NUM_SAMPLES: u32 = 0x120;
@@ -270,6 +279,189 @@ pub fn c_game_comm_flush_send_queue(c: &mut Cpu, comm: u64) -> R<()> {
         break;
     }
     Ok(())
+}
+
+// --- cGameComm_SendPacket (0x00257e98). --------------------------------------------------------
+
+/// `bool cGameComm_writePacket(cGameComm* self, int type, const void* data, int len)`
+/// (0x00257e98): with no comm error, flush the write queue, build the packet (type byte, zero,
+/// the 16-bit size `len + 4`, then `len` payload bytes) and send it straight through the channel
+/// when the write queue is empty and the channel accepts it; otherwise copy it into a new packet
+/// block at the queue head (ring of 32, signed remainder). Returns 1 when queued or sent, 0
+/// after an error.
+///
+/// Boundary: the packet bytes are built in Rust and lent in a scratch frame (the old frame's
+/// size, so `ChannelSend` and `EA_MemCopy` see the old `sp`) to those two register-level calls.
+pub fn c_game_comm_send_packet(c: &mut Cpu, this64: u64, kind: u64, data: u64, len: u64) -> R<u64> {
+    let this = this64 as u32;
+    if c.lw(this.wrapping_add(C_ERROR)) != 0 {
+        return Ok(0);
+    }
+    // `EA_MemCopy`'s signed count and the 16-bit packet size.
+    let count = len as u32 as i32;
+    let total = (len as u32).wrapping_add(4) & 0xffff;
+    let frame = if count > 0xec {
+        (count as u32).wrapping_add(0x34) & !0xf
+    } else {
+        0x140
+    };
+    with_stack(c, frame, |c, buf| {
+        call4(c, C_GAME_COMM_FLUSH_SEND_QUEUE, [this64, 0, 0, 0])?;
+        let mut bytes = vec![kind as u8, 0, total as u8, (total >> 8) as u8];
+        if count > 0 {
+            let source = data as u32;
+            for i in 0..count as u32 {
+                bytes.push(c.lbu(source.wrapping_add(i)) as u8);
+            }
+        }
+        for (i, byte) in bytes.iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), (*byte).into());
+        }
+        let head = c.lw(this.wrapping_add(C_WRITE_QUEUE + C_WQ_HEAD));
+        let tail = c.lw(this.wrapping_add(C_WRITE_QUEUE + C_WQ_TAIL));
+        if tail == head {
+            let comm = c.lw(gp_sub(c, GP_COMM_SYSTEM));
+            let channel = c.lw(this.wrapping_add(C_CHANNEL));
+            let sent = call4(
+                c,
+                C_COMM_SYSTEM_CHANNEL_SEND,
+                [comm, channel, sx(buf), total as u64],
+            )?;
+            if sent != 0 {
+                return Ok(1);
+            }
+        }
+        let packet = call4(c, C_GAME_COMM_ALLOC_PACKET, [this64, 0, 0, 0])?;
+        call4(c, EA_MEM_COPY, [packet, sx(buf), total as u64, 0])?;
+        let head = c.lw(this.wrapping_add(C_WRITE_QUEUE + C_WQ_HEAD)) as u32;
+        let rounded = if (head as i32) > -1 {
+            head
+        } else {
+            head.wrapping_add(0x1f)
+        };
+        let rounded = (((rounded as i32) >> 5) as u32).wrapping_shl(5);
+        let offset = head.wrapping_sub(rounded).wrapping_shl(2);
+        c.sw(
+            this.wrapping_add(C_WRITE_QUEUE + C_WQ_HEAD),
+            head.wrapping_add(1) as u64,
+        );
+        c.sw(
+            this.wrapping_add(offset)
+                .wrapping_add(C_WRITE_QUEUE + C_WQ_SLOTS),
+            packet,
+        );
+        Ok(1)
+    })
+}
+
+// --- cGameComm_ProcessControlPackets (0x00257f98). ---------------------------------------------
+
+/// `void cGameComm_updateCmdQueue(cGameComm* self)` (0x00257f98): pop every command packet
+/// (ring 3: `{type, pad, AITick, CheckSum}`) and apply it: 0 peer paused (arm the link timeout
+/// timer, or just flag the unpause), 1 peer resumed (reset the waiting state, re-arm the
+/// timeout or idle-kick timer), 2 peer unplugged, 3 sync wait complete, 4 checksum (frame and
+/// value into the 60-entry ring), 5 peer exits the game; other types are ignored. The loop's
+/// event back edge is at `0x257fb0`.
+///
+/// Not covered: a packet whose payload is shorter than the 12-byte record (the old record kept
+/// stale stack words there); missing bytes read as zero.
+pub fn c_game_comm_process_control_packets(c: &mut Cpu, this: u32) -> R<()> {
+    loop {
+        let (len, record) = pop_packet_value(c, this, 3)?;
+        if len == 0 {
+            return Ok(());
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x0025_7fb0);
+        }
+        let word = |at: usize| -> u32 {
+            let mut w = [0u8; 4];
+            for (i, b) in w.iter_mut().enumerate() {
+                *b = record.get(at + i).copied().unwrap_or(0);
+            }
+            u32::from_le_bytes(w)
+        };
+        let rd = |c: &mut Cpu, field: u32| c.lw(this.wrapping_add(field)) as u32;
+        match record.first().copied().unwrap_or(0) {
+            0 => {
+                if rd(c, C_GAME_START_GATE) == 0 {
+                    call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [this as u64, 0xe4c, 1, 0])?;
+                } else {
+                    c.sw(this.wrapping_add(C_UNPAUSE_FLAG), 1);
+                }
+                let pauses = rd(c, C_PAUSE_COUNT_1);
+                c.sw(this.wrapping_add(C_PEER_PAUSED), 1);
+                c.sw(this.wrapping_add(C_SYNC_INPUT_DELAY), 0);
+                c.sw(
+                    this.wrapping_add(C_PAUSE_COUNT_1),
+                    pauses.wrapping_add(1) as u64,
+                );
+                c.sw(this.wrapping_add(C_UNPAUSE_TIMER), 0);
+            }
+            1 => {
+                c.sw(this.wrapping_add(C_SYNC_INPUT_DELAY), 0);
+                let local_paused = rd(c, C_PAUSE_MENU);
+                c.sw(this.wrapping_add(C_PEER_PAUSED), 0);
+                if local_paused != 0 && (rd(c, C_OVERLAY_TIMEOUT) as i32) > 0 {
+                    c.sw(this.wrapping_add(C_OVERLAY_TIMEOUT), 0x4b0);
+                }
+                let gate = rd(c, C_GAME_START_GATE);
+                c.sw(this.wrapping_add(C_UNPAUSE_FLAG), 0);
+                c.sw(this.wrapping_add(C_WAITING_TIMER), 0);
+                c.sw(this.wrapping_add(C_WAITING_MESSAGE), 0);
+                if gate == 0 {
+                    call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [this as u64, 0x708, 0, 0])?;
+                } else {
+                    call4(
+                        c,
+                        C_GAME_COMM_UPDATE_IDLE_KICK_TIMER,
+                        [this as u64, 0, 0, 0],
+                    )?;
+                }
+            }
+            2 => {
+                let unplugs = rd(c, C_REMOTE_UNPLUG_COUNT);
+                c.sw(
+                    this.wrapping_add(C_REMOTE_UNPLUG_COUNT),
+                    unplugs.wrapping_add(1) as u64,
+                );
+            }
+            3 => c.sw(this.wrapping_add(C_SYNC_WAIT_COMPLETE), 1),
+            4 => {
+                let tick = word(4) as i32;
+                c.sw(this.wrapping_add(C_CHECKSUM_RECEIVED), 1);
+                c.sw(this.wrapping_add(C_AI_TICK_PEER), tick as u32 as u64);
+                let slot = ((tick / 60) % 60) as u32;
+                c.sw(
+                    this.wrapping_add(slot.wrapping_shl(2))
+                        .wrapping_add(C_CHECKSUM_BUFFER),
+                    word(8) as u64,
+                );
+            }
+            5 => {
+                c.sw(this.wrapping_add(C_REMOTE_EXIT_GAME), 1);
+                if rd(c, C_REMOTE_END_TIME) == 0 {
+                    let app = c.lw(gp_sub(c, GP_APP)) as u32;
+                    let tick = rd_at(c, app.wrapping_add(APP_TIMER_TICK));
+                    let hz = rd_at(c, app.wrapping_add(APP_TIMER_HZ));
+                    let (quotient, _) = div(c, tick, hz);
+                    c.sw(this.wrapping_add(C_REMOTE_END_TIME), quotient as u64);
+                }
+                let error = rd(c, C_ERROR);
+                c.sw(this.wrapping_add(C_PEER_PAUSED), 0);
+                c.sw(this.wrapping_add(C_CONNECTED), 0);
+                c.sw(this.wrapping_add(C_REMOTE_DISCONNECTED), 1);
+                if error == 0 && (rd(c, C_STATE) as i32) < 15 {
+                    c.sw(this.wrapping_add(C_REMOTE_END_GAME), 1);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn rd_at(c: &mut Cpu, at: u32) -> u32 {
+    c.lw(at) as u32
 }
 
 // --- cGameComm_RecvGamePacket (0x00258160). ----------------------------------------------------
@@ -945,6 +1137,18 @@ fn a_c_game_comm_flush_send_queue(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_c_game_comm_send_packet(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_game_comm_send_packet(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_u64(c, ra, r);
+}
+
+fn a_c_game_comm_process_control_packets(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_game_comm_process_control_packets(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_c_game_comm_recv_game_packet(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_game_comm_recv_game_packet(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
@@ -1078,10 +1282,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_c_game_comm_flush_send_queue,
         "cGameComm_FlushSendQueue",
     ),
-    // 0x0025_7e98 cGameComm_SendPacket: held under Rule 4 (legacy EA_Mem_Copy writes the
-    // private stack payload then ChannelSend/a second EA_Mem_Copy consumes it).
-    // 0x0025_7f98 cGameComm_ProcessControlPackets: held under Rule 4 (legacy PopPacket writes
-    // the private 12-byte command record that typed code reads back).
+    (
+        0x0025_7e98,
+        a_c_game_comm_send_packet,
+        "cGameComm_SendPacket",
+    ),
+    (
+        0x0025_7f98,
+        a_c_game_comm_process_control_packets,
+        "cGameComm_ProcessControlPackets",
+    ),
     (
         0x0025_8160,
         a_c_game_comm_recv_game_packet,
@@ -1177,7 +1387,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
 
@@ -1207,6 +1417,12 @@ mod tests {
     const BUF: u32 = DATA + 0x30000;
     const BUF2: u32 = DATA + 0x31000;
 
+    /// `SendPacket`/`ProcessControlPackets` extras (cluster n47): `+0` journal the bytes each
+    /// `ChannelSend` is given into `JOURNAL`, `+4` the journal's call counter, `+8` let `PopPacket`
+    /// run for real.
+    const CFG_N47: u32 = DATA + 0x10500;
+    const JOURNAL: u32 = DATA + 0x38000;
+
     fn cfg64(c: &mut Cpu, idx: u32) -> u64 {
         c.bus.read64(CFG + 8 * idx)
     }
@@ -1231,6 +1447,9 @@ mod tests {
         }
         c.bus.write64(RESULT, 0);
         c.bus.write32(CNT, 0);
+        for i in 0..4u32 {
+            c.bus.write32(CFG_N47 + 4 * i, 0);
+        }
         arm(c);
     }
 
@@ -1254,13 +1473,38 @@ mod tests {
         fake_channel_send,
         s06,
         f_00255e00__generated,
-        |c: &mut Cpu| cfg64(c, 12)
+        |c: &mut Cpu| {
+            if c.bus.read32(CFG_N47) != 0 {
+                let n = c.bus.read32(CFG_N47 + 4);
+                c.bus.write32(CFG_N47 + 4, n.wrapping_add(1));
+                let src = c.g[A2][0] as u32;
+                let len = (c.g[A3][0] as u32).min(0x100);
+                for i in 0..len {
+                    let byte = c.lbu(src.wrapping_add(i));
+                    c.sb(JOURNAL + 0x100 * (n & 3) + i, byte);
+                }
+            }
+            cfg64(c, 12)
+        }
     );
+    /// `PopPacket` answers from the config word, or (`CFG_N47 + 8`) runs for real.
+    fn fake_pop_packet(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC || c.bus.read32(CFG_N47 + 8) != 0 {
+            return fall_back(
+                c,
+                prev_cell(fake_pop_packet),
+                ssx3_ee::s06::f_00257bd8__generated,
+            );
+        }
+        let v = cfg64(c, 13);
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    }
     gated_fake!(
-        fake_pop_packet,
+        fake_receive_packets,
         s06,
-        f_00257bd8__generated,
-        |c: &mut Cpu| cfg64(c, 13)
+        f_00257cd8__generated,
+        |_c: &mut Cpu| 0
     );
     gated_fake!(
         fake_send_packet,
@@ -1469,6 +1713,11 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257E98),
                 fake_send_packet,
                 prev_cell(fake_send_packet),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257CD8),
+                fake_receive_packets,
+                prev_cell(fake_receive_packets),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s06::OVERRIDE_002581B8),
@@ -2639,6 +2888,210 @@ mod tests {
             32,
             &on_countdown_start_fixture,
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- cGameComm_SendPacket. -----------------------------------------------------------------
+    // Queue states (`seed % 6`): empty with the channel accepting (direct send, return 1); empty
+    // with the channel refusing (queued at head 0); head 33 (ring index 1 after the rounding);
+    // head -2 (negative index, the slot store lands on the head word itself); one stuck packet
+    // (flush stalls, queued at head 2); one packet the flush drains and then a direct send.
+    // Payload lengths 0, 1, 12, 0x40, 0xec; the error word set (return 0, nothing called); the
+    // object pointer with a high word; a type argument with a high word. The `ChannelSend`
+    // fake journals the bytes it is lent, and the queued packet block is compared in RAM, so the
+    // packet bytes (type, size, payload) are checked on both paths. The old body's first
+    // `EA_MemCopy` (payload into its stack buffer) is the typed side's Rust read of the source:
+    // dropped from the old call list.
+
+    result_pair!(
+        old_send_packet,
+        new_send_packet,
+        ssx3_ee::s06::f_00257e98__generated,
+        a_c_game_comm_send_packet,
+    );
+
+    const SEND_SRC: u32 = BUF + 0x100;
+    const SEND_BLOCK: u32 = BUF2 + 0x800;
+
+    fn send_packet_fixture(c: &mut Cpu, seed: u32) {
+        start(c, seed, 0x0025_7e98);
+        let mut r = Rng(0x257e98_0000 ^ seed as u64);
+        fill(c, &mut r, COMM, 0x600 / 4);
+        fill(c, &mut r, BUF, 0x400 / 4);
+        fill(c, &mut r, BUF2, 0x200 / 4);
+        c.bus.write16(BUF + 0x42, (12 + (seed & 0x3f)) as u16);
+        wr32(c, gp_sub(c, GP_COMM_SYSTEM), AUX_SYS);
+        wr32(c, COMM + C_CHANNEL, seed % 4);
+        let pkt1 = BUF + 0x40;
+        let (tail, head, send, stuck) = match seed % 6 {
+            0 => (0u32, 0u32, 1u64, false),
+            1 => (0, 0, 0, false),
+            2 => (33, 33, 0, false),
+            3 => (0xffff_fffe, 0xffff_fffe, 0, false),
+            4 => (1, 2, 0, true),
+            _ => (1, 2, 1, true),
+        };
+        wr32(c, COMM + C_WRITE_QUEUE + C_WQ_TAIL, tail);
+        wr32(c, COMM + C_WRITE_QUEUE + C_WQ_HEAD, head);
+        if stuck {
+            wr32(c, COMM + C_WRITE_QUEUE + C_WQ_SLOTS + 4, pkt1);
+        }
+        wr32(c, COMM + C_ERROR, if (seed / 30) % 6 == 0 { 1 } else { 0 });
+        set_cfg64(c, 12, send);
+        set_cfg64(c, 16, SEND_BLOCK as u64);
+        c.bus.write32(CFG_N47, 1);
+        let len = [0u64, 1, 12, 0x40, 0xec][((seed / 6) % 5) as usize];
+        c.g[A0][0] = if (seed / 180) % 2 == 1 {
+            0x0000_0001_0000_0000 | sx(COMM)
+        } else {
+            sx(COMM)
+        };
+        c.g[A1][0] = if seed % 7 == 0 {
+            0x0000_0100_0000_0000 | ((seed as u64 * 13) & 0xff)
+        } else {
+            (seed as u64 * 13) & 0xff
+        };
+        c.g[A2][0] = sx(SEND_SRC);
+        c.g[A3][0] = len;
+    }
+
+    fn send_packet_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        // The old body copies the payload to `sp + 4` of its own `0x140`-byte frame.
+        let stack_buffer = ((c.g[SP][0] as u32).wrapping_sub(0x140)) | 4;
+        if r[0] as u32 == EA_MEM_COPY && r[1] as u32 == stack_buffer {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    #[test]
+    fn c_game_comm_send_packet_boundary() {
+        fakes::boundary_mapped(
+            old_send_packet,
+            new_send_packet,
+            360,
+            &send_packet_fixture,
+            send_packet_map,
+            &[],
+        );
+    }
+
+    // --- cGameComm_ProcessControlPackets. ------------------------------------------------------
+    // One to three queued command packets on ring 3 (types from the seed: 0..5 and the ignored
+    // 6/7), popped by the real `PopPacket` on the old side (its `EA_MemCopy` is the typed core's
+    // Rust read: dropped, as is the `PopPacket` entry itself; `ReceivePackets`, `FreePacket` and
+    // `SetTimeoutTimer` are compared). Branches: type 0 with the start gate zero/set; type 1 with
+    // the local pause menu set/clear and the overlay timeout positive/zero/negative, gate
+    // zero (timeout timer) or set (idle-kick timer); type 2; type 3; type 4 with frames
+    // 0/59/60/3599/3600/-1/-61/INT_MIN (ring slot, including negative slots); type 5 with the
+    // remote end time zero/set, divide by zero hz, error set/clear, state below/above 15;
+    // an error word that ends the pop at once (no packet).
+
+    plain_pair!(
+        old_process_control,
+        new_process_control,
+        ssx3_ee::s06::f_00257f98__generated,
+        a_c_game_comm_process_control_packets,
+    );
+
+    const CTL_PACKETS: u32 = BUF2 + 0x1000;
+    const CTL_TABLE: u32 = 0x0048_0590;
+    /// The old body's command jump table (zero in the test machine): the arm of each type.
+    const CTL_ARMS: [u32; 6] = [
+        0x0025_7fd4,
+        0x0025_801c,
+        0x0025_80e0,
+        0x0025_8078,
+        0x0025_80f0,
+        0x0025_8084,
+    ];
+
+    fn process_control_fixture(c: &mut Cpu, seed: u32) {
+        start(c, seed, 0x0025_7f98);
+        let mut r = Rng(0x257f98_0000 ^ seed as u64);
+        fill(c, &mut r, COMM, 0x600 / 4);
+        fill(c, &mut r, AUX_APP, 0x40 / 4);
+        for (i, arm) in CTL_ARMS.iter().enumerate() {
+            wr32(c, CTL_TABLE + 4 * i as u32, *arm);
+        }
+        wr32(c, gp_sub(c, GP_APP), AUX_APP);
+        let hz = [0u32, 60, 7][((seed / 19) % 3) as usize];
+        wr32(c, AUX_APP + APP_TIMER_HZ, hz);
+        wr32(c, AUX_APP + APP_TIMER_TICK, r.next_u32());
+        wr32(c, COMM + C_ERROR, if (seed / 11) % 5 == 0 { 1 } else { 0 });
+        wr32(
+            c,
+            COMM + C_GAME_START_GATE,
+            if (seed / 3) % 2 == 0 { 0 } else { 1 },
+        );
+        wr32(
+            c,
+            COMM + C_PAUSE_MENU,
+            if (seed / 5) % 2 == 0 { 1 } else { 0 },
+        );
+        wr32(
+            c,
+            COMM + C_OVERLAY_TIMEOUT,
+            [100u32, 0, 0xffff_ffff][((seed / 7) % 3) as usize],
+        );
+        wr32(
+            c,
+            COMM + C_STATE,
+            [3u32, 14, 15, 0xffff_fff0][((seed / 13) % 4) as usize],
+        );
+        wr32(
+            c,
+            COMM + C_REMOTE_END_TIME,
+            if (seed / 17) % 2 == 0 { 0 } else { 9 },
+        );
+        wr32(c, COMM + C_LINK_TIMEOUT, if seed % 4 == 0 { 0 } else { 50 });
+        let count = 1 + (seed / 64) % 3;
+        let types = [seed % 8, (seed / 8) % 8, (seed / 3) % 8];
+        let ticks = [
+            0u32,
+            59,
+            60,
+            3599,
+            3600,
+            0xffff_ffff,
+            0xffff_ffc3,
+            0x8000_0000,
+        ];
+        let ring = COMM + 0x144 + 3 * 0x88;
+        wr32(c, ring, count);
+        wr32(c, ring + 4, 0);
+        for k in 0..count {
+            let packet = CTL_PACKETS + 0x40 * k;
+            c.bus.write16(packet + 2, 16);
+            c.sb(packet + 4, types[k as usize] as u64);
+            for i in 1..4u32 {
+                c.sb(packet + 4 + i, 0);
+            }
+            wr32(c, packet + 8, ticks[((seed / 2 + k) % 8) as usize]);
+            wr32(c, packet + 12, r.next_u32());
+            wr32(c, ring + 8 + 4 * k, packet);
+        }
+        c.bus.write32(CFG_N47 + 8, 1);
+        c.g[A0][0] = sx(COMM);
+    }
+
+    fn process_control_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0025_7bd8 | EA_MEM_COPY => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn c_game_comm_process_control_packets_boundary() {
+        fakes::boundary_mapped(
+            old_process_control,
+            new_process_control,
+            512,
+            &process_control_fixture,
+            process_control_map,
             &[],
         );
     }

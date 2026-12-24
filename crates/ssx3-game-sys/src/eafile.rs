@@ -3113,6 +3113,17 @@ pub fn ea_file_open(
     queued_status(c, EA_FILE_QUEUE_OPEN, [name, flags, priority, 0], out)
 }
 
+/// [`ea_file_open`] without the output word: `(succeeded, handle)`, the handle being the value
+/// `ea_file_open` stores through `out` (0 when nothing could be queued).
+pub fn ea_file_open_value(
+    c: &mut Cpu,
+    name: u32,
+    flags: u32,
+    priority: u32,
+) -> Result<(bool, u32), Unwound> {
+    queued_status_value(c, EA_FILE_QUEUE_OPEN, [name, flags, priority, 0])
+}
+
 /// `int EAFile_Read(file, offset, buffer, bytes, priority)`: a chunked transfer with
 /// `EAFile_QueueRead` as the chunk function.
 pub fn ea_file_read(

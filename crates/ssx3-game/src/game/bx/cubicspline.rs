@@ -1,15 +1,9 @@
 //! `src/bx/cubicspline.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-
-use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::sp;
 
 use crate::call::Frame;
-
-use crate::guest::Addr;
 
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
@@ -18,8 +12,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] =
-    &[(0x0031_99d0, mem_get_heap_info, "MEM_GetHeapInfo")];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 /// Cross-shard direct calls the generator emitted as `call_indirect`.
 pub(crate) mod addr {}
@@ -70,24 +63,6 @@ pub(crate) mod callee {
     pub(crate) const MEM_IS_VALID_BLOCK_LINK: Callee = Callee {
         addr: 0x0025_2248,
         f: ee::s06::f_00252248,
-    };
-
-    /// `operator new` (0x317e30): the sized allocator entry.
-    pub(crate) const OPERATOR_NEW_NAMED: Callee = Callee {
-        addr: 0x0031_7e30,
-        f: ee::s10::f_00317e30,
-    };
-
-    /// `EAMutex_Lock` (0x3e5700).
-    pub(crate) const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-
-    /// `EAMutex_Unlock` (0x3e5760).
-    pub(crate) const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-
-    /// `DLHeap_Mallinfo` (0x31fc20).
-    pub(crate) const DL_HEAP_MALLINFO: Callee = Callee {
-        addr: 0x0031_fc20,
-        f: ee::s10::DLHeap_Mallinfo,
     };
 }
 
@@ -240,36 +215,6 @@ pub fn mem_validate_block(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // Heap queries and block moves.
 
-/// `int MEM_GetHeapInfo(void)` (0x3199d0): free bytes on the main heap,
-/// the heap total minus what the dlmalloc arena reports as in use.
-pub fn mem_get_heap_info(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 23;
-        let frame = Frame::open(c, 0x60);
-        frame.save(c, S1, 0x40);
-        frame.save(c, S0, 0x50);
-        frame.save_ra(c, 0x30);
-        // The allocator mutex and the heap header.
-        c.g[S1][0] = sx(0x540000u32.wrapping_sub(0x7500));
-        c.g[A0][0] = c.g[S1][0];
-        call_ptr(c, callee::EA_MUTEX_LOCK, 0x0031_99f0)?;
-        c.g[A1][0] = sx(0x500000u32.wrapping_sub(0xdb0));
-        c.g[A0][0] = c.g[SP][0];
-        callee::DL_HEAP_MALLINFO.call(c, 0x0031_9a00)?;
-        c.g[V0][0] = Addr(sp(c).wrapping_add(0x1c)).lw(c);
-        c.g[A0][0] = c.g[S1][0];
-        c.g[S0][0] = Addr(r32(c, GP).wrapping_add(0xdd0)).lw(c);
-        c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_sub(c.g[V0][0] as u32));
-        call_ptr(c, callee::EA_MUTEX_UNLOCK, 0x0031_9a14)?;
-        c.g[V0][0] = c.g[S0][0];
-        frame.restore(c, S1, 0x40);
-        frame.restore(c, S0, 0x50);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Small-block pools.
 
@@ -316,13 +261,10 @@ pub(crate) const MALLOPT_MXFAST: u32 = 0x0031_fe80;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::check;
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
 
     // --------------------------------------------------------- DLHeap_Memalign
 
@@ -331,12 +273,6 @@ pub(crate) mod tests {
     use crate::difftest::check_paths;
 
     use crate::difftest::events::driven;
-
-    use crate::game::bx::bxstring::GP_EMPTY_STRING;
-    pub(crate) use crate::game::fe::feasyncfile::tests::be_library;
-    pub(crate) use crate::game::fe::feasyncfile::tests::heap_init;
-    pub(crate) use crate::game::fe::feasyncfile::tests::pool_allocator_3;
-    pub(crate) use crate::game::fe::feasyncfile::tests::world;
 
     /// Write `v` ORed with a nonzero filler (fixtures stay hard: no zero
     /// words where the port overwrites or sizes).
@@ -430,36 +366,7 @@ pub(crate) mod tests {
 
     // ------------------------------------------------- anonymous allocation
 
-    /// Machine with the BELibrary dummy, a world, the size-class pools and
-    /// a real heap arena, plus the shared empty string the string copy
-    /// path reads at `gp + GP_EMPTY_STRING`.
-    pub(crate) fn heap_alloc_machine(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = machine(c, seed, salt, 0);
-        be_library(c);
-        world(c);
-        pool_allocator_3(c);
-        heap_init(c);
-        c.bus.write32(GAME_GP + GP_EMPTY_STRING, 0x0048_dcd4);
-        r
-    }
-
     // ------------------------------------------------------------ heap info
-
-    #[test]
-    fn mem_get_heap_info_matches() {
-        // Straight-line: lock, mallinfo, unlock. The heap total is fixed;
-        // the arena state is identical on both machines.
-        check(
-            ee::s10::f_003199d0__generated,
-            mem_get_heap_info,
-            24,
-            &|c, seed| {
-                let _r = heap_alloc_machine(c, seed, 0x3199_d0);
-                c.bus.write32(GAME_GP + 0xdd0, 0x4_0000);
-                c.pc = 0x0031_99d0;
-            },
-        );
-    }
 
     // ---------------------------------------------------------- pool inits
 

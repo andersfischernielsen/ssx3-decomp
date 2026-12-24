@@ -9,8 +9,11 @@
 //! read it; fields are accessed through the named offsets below. Calls to every other function
 //! stay `gcall`/`call_ptr` by address so the call logs match the old bodies.
 //!
-//! Not ported, because nothing in the game calls them: `PATH_TrackGetBeat` (0x003d4900) and
-//! `PATH_FindPlayingTrackId` (0x003d53b8).
+//! `PATH_TrackGetBeat` (0x003d4900) and `PATH_FindPlayingTrackId` (0x003d53b8), which no code
+//! calls, are native too: the beat record and the status record are the Rust values of
+//! [`beat_pos`] and `bankmonitor_20::path_track_status`, not stack records a callee fills. Where
+//! `PATH_status` writes no record (PATH off or busy) the old body reads a stale stack word; the
+//! native body takes that as "not playing".
 //!
 //! `PATH_PostNodeEvents` builds an event and the header of a queue for it on the stack and lends
 //! them to `PATH_QueueAppend` and `PATHI_copyevent`, as `PATH_BroadcastEvent` does.
@@ -26,6 +29,7 @@
 
 use crate::abi::{arg, arg64, div as abi_div, divu as abi_divu, mult as abi_mult, ret, set_ret};
 use crate::bankmonitor_14::{float_from_u32, track_position};
+use crate::bankmonitor_20::path_track_status;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -42,6 +46,7 @@ type R<T> = Result<T, Unwound>;
 
 const PATH_TRACK_GET_BEAT_POS: u32 = 0x003d_32b8;
 const PATH_SELECT_MAP: u32 = 0x003d_5450;
+const PATH_GET_TRACK_STREAM: u32 = 0x003d_3030;
 const MEMSET: u32 = 0x0041_6210;
 const PATH_QUEUE_APPEND: u32 = 0x003d_0b18;
 const PATH_COPY_EVENT: u32 = 0x003d_2068;
@@ -628,6 +633,56 @@ pub fn path_track_start_fade3(c: &mut Cpu, this: u32, target: u32, ramp: u32) ->
     )
 }
 
+// --- PATH_TrackGetBeat. ------------------------------------------------------------------------
+
+/// `int PATH_TrackGetBeat(PATHTrack* track, int* out)` (0x3d4900, `PATHI_getTimeToSegmentEnd`):
+/// the time to the track's next beat, and the beat's length to `out` unless that is null. A track
+/// that is in no beat (a negative [`beat_pos`]) has length 0 and -1 to go.
+pub fn path_track_get_beat(c: &mut Cpu, track: u32, out: u32) -> R<u32> {
+    // The old body's frame (0x40), so an unwinding callee leaves `sp` where the old body did.
+    let pos = guest_call::with_stack(c, 0x40, |c| beat_pos(c, track))?;
+    let (beat_ms, to_beat_ms) = if pos.beat < 0 {
+        (0, u32::MAX)
+    } else {
+        (pos.beat_ms, pos.to_beat_ms)
+    };
+    if out != 0 {
+        wr32(c, out, beat_ms);
+    }
+    Ok(to_beat_ms)
+}
+
+// --- PATH_FindPlayingTrackId. ------------------------------------------------------------------
+
+/// `int PATH_FindPlayingTrackId(int group, int channel)` (0x3d53b8, `PATH_getPlayingVoiceId`): the
+/// id `(0x10000000 << k | 0x1000000 << group) + (1 << channel)` of the first track, for k = 1
+/// and 0, that has a stream and a status with a node played; 0 if none.
+pub fn path_find_playing_track_id(c: &mut Cpu, group: u32, channel: u32) -> R<u32> {
+    // The old body's frame (0x90), so an unwinding callee leaves `sp` where the old body did.
+    guest_call::with_stack(c, 0x90, |c| {
+        let mut k = 1u32;
+        loop {
+            let id = (0x1000_0000u32.wrapping_shl(k) | 0x0100_0000u32.wrapping_shl(group))
+                .wrapping_add(1u32.wrapping_shl(channel));
+            // By address, so the call log matches the old body's `PATH_GetTrackStream` calls.
+            if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0 {
+                if let Some(status) = path_track_status(c, sx(id))? {
+                    if status.played_node >= 0 {
+                        return Ok(id);
+                    }
+                }
+            }
+            if k == 0 {
+                return Ok(0);
+            }
+            k -= 1;
+            if event_due(c) {
+                deliver_event_here(c, 0x003d_53f0);
+            }
+        }
+    })
+}
+
 // --- PATH_SkipRemainingActions. ----------------------------------------------------------------
 
 /// `void PATH_SkipRemainingActions(PathAction* first, PathAction* last)` (0x3d0c20): walks
@@ -684,6 +739,18 @@ fn a_path_track_get_beat_pos(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = path_track_get_beat_pos(c, arg(c, 0), arg(c, 1));
     done_u32(c, ra, r.map(|beat| beat as u32));
+}
+
+fn a_path_track_get_beat(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_track_get_beat(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
+}
+
+fn a_path_find_playing_track_id(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_find_playing_track_id(c, arg(c, 0), arg(c, 1));
+    done_u32(c, ra, r);
 }
 
 fn a_path_post_node_events(c: &mut Cpu) {
@@ -799,6 +866,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x003d_0c20,
         a_path_skip_remaining_actions,
         "PATH_SkipRemainingActions",
+    ),
+    (0x003d_4900, a_path_track_get_beat, "PATH_TrackGetBeat"),
+    (
+        0x003d_53b8,
+        a_path_find_playing_track_id,
+        "PATH_FindPlayingTrackId",
     ),
 ];
 
@@ -1086,6 +1159,51 @@ mod tests {
             });
             assert!(by_value == by_pointer, "seed {seed}");
         }
+    }
+
+    // --- PATH_TrackGetBeat. --------------------------------------------------------------------
+    // The beat record is `beat_pos`'s value: the same fixture as `PATH_TrackGetBeatPos` (a track in
+    // a node over every platform player; one seed in eight without an out pointer), so the beat
+    // is negative for some tracks (length 0, -1 to go) and not for others.
+
+    #[test]
+    fn path_track_get_beat_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x003d_4900,
+            old: ssx3_ee::s14::f_003d4900__generated,
+            ..BEAT_POS
+        });
+    }
+
+    // --- PATH_FindPlayingTrackId. --------------------------------------------------------------
+    // `PATH_status`'s record is `path_track_status`'s value. The fixture is `PATH_status`'s (PATH
+    // on or off, busy or not, a track and its player in every shape); the group and channel are
+    // any words (the shifts take their low five bits). Where PATH_status writes no record the
+    // old body reads the stale word under its frame, which the fixture makes negative: "not
+    // playing", as the typed side takes it. Which of the two ids (or none) is found follows the
+    // stream and the played node each fixture gives.
+
+    fn find_playing_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+        path_fakes::status(c, r, s);
+        path_fakes::stale_word(c, 0x90, 0x8000_0000);
+        c.g[A0][0] = driver_fakes::rand64(r);
+        c.g[A1][0] = driver_fakes::rand64(r);
+    }
+
+    #[test]
+    fn path_find_playing_track_id_boundary() {
+        driver_fakes::check(Row {
+            entry: 0x003d_53b8,
+            old: ssx3_ee::s14::f_003d53b8__generated,
+            table: TYPED,
+            returns: Returns::Word,
+            seeds: 1800,
+            unwind_seeds: 45,
+            fixture: find_playing_fixture,
+            exits: &[],
+            kept: &[],
+            watch: &[path_fakes::GLOBALS],
+        });
     }
 
     // --- PATH_PostNodeEvents. ------------------------------------------------------------------

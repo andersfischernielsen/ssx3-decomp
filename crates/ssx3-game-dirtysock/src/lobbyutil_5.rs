@@ -10,13 +10,11 @@
 //! stack arguments of `DirtyRpc_Call` in a scratch frame of the old size (`0x60`/`0x50`/`0x60`);
 //! those words are filled by typed code and lent to one call.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed across calls):
+//! Native since n47 (formerly held under Rule 4):
 //!
-//! - `Lobby_DecryptString` (0x003f3748): the same `0x1b0`-byte frame: the cipher state at
-//!   `sp+0` is written by legacy `Lobby_CipherInit` and updated by legacy `Lobby_CipherApply`,
-//!   and the decoded byte at `sp+0x110` is written by legacy `Lobby_CipherApply` and read back
-//!   by typed code each round.
+//! - `Lobby_DecryptString` (0x003f3748): the cipher context is Rust's own state, the stream byte
+//!   a Rust local (the typed `cipher_init` / `cipher_apply`, no longer legacy callees). The old
+//!   stream byte was a stale stack byte; it starts at 0 here.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the outgoing `DirtyRpc_Call` stack words), event delivery in the loops (the
@@ -88,6 +86,7 @@ const LOBBY_CIPHER_SIZE: usize = LOBBY_CIPHER_ACCUMULATOR as usize + 4;
 /// A second key for the shared cipher.
 const LOBBY_CIPHER_STIR_TEXT: u32 = 0x0049_7018;
 const LOBBY_ENCRYPT_LETTER: u32 = 0x003f_3670;
+const LOBBY_DECRYPT_LETTER: u32 = 0x003f_37c0;
 
 /// `SocketLookup`: status word, resolved address, the two callbacks, remote handle.
 const LOOKUP_STATUS: u32 = 0x0;
@@ -667,6 +666,65 @@ pub fn lobby_encrypt_string(
     })
 }
 
+// --- Lobby_DecryptString. ---------------------------------------------------------------------
+
+/// `int Lobby_DecryptString(char* dst, i64 size, const char* src, const char* key, i64 key_len,
+/// i64 rounds)` (0x3f3748): the inverse of [`lobby_encrypt_string`]: decode `src` into at most
+/// `size - 1` letters, stopping at the NUL of `src` or at a decoded DEL, then a NUL when the scan
+/// stopped short of `size` (compared as the whole 64-bit lane). The cipher is Rust's own state,
+/// stirred by the key alone (not the shared one).
+pub fn lobby_decrypt_string(
+    c: &mut Cpu,
+    dst: u32,
+    size: u64,
+    src: u32,
+    [key, key_len, rounds]: [u64; 3],
+) -> R<()> {
+    const FIRST: u32 = b' ' as u32;
+    const LETTERS: u32 = 0x60;
+    const OTHER: i32 = 0x7f;
+    const SHIFT: u32 = 0x40;
+    const FRAME: u32 = 0x1b0;
+    with_stack(c, FRAME, |c, _| {
+        let mut own = [0; LOBBY_CIPHER_SIZE];
+        cipher_init(c, &mut own, key as u32, key_len, rounds)?;
+        let limit = sx((size as u32).wrapping_sub(1)) as i64;
+        let mut dst = dst;
+        // How many letters of `src` were taken.
+        let mut taken: i64 = 0;
+        // The old frame's stream byte starts at 0 (a stale stack byte in the original).
+        let mut stream = 0u32;
+        if limit > 0 {
+            let mut letter = c.lbu(src) as u32;
+            taken = 1;
+            while letter != 0 {
+                cipher_apply(c, &mut own, 1, |_, key| stream ^= key);
+                let shift = (stream % LETTERS).wrapping_sub(SHIFT);
+                let plain = ((letter.wrapping_sub(shift) as i32) % LETTERS as i32) as u32;
+                let plain = plain.wrapping_add(FIRST);
+                c.sb(dst, plain.into());
+                if plain as u8 as i8 as i32 == OTHER {
+                    break;
+                }
+                dst = dst.wrapping_add(1);
+                if taken >= limit {
+                    break;
+                }
+                letter = c.lbu(src.wrapping_add(taken as u32)) as u32;
+                taken += 1;
+                if letter == 0 {
+                    break;
+                }
+                poll(c, LOBBY_DECRYPT_LETTER);
+            }
+        }
+        if taken < size as i64 {
+            c.sb(dst, 0);
+        }
+        Ok(())
+    })
+}
+
 // --- SocketLookup_Done. -----------------------------------------------------------------------
 
 /// `i64 SocketLookup_Done(SocketLookup* lookup)` (0x3f3860): submit the `name.done` RPC with
@@ -861,6 +919,16 @@ fn a_lobby_encrypt_string(c: &mut Cpu) {
     }
 }
 
+fn a_lobby_decrypt_string(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let cipher = [arg64(c, 3), arg64(c, 4), arg64(c, 5)];
+    if lobby_decrypt_string(c, arg(c, 0), arg64(c, 1), arg(c, 2), cipher).is_ok() {
+        set_ret(c, 0);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_crypt_md5_init(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let v = crypt_md5_init(c, arg(c, 0));
@@ -931,6 +999,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_33b0, a_lobby_cipher_init, "Lobby_CipherInit"),
     (0x003f_3530, a_lobby_cipher_apply, "Lobby_CipherApply"),
     (0x003f_35d0, a_lobby_encrypt_string, "Lobby_EncryptString"),
+    (0x003f_3748, a_lobby_decrypt_string, "Lobby_DecryptString"),
     (0x003f_3860, a_socket_lookup_done, "SocketLookup_Done"),
     (0x003f_3940, a_socket_lookup_free, "SocketLookup_Free"),
     (0x003f_39c8, a_socket_lookup_create, "SocketLookup_Create"),
@@ -1776,6 +1845,42 @@ mod encrypt_tests {
     #[test]
     fn lobby_encrypt_string_boundary() {
         check(ENCRYPT);
+    }
+
+    /// Branches: `size` of 0, 1, 2, longer, and with a high word; a NUL in the text; a decoded
+    /// DEL; the text outlasting `size`; the cipher keyed by length, by text, and by none.
+    fn decrypt(c: &mut Cpu, r: &mut Rng, _: &mut Script, seed: u32) {
+        const SIZES: [u64; 8] = [0, 1, 2, 6, 30, 4, 0x1_0000_0004, 12];
+        const STOPS: [usize; 8] = [5, 24, 2, 9, 12, 20, 6, 24];
+        let mut letters: Vec<u8> = (0..24)
+            .map(|_| 0x20 + (r.next_u32() % 0x60) as u8)
+            .collect();
+        letters.truncate(STOPS[(seed % 8) as usize]);
+        let source = text(c, 0, &letters);
+        let key = text(c, 1, KEY);
+        let length = [u64::MAX, KEY.len() as u64, 0][(seed / 6 % 3) as usize];
+        let rounds = [1, 2, 0][(seed / 4 % 3) as usize];
+        // The original starts its stream byte from what the stack held.
+        clear_stack(c);
+        let dest = pointer(r, DEST);
+        let source = pointer(r, source);
+        let key = pointer(r, key);
+        let size = SIZES[(seed % 8) as usize];
+        args(c, &[dest, size, source, key, length, rounds]);
+    }
+
+    const DECRYPT: Row = Row {
+        entry: 0x003f_3748,
+        old: s14::f_003f3748__generated,
+        table: TYPED,
+        seeds: 96,
+        fixture: decrypt,
+        exits: &[(&[], Some(0))],
+    };
+
+    #[test]
+    fn lobby_decrypt_string_boundary() {
+        check(DECRYPT);
     }
 
     /// Texts that another implementation made of a text and of none.

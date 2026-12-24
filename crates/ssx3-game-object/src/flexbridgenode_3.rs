@@ -2,15 +2,11 @@
 //! `list-n22-object-flexbridgenode-3`): the flexible rail closest-point search
 //! (`FlexRail_FindClosestPoint`).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee; the old register-level body stays in `ssx3-game`):
-//!
-//! - `FlexRail_Render` (0x003480c8): the `0xb0`-byte frame holds the renderer's view-data buffer
-//!   at `frame+0` (up to the saved `ra` at `frame+0x40`). The renderer virtual slot 43
-//!   (`vt+0x158`/`0x15c`) is called with the hidden sret pointer `a0 = frame+0` and writes the
-//!   `0x40`-byte `sPair` matrix there; the cull slot 93 (`vt+0x2e8`/`0x2ec`) then receives that
-//!   same pointer in `a3`. Frontier: the callee-written `0x40`-byte matrix at `frame+0..0x40`,
-//!   written by slot 43 and consumed by slot 93 across the two calls.
+//! `FlexRail_Render` (0x003480c8) is typed here too: the renderer's virtual slot 43
+//! (`vt+0x158`/`0x15c`) writes the `0x40`-byte `sPair` view matrix through a hidden `a0` pointer
+//! into a `with_frame` buffer (sized as the old `0xb0`-byte frame) which is lent to it and passed
+//! on in `a3` to the cull slot 93 (`vt+0x2e8`/`0x2ec`) with the node's box (`self+0x30`/`0x40`);
+//! both targets are virtual, so the buffer is the accepted bridge.
 //!
 //! `FlexRail_FindClosestPoint`: the rail node, its segment matrices, model/bone table, constants
 //! and the output hit record stay in guest RAM at their real layouts through the named offsets
@@ -69,6 +65,32 @@ const GOLDEN_LO: u32 = 0x0048_e7d8;
 const GOLDEN_HI: u32 = 0x0048_e7f0;
 /// The zero-with-one-w vector `D_004FF120` copied into `hit->v20` and `hit->v30`.
 const ZERO_VECTOR: u32 = 0x004f_f120;
+/// `gp + 0x2a90`: the graphics manager (its render-context v-table at `+0x10d8`, the draw-state
+/// stack top at `+0xe84`); `gp + 0x2890`: the "colour table built" flag; the table itself is
+/// `0x004f_f6c0`, eight 16-byte rows.
+const GP_GFX_MANAGER: u32 = 0x2a90;
+const GP_COLOUR_TABLE_BUILT: u32 = 0x2890;
+const COLOUR_TABLE: u32 = 0x004f_f6c0;
+const GFX_WORLD: u32 = 0x10d8;
+const GFX_STATE_TOP: u32 = 0xe84;
+/// Render-context v-table slot 43 (view matrix, hidden out pointer) and 93 (cull).
+const WORLD_VIEW: u32 = 0x158;
+const WORLD_CULL: u32 = 0x2e8;
+/// `cFlexRailNode` box corners at `+0x30` (min) and `+0x40` (max).
+const SELF_BOX_MIN: u32 = 0x30;
+const SELF_BOX_MAX: u32 = 0x40;
+/// The draw-state record on top of the stack: its halfword at `+0x10` is set to -1 and the mode
+/// field (bits 2..6 of the word at `+4`) to 1.
+const STATE_TEXTURE: u32 = 0x10;
+const STATE_MODE_WORD: u32 = 0x04;
+const STATE_MODE_MASK: u32 = 0x7c;
+const STATE_MODE_RAIL: u32 = 1 << 2;
+/// The nine gp-relative floats of the colour table rows 1..3, as offsets below `gp`
+/// (`f3` .. `f9` of the old body: rows 3..7 hold `0x2b34`, `0x2b30`, `0x2b2c`).
+const GP_TABLE_ROW1: [u32; 3] = [0x2b28, 0x2b24, 0x2b20];
+const GP_TABLE_ROW2: [u32; 3] = [0x2b1c, 0x2b18, 0x2b14];
+const GP_TABLE_ROW3: [u32; 3] = [0x2b34, 0x2b30, 0x2b2c];
+const ONE_BITS: u32 = 0x3f80_0000;
 /// The three gp-relative float constants: golden ratio complements and the convergence epsilon.
 const GP_GOLDEN_C1: u32 = 0x2b10;
 const GP_GOLDEN_C2: u32 = 0x2b0c;
@@ -199,6 +221,100 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
+/// normally and left lowered when it unwinds (the old prologue/epilogue).
+fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+// --- FlexRail_Render (0x003480c8). ------------------------------------------------------------
+
+/// `void FlexRail_Render(FlexRail* self)` (0x3480c8): cull the node's box (`self+0x30`/`0x40`)
+/// against the view (slot 43 writes the view matrix into the lent 0xb0-byte frame buffer, slot 93
+/// gets it in `a3`; a cull answer of exactly 1 returns). Otherwise the shared colour table
+/// (`0x4ff6c0`, eight rows built once from the gp-relative float constants and `1.0`, flag at
+/// `gp + 0x2890`) is made, and the top draw-state record gets texture -1 and mode 1. The old
+/// body then spins an empty 8-step delay per segment; that is not reproduced.
+pub fn flex_rail_render(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let gfx = c.lw(gp.wrapping_add(GP_GFX_MANAGER)) as u32;
+    let world = c.lw(gfx.wrapping_add(GFX_WORLD)) as u32;
+    let cull_delta = c.lh(world.wrapping_add(WORLD_CULL)) as u32;
+    let view_delta = c.lh(world.wrapping_add(WORLD_VIEW)) as u32;
+    let view_fn = c.lw(world.wrapping_add(WORLD_VIEW + 4)) as u32;
+    let culled = with_frame(c, 0xb0, |c, view| {
+        call_full(
+            c,
+            view_fn,
+            [sx(view), sx(gfx.wrapping_add(view_delta)), 0, 0, 0, 0, 0, 0],
+        )?;
+        let cull_fn = c.lw(world.wrapping_add(WORLD_CULL + 4)) as u32;
+        call_full(
+            c,
+            cull_fn,
+            [
+                sx(gfx.wrapping_add(cull_delta)),
+                sx(this.wrapping_add(SELF_BOX_MIN)),
+                sx(this.wrapping_add(SELF_BOX_MAX)),
+                sx(view),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        Ok(c.g[V0][0] == 1)
+    })?;
+    if culled {
+        return Ok(());
+    }
+
+    if c.lw(gp.wrapping_add(GP_COLOUR_TABLE_BUILT)) as u32 == 0 {
+        let float = |c: &mut Cpu, off: u32| c.bus.read32(gp.wrapping_sub(off));
+        let rows = [
+            [0, 0, 0],
+            GP_TABLE_ROW1.map(|o| float(c, o)),
+            GP_TABLE_ROW2.map(|o| float(c, o)),
+            GP_TABLE_ROW3.map(|o| float(c, o)),
+        ];
+        // Row 0 is (0, 0, 0, 1); rows 1 and 2 are the constants; rows 3..7 all repeat row 3.
+        for (r, row) in rows.iter().enumerate() {
+            let at = COLOUR_TABLE.wrapping_add(16 * r as u32);
+            wr_row(c, at, *row);
+        }
+        for r in 4..8u32 {
+            wr_row(c, COLOUR_TABLE.wrapping_add(16 * r), rows[3]);
+        }
+        c.sw(gp.wrapping_add(GP_COLOUR_TABLE_BUILT), 1);
+    }
+
+    let top = c.lw(gfx.wrapping_add(GFX_STATE_TOP)) as u32;
+    c.sh(top.wrapping_add(STATE_TEXTURE), 0xffff);
+    let top = c.lw(gfx.wrapping_add(GFX_STATE_TOP)) as u32;
+    let word = c.lw(top.wrapping_add(STATE_MODE_WORD)) as u32;
+    c.sw(
+        top.wrapping_add(STATE_MODE_WORD),
+        ((word & !STATE_MODE_MASK) | STATE_MODE_RAIL) as u64,
+    );
+    Ok(())
+}
+
+/// One colour-table row: three floats and `w = 1.0`.
+fn wr_row(c: &mut Cpu, at: u32, row: [u32; 3]) {
+    for (k, v) in row.into_iter().enumerate() {
+        c.sw(at.wrapping_add(4 * k as u32), v as u64);
+    }
+    c.sw(at.wrapping_add(12), ONE_BITS as u64);
 }
 
 // --- FlexRail_FindClosestPoint (0x00348290). -------------------------------------------------
@@ -422,6 +538,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+fn a_flex_rail_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = flex_rail_render(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
 fn a_flex_rail_find_closest_point(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = flex_rail_find_closest_point(
@@ -437,11 +559,14 @@ fn a_flex_rail_find_closest_point(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[(
-    0x0034_8290,
-    a_flex_rail_find_closest_point,
-    "FlexRail_FindClosestPoint",
-)];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0034_80c8, a_flex_rail_render, "FlexRail_Render"),
+    (
+        0x0034_8290,
+        a_flex_rail_find_closest_point,
+        "FlexRail_FindClosestPoint",
+    ),
+];
 
 // --- Tests. ------------------------------------------------------------------------------------
 
@@ -451,7 +576,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A2, A3, RA, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x2c00;
@@ -666,6 +791,111 @@ mod tests {
             160,
             &|c, seed| setup(c, seed),
             bone_map,
+            &[],
+        );
+    }
+
+    // --- FlexRail_Render. ---------------------------------------------------------------------
+    // Branches: the cull answers exactly 1 (return before anything else) or something else
+    // (including a value whose low word is 1 but whose high word is not); the colour table flag
+    // clear (the eight rows are built from the gp-relative constants) or set (untouched); the top
+    // draw-state record gets texture -1 and mode 1 (the neighbouring bits keep their values);
+    // signed deltas of both v-table slots; unwinds in the view call and in the cull call. The
+    // cull's `a3` is the lent view buffer (a stack pointer the oracle treats as equal).
+    // Not reproduced: the empty per-segment delay loops (the count at `self+0x20` is bounded to 3).
+
+    const GFX: u32 = DATA + 0x78000;
+    const WVT: u32 = DATA + 0x79200;
+    const RING: u32 = DATA + 0x79600;
+    const T_VIEW: u32 = fakes::FAKE + 0x100;
+    const T_CULL: u32 = fakes::FAKE + 0x110;
+    const CFG_CULL_ANSWER: u32 = 0x10;
+    const CFG_UNWIND_TARGET: u32 = 0x18;
+
+    fn miss_action(c: &mut Cpu, target: u32) {
+        fakes::fake_call(c, target);
+        let unwind = c.bus.read32(CFG + CFG_UNWIND_TARGET);
+        if unwind != 0 && unwind == target {
+            c.pc = 0xdead_0000;
+        }
+    }
+
+    fn render_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            T_CULL => Map::AsWith(*r, c.bus.read64(CFG + CFG_CULL_ANSWER)),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    fn render_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_80c8, 0);
+        c.pc = 0x0034_80c8;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.bus.write32(GATE, MAGIC);
+        fill(c, &mut r, SELF, 0x100 / 4);
+        // The old body's delay loops run `count - 1` rounds of 8: bound the count (0xffff_ffff,
+        // 0, 1 and small positives).
+        put32(
+            c,
+            SELF + 0x20,
+            [0xffff_ffff, 0, 1, 2, 3][(seed % 5) as usize],
+        );
+        fill(c, &mut r, GFX, 0x1100 / 4);
+        fill(c, &mut r, WVT, 0x400 / 4);
+        fill(c, &mut r, RING, 0x100 / 4);
+        fill(c, &mut r, COLOUR_TABLE, 0x80 / 4);
+        put32(c, GAME_GP + GP_GFX_MANAGER, GFX);
+        put32(c, GFX + GFX_WORLD, WVT);
+        put32(c, GFX + GFX_STATE_TOP, RING + 0x40);
+        let d1 = delta_for(seed, &mut r);
+        let d2 = delta_for(seed / 7, &mut r);
+        c.bus.write16(WVT + WORLD_VIEW, d1 as u16);
+        put32(c, WVT + WORLD_VIEW + 4, T_VIEW);
+        c.bus.write16(WVT + WORLD_CULL, d2 as u16);
+        put32(c, WVT + WORLD_CULL + 4, T_CULL);
+        let cull: u64 = match (seed / 2) % 4 {
+            0 => 1,
+            1 => 0,
+            2 => 0x0000_0001_0000_0001,
+            _ => 1,
+        };
+        c.bus.write64(CFG + CFG_CULL_ANSWER, cull);
+        put32(c, GAME_GP + GP_COLOUR_TABLE_BUILT, (seed % 3 == 0) as u32);
+        for off in GP_TABLE_ROW1
+            .into_iter()
+            .chain(GP_TABLE_ROW2)
+            .chain(GP_TABLE_ROW3)
+        {
+            put32(c, GAME_GP.wrapping_sub(off), r.next_u32());
+        }
+        if seed % 11 == 0 {
+            put32(c, CFG + CFG_UNWIND_TARGET, T_VIEW);
+        } else if seed % 13 == 0 {
+            put32(c, CFG + CFG_UNWIND_TARGET, T_CULL);
+        }
+        c.hooks.miss = miss_action;
+        c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+    }
+
+    fn old_flex_rail_render(c: &mut Cpu) {
+        ssx3_ee::s11::f_003480c8__generated(c);
+    }
+
+    fn new_flex_rail_render(c: &mut Cpu) {
+        a_flex_rail_render(c);
+    }
+
+    #[test]
+    fn flex_rail_render_boundary() {
+        fakes::boundary_mapped(
+            old_flex_rail_render,
+            new_flex_rail_render,
+            96,
+            &render_setup,
+            render_map,
             &[],
         );
     }

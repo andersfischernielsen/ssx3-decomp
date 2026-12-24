@@ -27,14 +27,10 @@
 //! the `blend`/last-flare pointer in `LensFX_DrawFlareSet` and the pop call's `v0` in
 //! `LensFX_DrawFlares`). Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the body; the old register-level body stays in `ssx3-game`):
-//!
-//! - `LensFX_PrepareView` (0x002e3338): its `0x60`-byte frame holds the 16-byte view-rect output
-//!   at `frame+0x00`, written through `a0 = frame+0` by the camera interface virtual slot
-//!   `GetViewRect` (camera vtable `+0xe0`, call return `0x002e3374`) and read back by the body and
-//!   copied into `fx+0x00..0x10`. Frontier: the callee-written 16-byte view-rect buffer at
-//!   `frame+0x00`.
+//! `LensFX_PrepareView` (0x002e3338) is native: the camera interface's `GetViewRect` slot
+//! (camera vtable `+0xe0`) writes its 16-byte view rect into a lent `with_stack` buffer (a real
+//! virtual boundary) that is copied into `fx+0x00..0x10`; the view-matrix slot's matrix
+//! pointer and the FOV slot's three out-pointers (`fx+0x50..0x58`) are used directly.
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -53,6 +49,8 @@ type R<T> = Result<T, Unwound>;
 const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 
 const LENS_FX_PREPARE_VIEW: u32 = 0x002e_3338;
+const LENS_FX_UPDATE_SUN_POSITION: u32 = 0x002f_4db8;
+const LENS_FX_PROJECT_SOURCE: u32 = 0x002e_2b00;
 const LENS_FX_DRAW_FLARES: u32 = 0x002e_3478;
 const LENS_FX_DRAW_SUN: u32 = 0x002f_4a08;
 const LENS_FX_DRAW_FLARE_QUAD: u32 = 0x002e_2868;
@@ -114,6 +112,20 @@ const RENDER_BLEND: u32 = 0x1004;
 const RENDER_SLOT_WIDTH: u32 = 0x50;
 const RENDER_SLOT_HEIGHT: u32 = 0x58;
 const RENDER_SLOT_DRAW_SPRITE: u32 = 0x270;
+
+/// `LensFX_PrepareView`: the camera (`gp + 0x2a90`), its interface vtable pointer (`+0x10d8`)
+/// and the slots `GetViewRect(out)`, `GetViewMatrix()` and `GetFov(&x, &y, &z)`; the lens-FX
+/// matrix copy (`+0x10`) and the three FOV values (`+0x50`, `+0x54`, `+0x58`).
+const GP_CAMERA: u32 = 0x2a90;
+const CAMERA_VTABLE: u32 = 0x10d8;
+const CAMERA_SLOT_VIEW_RECT: u32 = 0xe0;
+const CAMERA_SLOT_VIEW_MATRIX: u32 = 0x118;
+const CAMERA_SLOT_FOV: u32 = 0xf0;
+const LENS_MATRIX: u32 = 0x10;
+const LENS_FOV_X: u32 = 0x50;
+const LENS_FOV_Y: u32 = 0x54;
+const LENS_FOV_Z: u32 = 0x58;
+const PREPARE_LOOP_HEAD: u32 = 0x002e_3438;
 
 const LENS_VTABLE: u32 = 0x649c;
 const LENS_SLOT_PUSH: u32 = 0x10;
@@ -506,7 +518,104 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
     }
 }
 
-// --- LensFX_PrepareView (0x2e3338) is held out of TYPED (see the module doc). ------------------
+// --- LensFX_PrepareView (0x2e3338). ------------------------------------------------------------
+
+/// `void LensFX_PrepareView(LensFX* fx, int view)` (0x2e3338): per view, before the flares are
+/// drawn: copy the camera's view rect (the camera's `GetViewRect` slot fills a lent 16-byte
+/// `with_stack` buffer, a real virtual boundary), its view matrix (four quadwords) and its FOV
+/// values (written by the slot through `fx+0x50/0x54/0x58`) into the lens FX, update the sun
+/// position of this view (`fx+0x6070 + 0x210 * view`), then project every flare source of the
+/// view (`count` re-read at `fx+0x60+4*view` after each, 0x30-byte flares from
+/// `fx+0x68+0x3000*view`). Whole incoming `fx`/`view` lanes go to the callees.
+pub fn lens_fx_prepare_view(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<()> {
+    let fx = fx_full as u32;
+    let view = view_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let cam = c.lw(gp.wrapping_add(GP_CAMERA)) as u32;
+
+    // The view rect (boundary: the slot writes the lent buffer), copied unaligned into fx+0.
+    with_stack(c, 0x10, |c, buf| {
+        let vt = c.lw(cam.wrapping_add(CAMERA_VTABLE)) as u32;
+        let (delta, func) = read_slot(c, vt, CAMERA_SLOT_VIEW_RECT);
+        call_full(
+            c,
+            func,
+            [sx(buf), sx(cam.wrapping_add(delta)), 0, 0, 0, 0, 0, 0],
+        )?;
+        copy16_unaligned(c, buf, fx);
+        Ok(())
+    })?;
+
+    // The view matrix: four quadwords, all loaded before the stores.
+    let vt = c.lw(cam.wrapping_add(CAMERA_VTABLE)) as u32;
+    let (delta, func) = read_slot(c, vt, CAMERA_SLOT_VIEW_MATRIX);
+    let matrix = call_full(c, func, [sx(cam.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])? as u32;
+    let mut rows = [0u128; 4];
+    for (row, q) in rows.iter_mut().enumerate() {
+        *q = c.bus.read128(matrix.wrapping_add(0x10 * row as u32));
+    }
+    let dst = fx.wrapping_add(LENS_MATRIX);
+    for (row, q) in rows.iter().enumerate() {
+        c.bus.write128(dst.wrapping_add(0x10 * row as u32), *q);
+    }
+
+    // The FOV values (the slot writes them through the three pointers).
+    let vt = c.lw(cam.wrapping_add(CAMERA_VTABLE)) as u32;
+    let (delta, func) = read_slot(c, vt, CAMERA_SLOT_FOV);
+    call_full(
+        c,
+        func,
+        [
+            sx(cam.wrapping_add(delta)),
+            sx(fx.wrapping_add(LENS_FOV_X)),
+            sx(fx.wrapping_add(LENS_FOV_Y)),
+            sx(fx.wrapping_add(LENS_FOV_Z)),
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+
+    // The sun of this view.
+    let sun = fx
+        .wrapping_add(LENS_SUNS)
+        .wrapping_add(view.wrapping_mul(LENS_SUN_SIZE));
+    call_full(
+        c,
+        LENS_FX_UPDATE_SUN_POSITION,
+        [sx(sun), fx_full, view_full, 0, 0, 0, 0, 0],
+    )?;
+
+    // Project the view's flare sources.
+    let counts_at = fx
+        .wrapping_add(LENS_COUNTS)
+        .wrapping_add(view.wrapping_shl(2));
+    let count = c.lw(counts_at);
+    if (count as i64) > 0 {
+        let mut flare = fx
+            .wrapping_add(LENS_FLARES)
+            .wrapping_add(view.wrapping_mul(LENS_FLARE_VIEW_SIZE));
+        let mut done: u32 = 0;
+        loop {
+            call_full(
+                c,
+                LENS_FX_PROJECT_SOURCE,
+                [sx(flare), fx_full, 0, 0, 0, 0, 0, 0],
+            )?;
+            done = done.wrapping_add(1);
+            let count = c.lw(counts_at);
+            flare = flare.wrapping_add(LENS_FLARE_SIZE);
+            if !((sx(done) as i64) < (count as i64)) {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, PREPARE_LOOP_HEAD);
+            }
+        }
+    }
+    Ok(())
+}
 
 // --- LensFX_DrawFlares (0x2e3478). -------------------------------------------------------------
 
@@ -865,6 +974,14 @@ fn a_dynamic_spray_queue_burst(c: &mut Cpu) {
     done_void(c, ra, Ok(()));
 }
 
+fn a_lens_fx_prepare_view(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let fx = arg64(c, 0);
+    let view = arg64(c, 1);
+    let r = lens_fx_prepare_view(c, fx, view);
+    done_void(c, ra, r);
+}
+
 fn a_lens_fx_render(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let fx = arg64(c, 0);
@@ -885,6 +1002,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_dynamic_spray_fx_update_emitter9,
         "cDynamicSprayFX_UpdateEmitter9",
     ),
+    (0x002e_3338, a_lens_fx_prepare_view, "LensFX_PrepareView"),
     (0x002e_3478, a_lens_fx_draw_flares, "LensFX_DrawFlares"),
     (0x002f_4690, a_lens_fx_draw_flare_set, "LensFX_DrawFlareSet"),
     (
@@ -1149,6 +1267,129 @@ mod tests {
         }
     }
 
+    // --- Gated fakes for LensFX_PrepareView: the camera interface slots (at real function
+    // addresses the fixture vtable points at) and the two same-unit/lens callees. ---------------
+
+    const PV_FX: u32 = F + 0x20000;
+    const PV_CAM: u32 = F + 0x21000;
+    const PV_VT: u32 = F + 0x22000;
+    const PV_MATRIX: u32 = F + 0x23000;
+    const PV_CFG: u32 = F + 0x24000;
+    const PV_JOURNAL: u32 = F + 0x24100;
+    const PV_RECT_FN: u32 = 0x002e_4370;
+    const PV_MATRIX_FN: u32 = 0x002e_4540;
+    const PV_FOV_FN: u32 = 0x002e_4578;
+    const ENTRY_PREPARE: u32 = 0x002e_3338;
+
+    /// Count this fake call (`PV_CFG+0x40`) and say whether it is the one to unwind
+    /// (`PV_CFG+0x44`).
+    fn pv_step(c: &mut Cpu) -> bool {
+        let n = c.bus.read32(PV_CFG + 0x40);
+        c.bus.write32(PV_CFG + 0x40, n.wrapping_add(1));
+        n == c.bus.read32(PV_CFG + 0x44)
+    }
+
+    fn pv_finish(c: &mut Cpu, unwind: bool) {
+        c.pc = if unwind {
+            0xdead_0000
+        } else {
+            c.g[RA][0] as u32
+        };
+    }
+
+    /// `GetViewRect(out)`: journals `this`, fills the 16-byte `out` from `PV_CFG+0x10`.
+    fn fake_pv_rect(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_pv_rect),
+                ssx3_ee::s09::f_002e4370__generated,
+            );
+        }
+        let unwind = pv_step(c);
+        let out = c.g[A0][0] as u32;
+        c.bus.write64(PV_JOURNAL, c.g[A1][0]);
+        for w in 0..4u32 {
+            let v = c.bus.read32(PV_CFG + 0x10 + 4 * w);
+            c.bus.write32(out.wrapping_add(4 * w), v);
+        }
+        c.g[V0][0] = 0;
+        pv_finish(c, unwind);
+    }
+
+    /// `GetViewMatrix()`: journals `this`, returns the fixture's matrix pointer.
+    fn fake_pv_matrix(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_pv_matrix),
+                ssx3_ee::s09::f_002e4540__generated,
+            );
+        }
+        let unwind = pv_step(c);
+        c.bus.write64(PV_JOURNAL + 8, c.g[A0][0]);
+        c.g[V0][0] = sx(c.bus.read32(PV_CFG + 0x20));
+        pv_finish(c, unwind);
+    }
+
+    /// `GetFov(&x, &y, &z)`: journals `this` and the three pointers (whole lanes), writes three
+    /// words from `PV_CFG+0x30` through them.
+    fn fake_pv_fov(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_pv_fov),
+                ssx3_ee::s09::f_002e4578__generated,
+            );
+        }
+        let unwind = pv_step(c);
+        for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
+            c.bus.write64(PV_JOURNAL + 0x10 + 8 * i as u32, c.g[r][0]);
+        }
+        for (i, r) in [A1, A2, A3].into_iter().enumerate() {
+            let v = c.bus.read32(PV_CFG + 0x30 + 4 * i as u32);
+            c.bus.write32(c.g[r][0] as u32, v);
+        }
+        c.g[V0][0] = 0;
+        pv_finish(c, unwind);
+    }
+
+    /// `LensFX_UpdateSunPosition(sun, fx, view)`: journals the whole lanes.
+    fn fake_pv_sun(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_pv_sun),
+                ssx3_ee::s09::f_002f4db8__generated,
+            );
+        }
+        let unwind = pv_step(c);
+        for (i, r) in [A0, A1, A2].into_iter().enumerate() {
+            c.bus.write64(PV_JOURNAL + 0x40 + 8 * i as u32, c.g[r][0]);
+        }
+        c.g[V0][0] = 0;
+        pv_finish(c, unwind);
+    }
+
+    /// `LensFX_ProjectSource(flare, fx)`: journals the whole lanes per call.
+    fn fake_pv_project(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_pv_project),
+                ssx3_ee::s09::f_002e2b00__generated,
+            );
+        }
+        let unwind = pv_step(c);
+        let m = c.bus.read32(PV_CFG + 0x48);
+        c.bus.write32(PV_CFG + 0x48, m.wrapping_add(1));
+        let base = PV_JOURNAL + 0x80 + (m % 8) * 0x10;
+        c.bus.write64(base, c.g[A0][0]);
+        c.bus.write64(base + 8, c.g[A1][0]);
+        c.g[V0][0] = 0;
+        pv_finish(c, unwind);
+    }
+
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -1196,6 +1437,31 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3478),
                 fake_draw_flares,
                 prev_cell(fake_draw_flares),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4370),
+                fake_pv_rect,
+                prev_cell(fake_pv_rect),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4540),
+                fake_pv_matrix,
+                prev_cell(fake_pv_matrix),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4578),
+                fake_pv_fov,
+                prev_cell(fake_pv_fov),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F4DB8),
+                fake_pv_sun,
+                prev_cell(fake_pv_sun),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2B00),
+                fake_pv_project,
+                prev_cell(fake_pv_project),
             );
         });
     }
@@ -1803,5 +2069,73 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- LensFX_PrepareView. -------------------------------------------------------------------
+    // Branches: views 0 and 1 (whole fx/view lanes with garbage upper halves forwarded to the
+    // sun update and the projections); the view rect filled through the lent buffer and copied
+    // into fx+0; the matrix pointer at 16-byte and offset alignments; FOV written through the
+    // three fx pointers; flare counts zero, negative and 1-4 (projections journalled with the
+    // whole lanes); positive and negative vtable deltas; an unwind at one of the first calls.
+
+    fn old_prepare(c: &mut Cpu) {
+        ssx3_ee::s09::f_002e3338__generated(c);
+    }
+    fn new_prepare(c: &mut Cpu) {
+        a_lens_fx_prepare_view(c);
+    }
+
+    #[test]
+    fn lens_fx_prepare_view_boundary() {
+        arm();
+        fakes::boundary(old_prepare, new_prepare, 192, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_PREPARE);
+            let view = seed % 2;
+            put32(c, GAME_GP + GP_CAMERA, PV_CAM);
+            put32(c, PV_CAM + CAMERA_VTABLE, PV_VT);
+            let delta = |r: &mut Rng| (r.next_u32() as i16) as u16;
+            put16(c, PV_VT + CAMERA_SLOT_VIEW_RECT, delta(&mut r));
+            put32(c, PV_VT + CAMERA_SLOT_VIEW_RECT + 4, PV_RECT_FN);
+            put16(c, PV_VT + CAMERA_SLOT_VIEW_MATRIX, delta(&mut r));
+            put32(c, PV_VT + CAMERA_SLOT_VIEW_MATRIX + 4, PV_MATRIX_FN);
+            put16(c, PV_VT + CAMERA_SLOT_FOV, delta(&mut r));
+            put32(c, PV_VT + CAMERA_SLOT_FOV + 4, PV_FOV_FN);
+            put_vec(
+                c,
+                PV_CFG + 0x10,
+                [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+            );
+            put32(
+                c,
+                PV_CFG + 0x20,
+                PV_MATRIX + [0u32, 4, 8][(seed % 3) as usize],
+            );
+            for i in 0..3u32 {
+                put32(c, PV_CFG + 0x30 + 4 * i, r.next_u32());
+            }
+            put32(
+                c,
+                PV_CFG + 0x44,
+                if seed % 9 == 0 {
+                    (seed / 9) % 8
+                } else {
+                    u32::MAX
+                },
+            );
+            fill(c, &mut r, PV_MATRIX, 0x60 / 4);
+            fill(c, &mut r, PV_FX, 0x80 / 4);
+            let count = match seed % 4 {
+                0 => 0,
+                1 => (r.next_u32() % 5 + 1).wrapping_neg(),
+                _ => 1 + r.next_u32() % 4,
+            };
+            put32(c, PV_FX + LENS_COUNTS + 4 * view, count);
+            c.g[A0][0] = high_bits(&mut r, seed) | PV_FX as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | view as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 }

@@ -11,12 +11,13 @@
 //! below `sp` for the duration of one call. Nothing here charges cycles, opens guest stack frames
 //! or services kernel objects.
 //!
-//! Most of the label fragments of the old replay overlay unit (`lbl_*`, tail stubs) are case labels
-//! of switch statements whose inputs are the live registers of the enclosing function; they have no
-//! signature of their own and stay legacy (reasons in `target/gate/native/n17/festates_7/`).
+//! The label fragments of the old replay overlay unit (`lbl_*`, tail stubs) that are case labels of
+//! switch statements have no signature of their own: those whose owner is installed typed
+//! (`FEUIInput_IsDirection` 0x17fdf0 for 0x17fe4c..0x17fe64, `UIVector_SetAnimParams` 0x3a3808
+//! for 0x3a39e0) are unreachable, and 0x372144..0x372188 belong to a DMA-chain walker at 0x3720f0
+//! that nothing in the image calls or points at (dead code).
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` lists the installed entries; the test-only `CANDIDATES` lists every authored adapter.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -3498,6 +3499,261 @@ pub fn device_select_v33(c: &mut Cpu, this: u64) -> R<u64> {
 }
 value_adapter!(device_select_v33_a, device_select_v33, this = 0);
 
+/// Offsets, slots and callees of `cFEStateOptionsDeviceSelect::displayStatus`.
+mod dsd {
+    use super::*;
+
+    // Slots of the state's own table (`this + 8`).
+    pub const DISPLAY_FILE_OK: u32 = 0x150;
+    pub const SET_MENU_HIGHLIGHT: u32 = 0x158;
+    pub const TRIGGER_DISPLAY_STATE: u32 = 0x118;
+    // Fields of the state.
+    pub const MODE: u32 = 0x1bc;
+    pub const SCREEN_STATUS: u32 = 0x214;
+    pub const LAST_DEVICE: u32 = 0x21c;
+    pub const SAVE_SCREEN: u32 = 0x22c;
+    // Fields of the memory-card manager.
+    pub const MANAGER_DEVICE: u32 = 0x428;
+    pub const MANAGER_CARD: u32 = 0x434;
+    // Slots of the card (`cMemCard`: the table pointer sits at `+0`).
+    pub const CARD_GET_TITLE_STRING: u32 = 0x70;
+    pub const CARD_IS_FORMATTED: u32 = 0x1b8;
+    pub const CARD_IS_AVAILABLE_1: u32 = 0x1a8;
+    pub const CARD_IS_ACTIONABLE: u32 = 0x1b0;
+    pub const CARD_IS_SLOT_DISABLED: u32 = 0x210;
+    pub const CARD_HAS_FILE_NAME: u32 = 0x218;
+    // Slots of the text widgets.
+    pub const SET_STATIC: u32 = 0x40;
+    pub const SET_USE_STATIC_COLOUR: u32 = 0xc8;
+    // Callees.
+    pub const NO_CARDS: u32 = 0x001d_8240;
+    pub const NEXT_DEVICE: u32 = 0x001d_97e0;
+    pub const CARD_ERROR_TEXT: u32 = 0x0024_1710;
+    pub const SET_WRAPPED_STRING: u32 = 0x003a_0d00;
+    pub const SET_WIDE_STRING: u32 = 0x003a_0e90;
+    // Names.
+    pub const S_MEMORY_CARD_TEXT: u32 = la(0x0046_0000, -0x1e18);
+    pub const S_PERCENTAGE: u32 = la(0x0046_0000, -0x1e28);
+    pub const S_SLOT_FORMAT: u32 = la(0x0046_0000, -0x1df0);
+    pub const S_ARROW_LEFT: u32 = la(0x0046_0000, -0x1de0);
+    pub const S_ARROW_RIGHT: u32 = la(0x0046_0000, -0x1dd0);
+    // The old frame (0x770 bytes): the 800-character device text at `sp`, a slot title at
+    // `sp + 0x640`, a widget name at `sp + 0x690`.
+    pub const FRAME_BYTES: u32 = 0x6e0;
+    pub const TITLE: u64 = 0x640;
+    pub const LOOP_NAME: u64 = 0x690;
+    pub const TEXT_CHARACTERS: u64 = 0x320;
+}
+
+/// `cFEStateOptionsDeviceSelect_v26` = `displayStatus(this)` (0x18e510): keeps the card panel in
+/// step with the card. With the file display on: no card shows the no-cards message, otherwise
+/// the display state goes to 3 (unless it is 3 already). With it still on: the menu highlight,
+/// the selected device's label in "Memory card text" (the manager writes the text into a scratch
+/// buffer, the text widget takes it), the device remembered at `+0x21c`, "1percentage" hidden;
+/// then for slots 1 to 4 (only slot 1 unless the mode is 1) the "%dmemory card" text takes the
+/// card's title string for the slot (a virtual slot fills the buffer: a real boundary) and is made
+/// static or selectable (an empty, enabled slot on a formatted card is static in mode 1, only the
+/// first one is selectable on a save screen, any other slot is selectable when the selected
+/// device is actionable and the slot is not disabled); the two arrows are shown when a next device
+/// exists either way. Whenever the display state is not 3, the slot texts end up static.
+///
+/// The lanes `a1..a3` are the registers the old body leaves live at each call (the inherited
+/// ones until a call sets them); the callees mostly ignore them, the boundary test compares them.
+pub fn device_select_display_status(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<()> {
+    use dsd::*;
+    with_stack(c, FRAME_BYTES, |c, frame| {
+        let frame = sx(frame);
+        let app = gpw(c, -0x848);
+        let manager = call(c, pc::WORLD_GET, &[app, a1, a2, a3])?;
+        let mut lanes = [a1, a2, a3];
+        if wcall(c, this, DISPLAY_FILE_OK, &lanes)? != 0 {
+            let card = rd(c, manager, MANAGER_CARD);
+            lanes[0] = card;
+            let (receiver, target) = vslot(c, card, 0, CARD_IS_AVAILABLE_1);
+            let available = call(c, target, &[receiver, lanes[0], lanes[1], lanes[2]])?;
+            if available == 0 {
+                // The callback takes no argument; the old body leaves the receiver in `a0`.
+                call(c, NO_CARDS, &[receiver, lanes[0], lanes[1], lanes[2]])?;
+            } else {
+                lanes[0] = 3;
+                if rd(c, this, SCREEN_STATUS) != 3 {
+                    wcall(c, this, TRIGGER_DISPLAY_STATE, &lanes)?;
+                }
+            }
+        }
+        // `a3` the final slot texts see.
+        let mut final_a3 = lanes[2];
+        if wcall(c, this, DISPLAY_FILE_OK, &lanes)? != 0 {
+            wcall(c, this, SET_MENU_HIGHLIGHT, &lanes)?;
+            let device = rd(c, manager, MANAGER_DEVICE);
+            // The manager's label text goes into `frame`; the text widget takes it below.
+            call(
+                c,
+                CARD_ERROR_TEXT,
+                &[manager, device, frame, TEXT_CHARACTERS],
+            )?;
+            lanes = [device, frame, TEXT_CHARACTERS];
+            let hash = call(
+                c,
+                STR_HASH,
+                &[S_MEMORY_CARD_TEXT as u64, lanes[0], lanes[1], lanes[2]],
+            )?;
+            let screen = rd(c, this, SCREEN);
+            let text = call(c, FIND_OBJECT, &[screen, hash, lanes[1], lanes[2]])?;
+            call(c, SET_WRAPPED_STRING, &[text, frame, lanes[1], lanes[2]])?;
+            lanes[0] = frame;
+            let device = rd(c, manager, MANAGER_DEVICE);
+            wr(c, this, LAST_DEVICE, device);
+            let hash = call(
+                c,
+                STR_HASH,
+                &[S_PERCENTAGE as u64, lanes[0], lanes[1], lanes[2]],
+            )?;
+            let screen = rd(c, this, SCREEN);
+            let percentage = call(c, FIND_OBJECT, &[screen, hash, lanes[1], lanes[2]])?;
+            wcall(c, percentage, SET_VISIBLE, &[0, lanes[1], lanes[2]])?;
+
+            let name = frame + LOOP_NAME;
+            let title = frame + TITLE;
+            let mut a3_live = lanes[2];
+            let mut selectable_taken = false;
+            let mut slot = 1u64;
+            loop {
+                let index = slot - 1;
+                call(c, pc::SPRINTF, &[name, S_SLOT_FORMAT as u64, slot, a3_live])?;
+                let hash = call(c, STR_HASH, &[name, S_SLOT_FORMAT as u64, slot, a3_live])?;
+                let screen = rd(c, this, SCREEN);
+                let text = call(c, FIND_OBJECT, &[screen, hash, slot, a3_live])?;
+                let card = rd(c, manager, MANAGER_CARD);
+                // The card writes the slot's title into `title` (a virtual slot: the real
+                // boundary); the text widget takes it.
+                vcall(c, card, 0, CARD_GET_TITLE_STRING, &[index, title, card])?;
+                call(c, SET_WIDE_STRING, &[text, title, title, card])?;
+                a3_live = card;
+                // An empty, enabled slot on a formatted card (no file name, not disabled).
+                let mut empty = None;
+                let named = rd(c, manager, MANAGER_CARD);
+                if vcall(c, named, 0, CARD_HAS_FILE_NAME, &[index, named, card])? == 0 {
+                    let checked = rd(c, manager, MANAGER_CARD);
+                    if vcall(
+                        c,
+                        checked,
+                        0,
+                        CARD_IS_SLOT_DISABLED,
+                        &[index, checked, card],
+                    )? == 0
+                    {
+                        let formatted = rd(c, manager, MANAGER_CARD);
+                        let answer = vcall(
+                            c,
+                            formatted,
+                            0,
+                            CARD_IS_FORMATTED,
+                            &[formatted, checked, card],
+                        )?;
+                        if answer != 0 {
+                            empty = Some(checked);
+                        }
+                    }
+                }
+                if let Some(a2) = empty {
+                    if rd(c, this, MODE) != 1 && !selectable_taken && rd(c, this, SAVE_SCREEN) != 0
+                    {
+                        // The one selectable slot of a save screen.
+                        selectable_taken = true;
+                        wcall(c, text, SET_STATIC, &[0, a2, card])?;
+                        wcall(c, text, SET_USE_STATIC_COLOUR, &[0, a2, card])?;
+                    } else {
+                        wcall(c, text, SET_USE_STATIC_COLOUR, &[1, a2, card])?;
+                        wcall(c, text, SET_STATIC, &[1, a2, card])?;
+                    }
+                } else {
+                    let current = rd(c, manager, MANAGER_CARD);
+                    let selected = rd(c, manager, MANAGER_DEVICE);
+                    let actionable = vcall(
+                        c,
+                        current,
+                        0,
+                        CARD_IS_ACTIONABLE,
+                        &[selected, current, card],
+                    )?;
+                    if actionable == 0 {
+                        wcall(c, text, SET_USE_STATIC_COLOUR, &[1, current, card])?;
+                        wcall(c, text, SET_STATIC, &[1, current, card])?;
+                    } else {
+                        let again = rd(c, manager, MANAGER_CARD);
+                        let disabled =
+                            vcall(c, again, 0, CARD_IS_SLOT_DISABLED, &[index, again, card])?;
+                        let flag = (disabled != 0) as u64;
+                        wcall(c, text, SET_STATIC, &[flag, again, card])?;
+                        wcall(c, text, SET_USE_STATIC_COLOUR, &[flag, again, card])?;
+                    }
+                }
+                slot += 1;
+                if slot >= 5 || (rd(c, this, MODE) != 1 && slot >= 2) {
+                    break;
+                }
+            }
+
+            let device = rd(c, manager, MANAGER_DEVICE);
+            let next = call(c, NEXT_DEVICE, &[this, manager, device, 1])?;
+            ds_arrow(c, this, manager, S_ARROW_LEFT, device, 1, next == u64::MAX)?;
+            let device = rd(c, manager, MANAGER_DEVICE);
+            let next = call(c, NEXT_DEVICE, &[this, manager, device, 0])?;
+            ds_arrow(c, this, manager, S_ARROW_RIGHT, device, 0, next == u64::MAX)?;
+            final_a3 = 0;
+        }
+        if rd(c, this, SCREEN_STATUS) != 3 {
+            let name = frame + TITLE;
+            let mut slot = 1u64;
+            loop {
+                call(
+                    c,
+                    pc::SPRINTF,
+                    &[name, S_SLOT_FORMAT as u64, slot, final_a3],
+                )?;
+                let hash = call(c, STR_HASH, &[name, S_SLOT_FORMAT as u64, slot, final_a3])?;
+                let screen = rd(c, this, SCREEN);
+                let text = call(c, FIND_OBJECT, &[screen, hash, slot, final_a3])?;
+                wcall(c, text, SET_USE_STATIC_COLOUR, &[0, slot, final_a3])?;
+                wcall(c, text, SET_STATIC, &[1, slot, final_a3])?;
+                slot += 1;
+                if slot >= 5 || (rd(c, this, MODE) != 1 && slot >= 2) {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+void_adapter!(
+    device_select_display_status_a,
+    device_select_display_status,
+    this = 0,
+    a1 = 1,
+    a2 = 2,
+    a3 = 3
+);
+
+/// `displayStatus`, one arrow: found by name and hidden or shown through the visible slot (the
+/// slot's target also sits in `a2`, as the compiled call leaves it).
+fn ds_arrow(
+    c: &mut Cpu,
+    this: u64,
+    manager: u64,
+    name: u32,
+    device: u64,
+    a3: u64,
+    hidden: bool,
+) -> R<()> {
+    let hash = call(c, STR_HASH, &[name as u64, manager, device, a3])?;
+    let screen = rd(c, this, SCREEN);
+    let arrow = call(c, FIND_OBJECT, &[screen, hash, device, a3])?;
+    let (receiver, target) = vslot(c, arrow, VTABLE, SET_VISIBLE);
+    call(c, target, &[receiver, !hidden as u64, sx(target), a3])?;
+    Ok(())
+}
+
 /// `cFEStateOptionsDeviceSelect_Init(this)` (0x18d868): creates the device screen from the
 /// engine, starts it, hides both panels, shows the panel/buttons/text of the mode (1: device
 /// list, else with or without a handler word), fills the three label widgets and the four slot
@@ -5009,8 +5265,7 @@ value_adapter!(
     a3 = 3
 );
 
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
+/// The installed entries of this unit (each has a boundary test below).
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x0015_0ea8, attribute_raise_level_bdf_a, "lbl_00150EA8"),
     (0x0015_0ed0, attribute_raise_level_be0_a, "lbl_00150ED0"),
@@ -5065,6 +5320,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         0x0018_e478,
         device_select_v33_a,
         "cFEStateOptionsDeviceSelect_v33",
+    ),
+    (
+        0x0018_e510,
+        device_select_display_status_a,
+        "cFEStateOptionsDeviceSelect_v26",
     ),
     (
         0x0018_ea98,
@@ -5446,6 +5706,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         "OVScreenReplayMenu_HandleInput",
     ),
     (
+        0x0020_e530,
+        replay_menu_update_a,
+        "OVScreenReplayMenu_Update",
+    ),
+    (
         0x0020_e6b0,
         replay_menu_update_camera_text_a,
         "OVScreenReplayMenu_UpdateCameraText",
@@ -5471,6 +5736,11 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x003c_557c, set_callback_slot_4958d8_a, "lbl_003C557C"),
     (0x003c_558c, set_callback_slot_4958e0_a, "lbl_003C558C"),
     (0x003c_55dc, set_callback_slot_495920_a, "lbl_003C55DC"),
+    (
+        0x001d_64c0,
+        mem_card_ui_apply_sound_mode_a,
+        "MemCardUI_ApplySoundMode",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
@@ -5529,6 +5799,11 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x0018_e478,
         device_select_v33_a,
         "cFEStateOptionsDeviceSelect_v33",
+    ),
+    (
+        0x0018_e510,
+        device_select_display_status_a,
+        "cFEStateOptionsDeviceSelect_v26",
     ),
     (
         0x0018_ea98,
@@ -8757,7 +9032,7 @@ mod tests {
     //  Not reached: FindObject answering nothing for a widget whose vtable the body then calls is
     //  reached (widget 0: the table is read at address 8, the same on both sides); a negative
     //  count above 2^31 in InitButtons' loop (an endless loop in the old body too).
-    //  Left legacy: cFEStateOptionsDeviceSelect_v26 (see the report).
+    //  cFEStateOptionsDeviceSelect_v26 (displayStatus) has its own fixture: `display_status_tests`.
     mod tc {
         use super::*;
 
@@ -9918,4 +10193,311 @@ mod tests {
         replay_menu_ctor_a,
         24
     );
+}
+
+/// Boundary test of `cFEStateOptionsDeviceSelect_v26` (`displayStatus`, 0x18e510) against the
+/// generated body, with a fixture of its own (gate word, magic and data range).
+///
+/// Fixture: the application (`gp - 0x848`), the memory-card manager (`+0x428` the selected device,
+/// `+0x434` the card), the card with its table, the state with its table and screen, sixteen
+/// widgets; every table is a `fill_table` table (targets `VIRT`, deltas 0/4/-4/8). The virtual
+/// predicates answer 0 or non-zero (also `0x1_0000_0000`: zero low word, non-zero register) from a
+/// hash of the call index; the next-device call answers -1 (also wide and `0xffff_ffff`, which are
+/// not -1) or a device; the object lookup answers a widget or nothing.
+///
+/// Branches reached over the seeds: the first display check off/on; no card (callback) and a card
+/// with the display state 3 or not (trigger call); the second check off/on; modes 1, 0, 2 and -1
+/// with the save-screen word zero and non-zero; per slot every chain of the predicates (file name,
+/// disabled, formatted: the empty-slot styles, the first-selectable-slot of a save screen once,
+/// the actionable and disabled styles); the arrows hidden and shown (answer -1 or not) for both
+/// directions; the final static loop for display states 3 and others and each mode; the unwind
+/// at call index `seed % 40` for seeds from 16 on.
+///
+/// Not compared on purpose: `v0` at the end (a void function: the old body leaves a constant from
+/// its loop test there).
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod display_status_tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee as ee;
+    use std::ptr::addr_of_mut;
+
+    const DATA: u32 = 0x0159_0000;
+    const GATE: u32 = DATA + 0xf000;
+    const MAGIC: u32 = 0x4e31_3726;
+    const ENTRY: u32 = 0x0018_e510;
+    const THIS: u32 = DATA;
+    const MANAGER: u32 = DATA + 0x1000;
+    const CARD: u32 = DATA + 0x2000;
+    const CARD_VT: u32 = DATA + 0x2100;
+    const STATE_VT: u32 = DATA + 0x2500;
+    const SCREEN_OBJ: u32 = DATA + 0x2900;
+    const WIDGETS: u32 = DATA + 0x3000;
+    const WIDGET_VT: u32 = DATA + 0x4000;
+    const APP: u32 = DATA + 0x4800;
+    const ANSWERS: u32 = DATA + 0x5000;
+    const COUNT: u32 = DATA + 0x5400;
+    const UNWIND_AT: u32 = DATA + 0x5404;
+    const SEED: u32 = DATA + 0x5408;
+    const RESULT: u32 = DATA + 0x5410;
+    /// Every virtual slot of the fixture's tables points at this hooked, otherwise unused target.
+    const VIRT: u32 = 0x0020_0ac0;
+    const WORLD_GET: u32 = 0x0022_7f80;
+
+    fn widget(k: u32) -> u32 {
+        WIDGETS + 0x100 * (k % 16)
+    }
+
+    fn wide(pointer: u32, seed: u32) -> u64 {
+        match seed % 3 {
+            0 => pointer as u64,
+            1 => 0x1234_5678_0000_0000 | pointer as u64,
+            _ => 0xffff_ffff_0000_0000 | pointer as u64,
+        }
+    }
+
+    fn stacky(address: u64) -> bool {
+        (difftest::SP - 0x4000..difftest::SP).contains(&(address as u32))
+    }
+
+    fn keep(_c: &mut Cpu, _call: &[u64; 7]) -> fakes::Map {
+        fakes::Map::Keep
+    }
+
+    macro_rules! fake_slots {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident, $target:expr)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                    }
+                    fake(c, $target);
+                }
+            )*
+
+            fn install_fakes() {
+                $(fakes::hook(
+                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                );)*
+            }
+        };
+    }
+
+    fake_slots!(
+        (
+            fake_001d8240,
+            s04,
+            OVERRIDE_001D8240,
+            f_001d8240__generated,
+            dsd::NO_CARDS
+        ),
+        (
+            fake_001d97e0,
+            s04,
+            OVERRIDE_001D97E0,
+            f_001d97e0__generated,
+            dsd::NEXT_DEVICE
+        ),
+        (
+            fake_00227f80,
+            s05,
+            OVERRIDE_00227F80,
+            f_00227f80__generated,
+            WORLD_GET
+        ),
+        (
+            fake_00241710,
+            s06,
+            OVERRIDE_00241710,
+            f_00241710__generated,
+            dsd::CARD_ERROR_TEXT
+        ),
+        (
+            fake_00317670,
+            s10,
+            OVERRIDE_00317670,
+            f_00317670__generated,
+            STR_HASH
+        ),
+        (
+            fake_0039d860,
+            s13,
+            OVERRIDE_0039D860,
+            f_0039d860__generated,
+            FIND_OBJECT
+        ),
+        (
+            fake_003a0d00,
+            s13,
+            OVERRIDE_003A0D00,
+            f_003a0d00__generated,
+            dsd::SET_WRAPPED_STRING
+        ),
+        (
+            fake_003a0e90,
+            s13,
+            OVERRIDE_003A0E90,
+            f_003a0e90__generated,
+            dsd::SET_WIDE_STRING
+        ),
+        (
+            fake_00417828,
+            s15,
+            OVERRIDE_00417828,
+            f_00417828__generated,
+            pc::SPRINTF
+        ),
+        (
+            fake_virtual,
+            s05,
+            OVERRIDE_00200AC0,
+            f_00200ac0__generated,
+            VIRT
+        ),
+    );
+
+    /// One guest callee: counts and logs the call and answers from the seed and the call index
+    /// (the scratch name hashes by index: the two sides lay the stack out differently).
+    fn fake(c: &mut Cpu, target: u32) {
+        let a0 = c.g[A0][0];
+        let n = c.bus.read32(COUNT);
+        assert!(n < 192, "unbounded fixture");
+        c.bus.write32(COUNT, n + 1);
+        let seed = c.bus.read32(SEED);
+        let hash = if target == STR_HASH {
+            sx(crate::ui_boundaries::str_hash(c, a0 as u32))
+        } else {
+            0
+        };
+        fakes::fake_call(c, target);
+        let h = fakes::mix((seed as u64) << 16 | (n as u64) << 4 | 0x5);
+        let mut answer = c.bus.read64(ANSWERS + 8 * (n % 64));
+        match target {
+            WORLD_GET => answer = wide(MANAGER, seed.wrapping_add(n)),
+            STR_HASH => {
+                answer = if stacky(a0) {
+                    sx(fakes::mix(0x5ca7_0000 ^ n as u64) as u32)
+                } else {
+                    hash
+                }
+            }
+            FIND_OBJECT => {
+                answer = if answer & 3 == 0 {
+                    0
+                } else {
+                    widget(answer as u32) as u64
+                }
+            }
+            dsd::NEXT_DEVICE => {
+                answer = [u64::MAX, 0, 1, 0xffff_ffff, u64::MAX, 3][(h >> 20) as usize % 6]
+            }
+            VIRT => {
+                answer = if (h >> 8) & 1 == 0 {
+                    0
+                } else {
+                    [1u64, 0x1_0000_0000, 2, 0x18][(h >> 24) as usize % 4]
+                }
+            }
+            _ => {}
+        }
+        c.g[V0][0] = answer;
+        if n == c.bus.read32(UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    /// A table of 128 slots (`{ i16 delta; i16; u32 target }`): every target is `VIRT`, the delta
+    /// cycles through 0, 4, -4 and 8 with the seed.
+    fn fill_table(c: &mut Cpu, base: u32, seed: u32) {
+        for slot in (0..0x400u32).step_by(8) {
+            let delta = [0i16, 4, -4, 8][((seed + slot / 8) % 4) as usize];
+            c.bus.write16(base + slot, delta as u16);
+            c.bus.write32(base + slot + 4, VIRT);
+        }
+    }
+
+    fn fill_random(c: &mut Cpu, rng: &mut difftest::Rng, base: u32, bytes: u32) {
+        for offset in (0..bytes).step_by(4) {
+            c.bus.write32(base + offset, rng.next_u32());
+        }
+    }
+
+    fn pick<T: Copy>(rng: &mut difftest::Rng, values: &[T]) -> T {
+        values[rng.next_u32() as usize % values.len()]
+    }
+
+    fn setup(c: &mut Cpu, seed: u32) {
+        let mut rng = fakes::machine(c, seed, 0x4e31_3726_0000_0000 ^ ENTRY as u64, 0);
+        difftest::elf_image(c);
+        install_fakes();
+        c.bus.write32(GATE, MAGIC);
+        c.pc = ENTRY;
+        c.bus.write32(COUNT, 0);
+        c.bus.write32(SEED, seed);
+        c.bus
+            .write32(UNWIND_AT, if seed < 16 { u32::MAX } else { seed % 40 });
+        fill_random(c, &mut rng, THIS, 0x1000);
+        fill_random(c, &mut rng, MANAGER, 0x500);
+        fill_random(c, &mut rng, CARD, 0x100);
+        fill_random(c, &mut rng, SCREEN_OBJ, 0x100);
+        for k in 0..16 {
+            fill_random(c, &mut rng, widget(k), 0x100);
+            c.bus.write32(widget(k) + 8, WIDGET_VT);
+        }
+        fill_table(c, CARD_VT, seed);
+        fill_table(c, STATE_VT, seed + 1);
+        fill_table(c, WIDGET_VT, seed + 2);
+        for n in 0..64u32 {
+            let value: u64 = match rng.next_u32() % 10 {
+                0 | 1 => 0,
+                2 => 1,
+                3 => 2,
+                4 | 5 => widget(rng.next_u32()) as u64,
+                6 => wide(THIS, rng.next_u32()),
+                7 => 0x18,
+                8 => u64::MAX,
+                _ => 0x1_0000_0000 | rng.next_u32() as u64,
+            };
+            c.bus.write64(ANSWERS + 8 * n, value);
+        }
+        c.bus.write32(difftest::GAME_GP.wrapping_sub(0x848), APP);
+        fill_random(c, &mut rng, APP, 0x100);
+        c.bus.write32(MANAGER + 0x434, CARD);
+        c.bus.write32(CARD, CARD_VT);
+        c.bus.write32(THIS + 0x08, STATE_VT);
+        c.bus.write32(THIS + 0x40, SCREEN_OBJ);
+        c.bus
+            .write32(THIS + 0x1bc, pick(&mut rng, &[1u32, 1, 0, 2, 0xffff_ffff]));
+        c.bus.write32(
+            THIS + 0x214,
+            pick(&mut rng, &[3u32, 3, 0, 1, 2, 0xffff_ffff]),
+        );
+        c.bus
+            .write32(THIS + 0x22c, pick(&mut rng, &[0u32, 1, 1, 0x8000_0000]));
+        let random = (rng.next_u32() as u64) << 32 | rng.next_u32() as u64;
+        let regs = [
+            wide(THIS, seed),
+            random,
+            random.rotate_left(17),
+            random.rotate_left(33),
+        ];
+        for (i, value) in regs.into_iter().enumerate() {
+            c.g[A0 + i][0] = value;
+            c.g[T0 + i][0] = random.rotate_left(5 + 4 * i as u32);
+        }
+    }
+
+    #[test]
+    fn device_select_display_status_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s02::f_0018e510__generated(c);
+            c.bus.write64(RESULT, 0);
+        }
+        fn new(c: &mut Cpu) {
+            device_select_display_status_a(c);
+            c.bus.write64(RESULT, 0);
+        }
+        fakes::boundary_mapped(old, new, 320, &|c, seed| setup(c, seed), keep, &[]);
+    }
 }

@@ -61,16 +61,16 @@ pub(crate) mod table {}
 
 // ---------------------------------------------------------------------------
 // Memory helpers (the same widths and sign extension as the original's).
-#[cfg(test)]
 
+#[cfg(test)]
 /// The trick HUD's number animation steps toward its target by at most one
 /// `1/30` entry per tick (two 60 Hz frames of progress): [`rate_step_60`].
 #[inline]
 pub(crate) fn hud_step_30(c: &mut Cpu) -> FpuF32 {
     rate_step_60(c, FpuF32::from_f32(1.0f32 / 30.0))
 }
-#[cfg(test)]
 
+#[cfg(test)]
 /// The trick-name banner's alpha oscillates with `sin(frameCounter * 6°)`:
 /// 6° per 60 Hz frame, so the phase per tick is [`rate_step_60`] of it (exact
 /// at 60, where nothing is written; the 120/240 factors are 1/2, 1/4).
@@ -78,16 +78,16 @@ pub(crate) fn hud_step_30(c: &mut Cpu) -> FpuF32 {
 pub(crate) fn hud_wave_step(c: &mut Cpu, six_degrees: FpuF32) -> FpuF32 {
     rate_step_60(c, six_degrees)
 }
-#[cfg(test)]
 
+#[cfg(test)]
 /// The boost-level bar's slew step: `1/150` per 60 Hz tick (the game's entry
 /// at gp-0x7a64).
 #[inline]
 pub(crate) fn hud_step_150(c: &mut Cpu) -> FpuF32 {
     rate_step_60(c, FpuF32(0x3bda_740f))
 }
-#[cfg(test)]
 
+#[cfg(test)]
 /// The band `1 ± step` around a bar's 1.0 target in which the step snaps to it
 /// (`above`: `1 + step`, else `1 - step`). At 60 the baked thresholds are used
 /// instead, so this is only called on the other branch.

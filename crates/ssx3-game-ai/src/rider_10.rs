@@ -70,9 +70,9 @@ const R_BOUNDS_MIN: u32 = 0x400;
 /// The rider's model (`+0x780`; its `+0x2c` is the bone table, 32 bytes a bone, the rotation
 /// quaternion at `+0x10`) and the animation controller (`+0x784`).
 const R_MODEL: u32 = 0x780;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const M_BONES: u32 = 0x2c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const BONE_ROT: u32 = 0x10;
 const R_ANIM: u32 = 0x784;
 /// The overlap list (`+0x860`) and the AI index the channels run on (every sixth tick, `+0x86c`).

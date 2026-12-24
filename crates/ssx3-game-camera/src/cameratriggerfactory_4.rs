@@ -18,23 +18,22 @@
 //! and callee-saved spills, FCC leftovers, and the stale argument registers the old bodies
 //! leave for callees that do not read them. Kernel services: none.
 //!
-//! Held (not installed; Rule 4, legacy callee-written scratch read back):
-//! - `SpokeChaseCameraAlgorithm_GetFocusPoint` (0x177ef8): target slot 1 writes the hidden-return
-//!   vec4 at frame+0x20..0x2f, read back for the scaled sum. Frontier: frame+0x20..0x2f.
-//! - `SpokeChaseCameraAlgorithm_ComputeDesiredEye` (0x177fc0): target slot 4 writes the
-//!   hidden-return vec4 at frame+0x10..0x1f (short-direction fallback), and legacy
-//!   `GetFocusPoint` writes frame+0x40..0x4f; both read back. Frontier: frame+0x10..0x1f and
-//!   frame+0x40..0x4f.
-//! - `SpokeChaseCameraAlgorithm_Update` (0x178208): legacy `GatherRiderState` (0x162568) fills
-//!   the `sCamInfo` at frame+0x00..0x67 (its dir read at frame+0x20..0x2f), legacy
-//!   `ComputeDesiredEye` (0x177fc0) writes frame+0xa0..0xaf and legacy `GetFocusPoint`
-//!   (0x177ef8) writes frame+0x80..0x8f, all read back. Frontier: frame+0x00..0x67,
-//!   frame+0x80..0x8f and frame+0xa0..0xaf.
+//! The spoke camera's `GetFocusPoint` (0x177ef8), `ComputeDesiredEye` (0x177fc0), `Update`
+//! (0x178208) and `ResetForRider` (0x1783e0) keep their vec4 results in Rust: the two getters
+//! have owned `*_value` cores that `Update` and `ResetForRider` call directly (VU0 macro-ops as
+//! lane arithmetic in the old order: `vmul`/`vadd`/`vsub` by a broadcast scalar, the four-lane
+//! dot product with `sqrt`, the normalising `div`). The hidden-return virtual slots of the
+//! rider camera target (slots 1, 3, 4 and the pointer-returning slot 10 and the rider's slot
+//! 5) are real boundaries: a small lent `with_stack` buffer is the ABI view of the out-vec4 and
+//! is read back into a Rust value. `Update` lends a 0x70-byte `sCamInfo` to the typed
+//! `GatherRiderState` (called by address with `f12..f19` as the old body does) and reads its
+//! velocity (`+0x20`) back as the `ComputeDesiredEye` input.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_gpr128, set_ret};
 use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
+use crate::cameratriggerman_4::with_stack;
 use crate::chase_post::{store_tuning, ChaseTuning};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -455,6 +454,295 @@ pub fn direction_ne_chase_camera_reset_for_rider(c: &mut Cpu, this: u32, id: u64
     chase_reset_for_rider(c, this, id, 0x5f38)
 }
 
+// --- Spoke camera (GetFocusPoint, ComputeDesiredEye, Update, ResetForRider). --------------------
+
+/// Four VU lanes (x, y, z, w).
+type V4 = [VuF32; 4];
+
+/// `Rider_getMotionState(rider)` (0x11fe98) and `ChaseCameraAlgorithm_GatherRiderState` (0x162568).
+const RIDER_GET_MOTION_STATE: u32 = 0x0011_fe98;
+const GATHER_RIDER_STATE: u32 = 0x0016_2568;
+/// `D_004FF160`, the fixed offset vector the spoke camera adds (scaled) to its focus point.
+const SPOKE_OFFSET_VECTOR: u32 = 0x004f_f160;
+/// The motion state that makes `ComputeDesiredEye` take the target's direction and
+/// `Update` square-root its blend weight.
+const MOTION_STATE_SPECIAL: u64 = 5;
+/// The spoke algorithm's fields: the focus point, the eye position and the last eye direction.
+const SPOKE_FOCUS: u32 = 0x20;
+const SPOKE_EYE: u32 = 0x40;
+const SPOKE_EYE_DIRECTION: u32 = 0x390;
+/// The rider camera target's slots (vtable byte offsets): `position(out)`, `velocity(out)`,
+/// `defaultDirection(out)`, and the pointer-returning `direction()`.
+const TARGET_SLOT_POSITION: u32 = 0x8;
+const TARGET_SLOT_VELOCITY: u32 = 0x18;
+const TARGET_SLOT_REST_DIRECTION: u32 = 0x20;
+const TARGET_SLOT_DIRECTION: u32 = 0x50;
+/// The rider's `position()` virtual slot (5): returns a pointer to its vec4.
+const SLOT_RIDER_POSITION: u32 = 5;
+/// The gathered rider state (`sCamInfo`) lent to `GatherRiderState`; its velocity is at `+0x20`.
+const CAM_INFO_SIZE: u32 = 0x70;
+const CAM_INFO_VELOCITY: u32 = 0x20;
+/// `37.0f` and `30.0f` / `250.0f` (the focus and eye offsets' scales).
+const SCALE_37: u32 = 0x4214_0000;
+const SCALE_30: u32 = 0x41f0_0000;
+const SCALE_250: u32 = 0x437a_0000;
+/// `150.0f`: the eye/focus distance where `Update` starts blending.
+const BLEND_START: u32 = 0x4316_0000;
+
+/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
+fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
+fn wrq(c: &mut Cpu, a: u32, v: V4) {
+    let q =
+        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
+    c.bus.write128(a, q);
+}
+
+/// `vadd.xyzw` / `vsub.xyzw`.
+fn vadd(a: V4, b: V4) -> V4 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+fn vsub(a: V4, b: V4) -> V4 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+/// `vmulx.xyzw` / `vmulq.xyzw`: every lane times a scalar.
+fn vscale(a: V4, s: VuF32) -> V4 {
+    [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
+}
+
+/// The four-lane dot product the old bodies build in `vf4.x`: `vmul`, then `adda.x` (lane x plus
+/// lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
+fn vdot(a: V4, b: V4) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+/// `sqrt(dot(a, a))` through the VU's `sqrt` (Q).
+fn vlength(a: V4) -> VuF32 {
+    VuF32::sqrt(vdot(a, a))
+}
+
+/// The function and adjusted `this` of the target's vtable slot (`lh vt+slot`, `lw vt+slot+4`),
+/// reloading the target from `this + 0x30` as the old bodies do before each call.
+fn target_slot(c: &mut Cpu, me: u32, slot: u32) -> (u32, u32) {
+    let obj = rd32(c, me.wrapping_add(ALGORITHM_TARGET));
+    let vt = rd32(c, obj);
+    let delta = lh_delta(c, vt.wrapping_add(slot));
+    let f = rd32(c, vt.wrapping_add(slot + 4));
+    (f, obj.wrapping_add(delta))
+}
+
+/// A hidden-return target method `fn(out, target + delta)` read back as a vec4. Real boundary:
+/// the lent buffer is the ABI view of the virtual slot's out-parameter.
+fn target_out_vec(c: &mut Cpu, me: u32, slot: u32) -> R<V4> {
+    with_stack(c, 0x20, |c, buf| {
+        let (f, this) = target_slot(c, me, slot);
+        gcall(c, f, [buf, this])?;
+        Ok(rdq(c, buf))
+    })
+}
+
+/// A float literal at `gp + off`.
+fn lit(c: &mut Cpu, off: i32) -> VuF32 {
+    VuF32(gp_float(c, off).0)
+}
+
+/// The followed rider's motion state (the whole 64-bit `v0`).
+fn rider_motion_state(c: &mut Cpu, this: u32) -> R<u64> {
+    let target = rd32(c, this.wrapping_add(ALGORITHM_TARGET));
+    let rider = rd32(c, target.wrapping_add(TARGET_OWNER));
+    gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
+    Ok(c.g[V0][0])
+}
+
+/// `t4Vector SpokeChaseCameraAlgorithm_GetFocusPoint(this)` (0x177ef8): the rider's position
+/// (slot 5, a pointer to its vec4) times `gp - 0x5e0c` plus the target's position (slot 1)
+/// times `gp - 0x5e08`.
+pub fn spoke_chase_camera_algorithm_get_focus_point_value(c: &mut Cpu, this: u32) -> R<V4> {
+    let target = rd32(c, this.wrapping_add(ALGORITHM_TARGET));
+    let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
+    let p = gvcall(
+        c,
+        owner.wrapping_add(RIDER_OBJECT),
+        0,
+        SLOT_RIDER_POSITION,
+        &NO_ARGS,
+    )?;
+    let rider_position = rdq(c, p);
+    let a = vscale(rider_position, lit(c, -0x5e0c));
+    let position = target_out_vec(c, this, TARGET_SLOT_POSITION)?;
+    let b = vscale(position, lit(c, -0x5e08));
+    Ok(vadd(a, b))
+}
+
+/// `SpokeChaseCameraAlgorithm_GetFocusPoint(out, this)`: the value core stored to `out`;
+/// returns `out`.
+pub fn spoke_chase_camera_algorithm_get_focus_point(c: &mut Cpu, out: u32, this: u32) -> R<u32> {
+    let v = spoke_chase_camera_algorithm_get_focus_point_value(c, this)?;
+    wrq(c, out, v);
+    Ok(out)
+}
+
+/// `t4Vector SpokeChaseCameraAlgorithm_ComputeDesiredEye(this, input)` (0x177fc0): the unit
+/// direction (the target's direction in motion state 5, else `input`; the target's rest
+/// direction when it is shorter than `gp - 0x5e04`), blended into the last eye direction
+/// (`this + 0x390`, weights `gp - 0x5e00` / `gp - 0x5dfc`, renormalised unless shorter than
+/// `gp - 0x5df8`, stored back), then the focus point plus `30 * D_004FF160` minus `250` times
+/// that direction.
+pub fn spoke_chase_camera_algorithm_compute_desired_eye_value(
+    c: &mut Cpu,
+    this: u32,
+    input: V4,
+) -> R<V4> {
+    let motion = rider_motion_state(c, this)?;
+    let mut dir = if motion == MOTION_STATE_SPECIAL {
+        let (f, target) = target_slot(c, this, TARGET_SLOT_DIRECTION);
+        let p = gcall(c, f, [target])?;
+        rdq(c, p)
+    } else {
+        input
+    };
+    let len = vlength(dir);
+    if FpuF32(len.0).lt(gp_float(c, -0x5e04)) {
+        dir = target_out_vec(c, this, TARGET_SLOT_REST_DIRECTION)?;
+    } else {
+        dir = vscale(dir, VuF32::div(VuF32::ONE, len));
+    }
+
+    let last = rdq(c, this.wrapping_add(SPOKE_EYE_DIRECTION));
+    let blended = vadd(vscale(last, lit(c, -0x5e00)), vscale(dir, lit(c, -0x5dfc)));
+    let len = vlength(blended);
+    let eye_dir = if FpuF32(len.0).lt(gp_float(c, -0x5df8)) {
+        dir
+    } else {
+        vscale(blended, VuF32::div(VuF32::ONE, len))
+    };
+    wrq(c, this.wrapping_add(SPOKE_EYE_DIRECTION), eye_dir);
+
+    let focus = spoke_chase_camera_algorithm_get_focus_point_value(c, this)?;
+    let offset = rdq(c, SPOKE_OFFSET_VECTOR);
+    let above = vadd(focus, vscale(offset, VuF32(SCALE_30)));
+    Ok(vsub(above, vscale(eye_dir, VuF32(SCALE_250))))
+}
+
+/// `SpokeChaseCameraAlgorithm_ComputeDesiredEye(out, this, input)`: `input` is a pointer to a
+/// vec4 (read here; the old body reads it only outside motion state 5, and both callers pass
+/// a valid vec4). Stores the value core's result to `out`; returns `out`.
+pub fn spoke_chase_camera_algorithm_compute_desired_eye(
+    c: &mut Cpu,
+    out: u32,
+    this: u32,
+    input: u32,
+) -> R<u32> {
+    let input = rdq(c, input);
+    let v = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, input)?;
+    wrq(c, out, v);
+    Ok(out)
+}
+
+/// The focus point plus `37 * D_004FF160` (what `Update` and `ResetForRider` store at `+0x20`).
+fn spoke_focus_target(c: &mut Cpu, this: u32) -> R<V4> {
+    let focus = spoke_chase_camera_algorithm_get_focus_point_value(c, this)?;
+    let offset = rdq(c, SPOKE_OFFSET_VECTOR);
+    Ok(vadd(focus, vscale(offset, VuF32(SCALE_37))))
+}
+
+/// `void SpokeChaseCameraAlgorithm_Update(this)` (0x178208): gather the rider state (eight
+/// tuning floats `gp - 0x5df4..-0x5dd8` in `f12..f19`), store `gp - 0x5dd4` at `this + 0`,
+/// blend the eye (`+0x40`) towards the new desired eye by a weight that follows the focus/eye
+/// distance (0 below 150, 1 above `gp - 0x5dd0`, linear in between over `gp - 0x5dcc`; times
+/// `gp - 0x5dc8`, square-rooted in motion state 5), and move the focus (`+0x20`).
+pub fn spoke_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
+    // The lent `sCamInfo` of the typed `GatherRiderState`; its velocity is read back as the
+    // eye input.
+    with_stack(c, CAM_INFO_SIZE, |c, info| {
+        let tuning = [
+            (12usize, -0x5df4i32),
+            (13, -0x5df0),
+            (14, -0x5dec),
+            (15, -0x5de8),
+            (16, -0x5de4),
+            (17, -0x5de0),
+            (18, -0x5ddc),
+            (19, -0x5dd8),
+        ];
+        for (reg, off) in tuning {
+            let v = gp_float(c, off);
+            c.f[reg] = v.0;
+        }
+        gcall(c, GATHER_RIDER_STATE, [this, info])?;
+
+        let rate = gp_float(c, -0x5dd4);
+        wr32(c, this, rate.0);
+
+        let focus = rdq(c, this.wrapping_add(SPOKE_FOCUS));
+        let eye = rdq(c, this.wrapping_add(SPOKE_EYE));
+        let distance = FpuF32(vlength(vsub(focus, eye)).0);
+        let start = FpuF32(BLEND_START);
+        let weight = if !start.le(distance) {
+            FpuF32::ZERO
+        } else if !distance.le(gp_float(c, -0x5dd0)) {
+            FpuF32::ONE
+        } else {
+            (distance - start).div(gp_float(c, -0x5dcc))
+        };
+        let mut keep = (FpuF32::ONE - weight) * gp_float(c, -0x5dc8);
+        if rider_motion_state(c, this)? == MOTION_STATE_SPECIAL {
+            keep = keep.sqrt();
+        }
+
+        let held = vscale(rdq(c, this.wrapping_add(SPOKE_EYE)), VuF32(keep.0));
+        let velocity = rdq(c, info.wrapping_add(CAM_INFO_VELOCITY));
+        let desired = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, velocity)?;
+        let take = FpuF32::ONE - keep;
+        wrq(
+            c,
+            this.wrapping_add(SPOKE_EYE),
+            vadd(held, vscale(desired, VuF32(take.0))),
+        );
+
+        let focus = spoke_focus_target(c, this)?;
+        wrq(c, this.wrapping_add(SPOKE_FOCUS), focus);
+        Ok(())
+    })
+}
+
+/// `void SpokeChaseCameraAlgorithm_ResetForRider(this, id)` (0x1783e0): when the followed rider
+/// is `id` (the 64-bit compare), take the target's rest direction as the eye direction, the
+/// desired eye from the target's velocity, the focus point, reset the chase algorithm and
+/// initialise it with `gp - 0x5dc4` and 300.0, and notify (method 5).
+pub fn spoke_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
+    if !rider_matches(c, this, id)? {
+        return Ok(());
+    }
+    let rest = target_out_vec(c, this, TARGET_SLOT_REST_DIRECTION)?;
+    wrq(c, this.wrapping_add(SPOKE_EYE_DIRECTION), rest);
+    let velocity = target_out_vec(c, this, TARGET_SLOT_VELOCITY)?;
+    let eye = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, velocity)?;
+    wrq(c, this.wrapping_add(SPOKE_EYE), eye);
+    let focus = spoke_focus_target(c, this)?;
+    wrq(c, this.wrapping_add(SPOKE_FOCUS), focus);
+    algorithm_reset_for_rider(c, this, id)?;
+    let f12 = gp_float(c, -0x5dc4);
+    c.f[12] = f12.0;
+    c.f[13] = INIT_HEIGHT_300;
+    gcall(c, CHASE_INIT_FROM_RIDER, [this])?;
+    gvcall(c, this, ALGORITHM_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
@@ -535,6 +823,24 @@ fn a_spoke_chase_camera_algorithm_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = spoke_chase_camera_algorithm_ctor(c, arg(c, 0));
     done(c, ra, r);
+}
+
+fn a_spoke_chase_camera_algorithm_get_focus_point(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = spoke_chase_camera_algorithm_get_focus_point(c, arg(c, 0), arg(c, 1));
+    done(c, ra, r);
+}
+
+fn a_spoke_chase_camera_algorithm_compute_desired_eye(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = spoke_chase_camera_algorithm_compute_desired_eye(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    done(c, ra, r);
+}
+
+fn a_spoke_chase_camera_algorithm_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = spoke_chase_camera_algorithm_update(c, arg(c, 0));
+    done_void(c, ra, r);
 }
 
 macro_rules! float_getter_adapter {
@@ -620,9 +926,12 @@ reset_adapter!(
     a_direction_ne_chase_camera_reset_for_rider,
     direction_ne_chase_camera_reset_for_rider
 );
+reset_adapter!(
+    a_spoke_chase_camera_reset_for_rider,
+    spoke_chase_camera_algorithm_reset_for_rider
+);
 
-/// The replacements of this unit: (address, adapter, name). The three Spoke camera functions
-/// listed in the header are held (not installed).
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_6358,
@@ -743,6 +1052,26 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0017_7ec8,
         a_spoke_chase_camera_get_tuning,
         "SpokeChaseCameraAlgorithm_GetTuning",
+    ),
+    (
+        0x0017_7ef8,
+        a_spoke_chase_camera_algorithm_get_focus_point,
+        "SpokeChaseCameraAlgorithm_GetFocusPoint",
+    ),
+    (
+        0x0017_7fc0,
+        a_spoke_chase_camera_algorithm_compute_desired_eye,
+        "SpokeChaseCameraAlgorithm_ComputeDesiredEye",
+    ),
+    (
+        0x0017_8208,
+        a_spoke_chase_camera_algorithm_update,
+        "SpokeChaseCameraAlgorithm_Update",
+    ),
+    (
+        0x0017_83e0,
+        a_spoke_chase_camera_reset_for_rider,
+        "SpokeChaseCameraAlgorithm_ResetForRider",
     ),
 ];
 
@@ -1004,7 +1333,46 @@ mod tests {
         answer(c, 0);
     }
 
+    /// `GatherRiderState`: the info block's velocity (`+0x20`) from the fixture; the real
+    /// body is covered by its own test.
+    fn fake_gather(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_gather),
+                ssx3_ee::s01::f_00162568__generated,
+            );
+        }
+        let info = c.g[A1][0] as u32;
+        let q = c.bus.read128(S_INFO_VEL);
+        c.bus.write128(info.wrapping_add(0x20), q);
+        answer(c, 0);
+    }
+
+    /// `Rider_getMotionState`: the fixture's 64-bit answer.
+    fn fake_motion_state(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_motion_state),
+                ssx3_ee::s00::f_0011fe98__generated,
+            );
+        }
+        c.g[V0][0] = c.bus.read64(S_MODE);
+        c.pc = c.g[RA][0] as u32;
+    }
+
     fn arm(c: &mut Cpu) {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162568),
+            fake_gather,
+            prev_cell(fake_gather),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+            fake_motion_state,
+            prev_cell(fake_motion_state),
+        );
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
             fake_delete,
@@ -1189,6 +1557,32 @@ mod tests {
         ssx3_ee::s02::f_00177ec8__generated,
         a_spoke_chase_camera_get_tuning
     );
+
+    v0_pair!(
+        old_spoke_focus,
+        new_spoke_focus,
+        ssx3_ee::s02::f_00177ef8__generated,
+        a_spoke_chase_camera_algorithm_get_focus_point
+    );
+    v0_pair!(
+        old_spoke_eye,
+        new_spoke_eye,
+        ssx3_ee::s02::f_00177fc0__generated,
+        a_spoke_chase_camera_algorithm_compute_desired_eye
+    );
+    v0_pair!(
+        old_spoke_reset,
+        new_spoke_reset,
+        ssx3_ee::s02::f_001783e0__generated,
+        a_spoke_chase_camera_reset_for_rider
+    );
+    // `Update` is void: its `v0` is a leftover (the old body's last constant), not compared.
+    fn old_spoke_update(c: &mut Cpu) {
+        ssx3_ee::s02::f_00178208__generated(c);
+    }
+    fn new_spoke_update(c: &mut Cpu) {
+        a_spoke_chase_camera_algorithm_update(c);
+    }
 
     // --- Simple leaf and call tests. -----------------------------------------------------------
 
@@ -1707,6 +2101,253 @@ mod tests {
             SEEDS,
             &|c, r, seed| reset_setup(c, r, seed, 0x5f38),
             reset_map,
+        );
+    }
+
+    // --- The spoke camera. ---------------------------------------------------------------------
+
+    // Fixture: the algorithm, its target and the target's owner (the rider object at
+    // `owner + 0x6c0`), the three vtables and the vectors the fake slots hand out.
+    const S_THIS: u32 = FIX + 0x1_0000;
+    const S_TARGET: u32 = FIX + 0x1_0400;
+    const S_TVT: u32 = FIX + 0x1_0500;
+    const S_RVT: u32 = FIX + 0x1_0600;
+    const S_SELF_VT: u32 = FIX + 0x1_0700;
+    const S_IN: u32 = FIX + 0x1_0800;
+    const S_OUT: u32 = FIX + 0x1_0900;
+    const S_QPOS: u32 = FIX + 0x1_0a00;
+    const S_QVEL: u32 = FIX + 0x1_0a10;
+    const S_QREST: u32 = FIX + 0x1_0a20;
+    const S_FOCUS: u32 = FIX + 0x1_0a30;
+    const S_DIR: u32 = FIX + 0x1_0a40;
+    const S_INFO_VEL: u32 = FIX + 0x1_0a50;
+    const S_MODE: u32 = FIX + 0x1_0a60;
+    const S_RIDER_INDEX: u32 = FIX + 0x1_0a68;
+    const S_OWNER: u32 = FIX + 0x1_1000;
+    // The virtual slots' targets (kernel-free fake addresses the map answers).
+    const T_RIDER_INDEX: u32 = fakes::FAKE + 0x20;
+    const T_NOTIFY: u32 = fakes::FAKE + 0x30;
+    const T_RIDER_POSITION: u32 = fakes::FAKE + 0x40;
+    const T_POSITION: u32 = fakes::FAKE + 0x50;
+    const T_VELOCITY: u32 = fakes::FAKE + 0x60;
+    const T_REST: u32 = fakes::FAKE + 0x70;
+    const T_DIRECTION: u32 = fakes::FAKE + 0x80;
+
+    fn copy_quad(c: &mut Cpu, to: u32, from: u32) {
+        let q = c.bus.read128(from);
+        c.bus.write128(to, q);
+    }
+
+    /// The old body's calls as the typed side makes them: its inner `GetFocusPoint` /
+    /// `ComputeDesiredEye` entries are dropped (the typed side calls the cores); the target's
+    /// hidden-return slots write their fixture vector to `a0`; the pointer-returning slots and
+    /// the rider index answer from the fixture.
+    fn spoke_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let out = r[1] as u32;
+        match r[0] as u32 {
+            0x0017_7ef8 | 0x0017_7fc0 => Map::Drop(0),
+            T_RIDER_INDEX => {
+                let ans = c.bus.read64(S_RIDER_INDEX);
+                Map::AsWith(*r, ans)
+            }
+            T_NOTIFY => Map::AsWith(*r, 0x77),
+            T_RIDER_POSITION => Map::AsWith(*r, S_FOCUS as u64),
+            T_DIRECTION => Map::AsWith(*r, S_DIR as u64),
+            T_POSITION => {
+                copy_quad(c, out, S_QPOS);
+                Map::AsWith(*r, 0)
+            }
+            T_VELOCITY => {
+                copy_quad(c, out, S_QVEL);
+                Map::AsWith(*r, 0)
+            }
+            T_REST => {
+                copy_quad(c, out, S_QREST);
+                Map::AsWith(*r, 0)
+            }
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    /// A vector: ordinary lanes, zeros, tiny lanes (a length below the thresholds) and edge bits.
+    fn rvec(r: &mut Rng, seed: u32) -> [u32; 4] {
+        let tiny = [0.001f32, -0.002, 0.0, 0.0015];
+        match r.next_u32() % 6 {
+            0 => [0, 0, 0, 0],
+            1 => tiny.map(|v| v.to_bits()),
+            2 => [rf(r), rf(r), rf(r), rf(r)],
+            3 if seed % 2 == 0 => [r.edge_f32(), rf(r), r.edge_f32(), rf(r)],
+            _ => [r.f32(5.0), r.f32(5.0), r.f32(5.0), r.f32(1.0)],
+        }
+    }
+
+    fn put_vec4(c: &mut Cpu, a: u32, v: [u32; 4]) {
+        for (i, w) in v.iter().enumerate() {
+            put32(c, a + 4 * i as u32, *w);
+        }
+    }
+
+    /// The common spoke fixture: pointers and vtables (with the four vtable deltas varied per
+    /// seed), the thresholds and weights at their real values (some seeds random), the vectors
+    /// and the rider's motion state / index answers.
+    fn spoke_setup(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        arm(c);
+        fill(c, r, S_THIS, 0x400 / 4);
+        put32(c, S_THIS + ALGORITHM_TARGET, S_TARGET);
+        put32(c, S_THIS + ALGORITHM_VTABLE, S_SELF_VT);
+        put32(c, S_TARGET, S_TVT);
+        put32(c, S_TARGET + TARGET_OWNER, S_OWNER);
+        put32(c, S_OWNER + RIDER_OBJECT, S_RVT);
+        let deltas: [i16; 4] = [0, 0x10, -0x10, 0x100];
+        let d = |k: usize| deltas[(seed as usize / (k + 1) + k) % deltas.len()];
+        for (k, (slot, f)) in [
+            (0x8u32, T_POSITION),
+            (0x18, T_VELOCITY),
+            (0x20, T_REST),
+            (0x50, T_DIRECTION),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            put16(c, S_TVT + slot, d(k));
+            put32(c, S_TVT + slot + 4, f);
+        }
+        put16(c, S_RVT + 0x28, d(1));
+        put32(c, S_RVT + 0x2c, T_RIDER_POSITION);
+        put16(c, S_RVT + 0x38, d(2));
+        put32(c, S_RVT + 0x3c, T_RIDER_INDEX);
+        put16(c, S_SELF_VT + 0x28, d(3));
+        put32(c, S_SELF_VT + 0x2c, T_NOTIFY);
+        for q in [S_QPOS, S_QVEL, S_QREST, S_IN, S_INFO_VEL, S_OUT] {
+            let v = rvec(r, seed);
+            put_vec4(c, q, v);
+        }
+        // The pointer-returning slots hand out these vectors.
+        let v = rvec(r, seed / 3);
+        put_vec4(c, S_FOCUS, v);
+        let v = rvec(r, seed / 5);
+        put_vec4(c, S_DIR, v);
+        // Literals: real values on most seeds, random on the rest.
+        let real: [(i32, f32); 11] = [
+            (-0x5e0c, 0.2),
+            (-0x5e08, 0.8),
+            (-0x5e04, 0.01),
+            (-0x5e00, 0.96),
+            (-0x5dfc, 0.04),
+            (-0x5df8, 0.02),
+            (-0x5dd4, 3.0),
+            (-0x5dd0, 400.0),
+            (-0x5dcc, 250.0),
+            (-0x5dc8, 0.7),
+            (-0x5dc4, 100.0),
+        ];
+        for (off, v) in real {
+            let bits = if seed % 4 == 3 { rf(r) } else { v.to_bits() };
+            put32(c, gp_at(off), bits);
+        }
+        // Eight random tuning floats for the gather call.
+        for off in (0x5dd8..=0x5df4).step_by(4) {
+            put32(c, gp_at(-(off as i32)), rf(r));
+        }
+        let modes: [u64; 5] = [5, 1, 0, 0x1_0000_0005, 0xffff_ffff_ffff_fffb];
+        c.bus
+            .write64(S_MODE, modes[(seed as usize / 2) % modes.len()]);
+        let ids: [u64; 4] = [3, 3, 0x1_0000_0003, 0];
+        c.bus
+            .write64(S_RIDER_INDEX, ids[(seed as usize / 3) % ids.len()]);
+    }
+
+    /// Rider position pointer, target position (slot 1) scaled and summed;
+    /// vtable deltas on both slots; the out vector.
+    #[test]
+    fn spoke_chase_camera_algorithm_get_focus_point_boundary() {
+        run_map(
+            old_spoke_focus,
+            new_spoke_focus,
+            0x0017_7ef8,
+            SEEDS,
+            &|c, r, seed| {
+                spoke_setup(c, r, seed);
+                args(c, &[S_OUT, S_THIS]);
+            },
+            spoke_map,
+        );
+    }
+
+    /// Motion state 5 (the target's direction, slot 10) and others (including a noncanonical
+    /// high word and a negative one: the compare is on all 64 bits, so these are not 5), the
+    /// input direction shorter than 0.01 (the rest direction, slot 4) and longer (normalised),
+    /// the blended direction shorter than 0.02 (taken as is) and longer (normalised), zero last
+    /// directions, random literals; the focus point and the `+0x390` store.
+    #[test]
+    fn spoke_chase_camera_algorithm_compute_desired_eye_boundary() {
+        run_map(
+            old_spoke_eye,
+            new_spoke_eye,
+            0x0017_7fc0,
+            SEEDS * 2,
+            &|c, r, seed| {
+                spoke_setup(c, r, seed);
+                if seed % 5 == 0 {
+                    put_vec4(c, S_THIS + SPOKE_EYE_DIRECTION, [0, 0, 0, 0]);
+                }
+                if seed % 7 == 0 {
+                    // Both directions tiny: the blend is shorter than 0.02.
+                    let tiny = [0.001f32, 0.001, 0.0, 0.0].map(|v| v.to_bits());
+                    put_vec4(c, S_IN, tiny);
+                    put_vec4(c, S_DIR, tiny);
+                    put_vec4(c, S_THIS + SPOKE_EYE_DIRECTION, [0, 0, 0, 0]);
+                    put_vec4(c, S_QREST, tiny);
+                }
+                args(c, &[S_OUT, S_THIS, S_IN]);
+            },
+            spoke_map,
+        );
+    }
+
+    /// The gather call with `f12..f19`, the stored `gp - 0x5dd4`, the focus/eye distance below
+    /// 150, exactly 150, between 150 and `gp - 0x5dd0`, exactly that, and above it; motion state
+    /// 5 (square-rooted weight) and others; the info velocity as the eye input; the eye (`+0x40`)
+    /// and focus (`+0x20`) stores.
+    #[test]
+    fn spoke_chase_camera_algorithm_update_boundary() {
+        run_map(
+            old_spoke_update,
+            new_spoke_update,
+            0x0017_8208,
+            SEEDS * 2,
+            &|c, r, seed| {
+                spoke_setup(c, r, seed);
+                let dx: [f32; 6] = [50.0, 150.0, 200.0, 400.0, 500.0, 0.0];
+                let dx = dx[(seed as usize / 2) % dx.len()];
+                let focus = [1000.0f32, 20.0, -30.0, 0.0].map(|v| v.to_bits());
+                let eye = [1000.0 + dx, 20.0, -30.0, 0.0].map(|v| v.to_bits());
+                put_vec4(c, S_THIS + SPOKE_FOCUS, focus);
+                put_vec4(c, S_THIS + SPOKE_EYE, eye);
+                args(c, &[S_THIS]);
+            },
+            spoke_map,
+        );
+    }
+
+    /// Rider index equal / unequal (64-bit, including noncanonical ids), the whole sequence:
+    /// rest direction stored at `+0x390`, velocity into `ComputeDesiredEye`, eye and focus
+    /// stores, the chase reset with the id, `f12`/`f13` on the init call and the notify.
+    #[test]
+    fn spoke_chase_camera_reset_for_rider_boundary() {
+        run_map(
+            old_spoke_reset,
+            new_spoke_reset,
+            0x0017_83e0,
+            SEEDS * 2,
+            &|c, r, seed| {
+                spoke_setup(c, r, seed);
+                let ids: [u64; 4] = [3, 0x1_0000_0003, 0, 3];
+                let id = ids[(seed as usize / 3 + seed as usize % 2) % ids.len()];
+                c.g[A0][0] = sx(S_THIS);
+                c.g[A1][0] = id;
+            },
+            spoke_map,
         );
     }
 }

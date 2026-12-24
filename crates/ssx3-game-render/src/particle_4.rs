@@ -657,6 +657,14 @@ pub fn ps2graphics_man_cull_against_lights(c: &mut Cpu, this: u32, a1: u64, a2: 
 /// advance `*pp` by `0x60`. Returns the new cursor.
 pub fn ps2_graphics_man_emit_model_matrix2(c: &mut Cpu, mat: u32, pp: u32) -> u32 {
     let packet = c.lw(pp) as u32;
+    let new_cursor = ps2_graphics_man_emit_model_matrix2_value(c, mat, packet);
+    c.sw(pp, sx(new_cursor));
+    new_cursor
+}
+
+/// [`ps2_graphics_man_emit_model_matrix2`] on a cursor value: the packet goes at `packet` and
+/// the cursor past it is returned.
+pub fn ps2_graphics_man_emit_model_matrix2_value(c: &mut Cpu, mat: u32, packet: u32) -> u32 {
     c.bus.write128(packet, MODEL_PACKET_FIRST);
     let dst = packet.wrapping_add(0x20);
     c.sd(packet.wrapping_add(0x18), MODEL_PACKET_TAG_HI);
@@ -670,9 +678,7 @@ pub fn ps2_graphics_man_emit_model_matrix2(c: &mut Cpu, mat: u32, pp: u32) -> u3
     for (i, q) in rows.into_iter().enumerate() {
         c.bus.write128(dst.wrapping_add(0x10 * i as u32), q);
     }
-    let new_cursor = sx(packet.wrapping_add(0x60));
-    c.sw(pp, new_cursor);
-    new_cursor as u32
+    packet.wrapping_add(0x60)
 }
 
 // --- PS2GraphicsMan_EmitModelLighting (0x37e098). ---------------------------------------------
@@ -683,6 +689,19 @@ pub fn ps2_graphics_man_emit_model_matrix2(c: &mut Cpu, mat: u32, pp: u32) -> u3
 /// (the low 64 bits of the last `src` quad the old `lq 2` left in V0).
 pub fn ps2_graphics_man_emit_model_lighting(c: &mut Cpu, src: u32, model: u32, pp: u32) -> u64 {
     let packet = c.lw(pp) as u32;
+    let (new_cursor, last_low) = ps2_graphics_man_emit_model_lighting_value(c, src, model, packet);
+    c.sw(pp, sx(new_cursor));
+    last_low
+}
+
+/// [`ps2_graphics_man_emit_model_lighting`] on a cursor value: the header and the ten `src` quads
+/// go at `packet`; returns the cursor past them and the old live `v0`.
+pub fn ps2_graphics_man_emit_model_lighting_value(
+    c: &mut Cpu,
+    src: u32,
+    model: u32,
+    packet: u32,
+) -> (u32, u64) {
     c.sd(packet, LINE_HEADER_TAG);
     c.sd(packet.wrapping_add(0x18), LINE_HEADER_TAG_HI);
     c.sd(packet.wrapping_add(0x8), 0);
@@ -705,9 +724,7 @@ pub fn ps2_graphics_man_emit_model_lighting(c: &mut Cpu, src: u32, model: u32, p
         c.bus.write128(dst, q);
         dst = dst.wrapping_add(0x10);
     }
-    let new_cursor = sx(packet.wrapping_add(0x100));
-    c.sw(pp, new_cursor);
-    last_low
+    (packet.wrapping_add(0x100), last_low)
 }
 
 // --- PS2GraphicsMan_v97 (0x380380). -----------------------------------------------------------

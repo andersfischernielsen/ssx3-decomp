@@ -79,7 +79,7 @@ const SYS_EDGE_LEVELS: u32 = 0x5990;
 const SYS_SURFACE_LEVELS: u32 = 0x59b8;
 
 /// The game module's replay object.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MODULE_REPLAY: u32 = 0x28;
 
 /// The surface group whose sounds rail slides play, and the sound type outside every group that

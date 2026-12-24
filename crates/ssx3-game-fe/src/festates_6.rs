@@ -11,8 +11,11 @@
 //! friends live below `sp` for the duration of one call. Nothing here charges cycles, opens
 //! guest stack frames or services kernel objects.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` lists every typed body of the file. Scratch that a register-level callee used to write
+//! and the body read back is now an owned result (the list lookup of `UIListBox_FindItemByValue`,
+//! the world positions of `UIObject_GetWorldPosition`, the entry name of `SHPS_GetEntryName`) or
+//! plain Rust (the four-character name copy); a buffer is lent only to a guest comparator callback
+//! (`qsort`) or a virtual slot.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -1055,7 +1058,6 @@ pub const OPT_TABLES: u32 = 0x0044_0000;
 /// `cUIListBox_addItemStrId(list, textId, index)` (0x39a568) and `cUIListBox_findIndexByValue(list,
 /// value, &index)` (0x39a768: writes the byte through its third argument when it returns 1).
 pub const OPT_LIST_ADD_ENTRY: u32 = 0x0039_a568;
-pub const OPT_LIST_FIND_VALUE: u32 = 0x0039_a768;
 
 /// What `Init` puts into one option row's widgets: the list box entries (text id string, entry
 /// index) and the two text widgets' text id words.
@@ -1153,17 +1155,16 @@ fn opt_game_init_row(c: &mut Cpu, this: u64, row: usize) -> R<u64> {
     opt_game_row_text(c, this, row as u32, OPT_ITEM_HINTS, init.hint_text)
 }
 
-/// Row 0: looks the mode up in the list box (the found entry index comes back through a byte the
-/// callee writes: read only when the lookup found it) and selects that entry.
+/// Row 0: looks the mode up in the list box and selects the found entry. The lookup is the owned
+/// result core of `UIListBox_FindItemByValue` (the old body stored the index byte through a
+/// pointer and left it unwritten when nothing matched, and this body read it only on a match).
 fn opt_game_select_mode(c: &mut Cpu, list: u64, mode: u64) -> R<()> {
-    with_stack(c, 0x10, |c, index| {
-        let found = call(c, OPT_LIST_FIND_VALUE, &[list, mode, sx(index)])?;
-        if found != 0 {
-            let entry = c.lbu(index);
-            call(c, OPT_LIST_SELECT, &[list, entry])?;
-        }
-        Ok(())
-    })
+    if let Some(index) =
+        ssx3_game_ui::uilistbox::ui_list_box_find_item_by_value_value(c, list, mode)
+    {
+        call(c, OPT_LIST_SELECT, &[list, index & 0xff])?;
+    }
+    Ok(())
 }
 
 /// A text widget of row `row` (name word at `table[row byte]`, the row byte read again): when it
@@ -1925,6 +1926,8 @@ value_adapter!(
 /// slot that already has a stamp, or is not of `kind`, ends the walk (`v0` is that word); each
 /// one before it gets the bank's next stamp and, when no load thread exists and the slot is
 /// queued, is loaded (`LoadSlot(file, bank, index)`). `v0` is 0 when all 256 slots were handled.
+/// The index buffer is lent to `qsort`, which calls the comparator (a guest function pointer) on
+/// pointers into it: a real boundary, so the buffer stays an ABI view for that one call.
 pub fn bolt_prioritize(c: &mut Cpu, file: u64, bank: u64, kind: u32, compare: u32) -> R<u64> {
     let order = with_stack(c, 0x400, |c, buffer| {
         for index in 0..BOLT_SLOTS {
@@ -2064,7 +2067,6 @@ pub const GAL_SHAPE_DATA: u32 = 0x0019_e2b0;
 pub const GAL_SHAPE_RELEASE: u32 = 0x0019_dc20;
 pub const GAL_TEXTURE_NAME: u32 = 0x003b_3d00;
 pub const GAL_STRCMP: u32 = 0x0041_65a8;
-pub const GAL_GET_POSITION: u32 = 0x003a_0290;
 pub const GAL_FIND_TEXTURE: u32 = 0x0039_8380;
 pub const GAL_LOOKUP_VALUE: u32 = 0x0039_c778;
 pub const GAL_SWITCH_STATE: u32 = 0x0039_f400;
@@ -2362,21 +2364,17 @@ value_adapter!(gal_init_pages_a, gal_init_pages, this = 0);
 pub fn gal_on_activate(c: &mut Cpu, this: u64) -> R<u64> {
     let first = rd(c, this, GAL_CELLS);
     if first != 0 {
-        // Two world positions (x, y, z at +0, +4, +8 of 0x10 bytes each) the callee writes.
-        with_stack(c, 0x20, |c, vectors| {
-            call(c, GAL_GET_POSITION, &[first, sx(vectors)])?;
-            let bar = rd(c, this, GAL_W_BAR);
-            if bar != 0 {
-                call(c, GAL_GET_POSITION, &[bar, sx(vectors + 0x10)])?;
-                let y = crate::ps2f::FpuF32(c.lw(vectors + 0x14) as u32)
-                    - crate::ps2f::FpuF32(c.lw(vectors + 4) as u32);
-                let x = crate::ps2f::FpuF32(c.lw(vectors + 0x10) as u32)
-                    - crate::ps2f::FpuF32(c.lw(vectors) as u32);
-                wr(c, this, GAL_DELTA_Y, y.0 as u64);
-                wr(c, this, GAL_DELTA_X, x.0 as u64);
-            }
-            Ok(())
-        })?;
+        // The two world positions are the owned results of `UIObject_GetWorldPosition`.
+        let cell = ssx3_game_ui::uithing::ui_object_get_world_position_value(c, first as u32);
+        let bar = rd(c, this, GAL_W_BAR);
+        if bar != 0 {
+            let bar_position =
+                ssx3_game_ui::uithing::ui_object_get_world_position_value(c, bar as u32);
+            let y = crate::ps2f::FpuF32(bar_position[1]) - crate::ps2f::FpuF32(cell[1]);
+            let x = crate::ps2f::FpuF32(bar_position[0]) - crate::ps2f::FpuF32(cell[0]);
+            wr(c, this, GAL_DELTA_Y, y.0 as u64);
+            wr(c, this, GAL_DELTA_X, x.0 as u64);
+        }
     }
     let flags = rd(c, this, GAL_FLAGS) as u32;
     wr(c, this, GAL_PAGE, 0);
@@ -3045,7 +3043,6 @@ pub const GALB_V_ARROWS: u32 = 0x170;
 pub const GALB_V_CELL_ICON: u32 = 0x58;
 
 /// Callees by address (the old bodies call them through the call table).
-pub const GALB_STRNCPY: u32 = 0x0041_6ce0;
 pub const GALB_FIND_TEXTURE: u32 = 0x001c_fdd0;
 pub const GALB_REWARD_COUNT: u32 = 0x0015_72f0;
 pub const GALB_REWARDS_FILE: u32 = 0x0015_a478;
@@ -3057,7 +3054,6 @@ pub const GALB_FORMAT_CASH: u32 = 0x0019_8af0;
 pub const GALB_OPERATOR_NEW: u32 = 0x0031_7d70;
 pub const GALB_PUSH_STATE: u32 = 0x0039_f290;
 pub const GALB_LOOKUP_TEXTURE: u32 = 0x0039_8380;
-pub const GALB_GET_POSITION: u32 = 0x003a_0290;
 pub const GALB_FORMAT_WIDE: u32 = 0x002c_26d0;
 /// The empty string (`D_004A1408`) and the `"%d"` format (`D_004A12C0`).
 pub const GALB_EMPTY: u32 = la(0x004a_0000, 0x1408);
@@ -3118,9 +3114,20 @@ pub fn galb_ca_v26(c: &mut Cpu, this: u64, slot: u64) -> R<u64> {
     let record_slot = add32(this, (slot as u32) << 2);
     let record = rd(c, record_slot, GALB_TABLE);
     let name = rd(c, record, 8);
+    // `strncpy(buffer, name, 4)` natively: up to four characters, a NUL ends the copy (the rest
+    // of the four bytes is zero-padded), then the NUL at byte 4. The buffer is lent to the one
+    // `FindTextureByName` call, which only reads it.
+    let mut text = [0u8; 5];
+    for (i, byte) in text.iter_mut().take(4).enumerate() {
+        *byte = c.lbu(at(name, i as u32)) as u8;
+        if *byte == 0 {
+            break;
+        }
+    }
     with_stack(c, 0x10, |c, buffer| {
-        call(c, GALB_STRNCPY, &[sx(buffer), name, 4])?;
-        c.sb(buffer.wrapping_add(4), 0);
+        for (i, byte) in text.into_iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), byte as u64);
+        }
         call(c, GALB_FIND_TEXTURE, &[this, sx(buffer)])
     })
 }
@@ -3359,24 +3366,24 @@ pub fn galb_update_selection(c: &mut Cpu, this: u64) -> R<()> {
         if current == 0 {
             wcall(c, bar, SET_VISIBLE, &[0, bar])?;
         } else {
-            with_stack(c, 0x20, |c, vectors| {
-                call(c, GALB_GET_POSITION, &[current, sx(vectors), bar])?;
-                let bar_now = rd(c, this, GALB_BAR);
-                call(c, GALB_GET_POSITION, &[bar_now, sx(vectors + 0x10)])?;
-                let y = crate::ps2f::FpuF32(c.lw(vectors + 4) as u32)
-                    + crate::ps2f::FpuF32(rd(c, this, GALB_OFFSET_Y) as u32);
-                let x = crate::ps2f::FpuF32(c.lw(vectors) as u32)
-                    + crate::ps2f::FpuF32(rd(c, this, GALB_OFFSET_X) as u32);
-                let z = c.lw(vectors + 0x18);
-                let bar_ptr = rd(c, this, GALB_BAR);
-                store64(
-                    c,
-                    at(bar_ptr, GALB_W_POSITION),
-                    (y.0 as u64) << 32 | x.0 as u64,
-                );
-                wr(c, bar_ptr, GALB_W_POSITION_Z, z);
-                Ok(())
-            })?;
+            // The world positions are the owned results of `UIObject_GetWorldPosition`
+            // (the old first call also carried the bar in `a2`, which the callee never reads).
+            let cell = ssx3_game_ui::uithing::ui_object_get_world_position_value(c, current as u32);
+            let bar_now = rd(c, this, GALB_BAR);
+            let bar_position =
+                ssx3_game_ui::uithing::ui_object_get_world_position_value(c, bar_now as u32);
+            let y = crate::ps2f::FpuF32(cell[1])
+                + crate::ps2f::FpuF32(rd(c, this, GALB_OFFSET_Y) as u32);
+            let x = crate::ps2f::FpuF32(cell[0])
+                + crate::ps2f::FpuF32(rd(c, this, GALB_OFFSET_X) as u32);
+            let z = bar_position[2] as u64;
+            let bar_ptr = rd(c, this, GALB_BAR);
+            store64(
+                c,
+                at(bar_ptr, GALB_W_POSITION),
+                (y.0 as u64) << 32 | x.0 as u64,
+            );
+            wr(c, bar_ptr, GALB_W_POSITION_Z, z);
             let shown = rd(c, this, GALB_BAR);
             wcall(c, shown, SET_VISIBLE, &[1, shown])?;
         }
@@ -4234,7 +4241,6 @@ leaf_adapter!(prev_on_widget_notify_a, prev_on_widget_notify, event = 2);
 /// 0x170 of its table registers the image as a texture.
 pub const PREV_BOLT_IS_LOADED: u32 = 0x0019_e238;
 pub const PREV_BOLT_GET_DATA: u32 = 0x0019_e2b0;
-pub const PREV_GET_ENTRY_NAME: u32 = 0x003b_3d00;
 pub const PREV_RENDERER_ADD_TEXTURE: u32 = 0x170;
 
 /// `cFEStatePreviewReward_PollImageLoad(this)` (0x1d2198): once the requested image is loaded
@@ -4267,9 +4273,14 @@ pub fn prev_poll_image_load(c: &mut Cpu, this: u64) -> R<u64> {
         0
     };
     wr(c, this, PREV_SHAPE, shape);
+    // `SHPS_GetEntryName(data, 0, buffer)` as its owned name word (entry 0), written into the
+    // buffer lent to the renderer's registration slot: a real boundary (virtual call).
+    let name = crate::module_boundaries::shps_entry_name_word(c, data as u32, 0);
     with_stack(c, 0x10, |c, buffer| {
+        for (i, byte) in name.to_le_bytes().into_iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), byte as u64);
+        }
         let buffer = sx(buffer);
-        call(c, PREV_GET_ENTRY_NAME, &[data, 0, buffer])?;
         c.sb(at(buffer, 4), 0);
         let renderer = gpw(c, -0x854);
         let texture = vcall(
@@ -5145,7 +5156,7 @@ flow_adapter!(fs_pre_init_a, fs_pre_init, this = 0);
 // ---------------------------------------------------------------------------------------------
 // Installation.
 
-/// Installed replacements: empty until the orchestrator qualifies the batch.
+/// Installed replacements.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x0018_8ee8, opt_game_ctor_a, "cFEStateOptionsGame_ctor"),
     (
@@ -5450,113 +5461,10 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x0022_12c0, map_v13_a, "OVScreenMap_v13"),
     (0x0022_1e80, fs_pre_dtor_a, "OVScreenFreestylePre_dtor"),
     (0x0022_1ea8, fs_pre_ctor_a, "OVScreenFreestylePre_ctor"),
-];
-
-/// Authored adapters, installed by tests only (address, adapter, name).
-#[cfg(test)]
-pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
-    (0x001d_df48, opt_game_ctor_2_a, "cFEStateOptionsGame_ctor_2"),
-    (0x001d_df80, opt_game_dtor_a, "cFEStateOptionsGame_dtor"),
-    (
-        0x001d_dfa8,
-        opt_game_on_deactivate_a,
-        "cFEStateOptionsGame_OnDeactivate",
-    ),
-    (
-        0x001d_e0f0,
-        opt_save_ctor_2_a,
-        "cFEStateOptionsSaveLoad_ctor_2",
-    ),
-    (0x001d_e128, opt_save_dtor_a, "cFEStateOptionsSaveLoad_dtor"),
-    (0x0018_8ee8, opt_game_ctor_a, "cFEStateOptionsGame_ctor"),
-    (
-        0x0018_95f0,
-        opt_game_on_activate_a,
-        "cFEStateOptionsGame_OnActivate",
-    ),
-    (
-        0x0018_9958,
-        opt_game_on_widget_notify_a,
-        "cFEStateOptionsGame_OnWidgetNotify",
-    ),
-    (0x0018_9970, opt_game_v21_a, "cFEStateOptionsGame_v21"),
-    (0x0018_d240, opt_save_ctor_a, "cFEStateOptionsSaveLoad_ctor"),
-    (0x0018_d280, opt_save_init_a, "cFEStateOptionsSaveLoad_Init"),
-    (
-        0x0018_d438,
-        opt_save_on_widget_notify_a,
-        "cFEStateOptionsSaveLoad_OnWidgetNotify",
-    ),
-    (
-        0x0018_d3c0,
-        opt_save_on_render_a,
-        "cFEStateOptionsSaveLoad_OnRender",
-    ),
-    (
-        0x0018_d2e8,
-        opt_save_on_widget_created_a,
-        "cFEStateOptionsSaveLoad_OnWidgetCreated",
-    ),
-    (
-        0x0018_d460,
-        opt_save_on_child_event_a,
-        "cFEStateOptionsSaveLoad_OnChildEvent",
-    ),
-    (
-        0x0018_d648,
-        opt_save_on_widget_action_a,
-        "cFEStateOptionsSaveLoad_OnWidgetAction",
-    ),
-    (
-        0x0018_9980,
-        opt_game_on_widget_action_a,
-        "cFEStateOptionsGame_OnWidgetAction",
-    ),
-    (
-        0x0018_9610,
-        opt_game_on_child_event_a,
-        "cFEStateOptionsGame_OnChildEvent",
-    ),
-    (
-        0x0018_9d60,
-        opt_game_refresh_list_boxes_a,
-        "cFEStateOptionsGame_RefreshListBoxes",
-    ),
+    // The scratch policy is closed: the world positions, the list lookup and the entry name are
+    // owned cores (`ssx3_game_ui`, `module_boundaries`), the name copy is native, and the qsort
+    // index buffer is lent to a guest comparator callback (a real boundary).
     (0x0018_8f28, opt_game_init_a, "cFEStateOptionsGame_Init"),
-    (0x0019_e238, bolt_is_loaded_a, "BoltFile_IsLoaded"),
-    (0x0019_e2b0, bolt_get_data_a, "BoltFile_GetData"),
-    (0x0019_e330, bolt_detach_data_a, "BoltFile_DetachData"),
-    (0x0019_d3b0, bolt_find_free_slot_a, "BoltFile_FindFreeSlot"),
-    (
-        0x0019_d428,
-        bolt_find_slot_by_name_a,
-        "BoltFile_FindSlotByName",
-    ),
-    (0x0019_cdf0, bolt_cache_ctor_a, "BoltFile_CacheCtor"),
-    (0x0019_ce20, bolt_cache_dtor_a, "BoltFile_CacheDtor"),
-    (0x0019_dc20, bolt_release_a, "BoltFile_Release"),
-    (0x0019_d4b8, bolt_free_slot_a, "BoltFile_FreeSlot"),
-    (
-        0x0019_dd10,
-        bolt_compare_model_slots_a,
-        "BoltFile_CompareModelSlots",
-    ),
-    (
-        0x0019_de18,
-        bolt_compare_texture_slots_a,
-        "BoltFile_CompareTextureSlots",
-    ),
-    (0x0019_ce68, bolt_cache_init_a, "BoltFile_CacheInit"),
-    (0x0019_cf40, bolt_cache_shutdown_a, "BoltFile_CacheShutdown"),
-    (0x0019_d000, bolt_unpack_slot_a, "BoltFile_UnpackSlot"),
-    (
-        0x0019_d140,
-        bolt_start_next_queued_a,
-        "BoltFile_StartNextQueued",
-    ),
-    (0x0019_d578, bolt_ensure_budget_a, "BoltFile_EnsureBudget"),
-    (0x0019_d738, bolt_evict_bytes_a, "BoltFile_EvictBytes"),
-    (0x0019_da10, bolt_acquire_a, "BoltFile_Acquire"),
     (
         0x0019_df20,
         bolt_prioritize_models_a,
@@ -5567,108 +5475,10 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         bolt_prioritize_textures_a,
         "BoltFile_PrioritizeTextures",
     ),
-    (0x001c_f238, gal_update_a, "cFEStateRewardGallery_Update"),
-    (
-        0x001c_fd18,
-        gal_on_child_event_a,
-        "cFEStateRewardGallery_OnChildEvent",
-    ),
-    (
-        0x001c_fdd0,
-        gal_find_texture_a,
-        "cFEStateRewardGallery_FindTextureByName",
-    ),
-    (
-        0x001c_fe60,
-        gal_request_shape_a,
-        "cFEStateRewardGallery_RequestShapeLoad",
-    ),
-    (
-        0x001c_ff10,
-        gal_poll_shape_a,
-        "cFEStateRewardGallery_PollShapeLoad",
-    ),
-    (
-        0x001c_fff8,
-        gal_register_textures_a,
-        "cFEStateRewardGallery_RegisterTextures",
-    ),
-    (
-        0x001d_00c0,
-        gal_release_textures_a,
-        "cFEStateRewardGallery_ReleaseTextures",
-    ),
-    (
-        0x001d_0180,
-        gal_init_pages_a,
-        "cFEStateRewardGallery_InitPages",
-    ),
     (
         0x001c_f168,
         gal_on_activate_a,
         "cFEStateRewardGallery_OnActivate",
-    ),
-    (0x001c_f0b0, gal_init_a, "cFEStateRewardGallery_Init"),
-    (0x001c_eea0, gal_ctor_a, "cFEStateRewardGallery_ctor"),
-    (
-        0x001c_f270,
-        gal_handle_input_a,
-        "cFEStateRewardGallery_HandleInput",
-    ),
-    (
-        0x001c_f820,
-        gal_on_widget_created_a,
-        "cFEStateRewardGallery_OnWidgetCreated",
-    ),
-    (
-        0x001d_14c8,
-        galb_icon_path_a,
-        "cFEStateRewardGalleryConceptArts_GetIconPath",
-    ),
-    (
-        0x001d_15c0,
-        galb_ca_clear_item_flags_a,
-        "cFEStateRewardGalleryConceptArts_ClearItemFlags",
-    ),
-    (
-        0x001d_14d8,
-        galb_ca_v26_a,
-        "cFEStateRewardGalleryConceptArts_v26",
-    ),
-    (
-        0x001d_1460,
-        galb_ca_ctor_a,
-        "cFEStateRewardGalleryConceptArts_ctor",
-    ),
-    (
-        0x001d_1528,
-        galb_ca_init_buttons_a,
-        "cFEStateRewardGalleryConceptArts_InitButtons",
-    ),
-    (
-        0x001d_05f0,
-        galb_is_item_owned_a,
-        "cFEStateRewardGallery_IsItemOwned",
-    ),
-    (
-        0x001d_0e78,
-        galb_update_cash_text_a,
-        "cFEStateRewardGallery_UpdateCashText",
-    ),
-    (
-        0x001d_0eb8,
-        galb_update_count_text_a,
-        "cFEStateRewardGallery_UpdateCountText",
-    ),
-    (
-        0x001d_10a8,
-        galb_update_scroll_arrows_a,
-        "cFEStateRewardGallery_UpdateScrollArrows",
-    ),
-    (
-        0x001d_0d30,
-        galb_update_item_info_a,
-        "cFEStateRewardGallery_UpdateItemInfo",
     ),
     (
         0x001d_0f30,
@@ -5676,119 +5486,15 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         "cFEStateRewardGallery_UpdateSelection",
     ),
     (
-        0x001d_0b00,
-        galb_refresh_page_a,
-        "cFEStateRewardGallery_RefreshPage",
-    ),
-    (
-        0x001d_0bc8,
-        galb_update_page_text_a,
-        "cFEStateRewardGallery_UpdatePageText",
-    ),
-    (
-        0x001d_0238,
-        galb_check_rewards_ready_a,
-        "cFEStateRewardGallery_CheckRewardsReady",
-    ),
-    (
-        0x001d_0320,
-        galb_purchase_item_a,
-        "cFEStateRewardGallery_PurchaseItem",
-    ),
-    (
-        0x001d_03f8,
-        galb_view_item_a,
-        "cFEStateRewardGallery_ViewItem",
-    ),
-    (
-        0x001d_0510,
-        galb_open_buy_popup_a,
-        "cFEStateRewardGallery_OpenBuyPopup",
-    ),
-    (
-        0x001d_0648,
-        galb_update_help_text_a,
-        "cFEStateRewardGallery_UpdateHelpText",
-    ),
-    (
-        0x001d_0890,
-        galb_refresh_row_icons_a,
-        "cFEStateRewardGallery_RefreshRowIcons",
-    ),
-    (0x0022_12c0, map_v13_a, "OVScreenMap_v13"),
-    (0x0022_1298, map_dtor_a, "OVScreenMap_dtor"),
-    (
-        0x0020_8518,
-        map_on_widget_created_a,
-        "OVScreenMap_OnWidgetCreated",
-    ),
-    (0x0020_8538, map_transition_in_a, "OVScreenMap_TransitionIn"),
-    (0x0020_8658, map_post_input_a, "OVScreenMap_PostInput"),
-    (0x0020_8638, map_handle_input_a, "OVScreenMap_HandleInput"),
-    (
-        0x0020_8610,
-        map_on_widget_notify_a,
-        "OVScreenMap_OnWidgetNotify",
-    ),
-    (0x0020_8678, map_update_a, "OVScreenMap_Update"),
-    (0x0020_8558, map_on_activate_a, "OVScreenMap_OnActivate"),
-    (0x0020_8588, map_shutdown_a, "OVScreenMap_Shutdown"),
-    (
-        0x0020_85b8,
-        map_on_widget_action_a,
-        "OVScreenMap_OnWidgetAction",
-    ),
-    (0x0020_8498, map_init_a, "OVScreenMap_Init"),
-    (0x0022_11c8, map_ctor_a, "OVScreenMap_ctor"),
-    (0x0022_1228, map_ctor_2_a, "OVScreenMap_ctor_2"),
-    (
-        0x001d_2150,
-        prev_request_image_a,
-        "cFEStatePreviewReward_RequestImage",
-    ),
-    (0x001d_1fb0, prev_update_a, "cFEStatePreviewReward_Update"),
-    (
-        0x001d_1f78,
-        prev_on_widget_notify_a,
-        "cFEStatePreviewReward_OnWidgetNotify",
+        0x001d_14d8,
+        galb_ca_v26_a,
+        "cFEStateRewardGalleryConceptArts_v26",
     ),
     (
         0x001d_2198,
         prev_poll_image_load_a,
         "cFEStatePreviewReward_PollImageLoad",
     ),
-    (
-        0x001d_1ff0,
-        prev_handle_input_a,
-        "cFEStatePreviewReward_HandleInput",
-    ),
-    (
-        0x001d_20d8,
-        prev_set_item_a,
-        "cFEStatePreviewReward_SetItem",
-    ),
-    (0x001d_1b68, prev_dtor_a, "cFEStatePreviewReward_dtor"),
-    (0x001d_1aa0, prev_ctor_a, "cFEStatePreviewReward_ctor"),
-    (0x001d_1c08, prev_init_a, "cFEStatePreviewReward_Init"),
-    (
-        0x001d_1c98,
-        prev_on_widget_created_a,
-        "cFEStatePreviewReward_OnWidgetCreated",
-    ),
-    (0x0022_1e80, fs_pre_dtor_a, "OVScreenFreestylePre_dtor"),
-    (0x0022_1ea8, fs_pre_ctor_a, "OVScreenFreestylePre_ctor"),
-    (
-        0x001f_f748,
-        fs_rewards_on_widget_menu_a,
-        "cOVState_REWARDS_onWidgetMenu",
-    ),
-    (0x001f_d190, fs_event_name_text_a, "FE_GetEventNameText"),
-    (
-        0x001f_c768,
-        fs_pre_on_activate_a,
-        "OVScreenFreestylePre_OnActivate",
-    ),
-    (0x001f_bd20, fs_pre_init_a, "OVScreenFreestylePre_Init"),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -5948,6 +5654,11 @@ mod tests {
         ($(($fake:ident, $slot:path, $old:path, $address:expr $(,)?)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
+                    // A callee whose owned core the typed side uses instead of a call runs real
+                    // here and leaves the comparison (`fakes::fold`).
+                    if c.bus.read32(GATE) == MAGIC && folded_for(c.bus.read32(ENTRY), $address) {
+                        return fakes::fold(c, $old);
+                    }
                     // Faked only while a fixture of this module runs, and only for the callees the
                     // entry under test lists (`//@callees`); otherwise the real body runs.
                     if c.bus.read32(GATE) != MAGIC || !faked_for(c.bus.read32(ENTRY), $address) {
@@ -6704,6 +6415,19 @@ mod tests {
         ),
     );
 
+    /// The callees the typed side replaced by an owned core: the old body's call to them runs the
+    /// real producer folded into the comparison (the fixtures plant the data it reads).
+    fn folded_for(entry: u32, target: u32) -> bool {
+        matches!(
+            (entry, target),
+            (0x0018_8f28, 0x0039_a768)
+                | (0x001c_f168, 0x003a_0290)
+                | (0x001d_0f30, 0x003a_0290)
+                | (0x001d_14d8, 0x0041_6ce0)
+                | (0x001d_2198, 0x003b_3d00)
+        )
+    }
+
     /// The callees the entry under test lists (`//@callees`) are faked; every other call runs real code.
     fn faked_for(entry: u32, target: u32) -> bool {
         match entry {
@@ -6715,7 +6439,6 @@ mod tests {
                     | 0x0031_7670
                     | 0x0039_7cc0
                     | 0x0039_a568
-                    | 0x0039_a768
                     | 0x0039_a7a8
                     | 0x0039_b960
                     | 0x0039_c870
@@ -6827,7 +6550,7 @@ mod tests {
                 target,
                 0x001c_fe60 | 0x001d_0180 | 0x0031_7670 | 0x0039_7cc0 | 0x0039_c870
             ),
-            0x001c_f168 => matches!(target, 0x003a_0290),
+            0x001c_f168 => false,
             0x001c_f238 => matches!(target, 0x001c_ff10 | 0x001d_0238 | 0x0039_e510),
             0x001c_f270 => matches!(
                 target,
@@ -6872,9 +6595,9 @@ mod tests {
             0x001d_0d30 => matches!(target, 0x0019_8af0 | 0x003a_0c50),
             0x001d_0e78 => matches!(target, 0x0019_8af0 | 0x003a_0c50),
             0x001d_0eb8 => matches!(target, 0x003a_0c50 | 0x0041_7828),
-            0x001d_0f30 => matches!(target, 0x003a_0290),
+            0x001d_0f30 => false,
             0x001d_1460 => matches!(target, 0x001c_eea0),
-            0x001d_14d8 => matches!(target, 0x001c_fdd0 | 0x0041_6ce0),
+            0x001d_14d8 => matches!(target, 0x001c_fdd0),
             0x001d_1528 => matches!(
                 target,
                 0x0014_dc80 | 0x0014_dd58 | 0x0015_72f0 | 0x0015_a478
@@ -6899,10 +6622,7 @@ mod tests {
             ),
             0x001d_20d8 => matches!(target, 0x001d_2150),
             0x001d_2150 => matches!(target, 0x0019_da10),
-            0x001d_2198 => matches!(
-                target,
-                0x0019_dc20 | 0x0019_e238 | 0x0019_e2b0 | 0x003b_3d00
-            ),
+            0x001d_2198 => matches!(target, 0x0019_dc20 | 0x0019_e238 | 0x0019_e2b0),
             0x001d_df48 => matches!(target, 0x0039_e2a0),
             0x001d_df80 => matches!(target, 0x0039_e390),
             0x001d_e0f0 => matches!(target, 0x0039_e2a0),
@@ -8116,7 +7836,7 @@ mod tests {
     );
 
     // ---- part 1 00188f28 ----
-    //@callees: 00317670 00397cc0 0039c870 0014dc80 0014dd58 0039d860 0039b960 0039a568 0039a768 0039a7a8 003a1000
+    //@callees: 00317670 00397cc0 0039c870 0014dc80 0014dd58 0039d860 0039b960 0039a568 0039a7a8 003a1000
     //@fn 00188f28 opt_fx_game_init
     //@answer 00188f28 opt_answer_init
     //@mutate 00188f28 opt_mutate_game
@@ -8125,23 +7845,27 @@ mod tests {
     // found or not; row 0's value lookup found (index byte written by the callee) or not; the label
     // and hint widgets found or not), row 0 negative skips its whole section; CreateScreen answers
     // zero or a screen; the first two lookups may answer a null widget (the world maps address 8 to
-    // a valid table so the old and typed vcalls on it read the same words).
+    // a valid table so the old and typed vcalls on it read the same words). The value lookup is
+    // the owned core on the typed side and the real `UIListBox_FindItemByValue` (folded) on the
+    // old side: every pool widget is a list box of one to three entries whose values are 0..7,
+    // so row 0's mode is found in some fixtures (the found index selected) and missed in others.
     fn opt_fx_game_init(c: &mut Cpu, seed: u32, rng: &mut Rng) {
         opt_game_world(c, seed, rng);
         c.bus.write32(8, OPT_WIDGET_TABLE);
+        for k in 0..8u32 {
+            let list = opt_widget(k);
+            let count = 1 + k % 3;
+            c.bus.write8(list + 0x318, count as u8);
+            for i in 0..count {
+                c.bus
+                    .write32(list + 0xa4 + 0x14 * i, (seed / 3 + 5 * k + i) % 8);
+            }
+        }
         set_arg(c, 0, wide(THIS, seed, 1));
     }
     fn opt_answer_init(c: &mut Cpu, target: u32, h: u64, regs: [u64; 6]) -> Option<u64> {
         match target {
             CREATE_SCREEN if (h >> 36) & 1 == 0 => Some(0),
-            // Found: the callee writes the entry index through its third argument.
-            OPT_LIST_FIND_VALUE => {
-                if (h >> 35) & 1 == 0 {
-                    return Some(0);
-                }
-                c.bus.write8(regs[2] as u32, (h >> 8) as u8 % 6);
-                Some(1)
-            }
             _ => opt_answer_game(c, target, h, regs),
         }
     }
@@ -9124,6 +8848,41 @@ mod tests {
     const GAL_DATA: u32 = PART + 0x2300;
     const GAL_ITEMS: u32 = PART + 0x2400;
     const GAL_WIDGET: u32 = PART + 0x2c00;
+    /// Position objects (`+0x40` parent, `+0x44..+0x50` local position) for the world-position
+    /// core, four of 0x100 bytes.
+    const GAL_POSITIONS: u32 = PART + 0x5000;
+    /// Edge patterns for position floats: signs, zero, subnormal, infinities, large and ties.
+    const GAL_FLOATS_POOL: [u32; 10] = [
+        0x3f80_0000,
+        0x4040_0000,
+        0x8000_0000,
+        0x0000_0001,
+        0x7f80_0000,
+        0xff80_0000,
+        0x4120_0000,
+        0xc2c8_0000,
+        0x0000_0000,
+        0x3f00_0001,
+    ];
+
+    /// Gives `count` objects of `stride` bytes at `base` a local position drawn from `pool`
+    /// (`+0x44..+0x50`) and a parent (`+0x40`): none or the next object, so the chains are
+    /// acyclic and up to `count - 1` parents long.
+    fn plant_positions(c: &mut Cpu, base: u32, stride: u32, count: u32, seed: u32, pool: &[u32]) {
+        for k in 0..count {
+            let object = base + stride * k;
+            let parent = if k + 1 < count && sel(seed, 20 + k, &[0u32, 1, 2]) == 2 {
+                base + stride * (k + 1)
+            } else {
+                0
+            };
+            c.bus.write32(object + 0x40, parent);
+            for i in 0..3 {
+                c.bus
+                    .write32(object + 0x44 + 4 * i, sel(seed, 40 + 3 * k + i, pool));
+            }
+        }
+    }
     /// The stand-in target of the virtual slot at byte offset `offset` of any fixture table.
     const fn gal_slot_target(offset: u32) -> u32 {
         FAKE_BASE + 0x10 * (offset / 8)
@@ -9561,7 +9320,7 @@ mod tests {
     );
 
     // ---- part 3 001cf168 ----
-    //@callees: 003a0290
+    //@callees: (none: the world-position core is folded on the old side)
     //@fn 001cf168 gal_fx_on_activate
     //@answer 001cf168 gal_ans_on_activate
     //@mutate 001cf168 gal_mut_on_activate
@@ -9573,13 +9332,17 @@ mod tests {
     // vtable pointer (the second slot call reads the table again). Unwind seeds stop anywhere.
     fn gal_fx_on_activate(c: &mut Cpu, seed: u32, _rng: &mut Rng) {
         gal_world(c, seed);
+        // The cell and the bar are real position objects for the real
+        // `UIObject_GetWorldPosition` (folded on the old side, the owned core on the typed one).
+        plant_positions(c, GAL_POSITIONS, 0x100, 4, seed, &GAL_FLOATS_POOL);
+        let position = |k: u32| GAL_POSITIONS + 0x100 * k;
         c.bus.write32(
             THIS + GAL_CELLS,
-            sel(seed, 3, &[GAL_ITEMS, GAL_ITEMS + 0x40, 0, GAL_ITEMS]),
+            sel(seed, 3, &[position(0), position(1), 0, position(0)]),
         );
         c.bus.write32(
             THIS + GAL_W_BAR,
-            sel(seed, 4, &[GAL_ITEMS + 0x80, 0, GAL_ITEMS + 0xc0]),
+            sel(seed, 4, &[position(2), 0, position(3)]),
         );
         c.bus.write32(
             THIS + GAL_FLAGS,
@@ -9587,31 +9350,12 @@ mod tests {
         );
         c.bus.write32(
             THIS + GAL_CURRENT,
-            sel(seed, 6, &[0u32, GAL_ITEMS + 0x40, GAL_ITEMS]),
+            sel(seed, 6, &[0u32, position(1), position(0)]),
         );
         set_arg(c, 0, wide(THIS, seed, 1));
     }
-    fn gal_ans_on_activate(c: &mut Cpu, target: u32, h: u64, regs: [u64; 6]) -> Option<u64> {
-        const FLOATS: [u32; 10] = [
-            0x3f80_0000,
-            0x4040_0000,
-            0x8000_0000,
-            0x0000_0001,
-            0x7f80_0000,
-            0xff80_0000,
-            0x4120_0000,
-            0xc2c8_0000,
-            0x0000_0000,
-            0x3f00_0001,
-        ];
-        if target == GAL_GET_POSITION {
-            // The callee writes the position (x, y, z) through its out pointer.
-            let out = regs[1] as u32;
-            for k in 0..3u32 {
-                let bits = FLOATS[((h >> (8 + 5 * k)) % 10) as usize];
-                c.bus.write32(out + 4 * k, bits);
-            }
-        } else if target == gal_slot_target(0x140) && (h >> 30) & 1 == 1 {
+    fn gal_ans_on_activate(c: &mut Cpu, target: u32, h: u64, _regs: [u64; 6]) -> Option<u64> {
+        if target == gal_slot_target(0x140) && (h >> 30) & 1 == 1 {
             c.bus.write32(THIS + VTABLE, GAL_VT_STATE2);
         }
         None
@@ -10036,7 +9780,7 @@ mod tests {
     );
 
     // ---- part 4 001d14d8 ----
-    //@callees: 00416ce0 001cfdd0
+    //@callees: 001cfdd0
     //@fn 001d14d8 galb_fx_ca_v26
     // The single path (strncpy, then FindTextureByName): the slot index is small (records 0..3,
     // 7), has only its low word in range (`0x1_0000_0002`, `0x4000_0003`: `slot << 2` wraps), or
@@ -10354,7 +10098,7 @@ mod tests {
     );
 
     // ---- part 4 001d0f30 ----
-    //@callees: 003a0290
+    //@callees: (none: the world-position core is folded on the old side)
     //@fn 001d0f30 galb_fx_update_selection
     //@answer 001d0f30 galb_answer_update_selection
     //@mutate 001d0f30 galb_mutate_update_selection
@@ -10380,6 +10124,9 @@ mod tests {
     ];
     fn galb_fx_update_selection(c: &mut Cpu, seed: u32, _rng: &mut Rng) {
         galb_world(c);
+        // The widgets are position objects for the real `UIObject_GetWorldPosition` (folded on
+        // the old side, the owned core on the typed one).
+        plant_positions(c, GALB_WIDGETS, 0x100, 16, seed, &GALB_FLOATS);
         let bar = if seed % 6 == 1 {
             0
         } else {
@@ -10405,18 +10152,11 @@ mod tests {
         set_arg(c, 0, wide(THIS, seed, 1));
     }
     fn galb_answer_update_selection(
-        c: &mut Cpu,
+        _c: &mut Cpu,
         target: u32,
         h: u64,
-        regs: [u64; 6],
+        _regs: [u64; 6],
     ) -> Option<u64> {
-        if target == GALB_GET_POSITION {
-            for k in 0..3u32 {
-                let word = GALB_FLOATS[((h >> (6 * k + 3)) % 8) as usize];
-                c.bus.write32((regs[1] as u32).wrapping_add(4 * k), word);
-            }
-            return None;
-        }
         if target == galb_slot(GALB_V_OWNED) {
             return Some(pick(h, &[0, 1, 1, 0x1_0000_0000]));
         }
@@ -11338,7 +11078,7 @@ mod tests {
     }
 
     // ---- part 5 001d2198 ----
-    //@callees: 0019e238 0019e2b0 003b3d00 0019dc20
+    //@callees: 0019e238 0019e2b0 0019dc20
     //@fn 001d2198 prev_fx_poll_image_load
     //@answer 001d2198 prev_answer_poll_image_load
     //@mutate 001d2198 prev_mutate_world

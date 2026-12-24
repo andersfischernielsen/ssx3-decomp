@@ -113,9 +113,9 @@ const INIT_ENTRY_C: u32 = 2;
 const INIT_ENTRY_D: u32 = 4;
 const INIT_ENTRY_OFFSETS: [u32; 6] = [0x00, 0x06, 0x0c, 0x12, 0x18, 0x36];
 /// `0x0046_0000 - 0x5910`: the nine-entry mode jump table in `.rodata`.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const INIT_JUMP_TABLE: u32 = 0x0045_a6f0;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const INIT_JUMP_TARGETS: [u32; 9] = [
     0x0015_05a8,
     0x0015_05ec,

@@ -9,12 +9,13 @@
 //! `call_full` calls by address with whole 64-bit argument lanes, so the call logs match the
 //! generated twins' calls through the shard wrappers.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and read
-//! back / passed on across calls; the old register-level body stays in `ssx3-game`):
-//! - `TexMan_BindTextures` (0x00368660): the upload cursor at `frame+0x10` and the GIF block handle
-//!   at `frame+0x14` are written by `TexMan_EmitImageUpload`/`TexMan_EmitClutUpload`/
-//!   `TexMan_EmitTex0`/`SprStream_BeginBlock` and read back by the body between those calls and
-//!   for the final `*pp` store. Frontier: `frame+0x10..frame+0x17`.
+//! `TexMan_BindTextures` (0x00368660): the uploads are decided in Rust (the two texture slots,
+//! their format-dependent heap, address and clut allocations); the upload cursor and the GIF
+//! block handle are Rust values that are lent as the old frame's two cells (`frame+0x10` and
+//! `frame+0x14`, the frame keeps its size so the callees receive the same pointers) to the three
+//! packet emitters (`TexMan_EmitImageUpload`, `TexMan_EmitClutUpload`, `TexMan_EmitTex0`) that
+//! take them by pointer. Accepted bridge: filled by typed code before each call and read back right
+//! after; the emitters have no cursor-value cores yet.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the typed scratch frames used for outgoing stack arguments and the one-call path3 cell),
@@ -45,6 +46,11 @@ const TEX_MAN_FREE_B_TEX_INFO: u32 = 0x0036_72c0;
 const TEX_MAN_DESTROY_B_TEX_INFO_ARRAY: u32 = 0x0036_7310;
 const TEX_MAN_LOAD_TEXTURE: u32 = 0x0036_7440;
 const TEX_MAN_EMIT_PATH3_WINDOW: u32 = 0x0036_8138;
+const TEX_MAN_EMIT_IMAGE_UPLOAD: u32 = 0x0036_8170;
+const TEX_MAN_EMIT_CLUT_UPLOAD: u32 = 0x0036_84f0;
+const TEX_MAN_EMIT_TEX0: u32 = 0x0036_8970;
+const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
+const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
@@ -422,7 +428,182 @@ pub fn tex_man_emit_clut_upload(
     })
 }
 
-// --- TexMan_BindTextures (0x368660) — held (see module comment). -------------------------------
+// --- TexMan_BindTextures (0x368660). ------------------------------------------------------------
+
+/// The `TexInfo` fields `TexMan_BindTextures` reads and writes.
+const BT_TEX_PSM: u32 = 0x0c;
+const BT_TEX_SIZE: u32 = 0x14;
+const BT_TEX_CLUT: u32 = 0x20;
+const BT_TEX_ADDR: u32 = 0x28;
+const BT_TEX_NODE: u32 = 0x30;
+const BT_TEX_CADDR: u32 = 0x2c;
+const BT_TEX_CNODE: u32 = 0x34;
+const BT_HEAP_NODES: u32 = 0x1ff0;
+const BT_NODE_SIZE: u32 = 0x1c;
+const BT_BOUND_STATE: u32 = 0x1f4c;
+const BT_GP_STREAM: u32 = 0x1384;
+
+/// `int TexMan_BindTextures(TexMan* self, int a, int b, int a3, u32* pp, u32* gifOut)`
+/// (0x368660): make textures `a` and `b` resident (image upload and clut upload where their
+/// address / clut address is still unset), end the GIF block, add the empty-packet filler when
+/// nothing was sent, bind `TEX0` for each and store the advanced upload cursor at `*pp`. Nothing
+/// is done when both indices are negative.
+pub fn tex_man_bind_textures(
+    c: &mut Cpu,
+    this_full: u64,
+    a: u64,
+    b: u64,
+    a3: u32,
+    pp: u32,
+    gif_out: u32,
+) -> R<()> {
+    let this = this_full as u32;
+    if (a as i64) < 0 && (b as i64) < 0 {
+        return Ok(());
+    }
+    with_frame(c, 0xe0, |c, frame| -> R<()> {
+        let (cur_cell, gif_cell) = (frame + 0x10, frame + 0x14);
+        let gp = c.g[GP][0] as u32;
+        let cur0 = rd32(c, pp);
+        wr32(c, cur_cell, cur0);
+        wr32(c, gif_cell, 0);
+        let a3_lane = sx(a3);
+        let mut sent = false;
+        for k in 0..2u32 {
+            let (idx, other) = if k != 0 { (b, a) } else { (a, b) };
+            if (idx as i64) < 0 {
+                continue;
+            }
+            let tex = rd32(c, this.wrapping_add((idx as u32) << 2).wrapping_add(8));
+            let psm = rd32(c, tex.wrapping_add(BT_TEX_PSM));
+            let (heap, shift) = if psm == 9 {
+                (this.wrapping_add(TM_TEMP_VRAM_HEAP), 2u32)
+            } else {
+                (this.wrapping_add(TM_VRAM_HEAP), 0)
+            };
+            // Begin the GIF block once (the first upload of the call).
+            let begin = |c: &mut Cpu| -> R<()> {
+                if rd32(c, gif_cell) == 0 {
+                    let stream = c.lw(gp.wrapping_add(BT_GP_STREAM));
+                    let at = c.lw(gif_out);
+                    let blk = call_full(
+                        c,
+                        SPR_STREAM_BEGIN_BLOCK,
+                        [stream, at, u64::MAX, 0, 0, 0, 0, 0],
+                    )?;
+                    wr32(c, gif_cell, blk as u32);
+                }
+                Ok(())
+            };
+            if (rd32(c, tex.wrapping_add(BT_TEX_ADDR)) as i32) < 0 {
+                wr32(
+                    c,
+                    this.wrapping_add(BT_BOUND_STATE).wrapping_add(k << 2),
+                    u32::MAX,
+                );
+                let size = c.lw(tex.wrapping_add(BT_TEX_SIZE));
+                let n = call_full(
+                    c,
+                    VRAM_HEAP_ALLOC,
+                    [sx(heap), size, idx, other, a3_lane, 1, 0, 0],
+                )? as u32;
+                let nodes = rd32(c, heap.wrapping_add(BT_HEAP_NODES));
+                let flags = rd32(c, nodes.wrapping_add(n.wrapping_mul(BT_NODE_SIZE)));
+                wr32(c, tex.wrapping_add(BT_TEX_NODE), n);
+                wr32(
+                    c,
+                    tex.wrapping_add(BT_TEX_ADDR),
+                    (((flags as i32) >> 8) as u32) << shift,
+                );
+                begin(c)?;
+                call_full(
+                    c,
+                    TEX_MAN_EMIT_IMAGE_UPLOAD,
+                    [this_full, idx, sx(cur_cell), sx(gif_cell), 0, 0, 0, 0],
+                )?;
+                sent = true;
+            }
+            if rd32(c, tex.wrapping_add(BT_TEX_CLUT)) == 0
+                || (rd32(c, tex.wrapping_add(BT_TEX_CADDR)) as i32) >= 0
+            {
+                continue;
+            }
+            wr32(c, this.wrapping_add(TM_BOUND_CLUT), u32::MAX);
+            let psm = rd32(c, tex.wrapping_add(BT_TEX_PSM));
+            let size: u64 = if 1u64 < sx(psm.wrapping_sub(0xb)) {
+                0x400
+            } else {
+                0x100
+            };
+            let n = call_full(
+                c,
+                VRAM_HEAP_ALLOC,
+                [
+                    sx(this.wrapping_add(TM_VRAM_HEAP)),
+                    size,
+                    idx,
+                    other,
+                    a3_lane,
+                    0,
+                    0,
+                    0,
+                ],
+            )? as u32;
+            let nodes = rd32(c, this.wrapping_add(TM_VRAM_BLOCKS_PTR));
+            let node = nodes.wrapping_add(n.wrapping_mul(BT_NODE_SIZE));
+            let flags = rd32(c, node) | 4;
+            wr32(c, node, flags);
+            wr32(c, tex.wrapping_add(BT_TEX_CNODE), n);
+            wr32(
+                c,
+                tex.wrapping_add(BT_TEX_CADDR),
+                ((flags as i32) >> 8) as u32,
+            );
+            begin(c)?;
+            call_full(
+                c,
+                TEX_MAN_EMIT_CLUT_UPLOAD,
+                [this_full, idx, sx(cur_cell), sx(gif_cell), 0, 0, 0, 0],
+            )?;
+            sent = true;
+        }
+        let gif = rd32(c, gif_cell);
+        if gif != 0 {
+            let stream = c.lw(gp.wrapping_add(BT_GP_STREAM));
+            let end = call_full(
+                c,
+                SPR_STREAM_END_BLOCK_ALIGNED,
+                [stream, sx(gif), 4, 0, 0, 0, 0, 0],
+            )?;
+            wr32(c, gif_out, end as u32);
+        }
+        if !sent {
+            let cur = rd32(c, cur_cell);
+            c.bus.write64(cur, 0x1000_0001);
+            c.bus.write64(cur.wrapping_add(8), 0);
+            c.bus.write64(cur.wrapping_add(0x10), 0);
+            c.bus.write64(cur.wrapping_add(0x18), 0x8800u64 << 45);
+            wr32(c, cur_cell, cur.wrapping_add(0x20));
+        }
+        if (a as i64) >= 0 {
+            call_full(
+                c,
+                TEX_MAN_EMIT_TEX0,
+                [this_full, a, 0, sx(cur_cell), 0, 0, 0, 0],
+            )?;
+        }
+        if (b as i64) >= 0 {
+            call_full(
+                c,
+                TEX_MAN_EMIT_TEX0,
+                [this_full, b, 1, sx(cur_cell), 0, 0, 0, 0],
+            )?;
+        }
+        let cur = rd32(c, cur_cell);
+        wr32(c, pp, cur);
+        Ok(())
+    })
+}
 
 // --- TexMan_SetTex1Filter (0x369130). ----------------------------------------------------------
 
@@ -713,6 +894,20 @@ fn a_tex_man_emit_clut_upload(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_tex_man_bind_textures(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = tex_man_bind_textures(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        arg(c, 3),
+        arg(c, 4),
+        arg(c, 5),
+    );
+    done_void(c, ra, r);
+}
+
 fn a_tex_man_set_tex1_filter(c: &mut Cpu) {
     let v = tex_man_set_tex1_filter(
         c,
@@ -768,6 +963,7 @@ fn a_tex_man_free_texture(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0036_8660, a_tex_man_bind_textures, "TexMan_BindTextures"),
     (
         0x0036_7150,
         a_tex_man_alloc_nb_tex_info,
@@ -2023,5 +2219,153 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- TexMan_BindTextures. -----------------------------------------------------------------
+    // The allocation, stream-block and upload callees are gated fakes that log their arguments;
+    // the three packet emitters journal the cursor and GIF cells they are lent and write hashed
+    // values back, so the cell pointers and contents are compared. Branches: both indices
+    // negative (nothing); one negative (either side); both set; the texture format 9 (temp heap,
+    // shift 2) or not; address unset/set; clut absent/present with the clut address unset/set; the
+    // clut size by format (below, at and above 0xb..0xc); the GIF block begun once and reused; the
+    // end-of-block store; the empty-packet filler when nothing was sent; both TEX0 binds.
+
+    /// Its own gate word value: the bind fakes share their override slots (`VRAM_HEAP_ALLOC`)
+    /// with the other fakes of this module, which a test running at the same time arms with
+    /// `MAGIC`; each fake answers only its own test and falls back to the previous one otherwise.
+    const BT_MAGIC: u32 = MAGIC ^ 0x00b7_0001;
+
+    const BT_THIS: u32 = FIX + 0x2_8000;
+    const BT_TEX: u32 = FIX + 0x2_f000;
+    const BT_NODES: u32 = FIX + 0x2_f400;
+    const BT_NODES2: u32 = FIX + 0x2_f800;
+    const BT_PP: u32 = FIX + 0x2_f900;
+    const BT_GIF_OUT: u32 = FIX + 0x2_f910;
+    const BT_PKT: u32 = FIX + 0x2_fa00;
+    const BT_SLOT_N: u32 = FIX + 0x2_f920;
+    const BT_JOURNAL_N: u32 = FIX + 0x2_f930;
+    const BT_JOURNAL: u32 = FIX + 0x2_f940;
+
+    fn bt_fake(c: &mut Cpu, target: u32, cells: Option<(usize, Option<usize>)>) {
+        let ra = c.g[RA][0] as u32;
+        let seen = cells.map(|(cur, gif)| {
+            let cur_p = c.g[cur][0] as u32;
+            let gif_p = gif.map(|g| c.g[g][0] as u32);
+            let cur_v = c.bus.read32(cur_p);
+            let gif_v = gif_p.map(|p| c.bus.read32(p)).unwrap_or(0);
+            (cur_p, gif_p, cur_v, gif_v)
+        });
+        fakes::fake(c, target, ra);
+        match target {
+            0x0036_6ce0 => c.g[V0][0] = c.bus.read32(BT_SLOT_N) as u64,
+            0x0038_f460 => c.g[V0][0] = (BT_PKT + 0x40) as u64,
+            0x0038_f668 => c.g[V0][0] = 0x1234_5678,
+            _ => {}
+        }
+        if let Some((cur_p, gif_p, cur_v, gif_v)) = seen {
+            let n = c.bus.read32(BT_JOURNAL_N);
+            c.bus.write32(BT_JOURNAL + 8 * n, cur_v);
+            c.bus.write32(BT_JOURNAL + 8 * n + 4, gif_v);
+            c.bus.write32(BT_JOURNAL_N, n + 1);
+            c.bus.write32(cur_p, BT_PKT + 0x100 + 0x10 * (n % 7));
+            if let Some(p) = gif_p {
+                c.bus.write32(p, (BT_PKT + 0x80) | (n << 4) | 1);
+            }
+        }
+    }
+
+    macro_rules! bt_fakes {
+        ($($name:ident $slot:ident $gen:ident $target:expr, $cells:expr;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != BT_MAGIC {
+                        return fall_back(c, prev_cell($name), ssx3_ee::s12::$gen);
+                    }
+                    bt_fake(c, $target, $cells);
+                }
+            )*
+            fn install_bt_fakes() {
+                $(
+                    hook(addr_of_mut!(ssx3_ee::s12::$slot), $name, prev_cell($name));
+                )*
+            }
+        };
+    }
+
+    bt_fakes! {
+        bt_alloc OVERRIDE_00366CE0 f_00366ce0__generated 0x0036_6ce0, None;
+        bt_begin OVERRIDE_0038F460 f_0038f460__generated 0x0038_f460, None;
+        bt_end OVERRIDE_0038F668 f_0038f668__generated 0x0038_f668, None;
+        bt_image OVERRIDE_00368170 f_00368170__generated 0x0036_8170, Some((A2, Some(A3)));
+        bt_clut OVERRIDE_003684F0 f_003684f0__generated 0x0036_84f0, Some((A2, Some(A3)));
+        bt_tex0 OVERRIDE_00368970 f_00368970__generated 0x0036_8970, Some((A3, None));
+    }
+
+    fn old_bind_textures(c: &mut Cpu) {
+        ssx3_ee::s12::f_00368660__generated(c);
+    }
+
+    fn new_bind_textures(c: &mut Cpu) {
+        a_tex_man_bind_textures(c);
+    }
+
+    #[test]
+    fn tex_man_bind_textures_boundary() {
+        install_bt_fakes();
+        fakes::boundary(old_bind_textures, new_bind_textures, 256, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0036_8660);
+            c.bus.write32(GATE, BT_MAGIC);
+            fill(c, &mut r, BT_THIS, 0x6400 / 4);
+            fill(c, &mut r, BT_NODES, 0x100 / 4);
+            fill(c, &mut r, BT_NODES2, 0x100 / 4);
+            fill(c, &mut r, BT_PKT, 0x400 / 4);
+            put32(c, BT_THIS + 0x3f50, BT_NODES);
+            put32(c, BT_THIS + 0x6340, BT_NODES2);
+            put32(c, GAME_GP + 0x1384, r.next_u32());
+            put32(c, BT_PP, BT_PKT);
+            put32(c, BT_GIF_OUT, r.next_u32());
+            put32(c, BT_SLOT_N, seed % 4);
+            put32(c, BT_JOURNAL_N, 0);
+            for i in 0..3u32 {
+                let t = BT_TEX + 0x80 * i;
+                fill(c, &mut r, t, 0x40 / 4);
+                put32(c, BT_THIS + 8 + 4 * i, t);
+                let psm = [9u32, 0, 0xb, 0xc, 0xd, 0x13][((seed / (3 + i)) % 6) as usize];
+                put32(c, t + 0x0c, psm);
+                let mut neg = |bit: u32| {
+                    if (seed >> (i + bit)) & 1 == 0 {
+                        0x8000_0000 | r.next_u32()
+                    } else {
+                        r.next_u32() & 0x7fff_ffff
+                    }
+                };
+                put32(c, t + 0x28, neg(0));
+                put32(
+                    c,
+                    t + 0x20,
+                    if (seed >> (i + 3)) & 1 == 0 {
+                        0
+                    } else {
+                        0x1000 + i
+                    },
+                );
+                put32(c, t + 0x2c, neg(5));
+            }
+            let idx = |sel: u32, r: &mut Rng| -> u64 {
+                match sel % 5 {
+                    0 => u64::MAX,
+                    1 => 0xffff_ffff_0000_0000 | 0xffff_fffe,
+                    2 => 0,
+                    3 => 1,
+                    _ => 2 | (r.next_u32() as u64 & 0x1) << 40,
+                }
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | BT_THIS as u64;
+            c.g[A1][0] = idx(seed / 7, &mut r);
+            c.g[A2][0] = idx(seed / 11, &mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = high_bits(&mut r, seed / 2) | BT_PP as u64;
+            c.g[T1][0] = high_bits(&mut r, seed / 3) | BT_GIF_OUT as u64;
+        });
     }
 }

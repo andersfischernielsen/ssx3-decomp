@@ -118,7 +118,7 @@ const GP_GR_MAN: u32 = 0x854;
 // The application, its game (`+0x84`) and the game's cut scene manager (`+0x64`, state `+0x10`:
 // 0 regular mode, 2 transition to regular mode).
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_CUT_SCENE_MAN: u32 = 0x64;
 const CUT_SCENE_STATE: u32 = 0x10;
 const CUT_SCENE_REGULAR: u32 = 0;

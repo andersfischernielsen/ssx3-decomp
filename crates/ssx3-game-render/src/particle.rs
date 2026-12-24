@@ -14,12 +14,10 @@
 //! total-order `c.le.s`, `min.s` and `cvt.w.s`). `mEmitter_Render` only truncates its frame
 //! counter. The render-state copies keep the old unaligned qword pairs and aligned-down word.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the body; the old register-level body stays in `ssx3-game`):
-//! - `DynamicEmitter_Load` (0x0037_1318): the vtable call at `vt+0x10/+0x14` writes its 0x14-byte
-//!   stream record at `frame+0..frame+0x13`; the body reads `frame+0`, `+4`, `+8`, `+0xc` and
-//!   `+0x10` back and stores them at `self+0`, `self+0x28`, `self+0x174`, `self+0x170` and
-//!   `self+0x17c`. Frontier: `frame+0..frame+0x13`.
+//! `DynamicEmitter_Load` (0x0037_1318): the 0x14-byte stream record is read by the data object's
+//! `read` virtual (`vt+0x10/+0x14`) into a buffer lent from the stack for that one call (the
+//! stream's own ABI: the callee fills the caller's buffer); its five words are copied into the
+//! emitter at once.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, the `mult` LO/HI leftovers of
@@ -136,6 +134,59 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// Lend `bytes` of stack to one call (restored only on success).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+/// The stream's `read(buf, len)` virtual (`{ i16 delta; i16; u32 fn }` at `vt+0x10`).
+const STREAM_READ: u32 = 0x10;
+
+/// `void DynamicEmitter_Load(Emitter* self, Stream* data)` (0x0037_1318): read the 20-byte
+/// record `{ a: f32, b: f32, c, d, e }` through the data object's `read` virtual, then store `a` at
+/// `self+0`, `b` at `self+0x28`, `d` at `self+0x170`, `c` at `self+0x174` and `e` at `self+0x17c`.
+pub fn dynamic_emitter_load(c: &mut Cpu, this_full: u64, data_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let data = data_full as u32;
+    with_stack(c, 0x40, |c, buf| {
+        let vt = c.bus.read32(data);
+        let delta = c.lh(vt.wrapping_add(STREAM_READ)) as u32;
+        let read = c.bus.read32(vt.wrapping_add(STREAM_READ + 4));
+        call_full(
+            c,
+            read,
+            [
+                sx(data.wrapping_add(delta)),
+                sx(buf),
+                0x14,
+                data_full,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        let a = c.bus.read32(buf);
+        let b = c.bus.read32(buf.wrapping_add(4));
+        let rec_c = c.bus.read32(buf.wrapping_add(8));
+        let rec_d = c.bus.read32(buf.wrapping_add(0xc));
+        let rec_e = c.bus.read32(buf.wrapping_add(0x10));
+        c.bus.write32(this, a);
+        c.bus.write32(this.wrapping_add(0x17c), rec_e);
+        c.bus.write32(this.wrapping_add(0x28), b);
+        c.bus.write32(this.wrapping_add(0x170), rec_d);
+        c.bus.write32(this.wrapping_add(0x174), rec_c);
+        Ok(())
+    })
 }
 
 #[inline]
@@ -699,6 +750,12 @@ pub fn boader_shadow_set_params(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
+fn a_dynamic_emitter_load(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dynamic_emitter_load(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
 fn a_dynamic_emitter_spawn(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = dynamic_emitter_spawn(
@@ -801,6 +858,7 @@ fn a_boader_shadow_set_params(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0037_1318, a_dynamic_emitter_load, "DynamicEmitter_Load"),
     (0x0037_10d0, a_dynamic_emitter_spawn, "DynamicEmitter_Spawn"),
     (0x0037_14b8, a_emitter_ctor, "mEmitter_ctor"),
     (0x0037_14f8, a_memitter_dtor, "mEmitter_dtor"),
@@ -1641,6 +1699,81 @@ mod tests {
             },
             fakes::kernel_map,
             &[],
+        );
+    }
+
+    // --- DynamicEmitter_Load. -----------------------------------------------------------------
+    // Straight line: the stream read virtual (gated fake of `ReplayStream_Read` fills the buffer
+    // with hashed words) with deltas 0/+4/-4/0x7ffc/MIN/random; sign-extended and dirty upper
+    // lanes of the data pointer reach the read call's `a3`.
+
+    fn fake_stream_read(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_stream_read),
+                ssx3_ee::s07::f_0026ea20__generated,
+            );
+        }
+        let p = c.g[A1][0] as u32;
+        let n = c.g[A2][0] as u32;
+        let salt = c.bus.read32(F + 0x7f00) as u64;
+        for k in 0..n / 4 {
+            let v = fakes::mix(salt ^ (k as u64) << 32 ^ n as u64) as u32;
+            c.bus.write32(p.wrapping_add(4 * k), v);
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn old_dynamic_emitter_load(c: &mut Cpu) {
+        ssx3_ee::s12::f_00371318__generated(c);
+    }
+
+    fn new_dynamic_emitter_load(c: &mut Cpu) {
+        a_dynamic_emitter_load(c);
+    }
+
+    #[test]
+    fn dynamic_emitter_load_boundary() {
+        const DATA_OBJ: u32 = F + 0x7000;
+        const VT: u32 = F + 0x7100;
+        const EM: u32 = F + 0x7400;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026EA20),
+                fake_stream_read,
+                prev_cell(fake_stream_read),
+            );
+        });
+        fakes::boundary(
+            old_dynamic_emitter_load,
+            new_dynamic_emitter_load,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0037_1318);
+                c.pc = 0x0037_1318;
+                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+                fill(c, &mut r, EM, 0x200 / 4);
+                fill(c, &mut r, DATA_OBJ, 0x10 / 4);
+                fill(c, &mut r, VT, 0x20 / 4);
+                let delta: i16 = match seed % 6 {
+                    0 => 0,
+                    1 => 4,
+                    2 => -4,
+                    3 => 0x7ffc,
+                    4 => i16::MIN,
+                    _ => (r.next_u32() as i16) & !3,
+                };
+                c.bus.write16(VT + 0x10, delta as u16);
+                c.bus.write32(VT + 0x14, 0x0026_ea20);
+                c.bus.write32(DATA_OBJ, VT);
+                c.bus.write32(F + 0x7f00, r.next_u32());
+                let hi = [0, 0xdead_beef_0000_0000, 0xffff_ffff_0000_0000, 0][(seed % 4) as usize];
+                c.g[A0][0] = hi | EM as u64;
+                c.g[A1][0] = hi | DATA_OBJ as u64;
+            },
         );
     }
 }

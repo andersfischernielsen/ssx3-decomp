@@ -30,8 +30,6 @@ pub(crate) mod callee {}
 #[cfg(test)]
 pub(crate) mod tests {
 
-    pub(crate) const SEEDS: u32 = 200;
-
     // ------------------------------------------------------------ syscalls
 
     // ------------------------------------------------------- syscall wrappers

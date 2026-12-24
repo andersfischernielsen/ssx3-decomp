@@ -569,7 +569,8 @@ fn play_attribute(c: &mut Cpu, bar: u64, value: i32) -> Flow {
     Ok(())
 }
 
-/// Held prototype: the 0x3a0b38 FreeStrings a2/a3 continuation is unproved.
+/// `cFEStateCharSelect_UpdateAttributeBars` (0x181bd0). The 0x3a0b38 FreeStrings a2/a3
+/// continuation is closed (`fe-text-args.tsv` CLOSED-N35-NO-READ).
 pub fn update_attribute_bars(c: &mut Cpu, this: u64, player: i8, character: i8) -> Flow {
     let mut name: [u8; 9] = std::array::from_fn(|i| c.lbu(ATTRIBUTE_NAMES + i as u32) as u8);
     let mut bar_name: [u8; 8] = std::array::from_fn(|i| {
@@ -953,8 +954,6 @@ fn handle_input_a(c: &mut Cpu) {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "ee-reference")]
 fn attributes_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
     let player = abi::arg64(c, 1) as i8;
@@ -986,6 +985,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0018_1450,
         handle_input_a,
         "cFEStateCharSelect_HandleInput",
+    ),
+    (
+        0x0018_1bd0,
+        attributes_a,
+        "cFEStateCharSelect_UpdateAttributeBars",
     ),
     (0x0018_2420, cheat_init_a, "cFEStateCheatCharSelect_Init"),
     (

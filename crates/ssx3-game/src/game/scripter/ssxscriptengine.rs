@@ -44,44 +44,9 @@ pub(crate) mod callee {
 
     pub(crate) use crate::game::main::gamemode::callee::UI_LIST_NODE_IS_SENTINEL;
 
-    pub const NET_FE_STATE_DTOR_3: Callee = Callee {
-        addr: 0x001a_85d0,
-        f: ee::s03::NetFEState_dtor,
-    };
-
     pub const MENU_SYS_ITEM_DRAW_ROW_4: Callee = Callee {
         addr: 0x002c_a988,
         f: ee::s09::f_002ca988,
-    };
-
-    pub const KEYBOARD_POPUP_UPDATE_SCROLL_WINDOW: Callee = Callee {
-        addr: 0x001c_c8d8,
-        f: ee::s04::f_001cc8d8,
-    };
-
-    pub const KEYBOARD_POPUP_MASK_TEXT: Callee = Callee {
-        addr: 0x001c_ce98,
-        f: ee::s04::f_001cce98,
-    };
-
-    pub const KEYBOARD_POPUP_UPDATE_CURSOR_2: Callee = Callee {
-        addr: 0x001c_cc30,
-        f: ee::s04::f_001ccc30,
-    };
-
-    pub const CBX_STRING_CONCAT_COPY: Callee = Callee {
-        addr: 0x0031_8540,
-        f: ee::s10::f_00318540,
-    };
-
-    pub const CBX_STRING_CTOR_COPY: Callee = Callee {
-        addr: 0x0031_7fe8,
-        f: ee::s10::f_00317fe8,
-    };
-
-    pub const CBX_STRING_DTOR: Callee = Callee {
-        addr: 0x0031_8260,
-        f: ee::s10::f_00318260,
     };
 
     pub const REPLAY_STREAM_REWIND_READ: Callee = Callee {
@@ -169,12 +134,6 @@ pub fn script_engine_list_add(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Small register helpers.
-
-/// The address `reg + off`.
-#[inline(always)]
-pub(crate) fn p_2(c: &Cpu, reg: usize, off: u32) -> u32 {
-    abi::r32(c, reg).wrapping_add(off)
-}
 
 // ---------------------------------------------------------------------------
 // Script engine.
@@ -3936,50 +3895,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The main heap's struct and a 1 MiB arena (below the test data area and
-    /// clear of the fake-call log at 0x900000).
-    pub(crate) const MEM_HEAP: u32 = 0x004f_f250;
-
-    pub(crate) const ARENA: u32 = 0x0010_0000;
-
-    pub(crate) const ARENA_SIZE: u32 = 0x0010_0000;
-
-    /// Runs a generated function to completion as a setup step.
-    pub(crate) fn run(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = crate::difftest::RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(
-            c.pc,
-            crate::difftest::RA,
-            "setup call {addr:#x} did not return"
-        );
-        c.g[V0][0]
-    }
-
-    /// A fresh dlmalloc arena for the main heap, so allocations and frees in
-    /// the callees are real (and identical on both machines).
-    pub(crate) fn heap_init(c: &mut Cpu) {
-        run(
-            c,
-            0x0031_ff60,
-            ssx3_ee::s10::DLHeap_InitArena,
-            &[MEM_HEAP as u64, ARENA as u64, ARENA_SIZE as u64],
-        );
-    }
-
-    pub(crate) fn alloc(c: &mut Cpu, size: u64) -> u32 {
-        run(
-            c,
-            0x0032_0058,
-            ssx3_ee::s10::MEM_HeapMemalign,
-            &[MEM_HEAP as u64, 16, size],
-        ) as u32
-    }
-
     // ------------------------------------------------------------- script
 
     // -------------------------------------------------------------- audio
@@ -4157,10 +4072,6 @@ pub(crate) mod tests {
     // --------------------------------------- ScriptEngine_IsObjBoundToProcess
 
     // ------------------------------------------ ScriptEngine_GetTargetObject
-
-    pub(crate) fn w_5(c: &mut Cpu, addr: u32, v: u32) {
-        c.bus.write32(addr, v);
-    }
 
     /// Gate and scripted results of this module's fakes (by call index & 7).
     pub(crate) const OC423_CTRL: u32 = DATA + 0xf_e000;

@@ -81,7 +81,7 @@ const STANDINGS_A8: u32 = 0x0053_66a8;
 const STANDINGS_D0: u32 = 0x0053_66d0;
 
 /// `cGameModeMan` fields (`D_004A2C70`).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_MODE: u32 = 0x00;
 const GM_F04: u32 = 0x04;
 const GM_TYPE: u32 = 0x08;

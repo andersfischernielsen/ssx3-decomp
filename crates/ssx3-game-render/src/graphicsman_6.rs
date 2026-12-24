@@ -129,6 +129,22 @@ pub fn ps2_graphics_man_emit_depth_fog_blend(
     tbp: u32,
     pp: u32,
 ) -> R<u64> {
+    let cursor = c.lw(pp) as u32;
+    let (end, v0) = ps2_graphics_man_emit_depth_fog_blend_value(c, gm, view, tbp, cursor)?;
+    c.sw(pp, end as u64);
+    Ok(v0)
+}
+
+/// [`ps2_graphics_man_emit_depth_fog_blend`] on a cursor value: the packet is appended at
+/// `cursor`; returns the cursor past it and the old body's leftover `v0` (the pointer form is a
+/// wrapper around this).
+pub fn ps2_graphics_man_emit_depth_fog_blend_value(
+    c: &mut Cpu,
+    gm: u32,
+    view: u32,
+    tbp: u32,
+    cursor: u32,
+) -> R<(u32, u64)> {
     let rect = gm
         .wrapping_add(GM_RECTS)
         .wrapping_add(view.wrapping_mul(RECT_STRIDE));
@@ -147,7 +163,6 @@ pub fn ps2_graphics_man_emit_depth_fog_blend(
 
     // The old body's `-1 < w` test on a zero-extended `lhu` is always true.
     let n = sx(((w as u32 as i32) >> 5) as u32);
-    let cursor = c.lw(pp) as u32;
     let draw_fbp = c.lw(gm.wrapping_add(GM_FRAME));
     let zbp = c.lw(gm.wrapping_add(GM_ZBUF));
 
@@ -156,8 +171,7 @@ pub fn ps2_graphics_man_emit_depth_fog_blend(
     let gif_tag = sx((four_n as u32).wrapping_add(0xb)) | (0x8000u64 << 45);
     let body = cursor.wrapping_add(0x10);
     c.sd(cursor, dma);
-    let pp_word = c.lw(pp) as u32;
-    c.sd(pp_word.wrapping_add(8), 0);
+    c.sd(cursor.wrapping_add(8), 0);
     c.sd(body, gif_tag);
     c.sd(body.wrapping_add(8), GIF_AD_TAG);
 
@@ -265,8 +279,7 @@ pub fn ps2_graphics_man_emit_depth_fog_blend(
     c.sd(closing.wrapping_add(0x48), TAG_SCISSOR);
     c.sd(closing.wrapping_add(0x40), scissor2);
     let end = closing.wrapping_add(0x50);
-    c.sw(pp, end as u64);
-    Ok(v0)
+    Ok((end, v0))
 }
 
 // --- PS2GraphicsMan_EmitDepthFogFlatFill (0x36b5e8). -------------------------------------------

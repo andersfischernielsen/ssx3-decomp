@@ -459,6 +459,62 @@ pub fn spu_mem_get_free(c: &mut Cpu, out: u32) -> R<u32> {
     })
 }
 
+/// `SNDI_SpuMemGetFree` as an owned result (n47): `out0` is the word `*out` holds before the call
+/// (the caller's own initial value); answers `(*out after, result)`. The gaps are clamped with the
+/// value form of `SND_SpuMemClampBlock` instead of lending two scratch words to it, so the typed
+/// caller (`PS2SoundManager_Init`) keeps the free-memory figure in Rust. Same arithmetic and
+/// reads of the state block as [`spu_mem_get_free`].
+pub fn spu_mem_get_free_value(c: &mut Cpu, out0: u32) -> R<(u32, u32)> {
+    use crate::snd_dsp::spu_mem_clamp_value;
+    let mut out = out0;
+    let mut best: i32 = 0;
+    let count = rd16(c, SYNC + SY_BLOCK_COUNT);
+    if count == 0 {
+        let start = rd16(c, SYNC + SY_SPU_START);
+        let end = rd16(c, SYNC + SY_SPU_END);
+        let (start, size) = spu_mem_clamp_value(c, start, end.wrapping_sub(start));
+        out = start;
+        best = size as i32;
+    } else {
+        let mut i: i32 = 0;
+        loop {
+            let list = rd32(c, SYNC + SY_BLOCK_LIST);
+            let entry = list.wrapping_add((i as u32) << 2);
+            let (from, size) = if i == 0 {
+                let first = rd16(c, entry);
+                (first, first.wrapping_sub(0x141))
+            } else {
+                let prev = list.wrapping_add(((i as u32) << 2).wrapping_sub(4));
+                let len = rd16(c, prev.wrapping_add(2));
+                let end = rd16(c, prev).wrapping_add(len);
+                let next = rd16(c, entry);
+                (end, next.wrapping_sub(end))
+            };
+            let (start, gap) = spu_mem_clamp_value(c, from, size);
+            if best < gap as i32 {
+                best = gap as i32;
+                out = start;
+            }
+            i = i.wrapping_add(1);
+            if i >= rd16(c, SYNC + SY_BLOCK_COUNT) as i32 {
+                break;
+            }
+        }
+        // The gap after the last block, up to the reverb work area.
+        let list = rd32(c, SYNC + SY_BLOCK_LIST);
+        let work = rd16(c, SYNC + SY_REVERB_WORK);
+        let last = list.wrapping_add(((i as u32) << 2).wrapping_sub(4));
+        let len = rd16(c, last.wrapping_add(2));
+        let end = rd16(c, last).wrapping_add(len);
+        let (start, gap) = spu_mem_clamp_value(c, end, work.wrapping_sub(end));
+        if best < gap as i32 {
+            best = gap as i32;
+            out = start;
+        }
+    }
+    Ok((out << 6, (best as u32) << 6))
+}
+
 // --- Pan gains and tables. ---------------------------------------------------------------------
 
 /// `void SND_CalcPanGains(float* out, int to, int from, int angle)` (0x3bc000): the angles

@@ -5,24 +5,22 @@
 //! Calls into code that is still register-level stay whole-register calls by address
 //! (`call_full`), so the call logs match the generated twins' (same-unit calls included).
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers, stale argument registers a callee ignores, and event back-edge timing (native
-//! code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
+//! `cUIScroll_SetRange` and `cUISlider_Render` read size vectors that the legacy virtual size
+//! getters (slot +0xa0) write. Those are real boundaries (a virtual slot): the vectors live in
+//! a lent `with_stack` buffer (an ABI view) that the typed body fills through the slot, reads
+//! back and passes on to the thumb setter (slot +0xa8). Everything else is a Rust value.
 //!
-//! Held (Rule 4, callee-written guest-stack scratch):
-//! - `cuiscroll_set_range` (0x39da20): the legacy virtual size getters (slot +0xa0) write the
-//!   track and thumb sV4 vectors at frame+0x20..frame+0x2f and frame+0x30..frame+0x3f; the body
-//!   reads them back and passes frame+0x30 to the thumb setter (slot +0xa8).
-//!   Frontier: frame+0x20..frame+0x3f.
-//! - `cUISlider_Render` (0x39e130): the legacy virtual size getters (slot +0xa0) write s1/s2 at
-//!   frame+0x10..frame+0x1b and frame+0x20..frame+0x2b; the body reads s1.x/s2.x to place the
-//!   second end. Frontier: frame+0x10..frame+0x1b and frame+0x20..frame+0x2b.
+//! Floats: `FpuF32` in the old FPU operation order (the PS2 `div.s`/`cvt.s.w`/compares).
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers a callee ignores, and event back-edge timing (native code charges no
+//! cycles, so the 60 Hz boundary fixtures never make an event due).
 //!
 //! Kernel services: none.
 
-use crate::abi::{arg64, set_ret};
+use crate::abi::{arg64, farg, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -37,6 +35,11 @@ const UI_OBJECT_GET_EVENT_THREAD: u32 = 0x0039_ff78;
 const UI_SCREEN_START_THREAD: u32 = 0x0039_c870;
 const UI_LIST_FIRST: u32 = 0x0039_7840;
 const UI_LIST_NODE_IS_SENTINEL: u32 = 0x0039_7718;
+
+const STRLEN: u32 = 0x0041_6810;
+const UI_HASH: u32 = 0x0031_7670;
+const UI_SCREEN_GET_FRAME: u32 = 0x0039_c778;
+const UI_SCROLL_SET_PARTS_VISIBLE: u32 = 0x0039_de68;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -74,6 +77,33 @@ const NODE_FLAGS: u32 = 0x54;
 const NODE_OBJECT: u32 = 0x40;
 const STATE_SCREEN_LIST: u32 = 0x24;
 const FLAGGED_SHOW_SLOT: u32 = 0x48;
+
+/// `cUIScroll` fields: flags, owning screen, the track/thumb/up/down/extra widgets, the hide
+/// mode, the inline up/down label strings and the position/total/visible counts.
+const SCROLL_FLAGS: u32 = 0x14;
+const SCROLL_SCREEN: u32 = 0x5c;
+const SCROLL_TRACK: u32 = 0x74;
+const SCROLL_THUMB: u32 = 0x78;
+const SCROLL_UP: u32 = 0x7c;
+const SCROLL_DOWN: u32 = 0x80;
+const SCROLL_EXTRA: u32 = 0x84;
+const SCROLL_MODE: u32 = 0x88;
+const SCROLL_UP_LABEL: u32 = 0x8c;
+const SCROLL_DOWN_LABEL: u32 = 0xa5;
+const SCROLL_POS: u32 = 0xc0;
+const SCROLL_TOTAL: u32 = 0xc4;
+const SCROLL_VISIBLE: u32 = 0xc8;
+
+/// Widget position (x, y, z floats) and the slot byte offsets used on widgets.
+const WIDGET_POS: u32 = 0x44;
+const SLOT_SHOW: u32 = 0x48;
+const SLOT_RENDER: u32 = 0x88;
+const SLOT_GET_SIZE: u32 = 0xa0;
+const SLOT_SET_SIZE: u32 = 0xa8;
+
+/// `cUISlider` (and every widget) screen offset floats.
+const WIDGET_X: u32 = 0x44;
+const WIDGET_Y: u32 = 0x48;
 
 /// Event resume addresses at the backs of the hide/show walks.
 const HIDE_LOOP_HEAD: u32 = 0x0039_e7a0;
@@ -257,6 +287,255 @@ pub fn ui_state_show_flagged_screens(c: &mut Cpu, self_full: u64) -> R<()> {
     flagged_screens(c, self_full, 1, SHOW_LOOP_HEAD)
 }
 
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.lw(a) as u32
+}
+
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
+}
+
+fn rd_f32(c: &mut Cpu, a: u32) -> FpuF32 {
+    FpuF32(c.lwu(a) as u32)
+}
+
+fn wr_f32(c: &mut Cpu, a: u32, v: FpuF32) {
+    c.sw(a, v.0 as u64);
+}
+
+/// Run `f` with `bytes` of scratch below the stack pointer, restoring `sp` on success. The
+/// scratch is only ever lent to one virtual size getter/setter at a time (a real boundary).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let stack = c.g[SP][0];
+    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = stack;
+    }
+    r
+}
+
+/// `widget->vt[show](widget, flag)` (slot 0x48).
+fn widget_show(c: &mut Cpu, widget: u64, flag: u64) -> R<()> {
+    call_vslot(c, widget, SLOT_SHOW, flag)?;
+    Ok(())
+}
+
+// --- cUIScroll_SetRange (0x0039da20). ----------------------------------------------------------
+
+/// When the label string at `label_off` is not empty, the position moved in the label's
+/// direction (`up`: below the stored position, else above it) and the scroll bar has a screen:
+/// look the label's hash up in the screen's frames and play that frame.
+fn scroll_play_label(c: &mut Cpu, me: u32, label_off: u32, up: bool, pos: i64) -> R<()> {
+    let label = sx(me.wrapping_add(label_off));
+    let len = call_full(c, STRLEN, [label, 0, 0, 0, 0, 0, 0, 0])?;
+    if len == 0 {
+        return Ok(());
+    }
+    let current = c.lw(me.wrapping_add(SCROLL_POS)) as i64;
+    let moved = if up { pos < current } else { current < pos };
+    if !moved {
+        return Ok(());
+    }
+    let screen = c.lw(me.wrapping_add(SCROLL_SCREEN));
+    if screen == 0 {
+        return Ok(());
+    }
+    let hash = call_full(c, UI_HASH, [label, 0, 0, 0, 0, 0, 0, 0])?;
+    let frame = call_full(c, UI_SCREEN_GET_FRAME, [screen, hash, 0, 0, 0, 0, 0, 0])?;
+    if frame != 0xffff {
+        call_full(
+            c,
+            UI_SCREEN_START_THREAD,
+            [screen, frame & 0xffff, 1, 0, 0, 0, 0, 0],
+        )?;
+    }
+    Ok(())
+}
+
+/// Size and place the thumb on the track and show or hide the arrows and parts (the second
+/// half of `cUIScroll_SetRange`, once the track and the thumb exist).
+fn scroll_layout(c: &mut Cpu, this_full: u64, track: u64) -> R<()> {
+    let me = this_full as u32;
+    let track_pos = track as u32;
+    let thumb_pos = (c.lw(me.wrapping_add(SCROLL_THUMB)) as u32).wrapping_add(WIDGET_POS);
+    let track_x = rd_f32(c, track_pos.wrapping_add(WIDGET_POS));
+    let track_y = rd_f32(c, track_pos.wrapping_add(WIDGET_POS + 4));
+    let mut npos = [
+        rd32(c, thumb_pos),
+        rd32(c, thumb_pos.wrapping_add(4)),
+        rd32(c, thumb_pos.wrapping_add(8)),
+    ];
+    // Real boundary: the legacy virtual size getters (slot +0xa0) write the track size at
+    // `buf` and the thumb size at `buf + 0x10` (sV4: x, y, z, w); typed code reads them back
+    // and lends the thumb size to the thumb setter (slot +0xa8).
+    with_stack(c, 0x20, |c, buf| {
+        let tsize = buf;
+        let nsize = buf.wrapping_add(0x10);
+        call_vslot(c, track, SLOT_GET_SIZE, sx(tsize))?;
+        let thumb = c.lw(me.wrapping_add(SCROLL_THUMB));
+        call_vslot(c, thumb, SLOT_GET_SIZE, sx(nsize))?;
+        call_full(
+            c,
+            UI_SCROLL_SET_PARTS_VISIBLE,
+            [this_full, 1, 0, 0, 0, 0, 0, 0],
+        )?;
+        let total = c.lw(me.wrapping_add(SCROLL_TOTAL));
+        let tsize_x = rd_f32(c, tsize);
+        let tsize_y = rd_f32(c, tsize.wrapping_add(4));
+        if total == 0 {
+            npos[0] = track_x.0;
+            npos[1] = track_y.0;
+            wr_f32(c, nsize, tsize_x);
+            wr_f32(c, nsize.wrapping_add(4), tsize_y);
+        } else {
+            if rd32(c, me.wrapping_add(SCROLL_FLAGS)) & 1 != 0 {
+                let total_f = FpuF32::from_i32(total as i32);
+                let pos_f = FpuF32::from_i32(rd32(c, me.wrapping_add(SCROLL_POS)) as i32);
+                let visible_f = FpuF32::from_i32(rd32(c, me.wrapping_add(SCROLL_VISIBLE)) as i32);
+                let fraction_pos = pos_f.div(total_f);
+                let fraction_visible = visible_f.div(total_f);
+                npos[0] = track_x.0;
+                wr_f32(c, nsize, tsize_x);
+                npos[1] = (track_y + tsize_y * fraction_pos).0;
+                let mut height = tsize_y * fraction_visible;
+                if tsize_y.lt(height) {
+                    height = tsize_y;
+                }
+                wr_f32(c, nsize.wrapping_add(4), height);
+            }
+            let up = c.lw(me.wrapping_add(SCROLL_UP));
+            if up != 0 {
+                let pos = c.lw(me.wrapping_add(SCROLL_POS));
+                widget_show(c, up, (pos != 0) as u64)?;
+            }
+            let down = c.lw(me.wrapping_add(SCROLL_DOWN));
+            if down != 0 {
+                let pos = rd32(c, me.wrapping_add(SCROLL_POS));
+                let visible = rd32(c, me.wrapping_add(SCROLL_VISIBLE));
+                let total = c.lw(me.wrapping_add(SCROLL_TOTAL)) as i64;
+                let more = (pos.wrapping_add(visible) as i32 as i64) < total;
+                widget_show(c, down, more as u64)?;
+            }
+        }
+        let nsize_y = rd_f32(c, nsize.wrapping_add(4));
+        if nsize_y.eq_s(tsize_y) {
+            // The thumb fills the track: hide by mode (0 all parts, 1 arrows and thumb, 2 thumb).
+            let mode = c.lw(me.wrapping_add(SCROLL_MODE)) as i64;
+            match mode {
+                0 => {
+                    call_full(
+                        c,
+                        UI_SCROLL_SET_PARTS_VISIBLE,
+                        [this_full, 0, 0, 0, 0, 0, 0, 0],
+                    )?;
+                }
+                1 | 2 => {
+                    let flag = (mode == 2) as u64;
+                    let up = c.lw(me.wrapping_add(SCROLL_UP));
+                    if up != 0 {
+                        widget_show(c, up, flag)?;
+                    }
+                    let down = c.lw(me.wrapping_add(SCROLL_DOWN));
+                    if down != 0 {
+                        widget_show(c, down, flag)?;
+                    }
+                    let thumb = c.lw(me.wrapping_add(SCROLL_THUMB));
+                    widget_show(c, thumb, 0)?;
+                }
+                _ => {}
+            }
+        } else {
+            let extra = c.lw(me.wrapping_add(SCROLL_EXTRA));
+            if extra != 0 {
+                widget_show(c, extra, 1)?;
+            }
+            let thumb = c.lw(me.wrapping_add(SCROLL_THUMB));
+            widget_show(c, thumb, 1)?;
+            let track = c.lw(me.wrapping_add(SCROLL_TRACK));
+            widget_show(c, track, 1)?;
+        }
+        let thumb = c.lw(me.wrapping_add(SCROLL_THUMB));
+        let at = (thumb as u32).wrapping_add(WIDGET_POS);
+        for (i, word) in npos.into_iter().enumerate() {
+            wr32(c, at.wrapping_add(4 * i as u32), word);
+        }
+        let thumb = c.lw(me.wrapping_add(SCROLL_THUMB));
+        call_vslot(c, thumb, SLOT_SET_SIZE, sx(nsize))?;
+        Ok(())
+    })
+}
+
+/// `void cUIScroll_SetRange(cUIScroll* self, int pos, int visible, int total)` (0x39da20,
+/// `cUIScrollBar_setValues`): play the up/down label frames of the owning screen when the
+/// position moves, store the range, then (with a track and a thumb) size and place the thumb
+/// on the track, show or hide the arrows and parts and hand the thumb its new size.
+pub fn cuiscroll_set_range(
+    c: &mut Cpu,
+    this_full: u64,
+    pos: u64,
+    visible: u64,
+    total: u64,
+) -> R<()> {
+    let me = this_full as u32;
+    scroll_play_label(c, me, SCROLL_UP_LABEL, true, pos as i64)?;
+    scroll_play_label(c, me, SCROLL_DOWN_LABEL, false, pos as i64)?;
+    let track = c.lw(me.wrapping_add(SCROLL_TRACK));
+    wr32(c, me.wrapping_add(SCROLL_TOTAL), total as u32);
+    wr32(c, me.wrapping_add(SCROLL_POS), pos as u32);
+    wr32(c, me.wrapping_add(SCROLL_VISIBLE), visible as u32);
+    if track == 0 {
+        return Ok(());
+    }
+    if c.lw(me.wrapping_add(SCROLL_THUMB)) == 0 {
+        return Ok(());
+    }
+    scroll_layout(c, this_full, track)
+}
+
+// --- cUISlider_Render (0x0039e130). ------------------------------------------------------------
+
+/// `void cUISlider_Render(cUISlider* self, float dx, float dy)` (0x39e130): with both end
+/// widgets present, draw the first at `(dx + x, dy + y)`, move the second along the first's
+/// track (`x = pos.x + (s1.x - s2.x) / (count - 1) * step`, `step` at `+0x74`, `count` at
+/// `+0x78`, `s1`/`s2` the ends' sizes from slot +0xa0) and draw it.
+pub fn c_ui_slider_render(c: &mut Cpu, this: u64, dx: FpuF32, dy: FpuF32) -> R<()> {
+    let me = this as u32;
+    let first = c.lw(me.wrapping_add(SLIDER_END_A));
+    if first == 0 {
+        return Ok(());
+    }
+    if c.lw(me.wrapping_add(SLIDER_END_B)) == 0 {
+        return Ok(());
+    }
+    let x = dx + rd_f32(c, me.wrapping_add(WIDGET_X));
+    let y = dy + rd_f32(c, me.wrapping_add(WIDGET_Y));
+    c.f[12] = x.0;
+    c.f[13] = y.0;
+    call_vslot(c, first, SLOT_RENDER, 0)?;
+    let first = c.lw(me.wrapping_add(SLIDER_END_A));
+    let first_x = rd_f32(c, (first as u32).wrapping_add(WIDGET_POS));
+    // Real boundary: the size getters (slot +0xa0) write s1 at `buf` and s2 at `buf + 0x10`.
+    let (s1_x, s2_x) = with_stack(c, 0x20, |c, buf| {
+        call_vslot(c, first, SLOT_GET_SIZE, sx(buf))?;
+        let second = c.lw(me.wrapping_add(SLIDER_END_B));
+        call_vslot(c, second, SLOT_GET_SIZE, sx(buf.wrapping_add(0x10)))?;
+        Ok((rd_f32(c, buf), rd_f32(c, buf.wrapping_add(0x10))))
+    })?;
+    let count = FpuF32::from_i32(rd32(c, me.wrapping_add(SLIDER_MAX)) as i32);
+    let step = FpuF32::from_i32(rd32(c, me.wrapping_add(SLIDER_VALUE)) as i32);
+    let width = (s1_x - s2_x).div(count - FpuF32::ONE) * step;
+    let second = c.lw(me.wrapping_add(SLIDER_END_B));
+    // Only the x word of the second end's position changes (y and z are written back as read).
+    wr_f32(c, (second as u32).wrapping_add(WIDGET_POS), first_x + width);
+    let second = c.lw(me.wrapping_add(SLIDER_END_B));
+    c.f[12] = x.0;
+    c.f[13] = y.0;
+    call_vslot(c, second, SLOT_RENDER, 0)?;
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -294,8 +573,22 @@ fn a_ui_state_show_flagged_screens(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_cuiscroll_set_range(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cuiscroll_set_range(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_c_ui_slider_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_ui_slider_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0039_da20, a_cuiscroll_set_range, "cUIScroll_SetRange"),
+    (0x0039_e130, a_c_ui_slider_render, "cUISlider_Render"),
     (0x0039_df28, a_c_ui_slider_dtor_2, "cUISlider_dtor"),
     (
         0x0039_dfe8,
@@ -338,6 +631,14 @@ mod tests {
     const CFG_STATE: u32 = CFG + 0xc;
     const RESULT: u32 = BASE + 0x80;
 
+    // Size getter/setter fixture words (zeroed by `prepare`): the getter counter, four 16-byte
+    // size records (answered in call order), the setter's copy of the vector it was lent, and
+    // the label-hash salt.
+    const SIZE_CNT: u32 = BASE + 0x100;
+    const SIZE_REC: u32 = BASE + 0x110;
+    const SET_OUT: u32 = BASE + 0x180;
+    const SALT: u32 = BASE + 0x1a0;
+
     // Slider destructor fixture.
     const THIS_D: u32 = BASE + 0x1000;
     const CHILD_A: u32 = BASE + 0x1100;
@@ -369,6 +670,9 @@ mod tests {
         c.bus.write64(RESULT, 0);
         for i in 0..0x20u32 {
             c.bus.write32(CFG + 4 * i, 0);
+        }
+        for i in 0..0x40u32 {
+            c.bus.write32(SIZE_CNT + 4 * i, 0);
         }
         arm(c);
         r
@@ -477,9 +781,104 @@ mod tests {
                 fake_ui_screen_start_thread,
                 prev_cell(fake_ui_screen_start_thread),
             );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+                fake_strlen,
+                prev_cell(fake_strlen),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
+                fake_hash,
+                prev_cell(fake_hash),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C778),
+                fake_get_frame,
+                prev_cell(fake_get_frame),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039DE68),
+                fake_parts_visible,
+                prev_cell(fake_parts_visible),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
+                fake_get_size,
+                prev_cell(fake_get_size),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0000),
+                fake_set_size,
+                prev_cell(fake_set_size),
+            );
         });
         c.bus.write32(GATE, MAGIC);
     }
+
+    fn answer(c: &mut Cpu, v: u64) {
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated {
+        ($name:ident, $generated:path, |$c:ident| $body:block) => {
+            fn $name($c: &mut Cpu) {
+                if $c.bus.read32(GATE) != MAGIC {
+                    return fall_back($c, prev_cell($name), $generated);
+                }
+                $body
+            }
+        };
+    }
+
+    // strlen: empty or not by the first byte.
+    gated!(fake_strlen, ssx3_ee::s15::f_00416810__generated, |c| {
+        let first = c.bus.read8(c.g[A0][0] as u32);
+        answer(c, (first != 0) as u64);
+    });
+
+    // GetHashValue32: a salted mix of the string address.
+    gated!(fake_hash, ssx3_ee::s10::f_00317670__generated, |c| {
+        let salt = c.bus.read32(SALT) as u64;
+        let h = fakes::mix(c.g[A0][0] ^ (salt << 32)) & 0xffff_ffff;
+        answer(c, h);
+    });
+
+    // cUIScreen_GetFrameByLabel: "no frame" (0xffff) or a frame number from the hash.
+    gated!(fake_get_frame, ssx3_ee::s13::f_0039c778__generated, |c| {
+        let h = c.g[A1][0];
+        answer(c, if h & 1 == 0 { 0xffff } else { h & 0x7fff });
+    });
+
+    gated!(
+        fake_parts_visible,
+        ssx3_ee::s13::f_0039de68__generated,
+        |c| {
+            answer(c, 0);
+        }
+    );
+
+    // The legacy virtual size getter: writes the next fixture size record to `a1`.
+    gated!(fake_get_size, ssx3_ee::s13::f_0039fe00__generated, |c| {
+        let n = c.bus.read32(SIZE_CNT);
+        c.bus.write32(SIZE_CNT, n + 1);
+        let out = c.g[A1][0] as u32;
+        for i in 0..4u32 {
+            let w = c.bus.read32(SIZE_REC + 0x10 * (n % 4) + 4 * i);
+            c.bus.write32(out + 4 * i, w);
+        }
+        answer(c, 0);
+    });
+
+    // The virtual size setter: copies the 16 bytes it was lent to the fixture.
+    gated!(fake_set_size, ssx3_ee::s13::f_003a0000__generated, |c| {
+        let src = c.g[A1][0] as u32;
+        for i in 0..4u32 {
+            let w = c.bus.read32(src + 4 * i);
+            c.bus.write32(SET_OUT + 4 * i, w);
+        }
+        answer(c, 0);
+    });
 
     /// The two state queries of the slider input object answer from the fixture words.
     fn handle_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
@@ -698,6 +1097,205 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0039_e7f0);
                 flagged_fixture(c, &mut r, seed);
+            },
+        );
+    }
+
+    // --- cUIScroll_SetRange. -------------------------------------------------------------------
+    // Branches: up/down label empty or not; position moving up/down/not at all; screen null or
+    // present; frame found or 0xffff (hash salt); track or thumb null; total zero; flag bit 0
+    // clear/set (thumb resize, full thumb by visible == total, clamp by visible > total, partial);
+    // up arrow null/present with pos zero/non-zero; down arrow null/present with
+    // pos+visible below/at/above total; nsize.y equal to tsize.y with hide mode 0/1/2/other
+    // (-1, 3, random) and unequal (extra null/present); signed deltas; the size vectors come
+    // from the getter fakes (owned buffer lent across the slots). Whole 64-bit self (high
+    // bits), sign-extended position.
+    const SR_SELF: u32 = BASE + 0x8000;
+    const SR_TRACK: u32 = BASE + 0x8200;
+    const SR_THUMB: u32 = BASE + 0x8300;
+    const SR_UP: u32 = BASE + 0x8400;
+    const SR_DOWN: u32 = BASE + 0x8500;
+    const SR_EXTRA: u32 = BASE + 0x8600;
+    const SR_VT: u32 = BASE + 0x8700;
+    const SR_SCREEN: u32 = BASE + 0x8800;
+
+    pair_void!(
+        old_cuiscroll_set_range,
+        new_cuiscroll_set_range,
+        ssx3_ee::s13::f_0039da20__generated,
+        a_cuiscroll_set_range
+    );
+
+    fn size_records(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let ty = r.f32(60.0);
+        let ny = if seed % 2 == 0 { ty } else { r.f32(60.0) };
+        let recs = [
+            [r.f32(50.0), ty, r.next_u32(), r.next_u32()],
+            [r.f32(50.0), ny, r.next_u32(), r.next_u32()],
+        ];
+        for (i, rec) in recs.iter().enumerate() {
+            for (j, w) in rec.iter().enumerate() {
+                c.bus.write32(SIZE_REC + 0x10 * i as u32 + 4 * j as u32, *w);
+            }
+        }
+    }
+
+    #[test]
+    fn cuiscroll_set_range_boundary() {
+        fakes::boundary(
+            old_cuiscroll_set_range,
+            new_cuiscroll_set_range,
+            300,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0039_da20);
+                fill(c, &mut r, SR_SELF, 0x100 / 4);
+                c.bus.write32(SALT, r.next_u32());
+                c.bus.write8(
+                    SR_SELF + SCROLL_UP_LABEL,
+                    if seed % 3 == 0 { 0 } else { b'u' },
+                );
+                c.bus.write8(
+                    SR_SELF + SCROLL_DOWN_LABEL,
+                    if seed % 5 < 2 { 0 } else { b'd' },
+                );
+                c.bus.write32(
+                    SR_SELF + SCROLL_SCREEN,
+                    if seed % 7 == 0 { 0 } else { SR_SCREEN },
+                );
+                let old_pos = (r.next_u32() % 20) as i32;
+                c.bus.write32(SR_SELF + SCROLL_POS, old_pos as u32);
+                let flags = if seed % 4 < 3 { 1 } else { 0 };
+                c.bus
+                    .write32(SR_SELF + SCROLL_FLAGS, flags | (r.next_u32() & !1));
+                let mode = [0u32, 1, 2, 3, 0xffff_ffff, r.next_u32()][(seed / 3 % 6) as usize];
+                c.bus.write32(SR_SELF + SCROLL_MODE, mode);
+                put_slot(
+                    c,
+                    SR_VT,
+                    SLOT_SHOW,
+                    delta_for(seed, &mut r),
+                    fakes::FAKE + 0x10,
+                );
+                put_slot(
+                    c,
+                    SR_VT,
+                    SLOT_GET_SIZE,
+                    delta_for(seed + 1, &mut r),
+                    0x0039_fe00,
+                );
+                put_slot(
+                    c,
+                    SR_VT,
+                    SLOT_SET_SIZE,
+                    delta_for(seed + 2, &mut r),
+                    0x003a_0000,
+                );
+                let widgets = [
+                    (SCROLL_TRACK, SR_TRACK, seed % 13 == 1),
+                    (SCROLL_THUMB, SR_THUMB, seed % 11 == 2),
+                    (SCROLL_UP, SR_UP, seed % 5 == 3),
+                    (SCROLL_DOWN, SR_DOWN, seed % 6 == 4),
+                    (SCROLL_EXTRA, SR_EXTRA, seed % 3 == 1),
+                ];
+                for (off, at, none) in widgets {
+                    c.bus.write32(SR_SELF + off, if none { 0 } else { at });
+                    fill(c, &mut r, at, 0x80 / 4);
+                    c.bus.write32(at + OBJ_VTABLE, SR_VT);
+                    for k in [0x44u32, 0x48, 0x4c] {
+                        c.bus.write32(at + k, r.f32(100.0));
+                    }
+                }
+                size_records(c, &mut r, seed);
+                let total = if seed % 9 == 5 {
+                    0
+                } else {
+                    1 + r.next_u32() % 30
+                };
+                let visible = match seed % 5 {
+                    0 => total,
+                    1 => total + 1 + r.next_u32() % 5,
+                    _ => r.next_u32() % 12,
+                };
+                let pos = match seed % 4 {
+                    0 => old_pos + 1 + (r.next_u32() % 5) as i32,
+                    1 => old_pos - 1 - (r.next_u32() % 5) as i32,
+                    2 => old_pos,
+                    _ => 0,
+                };
+                c.g[A0][0] = high_bits(&mut r, seed) | SR_SELF as u64;
+                c.g[A1][0] = sx(pos as u32);
+                c.g[A2][0] = (r.next_u32() as u64) << 32 | visible as u64;
+                c.g[A3][0] = (r.next_u32() as u64) << 32 | total as u64;
+            },
+        );
+    }
+
+    // --- cUISlider_Render. ---------------------------------------------------------------------
+    // Branches: first end null, second end null, both present; edge float arguments and screen
+    // offsets; count/step values (count 1 divides by zero); signed deltas; the size vectors come
+    // from the getter fakes; whole 64-bit self.
+    const SL_SELF: u32 = BASE + 0x9000;
+    const SL_A: u32 = BASE + 0x9200;
+    const SL_B: u32 = BASE + 0x9300;
+    const SL_VT_A: u32 = BASE + 0x9400;
+    const SL_VT_B: u32 = BASE + 0x9500;
+
+    pair_void!(
+        old_c_ui_slider_render,
+        new_c_ui_slider_render,
+        ssx3_ee::s13::f_0039e130__generated,
+        a_c_ui_slider_render
+    );
+
+    #[test]
+    fn c_ui_slider_render_boundary() {
+        fakes::boundary(
+            old_c_ui_slider_render,
+            new_c_ui_slider_render,
+            120,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0039_e130);
+                fill(c, &mut r, SL_SELF, 0x100 / 4);
+                c.bus
+                    .write32(SL_SELF + SLIDER_END_A, if seed % 7 == 0 { 0 } else { SL_A });
+                c.bus
+                    .write32(SL_SELF + SLIDER_END_B, if seed % 7 == 1 { 0 } else { SL_B });
+                c.bus.write32(SL_SELF + WIDGET_X, r.edge_f32());
+                c.bus.write32(SL_SELF + WIDGET_Y, r.edge_f32());
+                c.bus.write32(SL_SELF + SLIDER_VALUE, r.next_u32() % 9);
+                c.bus.write32(SL_SELF + SLIDER_MAX, 1 + r.next_u32() % 6);
+                for (obj, vt) in [(SL_A, SL_VT_A), (SL_B, SL_VT_B)] {
+                    fill(c, &mut r, obj, 0x80 / 4);
+                    c.bus.write32(obj + OBJ_VTABLE, vt);
+                    for k in [0x44u32, 0x48, 0x4c] {
+                        c.bus.write32(obj + k, r.edge_f32());
+                    }
+                }
+                for (i, vt) in [SL_VT_A, SL_VT_B].into_iter().enumerate() {
+                    put_slot(
+                        c,
+                        vt,
+                        SLOT_RENDER,
+                        delta_for(seed + i as u32, &mut r),
+                        fakes::FAKE + 0x10 * i as u32,
+                    );
+                    put_slot(
+                        c,
+                        vt,
+                        SLOT_GET_SIZE,
+                        delta_for(seed + 2 + i as u32, &mut r),
+                        0x0039_fe00,
+                    );
+                }
+                for rec in 0..2u32 {
+                    c.bus.write32(SIZE_REC + 0x10 * rec, r.f32(50.0));
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | SL_SELF as u64;
+                c.g[A1][0] = 0;
+                c.g[A2][0] = 0;
+                c.g[A3][0] = 0;
+                c.f[12] = r.edge_f32();
+                c.f[13] = r.edge_f32();
             },
         );
     }

@@ -2,10 +2,17 @@
 //! relay ELF opener/relocator/symbol lookup, the relay entry wrappers and the `SLoginMc`
 //! sync-result translators.
 //!
-//! `DnasRel_Load` is held (Rule 4): its typed body would have to lend a private `0x60`-byte
-//! guest-stack `DnasRel` record to legacy `DnasRel_ElfOpen` (which fills it) and then pass the
-//! same record on across calls to legacy `DnasRel_FindSymbol`/`DnasRel_RelocateAll`, then use the
-//! results. It is left out of `TYPED` and keeps the old body.
+//! `DnasRel_Load` (0x3fcfd8) is native: the `DnasRel` record it used to lay out in its guest
+//! frame is a Rust value (`DnasRel`, `elf_open_value`), and the open, symbol lookup and
+//! relocation it chains run as owned cores (`find_section_value`, `find_symbol_value`,
+//! `relocate_all_value`, ...) with no guest calls: libc `strcmp` is a plain guest-byte compare,
+//! the symbol-name copy `DnasRel_GetSymbol` makes into the relocator's scratch buffer (never
+//! read back) is dropped, and the relocation context `{size, start, table}` is a Rust struct.
+//! The old per-function bodies below stay installed for their own override entries; nothing
+//! else calls them once `DnasRel_Load` is native. The old body read `rel + 0x10`/`+0x20`
+//! (symbol and string tables) from uninitialised frame words when the image has no `.symtab`
+//! or `.strtab`; the native body treats a missing section as an empty table (its fixtures zero
+//! the stack window).
 //!
 //! The relay block (`0x450000`, init/update/exit slots `+0x152c/+0x1530/+0x1534`) and the
 //! `DnasRel` object stay in guest RAM at their addresses and layouts; the field offsets below
@@ -24,7 +31,7 @@
 //! (apart from `DnasRel_FindSymbol`'s resumable frame), event back-edge delivery timing (native
 //! code charges no cycles, so the checks remain but are not triggered by 60 Hz fixtures), and
 //! stale caller-saved argument lanes for callees that do not read them. Kernel services: FlushCache
-//! in the held `DnasRel_Load`; none in the converted functions.
+//! in `DnasRel_Load` (called by address); none in the converted functions.
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -69,7 +76,7 @@ const ELF_SECTION_FILE_OFFSET: u32 = 0x10;
 const ELF_SECTION_BYTES: u32 = 0x14;
 
 /// `e_type` ET_REL (1) and `e_machine` EM_MIPS (8).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const ELF_RELAY_TYPE: u64 = 0x0008_0001;
 
 /// The last ordinary section index (`SHN_LORESERVE - 1`) and `SHN_ABS`.
@@ -590,6 +597,281 @@ pub fn dnas_rel_relocate_section(
     })
 }
 
+// --- DnasRel_Load (0x3fcfd8). ------------------------------------------------------------------
+
+const FLUSH_CACHE: u32 = 0x0042_4020;
+/// Symbol names `DnasRel_Load` looks up (`.rodata` strings).
+const DNAS_RELOC_TABLE_NAME: u32 = 0x0049_7598;
+const DNAS_INIT_NAME: u32 = 0x0049_75a8;
+const DNAS_UPDATE_NAME: u32 = 0x0049_75c0;
+const DNAS_EXIT_NAME: u32 = 0x0049_75d8;
+/// The import table the relay is relocated against (`DirtyDnas_importTable` .. `End`).
+const DNAS_IMPORT_TABLE: u32 = 0x003f_d810;
+const DNAS_IMPORT_TABLE_END: u32 = 0x003f_d908;
+
+/// The opened relay ELF (`DnasRel` minus the text pointer and size and the caller's argument,
+/// which nothing reads): the image and its symbol and string tables.
+#[derive(Clone, Copy)]
+struct DnasRel {
+    image: u32,
+    symtab: u32,
+    sym_count: u32,
+    strtab: u32,
+}
+
+/// The relocation context (`{size, start, table}`): addresses in `[start, start + size)` are
+/// remapped through `table`.
+#[derive(Clone, Copy)]
+struct RelocCtx {
+    size: u32,
+    start: u32,
+    table: u32,
+}
+
+/// `strcmp(a, b) == 0` over guest bytes.
+fn guest_str_eq(c: &mut Cpu, a: u32, b: u32) -> bool {
+    let mut i = 0u32;
+    loop {
+        let x = c.lbu(a.wrapping_add(i)) as u8;
+        let y = c.lbu(b.wrapping_add(i)) as u8;
+        if x != y {
+            return false;
+        }
+        if x == 0 {
+            return true;
+        }
+        i = i.wrapping_add(1);
+    }
+}
+
+/// `DnasRel_FindSection` over an image: the header whose name is `name`, or 0.
+fn find_section_value(c: &mut Cpu, image: u32, name: u32) -> u32 {
+    let shstrndx = c.lhu(image.wrapping_add(ELF_SECTION_NAMES_INDEX)) as u32;
+    let shoff = rd32(c, image.wrapping_add(ELF_SECTION_OFFSET));
+    let shnum = c.lhu(image.wrapping_add(ELF_SECTION_COUNT)) as u32;
+    let base = image.wrapping_add(shoff);
+    let names_hdr = shstrndx.wrapping_mul(ELF_SECTION_SIZE).wrapping_add(base);
+    let names_off = rd32(c, names_hdr.wrapping_add(ELF_SECTION_FILE_OFFSET));
+    if shnum == 0 {
+        return 0;
+    }
+    let mut header = base;
+    let mut index: u64 = 0;
+    loop {
+        let sh_name = rd32(c, header.wrapping_add(ELF_SECTION_NAME));
+        let name_at = image.wrapping_add(names_off.wrapping_add(sh_name));
+        if guest_str_eq(c, name_at, name) {
+            return header;
+        }
+        let count = c.lhu(image.wrapping_add(ELF_SECTION_COUNT));
+        index = sx((index as u32).wrapping_add(1));
+        header = header.wrapping_add(ELF_SECTION_SIZE);
+        if index >= count {
+            return 0;
+        }
+    }
+}
+
+/// `DnasRel_ElfOpen` as an owned value: `None` unless `image` is a relay ELF; a missing
+/// `.symtab`/`.strtab` leaves that table empty. The `.text` lookup, whose result only fed the
+/// unread text pointer and size, is not made.
+fn elf_open_value(c: &mut Cpu, image: u32) -> Option<DnasRel> {
+    if dnas_rel_is_elf(c, image) == 0 {
+        return None;
+    }
+    if c.lw(image.wrapping_add(0x10)) != 0x0008_0001 {
+        return None;
+    }
+    let symtab_hdr = find_section_value(c, image, DNAS_SYMTAB_NAME);
+    let strtab_hdr = find_section_value(c, image, DNAS_STRTAB_NAME);
+    let mut rel = DnasRel {
+        image,
+        symtab: 0,
+        sym_count: 0,
+        strtab: 0,
+    };
+    if strtab_hdr != 0 {
+        let off = rd32(c, strtab_hdr.wrapping_add(ELF_SECTION_FILE_OFFSET));
+        rel.strtab = image.wrapping_add(off);
+    }
+    if symtab_hdr != 0 {
+        let size = rd32(c, symtab_hdr.wrapping_add(ELF_SECTION_BYTES));
+        rel.sym_count = size >> 4;
+        let off = rd32(c, symtab_hdr.wrapping_add(ELF_SECTION_FILE_OFFSET));
+        rel.symtab = image.wrapping_add(off);
+    }
+    Some(rel)
+}
+
+/// `DnasRel_GetSectionAddr`: the file offset of section `index` (`SHN_ABS` is `0xfff00000`, the
+/// other reserved indices 0).
+fn section_addr_value(c: &mut Cpu, image: u32, index: u64) -> u32 {
+    if ELF_SPECIAL_SECTION_END < index {
+        return if index ^ ELF_SECTION_ABS != 0 {
+            0
+        } else {
+            0xfff0_0000
+        };
+    }
+    let shoff = rd32(c, image.wrapping_add(ELF_SECTION_OFFSET));
+    let hdr = image
+        .wrapping_add(shoff)
+        .wrapping_add((index as u32).wrapping_mul(ELF_SECTION_SIZE));
+    rd32(c, hdr.wrapping_add(ELF_SECTION_FILE_OFFSET))
+}
+
+/// The address of symbol entry `sym` in the loaded image.
+fn symbol_address(c: &mut Cpu, rel: &DnasRel, sym: u32) -> u32 {
+    let shndx = c.lhu(sym.wrapping_add(0xe));
+    let off = section_addr_value(c, rel.image, shndx);
+    let st_value = rd32(c, sym.wrapping_add(4));
+    rel.image.wrapping_add(off).wrapping_add(st_value)
+}
+
+/// `DnasRel_GetSymbol` without the name copy: symbol `index`'s address, 0 without tables.
+fn get_symbol_value(c: &mut Cpu, rel: &DnasRel, index: u32) -> u32 {
+    if rel.symtab == 0 || rel.strtab == 0 {
+        return 0;
+    }
+    symbol_address(c, rel, rel.symtab.wrapping_add(index.wrapping_shl(4)))
+}
+
+/// `DnasRel_FindSymbol`: the first symbol named `name`, or 0.
+fn find_symbol_value(c: &mut Cpu, rel: &DnasRel, name: u32) -> u32 {
+    if rel.symtab == 0 || rel.strtab == 0 {
+        return 0;
+    }
+    let count = sx(rel.sym_count);
+    let mut sym = rel.symtab;
+    let mut index: u64 = 0;
+    while index < count {
+        let st_name = rd32(c, sym);
+        if guest_str_eq(c, rel.strtab.wrapping_add(st_name), name) {
+            return symbol_address(c, rel, sym);
+        }
+        sym = sym.wrapping_add(0x10);
+        index += 1;
+    }
+    0
+}
+
+/// `DnasRel_RelocateSection` on an owned record and context (see [`dnas_rel_relocate_section`]).
+fn relocate_section_value(
+    c: &mut Cpu,
+    rel: &DnasRel,
+    section: u32,
+    rel_section: u32,
+    remap: &RelocCtx,
+) {
+    let target = find_section_value(c, rel.image, section);
+    let rel_hdr = find_section_value(c, rel.image, rel_section);
+    if target == 0 || rel_hdr == 0 {
+        return;
+    }
+    let rel_off = rd32(c, rel_hdr.wrapping_add(ELF_SECTION_FILE_OFFSET));
+    let rel_size = rd32(c, rel_hdr.wrapping_add(ELF_SECTION_BYTES));
+    let target_off = rd32(c, target.wrapping_add(ELF_SECTION_FILE_OFFSET));
+    let count = sx(rel_size >> 3);
+    let mut entry = rel.image.wrapping_add(rel_off);
+    let words_base = rel.image.wrapping_add(target_off);
+    let remap_base = sx(remap.start);
+    let remap_end = sx(remap.start.wrapping_add(remap.size));
+    // Waiting HI16 words: `(word index, original word)`; the old body's stale read of the first
+    // pending low half when none waits is the value the last first push left (0 before any).
+    let mut pending: Vec<(u32, u32)> = Vec::with_capacity(REL_PENDING_LIMIT as usize);
+    let mut pending0_low: u16 = 0;
+    let mut index: u64 = 0;
+    while index < count {
+        let r_offset = rd32(c, entry);
+        let r_info = rd32(c, entry.wrapping_add(4));
+        let word_index = r_offset >> 2;
+        let rel_type = r_info & 0xff;
+        let sym_index = r_info >> 8;
+        let word_addr = word_index.wrapping_shl(2).wrapping_add(words_base);
+        let cur_word = rd32(c, word_addr);
+        let mut addr = sx(get_symbol_value(c, rel, sym_index));
+        if addr >= remap_base && addr < remap_end {
+            let off = (addr as u32).wrapping_sub(remap.start);
+            addr = c.lw(off.wrapping_add(remap.table));
+        }
+        let addr32 = addr as u32;
+        match rel_type {
+            t if t == REL_TYPE_26 as u32 => {
+                c.sw(word_addr, sx(cur_word.wrapping_add(addr32 >> 2)));
+            }
+            t if t == REL_TYPE_32 as u32 => {
+                c.sw(word_addr, sx(cur_word.wrapping_add(addr32)));
+            }
+            t if t == REL_TYPE_HI16 as u32 => {
+                if (pending.len() as u64) < REL_PENDING_LIMIT {
+                    if pending.is_empty() {
+                        pending0_low = (cur_word & 0xffff) as u16;
+                    }
+                    pending.push((word_index, cur_word));
+                }
+            }
+            t if t == REL_TYPE_LO16 as u32 => {
+                let high = (pending0_low as u32) << 16;
+                let low = ((cur_word << 16) as i32 >> 16) as u32;
+                let sum = addr32.wrapping_add(high.wrapping_add(low));
+                c.sw(word_addr, sx((cur_word & 0xffff_0000) | (sum & 0xffff)));
+                let carry = (sum as i32 >> 15) as u32 & 1;
+                let hi = (sum >> 16).wrapping_add(carry);
+                for &(pidx, pword) in &pending {
+                    let at = pidx.wrapping_shl(2).wrapping_add(words_base);
+                    c.sw(at, sx((pword & 0xffff_0000) | hi));
+                }
+                pending.clear();
+            }
+            _ => {}
+        }
+        index += 1;
+        entry = entry.wrapping_add(REL_ENTRY_SIZE);
+    }
+}
+
+/// `DnasRel_RelocateAll` on an owned record and context.
+fn relocate_all_value(c: &mut Cpu, rel: &DnasRel, remap: &RelocCtx) {
+    relocate_section_value(c, rel, DNAS_TEXT_NAME, DNAS_TEXT_RELOCS, remap);
+    relocate_section_value(c, rel, DNAS_DATA_NAME, DNAS_DATA_RELOCS, remap);
+    relocate_section_value(c, rel, DNAS_RODATA_NAME, DNAS_RODATA_RELOCS, remap);
+}
+
+/// `int DnasRel_Load(void* image, int size)` (0x3fcfd8): open the relay ELF `image`, relocate it
+/// against the import table, publish its init/update/exit entries in the relay block and flush
+/// the caches. Returns 0, or -1 (not a relay ELF), -2 (no relocation table symbol) and -3, -4,
+/// -5 (no init, update, exit entry); each entry slot is stored before its check, as the old body
+/// did.
+pub fn dnas_rel_load(c: &mut Cpu, image: u32, _size: u32) -> R<u64> {
+    let Some(rel) = elf_open_value(c, image) else {
+        return Ok(sx(0xffff_ffff));
+    };
+    let reloc_table = find_symbol_value(c, &rel, DNAS_RELOC_TABLE_NAME);
+    if reloc_table == 0 {
+        return Ok(sx(0xffff_fffe));
+    }
+    let ctx = RelocCtx {
+        size: DNAS_IMPORT_TABLE_END.wrapping_sub(DNAS_IMPORT_TABLE),
+        start: reloc_table,
+        table: DNAS_IMPORT_TABLE,
+    };
+    relocate_all_value(c, &rel, &ctx);
+    for (name, slot, fail) in [
+        (DNAS_INIT_NAME, DNAS_INIT_SLOT, 0xffff_fffdu32),
+        (DNAS_UPDATE_NAME, DNAS_UPDATE_SLOT, 0xffff_fffc),
+        (DNAS_EXIT_NAME, DNAS_EXIT_SLOT, 0xffff_fffb),
+    ] {
+        let entry = find_symbol_value(c, &rel, name);
+        c.sw(DNAS_RELAY_BASE.wrapping_add(slot), sx(entry));
+        if entry == 0 {
+            return Ok(sx(fail));
+        }
+    }
+    let _ = gcall_wide(c, FLUSH_CACHE, &[0])?;
+    let _ = gcall_wide(c, FLUSH_CACHE, &[2])?;
+    Ok(0)
+}
+
 // --- SLoginMc_SyncResult_* translators. --------------------------------------------------------
 
 fn mc_sync_phase(c: &mut Cpu) -> u64 {
@@ -831,6 +1113,12 @@ fn a_dnas_rel_relocate_section(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_dnas_rel_load(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = dnas_rel_load(c, arg(c, 0), arg(c, 1));
+    done_u64(c, ra, r);
+}
+
 fn a_dnas_rel_find_symbol(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
@@ -912,6 +1200,7 @@ fn a_slogin_mc_sync_result_cmd12(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003f_cfd8, a_dnas_rel_load, "DnasRel_Load"),
     (0x003f_d0d8, a_dnas_rel_call_init, "DnasRel_CallInit"),
     (0x003f_d100, a_dnas_rel_call_update, "DnasRel_CallUpdate"),
     (0x003f_d128, a_dnas_rel_call_exit, "DnasRel_CallExit"),
@@ -2188,5 +2477,296 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+    // --- DnasRel_Load. -------------------------------------------------------------------------
+    // The old body's `DnasRel_ElfOpen`, `DnasRel_FindSymbol` and `DnasRel_RelocateAll` run for
+    // real, unrecorded (`fakes::fold`), over a real relay ELF in RAM: the typed side builds the
+    // record and runs the same lookups and relocations as owned cores. Branches by `seed % 12`:
+    // 0 success; 1 not an ELF; 2 wrong `e_type`; 3..6 the relocation table, init, update and exit
+    // symbol missing (-2..-5); 7 success with symbols inside the remap range; 8 no `.symtab`;
+    // 9 no `.strtab`; 10 no `.rel.text`; 11 success with 33 waiting HI16 entries (the 31 limit),
+    // LO16 with and without waiting HI16. Relocation types 2, 4, 5, 6 and skipped ones; the exit
+    // symbol's section is a normal index, `SHN_ABS`, another reserved index, 0 or past the table.
+    // The stack window is zeroed so the old body's unwritten record words read as 0. Only the
+    // first `.rel` table has a LO16 without a waiting HI16 (the old frame word it reads then is
+    // otherwise left by the previous section).
+
+    const LOAD_GATE: u32 = DATA + 0x2940;
+    const LOAD_MAGIC: u32 = 0x5e21_0024;
+    const LI: u32 = DATA + 0x30000;
+
+    fn fake_load_elf_open(c: &mut Cpu) {
+        if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_load_elf_open),
+                ssx3_ee::s15::f_003fd558__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_003fd558__generated);
+    }
+
+    fn fake_load_find_symbol(c: &mut Cpu) {
+        if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_load_find_symbol),
+                ssx3_ee::s15::f_003fd758__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_003fd758__generated);
+    }
+
+    fn fake_load_relocate_all(c: &mut Cpu) {
+        if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_load_relocate_all),
+                ssx3_ee::s15::f_003fd660__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_003fd660__generated);
+    }
+
+    fn arm_load(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use std::ptr::addr_of_mut;
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD558),
+                fake_load_elf_open,
+                prev_cell(fake_load_elf_open),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD758),
+                fake_load_find_symbol,
+                prev_cell(fake_load_find_symbol),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD660),
+                fake_load_relocate_all,
+                prev_cell(fake_load_relocate_all),
+            );
+        });
+        c.bus.write32(LOAD_GATE, LOAD_MAGIC);
+    }
+
+    fn put_cstr(c: &mut Cpu, at: u32, text: &str) {
+        for (i, b) in text.bytes().enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+        c.bus.write8(at + text.len() as u32, 0);
+    }
+
+    /// A relocation table of up to `n` entries over a section of `words` words: `(offset, info)`.
+    fn load_rel_entries(
+        r: &mut crate::difftest::Rng,
+        n: u32,
+        words: u32,
+        orphan_lo: bool,
+    ) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        let mut seen_hi = false;
+        for _ in 0..n {
+            let mut ty = [2u32, 4, 5, 6, 3, 7, 1, 0, 2, 5, 6][(r.next_u32() % 11) as usize];
+            if ty == 6 && !seen_hi && !orphan_lo {
+                ty = 5;
+            }
+            if ty == 5 {
+                seen_hi = true;
+            }
+            let sym = r.next_u32() % 15;
+            out.push(((r.next_u32() % words) * 4, (sym << 8) | ty));
+        }
+        out
+    }
+
+    fn build_load_image(c: &mut Cpu, r: &mut crate::difftest::Rng, mode: u32) {
+        for i in 0..0x400 {
+            c.bus.write32(LI + 4 * i, 0);
+        }
+        // The name pools `DnasRel_Load` and the relocator pass to the lookups.
+        put_cstr(c, DNAS_TEXT_NAME, ".text");
+        put_cstr(c, DNAS_SYMTAB_NAME, ".symtab");
+        put_cstr(c, DNAS_STRTAB_NAME, ".strtab");
+        put_cstr(c, DNAS_TEXT_RELOCS, ".rel.text");
+        put_cstr(c, DNAS_DATA_NAME, ".data");
+        put_cstr(c, DNAS_DATA_RELOCS, ".rel.data");
+        put_cstr(c, DNAS_RODATA_NAME, ".rodata");
+        put_cstr(c, DNAS_RODATA_RELOCS, ".rel.rodata");
+        put_cstr(c, DNAS_RELOC_TABLE_NAME, "RelTbl");
+        put_cstr(c, DNAS_INIT_NAME, "RelInit");
+        put_cstr(c, DNAS_UPDATE_NAME, "RelUpdt");
+        put_cstr(c, DNAS_EXIT_NAME, "RelExit");
+        for i in 0..0x40 {
+            c.bus
+                .write32(DNAS_IMPORT_TABLE + 4 * i, r.next_u32() | 0x0010_0000);
+        }
+        for slot in [DNAS_INIT_SLOT, DNAS_UPDATE_SLOT, DNAS_EXIT_SLOT] {
+            c.bus.write32(DNAS_RELAY_BASE + slot, r.next_u32());
+        }
+
+        // Section names.
+        let mut names = [
+            ".text",
+            ".symtab",
+            ".strtab",
+            ".rel.text",
+            ".data",
+            ".rel.data",
+            ".rodata",
+            ".rel.rodata",
+            ".shstrtab",
+        ];
+        match mode {
+            8 => names[1] = ".symtax",
+            9 => names[2] = ".strtax",
+            10 => names[3] = ".rel.texx",
+            _ => {}
+        }
+        let mut name_offs = [0u32; 9];
+        let mut at = 1u32;
+        for (i, n) in names.iter().enumerate() {
+            name_offs[i] = at;
+            put_cstr(c, LI + 0x600 + at, n);
+            at += n.len() as u32 + 1;
+        }
+
+        // Symbols.
+        let remap_syms = matches!(mode, 7 | 11) || r.next_u32() % 3 == 0;
+        let exit_shndx = [1u32, 5, 7, 0xfff1, 0xfff2, 0x10, 0][(r.next_u32() % 7) as usize];
+        let mut strs = String::new();
+        let mut syms: Vec<(u32, u32, u32)> = Vec::new(); // (name offset, value, shndx)
+        let sym_names: Vec<(String, u32, u32)> = {
+            let tweak = |m: u32, n: &str| {
+                if mode == m {
+                    format!("Z{n}")
+                } else {
+                    n.to_string()
+                }
+            };
+            let mut v = vec![
+                (tweak(3, "RelTbl"), 0x20, 1),
+                (tweak(4, "RelInit"), 0x10, 1),
+                (tweak(5, "RelUpdt"), 4, 5),
+                (tweak(6, "RelExit"), 0x30, exit_shndx),
+            ];
+            for k in 0..10u32 {
+                let value = if remap_syms {
+                    0x20 + 4 * (r.next_u32() % 0x3e)
+                } else {
+                    r.next_u32() & 0xfffc
+                };
+                v.push((
+                    format!("x{k}"),
+                    value,
+                    [1u32, 1, 5, 7][(r.next_u32() % 4) as usize],
+                ));
+            }
+            v
+        };
+        // Index 0 is the null symbol (name offset 0 is the empty string at strtab[0]).
+        syms.push((0, 0, 0));
+        let mut soff = 1u32;
+        for (name, value, shndx) in &sym_names {
+            put_cstr(c, LI + 0x700 + soff, name);
+            syms.push((soff, *value, *shndx));
+            strs.push_str(name);
+            soff += name.len() as u32 + 1;
+        }
+        for (i, (noff, value, shndx)) in syms.iter().enumerate() {
+            let e = LI + 0x800 + 16 * i as u32;
+            c.bus.write32(e, *noff);
+            c.bus.write32(e + 4, *value);
+            c.bus.write16(e + 0xe, *shndx as u16);
+        }
+
+        // Section contents.
+        for i in 0..0x40 {
+            c.bus.write32(LI + 0x400 + 4 * i, r.next_u32());
+        }
+        for i in 0..0x20 {
+            c.bus.write32(LI + 0x500 + 4 * i, r.next_u32());
+            c.bus.write32(LI + 0x580 + 4 * i, r.next_u32());
+        }
+        let text_rel = if mode == 11 {
+            let mut v: Vec<(u32, u32)> = (0..33).map(|k| (k * 4, (5 << 8) | 5)).collect();
+            v.push((40 * 4, (6 << 8) | 6));
+            v.push((45 * 4, (7 << 8) | 5));
+            v.push((46 * 4, (8 << 8) | 6));
+            v.push((47 * 4, (9 << 8) | 6));
+            v.push((48 * 4, (10 << 8) | 4));
+            v.push((49 * 4, (11 << 8) | 2));
+            v
+        } else {
+            let n = r.next_u32() % 12;
+            load_rel_entries(r, n, 0x40, true)
+        };
+        let n = r.next_u32() % 8;
+        let data_rel = load_rel_entries(r, n, 0x20, false);
+        let n = r.next_u32() % 8;
+        let rodata_rel = load_rel_entries(r, n, 0x20, false);
+        let mut rel_sizes = [0u32; 3];
+        for (t, (base, list)) in [
+            (0xa00u32, &text_rel),
+            (0xa80, &data_rel),
+            (0xb00, &rodata_rel),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            rel_sizes[t] = 8 * list.len() as u32;
+            for (k, (off, info)) in list.iter().enumerate() {
+                c.bus.write32(LI + base + 8 * k as u32, *off);
+                c.bus.write32(LI + base + 8 * k as u32 + 4, *info);
+            }
+        }
+
+        // The ELF header and section headers.
+        let magic = if mode == 1 { 0x464c_457e } else { 0x464c_457f };
+        c.bus.write32(LI, magic);
+        c.bus
+            .write32(LI + 0x10, if mode == 2 { 0x0008_0002 } else { 0x0008_0001 });
+        c.bus.write32(LI + 0x20, 0x100);
+        c.bus.write16(LI + 0x30, 10);
+        c.bus.write16(LI + 0x32, 9);
+        // (name index, file offset, size) of sections 1..=9.
+        let headers = [
+            (0usize, 0x400u32, 0x100u32),
+            (1, 0x800, 16 * syms.len() as u32),
+            (2, 0x700, strs.len() as u32 + 16),
+            (3, 0xa00, rel_sizes[0]),
+            (4, 0x500, 0x80),
+            (5, 0xa80, rel_sizes[1]),
+            (6, 0x580, 0x80),
+            (7, 0xb00, rel_sizes[2]),
+            (8, 0x600, 0x100),
+        ];
+        for (k, (name, off, size)) in headers.into_iter().enumerate() {
+            let h = LI + 0x100 + 0x28 * (k as u32 + 1);
+            c.bus.write32(h, name_offs[name]);
+            c.bus.write32(h + 0x10, off);
+            c.bus.write32(h + 0x14, size);
+        }
+    }
+
+    res_pair!(
+        old_load,
+        new_load,
+        ssx3_ee::s15::f_003fcfd8__generated,
+        a_dnas_rel_load
+    );
+
+    #[test]
+    fn dnas_rel_load_boundary() {
+        fakes::boundary(old_load, new_load, 96, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x003f_cfd8, 0);
+            arm_load(c);
+            c.pc = 0x003f_cfd8;
+            zero_stack(c, 0x800);
+            build_load_image(c, &mut r, seed % 12);
+            c.g[A0][0] = sx(LI);
+            c.g[A1][0] = r.next_u32() as u64;
+        });
     }
 }

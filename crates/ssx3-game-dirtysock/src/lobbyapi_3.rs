@@ -12,8 +12,8 @@
 //! the old size (`0x40`) below `sp` and lends it to the single terminate-callback call; the frame
 //! is restored when the body completes (left lowered on an unwind, as the old epilogue did).
 //!
-//! `LobbyApi_SelectList` (0x003e8368) is held under Rule 4: `strcat` extends a string in its frame.
-//! The old register-level body stays in `ssx3-game`.
+//! `LobbyApi_SelectList` (0x003e8368) builds the text of its `'sele'` packet (slot name and a
+//! suffix) in a scratch frame of the old size (`0x180`) and lends it to the one `ProtoAriesSend`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the outgoing event scratch above), event delivery timing (the 60 Hz boundary
@@ -24,7 +24,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyapi_2::set_ping_text;
-use crate::tags::{strnzcpy_value, tag_field_find, write_text, TagRecord};
+use crate::tags::{append_text, strnzcpy_value, tag_field_find, write_text, TagRecord};
 use crate::tags_2::poll;
 use crate::tags_3::{string_value, tag_field_get_address};
 use crate::tagsunk_2::{call_wide, request_frame};
@@ -111,6 +111,17 @@ const LOBBY_REQ_NEXT: u32 = 0x40;
 
 /// State tags and the terminate event's constant value.
 const STATE_OFFLINE: u32 = 0x6f66_666c;
+const STATE_REDIR: u32 = 0x7264_6972;
+const STATE_CONNECTING: u32 = 0x636f_6e6e;
+/// The `'sele'` packet kind.
+const TAG_SELE: u64 = 0x7365_6c65;
+/// The three named list slots' names (7 bytes each) and the suffixes appended on a select and a
+/// deselect.
+const SLOT_NAMES: [u32; 3] = [0x004a_48b0, 0x004a_48c0, 0x004a_48b8];
+const SELECT_SUFFIX: u32 = 0x004a_48c8;
+const DESELECT_SUFFIX: u32 = 0x004a_48d0;
+const SELECT_LIST_ENTRY: u32 = 0x003e_8368;
+const SELECT_LIST_END: u32 = 0x003e_85ac;
 const STATE_TERM: u32 = 0x7465_726d;
 const DISC_EVENT_TAG: u32 = 0x6469_7363;
 const TAG_PING: u32 = 0x7069_6e67;
@@ -662,6 +673,89 @@ pub fn lobby_api_destroy_list(c: &mut Cpu, api: u32, index: u64, list: u64) -> R
     Ok(sx(notify_slot))
 }
 
+// --- LobbyApi_SelectList. ----------------------------------------------------------------------
+
+/// `void* LobbyApi_SelectList(api, i, select)` (0x3e8368): for slot `i` (0-7; slots 0-2 have
+/// names): with `select` set and no hash yet, create its hash and list; with it clear and a hash
+/// present, empty and destroy them. After either change, unless the state is `'offl'`, `'rdir'` or
+/// `'conn'`, announce a named slot in a `'sele'` packet. Returns the slot's list word, 0 for `i` of
+/// 8 or more.
+///
+/// Boundary: the `'sele'` packet text is lent in the frame to the one `ProtoAriesSend`.
+pub fn lobby_api_select_list(c: &mut Cpu, api: u64, index: u64, select: u64) -> R<u64> {
+    if index >= 8 {
+        return Ok(0);
+    }
+    let api32 = api as u32;
+    with_frame(c, 0x180, |c, frame| {
+        // The slot's name: seven bytes of the lobby string table; the slots after the third are
+        // unnamed.
+        let name: Vec<u8> = match SLOT_NAMES.get(index as usize) {
+            Some(&at) => (0..7).map(|i| c.lbu(at + i) as u8).collect(),
+            None => vec![0],
+        };
+        let hashes = api32.wrapping_add(LOBBY_API_TABLES);
+        let lists = api32.wrapping_add(LOBBY_API_TABLES2);
+        let slot = (index as u32).wrapping_mul(LOBBY_SLOT_SIZE);
+        if select != 0 {
+            if c.lw(hashes.wrapping_add(slot)) == 0 {
+                let hash = call_full(c, LOBBY_HASH_CREATE, [0x3e8, 0x7d0, 0, 0, 0, 0, 0, 0])?;
+                c.sw(hashes.wrapping_add(slot), hash);
+                let list = call_full(c, LOBBY_LIST_CREATE, [0x64, 0x64, 0, 0, 0, 0, 0, 0])?;
+                c.sw(lists.wrapping_add(slot), list);
+                announce_slot(c, api32, frame, &name, SELECT_SUFFIX)?;
+            }
+        } else if c.lw(hashes.wrapping_add(slot)) != 0 {
+            let list_at = lists.wrapping_add(slot);
+            loop {
+                let hash = c.lw(hashes.wrapping_add(slot));
+                let popped = call_full(c, LOBBY_HASH_POP_ANY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
+                if popped == 0 {
+                    break;
+                }
+                if event_due(c) {
+                    deliver_event_here(c, 0x003e_84d0);
+                }
+                let list = c.lw(list_at);
+                let removed = call_full(c, LOBBY_LIST_REMOVE, [list, popped, 0, 0, 0, 0, 0, 0])?;
+                call_full(c, LOBBY_MEM_FREE, [removed, 0, 0, 0, 0, 0, 0, 0])?;
+            }
+            let hash = c.lw(hashes.wrapping_add(slot));
+            call_full(c, LOBBY_HASH_DESTROY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
+            c.sw(hashes.wrapping_add(slot), 0);
+            let list = c.lw(list_at);
+            call_full(c, LOBBY_LIST_DESTROY, [list, 0, 0, 0, 0, 0, 0, 0])?;
+            c.sw(list_at, 0);
+            announce_slot(c, api32, frame, &name, DESELECT_SUFFIX)?;
+        }
+        Ok(c.lw(lists.wrapping_add(slot)))
+    })
+}
+
+/// Send the `'sele'` packet `name` + `suffix` for a slot change, unless the state is `'offl'`,
+/// `'rdir'` or `'conn'` or the slot has no name.
+fn announce_slot(c: &mut Cpu, api: u32, frame: u32, name: &[u8], suffix: u32) -> R<()> {
+    let state = c.lw(api.wrapping_add(LOBBY_API_STATE_TAG)) as u32;
+    if matches!(state, STATE_OFFLINE | STATE_REDIR | STATE_CONNECTING) {
+        return Ok(());
+    }
+    let Some(&first) = name.first().filter(|&&byte| byte != 0) else {
+        return Ok(());
+    };
+    // The old `strcat` appended after the first NUL of the seven copied bytes.
+    let mut text = vec![first];
+    text.extend(name[1..].iter().copied().take_while(|&byte| byte != 0));
+    append_text(c, &mut text, suffix);
+    write_text(c, frame, &text);
+    let aries = c.lw(api.wrapping_add(LOBBY_API_ARIES));
+    call_full(
+        c,
+        PROTO_ARIES_SEND,
+        [aries, TAG_SELE, 0, sx(frame), u64::MAX, 0, 0, 0],
+    )?;
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -670,6 +764,17 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_lobby_api_select_list(c: &mut Cpu) {
+    if c.pc != SELECT_LIST_ENTRY {
+        let pc = c.pc;
+        c.jump_out(pc, SELECT_LIST_ENTRY, SELECT_LIST_END);
+        return;
+    }
+    let ra = c.g[RA][0];
+    let r = lobby_api_select_list(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
 }
 
 fn a_lobby_api_reset_server_ping(c: &mut Cpu) {
@@ -765,6 +870,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "LobbyApi_SetCallback",
     ),
     (0x003e_8260, a_lobby_api_connect, "LobbyApi_Connect"),
+    (0x003e_8368, a_lobby_api_select_list, "LobbyApi_SelectList"),
     (0x003e_85b0, a_lobby_api_create_list, "LobbyApi_CreateList"),
     (
         0x003e_8688,
@@ -801,6 +907,9 @@ mod tests {
     const ANS_LISTREM: u32 = DATA + 0x10270;
     const ANS_FREE: u32 = DATA + 0x10278;
     const ANS_RESETPING: u32 = DATA + 0x10280;
+    /// Set by a fixture whose typed body does the string copying in Rust: the old body's
+    /// `strcat`/`strcpy` calls then run real code and are dropped from the comparison.
+    const FOLD_FLAG: u32 = DATA + 0x12000;
 
     // Fixture objects: DATA + 0x15000 / 0x20000 .. 0x27000.
     const CB: u32 = DATA + 0x15000;
@@ -890,6 +999,37 @@ mod tests {
     gated_fake!(fake_3ee778, s14, f_003ee778__generated, ans_hash);
     gated_fake!(fake_3ee1e8, s14, f_003ee1e8__generated, ans_list);
     gated_fake!(fake_3ee768, s14, f_003ee768__generated, ans_zero);
+    /// `ProtoAriesSend`: the text it is given is kept (outside the stack) for the comparison.
+    const SENT_TEXT: u32 = DATA + 0x10100;
+    fn ans_send(c: &mut Cpu) -> u64 {
+        let text = c.g[A3][0] as u32;
+        for i in 0..0x80 {
+            let byte = c.bus.read8(text.wrapping_add(i));
+            c.bus.write8(SENT_TEXT + i, byte);
+            if byte == 0 {
+                break;
+            }
+        }
+        0
+    }
+
+    macro_rules! folding_fake {
+        ($name:ident, $module:ident, $gen:ident) => {
+            fn $name(c: &mut Cpu) {
+                if c.bus.read32(GATE) != MAGIC {
+                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                }
+                if c.bus.read32(FOLD_FLAG) != 0 {
+                    fakes::fold(c, ssx3_ee::$module::$gen);
+                } else {
+                    ssx3_ee::$module::$gen(c);
+                }
+            }
+        };
+    }
+
+    folding_fake!(fake_4162d0, s15, f_004162d0__generated);
+    gated_fake!(fake_3f5910, s14, f_003f5910__generated, ans_send);
     gated_fake!(fake_3ee770, s14, f_003ee770__generated, ans_hash);
 
     fn arm(c: &mut Cpu) {
@@ -997,12 +1137,23 @@ mod tests {
                 prev_cell(fake_3ee768),
             );
             hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004162D0),
+                fake_4162d0,
+                prev_cell(fake_4162d0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5910),
+                fake_3f5910,
+                prev_cell(fake_3f5910),
+            );
+            hook(
                 addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE770),
                 fake_3ee770,
                 prev_cell(fake_3ee770),
             );
         });
         c.bus.write32(GATE, MAGIC);
+        c.bus.write32(FOLD_FLAG, 0);
     }
 
     fn rand64(r: &mut Rng) -> u64 {
@@ -1068,6 +1219,91 @@ mod tests {
             &setup_reset_server_ping,
             fakes::kernel_map,
             &[],
+        );
+    }
+
+    // --- LobbyApi_SelectList. ------------------------------------------------------------------
+    // Branches: index >= 8 (also by a high lane only); select with a hash already there (nothing)
+    // or none (create a hash and list); deselect with no hash (nothing) or a hash (pop loop with
+    // 0..2 entries, destroy both); every state (`offl`, `rdir`, `conn`, other) with named and
+    // unnamed slots (0-2 named by the string table, 3-7 unnamed, a named slot with an empty
+    // name); the returned list word.
+
+    v0_pair!(
+        old_select_list,
+        new_select_list,
+        ssx3_ee::s14::f_003e8368__generated,
+        a_lobby_api_select_list
+    );
+
+    fn put_str(c: &mut Cpu, at: u32, text: &str) {
+        for (i, b) in text.bytes().enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+        c.bus.write8(at + text.len() as u32, 0);
+    }
+
+    fn setup_select_list(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        c.bus.write32(FOLD_FLAG, 1);
+        fill(c, r, API, 0x560 / 4);
+        for (at, text) in [
+            (0x004a_48b0u32, "rooms"),
+            (0x004a_48b8, if seed % 7 == 0 { "" } else { "users" }),
+            (0x004a_48c0, "stats"),
+            (0x004a_48c8, "+on"),
+            (0x004a_48d0, "+off"),
+        ] {
+            put_str(c, at, text);
+        }
+        let index = match seed % 11 {
+            n @ 0..=7 => n as u64,
+            8 => 8,
+            9 => 0x0000_0001_0000_0003,
+            _ => u64::MAX,
+        };
+        let select = match (seed / 11) % 3 {
+            0 => 0,
+            1 => 1,
+            _ => 0x0000_0002_0000_0000,
+        };
+        let slot = API + 0x310 + (index as u32 % 8) * LOBBY_SLOT_SIZE;
+        let hash = if (seed / 33) % 2 == 0 {
+            0
+        } else {
+            0x1111_0000 + seed
+        };
+        c.bus.write32(slot, hash);
+        c.bus
+            .write32(slot + 4, if (seed / 66) % 2 == 0 { 0 } else { 0x2222_0000 });
+        let state =
+            [STATE_OFFLINE, STATE_REDIR, STATE_CONNECTING, 0x6964_6c65][(seed / 7) as usize % 4];
+        c.bus.write32(API + LOBBY_API_STATE_TAG, state);
+        for k in 0..64u32 {
+            let v = if k % 3 == (seed % 3) {
+                0
+            } else {
+                0x0000_0001_0000_0000 | (r.next_u32() as u64 | 1)
+            };
+            c.bus.write64(POP_SCRIPT + 8 * k, v);
+        }
+        c.bus.write64(ANS_HASH, 0x3333_0000 + seed as u64);
+        c.bus.write64(ANS_LIST, 0x4444_0000 + seed as u64);
+        c.bus.write64(ANS_LISTREM, rand64(r));
+        c.bus.write64(ANS_FREE, rand64(r));
+        c.g[A0][0] = sx(API);
+        c.g[A1][0] = index;
+        c.g[A2][0] = select;
+        c.g[A3][0] = rand64(r);
+    }
+
+    #[test]
+    fn lobby_api_select_list_boundary() {
+        run(
+            old_select_list,
+            new_select_list,
+            0x003e_8368,
+            264,
+            setup_select_list,
         );
     }
 

@@ -20,15 +20,14 @@
 //! LO/HI scratch of the texture-page address arithmetic, and stale argument registers for
 //! callees that ignore them. Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the caller across the call; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `TexMan_SwizzleT4Page` (0x0038f9c0): `TexMan_SwizzleT4Block` (0x0038f820) writes the
-//!   0x100-byte output buffer at `frame+0x200..frame+0x2ff`, which the body then reads row by
-//!   row into the destination page. Frontier: `frame+0x200..frame+0x2ff`.
-//! - `TexMan_SwizzleT8Page` (0x0038fc48): `TexMan_SwizzleT8Block` (0x0038f930) writes the
-//!   0x100-byte output buffer at `frame+0x200..frame+0x2ff`, which the body then reads row by
-//!   row into the destination page. Frontier: `frame+0x200..frame+0x2ff`.
+//! `TexMan_SwizzleT4Page` (0x0038f9c0) and `TexMan_SwizzleT8Page` (0x0038fc48) swizzle one page
+//! of texels through the block x/y maps built from the id tables in the game image. The two
+//! `0x100`-byte block buffers, the block maps and the nibble/byte swizzles are Rust values
+//! (`swizzle_page`, with owned `swizzle_t4_block_value` / `swizzle_t8_block_value` cores that read
+//! the swizzle tables from guest RAM); only the page's source and destination texels are guest
+//! reads and writes (closures over guest memory, or over the whole-texture swizzlers' Rust
+//! buffers in `lightman_5`). The old bodies' `memset` and block-swizzler calls on stack scratch
+//! have no effect outside it and are not made.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, gvcall, Unwound, JOB_RA};
@@ -99,6 +98,10 @@ const WAIT_LINES: u32 = 263 * 60;
 
 /// `TexMan_SwizzleT4Block`: the 4-bit nibble table (`D_0044B9E0`).
 const SWIZZLE_T4_TABLE: u32 = 0x0044_b9e0;
+/// `TexMan_SwizzleT8Block`: the 128-word byte table and its geometry.
+const SWIZZLE_T8_TABLE: u32 = 0x0044_bde0;
+/// Texel block buffers are 16 rows of 16 bytes.
+const BLOCK_BYTES: usize = 0x100;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -431,6 +434,195 @@ pub fn tex_man_swizzle_t4_block(c: &mut Cpu, src: u32, dst: u32) -> u32 {
     0
 }
 
+// --- TexMan_SwizzleT4Page (0x0038f9c0) and TexMan_SwizzleT8Page (0x0038fc48). ------------------
+
+/// The 4-bit block swizzle on a Rust block: [`tex_man_swizzle_t4_block`]'s arithmetic over the
+/// nibble table `D_0044B9E0`, producing the output block.
+pub(crate) fn swizzle_t4_block_value(c: &mut Cpu, src: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
+    let mut out = [0u8; BLOCK_BYTES];
+    let mut out_index = 0usize;
+    for i in 0..4u32 {
+        let row = (i * 0x40) as usize;
+        let mut table_index = (i & 1) << 7;
+        for _ in 0..16u32 {
+            for _ in 0..4u32 {
+                let e1 = c.lw(SWIZZLE_T4_TABLE.wrapping_add(table_index.wrapping_mul(4))) as u32;
+                table_index = table_index.wrapping_add(1);
+                let e2 = c.lw(SWIZZLE_T4_TABLE.wrapping_add(table_index.wrapping_mul(4))) as u32;
+                table_index = table_index.wrapping_add(1);
+                let (sa, sb) = ((e1 & 1) * 4, (e2 & 1) * 4);
+                let lo = ((src[(row + (e1 >> 1) as usize) & 0xff] as u32) & (0xf << sa)) >> sa;
+                let hi = ((src[(row + (e2 >> 1) as usize) & 0xff] as u32) & (0xf << sb)) >> sb;
+                out[out_index] = (lo | ((hi << 4) & 0xffff_fff0)) as u8;
+                out_index += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The 8-bit block swizzle on a Rust block: `TexMan_SwizzleT8Block`'s byte table `0x0044BDE0`
+/// (rows of `0x40` bytes, the table half selected by the row's parity).
+pub(crate) fn swizzle_t8_block_value(c: &mut Cpu, src: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
+    let mut out = [0u8; BLOCK_BYTES];
+    let mut n = 0usize;
+    for i in 0..4u32 {
+        let row = (i * 0x40) as usize;
+        let parity = (i & 1) << 6;
+        for j in 0..16u32 {
+            for column in 0..4u32 {
+                let index = parity + j * 4 + column;
+                let offset = c.lw(SWIZZLE_T8_TABLE.wrapping_add(index.wrapping_shl(2))) as u32;
+                out[n] = src[(row + offset as usize) & 0xff];
+                n += 1;
+            }
+        }
+    }
+    out
+}
+
+/// What differs between the 4-bit and the 8-bit page swizzler.
+#[derive(Clone, Copy)]
+pub(crate) struct PageKind {
+    /// The 32-word table mapping a block's slot to its (x, y) position in the page.
+    slot_table: u32,
+    /// The table mapping (block row * blocks per row + block column) to a slot.
+    order_table: u32,
+    /// Bytes per source row of the page.
+    src_pitch: u32,
+    /// `log2` of the texels per block row (32 for 4-bit, 16 for 8-bit).
+    block_shift: u32,
+    block: fn(&mut Cpu, &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES],
+}
+
+pub(crate) const PAGE_T4: PageKind = PageKind {
+    slot_table: 0x0044_c060,
+    order_table: 0x0044_bfe0,
+    src_pitch: 0x40,
+    block_shift: 5,
+    block: swizzle_t4_block_value,
+};
+
+pub(crate) const PAGE_T8: PageKind = PageKind {
+    slot_table: 0x0044_c160,
+    order_table: 0x0044_c0e0,
+    src_pitch: 0x80,
+    block_shift: 4,
+    block: swizzle_t8_block_value,
+};
+
+/// `v / 2^shift` as the old body computes it: an arithmetic shift, with `2^shift - 1` added first
+/// for a negative `v`.
+fn shift_down(v: i32, shift: u32) -> i32 {
+    if v >= 0 {
+        v >> shift
+    } else {
+        v.wrapping_add((1 << shift) - 1) >> shift
+    }
+}
+
+/// Swizzle one page of `w` x `h` texels: `read(c, offset)` gives the page's source byte at
+/// `offset` (rows of `kind.src_pitch` bytes) and `write(c, offset, byte)` stores the swizzled
+/// byte at `offset` of the destination (rows of `0x100` bytes). Returns false when a table
+/// entry puts a block outside the 32 block slots (the old body would write past its frame).
+pub(crate) fn swizzle_page(
+    c: &mut Cpu,
+    kind: PageKind,
+    w: i32,
+    h: i32,
+    mut read: impl FnMut(&mut Cpu, u32) -> u8,
+    mut write: impl FnMut(&mut Cpu, u32, u8),
+) -> bool {
+    let mut xmap = [0u32; 32];
+    let mut ymap = [0u32; 32];
+    let mut n = 0u32;
+    for y in 0..4u32 {
+        for x in 0..8u32 {
+            let slot = c.lw(kind.slot_table.wrapping_add(4 * n)) as u32 as usize;
+            n += 1;
+            if slot >= 32 {
+                return false;
+            }
+            xmap[slot] = x;
+            ymap[slot] = y;
+        }
+    }
+    let blocks_across = shift_down(w, kind.block_shift);
+    let blocks_down = shift_down(h, 4);
+    for i in 0..blocks_down.max(0) {
+        for j in 0..blocks_across.max(0) {
+            let index = i.wrapping_mul(blocks_across).wrapping_add(j) as u32;
+            let id = c.lw(kind.order_table.wrapping_add(index.wrapping_shl(2))) as u32 as usize;
+            if id >= 32 {
+                return false;
+            }
+            let mut block = [0u8; BLOCK_BYTES];
+            let src_base = (i as u32 * 16 * kind.src_pitch).wrapping_add(j as u32 * 16);
+            for row in 0..16u32 {
+                for b in 0..16u32 {
+                    let at = src_base.wrapping_add(row * kind.src_pitch + b);
+                    block[(row * 16 + b) as usize] = read(c, at);
+                }
+            }
+            let out = (kind.block)(c, &block);
+            let dst_base = (ymap[id] * 8 * 0x100).wrapping_add(xmap[id] * 32);
+            for row in 0..8u32 {
+                for b in 0..32u32 {
+                    write(
+                        c,
+                        dst_base.wrapping_add(row * 0x100 + b),
+                        out[(row * 32 + b) as usize],
+                    );
+                }
+            }
+        }
+    }
+    true
+}
+
+/// A page swizzle over guest memory: `src` and `dst` are the page buffers.
+fn swizzle_page_guest(
+    c: &mut Cpu,
+    kind: PageKind,
+    w: u32,
+    h: u32,
+    src: u32,
+    dst: u32,
+    entry: u32,
+) -> R<u32> {
+    let ok = swizzle_page(
+        c,
+        kind,
+        w as i32,
+        h as i32,
+        |c, at| c.lbu(src.wrapping_add(at)) as u8,
+        |c, at, v| c.sb(dst.wrapping_add(at), v as u64),
+    );
+    if ok {
+        Ok(0)
+    } else {
+        (c.hooks.fatal)(
+            c,
+            entry,
+            "TexMan_SwizzleTxPage: block id outside the 32 page slots",
+        );
+        Err(Unwound)
+    }
+}
+
+/// `int TexMan_SwizzleT4Page(TexMan* self, int w, int h, uchar* src, uchar* dst)` (0x0038f9c0):
+/// swizzle one 4-bit texture page (blocks of 32x16 texels, source rows of `0x40` bytes). Returns
+/// 0.
+pub fn tex_man_swizzle_t4_page(c: &mut Cpu, w: u32, h: u32, src: u32, dst: u32) -> R<u32> {
+    swizzle_page_guest(c, PAGE_T4, w, h, src, dst, 0x0038_f9c0)
+}
+
+/// `int TexMan_SwizzleT8Page(TexMan* self, int w, int h, uchar* src, uchar* dst)` (0x0038fc48):
+/// the 8-bit twin (blocks of 16x16 texels, source rows of `0x80` bytes). Returns 0.
+pub fn tex_man_swizzle_t8_page(c: &mut Cpu, w: u32, h: u32, src: u32, dst: u32) -> R<u32> {
+    swizzle_page_guest(c, PAGE_T8, w, h, src, dst, 0x0038_fc48)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 /// Finish a function that made calls: restore the caller's return address and the old body's
@@ -491,6 +683,18 @@ fn a_tex_man_swizzle_t4_block(c: &mut Cpu) {
     c.pc = ra as u32;
 }
 
+pub(crate) fn a_tex_man_swizzle_t4_page(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = tex_man_swizzle_t4_page(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
+    done_v0(c, ra, r.map(|v| v as u64));
+}
+
+pub(crate) fn a_tex_man_swizzle_t8_page(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = tex_man_swizzle_t8_page(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
+    done_v0(c, ra, r.map(|v| v as u64));
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -507,6 +711,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_tex_man_swizzle_t4_block,
         "TexMan_SwizzleT4Block",
     ),
+    (
+        0x0038_f9c0,
+        a_tex_man_swizzle_t4_page,
+        "TexMan_SwizzleT4Page",
+    ),
+    (
+        0x0038_fc48,
+        a_tex_man_swizzle_t8_page,
+        "TexMan_SwizzleT8Page",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -517,7 +731,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
@@ -892,6 +1106,127 @@ mod tests {
                 c.g[A2][0] = high64(&mut r) | T4_DST as u64;
                 c.g[A3][0] = full64(&mut r);
             },
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- TexMan_SwizzleT4Page / TexMan_SwizzleT8Page. -----------------------------------------
+    // The old bodies' `memset` and block-swizzler calls run for real under `fakes::fold` (the
+    // typed side computes the same bytes in Rust), so the call logs are empty on both sides; the
+    // swizzle tables come from the game image. Branches reached over the 32 seeds: the block
+    // maps and both id tables, page sizes with 0..8 blocks across/down (including zero and
+    // negative sizes, which skip the loops, and 8x8 blocks, which index past the first 32
+    // order-table entries), every block slot, and sources with random bytes over a destination
+    // that starts random (so untouched destination bytes show). Not reachable: block ids outside
+    // 0..32 (the typed side halts there; the tables in the image never produce them).
+
+    const PG_SRC: u32 = F + 0x1_0000;
+    const PG_DST: u32 = F + 0x2_0000;
+
+    fn fake_memset(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_memset),
+                ssx3_ee::s15::f_00416210__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_00416210__generated)
+    }
+
+    fn fake_t4_block(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_t4_block),
+                ssx3_ee::s12::f_0038f820__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s12::f_0038f820__generated)
+    }
+
+    fn fake_t8_block(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_t8_block),
+                ssx3_ee::s12::f_0038f930__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s12::f_0038f930__generated)
+    }
+
+    fn install_page_fakes() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
+                fake_memset,
+                prev_cell(fake_memset),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F820),
+                fake_t4_block,
+                prev_cell(fake_t4_block),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F930),
+                fake_t8_block,
+                prev_cell(fake_t8_block),
+            );
+        });
+    }
+
+    // At most 64 blocks of 16x16 (the T8 order table has 64 defined entries; past them the old
+    // body reads unrelated data as block ids and writes outside its frame).
+    const PAGE_SIZES: [(i32, i32); 8] = [
+        (128, 128),
+        (128, 64),
+        (96, 48),
+        (256, 64),
+        (0, 0),
+        (-5, -1),
+        (32, 16),
+        (130, 17),
+    ];
+
+    fn page_setup(c: &mut Cpu, seed: u32, entry: u32) {
+        install_page_fakes();
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+        crate::difftest::elf_image(c);
+        c.pc = entry;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        c.bus.write32(GATE, MAGIC);
+        fill(c, &mut r, PG_SRC, 0x6000 / 4);
+        fill(c, &mut r, PG_DST, 0x2400 / 4);
+        let (w, h) = PAGE_SIZES[(seed % 8) as usize];
+        c.g[A0][0] = full64(&mut r);
+        c.g[A1][0] = sx(w as u32);
+        c.g[A2][0] = sx(h as u32);
+        c.g[A3][0] = high64(&mut r) | PG_SRC as u64;
+        c.g[T0][0] = high64(&mut r) | PG_DST as u64;
+    }
+
+    #[test]
+    fn tex_man_swizzle_t4_page_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s12::f_0038f9c0__generated,
+            a_tex_man_swizzle_t4_page,
+            32,
+            &|c, seed| page_setup(c, seed, 0x0038_f9c0),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    #[test]
+    fn tex_man_swizzle_t8_page_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s12::f_0038fc48__generated,
+            a_tex_man_swizzle_t8_page,
+            32,
+            &|c, seed| page_setup(c, seed, 0x0038_fc48),
             fakes::kernel_map,
             &[],
         );

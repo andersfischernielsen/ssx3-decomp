@@ -17,18 +17,15 @@
 //! last legacy callee. `Emitter_Save` and `PS2GraphicsMan_ResetBloomParams` only move raw float
 //! words.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back or passed on across calls; the old register-level bodies stay in `ssx3-game`):
-//! - `Emitter_Render` (0x0037_08c0): the old `0xb0`-byte frame's view call (slot 43 at
-//!   `vt+0x158`/`0x15c`) takes `a0 = frame+0` as its hidden out pointer for the net matrix
-//!   (`0x40` bytes), and the cull call (slot 93 at `vt+0x2e8`/`0x2ec`) then takes
-//!   `a3 = frame+0` with that callee-written matrix. Frontier: the `0x40`-byte out-matrix at
-//!   `frame+0..frame+0x3f`.
-//! - `Emitter_Load` (0x0037_0af8): the stream read virtual (slot `0x10` at `vt+0x10`/`0x14`)
-//!   writes its 12-byte record into the `0x30`-byte frame at `frame+0`; the body reads the first
-//!   two words back (to `self+0`/`self+0x18`), calls `Emitter_ComputeDescBounds` and then reads
-//!   the third word at `frame+8` back to store at `self+0xc`. Frontier: the 12-byte record at
-//!   `frame+0..frame+0xb`, live across the bounds call.
+//! `Emitter_Render` (0x0037_08c0): the net matrix of the graphics manager's view call (slot 43,
+//! `PS2GraphicsMan_GetWorldToClipMatrix`) is the owned value `model_view::world_to_clip_matrix_value`
+//! (the typed side calls it directly when the slot holds that function, and falls back to the slot
+//! through a lent frame buffer otherwise); the rows are stored into the old frame's `0x40`-byte buffer
+//! only to lend it to the one cull call (slot 93) that takes a pointer. The render-state push, the
+//! flag edits and the pop are plain reads and writes of the manager's render-state stack.
+//! `Emitter_Load` (0x0037_0af8): the 12-byte record is read by the stream's `read` virtual into the
+//! old frame's buffer (the stream's own ABI: the callee fills the caller's buffer) and its words are
+//! moved into the emitter at once.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames/saved registers (apart from the
 //! `0x20`/`0xf0` typed-filled scratch frames handed to one call each), stale argument registers
@@ -62,6 +59,32 @@ const EMITTER_RESET_DESC_ACCEL: u32 = 0x0036_d008;
 const EMITTER_SET_DESC_VELOCITY_CURVE: u32 = 0x0036_d318;
 const EMITTER_SET_DESC_TIME: u32 = 0x0036_d3d8;
 const EMITTER_COMPUTE_DESC_BOUNDS: u32 = 0x0036_d500;
+/// `PS2GraphicsMan_GetWorldToClipMatrix` (graphics vtable slot 43), typed in `model_view`.
+const WORLD_TO_CLIP_MATRIX: u32 = 0x0039_53b8;
+
+/// The graphics manager (`gp + 0x2a90`) and what `Emitter_Render` reads of it: its vtable, the
+/// render-state stack top and the texture id table.
+const GP_GRAPHICS_MAN: u32 = 0x2a90;
+const GFX_VTABLE: u32 = 0x10d8;
+const GFX_TOP: u32 = 0xe84;
+const GFX_TEX_IDS: u32 = 0xf50;
+/// Vtable slots (`{ i16 delta; i16; u32 fn }`): 43 view matrix, 82 draw, 93 cull.
+const SLOT_VIEW_MATRIX: u32 = 0x158;
+const SLOT_DRAW: u32 = 0x290;
+const SLOT_CULL: u32 = 0x2e8;
+/// A render state (`0x14` bytes): flags A at +4, flags B at +8, the texture halfword at +0x10.
+const RS_SIZE: u32 = 0x14;
+const RS_FLAGS_A: u32 = 0x04;
+const RS_FLAGS_B: u32 = 0x08;
+const RS_TEX: u32 = 0x10;
+/// `D_0044B420`: the render layer of each emitter kind.
+const EMITTER_LAYERS: u32 = 0x0044_b420;
+const EMITTER_BASE_TEX: u32 = 0x4;
+const EMITTER_KIND: u32 = 0x8;
+const EMITTER_CULL_A: u32 = 0x160;
+const EMITTER_CULL_B: u32 = 0x170;
+/// The stream's `read(buf, len)` virtual (`{ delta, fn }` at `vt+0x10`).
+const STREAM_READ: u32 = 0x10;
 
 // --- Guest data and object layouts. ------------------------------------------------------------
 
@@ -707,6 +730,150 @@ pub fn emitter_save(c: &mut Cpu, desc_full: u64, stream_full: u64) -> R<()> {
     })
 }
 
+// --- Emitter_Render (0x3708C0). ----------------------------------------------------------------
+
+/// `void Emitter_Render(Emitter* self)` (0x0037_08c0): cull the emitter's bounds against the
+/// view's net matrix (graphics slots 43 and 93); when it survives and has started, push a render
+/// state (flags set from the layer of its kind, the texture
+/// `texIds[base + trunc(self+0x184)]`), draw the descriptor at `self+0x10` through slot 82 and pop
+/// the state.
+pub fn emitter_render(c: &mut Cpu, this_full: u64) -> R<()> {
+    let e = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let ctx = rd32(c, gp.wrapping_add(GP_GRAPHICS_MAN));
+    with_frame(c, 0xb0, |c, buf| -> R<()> {
+        let vt = rd32(c, ctx.wrapping_add(GFX_VTABLE));
+        let cull_delta = c.lh(vt.wrapping_add(SLOT_CULL)) as u32;
+        let cull = rd32(c, vt.wrapping_add(SLOT_CULL + 4));
+        let view_delta = c.lh(vt.wrapping_add(SLOT_VIEW_MATRIX)) as u32;
+        let view = rd32(c, vt.wrapping_add(SLOT_VIEW_MATRIX + 4));
+        let manager = sx(ctx.wrapping_add(view_delta));
+        if view == WORLD_TO_CLIP_MATRIX {
+            let rows = crate::model_view::world_to_clip_matrix_value(c, manager)?;
+            for (i, row) in rows.iter().enumerate() {
+                let q = row
+                    .iter()
+                    .enumerate()
+                    .fold(0u128, |q, (k, w)| q | (*w as u128) << (32 * k));
+                c.bus.write128(buf.wrapping_add(16 * i as u32), q);
+            }
+        } else {
+            call_full(c, view, [sx(buf), manager, 0, 0, 0, 0, 0, 0])?;
+        }
+        let culled = call_full(
+            c,
+            cull,
+            [
+                sx(ctx.wrapping_add(cull_delta)),
+                sx(e.wrapping_add(EMITTER_CULL_A)),
+                sx(e.wrapping_add(EMITTER_CULL_B)),
+                sx(buf),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        if culled == 1 || rd32(c, e.wrapping_add(EMITTER_STARTED)) == 0 {
+            return Ok(());
+        }
+        let kind = rd32(c, e.wrapping_add(EMITTER_KIND));
+        let layer = rd32(c, EMITTER_LAYERS.wrapping_add(kind << 2));
+        // Push: `top[1] = top[0]; top++`.
+        let top = rd32(c, ctx.wrapping_add(GFX_TOP));
+        for i in 0..RS_SIZE / 4 {
+            let w = rd32(c, top.wrapping_add(4 * i));
+            wr32(c, top.wrapping_add(RS_SIZE + 4 * i), w);
+        }
+        let state = top.wrapping_add(RS_SIZE);
+        wr32(c, ctx.wrapping_add(GFX_TOP), state);
+        let flags_b = rd32(c, state.wrapping_add(RS_FLAGS_B));
+        wr32(c, state.wrapping_add(RS_FLAGS_B), (flags_b & !0x3e0) | 0xe0);
+        let mut flags_a = rd32(c, state.wrapping_add(RS_FLAGS_A));
+        flags_a = (flags_a & 0xffbf_ffff) | 0x40_0000;
+        flags_a &= 0xfe7f_ffff;
+        flags_a &= 0xffcf_ffff;
+        flags_a = (flags_a & 0xfff0_0fff) | 0x1_4000;
+        flags_a = (flags_a & !0x7c) | ((layer << 2) & 0x7c);
+        wr32(c, state.wrapping_add(RS_FLAGS_A), flags_a);
+        let frame = FpuF32(rd32(c, e.wrapping_add(EMITTER_PROGRESS))).to_i32() as u32;
+        let slot = rd32(c, e.wrapping_add(EMITTER_BASE_TEX)).wrapping_add(frame);
+        let tex = rd32(c, ctx.wrapping_add(slot << 2).wrapping_add(GFX_TEX_IDS));
+        c.sh(state.wrapping_add(RS_TEX), tex as u64);
+        // Draw the descriptor, then pop.
+        let vt = rd32(c, ctx.wrapping_add(GFX_VTABLE));
+        let draw_delta = c.lh(vt.wrapping_add(SLOT_DRAW)) as u32;
+        let draw = rd32(c, vt.wrapping_add(SLOT_DRAW + 4));
+        call_full(
+            c,
+            draw,
+            [
+                sx(ctx.wrapping_add(draw_delta)),
+                sx(e.wrapping_add(EMITTER_DESC)),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        let top = rd32(c, ctx.wrapping_add(GFX_TOP));
+        wr32(c, ctx.wrapping_add(GFX_TOP), top.wrapping_sub(RS_SIZE));
+        Ok(())
+    })
+}
+
+// --- Emitter_Load (0x370AF8). ------------------------------------------------------------------
+
+/// `void Emitter_Load(Emitter* self, cStream* stream)` (0x0037_0af8): read the 12-byte record
+/// (`a`, `b`, `c`) through the stream's `read` virtual, store `a` at `self+0` and `b` at
+/// `self+0x18`, compute the descriptor bounds, then store `c` at `self+0xc`.
+pub fn emitter_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let stream = stream_full as u32;
+    with_frame(c, 0x30, |c, buf| -> R<()> {
+        let vt = rd32(c, stream);
+        let delta = c.lh(vt.wrapping_add(STREAM_READ)) as u32;
+        let read = rd32(c, vt.wrapping_add(STREAM_READ + 4));
+        call_full(
+            c,
+            read,
+            [
+                sx(stream.wrapping_add(delta)),
+                sx(buf),
+                0xc,
+                stream_full,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        let a = rd32(c, buf);
+        let b = rd32(c, buf.wrapping_add(4));
+        wr32(c, this, a);
+        wr32(c, this.wrapping_add(0x18), b);
+        call_full(
+            c,
+            EMITTER_COMPUTE_DESC_BOUNDS,
+            [
+                sx(this.wrapping_add(EMITTER_DESC)),
+                sx(this.wrapping_add(0x160)),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        let record_c = rd32(c, buf.wrapping_add(8));
+        wr32(c, this.wrapping_add(EMITTER_STARTED), record_c);
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -770,6 +937,18 @@ fn a_emitter_build_descriptor(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_emitter_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = emitter_render(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_emitter_load(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = emitter_load(c, arg64(c, 0), arg64(c, 1));
+    done_void(c, ra, r);
+}
+
 fn a_emitter_save(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = emitter_save(c, arg64(c, 0), arg64(c, 1));
@@ -803,6 +982,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "Emitter_BuildDescriptor",
     ),
     (0x0037_0aa8, a_emitter_save, "Emitter_Save"),
+    (0x0037_08c0, a_emitter_render, "Emitter_Render"),
+    (0x0037_0af8, a_emitter_load, "Emitter_Load"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -941,6 +1122,16 @@ mod tests {
         };
         fake_set_desc_time s12 OVERRIDE_0036D3D8 f_0036d3d8__generated |c| {};
         fake_compute_bounds s12 OVERRIDE_0036D500 f_0036d500__generated |c| {};
+        fake_update_view s12 OVERRIDE_0037D968 f_0037d968__generated |c| {};
+        fake_stream_read s07 OVERRIDE_0026EA20 f_0026ea20__generated |c| {
+            let p = c.g[A1][0] as u32;
+            let n = c.g[A2][0] as u32;
+            let salt = c.bus.read32(F + 0x2f00) as u64;
+            for k in 0..n / 4 {
+                let v = fakes::mix(salt ^ (k as u64) << 32 ^ n as u64) as u32;
+                c.bus.write32(p.wrapping_add(4 * k), v);
+            }
+        };
         fake_stream_write s07 OVERRIDE_0026E9D0 f_0026e9d0__generated |c| {
             let p = c.g[A1][0] as u32;
             for k in 0..3u32 {
@@ -1374,6 +1565,119 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+        });
+    }
+
+    // --- Emitter_Render. ----------------------------------------------------------------------
+    // Branches: the cull call answering 1 (every fifth seed: early return) and 0; the emitter not
+    // started (seed % 7 == 1); the view slot holding the typed world-to-clip function (its
+    // call is dropped from the old log: the typed side calls the owned core, which makes the same
+    // `EnsureViewMatrices` call) with a valid and an invalid matrix cache (the update call, faked);
+    // slot deltas 0/+4/-4; render states with random flag words, eight layers and eight texture
+    // ids, a started emitter's progress float (edge values truncated), the push, draw and pop.
+    // The view slot holding another function (the lent-buffer fallback) is not reached.
+
+    const ER_E: u32 = F + 0x1000;
+    const ER_VT: u32 = F + 0x2000;
+    const ER_TOP: u32 = F + 0x2800;
+    const ER_CTX: u32 = F + 0x8000;
+    const ER_CULL: u32 = FAKE_CULL_TARGET;
+    const FAKE_CULL_TARGET: u32 = 0x0000_4000;
+    const FAKE_DRAW_TARGET: u32 = 0x0000_4010;
+    const WORLD_TO_CLIP: u32 = 0x0039_53b8;
+    const CULL_ANSWER: u32 = F + 0x2f10;
+
+    fn render_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            WORLD_TO_CLIP => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    /// Calls to the fake targets: logged like any fake, the cull call answers `CULL_ANSWER`.
+    fn render_miss(c: &mut Cpu, target: u32) {
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, target, ra);
+        if target == ER_CULL {
+            c.g[V0][0] = c.bus.read32(CULL_ANSWER) as u64;
+        }
+    }
+
+    pair_void!(
+        old_emitter_render,
+        new_emitter_render,
+        ssx3_ee::s12::f_003708c0__generated,
+        a_emitter_render
+    );
+
+    #[test]
+    fn emitter_render_boundary() {
+        fakes::boundary_mapped(
+            old_emitter_render,
+            new_emitter_render,
+            120,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x0037_08c0);
+                c.hooks.miss = render_miss;
+                put32(c, GAME_GP + 0x2a90, ER_CTX);
+                fill(c, &mut r, ER_E, 0x200 / 4);
+                fill(c, &mut r, ER_TOP, 0x80 / 4);
+                fill(c, &mut r, ER_CTX, 0x6c00 / 4);
+                fill(c, &mut r, ER_VT, 0x400 / 4);
+                put32(c, ER_CTX + 0x10d8, ER_VT);
+                put32(c, ER_CTX + 0xe84, ER_TOP + 0x14);
+                put32(c, ER_CTX + 0x6b90, (seed % 4 != 0) as u32);
+                for i in 0..16u32 {
+                    put32(c, ER_CTX + 0xf50 + 4 * i, r.next_u32() >> (seed % 3 * 8));
+                }
+                for k in 0..8u32 {
+                    put32(c, 0x0044_b420 + 4 * k, r.next_u32());
+                }
+                let delta = |seed: u32| [0i16, 4, -4][(seed % 3) as usize];
+                set_slot(c, ER_VT, 0x158, 0, WORLD_TO_CLIP);
+                put16(c, ER_VT + 0x158, delta(seed / 3) as u16);
+                set_slot(c, ER_VT, 0x2e8, delta(seed / 5), ER_CULL);
+                set_slot(c, ER_VT, 0x290, delta(seed / 7), FAKE_DRAW_TARGET);
+                put32(c, CULL_ANSWER, (seed % 5 == 0) as u32);
+                put32(c, ER_E + 4, r.next_u32() % 8);
+                put32(c, ER_E + 8, r.next_u32() % 8);
+                put32(c, ER_E + 0xc, (seed % 7 != 1) as u32);
+                let progress = fbits((seed % 9) as f32 * 0.9 - 0.5);
+                put32(c, ER_E + 0x184, progress);
+                c.g[A0][0] = high_bits(&mut r, seed) | ER_E as u64;
+            },
+            render_map,
+            &[],
+        );
+    }
+
+    // --- Emitter_Load. ------------------------------------------------------------------------
+    // Straight line: the stream's read virtual (the gated fake of `ReplayStream_Read` fills the
+    // buffer with hashed words) with deltas 0/+4/-4/0x7ffc/MIN/random, the two stores before the
+    // bounds call and the third after it. The whole stream lane reaches the read call in `a3`.
+
+    pair_void!(
+        old_emitter_load,
+        new_emitter_load,
+        ssx3_ee::s12::f_00370af8__generated,
+        a_emitter_load
+    );
+
+    #[test]
+    fn emitter_load_boundary() {
+        const STREAM: u32 = F + 0x1100;
+        const VT: u32 = F + 0x1200;
+        fakes::boundary(old_emitter_load, new_emitter_load, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_0af8);
+            let this = F + 0x4000;
+            fill(c, &mut r, this, 0x200 / 4);
+            fill(c, &mut r, STREAM, 0x10 / 4);
+            fill(c, &mut r, VT, 0x20 / 4);
+            set_slot(c, VT, 0x10, delta_for(seed, &mut r), 0x0026_ea20);
+            put32(c, STREAM, VT);
+            put32(c, F + 0x2f00, r.next_u32());
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
         });
     }
 }

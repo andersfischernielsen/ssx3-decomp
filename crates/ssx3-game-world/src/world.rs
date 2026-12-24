@@ -19,29 +19,22 @@
 //! where the function returns nothing, and event back-edge timing (native code charges no
 //! cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed on across calls; the old register-level bodies stay in `ssx3-game`):
+//! `World_SdbHasSections` (0x003a6948) is native: its three `cBXString` temporaries are Rust
+//! text values (`ssx3_game_bx::bxstring::bx_string_*_value`, with the new
+//! `bx_string_make_upper_value`); only the `FILE_loadz` file block and the section names it is
+//! given stay guest memory.
 //!
-//! - `World_Load` (0x003a6ae0): its `0x50`-byte frame holds a `cBXString` temporary at
-//!   `frame+0` whose text pointer is written by legacy `cBXString_ctor_cstr` (0x003182d8) and
-//!   passed on to legacy `cBXString_dtor` (0x00318260). Frontier: the 4-byte `cBXString` text
-//!   pointer at `frame+0`.
-//! - `World_SdbHasSections` (0x003a6948): its `0xc0`-byte frame holds three `cBXString`
-//!   temporaries at `frame+0`, `frame+0x10` and `frame+0x20` written by legacy
-//!   `cBXString_ctor_cstr` (0x003182d8), `cBXString_OpPlusCStrStr` (0x003186d0) and
-//!   `cBXString_OpPlusStrCStr` (0x00318630); typed code reads the full-name text pointer at
-//!   `frame+0` to call legacy `FILE_loadz` (0x003e1908), and each temporary is passed to legacy
-//!   `cBXString_dtor` (0x00318260). Frontier: the three `cBXString` temporaries at
-//!   `frame+0`/`+0x10`/`+0x20`, the text pointer read at `frame+0`, and the caller's temporary
-//!   destruction chain.
+//! `World_Load` (0x003a6ae0) is native: its name temporary is a Rust text value
+//! (`ssx3_game_bx::bxstring::bx_string_*_value`).
 
 use crate::abi::arg64;
 use crate::call::{call_ptr, Unwound, VSlot, JOB_RA};
-use crate::events::{back_edge_unwinds, event_due};
+use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,8 +53,16 @@ const PAINTER_DTOR: u32 = 0x002b_b140;
 const FREE_SPHERE_TREE_CACHE: u32 = 0x0032_de20;
 
 const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
+const WORLD_CACHE_RESET: u32 = 0x003a_7f90;
+const WORLD_CACHE_LOAD: u32 = 0x003a_7fc0;
+const WSCRIPT_CACHE_ALLOC: u32 = 0x003a_c800;
+const PAINTER_RESIZE: u32 = 0x002b_b1d0;
 const STREAMER_GET_SECTION_COUNT: u32 = 0x003a_9800;
 const STREAMER_IS_SECTION_RESIDENT: u32 = 0x003a_9858;
+
+const FILE_LOADZ: u32 = 0x003e_1908;
+const STRCMP: u32 = 0x0041_65a8;
+const MEM_FREE: u32 = 0x0031_7e98;
 
 const WSCRIPT_GET_MISSION_COUNT: u32 = 0x003a_dd40;
 const WSCRIPT_GET_MISSIONS: u32 = 0x003a_dd70;
@@ -109,6 +110,20 @@ const RESET_ENTRY: u32 = 0x003a_6800;
 const RESET_BODY_HEAD: u32 = 0x003a_6828;
 const RESET_SUB_HEAD: u32 = 0x003a_6878;
 const RESET_END: u32 = 0x003a_6928;
+const SDB_OUTER_HEAD: u32 = 0x003a_6a28;
+const SDB_INNER_HEAD: u32 = 0x003a_6a50;
+
+/// The two `.sdb` name pieces (`D_004A47C0`, `D_004A47C8`) around a world name, the load flags
+/// and the file header tag (`0x3800`) the loaded block must start with.
+const SDB_PREFIX: u32 = 0x004a_47c0;
+const SDB_SUFFIX: u32 = 0x004a_47c8;
+const SDB_LOAD_FLAGS: u64 = 0x0300_0000;
+const SDB_TAG: u64 = 0x3800;
+/// File block fields: the header count (`+8`), the header array pointer (`+0x14`, set to
+/// `block + 0x50`) and the `0x58`-byte header stride.
+const SDB_COUNT: u32 = 0x08;
+const SDB_HEADERS: u32 = 0x14;
+const SDB_HEADERS_AT: u32 = 0x50;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -448,6 +463,116 @@ pub fn world_reset_sections(c: &mut Cpu) -> R<Option<u64>> {
     }
 }
 
+// --- World_Load (0x003a6ae0). ------------------------------------------------------------------
+
+/// `void World_Load(World* self, const char* name, int file)` (0x3a6ae0, C++ `cWorld::load`):
+/// build a `cBXString` of `name` (only its allocation is observable: nothing reads the text),
+/// reset the world cache (`*self`), load it with the whole `name`/`file` lanes, count the streamer
+/// sections (`cache + 0x10`), size the script cache (`self+4`) and the painter (`self+8`) to that
+/// count, and drop the string. The cache pointer is re-read before every call.
+pub fn world_load(c: &mut Cpu, this_full: u64, name_full: u64, file_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let text = bx::bx_string_ctor_cstr_value(c, name_full)?;
+    let cache = c.lw(this);
+    call_full(c, WORLD_CACHE_RESET, [cache, 0, 0, 0, 0, 0, 0, 0])?;
+    let cache = c.lw(this);
+    call_full(
+        c,
+        WORLD_CACHE_LOAD,
+        [cache, name_full, file_full, 0, 0, 0, 0, 0],
+    )?;
+    let cache = c.lw(this) as u32;
+    let count = call_full(
+        c,
+        STREAMER_GET_SECTION_COUNT,
+        [sx(cache.wrapping_add(0x10)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let wscript = c.lw(this.wrapping_add(WORLD_WSCRIPT_CACHE));
+    call_full(c, WSCRIPT_CACHE_ALLOC, [wscript, count, 0, 0, 0, 0, 0, 0])?;
+    let cache = c.lw(this) as u32;
+    let count = call_full(
+        c,
+        STREAMER_GET_SECTION_COUNT,
+        [sx(cache.wrapping_add(0x10)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let painter = c.lw(this.wrapping_add(WORLD_PAINTER));
+    call_full(c, PAINTER_RESIZE, [painter, count, 0, 0, 0, 0, 0, 0])?;
+    bx::bx_string_dtor_value(c, text)
+}
+
+// --- World_SdbHasSections (0x003a6948). --------------------------------------------------------
+
+/// `int World_SdbHasSections(const char* name, int count, SectionName* entries)` (0x3a6948): load
+/// the world's section database (`prefix + name + suffix`, through `FILE_loadz`); when its header
+/// tag is `0x3800`, point its header table at `block + 0x50` and, for each of the `count` 8-byte
+/// entries (name pointer at `+0`, found flag at `+4`), clear the flag, compare the upper-cased name
+/// with each of the file's `0x58`-byte headers (`strcmp`) and set the flag on the first match.
+/// Frees the block. Answers 1 when any entry matched, else 0.
+pub fn world_sdb_has_sections(
+    c: &mut Cpu,
+    name_full: u64,
+    count_full: u64,
+    entries_full: u64,
+) -> R<u64> {
+    let name = bx::bx_string_ctor_cstr_value(c, name_full)?;
+    let prefixed = bx::bx_string_op_plus_cstr_str_value(c, sx(SDB_PREFIX), name)?;
+    let path = bx::bx_string_op_plus_str_cstr_value(c, prefixed, sx(SDB_SUFFIX))?;
+    let file = call_full(c, FILE_LOADZ, [sx(path), SDB_LOAD_FLAGS, 0, 0, 0, 0, 0, 0])?;
+    bx::bx_string_dtor_value(c, path)?;
+    bx::bx_string_dtor_value(c, prefixed)?;
+    bx::bx_string_dtor_value(c, name)?;
+    let mut any = false;
+    if file != 0 {
+        let block = file as u32;
+        if c.lhu(block) == SDB_TAG {
+            c.sw(
+                block.wrapping_add(SDB_HEADERS),
+                sx(block.wrapping_add(SDB_HEADERS_AT)),
+            );
+            if (count_full as i64) > 0 {
+                let mut i: u64 = 0;
+                loop {
+                    let entry = ((i as u32) << 3).wrapping_add(entries_full as u32);
+                    let name_ptr = c.lw(entry);
+                    c.sw(entry.wrapping_add(4), 0);
+                    let text = bx::bx_string_ctor_cstr_value(c, name_ptr)?;
+                    let text = bx::bx_string_make_upper_value(c, text)?;
+                    i = sx((i as u32).wrapping_add(1));
+                    let mut j: u64 = 0;
+                    loop {
+                        let headers = c.lw(block.wrapping_add(SDB_COUNT));
+                        if !(j < headers) {
+                            break;
+                        }
+                        let offset = (j as u32).wrapping_mul(SECTION_STRIDE);
+                        let header = c.lw(block.wrapping_add(SDB_HEADERS));
+                        let at = sx((header as u32).wrapping_add(offset));
+                        let differs = call_full(c, STRCMP, [at, sx(text), 0, 0, 0, 0, 0, 0])?;
+                        if differs == 0 {
+                            c.sw(entry.wrapping_add(4), 1);
+                            any = true;
+                            break;
+                        }
+                        j = sx((j as u32).wrapping_add(1));
+                        if event_due(c) {
+                            deliver_event_here(c, SDB_INNER_HEAD);
+                        }
+                    }
+                    bx::bx_string_dtor_value(c, text)?;
+                    if !((i as i64) < (count_full as i64)) {
+                        break;
+                    }
+                    if event_due(c) {
+                        deliver_event_here(c, SDB_OUTER_HEAD);
+                    }
+                }
+            }
+        }
+        call_full(c, MEM_FREE, [file, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(any as u64)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -463,6 +588,18 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_world_sdb_has_sections(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_sdb_has_sections(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_world_load(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
 }
 
 fn a_world_ctor(c: &mut Cpu) {
@@ -561,6 +698,11 @@ fn a_world_reset_sections(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003a_6688, a_world_ctor, "World_ctor"),
+    (
+        0x003a_6948,
+        a_world_sdb_has_sections,
+        "World_SdbHasSections",
+    ),
     (0x003a_6740, a_world_dtor, "World_dtor"),
     (0x003a_67e0, a_world_on_game_enter, "World_OnGameEnter"),
     (
@@ -585,6 +727,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "World_GetSectionMissions",
     ),
     (0x003a_6800, a_world_reset_sections, "World_ResetSections"),
+    (0x003a_6ae0, a_world_load, "World_Load"),
     (
         0x003a_6ba8,
         a_world_get_section_shutdown_func_count,
@@ -1532,5 +1675,439 @@ mod tests {
             40,
             &|c, seed| setup_section_getter(c, seed, ENTRY),
         );
+    }
+
+    // --- World_Load. ---------------------------------------------------------------------------
+    // The old body runs for real with the generated `cBXString` family (so its string is real);
+    // allocation, free, `memcpy` and `strlen` leaves and the cache/script-cache/painter callees
+    // answer from here. The typed side keeps the string as a Rust value, so the map drops the
+    // records of the `cBXString` entry points and what they call among themselves; what those wrote
+    // stays in the whole-RAM diff, and the leaf calls are compared in order. Branches: name null,
+    // empty, short, longer (with stray upper lane bits), `gp + 0xda0` as the shared empty string or
+    // a static string of its own (an empty name then answers that string and `dtor` frees its
+    // block), section counts 0..5 forwarded to the script cache and the painter. Not reached:
+    // callee unwinds (the deterministic boundary fake never unwinds).
+
+    const LD_WORLD: u32 = F + 0x1000;
+    const LD_CACHE: u32 = F + 0x1100;
+    const LD_WSC: u32 = F + 0x1200;
+    const LD_PAINTER: u32 = F + 0x1300;
+    const LD_NAME: u32 = F + 0x1400;
+    const LD_ALT: u32 = F + 0x1500;
+    const LD_NEXT: u32 = CFG + 0x10;
+    const LD_HEAP: u32 = F + 0x8000;
+    const EMPTY_STRING: u32 = 0x0048_dcd4;
+    const GP_EMPTY_STRING: u32 = 0xda0;
+
+    fn fake_alloc_named(c: &mut Cpu) {
+        gated!(c, fake_alloc_named, ssx3_ee::s10::f_00317e30__generated);
+        let p = c.bus.read32(LD_NEXT);
+        c.bus.write32(LD_NEXT, p.wrapping_add(0x80));
+        answer(c, p as u64);
+    }
+
+    fn fake_free(c: &mut Cpu) {
+        gated!(c, fake_free, ssx3_ee::s10::f_00317e98__generated);
+        answer(c, 0);
+    }
+
+    fn fake_memcpy(c: &mut Cpu) {
+        gated!(c, fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let n = u32::min(c.g[A2][0] as u32, 0x400);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        answer(c, c.g[A0][0]);
+    }
+
+    fn fake_strlen(c: &mut Cpu) {
+        gated!(c, fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        let ptr = c.g[A0][0] as u32;
+        let mut n = 0u32;
+        while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
+            n += 1;
+        }
+        answer(c, n as u64);
+    }
+
+    /// `FILE_loadz` (0x3e1908): answers the fixture block (`CFG + 0x20`), and records its path.
+    fn fake_file_loadz(c: &mut Cpu) {
+        gated!(c, fake_file_loadz, ssx3_ee::s14::f_003e1908__generated);
+        let path = c.g[A0][0] as u32;
+        let mut n = 0u32;
+        while n < 0x40 {
+            let b = c.bus.read8(path.wrapping_add(n));
+            c.bus.write8(CFG + 0x100 + n, b);
+            if b == 0 {
+                break;
+            }
+            n += 1;
+        }
+        let a1 = c.g[A1][0];
+        c.bus.write64(CFG + 0x80, a1);
+        let file = c.bus.read64(CFG + 0x20);
+        answer(c, file);
+    }
+
+    fn fake_cache_reset(c: &mut Cpu) {
+        gated!(c, fake_cache_reset, ssx3_ee::s13::f_003a7f90__generated);
+        answer(c, 0);
+    }
+
+    fn fake_cache_load(c: &mut Cpu) {
+        gated!(c, fake_cache_load, ssx3_ee::s13::f_003a7fc0__generated);
+        answer(c, 0);
+    }
+
+    fn fake_wscript_alloc(c: &mut Cpu) {
+        gated!(c, fake_wscript_alloc, ssx3_ee::s13::f_003ac800__generated);
+        answer(c, 0);
+    }
+
+    fn fake_painter_resize(c: &mut Cpu) {
+        gated!(c, fake_painter_resize, ssx3_ee::s08::f_002bb1d0__generated);
+        answer(c, 0);
+    }
+
+    fn arm_load(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                fake_alloc_named,
+                prev_cell(fake_alloc_named),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                fake_free,
+                prev_cell(fake_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+                fake_memcpy,
+                prev_cell(fake_memcpy),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+                fake_strlen,
+                prev_cell(fake_strlen),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1908),
+                fake_file_loadz,
+                prev_cell(fake_file_loadz),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7F90),
+                fake_cache_reset,
+                prev_cell(fake_cache_reset),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7FC0),
+                fake_cache_load,
+                prev_cell(fake_cache_load),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9800),
+                fake_get_section_count,
+                prev_cell(fake_get_section_count),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC800),
+                fake_wscript_alloc,
+                prev_cell(fake_wscript_alloc),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB1D0),
+                fake_painter_resize,
+                prev_cell(fake_painter_resize),
+            );
+        });
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    /// The functions that run real code in this test: the `cBXString` family and the leaves and
+    /// callees above (everything else is a fake callee).
+    fn load_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE
+            .get_or_init(|| {
+                const REAL: [u32; 23] = [
+                    0x002b_b1d0,
+                    0x0031_7e30,
+                    0x0031_7e98,
+                    0x0031_7fe8,
+                    0x0031_8040,
+                    0x0031_80b8,
+                    0x0031_8120,
+                    0x0031_8188,
+                    0x0031_81e8,
+                    0x0031_8260,
+                    0x0031_82d8,
+                    0x0031_83d8,
+                    0x0031_8448,
+                    0x0031_84e8,
+                    0x0031_8540,
+                    0x0031_8630,
+                    0x0031_86d0,
+                    0x003a_7f90,
+                    0x003a_7fc0,
+                    0x003a_9800,
+                    0x003a_c800,
+                    0x0041_605c,
+                    0x0041_6810,
+                ];
+                ssx3_ee::FUNCTIONS
+                    .iter()
+                    .filter(|e| REAL.contains(&e.start))
+                    .copied()
+                    .collect()
+            })
+            .as_slice()
+    }
+
+    fn load_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            // The cBXString entry points and what they call among themselves.
+            0x0031_7fe8 | 0x0031_8040 | 0x0031_80b8 | 0x0031_8120 | 0x0031_8188 | 0x0031_81e8
+            | 0x0031_8260 | 0x0031_82d8 | 0x0031_83d8 | 0x0031_8448 | 0x0031_84e8 | 0x0031_8540
+            | 0x0031_8630 | 0x0031_86d0 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn put_text(c: &mut Cpu, a: u32, text: &[u8]) {
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(a.wrapping_add(i as u32), *b);
+        }
+        c.bus.write8(a.wrapping_add(text.len() as u32), 0);
+    }
+
+    /// A static string: negative count, length and capacity words, the characters.
+    fn put_static_string(c: &mut Cpu, text_at: u32, text: &[u8]) {
+        put32(c, text_at.wrapping_sub(0xc), 0xffff_ffff);
+        put32(c, text_at.wrapping_sub(8), text.len() as u32);
+        put32(c, text_at.wrapping_sub(4), text.len() as u32);
+        put_text(c, text_at, text);
+    }
+
+    fn setup_load(c: &mut Cpu, seed: u32) {
+        ssx3_ee_rt::funcs::register_functions(load_table());
+        let mut r = prepare(c, seed, 0x003a_6ae0);
+        c.bus.write32(CFG_COUNT, seed % 6);
+        put32(c, LD_NEXT, LD_HEAP);
+        put_static_string(c, EMPTY_STRING, b"");
+        put_static_string(c, LD_ALT, b"alt");
+        let empty = if (seed >> 3) & 1 != 0 {
+            LD_ALT
+        } else {
+            EMPTY_STRING
+        };
+        put32(c, GAME_GP.wrapping_add(GP_EMPTY_STRING), empty);
+        put32(c, LD_WORLD, LD_CACHE);
+        put32(c, LD_WORLD + 4, LD_WSC);
+        put32(c, LD_WORLD + 8, LD_PAINTER);
+        let name: u64 = match (seed >> 4) % 4 {
+            0 => 0,
+            1 => {
+                put_text(c, LD_NAME, b"");
+                LD_NAME as u64
+            }
+            2 => {
+                put_text(c, LD_NAME, b"ab");
+                LD_NAME as u64
+            }
+            _ => {
+                put_text(c, LD_NAME, b"mesablanca1_long");
+                LD_NAME as u64 | high_bits(&mut r, seed)
+            }
+        };
+        c.g[A0][0] = LD_WORLD as u64 | high_bits(&mut r, seed >> 2);
+        c.g[A1][0] = name;
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = 0;
+    }
+
+    pair_void!(
+        old_world_load,
+        new_world_load,
+        ssx3_ee::s13::f_003a6ae0__generated,
+        a_world_load
+    );
+
+    fn in_child(test: &str, env: &str) {
+        let name = format!(
+            "{}::{}",
+            module_path!().split_once("::").map_or("", |p| p.1),
+            test
+        );
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+            .env(env, "1")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "child run of {name}:\n{text}"
+        );
+    }
+
+    #[test]
+    fn world_load_boundary() {
+        const CHILD_ENV: &str = "SSX3_WORLD_WORLD_LOAD_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            fakes::boundary_mapped(
+                old_world_load,
+                new_world_load,
+                48,
+                &|c, seed| {
+                    setup_load(c, seed);
+                    arm_load(c);
+                },
+                load_map,
+                &[],
+            );
+            return;
+        }
+        in_child("world_load_boundary", CHILD_ENV);
+    }
+
+    // --- World_SdbHasSections (0x3a6948). ------------------------------------------------------
+    // Branches: the loaded block null, with a wrong header tag, or with tag 0x3800 and header
+    // counts 0..3; entry counts 0, negative (high word set) and 1..3; names that match a header
+    // after upper-casing, match none, or are empty; the found flag set only on a match and the
+    // answer sticky over later entries; the block freed whenever it is non-null. The `cBXString`
+    // family, `strcmp` and `cBXString_MakeUpper` run real on the old side (child process); the
+    // typed side runs the owned value cores, and the BX entry points are dropped from both logs.
+
+    const SDB_FILE: u32 = F + 0xa000;
+    const SDB_ENTRIES: u32 = F + 0x1600;
+    const SDB_NAMES: u32 = F + 0x1700;
+
+    fn sdb_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE
+            .get_or_init(|| {
+                const REAL: [u32; 17] = [
+                    0x0031_7e30,
+                    0x0031_7e98,
+                    0x0031_7fe8,
+                    0x0031_8040,
+                    0x0031_80b8,
+                    0x0031_8120,
+                    0x0031_8188,
+                    0x0031_81e8,
+                    0x0031_8260,
+                    0x0031_82d8,
+                    0x0031_83d8,
+                    0x0031_8448,
+                    0x0031_84e8,
+                    0x0031_8540,
+                    0x0031_8630,
+                    0x0031_86d0,
+                    0x0031_8d28,
+                ];
+                ssx3_ee::FUNCTIONS
+                    .iter()
+                    .filter(|e| {
+                        REAL.contains(&e.start)
+                            || e.start == 0x0041_65a8
+                            || e.start == 0x0041_605c
+                            || e.start == 0x0041_6810
+                    })
+                    .copied()
+                    .collect()
+            })
+            .as_slice()
+    }
+
+    fn sdb_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0031_7fe8 | 0x0031_8040 | 0x0031_80b8 | 0x0031_8120 | 0x0031_8188 | 0x0031_81e8
+            | 0x0031_8260 | 0x0031_82d8 | 0x0031_83d8 | 0x0031_8448 | 0x0031_84e8 | 0x0031_8540
+            | 0x0031_8630 | 0x0031_86d0 | 0x0031_8d28 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn setup_sdb(c: &mut Cpu, seed: u32) {
+        ssx3_ee_rt::funcs::register_functions(sdb_table());
+        let mut r = prepare(c, seed, 0x003a_6948);
+        put32(c, LD_NEXT, LD_HEAP);
+        put_static_string(c, EMPTY_STRING, b"");
+        put_static_string(c, LD_ALT, b"alt");
+        let empty = if (seed >> 3) & 1 != 0 {
+            LD_ALT
+        } else {
+            EMPTY_STRING
+        };
+        put32(c, GAME_GP.wrapping_add(GP_EMPTY_STRING), empty);
+        for ch in b'a'..=b'z' {
+            c.bus.write8(0x0049_9c81u32.wrapping_add(ch as u32), 2);
+        }
+        put_text(c, LD_NAME, b"mesablanca1");
+        put_text(c, 0x004a_47c0, b"data/");
+        put_text(c, 0x004a_47c8, b".sdb");
+        let headers = (seed / 4) % 4;
+        let kind = seed % 4;
+        let file = if kind == 0 { 0 } else { SDB_FILE };
+        c.bus.write64(CFG + 0x20, file as u64);
+        c.bus
+            .write16(SDB_FILE, if kind == 1 { 0x3801 } else { 0x3800 });
+        put32(c, SDB_FILE + 8, headers);
+        for h in 0..3u32 {
+            let at = SDB_FILE + 0x50 + 0x58 * h;
+            put_text(c, at, [&b"MESA"[..], b"PEAK2", b"LODGE"][h as usize]);
+        }
+        let names: [&[u8]; 4] = [b"mesa", b"lodge", b"nothere", b""];
+        for k in 0..3u32 {
+            let text = names[((seed / 16 + k) % 4) as usize];
+            put_text(c, SDB_NAMES + 0x20 * k, text);
+            put32(c, SDB_ENTRIES + 8 * k, SDB_NAMES + 0x20 * k);
+            put32(c, SDB_ENTRIES + 8 * k + 4, 0xdead_beef);
+        }
+        let count: u64 =
+            [0u64, 1, 2, 3, 0xffff_ffff, 0xffff_ffff_0000_0002][((seed / 64) % 6) as usize];
+        c.g[A0][0] = LD_NAME as u64 | high_bits(&mut r, seed);
+        c.g[A1][0] = count;
+        c.g[A2][0] = SDB_ENTRIES as u64 | high_bits(&mut r, seed >> 1);
+        c.g[A3][0] = 0;
+    }
+
+    pair!(
+        old_world_sdb_has_sections,
+        new_world_sdb_has_sections,
+        ssx3_ee::s13::f_003a6948__generated,
+        a_world_sdb_has_sections
+    );
+
+    #[test]
+    fn world_sdb_has_sections_boundary() {
+        const CHILD_ENV: &str = "SSX3_WORLD_SDB_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            fakes::boundary_mapped(
+                old_world_sdb_has_sections,
+                new_world_sdb_has_sections,
+                384,
+                &|c, seed| {
+                    setup_sdb(c, seed);
+                    arm_load(c);
+                },
+                sdb_map,
+                &[],
+            );
+            return;
+        }
+        in_child("world_sdb_has_sections_boundary", CHILD_ENV);
     }
 }

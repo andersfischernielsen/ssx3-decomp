@@ -10,6 +10,8 @@ ssx3-game-animation = { path = "../ssx3-game-animation", default-features = fals
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
+ssx3-game-sys = { path = "../ssx3-game-sys", default-features = false }
+ssx3-game-object = { path = "../ssx3-game-object", default-features = false }
 ssx3-game-render = { path = "../ssx3-game-render", default-features = false }
 # The EE function table and slots (the crate root aliases it as `ssx3_ee`).
 ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
@@ -18,7 +20,7 @@ ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 default = ["ee-threads"]
 ee-threads = ["dep:ssx3-ee-threads"]
 # The generated code: the old bodies the boundary tests compare against.
-ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference"]
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game-base/ee-reference", "ssx3-game-sys/ee-reference", "ssx3-game-object/ee-reference"]
 
 [dev-dependencies]
 ssx3-ee-rt = { path = "../ssx3-ee-rt", features = ["dirty-pages", "calltrace"] }

@@ -1,10 +1,7 @@
 //! `src/be/beintplayer.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::guest::Addr;
-
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -44,11 +41,6 @@ pub(crate) mod callee {}
 // ---------------------------------------------------------------------------
 // Beast character controller.
 
-#[inline(always)]
-pub(crate) fn lh(c: &mut Cpu, a: u32) -> u64 {
-    Addr(a).lh(c)
-}
-
 // ---------------------------------------------------------------------------
 // `BENewPlayerInt_GetName` (0x147170): the player-name interface: if the
 // fixed 28-byte name slot for `id` is empty, format the profile's name into it
@@ -67,18 +59,3 @@ pub(crate) fn lh(c: &mut Cpu, a: u32) -> u64 {
 
 // ---------------------------------------------------------------------------
 // BENewPlayerInt_GetAltCharacter (0x147410)
-
-#[cfg(test)]
-pub(crate) mod tests {
-
-    // -----------------------------------------------------------------------
-    // BE getters/setters.
-
-    // ----------------------------------------------------------- front end
-
-    // ------------------------------------------------------------------
-    // Beast character controller.
-
-    // ------------------------------------------------------------------
-    // BENewPlayerInt_IsSharingCharRecord (0x1477e8).
-}

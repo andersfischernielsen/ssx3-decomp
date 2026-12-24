@@ -9,11 +9,12 @@
 //! forwarded a register unchanged). Nothing here charges cycles, opens guest stack frames or
 //! services kernel objects.
 //!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
-//! are listed in the test-only `CANDIDATES`.
+//! `TYPED` lists the installed adapters; the test-only `CANDIDATES` lists the authored adapters
+//! the orchestrator has not installed yet.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -1327,6 +1328,639 @@ pub fn chat_room_select_player_by_name(c: &mut Cpu, this: u64, name: u64) -> Flo
 }
 
 // ---------------------------------------------------------------------------------------------
+// cFEStateChatRoom: the player list, the player card, the chat window and the buddy events
+// (n47). Every private temporary (the `cBXString`s, the flag and stats out-values, the colour and
+// position vectors, the formatted names) is a Rust value; the colour vectors are lent to the
+// virtual `setColour` (a real boundary: the slot reads them by pointer).
+
+const GP_EMPTY_TEXT: i32 = 0xda0;
+const CHAT_SHOW_PLAYER_INFO: u32 = 0x001b_27b0;
+const CHAT_ADD_CHAT_LINE: u32 = 0x001b_2cd0;
+const NETFE_OPEN_CHALLENGE_POPUP: u32 = 0x001a_bcd0;
+const NETFE_READ_OR_SEND_MESSAGE: u32 = 0x001a_bb30;
+const NETFE_SHOW_MAX_BUDDIES: u32 = 0x001a_bed8;
+const NETFE_SELECTED_ACTION: u32 = 0x001a_b3d0;
+const LOBBY_CLEAR_USER_ACTION: u32 = 0x0025_df00;
+const CHAT_SET_QUALITY_ICONS: u32 = 0x001a_ad50;
+const SCROLL_SET_RANGE: u32 = 0x0039_da20;
+const TEXT_SCROLL_SET_STRING: u32 = 0x003a_19f8;
+const SCROLL_TRIM_AND_SCROLL: u32 = 0x001a_83d8;
+const STR_BLANK_NAME: u32 = 0x004a_1390;
+const STR_HIGHLIGHT_BAR: u32 = 0x004a_17e0;
+const STR_BUDDY_ACTION_POPUP: u32 = 0x0046_3d78;
+const STR_FRIEND_POPUP: u32 = 0x0046_3dc8;
+const STR_BUTTON_OK: u32 = 0x0046_1618;
+const STR_LINE_SEPARATOR: u32 = 0x004a_1a50;
+const STR_TEXT_PLAYER_NAME_ROW: u32 = 0x0046_3108;
+const STR_TEXT_SELECT_ROW: u32 = 0x0046_3ad8;
+const STR_PS2X_ROW: u32 = 0x004a_1b60;
+
+/// Runs `f` with `bytes` of scratch below the stack pointer (lent to one callee).
+fn with_stack<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
+) -> Result<T, Unwound> {
+    let stack = c.g[ssx3_ee_rt::cpu::reg::SP][0];
+    let buffer = (stack as u32).wrapping_sub(bytes) & !15;
+    c.g[ssx3_ee_rt::cpu::reg::SP][0] = sx(buffer);
+    let result = f(c, buffer);
+    if result.is_ok() {
+        c.g[ssx3_ee_rt::cpu::reg::SP][0] = stack;
+    }
+    result
+}
+
+/// `widget->setColour(&colour)` (slot 0x58 reads the vector by pointer).
+fn set_colour(c: &mut Cpu, widget: u64, colour: [f32; 4]) -> Flow {
+    with_stack(c, 0x10, |c, buffer| {
+        for (i, value) in colour.iter().enumerate() {
+            c.sw(buffer + 4 * i as u32, u64::from(value.to_bits()));
+        }
+        vcall(c, widget, widget::VTABLE, 0x58, &[sx(buffer)])?;
+        Ok(())
+    })
+}
+
+/// `UIScreen_FindObject(screen, StrHash("PlayerListItem%02d", slot))`: the private name is
+/// formatted and hashed natively; the screen is read from the state at the call.
+fn find_player_row(c: &mut Cpu, this: u64, slot: i32) -> Result<u64, Unwound> {
+    let name = format!("PlayerListItem{slot:02}");
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(name.as_bytes()));
+    let screen = rd(c, this, state::SCREEN);
+    call(c, FIND_OBJECT, &[screen, hash])
+}
+
+/// `goto lobby menu`: allocate and construct the lobby menu state and make it the next one.
+fn goto_lobby_menu(c: &mut Cpu, this: u64) -> Flow {
+    let memory = call(c, MEM_ALLOC_NAMED, &[0xb84, LOBBY_NAME as u64, 0, 0])?;
+    let engine = rd(c, this, state::ENGINE);
+    let menu = call(c, LOBBY_MENU_CTOR, &[memory, engine])?;
+    call(c, NETFE_GOTO_NEXT_STATE, &[this, menu])?;
+    Ok(())
+}
+
+/// `cBXString::AssignCStr(&s, str)` on an owned text: `AssignCopy(len, str)`, the length from
+/// `strlen` (0 for a null `str`).
+fn assign_cstr_value(c: &mut Cpu, text: u32, string: u64) -> Result<u32, Unwound> {
+    ssx3_game_bx::bxstring::bx_string_assign_cstr_value(c, text, string)
+}
+
+/// `LobbyMan_GetRoomUserName(lobby, index, &flag)` with the flag kept in Rust: the name
+/// pointer, and `flag` takes the entry's flag bit only when the callee stores one (it leaves a
+/// caller's word alone when the lobby is down or the entry is missing).
+fn room_user_name(c: &mut Cpu, index: u64, flag: &mut u32) -> Result<u64, Unwound> {
+    let lobby = gword(c, GP_LOBBY);
+    let found = ssx3_game_dirtysock::tagsunk_21::lobby_man_get_room_user_name_value(
+        c,
+        lobby as u32,
+        index,
+    )?;
+    if let Some(stored) = found.flag {
+        *flag = stored;
+    }
+    Ok(found.name)
+}
+
+fn c_bytes(c: &mut Cpu, at: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while bytes.len() < 0x400 {
+        let byte = c.lbu(at.wrapping_add(bytes.len() as u32)) as u8;
+        if byte == 0 {
+            break;
+        }
+        bytes.push(byte);
+    }
+    bytes
+}
+
+fn wide_units(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    while units.len() < 0x400 {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    units
+}
+
+/// The localized string for the key literal `name` (the application's string table, slot 4 of
+/// its vtable; the delta is read before the hash call and the function after it).
+fn localized_text(c: &mut Cpu, name: u32) -> Result<u64, Unwound> {
+    let app = gword(c, GP_APP);
+    let strings = rd(c, app, 0x8c);
+    let table = rd(c, strings, 4) as u32;
+    let delta = c.lh(table.wrapping_add(0x20)) as u32;
+    let key = call(c, STR_HASH, &[name as u64])?;
+    let target = c.lw(table.wrapping_add(0x24)) as u32;
+    call(c, target, &[sx((strings as u32).wrapping_add(delta)), key])
+}
+
+fn text_fault<T>(c: &mut Cpu, fault: ssx3_game_sys::wprintf::OwnedFault) -> Result<T, Unwound> {
+    c.fatal(CHAT_SHOW_PLAYER_INFO, &format!("UStr_Sprintf: {fault:?}"));
+    Err(Unwound)
+}
+
+/// `UpdatePlayerQuality(this)` (0x1b3bf0): the six quality icons follow the player list.
+pub fn chat_room_update_player_quality(c: &mut Cpu, this: u64) -> Flow {
+    let lobby = gword(c, GP_LOBBY);
+    let count = call(c, LOBBY_GET_ROOM_USER_COUNT, &[lobby])? as i64;
+    for i in 0..6u32 {
+        // The old body also formatted `"PlayerListItem%02d"` into a private buffer nobody read.
+        let first = rd(c, this, chat::PLAYER_OFFSET);
+        let index = sx((first as u32).wrapping_add(i));
+        let slot = chat::QUALITY + 4 * i;
+        if (index as i64) < count {
+            let lobby = gword(c, GP_LOBBY);
+            let flagged = call(c, LOBBY_IS_USER_FLAGGED, &[lobby, index])?;
+            let icon = rd(c, this, slot);
+            vcall(c, icon, widget::VTABLE, widget::SET_VISIBLE, &[1, icon])?;
+            if flagged != 0 {
+                let icon = rd(c, this, slot);
+                vcall(c, icon, widget::VTABLE, widget::SET_VISIBLE, &[0, icon])?;
+            } else {
+                let lobby = gword(c, GP_LOBBY);
+                let stats = ssx3_game_dirtysock::tagsunk_21::lobby_man_get_room_user_stats_value(
+                    c,
+                    lobby as u32,
+                    index,
+                )?
+                .unwrap_or_default();
+                let screen = rd(c, this, state::SCREEN);
+                call(
+                    c,
+                    CHAT_SET_QUALITY_ICONS,
+                    &[screen, i as u64, sx(stats.rank)],
+                )?;
+            }
+        } else {
+            let icon = rd(c, this, slot);
+            vcall(c, icon, widget::VTABLE, widget::SET_VISIBLE, &[0, icon])?;
+        }
+    }
+    Ok(())
+}
+
+/// `HighlightPlayer(this, slot, on)` (0x1b3d20): move the highlight bar to row `slot`.
+pub fn chat_room_highlight_player(c: &mut Cpu, this: u64, slot: u64, on: u64) -> Flow {
+    if rd(c, this, state::SCREEN) == 0 {
+        return Ok(());
+    }
+    let selected = find_player_row(c, this, slot as i32)?;
+    let lobby = gword(c, GP_LOBBY);
+    let count = call(c, LOBBY_GET_ROOM_USER_COUNT, &[lobby])?;
+    let arrows = rd(c, this, chat::LIST_ARROWS);
+    let offset = rd(c, this, chat::PLAYER_OFFSET);
+    call(c, SCROLL_SET_RANGE, &[arrows, offset, 6, count])?;
+    if selected == 0 && (slot as i64) >= 0 && (slot as i64) < 6 {
+        return Ok(());
+    }
+    for row in 0..6 {
+        let object = find_player_row(c, this, row)?;
+        set_colour(c, object, [1.0, 0.0, 0.0, 0.0])?;
+    }
+    let hash = call(c, STR_HASH, &[STR_HIGHLIGHT_BAR as u64])?;
+    let screen = rd(c, this, state::SCREEN);
+    let bar = call(c, FIND_OBJECT, &[screen, hash])?;
+    if bar == 0 {
+        return Ok(());
+    }
+    if on == 0 {
+        vcall(c, bar, widget::VTABLE, widget::SET_VISIBLE, &[0])?;
+        return Ok(());
+    }
+    let name = format!("whitebar{:02}", slot as i32);
+    let hash = sx(crate::ui_boundaries::str_hash_bytes(name.as_bytes()));
+    let screen = rd(c, this, state::SCREEN);
+    let target = call(c, FIND_OBJECT, &[screen, hash])?;
+    if target == 0 {
+        return Ok(());
+    }
+    let [x, y, z] = ssx3_game_ui::uithing::ui_object_get_world_position_value(c, target as u32);
+    let x = FpuF32(x) + FpuF32::from_f32(2.0);
+    let y = FpuF32(y) + FpuF32::from_f32(3.0);
+    wr(c, bar, 0x44, u64::from(x.0));
+    wr(c, bar, 0x48, u64::from(y.0));
+    wr(c, bar, 0x4c, u64::from(z));
+    vcall(c, bar, widget::VTABLE, widget::SET_VISIBLE, &[1])?;
+    let id = rd(c, selected, widget::ID);
+    call(c, CHAT_SHOW_PLAYER_INFO, &[this, id])?;
+    set_colour(c, selected, [1.0, 1.0, 1.0, 1.0])
+}
+
+/// `RefreshPlayerList(this, reselect)` (0x1b2378): rebuild the six visible player rows.
+pub fn chat_room_refresh_player_list(c: &mut Cpu, this: u64, reselect: u64) -> Flow {
+    if rd(c, this, state::SCREEN) == 0 {
+        return Ok(());
+    }
+    let lobby = gword(c, GP_LOBBY);
+    let count = call(c, LOBBY_GET_ROOM_USER_COUNT, &[lobby])?;
+    call(c, CHAT_HIGHLIGHT_PLAYER, &[this, u64::MAX, 0])?;
+    let hash = call(c, STR_HASH, &[STR_PLAYER_MENU as u64])?;
+    let screen = rd(c, this, state::SCREEN);
+    let menu = call(c, FIND_OBJECT, &[screen, hash])?;
+    if c.lbu(at(menu, 0x96)) != count {
+        call(c, RESET_SCROLL, &[menu, count & 0xff])?;
+    }
+    if (count as i64) < 7 {
+        wr(c, this, chat::PLAYER_OFFSET, 0);
+    }
+    let mut text = c.lw(global(c, GP_EMPTY_TEXT)) as u32;
+    let mut flag = 0u32;
+    for i in (0..=5i32).rev() {
+        let first = rd(c, this, chat::PLAYER_OFFSET);
+        let index = sx((first as u32).wrapping_add(i as u32));
+        let row = find_player_row(c, this, i)?;
+        set_colour(c, row, [1.0, 0.0, 0.0, 0.0])?;
+        if (index as i64) < (count as i64) {
+            // The flag word is one cell of the old frame kept across rows.
+            let name = room_user_name(c, index, &mut flag)?;
+            text = assign_cstr_value(c, text, name)?;
+            if flag != 0 {
+                let lobby = gword(c, GP_LOBBY);
+                let source = call(c, LOBBY_GET_KICK_REASON, &[lobby])?;
+                let units = crate::feasyncfile::net_fe_format_room_name_value(c, source)?;
+                let lobby = gword(c, GP_LOBBY);
+                if call(c, LOBBY_GET_KICK_REASON, &[lobby])? == 0 {
+                    goto_lobby_menu(c, this)?;
+                }
+                let room = rd(c, this, chat::CHAT_WINDOW);
+                crate::ui_runtime_support::ui_text_set_wide_string(c, room, &units)?;
+            }
+        } else {
+            text = assign_cstr_value(c, text, STR_BLANK_NAME as u64)?;
+        }
+        crate::text_support::set_string(c, row, sx(text))?;
+        wr(c, row, widget::ID, index);
+    }
+    // The old frame stored `reselect` as a word: only its low half counts.
+    if reselect as u32 != 0 {
+        call(
+            c,
+            CHAT_SELECT_PLAYER_BY_NAME,
+            &[this, offset_of(this, chat::NAME)],
+        )?;
+    }
+    call(c, CHAT_UPDATE_PLAYER_QUALITY, &[this])?;
+    ssx3_game_bx::bxstring::bx_string_dtor_value(c, text)
+}
+
+/// The game's two ranking formats are `"%s %d%"`: a lone `%` before the terminator. The old
+/// formatter takes the NUL as the conversion character and then reads whatever follows the
+/// format in its stack buffer (zeros in practice: the text ends there); the native engine halts
+/// on a format that ends inside a conversion, so the lone `%` is dropped.
+fn drop_dangling_percent(format: &mut Vec<u8>) {
+    let run = format
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte == b'%')
+        .count();
+    if run % 2 == 1 {
+        format.pop();
+    }
+}
+
+/// One plain stat row of the player card: the localized label and the number formatted into the
+/// row's wide text, or the blank text when `idx` is no player.
+fn player_info_row(
+    c: &mut Cpu,
+    this: u64,
+    row_name: u32,
+    valid: bool,
+    label_key: u32,
+    format_gp: i32,
+    value: u32,
+) -> Flow {
+    let Some(row) = player_info_find(c, this, row_name)? else {
+        return Ok(());
+    };
+    if !valid {
+        return crate::text_support::set_string(c, row, STR_EMPTY as u64);
+    }
+    let label = localized_text(c, label_key)?;
+    let format_ptr = gword(c, format_gp) as u32;
+    let mut format = c_bytes(c, format_ptr);
+    drop_dangling_percent(&mut format);
+    let label_units = (label != 0).then(|| wide_units(c, label as u32));
+    let text = ssx3_game_sys::wprintf::ustr_sprintf_ascii_checked(
+        &format,
+        &[
+            ssx3_game_sys::wprintf::WArg::Wide(label_units.as_deref()),
+            ssx3_game_sys::wprintf::WArg::Int(value),
+        ],
+    )
+    .or_else(|fault| text_fault(c, fault))?;
+    crate::ui_runtime_support::ui_text_set_wide_string(c, row, &text)
+}
+
+fn player_info_find(c: &mut Cpu, this: u64, name: u32) -> Result<Option<u64>, Unwound> {
+    let hash = call(c, STR_HASH, &[name as u64])?;
+    let screen = rd(c, this, state::SCREEN);
+    let row = call(c, FIND_OBJECT, &[screen, hash])?;
+    Ok((row != 0).then_some(row))
+}
+
+/// `ShowPlayerInfo(this, idx)` (0x1b27b0): the player card for lobby player `idx`.
+pub fn chat_room_show_player_info(c: &mut Cpu, this: u64, index: u64) -> Flow {
+    let mut flag = 0u32;
+    let name = room_user_name(c, index, &mut flag)?;
+    let text = ssx3_game_bx::bxstring::bx_string_ctor_cstr_value(c, name)?;
+    call(c, STRCPY, &[offset_of(this, chat::NAME), sx(text)])?;
+    if rd(c, this, state::SCREEN) == 0 {
+        return ssx3_game_bx::bxstring::bx_string_dtor_value(c, text);
+    }
+    let lobby = gword(c, GP_LOBBY);
+    let mut valid = false;
+    if (call(c, LOBBY_GET_ROOM_USER_COUNT, &[lobby])? as i64) > 0 {
+        let lobby = gword(c, GP_LOBBY);
+        valid = (index as i64) < (call(c, LOBBY_GET_ROOM_USER_COUNT, &[lobby])? as i64);
+    }
+    if let Some(title) = player_info_find(c, this, STR_TEXT_PLAYER_NAME_ROW)? {
+        let select = player_info_find(c, this, STR_TEXT_SELECT_ROW)?;
+        let icon = player_info_find(c, this, STR_PS2X_ROW)?;
+        if let (Some(select), Some(icon)) = (select, icon) {
+            let shown = (flag == 0) as u64;
+            vcall(c, icon, widget::VTABLE, widget::SET_VISIBLE, &[shown])?;
+            vcall(c, select, widget::VTABLE, widget::SET_VISIBLE, &[shown])?;
+        }
+        let length = c.lw((text).wrapping_sub(8)) as i64;
+        if valid && length > 0 {
+            crate::text_support::set_string(c, title, sx(text))?;
+        } else {
+            crate::text_support::set_string(c, title, STR_BLANK_NAME as u64)?;
+        }
+    }
+    let lobby = gword(c, GP_LOBBY);
+    let stats = ssx3_game_dirtysock::tagsunk_21::lobby_man_get_room_user_stats_value(
+        c,
+        lobby as u32,
+        index,
+    )?
+    .unwrap_or_default();
+    let base = 0x0046_0000u32;
+    player_info_row(
+        c,
+        this,
+        base + 0x3ae8,
+        valid,
+        base + 0x3af8,
+        -0x15c0,
+        stats.word,
+    )?;
+    player_info_row(
+        c,
+        this,
+        base + 0x3b10,
+        valid,
+        base + 0x3568,
+        -0x15bc,
+        stats.games,
+    )?;
+    // Win ratio: wins / games * 100 (100 when the wins reach the games), as a double.
+    if let Some(row) = player_info_find(c, this, base + 0x3b20)? {
+        if !valid {
+            crate::text_support::set_string(c, row, STR_EMPTY as u64)?;
+        } else {
+            let (wins, games) = (stats.wins as i32, stats.games as i32);
+            let percent = if wins < games {
+                FpuF32::from_i32(wins).div(FpuF32::from_i32(games)) * FpuF32::from_f32(100.0)
+            } else if wins != 0 {
+                FpuF32::from_f32(100.0)
+            } else {
+                FpuF32(0)
+            };
+            let label = localized_text(c, base + 0x3580)?;
+            let format_ptr = gword(c, -0x15b8) as u32;
+            let format = c_bytes(c, format_ptr);
+            let label_units = (label != 0).then(|| wide_units(c, label as u32));
+            let text = ssx3_game_sys::wprintf::ustr_sprintf_ascii_checked(
+                &format,
+                &[
+                    ssx3_game_sys::wprintf::WArg::Wide(label_units.as_deref()),
+                    ssx3_game_sys::wprintf::WArg::Int(stats.wins),
+                    ssx3_game_sys::wprintf::WArg::Int(stats.games),
+                    ssx3_game_sys::wprintf::WArg::Double(f64::from(f32::from_bits(percent.0))),
+                ],
+            )
+            .or_else(|fault| text_fault(c, fault))?;
+            crate::ui_runtime_support::ui_text_set_wide_string(c, row, &text)?;
+        }
+    }
+    player_info_row(
+        c,
+        this,
+        base + 0x3b30,
+        valid,
+        base + 0x35a8,
+        -0x15b4,
+        stats.disconnects,
+    )?;
+    player_info_row(
+        c,
+        this,
+        base + 0x3b40,
+        valid,
+        base + 0x3b58,
+        -0x15b0,
+        stats.word,
+    )?;
+    ssx3_game_bx::bxstring::bx_string_dtor_value(c, text)
+}
+
+/// `AddChatLine(this, info)` (0x1b2cd0): append `"<info.name><separator><info.text>"` to the
+/// chat scroll and trim it.
+pub fn chat_room_add_chat_line(c: &mut Cpu, this: u64, info: u64) -> Flow {
+    if rd(c, this, state::SCREEN) == 0 {
+        return Ok(());
+    }
+    let list = rd(c, this, chat::SCROLL);
+    if list == 0 {
+        return Ok(());
+    }
+    let s0 = c.lhu(at(list, 0xc8));
+    let s3 = c.lhu(at(list, 0xc6));
+    let s1 = c.lhu(at(list, 0xc4));
+    let first = (s0 < 1) as u64;
+    let source = c.lw(at(info, 8)) as u32;
+    let mut text = ssx3_game_bx::bxstring::bx_string_ctor_copy_value(c, source)?;
+    text = ssx3_game_bx::bxstring::bx_string_append_cstr_value(c, text, STR_LINE_SEPARATOR as u64)?;
+    let tail = c.lw(at(info, 0xc)) as u32;
+    text = ssx3_game_bx::bxstring::bx_string_append_str_value(c, text, tail)?;
+    let scroll = rd(c, this, chat::SCROLL);
+    call(c, TEXT_SCROLL_SET_STRING, &[scroll, sx(text)])?;
+    let scroll = rd(c, this, chat::SCROLL);
+    call(
+        c,
+        SCROLL_TRIM_AND_SCROLL,
+        &[scroll, 0x40, 6, s0, s1, s3, first, 1],
+    )?;
+    ssx3_game_bx::bxstring::bx_string_dtor_value(c, text)
+}
+
+/// `OnBuddyActionEvent(this, a1, kind)` (0x1b35b0): the buddy popup's choices (kinds 15..19).
+pub fn chat_room_on_buddy_action_event(c: &mut Cpu, this: u64, a1: u64, kind: u64) -> Flow {
+    let case = (kind as u32).wrapping_sub(0xf);
+    match case {
+        0 => {
+            let user = call(c, NETFE_GET_SELECTED_USER, &[this])?;
+            call(c, NETFE_OPEN_CHALLENGE_POPUP, &[this, user, a1, kind, 0])?;
+        }
+        1 => {
+            call(c, NETFE_ON_CHILD_EVENT, &[this, a1, kind])?;
+            let user = call(c, NETFE_GET_SELECTED_USER, &[this])?;
+            call(c, NETFE_READ_OR_SEND_MESSAGE, &[this, user, a1, kind])?;
+        }
+        2 | 3 => {
+            let user = call(c, NETFE_GET_SELECTED_USER, &[this])?;
+            let (_, flag) = if case == 2 {
+                crate::feasyncfile_2::toggle_messenger_buddy_value(c, this, user)?
+            } else {
+                crate::feasyncfile_2::toggle_block_user_value(c, this, user)?
+            };
+            if flag == 1 {
+                call(c, NETFE_SHOW_MAX_BUDDIES, &[this])?;
+            } else {
+                call(c, NETFE_ON_CHILD_EVENT, &[this, a1, kind])?;
+            }
+        }
+        4 => {
+            wr(c, this, 0x6c4, 0);
+            let lobby = gword(c, GP_LOBBY);
+            let user = call(c, NETFE_GET_SELECTED_USER, &[this])?;
+            call(c, LOBBY_CLEAR_USER_ACTION, &[lobby, user])?;
+            let popup = call(c, NETFE_GET_POPUP, &[this])?;
+            wr(c, popup, 0xbc, 0);
+            let hash = call(c, STR_HASH, &[STR_BUDDY_ACTION_POPUP as u64])?;
+            wr(c, popup, 0x164, 0);
+            wr(c, popup, 0xc4, hash);
+            wr(c, popup, 0xc0, 3);
+            wr(c, popup, 0x150, 0x805);
+            call(c, NETFE_SHOW_POPUP, &[this, popup])?;
+            // Kind 19 has no `break` in the old body: it falls through to the default arm.
+            call(c, NETFE_ON_CHILD_EVENT, &[this, a1, kind])?;
+        }
+        _ => {
+            call(c, NETFE_ON_CHILD_EVENT, &[this, a1, kind])?;
+        }
+    }
+    Ok(())
+}
+
+/// `cFEStateChatRoom_v31(this, event, param)` (0x1b3a30): the lobby events of the chat room.
+pub fn chat_room_v31(c: &mut Cpu, this: u64, event: u64, param: u64) -> Result<u64, Unwound> {
+    let code = event as u32;
+    if code.wrapping_sub(0xdc) < 0x30 {
+        match code {
+            0xe0 => {
+                let mut name = c_bytes(c, at(this, chat::NAME));
+                name.truncate(0x1f);
+                call(c, CHAT_REFRESH_PLAYER_LIST, &[this, 1])?;
+                with_stack(c, 0x30, |c, buffer| {
+                    for (i, byte) in name.iter().enumerate() {
+                        c.sb(buffer + i as u32, u64::from(*byte));
+                    }
+                    c.sb(buffer + name.len() as u32, 0);
+                    call(c, CHAT_SELECT_PLAYER_BY_NAME, &[this, sx(buffer)])?;
+                    Ok(())
+                })?;
+                return Ok(0);
+            }
+            0xdc => {
+                let lobby = gword(c, GP_LOBBY);
+                if call(c, LOBBY_GET_KICK_REASON, &[lobby])? == 0 {
+                    goto_lobby_menu(c, this)?;
+                } else {
+                    call(c, CHAT_REFRESH_PLAYER_LIST, &[this, 1])?;
+                }
+                return Ok(0);
+            }
+            0xe8 => {
+                let popup = call(c, NETFE_GET_POPUP, &[this])?;
+                wr(c, popup, 0xbc, 1);
+                let hash = call(c, STR_HASH, &[STR_FRIEND_POPUP as u64])?;
+                wr(c, popup, 0xc0, 3);
+                wr(c, popup, 0xc4, hash);
+                let ok = call(c, STR_HASH, &[STR_BUTTON_OK as u64])?;
+                call(
+                    c,
+                    POPUP_SET_OPTION_TEXT_ID,
+                    &[offset_of(popup, 0xbc), 0, ok],
+                )?;
+                wr(c, popup, 0x150, 0x804);
+                call(c, NETFE_SHOW_POPUP, &[this, popup])?;
+                return Ok(0);
+            }
+            0xde => {
+                if rd(c, this, chat::FIELD_6F8) == 0 {
+                    call(c, CHAT_ADD_CHAT_LINE, &[this, param])?;
+                }
+                return Ok(0);
+            }
+            0xe1 => {
+                call(c, CHAT_REFRESH_PLAYER_LIST, &[this, 1])?;
+                return Ok(0);
+            }
+            0xea..=0xf0 | 0x106 | 0x10a | 0x10b => {
+                let user = call(c, NETFE_GET_SELECTED_USER, &[this])?;
+                call(c, NETFE_SELECTED_ACTION, &[this, user, 1])?;
+                return Ok(0);
+            }
+            _ => {}
+        }
+    }
+    let user = call(c, NETFE_GET_SELECTED_USER, &[this])?;
+    call(c, NETFE_SELECTED_ACTION, &[this, user, 1])?;
+    call(c, NETFE_HANDLE_NET_EVENT, &[this, event, param])
+}
+
+flow_adapter!(
+    chat_room_update_player_quality_a,
+    chat_room_update_player_quality,
+    this = 0
+);
+flow_adapter!(
+    chat_room_highlight_player_a,
+    chat_room_highlight_player,
+    this = 0,
+    slot = 1,
+    on = 2
+);
+flow_adapter!(
+    chat_room_refresh_player_list_a,
+    chat_room_refresh_player_list,
+    this = 0,
+    reselect = 1
+);
+flow_adapter!(
+    chat_room_show_player_info_a,
+    chat_room_show_player_info,
+    this = 0,
+    index = 1
+);
+flow_adapter!(
+    chat_room_add_chat_line_a,
+    chat_room_add_chat_line,
+    this = 0,
+    info = 1
+);
+flow_adapter!(
+    chat_room_on_buddy_action_event_a,
+    chat_room_on_buddy_action_event,
+    this = 0,
+    a1 = 1,
+    kind = 2
+);
+value_adapter!(
+    chat_room_v31_a,
+    chat_room_v31,
+    this = 0,
+    event = 1,
+    param = 2
+);
+
+// ---------------------------------------------------------------------------------------------
 // cFEStateOnlineMainMenu.
 
 const ONLINE_MENU_SCREEN: u32 = 0x0046_53f0;
@@ -2355,8 +2989,8 @@ value_adapter!(
     height = 2
 );
 
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
+/// The adapters with a passing boundary test; the orchestrator registers further entries of
+/// `CANDIDATES` after qualification.
 pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (
         0x001a_fe08,
@@ -2429,6 +3063,37 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
     (0x001b_22a0, chat_room_v32_a, "cFEStateChatRoom_v32"),
     (0x001b_2320, chat_room_update_a, "cFEStateChatRoom_Update"),
     (0x001b_2da0, chat_room_v25_a, "cFEStateChatRoom_v25"),
+    (
+        0x001b_2378,
+        chat_room_refresh_player_list_a,
+        "cFEStateChatRoom_RefreshPlayerList",
+    ),
+    (
+        0x001b_27b0,
+        chat_room_show_player_info_a,
+        "cFEStateChatRoom_ShowPlayerInfo",
+    ),
+    (
+        0x001b_2cd0,
+        chat_room_add_chat_line_a,
+        "cFEStateChatRoom_AddChatLine",
+    ),
+    (
+        0x001b_35b0,
+        chat_room_on_buddy_action_event_a,
+        "cFEStateChatRoom_OnBuddyActionEvent",
+    ),
+    (0x001b_3a30, chat_room_v31_a, "cFEStateChatRoom_v31"),
+    (
+        0x001b_3bf0,
+        chat_room_update_player_quality_a,
+        "cFEStateChatRoom_UpdatePlayerQuality",
+    ),
+    (
+        0x001b_3d20,
+        chat_room_highlight_player_a,
+        "cFEStateChatRoom_HighlightPlayer",
+    ),
     (
         0x001b_2eb8,
         chat_room_on_widget_created_a,
@@ -4783,5 +5448,1061 @@ mod tests {
         sony_codec_init_frame_a,
         48,
         result
+    );
+}
+
+/// The seven `cFEStateChatRoom` functions of n47 (`RefreshPlayerList`, `ShowPlayerInfo`,
+/// `AddChatLine`, `OnBuddyActionEvent`, `v31`, `UpdatePlayerQuality`, `HighlightPlayer`) against
+/// their generated bodies.
+///
+/// The fixture (range `0x011d0000..0x011e0000`) is a chat room whose widgets are zeroed text
+/// objects with a vtable of fake slots, a lobby manager with a real `LobbyList` of eight users
+/// (so the real `GetRoomUserName`/`GetRoomUserStats` bodies of the old side and the owned cores
+/// of the typed side read the same RAM), the application's locale table and a buddy manager.
+/// `UIScreen_FindObject` answers from a name-hash table (rows `PlayerListItem00..05`, the
+/// player menu, the highlight bar, `whitebar00..05` and the card rows, some of them absent by
+/// seed); the other callees answer from a per-seed table by call index. Real: `strlen`,
+/// `memcpy`, `strcpy`, `atoi`, the text chain, `GetAt`, the old `cBXString` bodies, the old
+/// `GetRoomUserName`/`GetRoomUserStats`/`NetFE_FormatRoomName`/`ToggleBlockUser`/
+/// `ToggleMessengerBuddy`/`ChangeRosterEntry` bodies (their entries are dropped: the typed side
+/// calls the owned cores). Folded (the typed side computes them natively): `vsprintf` (0x2c27c0),
+/// the float to double helper (0x413af8), `UIObject_GetWorldPosition` and the tag decoder
+/// (0x3ed678). Dropped: the old private `sprintf`/`StrHash` pairs on the old frame, the
+/// `cBXString` internals, the text chain's private helpers, `strlen` and `strcmp`.
+///
+/// Not reproduced: reads of undefined stack. The old `ShowPlayerInfo`/`UpdatePlayerQuality` read
+/// their private stats record even when the lobby is down (the typed side reads zeros), so those
+/// two keep the lobby up; `v31` case `0xe0` copies the name into a 32-byte buffer (a name of 32
+/// characters or more overflows the old frame), so the name there stays short; the old
+/// `OnBuddyActionEvent` flag is only read on paths where the roster callees stored it.
+#[cfg(test)]
+#[cfg(feature = "ee-reference")]
+mod chat_tests {
+    use super::*;
+    use crate::difftest::{self, fakes};
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
+    use std::ptr::addr_of_mut;
+
+    const BASE: u32 = 0x011d_0000;
+    const GATE: u32 = BASE + 0xf000;
+    const MAGIC: u32 = 0x4e47_0001;
+    const BUMP: u32 = GATE + 4;
+    const COUNT: u32 = GATE + 8;
+    const SEED: u32 = GATE + 0xc;
+    const UNWIND_AT: u32 = GATE + 0x10;
+    const RESULT: u32 = GATE + 0x18;
+
+    const THIS: u32 = BASE;
+    const SCREEN: u32 = BASE + 0x0800;
+    const WVT: u32 = BASE + 0x0900;
+    const LOBBY: u32 = BASE + 0x0a00;
+    const LIST: u32 = BASE + 0x0b00;
+    const ARRAY: u32 = BASE + 0x0b80;
+    const NODES: u32 = BASE + 0x0c00;
+    const APP: u32 = BASE + 0x0c80;
+    const STRINGS: u32 = BASE + 0x0d80;
+    const TABLE: u32 = BASE + 0x0da0;
+    const BUDDY: u32 = BASE + 0x0e00;
+    const POPUP: u32 = BASE + 0x0f00;
+    const INFO: u32 = BASE + 0x1100;
+    const USERS: u32 = BASE + 0x1200;
+    const ROSTER: u32 = BASE + 0x1a00;
+    const SRCS: u32 = BASE + 0x1b00;
+    const STRS: u32 = BASE + 0x1d00;
+    const LABELS: u32 = BASE + 0x1f00;
+    const WIDGETS: u32 = BASE + 0x2100;
+    const WIDGET_COUNT: u32 = 32;
+    const HASHTAB: u32 = BASE + 0x4100;
+    const ANSWERS: u32 = BASE + 0x4400;
+    const SEEN_NAME: u32 = BASE + 0x4a00;
+    const COLOURS: u32 = BASE + 0x4b00;
+    const HEAP: u32 = BASE + 0x6000;
+    const SPRINTF: u32 = 0x0041_7828;
+    const BUDDY_API_FIND: u32 = 0x003f_14d8;
+    const BUDDY_API_DEL: u32 = 0x003f_11f8;
+    const BUDDY_ADD_ROSTER_ENTRY: u32 = 0x0026_20d8;
+    const BUDDY_HAS_CHALLENGER: u32 = 0x0026_3128;
+    /// The application locale's lookup method: answers a wide label.
+    const LOCALE_FN: u32 = fakes::FAKE + 0x900;
+    /// The widgets: the six rows, the player menu, the highlight bar, the six white bars, the
+    /// card rows, the quality icons, the chat window, the list arrows and the chat scroll.
+    const W_MENU: u32 = 6;
+    const W_BAR: u32 = 7;
+    const W_WHITE: u32 = 8;
+    const W_CARD: u32 = 14;
+    const W_ICON: u32 = 22;
+    const W_WINDOW: u32 = 28;
+    const W_ARROWS: u32 = 29;
+    const W_SCROLL: u32 = 30;
+
+    const COUNTS: [u64; 10] = [0, 1, 3, 6, 7, 8, 9, u64::MAX, 0x1_0000_0004, 2];
+    const STATS: [&str; 8] = [
+        "0,0,5,3,1,0,2",
+        "0,0,0,0,0,0,0",
+        "",
+        "0,0,9,0,0,0,0",
+        "0,0,3,5,2,0,1",
+        "0,0,ffffffff,1,0,0,4",
+        "0,0,a,0,0,0,0",
+        "0,0,0,7,0,0,0",
+    ];
+    const SRC_NAMES: [&str; 4] = ["tour.abc", "free.x", "race.hello", "chat."];
+
+    fn widget(k: u32) -> u32 {
+        WIDGETS + 0x100 * (k % WIDGET_COUNT)
+    }
+
+    fn wide(pointer: u32, seed: u32) -> u64 {
+        match seed % 3 {
+            0 => pointer as u64,
+            1 => 0x1234_5678_0000_0000 | pointer as u64,
+            _ => 0xffff_ffff_0000_0000 | pointer as u64,
+        }
+    }
+
+    fn private_stack(pointer: u64) -> bool {
+        (difftest::SP - 0x1000..difftest::SP).contains(&(pointer as u32))
+    }
+
+    fn put(c: &mut Cpu, address: u32, value: u32) {
+        c.bus.write32(address, value);
+    }
+
+    fn put_ascii(c: &mut Cpu, at: u32, text: &str) {
+        for (i, byte) in text.bytes().chain([0]).enumerate() {
+            c.bus.write8(at + i as u32, byte);
+        }
+    }
+
+    fn put_wide(c: &mut Cpu, at: u32, text: &str) {
+        for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
+            c.bus.write16(at + 2 * i as u32, unit);
+        }
+    }
+
+    fn c_string(c: &mut Cpu, at: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while bytes.len() < 0x80 && c.bus.read8(at + bytes.len() as u32) != 0 {
+            bytes.push(c.bus.read8(at + bytes.len() as u32));
+        }
+        bytes
+    }
+
+    fn hash_of(c: &mut Cpu, string: u32) -> u32 {
+        crate::ui_boundaries::str_hash(c, string)
+    }
+
+    /// The old body's private `sprintf`/`StrHash`/`strcpy`/`strcmp`, the replaced twins, the
+    /// `cBXString` internals and the text chain are not compared (see the module comment).
+    fn map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        let target = call[0] as u32;
+        match target {
+            SPRINTF | STRLEN | STRCMP => fakes::Map::Drop(0),
+            // The text flag setters (widget vtable slots 0x28 and 0xc0, only the text chain calls
+            // them here): two-argument virtuals, so the old chain's leftovers in a2/a3/f12 are
+            // not part of the call.
+            0x0000_4028 | 0x0000_40c0 => fakes::Map::As([call[0], call[1], call[2], 0, 0, 0, 0]),
+            // The wide-string helpers inside the old `NetFE_FormatRoomName` (the typed side
+            // converts the known room names natively).
+            0x002c_2540 | 0x002c_2688 | 0x002c_2508 => fakes::Map::Drop(0),
+            STR_HASH | STRCPY if private_stack(call[1]) => fakes::Map::Drop(0),
+            0x0031_7fe8..=0x0031_90ff => fakes::Map::Drop(0),
+            0x0025_f1e0 | 0x0025_f288 | 0x001a_be58 | 0x001a_bc50 | 0x0026_1ef8 | 0x001b_25e0 => {
+                fakes::Map::Drop(0)
+            }
+            SET_STRING | 0x003a_0c70 | 0x0039_7ad8 | 0x003a_0e90 | 0x003a_0eb0 | 0x003d_bca0
+            | 0x003d_be20 | 0x003d_be40 => fakes::Map::Drop(0),
+            // Every kept callee of the chat-room bodies is integer-only: their float lanes are
+            // whatever the old body's formatter or the last fake left.
+            _ => match fakes::kernel_map(c, call) {
+                fakes::Map::Keep => {
+                    fakes::Map::As([call[0], call[1], call[2], call[3], call[4], 0, 0])
+                }
+                other => other,
+            },
+        }
+    }
+
+    macro_rules! chat_slots {
+        ($(($name:ident, $m:ident, $slot:ident, $old:ident, $target:expr)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$m::$old);
+                    }
+                    fake(c, $target);
+                }
+            )*
+
+            fn install_fakes() {
+                $(fakes::hook(addr_of_mut!(ee::$m::$slot), $name, fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    macro_rules! chat_folds {
+        ($(($name:ident, $m:ident, $slot:ident, $old:ident)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$m::$old);
+                    }
+                    fakes::fold(c, ee::$m::$old);
+                }
+            )*
+
+            fn install_folds() {
+                $(fakes::hook(addr_of_mut!(ee::$m::$slot), $name, fakes::prev_cell($name));)*
+            }
+        };
+    }
+
+    chat_slots!(
+        (
+            fake_25f1b0,
+            s06,
+            OVERRIDE_0025F1B0,
+            f_0025f1b0__generated,
+            LOBBY_GET_ROOM_USER_COUNT
+        ),
+        (
+            fake_25f248,
+            s06,
+            OVERRIDE_0025F248,
+            f_0025f248__generated,
+            LOBBY_IS_USER_FLAGGED
+        ),
+        (
+            fake_25da90,
+            s06,
+            OVERRIDE_0025DA90,
+            f_0025da90__generated,
+            LOBBY_GET_KICK_REASON
+        ),
+        (
+            fake_25df00,
+            s06,
+            OVERRIDE_0025DF00,
+            f_0025df00__generated,
+            LOBBY_CLEAR_USER_ACTION
+        ),
+        (
+            fake_260f80,
+            s06,
+            OVERRIDE_00260F80,
+            f_00260f80__generated,
+            BUDDY_CREATE
+        ),
+        (
+            fake_2613c8,
+            s06,
+            OVERRIDE_002613C8,
+            f_002613c8__generated,
+            BUDDY_RECONNECT
+        ),
+        (
+            fake_261460,
+            s06,
+            OVERRIDE_00261460,
+            f_00261460__generated,
+            BUDDY_IS_CONNECTED
+        ),
+        (
+            fake_25b800,
+            s06,
+            OVERRIDE_0025B800,
+            f_0025b800__generated,
+            LOBBY_DISCONNECT
+        ),
+        (
+            fake_2620d8,
+            s07,
+            OVERRIDE_002620D8,
+            f_002620d8__generated,
+            BUDDY_ADD_ROSTER_ENTRY
+        ),
+        (
+            fake_263128,
+            s07,
+            OVERRIDE_00263128,
+            f_00263128__generated,
+            BUDDY_HAS_CHALLENGER
+        ),
+        (
+            fake_263018,
+            s07,
+            OVERRIDE_00263018,
+            f_00263018__generated,
+            BUDDY_REMOVE_CHALLENGER
+        ),
+        (
+            fake_39b760,
+            s13,
+            OVERRIDE_0039B760,
+            f_0039b760__generated,
+            RESET_SCROLL
+        ),
+        (
+            fake_39da20,
+            s13,
+            OVERRIDE_0039DA20,
+            f_0039da20__generated,
+            SCROLL_SET_RANGE
+        ),
+        (
+            fake_3a19f8,
+            s13,
+            OVERRIDE_003A19F8,
+            f_003a19f8__generated,
+            TEXT_SCROLL_SET_STRING
+        ),
+        (
+            fake_39d860,
+            s13,
+            OVERRIDE_0039D860,
+            f_0039d860__generated,
+            FIND_OBJECT
+        ),
+        (
+            fake_1a83d8,
+            s03,
+            OVERRIDE_001A83D8,
+            f_001a83d8__generated,
+            SCROLL_TRIM_AND_SCROLL
+        ),
+        (
+            fake_1aad50,
+            s03,
+            OVERRIDE_001AAD50,
+            f_001aad50__generated,
+            CHAT_SET_QUALITY_ICONS
+        ),
+        (
+            fake_1ab3d0,
+            s03,
+            OVERRIDE_001AB3D0,
+            f_001ab3d0__generated,
+            NETFE_SELECTED_ACTION
+        ),
+        (
+            fake_1abcd0,
+            s03,
+            OVERRIDE_001ABCD0,
+            f_001abcd0__generated,
+            NETFE_OPEN_CHALLENGE_POPUP
+        ),
+        (
+            fake_1abb30,
+            s03,
+            OVERRIDE_001ABB30,
+            f_001abb30__generated,
+            NETFE_READ_OR_SEND_MESSAGE
+        ),
+        (
+            fake_1abed8,
+            s03,
+            OVERRIDE_001ABED8,
+            f_001abed8__generated,
+            NETFE_SHOW_MAX_BUDDIES
+        ),
+        (
+            fake_1a98b0,
+            s03,
+            OVERRIDE_001A98B0,
+            f_001a98b0__generated,
+            NETFE_GET_SELECTED_USER
+        ),
+        (
+            fake_1a97b8,
+            s03,
+            OVERRIDE_001A97B8,
+            f_001a97b8__generated,
+            NETFE_ON_CHILD_EVENT
+        ),
+        (
+            fake_1a9c50,
+            s03,
+            OVERRIDE_001A9C50,
+            f_001a9c50__generated,
+            NETFE_GET_POPUP
+        ),
+        (
+            fake_1a9bc0,
+            s03,
+            OVERRIDE_001A9BC0,
+            f_001a9bc0__generated,
+            NETFE_SHOW_POPUP
+        ),
+        (
+            fake_1c57c0,
+            s03,
+            OVERRIDE_001C57C0,
+            f_001c57c0__generated,
+            POPUP_SET_OPTION_TEXT_ID
+        ),
+        (
+            fake_1a8e40,
+            s03,
+            OVERRIDE_001A8E40,
+            f_001a8e40__generated,
+            NETFE_HANDLE_NET_EVENT
+        ),
+        (
+            fake_1a8a40,
+            s03,
+            OVERRIDE_001A8A40,
+            f_001a8a40__generated,
+            NETFE_GOTO_NEXT_STATE
+        ),
+        (
+            fake_1bcb58,
+            s03,
+            OVERRIDE_001BCB58,
+            f_001bcb58__generated,
+            LOBBY_MENU_CTOR
+        ),
+        (
+            fake_1b2378,
+            s03,
+            OVERRIDE_001B2378,
+            f_001b2378__generated,
+            CHAT_REFRESH_PLAYER_LIST
+        ),
+        (
+            fake_1b3978,
+            s03,
+            OVERRIDE_001B3978,
+            f_001b3978__generated,
+            CHAT_SELECT_PLAYER_BY_NAME
+        ),
+        (
+            fake_1b3bf0,
+            s03,
+            OVERRIDE_001B3BF0,
+            f_001b3bf0__generated,
+            CHAT_UPDATE_PLAYER_QUALITY
+        ),
+        (
+            fake_1b27b0,
+            s03,
+            OVERRIDE_001B27B0,
+            f_001b27b0__generated,
+            CHAT_SHOW_PLAYER_INFO
+        ),
+        (
+            fake_1b3d20,
+            s03,
+            OVERRIDE_001B3D20,
+            f_001b3d20__generated,
+            CHAT_HIGHLIGHT_PLAYER
+        ),
+        (
+            fake_1b2cd0,
+            s03,
+            OVERRIDE_001B2CD0,
+            f_001b2cd0__generated,
+            CHAT_ADD_CHAT_LINE
+        ),
+        (
+            fake_317d70,
+            s10,
+            OVERRIDE_00317D70,
+            f_00317d70__generated,
+            MEM_ALLOC_NAMED
+        ),
+        (
+            fake_317670,
+            s10,
+            OVERRIDE_00317670,
+            f_00317670__generated,
+            STR_HASH
+        ),
+        (
+            fake_3f14d8,
+            s14,
+            OVERRIDE_003F14D8,
+            f_003f14d8__generated,
+            BUDDY_API_FIND
+        ),
+        (
+            fake_3f11f8,
+            s14,
+            OVERRIDE_003F11F8,
+            f_003f11f8__generated,
+            BUDDY_API_DEL
+        ),
+        (
+            fake_417828,
+            s15,
+            OVERRIDE_00417828,
+            f_00417828__generated,
+            SPRINTF
+        ),
+    );
+
+    chat_folds!(
+        (fold_2c27c0, s08, OVERRIDE_002C27C0, f_002c27c0__generated),
+        (fold_413af8, s15, OVERRIDE_00413AF8, f_00413af8__generated),
+        (fold_3a0290, s13, OVERRIDE_003A0290, f_003a0290__generated),
+        (fold_3ed678, s14, OVERRIDE_003ED678, f_003ed678__generated),
+    );
+
+    /// The heap both sides advance alike: a bump allocator (`operator new` named) and a free
+    /// that does nothing.
+    fn hook_new(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(hook_new),
+                ee::s10::f_00317e30__generated,
+            );
+        }
+        let size = c.g[A0][0] as u32;
+        assert!(size < 0x1000, "allocation of {size:#x}");
+        let at = c.bus.read32(BUMP);
+        c.bus.write32(BUMP, at + ((size + 0xf) & !0xf));
+        c.g[V0][0] = at as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn hook_free(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fakes::fall_back(
+                c,
+                fakes::prev_cell(hook_free),
+                ee::s10::f_00317e98__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn install() {
+        install_fakes();
+        install_folds();
+        fakes::hook(
+            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
+            hook_new,
+            fakes::prev_cell(hook_new),
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s10::OVERRIDE_00317E98),
+            hook_free,
+            fakes::prev_cell(hook_free),
+        );
+    }
+
+    fn miss(c: &mut Cpu, target: u32) {
+        fake(c, target);
+    }
+
+    /// The thread and semaphore stubs the real formatter reaches inside the folds (its reentrancy
+    /// lock) answer without a fake: a single thread, semaphores that never block.
+    fn syscall(c: &mut Cpu, at: u32) {
+        // newlib `sbrk` (the real formatter's float path mallocs) asks for the heap end; the
+        // stub (0x423d80, syscall 0x3e) is not in the shared stub table, so match its address.
+        if at == 0x0042_3d84 {
+            c.g[V0][0] = 0x01e0_0000;
+            return;
+        }
+        match fakes::stub_name(at) {
+            Some("GetThreadId") => c.g[V0][0] = 1,
+            Some("CreateSema") => c.g[V0][0] = 0x40,
+            Some("DeleteSema" | "SignalSema" | "iSignalSema" | "WaitSema" | "PollSema") => {
+                c.g[V0][0] = c.g[A0][0] as u32 as u64
+            }
+            _ => fakes::fake_syscall(c, at),
+        }
+    }
+
+    /// The widget `hash` names (0 when the screen has none): the fixture's table.
+    fn lookup(c: &mut Cpu, hash: u32) -> u64 {
+        for i in 0..48 {
+            let entry = HASHTAB + 8 * i;
+            if c.bus.read32(entry + 4) != 0 && c.bus.read32(entry) == hash {
+                return c.bus.read32(entry + 4) as u64;
+            }
+        }
+        0
+    }
+
+    /// Log the call and answer: names from the hash table, the room count from the seed, the
+    /// kick source and the other callees from the answer table by call index. The old frame's
+    /// private `sprintf` and `StrHash` (on its stack buffer) take no call index and answer for
+    /// real, so both sides see the same indices.
+    fn fake(c: &mut Cpu, target: u32) {
+        let (a0, a1, a3) = (c.g[A0][0], c.g[A1][0], c.g[A3][0]);
+        let internal = target == SPRINTF || (target == STR_HASH && private_stack(a0));
+        let n = c.bus.read32(COUNT);
+        if !internal {
+            assert!(n < 160, "unbounded fixture");
+            c.bus.write32(COUNT, n + 1);
+        }
+        let seed = c.bus.read32(SEED);
+        let hash = if target == STR_HASH {
+            sx(hash_of(c, a0 as u32))
+        } else {
+            0
+        };
+        let mut formatted = 0;
+        if target == SPRINTF {
+            let format = c_string(c, a1 as u32);
+            let number = c.g[A2][0] as u32 as i32;
+            let text = if format == b"PlayerListItem%02d" {
+                format!("PlayerListItem{number:02}")
+            } else if format == b"whitebar%02d" {
+                format!("whitebar{number:02}")
+            } else {
+                panic!("unexpected format {format:?}")
+            };
+            put_ascii(c, a0 as u32, &text);
+            formatted = text.len() as u64;
+        }
+        // What the callees receive through pointers is part of the comparison: the name the
+        // chat room selects and the colours its virtual `setColour` is lent.
+        if target == CHAT_SELECT_PLAYER_BY_NAME && private_stack(a1) {
+            let name = c_string(c, a1 as u32);
+            for (i, byte) in name.iter().chain(&[0]).enumerate() {
+                c.bus.write8(SEEN_NAME + i as u32, *byte);
+            }
+        }
+        if target == fakes::FAKE + 0x58 && private_stack(a1) {
+            for i in 0..4 {
+                let value = c.bus.read32(a1 as u32 + 4 * i);
+                put(c, COLOURS + 0x10 * n + 4 * i, value);
+            }
+        }
+        let answer = c.bus.read64(ANSWERS + 8 * n);
+        if target == BUDDY_ADD_ROSTER_ENTRY && private_stack(a3) {
+            c.bus.write32(a3 as u32, answer as u32 & 3);
+        }
+        fakes::fake_call(c, target);
+        if internal {
+            c.g[V0][0] = if target == STR_HASH { hash } else { formatted };
+            return;
+        }
+        let answer = match target {
+            STR_HASH => hash,
+            FIND_OBJECT => lookup(c, a1 as u32),
+            LOBBY_GET_ROOM_USER_COUNT => COUNTS[seed as usize % COUNTS.len()],
+            // Null for a quarter of the seeds, always: the old body formats into a stack buffer
+            // that keeps its last text when the source is null (an undefined read for a null
+            // source after a non-null one).
+            LOBBY_GET_KICK_REASON => {
+                if seed % 4 == 0 {
+                    0
+                } else {
+                    (SRCS + 0x40 * ((answer >> 1) as u32 % 8)) as u64
+                }
+            }
+            LOCALE_FN => (LABELS + 0x40 * (n % 6)) as u64,
+            NETFE_GET_POPUP => POPUP as u64,
+            BUDDY_API_FIND => {
+                if answer & 1 == 0 {
+                    0
+                } else {
+                    ROSTER as u64
+                }
+            }
+            BUDDY_CREATE => {
+                if seed & 2 == 0 {
+                    let buddy = global(c, GP_BUDDY);
+                    put(c, buddy, BUDDY);
+                }
+                answer
+            }
+            _ => answer,
+        };
+        c.g[V0][0] = answer;
+        if n == c.bus.read32(UNWIND_AT) {
+            c.pc = 0xdead_0000 | n << 4;
+        }
+    }
+
+    fn name_for(k: u32) -> String {
+        match k % 8 {
+            0 => "Player1".to_string(),
+            1 => "OtherName".to_string(),
+            2 => "x".to_string(),
+            3 => String::new(),
+            4 => "a".repeat(31),
+            5 => "b".repeat(32),
+            6 => "c".repeat(40),
+            _ => "Pl.yer".to_string(),
+        }
+    }
+
+    /// The common fixture; `entry` only picks the arguments.
+    fn setup(c: &mut Cpu, seed: u32, entry: u32) {
+        let mut rng = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ entry as u64, 0);
+        c.hooks.miss = miss;
+        c.hooks.syscall = syscall;
+        difftest::elf_image(c);
+        install();
+        put(c, GATE, MAGIC);
+        put(c, BUMP, HEAP);
+        put(c, COUNT, 0);
+        put(c, SEED, seed);
+        put(c, UNWIND_AT, if seed < 24 { u32::MAX } else { seed % 14 });
+        c.pc = entry;
+        let gp = difftest::GAME_GP;
+        let count = COUNTS[seed as usize % COUNTS.len()];
+        // The widgets: text objects with the fake vtable, ids, positions and parents.
+        for slot in (0..0x130).step_by(8) {
+            let delta = ((slot / 8) % 5) as i16 * 4 - 8;
+            c.bus.write16(WVT + slot, delta as u16);
+            put(c, WVT + slot + 4, fakes::FAKE + slot);
+        }
+        for k in 0..WIDGET_COUNT {
+            let w = widget(k);
+            put(c, w + 8, WVT);
+            put(c, w + 0x18, rng.next_u32() % 16);
+            let parent = if k >= 4 && rng.next_u32() % 3 == 0 {
+                widget(rng.next_u32() % 4)
+            } else {
+                0
+            };
+            put(c, w + 0x40, parent);
+            for field in [0x44, 0x48, 0x4c] {
+                let value = rng.f32(50.0);
+                put(c, w + field, value);
+            }
+            c.bus.write8(w + 0x96, (rng.next_u32() % 10) as u8);
+        }
+        if seed % 3 == 0 {
+            c.bus.write8(widget(W_MENU) + 0x96, count as u8);
+        }
+        for offset in [0xc4, 0xc6, 0xc8] {
+            let value = [0, 1, 5, 0x40][rng.next_u32() as usize % 4];
+            c.bus.write16(widget(W_SCROLL) + offset, value);
+        }
+        // The name table of `UIScreen_FindObject`: the rows, the menu, the bars, the card rows.
+        let mut names: Vec<(u32, u32)> = Vec::new();
+        for i in 0..6u32 {
+            let hash =
+                crate::ui_boundaries::str_hash_bytes(format!("PlayerListItem{i:02}").as_bytes());
+            names.push((hash, widget(i)));
+            if (seed + i) % 7 != 3 {
+                let hash =
+                    crate::ui_boundaries::str_hash_bytes(format!("whitebar{i:02}").as_bytes());
+                names.push((hash, widget(W_WHITE + i)));
+            }
+        }
+        let base = 0x0046_0000u32;
+        let mut singles = vec![
+            (STR_PLAYER_MENU, widget(W_MENU), true),
+            (STR_HIGHLIGHT_BAR, widget(W_BAR), seed % 5 != 2),
+            (STR_TEXT_PLAYER_NAME_ROW, widget(W_CARD), seed % 9 != 4),
+            (STR_TEXT_SELECT_ROW, widget(W_CARD + 1), seed % 6 != 1),
+            (STR_PS2X_ROW, widget(W_CARD + 2), seed % 7 != 2),
+        ];
+        for (k, offset) in [0x3ae8u32, 0x3b10, 0x3b20, 0x3b30, 0x3b40]
+            .into_iter()
+            .enumerate()
+        {
+            singles.push((
+                base + offset,
+                widget(W_CARD + 3 + k as u32),
+                (seed + k as u32) % 8 != 5,
+            ));
+        }
+        for (string, found, present) in singles {
+            if present {
+                let hash = hash_of(c, string);
+                names.push((hash, found));
+            }
+        }
+        assert!(names.len() <= 48);
+        for (i, (hash, found)) in names.into_iter().enumerate() {
+            put(c, HASHTAB + 8 * i as u32, hash);
+            put(c, HASHTAB + 8 * i as u32 + 4, found);
+        }
+        // The answer table.
+        for n in 0..160u32 {
+            let value: u64 = match rng.next_u32() % 10 {
+                0 | 1 => 0,
+                2 => 1,
+                3 => 2,
+                4 | 5 => widget(rng.next_u32()) as u64,
+                6 => wide(
+                    [BUDDY, POPUP, THIS, ROSTER][(rng.next_u32() % 4) as usize],
+                    rng.next_u32(),
+                ),
+                7 => 0x18,
+                8 => u64::MAX,
+                _ => 0x1_0000_0000 | rng.next_u32() as u64,
+            };
+            c.bus.write64(ANSWERS + 8 * n, value);
+        }
+        // The state object.
+        put(c, THIS + 0x08, WVT);
+        put(c, THIS + 0x10, rng.next_u32());
+        put(
+            c,
+            THIS + 0x40,
+            if rng.next_u32() % 8 == 0 { 0 } else { SCREEN },
+        );
+        put(c, THIS + 0x6c4, rng.next_u32());
+        for i in 0..6 {
+            put(c, THIS + chat::QUALITY + 4 * i, widget(W_ICON + i));
+        }
+        put(c, THIS + chat::CHAT_WINDOW, widget(W_WINDOW));
+        put(c, THIS + chat::LIST_ARROWS, widget(W_ARROWS));
+        put(
+            c,
+            THIS + chat::SCROLL,
+            if seed % 11 == 4 { 0 } else { widget(W_SCROLL) },
+        );
+        put(c, THIS + chat::FIELD_6F8, (seed / 3) % 2);
+        let offsets = [0u32, 1, 2, 5, 7, 0xffff_ffff, 0x7fff_ffff, 8];
+        put(
+            c,
+            THIS + chat::PLAYER_OFFSET,
+            offsets[(seed / 2) as usize % 8],
+        );
+        put_ascii(
+            c,
+            THIS + chat::NAME,
+            &name_for(seed / 5).chars().take(31).collect::<String>(),
+        );
+        // The lobby manager: down for some seeds (the entries that read its stats keep it up).
+        let stats_entry = matches!(entry, 0x001b_27b0 | 0x001b_3bf0);
+        let up = stats_entry || seed % 9 != 0;
+        put(c, LOBBY, if up { 1 + seed % 3 } else { 0 });
+        put(c, LOBBY + 0x60, LIST);
+        put(c, LIST + 0x18, 8);
+        put(c, LIST + 0x40, ARRAY);
+        for i in 0..8u32 {
+            let user = USERS + 0x100 * i;
+            put(c, ARRAY + 4 * i, NODES + 8 * i);
+            put(c, NODES + 8 * i, user);
+            let flags = (rng.next_u32() & !(1 << 21)) | (((seed + i) / 2 & 1) << 21);
+            put(c, user + 4, flags);
+            put_ascii(c, user + 8, &name_for(seed + i));
+            put_ascii(
+                c,
+                user + 0x28,
+                ["3", "12", "0", "-1", "7"][(seed + i) as usize % 5],
+            );
+            put(c, user + 0x34, rng.next_u32());
+            put_ascii(c, user + 0x38, STATS[(seed + i) as usize % 8]);
+        }
+        // The application's locale table: delta and lookup method, the labels it answers.
+        put(c, gp.wrapping_sub(0xc8), LOBBY);
+        put(c, gp.wrapping_sub(0x848), APP);
+        put(c, APP + 0x8c, STRINGS);
+        put(c, STRINGS + 4, TABLE);
+        c.bus.write16(TABLE + 0x20, [0u16, 4, 8][seed as usize % 3]);
+        put(c, TABLE + 0x24, LOCALE_FN);
+        for (k, label) in ["Rank", "Wins", "", "AB", "Games", "x"]
+            .into_iter()
+            .enumerate()
+        {
+            put_wide(c, LABELS + 0x40 * k as u32, label);
+        }
+        put(c, gp.wrapping_add(0xda0), 0x0048_dcd4);
+        put(c, 0x0048_dcd4 - 0xc, 0xffff_ffff);
+        put(c, 0x0048_dcd4 - 8, 0);
+        put(c, 0x0048_dcd4 - 4, 0);
+        c.bus.write8(0x0048_dcd4, 0);
+        put(
+            c,
+            gp.wrapping_add(0x238),
+            if seed % 5 == 0 { 0 } else { BUDDY },
+        );
+        put(c, ROSTER + 0x14, rng.next_u32());
+        for i in 0..0x20u32 {
+            let value = rng.next_u32();
+            put(c, BUDDY + 4 * i, value);
+        }
+        // The kick sources: the four known room names with an extension, others, and the empty
+        // name.
+        for (k, ext) in SRC_NAMES.into_iter().enumerate() {
+            let table =
+                c.lw(gp.wrapping_add([-0x1690i32, -0x168c, -0x1688, -0x1684][k] as u32)) as u32;
+            let mut text = c_string(c, table);
+            text.extend(ext.bytes().skip_while(|&b| b != b'.'));
+            let text = String::from_utf8(text).unwrap();
+            put_ascii(c, SRCS + 0x40 * k as u32, &text);
+        }
+        for (k, text) in ["nodot", "other.zzz", ".lead", ""].into_iter().enumerate() {
+            put_ascii(c, SRCS + 0x40 * (k as u32 + 4), text);
+        }
+        // `cBXString` texts for `AddChatLine`: shared (count 1 or 2) and static (negative).
+        for k in 0..8u32 {
+            let base = STRS + 0x40 * k;
+            let text = [
+                "Anna",
+                "hello world",
+                "",
+                "x",
+                "Bo",
+                "a longer chat line",
+                "z",
+                "yy",
+            ][k as usize];
+            let count = [0xffff_ffffu32, 1, 2, 0xffff_ffff][k as usize % 4];
+            put(c, base, count);
+            put(c, base + 4, text.len() as u32);
+            put(c, base + 8, text.len() as u32 + 1);
+            put_ascii(c, base + 0xc, text);
+        }
+        put(c, INFO + 8, STRS + 0x40 * (seed % 8) + 0xc);
+        put(c, INFO + 0xc, STRS + 0x40 * ((seed / 8 + 3) % 8) + 0xc);
+        // The arguments.
+        let this = wide(THIS, seed);
+        let (a1, a2) = match entry {
+            0x001b_2378 => ([0, 1, 0x1_0000_0000, 5, u64::MAX][seed as usize % 5], 0),
+            0x001b_27b0 => (
+                [0, 1, 2, 3, 5, 7, 8, u64::MAX, 0x1_0000_0002, 0x7fff_ffff][seed as usize % 10],
+                0,
+            ),
+            0x001b_2cd0 => (wide(INFO, seed + 1), 0),
+            0x001b_35b0 => (
+                wide(widget(seed), seed),
+                [0xf, 0x10, 0x11, 0x12, 0x13, 0x14, 0, 0x1_0000_000f, 0x11]
+                    [(seed / 2) as usize % 9],
+            ),
+            0x001b_3a30 => (
+                [
+                    0xe0,
+                    0xdc,
+                    0xe8,
+                    0xde,
+                    0xe1,
+                    0xea,
+                    0xf0,
+                    0x106,
+                    0x10a,
+                    0x10b,
+                    0xdd,
+                    0xdb,
+                    0x10c,
+                    0x1_0000_00e0,
+                    0xf1,
+                    0xe9,
+                ][seed as usize % 16],
+                wide(INFO, seed),
+            ),
+            0x001b_3d20 => (
+                [0, 3, 5, 6, 7, u64::MAX, 0x1_0000_0002, 2][seed as usize % 8],
+                [1, 0, 2, 0x1_0000_0000][(seed / 8) as usize % 4],
+            ),
+            _ => (0, 0),
+        };
+        c.g[A0][0] = this;
+        c.g[A1][0] = a1;
+        c.g[A2][0] = a2;
+    }
+
+    macro_rules! chat_test {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $doc:literal) => {
+            #[doc = $doc]
+            #[test]
+            fn $name() {
+                fakes::boundary_mapped(
+                    $old,
+                    $new,
+                    $seeds,
+                    &|c, seed| setup(c, seed, $entry),
+                    map,
+                    &SKIP,
+                );
+            }
+        };
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $doc:literal, result) => {
+            #[doc = $doc]
+            #[test]
+            fn $name() {
+                fn old(c: &mut Cpu) {
+                    $old(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fn new(c: &mut Cpu) {
+                    $new(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fakes::boundary_mapped(
+                    old,
+                    new,
+                    $seeds,
+                    &|c, seed| setup(c, seed, $entry),
+                    map,
+                    &SKIP,
+                );
+            }
+        };
+    }
+
+    /// The real formatter's static buffers and newlib's state (the old side runs them).
+    ///
+    /// The old side's real float formatting also mallocs (newlib `_dtoa` `Balloc` -> `sbrk`):
+    /// `sbrk`'s break word (`0x45516c`, initially `0x53f115`) and the first bytes of the newlib
+    /// heap it hands out from there, the malloc state (`__malloc_av_` bins at `0x455100..`, the
+    /// break word at `0x45516c`) and the real formatter's callee frames below the stack window.
+    const SKIP: [std::ops::Range<u32>; 4] = [
+        0x0052_adf0..0x0052_afa0,
+        0x0045_4000..0x0045_5200,
+        0x0053_f100..0x0053_f900,
+        (crate::difftest::SP - 0x4000)..(crate::difftest::SP - 0x1000),
+    ];
+
+    chat_test!(
+        chat_room_refresh_player_list_boundary,
+        0x001b_2378,
+        ee::s03::f_001b2378__generated,
+        chat_room_refresh_player_list_a,
+        160,
+        "Branches: screen 0; room counts 0, 1, 3, 6..9, -1 and a wide count (the menu's count byte equal or not); the player offset (reset for fewer than 7 users); rows below and above the count (the blank name); users with the flag bit set (the kick source: none, known room names, other names, no dot; the lobby menu when the kick reason is gone) and clear; short, 31, 32 and 40 character names; `reselect` zero (also in its low half only) and not; the lobby down; unwinds from seed 24."
+    );
+    chat_test!(
+        chat_room_show_player_info_boundary,
+        0x001b_27b0,
+        ee::s03::f_001b27b0__generated,
+        chat_room_show_player_info_a,
+        160,
+        "Branches: screen 0; index in and out of the room and negative; the card rows absent (title, select, icon, each stat row); the flag bit (the icon and select shown or hidden); `valid` false (blank rows) and true; names of length 0 (blank title) up to 40 (the copy into the state overflows into the colour word); stat records with wins below, at and above the games (the percentage 0, a ratio and 100), zero games and a huge count; labels from the locale (empty and non-empty); unwinds from seed 24."
+    );
+    chat_test!(
+        chat_room_add_chat_line_boundary,
+        0x001b_2cd0,
+        ee::s03::f_001b2cd0__generated,
+        chat_room_add_chat_line_a,
+        64,
+        "Branches: screen 0; no chat scroll (seed 4 of 11); the three list halfwords (the first-line flag when the line count is 0); texts shared (count 1, 2) and static (negative count, copied) for the name and the line; empty texts; unwinds from seed 24."
+    );
+    chat_test!(
+        chat_room_on_buddy_action_event_boundary,
+        0x001b_35b0,
+        ee::s03::f_001b35b0__generated,
+        chat_room_on_buddy_action_event_a,
+        96,
+        "Branches: kinds 15 (challenge), 16 (message), 17 and 18 (buddy and block toggles: the roster entry found and not, every flag word, the status word 0..3: one shows the full-list popup, the rest forward the event), 19 (clear the action, the abuse popup), 0x14, 0 and a wide kind 0x1_0000_000f (the default); the buddy manager absent (created) and present; unwinds from seed 24."
+    );
+    chat_test!(
+        chat_room_v31_boundary,
+        0x001b_3a30,
+        ee::s03::f_001b3a30__generated,
+        chat_room_v31_a,
+        160,
+        "Branches: every case (0xe0 select the stored name after a refresh, 0xdc kick reason gone or not, 0xe8 the friend popup, 0xde chat line with the 6f8 flag clear and set, 0xe1, the action events 0xea..0xf0 and 0x106/0x10a/0x10b), the events in the table's range that fall to the default, the events out of range and a wide event whose low half is 0xe0; stored names empty, short and 31 characters (names of 32 or more overflow the old 32-byte buffer: not reachable here); unwinds from seed 24.",
+        result
+    );
+    chat_test!(
+        chat_room_update_player_quality_boundary,
+        0x001b_3bf0,
+        ee::s03::f_001b3bf0__generated,
+        chat_room_update_player_quality_a,
+        96,
+        "Branches: the six icons below the count (flagged hides, unflagged shows the rank icon from the user's stats) and above it (hidden), the player offset from 0 to 8, negative and huge, the room counts of the table; unwinds from seed 24."
+    );
+    chat_test!(
+        chat_room_highlight_player_boundary,
+        0x001b_3d20,
+        ee::s03::f_001b3d20__generated,
+        chat_room_highlight_player_a,
+        160,
+        "Branches: screen 0; slots 0..5 (row present), 6, 7, -1 and a wide 2 (row absent: return only for slots 0..5 with the row missing); the highlight bar absent, hidden (`on` zero) and shown at the white bar's world position (parents added) with the white bar absent; the card refreshed for the row's id and the row coloured; unwinds from seed 24."
     );
 }

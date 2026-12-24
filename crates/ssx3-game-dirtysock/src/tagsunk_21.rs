@@ -254,19 +254,99 @@ pub fn lobby_man_cancel_challenge(
     Ok(Some(head))
 }
 
+// --- LobbyMan_GetRoomUserName (0x25f1e0) as an owned value. -------------------------------------
+
+/// The name pointer for a missing entry (`D_004A2ED0`).
+const NO_SUCH_USER_NAME: u32 = 0x004a_2ed0;
+const USER_FLAG_WORD: u32 = 0x04;
+const USER_ENTRY_NAME: u32 = 0x08;
+
+/// What `LobbyMan_GetRoomUserName` answers, as values: the name pointer (0 when the lobby is
+/// down) and the "in use" bit the old body stores through its out-pointer. `flag` is `None` when
+/// nothing would be stored (the lobby is down or the entry is missing): a caller's own word then
+/// keeps its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomUserName {
+    pub name: u64,
+    pub flag: Option<u32>,
+}
+
+/// `char* LobbyMan_GetRoomUserName(LobbyMan* self, int index, int* outFlag)` (0x25f1e0) with the
+/// flag as a value instead of a store through a lent cell. The pointer form (an out-pointer,
+/// which the old body also hands on to `LobbyList_GetAt` in `a2`, a register that callee never
+/// reads) stores `flag` when it is `Some` and the out-pointer is not null.
+pub fn lobby_man_get_room_user_name_value(c: &mut Cpu, this: u32, index: u64) -> R<RoomUserName> {
+    if c.lw(this) == 0 {
+        return Ok(RoomUserName {
+            name: 0,
+            flag: None,
+        });
+    }
+    let list = c.lw(this.wrapping_add(L_ROOM_LIST));
+    let entry = call_wide(c, LOBBY_LIST_GET_AT, [list, index])?;
+    if entry == 0 {
+        return Ok(RoomUserName {
+            name: sx(NO_SUCH_USER_NAME),
+            flag: None,
+        });
+    }
+    let word = c.lw((entry as u32).wrapping_add(USER_FLAG_WORD));
+    let flag = (((word as u32 as i32) >> 21) as u32) & 1;
+    Ok(RoomUserName {
+        name: sx((entry as u32).wrapping_add(USER_ENTRY_NAME)),
+        flag: Some(flag),
+    })
+}
+
 // --- LobbyMan_GetRoomUserStats (0x25f288). ----------------------------------------------------
+
+/// The five words `LobbyMan_GetRoomUserStats` stores through its out-pointer, as an owned value:
+/// the entry word (`+0`), wins (`+4`), games (`+8`), disconnects (`+0xc`) and rank (`+0x10`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoomUserStats {
+    pub word: u32,
+    pub wins: u32,
+    pub games: u32,
+    pub disconnects: u32,
+    pub rank: u32,
+}
 
 /// `void LobbyMan_GetRoomUserStats(LobbyMan* self, int index, void* out)` (0x25f288): the rank and
 /// the record of a player in the room, zeros for none.
 pub fn lobby_man_get_room_user_stats(c: &mut Cpu, this: u32, index: u64, out: u32) -> R<u64> {
+    Ok(room_user_stats(c, this, index, Some(out))?.map_or(0, |(_, v0)| v0))
+}
+
+/// `LobbyMan_GetRoomUserStats` as an owned value: nothing is stored. `None` when the lobby is
+/// down (the old body then leaves its out-record untouched; typed callers read zeros).
+pub fn lobby_man_get_room_user_stats_value(
+    c: &mut Cpu,
+    this: u32,
+    index: u64,
+) -> R<Option<RoomUserStats>> {
+    Ok(room_user_stats(c, this, index, None)?.map(|(stats, _)| stats))
+}
+
+/// The body of both forms; with `out` the stores happen at the old body's points.
+fn room_user_stats(
+    c: &mut Cpu,
+    this: u32,
+    index: u64,
+    out: Option<u32>,
+) -> R<Option<(RoomUserStats, u64)>> {
     const FRAME: u32 = 0x70;
     const ENTRY_RANK_TEXT: u32 = 0x28;
     const ENTRY_WORD: u32 = 0x34;
     const ENTRY_STATS: u32 = 0x38;
     let state = c.lw(this.wrapping_add(L_STATE));
     if state == 0 {
-        return Ok(0);
+        return Ok(None);
     }
+    let put = |c: &mut Cpu, offset: u32, value: u64| {
+        if let Some(out) = out {
+            c.sw(out.wrapping_add(offset), value);
+        }
+    };
     request_frame(c, FRAME, |c, _| {
         let players = c.lw(this.wrapping_add(L_ROOM_LIST));
         c.g[V0][0] = state;
@@ -275,22 +355,34 @@ pub fn lobby_man_get_room_user_stats(c: &mut Cpu, this: u32, index: u64, out: u3
         if entry != 0 {
             text = sx((entry as u32).wrapping_add(ENTRY_STATS));
         }
+        let (word, rank);
         if text != 0 {
-            let word = c.lw((entry as u32).wrapping_add(ENTRY_WORD));
-            c.sw(out, word);
+            word = c.lw((entry as u32).wrapping_add(ENTRY_WORD));
+            put(c, 0, word);
             c.g[V0][0] = word;
-            let rank = sx((entry as u32).wrapping_add(ENTRY_RANK_TEXT));
-            let rank = call_wide(c, ATOI, [rank])?;
-            c.sw(out.wrapping_add(0x10), rank);
+            let rank_text = sx((entry as u32).wrapping_add(ENTRY_RANK_TEXT));
+            rank = call_wide(c, ATOI, [rank_text])?;
+            put(c, 0x10, rank);
         } else {
-            c.sw(out, 0);
-            c.sw(out.wrapping_add(0x10), 0);
+            word = 0;
+            rank = 0;
+            put(c, 0, 0);
+            put(c, 0x10, 0);
         }
         let stats = GameStats::from_field(c, text);
-        c.sw(out.wrapping_add(4), stats.wins.into());
-        c.sw(out.wrapping_add(0xc), stats.disconnects.into());
-        c.sw(out.wrapping_add(8), stats.games.into());
-        Ok(sx(stats.games))
+        put(c, 4, stats.wins.into());
+        put(c, 0xc, stats.disconnects.into());
+        put(c, 8, stats.games.into());
+        Ok(Some((
+            RoomUserStats {
+                word: word as u32,
+                wins: stats.wins,
+                games: stats.games,
+                disconnects: stats.disconnects,
+                rank: rank as u32,
+            },
+            sx(stats.games),
+        )))
     })
 }
 
@@ -1329,6 +1421,115 @@ mod reply_tests {
                     }
                 }
             },
+        );
+    }
+}
+
+/// `lobby_man_get_room_user_name_value` against the generated `LobbyMan_GetRoomUserName`: the
+/// typed side stores the answered flag through the out-pointer as the pointer form does. The only
+/// callee is `LobbyList_GetAt`, faked (the entry comes from the fixture).
+#[cfg(all(test, feature = "ee-reference"))]
+mod name_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::DATA;
+    use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
+
+    /// This module's own gate word and magic.
+    const GATE: u32 = DATA + 0x2a60;
+    const MAGIC: u32 = 0x5e21_0f1e;
+    const LOBBY: u32 = DATA + 0x30_0000;
+    const CELL: u32 = DATA + 0x30_0100;
+    const ENTRY: u32 = DATA + 0x30_0200;
+    const RESULT: u32 = DATA + 0x30_0300;
+    const GET_AT: u32 = 0x003e_e560;
+
+    fn fake_get_at(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_get_at),
+                ssx3_ee::s14::f_003ee560__generated,
+            );
+        }
+        let n = c.bus.read32(ENTRY + 0x40);
+        let answer = c.bus.read32(ENTRY + 0x44);
+        c.bus.write32(ENTRY + 0x40, n + 1);
+        fakes::fake_call(c, GET_AT);
+        c.g[V0][0] = answer as u64;
+    }
+
+    fn old(c: &mut Cpu) {
+        ssx3_ee::s06::f_0025f1e0__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn typed(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let (this, index, out) = (arg(c, 0), arg64(c, 1), arg64(c, 2));
+        if let Ok(found) = lobby_man_get_room_user_name_value(c, this, index) {
+            if let (Some(flag), true) = (found.flag, out != 0) {
+                c.sw(out as u32, flag.into());
+            }
+            c.bus.write64(RESULT, found.name);
+            c.g[V0][0] = found.name;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    }
+
+    // Branches: lobby down; no entry (the "no such user" name); an entry with the flag bit set
+    // and clear (bit 21 of the word at `+4`, other bits around it); each with and without an
+    // out-pointer (the cell keeps its marker when nothing is stored); index lanes with garbage
+    // in the high word.
+    #[test]
+    fn lobby_man_get_room_user_name_value_boundary() {
+        fakes::boundary_mapped(
+            old,
+            typed,
+            40,
+            &|c, seed| {
+                fakes::machine(c, seed, 0x5e21_0f1e_0000, 0);
+                c.hooks.miss = fakes::fake_call;
+                hook(
+                    std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE560),
+                    fake_get_at,
+                    prev_cell(fake_get_at),
+                );
+                c.bus.write32(GATE, MAGIC);
+                c.bus.write32(LOBBY, if seed % 10 == 0 { 0 } else { 1 });
+                c.bus.write32(LOBBY + L_ROOM_LIST, 0x1234_5678);
+                c.bus.write32(CELL, 0xfeed_f00d);
+                let flag_words = [
+                    0u32,
+                    1 << 21,
+                    0xffff_ffff,
+                    !(1 << 21),
+                    0x8000_0000,
+                    0x0020_0000,
+                ];
+                c.bus.write32(
+                    ENTRY + 4,
+                    flag_words[(seed / 3) as usize % flag_words.len()],
+                );
+                c.bus.write32(ENTRY + 0x40, 0);
+                c.bus
+                    .write32(ENTRY + 0x44, if seed % 10 == 1 { 0 } else { ENTRY });
+                c.g[A0][0] = if seed % 3 == 0 {
+                    0x1234_5678_0000_0000 | u64::from(LOBBY)
+                } else {
+                    u64::from(LOBBY)
+                };
+                c.g[A1][0] = if seed % 4 == 0 {
+                    0xffff_ffff_0000_0000 | u64::from(seed)
+                } else {
+                    u64::from(seed)
+                };
+                c.g[A2][0] = if seed % 7 == 2 { 0 } else { u64::from(CELL) };
+            },
+            fakes::kernel_map,
+            &[],
         );
     }
 }

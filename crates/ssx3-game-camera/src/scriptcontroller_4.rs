@@ -84,9 +84,9 @@ const GP_BASE: u32 = 0x004a_30f0;
 const GP_SCRIPT_ENGINE: u32 = 0x84c;
 const GP_SSX_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_RACE: u32 = 0x0c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_RIDERS: u32 = 0x28;
 
 /// The script camera controller (`ScriptCamController`) and the script camera object's chain.

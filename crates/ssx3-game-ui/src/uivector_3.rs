@@ -16,30 +16,26 @@
 //! `cUIGroup_SetOffset` stores the two raw float arguments as one little-endian 8-byte value at
 //! `self+0x80`; the byte stores preserve the old unaligned `sdl`/`sdr` pair for any alignment.
 //! `cUIScroll_SetUp/DownThreadName` compare the whole 64-bit `strlen` result with `25` unsigned
-//! and copy only when below it. Floats elsewhere are only copied as raw bits (no FPU arithmetic).
+//! and copy only when below it. Floats elsewhere are only copied as raw bits (no FPU arithmetic);
+//! `UIVector_SetAnimParams` converts shorts and scales through `FpuF32`.
 //!
-//! Held out of `TYPED` (old register-level bodies stay in `ssx3-game`), with the exact frontier:
+//! `UIVector_SetAnimParams` (0x003a_3808) is the whole `cUIVector::setChannelDataKCP` loop: the
+//! jump tables `0x0049_4140`/`0x0049_4170` and the case fragments `0x3a3898..0x3a39dc` (the
+//! `lbl_003A38xx`/`39xx` rows of `fe-held.tsv`) are folded into plain Rust and are unreachable
+//! afterwards (only this function jumps through those tables).
 //!
-//! - `UIObject_AnimLoopTail` (0x003a_0274): a shared loop-tail fragment of the
-//!   `UIObject_SetAnimParams` jump-table function, entered with `(a1 count, a2 pointer, t0 index)`
-//!   and tail-jumping through `call_indirect(0x003a_0168)` into the middle of the
-//!   `0x003a_0158` function range (`FnEntry 0x3a0158..0x3a019c`), whose handler table at
-//!   `0x0049_4030` dispatches back into per-case entry fragments. Frontier: the continuation entry
-//!   `0x003a_0168` and its jump-table handlers `0x0049_4030` (outside this unit).
-//! - `UIVector_SetAnimParams` (0x003a_3808): only the first block of the multi-entry
-//!   `cUIVector::setChannelDataKCP` dispatcher; it tail-calls `call_indirect(0x003a_39e0)` and
-//!   `call_indirect(0x003a_39f0)` (an epilogue entry inside `0x3a39e0..0x3a39f8`), jumps to
-//!   `call_indirect(0x003a_3918)` (a continuation inside `0x3a3904..0x3a3938`) and dispatches
-//!   through the `0x0049_4140` table to other fragment entries (`0x3a3898` .. `0x3a39dc`). Its old
-//!   body is a partial fragment, not a complete method; frontier: the `0x0049_4140` jump table and
-//!   the per-parameter entry fragments `0x003a_3898..0x003a_39dc`.
+//! `UIObject_AnimLoopTail` (0x003a_0274) is not written: it is the loop footer of
+//! `UIObject_SetAnimParams` (0x003a_0158), which is installed typed (`uithing::TYPED`, the loop
+//! over the pairs is native). Its only jumpers are the `lbl_003A019C..0270` case fragments of that
+//! function's jump table `0x0049_4030`, read only by the old 0x3a0158 body; nothing else
+//! references 0x3a0274/0x3a0168.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due), incidental `v0` leftovers on void paths and stale incoming argument lanes
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg64, farg};
+use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -1161,6 +1157,105 @@ pub fn ui_vector_get_type_003a6540() -> u64 {
     0x18
 }
 
+// --- UIVector_SetAnimParams (0x003a3808). ------------------------------------------------------
+
+const VEC_VERTS: u32 = 0x80;
+const VEC_COLS: u32 = 0x7c;
+const VEC_COUNT_BITS: u32 = 0x74;
+const VEC_FLAGS14: u32 = 0x14;
+
+/// Scalar channels of `cUIVector::setChannelDataKCP` for keys `0..=16` (table `0x0049_4170`):
+/// `(this offset, gp literal slot or 0)`; `None` keys do nothing, key 12 is the frame field.
+fn vector_scalar_channel(key: u32) -> Option<(u32, u32)> {
+    Some(match key {
+        0 => (0x44, 0),
+        1 => (0x48, 0),
+        6 => (0x60, 0),
+        7 => (0x64, 0),
+        9 => (0x50, 0x24f0),
+        10 => (0x54, 0x24ec),
+        13 => (0x1c, 0x24e8),
+        14 => (0x20, 0x24e4),
+        15 => (0x24, 0x24e0),
+        16 => (0x28, 0x24dc),
+        _ => return None,
+    })
+}
+
+/// `void cUIVector::setChannelDataKCP(cUIVector* this, u32 count, short* pairs)` (0x3a3808):
+/// apply `count` (key, value) 16-bit pairs. Keys `0..=16` set scalar fields (some scaled by a
+/// `gp` literal; key 12 packs six bits into the flags word at `+0x14`); keys from 21 up address
+/// per-vertex data: `(key - 21) / 9` is the vertex index (16 bits, bounded by `this+0x74 >> 17`)
+/// and the remainder picks a position component (`0..=2`, 12-byte stride at `*(this+0x80)`) or a
+/// colour component (`5..=8`, 16-byte stride at `*(this+0x7c)`). Keys 17..=20 and negative keys
+/// are skipped; nothing happens when `*(this+0x80)` is null. The jump-table entry dispatch of the
+/// old body (tables `0x0049_4140`/`0x0049_4170`, fragments `0x3a3898..0x3a39dc`) is folded in.
+pub fn ui_vector_set_anim_params(c: &mut Cpu, this: u32, count_full: u64, pairs: u32) {
+    if c.lw(this.wrapping_add(VEC_VERTS)) == 0 || count_full == 0 {
+        return;
+    }
+    let mut ptr = pairs;
+    let mut counter: u64 = 0;
+    loop {
+        let value = FpuF32::from_i32(c.lh(ptr.wrapping_add(2)) as i32);
+        let key = c.lh(ptr);
+        if (key as i64) < 21 {
+            if key < 0x11 {
+                vector_scalar_set(c, this, key as u32, value);
+            }
+        } else {
+            let k = (key as u32).wrapping_sub(0x15) as i32;
+            let (quot, rem) = (k / 9, (k % 9) as u32);
+            let idx = (quot as u32) & 0xffff;
+            let limit = (c.lw(this.wrapping_add(VEC_COUNT_BITS)) as u32) >> 17;
+            if idx < limit {
+                let at = match rem {
+                    0..=2 => Some(
+                        (c.lw(this.wrapping_add(VEC_VERTS)) as u32)
+                            .wrapping_add(idx * 12)
+                            .wrapping_add(4 * rem),
+                    ),
+                    5..=8 => Some(
+                        (c.lw(this.wrapping_add(VEC_COLS)) as u32)
+                            .wrapping_add(idx << 4)
+                            .wrapping_add(4 * (rem - 5)),
+                    ),
+                    _ => None,
+                };
+                if let Some(at) = at {
+                    c.sw(at, value.0 as u64);
+                }
+            }
+        }
+        counter = sx((counter as u32).wrapping_add(1));
+        let more = counter < count_full;
+        ptr = ptr.wrapping_add(4);
+        if !more {
+            break;
+        }
+    }
+}
+
+fn vector_scalar_set(c: &mut Cpu, this: u32, key: u32, value: FpuF32) {
+    if key == 12 {
+        let bits = ((value.to_i32() as u32) & 0x3f) << 13;
+        let flags = rd32(c, this.wrapping_add(VEC_FLAGS14));
+        wr32(
+            c,
+            this.wrapping_add(VEC_FLAGS14),
+            (flags & 0xfff8_1fff) | bits,
+        );
+    } else if let Some((off, lit)) = vector_scalar_channel(key) {
+        let stored = if lit == 0 {
+            value
+        } else {
+            let gp = c.g[GP][0] as u32;
+            value * FpuF32(c.bus.read32(gp.wrapping_sub(lit)))
+        };
+        c.sw(this.wrapping_add(off), stored.0 as u64);
+    }
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -1176,6 +1271,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
+}
+
+fn a_ui_vector_set_anim_params(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    ui_vector_set_anim_params(c, arg(c, 0), arg64(c, 1), arg(c, 2));
+    done_void(c, ra, Ok(()));
 }
 
 fn a_c_ui_group_set_offset(c: &mut Cpu) {
@@ -1617,8 +1718,13 @@ fn a_ui_vector_get_type_003a6540(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name). `UIObject_AnimLoopTail`
-/// (0x003a_0274) and `UIVector_SetAnimParams` (0x003a_3808) are held (see the module docs).
+/// (0x003a_0274) is unreachable and not written (see the module docs).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x003a_3808,
+        a_ui_vector_set_anim_params,
+        "UIVector_SetAnimParams",
+    ),
     (0x003a_4fb8, a_c_ui_group_set_offset, "cUIGroup_SetOffset"),
     (0x003a_4fe0, a_c_ui_group_ctor_2, "cUIGroup_ctor_2"),
     (0x003a_5028, a_c_ui_group_ctor, "cUIGroup_ctor"),
@@ -1832,7 +1938,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell, FAKE};
-    use crate::difftest::{fill, Rng, DATA};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -2078,6 +2184,116 @@ mod tests {
 
     fn leaf_u64(c: &mut Cpu, seed: u32, entry: u32) {
         let _ = prepare(c, seed, entry);
+    }
+
+    // --- UIVector_SetAnimParams (0x003a3808). --------------------------------------------------
+    // Branches: null vertex pointer; count 0; keys 0..=16 (the scalar fields, the scaled ones and
+    // the frame bits), 17..=20 and negative keys (skipped), vertex keys 21.. with every remainder
+    // 0..8 (position 0..=2, colour 5..=8, nothing for 3/4) and the index below and at/above the
+    // limit from `this+0x74 >> 17`; the jump-table fragments of the old body are folded in and
+    // their call entries dropped by the map.
+    pair_void!(
+        old_ui_vector_set_anim_params,
+        new_ui_vector_set_anim_params,
+        ssx3_ee::s13::f_003a3808__generated,
+        a_ui_vector_set_anim_params
+    );
+
+    const VEC_OBJ: u32 = FIX + 0x2000;
+    const VEC_VERTS_AT: u32 = FIX + 0x2400;
+    const VEC_COLS_AT: u32 = FIX + 0x2800;
+    const VEC_PAIRS: u32 = FIX + 0x2c00;
+    const VEC_TABLE_A: [u32; 9] = [
+        0x003a_3898,
+        0x003a_38a8,
+        0x003a_38b8,
+        0x003a_39e0,
+        0x003a_39e0,
+        0x003a_38c8,
+        0x003a_38dc,
+        0x003a_38f0,
+        0x003a_3904,
+    ];
+    const VEC_TABLE_B: [u32; 17] = [
+        0x003a_3938,
+        0x003a_3940,
+        0x003a_39e0,
+        0x003a_39e0,
+        0x003a_39e0,
+        0x003a_39e0,
+        0x003a_39d4,
+        0x003a_39dc,
+        0x003a_39e0,
+        0x003a_3948,
+        0x003a_3958,
+        0x003a_39e0,
+        0x003a_3968,
+        0x003a_3994,
+        0x003a_39a4,
+        0x003a_39b4,
+        0x003a_39c4,
+    ];
+
+    fn vector_params_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        let target = r[0] as u32;
+        if (0x003a_3808..0x003a_39f8).contains(&target) {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    #[test]
+    fn ui_vector_set_anim_params_boundary() {
+        const ENTRY: u32 = 0x003a_3808;
+        let keys: [u16; 62] = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0x8000,
+            0xffff, 0x1234, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+            39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 60, 61, 62, 63, 75, 0x7fff, 0x4000,
+        ];
+        fakes::boundary_mapped(
+            old_ui_vector_set_anim_params,
+            new_ui_vector_set_anim_params,
+            384,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                c.hooks.jump_out = ssx3_ps2::machine::jump_out;
+                for (i, entry) in VEC_TABLE_A.iter().enumerate() {
+                    put32(c, 0x0049_4140 + 4 * i as u32, *entry);
+                }
+                for (i, entry) in VEC_TABLE_B.iter().enumerate() {
+                    put32(c, 0x0049_4170 + 4 * i as u32, *entry);
+                }
+                for lit in [0x24f0u32, 0x24ec, 0x24e8, 0x24e4, 0x24e0, 0x24dc] {
+                    let v = r.edge_f32();
+                    c.bus.write32(GAME_GP.wrapping_sub(lit), v);
+                }
+                fill(c, &mut r, VEC_OBJ, 0x100 / 4);
+                fill(c, &mut r, VEC_VERTS_AT, 0x400 / 4);
+                fill(c, &mut r, VEC_COLS_AT, 0x400 / 4);
+                let verts = if seed % 11 == 0 { 0 } else { VEC_VERTS_AT };
+                put32(c, VEC_OBJ + 0x80, verts);
+                put32(c, VEC_OBJ + 0x7c, VEC_COLS_AT);
+                let limit = [0u32, 3, 6][(seed / 3 % 3) as usize];
+                put32(c, VEC_OBJ + 0x74, (limit << 17) | (r.next_u32() & 0x1_ffff));
+                let count = if seed % 7 == 0 {
+                    0u32
+                } else {
+                    1 + (seed / 7) % 4
+                };
+                for i in 0..4u32 {
+                    let key = keys[((seed as usize) * 5 + i as usize * 13) % keys.len()];
+                    let val = (r.next_u32() & 0xffff) as u16;
+                    c.bus.write16(VEC_PAIRS + 4 * i, key);
+                    c.bus.write16(VEC_PAIRS + 4 * i + 2, val);
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | VEC_OBJ as u64;
+                c.g[A1][0] = count as u64;
+                c.g[A2][0] = high_bits(&mut r, seed + 1) | VEC_PAIRS as u64;
+            },
+            vector_params_map,
+            &[],
+        );
     }
 
     // --- cUIGroup_SetOffset (0x003a4fb8). ------------------------------------------------------

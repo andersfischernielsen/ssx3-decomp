@@ -114,7 +114,7 @@ const RING_READ: u32 = 0x5988;
 const AUDIO_TICK: u32 = 0x260;
 const AUDIO_BANK_MONITOR: u32 = 0x1d8;
 const ENGINE_EVENTS: u32 = 0xacc;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const RACE_MAN_STATE: u32 = 0x28;
 const RACE_LOOP_ID: u32 = 0x430;
 const RACE_PHASE: u32 = 0x434;

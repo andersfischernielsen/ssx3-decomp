@@ -19,14 +19,9 @@
 //! `FpuF32` arithmetic in the old FPU order and publishes the old `f12`/`f13`/`f14` values at
 //! the `QuadTree_InsertRecursive` call.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the caller; the old register-level body stays in `ssx3-game`):
-//!
-//! - `QuadTree_Compact` (0x002c1da8): its `0xb0`-byte frame holds the 32-bit node count at
-//!   `frame+0` (`sp+0`), written by legacy `QuadTree_FlattenNode` (0x002c2088) through
-//!   `a2 = frame+0` (call return 0x002c1f08), then read back by the body for the node-renumber
-//!   loop (`lw sp` at 0x002c1f10 and 0x002c1f18) and the `out+0x10 = 0` stores. Frontier: the
-//!   callee-written node count word at `frame+0..frame+3`.
+//! `QuadTree_Compact` is native: its node count is a Rust value (the owned-count form of
+//! `QuadTree_FlattenNode`, `quadtree::quad_tree_flatten_node_value`), no guest word is lent.
+//! `ustr_to_ascii_bytes` is the owned form of `UStr_ToAscii` for typed callers that lend the text.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, `mult`/`div` LO/HI leftovers (except where a
@@ -544,6 +539,18 @@ pub fn ustr_to_ascii(c: &mut Cpu, dst_full: u64, src_full: u64) -> u64 {
     dst_full
 }
 
+/// The text `UStr_ToAscii` writes for the zero-terminated UTF-16 string at `src`, as an owned
+/// value (the low byte of each unit, without the terminator and without a destination buffer).
+pub fn ustr_to_ascii_bytes(c: &mut Cpu, src_full: u64) -> Vec<u8> {
+    let mut src = src_full as u32;
+    let mut text = Vec::new();
+    while c.lhu(src) != 0 {
+        text.push(c.lbu(src) as u8);
+        src = src.wrapping_add(2);
+    }
+    text
+}
+
 // --- LocStringTable_Load (0x2c6e98). -----------------------------------------------------------
 
 /// `void LocStringTable_Load(LocStringTable* t, const char* name, signed char lang)`
@@ -736,11 +743,187 @@ pub fn quad_tree_insert(
     Ok(())
 }
 
-// --- QuadTree_Compact (0x2c1da8): HELD. -------------------------------------------------------
-// Not installed in `TYPED`: its `0xb0`-byte frame stores the 32-bit node count at `frame+0`
-// (`sp+0`), passes that guest-stack pointer to legacy `QuadTree_FlattenNode` (0x002c2088) as
-// `a2`, then reads the callee-written word back in the node loop and at the exit stores. Frontier:
-// the callee-written count word at `frame+0..frame+3`.
+// --- QuadTree_Compact (0x2c1da8). --------------------------------------------------------------
+
+/// `QuadTree_SetChildren` (`QuadTreeNode_SetChildren`).
+const QT_NODE_SET_CHILDREN: u32 = 0x002c_16b8;
+/// The allocation tags of the compact map and the compact image (`D_00485FB0`, `D_00485FC8`).
+const QT_COMPACT_MAP_TAG: u64 = 0x0048_5fb0;
+const QT_COMPACT_IMAGE_TAG: u64 = 0x0048_5fc8;
+/// `memset(dst, fill, size)`.
+const MEMSET: u32 = 0x0041_6210;
+/// Loop back-edge heads of the map fill and the node renumber loop.
+const QT_COMPACT_FILL_HEAD: u32 = 0x002c_1e38;
+const QT_COMPACT_NODES_HEAD: u32 = 0x002c_1f18;
+/// The compact image header: the first `0x28` bytes of the tree, the flat node array behind it.
+const QT_COMPACT_HEADER: u32 = 0x28;
+
+/// Copy eight bytes from `src` to `dst` (the old body's unaligned `ldl/ldr`/`sdl/sdr` pairs).
+fn copy8(c: &mut Cpu, src: u32, dst: u32) {
+    let mut bytes = [0u8; 8];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = c.lbu(src.wrapping_add(i as u32)) as u8;
+    }
+    for (i, b) in bytes.iter().enumerate() {
+        c.sb(dst.wrapping_add(i as u32), *b as u64);
+    }
+}
+
+/// `void QuadTree_Compact(QuadTree* self, void** out, int* size, void* ctx, float (*fix_f)(float,
+/// void*), int (*fix_w)(int, void*), u16 (*fix_h)(u16, void*))` (0x2c1da8,
+/// `cQuadTree::exportTree`): build the flat image of the tree. `*size = used * 8 + 0x28`; a map of
+/// `capacity` words (filled with -1) is allocated, the image (`*size` bytes, filled `0xdeadbeef`)
+/// is allocated and stored at `*out`, the `0x28`-byte header copied, `QuadTree_FlattenNode` flattens
+/// the tree behind it (the node count is a Rust value), every internal node gets its children
+/// remapped through the map (`QuadTreeNode_SetChildren`) and each halfword fixed by `fix_h`, every
+/// leaf its two words fixed by `fix_w`; then the header's counters are cleared and its words and
+/// floats fixed (`fix_w` at `+0x1c`, `+0x18`, `+0xc`; `fix_f` at `+0`, `+4`, `+8`).
+#[allow(clippy::too_many_arguments)]
+pub fn quad_tree_compact(
+    c: &mut Cpu,
+    this_full: u64,
+    out_full: u64,
+    size_full: u64,
+    ctx_full: u64,
+    fix_f_full: u64,
+    fix_w_full: u64,
+    fix_h_full: u64,
+) -> R<()> {
+    let this = this_full as u32;
+    let out_ptr = out_full as u32;
+    let size_ptr = size_full as u32;
+    let fix_f = fix_f_full as u32;
+    let fix_w = fix_w_full as u32;
+    let fix_h = fix_h_full as u32;
+
+    // The image size, then the map of one word per node slot, every word -1.
+    let used = c.lw(this.wrapping_add(QT_USED_COUNT)) as u32;
+    c.sw(
+        size_ptr,
+        sx(used.wrapping_shl(3).wrapping_add(QT_COMPACT_HEADER)),
+    );
+    let capacity = c.lw(this.wrapping_add(QT_CAPACITY));
+    let map_full = call_full(
+        c,
+        MEM_ALLOC_317E30,
+        [
+            sx((capacity as u32).wrapping_shl(2)),
+            QT_COMPACT_MAP_TAG,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let map = map_full as u32;
+    let count = c.lw(this.wrapping_add(QT_CAPACITY));
+    if (count as i64) > 0 {
+        let mut left = count as u32;
+        let mut at = map;
+        loop {
+            c.sw(at, u64::MAX);
+            left = left.wrapping_sub(1);
+            at = at.wrapping_add(4);
+            if left == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, QT_COMPACT_FILL_HEAD);
+            }
+        }
+    }
+
+    // The image: allocate, store its address at `*out`, fill, copy the header.
+    let size = c.lw(size_ptr);
+    let image_full = call_full(
+        c,
+        MEM_ALLOC_317E30,
+        [size, QT_COMPACT_IMAGE_TAG, 0, 0, 0, 0, 0, 0],
+    )?;
+    c.sw(out_ptr, image_full);
+    let size = c.lw(size_ptr);
+    call_full(
+        c,
+        MEMSET,
+        [image_full, 0xffff_ffff_dead_beef, size, 0, 0, 0, 0, 0],
+    )?;
+    let image = c.lw(out_ptr) as u32;
+    for i in 0..4u32 {
+        copy8(c, this.wrapping_add(8 * i), image.wrapping_add(8 * i));
+    }
+    copy8(c, this.wrapping_add(0x20), image.wrapping_add(0x20));
+
+    // Flatten the tree behind the header.
+    let nodes = image.wrapping_add(QT_COMPACT_HEADER);
+    let root_index = c.lhu(this.wrapping_add(QT_ROOT_CHILD)) as u32;
+    let base = c.lw(this.wrapping_add(QT_BASE)) as u32;
+    let root = base.wrapping_add(root_index.wrapping_shl(3));
+    let node_count = crate::quadtree::quad_tree_flatten_node_value(c, this, nodes, map, root, 0);
+    // The node count as the old body read it back: a signed 32-bit word.
+    let total = node_count as i32 as i64;
+    if total <= 0 {
+        c.sw(image.wrapping_add(0x10), 0);
+    } else {
+        let mut node = nodes;
+        let mut i: i64 = 0;
+        loop {
+            let first = c.lhu(node) as u32;
+            if first & 1 != 0 {
+                let w1 = c.lhu(node.wrapping_add(2)) as u32;
+                let w2 = c.lhu(node.wrapping_add(4)) as u32;
+                let w3 = c.lhu(node.wrapping_add(6)) as u32;
+                let slot = |w: u32| map.wrapping_add((w >> 1).wrapping_shl(2));
+                let m0 = c.lhu(slot(first));
+                let m1 = c.lhu(slot(w1));
+                let m2 = c.lhu(slot(w2));
+                let m3 = c.lhu(slot(w3));
+                call_full(c, QT_NODE_SET_CHILDREN, [sx(node), m0, m1, m2, m3, 0, 0, 0])?;
+                for k in 0..4u32 {
+                    let half = c.lhu(node.wrapping_add(2 * k));
+                    let fixed = call_full(c, fix_h, [half, ctx_full, 0, 0, 0, 0, 0, 0])?;
+                    c.sh(node.wrapping_add(2 * k), fixed);
+                }
+            } else {
+                let w0 = c.lw(node);
+                let fixed0 = call_full(c, fix_w, [w0, ctx_full, 0, 0, 0, 0, 0, 0])?;
+                let w1 = c.lw(node.wrapping_add(4));
+                c.sw(node, fixed0);
+                let fixed1 = call_full(c, fix_w, [w1, ctx_full, 0, 0, 0, 0, 0, 0])?;
+                c.sw(node.wrapping_add(4), fixed1);
+            }
+            i += 1;
+            node = node.wrapping_add(8);
+            if i < total {
+                if event_due(c) {
+                    deliver_event_here(c, QT_COMPACT_NODES_HEAD);
+                }
+            } else {
+                c.sw(image.wrapping_add(0x10), 0);
+                break;
+            }
+        }
+    }
+
+    // The header's counters and fixed-up words and floats.
+    c.sw(image.wrapping_add(0x24), 0);
+    let w = c.lw(this.wrapping_add(0x1c));
+    let fixed = call_full(c, fix_w, [w, ctx_full, 0, 0, 0, 0, 0, 0])?;
+    c.sw(image.wrapping_add(0x1c), fixed);
+    let w = c.lw(this.wrapping_add(0x18));
+    let fixed = call_full(c, fix_w, [w, ctx_full, 0, 0, 0, 0, 0, 0])?;
+    c.sw(image.wrapping_add(0x18), fixed);
+    for off in [0u32, 4, 8] {
+        c.lwc1(12, image.wrapping_add(off));
+        call_full(c, fix_f, [ctx_full, 0, 0, 0, 0, 0, 0, 0])?;
+        c.swc1(0, image.wrapping_add(off));
+    }
+    let w = c.lw(image.wrapping_add(0xc));
+    let fixed = call_full(c, fix_w, [w, ctx_full, 0, 0, 0, 0, 0, 0])?;
+    c.sw(image.wrapping_add(0xc), fixed);
+    Ok(())
+}
 
 // --- QuadTree_CountNodes (0x2c2178). -----------------------------------------------------------
 
@@ -1041,6 +1224,21 @@ fn a_quad_tree_insert(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_quad_tree_compact(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = quad_tree_compact(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        arg64(c, 3),
+        arg64(c, 4),
+        arg64(c, 5),
+        arg64(c, 6),
+    );
+    done_void(c, ra, r);
+}
+
 fn a_quad_tree_count_nodes(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let v = quad_tree_count_nodes(c, arg(c, 0), arg64(c, 1));
@@ -1179,6 +1377,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_17d0, a_quad_tree_alloc_node, "QuadTree_AllocNode"),
     (0x002c_1950, a_quad_tree_insert, "QuadTree_Insert"),
     (0x002c_2178, a_quad_tree_count_nodes, "QuadTree_CountNodes"),
+    (0x002c_1da8, a_quad_tree_compact, "QuadTree_Compact"),
     (
         0x002c_3fa0,
         a_game_module_unload_stub,
@@ -1265,6 +1464,7 @@ mod tests {
     const M_V62: u32 = MAIL + 0xa8;
     const M_V51: u32 = MAIL + 0xb0;
     const M_GET_SLOT_NAME: u32 = MAIL + 0xb8;
+    const M_ALLOC_STEP: u32 = MAIL + 0xc0;
 
     fn put8(c: &mut Cpu, a: u32, v: u8) {
         c.bus.write8(a, v);
@@ -1425,12 +1625,62 @@ mod tests {
         M_COMPARE,
         ssx3_ee::s15::f_00416b18__generated
     );
-    gated_fake!(
-        fake_alloc,
-        MEM_ALLOC_317E30,
-        M_ALLOC,
-        ssx3_ee::s10::f_00317e30__generated
-    );
+    /// `operator new` (named): answers `M_ALLOC`, then advances it by `M_ALLOC_STEP` (zero for
+    /// every test but `QuadTree_Compact`'s, which allocates two blocks).
+    fn fake_alloc(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_alloc),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        let (n, unwind) = begin_fake(c);
+        fakes::fake_call(c, MEM_ALLOC_317E30);
+        let v0 = c.bus.read64(M_ALLOC);
+        let step = c.bus.read64(M_ALLOC_STEP);
+        c.bus.write64(M_ALLOC, v0.wrapping_add(step));
+        end_fake(c, n, unwind, v0);
+    }
+
+    /// The three function pointers `QuadTree_Compact` is given (fix float, word, halfword): real
+    /// function addresses whose slots are hooked here; each answers from the call index (the
+    /// float from its argument bits, as a callee that returns a float must).
+    fn fake_fix_f(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_fix_f),
+                ssx3_ee::s08::f_002c4748__generated,
+            );
+        }
+        fakes::fake_call(c, 0x002c_4748);
+        c.f[0] = c.f[12] ^ 0x1234_5678 ^ (c.g[A0][0] as u32);
+    }
+
+    fn fake_fix_w(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_fix_w),
+                ssx3_ee::s08::f_002c4858__generated,
+            );
+        }
+        fakes::fake_call(c, 0x002c_4858);
+        c.g[V0][0] = sx_test((c.g[A0][0] as u32) ^ 0x5a5a_5a5a);
+    }
+
+    fn fake_fix_h(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_fix_h),
+                ssx3_ee::s08::f_002c4720__generated,
+            );
+        }
+        fakes::fake_call(c, 0x002c_4720);
+        c.g[V0][0] = sx_test((c.g[A0][0] as u32) ^ 0x1357);
+    }
     gated_fake!(
         fake_memcpy,
         MEM_CPY_41605C,
@@ -1646,6 +1896,21 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4890),
                 fake_slot_name,
                 prev_cell(fake_slot_name),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4748),
+                fake_fix_f,
+                prev_cell(fake_fix_f),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4858),
+                fake_fix_w,
+                prev_cell(fake_fix_w),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4720),
+                fake_fix_h,
+                prev_cell(fake_fix_h),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -2541,6 +2806,124 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
             drop_self_count,
+            &[],
+        );
+    }
+
+    // --- QuadTree_Compact. --------------------------------------------------------------------
+    // Branches: null/leaf root and internal roots with four leaf children, depth-2, shared and
+    // duplicate children; map capacity 16, 0 and negative (no fill) and 32; a root index of 0..2;
+    // whole a0..a3/t0..t2 lanes (the three function pointers are the hooked fakes above); every
+    // leaf and internal node remapped. The real generated `QuadTree_FlattenNode` runs on the old
+    // side and its records are dropped (the typed side keeps the node count as a Rust value);
+    // `operator new` answers two consecutive blocks.
+
+    fn drop_self_flatten9(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == 0x002c_2088 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, call)
+        }
+    }
+
+    pair_void!(
+        old_compact,
+        new_compact,
+        ssx3_ee::s08::f_002c1da8__generated,
+        a_quad_tree_compact
+    );
+
+    #[test]
+    fn quad_tree_compact_boundary() {
+        fakes::boundary_mapped(
+            old_compact,
+            new_compact,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002c_1da8);
+                let tree = TREE;
+                let base = F + 0x10000;
+                let size_word = F + 0x60;
+                let out_word = F + 0x68;
+                fill(c, &mut r, tree, 0x40 / 4);
+                fill(c, &mut r, base, 0x400 / 4);
+                for i in 0..64u32 {
+                    let w = r.next_u32() as u16 & 0xfffe;
+                    put16(c, base + 8 * i, w);
+                }
+                put32(c, tree + QT_BASE, base);
+                put32(c, tree + QT_USED_COUNT, 16);
+                let cap = [16u32, 0, 0xffff_ffff, 32][((seed / 6) % 4) as usize];
+                put32(c, tree + QT_CAPACITY, cap);
+                let root = (seed / 24) % 3;
+                put16(c, tree + QT_ROOT_CHILD, root as u16);
+                match seed % 6 {
+                    0 => {}
+                    // Children after the root, never the root itself (a cycle recurses forever).
+                    1 => qt_node(c, base, root, [root + 1, root + 2, root + 3, root + 4], 0),
+                    2 => {
+                        qt_node(c, base, root, [root + 1, root + 2, root + 3, root + 4], 0);
+                        qt_node(
+                            c,
+                            base,
+                            root + 2,
+                            [root + 5, root + 6, root + 7, root + 8],
+                            0,
+                        );
+                    }
+                    3 => {
+                        qt_node(c, base, root, [root + 1, root + 1, root + 2, root + 3], 0);
+                        qt_node(
+                            c,
+                            base,
+                            root + 1,
+                            [root + 4, root + 5, root + 6, root + 7],
+                            0,
+                        );
+                    }
+                    4 => qt_node(
+                        c,
+                        base,
+                        root,
+                        [root + 4, root + 4, root + 4, root + 4],
+                        0b1110,
+                    ),
+                    _ => {
+                        qt_node(
+                            c,
+                            base,
+                            root,
+                            [root + 1, root + 2, root + 3, root + 4],
+                            0b0110,
+                        );
+                        for idx in 1u32..=4 {
+                            qt_node(
+                                c,
+                                base,
+                                root + idx,
+                                [8 + idx, 9 + idx, 10 + idx, 11 + idx],
+                                0,
+                            );
+                        }
+                    }
+                }
+                if seed % 6 == 0 {
+                    // A leaf root: its first halfword stays even.
+                    put16(c, base + 8 * root, 0x0002);
+                }
+                put32(c, size_word, 0);
+                put32(c, out_word, 0);
+                put64(c, M_ALLOC, (F + 0x30000) as u64);
+                put64(c, M_ALLOC_STEP, 0x1000);
+                c.g[A0][0] = ptr_hi(tree, high_bits(&mut r, seed));
+                c.g[A1][0] = ptr_hi(out_word, high_bits(&mut r, seed / 2));
+                c.g[A2][0] = ptr_hi(size_word, high_bits(&mut r, seed / 3));
+                c.g[A3][0] = full64(&mut r);
+                c.g[T0][0] = 0x002c_4748 | (high_bits(&mut r, seed / 5) & 0xffff_ffff_0000_0000);
+                c.g[T1][0] = 0x002c_4858 | (high_bits(&mut r, seed / 7) & 0xffff_ffff_0000_0000);
+                c.g[T2][0] = 0x002c_4720 | (high_bits(&mut r, seed / 11) & 0xffff_ffff_0000_0000);
+            },
+            drop_self_flatten9,
             &[],
         );
     }

@@ -4,12 +4,10 @@
 use crate::abi;
 use crate::call::call_ptr;
 use crate::call::guest;
-use crate::call::Callee;
 use crate::call::Frame;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::lw as lw_3;
 pub(crate) use crate::game::camera::trigger::cameratriggerfactory::p_8 as p_5;
 pub(crate) use crate::game::fe::fereal::gp;
-use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -21,23 +19,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-
-    use super::ee;
-    use super::Callee;
-
-    /// `Serialize_ReadU8` (`0x002d2790`).
-    pub(crate) const SERIALIZE_READ_U8: Callee = Callee {
-        addr: 0x002d_2790,
-        f: ee::s09::Serialize_ReadU8,
-    };
-
-    /// `MD5_Update` (`0x0031d3a8`).
-    pub(crate) const MD5_UPDATE: Callee = Callee {
-        addr: 0x0031_d3a8,
-        f: ee::s10::MD5_Update,
-    };
-}
+pub(crate) mod callee {}
 
 // ---------------------------------------------------------------------------
 // Video engine.

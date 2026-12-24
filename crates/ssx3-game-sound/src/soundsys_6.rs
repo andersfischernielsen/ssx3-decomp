@@ -59,7 +59,7 @@ const SYS_BANK_MANAGER: u32 = 0x0;
 const SYS_BANK: u32 = 0x4;
 const SYS_PATCH: u32 = 0x8;
 const SYS_VPTR: u32 = 0xc;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const SYS_MIDI_BANKS: u32 = 0x10;
 const GET_TRICK_POWER_LEVEL_SLOT: u32 = 2;
 
@@ -114,7 +114,7 @@ const V_CHEER_HANDLE: u32 = 0x174;
 const V_LOUDNESS: u32 = 0x178;
 const V_VOL_CONTROL: u32 = 0x17c;
 const V_CHEER_STATE: u32 = 0x180;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const V_CHEER_TIME_LEFT: u32 = 0x188;
 const V_CURRENT_CHEER: u32 = 0x18c;
 const SLOT_POS: u32 = 0x0;

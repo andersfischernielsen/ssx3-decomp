@@ -243,8 +243,51 @@ pub fn bolts_find_table2_entries_by_flag(
     want: u64,
     out: u32,
 ) -> u32 {
-    let group_off = group.wrapping_shl(2);
     c.sw(out, 0);
+    find_table2_walk(
+        c,
+        db,
+        group,
+        kind,
+        want,
+        &mut |c: &mut Cpu| c.lw(out) as u32,
+        &mut |c: &mut Cpu, v: u32| c.sw(out, v as u64),
+    )
+}
+
+/// Owned result of `Bolts_FindTable2EntriesByFlag`: the first matching entry (0 when none) and
+/// the match count, for typed callers that need no out-word (the walk is the same; the count
+/// lives in a Rust cell instead of `*out`).
+pub fn bolts_find_table2_entries_value(
+    c: &mut Cpu,
+    db: u32,
+    group: u32,
+    kind: u64,
+    want: u64,
+) -> (u32, u32) {
+    let count = std::cell::Cell::new(0u32);
+    let first = find_table2_walk(
+        c,
+        db,
+        group,
+        kind,
+        want,
+        &mut |_: &mut Cpu| count.get(),
+        &mut |_: &mut Cpu, v: u32| count.set(v),
+    );
+    (first, count.get())
+}
+
+fn find_table2_walk(
+    c: &mut Cpu,
+    db: u32,
+    group: u32,
+    kind: u64,
+    want: u64,
+    read_count: &mut dyn FnMut(&mut Cpu) -> u32,
+    write_count: &mut dyn FnMut(&mut Cpu, u32),
+) -> u32 {
+    let group_off = group.wrapping_shl(2);
     let count_addr = db.wrapping_add(TABLE2_COUNT).wrapping_add(group_off);
     let count = c.lw(count_addr) as i32;
     if count <= 0 {
@@ -277,11 +320,11 @@ pub fn bolts_find_table2_entries_by_flag(
                 }
                 first_word = c.lw(first_addr) as u32;
             } else {
-                let count_word = c.lw(out) as u32;
+                let count_word = read_count(c);
                 if result == 0 {
                     result = entry;
                 }
-                c.sw(out, count_word.wrapping_add(1) as u64);
+                write_count(c, count_word.wrapping_add(1));
                 first_word = c.lw(first_addr) as u32;
             }
         }

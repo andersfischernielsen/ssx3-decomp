@@ -15,6 +15,11 @@
 //!
 //! Left legacy (reason in `target/gate/native/n18/festatesmisc_2/report.txt`): see the report.
 //!
+//! n47 added `OVScreenFinalStandings_RecvChatMessage` (the `cBXString` is a lent stack cell: the
+//! bridge named in the shape; an owned core needs `ssx3-game-bx` as a dependency) and
+//! `OVScreenYNDialog_OnWidgetAction` (every dialog type typed; the autosave popup the binary
+//! can never reach is dropped).
+//!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
 //! are listed in the test-only `CANDIDATES`.
 
@@ -26,7 +31,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{ai_table_word, GameModule};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1490,6 +1495,432 @@ option_adapter!(
 );
 
 // ---------------------------------------------------------------------------------------------
+// OVScreenFinalStandings (ovstatemap.cpp): the chat line.
+
+/// The net-state block (`0x534b30`: its first word is the "chat on" flag, the sender prefix text
+/// sits at `+0x498`), the message text of the screen (`+0x58`) and the global session pointer
+/// (`gp - 0x204`).
+const NET_STATE: u32 = 0x0053_4b30;
+const NET_STATE_PREFIX: u32 = NET_STATE + 0x498;
+const OV_CHAT_TEXT: u32 = 0x58;
+const GP_NET_SESSION: i32 = -0x204;
+/// `session->SendChat(text, 0x41)`: answers nonzero when the message was accepted.
+const NET_SESSION_RECV_CHAT: u32 = 0x0025_8160;
+const BX_STRING_DTOR: u32 = 0x0031_8260;
+const BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
+const BX_STRING_APPEND_CSTR: u32 = 0x0031_8910;
+const UI_TEXT_SCROLL_SET_STRING: u32 = 0x003a_19f8;
+const UI_TEXT_SCROLL_TRIM: u32 = 0x001a_83d8;
+/// The two popup widgets hidden and the chat text widget shown, by name.
+const STR_CHAT_HIDE_A: u32 = la(0x0047_0000, -0x19a0);
+const STR_CHAT_HIDE_B: u32 = la(0x0047_0000, -0x1808);
+const STR_CHAT_LINE: u32 = la(0x0047_0000, -0x17f8);
+/// The text between the sender prefix and the message.
+const STR_CHAT_SEPARATOR: u32 = la(0x004a_0000, 0x2710);
+/// The chat text widget's halfword fields the scroll layout reads.
+const CHAT_LINE_FIELD_C4: u32 = 0xc4;
+const CHAT_LINE_FIELD_C6: u32 = 0xc6;
+const CHAT_LINE_FIELD_C8: u32 = 0xc8;
+
+/// `OVScreenFinalStandings_RecvChatMessage` (0x20a4e0): fetches the library interface 7, then,
+/// with the chat flag set, a screen and an open session that accepts the message text (`+0x58`),
+/// hides the two old popup widgets, builds "prefix + separator + message" in a `cBXString`,
+/// sets it on the chat line widget, lays it out and shows it. Returns 1 when a message was
+/// shown, else 0.
+///
+/// The `cBXString` cell is the accepted bridge: typed code fills it with the three string calls
+/// and lends it to the text/layout calls (a `cBXString` owned core needs `ssx3-game-bx` as a
+/// dependency of this crate).
+pub fn final_standings_recv_chat_message(c: &mut Cpu, this: u64) -> R<u64> {
+    let app = gp_word(c, GP_APP);
+    let interface = rd(c, app, 0x78);
+    call(c, BE_GET_INTERFACE, &[interface, 7])?;
+    if c.lw(NET_STATE) == 0 {
+        return Ok(0);
+    }
+    if rd(c, this, OV_SCREEN) == 0 {
+        return Ok(0);
+    }
+    let session = gp_word(c, GP_NET_SESSION);
+    if session == 0 || rd(c, session, 0) == 0 {
+        return Ok(0);
+    }
+    let text = addi(this, OV_CHAT_TEXT as i32);
+    if call(c, NET_SESSION_RECV_CHAT, &[session, text, 0x41])? == 0 {
+        return Ok(0);
+    }
+    for name in [STR_CHAT_HIDE_A, STR_CHAT_HIDE_B] {
+        let popup = overlay_find(c, this, name)?;
+        if popup != 0 {
+            wcall(c, popup, WIDGET_SET_VISIBLE, &[0])?;
+        }
+    }
+    let line = overlay_find(c, this, STR_CHAT_LINE)?;
+    let width = c.lhu(at(line, CHAT_LINE_FIELD_C8));
+    let field_c4 = c.lhu(at(line, CHAT_LINE_FIELD_C4));
+    let field_c6 = c.lhu(at(line, CHAT_LINE_FIELD_C6));
+    let empty = (width == 0) as u64;
+    with_stack(c, 0x10, |c, cell| {
+        let cell = sx(cell);
+        call(c, BX_STRING_CTOR_CSTR, &[cell, NET_STATE_PREFIX as u64])?;
+        call(c, BX_STRING_APPEND_CSTR, &[cell, STR_CHAT_SEPARATOR as u64])?;
+        call(c, BX_STRING_APPEND_CSTR, &[cell, text])?;
+        let string = c.lw(cell as u32);
+        call(c, UI_TEXT_SCROLL_SET_STRING, &[line, string])?;
+        call(
+            c,
+            UI_TEXT_SCROLL_TRIM,
+            &[line, 0x28, 4, width, field_c4, field_c6, empty, 1],
+        )?;
+        wcall(c, line, WIDGET_SET_VISIBLE, &[1])?;
+        call(c, BX_STRING_DTOR, &[cell, 2])
+    })?;
+    Ok(1)
+}
+value_adapter!(
+    final_standings_recv_chat_message_a,
+    final_standings_recv_chat_message,
+    this = 0
+);
+
+// ---------------------------------------------------------------------------------------------
+// OVScreenYNDialog_OnWidgetAction (ovtemplatedialog.cpp).
+
+/// The dialog state's owner (`+0x10`), player byte (`+0x14`) and result word (`+0x54`).
+const OV_OWNER: u32 = 0x10;
+const OV_PLAYER: u32 = 0x14;
+const OV_RESULT: u32 = 0x54;
+/// The application object's backend (`+0x78`), game (`+0x84`) and game-mode manager (`+0xc0`).
+const APP_BACKEND: u32 = 0x78;
+const APP_GAME: u32 = 0x84;
+const APP_MODE_MAN: u32 = 0xc0;
+/// The player's rider (`+0x18`); the game module, its AI, replay and UI owner are typed.
+const PLAYER_RIDER: u32 = 0x18;
+/// The race settings block: the game-mode word (`+0x40`), game mode byte (`+0x48`) and game
+/// event byte (`+0x4a`); the byte at `0x535c11` is the "leave to the front end" flag.
+const RACE_SETTINGS: u32 = 0x0053_5bc8;
+const RACE_SETTINGS_MODE_WORD: u32 = 0x40;
+const RACE_SETTINGS_GAME_MODE: u32 = 0x48;
+const RACE_SETTINGS_EVENT: u32 = 0x4a;
+const LEAVE_TO_FE_FLAG: u32 = 0x0053_5c11;
+/// The global state-stack words: the state flag (`gp - 0x9f4`, set to 3 on every leave), the
+/// stack depth (`gp - 0x69c`) and current entry (`gp - 0x6a0`), the stack of state ids at
+/// `0x5366e8` and the id table at `0x4428f0`; the replay flag (`gp - 0x9e8`), the race start
+/// words (`gp - 0x1f34` mode, `gp - 0x1f38` start flag) and the word at `gp + 0xce8`.
+const GP_STATE_FLAG: i32 = -0x9f4;
+const GP_STACK_DEPTH: i32 = -0x69c;
+const GP_STACK_CURRENT: i32 = -0x6a0;
+const GP_REPLAY_FLAG: i32 = -0x9e8;
+const GP_RACE_MODE: i32 = -0x1f34;
+const GP_RACE_START: i32 = -0x1f38;
+const GP_PDA_STATE: i32 = 0xce8;
+const STATE_ID_STACK: u32 = 0x0053_66e8;
+const STATE_ID_TABLE: u32 = 0x0044_28f0;
+/// The popups' allocation name (`0x46f9c0`).
+const STR_POPUP_NAME: u32 = la(0x0047_0000, -0x640);
+const BE_SET_STATE: u32 = 0x0014_de68;
+const RACE_SET_GAME_MODE: u32 = 0x0014_4df0;
+const RACE_SET_GAME_EVENT: u32 = 0x0014_51e8;
+const GAME_MODE_INIT: u32 = 0x0023_8160;
+const GAME_MODE_STOP: u32 = 0x0023_8348;
+const GAME_EXIT: u32 = 0x0023_0488;
+const GAME_RESTART: u32 = 0x0023_02a8;
+const GAME_START: u32 = 0x0023_1250;
+const GAME_PREPARE: u32 = 0x0023_0180;
+const REPLAY_STOP: u32 = 0x0027_06f0;
+const NET_SESSION_CLOSE: u32 = 0x0025_7610;
+const OPEN_SCREEN: u32 = 0x0020_ab50;
+const PDA_TEMPLATE_OPEN: u32 = 0x0020_d110;
+const PDA_STATE_LEAVE: u32 = 0x0030_b758;
+const WORLD_RESET: u32 = 0x0012_8a10;
+const RIDER_SET_STATE: u32 = 0x0011_de60;
+const RIDER_SET_FLAG: u32 = 0x0011_df18;
+const RIDER_QUIT_EVENT: u32 = 0x0012_53d0;
+const PROFILE_SAVE_PDA_CTOR: u32 = 0x0021_1088;
+const UISTATE_STACK_PUSH_SPECIAL: u32 = 0x0039_f320;
+const UISTATE_STACK_POP: u32 = 0x0039_f190;
+
+/// The application's game object (`gp - 0x848` -> `+0x84`).
+fn dialog_game(c: &mut Cpu) -> u64 {
+    let app = gp_word(c, GP_APP);
+    rd(c, app, APP_GAME)
+}
+
+/// `cReplay_stopAutoReplay(game->replay)`.
+fn dialog_stop_replay(c: &mut Cpu) -> R<()> {
+    let replay = dialog_module_word(c, |g| g.replay);
+    call(c, REPLAY_STOP, &[replay])?;
+    Ok(())
+}
+
+/// Pops the game-state stack: the state flag becomes 3, the depth drops by one and the current
+/// entry is the id table's entry for the id now on top.
+fn dialog_pop_state(c: &mut Cpu) {
+    let top = (gp_word(c, GP_STACK_DEPTH) as u32).wrapping_sub(1);
+    gp_set(c, GP_STATE_FLAG, 3);
+    let id = c.lw(STATE_ID_STACK.wrapping_add(top << 2)) as u32;
+    gp_set(c, GP_STACK_DEPTH, top as u64);
+    let entry = c.lw(STATE_ID_TABLE.wrapping_add(id << 2));
+    gp_set(c, GP_STACK_CURRENT, entry);
+}
+
+/// The dialog's play-out: starts the `"transition out"` thread of its screen when it has one.
+fn dialog_play_out(c: &mut Cpu, this: u64) -> R<()> {
+    let hash = hash_of(c, STR_TRANSITION_OUT)?;
+    let screen = rd(c, this, OV_SCREEN);
+    let thread = call(c, LOOKUP_VALUE, &[screen, hash])?;
+    if thread != 0xffff {
+        let screen = rd(c, this, OV_SCREEN);
+        call(c, START_SCREEN, &[screen, thread & 0xffff, 1])?;
+    }
+    Ok(())
+}
+
+/// The race interface's start (its vtable, behind `+0x0c`, slot `0x08`).
+fn dialog_start_race(c: &mut Cpu, iface: u64) -> R<()> {
+    vcall(c, iface, 0x0c, 0x08, &[])?;
+    Ok(())
+}
+
+/// Pops one UI state of the dialog's owner (`owner + 0x18`) with the flag 1.
+fn dialog_pop_owner(c: &mut Cpu, this: u64) -> R<()> {
+    let owner = rd(c, this, OV_OWNER);
+    call(c, UISTATE_STACK_POP, &[addi(owner, 0x18), 1])?;
+    Ok(())
+}
+
+/// `cGame_exit(game, flag)` with the game read at the call.
+fn dialog_exit_game(c: &mut Cpu, flag: u64) -> R<()> {
+    let game = dialog_game(c);
+    call(c, GAME_EXIT, &[game, flag])?;
+    Ok(())
+}
+
+/// A word of the typed `GameModule` of the game, sign-extended.
+fn dialog_module_word(c: &mut Cpu, f: impl FnOnce(&GameModule) -> u32) -> u64 {
+    let game = dialog_game(c);
+    sx(c.read_object::<GameModule, _>(game as u32, f))
+}
+
+/// The rider of the game's player (`game->ai->players[0]->rider`): the module and the AI are
+/// typed objects, read live.
+fn dialog_rider(c: &mut Cpu) -> u64 {
+    let ai = dialog_module_word(c, |g| g.ai);
+    // `players[0]` is the word after the six riders.
+    let player = sx(ai_table_word(c, ai as u32, 6));
+    rd(c, player, PLAYER_RIDER)
+}
+
+/// "Yes" on a type-0 dialog (the restart question): an event of 6..11 restarts the race as a
+/// new race mode (14, 15 or 16 by event), anything else restarts the replay state or the game.
+fn dialog_restart(c: &mut Cpu) -> R<()> {
+    let event = c.lb(RACE_SETTINGS + RACE_SETTINGS_EVENT);
+    let replay = gp_word(c, GP_REPLAY_FLAG);
+    if (event as u32).wrapping_sub(6) < 6 {
+        if replay != 0 {
+            dialog_pop_state(c);
+        } else {
+            dialog_stop_replay(c)?;
+            gp_set(c, GP_STATE_FLAG, 3);
+        }
+        let mode: u64 = match event {
+            7 | 10 => 0xf,
+            8 | 11 => 0x10,
+            _ => 0xe,
+        };
+        let app = gp_word(c, GP_APP);
+        let backend = rd(c, app, APP_BACKEND);
+        let iface = call(c, BE_GET_INTERFACE, &[backend, 0])?;
+        let app = gp_word(c, GP_APP);
+        let mode_man = rd(c, app, APP_MODE_MAN);
+        call(c, BE_SET_STATE, &[0])?;
+        let game_mode = c.lb(RACE_SETTINGS + RACE_SETTINGS_GAME_MODE);
+        call(c, RACE_SET_GAME_MODE, &[iface, game_mode])?;
+        call(c, RACE_SET_GAME_EVENT, &[iface, event])?;
+        c.sw(RACE_SETTINGS + RACE_SETTINGS_MODE_WORD, mode);
+        gp_set(c, GP_RACE_MODE, mode);
+        gp_set(c, GP_RACE_START, 1);
+        dialog_start_race(c, iface)?;
+        let event = c.lb(RACE_SETTINGS + RACE_SETTINGS_EVENT);
+        call(c, GAME_MODE_INIT, &[mode_man, event])?;
+        dialog_exit_game(c, 1)
+    } else if replay != 0 {
+        dialog_pop_state(c);
+        let game = dialog_game(c);
+        call(c, GAME_RESTART, &[game])?;
+        Ok(())
+    } else {
+        dialog_stop_replay(c)?;
+        let app = gp_word(c, GP_APP);
+        let mode_man = rd(c, app, APP_MODE_MAN);
+        call(c, GAME_MODE_STOP, &[mode_man])?;
+        let game = dialog_game(c);
+        call(c, GAME_START, &[game, 0xd, 0, 1])?;
+        gp_set(c, GP_STATE_FLAG, 3);
+        Ok(())
+    }
+}
+
+/// "Yes" on a type-1 dialog (quit the game): stops the replay, closes the net session, and then
+/// either leaves the game (the front-end flag) or opens the PDA templates. The binary tests the
+/// online interface's flag for an autosave popup, but its flag register is cleared just before,
+/// so that popup is never made.
+fn dialog_quit_game(c: &mut Cpu, this: u64) -> R<()> {
+    dialog_stop_replay(c)?;
+    wr(c, this, OV_RESULT, 0);
+    let backend = call(c, BE_GET_INSTANCE, &[])?;
+    call(c, BE_GET_INTERFACE, &[backend, 4])?;
+    let session = gp_word(c, GP_NET_SESSION);
+    if session != 0 {
+        call(c, NET_SESSION_CLOSE, &[session, 0])?;
+    }
+    let app = gp_word(c, GP_APP);
+    let backend = rd(c, app, APP_BACKEND);
+    call(c, BE_GET_INTERFACE, &[backend, 7])?;
+    let backend = call(c, BE_GET_INSTANCE, &[])?;
+    call(c, BE_GET_INTERFACE, &[backend, 0])?;
+    if c.lb(LEAVE_TO_FE_FLAG) != 0 {
+        dialog_exit_game(c, 0)
+    } else {
+        call(c, OPEN_SCREEN, &[0x26])?;
+        call(c, PDA_TEMPLATE_OPEN, &[])?;
+        Ok(())
+    }
+}
+
+/// "Yes" on a type-4 dialog (restart the event): a new race of event 12, mode 4.
+fn dialog_restart_event(c: &mut Cpu) -> R<()> {
+    dialog_stop_replay(c)?;
+    gp_set(c, GP_STATE_FLAG, 3);
+    let backend = call(c, BE_GET_INSTANCE, &[])?;
+    let iface = call(c, BE_GET_INTERFACE, &[backend, 0])?;
+    let backend = call(c, BE_GET_INSTANCE, &[])?;
+    let extra = call(c, BE_GET_INTERFACE, &[backend, 0xa])?;
+    call(c, BE_SET_STATE, &[0])?;
+    call(c, RACE_SET_GAME_EVENT, &[iface, 0xc])?;
+    call(c, RACE_SET_GAME_MODE, &[iface, 4])?;
+    dialog_start_race(c, iface)?;
+    let app = gp_word(c, GP_APP);
+    let mode_man = rd(c, app, APP_MODE_MAN);
+    call(c, GAME_MODE_INIT, &[mode_man, 0xc])?;
+    let world = dialog_module_word(c, |g| g.ai);
+    call(c, WORLD_RESET, &[world])?;
+    wr(c, extra, 0x10, 1);
+    let game = dialog_game(c);
+    call(c, GAME_START, &[game, 1, 1, 0])?;
+    let game = dialog_game(c);
+    call(c, GAME_PREPARE, &[game])?;
+    let rider = dialog_rider(c);
+    call(c, RIDER_SET_STATE, &[rider, 1, 2])?;
+    let rider = dialog_rider(c);
+    call(c, RIDER_SET_FLAG, &[rider, 1])?;
+    Ok(())
+}
+
+/// "Yes" on a type-6 dialog (save before quit): pushes the profile-save PDA popup as a special
+/// state of the game's UI owner.
+fn dialog_save_popup(c: &mut Cpu, this: u64) -> R<()> {
+    wr(c, this, OV_RESULT, 0);
+    let ui_owner = dialog_module_word(c, |g| g.ui_engine);
+    let memory = call(
+        c,
+        MEM_ALLOC_NAMED,
+        &[0x27c, STR_POPUP_NAME as u64, 0x100, 0],
+    )?;
+    let owner = rd(c, this, OV_OWNER);
+    let player = c.lbu(at(this, OV_PLAYER));
+    let popup = call(c, PROFILE_SAVE_PDA_CTOR, &[memory, owner, player, 0x18])?;
+    let flags = rd(c, popup, 0x1c);
+    wr(c, popup, 0x1c, (flags & 0xffff_ffff_ffff_c0ff) | 0x100);
+    call(
+        c,
+        UISTATE_STACK_PUSH_SPECIAL,
+        &[addi(ui_owner, 0x18), popup, 0, 0],
+    )?;
+    Ok(())
+}
+
+/// The "yes" button (action value 0) of the dialog, by dialog type (`+0x9c`, 0..6): the result
+/// word becomes 1 first, a type of 7 or more does nothing else.
+fn dialog_yes(c: &mut Cpu, this: u64) -> R<()> {
+    wr(c, this, OV_RESULT, 1);
+    let kind = rd(c, this, YN_MODE);
+    if kind >= 7 {
+        return Ok(());
+    }
+    match kind {
+        0 => dialog_restart(c),
+        1 => dialog_quit_game(c, this),
+        2 => {
+            call(c, OPEN_SCREEN, &[0x1d])?;
+            Ok(())
+        }
+        3 => {
+            let state = gp_word(c, GP_PDA_STATE);
+            dialog_pop_state(c);
+            call(c, PDA_STATE_LEAVE, &[state])?;
+            Ok(())
+        }
+        4 => dialog_restart_event(c),
+        5 => {
+            dialog_pop_state(c);
+            let rider = dialog_rider(c);
+            call(c, RIDER_QUIT_EVENT, &[rider])?;
+            Ok(())
+        }
+        _ => dialog_save_popup(c, this),
+    }
+}
+
+/// `OVScreenYNDialog_OnWidgetAction` (0x20d590): after fetching the race interface (unused),
+/// nothing happens without a widget. Event 5 (a button): plays the dialog out, then action value
+/// 0 (yes) runs the dialog type's answer and action value 1 (no) leaves the state (a save-before-quit
+/// dialog sets its result to 1 and leaves the game instead). Event 6 (cancel): any type but 6
+/// plays out and leaves the state. A void function.
+pub fn yn_dialog_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u64) -> R<()> {
+    let backend = call(c, BE_GET_INSTANCE, &[])?;
+    call(c, BE_GET_INTERFACE, &[backend, 0])?;
+    if widget == 0 {
+        return Ok(());
+    }
+    if event == 5 {
+        dialog_play_out(c, this)?;
+        let action = rd(c, widget, WIDGET_ACTION_VALUE);
+        if action == 0 {
+            dialog_yes(c, this)
+        } else if action == 1 {
+            if rd(c, this, YN_MODE) == 6 {
+                wr(c, this, OV_RESULT, action);
+                dialog_exit_game(c, 0)
+            } else {
+                dialog_pop_owner(c, this)
+            }
+        } else {
+            Ok(())
+        }
+    } else if event == 6 {
+        if rd(c, this, YN_MODE) != 6 {
+            dialog_play_out(c, this)?;
+            dialog_pop_owner(c, this)?;
+        }
+        Ok(())
+    } else {
+        Ok(())
+    }
+}
+/// The adapter of the void function: nothing is left in `v0`.
+pub fn yn_dialog_on_widget_action_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    let widget = abi::arg64(c, 1);
+    let event = abi::arg64(c, 2);
+    if yn_dialog_on_widget_action(c, this, widget, event).is_ok() {
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // cSplashManager (seg_1F1548): the splash particle manager. Drops (0x3c bytes each) and crystals
 // (0x4c bytes each) live in the manager object at their original offsets.
 
@@ -2673,6 +3104,16 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         buy_attrib_commit_purchase_a,
         "cFEStateBuyAttrib_CommitPurchase",
     ),
+    (
+        0x0020_a4e0,
+        final_standings_recv_chat_message_a,
+        "OVScreenFinalStandings_RecvChatMessage",
+    ),
+    (
+        0x0020_d590,
+        yn_dialog_on_widget_action_a,
+        "OVScreenYNDialog_OnWidgetAction",
+    ),
     (0x0020_d338, yn_dialog_init_a, "OVScreenYNDialog_Init"),
     (
         0x0020_d4f0,
@@ -2857,6 +3298,16 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         buy_attrib_commit_purchase_a,
         "cFEStateBuyAttrib_CommitPurchase",
     ),
+    (
+        0x0020_a4e0,
+        final_standings_recv_chat_message_a,
+        "OVScreenFinalStandings_RecvChatMessage",
+    ),
+    (
+        0x0020_d590,
+        yn_dialog_on_widget_action_a,
+        "OVScreenYNDialog_OnWidgetAction",
+    ),
     (0x0020_d338, yn_dialog_init_a, "OVScreenYNDialog_Init"),
     (
         0x0020_d4f0,
@@ -2993,6 +3444,9 @@ mod tests {
     const UNWIND_AT: u32 = DATA + 0x3f04;
     const SEED: u32 = DATA + 0x3f08;
     const RESULT: u32 = DATA + 0x3f10;
+    /// Nonzero: the fake of `cBXString_ctor_cstr` on a stack cell writes a word into it (the
+    /// generated fakes write nothing; the cell's first word is read back by the bodies that lend it).
+    const CELLS_ON: u32 = DATA + 0x3f20;
     const POPUP_A: u32 = DATA + 0x2000;
     const POPUP_B: u32 = DATA + 0x2400;
     const WIDGETS: u32 = DATA + 0x4000;
@@ -3880,6 +4334,9 @@ mod tests {
         };
         fakes::fake_call(c, target);
         journal_call(c, n, target);
+        if target == BX_STRING_CTOR_CSTR && on_stack(a0 as u32) && c.bus.read32(CELLS_ON) != 0 {
+            c.bus.write32(a0 as u32, 0x0170_0000 + 0x10 * n);
+        }
         let mut answer = c.bus.read64(ANSWERS + 8 * n);
         match target {
             STR_HASH => answer = hash,
@@ -3899,7 +4356,7 @@ mod tests {
                     SCREEN_OBJ as u64
                 }
             }
-            MEM_ALLOC_NAMED | NET_HELP_POPUP_CTOR | BUY_POPUP_CTOR => {
+            MEM_ALLOC_NAMED | NET_HELP_POPUP_CTOR | BUY_POPUP_CTOR | PROFILE_SAVE_PDA_CTOR => {
                 answer = (if answer & 1 == 0 { POPUP_A } else { POPUP_B }) as u64
             }
             AUDIO_GET_INSTANCE => answer = AUDIO_OBJ as u64,
@@ -5086,4 +5543,139 @@ mod tests {
             put(c, drop, 0, 1);
         }
     );
+    // -----------------------------------------------------------------------------------------
+    // OVScreenFinalStandings_RecvChatMessage. Branch coverage: chat flag off; no screen; no
+    // session pointer; an empty session; the session refusing the message; either popup widget
+    // missing or present (hidden); the chat line shown with an empty width halfword or not.
+
+    boundary_test!(
+        final_standings_recv_chat_message_boundary,
+        0x0020_a4e0,
+        ee::s05::f_0020a4e0__generated,
+        final_standings_recv_chat_message_a,
+        300,
+        |c, seed, rng| {
+            c.bus.write32(CELLS_ON, 1);
+            put(
+                c,
+                GAME_GP.wrapping_sub(0x204),
+                0,
+                if seed % 7 == 0 { 0 } else { POPUP_A },
+            );
+            put(c, POPUP_A, 0, if seed % 5 == 0 { 0 } else { 1 });
+            put(c, NET_STATE, 0, if seed % 4 == 0 { 0 } else { 1 });
+            put(
+                c,
+                THIS,
+                OV_SCREEN,
+                if seed % 6 == 0 { 0 } else { SCREEN_OBJ },
+            );
+            put(c, THIS, OV_CHAT_TEXT, rng.next_u32());
+            answer_at(c, 1, (seed % 3 != 0) as u64);
+            for k in 0..16 {
+                let field = if (seed + k) % 3 == 0 {
+                    0
+                } else {
+                    rng.next_u32() & 0xffff
+                };
+                c.bus.write16(widget(k) + CHAT_LINE_FIELD_C8, field as u16);
+            }
+        }
+    );
+
+    // -----------------------------------------------------------------------------------------
+    // OVScreenYNDialog_OnWidgetAction (a void function: `v0` is not compared). Branch coverage,
+    // by independent per-seed draws: no widget; events 5, 6, 7 and a wide 5; actions 0, 1 and
+    // others; every dialog type (0..6, 7, -1); type 0 with the game event 6..11 (every mode),
+    // outside the range and negative, with the replay flag set or not; type 1 with and without
+    // a net session and with the front-end flag set or not; states 3 and 5 with stack depths 1..4;
+    // the other types straight through. The dead autosave popup of type 1 is not reproduced.
+    #[test]
+    fn yn_dialog_on_widget_action_boundary() {
+        fn old(c: &mut Cpu) {
+            ee::s05::f_0020d590__generated(c);
+        }
+        fn new(c: &mut Cpu) {
+            yn_dialog_on_widget_action_a(c);
+        }
+        fakes::boundary_mapped(
+            old,
+            new,
+            1500,
+            &|c, seed| {
+                setup(c, seed, 0x0020_d590);
+                let pick = |salt: u64, n: u64| (fakes::mix((seed as u64) << 8 ^ salt) % n) as u32;
+                let target = widget(pick(1, 16));
+                c.g[A1][0] = if pick(2, 17) == 0 {
+                    0
+                } else {
+                    wide(target, seed)
+                };
+                put(
+                    c,
+                    target,
+                    WIDGET_ACTION_VALUE,
+                    [0, 0, 0, 1, 1, 2, u32::MAX][pick(3, 7) as usize],
+                );
+                c.g[A2][0] = [5, 5, 5, 5, 6, 6, 7, 0, 0x1_0000_0005][pick(4, 9) as usize];
+                put(
+                    c,
+                    THIS,
+                    YN_MODE,
+                    [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 7, u32::MAX][pick(5, 13) as usize],
+                );
+                let event =
+                    [6, 7, 8, 9, 10, 11, 5, 12, 0xff, 0, 6, 7, 10, 11][pick(6, 14) as usize];
+                c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_EVENT, event);
+                c.bus
+                    .write8(RACE_SETTINGS + RACE_SETTINGS_GAME_MODE, pick(7, 256) as u8);
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(0x9e8), pick(8, 2) * (1 + pick(13, 3)));
+                c.bus.write32(GAME_GP.wrapping_sub(0x69c), 1 + pick(9, 4));
+                for i in 0..5 {
+                    c.bus
+                        .write32(STATE_ID_STACK + 4 * i, pick(10 + 100 * i as u64, 8));
+                }
+                c.bus.write32(
+                    GAME_GP.wrapping_sub(0x204),
+                    if pick(11, 2) == 0 { 0 } else { POPUP_A },
+                );
+                c.bus.write8(LEAVE_TO_FE_FLAG, pick(12, 2) as u8);
+            },
+            keep,
+            &[],
+        );
+    }
+
+    /// The module and its AI are live objects whose blocks hold older words: the dialog's rider
+    /// and replay follow the live ones, not the blocks.
+    #[test]
+    fn dialog_reads_the_live_module_and_ai() {
+        use ssx3_game_base::race::Ai;
+        const APP: u32 = DATA + 0x6000;
+        const GAME: u32 = DATA + 0x6100;
+        const AI: u32 = DATA + 0x6300;
+        const OLD_AI: u32 = DATA + 0x6500;
+        const PLAYER: u32 = DATA + 0x6600;
+        const OLD_PLAYER: u32 = DATA + 0x6700;
+        const REPLAY: u32 = DATA + 0x6800;
+        const OLD_REPLAY: u32 = DATA + 0x6900;
+        const RIDER: u32 = DATA + 0x6a00;
+        let mut c = crate::difftest::fresh();
+        c.g[GP][0] = sx(GAME_GP);
+        c.bus.write32(GAME_GP.wrapping_sub(0x848), APP);
+        c.bus.write32(APP + APP_GAME, GAME);
+        c.bus.write32(GAME + 0x0c, OLD_AI);
+        c.bus.write32(GAME + 0x28, OLD_REPLAY);
+        c.bus.write32(AI + 0x40, OLD_PLAYER);
+        c.bus.write32(PLAYER + PLAYER_RIDER, RIDER);
+        {
+            let g = c.object::<GameModule>(GAME);
+            g.ai = AI;
+            g.replay = REPLAY;
+        }
+        c.object::<Ai>(AI).players[0] = PLAYER;
+        assert_eq!(dialog_module_word(&mut c, |g| g.replay), REPLAY as u64);
+        assert_eq!(dialog_rider(&mut c), RIDER as u64);
+    }
 }

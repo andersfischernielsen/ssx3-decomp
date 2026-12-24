@@ -3,21 +3,19 @@
 //! DNAS-manager constructor, and the comm-system connection-handshake update.
 //!
 //! The comm object (`cCommSystem`) and the DNAS manager stay in guest RAM at their real
-//! layouts, reached through the named offsets below. `cCommSystem_Update`'s state table
-//! (`0x0048_0330`) and its connection state fields stay in guest RAM as well. Calls into code
+//! layouts, reached through the named offsets below. `cCommSystem_Update`'s connection state
+//! fields stay in guest RAM as well. Calls into code
 //! that is still register-level stay `call_full` calls by address with whole 64-bit argument
 //! lanes, so the call logs match the generated bodies'.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in `ssx3-game`; the typed
-//! body and boundary test live in `held`/`tests` for the record):
-//! - `cCommSystem_Update` (0x00255a20): in state 4 (`HANDLER_ADDRESS_WAIT`, 0x00255b5c..0x00255b74)
-//!   it passes the frame's local address word (`frame+0`, `sp+0`) as `a1` to the register-level
-//!   `cCommSystem_GetLocalAddr` (0x00256038) and reads it back after the call. Exact frontier:
-//!   the callee-written 4-byte local address word at `frame+0..frame+3`.
+//! `cCommSystem_Update` is a `match` over the connection phase parsed from the state word (the
+//! old body jumped through the handler table at `0x0048_0330`, whose words never change in the
+//! game); the local address it waits for in `HANDLER_ADDRESS_WAIT` is an owned value (the word
+//! `cCommSystem_GetLocalAddr` stores, computed from one `NetConnStatus("addr")` call), not a
+//! callee-written stack word.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers (apart from the held body's `0x50`-byte local-address frame and the ctor's call
-//! frame), incidental `v0` leftovers of void functions, event back-edge delivery timing (native
+//! registers (apart from the ctor's call frame), incidental `v0` leftovers of void functions, event back-edge delivery timing (native
 //! code charges no cycles, so the 60 Hz fixtures never make an event due; the channel loop's
 //! `S2 >= 0` back edge is also never taken after its single slot), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
@@ -25,6 +23,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
@@ -107,12 +106,199 @@ fn a_cfe_state_auth_dnas_create_ctor(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+// --- cCommSystem_Update (0x255a20). ------------------------------------------------------------
+
+/// `cCommSystem` fields and connection states.
+const CONFIG_INDEX: u32 = 0x1c;
+const STATE: u32 = 0x20;
+const CONNECT_TIMER: u32 = 0x24;
+const BROADBAND: u32 = 0x2c;
+const CONNECTION_TYPE: u32 = 0x30;
+const STATE_CONNECTING: u64 = 3;
+const STATE_ADDRESS_WAIT: u64 = 4;
+const STATE_CONNECTED: u64 = 5;
+/// Ticks of connect timeout from link-up to a local address (`0x708`).
+const ADDRESS_WAIT_TICKS: u32 = 0x708;
+
+/// Connection settings table, indexed by [`CONFIG_INDEX`] (`stride 0x100`).
+const NET_CONFIGS: u32 = 0x0053_6810;
+const CONFIG_SHIFT: u32 = 8;
+
+/// `NetConnStatus` selectors and timeout error word.
+const STATUS_ONLINE: u32 = u32::from_be_bytes(*b"onln");
+const STATUS_HOST: u32 = u32::from_be_bytes(*b"host");
+const STATUS_TYPE: u32 = u32::from_be_bytes(*b"type");
+const STATUS_BROADBAND: u32 = u32::from_be_bytes(*b"bbnd");
+const STATUS_CONNECT: u32 = u32::from_be_bytes(*b"conn");
+const STATUS_ADDR: u32 = u32::from_be_bytes(*b"addr");
+/// `cCommSystem_GetLocalAddr` stores the status when any bit above its low byte is set.
+const STATUS_ADDR_MASK: u64 = 0xffff_ffff_ffff_ff00;
+const ERROR_PREFIX: u32 = b'-' as u32;
+const ERROR_TIMEOUT: u32 = u32::from_be_bytes(*b"time");
+
+/// Channel vtable field and update slot.
+const CHANNEL_VTABLE: u32 = 8;
+const UPDATE_DELTA: u32 = 0x18;
+const UPDATE_METHOD: u32 = 0x1c;
+
+/// Guest callees still called by address.
+const NET_CONN_IDLE: u32 = 0x003f_42a0;
+const NET_CONN_STATUS: u32 = 0x003f_3cc0;
+const NET_CONN_CONNECT: u32 = 0x003f_3c50;
+const C_COMM_SYSTEM_SET_ERROR: u32 = 0x0025_5fe8;
+
+/// The connection phase, parsed from the state word (`cCommSystem+0x20`): states 0, 1 and 6 do
+/// nothing, 2 requests the connection, 3 waits for the link, 4 waits for the local address, 5 is
+/// connected and services the channel. Any other word is out of range.
+#[derive(Clone, Copy)]
+enum Phase {
+    Idle,
+    RequestConnect,
+    Connecting,
+    AddressWait,
+    Connected,
+}
+
+impl Phase {
+    fn parse(state: u32) -> Option<Phase> {
+        match state {
+            0 | 1 | 6 => Some(Phase::Idle),
+            2 => Some(Phase::RequestConnect),
+            3 => Some(Phase::Connecting),
+            4 => Some(Phase::AddressWait),
+            5 => Some(Phase::Connected),
+            _ => None,
+        }
+    }
+}
+
+/// The word `cCommSystem_GetLocalAddr` (0x256038) stores through its out pointer, as a value:
+/// the low word of `NetConnStatus("addr")` when it has any bit above its low byte, else 0.
+fn local_addr_value(c: &mut Cpu) -> R<u32> {
+    let status = call_full(
+        c,
+        NET_CONN_STATUS,
+        [STATUS_ADDR as u64, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(if status & STATUS_ADDR_MASK != 0 {
+        status as u32
+    } else {
+        0
+    })
+}
+
+/// `void cCommSystem_Update(cCommSystem *self)` (0x255a20): advance the connection handshake,
+/// discover the local address, service the one channel slot, and report an error when the
+/// connect timeout expires.
+pub fn c_comm_system_update(c: &mut Cpu, self_full: u64) -> R<()> {
+    let comm = self_full as u32;
+    call_full(c, NET_CONN_IDLE, [0; 8])?;
+    let state = c.lw(comm.wrapping_add(STATE)) as u32;
+    match Phase::parse(state) {
+        None | Some(Phase::Idle) => {}
+        Some(Phase::RequestConnect) => {
+            let online = call_full(
+                c,
+                NET_CONN_STATUS,
+                [STATUS_ONLINE as u64, 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            if online == 0 {
+                let index = c.lw(comm.wrapping_add(CONFIG_INDEX)) as u32;
+                let cfg = sx(index.wrapping_shl(CONFIG_SHIFT).wrapping_add(NET_CONFIGS));
+                call_full(c, NET_CONN_CONNECT, [cfg, 0, 0, 0, 0, 0, 0, 0])?;
+                c.sw(comm.wrapping_add(STATE), STATE_CONNECTING);
+            }
+        }
+        Some(Phase::Connecting) => {
+            let online = call_full(
+                c,
+                NET_CONN_STATUS,
+                [STATUS_ONLINE as u64, 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            if online != 0 {
+                let host = call_full(
+                    c,
+                    NET_CONN_STATUS,
+                    [STATUS_HOST as u64, 0, 0, 0, 0, 0, 0, 0],
+                )?;
+                if host != 0 {
+                    c.sw(comm.wrapping_add(CONNECT_TIMER), ADDRESS_WAIT_TICKS as u64);
+                    c.sw(comm.wrapping_add(STATE), STATE_ADDRESS_WAIT);
+                    let ty = call_full(
+                        c,
+                        NET_CONN_STATUS,
+                        [STATUS_TYPE as u64, 0, 0, 0, 0, 0, 0, 0],
+                    )?;
+                    c.sw(comm.wrapping_add(CONNECTION_TYPE), ty);
+                    let bb = call_full(
+                        c,
+                        NET_CONN_STATUS,
+                        [STATUS_BROADBAND as u64, 0, 0, 0, 0, 0, 0, 0],
+                    )?;
+                    if bb == 1 {
+                        c.sw(comm.wrapping_add(BROADBAND), bb);
+                    }
+                }
+            }
+            let conn = call_full(
+                c,
+                NET_CONN_STATUS,
+                [STATUS_CONNECT as u64, 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            let top = ((conn as u32 as i32) >> 24) as u32;
+            if top == ERROR_PREFIX {
+                call_full(
+                    c,
+                    C_COMM_SYSTEM_SET_ERROR,
+                    [self_full, conn, 0, 0, 0, 0, 0, 0],
+                )?;
+                c.sw(comm.wrapping_add(CONNECT_TIMER), 0);
+            }
+        }
+        Some(Phase::AddressWait) => {
+            if local_addr_value(c)? != 0 {
+                c.sw(comm.wrapping_add(CONNECT_TIMER), 0);
+                c.sw(comm.wrapping_add(STATE), STATE_CONNECTED);
+            }
+        }
+        Some(Phase::Connected) => {
+            let channel = c.lw(comm) as u32;
+            if channel != 0 {
+                let vt = c.lw(channel.wrapping_add(CHANNEL_VTABLE)) as u32;
+                let delta = c.lh(vt.wrapping_add(UPDATE_DELTA)) as u32;
+                let method = c.lw(vt.wrapping_add(UPDATE_METHOD)) as u32;
+                let this_full = sx(channel.wrapping_add(delta));
+                call_full(c, method, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+            }
+        }
+    }
+    let timer = c.lw(comm.wrapping_add(CONNECT_TIMER));
+    if (timer as i64) > 0 {
+        let next = sx((timer as u32).wrapping_sub(1));
+        c.sw(comm.wrapping_add(CONNECT_TIMER), next);
+        if (next as i64) <= 0 {
+            call_full(
+                c,
+                C_COMM_SYSTEM_SET_ERROR,
+                [self_full, ERROR_TIMEOUT as u64, 0, 0, 0, 0, 0, 0],
+            )?;
+            c.sw(comm.wrapping_add(CONNECT_TIMER), 0);
+        }
+    }
+    Ok(())
+}
+
+fn a_c_comm_system_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if c_comm_system_update(c, arg64(c, 0)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `cCommSystem_Update` (0x00255a20) is held out under Rule 4 (legacy `cCommSystem_GetLocalAddr`
-/// writes the frame's local address word, read back by the caller; see the module docs); its old
-/// body stays installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0025_5a20, a_c_comm_system_update, "cCommSystem_Update"),
     (
         0x0025_5a10,
         a_c_comm_system_get_version_tag,
@@ -130,216 +316,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-// --- Held typed body (Rule 4; test-only for the record). ---------------------------------------
-
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
-    use super::{call_full, R};
-    use crate::abi::arg64;
-    use ssx3_ee_rt::cpu::{reg::*, sx};
-    use ssx3_ee_rt::Cpu;
-
-    // `cCommSystem_Update` entry and jump-out extent.
-    pub(crate) const ENTRY: u32 = 0x0025_5a20;
-    const END: u32 = 0x0025_5bf4;
-
-    // `cCommSystem` fields and connection states.
-    pub(crate) const CONFIG_INDEX: u32 = 0x1c;
-    pub(crate) const STATE: u32 = 0x20;
-    pub(crate) const CONNECT_TIMER: u32 = 0x24;
-    pub(crate) const BROADBAND: u32 = 0x2c;
-    pub(crate) const CONNECTION_TYPE: u32 = 0x30;
-    const STATE_COUNT: u64 = 7;
-    pub(crate) const STATE_CONNECTING: u64 = 3;
-    pub(crate) const STATE_ADDRESS_WAIT: u64 = 4;
-    pub(crate) const STATE_CONNECTED: u64 = 5;
-    /// Ticks of connect timeout from link-up to a local address (`0x708`).
-    pub(crate) const ADDRESS_WAIT_TICKS: u32 = 0x708;
-
-    /// Handler address for each state, in `.rodata` (`0x0048_0330`).
-    pub(crate) const STATE_TABLE: u32 = 0x0048_0330;
-    pub(crate) const HANDLER_REQUEST_CONNECT: u32 = 0x0025_5a64;
-    pub(crate) const HANDLER_CONNECTING: u32 = 0x0025_5aa8;
-    pub(crate) const HANDLER_ADDRESS_WAIT: u32 = 0x0025_5b5c;
-    pub(crate) const HANDLER_CONNECTED: u32 = 0x0025_5b80;
-    pub(crate) const HANDLER_IDLE: u32 = 0x0025_5bb4;
-
-    /// Connection settings table, indexed by [`CONFIG_INDEX`] (`stride 0x100`).
-    pub(crate) const NET_CONFIGS: u32 = 0x0053_6810;
-    const CONFIG_SHIFT: u32 = 8;
-
-    /// `NetConnStatus` selectors and timeout error word.
-    pub(crate) const STATUS_ONLINE: u32 = u32::from_be_bytes(*b"onln");
-    pub(crate) const STATUS_HOST: u32 = u32::from_be_bytes(*b"host");
-    pub(crate) const STATUS_TYPE: u32 = u32::from_be_bytes(*b"type");
-    pub(crate) const STATUS_BROADBAND: u32 = u32::from_be_bytes(*b"bbnd");
-    pub(crate) const STATUS_CONNECT: u32 = u32::from_be_bytes(*b"conn");
-    pub(crate) const ERROR_PREFIX: u32 = b'-' as u32;
-    pub(crate) const ERROR_TIMEOUT: u32 = u32::from_be_bytes(*b"time");
-
-    /// Channel vtable field and update slot.
-    pub(crate) const CHANNEL_VTABLE: u32 = 8;
-    pub(crate) const UPDATE_DELTA: u32 = 0x18;
-    pub(crate) const UPDATE_METHOD: u32 = 0x1c;
-
-    /// Guest callees still called by address.
-    pub(crate) const NET_CONN_IDLE: u32 = 0x003f_42a0;
-    pub(crate) const NET_CONN_STATUS: u32 = 0x003f_3cc0;
-    pub(crate) const NET_CONN_CONNECT: u32 = 0x003f_3c50;
-    pub(crate) const C_COMM_SYSTEM_SET_ERROR: u32 = 0x0025_5fe8;
-    pub(crate) const C_COMM_SYSTEM_GET_LOCAL_ADDR: u32 = 0x0025_6038;
-
-    /// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion and
-    /// left lowered when `f` unwinds (the old prologue/epilogue).
-    fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-        let stack = c.g[SP][0];
-        let base = (stack as u32).wrapping_sub(bytes);
-        c.g[SP][0] = sx(base);
-        let r = f(c, base);
-        if r.is_ok() {
-            c.g[SP][0] = stack;
-        }
-        r
-    }
-
-    /// `void cCommSystem_Update(cCommSystem *self)` (0x255a20): advance the connection
-    /// handshake, discover the local address, service the one channel slot, and report an error
-    /// when the connect timeout expires. `Ok(false)` is the old body's `jump_out` path.
-    pub(crate) fn c_comm_system_update(c: &mut Cpu, self_full: u64) -> R<bool> {
-        let comm = self_full as u32;
-        call_full(c, NET_CONN_IDLE, [0; 8])?;
-        let state = c.lw(comm.wrapping_add(STATE));
-        if state < STATE_COUNT {
-            let table_entry = STATE_TABLE.wrapping_add((state as u32).wrapping_shl(2));
-            let handler = c.lw(table_entry) as u32;
-            match handler {
-                HANDLER_REQUEST_CONNECT => {
-                    let online = call_full(
-                        c,
-                        NET_CONN_STATUS,
-                        [STATUS_ONLINE as u64, 0, 0, 0, 0, 0, 0, 0],
-                    )?;
-                    if online == 0 {
-                        let index = c.lw(comm.wrapping_add(CONFIG_INDEX)) as u32;
-                        let cfg = sx(index.wrapping_shl(CONFIG_SHIFT).wrapping_add(NET_CONFIGS));
-                        call_full(c, NET_CONN_CONNECT, [cfg, 0, 0, 0, 0, 0, 0, 0])?;
-                        c.sw(comm.wrapping_add(STATE), STATE_CONNECTING);
-                    }
-                }
-                HANDLER_CONNECTING => {
-                    let online = call_full(
-                        c,
-                        NET_CONN_STATUS,
-                        [STATUS_ONLINE as u64, 0, 0, 0, 0, 0, 0, 0],
-                    )?;
-                    if online != 0 {
-                        let host = call_full(
-                            c,
-                            NET_CONN_STATUS,
-                            [STATUS_HOST as u64, 0, 0, 0, 0, 0, 0, 0],
-                        )?;
-                        if host != 0 {
-                            c.sw(comm.wrapping_add(CONNECT_TIMER), ADDRESS_WAIT_TICKS as u64);
-                            c.sw(comm.wrapping_add(STATE), STATE_ADDRESS_WAIT);
-                            let ty = call_full(
-                                c,
-                                NET_CONN_STATUS,
-                                [STATUS_TYPE as u64, 0, 0, 0, 0, 0, 0, 0],
-                            )?;
-                            c.sw(comm.wrapping_add(CONNECTION_TYPE), ty);
-                            let bb = call_full(
-                                c,
-                                NET_CONN_STATUS,
-                                [STATUS_BROADBAND as u64, 0, 0, 0, 0, 0, 0, 0],
-                            )?;
-                            if bb == 1 {
-                                c.sw(comm.wrapping_add(BROADBAND), bb);
-                            }
-                        }
-                    }
-                    let conn = call_full(
-                        c,
-                        NET_CONN_STATUS,
-                        [STATUS_CONNECT as u64, 0, 0, 0, 0, 0, 0, 0],
-                    )?;
-                    let top = ((conn as u32 as i32) >> 24) as u32;
-                    if top == ERROR_PREFIX {
-                        call_full(
-                            c,
-                            C_COMM_SYSTEM_SET_ERROR,
-                            [self_full, conn, 0, 0, 0, 0, 0, 0],
-                        )?;
-                        c.sw(comm.wrapping_add(CONNECT_TIMER), 0);
-                    }
-                }
-                HANDLER_ADDRESS_WAIT => {
-                    with_stack(c, 0x50, |c, frame| {
-                        call_full(
-                            c,
-                            C_COMM_SYSTEM_GET_LOCAL_ADDR,
-                            [self_full, sx(frame), 0, 0, 0, 0, 0, 0],
-                        )?;
-                        if c.lw(frame) != 0 {
-                            c.sw(comm.wrapping_add(CONNECT_TIMER), 0);
-                            c.sw(comm.wrapping_add(STATE), STATE_CONNECTED);
-                        }
-                        Ok(())
-                    })?;
-                }
-                HANDLER_CONNECTED => {
-                    let channel = c.lw(comm) as u32;
-                    if channel != 0 {
-                        let vt = c.lw(channel.wrapping_add(CHANNEL_VTABLE)) as u32;
-                        let delta = c.lh(vt.wrapping_add(UPDATE_DELTA)) as u32;
-                        let method = c.lw(vt.wrapping_add(UPDATE_METHOD)) as u32;
-                        let this_full = sx(channel.wrapping_add(delta));
-                        call_full(c, method, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-                    }
-                }
-                HANDLER_IDLE => {}
-                _ => {
-                    c.g[A0][0] = sx(handler);
-                    c.g[V0][0] = sx(STATE_TABLE);
-                    c.g[V1][0] = sx(table_entry);
-                    c.jump_out(handler, ENTRY, END);
-                    return Ok(false);
-                }
-            }
-        }
-        let timer = c.lw(comm.wrapping_add(CONNECT_TIMER));
-        if (timer as i64) > 0 {
-            let next = sx((timer as u32).wrapping_sub(1));
-            c.sw(comm.wrapping_add(CONNECT_TIMER), next);
-            if (next as i64) <= 0 {
-                call_full(
-                    c,
-                    C_COMM_SYSTEM_SET_ERROR,
-                    [self_full, ERROR_TIMEOUT as u64, 0, 0, 0, 0, 0, 0],
-                )?;
-                c.sw(comm.wrapping_add(CONNECT_TIMER), 0);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Adapter of the held `cCommSystem_Update` (Rule 4); used by the boundary test only.
-    pub(crate) fn a_c_comm_system_update(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        match c_comm_system_update(c, arg64(c, 0)) {
-            Ok(true) => {
-                c.g[RA][0] = ra;
-                c.pc = ra as u32;
-            }
-            Ok(false) | Err(_) => {}
-        }
-    }
-}
-
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{fill, Rng, DATA};
@@ -371,14 +351,22 @@ mod tests {
     const J_CONNECT_A0: u32 = JOURNAL + 8;
     const J_SET_ERROR_A0: u32 = JOURNAL + 16;
     const J_SET_ERROR_A1: u32 = JOURNAL + 24;
-    const J_GET_LOCAL_A0: u32 = JOURNAL + 32;
-    const J_GET_LOCAL_A1: u32 = JOURNAL + 40;
     const J_CTOR_A0: u32 = JOURNAL + 48;
     const SELF: u32 = F + 0x1000;
     const CHANNEL: u32 = F + 0x2000;
     const VTABLE: u32 = F + 0x2100;
     const HAS_REGION: u32 = F + 0x3000;
     const CTOR_SELF: u32 = F + 0x4000;
+
+    /// `cCommSystem_Update` and the state-handler table the old body jumps through.
+    const ENTRY: u32 = 0x0025_5a20;
+    const STATE_TABLE: u32 = 0x0048_0330;
+    const HANDLER_REQUEST_CONNECT: u32 = 0x0025_5a64;
+    const HANDLER_CONNECTING: u32 = 0x0025_5aa8;
+    const HANDLER_ADDRESS_WAIT: u32 = 0x0025_5b5c;
+    const HANDLER_CONNECTED: u32 = 0x0025_5b80;
+    const HANDLER_IDLE: u32 = 0x0025_5bb4;
+    const CFG_ADDR: u32 = CFG_LOCAL;
 
     const ENTRY_VERSION: u32 = 0x0025_5a10;
     const ENTRY_HAS_CHANNEL: u32 = 0x0025_5d38;
@@ -478,6 +466,7 @@ mod tests {
             STATUS_TYPE => CFG_TYPE,
             STATUS_BROADBAND => CFG_BBND,
             STATUS_CONNECT => CFG_CONN,
+            STATUS_ADDR => CFG_ADDR,
             _ => 0,
         };
         let answer = if cfg == 0 { 0 } else { c.bus.read64(cfg) };
@@ -517,6 +506,9 @@ mod tests {
         maybe_unwind(c, C_COMM_SYSTEM_SET_ERROR);
     }
 
+    /// The old callee, answering as the real one does: it clears `*out`, makes one
+    /// `NetConnStatus("addr")` call (the call the typed side makes itself, so the log has just
+    /// that call) and stores the status when it has a bit above its low byte.
     fn fake_get_local_addr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -525,16 +517,29 @@ mod tests {
                 ssx3_ee::s06::f_00256038__generated,
             );
         }
+        // The trace recorded this entry before the override ran; the typed side does not call it.
+        let _ = ssx3_ee_rt::prof::trace::pop_last();
         let out = c.g[A1][0] as u32;
-        c.bus.write64(J_GET_LOCAL_A0, c.g[A0][0]);
-        c.bus.write64(J_GET_LOCAL_A1, c.g[A1][0]);
-        fakes::fake_call(c, C_COMM_SYSTEM_GET_LOCAL_ADDR);
-        if c.bus.read32(CFG_UNWIND_TARGET) == C_COMM_SYSTEM_GET_LOCAL_ADDR {
-            c.pc = UNWOUND_PC;
+        c.bus.write32(out, 0);
+        c.g[A0][0] = STATUS_ADDR as u64;
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        for r in 8..12 {
+            c.g[r][0] = 0;
+        }
+        // The typed side calls the real `NetConnStatus` entry (traced) for this status read.
+        ssx3_ee_rt::prof::enter(c, NET_CONN_STATUS);
+        fake_net_conn_status(c);
+        if c.pc == UNWOUND_PC {
             return;
         }
-        let local = c.bus.read32(CFG_LOCAL);
-        c.bus.write32(out, local);
+        let status = c.g[V0][0];
+        let masked = status & STATUS_ADDR_MASK;
+        if masked != 0 {
+            c.bus.write32(out, status as u32);
+        }
+        c.g[V0][0] = masked;
     }
 
     fn fake_dnas_auth_init(c: &mut Cpu) {
@@ -710,7 +715,7 @@ mod tests {
         });
     }
 
-    // --- cCommSystem_Update, held under Rule 4. ------------------------------------------------
+    // --- cCommSystem_Update. -------------------------------------------------------------------
     // Reached: NetConnIdle; states 0/1/6 idle, 7/0x80000000/0xffffffff out of range; state 2
     // online nonzero (normal and high-only), offline connect with zero, positive and negative
     // config index; state 3 online offline/online host missing/ready (type store, broadband 1/0/
@@ -719,10 +724,12 @@ mod tests {
     // channel vtable deltas 0, -8, 0x7ffc, i16::MIN; unknown handler table word targets
     // 0x00255c00, 0x80000000 and 0; timer values 0, 1, 2, 0x708, 0x7fffffff, 0x80000000,
     // 0xffffffff (decrement, expiry SetError 'time', nonpositive skip, sign-ext negative skip);
-    // unwind after NetConnIdle, NetConnStatus (online in states 2 and 3, host, type, bbnd, conn),
-    // NetConnConnect, SetError (state 3 error and timer expiry), and GetLocalAddr. Frontier:
-    // the callee-written local address word at frame+0..frame+3 passed to legacy
-    // cCommSystem_GetLocalAddr and read back (why held). Not reached: the channel update call's
+    // unwind after NetConnIdle, NetConnStatus (online in states 2 and 3, host, type, bbnd, conn,
+    // addr), NetConnConnect and SetError (state 3 error and timer expiry). The old callee
+    // `cCommSystem_GetLocalAddr` is a fake that makes the one `NetConnStatus("addr")` call the
+    // typed side makes itself (status 0, low byte only, 0x100, 0x80000000, high word only).
+    // States 7, 0x100 and out-of-range words do nothing (the typed side does not read the
+    // handler table; the table is rodata). Not reached: the channel update call's
     // unwind check (the synthetic vtable target does not unwind) and the channel loop's back
     // edge/event check (the single slot always decrements S2 to -1 before the branch).
 
@@ -765,7 +772,7 @@ mod tests {
             let state: u32;
             let mut channel = 0u32;
             let mut delta: i16 = 0;
-            let mut local = 0u32;
+            let mut local = 0u64;
             let mut config_index = 0u32;
             let mut unwind_target = 0u32;
             let mut unwind_selector = 0u32;
@@ -852,8 +859,9 @@ mod tests {
                     local = 0;
                 }
                 19 => {
+                    // Only the low byte set: the local address stays 0.
                     state = 4;
-                    local = 1;
+                    local = if seed % 2 == 0 { 1 } else { 0xff };
                 }
                 20 => {
                     state = 4;
@@ -883,17 +891,13 @@ mod tests {
                     channel = CHANNEL;
                     delta = i16::MIN;
                 }
-                26 => {
-                    state = 0;
-                    c.bus.write32(STATE_TABLE, 0x0025_5c00);
-                }
-                27 => {
-                    state = 5;
-                    c.bus.write32(STATE_TABLE + 5 * 4, 0x8000_0000);
-                }
+                26 => state = 7,
+                27 => state = 0x100,
                 28 => {
-                    state = 3;
-                    c.bus.write32(STATE_TABLE + 3 * 4, 0);
+                    // Whole 64-bit status with only the high word set: a nonzero status whose
+                    // stored low word is 0.
+                    state = 4;
+                    local = 0x1_0000_0000;
                 }
                 29 => {
                     state = 2;
@@ -947,8 +951,9 @@ mod tests {
                 }
                 37 => {
                     state = 4;
-                    local = 1;
-                    unwind_target = C_COMM_SYSTEM_GET_LOCAL_ADDR;
+                    local = 0x100;
+                    unwind_target = NET_CONN_STATUS;
+                    unwind_selector = STATUS_ADDR;
                 }
                 38 => {
                     state = 0;
@@ -963,7 +968,7 @@ mod tests {
             }
             c.bus.write32(CFG_UNWIND_TARGET, unwind_target);
             c.bus.write32(CFG_UNWIND_SELECTOR, unwind_selector);
-            c.bus.write32(CFG_LOCAL, local);
+            c.bus.write64(CFG_LOCAL, local);
 
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, CHANNEL, 0x20 / 4);

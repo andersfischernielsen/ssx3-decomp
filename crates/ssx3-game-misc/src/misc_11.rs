@@ -21,24 +21,21 @@
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none (the held `StreamFile_QueueRange`'s mutex calls stay in its old body).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back / passed on by the caller; the old register-level body stays in `ssx3-game`):
-//! - `StreamFile_QueueRange` (0x003e_0c88): legacy `StreamFile_Validate` (0x003d_fbd0) writes the
-//!   4-byte stream header pointer at frame+0x00..0x03 and the 4-byte tap/file pointer at
-//!   frame+0x04..0x07 through its two out-pointers (`a1 = frame`, `a2 = frame | 4`); the old
-//!   body reads the header from frame+0x00 and passes it on to `StreamFile_AllocRequest`,
-//!   `strncpy`, `StreamFile_EnqueueRequest`, `EAMutex_Lock`/`EAMutex_Unlock` and
-//!   `StreamFile_StartNextRequest` (the tap word at frame+0x04..0x07 is never read by the
-//!   caller). Exact frontier: frame+0x00..frame+0x07.
+//! `StreamFile_QueueRange` (0x003e_0c88, n47) is native: the stream block comes from the owned
+//! `ssx3_game_sys::ea_stream_file::stream_file_validate_value` core (no out-word scratch);
+//! `StreamFile_AllocRequest`, `strncpy`, `StreamFile_EnqueueRequest`, the stream mutex and
+//! `StreamFile_StartNextRequest` stay `gcall`s by address. Kernel services: none (the mutex is
+//! the register-level `EAMutex_*` pair).
 
-use crate::abi::{arg64, ret};
-use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::abi::{arg, arg64, ret, set_ret};
+use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -712,6 +709,83 @@ pub fn computer_actor_rider_roll_fitted_trick(c: &mut Cpu, me_full: u64) -> R<u6
     Ok(hit as u64)
 }
 
+// --- StreamFile_QueueRange (0x003e0c88). --------------------------------------------------------
+
+/// `StreamFile_AllocRequest`, `StreamFile_EnqueueRequest`, `strncpy`, `EAMutex_Lock` /
+/// `EAMutex_Unlock` and `StreamFile_StartNextRequest`.
+const SF_ALLOC_REQUEST: u32 = 0x003d_fcd8;
+const SF_ENQUEUE_REQUEST: u32 = 0x003d_fd58;
+const STRNCPY: u32 = 0x0041_6ce0;
+const EA_MUTEX_LOCK: u32 = 0x003e_5700;
+const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
+const SF_START_NEXT_REQUEST: u32 = 0x003e_0270;
+/// Stream block: its mutex, the read state (0 idle, set to 1 = busy), the two priorities
+/// `StartNextRequest` takes (normal, urgent) and the urgent ("greedy") flag choosing one.
+const SF_MUTEX: u32 = 0x4;
+const SF_READ_STATE: u32 = 0x38;
+const SF_PRIORITY: u32 = 0x3c;
+const SF_URGENT_PRIORITY: u32 = 0x40;
+const SF_URGENT: u32 = 0x48;
+/// Request: the id (word 0), the kind (0: a file range), the name (255 characters), the offset and
+/// the size.
+const REQ_ID: u32 = 0x0;
+const REQ_KIND: u32 = 0x10;
+const REQ_NAME: u32 = 0x14;
+const REQ_OFFSET: u32 = 0x118;
+const REQ_SIZE: u32 = 0x11c;
+const REQ_NAME_BYTES: u32 = 0xff;
+
+/// `int StreamFile_QueueRange(StreamFile* file, const char* name, int offset, int size)`
+/// (0x3e0c88): queues a read of `size` bytes at `offset` of file `name` on a valid stream. Takes a
+/// free request (0 when the stream is invalid or none is free), fills it, appends it to the
+/// queue and, when the stream was idle, marks it busy and starts the next request (at the urgent
+/// priority when the urgent flag is set). Returns the request's id.
+///
+/// The validated stream is a Rust value (the old body kept it in out-word scratch at `sp+0..8`).
+///
+/// Not reproduced on purpose: cycle charges, the frame and saved registers.
+pub fn stream_file_queue_range(
+    c: &mut Cpu,
+    file: u64,
+    name: u32,
+    offset: u32,
+    size: u32,
+) -> R<u32> {
+    let Some(valid) = stream_file_validate_value(c, file) else {
+        return Ok(0);
+    };
+    let stream = valid.stream;
+    let request = gcall(c, SF_ALLOC_REQUEST, [stream])?;
+    if request == 0 {
+        return Ok(0);
+    }
+    c.sw(request.wrapping_add(REQ_KIND), 0);
+    gcall(
+        c,
+        STRNCPY,
+        [request.wrapping_add(REQ_NAME), name, REQ_NAME_BYTES],
+    )?;
+    c.sw(request.wrapping_add(REQ_OFFSET), offset as u64);
+    c.sw(request.wrapping_add(REQ_SIZE), size as u64);
+    gcall(c, SF_ENQUEUE_REQUEST, [stream, request])?;
+    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    let was_idle = rd32(c, stream.wrapping_add(SF_READ_STATE)) == 0;
+    if was_idle {
+        c.sw(stream.wrapping_add(SF_READ_STATE), 1);
+    }
+    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    if was_idle {
+        let priority_at = if rd32(c, stream.wrapping_add(SF_URGENT)) != 0 {
+            SF_URGENT_PRIORITY
+        } else {
+            SF_PRIORITY
+        };
+        let priority = rd32(c, stream.wrapping_add(priority_at));
+        gcall(c, SF_START_NEXT_REQUEST, [stream, priority])?;
+    }
+    Ok(rd32(c, request.wrapping_add(REQ_ID)))
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -776,9 +850,23 @@ fn a_computer_actor_rider_roll_fitted_trick(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
-/// The replacements of this unit: (address, adapter, name). `StreamFile_QueueRange`
-/// (0x003e_0c88) is held out (see the module header).
+fn a_stream_file_queue_range(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = stream_file_queue_range(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    if let Ok(id) = r {
+        set_ret(c, id);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
+/// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x003e_0c88,
+        a_stream_file_queue_range,
+        "StreamFile_QueueRange",
+    ),
     (
         0x002f_ee98,
         a_world_obj_factory_add_dynamic_particle_data,
@@ -1829,5 +1917,142 @@ mod tests {
             let mut r = prepare(c, seed, ENTRY_FITTED);
             seed_roll(c, &mut r, seed);
         });
+    }
+}
+
+/// `StreamFile_QueueRange` against the generated body (n47), the old side's `StreamFile_Validate`
+/// folded, `strncpy` running for real on both sides and every other callee faked (compared by
+/// arguments; `StreamFile_AllocRequest` answers a request or 0 through the test map).
+///
+/// Branches reached: null handle; a block without the signature; a high-bit handle; no free
+/// request (0, nothing else called); request taken with a short or a 255+ character name; the
+/// stream idle (marked busy, next request started at the urgent priority when the flag is set,
+/// else the normal one) and already busy (mutex taken and released, nothing started).
+#[cfg(all(test, feature = "ee-reference"))]
+mod queue_range_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
+    use crate::difftest::{Rng, DATA};
+    use crate::ssx3_ee;
+    use std::ptr::addr_of_mut;
+
+    /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
+    const GATE: u32 = DATA + 0x4e90;
+    const MAGIC: u32 = 0x5e47_f203;
+    const Q: u32 = DATA + 0x174_0000 + 0x3_4000;
+    const ENTRY: u32 = 0x003e_0c88;
+    const STREAM: u32 = Q;
+    const CHANNEL: u32 = Q + 0x400;
+    const REQUEST: u32 = Q + 0x1000;
+    const NAME: u32 = Q + 0x1400;
+    const ALLOC_ANSWER: u32 = Q + 0x1800;
+    const RESULT: u32 = Q + 0x1810;
+    const SIGNATURE: u32 = 0x4d52_5453;
+
+    macro_rules! queue_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    $(
+                        hook(
+                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            $name,
+                            prev_cell($name),
+                        );
+                    )*
+                });
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    queue_fakes! {
+        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+        fake_alloc s14 OVERRIDE_003DFCD8 f_003dfcd8__generated |c| fakes::fake_call(c, 0x003d_fcd8);
+        fake_enqueue s14 OVERRIDE_003DFD58 f_003dfd58__generated |c| fakes::fake_call(c, 0x003d_fd58);
+        fake_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
+        fake_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);
+        fake_start_next s14 OVERRIDE_003E0270 f_003e0270__generated |c| fakes::fake_call(c, 0x003e_0270);
+    }
+
+    /// `StreamFile_AllocRequest` answers what the fixture says (a request or 0).
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == 0x003d_fcd8 {
+            let answer = c.bus.read32(ALLOC_ANSWER) as u64;
+            Map::AsWith(*r, answer)
+        } else {
+            Map::Keep
+        }
+    }
+
+    fn setup(c: &mut Cpu, seed: u32) {
+        let mut r: Rng = fakes::machine(c, seed, 0x5e47_f203_0000, 0);
+        c.pc = ENTRY;
+        arm(c);
+        c.bus.write32(STREAM, SIGNATURE);
+        c.bus.write32(STREAM + SF_MUTEX, r.next_u32());
+        let state = if seed % 3 == 0 {
+            0
+        } else {
+            1 + r.next_u32() % 2
+        };
+        c.bus.write32(STREAM + SF_READ_STATE, state);
+        c.bus.write32(STREAM + SF_PRIORITY, 1 + r.next_u32() % 100);
+        c.bus
+            .write32(STREAM + SF_URGENT_PRIORITY, 101 + r.next_u32() % 100);
+        c.bus.write32(STREAM + SF_URGENT, r.next_u32() % 2);
+        c.bus.write32(CHANNEL, STREAM);
+        // The request: an id the call hands back and random bytes the call overwrites.
+        for i in 0..0x120 / 4 {
+            c.bus.write32(REQUEST + 4 * i, r.next_u32());
+        }
+        c.bus
+            .write32(ALLOC_ANSWER, if seed % 7 == 5 { 0 } else { REQUEST });
+        // The name: 0 to 299 non-zero characters, then a terminator.
+        let len = [0, 1, 7, 100, 254, 255, 256, 299][r.next_u32() as usize % 8];
+        for i in 0..len {
+            c.bus.write8(NAME + i, 0x41 + (r.next_u32() % 26) as u8);
+        }
+        c.bus.write8(NAME + len, 0);
+        let handle = match seed % 11 {
+            3 => 0,
+            6 => {
+                c.bus.write32(STREAM, r.next_u32() | 1);
+                CHANNEL as u64
+            }
+            9 => CHANNEL as u64 | 1 << 40,
+            _ => CHANNEL as u64,
+        };
+        c.g[A0][0] = handle;
+        c.g[A1][0] = sx(NAME);
+        c.g[A2][0] = sx(r.next_u32());
+        c.g[A3][0] = sx(r.next_u32());
+    }
+
+    fn old(c: &mut Cpu) {
+        ssx3_ee::s14::f_003e0c88__generated(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    fn new(c: &mut Cpu) {
+        a_stream_file_queue_range(c);
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    #[test]
+    fn stream_file_queue_range_boundary() {
+        fakes::boundary_mapped(old, new, 260, &setup, map, &[]);
     }
 }

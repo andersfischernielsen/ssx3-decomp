@@ -93,7 +93,7 @@ const SELF_FADE_PENDING: u32 = 0x1c8;
 const SELF_RESTART: u32 = 0x1cc;
 const SELF_IDLE: u32 = 0x1d0;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_HOLDER: u32 = 0x10;
 const VIEW_CACHE: u32 = 0x10;
 const VIEW_ACTIVE: u32 = 0x250;

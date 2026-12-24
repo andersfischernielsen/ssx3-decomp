@@ -86,7 +86,7 @@ const KILL_MODE: u32 = 0x30;
 const KILL_PARENT: u32 = 0x18;
 const KILL_VTABLE: u32 = 0xc;
 const NOTIFY_SLOT_DELTA: u32 = 0x8;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const NOTIFY_SLOT_FN: u32 = 0x0c;
 const KILL_NOTIFY_FLAGS: u64 = 3;
 const ALLOC_SIZE: u64 = 0x1c;
@@ -96,7 +96,7 @@ const RESTORE_NODE_NAME: u64 = 0x0048_e748;
 
 // Stream virtual slot (`cPbStream::Write`-style: `{i16 delta; i16; u32 fn}` at `+8`).
 const STREAM_WRITE_DELTA: u32 = 0x8;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const STREAM_WRITE_FN: u32 = 0xc;
 const DEBOUNCE_FIELD_1: u32 = 0x2c;
 const DEBOUNCE_FIELD_2: u32 = 0x30;

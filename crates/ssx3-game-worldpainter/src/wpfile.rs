@@ -10,35 +10,25 @@
 //! 64-bit argument lanes (same-unit calls included, so the call logs match the generated
 //! bodies').
 //!
-//! Held out of `TYPED` under Rule 4 (`ssx3-game` keeps the old bodies; implemented and
-//! boundary-tested here for the record):
+//! `WPFile_PollLoad` and `WPFile_BeginLoad` are native: the async result comes back by value from
+//! `ssx3_game_sys::ea_stream_file::async_file_get_result_value` (a request the handle does not
+//! name leaves both words zero, as the old zeroed frame did), and the file name is built from
+//! `ssx3_game_bx::bxstring` value cores (`str_bar_d + fileName + str_swp` as Rust text-pointer
+//! values; the same allocation, copy and free calls as the old `cBXString` family, no temporary
+//! in a guest frame).
 //!
-//! - `WPFile_PollLoad` (0x002bb3f0): the old 0x40-byte frame holds two 32-bit out-words at
-//!   `frame+0` (the released pack-data pointer) and `frame+4` (its pack size).
-//!   `AsyncFile_GetResult` (0x003df9d8, `ssx3_game_sys::ea_stream_file`, which can also return
-//!   the two words by value) writes both through the caller's pointers; the body reads
-//!   them back (`null`/`<= 0` tests, allocation sizes, copy sizes) and passes `frame+0` on to
-//!   legacy `WPData_GetUnpackedSize` (0x003b4818), `WPData_Unpack` (0x003b47f8),
-//!   `EA_MemCopy` (0x003e6574) and `MEM_free` (0x002523a8). Exact frontier: the two-word
-//!   out-pair `frame+0..frame+7` / `AsyncFile_GetResult` (0x003df9d8).
-//! - `WPFile_BeginLoad` (0x002bb4d8): the old 0x50-byte frame holds two 0x10-byte `cBXString`
-//!   temporaries at `frame+0` (`a`) and `frame+0x10` (`b`). Legacy
-//!   `cBXString_OpPlusCStrStr` (0x003186d0) and `cBXString_OpPlusStrCStr` (0x00318630) write them
-//!   across calls; `a.p` at `frame+0` is read back and passed to legacy `AsyncFile_Load`
-//!   (0x003df690), and both are destroyed by legacy `cBXString_dtor` (0x00318260). Exact
-//!   frontier: the `cBXString` temporary buffers `frame+0..frame+0x1f`
-//!   (`0x003186d0`/`0x00318630`/`0x00318260`).
-//!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (except the
-//! two held scratch buffers above), stale argument registers for callees that ignore them, and
-//! stale return values of the void bodies (no remaining caller reads them). Kernel services:
-//! none (every callee is a guest function or a memory/file helper, no semaphore or thread call).
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, and stale return values of the void bodies
+//! (no remaining caller reads them). Kernel services: none (the async result wait is inside the
+//! owned core).
 
 use crate::abi::{arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
-use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
+use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,29 +41,16 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `WPFile_Relocate(self)`.
 const WP_FILE_RELOCATE: u32 = 0x002b_b5f0;
 
-// Held-only callees (see the module header).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `AsyncFile_GetStatus(handle)` (`AsyncFile_IsDone`).
 const ASYNC_FILE_GET_STATUS: u32 = 0x003d_f980;
-#[cfg(all(test, feature = "ee-reference"))]
-const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
-#[cfg(all(test, feature = "ee-reference"))]
+/// `WPData_GetUnpackedSize(data)`, `operator new` (named), `WPData_Unpack(src, dst)`,
+/// `EA_MemCopy`, `MEM_free`, `AsyncFile_Load(name, flags)`.
 const WP_UNPACKED_SIZE: u32 = 0x003b_4818;
-#[cfg(all(test, feature = "ee-reference"))]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-#[cfg(all(test, feature = "ee-reference"))]
 const WP_UNPACK: u32 = 0x003b_47f8;
-#[cfg(all(test, feature = "ee-reference"))]
 const EA_MEM_COPY: u32 = 0x003e_6574;
-#[cfg(all(test, feature = "ee-reference"))]
 const WP_MEM_FREE: u32 = 0x0025_23a8;
-#[cfg(all(test, feature = "ee-reference"))]
-const C_BXSTRING_OP_PLUS_CSTR: u32 = 0x0031_86d0;
-#[cfg(all(test, feature = "ee-reference"))]
-const C_BXSTRING_OP_PLUS_STR_CSTR: u32 = 0x0031_8630;
-#[cfg(all(test, feature = "ee-reference"))]
 const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
-#[cfg(all(test, feature = "ee-reference"))]
-const C_BXSTRING_DTOR: u32 = 0x0031_8260;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
@@ -84,23 +61,11 @@ const WP_ASYNC_HANDLE: u32 = 0x04;
 const WP_HEADER: u32 = 0x08;
 
 /// Named allocation tag and flags used by the load poll's `operator new`.
-#[cfg(all(test, feature = "ee-reference"))]
 const STR_WP_FILE: u64 = 0x004a_3868;
-#[cfg(all(test, feature = "ee-reference"))]
 const ALLOC_FLAGS: u64 = 0x2000_0000;
 /// The load path's two string constants (`str_bar_d` and `str_swp`).
-#[cfg(all(test, feature = "ee-reference"))]
 const STR_BAR_D: u64 = 0x004a_3870;
-#[cfg(all(test, feature = "ee-reference"))]
 const STR_SWP: u64 = 0x004a_3878;
-
-/// The old stack frames of the two held functions (the scratch buffers keep their layout).
-#[cfg(all(test, feature = "ee-reference"))]
-const POLL_FRAME: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
-const BEGIN_FRAME: u32 = 0x50;
-#[cfg(all(test, feature = "ee-reference"))]
-const BEGIN_B_OFFSET: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -112,20 +77,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `bytes` bytes below `sp` (the held functions' old frames);
-/// `sp` is restored on success and left lowered on an unwind (as the old prologue/epilogue).
-#[cfg(all(test, feature = "ee-reference"))]
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- WPFile_ctor (0x2bb370). -------------------------------------------------------------------
@@ -159,16 +110,15 @@ pub fn wpfile_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     Ok(())
 }
 
-// --- WPFile_PollLoad (0x2bb3f0), held under Rule 4. -------------------------------------------
+// --- WPFile_PollLoad (0x2bb3f0). ---------------------------------------------------------------
 
 /// `void WPFile_PollLoad(WPFile* self)` (0x2bb3f0, `cWorldPainterSection::update`): when the
-/// state at `+0` is 1 and `AsyncFile_GetStatus(handle)` answers 1, take the async result
-/// through `AsyncFile_GetResult`'s two out-words, allocate the header (`operator new` named
+/// state at `+0` is 1 and `AsyncFile_GetStatus(handle)` answers 1, take the async result (the
+/// pack data pointer and its size, by value), allocate the header (`operator new` named
 /// `"WPFile"`), unpack it with `WPData_GetUnpackedSize`/`WPData_Unpack` when the unpacked size
 /// is positive or copy it with `EA_MemCopy` from the pack size otherwise, free the pack buffer
-/// with `MEM_free`, and set the state to 2. Held out of `TYPED` under Rule 4 (the legacy
-/// out-pair in the private frame); see the module header.
-#[cfg(all(test, feature = "ee-reference"))]
+/// with `MEM_free`, and set the state to 2. A handle the async layer does not know leaves both
+/// words zero (null data: nothing to unpack, state 2).
 pub fn wpfile_poll_load(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     if c.lh(this.wrapping_add(WP_STATE)) != 1 {
@@ -179,88 +129,64 @@ pub fn wpfile_poll_load(c: &mut Cpu, this_full: u64) -> R<()> {
     if status != 1 {
         return Ok(());
     }
-    with_frame(c, POLL_FRAME, |c, frame| {
-        c.sw(frame, 0);
-        c.sw(frame.wrapping_add(4), 0);
-        let handle = c.lw(this.wrapping_add(WP_ASYNC_HANDLE));
-        let out_a = c.g[SP][0];
-        let out_b = c.g[SP][0] | 4;
-        call_full(
-            c,
-            ASYNC_FILE_GET_RESULT,
-            [handle, out_a, out_b, 0, 0, 0, 0, 0],
-        )?;
-        let pack_data = c.lw(frame);
-        let pack_size = c.lw(frame.wrapping_add(4));
-        if pack_data != 0 && (pack_size as i64) > 0 {
-            let unpacked = call_full(c, WP_UNPACKED_SIZE, [pack_data, 0, 0, 0, 0, 0, 0, 0])?;
-            if (unpacked as i64) > 0 {
-                let header = call_full(
-                    c,
-                    OPERATOR_NEW_NAMED,
-                    [unpacked, STR_WP_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
-                )?;
-                let src = c.lw(frame);
-                c.sw(this.wrapping_add(WP_HEADER), header);
-                call_full(c, WP_UNPACK, [src, header, 0, 0, 0, 0, 0, 0])?;
-            } else {
-                let size = c.lw(frame.wrapping_add(4));
-                let header = call_full(
-                    c,
-                    OPERATOR_NEW_NAMED,
-                    [size, STR_WP_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
-                )?;
-                let src = c.lw(frame);
-                let copy_size = c.lw(frame.wrapping_add(4));
-                c.sw(this.wrapping_add(WP_HEADER), header);
-                call_full(c, EA_MEM_COPY, [header, src, copy_size, 0, 0, 0, 0, 0])?;
-            }
-            let src = c.lw(frame);
-            call_full(c, WP_MEM_FREE, [src, 0, 0, 0, 0, 0, 0, 0])?;
+    let handle = c.lw(this.wrapping_add(WP_ASYNC_HANDLE));
+    let (data, bytes) = match async_file_get_result_value(c, handle)?.read {
+        Some(read) => (read.data, read.bytes),
+        None => (0, 0),
+    };
+    // The old body read both words back as sign-extended 32-bit loads.
+    let pack_data = sx(data);
+    let pack_size = sx(bytes);
+    if pack_data != 0 && (pack_size as i64) > 0 {
+        let unpacked = call_full(c, WP_UNPACKED_SIZE, [pack_data, 0, 0, 0, 0, 0, 0, 0])?;
+        if (unpacked as i64) > 0 {
+            let header = call_full(
+                c,
+                OPERATOR_NEW_NAMED,
+                [unpacked, STR_WP_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
+            )?;
+            c.sw(this.wrapping_add(WP_HEADER), header);
+            call_full(c, WP_UNPACK, [pack_data, header, 0, 0, 0, 0, 0, 0])?;
+        } else {
+            let header = call_full(
+                c,
+                OPERATOR_NEW_NAMED,
+                [pack_size, STR_WP_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
+            )?;
+            c.sw(this.wrapping_add(WP_HEADER), header);
+            call_full(
+                c,
+                EA_MEM_COPY,
+                [header, pack_data, pack_size, 0, 0, 0, 0, 0],
+            )?;
         }
-        c.sh(this.wrapping_add(WP_STATE), 2);
-        Ok(())
-    })
+        call_full(c, WP_MEM_FREE, [pack_data, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    c.sh(this.wrapping_add(WP_STATE), 2);
+    Ok(())
 }
 
-// --- WPFile_BeginLoad (0x2bb4d8), held under Rule 4. ------------------------------------------
+// --- WPFile_BeginLoad (0x2bb4d8). --------------------------------------------------------------
 
 /// `void WPFile_BeginLoad(WPFile* self, const cBXString* fileName)` (0x2bb4d8,
 /// `cWorldPainterSection::load`): clear the streamed flag, build `str_bar_d + fileName +
-/// str_swp` in two `cBXString` temporaries, start `AsyncFile_Load(name, 0)`, store the handle
-/// at `+4`, destroy both temporaries (flag 2), and set the state to 1 for a positive signed
-/// handle or 2 otherwise. Held out of `TYPED` under Rule 4 (the legacy-written `cBXString`
-/// temporaries); see the module header.
-#[cfg(all(test, feature = "ee-reference"))]
+/// str_swp` as two `cBXString` values, start `AsyncFile_Load(name, 0)`, store the handle at
+/// `+4`, destroy both strings (the sum, then the prefix), and
+/// set the state to 1 for a positive signed handle or 2 otherwise.
 pub fn wp_file_begin_load(c: &mut Cpu, this_full: u64, file_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, BEGIN_FRAME, |c, frame| {
-        let a = frame;
-        let b = frame.wrapping_add(BEGIN_B_OFFSET);
-        let b_full = ssx3_ee_rt::cpu::sx(b) as u64;
-        c.sh(this.wrapping_add(WP_STREAMED), 0);
-        call_full(
-            c,
-            C_BXSTRING_OP_PLUS_CSTR,
-            [b_full, STR_BAR_D, file_full, 0, 0, 0, 0, 0],
-        )?;
-        let sp_full = c.g[SP][0];
-        call_full(
-            c,
-            C_BXSTRING_OP_PLUS_STR_CSTR,
-            [sp_full, b_full, STR_SWP, 0, 0, 0, 0, 0],
-        )?;
-        let name = c.lw(a);
-        let handle = call_full(c, ASYNC_FILE_LOAD, [name, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(WP_ASYNC_HANDLE), handle);
-        let sp_full = c.g[SP][0];
-        call_full(c, C_BXSTRING_DTOR, [sp_full, 2, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, C_BXSTRING_DTOR, [b_full, 2, 0, 0, 0, 0, 0, 0])?;
-        let handle = c.lw(this.wrapping_add(WP_ASYNC_HANDLE));
-        let state = if (handle as i64) > 0 { 1 } else { 2 };
-        c.sh(this.wrapping_add(WP_STATE), state);
-        Ok(())
-    })
+    c.sh(this.wrapping_add(WP_STREAMED), 0);
+    let file_text = c.lw(file_full as u32) as u32;
+    let b = bx::bx_string_op_plus_cstr_str_value(c, STR_BAR_D, file_text)?;
+    let a = bx::bx_string_op_plus_str_cstr_value(c, b, STR_SWP)?;
+    let handle = call_full(c, ASYNC_FILE_LOAD, [sx(a), 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(WP_ASYNC_HANDLE), handle);
+    bx::bx_string_dtor_value(c, a)?;
+    bx::bx_string_dtor_value(c, b)?;
+    let handle = c.lw(this.wrapping_add(WP_ASYNC_HANDLE));
+    let state = if (handle as i64) > 0 { 1 } else { 2 };
+    c.sh(this.wrapping_add(WP_STATE), state);
+    Ok(())
 }
 
 // --- WPFile_SetData (0x2bb570). ----------------------------------------------------------------
@@ -323,16 +249,12 @@ fn a_wpfile_dtor(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `WPFile_PollLoad` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_wpfile_poll_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = wpfile_poll_load(c, arg64(c, 0));
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `WPFile_BeginLoad` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_wp_file_begin_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = wp_file_begin_load(c, arg64(c, 0), arg64(c, 1));
@@ -352,13 +274,11 @@ fn a_wp_file_unload(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `WPFile_PollLoad` (0x002bb3f0) and `WPFile_BeginLoad` (0x002bb4d8) are held out under
-/// Rule 4 (legacy scratch written and read back across calls; see the module header); their old
-/// bodies stay installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002b_b370, a_wpfile_ctor, "WPFile_ctor"),
     (0x002b_b390, a_wpfile_dtor, "WPFile_dtor"),
+    (0x002b_b3f0, a_wpfile_poll_load, "WPFile_PollLoad"),
+    (0x002b_b4d8, a_wp_file_begin_load, "WPFile_BeginLoad"),
     (0x002b_b570, a_wp_file_set_data, "WPFile_SetData"),
     (0x002b_b5a8, a_wp_file_unload, "WPFile_Unload"),
 ];
@@ -382,19 +302,17 @@ mod tests {
     /// Private fixture range `0x1dc_0000 .. 0x1e0_0000` (within RAM, below the stack).
     const F: u32 = 0x01dc_0000;
     const FILE: u32 = F + 0x1000;
-    const NAME: u32 = F + 0x2000;
     const BUFFER: u32 = F + 0x3000;
     const RESULT: u32 = F + 0x3_f000;
     const CFG: u32 = F + 0x3_f100;
     const CFG_UNWIND: u32 = CFG;
-    const CFG_DTOR_SEEN: u32 = CFG + 0x04;
+    const BUMP: u32 = CFG + 0x04;
     const MAIL_IS_DONE: u32 = CFG + 0x08;
     const MAIL_RESULT_BUF: u32 = CFG + 0x10;
     const MAIL_RESULT_SIZE: u32 = CFG + 0x14;
     const MAIL_UNPACKED: u32 = CFG + 0x18;
     const MAIL_NEW: u32 = CFG + 0x20;
     const MAIL_LOAD_HANDLE: u32 = CFG + 0x28;
-    const MAIL_A_NAME: u32 = CFG + 0x30;
 
     const UNWIND_FREE: u32 = 1 << 0;
     const UNWIND_DELETE: u32 = 1 << 1;
@@ -405,11 +323,7 @@ mod tests {
     const UNWIND_UNPACK: u32 = 1 << 6;
     const UNWIND_MEM_COPY: u32 = 1 << 7;
     const UNWIND_WP_MEM_FREE: u32 = 1 << 8;
-    const UNWIND_STR_PLUS_CSTR: u32 = 1 << 9;
-    const UNWIND_STR_PLUS_STR_CSTR: u32 = 1 << 10;
     const UNWIND_ASYNC_LOAD: u32 = 1 << 11;
-    const UNWIND_DTOR_A: u32 = 1 << 12;
-    const UNWIND_DTOR_B: u32 = 1 << 13;
     const UNWIND_RELOCATE: u32 = 1 << 14;
 
     fn full64(r: &mut Rng) -> u64 {
@@ -508,13 +422,95 @@ mod tests {
         MAIL_UNPACKED,
         ssx3_ee::s13::f_003b4818__generated
     );
-    gated_ans64!(
-        fake_operator_new,
-        0x0031_7e30,
-        UNWIND_OPERATOR_NEW,
-        MAIL_NEW,
-        ssx3_ee::s10::f_00317e30__generated
+    /// `operator new` (named): a bump allocation (unrecorded, as the leaf fakes of the `cBXString`
+    /// recipe) when `BUMP` is set, else the recorded mailbox answer.
+    fn fake_operator_new(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_operator_new),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        let bump = c.bus.read32(BUMP);
+        if bump != 0 {
+            c.bus.write32(BUMP, bump.wrapping_add(0x80));
+            c.g[V0][0] = bump as u64;
+            c.pc = c.g[RA][0] as u32;
+            return;
+        }
+        let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_OPERATOR_NEW != 0;
+        let ans = c.bus.read64(MAIL_NEW);
+        fakes::fake_call(c, 0x0031_7e30);
+        c.g[V0][0] = ans;
+        if unwind {
+            c.pc = 0xdead_0000;
+        }
+    }
+
+    /// `memcpy` and `strlen` (unrecorded leaves, as in the `cBXString` recipe).
+    fn fake_memcpy(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_memcpy),
+                ssx3_ee::s15::f_0041605c__generated,
+            );
+        }
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let n = u32::min(c.g[A2][0] as u32, 0x400);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        c.g[V0][0] = c.g[A0][0];
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_strlen(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_strlen),
+                ssx3_ee::s15::f_00416810__generated,
+            );
+        }
+        let ptr = c.g[A0][0] as u32;
+        let mut n = 0u32;
+        while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
+            n += 1;
+        }
+        c.g[V0][0] = n as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    // The owned `AsyncFile_GetResult` core's callees: recorded and dropped by `poll_map`.
+    gated!(
+        fake_from_handle,
+        0x003d_ef70,
+        0,
+        ssx3_ee::s14::f_003def70__generated
     );
+    gated!(
+        fake_async_free,
+        0x003d_efc0,
+        0,
+        ssx3_ee::s14::f_003defc0__generated
+    );
+    gated!(
+        fake_mutex_lock,
+        0x003e_5700,
+        0,
+        ssx3_ee::s14::f_003e5700__generated
+    );
+    gated!(
+        fake_mutex_unlock,
+        0x003e_5760,
+        0,
+        ssx3_ee::s14::f_003e5760__generated
+    );
+
     gated!(
         fake_unpack,
         0x003b_47f8,
@@ -532,12 +528,6 @@ mod tests {
         0x0025_23a8,
         UNWIND_WP_MEM_FREE,
         ssx3_ee::s06::f_002523a8__generated
-    );
-    gated!(
-        fake_str_plus_cstr,
-        0x0031_86d0,
-        UNWIND_STR_PLUS_CSTR,
-        ssx3_ee::s10::f_003186d0__generated
     );
     gated_ans64!(
         fake_async_load,
@@ -566,46 +556,6 @@ mod tests {
         c.bus.write32(out_a, buf);
         c.bus.write32(out_b, size);
         c.g[V0][0] = 1;
-        if unwind {
-            c.pc = 0xdead_0000;
-        }
-    }
-
-    /// `cBXString_OpPlusStrCStr(&a, &b, str)`: writes the configured name pointer at `a.p` (the
-    /// first word of the caller's temporary) so the next call's name reload sees it.
-    fn fake_str_plus_str_cstr(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_str_plus_str_cstr),
-                ssx3_ee::s10::f_00318630__generated,
-            );
-        }
-        let out_a = c.g[A0][0] as u32;
-        let name = c.bus.read32(MAIL_A_NAME);
-        let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_STR_PLUS_STR_CSTR != 0;
-        fakes::fake_call(c, 0x0031_8630);
-        c.bus.write32(out_a, name);
-        if unwind {
-            c.pc = 0xdead_0000;
-        }
-    }
-
-    /// `cBXString_dtor(&s, flags)`: unwinds on the first or the second call according to the
-    /// `UNWIND_DTOR_A`/`UNWIND_DTOR_B` bits (a per-machine call counter).
-    fn fake_bxstring_dtor(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bxstring_dtor),
-                ssx3_ee::s10::f_00318260__generated,
-            );
-        }
-        let n = c.bus.read32(CFG_DTOR_SEEN);
-        c.bus.write32(CFG_DTOR_SEEN, n.wrapping_add(1));
-        let bit = if n == 0 { UNWIND_DTOR_A } else { UNWIND_DTOR_B };
-        let unwind = c.bus.read32(CFG_UNWIND) & bit != 0;
-        fakes::fake_call(c, 0x0031_8260);
         if unwind {
             c.pc = 0xdead_0000;
         }
@@ -666,24 +616,39 @@ mod tests {
                 prev_cell(fake_wp_mem_free),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003186D0),
-                fake_str_plus_cstr,
-                prev_cell(fake_str_plus_cstr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318630),
-                fake_str_plus_str_cstr,
-                prev_cell(fake_str_plus_str_cstr),
-            );
-            hook(
                 addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF690),
                 fake_async_load,
                 prev_cell(fake_async_load),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-                fake_bxstring_dtor,
-                prev_cell(fake_bxstring_dtor),
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+                fake_memcpy,
+                prev_cell(fake_memcpy),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+                fake_strlen,
+                prev_cell(fake_strlen),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEF70),
+                fake_from_handle,
+                prev_cell(fake_from_handle),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEFC0),
+                fake_async_free,
+                prev_cell(fake_async_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
+                fake_mutex_lock,
+                prev_cell(fake_mutex_lock),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
+                fake_mutex_unlock,
+                prev_cell(fake_mutex_unlock),
             );
         });
     }
@@ -795,12 +760,16 @@ mod tests {
         });
     }
 
-    // --- WPFile_PollLoad (0x002bb3f0), held under Rule 4. --------------------------------------
+    // --- WPFile_PollLoad (0x002bb3f0). ---------------------------------------------------------
     // Branches: state other than 1 (0, 2, 3, -1); status other than 1 (0, high-bit-not-1, -1);
     // null pack data; non-positive pack size (0, -1); positive size with unpacked size <= 0
     // (0, -1) raw copy path and > 0 unpack path; non-canonical whole lanes for pack data, size,
-    // unpacked size and the new header; unwinds from status, get-result, unpacked-size, new,
-    // unpack, mem-copy and MEM_free; state 2 on every completed path.
+    // unpacked size and the new header; unwinds from status, unpacked-size, new, unpack, mem-copy
+    // and MEM_free (an unwind inside the owned result core is covered by its own tests in
+    // `ssx3_game_sys::ea_stream_file`); state 2 on every completed path. The typed side takes
+    // the result through the real core over a request slot (`SLOT`) holding the configured
+    // words; the core's lookup, mutex and free calls are dropped by `poll_map`, as is the old
+    // body's own `AsyncFile_GetResult` call. The core writes the slot's `waited` word: skipped.
 
     pair_void!(
         old_poll_load,
@@ -809,104 +778,160 @@ mod tests {
         a_wpfile_poll_load
     );
 
-    #[test]
-    fn wpfile_poll_load_boundary() {
-        fakes::boundary(old_poll_load, new_poll_load, 240, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002b_b3f0);
-            fill(c, &mut r, FILE, 8);
-            let kind = seed % 10;
-            let uw = (seed / 10) % 8;
-            let state = match kind {
-                0 => [0u16, 2, 3, 0xffff][((seed / 80) % 4) as usize],
-                _ => 1,
-            };
-            c.bus.write16(FILE, state);
-            let handle = match (seed / 37) % 4 {
-                0 => 0,
-                1 => BUFFER,
-                2 => 0x8000_0000,
-                _ => 0xffff_ffff,
-            };
-            c.bus.write32(FILE + 4, handle);
-            let mut buf = BUFFER + 0x2000;
-            let mut size = 0x40u32;
-            let mut unpacked = 0x40u64;
-            let mut newptr: u64 = (F + 0x6000) as u64;
-            let is_done = match kind {
-                1 => [0u64, 0x0000_0001_0000_0001, u64::MAX][((seed / 70) % 3) as usize],
-                8 => 0x0000_0001_0000_0001,
-                _ => 1,
-            };
-            match kind {
-                2 => buf = 0,
-                3 => {
-                    buf = BUFFER + 0x2000;
-                    size = if (seed / 3) % 2 == 0 { 0 } else { 0xffff_ffff };
-                }
-                4 => {
-                    buf = BUFFER + 0x2000;
-                    size = 0x40;
-                    unpacked = if (seed / 3) % 2 == 0 { 0 } else { u64::MAX };
-                }
-                5 => {
-                    buf = BUFFER + 0x2000;
-                    size = 0x100;
-                    unpacked = 0x40;
-                }
-                6 => {
-                    buf = 0x8000_1000;
-                    size = 0x7fff_ffff;
-                    unpacked = 0;
-                    newptr = 0xdead_beef_0000_6000;
-                }
-                7 => {
-                    buf = 0x8000_1000;
-                    size = 0x100;
-                    unpacked = 0x0000_0002_0000_0040;
-                    newptr = ((r.next_u32() as u64) << 32) | (F + 0x6000) as u64;
-                }
-                8 => {
-                    buf = BUFFER + 0x2000;
-                    size = 0x40;
-                }
-                9 => {
-                    buf = BUFFER + 0x2000;
-                    size = 0xffff_ffff;
-                    unpacked = 0;
-                }
-                _ => {}
-            }
-            c.bus.write64(MAIL_IS_DONE, is_done);
-            c.bus.write32(MAIL_RESULT_BUF, buf);
-            c.bus.write32(MAIL_RESULT_SIZE, size);
-            c.bus.write64(MAIL_UNPACKED, unpacked);
-            c.bus.write64(MAIL_NEW, newptr);
-            c.bus.write32(
-                CFG_UNWIND,
-                match uw {
-                    0 => 0,
-                    1 => UNWIND_IS_DONE,
-                    2 => UNWIND_GET_RESULT,
-                    3 => UNWIND_UNPACKED_SIZE,
-                    4 => UNWIND_OPERATOR_NEW,
-                    5 => UNWIND_UNPACK,
-                    6 => UNWIND_MEM_COPY,
-                    _ => UNWIND_WP_MEM_FREE,
-                },
-            );
-            c.g[A0][0] = ptr_hi(FILE, high_bits(&mut r, seed));
-            c.g[A1][0] = 0;
-            c.g[A2][0] = 0;
-            c.g[A3][0] = 0;
-        });
+    /// The request slot the owned `AsyncFile_GetResult` core reads (cancelled 0, operation done).
+    const SLOT: u32 = F + 0x5000;
+
+    fn poll_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003d_ef70 => fakes::Map::Drop(SLOT as u64),
+            0x003d_f9d8 | 0x003d_efc0 | 0x003e_5700 | 0x003e_5760 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
     }
 
-    // --- WPFile_BeginLoad (0x002bb4d8), held under Rule 4. -------------------------------------
+    #[test]
+    fn wpfile_poll_load_boundary() {
+        fakes::boundary_mapped(
+            old_poll_load,
+            new_poll_load,
+            240,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_b3f0);
+                fill(c, &mut r, FILE, 8);
+                let kind = seed % 10;
+                let uw = (seed / 10) % 8;
+                let state = match kind {
+                    0 => [0u16, 2, 3, 0xffff][((seed / 80) % 4) as usize],
+                    _ => 1,
+                };
+                c.bus.write16(FILE, state);
+                let handle = match (seed / 37) % 4 {
+                    0 => 0,
+                    1 => BUFFER,
+                    2 => 0x8000_0000,
+                    _ => 0xffff_ffff,
+                };
+                c.bus.write32(FILE + 4, handle);
+                let mut buf = BUFFER + 0x2000;
+                let mut size = 0x40u32;
+                let mut unpacked = 0x40u64;
+                let mut newptr: u64 = (F + 0x6000) as u64;
+                let is_done = match kind {
+                    1 => [0u64, 0x0000_0001_0000_0001, u64::MAX][((seed / 70) % 3) as usize],
+                    8 => 0x0000_0001_0000_0001,
+                    _ => 1,
+                };
+                match kind {
+                    2 => buf = 0,
+                    3 => {
+                        buf = BUFFER + 0x2000;
+                        size = if (seed / 3) % 2 == 0 { 0 } else { 0xffff_ffff };
+                    }
+                    4 => {
+                        buf = BUFFER + 0x2000;
+                        size = 0x40;
+                        unpacked = if (seed / 3) % 2 == 0 { 0 } else { u64::MAX };
+                    }
+                    5 => {
+                        buf = BUFFER + 0x2000;
+                        size = 0x100;
+                        unpacked = 0x40;
+                    }
+                    6 => {
+                        buf = 0x8000_1000;
+                        size = 0x7fff_ffff;
+                        unpacked = 0;
+                        newptr = 0xdead_beef_0000_6000;
+                    }
+                    7 => {
+                        buf = 0x8000_1000;
+                        size = 0x100;
+                        unpacked = 0x0000_0002_0000_0040;
+                        newptr = ((r.next_u32() as u64) << 32) | (F + 0x6000) as u64;
+                    }
+                    8 => {
+                        buf = BUFFER + 0x2000;
+                        size = 0x40;
+                    }
+                    9 => {
+                        buf = BUFFER + 0x2000;
+                        size = 0xffff_ffff;
+                        unpacked = 0;
+                    }
+                    _ => {}
+                }
+                c.bus.write64(MAIL_IS_DONE, is_done);
+                c.bus.write32(MAIL_RESULT_BUF, buf);
+                c.bus.write32(MAIL_RESULT_SIZE, size);
+                c.bus.write64(MAIL_UNPACKED, unpacked);
+                c.bus.write64(MAIL_NEW, newptr);
+                c.bus.write32(
+                    CFG_UNWIND,
+                    match uw {
+                        0 => 0,
+                        1 => UNWIND_IS_DONE,
+                        2 => 0,
+                        3 => UNWIND_UNPACKED_SIZE,
+                        4 => UNWIND_OPERATOR_NEW,
+                        5 => UNWIND_UNPACK,
+                        6 => UNWIND_MEM_COPY,
+                        _ => UNWIND_WP_MEM_FREE,
+                    },
+                );
+                c.g[A0][0] = ptr_hi(FILE, high_bits(&mut r, seed));
+                c.g[A1][0] = 0;
+                c.g[A2][0] = 0;
+                c.g[A3][0] = 0;
+                // The slot the owned result core reads: data starts at `cursor - bytes`.
+                c.bus.write32(SLOT + 0x8, size);
+                c.bus.write32(SLOT + 0x10, 0);
+                c.bus.write32(SLOT + 0x1c, 0);
+                c.bus.write32(SLOT + 0x2c, buf.wrapping_add(size));
+            },
+            poll_map,
+            &[SLOT..SLOT + 0x30],
+        );
+    }
+
+    // --- WPFile_BeginLoad (0x002bb4d8). --------------------------------------------------------
     // Branches: async handle positive, zero, negative (-1) and stored-low-word sign cases; state
-    // 1 vs 2; whole high bits of the fileName lane forwarded to the first string call; name
-    // pointer written into the temporary by the second string call (positive, negative, zero);
-    // unwinds from each of the two string calls, the load, and the first and the second
-    // destructor.
+    // 1 vs 2; whole high bits of the fileName lane (the holder pointer is its low word); file
+    // names of length 0, 3 and 10; the shared empty string as `gp + 0xda0`'s word or a static
+    // string of its own; unwinds from `AsyncFile_Load` and from the free the sum's destructor
+    // makes. The real generated `cBXString` family runs on the old side with the leaf
+    // allocator, `memcpy` and `strlen` answered here; `begin_map` drops the records of its entry
+    // points and of what they call among themselves, so the typed side's value cores compare
+    // through the leaf calls only (what the family wrote stays in the whole-RAM diff).
+
+    const EMPTY_STRING: u32 = 0x0048_dcd4;
+    const HOLDER: u32 = F + 0x400;
+    const NAME_TEXT: u32 = F + 0x420;
+    const ALT_EMPTY: u32 = F + 0x500;
+    const HEAP: u32 = F + 0x1_0000;
+
+    fn put_text(c: &mut Cpu, a: u32, text: &[u8]) {
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(a.wrapping_add(i as u32), *b);
+        }
+        c.bus.write8(a.wrapping_add(text.len() as u32), 0);
+    }
+
+    /// A static string: negative count, length and capacity words, the characters.
+    fn put_static_string(c: &mut Cpu, text_at: u32, text: &[u8]) {
+        c.bus.write32(text_at.wrapping_sub(0xc), 0xffff_ffff);
+        c.bus.write32(text_at.wrapping_sub(8), text.len() as u32);
+        c.bus.write32(text_at.wrapping_sub(4), text.len() as u32);
+        put_text(c, text_at, text);
+    }
+
+    fn begin_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0031_7fe8 | 0x0031_8040 | 0x0031_80b8 | 0x0031_8120 | 0x0031_8188 | 0x0031_81e8
+            | 0x0031_8260 | 0x0031_82d8 | 0x0031_83d8 | 0x0031_8448 | 0x0031_84e8 | 0x0031_8540
+            | 0x0031_8630 | 0x0031_86d0 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
 
     pair_void!(
         old_begin_load,
@@ -917,46 +942,62 @@ mod tests {
 
     #[test]
     fn wp_file_begin_load_boundary() {
-        fakes::boundary(old_begin_load, new_begin_load, 240, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002b_b4d8);
-            fill(c, &mut r, FILE, 8);
-            let handle = match seed % 5 {
-                0 => 1,
-                1 => 0,
-                2 => u64::MAX,
-                3 => 0x0000_0002_0000_0005,
-                _ => 0x0000_0000_8000_0000,
-            };
-            c.bus.write64(MAIL_LOAD_HANDLE, handle);
-            let name = match (seed / 30) % 4 {
-                0 => NAME,
-                1 => 0x8000_2000,
-                2 => 0,
-                _ => NAME + 0x100,
-            };
-            c.bus.write32(MAIL_A_NAME, name);
-            c.bus.write32(
-                CFG_UNWIND,
-                match (seed / 5) % 6 {
-                    0 => 0,
-                    1 => UNWIND_STR_PLUS_CSTR,
-                    2 => UNWIND_STR_PLUS_STR_CSTR,
-                    3 => UNWIND_ASYNC_LOAD,
-                    4 => UNWIND_DTOR_A,
-                    _ => UNWIND_DTOR_B,
-                },
-            );
-            let file_full = match (seed / 3) % 4 {
-                0 => 0,
-                1 => full64(&mut r),
-                2 => 0xdead_beef_0000_0000 | (F + 0x400) as u64,
-                _ => (F + 0x400) as u64,
-            };
-            c.g[A0][0] = ptr_hi(FILE, high_bits(&mut r, seed));
-            c.g[A1][0] = file_full;
-            c.g[A2][0] = 0;
-            c.g[A3][0] = 0;
-        });
+        fakes::boundary_mapped(
+            old_begin_load,
+            new_begin_load,
+            240,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_b4d8);
+                fill(c, &mut r, FILE, 8);
+                let handle = match seed % 5 {
+                    0 => 1,
+                    1 => 0,
+                    2 => u64::MAX,
+                    3 => 0x0000_0002_0000_0005,
+                    _ => 0x0000_0000_8000_0000,
+                };
+                c.bus.write64(MAIL_LOAD_HANDLE, handle);
+                c.bus.write32(BUMP, HEAP);
+                c.bus.write32(
+                    CFG_UNWIND,
+                    match (seed / 5) % 6 {
+                        0 | 1 | 2 => 0,
+                        3 | 4 => UNWIND_ASYNC_LOAD,
+                        _ => UNWIND_FREE,
+                    },
+                );
+                // The shared empty string, the literals and the file name.
+                put_static_string(c, EMPTY_STRING, b"");
+                put_static_string(c, ALT_EMPTY, b"");
+                let empty = if (seed / 7) % 2 == 0 {
+                    EMPTY_STRING
+                } else {
+                    ALT_EMPTY
+                };
+                c.bus
+                    .write32(crate::difftest::GAME_GP.wrapping_add(0xda0), empty);
+                put_text(c, STR_BAR_D as u32, b"DATA/");
+                put_text(c, STR_SWP as u32, b".swp");
+                let name: &[u8] = match (seed / 3) % 3 {
+                    0 => b"",
+                    1 => b"abc",
+                    _ => b"WorldPaint",
+                };
+                put_static_string(c, NAME_TEXT, name);
+                c.bus.write32(HOLDER, NAME_TEXT);
+                let file_full = match (seed / 3) % 4 {
+                    0 => HOLDER as u64,
+                    1 => 0xdead_beef_0000_0000 | HOLDER as u64,
+                    _ => high_bits(&mut r, seed) | HOLDER as u64,
+                };
+                c.g[A0][0] = ptr_hi(FILE, high_bits(&mut r, seed));
+                c.g[A1][0] = file_full;
+                c.g[A2][0] = 0;
+                c.g[A3][0] = 0;
+            },
+            begin_map,
+            &[],
+        );
     }
 
     // --- WPFile_SetData (0x002bb570). ----------------------------------------------------------

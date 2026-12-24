@@ -39,11 +39,11 @@ const ENGINE_SOUND: u32 = 0x14;
 const STATE_STACK: u32 = 0x18;
 const APP_BACKEND: u32 = 0x78;
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_ENGINE: u32 = 0x48;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_STATE: u32 = 0x214;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_RESTART_BLOCKED: u32 = 0x224;
 const HUD_REPLAY: u32 = 0x64;
 const HUD_REQUEST: u32 = 0x68;

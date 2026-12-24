@@ -19,12 +19,8 @@
 //! - `ProtoPingResponse` stages its 16-byte reply header in its frame with the old unaligned
 //!   word helpers and re-reads the ping's reply pointer between stores, preserving aliasing.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level bodies stay in `ssx3-game`; typed
-//! bodies and boundary tests are kept here for the record):
-//! - `NetGameUtilQuery` (0x003e72a0): its old `0x80` frame holds the DirtyRpc request record at
-//!   `sp+0x10`, written by legacy `DirtyRpc_InitRequest` (0x003f4c98) and passed on to
-//!   `DirtyRpc_Call` (0x003f4c68), and the reply word at `sp+0x20`, written by legacy
-//!   `DirtyRpc_Call` and read back by typed code as the result.
+//! - `NetGameUtilQuery` (0x003e72a0): a `gmut`/`quer` request to the game finder; the request
+//!   record and the answer word are in its frame.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves
 //! (apart from the scratch frames and stack arguments above), event delivery timing (native code
@@ -109,23 +105,16 @@ const PING_HEAD: i64 = 0x10;
 /// Four-char codes and constants.
 const TAG_PING: u32 = 0x7069_6e67;
 const PING_MODULE: &[u8; 4] = b"ping";
-#[cfg(all(test, feature = "ee-reference"))]
-const TAG_GMUT: u32 = 0x676d_7574;
-#[cfg(all(test, feature = "ee-reference"))]
-const TAG_QUER: u32 = 0x7175_6572;
 const TAG_RESP: u32 = 0x7265_7370;
 const TAG_DQUE: u64 = 0x4451_5545;
 const PING_RESPONSE_RECORD: u32 = 0x0051_eee8;
 const PING_RESPONSE_CALLBACK: u32 = 0x003e_74e8;
 const PING_RESPONSE_SIZE: u32 = 0x800;
-#[cfg(all(test, feature = "ee-reference"))]
 const DEFAULT_QUERY_NAME: u32 = 0x004a_4868;
 /// A room's count of players, and its text.
 const ROOM_COUNT: u32 = 0x10;
 const ROOM_COUNT_TEXT: u32 = 0x14;
 const REQ_ID_MASK: u64 = 0x7fff_ffff;
-#[cfg(all(test, feature = "ee-reference"))]
-const ALLOC_ONE: u64 = 1;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -180,34 +169,21 @@ fn store_qword_unaligned(c: &mut Cpu, addr: u32, value: u64) {
     c.sdr(T0, addr);
 }
 
-// --- NetGameUtilQuery (0x003e72a0), held under Rule 4. -----------------------------------------
+// --- NetGameUtilQuery (0x003e72a0). ------------------------------------------------------------
 
-/// `long NetGameUtilQuery(long ctx, const char* name, long a, long b)` (0x3e72a0), held under Rule
-/// 4: its stack frame holds the legacy `DirtyRpc_InitRequest` record and the legacy
-/// `DirtyRpc_Call` reply word. Kept as typed code for the record (not installed).
-#[cfg(all(test, feature = "ee-reference"))]
+/// `long NetGameUtilQuery(long ctx, const char* name, long a, long b)` (0x3e72a0): ask the game
+/// finder about `name` (no name is the empty one), passing `a` and `b` along; returns the answer.
 pub fn net_game_util_query(c: &mut Cpu, ctx: u64, name: u64, a: u64, b: u64) -> R<u64> {
-    with_frame(c, 0x80, |c, frame| {
-        let name_ptr = if name == 0 {
-            sx(DEFAULT_QUERY_NAME)
-        } else {
+    const MODULE: &[u8; 4] = b"gmut";
+    const TEXT: u64 = u64::MAX;
+    request_frame(c, 0x80, |c, sp| {
+        let name = if name != 0 {
             name
+        } else {
+            sx(DEFAULT_QUERY_NAME)
         };
-        let req = sx(frame.wrapping_add(0x10));
-        call_full(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            [req, TAG_GMUT as u64, TAG_QUER as u64, 0, 0, 0, 0, 0],
-        )?;
-        let reply_slot = sx(frame.wrapping_add(0x20));
-        c.sw(frame, ALLOC_ONE);
-        c.sw(frame.wrapping_add(8), reply_slot);
-        call_full(
-            c,
-            DIRTY_RPC_CALL,
-            [req, 5, ctx, 0, name_ptr, 0xffff_ffff_ffff_ffff, a, b],
-        )?;
-        Ok(c.lw(frame.wrapping_add(0x20)))
+        let args = [5, ctx, 0, name, TEXT, a, b];
+        Request::new(c, sp, MODULE, b"quer").ask(c, sp + ANSWER, args)
     })
 }
 
@@ -252,13 +228,118 @@ pub fn proto_ping_request(c: &mut Cpu, ping: u32, address: u64, data: u64, size:
 
 // --- ProtoPingResponse (0x003e7500). -----------------------------------------------------------
 
+/// Where a taken ping reply goes: the guest buffers of [`proto_ping_response`], or Rust values
+/// ([`proto_ping_reply`]). The reply buffer is read between the stores, as the old body did.
+trait ReplyTaker {
+    /// Is the 16-byte header wanted?
+    fn wants_header(&self) -> bool;
+    /// Header word `index` (0..4).
+    fn header_word(&mut self, c: &mut Cpu, index: u32, word: u32);
+    /// The payload (the reply's bytes after the header; the reply buffer is `ping+0x10`).
+    fn payload(&mut self, c: &mut Cpu, ping: u32) -> R<()>;
+}
+
+/// The old destination: the header at `out`, the payload at `dst` (at most `*lenp` bytes, which
+/// is lowered to the payload's size when that is smaller).
+struct GuestReply {
+    dst: u64,
+    lenp: u64,
+    out: u64,
+}
+
+impl ReplyTaker for GuestReply {
+    fn wants_header(&self) -> bool {
+        self.out != 0
+    }
+
+    fn header_word(&mut self, c: &mut Cpu, index: u32, word: u32) {
+        let at = (self.out as u32).wrapping_add(4 * index);
+        if index == 0 {
+            c.sw(at, word.into());
+        } else {
+            store_word_unaligned(c, at, word);
+        }
+    }
+
+    fn payload(&mut self, c: &mut Cpu, ping: u32) -> R<()> {
+        let lenp = self.lenp;
+        if lenp != 0 {
+            let count_word = c.lw(ping);
+            let len_word = c.lw(lenp as u32);
+            let sub = sx((count_word as u32).wrapping_sub(0x10));
+            let cap = (sub as i64) < (len_word as i64);
+            let src_base = if cap {
+                c.sw(lenp as u32, sub);
+                c.lw(ping.wrapping_add(PING_BUFFER))
+            } else {
+                c.lw(ping.wrapping_add(PING_BUFFER))
+            };
+            let len = c.lw(lenp as u32);
+            let src = sx((src_base as u32).wrapping_add(0x10));
+            call_full(c, MEMCPY, [self.dst, src, len, 0, 0, 0, 0, 0])?;
+        }
+        Ok(())
+    }
+}
+
+/// A ping reply as values: the header words and the payload (at most `cap` bytes).
+pub struct PingReply {
+    pub header: [u32; 4],
+    pub payload: Vec<u8>,
+    cap: i64,
+}
+
+impl ReplyTaker for PingReply {
+    fn wants_header(&self) -> bool {
+        true
+    }
+
+    fn header_word(&mut self, _c: &mut Cpu, index: u32, word: u32) {
+        self.header[index as usize] = word;
+    }
+
+    fn payload(&mut self, c: &mut Cpu, ping: u32) -> R<()> {
+        let count_word = c.lw(ping);
+        let sub = sx((count_word as u32).wrapping_sub(0x10));
+        let len = if (sub as i64) < self.cap {
+            sub as i64
+        } else {
+            self.cap
+        };
+        let src = c.lw(ping.wrapping_add(PING_BUFFER)).wrapping_add(0x10) as u32;
+        self.payload = (0..len.max(0) as u32)
+            .map(|i| c.lbu(src.wrapping_add(i)) as u8)
+            .collect();
+        Ok(())
+    }
+}
+
 /// `u32 ProtoPingResponse(ping, dst, lenp, out)` (0x3e7500): take a queued ping reply, copy the
 /// 16-byte header to `out` and the payload after it to `dst` (capping `*lenp`), clear the count
 /// and tick, then unless flagged or pending or re-armed under 6 ticks ago issue the `ping/resp`
 /// RPC into the ping's reply buffer and return the header word (0 when nothing was queued, or a
 /// reply shorter than its header).
 pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64) -> R<u64> {
-    with_frame(c, 0x50, |c, frame| {
+    Ok(take_ping_reply(c, ping, &mut GuestReply { dst, lenp, out })?.0)
+}
+
+/// [`proto_ping_response`] with the reply as values (payload capped at `cap` bytes): the result
+/// word (the header's first word, 0 when nothing was queued) and the reply, if one was taken.
+pub fn proto_ping_reply(c: &mut Cpu, ping: u32, cap: i64) -> R<(u64, Option<PingReply>)> {
+    let mut reply = PingReply {
+        header: [0; 4],
+        payload: Vec::new(),
+        cap,
+    };
+    let (word, took) = take_ping_reply(c, ping, &mut reply)?;
+    Ok((word, took.then_some(reply)))
+}
+
+/// Take the queued reply (if it holds at least the header) into `to`, then the re-arm tail: the
+/// result word and whether a reply was taken.
+fn take_ping_reply(c: &mut Cpu, ping: u32, to: &mut dyn ReplyTaker) -> R<(u64, bool)> {
+    let mut took = false;
+    let word = with_frame(c, 0x50, |c, frame| {
         c.sw(frame.wrapping_add(0x10), 0);
         let count = c.lw(ping.wrapping_add(PING_COUNT)) as i64;
         // The original copied the text of a shorter reply with a negative length.
@@ -267,33 +348,16 @@ pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64
             let word = load_word_unaligned(c, reply);
             store_word_unaligned(c, frame.wrapping_add(0x10), word);
             let header = c.lw(frame.wrapping_add(0x10));
-            if out != 0 {
-                c.sw(out as u32, header);
-                let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-                let w = load_word_unaligned(c, reply.wrapping_add(4));
-                store_word_unaligned(c, (out as u32).wrapping_add(4), w);
-                let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-                let w = load_word_unaligned(c, reply.wrapping_add(8));
-                store_word_unaligned(c, (out as u32).wrapping_add(8), w);
-                let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-                let w = load_word_unaligned(c, reply.wrapping_add(0xc));
-                store_word_unaligned(c, (out as u32).wrapping_add(0xc), w);
+            took = true;
+            if to.wants_header() {
+                to.header_word(c, 0, header as u32);
+                for index in 1..4u32 {
+                    let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
+                    let w = load_word_unaligned(c, reply.wrapping_add(4 * index));
+                    to.header_word(c, index, w);
+                }
             }
-            if lenp != 0 {
-                let count_word = c.lw(ping);
-                let len_word = c.lw(lenp as u32);
-                let sub = sx((count_word as u32).wrapping_sub(0x10));
-                let cap = (sub as i64) < (len_word as i64);
-                let src_base = if cap {
-                    c.sw(lenp as u32, sub);
-                    c.lw(ping.wrapping_add(PING_BUFFER))
-                } else {
-                    c.lw(ping.wrapping_add(PING_BUFFER))
-                };
-                let len = c.lw(lenp as u32);
-                let src = sx((src_base as u32).wrapping_add(0x10));
-                call_full(c, MEMCPY, [dst, src, len, 0, 0, 0, 0, 0])?;
-            }
+            to.payload(c, ping)?;
         }
         if count > 0 {
             c.sw(ping.wrapping_add(PING_COUNT), 0);
@@ -343,7 +407,8 @@ pub fn proto_ping_response(c: &mut Cpu, ping: u32, dst: u64, lenp: u64, out: u64
             }
         }
         Ok(c.lw(frame.wrapping_add(0x10)))
-    })
+    })?;
+    Ok((word, took))
 }
 
 // --- LobbyApi_DebugPrintf (0x003e76a8). --------------------------------------------------------
@@ -802,7 +867,6 @@ fn a_lobby_api_sort_lists(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_net_game_util_query(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = net_game_util_query(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
@@ -837,6 +901,7 @@ fn a_lobby_api_debug_printf(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x003e_72a0, a_net_game_util_query, "NetGameUtilQuery"),
     (0x003e_7340, a_proto_ping_create, "ProtoPingCreate"),
     (0x003e_73e0, a_proto_ping_destroy, "ProtoPingDestroy"),
     (0x003e_7450, a_proto_ping_request, "ProtoPingRequest"),
@@ -936,10 +1001,6 @@ mod tests {
         c.bus.write32(CFG_CNT_POP, 0);
         c.bus.write32(CFG_CNT_SORT, 0);
         c.bus.write32(CFG_CNT_STRCMP, 0);
-    }
-
-    fn r64(r: &mut Rng) -> u64 {
-        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
     }
 
     fn next_script(c: &mut Cpu, counter: u32, script: u32, default: u32) -> u32 {
@@ -1120,41 +1181,6 @@ mod tests {
                 c.bus.write64(JOURNAL + 0x700, c.g[V0][0]);
             }
         };
-    }
-
-    // --- NetGameUtilQuery (held). --------------------------------------------------------------
-    // Branches: name 0 (default string) / nonzero (canonical and noncanonical high word); whole
-    // 64-bit ctx/a/b lanes forwarded to DirtyRpc_Call.
-
-    v0_pair!(
-        old_net_game_util_query,
-        new_net_game_util_query,
-        ssx3_ee::s14::f_003e72a0__generated,
-        a_net_game_util_query
-    );
-
-    #[test]
-    fn net_game_util_query_boundary() {
-        run(
-            old_net_game_util_query,
-            new_net_game_util_query,
-            0x003e_72a0,
-            32,
-            &|c, r, seed| {
-                write32(c, CFG_RPC_REPLY, r.next_u32());
-                write32(c, CFG_RPC_RET, r.next_u32());
-                let ctx = r64(r);
-                let name = match seed % 4 {
-                    0 => 0,
-                    1 => sx(NAME),
-                    2 => (0x0000_0007u64 << 32) | NAME as u64,
-                    _ => r64(r) | 1,
-                };
-                let a = (0x1234_5678u64 << 32) | seed as u64;
-                let b = r64(r);
-                set_args(c, &[ctx, name, a, b]);
-            },
-        );
     }
 
     // --- ProtoPingResponse (installed). ---------------------------------------------------------
@@ -1795,6 +1821,41 @@ mod request_tests {
     fn proto_ping_request_boundary() {
         let old = (0x003e_7450, s14::f_003e7450__generated as GuestFn);
         check(row(TYPED, old, 24, ping, &[(&[SEND], Some(0))]));
+    }
+
+    #[test]
+    fn net_game_util_query_boundary() {
+        fn query(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            // `a` and `b` are plain words here, so the answer only writes its own word (the
+            // shared `answers` also fills the memory behind the registers of a lent output).
+            fn word_answer(s: &mut Script, word: u32) {
+                s.effect(SEND, move |c, _| {
+                    let at = c.bus.read32(c.g[SP][0] as u32 + 8);
+                    if at != 0 {
+                        c.bus.write32(at, word);
+                    }
+                });
+            }
+            match seed % 6 {
+                // An answer that never comes: the original finds what the stack held.
+                5 => clear_stack(c),
+                4 => {
+                    no_clients(c);
+                    word_answer(s, 0x55);
+                }
+                n => word_answer(s, [0, 7, 0x8000_0001, u32::MAX][n as usize]),
+            }
+            let name = text(c, 0, b"Rider's game");
+            let name = match seed % 4 {
+                0 => 0,
+                1 => pointer(r, name),
+                2 => (7u64 << 32) | name as u64,
+                _ => rand64(r) | 1,
+            };
+            args(c, &[rand64(r), name, rand64(r), rand64(r)]);
+        }
+        let old = (0x003e_72a0, s14::f_003e72a0__generated as GuestFn);
+        check(row(TYPED, old, 24, query, &[(&[SEND], Some(0))]));
     }
 
     /// A reply shorter than its header is ignored: nothing is copied, and the next can come.

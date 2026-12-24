@@ -4,8 +4,6 @@
 #[cfg(test)]
 use crate::abi::r32;
 
-pub(crate) use crate::game::render::particle::at;
-
 #[cfg(test)]
 use ssx3_ee as ee;
 #[cfg(test)]
@@ -88,8 +86,6 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::fakes::FAKE;
-
     use crate::difftest::fill;
 
     use crate::difftest::Rng;
@@ -109,28 +105,6 @@ pub(crate) mod tests {
 
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
-
-    /// The painter view table entry `view`: its sun holder -> object ->
-    /// vtable whose slots `slots` are fakes (FAKE + 0x10 i).
-    pub(crate) fn painter_sun(
-        c: &mut Cpu,
-        r: &mut Rng,
-        view: u32,
-        holder: u32,
-        vt: u32,
-        slots: &[u32],
-    ) {
-        let entry = 0x004f_a370u32.wrapping_add(view.wrapping_mul(0xf0));
-        let obj = holder + 0x40;
-        c.bus.write32(entry + 0x14, holder);
-        c.bus.write32(holder, obj);
-        c.bus.write32(obj + 4, vt);
-        for (i, &off) in slots.iter().enumerate() {
-            let delta = (r.next_u32() as i16 as i32 % 64) & !3;
-            c.bus.write16(vt + off, delta as u16);
-            c.bus.write32(vt + off + 4, FAKE + 0x10 * i as u32);
-        }
-    }
 
     // (fakes imported above)
 

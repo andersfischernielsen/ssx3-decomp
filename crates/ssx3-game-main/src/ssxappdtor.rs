@@ -10,19 +10,15 @@
 //! Guest objects keep their addresses and layouts through the named offsets below.
 //!
 //! Floating point: `cGameLoadState_TransitionIn` reads the app timer word, converts it with
-//! `cvt.w.s` through [`FpuF32::to_i32`] (the PS2 float helper) and sign-extends the result into
-//! the `sprintf` argument lane; no other function performs float arithmetic.
+//! `cvt.w.s` through [`FpuF32::to_i32`] (the PS2 float helper) and passes the result to the
+//! formatter as an integer argument; no other function performs float arithmetic.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed across calls; the old body stays installed):
-//!
-//! - `cGameLoadState_TransitionIn` (0x002454f8): formats the hint text with legacy `sprintf`
-//!   (0x002c27c0) into the `0xd0`-byte stack buffer at `sp` and passes that buffer on to legacy
-//!   `UIText_SetWideStringInternal` (0x003a0e90). Implemented and boundary-tested for the
-//!   record, but not in `TYPED`.
+//! `cGameLoadState_TransitionIn` formats the hint text with the owned UTF-16 formatter
+//! (`ssx3_game_sys::wprintf`): the line is a Rust value, lent in a `with_stack` buffer to the
+//! register-level `UIText_SetWideStringInternal` (0x003a0e90) only.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the held transition's scratch frame), stale argument registers for callees that ignore them
+//! the hint line's lent buffer), stale argument registers for callees that ignore them
 //! (the virtual update/render hooks' temporary `a1` holding the object pointer), the stale
 //! `v0` of void functions whose old epilogue leaves a callee result, and event delivery inside
 //! loops (none here). Kernel services: none.
@@ -33,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, WArg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -49,7 +46,6 @@ const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 const UI_TEXT_SET_ASCII_STRING: u32 = 0x003a_0c50;
 const UI_TEXT_SET_WIDE_STRING: u32 = 0x003a_0e90;
 const UI_STATE_DTOR: u32 = 0x0039_e390;
-const SPRINTF: u32 = 0x002c_27c0;
 const BE_INSTANCE: u32 = 0x0014_dc80;
 const BE_IFACE: u32 = 0x0014_dd58;
 const GAME_LOAD_UPDATE_PLAYER_RANKING: u32 = 0x0024_6cf8;
@@ -556,39 +552,69 @@ pub fn c_game_load_state_init(c: &mut Cpu, self_full: u64) -> R<()> {
     Ok(())
 }
 
-/// Held out of `TYPED` under Rule 4 (legacy `sprintf` writes the private stack buffer and the
-/// buffer is passed on to `UIText_SetWideStringInternal`). Implemented and boundary-tested for
-/// the record.
-pub fn c_game_load_state_transition_in(c: &mut Cpu, self_full: u64, refresh: u64) -> R<u32> {
-    with_stack(c, 0xd0, |c, buf| {
-        let hash = call_full(c, STR_HASH, [HINT_LOOKUP_NAME as u64, 0, 0, 0, 0, 0, 0, 0])?;
-        let screen = c.lw((self_full as u32).wrapping_add(SELF_SCREEN));
-        let obj = call_full(c, UI_SCREEN_FIND_OBJECT, [screen, hash, 0, 0, 0, 0, 0, 0])?;
-        if obj != 0 {
-            let app = c.lw(gp_off(c, GP_APP_MAN as i32)) as u32;
-            let raw = c.lw(app.wrapping_add(APP_MAN_TIMER)) as u32;
-            let converted = FpuF32(raw).to_i32() as u32;
-            call_full(
-                c,
-                SPRINTF,
-                [sx(buf), HINT_FORMAT as u64, sx(converted), 0, 0, 0, 0, 0],
-            )?;
-            call_full(c, UI_TEXT_SET_WIDE_STRING, [obj, sx(buf), 0, 0, 0, 0, 0, 0])?;
+/// The hint line of the load states, as an owned value: the app timer word (`cvt.w.s`) through
+/// the `HINT_FORMAT` text (`UStr_SprintfAsciiFmt_2`, owned UTF-16 formatter), without the NUL.
+fn hint_text(c: &mut Cpu, timer_raw: u32) -> R<Vec<u16>> {
+    let mut format = Vec::new();
+    loop {
+        let byte = c.lbu(HINT_FORMAT.wrapping_add(format.len() as u32)) as u8;
+        if byte == 0 || format.len() >= 0x400 {
+            break;
         }
-        if refresh != 0 {
-            call_full(
-                c,
-                GAME_LOAD_UPDATE_PLAYER_RANKING,
-                [self_full, 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                GAME_LOAD_UPDATE_PLAYER_RANKING,
-                [self_full, 1, 0, 0, 0, 0, 0, 0],
-            )?;
+        format.push(byte);
+    }
+    let converted = FpuF32(timer_raw).to_i32() as u32;
+    match ustr_sprintf_ascii_checked(&format, &[WArg::Int(converted)]) {
+        Ok(units) => Ok(units),
+        Err(fault) => {
+            c.fatal(0x0024_54f8, &format!("load hint text: {fault:?}"));
+            Err(Unwound)
         }
-        Ok(0)
+    }
+}
+
+/// Put the hint line `timer_raw` formats to into the text object `obj` with
+/// `UIText_SetWideStringInternal` (0x3a0e90). The formatted line is a Rust value; it is lent to
+/// the register-level setter in a `with_stack` buffer (an ABI view for that one call; the old
+/// body's private `0xd0`-byte frame).
+pub(crate) fn set_hint_text(c: &mut Cpu, obj: u64, timer_raw: u32) -> R<()> {
+    let units = hint_text(c, timer_raw)?;
+    let bytes = (2 * (units.len() as u32 + 1) + 15) & !15;
+    with_stack(c, bytes.max(0xd0), |c, buf| {
+        for (k, &unit) in units.iter().enumerate() {
+            c.sh(buf.wrapping_add(2 * k as u32), u64::from(unit));
+        }
+        c.sh(buf.wrapping_add(2 * units.len() as u32), 0);
+        call_full(c, UI_TEXT_SET_WIDE_STRING, [obj, sx(buf), 0, 0, 0, 0, 0, 0])?;
+        Ok(())
     })
+}
+
+/// `int cGameLoadState_TransitionIn(self, refresh)` (0x2454f8): look the hint object up by hash
+/// on the screen at `self + 0x40`, put the timer percentage text into it, and with `refresh`
+/// refresh both player rankings; returns 0.
+pub fn c_game_load_state_transition_in(c: &mut Cpu, self_full: u64, refresh: u64) -> R<u32> {
+    let hash = call_full(c, STR_HASH, [HINT_LOOKUP_NAME as u64, 0, 0, 0, 0, 0, 0, 0])?;
+    let screen = c.lw((self_full as u32).wrapping_add(SELF_SCREEN));
+    let obj = call_full(c, UI_SCREEN_FIND_OBJECT, [screen, hash, 0, 0, 0, 0, 0, 0])?;
+    if obj != 0 {
+        let app = c.lw(gp_off(c, GP_APP_MAN as i32)) as u32;
+        let raw = c.lw(app.wrapping_add(APP_MAN_TIMER)) as u32;
+        set_hint_text(c, obj, raw)?;
+    }
+    if refresh != 0 {
+        call_full(
+            c,
+            GAME_LOAD_UPDATE_PLAYER_RANKING,
+            [self_full, 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        call_full(
+            c,
+            GAME_LOAD_UPDATE_PLAYER_RANKING,
+            [self_full, 1, 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+    Ok(0)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -764,8 +790,6 @@ fn a_c_game_load_state_init(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `cGameLoadState_TransitionIn` (Rule 4); boundary test only.
-#[allow(dead_code)]
 fn a_c_game_load_state_transition_in(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_game_load_state_transition_in(c, arg64(c, 0), arg64(c, 1));
@@ -773,10 +797,12 @@ fn a_c_game_load_state_transition_in(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// Held out under Rule 4 (see the module header, the old body stays installed):
-/// `cGameLoadState_TransitionIn` (0x002454f8).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0024_54f8,
+        a_c_game_load_state_transition_in,
+        "cGameLoadState_TransitionIn",
+    ),
     (0x0024_38f0, a_ssx_app_dtor, "SSXApp_dtor"),
     (0x0024_3a40, a_app_module_dtor, "AppModule_dtor"),
     (0x0024_3a80, a_pre_start_screen_dtor, "PreStartScreen_dtor"),
@@ -1047,7 +1073,9 @@ mod tests {
             c.g[V0][0] = 0;
         };
         fake_sprintf s08 OVERRIDE_002C27C0 f_002c27c0__generated |c| {
-            c.g[V0][0] = 0;
+            // The typed side formats the hint line natively: run the real producer here and
+            // leave its call out of the comparison (its text lands in the stack window).
+            fakes::fold(c, ssx3_ee::s08::f_002c27c0__generated);
         };
         fake_stats_update s09 OVERRIDE_002D21B0 f_002d21b0__generated |c| {
             c.g[V0][0] = 0;
@@ -1908,7 +1936,8 @@ mod tests {
     }
 
     // --- cGameLoadState_TransitionIn (0x2454f8). ---------------------------------------------
-    // Held out of TYPED under Rule 4 (legacy sprintf stack scratch passed across calls).
+    // The hint line is formatted natively (the old sprintf runs folded); only the setter call
+    // sees the lent buffer.
     // Branches: found hint object null vs non-null (skips/does sprintf + wide-string setter);
     // high-only noncanonical non-null object tests the whole-register zero check; refresh
     // zero vs non-zero (high-only included) refreshes both rankings; sign-extended screen word

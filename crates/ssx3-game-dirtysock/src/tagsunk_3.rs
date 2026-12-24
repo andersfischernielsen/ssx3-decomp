@@ -9,11 +9,8 @@
 //! the old twins'; the few calls that forward the whole 64-bit index argument (`GetRosterEntry`,
 //! `IsOnlineAt`, `RosterCompare`) use `call_full`, as do the comparisons of the old bodies.
 //!
-//! Held under Rule 4 (the old body stays, not in `TYPED`):
-//! - `BuddyMan_HasChallenger` (0x00263128): its 0x60-byte frame holds the temporary `cBXString`
-//!   object at `sp+0` constructed by the legacy `cBXString_ctor_cstr` (0x003182d8) at
-//!   0x00263194 and destroyed by `cBXString_dtor` (0x00318260) at 0x0026316c/0x002631b0; the
-//!   legacy-written object is passed across calls.
+//! `BuddyMan_HasChallenger` (0x00263128) keeps its temporary `cBXString` as a Rust text value
+//! (`bx_string_ctor_cstr_value` / `bx_string_dtor_value`, `ssx3_game_bx`), no stack object.
 //!
 //! Floats: none (only `Net_StartConnect`'s raw `lwc1`/`swc1` copy of a global word). Not
 //! reproduced on purpose: cycle charges, stack frames and saved registers, event back-edge
@@ -31,6 +28,7 @@ use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,7 +72,7 @@ const C_SETUP_MAN_DTOR: u32 = 0x0026_4138;
 const BM_MI_PORT: u32 = 0x40;
 const BM_M_USER_NAME: u32 = 0x44;
 const BM_M_PASSWORD: u32 = 0x64;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const BM_MESSAGES_VECTOR: u32 = 0xa8;
 const BM_MESSAGES_START: u32 = 0xac;
 const BM_MESSAGES_FINISH: u32 = 0xb0;
@@ -95,7 +93,7 @@ const CHALLENGER_NAME: u32 = 0x0;
 const CHALLENGER_VPTR: u32 = 0x3c;
 
 /// `cPrivateMessage`: the sender `cBXString` (its first word is the sender text) and the vptr.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const MESSAGE_SENDER: u32 = 0x0;
 const MESSAGE_VPTR: u32 = 0xc;
 
@@ -534,6 +532,38 @@ pub fn buddy_man_get_challenger(c: &mut Cpu, this: u32, index: u64) -> R<u32> {
     }
 }
 
+/// `int BuddyMan::hasChallengeFrom(const char* name)` (0x263128): 1 when some challenger's name
+/// text equals `name` (strcmp), else 0. Each probe builds a temporary `cBXString` copy of `name`
+/// (a Rust text value here) that is released again before the next probe or the return.
+pub fn buddy_man_has_challenger(c: &mut Cpu, this: u32, name_full: u64) -> R<u32> {
+    let start = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_START));
+    let end = rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH));
+    if ((end.wrapping_sub(start)) as i32 >> 2) == 0 {
+        return Ok(0);
+    }
+    let mut it = start;
+    if it == end {
+        return Ok(0);
+    }
+    loop {
+        let challenger = rd32(c, it);
+        let temp = bx::bx_string_ctor_cstr_value(c, name_full)?;
+        let entry_name = c.lw(challenger);
+        let same = call_full(c, STRCMP, [entry_name, name_full, 0, 0, 0, 0, 0, 0])?;
+        bx::bx_string_dtor_value(c, temp)?;
+        if same == 0 {
+            return Ok(1);
+        }
+        it = it.wrapping_add(4);
+        if it == rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH)) {
+            return Ok(0);
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x0026_3188);
+        }
+    }
+}
+
 /// `int BuddyMan::func_00263338(int idx)` (0x263338): query the roster entry at `idx` and test
 /// its byte `+0xa7` bit 0 or its word `+0xa8` bit 20.
 pub fn buddy_man_is_online_at(c: &mut Cpu, this: u32, index: i64) -> R<u32> {
@@ -904,6 +934,12 @@ fn a_buddy_man_find_challenger_index(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_buddy_man_has_challenger(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = buddy_man_has_challenger(c, arg(c, 0), arg64(c, 1));
+    done_u32(c, ra, r);
+}
+
 fn a_buddy_man_get_challenger(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = buddy_man_get_challenger(c, arg(c, 0), arg64(c, 1));
@@ -1067,6 +1103,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_buddy_man_get_challenger,
         "BuddyMan_GetChallenger",
     ),
+    (
+        0x0026_3128,
+        a_buddy_man_has_challenger,
+        "BuddyMan_HasChallenger",
+    ),
     (0x0026_3338, a_buddy_man_is_online_at, "BuddyMan_IsOnlineAt"),
     (0x0026_33c8, a_buddy_man_is_online, "BuddyMan_IsOnline"),
     (
@@ -1111,7 +1152,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
     use crate::difftest::{fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
 
@@ -1320,6 +1361,7 @@ mod tests {
             answer(c, v)
         };
         fake_builtin_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
+        fake_ea_mem_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| answer(c, 0);
         fake_ea_memset s14 OVERRIDE_003E6448 f_003e6448__generated |c| answer(c, 0);
         fake_c_setup_man_dtor s07 OVERRIDE_00264138 f_00264138__generated |c| answer(c, 0);
         fake_c_setup_man_ctor s07 OVERRIDE_002640C0 f_002640c0__generated |c| {
@@ -2129,6 +2171,79 @@ mod tests {
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = sx(NAME);
             },
+        );
+    }
+
+    // --- BuddyMan_HasChallenger. ----------------------------------------------------------------
+    // Branches: empty vector -> 0 without calls; one to four slots with strcmp matching the
+    // first/middle/last entry -> 1 (temp released first), no match -> 0; a short vector whose end
+    // spans three bytes (zero count by the shift); an empty name (shared empty
+    // string, nothing allocated) and a nonempty name (new buffer, copy, free). The temporary's
+    // construct/destruct entries are folded into the typed side's `bx` cores: dropped from the old
+    // call list (their callees, strlen/new/memcpy/free, run on both sides).
+
+    fn has_challenger_map(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            0x0031_82d8 | 0x0031_8260 | 0x0031_8040 => Map::Drop(0),
+            _ => Map::Keep,
+        }
+    }
+
+    wrapped!(old_has_challenger, ssx3_ee::s07::f_00263128__generated);
+    wrapped!(new_has_challenger, a_buddy_man_has_challenger);
+
+    #[test]
+    fn buddy_man_has_challenger_boundary() {
+        fakes::boundary_mapped(
+            old_has_challenger,
+            new_has_challenger,
+            128,
+            &|c, seed| {
+                let mut r = start(c, seed, 0x0026_3128);
+                fill(c, &mut r, OBJ, 0x100 / 4);
+                fill(c, &mut r, CHALLENGERS_ARR, 0x40 / 4);
+                fill(c, &mut r, CHALLENGER_OBJ, 0x200 / 4);
+                put32(c, GAME_GP.wrapping_add(0xda0), 0x0048_dcd4);
+                put32(c, CFG + CFG_ALLOC_PTR, STR + 0x400);
+                let n = (seed / 4) % 5;
+                let mut names = [0u32; 4];
+                for i in 0..n.min(4) {
+                    let chall = CHALLENGER_OBJ + 0x40 * i;
+                    let entry_name = STR + 0x10 * i;
+                    names[i as usize] = entry_name;
+                    put32(c, chall + CHALLENGER_NAME, entry_name);
+                    put32(c, CHALLENGERS_ARR + 4 * i, chall);
+                }
+                put32(c, OBJ + BM_M_CHALLENGERS_START, CHALLENGERS_ARR);
+                if seed % 16 == 15 {
+                    // a span of three bytes: the shifted count is zero.
+                    put32(c, OBJ + BM_M_CHALLENGERS_FINISH, CHALLENGERS_ARR + 3);
+                } else {
+                    put32(
+                        c,
+                        OBJ + BM_M_CHALLENGERS_FINISH,
+                        CHALLENGERS_ARR + 4 * n.min(4),
+                    );
+                }
+                let name_text: &[u8] = if seed % 2 == 0 { b"\0" } else { b"abcdef\0" };
+                for (i, b) in name_text.iter().enumerate() {
+                    c.bus.write8(NAME + i as u32, *b);
+                }
+                let choice = (seed / 2) % 5;
+                let m = match choice {
+                    0 => 0,
+                    1 if n > 0 => names[0],
+                    2 if n > 0 => names[(n.min(4) / 2) as usize],
+                    3 if n > 0 => names[(n.min(4) - 1) as usize],
+                    _ => STR + 0x80,
+                };
+                c.bus.write64(CFG + CFG_STRCMP_MATCH, m as u64);
+                c.g[A0][0] = sx(OBJ);
+                c.g[A1][0] = sx(NAME);
+                arm(c);
+            },
+            has_challenger_map,
+            &[],
         );
     }
 

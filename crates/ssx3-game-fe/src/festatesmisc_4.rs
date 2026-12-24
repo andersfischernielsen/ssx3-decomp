@@ -14,12 +14,16 @@
 //! stack frames or services kernel objects.
 //!
 //! Left legacy (reason in `target/gate/native/n18/festatesmisc_4/report.txt`): see the report.
+//! n47 types the five that were held on a callee's out-value (`SetButtonIcon`, `Session_Update`,
+//! `_CreatePlayerIndicator`, `_CreateMapIndicators`, `SetMessageText`): see the section near
+//! `TYPED`.
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
 //! are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -1722,8 +1726,8 @@ value_adapter!(replay_menu_init_a, replay_menu_init, this = 0);
 const WIDGET_SET_FLAG_40: u32 = 0x40;
 
 // ---------------------------------------------------------------------------------------------
-// OVScreenReadPrivateMessage (ovstatetrophy.cpp). `SetMessageText` (0x210bd8) stays register
-// level: it builds a `cBXString` on its stack that its callees write and read back.
+// OVScreenReadPrivateMessage (ovstatetrophy.cpp). `SetMessageText` (0x210bd8) is typed below
+// (n47): its `cBXString` cell is lent to the owned string cores.
 
 const RECV_GAME_PACKET: u32 = 0x0025_8160;
 const SEND_STRING: u32 = 0x0025_8c50;
@@ -2228,6 +2232,524 @@ value_adapter!(
 );
 
 // ---------------------------------------------------------------------------------------------
+// n47: the five entries held on a register-level callee's out-value: `cFEStateUberTrick_
+// SetButtonIcon`, `OVScreenSession_Update`, `_CreatePlayerIndicator`, `_CreateMapIndicators` and
+// `OVScreenReadPrivateMessage_SetMessageText`.
+//
+// * The widget size vectors (`getSize`/`setSize`/`setScale`/`setColor` are virtual slots) are
+//   lent below `sp` and read back: an ABI view at a real boundary.
+// * The session record the indicators read (`BEMissionInt_GetSessionInfo`'s 0x2c-byte copy) is
+//   read in place by `session_bounds_value`; the old body's out-block is not reproduced.
+// * The text of the private-message line is a `cBXString` cell lent to the owned `ssx3_game_bx`
+//   cores (`bx_string_ctor_cstr`, `bx_string_append_cstr`, `bx_string_dtor`), which make the
+//   same allocation, copy and free calls the register-level callees made.
+// * The stack words the old `Update` reads as the labels' z (`sp + 8`) are only written on the
+//   path that sets the picture's colour; on the other path they were stale frame memory. The
+//   native code keeps a z local that is zero there.
+
+/// `PS2` `float` constants of the functions (`0x43800000` is 256.0 and so on).
+const F_256: FpuF32 = FpuF32(0x4380_0000);
+const F_356: FpuF32 = FpuF32(0x43b2_0000);
+const F_266: FpuF32 = FpuF32(0x4385_0000);
+const F_5: FpuF32 = FpuF32(0x40a0_0000);
+const F_18: FpuF32 = FpuF32(0x4190_0000);
+const F_17_BITS: u32 = 0x4188_0000;
+const F_18_BITS: u32 = 0x4190_0000;
+const F_HALF: FpuF32 = FpuF32(0x3f00_0000);
+const F_21_5: FpuF32 = FpuF32(0x41ac_0000);
+
+/// Widget slots: `getSize` (`+0xa0`) and `setSize`/`setScale` (`+0xa8`).
+const WIDGET_GET_SIZE: u32 = 0xa0;
+const WIDGET_SET_SIZE: u32 = 0xa8;
+/// Widget fields: the position vector (`+0x44`), the flag word (`+0x14`), the icon's flag
+/// struct (`+0x74`), its words at `+0x78`/`+0x7c`.
+const WIDGET_POSITION: u32 = 0x44;
+const WIDGET_FLAGS: u32 = 0x14;
+
+/// The rect's four float words `SetButtonIcon` reads (the width is `+0x14 - +0x10`, the height
+/// `+0x18 - +0x0c`).
+const RECT_A: u32 = 0x0c;
+const RECT_B: u32 = 0x10;
+const RECT_C: u32 = 0x14;
+const RECT_D: u32 = 0x18;
+
+/// `OVScreenSession` fields of the update: the fade (`+0xcc`), the label positions (`+0x124`).
+const SS_FADE: u32 = 0xcc;
+const SS_ICON_POS: u32 = 0x124;
+/// The pulse (`+0x1cc` value, `+0x1d0` velocity) is what `SS_SCALE_X`/`SS_SCALE_Y` name.
+const SS_BOB: u32 = SS_SCALE_X;
+const SS_BOB_VELOCITY: u32 = SS_SCALE_Y;
+/// `gp` words: the fade step (`0.1`), the pulse's fall (`-0.16`) and rise (`0.16`) velocities.
+const GP_FADE_STEP: i32 = -0x5504;
+const GP_BOB_FALL: i32 = -0x5500;
+const GP_BOB_RISE: i32 = -0x54fc;
+/// The async file manager's status call and its entries (`0x11c` bytes, the data word at `+0x110`).
+const ASYNC_FILE_STATUS: u32 = 0x001a_39c0;
+const ASYNC_ENTRY_SIZE: u32 = 0x11c;
+const ASYNC_ENTRY_DATA: u32 = 0x110;
+/// The picture widget: the colour words it is copied from (`+0x1c`..); every widget's image
+/// words (`+0x78`, `+0x7c`).
+const PICTURE_COLOUR: u32 = 0x1c;
+const WIDGET_IMAGE: u32 = 0x78;
+
+/// The indicator builders' callees.
+const WIDGET_BASE_CTOR: u32 = 0x0039_fb30;
+const ICON_FLAGS_CTOR: u32 = 0x0021_ccc8;
+const SET_TEXTURE: u32 = 0x0039_9730;
+const LIST_APPEND: u32 = 0x0039_7910;
+const TRACK_MARKER_COUNT: u32 = 0x0015_45f8;
+const PATH_HAS_MARKER: u32 = 0x0026_b598;
+const PATH_FIND_MARKER: u32 = 0x0026_b5e0;
+/// The icon widget class's vtable (`0x494aa8`), its size, the allocation arena word and the
+/// screen's object list (`screen + 0xb4`).
+const ICON_VTABLE: u32 = la(0x0049_0000, 0x4aa8);
+const ICON_SIZE: u64 = 0x88;
+const ICON_ARENA: u64 = 0x2000_0000;
+const SCREEN_LIST: i32 = 0xb4;
+/// The track's path data (`0x4d33a0`) and the allocation and texture names of the icons.
+const TRACK_PATH: u64 = la(0x004d_0000, 0x33a0) as u64;
+const STR_PLAYER_ALLOC: u32 = la(0x0047_0000, 0x18f0);
+const STR_PLAYER_TEXTURE: u32 = la(0x0047_0000, 0x1908);
+const STR_MARKER_A_ALLOC: u32 = la(0x0047_0000, 0x1918);
+const STR_MARKER_A_TEXTURE: u32 = la(0x0047_0000, 0x1930);
+const STR_MARKER_B_ALLOC: u32 = la(0x0047_0000, 0x1940);
+const STR_MARKER_B_TEXTURE: u32 = la(0x0047_0000, 0x1958);
+/// `BEMissionInt_GetSessionInfo`'s data: 22 records of `0x2c` bytes at `0x440770` (the id word
+/// first, the map bounds minX, minY, maxX, maxY at `+0x1c`).
+const SESSION_TABLE: u32 = 0x0044_0770;
+const SESSION_STRIDE: u32 = 0x2c;
+const SESSION_COUNT: u32 = 22;
+const SESSION_BOUNDS: [u32; 4] = [0x1c, 0x20, 0x24, 0x28];
+/// The player indicator's source: the rider's position vector is behind `rider + 0x6c0`,
+/// virtual slot `0x28`.
+const RIDER_POSITION_OBJECT: i32 = 0x6c0;
+const RIDER_POSITION_SLOT: u32 = 0x28;
+/// The private-message line: the app's interface table (`+0x78`), the scroll text setter and
+/// text-scroll layout, the two prefixes (`0x534fb8` with the flag, `STR_RM_TITLE_TEXT` without)
+/// and the separator.
+const APP_INTERFACES: u32 = 0x78;
+const SCROLL_SET_STRING: u32 = 0x003a_19f8;
+const TEXT_SCROLL_LAYOUT: u32 = 0x001a_83d8;
+const STR_PM_PREFIX_FLAG: u32 = la(0x0053_0000, 0x4fb8);
+const STR_PM_SEPARATOR: u32 = la(0x004a_0000, 0x2710);
+
+/// The float word at `base + field`.
+fn float_at(c: &mut Cpu, base: u64, field: u32) -> FpuF32 {
+    FpuF32(c.lw(at(base, field)) as u32)
+}
+
+/// Store a float word.
+fn put_float(c: &mut Cpu, address: u32, value: FpuF32) {
+    c.sw(address, value.0 as u64);
+}
+
+/// `cFEStateUberTrick_SetButtonIcon` (0x183d08): without a rect the icon widget is hidden;
+/// with one its size becomes the rect's width and height times `scale * 256` (the widget's
+/// current size vector, lent below `sp`, keeps its z word) and the widget is shown. The size
+/// vector is lent to the virtual `getSize` and `setSize` slots: an ABI view at a real boundary.
+/// Returns the last call's `v0`.
+pub fn uber_trick_set_button_icon(c: &mut Cpu, this: u64, rect: u64, scale: FpuF32) -> R<u64> {
+    if rect == 0 {
+        return wcall(c, this, WIDGET_SET_VISIBLE, &[0]);
+    }
+    with_stack(c, 0x10, |c, size| {
+        wcall(c, this, WIDGET_GET_SIZE, &[sx(size)])?;
+        let a = float_at(c, rect, RECT_A);
+        let c_word = float_at(c, rect, RECT_C);
+        let b = float_at(c, rect, RECT_B);
+        let d = float_at(c, rect, RECT_D);
+        let factor = scale * F_256;
+        let height = (d - a) * factor;
+        let width = (c_word - b) * factor;
+        put_float(c, size + 4, height);
+        put_float(c, size, width);
+        wcall(c, this, WIDGET_SET_SIZE, &[sx(size)])?;
+        wcall(c, this, WIDGET_SET_VISIBLE, &[1])
+    })
+}
+
+/// The adapter: `a0` the state, `a1` the rect, `f12` the scale.
+pub fn uber_trick_set_button_icon_a(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let this = abi::arg64(c, 0);
+    let rect = abi::arg64(c, 1);
+    let scale = abi::farg(c, 0);
+    if let Ok(value) = uber_trick_set_button_icon(c, this, rect, scale) {
+        c.g[V0][0] = value;
+        c.g[RA][0] = ra;
+        abi::ret(c);
+    }
+}
+
+/// `(float)(unsigned int)v` as the PS2 code makes it: values with the top bit set are halved
+/// (keeping the low bit), converted and doubled.
+fn unsigned_to_float(v: u32) -> FpuF32 {
+    if (v as i32) >= 0 {
+        FpuF32::from_i32(v as i32)
+    } else {
+        let half = FpuF32::from_i32(((v >> 1) | (v & 1)) as i32);
+        half + half
+    }
+}
+
+/// The picture pixel (x or y) `bias` added, as a float with the icon's half size taken off.
+fn pixel_float(pixel: i32, bias: u32) -> FpuF32 {
+    unsigned_to_float((pixel as u32).wrapping_add(bias)) - F_5
+}
+
+/// Owned core of `BEMissionInt_GetSessionInfo`'s lookup, read in place: the bounds (minX, minY,
+/// maxX, maxY) of the session record whose id word is `id` (the first record when none is).
+fn session_bounds_value(c: &mut Cpu, id: u64) -> [FpuF32; 4] {
+    let mut record = SESSION_TABLE;
+    for k in 0..SESSION_COUNT {
+        let candidate = SESSION_TABLE.wrapping_add(k * SESSION_STRIDE);
+        if c.lw(candidate) == id {
+            record = candidate;
+            break;
+        }
+    }
+    SESSION_BOUNDS.map(|offset| FpuF32(c.lw(record.wrapping_add(offset)) as u32))
+}
+
+/// The picture pixels a world position (x, y) lands on: `|(p - min) / (max - min)|` of each axis
+/// times the picture size (356 by 266), truncated.
+fn map_pixels(x: FpuF32, y: FpuF32, bounds: [FpuF32; 4]) -> (i32, i32) {
+    let [min_x, min_y, max_x, max_y] = bounds;
+    let axis = |p: FpuF32, min: FpuF32, max: FpuF32, size: FpuF32| {
+        let ratio = (p - min).div(max - min);
+        let ratio = if ratio.lt(FpuF32::ZERO) {
+            -ratio
+        } else {
+            ratio
+        };
+        (ratio * size).to_i32()
+    };
+    (axis(x, min_x, max_x, F_356), axis(y, min_y, max_y, F_266))
+}
+
+/// Allocates one indicator icon (`0x88` bytes), constructs it on the session's screen with the
+/// icon vtable and flag struct, and stores it in the word at `slot`.
+fn new_icon(c: &mut Cpu, this: u64, name: u32, slot: u32) -> R<()> {
+    let object = call(c, MEM_ALLOC_NAMED, &[ICON_SIZE, name as u64, ICON_ARENA, 0])?;
+    let screen = rd(c, this, SS_SCREEN);
+    call(c, WIDGET_BASE_CTOR, &[object, screen, 0])?;
+    wr(c, object, VTABLE, ICON_VTABLE as u64);
+    call(c, ICON_FLAGS_CTOR, &[addi(object, 0x74)])?;
+    wr(c, object, WIDGET_IMAGE, u64::MAX);
+    c.sw(slot, object);
+    wr(c, object, WIDGET_IMAGE + 4, 0);
+    Ok(())
+}
+
+/// Moves the icon held at `slot` to (x, y, z).
+fn set_icon_position(c: &mut Cpu, slot: u32, x: FpuF32, y: FpuF32, z: u32) {
+    let object = c.lw(slot);
+    put_float(c, at(object, WIDGET_POSITION), x);
+    put_float(c, at(object, WIDGET_POSITION + 4), y);
+    c.sw(at(object, WIDGET_POSITION + 8), z as u64);
+}
+
+/// Scales the icon held at `slot` (`size` a float word, both axes), gives it its texture, hides
+/// it, sets its layer bits (`kind`) and appends it to the screen's object list. The scale
+/// vector is lent to the virtual slot. Returns the append's `v0`.
+fn finish_icon(c: &mut Cpu, this: u64, slot: u32, size: u32, texture: u32, kind: u32) -> R<u64> {
+    let object = c.lw(slot);
+    with_stack(c, 0x10, |c, scale| {
+        c.sw(scale, size as u64);
+        c.sw(scale + 4, size as u64);
+        c.sw(scale + 8, 0);
+        c.sw(scale + 12, 0);
+        wcall(c, object, WIDGET_SET_SIZE, &[sx(scale)])
+    })?;
+    let hash = hash_of(c, texture)?;
+    let object = c.lw(slot);
+    call(c, SET_TEXTURE, &[object, hash])?;
+    let object = c.lw(slot);
+    wcall(c, object, WIDGET_SET_VISIBLE, &[0])?;
+    let object = c.lw(slot);
+    let flags = c.lw(at(object, WIDGET_FLAGS)) as u32;
+    c.sw(
+        at(object, WIDGET_FLAGS),
+        ((flags & 0xffff_e0ff) | kind) as u64,
+    );
+    let screen = rd(c, this, SS_SCREEN);
+    let object = c.lw(slot);
+    call(c, LIST_APPEND, &[addi(screen, SCREEN_LIST), object])
+}
+
+/// `OVScreenSession_Update` (0x209370): `cOVStateOverlay_Update`; while the picture is not
+/// hidden: with a request the picture fades in (`+0.1` per tick up to 1, its colour vector is
+/// the picture's own words with the fade as the first) and is shown, without one the fade is
+/// cleared and the picture hidden; once the async file is ready (status 3) and nothing was
+/// requested, the loaded data word goes to the picture and the request is raised; then the
+/// pulse (`+0x1cc` stepped by `+0x1d0`, which flips at 21.5 and 18) scales the eight labels
+/// (`+0x104`) and moves them off their positions (`+0x124`) by half the pulse's excess over 18.
+/// Returns the last call's or loaded word's `v0` (the picture-hidden word on the early exit).
+pub fn session_update(c: &mut Cpu, this: u64) -> R<u64> {
+    call(c, OVERLAY_UPDATE, &[this])?;
+    let hidden = rd(c, this, SS_PICTURE_HIDDEN);
+    if hidden != 0 {
+        return Ok(hidden);
+    }
+    // The labels' z word: the picture colour's third word when the request path ran (the old
+    // body's `sp + 8`), else the stale stack word, which is zero here.
+    let mut label_z = 0u32;
+    if rd(c, this, SS_REQUEST) == 0 {
+        wr(c, this, SS_FADE, 0);
+        let picture = rd(c, this, SS_PICTURE);
+        wcall(c, picture, WIDGET_SET_VISIBLE, &[0])?;
+    } else {
+        let mut fade = float_at(c, this, SS_FADE);
+        if fade.lt(FpuF32::ONE) {
+            let step = FpuF32(gpw(c, GP_FADE_STEP) as u32);
+            let rate = ssx3_game_base::tick::rate(c);
+            // One authored 60 Hz frame's worth of alpha: scaled so the fade still takes ten
+            // frames of wall time at other rates.
+            let step = if rate == 60 {
+                step
+            } else {
+                step * FpuF32::from_f32(60.0f32 / rate as f32)
+            };
+            fade = fade + step;
+            put_float(c, at(this, SS_FADE), fade);
+        }
+        let picture = rd(c, this, SS_PICTURE);
+        // The colour vector lent to the virtual `setColor` slot (an ABI view at a real
+        // boundary): the fade, then the picture's words at `+0x20`, `+0x24`, `+0x28`.
+        label_z = with_stack(c, 0x10, |c, colour| {
+            for k in 1..4u32 {
+                let word = c.lw(at(picture, PICTURE_COLOUR + 4 * k));
+                c.sw(colour + 4 * k, word);
+            }
+            c.sw(colour, fade.0 as u64);
+            wcall(c, picture, WIDGET_SET_COLOR, &[sx(colour)])?;
+            Ok(c.lw(colour + 8) as u32)
+        })?;
+        let picture = rd(c, this, SS_PICTURE);
+        wcall(c, picture, WIDGET_SET_VISIBLE, &[1])?;
+    }
+    let app = gpw(c, GP_APP);
+    let slot = rd(c, this, SS_ASYNC_SLOT);
+    let manager = rd(c, app, APP_ASYNC_MANAGER);
+    let status = call(c, ASYNC_FILE_STATUS, &[manager, slot])?;
+    if status == 3 && rd(c, this, SS_REQUEST) == 0 {
+        let picture = rd(c, this, SS_PICTURE);
+        if picture != 0 {
+            let slot = rd(c, this, SS_ASYNC_SLOT);
+            let entry = sx((slot as u32)
+                .wrapping_mul(ASYNC_ENTRY_SIZE)
+                .wrapping_add(manager as u32));
+            let data = rd(c, entry, ASYNC_ENTRY_DATA);
+            wr(c, picture, WIDGET_IMAGE + 4, 0);
+            wr(c, picture, WIDGET_IMAGE, data);
+            wr(c, this, SS_REQUEST, 1);
+            wr(c, this, SS_FADE, 0);
+        }
+    }
+    // The pulse flips at its ends.
+    let velocity = float_at(c, this, SS_BOB_VELOCITY);
+    let bob = float_at(c, this, SS_BOB);
+    if FpuF32::ZERO.lt(velocity) {
+        if F_21_5.lt(bob) {
+            let fall = gpw(c, GP_BOB_FALL);
+            wr(c, this, SS_BOB_VELOCITY, fall);
+        }
+    } else if bob.lt(F_18) {
+        let rise = gpw(c, GP_BOB_RISE);
+        wr(c, this, SS_BOB_VELOCITY, rise);
+    }
+    let bob = float_at(c, this, SS_BOB);
+    let velocity = float_at(c, this, SS_BOB_VELOCITY);
+    put_float(c, at(this, SS_BOB), bob + velocity);
+    let mut result = 0;
+    for i in 0..8u32 {
+        let slot = at(this, SS_LABELS).wrapping_add(4 * i);
+        let icon = c.lw(slot);
+        result = icon;
+        if icon == 0 {
+            continue;
+        }
+        let bob = float_at(c, this, SS_BOB);
+        let position = at(this, SS_ICON_POS).wrapping_add(12 * i);
+        let x = FpuF32(c.lw(position) as u32);
+        let y = FpuF32(c.lw(position + 4) as u32);
+        let offset = (bob - F_18) * F_HALF;
+        put_float(c, at(icon, WIDGET_POSITION), x - offset);
+        put_float(c, at(icon, WIDGET_POSITION + 4), y - offset);
+        c.sw(at(icon, WIDGET_POSITION + 8), label_z as u64);
+        let icon = c.lw(slot);
+        let bob = float_at(c, this, SS_BOB);
+        result = with_stack(c, 0x10, |c, scale| {
+            c.sw(scale, bob.0 as u64);
+            c.sw(scale + 4, bob.0 as u64);
+            c.sw(scale + 8, 0);
+            c.sw(scale + 12, 0);
+            wcall(c, icon, WIDGET_SET_SIZE, &[sx(scale)])
+        })?;
+    }
+    Ok(result)
+}
+value_adapter!(session_update_a, session_update, this = 0);
+
+/// The two interface objects the indicator builders look up: the map interface (`10`) and the
+/// game interface (`0`).
+fn indicator_interfaces(c: &mut Cpu) -> R<(u64, u64)> {
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    let map = call(c, BE_GET_INTERFACE, &[instance, 10])?;
+    let instance = call(c, BE_GET_INSTANCE, &[])?;
+    let game = call(c, BE_GET_INTERFACE, &[instance, 0])?;
+    Ok((map, game))
+}
+
+/// `OVScreenSession_CreatePlayerIndicator` (0x2096a8): the rider's position (the position
+/// object behind the rider, virtual slot `0x28`) is mapped onto the picture by the session's
+/// bounds; the icon is built there (17 by 17, hidden, layer bits `0xd00`), kept at `+0xe0` and
+/// appended to the screen's list. Returns the append's `v0`.
+pub fn session_create_player_indicator(c: &mut Cpu, this: u64) -> R<u64> {
+    let (_map, game) = indicator_interfaces(c)?;
+    let picture = rd(c, this, SS_PICTURE);
+    let app = gpw(c, GP_APP);
+    let z = c.lw(at(picture, WIDGET_POSITION + 8)) as u32;
+    let owner = rd(c, app, APP_GAME_MODULE_OWNER);
+    // The game module and the AI are typed state: their blocks can be stale.
+    let scene = sx(c.read_object::<GameModule, _>(owner as u32, |g| g.ai));
+    let rider = sx(c.read_object::<Ai, _>(scene as u32, |a| a.riders[0]));
+    let position = vcall(
+        c,
+        addi(rider, RIDER_POSITION_OBJECT),
+        0,
+        RIDER_POSITION_SLOT,
+        &[],
+    )?;
+    let x = float_at(c, position, 0);
+    let y = float_at(c, position, 4);
+    let track = call(c, GET_TRACK_INFO, &[game])?;
+    let id = rd(c, track, 0);
+    let (pixel_x, pixel_y) = map_pixels(x, y, session_bounds_value(c, id));
+    let slot = at(this, SS_PLAYER_INDICATOR);
+    new_icon(c, this, STR_PLAYER_ALLOC, slot)?;
+    set_icon_position(
+        c,
+        slot,
+        pixel_float(pixel_x, 0xfc),
+        pixel_float(pixel_y, 0x61),
+        z,
+    );
+    finish_icon(c, this, slot, F_17_BITS, STR_PLAYER_TEXTURE, 0xd00)
+}
+value_adapter!(
+    session_create_player_indicator_a,
+    session_create_player_indicator,
+    this = 0
+);
+
+/// `OVScreenSession_CreateMapIndicators` (0x209970): counts the track's path markers
+/// (`+0xc0`), and for each marker the path data has builds two icons at the marker's
+/// position mapped onto the picture (18 by 18, hidden): the marker (layer bits `0xb00`, in
+/// `+0xe4`) and its label (`0xc00`, in `+0x104`, whose position is also kept at `+0x124`).
+/// Returns `0` after the loop, the count when there is none.
+pub fn session_create_map_indicators(c: &mut Cpu, this: u64) -> R<u64> {
+    let (map, game) = indicator_interfaces(c)?;
+    // The interfaces were kept in stack words: whole registers become sign-extended words.
+    let map = sx(map as u32);
+    let game = sx(game as u32);
+    let track = call(c, GET_TRACK_INFO, &[game])?;
+    let id = rd(c, track, 0);
+    let count = call(c, TRACK_MARKER_COUNT, &[map, id])?;
+    wr(c, this, SS_COUNT, count);
+    let picture = rd(c, this, SS_PICTURE);
+    let z = c.lw(at(picture, WIDGET_POSITION + 8)) as u32;
+    if (count as i64) <= 0 {
+        return Ok(count);
+    }
+    let mut index = 0u32;
+    loop {
+        let number = sx(index.wrapping_add(1));
+        let has = call(c, PATH_HAS_MARKER, &[TRACK_PATH, 2, number])?;
+        if has != 0 {
+            let marker = call(c, PATH_FIND_MARKER, &[TRACK_PATH, 2, number])?;
+            let x = float_at(c, marker, 8);
+            let y = float_at(c, marker, 0x0c);
+            let track = call(c, GET_TRACK_INFO, &[game])?;
+            let id = rd(c, track, 0);
+            let (pixel_x, pixel_y) = map_pixels(x, y, session_bounds_value(c, id));
+            let (icon_x, icon_y) = (pixel_float(pixel_x, 0xfc), pixel_float(pixel_y, 0x61));
+            let marker_slot = at(this, SS_INDICATORS).wrapping_add(index << 2);
+            new_icon(c, this, STR_MARKER_A_ALLOC, marker_slot)?;
+            set_icon_position(c, marker_slot, icon_x, icon_y, z);
+            finish_icon(c, this, marker_slot, F_18_BITS, STR_MARKER_A_TEXTURE, 0xb00)?;
+            let label_slot = at(this, SS_LABELS).wrapping_add(index << 2);
+            new_icon(c, this, STR_MARKER_B_ALLOC, label_slot)?;
+            let kept = at(this, SS_ICON_POS).wrapping_add(index.wrapping_mul(12));
+            put_float(c, kept, icon_x);
+            put_float(c, kept + 4, icon_y);
+            c.sw(kept + 8, z as u64);
+            let (kept_x, kept_y) = (FpuF32(c.lw(kept) as u32), FpuF32(c.lw(kept + 4) as u32));
+            let kept_z = c.lw(kept + 8) as u32;
+            set_icon_position(c, label_slot, kept_x, kept_y, kept_z);
+            finish_icon(c, this, label_slot, F_18_BITS, STR_MARKER_B_TEXTURE, 0xc00)?;
+        }
+        index = index.wrapping_add(1);
+        let count = rd(c, this, SS_COUNT);
+        if (sx(index) as i64) >= (count as i64) {
+            return Ok(0);
+        }
+    }
+}
+value_adapter!(
+    session_create_map_indicators_a,
+    session_create_map_indicators,
+    this = 0
+);
+
+/// `OVScreenReadPrivateMessage_SetMessageText` (0x210bd8): finds the scroll widget by name on the
+/// screen; without it returns the app word. Otherwise (after the app's interface 7 lookup, whose
+/// result is not used) the line `prefix + separator + name` (the long prefix with `flag`, the
+/// short one without) is built in a `cBXString` cell lent to the owned string cores, handed to
+/// the scroll's text setter and released; the widget's layout is then redone from its three
+/// halfword fields (`+0xc8`, `+0xc4`, `+0xc6`). Returns the layout call's `v0`.
+pub fn read_message_set_text(c: &mut Cpu, this: u64, name: u64, flag: u64) -> R<u64> {
+    let hash = hash_of(c, STR_RM_SCROLL)?;
+    let screen = rd(c, this, SCREEN);
+    let widget = call(c, FIND_OBJECT, &[screen, hash])?;
+    let app = gpw(c, GP_APP);
+    if widget == 0 {
+        return Ok(app);
+    }
+    let area = c.lhu(at(widget, 0xc8));
+    let column = c.lhu(at(widget, 0xc4));
+    let row = c.lhu(at(widget, 0xc6));
+    let interfaces = rd(c, app, APP_INTERFACES);
+    call(c, BE_GET_INTERFACE, &[interfaces, 7])?;
+    let prefix = if flag == 0 {
+        STR_RM_TITLE_TEXT
+    } else {
+        STR_PM_PREFIX_FLAG
+    };
+    with_stack(c, 0x10, |c, cell| {
+        let cell = sx(cell);
+        ssx3_game_bx::bxstring::bx_string_ctor_cstr(c, cell, prefix as u64)?;
+        ssx3_game_bx::bxstring::bx_string_append_cstr(c, cell, STR_PM_SEPARATOR as u64)?;
+        ssx3_game_bx::bxstring::bx_string_append_cstr(c, cell, name)?;
+        let text = rd(c, cell, 0);
+        call(c, SCROLL_SET_STRING, &[widget, text])?;
+        ssx3_game_bx::bxstring::bx_string_dtor(c, cell, 2)
+    })?;
+    call(
+        c,
+        TEXT_SCROLL_LAYOUT,
+        &[widget, 0x1e, 8, area, column, row, 0, 1],
+    )
+}
+value_adapter!(
+    read_message_set_text_a,
+    read_message_set_text,
+    this = 0,
+    name = 1,
+    flag = 2
+);
+
+// ---------------------------------------------------------------------------------------------
 // Candidates.
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
@@ -2411,6 +2933,27 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         session_update_confirm_popup_a,
         "OVScreenSession_UpdateConfirmPopup",
     ),
+    (
+        0x0018_3d08,
+        uber_trick_set_button_icon_a,
+        "cFEStateUberTrick_SetButtonIcon",
+    ),
+    (0x0020_9370, session_update_a, "OVScreenSession_Update"),
+    (
+        0x0020_96a8,
+        session_create_player_indicator_a,
+        "OVScreenSession_CreatePlayerIndicator",
+    ),
+    (
+        0x0020_9970,
+        session_create_map_indicators_a,
+        "OVScreenSession_CreateMapIndicators",
+    ),
+    (
+        0x0021_0bd8,
+        read_message_set_text_a,
+        "OVScreenReadPrivateMessage_SetMessageText",
+    ),
 ];
 
 /// The authored adapters (address, adapter, name): every one has a boundary test below.
@@ -2584,6 +3127,27 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         profile_load_setup_titles_a,
         "cFEStateProfileLoad_SetupTitles",
     ),
+    (
+        0x0018_3d08,
+        uber_trick_set_button_icon_a,
+        "cFEStateUberTrick_SetButtonIcon",
+    ),
+    (0x0020_9370, session_update_a, "OVScreenSession_Update"),
+    (
+        0x0020_96a8,
+        session_create_player_indicator_a,
+        "OVScreenSession_CreatePlayerIndicator",
+    ),
+    (
+        0x0020_9970,
+        session_create_map_indicators_a,
+        "OVScreenSession_CreateMapIndicators",
+    ),
+    (
+        0x0021_0bd8,
+        read_message_set_text_a,
+        "OVScreenReadPrivateMessage_SetMessageText",
+    ),
 ];
 
 #[cfg(test)]
@@ -2650,6 +3214,26 @@ mod tests {
     const RIDER_OBJ: u32 = DATA + 0x9000;
     const SCENE_OBJ: u32 = DATA + 0x9800;
     const TEXT_ARENA: u32 = DATA + 0xa000;
+    /// The n47 fixtures (`uber_trick_set_button_icon`, `session_update`, the two indicator
+    /// builders, `read_message_set_text`): nonzero runs the string wrappers and the session
+    /// lookup of the old body as real code (the typed side owns them as cores or folds them) and
+    /// journals the vectors lent to widget slots.
+    const N47: u32 = DATA + 0x3f40;
+    /// Words the fakes copy out of the vectors lent to `setSize`/`setScale`/`setColor` (16 bytes
+    /// per call index).
+    const JOURNAL_VEC: u32 = DATA + 0x3400;
+    /// An ASCII name for the private-message line.
+    const NAME_TEXT: u32 = DATA + 0x8e00;
+    const BX_CTOR_CSTR: u32 = 0x0031_82d8;
+    const BX_APPEND_CSTR: u32 = 0x0031_8910;
+    const BX_DTOR: u32 = 0x0031_8260;
+    const SESSION_INFO: u32 = 0x0015_4678;
+    const EA_MEM_FREE: u32 = 0x0031_7e98;
+    /// The generic vtable targets of the widget slots `getSize` (`0xa0`), `setSize`/`setScale`
+    /// (`0xa8`) and `setColor` (`0x58`).
+    const GET_SIZE_TARGET: u32 = fakes::FAKE + 0x10 * 20;
+    const SET_SIZE_TARGET: u32 = fakes::FAKE + 0x10 * 21;
+    const SET_COLOR_TARGET: u32 = fakes::FAKE + 0x10 * 11;
     const FORMAT_ASCII_2: u32 = 0x002c_27c0;
     const FROM_ASCII_2: u32 = 0x002c_2540;
     const TO_ASCII_2: u32 = 0x002c_2580;
@@ -3643,6 +4227,13 @@ mod tests {
             f_00317e30__generated,
             0x0031_7e30
         ),
+        (
+            fake_00317e98,
+            s10,
+            OVERRIDE_00317E98,
+            f_00317e98__generated,
+            0x0031_7e98
+        ),
     );
 
     /// The floats the fake float getters answer with (PS2-valid: no NaN or infinity).
@@ -3663,6 +4254,20 @@ mod tests {
 
     fn fake(c: &mut Cpu, target: u32) {
         let a0 = c.g[A0][0];
+        let a1 = c.g[A1][0];
+        // The heap free runs as real code everywhere but in the n47 fixtures (which answer it
+        // as a counted fake: the arena blocks the fake allocator hands out are not a heap).
+        if c.bus.read32(N47) != 0 {
+            match target {
+                BX_CTOR_CSTR => return ee::s10::f_003182d8__generated(c),
+                BX_APPEND_CSTR => return ee::s10::f_00318910__generated(c),
+                BX_DTOR => return ee::s10::f_00318260__generated(c),
+                SESSION_INFO => return ee::s01::f_00154678__generated(c),
+                _ => {}
+            }
+        } else if target == EA_MEM_FREE {
+            return ee::s10::f_00317e98__generated(c);
+        }
         if c.bus.read32(N37) != 0 {
             match target {
                 FORMAT_ASCII_2 => return ee::s08::f_002c27c0__generated(c),
@@ -3712,7 +4317,7 @@ mod tests {
         }
         // A text setter reads the string it is handed: journal the string it reads (up to its
         // NUL, at most 15 bytes; the bytes of the buffer behind the NUL are not read by it).
-        if target == SET_STRING {
+        if target == SET_STRING || target == SCROLL_SET_STRING {
             let text = c.g[A1][0] as u32;
             let mut ended = false;
             for i in 0..16u32 {
@@ -3723,6 +4328,15 @@ mod tests {
                 };
                 ended |= byte == 0;
                 c.bus.write8(TEXT_JOURNAL + 0x10 * n + i, byte);
+            }
+        }
+        // The vectors the n47 bodies lend to widget slots: journal the words the slot reads (the
+        // fourth word of a size or scale vector is not defined by either side).
+        if c.bus.read32(N47) != 0 && (target == SET_SIZE_TARGET || target == SET_COLOR_TARGET) {
+            let words = if target == SET_COLOR_TARGET { 4 } else { 3 };
+            for i in 0..words {
+                let word = c.bus.read32((a1 as u32).wrapping_add(4 * i));
+                c.bus.write32(JOURNAL_VEC + 0x10 * n + 4 * i, word);
             }
         }
         // A hide call that changes the state's word at +0xa0 (the replay menu reads it back).
@@ -3773,6 +4387,13 @@ mod tests {
             KEYBOARD_POPUP_CTOR => answer = POPUP_OBJ as u64,
             MCMANAGER_GET => answer = MGR_OBJ as u64,
             _ => {}
+        }
+        // `getSize` writes the widget's size vector into the buffer it is handed.
+        if c.bus.read32(N47) != 0 && target == GET_SIZE_TARGET {
+            for i in 0..4u32 {
+                let word = FLOATS[((seed + n + i) % 8) as usize];
+                c.bus.write32((a1 as u32).wrapping_add(4 * i), word);
+            }
         }
         c.g[V0][0] = answer;
         c.f[0] = FLOATS[(difftest::fakes::mix((n as u64) << 8 ^ target as u64) % 8) as usize];
@@ -4720,6 +5341,278 @@ mod tests {
         24,
         |c, _seed, _rng| {
             c.bus.write32(ALWAYS, 1);
+        }
+    );
+
+    // -----------------------------------------------------------------------------------------
+    // n47: `uber_trick_set_button_icon`, `session_update`, `session_create_player_indicator`,
+    // `session_create_map_indicators` and `read_message_set_text`. The old bodies' out-values
+    // (the widget size vector, the session record, the `cBXString` cell) are real memory the
+    // fakes fill or the real callee writes; the typed side reads them from its lent buffers or
+    // in place. The records of the producers the typed side owns are dropped: the session
+    // lookup (read in place) and the three string wrappers (the owned cores make the same inner
+    // calls, which both sides record).
+
+    fn n47_map(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            BX_CTOR_CSTR | BX_APPEND_CSTR | BX_DTOR | SESSION_INFO => fakes::Map::Drop(0),
+            _ => keep(c, record),
+        }
+    }
+
+    /// The common n47 fixture: the real string chain (usable strlen, allocator and answers), the
+    /// icon class's vtable replaced by fakes, the rider's position getter, the 60 Hz rate and an
+    /// ASCII name.
+    fn n47_fixture(c: &mut Cpu, seed: u32, rng: &mut difftest::Rng) {
+        c.bus.write32(N37, 1);
+        c.bus.write32(N47, 1);
+        c.bus.write32(ssx3_game_base::tick::APPMAN_PTR, 0);
+        fill_vtable(c, rng, ICON_VTABLE);
+        put(c, OWNER_OBJ, 0x0c, SCENE_OBJ);
+        put(c, SCENE_OBJ, 0x28, RIDER_OBJ);
+        put(c, RIDER_OBJ, 0x6c0, GVT);
+        for k in 0..4u32 {
+            put(c, VEC_OBJ, 4 * k, FLOATS[((seed + k) % 8) as usize]);
+        }
+        for (k, byte) in b"Bob\0".iter().enumerate() {
+            c.bus.write8(NAME_TEXT + k as u32, *byte);
+        }
+        put(c, THIS, SS_PICTURE, widget(seed));
+        c.bus.write32(ALWAYS, (seed % 5 != 0) as u32);
+    }
+
+    macro_rules! n47_test {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
+            #[test]
+            fn $name() {
+                fn old(c: &mut Cpu) {
+                    $old(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                fn new(c: &mut Cpu) {
+                    $new(c);
+                    c.bus.write64(RESULT, c.g[V0][0]);
+                }
+                let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
+                fakes::boundary_mapped(
+                    old,
+                    new,
+                    $seeds,
+                    &|c, seed| {
+                        let mut rng = setup(c, seed, $entry);
+                        n47_fixture(c, seed, &mut rng);
+                        tweak(c, seed, &mut rng);
+                    },
+                    n47_map,
+                    &[],
+                );
+            }
+        };
+    }
+
+    /// A session id the lookup finds (a record of the table), or one it does not.
+    fn n47_track_id(c: &mut Cpu, seed: u32) {
+        let id = c
+            .bus
+            .read32(SESSION_TABLE + SESSION_STRIDE * (seed % SESSION_COUNT));
+        put(
+            c,
+            TRACK_OBJ,
+            0,
+            if seed % 4 == 0 { 0x7777_7777 } else { id },
+        );
+    }
+
+    // Branch coverage: no rect (the icon hidden) and a rect (the size read back from the lent
+    // vector, its z word kept, the scale 1, 0.5 and the other float words), the rect pointer
+    // with a stale upper half; unwinds from call 0 up.
+    n47_test!(
+        uber_trick_set_button_icon_boundary,
+        0x0018_3d08,
+        ee::s02::f_00183d08__generated,
+        uber_trick_set_button_icon_a,
+        160,
+        |c, seed, _rng| {
+            let rect = widget(seed / 4 + 3);
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => wide(rect, seed),
+                _ => rect as u64,
+            };
+            for k in 0..4u32 {
+                put(c, rect, 0x0c + 4 * k, FLOATS[((seed + 3 * k) % 8) as usize]);
+            }
+            c.f[12] = FLOATS[(seed / 4 % 8) as usize];
+        }
+    );
+
+    // Branch coverage: the picture hidden (early exit with the word); no request (fade cleared,
+    // picture hidden) and a request (fade 0, 0.1, 0.9, 1 and 2: stepped or not; the colour vector
+    // lent to `setColor`; shown); the async status 3, other and wide 3 with and without a
+    // request, the picture missing/found; the pulse's four cases (rising above and below 21.5,
+    // falling above and below 18) and zero velocity; the eight labels missing and found; unwinds
+    // from call 0 up. The old body reads the labels' z from a stale stack word when there is no
+    // request: zeroed here (the typed side's value there).
+    n47_test!(
+        session_update_boundary,
+        0x0020_9370,
+        ee::s05::f_00209370__generated,
+        session_update_a,
+        360,
+        |c, seed, _rng| {
+            let request = [0, 1, 1, 7][(seed % 4) as usize];
+            put(c, THIS, SS_REQUEST, request);
+            put(
+                c,
+                THIS,
+                SS_PICTURE_HIDDEN,
+                if seed % 11 == 0 {
+                    [1, 5, u32::MAX][(seed / 11) as usize % 3]
+                } else {
+                    0
+                },
+            );
+            put(
+                c,
+                THIS,
+                SS_FADE,
+                [0, 0x3dcc_cccd, 0x3f66_6666, 0x3f80_0000, 0x4000_0000][(seed / 4) as usize % 5],
+            );
+            put(
+                c,
+                THIS,
+                SS_BOB,
+                [
+                    0x4190_0000,
+                    0x41ac_0000,
+                    0x41b0_0000,
+                    0x4188_0000,
+                    0x41a0_0000,
+                    0x4170_0000,
+                ][(seed / 3) as usize % 6],
+            );
+            put(
+                c,
+                THIS,
+                SS_BOB_VELOCITY,
+                [0, 0x3e23_d70a, 0xbe23_d70a, 0x3e23_d70a, 0x8000_0000][(seed / 7) as usize % 5],
+            );
+            for k in 0..8u32 {
+                let icon = if (seed + k) % 3 == 0 {
+                    0
+                } else {
+                    widget(seed / 3 + k)
+                };
+                put(c, THIS, SS_LABELS + 4 * k, icon);
+            }
+            for k in 0..24u32 {
+                put(
+                    c,
+                    THIS,
+                    SS_ICON_POS + 4 * k,
+                    FLOATS[((seed + k) % 8) as usize],
+                );
+            }
+            c.bus.write32(GAME_GP.wrapping_sub(0x5504), 0x3dcc_cccd);
+            c.bus.write32(GAME_GP.wrapping_sub(0x5500), 0xbe23_d70a);
+            c.bus.write32(GAME_GP.wrapping_sub(0x54fc), 0x3e23_d70a);
+            // The async status call: after the overlay update and the picture's calls (one
+            // without a request, two with one).
+            let status_call = if request == 0 { 2 } else { 3 };
+            let statuses: [u64; 6] = [3, 3, 0, 1, 0x1_0000_0003, 3];
+            answer_at(c, status_call, statuses[(seed / 5) as usize % 6]);
+            c.bus.write32(difftest::SP - 0x78, 0);
+        }
+    );
+
+    // Branch coverage: the track id found (every record) and not found; the position getter's
+    // float words (zero, one, negative, large: negative ratios and the unsigned conversion of
+    // the pixel sums); unwinds from call 0 up.
+    n47_test!(
+        session_create_player_indicator_boundary,
+        0x0020_96a8,
+        ee::s05::f_002096a8__generated,
+        session_create_player_indicator_a,
+        240,
+        |c, seed, _rng| {
+            n47_track_id(c, seed);
+        }
+    );
+
+    // The rider comes from the live game module and AI, not from their stale blocks: the calls
+    // match a run whose blocks are right.
+    #[test]
+    fn session_create_player_indicator_reads_live_race_objects() {
+        let run = |stale: bool, live: bool| {
+            let mut c = difftest::fresh();
+            let mut rng = setup(&mut c, 1, 0x0020_96a8);
+            n47_fixture(&mut c, 1, &mut rng);
+            n47_track_id(&mut c, 1);
+            if stale {
+                // The blocks lead to an AI with no rider; the live objects lead to the rider.
+                put(&mut c, OWNER_OBJ, 0x0c, OWNER_OBJ + 0x80);
+                put(&mut c, SCENE_OBJ, 0x28, 0);
+                if live {
+                    c.object::<GameModule>(OWNER_OBJ).ai = SCENE_OBJ;
+                    c.object::<Ai>(SCENE_OBJ).riders[0] = RIDER_OBJ;
+                }
+            }
+            session_create_player_indicator_a(&mut c);
+            let n = c.bus.read32(fakes::LOG_COUNT);
+            (0..n)
+                .map(|i| {
+                    let at = fakes::LOG_START + 0x220 * i;
+                    (c.bus.read32(at), c.bus.read64(at + 0x10 + 16 * 4) as u32)
+                })
+                .collect::<Vec<_>>()
+        };
+        let truth = run(false, false);
+        assert!(!truth.is_empty());
+        // Stale blocks and nothing live (what the unfixed port saw): another receiver.
+        assert_ne!(run(true, false), truth);
+        assert_eq!(run(true, true), truth);
+    }
+
+    // Branch coverage: the marker count 0, 1, 2, 3, 5, negative one, a wide 2 and a wide
+    // negative (early exits and loops of one to five markers); the first marker present or
+    // absent (the later ones by the callee answers); the track id found and not found; unwinds
+    // from call 0 up.
+    n47_test!(
+        session_create_map_indicators_boundary,
+        0x0020_9970,
+        ee::s05::f_00209970__generated,
+        session_create_map_indicators_a,
+        320,
+        |c, seed, _rng| {
+            n47_track_id(c, seed);
+            let counts: [u64; 8] = [
+                0,
+                1,
+                2,
+                3,
+                5,
+                u64::MAX,
+                0x1_0000_0002,
+                0xffff_ffff_0000_0003,
+            ];
+            answer_at(c, 5, counts[(seed / 3) as usize % 8]);
+            answer_at(c, 6, if seed % 3 == 0 { 0 } else { 1 });
+            answer_at(c, 7, (VEC_OBJ - 8) as u64);
+        }
+    );
+
+    // Branch coverage: the scroll widget missing and found; the flag 0, 1, 5 and a wide word
+    // with only an upper half (the long prefix with any nonzero 64-bit flag); unwinds from call
+    // 0 up (inside the string cores too).
+    n47_test!(
+        read_message_set_text_boundary,
+        0x0021_0bd8,
+        ee::s05::f_00210bd8__generated,
+        read_message_set_text_a,
+        240,
+        |c, seed, _rng| {
+            c.g[A1][0] = NAME_TEXT as u64;
+            c.g[A2][0] = [0, 1, 5, 0x1_0000_0000][(seed % 4) as usize];
         }
     );
 }

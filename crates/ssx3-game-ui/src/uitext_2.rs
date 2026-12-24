@@ -2,16 +2,10 @@
 //! `list-n28-ui-uitext-2`): the scroll widget's load, refresh, reset-string and remove-line
 //! routines.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back; the old register-level body stays in `ssx3-game`):
-//!
-//! - `cUITextScroll_Render` (0x003a1588): its `0xd0`-byte frame holds the 16-byte measured
-//!   rectangle at `frame+0x30` written by `Font_MeasureTextW` (0x003921f0) through the `a2`
-//!   pointer and read back at `frame+0x38` for the size width, and the 12-byte position copy at
-//!   `frame+0x50` updated by `UIObject_ApplyAlignment` (0x0039feb8) through its `a1` pointer and
-//!   read back at `frame+0x50`/`frame+0x54` for `Font_DrawTextW` (0x00391e30). Frontier: the
-//!   callee-written `r` rectangle at `frame+0x30..frame+0x3f` and `p` vector at
-//!   `frame+0x50..frame+0x5b`.
+//! `cUITextScroll_Render` (0x003a1588): the measured rectangle of each line and the aligned
+//! draw position are Rust values (the owned `Font_MeasureTextW` core and the pure
+//! `UIObject_ApplyAlignment` of `uitext`), not stack words a callee fills; `Font_DrawTextW`,
+//! `cUITextScroll_GetFont`, the v-table refresh and `cUIScroll_SetRange` stay calls by address.
 //!
 //! Floats: `cUITextScroll_Load` scales the four colour bytes by the GP-relative constant at
 //! `gp-0x24f4` on [`FpuF32`] in the old `mul.s` order, one product per component; the colour
@@ -22,12 +16,20 @@
 //! ignore them, and the conditional live `v0` of `cUITextScroll_RefreshText` (preserved in the
 //! adapter from the path's own value). Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::events::{deliver_event_here, event_due};
+use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+
+use crate::uitext::{
+    align_value, bit, call_refresh_slot, copy16, draw_text, font_measure_value, set_draw_layer,
+    set_font_shadow, R_COLOR, R_FONT_COLOR, R_FONT_CUR, R_FONT_SCALE_X, R_FONT_SHADOW_OFS,
+    R_SCALE_X, R_SCALE_Y, R_X, R_Y,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,6 +43,8 @@ const UI_TEXT_SCROLL_SET_STRING: u32 = 0x003a_19f8;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const MEMCPY: u32 = 0x0041_605c;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
+const UI_TEXT_SCROLL_GET_FONT: u32 = 0x003a_12d0;
+const UI_SCROLL_SET_RANGE: u32 = 0x0039_da20;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -199,7 +203,128 @@ pub fn ui_text_scroll_refresh_text(c: &mut Cpu, this_full: u64) -> R<Option<u64>
     Ok(Some(relayout))
 }
 
-// --- cUITextScroll_Render (0x003a1588): held legacy (see module doc). -------------------------
+// --- cUITextScroll_Render (0x003a1588). --------------------------------------------------------
+
+/// `cUITextScroll` fields read by the renderer.
+const SCROLL_FLAGS14: u32 = 0x14;
+const SCROLL_BAR: u32 = 0xb8;
+const SCROLL_CURSOR: u32 = 0xc4;
+const SCROLL_TOP: u32 = 0xc6;
+const SCROLL_HEIGHT: u32 = 0x64;
+const SCROLL_SELECTED_COLOR: u32 = 0xa8;
+const SCROLL_LINE_OFFSET_Y: u32 = 0xcc;
+/// `sFont` fields.
+const FONT_HEIGHT: u32 = 0x14;
+const FONT_SCALE_Y: u32 = 0x34;
+
+/// Loop head of the line loop (event resume point).
+const RENDER_LINE_HEAD: u32 = 0x003a_1748;
+
+/// `void cUITextScroll_Render(cUITextScroll* self, float x, float y)` (0x003a1588): rebuild the
+/// text when it is not built (v-table slot `vt+0x80`), look up the font (`cUITextScroll_GetFont`;
+/// none ends the call), set its scale, shadow (the shadow colour with the text colour's red and
+/// a `(2, 2)` offset when bit 3 of the flags is set, else none) and the draw layer, then draw
+/// the visible lines from `top`: `rows = (box height / (scale_y * font height * font scale_y +
+/// 3))` truncated to a signed byte, each line in the normal colour or, for the cursor line with
+/// bit 0 of the flags, the selection colour, measured, aligned at the pen and printed, with the
+/// pen moving down by one row. Finally the attached scroll bar gets `SetRange(top, rows, count)`.
+pub fn c_ui_text_scroll_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<()> {
+    let this = this_full as u32;
+    if !bit(rd32(c, this.wrapping_add(SCROLL_FLAGS14)), 2) {
+        call_refresh_slot(c, this)?;
+    }
+    let font_full = call_full(c, UI_TEXT_SCROLL_GET_FONT, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    if font_full == 0 {
+        return Ok(());
+    }
+    let font = font_full as u32;
+
+    // Font scale.
+    let scale_x = Addr(this.wrapping_add(R_SCALE_X)).read_fpu(c);
+    let scale_y = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
+    let font_scale_x = Addr(font.wrapping_add(R_FONT_SCALE_X)).read_fpu(c);
+    let font_scale_y = Addr(font.wrapping_add(R_FONT_SCALE_X + 4)).read_fpu(c);
+    Addr(font.wrapping_add(R_FONT_CUR)).write_fpu(c, font_scale_x * scale_x);
+    Addr(font.wrapping_add(R_FONT_CUR + 4)).write_fpu(c, font_scale_y * scale_y);
+
+    // Shadow: the shadow colour with the text's red and a (2, 2) offset, or none.
+    if !bit(rd32(c, this.wrapping_add(SCROLL_FLAGS)), 3) {
+        Addr(font.wrapping_add(R_FONT_SHADOW_OFS)).write_u64_unaligned(c, 0);
+    } else {
+        set_font_shadow(c, this, font, 0x4000_0000_4000_0000);
+    }
+
+    // The draw layer, the start position and the number of rows.
+    set_draw_layer(c, this);
+    let mut pen = [
+        Addr(this.wrapping_add(R_X)).read_fpu(c) + x,
+        Addr(this.wrapping_add(R_Y)).read_fpu(c) + y,
+    ];
+    let box_scale = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
+    let box_height = Addr(this.wrapping_add(SCROLL_HEIGHT)).read_fpu(c);
+    let height = FpuF32::from_i32(rd32(c, font.wrapping_add(FONT_HEIGHT)) as i32);
+    let font_line = Addr(font.wrapping_add(FONT_SCALE_Y)).read_fpu(c);
+    let row = box_scale * (height * font_line) + FpuF32(0x4040_0000);
+    let rows = box_height.div(row).to_i32() as u8 as i8 as i64;
+
+    let mut drawn: i64 = 0;
+    if rows > 0 {
+        loop {
+            let top = c.lhu(this.wrapping_add(SCROLL_TOP)) as u32;
+            let count = c.lhu(this.wrapping_add(SCROLL_COUNT));
+            let index = top.wrapping_add(drawn as u32);
+            if ((index & 0xffff) as u64) >= count {
+                break;
+            }
+            let font_color = font.wrapping_add(R_FONT_COLOR);
+            let cursor = c.lhu(this.wrapping_add(SCROLL_CURSOR));
+            if bit(rd32(c, this.wrapping_add(SCROLL_FLAGS)), 0) && (index & 0xffff) as u64 == cursor
+            {
+                copy16(c, this.wrapping_add(SCROLL_SELECTED_COLOR), font_color);
+            } else {
+                copy16(c, this.wrapping_add(R_COLOR), font_color);
+            }
+            let top = c.lhu(this.wrapping_add(SCROLL_TOP)) as u32;
+            let lines = rd32(c, this.wrapping_add(SCROLL_LINES));
+            let line = rd32(
+                c,
+                lines.wrapping_add(top.wrapping_add(drawn as u32).wrapping_shl(2)),
+            );
+            drawn += 1;
+
+            let scale_x = Addr(this.wrapping_add(R_SCALE_X)).read_fpu(c);
+            let scale_y = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
+            let rect = font_measure_value(c, font, line, false, scale_x, scale_y);
+            let height = FpuF32::from_i32(rd32(c, font.wrapping_add(FONT_HEIGHT)) as i32);
+            let font_line = Addr(font.wrapping_add(FONT_SCALE_Y)).read_fpu(c);
+            let box_scale = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
+            let size = [rect.x1, box_scale * (height * font_line)];
+            let at = align_value(rd32(c, this.wrapping_add(SCROLL_FLAGS14)), pen, size);
+            let offset = Addr(this.wrapping_add(SCROLL_LINE_OFFSET_Y)).read_fpu(c);
+            pen[1] = pen[1] + row;
+            draw_text(c, font_full, sx(line), [at[0], at[1] + offset])?;
+            if !(drawn < rows) {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, RENDER_LINE_HEAD);
+            }
+        }
+    }
+
+    // The attached scroll bar.
+    let bar = c.lw(this.wrapping_add(SCROLL_BAR));
+    if bar != 0 {
+        let top = c.lhu(this.wrapping_add(SCROLL_TOP));
+        let count = c.lhu(this.wrapping_add(SCROLL_COUNT));
+        call_full(
+            c,
+            UI_SCROLL_SET_RANGE,
+            [bar, top, rows as u64, count, 0, 0, 0, 0],
+        )?;
+    }
+    Ok(())
+}
 
 // --- cUITextScroll_ResetString (0x3a1c80). -----------------------------------------------------
 
@@ -296,6 +421,15 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
+fn a_c_ui_text_scroll_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = c_ui_text_scroll_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
+    if r.is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_c_ui_text_scroll_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = c_ui_text_scroll_load(c, arg64(c, 0), arg64(c, 1));
@@ -337,6 +471,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x003a_1360,
         a_ui_text_scroll_refresh_text,
         "cUITextScroll_RefreshText",
+    ),
+    (
+        0x003a_1588,
+        a_c_ui_text_scroll_render,
+        "cUITextScroll_Render",
     ),
     (
         0x003a_1c80,
@@ -885,5 +1024,283 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = index;
         });
+    }
+
+    // --- cUITextScroll_Render. -----------------------------------------------------------------
+    // `Font_MeasureTextW` (0x3921f0) and `UIObject_ApplyAlignment` (0x39feb8) run as the real
+    // generated bodies on the old side and are folded (the typed side computes both in Rust);
+    // the font lookup, the draw call, `cUIScroll_SetRange` and the v-table refresh are fakes
+    // compared by their arguments (`f12`/`f13` only for the draw call: the other callees take
+    // no floats, so their float residue is normalised).
+    // Branches: built and unbuilt text (refresh call); a null font (early return, no SetRange);
+    // the shadow with and without flags bit 3; the cursor line in the selection colour (flags
+    // bit 0, cursor equal and unequal) and the normal colour; row counts from the box height
+    // (zero, negative, small, large and wrapped through the signed byte); top and count giving
+    // lines before the end, none, and an index past 0xffff (masked for the bound, unmasked for
+    // the line pointer); a null and a non-null scroll bar (SetRange with the row count
+    // sign-extended); all 64 alignment words. Not reproduced: the stack frame and saved
+    // registers.
+
+    const GATE_R: u32 = DATA + 0x40d8;
+    const MAGIC_R: u32 = 0x5e47_0002;
+    const CFG_FONT_RET: u32 = 0x80;
+
+    const SV_VT: u32 = FIX + 0x7000;
+    const SV_GRMAN: u32 = FIX + 0x7100;
+    const SV_STATE: u32 = FIX + 0x7200;
+    const SV_BAR: u32 = FIX + 0x7300;
+    const SV_FONT: u32 = FIX + 0x8000;
+    const SV_GLYPHS: u32 = FIX + 0x8100;
+    const SV_TEXTS: u32 = FIX + 0x9000;
+
+    fn pick<T: Copy>(list: &[T], n: u32) -> T {
+        list[n as usize % list.len()]
+    }
+
+    fn fake_scroll_get_font(c: &mut Cpu) {
+        if c.bus.read32(GATE_R) != MAGIC_R {
+            return fall_back(
+                c,
+                prev_cell(fake_scroll_get_font),
+                ssx3_ee::s13::f_003a12d0__generated,
+            );
+        }
+        c.g[V0][0] = c.bus.read64(CFG + CFG_FONT_RET);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_set_range(c: &mut Cpu) {
+        if c.bus.read32(GATE_R) != MAGIC_R {
+            return fall_back(
+                c,
+                prev_cell(fake_set_range),
+                ssx3_ee::s13::f_0039da20__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_draw_text(c: &mut Cpu) {
+        if c.bus.read32(GATE_R) != MAGIC_R {
+            return fall_back(
+                c,
+                prev_cell(fake_draw_text),
+                ssx3_ee::s12::f_00391e30__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fold_measure(c: &mut Cpu) {
+        if c.bus.read32(GATE_R) != MAGIC_R {
+            return fall_back(
+                c,
+                prev_cell(fold_measure),
+                ssx3_ee::s12::f_003921f0__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s12::f_003921f0__generated);
+    }
+
+    fn fold_align(c: &mut Cpu) {
+        if c.bus.read32(GATE_R) != MAGIC_R {
+            return fall_back(
+                c,
+                prev_cell(fold_align),
+                ssx3_ee::s13::f_0039feb8__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s13::f_0039feb8__generated);
+    }
+
+    fn arm_render(c: &mut Cpu) {
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A12D0),
+            fake_scroll_get_font,
+            prev_cell(fake_scroll_get_font),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039DA20),
+            fake_set_range,
+            prev_cell(fake_set_range),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391E30),
+            fake_draw_text,
+            prev_cell(fake_draw_text),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003921F0),
+            fold_measure,
+            prev_cell(fold_measure),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FEB8),
+            fold_align,
+            prev_cell(fold_align),
+        );
+        c.bus.write32(GATE_R, MAGIC_R);
+    }
+
+    /// The `f12`/`f13` residue of callees that take no floats is not compared.
+    fn render_map(_c: &mut Cpu, args: &[u64; 7]) -> fakes::Map {
+        if args[0] as u32 != crate::uitext::FONT_DRAW_TEXT_W && (args[5] != 0 || args[6] != 0) {
+            let mut a = *args;
+            a[5] = 0;
+            a[6] = 0;
+            fakes::Map::As(a)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    #[test]
+    fn c_ui_text_scroll_render_boundary() {
+        const ENTRY: u32 = 0x003a_1588;
+        fakes::boundary_mapped(
+            ssx3_ee::s13::f_003a1588__generated,
+            a_c_ui_text_scroll_render,
+            256,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY);
+                arm_render(c);
+                let this = THIS;
+                fill(c, &mut r, this, 0xe0 / 4);
+
+                // A font with a six-glyph table (direct glyphs 0x40..0x42, searched 0x70/0x90/0xb0).
+                for i in 0..0x40u32 {
+                    put32(c, SV_FONT + 4 * i, r.next_u32());
+                }
+                for offset in 0..0x100 {
+                    c.bus.write8(SV_GLYPHS + offset, 0);
+                }
+                put32(c, SV_FONT, 6);
+                put32(c, SV_FONT + 4, SV_GLYPHS);
+                put32(
+                    c,
+                    SV_FONT + 8,
+                    if seed / 3 % 2 == 0 {
+                        0
+                    } else {
+                        SV_GLYPHS + 5 * 12
+                    },
+                );
+                put32(c, SV_FONT + 0x0c, 0x40);
+                put32(c, SV_FONT + 0x10, 0x42);
+                put32(c, SV_FONT + 0x14, 6 + seed / 2 % 12);
+                let scales = [
+                    0x3f80_0000u32,
+                    0x3f00_0001,
+                    0x4000_0000,
+                    0x3fc0_0000,
+                    0xbf80_0000,
+                ];
+                put32(c, SV_FONT + 0x30, pick(&scales, seed / 5));
+                put32(c, SV_FONT + 0x34, pick(&scales, seed / 7 + 1));
+                for (i, code) in [0x40u16, 0x41, 0x42, 0x70, 0x90, 0xb0]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let g = SV_GLYPHS + 12 * i as u32;
+                    put16(c, g, code);
+                    c.bus.write8(g + 2, 6 + i as u8);
+                    c.bus.write8(g + 3, 10 + i as u8);
+                    c.bus.write8(g + 8, 5 + i as u8);
+                    c.bus.write8(g + 9, (-3i8) as u8);
+                    c.bus.write8(g + 10, (-5i8) as u8);
+                }
+                put32(c, GAME_GP - 0x854, SV_GRMAN);
+                put32(c, SV_GRMAN + 0xe84, SV_STATE);
+                put32(c, SV_STATE + 8, r.next_u32());
+
+                // The line strings.
+                let chars = [0x41u16, 0x40, 0x20, 0x42, 0x70, 0x90, 0xb0, 0x80, 0xff];
+                for i in 0..8u32 {
+                    let at = SV_TEXTS + 0x100 * i;
+                    let length = (seed + 3 * i) % 6;
+                    for k in 0..length {
+                        put16(c, at + 2 * k, pick(&chars, seed / 3 + k * 5 + i));
+                    }
+                    put16(c, at + 2 * length, 0);
+                    put32(c, LINES_ARR + 4 * i, at);
+                }
+
+                // The widget.
+                put32(c, this + 0x08, SV_VT);
+                let delta = delta_for(seed / 3 + 1, &mut r);
+                put16(c, SV_VT + 0x80, delta as u16);
+                put32(c, SV_VT + 0x84, FAKE_SLOT_A);
+                let built = if seed % 2 == 0 { 1u32 << 2 } else { 0 };
+                let align = seed.wrapping_mul(5) & 0x3f;
+                let flags14 = (r.next_u32() & !((1 << 2) | (0x3f << 13))) | built | (align << 13);
+                put32(c, this + 0x14, flags14);
+                let flags =
+                    (r.next_u32() & !((1 << 0) | (1 << 3))) | (seed / 4 % 2) | (seed / 8 % 2) << 3;
+                put32(c, this + 0x74, flags);
+                put32(
+                    c,
+                    this + 0x50,
+                    pick(
+                        &[0x3f80_0000u32, 0x3f40_0000, 0x4000_0000, 0x3f00_0000],
+                        seed / 5,
+                    ),
+                );
+                put32(
+                    c,
+                    this + 0x54,
+                    pick(
+                        &[0x3f80_0000u32, 0x3f40_0000, 0x4000_0000, 0x3fc0_0000],
+                        seed / 7 + 1,
+                    ),
+                );
+                let heights = [
+                    0u32,
+                    0x41f0_0000,
+                    0x42c8_0000,
+                    0x447a_0000,
+                    0x4c3e_bc20,
+                    0xc120_0000,
+                    0x4220_0000,
+                ];
+                put32(c, this + 0x64, pick(&heights, seed / 9));
+                put32(c, this + 0x44, r.f32(400.0));
+                put32(c, this + 0x48, r.f32(400.0));
+                put32(c, this + 0xcc, r.f32(20.0));
+                put32(
+                    c,
+                    this + 0xb8,
+                    match seed % 5 {
+                        0 => 0,
+                        3 => 0x8000_0000 | SV_BAR,
+                        _ => SV_BAR,
+                    },
+                );
+                put32(c, this + 0xbc, LINES_ARR);
+                put16(c, this + 0xc4, pick(&[0u16, 1, 2, 3, 0xffff, 4], seed / 11));
+                put16(
+                    c,
+                    this + 0xc6,
+                    pick(&[0u16, 1, 2, 3, 0xfffe, 0xffff], seed / 13),
+                );
+                put16(c, this + 0xc8, pick(&[2u16, 1, 3, 5, 6, 0, 4], seed / 17));
+
+                put64(
+                    c,
+                    CFG + CFG_FONT_RET,
+                    match seed % 11 {
+                        0 => 0,
+                        4 => 0xdead_beef_0000_0000 | SV_FONT as u64,
+                        _ => SV_FONT as u64,
+                    },
+                );
+                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                c.f[12] = r.f32(300.0);
+                c.f[13] = r.f32(300.0);
+            },
+            render_map,
+            &[],
+        );
     }
 }

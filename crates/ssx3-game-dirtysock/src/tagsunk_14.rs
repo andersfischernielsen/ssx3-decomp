@@ -4,43 +4,32 @@
 //! `LobbyMan_OnGameStart` (0x25a1d0) reads its reply into Rust values and lends each text to the
 //! calls that read it, at its old place in the frame.
 //!
-//! Held out of `TYPED` under Rule 4, the old body stays installed:
-//! - `LobbyMan_OnMessage` (0x00259b10): its `0x430`-byte frame holds five legacy-written
-//!   regions:
-//!   - `sp+0x40..0x13f` (0x100 bytes): sender name, written by legacy `TagFieldGetString`
-//!     (0x003ed378), then passed across `LobbyMan_CancelChallenge`, `LobbyMan_ChalRequestHost`,
-//!     `LobbyMan_ChalRequestJoin`, `LobbyMan_PostChatEvent`, `BuddyMan_OnChallengeReceived` and
-//!     `strcmp` (0x004165a8).
-//!   - `sp+0x140..0x23f` (0x100 bytes): text, written by `TagFieldGetStringUnescaped`
-//!     (0x00259310), then passed to `LobbyMan_PostChatEvent` and lent as the `C_BxString`
-//!     source to `C_BxString_ctor_cstr` (0x003182d8) / `C_BxString_op_plus_str_cstr`
-//!     (0x00318630) / `C_BxString_dtor` (0x00318260).
-//!   - `sp+0x240..0x33f` (0x100 bytes): parsed command line, written by legacy `sscanf`
-//!     (0x004178b0), then passed to `strcmp` for the `lockChal`/`decline`/`ignore`/`badversion`/
-//!     `abortChal` dispatch and to the `C_BxString` temporary in the `cast` path.
-//!   - `sp+0x340..0x38f`: parsed version tag, written by legacy `sscanf` (0x004178b0), then
-//!     passed to `strcmp` against `cCommSystem_GetVersionTag`.
-//!   - `sp+0x3a0..0x3cf`: twelve parsed ints, written by legacy `sscanf` through its out-pointers
-//!     (`a2` = `sp+0x240`, `a3`/`t0`..`t3` and `sp+0x0`..`sp+0x38` = `sp+0x3a0`..`sp+0x3cc`), then
-//!     read back by typed `lw` at `sp+0x3ac`..`sp+0x3cc` (and `sp+0x3bc` in the inlined buddy
-//!     manager getter) and passed to `BuddyMan_OnChallengeReceived`.
-//!   Frontier: the `sscanf` out-record set `sp+0x240`, `sp+0x340`, `sp+0x3a0..0x3cf` and the
-//!   legacy tag-string buffers `sp+0x40`, `sp+0x140` across calls.
+//! `LobbyMan_OnMessage` (0x00259b10) reads the sender name and the text of the message into Rust
+//! values, runs the `sscanf` of a private message natively ([`scan_command`]: the command word,
+//! twelve numbers and the version tag are Rust values) and compares the command words in Rust. The
+//! sender name and the text are lent to the register-level callees that read them at their old
+//! places in a `0x430` frame (`sp+0x40` and `sp+0x140`); the `cBXString`s of the `cast` path are
+//! Rust text values. A line that has fewer fields than the format reads leaves the missing ones
+//! zero where the old body passed on its unwritten stack words.
 //!
 //! Kernel services: none in either old body.
 
 use crate::abi::{arg, arg64};
+use crate::buddyapi::guest_text;
 use crate::call::Unwound;
 use crate::tags::write_text;
 use crate::tags_3::tag_field_get_address;
 use crate::tags_4::tag_field_get_date;
+use crate::tagsunk::unescaped_string;
 use crate::tagsunk_17::{
     post_plain_event, reply_field, reply_number, reply_text, set_string, C_BX_STRING_ASSIGN_CSTR,
+    EMPTY_STRING,
 };
 use crate::tagsunk_2::{call_wide, request_frame};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,6 +44,22 @@ const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_NEW_RACE_SET_EVENT_TYPE: u32 = 0x0014_4df0;
 const BE_NEW_RACE_SET_EVENT: u32 = 0x0014_51e8;
 const BE_NEW_RACE_SET_NUM_AI_RIDERS: u32 = 0x0014_4d98;
+const GET_VERSION_TAG: u32 = 0x0025_5a10;
+const LOBBY_MAN_SEND_PRIVATE_MESSAGE: u32 = 0x0025_fb80;
+const LOBBY_MAN_CANCEL_CHALLENGE: u32 = 0x0025_f628;
+const LOBBY_MAN_CHAL_REQUEST_HOST: u32 = 0x0025_fa48;
+const LOBBY_MAN_CHAL_REQUEST_JOIN: u32 = 0x0025_fad0;
+const LOBBY_MAN_RESET_CHAL_STATE: u32 = 0x0025_f858;
+const LOBBY_MAN_POST_CHAT_EVENT: u32 = 0x0025_ab40;
+const LOBBY_MAN_DISCONNECT: u32 = 0x0025_b800;
+const BUDDY_MAN_CREATE: u32 = 0x0026_0f80;
+const BUDDY_MAN_IS_CONNECTED: u32 = 0x0026_1460;
+const BUDDY_MAN_RECONNECT: u32 = 0x0026_13c8;
+const BUDDY_MAN_IS_BLOCKED: u32 = 0x0026_23b0;
+const BUDDY_MAN_ON_CHALLENGE_RECEIVED: u32 = 0x0026_2af0;
+const BUDDY_MAN_HAS_CHALLENGER: u32 = 0x0026_3128;
+const BUDDY_MAN_REMOVE_CHALLENGER: u32 = 0x0026_3018;
+const STRCASECMP: u32 = 0x0041_aa88;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -69,6 +74,9 @@ const KEY_P2: u32 = 0x004a_2f90;
 const KEY_FROM: u32 = 0x004a_2f98;
 const KEY_ADDR: u32 = 0x004a_2fa0;
 const KEY_SEED: u32 = 0x004a_2fa8;
+/// The sender (`"N"`) and the text (`"T"`) of a lobby message.
+const KEY_SENDER: u32 = 0x004a_2f38;
+const KEY_MESSAGE_TEXT: u32 = 0x004a_2f48;
 
 // `LobbyMan` fields used here.
 const L_STATE: u32 = 0x00;
@@ -227,6 +235,279 @@ fn choose_race(c: &mut Cpu, track: u64, requested: u64) -> R<()> {
     Ok(())
 }
 
+// --- LobbyMan_OnMessage. -----------------------------------------------------------------------
+
+/// The fields of a private message's text: `"%s %d %d %d %d %d %d %d %d %s %d %d %d %d"` (command
+/// word, eight numbers, the version tag, four more numbers).
+#[derive(Debug, Default, PartialEq)]
+struct Command {
+    word: Vec<u8>,
+    numbers: [u32; 12],
+    version: Vec<u8>,
+}
+
+/// What `sscanf(text, "%s %d %d %d %d %d %d %d %d %s %d %d %d %d", ...)` stores: the fields up to
+/// the first one the text does not have; the rest stay as they are here (zero, an empty text).
+fn scan_command(text: &[u8]) -> Command {
+    fn blank(byte: u8) -> bool {
+        matches!(byte, b' ' | 9..=13)
+    }
+    fn word(text: &[u8], at: &mut usize) -> Option<Vec<u8>> {
+        while text.get(*at).is_some_and(|&b| blank(b)) {
+            *at += 1;
+        }
+        let start = *at;
+        while text.get(*at).is_some_and(|&b| !blank(b)) {
+            *at += 1;
+        }
+        (*at > start).then(|| text[start..*at].to_vec())
+    }
+    // `%d`: the digits go through the 64-bit `strtol`, which saturates, and the `int` gets its
+    // low word.
+    fn number(text: &[u8], at: &mut usize) -> Option<u32> {
+        while text.get(*at).is_some_and(|&b| blank(b)) {
+            *at += 1;
+        }
+        let negative = text.get(*at) == Some(&b'-');
+        if matches!(text.get(*at), Some(b'-' | b'+')) {
+            *at += 1;
+        }
+        let start = *at;
+        let mut value: u64 = 0;
+        while let Some(digit) = text.get(*at).filter(|b| b.is_ascii_digit()) {
+            value = value
+                .saturating_mul(10)
+                .saturating_add(u64::from(digit - b'0'));
+            *at += 1;
+        }
+        if *at == start {
+            return None;
+        }
+        let value = value.min(i64::MAX as u64 + u64::from(negative));
+        let signed = if negative {
+            (value as i64).wrapping_neg()
+        } else {
+            value as i64
+        };
+        Some(signed as u32)
+    }
+    let mut out = Command::default();
+    let mut at = 0;
+    let Some(first) = word(text, &mut at) else {
+        return out;
+    };
+    out.word = first;
+    for i in 0..12 {
+        if i == 8 {
+            let Some(version) = word(text, &mut at) else {
+                return out;
+            };
+            out.version = version;
+        }
+        let Some(n) = number(text, &mut at) else {
+            return out;
+        };
+        out.numbers[i] = n;
+    }
+    out
+}
+
+/// The buddy manager, as the original inlines it each time it needs one: made when missing,
+/// reconnected when it is not connected, and the lobby disconnected when there is still none.
+fn buddy_manager(c: &mut Cpu) -> R<u64> {
+    const GP_BUDDY_MAN: u32 = 0x238;
+    const GP_LOBBY_MAN: u32 = 0xc8;
+    let gp = c.g[GP][0] as u32;
+    let slot = gp.wrapping_add(GP_BUDDY_MAN);
+    if c.lw(slot) == 0 {
+        call_wide(c, BUDDY_MAN_CREATE, [])?;
+    }
+    let manager = c.lw(slot);
+    let connected = call_wide(c, BUDDY_MAN_IS_CONNECTED, [manager])?;
+    let mut now = c.lw(slot);
+    if connected == 0 {
+        let manager = c.lw(slot);
+        call_wide(c, BUDDY_MAN_RECONNECT, [manager])?;
+        now = c.lw(slot);
+    }
+    if now == 0 {
+        let lobby = c.lw(gp.wrapping_sub(GP_LOBBY_MAN));
+        call_wide(c, LOBBY_MAN_DISCONNECT, [lobby])?;
+    }
+    Ok(c.lw(slot))
+}
+
+/// `void LobbyMan_OnMessage(LobbyMan* self, sMessage* msg)` (0x259b10): a private message that is
+/// not from a banned or system sender carries a command (`challenge`, `lockChal`, `decline`,
+/// `abortChal`, `ignore`, `badversion`) that moves the challenge state or posts an event; a chat
+/// message is posted unless the sender is blocked; a broadcast is posted with `*broadcast* ` in
+/// front of its text.
+pub fn lobby_man_on_message(c: &mut Cpu, this: u64, msg: u32) -> R<()> {
+    const FRAME: u32 = 0x430;
+    const NAME_AT: u32 = 0x40;
+    const TEXT_AT: u32 = 0x140;
+    const KIND_CHAT: u32 = 0x6368_6174;
+    const KIND_PRIV: u32 = 0x7072_6976;
+    const KIND_CAST: u32 = 0x6361_7374;
+    const FLAG_NOT_PRIVATE: u32 = 0x0020_0000;
+    const FLAG_PRIVATE: u32 = 0x4000_0000;
+    const STATE_PENDING_HOST: u32 = 0x16;
+    const STATE_PENDING_JOIN: u32 = 0x17;
+    const STATE_LOCKED: u32 = 0x18;
+    const L_STATE_PEER: u32 = L_PEER_NAME;
+    const GP_COMM_SYSTEM: u32 = 0x238;
+    const BROADCAST: u64 = 0x0048_0808;
+    const WORD_BAD_VERSION: u64 = 0x0048_07e8;
+    const WORD_IGNORE: u64 = 0x004a_2f50;
+    const WORD_ABORT: u64 = 0x0048_07f8;
+    const EVENT_DECLINED: u32 = 0xed;
+    const EVENT_ABORTED: u32 = 0xee;
+    const EVENT_IGNORED: u32 = 0xf0;
+    const EVENT_BAD_VERSION: u32 = 0xf2;
+    let lobby = this as u32;
+    request_frame(c, FRAME, |c, sp| {
+        let name = reply_text(c, msg, KEY_SENDER);
+        let field = reply_field(c, msg, KEY_MESSAGE_TEXT);
+        let text = unescaped_string(c, field, 0x100, EMPTY_STRING);
+        let name_at = sp.wrapping_add(NAME_AT);
+        let text_at = sp.wrapping_add(TEXT_AT);
+        write_text(c, name_at, name.text());
+        write_text(c, text_at, &text);
+        let [name_lane, text_lane] = [name_at, text_at].map(sx);
+        let kind = c.lw(msg.wrapping_add(4)) as u32;
+        match kind {
+            KIND_PRIV => {
+                let flags = c.lw(msg.wrapping_add(8)) as u32;
+                if flags & FLAG_NOT_PRIVATE != 0 || flags & FLAG_PRIVATE == 0 {
+                    return Ok(());
+                }
+                let command = scan_command(&text);
+                let state = |c: &mut Cpu| c.lw(lobby.wrapping_add(L_STATE)) as u32;
+                // Whether the name that the lobby holds for the peer is the sender's.
+                let is_peer = |c: &mut Cpu| {
+                    let peer = c.lw(lobby.wrapping_add(L_STATE_PEER)) as u32;
+                    guest_text(c, peer) == name.text()
+                };
+                let say = |c: &mut Cpu, word: u64| {
+                    call_wide(c, LOBBY_MAN_SEND_PRIVATE_MESSAGE, [this, name_lane, word])
+                };
+                match &command.word[..] {
+                    b"challenge" => {
+                        let gp = c.g[GP][0] as u32;
+                        let comm = c.lw(gp.wrapping_sub(GP_COMM_SYSTEM)) as u32;
+                        let tag = call_wide(c, GET_VERSION_TAG, [sx(comm)])?;
+                        let tag = guest_text(c, tag as u32);
+                        if command.version != tag {
+                            say(c, WORD_BAD_VERSION)?;
+                            return Ok(());
+                        }
+                        let manager = buddy_manager(c)?;
+                        if call_wide(c, BUDDY_MAN_IS_BLOCKED, [manager, name_lane])? != 0 {
+                            say(c, WORD_IGNORE)?;
+                            return Ok(());
+                        }
+                        if state(c) == STATE_PENDING_HOST && is_peer(c) {
+                            call_wide(c, LOBBY_MAN_CANCEL_CHALLENGE, [this, 1, 1])?;
+                            return Ok(());
+                        }
+                        let manager = buddy_manager(c)?;
+                        let n = command.numbers;
+                        // The arguments past the eighth are on the stack, at the frame's base.
+                        for (at, word) in [
+                            (0x00, n[6]),
+                            (0x08, u32::from(n[7] != 0)),
+                            (0x10, text_at),
+                            (0x18, n[8]),
+                            (0x20, n[9]),
+                            (0x28, n[10]),
+                            (0x30, n[11]),
+                        ] {
+                            c.sw(sp.wrapping_add(at), sx(word));
+                        }
+                        call_wide(
+                            c,
+                            BUDDY_MAN_ON_CHALLENGE_RECEIVED,
+                            [
+                                manager,
+                                name_lane,
+                                sx(n[0]),
+                                sx(n[1]),
+                                sx(n[2]),
+                                u64::from(n[3] != 0),
+                                u64::from(n[4] != 0),
+                                u64::from(n[5] != 0),
+                            ],
+                        )?;
+                    }
+                    b"lockChal" => {
+                        let at = state(c);
+                        if at == STATE_PENDING_HOST && is_peer(c) {
+                            call_wide(c, LOBBY_MAN_CHAL_REQUEST_HOST, [this, name_lane])?;
+                        } else if state(c) == STATE_PENDING_JOIN {
+                            call_wide(c, LOBBY_MAN_CHAL_REQUEST_JOIN, [this, name_lane])?;
+                        } else {
+                            say(c, WORD_ABORT)?;
+                        }
+                    }
+                    b"decline" | b"ignore" | b"badversion" => {
+                        let event = match &command.word[..] {
+                            b"decline" => EVENT_DECLINED,
+                            b"ignore" => EVENT_IGNORED,
+                            _ => EVENT_BAD_VERSION,
+                        };
+                        if state(c) == STATE_PENDING_HOST {
+                            c.sw(lobby.wrapping_add(L_STATE), 1);
+                        }
+                        post_plain_event(c, lobby, event)?;
+                    }
+                    b"abortChal" => {
+                        let manager = buddy_manager(c)?;
+                        if call_wide(c, BUDDY_MAN_HAS_CHALLENGER, [manager, name_lane])? != 0 {
+                            let manager = buddy_manager(c)?;
+                            call_wide(c, BUDDY_MAN_REMOVE_CHALLENGER, [manager, name_lane])?;
+                        }
+                        let peer = c.lw(lobby.wrapping_add(L_STATE_PEER));
+                        let same = call_wide(c, STRCASECMP, [peer, name_lane])? == 0;
+                        let at = state(c);
+                        let proceed = if at == STATE_LOCKED {
+                            if same {
+                                call_wide(c, LOBBY_MAN_RESET_CHAL_STATE, [this])?;
+                            }
+                            same
+                        } else if at == STATE_PENDING_HOST || at == STATE_PENDING_JOIN {
+                            if same {
+                                c.sw(lobby.wrapping_add(L_STATE), 1);
+                            }
+                            same
+                        } else {
+                            true
+                        };
+                        if proceed {
+                            post_plain_event(c, lobby, EVENT_ABORTED)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            KIND_CHAT => {
+                let manager = buddy_manager(c)?;
+                if call_wide(c, BUDDY_MAN_IS_BLOCKED, [manager, name_lane])? == 0 {
+                    call_wide(c, LOBBY_MAN_POST_CHAT_EVENT, [this, name_lane, text_lane])?;
+                }
+            }
+            KIND_CAST => {
+                let prefix = bx::bx_string_ctor_cstr_value(c, BROADCAST)?;
+                let line = bx::bx_string_op_plus_str_cstr_value(c, prefix, text_lane)?;
+                bx::bx_string_dtor_value(c, prefix)?;
+                call_wide(c, LOBBY_MAN_POST_CHAT_EVENT, [this, name_lane, sx(line)])?;
+                bx::bx_string_dtor_value(c, line)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_lobby_man_on_game_start(c: &mut Cpu) {
@@ -238,12 +519,23 @@ fn a_lobby_man_on_game_start(c: &mut Cpu) {
     }
 }
 
+fn a_lobby_man_on_message(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if lobby_man_on_message(c, arg64(c, 0), arg(c, 1)).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 /// The replacements of this unit: (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &str)] = &[(
-    0x0025_a1d0,
-    a_lobby_man_on_game_start,
-    "LobbyMan_OnGameStart",
-)];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0025_9b10, a_lobby_man_on_message, "LobbyMan_OnMessage"),
+    (
+        0x0025_a1d0,
+        a_lobby_man_on_game_start,
+        "LobbyMan_OnGameStart",
+    ),
+];
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod reply_tests {
@@ -572,5 +864,346 @@ mod reply_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    #[test]
+    fn scan_command_reads_the_fields_of_the_format() {
+        let line = b"challenge 1 -2 +3 4294967296 99999999999999999999 -99999999999999999999 7 8 SSX3-1.0 9 10 11 12";
+        let command = scan_command(line);
+        assert_eq!(command.word, b"challenge");
+        assert_eq!(command.version, b"SSX3-1.0");
+        // `strtol` saturates at 64 bits and the `int` keeps the low word.
+        assert_eq!(
+            command.numbers,
+            [1, -2i32 as u32, 3, 0, u32::MAX, 0, 7, 8, 9, 10, 11, 12]
+        );
+    }
+
+    #[test]
+    fn scan_command_stops_at_the_first_missing_field() {
+        let command = scan_command(b"  decline\t1 2 x 4");
+        assert_eq!(command.word, b"decline");
+        assert_eq!(command.numbers, [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(command.version.is_empty());
+        assert_eq!(scan_command(b"   "), Command::default());
+    }
+}
+
+#[cfg(all(test, feature = "ee-reference"))]
+mod message_tests {
+    use super::*;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell, Map};
+    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
+    use crate::ssx3_ee;
+    use std::cell::Cell;
+
+    const GATE: u32 = DATA + 0x2cc0;
+    const MAGIC: u32 = 0x5e47_0014;
+
+    const CFG: u32 = DATA + 0x10100;
+    const CFG_TAG: u32 = 0x00;
+    const CFG_CONNECTED: u32 = 0x08;
+    const CFG_BLOCKED: u32 = 0x10;
+    const CFG_HAS_CHALLENGER: u32 = 0x18;
+    const CFG_CASECMP: u32 = 0x20;
+    const CFG_ALLOCS: u32 = 0x28;
+    const CFG_CREATE_SETS: u32 = 0x2c;
+    const JOURNAL: u32 = DATA + 0x10400;
+
+    const LOBBY: u32 = DATA + 0x20000;
+    const MESSAGE: u32 = DATA + 0x21000;
+    const RECORD: u32 = DATA + 0x21100;
+    const MANAGER: u32 = DATA + 0x22000;
+    const COMM: u32 = DATA + 0x22100;
+    const TAG: u32 = DATA + 0x22200;
+    const PEER: u32 = DATA + 0x22300;
+    const LIST: u32 = DATA + 0x22400;
+    const HEAP: u32 = DATA + 0x30000;
+
+    const GP_BUDDY_MAN: u32 = 0x238;
+    const GP_LOBBY_MAN: u32 = 0xc8;
+    const GP_COMM: u32 = 0x238;
+
+    thread_local! {
+        static IN_FOLD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// A producer that the typed side runs natively: for real, with everything it calls, out of
+    /// the comparison.
+    fn produce(c: &mut Cpu, body: fn(&mut Cpu)) {
+        if IN_FOLD.get() {
+            return body(c);
+        }
+        IN_FOLD.set(true);
+        fakes::fold(c, body);
+        IN_FOLD.set(false);
+    }
+
+    fn cfg(c: &mut Cpu, off: u32) -> u64 {
+        c.bus.read64(CFG + off)
+    }
+
+    fn answer(c: &mut Cpu, v: u64) {
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    macro_rules! gated_fakes {
+        ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
+            $(
+                fn $name($c: &mut Cpu) {
+                    if $c.bus.read32(GATE) != MAGIC {
+                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    }
+                    $body
+                }
+            )*
+
+            fn arm(c: &mut Cpu) {
+                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_find s14 OVERRIDE_003EB6D8 f_003eb6d8__generated |c| produce(c, ssx3_ee::s14::f_003eb6d8__generated);
+        fake_get_string s14 OVERRIDE_003ED378 f_003ed378__generated |c| produce(c, ssx3_ee::s14::f_003ed378__generated);
+        fake_unescaped s06 OVERRIDE_00259310 f_00259310__generated |c| produce(c, ssx3_ee::s06::f_00259310__generated);
+        fake_sscanf s15 OVERRIDE_004178B0 f_004178b0__generated |c| produce(c, ssx3_ee::s15::f_004178b0__generated);
+        fake_strcmp s15 OVERRIDE_004165A8 f_004165a8__generated |c| produce(c, ssx3_ee::s15::f_004165a8__generated);
+        fake_version_tag s06 OVERRIDE_00255A10 f_00255a10__generated |c| {
+            let v = cfg(c, CFG_TAG);
+            answer(c, v)
+        };
+        fake_create s06 OVERRIDE_00260F80 f_00260f80__generated |c| {
+            if c.bus.read32(CFG + CFG_CREATE_SETS) != 0 {
+                c.bus.write32(GAME_GP + GP_BUDDY_MAN, MANAGER);
+            }
+            answer(c, 0)
+        };
+        fake_is_connected s06 OVERRIDE_00261460 f_00261460__generated |c| {
+            let v = cfg(c, CFG_CONNECTED);
+            answer(c, v)
+        };
+        fake_reconnect s06 OVERRIDE_002613C8 f_002613c8__generated |c| answer(c, 0);
+        fake_disconnect s06 OVERRIDE_0025B800 f_0025b800__generated |c| answer(c, 0);
+        fake_is_blocked s07 OVERRIDE_002623B0 f_002623b0__generated |c| {
+            let v = cfg(c, CFG_BLOCKED);
+            answer(c, v)
+        };
+        fake_cancel_challenge s06 OVERRIDE_0025F628 f_0025f628__generated |c| answer(c, 0);
+        fake_chal_request_host s06 OVERRIDE_0025FA48 f_0025fa48__generated |c| answer(c, 0);
+        fake_chal_request_join s06 OVERRIDE_0025FAD0 f_0025fad0__generated |c| answer(c, 0);
+        fake_reset_chal_state s06 OVERRIDE_0025F858 f_0025f858__generated |c| answer(c, 0);
+        fake_send_private s06 OVERRIDE_0025FB80 f_0025fb80__generated |c| answer(c, 0);
+        fake_post_chat s06 OVERRIDE_0025AB40 f_0025ab40__generated |c| answer(c, 0);
+        fake_has_challenger s07 OVERRIDE_00263128 f_00263128__generated |c| {
+            let v = cfg(c, CFG_HAS_CHALLENGER);
+            answer(c, v)
+        };
+        fake_remove_challenger s07 OVERRIDE_00263018 f_00263018__generated |c| answer(c, 0);
+        fake_casecmp s15 OVERRIDE_0041AA88 f_0041aa88__generated |c| {
+            let v = cfg(c, CFG_CASECMP);
+            answer(c, v)
+        };
+        fake_on_challenge s07 OVERRIDE_00262AF0 f_00262af0__generated |c| {
+            // The arguments past the eighth, which the recorded calls do not hold.
+            let sp = c.g[SP][0] as u32;
+            for i in 0..7u32 {
+                let word = c.bus.read32(sp + 8 * i);
+                c.bus.write32(JOURNAL + 4 * i, word);
+            }
+            answer(c, 0)
+        };
+        fake_alloc s10 OVERRIDE_00317D70 f_00317d70__generated |c| {
+            let n = c.bus.read32(CFG + CFG_ALLOCS);
+            c.bus.write32(CFG + CFG_ALLOCS, n.wrapping_add(1));
+            answer(c, sx(HEAP + 0x100 * n))
+        };
+        fake_free s10 OVERRIDE_00317E98 f_00317e98__generated |c| answer(c, 0);
+    }
+
+    fn map(_: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            // The `cBXString` functions that the typed side runs as `bx` cores.
+            0x0031_82d8 | 0x0031_8630 | 0x0031_8540 | 0x0031_8040 | 0x0031_7fe8 | 0x0031_8260 => {
+                Map::Drop(0)
+            }
+            _ => Map::Keep,
+        }
+    }
+
+    fn put_text(c: &mut Cpu, at: u32, text: &[u8]) {
+        for (i, &b) in text.iter().chain(&[0]).enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+    }
+
+    const COMMANDS: [&[u8]; 7] = [
+        b"challenge",
+        b"lockChal",
+        b"decline",
+        b"abortChal",
+        b"ignore",
+        b"badversion",
+        b"bogus",
+    ];
+    const NUMBERS: [&[u8]; 6] = [
+        b"0",
+        b"1",
+        b"-1",
+        b"2147483647",
+        b"4294967296",
+        b"-99999999999999999999",
+    ];
+
+    fn fixture(c: &mut Cpu, seed: u32) {
+        let mut r: Rng = fakes::machine(c, seed, MAGIC as u64, 0);
+        elf_image(c);
+        c.pc = 0x0025_9b10;
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        for i in 0..0x40 / 4 {
+            c.bus.write32(CFG + 4 * i, 0);
+            c.bus.write32(JOURNAL + 4 * i, 0);
+        }
+        fill(c, &mut r, LOBBY, 0x100 / 4);
+        fill(c, &mut r, MANAGER, 0x40 / 4);
+        let h = fakes::mix(u64::from(seed) | 0x7700_0000);
+        let bit = |n: u32| (h >> n) & 1 != 0;
+        let mode = seed % 9;
+        // The kind: seven commands of a private message, chat, broadcast.
+        let (kind, flags) = match mode {
+            0..=6 => (
+                0x7072_6976u32,
+                [
+                    0x4000_0000,
+                    0x4000_0000,
+                    0x4000_0000,
+                    0x4020_0000,
+                    0,
+                    0xc000_0000,
+                ][(h % 6) as usize],
+            ),
+            7 => (
+                [0x6368_6174u32, 0x1234_5678][usize::from(bit(5) && bit(6))],
+                0,
+            ),
+            _ => (0x6361_7374, 0),
+        };
+        // Mostly a private message that goes through.
+        let flags = if mode <= 6 && h % 6 >= 4 {
+            0x4000_0000
+        } else {
+            flags
+        };
+        let name: &[u8] = [&b"bob"[..], b"", b"alice"][(h >> 8) as usize % 3];
+        let version: &[u8] = b"SSX3-1.0";
+        let sig: &[u8] = if bit(10) { version } else { b"SSX3-0.9" };
+        let word = COMMANDS[if mode <= 6 { mode as usize } else { 0 }];
+        let n = |i: u32| NUMBERS[((h >> (12 + 3 * i)) % 6) as usize];
+        let mut line = word.to_vec();
+        if mode <= 6 && bit(40) && mode != 0 {
+            // A line that holds only the command.
+        } else if mode <= 6 {
+            for i in 0..8 {
+                line.push(b' ');
+                line.extend_from_slice(n(i));
+            }
+            line.push(b' ');
+            line.extend_from_slice(sig);
+            for i in 8..12 {
+                line.push(b' ');
+                line.extend_from_slice(n(i));
+            }
+        } else if mode == 7 {
+            line = b"`hello there".to_vec();
+        } else {
+            line = if bit(41) {
+                b"hi all".to_vec()
+            } else {
+                Vec::new()
+            };
+        }
+        let mut record = Vec::new();
+        for (key, value) in [(&b"N"[..], name), (b"T", &line[..])] {
+            record.extend_from_slice(key);
+            record.push(b'=');
+            record.extend_from_slice(value);
+            record.push(b'\n');
+        }
+        put_text(c, RECORD, &record);
+        c.bus.write32(MESSAGE + 4, kind);
+        c.bus.write32(MESSAGE + 8, flags);
+        c.bus.write32(MESSAGE + 0xc, RECORD);
+        // The lobby: a state, the peer's name (the sender's or another one) and an empty list.
+        let state = [STATE_PENDING_HOST_TEST, 0x17, 0x18, 1][((h >> 44) % 4) as usize];
+        c.bus.write32(LOBBY, state);
+        put_text(c, PEER, if bit(46) { name } else { b"other" });
+        c.bus.write32(LOBBY + 0x98, PEER);
+        c.bus.write32(LOBBY + 0xf0, LIST);
+        c.bus.write32(LIST, LIST);
+        c.bus.write32(LIST + 4, LIST);
+        // The globals: the manager exists or is made, the comm system, the lobby.
+        let have = bit(47);
+        c.bus
+            .write32(GAME_GP + GP_BUDDY_MAN, if have { MANAGER } else { 0 });
+        c.bus
+            .write32(CFG + CFG_CREATE_SETS, u32::from(bit(48) || have));
+        c.bus.write32(GAME_GP - GP_LOBBY_MAN, LOBBY);
+        c.bus.write32(GAME_GP - GP_COMM, COMM);
+        put_text(c, TAG, version);
+        c.bus.write64(CFG + CFG_TAG, sx(TAG));
+        c.bus.write64(
+            CFG + CFG_CONNECTED,
+            u64::from(bit(49)) << u32::from(bit(50)) * 32,
+        );
+        c.bus
+            .write64(CFG + CFG_BLOCKED, [0, 1, 1 << 32][(h >> 51) as usize % 3]);
+        c.bus.write64(
+            CFG + CFG_HAS_CHALLENGER,
+            [0, 1, 1 << 32][(h >> 53) as usize % 3],
+        );
+        c.bus
+            .write64(CFG + CFG_CASECMP, [0, 5, 1 << 32][(h >> 55) as usize % 3]);
+        c.g[A0][0] = if bit(57) {
+            0x1234_5678_0000_0000 | u64::from(LOBBY)
+        } else {
+            sx(LOBBY)
+        };
+        c.g[A1][0] = sx(MESSAGE);
+        arm(c);
+    }
+
+    const STATE_PENDING_HOST_TEST: u32 = 0x16;
+    const LIBC_REENT: std::ops::Range<u32> = 0x0045_4400..0x0045_5000;
+
+    // Branches (over the seeds, from the fixture's bits): every command of a private message with
+    // a version that fits and one that does not, the sender blocked or not (zero, one, a nonzero
+    // word whose low half is zero), the state 0x16/0x17/0x18/1 with the peer's name equal or
+    // not, a manager that exists, is made, or stays missing (the lobby disconnected), connected
+    // or not, a pending challenger or not, `strcasecmp` equal or not; a private message with the
+    // not-private flag or without the private flag; a line that has only the command; chat (with
+    // a blocked or an allowed sender) and an unknown kind; a broadcast with a text and with none.
+    // Not reproduced: the stack words the old body never wrote (a challenge line with fewer
+    // fields than the format is not tried), and the event delivery (no loops).
+    #[test]
+    fn lobby_man_on_message_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s06::f_00259b10__generated,
+            a_lobby_man_on_message,
+            1500,
+            &fixture,
+            map,
+            // The old side's real `sscanf` lazily builds libc's reentrancy record (the standard
+            // streams and the string stream it scans through); the typed side scans natively.
+            // That record is libc-private state, not an observable effect.
+            &[LIBC_REENT],
+        );
     }
 }

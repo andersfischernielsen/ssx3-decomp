@@ -24,6 +24,7 @@ use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
+use crate::soundsys_7::IniParser;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -477,23 +478,35 @@ fn a_snd_load_queue_dtor(c: &mut Cpu) {
 /// whole.
 pub fn ini_parser_ctor(c: &mut Cpu, this: u64, name: u32, flags: u64) -> R<u64> {
     let obj = this as u32;
-    wr32(c, obj.wrapping_add(FILE_BASE_PTR), 0);
-    wr32(c, obj.wrapping_add(FILE_PTR), 0);
-    let size = call_wide(c, BXFILE_SIZE, &[sx(name)])?;
-    wr32(c, obj.wrapping_add(FILE_SIZE), size as u32);
-    if size != 0 {
-        let alloc_size = sx((size as u32).wrapping_add(1));
-        let alloc = call_wide(c, OPERATOR_NEW, &[alloc_size, sx(name), flags, 0])?;
-        let stored_size = rd32(c, obj.wrapping_add(FILE_SIZE));
-        wr32(c, obj.wrapping_add(FILE_BASE_PTR), alloc as u32);
-        let load_size = sx(stored_size.wrapping_add(1));
-        call_wide(c, FILE_LOADAT, &[sx(name), alloc, load_size])?;
-        let base = rd32(c, obj.wrapping_add(FILE_BASE_PTR));
-        let file_size = rd32(c, obj.wrapping_add(FILE_SIZE));
-        wr32(c, obj.wrapping_add(FILE_PTR), base);
-        c.sb(base.wrapping_add(file_size), 0);
-    }
+    let parser = IniParser::open(c, name, flags)?;
+    wr32(c, obj.wrapping_add(FILE_BASE_PTR), parser.base);
+    wr32(c, obj.wrapping_add(FILE_PTR), parser.ptr);
+    wr32(c, obj.wrapping_add(FILE_SIZE), parser.file_size);
     Ok(this)
+}
+
+impl IniParser {
+    /// The constructor's file load as an owned value (`FileParser::FileParser`, 0x2a77f8): measure
+    /// `name` with `BXFILE_size`; when non-zero allocate `size + 1` bytes with `operator_new`,
+    /// load the file with `FILE_loadat`, set the cursor to the start and NUL-terminate. A zero size
+    /// gives an empty parser (no buffer, null cursor, as the old constructor left it). The file
+    /// buffer stays a guest allocation (the text is read through the bus); release it with
+    /// [`IniParser::close`]. The token buffer starts zeroed (the guest object's was never cleared).
+    pub fn open(c: &mut Cpu, name: u32, flags: u64) -> R<IniParser> {
+        let size_raw = call_wide(c, BXFILE_SIZE, &[sx(name)])?;
+        let size = size_raw as u32;
+        let mut parser = IniParser::from_parts(size, 0);
+        parser.ptr = 0;
+        if size_raw != 0 {
+            let alloc_size = sx(size.wrapping_add(1));
+            let alloc = call_wide(c, OPERATOR_NEW, &[alloc_size, sx(name), flags, 0])?;
+            call_wide(c, FILE_LOADAT, &[sx(name), alloc, alloc_size])?;
+            parser.base = alloc as u32;
+            parser.ptr = alloc as u32;
+            c.sb(parser.base.wrapping_add(size), 0);
+        }
+        Ok(parser)
+    }
 }
 
 fn a_ini_parser_ctor(c: &mut Cpu) {

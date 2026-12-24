@@ -75,8 +75,6 @@ pub(crate) mod g {}
 /// Cross-shard call targets (the generator emits `call_indirect` for them).
 pub(crate) mod table {
 
-    pub const EA_MEM_FREE: u32 = 0x0031_7e98;
-
     pub const STR_HASH: u32 = 0x0031_7670;
 }
 
@@ -857,8 +855,8 @@ pub(crate) mod spin {}
 
 /// Fields read by `ThinkGate` and `FindAttackTarget`.
 pub(crate) mod gate {}
-#[cfg(test)]
 
+#[cfg(test)]
 /// The forced path reselect of `Rider_UpdateRaceProgress` and
 /// `Rider_UpdateAIPathProgress` when 500 units off the path runs once a
 /// second: `AI frame counter % period == 0`, period = 60 ticks at 60 Hz

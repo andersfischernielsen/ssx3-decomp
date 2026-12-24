@@ -9,19 +9,14 @@
 //! generated bodies' (same-unit calls included). The whole 64-bit `a1` of `cFlagManager_ctor`,
 //! `cFlagManager_dtor`'s flags and `cFlagManager_AddFlag`'s node/desc are forwarded unchanged.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on/read across calls; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `cFlagManager_GroupUpdate` (0x0034b818): its `0x280`-byte frame holds the `0x280`-byte
-//!   vertex buffer at `frame+0` written by legacy `cFlagManager_GroupComputeVerts`
-//!   (0x0034bca0) with `a1 = frame+0`, then passed as `a1 = frame+0` to the group mesh's virtual
-//!   slot at `mesh->vt[3]` (call return 0x0034b928). Frontier: the callee-written vertex buffer
-//!   at `frame+0`.
-//! - `cFlagManager_GroupRender` (0x0034b9b0): its `0x110`-byte frame holds the hidden
-//!   `0x40`-byte matrix at `frame+0x20` written through `a0 = frame+0x20` by the render
-//!   context's virtual slot 43 and then passed as `a3 = frame+0x20` to the cull slot 93; the
-//!   min/max vectors at `frame+0`/`frame+0x10` are typed-fillable. Frontier: the callee-written
-//!   matrix at `frame+0x20`.
+//! `cFlagManager_GroupUpdate` (0x0034b818) and `cFlagManager_GroupRender` (0x0034b9b0) are typed
+//! here. `GroupUpdate` lends a `with_stack` `0x280`-byte vertex buffer to
+//! `cFlagManager_GroupComputeVerts` (called by address: the owned core still lives in
+//! `flagset_3`) and passes it on to the group mesh's virtual slot 3; the phase, blend and scroll
+//! arithmetic runs on [`FpuF32`]. `GroupRender` lends the `0x110`-byte frame: the culling box at
+//! `frame+0`/`+0x10`, the hidden matrix the render context's slot 43 writes at `frame+0x20`
+//! (passed on in `a3` to the cull slot 93), and the identity-plus-offset matrix at `frame+0`
+//! handed to the group mesh's draw slot 7.
 //!
 //! Floats: fence scalar arithmetic runs on [`FpuF32`] in the old FPU operation order; the fence
 //! impact dot product uses [`VuF32`] in the old VU0 lane order and publishes the old VF3/VF4/
@@ -31,8 +26,8 @@
 //! the raw float bit patterns. Not reproduced on purpose: cycle charges, guest stack frames and
 //! saved registers, stale argument registers for callees that ignore them, volatile FPU register
 //! leftovers, the `qmfc2` GPR leftovers of `Fence_v40`, and event back-edge delivery timing (native
-//! code charges no cycles, so the 60 Hz fixtures never make an event due). The two held functions
-//! above are untouched. Kernel services: none.
+//! code charges no cycles, so the 60 Hz fixtures never make an event due). The held group
+//! functions are typed above (the event back edges of their loops are not delivered either). Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -104,6 +99,65 @@ const GP_IMPACT_SCALE: u32 = 0x2ab8;
 const GP_FENCE_NEG: u32 = 0x2ac0;
 const GP_FENCE_NEG_UP: u32 = 0x2ac4;
 const GP_FENCE_EPS: u32 = 0x2ac8;
+
+/// Group fields used by `cFlagManager_GroupUpdate` / `cFlagManager_GroupRender`.
+const GROUP_FLAG_MODE: u32 = 0x03;
+const GROUP_PHASE_STEP: u32 = 0x04;
+const GROUP_BLEND: u32 = 0x4c;
+const GROUP_SCROLL_V: u32 = 0x50;
+const GROUP_SCROLL_U: u32 = 0x54;
+const GROUP_MESH: u32 = 0x60;
+const GROUP_PHASE_ACC: u32 = 0x78;
+const GROUP_V: u32 = 0x88;
+const GROUP_U: u32 = 0x8c;
+const GROUP_PARITY: u32 = 0x90;
+
+/// The shared wind object (`World_GetFlagManager`): the gust strength at `+0x10`.
+const WIND_STRENGTH: u32 = 0x10;
+
+/// Group mesh vtable (`mesh+4`): slot 3 (`setVertices`) `{i16 delta; u16; u32 fn}` at `+0x18`;
+/// the model draw handler's slot 7 at `+0x38`.
+const MESH_VTABLE: u32 = 0x04;
+const MESH_SET_VERTS_SLOT: u32 = 0x18;
+const HANDLER_DRAW_SLOT: u32 = 0x38;
+
+/// A flag model (`sFsModel`): its draw argument at `+0x94`, position at `+0x10`, culling box at
+/// `+0x60..+0x78`, the load state byte at `+0x7d` and the load table slot at `+0x7e`.
+const MODEL_POS: u32 = 0x10;
+const MODEL_BOX_MIN: u32 = 0x60;
+const MODEL_BOX_MAX: u32 = 0x6c;
+const MODEL_DRAW_ARG: u32 = 0x94;
+const MODEL_LOAD_BYTE: u32 = 0x7d;
+const MODEL_TABLE_SLOT: u32 = 0x7e;
+
+/// The render context (`D_004A5B80`): render-state stack top at `+0xe84`, virtual table at
+/// `+0x10d8` (slot 43 `+0x158`, cull slot 93 `+0x2e8`, draw slot 96 `+0x300`).
+const CTX_STACK_TOP: u32 = 0xe84;
+const CTX_VTABLE: u32 = 0x10d8;
+const CTX_SLOT_MATRIX: u32 = 0x158;
+const CTX_SLOT_CULL: u32 = 0x2e8;
+const CTX_SLOT_DRAW: u32 = 0x300;
+const RENDER_STATE_SIZE: u32 = 0x14;
+
+/// `D_00501420` (the base flag render state) and `D_004FF1A0` (the identity matrix).
+const FLAG_RENDER_STATE: u32 = 0x0050_1420;
+const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
+
+/// `gp`-relative words: `gp + off` (the update/render enables and the load table) and the
+/// render-context pointer; `gp - 0x2b00` is the scroll threshold (0.001).
+const GP_UPDATE_ON: u32 = 0x1150;
+const GP_RENDER_ON: u32 = 0x1154;
+const GP_LOAD_TABLE: u32 = 0x16c8;
+const GP_RENDER_CTX: u32 = 0x2a90;
+const GP_SCROLL_EPS: u32 = 0x2b00;
+
+/// Frames of the two group functions (the old prologues).
+const GROUP_UPDATE_FRAME: u32 = 0x280;
+const GROUP_RENDER_FRAME: u32 = 0x110;
+
+const WORLD_GET_FLAG_MANAGER: u32 = 0x002d_1cb0;
+const WORLD_GET_AI_FRAME_COUNT: u32 = 0x002d_1c98;
+const GROUP_COMPUTE_VERTS: u32 = 0x0034_bca0;
 
 /// Loop back-edge heads of the loops (`event` resumes at the loop head).
 const GROUP_LOAD_LOOP_HEAD: u32 = 0x0034_c3c8;
@@ -191,6 +245,28 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on normal return, as
+/// the generated prologue/epilogue does.
+pub(crate) fn with_stack<T>(
+    c: &mut Cpu,
+    bytes: u32,
+    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
+) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+#[inline]
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.sw(a, v as u64);
 }
 
 // --- cFlagManager_GroupLoad (0x34c378). -------------------------------------------------------
@@ -604,6 +680,284 @@ pub fn fence_add_impulse(c: &mut Cpu, this: u32, impulse: FpuF32) -> R<()> {
     Ok(())
 }
 
+// --- cFlagManager_GroupUpdate (0x0034b818). -----------------------------------------------------
+
+/// `void cFlagManager_GroupUpdate(cFlagGroup* self)` (0x0034b818): return when the flag manager
+/// is not enabled, the group inactive or its mesh missing; otherwise advance the four phase
+/// accumulators by `blend + wind * (1 - blend)` times their steps (wrapping at 1.0), rebuild the
+/// vertices when the frame parity matches (`GroupComputeVerts` into a `0x280`-byte frame buffer,
+/// then the mesh's slot 3 with that buffer) and scroll `v`/`u` when either speed exceeds 0.001.
+///
+/// Not reproduced on purpose: cycle charges, the empty `0x31`-step delay loop and the event
+/// back-edge delivery of the phase loop.
+pub fn cflag_manager_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    if rd32(c, gp.wrapping_add(GP_UPDATE_ON)) == 0 {
+        return Ok(());
+    }
+    if rd32(c, this.wrapping_add(GROUP_ACTIVE)) == 0 {
+        return Ok(());
+    }
+    if rd32(c, this.wrapping_add(GROUP_MESH)) == 0 {
+        return Ok(());
+    }
+    let wind_object = call_full(c, WORLD_GET_FLAG_MANAGER, [0; 8])? as u32;
+
+    // step = blend + wind * (1 - blend); phase[i] += speed[i] * step, wrapping at 1.0.
+    let blend = rdf(c, this.wrapping_add(GROUP_BLEND));
+    let wind = rdf(c, wind_object.wrapping_add(WIND_STRENGTH));
+    let step = blend + wind * (FpuF32::ONE - blend);
+    for i in 0..4u32 {
+        let speed = rdf(c, this.wrapping_add(GROUP_PHASE_STEP + 4 * i));
+        let acc_at = this.wrapping_add(GROUP_PHASE_ACC + 4 * i);
+        let acc = rdf(c, acc_at);
+        let mut phase = acc + speed * step;
+        if FpuF32::ONE.le(phase) {
+            phase = phase - FpuF32::ONE;
+        }
+        wrf(c, acc_at, phase);
+    }
+
+    // Rebuild the vertices on the frames whose parity the group was set up for.
+    let frame = call_full(c, WORLD_GET_AI_FRAME_COUNT, [0; 8])? as u32 as i32;
+    let parity = rd32(c, this.wrapping_add(GROUP_PARITY)) as i32;
+    if frame.wrapping_rem(2) == parity {
+        with_stack(c, GROUP_UPDATE_FRAME, |c, buf| {
+            call_full(
+                c,
+                GROUP_COMPUTE_VERTS,
+                [this_full, sx(buf), 0, 0, 0, 0, 0, 0],
+            )?;
+            let mesh = rd32(c, this.wrapping_add(GROUP_MESH));
+            let vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
+            let delta = c.lh(vt.wrapping_add(MESH_SET_VERTS_SLOT)) as u32;
+            let target = rd32(c, vt.wrapping_add(MESH_SET_VERTS_SLOT + 4));
+            call_full(
+                c,
+                target,
+                [
+                    sx(mesh.wrapping_add(delta)),
+                    sx(buf),
+                    sx(mesh),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
+            Ok(())
+        })?;
+    }
+
+    // Scroll the texture offsets while either speed is above the threshold.
+    let scroll_v = rdf(c, this.wrapping_add(GROUP_SCROLL_V));
+    let eps = gp_float(c, GP_SCROLL_EPS);
+    let moving = eps.lt(scroll_v) || {
+        let scroll_u = rdf(c, this.wrapping_add(GROUP_SCROLL_U));
+        eps.lt(scroll_u)
+    };
+    if moving {
+        let mut v = rdf(c, this.wrapping_add(GROUP_V)) + scroll_v;
+        if FpuF32::ONE.lt(v) {
+            v = v - FpuF32::ONE;
+        }
+        wrf(c, this.wrapping_add(GROUP_V), v);
+        let scroll_u = rdf(c, this.wrapping_add(GROUP_SCROLL_U));
+        let mut u = rdf(c, this.wrapping_add(GROUP_U)) + scroll_u;
+        if FpuF32::ONE.lt(u) {
+            u = u - FpuF32::ONE;
+        }
+        wrf(c, this.wrapping_add(GROUP_U), u);
+    }
+    Ok(())
+}
+
+// --- cFlagManager_GroupRender (0x0034b9b0). -----------------------------------------------------
+
+/// Copy a `0x14`-byte render state: read all bytes first (the old `ldl`/`ldr` pairs read both
+/// doublewords and the trailing word before the `sdl`/`sdr` stores), then write them.
+pub(crate) fn copy_render_state(c: &mut Cpu, src: u32, dst: u32) {
+    let mut bytes = [0u8; RENDER_STATE_SIZE as usize];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = c.bus.read8(src.wrapping_add(i as u32));
+    }
+    for (i, b) in bytes.iter().enumerate() {
+        c.bus.write8(dst.wrapping_add(i as u32), *b);
+    }
+}
+
+/// `IsLoaded(model)`: the load byte is `0xff`, or the load table's entry for the byte is in state
+/// 6 and the entry for the model's slot is in state 3.
+pub(crate) fn model_loaded(c: &mut Cpu, gp: u32, model: u32) -> bool {
+    let byte = c.lbu(model.wrapping_add(MODEL_LOAD_BYTE)) as u32;
+    if byte == 0xff {
+        return true;
+    }
+    let holder = rd32(c, gp.wrapping_add(GP_LOAD_TABLE));
+    let base = rd32(c, holder);
+    if rd32(c, base.wrapping_add(byte << 3).wrapping_add(0x24)) ^ 6 != 0 {
+        return false;
+    }
+    let slot = c.lh(model.wrapping_add(MODEL_TABLE_SLOT)) as u32;
+    let entry = base.wrapping_add(slot.wrapping_mul(0x18));
+    rd32(c, entry.wrapping_add(0x3f0)) == 3
+}
+
+/// Cull one model against the context's box test (slot 93, with the camera matrix slot 43 wrote
+/// into the hidden buffer at `frame+0x20`) and draw it through the group mesh (slot 7) or the
+/// context (slot 96).
+fn render_group_model(c: &mut Cpu, ctx: u32, group: u32, model: u32, frame: u32) -> R<()> {
+    let vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
+    let cull_delta = c.lh(vt.wrapping_add(CTX_SLOT_CULL)) as u32;
+    let cull_this = ctx.wrapping_add(cull_delta);
+    for k in 0..3u32 {
+        let lo = rd32(c, model.wrapping_add(MODEL_BOX_MIN + 4 * k));
+        wr32(c, frame.wrapping_add(4 * k), lo);
+        let hi = rd32(c, model.wrapping_add(MODEL_BOX_MAX + 4 * k));
+        wr32(c, frame.wrapping_add(0x10 + 4 * k), hi);
+    }
+    wr32(c, frame.wrapping_add(0xc), FpuF32::ONE.0);
+    wr32(c, frame.wrapping_add(0x1c), FpuF32::ONE.0);
+
+    let matrix_vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
+    let matrix_delta = c.lh(matrix_vt.wrapping_add(CTX_SLOT_MATRIX)) as u32;
+    let matrix_fn = rd32(c, matrix_vt.wrapping_add(CTX_SLOT_MATRIX + 4));
+    call_full(
+        c,
+        matrix_fn,
+        [
+            sx(frame.wrapping_add(0x20)),
+            sx(ctx.wrapping_add(matrix_delta)),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let cull_fn = rd32(c, vt.wrapping_add(CTX_SLOT_CULL + 4));
+    let culled = call_full(
+        c,
+        cull_fn,
+        [
+            sx(cull_this),
+            sx(frame),
+            sx(frame.wrapping_add(0x10)),
+            sx(frame.wrapping_add(0x20)),
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    if culled == 1 {
+        return Ok(());
+    }
+
+    // The identity matrix with the group's texture offset in row 3, lent to the draw call.
+    for row in 0..4u32 {
+        let q = c.bus.read128(IDENTITY_MATRIX.wrapping_add(16 * row));
+        c.bus.write128(frame.wrapping_add(16 * row), q);
+    }
+    let offset_x = rd32(c, group.wrapping_add(GROUP_V));
+    let offset_y = rd32(c, group.wrapping_add(GROUP_U));
+    wr32(c, frame.wrapping_add(0x30), offset_x);
+    wr32(c, frame.wrapping_add(0x34), offset_y);
+    let handler = rd32(c, group.wrapping_add(GROUP_MESH));
+    let pos = model.wrapping_add(MODEL_POS);
+    if handler != 0 {
+        let handler_vt = rd32(c, handler.wrapping_add(MESH_VTABLE));
+        let draw_arg = rd32(c, model.wrapping_add(MODEL_DRAW_ARG));
+        let delta = c.lh(handler_vt.wrapping_add(HANDLER_DRAW_SLOT)) as u32;
+        let target = rd32(c, handler_vt.wrapping_add(HANDLER_DRAW_SLOT + 4));
+        call_full(
+            c,
+            target,
+            [
+                sx(handler.wrapping_add(delta)),
+                sx(pos),
+                sx(draw_arg),
+                sx(frame),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+    } else {
+        let draw_vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
+        let delta = c.lh(draw_vt.wrapping_add(CTX_SLOT_DRAW)) as u32;
+        let target = rd32(c, draw_vt.wrapping_add(CTX_SLOT_DRAW + 4));
+        call_full(
+            c,
+            target,
+            [sx(ctx.wrapping_add(delta)), sx(model), 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+    Ok(())
+}
+
+/// `void cFlagManager_GroupRender(cFlagGroup* self)` (0x0034b9b0): return when the flag manager
+/// is not enabled; otherwise push the base flag render state on the render context's state
+/// stack (blend words `0xff000`/`0x2c` when the group's mode byte is set, else `0x14`), render
+/// every loaded model of the group and pop the state.
+///
+/// Not reproduced on purpose: cycle charges and the event back-edge delivery of the model loop.
+pub fn cflag_manager_group_render(c: &mut Cpu, group_full: u64) -> R<()> {
+    let group = group_full as u32;
+    let gp = c.g[GP][0] as u32;
+    if rd32(c, gp.wrapping_add(GP_RENDER_ON)) == 0 {
+        return Ok(());
+    }
+    let ctx = rd32(c, gp.wrapping_add(GP_RENDER_CTX));
+    let top_at = ctx.wrapping_add(CTX_STACK_TOP);
+
+    // `*(top + 1) = *top; *++top = D_00501420;`
+    let top = rd32(c, top_at);
+    copy_render_state(c, top, top.wrapping_add(RENDER_STATE_SIZE));
+    let top = rd32(c, top_at);
+    let pushed = top.wrapping_add(RENDER_STATE_SIZE);
+    wr32(c, top_at, pushed);
+    copy_render_state(c, FLAG_RENDER_STATE, pushed);
+    let modeled = c.lb(group.wrapping_add(GROUP_FLAG_MODE)) != 0;
+    if !modeled {
+        let state = rd32(c, top_at);
+        let w = rd32(c, state.wrapping_add(4));
+        wr32(c, state.wrapping_add(4), (w & !0x7c) | 0x14);
+    } else {
+        let state = rd32(c, top_at);
+        let w = rd32(c, state);
+        wr32(c, state, (w & 0xfff0_0fff) | 0x000f_f000);
+        let state = rd32(c, top_at);
+        let w = rd32(c, state.wrapping_add(4));
+        wr32(c, state.wrapping_add(4), (w & !0x7c) | 0x2c);
+    }
+
+    with_stack(c, GROUP_RENDER_FRAME, |c, frame| {
+        if (rd32(c, group.wrapping_add(GROUP_ACTIVE)) as i32) > 0 {
+            let mut i: u32 = 0;
+            loop {
+                let model = rd32(c, group.wrapping_add(GROUP_ITEMS + 4 * i));
+                if model_loaded(c, gp, model) {
+                    render_group_model(c, ctx, group, model, frame)?;
+                }
+                i += 1;
+                if (i as i32) >= rd32(c, group.wrapping_add(GROUP_ACTIVE)) as i32 {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    })?;
+
+    let top = rd32(c, top_at);
+    wr32(c, top_at, top.wrapping_sub(RENDER_STATE_SIZE));
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -675,8 +1029,30 @@ fn a_fence_add_impulse(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_cflag_manager_group_update(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cflag_manager_group_update(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
+fn a_cflag_manager_group_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = cflag_manager_group_render(c, arg64(c, 0));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x0034_b818,
+        a_cflag_manager_group_update,
+        "cFlagManager_GroupUpdate",
+    ),
+    (
+        0x0034_b9b0,
+        a_cflag_manager_group_render,
+        "cFlagManager_GroupRender",
+    ),
     (
         0x0034_c378,
         a_cflag_manager_group_load,
@@ -1426,5 +1802,321 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- n47: cFlagManager_GroupUpdate and cFlagManager_GroupRender. ----------------------------
+
+    /// Second gate for the fakes below (the real-address fakes of the group functions).
+    const GATE2: u32 = DATA + 0x2b98;
+    const MAGIC2: u32 = 0x5e47_0001;
+    // Words in the cleared `CFG` block: the wind object, the frame count, the cull answers.
+    const CFG_WIND: u32 = CFG + 0x80;
+    const CFG_FRAME: u32 = CFG + 0x88;
+    const CFG_CULL_N: u32 = CFG + 0x90;
+    const CFG_CULL: u32 = CFG + 0xa0;
+    const CFG_DRAW_N: u32 = CFG + 0xe8;
+    /// The copies of the lent stack buffers the real-address fakes make.
+    const R_LOG: u32 = DATA + 0x6e000;
+
+    const ENTRY_GROUP_UPDATE: u32 = 0x0034_b818;
+    const ENTRY_GROUP_RENDER: u32 = 0x0034_b9b0;
+    /// A real function address standing in for the render context's cull slot (its fake answers
+    /// from `CFG_CULL`).
+    const CULL_FN: u32 = 0x0034_b168;
+    /// The same for the handler's draw slot.
+    const DRAW_FN: u32 = 0x0034_c2e0;
+
+    const R_CTX: u32 = DATA + 0x68000;
+    const R_CVT: u32 = DATA + 0x6a000;
+    const R_STATES: u32 = DATA + 0x6a400;
+    const R_HOLDER: u32 = DATA + 0x6a800;
+    const R_GROUP: u32 = DATA + 0x6b000;
+    const R_MODEL: u32 = DATA + 0x6b400;
+    const R_BASE: u32 = DATA + 0x6c000;
+    const R_HANDLER: u32 = DATA + 0x6d000;
+    const R_HVT: u32 = DATA + 0x6d100;
+
+    macro_rules! gated2 {
+        ($name:ident $shard:ident $gen:ident |$c:ident| $body:expr) => {
+            fn $name($c: &mut Cpu) {
+                if $c.bus.read32(GATE2) != MAGIC2 {
+                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                }
+                $body;
+            }
+        };
+    }
+
+    gated2!(fake_world_wind s09 f_002d1cb0__generated |c| {
+        let v = c.bus.read64(CFG_WIND);
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    });
+
+    gated2!(fake_world_frame s09 f_002d1c98__generated |c| {
+        let v = c.bus.read64(CFG_FRAME);
+        c.g[V0][0] = v;
+        c.pc = c.g[RA][0] as u32;
+    });
+
+    gated2!(fake_compute_verts s11 f_0034bca0__generated |c| {
+        journal(c, &[c.g[A0][0], c.g[A1][0]]);
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    });
+
+    /// Copy `len` guest bytes (the stack buffers a typed body fills and lends to a callee) out of
+    /// the stack window, where the RAM comparison can see them.
+    fn copy_guest(c: &mut Cpu, src: u32, dst: u32, len: u32) {
+        for i in 0..len {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+    }
+
+    gated2!(fake_cull s11 f_0034b168__generated |c| {
+        let n = c.bus.read32(CFG_CULL_N);
+        let answer = c.bus.read64(CFG_CULL + 8 * (n % 8));
+        c.bus.write32(CFG_CULL_N, n + 1);
+        journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
+        // The box (`a1`, `a2` = `a1 + 0x10`) and the hidden matrix (`a3`).
+        let (box_at, matrix_at) = (c.g[A1][0] as u32, c.g[A3][0] as u32);
+        copy_guest(c, box_at, R_LOG + 0x80 * (n % 8), 0x20);
+        copy_guest(c, matrix_at, R_LOG + 0x80 * (n % 8) + 0x20, 0x40);
+        c.g[V0][0] = answer;
+        c.pc = c.g[RA][0] as u32;
+    });
+
+    gated2!(fake_draw s11 f_0034c2e0__generated |c| {
+        let n = c.bus.read32(CFG_DRAW_N);
+        c.bus.write32(CFG_DRAW_N, n + 1);
+        journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
+        // The matrix lent in `a3`.
+        let matrix_at = c.g[A3][0] as u32;
+        copy_guest(c, matrix_at, R_LOG + 0x400 + 0x40 * (n % 8), 0x40);
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    });
+
+    fn arm2(c: &mut Cpu) {
+        use std::ptr::addr_of_mut;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1CB0),
+                fake_world_wind,
+                prev_cell(fake_world_wind),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1C98),
+                fake_world_frame,
+                prev_cell(fake_world_frame),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034BCA0),
+                fake_compute_verts,
+                prev_cell(fake_compute_verts),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B168),
+                fake_cull,
+                prev_cell(fake_cull),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
+                fake_draw,
+                prev_cell(fake_draw),
+            );
+        });
+        c.bus.write32(GATE2, MAGIC2);
+    }
+
+    fn prepare2(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
+        let r = prepare(c, seed, entry);
+        arm2(c);
+        r
+    }
+
+    fn pick_f32(k: u32, r: &mut Rng) -> u32 {
+        match k % 5 {
+            0 => 0.0f32.to_bits(),
+            1 => 0.0005f32.to_bits(),
+            2 => 0.02f32.to_bits(),
+            3 => 0.5f32.to_bits(),
+            _ => r.edge_f32(),
+        }
+    }
+
+    // --- cFlagManager_GroupUpdate. -------------------------------------------------------------
+    // Branches: update disabled (gp+0x1150 == 0), group inactive (+0x5c == 0) and mesh missing
+    // (+0x60 == 0) early returns; blend 0, 0.5, 1, random; four phases with and without the 1.0
+    // wrap; frame count 0, 1, 2, 3, -1, -2, i32::MAX, i32::MIN (sign-extended whole v0), 100,
+    // 101 against a matching and a non-matching parity (compute-verts call with the whole group
+    // pointer and the frame buffer, then the slot-3 call with the mesh in a2); scroll speeds
+    // 0 / 0.0005 / 0.02 / 0.5 / random in both lanes (neither above the threshold, only v, only
+    // u, both; v and u wrapping past 1.0); signed slot deltas; high bits in the incoming self.
+    // Not reached: nothing known.
+
+    pair_void!(
+        old_group_update,
+        new_group_update,
+        ssx3_ee::s11::f_0034b818__generated,
+        a_cflag_manager_group_update
+    );
+
+    #[test]
+    fn cflag_manager_group_update_boundary() {
+        fakes::boundary(old_group_update, new_group_update, 120, &|c, seed| {
+            let mut r = prepare2(c, seed, ENTRY_GROUP_UPDATE);
+            let group = SELF;
+            let mesh = OBJ;
+            let mvt = VT;
+            fill(c, &mut r, group, 0x100 / 4);
+            fill(c, &mut r, mesh, 0x20 / 4);
+            fill(c, &mut r, mvt, 0x40 / 4);
+            put32(
+                c,
+                GAME_GP + GP_UPDATE_ON,
+                if seed % 11 == 0 { 0 } else { 1 + seed % 3 },
+            );
+            put32(
+                c,
+                group + GROUP_ACTIVE,
+                if seed % 13 == 1 { 0 } else { 1 + seed % 3 },
+            );
+            put32(c, group + GROUP_MESH, if seed % 17 == 2 { 0 } else { mesh });
+            put32(c, mesh + MESH_VTABLE, mvt);
+            put16(c, mvt + MESH_SET_VERTS_SLOT, delta_for(seed, &mut r) as u16);
+            put32(c, mvt + MESH_SET_VERTS_SLOT + 4, fakes::FAKE);
+            put32(c, NEIGH + WIND_STRENGTH, r.edge_f32());
+            c.bus.write64(CFG_WIND, sx(NEIGH));
+            let frame: i32 =
+                [0, 1, 2, 3, -1, -2, 0x7fff_ffff, i32::MIN, 100, 101][(seed % 10) as usize];
+            c.bus.write64(CFG_FRAME, frame as i64 as u64);
+            let rem = frame.wrapping_rem(2);
+            let parity = if (seed / 10) % 2 == 0 {
+                rem
+            } else {
+                rem.wrapping_add(1)
+            };
+            put32(c, group + GROUP_PARITY, parity as u32);
+            let blend = match seed % 5 {
+                0 => 0.0f32.to_bits(),
+                1 => 0.5f32.to_bits(),
+                2 => 1.0f32.to_bits(),
+                _ => r.edge_f32(),
+            };
+            put32(c, group + GROUP_BLEND, blend);
+            for i in 0..4u32 {
+                put32(c, group + GROUP_PHASE_STEP + 4 * i, r.f32(2.0));
+                let acc = (r.next_u32() % 1200) as f32 / 1000.0;
+                put32(c, group + GROUP_PHASE_ACC + 4 * i, acc.to_bits());
+            }
+            put32(c, GAME_GP - GP_SCROLL_EPS, 0.001f32.to_bits());
+            let sv = pick_f32(seed / 3, &mut r);
+            let su = pick_f32(seed / 7, &mut r);
+            put32(c, group + GROUP_SCROLL_V, sv);
+            put32(c, group + GROUP_SCROLL_U, su);
+            put32(
+                c,
+                group + GROUP_V,
+                ((r.next_u32() % 2000) as f32 / 1000.0).to_bits(),
+            );
+            put32(
+                c,
+                group + GROUP_U,
+                ((r.next_u32() % 2000) as f32 / 1000.0).to_bits(),
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | group as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- cFlagManager_GroupRender. -------------------------------------------------------------
+    // Branches: render disabled (gp+0x1154 == 0); the mode byte zero (blend word 0x14) and
+    // non-zero (0xff000 / 0x2c); model counts 0, 1, 2, 3 and -1; models loaded by the 0xff byte
+    // or through the table (state 6 and slot state 3), not loaded by either table word; the cull
+    // slot answering 1 (skipped), 0, 2 and 0x1_0000_0001 (drawn: the whole v0 is compared with
+    // 1); the draw handler present (slot 7 with the model position, the draw argument and the
+    // matrix) and absent (context slot 96); signed slot deltas; high bits in the group pointer.
+
+    pair_void!(
+        old_group_render,
+        new_group_render,
+        ssx3_ee::s11::f_0034b9b0__generated,
+        a_cflag_manager_group_render
+    );
+
+    #[test]
+    fn cflag_manager_group_render_boundary() {
+        fakes::boundary(old_group_render, new_group_render, 120, &|c, seed| {
+            let mut r = prepare2(c, seed, ENTRY_GROUP_RENDER);
+            fill(c, &mut r, R_STATES, 0x80 / 4);
+            fill(c, &mut r, 0x0050_1420, 5);
+            fill(c, &mut r, 0x004f_f1a0, 16);
+            put32(c, GAME_GP + GP_RENDER_ON, if seed % 9 == 0 { 0 } else { 1 });
+            put32(c, GAME_GP + GP_RENDER_CTX, R_CTX);
+            put32(c, R_CTX + CTX_STACK_TOP, R_STATES + RENDER_STATE_SIZE);
+            put32(c, R_CTX + CTX_VTABLE, R_CVT);
+            put16(c, R_CVT + CTX_SLOT_MATRIX, delta_for(seed, &mut r) as u16);
+            put32(c, R_CVT + CTX_SLOT_MATRIX + 4, fakes::FAKE);
+            put16(c, R_CVT + CTX_SLOT_CULL, delta_for(seed / 2, &mut r) as u16);
+            put32(c, R_CVT + CTX_SLOT_CULL + 4, CULL_FN);
+            put16(c, R_CVT + CTX_SLOT_DRAW, delta_for(seed / 3, &mut r) as u16);
+            put32(c, R_CVT + CTX_SLOT_DRAW + 4, fakes::FAKE + 0x10);
+            for k in 0..8u32 {
+                let answer: u64 = [1, 0, 2, 0x1_0000_0001, 0][((seed + k) % 5) as usize];
+                c.bus.write64(CFG_CULL + 8 * k, answer);
+            }
+
+            // The load table: `gp+0x16c8` -> holder -> base.
+            put32(c, GAME_GP + GP_LOAD_TABLE, R_HOLDER);
+            put32(c, R_HOLDER, R_BASE);
+            for b in 0..4u32 {
+                let state = if (seed + b) % 3 == 0 { 5 } else { 6 };
+                put32(c, R_BASE + 8 * b + 0x24, state);
+            }
+            for h in -1i32..=2 {
+                let state = if ((seed / 3) as i32 + h).rem_euclid(2) == 0 {
+                    3
+                } else {
+                    4
+                };
+                put32(c, R_BASE.wrapping_add((0x3f0 + 0x18 * h) as u32), state);
+            }
+
+            // The group and its models.
+            fill(c, &mut r, R_GROUP, 0x200 / 4);
+            let count = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
+            put32(c, R_GROUP + GROUP_ACTIVE, count);
+            c.bus.write8(
+                R_GROUP + GROUP_FLAG_MODE,
+                [0u8, 1, 0x80][(seed % 3) as usize],
+            );
+            let handler = if seed % 2 == 0 { R_HANDLER } else { 0 };
+            put32(c, R_GROUP + GROUP_MESH, handler);
+            put32(c, R_HANDLER + MESH_VTABLE, R_HVT);
+            put16(
+                c,
+                R_HVT + HANDLER_DRAW_SLOT,
+                delta_for(seed / 5, &mut r) as u16,
+            );
+            put32(c, R_HVT + HANDLER_DRAW_SLOT + 4, DRAW_FN);
+            for i in 0..3u32 {
+                let model = R_MODEL + 0x100 * i;
+                fill(c, &mut r, model, 0x100 / 4);
+                put32(c, R_GROUP + GROUP_ITEMS + 4 * i, model);
+                let byte = [0xffu8, 1, 2, 3][((seed / 4 + i) % 4) as usize];
+                c.bus.write8(model + MODEL_LOAD_BYTE, byte);
+                let slot = [-1i16, 0, 1, 2][((seed / 7 + i) % 4) as usize];
+                put16(c, model + MODEL_TABLE_SLOT, slot as u16);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | R_GROUP as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

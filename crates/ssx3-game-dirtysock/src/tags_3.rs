@@ -628,7 +628,7 @@ pub struct FieldString {
 
 impl FieldString {
     /// The text up to its first NUL, which is where a C reader stops: `%00` decodes to one.
-    pub(crate) fn text(&self) -> &[u8] {
+    pub fn text(&self) -> &[u8] {
         let end = self.bytes.iter().position(|&byte| byte == 0);
         &self.bytes[..end.unwrap_or(self.bytes.len())]
     }

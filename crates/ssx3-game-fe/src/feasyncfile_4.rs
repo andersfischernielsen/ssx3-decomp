@@ -2,8 +2,8 @@
 //! `cFEStateNetCreateRoomPopup` and `cFEStateStats`. Guest layouts (state, popup, widget and
 //! global words) stay where the register-level front end still reads them; locals, loops and
 //! switches are native. Cycles, saved-register spills and guest stack frames are absent; the
-//! few callee pointer buffers (a colour vector, a formatted string) borrow the stack for one
-//! call only, as `festatecharselect` does.
+//! few callee pointer buffers (a colour vector, a size vector a virtual slot fills) borrow the
+//! stack for one call only, as `festatecharselect` does; formatted text is owned Rust.
 
 use crate::abi;
 use crate::call::{call_ptr, Flow, Unwound, JOB_RA};
@@ -13,6 +13,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_ascii_checked, OwnedFault, WArg};
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers (this file only).
@@ -60,6 +61,25 @@ pub fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// The UTF-16 units of the guest string at `at`, up to its NUL (bounded: the old formatter
+/// halts on an unterminated string).
+fn units_at(c: &mut Cpu, at: u32) -> Vec<u16> {
+    let mut units = Vec::new();
+    loop {
+        let unit = c.lhu(at.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 || units.len() >= 0x1000 {
+            return units;
+        }
+        units.push(unit);
+    }
+}
+
+/// An old-code fault of the owned formatter: halt with its message.
+fn text_fault<T>(c: &mut Cpu, pc: u32, fault: OwnedFault) -> Result<T, Unwound> {
+    c.fatal(pc, &format!("UStr_Sprintf: {fault:?}"));
+    Err(Unwound)
 }
 
 /// `GetHashValue32(string)`: the whole `v0`.
@@ -1068,14 +1088,16 @@ fn show_formatted(c: &mut Cpu, this: u64, label: u32, field: u32) -> Flow {
     let target = c.lw(at(table, 0x24)) as u32;
     let name = call(c, target, &[receiver, key])?;
     let number = rd(c, globals, field);
-    with_stack(c, 0x100, |c, buffer| {
-        call(
-            c,
-            FORMAT_STRING,
-            &[sx(buffer), 0x004a_0000 + 0x1a88, name, number],
-        )?;
-        call(c, TEXT_SET_STRING, &[text, sx(buffer)])
-    })?;
+    // `UStr_SprintfAsciiFmt(buffer, "%s %d", name, number)` on a private buffer: an owned value
+    // (the old buffer held 128 units; a longer text overran it and is not reproduced). The
+    // text setter takes the units directly (`UIText_SetWideString`'s owned core).
+    let label = (name as u32 != 0).then(|| units_at(c, name as u32));
+    let units = ustr_sprintf_ascii_checked(
+        b"%s %d",
+        &[WArg::Wide(label.as_deref()), WArg::Int(number as u32)],
+    )
+    .or_else(|fault| text_fault(c, FILL_PLAYER_INFO, fault))?;
+    crate::ui_runtime_support::ui_text_set_wide_string(c, text, &units)?;
     set_visible(c, text, 1)?;
     Ok(())
 }
@@ -1764,56 +1786,52 @@ pub fn stats_refresh_results(c: &mut Cpu, this: u64) -> Flow {
             row = sx((count as u32).wrapping_sub(10));
         }
     }
-    // The callee reports each row's two numbers through a pair of words; the name buffer and
-    // the text buffer are scratch for the calls that follow (the original frame's layout).
-    with_stack(c, 0x70, |c, frame| {
-        let name = frame;
-        let text = frame + 0x20;
-        let time = frame + 0x60;
-        let score = frame + 0x64;
-        for position in 0..10u64 {
-            let mut objects = [0u64; 3];
-            for (object, pattern) in objects.iter_mut().zip([0x5d90, 0x5da0, 0x5db0]) {
-                call(c, SPRINTF, &[sx(name), 0x0046_0000 + pattern, position])?;
-                let id = call(c, STR_HASH, &[sx(name)])?;
-                let screen = rd(c, this, state::SCREEN);
-                *object = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
-            }
-            let [name_text, score_text, time_text] = objects;
-            let globals = gp_word(c, GP_NET_GLOBALS);
-            let entry = call(
-                c,
-                stats::GLOBALS_RESULT_ROW,
-                &[globals, row, sx(time), sx(score)],
-            )?;
-            if entry != 0 && (count as i64) > 0 {
-                if time_text != 0 {
-                    let seconds = c.lw(time);
-                    if rd(c, this, stats::TIME_FORMAT) != 0 {
-                        call(c, STATS_FORMAT_TIME, &[this, sx(text), seconds])?;
-                    } else {
-                        call(c, SPRINTF, &[sx(text), 0x004a_0000 + 0x12c0, seconds])?;
-                    }
-                    call(c, TEXT_SET_ASCII, &[time_text, sx(text)])?;
-                }
-                if name_text != 0 {
-                    call(c, TEXT_SET_ASCII, &[name_text, sub(entry, 8)])?;
-                }
-                if score_text != 0 {
-                    let value = rd(c, entry, 4);
-                    call(c, SPRINTF, &[sx(text), 0x004a_0000 + 0x1c20, value])?;
-                    call(c, TEXT_SET_ASCII, &[score_text, sx(text)])?;
-                }
-            } else {
-                let blank = sx(gp_addr(c, -0x1d60));
-                call(c, TEXT_SET_ASCII, &[score_text, blank])?;
-                call(c, TEXT_SET_ASCII, &[time_text, blank])?;
-                call(c, TEXT_SET_ASCII, &[name_text, blank])?;
-            }
-            row = sx((row as u32).wrapping_add(1));
+    for position in 0..10u64 {
+        let mut objects = [0u64; 3];
+        for (object, pattern) in objects.iter_mut().zip([0x5d90, 0x5da0, 0x5db0]) {
+            // "row name" text: private, hashed natively.
+            let name = sprintf_guest_format(c, 0x0046_0000 + pattern, &[Arg::Int(position)]);
+            let id = sx(crate::ui_boundaries::str_hash_bytes(&name));
+            let screen = rd(c, this, state::SCREEN);
+            *object = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
         }
-        Ok(())
-    })
+        let [name_text, score_text, time_text] = objects;
+        let globals = gp_word(c, GP_NET_GLOBALS);
+        // `LobbyMan_GetRankListEntry`'s owned core: the result row and its time word, kept in
+        // Rust (the score out-word is never read back).
+        let result = ssx3_game_dirtysock::tagsunk_2::lobby_man_get_rank_list_entry_value(
+            c,
+            globals as u32,
+            row,
+        )?;
+        let entry = result.entry;
+        if entry != 0 && (count as i64) > 0 {
+            if time_text != 0 {
+                let seconds = result.first_word(c);
+                let text = if rd(c, this, stats::TIME_FORMAT) != 0 {
+                    format_time_text(c, seconds)
+                } else {
+                    sprintf_guest_format(c, 0x004a_0000 + 0x12c0, &[Arg::Int(seconds)])
+                };
+                crate::text_support::set_string_bytes(c, time_text, &text)?;
+            }
+            if name_text != 0 {
+                call(c, TEXT_SET_ASCII, &[name_text, sub(entry, 8)])?;
+            }
+            if score_text != 0 {
+                let value = rd(c, entry, 4);
+                let text = sprintf_guest_format(c, 0x004a_0000 + 0x1c20, &[Arg::Int(value)]);
+                crate::text_support::set_string_bytes(c, score_text, &text)?;
+            }
+        } else {
+            let blank = sx(gp_addr(c, -0x1d60));
+            call(c, TEXT_SET_ASCII, &[score_text, blank])?;
+            call(c, TEXT_SET_ASCII, &[time_text, blank])?;
+            call(c, TEXT_SET_ASCII, &[name_text, blank])?;
+        }
+        row = sx((row as u32).wrapping_add(1));
+    }
+    Ok(())
 }
 
 /// `cFEStateStats_v25(this, menu)`: the five-item option menu.
@@ -1910,7 +1928,8 @@ pub fn stats_update_scroll_bar(c: &mut Cpu, this: u64, position: u64, count: u64
     if thumb == 0 || track == 0 {
         return Ok(());
     }
-    // The track reports its size through a vector it is handed by pointer.
+    // Real boundary: the track's `getSize` virtual slot reports its size through a vector handed
+    // to it by pointer; the lent buffer is read back after the call (an ABI view).
     let size_y = with_stack(c, 0x10, |c, size| {
         virtual_call(c, track, WIDGET_VTABLE, stats::GET_SIZE_SLOT, &[sx(size)])?;
         Ok(FpuF32(c.lw(size + 4) as u32))
@@ -2042,6 +2061,68 @@ pub fn stats_fill_event_list(c: &mut Cpu, this: u64) -> Flow {
         }
     }
     call(c, STATS_FILL_COURSE_LIST, &[this])?;
+    Ok(())
+}
+
+/// The course table at 0x46d9b8: 29 entries of `{ id, name, key, mode }` words.
+const COURSE_TABLE: u32 = 0x0047_0000 - 0x2648;
+/// `cBE::getEventName`-style lookup of a course's name text (`BE_GET_INTERFACE(be, 0)` object).
+const COURSE_NAME: u32 = 0x0014_4c60;
+
+/// `cFEStateStats_FillCourseList(this)`: fills the course list box (the widget named at 0x465c88)
+/// from the 29-entry table at 0x46d9b8: every entry whose key is the event list's selected value
+/// and whose mode is the state's category is added with its name text. When the first such
+/// entry's id is a valid course index the results page is reset and the selection moved to the
+/// first row; the results are refreshed in every case.
+///
+/// The old body read the first match from a frame word that only a matching row wrote: with no
+/// match it decided on stale stack and could reset the page for "course 0". The native body does
+/// nothing there (the old behaviour on that path is undefined; the boundary test plants a
+/// matching key and mode).
+pub fn stats_fill_course_list(c: &mut Cpu, this: u64) -> Flow {
+    let id = hash(c, 0x0046_0000 + 0x5c78)?;
+    let screen = rd(c, this, state::SCREEN);
+    let events = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
+    if events == 0 {
+        return Ok(());
+    }
+    let key = call(c, LIST_SELECTED_INDEX, &[events])?;
+    let library = call(c, BE_GET_BE, &[])?;
+    let names = call(c, BE_GET_INTERFACE, &[library, 0])?;
+    let id = hash(c, 0x0046_0000 + 0x5c88)?;
+    let screen = rd(c, this, state::SCREEN);
+    let list = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
+    if list == 0 {
+        return Ok(());
+    }
+    call(c, LIST_BOX_CLEAR, &[list])?;
+    let mut first: Option<u64> = None;
+    for index in 0..29u32 {
+        let entry = COURSE_TABLE + 16 * index;
+        let (data, name, entry_key, mode) = (
+            c.lw(entry),
+            c.lw(entry + 4),
+            c.lw(entry + 8),
+            c.lw(entry + 12),
+        );
+        if entry_key != key || mode != rd(c, this, stats::CATEGORY) {
+            continue;
+        }
+        let text = call(c, COURSE_NAME, &[names, name])?;
+        call(c, LIST_ADD_ENTRY_ASCII, &[list, text, data])?;
+        first.get_or_insert(data);
+    }
+    if let Some(first) = first {
+        if (first as i64) >= 0 && (first as i64) < 29 {
+            call(c, STATS_RESET_RESULTS_PAGE, &[this, first])?;
+            call(c, LIST_SET_SELECTED, &[list, 0])?;
+            let id = hash(c, 0x0046_0000 + 0x5d50)?;
+            let screen = rd(c, this, state::SCREEN);
+            let page = call(c, SCREEN_GET_OBJECT, &[screen, id])?;
+            call(c, LIST_BOX_SET_PAGE, &[page, 0])?;
+        }
+    }
+    call(c, STATS_REFRESH_RESULTS, &[this])?;
     Ok(())
 }
 
@@ -2177,9 +2258,10 @@ pub fn stats_focus_prev_column(c: &mut Cpu, this: u64) -> Flow {
     stats_focus_column(c, this, false)
 }
 
-/// `cFEStateStats_FormatTime(this, buffer, frames)`: "h:mm:ss.ms" (hours only when nonzero) of a
-/// frame count, scaled by the game's tick duration literal.
-pub fn stats_format_time(c: &mut Cpu, _this: u64, buffer: u64, frames: u64) -> Flow {
+/// The `sprintf` format (a literal's address) and integer words of `FormatTime(frames)`:
+/// "h:mm:ss.ms" (hours only when nonzero) of a frame count, scaled by the game's tick duration
+/// literal.
+fn format_time_parts(c: &mut Cpu, frames: u64) -> (u32, Vec<u64>) {
     let tick = gp_addr(c, -0x590c);
     let tick = FpuF32(c.lw(tick) as u32);
     let seconds = FpuF32::from_i32(frames as i32) * tick;
@@ -2191,32 +2273,33 @@ pub fn stats_format_time(c: &mut Cpu, _this: u64, buffer: u64, frames: u64) -> F
     let minute = total_minutes.wrapping_sub(hours.wrapping_mul(60));
     let word = |value: i32| sx(value as u32);
     if hours <= 0 {
-        call(
-            c,
-            SPRINTF,
-            &[
-                buffer,
-                0x0046_0000 + 0x5f18,
-                word(minute),
-                word(second),
-                word(milli),
-            ],
-        )?;
+        (
+            0x0046_0000 + 0x5f18,
+            vec![word(minute), word(second), word(milli)],
+        )
     } else {
-        call(
-            c,
-            SPRINTF,
-            &[
-                buffer,
-                0x0046_0000 + 0x5f00,
-                word(hours),
-                word(minute),
-                word(second),
-                word(milli),
-            ],
-        )?;
+        (
+            0x0046_0000 + 0x5f00,
+            vec![word(hours), word(minute), word(second), word(milli)],
+        )
     }
+}
+
+/// `cFEStateStats_FormatTime(this, buffer, frames)`: the text of [`format_time_parts`] written
+/// into the caller's `buffer` (a real out-parameter of the register-level callers).
+pub fn stats_format_time(c: &mut Cpu, _this: u64, buffer: u64, frames: u64) -> Flow {
+    let (format, words) = format_time_parts(c, frames);
+    let mut args = vec![buffer, format as u64];
+    args.extend(words);
+    call(c, SPRINTF, &args)?;
     Ok(())
+}
+
+/// The owned text `FormatTime(frames)` writes: typed callers keep it in Rust.
+fn format_time_text(c: &mut Cpu, frames: u64) -> Vec<u8> {
+    let (format, words) = format_time_parts(c, frames);
+    let args: Vec<Arg> = words.into_iter().map(Arg::Int).collect();
+    sprintf_guest_format(c, format, &args)
 }
 
 /// The tint/visibility pairs shared by the two button headers when a button is entered
@@ -2254,42 +2337,37 @@ fn stats_widget_entered(c: &mut Cpu, this: u64, widget: u64, action: u64) -> Flo
         }
     }
     // A numbered result row: move the tooltip next to it.
-    with_stack(c, 0x20, |c, name| {
-        for row in 0..10u64 {
-            call(c, SPRINTF, &[sx(name), 0x0046_0000 + 0x5d60, row])?;
-            let id = rd(c, widget, WIDGET_HASH);
-            if id != call(c, STR_HASH, &[sx(name)])? {
-                continue;
-            }
-            let label = hash(c, 0x004a_0000 + 0x1c10)?;
-            let screen = rd(c, this, state::SCREEN);
-            let tooltip = call(c, SCREEN_GET_OBJECT, &[screen, label])?;
-            with_stack(c, 0x40, |c, vectors| {
-                let position = vectors;
-                let size = vectors + 0x30;
-                call(c, stats::GET_POSITION, &[widget, sx(position)])?;
-                virtual_call(c, widget, WIDGET_VTABLE, stats::GET_SIZE_SLOT, &[sx(size)])?;
-                let x = FpuF32(c.lw(position) as u32);
-                let y = FpuF32(c.lw(position + 4) as u32);
-                let z = c.lw(position + 8);
-                let height = FpuF32(c.lw(size + 4) as u32);
-                let y = y - height + FpuF32::from_f32(14.0);
-                let x = x + FpuF32::from_f32(-40.0);
-                wr(c, tooltip, stats::TOOLTIP_POSITION, x.0 as u64);
-                wr(c, tooltip, stats::TOOLTIP_POSITION + 4, y.0 as u64);
-                wr(c, tooltip, stats::TOOLTIP_POSITION + 8, z);
-                Ok(())
-            })?;
-            set_visible(c, tooltip, 1)?;
-            let first = rd(c, this, stats::FIRST_ROW);
-            let globals = gp_word(c, GP_NET_GLOBALS);
-            let count = call(c, stats::GLOBALS_RESULT_COUNT, &[globals])?;
-            let position = sx((row as u32).wrapping_add(first as u32));
-            call(c, STATS_UPDATE_SCROLL_BAR, &[this, position, count])?;
-            break;
+    for row in 0..10u64 {
+        // "row name" text: private, hashed natively.
+        let name = sprintf_guest_format(c, 0x0046_0000 + 0x5d60, &[Arg::Int(row)]);
+        let id = rd(c, widget, WIDGET_HASH);
+        if id != sx(crate::ui_boundaries::str_hash_bytes(&name)) {
+            continue;
         }
-        Ok(())
-    })?;
+        let label = hash(c, 0x004a_0000 + 0x1c10)?;
+        let screen = rd(c, this, state::SCREEN);
+        let tooltip = call(c, SCREEN_GET_OBJECT, &[screen, label])?;
+        // `getAbsPosition`'s owned core: the world position stays a Rust value.
+        let [x, y, z] = ssx3_game_ui::uithing::ui_object_get_world_position_value(c, widget as u32);
+        // Real boundary: the widget's `getSize` virtual slot reports its size through a vector
+        // handed to it by pointer; the lent buffer is read back after the call (an ABI view).
+        let height = with_stack(c, 0x10, |c, size| {
+            virtual_call(c, widget, WIDGET_VTABLE, stats::GET_SIZE_SLOT, &[sx(size)])?;
+            Ok(FpuF32(c.lw(size + 4) as u32))
+        })?;
+        let y = FpuF32(y) - height + FpuF32::from_f32(14.0);
+        let x = FpuF32(x) + FpuF32::from_f32(-40.0);
+        wr(c, tooltip, stats::TOOLTIP_POSITION, x.0 as u64);
+        wr(c, tooltip, stats::TOOLTIP_POSITION + 4, y.0 as u64);
+        wr(c, tooltip, stats::TOOLTIP_POSITION + 8, sx(z));
+        set_visible(c, tooltip, 1)?;
+        let first = rd(c, this, stats::FIRST_ROW);
+        let globals = gp_word(c, GP_NET_GLOBALS);
+        let count = call(c, stats::GLOBALS_RESULT_COUNT, &[globals])?;
+        let position = sx((row as u32).wrapping_add(first as u32));
+        call(c, STATS_UPDATE_SCROLL_BAR, &[this, position, count])?;
+        break;
+    }
     stats_widget_default(c, this, widget, action)
 }
 
@@ -2364,7 +2442,7 @@ pub fn stats_on_widget_action(c: &mut Cpu, this: u64, widget: u64, action: u64) 
 }
 
 // ---------------------------------------------------------------------------------------------
-// Register adapters (authored; not installed: `TYPED` stays empty until the batch qualifies).
+// Register adapters (installed through `TYPED`).
 
 macro_rules! flow_adapter {
     ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
@@ -2558,6 +2636,7 @@ flow_adapter!(
     on = 1
 );
 flow_adapter!(stats_fill_event_list_a, stats_fill_event_list, this = 0);
+flow_adapter!(stats_fill_course_list_a, stats_fill_course_list, this = 0);
 flow_adapter!(stats_post_input_a, stats_post_input, this = 0, pad = 1);
 flow_adapter!(stats_focus_next_column_a, stats_focus_next_column, this = 0);
 flow_adapter!(stats_focus_prev_column_a, stats_focus_prev_column, this = 0);
@@ -2908,6 +2987,31 @@ pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
         stats_on_widget_created_a,
         "cFEStateStats_OnWidgetCreated",
     ),
+    (
+        0x001b_1808,
+        online_select_fill_player_info_a,
+        "cFEStateOnlineCharacterSelect_FillPlayerInfo",
+    ),
+    (
+        0x001c_3310,
+        stats_refresh_results_a,
+        "cFEStateStats_RefreshResults",
+    ),
+    (
+        0x001c_3668,
+        stats_on_widget_action_a,
+        "cFEStateStats_OnWidgetAction",
+    ),
+    (
+        0x001c_3d68,
+        stats_update_scroll_bar_a,
+        "cFEStateStats_UpdateScrollBar",
+    ),
+    (
+        0x001c_49c8,
+        stats_fill_course_list_a,
+        "cFEStateStats_FillCourseList",
+    ),
 ];
 
 /// Authored adapters, installed by tests only (address, adapter, name).
@@ -3208,6 +3312,8 @@ mod tests {
     /// native Rust (`sprintf`, `StrHash`, `UIText_SetString`, `strlen`) run as the real old
     /// bodies instead of fakes, so both sides see the same private text.
     const REAL_TEXT: u32 = AREA + 0x30;
+    /// `selected key + 1` the fake `UIListBox_GetSelected` answers when nonzero.
+    const FORCED_KEY: u32 = AREA + 0x40;
     const THIS: u32 = AREA + 0x1000;
     const OBJECTS: u32 = AREA + 0x2000;
     const VTABLE: u32 = AREA + 0x6000;
@@ -3266,10 +3372,6 @@ mod tests {
         value as u32
     }
 
-    fn row_hash(format: u32, row: u64) -> u32 {
-        hash_word(text_of(format, row, 0, 0, 0) ^ 0xa5a5)
-    }
-
     fn in_stack(address: u32) -> bool {
         (difftest::SP - 0x4000..difftest::SP).contains(&address)
     }
@@ -3319,7 +3421,10 @@ mod tests {
             STRLEN => pick(h, &[0, 1, 2, 3, 4, 0x1_0000_0000, u64::MAX, 7]),
             // `UIText` line count of the string the setter just stored.
             0x003a_0b90 => pick(h, &[0, 1, 1, 2, 3]),
-            LIST_SELECTED_INDEX => pick(h, &[0, 1, 2, 3, 4, u64::MAX, 7, 0x1_0000_0001]),
+            LIST_SELECTED_INDEX => match c.bus.read32(FORCED_KEY) {
+                0 => pick(h, &[0, 1, 2, 3, 4, u64::MAX, 7, 0x1_0000_0001]),
+                forced => sx(forced - 1),
+            },
             0x0025_f338 => pick(h, &[0, 1, 5, 10, 11, 12, 25, u64::MAX]),
             NET_STATE_QUERY | LOBBY_CHECK => pick(h, &[0, 1, 0x1_0000_0000, 1]),
             BE_PLAYER_CHAR_ID => {
@@ -3396,8 +3501,18 @@ mod tests {
     /// The old producers of private text (`sprintf`, `StrHash`, `UIText_SetString`, `strlen`)
     /// run for real in the folded-text tests.
     fn real_producer(c: &mut Cpu, address: u32) -> bool {
-        matches!(address, 0x0041_7828 | STR_HASH | 0x003a_0c50 | 0x0041_6810)
-            && c.bus.read32(REAL_TEXT) == MAGIC
+        matches!(
+            address,
+            0x0041_7828
+                | STR_HASH
+                | 0x003a_0c50
+                | 0x0041_6810
+                | FORMAT_STRING
+                | TEXT_SET_STRING
+                | 0x0025_f388
+                | STATS_FORMAT_TIME
+                | 0x003a_0290
+        ) && c.bus.read32(REAL_TEXT) == MAGIC
     }
 
     macro_rules! gated_fakes {
@@ -3411,7 +3526,7 @@ mod tests {
                         // The producers the typed side folds into Rust run for real with their
                         // whole call subtree unrecorded; the rest run real and stay recorded.
                         let private = match $address {
-                            0x0041_7828 => true,
+                            0x0041_7828 | FORMAT_STRING | 0x003a_0290 => true,
                             STR_HASH => in_stack(c.g[A0][0] as u32),
                             _ => false,
                         };
@@ -4038,6 +4153,12 @@ mod tests {
             0x003a_0e90
         ),
         (
+            fake_003ee560,
+            ssx3_ee::s14::OVERRIDE_003EE560,
+            ssx3_ee::s14::f_003ee560__generated,
+            0x003e_e560
+        ),
+        (
             fake_003a1000,
             ssx3_ee::s13::OVERRIDE_003A1000,
             ssx3_ee::s13::f_003a1000__generated,
@@ -4477,6 +4598,19 @@ mod tests {
                 c.g[A1][0] = [0, 1, 0x1_0000_0000][s as usize % 3];
             }
             0x001c_3310 => {
+                // The real `LobbyMan_GetRankListEntry` runs on the old side: a lobby that is up
+                // (or not), mode 0..2 and, behind every fake list answer, a parsable "l,l" text.
+                for net in [NET_A, NET_B] {
+                    w(c, net, [0, 1, 1, 1][digit(s, 7, 4)]);
+                    w(c, net + 0xf8, digit(s, 8, 3) as u32);
+                }
+                for k in 0..16u32 {
+                    let text: &[u8] = [&b"12,3\0"[..], b"7,9\0", b"\0", b"ff,10\0", b"-5,2\0"]
+                        [digit(s, 200 + k, 5)];
+                    for (i, &byte) in text.iter().enumerate() {
+                        c.bus.write8(obj(k) + 0x28 + i as u32, byte);
+                    }
+                }
                 w(
                     c,
                     this + stats::FIRST_ROW,
@@ -4508,16 +4642,22 @@ mod tests {
                     0x1_0000_0009,
                     9,
                 ][s as usize % 20];
+                // This test runs the real `StrHash`/`sprintf` (`run_folded`): the widget's hash is
+                // the real hash of the label it stands for.
+                let real = |text: &[u8]| crate::ui_boundaries::str_hash_bytes(text);
                 let id = match digit(s, 5, 12) {
-                    0 | 8 => hash_word(0x0046_5c78),
-                    1 | 9 => hash_word(0x0046_5c88),
-                    2 | 10 => hash_word(0x0046_5cf0),
-                    3 => hash_word(0x0046_5d00),
-                    4 | 11 => hash_word(0x0046_5d10),
-                    5 | 6 => row_hash(0x0046_5d60, digit(s, 6, 10) as u64),
+                    0 | 8 => real(b"EventList"),
+                    1 | 9 => real(b"CourseList"),
+                    2 | 10 => real(b"Txt_Overal"),
+                    3 => real(b"Txt_Race"),
+                    4 | 11 => real(b"Txt_FreeStyle"),
+                    5 | 6 => real(format!("resultsItem0{}", digit(s, 6, 10)).as_bytes()),
                     _ => 0x77,
                 };
                 w(c, widget + WIDGET_HASH, id);
+                // A short parent chain for the real `getAbsPosition` (the palette would loop).
+                w(c, widget + 0x40, [0, obj(2)][digit(s, 9, 2)]);
+                w(c, obj(2) + 0x40, 0);
                 w(c, this + stats::CATEGORY, [0, 1, 2, 3][digit(s, 7, 4)]);
                 w(c, this + stats::FLAGS, [0, 2, 4, 6, 1, 8][digit(s, 8, 6)]);
             }
@@ -4531,6 +4671,13 @@ mod tests {
             }
             0x001c_4538 => {
                 c.g[A1][0] = [0, 1, 0x1_0000_0000][s as usize % 3];
+            }
+            0x001c_49c8 => {
+                // Pairs (mode, key) that have rows in the course table.
+                let (mode, key) =
+                    [(0, 0), (1, 0), (1, 4), (2, 1), (2, 2), (2, 3), (2, 4)][digit(s, 5, 7)];
+                w(c, this + stats::CATEGORY, mode);
+                w(c, FORCED_KEY, key + 1);
             }
             0x001c_47a8 => {
                 w(
@@ -4594,13 +4741,28 @@ mod tests {
         match record[0] as u32 {
             // The setter's internals that `set_string_bytes` does in Rust (its outer calls:
             // free, allocate, count lines, dirty/style callbacks, stay compared).
-            0x003a_0c50 | 0x003a_0c70 | 0x0039_7ad8 | 0x003a_0eb0 | 0x0041_6810 | 0x003d_bca0
-            | 0x003d_be20 | 0x003d_be40 => fakes::Map::Drop(0),
+            0x003a_0c50 | 0x003a_0e90 | 0x0025_f388 | STATS_FORMAT_TIME | 0x003a_0c70
+            | 0x0039_7ad8 | 0x003a_0eb0 | 0x0041_6810 | 0x003d_bca0 | 0x003d_be20 | 0x003d_be40 => {
+                fakes::Map::Drop(0)
+            }
             _ => fakes::Map::Keep,
         }
     }
 
+    /// [`folded_text`], and `TagFieldGetBinary` (inside the old `LobbyMan_GetRankListEntry`):
+    /// the typed side's owned rank-entry core reads the entry's time word in Rust.
+    fn rank_entry_text(c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
+        match record[0] as u32 {
+            0x003e_d678 => fakes::Map::Drop(0),
+            _ => folded_text(c, record),
+        }
+    }
+
     fn run_folded(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+        run_folded_with(entry, old, typed, seeds, folded_text);
+    }
+
+    fn run_folded_with(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32, map: fakes::MapFn) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -4609,7 +4771,7 @@ mod tests {
                 setup(c, seed, entry);
                 c.bus.write32(REAL_TEXT, MAGIC);
             },
-            folded_text,
+            map,
             &[],
         );
     }
@@ -4845,13 +5007,20 @@ mod tests {
         online_select_show_opponent_char_a,
         48
     );
-    boundary_test!(
-        online_select_fill_player_info_boundary,
-        0x001b_1808,
-        ssx3_ee::s03::f_001b1808__generated,
-        online_select_fill_player_info_a,
-        64
-    );
+    // Folded text: the "%s %d" `UStr_SprintfAsciiFmt` runs as the real old body (its subtree
+    // unrecorded) and `UIText_SetWideString` as the real old setter; the typed side formats
+    // natively and sets the units through the owned setter core. Branches: no screen, a missing
+    // text object (each of the four boxes), the plain text boxes, the formatted boxes with a null
+    // and a non-null localised name, and a callee unwinding at each external call.
+    #[test]
+    fn online_select_fill_player_info_boundary() {
+        run_folded(
+            0x001b_1808,
+            ssx3_ee::s03::f_001b1808__generated,
+            online_select_fill_player_info_a,
+            64,
+        );
+    }
     boundary_test!(
         online_select_shift_frame_layer_boundary,
         0x001b_1a08,
@@ -5021,13 +5190,23 @@ mod tests {
         48,
         result
     );
-    boundary_test!(
-        stats_refresh_results_boundary,
-        0x001c_3310,
-        ssx3_ee::s03::f_001c3310__generated,
-        stats_refresh_results_a,
-        96
-    );
+    // Folded: `LobbyMan_GetRankListEntry`, `FormatTime`, the row-name `sprintf`/`StrHash` and the
+    // text setters run as the real old bodies on the old side (their own records dropped), the
+    // typed side reaches the same producers through owned cores. Branches: no screen, a page
+    // object with a stale or zero count, ten rows with and without a found entry (lobby down,
+    // modes 0..2, three template texts), the clock format and the plain "%d", missing row
+    // objects, and a callee unwinding at each external call. Not reached: a template text that
+    // does not fill both words (the entry's text is planted).
+    #[test]
+    fn stats_refresh_results_boundary() {
+        run_folded_with(
+            0x001c_3310,
+            ssx3_ee::s03::f_001c3310__generated,
+            stats_refresh_results_a,
+            96,
+            rank_entry_text,
+        );
+    }
     boundary_test!(
         stats_v25_boundary,
         0x001c_3570,
@@ -5035,12 +5214,32 @@ mod tests {
         stats_v25_a,
         48
     );
+    // Folded: the row-name `sprintf`/`StrHash` and `getAbsPosition` run as the real old bodies on
+    // the old side (their records dropped); the typed side hashes natively and reads the world
+    // position through its owned core. `getSize` stays a lent buffer at a real virtual slot.
+    // Branches: no widget, entered / left / other actions, each category and header button,
+    // a numbered result row (parent chain of zero or one object), the base-state fall-through
+    // and a callee unwinding at each external call.
+    #[test]
+    fn stats_on_widget_action_boundary() {
+        run_folded(
+            0x001c_3668,
+            ssx3_ee::s03::f_001c3668__generated,
+            stats_on_widget_action_a,
+            200,
+        );
+    }
+    // The first match's id is the stale-stack read of the old body: the fixture always plants a
+    // (mode, key) pair that has table rows (the key through `FORCED_KEY`), so that path is off.
+    // Branches: a missing event list / course list, each mode 0..2 with its keys (one to
+    // nine rows) and a callee unwinding at each call. Not reached: a first id outside 0..29
+    // (the table has none).
     boundary_test!(
-        stats_on_widget_action_boundary,
-        0x001c_3668,
-        ssx3_ee::s03::f_001c3668__generated,
-        stats_on_widget_action_a,
-        200
+        stats_fill_course_list_boundary,
+        0x001c_49c8,
+        ssx3_ee::s03::f_001c49c8__generated,
+        stats_fill_course_list_a,
+        96
     );
     boundary_test!(
         stats_update_scroll_bar_boundary,

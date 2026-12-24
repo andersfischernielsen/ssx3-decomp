@@ -1,57 +1,25 @@
 //! `src/wscript/wscriptman.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi::r32;
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::call::sp;
-use crate::call::Callee;
-use crate::call::Flow;
-use crate::call::Frame;
-
-use crate::events::deliver_event_here;
-use crate::events::event_due;
 pub(crate) use crate::game::sound::bankmonitor::p;
-use crate::guest::Addr;
-use ssx3_ee as ee;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 
 /// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(
-    0x0030_b9a0,
-    w_script_man_collect_item,
-    "WScriptMan_CollectItem",
-)];
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // Callees.
 
-pub(crate) mod callee {
-    use super::ee;
-    use super::Callee;
-
-    pub const APP_MODULE_UPDATE_FADE: Callee = Callee {
-        addr: 0x0023_1d18,
-        f: ee::s06::AppModule_UpdateFade,
-    };
-
-    pub const DEBUG_MENU_MODULE_UPDATE_CURSOR_TRAIL: Callee = Callee {
-        addr: 0x0017_f2d0,
-        f: ee::s02::DebugMenuModule_UpdateCursorTrail,
-    };
-}
+pub(crate) mod callee {}
 
 /// `gp`-relative globals used here.
 pub(crate) mod g {}
 
 /// Cross-shard direct calls the generator emitted as `call_indirect(c, addr)`.
-pub(crate) mod table {
-
-    pub const MEM_FREE: u32 = 0x0025_23a8;
-}
+pub(crate) mod table {}
 
 /// Addresses the generator emitted as `call_indirect` (outside the shard's
 /// own direct-call set, so no readable alias is needed here).
@@ -71,12 +39,6 @@ pub(crate) mod addr {}
 // ---------------------------------------------------------------------------
 // WScript.
 
-/// `gp`-relative global (`lw(gp + off)` / `sw(gp + off, v)`).
-#[inline(always)]
-pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
-    r32(c, GP).wrapping_add(off as u32)
-}
-
 // ---------------------------------------------------------------------------
 // Replay.
 
@@ -84,12 +46,6 @@ pub(crate) fn gp(c: &Cpu, off: i32) -> u32 {
 #[inline(always)]
 pub(crate) fn lw_4(c: &mut Cpu, a: u32) -> u64 {
     c.lw(a)
-}
-
-/// `sw`.
-#[inline(always)]
-pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
-    c.sw(a, v);
 }
 
 // ---------------------------------------------------------------------------
@@ -108,167 +64,8 @@ pub(crate) fn sw(c: &mut Cpu, a: u32, v: u64) {
 // ---------------------------------------------------------------------------
 // WScriptMan_CollectItem (0x000030b9a0).
 
-/// `WScriptMan_CollectItem`: collect a world script item: add it to the inventory and fire its events.
-pub fn w_script_man_collect_item(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x40));
-        c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x2c0));
-        c.sq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-        c.g[V1][0] = 0u64;
-        c.sq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[S2][0] = sx((c.g[A1][0] as u32) << 2);
-        c.sq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-        c.sd(c.g[SP][0] as u32, c.g[RA][0]);
-        'l_30b9c0: loop {
-            'b_30ba6c: {
-                'b_30ba60: {
-                    c.cycles += 3;
-                    c.g[V0][0] = c.lw(c.g[A0][0] as u32);
-                    let t = c.g[V0][0] != c.g[A2][0];
-                    c.g[V1][0] = sx((c.g[V1][0] as u32).wrapping_add(0x1));
-                    if t {
-                        break 'b_30ba60;
-                    } else {
-                        c.cycles += 37;
-                        c.g[A1][0] = c.g[A3][0];
-                        call_ptr(c, 0x0030c3e0, 0x0030b9d4)?;
-                        call_ptr(c, 0x0028b180, 0x0030b9dc)?;
-                        c.g[AT][0] = 0x3f800000;
-                        c.mtc1(1, 12);
-                        c.g[A2][0] = 0u64;
-                        c.g[A0][0] = c.g[V0][0];
-                        c.g[A1][0] = 0x5;
-                        call_ptr(c, 0x0029ced8, 0x0030b9f4)?;
-                        call_ptr(c, 0x0014dc80, 0x0030b9fc)?;
-                        c.g[A0][0] = c.g[V0][0];
-                        c.g[A1][0] = 0u64;
-                        call_ptr(c, 0x0014dd58, 0x0030ba08)?;
-                        c.g[S0][0] = c.g[V0][0];
-                        call_ptr(c, 0x0014dc80, 0x0030ba10)?;
-                        c.g[A1][0] = 0xb;
-                        c.g[A0][0] = c.g[V0][0];
-                        call_ptr(c, 0x0014dd58, 0x0030ba1c)?;
-                        c.g[A0][0] = c.g[S0][0];
-                        c.g[S1][0] = c.g[V0][0];
-                        call_ptr(c, 0x00144c98, 0x0030ba28)?;
-                        c.g[S0][0] = c.g[V0][0];
-                        c.g[A0][0] = c.g[S1][0];
-                        c.g[A1][0] = c.g[S0][0];
-                        call_ptr(c, 0x00151178, 0x0030ba38)?;
-                        c.g[A0][0] = c.lw((c.g[GP][0] as u32).wrapping_sub(0x848));
-                        c.g[A2][0] = c.g[V0][0];
-                        c.g[A1][0] = c.g[S0][0];
-                        c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x84));
-                        c.g[V0][0] = c.lw((c.g[V1][0] as u32).wrapping_add(0xc));
-                        c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S2][0] as u32));
-                        c.g[A0][0] = c.lw((c.g[V0][0] as u32).wrapping_add(0x28));
-                        call_ptr(c, 0x0010f338, 0x0030ba58)?;
-                        let t = true;
-                        c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                        if t {
-                            break 'b_30ba6c;
-                        } else {
-                            break 'b_30ba60;
-                        }
-                    }
-                }
-                c.cycles += 2;
-                let t = (c.g[V1][0] as i64) <= 0;
-                c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_add(0x10c));
-                if t {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0030b9c0);
-                    }
-                    continue 'l_30b9c0;
-                } else {
-                    c.cycles += 1;
-                    c.lq(16, (c.g[SP][0] as u32).wrapping_add(0x30));
-                    break 'b_30ba6c;
-                }
-            }
-            c.cycles += 5;
-            c.lq(17, (c.g[SP][0] as u32).wrapping_add(0x20));
-            c.lq(18, (c.g[SP][0] as u32).wrapping_add(0x10));
-            c.g[RA][0] = c.ld(c.g[SP][0] as u32);
-            let t = c.g[RA][0] as u32;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
-            c.pc = t;
-            return Ok(());
-        }
-    });
-}
-
 // ---------------------------------------------------------------------------
 // WScriptMan_CallFunc (0x309c88, wscriptman.cpp)
-
-/// WScriptMan fields: the world (script cache owner), the per-section
-/// script tables (`cLunoValue*[]`, indexed by the handle's low byte).
-pub(crate) const WSM_WORLD: u32 = 0x28c;
-
-pub(crate) const WSM_SECTION_TABLES: u32 = 0x3cc;
-
-/// Callees (all through the function table).
-pub(crate) const WSM_WORLD_GET_SECTION_SCRIPT_FUNC: u32 = 0x003a_6d18;
-
-pub(crate) const WSM_LUNO_VM_REGISTER_SET_RAW: u32 = 0x0022_6600;
-
-pub(crate) const WSM_LUNO_VM_PASS_THROUGH: u32 = 0x0022_24a8;
-
-pub(crate) const WSM_LUNO_VM_CALL: u32 = 0x0022_24b8;
-
-pub(crate) const WSM_LUNO_VM_REGISTER_DTOR: u32 = 0x0022_5b90;
-
-/// `void WScriptMan_CallFunc(WScriptMan* self, ScriptHandle* handle)`
-/// (0x309c88): looks up the scripted function `handle` names in the world's
-/// script cache, wraps it in a Luno value and calls it on the section's
-/// script table with an empty result value, which is destroyed afterwards.
-pub fn wscript_man_call_func(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 37;
-        let frame = Frame::open(c, 0x70);
-        frame.save(c, S0, 0x60);
-        frame.save(c, S1, 0x50);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x40);
-        c.g[S1][0] = c.g[A1][0];
-        frame.save_ra(c, 0x30);
-        // func = World_GetSectionScriptFunc(self->world, handle)
-        c.g[A0][0] = Addr(r32(c, S0).wrapping_add(WSM_WORLD)).lw(c);
-        call_ptr(c, WSM_WORLD_GET_SECTION_SCRIPT_FUNC, 0x0030_9cac)?;
-        // arg = {func, 0} at sp
-        c.g[A0][0] = c.g[SP][0];
-        c.g[A1][0] = c.g[V0][0];
-        c.g[A2][0] = 0;
-        call_ptr(c, WSM_LUNO_VM_REGISTER_SET_RAW, 0x0030_9cbc)?;
-        let section = Addr(r32(c, S1)).lbu(c);
-        c.g[V0][0] = section;
-        c.g[S2][0] = sx(sp(c).wrapping_add(0x20));
-        Addr(sp(c).wrapping_add(0x18)).sw(c, 0);
-        c.g[A0][0] = c.g[S2][0];
-        Addr(sp(c).wrapping_add(0x10)).sw(c, 0);
-        c.g[V0][0] = sx((section as u32) << 2);
-        c.g[S0][0] = sx(r32(c, S0).wrapping_add(c.g[V0][0] as u32));
-        c.g[S1][0] = Addr(r32(c, S0).wrapping_add(WSM_SECTION_TABLES)).lw(c);
-        call_ptr(c, WSM_LUNO_VM_PASS_THROUGH, 0x0030_9ce0)?;
-        // LunoVM_Call(&call, &arg, table, &result)
-        c.g[S0][0] = sx(sp(c).wrapping_add(0x10));
-        c.g[A0][0] = c.g[S2][0];
-        c.g[A3][0] = c.g[S0][0];
-        c.g[A2][0] = c.g[S1][0];
-        c.g[A1][0] = c.g[SP][0];
-        call_ptr(c, WSM_LUNO_VM_CALL, 0x0030_9cf8)?;
-        c.g[A0][0] = c.g[S0][0];
-        c.g[A1][0] = 2;
-        call_ptr(c, WSM_LUNO_VM_REGISTER_DTOR, 0x0030_9d04)?;
-        frame.restore(c, S0, 0x60);
-        frame.restore(c, S1, 0x50);
-        frame.restore(c, S2, 0x40);
-        frame.restore_ra(c, 0x30);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // WScriptMan_FocusLeave (0x30a460, wscriptman.cpp)
@@ -303,113 +100,6 @@ pub(crate) mod wsm_save {}
 // WScriptMan_MissionCommand
 // ---------------------------------------------------------------------------
 
-/// The lookup at the top of each `WScriptMan_ProcessCommand` case:
-/// `obj = FindById(self + list, id)`, except that `id == -1` keeps the current
-/// process (`A1`).
-pub(crate) fn oc557_command_lookup(c: &mut Cpu, list: u32, ret_addr: u32) -> Flow {
-    c.cycles += 4;
-    c.g[V0][0] = u64::MAX;
-    if c.g[V1][0] != c.g[V0][0] {
-        c.cycles += 4;
-        c.g[A1][0] = c.g[V1][0];
-        c.g[A0][0] = sx(r32(c, S0).wrapping_add(list));
-        call_ptr(c, 0x0030_b320, ret_addr)?;
-        c.g[A1][0] = c.g[V0][0];
-    }
-    Ok(())
-}
-
-/// `void WScriptMan_ProcessCommand(WScriptMan* self, u32 id, int kind)`
-/// (0x30a728): kind 1 starts an idle process, 0 stops an active one, 2 ends
-/// its task (`NextTask`), 18 terminates it. `id == -1` acts on the current
-/// process.
-pub fn wscript_man_process_command(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 8;
-        let frame = Frame::open(c, 0x20);
-        c.g[V1][0] = c.g[A1][0];
-        frame.save(c, S0, 0x10);
-        c.g[V0][0] = 1;
-        frame.save_ra(c, 0);
-        c.g[S0][0] = c.g[A0][0];
-        let kind = c.g[A2][0];
-        c.g[A1][0] = Addr(r32(c, S0).wrapping_add(0x2a4)).lw(c);
-        if kind == 1 {
-            // Start: the idle list, then WScriptMan_StartProcess.
-            oc557_command_lookup(c, 0x2b4, 0x0030_a798)?;
-            c.cycles += 2;
-            if c.g[A1][0] == 0 {
-                frame.restore(c, S0, 0x10);
-            } else {
-                c.cycles += 4;
-                c.g[A0][0] = c.g[S0][0];
-                call_ptr(c, 0x0030_9750, 0x0030_a7ac)?;
-                frame.restore(c, S0, 0x10);
-            }
-        } else {
-            c.cycles += 3;
-            if (kind as i64) < 2 {
-                c.g[V0][0] = 1;
-                c.cycles += 2;
-                if kind == 0 {
-                    // Stop: the active list, then WScriptMan_StopProcess.
-                    oc557_command_lookup(c, 0x2b8, 0x0030_a7d0)?;
-                    c.cycles += 2;
-                    if c.g[A1][0] == 0 {
-                        frame.restore(c, S0, 0x10);
-                    } else {
-                        c.cycles += 4;
-                        c.g[A0][0] = c.g[S0][0];
-                        call_ptr(c, 0x0030_9798, 0x0030_a7e4)?;
-                        frame.restore(c, S0, 0x10);
-                    }
-                } else {
-                    c.cycles += 2;
-                    frame.restore(c, S0, 0x10);
-                }
-            } else {
-                c.g[V0][0] = 2;
-                c.cycles += 2;
-                let two = kind == 2;
-                c.g[V0][0] = 0x12;
-                if two {
-                    // End task: the active list, then WScriptProcess_NextTask.
-                    oc557_command_lookup(c, 0x2b8, 0x0030_a808)?;
-                    c.cycles += 2;
-                    frame.restore(c, S0, 0x10);
-                    if c.g[A1][0] != 0 {
-                        c.cycles += 4;
-                        c.g[A0][0] = c.g[A1][0];
-                        call_ptr(c, 0x0030_7e10, 0x0030_a81c)?;
-                        frame.restore(c, S0, 0x10);
-                    }
-                } else {
-                    c.cycles += 2;
-                    if kind == 0x12 {
-                        // Terminate: the active list, then WScriptProcess_Terminate.
-                        oc557_command_lookup(c, 0x2b8, 0x0030_a840)?;
-                        c.cycles += 2;
-                        frame.restore(c, S0, 0x10);
-                        if c.g[A1][0] != 0 {
-                            c.cycles += 3;
-                            c.g[A0][0] = c.g[A1][0];
-                            call_ptr(c, 0x0030_7d78, 0x0030_a854)?;
-                            frame.restore(c, S0, 0x10);
-                        }
-                    } else {
-                        c.cycles += 2;
-                        frame.restore(c, S0, 0x10);
-                    }
-                }
-            }
-        }
-        c.cycles += 3;
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -420,19 +110,8 @@ pub(crate) mod tests {
 
     use crate::difftest::Rng;
     use crate::difftest::DATA;
-    use crate::difftest::GAME_GP;
-
-    use crate::difftest::RA as TEST_RA;
-
-    pub(crate) use crate::game::be::beprepoststate::tests::w;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::diff;
-
-    pub(crate) use crate::game::fe::feasyncfile::tests::fe_base;
 
     use ssx3_ee as ee;
-
-    use ssx3_ee_rt::funcs::GuestFn;
 
     // ------------------------------------------------------- destructors (batch)
 
@@ -442,114 +121,11 @@ pub(crate) mod tests {
     // ------------------------------------------------------------------
     // WScript.
 
-    /// A `gp`-relative global address.
-    pub(crate) fn gp_at(off: i32) -> u32 {
-        GAME_GP.wrapping_add(off as u32)
-    }
-
-    /// Call a generated helper as a setup step (arguments in a0..t1).
-    pub(crate) fn load(c: &mut Cpu, addr: u32, f: GuestFn, args: &[u64]) -> u64 {
-        for (i, a) in args.iter().enumerate() {
-            c.g[[A0, A1, A2, A3, T0, T1][i]][0] = *a;
-        }
-        c.g[RA][0] = TEST_RA as u64;
-        c.pc = addr;
-        f(c);
-        assert_eq!(c.pc, TEST_RA, "setup call {addr:#x} did not return");
-        c.g[V0][0]
-    }
-
-    /// Zero `words` words at `at`.
-    pub(crate) fn clear_3(c: &mut Cpu, at: u32, words: u32) {
-        for i in 0..words {
-            c.bus.write32(at + 4 * i, 0);
-        }
-    }
-
-    /// The main heap's arena over 256 KiB of test RAM, so constructors and
-    /// destructors that allocate or free take their normal path.
-    pub(crate) fn alloc_ready(c: &mut Cpu) {
-        const MEM_HEAP: u32 = 0x004f_f250;
-        c.g[GP][0] = GAME_GP as u64;
-        load(
-            c,
-            0x0031_ff60,
-            ssx3_ee::s10::f_0031ff60,
-            &[MEM_HEAP as u64, (DATA + 0x4_0000) as u64, 0x4_0000],
-        );
-        c.bus.write32(GAME_GP + 0xdd8, 1); // size-class pools ready
-    }
-
-    /// The dummy world at `world_at`: `+0x84` the game module, its `+0xc` the
-    /// race manager. Returns the module address.
-    pub(crate) fn dummy_world(c: &mut Cpu, world_at: u32) -> u32 {
-        let module = DATA + 0x3000;
-        let race = DATA + 0x3400;
-        clear_3(c, world_at, 0x40);
-        clear_3(c, module, 0x100);
-        clear_3(c, race, 0x100);
-        c.bus.write32(world_at + 0x84, module);
-        c.bus.write32(module + 0xc, race);
-        c.bus.write32(gp_at(-0x848), world_at);
-        module
-    }
-
     // ------------------------------------------------------------- replay
 
     // ----------------------------------------------------- script and riders
 
-    pub(crate) fn clear_5(c: &mut Cpu, a: u32, len: u32) {
-        for i in 0..len / 4 {
-            c.bus.write32(a + 4 * i, 0);
-        }
-    }
-
-    pub(crate) const BE_3: u32 = DATA + 0x10_0000;
-
-    pub(crate) const WORLD_3: u32 = DATA + 0x11_0000;
-
-    pub(crate) const GAME: u32 = WORLD_3 + 0x1000;
-
-    /// The BELibrary singleton (`gp - 0x1f04`, a zeroed dummy so nothing reads
-    /// the disc) and the world (`gp - 0x848`, with no riders).
-    pub(crate) fn globals_3(c: &mut Cpu) {
-        w(c, GAME_GP.wrapping_sub(0x1f04), BE_3);
-        w(c, GAME_GP.wrapping_sub(0x848), WORLD_3);
-        let game = GAME;
-        w(c, WORLD_3 + 0x84, game);
-        let race = WORLD_3 + 0x2000;
-        w(c, game + 0xc, race);
-        w(c, race + 0x7c, 0);
-    }
-
-    pub(crate) fn base_6(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let r = machine(c, seed, salt, 0);
-        globals_3(c);
-        r
-    }
-
     // ------------------------------------------------------ WScript manager
-
-    #[test]
-    fn w_script_man_collect_item_matches() {
-        diff(
-            ee::s10::f_0030b9a0__generated,
-            w_script_man_collect_item,
-            30,
-            &|c, seed| {
-                let mut r = fe_base(c, seed, 0x30_b9a0);
-                let item = (seed % 4) as u32;
-                c.g[A0][0] = sx(DATA);
-                c.g[A1][0] = (seed % 3) as u64;
-                c.g[A2][0] = item as u64;
-                c.g[A3][0] = sx(DATA + 0x2000);
-                w(c, DATA + 0x2c0, if seed % 2 == 0 { item } else { item ^ 1 });
-                for i in 0..4 {
-                    w(c, DATA + 0x2c0 + 0x10c * i, r.next_u32());
-                }
-            },
-        );
-    }
 
     use crate::difftest::fakes::{self};
 
@@ -562,39 +138,10 @@ pub(crate) mod tests {
     pub(crate) use crate::game::main::ssxapp::ssx_load_net_modules;
     pub(crate) use crate::game::main::ssxapp::tests::oc429_gp;
 
-    pub(crate) use crate::game::main::ssxapp::tests::oc429_queue_base;
     pub(crate) use crate::game::main::ssxapp::tests::oc429_w;
-
-    pub(crate) use crate::game::main::ssxapp::tests::OC429_CTRL;
-
-    pub(crate) use crate::game::main::ssxapp::tests::OC429_MAGIC;
 
     use ssx3_ee_rt::funcs::register_functions;
     use ssx3_ee_rt::funcs::FnEntry;
-    use std::ptr::addr_of_mut;
-
-    pub(crate) fn oc429_pop(c: &mut Cpu, addr: u32) -> Option<u64> {
-        let q = oc429_queue_base(addr);
-        let head = c.bus.read32(q);
-        if head < c.bus.read32(q + 4) {
-            c.bus.write32(q, head + 1);
-            Some(c.bus.read64(q + 8 + 8 * head))
-        } else {
-            None
-        }
-    }
-
-    /// A gated callee fake: logs the call like `fakes::fake`, then returns the
-    /// next queued value (if any) in v0.
-    pub(crate) fn oc429_fake_call(c: &mut Cpu, addr: u32, ra: u32) {
-        fakes::fake(c, addr, ra);
-        if c.pc != ra {
-            return;
-        }
-        if let Some(v) = oc429_pop(c, addr) {
-            c.g[V0][0] = v;
-        }
-    }
 
     macro_rules! oc429_fakes {
         ($(($name:ident, $addr:expr, $shard:ident, $slot:ident, $gen:ident)),* $(,)?) => {
@@ -608,75 +155,10 @@ pub(crate) mod tests {
                 }
             )*
 
-            /// Hooks the gated fakes into the callees' override slots (once
-            /// per process; with the gate off they run what the slots held).
-            pub(crate) fn oc429_install_fakes() {
-                $( fakes::hook(addr_of_mut!(ee::$shard::$slot), $name, fakes::prev_cell($name)); )*
-            }
         };
     }
 
-    oc429_fakes! {
-        (oc429_fake_0010f1c0, 0x0010_f1c0, s00, OVERRIDE_0010F1C0, f_0010f1c0__generated),
-        (oc429_fake_00144bc0, 0x0014_4bc0, s01, OVERRIDE_00144BC0, f_00144bc0__generated),
-        (oc429_fake_0014dc80, 0x0014_dc80, s01, OVERRIDE_0014DC80, f_0014dc80__generated),
-        (oc429_fake_0014dd58, 0x0014_dd58, s01, OVERRIDE_0014DD58, f_0014dd58__generated),
-        (oc429_fake_00154278, 0x0015_4278, s01, OVERRIDE_00154278, f_00154278__generated),
-        (oc429_fake_00154588, 0x0015_4588, s01, OVERRIDE_00154588, f_00154588__generated),
-        (oc429_fake_00156a60, 0x0015_6a60, s01, OVERRIDE_00156A60, f_00156a60__generated),
-        (oc429_fake_001589b0, 0x0015_89b0, s01, OVERRIDE_001589B0, f_001589b0__generated),
-        (oc429_fake_00158a50, 0x0015_8a50, s01, OVERRIDE_00158A50, f_00158a50__generated),
-        (oc429_fake_00169340, 0x0016_9340, s02, OVERRIDE_00169340, f_00169340__generated),
-        (oc429_fake_001694a8, 0x0016_94a8, s02, OVERRIDE_001694A8, f_001694a8__generated),
-        (oc429_fake_001694b8, 0x0016_94b8, s02, OVERRIDE_001694B8, f_001694b8__generated),
-        (oc429_fake_00169cf8, 0x0016_9cf8, s02, OVERRIDE_00169CF8, f_00169cf8__generated),
-        (oc429_fake_0016a458, 0x0016_a458, s02, OVERRIDE_0016A458, f_0016a458__generated),
-        (oc429_fake_0016ad38, 0x0016_ad38, s02, OVERRIDE_0016AD38, f_0016ad38__generated),
-        (oc429_fake_0026d628, 0x0026_d628, s07, OVERRIDE_0026D628, f_0026d628__generated),
-        (oc429_fake_0026e950, 0x0026_e950, s07, OVERRIDE_0026E950, f_0026e950__generated),
-        (oc429_fake_00272488, 0x0027_2488, s07, OVERRIDE_00272488, f_00272488__generated),
-        (oc429_fake_002729a8, 0x0027_29a8, s07, OVERRIDE_002729A8, f_002729a8__generated),
-        (oc429_fake_00273938, 0x0027_3938, s07, OVERRIDE_00273938, f_00273938__generated),
-        (oc429_fake_002739b8, 0x0027_39b8, s07, OVERRIDE_002739B8, f_002739b8__generated),
-        (oc429_fake_002743c8, 0x0027_43c8, s07, OVERRIDE_002743C8, f_002743c8__generated),
-        (oc429_fake_00275718, 0x0027_5718, s07, OVERRIDE_00275718, f_00275718__generated),
-        (oc429_fake_002757f0, 0x0027_57f0, s07, OVERRIDE_002757F0, f_002757f0__generated),
-        (oc429_fake_00275b98, 0x0027_5b98, s07, OVERRIDE_00275B98, f_00275b98__generated),
-        (oc429_fake_00275cf8, 0x0027_5cf8, s07, OVERRIDE_00275CF8, f_00275cf8__generated),
-        (oc429_fake_00277450, 0x0027_7450, s07, OVERRIDE_00277450, f_00277450__generated),
-        (oc429_fake_002776e0, 0x0027_76e0, s07, OVERRIDE_002776E0, f_002776e0__generated),
-        (oc429_fake_00277dd8, 0x0027_7dd8, s07, OVERRIDE_00277DD8, f_00277dd8__generated),
-        (oc429_fake_002797a0, 0x0027_97a0, s07, OVERRIDE_002797A0, f_002797a0__generated),
-        (oc429_fake_00282338, 0x0028_2338, s07, OVERRIDE_00282338, f_00282338__generated),
-        (oc429_fake_00282bf0, 0x0028_2bf0, s07, OVERRIDE_00282BF0, f_00282bf0__generated),
-        (oc429_fake_00282c88, 0x0028_2c88, s07, OVERRIDE_00282C88, f_00282c88__generated),
-        (oc429_fake_00282cb0, 0x0028_2cb0, s07, OVERRIDE_00282CB0, f_00282cb0__generated),
-        (oc429_fake_00283bb8, 0x0028_3bb8, s07, OVERRIDE_00283BB8, f_00283bb8__generated),
-        (oc429_fake_00283d28, 0x0028_3d28, s07, OVERRIDE_00283D28, f_00283d28__generated),
-        (oc429_fake_00283d70, 0x0028_3d70, s07, OVERRIDE_00283D70, f_00283d70__generated),
-        (oc429_fake_00309568, 0x0030_9568, s10, OVERRIDE_00309568, f_00309568__generated),
-        (oc429_fake_00317d70, 0x0031_7d70, s10, OVERRIDE_00317D70, f_00317d70__generated),
-        (oc429_fake_00317e30, 0x0031_7e30, s10, OVERRIDE_00317E30, f_00317e30__generated),
-        (oc429_fake_00317e50, 0x0031_7e50, s10, OVERRIDE_00317E50, f_00317e50__generated),
-        (oc429_fake_00317e98, 0x0031_7e98, s10, OVERRIDE_00317E98, f_00317e98__generated),
-        (oc429_fake_00318260, 0x0031_8260, s10, OVERRIDE_00318260, f_00318260__generated),
-        (oc429_fake_003182d8, 0x0031_82d8, s10, OVERRIDE_003182D8, f_003182d8__generated),
-        (oc429_fake_00318448, 0x0031_8448, s10, OVERRIDE_00318448, f_00318448__generated),
-        (oc429_fake_003184e8, 0x0031_84e8, s10, OVERRIDE_003184E8, f_003184e8__generated),
-        (oc429_fake_00319028, 0x0031_9028, s10, OVERRIDE_00319028, f_00319028__generated),
-        (oc429_fake_003190a8, 0x0031_90a8, s10, OVERRIDE_003190A8, f_003190a8__generated),
-        (oc429_fake_003284b8, 0x0032_84b8, s10, OVERRIDE_003284B8, f_003284b8__generated),
-        (oc429_fake_00328c20, 0x0032_8c20, s10, OVERRIDE_00328C20, f_00328c20__generated),
-        (oc429_fake_00328f28, 0x0032_8f28, s10, OVERRIDE_00328F28, f_00328f28__generated),
-        (oc429_fake_003581b8, 0x0035_81b8, s11, OVERRIDE_003581B8, f_003581b8__generated),
-        (oc429_fake_003a6c68, 0x003a_6c68, s13, OVERRIDE_003A6C68, f_003a6c68__generated),
-        (oc429_fake_003a6c98, 0x003a_6c98, s13, OVERRIDE_003A6C98, f_003a6c98__generated),
-        (oc429_fake_003a9800, 0x003a_9800, s13, OVERRIDE_003A9800, f_003a9800__generated),
-        (oc429_fake_003e2580, 0x003e_2580, s14, OVERRIDE_003E2580, f_003e2580__generated),
-        (oc429_fake_003e6448, 0x003e_6448, s14, OVERRIDE_003E6448, f_003e6448__generated),
-        (oc429_fake_004166f4, 0x0041_66f4, s15, OVERRIDE_004166F4, f_004166f4__generated),
-        (oc429_fake_0041aa88, 0x0041_aa88, s15, OVERRIDE_0041AA88, f_0041aa88__generated),
-    }
+    oc429_fakes! {}
 
     /// Set in the child process of the tests that need an empty function
     /// table (every callee then lands in the logging fake).

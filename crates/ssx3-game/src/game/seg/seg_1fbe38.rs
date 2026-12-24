@@ -100,10 +100,7 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::Rng;
     use crate::difftest::GAME_GP;
-
-    use std::sync::atomic::AtomicUsize;
 
     // -- WScriptFn_AddHaloModifier / AddRailModifier ----------------------
 
@@ -189,9 +186,6 @@ pub(crate) mod tests {
     }
 
     use crate::difftest::elf_image;
-
-    use crate::difftest::fakes::fake;
-    use crate::difftest::fakes::fall_back;
 
     /// Gate word of this module's fakes (own address and magic in the machine's
     /// RAM: other tests' machines run the real bodies).
@@ -360,138 +354,4 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------ gated fakes
-
-    /// Control word of this module's gated fakes (in the machine's RAM).
-    pub(crate) const OC1567_CTRL: u32 = DATA + 0x3d_0000;
-
-    pub(crate) const OC1567_MAGIC: u32 = 0x0c15_6700;
-
-    /// One forced result word per fake.
-    pub(crate) const OC1567_RET: u32 = DATA + 0x3d_0010;
-
-    /// A logging fake when the control word is set, otherwise whatever was
-    /// installed before (chained).
-    pub(crate) fn oc1567_gated(
-        c: &mut Cpu,
-        addr: u32,
-        ret_idx: u32,
-        prev: &AtomicUsize,
-        fallback: fn(&mut Cpu),
-    ) {
-        if c.bus.read32(OC1567_CTRL) == OC1567_MAGIC {
-            let ra = c.g[RA][0] as u32;
-            fake(c, addr, ra);
-            if c.pc == ra {
-                c.g[V0][0] = sx(c.bus.read32(OC1567_RET + 4 * ret_idx));
-            }
-            return;
-        }
-        fall_back(c, prev, fallback)
-    }
-
-    /// Gate word of this module's callee fakes (a unique cell of the machine's
-    /// RAM): the fakes answer only when a fixture sets it.
-    pub(crate) const OC1601_GATE: u32 = DATA + 0x21_6010;
-
-    pub(crate) const OC1601_MAGIC: u32 = 0x1601_f001;
-
-    /// A gated fake for the real callee at `$addr`: with the gate off it runs
-    /// whatever the slot held before, with the gate on it logs the call and
-    /// returns (or unwinds) like `fakes::fake_call`.
-    macro_rules! oc1601_fake {
-        ($name:ident, $gen:path, $addr:expr) => {
-            fn $name(c: &mut Cpu) {
-                if c.bus.read32(OC1601_GATE) != OC1601_MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), $gen);
-                }
-                fakes::fake_call(c, $addr);
-            }
-        };
-    }
-
-    oc1601_fake!(
-        oc1601_fake_mem_copy,
-        ee::s14::f_003e6574__generated,
-        0x003e_6574
-    );
-
-    oc1601_fake!(
-        oc1601_fake_add_roller,
-        ee::s11::f_00355db8__generated,
-        0x0035_5db8
-    );
-
-    oc1601_fake!(
-        oc1601_fake_invoke_exec,
-        ee::s10::f_00317328__generated,
-        0x0031_7328
-    );
-
-    oc1601_fake!(
-        oc1601_fake_module_loop,
-        ee::s10::f_00316f00__generated,
-        0x0031_6f00
-    );
-
-    oc1601_fake!(
-        oc1601_fake_service_timers,
-        ee::s14::f_003e5928__generated,
-        0x003e_5928
-    );
-
-    oc1601_fake!(
-        oc1601_fake_wait_sema,
-        ee::s15::f_00423de0__generated,
-        0x0042_3de0
-    );
-
-    oc1601_fake!(
-        oc1601_fake_wakeup,
-        ee::s15::f_00423cd0__generated,
-        0x0042_3cd0
-    );
-
-    oc1601_fake!(
-        oc1601_fake_rotate,
-        ee::s15::f_00423c50__generated,
-        0x0042_3c50
-    );
-
-    oc1601_fake!(
-        oc1601_fake_suspend,
-        ee::s15::f_00423d10__generated,
-        0x0042_3d10
-    );
-
-    oc1601_fake!(
-        oc1601_fake_printf,
-        ee::s15::f_00425c28__generated,
-        0x0042_5c28
-    );
-
-    /// Hook every fake of this module into its callee's slot (once per process).
-    pub(crate) fn oc1601_install() {
-        macro_rules! hook {
-            ($slot:path, $fake:ident) => {
-                fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));
-            };
-        }
-        hook!(ee::s14::OVERRIDE_003E6574, oc1601_fake_mem_copy);
-        hook!(ee::s11::OVERRIDE_00355DB8, oc1601_fake_add_roller);
-        hook!(ee::s10::OVERRIDE_00317328, oc1601_fake_invoke_exec);
-        hook!(ee::s10::OVERRIDE_00316F00, oc1601_fake_module_loop);
-        hook!(ee::s14::OVERRIDE_003E5928, oc1601_fake_service_timers);
-        hook!(ee::s15::OVERRIDE_00423DE0, oc1601_fake_wait_sema);
-        hook!(ee::s15::OVERRIDE_00423CD0, oc1601_fake_wakeup);
-        hook!(ee::s15::OVERRIDE_00423C50, oc1601_fake_rotate);
-        hook!(ee::s15::OVERRIDE_00423D10, oc1601_fake_suspend);
-        hook!(ee::s15::OVERRIDE_00425C28, oc1601_fake_printf);
-    }
-
-    /// `fakes::machine` with this module's fake gate switched on.
-    pub(crate) fn oc1601_machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
-        let r = fakes::machine(c, seed, salt, calls);
-        c.bus.write32(OC1601_GATE, OC1601_MAGIC);
-        r
-    }
 }

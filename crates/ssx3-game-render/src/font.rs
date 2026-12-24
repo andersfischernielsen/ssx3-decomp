@@ -15,15 +15,9 @@
 //! from the real `gp`-relative global and `PS2GraphicsMan_LoadIdentity` reads the real identity
 //! matrix at `0x004ff1a0`.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! passed across calls; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `Font_DrawTextCenteredF` (0x003929f8): the 4-byte `sBXStr` at `frame+0` is written by legacy
-//!   `0x003191c0` (`s.p`) and read back/passed to legacy `0x00392908`, then destroyed by legacy
-//!   `0x00318260`. Frontier: `frame+0..frame+3`.
-//! - `Font_DrawTextRightF` (0x00392b40): the same 4-byte `sBXStr` at `frame+0` is written by
-//!   legacy `0x003191c0`, read back/passed to legacy `0x00392a60`, and destroyed by `0x00318260`.
-//!   Frontier: `frame+0..frame+3`.
+//! `Font_DrawTextCenteredF` (0x003929f8) and `Font_DrawTextRightF` (0x00392b40): the `sBXStr`
+//! temporary is a 4-byte stack cell lent to the typed `cBXString_FormatV`, read back once and passed
+//! to the draw call, then lent to `cBXString_dtor` (accepted bridge: one cell, lent call by call).
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers; FPU/GPR
 //! and VU0 MAC/status leftovers on void paths; stale argument registers for callees that ignore
@@ -48,6 +42,14 @@ const VSPRINTF: u32 = 0x0041_86c8;
 const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
 /// `Font_MeasureText(font, text, out, n, sx, sy)` (0x00391fb0).
 const FONT_MEASURE_TEXT: u32 = 0x0039_1fb0;
+/// `Font_DrawTextCentered(font, text, x, y)` (0x00392908).
+const FONT_DRAW_TEXT_CENTERED: u32 = 0x0039_2908;
+/// `Font_DrawTextRight(font, text, x, y)` (0x00392a60).
+const FONT_DRAW_TEXT_RIGHT: u32 = 0x0039_2a60;
+/// `cBXString_FormatV(self, fmt, ap)` (0x003191c0).
+const BXSTRING_FORMAT_V: u32 = 0x0031_91c0;
+/// `cBXString_dtor(self, flags)` (0x00318260).
+const BXSTRING_DTOR: u32 = 0x0031_8260;
 /// `Math_Sin(x)` (0x0031bf60).
 const MATH_SIN: u32 = 0x0031_bf60;
 /// `operator new(size, tag, flags, d)` (0x00317e30).
@@ -59,6 +61,10 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
+/// The `gp`-relative slot holding the shared empty string.
+const GP_EMPTY_STRING: u32 = 0xda0;
+/// The old `0x40`-byte frame; the `sBXStr` cell is at its base.
+const BX_STR_FRAME: u32 = 0x40;
 /// `D_00500CA0`: the shared formatted-text buffer `Font_DrawTextF` uses.
 const FONT_TEXT_BUFFER: u32 = 0x0050_0ca0;
 /// `D_004FF1A0`: the identity matrix copied by `PS2GraphicsMan_LoadIdentity`.
@@ -281,7 +287,61 @@ pub fn font_draw_text_f(c: &mut Cpu, font: u64, fmt: u64, ap: u64, x: FpuF32, y:
     Ok(())
 }
 
-// --- Font_DrawTextCenteredF (0x003929f8): held under Rule 4 (frame+0..frame+3). ---------------
+// --- Font_DrawTextCenteredF (0x003929f8). -------------------------------------------------------
+
+/// Run `f` with a guest stack frame of `bytes` below `sp` (restored only on success, as the
+/// generated epilogue does); `f` gets the frame's base.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes);
+    c.g[SP][0] = sx(base);
+    let r = f(c, base);
+    if r.is_ok() {
+        c.g[SP][0] = old;
+    }
+    r
+}
+
+/// Format `fmt`/`ap` into a temporary `cBXString` (the `sBXStr` cell starts as the shared empty
+/// string), draw its text with `draw(font, text, x, y)` and destroy it.
+fn draw_formatted(
+    c: &mut Cpu,
+    draw: u32,
+    font: u64,
+    fmt: u64,
+    ap: u64,
+    x: FpuF32,
+    y: FpuF32,
+) -> R<()> {
+    with_stack(c, BX_STR_FRAME, |c, cell| {
+        let empty = rd32(c, (c.g[GP][0] as u32).wrapping_add(GP_EMPTY_STRING));
+        c.sw(cell, u64::from(empty));
+        c.f[12] = x.0;
+        c.f[13] = y.0;
+        call_full(c, BXSTRING_FORMAT_V, [cell as u64, fmt, ap, 0, 0, 0, 0, 0])?;
+        let text = sx(rd32(c, cell));
+        c.f[12] = x.0;
+        c.f[13] = y.0;
+        call_full(c, draw, [font, text, 0, 0, 0, 0, 0, 0])?;
+        c.f[12] = x.0;
+        c.f[13] = y.0;
+        call_full(c, BXSTRING_DTOR, [cell as u64, 2, 0, 0, 0, 0, 0, 0])?;
+        Ok(())
+    })
+}
+
+/// `void Font_DrawTextCenteredF(font, fmt, ap, x, y)` (0x003929f8): format and draw a centred
+/// string.
+pub fn font_draw_text_centered_f(
+    c: &mut Cpu,
+    font: u64,
+    fmt: u64,
+    ap: u64,
+    x: FpuF32,
+    y: FpuF32,
+) -> R<()> {
+    draw_formatted(c, FONT_DRAW_TEXT_CENTERED, font, fmt, ap, x, y)
+}
 
 // --- Font_DrawTextRight (0x00392a60). ----------------------------------------------------------
 
@@ -302,7 +362,20 @@ pub fn font_draw_text_right(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: Fpu
     Ok(())
 }
 
-// --- Font_DrawTextRightF (0x00392b40): held under Rule 4 (frame+0..frame+3). ------------------
+// --- Font_DrawTextRightF (0x00392b40). ---------------------------------------------------------
+
+/// `void Font_DrawTextRightF(font, fmt, ap, x, y)` (0x00392b40): format and draw a right-aligned
+/// string.
+pub fn font_draw_text_right_f(
+    c: &mut Cpu,
+    font: u64,
+    fmt: u64,
+    ap: u64,
+    x: FpuF32,
+    y: FpuF32,
+) -> R<()> {
+    draw_formatted(c, FONT_DRAW_TEXT_RIGHT, font, fmt, ap, x, y)
+}
 
 // --- Font_GetCharWidth (0x00392ba8). -----------------------------------------------------------
 
@@ -819,9 +892,14 @@ pub fn ps2_graphics_man_push_matrix(c: &mut Cpu, this_full: u64) {
 /// `void PS2GraphicsMan_LoadMatrix(self, m)` (0x00395c38): copy `m` over the current matrix and
 /// invalidate the cached-matrix flag.
 pub fn ps2_graphics_man_load_matrix(c: &mut Cpu, this_full: u64, m_full: u64) {
-    let this = this_full as u32;
-    let dst = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
     let rows = read_mat(c, m_full as u32);
+    load_matrix_rows(c, this_full as u32, rows);
+}
+
+/// `PS2GraphicsMan_LoadMatrix` with the matrix by value: what a typed caller that holds the
+/// matrix in Rust (the race camera's view matrix) calls instead of lending it in guest RAM.
+pub fn load_matrix_rows(c: &mut Cpu, this: u32, rows: [[VuF32; 4]; 4]) {
+    let dst = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
     write_mat(c, dst, rows);
     for i in 0..4usize {
         publish_vf(c, 1 + i, rows[i]);
@@ -894,6 +972,22 @@ fn a_font_draw_text_f(c: &mut Cpu) {
     let x = FpuF32(c.f[12]);
     let y = FpuF32(c.f[13]);
     let r = font_draw_text_f(c, font, fmt, ap, x, y);
+    done_void(c, ra, r);
+}
+
+fn a_font_draw_text_centered_f(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (font, fmt, ap) = (arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    let (x, y) = (FpuF32(c.f[12]), FpuF32(c.f[13]));
+    let r = font_draw_text_centered_f(c, font, fmt, ap, x, y);
+    done_void(c, ra, r);
+}
+
+fn a_font_draw_text_right_f(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let (font, fmt, ap) = (arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    let (x, y) = (FpuF32(c.f[12]), FpuF32(c.f[13]));
+    let r = font_draw_text_right_f(c, font, fmt, ap, x, y);
     done_void(c, ra, r);
 }
 
@@ -1111,7 +1205,13 @@ fn a_ps2_graphics_man_translate(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0039_1c48, a_font_draw_text_f, "Font_DrawTextF"),
+    (
+        0x0039_29f8,
+        a_font_draw_text_centered_f,
+        "Font_DrawTextCenteredF",
+    ),
     (0x0039_2a60, a_font_draw_text_right, "Font_DrawTextRight"),
+    (0x0039_2b40, a_font_draw_text_right_f, "Font_DrawTextRightF"),
     (0x0039_2ba8, a_font_get_char_width, "Font_GetCharWidth"),
     (0x0039_2c60, a_font_get_char_width_w, "Font_GetCharWidthW"),
     (0x0039_2d18, a_fx_trail_reset, "FXTrail_Reset"),
@@ -1549,6 +1649,139 @@ mod tests {
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
             },
+        );
+    }
+
+    // --- Font_DrawTextCenteredF / Font_DrawTextRightF. ------------------------------------------
+    // Branches: straight-line body (format into the stack cell, draw, destroy); all three calls
+    // reached every seed. The fake `cBXString_FormatV` writes a hashed text pointer (some with the
+    // sign bit set) into the cell it is given, so the draw call's text argument proves the typed
+    // side reads the cell back; the shared empty string seeds the cell. Font/format/ap carry high
+    // halves; f12/f13 are edge floats and must reach all three calls.
+
+    const EMPTY_STRING: u32 = FIX + 0x800;
+
+    fn fake_bx_format_v(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_bx_format_v),
+                ssx3_ee::s10::f_003191c0__generated,
+            );
+        }
+        let cell = c.g[A0][0] as u32;
+        let seen = c.bus.read32(cell) as u64;
+        let h = fakes::mix(seen ^ c.g[A1][0].rotate_left(9) ^ c.g[A2][0].rotate_left(21));
+        c.bus.write32(cell, (h as u32 & !0xf) | 0x10);
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_bx_dtor(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_bx_dtor),
+                ssx3_ee::s10::f_00318260__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_draw_centered(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_draw_centered),
+                ssx3_ee::s12::f_00392908__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_draw_right(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_draw_right),
+                ssx3_ee::s13::f_00392a60__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn arm_format(c: &mut Cpu) {
+        hook(
+            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003191C0),
+            fake_bx_format_v,
+            prev_cell(fake_bx_format_v),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
+            fake_bx_dtor,
+            prev_cell(fake_bx_dtor),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00392908),
+            fake_draw_centered,
+            prev_cell(fake_draw_centered),
+        );
+        hook(
+            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392A60),
+            fake_draw_right,
+            prev_cell(fake_draw_right),
+        );
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    fn setup_draw_formatted(c: &mut Cpu, seed: u32, salt: u64) {
+        let mut r = prepare(c, seed, salt);
+        arm_format(c);
+        put32(c, GAME_GP + GP_EMPTY_STRING, EMPTY_STRING);
+        c.g[A0][0] = high_bits(&mut r, seed) | (OBJ + 0x100) as u64;
+        c.g[A1][0] = high_bits(&mut r, seed / 2) | (OBJ + 0x200) as u64;
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+        c.f[12] = r.edge_f32();
+        c.f[13] = r.edge_f32();
+    }
+
+    pair!(
+        old_font_draw_text_centered_f,
+        new_font_draw_text_centered_f,
+        ssx3_ee::s13::f_003929f8__generated,
+        a_font_draw_text_centered_f,
+        Out::None
+    );
+
+    #[test]
+    fn font_draw_text_centered_f_boundary() {
+        fakes::boundary(
+            old_font_draw_text_centered_f,
+            new_font_draw_text_centered_f,
+            32,
+            &|c, seed| setup_draw_formatted(c, seed, 0x0039_29f8),
+        );
+    }
+
+    pair!(
+        old_font_draw_text_right_f,
+        new_font_draw_text_right_f,
+        ssx3_ee::s13::f_00392b40__generated,
+        a_font_draw_text_right_f,
+        Out::None
+    );
+
+    #[test]
+    fn font_draw_text_right_f_boundary() {
+        fakes::boundary(
+            old_font_draw_text_right_f,
+            new_font_draw_text_right_f,
+            32,
+            &|c, seed| setup_draw_formatted(c, seed, 0x0039_2b40),
         );
     }
 

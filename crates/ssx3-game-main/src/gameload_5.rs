@@ -194,75 +194,75 @@ const CAMERA_SLOT_88: u32 = 0x88;
 const CAMERA_SLOT_20: u32 = 0x20;
 
 /// GameModule fields.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_AI: u32 = 0x0c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_WORLD: u32 = 0x10;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_SKYBOX: u32 = 0x14;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_FOG: u32 = 0x18;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_LENS: u32 = 0x1c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_NASH: u32 = 0x20;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_DEBUG_FONT: u32 = 0x24;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_REPLAY: u32 = 0x28;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_FX_LOADER: u32 = 0x2c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_SCRIPT_MAN: u32 = 0x30;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_PLAYBACK: u32 = 0x34;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_CROWD_2D: u32 = 0x38;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_CROWD_3D: u32 = 0x3c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_MULTI_PARTICLE: u32 = 0x40;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_SURF_PROPS: u32 = 0x44;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_UI: u32 = 0x48;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_WORLD_SOUND: u32 = 0x4c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_CUTSCENE_TRANSITION: u32 = 0x64;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_SECTION_MAN: u32 = 0x78;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_INPUT_SYNC: u32 = 0x7c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_VIEW_MAN: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_INSTANCES: u32 = 0x88;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_OCCLUSION: u32 = 0x8c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_LIGHTS: u32 = 0x90;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_LOAD_INDICATOR: u32 = 0x94;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_STREAM_PAUSE: u32 = 0x98;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_MENU_SYS: u32 = 0xa4;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_BIG_FILE: u32 = 0xa8;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_MENU_FONT: u32 = 0x220;
 
 /// `GameModule` overlay-state fields.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_OVERLAY_STATE: u32 = 0x204;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_PENDING_OVERLAY: u32 = 0x208;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GM_OVERLAY_ID: u32 = 0x20c;
 
 /// `AI` rider array.
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const AI_RIDERS: u32 = 0x28;
 
 /// `PS2GraphicsMan` vtable and slots.

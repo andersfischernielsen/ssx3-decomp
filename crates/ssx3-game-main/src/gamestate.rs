@@ -156,7 +156,7 @@ const D_AI_RIDER_COUNT: u32 = 0x0053_5c04;
 const GAME_STATE_VTABLE: u32 = 0x0047_d6e8;
 const GAME_STATE_RESET_VTABLE: u32 = 0x0047_d428;
 /// The overlay dispatch table (`0x47c060`, six entries).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const OVERLAY_TABLE: u32 = 0x0047_c060;
 
 /// The transition object's v-table slot `isBusy` (`vt+0x40`/`vt+0x44`).

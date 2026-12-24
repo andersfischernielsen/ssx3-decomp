@@ -33,9 +33,9 @@ const WIDGET_DATA: u32 = 0x18;
 const WIDGET_NAME: u32 = 0x38;
 const ENGINE_STACK: u32 = 0x18;
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_CUT_SCENE: u32 = 0x64;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_OVERLAY: u32 = 0x200;
 const OVERLAY_DONE: u32 = 8;
 const SCRIPT_QUEUE: u32 = 0x1c4;

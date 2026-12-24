@@ -384,12 +384,29 @@ pub fn ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, man: u32, mat: u32, id
 pub fn ps2_graphics_man_emit_depth_fog_z_copy(
     c: &mut Cpu,
     this: u32,
-    _idx: u32,
+    idx: u32,
     a: u32,
     b: u64,
     n: u32,
     pp: u32,
 ) -> R<()> {
+    let cursor = c.lw(pp) as u32;
+    let end = ps2_graphics_man_emit_depth_fog_z_copy_value(c, this, idx, a, b, n, cursor)?;
+    c.sw(pp, end as u64);
+    Ok(())
+}
+
+/// [`ps2_graphics_man_emit_depth_fog_z_copy`] on a cursor value: the packet is appended at
+/// `cursor` and the cursor past it is returned (the pointer form is a wrapper around this).
+pub fn ps2_graphics_man_emit_depth_fog_z_copy_value(
+    c: &mut Cpu,
+    this: u32,
+    _idx: u32,
+    a: u32,
+    b: u64,
+    n: u32,
+    cursor: u32,
+) -> R<u32> {
     let vt = c.lw(this.wrapping_add(GM_VIEW_TABLE)) as u32;
     let delta1 = c.lh(vt.wrapping_add(VS_WIDTH_SLOT)) as u32;
     let func1 = c.lw(vt.wrapping_add(VS_WIDTH_SLOT + 4)) as u32;
@@ -409,7 +426,7 @@ pub fn ps2_graphics_man_emit_depth_fog_z_copy(
     let a0 = if (-1i64) < (w as i64) { w } else { w_plus7 };
     let cols = ((a0 as u32) as i32) >> 3;
     let zbp = c.lw(this.wrapping_add(GM_ZBUF_PAGE));
-    let mut p = (c.lw(pp) as u32).wrapping_add(0x10);
+    let mut p = cursor.wrapping_add(0x10);
     let header0 = sx(((cols as u32).wrapping_shl(1)).wrapping_add(0xb)) | (0x8000u64 << 45);
 
     c.bus.write64(p.wrapping_add(0x08), 0xe);
@@ -508,7 +525,7 @@ pub fn ps2_graphics_man_emit_depth_fog_z_copy(
         }
     }
 
-    let base = c.lw(pp) as u32;
+    let base = cursor;
     let diff = p.wrapping_sub(base);
     let sign = (diff >> 31) as u32;
     let mut q = (diff as i32) >> 3;
@@ -517,10 +534,8 @@ pub fn ps2_graphics_man_emit_depth_fog_z_copy(
     q = q.wrapping_sub(1);
     let tag = sx(q as u32) | 0x1000_0000u64;
     c.bus.write64(base, tag);
-    let reload = c.lw(pp) as u32;
-    c.bus.write64(reload.wrapping_add(8), 0);
-    c.bus.write32(pp, p);
-    Ok(())
+    c.bus.write64(base.wrapping_add(8), 0);
+    Ok(p)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

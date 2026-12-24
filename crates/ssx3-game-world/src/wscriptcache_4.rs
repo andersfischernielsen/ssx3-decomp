@@ -15,26 +15,10 @@
 //! record table at the given offset, record word `>> 8 << 2`) reads guest memory in the old
 //! order.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed on across calls; the old register-level bodies stay in `ssx3-game`;
-//! implemented and boundary-tested here for the record):
-//!
-//! - `tWScriptCache_PollLoad` (0x003acad0): its `0x40`-byte frame holds two 32-bit out-words at
-//!   `frame+0` (released data pointer) and `frame+4` (pack size). `AsyncFile_GetResult`
-//!   (0x003df9d8, `ssx3_game_sys::ea_stream_file`, which can also return the two words by
-//!   value) writes both through the caller's pointers; the body reads them back (`null` /
-//!   `<= 0` tests, allocation sizes, copy sizes) and passes `frame+0` on to legacy
-//!   `EAC_GetUnpackedSize` (0x003b4818), `EAC_Unpack` (0x003b47f8), `EA_MemCopy` (0x003e6574)
-//!   and `MEM_free` (0x002523a8). Exact frontier: the two-word out-pair `frame+0..frame+7` /
-//!   `AsyncFile_GetResult` (0x003df9d8). The typed body sets state 2 whenever the status is 1,
-//!   as the generated twin and the reference C++ do (the old hand-written body skipped the
-//!   store on the non-positive-size exit).
-//! - `tWScriptCache_Load` (0x003acbb8): its `0x50`-byte frame holds two `0x10`-byte `cBXString`
-//!   temporaries at `frame+0` (`a`) and `frame+0x10` (`b`). Legacy `cBXString_OpPlusCStrStr`
-//!   (0x003186d0) writes `b`, `cBXString_OpPlusStrCStr` (0x00318630) writes `a`; the typed body
-//!   reads `a.p` at `frame+0` back for legacy `AsyncFile_Load` (0x003df690) and passes both
-//!   temporaries to legacy `cBXString_dtor` (0x00318260). Exact frontier: the two `cBXString`
-//!   temporary buffers `frame+0..frame+0x1f` (`0x003186d0`/`0x00318630`/`0x00318260`).
+//! `tWScriptCache_PollLoad` (0x003acad0) takes the async result by value
+//! (`ssx3_game_sys::ea_stream_file::async_file_get_result_value`: the data pointer and the pack
+//! size stay Rust values) and `tWScriptCache_Load` (0x003acbb8) builds the file name with the owned
+//! `cBXString` cores (`ssx3_game_bx::bxstring::*_value`): neither keeps a guest stack frame.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (except the
 //! held scratch frames above), stale argument registers for callees that ignore them, volatile
@@ -48,6 +32,8 @@ use crate::wscriptcache::read_cache;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
+use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,28 +46,12 @@ const T_WSCRIPT_CACHE_DTOR: u32 = 0x003a_ca70;
 const T_WSCRIPT_CACHE_POLL_LOAD: u32 = 0x003a_cad0;
 const T_WSCRIPT_CACHE_LOAD: u32 = 0x003a_cbb8;
 
-// Held-only callees (see the module header).
-#[cfg(all(test, feature = "ee-reference"))]
 const ASYNC_FILE_GET_STATUS: u32 = 0x003d_f980;
-#[cfg(all(test, feature = "ee-reference"))]
-const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
-#[cfg(all(test, feature = "ee-reference"))]
 const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
-#[cfg(all(test, feature = "ee-reference"))]
 const EAC_UNPACK: u32 = 0x003b_47f8;
-#[cfg(all(test, feature = "ee-reference"))]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-#[cfg(all(test, feature = "ee-reference"))]
 const EA_MEM_COPY: u32 = 0x003e_6574;
-#[cfg(all(test, feature = "ee-reference"))]
 const MEM_FREE: u32 = 0x0025_23a8;
-#[cfg(all(test, feature = "ee-reference"))]
-const C_BXSTRING_OP_PLUS_CSTR: u32 = 0x0031_86d0;
-#[cfg(all(test, feature = "ee-reference"))]
-const C_BXSTRING_OP_PLUS_STR_CSTR: u32 = 0x0031_8630;
-#[cfg(all(test, feature = "ee-reference"))]
-const C_BXSTRING_DTOR: u32 = 0x0031_8260;
-#[cfg(all(test, feature = "ee-reference"))]
 const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
@@ -95,7 +65,6 @@ const WSC_CACHE_COUNT: u32 = 0x08;
 /// `tWScriptCacheEntry` fields and array cookie.
 const WSC_ENTRY_STATE: u32 = 0x00;
 const WSC_ENTRY_STREAMED: u32 = 0x02;
-#[cfg(all(test, feature = "ee-reference"))]
 const WSC_ENTRY_HANDLE: u32 = 0x04;
 const WSC_ENTRY_DATA: u32 = 0x08;
 const WSC_ENTRY_STRIDE: u32 = 0x0c;
@@ -143,18 +112,10 @@ const RELOCATE_REC54_HEAD: u32 = 0x003a_d0e0;
 const WSCRIPT_CACHE_DTOR_HEAD: u32 = 0x003a_c930;
 const WSCRIPT_CACHE_UPDATE_HEAD: u32 = 0x003a_c9a8;
 
-// Held-only frames, tags and strings.
-#[cfg(all(test, feature = "ee-reference"))]
-const POLL_FRAME: u32 = 0x40;
-#[cfg(all(test, feature = "ee-reference"))]
-const LOAD_FRAME: u32 = 0x50;
-#[cfg(all(test, feature = "ee-reference"))]
+// Strings and flags of the script file load.
 const STR_WSCRIPT_FILE: u64 = 0x0049_5080;
-#[cfg(all(test, feature = "ee-reference"))]
 const ALLOC_FLAGS: u64 = 0x2000_0000;
-#[cfg(all(test, feature = "ee-reference"))]
 const STR_WSCRIPT_PATH: u64 = 0x004a_47c0;
-#[cfg(all(test, feature = "ee-reference"))]
 const STR_WSCRIPT_EXT: u64 = 0x004a_4818;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -204,20 +165,6 @@ fn wsc_resolve(c: &mut Cpu, world: u32, slot: u32, index: u32, table_off: u32) -
     } else {
         v.wrapping_shl(2)
     }
-}
-
-/// Run `f` with a scratch frame of `bytes` bytes below `sp` (the held functions' old frames);
-/// `sp` is restored on success and left lowered on an unwind.
-#[cfg(all(test, feature = "ee-reference"))]
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- tWScriptCache_Relocate (0x3accd8). -------------------------------------------------------
@@ -560,16 +507,14 @@ pub fn cwscript_cache_load(c: &mut Cpu, self_full: u64, index_full: u64, file_fu
     Ok(())
 }
 
-// --- tWScriptCache_PollLoad (0x3acad0), held under Rule 4. -------------------------------------
+// --- tWScriptCache_PollLoad (0x3acad0). --------------------------------------------------------
 
 /// `void tWScriptCache_PollLoad(Entry* self)` (0x3acad0): when the entry state at `+0` is 1 and
-/// `AsyncFile_GetStatus(handle)` (0x3df980) answers 1, take the async result through
-/// `AsyncFile_GetResult`'s two out-words (0x3df9d8), allocate and unpack or copy the script
-/// data into the entry at `+8` (`EAC_GetUnpackedSize` 0x3b4818, `operator new` 0x317e30,
-/// `EAC_Unpack` 0x3b47f8, `EA_MemCopy` 0x3e6574), free the pack buffer with `MEM_free`
-/// (0x2523a8), and set the state to 2. Held out of `TYPED` under Rule 4 (the two-word legacy
-/// out-pair in the private frame); see the module header.
-#[cfg(all(test, feature = "ee-reference"))]
+/// `AsyncFile_GetStatus(handle)` (0x3df980) answers 1, take the async result (by value: the data
+/// pointer and the pack size; a handle the file layer does not know leaves both 0), allocate and
+/// unpack or copy the script data into the entry at `+8` (`EAC_GetUnpackedSize` 0x3b4818,
+/// `operator new` 0x317e30, `EAC_Unpack` 0x3b47f8, `EA_MemCopy` 0x3e6574), free the pack buffer
+/// with `MEM_free` (0x2523a8), and set the state to 2.
 pub fn twscript_cache_poll_load(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
     if c.lh(this.wrapping_add(WSC_ENTRY_STATE)) != 1 {
@@ -580,90 +525,58 @@ pub fn twscript_cache_poll_load(c: &mut Cpu, self_full: u64) -> R<()> {
     if status != 1 {
         return Ok(());
     }
-    with_frame(c, POLL_FRAME, |c, frame| {
-        c.sw(frame, 0);
-        c.sw(frame.wrapping_add(4), 0);
-        let handle = c.lw(this.wrapping_add(WSC_ENTRY_HANDLE));
-        let out_a = c.g[SP][0];
-        let out_b = c.g[SP][0] | 4;
-        call_full(
-            c,
-            ASYNC_FILE_GET_RESULT,
-            [handle, out_a, out_b, 0, 0, 0, 0, 0],
-        )?;
-        let data = c.lw(frame);
-        let size = c.lw(frame.wrapping_add(4));
-        if data != 0 && (size as i64) > 0 {
-            let unpacked = call_full(c, EAC_GET_UNPACKED_SIZE, [data, 0, 0, 0, 0, 0, 0, 0])?;
-            if (unpacked as i64) > 0 {
-                let buffer = call_full(
-                    c,
-                    OPERATOR_NEW_NAMED,
-                    [unpacked, STR_WSCRIPT_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
-                )?;
-                let src = c.lw(frame);
-                c.sw(this.wrapping_add(WSC_ENTRY_DATA), buffer);
-                call_full(c, EAC_UNPACK, [src, buffer, 0, 0, 0, 0, 0, 0])?;
-            } else {
-                let size = c.lw(frame.wrapping_add(4));
-                let buffer = call_full(
-                    c,
-                    OPERATOR_NEW_NAMED,
-                    [size, STR_WSCRIPT_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
-                )?;
-                let copy_size = c.lw(frame.wrapping_add(4));
-                let src = c.lw(frame);
-                c.sw(this.wrapping_add(WSC_ENTRY_DATA), buffer);
-                call_full(c, EA_MEM_COPY, [buffer, src, copy_size, 0, 0, 0, 0, 0])?;
-            }
-            let src = c.lw(frame);
-            call_full(c, MEM_FREE, [src, 0, 0, 0, 0, 0, 0, 0])?;
+    let handle = c.lw(this.wrapping_add(WSC_ENTRY_HANDLE));
+    let read = async_file_get_result_value(c, handle)?
+        .read
+        .unwrap_or_default();
+    let data = sx(read.data);
+    let size = sx(read.bytes);
+    if data != 0 && (size as i64) > 0 {
+        let unpacked = call_full(c, EAC_GET_UNPACKED_SIZE, [data, 0, 0, 0, 0, 0, 0, 0])?;
+        if (unpacked as i64) > 0 {
+            let buffer = call_full(
+                c,
+                OPERATOR_NEW_NAMED,
+                [unpacked, STR_WSCRIPT_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
+            )?;
+            c.sw(this.wrapping_add(WSC_ENTRY_DATA), buffer);
+            call_full(c, EAC_UNPACK, [data, buffer, 0, 0, 0, 0, 0, 0])?;
+        } else {
+            let buffer = call_full(
+                c,
+                OPERATOR_NEW_NAMED,
+                [size, STR_WSCRIPT_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
+            )?;
+            c.sw(this.wrapping_add(WSC_ENTRY_DATA), buffer);
+            call_full(c, EA_MEM_COPY, [buffer, data, size, 0, 0, 0, 0, 0])?;
         }
-        c.sh(this.wrapping_add(WSC_ENTRY_STATE), 2);
-        Ok(())
-    })
+        call_full(c, MEM_FREE, [data, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    c.sh(this.wrapping_add(WSC_ENTRY_STATE), 2);
+    Ok(())
 }
 
-// --- tWScriptCache_Load (0x3acbb8), held under Rule 4. -----------------------------------------
+// --- tWScriptCache_Load (0x3acbb8). ------------------------------------------------------------
 
 /// `void tWScriptCache_Load(Entry* self, int fileNum)` (0x3acbb8): clear the streamed flag at
-/// `+2`, build the file name in the two `cBXString` temporaries (`b` at `frame+0x10` through
-/// `cBXString_OpPlusCStrStr` 0x3186d0 with `str_bar_e` 0x4a47c0 and `fileNum`; `a` at `frame+0`
-/// through `cBXString_OpPlusStrCStr` 0x318630 with `str_ssf` 0x4a4818), start
-/// `AsyncFile_Load(a.p, 0x100)` (0x3df690), store the handle at `+4`, destroy both temporaries
-/// (flag 2, 0x318260), and set the state at `+0` to 1 for a positive signed handle else 2.
-/// Held out of `TYPED` under Rule 4 (the legacy-written `cBXString` temporaries); see the
-/// module header.
-#[cfg(all(test, feature = "ee-reference"))]
+/// `+2`, build the file name (`str_bar_e` 0x4a47c0 + the `cBXString` at `file`, then + `str_ssf`
+/// 0x4a4818) as owned `cBXString` values, start `AsyncFile_Load(name, 0x100)` (0x3df690), store
+/// the handle at `+4`, destroy both strings, and set the state at `+0` to 1 for a positive
+/// signed handle else 2.
 pub fn twscript_cache_load(c: &mut Cpu, self_full: u64, file_full: u64) -> R<()> {
     let this = self_full as u32;
-    with_frame(c, LOAD_FRAME, |c, frame| {
-        let a = frame;
-        let b = frame.wrapping_add(0x10);
-        let b_full = sx(b);
-        c.sh(this.wrapping_add(WSC_ENTRY_STREAMED), 0);
-        call_full(
-            c,
-            C_BXSTRING_OP_PLUS_CSTR,
-            [b_full, STR_WSCRIPT_PATH, file_full, 0, 0, 0, 0, 0],
-        )?;
-        let sp_full = c.g[SP][0];
-        call_full(
-            c,
-            C_BXSTRING_OP_PLUS_STR_CSTR,
-            [sp_full, b_full, STR_WSCRIPT_EXT, 0, 0, 0, 0, 0],
-        )?;
-        let name = c.lw(a);
-        let handle = call_full(c, ASYNC_FILE_LOAD, [name, 0x100, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(WSC_ENTRY_HANDLE), handle);
-        let sp_full = c.g[SP][0];
-        call_full(c, C_BXSTRING_DTOR, [sp_full, 2, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, C_BXSTRING_DTOR, [b_full, 2, 0, 0, 0, 0, 0, 0])?;
-        let handle = c.lw(this.wrapping_add(WSC_ENTRY_HANDLE));
-        let state = if (handle as i64) > 0 { 1 } else { 2 };
-        c.sh(this.wrapping_add(WSC_ENTRY_STATE), state);
-        Ok(())
-    })
+    c.sh(this.wrapping_add(WSC_ENTRY_STREAMED), 0);
+    let file_text = c.lw(file_full as u32) as u32;
+    let b = bx::bx_string_op_plus_cstr_str_value(c, STR_WSCRIPT_PATH, file_text)?;
+    let a = bx::bx_string_op_plus_str_cstr_value(c, b, STR_WSCRIPT_EXT)?;
+    let handle = call_full(c, ASYNC_FILE_LOAD, [sx(a), 0x100, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(WSC_ENTRY_HANDLE), handle);
+    bx::bx_string_dtor_value(c, a)?;
+    bx::bx_string_dtor_value(c, b)?;
+    let handle = c.lw(this.wrapping_add(WSC_ENTRY_HANDLE));
+    let state = if (handle as i64) > 0 { 1 } else { 2 };
+    c.sh(this.wrapping_add(WSC_ENTRY_STATE), state);
+    Ok(())
 }
 
 // --- World_ReturnSelf (0x3ad250). --------------------------------------------------------------
@@ -739,16 +652,12 @@ fn a_cwscript_cache_load(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `tWScriptCache_PollLoad` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_twscript_cache_poll_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = twscript_cache_poll_load(c, arg64(c, 0));
     done_void(c, ra, r);
 }
 
-/// Adapter of the held `tWScriptCache_Load` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_twscript_cache_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = twscript_cache_load(c, arg64(c, 0), arg64(c, 1));
@@ -764,10 +673,6 @@ fn a_world_return_self(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `tWScriptCache_PollLoad` (0x003acad0) and `tWScriptCache_Load` (0x003acbb8) are held out
-/// under Rule 4 (legacy scratch written and read back across calls; see the module header);
-/// their old bodies stay installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003a_ccd8,
@@ -792,6 +697,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003a_c8f0, a_cwscript_cache_dtor, "cWScriptCache_dtor"),
     (0x003a_c980, a_cwscript_cache_update, "cWScriptCache_Update"),
     (0x003a_c9e0, a_cwscript_cache_load, "cWScriptCache_Load"),
+    (
+        0x003a_cad0,
+        a_twscript_cache_poll_load,
+        "tWScriptCache_PollLoad",
+    ),
+    (0x003a_cbb8, a_twscript_cache_load, "tWScriptCache_Load"),
     (0x003a_d250, a_world_return_self, "World_ReturnSelf"),
 ];
 
@@ -825,7 +736,8 @@ mod tests {
     const CFG_NEW_COUNT: u32 = CFG + 0x30;
     const CFG_NEW_ARRAY: u32 = CFG + 0x34;
     const CFG_DTOR_MUTATE: u32 = CFG + 0x38;
-    const CFG_A_NAME: u32 = CFG + 0x3c;
+    const CFG_HEAP_NEXT: u32 = CFG + 0x40;
+    const CFG_SLOT: u32 = CFG + 0x48;
 
     const ENTRY: u32 = BASE + 0x1000;
     const WORLD_CELL: u32 = BASE + 0x1100;
@@ -914,13 +826,70 @@ mod tests {
     gated_void!(fake_entry_load, s13, f_003acbb8__generated);
     gated_ret!(fake_async_status, s14, f_003df980__generated, CFG_STATUS);
     gated_ret!(fake_unpacked_size, s13, f_003b4818__generated, CFG_UNPACKED);
-    gated_ret!(fake_operator_new, s10, f_00317e30__generated, CFG_NEW);
     gated_ret!(fake_async_load, s14, f_003df690__generated, CFG_LOAD_HANDLE);
     gated_void!(fake_eac_unpack, s13, f_003b47f8__generated);
     gated_void!(fake_mem_copy, s14, f_003e6574__generated);
     gated_void!(fake_mem_free, s06, f_002523a8__generated);
-    gated_void!(fake_bxstring_op_cstr, s10, f_003186d0__generated);
-    gated_void!(fake_bxstring_dtor, s10, f_00318260__generated);
+    gated_void!(fake_mutex_lock, s14, f_003e5700__generated);
+    gated_void!(fake_mutex_unlock, s14, f_003e5760__generated);
+    gated_void!(fake_file_free, s14, f_003defc0__generated);
+    gated_ret!(fake_from_handle, s14, f_003def70__generated, CFG_SLOT);
+
+    /// `operator new`: the one answer in `CFG_NEW`, or (the `cBXString` fixture) a bump
+    /// allocator over `CFG_HEAP_NEXT`.
+    fn fake_operator_new(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_operator_new),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        let next = c.bus.read32(CFG_HEAP_NEXT);
+        c.g[V0][0] = if next != 0 {
+            c.bus.write32(CFG_HEAP_NEXT, next.wrapping_add(0x80));
+            next as u64
+        } else {
+            c.bus.read64(CFG_NEW)
+        };
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_memcpy(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_memcpy),
+                ssx3_ee::s15::f_0041605c__generated,
+            );
+        }
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let n = u32::min(c.g[A2][0] as u32, 0x400);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        c.g[V0][0] = c.g[A0][0];
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_strlen(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_strlen),
+                ssx3_ee::s15::f_00416810__generated,
+            );
+        }
+        let ptr = c.g[A0][0] as u32;
+        let mut n = 0u32;
+        while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
+            n += 1;
+        }
+        c.g[V0][0] = n as u64;
+        c.pc = c.g[RA][0] as u32;
+    }
 
     fn fake_wscript_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -974,21 +943,12 @@ mod tests {
         let size_ptr = c.g[A2][0] as u32;
         c.bus.write32(data_ptr, data);
         c.bus.write32(size_ptr, size);
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_bxstring_op_str_cstr(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bxstring_op_str_cstr),
-                ssx3_ee::s10::f_00318630__generated,
-            );
+        // The real call also marks a found, uncancelled request as waited for (`+0xc`), which the
+        // typed side's owned core does too.
+        let slot = c.bus.read64(CFG_SLOT) as u32;
+        if slot != 0 {
+            c.bus.write32(slot.wrapping_add(0xc), 1);
         }
-        let name = c.bus.read32(CFG_A_NAME);
-        let dst = c.g[A0][0] as u32;
-        c.bus.write32(dst, name);
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
@@ -1063,19 +1023,34 @@ mod tests {
                 prev_cell(fake_async_load),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003186D0),
-                fake_bxstring_op_cstr,
-                prev_cell(fake_bxstring_op_cstr),
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
+                fake_mutex_lock,
+                prev_cell(fake_mutex_lock),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318630),
-                fake_bxstring_op_str_cstr,
-                prev_cell(fake_bxstring_op_str_cstr),
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
+                fake_mutex_unlock,
+                prev_cell(fake_mutex_unlock),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-                fake_bxstring_dtor,
-                prev_cell(fake_bxstring_dtor),
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEFC0),
+                fake_file_free,
+                prev_cell(fake_file_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEF70),
+                fake_from_handle,
+                prev_cell(fake_from_handle),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+                fake_memcpy,
+                prev_cell(fake_memcpy),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+                fake_strlen,
+                prev_cell(fake_strlen),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -1592,11 +1567,26 @@ mod tests {
         );
     }
 
-    // --- tWScriptCache_PollLoad (0x003acad0), held under Rule 4. ------------------------------
+    // --- tWScriptCache_PollLoad (0x003acad0), ------------------------------
     // Branches: state other than 1 (0, 2, 3, -1); status other than 1 (0, non-canonical
     // not-1, -1); null data; non-positive size (0, -1); positive size with unpacked size <= 0
     // (0, -1) raw copy path and > 0 unpack path; non-canonical whole lanes; state 2 on every
-    // completed path.
+    // completed path. The typed side runs the real `async_file_get_result_value` over a request
+    // slot at `SELF + 0x800` (`CFG_SLOT`, answered by the `FromHandle` fake; none for the unknown
+    // handle of the null-data case) whose cursor and byte count carry `CFG_DATA`/`CFG_SIZE`; the
+    // old side's `AsyncFile_GetResult` fake writes the same words through its pointers. The map
+    // drops the result call and the core's mutex, lookup and free calls.
+
+    /// The result call and what the typed side's core calls under it (mutex lock and unlock,
+    /// request lookup, request free) are not compared.
+    fn poll_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003d_f9d8 | 0x003e_5700 | 0x003e_5760 | 0x003d_ef70 | 0x003d_efc0 => {
+                fakes::Map::Drop(0)
+            }
+            _ => fakes::kernel_map(c, r),
+        }
+    }
 
     pair_void!(
         old_poll_load,
@@ -1680,20 +1670,158 @@ mod tests {
                 put32(c, CFG_SIZE, size);
                 put64(c, CFG_UNPACKED, unpacked);
                 put64(c, CFG_NEW, newptr);
+                let slot = SELF + 0x800;
+                put32(c, slot + 0x08, size);
+                put32(c, slot + 0x0c, 0);
+                put32(c, slot + 0x10, 0);
+                put32(c, slot + 0x1c, 0);
+                put32(c, slot + 0x2c, data.wrapping_add(size));
+                let known = !(kind == 2 && (seed / 3) % 2 == 0);
+                put64(c, CFG_SLOT, if known { slot as u64 } else { 0 });
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A1][0] = 0;
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
             },
-            fakes::kernel_map,
+            poll_map,
             &[],
         );
     }
 
-    // --- tWScriptCache_Load (0x003acbb8), held under Rule 4. ----------------------------------
+    // --- tWScriptCache_Load (0x003acbb8). -------------------------------------------------------
+    // The old body runs for real together with the generated `cBXString` family (registered in
+    // a child process, as `GameModule_LoadWorld`'s test does), over a bump allocator and the
+    // `strlen`/`memcpy` fakes; the typed side keeps both strings as values, so the map drops the
+    // records of the `cBXString` entry points and of what they call among themselves (what they
+    // wrote stays in the RAM diff) and the leaf calls are compared in order.
     // Branches: async handle positive, zero, negative (-1) and stored-low-word sign cases; state
-    // 1 vs 2; whole high bits of the file lane forwarded to the first string call; name pointer
-    // written into the temporary by the second string call (positive, negative, zero).
+    // 1 vs 2; file strings empty (the shared empty string), short and long, static (negative
+    // count) and heap-shaped; the file lane's high bits are ignored (the cell is read through
+    // its low word). Not reached: callee unwinds (the deterministic fake never unwinds).
+
+    const FILE_CELL: u32 = SELF + 0x400;
+    const FILE_TEXT: u32 = SELF + 0x500;
+    const LOAD_HEAP: u32 = BASE + 0x30000;
+    const EMPTY_STRING: u32 = 0x0048_dcd4;
+
+    fn put_text(c: &mut Cpu, a: u32, text: &[u8]) {
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(a.wrapping_add(i as u32), *b);
+        }
+        c.bus.write8(a.wrapping_add(text.len() as u32), 0);
+    }
+
+    /// A string buffer: count, length and capacity words below the characters.
+    fn put_string(c: &mut Cpu, text_at: u32, count: u32, text: &[u8]) {
+        put32(c, text_at.wrapping_sub(0xc), count);
+        put32(c, text_at.wrapping_sub(8), text.len() as u32);
+        put32(c, text_at.wrapping_sub(4), text.len() as u32);
+        put_text(c, text_at, text);
+    }
+
+    fn load_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE
+            .get_or_init(|| {
+                const REAL: [u32; 16] = [
+                    0x0031_7e30,
+                    0x0031_7e98,
+                    0x0031_7fe8,
+                    0x0031_8040,
+                    0x0031_80b8,
+                    0x0031_8120,
+                    0x0031_8188,
+                    0x0031_81e8,
+                    0x0031_8260,
+                    0x0031_82d8,
+                    0x0031_83d8,
+                    0x0031_8448,
+                    0x0031_84e8,
+                    0x0031_8540,
+                    0x0031_8630,
+                    0x0031_86d0,
+                ];
+                ssx3_ee::FUNCTIONS
+                    .iter()
+                    .filter(|e| {
+                        REAL.contains(&e.start) || [0x0041_605c, 0x0041_6810].contains(&e.start)
+                    })
+                    .copied()
+                    .collect()
+            })
+            .as_slice()
+    }
+
+    /// The `cBXString` entry points (ctor_cstr, OpPlus x2, assign, dtor) and what they call
+    /// among themselves (ctor_copy, AllocBuffer, Release, AllocBeforeWrite, AllocCopy,
+    /// AssignCopy, AssignCStr, ConcatCopy, CopyBeforeWrite).
+    fn load_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0031_7fe8 | 0x0031_8040 | 0x0031_80b8 | 0x0031_8120 | 0x0031_8188 | 0x0031_81e8
+            | 0x0031_8260 | 0x0031_82d8 | 0x0031_83d8 | 0x0031_8448 | 0x0031_84e8 | 0x0031_8540
+            | 0x0031_8630 | 0x0031_86d0 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn setup_load(c: &mut Cpu, seed: u32) {
+        ssx3_ee_rt::funcs::register_functions(load_table());
+        let mut r = prepare(c, seed, 0x003a_cbb8);
+        fill(c, &mut r, SELF, 0x20 / 4);
+        let handle = match seed % 5 {
+            0 => 1u64,
+            1 => 0,
+            2 => u64::MAX,
+            3 => 0x0000_0002_0000_0005,
+            _ => 0x0000_0000_8000_0000,
+        };
+        put64(c, CFG_LOAD_HANDLE, handle);
+        put32(c, CFG_HEAP_NEXT, LOAD_HEAP);
+        // The shared empty string, the literals the name is built from, and the file's string.
+        put_string(c, EMPTY_STRING, 0xffff_ffff, b"");
+        put32(
+            c,
+            crate::difftest::GAME_GP.wrapping_add(0xda0),
+            EMPTY_STRING,
+        );
+        put_text(c, STR_WSCRIPT_PATH as u32, b"data/ws/");
+        put_text(c, STR_WSCRIPT_EXT as u32, b".ssf");
+        let text = match (seed / 5) % 5 {
+            0 => EMPTY_STRING,
+            1 => {
+                put_string(c, FILE_TEXT, 1, b"ab");
+                FILE_TEXT
+            }
+            2 => {
+                put_string(c, FILE_TEXT, 0xffff_ffff, b"levelfile12");
+                FILE_TEXT
+            }
+            3 => {
+                put_string(
+                    c,
+                    FILE_TEXT,
+                    2,
+                    b"a_rather_long_file_name_for_the_cache_0123456789",
+                );
+                FILE_TEXT
+            }
+            _ => {
+                put_string(c, FILE_TEXT, 1, b"x");
+                FILE_TEXT
+            }
+        };
+        put32(c, FILE_CELL, text);
+        let file = match (seed / 25) % 3 {
+            0 => FILE_CELL as u64,
+            1 => 0xdead_beef_0000_0000 | FILE_CELL as u64,
+            _ => high_bits(&mut r, seed) | FILE_CELL as u64,
+        };
+        c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
+        c.g[A1][0] = file;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+    }
 
     pair_void!(
         old_entry_load,
@@ -1702,44 +1830,43 @@ mod tests {
         a_twscript_cache_load
     );
 
+    fn in_child(test: &str, env: &str) {
+        let name = format!(
+            "{}::{}",
+            module_path!().split_once("::").map_or("", |p| p.1),
+            test
+        );
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+            .env(env, "1")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "child run of {name}:\n{text}"
+        );
+    }
+
     #[test]
     fn twscript_cache_load_boundary() {
-        fakes::boundary_mapped(
-            old_entry_load,
-            new_entry_load,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_cbb8);
-                fill(c, &mut r, SELF, 0x20 / 4);
-                let handle = match seed % 5 {
-                    0 => 1u64,
-                    1 => 0,
-                    2 => u64::MAX,
-                    3 => 0x0000_0002_0000_0005,
-                    _ => 0x0000_0000_8000_0000,
-                };
-                put64(c, CFG_LOAD_HANDLE, handle);
-                let name = match (seed / 30) % 4 {
-                    0 => SELF + 0x200,
-                    1 => 0x8000_2000,
-                    2 => 0,
-                    _ => SELF + 0x300,
-                };
-                put32(c, CFG_A_NAME, name);
-                let file = match (seed / 3) % 4 {
-                    0 => 0u64,
-                    1 => full64(&mut r),
-                    2 => 0xdead_beef_0000_0000 | (SELF + 0x400) as u64,
-                    _ => high_bits(&mut r, seed) | (SELF + 0x400) as u64,
-                };
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
-                c.g[A1][0] = file;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-            fakes::kernel_map,
-            &[],
-        );
+        const CHILD_ENV: &str = "SSX3_WORLD_WSCRIPTCACHE_4_LOAD_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            fakes::boundary_mapped(
+                old_entry_load,
+                new_entry_load,
+                150,
+                &|c, seed| setup_load(c, seed),
+                load_map,
+                &[],
+            );
+            return;
+        }
+        in_child("twscript_cache_load_boundary", CHILD_ENV);
     }
 
     // --- World_ReturnSelf (0x3ad250). ----------------------------------------------------------

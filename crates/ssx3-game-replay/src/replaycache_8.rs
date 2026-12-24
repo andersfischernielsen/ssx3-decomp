@@ -79,12 +79,12 @@ const REPLAY_CACHE_READ: u32 = 0x0026_d558;
 /// `SSXApp` pointer (`gp - 0x848`), its `Game` at `+0x84` and the game's world at `+0xc` of that.
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_WORLD: u32 = 0xc;
 /// The game's view list (`GameViews`) at `+0x84` of the game; its first view is at `+4`, which
 /// has the view's controller at `+0xa8`, whose vtable pointer is at `+0x14` (slot `+0x20` is
 /// the redraw).
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GAME_VIEWS: u32 = 0x84;
 const VIEWS_FIRST: u32 = 0x4;
 const CONTROLLER_VTABLE: u32 = 0x14;

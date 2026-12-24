@@ -266,7 +266,9 @@ pub fn ui_engine_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     Ok(())
 }
 
-fn shps_entry_name_word(c: &mut Cpu, sheet: u32, index: u64) -> u32 {
+/// The owned result of `SHPS_GetEntryName`: the four name bytes of entry `index` (0 when out of
+/// range), which the old body stores at `out`.
+pub fn shps_entry_name_word(c: &mut Cpu, sheet: u32, index: u64) -> u32 {
     let count = c.lw(sheet.wrapping_add(SHPS_COUNT));
     if index < count {
         let entry = sheet

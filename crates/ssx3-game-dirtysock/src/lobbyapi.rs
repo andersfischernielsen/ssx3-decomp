@@ -24,10 +24,10 @@
 //!   (0x003e6f40), `NetGameUtilComplete` (0x003e6fc8), `NetGameUtilAdvert` (0x003e7120),
 //!   `NetGameUtilLocate` (0x003e7218): requests to the game finder on the I/O processor.
 //!
-//! Held out of `TYPED` under Rule 4, and called by nothing: `NetGameLinkControl` (0x003e6d78),
-//! `NetGameUtilReset` (0x003e6ed8), `NetGameUtilStatus` (0x003e7038), `NetGameUtilStat`
-//! (0x003e70b8) and `NetGameUtilWithdraw` (0x003e71b0). Their private frames hold the request
-//! record that `DirtyRpc_InitRequest` writes and `DirtyRpc_Call` reads, and the answer.
+//! - `NetGameLinkControl` (0x003e6d78): the `gmlk`/`ctrl` request in the static block at
+//!   `0x0051_eed8`, with the value lent as four bytes and the answer in the caller's frame.
+//! - `NetGameUtilReset` (0x003e6ed8), `NetGameUtilStatus` (0x003e7038), `NetGameUtilStat`
+//!   (0x003e70b8), `NetGameUtilWithdraw` (0x003e71b0): requests to the game finder.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the caller stack words the rewritten functions lend to their single callee),
@@ -36,7 +36,7 @@
 //! none (the RPC/libc calls are guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::buddyapi_4::{Request, ANSWER};
+use crate::buddyapi_4::{answer_at, Request, ANSWER};
 use crate::buddyapi_5::received;
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
@@ -69,6 +69,7 @@ const RPC_DESTROY_REQUEST: u32 = 0x0051_ee98; // 'gmlk'/'dest'
 const RPC_STATUS_REQUEST: u32 = 0x0051_eea8; // 'gmlk'/'stat'
 const RPC_RECV_REQUEST: u32 = 0x0051_eeb8; // 'gmlk'/'recv'
 const RPC_SEND_REQUEST: u32 = 0x0051_eec8; // 'gmlk'/'send'
+const RPC_CONTROL_REQUEST: u32 = 0x0051_eed8; // 'gmlk'/'ctrl'
 
 // `NetGameLinkRefT` fields used here.
 const L_INTOPREF: u32 = 0x00;
@@ -542,6 +543,35 @@ pub fn net_game_link_send(c: &mut Cpu, link: u32, buf: u64, len: u64) -> R<u32> 
     })
 }
 
+// --- NetGameLinkControl. -----------------------------------------------------------------------
+
+/// `int NetGameLinkControl(NetGameLink* link, long selector, int value)` (0x3e6d78): set the
+/// link's `selector` to `value`. The value is lent to the service as four bytes; returns the
+/// answer.
+pub fn net_game_link_control(c: &mut Cpu, link: u32, selector: u64, value: u32) -> R<u64> {
+    const VALUE: u32 = 0x10;
+    const REPLY: u32 = 0x14;
+    request_frame(c, 0x60, |c, sp| {
+        c.sw(sp + VALUE, value.into());
+        let request = sx(RPC_CONTROL_REQUEST);
+        let [module, function] = [GAME_LINK, b"ctrl"].map(|tag| u32::from_be_bytes(*tag));
+        call_wide(
+            c,
+            DIRTY_RPC_INIT_REQUEST,
+            [request, module.into(), function.into()],
+        )?;
+        let handle = c.lw(link);
+        let at = sp + REPLY;
+        let answer = answer_at::<4>(c, at, |c| {
+            c.sw(sp, 1);
+            c.sw(sp.wrapping_add(8), sx(at));
+            let args = [request, 1, handle, selector, sx(sp + VALUE), 4, 0, 0];
+            call_wide(c, DIRTY_RPC_CALL, args)
+        })?;
+        Ok(sx(u32::from_le_bytes(answer)))
+    })
+}
+
 // --- NetGameUtil. ------------------------------------------------------------------------------
 
 /// `NetGameUtil* NetGameUtilCreate(void)` (0x3e6e08): a handle for finding and joining games.
@@ -555,6 +585,13 @@ pub fn net_game_util_create(c: &mut Cpu) -> R<u64> {
 pub fn net_game_util_destroy(c: &mut Cpu, util: u64) -> R<u64> {
     request_frame(c, 0x40, |c, sp| {
         Request::new(c, sp, GAME_UTIL, b"dest").send(c, 0, [1, util, 0, 0, 0, 0, 0])
+    })
+}
+
+/// `void NetGameUtilReset(NetGameUtil* util)` (0x3e6ed8).
+pub fn net_game_util_reset(c: &mut Cpu, util: u64) -> R<u64> {
+    request_frame(c, 0x40, |c, sp| {
+        Request::new(c, sp, GAME_UTIL, b"rset").send(c, 0, [1, util, 0, 0, 0, 0, 0])
     })
 }
 
@@ -573,6 +610,30 @@ pub fn net_game_util_complete(c: &mut Cpu, util: u64) -> R<u64> {
     request_frame(c, 0x50, |c, sp| {
         let args = [1, util, 0, 0, 0, 0, 0];
         Request::new(c, sp, GAME_UTIL, b"comp").ask(c, sp + ANSWER, args)
+    })
+}
+
+/// `int NetGameUtilStatus(NetGameUtil* util, long selector)` (0x3e7038): the state `selector` of
+/// the finder.
+pub fn net_game_util_status(c: &mut Cpu, util: u64, selector: u64) -> R<u64> {
+    request_frame(c, 0x60, |c, sp| {
+        let args = [1, util, selector, 0, 0, 0, 0];
+        Request::new(c, sp, GAME_UTIL, b"stat").ask(c, sp + ANSWER, args)
+    })
+}
+
+/// `void NetGameUtilStat(NetGameUtil* util)` (0x3e70b8): ask for the state, without waiting for
+/// the answer.
+pub fn net_game_util_stat(c: &mut Cpu, util: u64) -> R<u64> {
+    request_frame(c, 0x40, |c, sp| {
+        Request::new(c, sp, GAME_UTIL, b"stat").send(c, 0, [1, util, 0, 0, 0, 0, 0])
+    })
+}
+
+/// `void NetGameUtilWithdraw(NetGameUtil* util)` (0x3e71b0): take the advertised game back.
+pub fn net_game_util_withdraw(c: &mut Cpu, util: u64) -> R<u64> {
+    request_frame(c, 0x40, |c, sp| {
+        Request::new(c, sp, GAME_UTIL, b"with").send(c, 0, [1, util, 0, 0, 0, 0, 0])
     })
 }
 
@@ -672,6 +733,36 @@ fn a_net_game_link_recv(c: &mut Cpu) {
     done_u64(c, ra, r.map(sx));
 }
 
+fn a_net_game_link_control(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_link_control(c, arg(c, 0), arg64(c, 1), arg(c, 2));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_reset(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_reset(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_status(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_status(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_stat(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_stat(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
+fn a_net_game_util_withdraw(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = net_game_util_withdraw(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 fn a_net_game_util_create(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = net_game_util_create(c);
@@ -718,6 +809,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003e_6fc8, a_net_game_util_complete, "NetGameUtilComplete"),
     (0x003e_7120, a_net_game_util_advert, "NetGameUtilAdvert"),
     (0x003e_7218, a_net_game_util_locate, "NetGameUtilLocate"),
+    (0x003e_6d78, a_net_game_link_control, "NetGameLinkControl"),
+    (0x003e_6ed8, a_net_game_util_reset, "NetGameUtilReset"),
+    (0x003e_7038, a_net_game_util_status, "NetGameUtilStatus"),
+    (0x003e_70b8, a_net_game_util_stat, "NetGameUtilStat"),
+    (0x003e_71b0, a_net_game_util_withdraw, "NetGameUtilWithdraw"),
     (0x003e_67f8, a_net_game_link_destroy, "NetGameLinkDestroy"),
     (
         0x003e_6878,
@@ -1400,6 +1496,51 @@ mod request_tests {
     fn net_game_util_complete_boundary() {
         let old = (0x003e_6fc8, s14::f_003e6fc8__generated as GuestFn);
         check(row(TYPED, old, 16, util, &[(&[SEND], Some(0))]));
+    }
+
+    #[test]
+    fn net_game_util_reset_boundary() {
+        let old = (0x003e_6ed8, s14::f_003e6ed8__generated as GuestFn);
+        check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
+    }
+
+    #[test]
+    fn net_game_util_status_boundary() {
+        let old = (0x003e_7038, s14::f_003e7038__generated as GuestFn);
+        check(row(TYPED, old, 24, util, &[(&[SEND], Some(0))]));
+    }
+
+    #[test]
+    fn net_game_util_stat_boundary() {
+        let old = (0x003e_70b8, s14::f_003e70b8__generated as GuestFn);
+        check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
+    }
+
+    #[test]
+    fn net_game_util_withdraw_boundary() {
+        let old = (0x003e_71b0, s14::f_003e71b0__generated as GuestFn);
+        check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
+    }
+
+    /// The link's handle is read from the link; the value and the selector are whole words.
+    #[test]
+    fn net_game_link_control_boundary() {
+        fn control(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            match seed % 8 {
+                7 => clear_stack(c),
+                6 => {
+                    no_clients(c);
+                    answers(s, 0x55);
+                }
+                n => answers(s, WORDS[n as usize]),
+            }
+            c.bus
+                .write32(LINK, pick(r, &[0, 0x8000_0000, u32::MAX, 0x1234_5678]));
+            let words = [pointer(r, LINK), rand64(r), rand64(r), rand64(r)];
+            args(c, &words);
+        }
+        let old = (0x003e_6d78, s14::f_003e6d78__generated as GuestFn);
+        check(row(TYPED, old, 32, control, &[(&[SEND], Some(0))]));
     }
 
     /// From seed 24 on, texts of 0xfe, 0xff, 0x100 and 0x120 characters: the original has room for

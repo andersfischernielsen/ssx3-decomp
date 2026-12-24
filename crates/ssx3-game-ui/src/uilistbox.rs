@@ -181,24 +181,36 @@ pub fn uilistbox_get_selected_value(c: &mut Cpu, this: u64) -> u64 {
 /// first entry whose whole 64-bit sign-extended `+0xa4` word equals `key`; stores the index byte
 /// at `out` and returns 1, else returns 0.
 pub fn ui_list_box_find_item_by_value(c: &mut Cpu, this: u64, key: u64, out: u64) -> u64 {
+    match ui_list_box_find_item_by_value_value(c, this, key) {
+        Some(index) => {
+            c.sb(out as u32, index);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// The owned result of `UIListBox_FindItemByValue`: the index of the first entry whose `+0xa4`
+/// word equals `key` (the value the old body stores at `out`), `None` when there is none (the old
+/// body then leaves `out` untouched). Typed callers use this and keep the index in Rust.
+pub fn ui_list_box_find_item_by_value_value(c: &mut Cpu, this: u64, key: u64) -> Option<u64> {
     let me = this as u32;
     let count = c.lbu(me.wrapping_add(LIST_COUNT));
     if count == 0 {
-        return 0;
+        return None;
     }
     let mut i: u64 = 0;
     let mut slot = sx(me.wrapping_add(ENTRY_DATA));
     loop {
         if c.lw(slot as u32) == key {
-            c.sb(out as u32, i);
-            return 1;
+            return Some(i);
         }
         let count_now = c.lbu(me.wrapping_add(LIST_COUNT));
         i = sx((i as u32).wrapping_add(1));
         let more = (i as i64) < (count_now as i64);
         slot = sx((slot as u32).wrapping_add(ENTRY_STRIDE));
         if !more {
-            return 0;
+            return None;
         }
         if event_due(c) {
             deliver_event_here(c, FIND_ITEM_LOOP_HEAD);

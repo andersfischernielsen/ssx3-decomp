@@ -17,15 +17,9 @@
 //! stack frames and saved registers, incidental FPU/VU0 register leftovers, and stale argument
 //! registers for callees that ignore them. Kernel services: none.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by typed code; the old register-level body stays in `ssx3-game`):
-//!
-//! - `Path_ReadEvent` (0x0026a378): its `0x40`-byte frame holds the 4-byte `key` at `frame+0`
-//!   written by legacy `PathData_ReadInt` (0x0026ba68) through `a0 = frame+0`, and the body
-//!   reads that word back for the 21-entry table lookup at `D_004453D0` (0x004453d0) before
-//!   reading the delta and two floats through `PathData_ReadInt`/`PathData_ReadFloat`. Frontier:
-//!   the 4-byte `key` at `frame+0`, between the first `PathData_ReadInt` call and the table
-//!   scan.
+//! `Path_ReadEvent` (0x0026a378) (n47) reads its 4-byte event key straight from the source (the
+//! old body had `PathData_ReadInt` copy it into a stack word and read that back); the key is a
+//! Rust value from there to the 21-entry table lookup.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{call_ptr, Unwound, JOB_RA};
@@ -47,6 +41,11 @@ const PATH_QUERY_EVENTS: u32 = 0x0026_aa80;
 const PATH_GET_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 const PATH_GET_LENGTH: u32 = 0x0026_ac48;
 const PATH_HAS_EVENT_IN_RANGE: u32 = 0x0026_ac88;
+/// Loop back-edge head of `Path_ReadEvent`'s key table scan.
+const PATH_READ_EVENT_LOOP_HEAD: u32 = 0x0026_a3c4;
+/// `D_004453D0`: the 21 event keys, in event-type order.
+const PATH_EVENT_KEYS: u32 = 0x0044_53d0;
+const PATH_EVENT_KEY_COUNT: u32 = 21;
 
 // --- Guest data and field offsets. -------------------------------------------------------------
 
@@ -299,6 +298,68 @@ pub fn path_read_a_i_field(c: &mut Cpu, dst: u32, src_full: u64, id_full: u64) -
     } else {
         Ok(0x65)
     }
+}
+
+// --- Path_ReadEvent (0x26a378). ----------------------------------------------------------------
+
+/// `void Path_ReadEvent(void* unused, const char* src, int* dst)` (0x26a378): read one path event
+/// from `src` into `dst`: `dst[0]` is the index of the word at `src+0` in the key table (0 when it
+/// is not there), `dst[1]` the int at `src+4`, `dst[2]` and `dst[3]` the floats at `src+8` and
+/// `src+0xc`. The key is read in place (`PathData_ReadInt` into a private word was a plain copy
+/// of it); the three field copies stay `PathData_ReadInt`/`PathData_ReadFloat` calls into `dst`.
+/// Leaves the last callee's `v0`.
+pub fn path_read_event(c: &mut Cpu, src_full: u64, dst_full: u64) -> R<()> {
+    let key = c.lw(src_full as u32);
+    let dst = dst_full as u32;
+    wr32(c, dst, 0);
+    if c.lw(PATH_EVENT_KEYS) != key {
+        let mut i = 1u32;
+        while i < PATH_EVENT_KEY_COUNT {
+            if c.lw(PATH_EVENT_KEYS.wrapping_add(i << 2)) == key {
+                wr32(c, dst, i);
+                break;
+            }
+            i += 1;
+            if event_due(c) {
+                deliver_event_here(c, PATH_READ_EVENT_LOOP_HEAD);
+            }
+        }
+    }
+    let src4 = sx((src_full as u32).wrapping_add(4));
+    call_full(
+        c,
+        PATH_DATA_READ_INT,
+        [sx(dst.wrapping_add(4)), src4, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        PATH_DATA_READ_FLOAT,
+        [
+            sx(dst.wrapping_add(8)),
+            sx((src_full as u32).wrapping_add(8)),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    call_full(
+        c,
+        PATH_DATA_READ_FLOAT,
+        [
+            sx(dst.wrapping_add(0xc)),
+            sx((src_full as u32).wrapping_add(0xc)),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
 }
 
 // --- Path_FindMarkerBoundary (0x269f18). ------------------------------------------------------
@@ -879,6 +940,12 @@ fn a_path_has_event_in_range_reversed(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_path_read_event(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = path_read_event(c, arg64(c, 1), arg64(c, 2));
+    done_void(c, ra, r);
+}
+
 fn a_path_read_segment(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = path_read_segment(c, arg64(c, 1), arg64(c, 2));
@@ -954,6 +1021,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "Path_HasEventInRangeReversed",
     ),
     (0x0026_a338, a_path_read_segment, "Path_ReadSegment"),
+    (0x0026_a378, a_path_read_event, "Path_ReadEvent"),
     (
         0x0026_a428,
         a_path_get_closest_point,
@@ -977,8 +1045,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    use crate::difftest::fakes::Map;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{fill, Rng, DATA, GAME_GP, SP};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row
@@ -1078,7 +1147,17 @@ mod tests {
     gated_fakes! {
         fake_alloc s10 OVERRIDE_00317D70 f_00317d70__generated |c| fake_alloc_body(c);
         fake_read_vec3 s07 OVERRIDE_0026BA48 f_0026ba48__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
-        fake_read_int s07 OVERRIDE_0026BA68 f_0026ba68__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
+        fake_read_int s07 OVERRIDE_0026BA68 f_0026ba68__generated |c| {
+            // A copy into the caller's stack (`Path_ReadEvent`'s private key word) is real: the old
+            // body reads the key back from there.
+            let (dst, src) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+            if (SP.wrapping_sub(0x4000)..SP).contains(&dst) {
+                let w = c.bus.read32(src);
+                c.bus.write32(dst, w);
+            }
+            let v = c.bus.read64(RET_CELL);
+            answer(c, v)
+        };
         fake_read_float s07 OVERRIDE_0026BA88 f_0026ba88__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
         fake_query_events s07 OVERRIDE_0026AA80 f_0026aa80__generated |c| { let v = c.bus.read64(RET_CELL); answer(c, v) };
         fake_get_point s07 OVERRIDE_0026AB20 f_0026ab20__generated |c| {
@@ -1873,6 +1952,61 @@ mod tests {
                 c.f[13] = r.next_u32();
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- Path_ReadEvent (0x26a378). ------------------------------------------------------------
+    // Branches: the key is the table's first entry (index stays 0), another entry (index 1..20,
+    // the scan loop), or absent (index 0 after the whole scan; positive and negative keys); high
+    // lanes on the source and destination pointers. The old body's `PathData_ReadInt` into its
+    // private stack key word is dropped by the map (the typed side reads the key in place); the
+    // three field reads into `dst` are compared.
+
+    fn read_event_map(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let stacky = (SP.wrapping_sub(0x4000)..SP).contains(&(r[1] as u32));
+        if r[0] as u32 == 0x0026_ba68 && stacky {
+            Map::Drop(0)
+        } else {
+            Map::Keep
+        }
+    }
+
+    pair!(
+        old_read_event,
+        new_read_event,
+        ssx3_ee::s07::f_0026a378__generated,
+        a_path_read_event
+    );
+
+    #[test]
+    fn path_read_event_boundary() {
+        fakes::boundary_mapped(
+            old_read_event,
+            new_read_event,
+            75,
+            &|c, seed| {
+                let mut r = setup_clone(c, seed, 0x0026_a378);
+                c.pc = 0x0026_a378;
+                fill(c, &mut r, SRC, 0x10 / 4);
+                fill(c, &mut r, DST, 0x10 / 4);
+                for i in 0..21u32 {
+                    c.bus.write32(0x0044_53d0 + 4 * i, i * 3);
+                }
+                let key = match seed % 25 {
+                    k @ 0..=20 => k * 3,
+                    21 => 1,
+                    22 => 0x8000_0001,
+                    23 => 0xffff_ffff,
+                    _ => 64,
+                };
+                c.bus.write32(SRC, key);
+                c.g[A0][0] = full64(&mut r);
+                c.g[A1][0] = high_bits(&mut r) | SRC as u64;
+                c.g[A2][0] = high_bits(&mut r) | DST as u64;
+                c.g[A3][0] = full64(&mut r);
+            },
+            read_event_map,
             &[],
         );
     }

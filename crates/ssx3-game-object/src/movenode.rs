@@ -21,12 +21,13 @@
 //! the full VU0 `vsub` corner; the re-read v-table word after the first corner call only selects
 //! the second slot (it does not overwrite the box's high quadword).
 //!
-//! Held out of `TYPED` under Rule 4 (`ssx3-game` keeps the old body):
-//! - `ModObj_Render` (0x0035_6298): the legacy v-table hidden-return call at slot 43
-//!   (`[lw(gfx+0x10d8)+0x158]`) writes a 16-byte vector through its `a0` out pointer into the
-//!   caller's frame (`frame+0x40` when the object's own `v44` is zero, `frame+0x00` otherwise),
-//!   and that same buffer is then passed on as `a3` to the cull call at slot 93
-//!   (`[..+0x2ec]`). Frontier: the out-vector at `frame+0x40..0x50` / `frame+0x00..0x10`.
+//! `ModObj_Render` (0x0035_6298) is typed over three lent stack buffers (accepted Rule 4 bridge,
+//! `with_frame`): the graphics manager's slot-43 virtual (`[lw(gfx+0x10d8)+0x158]`) writes a
+//! 16-byte view vector through its hidden `a0` out pointer and that same buffer is handed on as
+//! `a3` of the cull call at slot 93 (`[..+0x2ec]`); the box minimum/maximum quads the body fills
+//! for the cull call; and the matrix `UvScroll_GetMatrix` writes through `a1` (its returned
+//! pointer is passed on to the draw call). All callees are virtual slots of unknown class or
+//! register-level code, so the buffers stay guest scratch until those callees have owned cores.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the accepted box scratch), stale incoming argument registers for callees that ignore them,
@@ -62,6 +63,9 @@ const ROLLER_MODIFIER_CTOR: u32 = 0x0035_da70;
 const MODIFIER_BLOCK_FORWARD_V43: u32 = 0x0035_3020;
 const MODIFIER_BLOCK_FORWARD_V42: u32 = 0x0035_3098;
 const MULTI_SPLINE_MODIFIER_ADD_REF: u32 = 0x0035_aad0;
+const MODIFIER_BLOCK_RENDER: u32 = 0x0035_2dd0;
+const WORLD_IS_OCCLUDED: u32 = 0x002d_2058;
+const UV_SCROLL_GET_MATRIX: u32 = 0x0035_fc20;
 const MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS: u32 = 0x0035_2b88;
 const MODIFIER_BLOCK_GET_TRANSFORM_RADIUS: u32 = 0x0035_2bf8;
 const MODIFIER_BLOCK_SET_TRANSFORM_BOUNDS: u32 = 0x0035_2bc0;
@@ -74,6 +78,42 @@ const MOD_OBJ_RUN_SCRIPT_EVENT: u32 = 0x0034_fe00;
 
 const OBJ_VTABLE: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x18;
+/// `ModObj_Render` fields: the model (the instance), its alpha and the hidden flag.
+const OBJ_ALPHA: u32 = 0x24;
+const OBJ_HIDDEN: u32 = 0x28;
+
+/// `gp`-relative globals read by `ModObj_Render`: the layer-switch table pointer and the graphics
+/// manager (its camera vtable pointer is at `+0x10d8`).
+const GP_LAYER_TABLE: u32 = 0x16c8;
+const GP_GFX_MAN: u32 = 0x2a90;
+const GFX_CAMERA_VTABLE: u32 = 0x10d8;
+/// Camera-vtable slots: cull-test `this` delta and function (0x2e8/0x2ec), the view-vector
+/// getter (0x158) and the draw (0x2f8).
+const CAM_TEST_DELTA: u32 = 0x2e8;
+const CAM_TEST_FN: u32 = 0x2ec;
+const CAM_VIEW_SLOT: u32 = 0x158;
+const CAM_DRAW_SLOT: u32 = 0x2f8;
+/// Object-vtable slots `ModObj_Render` calls.
+const SLOT_OWN_BOUNDS: u32 = 0x160;
+const SLOT_GET_BOUNDS: u32 = 0x168;
+const SLOT_HAS_OWN_MATRIX: u32 = 0xd0;
+const SLOT_GET_OWN_MATRIX: u32 = 0xd8;
+const SLOT_GET_MATRIX: u32 = 0xc0;
+/// The block implementation's kind slot (answer 7 marks the 0x2000 draw flag).
+const SLOT_IMPL_KIND: u32 = 0xd0;
+/// Model fields: flags, layer/pass bytes, bounding box, occlusion box and default extra part.
+const MODEL_FLAGS: u32 = 0x08;
+const MODEL_LAYER: u32 = 0x7d;
+const MODEL_PASS: u32 = 0x7e;
+const MODEL_BOX: u32 = 0x60;
+const MODEL_OCCLUDER: u32 = 0x50;
+const MODEL_EXTRA: u32 = 0x94;
+/// Modifier-block parts: the UV-scroll modifier (+4) and the extra part (+8).
+const BLOCK_UV_SCROLL: u32 = 0x04;
+const BLOCK_EXTRA: u32 = 0x08;
+/// `0x4ff1a0`: the identity matrix handed to the draw when the object has its own matrix.
+const IDENTITY_MATRIX: u64 = 0x004f_f1a0;
+const FLOAT_ONE: u32 = 0x3f80_0000;
 const OBJ_BLOCK: u32 = 0x1c;
 const OBJ_TIMER: u32 = 0x20;
 
@@ -108,6 +148,11 @@ const BOX_SCRATCH_BYTES: u32 = 0x40;
 const BOX_OLD_OFF: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+#[inline]
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.bus.read32(a)
+}
 
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -774,6 +819,205 @@ pub fn mod_obj_v23(c: &mut Cpu, this_full: u64) -> R<u64> {
     Ok(c.lw((node2 as u32).wrapping_add(NODE_STATE)))
 }
 
+// --- ModObj_Render (0x00356298). ---------------------------------------------------------------
+
+/// `block && *(block + off) != 0`.
+fn block_has(c: &mut Cpu, block: u64, off: u32) -> bool {
+    block != 0 && c.lw((block as u32).wrapping_add(off)) != 0
+}
+
+/// `void ModObj_Render(ModObj* self)` (0x356298). Draws the object unless its model's layer
+/// (`+0x7d`) or pass (`+0x7e`) is switched off, the model's flags (`+8`) lack bit 2, the object is
+/// hidden (`+0x28`), the camera test (the graphics manager's slot 93 over the object's own bounds
+/// or the model's box) answers 1, or (model box only) the world occludes it. First it renders the
+/// modifier block. Draw flags: 0x2000 (the block implementation's kind slot answered 7), 0x400
+/// (camera-tested), 0x20 (the test answered neither 0 nor 1), 2 (UV scroll). The draw is the
+/// graphics manager's slot 0x2f8 with the model, the extra part, the object's matrix (its own
+/// matrix slot, or the identity with the own-matrix pointer), the UV-scroll matrix and `self+0x24`
+/// in `f12`.
+pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
+    let this = this_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let layers = c.lw(gp.wrapping_add(GP_LAYER_TABLE)) as u32;
+    let table = c.lw(layers) as u32;
+    let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+    let layer = c.lbu(model.wrapping_add(MODEL_LAYER)) as u32;
+    let visible = layer == 0xff || {
+        let mode = c.lw(table.wrapping_add(layer << 3).wrapping_add(0x24)) ^ 6;
+        mode == 0 && {
+            let pass = c.lh(model.wrapping_add(MODEL_PASS)) as i16 as i32;
+            let off = pass.wrapping_mul(0x18) as u32;
+            c.lw(table.wrapping_add(off).wrapping_add(0x3f0)) ^ 3 == 0
+        }
+    };
+    if !visible {
+        return Ok(());
+    }
+
+    let mut flags: u32 = 0;
+    let gfx = c.lw(gp.wrapping_add(GP_GFX_MAN)) as u32;
+    let block = c.lw(this.wrapping_add(OBJ_BLOCK));
+    if block != 0 {
+        call_full(c, MODIFIER_BLOCK_RENDER, [block, 0, 0, 0, 0, 0, 0, 0])?;
+        let block = c.lw(this.wrapping_add(OBJ_BLOCK));
+        let imp = c.lw(block as u32);
+        if imp != 0 {
+            let vt = c.lw(imp as u32) as u32;
+            let (delta, func) = slot(c, vt, SLOT_IMPL_KIND);
+            let kind = call_full(
+                c,
+                func,
+                [sx((imp as u32).wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            if kind == 7 {
+                flags |= 0x2000;
+            }
+        }
+    }
+    let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+    if c.lw(model.wrapping_add(MODEL_FLAGS)) & 4 == 0 {
+        return Ok(());
+    }
+    if c.lw(this.wrapping_add(OBJ_HIDDEN)) != 0 {
+        return Ok(());
+    }
+
+    // Scratch: box min/max quads (+0/+0x10) and UV matrix (+0..0x40), view vector (+0x40).
+    with_frame(c, 0x50, |c, base| -> R<()> {
+        let (min, max, view) = (base, base.wrapping_add(0x10), base.wrapping_add(0x40));
+        let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
+        let (delta, func) = slot(c, vt, SLOT_OWN_BOUNDS);
+        let own_bounds = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+        let (test_fn, test_args) = if own_bounds == 0 {
+            let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+            let cam_vt = c.lw(gfx.wrapping_add(GFX_CAMERA_VTABLE)) as u32;
+            let corner: [u32; 6] =
+                std::array::from_fn(|i| rd32(c, model.wrapping_add(MODEL_BOX + 4 * i as u32)));
+            let test_delta = c.lh(cam_vt.wrapping_add(CAM_TEST_DELTA)) as u32;
+            for i in 0..3u32 {
+                wr32(c, min.wrapping_add(4 * i), corner[i as usize]);
+                wr32(c, max.wrapping_add(4 * i), corner[3 + i as usize]);
+            }
+            wr32(c, min.wrapping_add(0xc), FLOAT_ONE);
+            wr32(c, max.wrapping_add(0xc), FLOAT_ONE);
+            let vt = c.lw(gfx.wrapping_add(GFX_CAMERA_VTABLE)) as u32;
+            let (qd, qf) = slot(c, vt, CAM_VIEW_SLOT);
+            call_full(
+                c,
+                qf,
+                [sx(view), sx(gfx.wrapping_add(qd)), 0, 0, 0, 0, 0, 0],
+            )?;
+            let test_fn = c.lw(cam_vt.wrapping_add(CAM_TEST_FN)) as u32;
+            (
+                test_fn,
+                [sx(gfx.wrapping_add(test_delta)), sx(min), sx(max), sx(view)],
+            )
+        } else {
+            let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
+            let (delta, func) = slot(c, vt, SLOT_GET_BOUNDS);
+            let bounds = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+            let cam_vt = c.lw(gfx.wrapping_add(GFX_CAMERA_VTABLE)) as u32;
+            let test_delta = c.lh(cam_vt.wrapping_add(CAM_TEST_DELTA)) as u32;
+            let (qd, qf) = slot(c, cam_vt, CAM_VIEW_SLOT);
+            call_full(
+                c,
+                qf,
+                [sx(view), sx(gfx.wrapping_add(qd)), 0, 0, 0, 0, 0, 0],
+            )?;
+            let test_fn = c.lw(cam_vt.wrapping_add(CAM_TEST_FN)) as u32;
+            (
+                test_fn,
+                [
+                    sx(gfx.wrapping_add(test_delta)),
+                    bounds,
+                    sx((bounds as u32).wrapping_add(0x10)),
+                    sx(view),
+                ],
+            )
+        };
+        let [a0, a1, a2, a3] = test_args;
+        let answer = call_full(c, test_fn, [a0, a1, a2, a3, 0, 0, 0, 0])?;
+        if answer == 1 {
+            return Ok(());
+        }
+        flags |= 0x400;
+        if answer != 0 {
+            flags |= 0x20;
+        }
+        if own_bounds == 0 {
+            let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+            let occluded = call_full(
+                c,
+                WORLD_IS_OCCLUDED,
+                [sx(model.wrapping_add(MODEL_OCCLUDER)), 0, 0, 0, 0, 0, 0, 0],
+            )?;
+            if occluded != 0 {
+                return Ok(());
+            }
+        }
+
+        // The object's matrix (and its own extra matrix when the slot says it has one).
+        let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
+        let (delta, func) = slot(c, vt, SLOT_HAS_OWN_MATRIX);
+        let has_own = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])? != 0;
+        let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
+        let (own_matrix, matrix) = if has_own {
+            let (delta, func) = slot(c, vt, SLOT_GET_OWN_MATRIX);
+            let own = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+            (own, IDENTITY_MATRIX)
+        } else {
+            let (delta, func) = slot(c, vt, SLOT_GET_MATRIX);
+            let m = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+            (0, m)
+        };
+
+        // The UV-scroll matrix of the modifier block (the lent buffer receives it).
+        let mut block = c.lw(this.wrapping_add(OBJ_BLOCK));
+        let mut uv_matrix = 0u64;
+        if block_has(c, block, BLOCK_UV_SCROLL) {
+            let uv = c.lw((block as u32).wrapping_add(BLOCK_UV_SCROLL));
+            if uv != 0 {
+                uv_matrix = call_full(c, UV_SCROLL_GET_MATRIX, [uv, sx(base), 0, 0, 0, 0, 0, 0])?;
+            }
+            block = c.lw(this.wrapping_add(OBJ_BLOCK));
+            flags |= 2;
+        }
+        // The block's extra part (+0x24 into it), else the model's `+0x94`.
+        let extra = if block_has(c, block, BLOCK_EXTRA) {
+            let part = c.lw((block as u32).wrapping_add(BLOCK_EXTRA));
+            if part != 0 {
+                sx((part as u32).wrapping_add(0x24))
+            } else {
+                0
+            }
+        } else {
+            let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+            c.lw(model.wrapping_add(MODEL_EXTRA))
+        };
+
+        // draw(gfx, model, extra, matrix, own matrix, uv matrix, flags; alpha in f12).
+        let cam_vt = c.lw(gfx.wrapping_add(GFX_CAMERA_VTABLE)) as u32;
+        c.f[12] = rd32(c, this.wrapping_add(OBJ_ALPHA));
+        let (dd, df) = slot(c, cam_vt, CAM_DRAW_SLOT);
+        let model = c.lw(this.wrapping_add(OBJ_INSTANCE));
+        call_full(
+            c,
+            df,
+            [
+                sx(gfx.wrapping_add(dd)),
+                model,
+                extra,
+                matrix,
+                own_matrix,
+                uv_matrix,
+                flags as u64,
+                0,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -865,6 +1109,12 @@ fn a_mod_obj_add_boost_modifier(c: &mut Cpu) {
 fn a_mod_obj_add_roller_modifier(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = mod_obj_add_roller_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_void(c, ra, r);
+}
+
+fn a_mod_obj_render(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = mod_obj_render(c, arg64(c, 0));
     done_void(c, ra, r);
 }
 
@@ -972,7 +1222,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_mod_obj_add_roller_modifier,
         "ModObj_AddRollerModifier",
     ),
-    // 0x0035_6298 ModObj_Render is held (Rule 4, slot-43 out-vector at frame+0x40 / frame+0).
+    (0x0035_6298, a_mod_obj_render, "ModObj_Render"),
     (0x0035_68b0, a_mod_obj_v50, "ModObj_v50"),
     (0x0035_6a70, a_mod_obj_v39, "ModObj_v39"),
     (0x0035_6ab8, a_mod_obj_v43, "ModObj_v43"),
@@ -1025,6 +1275,16 @@ mod tests {
     const CFG_POS_COUNT: u32 = 0x80;
     const CFG_MUT_ADDR2: u32 = 0x84;
     const CFG_MUT_VAL2: u32 = 0x88;
+    // `ModObj_Render` scripted answers (64-bit lanes).
+    const CFG_R_KIND: u32 = 0x100;
+    const CFG_R_OWN: u32 = 0x108;
+    const CFG_R_BOUNDS: u32 = 0x110;
+    const CFG_R_TEST: u32 = 0x118;
+    const CFG_R_HAS: u32 = 0x120;
+    const CFG_R_OWNM: u32 = 0x128;
+    const CFG_R_MATRIX: u32 = 0x130;
+    const CFG_R_OCC: u32 = 0x138;
+    const CFG_R_UV: u32 = 0x140;
 
     // Fixture objects (all 16-byte aligned).
     const SELF: u32 = F + 0x2000;
@@ -1088,6 +1348,15 @@ mod tests {
     const T_POS_TOGGLE: u32 = F + 0x7090;
     const T_NOTIFY_A: u32 = F + 0x70a0;
     const T_NOTIFY_B: u32 = F + 0x70b0;
+    const T_R_KIND: u32 = F + 0x70c0;
+    const T_R_OWN: u32 = F + 0x70d0;
+    const T_R_BOUNDS: u32 = F + 0x70e0;
+    const T_R_VIEW: u32 = F + 0x70f0;
+    const T_R_TEST: u32 = F + 0x7100;
+    const T_R_HAS: u32 = F + 0x7110;
+    const T_R_OWNM: u32 = F + 0x7120;
+    const T_R_MATRIX: u32 = F + 0x7130;
+    const T_R_DRAW: u32 = F + 0x7140;
 
     fn full64(r: &mut Rng) -> u64 {
         ((r.next_u32() as u64) << 32) | r.next_u32() as u64
@@ -1368,6 +1637,15 @@ mod tests {
             }
             c.g[V0][0] = 0;
         };
+        fake_block_render s11 OVERRIDE_00352DD0 f_00352dd0__generated |c| {
+            c.g[V0][0] = 0;
+        };
+        fake_is_occluded s09 OVERRIDE_002D2058 f_002d2058__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_R_OCC);
+        };
+        fake_uv_matrix s12 OVERRIDE_0035FC20 f_0035fc20__generated |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_R_UV);
+        };
         fake_world_nash s09 OVERRIDE_002D1BE0 f_002d1be0__generated |c| {
             let a0 = c.g[A0][0];
             let a1 = c.g[A1][0];
@@ -1459,6 +1737,14 @@ mod tests {
                 journal(c, J_MISS_NOTIFY, 0, a0);
                 c.g[V0][0] = c.bus.read64(CFG + CFG_RET);
             }
+            T_R_KIND => c.g[V0][0] = c.bus.read64(CFG + CFG_R_KIND),
+            T_R_OWN => c.g[V0][0] = c.bus.read64(CFG + CFG_R_OWN),
+            T_R_BOUNDS => c.g[V0][0] = c.bus.read64(CFG + CFG_R_BOUNDS),
+            T_R_TEST => c.g[V0][0] = c.bus.read64(CFG + CFG_R_TEST),
+            T_R_HAS => c.g[V0][0] = c.bus.read64(CFG + CFG_R_HAS),
+            T_R_OWNM => c.g[V0][0] = c.bus.read64(CFG + CFG_R_OWNM),
+            T_R_MATRIX => c.g[V0][0] = c.bus.read64(CFG + CFG_R_MATRIX),
+            T_R_VIEW | T_R_DRAW => {}
             _ => {}
         }
     }
@@ -1501,6 +1787,193 @@ mod tests {
                 $adm(c);
             }
         };
+    }
+
+    // --- ModObj_Render. ------------------------------------------------------------------------
+    // Branches (by seed): layer off (0xff always on; layer mode != 6; pass mode != 3; negative
+    // pass index); no block, block without implementation, implementation kind 7 or not (0x2000);
+    // model flag bit 2 clear; hidden; own bounds (slot 0x160) zero (model box into min/max quads,
+    // slot-43 view vector) or non-zero (slot 0x168 bounds, `+0x10` second argument); camera test
+    // answer 0 / 1 (culled) / 2 / a noncanonical 64-bit lane (0x20 flag); occluded (box case);
+    // own matrix slot (identity plus own pointer) or plain matrix; block with/without UV scroll
+    // (0x2) and with/without the extra part (+8, else the model's +0x94).
+
+    pair_void!(
+        old_render,
+        new_render,
+        ssx3_ee::s11::f_00356298__generated,
+        a_mod_obj_render
+    );
+
+    #[test]
+    fn mod_obj_render_boundary() {
+        const MODEL: u32 = F + 0x8000;
+        const LAYER_PP: u32 = F + 0x8100;
+        const LTABLE: u32 = F + 0x8200;
+        const GFX: u32 = F + 0x9000;
+        const CAMVT: u32 = F + 0xa200;
+        const UVOBJ: u32 = F + 0xa600;
+        const PART: u32 = F + 0xa700;
+        const OBJ_VT: u32 = F + 0xa800;
+        const IMP_VT: u32 = F + 0xa900;
+        fakes::boundary(old_render, new_render, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_6298);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, BLOCK, 0x20 / 4);
+            fill(c, &mut r, NODE, 0x10 / 4);
+            fill(c, &mut r, MODEL, 0x100 / 4);
+            fill(c, &mut r, PART, 0x40 / 4);
+            fill(c, &mut r, UVOBJ, 0x40 / 4);
+            for i in 0..0x140u32 {
+                put32(c, LTABLE + 4 * i, r.next_u32() & 7);
+            }
+            let gp = c.g[GP][0] as u32;
+            put32(c, gp + 0x16c8, LAYER_PP);
+            put32(c, LAYER_PP, LTABLE);
+            put32(c, gp + 0x2a90, GFX);
+            put32(c, GFX + 0x10d8, CAMVT);
+            // Layer and pass switches.
+            let (layer, layer_mode, pass, pass_mode) = match seed % 6 {
+                0 => (0xffu8, 6, 1i16, 3),
+                1 => (2, 5, 1, 3),
+                2 => (2, 6, 1, 4),
+                3 => (2, 6, -1, 3),
+                _ => (2, 6, 1, 3),
+            };
+            c.bus.write8(MODEL + MODEL_LAYER, layer);
+            c.bus.write16(MODEL + MODEL_PASS, pass as u16);
+            put32(c, LTABLE + (2 << 3) + 0x24, layer_mode);
+            put32(c, LTABLE + (0x3f0 + 0x18 * 1), pass_mode);
+            put32(c, LTABLE + (0x3f0 - 0x18), pass_mode);
+            let flags = if seed % 9 == 0 {
+                0
+            } else {
+                4 | (r.next_u32() & !4)
+            };
+            put32(c, MODEL + MODEL_FLAGS, flags);
+            put32(c, SELF + OBJ_INSTANCE, MODEL);
+            put32(c, SELF + OBJ_HIDDEN, if seed % 11 == 0 { 3 } else { 0 });
+            put32(c, SELF + OBJ_ALPHA, r.f32(1.0));
+            put32(c, SELF + OBJ_VTABLE, OBJ_VT);
+            // Modifier block: implementation (kind 7 or not), UV scroll, extra part.
+            put32(c, SELF + OBJ_BLOCK, if seed % 7 == 0 { 0 } else { BLOCK });
+            put32(c, BLOCK, if (seed / 3) % 3 == 0 { 0 } else { NODE });
+            put32(
+                c,
+                BLOCK + BLOCK_UV_SCROLL,
+                if (seed / 2) % 3 == 0 { UVOBJ } else { 0 },
+            );
+            put32(
+                c,
+                BLOCK + BLOCK_EXTRA,
+                if (seed / 5) % 3 == 0 { PART } else { 0 },
+            );
+            put32(c, NODE, IMP_VT);
+            put_slot(c, IMP_VT, SLOT_IMPL_KIND, delta_for(seed, &mut r), T_R_KIND);
+            put64(
+                c,
+                CFG + CFG_R_KIND,
+                if seed % 2 == 0 {
+                    7
+                } else {
+                    0xdead_beef_0000_0007
+                },
+            );
+            // Object slots.
+            put_slot(
+                c,
+                OBJ_VT,
+                SLOT_OWN_BOUNDS,
+                delta_for(seed + 1, &mut r),
+                T_R_OWN,
+            );
+            put_slot(
+                c,
+                OBJ_VT,
+                SLOT_GET_BOUNDS,
+                delta_for(seed + 2, &mut r),
+                T_R_BOUNDS,
+            );
+            put_slot(
+                c,
+                OBJ_VT,
+                SLOT_HAS_OWN_MATRIX,
+                delta_for(seed + 3, &mut r),
+                T_R_HAS,
+            );
+            put_slot(
+                c,
+                OBJ_VT,
+                SLOT_GET_OWN_MATRIX,
+                delta_for(seed + 4, &mut r),
+                T_R_OWNM,
+            );
+            put_slot(
+                c,
+                OBJ_VT,
+                SLOT_GET_MATRIX,
+                delta_for(seed + 5, &mut r),
+                T_R_MATRIX,
+            );
+            let own = if (seed / 2) % 2 == 0 {
+                0
+            } else {
+                high_bits(&mut r, seed) | (F + 0xaa00) as u64
+            };
+            put64(c, CFG + CFG_R_OWN, own);
+            put64(
+                c,
+                CFG + CFG_R_BOUNDS,
+                high_bits(&mut r, seed + 1) | (F + 0xaa00) as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_R_HAS,
+                if seed % 3 == 0 { full64(&mut r) | 1 } else { 0 },
+            );
+            put64(c, CFG + CFG_R_OWNM, full64(&mut r));
+            put64(c, CFG + CFG_R_MATRIX, full64(&mut r));
+            put64(
+                c,
+                CFG + CFG_R_OCC,
+                if (seed / 3) % 2 == 0 {
+                    0
+                } else {
+                    full64(&mut r) | 1
+                },
+            );
+            put64(c, CFG + CFG_R_UV, full64(&mut r));
+            let test = match (seed / 4) % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                _ => 0xdead_beef_0000_0001,
+            };
+            put64(c, CFG + CFG_R_TEST, test);
+            // Camera slots: view getter (0x158), cull test (0x2e8/0x2ec), draw (0x2f8).
+            put_slot(
+                c,
+                CAMVT,
+                CAM_VIEW_SLOT,
+                delta_for(seed + 6, &mut r),
+                T_R_VIEW,
+            );
+            put_slot(
+                c,
+                CAMVT,
+                CAM_TEST_DELTA,
+                delta_for(seed + 7, &mut r),
+                T_R_TEST,
+            );
+            put_slot(
+                c,
+                CAMVT,
+                CAM_DRAW_SLOT,
+                delta_for(seed + 8, &mut r),
+                T_R_DRAW,
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        });
     }
 
     // --- ModObj_v14. -------------------------------------------------------------------------

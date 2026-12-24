@@ -7,8 +7,10 @@
 //! Calls into code that is still register-level (including the same-unit
 //! `libmpeg_SetupPredBlock`) go by address with whole 64-bit register lanes (`call_full`), so
 //! the call logs match the generated bodies'. `libmpeg_FormPredictions` lends its old `0xf0`-byte
-//! stack frame for the four outgoing stack arguments of `libmpeg_SetupPredBlock`, the four-word
-//! `DMV` output buffer of `libmpeg_DualPrimeArithmetic` and its four-word `ref[2][2]` table.
+//! stack frame only for the four outgoing stack arguments of `libmpeg_SetupPredBlock` and its
+//! four-word `ref[2][2]` table. The macroblock's `PMV`/`mvfs`/`dmv` arrays are an owned
+//! [`MbVectors`] value (`lib_mpeg_form_predictions_value`; the guest-pointer entry reads them
+//! and calls the core), and the dual-prime derivation is `dual_prime_value` (no output buffer).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, dead
 //! `LO`/`HI` writes of the `mult` instructions, stale argument registers for callees that ignore
@@ -17,6 +19,7 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
+use crate::seg_2fe810_7::dual_prime_value;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
@@ -28,6 +31,7 @@ type R<T> = Result<T, Unwound>;
 /// `libmpeg_SetupPredBlock` (0x00404758).
 const LIBMPEG_SETUP_PRED_BLOCK: u32 = 0x0040_4758;
 /// `libmpeg_DualPrimeArithmetic` (0x00405e30).
+#[cfg(all(test, feature = "ee-reference"))]
 const LIBMPEG_DUAL_PRIME: u32 = 0x0040_5e30;
 /// `libmpeg_Errorf` (0x00403470).
 const LIBMPEG_ERRORF: u32 = 0x0040_3470;
@@ -86,8 +90,6 @@ const MSG_BACKWARD_FRAME: u32 = 0x0049_7e78;
 
 /// Old frame size of `libmpeg_FormPredictions` (outgoing stack arguments, `DMV`, `ref` table).
 const FORM_FRAME: u32 = 0xf0;
-/// Offsets inside that frame.
-const FRAME_DMV: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -366,34 +368,61 @@ fn call_setup_pred_block(
     )
 }
 
-fn call_dual_prime(c: &mut Cpu, dec: u64, dmv_ptr: u32, dmv: u64, a3: u64, t0: u64) -> R<u64> {
-    call_full(
-        c,
-        LIBMPEG_DUAL_PRIME,
-        [dec, sx(dmv_ptr), dmv, a3, t0, 0, 0, 0],
-    )
-}
-
 fn call_errorf(c: &mut Cpu, dec: u64, msg: u32, mtype: u64) -> R<u64> {
     call_full(c, LIBMPEG_ERRORF, [dec, sx(msg), mtype, 0, 0, 0, 0, 0])
+}
+
+/// The macroblock's predictor, field-select and dual-prime vectors as Rust values: what the
+/// guest passed around as `pmv[8]`, `mvfs[4]` and `dmv[4]` stack arrays (`libmpeg_DecodeSlice`'s
+/// frame). `pmv` is `{fwd[2], bwd[2]}` for two vectors (words 0..4, 4..8 for the second
+/// vector of each direction), `field_select` the four select words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MbVectors {
+    pub pmv: [u32; 8],
+    pub field_select: [u32; 4],
+    pub dm_vector: [u32; 4],
+}
+
+/// Read `N` guest words from `addr`.
+pub fn read_words<const N: usize>(c: &mut Cpu, addr: u32) -> [u32; N] {
+    let mut out = [0u32; N];
+    for (i, w) in out.iter_mut().enumerate() {
+        *w = c.lw(addr.wrapping_add(4 * i as u32)) as u32;
+    }
+    out
+}
+
+/// Write `words` to guest memory at `addr`.
+pub fn write_words(c: &mut Cpu, addr: u32, words: &[u32]) {
+    for (i, w) in words.iter().enumerate() {
+        c.sw(addr.wrapping_add(4 * i as u32), sx(*w));
+    }
+}
+
+/// Predictor word `i`, sign-extended as an `lw` leaves it.
+fn pm(v: &MbVectors, i: usize) -> u64 {
+    sx(v.pmv[i])
+}
+
+/// Field-select word `i`, sign-extended.
+fn fs(v: &MbVectors, i: usize) -> u64 {
+    sx(v.field_select[i])
 }
 
 /// `libmpeg_FormPredictions(dec, bx, by, mbtype, mtype, PMV, mvfs, dmv)` (0x404050): clears the
 /// current prediction slot count, builds the forward prediction (frame or field, one/two blocks,
 /// dual prime or error) and the backward prediction, and returns the `v0` the old epilogue left
 /// (`3` when the backward flag is clear, otherwise the last prediction/Errorf call's `v0`).
-pub fn lib_mpeg_form_predictions(
+pub fn lib_mpeg_form_predictions_value(
     c: &mut Cpu,
     dec_full: u64,
     bx_full: u64,
     by_full: u64,
     mbtype: u32,
     mtype: u64,
-    pmv: u32,
-    mvfs: u32,
-    dmv_full: u64,
+    v: &MbVectors,
 ) -> R<u64> {
-    with_stack(c, FORM_FRAME, |c, frame| {
+    with_stack(c, FORM_FRAME, |c, _frame| {
         let dec = dec_full as u32;
         let cur0 = c.lw(dec.wrapping_add(DEC_SLOT_INDEX)) as u32;
         let slot0 = cur0.wrapping_mul(DEC_SLOT_STRIDE);
@@ -409,18 +438,18 @@ pub fn lib_mpeg_form_predictions(
             let mode = c.lw(dec.wrapping_add(DEC_FRAME_MODE)) as u32;
             if mode == 3 {
                 if mtype == 2 || !fwd {
-                    let p0 = c.lw(pmv);
-                    let p1 = c.lw(pmv.wrapping_add(4));
+                    let p0 = pm(v, 0);
+                    let p1 = pm(v, 1);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
                     let _ = call_setup_pred_block(
                         c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32,
                         p1 as u32, 0, 0,
                     )?;
                 } else if mtype == 1 {
-                    let p1 = c.lw(pmv.wrapping_add(4));
-                    let p0 = c.lw(pmv);
+                    let p1 = pm(v, 1);
+                    let p0 = pm(v, 0);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let mv00 = c.lw(mvfs);
+                    let mv00 = fs(v, 0);
                     let _ = call_setup_pred_block(
                         c,
                         dec_full,
@@ -436,10 +465,10 @@ pub fn lib_mpeg_form_predictions(
                         1,
                         0,
                     )?;
-                    let p11 = c.lw(pmv.wrapping_add(0x14));
-                    let p10 = c.lw(pmv.wrapping_add(0x10));
+                    let p11 = pm(v, 5);
+                    let p10 = pm(v, 4);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let mv10 = c.lw(mvfs.wrapping_add(8));
+                    let mv10 = fs(v, 2);
                     let _ = call_setup_pred_block(
                         c,
                         dec_full,
@@ -456,18 +485,17 @@ pub fn lib_mpeg_form_predictions(
                         0,
                     )?;
                 } else if mtype == 3 {
-                    let p1 = c.lw(pmv.wrapping_add(4));
-                    let p0 = c.lw(pmv);
-                    let _ = call_dual_prime(
+                    let p1 = pm(v, 1);
+                    let p0 = pm(v, 0);
+                    let dp = dual_prime_value(
                         c,
-                        dec_full,
-                        frame.wrapping_add(FRAME_DMV),
-                        dmv_full,
+                        dec,
+                        [v.dm_vector[0], v.dm_vector[1]],
                         p0,
                         sx(asr(p1 as u32, 1)),
-                    )?;
-                    let p1 = c.lw(pmv.wrapping_add(4));
-                    let p0 = c.lw(pmv);
+                    );
+                    let p1 = pm(v, 1);
+                    let p0 = pm(v, 0);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
                     let _ = call_setup_pred_block(
                         c,
@@ -484,14 +512,14 @@ pub fn lib_mpeg_form_predictions(
                         sel,
                         0,
                     )?;
-                    let dmv0 = c.lw(frame.wrapping_add(FRAME_DMV)) as u32;
-                    let dmv1 = c.lw(frame.wrapping_add(FRAME_DMV + 4)) as u32;
+                    let dmv0 = dp.out[0];
+                    let dmv1 = dp.out[1];
                     let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
                     let _ = call_setup_pred_block(
                         c, dec_full, reference, 1, 0, 0, 8, bx_full, by_full, dmv0, dmv1, sel, sel,
                     )?;
-                    let p1 = c.lw(pmv.wrapping_add(4));
-                    let p0 = c.lw(pmv);
+                    let p1 = pm(v, 1);
+                    let p0 = pm(v, 0);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
                     let _ = call_setup_pred_block(
                         c,
@@ -508,8 +536,8 @@ pub fn lib_mpeg_form_predictions(
                         sel,
                         0,
                     )?;
-                    let dmv20 = c.lw(frame.wrapping_add(FRAME_DMV + 8)) as u32;
-                    let dmv21 = c.lw(frame.wrapping_add(FRAME_DMV + 0xc)) as u32;
+                    let dmv20 = dp.out[2];
+                    let dmv21 = dp.out[3];
                     let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
                     let _ = call_setup_pred_block(
                         c, dec_full, reference, 0, 1, 0, 8, bx_full, by_full, dmv20, dmv21, sel,
@@ -531,15 +559,15 @@ pub fn lib_mpeg_form_predictions(
                 if structure == 2 {
                     let flag = c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32;
                     if flag != 0 {
-                        let mv00 = c.lw(mvfs) as u32;
+                        let mv00 = fs(v, 0) as u32;
                         sel = (cur_b != mv00) as u32;
                     }
                 }
                 if mtype == 1 || !fwd {
-                    let which = c.lw(mvfs) as u32;
+                    let which = fs(v, 0) as u32;
                     let reference = refs[sel as usize][(which & 1) as usize];
-                    let p0 = c.lw(pmv);
-                    let p1 = c.lw(pmv.wrapping_add(4));
+                    let p0 = pm(v, 0);
+                    let p1 = pm(v, 1);
                     let _ = call_setup_pred_block(
                         c,
                         dec_full,
@@ -556,10 +584,10 @@ pub fn lib_mpeg_form_predictions(
                         0,
                     )?;
                 } else if mtype == 2 {
-                    let which = c.lw(mvfs) as u32;
+                    let which = fs(v, 0) as u32;
                     let reference = refs[sel as usize][(which & 1) as usize];
-                    let p1 = c.lw(pmv.wrapping_add(4));
-                    let p0 = c.lw(pmv);
+                    let p1 = pm(v, 1);
+                    let p0 = pm(v, 0);
                     let _ = call_setup_pred_block(
                         c,
                         dec_full,
@@ -580,15 +608,15 @@ pub fn lib_mpeg_form_predictions(
                     if structure2 == 2 {
                         flag = c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32;
                     }
-                    let mv10 = c.lw(mvfs.wrapping_add(8)) as u32;
+                    let mv10 = fs(v, 2) as u32;
                     sel = if structure2 == 2 && flag != 0 && cur_b != mv10 {
                         1
                     } else {
                         0
                     };
                     let reference = refs[sel as usize][(mv10 & 1) as usize];
-                    let p10 = c.lw(pmv.wrapping_add(0x10));
-                    let p11 = c.lw(pmv.wrapping_add(0x14));
+                    let p10 = pm(v, 4);
+                    let p11 = pm(v, 5);
                     let _ = call_setup_pred_block(
                         c,
                         dec_full,
@@ -610,18 +638,11 @@ pub fn lib_mpeg_form_predictions(
                     } else {
                         0
                     };
-                    let p0 = c.lw(pmv);
-                    let p1 = c.lw(pmv.wrapping_add(4));
-                    let _ = call_dual_prime(
-                        c,
-                        dec_full,
-                        frame.wrapping_add(FRAME_DMV),
-                        dmv_full,
-                        p0,
-                        p1,
-                    )?;
-                    let p1 = c.lw(pmv.wrapping_add(4));
-                    let p0 = c.lw(pmv);
+                    let p0 = pm(v, 0);
+                    let p1 = pm(v, 1);
+                    let dp = dual_prime_value(c, dec, [v.dm_vector[0], v.dm_vector[1]], p0, p1);
+                    let p1 = pm(v, 1);
+                    let p0 = pm(v, 0);
                     let reference = refs[0][(cur_b & 1) as usize];
                     let _ = call_setup_pred_block(
                         c,
@@ -638,8 +659,8 @@ pub fn lib_mpeg_form_predictions(
                         0,
                         0,
                     )?;
-                    let dmv0 = c.lw(frame.wrapping_add(FRAME_DMV)) as u32;
-                    let dmv1 = c.lw(frame.wrapping_add(FRAME_DMV + 4)) as u32;
+                    let dmv0 = dp.out[0];
+                    let dmv1 = dp.out[1];
                     let reference = refs[sel as usize][(1 - cur_b) as usize];
                     let _ = call_setup_pred_block(
                         c,
@@ -668,18 +689,18 @@ pub fn lib_mpeg_form_predictions(
             if mode == 3 {
                 sel = 1;
                 if mtype == 2 {
-                    let p1 = c.lw(pmv.wrapping_add(0xc));
-                    let p0 = c.lw(pmv.wrapping_add(8));
+                    let p1 = pm(v, 3);
+                    let p0 = pm(v, 2);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
                     final_v0 = call_setup_pred_block(
                         c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32,
                         p1 as u32, 0, avg,
                     )?;
                 } else {
-                    let p1 = c.lw(pmv.wrapping_add(0xc));
-                    let p0 = c.lw(pmv.wrapping_add(8));
+                    let p1 = pm(v, 3);
+                    let p0 = pm(v, 2);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
-                    let mv01 = c.lw(mvfs.wrapping_add(4));
+                    let mv01 = fs(v, 1);
                     call_setup_pred_block(
                         c,
                         dec_full,
@@ -695,9 +716,9 @@ pub fn lib_mpeg_form_predictions(
                         sel,
                         avg,
                     )?;
-                    let p11 = c.lw(pmv.wrapping_add(0x1c));
-                    let p10 = c.lw(pmv.wrapping_add(0x18));
-                    let mv11 = c.lw(mvfs.wrapping_add(0xc));
+                    let p11 = pm(v, 7);
+                    let p10 = pm(v, 6);
+                    let mv11 = fs(v, 3);
                     let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
                     final_v0 = call_setup_pred_block(
                         c,
@@ -716,36 +737,36 @@ pub fn lib_mpeg_form_predictions(
                     )?;
                 }
             } else if mtype == 1 {
-                let reference = if c.lw(mvfs.wrapping_add(4)) != 0 {
+                let reference = if fs(v, 1) != 0 {
                     c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
                 } else {
                     c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
                 };
-                let p1 = c.lw(pmv.wrapping_add(0xc));
-                let p0 = c.lw(pmv.wrapping_add(8));
+                let p1 = pm(v, 3);
+                let p0 = pm(v, 2);
                 final_v0 = call_setup_pred_block(
                     c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32, p1 as u32, 0,
                     avg,
                 )?;
             } else if mtype == 2 {
-                let reference = if c.lw(mvfs.wrapping_add(4)) != 0 {
+                let reference = if fs(v, 1) != 0 {
                     c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
                 } else {
                     c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
                 };
-                let p0 = c.lw(pmv.wrapping_add(8));
-                let p1 = c.lw(pmv.wrapping_add(0xc));
+                let p0 = pm(v, 2);
+                let p1 = pm(v, 3);
                 call_setup_pred_block(
                     c, dec_full, reference, 0, 0, 0, 8, bx_full, by_full, p0 as u32, p1 as u32, 0,
                     avg,
                 )?;
-                let reference = if c.lw(mvfs.wrapping_add(0xc)) != 0 {
+                let reference = if fs(v, 3) != 0 {
                     c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
                 } else {
                     c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
                 };
-                let p11 = c.lw(pmv.wrapping_add(0x1c));
-                let p10 = c.lw(pmv.wrapping_add(0x18));
+                let p11 = pm(v, 7);
+                let p10 = pm(v, 6);
                 final_v0 = call_setup_pred_block(
                     c, dec_full, reference, 0, 0, 8, 8, bx_full, by_full, p10 as u32, p11 as u32,
                     0, avg,
@@ -756,6 +777,27 @@ pub fn lib_mpeg_form_predictions(
         }
         Ok(final_v0)
     })
+}
+
+/// `libmpeg_FormPredictions` over the guest's pointers: reads the three arrays, runs the owned
+/// core and writes nothing back (the old body only read them).
+pub fn lib_mpeg_form_predictions(
+    c: &mut Cpu,
+    dec_full: u64,
+    bx_full: u64,
+    by_full: u64,
+    mbtype: u32,
+    mtype: u64,
+    pmv: u32,
+    mvfs: u32,
+    dmv_full: u64,
+) -> R<u64> {
+    let v = MbVectors {
+        pmv: read_words(c, pmv),
+        field_select: read_words(c, mvfs),
+        dm_vector: read_words(c, dmv_full as u32),
+    };
+    lib_mpeg_form_predictions_value(c, dec_full, bx_full, by_full, mbtype, mtype, &v)
 }
 
 fn a_lib_mpeg_form_predictions(c: &mut Cpu) {
@@ -808,11 +850,9 @@ mod tests {
     const RESULT: u32 = F;
     const RESULT_PC: u32 = F + 8;
     const SETUP_COUNT: u32 = F + 0x100;
-    const DUAL_COUNT: u32 = F + 0x104;
     const ERR_COUNT: u32 = F + 0x108;
     const CFG_UNWIND: u32 = F + 0x10c;
     const SETUP_JOURNAL: u32 = F + 0x200;
-    const DUAL_JOURNAL: u32 = F + 0x600;
     const ERR_JOURNAL: u32 = F + 0x700;
     const DEC: u32 = F + 0x1000;
     const REF: u32 = F + 0x3000;
@@ -833,7 +873,6 @@ mod tests {
         c.bus.write64(RESULT_PC, 0);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(SETUP_COUNT, 0);
-        c.bus.write32(DUAL_COUNT, 0);
         c.bus.write32(ERR_COUNT, 0);
         c.bus.write32(CFG_UNWIND, 0);
         r
@@ -921,39 +960,6 @@ mod tests {
         }
     }
 
-    fn fake_dual_prime(c: &mut Cpu) {
-        if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_dual_prime),
-                ssx3_ee::s15::f_00405e30__generated,
-            );
-        }
-        let n = c.bus.read32(DUAL_COUNT);
-        let out = c.g[A1][0] as u32;
-        let a0 = c.g[A0][0];
-        let a2 = c.g[A2][0];
-        let a3 = c.g[A3][0];
-        let t0 = c.g[T0][0];
-        let base = DUAL_JOURNAL + (n % 8) * 0x20;
-        for (i, v) in [a0, a2, a3, t0].into_iter().enumerate() {
-            c.bus.write64(base + 8 * i as u32, v);
-        }
-        let h = fakes::mix(a2 ^ a3.rotate_left(9) ^ t0);
-        for i in 0..4u32 {
-            let v = fakes::mix(h + i as u64) as u32 % 64;
-            c.bus.write32(out.wrapping_add(4 * i), v);
-        }
-        c.bus.write32(DUAL_COUNT, n.wrapping_add(1));
-        c.g[V0][0] = fake_reply(n, LIBMPEG_DUAL_PRIME);
-        c.g[V1][0] = 0;
-        if c.bus.read32(CFG_UNWIND) != 0 {
-            c.pc = 0xdead_0000;
-        } else {
-            c.pc = c.g[RA][0] as u32;
-        }
-    }
-
     fn fake_errorf(c: &mut Cpu) {
         if !armed(c) {
             return fall_back(
@@ -986,16 +992,21 @@ mod tests {
                 prev_cell(fake_setup_pred_block),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405E30),
-                fake_dual_prime,
-                prev_cell(fake_dual_prime),
-            );
-            hook(
                 addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403470),
                 fake_errorf,
                 prev_cell(fake_errorf),
             );
         });
+    }
+
+    /// The typed side computes the dual-prime vectors in Rust (`dual_prime_value`): the old
+    /// side's real `libmpeg_DualPrimeArithmetic` entry is not compared.
+    fn drop_dual_prime(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == LIBMPEG_DUAL_PRIME {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
     }
 
     // --- libmpeg_SetupPredBlock. ---------------------------------------------------------------
@@ -1079,65 +1090,72 @@ mod tests {
     #[test]
     fn lib_mpeg_form_predictions_boundary() {
         install_fakes();
-        fakes::boundary(old_form, new_form, 384, &|c: &mut Cpu, seed: u32| {
-            let mut r = prepare(c, seed, ENTRY_FORM);
-            fill(c, &mut r, DEC, 0x400);
-            fill(c, &mut r, PMV, 16);
-            fill(c, &mut r, MVFS, 8);
-            fill(c, &mut r, DMV, 16);
-            let mtype_sel = seed % 6;
-            let mb_sel = (seed / 6) % 4;
-            let mode_sel = (seed / 24) % 4;
-            let structure_sel = (seed / 96) % 4;
-            let mbtype = [0u32, 4, 8, 12][mb_sel as usize] | ((r.next_u32() & 0x13) << 4);
-            let mode = [0u32, 1, 2, 3][mode_sel as usize];
-            let structure = [0u32, 1, 2, 3][structure_sel as usize];
-            let mtype = match mtype_sel {
-                0 => 0u64,
-                1 => 1,
-                2 => 2,
-                3 => 3,
-                4 => 4,
-                _ => 0x1_0000_0001, // low word 1, high bits nonzero
-            };
-            let flag120 = ((seed / 13) & 1) as u32;
-            c.bus.write32(DEC + DEC_SLOT_INDEX, seed % 4);
-            c.bus.write32(DEC + DEC_FRAME_MODE, mode);
-            c.bus.write32(DEC + DEC_STRUCT, structure);
-            c.bus.write32(DEC + DEC_FLAG_120, flag120);
-            for &off in &[
-                DEC_REF_FORWARD,
-                DEC_REF_BACKWARD,
-                DEC_REF_TABLE[0][0],
-                DEC_REF_TABLE[0][1],
-                DEC_REF_TABLE[1][0],
-                DEC_REF_TABLE[1][1],
-            ] {
-                let ptr = F + 0x8000 + 0x100 * (off & 0xff);
-                let ptr = if ((seed.wrapping_add(off)) & 3) == 0 {
-                    ptr | 0x8000_0000
-                } else {
-                    ptr
+        fakes::boundary_mapped(
+            old_form,
+            new_form,
+            384,
+            &|c: &mut Cpu, seed: u32| {
+                let mut r = prepare(c, seed, ENTRY_FORM);
+                fill(c, &mut r, DEC, 0x400);
+                fill(c, &mut r, PMV, 16);
+                fill(c, &mut r, MVFS, 8);
+                fill(c, &mut r, DMV, 16);
+                let mtype_sel = seed % 6;
+                let mb_sel = (seed / 6) % 4;
+                let mode_sel = (seed / 24) % 4;
+                let structure_sel = (seed / 96) % 4;
+                let mbtype = [0u32, 4, 8, 12][mb_sel as usize] | ((r.next_u32() & 0x13) << 4);
+                let mode = [0u32, 1, 2, 3][mode_sel as usize];
+                let structure = [0u32, 1, 2, 3][structure_sel as usize];
+                let mtype = match mtype_sel {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 4,
+                    _ => 0x1_0000_0001, // low word 1, high bits nonzero
                 };
-                c.bus.write32(DEC + off, ptr);
-            }
-            for i in 0..8u32 {
-                c.bus.write32(PMV + 4 * i, r.next_u32());
-            }
-            let mv_bits = (seed / 7) % 16;
-            for i in 0..4u32 {
-                c.bus.write32(MVFS + 4 * i, (mv_bits >> i) & 1);
-            }
-            c.bus.write32(CFG_UNWIND, (seed % 17 == 0) as u32);
-            let high = |r: &mut Rng| (r.next_u32() as u64) << 32;
-            c.g[A0][0] = high(&mut r) | DEC as u64;
-            c.g[A1][0] = high(&mut r) | (r.next_u32() as u64);
-            c.g[A2][0] = high(&mut r) | (r.next_u32() as u64);
-            c.g[A3][0] = ((r.next_u32() as u64) << 32) | mbtype as u64;
-            c.g[T0][0] = mtype;
-            c.g[T1][0] = high(&mut r) | PMV as u64;
-            c.g[T2][0] = high(&mut r) | MVFS as u64;
-            c.g[T3][0] = high(&mut r) | DMV as u64;
-        });
+                let flag120 = ((seed / 13) & 1) as u32;
+                c.bus.write32(DEC + DEC_SLOT_INDEX, seed % 4);
+                c.bus.write32(DEC + DEC_FRAME_MODE, mode);
+                c.bus.write32(DEC + DEC_STRUCT, structure);
+                c.bus.write32(DEC + DEC_FLAG_120, flag120);
+                for &off in &[
+                    DEC_REF_FORWARD,
+                    DEC_REF_BACKWARD,
+                    DEC_REF_TABLE[0][0],
+                    DEC_REF_TABLE[0][1],
+                    DEC_REF_TABLE[1][0],
+                    DEC_REF_TABLE[1][1],
+                ] {
+                    let ptr = F + 0x8000 + 0x100 * (off & 0xff);
+                    let ptr = if ((seed.wrapping_add(off)) & 3) == 0 {
+                        ptr | 0x8000_0000
+                    } else {
+                        ptr
+                    };
+                    c.bus.write32(DEC + off, ptr);
+                }
+                for i in 0..8u32 {
+                    c.bus.write32(PMV + 4 * i, r.next_u32());
+                }
+                let mv_bits = (seed / 7) % 16;
+                for i in 0..4u32 {
+                    c.bus.write32(MVFS + 4 * i, (mv_bits >> i) & 1);
+                }
+                c.bus.write32(CFG_UNWIND, (seed % 17 == 0) as u32);
+                let high = |r: &mut Rng| (r.next_u32() as u64) << 32;
+                c.g[A0][0] = high(&mut r) | DEC as u64;
+                c.g[A1][0] = high(&mut r) | (r.next_u32() as u64);
+                c.g[A2][0] = high(&mut r) | (r.next_u32() as u64);
+                c.g[A3][0] = ((r.next_u32() as u64) << 32) | mbtype as u64;
+                c.g[T0][0] = mtype;
+                c.g[T1][0] = high(&mut r) | PMV as u64;
+                c.g[T2][0] = high(&mut r) | MVFS as u64;
+                c.g[T3][0] = high(&mut r) | DMV as u64;
+            },
+            drop_dual_prime,
+            &[],
+        );
     }
 }
