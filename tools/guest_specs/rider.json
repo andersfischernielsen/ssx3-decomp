@@ -1,0 +1,16 @@
+{
+  "header": "include/ai/rider.h",
+  "records": [
+    {"cpp": "sRiderPair", "rust": "RiderPair", "size": "0x24"},
+    {"cpp": "sRiderChannel", "rust": "RiderChannel", "size": "0xc"},
+    {"cpp": "tPathEventNode", "rust": "PathEventNode", "size": "0x10"},
+    {"cpp": "tLegInfo", "rust": "LegInfo", "size": "0x30"}
+  ],
+  "structs": [
+    {"rust": "Rider", "size": "0xb40",
+     "doc": ["`cRider`, the rider (0xb40 bytes): the virtual base of `Player` (at `+0xe10`) and",
+             "`ComputerRider` (at `+0xf50`), keyed by its own address."],
+     "parts": [{"cpp": "cRiderState"}, {"cpp": "cRider", "from": "0x6c0"}],
+     "skip_members": ["PlayerIrradiance", "CollideIntersectInfo", "CollideInfo"]}
+  ]
+}
