@@ -265,14 +265,19 @@ pub fn record<const N: usize>(c: &mut Cpu, array: u32, i: u32) -> Option<[u32; N
         return None;
     }
     let at = array.wrapping_add(size * i);
-    Some(std::array::from_fn(|j| c.bus.read32(at.wrapping_add(4 * j as u32))))
+    Some(std::array::from_fn(|j| {
+        c.bus.read32(at.wrapping_add(4 * j as u32))
+    }))
 }
 
 /// Write record `i` of the typed [`WordRecords`] array at `array` into its guest bytes and keep
 /// the array typed: for a callee that reads only that record through a pointer. Nothing to do
 /// when no typed array lives there (the bytes are current).
 pub fn expose_record<const N: usize>(c: &mut Cpu, array: u32, i: u32) {
-    let Some(rec) = c.live_array::<WordRecords<N>>(array).and_then(|t| t.get(i).copied()) else {
+    let Some(rec) = c
+        .live_array::<WordRecords<N>>(array)
+        .and_then(|t| t.get(i).copied())
+    else {
         return;
     };
     let at = array.wrapping_add(4 * N as u32 * i);

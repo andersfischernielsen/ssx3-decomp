@@ -220,7 +220,6 @@ fn rec_rot(r: &BoneRecord) -> V4 {
     [VuF32(r[4]), VuF32(r[5]), VuF32(r[6]), VuF32(r[7])]
 }
 
-
 fn set_pose_q(c: &mut Cpu, model: u32, table: u32, index: u32, v: V4) {
     if !set_local_pose_entry(c, model, table, index, v.map(|l| l.0)) {
         (c.hooks.fatal)(
