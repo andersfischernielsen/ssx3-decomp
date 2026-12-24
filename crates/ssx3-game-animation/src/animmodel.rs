@@ -253,6 +253,41 @@ pub type BoneMatrix = [u32; 16];
 /// passes, the shadow and the board effects.
 pub type SkelMatrices = WordRecords<16>;
 
+/// Record `i` of the [`WordRecords`] array at `array`: the typed array's record when one lives
+/// there, else that record's words read from the block (one record, not a load of the whole
+/// block per read). `None` when `array` is in no live block or `i` is past its whole records.
+pub fn record<const N: usize>(c: &mut Cpu, array: u32, i: u32) -> Option<[u32; N]> {
+    if let Some(t) = c.live_array::<WordRecords<N>>(array) {
+        return t.get(i).copied();
+    }
+    let size = 4 * N as u32;
+    if i >= c.block_len(array)? / size {
+        return None;
+    }
+    let at = array.wrapping_add(size * i);
+    Some(std::array::from_fn(|j| c.bus.read32(at.wrapping_add(4 * j as u32))))
+}
+
+/// Write record `i` of the typed [`WordRecords`] array at `array` into its guest bytes and keep
+/// the array typed: for a callee that reads only that record through a pointer. Nothing to do
+/// when no typed array lives there (the bytes are current).
+pub fn expose_record<const N: usize>(c: &mut Cpu, array: u32, i: u32) {
+    let Some(rec) = c.live_array::<WordRecords<N>>(array).and_then(|t| t.get(i).copied()) else {
+        return;
+    };
+    let at = array.wrapping_add(4 * N as u32 * i);
+    for (j, w) in rec.into_iter().enumerate() {
+        c.bus.write32(at.wrapping_add(4 * j as u32), w);
+    }
+}
+
+/// Write bone `bone`'s record of the model's typed skeleton into its guest bytes, for a callee
+/// that reads the bone through a pointer; the skeleton stays typed.
+pub fn expose_skel_bone(c: &mut Cpu, model: u32, bone: u32) {
+    let array = rd32(c, model.wrapping_add(MODEL_BONES));
+    expose_record::<8>(c, array, bone);
+}
+
 /// `cAnimModel::bones`, `SkelMatrices`, `SkelMatricesScaled`: the model's pointers to its skeleton
 /// and its two bone matrix arrays.
 pub const MODEL_BONES: u32 = 0x2c;
@@ -264,7 +299,7 @@ pub const MODEL_SKEL_SCALED: u32 = 0x34;
 /// block as it is.
 pub fn skel_bone(c: &mut Cpu, model: u32, bone: u32) -> Option<BoneRecord> {
     let array = rd32(c, model.wrapping_add(MODEL_BONES));
-    c.read_array::<SkelPoses, _>(array, |t| t.get(bone).copied())?
+    record(c, array, bone)
 }
 
 /// Set bone `bone`'s record of the model's skeleton; `false` when the pointer is in no live block
@@ -281,7 +316,7 @@ pub fn set_skel_bone(c: &mut Cpu, model: u32, bone: u32, rec: BoneRecord) -> boo
 /// caller halts). Reads the typed array when there is one, else the block as it is.
 pub fn skel_matrix(c: &mut Cpu, model: u32, field: u32, bone: u32) -> Option<BoneMatrix> {
     let array = rd32(c, model.wrapping_add(field));
-    c.read_array::<SkelMatrices, _>(array, |t| t.get(bone).copied())?
+    record(c, array, bone)
 }
 
 /// Set bone `bone`'s matrix of the array at `field`; `false` when the pointer is in no live block
@@ -302,7 +337,7 @@ pub const MODEL_LOCAL_ROT: u32 = 0x28;
 /// caller halts). Reads the typed array when there is one, else the block as it is.
 pub fn local_pose_entry(c: &mut Cpu, model: u32, field: u32, bone: u32) -> Option<PoseEntry> {
     let array = rd32(c, model.wrapping_add(field));
-    c.read_array::<BonePose, _>(array, |t| t.get(bone).copied())?
+    record(c, array, bone)
 }
 
 /// Set bone `bone`'s entry of the pose array at `field`; `false` when the pointer is in no live
@@ -1982,6 +2017,33 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_1220, a_cadf_ctor, "cAdfDataSource_ctor"),
     (0x0031_1250, a_adf_ctor, "AdfDataSource_ctor"),
 ];
+
+#[cfg(test)]
+mod record_tests {
+    use super::{expose_record, record, BonePose};
+    use ssx3_ee_rt::Cpu;
+
+    #[test]
+    fn records_read_one_record_and_expose_one() {
+        let mut c = Cpu::detached();
+        let block = 0x10_0000;
+        assert_eq!(record::<4>(&mut c, block, 0), None, "no live block");
+        // Two whole records and a 4-byte tail.
+        c.note_block(block, 0x24);
+        for i in 0..9 {
+            c.bus.write32(block + 4 * i, i);
+        }
+        assert_eq!(record::<4>(&mut c, block, 1), Some([4, 5, 6, 7]));
+        assert_eq!(record::<4>(&mut c, block, 2), None, "the tail is no record");
+        c.array::<BonePose>(block).unwrap().set(1, [40, 50, 60, 70]);
+        c.array::<BonePose>(block).unwrap().set(0, [9; 4]);
+        assert_eq!(record::<4>(&mut c, block, 1), Some([40, 50, 60, 70]));
+        expose_record::<4>(&mut c, block, 1);
+        assert_eq!(c.bus.read32(block + 0x10), 40, "the exposed record");
+        assert_eq!(c.bus.read32(block), 0, "the others stay stale");
+        assert!(c.live_array::<BonePose>(block).is_some(), "still typed");
+    }
+}
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
