@@ -18,6 +18,7 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::debouncenode::{CrowdGroup3d, group_count, group_key, group_mode, group_slots};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -67,11 +68,16 @@ const DRAW_PRIORITY: u64 = 10;
 const GROUP_SIZE: u32 = 0x1f4;
 const GROUP_COUNT: u32 = 5;
 const GROUP_TOTAL: u32 = GROUP_COUNT * GROUP_SIZE;
+#[cfg(test)]
 const GROUP_COUNT_FIELD: u32 = 0x0;
 const GROUP_KEY: u32 = 0x8;
+#[cfg(test)]
 const GROUP_SLOTS: u32 = 0xc;
+#[cfg(test)]
 const GROUP_VALUE_BASE: u32 = 0x10;
+#[cfg(test)]
 const GROUP_DIVISOR: u32 = 0x114;
+#[cfg(test)]
 const SLOT_STRIDE: u32 = 8;
 const SLOT_COUNT: u32 = 32;
 const BLOCK_KEY_LIST: u32 = 0x80;
@@ -176,9 +182,8 @@ fn instance_key(c: &mut Cpu, block: u32) -> u32 {
 /// Compare the instance key against group `i`'s key word (loaded sign-extended, as generated).
 fn group_key_matches(c: &mut Cpu, block: u32, self_low: u32, i: u32) -> bool {
     let key = instance_key(c, block) as u64;
-    let group_key = c.lw(self_low
-        .wrapping_add(GROUP_KEY)
-        .wrapping_add(i.wrapping_mul(GROUP_SIZE)));
+    let group = self_low.wrapping_add(i.wrapping_mul(GROUP_SIZE));
+    let group_key = group_key(c, group);
     key == group_key
 }
 
@@ -244,7 +249,7 @@ fn crowd_walk_groups(c: &mut Cpu, this_full: u64, callee: u32, head: u32) -> R<(
     let mut group_full = this_full;
     for i in 0..GROUP_COUNT {
         let group_lo = group_full as u32;
-        if c.lw(group_lo.wrapping_add(GROUP_KEY)) != u64::MAX {
+        if group_key(c, group_lo) != u64::MAX {
             call_full(c, callee, [group_full, 0, 0, 0, 0, 0, 0, 0])?;
         }
         group_full = sx(group_lo.wrapping_add(GROUP_SIZE));
@@ -281,13 +286,15 @@ pub fn crowd_man3d_save_state(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
         let stream_vt = rd32(c, stream_low);
         let (delta, target) = vtable_slot(c, stream_vt, STREAM_WRITE_DELTA);
         let receiver = sx(stream_low.wrapping_add(delta));
+        // The stream reads the key word from guest RAM.
+        c.release_object(group_full as u32);
         call_full(
             c,
             target,
             [receiver, id_addr_full, SAVE_BYTES, 0, 0, 0, 0, 0],
         )?;
         let group_lo = group_full as u32;
-        let id = c.lw(group_lo.wrapping_add(GROUP_KEY));
+        let id = group_key(c, group_lo);
         if id != u64::MAX {
             call_full(
                 c,
@@ -473,12 +480,10 @@ pub fn debounce_v36(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R
 fn add_group_slot(c: &mut Cpu, group_lo: u32, id_full: u64, slot_head: u32) -> R<()> {
     let id = id_full as u32;
     let group_full = sx(group_lo);
+    let slots = group_slots(c, group_lo);
     let mut empty_slot = None;
     for slot in 0..SLOT_COUNT {
-        let slot_id_addr = group_lo
-            .wrapping_add(GROUP_SLOTS)
-            .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-        if rd32(c, slot_id_addr) == u32::MAX {
+        if slots[slot as usize][0] == u32::MAX {
             empty_slot = Some(slot);
             break;
         }
@@ -490,7 +495,7 @@ fn add_group_slot(c: &mut Cpu, group_lo: u32, id_full: u64, slot_head: u32) -> R
         return Ok(());
     };
 
-    if (c.lw(group_lo.wrapping_add(GROUP_COUNT_FIELD)) as i64) <= 0 {
+    if i64::from(group_count(c, group_lo)) <= 0 {
         call_full(c, CROWD_GROUP_INIT, [group_full, id_full, 0, 0, 0, 0, 0, 0])?;
     }
 
@@ -498,35 +503,26 @@ fn add_group_slot(c: &mut Cpu, group_lo: u32, id_full: u64, slot_head: u32) -> R
     let flags = rd32(c, block.wrapping_add(BLOCK_FLAGS));
     wr32(c, block.wrapping_add(BLOCK_FLAGS), (flags & !2) | 4);
 
-    let slot_id_addr = group_lo
-        .wrapping_add(GROUP_SLOTS)
-        .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-    wr32(c, slot_id_addr, id);
-    let value_addr = group_lo
-        .wrapping_add(GROUP_VALUE_BASE)
-        .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-    if c.lw(group_lo.wrapping_add(GROUP_DIVISOR)) != 0 {
+    let divisor = group_mode(c, group_lo);
+    let value = if divisor != 0 {
         let rand = call_full(c, RAND_NEXT, [0; 8])?;
-        let divisor = rd32(c, group_lo.wrapping_add(GROUP_DIVISOR));
-        let n = rand as u32;
-        let value = if divisor == 0 { n } else { n % divisor };
-        wr32(c, value_addr, value);
+        (rand as u32) % divisor
     } else {
-        wr32(c, value_addr, 0);
-    }
-    let count = rd32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD)).wrapping_add(1);
-    wr32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD), count);
+        0
+    };
+    c.object::<CrowdGroup3d>(group_lo)
+        .set_slot_and_count(slot, id, value);
     Ok(())
 }
 
 /// `void CrowdMan3d_AddInstance(CrowdMan3d* self, u32 id)` (0x343c60): look the instance up in
 /// the world's model tables; if a group's key (`+8`) equals the instance key (`lw(block + 0x80)
-/// >> 8`), add the instance to that group. Otherwise find the first unused group (key word -1),
+/// shifted right by 8), add the instance to that group. Otherwise find the first unused group (key word -1),
 /// store the instance key in it and add the instance there. Adding finds the first empty slot
 /// (`id == -1`), initialises the group when its count is not positive (`CrowdMan3d_GroupInit`),
 /// redoes the lookup for the block flags (`clear bit 1, set bit 2`), stores the id, chooses the
 /// slot value (`rand % count` when the divisor at `+0x114` is non-zero, else 0), and increments
-/// > > the group count.
+/// the group count.
 pub fn crowd_man3d_add_instance(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
     let self_low = this_full as u32;
     let id = id_full as u32;
@@ -550,10 +546,8 @@ pub fn crowd_man3d_add_instance(c: &mut Cpu, this_full: u64, id_full: u64) -> R<
     // No matching group: take the first unused group (key word -1) and key it to the instance.
     let mut unused = None;
     for i in 0..GROUP_COUNT {
-        let key_addr = self_low
-            .wrapping_add(GROUP_KEY)
-            .wrapping_add(i.wrapping_mul(GROUP_SIZE));
-        if c.lw(key_addr) == u64::MAX {
+        let group = self_low.wrapping_add(i.wrapping_mul(GROUP_SIZE));
+        if group_key(c, group) == u64::MAX {
             unused = Some(i);
             break;
         }
@@ -566,7 +560,7 @@ pub fn crowd_man3d_add_instance(c: &mut Cpu, this_full: u64, id_full: u64) -> R<
     };
     let group_lo = self_low.wrapping_add(i.wrapping_mul(GROUP_SIZE));
     let key = instance_key(c, block);
-    wr32(c, group_lo.wrapping_add(GROUP_KEY), key);
+    c.object::<CrowdGroup3d>(group_lo).key = key as i32;
     add_group_slot(c, group_lo, id_full, ADD_SLOT2_LOOP_HEAD)
 }
 
@@ -598,30 +592,28 @@ pub fn crowd_man3d_remove_instance(c: &mut Cpu, this_full: u64, id_full: u64) ->
     let group_lo = self_low.wrapping_add(group_index.wrapping_mul(GROUP_SIZE));
     let group_full = sx(group_lo);
 
+    let slots = group_slots(c, group_lo);
     let mut matched_slot = None;
     for slot in 0..SLOT_COUNT {
-        let slot_id_addr = group_lo
-            .wrapping_add(GROUP_SLOTS)
-            .wrapping_add(slot.wrapping_mul(SLOT_STRIDE));
-        if c.lw(slot_id_addr) == id_full {
-            matched_slot = Some(slot_id_addr);
+        if sx(slots[slot as usize][0]) == id_full {
+            matched_slot = Some(slot);
             break;
         }
         if slot + 1 < SLOT_COUNT && event_due(c) {
             deliver_event_here(c, REMOVE_SLOT_LOOP_HEAD);
         }
     }
-    let Some(slot_id_addr) = matched_slot else {
+    let Some(slot) = matched_slot else {
         return Ok(());
     };
 
     let block = lookup_instance_block(c, id)?;
     let flags = rd32(c, block.wrapping_add(BLOCK_FLAGS));
     wr32(c, block.wrapping_add(BLOCK_FLAGS), (flags & !4) | 2);
-    wr32(c, slot_id_addr, u32::MAX);
-    let count = rd32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD)).wrapping_sub(1);
-    wr32(c, group_lo.wrapping_add(GROUP_COUNT_FIELD), count);
-    if (count as i32) <= 0 {
+    let count = c
+        .object::<CrowdGroup3d>(group_lo)
+        .clear_slot_and_count(slot);
+    if count <= 0 {
         call_full(
             c,
             CROWD_GROUP_FREE_MESHES,
@@ -786,6 +778,10 @@ mod tests {
     const CFG_STREAM_NEW_VT: u32 = CFG + 0x2c;
     const CFG_MUT_FROM_A1: u32 = CFG + 0x30;
     const CFG_MUT_VAL: u32 = CFG + 0x34;
+    /// Five consecutive incoming key words land at CFG + 0x40, indexed by call count;
+    /// only the last of the five used to survive comparison.
+    const CFG_MUT_INCOMING: u32 = CFG + 0x40;
+    const CFG_MUT_INDEX: u32 = CFG + 0x58;
     const CFG_RET: u32 = CFG + 0x38;
 
     const RESULT: u32 = F + 0x80;
@@ -900,6 +896,11 @@ mod tests {
         if stream != 0 && new_vt != 0 {
             c.bus.write32(stream, new_vt);
         }
+        // Record the incoming key words in call order, then apply the configured mutation.
+        let incoming = c.bus.read32(c.g[A1][0] as u32);
+        let index = c.bus.read32(CFG_MUT_INDEX);
+        c.bus.write32(CFG_MUT_INCOMING + 4 * index, incoming);
+        c.bus.write32(CFG_MUT_INDEX, index + 1);
         if c.bus.read32(CFG_MUT_FROM_A1) != 0 {
             let addr = c.g[A1][0] as u32;
             let val = c.bus.read32(CFG_MUT_VAL);
@@ -1129,11 +1130,19 @@ mod tests {
         a_crowd_man3d_save_state
     );
 
+    /// The generated body reads and writes RAM only: the live groups go back there first.
+    fn old_crowd_save_state_released(c: &mut Cpu) {
+        for i in 0..GROUP_COUNT {
+            c.release_object(c.g[A0][0] as u32 + i * GROUP_SIZE);
+        }
+        old_crowd_save_state(c);
+    }
+
     #[test]
     fn crowd_man3d_save_state_boundary() {
         const ENTRY: u32 = 0x0034_41a8;
         fakes::boundary(
-            old_crowd_save_state,
+            old_crowd_save_state_released,
             new_crowd_save_state,
             128,
             &|c, seed| {
@@ -1158,6 +1167,12 @@ mod tests {
                             r.next_u32() & 0x7fff_ffff
                         },
                     );
+                    if (seed + i) % 3 == 0 {
+                        // A live typed group whose block holds another key: the stream has to
+                        // get the typed one, and may change it.
+                        let group = c.object::<CrowdGroup3d>(group);
+                        group.key = if unused { seed as i32 } else { -1 };
+                    }
                 }
                 put32(c, stream, vt1);
                 put16(c, vt1 + STREAM_WRITE_DELTA, delta_for(seed, &mut r) as u16);
