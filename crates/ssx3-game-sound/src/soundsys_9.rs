@@ -595,7 +595,8 @@ pub fn ssx_audio_system_update_rider_air_state(c: &mut Cpu, this64: u64, rider64
         let mut human_ok = false;
         if human != 0 {
             let local = read_rider(c, rider, |r| r.is_local);
-            human_ok = 0u64 < local as i64 as u64;
+            // `sltu` against zero on the loaded word: any nonzero value, negative ones too.
+            human_ok = local != 0;
         }
         if human_ok {
             choose = read_rider(c, rider, |r| r.view_index) as i64 as u64;

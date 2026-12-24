@@ -377,7 +377,7 @@ fn a_ssx_audio_system_get_rider_rating_tier(c: &mut Cpu) {
 
 /// `int SSXAudioSystem_GetRiderListenerIndex(self, Rider* rider)` (0x288a20): which listener
 /// hears this rider: 0 outside the game; the rider's fixed index when it has one
-/// (`+0x874` set, `+0x87c` unsigned-nonzero); 0 with one listener; else whether the rider's
+/// (`+0x874` set, `+0x87c` nonzero); 0 with one listener; else whether the rider's
 /// position is closer to the second view.
 pub fn ssx_audio_system_get_rider_listener_index(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     let in_game = call_args(c, SSX_AUDIO_SYSTEM_IS_IN_GAME, &[this])?;
@@ -386,7 +386,8 @@ pub fn ssx_audio_system_get_rider_listener_index(c: &mut Cpu, this: u64, rider: 
     }
     let rider_low = rider as u32;
     let (flag, on, index) = read_rider(c, rider_low, |r| (r.is_human, r.is_local, r.view_index));
-    let has_fixed = flag != 0 && 0u64 < on as i64 as u64;
+    // `sltu` against zero on the loaded word: any nonzero value, negative ones too.
+    let has_fixed = flag != 0 && on != 0;
     if has_fixed {
         return Ok(index as i64 as u64);
     }
