@@ -37,6 +37,11 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::Rider;
+use ssx3_game_base::race::rider_handler::{
+    GATE_CONTROL, GROUND_MOTION, HANDPLANT_MOTION, RAILSLIDE_MOTION, RIDER_HANDLER_STATE,
+    WIPEOUT_CONTROL, WIPEOUT_MOTION, adopt_parts, with_gate_control, with_railslide_motion,
+    with_rider_handler_state,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,12 +76,11 @@ const FX_CTORS: [(u32, u32); 11] = [
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The object's own virtual-base pointer (`+0x18`), its vtable word (`+0xde8`) and the two
-/// words stored after it (`+0xde0`, `+0xde4`).
+/// The object's own virtual-base pointer (`+0x18`) and its vtable word (`+0xde8`): not named
+/// fields. The two words before it (`+0xde0`, `+0xde4`) are the handler state's `motion_state`
+/// and `control_state`.
 const OBJ_VBASE: u32 = 0x18;
 const OBJ_VTABLE: u32 = 0xde8;
-const OBJ_WORD_DE0: u32 = 0xde0;
-const OBJ_WORD_DE4: u32 = 0xde4;
 /// Where the embedded `cRider` lives: the virtual base the members point at when constructed as
 /// the most-derived object.
 const EMBEDDED_VBASE: u32 = 0xdf0;
@@ -111,13 +115,12 @@ const LAST_VB: u32 = 0x0045_8780;
 const LAST_K: u32 = 0xdf0;
 const LAST_BUF: u32 = 0x1000;
 const AI_VTABLE: u32 = 0x0045_8710;
-/// The values stored in `this + 0xde0` and `this + 0xde4`.
-const WORD_DE0: u32 = 6;
-const WORD_DE4: u32 = 0xe;
+/// The values stored in the handler state's `motion_state` and `control_state`.
+const WORD_DE0: i32 = 6;
+const WORD_DE4: i32 = 0xe;
 
-/// The 16-byte template copied to `this + 0xb0`.
+/// The 16-byte template copied to `this + 0xb0` (the railslide motion's `rail_norm`).
 const STATE_TEMPLATE: u32 = 0x004f_f160;
-const STATE_TEMPLATE_AT: u32 = 0xb0;
 
 /// `0x460000 - x`: how the old body builds the static vtable addresses.
 const fn lit(x: u32) -> u32 {
@@ -173,6 +176,13 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn plus(base: u32, off: u32) -> u32 {
     base.wrapping_add(off)
+}
+
+/// A guest call of a sub-object constructor, which fills the part at `ptr` through the pointer
+/// (and may use its typed accessors): the part is lent for the call.
+fn ctor_call(c: &mut Cpu, ctor: u32, ptr: u32) -> R<()> {
+    c.lend_whole(&[ptr], |c| gcall(c, ctor, [ptr, 0]))?;
+    Ok(())
 }
 
 /// `len` bytes from `src` to `dst`, doubleword by doubleword (the old loops).
@@ -262,40 +272,40 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
             }
             gcall(c, RIDER_CTOR, [vb, in_chrg as u32])?;
         }
-        gcall(c, GROUND_STATE_CTOR, [this, 0])?;
+        ctor_call(c, GROUND_STATE_CTOR, plus(this, GROUND_MOTION))?;
 
         run(c, this, fp, &A);
-        gcall(c, WIPEOUT_STATE_CTOR, [plus(this, 0x30), 0])?;
+        ctor_call(c, WIPEOUT_STATE_CTOR, plus(this, WIPEOUT_MOTION))?;
 
         run(c, this, fp, &B);
-        c.sw(plus(this, 0xd4), sx(u32::MAX));
+        let rail = plus(this, RAILSLIDE_MOTION);
+        with_railslide_motion(c, rail, |m| m.spline_id = u32::MAX);
 
         run(c, this, fp, &C);
-        // The words next to the state at `this + 0xb0`: `+0xd4`, `+0xc8`, and the 16-byte
-        // template over the state's first quadword (the `lq`/`sq` pair).
-        c.sw(plus(this, 0xd4), sx(u32::MAX));
-        c.sw(plus(this, 0xc8), 0);
-        copy(
-            c,
-            STATE_TEMPLATE & !0xf,
-            plus(this, STATE_TEMPLATE_AT) & !0xf,
-            16,
-        );
-        gcall(c, HANDPLANT_STATE_CTOR, [plus(this, 0x110), 0])?;
+        // The railslide motion's words: `spline_id` (`+0xd4`), `rail_off_center` (`+0xc8`), and
+        // the 16-byte template over `rail_norm` (the `lq`/`sq` pair).
+        let q = c.bus.read128(STATE_TEMPLATE & !0xf);
+        let rail_norm = [0, 32, 64, 96].map(|s| f32::from_bits((q >> s) as u32));
+        with_railslide_motion(c, rail, |m| {
+            m.spline_id = u32::MAX;
+            m.rail_off_center = 0.0;
+            m.rail_norm = rail_norm;
+        });
+        ctor_call(c, HANDPLANT_STATE_CTOR, plus(this, HANDPLANT_MOTION))?;
 
         for s in [&D, &E, &F, &G, &H, &I] {
             run(c, this, fp, s);
         }
         run(c, this, fp, &J);
-        c.sw(plus(this, 0x290), 0);
+        with_gate_control(c, plus(this, GATE_CONTROL), |g| g.gate_state = 0);
         run(c, this, fp, &K);
-        gcall(c, WIPEOUT_SUB_CTOR, [plus(this, 0x2c0), 0])?;
+        ctor_call(c, WIPEOUT_SUB_CTOR, plus(this, WIPEOUT_CONTROL))?;
         for s in [&L, &M, &N, &O, &P] {
             run(c, this, fp, s);
         }
 
         for (ctor, member) in FX_CTORS {
-            gcall(c, ctor, [plus(this, member), 0])?;
+            ctor_call(c, ctor, plus(this, member))?;
         }
 
         // The last stage: the object's own vtables.
@@ -319,8 +329,12 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         // only the layouts that stay guest), and its back pointer to the object
         // (`rider_handler`) is its first typed write.
         c.object::<Rider>(vb).rider_handler = this;
-        c.sw(plus(this, OBJ_WORD_DE0), sx(WORD_DE0));
-        c.sw(plus(this, OBJ_WORD_DE4), sx(WORD_DE4));
+        with_rider_handler_state(c, plus(this, RIDER_HANDLER_STATE), |s| {
+            s.motion_state = WORD_DE0;
+            s.control_state = WORD_DE4;
+        });
+        // Every part is constructed: from here on the parts are typed objects.
+        adopt_parts(c, this);
         Ok(this)
     })
 }

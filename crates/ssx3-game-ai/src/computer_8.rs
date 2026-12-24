@@ -4,8 +4,8 @@
 //! `ComputerActorRider_ComputeSteerFlat`, `ComputerActorRider_CruiseChaseRival`, the constructor
 //! `ComputerActorRider_ctor` and `ComputerActorRider_Init`.
 //!
-//! The AI actor, the AI manager and the pad stay in guest RAM where the register-level
-//! code reads them, through the named offsets below; the rider is the typed `Rider` (its vtable
+//! The AI actor's own fields are the typed `ComputerFields`; the AI manager and the pad stay in
+//! guest RAM where the register-level code reads them, through the named offsets below; the rider is the typed `Rider` (its vtable
 //! words stay raw). Everything the bodies call (the random
 //! generator, the BE library getters, the animation controller, the steering helpers, the jump
 //! marker search, the rider constructors, `EA_MemSet`, ...) is still register-level and stays a
@@ -35,11 +35,14 @@
 
 use crate::abi::{arg, arg64, farg, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32, lanes};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{
+    ComputerFields, OWN_FIELDS, read_computer_fields, with_computer_fields,
+};
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -126,21 +129,13 @@ const AIM_AHEAD: VuF32 = VuF32(0x4396_0000);
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The AI actor (`ComputerActorRider`): the rider it drives, the flatness factor, the marker
-/// distance, the deadline and pick words of the trick pickers, the pick counters, the AI
-/// manager's target slot, the AI vtable, the jump state and the think handler.
+/// The AI actor (`ComputerActorRider`): the rider it drives (a virtual-base pointer), the marker
+/// distance (`ComputerFields::desired_speed`, handed to `FindJumpMarker` as a pointer), the AI
+/// vtable and the think handler (`cruiseLogic`, `ComputerFields` leaves it raw). The computer's
+/// named fields go through `ComputerFields` at `+OWN_FIELDS`.
 const AI_RIDER: u32 = 0x18;
-const AI_FLAT_FACTOR: u32 = 0xdf4;
-const AI_MARKER_DIST: u32 = 0xdf0;
-const AI_PICKED_UBER: u32 = 0xe24;
-const AI_PICKED_FITTED: u32 = 0xe28;
-const AI_PICK_WAIT: u32 = 0xe2c;
-const AI_PICK_HEIGHT: u32 = 0xe30;
-const AI_PICK_SLACK: u32 = 0xe34;
-const AI_RANDOM_COUNTS: u32 = 0xe7c;
-const AI_TARGET: u32 = 0xe70;
+const AI_MARKER_DIST: u32 = OWN_FIELDS;
 const AI_VTABLE_PTR: u32 = 0xde8;
-const AI_JUMP_STATE: u32 = 0xf38;
 const AI_THINK: u32 = 0xf44;
 /// The embedded rider (`this + 0xf50`) of the most-derived object.
 const AI_EMBEDDED_RIDER: u32 = 0xf50;
@@ -178,16 +173,28 @@ const RIDER_LINKS: [u32; 31] = [
     0x100, 0xa0, 0x70, 0x24, 0x18,
 ];
 
-/// The AI state words `ComputerActorRider_Init` zeroes, in store order.
-const INIT_ZEROED: [u32; 15] = [
-    0xe10, 0xe14, 0xe18, 0xe20, 0xe24, 0xe28, 0xe1c, 0xe2c, 0xe38, 0xe3c, 0xe30, 0xe34, 0xdf0,
-    0xe74, 0xe78,
-];
-
 // --- Helpers. ------------------------------------------------------------------------------------
 
 fn at(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
+}
+
+/// The size of the computer's own fields.
+const OWN_LEN: u32 = 0x160;
+
+/// The computer's own fields.
+fn fields(this: u32) -> u32 {
+    at(this, OWN_FIELDS)
+}
+
+/// The cruise logic index (`ComputerFields::cruise_logic_id`).
+fn set_jump_state(c: &mut Cpu, this: u32, state: i16) {
+    with_computer_fields(c, fields(this), |f| f.cruise_logic_id = state);
+}
+
+/// The computer's target rider slot (`ComputerFields::target_id`).
+fn target_id(c: &mut Cpu, this: u32) -> u32 {
+    read_computer_fields(c, fields(this), |f| f.target_id) as u32
 }
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -200,10 +207,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -291,9 +294,11 @@ fn set_think(c: &mut Cpu, this: u32, entry: u32) {
 /// random-trick counters (`+0xe7c`) and answer the kind. The fitted / uber picked flags are
 /// cleared, the height recorded, before anything is rolled.
 pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: FpuF32) -> R<u32> {
-    wr32(c, at(this, AI_PICKED_UBER), 0);
-    wr32(c, at(this, AI_PICKED_FITTED), 0);
-    wrf(c, at(this, AI_PICK_HEIGHT), height);
+    with_computer_fields(c, fields(this), |f| {
+        f.is_uber = 0;
+        f.is_tweak = 0;
+        f.grab_start_time = height.to_f32();
+    });
     let kind = gcall(c, RAND_U, NO_ARGS)? % 15;
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, GET_BE_INTERFACE, [be, 6])?;
@@ -314,11 +319,13 @@ pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: Fp
     if height.lt(trigger) {
         return Ok(u32::MAX);
     }
-    wrf(c, at(this, AI_PICK_WAIT), trigger - shorter);
-    wrf(c, at(this, AI_PICK_SLACK), height - trigger);
-    let count = at(this, AI_RANDOM_COUNTS + 4 * kind);
-    let n = rd32(c, count);
-    wr32(c, count, n.wrapping_add(1));
+    with_computer_fields(c, fields(this), |f| {
+        f.hold_to_land_time = (trigger - shorter).to_f32();
+        f.grab_end_time = (height - trigger).to_f32();
+        // `kind` is `rand % 15`.
+        let count = &mut f.grab_history_counter[kind as usize];
+        *count = count.wrapping_add(1);
+    });
     Ok(kind)
 }
 
@@ -351,7 +358,7 @@ pub fn computer_actor_rider_compute_steer_flat(c: &mut Cpu, this: u32, dir: u32)
     let rest = vsub(v, vscale(forward, along));
     let inv = VuF32::rsqrt(VuF32::ONE, vdot(rest, rest));
     let unit = vscale(rest, inv);
-    let factor = rdf(c, at(this, AI_FLAT_FACTOR));
+    let factor = FpuF32::from_f32(read_computer_fields(c, fields(this), |f| f.accuracy));
     let steer = -fp(vdot(unit, side));
     if factor.eq_s(FpuF32::ONE) {
         steer
@@ -397,7 +404,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
     framed(c, 0xf0, |c, buf| {
         let gp = c.g[GP][0] as u32;
         let ai = rd32(c, gp.wrapping_sub(AI_MANAGER_PTR));
-        let target = rd32(c, at(this, AI_TARGET));
+        let target = target_id(c, this);
         let model = rd32(c, at(this, AI_RIDER));
         let holder = rd32(c, at(ai, AIM_HOLDER));
         let array = c.read_object::<GameModule, _>(holder, |g| g.ai);
@@ -433,7 +440,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
             gcall(c, GET_STEER_TARGET, [buf, this])?;
             gcall(c, COMPUTE_STEER, [this, buf])?;
             let steer = FpuF32(c.f[0]);
-            let target = rd32(c, at(this, AI_TARGET));
+            let target = target_id(c, this);
             let model = rd32(c, at(this, AI_RIDER));
             let dist = read_rider(c, model, |r| {
                 FpuF32(
@@ -490,28 +497,28 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
             [this, marker, at(buf, 0x40), at(buf, 0x44)],
         )?;
         if found != 0 {
-            wr32(c, at(this, AI_TARGET), u32::MAX);
+            with_computer_fields(c, fields(this), |f| f.target_id = -1);
             set_think(c, this, 0);
-            c.sh(at(this, AI_JUMP_STATE), 0);
+            set_jump_state(c, this, 0);
             return Ok(());
         }
         let selected = gcall(c, SELECT_TARGET_RIDER, [this, at(buf, 0x54)])?;
         let out = rd32(c, at(buf, 0x54));
         if selected == 0 {
             set_think(c, this, 1);
-            c.sh(at(this, AI_JUMP_STATE), 1);
+            set_jump_state(c, this, 1);
             return Ok(());
         }
         if out != 0 {
             return Ok(());
         }
-        let target = rd32(c, at(this, AI_TARGET));
+        let target = target_id(c, this);
         let other = ai_table_word(c, array, target);
         if gvcall(c, at(other, R_IFACE), 0, SLOT_BUSY, &[])? != 0 {
             return Ok(());
         }
         set_think(c, this, 2);
-        c.sh(at(this, AI_JUMP_STATE), 2);
+        set_jump_state(c, this, 2);
         Ok(())
     })
 }
@@ -549,6 +556,8 @@ pub fn computer_actor_rider_ctor(
             gcall(c, RIDER_CTOR, [rider])?;
         }
         gcall(c, RIDER_BASE_CTOR, [this, 0])?;
+        // The computer's own fields after the handler are a typed object from here on.
+        c.object::<ComputerFields>(fields(this));
         let rider = rd32(c, at(this, AI_RIDER));
         wr32(c, at(rider, R_SCRIPT_OBJECT_VT), SCRIPT_OBJECT_VTABLE);
         wr32(c, at(rider, R_SCRIPT_RIDER_VT), SCRIPT_RIDER_VTABLE);
@@ -588,27 +597,49 @@ pub fn computer_actor_rider_ctor(
 /// table at 0x43cf20 into `+0xf44`, index `+0xf38` = 1), clear the three 0x3c-byte pick plans
 /// (`+0xe7c`, `+0xeb8`, `+0xef4`) and reset the trick counts.
 pub fn computer_actor_rider_init(c: &mut Cpu, this: u32) -> R<()> {
-    wr32(c, at(this, 0xe0c), u32::MAX);
-    for off in INIT_ZEROED {
-        wr32(c, at(this, off), 0);
-    }
-    c.sh(at(this, AI_JUMP_STATE), 0);
-    wr32(c, at(this, 0xf30), 0);
-    wr32(c, at(this, 0xf34), 0);
-    let zero = rdq(c, ZERO_VECTOR);
-    wrq(c, at(this, 0xe50), zero);
-    let zero = rdq(c, ZERO_VECTOR);
-    wr32(c, at(this, 0xe40), 0);
-    wrq(c, at(this, 0xe60), zero);
-    gcall(c, INIT_DIFFICULTY_2, [this])?;
-    wr32(c, at(this, AI_TARGET), u32::MAX);
-    wrf(c, at(this, AI_FLAT_FACTOR), FpuF32::ONE);
+    let zero = floats(rdq(c, ZERO_VECTOR));
+    with_computer_fields(c, fields(this), |f| {
+        f.grab_id = -1;
+        f.is_spin_trick = 0;
+        f.is_gonna_mess_up = 0;
+        f.is_natural_air = 0;
+        f.to_rail = 0;
+        f.is_uber = 0;
+        f.is_tweak = 0;
+        f.to_pipe = 0;
+        f.hold_to_land_time = 0.0;
+        f.spin_axis = 0.0;
+        f.flip_axis = 0.0;
+        f.grab_start_time = 0.0;
+        f.grab_end_time = 0.0;
+        f.desired_speed = 0.0;
+        f.wander_time = 0;
+        f.bad_heading_time = 0;
+        f.cruise_logic_id = 0;
+        f.block_timer = 0.0;
+        f.should_i_block = 0;
+        f.start_jump_pos = zero;
+        f.board_press_timer = 0;
+        f.end_jump_pos = zero;
+    });
+    c.lend_span(fields(this), OWN_LEN, |c| {
+        gcall(c, INIT_DIFFICULTY_2, [this])
+    })?;
+    with_computer_fields(c, fields(this), |f| {
+        f.target_id = -1;
+        f.accuracy = 1.0;
+    });
     set_think(c, this, 1);
-    c.sh(at(this, AI_JUMP_STATE), 1);
+    set_jump_state(c, this, 1);
+    // The three pick plans (`grab_history_counter`, `uber_history_counter`,
+    // `tweak_history_counter`): `EA_MemSet` clears them through the pointer.
     for off in [0xe7c, 0xeb8, 0xef4] {
-        gcall(c, MEM_SET, [at(this, off), 0, 0x3c])?;
+        let plan = at(this, off);
+        c.lend_span(plan, 0x3c, |c| gcall(c, MEM_SET, [plan, 0, 0x3c]))?;
     }
-    gcall(c, RESET_TRICK_COUNTS, [this])?;
+    c.lend_span(fields(this), OWN_LEN, |c| {
+        gcall(c, RESET_TRICK_COUNTS, [this])
+    })?;
     Ok(())
 }
 
@@ -708,6 +739,10 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
     use ssx3_game_base::race::Ai;
+
+    /// The computer's flatness factor (`ComputerFields::accuracy`) and target slot (`target_id`).
+    const AI_FLAT_FACTOR: u32 = 0xdf4;
+    const AI_TARGET: u32 = 0xe70;
 
     const HOLDER_ARRAY: u32 = 0xc;
     const ARRAY_RIDERS: u32 = 0x28;

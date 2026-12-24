@@ -31,6 +31,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -125,15 +126,12 @@ const RIDER_LOADED: u32 = 7;
 const P_RIDER: u32 = 0x18;
 const P_RIDER_BASE: u32 = 0xe10;
 const P_VTBL: u32 = 0xde8;
-const P_REPLAY: u32 = 0xdf8;
 /// Every field of the player that points at its virtual base (set in program order).
 const P_BASE_PTRS: [u32; 31] = [
     0xd20, 0xc70, 0xb40, 0xb00, 0xaf0, 0xad0, 0x9c0, 0x610, 0x520, 0x470, 0x3b0, 0x3a0, 0x398,
     0x384, 0x364, 0x358, 0x340, 0x2b8, 0x2a4, 0x288, 0x224, 0x200, 0x1f0, 0x1e4, 0x1c0, 0x1b0,
     0x100, 0xa0, 0x70, 0x24, 0x18,
 ];
-/// Words the constructor clears.
-const P_CLEAR: [u32; 3] = [0xdf4, 0xdfc, 0xe00];
 /// The vtables the constructors store, and the two the in-place copies are taken from.
 const VT_PLAYER: u32 = 0x0045_8338;
 const VT_RIDER_458360: u32 = 0x0045_8360;
@@ -425,6 +423,8 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
         gcall(c, RIDER_CTOR, [rider])?;
     }
     gcall(c, RIDER_BASE_CTOR, [this, 0])?;
+    // The player's own fields after the handler are a typed object from here on.
+    c.object::<PlayerFields>(this.wrapping_add(OWN_FIELDS));
     let rider = rd32(c, this.wrapping_add(P_RIDER));
     wr32(c, rider.wrapping_add(R_VTBL_6E8), VT_RIDER_458360);
     wr32(c, rider.wrapping_add(R_SCRIPT_OBJ), VT_RIDER_459B90);
@@ -448,9 +448,12 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
             }
         }
         wr32(c, this.wrapping_add(P_VTBL), VT_PLAYER);
-        for off in P_CLEAR {
-            wr32(c, this.wrapping_add(off), 0);
-        }
+        // The pad and the two vibration levels are cleared.
+        with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
+            p.pad = 0;
+            p.vibration_bump = 0.0;
+            p.vibration_rumble = 0.0;
+        });
         let rider = rd32(c, this.wrapping_add(P_RIDER));
         with_rider(c, rider, |x| x.is_human = 1);
         let g = gp(c);
@@ -458,7 +461,9 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
         let a = rd32(c, game.wrapping_add(0x84));
         let settings = c.read_object::<GameModule, _>(a, |g| g.replay);
         let replay = gcall(c, INPUT_CREATE, [settings])?;
-        wr32(c, this.wrapping_add(P_REPLAY), replay);
+        with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
+            p.replay_cache = replay
+        });
         Ok(this)
     })
 }
