@@ -1,7 +1,4 @@
 entry	name	unit	blocker
-002afd40	SpeechInstance_LoadEvents	bankmonitor_8	Private stack buffer/out-record: strncpy and sprintf write the buffer/path and BIG_locateentryz writes the out word; typed code scabs and passes them across calls.
-002b0088	SpeechInstance_LoadSpeechInf	bankmonitor_8	Legacy IniParser object and its GetString output buffers live on the private guest stack and are read/passed across parser calls.
-002b28c0	MusicPlayer_ctor	bankmonitor_11	Legacy FileParser object, string buffer and int/float out-records live on the private guest stack; typed code reads them and passes the parser/buffers across calls.
 003d4900	PATH_TrackGetBeat	bankmonitor_17	Dead: no call, jump or built address reaches it; its only reference is a table word (0x44f9ac). Not ported.
 003d53b8	PATH_FindPlayingTrackId	bankmonitor_17	Dead: no call, jump or built address reaches it; its only reference is a table word (0x44fb7c). Not ported.
 002b5838	WorldTrigger_IsType5	worldtriggermanager	Legacy WorldTriggerManager_GetTriggerInfo writes a private stack out-word; typed code reads it back for the type==5 test.
@@ -15,4 +12,3 @@ entry	name	unit	blocker
 002a0560	SSXAudioSystem_RiderSay207D	soundsys_13	Legacy Math_SinCos writes private stack sine/cosine out-words that typed code reads back into the VU0 direction vector.
 0029f3f8	SSXAudioSystem_LoadGruntBank	soundsys_25	Legacy sprintf writes the bank path and jump-table strings into a private guest-stack buffer passed to SndBankMan_LoadBank across calls.
 0029b818	SSXAudioSystem_LoadTriggerBank	soundsys_23	Legacy sprintf writes the formatted bank path into a private guest-stack buffer consumed by SndBankMan_LoadBankAsync.
-002a8d90	PS2SoundManager_SetOutputMode	soundsys_27	Legacy SND_GetConfig fills the private guest-stack record and SND_SetConfig consumes it after typed writes.
