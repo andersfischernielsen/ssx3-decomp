@@ -67,3 +67,19 @@ struct stays in guest RAM. Keep comments short and factual.
 
 Per file: the functions converted; the accesses left raw (offset, width, use) and why; the
 pointers that escape into callees; the fixture changes; anything uncertain. Then stop.
+
+## Pointers into a typed object
+
+Once the struct is adopted (a live typed object), raw code that reads or writes its bytes through
+a pointer is stale. Where your function itself does that, wrap the raw access instead of leaving
+it:
+
+- a read through a pointer that may point into the object (a getter's answer such as the rider's
+  `getPosition`/`getVelocity`, a position a holder kept, a box or axis parameter):
+  `let v = c.peek_at(&[ptr], |c| rdq(c, ptr));` (keep the read itself as it was; `f` must not
+  change the object);
+- a callee or raw code that may write through such pointers (out parameters, bulk copies):
+  `c.lend_at(&[ptr, ...], |c| ...)`; typed accessors inside see the block.
+
+Field accesses on the object's own address are converted to the accessors as above, never
+wrapped.

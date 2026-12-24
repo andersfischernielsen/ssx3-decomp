@@ -125,6 +125,26 @@ The view (`GuestObject::store`) is written back only at:
 5. **Files and packets**: memory-card saves, replays, the online input sync. The serializer
    reads the typed value; the struct itself never lives in guest RAM.
 
+## Pointers into objects
+
+A typed function that hands a pointer *into* a typed object to code that reads or writes guest
+bytes (a callee's out parameter, a getter returning `&rider.position`, an emitter keeping its
+source's position) is an escape. Each one is resolved where the pointer is used, not where it
+is made, so the call protocols and the boundary tests stay as they are:
+
+- `c.lend_at(&[ptr, ...], f)`: `f` may read and write the bytes (the path search writing
+  `path_pos`, the air predictor moving `position`, the stick quantizer, a bulk stream read or
+  clear). Each live object holding one of the pointers is written back and taken out of its table
+  while `f` runs (typed accessors inside `f` see the block), then loaded again.
+- `c.peek_at(&[ptr, ...], f)`: `f` only reads (a getter's answer, a kept position, a box handed
+  to the overlap gather). The view is written back and the object stays typed; `f` must not
+  change it.
+- `c.lend_object::<T, _>(addr, f)` (`lend_rider`): the same by the object's own address.
+
+The object's extent is its last owned byte (`GuestObject::guard_ranges`), so a pointer past the
+owned fields lends nothing. Bulk copies (`Bus::read_bytes`/`write_bytes`, `EA_MemSet`, stream
+reads and writes) get past the raw-access guard, so their sites are checked by hand.
+
 ## Done
 
 | struct | owner | accessors switched | notes |
