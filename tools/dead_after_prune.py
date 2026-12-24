@@ -209,6 +209,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("crate")
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--keep-broken", action="store_true",
+                    help="keep a round that breaks the build through another file, for a hand fix")
     args = ap.parse_args()
     skipped = set()
     for round_ in range(20):
@@ -314,12 +316,20 @@ def main():
             path.write_text(text)
         # A deletion rustc's warnings cannot see through (a name a macro builds, an item a
         # sibling module reaches by path) breaks a build: put those files back as they were.
+        # rustc reports errors in stages (parse, then resolution, then types): put the broken
+        # files back until the build is clean or no edited file is left to blame.
         broken = broken_files(args.crate)
-        for f in sorted(broken & set(before)):
-            Path(f).write_text(before[f])
-            skipped.add(f)
-            print(f"REVERTED\t{f} (left for a hand edit)")
-        if broken and broken_files(args.crate):
+        while (blame := (broken | definers({n[5:] for n in broken if n.startswith("name:")}, before))
+               & set(before) - skipped):
+            for f in sorted(blame):
+                Path(f).write_text(before[f])
+                skipped.add(f)
+                print(f"REVERTED\t{f} (left for a hand edit)")
+            broken = broken_files(args.crate)
+        broken = {f for f in broken if not f.startswith("name:")}
+        if broken:
+            if args.keep_broken:
+                raise SystemExit("a round broke the build through another file; kept for a hand fix")
             # The break comes from a deletion in another file: undo the whole round and stop.
             for f, text in before.items():
                 Path(f).write_text(text)
@@ -343,7 +353,21 @@ def broken_files(crate):
             m = msg.get("message") if msg.get("reason") == "compiler-message" else None
             if m and m.get("level") == "error":
                 files |= {s["file_name"] for s in m["spans"] if s["is_primary"]}
+                # A name the error cannot find: blame the file that defined it.
+                files |= {f"name:{n}" for n in re.findall(r"`(?:[\w:]*::)?(\w+)`", m["message"])}
     return files
+
+
+def definers(names, before):
+    """The edited files whose earlier text defined one of `names` and whose text no longer does."""
+    found = set()
+    for f, text in before.items():
+        now = Path(f).read_text()
+        for n in names:
+            item = re.compile(rf"\b(?:fn|const|static|struct|enum|type|macro_rules!)\s+{re.escape(n)}\b")
+            if item.search(text) and not item.search(now):
+                found.add(f)
+    return found
 
 
 if __name__ == "__main__":
