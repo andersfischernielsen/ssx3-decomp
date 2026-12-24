@@ -43,6 +43,7 @@ SCALARS = {
     "t4Vector": ("[f32; 4]", 16), "tQuaternion": ("[f32; 4]", 16), "t3Vector": ("[f32; 3]", 12),
     "t2Vector": ("[f32; 2]", 8), "t4Matrix": ("[[f32; 4]; 4]", 64),
     "tResourceID": ("u32", 4), "tPose": ("[[f32; 4]; 2]", 32),
+    "tARGB": ("[f32; 4]", 16),
 }
 
 MEMBER = re.compile(

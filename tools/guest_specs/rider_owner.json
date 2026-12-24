@@ -1,0 +1,47 @@
+{
+ "header": "include/ai/computer.h",
+ "also": [
+  "include/ai/player.h"
+ ],
+ "records": [],
+ "structs": [
+  {
+   "rust": "PlayerFields",
+   "size": "0x20",
+   "doc": [
+    "`cPlayer`'s own fields (`+0xdf0`, 0x20 bytes): input, pad, replay cache, vibration."
+   ],
+   "parts": [
+    {
+     "cpp": "cPlayer",
+     "base": "-0xdf0",
+     "from": "0xdf0",
+     "to": "0xe10"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "ComputerFields",
+   "size": "0x160",
+   "doc": [
+    "`cComputerState` and `cComputer`'s own fields (`+0xdf0`, 0x160 bytes): the computer rider's driving and trick logic."
+   ],
+   "parts": [
+    {
+     "cpp": "cComputerState",
+     "base": "0x0"
+    },
+    {
+     "cpp": "cComputer",
+     "base": "-0xdf0",
+     "from": "0xf40",
+     "to": "0xf50"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  }
+ ]
+}

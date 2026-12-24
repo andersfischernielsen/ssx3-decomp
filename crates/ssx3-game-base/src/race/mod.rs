@@ -14,6 +14,8 @@ pub mod focus_man;
 pub mod game_module;
 pub mod metrix;
 pub mod rider;
+pub mod rider_handler;
+pub mod rider_owner;
 pub mod sphere_tree;
 pub mod surf_prop;
 

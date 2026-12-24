@@ -1,0 +1,438 @@
+{
+ "header": "include/ai/riderhandler.h",
+ "records": [
+  {
+   "cpp": "sDrawState",
+   "rust": "DrawState",
+   "size": "0x14"
+  },
+  {
+   "cpp": "cWakeParams",
+   "rust": "WakeParams",
+   "size": "0x40"
+  },
+  {
+   "cpp": "tSpeedBoostTrailSeg",
+   "rust": "SpeedBoostTrailSeg",
+   "size": "0x1c"
+  },
+  {
+   "cpp": "tCheatState",
+   "rust": "CheatState",
+   "size": "0x4"
+  }
+ ],
+ "structs": [
+  {
+   "rust": "GroundMotion",
+   "size": "0x20",
+   "doc": [
+    "`cGroundMotionState` (0x20 bytes): the rider handler's part at `+0x0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cGroundMotionState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "AirMotion",
+   "size": "0x10",
+   "doc": [
+    "`cAirMotionState` (0x10 bytes): the rider handler's part at `+0x20`."
+   ],
+   "parts": [
+    {
+     "cpp": "cAirMotionState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "WipeoutMotion",
+   "size": "0x70",
+   "doc": [
+    "`cWipeoutMotionState` (0x70 bytes): the rider handler's part at `+0x30`."
+   ],
+   "parts": [
+    {
+     "cpp": "cWipeoutMotionState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "RailslideMotion",
+   "size": "0x60",
+   "doc": [
+    "`cRailslideMotionState` (0x60 bytes): the rider handler's part at `+0xb0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cRailslideMotionState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "HandplantMotion",
+   "size": "0xb0",
+   "doc": [
+    "`cHandplantMotionState` (0xb0 bytes): the rider handler's part at `+0x110`."
+   ],
+   "parts": [
+    {
+     "cpp": "cHandplantMotionState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "BoardPressControl",
+   "size": "0x20",
+   "doc": [
+    "`cBoardPressControlState` (0x20 bytes): the rider handler's part at `+0x1d0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cBoardPressControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "NaturalAirControl",
+   "size": "0x20",
+   "doc": [
+    "`cNaturalAirControlState` (0x20 bytes): the rider handler's part at `+0x210`."
+   ],
+   "parts": [
+    {
+     "cpp": "cNaturalAirControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "SpinControl",
+   "size": "0x60",
+   "doc": [
+    "`cSpinControlState` (0x60 bytes): the rider handler's part at `+0x230`."
+   ],
+   "parts": [
+    {
+     "cpp": "cSpinControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "GateControl",
+   "size": "0x20",
+   "doc": [
+    "`cGateControlState` (0x20 bytes): the rider handler's part at `+0x290`."
+   ],
+   "parts": [
+    {
+     "cpp": "cGateControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "RailslideControl",
+   "size": "0x10",
+   "doc": [
+    "`cRailslideControlState` (0x10 bytes): the rider handler's part at `+0x2b0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cRailslideControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "WipeoutControl",
+   "size": "0x90",
+   "doc": [
+    "`cWipeoutControlState` (0x90 bytes): the rider handler's part at `+0x2c0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cWipeoutControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "ResetControl",
+   "size": "0x10",
+   "doc": [
+    "`cResetControlState` (0x10 bytes): the rider handler's part at `+0x350`."
+   ],
+   "parts": [
+    {
+     "cpp": "cResetControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "FinishLineControl",
+   "size": "0x10",
+   "doc": [
+    "`cFinishLineControlState` (0x10 bytes): the rider handler's part at `+0x360`."
+   ],
+   "parts": [
+    {
+     "cpp": "cFinishLineControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "HandplantControl",
+   "size": "0x20",
+   "doc": [
+    "`cHandplantControlState` (0x20 bytes): the rider handler's part at `+0x370`."
+   ],
+   "parts": [
+    {
+     "cpp": "cHandplantControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "UberGrindControl",
+   "size": "0x10",
+   "doc": [
+    "`cUberGrindControlState` (0x10 bytes): the rider handler's part at `+0x390`."
+   ],
+   "parts": [
+    {
+     "cpp": "cUberGrindControlState",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "BoardWakeFx",
+   "size": "0xc0",
+   "doc": [
+    "`cBoardWakeFX` (0xc0 bytes): the rider handler's part at `+0x3b0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cBoardWakeFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "BoardSparkFx",
+   "size": "0xb0",
+   "doc": [
+    "`cBoardSparkFX` (0xb0 bytes): the rider handler's part at `+0x470`."
+   ],
+   "parts": [
+    {
+     "cpp": "cBoardSparkFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "BoardTrailFx",
+   "size": "0xf0",
+   "doc": [
+    "`cBoardTrailFX` (0xf0 bytes): the rider handler's part at `+0x520`."
+   ],
+   "parts": [
+    {
+     "cpp": "cBoardTrailFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "SpeedBoostFx",
+   "size": "0x3b0",
+   "doc": [
+    "`cSpeedBoostFX` (0x3b0 bytes): the rider handler's part at `+0x610`."
+   ],
+   "parts": [
+    {
+     "cpp": "cSpeedBoostFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "TrickBoostFx",
+   "size": "0x110",
+   "doc": [
+    "`cTrickBoostFX` (0x110 bytes): the rider handler's part at `+0x9c0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cTrickBoostFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "AirStreamerFx",
+   "size": "0x20",
+   "doc": [
+    "`cAirStreamerFX` (0x20 bytes): the rider handler's part at `+0xad0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cAirStreamerFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "AngerFx",
+   "size": "0x10",
+   "doc": [
+    "`cAngerFX` (0x10 bytes): the rider handler's part at `+0xaf0`."
+   ],
+   "parts": [
+    {
+     "cpp": "cAngerFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "PlayerIndicatorFx",
+   "size": "0x40",
+   "doc": [
+    "`cPlayerIndicatorFX` (0x40 bytes): the rider handler's part at `+0xb00`."
+   ],
+   "parts": [
+    {
+     "cpp": "cPlayerIndicatorFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "DynamicSprayFx",
+   "size": "0x130",
+   "doc": [
+    "`cDynamicSprayFX` (0x130 bytes): the rider handler's part at `+0xb40`."
+   ],
+   "parts": [
+    {
+     "cpp": "cDynamicSprayFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "PunchFx",
+   "size": "0xb0",
+   "doc": [
+    "`cPunchFX` (0xb0 bytes): the rider handler's part at `+0xc70`."
+   ],
+   "parts": [
+    {
+     "cpp": "cPunchFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "CheatFx",
+   "size": "0x10",
+   "doc": [
+    "`cCheatFX` (0x10 bytes): the rider handler's part at `+0xd20`."
+   ],
+   "parts": [
+    {
+     "cpp": "cCheatFX",
+     "base": "0x0"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  },
+  {
+   "rust": "RiderHandlerState",
+   "size": "0x8",
+   "doc": [
+    "`cRiderHandler`'s own fields (`+0xde0`): the motion and control states."
+   ],
+   "parts": [
+    {
+     "cpp": "cRiderHandler",
+     "base": "-0xde0",
+     "from": "0xde0",
+     "to": "0xde8"
+    }
+   ],
+   "partial": true,
+   "snapshot": false
+  }
+ ],
+ "also": [
+  "include/render/graphicsman.h",
+  "include/visualfx/boardwakefx.h"
+ ]
+}
