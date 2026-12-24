@@ -1,19 +1,12 @@
 //! `worldview_3` (world state), native (`docs/plans/single-loop.md`, cluster n30, list
 //! `list-n30-world-worldview-3`): the `cPS2ChunkResolve_Release` message handler.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back / passed on by the caller; the old register-level body stays in `ssx3-game`). The
-//! typed core is implemented and boundary-tested here for the record:
-//!
-//! - `cPS2ChunkResolve_Release` (0x003a_b498): the old `0xc0`-byte frame holds the `0x20`-byte
-//!   bounding box at `frame+0x00` (min/max xyz with `w = 1.0`), filled by the body and lent to
-//!   legacy `SpatialKey_FromAABB` (0x00328f28) and legacy `SpatialHash_Remove` (0x003284b8), and
-//!   the `0x10`-byte key at `frame+0x20` written by `SpatialKey_FromAABB` through its `a0`
-//!   output pointer. The body reads the key's x/y/z words back at `frame+0x24..0x2f` to pick the
-//!   hash root by their signs and passes `frame+0x20` on to `SpatialHash_Remove` as `a3`. Exact
-//!   frontier: the frame scratch `frame+0x00..frame+0x2f`, across `SpatialKey_FromAABB`
-//!   (0x00328f28, key out-pointer at `frame+0x20`) and `SpatialHash_Remove` (0x003284b8, box
-//!   input at `frame+0x00` and key input at `frame+0x20`).
+//! `cPS2ChunkResolve_Release` (0x003a_b498) is native: the item's bounding box is read as Rust
+//! words and its spatial key is the owned result of
+//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`, so no box or key frame is
+//! written by a callee and read back. The hash root is picked from the key's signs; only the
+//! 16-byte key (`level, x, y, z`) lent to the register-level `SpatialHash_Remove` (0x003284b8) is
+//! a one-call `with_frame` buffer this body fills (the accepted bridge).
 //!
 //! Messages 1/3/5/6/7/8 re-file items in the spatial hash (box from the item, key, hash remove
 //! and delete an empty root node); 9/10 forward `param >> 8` (plus `self+0x10` for 10) to the
@@ -21,34 +14,31 @@
 //! painter/script paths, camera triggers, locators, mission data, mission stub, track paths,
 //! race paths, avalanche reset). Returns `data` (whole 64-bit lane; 0 for message 14).
 //!
-//! Floats: the only FPU work is bit-copying the six box words and the `1.0f` (`0x3f80_0000`)
-//! padding words into stack scratch, so no PS2 float arithmetic is involved.
-//!
 //! Not reproduced on purpose: cycle charges, guest stack frame saves and register restores
-//! (except the held scratch frame above), event delivery at the old loop back edges (native code
+//! (except the key lent to `SpatialHash_Remove`), event delivery at the old loop back edges (native code
 //! charges no cycles, so 60 Hz boundary fixtures never make an event due), stale argument
 //! registers for callees that ignore them, and register/FPU leftovers. Kernel services: none.
 
 use ssx3_ee_rt::funcs::GuestFn;
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `cPS2ChunkResolve_Release` (0x003a_b498) is held out under Rule 4 (legacy scratch key/box
-/// written and read back across calls; see the module header); its old body stays installed.
-pub const TYPED: &[(u32, GuestFn, &str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[(
+    0x003a_b498,
+    native::a_cps2_chunk_resolve_release,
+    "cPS2ChunkResolve_Release",
+)];
 
-#[cfg(all(test, feature = "ee-reference"))]
-mod held {
+mod native {
     use crate::abi::{addu, arg64, ret};
     use crate::call::{call_ptr, Unwound, JOB_RA};
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_ee_rt::Cpu;
+    use ssx3_game_intersect::aifwddiff::{spatial_key_from_aabb_value, Key};
 
     type R<T> = Result<T, Unwound>;
 
     // --- Guest functions still called by address. ---------------------------------------------
 
-    const KEY_FROM_BOX: u32 = 0x0032_8f28;
     const HASH_REMOVE: u32 = 0x0032_84b8;
     const DELETE: u32 = 0x0031_7e50;
     const GET_GAME_MODULE: u32 = 0x0028_b1c8;
@@ -69,9 +59,8 @@ mod held {
 
     // --- Guest layouts and constants. ---------------------------------------------------------
 
-    const FRAME_SIZE: u32 = 0xc0;
-    const BOX_KEY: u32 = 0x20;
-    const ONE_F32: u32 = 0x3f80_0000;
+    /// The key lent to `SpatialHash_Remove`: level, x, y, z.
+    const KEY_BYTES: u32 = 0x10;
 
     /// `cPS2ChunkResolve` fields.
     const SELF_VT: u32 = 0x8;
@@ -127,60 +116,60 @@ mod held {
         Ok(c.g[V0][0])
     }
 
-    /// The item's box (`base + off`: min xyz, then max xyz, both with `w = 1.0`) at `frame`.
-    fn fill_box(c: &mut Cpu, frame: u32, base: u32, off: u32) {
+    /// The item's box (`base + off`: min xyz, then max xyz) as Rust words.
+    fn read_box(c: &mut Cpu, base: u32, off: u32) -> ([u32; 3], [u32; 3]) {
         let src = base.wrapping_add(off);
-        let w0 = c.bus.read32(src);
-        c.bus.write32(frame, w0);
-        let w1 = c.bus.read32(src.wrapping_add(4));
-        c.bus.write32(frame.wrapping_add(4), w1);
-        let w2 = c.bus.read32(src.wrapping_add(8));
-        c.bus.write32(frame.wrapping_add(0xc), ONE_F32);
-        c.bus.write32(frame.wrapping_add(8), w2);
-        let w3 = c.bus.read32(src.wrapping_add(0xc));
-        c.bus.write32(frame.wrapping_add(0x10), w3);
-        let w4 = c.bus.read32(src.wrapping_add(0x10));
-        c.bus.write32(frame.wrapping_add(0x14), w4);
-        let w5 = c.bus.read32(src.wrapping_add(0x14));
-        c.bus.write32(frame.wrapping_add(0x1c), ONE_F32);
-        c.bus.write32(frame.wrapping_add(0x18), w5);
+        let min = [0u32, 4, 8].map(|o| c.lw(src.wrapping_add(o)) as u32);
+        let max = [0xcu32, 0x10, 0x14].map(|o| c.lw(src.wrapping_add(o)) as u32);
+        (min, max)
     }
 
-    /// Pick one of the eight hash records by the signs of the key's x/y/z words at `key+4..+c`
-    /// (`lw` sign-extended, compared against -1): negative x adds 0x50, y adds 0x28, z adds 0x14.
-    /// Returns the full record pointer lane as the generated code computes it.
-    fn pick_root(c: &mut Cpu, hash_full: u64, key_lo: u32) -> u64 {
-        let kx = c.lw(key_lo.wrapping_add(4)) as i64;
-        let ky = c.lw(key_lo.wrapping_add(8)) as i64;
-        let kz = c.lw(key_lo.wrapping_add(0xc)) as i64;
+    /// Pick one of the eight hash records by the signs of the key's cell (negative x adds 0x50,
+    /// y adds 0x28, z adds 0x14). Returns the full record pointer lane as the generated code
+    /// computes it.
+    fn pick_root(hash_full: u64, key: Key) -> u64 {
         let mut rx = sx((hash_full as u32).wrapping_add(0x50));
-        if -1 < kx {
+        if key.x >= 0 {
             rx = hash_full;
         }
         let mut ry = sx((rx as u32).wrapping_add(0x28));
-        if -1 < ky {
+        if key.y >= 0 {
             ry = rx;
         }
         let mut root = sx((ry as u32).wrapping_add(0x14));
-        if -1 < kz {
+        if key.z >= 0 {
             root = ry;
         }
         root
     }
 
-    /// Build the box at `frame`, count the hash update, get the key through `SpatialKey_FromAABB`
-    /// (writing it at `frame+0x20`) and return the selected hash record pointer.
-    fn refile_box(c: &mut Cpu, frame: u32, self_full: u64, data_lo: u32, off: u32) -> R<u64> {
-        fill_box(c, frame, data_lo, off);
+    /// Read the box, count the hash update, get the key as a value and return the selected hash
+    /// record pointer with it.
+    fn refile_box(c: &mut Cpu, self_full: u64, data_lo: u32, off: u32) -> R<(u64, Key)> {
+        let (min, max) = read_box(c, data_lo, off);
         let hash_full = c.lw((self_full as u32).wrapping_add(SELF_HASH));
         let hash_lo = hash_full as u32;
         let updates = c.lw(hash_lo.wrapping_add(HASH_UPDATES));
         let updates_plus = (updates as u32).wrapping_add(1);
         c.sw(hash_lo.wrapping_add(HASH_UPDATES), updates_plus as u64);
-        let key_lo = frame.wrapping_add(BOX_KEY);
-        let box_full = c.g[SP][0];
-        call_full(c, KEY_FROM_BOX, [sx(key_lo), box_full, 0, 0, 0, 0, 0, 0])?;
-        Ok(pick_root(c, hash_full, key_lo))
+        let key = spatial_key_from_aabb_value(c, min, max)?;
+        Ok((pick_root(hash_full, key), key))
+    }
+
+    /// `SpatialHash_Remove(node, kind, item, &key, root)` with the key lent as a one-call buffer.
+    fn hash_remove(c: &mut Cpu, node_ptr: u64, kind: u64, item: u64, key: Key, root: u64) -> R<()> {
+        with_frame(c, KEY_BYTES, |c, buf| {
+            c.sw(buf, key.level as u32 as u64);
+            c.sw(buf.wrapping_add(4), key.x as u32 as u64);
+            c.sw(buf.wrapping_add(8), key.y as u32 as u64);
+            c.sw(buf.wrapping_add(0xc), key.z as u32 as u64);
+            call_full(
+                c,
+                HASH_REMOVE,
+                [node_ptr, kind, item, sx(buf), root, 0, 0, 0],
+            )?;
+            Ok(())
+        })
     }
 
     /// True when the node at `node_lo` has none of its eight child words (`+0..+0x1c`) and its
@@ -201,23 +190,11 @@ mod held {
 
     /// The inlined `update_B498`: remove `data` as `kind` from the root selected from the box at
     /// `data+off`, then delete the root's node when it is empty (and clear the root word).
-    fn update_box_item(
-        c: &mut Cpu,
-        frame: u32,
-        self_full: u64,
-        data_full: u64,
-        off: u32,
-        kind: u64,
-    ) -> R<()> {
-        let root = refile_box(c, frame, self_full, data_full as u32, off)?;
+    fn update_box_item(c: &mut Cpu, self_full: u64, data_full: u64, off: u32, kind: u64) -> R<()> {
+        let (root, key) = refile_box(c, self_full, data_full as u32, off)?;
         let root_lo = root as u32;
         let node_ptr = c.lw(root_lo.wrapping_add(ROOT_NODE));
-        let key_ptr = sx(frame.wrapping_add(BOX_KEY));
-        call_full(
-            c,
-            HASH_REMOVE,
-            [node_ptr, kind, data_full, key_ptr, root, 0, 0, 0],
-        )?;
+        hash_remove(c, node_ptr, kind, data_full, key, root)?;
         let node_lo = c.lw(root_lo.wrapping_add(ROOT_NODE)) as u32;
         if node_is_empty(c, node_lo) {
             let node_ptr = c.lw(root_lo.wrapping_add(ROOT_NODE));
@@ -252,7 +229,6 @@ mod held {
 
     /// `void* cPS2ChunkResolve_Release(self, msg, param, data)` (0x3ab498; the world view's
     /// message handler). See the module header for the held key/box scratch frontier.
-    #[cfg(all(test, feature = "ee-reference"))]
     pub(crate) fn cps2_chunk_resolve_release(
         c: &mut Cpu,
         self_full: u64,
@@ -263,20 +239,20 @@ mod held {
         if msg_full >= 0x17 {
             return Ok(data_full);
         }
-        with_frame(c, FRAME_SIZE, |c, frame| {
+        {
             let data_lo = data_full as u32;
             match msg_full {
                 1 => {
-                    update_box_item(c, frame, self_full, data_full, 0x158, 1)?;
+                    update_box_item(c, self_full, data_full, 0x158, 1)?;
                     Ok(data_full)
                 }
                 3 => {
-                    update_box_item(c, frame, self_full, data_full, 0x60, 0)?;
+                    update_box_item(c, self_full, data_full, 0x60, 0)?;
                     Ok(data_full)
                 }
                 5 => {
                     c.sw(data_lo.wrapping_add(ITEM_KIND), 7);
-                    update_box_item(c, frame, self_full, data_full, 0x68, 2)?;
+                    update_box_item(c, self_full, data_full, 0x68, 2)?;
                     Ok(data_full)
                 }
                 6 => {
@@ -285,12 +261,12 @@ mod held {
                         return Ok(data_full);
                     }
                     c.sw(data_lo.wrapping_add(ITEM_KIND), 6);
-                    update_box_item(c, frame, self_full, data_full, 0x44, 2)?;
+                    update_box_item(c, self_full, data_full, 0x44, 2)?;
                     Ok(data_full)
                 }
                 7 => {
                     c.sw(data_lo.wrapping_add(ITEM_KIND), 8);
-                    update_box_item(c, frame, self_full, data_full, 0x28, 2)?;
+                    update_box_item(c, self_full, data_full, 0x28, 2)?;
                     Ok(data_full)
                 }
                 8 => {
@@ -302,24 +278,18 @@ mod held {
                     let mut iteration: u32 = 0;
                     loop {
                         let item_lo = item as u32;
-                        fill_box(c, frame, item_lo, ITEM_BOX);
+                        let (min, max) = read_box(c, item_lo, ITEM_BOX);
                         c.sw(item_lo.wrapping_add(ITEM_KIND), 1);
                         let hash_full = c.lw((self_full as u32).wrapping_add(SELF_HASH));
                         let hash_lo = hash_full as u32;
                         let updates = c.lw(hash_lo.wrapping_add(HASH_UPDATES));
                         let updates_plus = (updates as u32).wrapping_add(1);
                         c.sw(hash_lo.wrapping_add(HASH_UPDATES), updates_plus as u64);
-                        let key_lo = frame.wrapping_add(BOX_KEY);
-                        let box_full = c.g[SP][0];
-                        call_full(c, KEY_FROM_BOX, [sx(key_lo), box_full, 0, 0, 0, 0, 0, 0])?;
-                        let root = pick_root(c, hash_full, key_lo);
+                        let key = spatial_key_from_aabb_value(c, min, max)?;
+                        let root = pick_root(hash_full, key);
                         let root_lo = root as u32;
                         let node_ptr = c.lw(root_lo.wrapping_add(ROOT_NODE));
-                        call_full(
-                            c,
-                            HASH_REMOVE,
-                            [node_ptr, 2, item, sx(key_lo), root, 0, 0, 0],
-                        )?;
+                        hash_remove(c, node_ptr, 2, item, key, root)?;
                         let node_lo = c.lw(root_lo.wrapping_add(ROOT_NODE)) as u32;
                         // S2 advances exactly once per list item: at the first non-empty child
                         // 0..5, else unconditionally at child 6.
@@ -444,11 +414,10 @@ mod held {
                 }
                 _ => Ok(data_full),
             }
-        })
+        }
     }
 
-    /// Adapter of the held `cPS2ChunkResolve_Release` (Rule 4); used by the boundary test only.
-    #[cfg(all(test, feature = "ee-reference"))]
+    /// Adapter of `cPS2ChunkResolve_Release`.
     pub(crate) fn a_cps2_chunk_resolve_release(c: &mut Cpu) {
         let ra = c.g[RA][0];
         match cps2_chunk_resolve_release(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3)) {
@@ -466,11 +435,11 @@ mod held {
 
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
-    use super::held::a_cps2_chunk_resolve_release;
+    use super::native::a_cps2_chunk_resolve_release;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, put_words, Rng, DATA, GAME_GP};
+    use crate::difftest::{elf_image, fill, put_words, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::Cpu;
 
@@ -482,7 +451,6 @@ mod tests {
     const F: u32 = DATA + 0x174_0000;
     const RESULT: u32 = F;
     const CFG: u32 = F + 0x100;
-    const CFG_KEY: u32 = CFG;
     const CFG_VIRT6: u32 = CFG + 0x20;
     const CFG_MODULE: u32 = CFG + 0x28;
     const CFG_BE: u32 = CFG + 0x30;
@@ -574,28 +542,32 @@ mod tests {
         };
     }
 
-    fn fake_key_from_box(c: &mut Cpu) {
+    /// `SpatialHash_Remove` (0x3284b8): records the lanes it was given and the key it was lent
+    /// (the key's address is a stack cell and is not compared), answers 0.
+    fn fake_hash_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
                 c,
-                prev_cell(fake_key_from_box),
-                ssx3_ee::s10::f_00328f28__generated,
+                prev_cell(fake_hash_remove),
+                ssx3_ee::s10::f_003284b8__generated,
             );
         }
-        let key = c.g[A0][0] as u32;
+        let n = c.bus.read32(F + 0x80);
+        c.bus.write32(F + 0x80, n.wrapping_add(1));
+        let rec = F + 0x800 + 0x40 * (n & 15);
+        for (i, r) in [A0, A1, A2, T0].into_iter().enumerate() {
+            let v = c.g[r][0];
+            c.bus.write64(rec + 8 * i as u32, v);
+        }
+        let key = c.g[A3][0] as u32;
         for i in 0..4u32 {
-            let w = c.bus.read32(CFG_KEY + 4 * i);
-            c.bus.write32(key + 4 * i, w);
+            let w = c.bus.read32(key.wrapping_add(4 * i));
+            c.bus.write32(rec + 0x20 + 4 * i, w);
         }
         c.g[V0][0] = 0;
         finish(c);
     }
 
-    gated_zero!(
-        fake_hash_remove,
-        0x0032_84b8,
-        ssx3_ee::s10::f_003284b8__generated
-    );
     gated_zero!(
         fake_delete,
         0x0031_7e50,
@@ -697,11 +669,6 @@ mod tests {
     fn arm(c: &mut Cpu) {
         use std::ptr::addr_of_mut;
         unsafe {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328F28),
-                fake_key_from_box,
-                prev_cell(fake_key_from_box),
-            );
             hook(
                 addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8),
                 fake_hash_remove,
@@ -814,11 +781,20 @@ mod tests {
         }
     }
 
-    fn key_word(negative: bool, sel: u32) -> u32 {
-        if negative {
-            [0xffff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ff00][sel as usize & 3]
-        } else {
-            [0, 1, 0x7fff_ffff, 0x40][sel as usize & 3]
+    /// A valid box (min xyz, max xyz as f32 words): the centre in each axis is negative when the
+    /// sign bit of `sign_idx` is set, 10..40 units away from zero, with half-extents of 1..3.
+    fn put_box(c: &mut Cpu, at: u32, sign_idx: u32, r: &mut Rng) {
+        for axis in 0..3u32 {
+            let magnitude = 10.0 + (r.next_u32() % 30) as f32;
+            let centre = if sign_idx & (1 << axis) != 0 {
+                -magnitude
+            } else {
+                magnitude
+            };
+            let half = 1.0 + (r.next_u32() % 3) as f32;
+            c.bus.write32(at + 4 * axis, (centre - half).to_bits());
+            c.bus
+                .write32(at + 0xc + 4 * axis, (centre + half).to_bits());
         }
     }
 
@@ -832,7 +808,6 @@ mod tests {
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         c.bus.write64(RESULT, 0);
         arm(c);
-        put_words(c, JUMP_TABLE, &TABLE_WORDS);
 
         let slot = seed % 30;
         let variant = seed / 30;
@@ -852,14 +827,13 @@ mod tests {
 
         let sign_idx = variant % 8;
         let pattern = variant % 12;
-        let sel = variant % 4;
-        let kx = key_word(sign_idx & 1 != 0, sel);
-        let ky = key_word(sign_idx & 2 != 0, sel.wrapping_add(1));
-        let kz = key_word(sign_idx & 4 != 0, sel.wrapping_add(2));
-        c.bus.write32(CFG_KEY, r.next_u32());
-        c.bus.write32(CFG_KEY + 4, kx);
-        c.bus.write32(CFG_KEY + 8, ky);
-        c.bus.write32(CFG_KEY + 12, kz);
+        elf_image(c);
+        c.bus.write32(GATE, MAGIC);
+        put_words(c, JUMP_TABLE, &TABLE_WORDS);
+        c.bus.write32(F + 0x80, 0);
+        for i in 0..0x100u32 {
+            c.bus.write32(F + 0x800 + 4 * i, 0);
+        }
 
         // self, its vtable slot 22, the base index.
         fill(c, &mut r, SELF, 8);
@@ -911,11 +885,23 @@ mod tests {
             6 => 4,
             _ => 1,
         };
+        let box_off = match msg {
+            1 => Some(0x158),
+            3 => Some(0x60),
+            5 => Some(0x68),
+            6 => Some(0x44),
+            7 => Some(0x28),
+            _ => None,
+        };
+        if let Some(off) = box_off {
+            put_box(c, DATA_ITEM + off, sign_idx, &mut r);
+        }
         c.bus.write32(DATA_ITEM + 0x20, count as u32);
         c.bus.write32(DATA_ITEM + 0x24, LIST);
         for k in 0..4u32 {
             let item = LIST + ITEM_STRIDE * k;
             fill(c, &mut r, item, 0x90 / 4);
+            put_box(c, item + 0x6c, sign_idx, &mut r);
             c.bus
                 .write32(item + 0x64, LIST + ITEM_STRIDE * ((k + 1) % 4));
         }
@@ -1012,6 +998,17 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
+    /// The typed side takes the spatial key from the owned `spatial_key_from_aabb_value` core
+    /// instead of calling `SpatialKey_FromAabb` (0x328f28): drop that internal call from the old
+    /// log (the old body still runs it, so the key lent to `SpatialHash_Remove` is compared).
+    fn release_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x0032_8f28 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
     /// The world view's message handler against the generated body.
     ///
     /// Branches reached (720 seeds, 24 variants per message): out-of-range `msg >= 0x17` with
@@ -1033,7 +1030,7 @@ mod tests {
             &|c, seed| {
                 let _ = prepare(c, seed);
             },
-            fakes::kernel_map,
+            release_map,
             &[],
         );
     }

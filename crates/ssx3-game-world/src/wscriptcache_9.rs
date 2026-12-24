@@ -14,26 +14,22 @@
 //! singleton `D_00509430` (`0x0050_9430` alloc entry, `0x0050_9434` free/can-alloc word, `0x0050_9438`
 //! flags) is read at its original address before each call, as the old bodies do.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed on across calls; the old register-level bodies stay in `ssx3-game`):
-//!
-//! - `AV_Player_Start` (0x003ae450): its `0x90`-byte frame holds the callback key at
-//!   `frame+0x00..frame+0x0f` written by legacy `RCMP_MakeCallbacks` (0x003b0758) and passed to
-//!   `RCMP_DECODER_ctor` (0x003b0430), plus the two 4-byte async out-words at `frame+0x10` and
-//!   `frame+0x14` written by legacy `AsyncFile_GetResult` (0x003df9d8) and read back for
-//!   `StreamFile_QueueFile` (0x003e0d80). Exact frontier: `frame+0x00..frame+0x17`.
-//! - `AV_Player_GetTimeMs` (0x003ae9a0): its `0x60`-byte frame holds the `0x10`-byte stream
-//!   status record at `frame+0x10` written by legacy `SNDSTRM_GetStatus` (0x003b7b48), whose field
-//!   at `+0x04` (`frame+0x14`) is read back and passed to legacy `SNDSTRM_GetRequestStatus`
-//!   (0x003b7c40), which writes the `0x10`-byte request record at `frame+0x00`; the body reads its
-//!   field at `+0x04` (`frame+0x04`) as the stream position. Exact frontier:
-//!   `frame+0x00..frame+0x1f` (the status and request out-records).
+//! `AV_Player_Start` (0x003ae450) and `AV_Player_GetTimeMs` (0x003ae9a0) keep no guest frame:
+//! the async results and the sound stream's status and request records come back by value
+//! (`ssx3_game_sys::ea_stream_file::async_file_get_result_value`,
+//! `ssx3_game_sys::sndstrm::{get_status_value, get_request_status_value}`, reached through the
+//! [`PlayerQueries`] seam so the boundary tests can answer them from the fixture), and the
+//! decoder callback key is four Rust words (what `RCMP_MakeCallbacks` stores) written into a
+//! 16-byte buffer that is lent to the one `RCMP_DECODER_ctor` call. `RCMP_DECODER_GetChunk`
+//! (0x003b06b0, moved here from `wscriptcache_2`) calls the read callback it was given through
+//! the typed core of `AV_Player_GetChunkCallback` (the only callback `AV_Player_Start` installs)
+//! and keeps the chunk it answers as a Rust value; any other callback halts with a message.
 //!
 //! Floats: `AV_Player_IsFrameDue` converts the unsigned 32-bit sum and threshold through the
 //! old halving/doubling `cvt.s.w` sequence (`FpuF32::from_i32`, `add.s`, `mul.s`) and compares
 //! with the PS2 total order (`abi::c_lt_s`); the product is stored at `+0x48` before the
 //! comparison. Not reproduced on purpose: cycle charges, guest stack frames and saved registers
-//! (apart from the held scratch frames), stale argument lanes for callees that ignore them, the
+//! stale argument lanes for callees that ignore them, the
 //! dead stack local the plain-chunk `AV_Player_OnChunk` path stores before releasing its chunk,
 //! the old V0 of the void `AV_Player_Init` path that does no type dispatch, and FPU/register
 //! leftovers. Kernel services: none.
@@ -45,6 +41,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
+use ssx3_game_sys::sndstrm::{
+    get_request_status_value, get_status_value, RequestStatus, StreamStatus,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,37 +73,19 @@ const STREAM_FILE_RELEASE_CHUNK: u32 = 0x003e_13e8;
 const STREAM_FILE_IS_IDLE: u32 = 0x003e_1530;
 const AV_PLAYER_ON_CHUNK: u32 = 0x003a_ead0;
 
-// Held-only callees (see the module header).
-#[cfg(all(test, feature = "ee-reference"))]
-const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_AUDIO_INIT: u32 = 0x003a_ed40;
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_AUDIO_START: u32 = 0x003a_eef8;
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_PLAYER_SET_RATE: u32 = 0x003a_e888;
-#[cfg(all(test, feature = "ee-reference"))]
-const RCMP_MAKE_CALLBACKS: u32 = 0x003b_0758;
-#[cfg(all(test, feature = "ee-reference"))]
 const RCMP_DECODER_CTOR: u32 = 0x003b_0430;
-#[cfg(all(test, feature = "ee-reference"))]
 const RCMP_DECODER_DECODE_FRAME: u32 = 0x003b_0600;
-#[cfg(all(test, feature = "ee-reference"))]
 const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
-#[cfg(all(test, feature = "ee-reference"))]
 const EA_TIMER_GET_TICK_RATE: u32 = 0x003e_5008;
-#[cfg(all(test, feature = "ee-reference"))]
 const RCMP_AV_MS_TIMER_UPDATE: u32 = 0x0042_e508;
-#[cfg(all(test, feature = "ee-reference"))]
 const SND_LOCK: u32 = 0x003b_58a0;
-#[cfg(all(test, feature = "ee-reference"))]
 const SND_UNLOCK: u32 = 0x003b_58d8;
-#[cfg(all(test, feature = "ee-reference"))]
-const SNDSTRM_GET_STATUS: u32 = 0x003b_7b48;
-#[cfg(all(test, feature = "ee-reference"))]
-const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
-#[cfg(all(test, feature = "ee-reference"))]
 const SND_GET_OUTPUT_LATENCY: u32 = 0x003b_5f60;
+/// The only read callback `AV_Player_Start` installs (`AV_Player_GetChunkCallback`).
+const AV_PLAYER_GET_CHUNK_CALLBACK: u32 = 0x003a_ecb8;
 
 // --- Guest data and field offsets. -------------------------------------------------------------
 
@@ -141,15 +123,10 @@ const AV_PLAYER_DECODER: u32 = 0x64;
 const AV_PLAYER_SUBTITLES: u32 = 0x70;
 const AV_PLAYER_CURR_FRAME: u32 = 0x74;
 
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_PLAYER_OFFSET: u32 = 0x4c;
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_PLAYER_LAST: u32 = 0x50;
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_PLAYER_ENABLED: u32 = 0x54;
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_PLAYER_DRIFT: u32 = 0x58;
-#[cfg(all(test, feature = "ee-reference"))]
 const AV_PLAYER_STREAMER: u32 = 0x60;
 
 /// `RCMP_DECODER` codec field (`+0x14`), read by `AV_Player_OnChunk`.
@@ -159,31 +136,12 @@ const AV_CHUNK_LINK: u32 = 0x00;
 const AV_CHUNK_DATA: u32 = 0x04;
 const AV_CHUNK_TAG: u32 = 0x08;
 
-// --- Held frame scratch and timer offsets (see the module header). -----------------------------
+// --- Callback key buffer and timer offsets. ---------------------------------------------------
 
-#[cfg(all(test, feature = "ee-reference"))]
-const START_FRAME: u32 = 0x90;
-#[cfg(all(test, feature = "ee-reference"))]
-const START_KEY_OFFSET: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
-const START_SIZE_A: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
-const START_SIZE_B: u32 = 0x14;
-#[cfg(all(test, feature = "ee-reference"))]
-const GET_TIME_FRAME: u32 = 0x60;
-#[cfg(all(test, feature = "ee-reference"))]
-const STATUS_RECORD: u32 = 0x10;
-#[cfg(all(test, feature = "ee-reference"))]
-const STATUS_FIELD_4: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
-const REQUEST_RECORD: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
-const REQUEST_FIELD_4: u32 = 0x04;
-#[cfg(all(test, feature = "ee-reference"))]
+/// The decoder callback key (`RCMP_CODEC_IDATA`: context, two callbacks, argument).
+const KEY_BYTES: u32 = 0x10;
 const TIMER_TICKS: u32 = 0x00;
-#[cfg(all(test, feature = "ee-reference"))]
 const TIMER_ACCUM: u32 = 0x08;
-#[cfg(all(test, feature = "ee-reference"))]
 const TIMER_PERIOD: u32 = 0x10;
 
 /// The loop back-edge head of `AV_Player_OnChunk`.
@@ -213,7 +171,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 /// Run `f` with a scratch frame of `bytes` bytes below `sp` (the held functions' old frames);
 /// `sp` is restored on success and left lowered on an unwind.
-#[cfg(all(test, feature = "ee-reference"))]
 fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let stack = c.g[SP][0];
     let base = (stack as u32).wrapping_sub(bytes);
@@ -503,178 +460,231 @@ pub fn av_player_init(
     Ok(())
 }
 
-// --- AV_Player_Start (0x003ae450), held under Rule 4. -----------------------------------------
+// --- The file and sound queries of Start and GetTimeMs. ----------------------------------------
+
+/// What `AV_Player_Start` and `AV_Player_GetTimeMs` ask the async file layer and the sound
+/// streams, by value. The installed answers are the owned cores of `ssx3-game-sys`
+/// ([`Real`]); the boundary tests answer from the fixture.
+pub(crate) trait PlayerQueries {
+    /// `AsyncFile_GetResult(handle)`: the data pointer and byte count, or `None` for a handle the
+    /// file layer does not know (or a request cancelled before the call).
+    fn async_result(&mut self, c: &mut Cpu, handle: u64) -> R<Option<(u32, u32)>>;
+    /// `SNDSTRM_GetStatus(id)` under the sound lock.
+    fn stream_status(&mut self, c: &mut Cpu, id: u64) -> R<StreamStatus>;
+    /// `SNDSTRM_GetRequestStatus(handle)` under the sound lock.
+    fn request_status(&mut self, c: &mut Cpu, handle: u64) -> R<RequestStatus>;
+}
+
+struct Real;
+
+impl PlayerQueries for Real {
+    fn async_result(&mut self, c: &mut Cpu, handle: u64) -> R<Option<(u32, u32)>> {
+        Ok(async_file_get_result_value(c, handle)?
+            .read
+            .map(|r| (r.data, r.bytes)))
+    }
+
+    fn stream_status(&mut self, c: &mut Cpu, id: u64) -> R<StreamStatus> {
+        get_status_value(c, id as u32)
+    }
+
+    fn request_status(&mut self, c: &mut Cpu, handle: u64) -> R<RequestStatus> {
+        get_request_status_value(c, handle as u32)
+    }
+}
+
+/// The async layer answered for a handle it does not know: the old body went on with whatever
+/// its private frame held; stop with a message instead.
+fn unknown_async_request(c: &mut Cpu, pc: u32) {
+    (c.hooks.fatal)(
+        c,
+        pc,
+        "AV_Player_Start: AsyncFile_GetResult for an unknown request",
+    );
+}
+
+// --- AV_Player_Start (0x003ae450). -------------------------------------------------------------
 
 /// `int AV_Player_Start(AV_Player* self, int a1, int a2)` (0x3ae450): set both stream priorities,
 /// resolve pending async reads into queued files, create the audio object when the sound flag is
 /// clear, make the decoder callbacks and decoder, decode the first frame, start the millisecond
-/// timer and set the playback rate. Returns the first decoded frame number at `+0x74`. Held out
-/// of `TYPED` under Rule 4 (the callback key and async out-words in its private frame).
-#[cfg(all(test, feature = "ee-reference"))]
+/// timer and set the playback rate. Returns the first decoded frame number at `+0x74`.
 pub fn av_player_start(c: &mut Cpu, self_full: u64, a1_full: u64, a2_full: u64) -> R<u64> {
+    av_player_start_with(c, self_full, a1_full, a2_full, &mut Real)
+}
+
+pub(crate) fn av_player_start_with(
+    c: &mut Cpu,
+    self_full: u64,
+    a1_full: u64,
+    a2_full: u64,
+    q: &mut impl PlayerQueries,
+) -> R<u64> {
     let me = self_full as u32;
-    with_frame(c, START_FRAME, |c, frame| {
-        let stream_b = c.lw(me.wrapping_add(AV_PLAYER_STREAM_B));
-        call_full(
-            c,
-            STREAM_FILE_SET_PRIORITY,
-            [stream_b, 0x97, 0x33, 0, 0, 0, 0, 0],
-        )?;
+    let stream_b = c.lw(me.wrapping_add(AV_PLAYER_STREAM_B));
+    call_full(
+        c,
+        STREAM_FILE_SET_PRIORITY,
+        [stream_b, 0x97, 0x33, 0, 0, 0, 0, 0],
+    )?;
+    let stream_a = c.lw(me.wrapping_add(AV_PLAYER_STREAM_A));
+    call_full(
+        c,
+        STREAM_FILE_SET_PRIORITY,
+        [stream_a, 0x97, 0x33, 0, 0, 0, 0, 0],
+    )?;
+
+    let mut handle = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_HANDLE_A));
+    if handle == 0 {
+        handle = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_HANDLE_B));
+    } else {
+        let Some((data, size)) = q.async_result(c, handle)? else {
+            unknown_async_request(c, 0x003a_e450);
+            return Ok(0);
+        };
+        wr32(c, me.wrapping_add(AV_PLAYER_ASYNC_A), data);
         let stream_a = c.lw(me.wrapping_add(AV_PLAYER_STREAM_A));
-        call_full(
+        let data = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_A));
+        let r = call_full(
             c,
-            STREAM_FILE_SET_PRIORITY,
-            [stream_a, 0x97, 0x33, 0, 0, 0, 0, 0],
+            STREAM_FILE_QUEUE_FILE,
+            [stream_a, data, sx(size), 0, 0, 0, 0, 0],
         )?;
+        wr32(c, me.wrapping_add(AV_PLAYER_FILE_A), r as u32);
+        handle = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_HANDLE_B));
+    }
 
-        let mut handle = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_HANDLE_A));
-        if handle == 0 {
-            handle = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_HANDLE_B));
-        } else {
-            let size_ptr = sx(frame.wrapping_add(START_SIZE_A));
-            let out_ptr = sx(me.wrapping_add(AV_PLAYER_ASYNC_A));
-            call_full(
-                c,
-                ASYNC_FILE_GET_RESULT,
-                [handle, out_ptr, size_ptr, 0, 0, 0, 0, 0],
-            )?;
-            let stream_a = c.lw(me.wrapping_add(AV_PLAYER_STREAM_A));
-            let data = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_A));
-            let size = c.lw(frame.wrapping_add(START_SIZE_A));
-            let r = call_full(
-                c,
-                STREAM_FILE_QUEUE_FILE,
-                [stream_a, data, size, 0, 0, 0, 0, 0],
-            )?;
-            wr32(c, me.wrapping_add(AV_PLAYER_FILE_A), r as u32);
-            handle = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_HANDLE_B));
-        }
-
-        let mut v0;
-        if handle == 0 {
-            v0 = c.lw(me.wrapping_add(AV_PLAYER_HAS_AUDIO));
-        } else {
-            let size_ptr = sx(frame.wrapping_add(START_SIZE_B));
-            let out_ptr = sx(me.wrapping_add(AV_PLAYER_ASYNC_B));
-            call_full(
-                c,
-                ASYNC_FILE_GET_RESULT,
-                [handle, out_ptr, size_ptr, 0, 0, 0, 0, 0],
-            )?;
-            let stream_b = c.lw(me.wrapping_add(AV_PLAYER_STREAM_B));
-            let data = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_B));
-            let size = c.lw(frame.wrapping_add(START_SIZE_B));
-            let r = call_full(
-                c,
-                STREAM_FILE_QUEUE_FILE,
-                [stream_b, data, size, 0, 0, 0, 0, 0],
-            )?;
-            wr32(c, me.wrapping_add(AV_PLAYER_FILE_B), r as u32);
-            v0 = c.lw(me.wrapping_add(AV_PLAYER_HAS_AUDIO));
-        }
-
-        if v0 != 0 {
-            v0 = c.lw(me.wrapping_add(AV_PLAYER_SND_FLAG));
-        } else {
-            v0 = c.lw(me.wrapping_add(AV_PLAYER_FILE_A));
-            wr32(c, me.wrapping_add(AV_PLAYER_FILE_B), v0 as u32);
-            v0 = c.lw(me.wrapping_add(AV_PLAYER_SND_FLAG));
-        }
-
-        if v0 != 0 {
-            wr32(c, me.wrapping_add(AV_PLAYER_ENABLED), 0);
-        } else {
-            let flags = c.lw(ALLOC_FLAGS);
-            let target = c.lw(ALLOC_FN) as u32;
-            let audio_mem = call_full(
-                c,
-                target,
-                [ALLOC_TAG_AUDIO as u64, 0x14, 0, 0, flags, 0, 0, 0],
-            )?;
-            let stream_b = c.lw(me.wrapping_add(AV_PLAYER_STREAM_B));
-            let file_b = c.lw(me.wrapping_add(AV_PLAYER_FILE_B));
-            let audio = call_full(
-                c,
-                AV_AUDIO_INIT,
-                [audio_mem, stream_b, file_b, 0, 0, 0, 0, 0],
-            )?;
-            wr32(c, me.wrapping_add(AV_PLAYER_AUDIO), audio as u32);
-            let word = c.lw((audio as u32).wrapping_add(0x0c));
-            let enabled = (((word as u32) >> 31) == 0) as u64;
-            wr32(c, me.wrapping_add(AV_PLAYER_ENABLED), enabled as u32);
-        }
-
-        wr32(c, me.wrapping_add(AV_PLAYER_DECODER), 0);
-
-        let mut callbacks = 0u64;
-        if c.lw(ALLOC_FN) != 0 {
-            let free = c.lw(ALLOC_FREE);
-            callbacks = (0u64 < free) as u64;
-        }
-        if callbacks != 0 {
-            wr32(c, me.wrapping_add(AV_PLAYER_STREAMER), self_full as u32);
-            let key = sx(frame.wrapping_add(START_KEY_OFFSET));
-            let context = sx(me.wrapping_add(AV_PLAYER_STREAMER));
-            call_full(
-                c,
-                RCMP_MAKE_CALLBACKS,
-                [key, context, 0x003a_ecb8, 0x003a_ed20, a1_full, 0, 0, 0],
-            )?;
-            let flags = c.lw(ALLOC_FLAGS);
-            let target = c.lw(ALLOC_FN) as u32;
-            let decoder_mem = call_full(
-                c,
-                target,
-                [ALLOC_TAG_AUDIO as u64, 0x1c, 0, 0, flags, 0, 0, 0],
-            )?;
-            let decoder = call_full(c, RCMP_DECODER_CTOR, [decoder_mem, key, 0, 0, 0, 0, 0, 0])?;
-            wr32(c, me.wrapping_add(AV_PLAYER_DECODER), decoder as u32);
-        }
-
-        let decoder = c.lw(me.wrapping_add(AV_PLAYER_DECODER));
-        let frame_number = call_full(c, RCMP_DECODER_DECODE_FRAME, [decoder, 0, 0, 0, 0, 0, 0, 0])?;
-        wr32(
+    let mut v0;
+    if handle == 0 {
+        v0 = c.lw(me.wrapping_add(AV_PLAYER_HAS_AUDIO));
+    } else {
+        let Some((data, size)) = q.async_result(c, handle)? else {
+            unknown_async_request(c, 0x003a_e450);
+            return Ok(0);
+        };
+        wr32(c, me.wrapping_add(AV_PLAYER_ASYNC_B), data);
+        let stream_b = c.lw(me.wrapping_add(AV_PLAYER_STREAM_B));
+        let data = c.lw(me.wrapping_add(AV_PLAYER_ASYNC_B));
+        let r = call_full(
             c,
-            me.wrapping_add(AV_PLAYER_CURR_FRAME),
-            frame_number as u32,
-        );
+            STREAM_FILE_QUEUE_FILE,
+            [stream_b, data, sx(size), 0, 0, 0, 0, 0],
+        )?;
+        wr32(c, me.wrapping_add(AV_PLAYER_FILE_B), r as u32);
+        v0 = c.lw(me.wrapping_add(AV_PLAYER_HAS_AUDIO));
+    }
 
+    if v0 != 0 {
+        v0 = c.lw(me.wrapping_add(AV_PLAYER_SND_FLAG));
+    } else {
+        v0 = c.lw(me.wrapping_add(AV_PLAYER_FILE_A));
+        wr32(c, me.wrapping_add(AV_PLAYER_FILE_B), v0 as u32);
+        v0 = c.lw(me.wrapping_add(AV_PLAYER_SND_FLAG));
+    }
+
+    if v0 != 0 {
+        wr32(c, me.wrapping_add(AV_PLAYER_ENABLED), 0);
+    } else {
         let flags = c.lw(ALLOC_FLAGS);
         let target = c.lw(ALLOC_FN) as u32;
-        let timer = call_full(
+        let audio_mem = call_full(
             c,
             target,
-            [ALLOC_TAG_AUDIO as u64, 0x18, 0, 0, flags, 0, 0, 0],
+            [ALLOC_TAG_AUDIO as u64, 0x14, 0, 0, flags, 0, 0, 0],
         )?;
-        let timer_addr = timer as u32;
-        c.sd(timer_addr.wrapping_add(TIMER_ACCUM), 0);
-        let ticks = call_full(c, EA_TIMER_GET_TICKS, [0, 0, 0, 0, 0, 0, 0, 0])?;
-        wr32(c, timer_addr.wrapping_add(TIMER_TICKS), ticks as u32);
-        wr32(c, timer_addr.wrapping_add(TIMER_PERIOD), 0x1000);
-        wr32(c, me.wrapping_add(AV_PLAYER_TIMER), timer as u32);
-        call_full(c, RCMP_AV_MS_TIMER_UPDATE, [timer, 0, 0, 0, 0, 0, 0, 0])?;
-        let tick_rate = call_full(c, EA_TIMER_GET_TICK_RATE, [0, 0, 0, 0, 0, 0, 0, 0])?;
-        let accum = c.ld(timer_addr.wrapping_add(TIMER_ACCUM));
+        let stream_b = c.lw(me.wrapping_add(AV_PLAYER_STREAM_B));
+        let file_b = c.lw(me.wrapping_add(AV_PLAYER_FILE_B));
+        let audio = call_full(
+            c,
+            AV_AUDIO_INIT,
+            [audio_mem, stream_b, file_b, 0, 0, 0, 0, 0],
+        )?;
+        wr32(c, me.wrapping_add(AV_PLAYER_AUDIO), audio as u32);
+        let word = c.lw((audio as u32).wrapping_add(0x0c));
+        let enabled = (((word as u32) >> 31) == 0) as u64;
+        wr32(c, me.wrapping_add(AV_PLAYER_ENABLED), enabled as u32);
+    }
 
-        let audio = c.lw(me.wrapping_add(AV_PLAYER_AUDIO));
-        let mut v = accum << 5;
-        wr32(c, me.wrapping_add(AV_PLAYER_BASE), a2_full as u32);
-        v = v.wrapping_sub(accum);
-        wr32(c, me.wrapping_add(AV_PLAYER_LAST), 0);
-        v = v << 2;
-        wr32(c, me.wrapping_add(AV_PLAYER_DRIFT), 0);
-        v = v.wrapping_add(accum);
-        v = v << 35;
-        v = ((v as i64) >> 32) as u64;
-        let (q, _) = crate::abi::divu(c, v as u32, tick_rate as u32);
-        wr32(c, me.wrapping_add(AV_PLAYER_OFFSET), q);
+    wr32(c, me.wrapping_add(AV_PLAYER_DECODER), 0);
 
-        if audio != 0 {
-            call_full(c, AV_AUDIO_START, [audio, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        call_full(c, AV_PLAYER_SET_RATE, [self_full, 0x1000, 0, 0, 0, 0, 0, 0])?;
-        Ok(c.lw(me.wrapping_add(AV_PLAYER_CURR_FRAME)))
-    })
+    let mut callbacks = 0u64;
+    if c.lw(ALLOC_FN) != 0 {
+        let free = c.lw(ALLOC_FREE);
+        callbacks = (0u64 < free) as u64;
+    }
+    if callbacks != 0 {
+        wr32(c, me.wrapping_add(AV_PLAYER_STREAMER), self_full as u32);
+        // `RCMP_MakeCallbacks(key, context, get_chunk, release_chunk, a1)` stores its four
+        // arguments in this order.
+        let key = [
+            me.wrapping_add(AV_PLAYER_STREAMER),
+            AV_PLAYER_GET_CHUNK_CALLBACK,
+            0x003a_ed20,
+            a1_full as u32,
+        ];
+        let flags = c.lw(ALLOC_FLAGS);
+        let target = c.lw(ALLOC_FN) as u32;
+        let decoder_mem = call_full(
+            c,
+            target,
+            [ALLOC_TAG_AUDIO as u64, 0x1c, 0, 0, flags, 0, 0, 0],
+        )?;
+        let decoder = with_frame(c, KEY_BYTES, |c, buffer| {
+            for (i, word) in key.into_iter().enumerate() {
+                wr32(c, buffer.wrapping_add(4 * i as u32), word);
+            }
+            call_full(
+                c,
+                RCMP_DECODER_CTOR,
+                [decoder_mem, sx(buffer), 0, 0, 0, 0, 0, 0],
+            )
+        })?;
+        wr32(c, me.wrapping_add(AV_PLAYER_DECODER), decoder as u32);
+    }
+
+    let decoder = c.lw(me.wrapping_add(AV_PLAYER_DECODER));
+    let frame_number = call_full(c, RCMP_DECODER_DECODE_FRAME, [decoder, 0, 0, 0, 0, 0, 0, 0])?;
+    wr32(
+        c,
+        me.wrapping_add(AV_PLAYER_CURR_FRAME),
+        frame_number as u32,
+    );
+
+    let flags = c.lw(ALLOC_FLAGS);
+    let target = c.lw(ALLOC_FN) as u32;
+    let timer = call_full(
+        c,
+        target,
+        [ALLOC_TAG_AUDIO as u64, 0x18, 0, 0, flags, 0, 0, 0],
+    )?;
+    let timer_addr = timer as u32;
+    c.sd(timer_addr.wrapping_add(TIMER_ACCUM), 0);
+    let ticks = call_full(c, EA_TIMER_GET_TICKS, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    wr32(c, timer_addr.wrapping_add(TIMER_TICKS), ticks as u32);
+    wr32(c, timer_addr.wrapping_add(TIMER_PERIOD), 0x1000);
+    wr32(c, me.wrapping_add(AV_PLAYER_TIMER), timer as u32);
+    call_full(c, RCMP_AV_MS_TIMER_UPDATE, [timer, 0, 0, 0, 0, 0, 0, 0])?;
+    let tick_rate = call_full(c, EA_TIMER_GET_TICK_RATE, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    let accum = c.ld(timer_addr.wrapping_add(TIMER_ACCUM));
+
+    let audio = c.lw(me.wrapping_add(AV_PLAYER_AUDIO));
+    let mut v = accum << 5;
+    wr32(c, me.wrapping_add(AV_PLAYER_BASE), a2_full as u32);
+    v = v.wrapping_sub(accum);
+    wr32(c, me.wrapping_add(AV_PLAYER_LAST), 0);
+    v = v << 2;
+    wr32(c, me.wrapping_add(AV_PLAYER_DRIFT), 0);
+    v = v.wrapping_add(accum);
+    v = v << 35;
+    v = ((v as i64) >> 32) as u64;
+    let (quot, _) = crate::abi::divu(c, v as u32, tick_rate as u32);
+    wr32(c, me.wrapping_add(AV_PLAYER_OFFSET), quot);
+
+    if audio != 0 {
+        call_full(c, AV_AUDIO_START, [audio, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    call_full(c, AV_PLAYER_SET_RATE, [self_full, 0x1000, 0, 0, 0, 0, 0, 0])?;
+    Ok(c.lw(me.wrapping_add(AV_PLAYER_CURR_FRAME)))
 }
 
 // --- AV_Player_IsFrameDue (0x003ae780). --------------------------------------------------------
@@ -705,90 +715,86 @@ pub fn av_player_is_frame_due(c: &mut Cpu, this_full: u64) -> R<u64> {
     Ok(if below { 0 } else { 1 })
 }
 
-// --- AV_Player_GetTimeMs (0x003ae9a0), held under Rule 4. -------------------------------------
+// --- AV_Player_GetTimeMs (0x003ae9a0). ---------------------------------------------------------
 
 /// `int AV_Player_GetTimeMs(AV_Player* this)` (0x3ae9a0): milliseconds from the timer accumulator
 /// (`accum * 1000 / tick_rate`, low 32 bits) minus the drift offset; when enabled, sample the
 /// stream and request status under the sound lock, fold the output-latency-corrected position
-/// error into the drift and, past 264 ms, subtract an eighth of the drift from the offset. Held
-/// out of `TYPED` under Rule 4 (the status/request out-records in its private frame).
-#[cfg(all(test, feature = "ee-reference"))]
+/// error into the drift and, past 264 ms, subtract an eighth of the drift from the offset.
 pub fn av_player_get_time_ms(c: &mut Cpu, this_full: u64) -> R<u64> {
+    av_player_get_time_ms_with(c, this_full, &mut Real)
+}
+
+pub(crate) fn av_player_get_time_ms_with(
+    c: &mut Cpu,
+    this_full: u64,
+    q: &mut impl PlayerQueries,
+) -> R<u64> {
     let me = this_full as u32;
-    with_frame(c, GET_TIME_FRAME, |c, frame| {
-        let timer = c.lw(me.wrapping_add(AV_PLAYER_TIMER));
-        call_full(c, RCMP_AV_MS_TIMER_UPDATE, [timer, 0, 0, 0, 0, 0, 0, 0])?;
-        let tick_rate = call_full(c, EA_TIMER_GET_TICK_RATE, [0, 0, 0, 0, 0, 0, 0, 0])?;
-        let accum = c.ld((timer as u32).wrapping_add(TIMER_ACCUM));
-        let mut v = accum << 5;
-        v = v.wrapping_sub(accum);
-        v = v << 2;
-        v = v.wrapping_add(accum);
-        v = v << 35;
-        v = ((v as i64) >> 32) as u64;
-        let (q, _) = crate::abi::divu(c, v as u32, tick_rate as u32);
-        let s2 = sx(q);
-        let offset = c.lw(me.wrapping_add(AV_PLAYER_OFFSET));
-        let mut s0 = sx((s2 as u32).wrapping_sub(offset as u32));
-        let enabled = c.lw(me.wrapping_add(AV_PLAYER_ENABLED));
-        if enabled != 0 {
-            call_full(c, SND_LOCK, [0, 0, 0, 0, 0, 0, 0, 0])?;
-            let owner = c.lw(me);
-            let id = c.lw((owner as u32).wrapping_add(0x0c));
-            let status_out = sx(frame.wrapping_add(STATUS_RECORD));
-            call_full(c, SNDSTRM_GET_STATUS, [id, status_out, 0, 0, 0, 0, 0, 0])?;
-            let status_field = c.lw(frame
-                .wrapping_add(STATUS_RECORD)
-                .wrapping_add(STATUS_FIELD_4));
-            let request_out = sx(frame.wrapping_add(REQUEST_RECORD));
-            call_full(
-                c,
-                SNDSTRM_GET_REQUEST_STATUS,
-                [status_field, request_out, 0, 0, 0, 0, 0, 0],
-            )?;
-            call_full(c, SND_UNLOCK, [0, 0, 0, 0, 0, 0, 0, 0])?;
-            let latency = call_full(c, SND_GET_OUTPUT_LATENCY, [0, 0, 0, 0, 0, 0, 0, 0])?;
-            let request_field = c.lw(frame
-                .wrapping_add(REQUEST_RECORD)
-                .wrapping_add(REQUEST_FIELD_4));
-            let last = c.lw(me.wrapping_add(AV_PLAYER_LAST));
-            let d = sx((request_field as u32).wrapping_sub(latency as u32));
-            let behind = (last as i64) < (d as i64);
-            let a1 = sx((d as u32).wrapping_sub(s0 as u32));
-            if behind {
-                let drift = c.lw(me.wrapping_add(AV_PLAYER_DRIFT));
-                wr32(c, me.wrapping_add(AV_PLAYER_LAST), d as u32);
-                let nonneg = -1i64 < (drift as i64);
-                let mut v = sx((drift as u32).wrapping_add(7));
-                if nonneg {
-                    v = drift;
+    let timer = c.lw(me.wrapping_add(AV_PLAYER_TIMER));
+    call_full(c, RCMP_AV_MS_TIMER_UPDATE, [timer, 0, 0, 0, 0, 0, 0, 0])?;
+    let tick_rate = call_full(c, EA_TIMER_GET_TICK_RATE, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    let accum = c.ld((timer as u32).wrapping_add(TIMER_ACCUM));
+    let mut v = accum << 5;
+    v = v.wrapping_sub(accum);
+    v = v << 2;
+    v = v.wrapping_add(accum);
+    v = v << 35;
+    v = ((v as i64) >> 32) as u64;
+    let (quot, _) = crate::abi::divu(c, v as u32, tick_rate as u32);
+    let s2 = sx(quot);
+    let offset = c.lw(me.wrapping_add(AV_PLAYER_OFFSET));
+    let mut s0 = sx((s2 as u32).wrapping_sub(offset as u32));
+    let enabled = c.lw(me.wrapping_add(AV_PLAYER_ENABLED));
+    if enabled != 0 {
+        call_full(c, SND_LOCK, [0, 0, 0, 0, 0, 0, 0, 0])?;
+        let owner = c.lw(me);
+        let id = c.lw((owner as u32).wrapping_add(0x0c));
+        let status = q.stream_status(c, id)?;
+        // The record's second word is the current request's handle.
+        let status_field = sx(status.request_handle);
+        let request = q.request_status(c, status_field)?;
+        call_full(c, SND_UNLOCK, [0, 0, 0, 0, 0, 0, 0, 0])?;
+        let latency = call_full(c, SND_GET_OUTPUT_LATENCY, [0, 0, 0, 0, 0, 0, 0, 0])?;
+        // The request record's second word is the position in milliseconds.
+        let request_field = sx(request.position_ms);
+        let last = c.lw(me.wrapping_add(AV_PLAYER_LAST));
+        let d = sx((request_field as u32).wrapping_sub(latency as u32));
+        let behind = (last as i64) < (d as i64);
+        let a1 = sx((d as u32).wrapping_sub(s0 as u32));
+        if behind {
+            let drift = c.lw(me.wrapping_add(AV_PLAYER_DRIFT));
+            wr32(c, me.wrapping_add(AV_PLAYER_LAST), d as u32);
+            let nonneg = -1i64 < (drift as i64);
+            let mut v = sx((drift as u32).wrapping_add(7));
+            if nonneg {
+                v = drift;
+            }
+            let octant = sx(((v as u32 as i32) >> 3) as u32);
+            let mut new_drift = sx((drift as u32).wrapping_sub(octant as u32));
+            new_drift = sx((new_drift as u32).wrapping_add(a1 as u32));
+            let mut abs_v = sx(0u32.wrapping_sub(new_drift as u32));
+            if (abs_v as i64) < (new_drift as i64) {
+                abs_v = new_drift;
+            }
+            let settled = (abs_v as i64) < 265;
+            wr32(c, me.wrapping_add(AV_PLAYER_DRIFT), new_drift as u32);
+            if !settled {
+                let nonneg2 = -1i64 < (new_drift as i64);
+                let mut v1 = sx((new_drift as u32).wrapping_add(7));
+                if nonneg2 {
+                    v1 = new_drift;
                 }
-                let octant = sx(((v as u32 as i32) >> 3) as u32);
-                let mut new_drift = sx((drift as u32).wrapping_sub(octant as u32));
-                new_drift = sx((new_drift as u32).wrapping_add(a1 as u32));
-                let mut abs_v = sx(0u32.wrapping_sub(new_drift as u32));
-                if (abs_v as i64) < (new_drift as i64) {
-                    abs_v = new_drift;
-                }
-                let settled = (abs_v as i64) < 265;
-                wr32(c, me.wrapping_add(AV_PLAYER_DRIFT), new_drift as u32);
-                if !settled {
-                    let nonneg2 = -1i64 < (new_drift as i64);
-                    let mut v1 = sx((new_drift as u32).wrapping_add(7));
-                    if nonneg2 {
-                        v1 = new_drift;
-                    }
-                    wr32(c, me.wrapping_add(AV_PLAYER_DRIFT), 0);
-                    let offset = c.lw(me.wrapping_add(AV_PLAYER_OFFSET));
-                    let step = sx(((v1 as u32 as i32) >> 3) as u32);
-                    let new_offset = sx((offset as u32).wrapping_sub(step as u32));
-                    wr32(c, me.wrapping_add(AV_PLAYER_OFFSET), new_offset as u32);
-                    s0 = sx((s2 as u32).wrapping_sub(new_offset as u32));
-                }
+                wr32(c, me.wrapping_add(AV_PLAYER_DRIFT), 0);
+                let offset = c.lw(me.wrapping_add(AV_PLAYER_OFFSET));
+                let step = sx(((v1 as u32 as i32) >> 3) as u32);
+                let new_offset = sx((offset as u32).wrapping_sub(step as u32));
+                wr32(c, me.wrapping_add(AV_PLAYER_OFFSET), new_offset as u32);
+                s0 = sx((s2 as u32).wrapping_sub(new_offset as u32));
             }
         }
-        Ok(s0)
-    })
+    }
+    Ok(s0)
 }
 
 // --- AV_Player_OnChunk (0x003aead0). -----------------------------------------------------------
@@ -800,10 +806,23 @@ pub fn av_player_get_time_ms(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// live `v0` of each exit: the idle result on the drain paths, the encoded word at `decoder+0x14`
 /// when nonzero, the codec-set result when it is 2, or the codec-release result otherwise.
 pub fn av_player_on_chunk(c: &mut Cpu, this_full: u64, decoder_full: u64, out_full: u64) -> R<u64> {
+    av_player_on_chunk_into(c, this_full, decoder_full, &mut |c, v| {
+        wr32(c, out_full as u32, v)
+    })
+}
+
+/// [`av_player_on_chunk`] with the chunk word it stores through `out` handed to `store` at the
+/// same points (first 0, then the new chunk), so a typed caller keeps it as a value.
+pub(crate) fn av_player_on_chunk_into(
+    c: &mut Cpu,
+    this_full: u64,
+    decoder_full: u64,
+    store: &mut dyn FnMut(&mut Cpu, u32),
+) -> R<u64> {
     let me = this_full as u32;
     let decoder = decoder_full as u32;
     let stream = c.lw(me.wrapping_add(AV_PLAYER_STREAM_A));
-    wr32(c, out_full as u32, 0);
+    store(c, 0);
 
     let mut mpeg_flag = 0u64;
     loop {
@@ -851,7 +870,7 @@ pub fn av_player_on_chunk(c: &mut Cpu, this_full: u64, decoder_full: u64, out_fu
         )?;
         let new_full = call_full(c, AV_CHUNK_INIT, [chunk_mem, 0, 0, 0, 0, 0, 0, 0])?;
         let new = new_full as u32;
-        wr32(c, out_full as u32, new_full as u32);
+        store(c, new_full as u32);
         wr32(c, new.wrapping_add(AV_CHUNK_LINK), chunk_full as u32);
         let second_tag = read_tag_le(c, chunk.wrapping_add(4));
         wr32(c, new.wrapping_add(AV_CHUNK_DATA), chunk.wrapping_add(8));
@@ -898,6 +917,47 @@ pub fn av_player_get_chunk_callback(
         AV_PLAYER_ON_CHUNK,
         [user, this_full, out_full, a3_full, 0, 0, 0, 0],
     )
+}
+
+// --- RCMP_DECODER_GetChunk (0x003b06b0). -------------------------------------------------------
+
+/// `int RCMP_DECODER_GetChunk(sReq* self)` (0x3b06b0): answer the pending chunk word at `+0`
+/// (clearing it) when set, else ask the read callback at `+8` with `(self, self->arg at +4)` for
+/// the next chunk and answer what it stores. The callback `AV_Player_Start` installs is
+/// `AV_Player_GetChunkCallback`, whose typed core hands the stored word back by value; no
+/// other callback exists in the game, so another one halts with a message.
+pub fn rcmp_decoder_get_chunk(c: &mut Cpu, self_full: u64) -> R<u64> {
+    let this = self_full as u32;
+    let pending = c.lw(this);
+    if pending != 0 {
+        wr32(c, this, 0);
+        return Ok(pending);
+    }
+    let callback = rd32(c, this.wrapping_add(8));
+    let arg = c.lw(this.wrapping_add(4));
+    if callback != AV_PLAYER_GET_CHUNK_CALLBACK {
+        (c.hooks.fatal)(
+            c,
+            0x003b_06b0,
+            "RCMP_DECODER_GetChunk: read callback is not AV_Player_GetChunkCallback",
+        );
+        return Ok(0);
+    }
+    let (_, chunk) = av_player_get_chunk_callback_value(c, self_full, arg)?;
+    Ok(sx(chunk))
+}
+
+/// `AV_Player_GetChunkCallback(this, user, &chunk)` with the chunk word it stores answered by
+/// value: `(v0, chunk)`. The incoming `a3` lane of the old body is not read by `AV_Player_OnChunk`.
+pub(crate) fn av_player_get_chunk_callback_value(
+    c: &mut Cpu,
+    this_full: u64,
+    user_full: u64,
+) -> R<(u64, u32)> {
+    let user = c.lw(user_full as u32);
+    let mut chunk = 0u32;
+    let v0 = av_player_on_chunk_into(c, user, this_full, &mut |_, v| chunk = v)?;
+    Ok((v0, chunk))
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -947,22 +1007,24 @@ fn a_av_player_on_chunk(c: &mut Cpu) {
     done_u64(c, ra, r);
 }
 
+fn a_rcmp_decoder_get_chunk(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = rcmp_decoder_get_chunk(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 fn a_av_player_get_chunk_callback(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = av_player_get_chunk_callback(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `AV_Player_Start` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_av_player_start(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = av_player_start(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
     done_u64(c, ra, r);
 }
 
-/// Adapter of the held `AV_Player_GetTimeMs` (Rule 4); used by the boundary test only.
-#[cfg(all(test, feature = "ee-reference"))]
 fn a_av_player_get_time_ms(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = av_player_get_time_ms(c, arg64(c, 0));
@@ -970,10 +1032,6 @@ fn a_av_player_get_time_ms(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
-///
-/// `AV_Player_Start` (0x003ae450) and `AV_Player_GetTimeMs` (0x003ae9a0) are held out under
-/// Rule 4 (legacy scratch written and read back; see the module header); their old bodies stay
-/// installed.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003a_dec8, a_av_player_init, "AV_Player_Init"),
     (
@@ -986,6 +1044,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x003a_ecb8,
         a_av_player_get_chunk_callback,
         "AV_Player_GetChunkCallback",
+    ),
+    (0x003a_e450, a_av_player_start, "AV_Player_Start"),
+    (0x003a_e9a0, a_av_player_get_time_ms, "AV_Player_GetTimeMs"),
+    (
+        0x003b_06b0,
+        a_rcmp_decoder_get_chunk,
+        "RCMP_DECODER_GetChunk",
     ),
 ];
 
@@ -1267,7 +1332,7 @@ mod tests {
                 ssx3_ee::s14::f_003df9d8__generated,
             );
         }
-        journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
+        journal(c, &[c.g[A0][0]]);
         let out_ptr = c.g[A1][0] as u32;
         let size_ptr = c.g[A2][0] as u32;
         let async_a = c.bus.read32(CFG + CFG_ASYNC_A);
@@ -1368,10 +1433,6 @@ mod tests {
                 ssx3_ee::s13::f_003b0758__generated,
             );
         }
-        journal(
-            c,
-            &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]],
-        );
         let key = c.g[A0][0] as u32;
         put32(c, key, c.g[A1][0] as u32);
         put32(c, key.wrapping_add(4), c.g[A2][0] as u32);
@@ -1389,7 +1450,16 @@ mod tests {
                 ssx3_ee::s13::f_003b0430__generated,
             );
         }
-        journal(c, &[c.g[A0][0], c.g[A1][0]]);
+        // The key words (what `RCMP_MakeCallbacks` stored), not the key buffer's address.
+        let key = c.g[A1][0] as u32;
+        let words = [
+            c.g[A0][0],
+            c.bus.read32(key) as u64,
+            c.bus.read32(key.wrapping_add(4)) as u64,
+            c.bus.read32(key.wrapping_add(8)) as u64,
+            c.bus.read32(key.wrapping_add(12)) as u64,
+        ];
+        journal(c, &words);
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
     }
@@ -1607,7 +1677,7 @@ mod tests {
                 ssx3_ee::s13::f_003b7b48__generated,
             );
         }
-        journal(c, &[c.g[A0][0], c.g[A1][0]]);
+        journal(c, &[c.g[A0][0]]);
         let out = c.g[A1][0] as u32;
         for i in 0..4u32 {
             let status = c.bus.read32(CFG + CFG_STATUS + 4 * i);
@@ -1625,7 +1695,7 @@ mod tests {
                 ssx3_ee::s13::f_003b7c40__generated,
             );
         }
-        journal(c, &[c.g[A0][0], c.g[A1][0]]);
+        journal(c, &[c.g[A0][0]]);
         let out = c.g[A1][0] as u32;
         for i in 0..4u32 {
             let req = c.bus.read32(CFG + CFG_REQ + 4 * i);
@@ -1830,6 +1900,11 @@ mod tests {
                 prev_cell(fake_chunk_init),
             );
             hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AECB8),
+                fake_chunk_callback,
+                prev_cell(fake_chunk_callback),
+            );
+            hook(
                 addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AEAD0),
                 fake_on_chunk,
                 prev_cell(fake_on_chunk),
@@ -1880,6 +1955,95 @@ mod tests {
                 $adm(c);
             }
         };
+    }
+
+    /// The typed side's answers to the file and sound queries, from the same fixture words the
+    /// old side's fakes write through their pointers (and the same journal entries, minus the
+    /// stack addresses of the out buffers).
+    struct FixtureQ;
+
+    impl PlayerQueries for FixtureQ {
+        fn async_result(&mut self, c: &mut Cpu, handle: u64) -> R<Option<(u32, u32)>> {
+            journal(c, &[handle]);
+            Ok(Some((
+                c.bus.read32(CFG + CFG_ASYNC_A),
+                c.bus.read32(CFG + CFG_ASYNC_B),
+            )))
+        }
+
+        fn stream_status(&mut self, c: &mut Cpu, id: u64) -> R<StreamStatus> {
+            journal(c, &[id]);
+            Ok(StreamStatus {
+                code: 0,
+                state: c.bus.read32(CFG + CFG_STATUS),
+                request_handle: c.bus.read32(CFG + CFG_STATUS + 4),
+                buffered_ms: c.bus.read32(CFG + CFG_STATUS + 8),
+            })
+        }
+
+        fn request_status(&mut self, c: &mut Cpu, handle: u64) -> R<RequestStatus> {
+            journal(c, &[handle]);
+            Ok(RequestStatus {
+                code: 0,
+                state: c.bus.read32(CFG + CFG_REQ),
+                position_ms: c.bus.read32(CFG + CFG_REQ + 4),
+                remaining_ms: c.bus.read32(CFG + CFG_REQ + 8),
+                outstanding_ms: c.bus.read32(CFG + CFG_REQ + 12),
+            })
+        }
+    }
+
+    fn a_av_player_start_fixture(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let r = av_player_start_with(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), &mut FixtureQ);
+        done_u64(c, ra, r);
+    }
+
+    fn a_av_player_get_time_ms_fixture(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let r = av_player_get_time_ms_with(c, arg64(c, 0), &mut FixtureQ);
+        done_u64(c, ra, r);
+    }
+
+    /// The old body's calls the typed one answers itself: the result and status queries, the key
+    /// `RCMP_MakeCallbacks` makes (the key words are journalled by the `ctor` fake instead).
+    fn start_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003d_f9d8 | 0x003b_7b48 | 0x003b_7c40 | 0x003b_0758 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    /// The read callback the old `RCMP_DECODER_GetChunk` calls: it runs the typed core the new
+    /// side calls directly and stores the chunk word through `a2`, so only the wrapper differs.
+    fn fake_chunk_callback(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_chunk_callback),
+                ssx3_ee::s13::f_003aecb8__generated,
+            );
+        }
+        let ra = c.g[RA][0];
+        let out = c.g[A2][0] as u32;
+        let (this, user) = (c.g[A0][0], c.g[A1][0]);
+        match av_player_get_chunk_callback_value(c, this, user) {
+            Ok((v0, chunk)) => {
+                put32(c, out, chunk);
+                c.g[V0][0] = v0;
+                c.g[RA][0] = ra;
+                c.pc = ra as u32;
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// The callback's own record is not compared (the typed side makes no such call).
+    fn chunk_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x003a_ecb8 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
     }
 
     macro_rules! pair_u64 {
@@ -1967,100 +2131,109 @@ mod tests {
         });
     }
 
-    // --- AV_Player_Start, held under Rule 4. --------------------------------------------------
+    // --- AV_Player_Start. ---------------------------------------------------------------------
     // Branches: async handle A/B zero/nonzero combinations (both async blocks), has-audio word
     // zero/nonzero (copy of file A into file B), sound flag nonzero (skip audio init) vs zero
     // (allocator + AV_Audio_Init; audio word sign bit gives enabled 0/1), allocator entry absent
     // vs present with free word zero/nonzero (callbacks skipped vs key + decoder ctor), audio
-    // pointer zero/nonzero for AV_Audio_Start, tick rate zero/nonzero. The frame is the old 0x90
-    // bytes so the key and both size out-words share their exact offsets.
+    // pointer zero/nonzero for AV_Audio_Start, tick rate zero/nonzero. The typed side answers the
+    // async results from the fixture (`FixtureQ`: what the old side's `GetResult` fake writes
+    // through its pointers) and writes the callback key into its own 16-byte buffer: the old
+    // `GetResult`/`MakeCallbacks` records are dropped, and the `ctor` fake journals the key words.
 
     pair_u64!(
         old_start,
         new_start,
         ssx3_ee::s13::f_003ae450__generated,
-        a_av_player_start
+        a_av_player_start_fixture
     );
 
     #[test]
     fn av_player_start_boundary() {
-        fakes::boundary(old_start, new_start, 96, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_START);
-            for i in 0..0x90 / 4 {
-                put32(c, PLAYER + 4 * i, r.next_u32() | 1);
-            }
-            let sound_flag = (seed & 1) as u32;
-            let async_a = ((seed >> 1) & 1) as u32;
-            let async_b = ((seed >> 2) & 1) as u32;
-            let has_audio = ((seed >> 3) & 1) as u32;
-            let callbacks = ((seed >> 4) & 1) == 1;
-            let audio_word = if (seed >> 5) & 1 == 0 {
-                0x1234_5678
-            } else {
-                0x8abc_def0
-            };
+        fakes::boundary_mapped(
+            old_start,
+            new_start,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_START);
+                for i in 0..0x90 / 4 {
+                    put32(c, PLAYER + 4 * i, r.next_u32() | 1);
+                }
+                let sound_flag = (seed & 1) as u32;
+                let async_a = ((seed >> 1) & 1) as u32;
+                let async_b = ((seed >> 2) & 1) as u32;
+                let has_audio = ((seed >> 3) & 1) as u32;
+                let callbacks = ((seed >> 4) & 1) == 1;
+                let audio_word = if (seed >> 5) & 1 == 0 {
+                    0x1234_5678
+                } else {
+                    0x8abc_def0
+                };
 
-            put32(
-                c,
-                PLAYER + AV_PLAYER_ASYNC_HANDLE_A,
-                if async_a != 0 { 0x1111 } else { 0 },
-            );
-            put32(
-                c,
-                PLAYER + AV_PLAYER_ASYNC_HANDLE_B,
-                if async_b != 0 { 0x2222 } else { 0 },
-            );
-            put32(c, PLAYER + AV_PLAYER_HAS_AUDIO, has_audio);
-            put32(c, PLAYER + AV_PLAYER_SND_FLAG, sound_flag);
-            put32(
-                c,
-                PLAYER + AV_PLAYER_AUDIO,
-                if sound_flag != 0 && (seed >> 6) & 1 == 0 {
+                put32(
+                    c,
+                    PLAYER + AV_PLAYER_ASYNC_HANDLE_A,
+                    if async_a != 0 { 0x1111 } else { 0 },
+                );
+                put32(
+                    c,
+                    PLAYER + AV_PLAYER_ASYNC_HANDLE_B,
+                    if async_b != 0 { 0x2222 } else { 0 },
+                );
+                put32(c, PLAYER + AV_PLAYER_HAS_AUDIO, has_audio);
+                put32(c, PLAYER + AV_PLAYER_SND_FLAG, sound_flag);
+                put32(
+                    c,
+                    PLAYER + AV_PLAYER_AUDIO,
+                    if sound_flag != 0 && (seed >> 6) & 1 == 0 {
+                        0
+                    } else {
+                        PLAYER + 0x200
+                    },
+                );
+                put32(c, PLAYER + 0x74, 0xdead_beef);
+
+                let alloc_fn = if sound_flag == 0 || callbacks {
+                    ALLOCATOR_TARGET
+                } else {
+                    0
+                };
+                let alloc_free = if callbacks { 1 } else { 0 };
+                put32(c, ALLOC_FN, alloc_fn);
+                put32(c, ALLOC_FREE, alloc_free);
+                put32(c, ALLOC_FLAGS, r.next_u32() | 0x8000_0000);
+
+                put32(c, CFG + CFG_TICKS, r.next_u32());
+                let tick_rate = if (seed / 7) % 5 == 0 {
+                    1000
+                } else if (seed / 7) % 5 == 1 {
                     0
                 } else {
-                    PLAYER + 0x200
-                },
-            );
-            put32(c, PLAYER + 0x74, 0xdead_beef);
+                    1 + (r.next_u32() % 2000)
+                };
+                put32(c, CFG + CFG_TICK_RATE, tick_rate);
+                put64(
+                    c,
+                    CFG + CFG_ACCUM,
+                    full64(&mut r)
+                        | if seed & 2 == 0 {
+                            0x0000_0000_1000_0000
+                        } else {
+                            1
+                        },
+                );
+                put32(c, CFG + CFG_FRAME_NUM, r.next_u32());
+                put32(c, CFG + CFG_AUDIO_WORD, audio_word);
+                put32(c, CFG + CFG_ASYNC_A, r.next_u32());
+                put32(c, CFG + CFG_ASYNC_B, r.next_u32());
 
-            let alloc_fn = if sound_flag == 0 || callbacks {
-                ALLOCATOR_TARGET
-            } else {
-                0
-            };
-            let alloc_free = if callbacks { 1 } else { 0 };
-            put32(c, ALLOC_FN, alloc_fn);
-            put32(c, ALLOC_FREE, alloc_free);
-            put32(c, ALLOC_FLAGS, r.next_u32() | 0x8000_0000);
-
-            put32(c, CFG + CFG_TICKS, r.next_u32());
-            let tick_rate = if (seed / 7) % 5 == 0 {
-                1000
-            } else if (seed / 7) % 5 == 1 {
-                0
-            } else {
-                1 + (r.next_u32() % 2000)
-            };
-            put32(c, CFG + CFG_TICK_RATE, tick_rate);
-            put64(
-                c,
-                CFG + CFG_ACCUM,
-                full64(&mut r)
-                    | if seed & 2 == 0 {
-                        0x0000_0000_1000_0000
-                    } else {
-                        1
-                    },
-            );
-            put32(c, CFG + CFG_FRAME_NUM, r.next_u32());
-            put32(c, CFG + CFG_AUDIO_WORD, audio_word);
-            put32(c, CFG + CFG_ASYNC_A, r.next_u32());
-            put32(c, CFG + CFG_ASYNC_B, r.next_u32());
-
-            c.g[A0][0] = high_bits(&mut r, seed) | PLAYER as u64;
-            c.g[A1][0] = full64(&mut r);
-            c.g[A2][0] = full64(&mut r);
-        });
+                c.g[A0][0] = high_bits(&mut r, seed) | PLAYER as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+            },
+            start_map,
+            &[],
+        );
     }
 
     // --- AV_Player_IsFrameDue. ----------------------------------------------------------------
@@ -2112,136 +2285,214 @@ mod tests {
         });
     }
 
-    // --- AV_Player_GetTimeMs, held under Rule 4. ----------------------------------------------
+    // --- AV_Player_GetTimeMs. -----------------------------------------------------------------
     // Branches: enabled 0/1; sound path behind false, behind true settled (small/absent drift)
     // and unsettled (drift reset and offset step) with positive and negative drift; random
-    // timer/rate/status values including tick rate zero (divu zero path). The frame is the old
-    // 0x60 bytes so the status and request out-records align.
+    // timer/rate/status values including tick rate zero (divu zero path). The typed side answers
+    // the status and request queries from the fixture words the old side's fakes write through
+    // their pointers (`FixtureQ`); the old status calls' records are dropped.
 
     pair_u64!(
         old_get_time_ms,
         new_get_time_ms,
         ssx3_ee::s13::f_003ae9a0__generated,
-        a_av_player_get_time_ms
+        a_av_player_get_time_ms_fixture
     );
 
     #[test]
     fn av_player_get_time_ms_boundary() {
-        fakes::boundary(old_get_time_ms, new_get_time_ms, 96, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_GET_TIME_MS);
-            for i in 0..0x80 / 4 {
-                put32(c, PLAYER + 4 * i, r.next_u32());
-            }
-            put32(c, PLAYER + AV_PLAYER_AUDIO, OWNER);
-            put32(c, PLAYER + AV_PLAYER_TIMER, TIMER);
-            put32(c, OWNER + 0x0c, r.next_u32());
+        fakes::boundary_mapped(
+            old_get_time_ms,
+            new_get_time_ms,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_GET_TIME_MS);
+                for i in 0..0x80 / 4 {
+                    put32(c, PLAYER + 4 * i, r.next_u32());
+                }
+                put32(c, PLAYER + AV_PLAYER_AUDIO, OWNER);
+                put32(c, PLAYER + AV_PLAYER_TIMER, TIMER);
+                put32(c, OWNER + 0x0c, r.next_u32());
 
-            let enabled: u32;
-            let accum: u64;
-            let tick_rate: u32;
-            let offset: u32;
-            let latency: u32;
-            let req1: u32;
-            let last: u32;
-            let drift: u32;
-            match seed % 8 {
-                0 => {
-                    enabled = 0;
-                    accum = full64(&mut r);
-                    tick_rate = 1 + (r.next_u32() % 2000);
-                    offset = r.next_u32();
-                    latency = r.next_u32();
-                    req1 = r.next_u32();
-                    last = r.next_u32();
-                    drift = r.next_u32();
+                let enabled: u32;
+                let accum: u64;
+                let tick_rate: u32;
+                let offset: u32;
+                let latency: u32;
+                let req1: u32;
+                let last: u32;
+                let drift: u32;
+                match seed % 8 {
+                    0 => {
+                        enabled = 0;
+                        accum = full64(&mut r);
+                        tick_rate = 1 + (r.next_u32() % 2000);
+                        offset = r.next_u32();
+                        latency = r.next_u32();
+                        req1 = r.next_u32();
+                        last = r.next_u32();
+                        drift = r.next_u32();
+                    }
+                    1 => {
+                        enabled = 1;
+                        accum = 0;
+                        tick_rate = 1000;
+                        offset = 0;
+                        latency = 0;
+                        req1 = 0;
+                        last = 0x0010_0000;
+                        drift = r.next_u32();
+                    }
+                    2 => {
+                        enabled = 1;
+                        accum = 0;
+                        tick_rate = 1000;
+                        offset = 0;
+                        latency = 0;
+                        req1 = 0;
+                        last = 0xffff_ffff;
+                        drift = 0;
+                    }
+                    3 => {
+                        enabled = 1;
+                        accum = 0;
+                        tick_rate = 1000;
+                        offset = 0;
+                        latency = 7;
+                        req1 = 1007;
+                        last = 0;
+                        drift = 0;
+                    }
+                    4 => {
+                        enabled = 1;
+                        accum = 0;
+                        tick_rate = 1000;
+                        offset = 0;
+                        latency = 7;
+                        req1 = 1007;
+                        last = 0;
+                        drift = 0xffff_ff9c;
+                    }
+                    5 => {
+                        enabled = 1;
+                        accum = 0;
+                        tick_rate = 1000;
+                        offset = 0;
+                        latency = 0;
+                        req1 = 0;
+                        last = 0xffff_ffff;
+                        drift = 0xffff_fffb;
+                    }
+                    6 => {
+                        enabled = 1;
+                        accum = full64(&mut r);
+                        tick_rate = 1 + (r.next_u32() % 2000);
+                        offset = r.next_u32();
+                        latency = r.next_u32();
+                        req1 = r.next_u32();
+                        last = r.next_u32();
+                        drift = r.next_u32();
+                    }
+                    _ => {
+                        enabled = 1;
+                        accum = full64(&mut r);
+                        tick_rate = 0;
+                        offset = r.next_u32();
+                        latency = r.next_u32();
+                        req1 = r.next_u32();
+                        last = r.next_u32();
+                        drift = r.next_u32();
+                    }
                 }
-                1 => {
-                    enabled = 1;
-                    accum = 0;
-                    tick_rate = 1000;
-                    offset = 0;
-                    latency = 0;
-                    req1 = 0;
-                    last = 0x0010_0000;
-                    drift = r.next_u32();
+                put32(c, PLAYER + AV_PLAYER_ENABLED, enabled);
+                put32(c, PLAYER + AV_PLAYER_OFFSET, offset);
+                put32(c, PLAYER + AV_PLAYER_LAST, last);
+                put32(c, PLAYER + AV_PLAYER_DRIFT, drift);
+                put64(c, CFG + CFG_ACCUM, accum);
+                put32(c, CFG + CFG_TICK_RATE, tick_rate);
+                put32(c, CFG + CFG_LATENCY, latency);
+                put32(c, CFG + CFG_REQ, r.next_u32());
+                put32(c, CFG + CFG_REQ + 4, req1);
+                put32(c, CFG + CFG_REQ + 8, r.next_u32());
+                put32(c, CFG + CFG_REQ + 0x0c, r.next_u32());
+                for i in 0..4u32 {
+                    put32(c, CFG + CFG_STATUS + 4 * i, r.next_u32());
                 }
-                2 => {
-                    enabled = 1;
-                    accum = 0;
-                    tick_rate = 1000;
-                    offset = 0;
-                    latency = 0;
-                    req1 = 0;
-                    last = 0xffff_ffff;
-                    drift = 0;
+                c.g[A0][0] = high_bits(&mut r, seed) | PLAYER as u64;
+            },
+            start_map,
+            &[],
+        );
+    }
+
+    // --- RCMP_DECODER_GetChunk. ---------------------------------------------------------------
+    // Branches: pending chunk word nonzero (cleared and answered, positive and negative) and zero
+    // (the callback runs: the old side calls the `AV_Player_GetChunkCallback` fake at `self+8`
+    // which stores the typed core's chunk word through `a2`; the typed side calls the core
+    // directly); the `OnChunk` callees answer from the call index and scripts as in its own test
+    // (no chunk with the stream idle / not idle, plain and MPEG chunks, codec present or absent).
+    // Not reached: a callback other than `AV_Player_GetChunkCallback` (halts with a message).
+
+    const ENTRY_GET_CHUNK: u32 = 0x003b_06b0;
+
+    pair_u64!(
+        old_get_chunk,
+        new_get_chunk,
+        ssx3_ee::s13::f_003b06b0__generated,
+        a_rcmp_decoder_get_chunk
+    );
+
+    #[test]
+    fn rcmp_decoder_get_chunk_boundary() {
+        fakes::boundary_mapped(
+            old_get_chunk,
+            new_get_chunk,
+            96,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_GET_CHUNK);
+                for i in 0..0x80 / 4 {
+                    put32(c, PLAYER + 4 * i, r.next_u32() | 1);
                 }
-                3 => {
-                    enabled = 1;
-                    accum = 0;
-                    tick_rate = 1000;
-                    offset = 0;
-                    latency = 7;
-                    req1 = 1007;
-                    last = 0;
-                    drift = 0;
-                }
-                4 => {
-                    enabled = 1;
-                    accum = 0;
-                    tick_rate = 1000;
-                    offset = 0;
-                    latency = 7;
-                    req1 = 1007;
-                    last = 0;
-                    drift = 0xffff_ff9c;
-                }
-                5 => {
-                    enabled = 1;
-                    accum = 0;
-                    tick_rate = 1000;
-                    offset = 0;
-                    latency = 0;
-                    req1 = 0;
-                    last = 0xffff_ffff;
-                    drift = 0xffff_fffb;
-                }
-                6 => {
-                    enabled = 1;
-                    accum = full64(&mut r);
-                    tick_rate = 1 + (r.next_u32() % 2000);
-                    offset = r.next_u32();
-                    latency = r.next_u32();
-                    req1 = r.next_u32();
-                    last = r.next_u32();
-                    drift = r.next_u32();
-                }
-                _ => {
-                    enabled = 1;
-                    accum = full64(&mut r);
-                    tick_rate = 0;
-                    offset = r.next_u32();
-                    latency = r.next_u32();
-                    req1 = r.next_u32();
-                    last = r.next_u32();
-                    drift = r.next_u32();
-                }
-            }
-            put32(c, PLAYER + AV_PLAYER_ENABLED, enabled);
-            put32(c, PLAYER + AV_PLAYER_OFFSET, offset);
-            put32(c, PLAYER + AV_PLAYER_LAST, last);
-            put32(c, PLAYER + AV_PLAYER_DRIFT, drift);
-            put64(c, CFG + CFG_ACCUM, accum);
-            put32(c, CFG + CFG_TICK_RATE, tick_rate);
-            put32(c, CFG + CFG_LATENCY, latency);
-            put32(c, CFG + CFG_REQ, r.next_u32());
-            put32(c, CFG + CFG_REQ + 4, req1);
-            put32(c, CFG + CFG_REQ + 8, r.next_u32());
-            put32(c, CFG + CFG_REQ + 0x0c, r.next_u32());
-            for i in 0..4u32 {
-                put32(c, CFG + CFG_STATUS + 4 * i, r.next_u32());
-            }
-            c.g[A0][0] = high_bits(&mut r, seed) | PLAYER as u64;
-        });
+                // The request object: pending word, argument (the holder of the player), callback.
+                let pending = match seed % 4 {
+                    0 => 0u32,
+                    1 => 0x8000_1234,
+                    2 => 0,
+                    _ => r.next_u32() | 1,
+                };
+                put32(c, DECODER, pending);
+                put32(c, DECODER + 4, HOLDER);
+                put32(c, DECODER + 8, ENTRY_CHUNK_CALLBACK);
+                put32(c, HOLDER, PLAYER);
+                put32(c, PLAYER + AV_PLAYER_STREAM_A, STREAM);
+                put32(
+                    c,
+                    DECODER + DECODER_CODEC,
+                    if seed & 8 != 0 { 0 } else { 0x1234 },
+                );
+                put32(c, ALLOC_FN, ALLOCATOR_TARGET);
+                put32(c, ALLOC_FREE, 1);
+                put32(c, ALLOC_FLAGS, r.next_u32());
+                put32(c, CFG + CFG_MPEG_TAG, 0x4d50_4547);
+                put32(c, CFG + CFG_SERVICE_RET, r.next_u32());
+                put32(c, CFG + CFG_SET_CODEC, if seed & 16 != 0 { 2 } else { 0 });
+                put32(c, CFG + CFG_RELEASE_CODEC, r.next_u32());
+                put32(c, CFG + CFG_RELEASE_CHUNK, r.next_u32());
+                // Stream script: a chunk (MPEG tag in the chunk's first word) then idle.
+                let tag = if seed & 4 != 0 {
+                    0x4d50_4547u32.swap_bytes()
+                } else {
+                    0x1111_2222
+                };
+                put32(c, CHUNK, tag);
+                put32(c, CHUNK + 4, r.next_u32());
+                set_script(c, GETCHUNK_SCRIPT, GETCHUNK_POS, &[CHUNK, 0]);
+                set_script(c, IDLE_SCRIPT, IDLE_POS, &[1, 1]);
+                c.g[A0][0] = high_bits(&mut r, seed) | DECODER as u64;
+            },
+            chunk_map,
+            &[],
+        );
     }
 
     // --- AV_Player_OnChunk. -------------------------------------------------------------------

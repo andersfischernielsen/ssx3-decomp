@@ -10,14 +10,9 @@
 //! its ninth (`noAudio`) argument on the caller's stack at `sp+0` in a scratch frame of the old
 //! body's size (`0x30`), so the legacy `RCMP_AV_PLAYER_Init` reads it at the same address.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! passed on to another callee across calls; the old register-level body stays in `ssx3-game`):
-//!
-//! - `RCMP_AV_AUDIO_AV_AUDIO` (0x003aed40): its `0x70`-byte frame holds the `0x18`-byte
-//!   `SNDPLAYOPTS` descriptor at `frame+0` (written at offsets `0..0x17` by legacy
-//!   `SND_InitPlayParams` 0x003ba020 with `a0 = frame+0`) and later passes `a1 = frame+0` to
-//!   legacy `SNDSTRM_OpenEx` 0x003b7e38. Frontier: the callee-written descriptor at
-//!   `frame+0` (`0x18` bytes).
+//! `RCMP_AV_AUDIO_AV_AUDIO` (0x003aed40) fills its play-options descriptor with the owned
+//! `ssx3_game_sys::snd_handles::init_play_params` core in a buffer that it lends to the one
+//! `SNDSTRM_OpenEx` call (the old `0x70`-byte frame's descriptor area is `0x20` bytes).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (except the
 //! `0x30`-byte frame carrying the ninth constructor argument), stale argument registers for
@@ -35,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_sys::snd_handles::init_play_params;
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,6 +63,11 @@ const SND_UNLOCK: u32 = 0x003b_58d8;
 const SNDSTRM_SET_PREBUFFER: u32 = 0x003b_7d80;
 const SNDSTRM_SET_VOLUME: u32 = 0x003b_7e70;
 const RCMP_DECODER_INIT_CALLBACKS: u32 = 0x003b_0738;
+const SND_IS_INITIALIZED: u32 = 0x003b_5440;
+const EA_ASSERT_NOT_BUSY: u32 = 0x003e_62b0;
+const SNDSTRM_CALC_MEM_SIZE: u32 = 0x003b_7ac8;
+const SNDSTRM_OPEN_EX: u32 = 0x003b_7e38;
+const SNDSTRM_QUEUE_FILE: u32 = 0x003b_7de8;
 
 // --- Guest data and field offsets. -------------------------------------------------------------
 
@@ -90,6 +91,11 @@ const AI_RIDER_COUNT: u32 = 0x78;
 const GP_WSCRIPT_RELOCATE_GP: u32 = 0x16c8;
 /// `RCMP_rcmp_sys.FreeMemFunc` (`D_00509434`, the `+4` field of `D_00509430`).
 const RCMP_FREE_FUNC_PTR: u32 = 0x0050_9434;
+/// `D_00509430`: the RCMP allocator entry, and its flags word at `+8` (`D_00509438`).
+const RCMP_ALLOC_FUNC_PTR: u32 = 0x0050_9430;
+const RCMP_ALLOC_FLAGS: u32 = 0x0050_9438;
+/// The allocation tag string of the audio buffer.
+const STR_AUDIO_BUFFER: u64 = 0x0049_5250;
 /// The libc ctype table `_ctype_ + 1`.
 const CTYPE_BASE: u32 = 0x0049_9c81;
 
@@ -774,7 +780,56 @@ pub fn av_player_release_chunk_callback(c: &mut Cpu, context_full: u64, chunk_fu
     Ok(())
 }
 
-// --- RCMP_AV_AUDIO_AV_AUDIO (0x3aed40) is held out of TYPED (see the module docs). --------------
+// --- RCMP_AV_AUDIO_AV_AUDIO (0x3aed40). --------------------------------------------------------
+
+/// `RCMP_AV_AUDIO* RCMP_AV_AUDIO_AV_AUDIO(self, file, request)` (0x3aed40): when the sound system
+/// is up, open a one-request stream of `SNDSTRM_CalcMemSize(1, 0x1e)` bytes (allocated through
+/// the RCMP allocator at `D_00509430`) for `file` with default play options, queue the request
+/// and start with the volume cell at `+0` set to 1.0; otherwise only call the assertion helper.
+/// Answers the whole incoming `self`. Fields: `+4` buffer, `+0xc` stream, `+0x10` request.
+pub fn av_audio_init(
+    c: &mut Cpu,
+    self_full: u64,
+    file_full: u64,
+    request_full: u64,
+    a3_full: u64,
+) -> R<u64> {
+    let me = self_full as u32;
+    let initialized = call_full(c, SND_IS_INITIALIZED, [0; 8])?;
+    if initialized == 0 {
+        call_full(
+            c,
+            EA_ASSERT_NOT_BUSY,
+            [self_full, file_full, request_full, a3_full, 0, 0, 0, 0],
+        )?;
+        return Ok(self_full);
+    }
+    c.sw(me.wrapping_add(AV_AUDIO_BUFFER), 0);
+    c.sw(me.wrapping_add(AV_AUDIO_STREAM), u64::MAX);
+    c.sw(me.wrapping_add(AV_AUDIO_REQUEST), u64::MAX);
+    let size = call_full(c, SNDSTRM_CALC_MEM_SIZE, [1, 0x1e, 0, 0, 0, 0, 0, 0])?;
+    let alloc = c.lw(RCMP_ALLOC_FUNC_PTR) as u32;
+    let flags = c.lw(RCMP_ALLOC_FLAGS);
+    let buffer = call_full(c, alloc, [STR_AUDIO_BUFFER, size, 0, 0, flags, 0, 0, 0])?;
+    c.sw(me.wrapping_add(AV_AUDIO_BUFFER), buffer);
+    let stream = with_frame(c, 0x20, |c, options| {
+        init_play_params(c, options);
+        call_full(
+            c,
+            SNDSTRM_OPEN_EX,
+            [file_full, sx(options), 1, 0x1e, buffer, size, 0, 0],
+        )
+    })?;
+    c.sw(me.wrapping_add(AV_AUDIO_STREAM), stream);
+    let request = call_full(
+        c,
+        SNDSTRM_QUEUE_FILE,
+        [stream, u64::MAX, request_full, 0, 0, 0, 0, 0],
+    )?;
+    c.sw(me.wrapping_add(AV_AUDIO_REQUEST), request);
+    c.sw(me, 0x3f80_0000);
+    Ok(self_full)
+}
 
 // --- RCMP_AV_AUDIO__AV_AUDIO (0x3aee30). -------------------------------------------------------
 
@@ -1261,6 +1316,12 @@ fn a_av_audio_dtor(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_av_audio_init(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = av_audio_init(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    done_r_u64(c, ra, r);
+}
+
 fn a_av_audio_start(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = av_audio_start(c, arg64(c, 0));
@@ -1398,6 +1459,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_av_player_release_chunk_callback,
         "AV_Player_ReleaseChunkCallback",
     ),
+    (0x003a_ed40, a_av_audio_init, "AV_Audio_Init"),
     (0x003a_ee30, a_av_audio_dtor, "AV_Audio_dtor"),
     (0x003a_eef8, a_av_audio_start, "AV_Audio_Start"),
     (0x003a_ef48, a_av_audio_set_volume, "AV_Audio_SetVolume"),
@@ -2481,6 +2543,64 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 2) | BUF as u64;
             },
+        );
+    }
+
+    // --- AV_Audio_Init (0x3aed40). -------------------------------------------------------------
+    // Branches: sound system not initialized (assertion helper called, `self` answered, nothing
+    // stored) and initialized (fields cleared and set from the call results, the allocator
+    // called through `D_00509430` with its flags, the stream opened with a typed-filled options
+    // buffer, the request queued, 1.0 stored at `+0`); whole 64-bit lanes of `self`, `file` and
+    // the request. The play-options fill is `init_play_params` on the typed side (the old side's
+    // `SND_InitPlayParams` record is dropped; the buffer is in the excluded stack window), and
+    // `SND_IsInitialized` is answered from the fixture on both sides.
+
+    pair!(
+        old_audio_init,
+        new_audio_init,
+        ssx3_ee::s13::f_003aed40__generated,
+        a_av_audio_init
+    );
+
+    /// Normalise the calls whose stale argument lanes the typed side does not reproduce
+    /// (`r[0]` is the target, `r[1..]` the lanes `a0..a3, t0, t1`).
+    fn audio_init_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        let keep = |n: usize| {
+            let mut m = *r;
+            for lane in m.iter_mut().skip(n) {
+                *lane = 0;
+            }
+            m
+        };
+        match r[0] as u32 {
+            0x003b_a020 => fakes::Map::Drop(0),
+            0x003b_5440 => fakes::Map::AsWith(keep(1), c.bus.read32(CFG + CFG_MISC) as u64),
+            0x003b_7ac8 => fakes::Map::As(keep(3)),
+            0x003b_7de8 => fakes::Map::As(keep(4)),
+            t if (fakes::FAKE..fakes::FAKE + 0x100).contains(&t) => fakes::Map::As(keep(6)),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn av_audio_init_boundary() {
+        fakes::boundary_mapped(
+            old_audio_init,
+            new_audio_init,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003a_ed40);
+                fill(c, &mut r, SELF, 0x20 / 4);
+                put32(c, CFG + CFG_MISC, (seed % 4 != 0) as u32);
+                put32(c, RCMP_ALLOC_FUNC_PTR, fakes::FAKE);
+                put32(c, RCMP_ALLOC_FLAGS, r.next_u32());
+                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+            },
+            audio_init_map,
+            &[],
         );
     }
 

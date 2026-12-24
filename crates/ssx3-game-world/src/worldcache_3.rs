@@ -18,15 +18,10 @@
 //! those resume points; every other local is a Rust value. All other functions use no guest
 //! frame.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in `ssx3-game`):
-//!
-//! - `cWorldCache_Load` (0x003a7fc0): its `0xa0`-byte private frame holds three legacy-written
-//!   `cBXString` objects at `frame+0` (`path`), `frame+0x10` (`full`) and `frame+0x20` (`base`).
-//!   `cBXString_cBXString2` (0x003182d8) writes `base`, `cBXString_OpPlusCStrStr` (0x003186d0)
-//!   writes `full` and `cBXString_OpPlusStrCStr` (0x00318630) writes `path`; the typed body would
-//!   read `path.p` back from `frame+0` for `FILE_load` and pass all three objects across calls to
-//!   `cBXString_cBXString` (0x00318260). Frontier: the three `cBXString` objects at
-//!   `frame+0`, `frame+0x10` and `frame+0x20` across calls.
+//! `cWorldCache_Load` (0x003a7fc0) is native: the three `cBXString` temporaries of its file name
+//! (`<name>`, `str_a + <name>`, `... + str_b`) are Rust text values
+//! (`ssx3_game_bx::bxstring::bx_string_*_value`: the same allocation, copy and free calls, no
+//! guest cells).
 //!
 //! Floats: `cWorldCache_ctor`'s `cvt.s.w`/`mul.s`/`cvt.w.s` sequence uses [`FpuF32`];
 //! `cWorldCache_EvictLowestPriorityHull` compares priorities with [`FpuF32`]'s `c.lt.s` order.
@@ -44,6 +39,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,6 +59,32 @@ const WORLD_CACHE_STREAMER_CTOR: u32 = 0x003a_8f80;
 const WORLD_CACHE_STREAMER_RESET: u32 = 0x003a_9188;
 const WORLD_CACHE_STREAMER_IS_SECTION_UNLOADED: u32 = 0x003a_9890;
 const CMEM_MAN_FREE: u32 = 0x0031_7e98;
+const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+const WORLD_MEMMAN_CTOR: u32 = 0x003a_7a20;
+const SECTION_TABLE_CTOR: u32 = 0x003a_7c88;
+const FILE_LOAD: u32 = 0x003e_18c8;
+const CHUNK_RESOLVE_CREATE: u32 = 0x003a_ad98;
+const STREAM_MAN_INIT: u32 = 0x003a_6e98;
+const STREAMER_ATTACH_SDB: u32 = 0x003a_9000;
+const INIT_HULL_SLOTS: u32 = 0x003a_82c8;
+
+// Literals and tags of `cWorldCache_Load`.
+const STR_FILE_PREFIX: u32 = 0x004a_47c0;
+const STR_FILE_SUFFIX: u32 = 0x004a_47c8;
+const TAG_MEMMAN: u32 = 0x0049_4e30;
+const TAG_SECTION_TABLE: u32 = 0x0049_4e40;
+const TAG_SECTION_PTRS: u32 = 0x0049_4e50;
+const FILE_LOAD_FLAGS: u64 = 0x0200_0000;
+const LOAD_CLEAR_HEAD: u32 = 0x003a_80f8;
+const CACHE_STREAMER: u32 = 0x10;
+const CACHE_STREAM_MAN: u32 = 0x300;
+const CHUNK_VTABLE: u32 = 0x8;
+const CHUNK_SLOT_DELTA: u32 = 0x10;
+const CHUNK_SLOT_FN: u32 = 0x14;
+const HDR_SECTION_TABLE_END: u32 = 0x50;
+const HDR_SECTION_TABLE_PTR: u32 = 0x14;
+const HDR_SECTION_PAIRS: u32 = 0x18;
 
 // --- Guest data, offsets and heads. -----------------------------------------------------------
 
@@ -521,6 +543,156 @@ fn a_world_cache_free(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+// --- cWorldCache_Load (0x003a7fc0). -----------------------------------------------------------
+
+/// `bool cWorldCache_Load(cWorldCache* self, const char* name, void* chunkArg)` (0x3a7fc0, C++
+/// `cWorldCache::init`): create the world memory manager (`+0xc`), load the data header file
+/// `str_a + name + str_b` (`+0`) and point its `+0x14` at `+0x50`, create the section table
+/// (`+4`) and the section pointer array (`+8`, zeroed for the header's section count), create the
+/// chunk resolver (`+0x3e8`) and initialise it through its virtual slot 2 with `chunkArg`, start
+/// the stream manager (`+0x300`) and attach the streamer view (`+0x10`); initialise the hull
+/// slots when that succeeds. Answers the attach result (0 when the stream manager failed).
+pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full: u64) -> R<u64> {
+    let this = this_full as u32;
+    let block = call_full(
+        c,
+        MEM_ALLOC_NAMED,
+        [0x13c, sx(TAG_MEMMAN), 0, 0, 0, 0, 0, 0],
+    )?;
+    let memman = call_full(c, WORLD_MEMMAN_CTOR, [block, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(CACHE_MEMMAN), memman);
+
+    // The header file name: `str_a + name + str_b` (three text values, destroyed newest first).
+    let base = bx::bx_string_ctor_cstr_value(c, name_full)?;
+    let full = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_FILE_PREFIX), base)?;
+    let path = bx::bx_string_op_plus_str_cstr_value(c, full, sx(STR_FILE_SUFFIX))?;
+    let file = call_full(c, FILE_LOAD, [sx(path), FILE_LOAD_FLAGS, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this, file);
+    bx::bx_string_dtor_value(c, path)?;
+    bx::bx_string_dtor_value(c, full)?;
+    bx::bx_string_dtor_value(c, base)?;
+
+    let header = rd32(c, this);
+    wr(
+        c,
+        header.wrapping_add(HDR_SECTION_TABLE_PTR),
+        header.wrapping_add(HDR_SECTION_TABLE_END),
+    );
+    let table_block = call_full(
+        c,
+        MEM_ALLOC_NAMED,
+        [0xe8, sx(TAG_SECTION_TABLE), 0, 0, 0, 0, 0, 0],
+    )?;
+    let header = rd32(c, this);
+    let shared = call_full(
+        c,
+        SECTION_TABLE_CTOR,
+        [
+            table_block,
+            sx(header.wrapping_add(HDR_SECTION_PAIRS)),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    c.sw(this.wrapping_add(CACHE_SHARED), shared);
+    let header = rd32(c, this);
+    let count = rd32(c, header.wrapping_add(HDR_SECTS));
+    let ptrs = call_full(
+        c,
+        OPERATOR_NEW_NAMED,
+        [sx(count << 2), sx(TAG_SECTION_PTRS), 0, 0, 0, 0, 0, 0],
+    )?;
+    c.sw(this.wrapping_add(CACHE_SECTIONS), ptrs);
+
+    // Clear the section pointer array; the count is read again every round.
+    let header = rd32(c, this);
+    let mut a0: u64 = 0;
+    if rd(c, header.wrapping_add(HDR_SECTS)) != 0 {
+        let mut table = rd32(c, this.wrapping_add(CACHE_SECTIONS));
+        loop {
+            let at = sx(a0 as u32).wrapping_shl(2) as u32;
+            a0 = sx((a0 as u32).wrapping_add(1));
+            c.sw(at.wrapping_add(table), 0);
+            let header = rd32(c, this);
+            let count = rd(c, header.wrapping_add(HDR_SECTS));
+            if a0 >= count {
+                break;
+            }
+            table = rd32(c, this.wrapping_add(CACHE_SECTIONS));
+            if event_due(c) {
+                deliver_event_here(c, LOAD_CLEAR_HEAD);
+            }
+        }
+    }
+
+    let resolver = call_full(c, CHUNK_RESOLVE_CREATE, [a0, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(CACHE_RESOLVER), resolver);
+    let vtable = rd32(c, (resolver as u32).wrapping_add(CHUNK_VTABLE));
+    let delta = c.lh(vtable.wrapping_add(CHUNK_SLOT_DELTA));
+    let target = rd32(c, vtable.wrapping_add(CHUNK_SLOT_FN));
+    call_full(
+        c,
+        target,
+        [
+            sx((resolver as u32).wrapping_add(delta as u32)),
+            chunk_full,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let started = call_full(
+        c,
+        STREAM_MAN_INIT,
+        [
+            sx(this.wrapping_add(CACHE_STREAM_MAN)),
+            name_full,
+            this_full,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    if started == 0 {
+        return Ok(0);
+    }
+    let header = rd(c, this);
+    let attached = call_full(
+        c,
+        STREAMER_ATTACH_SDB,
+        [
+            sx(this.wrapping_add(CACHE_STREAMER)),
+            header,
+            this_full,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    if attached == 0 {
+        return Ok(0);
+    }
+    call_full(c, INIT_HULL_SLOTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(attached)
+}
+
+fn a_world_cache_load(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = world_cache_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    done_u64(c, ra, r);
+}
+
 // --- cWorldCache_ReleaseAllHulls (0x003a8330). -------------------------------------------------
 
 /// `void cWorldCache_ReleaseAllHulls(cWorldCache* self)` (0x003a8330): for every hull slot
@@ -976,6 +1148,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "SectionAllocator_Alloc",
     ),
     (0x003a_7e98, a_world_cache_free, "cWorldCache_Free"),
+    (0x003a_7fc0, a_world_cache_load, "cWorldCache_Load"),
     (
         0x003a_8330,
         a_c_world_cache_release_all_hulls,
@@ -1986,5 +2159,340 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- 13. cWorldCache_Load (0x003a7fc0). ----------------------------------------------------
+
+    // The old body runs for real with the generated `cBXString` family (so its strings are
+    // real); the allocators, `memcpy`/`strlen`/free leaves, the file loader and every other
+    // callee answer from here. The typed side keeps the three file-name strings as Rust values, so
+    // the map drops the `cBXString` entry points and what they call among themselves; what those
+    // wrote stays in the whole-RAM diff, the leaf calls are compared in order. Branches: name
+    // null, empty, short, long with stray upper bits; `gp + 0xda0` as the shared empty string or a
+    // static string of its own; section counts 0..4 (0 skips the clearing loop); stream manager
+    // answering 0 (early exit), attach answering 0 (no hull init) or a 64-bit non-zero value.
+    // Not reached: callee unwinds (the deterministic boundary fake never unwinds), the loop's
+    // event delivery.
+
+    const LD_GATE: u32 = DATA + 0x4304;
+    const LD_MAGIC: u32 = 0x5e47_0005;
+    const LD_CFG: u32 = F + 0x400;
+    const LD_CFG_STREAM: u32 = LD_CFG;
+    const LD_CFG_ATTACH: u32 = LD_CFG + 8;
+    const LD_NEXT: u32 = LD_CFG + 0x10;
+    const LD_THIS: u32 = F + 0x1_0000;
+    const LD_HEADER: u32 = F + 0x1_0400;
+    const LD_CHUNK: u32 = F + 0x1_0800;
+    const LD_VT: u32 = F + 0x1_0900;
+    const LD_NAME: u32 = F + 0x1_0a00;
+    const LD_ALT: u32 = F + 0x1_0b00;
+    const LD_HEAP: u32 = F + 0x2_0000;
+    const LD_VFN: u32 = 0x0020_0ac0;
+    const LD_EMPTY: u32 = 0x0048_dcd4;
+    const LD_GP_EMPTY: u32 = 0xda0;
+
+    macro_rules! ld_fake {
+        ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
+            fn $name($c: &mut Cpu) {
+                if $c.bus.read32(LD_GATE) != LD_MAGIC {
+                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                }
+                $body
+                $c.pc = $c.g[RA][0] as u32;
+            }
+        };
+    }
+
+    ld_fake!(ld_alloc, s10, f_00317d70__generated, |c| {
+        let p = c.bus.read32(LD_NEXT);
+        c.bus.write32(LD_NEXT, p.wrapping_add(0x80));
+        c.g[V0][0] = p as u64;
+    });
+    ld_fake!(ld_new, s10, f_00317e30__generated, |c| {
+        let p = c.bus.read32(LD_NEXT);
+        c.bus.write32(LD_NEXT, p.wrapping_add(0x80));
+        c.g[V0][0] = p as u64;
+    });
+    ld_fake!(ld_free, s10, f_00317e98__generated, |c| {
+        c.g[V0][0] = 0;
+    });
+    ld_fake!(ld_memcpy, s15, f_0041605c__generated, |c| {
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let n = u32::min(c.g[A2][0] as u32, 0x400);
+        for i in 0..n {
+            let b = c.bus.read8(src.wrapping_add(i));
+            c.bus.write8(dst.wrapping_add(i), b);
+        }
+        c.g[V0][0] = c.g[A0][0];
+    });
+    ld_fake!(ld_strlen, s15, f_00416810__generated, |c| {
+        let ptr = c.g[A0][0] as u32;
+        let mut n = 0u32;
+        while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
+            n += 1;
+        }
+        c.g[V0][0] = n as u64;
+    });
+    ld_fake!(ld_memman_ctor, s13, f_003a7a20__generated, |c| {
+        c.g[V0][0] = c.g[A0][0];
+    });
+    ld_fake!(ld_table_ctor, s13, f_003a7c88__generated, |c| {
+        c.g[V0][0] = c.g[A0][0];
+    });
+    ld_fake!(ld_file_load, s14, f_003e18c8__generated, |c| {
+        c.g[V0][0] = LD_HEADER as u64;
+    });
+    ld_fake!(ld_chunk_create, s13, f_003aad98__generated, |c| {
+        c.g[V0][0] = LD_CHUNK as u64;
+    });
+    ld_fake!(ld_stream_init, s13, f_003a6e98__generated, |c| {
+        c.g[V0][0] = c.bus.read64(LD_CFG_STREAM);
+    });
+    ld_fake!(ld_attach, s13, f_003a9000__generated, |c| {
+        c.g[V0][0] = c.bus.read64(LD_CFG_ATTACH);
+    });
+    ld_fake!(ld_hull_slots, s13, f_003a82c8__generated, |c| {
+        c.g[V0][0] = 0;
+    });
+
+    fn arm_ld(c: &mut Cpu) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                ld_alloc,
+                prev_cell(ld_alloc),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                ld_new,
+                prev_cell(ld_new),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                ld_free,
+                prev_cell(ld_free),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
+                ld_memcpy,
+                prev_cell(ld_memcpy),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+                ld_strlen,
+                prev_cell(ld_strlen),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7A20),
+                ld_memman_ctor,
+                prev_cell(ld_memman_ctor),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C88),
+                ld_table_ctor,
+                prev_cell(ld_table_ctor),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E18C8),
+                ld_file_load,
+                prev_cell(ld_file_load),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AAD98),
+                ld_chunk_create,
+                prev_cell(ld_chunk_create),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6E98),
+                ld_stream_init,
+                prev_cell(ld_stream_init),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9000),
+                ld_attach,
+                prev_cell(ld_attach),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A82C8),
+                ld_hull_slots,
+                prev_cell(ld_hull_slots),
+            );
+        });
+        c.bus.write32(LD_GATE, LD_MAGIC);
+    }
+
+    fn ld_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE
+            .get_or_init(|| {
+                const REAL: [u32; 29] = [
+                    0x0031_7d70,
+                    0x0031_7e30,
+                    0x0031_7e98,
+                    0x0031_7fe8,
+                    0x0031_8040,
+                    0x0031_80b8,
+                    0x0031_8120,
+                    0x0031_8188,
+                    0x0031_81e8,
+                    0x0031_8260,
+                    0x0031_82d8,
+                    0x0031_83d8,
+                    0x0031_8448,
+                    0x0031_84e8,
+                    0x0031_8540,
+                    0x0031_8630,
+                    0x0031_86d0,
+                    0x0041_605c,
+                    0x0041_6810,
+                    0x003a_7a20,
+                    0x003a_7c88,
+                    0x003e_18c8,
+                    0x003a_ad98,
+                    0x003a_6e98,
+                    0x003a_9000,
+                    0x003a_82c8,
+                    0x003a_9800,
+                    0x003a_9858,
+                    0x003a_7f90,
+                ];
+                ssx3_ee::FUNCTIONS
+                    .iter()
+                    .filter(|e| REAL.contains(&e.start))
+                    .copied()
+                    .collect()
+            })
+            .as_slice()
+    }
+
+    fn ld_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0031_7fe8 | 0x0031_8040 | 0x0031_80b8 | 0x0031_8120 | 0x0031_8188 | 0x0031_81e8
+            | 0x0031_8260 | 0x0031_82d8 | 0x0031_83d8 | 0x0031_8448 | 0x0031_84e8 | 0x0031_8540
+            | 0x0031_8630 | 0x0031_86d0 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    fn ld_put_text(c: &mut Cpu, a: u32, text: &[u8]) {
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(a.wrapping_add(i as u32), *b);
+        }
+        c.bus.write8(a.wrapping_add(text.len() as u32), 0);
+    }
+
+    fn ld_static_string(c: &mut Cpu, text_at: u32, text: &[u8]) {
+        put32(c, text_at.wrapping_sub(0xc), 0xffff_ffff);
+        put32(c, text_at.wrapping_sub(8), text.len() as u32);
+        put32(c, text_at.wrapping_sub(4), text.len() as u32);
+        ld_put_text(c, text_at, text);
+    }
+
+    fn setup_ld(c: &mut Cpu, seed: u32) {
+        ssx3_ee_rt::funcs::register_functions(ld_table());
+        let mut r = fakes::machine(c, seed, LD_MAGIC as u64, 0);
+        c.pc = 0x003a_7fc0;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        put64(c, RESULT, 0);
+        arm_ld(c);
+        put32(c, LD_NEXT, LD_HEAP);
+        ld_static_string(c, LD_EMPTY, b"");
+        ld_static_string(c, LD_ALT, b"alt");
+        let empty = if (seed >> 3) & 1 != 0 {
+            LD_ALT
+        } else {
+            LD_EMPTY
+        };
+        put32(c, GAME_GP.wrapping_add(LD_GP_EMPTY), empty);
+        ld_put_text(c, 0x004a_47c0, b"data/");
+        ld_put_text(c, 0x004a_47c8, b".sdb");
+        fill(c, &mut r, LD_THIS, 0x400 / 4);
+        fill(c, &mut r, LD_HEADER, 0x400 / 4);
+        put32(c, LD_HEADER + HDR_SECTS, (seed >> 6) % 5);
+        put32(c, LD_CHUNK + 8, LD_VT);
+        put16(
+            c,
+            LD_VT + 0x10,
+            [0u16, 4, 0xfffc, 0x7ffc][(seed as usize >> 9) % 4],
+        );
+        put32(c, LD_VT + 0x14, LD_VFN);
+        put64(
+            c,
+            LD_CFG_STREAM,
+            [0u64, 1, 0x0000_0001_0000_0000][(seed as usize >> 2) % 3],
+        );
+        put64(
+            c,
+            LD_CFG_ATTACH,
+            [0u64, 1, 0x0000_0003_8000_0001][(seed as usize / 5) % 3],
+        );
+        let name: u64 = match (seed >> 4) % 4 {
+            0 => 0,
+            1 => {
+                ld_put_text(c, LD_NAME, b"");
+                LD_NAME as u64
+            }
+            2 => {
+                ld_put_text(c, LD_NAME, b"mesa");
+                LD_NAME as u64
+            }
+            _ => {
+                ld_put_text(c, LD_NAME, b"mesablanca1_long");
+                LD_NAME as u64 | high_bits(&mut r, seed)
+            }
+        };
+        c.g[A0][0] = LD_THIS as u64 | high_bits(&mut r, seed >> 2);
+        c.g[A1][0] = name;
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = 0;
+    }
+
+    pair_result!(
+        old_load,
+        new_load,
+        ssx3_ee::s13::f_003a7fc0__generated,
+        a_world_cache_load
+    );
+
+    fn in_child(test: &str, env: &str) {
+        let name = format!(
+            "{}::{}",
+            module_path!().split_once("::").map_or("", |p| p.1),
+            test
+        );
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+            .env(env, "1")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "child run of {name}:\n{text}"
+        );
+    }
+
+    #[test]
+    fn world_cache_load_boundary() {
+        const CHILD_ENV: &str = "SSX3_WORLD_WORLDCACHE_3_LOAD_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            fakes::boundary_mapped(
+                old_load,
+                new_load,
+                120,
+                &|c, seed| setup_ld(c, seed),
+                ld_map,
+                &[],
+            );
+            return;
+        }
+        in_child("world_cache_load_boundary", CHILD_ENV);
     }
 }

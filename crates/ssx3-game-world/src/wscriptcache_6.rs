@@ -9,14 +9,10 @@
 //! becomes a direct palette lookup in the typed body; the fixture still loads the table through
 //! `elf_image` so the old twin reaches the same stores.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in `ssx3-game`):
-//!
-//! - `SHP_Create` (0x003b2a68): its `0xc0`-byte frame holds the `0x10`-byte allocation-name
-//!   buffer `name` at `frame+0x0..frame+0xf`, written by legacy `sprintf` (0x00417828, called at
-//!   0x003b2ae8 with `a0 = frame+0`, format `"SHP%dx%dx%d"` at `0x004956b0`) and passed on as
-//!   `a0` to the allocator hook at `D_0044C454` (0x003b2b08). Frontier: the callee-written
-//!   name buffer at `frame+0x0..frame+0xf` across those two calls. (The extra2 slot at
-//!   `frame+0x10` is written and reloaded by the body itself, not shared scratch.)
+//! `SHP_Create` (0x003b2a68) formats its allocation name (`"SHP%dx%dx%d"`) with the owned
+//! `ssx3_game_sys::printf::sprintf_guest_format` core and lends that buffer (at least `0x10`
+//! bytes, the size the old frame had) to the one allocator-hook call; the extra2 slot is a plain
+//! argument.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, the event back-edge checks in the loops
@@ -29,6 +25,7 @@ use crate::call::{call_ptr, Unwound, JOB_RA};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -42,6 +39,12 @@ const SHP_DXT_ALPHA_IS_OPAQUE: u32 = 0x003b_3308;
 const SHP_PALETTE_FORMAT_FOR_BPP: u32 = 0x003b_38b8;
 const SHP_FORMAT_FROM_BPP: u32 = 0x003b_3da8;
 const EA_MEM_SET: u32 = 0x003e_6448;
+const SHP_CALC_ALLOC_SIZE: u32 = 0x003b_26b8;
+/// `D_0044C454`: the SHP allocator hook slot, and the `"SHP%dx%dx%d"` allocation-name format.
+const SHP_ALLOC_HOOK_SLOT: u32 = 0x0044_c454;
+const SHP_NAME_FORMAT: u32 = 0x0049_56b0;
+/// The old frame's name buffer size, passed to the hook as the alignment word.
+const SHP_NAME_BYTES: u32 = 0x10;
 
 // --- SHP header layout and constants. ---------------------------------------------------------
 
@@ -122,6 +125,16 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// Run `f` with a scratch stack buffer of `size` bytes below `sp` and restore `sp` afterwards.
+fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let buf = (old as u32).wrapping_sub(size);
+    c.g[SP][0] = sx(buf);
+    let r = f(c, buf);
+    c.g[SP][0] = old;
+    r
 }
 
 /// Link the block at `block` to the next block `offset` bytes later: its first word keeps the
@@ -272,10 +285,66 @@ pub fn shp_init_header(
 }
 
 // --- SHP_Create (0x3b2a68). -------------------------------------------------------------------
-//
-// Held under Rule 4: the `0x10`-byte allocation-name buffer at the old `0xc0` frame's `frame+0`
-// is written by legacy `sprintf` and then passed on as `a0` to the allocator hook. Frontier:
-// `frame+0x0..frame+0xf` across the 0x003b2ae8 `sprintf` call and the 0x003b2b08 hook call.
+
+/// `SHAPE* SHP_Create(width, height, fmt, clut_bpp, max_level, alloc_flags, extra1, extra2)`
+/// (0x3b2a68): size the image (`SHP_CalcAllocSize`), allocate that many bytes through the hook at
+/// `D_0044C454` under the name `"SHP<width>x<height>x<fmt>"` (alignment 0x10, the incoming `t1`
+/// as flags) and initialise the header (`SHP_InitHeader`). Null when the size is 0 or the
+/// allocation fails; else the whole 64-bit allocation result.
+pub fn shp_create(
+    c: &mut Cpu,
+    width: u64,
+    height: u64,
+    fmt: u64,
+    clut_bpp: u64,
+    max_level: u64,
+    alloc_flags: u64,
+    extra1: u64,
+    extra2: u64,
+) -> R<u64> {
+    let size = call_full(
+        c,
+        SHP_CALC_ALLOC_SIZE,
+        [width, height, fmt, clut_bpp, max_level, extra1, extra2, 0],
+    )?;
+    if size == 0 {
+        return Ok(0);
+    }
+    let name = sprintf_guest_format(
+        c,
+        SHP_NAME_FORMAT,
+        &[Arg::Int(width), Arg::Int(height), Arg::Int(fmt)],
+    );
+    let bytes = ((name.len() as u32 + 1).max(SHP_NAME_BYTES) + 7) & !7;
+    let hook = c.lw(SHP_ALLOC_HOOK_SLOT) as u32;
+    let block = with_frame(c, bytes, |c, buf| {
+        for (i, b) in name.iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), *b as u64);
+        }
+        c.sb(buf.wrapping_add(name.len() as u32), 0);
+        call_full(
+            c,
+            hook,
+            [
+                sx(buf),
+                size,
+                0,
+                SHP_NAME_BYTES as u64,
+                alloc_flags,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
+    if block == 0 {
+        return Ok(0);
+    }
+    shp_init_header(
+        c, block, width, height, fmt, clut_bpp, max_level, extra1, extra2,
+    )?;
+    Ok(block)
+}
 
 // --- SHP_DecodeDXTAlphaBlock (0x3b2b90). ------------------------------------------------------
 
@@ -539,6 +608,26 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+fn a_shp_create(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = shp_create(
+        c,
+        arg64(c, 0),
+        arg64(c, 1),
+        arg64(c, 2),
+        arg64(c, 3),
+        arg64(c, 4),
+        arg64(c, 5),
+        arg64(c, 6),
+        arg64(c, 7),
+    );
+    if let Ok(v) = r {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_shp_init_header(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = shp_init_header(
@@ -582,6 +671,7 @@ fn a_shp_decode_dxt(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_27c8, a_shp_init_header, "SHP_InitHeader"),
+    (0x003b_2a68, a_shp_create, "SHP_Create"),
     (
         0x003b_2b90,
         a_shp_decode_dxt_alpha_block,
@@ -668,6 +758,106 @@ mod tests {
                 $adm(c);
             }
         };
+    }
+
+    // --- SHP_Create. ---------------------------------------------------------------------------
+    // Branches: the allocator hook answering null (nothing initialised, null answered) and a block
+    // (header initialised, block answered), over several widths, heights and formats; the hook
+    // is a fixture reached through `D_0044C454`, which records its argument lanes and the
+    // allocation-name text it was lent (the typed side formats it with the owned printf core, the
+    // old side through the real `sprintf`). `SHP_CalcAllocSize`/`SHP_InitHeader` run real on both
+    // sides (the typed side through its own adapters).
+
+    const GATE_CREATE: u32 = GATE + 4;
+    const CREATE_REC: u32 = F + 0x700;
+    static PREV_CREATE_HOOK: AtomicUsize = AtomicUsize::new(0);
+
+    fn fake_create_hook(c: &mut Cpu) {
+        if c.bus.read32(GATE_CREATE) != MAGIC {
+            return fakes::fall_back(c, &PREV_CREATE_HOOK, ssx3_ee::s13::f_003b2b68__generated);
+        }
+        for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
+            // a0 is the name buffer's stack address, which differs between the two frames.
+            let v = if r == A0 { 0 } else { c.g[r][0] };
+            c.bus.write64(CREATE_REC + 0x20 + 8 * i as u32, v);
+        }
+        // The name text up to its NUL; the bytes after it are stale stack.
+        let name = c.g[A0][0] as u32;
+        let mut live = true;
+        for i in 0..0x10u32 {
+            let b = if live {
+                c.bus.read8(name.wrapping_add(i))
+            } else {
+                0
+            };
+            live = live && b != 0;
+            c.bus.write8(CREATE_REC + i, b);
+        }
+        c.g[V0][0] = if c.bus.read32(CFG + 8) != 0 {
+            IMAGE as u64
+        } else {
+            0
+        };
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    pair_u32!(
+        old_shp_create,
+        new_shp_create,
+        ssx3_ee::s13::f_003b2a68__generated,
+        a_shp_create
+    );
+
+    /// The old body formats the allocation name through the real `sprintf` chain
+    /// (0x417828 and what it calls, all in 0x410000..0x430000); the typed side uses the owned
+    /// printf core, so those calls are not compared (the name text the hook is lent is).
+    fn create_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        // `SHP_InitHeader` (0x3b27c8) is a direct Rust call of the typed side; its own callees stay.
+        if (0x0041_0000..0x0043_0000).contains(&(r[0] as u32)) || r[0] as u32 == 0x003b_27c8 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    #[test]
+    fn shp_create_boundary() {
+        fakes::boundary_mapped(
+            old_shp_create,
+            new_shp_create,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003b_2a68);
+                elf_image(c);
+                hook(
+                    addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2B68),
+                    fake_create_hook,
+                    &PREV_CREATE_HOOK,
+                );
+                c.bus.write32(GATE, 0);
+                c.bus.write32(GATE_CREATE, MAGIC);
+                c.bus.write32(SHP_ALLOC_HOOK_SLOT, 0x003b_2b68);
+                c.bus.write32(CFG + 8, (seed % 5 != 0) as u32);
+                for i in 0..0x80u32 {
+                    c.bus.write32(CREATE_REC + 4 * i, 0);
+                }
+                fill(c, &mut r, IMAGE, 0x2000);
+                let widths = [16u32, 32, 64, 8, 100, 1024];
+                let heights = [16u32, 32, 8, 64, 3, 2];
+                let fmts = [0x20u64, 0x21, 0, 5, 0x20, 0x21, 0x60, 0x80];
+                let i = (seed / 2) as usize;
+                c.g[A0][0] = pointer_high(&mut r, seed) | widths[i % 6] as u64;
+                c.g[A1][0] = pointer_high(&mut r, seed / 3) | heights[(i / 2) % 6] as u64;
+                c.g[A2][0] = fmts[i % 8];
+                c.g[A3][0] = [0u64, 16, 256, 32][(seed % 4) as usize];
+                c.g[T0][0] = (seed % 3) as u64;
+                c.g[T1][0] = full64(&mut r);
+                c.g[T2][0] = if seed % 7 == 0 { 0 } else { 16 };
+                c.g[T3][0] = if seed % 11 == 0 { 0 } else { 32 };
+            },
+            create_map,
+            &[],
+        );
     }
 
     // --- SHP_InitHeader. -----------------------------------------------------------------------

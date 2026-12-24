@@ -8,12 +8,9 @@
 //! match the generated bodies'. The SHP allocator hook (`0x44c450`) and the block-size,
 //! palette, swizzle and text helpers are called through their function-table entries.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back by the body; the old register-level body stays in `ssx3-game`):
-//!
-//! - `SHP_GetBlockSize` (0x003b_3bb0): its `0x30`-byte frame keeps the `packed_size` out-word at
-//!   `sp+0`; legacy `RefPack_GetSizes` (0x003b_4d00) writes it through `a1 = sp+0` and the body
-//!   reads it back at `frame+0` to add 16. Frontier: the 4-byte out-word at `frame+0..frame+3`.
+//! `SHP_GetBlockSize` (0x003b_3bb0) walks a compressed image's RefPack header and opcodes with
+//! the local [`refpack_sizes`] (the same loop as `RefPack_GetSizes` 0x003b_4d00, answering the
+//! unpacked size and the packed size as values) instead of lending an out-word to that function.
 //!
 //! `SHP_Unpack` lends a typed-filled 16-byte header (inside a `0x20`-byte scratch frame, the size
 //! of the old body's local area up to its saved `ra`) to `SHP_GetBlockSize`; that callee only
@@ -35,6 +32,8 @@ type R<T> = Result<T, Unwound>;
 
 const SHP_CALC_TOTAL_SIZE: u32 = 0x003b_4478;
 const SHP_GET_BLOCK_SIZE: u32 = 0x003b_3bb0;
+const SHP_CALC_PIXEL_DATA_SIZE: u32 = 0x003b_3a50;
+const STRLEN: u32 = 0x0041_6810;
 const SHP_GET_PIXEL_PTR: u32 = 0x003b_4010;
 const SHP_DECODE_DXT: u32 = 0x003b_33b0;
 const SHP_CLONE: u32 = 0x003b_4690;
@@ -69,8 +68,10 @@ const SHP_FORMAT_DXT3: u32 = 0x61;
 const SHP_FORMAT_DXT5: u32 = 0x62;
 const SHP_FORMAT_COMPRESSED: u32 = 0x80;
 
+const SHP_BLOCK_O: u32 = 0x6f;
 const SHP_BLOCK_I: u32 = 0x69;
 const SHP_BLOCK_LONG_NAME: u32 = 0x70;
+const SHP_BLOCK_PIPE: u32 = 0x7c;
 
 const SHP_UNPACK_ALLOC_HOOK: u32 = 0x0044_c450;
 const SHP_UNPACK_NAME: u64 = 0x0049_56e0;
@@ -85,6 +86,8 @@ const PIXEL_PTR_LEVEL: u32 = 0x003b_40d8;
 const UNPACK_DXT_LEVEL: u32 = 0x003b_37c8;
 const CALC_TOTAL_SIZE_LOOP: u32 = 0x003b_44c0;
 const RELOCATE_LOOP: u32 = 0x003b_45a0;
+/// `RefPack_GetSizes` loop back-edge head.
+const REFPACK_SIZES_HEAD: u32 = 0x003b_4d50;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -679,6 +682,117 @@ pub fn shp_calc_total_size(c: &mut Cpu, shape_full: u64) -> R<u32> {
     Ok(size)
 }
 
+// --- SHP_GetBlockSize (0x3b3bb0). --------------------------------------------------------------
+
+/// `int RefPack_GetSizes(p, &packed)` (0x3b4d00) on values: sniff the header (5-byte long form
+/// when the first byte is odd, else 3-byte short form), read the 24-bit unpacked size and walk
+/// the pack opcodes to the end marker. Answers the unpacked size and the packed byte count
+/// (`None` only for a null `p`, which the caller never passes: the caller's out-word then stays
+/// its initial 0).
+fn refpack_sizes(c: &mut Cpu, p: u32) -> (u32, Option<u32>) {
+    let flags = c.lbu(p) as u32;
+    let mut cursor = if (flags << 8) & 0x100 != 0 {
+        p.wrapping_add(5)
+    } else {
+        p.wrapping_add(2)
+    };
+    let b0 = c.lbu(cursor) as u32;
+    cursor = cursor.wrapping_add(1);
+    let b1 = c.lbu(cursor) as u32;
+    cursor = cursor.wrapping_add(1);
+    let hi = b0.wrapping_shl(8).wrapping_add(b1);
+    let b2 = c.lbu(cursor) as u32;
+    cursor = cursor.wrapping_add(1);
+    let unpacked = hi.wrapping_shl(8).wrapping_add(b2);
+    loop {
+        let command = c.lbu(cursor) as u32;
+        cursor = cursor.wrapping_add(1);
+        if command & 0x80 == 0 {
+            cursor = cursor.wrapping_add(1);
+            cursor = cursor.wrapping_add(command & 0x3);
+        } else if command & 0x40 == 0 {
+            let next = c.lbu(cursor) as u32;
+            cursor = cursor.wrapping_add(2);
+            cursor = cursor.wrapping_add(next >> 6);
+        } else if command & 0x20 == 0 {
+            cursor = cursor.wrapping_add(3);
+            cursor = cursor.wrapping_add(command & 0x3);
+        } else {
+            let literals = ((command & 0x1f) << 2) + 4;
+            if literals >= 0x71 {
+                cursor = cursor.wrapping_add(command & 0x3);
+                return (unpacked, Some(cursor.wrapping_sub(p)));
+            }
+            cursor = cursor.wrapping_add(literals);
+        }
+        if event_due(c) {
+            deliver_event_here(c, REFPACK_SIZES_HEAD);
+        }
+    }
+}
+
+/// `int SHP_GetBlockSize(const SHPHeader* block)` (0x3b3bb0): the bytes of one block of an image
+/// chain. "o": its size + 8; "|": 8 per entry + 8; "p": the long name + NUL + 4; "i": 16, or 16
+/// + its size (0 meaning 0xf0); images: the header and pixel data (`SHP_CalcPixelDataSize` from
+/// the header's format, size, mip levels and swizzle flag bit 13), or for compressed images the
+/// RefPack stream's packed size + 16 (0 when its unpacked size is 0).
+pub fn shp_get_block_size(c: &mut Cpu, block_full: u64) -> R<u64> {
+    let block = block_full as u32;
+    let tag = c.lbu(block);
+    if tag == SHP_BLOCK_O as u64 {
+        let size = c.lw(block.wrapping_add(4));
+        return Ok(sx((size as u32).wrapping_add(8)));
+    }
+    if tag < SHP_BLOCK_LONG_NAME as u64 {
+        if tag == SHP_BLOCK_I as u64 {
+            let flags = c.lhu(block.wrapping_add(6));
+            if flags & 0x10 == 0 {
+                return Ok(SHP_HEADER_SIZE as u64);
+            }
+            let mut size = c.lhu(block.wrapping_add(4));
+            if size == 0 {
+                size = 0xf0;
+            }
+            return Ok(sx((size as u32).wrapping_add(SHP_HEADER_SIZE)));
+        }
+    } else {
+        if tag == SHP_BLOCK_LONG_NAME as u64 {
+            let len = call_full(c, STRLEN, [sx(block.wrapping_add(4)), 0, 0, 0, 0, 0, 0, 0])?;
+            return Ok(sx((len as u32).wrapping_add(5)));
+        }
+        if tag == SHP_BLOCK_PIPE as u64 {
+            let count = c.lw(block.wrapping_add(4));
+            return Ok(sx(((count as u32) << 3).wrapping_add(8)));
+        }
+    }
+    // An image.
+    if c.lbu(block) & SHP_FORMAT_COMPRESSED as u64 != 0 {
+        let at_offset = c.lw(block.wrapping_add(SHP_FLAGS)) as u32 & SHP_FLAG_DATA_AT_OFFSET != 0;
+        let src = if at_offset {
+            let offset = c.lw(block.wrapping_add(SHP_DATA)) as u32;
+            block.wrapping_add(offset)
+        } else {
+            block.wrapping_add(SHP_DATA)
+        };
+        let (unpacked, packed) = refpack_sizes(c, src);
+        if unpacked == 0 {
+            return Ok(0);
+        }
+        return Ok(sx(packed.unwrap_or(0).wrapping_add(SHP_HEADER_SIZE)));
+    }
+    let flags = c.lw(block.wrapping_add(SHP_FLAGS));
+    let height = c.lh(block.wrapping_add(SHP_HEIGHT));
+    let mips = sx(((flags as u32 as i32) >> 13) as u32) & 1;
+    let format = c.lbu(block);
+    let width = c.lh(block.wrapping_add(SHP_WIDTH));
+    let levels = sx((flags as u32) >> 28);
+    call_full(
+        c,
+        SHP_CALC_PIXEL_DATA_SIZE,
+        [format, width, height, levels, mips, 0, 0, 0],
+    )
+}
+
 // --- SHP_Relocate (0x3b4540). ------------------------------------------------------------------
 
 /// `void SHP_Relocate(SHPHeader* dst, const SHPHeader* src)` (0x3b4540): copy the block chain
@@ -849,6 +963,12 @@ fn a_shp_calc_total_size(c: &mut Cpu) {
     done_u32(c, ra, r);
 }
 
+fn a_shp_get_block_size(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = shp_get_block_size(c, arg64(c, 0));
+    done_u64(c, ra, r);
+}
+
 fn a_shp_relocate(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = shp_relocate(c, arg64(c, 0), arg64(c, 1));
@@ -872,6 +992,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003b_3d40, a_shp_find_info_data, "SHP_FindInfoData"),
     (0x003b_4010, a_shp_get_pixel_ptr, "SHP_GetPixelPtr"),
     (0x003b_4218, a_shp_swizzle_addr, "SHP_SwizzleAddr"),
+    (0x003b_3bb0, a_shp_get_block_size, "SHP_GetBlockSize"),
     (0x003b_4478, a_shp_calc_total_size, "SHP_CalcTotalSize"),
     (0x003b_4540, a_shp_relocate, "SHP_Relocate"),
 ];
@@ -919,6 +1040,9 @@ mod tests {
     const REC_EAC: u32 = 0x220;
     const REC_SPRINTF: u32 = 0x240;
     const REC_MEMMOVE: u32 = 0x260;
+    const REC_PIXEL_SIZE: u32 = 0x280;
+    const REC_STRLEN: u32 = 0x2c0;
+    const CFG_PIXEL_SIZE_RET: u32 = 0x90;
 
     const PALETTE_TABLE: [u32; 18] = [
         0x003b_38e4,
@@ -1121,6 +1245,42 @@ mod tests {
         } else {
             c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         }
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// `SHP_CalcPixelDataSize` (0x3b3a50): record the five argument lanes, answer the fixture.
+    fn fake_pixel_size(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_pixel_size),
+                ssx3_ee::s13::f_003b3a50__generated,
+            );
+        }
+        for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
+            let v = c.g[r][0];
+            put64(c, REC + REC_PIXEL_SIZE + 8 * i as u32, v);
+        }
+        c.g[V0][0] = c.bus.read64(CFG + CFG_PIXEL_SIZE_RET);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// `strlen` (0x416810): record `a0`, answer the real length.
+    fn fake_strlen(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_strlen),
+                ssx3_ee::s15::f_00416810__generated,
+            );
+        }
+        let a0 = c.g[A0][0];
+        put64(c, REC + REC_STRLEN, a0);
+        let mut n = 0u32;
+        while c.bus.read8((a0 as u32).wrapping_add(n)) != 0 {
+            n += 1;
+        }
+        c.g[V0][0] = n as u64;
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1348,6 +1508,16 @@ mod tests {
                 prev_cell(fake_eac_unpack),
             );
             hook(
+                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3A50),
+                fake_pixel_size,
+                prev_cell(fake_pixel_size),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
+                fake_strlen,
+                prev_cell(fake_strlen),
+            );
+            hook(
                 addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6188),
                 fake_mem_move,
                 prev_cell(fake_mem_move),
@@ -1504,6 +1674,134 @@ mod tests {
             };
             c.g[A0][0] = shape_full;
         });
+    }
+
+    // --- SHP_GetBlockSize (0x3b3bb0). ----------------------------------------------------------
+    // Branches: "o" block, "|" block, "p" long name (strlen), "i" without the size flag, "i" with
+    // size 0 (0xf0) and with a size, an uncompressed image (CalcPixelDataSize with format, width,
+    // height, levels, swizzle), a compressed image with inline and at-offset RefPack data (the old
+    // side runs the real `RefPack_GetSizes`; unpacked size nonzero and zero, both header forms),
+    // and a tag below 0x70 that is not "i". `SHP_CalcPixelDataSize` and `strlen` are the recorded
+    // fixtures of both sides.
+
+    pair_u64!(
+        old_shp_get_block_size,
+        new_shp_get_block_size,
+        ssx3_ee::s13::f_003b3bb0__generated,
+        a_shp_get_block_size
+    );
+
+    /// The old body runs the real `RefPack_GetSizes` (0x3b4d00); the typed side walks the
+    /// stream itself (`refpack_sizes`), so that internal call is not compared (its result,
+    /// the size, is).
+    fn block_size_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x003b_4d00 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    #[test]
+    fn shp_get_block_size_boundary() {
+        fakes::boundary_mapped(
+            old_shp_get_block_size,
+            new_shp_get_block_size,
+            48,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x003b_3bb0);
+                let blk = BASE + 0x1000;
+                for i in 0..0x80u32 {
+                    put8(c, blk + i, (r.next_u32() >> 7) as u8);
+                }
+                put64(c, CFG + CFG_PIXEL_SIZE_RET, full64(&mut r));
+                let stream = |c: &mut Cpu, at: u32, long: bool, unpacked: u32| {
+                    put8(c, at, if long { 1 } else { 0 });
+                    put8(c, at + 1, 0xfb);
+                    let base = if long { at + 5 } else { at + 2 };
+                    put8(c, base, (unpacked >> 16) as u8);
+                    put8(c, base + 1, (unpacked >> 8) as u8);
+                    put8(c, base + 2, unpacked as u8);
+                    let ops: [u8; 9] = [0x03, 0x80, 0x41, 0xc3, 0xe0, 0xa1, 0x13, 0xe5, 0xfd];
+                    for (i, op) in ops.iter().enumerate() {
+                        put8(c, base + 3 + i as u32, *op);
+                    }
+                };
+                match seed % 16 {
+                    0 => {
+                        put8(c, blk, 0x6f);
+                        put32(c, blk + 4, r.next_u32());
+                    }
+                    1 => {
+                        put8(c, blk, 0x7c);
+                        put32(c, blk + 4, r.next_u32());
+                    }
+                    2 => {
+                        put8(c, blk, 0x70);
+                        for (i, b) in b"name\0".iter().enumerate() {
+                            put8(c, blk + 4 + i as u32, *b);
+                        }
+                    }
+                    3 => {
+                        put8(c, blk, 0x69);
+                        put16(c, blk + 6, 0xffef);
+                    }
+                    4 => {
+                        put8(c, blk, 0x69);
+                        put16(c, blk + 6, 0x0010);
+                        put16(c, blk + 4, 0);
+                    }
+                    5 => {
+                        put8(c, blk, 0x69);
+                        put16(c, blk + 6, 0x0010);
+                        put16(c, blk + 4, 0x1234);
+                    }
+                    6 | 7 => {
+                        put8(c, blk, 0x20 + (seed % 5) as u8);
+                        put16(c, blk + 4, (r.next_u32() & 0xffff) as u16);
+                        put16(c, blk + 6, (r.next_u32() & 0xffff) as u16);
+                        put32(c, blk + 0xc, r.next_u32() & !0x1000);
+                    }
+                    8 | 9 => {
+                        put8(c, blk, 0x85);
+                        put32(c, blk + 0xc, r.next_u32() & !0x1000);
+                        stream(
+                            c,
+                            blk + 0x10,
+                            seed % 2 == 1,
+                            if seed % 2 == 1 { 0 } else { 0x1234 },
+                        );
+                    }
+                    10 | 11 => {
+                        put8(c, blk, 0x85);
+                        put32(c, blk + 0xc, r.next_u32() | 0x1000);
+                        put32(c, blk + 0x10, 0x40);
+                        stream(c, blk + 0x40, seed % 2 == 1, 0x0001_0000);
+                    }
+                    12 => {
+                        put8(c, blk, 0x01);
+                        put32(c, blk + 0xc, r.next_u32() & !0x1000);
+                    }
+                    13 => {
+                        put8(c, blk, 0x85);
+                        put32(c, blk + 0xc, r.next_u32() & !0x1000);
+                        stream(c, blk + 0x10, false, 0);
+                    }
+                    14 => {
+                        put8(c, blk, 0x69);
+                        put16(c, blk + 6, 0xffff);
+                        put16(c, blk + 4, 0xffff);
+                    }
+                    _ => {
+                        put8(c, blk, 0x6f);
+                        put32(c, blk + 4, 0xffff_fff8);
+                    }
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | blk as u64;
+            },
+            block_size_map,
+            &[],
+        );
     }
 
     // --- SHP_PaletteFormatForBpp. --------------------------------------------------------------
