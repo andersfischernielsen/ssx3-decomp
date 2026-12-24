@@ -295,7 +295,7 @@ pub fn dlheap_ialloc(
     }
     let same_size = (opts & 1) != 0;
     let mut s4: u64 = 0;
-    
+
     let s6 = sx(rd32(c, av.wrapping_add(AV_N_MMAPS_MAX)));
     let s0: u64 = if same_size {
         let v0 = sx(rd32(c, sizes as u32));

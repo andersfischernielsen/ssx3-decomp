@@ -1174,7 +1174,7 @@ pub fn spu_mem_alloc(c: &mut Cpu, kind: u32, size: u32) -> R<u32> {
             gcall(c, SPU_MEM_CLAMP_BLOCK, [blk, sz])?;
             Ok(!((lw(c, sz) as i32) < units))
         };
-        
+
         let slot = if count == 0 {
             let start = lhu(c, SPU_STATE + SPUMEM_LIMIT1);
             let end = lhu(c, SPU_STATE + SPUMEM_LIMIT2);

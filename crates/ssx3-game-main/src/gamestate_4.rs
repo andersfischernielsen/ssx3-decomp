@@ -424,9 +424,10 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                     let gc_now = c.lw(gp.wrapping_sub(GP_GAME_COMM));
                     let mut net = false;
                     if c.lw((gc_now as u32).wrapping_add(GC_SYNC_INPUT)) != 0
-                        && c.lw((gc_now as u32).wrapping_add(GC_ERROR)) == 0 {
-                            net = c.lw((gc_now as u32).wrapping_add(GC_CONNECTED)) != 0;
-                        }
+                        && c.lw((gc_now as u32).wrapping_add(GC_ERROR)) == 0
+                    {
+                        net = c.lw((gc_now as u32).wrapping_add(GC_CONNECTED)) != 0;
+                    }
                     if net {
                         loop {
                             let (cond, _ns) = network_condition(c, this, pad);

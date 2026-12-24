@@ -422,7 +422,9 @@ mod native {
     /// Adapter of `cPS2ChunkResolve_Release`.
     pub(crate) fn a_cps2_chunk_resolve_release(c: &mut Cpu) {
         let ra = c.g[RA][0];
-        if let Ok(v) = cps2_chunk_resolve_release(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3)) {
+        if let Ok(v) =
+            cps2_chunk_resolve_release(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3))
+        {
             c.g[V0][0] = v;
             c.g[RA][0] = ra;
             ret(c);

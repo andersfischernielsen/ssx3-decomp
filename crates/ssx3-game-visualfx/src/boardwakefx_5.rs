@@ -691,7 +691,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
         let direction = load_q(c, rider.wrapping_add(RIDER_DIRECTION));
         let due = ssx3_game_base::tick::frame60_due(c, fx, 0);
-        
+
         let count_after: i64 = if !due {
             c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64
         } else if on {

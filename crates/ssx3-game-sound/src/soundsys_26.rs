@@ -216,7 +216,7 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
             0,
         ],
     )?;
-    
+
     let final_v0 = if (handle as i64) < 0 {
         handle
     } else {
@@ -308,7 +308,6 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
         let owner = rd32(c, this);
         wr32(c, owner.wrapping_add(0x1d4), VT_MIDI_BANKMANAGER);
 
-        
         let sndmidi_args = if s3 == 0 {
             let v1 = c.ld(VT_MIDI_SOUNDREF.wrapping_add(0x10));
             let t4 = frame.wrapping_add(0x20);

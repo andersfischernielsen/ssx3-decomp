@@ -741,7 +741,7 @@ pub fn rail_modifier_list_push_back(c: &mut Cpu, link: u32, item: u32) {
 /// list and clear both link words.
 pub fn rail_modifier_list_unlink(c: &mut Cpu, link: u32) {
     let next = c.lw(link.wrapping_add(LINK_NEXT));
-    
+
     let prev = if next == 0 {
         c.lw(link.wrapping_add(LINK_PREV))
     } else {

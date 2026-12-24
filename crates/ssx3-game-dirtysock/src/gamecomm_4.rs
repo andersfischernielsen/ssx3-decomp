@@ -381,7 +381,6 @@ pub fn c_game_comm_send_sync_check(c: &mut Cpu, this: u32, frame: u32, value: u3
     wr32(c, ring_base.wrapping_add(offset), value);
     wr32(c, this.wrapping_add(C_AI_TICK), frame);
 
-    
     let frame_no = if rd32(c, this.wrapping_add(C_CHECKSUM_SENT)) == 0 {
         with_stack(c, 0x40, |c, local| {
             c.sw(local.wrapping_add(4), frame as u64);

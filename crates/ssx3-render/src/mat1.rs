@@ -296,15 +296,7 @@ fn exec(
                 m.st_mask(slot, m.ld(tag), 0b0111);
             }
             let pos = m.ilw(LAST_TOP, 0);
-            draw(
-                &mut m,
-                grid,
-                pos,
-                top.wrapping_add(UV2),
-                false,
-                kick,
-                gpu,
-            );
+            draw(&mut m, grid, pos, top.wrapping_add(UV2), false, kick, gpu);
         }
     }
     true

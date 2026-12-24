@@ -364,7 +364,7 @@ pub fn font_find_line_break_w(
         loop {
             let s0 = v0;
             let is_space = (v0 ^ 0x20) == 0;
-            
+
             let v1: u64 = if !is_space {
                 c.lhu(src)
             } else {

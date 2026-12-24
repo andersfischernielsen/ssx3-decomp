@@ -1556,7 +1556,6 @@ pub(crate) fn fseek_positioned(c: &mut Cpu) -> call::Flow {
 // Kernel syscall stubs: each sets its code in `v1` and traps (return address
 // `ret`, trap at `ret - 4`), then a due-event check and `jr ra`.
 
-
 // ---------------------------------------------------------------------------
 // Small RPC reply callbacks and login steps.
 

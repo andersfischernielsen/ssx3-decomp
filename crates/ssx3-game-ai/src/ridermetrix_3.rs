@@ -678,8 +678,6 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
         *slot = ((p0 + p1) + p2) + p3;
     }
 
-    
-    
     let (result, count) = if main == 1 {
         (lit(c, LIT_TARGET_MAIN_1), rd32(c, rider + R_COUNT_2F4))
     } else {

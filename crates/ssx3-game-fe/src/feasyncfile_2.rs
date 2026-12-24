@@ -1286,10 +1286,9 @@ pub fn net_fe_state_on_child_event_default(c: &mut Cpu, this: u64, sender: u64, 
                 &[sx(field(engine, ENGINE_STATE_MANAGER)), 1],
             )?;
         }
-        7
-            if sender == c.lw(field(this, NETFE_POPUP)) => {
-                c.sw(field(this, NETFE_POPUP), 0);
-            }
+        7 if sender == c.lw(field(this, NETFE_POPUP)) => {
+            c.sw(field(this, NETFE_POPUP), 0);
+        }
         _ => {}
     }
     Ok(())

@@ -440,10 +440,9 @@ pub fn table_assign(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
     let old = rd32(c, this);
     let new = rd32(c, other);
     if old != new {
-        if old != 0
-            && table_mut(c, old).release_ref() {
-                gcall(c, TABLE_FREE_DATA, [this])?;
-            }
+        if old != 0 && table_mut(c, old).release_ref() {
+            gcall(c, TABLE_FREE_DATA, [this])?;
+        }
         let new = rd32(c, other);
         wr32(c, this, new);
         table_mut(c, new).add_ref();

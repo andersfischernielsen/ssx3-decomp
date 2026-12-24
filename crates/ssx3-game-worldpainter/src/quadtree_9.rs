@@ -251,10 +251,9 @@ pub fn c_ps2_mem_card_v17(c: &mut Cpu, this: u32) -> R<i64> {
             }
         }
         slot = slot.wrapping_add(1);
-        if (slot as i64) < 6
-            && event_due(c) {
-                deliver_event_here(c, NEWEST_SAVE_HEAD);
-            }
+        if (slot as i64) < 6 && event_due(c) {
+            deliver_event_here(c, NEWEST_SAVE_HEAD);
+        }
     }
     Ok(best)
 }

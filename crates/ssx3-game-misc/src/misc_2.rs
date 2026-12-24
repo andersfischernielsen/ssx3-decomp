@@ -493,7 +493,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 let velocity = rdq(c, view.wrapping_add(VIEW_VELOCITY));
                 let vy = FpuF32(velocity[1].0);
                 let vx = FpuF32(velocity[0].0);
-                
+
                 let heading = if !vx.eq_s(FpuF32::ZERO) {
                     let ratio = vy.div(vx);
                     c.f[12] = ratio.0;
@@ -513,7 +513,11 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 } else {
                     let up = FpuF32::ZERO.le(vy);
                     let neg = gp_f(c, GP_NEG_HALF_PI);
-                    if up { gp_f(c, GP_HALF_PI) } else { neg }
+                    if up {
+                        gp_f(c, GP_HALF_PI)
+                    } else {
+                        neg
+                    }
                 };
 
                 let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));

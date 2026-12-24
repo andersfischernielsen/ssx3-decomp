@@ -306,7 +306,7 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         gcall(c, SNDSYS_REMOVE_USERDATA_CLIENT, [USERDATA_CALLBACK])?;
         gcall(c, SPEECH_SYS_SHUTDOWN, [this.wrapping_add(AUD_SPEECH_SUB)])?;
         let big = rd32(c, this.wrapping_add(AUD_LANGUAGE_BIG_FILE));
-        
+
         let history = if big != 0 {
             gcall(c, FILESYS_DELBIGSYNC, [big, 0x64])?;
             rd32(c, this.wrapping_add(AUD_PLAY_HISTORY_ARRAY))

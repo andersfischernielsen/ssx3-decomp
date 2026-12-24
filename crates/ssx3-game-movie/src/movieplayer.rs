@@ -2971,9 +2971,10 @@ pub fn next_slot(c: &mut Cpu, this: u32) -> R<()> {
         if !first {
             let at_end = s == n.wrapping_sub(1);
             if (at_end || rd32(c, this + mgr_6::WRAP) != 0)
-                && (s == rd32(c, this + mgr::SLOT) as i32 || rd32(c, this + mgr_6::WRAP) != 1) {
-                    break;
-                }
+                && (s == rd32(c, this + mgr::SLOT) as i32 || rd32(c, this + mgr_6::WRAP) != 1)
+            {
+                break;
+            }
         }
         first = false;
         if s < n.wrapping_sub(1) {
@@ -3006,9 +3007,10 @@ pub fn prev_slot(c: &mut Cpu, this: u32) -> R<()> {
     loop {
         if !first
             && (s == 0 || rd32(c, this + mgr_6::WRAP) != 0)
-                && (s == rd32(c, this + mgr::SLOT) as i32 || rd32(c, this + mgr_6::WRAP) != 1) {
-                    break;
-                }
+            && (s == rd32(c, this + mgr::SLOT) as i32 || rd32(c, this + mgr_6::WRAP) != 1)
+        {
+            break;
+        }
         first = false;
         if s <= 0 {
             if rd32(c, this + mgr_6::WRAP) != 0 {
@@ -3150,11 +3152,10 @@ pub fn state03_check(c: &mut Cpu, this: u32) -> R<()> {
     if gcall(c, POLL_CARD_STATUS, [this])? != 0 {
         let status = rd32(c, this + mgr::STATUS);
         let mut skip_scan = false;
-        if (rd32(c, this + mgr_7::FLAG_124) != 0 || quit)
-            && status & 8 != 0 {
-                gcall(c, SET_STATE_NO_CARD, [this])?;
-                return Ok(());
-            }
+        if (rd32(c, this + mgr_7::FLAG_124) != 0 || quit) && status & 8 != 0 {
+            gcall(c, SET_STATE_NO_CARD, [this])?;
+            return Ok(());
+        }
         if status & 8 == 0 {
             if status & 1 != 0 {
                 return request_state(c, this, 5);

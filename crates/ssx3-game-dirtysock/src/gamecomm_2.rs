@@ -202,13 +202,12 @@ fn gp_below(c: &Cpu, off: u32) -> u32 {
 /// local-disconnected, race-in-progress and peer-pause words. Returns 1.
 pub fn reset_race_sync(c: &mut Cpu, this: u32, force: u64) -> u32 {
     let mut tail = force != 0;
-    if !tail
-        && rd32(c, this.wrapping_add(C_ERROR)) == 0 {
-            let state = c.lw(this.wrapping_add(C_STATE)) as i64;
-            if state < 15 {
-                tail = true;
-            }
+    if !tail && rd32(c, this.wrapping_add(C_ERROR)) == 0 {
+        let state = c.lw(this.wrapping_add(C_STATE)) as i64;
+        if state < 15 {
+            tail = true;
         }
+    }
     if tail && c.lw(this.wrapping_add(C_LOCAL_END_TIME)) == 0 {
         let app = rd32(c, gp_below(c, GP_APP));
         let hz = rd32(c, app.wrapping_add(0x10));
@@ -278,7 +277,7 @@ pub fn tick_countdowns(c: &mut Cpu, this: u32) {
         return;
     }
     let v1 = rd32(c, this.wrapping_add(C_OVERLAY_TIMEOUT));
-    
+
     let v0 = if (v1 as i32) <= 0 {
         rd32(c, this.wrapping_add(C_PAUSE_TIMEOUT))
     } else {

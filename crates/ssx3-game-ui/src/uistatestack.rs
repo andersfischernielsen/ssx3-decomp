@@ -160,7 +160,7 @@ pub fn ui_state_mgr_switch_state_immediate(
 ) -> R<u64> {
     let st_ptr = st as u32;
     let cur = call_full(c, GET_ACTIVE_STATE, [mgr, 0, 0, 0, 0, 0, 0, 0])?;
-    
+
     let bit = if cur == 0 {
         let word = rd32(c, st_ptr.wrapping_add(NODE_FLAGS));
         wr32(
@@ -673,7 +673,7 @@ pub fn ui_state_mgr_push_popup(c: &mut Cpu, list: u64, state: u64) -> R<u64> {
     if popup == 0 {
         popup = call_full(c, UI_LIST_FIRST, [list, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    
+
     let state_word = if popup == 0 {
         rd32(c, state_ptr.wrapping_add(STACK_FLAGS))
     } else {

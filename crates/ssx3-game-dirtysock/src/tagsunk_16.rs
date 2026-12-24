@@ -494,7 +494,7 @@ pub fn lobby_man_update(c: &mut Cpu, self_: u64) -> R<u32> {
                 sort_pending = rd32(c, s.wrapping_add(LOBBY_SORT_PENDING));
             }
         }
-        
+
         let app = if sort_pending != 0 {
             let list1 = rd32(c, s.wrapping_add(LOBBY_ROOM_LIST));
             let _ = call_full(c, LOBBY_LIST_SORT, [sx(list1), 0, 0, 0, 0, 0, 0, 0])?;

@@ -209,7 +209,7 @@ fn parse(c: &mut Cpu, s00: u32) -> Parsed {
     let mut s0_pos: u32;
     let mut a1 = s00;
     let mut esign = false;
-    
+
     let ch: i64;
 
     // Blank skipping and the sign switch.
@@ -386,7 +386,7 @@ fn parse(c: &mut Cpu, s00: u32) -> Parsed {
     }
     s = s.wrapping_add(1);
     let mut a0c = lb(c, s);
-    
+
     let v0: i64 = if a0c == 0x2b {
         s = s.wrapping_add(1);
         a0c = lb(c, s);

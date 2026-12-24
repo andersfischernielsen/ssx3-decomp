@@ -710,7 +710,6 @@ pub fn c_transition_man_script_activate(c: &mut Cpu, this: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let global = lw_ext(c, gp_at(gp, GP_TRANSITION_CONTEXT));
 
-    
     let last = if !captured {
         let arg2 = lw_ext(c, this_lo.wrapping_add(TM_START_ARG2));
         let r1 = call_full(

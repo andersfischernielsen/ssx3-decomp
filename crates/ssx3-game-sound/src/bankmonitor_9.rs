@@ -577,8 +577,6 @@ pub fn music_player_start_song(
         c.sb(entry, byte as u64);
     }
 
-    
-    
     let (name_arg, cfg_idx) = if song_name != 0 {
         let count = rd32(c, t.wrapping_add(MP_NUM_SONGS));
         let mut idx = count.wrapping_sub(1);

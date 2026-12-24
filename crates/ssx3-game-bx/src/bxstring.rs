@@ -377,7 +377,7 @@ pub fn bx_string_assign(c: &mut Cpu, this_full: u64, other_full: u64) -> R<u64> 
         return Ok(this_full);
     }
     let lhs_rc = lw(c, (lhs as u32).wrapping_add(REFCOUNT_BACK));
-    
+
     let copy = if (lhs_rc as i64) >= 0 {
         let rhs_rc = lw(c, (rhs as u32).wrapping_add(REFCOUNT_BACK));
         (rhs_rc as i64) < 0
@@ -750,7 +750,7 @@ pub fn bx_string_assign_value(c: &mut Cpu, dst: u32, src: u32) -> R<u32> {
         return Ok(dst);
     }
     let lhs_rc = lw(c, dst.wrapping_add(REFCOUNT_BACK));
-    
+
     let copy = if (lhs_rc as i64) >= 0 {
         let rhs_rc = lw(c, src.wrapping_add(REFCOUNT_BACK));
         (rhs_rc as i64) < 0

@@ -392,7 +392,7 @@ pub fn cps2memcard_mark_slots_without_space(c: &mut Cpu, this_full: u64) -> R<u6
             [a0_3, sx(index), 0, 0, 0, 0, 0, 0],
         )?;
         let verdict = c.g[V0][0];
-        
+
         let count_now = if verdict != 0 {
             c.lw(this.wrapping_add(CARD_SLOT_COUNT))
         } else {

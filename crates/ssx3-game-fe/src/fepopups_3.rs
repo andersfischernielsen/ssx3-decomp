@@ -883,11 +883,10 @@ fn update_state_step(c: &mut Cpu, this: u64, state: u64) -> Flow {
                 wr(c, this, lm::STATE, 0xa);
             }
         }
-        24
-            if call(c, callee::MENU_SYS_BUSY, &[menu])? == 0 => {
-                push_page(c, this, lm::OCCUPANTS)?;
-                wr(c, this, lm::STATE, 0xc);
-            }
+        24 if call(c, callee::MENU_SYS_BUSY, &[menu])? == 0 => {
+            push_page(c, this, lm::OCCUPANTS)?;
+            wr(c, this, lm::STATE, 0xc);
+        }
         _ => {}
     }
     Ok(())

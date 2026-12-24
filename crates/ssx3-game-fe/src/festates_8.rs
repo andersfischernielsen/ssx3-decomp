@@ -1064,8 +1064,9 @@ pub fn be_options_on_render(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
     call(c, BE_INTERFACE, &[game, 7])?;
-    
-    let mode_byte = if c.lw(OPTIONS_WORD) == 0 && (c.lb(OPTIONS_BYTES + OPTIONS_BYTE_LOCK) ^ 2) == 0 {
+
+    let mode_byte = if c.lw(OPTIONS_WORD) == 0 && (c.lb(OPTIONS_BYTES + OPTIONS_BYTE_LOCK) ^ 2) == 0
+    {
         c.lb(OPTIONS_BYTES + OPTIONS_BYTE_MODE)
     } else {
         let hash = call(c, STR_HASH, &[sx(BE_OPTIONS_NAME_A)])?;

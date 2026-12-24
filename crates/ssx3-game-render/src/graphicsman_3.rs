@@ -312,7 +312,6 @@ pub fn emitter_update(c: &mut Cpu, this: u32, dt: FpuF32) -> R<()> {
     let frame_time = FpuF32::ONE.div(FpuF32::from_i32(hz));
     let desc = sx(this.wrapping_add(EMITTER_DESC));
 
-    
     let rate = if life.lt(FpuF32::ZERO) {
         c.f[12] = frame_time.0;
         call_full(c, EMITTER_UPDATE_DESCRIPTOR, [desc, 0, 0, 0, 0, 0, 0, 0])?;

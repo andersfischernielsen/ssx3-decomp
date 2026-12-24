@@ -759,9 +759,10 @@ fn set_track_values(c: &mut Cpu, mask: u32, value: u32) -> R<()> {
             let flags = rd32(c, base.wrapping_add(MAP_FLAGS));
             if ((flags & 0xf000_0000) & mask) != 0
                 && ((flags & 0x0f00_0000) & mask) != 0
-                    && gcall(c, PATH_SELECT_MAP, [map_index & 0xff])? != 0 {
-                        set_map_tracks(c, value)?;
-                    }
+                && gcall(c, PATH_SELECT_MAP, [map_index & 0xff])? != 0
+            {
+                set_map_tracks(c, value)?;
+            }
         }
         map_index = next_map;
         if (sx(map_index) as i64) >= 4 {

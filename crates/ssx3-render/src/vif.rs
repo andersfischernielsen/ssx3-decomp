@@ -374,7 +374,9 @@ impl Vif1 {
             }),
             0x50 | 0x51 => {
                 let qwords = data
-                    .as_chunks::<4>().0.iter()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|c| {
                         c[0] as u128
                             | (c[1] as u128) << 32

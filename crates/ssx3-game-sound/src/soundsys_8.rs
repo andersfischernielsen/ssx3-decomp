@@ -441,7 +441,6 @@ struct PopState {
 }
 
 fn tracked_pop_step(c: &mut Cpu, this: u32, first: bool, reload: bool, st: &mut PopState) -> i64 {
-    
     let idx: u32 = if first {
         let read = c.lw(this.wrapping_add(RING_READ)) as i64;
         st.a0 = st.v1;

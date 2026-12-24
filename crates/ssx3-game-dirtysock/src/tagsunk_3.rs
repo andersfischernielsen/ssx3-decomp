@@ -492,7 +492,7 @@ pub fn buddy_man_find_challenger_index(c: &mut Cpu, this: u32, name: u32) -> R<u
     loop {
         let slot = base.wrapping_add(index.wrapping_shl(2));
         let challenger = rd32(c, slot);
-        
+
         let end_now = if challenger == 0 {
             rd32(c, this.wrapping_add(BM_M_CHALLENGERS_FINISH))
         } else {

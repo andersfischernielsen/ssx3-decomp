@@ -342,23 +342,22 @@ pub fn be_score_int_update_records(
                     }
                 }
             }
-            9
-                if (event_points as i64) > 0 => {
-                    let in_range = sx((mode as u32).wrapping_sub(1)) < 3;
-                    if in_range || kind == 6 {
-                        let slot_score = c.lw(slot);
-                        if (event_points as i64) >= (slot_score as i64) {
-                            c.sw(slot.wrapping_add(SLOT_EVENT), event);
-                            let (q, _) = div(c, event_points as u32, DIVISOR_100);
-                            c.sw(slot, event_points);
-                            let _ = call_full(
-                                c,
-                                BE_SCORE_INT_UPDATE_RECORD_LEVEL,
-                                [sx(rec), 6, sx(q), 0, 0, 0, 0, 0],
-                            )?;
-                        }
+            9 if (event_points as i64) > 0 => {
+                let in_range = sx((mode as u32).wrapping_sub(1)) < 3;
+                if in_range || kind == 6 {
+                    let slot_score = c.lw(slot);
+                    if (event_points as i64) >= (slot_score as i64) {
+                        c.sw(slot.wrapping_add(SLOT_EVENT), event);
+                        let (q, _) = div(c, event_points as u32, DIVISOR_100);
+                        c.sw(slot, event_points);
+                        let _ = call_full(
+                            c,
+                            BE_SCORE_INT_UPDATE_RECORD_LEVEL,
+                            [sx(rec), 6, sx(q), 0, 0, 0, 0, 0],
+                        )?;
                     }
                 }
+            }
             _ => {}
         }
         i = i.wrapping_add(1);

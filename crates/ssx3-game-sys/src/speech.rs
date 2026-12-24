@@ -996,7 +996,7 @@ pub fn eval_part_choice(c: &mut Cpu, key: u32, event: u32, args: u32, negmask: u
             let tag = tags.wrapping_add(3 * j);
             let id = rb(c, tag);
             let index = rb(c, tag + 1);
-            
+
             let value = if k == 20 {
                 if index != 0 {
                     continue;

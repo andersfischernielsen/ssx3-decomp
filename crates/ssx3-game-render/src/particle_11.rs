@@ -225,7 +225,7 @@ pub fn ps2_graphics_man_v46(
     let mut cls = 0u32;
     let mut pal = 0u32;
     let flags: u32;
-    
+
     let data_offset = match format {
         1 | 2 => {
             let word = rd32(c, tex);

@@ -55,7 +55,9 @@ impl Program {
             None => self
                 .code(f)
                 .map(|code| {
-                    code.as_chunks::<4>().0.iter()
+                    code.as_chunks::<4>()
+                        .0
+                        .iter()
                         .enumerate()
                         .map(|(k, c)| {
                             let addr = f.address + (k as u32) * 4;

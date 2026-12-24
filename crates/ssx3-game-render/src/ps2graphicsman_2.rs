@@ -199,7 +199,7 @@ pub fn tex_man_load_texture(
     use tex_load_man as tm;
     let stack = c.g[SP][0] as u32;
     let id_word = rd32(c, stack.wrapping_add(0x18));
-    
+
     let slot_id: u32 = if (id_word as i32) >= 0 {
         call_full(
             c,

@@ -201,15 +201,9 @@ pub fn menu_sys_enum_item_draw(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // 0x002d1bf0 World_AddFocusObject
 
-
-
-
 // ---------------------------------------------------------------------------
 // `MenuSysItem_GetLeftAxis` (0x002ca408) and `MenuSysItem_GetRightAxis`
 // (0x002ca428): the item's menu system's axis value, from `item->sys +0x124`.
-
-
-
 
 // ---------------------------------------------------------------------------
 // 0x002d0908 MenuSysPoint2DItem_HandleInput

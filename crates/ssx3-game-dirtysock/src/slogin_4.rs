@@ -238,7 +238,7 @@ pub fn slogin_mc_init(c: &mut Cpu, devices: u32, record: u32, heap: u32) -> R<u3
             if count == 8 {
                 return Ok(12);
             }
-            
+
             let next = if entry == 9 {
                 let iface_all = rd32(c, gp(c, MC_REQ_DRIVER_GP));
                 for bit in 0..8u32 {

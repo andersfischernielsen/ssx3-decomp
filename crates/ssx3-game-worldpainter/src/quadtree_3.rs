@@ -337,7 +337,7 @@ fn collect_request(c: &mut Cpu, this_full: u64, frame: u32) -> R<bool> {
         return Ok(true);
     }
     let changed = sx(result) == u64::MAX || sx(result) == sx(0xffff_fffe);
-    
+
     let v0_after = if changed {
         let port2 = rd(c, this.wrapping_add(MCU_PORT2));
         let base = this.wrapping_add(port2.wrapping_mul(MCU_PORT_STRIDE));

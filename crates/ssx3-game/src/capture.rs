@@ -1093,7 +1093,9 @@ fn parse_codes(words: &[u32], steps: &mut Vec<Step>) -> Option<()> {
                 let d = words.get(p..p + 4 * n)?;
                 p += 4 * n;
                 steps.push(Step::Gif(
-                    d.as_chunks::<4>().0.iter()
+                    d.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|w| (0..4).fold(0u128, |q, l| q | (w[l] as u128) << (32 * l)))
                         .collect(),
                 ));
@@ -1166,7 +1168,9 @@ fn parse_codes(words: &[u32], steps: &mut Vec<Step>) -> Option<()> {
                 let mut rest = words[p - 1..].to_vec();
                 rest.resize(rest.len().next_multiple_of(4), 0);
                 steps.push(Step::Raw(
-                    rest.as_chunks::<4>().0.iter()
+                    rest.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|w| (0..4).fold(0u128, |q, l| q | (w[l] as u128) << (32 * l)))
                         .collect(),
                 ));

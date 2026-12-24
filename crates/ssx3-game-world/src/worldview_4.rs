@@ -704,7 +704,7 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
         let mut entry = this.wrapping_add(STREAMER_ENTRIES);
         loop {
             let state = c.lw(entry);
-            
+
             let next_info = if state == STATE_ACTIVE {
                 let secs = c.lw(this.wrapping_add(STREAMER_SECTIONS)) as u32;
                 let node = c.lw(secs.wrapping_add(off).wrapping_add(SECTION_TREE)) as u32;

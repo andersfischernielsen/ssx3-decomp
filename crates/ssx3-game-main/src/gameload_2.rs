@@ -515,7 +515,6 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
 fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     let m = m_full as u32;
     'tick: {
-        
         let mode: u32 = if input_sync == 0 {
             c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32
         } else {
@@ -564,10 +563,9 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     } else {
         let sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
         let mut missed = false;
-        if sync != 0
-            && gcall(c, 0x0023_79c8, [sync])? == 0 {
-                missed = true;
-            }
+        if sync != 0 && gcall(c, 0x0023_79c8, [sync])? == 0 {
+            missed = true;
+        }
         if !missed {
             let playback = c.read_object::<GameModule, _>(m, |g| g.playback_man);
             if gcall(c, 0x0026_ce50, [playback])? != 0 {

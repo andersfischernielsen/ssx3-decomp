@@ -342,7 +342,7 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
     let dist = FpuF32(c.f[0]);
     let rec = view_record(wc, cam);
     let mut keep = rdf(c, rec.wrapping_add(VIEW_HULL_DIST));
-    
+
     let priority = if dist.lt(FpuF32::ZERO) {
         let hull = c.lw(nd.wrapping_add(NODE_HULL));
         let cache = c.lw(wc);

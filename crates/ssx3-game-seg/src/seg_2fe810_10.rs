@@ -710,7 +710,7 @@ pub fn libmpeg_ipu_vdec(c: &mut Cpu, dec: u32, typ: u32) -> R<u32> {
 /// `d+0x83c`. Returns `window >> ((-n) & 31)` (sign-extended as `sx` in `v0`).
 pub fn libmpeg_show_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
     let dec = dec_full as u32;
-    
+
     let need_wait = rd32(c, dec.wrapping_add(DEC_CMD_WORD)) != 0
         || (rd32(c, dec.wrapping_add(DEC_BITS)) as i32 as i64) < (n_full as i64);
     let window = if need_wait {

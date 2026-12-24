@@ -434,7 +434,7 @@ pub fn big_file_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 /// 64-bit result is nonzero; otherwise report 1. Always clears the mounted word.
 pub fn big_file_unmount(c: &mut Cpu, this: u32) -> R<u64> {
     let mounted = c.lw(this.wrapping_add(BIGFILE_MOUNTED));
-    
+
     let result = if mounted != 0 {
         let handle = c.lw(this.wrapping_add(BIGFILE_HANDLE));
         let v0 = call_full(c, EA_FILE_UNMOUNT_BIG, [handle, 0x64, 0, 0, 0, 0, 0, 0])?;

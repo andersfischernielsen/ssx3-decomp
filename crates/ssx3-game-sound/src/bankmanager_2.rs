@@ -459,10 +459,11 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
         )?;
         if duck == 1
             && gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP2_EVENT, [sys])? == 0
-                && gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP3_EVENT, [sys])? == 0
-                    && gcall(c, SSX_AUDIO_SYSTEM_GET_MUSIC_TRIGGER, [sys])? == 0 {
-                        play = true;
-                    }
+            && gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP3_EVENT, [sys])? == 0
+            && gcall(c, SSX_AUDIO_SYSTEM_GET_MUSIC_TRIGGER, [sys])? == 0
+        {
+            play = true;
+        }
     }
 
     let replay = gcall(c, SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING, [sys])? != 0;

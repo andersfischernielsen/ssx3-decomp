@@ -170,10 +170,9 @@ pub(crate) fn snapshot_voice(c: &mut Cpu, src: u32, aligned: bool, head: u32) ->
                 load_u64_unaligned(c, a)
             };
         }
-        if block + 1 < 8
-            && event_due(c) {
-                deliver_event_here(c, head);
-            }
+        if block + 1 < 8 && event_due(c) {
+            deliver_event_here(c, head);
+        }
     }
     for k in 0..2u32 {
         let a = src.wrapping_add(0x100 + k * 8);
@@ -196,10 +195,9 @@ pub(crate) fn restore_voice(c: &mut Cpu, dst: u32, aligned: bool, head: u32, sna
                 store_u64_unaligned(c, a, v);
             }
         }
-        if block + 1 < 8
-            && event_due(c) {
-                deliver_event_here(c, head);
-            }
+        if block + 1 < 8 && event_due(c) {
+            deliver_event_here(c, head);
+        }
     }
     for k in 0..2u32 {
         let a = dst.wrapping_add(0x100 + k * 8);

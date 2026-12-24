@@ -395,7 +395,7 @@ pub(crate) async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         g.pending_state_startup = 0;
     }
     c.sw(gp - 0x488, this as u64);
-    
+
     let first_state = if !do_replay {
         // Preload state 10 and wait for it.
         call(c, 0x0023_1278, &[this, 0xa])?; // cGame_setPreloadState

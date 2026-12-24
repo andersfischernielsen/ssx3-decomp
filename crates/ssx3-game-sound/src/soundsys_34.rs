@@ -320,7 +320,6 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
     let mut flags = [0u32; 3];
     let mut selected: i64 = 0;
     if rd32(c, this.wrapping_add(DJR_CANDIDATE_LIST)) != 0 {
-        
         let v04 = if c.lw(this.wrapping_add(DJR_CAND0)) != 0 {
             c.lw(this.wrapping_add(DJR_CAND1)) as i64
         } else {

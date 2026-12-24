@@ -239,7 +239,7 @@ pub fn buddy_man_count_messages_from_at(c: &mut Cpu, this_full: u64, idx_full: u
     if count != 0 {
         loop {
             let msg = call_lanes(c, BUDDY_MAN_GET_MESSAGE, &[this_full, index])?;
-            
+
             let end_val = if msg == 0 {
                 c.lw(this.wrapping_add(BUDDY_MESSAGES_END))
             } else {

@@ -284,10 +284,9 @@ impl Native<'_> {
                     self.call_w3(w3, cache);
                 }
             }
-            (6 | 7, _)
-                if w3 != 0 => {
-                    self.call_w3(w3, cache);
-                }
+            (6 | 7, _) if w3 != 0 => {
+                self.call_w3(w3, cache);
+            }
             _ => {}
         }
     }

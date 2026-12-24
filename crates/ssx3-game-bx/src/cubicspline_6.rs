@@ -218,7 +218,7 @@ pub fn mem_heap_alloc_aligned(
         }
         let need = sx((nb as u32).wrapping_add(align_slack as u32));
         let mut threshold = sx((need as u32).wrapping_sub(1));
-        
+
         let found: u32 = if !top {
             let mut t1;
             if back {
@@ -243,13 +243,17 @@ pub fn mem_heap_alloc_aligned(
                 }
             }
             let tag = c.lhu(t1);
-            if tag != 0x4253 { t1 } else { 0 }
+            if tag != 0x4253 {
+                t1
+            } else {
+                0
+            }
         } else {
             if !((-1i64) < (threshold as i64)) {
                 threshold = 0;
             }
             let mut t1: u32 = 0;
-            
+
             let s0_res: u32 = if back {
                 let mut v1 = rd32(c, cls.wrapping_add(CLS_PREV));
                 'walk2: loop {

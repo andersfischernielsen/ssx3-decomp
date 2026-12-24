@@ -584,11 +584,10 @@ pub fn ssx_audio_system_set_music_volume(c: &mut Cpu, this: u32, level: u32) -> 
     gcall(c, SET_CHANNEL_VOLUME, [this, 1])?;
     c.f[12] = volume.0;
     gcall(c, SET_CHANNEL_VOLUME, [this, 8])?;
-    if rd32(c, this.wrapping_add(0x62b8)) != 0
-        && rd32(c, this.wrapping_add(0x608c)) != 2 {
-            c.f[12] = volume.0;
-            gcall(c, SET_CHANNEL_VOLUME, [this, 2])?;
-        }
+    if rd32(c, this.wrapping_add(0x62b8)) != 0 && rd32(c, this.wrapping_add(0x608c)) != 2 {
+        c.f[12] = volume.0;
+        gcall(c, SET_CHANNEL_VOLUME, [this, 2])?;
+    }
     Ok(())
 }
 

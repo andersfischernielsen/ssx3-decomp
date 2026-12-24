@@ -94,8 +94,8 @@ fn entry(c: &mut Cpu) {
         let mut t = TABLE.get().unwrap().lock().unwrap();
         let e = t.get_mut(&addr).expect("shadowed function");
         e.calls += 1;
-        let check =
-            !INSIDE.load(Ordering::Relaxed) && (e.calls <= first() || e.calls.is_multiple_of(every()));
+        let check = !INSIDE.load(Ordering::Relaxed)
+            && (e.calls <= first() || e.calls.is_multiple_of(every()));
         (e.native, e.generated, e.name, check)
     };
     if !check {

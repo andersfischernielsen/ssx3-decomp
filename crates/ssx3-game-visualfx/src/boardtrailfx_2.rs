@@ -560,7 +560,7 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let abs_st = st.abs();
     let zero = FpuF32::ZERO;
     let st_zero = abs_st.eq_s(zero);
-    
+
     let f12 = if !st_zero {
         let ratio = abs_ft.div(abs_st);
         c.f[12] = ratio.0;

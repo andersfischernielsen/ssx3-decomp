@@ -552,10 +552,9 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
             legacy_call(c, 0x001f_36d8, &[hud, 4])?;
             c.sw(field(this, state::PHASE), 2);
         }
-        2
-            if c.lb(RACE_STATE + 0x49) == 0 && c.lb(RACE_STATE + 0x48) == 4 => {
-                game_state_goto_next(c, this)?;
-            }
+        2 if c.lb(RACE_STATE + 0x49) == 0 && c.lb(RACE_STATE + 0x48) == 4 => {
+            game_state_goto_next(c, this)?;
+        }
         _ => {}
     }
     Ok(())

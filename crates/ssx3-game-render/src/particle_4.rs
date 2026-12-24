@@ -845,7 +845,6 @@ pub fn line_strip_init(c: &mut Cpu, this_full: u64, buffer: u32) -> u64 {
 /// (when flags bit 0 is set), then write the `0x30`-byte primitive header at the header cursor
 /// and advance it. Returns the new cursor.
 pub fn line_strip_close(c: &mut Cpu, this: u32) -> u32 {
-    
     let cursor = if (c.lw(this.wrapping_add(0x10)) & 1) == 0 {
         c.lw(this.wrapping_add(0xc)) as u32
     } else {

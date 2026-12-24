@@ -670,8 +670,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     let rider = rider_of(c, this);
     let stance = rd32(c, rider + R_SUBTYPE);
     let minus_one = fc(-1.0);
-    
-    
+
     let (target, roll) = if special_stance(stance) {
         let scaled = side * lit(c, LIT_SPECIAL_SCALE);
         let lean = if minus_one.le(scaled) {
@@ -684,11 +683,14 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
         let negative = -roll_limit;
         let lean_limit = lit(c, LIT_SPECIAL_LEAN_LIMIT);
         wrf(c, this + ST_BALANCE, lean);
-        (lean * lean_limit, if negative.le(old_roll) {
-            old_roll.min(roll_limit)
-        } else {
-            negative
-        })
+        (
+            lean * lean_limit,
+            if negative.le(old_roll) {
+                old_roll.min(roll_limit)
+            } else {
+                negative
+            },
+        )
     } else {
         let scaled = side * lit(c, LIT_BALANCE_SCALE);
         let lean = if minus_one.le(scaled) {
@@ -700,11 +702,14 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
         let old_roll = rdf(c, this + ST_ROLL);
         let negative = -lean_limit;
         wrf(c, this + ST_BALANCE, lean);
-        (lean * lean_limit, if negative.le(old_roll) {
-            old_roll.min(lean_limit)
-        } else {
-            negative
-        })
+        (
+            lean * lean_limit,
+            if negative.le(old_roll) {
+                old_roll.min(lean_limit)
+            } else {
+                negative
+            },
+        )
     };
     // Slew the lean angle towards the target (`300` per second).
     let rider = rider_of(c, this);

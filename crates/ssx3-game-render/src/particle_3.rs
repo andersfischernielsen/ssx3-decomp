@@ -762,7 +762,6 @@ pub fn ps2_graphics_man_v27(c: &mut Cpu, this_full: u64, pos: u32, dist: FpuF32)
         )?;
     }
 
-    
     let depth = if dist.eq_s(FpuF32::ZERO) {
         FpuF32::ZERO
     } else {

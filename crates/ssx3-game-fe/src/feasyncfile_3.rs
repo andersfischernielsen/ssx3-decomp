@@ -2699,7 +2699,7 @@ pub fn dup_on_created_popup_event(
             }
             7 => {
                 call(c, BASE_POPUP_EVENT, &[this, popup, kind])?;
-                
+
                 let last = if rd(c, this, dup::F6D4) != 0 {
                     let built = call(c, POPUP_BUILD, &[this])?;
                     wr(c, built, 0xbc, 2);

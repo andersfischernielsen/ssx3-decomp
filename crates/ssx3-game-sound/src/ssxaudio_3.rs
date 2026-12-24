@@ -519,10 +519,9 @@ pub fn ssx_audio_system_is_any_view_in_range(
         }
         let view = call_args(c, SSX_AUDIO_SYSTEM_GET_VIEW_POS, &[this, sx(index as u32)])? as u32;
         let (dist, dz) = view_delta(c, view, pos);
-        if c_lt_s(c, FpuF32(dist.0), radius_sq)
-            && c_lt_s(c, FpuF32::ZERO, FpuF32(dz.0)) {
-                return Ok(1);
-            }
+        if c_lt_s(c, FpuF32(dist.0), radius_sq) && c_lt_s(c, FpuF32::ZERO, FpuF32(dz.0)) {
+            return Ok(1);
+        }
         index = index.wrapping_add(1);
     }
 }

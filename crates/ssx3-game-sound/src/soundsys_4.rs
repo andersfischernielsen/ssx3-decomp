@@ -526,7 +526,7 @@ pub fn ssx_audio_system_store_race_result(
         let value = c.lw(state) as i64;
         early = value < limit;
     }
-    
+
     let base_a: u32 = if early {
         rd32(c, this.wrapping_add(RR_ACC_A))
     } else {

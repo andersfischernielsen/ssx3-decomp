@@ -419,10 +419,9 @@ pub fn path_plat_find_bank_slot(c: &mut Cpu, bank: i32, id: i32) -> u32 {
         let rec = bank_slot(i);
         let player = rd32(c, rec.wrapping_add(BK_PLAYER)) as i32;
         if bank >= 0 {
-            if player == bank
-                && (id < 0 || (rd32(c, rec.wrapping_add(BK_INDEX)) as i32) == id) {
-                    return i;
-                }
+            if player == bank && (id < 0 || (rd32(c, rec.wrapping_add(BK_INDEX)) as i32) == id) {
+                return i;
+            }
         } else if player < 0 {
             return i;
         }

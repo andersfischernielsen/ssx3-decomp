@@ -1924,7 +1924,7 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
     if flags & 0x20 != 0 {
         return Ok(u32::MAX);
     }
-    
+
     let base = if flags & 0x4 == 0 {
         if flags & 0x10 == 0 {
             return Ok(u32::MAX);

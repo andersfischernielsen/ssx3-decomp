@@ -459,10 +459,9 @@ pub fn ps2_graphics_man_v109(
             }
             let cmp = gcall(c, STRNCMP, [name, D_004A4398, 4])?;
             let mut set_flag = cmp == 0;
-            if !set_flag
-                && c.lb(name) == 0x65 && c.lb(name.wrapping_add(1)) == 0x61 {
-                    set_flag = true;
-                }
+            if !set_flag && c.lb(name) == 0x65 && c.lb(name.wrapping_add(1)) == 0x61 {
+                set_flag = true;
+            }
             if set_flag {
                 let mat_now = mats.wrapping_add(mat_off);
                 let flags = c.lw(mat_now.wrapping_add(REL_MAT_FLAGS)) as u32;
@@ -470,13 +469,16 @@ pub fn ps2_graphics_man_v109(
             }
             let ext0 = c.lb(ext);
             let mut env: u64 = 0;
-            if ext0 != 0 && ext0 == 0x65
-                && c.lb(ext.wrapping_add(1)) == 0x6e && c.lb(ext.wrapping_add(2)) == 0x76 {
-                    let digit = c.lbu(ext.wrapping_add(3)) as u32;
-                    if sx(digit.wrapping_sub(0x30)) < 0xa {
-                        env = sx(digit.wrapping_sub(0x30));
-                    }
+            if ext0 != 0
+                && ext0 == 0x65
+                && c.lb(ext.wrapping_add(1)) == 0x6e
+                && c.lb(ext.wrapping_add(2)) == 0x76
+            {
+                let digit = c.lbu(ext.wrapping_add(3)) as u32;
+                if sx(digit.wrapping_sub(0x30)) < 0xa {
+                    env = sx(digit.wrapping_sub(0x30));
                 }
+            }
             let tex_id = gcall(c, GET_TEXTURE_BY_NAME, [gm, name])?;
             let mat_now = mats.wrapping_add(mat_off);
             c.sh(mat_now.wrapping_add(REL_MAT_ENV), env);

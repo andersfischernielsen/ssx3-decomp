@@ -350,7 +350,7 @@ pub fn ssx_audio_system_play_rider_grunt(
     let vals_at = vals_base.wrapping_add(cur.wrapping_shl(2));
     let v = c.lw(vals_at) as i64;
     let record = records2.wrapping_add(cur.wrapping_mul(0x18));
-    
+
     let clamped: u32 = if v >= 127 {
         0x7f
     } else if v < 0 {

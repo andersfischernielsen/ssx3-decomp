@@ -608,7 +608,7 @@ pub fn floating_node_build_matrices(c: &mut Cpu, this: u64, world: u64, out: u64
             let idx = c.lw(entries.wrapping_add(ENTRY_INDEX));
             let skip_root = idx == u64::MAX;
             let shifted = (idx as u32) << 6;
-            
+
             let count_now = if !skip_root {
                 let part_ptr = c.lw(entries.wrapping_add(ENTRY_PART)) as u32;
                 let part = rows_at(c, part_ptr);

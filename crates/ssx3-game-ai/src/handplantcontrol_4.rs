@@ -477,7 +477,7 @@ pub fn rider_ground_state_compute_friction_accel(
     let m4 = rdf(c, gs + GS_FRICTION_A);
     let m8 = rdf(c, gs + GS_FRICTION_B);
     let mut slip_a = a;
-    
+
     let r = if zero.lt(a) {
         // Sliding at constant speed: `p0 * (a * slope)`, less the second coefficient's drag.
         let slope = lit(c, LIT_FRICTION_SLOPE);

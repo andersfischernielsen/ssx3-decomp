@@ -214,7 +214,7 @@ pub fn script_engine_load_bank_async(
     let slot = slot_at(this, bank);
     wr32(c, slot.wrapping_add(SLOT_KEY), offset);
     // The second argument register a callee leaves behind for the clear below.
-    
+
     let a1 = if into != 0 {
         let file = gcall(c, ASYNC_FILE_LOAD_INTO, [path, into, a6, size])?;
         wr32(c, slot.wrapping_add(SLOT_FILE), file);

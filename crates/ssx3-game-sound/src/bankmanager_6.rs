@@ -628,16 +628,15 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     // Line 539: the transport-track logic.
     let pending = rd(c, s3.wrapping_add(AUDIO_6284));
     let mut did_peak_path = false;
-    if pending != 0x17
-        && gcall(c, IS_BACKCOUNTRY_LOCATION, [s3, pending])? != 0 {
-            let p = rd(c, s3.wrapping_add(AUDIO_6284));
-            let slot = s3
-                .wrapping_add(p.wrapping_shl(2))
-                .wrapping_add(AUDIO_TRACK_ARRAY);
-            if rd(c, slot) == 1 {
-                did_peak_path = true;
-            }
+    if pending != 0x17 && gcall(c, IS_BACKCOUNTRY_LOCATION, [s3, pending])? != 0 {
+        let p = rd(c, s3.wrapping_add(AUDIO_6284));
+        let slot = s3
+            .wrapping_add(p.wrapping_shl(2))
+            .wrapping_add(AUDIO_TRACK_ARRAY);
+        if rd(c, slot) == 1 {
+            did_peak_path = true;
         }
+    }
     if !did_peak_path {
         if !skip_select && rd(c, s3.wrapping_add(AUDIO_6284)) != 0x17 {
             gcall(c, SELECT_RANDOM_SONG, [s3])?;

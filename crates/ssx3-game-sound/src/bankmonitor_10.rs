@@ -200,7 +200,7 @@ pub fn path_service_queue(c: &mut Cpu, queue: u32) -> R<u32> {
             .wrapping_add(index.wrapping_shl(4));
         loop {
             let time = rd32(c, entry.wrapping_add(PATH_QUEUE_TIME));
-            
+
             let due = if time != 0 {
                 let start_time = rd32(c, state.wrapping_add(PATH_QUEUE_START_TIME));
                 if time < start_time {

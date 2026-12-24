@@ -213,10 +213,10 @@ pub fn boot_movies_update(c: &mut Cpu, this: u64) -> Flow {
                         && ssx3_game_input::pad::read(c, device as u32, |pad| pad.count != 0)
                         && (call(c, INPUT_PRESSED, &[input, 0x70])? != 0
                             || call(c, INPUT_PRESSED, &[input, 0x7a])? != 0)
-                        {
-                            done = true;
-                            break;
-                        }
+                    {
+                        done = true;
+                        break;
+                    }
                 }
             }
         }

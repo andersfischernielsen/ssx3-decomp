@@ -435,7 +435,6 @@ pub fn u_str_from_escaped_ascii(c: &mut Cpu, dst_full: u64, src_full: u64) -> u6
                     let t0 = sx((src as u32).wrapping_add(4)) as u64;
                     let mut a2 = c.bus.read8((a3 as u32).wrapping_add(2)) as u32;
                     loop {
-                        
                         let digit = if a2.wrapping_sub(0x30) < 10 {
                             a2.wrapping_sub(0x30)
                         } else if a2.wrapping_sub(0x61) < 6 {

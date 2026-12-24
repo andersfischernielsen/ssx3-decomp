@@ -2491,7 +2491,6 @@ fn dtoa_bignum(c: &mut Cpu, st: &mut Dtoa, g: &Bigs) -> R<Fin> {
     st.mlo = 0;
     let shortest = g.mode < 2;
     if g.leftright {
-        
         let i = if shortest {
             if g.denorm {
                 g.be.wrapping_add(0x433)

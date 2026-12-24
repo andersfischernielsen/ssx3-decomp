@@ -77,8 +77,7 @@ pub fn lobby_man_on_connect_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u32> {
     let msg_lo = msg as u32;
     c.sw(this_lo.wrapping_add(L_STATE), 1);
     let status = rd32(c, msg_lo.wrapping_add(8));
-    
-    
+
     let (head, list_node) = if status == 0 {
         let api = rd32(c, this_lo.wrapping_add(L_LOBBY_API));
         gcall(
@@ -135,8 +134,7 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
     let msg_lo = msg as u32;
     c.sw(this_lo.wrapping_add(L_STATE), 1);
     let status = rd32(c, msg_lo.wrapping_add(8));
-    
-    
+
     let (head, list_node) = if status == 0 {
         let node = gcall(c, EA_MEM_ALLOC, [8, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));

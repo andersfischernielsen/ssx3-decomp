@@ -242,7 +242,7 @@ pub fn char_equip_update_help_text(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     let item_addr = sx((this as u32).wrapping_add((selected as u32) << 2));
     let item = rd(c, item_addr, ce::ITEMS);
     let flags = rd(c, item, ce::ITEM_FLAGS);
-    
+
     let string = if flags & 0x20 != 0 {
         STR_HELP_920
     } else if rd(c, this, ce::EQUIP_MODE) == 1 {

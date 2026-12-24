@@ -298,7 +298,7 @@ pub fn libmpeg_decode_frame_pic(
     let dec = c.lw(mpeg.wrapping_add(MPEG_DECODER)) as u32;
     let dec_full = sx(dec);
     let mut flag: u64 = 0;
-    
+
     let ret: u64 = if arg2_full == u64::MAX || (arg1_full as i64) < (arg2_full as i64) {
         let counted = c.lw(dec.wrapping_add(DEC_F8)) != 0;
         if !counted {

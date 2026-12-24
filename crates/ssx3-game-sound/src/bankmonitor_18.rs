@@ -264,10 +264,9 @@ pub fn path_get_max_branch_ratio(c: &mut Cpu, path_id: u64, scale: u64) -> R<u32
     let mut i: u32 = 0;
     let mut at_head = false;
     loop {
-        if at_head
-            && i >= 24 {
-                break;
-            }
+        if at_head && i >= 24 {
+            break;
+        }
         if ((path_id >> (i & 63)) & 1) != 0 {
             break;
         }

@@ -411,9 +411,10 @@ pub fn world_obj_factory_anim_teeter(
             let active = c.lw(obj.wrapping_add(INSTANCE_ACTIVE_NODE));
             let mut build = true;
             if active != 0
-                && call_full(c, ATTACH_MODIFIER, [active, 4, sx(buf), 0, 0, 0, 0, 0])? != 0 {
-                    build = false;
-                }
+                && call_full(c, ATTACH_MODIFIER, [active, 4, sx(buf), 0, 0, 0, 0, 0])? != 0
+            {
+                build = false;
+            }
             if build {
                 let mem = call_full(
                     c,
@@ -464,9 +465,10 @@ pub fn world_obj_factory_debounce(c: &mut Cpu, out_full: u64, count: u64, params
             let active = c.lw(obj.wrapping_add(INSTANCE_ACTIVE_NODE));
             let mut build = true;
             if active != 0
-                && call_full(c, ATTACH_MODIFIER, [active, 0, sx(buf), 0, 0, 0, 0, 0])? != 0 {
-                    build = false;
-                }
+                && call_full(c, ATTACH_MODIFIER, [active, 0, sx(buf), 0, 0, 0, 0, 0])? != 0
+            {
+                build = false;
+            }
             if build {
                 let mem = call_full(
                     c,

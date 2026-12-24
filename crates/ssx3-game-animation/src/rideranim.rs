@@ -869,7 +869,7 @@ pub fn play_seq_then_loop(
     let a3 = (intro_key << 2).wrapping_add(bank);
     let playing = rd32(c, seq + SEQ_ANIM0);
     let intro_id = rd32(c, a3.wrapping_add(BANK_IDS));
-    
+
     let a2 = if playing == intro_id {
         // Play the intro once.
         gcall(c, SET_TRACK_LOOP, [seq, 0, 0, a3])?;

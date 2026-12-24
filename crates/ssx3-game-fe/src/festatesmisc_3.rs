@@ -950,7 +950,7 @@ pub fn career_stats_show_freestyle_page(c: &mut Cpu, this: u64) -> R<u64> {
             let name = text_of(c, FS_FORMAT_TRACK, &[slot_arg]);
             let widget = find_named_bytes(c, this, &name)?;
             let event_at = FREESTYLE_EVENTS.wrapping_add((index as u32) << 2);
-            
+
             let record = if index & 3 != 0 {
                 let event = c.lw(event_at);
                 let track = call(c, GET_TRACK_NAME, &[race, event])?;

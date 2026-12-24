@@ -579,7 +579,7 @@ pub fn c_shared_login_man_mc_poll(c: &mut Cpu, status: u32, result: u32) -> R<u6
             return Ok(0);
         }
         let mode_i = mode_lw as i64;
-        
+
         let early_status2 = if mode_i < 11 {
             mode_lw == 3
         } else if mode_i < 17 {

@@ -170,12 +170,11 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
                     break;
                 }
                 let divider_byte = c.lbu(divider_ptr(c)) as u32;
-                if (prev as u64) != c.lb(divider_ptr(c))
-                    && sx(s0) < limit {
-                        c.sb(s0, divider_byte as u64);
-                        s0 = sx(s0.wrapping_add(1)) as u32;
-                        c.sb(s0, 0);
-                    }
+                if (prev as u64) != c.lb(divider_ptr(c)) && sx(s0) < limit {
+                    c.sb(s0, divider_byte as u64);
+                    s0 = sx(s0.wrapping_add(1)) as u32;
+                    c.sb(s0, 0);
+                }
                 t1 = c.lbu(temp) as u32;
                 s1 = s0;
                 s4 = s0;
@@ -376,7 +375,7 @@ pub fn tag_field_find(c: &mut Cpu, record: u32, name: u32) -> u32 {
         if b == 0 {
             return 0;
         }
-        
+
         let sep_byte: u32 = if b == b'=' as u32 {
             c.lbu(p.wrapping_add(1)) as u32
         } else if b == b':' as u32 {

@@ -529,7 +529,9 @@ fn matrix_pass(
     words.extend([0, 0, 0, 0x1400_0000 | r32(c, table + 0x40 + 8 * flag)]);
     words.resize(words.len().next_multiple_of(4), 0);
     let raw = words
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|w| q4([w[0], w[1], w[2], w[3]]))
         .collect();
     let start = r32(c, cursor);

@@ -603,10 +603,9 @@ pub fn be_reward_int_find_requirement_tier_2(c: &mut Cpu, event_id: u64, locatio
                 deliver_event_here(c, TIER_J_LOOP_HEAD);
             }
         }
-        if i + 1 < 3
-            && event_due(c) {
-                deliver_event_here(c, TIER_I_LOOP_HEAD);
-            }
+        if i + 1 < 3 && event_due(c) {
+            deliver_event_here(c, TIER_I_LOOP_HEAD);
+        }
     }
     u64::MAX
 }

@@ -1009,7 +1009,7 @@ fn send_pause_state_body(c: &mut Cpu, self_whole: u64, pausing: u64) -> R<()> {
         } else {
             let started = c.lw(lo.wrapping_add(C_GAME_START_GATE));
             let was_started = started != 0;
-            
+
             let pause_count = if was_started {
                 c.sw(lo.wrapping_add(C_UNPAUSE_FLAG), 1);
                 c.lw(lo.wrapping_add(C_PAUSE_COUNT))
@@ -1069,7 +1069,7 @@ pub fn c_game_comm_update_idle_kick_timer(c: &mut Cpu, this: u32) {
     }
     let race_manager = c.read_object::<GameModule, _>(game_module as u32, |g| g.ai);
     let race_state = c.read_object::<Ai, _>(race_manager, |a| a.state);
-    
+
     let idle = if race_state != 4 {
         c.read_object::<Ai, _>(race_manager, |a| a.end_of_race_timer)
     } else {

@@ -718,8 +718,7 @@ pub fn vfx_visual_effects_test_render(c: &mut Cpu) -> R<()> {
 pub fn render2d_transform_point(c: &mut Cpu, out_full: u64, point: u32, mat: u32) -> u64 {
     let out = out_full as u32;
     let (ox, oy) = render2d_transform_point_value(c, point, mat);
-    let q =
-        ((ox.0 as u128) | ((oy.0 as u128) << 32)) | ((FpuF32::ONE.0 as u128) << 96);
+    let q = ((ox.0 as u128) | ((oy.0 as u128) << 32)) | ((FpuF32::ONE.0 as u128) << 96);
     c.bus.write128(out, q);
     out_full
 }

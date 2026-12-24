@@ -985,12 +985,7 @@ fn a_bx_string_span_excluding(c: &mut Cpu) {
 
 fn a_bx_string_format(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let fpr = [
-        c.f[12],
-        c.f[14],
-        c.f[16],
-        c.f[18],
-    ];
+    let fpr = [c.f[12], c.f[14], c.f[16], c.f[18]];
     let r = bx_string_format(
         c,
         arg64(c, 0),

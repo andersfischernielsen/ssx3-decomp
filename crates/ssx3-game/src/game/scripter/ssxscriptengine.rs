@@ -1669,7 +1669,6 @@ fn script_engine_choose_script_resume(c: &mut Cpu) {
 
 // -- Trivial leaves -----------------------------------------------------------
 
-
 /// `ScriptEngine_SkipFinishScript` (0x0027a9f0): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the

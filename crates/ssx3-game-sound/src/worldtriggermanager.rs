@@ -823,7 +823,7 @@ pub fn world_trigger_manager_is_duplicate_active(
     let mut index: i32 = 0;
     loop {
         let active = rd32(c, p) == 1;
-        
+
         let more = if !active {
             index = index.wrapping_add(1);
             (index as i64) < 40
