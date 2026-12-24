@@ -992,6 +992,7 @@ const PKG_ENTRY_OFFSET: u32 = 0x14;
 const TEX_ID: u32 = 0x1c;
 const TEX_NAME: u32 = 0x20;
 const TEX_STRIDE: u32 = 0xc;
+const TEX_ENTRIES: u32 = 0x100;
 /// The graphics manager's slots used by the shape texture loader.
 const GFX_SLOT_ADD_SHAPE: u32 = 0x170;
 const GFX_SLOT_REPLACE_SHAPE: u32 = 0x180;
@@ -1302,6 +1303,10 @@ pub fn rider_preview_load_shape_textures(
             let id = call(c, PREVIEW_FIND_TEXTURE, &[this, sx(buffer)])?;
             if (id as i64) < 0 {
                 let known = rd(c, this, P_TEX_COUNT);
+                // The speech words follow the last entry.
+                if known as u32 >= TEX_ENTRIES {
+                    return Ok(());
+                }
                 let entry = add32(this, (known as u32).wrapping_mul(TEX_STRIDE));
                 call(c, STRCPY, &[addi(entry, TEX_NAME as i32), sx(buffer)])?;
                 let gfx = gpw(c, GP_GFX);
@@ -5593,6 +5598,29 @@ mod tests {
             shape_package(c, seed);
         }
     );
+
+    /// The preview's table takes its last entry and no more: the speech words follow it.
+    #[test]
+    fn a_full_preview_table_takes_no_more_textures() {
+        let mut filled = 0;
+        for (seed, start) in (0..120).map(|k| (k / 2, TEX_ENTRIES - k % 2)) {
+            let mut c = difftest::fresh();
+            setup(&mut c, seed, 0x0019_f908);
+            shape_package(&mut c, seed);
+            c.bus.write32(UNWIND_AT, u32::MAX);
+            put(&mut c, P_TEX_COUNT, start);
+            let speech = [P_SPEECH_A, P_SPEECH_B].map(|field| c.bus.read32(THIS + field));
+            rider_preview_load_shape_textures_a(&mut c);
+            let used = c.bus.read32(THIS + P_TEX_COUNT);
+            assert!(used <= TEX_ENTRIES);
+            assert_eq!(
+                [P_SPEECH_A, P_SPEECH_B].map(|field| c.bus.read32(THIS + field)),
+                speech
+            );
+            filled += (used != start) as u32;
+        }
+        assert!(filled > 0);
+    }
 
     /// The MDF archives `BoltFile_GetData` answers with (`MDF_A`, `MDF_B`: header, model records
     /// at `+0x40`, 0x60 bytes each, the name first) and the bolt records' model names.

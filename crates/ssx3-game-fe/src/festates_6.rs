@@ -4262,6 +4262,9 @@ pub fn prev_poll_image_load(c: &mut Cpu, this: u64) -> R<u64> {
     let key = rd(c, this, PREV_KEY);
     let request = rd(c, this, PREV_REQUEST);
     let data = call(c, PREV_BOLT_GET_DATA, &[cache, key, request])?;
+    if data as u32 == 0 {
+        return Ok(0);
+    }
     let header = add32(data, rd(c, data, 0x14) as u32);
     let width = c.lh(at(header, 4));
     let height = c.lh(at(header, 6));
@@ -11095,8 +11098,10 @@ mod tests {
         prev_world(c, seed, rng);
         set_arg(c, 0, wide(THIS, seed, 1));
     }
+    /// Nonzero: the loaded file has no data.
+    const PREV_NO_DATA: u32 = PART + 0x4800;
     fn prev_answer_poll_image_load(
-        _c: &mut Cpu,
+        c: &mut Cpu,
         target: u32,
         h: u64,
         _regs: [u64; 6],
@@ -11107,6 +11112,7 @@ mod tests {
                 1 => Some(0x1_0000_0000),
                 _ => None,
             },
+            PREV_BOLT_GET_DATA if c.bus.read32(PREV_NO_DATA) != 0 => Some(0),
             PREV_BOLT_GET_DATA => {
                 let data = PREV_DATA + 0x100 * ((h >> 12) % 4) as u32;
                 Some(if (h >> 40) & 3 == 0 {
@@ -11133,6 +11139,25 @@ mod tests {
         200,
         result
     );
+
+    /// A loaded file without data makes no texture: nothing is called after the question.
+    #[test]
+    fn a_reward_picture_without_data_is_not_shown() {
+        let mut loaded = 0;
+        for seed in (0..40).filter(|seed| seed % 4 != 3) {
+            let mut c = difftest::fresh();
+            setup(&mut c, seed, 0x001d_2198);
+            c.bus.write32(PREV_NO_DATA, 1);
+            prev_poll_image_load_a(&mut c);
+            assert_eq!(c.g[V0][0], 0);
+            let calls = fakes::logged_targets(&mut c);
+            if calls.contains(&PREV_BOLT_GET_DATA) {
+                assert_eq!(calls.last(), Some(&PREV_BOLT_GET_DATA));
+                loaded += 1;
+            }
+        }
+        assert!(loaded > 0);
+    }
 
     // ---- part 5 001d1ff0 ----
     //@callees: 00317670 0039c778 0039c870 0039f190

@@ -18,6 +18,7 @@ use ssx3_game_bx::bxstring::{
     bx_string_dtor_value,
 };
 use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
+use ssx3_game_sys::wprintf::{ustr_sprintf_guest_format, WArg};
 
 /// A typed body's result: `Err(Unwound)` when a callee did not return (host-thread unwind).
 type Res<T> = Result<T, Unwound>;
@@ -254,7 +255,6 @@ const NET_DISCONNECT_ALL: u32 = 0x0026_36f0;
 const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_SYSTEM_PLAY_FE_SOUND: u32 = 0x0029_4f78;
 const U_STR_LEN_2: u32 = 0x002c_24d0;
-const U_STR_SPRINTF: u32 = 0x002c_26d0;
 const U_STR_SPRINTF_ASCII_FMT_2: u32 = 0x002c_27c0;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
@@ -2320,6 +2320,8 @@ const NETFE_STATE_FLAGS: u32 = 0x1c;
 /// Text buffers the buddy action popup formats its messages into.
 const NETFE_TEXT_BUFFER_BUDDY: u32 = 0x49c;
 const NETFE_TEXT_BUFFER_BLOCK: u32 = 0x59c;
+/// The units each of the two text buffers holds, with the NUL.
+const NETFE_TEXT_BUFFER_UNITS: u32 = 0x80;
 /// Embedded option list of a confirm popup (`cFEPopupConfirm` configuration).
 const POPUP_OPTION_LIST: u32 = 0xbc;
 /// Popup id (`0x80b`, `0x80c`, `0x834`, ...).
@@ -2531,7 +2533,8 @@ pub fn net_fe_state_refresh_buddy_action_popup(
 
 /// The localised text for `format` (a `.rodata` string) formatted with `name` into the text
 /// buffer `buffer` of the net state: `sprintf(buffer, strings->Get(hash(format)), name)`.
-/// The vtable delta is read before the hash call, the method after it.
+/// The vtable delta is read before the hash call, the method after it. The name can come from
+/// the server, so the text is cut to the buffer (the old body wrote on into the next fields).
 fn p4_format_name(c: &mut Cpu, app: u64, buffer: u64, format: u32, name: u64) -> Flow {
     let strings = c.lw(field(app, APP_STRINGS));
     let vtable = c.lw(field(strings, 4));
@@ -2540,7 +2543,16 @@ fn p4_format_name(c: &mut Cpu, app: u64, buffer: u64, format: u32, name: u64) ->
     let id = hash(c, format)?;
     let method = c.lw(field(vtable, 0x24)) as u32;
     let text = call(c, method, &[strings_this, id])?;
-    call(c, U_STR_SPRINTF, &[buffer, text, name])?;
+    let name: Vec<u8> = (0..NETFE_TEXT_BUFFER_UNITS)
+        .map(|i| c.lbu(field(name, i)) as u8)
+        .take_while(|&byte| byte != 0)
+        .collect();
+    let mut units = ustr_sprintf_guest_format(c, text as u32, &[WArg::Ascii(Some(&name))]);
+    units.truncate(NETFE_TEXT_BUFFER_UNITS as usize - 1);
+    units.push(0);
+    for (i, unit) in units.into_iter().enumerate() {
+        c.sh(field(buffer, 2 * i as u32), u64::from(unit));
+    }
     Ok(())
 }
 
@@ -4417,6 +4429,10 @@ pub mod harness {
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    }
+                    // `UStr_Sprintf`, which the typed side does natively.
+                    if $target == 0x002c_26d0 {
+                        return fakes::fold(c, ssx3_ee::$shard::$generated);
                     }
                     gated(c, $target, $ordinal);
                 }
@@ -7914,7 +7930,12 @@ mod t4 {
         uncount_peer_name(c);
         session_case(c, case.session);
         c.g[A1][0] = wide(seed + 1, POPUP);
-        c.g[A2][0] = wide(seed + 2, 0x00c0_ffe0);
+        let long = "x".repeat(96);
+        let name = ["", "Z", "Mac Fraser", &long][seed as usize / 2 % 4];
+        for (i, byte) in name.bytes().chain([0]).enumerate() {
+            c.bus.write8(BUDDY_NAME + i as u32, byte);
+        }
+        c.g[A2][0] = wide(seed + 2, BUDDY_NAME);
         c.g[A3][0] = if case.flag {
             [1, 0x1_0000_0000, u64::MAX][seed as usize % 3]
         } else {
@@ -7964,8 +7985,15 @@ mod t4 {
         c.bus.write32(app + APP_STRINGS, STRINGS);
         c.bus.write32(STRINGS + 4, STRING_VTABLE);
         let delta = [0i16, 8, -8, 0x7ff0, -0x100][seed as usize % 5];
-        vslot(c, STRING_VTABLE, 0x20, delta, 0, 0x03);
+        let method = vslot(c, STRING_VTABLE, 0x20, delta, 0, 0x03);
         let moved = vslot(c, OTHER_VTABLE, 0x20, 0x30, 1, 0x03);
+        for (method, at, text) in [
+            (method, BUDDY_TEXTS, "Remove %S?"),
+            (moved, BUDDY_TEXTS + 0x40, "Add %S to it?"),
+        ] {
+            put_units(c, at, text);
+            answer(c, method, u32::MAX, u64::from(at));
+        }
         if case.reorder {
             // The hash call of the first formatted message replaces the slot: the delta is read before
             // that call, the method after it. Hashes before it: the option texts of the path.
@@ -7975,6 +8003,44 @@ mod t4 {
             effect(c, STR_HASH, before, STRING_VTABLE + 0x20, 0x30);
             effect(c, STR_HASH, before, STRING_VTABLE + 0x24, moved);
         }
+    }
+
+    /// The buddy's name and the localised texts.
+    const BUDDY_NAME: u32 = FIXTURE + 0x3000;
+    const BUDDY_TEXTS: u32 = FIXTURE + 0x3600;
+
+    fn put_units(c: &mut Cpu, at: u32, text: &str) {
+        for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
+            c.bus.write16(at + 2 * i as u32, unit);
+        }
+    }
+
+    /// A name longer than the net state's text buffer is cut to it.
+    #[test]
+    fn a_long_buddy_name_stays_in_the_text_buffer() {
+        let mut c = crate::difftest::fresh();
+        // No unwind in the fakes' own log.
+        fakes::machine(&mut c, 0, 0, 0);
+        setup_fixture(&mut c, 0, &setup_case_of(0));
+        for i in 0..0xff {
+            c.bus.write8(BUDDY_NAME + i, b'a');
+        }
+        c.bus.write8(BUDDY_NAME + 0xff, 0);
+        let app = global(&mut c, APP_GP);
+        let app = c.bus.read32(app);
+        let buffer = THIS + NETFE_TEXT_BUFFER_BLOCK;
+        let after = c.bus.read32(THIS + NETFE_KEYBOARD);
+        p4_format_name(
+            &mut c,
+            app as u64,
+            buffer as u64,
+            0x0046_2a20,
+            BUDDY_NAME as u64,
+        )
+        .unwrap();
+        let units = [0, 7, 0x7e, 0x7f].map(|i| c.bus.read16(buffer + 2 * i));
+        assert_eq!(units, [b'R', b'a', b'a', 0].map(u16::from));
+        assert_eq!(c.bus.read32(THIS + NETFE_KEYBOARD), after);
     }
 
     fn setup_case_of(seed: u32) -> SetupCase {

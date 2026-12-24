@@ -812,6 +812,7 @@ mod chat {
     pub const PLAYER_OFFSET: u32 = 0x704;
     pub const CHAT_OFFSET: u32 = 0x708;
     pub const NAME: u32 = 0x70c;
+    pub const NAME_BYTES: u32 = 0x20;
     pub const COLOUR: u32 = 0x72c;
 }
 
@@ -882,6 +883,20 @@ const LOBBY_GET_KICK_REASON: u32 = 0x0025_da90;
 const CLOSE_UNPINNED_POPUPS: u32 = 0x0039_f600;
 const GP_TICK_COUNTER: i32 = 0x2a74;
 
+/// Copies the C string at `name` into the chat room's name field, cut to it: the name can come
+/// from the server, and the colour follows the field.
+fn chat_room_set_name(c: &mut Cpu, this: u64, name: u64) {
+    let field = at(this, chat::NAME);
+    for i in 0..chat::NAME_BYTES - 1 {
+        let byte = c.lbu(at(name, i));
+        c.sb(field + i, byte);
+        if byte == 0 {
+            return;
+        }
+    }
+    c.sb(field + chat::NAME_BYTES - 1, 0);
+}
+
 pub fn chat_room_ctor(c: &mut Cpu, this: u64, ui: u64) -> Result<u64, Unwound> {
     call(c, NETFE_CTOR, &[this, ui, 0])?;
     wr(c, this, state::KIND, 0x3d);
@@ -900,7 +915,7 @@ pub fn chat_room_ctor(c: &mut Cpu, this: u64, ui: u64) -> Result<u64, Unwound> {
     wr(c, this, chat::SLIDER, 0);
     let lobby = gword(c, GP_LOBBY);
     let name = rd(c, lobby, 0x80);
-    call(c, STRCPY, &[offset_of(this, chat::NAME), name])?;
+    chat_room_set_name(c, this, name);
     Ok(this)
 }
 
@@ -1667,7 +1682,7 @@ pub fn chat_room_show_player_info(c: &mut Cpu, this: u64, index: u64) -> Flow {
     let mut flag = 0u32;
     let name = room_user_name(c, index, &mut flag)?;
     let text = ssx3_game_bx::bxstring::bx_string_ctor_cstr_value(c, name)?;
-    call(c, STRCPY, &[offset_of(this, chat::NAME), sx(text)])?;
+    chat_room_set_name(c, this, sx(text));
     if rd(c, this, state::SCREEN) == 0 {
         return ssx3_game_bx::bxstring::bx_string_dtor_value(c, text);
     }
@@ -4471,6 +4486,11 @@ mod tests {
         }
     }
 
+    /// The old copy of the lobby's name into the state, which the typed side does natively.
+    fn fold_name_copy(c: &mut Cpu) {
+        fakes::fold(c, ee::s15::f_004166f4__generated);
+    }
+
     fn real_sprintf(c: &mut Cpu) {
         c.bus.write32(IN_LIBC, 1);
         fakes::fold(c, ee::s15::f_00417828__generated);
@@ -4493,6 +4513,7 @@ mod tests {
             0x0041_65a8 if real && (libc || private_stack(a0)) => {
                 Some(ee::s15::f_004165a8__generated)
             }
+            STRCPY if a0 as u32 == THIS + chat::NAME => Some(fold_name_copy),
             STRCPY if real && (libc || private_stack(a0)) => Some(ee::s15::f_004166f4__generated),
             STRLEN if real && (libc || private_stack(a0)) => Some(ee::s15::f_00416810__generated),
             _ => None,
@@ -5156,6 +5177,18 @@ mod tests {
         48,
         result
     );
+    /// A lobby name longer than the field is cut to it: the colour behind it stays.
+    #[test]
+    fn a_long_lobby_name_stays_in_its_field() {
+        let mut c = difftest::fresh();
+        setup(&mut c, 0, 0x001b_1f88);
+        put_string(&mut c, NAME_A, &"a".repeat(40));
+        chat_room_ctor_a(&mut c);
+        let name = THIS + chat::NAME;
+        assert_eq!([c.bus.read8(name + 30), c.bus.read8(name + 31)], [b'a', 0]);
+        assert_eq!(c.bus.read32(THIS + chat::COLOUR), 0x3f80_0000);
+    }
+
     boundary_test!(
         chat_room_dtor_boundary,
         0x001b_2048,
@@ -5607,6 +5640,7 @@ mod chat_tests {
             // converts the known room names natively).
             0x002c_2540 | 0x002c_2688 | 0x002c_2508 => fakes::Map::Drop(0),
             STR_HASH | STRCPY if private_stack(call[1]) => fakes::Map::Drop(0),
+            STRCPY if call[1] as u32 == THIS + chat::NAME => fakes::Map::Drop(0),
             0x0031_7fe8..=0x0031_90ff => fakes::Map::Drop(0),
             0x0025_f1e0 | 0x0025_f288 | 0x001a_be58 | 0x001a_bc50 | 0x0026_1ef8 | 0x001b_25e0 => {
                 fakes::Map::Drop(0)
@@ -6279,7 +6313,12 @@ mod chat_tests {
             put(c, NODES + 8 * i, user);
             let flags = (rng.next_u32() & !(1 << 21)) | (((seed + i) / 2 & 1) << 21);
             put(c, user + 4, flags);
-            put_ascii(c, user + 8, &name_for(seed + i));
+            let mut name = name_for(seed + i);
+            if entry == 0x001b_27b0 {
+                // The old body copies a longer name past the state's field.
+                name.truncate(31);
+            }
+            put_ascii(c, user + 8, &name);
             put_ascii(
                 c,
                 user + 0x28,
@@ -6462,8 +6501,22 @@ mod chat_tests {
         ee::s03::f_001b27b0__generated,
         chat_room_show_player_info_a,
         160,
-        "Branches: screen 0; index in and out of the room and negative; the card rows absent (title, select, icon, each stat row); the flag bit (the icon and select shown or hidden); `valid` false (blank rows) and true; names of length 0 (blank title) up to 40 (the copy into the state overflows into the colour word); stat records with wins below, at and above the games (the percentage 0, a ratio and 100), zero games and a huge count; labels from the locale (empty and non-empty); unwinds from seed 24."
+        "Branches: screen 0; index in and out of the room and negative; the card rows absent (title, select, icon, each stat row); the flag bit (the icon and select shown or hidden); `valid` false (blank rows) and true; names of length 0 (blank title) up to 31; stat records with wins below, at and above the games (the percentage 0, a ratio and 100), zero games and a huge count; labels from the locale (empty and non-empty); unwinds from seed 24."
     );
+    /// A player name longer than the field is cut to it: the colour behind it stays.
+    #[test]
+    fn a_long_player_name_stays_in_its_field() {
+        let mut c = difftest::fresh();
+        setup(&mut c, 0, 0x001b_27b0);
+        put_ascii(&mut c, USERS + 8, &"a".repeat(40));
+        c.g[A1][0] = 0;
+        let colour = c.bus.read32(THIS + chat::COLOUR);
+        chat_room_show_player_info_a(&mut c);
+        let name = THIS + chat::NAME;
+        assert_eq!([c.bus.read8(name + 30), c.bus.read8(name + 31)], [b'a', 0]);
+        assert_eq!(c.bus.read32(THIS + chat::COLOUR), colour);
+    }
+
     chat_test!(
         chat_room_add_chat_line_boundary,
         0x001b_2cd0,
