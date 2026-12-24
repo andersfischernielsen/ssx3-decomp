@@ -401,12 +401,14 @@ fn read_song(c: &mut Cpu, this: Player, file: &mut IniParser, last: &mut LastVal
     Ok(())
 }
 
-/// Add a file to the song's list, as long as that stays in the settings.
+/// Add a file to the song's list, as long as its text stays in the settings. Only the first place
+/// is the list's own: the second and the third have the numbers from `BeatsPerMeasure` on, and of
+/// the fourth just the first eight bytes are in the settings, from `SONGBIG` on.
 fn add_loop_file(c: &mut Cpu, this: Player, name: &[u8]) {
     let settings = this.settings(c);
     let count = c.lw(settings.wrapping_add(LOOP_FILE_COUNT)) as u32;
     let offset = LOOP_FILES.wrapping_add(count << 5);
-    if offset > SETTINGS_SIZE - FILE_NAME_SIZE as u32 {
+    if offset > SETTINGS_SIZE - (name.len() as u32 + 1) {
         return;
     }
     put_bytes(c, settings.wrapping_add(offset), name);
@@ -758,13 +760,45 @@ mod tests {
         }
     }
 
+    /// The song's list goes over the numbers behind it, as long as it stays in the settings.
+    #[test]
+    fn loop_files_overwrite_the_numbers_as_in_the_game() {
+        fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+            let mut t = Text::new(r);
+            t.section("A");
+            for length in [FILE_NAME_SIZE - 1, 31, 31, seed as usize % 8] {
+                t.quoted("LOOPDATA", length);
+            }
+            let text = t.text;
+            player(c, r, s, true, text);
+            s.effect(SONG_CONFIGURATION_CTOR, |c, n| {
+                c.bus.write32(settings_place(n) + LOOP_FILE_COUNT, 0);
+            });
+        }
+        let row = Row {
+            fixture,
+            seeds: 16,
+            unwind_seeds: 2,
+            exits: &[],
+            ..CONSTRUCTOR
+        };
+        check_folded(row, PARSER, &[]);
+    }
+
     /// The game goes on behind the settings.
     #[test]
-    fn takes_no_more_loop_files_than_the_settings_hold() {
-        let mut c = read(&("[A]".to_string() + &" LOOPDATA = \"f\"".repeat(5)), &[]);
-        assert_eq!(c.bus.read32(SETTINGS + LOOP_FILE_COUNT), 3);
-        assert_eq!(c.bus.read32(SETTINGS + 0xa4), 9);
-        assert_eq!(c.bus.read32(SETTINGS + SETTINGS_SIZE - 4), 9);
+    fn takes_no_loop_file_that_the_settings_do_not_hold() {
+        let files = " LOOPDATA = \"f\"".repeat(3);
+        for (more, count, fourth) in [
+            (" LOOPDATA = \"7letter\" LOOPDATA = \"\"", 4, *b"7letter\0"),
+            (" LOOPDATA = \"8letters\"", 3, [9, 0, 0, 0, 9, 0, 0, 0]),
+        ] {
+            let mut c = read(&format!("[A]{files}{more}"), &[]);
+            assert_eq!(c.bus.read32(SETTINGS + LOOP_FILE_COUNT), count);
+            let end = SETTINGS + SETTINGS_SIZE;
+            let bytes: Vec<u8> = (end - 8..end).map(|at| c.bus.read8(at)).collect();
+            assert_eq!(bytes, fourth);
+        }
     }
 
     /// The real file, with the game's own functions for the numbers.

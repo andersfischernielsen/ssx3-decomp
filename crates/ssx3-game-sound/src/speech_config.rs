@@ -10,6 +10,7 @@
 //! functions keep the game's stack depth around their calls and its event checks at loop heads.
 
 use crate::abi::{arg, arg64};
+use crate::bankmonitor_7::SPEECH_BANK_NAME_SIZE;
 use crate::call::Unwound;
 use crate::guest_call::{
     call_words, gp_word, loop_head, put_bytes, return_to, text_at, with_stack,
@@ -35,9 +36,10 @@ const BIG_FILE_GET_ENTRY_COUNT: u32 = 0x003e_2ee0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `gp` words: the path of the speech's configuration file, and the music player.
+/// `gp` words: the path of the speech's configuration file, and the speech system, whose first word
+/// is its streams.
 const GP_SPEECH_PATH: u32 = 0x6c0;
-const GP_MUSIC_PLAYER: u32 = 0x6c4;
+const GP_SPEECH_SYSTEM: u32 = 0x6c4;
 
 /// `SpeechInstance`: its stream, the directory of its files, and how many sections it has loaded.
 /// Each has a table of events, whether that is a file of its own, and two archives.
@@ -60,18 +62,20 @@ enum Archive {
     Language,
 }
 
-/// `bool SpeechInstance_LoadEvents(SpeechInstance*, int headers, char* path, void* heap)`
+/// `bool SpeechInstance_LoadEvents(SpeechInstance*, int headers, char* path, int instance)`
 /// (0x2afd40): load the archive at `path`, add the event table in it, and all its other files as
 /// banks. Without the archive the event table is a file of its own. False when there is none.
-/// The path of the event table replaces the one at `path`.
-fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u32, heap: u64) -> R<bool> {
+/// The path of the event table replaces the one at `path`, but for a loaded language archive.
+/// `instance` is the index that the event table is for.
+fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u64, instance: u64) -> R<bool> {
     const FRAME: u32 = 0x170;
-    const BANK_PATH: (u32, usize) = (0x60, 0x60);
+    const BANK_PATH: u32 = 0x60;
     const DIRECTORY_HEAD: u32 = 0x002a_fe08;
     const BANK_HEAD: u32 = 0x002a_ff10;
     const BANK_NAME_HEAD: u32 = 0x002a_ffa0;
     const EXTENSION: usize = ".big".len();
     let at = speech as u32;
+    let path_at = path as u32;
     let archives = at.wrapping_add(match archive {
         Archive::Headers => ARCHIVES,
         Archive::Language => ARCHIVES + 4,
@@ -83,19 +87,21 @@ fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u32, heap: u64)
         let loaded = c.lw(at.wrapping_add(LOADED)) as u32;
         table.wrapping_add(loaded << 3)
     };
+    // Writes the path of the event table, and returns its length.
+    let put_event_path = |c: &mut Cpu| {
+        let mut event_path = text_at(c, at.wrapping_add(BASE_PATH), usize::MAX);
+        event_path.extend(EVENT_FILE);
+        put_bytes(c, path_at, &event_path);
+        event_path.len()
+    };
     with_stack(c, FRAME, |c| {
-        let bank_path = (c.g[SP][0] as u32).wrapping_add(BANK_PATH.0);
-        let file = call_words(c, EA_FILE_LOAD_FILE, &[sx(path), 0])?;
+        let bank_path = (c.g[SP][0] as u32).wrapping_add(BANK_PATH);
+        let file = call_words(c, EA_FILE_LOAD_FILE, &[path, 0])?;
         let archive_at = entry(c, archives);
         c.sw(archive_at, file);
-        let event_path = [
-            text_at(c, at.wrapping_add(BASE_PATH), usize::MAX),
-            EVENT_FILE.to_vec(),
-        ]
-        .concat();
         if file as u32 == 0 {
-            put_bytes(c, path, &event_path);
-            let file = call_words(c, EA_FILE_LOAD_FILE, &[sx(path), 0])?;
+            put_event_path(c);
+            let file = call_words(c, EA_FILE_LOAD_FILE, &[path, 0])?;
             let events_at = entry(c, events);
             c.sw(events_at, file);
             if file as u32 == 0 {
@@ -104,26 +110,27 @@ fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u32, heap: u64)
             let flag_at = entry(c, events_are_a_file);
             c.sw(flag_at, 1);
             let table = c.lw(events_at);
-            call_words(c, SPCH_ADD_EVENT_TABLE, &[table, heap])?;
+            call_words(c, SPCH_ADD_EVENT_TABLE, &[table, instance])?;
             return Ok(true);
         }
 
         // The paths in the archive start with the part of the directory up to a bar.
         let mut directory = b"|".to_vec();
         if archive == Archive::Headers {
-            put_bytes(c, path, &event_path);
-            let mut name = 0;
-            for (i, &letter) in event_path.iter().enumerate() {
-                if letter == b'|' {
-                    name = i + 1;
+            let length = put_event_path(c) as u32;
+            let mut name = path;
+            directory.clear();
+            for i in 0..length {
+                if c.lbu(path_at.wrapping_add(i)) as u8 == b'|' {
+                    name = sx(path_at.wrapping_add(i + 1));
+                    directory = text_at(c, path_at, i as usize + 1);
                     break;
                 }
                 loop_head(c, DIRECTORY_HEAD);
             }
-            directory = event_path[..name].to_vec();
 
             let archive_at = entry(c, archives);
-            let find = [c.lw(archive_at), sx(path.wrapping_add(name as u32))];
+            let find = [c.lw(archive_at), name];
             let table = call_words(c, BIG_FILE_GET_ENTRY_DATA, &find)?;
             let events_at = entry(c, events);
             c.sw(events_at, table);
@@ -137,7 +144,7 @@ fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u32, heap: u64)
                 c.sw(archive_at, 0);
                 return Ok(false);
             }
-            call_words(c, SPCH_ADD_EVENT_TABLE, &[sx(table as u32), heap])?;
+            call_words(c, SPCH_ADD_EVENT_TABLE, &[sx(table as u32), instance])?;
         }
 
         let archive_at = entry(c, archives);
@@ -168,7 +175,7 @@ fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u32, heap: u64)
                     loop_head(c, BANK_NAME_HEAD);
                 }
             }
-            let bank = cut(bank, BANK_PATH.1);
+            let bank = cut(bank, SPEECH_BANK_NAME_SIZE);
             put_bytes(c, bank_path, bank);
             let name = bank_path.wrapping_add(name.min(bank.len()) as u32);
             let bank = [speech, sx(bank_path), sx(name), sx(data)];
@@ -178,16 +185,16 @@ fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u32, heap: u64)
     })
 }
 
-/// `void SpeechInstance_LoadSpeechInf(SpeechInstance*, void* heap, const char* section, bool
+/// `void SpeechInstance_LoadSpeechInf(SpeechInstance*, int instance, const char* section, bool
 /// language)` (0x2b0088): read `section` of the speech's configuration file: set the stream file,
 /// and load the archives of each directory, those of the language too if asked to, and each bank.
-fn load_speech_inf(c: &mut Cpu, speech: u64, heap: u64, section: u32, language: u32) -> R<()> {
+fn load_speech_inf(c: &mut Cpu, speech: u64, instance: u64, section: u32, language: u32) -> R<()> {
     const FRAME: u32 = 0xae0;
     const KEY_HEAD: u32 = 0x002b_0100;
     const ARCHIVE_PATH: u32 = 0x810;
     const STREAM_FILE: (u32, usize) = (0x910, 0x40);
-    const BANK_PATH: (u32, usize) = (0x950, 0x80);
-    const BANK: (u32, usize) = (0x9d0, 0x60);
+    const BANK_PATH: u32 = 0x950;
+    const BANK: u32 = 0x9d0;
     let at = speech as u32;
     let base_path = at.wrapping_add(BASE_PATH);
     let loaded = at.wrapping_add(LOADED);
@@ -213,8 +220,8 @@ fn load_speech_inf(c: &mut Cpu, speech: u64, heap: u64, section: u32, language: 
                     if let Some(stream_file) = &stream_file {
                         let lent = stack.wrapping_add(STREAM_FILE.0);
                         put_bytes(c, lent, stream_file);
-                        let streams = gp_word(c, GP_MUSIC_PLAYER) as u32;
-                        let stream = [c.lw(streams), c.lw(at.wrapping_add(STREAM)), sx(lent)];
+                        let system = gp_word(c, GP_SPEECH_SYSTEM) as u32;
+                        let stream = [c.lw(system), c.lw(at.wrapping_add(STREAM)), sx(lent)];
                         call_words(c, STREAM_ARRAY_SET_STREAM_FILE, &stream)?;
                     }
                 }
@@ -227,24 +234,24 @@ fn load_speech_inf(c: &mut Cpu, speech: u64, heap: u64, section: u32, language: 
                         put_bytes(c, archive_path, &path);
                     };
                     in_base_path(c, b"headers.big");
-                    if !load_events(c, speech, Archive::Headers, archive_path, heap)? {
+                    if !load_events(c, speech, Archive::Headers, sx(archive_path), instance)? {
                         left = sx(language);
                         break;
                     }
                     if language != 0 {
                         in_base_path(c, b"langhead.big");
-                        load_events(c, speech, Archive::Language, archive_path, heap)?;
+                        load_events(c, speech, Archive::Language, sx(archive_path), instance)?;
                     }
                     let sections = c.lw(loaded).wrapping_add(1);
                     c.sw(loaded, sections);
                 }
                 if file.token_is("BANK") {
-                    bank = file.text(c, "BANK", BANK.1).or(bank);
+                    bank = file.text(c, "BANK", SPEECH_BANK_NAME_SIZE).or(bank);
                     if let Some(bank) = &bank {
                         let path = [&text_at(c, base_path, usize::MAX), &bank[..]].concat();
                         let [path_at, name_at] =
-                            [BANK_PATH, BANK].map(|(offset, _)| stack.wrapping_add(offset));
-                        put_bytes(c, path_at, cut(&path, BANK_PATH.1));
+                            [BANK_PATH, BANK].map(|offset| stack.wrapping_add(offset));
+                        put_bytes(c, path_at, cut(&path, SPEECH_BANK_NAME_SIZE));
                         put_bytes(c, name_at, bank);
                         let bank = [speech, sx(path_at), sx(name_at), 0];
                         call_words(c, SPEECH_INSTANCE_ADD_BANK, &bank)?;
@@ -264,8 +271,8 @@ fn a_load_events(c: &mut Cpu) {
         0 => Archive::Language,
         _ => Archive::Headers,
     };
-    let (speech, path, heap) = (arg64(c, 0), arg(c, 2), arg64(c, 3));
-    if let Ok(loaded) = load_events(c, speech, archive, path, heap) {
+    let (speech, path, instance) = (arg64(c, 0), arg64(c, 2), arg64(c, 3));
+    if let Ok(loaded) = load_events(c, speech, archive, path, instance) {
         c.g[V0][0] = loaded.into();
         return_to(c, ra);
     }
@@ -273,8 +280,9 @@ fn a_load_events(c: &mut Cpu) {
 
 fn a_load_speech_inf(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let (speech, heap, section, language) = (arg64(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
-    if load_speech_inf(c, speech, heap, section, language).is_ok() {
+    let (speech, instance) = (arg64(c, 0), arg64(c, 1));
+    let (section, language) = (arg(c, 2), arg(c, 3));
+    if load_speech_inf(c, speech, instance, section, language).is_ok() {
         return_to(c, ra);
     }
 }
@@ -304,8 +312,8 @@ mod tests {
     /// The path that is lent to `load_events`, and a section's name.
     const PATH: u32 = BASE + 0x2000;
     const SECTION: u32 = BASE + 0x2200;
-    /// The words behind the music player's pointer: its streams.
-    const PLAYERS: [u32; 2] = [BASE + 0x2300, BASE + 0x2310];
+    /// Two speech systems, as far as their streams.
+    const SYSTEMS: [u32; 2] = [BASE + 0x2300, BASE + 0x2310];
     /// Two archives, and a file with events.
     const FILES: [u32; 2] = [BASE + 0x4000, BASE + 0x4800];
     const EVENT_TABLE: u32 = BASE + 0x5000;
@@ -348,7 +356,8 @@ mod tests {
         "us\\rider.big",
         "a\\b\\announcer.big",
         "nothing",
-        "a_name_that_is_as_long_as_the_place_for_it_allows_1.big",
+        // With the longest directory, as long as the bank has room for.
+        "a_name_as_long_as_the_bank_has_room_for_it_.big",
     ];
 
     /// A speech instance, archives for it, and answers about files. One load in four fails.
@@ -399,13 +408,18 @@ mod tests {
         });
     }
 
-    /// Events between two banks change how many sections are loaded.
-    fn change_loaded(r: &mut Rng, s: &mut Script) {
+    /// Events between two banks change how many sections are loaded, and one in the search for the
+    /// directory changes a letter of the path.
+    fn change_in_events(r: &mut Rng, s: &mut Script) {
+        const BEFORE_A_LETTER: u32 = 0x002a_fe08;
         const BEFORE_A_BANK: u32 = 0x002a_ff10;
         let first = r.next_u32() % 3;
+        let (event, at, letter) = (r.next_u32() % 4, PATH + r.next_u32() % 6, pick(r, b"|||\0"));
         s.on_event(move |c, n| {
             if c.pc == BEFORE_A_BANK {
                 c.bus.write32(SPEECH + LOADED, (first + n) % 3);
+            } else if c.pc == BEFORE_A_LETTER && n == event {
+                c.bus.write8(at, letter);
             }
         });
     }
@@ -430,7 +444,7 @@ mod tests {
             ],
         );
         s.store_at(r.next_u32() % 6, at, value);
-        change_loaded(r, s);
+        change_in_events(r, s);
         saw(headers.into());
         c.g[A0][0] = pointer(r, SPEECH);
         c.g[A1][0] = if headers {
@@ -438,7 +452,7 @@ mod tests {
         } else {
             0
         };
-        c.g[A2][0] = sx(PATH);
+        c.g[A2][0] = pointer(r, PATH);
         c.g[A3][0] = rand64(r);
     }
 
@@ -486,18 +500,19 @@ mod tests {
     /// `strlen` and `strncpy`.
     const TEXTS: &[u32] = &[0x0041_6810, 0x0041_6ce0];
 
-    /// The game writes a path that is too long past its place, and looks for the extension of one
-    /// that is too short before it.
+    /// The game writes a path that is too long past its place in the bank, and looks for the
+    /// extension of one that is too short before it.
     #[test]
     fn cuts_the_path_of_a_bank_in_an_archive() {
         fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
             speech(c, r, s, "x|");
             c.bus.write32(SPEECH + LOADED, 0);
             let long = "n".repeat(0x70) + ".big";
-            archive(c, r, FILES[0], &[&long, "ab", "a"]);
+            let far = "n".repeat(0x40) + "\\bank.big";
+            archive(c, r, FILES[0], &[&long, "ab", "a", &far]);
             s.answers(EA_FILE_LOAD_FILE, &[sx(FILES[0])]);
             s.answers(BIG_FILE_GET_ENTRY_DATA, &[sx(EVENT_TABLE)]);
-            s.answers(BIG_FILE_GET_ENTRY_COUNT, &[3]);
+            s.answers(BIG_FILE_GET_ENTRY_COUNT, &[4]);
             c.g[A0][0] = sx(SPEECH);
             c.g[A1][0] = seed.into();
             c.g[A2][0] = sx(PATH);
@@ -509,8 +524,8 @@ mod tests {
             },
             1,
         );
-        let long = "x|".to_string() + &"n".repeat(0x5d);
-        let banks = [&long, &long, "", "", "x|a", "x|a"];
+        let long = "x|".to_string() + &"n".repeat(57);
+        let banks = [&long, &long, "", "", "x|a", "x|a", &long, ""];
         let words = |text: &&str| text.bytes().map(u32::from).collect::<Vec<_>>();
         assert_eq!(
             run.records[2..],
@@ -556,11 +571,11 @@ mod tests {
 
     const STREAM_FILE_LONGEST: usize = 0x3f;
 
-    fn player(c: &mut Cpu, r: &mut Rng, s: &mut Script, text: Vec<u8>) {
-        for player in PLAYERS {
-            c.bus.write32(player, r.next_u32());
+    fn system(c: &mut Cpu, r: &mut Rng, s: &mut Script, text: Vec<u8>) {
+        for system in SYSTEMS {
+            c.bus.write32(system, r.next_u32());
         }
-        c.bus.write32(GAME_GP + GP_MUSIC_PLAYER, PLAYERS[0]);
+        c.bus.write32(GAME_GP + GP_SPEECH_SYSTEM, SYSTEMS[0]);
         c.bus.write32(GAME_GP + GP_SPEECH_PATH, r.next_u32());
         config_fakes::files(s, vec![text]);
         let text = buffer(r, TEXT);
@@ -576,14 +591,14 @@ mod tests {
         } else {
             configuration(r)
         };
-        player(c, r, s, text);
+        system(c, r, s, text);
         put_bytes(
             c,
             SECTION,
             pick(r, &["RACE", "RACE_1_X", "FE", "race"]).as_bytes(),
         );
-        s.store_at(r.next_u32() % 12, GAME_GP + GP_MUSIC_PLAYER, PLAYERS[1]);
-        change_loaded(r, s);
+        s.store_at(r.next_u32() % 12, GAME_GP + GP_SPEECH_SYSTEM, SYSTEMS[1]);
+        change_in_events(r, s);
         let language = pick(r, &[0, 1, 1, 1 << 32]);
         saw(u64::from(language as u32 != 0));
         c.g[A0][0] = pointer(r, SPEECH);
@@ -644,7 +659,7 @@ mod tests {
     #[test]
     fn adds_the_bank_that_the_file_names() {
         fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
-            speech(c, r, s, &"d".repeat(0x50));
+            speech(c, r, s, &"d".repeat(0x10));
             s.effect(SPEECH_INSTANCE_ADD_BANK, |c, _| {
                 let [path, name, data] = [A1, A2, A3].map(|r| c.g[r][0] as u32);
                 record_text(c, path);
@@ -656,7 +671,7 @@ mod tests {
             let text = format!(
                 "[RACE] BIGFILE 1 BANK 2 BANK = \"a\" BANK 3 BIGFILE = \"s\" BIGFILE 4 BANK = \"{long}\""
             );
-            player(c, r, s, text.into_bytes());
+            system(c, r, s, text.into_bytes());
             put_bytes(c, SECTION, b"RACE");
             c.g[A0][0] = sx(SPEECH);
             c.g[A2][0] = sx(SECTION);
@@ -671,15 +686,117 @@ mod tests {
         let words = |text: String| text.bytes().map(u32::from).collect::<Vec<_>>();
         let letters = |letter: &str, count| words(letter.repeat(count));
         let lent = vec![0x950, 0x9d0, 0];
-        let path = words("d".repeat(0x50) + "a");
+        let path = words("d".repeat(0x10) + "a");
         let bank = [path, letters("a", 1), lent.clone()];
-        let long_path = words("d".repeat(0x50) + &"b".repeat(0x2f));
-        let long = [long_path, letters("b", 0x5f), lent];
+        let long_path = words("d".repeat(0x10) + &"b".repeat(43));
+        let long = [long_path, letters("b", 59), lent];
         let file = [letters("s", 1), letters("s", 1)];
         assert_eq!(
             run.records,
             [&bank[..], &bank[..], &file[..], &long[..]].concat()
         );
+    }
+
+    /// The name of a bank that the real loader makes from the path `lent`, and where its base name
+    /// begins.
+    fn loaded_bank(lent: &str) -> (Vec<u8>, u32) {
+        const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
+        const SPEECH_BANK_CTOR: u32 = 0x002a_f8e0;
+        const STRCPY: u32 = 0x0041_66f4;
+        const STRRCHR: u32 = 0x0041_acc0;
+        const BANK: u32 = BASE + 0x6000;
+        const NAME: u32 = BANK + 4;
+        const BASE_NAME: u32 = BANK + 0x40;
+        thread_local! {
+            static LENT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+        }
+        fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+            let lent = LENT.with(|lent| lent.borrow().clone());
+            config_fakes::game_data(c);
+            fill(c, r, BANK, 0x40);
+            put_bytes(c, TEXT, lent.as_bytes());
+            s.always(MEM_MAN_ALLOC, sx(BANK));
+            s.always(SPEECH_BANK_CTOR, sx(BANK));
+            s.effect(STRCPY, |c, _| {
+                let text = text_at(c, c.g[A1][0] as u32, usize::MAX);
+                put_bytes(c, c.g[A0][0] as u32, &text);
+            });
+            let slash = lent.rfind('\\').map_or(0, |at| sx(NAME + at as u32));
+            s.always(STRRCHR, slash);
+            c.g[A0][0] = sx(TEXT);
+            c.g[A2][0] = sx(EVENT_TABLE);
+        }
+        LENT.with(|place| *place.borrow_mut() = lent.to_string());
+        let mut run = run_alone(
+            Row {
+                entry: 0x002a_f960,
+                old: f_002af960__generated,
+                table: crate::bankmonitor_7::TYPED,
+                fixture,
+                ..LOAD_EVENTS
+            },
+            0,
+        );
+        assert_eq!(run.calls.last(), Some(&STRRCHR), "the loader halts");
+        let name = text_at(&mut run.c, NAME, usize::MAX);
+        (name, run.c.bus.read32(BASE_NAME) - NAME)
+    }
+
+    /// In both ways to a bank its path, here of `length` letters, fits the bank.
+    #[test]
+    fn the_real_loader_takes_the_path_of_a_bank() {
+        const DIRECTORY: &str = "x|us\\";
+        fn record_bank(s: &mut Script) {
+            s.effect(SPEECH_INSTANCE_ADD_BANK, |c, _| {
+                record_text(c, c.g[A1][0] as u32);
+            });
+        }
+        fn in_archive(c: &mut Cpu, r: &mut Rng, s: &mut Script, length: u32) {
+            speech(c, r, s, "x|");
+            c.bus.write32(SPEECH + LOADED, 0);
+            let file = "n".repeat(length as usize - DIRECTORY.len());
+            archive(c, r, FILES[0], &[&format!("us\\{file}.big")]);
+            s.answers(EA_FILE_LOAD_FILE, &[sx(FILES[0])]);
+            s.answers(BIG_FILE_GET_ENTRY_DATA, &[sx(EVENT_TABLE)]);
+            s.answers(BIG_FILE_GET_ENTRY_COUNT, &[1]);
+            record_bank(s);
+            c.g[A0][0] = sx(SPEECH);
+            c.g[A1][0] = 1;
+            c.g[A2][0] = sx(PATH);
+        }
+        fn in_configuration(c: &mut Cpu, r: &mut Rng, s: &mut Script, length: u32) {
+            speech(c, r, s, DIRECTORY);
+            let file = "n".repeat(length as usize - DIRECTORY.len());
+            let text = format!("[RACE] BANK = \"{file}\"");
+            system(c, r, s, text.into_bytes());
+            record_bank(s);
+            put_bytes(c, SECTION, b"RACE");
+            c.g[A0][0] = sx(SPEECH);
+            c.g[A2][0] = sx(SECTION);
+        }
+        let archive = Row {
+            fixture: in_archive,
+            ..LOAD_EVENTS
+        };
+        let configuration = Row {
+            fixture: in_configuration,
+            ..LOAD_CONFIGURATION
+        };
+        for (length, held) in [(58, 58), (59, 59), (60, 59), (76, 59)] {
+            let path = &(DIRECTORY.to_string() + &"n".repeat(80))[..held];
+            for row in [archive, configuration] {
+                let records = run_alone(row, length).records;
+                let lent: Vec<u8> = records
+                    .last()
+                    .expect("a bank")
+                    .iter()
+                    .map(|&b| b as u8)
+                    .collect();
+                assert_eq!(lent, path.as_bytes(), "{length}");
+                let name = (lent, DIRECTORY.len() as u32);
+                assert_eq!(loaded_bank(path), name, "{length}");
+            }
+        }
     }
 
     /// The game writes them past their places.
@@ -689,7 +806,7 @@ mod tests {
             speech(c, r, s, "");
             let long = "l".repeat(0x70);
             let text = format!("[RACE] BIGFILE = \"{long}\" BASEPATH = \"{long}\"");
-            player(c, r, s, text.into_bytes());
+            system(c, r, s, text.into_bytes());
             s.answers(EA_FILE_LOAD_FILE, &[0, 0]);
             put_bytes(c, SECTION, b"RACE");
             c.g[A0][0] = sx(SPEECH);
@@ -726,7 +843,7 @@ mod tests {
                 .filter_map(|rest| rest.split(']').next())
                 .collect();
             put_bytes(c, SECTION, names[seed as usize % names.len()].as_bytes());
-            player(c, r, s, text);
+            system(c, r, s, text);
             c.g[A0][0] = sx(SPEECH);
             c.g[A2][0] = sx(SECTION);
             c.g[A3][0] = (seed / 2 % 2).into();
