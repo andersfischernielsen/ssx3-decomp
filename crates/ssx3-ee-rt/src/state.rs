@@ -176,6 +176,7 @@ impl<S: Store> Objects<S> {
 
 impl<S: Store> Table for Objects<S> {
     fn flush(&self, bus: &mut Bus) {
+        let _hush = crate::census::Hush::new();
         bus.guard.quiet(true);
         for (&addr, v) in &self.0 {
             v.put(bus, addr);
@@ -188,6 +189,7 @@ impl<S: Store> Table for Objects<S> {
     }
 
     fn flush_range(&self, bus: &mut Bus, start: u32, end: u32) {
+        let _hush = crate::census::Hush::new();
         bus.guard.quiet(true);
         for (&a, v) in self.0.range(start..end) {
             v.put(bus, a);
@@ -196,6 +198,7 @@ impl<S: Store> Table for Objects<S> {
     }
 
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32) {
+        let _hush = crate::census::Hush::new();
         let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
         for a in gone {
             if let Some(v) = self.0.remove(&a) {
@@ -206,6 +209,7 @@ impl<S: Store> Table for Objects<S> {
     }
 
     fn forget(&mut self, bus: &mut Bus, start: u32, end: u32) {
+        let _hush = crate::census::Hush::new();
         let gone: Vec<u32> = self.0.range(start..end).map(|(&a, _)| a).collect();
         for a in gone {
             self.0.remove(&a);
@@ -235,6 +239,7 @@ impl<S: Store> Table for Objects<S> {
     }
 
     fn lend(&mut self, bus: &mut Bus, addr: u32) {
+        let _hush = crate::census::Hush::new();
         if let Some(v) = self.0.remove(&addr) {
             guard::<S>(bus, addr, false);
             v.put(bus, addr);
@@ -242,6 +247,7 @@ impl<S: Store> Table for Objects<S> {
     }
 
     fn take_back(&mut self, bus: &mut Bus, addr: u32) {
+        let _hush = crate::census::Hush::new();
         if let Some(v) = S::reload(bus, addr) {
             self.0.insert(addr, v);
             guard::<S>(bus, addr, true);
@@ -249,6 +255,7 @@ impl<S: Store> Table for Objects<S> {
     }
 
     fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32) {
+        let _hush = crate::census::Hush::new();
         if let Some(v) = self.0.get(&base) {
             guard_window::<S>(bus, base, lo, hi, false);
             v.put_range(bus, base, lo, hi);
@@ -256,6 +263,7 @@ impl<S: Store> Table for Objects<S> {
     }
 
     fn refresh(&mut self, bus: &mut Bus, base: u32, lo: u32, hi: u32) {
+        let _hush = crate::census::Hush::new();
         if let Some(v) = self.0.get_mut(&base) {
             v.reload_range(bus, base, lo, hi);
         }
@@ -385,6 +393,7 @@ impl Cpu {
     /// The guest object of type `T` at `addr`, loaded from its block the first time.
     pub fn object<T: GuestObject>(&mut self, addr: u32) -> &mut T {
         if !self.table::<Obj<T>>().contains_key(&addr) {
+            let _hush = crate::census::Hush::new();
             let v = Obj(T::load(&mut self.bus, addr));
             self.table::<Obj<T>>().insert(addr, v);
             guard::<Obj<T>>(&mut self.bus, addr, true);
@@ -448,7 +457,10 @@ impl Cpu {
             return f(self);
         };
         guard::<Obj<T>>(&mut self.bus, addr, false);
-        v.put(&mut self.bus, addr);
+        {
+            let _hush = crate::census::Hush::new();
+            v.put(&mut self.bus, addr);
+        }
         let r = f(self);
         self.object::<T>(addr);
         r
@@ -627,6 +639,7 @@ impl Cpu {
 
     /// The bytes of window `w` in its object's block.
     fn window_bytes(&self, w: Window) -> Vec<u8> {
+        let _hush = crate::census::Hush::new();
         self.bus
             .read_bytes(w.base.wrapping_add(w.lo), (w.hi - w.lo) as usize)
     }
