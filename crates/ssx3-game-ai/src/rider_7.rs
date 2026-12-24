@@ -457,7 +457,6 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
     wrq(c, world, rows[0]);
     wrq(c, world + 0x10, rows[1]);
     wrq(c, world + 0x20, rows[2]);
-    let model = rd32(c, r.wrapping_add(R_MODEL));
     gcall(c, UPDATE_SPHERE_TREE, [r])?;
     Ok(())
 }
