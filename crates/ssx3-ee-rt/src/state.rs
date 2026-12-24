@@ -30,7 +30,25 @@ pub trait GuestObject: 'static {
     fn guard_ranges() -> Vec<(u32, u32)> {
         Vec::new()
     }
+    /// Write back the fields overlapping the offsets `[lo, hi)` (by default: all of them).
+    fn store_range(&self, bus: &mut Bus, addr: u32, lo: u32, hi: u32) {
+        let _ = (lo, hi);
+        self.store(bus, addr);
+    }
+    /// Load again the fields overlapping the offsets `[lo, hi)` (by default: all of them).
+    fn load_range(&mut self, bus: &mut Bus, addr: u32, lo: u32, hi: u32)
+    where
+        Self: Sized,
+    {
+        let _ = (lo, hi);
+        *self = Self::load(bus, addr);
+    }
 }
+
+/// The bytes [`Cpu::peek_at`] and [`Cpu::lend_at`] hand to raw code at each pointer: a few quads
+/// or a small record. A raw access past them shows in the guard; bulk copies, which the guard
+/// does not see, name their length ([`Cpu::peek_span`], [`Cpu::lend_span`]).
+pub const POINTER_WINDOW: u32 = 0x40;
 
 /// A guest array kept as a Rust value: like [`GuestObject`], but `load` also gets `len`, the
 /// bytes from `addr` to the end of its allocation (the array's length lives nowhere else).
@@ -45,6 +63,10 @@ trait Store: Sized + 'static {
     fn put(&self, bus: &mut Bus, addr: u32);
     /// Load the value again from its block (`None` for arrays, whose length is not known here).
     fn reload(bus: &mut Bus, addr: u32) -> Option<Self>;
+    /// Write back the part overlapping the offsets `[lo, hi)`.
+    fn put_range(&self, bus: &mut Bus, addr: u32, lo: u32, hi: u32);
+    /// Load the part overlapping the offsets `[lo, hi)` again.
+    fn reload_range(&mut self, bus: &mut Bus, addr: u32, lo: u32, hi: u32);
     /// See [`GuestObject::guard_ranges`].
     fn guard_ranges() -> Vec<(u32, u32)> {
         Vec::new()
@@ -56,6 +78,18 @@ fn guard<S: Store>(bus: &mut Bus, addr: u32, on: bool) {
     if cfg!(feature = "guard") {
         for (o, n) in S::guard_ranges() {
             bus.guard.own(addr.wrapping_add(o), n, on);
+        }
+    }
+}
+
+/// Own or release the guarded bytes of an `S` at `addr` within the offsets `[lo, hi)`.
+fn guard_window<S: Store>(bus: &mut Bus, addr: u32, lo: u32, hi: u32, on: bool) {
+    if cfg!(feature = "guard") {
+        for (o, n) in S::guard_ranges() {
+            let (s, e) = (o.max(lo), o.saturating_add(n).min(hi));
+            if s < e {
+                bus.guard.own(addr.wrapping_add(s), e - s, on);
+            }
         }
     }
 }
@@ -73,6 +107,12 @@ impl<T: GuestObject> Store for Obj<T> {
     fn reload(bus: &mut Bus, addr: u32) -> Option<Self> {
         Some(Obj(T::load(bus, addr)))
     }
+    fn put_range(&self, bus: &mut Bus, addr: u32, lo: u32, hi: u32) {
+        self.0.store_range(bus, addr, lo, hi);
+    }
+    fn reload_range(&mut self, bus: &mut Bus, addr: u32, lo: u32, hi: u32) {
+        self.0.load_range(bus, addr, lo, hi);
+    }
     fn guard_ranges() -> Vec<(u32, u32)> {
         T::guard_ranges()
     }
@@ -85,6 +125,10 @@ impl<T: GuestArray> Store for Arr<T> {
     fn reload(_: &mut Bus, _: u32) -> Option<Self> {
         None
     }
+    fn put_range(&self, bus: &mut Bus, addr: u32, _: u32, _: u32) {
+        self.0.store(bus, addr);
+    }
+    fn reload_range(&mut self, _: &mut Bus, _: u32, _: u32, _: u32) {}
 }
 
 /// The objects of one type, by block address.
@@ -97,15 +141,20 @@ trait Table: Any {
     /// Write back and drop the objects in `[start, end)`.
     fn release(&mut self, bus: &mut Bus, start: u32, end: u32);
     fn forget(&mut self, bus: &mut Bus, start: u32, end: u32);
-    /// The live object whose owned bytes hold `addr` (its block address).
-    fn holding(&self, addr: u32) -> Option<u32>;
+    /// The live objects whose owned bytes overlap `[addr, addr + len)` (their block addresses).
+    fn overlapping(&self, addr: u32, len: u32) -> Vec<u32>;
     /// Hand the object at `addr` to raw code: write its view back and take it out of the table.
     fn lend(&mut self, bus: &mut Bus, addr: u32);
     /// Take the object at `addr` back from raw code: load it again from its block.
     fn take_back(&mut self, bus: &mut Bus, addr: u32);
-    /// Show the object at `addr` to raw reads (`on`: write its view back, drop its guard) or
-    /// stop showing it (the guard is up again).
-    fn show(&self, bus: &mut Bus, addr: u32, on: bool);
+    /// Open the offsets `[lo, hi)` of the object at `base` to raw code: write that part of its
+    /// view back and drop its guard there.
+    fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32);
+    /// Load the part of the object at `base` overlapping the offsets `[lo, hi)` again.
+    fn refresh(&mut self, bus: &mut Bus, base: u32, lo: u32, hi: u32);
+    /// Guard the offsets `[lo, hi)` of the object at `base` again, but for the `open` ones
+    /// (windows still open around this one).
+    fn close_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32, open: &[(u32, u32)]);
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -158,9 +207,21 @@ impl<S: Store> Table for Objects<S> {
         }
     }
 
-    fn holding(&self, addr: u32) -> Option<u32> {
-        let (&a, _) = self.0.range(..=addr).next_back()?;
-        (addr - a < self.1).then_some(a)
+    fn overlapping(&self, addr: u32, len: u32) -> Vec<u32> {
+        if self.1 == 0 {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        if let Some((&a, _)) = self.0.range(..=addr).next_back()
+            && addr - a < self.1
+        {
+            found.push(a);
+        }
+        let (next, end) = (addr.saturating_add(1), addr.saturating_add(len));
+        if next < end {
+            found.extend(self.0.range(next..end).map(|(&a, _)| a));
+        }
+        found
     }
 
     fn lend(&mut self, bus: &mut Bus, addr: u32) {
@@ -177,12 +238,34 @@ impl<S: Store> Table for Objects<S> {
         }
     }
 
-    fn show(&self, bus: &mut Bus, addr: u32, on: bool) {
-        if let Some(v) = self.0.get(&addr) {
-            guard::<S>(bus, addr, !on);
-            if on {
-                v.put(bus, addr);
-            }
+    fn open_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32) {
+        if let Some(v) = self.0.get(&base) {
+            guard_window::<S>(bus, base, lo, hi, false);
+            v.put_range(bus, base, lo, hi);
+        }
+    }
+
+    fn refresh(&mut self, bus: &mut Bus, base: u32, lo: u32, hi: u32) {
+        if let Some(v) = self.0.get_mut(&base) {
+            v.reload_range(bus, base, lo, hi);
+        }
+    }
+
+    fn close_window(&self, bus: &mut Bus, base: u32, lo: u32, hi: u32, open: &[(u32, u32)]) {
+        if !cfg!(feature = "guard") || !self.0.contains_key(&base) {
+            return;
+        }
+        // `[lo, hi)` less the open windows.
+        let mut parts = vec![(lo, hi)];
+        for &(ol, oh) in open {
+            parts = parts
+                .into_iter()
+                .flat_map(|(l, h)| [(l, h.min(ol)), (l.max(oh), h)])
+                .filter(|&(l, h)| l < h)
+                .collect();
+        }
+        for (l, h) in parts {
+            guard_window::<S>(bus, base, l, h, true);
         }
     }
 
@@ -223,6 +306,17 @@ pub struct State {
     blocks: BTreeMap<u32, u32>,
     /// Bumped by [`Cpu::wake`]: the frame driver polls the jobs again while it changes.
     pub wakes: u64,
+    /// The object windows open to raw code ([`Cpu::lend_at`], [`Cpu::peek_at`]), innermost last.
+    windows: Vec<Window>,
+}
+
+/// An open window: offsets `[lo, hi)` of the object of table `id` at `base`.
+#[derive(Clone, Copy, PartialEq)]
+struct Window {
+    id: TypeId,
+    base: u32,
+    lo: u32,
+    hi: u32,
 }
 
 impl Cpu {
@@ -321,15 +415,42 @@ impl Cpu {
         r
     }
 
-    /// Run `f`, raw code that reads or writes guest bytes at `addrs` through pointers (ones it
-    /// was given or kept: an emitter's source position, a callee's out parameter), with the typed
-    /// objects holding them lent to it: written back and out of its table while `f`
-    /// runs (typed accessors inside `f` see the block too), then loaded again.
+    /// Run `f`, raw code that reads or writes guest bytes through pointers (ones it was given or
+    /// kept: a callee's out parameter, an emitter's source position), with the parts of typed
+    /// objects it can reach handed to it: [`POINTER_WINDOW`] bytes at each of `addrs` are written
+    /// back before `f` and loaded again after it. The objects stay typed: typed accessors inside
+    /// `f` must leave the fields in those windows alone.
     pub fn lend_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
+        let spans: Vec<(u32, u32)> = addrs.iter().map(|&a| (a, POINTER_WINDOW)).collect();
+        self.with_windows(&spans, true, f)
+    }
+
+    /// [`Cpu::lend_at`] for `len` bytes at `addr`: a bulk copy or clear into typed objects.
+    pub fn lend_span<R>(&mut self, addr: u32, len: u32, f: impl FnOnce(&mut Cpu) -> R) -> R {
+        self.with_windows(&[(addr, len)], true, f)
+    }
+
+    /// Run `f`, raw code that only reads guest bytes through pointers (ones a getter returned,
+    /// or a holder kept), with [`POINTER_WINDOW`] bytes at each of `addrs` written back from the
+    /// typed objects holding them. `f` must not change those objects, raw or typed.
+    pub fn peek_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
+        let spans: Vec<(u32, u32)> = addrs.iter().map(|&a| (a, POINTER_WINDOW)).collect();
+        self.with_windows(&spans, false, f)
+    }
+
+    /// [`Cpu::peek_at`] for `len` bytes at `addr`: a bulk copy out of typed objects.
+    pub fn peek_span<R>(&mut self, addr: u32, len: u32, f: impl FnOnce(&mut Cpu) -> R) -> R {
+        self.with_windows(&[(addr, len)], false, f)
+    }
+
+    /// Run `f`, raw code that may read or write all of the typed objects holding `addrs` and
+    /// use typed accessors on them too: the objects are written back and out of their tables
+    /// while `f` runs (typed accessors inside see the block), then loaded again.
+    pub fn lend_whole<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
         let mut held = Vec::new();
         for (&id, t) in self.state.objects.iter_mut() {
             for &addr in addrs {
-                if let Some(base) = t.holding(addr) {
+                for base in t.overlapping(addr, 1) {
                     t.lend(&mut self.bus, base);
                     held.push((id, base));
                 }
@@ -344,25 +465,52 @@ impl Cpu {
         r
     }
 
-    /// Run `f`, raw code that only reads guest bytes at `addrs` through pointers (ones a getter
-    /// returned, or a holder kept), with the typed objects holding them written back for it.
-    /// The objects stay typed: `f` must not change them, raw or typed.
-    pub fn peek_at<R>(&mut self, addrs: &[u32], f: impl FnOnce(&mut Cpu) -> R) -> R {
-        let mut held: Vec<(TypeId, u32)> = Vec::new();
+    /// Open the parts of typed objects in `spans` (`(addr, len)`) to raw code while `f` runs;
+    /// `reload`: load them back after it. Windows nest: one opened inside another first takes
+    /// what raw code wrote in the outer one, and closing it guards only bytes no window still
+    /// open covers.
+    fn with_windows<R>(
+        &mut self,
+        spans: &[(u32, u32)],
+        reload: bool,
+        f: impl FnOnce(&mut Cpu) -> R,
+    ) -> R {
+        let mut mine: Vec<Window> = Vec::new();
         for (&id, t) in self.state.objects.iter() {
-            for &addr in addrs {
-                if let Some(base) = t.holding(addr)
-                    && !held.contains(&(id, base))
-                {
-                    t.show(&mut self.bus, base, true);
-                    held.push((id, base));
+            for &(addr, len) in spans {
+                for base in t.overlapping(addr, len) {
+                    let lo = addr.max(base) - base;
+                    let hi = (u64::from(addr) + u64::from(len) - u64::from(base)) as u32;
+                    mine.push(Window { id, base, lo, hi });
                 }
             }
         }
+        for &w in &mine {
+            let Some(t) = self.state.objects.get_mut(&w.id) else {
+                continue;
+            };
+            for o in &self.state.windows {
+                if (o.id, o.base) == (w.id, w.base) && o.lo < w.hi && w.lo < o.hi {
+                    t.refresh(&mut self.bus, o.base, o.lo, o.hi);
+                }
+            }
+            t.open_window(&mut self.bus, w.base, w.lo, w.hi);
+            self.state.windows.push(w);
+        }
         let r = f(self);
-        for (id, base) in held {
-            if let Some(t) = self.state.objects.get(&id) {
-                t.show(&mut self.bus, base, false);
+        for w in mine.into_iter().rev() {
+            if let Some(k) = self.state.windows.iter().rposition(|&o| o == w) {
+                self.state.windows.remove(k);
+            }
+            let open: Vec<(u32, u32)> = (self.state.windows.iter())
+                .filter(|o| (o.id, o.base) == (w.id, w.base))
+                .map(|o| (o.lo, o.hi))
+                .collect();
+            if let Some(t) = self.state.objects.get_mut(&w.id) {
+                if reload {
+                    t.refresh(&mut self.bus, w.base, w.lo, w.hi);
+                }
+                t.close_window(&mut self.bus, w.base, w.lo, w.hi, &open);
             }
         }
         r
@@ -543,11 +691,13 @@ mod tests {
 
     impl GuestObject for Pair {
         fn load(bus: &mut Bus, addr: u32) -> Self {
-            Pair([bus.read32(addr), bus.read32(addr + 4)])
+            let b = bus.read_bytes(addr, 8);
+            Pair([0, 4].map(|i| u32::from_le_bytes(b[i..i + 4].try_into().unwrap())))
         }
         fn store(&self, bus: &mut Bus, addr: u32) {
-            bus.write32(addr, self.0[0]);
-            bus.write32(addr + 4, self.0[1]);
+            // In bulk, as `guest_struct!` loads and stores do (the guard does not see them).
+            let [a, b] = self.0.map(u32::to_le_bytes);
+            bus.write_bytes(addr, &[a, b].concat());
         }
         fn guard_ranges() -> Vec<(u32, u32)> {
             vec![(0, 8)]
@@ -562,15 +712,38 @@ mod tests {
         // A raw read through a pointer into the object sees the typed value, which stays typed.
         assert_eq!(c.peek_at(&[at + 4], |c| c.bus.read32(at + 4)), 2);
         assert!(c.live_object::<Pair>(at).is_some());
-        // A callee writing through such a pointer: the object takes the write, and typed reads
-        // inside the callee see the block.
-        c.lend_at(&[at + 4, at], |c| {
-            assert!(c.live_object::<Pair>(at).is_none(), "lent objects are out");
+        // A callee writing through such a pointer: the object takes the write.
+        c.lend_at(&[at + 4], |c| {
+            assert!(
+                c.live_object::<Pair>(at).is_some(),
+                "lent windows stay typed"
+            );
             c.bus.write32(at + 4, 5);
         });
         assert_eq!(c.object::<Pair>(at).0, [1, 5]);
-        // A pointer past the owned bytes lends nothing.
-        c.lend_at(&[at + 8], |c| assert!(c.live_object::<Pair>(at).is_some()));
+        // A pointer past the owned bytes lends nothing; a span reaching in from before does.
+        c.object::<Pair>(at).0[0] = 6;
+        c.peek_span(at + 8, 4, |c| {
+            assert_eq!(c.bus.read_bytes(at, 1)[0], 1, "nothing written back")
+        });
+        c.lend_span(at - 4, 8, |c| c.bus.write32(at, 7));
+        c.peek_span(at - 4, 0, |_| ());
+        // A peek inside a lend of the same bytes: the lend's writes survive it, and its bytes
+        // stay open after it.
+        c.lend_at(&[at + 4], |c| {
+            c.bus.write_bytes(at + 4, &9u32.to_le_bytes());
+            c.peek_at(&[at + 4], |c| assert_eq!(c.bus.read32(at + 4), 9));
+            c.bus.write32(at + 4, 10);
+        });
+        assert_eq!(c.object::<Pair>(at).0, [7, 10]);
+        c.object::<Pair>(at).0[1] = 5;
+        assert_eq!(c.object::<Pair>(at).0, [7, 5]);
+        // Whole objects, for callees that use typed accessors too.
+        c.lend_whole(&[at + 4], |c| {
+            assert!(c.live_object::<Pair>(at).is_none(), "lent objects are out");
+            c.bus.write32(at, 8);
+        });
+        assert_eq!(c.object::<Pair>(at).0, [8, 5]);
         // The object itself, by its address.
         c.object::<Pair>(at).0[0] = 3;
         c.lend_object::<Pair, _>(at, |c| {

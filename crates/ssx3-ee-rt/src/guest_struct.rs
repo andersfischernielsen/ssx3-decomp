@@ -153,6 +153,39 @@ macro_rules! guest_struct {
                 Self::FIELDS.iter().map(|&(_, o, n)| (o as u32, n as u32)).collect()
             }
 
+            fn store_range(&self, bus: &mut $crate::Bus, addr: u32, lo: u32, hi: u32) {
+                let mut b = [0u8; 256];
+                $(
+                    let n = <$ty as $crate::guest_struct::GuestField>::SIZE;
+                    if ($off as u32) < hi && lo < ($off + n) as u32 {
+                        if n <= b.len() {
+                            $crate::guest_struct::GuestField::to_le(&self.$field, &mut b[..n]);
+                            bus.write_bytes(addr.wrapping_add($off), &b[..n]);
+                        } else {
+                            let mut v = vec![0u8; n];
+                            $crate::guest_struct::GuestField::to_le(&self.$field, &mut v);
+                            bus.write_bytes(addr.wrapping_add($off), &v);
+                        }
+                    }
+                )*
+            }
+
+            fn load_range(&mut self, bus: &mut $crate::Bus, addr: u32, lo: u32, hi: u32) {
+                $(
+                    let n = <$ty as $crate::guest_struct::GuestField>::SIZE;
+                    if ($off as u32) < hi && lo < ($off + n) as u32 {
+                        let v = bus.read_bytes(addr.wrapping_add($off), n);
+                        self.$field = <$ty as $crate::guest_struct::GuestField>::from_le(&v);
+                    }
+                )*
+                // The unnamed bytes there too: a later `store` writes them back as raw code left them.
+                let (lo, hi) = (lo.min($size) as usize, hi.min($size) as usize);
+                if lo < hi {
+                    let v = bus.read_bytes(addr.wrapping_add(lo as u32), hi - lo);
+                    self.raw[lo..hi].copy_from_slice(&v);
+                }
+            }
+
             fn store(&self, bus: &mut $crate::Bus, addr: u32) {
                 if Self::PARTIAL {
                     let mut b = [0u8; 256];
@@ -248,6 +281,32 @@ mod tests {
             0x08 => pub f: f32,
         }
         partial: true
+    }
+
+    #[test]
+    fn ranges_store_and_load_only_the_fields_they_touch() {
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        let mut d = Demo::load(&mut c.bus, base);
+        d.a = 1;
+        d.c = 3;
+        d.v = [4, 5];
+        // Offsets 4..9 touch `b`, `c` and `v`, not `a`.
+        d.store_range(&mut c.bus, base, 4, 9);
+        assert_eq!(c.bus.read32(base), 0);
+        assert_eq!(c.bus.read8(base + 6), 3);
+        assert_eq!(c.bus.read32(base + 0xc), 5, "a field is written whole");
+        c.bus.write32(base, 9);
+        c.bus.write32(base + 8, 8);
+        c.bus.write8(base + 0x1c, 7);
+        d.load_range(&mut c.bus, base, 8, 0x20);
+        assert_eq!((d.a, d.v), (1, [8, 5]));
+        d.store(&mut c.bus, base);
+        assert_eq!(
+            c.bus.read8(base + 0x1c),
+            7,
+            "unnamed bytes are reloaded too"
+        );
     }
 
     #[test]
