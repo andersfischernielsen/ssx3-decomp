@@ -154,6 +154,9 @@ pub fn ssx_audio_system_update_bank_monitor_instance(
         if free != 0 || !FpuF32::ZERO.lt(dt) {
             return Ok(free);
         }
+        // The callback record is resolved from guest bytes below: write the typed view back
+        // first (the instance stays typed).
+        c.sync_object(inst as u32);
         let callback = (inst as u32).wrapping_add(INSTANCE_CALLBACK);
         let index = c.lh(callback.wrapping_add(MEMBER_INDEX));
         if index != 0 {

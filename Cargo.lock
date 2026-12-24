@@ -2323,6 +2323,7 @@ dependencies = [
  "ssx3-game-render",
  "ssx3-game-replay",
  "ssx3-game-seg",
+ "ssx3-game-sound",
  "ssx3-game-sys",
  "ssx3-game-ui",
  "ssx3-game-util",

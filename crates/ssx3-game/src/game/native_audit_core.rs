@@ -265,7 +265,11 @@ pub fn bank_monitor_find_instance(c: &mut Cpu, bm: u32, id: u64, kind: u64) -> R
         if polled == 0 {
             let base = rd32(c, bm.wrapping_add(BM_INSTANCES));
             let p = base.wrapping_add(off);
-            if c.lw(p) == kind && c.lw(p.wrapping_add(4)) == id {
+            let (inst_kind, inst_handle) = c
+                .read_object::<ssx3_game_sound::sound_state::BankMonitorInstance, _>(p, |i| {
+                    (i.kind, i.handle)
+                });
+            if sx(inst_kind) == kind && sx(inst_handle) == id {
                 return Ok(p);
             }
         }

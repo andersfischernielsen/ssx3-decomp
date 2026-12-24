@@ -31,6 +31,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use crate::streamsys::{STATE_PLAYING, STATE_UNKNOWN, locked_request_status};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -75,12 +76,11 @@ const SA_COUNT: u32 = 0x4;
 const SA_BUFFERS: u32 = 0x8;
 
 /// `SoundRequest`: bank and sample words.
-const SRQ_BANK: u32 = 0xc;
-const SRQ_SAMPLE: u32 = 0x10;
 
 /// `BankMonitorInstance`: kind (2 = stream), handle, fading flag.
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_KIND: u32 = 0x0;
-const BMI_HANDLE: u32 = 0x4;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_FADING: u32 = 0x54;
 
 /// The sound-system object owned by a `StreamArray`: the reference at `+0x1d8` (vtable pointer
@@ -325,8 +325,7 @@ pub fn stream_array_set_stream_param(c: &mut Cpu, array: u32, index: u32, param:
 /// `void SoundRequest_SetBankSample_2(SoundRequest* r, int bank, int sample)` (0x2abd38): the
 /// sample goes to `+0x10` and the bank to `+0xc`.
 pub fn sound_request_set_bank_sample_2(c: &mut Cpu, request: u32, bank: u32, sample: u32) {
-    c.sw(request.wrapping_add(SRQ_SAMPLE), sample as u64);
-    c.sw(request.wrapping_add(SRQ_BANK), bank as u64);
+    crate::streamsys::sound_request_set_bank_sample(c, request, bank, sample);
 }
 
 /// `void BankMonitorInstance_Pause(BankMonitorInstance* self)` (0x2acac8): unless the instance
@@ -337,13 +336,13 @@ pub fn bank_monitor_instance_pause(c: &mut Cpu, this: u32) -> R<()> {
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    if rd32(c, this.wrapping_add(BMI_FADING)) != 0 {
+    if c.read_object::<BankMonitorInstance, _>(this, |i| i.fading) != 0 {
         return Ok(());
     }
     gcall(c, BANK_MONITOR_INSTANCE_SET_PITCH, [this, 0])?;
     gcall(c, BANK_MONITOR_INSTANCE_SET_VOLUME, [this, 0])?;
-    if rd32(c, this.wrapping_add(BMI_KIND)) == 2 {
-        let handle = rd32(c, this.wrapping_add(BMI_HANDLE));
+    if c.read_object::<BankMonitorInstance, _>(this, |i| i.kind) == 2 {
+        let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
         gcall(c, SNDMIDI_PAUSE, [handle])?;
     }
     Ok(())
@@ -631,7 +630,7 @@ u64_adapter!(
     2
 );
 
-fn a_sound_request_set_bank_sample_2(c: &mut Cpu) {
+pub(crate) fn a_sound_request_set_bank_sample_2(c: &mut Cpu) {
     sound_request_set_bank_sample_2(c, arg(c, 0), arg(c, 1), arg(c, 2));
     c.pc = c.g[RA][0] as u32;
 }

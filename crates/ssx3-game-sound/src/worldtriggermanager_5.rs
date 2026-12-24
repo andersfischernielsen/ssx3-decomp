@@ -26,6 +26,7 @@ use crate::ps2f::FpuF32;
 use crate::soundsys_23::load_trigger_bank_core;
 use crate::worldtriggermanager::{trigger_to_patch_value, world_trigger_is_type5};
 use ssx3_ee_rt::Cpu;
+use crate::sound_state::{BankMonitorInstance};
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(all(test, feature = "ee-reference"))]
 use ssx3_ee_rt::cpu::sx;
@@ -316,7 +317,7 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
         let instance = gcall(c, FIND_INSTANCE, [mgr.wrapping_add(0x1d8), handle_word, 1])?;
         if instance != 0 {
             let scaled = scaled_volume(c, this);
-            c.sw(instance.wrapping_add(0x64), scaled as u32 as u64);
+            c.object::<BankMonitorInstance>(instance).volume = scaled as u32;
         }
     }
     Ok(())

@@ -42,6 +42,7 @@ use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -159,17 +160,16 @@ const SA_COUNT: u32 = 0x4;
 const SA_BUFFERS: u32 = 0x8;
 
 /// `BankMonitorInstance` fields.
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_KIND: u32 = 0x0;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_HANDLE: u32 = 0x4;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_PLAYING: u32 = 0x8;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_FADING: u32 = 0x54;
-const BMI_TIMER: u32 = 0x58;
-const BMI_DISTANCE: u32 = 0x5c;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_RANGE: u32 = 0x8c;
-const BMI_DEFAULT_GAIN: u32 = 0x90;
-const BMI_PRIORITY: u32 = 0xb0;
-const BMI_KEY: u32 = 0xb4;
-const BMI_ID: u32 = 0xb8;
 const BMI_DEFAULT_GAIN_BITS: u32 = 0xbf80_0000;
 const BMI_FADE_TICKS: u32 = 0x19;
 const LISTENER_METHODS: u32 = 0x8d8;
@@ -730,17 +730,14 @@ pub fn stream_buffer_update_volume(c: &mut Cpu, sb: u32) -> R<()> {
 /// `void BankMonitorInstance_ctor(BankMonitorInstance *this)` (0x002ab9e0): the default
 /// distance/gain sentinels, priority 0x8000, key -1, id 0xffff, kind/fading/timer 0.
 pub fn bank_monitor_instance_ctor(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(BMI_PRIORITY), 0x8000);
-    wr32(
-        c,
-        this.wrapping_add(BMI_DEFAULT_GAIN),
-        BMI_DEFAULT_GAIN_BITS,
-    );
-    wr32(c, this.wrapping_add(BMI_KEY), u32::MAX);
-    wr32(c, this.wrapping_add(BMI_ID), 0xffff_8ad0);
-    wr32(c, this.wrapping_add(BMI_KIND), 0);
-    wr32(c, this.wrapping_add(BMI_FADING), 0);
-    wr32(c, this.wrapping_add(BMI_TIMER), 0);
+    let inst = c.object::<BankMonitorInstance>(this);
+    inst.sent_pitch = 0x8000;
+    inst.gain = BMI_DEFAULT_GAIN_BITS;
+    inst.sent_volume = u32::MAX;
+    inst.sent_pan = 0xffff_8ad0;
+    inst.kind = 0;
+    inst.fading = 0;
+    inst.locked = 0;
     this
 }
 
@@ -778,12 +775,13 @@ pub fn bank_monitor_calc_doppler_pitch(
 /// instance out, then clears its state to the constructor sentinels.
 pub fn bank_monitor_instance_reset(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, BANK_MONITOR_INSTANCE_FADE_OUT, [this])?;
-    wr32(c, this.wrapping_add(BMI_PRIORITY), 0x8000);
-    wr32(c, this.wrapping_add(BMI_ID), 0xffff);
-    wr32(c, this.wrapping_add(BMI_KEY), u32::MAX);
-    wr32(c, this.wrapping_add(BMI_KIND), 0);
-    wr32(c, this.wrapping_add(BMI_FADING), 0);
-    wr32(c, this.wrapping_add(BMI_TIMER), 0);
+    let inst = c.object::<BankMonitorInstance>(this);
+    inst.sent_pitch = 0x8000;
+    inst.sent_pan = 0xffff;
+    inst.sent_volume = u32::MAX;
+    inst.kind = 0;
+    inst.fading = 0;
+    inst.locked = 0;
     Ok(())
 }
 
@@ -791,22 +789,23 @@ pub fn bank_monitor_instance_reset(c: &mut Cpu, this: u32) -> R<()> {
 /// `+0x54` flag), clears playing and fades the instance's voice (kind 1: `SND_FadeVolume`) or
 /// stream (kind 2: `SNDMIDI_FadeVolume`) to `-1` over `0x19` ticks under the sound lock.
 pub fn bank_monitor_instance_fade_out(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(BMI_FADING)) != 0 {
+    if c.read_object::<BankMonitorInstance, _>(this, |i| i.fading) != 0 {
         return Ok(());
     }
-    let kind = rd32(c, this.wrapping_add(BMI_KIND));
-    wr32(c, this.wrapping_add(BMI_PLAYING), 0);
-    wr32(c, this.wrapping_add(BMI_FADING), 1);
+    let kind = c.read_object::<BankMonitorInstance, _>(this, |i| i.kind);
+    let inst = c.object::<BankMonitorInstance>(this);
+    inst.playing = 0;
+    inst.fading = 1;
     match kind {
         1 => {
             gcall(c, SND_LOCK, [])?;
-            let handle = rd32(c, this.wrapping_add(BMI_HANDLE));
+            let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
             gcall(c, SND_FADE_VOLUME, [handle, BMI_FADE_TICKS, u32::MAX])?;
             gcall(c, SND_UNLOCK, [])?;
         }
         2 => {
             gcall(c, SND_LOCK, [])?;
-            let handle = rd32(c, this.wrapping_add(BMI_HANDLE));
+            let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
             gcall(c, SNDMIDI_FADE_VOLUME, [handle, BMI_FADE_TICKS, u32::MAX])?;
             gcall(c, SND_UNLOCK, [])?;
         }
@@ -824,11 +823,11 @@ pub fn bank_monitor_instance_update_range(
     play_stack: u32,
     dist: FpuF32,
 ) -> R<u32> {
-    let range = FpuF32(rd32(c, this.wrapping_add(BMI_RANGE)));
+    let range = FpuF32(c.read_object::<BankMonitorInstance, _>(this, |i| i.range));
     if range.eq_s(FpuF32::ZERO) {
         return Ok(1);
     }
-    let playing = rd32(c, this.wrapping_add(BMI_PLAYING));
+    let playing = c.read_object::<BankMonitorInstance, _>(this, |i| i.playing);
     if playing != 0 {
         if range.lt(dist) {
             gcall(c, BANK_MONITOR_INSTANCE_FADE_OUT, [this])?;
@@ -857,7 +856,7 @@ pub fn bank_monitor_instance_update_distance(c: &mut Cpu, this: u32, listener: u
         gcall(c, method, [receiver, this, scratch, listener])?;
         let distance = FpuF32(c.f[0]).sqrt();
         c.f[0] = distance.0;
-        wr32(c, this.wrapping_add(BMI_DISTANCE), distance.0);
+        c.object::<BankMonitorInstance>(this).distance = distance.0;
         Ok(())
     })
 }
@@ -904,8 +903,10 @@ pub fn sound_manager_ref_dtor(c: &mut Cpu, this: u32, flags: u64, gp: u32) -> R<
 /// `void SoundRequest_SetBankSample(SoundRequest *r, int bank, int sample)` (0x002abce8):
 /// stores `sample` at `+0x10` and `bank` at `+0xc` (in the old order).
 pub fn sound_request_set_bank_sample(c: &mut Cpu, request: u32, bank: u32, sample: u32) {
-    wr32(c, request.wrapping_add(0x10), sample);
-    wr32(c, request.wrapping_add(0xc), bank);
+    // The word at +0x10 (a voice's patch, a stream's name) is lent by address and stays
+    // on the bus; the bank word is typed.
+    c.bus.write32(request.wrapping_add(0x10), sample);
+    c.object::<BankMonitorInstance>(request).bank = bank;
 }
 
 // --- Register adapters (the override table). ----------------------------------------------------

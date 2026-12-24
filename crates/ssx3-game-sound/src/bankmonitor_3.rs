@@ -30,6 +30,7 @@ use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{self, call_words, loop_head, put_text};
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -127,25 +128,9 @@ const BM_INSTANCE_SIZE: u32 = 0xc0;
 /// A `BankMonitor` instance: type (`+0`), handle (`+4`), active flag (`+8`), close state (`+0x58`),
 /// slot (`+0x60`), base volume (`+0x64`), position pointer (`+0x68`), copied position (`+0x70`),
 /// floats/words/params written by `AddInstance` (`+0x80`..`+0xa8`), close state (`+0x58`).
-const BMI_TYPE: u32 = 0x0;
-const BMI_ID: u32 = 0x4;
-const BMI_ACTIVE: u32 = 0x8;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_CLOSE_LOCKED: u32 = 0x58;
-const BMI_SLOT: u32 = 0x60;
-const BMI_VOLUME: u32 = 0x64;
-const BMI_SOURCE: u32 = 0x68;
 const BMI_SOURCE_COPY: u32 = 0x70;
-const BMI_F80: u32 = 0x80;
-const BMI_F84: u32 = 0x84;
-const BMI_F88: u32 = 0x88;
-const BMI_F8C: u32 = 0x8c;
-const BMI_F90: u32 = 0x90;
-const BMI_F94: u32 = 0x94;
-const BMI_F98: u32 = 0x98;
-const BMI_F9C: u32 = 0x9c;
-const BMI_FA0: u32 = 0xa0;
-const BMI_FA4: u32 = 0xa4;
-const BMI_PARAMS: u32 = 0xa8;
 /// "Out of BankMonitor instances" warning message (`bxLogPrintf` format string).
 const BM_FULL_MESSAGE: u32 = 0x0048_3250;
 const MINUS_ONE_F32: u32 = 0xbf80_0000;
@@ -722,68 +707,66 @@ pub fn bank_monitor_add_instance(
         let inst = instances.wrapping_add((free_full as u32).wrapping_mul(BM_INSTANCE_SIZE));
         instance = inst;
         gcall(c, BANK_MONITOR_INSTANCE_RESET, [inst])?;
-        wr32(c, inst.wrapping_add(BMI_TYPE), kind as u32);
-        wr32(c, inst.wrapping_add(BMI_ID), id as u32);
+        type Inst = BankMonitorInstance;
+        c.object::<Inst>(inst).kind = kind as u32;
+        c.object::<Inst>(inst).handle = id as u32;
         let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
         let slot_base = rd32(c, this.wrapping_add(BM_TABLE_SLOT));
         let slot = rd32(c, slot_base.wrapping_add(kind_ix.wrapping_shl(2)));
-        wr32(c, inst.wrapping_add(BMI_VOLUME), volume);
-        wr32(c, inst.wrapping_add(BMI_SLOT), slot);
+        c.object::<Inst>(inst).volume = volume;
+        c.object::<Inst>(inst).gain_ptr = slot;
         let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
         let source = rd32(
             c,
             this.wrapping_add(BM_SOURCES)
                 .wrapping_add(kind_ix.wrapping_shl(2)),
         );
-        wr32(c, inst.wrapping_add(BMI_SOURCE), source);
+        c.object::<Inst>(inst).position = source;
         let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
         let pair = this.wrapping_add(kind_ix.wrapping_shl(3));
         let lo = c.lwu(pair.wrapping_add(BM_PARAMS)) as u32;
         let hi = c.lwu(pair.wrapping_add(BM_PARAMS + 4)) as u32;
-        Addr(inst.wrapping_add(BMI_PARAMS))
-            .write_u64_unaligned(c, (lo as u64) | ((hi as u64) << 32));
+        c.bus.write32(inst.wrapping_add(0xa8), lo);
+        c.bus.write32(inst.wrapping_add(0xac), hi);
         let w = kind_word(c, this, BM_TABLE_80);
-        wr32(c, inst.wrapping_add(BMI_F80), w);
+        c.object::<Inst>(inst).owner = w;
         let w = kind_word(c, this, BM_TABLE_84);
-        wr32(c, inst.wrapping_add(BMI_F84), w);
+        c.object::<Inst>(inst).player = w;
         let fade = kind_word(c, this, BM_TABLE_FADE);
         if fade != 0 {
-            let source = rd32(c, inst.wrapping_add(BMI_SOURCE));
-            // The source is a position the caller keeps, often a rider's own.
+            let source = c.read_object::<Inst, _>(inst, |i| i.position);
+            // The source is a position the caller keeps, often a rider's own: read it
+            // through `peek_at`, since it may live inside a typed object.
             let quad = c.peek_at(&[source], |c| c.bus.read128(source));
-            wr32(
-                c,
-                inst.wrapping_add(BMI_SOURCE),
-                inst.wrapping_add(BMI_SOURCE_COPY),
-            );
             c.bus.write128(inst.wrapping_add(BMI_SOURCE_COPY), quad);
+            c.object::<Inst>(inst).position = inst.wrapping_add(BMI_SOURCE_COPY);
         }
         let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
         let p1 = rd32(c, this.wrapping_add(BM_TABLE_88)).wrapping_add(kind_ix.wrapping_shl(2));
-        let locked = rd32(c, inst.wrapping_add(BMI_CLOSE_LOCKED));
+        let locked = c.read_object::<Inst, _>(inst, |i| i.locked);
         let f1 = c.bus.read32(p1);
-        c.bus.write32(inst.wrapping_add(BMI_F88), f1);
+        c.object::<Inst>(inst).radius = f1;
         let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
         let p2 = rd32(c, this.wrapping_add(BM_TABLE_8C)).wrapping_add(kind_ix.wrapping_shl(2));
         let f2 = c.bus.read32(p2);
-        c.bus.write32(inst.wrapping_add(BMI_F8C), f2);
+        c.object::<Inst>(inst).range = f2;
         let w = kind_word(c, this, BM_TABLE_94);
-        wr32(c, inst.wrapping_add(BMI_F94), w);
+        c.object::<Inst>(inst).fixed_volume = w;
         let w = kind_word(c, this, BM_TABLE_98);
-        wr32(c, inst.wrapping_add(BMI_F98), w);
+        c.object::<Inst>(inst).volume_scale = w;
         let w9c = {
             let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
             let p = rd32(c, this.wrapping_add(BM_TABLE_9C)).wrapping_add(kind_ix.wrapping_shl(2));
             rd32(c, p)
         };
         if locked == 0 {
-            wr32(c, inst.wrapping_add(BMI_F9C), w9c);
+            c.object::<Inst>(inst).close_on_end = w9c;
         }
-        c.bus.write32(inst.wrapping_add(BMI_F90), MINUS_ONE_F32);
+        c.object::<Inst>(inst).gain = MINUS_ONE_F32;
         let w = kind_word(c, this, BM_TABLE_A0);
-        wr32(c, inst.wrapping_add(BMI_FA0), w);
+        c.object::<Inst>(inst).word_a0 = w;
         let w = kind_word(c, this, BM_TABLE_A4);
-        wr32(c, inst.wrapping_add(BMI_FA4), w);
+        c.object::<Inst>(inst).word_a4 = w;
         let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
         let source2 = rd32(
             c,
@@ -794,7 +777,7 @@ pub fn bank_monitor_add_instance(
             gcall(c, BANK_MONITOR_INSTANCE_UPDATE_DISTANCE, [inst, this])?;
         }
         let active = (!(id as u32)) >> 31;
-        wr32(c, inst.wrapping_add(BMI_ACTIVE), active);
+        c.object::<BankMonitorInstance>(inst).playing = active;
     }
     let left = rd32(c, this.wrapping_add(BM_ADD_COUNT)).wrapping_sub(1);
     wr32(c, this.wrapping_add(BM_ADD_COUNT), left);

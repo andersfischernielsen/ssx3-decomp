@@ -22,6 +22,7 @@ use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use crate::soundsys_7::IniParser;
 use crate::streamsys::{STATE_INACTIVE, STATE_PLAYING, STATE_QUEUED};
 use ssx3_ee_rt::Cpu;
@@ -71,9 +72,13 @@ const MON_PAUSED: u32 = 0x94;
 const BM_INSTANCES: u32 = 0x8ec;
 const BMI_SIZE: u32 = 0xc0;
 const BMI_COUNT: u32 = 64;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_MONITOR_TYPE: u32 = 0x0;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_BANK_ID: u32 = 0xc;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_OWNER: u32 = 0x80;
+#[cfg(all(test, feature = "ee-reference"))]
 const BMI_CALLBACK: u32 = 0xa8;
 
 /// `pathxSND_players[24]` and `pathxSND_banks[24]` (0x28-byte records).
@@ -232,9 +237,13 @@ pub fn bank_monitor_stop_by_callback(c: &mut Cpu, self_: u32, key: u64) -> R<()>
     for i in 0..BMI_COUNT {
         let base = rd32(c, self_.wrapping_add(BM_INSTANCES));
         let inst = base.wrapping_add(i.wrapping_mul(BMI_SIZE));
-        let inst_index = c.lh(inst.wrapping_add(BMI_CALLBACK + 2)) as i32;
-        let inst_fn16 = c.lh(inst.wrapping_add(BMI_CALLBACK + 4)) as i32;
-        let inst_fn32 = c.lw(inst.wrapping_add(BMI_CALLBACK + 4)) as u32 as i32;
+        let callback = [
+            rd32(c, inst.wrapping_add(0xa8)),
+            rd32(c, inst.wrapping_add(0xac)),
+        ];
+        let inst_index = ((callback[0] >> 16) as u16) as i16 as i32;
+        let inst_fn16 = (callback[1] as u16) as i16 as i32;
+        let inst_fn32 = callback[1] as i32;
         if key_index == inst_index
             && ((key_index != -1 && key_fn16 == inst_fn16) || key_fn32 == inst_fn32)
         {
@@ -250,7 +259,7 @@ pub fn bank_monitor_stop_by_owner(c: &mut Cpu, self_: u32, owner: u32) -> R<()> 
     for i in 0..BMI_COUNT {
         let base = rd32(c, self_.wrapping_add(BM_INSTANCES));
         let inst = base.wrapping_add(i.wrapping_mul(BMI_SIZE));
-        if rd32(c, inst.wrapping_add(BMI_OWNER)) == owner {
+        if c.read_object::<BankMonitorInstance, _>(inst, |i| i.owner) == owner {
             gcall(c, BANK_MONITOR_INSTANCE_RESET, [inst])?;
         }
     }
@@ -269,10 +278,10 @@ pub fn bank_monitor_stop_by_bank(c: &mut Cpu, self_: u32, id: u32, fade_time: Fp
             continue;
         }
         let inst = rd32(c, self_.wrapping_add(BM_INSTANCES)).wrapping_add(i.wrapping_mul(BMI_SIZE));
-        if rd32(c, inst.wrapping_add(BMI_MONITOR_TYPE)) != 1 {
+        if c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) != 1 {
             continue;
         }
-        if rd32(c, inst.wrapping_add(BMI_BANK_ID)) != id {
+        if c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank) != id {
             continue;
         }
         if fade_zero {

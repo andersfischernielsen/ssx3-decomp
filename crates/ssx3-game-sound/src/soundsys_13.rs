@@ -30,6 +30,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use crate::sound_state::{BankMonitorInstance};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
@@ -73,6 +74,7 @@ const CROWD_SOURCE_ACTIVE: u32 = 0x20;
 const CROWD_SOURCE_PARAM: u32 = 0x24;
 
 /// `BankMonitorInstance`: the crowd-audio owner pointer read by the pitch-bend callback.
+#[cfg(all(test, feature = "ee-reference"))]
 const VOICE_OWNER: u32 = 0x80;
 
 /// `SSXAudioSystem` fields: the monitor (`+0`), push bank/sample arrays (`+4`, `+8`), the sound
@@ -201,7 +203,7 @@ pub fn crowd_audio_instance_set_source_param(c: &mut Cpu, inst: u32, source: u64
 /// (0x2a77a8): call `CrowdAudio_UpdatePitchBend(voice->owner, voice, dt)`; `ctx`, `a2`/`a3` and
 /// `f12` are not read beyond the forwarded voice and float.
 pub fn crowd_audio_pitch_bend_callback(c: &mut Cpu, voice: u32) -> R<()> {
-    let owner = c.lw(voice.wrapping_add(VOICE_OWNER)) as u32;
+    let owner = c.read_object::<BankMonitorInstance, _>(voice, |i| i.owner);
     let _ = gcall(c, CROWD_UPDATE_PITCH_BEND, [owner, voice])?;
     Ok(())
 }
