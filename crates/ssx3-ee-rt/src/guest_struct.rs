@@ -183,6 +183,51 @@ macro_rules! guest_struct {
     };
 }
 
+/// Declare a fixed-size record embedded in guest structs (a field type of
+/// [`guest_struct!`](crate::guest_struct)): named fields at offsets, the other bytes zero when
+/// written back.
+///
+/// ```ignore
+/// guest_record! {
+///     pub struct Channel: 0xc {
+///         0x0 => pub cur: f32,
+///         0x4 => pub rate: f32,
+///         0x8 => pub target: f32,
+///     }
+/// }
+/// ```
+#[macro_export]
+macro_rules! guest_record {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident : $size:literal {
+            $( $off:literal => $(#[$fmeta:meta])* $fvis:vis $field:ident : $ty:ty ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        $vis struct $name {
+            $( $(#[$fmeta])* $fvis $field: $ty, )*
+            /// The bytes no field names, as loaded.
+            raw: [u8; $size],
+        }
+
+        impl $crate::guest_struct::GuestField for $name {
+            const SIZE: usize = $size;
+            fn from_le(b: &[u8]) -> Self {
+                Self {
+                    $( $field: <$ty as $crate::guest_struct::GuestField>::from_le(&b[$off..]), )*
+                    raw: b[..$size].try_into().expect("record bytes"),
+                }
+            }
+            fn to_le(&self, out: &mut [u8]) {
+                out[..$size].copy_from_slice(&self.raw);
+                $( $crate::guest_struct::GuestField::to_le(&self.$field, &mut out[$off..]); )*
+            }
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Cpu, GuestObject};
@@ -222,6 +267,43 @@ mod tests {
         assert_eq!(c.bus.read32(base + 8), (-0.5f32).to_bits());
         assert_eq!(c.bus.read32(base + 0xc), 0x1111_1111);
         assert_eq!(Part::guard_ranges(), vec![(4, 4), (8, 4)]);
+    }
+
+    crate::guest_record! {
+        struct Rec: 0x8 {
+            0x0 => pub a: u16,
+            0x4 => pub f: f32,
+        }
+    }
+
+    crate::guest_struct! {
+        struct WithRecs: 0x18 {
+            0x00 => pub recs: [Rec; 2],
+        }
+        partial: true
+    }
+
+    #[test]
+    fn records_round_trip_in_arrays() {
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        let bytes: Vec<u8> = (0..0x18u8).collect();
+        c.bus.write_bytes(base, &bytes);
+        let mut w = WithRecs::load(&mut c.bus, base);
+        assert_eq!(w.recs[1].a, 0x0908);
+        w.recs[1].f = 2.0;
+        w.store(&mut c.bus, base);
+        assert_eq!(c.bus.read32(base + 0xc), 2.0f32.to_bits());
+        assert_eq!(
+            c.bus.read16(base + 0xa),
+            0x0b0a,
+            "unnamed record bytes kept"
+        );
+        assert_eq!(
+            c.bus.read32(base + 0x10),
+            0x1312_1110,
+            "past the field: not owned"
+        );
     }
 
     #[test]
