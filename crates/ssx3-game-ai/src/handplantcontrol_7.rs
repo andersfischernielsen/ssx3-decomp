@@ -501,10 +501,8 @@ pub fn rider_ground_state_collide_walls(c: &mut Cpu, this: u32) -> R<()> {
         let (speed, y, ground) = read_rider(c, rider, |x| {
             (ff(x.path_dist_xy), ff(x.position[2]), ff(x.path_pos[2]))
         });
-        if speed.lt(fifty) {
-            if (ground - y).abs().lt(fifty) {
-                return Ok(());
-            }
+        if speed.lt(fifty) && (ground - y).abs().lt(fifty) {
+            return Ok(());
         }
     }
     framed(c, WALL_FRAME, |c, buf| collide_walls_hit(c, this, buf))

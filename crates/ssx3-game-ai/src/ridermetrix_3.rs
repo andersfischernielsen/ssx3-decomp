@@ -673,11 +673,9 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
         let lower_part = inv_t * out[0];
         let scale = lit(c, LIT_TARGET_SCALE);
         let mut target = (upper_part + lower_part) * scale;
-        if fakie != goofy {
-            if strength.le(zero) {
-                let slow = lit(c, LIT_SLOW_FACTOR);
-                target = target * slow;
-            }
+        if fakie != goofy && strength.le(zero) {
+            let slow = lit(c, LIT_SLOW_FACTOR);
+            target = target * slow;
         }
         let cur = terminal;
         let a = if target.lt(cur) {

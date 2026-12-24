@@ -525,10 +525,8 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
         one
     };
     let mut f5 = one;
-    if zero.lt(a) {
-        if zero.lt(climb) && material == 13 {
-            f5 = lit(c, LIT_DRAG_STEEP);
-        }
+    if zero.lt(a) && zero.lt(climb) && material == 13 {
+        f5 = lit(c, LIT_DRAG_STEEP);
     }
     let r = -a * f8;
     let r = r * (curve + lift_term);

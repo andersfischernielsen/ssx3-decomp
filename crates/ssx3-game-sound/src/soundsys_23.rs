@@ -242,55 +242,53 @@ fn store_gain(c: &mut Cpu, holder: u32, gain: u32) {
 /// source pointer, plays it and tracks it (`TrackSound(self, 6, handle, duration + 0x32, 0, 0)`).
 pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     let (human, local) = read_rider(c, rider, |x| (x.is_human, x.is_local));
-    if human != 0 {
-        if local != 0 {
-            let _ = gcall(c, SSX_AUDIO_IS_TRACKED_SOUND_PLAYING, [self_, 6, 0])?;
-            if c.g[V0][0] == 0 {
-                push_voice_entry(c, self_, 0x36)?;
+    if human != 0 && local != 0 {
+        let _ = gcall(c, SSX_AUDIO_IS_TRACKED_SOUND_PLAYING, [self_, 6, 0])?;
+        if c.g[V0][0] == 0 {
+            push_voice_entry(c, self_, 0x36)?;
 
-                let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
-                let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
-                c.f[12] = RADIUS_100;
-                c.f[13] = MINUS_ONE;
-                store_gain(c, holder, gain);
+            let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
+            c.f[12] = RADIUS_100;
+            c.f[13] = MINUS_ONE;
+            store_gain(c, holder, gain);
 
-                let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
-                let root = rd32(c, holder);
-                let _ = gcall(
-                    c,
-                    SND_PLAY_PARAMS_SET_RADIUS_VANISH,
-                    [root.wrapping_add(MGR_SUB)],
-                )?;
+            let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let root = rd32(c, holder);
+            let _ = gcall(
+                c,
+                SND_PLAY_PARAMS_SET_RADIUS_VANISH,
+                [root.wrapping_add(MGR_SUB)],
+            )?;
 
-                let holder_l = rd32(c, self_.wrapping_add(SELF_HOLDER));
-                let listener = gcall(c, SSX_AUDIO_GET_RIDER_LISTENER_INDEX, [self_, rider])?;
-                let root_l = rd32(c, holder_l);
-                let cur_l = rd32(c, root_l.wrapping_add(MGR_CUR));
-                let listener_table = rd32(c, root_l.wrapping_add(MGR_LISTENER));
-                wr32(
-                    c,
-                    listener_table.wrapping_add(cur_l.wrapping_shl(2)),
-                    listener,
-                );
+            let holder_l = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let listener = gcall(c, SSX_AUDIO_GET_RIDER_LISTENER_INDEX, [self_, rider])?;
+            let root_l = rd32(c, holder_l);
+            let cur_l = rd32(c, root_l.wrapping_add(MGR_CUR));
+            let listener_table = rd32(c, root_l.wrapping_add(MGR_LISTENER));
+            wr32(
+                c,
+                listener_table.wrapping_add(cur_l.wrapping_shl(2)),
+                listener,
+            );
 
-                let holder_s = rd32(c, self_.wrapping_add(SELF_HOLDER));
-                let root_s = rd32(c, holder_s);
-                let cur_s = rd32(c, root_s.wrapping_add(MGR_CUR));
-                let source = root_s
-                    .wrapping_add(cur_s.wrapping_shl(2))
-                    .wrapping_add(MGR_TGT);
-                wr32(c, source, rider.wrapping_add(RIDER_SOURCE));
+            let holder_s = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let root_s = rd32(c, holder_s);
+            let cur_s = rd32(c, root_s.wrapping_add(MGR_CUR));
+            let source = root_s
+                .wrapping_add(cur_s.wrapping_shl(2))
+                .wrapping_add(MGR_TGT);
+            wr32(c, source, rider.wrapping_add(RIDER_SOURCE));
 
-                let handle = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
-                let holder_t = rd32(c, self_.wrapping_add(SELF_HOLDER));
-                let root_t = rd32(c, holder_t);
-                let duration = rd32(c, root_t.wrapping_add(MGR_DURATION));
-                let _ = gcall(
-                    c,
-                    SSX_AUDIO_TRACK_SOUND,
-                    [self_, 6, handle, duration.wrapping_add(0x32), 0, 0],
-                )?;
-            }
+            let handle = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+            let holder_t = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let root_t = rd32(c, holder_t);
+            let duration = rd32(c, root_t.wrapping_add(MGR_DURATION));
+            let _ = gcall(
+                c,
+                SSX_AUDIO_TRACK_SOUND,
+                [self_, 6, handle, duration.wrapping_add(0x32), 0, 0],
+            )?;
         }
     }
     Ok(())
@@ -306,17 +304,15 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
 pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R<()> {
     let rider_low = rider as u32;
     let (human, local) = read_rider(c, rider_low, |x| (x.is_human, x.is_local));
-    if human != 0 {
-        if local != 0 {
-            let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
-            if c.g[V0][0] == 0 {
-                push_voice_entry(c, self_, 0x7b)?;
+    if human != 0 && local != 0 {
+        let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+        if c.g[V0][0] == 0 {
+            push_voice_entry(c, self_, 0x7b)?;
 
-                let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
-                let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
-                store_gain(c, holder, gain);
-                let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
-            }
+            let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
+            store_gain(c, holder, gain);
+            let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
         }
     }
 
