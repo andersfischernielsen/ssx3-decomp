@@ -1,6 +1,6 @@
 //! `avalanche_5` (visualfx), native (`docs/plans/single-loop.md`, cluster n27, list
 //! `list-n27-visualfx-avalanche-5`): `Avalanche_Stop`, `Avalanche_ExportHistoryFiles`, the two
-//! held history-file functions and `Avalanche_DebugDrawInstance`.
+//! history-file functions and `Avalanche_DebugDrawInstance`.
 //!
 //! Guest objects, the danger-manager chain, the render-state stack records and the line-record
 //! table stay in guest RAM at their real addresses and layouts, reached through named offsets.
@@ -15,19 +15,12 @@
 //! call; the old `Math_SinCos` call (0x0031be50) is folded to the same pure core to produce
 //! those values (and dropped from the boundary call log).
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back or passed on across calls; the old register-level bodies stay in `ssx3-game`):
-//! - `Avalanche_WriteHistoryFile` (0x002d83b8): its `0x180`-byte frame holds the `0x100`-byte
-//!   filename at `frame+0x00..frame+0xff`, written by legacy `sprintf` (0x00417828) and passed as
-//!   `a0` to legacy `FILESYS_opensync` (0x003debf0), and the fd out-word at
-//!   `frame+0x104..frame+0x107`, written through `a3` by `opensync` and read back for the
-//!   `Avalanche_WriteData` calls and `FILESYS_closesync`. Frontier: `frame+0x00..frame+0xff`
-//!   and `frame+0x104..frame+0x107`.
-//! - `Avalanche_LoadHistoryFile` (0x002d87d0): its `0x140`-byte frame holds the same `0x100`-byte
-//!   filename at `frame+0x00..frame+0xff` (legacy `sprintf` -> legacy `FILESYS_opensync`) and the
-//!   fd out-word at `frame+0x100..frame+0x103`, written by `opensync` and read back for
-//!   `FILESYS_readsync`/`FILESYS_closesync`. Frontier: `frame+0x00..frame+0xff` and
-//!   `frame+0x100..frame+0x103`.
+//! `Avalanche_WriteHistoryFile` (0x002d83b8) and `Avalanche_LoadHistoryFile` (0x002d87d0) are
+//! typed too: the course's file name is formatted in Rust (`sprintf_guest_format`) and lent to
+//! the owned `ea_file_open_value` core as a NUL-terminated `with_stack` buffer, the open handle
+//! is a Rust value (no out-word), and `ea_file_read`/`ea_file_close` are called directly. The
+//! only lent cells are the source buffers of `Avalanche_WriteData` (the magic, the size and the
+//! 16-bit headers), a `with_stack` buffer typed code fills and lends to one call.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -36,7 +29,7 @@
 //! `Math_SinCos` outputs, and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::arg;
+use crate::abi::{arg, arg64};
 use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
@@ -44,6 +37,8 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_sys::eafile::{ea_file_close, ea_file_open_value, ea_file_read};
+use ssx3_game_sys::printf::{sprintf_guest_format, Arg};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,11 +49,21 @@ const AVALANCHE_RELEASE_INSTANCE: u32 = 0x002d_7dd8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_AVALANCHE: u32 = 0x0029_def0;
 const AVALANCHE_WRITE_HISTORY_FILE: u32 = 0x002d_83b8;
+const CBE_GET_BE: u32 = 0x0014_dc80;
+const CBE_GET_INTERFACE: u32 = 0x0014_dd58;
+const LOCATION_GET_ID: u32 = 0x0014_4be0;
+const LOCATION_GET_FILE: u32 = 0x0014_4c48;
+const AVALANCHE_WRITE_DATA: u32 = 0x002d_82a0;
+const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
+const AVALANCHE_APPLY_HISTORY_DATA: u32 = 0x002d_a028;
+const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 
 /// The history file name suffixes written by `Avalanche_ExportHistoryFiles`.
 const HISTORY_SUFFIX_XAV: u32 = 0x004a_3ad0;
 const HISTORY_SUFFIX_SAV: u32 = 0x004a_3ad8;
 const HISTORY_SUFFIX_GAV: u32 = 0x004a_3ae0;
+/// The history file path format (`"%s%s.j"`-style: course location file, then the suffix).
+const HISTORY_PATH_FORMAT: u32 = 0x004a_3af0;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -76,6 +81,37 @@ const GAME_VIEW_MAN: u32 = 0x0c;
 #[cfg(all(test, feature = "ee-reference"))]
 const VIEW_MAN_DANGER: u32 = 0xa8;
 const DANGER_AVALANCHES: u32 = 0x708;
+
+/// History-file globals (`gp + n`): the avalanche list head, the save/load request flags, the
+/// resolve/bad-cookie flags and the loaded file data pointer with its ownership flag.
+const GP_SAVE: u32 = 0x958;
+const GP_LOAD: u32 = 0x95c;
+const GP_AVALANCHE_LIST: u32 = 0x9c0;
+const GP_FILE_DATA: u32 = 0x9c4;
+const GP_FILE_OWNED: u32 = 0x9c8;
+const GP_RESOLVED: u32 = 0x9cc;
+const GP_BAD_COOKIE: u32 = 0x9d4;
+/// `tAvalanche`: node list, next avalanche, collision and ground-collision counts, the
+/// collision `(time, instance)` pairs and the ground-collision `(time, node id)` halfword pairs.
+const AV_NODES: u32 = 0x04;
+const AV_NEXT: u32 = 0x08;
+const AV_NUM_COLLISIONS: u32 = 0x0c;
+const AV_NUM_GROUND: u32 = 0x0e;
+const AV_COLLISIONS: u32 = 0x10;
+const AV_GROUND: u32 = 0x110;
+/// `tAvalancheNode`: start vector, history pointer, next node and the life (a float).
+const ND_START: u32 = 0xe0;
+const ND_NEXT: u32 = 0xf4;
+const ND_HISTORY: u32 = 0xfc;
+const ND_LIFE: u32 = 0x100;
+/// A collision's instance record: the resource id.
+const INST_RID: u32 = 0x78;
+/// The history file magic, the open flags and the I/O priority (ticks).
+const HISTORY_MAGIC: u32 = 0x02be_ef00;
+const HISTORY_NODE_MARKER: u32 = 0xbeef;
+const OPEN_WRITE_FLAGS: u32 = 0x26;
+const OPEN_READ_FLAGS: u32 = 1;
+const FILE_PRIORITY: u32 = 100;
 
 /// `Avalanche_DebugDrawInstance` globals and layouts.
 const GP_RENDERER: u32 = 0x854;
@@ -270,8 +306,247 @@ pub fn avalanche_export_history_files(c: &mut Cpu) -> R<()> {
     Ok(())
 }
 
-// --- Avalanche_WriteHistoryFile (0x002d83b8) and Avalanche_LoadHistoryFile (0x002d87d0) are
-// held out of TYPED under Rule 4 (see the module doc for their exact frontiers).
+// --- The history files (0x002d83b8, 0x002d87d0). -----------------------------------------------
+
+/// Run `f` with a lent frame of `bytes` bytes below `sp` (the accepted `with_stack` bridge).
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(base);
+    let result = f(c, base);
+    if result.is_ok() {
+        c.g[SP][0] = old;
+    }
+    result
+}
+
+/// The history file path of the current course: `sprintf(buf, "%s%s.j", locationFile, suffix)`
+/// as owned bytes, from the location interface's file name.
+fn history_path(c: &mut Cpu, suffix: u32) -> R<Vec<u8>> {
+    let be = call_full(c, CBE_GET_BE, [0; 8])?;
+    let iface = call_full(c, CBE_GET_INTERFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+    let id = call_full(c, LOCATION_GET_ID, [iface, 0, 0, 0, 0, 0, 0, 0])?;
+    let file = call_full(c, LOCATION_GET_FILE, [iface, id, 0, 0, 0, 0, 0, 0])?;
+    Ok(sprintf_guest_format(
+        c,
+        HISTORY_PATH_FORMAT,
+        &[Arg::GuestStr(file as u32), Arg::GuestStr(suffix)],
+    ))
+}
+
+/// Run `f` with `path` lent as a NUL-terminated guest string (the file layer takes a pointer).
+fn with_path<T>(c: &mut Cpu, path: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let bytes = (path.len() as u32 + 1 + 15) & !15;
+    with_stack(c, bytes, |c, buf| {
+        for (i, b) in path.iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), *b as u64);
+        }
+        c.sb(buf.wrapping_add(path.len() as u32), 0);
+        f(c, buf)
+    })
+}
+
+/// `int Avalanche_WriteData(direct, handle, offset, src, stride, rows)` (0x2d82a0) by address:
+/// the number of bytes it covers (its 32-bit result).
+fn write_data(
+    c: &mut Cpu,
+    direct: u64,
+    fd: u32,
+    offset: u32,
+    src: u32,
+    stride: u32,
+    rows: u64,
+) -> R<u32> {
+    let r = call_full(
+        c,
+        AVALANCHE_WRITE_DATA,
+        [
+            direct,
+            sx(fd),
+            sx(offset),
+            sx(src),
+            stride as u64,
+            rows,
+            0,
+            0,
+        ],
+    )?;
+    Ok(r as u32)
+}
+
+/// The size of the history file body: per node `0x10 + life * 10`, per avalanche `4`, `8` per
+/// collision and `4` per ground collision (32-bit wrapping sums, as the old body's).
+fn history_size(c: &mut Cpu, list: u32) -> u32 {
+    let mut size = 0u32;
+    let mut avalanche = list;
+    while avalanche != 0 {
+        let mut node = rd32(c, avalanche.wrapping_add(AV_NODES));
+        while node != 0 {
+            let life = FpuF32(rd32(c, node.wrapping_add(ND_LIFE))).to_i32();
+            size = size
+                .wrapping_add(0x10)
+                .wrapping_add(life.wrapping_mul(10) as u32);
+            node = rd32(c, node.wrapping_add(ND_NEXT));
+        }
+        let collisions = c.lhu(avalanche.wrapping_add(AV_NUM_COLLISIONS)) as u32;
+        let ground = c.lhu(avalanche.wrapping_add(AV_NUM_GROUND)) as u32;
+        size = size
+            .wrapping_add(4)
+            .wrapping_add(collisions.wrapping_mul(8))
+            .wrapping_add(ground.wrapping_mul(4));
+        avalanche = rd32(c, avalanche.wrapping_add(AV_NEXT));
+    }
+    size
+}
+
+/// The body of `Avalanche_WriteHistoryFile` once the file is open: the magic, the size, then
+/// every avalanche's nodes (marker, byte length, start vector, history rows), counts,
+/// collisions and ground collisions, each written at the running offset.
+fn write_history_body(c: &mut Cpu, direct: u64, fd: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    // `cell`: the lent source words of `Avalanche_WriteData`: +0 header, +4 magic, +8 size.
+    with_stack(c, 0x10, |c, cell| {
+        let header = cell;
+        let list = rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST));
+        let size = history_size(c, list);
+        c.sw(cell.wrapping_add(4), HISTORY_MAGIC as u64);
+        c.sw(cell.wrapping_add(8), size as u64);
+        write_data(c, direct, fd, 0, cell.wrapping_add(4), 4, 1)?;
+        write_data(c, direct, fd, 4, cell.wrapping_add(8), 4, 1)?;
+        let mut off = 8u32;
+        let mut avalanche = list;
+        while avalanche != 0 {
+            let mut node = rd32(c, avalanche.wrapping_add(AV_NODES));
+            while node != 0 {
+                c.sh(header, HISTORY_NODE_MARKER as u64);
+                off = off.wrapping_add(write_data(c, direct, fd, off, header, 2, 1)?);
+                let life = FpuF32(rd32(c, node.wrapping_add(ND_LIFE))).to_i32();
+                let bytes = (life.wrapping_mul(10) as u32).wrapping_add(0xc);
+                c.sh(header, bytes as u64);
+                off = off.wrapping_add(write_data(c, direct, fd, off, header, 2, 1)?);
+                off = off.wrapping_add(write_data(
+                    c,
+                    direct,
+                    fd,
+                    off,
+                    node.wrapping_add(ND_START),
+                    4,
+                    3,
+                )?);
+                let life = FpuF32(rd32(c, node.wrapping_add(ND_LIFE))).to_i32();
+                let history = rd32(c, node.wrapping_add(ND_HISTORY));
+                off = off.wrapping_add(write_data(c, 1, fd, off, history, 10, sx(life as u32))?);
+                node = rd32(c, node.wrapping_add(ND_NEXT));
+            }
+            let collisions = c.lhu(avalanche.wrapping_add(AV_NUM_COLLISIONS)) as u32;
+            c.sh(header, collisions as u64);
+            off = off.wrapping_add(write_data(c, direct, fd, off, header, 2, 1)?);
+            let ground = c.lhu(avalanche.wrapping_add(AV_NUM_GROUND)) as u32;
+            c.sh(header, ground as u64);
+            off = off.wrapping_add(write_data(c, direct, fd, off, header, 2, 1)?);
+            for k in 0..collisions {
+                let slot = avalanche.wrapping_add(AV_COLLISIONS).wrapping_add(8 * k);
+                off = off.wrapping_add(write_data(c, direct, fd, off, slot, 4, 1)?);
+                let inst = rd32(c, slot.wrapping_add(4));
+                off = off.wrapping_add(write_data(
+                    c,
+                    direct,
+                    fd,
+                    off,
+                    inst.wrapping_add(INST_RID),
+                    4,
+                    1,
+                )?);
+            }
+            for k in 0..ground {
+                let slot = avalanche.wrapping_add(AV_GROUND).wrapping_add(4 * k);
+                off = off.wrapping_add(write_data(c, direct, fd, off, slot.wrapping_add(2), 2, 1)?);
+                off = off.wrapping_add(write_data(c, direct, fd, off, slot, 2, 1)?);
+            }
+            avalanche = rd32(c, avalanche.wrapping_add(AV_NEXT));
+        }
+        Ok(())
+    })
+}
+
+/// `void Avalanche_WriteHistoryFile(bool direct, const char* name)` (0x2d83b8,
+/// `cAvalanche::SaveData`): when the avalanche list exists, open the course's history file
+/// (`<location file><name>`), write the magic, the size and then every avalanche's nodes,
+/// collisions and ground collisions (`direct` is forwarded whole to the data writer; node
+/// histories are always written as they are), close it and clear the save request. With no
+/// list nothing happens, not even the request flag.
+pub fn avalanche_write_history_file(c: &mut Cpu, direct: u64, name: u32) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    if rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST)) == 0 {
+        return Ok(());
+    }
+    let path = history_path(c, name)?;
+    with_path(c, &path, |c, buf| {
+        let (opened, fd) = ea_file_open_value(c, buf, OPEN_WRITE_FLAGS, FILE_PRIORITY)?;
+        if opened {
+            write_history_body(c, direct, fd)?;
+            ea_file_close(c, fd, FILE_PRIORITY)?;
+        }
+        Ok(())
+    })?;
+    c.sw(gp.wrapping_add(GP_SAVE), 0);
+    Ok(())
+}
+
+/// The opened-file branch of `Avalanche_LoadHistoryFile`: free the old histories and (when
+/// owned) the old file data, read the 8-byte header into a new buffer and, when its magic
+/// matches, read the history into a new buffer of the stored size and close the file. A bad
+/// magic drops the file data and leaves the file open (as the old body does). `tag` is the
+/// path buffer the allocations are named with.
+fn load_history_file_data(c: &mut Cpu, gp: u32, tag: u32, fd: u32) -> R<()> {
+    call_full(c, AVALANCHE_FREE_HISTORIES, [0; 8])?;
+    let data = rd32(c, gp.wrapping_add(GP_FILE_DATA));
+    let owned = rd32(c, gp.wrapping_add(GP_FILE_OWNED));
+    if data != 0 && owned != 0 {
+        call_full(c, EA_MEM_FREE, [sx(data), 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    let header = call_full(c, OPERATOR_NEW_TAG, [8, sx(tag), 0, 0, 0, 0, 0, 0])?;
+    ea_file_read(c, fd, 0, header as u32, 8, FILE_PRIORITY)?;
+    if rd32(c, header as u32) != HISTORY_MAGIC {
+        if header != 0 {
+            call_full(c, EA_MEM_FREE, [header, 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        c.sw(gp.wrapping_add(GP_FILE_DATA), 0);
+        c.sw(gp.wrapping_add(GP_FILE_OWNED), 0);
+        return Ok(());
+    }
+    let size = rd32(c, (header as u32).wrapping_add(4));
+    if header != 0 {
+        call_full(c, EA_MEM_FREE, [header, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    let body = call_full(c, OPERATOR_NEW_TAG, [sx(size), sx(tag), 0, 0, 0, 0, 0, 0])?;
+    c.sw(gp.wrapping_add(GP_FILE_OWNED), 1);
+    c.sw(gp.wrapping_add(GP_FILE_DATA), body as u32 as u64);
+    ea_file_read(c, fd, 0, body as u32, size.wrapping_add(8), FILE_PRIORITY)?;
+    ea_file_close(c, fd, FILE_PRIORITY)?;
+    c.sw(gp.wrapping_add(GP_BAD_COOKIE), 0);
+    Ok(())
+}
+
+/// `void Avalanche_LoadHistoryFile(void)` (0x2d87d0): mark the history unresolved and bad,
+/// open the course's `sav` history file and, when it opens, (re)load the file data; then clear
+/// the load request and apply the loaded history.
+pub fn avalanche_load_history_file(c: &mut Cpu) -> R<()> {
+    let gp = c.g[GP][0] as u32;
+    let path = history_path(c, HISTORY_SUFFIX_SAV)?;
+    c.sw(gp.wrapping_add(GP_RESOLVED), 0);
+    c.sw(gp.wrapping_add(GP_BAD_COOKIE), 1);
+    with_path(c, &path, |c, buf| {
+        let (opened, fd) = ea_file_open_value(c, buf, OPEN_READ_FLAGS, FILE_PRIORITY)?;
+        if opened {
+            load_history_file_data(c, gp, buf, fd)?;
+        }
+        Ok(())
+    })?;
+    c.sw(gp.wrapping_add(GP_LOAD), 0);
+    call_full(c, AVALANCHE_APPLY_HISTORY_DATA, [0; 8])?;
+    Ok(())
+}
 
 // --- Avalanche_DebugDrawInstance (0x002d8a00). ------------------------------------------------
 
@@ -402,6 +677,18 @@ fn a_avalanche_export_history_files(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_avalanche_write_history_file(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_write_history_file(c, arg64(c, 0), arg(c, 1));
+    done_void(c, ra, r);
+}
+
+fn a_avalanche_load_history_file(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_load_history_file(c);
+    done_void(c, ra, r);
+}
+
 fn a_avalanche_debug_draw_instance(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = avalanche_debug_draw_instance(c, arg(c, 0));
@@ -415,6 +702,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x002d_8258,
         a_avalanche_export_history_files,
         "Avalanche_ExportHistoryFiles",
+    ),
+    (
+        0x002d_83b8,
+        a_avalanche_write_history_file,
+        "Avalanche_WriteHistoryFile",
+    ),
+    (
+        0x002d_87d0,
+        a_avalanche_load_history_file,
+        "Avalanche_LoadHistoryFile",
     ),
     (
         0x002d_8a00,
@@ -431,7 +728,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -445,6 +742,27 @@ mod tests {
     const AUDIO_RET: u32 = F + 0x3e000;
     const DRAW_TARGET: u32 = F + 0x3e800;
     const MATH_SIN_COS: u32 = 0x0031_be50;
+    // The history-file fixtures: the location file name, the guest name, the open-succeeded
+    // word, the bump allocator, the file image the read fake copies and the avalanche objects.
+    const LOC_FILE: u32 = F + 0x10000;
+    const NAME: u32 = F + 0x10100;
+    const OPEN_OK: u32 = F + 0x10200;
+    const ALLOC_COUNT: u32 = F + 0x30000;
+    const IMAGE: u32 = F + 0x30100;
+    const HEAP: u32 = F + 0x20000;
+    const AVALANCHES: u32 = F + 0x11000;
+    const NODES: u32 = F + 0x13000;
+    const INSTANCES: u32 = F + 0x14000;
+    const HISTORIES: u32 = F + 0x15000;
+    const QUEUE_OPEN: u32 = 0x003d_d4e8;
+    const QUEUE_CLOSE: u32 = 0x003d_d5a0;
+    const WAIT_REQUEST: u32 = 0x003d_d1d8;
+    const GET_REQUEST_STATUS: u32 = 0x003d_ce90;
+    const RELEASE_REQUEST: u32 = 0x003d_d310;
+    const TRANSFER_CHUNKED: u32 = 0x003d_eb50;
+    const EA_FILE_OPEN: u32 = 0x003d_ebf0;
+    const EA_FILE_READ: u32 = 0x003d_ec60;
+    const EA_FILE_CLOSE: u32 = 0x003d_eca0;
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
@@ -475,6 +793,114 @@ mod tests {
         fake_002d7dd8, AVALANCHE_RELEASE_INSTANCE, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_ee::s09::f_002d7dd8__generated;
         fake_0029def0, SSX_AUDIO_AVALANCHE, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_ee::s08::f_0029def0__generated;
         fake_002d83b8, AVALANCHE_WRITE_HISTORY_FILE, ssx3_ee::s09::OVERRIDE_002D83B8, ssx3_ee::s09::f_002d83b8__generated;
+        fake_0014dc80, CBE_GET_BE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated;
+        fake_0014dd58, CBE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_ee::s01::f_0014dd58__generated;
+        fake_00144be0, LOCATION_GET_ID, ssx3_ee::s01::OVERRIDE_00144BE0, ssx3_ee::s01::f_00144be0__generated;
+        fake_002d9a80, AVALANCHE_FREE_HISTORIES, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_ee::s09::f_002d9a80__generated;
+        fake_002da028, AVALANCHE_APPLY_HISTORY_DATA, ssx3_ee::s09::OVERRIDE_002DA028, ssx3_ee::s09::f_002da028__generated;
+        fake_003dd4e8, QUEUE_OPEN, ssx3_ee::s14::OVERRIDE_003DD4E8, ssx3_ee::s14::f_003dd4e8__generated;
+        fake_003dd5a0, QUEUE_CLOSE, ssx3_ee::s14::OVERRIDE_003DD5A0, ssx3_ee::s14::f_003dd5a0__generated;
+        fake_003dd1d8, WAIT_REQUEST, ssx3_ee::s14::OVERRIDE_003DD1D8, ssx3_ee::s14::f_003dd1d8__generated;
+        fake_003dd310, RELEASE_REQUEST, ssx3_ee::s14::OVERRIDE_003DD310, ssx3_ee::s14::f_003dd310__generated;
+    }
+
+    /// `cBENewRaceInterface_getLocationFile`: the fixture's location file name.
+    fn fake_00144c48(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_00144c48),
+                ssx3_ee::s01::f_00144c48__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, LOCATION_GET_FILE, ra);
+        c.g[V0][0] = sx(LOC_FILE);
+    }
+
+    /// `Avalanche_WriteData`: answers `stride * rows`, the byte count it covers.
+    fn fake_002d82a0(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_002d82a0),
+                ssx3_ee::s09::f_002d82a0__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        let size = (c.g[T0][0] as u32).wrapping_mul(c.g[T1][0] as u32);
+        fakes::fake(c, AVALANCHE_WRITE_DATA, ra);
+        c.g[V0][0] = sx(size);
+    }
+
+    /// `FILESYS_getstatus`: 1 (the open succeeded) when the fixture says so.
+    fn fake_003dce90(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_003dce90),
+                ssx3_ee::s14::f_003dce90__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, GET_REQUEST_STATUS, ra);
+        c.g[V0][0] = c.bus.read32(OPEN_OK) as u64;
+    }
+
+    /// The chunked transfer behind `EAFile_Read`: copies the fixture's file image into the
+    /// buffer (`a2`), at most `a3` bytes (and 0x100).
+    fn fake_003deb50(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_003deb50),
+                ssx3_ee::s14::f_003deb50__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        let (buffer, bytes) = (c.g[A2][0] as u32, (c.g[A3][0] as u32).min(0x100));
+        fakes::fake(c, TRANSFER_CHUNKED, ra);
+        for i in 0..bytes {
+            let b = c.bus.read8(IMAGE + i);
+            c.bus.write8(buffer.wrapping_add(i), b);
+        }
+    }
+
+    /// `operator_new_tag`: the next 0x400-byte block of the fixture heap.
+    fn fake_00317e30(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_00317e30),
+                ssx3_ee::s10::f_00317e30__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, OPERATOR_NEW_TAG, ra);
+        let n = c.bus.read32(ALLOC_COUNT);
+        c.bus.write32(ALLOC_COUNT, n + 1);
+        c.g[V0][0] = sx(HEAP + 0x400 * n);
+    }
+
+    /// `sprintf`: the real producer, folded (the typed side formats the path in Rust).
+    fn fake_00417828(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_00417828),
+                ssx3_ee::s15::f_00417828__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+    }
+
+    /// The file layer's own entries run real code on the old side (their queue calls are the
+    /// fakes above, which the typed side's owned cores call as well) and are not compared.
+    fn file_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            EA_FILE_OPEN | EA_FILE_READ | EA_FILE_CLOSE => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
     }
 
     fn fake_0028b180(c: &mut Cpu) {
@@ -518,6 +944,81 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
                 fake_0028b180,
                 prev_cell(fake_0028b180),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                fake_0014dc80,
+                prev_cell(fake_0014dc80),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                fake_0014dd58,
+                prev_cell(fake_0014dd58),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BE0),
+                fake_00144be0,
+                prev_cell(fake_00144be0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144C48),
+                fake_00144c48,
+                prev_cell(fake_00144c48),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D82A0),
+                fake_002d82a0,
+                prev_cell(fake_002d82a0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D9A80),
+                fake_002d9a80,
+                prev_cell(fake_002d9a80),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA028),
+                fake_002da028,
+                prev_cell(fake_002da028),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                fake_00317e30,
+                prev_cell(fake_00317e30),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                fake_00417828,
+                prev_cell(fake_00417828),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD4E8),
+                fake_003dd4e8,
+                prev_cell(fake_003dd4e8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD5A0),
+                fake_003dd5a0,
+                prev_cell(fake_003dd5a0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD1D8),
+                fake_003dd1d8,
+                prev_cell(fake_003dd1d8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD310),
+                fake_003dd310,
+                prev_cell(fake_003dd310),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DCE90),
+                fake_003dce90,
+                prev_cell(fake_003dce90),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEB50),
+                fake_003deb50,
+                prev_cell(fake_003deb50),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -767,6 +1268,169 @@ mod tests {
                     });
             },
             drop_sin_cos,
+            &[],
+        );
+    }
+
+    fn put_str(c: &mut Cpu, at: u32, text: &[u8]) {
+        for (i, b) in text.iter().enumerate() {
+            c.bus.write8(at + i as u32, *b);
+        }
+        c.bus.write8(at + text.len() as u32, 0);
+    }
+
+    /// The path fixtures shared by both history tests: the format and suffix strings (read-only
+    /// data is zero in the test machine), the location file name, the open result.
+    fn history_fixture(c: &mut Cpu, seed: u32) {
+        put_str(c, HISTORY_PATH_FORMAT, b"%s%s.j");
+        put_str(c, HISTORY_SUFFIX_XAV, b"xav");
+        put_str(c, HISTORY_SUFFIX_SAV, b"sav");
+        put_str(c, HISTORY_SUFFIX_GAV, b"gav");
+        put_str(c, LOC_FILE, b"course/ara1/");
+        put_str(c, NAME, b"nme");
+        c.bus.write32(OPEN_OK, if seed % 5 == 4 { 0 } else { 1 });
+        c.bus.write32(ALLOC_COUNT, 0);
+    }
+
+    /// Build `0..=2` avalanches with `0..=2` nodes each (lives from truncating to saturating),
+    /// collisions and ground collisions; returns the list head.
+    fn build_avalanches(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
+        let lives = [0.0f32, -1.0, 1.0, 2.5, 3.0, 7.9, 1.0e10];
+        let count = (seed / 3) % 3;
+        let mut head = 0u32;
+        let mut node_n = 0u32;
+        for i in (0..count).rev() {
+            let av = AVALANCHES + 0x400 * i;
+            let nodes = (seed / 2 + i) % 3;
+            let mut node_head = 0u32;
+            for _ in 0..nodes {
+                let node = NODES + 0x200 * node_n;
+                let life = lives[(r.next_u32() % lives.len() as u32) as usize];
+                c.bus.write32(node + ND_LIFE, life.to_bits());
+                c.bus.write32(node + ND_HISTORY, HISTORIES + 0x40 * node_n);
+                c.bus.write32(node + ND_NEXT, node_head);
+                for k in 0..3 {
+                    c.bus.write32(node + ND_START + 4 * k, r.next_u32());
+                }
+                node_head = node;
+                node_n += 1;
+            }
+            let collisions = (seed + i) % 4;
+            let ground = (seed / 4 + i) % 3;
+            c.bus.write32(av + AV_NODES, node_head);
+            c.bus.write32(av + AV_NEXT, head);
+            c.bus.write16(av + AV_NUM_COLLISIONS, collisions as u16);
+            c.bus.write16(av + AV_NUM_GROUND, ground as u16);
+            for k in 0..collisions {
+                let inst = INSTANCES + 0x100 * (4 * i + k);
+                c.bus.write32(av + AV_COLLISIONS + 8 * k, r.next_u32());
+                c.bus.write32(av + AV_COLLISIONS + 8 * k + 4, inst);
+                c.bus.write32(inst + INST_RID, r.next_u32());
+            }
+            for k in 0..ground {
+                c.bus.write16(av + AV_GROUND + 4 * k, r.next_u32() as u16);
+                c.bus
+                    .write16(av + AV_GROUND + 4 * k + 2, r.next_u32() as u16);
+            }
+            head = av;
+        }
+        head
+    }
+
+    fn old_write_history(c: &mut Cpu) {
+        ssx3_ee::s09::f_002d83b8__generated(c);
+    }
+
+    fn new_write_history(c: &mut Cpu) {
+        a_avalanche_write_history_file(c);
+    }
+
+    // --- Avalanche_WriteHistoryFile (0x002d83b8). ----------------------------------------------
+    // Branches reached: no avalanche list (nothing happens, the save flag stays set) and a list
+    // of 1..2 avalanches; open failing (no writes, no close, flag cleared) and succeeding;
+    // direct 0 / 1 / noncanonical high bits forwarded whole to the data writer; avalanches with
+    // 0..2 nodes (lives 0, -1, 1, 2.5, 3, 7.9 and a saturating 1e10: the size sum and the
+    // per-node byte length wrap as in the old body), 0..3 collisions and 0..2 ground
+    // collisions (the ground pair is written time-halfword first). The old `sprintf` and the
+    // file layer's own entries are folded/dropped: the typed side formats the path in Rust and
+    // calls the owned open/close cores, whose queue calls are the same fakes. Not reached:
+    // unwind paths and loop events (no cycles charged).
+    #[test]
+    fn avalanche_write_history_file_boundary() {
+        fakes::boundary_mapped(
+            old_write_history,
+            new_write_history,
+            160,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_83b8);
+                history_fixture(c, seed);
+                let list = if seed % 8 == 0 {
+                    0
+                } else {
+                    build_avalanches(c, &mut r, seed)
+                };
+                c.bus.write32(GAME_GP.wrapping_add(GP_AVALANCHE_LIST), list);
+                c.bus.write32(GAME_GP.wrapping_add(GP_SAVE), 1);
+                c.g[A0][0] = (seed % 2) as u64
+                    | (if (seed / 7) % 4 == 0 {
+                        0xdead_beef_0000_0000
+                    } else {
+                        0
+                    });
+                c.g[A1][0] = NAME as u64;
+            },
+            file_map,
+            &[],
+        );
+    }
+
+    fn old_load_history(c: &mut Cpu) {
+        ssx3_ee::s09::f_002d87d0__generated(c);
+    }
+
+    fn new_load_history(c: &mut Cpu) {
+        a_avalanche_load_history_file(c);
+    }
+
+    // --- Avalanche_LoadHistoryFile (0x002d87d0). -----------------------------------------------
+    // Branches reached: open failing (flags set, nothing else) and succeeding; old file data
+    // absent, owned (freed) and unowned (kept); file magic good (size 0 / 0x10 / 0x24: body
+    // allocated, read with size + 8, file closed, bad-cookie cleared) and bad (header freed,
+    // file data and ownership cleared, file left open). Not reached: a null header buffer (the
+    // fixture allocator never answers 0) and unwind paths. Allocations are named with the lent
+    // path buffer (a stack pointer, equal in the comparison).
+    #[test]
+    fn avalanche_load_history_file_boundary() {
+        fakes::boundary_mapped(
+            old_load_history,
+            new_load_history,
+            160,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_87d0);
+                history_fixture(c, seed);
+                let magic = if seed % 3 == 2 {
+                    r.next_u32() | 1
+                } else {
+                    HISTORY_MAGIC
+                };
+                let size = [0u32, 0x10, 0x24][(seed / 3 % 3) as usize];
+                c.bus.write32(IMAGE, magic);
+                c.bus.write32(IMAGE + 4, size);
+                for i in 0..0x30u32 {
+                    c.bus.write8(IMAGE + 8 + i, r.next_u32() as u8);
+                }
+                let data = match seed % 4 {
+                    0 => 0,
+                    _ => F + 0x3a000,
+                };
+                c.bus.write32(GAME_GP.wrapping_add(GP_FILE_DATA), data);
+                c.bus
+                    .write32(GAME_GP.wrapping_add(GP_FILE_OWNED), (seed / 2) % 2);
+                c.bus.write32(GAME_GP.wrapping_add(GP_LOAD), 1);
+                c.bus.write32(GAME_GP.wrapping_add(GP_RESOLVED), 1);
+                c.bus.write32(GAME_GP.wrapping_add(GP_BAD_COOKIE), 0);
+            },
+            file_map,
             &[],
         );
     }

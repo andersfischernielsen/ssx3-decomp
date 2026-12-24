@@ -132,9 +132,9 @@ const F_ONE_BITS: u32 = 0x3f80_0000;
 
 const GP_WORLD: u32 = 0x848;
 const WORLD_GFX: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const GFX_CFG: u32 = 0x0c;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const CFG_DETAIL: u32 = 0x7c;
 const DETAIL_THRESHOLD: i32 = 2;
 const GP_SNOW_FIRST: u32 = 0x3a10;

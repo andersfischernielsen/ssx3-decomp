@@ -18,17 +18,12 @@
 //! bit pattern, stored back to `gp+0xa0c` after every draw as the original does. No plain
 //! `f32` arithmetic reaches guest memory or a comparison.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by a legacy callee and
-//! read back across calls; the old register-level body stays in `ssx3-game`):
-//!
-//! - `WorldLightMan_GetInstanceLighting` (0x002f5400): its `0x120`-byte frame lends the
-//!   `0x40`-byte matrix area at `frame+0x10` (`frame+0x10..frame+0x50`) to legacy
-//!   `Instance_GetNodeMatrix` (0x0034fed8) through `a2 = frame+0x10`, and then reads that
-//!   callee-written row back from `frame+0x40` to form the instance position (stored to
-//!   `frame+0x00` and `frame+0x50`). The other callees (eviction, overlap-region selection,
-//!   irradiance lookup/copy, overlap-list gather and point-light addition) receive heap or
-//!   object pointers only. Frontier: the `Instance_GetNodeMatrix` output matrix at
-//!   `frame+0x10..frame+0x50`, read back at `frame+0x40`.
+//! `WorldLightMan_GetInstanceLighting` (0x002f5400) keeps the instance position in Rust: the
+//! owned core `instance_node_matrix_value` (`ssx3_game_object::instancenode`) replaces the old
+//! `0x120`-byte frame matrix that legacy `Instance_GetNodeMatrix` filled through `a2`, and
+//! `WorldLightMan_AddPointLights` and the eviction/overlap-region selectors are direct calls to
+//! their typed cores. The irradiance lookups, the overlap-list gather and the world's virtual
+//! lookups stay calls by address (the world ones with the float arguments the old body set).
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (spark
 //! scratch vectors, the copied bone matrix, position and colour staging all live in Rust);
@@ -42,10 +37,13 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::worldlightman::world_light_man_evict_oldest_instance;
+use crate::worldlightman_4::world_light_man_add_point_lights;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::Cpu;
 use ssx3_game_animation::animmodel::{skel_matrix, MODEL_SKEL};
+use ssx3_game_object::instancenode::instance_node_matrix_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,6 +117,54 @@ const STREAM_WRITE_SLOT: u32 = 0x08;
 const OVERLAP_REGIONS: u32 = 0x10;
 const OVERLAP_REGION_STRIDE: u32 = 0x40;
 const OVERLAP_REGION_COUNT: u32 = 8;
+
+// WorldLightMan / instance-node / overlap-region layouts for `WorldLightMan_GetInstanceLighting`.
+/// `WorldLightMan` fields: the world, the 32 instance nodes (0x180 bytes each), the 32 hash
+/// heads and the node count.
+const WLM_WORLD: u32 = 0x4;
+const WLM_NODES: u32 = 0x210;
+const WLM_NODE_SIZE: u32 = 0x180;
+const WLM_MAX_NODES: u32 = 0x20;
+const WLM_HEADS: u32 = 0x3210;
+const WLM_COUNT: u32 = 0x3290;
+/// Instance node fields: id, priority stamp, current lighting (0xa0 bytes), position, overlap
+/// region, target lighting (0xa0 bytes), hash links.
+const WLN_ID: u32 = 0x0;
+const WLN_PRIORITY: u32 = 0x4;
+const WLN_CUR: u32 = 0x10;
+const WLN_POS: u32 = 0xb0;
+const WLN_BOX: u32 = 0xc0;
+const WLN_TARGET: u32 = 0xd0;
+const WLN_NEXT: u32 = 0x170;
+const WLN_PREV: u32 = 0x174;
+/// Overlap region fields: id, priority, bounds (min, max), cell.
+const WLB_ID: u32 = 0x0;
+const WLB_PRIORITY: u32 = 0x4;
+const WLB_MIN: u32 = 0x10;
+const WLB_MAX: u32 = 0x20;
+const WLB_CELL: u32 = 0x30;
+/// Instance fields: the active node (0 for a plain instance), the position, the lighting key.
+const INST_NODE: u32 = 0xc;
+const INST_POS: u32 = 0x40;
+const INST_KEY: u32 = 0x78;
+/// gp-relative globals: the frame state (`+0x18` the priority stamp), the irradiance override
+/// flag, the default irradiance index; the `.lit4` -99999 (at `gp - 0x38b4`).
+const GP_FRAME_STATE: u32 = 0x2a74;
+const GP_IRRADIANCE_OVERRIDE: u32 = 0xa74;
+const GP_DEFAULT_IRRADIANCE: u32 = 0x12d4;
+const GP_NEG_99999: u32 = 0x38b4;
+/// The irradiance table and the "resolved" tag of an irradiance reference.
+const IRRADIANCE_TABLE: u32 = 0x0050_47f8;
+const IRRADIANCE_RESOLVED: u32 = 0x0012_3400;
+/// `Irradiance_GetOverride()` (0x002e_e2f8), `Irradiance_FindIndex(table, ref)` (0x0038_ac50),
+/// `Irradiance_GetEntry(table, index)` (0x0038_abf8) and the overlap-list gather
+/// `OverlapList_GatherType2(cell, bounds)` (0x0033_1450).
+const IRRADIANCE_GET_OVERRIDE: u32 = 0x002e_e2f8;
+const IRRADIANCE_FIND_INDEX: u32 = 0x0038_ac50;
+const IRRADIANCE_GET_ENTRY: u32 = 0x0038_abf8;
+const OVERLAP_LIST_GATHER_TYPE2: u32 = 0x0033_1450;
+/// The point lights added to a re-lit instance.
+const POINT_LIGHT_COUNT: i64 = 4;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -486,6 +532,274 @@ pub fn world_light_man_get_overlap_region(c: &mut Cpu, this: u32, priority: u32)
     best
 }
 
+// --- WorldLightMan_GetInstanceLighting (0x2f5400). -----------------------------------------------
+
+/// Copy one lighting set (0xa0 bytes: five 0x20-byte steps of two quadword loads then two stores,
+/// the quadword accesses rounding the addresses down) from `src` to `dst`.
+fn copy_lighting(c: &mut Cpu, src: u32, dst: u32) {
+    for i in 0..5u32 {
+        let from = src.wrapping_add(0x20 * i);
+        let to = dst.wrapping_add(0x20 * i);
+        let a = c.bus.read128(from);
+        let b = c.bus.read128(from.wrapping_add(0x10));
+        c.bus.write128(to, a);
+        c.bus.write128(to.wrapping_add(0x10), b);
+    }
+}
+
+/// A virtual call through the table at `vtable`: the slot's signed halfword `this` adjustment
+/// (`+slot`) and method (`+slot+4`), called with the adjusted `object`.
+fn call_slot(c: &mut Cpu, object: u32, vtable: u32, slot: u32) -> R<u64> {
+    let delta = c.lh(vtable.wrapping_add(slot)) as u32;
+    let method = lw_u32(c, vtable.wrapping_add(slot).wrapping_add(4));
+    call_full(
+        c,
+        method,
+        [sx(object.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+    )
+}
+
+/// The instance's position: the translation row of its node matrix (mesh 0) when it has an
+/// active node, otherwise its own position vector (`inst + 0x40`), as raw quadword bits.
+fn instance_position(c: &mut Cpu, inst: u64, obj: u32) -> R<u128> {
+    if c.lw(obj.wrapping_add(INST_NODE)) != 0 {
+        let rows = instance_node_matrix_value(c, inst, 0)?;
+        let row = rows[3];
+        Ok(row[0].0 as u128
+            | (row[1].0 as u128) << 32
+            | (row[2].0 as u128) << 64
+            | (row[3].0 as u128) << 96)
+    } else {
+        Ok(c.bus.read128(obj.wrapping_add(INST_POS)))
+    }
+}
+
+/// Resolve the irradiance reference `r` (a pointer, `r_full` its whole register): if its tag is
+/// not "resolved", look the index up and store it with the tag; then fetch its entry and copy it
+/// into `target`.
+fn resolve_irradiance(c: &mut Cpu, r_full: u64, target: u32) -> R<()> {
+    let r = r_full as u32;
+    if lw_u32(c, r.wrapping_add(4)) != IRRADIANCE_RESOLVED {
+        let index = call_full(
+            c,
+            IRRADIANCE_FIND_INDEX,
+            [sx(IRRADIANCE_TABLE), r_full, 0, 0, 0, 0, 0, 0],
+        )?;
+        sw32(c, r, index as u32);
+        sw32(c, r.wrapping_add(4), IRRADIANCE_RESOLVED);
+    }
+    let index = c.lw(r);
+    let entry = call_full(
+        c,
+        IRRADIANCE_GET_ENTRY,
+        [sx(IRRADIANCE_TABLE), index, 0, 0, 0, 0, 0, 0],
+    )?;
+    copy_lighting(c, entry as u32, target);
+    Ok(())
+}
+
+/// `Lighting* WorldLightMan_GetInstanceLighting(WorldLightMan* self, Instance* inst, int force)`
+/// (0x002f5400): the lighting set for a world instance, cached per instance key in 32 hashed
+/// nodes. A new instance takes a free node (or evicts the oldest) and is lit from scratch; a
+/// cached one is re-lit only when `force` is set and it moved more than 10 units (its
+/// irradiance reloaded past 500). Re-lighting refreshes the node's overlap region (a fresh one,
+/// or rebuilt as a 1000-unit box when the position left it), reloads the irradiance (override,
+/// the world's two irradiance references, or the default entry), copies it to the current set
+/// and adds the point lights. Returns `&node->cur`.
+pub fn world_light_man_get_instance_lighting(
+    c: &mut Cpu,
+    this_full: u64,
+    inst: u64,
+    force: u64,
+) -> R<u32> {
+    let this = this_full as u32;
+    let obj = inst as u32;
+    let gp = c.g[GP][0] as u32;
+
+    // The instance's hash chain.
+    let key = lw_u32(c, obj.wrapping_add(INST_KEY));
+    let slot = (key >> 8) & 0x1f;
+    let head_at = this.wrapping_add(WLM_HEADS).wrapping_add(slot << 2);
+    let mut found = None;
+    let mut n = lw_u32(c, head_at);
+    while n != 0 {
+        if lw_u32(c, n.wrapping_add(WLN_ID)) == key {
+            found = Some(n);
+            break;
+        }
+        n = lw_u32(c, n.wrapping_add(WLN_NEXT));
+    }
+    let frame_state = lw_u32(c, gp.wrapping_add(GP_FRAME_STATE));
+    let stamp = lw_u32(c, frame_state.wrapping_add(0x18));
+
+    // A new node for a new instance, linked at the head of its chain.
+    let new = found.is_none();
+    let node = match found {
+        Some(node) => node,
+        None => {
+            let count = lw_u32(c, this.wrapping_add(WLM_COUNT));
+            let node = if count < WLM_MAX_NODES {
+                sw32(c, this.wrapping_add(WLM_COUNT), count.wrapping_add(1));
+                this.wrapping_add(WLM_NODES)
+                    .wrapping_add(count.wrapping_mul(WLM_NODE_SIZE))
+            } else {
+                world_light_man_evict_oldest_instance(c, this, stamp) as u32
+            };
+            sw32(c, node.wrapping_add(WLN_ID), key);
+            let first = lw_u32(c, head_at);
+            sw32(c, node.wrapping_add(WLN_PREV), 0);
+            sw32(c, node.wrapping_add(WLN_NEXT), first);
+            if first != 0 {
+                sw32(c, first.wrapping_add(WLN_PREV), node);
+            }
+            sw32(c, head_at, node);
+            node
+        }
+    };
+    sw32(c, node.wrapping_add(WLN_PRIORITY), stamp);
+    let cur = node.wrapping_add(WLN_CUR);
+    let target = node.wrapping_add(WLN_TARGET);
+
+    // Whether it moved (re-light) and whether its irradiance reloads.
+    let mut moved = false;
+    let mut reload = false;
+    let mut pos: u128 = 0;
+    if new {
+        moved = true;
+        reload = true;
+        pos = instance_position(c, inst, obj)?;
+    } else if force != 0 {
+        pos = instance_position(c, inst, obj)?;
+        // How far it moved since it was lit: the VU0 difference, its squared length summed
+        // `((x*x + y*y) + z*z) + w*w`, the Q square root, compared on the FPU.
+        let lane = |q: u128, i: u32| VuF32((q >> (32 * i)) as u32);
+        let old = c.bus.read128(node.wrapping_add(WLN_POS));
+        let diff: [VuF32; 4] = std::array::from_fn(|i| lane(pos, i as u32) - lane(old, i as u32));
+        let sq: [VuF32; 4] = std::array::from_fn(|i| diff[i] * diff[i]);
+        let one = VuF32::ZERO + VuF32::ONE;
+        let sum = sq[0] + sq[1];
+        let sum = VuF32::madd(sum, one, sq[2]);
+        let sum = VuF32::madd(sum, one, sq[3]);
+        let dist = FpuF32(VuF32::sqrt(sum).0);
+        moved = FpuF32(0x4120_0000).lt(dist);
+        reload = FpuF32(0x43fa_0000).lt(dist);
+    }
+    if !moved {
+        return Ok(cur);
+    }
+
+    // The node's overlap region: its own, or a fresh one.
+    c.bus.write128(node.wrapping_add(WLN_POS), pos);
+    let mut region = lw_u32(c, node.wrapping_add(WLN_BOX));
+    let own = region != 0
+        && lw_u32(c, region.wrapping_add(WLB_ID)) == lw_u32(c, node.wrapping_add(WLN_ID));
+    let mut rebuild = false;
+    if !own {
+        let priority = lw_u32(c, node.wrapping_add(WLN_PRIORITY));
+        let fresh = world_light_man_get_overlap_region(c, this, priority) as u32;
+        sw32(c, node.wrapping_add(WLN_BOX), fresh);
+        let id = lw_u32(c, node.wrapping_add(WLN_ID));
+        sw32(c, fresh.wrapping_add(WLB_ID), id);
+        region = lw_u32(c, node.wrapping_add(WLN_BOX));
+        rebuild = true;
+    }
+    let priority = lw_u32(c, node.wrapping_add(WLN_PRIORITY));
+    sw32(c, region.wrapping_add(WLB_PRIORITY), priority);
+    if !rebuild {
+        // Strictly inside the region's bounds on all three axes, else rebuilt.
+        let bx = lw_u32(c, node.wrapping_add(WLN_BOX));
+        let inside = (0..3u32).all(|i| {
+            let lo = FpuF32(c.bus.read32(bx.wrapping_add(WLB_MIN + 4 * i)));
+            let at = FpuF32(c.bus.read32(node.wrapping_add(WLN_POS + 4 * i)));
+            let hi = FpuF32(c.bus.read32(bx.wrapping_add(WLB_MAX + 4 * i)));
+            lo.lt(at) && at.lt(hi)
+        });
+        rebuild = !inside;
+    }
+    if rebuild {
+        // A 1000-unit box around the position, its overlap list gathered again.
+        let k = VuF32(0x447a_0000);
+        let at = c.bus.read128(node.wrapping_add(WLN_POS));
+        let lane = |i: u32| VuF32((at >> (32 * i)) as u32);
+        let half = [k, k, k, VuF32::ZERO];
+        let lo: [VuF32; 4] = std::array::from_fn(|i| lane(i as u32) - half[i]);
+        let hi: [VuF32; 4] = std::array::from_fn(|i| lane(i as u32) + half[i]);
+        let quad = |v: [VuF32; 4]| {
+            v[0].0 as u128
+                | (v[1].0 as u128) << 32
+                | (v[2].0 as u128) << 64
+                | (v[3].0 as u128) << 96
+        };
+        let bx = lw_u32(c, node.wrapping_add(WLN_BOX));
+        c.bus.write128(bx.wrapping_add(WLB_MIN), quad(lo));
+        c.bus.write128(bx.wrapping_add(WLB_MAX), quad(hi));
+        let bx = lw_u32(c, node.wrapping_add(WLN_BOX));
+        let cell = c.lw(bx.wrapping_add(WLB_CELL));
+        call_full(
+            c,
+            OVERLAP_LIST_GATHER_TYPE2,
+            [cell, sx(bx.wrapping_add(WLB_MIN)), 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+
+    // Reload the target irradiance.
+    if reload {
+        if lw_u32(c, gp.wrapping_add(GP_IRRADIANCE_OVERRIDE)) != 0 {
+            let entry = call_full(c, IRRADIANCE_GET_OVERRIDE, [0; 8])?;
+            copy_lighting(c, entry as u32, target);
+        } else {
+            // The world samples the ground light under the position (float arguments: the
+            // position's first two words and -99999), then answers its irradiance references.
+            let world = lw_u32(c, this.wrapping_add(WLM_WORLD));
+            c.f[12] = c.bus.read32(node.wrapping_add(WLN_POS));
+            let vtable = lw_u32(c, world.wrapping_add(4));
+            c.f[13] = c.bus.read32(node.wrapping_add(WLN_POS + 4));
+            c.f[14] = lw_u32(c, gp.wrapping_sub(GP_NEG_99999));
+            call_slot(c, world, vtable, 0x10)?;
+            // The first reference.
+            let world = lw_u32(c, this.wrapping_add(WLM_WORLD));
+            let inner = lw_u32(c, world);
+            let vtable = lw_u32(c, inner.wrapping_add(4));
+            let first = call_slot(c, inner, vtable, 0x140)?;
+            if c.lb(first as u32) != 0 {
+                resolve_irradiance(c, first, target)?;
+            } else {
+                // The second reference.
+                let world = lw_u32(c, this.wrapping_add(WLM_WORLD));
+                let inner = lw_u32(c, world);
+                let vtable = lw_u32(c, inner.wrapping_add(4));
+                let second = call_slot(c, inner, vtable, 0x128)?;
+                if c.lb(second as u32) != 0 {
+                    resolve_irradiance(c, second, target)?;
+                } else {
+                    // The default entry.
+                    let index = c.lw(gp.wrapping_add(GP_DEFAULT_IRRADIANCE));
+                    let entry = call_full(
+                        c,
+                        IRRADIANCE_GET_ENTRY,
+                        [sx(IRRADIANCE_TABLE), index, 0, 0, 0, 0, 0, 0],
+                    )?;
+                    copy_lighting(c, entry as u32, target);
+                }
+            }
+        }
+    }
+
+    // cur = target, plus the point lights.
+    copy_lighting(c, target, cur);
+    let bx = lw_u32(c, node.wrapping_add(WLN_BOX));
+    let cell = c.lw(bx.wrapping_add(WLB_CELL));
+    world_light_man_add_point_lights(
+        c,
+        this_full,
+        sx(node.wrapping_add(WLN_POS)),
+        cell,
+        sx(cur),
+        POINT_LIGHT_COUNT,
+    )?;
+    Ok(cur)
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -513,6 +827,15 @@ fn a_rider_base_save_cheat_code(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
+fn a_world_light_man_get_instance_lighting(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    if let Ok(v) = world_light_man_get_instance_lighting(c, arg64(c, 0), arg64(c, 1), arg64(c, 2)) {
+        c.g[V0][0] = sx(v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
+}
+
 fn a_world_light_man_get_overlap_region(c: &mut Cpu) {
     let v = world_light_man_get_overlap_region(c, arg(c, 0), arg(c, 1));
     c.g[V0][0] = v;
@@ -521,6 +844,11 @@ fn a_world_light_man_get_overlap_region(c: &mut Cpu) {
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (
+        0x002f_5400,
+        a_world_light_man_get_instance_lighting,
+        "WorldLightMan_GetInstanceLighting",
+    ),
     (
         0x002f_1150,
         a_rider_base_update_attack_fx,
@@ -991,6 +1319,223 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // --- WorldLightMan_GetInstanceLighting (0x2f5400). -----------------------------------------
+    // Fixture: a light manager with 0..=32 cached nodes in consistent hash chains, overlap
+    // regions sharing one empty cell (so the gather and the point lights take their short
+    // paths), the world's lookups as forced-answer fakes and the irradiance table with named
+    // entries. Branches over the seeds: a cached or new instance (free node, or eviction when
+    // 32 are used), a plain or node-matrix instance (anim-matrix copy, or the root-transform and
+    // mesh product), `force` zero / nonzero with small / medium / large moves, the node's own
+    // region inside / outside its bounds or a fresh region, and every irradiance source
+    // (override, first or second reference resolved or looked up by name, default). Callee
+    // unwind exits are not reached (the fakes do not unwind), nor are whole-64-bit upper words
+    // on `self`/`inst`. The callees the typed side runs as owned cores (eviction, region
+    // selection, the node matrix, the point-light adder and its selector) are dropped from the
+    // comparison; the fakes they reach (the node's virtual calls) stay compared.
+
+    const LT_THIS: u32 = 0x0085_0000;
+    const LT_CELL: u32 = 0x0087_0000;
+    const LT_TREE: u32 = 0x0087_1000;
+    const LT_REF1: u32 = 0x0088_0000;
+    const LT_REF2: u32 = 0x0088_0100;
+    const LT_ENTRIES: u32 = 0x0089_0000;
+    const LT_NAMES: u32 = 0x0089_1000;
+    const LT_WORLD: u32 = 0x008a_0000;
+    const LT_WORLD_VT: u32 = 0x008a_1000;
+    const LT_INNER: u32 = 0x008a_2000;
+    const LT_INNER_VT: u32 = 0x008a_3000;
+    const LT_FRAME_STATE: u32 = 0x008a_4000;
+    const LT_OBJ: u32 = 0x008b_0000;
+    const LT_NODE_OBJ: u32 = 0x008b_1000;
+    const LT_NODE_VT: u32 = 0x008b_2000;
+    const LT_MODEL: u32 = 0x008c_0000;
+    const LT_HIERARCHY: u32 = 0x008c_1000;
+    const LT_MATS: u32 = 0x008c_2000;
+    const LT_ROOT: u32 = 0x008c_3000;
+    const LT_ANIM: u32 = 0x008c_4000;
+    const LT_CFG: u32 = 0x008c_5000;
+
+    fn lighting_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        let cfg = |c: &mut Cpu, i: u32| c.bus.read32(LT_CFG + 4 * i) as u64;
+        match r[0] as u32 {
+            0x002f_59d0 | 0x002f_5a70 | 0x002f_5af0 | 0x002f_5b68 | 0x0034_fed8 => {
+                fakes::Map::Drop(0)
+            }
+            t if t == fakes::FAKE + 0x10 => fakes::Map::AsWith(*r, cfg(c, 0)),
+            t if t == fakes::FAKE + 0x20 => fakes::Map::AsWith(*r, cfg(c, 1)),
+            t if t == fakes::FAKE + 0x40 => fakes::Map::AsWith(*r, cfg(c, 2)),
+            t if t == fakes::FAKE + 0x50 => fakes::Map::AsWith(*r, cfg(c, 3)),
+            t if t == fakes::FAKE + 0x60 => fakes::Map::AsWith(*r, cfg(c, 4)),
+            _ => fakes::Map::Keep,
+        }
+    }
+
+    #[test]
+    fn world_light_man_get_instance_lighting_boundary() {
+        use crate::difftest::{elf_image, put_vec, put_words};
+        let fl = |x: f32| x.to_bits();
+        fakes::boundary_mapped(
+            ssx3_ee::s09::f_002f5400__generated,
+            a_world_light_man_get_instance_lighting,
+            300,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002f_5400);
+                elf_image(c);
+                let gp = GAME_GP;
+                let prio = 100 + seed % 50;
+                put_words(c, LT_FRAME_STATE + 0x18, &[prio]);
+                put_words(c, gp + GP_FRAME_STATE, &[LT_FRAME_STATE]);
+
+                // World lookups: all fakes (delta 0).
+                put_words(c, LT_THIS + WLM_WORLD, &[LT_WORLD]);
+                put_words(c, LT_WORLD, &[LT_INNER, LT_WORLD_VT]);
+                put_words(c, LT_WORLD_VT + 0x10, &[0, fakes::FAKE]);
+                put_words(c, LT_INNER + 4, &[LT_INNER_VT]);
+                put_words(c, LT_INNER_VT + 0x140, &[0, fakes::FAKE + 0x10]);
+                put_words(c, LT_INNER_VT + 0x128, &[0, fakes::FAKE + 0x20]);
+
+                // Irradiance: a table of 2 named entries, the references.
+                put_words(c, IRRADIANCE_TABLE, &[0, 2, LT_ENTRIES, LT_NAMES]);
+                fill(c, &mut r, LT_ENTRIES - 0xa0, 3 * 0x28);
+                put_words(c, LT_NAMES, &[0x0063_6261, 0, 0x007a_7978, 0]);
+                let reference = |c: &mut Cpu, r: &mut Rng, at: u32, k: u32| match k {
+                    0 => put_words(c, at, &[0, 0]),
+                    1 => put_words(c, at, &[r.next_u32() % 3, IRRADIANCE_RESOLVED]),
+                    2 => put_words(c, at, &[0x007a_7978, 0]),
+                    _ => put_words(c, at, &[0x0071_7171, 0]),
+                };
+                let k1 = r.next_u32() % 4;
+                let k2 = r.next_u32() % 4;
+                reference(c, &mut r, LT_REF1, k1);
+                reference(c, &mut r, LT_REF2, k2);
+                put_words(c, gp + 0x24c0, &[r.next_u32() % 3, IRRADIANCE_RESOLVED]);
+                put_words(c, gp + GP_IRRADIANCE_OVERRIDE, &[(seed % 5 == 0) as u32]);
+                put_words(c, gp + GP_DEFAULT_IRRADIANCE, &[r.next_u32() % 4]);
+                put_words(c, gp - GP_NEG_99999, &[fl(-99999.0)]);
+
+                // The instance: plain (its own position), or with an active node whose matrix
+                // is the anim-matrix copy (translation = the position) or the root-transform
+                // product (random).
+                let pos = [r.f32(800.0), r.f32(800.0), r.f32(800.0), fl(1.0)];
+                let modelled = seed % 3 == 0;
+                let anim = seed % 2 == 0;
+                put_words(
+                    c,
+                    LT_OBJ + INST_NODE,
+                    &[if modelled { LT_NODE_OBJ } else { 0 }],
+                );
+                put_words(c, LT_NODE_OBJ + 0xc, &[LT_NODE_VT]);
+                put_words(c, LT_NODE_VT + 0xc0, &[0, fakes::FAKE + 0x40]);
+                put_words(c, LT_NODE_VT + 0xd0, &[0, fakes::FAKE + 0x50]);
+                put_words(c, LT_NODE_VT + 0xe8, &[0, fakes::FAKE + 0x60]);
+                put_vec(c, LT_OBJ + INST_POS, pos);
+                put_words(
+                    c,
+                    LT_OBJ + 0x80,
+                    &[LT_MODEL, fl(0.5 + (r.next_u32() % 4) as f32)],
+                );
+                put_words(c, LT_MODEL + 8, &[LT_HIERARCHY]);
+                put_words(c, LT_HIERARCHY, &[0xffff_ffff, 0, 0, LT_MATS]);
+                for k in 0..4u32 {
+                    let v = [r.f32(2.0), r.f32(2.0), r.f32(2.0), r.f32(2.0)];
+                    put_vec(c, LT_MATS + 0x10 * k, v);
+                    let v = [r.f32(2.0), r.f32(2.0), r.f32(2.0), r.f32(2.0)];
+                    put_vec(c, LT_ROOT + 0x10 * k, v);
+                }
+                for k in 0..4u32 {
+                    let row = if k == 3 {
+                        pos
+                    } else {
+                        [r.f32(2.0), r.f32(2.0), r.f32(2.0), r.f32(2.0)]
+                    };
+                    put_vec(c, LT_ANIM + 0x10 * k, row);
+                }
+                put_words(
+                    c,
+                    LT_CFG,
+                    &[LT_REF1, LT_REF2, LT_ROOT, anim as u32, LT_ANIM],
+                );
+
+                // Overlap regions (some free) sharing the empty cell.
+                put_words(c, LT_CELL, &[LT_TREE]);
+                for i in 0..8 {
+                    let b = LT_THIS + 0x10 + i * 0x40;
+                    let id = if r.next_u32() % 3 == 0 {
+                        u32::MAX
+                    } else {
+                        r.next_u32()
+                    };
+                    put_words(c, b, &[id, r.next_u32() % prio]);
+                    put_words(c, b + WLB_CELL, &[LT_CELL]);
+                }
+
+                // Cached nodes in consistent chains.
+                let count = match seed % 4 {
+                    0 => 32,
+                    _ => r.next_u32() % 33,
+                };
+                put_words(c, LT_THIS + WLM_COUNT, &[count]);
+                let mut ids = Vec::new();
+                for i in 0..count {
+                    let n = LT_THIS + WLM_NODES + i * WLM_NODE_SIZE;
+                    let id = (r.next_u32() & !0x1f00) | (r.next_u32() % 4) << 8;
+                    ids.push(id);
+                    put_words(c, n, &[id, r.next_u32() % (prio + 1)]);
+                    fill(c, &mut r, n + WLN_CUR, 0x28);
+                    fill(c, &mut r, n + WLN_TARGET, 0x28);
+                    // Its position: on the instance, moved a little, a lot.
+                    let d = [0.0f32, 30.0, 700.0][(r.next_u32() % 3) as usize];
+                    let p = [fl(f32::from_bits(pos[0]) + d), pos[1], pos[2], fl(1.0)];
+                    put_vec(c, n + WLN_POS, p);
+                    // Its region: none, its own (bounds around the instance, sometimes not
+                    // containing it), or someone else's.
+                    let b = LT_THIS + 0x10 + (r.next_u32() % 8) * 0x40;
+                    match r.next_u32() % 4 {
+                        0 => put_words(c, n + WLN_BOX, &[0]),
+                        1 => {
+                            put_words(c, b, &[!id]);
+                            put_words(c, n + WLN_BOX, &[b]);
+                        }
+                        _ => {
+                            put_words(c, b, &[id]);
+                            put_words(c, n + WLN_BOX, &[b]);
+                            let mut lo = [0u32; 4];
+                            let mut hi = [0u32; 4];
+                            for a in 0..3 {
+                                let v = f32::from_bits(pos[a]);
+                                let out = r.next_u32() % 8;
+                                lo[a] = fl(if out == 0 { v + 5.0 } else { v - 900.0 });
+                                hi[a] = fl(if out == 1 { v - 5.0 } else { v + 900.0 });
+                            }
+                            put_vec(c, b + WLB_MIN, lo);
+                            put_vec(c, b + WLB_MAX, hi);
+                        }
+                    }
+                    // Link at the head of its chain.
+                    let head = LT_THIS + WLM_HEADS + ((id >> 8) & 0x1f) * 4;
+                    let old = c.bus.read32(head);
+                    put_words(c, n + WLN_NEXT, &[old, 0]);
+                    if old != 0 {
+                        put_words(c, old + WLN_PREV, &[n]);
+                    }
+                    put_words(c, head, &[n]);
+                }
+                let key = if !ids.is_empty() && seed % 2 == 0 {
+                    ids[(r.next_u32() as usize) % ids.len()]
+                } else {
+                    (r.next_u32() & !0x1f00) | (r.next_u32() % 4) << 8
+                };
+                put_words(c, LT_OBJ + INST_KEY, &[key]);
+
+                c.g[A0][0] = sx(LT_THIS);
+                c.g[A1][0] = sx(LT_OBJ);
+                c.g[A2][0] = (seed % 7 != 0) as u64;
+            },
+            lighting_map,
             &[],
         );
     }

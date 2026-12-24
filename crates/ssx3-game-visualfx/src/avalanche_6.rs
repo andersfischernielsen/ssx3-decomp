@@ -17,15 +17,10 @@
 //! the audio pointer, and `Avalanche_Start`'s return) are kept whole; pointers and indices that
 //! the old body only reads with `lw` or uses as 32-bit addresses are carried as `u32`.
 //!
-//! Held out of `TYPED` under Rule 4 (private guest-stack scratch written by legacy callees and
-//! read back, the old register-level bodies stay in `ssx3-game`):
-//! - `Avalanche_LoadState` (0x002d_9d68): the old 0x150-byte frame has the 0x80-byte stream
-//!   record `buf` at `frame+0x00..frame+0x7f` written by the virtual stream `Read` slot and read
-//!   back (the 16 ids at +0x00 and times at +0x40), and the 0x60-byte `SampleHistory` output
-//!   record at `frame+0x80..frame+0xdf`. Frontier: `frame+0x00..frame+0xdf`.
-//! - `Avalanche_UpdateInstance` (0x002d_7ca8): the old 0x90-byte frame has the 0x60-byte
-//!   `Avalanche_SampleHistory` output record at `frame+0x00..frame+0x5f` (position, colour and
-//!   matrix), read back and copied into the active node. Frontier: `frame+0x00..frame+0x5f`.
+//! `Avalanche_LoadState` and `Avalanche_UpdateInstance` call the owned core
+//! `avalanche_3::sample_history_value` and keep the sampled record in Rust. The only lent
+//! scratch is the 0x80-byte stream record the virtual `Read` slot fills (an accepted boundary
+//! view): it is copied out into Rust words right after the call.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
@@ -33,7 +28,8 @@
 //! argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret};
-use crate::call::{call_ptr, gcall, Unwound, JOB_RA};
+use crate::avalanche_3::{sample_history_value, words_quad};
+use crate::call::{call_ptr, gcall, gvcall, Unwound, JOB_RA};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -60,6 +56,9 @@ const DYNAMIC_EMITTER_SETUP: u32 = 0x0037_0dc8;
 const WEATHER_COLOUR_R: u32 = 0x002e_e7c8;
 const WEATHER_COLOUR_G: u32 = 0x002e_e810;
 const WEATHER_COLOUR_B: u32 = 0x002e_e858;
+const AVALANCHE_STOP: u32 = 0x002d_81b0;
+const AVALANCHE_RELEASE_INSTANCE: u32 = 0x002d_7dd8;
+const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_AVALANCHE: u32 = 0x0029_def0;
 
@@ -131,6 +130,23 @@ const ACTIVE_EMITTER: u32 = 0xd0;
 const ACTIVE_EMITTER_C0: u32 = 0x1e0;
 const ACTIVE_EMITTER_IS_AVALANCHE: u32 = 0x2d0;
 const ACTIVE_UPDATE_EMITTERS: u32 = 0x2ec;
+
+/// Active-node fields of the instance update, and the data block's (`tAvalancheNode`) length,
+/// rate, base type and emitter flag.
+const ACTIVE_FADE: u32 = 0xb4;
+const ACTIVE_LAST_FADE: u32 = 0x1fc;
+const DATA_LENGTH: u32 = 0x100;
+const DATA_RATE: u32 = 0x10c;
+const DATA_TYPE: u32 = 0xf0;
+const DATA_EMITS: u32 = 0xf2;
+const DATA_TYPE_KEEP_ALIVE: u16 = 2;
+const THIRTY_BITS: u32 = 0x41f0_0000;
+const GP_EMITTER_UPDATE_DT: u32 = 0x3cd4;
+/// `t4vect_Zero`.
+const T4VECT_ZERO: u32 = 0x004f_f120;
+/// Group records: collision (8 bytes, time first) and ground collision (4 bytes) tables.
+const GROUP_COLLISIONS: u32 = 0x10;
+const GROUP_GROUND: u32 = 0x110;
 
 /// `t4mat_Identity` (`0x0050_0000 - 0xe60`).
 const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
@@ -844,6 +860,163 @@ pub fn avalanche_get_proximity_info(c: &mut Cpu, out: u32, pos: u32) -> u32 {
     out
 }
 
+// --- Avalanche_UpdateInstance (0x002d_7ca8). ---------------------------------------------------
+
+/// `bool Avalanche_UpdateInstance(tActiveAvalancheNode* node, float t)` (0x2d7ca8): a node
+/// without a data block is dead (0). Otherwise samples the history at `t * rate`; a position
+/// (`* 30`) past the data's length ends the node (released, 0) unless the data is of type 2
+/// (which stays alive); inside, the sampled position, matrix and colour become the node's
+/// current ones and a node of another type that emits spawns particles at it through
+/// `DynamicEmitter_SpawnAt`. Returns 1 for a node that lives on.
+pub fn avalanche_update_instance(c: &mut Cpu, node: u32, t: FpuF32) -> R<u32> {
+    let data = rd32(c, node.wrapping_add(ACTIVE_DATA));
+    if data == 0 {
+        return Ok(0);
+    }
+    let scaled = t * rdf(c, data.wrapping_add(DATA_RATE));
+    let frame = sample_history_value(c, sx(node), scaled)?;
+    let data = rd32(c, node.wrapping_add(ACTIVE_DATA));
+    let length = rdf(c, data.wrapping_add(DATA_LENGTH));
+    if !(scaled * FpuF32(THIRTY_BITS)).lt(length) {
+        if c.lhu(data.wrapping_add(DATA_TYPE)) as u16 == DATA_TYPE_KEEP_ALIVE {
+            return Ok(1);
+        }
+        let _ = gcall(c, AVALANCHE_RELEASE_INSTANCE, [node, 0])?;
+        return Ok(0);
+    }
+    c.bus
+        .write128(node.wrapping_add(ACTIVE_POSITION), words_quad(frame.pos));
+    for (i, row) in frame.mat.iter().enumerate() {
+        c.bus.write128(
+            node.wrapping_add(ACTIVE_ROTATION)
+                .wrapping_add(0x10 * i as u32),
+            words_quad(*row),
+        );
+    }
+    c.bus
+        .write128(node.wrapping_add(ACTIVE_COLOUR), words_quad(frame.col));
+    let data = rd32(c, node.wrapping_add(ACTIVE_DATA));
+    if c.lhu(data.wrapping_add(DATA_TYPE)) as u16 == DATA_TYPE_KEEP_ALIVE
+        || c.lbu(data.wrapping_add(DATA_EMITS)) == 0
+    {
+        return Ok(1);
+    }
+    let fade = rd32(c, node.wrapping_add(ACTIVE_FADE));
+    c.sw(node.wrapping_add(ACTIVE_LAST_FADE), fade as u64);
+    let before_end = scaled.lt(rdf(c, data.wrapping_add(DATA_LENGTH)));
+    let gp = c.g[GP][0] as u32;
+    c.f[12] = rd32(c, gp.wrapping_sub(GP_EMITTER_UPDATE_DT));
+    let _ = gcall(
+        c,
+        DYNAMIC_EMITTER_SPAWN_AT,
+        [
+            node.wrapping_add(ACTIVE_EMITTER),
+            node.wrapping_add(ACTIVE_POSITION),
+            T4VECT_ZERO,
+            node.wrapping_add(ACTIVE_COLOUR),
+            before_end as u32,
+        ],
+    )?;
+    Ok(1)
+}
+
+// --- Avalanche_LoadState (0x002d_9d68). --------------------------------------------------------
+
+/// Runs `f` with `bytes` of stack below `sp` (16-aligned) as a lent buffer.
+fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    let old = c.g[SP][0];
+    let base = (old as u32).wrapping_sub(bytes) & !0xf;
+    c.g[SP][0] = sx(base);
+    let result = f(c, base);
+    if result.is_ok() {
+        c.g[SP][0] = old;
+    }
+    result
+}
+
+/// `void Avalanche_LoadState(ReplayStream* s)` (0x2d9d68): restore the active avalanches from a
+/// replay frame. Stops every slot in use, reads the 0x80-byte record (16 ids, 16 times) through
+/// the stream's virtual slot 2, then restarts each avalanche with a valid id and winds the new
+/// slot to its saved time: the time is stored in the slot, each active node recomputes its fade
+/// and history sample (emitter nodes are flagged to re-emit), and the slot's collision and
+/// ground-collision cursors skip every event up to that time.
+pub fn avalanche_load_state(c: &mut Cpu, stream: u32) -> R<()> {
+    for i in 0..16u32 {
+        let slot = AVALANCHE_SLOTS.wrapping_add(i * AVALANCHE_SLOT_SIZE);
+        if rd32(c, slot) != 0 {
+            let _ = gcall(c, AVALANCHE_STOP, [slot])?;
+        }
+    }
+    // The stream's `Read(buf, 0x80)` fills a lent stack buffer (a virtual slot is a real
+    // boundary: an accepted ABI view); the record is copied out at once.
+    let record = with_stack(c, 0x80, |c, buf| {
+        let _ = gvcall(c, stream, 0, 2, &[buf, 0x80])?;
+        let mut words = [0u32; 32];
+        for (i, w) in words.iter_mut().enumerate() {
+            *w = rd32(c, buf.wrapping_add(4 * i as u32));
+        }
+        Ok(words)
+    })?;
+    for i in 0..16 {
+        let id = record[i];
+        if (id as i32) < 0 {
+            continue;
+        }
+        let n = avalanche_start(c, sx(id))?;
+        if (n as i64) < 0 {
+            continue;
+        }
+        let time_bits = record[16 + i];
+        let slot = AVALANCHE_SLOTS
+            .wrapping_add((n as u32 as i32).wrapping_mul(AVALANCHE_SLOT_SIZE as i32) as u32);
+        c.sw(slot.wrapping_add(SLOT_TIME), time_bits as u64);
+        let time = FpuF32(time_bits);
+        if time.eq_s(FpuF32::ZERO) {
+            continue;
+        }
+        let mut act = rd32(c, slot.wrapping_add(SLOT_ACTIVE_LIST));
+        while act != 0 {
+            let data = rd32(c, act.wrapping_add(ACTIVE_DATA));
+            if c.lbu(data.wrapping_add(NODE_HAS_EMITTER)) != 0 {
+                c.sw(act.wrapping_add(ACTIVE_UPDATE_EMITTERS), 1);
+            }
+            c.f[12] = time_bits;
+            let _ = gcall(c, AVALANCHE_COMPUTE_FADE, [act])?;
+            let _ = sample_history_value(c, sx(act), time)?;
+            act = rd32(c, act.wrapping_add(ACTIVE_NEXT));
+        }
+        let group = rd32(c, slot.wrapping_add(SLOT_AVALANCHE));
+        // Skip the collisions (8-byte records, time first) up to the time.
+        let mut cur = rd32(c, slot.wrapping_add(SLOT_NEXT_COLLISION)) as i32;
+        let count = c.lhu(group.wrapping_add(GROUP_NUM_COLLISIONS)) as i32;
+        while cur < count {
+            let at = group
+                .wrapping_add(GROUP_COLLISIONS)
+                .wrapping_add((cur as u32) << 3);
+            if !rdf(c, at).le(time) {
+                break;
+            }
+            cur = cur.wrapping_add(1);
+            c.sw(slot.wrapping_add(SLOT_NEXT_COLLISION), cur as u32 as u64);
+        }
+        // Ground collisions (4-byte records: the old body reads the first halfword as the time).
+        let mut cur = rd32(c, slot.wrapping_add(SLOT_NEXT_GROUND)) as i32;
+        let count = c.lhu(group.wrapping_add(GROUP_NUM_GROUND_COLLISIONS)) as i32;
+        while cur < count {
+            let at = group
+                .wrapping_add(GROUP_GROUND)
+                .wrapping_add((cur as u32) << 2);
+            let t = FpuF32::from_i32(c.lhu(at) as i32);
+            if !t.le(time) {
+                break;
+            }
+            cur = cur.wrapping_add(1);
+            c.sw(slot.wrapping_add(SLOT_NEXT_GROUND), cur as u32 as u64);
+        }
+    }
+    Ok(())
+}
+
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_avalanche_add_node(c: &mut Cpu) {
@@ -897,6 +1070,18 @@ fn a_avalanche_get_proximity_info(c: &mut Cpu) {
     ret(c);
 }
 
+fn a_avalanche_update_instance(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_update_instance(c, arg(c, 0), farg(c, 0));
+    done_u32(c, ra, r);
+}
+
+fn a_avalanche_load_state(c: &mut Cpu) {
+    let ra = c.g[RA][0];
+    let r = avalanche_load_state(c, arg(c, 0));
+    done_void(c, ra, r);
+}
+
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -913,6 +1098,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002d_96e0, a_avalanche_bake_all, "Avalanche_BakeAll"),
     (0x002d_97a8, a_avalanche_start, "Avalanche_Start"),
     (0x002d_82a0, a_avalanche_write_data, "Avalanche_WriteData"),
+    (0x002d_9d68, a_avalanche_load_state, "Avalanche_LoadState"),
+    (
+        0x002d_7ca8,
+        a_avalanche_update_instance,
+        "Avalanche_UpdateInstance",
+    ),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -920,8 +1111,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    use crate::avalanche_3::{GP_PATCH_COLOUR_SCALE2, GP_UPDATE_TIME_STEP, T4VECT_ORIGIN};
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{fill, Rng, DATA, GAME_GP};
+    use crate::difftest::{elf_image, fill, Rng, DATA, GAME_GP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -940,6 +1132,9 @@ mod tests {
     const ALLOC_ARENA: u32 = F + 0x10000;
     /// Audio getter result word for the Start fixture.
     const AUDIO_RET: u32 = F + 0x12000;
+    /// The 0x80-byte record the stream fake hands out, and the stand-in `Read` address.
+    const READ_SRC: u32 = F + 0x3d000;
+    const STREAM_READ: u32 = 0x0031_7e50;
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
@@ -977,6 +1172,28 @@ mod tests {
         fake_0029def0, 0x0029_def0, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_ee::s08::f_0029def0__generated;
         fake_003dec80, 0x003d_ec80, ssx3_ee::s14::OVERRIDE_003DEC80, ssx3_ee::s14::f_003dec80__generated;
         fake_00317e98, 0x0031_7e98, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated;
+        fake_003717c0, 0x0037_17c0, ssx3_ee::s12::OVERRIDE_003717C0, ssx3_ee::s12::f_003717c0__generated;
+        fake_002d81b0, 0x002d_81b0, ssx3_ee::s09::OVERRIDE_002D81B0, ssx3_ee::s09::f_002d81b0__generated;
+        fake_002d7dd8, 0x002d_7dd8, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_ee::s09::f_002d7dd8__generated;
+    }
+
+    /// The stream's `Read` (a stand-in at `0x317e50`): copies the fixture's 0x80-byte record
+    /// from `READ_SRC` into the lent buffer in `a1`, then logs the call.
+    fn fake_00317e50(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_00317e50),
+                ssx3_ee::s10::f_00317e50__generated,
+            );
+        }
+        let ra = c.g[RA][0] as u32;
+        let buf = c.g[A1][0] as u32;
+        for i in 0..32u32 {
+            let w = c.bus.read32(READ_SRC + 4 * i);
+            c.bus.write32(buf.wrapping_add(4 * i), w);
+        }
+        fakes::fake(c, STREAM_READ, ra);
     }
 
     fn fake_00317d70(c: &mut Cpu) {
@@ -1160,6 +1377,26 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
                 fake_0028b180,
                 prev_cell(fake_0028b180),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
+                fake_003717c0,
+                prev_cell(fake_003717c0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D81B0),
+                fake_002d81b0,
+                prev_cell(fake_002d81b0),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D7DD8),
+                fake_002d7dd8,
+                prev_cell(fake_002d7dd8),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                fake_00317e50,
+                prev_cell(fake_00317e50),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -1697,5 +1934,317 @@ mod tests {
             let stored = [OUT, OUT + 0x10].map(|at| c.bus.read128(at));
             assert_eq!(value, stored, "seed {seed}");
         }
+    }
+    // --- Avalanche_LoadState (0x2d9d68) and Avalanche_UpdateInstance (0x2d7ca8). --------------
+    // `Avalanche_SampleHistory` (and the `Math_SinCos` and `Avalanche_Start` bodies the old side
+    // reaches through its call table) run for real on both sides: the typed side calls the
+    // owned cores directly, so those entries are dropped from the call log; everything they
+    // call (fade, emitter spawn, allocator, audio) is a logged fake on both sides.
+
+    const SAMPLE_HISTORY: u32 = 0x002d_5778;
+    const MATH_SIN_COS: u32 = 0x0031_be50;
+
+    fn drop_folded(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            SAMPLE_HISTORY | MATH_SIN_COS | 0x002d_97a8 => fakes::Map::Drop(0),
+            // The callees that take a float argument: `ComputeFade` (time), `DynamicEmitter_Setup`
+            // and `DynamicEmitter_SpawnAt` (all `f12`).
+            AVALANCHE_COMPUTE_FADE | DYNAMIC_EMITTER_SETUP | DYNAMIC_EMITTER_SPAWN_AT => {
+                fakes::Map::Keep
+            }
+            // Every other callee (`ApplyHistoryData`, `ReleaseInstance`, `Stop`, the stream
+            // `Read`, ...) takes integers only: the old body leaves a stale `f12`/`f13` from its
+            // vector code that the typed side does not reproduce (an argument-audit matter).
+            _ => fakes::Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0]),
+        }
+    }
+
+    /// The globals `Avalanche_SampleHistory` reads: identity matrix, origin, gp scalars.
+    fn sample_globals(c: &mut Cpu) {
+        elf_image(c);
+        let ident: [u32; 16] = [
+            0x3f80_0000,
+            0,
+            0,
+            0,
+            0,
+            0x3f80_0000,
+            0,
+            0,
+            0,
+            0,
+            0x3f80_0000,
+            0,
+            0,
+            0,
+            0,
+            0x3f80_0000,
+        ];
+        for (i, w) in ident.into_iter().enumerate() {
+            c.bus.write32(IDENTITY_MATRIX + 4 * i as u32, w);
+        }
+        for (i, w) in [0, 0, 0, 0x3f80_0000u32].into_iter().enumerate() {
+            c.bus.write32(T4VECT_ORIGIN + 4 * i as u32, w);
+        }
+        c.bus.write32(GAME_GP + GP_UPDATE_TIME_STEP, 0x3c88_8889);
+        c.bus.write32(GAME_GP + GP_PATCH_COLOUR_SCALE2, 0x3f80_0000);
+    }
+
+    /// A history data block (`tAvalancheNode`, 0x120 bytes) at `data` whose frames are at
+    /// `frames`: `len` frames, rate, type and emitter flag.
+    #[allow(clippy::too_many_arguments)]
+    fn history_data(
+        c: &mut Cpu,
+        r: &mut Rng,
+        data: u32,
+        frames: u32,
+        len: u32,
+        rate: f32,
+        ty: u16,
+        emits: bool,
+        zero_axes: bool,
+    ) {
+        fill(c, r, data, 0x120 / 4);
+        c.bus.write32(data + DATA_LENGTH, (len as f32).to_bits());
+        c.bus.write32(data + DATA_RATE, rate.to_bits());
+        c.bus.write16(data + DATA_TYPE, ty);
+        c.bus.write8(data + DATA_EMITS, emits as u8);
+        c.bus.write32(data + NODE_HISTORY, frames);
+        fill(c, r, frames, 0x200 / 4);
+        for i in 0..(len + 3) {
+            if zero_axes {
+                for k in 6..9 {
+                    c.bus.write8(frames + 10 * i + k, 0);
+                }
+            }
+        }
+    }
+
+    fn old_load_state(c: &mut Cpu) {
+        ssx3_ee::s09::f_002d9d68__generated(c);
+    }
+
+    fn new_load_state(c: &mut Cpu) {
+        a_avalanche_load_state(c);
+    }
+
+    pair_u64!(
+        old_update_instance,
+        new_update_instance,
+        ssx3_ee::s09::f_002d7ca8__generated,
+        a_avalanche_update_instance
+    );
+
+    // Branches reached: stop of used/free slots; ids negative, unknown, repeated (already
+    // running) and valid; a free slot found or all 16 busy, and active nodes running out; zero
+    // and nonzero times; avalanches with 1..3 nodes (emitter and plain, zero and nonzero
+    // rotation axes, rates 0.5/1/2, histories of 3..8 frames) so the sampled frame is reached
+    // before, at and past the end; replay emission through the fake spawn; the collision and
+    // ground cursors stopping at the first later record, skipping some and all. Not reached:
+    // unwinding callees (no fixture unwinds) and loop back-edge event delivery (no cycles).
+    #[test]
+    fn avalanche_load_state_boundary() {
+        const IDS: [u32; 3] = [10, 20, 30];
+        const LS: u32 = F + 0x20000;
+        const STREAM: u32 = LS;
+        const VT: u32 = LS + 0x100;
+        const GROUPS: u32 = LS + 0x1000;
+        const NODES: u32 = LS + 0x2000;
+        const INST: u32 = LS + 0x4000;
+        const FRAMES: u32 = LS + 0x6000;
+        const WORLD: u32 = LS + 0x8000;
+        const DUMMY: u32 = LS + 0x9000;
+        fakes::boundary_mapped(
+            old_load_state,
+            new_load_state,
+            240,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_9d68);
+                sample_globals(c);
+                let gp = GAME_GP;
+                let n_av = 1 + seed % 3;
+                for i in 0..16u32 {
+                    for w in 0..7u32 {
+                        c.bus
+                            .write32(AVALANCHE_SLOTS + i * AVALANCHE_SLOT_SIZE + 4 * w, 0);
+                    }
+                }
+                let mut head = 0u32;
+                for a in (0..n_av).rev() {
+                    let av = GROUPS + 0x400 * a;
+                    fill(c, &mut r, av, 0x400 / 4);
+                    c.bus.write32(av, IDS[a as usize]);
+                    let n_nodes = 1 + r.next_u32() % 3;
+                    for k in (0..n_nodes).rev() {
+                        let idx = 3 * a + k;
+                        let node = NODES + 0x200 * idx;
+                        let len = 3 + (seed + idx) % 6;
+                        let rate = [0.5f32, 1.0, 2.0][(r.next_u32() % 3) as usize];
+                        let ty = (r.next_u32() % 3) as u16;
+                        let emits = r.next_u32() % 2 == 0;
+                        history_data(
+                            c,
+                            &mut r,
+                            node,
+                            FRAMES + 0x200 * idx,
+                            len,
+                            rate,
+                            ty,
+                            emits,
+                            seed % 4 == 0,
+                        );
+                        let next = if k + 1 < n_nodes { node + 0x200 } else { 0 };
+                        let inst = INST + 0x100 * idx;
+                        fill(c, &mut r, inst, 0x80 / 4);
+                        c.bus.write32(node + NODE_NEXT, next);
+                        c.bus.write32(node + NODE_INSTANCE, inst);
+                        c.bus.write32(node + NODE_ACTIVE, 0);
+                        if k == 0 {
+                            c.bus.write32(av + GROUP_NODE_LIST, node);
+                        }
+                    }
+                    c.bus.write32(av + GROUP_NEXT, head);
+                    head = av;
+                    let n_coll = r.next_u32() % 5;
+                    let n_gr = r.next_u32() % 5;
+                    c.bus.write16(av + GROUP_NUM_COLLISIONS, n_coll as u16);
+                    c.bus.write16(av + GROUP_NUM_GROUND_COLLISIONS, n_gr as u16);
+                    let mut t = 0.0f32;
+                    for i in 0..n_coll {
+                        t += (r.next_u32() % 8) as f32 * 0.02;
+                        c.bus.write32(av + GROUP_COLLISIONS + 8 * i, t.to_bits());
+                    }
+                    let mut g = 0u32;
+                    for i in 0..n_gr {
+                        g += r.next_u32() % 3;
+                        c.bus.write16(av + GROUP_GROUND + 4 * i, g as u16);
+                    }
+                }
+                c.bus.write32(gp.wrapping_add(GP_AVALANCHE_LIST), head);
+                match seed % 3 {
+                    0 => {}
+                    1 => {
+                        for i in 0..(r.next_u32() % 10) {
+                            c.bus.write32(
+                                AVALANCHE_SLOTS + i * AVALANCHE_SLOT_SIZE,
+                                DUMMY + 0x40 * i,
+                            );
+                        }
+                    }
+                    _ => {
+                        for i in 0..16u32 {
+                            if r.next_u32() % 2 == 0 {
+                                c.bus.write32(
+                                    AVALANCHE_SLOTS + i * AVALANCHE_SLOT_SIZE,
+                                    DUMMY + 0x40 * i,
+                                );
+                            }
+                        }
+                    }
+                }
+                let occupied = if seed % 9 == 0 {
+                    62
+                } else if seed % 5 == 0 {
+                    r.next_u32() % 5
+                } else {
+                    0
+                };
+                for i in 0..64u32 {
+                    let act = ACTIVE_NODES + i * ACTIVE_NODE_SIZE;
+                    c.bus.write32(act + ACTIVE_FADE, r.f32(1.0));
+                    c.bus
+                        .write32(act + ACTIVE_DATA, if i < occupied { DUMMY } else { 0 });
+                }
+                c.bus
+                    .write64(AUDIO_RET, 0x0000_0001_1234_5678 + seed as u64);
+                c.bus.write32(gp.wrapping_sub(0x848), WORLD);
+                c.bus.write32(WORLD + 0x84, WORLD + 0x100);
+                c.bus.write32(WORLD + 0x10c, WORLD + 0x200);
+                c.bus.write32(WORLD + 0x2a8, WORLD + 0x300);
+                c.bus.write32(WORLD + 0xa08, r.next_u32());
+                // The stream and its record.
+                c.bus.write32(STREAM, VT);
+                c.bus.write16(VT + 0x10, (4 * (r.next_u32() % 4)) as u16);
+                c.bus.write32(VT + 0x14, STREAM_READ);
+                for i in 0..16u32 {
+                    let id = match r.next_u32() % 6 {
+                        0 => 0xffff_ffff,
+                        1 => 77,
+                        _ => IDS[(r.next_u32() % 3) as usize],
+                    };
+                    c.bus.write32(READ_SRC + 4 * i, id);
+                    let time = match r.next_u32() % 4 {
+                        0 => 0.0f32,
+                        _ => {
+                            let frac = [0.0f32, 0.25, 0.75][(r.next_u32() % 3) as usize];
+                            ((r.next_u32() % 10) as f32 + frac) / 30.0
+                        }
+                    };
+                    c.bus.write32(READ_SRC + 0x40 + 4 * i, time.to_bits());
+                }
+                let high = if seed % 4 == 1 {
+                    0xdead_beef_0000_0000
+                } else {
+                    0
+                };
+                c.g[A0][0] = high | STREAM as u64;
+            },
+            drop_folded,
+            &[],
+        );
+    }
+
+    // Branches reached: a node without data (dead); positions inside the history (copy of the
+    // sampled position, matrix and colour; type 2 and non-emitting nodes stay alive; emitting
+    // nodes call the spawn with the before-end flag set and clear) and past its end (type 2
+    // stays alive, other types are released); rates 0.5/1/2; replay from frame 0, forwards and
+    // backwards. Not reached: unwinding callees.
+    #[test]
+    fn avalanche_update_instance_boundary() {
+        const NODE: u32 = F + 0x20000;
+        const DATA_REC: u32 = F + 0x21000;
+        const FRAMES: u32 = F + 0x22000;
+        fakes::boundary_mapped(
+            old_update_instance,
+            new_update_instance,
+            240,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002d_7ca8);
+                sample_globals(c);
+                let len = 3 + seed % 6;
+                let rate = [0.5f32, 1.0, 2.0][(seed / 6 % 3) as usize];
+                let ty = [0u16, 1, 2][(seed / 18 % 3) as usize];
+                history_data(
+                    c,
+                    &mut r,
+                    DATA_REC,
+                    FRAMES,
+                    len,
+                    rate,
+                    ty,
+                    (seed / 54) % 2 == 0,
+                    seed % 4 == 0,
+                );
+                fill(c, &mut r, NODE, 0x300 / 4);
+                c.bus.write32(NODE, r.next_u32() % (len + 1));
+                c.bus.write32(NODE + ACTIVE_UPDATE_EMITTERS, (seed / 5) % 2);
+                c.bus
+                    .write32(NODE + ACTIVE_DATA, if seed % 7 == 0 { 0 } else { DATA_REC });
+                c.bus
+                    .write32(GAME_GP.wrapping_sub(GP_EMITTER_UPDATE_DT), r.f32(1.0));
+                let target = (seed / 2) % (len + 4);
+                let frac = [0.0f32, 0.25, 0.75][(seed % 3) as usize];
+                let t = (target as f32 + frac) / 30.0 / rate;
+                c.f[12] = t.to_bits();
+                let high = if seed % 4 == 2 {
+                    0xdead_beef_0000_0000
+                } else {
+                    0
+                };
+                c.g[A0][0] = high | NODE as u64;
+            },
+            drop_folded,
+            &[],
+        );
     }
 }

@@ -146,7 +146,7 @@ const WLM_CACHE_COUNT: u32 = 32;
 const GP_WORLD: u32 = 0x848;
 const GP_PAINTER_ARG: u32 = 0x24a8;
 const WORLD_PAINTER: u32 = 0x84;
-#[cfg(test)]
+#[cfg(all(test, feature = "ee-reference"))]
 const PAINTER_QUERY_ROOT: u32 = 0x10;
 const QUERY_OBJECT: u32 = 0x08;
 

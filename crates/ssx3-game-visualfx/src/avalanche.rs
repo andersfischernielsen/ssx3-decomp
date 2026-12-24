@@ -14,6 +14,9 @@
 //! (`mfc1` of a scale/limit) are not reproduced. Floats use `FpuF32` in the old FPU operation
 //! order; the update's rate conversion is `per_tick_60` (exact at 60 Hz).
 //!
+//! The pure value core of the clamp, `avalanche_clamp_vector_value`, is what typed callers use
+//! (`avalanche_4`: `Avalanche_BakeNodeHistory`); a test checks it against the VU0 adapter.
+//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, incidental
 //! `v0` of void bodies (except the destroy-all thunk's pass-through), stale argument registers
 //! for callees that ignore them, the stale non-x VF3 lanes above, and event back-edge delivery
@@ -23,7 +26,7 @@
 use crate::abi::{arg, arg64, farg, set_fcc};
 use crate::call::{call_ptr, Unwound, JOB_RA};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
@@ -319,6 +322,47 @@ pub fn avalanche_clamp_vector(c: &mut Cpu, v: u32) {
         let ten = 0x4120_0000u128;
         let q = ten | (ten << 32) | (ten << 64);
         c.bus.write128(v, q);
+    }
+}
+
+/// The four PS2 inf/NaN bit patterns `Avalanche_ClampVector` replaces a vector for.
+fn is_bad_bits(x: u32) -> bool {
+    matches!(x, 0x7f80_0000 | 0x7fc0_0000 | 0xff80_0000 | 0xffc0_0000)
+}
+
+/// The dot product of the old VU0 sequence: `((a.x*b.x + a.y*b.y) + a.z*b.z) + a.w*b.w`, each
+/// product rounded by the VU multiply, then the sums by `adda`/`madda`/`madd` with `VF6.x = 1`.
+fn vu_dot4(a: [VuF32; 4], b: [VuF32; 4]) -> VuF32 {
+    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+    let acc = p[0] + p[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
+    VuF32::madd(acc, VuF32::ONE, p[3])
+}
+
+/// The scaled vector `Avalanche_ClampVector` writes when `|v| > limit` (`limit < sqrt(v . v)` by
+/// the FPU compare): `v * rsqrt(v . v) * limit`, each product a VU multiply; `None` otherwise.
+pub fn avalanche_clamp_vector_scaled(limit: FpuF32, v: [VuF32; 4]) -> Option<[VuF32; 4]> {
+    let dot = vu_dot4(v, v);
+    let length = FpuF32(VuF32::sqrt(dot).0);
+    if !limit.lt(length) {
+        return None;
+    }
+    let q = VuF32::rsqrt(VuF32::ONE, dot);
+    let limit = VuF32(limit.0);
+    Some(v.map(|x| (x * q) * limit))
+}
+
+/// `Avalanche_ClampVector` as a value (the owned core, `limit` is the gp word at `+0x9a4`): the
+/// vector scaled down to `limit` when longer, then `(10, 10, 10, 0)` when a component is one of
+/// the four inf/NaN patterns. The adapter [`avalanche_clamp_vector`] additionally leaves the
+/// old VU0/FPU register state behind; typed callers (`Avalanche_BakeNodeHistory`) use this.
+pub fn avalanche_clamp_vector_value(limit: FpuF32, v: [VuF32; 4]) -> [VuF32; 4] {
+    let v = avalanche_clamp_vector_scaled(limit, v).unwrap_or(v);
+    if v.iter().any(|x| is_bad_bits(x.0)) {
+        let ten = VuF32(0x4120_0000);
+        [ten, ten, ten, VuF32::ZERO]
+    } else {
+        v
     }
 }
 
@@ -1540,6 +1584,45 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The owned value core against the VU0 adapter: random lengths, limits (negative, zero,
+    /// huge, tiny), lanes that are zero, denormal or inf/NaN patterns.
+    #[test]
+    fn avalanche_clamp_vector_value_matches_adapter() {
+        let mut c = crate::difftest::fresh();
+        c.g[GP][0] = GAME_GP as u64;
+        let mut r = Rng(0x2d64_d8a1_5e47_0001);
+        let bad = [0x7f80_0000u32, 0x7fc0_0000, 0xff80_0000, 0xffc0_0000];
+        let lane = |r: &mut Rng| -> u32 {
+            match r.next_u32() % 12 {
+                0 => 0,
+                1 => 0x8000_0000,
+                2 => 1,
+                3 => bad[(r.next_u32() % 4) as usize],
+                4 => r.f32(1.0),
+                5 => r.f32(1000.0),
+                6 => r.f32(1.0e-20),
+                7 => r.f32(1.0e18),
+                _ => r.f32(30.0),
+            }
+        };
+        for _ in 0..3000 {
+            let limit = match r.next_u32() % 6 {
+                0 => 0,
+                1 => (-5.0f32).to_bits(),
+                2 => 0x7f7f_ffff,
+                3 => 1,
+                _ => r.f32(40.0),
+            };
+            let v = [lane(&mut r), lane(&mut r), lane(&mut r), lane(&mut r)];
+            put32(&mut c, GP_AVA_LIMIT, limit);
+            put_quad(&mut c, VEC, v);
+            avalanche_clamp_vector(&mut c, VEC);
+            let got: [u32; 4] = std::array::from_fn(|i| c.bus.read32(VEC + 4 * i as u32));
+            let want = avalanche_clamp_vector_value(FpuF32(limit), v.map(VuF32)).map(|x| x.0);
+            assert_eq!(got, want, "limit {limit:#x} v {v:x?}");
+        }
     }
 
     // --- Avalanche_ComputeInstanceFade. --------------------------------------------------------

@@ -530,9 +530,8 @@ pub fn c_board_trail_fx_reset(c: &mut Cpu, this: u32) {
 
 // --- WorldLightMan strongest lights. -----------------------------------------------------------
 
-/// `void WorldLightMan_FindStrongestLights(a, b, mgr, out, max)` (0x2f5b68): clear the
-/// `out[0..max]` pointers, then insert each type-6 light's
-/// `WorldLightMan_LightContribution(a, b, light)` score into the descending top-`max` list.
+/// `void WorldLightMan_FindStrongestLights(a, b, mgr, out, max)` (0x2f5b68): store the
+/// strongest lights, [`find_strongest_lights_value`], as the `out[0..max]` light pointers.
 pub fn world_light_man_find_strongest_lights(
     c: &mut Cpu,
     a: u64,
@@ -541,19 +540,29 @@ pub fn world_light_man_find_strongest_lights(
     out: u32,
     max: i64,
 ) -> R<()> {
+    let lights = find_strongest_lights_value(c, a, b, mgr, max)?;
+    for (i, light) in lights.into_iter().enumerate() {
+        c.sw(out.wrapping_add((i as u32).wrapping_mul(4)), light as u64);
+    }
+    Ok(())
+}
+
+/// The owned core of `WorldLightMan_FindStrongestLights`: the `max` strongest type-6 lights of
+/// `mgr` (count at `+0x210`, light pointers from `+0x214`), as light pointers in descending
+/// `WorldLightMan_LightContribution(a, b, light)` score order, `0` for the empty slots (`max <= 0`
+/// gives none). A typed caller keeps the list in Rust instead of lending the old body a guest
+/// `out` buffer.
+pub fn find_strongest_lights_value(c: &mut Cpu, a: u64, b: u64, mgr: u32, max: i64) -> R<Vec<u32>> {
     const COUNT_OFF: u32 = 0x210;
     const ARRAY_OFF: u32 = 0x214;
     let n = if max > 0 { max as u32 } else { 0 };
-    for i in 0..n {
-        c.sw(out.wrapping_add(i.wrapping_mul(4)), 0);
-    }
+    let mut out = vec![0u32; n as usize];
     let mut score = vec![FpuF32::ZERO; n as usize];
 
     let total = c.lw(mgr.wrapping_add(COUNT_OFF));
     let mut j: u64 = 0;
     let mut min_score = FpuF32::ZERO;
     let mut selected: i64 = 0;
-    // The `no_out` path skips the clear loop; the scan still runs.
 
     while j < total {
         let light_full = c.lw(mgr.wrapping_add(ARRAY_OFF).wrapping_add((j as u32) << 2));
@@ -568,7 +577,7 @@ pub fn world_light_man_find_strongest_lights(
                         0x002f_5b68,
                         "WorldLightMan_FindStrongestLights: max <= 0 with a brighter light",
                     );
-                    return Ok(());
+                    return Ok(out);
                 }
                 let last = ((max as u32).wrapping_sub(1) as i32) as i64;
                 if last < 0 || last as usize >= score.len() {
@@ -577,7 +586,7 @@ pub fn world_light_man_find_strongest_lights(
                         0x002f_5b68,
                         "WorldLightMan_FindStrongestLights: max low word is not a score slot",
                     );
-                    return Ok(());
+                    return Ok(out);
                 }
 
                 let mut k: i64 = 0;
@@ -609,13 +618,12 @@ pub fn world_light_man_find_strongest_lights(
                         while k < m {
                             let mi = m as usize;
                             let prev = mi - 1;
-                            let prev_light = c.lw(out.wrapping_add((prev as u32).wrapping_mul(4)));
-                            c.sw(out.wrapping_add((mi as u32).wrapping_mul(4)), prev_light);
+                            out[mi] = out[prev];
                             score[mi] = score[prev];
                             m -= 1;
                         }
                     }
-                    c.sw(out.wrapping_add((k as u32).wrapping_mul(4)), light_full);
+                    out[k as usize] = light_full as u32;
                     score[k as usize] = s;
                 }
                 min_score = score[last as usize];
@@ -623,7 +631,7 @@ pub fn world_light_man_find_strongest_lights(
         }
         j += 1;
     }
-    Ok(())
+    Ok(out)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
