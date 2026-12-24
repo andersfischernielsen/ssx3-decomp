@@ -11,8 +11,9 @@
 //! and the three vector combinations with `VuF32` (the old VU0 `vmul`/`vadd`
 //! lane operations); its sprite quad is typed-owned scratch in the old `0x110`
 //! frame, written once and lent to the single `CrowdMan2d_AddSprite` call.
-//! `Nash_ClassifyInstance`/`Nash_ClassifyPatch` publish VF20..VF22 and VI14 and
-//! run the VU microprogram at `0xdb8`, reading the previous result from VI1.
+//! `Nash_ClassifyInstance`/`Nash_ClassifyPatch` test on values and share one
+//! `CullPass` with the loop that calls them (`ssxapp_2`); their entries by
+//! address load and publish their own.
 //!
 //! `CrowdMan2d_LoadState` keeps its old `0x250`-byte frame as the `ids` buffer (128 words at
 //! `frame+0`) filled with `-1` and then written by the state's virtual stream read; the live ids
@@ -28,7 +29,9 @@
 use crate::abi::{arg, arg64, div};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::nash_culling::{CullPass, INSTANCE_LISTS, PATCH_LISTS, active_instance, file_waiting};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ssxapp_2::{PATCH_SPHERE, active_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -104,55 +107,10 @@ const CROWD_SPAWN_FRAME: u32 = 0x110;
 /// The sprite lifetime value stored by `CrowdMan2d_SpawnSprites` (3 ticks at 60 Hz).
 const CROWD_SPRITE_LIFETIME: u32 = 3;
 
-/// The Nash frustum tables and jump targets.
-const NASH_INSTANCE_TABLE: u32 = 0x0047_b340;
-const NASH_PATCH_TABLE: u32 = 0x0047_b360;
-
-const NASH_INSTANCE_ENTRY: u32 = 0x0022_9fc8;
-const NASH_INSTANCE_END: u32 = 0x0022_a128;
-const NASH_INSTANCE_CASE_A: u32 = 0x0022_a0d0;
-const NASH_INSTANCE_CASE_B: u32 = 0x0022_a0f8;
-const NASH_INSTANCE_CASE_NONE: u32 = 0x0022_a11c;
-
-const NASH_PATCH_ENTRY: u32 = 0x0022_a128;
-const NASH_PATCH_END: u32 = 0x0022_a26c;
-const NASH_PATCH_CASE_A: u32 = 0x0022_a214;
-const NASH_PATCH_CASE_B: u32 = 0x0022_a23c;
-const NASH_PATCH_CASE_NONE: u32 = 0x0022_a260;
-
-/// `Cell` / node fields.
-const CELL_HEAP_POINTER: u32 = 0x90;
-
-const NASH_INSTANCE_TYPE: u32 = 0x08;
-const NASH_INSTANCE_SPHERE: u32 = 0x50;
-const NASH_INSTANCE_BOX: u32 = 0x60;
-const NASH_INSTANCE_SLOT: u32 = 0x7d;
-const NASH_INSTANCE_HANDLE: u32 = 0x7e;
-
-const NASH_PATCH_SPHERE: u32 = 0x140;
-const NASH_PATCH_SLOT: u32 = 0x155;
-const NASH_PATCH_HANDLE: u32 = 0x156;
-const NASH_PATCH_BOX: u32 = 0x158;
-
-const NASH_INSTANCE_LAST: u32 = 0x50a4;
-const NASH_INSTANCE_LIST_A_COUNT: u32 = 0x209c;
-const NASH_INSTANCE_LIST_A: u32 = 0x20a0;
-const NASH_INSTANCE_LIST_B_COUNT: u32 = 0x40a0;
-const NASH_INSTANCE_LIST_B: u32 = 0x40a4;
-
-const NASH_PATCH_LAST: u32 = 0x78b0;
-const NASH_PATCH_LIST_A_COUNT: u32 = 0x50a8;
-const NASH_PATCH_LIST_A: u32 = 0x50ac;
-const NASH_PATCH_LIST_B_COUNT: u32 = 0x70ac;
-const NASH_PATCH_LIST_B: u32 = 0x70b0;
-
-const NASH_HEAP_SLOT: u32 = 0x24;
-const NASH_HEAP_HANDLE: u32 = 0x3f0;
-const NASH_HANDLE_STRIDE: u32 = 0x18;
-const NASH_BOX_ONE: u32 = 0x3f80_0000;
-const NASH_VU_VI1: u32 = 1;
-const NASH_VU_FRUSTUM: u32 = 14;
-const NASH_VU_CLASSIFY: u32 = 0x0db8;
+/// The sphere and box of an instance, and the box of a patch.
+pub(crate) const NASH_INSTANCE_SPHERE: u32 = 0x50;
+pub(crate) const NASH_INSTANCE_BOX: u32 = 0x60;
+pub(crate) const NASH_PATCH_BOX: u32 = 0x158;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -218,79 +176,6 @@ fn add_vec(a: Vec4, b: Vec4) -> Vec4 {
         z: a.z + b.z,
         w: a.w + b.w,
     }
-}
-
-fn append_head(c: &mut Cpu, cell: u32, head: u32, count_off: u32, array_off: u32) {
-    let old = rd32(c, cell.wrapping_add(head));
-    if old != 0 {
-        let count = rd32(c, cell.wrapping_add(count_off));
-        let slot = cell.wrapping_add(count.wrapping_shl(2));
-        wr32(c, slot.wrapping_add(array_off), old);
-        wr32(c, cell.wrapping_add(count_off), count.wrapping_add(1));
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn classify_insert(
-    c: &mut Cpu,
-    cell_full: u64,
-    node_full: u64,
-    frustum_full: u64,
-    old_handle: u64,
-    table: u32,
-    entry: u32,
-    end: u32,
-    head: u32,
-    list_a_count: u32,
-    list_a: u32,
-    list_b_count: u32,
-    list_b: u32,
-    case_a: u32,
-    case_b: u32,
-    case_none: u32,
-) -> R<()> {
-    let cell = cell_full as u32;
-    if old_handle < 5 {
-        let idx = old_handle as u32;
-        let target = rd32(c, table.wrapping_add(idx.wrapping_shl(2)));
-        match target {
-            t if t == case_a => {
-                append_head(c, cell, head, list_a_count, list_a);
-            }
-            t if t == case_b => {
-                append_head(c, cell, head, list_b_count, list_b);
-            }
-            t if t == case_none => {}
-            _ => {
-                c.g[A0][0] = sx(target);
-                c.g[A1][0] = node_full;
-                c.g[A2][0] = frustum_full;
-                c.g[A3][0] = cell_full;
-                c.jump_out(target, entry, end);
-                return Err(Unwound);
-            }
-        }
-    }
-    wr32(c, cell.wrapping_add(head), node_full as u32);
-    Ok(())
-}
-
-/// Load the four box quads into VF20..VF22, capture the previous VI1 result and start the VU
-/// classification microprogram.
-fn classify_box(c: &mut Cpu, node: u32, box_off: u32, sphere: u32, frustum: u32) -> u64 {
-    let min0 = c.bus.read32(node.wrapping_add(box_off));
-    let min1 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(4));
-    let min2 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(8));
-    let max0 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(0x0c));
-    let max1 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(0x10));
-    let max2 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(0x14));
-    let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1));
-    c.vu0().set_vf(20, [min0, min1, min2, NASH_BOX_ONE]);
-    c.vu0().set_vf(21, [max0, max1, max2, NASH_BOX_ONE]);
-    c.lqc2(22, node.wrapping_add(sphere));
-    c.vu0().write_ctrl(NASH_VU_FRUSTUM, frustum);
-    c.vcallms(NASH_VU_CLASSIFY);
-    old_handle
 }
 
 // --- SSXApp_NextTick (0x00227e98). -------------------------------------------------------------
@@ -739,185 +624,70 @@ pub fn nash_empty_hook(_c: &mut Cpu) {}
 /// starting at quad `index * 5 + 0x50` through VI1.
 pub fn vu0_upload_occluder(c: &mut Cpu, index: u32, vector: u32, matrix: u32) {
     let quad = index.wrapping_shl(2).wrapping_add(index).wrapping_add(0x50);
-    c.vu0().write_ctrl(NASH_VU_VI1, quad);
+    c.vu0().write_ctrl(1, quad);
     c.lqc2(1, vector);
     c.lqc2(2, matrix);
     c.lqc2(3, matrix.wrapping_add(0x10));
     c.lqc2(4, matrix.wrapping_add(0x20));
     c.lqc2(5, matrix.wrapping_add(0x30));
     for r in 1..=5usize {
-        c.vu0().sqi(0b1111, r as u8, NASH_VU_VI1 as u8);
+        c.vu0().sqi(0b1111, r as u8, 1);
     }
 }
 
 // --- Nash_ClassifyInstance (0x00229fc8). -------------------------------------------------------
 
-/// `void Nash_ClassifyInstance(Cell* cell, Node* node, int frustum)` (0x229fc8): validate the
-/// instance node's type and its heap slot/handle words, classify its box with the VU0
-/// microprogram (whose previous VI1 result selects the insert list), and append the previous
-/// list head / store the node at the cell's head. Returns `Err(Unwound)` only after an unknown
-/// jump-table target has been sent to `jump_out`.
-pub fn nash_classify_instance(
+/// `void Nash_ClassifyInstance(Nash* self, Instance* instance, int occluders)` (0x229fc8): test
+/// the box and sphere of an instance whose sections are loaded, and file the instance before it
+/// by its answer. A null instance only files the last one.
+pub(crate) fn nash_classify_instance(
     c: &mut Cpu,
-    cell_full: u64,
-    node_full: u64,
-    frustum_full: u64,
-) -> R<()> {
-    let cell = cell_full as u32;
-    if node_full == 0 {
-        let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1));
-        return classify_insert(
+    pass: &mut CullPass,
+    this: u32,
+    instance: u64,
+    occluders: u32,
+) {
+    let answer = pass.answer();
+    let item = instance as u32;
+    if instance != 0 {
+        if !active_instance(c, this, item) {
+            return;
+        }
+        pass.test_item(
             c,
-            cell_full,
-            node_full,
-            frustum_full,
-            old_handle,
-            NASH_INSTANCE_TABLE,
-            NASH_INSTANCE_ENTRY,
-            NASH_INSTANCE_END,
-            NASH_INSTANCE_LAST,
-            NASH_INSTANCE_LIST_A_COUNT,
-            NASH_INSTANCE_LIST_A,
-            NASH_INSTANCE_LIST_B_COUNT,
-            NASH_INSTANCE_LIST_B,
-            NASH_INSTANCE_CASE_A,
-            NASH_INSTANCE_CASE_B,
-            NASH_INSTANCE_CASE_NONE,
+            item.wrapping_add(NASH_INSTANCE_BOX),
+            item.wrapping_add(NASH_INSTANCE_SPHERE),
+            occluders,
         );
     }
-    let node = node_full as u32;
-    let kind = rd32(c, node.wrapping_add(NASH_INSTANCE_TYPE)) & 3;
-    if kind != 3 {
-        return Ok(());
-    }
-    let holder = c.lw(cell.wrapping_add(CELL_HEAP_POINTER));
-    let heap = c.lw(holder as u32) as u32;
-    let slot = c.lbu(node.wrapping_add(NASH_INSTANCE_SLOT)) as u32;
-    let valid = if slot == 0xff {
-        true
-    } else {
-        let slot_addr = heap
-            .wrapping_add(slot.wrapping_shl(3))
-            .wrapping_add(NASH_HEAP_SLOT);
-        if rd32(c, slot_addr) != 6 {
-            false
-        } else {
-            let handle = c.lh(node.wrapping_add(NASH_INSTANCE_HANDLE)) as u32;
-            let handle_addr = heap
-                .wrapping_add(handle.wrapping_mul(NASH_HANDLE_STRIDE))
-                .wrapping_add(NASH_HEAP_HANDLE);
-            rd32(c, handle_addr) == 3
-        }
-    };
-    if !valid {
-        return Ok(());
-    }
-    let old_handle = classify_box(
-        c,
-        node,
-        NASH_INSTANCE_BOX,
-        NASH_INSTANCE_SPHERE,
-        frustum_full as u32,
-    );
-    classify_insert(
-        c,
-        cell_full,
-        node_full,
-        frustum_full,
-        old_handle,
-        NASH_INSTANCE_TABLE,
-        NASH_INSTANCE_ENTRY,
-        NASH_INSTANCE_END,
-        NASH_INSTANCE_LAST,
-        NASH_INSTANCE_LIST_A_COUNT,
-        NASH_INSTANCE_LIST_A,
-        NASH_INSTANCE_LIST_B_COUNT,
-        NASH_INSTANCE_LIST_B,
-        NASH_INSTANCE_CASE_A,
-        NASH_INSTANCE_CASE_B,
-        NASH_INSTANCE_CASE_NONE,
-    )
+    file_waiting(c, this, &INSTANCE_LISTS, answer, item);
 }
 
 // --- Nash_ClassifyPatch (0x0022a128). ----------------------------------------------------------
 
-/// `void Nash_ClassifyPatch(Cell* cell, Node* node, int frustum)` (0x22a128): the patch flavour;
-/// a negative handle skips, the slot byte indexes the heap slot word (must be 6), the signed
-/// handle selects the heap handle word (must be 3), then the box at `+0x158` is classified and
-/// inserted into the cell's patch lists / head.
-pub fn nash_classify_patch(
+/// `void Nash_ClassifyPatch(Nash* self, Patch* patch, int occluders)` (0x22a128): as
+/// `nash_classify_instance`, for a patch.
+pub(crate) fn nash_classify_patch(
     c: &mut Cpu,
-    cell_full: u64,
-    node_full: u64,
-    frustum_full: u64,
-) -> R<()> {
-    let cell = cell_full as u32;
-    if node_full == 0 {
-        let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1));
-        return classify_insert(
+    pass: &mut CullPass,
+    this: u32,
+    patch: u64,
+    occluders: u32,
+) {
+    let answer = pass.answer();
+    let item = patch as u32;
+    if patch != 0 {
+        if !active_patch(c, this, item) {
+            return;
+        }
+        pass.test_item(
             c,
-            cell_full,
-            node_full,
-            frustum_full,
-            old_handle,
-            NASH_PATCH_TABLE,
-            NASH_PATCH_ENTRY,
-            NASH_PATCH_END,
-            NASH_PATCH_LAST,
-            NASH_PATCH_LIST_A_COUNT,
-            NASH_PATCH_LIST_A,
-            NASH_PATCH_LIST_B_COUNT,
-            NASH_PATCH_LIST_B,
-            NASH_PATCH_CASE_A,
-            NASH_PATCH_CASE_B,
-            NASH_PATCH_CASE_NONE,
+            item.wrapping_add(NASH_PATCH_BOX),
+            item.wrapping_add(PATCH_SPHERE),
+            occluders,
         );
     }
-    let node = node_full as u32;
-    let handle_raw = c.lh(node.wrapping_add(NASH_PATCH_HANDLE));
-    if (handle_raw as i64) < 0 {
-        return Ok(());
-    }
-    let holder = c.lw(cell.wrapping_add(CELL_HEAP_POINTER));
-    let heap = c.lw(holder as u32) as u32;
-    let slot = c.lbu(node.wrapping_add(NASH_PATCH_SLOT)) as u32;
-    let slot_addr = heap
-        .wrapping_add(slot.wrapping_shl(3))
-        .wrapping_add(NASH_HEAP_SLOT);
-    if rd32(c, slot_addr) != 6 {
-        return Ok(());
-    }
-    let handle_addr = heap
-        .wrapping_add((handle_raw as u32).wrapping_mul(NASH_HANDLE_STRIDE))
-        .wrapping_add(NASH_HEAP_HANDLE);
-    if rd32(c, handle_addr) != 3 {
-        return Ok(());
-    }
-    let old_handle = classify_box(
-        c,
-        node,
-        NASH_PATCH_BOX,
-        NASH_PATCH_SPHERE,
-        frustum_full as u32,
-    );
-    classify_insert(
-        c,
-        cell_full,
-        node_full,
-        frustum_full,
-        old_handle,
-        NASH_PATCH_TABLE,
-        NASH_PATCH_ENTRY,
-        NASH_PATCH_END,
-        NASH_PATCH_LAST,
-        NASH_PATCH_LIST_A_COUNT,
-        NASH_PATCH_LIST_A,
-        NASH_PATCH_LIST_B_COUNT,
-        NASH_PATCH_LIST_B,
-        NASH_PATCH_CASE_A,
-        NASH_PATCH_CASE_B,
-        NASH_PATCH_CASE_NONE,
-    )
+    file_waiting(c, this, &PATCH_LISTS, answer, item);
 }
 
 // --- CrowdMan2d_LoadState (0x00229e58). --------------------------------------------------------
@@ -1102,14 +872,18 @@ fn a_vu0_upload_occluder(c: &mut Cpu) {
 
 fn a_nash_classify_instance(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = nash_classify_instance(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    let mut pass = CullPass::load(c);
+    nash_classify_instance(c, &mut pass, arg(c, 0), arg64(c, 1), arg(c, 2));
+    pass.publish(c);
+    c.pc = ra as u32;
 }
 
 fn a_nash_classify_patch(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = nash_classify_patch(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    let mut pass = CullPass::load(c);
+    nash_classify_patch(c, &mut pass, arg(c, 0), arg64(c, 1), arg(c, 2));
+    pass.publish(c);
+    c.pc = ra as u32;
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -1178,7 +952,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::nash_culling::{self, scene};
     use crate::ssx3_ee;
+    use crate::ssxapp_2::{
+        LOGICAL_STATE, LOGICAL_STRIDE, NASH_SECTION_HOLDER, PATCH_LOGICAL, PATCH_SECTION,
+        SECTION_STATE,
+    };
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `ssxapp`).
@@ -2240,43 +2019,42 @@ mod tests {
         );
     }
 
-    fn write_class_tables(c: &mut Cpu, forge: Option<(u32, u32)>) {
+    fn write_class_tables(c: &mut Cpu) {
         for (i, w) in INSTANCE_TABLE_WORDS.iter().enumerate() {
-            put32(c, NASH_INSTANCE_TABLE + 4 * i as u32, *w);
+            put32(c, 0x0047_b340 + 4 * i as u32, *w);
         }
         for (i, w) in PATCH_TABLE_WORDS.iter().enumerate() {
-            put32(c, NASH_PATCH_TABLE + 4 * i as u32, *w);
-        }
-        if let Some((table, word)) = forge {
-            put32(c, table, word);
+            put32(c, 0x0047_b360 + 4 * i as u32, *w);
         }
     }
 
-    fn seed_class_vu(c: &mut Cpu, r: &mut Rng, vi1: u32) {
-        for reg in 1..32usize {
-            let v = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-            c.vu0().set_vf(reg, v);
-        }
-        for reg in 1..16u32 {
-            c.vu0().write_ctrl(reg, r.next_u32() & 0xffff);
-        }
-        c.vu0().write_ctrl(NASH_VU_VI1, vi1 & 0xffff);
+    /// The state of a classify call: a view with occluders, `vi1` as the answer
+    /// of the item before it, and the item.
+    fn seed_class_vu(c: &mut Cpu, r: &mut Rng, vi1: u32, bounds: u32, sphere: u32) {
+        scene::install(c, r);
+        c.vu0().write_ctrl(1, vi1);
+        scene::put_item(c, r, bounds, sphere);
+    }
+
+    fn snapshot_class(c: &mut Cpu) {
+        snapshot_vu(c, VU_SNAP_CLASS);
+        scene::record(c, VU_SNAP_CLASS + 0x1300);
     }
 
     // --- Nash_ClassifyInstance. ---------------------------------------------------------------
     // Branches: null node (VI1 >=5 and handles 0/1/2/3/4), type mismatch, slot byte 0xff,
     // slot word !=6, handle word !=3, valid classify with old head null/nonzero for list A and
-    // list B and no-op handles, and forged table target (jump_out with old argument lanes).
-    // Wrappers snapshot all VU0 VF/VI/data state into fixture RAM.
+    // list B and no-op handles, items on every side of both volumes and of the occluders.
+    // Wrappers snapshot VU0's registers and data into fixture RAM.
 
     fn old_classify_instance(c: &mut Cpu) {
         ssx3_ee::s05::f_00229fc8__generated(c);
-        snapshot_vu(c, VU_SNAP_CLASS);
+        snapshot_class(c);
     }
 
     fn new_classify_instance(c: &mut Cpu) {
         a_nash_classify_instance(c);
-        snapshot_vu(c, VU_SNAP_CLASS);
+        snapshot_class(c);
     }
 
     #[test]
@@ -2284,22 +2062,15 @@ mod tests {
         fakes::boundary_mapped(
             old_classify_instance,
             new_classify_instance,
-            96,
+            384,
             &|c, seed| {
-                let mut r = machine(c, seed, NASH_INSTANCE_ENTRY);
+                let mut r = machine(c, seed, 0x0022_9fc8);
                 let case = seed % 16;
-                write_class_tables(
-                    c,
-                    if case == 15 {
-                        Some((NASH_INSTANCE_TABLE + 8, 0x0012_3456))
-                    } else {
-                        None
-                    },
-                );
+                write_class_tables(c);
                 fill(c, &mut r, CELL_I, 0x8000 / 4);
                 fill(c, &mut r, NODE_I, 0x200 / 4);
                 fill(c, &mut r, HEAP_I, 0x4000 / 4);
-                put32(c, CELL_I + CELL_HEAP_POINTER, HOLDER_I);
+                put32(c, CELL_I + NASH_SECTION_HOLDER, HOLDER_I);
                 put32(c, HOLDER_I, HEAP_I);
                 let mut vi1 = 7u32;
                 let mut node_nonnull = false;
@@ -2400,19 +2171,19 @@ mod tests {
                 if slot_byte != 0xff {
                     let slot_addr = HEAP_I
                         .wrapping_add((slot_byte as u32).wrapping_shl(3))
-                        .wrapping_add(NASH_HEAP_SLOT);
+                        .wrapping_add(SECTION_STATE);
                     put32(c, slot_addr, slot_word);
                 }
                 let h_addr = HEAP_I
-                    .wrapping_add((handle as i32 as u32).wrapping_mul(NASH_HANDLE_STRIDE))
-                    .wrapping_add(NASH_HEAP_HANDLE);
+                    .wrapping_add((handle as i32 as u32).wrapping_mul(LOGICAL_STRIDE))
+                    .wrapping_add(LOGICAL_STATE);
                 put32(c, h_addr, handle_word);
-                put32(c, NODE_I + NASH_INSTANCE_TYPE, type_word);
-                c.bus.write8(NODE_I + NASH_INSTANCE_SLOT, slot_byte);
-                c.bus.write16(NODE_I + NASH_INSTANCE_HANDLE, handle as u16);
-                put32(c, CELL_I + NASH_INSTANCE_LAST, head);
-                put32(c, CELL_I + NASH_INSTANCE_LIST_A_COUNT, count_a);
-                put32(c, CELL_I + NASH_INSTANCE_LIST_B_COUNT, count_b);
+                put32(c, NODE_I + nash_culling::KIND, type_word);
+                c.bus.write8(NODE_I + nash_culling::SECTION, slot_byte);
+                c.bus.write16(NODE_I + nash_culling::LOGICAL, handle as u16);
+                put32(c, CELL_I + INSTANCE_LISTS.pending, head);
+                put32(c, CELL_I + INSTANCE_LISTS.whole, count_a);
+                put32(c, CELL_I + INSTANCE_LISTS.clipped, count_b);
                 let node_full = if node_nonnull {
                     (if seed % 5 == 0 {
                         0xdead_beef_0000_0000u64
@@ -2427,9 +2198,19 @@ mod tests {
                 } else {
                     0
                 }) | CELL_I as u64;
-                let frustum_full =
-                    (if seed % 6 == 0 { 0x1_0000_0000u64 } else { 0 }) | (seed & 0xffff) as u64;
-                seed_class_vu(c, &mut r, vi1);
+                let frustum_full = (if seed % 6 == 0 { 0x1_0000_0000u64 } else { 0 })
+                    | if seed % 5 < 2 {
+                        0
+                    } else {
+                        (r.next_u32() & 0xffff) as u64
+                    };
+                seed_class_vu(
+                    c,
+                    &mut r,
+                    vi1,
+                    NODE_I + NASH_INSTANCE_BOX,
+                    NODE_I + NASH_INSTANCE_SPHERE,
+                );
                 c.g[A0][0] = cell_full;
                 c.g[A1][0] = node_full;
                 c.g[A2][0] = frustum_full;
@@ -2442,17 +2223,17 @@ mod tests {
 
     // --- Nash_ClassifyPatch. ------------------------------------------------------------------
     // Branches: null node (VI1 >=5 and 0..4), negative handle, slot word !=6, handle word !=3,
-    // valid classify with old head null/nonzero for list A/B and no-op handles, forged table
-    // target (jump_out with old lanes). Wrappers snapshot VU0 state.
+    // valid classify with old head null/nonzero for list A/B and no-op handles, items as for the
+    // instances. Wrappers snapshot VU0 state.
 
     fn old_classify_patch(c: &mut Cpu) {
         ssx3_ee::s05::f_0022a128__generated(c);
-        snapshot_vu(c, VU_SNAP_CLASS);
+        snapshot_class(c);
     }
 
     fn new_classify_patch(c: &mut Cpu) {
         a_nash_classify_patch(c);
-        snapshot_vu(c, VU_SNAP_CLASS);
+        snapshot_class(c);
     }
 
     #[test]
@@ -2460,22 +2241,15 @@ mod tests {
         fakes::boundary_mapped(
             old_classify_patch,
             new_classify_patch,
-            96,
+            384,
             &|c, seed| {
-                let mut r = machine(c, seed, NASH_PATCH_ENTRY);
+                let mut r = machine(c, seed, 0x0022_a128);
                 let case = seed % 16;
-                write_class_tables(
-                    c,
-                    if case == 15 {
-                        Some((NASH_PATCH_TABLE + 8, 0x0012_3456))
-                    } else {
-                        None
-                    },
-                );
+                write_class_tables(c);
                 fill(c, &mut r, CELL_P, 0x8000 / 4);
                 fill(c, &mut r, NODE_P, 0x200 / 4);
                 fill(c, &mut r, HEAP_P, 0x4000 / 4);
-                put32(c, CELL_P + CELL_HEAP_POINTER, HOLDER_P);
+                put32(c, CELL_P + NASH_SECTION_HOLDER, HOLDER_P);
                 put32(c, HOLDER_P, HEAP_P);
                 let mut vi1 = 7u32;
                 let mut node_nonnull = false;
@@ -2575,18 +2349,18 @@ mod tests {
                 if !(node_nonnull && handle < 0) {
                     let slot_addr = HEAP_P
                         .wrapping_add((slot_byte as u32).wrapping_shl(3))
-                        .wrapping_add(NASH_HEAP_SLOT);
+                        .wrapping_add(SECTION_STATE);
                     put32(c, slot_addr, slot_word);
                     let h_addr = HEAP_P
-                        .wrapping_add((handle as i32 as u32).wrapping_mul(NASH_HANDLE_STRIDE))
-                        .wrapping_add(NASH_HEAP_HANDLE);
+                        .wrapping_add((handle as i32 as u32).wrapping_mul(LOGICAL_STRIDE))
+                        .wrapping_add(LOGICAL_STATE);
                     put32(c, h_addr, handle_word);
                 }
-                c.bus.write8(NODE_P + NASH_PATCH_SLOT, slot_byte);
-                c.bus.write16(NODE_P + NASH_PATCH_HANDLE, handle as u16);
-                put32(c, CELL_P + NASH_PATCH_LAST, head);
-                put32(c, CELL_P + NASH_PATCH_LIST_A_COUNT, count_a);
-                put32(c, CELL_P + NASH_PATCH_LIST_B_COUNT, count_b);
+                c.bus.write8(NODE_P + PATCH_SECTION, slot_byte);
+                c.bus.write16(NODE_P + PATCH_LOGICAL, handle as u16);
+                put32(c, CELL_P + PATCH_LISTS.pending, head);
+                put32(c, CELL_P + PATCH_LISTS.whole, count_a);
+                put32(c, CELL_P + PATCH_LISTS.clipped, count_b);
                 let node_full = if node_nonnull {
                     (if seed % 5 == 0 {
                         0xdead_beef_0000_0000u64
@@ -2601,9 +2375,19 @@ mod tests {
                 } else {
                     0
                 }) | CELL_P as u64;
-                let frustum_full =
-                    (if seed % 6 == 0 { 0x1_0000_0000u64 } else { 0 }) | (seed & 0xffff) as u64;
-                seed_class_vu(c, &mut r, vi1);
+                let frustum_full = (if seed % 6 == 0 { 0x1_0000_0000u64 } else { 0 })
+                    | if seed % 5 < 2 {
+                        0
+                    } else {
+                        (r.next_u32() & 0xffff) as u64
+                    };
+                seed_class_vu(
+                    c,
+                    &mut r,
+                    vi1,
+                    NODE_P + NASH_PATCH_BOX,
+                    NODE_P + PATCH_SPHERE,
+                );
                 c.g[A0][0] = cell_full;
                 c.g[A1][0] = node_full;
                 c.g[A2][0] = frustum_full;
