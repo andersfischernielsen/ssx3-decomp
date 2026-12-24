@@ -26,6 +26,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::with_dynamic_spray_fx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,20 +44,11 @@ const SPRAY_FX_RESET: u32 = 0x002d_f3b0;
 const FX_VBASE: u32 = 0x00;
 const FX_F8: u32 = 0x08;
 const FX_IC: u32 = 0x0c;
-const FX_I10: u32 = 0x10;
-const FX_I14: u32 = 0x14;
-const FX_I18: u32 = 0x18;
-const FX_I20: u32 = 0x20;
-const FX_I24: u32 = 0x24;
-const FX_EM: u32 = 0x28;
-const FX_P2C: u32 = 0x2c;
-const FX_I60: u32 = 0x60;
-const FX_BONE: u32 = 0x7c;
-const FX_IE0: u32 = 0xe0;
-const FX_I110: u32 = 0x110;
 
 /// `mSprayParams` is at `+0x2c`; the embedded rider virtual base is at `+0x130`.
 const RIDER_OFFSET: u32 = 0x130;
+/// `sizeof(cDynamicSprayFX)`: the part lent to its register-level callees.
+const SPRAY_FX_SIZE: u32 = 0x130;
 const FRAME_SIZE: u32 = 0x190;
 
 /// Owner hook fields patched on the virtual base.
@@ -753,16 +745,18 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
 
         install_rider_tables(c, this, in_charge_full, frame);
 
-        c.bus.write32(this.wrapping_add(FX_I10), 0);
-        c.bus.write32(this.wrapping_add(FX_I14), 0);
-        c.bus.write32(this.wrapping_add(FX_I18), 0);
-        c.bus.write32(this.wrapping_add(FX_I20), 0);
-        c.bus.write32(this.wrapping_add(FX_I24), 0);
-        c.bus.write32(this.wrapping_add(FX_IE0), 0);
-        c.bus.write32(this.wrapping_add(FX_I110), 0);
+        with_dynamic_spray_fx(c, this, |d| {
+            d.powder_level = 0.0;
+            d.head_puff_accum = 0.0;
+            d.head_puff_blink = 0;
+            d.head_puff_timer = 0.0;
+            d.head_puff_period = 0.0;
+            d.burst_strength = 0.0;
+            d.burst_surface = 0;
+        });
         c.bus.write32(this.wrapping_add(FX_F8), FX_F8_BITS);
         c.bus.write32(this.wrapping_add(FX_IC), 1);
-        c.bus.write32(this.wrapping_add(FX_I60), 1);
+        with_dynamic_spray_fx(c, this, |d| d.mb_reinit_emitters = 1);
 
         let emitter_pool = gcall(
             c,
@@ -779,14 +773,14 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
                 deliver_event_here(c, EMITTER_LOOP_HEAD);
             }
         }
-        c.bus.write32(this.wrapping_add(FX_EM), emitter_array);
+        with_dynamic_spray_fx(c, this, |d| d.emitters = emitter_array);
 
         let spray = gcall(
             c,
             OPERATOR_NEW_NAMED,
             [SPRAY_DATA_SIZE, SPRAY_DATA_NAME, 0, 0],
         )?;
-        c.bus.write32(this.wrapping_add(FX_P2C), spray);
+        with_dynamic_spray_fx(c, this, |d| d.spray_data = spray);
         let mut block = spray;
         for b in &SPRAY_BLOCKS {
             write_spray_block(c, block, b);
@@ -796,11 +790,13 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
         c.f[12] = F12_LEFTOVER;
         c.f[13] = F13_LEFTOVER;
         let bone = gcall(c, OPERATOR_NEW_NAMED, [BONE_SIZE, BONE_NAME, 0, 0])?;
-        c.bus.write32(this.wrapping_add(FX_BONE), bone);
+        with_dynamic_spray_fx(c, this, |d| d.bone_indicies = bone);
 
-        let _ = call_full(c, CONFIGURE_FOR_RIDER, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let _ = call_full(c, SETUP_EMITTERS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let _ = call_full(c, SPRAY_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        for target in [CONFIGURE_FOR_RIDER, SETUP_EMITTERS, SPRAY_FX_RESET] {
+            let _ = c.lend_span(this, SPRAY_FX_SIZE, |c| {
+                call_full(c, target, [this_full, 0, 0, 0, 0, 0, 0, 0])
+            })?;
+        }
         Ok(())
     })?;
     Ok(this_full)

@@ -22,12 +22,13 @@
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32, lanes};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{read_speed_boost_fx, with_speed_boost_fx};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -40,12 +41,6 @@ const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
 
 /// `cSpeedBoostStreamerFX` fields (the C++ `sSpeedBoost_6C08` view).
 const SELF_RIDER: u32 = 0x00;
-const SELF_MAX_LEN: u32 = 0x04;
-const SELF_NUM_SEGS: u32 = 0x14;
-const SELF_TOTAL_LEN: u32 = 0x18;
-const SELF_LAST_POS: u32 = 0x20;
-const SELF_HEAD: u32 = 0x30;
-const SELF_NORMAL: u32 = 0x40;
 const SELF_SEGS: u32 = 0x50;
 const SEG_STRIDE: u32 = 0x1c;
 const SEG_A: u32 = 0x04;
@@ -71,6 +66,51 @@ const K_TEN: u32 = 0x4120_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
+/// The address of ring segment `i` outside the typed ring (the old pointer arithmetic).
+fn raw_seg(this: u32, i: i32) -> u32 {
+    this.wrapping_add(SELF_SEGS)
+        .wrapping_add(i.wrapping_mul(SEG_STRIDE as i32) as u32)
+}
+
+/// The length word of ring segment `i`: typed inside the 30-entry ring, raw past it.
+fn seg_length(c: &mut Cpu, this: u32, i: i32) -> FpuF32 {
+    if (0..MAX_SEGS).contains(&i) {
+        FpuF32::from_f32(read_speed_boost_fx(c, this, |s| {
+            s.speed_boost_trail[i as usize].length
+        }))
+    } else {
+        FpuF32(rd32(c, raw_seg(this, i)))
+    }
+}
+
+/// Store the length word of ring segment `i`.
+fn set_seg_length(c: &mut Cpu, this: u32, i: i32, v: FpuF32) {
+    if (0..MAX_SEGS).contains(&i) {
+        with_speed_boost_fx(c, this, |s| {
+            s.speed_boost_trail[i as usize].length = v.to_f32()
+        });
+    } else {
+        wr32(c, raw_seg(this, i), v.0);
+    }
+}
+
+/// Store the two edge points (`left`, `right`, three lanes each) of ring segment `i`.
+fn set_seg_edges(c: &mut Cpu, this: u32, i: i32, lo: V4, hi: V4) {
+    if (0..MAX_SEGS).contains(&i) {
+        with_speed_boost_fx(c, this, |s| {
+            let seg = &mut s.speed_boost_trail[i as usize];
+            seg.left = [lo[0].to_f32(), lo[1].to_f32(), lo[2].to_f32()];
+            seg.right = [hi[0].to_f32(), hi[1].to_f32(), hi[2].to_f32()];
+        });
+    } else {
+        let a = raw_seg(this, i);
+        for k in 0..3u32 {
+            wr32(c, a.wrapping_add(SEG_A + 4 * k), lo[k as usize].0);
+            wr32(c, a.wrapping_add(SEG_B + 4 * k), hi[k as usize].0);
+        }
+    }
+}
+
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.bus.read32(a)
@@ -91,14 +131,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-/// A quadword store (`sq`/`sqc2`).
-#[inline]
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 #[inline]
@@ -214,38 +246,37 @@ fn edge_point(axis: V4, p: V4, d: V4) -> V4 {
 /// projection edge points and writes them into the head segment, then
 /// trims old segments while the trail is over its maximum length.
 pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> {
-    let max_len = FpuF32(rd32(c, this.wrapping_add(SELF_MAX_LEN)));
-    let enter = FpuF32::ZERO.lt(max_len)
-        || FpuF32::ZERO.lt(FpuF32(rd32(c, this.wrapping_add(SELF_TOTAL_LEN))));
+    let max_len = FpuF32::from_f32(read_speed_boost_fx(c, this, |s| s.trail_length));
+    let enter = FpuF32::ZERO.lt(max_len) || {
+        let total = read_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_length);
+        FpuF32::ZERO.lt(FpuF32::from_f32(total))
+    };
 
     if enter {
         let rider0 = rd32(c, this.wrapping_add(SELF_RIDER));
         let speed = vu_length(lanes(read_rider(c, rider0, |r| r.velocity)));
         if FpuF32::ZERO.lt(speed) {
             // Segment count / total length bookkeeping before the call.
-            let num_segs = rd32(c, this.wrapping_add(SELF_NUM_SEGS)) as i32;
+            let num_segs = read_speed_boost_fx(c, this, |s| s.speed_boost_trail_num_segs);
             if num_segs == MAX_SEGS {
-                let head0 = rd32(c, this.wrapping_add(SELF_HEAD)) as i32;
+                let head0 = read_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_seg);
                 let rem = ((head0 as u32).wrapping_add(0x1d) as i32) % MAX_SEGS;
-                let seg = this
-                    .wrapping_add(SELF_SEGS)
-                    .wrapping_add((rem.wrapping_mul(SEG_STRIDE as i32)) as u32);
-                let seg_len = FpuF32(rd32(c, seg));
-                let total = FpuF32(rd32(c, this.wrapping_add(SELF_TOTAL_LEN)));
-                wr32(c, this.wrapping_add(SELF_TOTAL_LEN), (total - seg_len).0);
+                let seg_len = seg_length(c, this, rem);
+                with_speed_boost_fx(c, this, |s| {
+                    let total = FpuF32::from_f32(s.speed_boost_trail_current_length);
+                    s.speed_boost_trail_current_length = (total - seg_len).to_f32();
+                });
             } else {
-                wr32(
-                    c,
-                    this.wrapping_add(SELF_NUM_SEGS),
-                    (num_segs as u32).wrapping_add(1),
-                );
+                with_speed_boost_fx(c, this, |s| {
+                    s.speed_boost_trail_num_segs = num_segs.wrapping_add(1)
+                });
             }
 
             // Ring head and the rider's position getter.
-            let head_old = rd32(c, this.wrapping_add(SELF_HEAD)) as i32;
+            let head_old = read_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_seg);
             let rider_vt = rd32(c, this.wrapping_add(SELF_RIDER));
             let new_head = ((head_old as u32).wrapping_add(0x1d) as i32) % MAX_SEGS;
-            wr32(c, this.wrapping_add(SELF_HEAD), new_head as u32);
+            with_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_seg = new_head);
             let pos_ptr = gvcall(
                 c,
                 rider_vt.wrapping_add(RIDER_VTABLE_6C0),
@@ -287,28 +318,27 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
             }
 
             // Length of the step from the previous position (>= 2 segments).
-            let num_segs_now = rd32(c, this.wrapping_add(SELF_NUM_SEGS)) as i32;
+            let (num_segs_now, last, head) = read_speed_boost_fx(c, this, |s| {
+                (
+                    s.speed_boost_trail_num_segs,
+                    lanes(s.speed_boost_trail_last_pos),
+                    s.speed_boost_trail_current_seg,
+                )
+            });
             let len = if (num_segs_now as i64) < 2 {
                 FpuF32::ZERO
             } else {
-                let last = rdq(c, this.wrapping_add(SELF_LAST_POS));
                 vu_length(vsub(pos, last))
             };
-            let head = rd32(c, this.wrapping_add(SELF_HEAD)) as i32;
-            let seg_head = this
-                .wrapping_add(SELF_SEGS)
-                .wrapping_add((head.wrapping_mul(SEG_STRIDE as i32)) as u32);
-            wrq(c, this.wrapping_add(SELF_LAST_POS), pos);
-            wr32(c, seg_head, FpuF32::ZERO.0);
+            with_speed_boost_fx(c, this, |s| s.speed_boost_trail_last_pos = floats(pos));
+            set_seg_length(c, this, head, FpuF32::ZERO);
 
-            let head2 = rd32(c, this.wrapping_add(SELF_HEAD)) as i32;
-            let next_rem = ((head2 as u32).wrapping_add(1) as i32) % MAX_SEGS;
-            let seg_next = this
-                .wrapping_add(SELF_SEGS)
-                .wrapping_add((next_rem.wrapping_mul(SEG_STRIDE as i32)) as u32);
-            wr32(c, seg_next, len.0);
-            let total = FpuF32(rd32(c, this.wrapping_add(SELF_TOTAL_LEN)));
-            wr32(c, this.wrapping_add(SELF_TOTAL_LEN), (total + len).0);
+            let next_rem = ((head as u32).wrapping_add(1) as i32) % MAX_SEGS;
+            set_seg_length(c, this, next_rem, len);
+            with_speed_boost_fx(c, this, |s| {
+                let total = FpuF32::from_f32(s.speed_boost_trail_current_length);
+                s.speed_boost_trail_current_length = (total + len).to_f32();
+            });
 
             // The four trail corners.
             let side75 = vscale(side, VuF32(K_75));
@@ -350,13 +380,13 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
             let rider = rd32(c, this.wrapping_add(SELF_RIDER));
             let (vel, axis) = read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_normal)));
             let mut normal = vu_cross(vel, axis);
-            let old_normal = rdq(c, this.wrapping_add(SELF_NORMAL));
+            let old_normal = lanes(read_speed_boost_fx(c, this, |s| s.last_side));
             let oriented = vu_dot(normal, old_normal);
             if oriented.lt(FpuF32::ZERO) {
                 normal = vscale(normal, VuF32(K_NEG_ONE));
             }
             let rider = rd32(c, this.wrapping_add(SELF_RIDER));
-            wrq(c, this.wrapping_add(SELF_NORMAL), normal);
+            with_speed_boost_fx(c, this, |s| s.last_side = floats(normal));
 
             // Corners relative to the board base point and their projections.
             let base = lanes(read_rider(c, rider, |r| r.ground_contact_point));
@@ -397,45 +427,39 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
                 edge_point(axis, p3, d3)
             };
 
-            let head_a = rd32(c, this.wrapping_add(SELF_HEAD)) as i32;
-            let a_addr = this
-                .wrapping_add((head_a.wrapping_mul(SEG_STRIDE as i32)) as u32)
-                .wrapping_add(SELF_SEGS + SEG_A);
-            wr32(c, a_addr, lo[0].0);
-            wr32(c, a_addr.wrapping_add(4), lo[1].0);
-            wr32(c, a_addr.wrapping_add(8), lo[2].0);
-            let head_b = rd32(c, this.wrapping_add(SELF_HEAD)) as i32;
-            let b_addr = this
-                .wrapping_add((head_b.wrapping_mul(SEG_STRIDE as i32)) as u32)
-                .wrapping_add(SELF_SEGS + SEG_B);
-            wr32(c, b_addr, hi[0].0);
-            wr32(c, b_addr.wrapping_add(4), hi[1].0);
-            wr32(c, b_addr.wrapping_add(8), hi[2].0);
+            let head_a = read_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_seg);
+            set_seg_edges(c, this, head_a, lo, hi);
         }
     }
 
     // Trim segments until the count is at minSegs or the trail fits maxLen.
-    let max_len = FpuF32(rd32(c, this.wrapping_add(SELF_MAX_LEN)));
+    let (max_len, mut num_segs, total) = read_speed_boost_fx(c, this, |s| {
+        (
+            FpuF32::from_f32(s.trail_length),
+            s.speed_boost_trail_num_segs,
+            FpuF32::from_f32(s.speed_boost_trail_current_length),
+        )
+    });
     let min_segs: i64 = if FpuF32::ONE.lt(max_len) { 3 } else { 0 };
-    let mut num_segs = rd32(c, this.wrapping_add(SELF_NUM_SEGS)) as i32;
     if min_segs < num_segs as i64 {
-        let mut total_len = FpuF32(rd32(c, this.wrapping_add(SELF_TOTAL_LEN)));
+        let mut total_len = total;
         if max_len.lt(total_len) {
-            let head_i = rd32(c, this.wrapping_add(SELF_HEAD)) as i32;
-            let segs_base = this.wrapping_add(SELF_SEGS);
+            let head_i = read_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_seg);
             loop {
                 let raw = head_i.wrapping_add(num_segs).wrapping_sub(1);
                 let rem = raw % MAX_SEGS;
                 num_segs = num_segs.wrapping_sub(1);
-                let seg = segs_base.wrapping_add((rem.wrapping_mul(SEG_STRIDE as i32)) as u32);
-                let seg_len = FpuF32(rd32(c, seg));
-                wr32(c, this.wrapping_add(SELF_NUM_SEGS), num_segs as u32);
+                let seg_len = seg_length(c, this, rem);
                 total_len = total_len - seg_len;
-                wr32(c, this.wrapping_add(SELF_TOTAL_LEN), total_len.0);
+                with_speed_boost_fx(c, this, |s| {
+                    s.speed_boost_trail_num_segs = num_segs;
+                    s.speed_boost_trail_current_length = total_len.to_f32();
+                });
                 if !(min_segs < num_segs as i64) {
                     break;
                 }
-                let max_len_now = FpuF32(rd32(c, this.wrapping_add(SELF_MAX_LEN)));
+                let max_len_now =
+                    FpuF32::from_f32(read_speed_boost_fx(c, this, |s| s.trail_length));
                 if !max_len_now.lt(total_len) {
                     break;
                 }
@@ -471,6 +495,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const SELF_MAX_LEN: u32 = 0x04;
+    const SELF_NUM_SEGS: u32 = 0x14;
+    const SELF_TOTAL_LEN: u32 = 0x18;
+    const SELF_LAST_POS: u32 = 0x20;
+    const SELF_HEAD: u32 = 0x30;
+    const SELF_NORMAL: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, fill};
     use crate::ssx3_ee;

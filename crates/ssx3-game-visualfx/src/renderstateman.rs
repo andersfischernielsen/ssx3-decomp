@@ -33,6 +33,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -68,15 +69,6 @@ const GP_PLANTS_ENABLE: u32 = 0x1354;
 /// air-streamer scroll factor (1/6000).
 const GP_VECTOR_SCALE: u32 = 0x3940;
 const GP_SCROLL_SCALE: u32 = 0x393c;
-
-/// `cAirStreamerFX` fields.
-#[cfg(all(test, feature = "ee-reference"))]
-const STREAMER_RIDER: u32 = 0x00;
-const STREAMER_RING: u32 = 0x04;
-const STREAMER_HEAD: u32 = 0x08;
-const STREAMER_COUNT: u32 = 0x0c;
-const STREAMER_START: u32 = 0x10;
-const STREAMER_LEN: u32 = 0x14;
 
 /// `cAirStreamerFX_Reset` ring length written to `+0x14`.
 const STREAMER_LEN_CPU: u32 = 0x12;
@@ -332,10 +324,12 @@ pub fn c_air_streamer_fx_reset(c: &mut Cpu, this: u32) -> bool {
     } else {
         STREAMER_LEN_PLAYER
     };
-    c.sw(this.wrapping_add(STREAMER_START), 0);
-    c.sw(this.wrapping_add(STREAMER_HEAD), 0);
-    c.sw(this.wrapping_add(STREAMER_COUNT), 0);
-    c.sw(this.wrapping_add(STREAMER_LEN), len as u64);
+    with_air_streamer_fx(c, this, |s| {
+        s.v_offset = 0.0;
+        s.stream_buf_head = 0;
+        s.stream_buf_len = 0;
+        s.max_streamer_segments = len as i32;
+    });
     negative
 }
 
@@ -366,7 +360,7 @@ fn air_streamer_length(c: &mut Cpu, this: u32, rider_lw: u64) {
     c.vu0().sqrt(4, 0);
     c.vu0().waitq();
     let length = FpuF32(c.vu0().read_ctrl(22));
-    let start = FpuF32(c.bus.read32(this.wrapping_add(STREAMER_START)));
+    let start = FpuF32(read_air_streamer_fx(c, this, |s| s.v_offset.to_bits()));
     let product = length * scroll;
     let mut value = start - product;
     if value.lt(FpuF32::ZERO) {
@@ -375,7 +369,7 @@ fn air_streamer_length(c: &mut Cpu, this: u32, rider_lw: u64) {
     if FpuF32::ONE.lt(value) {
         value = value - FpuF32::ONE;
     }
-    c.bus.write32(this.wrapping_add(STREAMER_START), value.0);
+    with_air_streamer_fx(c, this, |s| s.v_offset = f32::from_bits(value.0));
 }
 
 /// `void cAirStreamerFX_Update(cAirStreamerFX* this)` (0x2ef6d0): append the rider's wake
@@ -410,8 +404,8 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
         c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
         let d = vu_get(c, 5);
 
-        let head0 = c.lw(this.wrapping_add(STREAMER_HEAD)) as u32;
-        let ring0 = c.lw(this.wrapping_add(STREAMER_RING)) as u32;
+        let (head0, ring0) =
+            read_air_streamer_fx(c, this, |s| (s.stream_buf_head as u32, s.stream_buf));
         // p0 = d + c * 90
         vu_set(c, 4, cv);
         vu_set(c, 3, [AIR_NINETY_BITS, 0, 0, 0]);
@@ -424,8 +418,8 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
         let slot0 = ring0.wrapping_add(head0.wrapping_shl(5));
         c.bus.write128(slot0, quad_from_bits(p0));
 
-        let head1 = c.lw(this.wrapping_add(STREAMER_HEAD)) as u32;
-        let ring1 = c.lw(this.wrapping_add(STREAMER_RING)) as u32;
+        let (head1, ring1) =
+            read_air_streamer_fx(c, this, |s| (s.stream_buf_head as u32, s.stream_buf));
         // p1 = d - c * 90
         vu_set(c, 4, cv);
         vu_set(c, 3, [AIR_NINETY_BITS, 0, 0, 0]);
@@ -445,21 +439,15 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
             !air_ring_due(c, frame as u32)
         };
         if !skip {
-            let old_head_lw = c.lw(this.wrapping_add(STREAMER_HEAD));
-            let next = sx((old_head_lw as u32).wrapping_add(1));
-            c.sw(this.wrapping_add(STREAMER_HEAD), next);
-            let count_lw = c.lw(this.wrapping_add(STREAMER_COUNT));
-            let len_lw = c.lw(this.wrapping_add(STREAMER_LEN));
-            let room = (count_lw as i64) < (len_lw as i64);
-            let remainder = (next as u32 as i32) % STREAMER_HEAD_MODULO;
-            c.sw(this.wrapping_add(STREAMER_HEAD), remainder as u32 as u64);
-            if room {
-                let next_count = sx((count_lw as u32).wrapping_add(1));
-                c.sw(this.wrapping_add(STREAMER_COUNT), next_count);
-            }
-            let ring = c.lw(this.wrapping_add(STREAMER_RING)) as u32;
-            let new_head = c.lw(this.wrapping_add(STREAMER_HEAD)) as u32;
-            let old_head = old_head_lw as u32;
+            let (ring, old_head, new_head) = with_air_streamer_fx(c, this, |s| {
+                let old_head = s.stream_buf_head;
+                let remainder = old_head.wrapping_add(1) % STREAMER_HEAD_MODULO;
+                s.stream_buf_head = remainder;
+                if s.stream_buf_len < s.max_streamer_segments {
+                    s.stream_buf_len = s.stream_buf_len.wrapping_add(1);
+                }
+                (s.stream_buf, old_head as u32, remainder as u32)
+            });
             let old_slot = ring.wrapping_add(old_head.wrapping_shl(5));
             let new_slot = ring.wrapping_add(new_head.wrapping_shl(5));
             let old_p0 = c.bus.read128(old_slot);
@@ -468,11 +456,9 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
             c.bus.write128(new_slot.wrapping_add(0x10), old_p1);
         }
     } else {
-        let count_lw = c.lw(this.wrapping_add(STREAMER_COUNT));
-        if !ssx3_game_base::tick::frame60_due(c, this, 0) {
-            c.sw(this.wrapping_add(STREAMER_COUNT), count_lw);
-        } else {
-            let n = count_lw as i64;
+        let count = read_air_streamer_fx(c, this, |s| s.stream_buf_len);
+        if ssx3_game_base::tick::frame60_due(c, this, 0) {
+            let n = count as i64;
             let next = if n > 2 {
                 n.wrapping_sub(2)
             } else if n > -3 {
@@ -480,7 +466,7 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
             } else {
                 n.wrapping_add(2)
             };
-            c.sw(this.wrapping_add(STREAMER_COUNT), next as u32 as u64);
+            with_air_streamer_fx(c, this, |s| s.stream_buf_len = next as i32);
         }
     }
     let rider_lw = c.lw(this);
@@ -715,6 +701,14 @@ mod tests {
     /// `renderstateman`).
     const GATE: u32 = DATA + 0x3ef0;
     const MAGIC: u32 = 0x5e27_0027;
+
+    /// `cAirStreamerFX` fields (the fixtures write them raw).
+    const STREAMER_RIDER: u32 = 0x00;
+    const STREAMER_RING: u32 = 0x04;
+    const STREAMER_HEAD: u32 = 0x08;
+    const STREAMER_COUNT: u32 = 0x0c;
+    const STREAMER_START: u32 = 0x10;
+    const STREAMER_LEN: u32 = 0x14;
 
     // This module's private fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.
     const BASE: u32 = DATA + 0x174_0000;

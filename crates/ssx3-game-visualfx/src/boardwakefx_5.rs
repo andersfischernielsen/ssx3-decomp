@@ -7,6 +7,7 @@
 //! Calls into code that is still register-level go through `call_full` (whole
 //! 64-bit register lanes, `call_ptr` by address) so the call logs match the
 //! generated bodies' including the pointer lanes the old body forwards.
+//! The rider handler's `cSpeedBoostFX` part goes through the typed accessors in `rider_handler`, not raw offsets.
 //!
 //! Floats: the snow-box wrap (`SnowBox_WrapOffset`), the cell info math
 //! (`SnowBox_Render`), the reset comparisons and the streamer update/scroll
@@ -33,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{read_speed_boost_fx, with_speed_boost_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,20 +98,6 @@ const SNOW_FALL_BOX_COUNT: u32 = 12;
 
 /// `cSpeedBoostStreamerFX` fields.
 const BOOST_RIDER: u32 = 0x00;
-const BOOST_FADE: u32 = 0x04;
-const BOOST_ALPHA: u32 = 0x08;
-const BOOST_WIDTH: u32 = 0x0c;
-const BOOST_V_START: u32 = 0x10;
-const BOOST_FLAMES: u32 = 0x14;
-const BOOST_FLAME_CLAMP: u32 = 0x18;
-const BOOST_FLAME_HEAD: u32 = 0x30;
-const BOOST_VEC_40: u32 = 0x40;
-const BOOST_TEXTURE: u32 = 0x398;
-const BOOST_FIRST: u32 = 0x39c;
-const BOOST_COUNT: u32 = 0x3a0;
-const BOOST_MAX_COUNT: u32 = 0x3a4;
-const BOOST_IN_AIR: u32 = 0x3a8;
-const BOOST_POINTS: u32 = 0x3ac;
 
 const UPDATE_ENTRY: u32 = 0x002e_66b8;
 
@@ -537,35 +525,24 @@ pub fn snow_fall_reset_boxes(c: &mut Cpu, this: u32) -> R<u64> {
 /// (0x2e6640): clear the streamer state and seed the unit vector at `+0x40`;
 /// returns the old live `v0` (1 when the rider field at `+0x870` is negative).
 pub fn c_speed_boost_streamer_fx_reset(c: &mut Cpu, this: u32) -> u64 {
-    c.bus.write32(this.wrapping_add(BOOST_TEXTURE), 0x39);
     let rider = c.bus.read32(this.wrapping_add(BOOST_RIDER));
-    c.bus.write32(this.wrapping_add(BOOST_ALPHA), 0);
-    store_q(
-        c,
-        this.wrapping_add(BOOST_VEC_40),
-        [
-            VuF32(0x3f80_0000),
-            VuF32::ZERO,
-            VuF32::ZERO,
-            VuF32(0x3f80_0000),
-        ],
-    );
-    for off in [
-        BOOST_WIDTH,
-        BOOST_V_START,
-        BOOST_FLAME_CLAMP,
-        BOOST_FLAMES,
-        BOOST_FLAME_HEAD,
-        BOOST_COUNT,
-        BOOST_FIRST,
-    ] {
-        c.bus.write32(this.wrapping_add(off), 0);
-    }
     let v = read_rider(c, rider, |r| r.view_index) as u32;
-    c.bus.write32(this.wrapping_add(BOOST_IN_AIR), 0);
     let negative = ((v as i32) < 0) as u64;
     let max_count = if negative == 0 { 0x14 } else { 0x12 };
-    c.bus.write32(this.wrapping_add(BOOST_MAX_COUNT), max_count);
+    with_speed_boost_fx(c, this, |s| {
+        s.current_texture = 0x39;
+        s.alpha = 0.0;
+        s.last_side = [1.0, 0.0, 0.0, 1.0];
+        s.width = 0.0;
+        s.v_offset = 0.0;
+        s.speed_boost_trail_current_length = 0.0;
+        s.speed_boost_trail_num_segs = 0;
+        s.speed_boost_trail_current_seg = 0;
+        s.stream_buf_len = 0;
+        s.stream_buf_head = 0;
+        s.was_in_air = 0;
+        s.max_streamer_segments = max_count;
+    });
     negative
 }
 
@@ -594,13 +571,13 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         }
     }
 
-    let old_air = c.bus.read32(fx.wrapping_add(BOOST_IN_AIR)) != 0;
+    let old_air = read_speed_boost_fx(c, fx, |s| s.was_in_air as u32) != 0;
     if old_air && !in_air {
-        c.bus.write32(fx.wrapping_add(BOOST_COUNT), 0);
-        c.bus.write32(fx.wrapping_add(BOOST_FLAME_CLAMP), 0);
-        c.bus.write32(fx.wrapping_add(BOOST_FLAMES), 0);
+        with_speed_boost_fx(c, fx, |s| s.stream_buf_len = 0);
+        with_speed_boost_fx(c, fx, |s| s.speed_boost_trail_current_length = 0.0);
+        with_speed_boost_fx(c, fx, |s| s.speed_boost_trail_num_segs = 0);
     }
-    c.bus.write32(fx.wrapping_add(BOOST_IN_AIR), in_air as u32);
+    with_speed_boost_fx(c, fx, |s| s.was_in_air = in_air as i32);
 
     // Texture id (v0) and scroll rate (rate_scale).
     let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
@@ -632,7 +609,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
             }
         }
     };
-    c.bus.write32(fx.wrapping_add(BOOST_TEXTURE), texture);
+    with_speed_boost_fx(c, fx, |s| s.current_texture = texture);
 
     // speed = |rider velocity| in the VU0 FMAC/sqrt order.
     let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
@@ -660,30 +637,27 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         let four_hundred = FpuF32(0x43c8_0000);
         let divisor = ldf(c, gp_at(gp, GP_SPEED_DIVISOR));
         let fade = ((clamped * four_hundred) + four_hundred) * speed.div(divisor);
-        c.bus.write32(fx.wrapping_add(BOOST_FADE), fade.0);
+        with_speed_boost_fx(c, fx, |s| s.trail_length = fade.to_f32());
         let phase = read_rider(c, rider, |r| r.uber_level) as i64;
         let width = if phase == 11 {
             FpuF32(0x4248_0000)
         } else {
             (clamped * FpuF32(0x4110_0000)) + FpuF32(0x40c0_0000)
         };
-        c.bus.write32(fx.wrapping_add(BOOST_WIDTH), width.0);
-        c.bus.write32(fx.wrapping_add(BOOST_ALPHA), FpuF32::ONE.0);
+        with_speed_boost_fx(c, fx, |s| s.width = width.to_f32());
+        with_speed_boost_fx(c, fx, |s| s.alpha = FpuF32::ONE.to_f32());
     } else {
-        let fade = ldf(c, fx.wrapping_add(BOOST_FADE));
+        let fade = FpuF32::from_f32(read_speed_boost_fx(c, fx, |s| s.trail_length));
         let mut factor = ldf(c, gp_at(gp, GP_FADE_FACTOR));
         let hz = ssx3_game_base::tick::rate(c);
         if hz != 60 {
             factor = FpuF32(factor.to_f32().powf(60.0 / hz as f32).to_bits());
         }
-        let alpha = ldf(c, fx.wrapping_add(BOOST_ALPHA));
-        let width = ldf(c, fx.wrapping_add(BOOST_WIDTH));
-        c.bus
-            .write32(fx.wrapping_add(BOOST_FADE), (fade * factor).0);
-        c.bus
-            .write32(fx.wrapping_add(BOOST_ALPHA), (alpha * factor).0);
-        c.bus
-            .write32(fx.wrapping_add(BOOST_WIDTH), (width * factor).0);
+        let alpha = FpuF32::from_f32(read_speed_boost_fx(c, fx, |s| s.alpha));
+        let width = FpuF32::from_f32(read_speed_boost_fx(c, fx, |s| s.width));
+        with_speed_boost_fx(c, fx, |s| s.trail_length = (fade * factor).to_f32());
+        with_speed_boost_fx(c, fx, |s| s.alpha = (alpha * factor).to_f32());
+        with_speed_boost_fx(c, fx, |s| s.width = (width * factor).to_f32());
     }
 
     if c.bus.read32(gp_at(gp, GP_STREAMERS_ENABLED as i32)) != 0 {
@@ -692,21 +666,20 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         let due = ssx3_game_base::tick::frame60_due(c, fx, 0);
 
         let count_after: i64 = if !due {
-            c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64
+            read_speed_boost_fx(c, fx, |s| s.stream_buf_len) as i64
         } else if on {
-            let first_old = c.bus.read32(fx.wrapping_add(BOOST_FIRST));
+            let first_old = read_speed_boost_fx(c, fx, |s| s.stream_buf_head as u32);
             let next = first_old.wrapping_add(1);
-            c.bus.write32(fx.wrapping_add(BOOST_FIRST), next);
-            let count = c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64;
-            let max_count = c.bus.read32(fx.wrapping_add(BOOST_MAX_COUNT)) as i32 as i64;
+            with_speed_boost_fx(c, fx, |s| s.stream_buf_head = next as i32);
+            let count = read_speed_boost_fx(c, fx, |s| s.stream_buf_len) as i64;
+            let max_count = read_speed_boost_fx(c, fx, |s| s.max_streamer_segments) as i64;
             let full = !(count < max_count);
             let rem = ((next as i32) % POINT_COUNT as i32) as u32;
-            c.bus.write32(fx.wrapping_add(BOOST_FIRST), rem);
+            with_speed_boost_fx(c, fx, |s| s.stream_buf_head = rem as i32);
             if !full {
-                c.bus
-                    .write32(fx.wrapping_add(BOOST_COUNT), count.wrapping_add(1) as u32);
+                with_speed_boost_fx(c, fx, |s| s.stream_buf_len = count.wrapping_add(1) as i32);
             }
-            let points_ptr = c.bus.read32(fx.wrapping_add(BOOST_POINTS));
+            let points_ptr = read_speed_boost_fx(c, fx, |s| s.stream_buf);
             let src = points_ptr.wrapping_add(first_old.wrapping_mul(POINT_STRIDE));
             let dst = points_ptr.wrapping_add(rem.wrapping_mul(POINT_STRIDE));
             let q0 = c.bus.read128(src);
@@ -719,7 +692,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
             for l in 0..4 {
                 spread[l] = direction[l] * scalar;
             }
-            let points_ptr = c.bus.read32(fx.wrapping_add(BOOST_POINTS));
+            let points_ptr = read_speed_boost_fx(c, fx, |s| s.stream_buf);
             for idx in 0..POINT_COUNT {
                 let base = points_ptr.wrapping_add(idx.wrapping_mul(POINT_STRIDE));
                 let a = load_q(c, base);
@@ -738,9 +711,9 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
                     deliver_event_here(c, 0x002e_6950);
                 }
             }
-            c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64
+            read_speed_boost_fx(c, fx, |s| s.stream_buf_len) as i64
         } else {
-            let count = c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32;
+            let count = read_speed_boost_fx(c, fx, |s| s.stream_buf_len);
             let new_count: i32 = if count > 1 {
                 count.wrapping_sub(1)
             } else if -2 < count {
@@ -748,9 +721,8 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
             } else {
                 count.wrapping_add(1)
             };
-            c.bus
-                .write32(fx.wrapping_add(BOOST_COUNT), new_count as u32);
-            c.bus.read32(fx.wrapping_add(BOOST_COUNT)) as i32 as i64
+            with_speed_boost_fx(c, fx, |s| s.stream_buf_len = new_count);
+            read_speed_boost_fx(c, fx, |s| s.stream_buf_len) as i64
         };
 
         if count_after > 0 {
@@ -779,8 +751,8 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
             for l in 0..4 {
                 off[l] = bone_a[l] * scalar;
             }
-            let first = c.bus.read32(fx.wrapping_add(BOOST_FIRST));
-            let points_ptr = c.bus.read32(fx.wrapping_add(BOOST_POINTS));
+            let first = read_speed_boost_fx(c, fx, |s| s.stream_buf_head as u32);
+            let points_ptr = read_speed_boost_fx(c, fx, |s| s.stream_buf);
             let dst = points_ptr.wrapping_add(first.wrapping_mul(POINT_STRIDE));
             let mut p0 = [VuF32::ZERO; 4];
             let mut p1 = [VuF32::ZERO; 4];
@@ -792,7 +764,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
             store_q(c, dst.wrapping_add(0x10), p1);
 
             let step = ldf(c, gp_at(gp, GP_SCROLL_STEP));
-            let v_start = ldf(c, fx.wrapping_add(BOOST_V_START));
+            let v_start = FpuF32::from_f32(read_speed_boost_fx(c, fx, |s| s.v_offset));
             let scroll = rate_scale * (speed * step);
             let mut new_v = v_start - scroll;
             if new_v.lt(FpuF32::ZERO) {
@@ -801,11 +773,14 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
             if FpuF32::ONE.lt(new_v) {
                 new_v = new_v - FpuF32::ONE;
             }
-            c.bus.write32(fx.wrapping_add(BOOST_V_START), new_v.0);
+            with_speed_boost_fx(c, fx, |s| s.v_offset = new_v.to_f32());
         }
     }
 
-    call_full(c, BOOST_UPDATE_POINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])
+    // `UpdatePoints` reads and writes the streamer fields of the part behind `this`.
+    c.lend_span(fx, 0x3b0, |c| {
+        call_full(c, BOOST_UPDATE_POINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])
+    })
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -887,6 +862,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const BOOST_FADE: u32 = 0x04;
+    const BOOST_ALPHA: u32 = 0x08;
+    const BOOST_WIDTH: u32 = 0x0c;
+    const BOOST_V_START: u32 = 0x10;
+    const BOOST_FIRST: u32 = 0x39c;
+    const BOOST_COUNT: u32 = 0x3a0;
+    const BOOST_MAX_COUNT: u32 = 0x3a4;
+    const BOOST_IN_AIR: u32 = 0x3a8;
+    const BOOST_POINTS: u32 = 0x3ac;
 
     // Rider offsets the fixtures write raw.
     const RIDER_DIRECTION: u32 = 0x1a0;

@@ -24,6 +24,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::rider_handler::{
+    WIPEOUT_MOTION, read_wipeout_motion, with_board_trail_fx,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -42,8 +45,6 @@ const EVENT_FLAGS_IS_SET: u32 = 0x0014_46a0;
 
 /// `cBoardTrailFX` / rider / handler / anim controller fields.
 const SELF_OWNER: u32 = 0x00;
-const SELF_DEPTH: u32 = 0x9c;
-const STATE_HIDDEN: u32 = 0x30;
 const EVENTS_OFFSET: u32 = 0xb0;
 const ANIM_ID_GET_GOING: u32 = 0x16;
 const ANIM_LAYER: u32 = 2;
@@ -83,7 +84,7 @@ fn switch_surface(c: &mut Cpu, fx: u32, owner: u32) -> u64 {
     };
     let gp = c.g[GP][0] as u32;
     let value = c.bus.read32(gp.wrapping_add(offset));
-    c.bus.write32(fx.wrapping_add(SELF_DEPTH), value);
+    with_board_trail_fx(c, fx, |t| t.cur_depth = f32::from_bits(value));
     1
 }
 
@@ -104,7 +105,9 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
     if state == 2 {
         let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
         let handler = read_rider(c, owner, |r| r.rider_handler);
-        let hidden = c.lw(handler.wrapping_add(STATE_HIDDEN));
+        let hidden = read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+            m.wipeout_motion_state
+        });
         if hidden != 0 {
             return Ok(0);
         }
@@ -197,6 +200,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const STATE_HIDDEN: u32 = 0x30;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

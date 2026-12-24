@@ -16,7 +16,7 @@
 //! and patch their entry-8 halfwords with the sign-extended delta; the object fields then point
 //! at the frame. Calls into code that is still register-level go by address through
 //! [`call_full`] with whole 64-bit lanes, so the call logs match the generated bodies'.
-//! `RiderBase_ResetAttackFX` clears the attack-FX state word at `+0xa0`. `WorldLightMan_ctor`
+//! `RiderBase_ResetAttackFX` clears `PunchFx::active` (`+0xa0`) through the typed part. `WorldLightMan_ctor`
 //! marks the 8 region records (`0x10` stride `0x40`) and 32 light-cache records (`0x210` stride
 //! `0x180`) with -1, stores `pNash`, calls `WorldLightMan_AllocOverlapList`, then walks the
 //! world/painter/query chain at `gp - 0x848` to call `WorldPainterMan_getQuery`.
@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::rider_handler::with_punch_fx;
 
 type R<T> = Result<T, Unwound>;
 
@@ -126,7 +127,6 @@ const ATTACK_FX_SUB_OFF: u32 = 0xb0;
 const ATTACK_FX_FIELD_TABLE_1: u32 = 0x6e8;
 const ATTACK_FX_FIELD_TABLE_OTHER: u32 = 0x6d0;
 const ATTACK_FX_FIELD_TABLE_2: u32 = 0x6c0;
-const ATTACK_FX_RESET_FIELD: u32 = 0xa0;
 /// The two table images copied to the stack and the shared third table pointer.
 const TABLE_1: u32 = 0x0048_87d8;
 const TABLE_2: u32 = 0x0048_8820;
@@ -321,7 +321,7 @@ pub fn rider_base_dtor_attack_fx(c: &mut Cpu, this_full: u64, flags_full: u64) -
 /// `void RiderBase_ResetAttackFX(RiderBase* self)` (0x002f_1148): clear the attack-FX state
 /// word at `self + 0xa0`.
 pub fn rider_base_reset_attack_fx(c: &mut Cpu, this: u32) {
-    c.sw(this.wrapping_add(ATTACK_FX_RESET_FIELD), 0);
+    with_punch_fx(c, this, |p| p.active = 0);
 }
 
 // --- WorldLightMan_ctor (0x2f5180). ------------------------------------------------------------

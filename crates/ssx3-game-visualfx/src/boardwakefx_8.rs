@@ -29,6 +29,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::rider_handler::{DynamicSprayFx, read_dynamic_spray_fx};
 use ssx3_game_base::race::{Rider, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -87,20 +88,10 @@ const SB_HEADING_K2_OFF: u32 = 0x3a14;
 
 /// `cDynamicSprayFX` fields used by emitter 7.
 const FX_OBJ: u32 = 0x00;
-const FX_EMITTERS: u32 = 0x28;
-const FX_CURVE: u32 = 0x2c;
-const FX_NORMAL: u32 = 0x50;
 const FX_COLOR: u32 = 0x90;
 const FX_POS: u32 = 0xa0;
-const FX_ACTIVE: u32 = 0xb0;
-const FX_SIDE: u32 = 0xb4;
-const FX_SPEED: u32 = 0xb8;
-const FX_UP_SCALE: u32 = 0xbc;
-const FX_DIR: u32 = 0xc0;
-const FX_CFG: u32 = 0xd0;
 /// A surface row of the cache (`tSurfData`).
 const SURF_ROW: u32 = 0xb0;
-const FX_TURN: u32 = 0x12c;
 /// Emitter slot 7 offset in the emitter block.
 const EMITTER7_OFFSET: u32 = 0xe70;
 
@@ -157,6 +148,21 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
+}
+
+/// A word field of the spray part.
+fn fx_u(c: &mut Cpu, fx: u32, field: fn(&DynamicSprayFx) -> u32) -> u32 {
+    read_dynamic_spray_fx(c, fx, field)
+}
+
+/// A float field of the spray part.
+fn fx_f(c: &mut Cpu, fx: u32, field: fn(&DynamicSprayFx) -> f32) -> FpuF32 {
+    FpuF32::from_f32(read_dynamic_spray_fx(c, fx, field))
+}
+
+/// A vector field of the spray part as VU lanes.
+fn fx_q(c: &mut Cpu, fx: u32, field: fn(&DynamicSprayFx) -> [f32; 4]) -> V4 {
+    lanes(read_dynamic_spray_fx(c, fx, field))
 }
 
 /// A rider vector field as VU lanes.
@@ -442,11 +448,14 @@ fn snow_box_new_drift(c: &mut Cpu, this: u32, rec: u32) {
 fn emitter7_idle(c: &mut Cpu, gp: u32, em: u64, fx: u32) -> R<()> {
     let dt = rd_f32(c, gp.wrapping_sub(GP_DT_IDLE));
     c.f[12] = dt.0;
-    call_full(
-        c,
-        DYNAMIC_EMITTER_SPAWN_AT,
-        [em, sx(fx.wrapping_add(FX_POS)), 0, 0, 0, 0, 0, 0],
-    )?;
+    // The spray position is read through the pointer.
+    c.peek_span(fx.wrapping_add(FX_POS), 0x10, |c| {
+        call_full(
+            c,
+            DYNAMIC_EMITTER_SPAWN_AT,
+            [em, sx(fx.wrapping_add(FX_POS)), 0, 0, 0, 0, 0, 0],
+        )
+    })?;
     Ok(())
 }
 
@@ -461,7 +470,7 @@ fn emitter7_idle(c: &mut Cpu, gp: u32, em: u64, fx: u32) -> R<()> {
 pub fn dynamic_spray_fx_update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
     // The emitter reads the rider's surface row it keeps (`fx + 0xd0`), inside the typed
     // surface cache.
-    let cfg = c.bus.read32(fx.wrapping_add(FX_CFG));
+    let cfg = fx_u(c, fx, |d| d.mp_surf_data);
     c.peek_span(cfg, SURF_ROW, |c| update_emitter7(c, fx))
 }
 
@@ -470,16 +479,16 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let obj_entry = c.bus.read32(fx.wrapping_add(FX_OBJ));
         let side_axis = rider_q(c, obj_entry, |r| r.ground_side);
-        let dir = rdq(c, fx.wrapping_add(FX_DIR));
+        let dir = fx_q(c, fx, |d| d.velocity_dir);
         let dot = vu_dot(side_axis, dir);
-        let em_raw = c.bus.read32(fx.wrapping_add(FX_EMITTERS));
+        let em_raw = fx_u(c, fx, |d| d.emitters);
         let em = sx(em_raw.wrapping_add(EMITTER7_OFFSET));
         let abs_dot = FpuF32(dot.0 & 0x7fff_ffff);
         let d = abs_dot + abs_dot;
         let k = if d.le(FpuF32::ONE) { d } else { FpuF32::ONE };
 
         let lo = rd_f32(c, gp.wrapping_sub(GP_RAMP_LO));
-        let speed_ramp = rd_f32(c, fx.wrapping_add(FX_SPEED));
+        let speed_ramp = fx_f(c, fx, |d| d.speed);
         let range = rd_f32(c, gp.wrapping_sub(GP_RAMP_RANGE));
         let s = (speed_ramp - lo).div(range);
         let lean = FpuF32::from_f32(read_rider(c, obj_entry, |r| r.slewed[0].cur));
@@ -492,7 +501,7 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
 
         let seed_at = gp.wrapping_add(SPRAY_GP_SEED);
         let seed0 = c.bus.read32(seed_at);
-        let active = c.bus.read32(fx.wrapping_add(FX_ACTIVE));
+        let active = fx_u(c, fx, |d| d.mb_spray_on as u32);
         let rand_scale = rd_f32(c, gp.wrapping_sub(GP_RAND_SCALE));
         let r1 = lcg_step(seed0);
         c.bus.write32(seed_at, r1);
@@ -504,11 +513,11 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         if !rand0.le(threshold) {
             return emitter7_idle(c, gp, em, fx);
         }
-        let cfg = c.bus.read32(fx.wrapping_add(FX_CFG));
+        let cfg = fx_u(c, fx, |d| d.mp_surf_data);
         if c.bus.read32(cfg.wrapping_add(CFG_ENABLED)) == 0 {
             return emitter7_idle(c, gp, em, fx);
         }
-        let turn = rd_f32(c, fx.wrapping_add(FX_TURN));
+        let turn = fx_f(c, fx, |d| d.lean_side);
         let turn_limit = rd_f32(c, gp.wrapping_sub(GP_TURN_LIMIT));
         let abs_turn = FpuF32(turn.0 & 0x7fff_ffff);
         if !abs_turn.lt(turn_limit) {
@@ -520,7 +529,7 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         let half = FpuF32(0x3f00_0000);
         let three = FpuF32(0x4040_0000);
         let zero = FpuF32::ZERO;
-        let pos0 = rdq(c, fx.wrapping_add(FX_POS));
+        let pos0 = fx_q(c, fx, |d| d.board_pos);
         wrq(c, base.wrapping_add(FRAME_POS), pos0);
         let throw_scale = rd_f32(c, cfg.wrapping_add(CFG_THROW_SCALE));
         let rnext = lcg_step(r1);
@@ -538,10 +547,10 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         wrq(c, base.wrapping_add(FRAME_POS), pos1);
 
         let obj3 = c.bus.read32(fx.wrapping_add(FX_OBJ));
-        let normal = rdq(c, fx.wrapping_add(FX_NORMAL));
+        let normal = fx_q(c, fx, |d| d.board_forward);
         let up3 = rider_q(c, obj3, |r| r.ground_normal);
         let side0 = vu_cross(normal, up3);
-        let side_flag = rd_f32(c, fx.wrapping_add(FX_SIDE));
+        let side_flag = fx_f(c, fx, |d| d.edge_lean);
         let side = if side_flag.lt(zero) {
             vscale(side0, VuF32(0xbf80_0000))
         } else {
@@ -549,7 +558,7 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         };
         let obj4 = c.bus.read32(fx.wrapping_add(FX_OBJ));
         let flag320 = read_rider(c, obj4, |r| r.is_riding_fakie);
-        let normal4 = rdq(c, fx.wrapping_add(FX_NORMAL));
+        let normal4 = fx_q(c, fx, |d| d.board_forward);
         let nvec = if flag320 == 0 {
             normal4
         } else {
@@ -558,7 +567,7 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
 
         let neg_n = vscale(nvec, VuF32(0xbf80_0000));
         let w_scale = rd_f32(c, gp.wrapping_sub(GP_W_SCALE));
-        let speed_w = rd_f32(c, fx.wrapping_add(FX_SPEED));
+        let speed_w = fx_f(c, fx, |d| d.speed);
         let neg_n_speed = vscale_fpu(neg_n, speed_w);
         let obj5 = c.bus.read32(fx.wrapping_add(FX_OBJ));
         let vel5 = rider_q(c, obj5, |r| r.velocity);
@@ -574,29 +583,29 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         let this = sx(base6c0.wrapping_add(delta16 as u32));
         let vel_ptr = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])? as u32;
 
-        let curve1 = c.bus.read32(fx.wrapping_add(FX_CURVE));
+        let curve1 = fx_u(c, fx, |d| d.spray_data);
         let c0 = rd_f32(c, curve1.wrapping_add(CURVE_730));
         let vel_vec = c.peek_at(&[vel_ptr], |c| rdq(c, vel_ptr));
         let trail = vscale_fpu(vel_vec, c0);
         let dt_spawn = rd_f32(c, gp.wrapping_sub(GP_DT_SPAWN));
         c.f[12] = dt_spawn.0;
-        let speed_post = rd_f32(c, fx.wrapping_add(FX_SPEED));
+        let speed_post = fx_f(c, fx, |d| d.speed);
         let side_term = vscale_fpu(vscale_fpu(side, speed_post), zero);
         let partial0 = vadd(trail, side_term);
 
-        let curve2 = c.bus.read32(fx.wrapping_add(FX_CURVE));
+        let curve2 = fx_u(c, fx, |d| d.spray_data);
         let c1 = rd_f32(c, curve2.wrapping_add(CURVE_734));
         let obj7 = c.bus.read32(fx.wrapping_add(FX_OBJ));
         let up7 = rider_q(c, obj7, |r| r.ground_normal);
         let up1 = vscale_fpu(up7, c1);
         let partial1 = vadd(partial0, up1);
 
-        let curve3 = c.bus.read32(fx.wrapping_add(FX_CURVE));
+        let curve3 = fx_u(c, fx, |d| d.spray_data);
         let c2 = rd_f32(c, curve3.wrapping_add(CURVE_738));
         let obj8 = c.bus.read32(fx.wrapping_add(FX_OBJ));
         let up8 = rider_q(c, obj8, |r| r.ground_normal);
         let up2_raw = vscale_fpu(up8, c2);
-        let up_scale = rd_f32(c, fx.wrapping_add(FX_UP_SCALE));
+        let up_scale = fx_f(c, fx, |d| d.abs_speed);
         let up2 = vscale_fpu(up2_raw, up_scale);
         let partial2 = vadd(partial1, up2);
         let final_vel = vadd(partial2, w);
@@ -616,20 +625,22 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         vu0_scratch::set_vf(c, 6, 0xf, vec4(side0));
         vu0_scratch::set_acc(c, 0b1110, vec4(acc));
 
-        call_full(
-            c,
-            DYNAMIC_EMITTER_SPAWN_AT,
-            [
-                em,
-                sx(base.wrapping_add(FRAME_POS)),
-                sx(base.wrapping_add(FRAME_VEL)),
-                sx(fx.wrapping_add(FX_COLOR)),
-                1,
-                0,
-                0,
-                0,
-            ],
-        )?;
+        c.peek_span(fx.wrapping_add(FX_COLOR), 0x10, |c| {
+            call_full(
+                c,
+                DYNAMIC_EMITTER_SPAWN_AT,
+                [
+                    em,
+                    sx(base.wrapping_add(FRAME_POS)),
+                    sx(base.wrapping_add(FRAME_VEL)),
+                    sx(fx.wrapping_add(FX_COLOR)),
+                    1,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        })?;
         Ok(())
     })
 }
@@ -670,6 +681,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const FX_EMITTERS: u32 = 0x28;
+    const FX_CURVE: u32 = 0x2c;
+    const FX_NORMAL: u32 = 0x50;
+    const FX_ACTIVE: u32 = 0xb0;
+    const FX_SIDE: u32 = 0xb4;
+    const FX_SPEED: u32 = 0xb8;
+    const FX_UP_SCALE: u32 = 0xbc;
+    const FX_DIR: u32 = 0xc0;
+    const FX_CFG: u32 = 0xd0;
+    const FX_TURN: u32 = 0x12c;
 
     const RIDER_VEL: u32 = 0x1e0;
     const RIDER_LEAN: u32 = 0x1f0;
