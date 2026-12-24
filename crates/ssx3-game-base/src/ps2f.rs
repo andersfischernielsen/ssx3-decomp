@@ -61,6 +61,12 @@ pub fn madd4(acc: [VuF32; 4], a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
     value::madd4(acc.map(|x| x.0), a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
 }
 
+/// [`VuF32::msub`] on four lanes. Needs the default FPU mode (see [`value`]).
+#[inline(always)]
+pub fn msub4(acc: [VuF32; 4], a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+    value::msub4(acc.map(|x| x.0), a.map(|x| x.0), b.map(|x| x.0)).map(VuF32)
+}
+
 impl std::ops::Add for VuF32 {
     type Output = VuF32;
     #[inline]
