@@ -1,0 +1,32 @@
+{
+  "header": "include/ai/focusbox.h",
+  "records": [
+    {
+      "cpp": "cFocusBox",
+      "rust": "FocusBox",
+      "size": "0x10"
+    },
+    {
+      "cpp": "FocusRecord",
+      "rust": "FocusRecord",
+      "size": "0x20"
+    }
+  ],
+  "structs": [
+    {
+      "rust": "FocusMan",
+      "size": "0x8e0",
+      "doc": [
+        "`cFocusMan` (0x8e0 bytes): the world streamer's focus boxes, one per human or mission rider."
+      ],
+      "parts": [
+        {
+          "cpp": "cFocusMan"
+        }
+      ]
+    }
+  ],
+  "consts": {
+    "kMaxBoxes": 6
+  }
+}

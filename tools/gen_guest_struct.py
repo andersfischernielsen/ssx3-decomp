@@ -7,7 +7,7 @@ with its offset, either `/* 0x110 */ t4Vector mPosition; // ...` or `float Chatt
 
     python3 tools/gen_guest_struct.py SPEC.json > out.rs
 
-SPEC (JSON):
+SPEC (JSON; "also" adds headers that declare the records, "consts" names array lengths):
     {"header": "include/ai/rider.h",
      "records": [{"cpp": "sRiderPair", "rust": "RiderPair"}, ...],
      "structs": [{"rust": "Rider", "size": "0xb40", "doc": "...",
@@ -23,6 +23,9 @@ import json
 import os
 import re
 import sys
+
+# Array lengths named by constants (the spec's "consts", e.g. {"kMaxBoxes": 6}).
+CONSTS = {}
 
 REF = os.environ.get("SSX3_REF", os.path.join(os.path.dirname(__file__), "..", "..", "devvydont-ssx3"))
 
@@ -84,7 +87,7 @@ def members(text, name):
         pre, ty, stars, mname, dims, post, comment = m.groups()
         off = pre or post
         ty = re.sub(r"\b(const|volatile|struct|class|enum)\s+", "", ty).strip()
-        dims = [int(d, 0) for d in re.findall(r"\[([^\]]+)\]", dims)]
+        dims = [CONSTS[d] if d in CONSTS else int(d, 0) for d in re.findall(r"\[([^\]]+)\]", dims)]
         out.append(dict(off=None if off is None else int(off, 16), ty=ty, ptr=bool(stars), name=mname, dims=dims,
                         doc=(comment or "").strip()))
     return out
@@ -162,6 +165,7 @@ def collect(text, part, records, skip, warn):
 
 def main():
     spec = json.load(open(sys.argv[1]))
+    CONSTS.update(spec.get("consts", {}))
     text = open(os.path.join(REF, spec["header"])).read()
     for extra in spec.get("also", []):
         text += "\n" + open(os.path.join(REF, extra)).read()

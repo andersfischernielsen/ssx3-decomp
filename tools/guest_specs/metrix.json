@@ -1,0 +1,29 @@
+{
+  "header": "include/ai/ridermetrix.h",
+  "records": [
+    {
+      "cpp": "tTrickNameDef",
+      "rust": "TrickNameDef",
+      "size": "0x8"
+    },
+    {
+      "cpp": "tRiderStats",
+      "rust": "RiderStats",
+      "size": "0xac"
+    }
+  ],
+  "structs": [
+    {
+      "rust": "RiderMetrix",
+      "size": "0x1cc",
+      "doc": [
+        "`cRiderMetrix` (0x1cc bytes): the rider's trick scoring (`Rider::metrix`)."
+      ],
+      "parts": [
+        {
+          "cpp": "cRiderMetrix"
+        }
+      ]
+    }
+  ]
+}
