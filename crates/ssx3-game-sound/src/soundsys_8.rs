@@ -36,7 +36,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::Ai;
+use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -116,8 +116,6 @@ const AUDIO_BANK_MONITOR: u32 = 0x1d8;
 const ENGINE_EVENTS: u32 = 0xacc;
 #[cfg(all(test, feature = "ee-reference"))]
 const RACE_MAN_STATE: u32 = 0x28;
-const RACE_LOOP_ID: u32 = 0x430;
-const RACE_PHASE: u32 = 0x434;
 const RACE_PHASE_LOOPING: i64 = 22;
 const EVENT_A: u32 = 0x300;
 const EVENT_B: u32 = 0x360;
@@ -650,7 +648,7 @@ fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
 pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
     let race_man = gcall(c, SSX_AUDIO_GET_RACE_MAN, [this])?;
     let race_state = c.read_object::<Ai, _>(race_man as u32, |a| a.riders[0]);
-    let loop_id = rd32(c, race_state.wrapping_add(RACE_LOOP_ID));
+    let loop_id = read_rider(c, race_state, |x| x.ground_poly_id);
     if loop_id == 0xffff_ffff {
         return Ok(());
     }
@@ -659,7 +657,7 @@ pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     wr32(c, this.wrapping_add(AUDIO_LOOP_SEEN), loop_id);
-    let phase = c.lw(race_state.wrapping_add(RACE_PHASE)) as i64;
+    let phase = read_rider(c, race_state, |x| x.ground_material) as i64;
     if phase < RACE_PHASE_LOOPING {
         let _ = gcall(c, SSX_AUDIO_START_LOOP_SFX, [this, race_state])?;
     } else {
@@ -872,6 +870,9 @@ mod tests {
     const OBJ: u32 = DATA + 0x30100;
     const RACE_MAN: u32 = DATA + 0x31000;
     const RACE_STATE: u32 = DATA + 0x31100;
+    // Rider `ground_poly_id` / `ground_material`: the loop sound id and the phase.
+    const RACE_LOOP_ID: u32 = 0x430;
+    const RACE_PHASE: u32 = 0x434;
     const RACE_ENGINE: u32 = DATA + 0x32000;
     const RACE_OBJECT: u32 = DATA + 0x32100;
     const RACE_EVENTS: u32 = DATA + 0x33000;

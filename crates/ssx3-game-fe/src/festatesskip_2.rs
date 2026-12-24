@@ -31,7 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 
 /// A call into register-level code that can unwind.
@@ -1698,6 +1698,11 @@ pub fn hud_draw_control_hint(c: &mut Cpu, args: &ControlHint) -> Res<u64> {
     draw_rect_call(c, hud, fill_pos, fill_size, fill_colour)
 }
 
+/// The rider's `RaceRanking` (the indicator's style), as the sign-extended word `lw` gave.
+fn rider_style(c: &mut Cpu, rider: u32) -> u64 {
+    read_rider(c, rider, |x| x.race_ranking) as i64 as u64
+}
+
 /// The arguments of `HUD_DrawRiderIndicator`: `a0` the HUD, `a1` the object, `a2` the rider and
 /// `a3` the alignment (both spilled with `sw` and reloaded with `lw`: sign-extended low words).
 #[derive(Clone, Copy, Debug)]
@@ -1736,8 +1741,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
         );
         return Err(Unwound);
     };
-    let slot = sx(rider_slot);
-    let style = rd(c, slot, 0xec);
+    let style = rider_style(c, rider_slot);
     let style_elem = element(HUD_RIDER_INDICATOR_ELEMS as u64, style);
     let mut colour = hud_elements::elem_colour_value(c, style_elem as u32);
     let timer = rdf(c, rider, RIDER_TIMER);
@@ -1745,7 +1749,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     abi::set_fcc(c, running);
     let mut bounce = ONE;
     if running {
-        let style_now = rd(c, slot, 0xec);
+        let style_now = rider_style(c, rider_slot);
         if style_now == 0 {
             let k_angle = gp_float(c, GP_RIDER_BOUNCE_ANGLE);
             let k_index = gp_float(c, GP_RIDER_BOUNCE_INDEX);
@@ -1773,7 +1777,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let elem6 = sx(HUD_RIDER_INDICATOR_ELEMS.wrapping_add(0xd8));
     let raw1 = hud_elements::elem_size_value(c, elem6 as u32, 0);
     let mut size1 = [raw1[0] * sc[0], raw1[1] * sc[1]];
-    let style_now = rd(c, slot, 0xec);
+    let style_now = rider_style(c, rider_slot);
     let style_elem_now = element(HUD_RIDER_INDICATOR_ELEMS as u64, style_now);
     let tex_addr = sx((hud as u32)
         .wrapping_add(0x444)
@@ -1828,13 +1832,13 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     p = align(c, hud, pos, dim, h_align, v_align, align_word)?;
     let row = elem_byte(c, obj, RIDER_OBJ_LAYER);
     set_draw_layer(c, row);
-    let style_arrow = rd(c, slot, 0xec);
+    let style_arrow = rider_style(c, rider_slot);
     let arrow_addr = sx((hud as u32)
         .wrapping_add(0x444)
         .wrapping_add((style_arrow as u32) << 2));
     let texture_arrow = rd(c, arrow_addr as u64, 0);
     let _ = sprite_call(c, hud, texture_arrow, p, size2, [ONE, ONE], colour)?;
-    let style_side = rd(c, slot, 0xec);
+    let style_side = rider_style(c, rider_slot);
     let clamped = if (style_side as i64) < 4 {
         style_side
     } else {

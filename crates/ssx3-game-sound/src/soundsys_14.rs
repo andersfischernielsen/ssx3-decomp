@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,20 +86,8 @@ const BEND_DEPTH: u32 = 0x50;
 
 /// `BankMonitorInstance`: sound handle at `+4`.
 const VOICE_HANDLE: u32 = 4;
-/// `Rider`: audio object (`+0x6c0`), level factors (`+0x750`, `+0x754`), pressure (`+0x758`),
-/// speed (`+0x75c`), progress (`+0x470`), view index (`+0x870`), human/local (`+0x874`,
-/// `+0x87c`), grunt tick enables (`+0x874`, `+0x87c`) and wipeout handles (`+0x774`, `+0x778`).
+/// `Rider`: the audio object with the virtual methods (`+0x6c0`, `cBeing`, left in guest RAM).
 const RIDER_AUDIO: u32 = 0x6c0;
-const RIDER_LEVEL_B: u32 = 0x754;
-const RIDER_LEVEL_A: u32 = 0x750;
-const RIDER_PRESSURE: u32 = 0x758;
-const RIDER_SPEED: u32 = 0x75c;
-const RIDER_PROGRESS: u32 = 0x470;
-const RIDER_VIEW_INDEX: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
-const WIPEOUT_LOOP_HANDLE: u32 = 0x774;
-const WIPEOUT_LOOP_2_HANDLE: u32 = 0x778;
 const CAPSULE_CHANNEL_PITCH: u32 = 0x5fe8;
 
 /// `SSXAudioSystem`: the sound-root pointer (`+0x118`), the speech subobject (`+0x5560`), the
@@ -132,11 +121,6 @@ const GP_POST_HOOK: u32 = 0x173c;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-#[inline]
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 #[inline]
@@ -290,16 +274,20 @@ pub(crate) fn edge_loop_group1(
     with_stack(c, EDGE_LOOP_FRAME, |c, base| -> R<()> {
         let g = gp(c);
         let threshold = rdf(c, g.wrapping_sub(GP_EDGE_THRESHOLD));
-        let speed = rdf(c, rider.wrapping_add(RIDER_SPEED));
-        let level_b = rdf(c, rider.wrapping_add(RIDER_LEVEL_B));
-        let level_a = rdf(c, rider.wrapping_add(RIDER_LEVEL_A));
+        let (speed, level_b, level_a, pressure) = read_rider(c, rider, |x| {
+            (
+                FpuF32::from_f32(x.audio_speed),
+                FpuF32::from_f32(x.audio_edging),
+                FpuF32::from_f32(x.audio_braking),
+                FpuF32::from_f32(x.audio_pressure),
+            )
+        });
         let quiet = speed.lt(threshold);
         let mut level = level_b + level_a;
         if quiet {
             let scaled = level * speed;
             level = scaled * FpuF32(0x4120_0000);
         }
-        let pressure = rdf(c, rider.wrapping_add(RIDER_PRESSURE));
         let audio = rider.wrapping_add(RIDER_AUDIO);
         let vt = rd32(c, audio);
         let delta = c.lh(vt.wrapping_add(0x38)) as u32;
@@ -376,10 +364,10 @@ pub fn ssxaudiosystem_play_wipeout_crowd_reaction(
     let replay = gcall(c, IS_REPLAY_PLAYING, [sys, rider_lo])?;
     let mut voice = 0xffff_ffffu32;
     if replay == 0 {
-        if c.lw(rider_lo.wrapping_add(RIDER_HUMAN)) != 0
-            && c.lw(rider_lo.wrapping_add(RIDER_LOCAL)) != 0
-        {
-            voice = rd32(c, rider_lo.wrapping_add(RIDER_VIEW_INDEX));
+        let (human, local, view) =
+            read_rider(c, rider_lo, |x| (x.is_human, x.is_local, x.view_index));
+        if human != 0 && local != 0 {
+            voice = view as u32;
         }
     } else {
         voice = 0;
@@ -416,10 +404,9 @@ pub fn ssxaudiosystem_play_wipeout_crowd_reaction(
 /// when both rider tick enables are set, write pitch `0x1000` to the channel's manager
 /// halfword.
 pub fn ssx_audio_system_reset_boost_tick_pitch(c: &mut Cpu, manager: u32, rider: u32) -> R<()> {
-    let enabled =
-        c.lw(rider.wrapping_add(RIDER_HUMAN)) != 0 && c.lw(rider.wrapping_add(RIDER_LOCAL)) != 0;
-    if enabled {
-        let channel = c.lw(rider.wrapping_add(RIDER_VIEW_INDEX)) as u32;
+    let (human, local, view) = read_rider(c, rider, |x| (x.is_human, x.is_local, x.view_index));
+    if human != 0 && local != 0 {
+        let channel = view as u32;
         let at = manager
             .wrapping_add(channel.wrapping_shl(1))
             .wrapping_add(CAPSULE_CHANNEL_PITCH);
@@ -557,32 +544,44 @@ pub fn audio_eval_curve_table(c: &mut Cpu, i: u32, x: FpuF32) -> R<FpuF32> {
 // --- SSXAudioSystem_StopWipeoutLoop / _2. ------------------------------------------------------
 
 /// Stop one wipeout loop handle on the bank monitor with a 0.75 s fade and mark it unused.
-fn stop_wipeout_loop(c: &mut Cpu, rider: u32, off: u32) -> R<()> {
-    let handle_full = c.lw(rider.wrapping_add(off));
-    if (handle_full as i64) < 0 {
+fn stop_wipeout_loop(c: &mut Cpu, rider: u32, second: bool) -> R<()> {
+    let handle_of = |x: &Rider| {
+        if second {
+            x.wipeout_tumble_handle
+        } else {
+            x.wipeout_slide_handle
+        }
+    };
+    if read_rider(c, rider, handle_of) < 0 {
         return Ok(());
     }
     let instance = gcall(c, GET_APP, [0, rider])?;
     let root = rd32(c, instance.wrapping_add(AUDIO_SOUND_ROOT));
-    let handle = rd32(c, rider.wrapping_add(off));
+    let handle = read_rider(c, rider, handle_of) as u32;
     let sound = rd32(c, root);
     c.f[12] = 0x3f40_0000;
     let bm = sound.wrapping_add(BANK_MONITOR_OFFSET);
     gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, 1])?;
-    wr32(c, rider.wrapping_add(off), 0xffff_ffff);
+    with_rider(c, rider, |x| {
+        if second {
+            x.wipeout_tumble_handle = -1;
+        } else {
+            x.wipeout_slide_handle = -1;
+        }
+    });
     Ok(())
 }
 
 /// `void SSXAudioSystem_StopWipeoutLoop(unused, Rider* rider)` (0x296e20): stop the rider's
 /// first wipeout loop (`+0x774`).
 pub fn ssx_audio_system_stop_wipeout_loop(c: &mut Cpu, rider: u32) -> R<()> {
-    stop_wipeout_loop(c, rider, WIPEOUT_LOOP_HANDLE)
+    stop_wipeout_loop(c, rider, false)
 }
 
 /// `void SSXAudioSystem_StopWipeoutLoop2(unused, Rider* rider)` (0x297438): stop the rider's
 /// second wipeout loop (`+0x778`).
 pub fn ssx_audio_system_stop_wipeout_loop_2(c: &mut Cpu, rider: u32) -> R<()> {
-    stop_wipeout_loop(c, rider, WIPEOUT_LOOP_2_HANDLE)
+    stop_wipeout_loop(c, rider, true)
 }
 
 // --- SSXAudioSystem_GetSpeechCategoryVolume. ---------------------------------------------------
@@ -655,7 +654,7 @@ pub fn ssx_audio_system_rider_say_2077(c: &mut Cpu, sys: u32, rider: u64, play: 
     let need_follow = if check != 0 {
         true
     } else {
-        c.lw(rider_lo.wrapping_add(RIDER_LOCAL)) == 0
+        read_rider(c, rider_lo, |x| x.is_local) == 0
     };
     if need_follow {
         let found = gcall(c, FIND_RIDER, [sys, 0xffff_ffff, play_lo])?;
@@ -663,7 +662,7 @@ pub fn ssx_audio_system_rider_say_2077(c: &mut Cpu, sys: u32, rider: u64, play: 
             return Ok(());
         }
     }
-    let progress = rdf(c, rider_lo.wrapping_add(RIDER_PROGRESS));
+    let progress = FpuF32::from_f32(read_rider(c, rider_lo, |x| x.finish_time));
     if FpuF32::ZERO.le(progress) {
         return Ok(());
     }
@@ -687,9 +686,8 @@ pub fn ssx_audio_system_rider_say_2077(c: &mut Cpu, sys: u32, rider: u64, play: 
     if play == 0 {
         return Ok(());
     }
-    if c.lw(rider_lo.wrapping_add(RIDER_HUMAN)) == 0
-        || c.lw(rider_lo.wrapping_add(RIDER_LOCAL)) == 0
-    {
+    let (human, local) = read_rider(c, rider_lo, |x| (x.is_human, x.is_local));
+    if human == 0 || local == 0 {
         return Ok(());
     }
     let mask = gcall(c, GET_RIDER_SPEECH_MASK, [rider_lo, rider_lo, 2])?;
@@ -963,6 +961,18 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_14`).
     const GATE: u32 = DATA + 0x23b0;
     const MAGIC: u32 = 0x5e20_002c;
+
+    // Raw rider offsets the fixtures write.
+    const RIDER_LEVEL_B: u32 = 0x754;
+    const RIDER_LEVEL_A: u32 = 0x750;
+    const RIDER_PRESSURE: u32 = 0x758;
+    const RIDER_SPEED: u32 = 0x75c;
+    const RIDER_PROGRESS: u32 = 0x470;
+    const RIDER_VIEW_INDEX: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
+    const WIPEOUT_LOOP_HANDLE: u32 = 0x774;
+    const WIPEOUT_LOOP_2_HANDLE: u32 = 0x778;
 
     // Result/journal and fake configuration words: DATA + 0x10000 .. 0x10100.
     const RES: u32 = DATA + 0x10000;

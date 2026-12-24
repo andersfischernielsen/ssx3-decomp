@@ -24,10 +24,11 @@ use crate::abi::{arg, arg64, farg};
 use crate::call::{Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,11 +74,6 @@ const BT_IDS: u32 = 0x2c;
 const BT_F28: u32 = 0x28;
 const ID_COUNT: u32 = 48;
 
-/// Rider fields used by the emit check and the trail constructors.
-const RIDER_POS: u32 = 0x460;
-const RIDER_GROUNDED: u32 = 0xac4;
-const RIDER_GRINDING: u32 = 0xad0;
-const RIDER_RAIL: u32 = 0xafc;
 const GP_TURN_THRESHOLD: i32 = -0x39d0;
 
 /// `cBoardTrailFX_RenderBatch` render context and trail ring fields.
@@ -182,17 +178,14 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
         return 0;
     }
     let rider = c.lw(fx.wrapping_add(BT_OWNER)) as u32;
+    let rider_pos = read_rider(c, rider, |r| r.ground_contact_point);
+    let last_pos = [0, 1, 2, 3].map(|i| {
+        c.bus
+            .read32(fx.wrapping_add(BT_LAST_POS).wrapping_add(4 * i))
+    });
     let mut diff = [0u32; 4];
-    for i in 0..4u32 {
-        let a = VuF32(
-            c.bus
-                .read32(rider.wrapping_add(RIDER_POS).wrapping_add(4 * i)),
-        );
-        let b = VuF32(
-            c.bus
-                .read32(fx.wrapping_add(BT_LAST_POS).wrapping_add(4 * i)),
-        );
-        diff[i as usize] = (a - b).0;
+    for i in 0..4 {
+        diff[i] = (VuF32(rider_pos[i].to_bits()) - VuF32(last_pos[i])).0;
     }
     let mut sq = [0u32; 4];
     for (i, &d) in diff.iter().enumerate() {
@@ -205,15 +198,10 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
     let len = VuF32::sqrt(VuF32(len_sq));
     c.f[0] = len.0;
 
-    let grounded = c.lw(rider.wrapping_add(RIDER_GROUNDED));
-    let mut on_rail = false;
-    if grounded != 0 {
-        let grinding = c.lw(rider.wrapping_add(RIDER_GRINDING));
-        if grinding == 0 {
-            let rail = c.lw(rider.wrapping_add(RIDER_RAIL));
-            on_rail = rail != 0;
-        }
-    }
+    let (in_nis, hidden_nis, show_board_fx) = read_rider(c, rider, |r| {
+        (r.is_in_nis, r.hidden_nis, r.nis_show_board_visual_fx)
+    });
+    let on_rail = in_nis != 0 && hidden_nis == 0 && show_board_fx != 0;
     let threshold = if on_rail {
         FpuF32(0x41f0_0000)
     } else {
@@ -240,8 +228,9 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
             }
         }
     }
-    let pos = c.bus.read128(rider.wrapping_add(RIDER_POS));
-    c.bus.write128(fx.wrapping_add(BT_LAST_POS), pos);
+    let pos = read_rider(c, rider, |r| r.ground_contact_point);
+    c.bus
+        .write128(fx.wrapping_add(BT_LAST_POS), Vec4::from_f32s(pos).to_bits());
     1
 }
 
@@ -856,6 +845,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_POS: u32 = 0x460;
+    const RIDER_GROUNDED: u32 = 0xac4;
+    const RIDER_GRINDING: u32 = 0xad0;
+    const RIDER_RAIL: u32 = 0xafc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

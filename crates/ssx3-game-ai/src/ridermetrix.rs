@@ -204,6 +204,17 @@ pub fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
 /// Four VU lanes (x, y, z, w).
 pub type V4 = [VuF32; 4];
 
+/// A quadword (`lq` / `lqc2`: the low four address bits are ignored).
+pub fn rdq(c: &mut Cpu, a: u32) -> V4 {
+    let q = c.bus.read128(a);
+    [
+        VuF32(q as u32),
+        VuF32((q >> 32) as u32),
+        VuF32((q >> 64) as u32),
+        VuF32((q >> 96) as u32),
+    ]
+}
+
 /// The four-lane dot product the old body builds in `vf4.x`: `vmul`, then `adda.x` (lane x
 /// plus lane y), `madda.x` and `madd.x` with `vf6.x = 1` (plus lane z, plus lane w).
 pub fn vdot(a: V4, b: V4) -> VuF32 {

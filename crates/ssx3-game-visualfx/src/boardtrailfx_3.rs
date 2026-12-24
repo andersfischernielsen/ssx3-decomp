@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,11 +65,6 @@ const VIEWPORT_SLOT_FN: u32 = 0x14c;
 /// `gp + 0x1630`: the debug override that forces the power-up trail speed to 10.0.
 const GP_TRAIL_OVERRIDE: u32 = 0x1630;
 
-/// `Rider` fields read by the power-up trail update.
-const RIDER_SPEED: u32 = 0x2ec;
-const RIDER_MODEL: u32 = 0x77c;
-const RIDER_SKELETON: u32 = 0x780;
-const RIDER_BONE: u32 = 0x8a4;
 /// The 0x40-byte stride shift of the trail history slots.
 const NODE_SHIFT: u32 = 6;
 /// The model's glow trail object (`model + 0xd30`).
@@ -332,11 +328,11 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
         let speed = if override_on {
             FpuF32::from_f32(10.0)
         } else {
-            rd_f32(c, rider.wrapping_add(RIDER_SPEED))
+            FpuF32(read_rider(c, rider, |r| r.power_up_trick_timer.to_bits()))
         };
         let has_speed = FpuF32::ZERO.lt(speed);
         if has_speed {
-            let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
+            let model = read_rider(c, rider, |r| r.rider_handler);
             let trail = sx(model.wrapping_add(MODEL_TRAIL)) as u64;
             call_full(c, FX_TRAIL_SET_FLAG, [trail, 1, 0, 0, 0, 0, 0, 0])?;
 
@@ -350,7 +346,7 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
             wr32(c, base.wrapping_add(0x1c), 0);
             let rider_now = rd32(c, this);
             let trail =
-                sx(rd32(c, rider_now.wrapping_add(RIDER_MODEL)).wrapping_add(MODEL_TRAIL)) as u64;
+                sx(read_rider(c, rider_now, |r| r.rider_handler).wrapping_add(MODEL_TRAIL)) as u64;
             let color = sx(base.wrapping_add(0x10)) as u64;
             let size = sx(base) as u64;
             call_full(c, FX_TRAIL_ADD, [trail, color, size, a3_full, 0, 0, 0, 0])?;
@@ -386,8 +382,7 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
 
         // Load vf2 (`lq`) with a row of the rider's bone matrix (`cAnimModel::SkelMatrices`).
         let load_row = |c: &mut Cpu, at: usize| {
-            let skel = rd32(c, rider.wrapping_add(RIDER_SKELETON));
-            let bone = rd32(c, rider.wrapping_add(RIDER_BONE));
+            let (skel, bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
             let m = skel_matrix(c, skel, MODEL_SKEL, bone).unwrap_or_else(|| {
                 (c.hooks.fatal)(
                     c,
@@ -699,6 +694,10 @@ mod tests {
     const JOURNAL: u32 = FIX + 0x300;
     const THIS: u32 = FIX + 0x1000;
     const RIDER: u32 = FIX + 0x2000;
+    const RIDER_SPEED: u32 = 0x2ec;
+    const RIDER_MODEL: u32 = 0x77c;
+    const RIDER_SKELETON: u32 = 0x780;
+    const RIDER_BONE: u32 = 0x8a4;
     const MODEL: u32 = FIX + 0x4000;
     const SKEL: u32 = FIX + 0x6000;
     const NODES: u32 = FIX + 0x7000;

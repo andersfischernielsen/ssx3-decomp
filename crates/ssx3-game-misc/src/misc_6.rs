@@ -56,13 +56,13 @@ use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_position_value, elem_scale_value, elem_size_value,
 };
@@ -999,9 +999,6 @@ const CAJ_THINK_STATE: u32 = 0xf38;
 const CAJ_THINK_FN: u32 = 0xf44;
 /// The think-handler table; entry 1 (cruise) at +8.
 const CAJ_THINK_TABLE: u32 = 0x0043_cf20;
-/// The rider's velocity (+0x1e0) and height above the ground (+0x4c8).
-const CAJ_RIDER_VELOCITY: u32 = 0x1e0;
-const CAJ_RIDER_HEIGHT: u32 = 0x4c8;
 /// `gp - 0x7fc4`: the height limit (10000.0); `gp - 0x7fc0`: the speed band (138.8889).
 const CAJ_HEIGHT_LIMIT_GP: u32 = 0x7fc4;
 const CAJ_SPEED_BAND_GP: u32 = 0x7fc0;
@@ -1018,16 +1015,9 @@ fn caj_rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(caj_rd(c, a))
 }
 
-/// The length of the vector at `a` the way the old body builds it on VU0: `vmul`, then the lane
+/// The length of the velocity the way the old body builds it on VU0: `vmul`, then the lane
 /// sum through `vadda`/`vmadda`/`vmadd` with `vf6.x = 1`, then `sqrt` (Q).
-fn caj_length(c: &mut Cpu, a: u32) -> FpuF32 {
-    let q = c.bus.read128(a);
-    let v = [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ];
+fn caj_length(v: [VuF32; 4]) -> FpuF32 {
     let p = [v[0] * v[0], v[1] * v[1], v[2] * v[2], v[3] * v[3]];
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
@@ -1084,11 +1074,11 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
     caj_wr(c, pad, word & 0xfc0f_ffff | bits << 20);
 
     let rider = caj_rd(c, me.wrapping_add(CAJ_AI_RIDER));
-    let len = caj_length(c, rider.wrapping_add(CAJ_RIDER_VELOCITY));
+    let len = caj_length(lanes(read_rider(c, rider, |r| r.velocity)));
     // Marker below, rider low enough and a small steer: air tricks.
     let mut tricks = false;
     if marker.below != 0 {
-        let height = caj_rdf(c, rider.wrapping_add(CAJ_RIDER_HEIGHT));
+        let height = FpuF32::from_f32(read_rider(c, rider, |r| r.path_dist_xy));
         let limit = caj_rdf(c, gp.wrapping_sub(CAJ_HEIGHT_LIMIT_GP));
         tricks = height.lt(limit) && steer.abs().lt(FpuF32::ONE);
     }
@@ -1113,15 +1103,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
 
 // --- Rider_ProbeRail (0x001086b8). -----------------------------------------------------------
 
-/// Rider: the path (+0x780: nodes of 0x20 bytes, position then rotation at +0x2c), the current
-/// node index (+0x8a0), the probe offset (+0x9d0), the near/far blend (+0x25c), the short far
-/// radius flag (+0x330) and the overlap list (+0x860); `gp - 0x7e3c`: 0.001, the "parallel" limit.
-const PR_PATH: u32 = 0x780;
-const PR_NODE: u32 = 0x8a0;
-const PR_OFFSET: u32 = 0x9d0;
-const PR_BLEND: u32 = 0x25c;
-const PR_SHORT: u32 = 0x330;
-const PR_OVERLAP: u32 = 0x860;
+/// `gp - 0x7e3c`: 0.001, the "parallel" limit.
 const PR_PARALLEL_GP: u32 = 0x7e3c;
 /// `OverlapList_FindNearestRail`'s search radius.
 const PR_RADIUS: u32 = 0x4396_0000;
@@ -1207,8 +1189,7 @@ fn pr_framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -
 /// stack temporaries, the argument registers of the last call.
 pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<u32> {
     let gp = c.g[GP][0] as u32;
-    let path = c.lw(me.wrapping_add(PR_PATH)) as u32;
-    let index = c.lw(me.wrapping_add(PR_NODE)) as u32;
+    let (path, index) = read_rider(c, me, |r| (r.anim_model, r.bone_board_root as u32));
     let one = FpuF32::ONE;
     // The model's skeleton bone (position words 0..4, rotation quaternion words 4..8).
     let Some(bone) = skel_bone(c, path, index) else {
@@ -1238,12 +1219,13 @@ pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<
         VuF32(bone[2]),
         VuF32(bone[3]),
     ];
-    let offset = pr_rdq(c, me.wrapping_add(PR_OFFSET));
+    let offset = lanes(read_rider(c, me, |r| r.model_offset));
     let pos = pr_add(node_pos, offset);
     // Radii: near = 50 t + 30 (1 - t); far = 170 t + (100 or 50) (1 - t).
-    let t = FpuF32(c.lw(me.wrapping_add(PR_BLEND)) as u32);
+    let (t, short) = read_rider(c, me, |r| {
+        (FpuF32::from_f32(r.slewed[9].cur), r.press_mode as u32)
+    });
     let inv = one - t;
-    let short = c.lw(me.wrapping_add(PR_SHORT)) as u32;
     let near = t * FpuF32(0x4248_0000) + inv * FpuF32(0x41f0_0000);
     let far = if short == 0 {
         t * FpuF32(0x432a_0000) + inv * FpuF32(0x42c8_0000)
@@ -1276,7 +1258,7 @@ pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<
     let u = pr_clamp(pr_fpu(pr_dot(ratio, slope)), lo, hi);
     let probe = pr_add(pos, pr_scale(fwd, pr_vu(u)));
     // The nearest rail around that point (the point is lent in a scratch quadword).
-    let list = c.lw(me.wrapping_add(PR_OVERLAP));
+    let list = ssx3_ee_rt::cpu::sx(read_rider(c, me, |r| r.overlap_list));
     let (count, hit) = pr_framed(c, 0x10, |c, buf| {
         pr_wrq(c, buf, probe);
         ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_hit(
@@ -2857,6 +2839,8 @@ mod tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod approach_jump_tests {
     use super::*;
+    const CAJ_RIDER_VELOCITY: u32 = 0x1e0;
+    const CAJ_RIDER_HEIGHT: u32 = 0x4c8;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
     use crate::ssx3_ee;
@@ -3178,6 +3162,12 @@ mod approach_jump_tests {
 #[cfg(all(test, feature = "ee-reference"))]
 mod probe_rail_tests {
     use super::*;
+    const PR_PATH: u32 = 0x780;
+    const PR_NODE: u32 = 0x8a0;
+    const PR_OFFSET: u32 = 0x9d0;
+    const PR_BLEND: u32 = 0x25c;
+    const PR_SHORT: u32 = 0x330;
+    const PR_OVERLAP: u32 = 0x860;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, elf_image, put_vec};
     use crate::ssx3_ee;

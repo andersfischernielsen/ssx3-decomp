@@ -19,6 +19,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,8 +67,7 @@ const AIR_HIGH: u32 = 0x624c;
 const AMBIENCE_GAIN: u32 = 0x5830;
 /// Music gain (copy of the channel gain).
 const MUSIC_GAIN: u32 = 0x60a0;
-/// The rider's air predictor (`rider + 0x788`): state, speeds, heights.
-const RIDER_AIR: u32 = 0x788;
+/// The rider's air predictor record: state, speeds, heights.
 const AIR_STATE: u32 = 0xac;
 const AIR_TAKEOFF_SPEED: u32 = 0x98;
 const AIR_PEAK: u32 = 0x9c;
@@ -424,7 +424,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     let motion = gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
     let mut speed = FpuF32::ZERO;
     if motion == 1 {
-        let air = rd32(c, rider.wrapping_add(RIDER_AIR));
+        let air = read_rider(c, rider, |x| x.air_predictor);
         let air_state = rd32(c, air.wrapping_add(AIR_STATE));
         let jumping = air_state == 1 || air_state == 3;
         let in_air = rd32(c, GP_IN_AIR);
@@ -476,7 +476,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
         }
 
         // In a jump: duck the music by the height ratio.
-        let air = rd32(c, rider.wrapping_add(RIDER_AIR));
+        let air = read_rider(c, rider, |x| x.air_predictor);
         let low_seen = rdf(c, sys.wrapping_add(AIR_LOW));
         let height = rdf(c, air.wrapping_add(AIR_HEIGHT));
         let lower = height.lt(low_seen);
@@ -488,7 +488,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
         if was_in_air != 0 {
             high = rdf(c, sys.wrapping_add(AIR_HIGH));
         } else {
-            let air = rd32(c, rider.wrapping_add(RIDER_AIR));
+            let air = read_rider(c, rider, |x| x.air_predictor);
             let h = rdf(c, air.wrapping_add(AIR_HEIGHT));
             let peak = rdf(c, air.wrapping_add(AIR_PEAK));
             let half = FpuF32(0x3f00_0000);
@@ -786,6 +786,7 @@ mod tests {
     const BE_LIBRARY: u32 = DATA + 0x10220;
     const TRACK_REC: u32 = DATA + 0x10300;
     const SYS: u32 = DATA + 0x11000;
+    const RIDER_AIR: u32 = 0x788; // `Rider::air_predictor`, written raw
     const RIDER: u32 = DATA + 0x18000;
     const AIR: u32 = DATA + 0x19000;
     const VT: u32 = DATA + 0x1a000;

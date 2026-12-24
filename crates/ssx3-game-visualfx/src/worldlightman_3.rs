@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
 use ssx3_game_object::instancenode::instance_node_matrix_value;
 
 type R<T> = Result<T, Unwound>;
@@ -71,13 +72,6 @@ const AFX_COL: u32 = 0x50;
 const AFX_SIZE: u32 = 0x90;
 const AFX_ACTIVE: u32 = 0xa0;
 
-// Rider fields read by the attack FX.
-const RIDER_STRENGTH: u32 = 0x350;
-const RIDER_FLIP: u32 = 0x320;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_BONE_A: u32 = 0x8b0;
-const RIDER_BONE_B: u32 = 0x8b8;
 const UPDATE_ATTACK_ENTRY: u32 = 0x002f_1150;
 
 /// Anim states of the punches and the anim-table type that marks the track-1 sequence flags.
@@ -228,7 +222,7 @@ fn lcg_prod(seed: u32) -> u32 {
 /// `±3s` per axis, a size, and colour `{1, c, c, c}` with `c = (0.9 s) * rand`.
 pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     let owner0 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let strength = FpuF32(lw_u32(c, owner0.wrapping_add(RIDER_STRENGTH)));
+    let strength = FpuF32(read_rider(c, owner0, |r| r.punch_strength.to_bits()));
     let active = FpuF32::ZERO.lt(strength);
     sw32(c, this.wrapping_add(AFX_ACTIVE), active as u32);
     if !active {
@@ -236,24 +230,24 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     }
 
     // Track 0 and track 1 anim states, then the type-0xd track-1 sequence flags.
-    let anim0 = lw_u32(c, owner0.wrapping_add(RIDER_ANIM));
+    let anim0 = read_rider(c, owner0, |r| r.rider_anim);
     let track0 = call_full(c, ANIM_GET_LAYER_ANIM, [sx(anim0), 0, 0, 0, 0, 0, 0, 0])?;
     let owner1 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let anim1 = lw_u32(c, owner1.wrapping_add(RIDER_ANIM));
+    let anim1 = read_rider(c, owner1, |r| r.rider_anim);
     let track1 = call_full(c, ANIM_GET_LAYER_ANIM, [sx(anim1), 1, 0, 0, 0, 0, 0, 0])?;
     let owner2 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let anim2 = lw_u32(c, owner2.wrapping_add(RIDER_ANIM));
+    let anim2 = read_rider(c, owner2, |r| r.rider_anim);
     let seq_type = call_full(c, ANIM_GET_LAYER_ENTRY, [sx(anim2), 1, 0, 0, 0, 0, 0, 0])?;
     let mut flagged = false;
     if seq_type == SEQ_TYPE_PUNCH {
         let owner3 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let anim3 = lw_u32(c, owner3.wrapping_add(RIDER_ANIM));
+        let anim3 = read_rider(c, owner3, |r| r.rider_anim);
         let seq1 = call_full(c, ANIM_GET_LAYER_SEQUENCE, [sx(anim3), 1, 0, 0, 0, 0, 0, 0])?;
         let flags1 = sx((seq1 as u32).wrapping_add(0xb0));
         let bit1 = call_full(c, FLAGS64_TEST, [flags1, 1, 0, 0, 0, 0, 0, 0])?;
         if bit1 == 0 {
             let owner4 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-            let anim4 = lw_u32(c, owner4.wrapping_add(RIDER_ANIM));
+            let anim4 = read_rider(c, owner4, |r| r.rider_anim);
             let seq0 = call_full(c, ANIM_GET_LAYER_SEQUENCE, [sx(anim4), 1, 0, 0, 0, 0, 0, 0])?;
             let flags0 = sx((seq0 as u32).wrapping_add(0xb0));
             let bit0 = call_full(c, FLAGS64_TEST, [flags0, 0, 0, 0, 0, 0, 0, 0])?;
@@ -265,22 +259,14 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     let punch_b = track0 == PUNCH_B || (track1 == PUNCH_B1 && flagged);
     let bone = if punch_a {
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let flip = lw_u32(c, owner.wrapping_add(RIDER_FLIP));
-        let bone_off = if flip == 0 {
-            RIDER_BONE_B
-        } else {
-            RIDER_BONE_A
-        };
-        Some(lw_u32(c, owner.wrapping_add(bone_off)))
+        let flip = read_rider(c, owner, |r| r.is_riding_fakie);
+        let (left, right) = read_rider(c, owner, |r| (r.l_hand_skel_index, r.r_hand_skel_index));
+        Some((if flip == 0 { right } else { left }) as u32)
     } else if punch_b {
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let flip = lw_u32(c, owner.wrapping_add(RIDER_FLIP));
-        let bone_off = if flip == 0 {
-            RIDER_BONE_A
-        } else {
-            RIDER_BONE_B
-        };
-        Some(lw_u32(c, owner.wrapping_add(bone_off)))
+        let flip = read_rider(c, owner, |r| r.is_riding_fakie);
+        let (left, right) = read_rider(c, owner, |r| (r.l_hand_skel_index, r.r_hand_skel_index));
+        Some((if flip == 0 { left } else { right }) as u32)
     } else {
         sw32(c, this.wrapping_add(AFX_ACTIVE), 0);
         None
@@ -296,7 +282,7 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     // The spark base: bone translation plus m * (8, 0, 0, 0), with m row 3 replaced by
     // D_004FF120. The multiply keeps the VU0 mula/madda/madda/madd order per lane.
     let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let model = lw_u32(c, owner.wrapping_add(RIDER_MODEL));
+    let model = read_rider(c, owner, |r| r.anim_model);
     let matrix = match skel_matrix(c, model, MODEL_SKEL, bone) {
         Some(m) => m,
         None => {
@@ -346,7 +332,7 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
         let seed0 = lw_u32(c, gp.wrapping_add(GP_RAND_SEED));
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
         let prod0 = lcg_prod(seed0);
-        let strength = FpuF32(lw_u32(c, owner.wrapping_add(RIDER_STRENGTH)));
+        let strength = FpuF32(read_rider(c, owner, |r| r.punch_strength.to_bits()));
         let spread = strength * three;
         let lo = -spread;
         let hi = (strength * fifteen + fifteen) - fifteen;
@@ -388,7 +374,7 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
         sw32(c, this.wrapping_add(AFX_SIZE + 4 * i), size.0);
 
         let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let strength = FpuF32(lw_u32(c, owner.wrapping_add(RIDER_STRENGTH)));
+        let strength = FpuF32(read_rider(c, owner, |r| r.punch_strength.to_bits()));
         sw32(c, gp.wrapping_add(GP_RAND_SEED), seed5);
         let scaled = strength * colour_scale;
         let rc = FpuF32(seed5) - one;
@@ -893,6 +879,12 @@ mod tests {
     // Attack-FX fixture layout (inside F).
     const ATTACK_FX: u32 = F + 0x100;
     const ATTACK_RIDER: u32 = F + 0x1000;
+    const RIDER_STRENGTH: u32 = 0x350;
+    const RIDER_FLIP: u32 = 0x320;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_BONE_A: u32 = 0x8b0;
+    const RIDER_BONE_B: u32 = 0x8b8;
     const ATTACK_MODEL: u32 = F + 0x2000;
     const ATTACK_BONES: u32 = F + 0x2100;
     const ATTACK_CTRL: u32 = F + 0x2200;

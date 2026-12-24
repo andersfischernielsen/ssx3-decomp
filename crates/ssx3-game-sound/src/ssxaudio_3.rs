@@ -28,7 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameCamera;
+use ssx3_game_base::race::{GameCamera, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -145,9 +145,6 @@ const MIX_OUTPUTS: u32 = 10;
 
 // Rider fields.
 const RIDER_CONTROLLER: u32 = 0x6c0;
-const RLI_FIXED_FLAG: u32 = 0x874;
-const RLI_FIXED_ON: u32 = 0x87c;
-const RLI_FIXED_INDEX: u32 = 0x870;
 const RLI_POS_OBJECT: u32 = 0x6c0;
 
 const F_100: FpuF32 = FpuF32(0x42c8_0000);
@@ -388,15 +385,10 @@ pub fn ssx_audio_system_get_rider_listener_index(c: &mut Cpu, this: u64, rider: 
         return Ok(0);
     }
     let rider_low = rider as u32;
-    let flag = c.lw(rider_low.wrapping_add(RLI_FIXED_FLAG));
-    let has_fixed = if flag != 0 {
-        let on = c.lw(rider_low.wrapping_add(RLI_FIXED_ON));
-        0u64 < on
-    } else {
-        false
-    };
+    let (flag, on, index) = read_rider(c, rider_low, |r| (r.is_human, r.is_local, r.view_index));
+    let has_fixed = flag != 0 && 0u64 < on as i64 as u64;
     if has_fixed {
-        return Ok(c.lw(rider_low.wrapping_add(RLI_FIXED_INDEX)));
+        return Ok(index as i64 as u64);
     }
     let count = call_args(c, SSX_AUDIO_SYSTEM_GET_LISTENER_COUNT, &[this])?;
     let object = sx(rider_low.wrapping_add(RLI_POS_OBJECT));
@@ -833,6 +825,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(feature = "ee-reference")]
 mod tests {
     use super::*;
+    const RLI_FIXED_FLAG: u32 = 0x874;
+    const RLI_FIXED_ON: u32 = 0x87c;
+    const RLI_FIXED_INDEX: u32 = 0x870;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee as ee;

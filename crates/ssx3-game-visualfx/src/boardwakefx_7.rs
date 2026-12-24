@@ -2,7 +2,7 @@
 //! `list-n27-visualfx-boardwakefx-7`): `cSpeedBoostStreamerFX_Render` and its inlined boost
 //! draw / boost flame helpers from `src/visualfx/boardwakefx.cpp`.
 //!
-//! The streamer object, rider, model/bone tables, point pairs, flame ring, GS state stack and
+//! The rider's fields go through the typed rider (`read_rider`). The streamer object, model/bone tables, point pairs, flame ring, GS state stack and
 //! graphics manager stay in guest RAM at their real layouts through the named offsets below. The
 //! old `0x1090`-byte frame is a `with_stack` bridge: it holds the two 0x7e0-byte streamer vertex
 //! arrays handed to the renderer's `Draw` slot (0x238) and the `0x20`-byte flame colour/position
@@ -20,11 +20,12 @@
 use crate::abi::{arg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -71,10 +72,6 @@ const BOOST_FIRST: u32 = 0x39c;
 const BOOST_COUNT: u32 = 0x3a0;
 const BOOST_POINTS: u32 = 0x3ac;
 
-/// Rider and model fields.
-const RIDER_DIRECTION: u32 = 0x1a0;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE: u32 = 0x89c;
 const RENDER_ENTRY: u32 = 0x002e_7a10;
 
 /// Frame layout and streamer/flame geometry.
@@ -286,11 +283,10 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     // The streamer setup: offset along the rider's bone, reciprocals, half width.
     let count = rd32(c, fx.wrapping_add(BOOST_COUNT)) as i32;
     let rider = rd32(c, fx.wrapping_add(BOOST_RIDER));
-    let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
-    let bone_idx = rd32(c, rider.wrapping_add(RIDER_BONE));
+    let (model, bone_idx) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips));
     let width_scale = FpuF32(rd32(c, gp.wrapping_sub(GP_WIDTH_SCALE)));
     // Row 3 (the position) of the bone's matrix.
-    let bone_q = match skel_matrix(c, model, MODEL_SKEL, bone_idx) {
+    let bone_q = match skel_matrix(c, model, MODEL_SKEL, bone_idx as u32) {
         Some(m) => [VuF32(m[12]), VuF32(m[13]), VuF32(m[14]), VuF32(m[15])],
         None => {
             (c.hooks.fatal)(
@@ -314,7 +310,8 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
     let width = FpuF32(rd32(c, fx.wrapping_add(BOOST_WIDTH)));
     let half_width = width * FpuF32(0x3f00_0000);
     let rider2 = rd32(c, fx.wrapping_add(BOOST_RIDER));
-    let dir = rdq(c, rider2.wrapping_add(RIDER_DIRECTION));
+    // The rider's side row (matrix row 0).
+    let dir = lanes(read_rider(c, rider2, |r| r.matrix[0]));
     let mut f4 = FpuF32(rd32(c, fx.wrapping_add(BOOST_V_START)));
     let half_vec = vmul_broadcast(dir, half_width.0);
     let mut point_idx = rd32(c, fx.wrapping_add(BOOST_FIRST)) as i32;
@@ -572,6 +569,9 @@ mod tests {
     const JOURNAL: u32 = F + 0x10000;
     const FX: u32 = F + 0x1000;
     const RIDER: u32 = F + 0x2000;
+    const RIDER_DIRECTION: u32 = 0x1a0;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_BONE: u32 = 0x89c;
     const POINTS: u32 = F + 0x5000;
     const GFX: u32 = F + 0x6000;
     const VT: u32 = F + 0xa000;

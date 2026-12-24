@@ -3,7 +3,8 @@
 //! turnaround and board-press checks, the fog-particle renderer, the PS2 visual-effects
 //! manager update/render, and the MIDI sequencer service, in list order.
 //!
-//! Guest state stays in guest RAM at its real layout, reached through named offsets below.
+//! The rider is read and changed through its typed fields; other guest state stays in guest RAM
+//! at its real layout, reached through named offsets below.
 //! Calls into code that is still register-level go through `call_full`/`gcall` by address
 //! with whole 64-bit argument lanes where the old body forwards them, so the call logs match
 //! the generated twins' (same targets, arguments, and float arguments). Virtual slots are
@@ -31,11 +32,11 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -141,18 +142,8 @@ const SEQ_PLAYING: u64 = 3;
 const SNDMIDI_SLOT_LOOP_HEAD: u32 = 0x003b_9700;
 const SNDMIDI_EVENT_LOOP_HEAD: u32 = 0x003b_9770;
 
-/// Rider fields used by the turnaround and board-press checks.
-const RIDER_BRAKE: u32 = 0x214;
-const RIDER_WORLD_UP: u32 = 0x1c0;
-const RIDER_ROTATION: u32 = 0x120;
-const RIDER_VELOCITY: u32 = 0x1e0;
-const RIDER_GROUND_FORWARD: u32 = 0x3a0;
+/// Constants of the turnaround and board-press checks.
 const GP_BACKWARD_LIMIT: u32 = 0x7b98;
-const RIDER_PRESS_STATE: u32 = 0x328;
-const RIDER_PRESS_SIDE: u32 = 0x330;
-const RIDER_FORWARD: u32 = 0x1e0;
-const RIDER_VELOCITY_BOARD: u32 = 0x3a0;
-const RIDER_ANIM_CTL: u32 = 0x784;
 const ANIM_NOSE_PRESS: u32 = 0x18;
 const ANIM_TAIL_PRESS: u32 = 0x20;
 const PRESS_SIDE_NOSE: u32 = 1;
@@ -165,24 +156,6 @@ const BLEND_MINUS_ONE: u32 = 0xbf80_0000;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// A quadword (`lq`/`lqc2`; the low four address bits are ignored by the bus).
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
-}
-
-/// A quadword store (`sq`/`sqc2`).
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 fn vec4(v: V4) -> Vec4 {
@@ -288,14 +261,13 @@ fn r2d_copy_state_up(c: &mut Cpu, top: u32) {
 pub fn rider_turn_around_if_backward(c: &mut Cpu, rider_full: u64) -> R<bool> {
     let rider = rider_full as u32;
     with_frame(c, 0x70, |c, _| {
-        let brake = FpuF32(rd32(c, rider.wrapping_add(RIDER_BRAKE)));
+        let brake = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[3].cur));
         if !brake.eq_s(FpuF32::ZERO) {
             return Ok(false);
         }
         let gp = c.g[GP][0] as u32;
         let limit = FpuF32(rd32(c, gp.wrapping_sub(GP_BACKWARD_LIMIT)));
-        let vel = rdq(c, rider.wrapping_add(RIDER_VELOCITY));
-        let fwd = rdq(c, rider.wrapping_add(RIDER_GROUND_FORWARD));
+        let (vel, fwd) = read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_forward)));
         let (vf4, acc_x) = vu_dot_state(vel, fwd);
         let dot = vf4[0];
         // Publish the VU0 scratch the old dot sequence leaves.
@@ -317,11 +289,10 @@ pub fn rider_turn_around_if_backward(c: &mut Cpu, rider_full: u64) -> R<bool> {
         if (-limit).lt(FpuF32(dot.0)) {
             return Ok(false);
         }
-        let up_raw = rdq(c, rider.wrapping_add(RIDER_WORLD_UP));
+        let (up_raw, rot) = read_rider(c, rider, |r| (lanes(r.matrix[2]), lanes(r.rotation)));
         let up = [up_raw[0], up_raw[1], up_raw[2], VuF32::ZERO];
-        let rot = rdq(c, rider.wrapping_add(RIDER_ROTATION));
         let (turned, products, cross, acc) = vu_qmul_state(up, rot);
-        wrq(c, rider.wrapping_add(RIDER_ROTATION), turned);
+        with_rider(c, rider, |r| r.rotation = floats(turned));
         // Publish the VU0 scratch the old quaternion product leaves.
         vu0_scratch::set_vf(c, 4, 0b1111, vec4(up));
         vu0_scratch::set_vf(c, 5, 0b1111, vec4(rot));
@@ -351,14 +322,14 @@ pub fn rider_try_enter_board_press(c: &mut Cpu, rider_full: u64, dir: FpuF32) ->
         if dir.eq_s(FpuF32::ZERO) {
             return Ok(false);
         }
-        let press_state = c.lw(rider.wrapping_add(RIDER_PRESS_STATE)) as u32;
+        let press_state = read_rider(c, rider, |r| r.railslide_mode) as u32;
         if press_state.wrapping_sub(3) < 2 {
             return Ok(false);
         }
         let main_state = call_full(c, RIDER_GET_MAIN_STATE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
         if main_state == 0 {
-            let forward = rdq(c, rider.wrapping_add(RIDER_FORWARD));
-            let velocity = rdq(c, rider.wrapping_add(RIDER_VELOCITY_BOARD));
+            let (forward, velocity) =
+                read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_forward)));
             let (vf4, acc_x) = vu_dot_state(forward, velocity);
             let dot = vf4[0];
             vu0_scratch::set_vf(c, 3, 0b1111, vec4(forward));
@@ -380,7 +351,7 @@ pub fn rider_try_enter_board_press(c: &mut Cpu, rider_full: u64, dir: FpuF32) ->
             }
         }
         let nose = FpuF32::ZERO.lt(dir);
-        let controller = c.lw(rider.wrapping_add(RIDER_ANIM_CTL)) as u32;
+        let controller = read_rider(c, rider, |r| r.rider_anim);
         let (anim, side) = if nose {
             (ANIM_NOSE_PRESS, PRESS_SIDE_NOSE)
         } else {
@@ -388,7 +359,7 @@ pub fn rider_try_enter_board_press(c: &mut Cpu, rider_full: u64, dir: FpuF32) ->
         };
         c.f[12] = BLEND_MINUS_ONE;
         gcall(c, ANIM_CONTROLLER_PLAY_ANIM, [controller, anim, 0])?;
-        c.sw(rider.wrapping_add(RIDER_PRESS_SIDE), side as u64);
+        with_rider(c, rider, |r| r.press_mode = side as i32);
         call_full(
             c,
             RIDER_SET_SUB_STATE,
@@ -715,7 +686,6 @@ const AI_PLANNING: u32 = 0xe10;
 const AI_MUST_LAND: u32 = 0xe20;
 const AI_FLIP: u32 = 0xe38;
 const AI_SPIN: u32 = 0xe3c;
-const RIDER_STATE: u32 = 0x77c;
 const SPIN_SUB: u32 = 0x230;
 const GP_MARGIN_FLIP_NEED: u32 = 0x7e20;
 const GP_MARGIN_FLIP_MORE: u32 = 0x7e1c;
@@ -725,7 +695,7 @@ const GP_MARGIN_SPIN_MORE: u32 = 0x7e14;
 /// The spin sub-state of the AI's rider (`ai->rider->state + 0x230`).
 fn ai_spin_sub(c: &mut Cpu, ai: u32) -> u32 {
     let rider = c.lw(ai.wrapping_add(AI_RIDER)) as u32;
-    let state = c.lw(rider.wrapping_add(RIDER_STATE)) as u32;
+    let state = read_rider(c, rider, |r| r.rider_handler);
     state.wrapping_add(SPIN_SUB)
 }
 
@@ -798,11 +768,8 @@ fn a_computer_actor_rider_update_spin_plan(c: &mut Cpu) {
 
 // --- The rider's course query (shared with misc_5's FindBoardPressMarker). ----------------------
 
-const RIDER_TRACK_QUERY: u32 = 0xab8;
 const QUERY_VTABLE: u32 = 0x34;
 const QUERY_SLOT: u32 = 0x8;
-const RIDER_TRACK_POS: u32 = 0x4c0;
-const RIDER_TRACK_DIST: u32 = 0x4c4;
 /// The query takes at most this many records (the old frame's buffer held twelve).
 const QUERY_MAX: u64 = 12;
 /// `Path_QueryEvents(list, out, max, lo, hi)`, the slot-1 target of the AI paths' vtable
@@ -813,7 +780,7 @@ const PATH_QUERY_EVENTS: u32 = 0x0026_aa80;
 const PATH_QUERY_EVENTS_REVERSED: u32 = 0x0026_a090;
 
 /// The marker records (`[type, value, lo, hi]` words) of the rider's course query over
-/// `[pos, dist + extent]` (`pos` = `rider+0x4c0`, `dist` = `rider+0x4c4`), as an owned value.
+/// `[pos, dist + extent]` (`pos` = `prev_path_param`, `dist` = `path_param`), as an owned value.
 ///
 /// The query object is `rider+0xab8`, a path: its vtable at `+0x34`, slot 1 (`{delta, fn}` at
 /// `+8`/`+0xc`) with `this = object + delta`. The closed set of targets: the only objects the
@@ -822,13 +789,17 @@ const PATH_QUERY_EVENTS_REVERSED: u32 = 0x0026_a090;
 /// 0x481478, slot 1 = `Path_QueryEvents`); both are typed in `ssx3-game-bx` with owned cores.
 /// Any other target halts with a message.
 pub(crate) fn track_marker_records(c: &mut Cpu, rider: u32, extent: FpuF32) -> R<Vec<[u32; 4]>> {
-    let query = c.lw(rider.wrapping_add(RIDER_TRACK_QUERY)) as u32;
+    let query = read_rider(c, rider, |r| r.ai_path);
     let vt = c.lw(query.wrapping_add(QUERY_VTABLE)) as u32;
     let delta = c.lh(vt.wrapping_add(QUERY_SLOT)) as u32;
     let target = c.lw(vt.wrapping_add(QUERY_SLOT.wrapping_add(4))) as u32;
     let this = query.wrapping_add(delta);
-    let pos = FpuF32(c.lw(rider.wrapping_add(RIDER_TRACK_POS)) as u32);
-    let dist = FpuF32(c.lw(rider.wrapping_add(RIDER_TRACK_DIST)) as u32);
+    let (pos, dist) = read_rider(c, rider, |r| {
+        (
+            FpuF32::from_f32(r.prev_path_param),
+            FpuF32::from_f32(r.path_param),
+        )
+    });
     let limit = dist + extent;
     match target {
         PATH_QUERY_EVENTS => Ok(ssx3_game_bx::bxstringctor_3::path_query_events_value(
@@ -886,7 +857,7 @@ pub fn computer_actor_rider_find_speed_marker(
             // The old body reloads actor->rider after storing the speed (the store may alias
             // the rider's distance).
             let rider2 = c.lw(actor.wrapping_add(ACTOR_RIDER)) as u32;
-            let rider_dist = FpuF32(c.lw(rider2.wrapping_add(RIDER_TRACK_DIST)) as u32);
+            let rider_dist = FpuF32::from_f32(read_rider(c, rider2, |r| r.path_param));
             let reached = limit.le(rider_dist);
             c.sw(reached_ptr, if reached { 1 } else { 0 });
             return Ok(true);
@@ -914,6 +885,13 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const RIDER_BRAKE: u32 = 0x214;
+    const RIDER_WORLD_UP: u32 = 0x1c0;
+    const RIDER_ROTATION: u32 = 0x120;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const RIDER_GROUND_FORWARD: u32 = 0x3a0;
+    const RIDER_PRESS_STATE: u32 = 0x328;
+    const RIDER_ANIM_CTL: u32 = 0x784;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;

@@ -2,7 +2,7 @@
 //! `list-n27-visualfx-boardwakefx-9`): the board-wake trail builder and the lens-flare quad
 //! draw.
 //!
-//! The wake object, rider, trail elements, ring segments and the default point table stay in
+//! The wake object, trail elements, ring segments and the default point table stay in
 //! guest RAM at their real layouts, reached through the named offsets below. Calls into code
 //! that is still register-level go through `gcall` / `call_full` by address with whole 64-bit
 //! argument lanes, so the call logs match the generated bodies'. `cBoardWakeFX_BuildTrail`
@@ -29,11 +29,12 @@ use crate::abi::{arg, arg64, ret};
 use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -57,8 +58,6 @@ const WAKE_BACK: u32 = 0x80;
 const WAKE_WIDTH: u32 = 0x90;
 const WAKE_ALPHA: u32 = 0x94;
 const WAKE_POINTS: u32 = 0xb4;
-const RIDER_VEL: u32 = 0x1e0;
-const RIDER_UP: u32 = 0x370;
 const ELEM_SIZE: u32 = 0x70;
 const ELEM_DIR: u32 = 0x50;
 const ELEM_WIDTH: u32 = 0x60;
@@ -160,8 +159,8 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 /// The old `add/mul/adda/madda/madd/sqrt/waitq` length sequence; returns the Q length and
 /// leaves VF3/VF4/VF6/ACC/Q as the old code did.
-fn vu_length(c: &mut Cpu, src: u32) -> FpuF32 {
-    c.lqc2(3, src);
+fn vu_length(c: &mut Cpu, src: V4) -> FpuF32 {
+    c.vu0().set_vf(3, src.map(|lane| lane.0));
     c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
     c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
     c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
@@ -225,9 +224,9 @@ pub fn board_wake_fx_build_trail(c: &mut Cpu, wake: u32, pos: u32, width: FpuF32
     let back = rdq(c, wake.wrapping_add(WAKE_BACK));
     let neg_back = vscale(back, neg_one);
     let rider = c.lw(wake.wrapping_add(WAKE_RIDER)) as u32;
-    let length = vu_length(c, rider.wrapping_add(RIDER_VEL));
+    let vel = lanes(read_rider(c, rider, |x| x.velocity));
+    let length = vu_length(c, vel);
     let neg_back_len = vscale(neg_back, VuF32(length.0));
-    let vel = rdq(c, rider.wrapping_add(RIDER_VEL));
     let neg_vel = vscale(vel, neg_one);
     let dir = vscale(vsub(neg_back_len, neg_vel), dir_scale_v);
     wrq(c, elem.wrapping_add(ELEM_DIR), dir);
@@ -275,7 +274,7 @@ pub fn board_wake_fx_build_trail(c: &mut Cpu, wake: u32, pos: u32, width: FpuF32
     let head = c.lw(wake.wrapping_add(WAKE_HEAD)) as u32;
     let rider = c.lw(wake.wrapping_add(WAKE_RIDER)) as u32;
     let seg = rings0.wrapping_add(head.wrapping_mul(SEG_SIZE));
-    let up = rdq(c, rider.wrapping_add(RIDER_UP));
+    let up = lanes(read_rider(c, rider, |x| x.ground_normal));
     let up5 = vscale(up, VuF32(K_FIVE));
     let pos_vec = rdq(c, pos);
     let seg_pos = vsub(pos_vec, up5);
@@ -698,6 +697,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_VEL: u32 = 0x1e0;
+    const RIDER_UP: u32 = 0x370;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;

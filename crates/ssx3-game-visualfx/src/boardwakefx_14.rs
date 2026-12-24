@@ -25,6 +25,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,8 +71,7 @@ const BOARD_WAKE_FRAME: u32 = 0x160;
 const BWFX_STRIPS_NAME: u32 = 0x0048_7968;
 const BWFX_ROWS_NAME: u32 = 0x0048_7980;
 
-/// Board view index and gp-relative `.lit4` constants of `cBoardWakeFX_Reset`.
-const BOARD_VIEW_INDEX: u32 = 0x870;
+/// gp-relative `.lit4` constants of `cBoardWakeFX_Reset`.
 const GP_FACTOR_AI: i32 = -0x3c44;
 const GP_FACTOR_STEP: i32 = -0x3c40;
 const GP_FACTOR_TOP: i32 = -0x3c3c;
@@ -91,8 +91,6 @@ const SPRAY_PARAMS: u32 = 0x2c;
 const SPRAY_BONES: u32 = 0x7c;
 const SPRAY_READY: u32 = 0x80;
 const SPRAY_IS_PLAYER: u32 = 0x124;
-const RIDER_VIEW_INDEX: u32 = 0x870;
-const RIDER_ANIM_MODEL: u32 = 0x780;
 const SPRAY_TUNING: [(u32, u32); 6] = [
     (0x498, 0),
     (0x4a0, 1),
@@ -228,7 +226,7 @@ pub fn c_transition_man_script_dtor(c: &mut Cpu, this_full: u64, flags_full: u64
 /// 32-entry tables and the five value words.
 pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
     let obj = c.bus.read32(this);
-    let view = c.bus.read32(obj.wrapping_add(BOARD_VIEW_INDEX));
+    let view = read_rider(c, obj, |r| r.view_index) as u32;
     let old_count = c.bus.read32(this.wrapping_add(BWFX_COLUMNS));
     let (count, b8, factor) = if (view as i32) < 0 {
         let gp = c.g[GP][0] as u32;
@@ -299,7 +297,7 @@ pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
 pub fn cdynamic_spray_fx_find_bones(c: &mut Cpu, this: u32) -> R<u64> {
     for (i, &name) in SPRAY_BONE_NAMES.iter().enumerate() {
         let rider = c.bus.read32(this);
-        let model = c.bus.read32(rider.wrapping_add(RIDER_ANIM_MODEL));
+        let model = read_rider(c, rider, |r| r.anim_model);
         let bone = gcall(c, GET_BONE_SKEL_INDEX, [model, 0, name])?;
         let out = c.bus.read32(this.wrapping_add(SPRAY_BONES));
         c.bus.write32(out.wrapping_add(4 * i as u32), bone);
@@ -454,7 +452,7 @@ fn spray_store(c: &mut Cpu, this: u32, off: u32, bits: u32) {
 /// through vtable slot 3 with their parameter slices and f12.
 pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
     let rider = c.bus.read32(this);
-    let view = c.bus.read32(rider.wrapping_add(RIDER_VIEW_INDEX));
+    let view = read_rider(c, rider, |r| r.view_index) as u32;
     let is_player = (view as i32) >= 0;
     let flag = is_player as u32;
     c.bus.write32(this.wrapping_add(SPRAY_IS_PLAYER), flag);
@@ -641,6 +639,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const BOARD_VIEW_INDEX: u32 = 0x870;
+    const RIDER_VIEW_INDEX: u32 = 0x870;
+    const RIDER_ANIM_MODEL: u32 = 0x780;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;

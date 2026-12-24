@@ -43,7 +43,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-
 /// `vmulx.xyzw`: every lane times a scalar.
 fn vscale(a: V4, s: VuF32) -> V4 {
     [a[0] * s, a[1] * s, a[2] * s, a[3] * s]

@@ -2,9 +2,9 @@
 //! `Rider_HandleImpact`, `ComputerActorRider_PlanAirTricks` and
 //! `WorldObjFactory_AnimObject`.
 //!
-//! Guest objects stay in guest RAM at their real layouts through named offsets: the rider (board
-//! axes, origin, velocity, impulse/accumulator, the interface vtable pointer at `+0x6c0`, handler,
-//! anim and air predictor), the impact info (`pos`, `normal`, `speed`), the handler's hit fields,
+//! The rider is the typed `Rider` (`read_rider`/`with_rider`, but for the interface vtable pointer
+//! at `+0x6c0`). Other guest objects stay in guest RAM at their real layouts through named offsets:
+//! the impact info (`pos`, `normal`, `speed`), the handler's hit fields,
 //! the global surface table (`gp - 0x848` -> world -> game -> surfaces), the ComputerActorRider
 //! trick fields (`+0xe0c..+0xe3f`), the static anim-object defaults (`0x004f_b498`, guard
 //! `gp + 0x24e8`), the parameter-kind table (`0x0044_5f48`), the object directory and the world's
@@ -32,12 +32,12 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 use std::ops::Neg;
 
 type R<T> = Result<T, Unwound>;
@@ -77,20 +77,8 @@ const INFO_NORMAL: u32 = 0x20;
 const INFO_NORMAL_Z: u32 = 0x28;
 const INFO_SPEED: u32 = 0x30;
 
-/// Rider fields.
-const AXIS_SIDE: u32 = 0x160;
-const AXIS_FORWARD: u32 = 0x170;
-const AXIS_UP: u32 = 0x180;
-const ORIGIN: u32 = 0x190;
-const MATRIX_ROW2: u32 = 0x1c0;
-const VELOCITY: u32 = 0x1e0;
-const LAUNCH_ARG: u32 = 0x2e4;
-const IMPULSE: u32 = 0x3e0;
-const IMPACT_ACCUM: u32 = 0x3f0;
+/// The rider's interface subobject (vtable pointer first), reached through calls.
 const VTBL: u32 = 0x6c0;
-const HANDLER: u32 = 0x77c;
-const ANIM: u32 = 0x784;
-const AIR_PREDICTOR: u32 = 0x788;
 
 /// Vtable slots (`{short delta; short; fn}`): `Rider_GetVelocity`, `Rider_GetPosition`,
 /// `Rider_PulseRumble` (the old body's vibration bump).
@@ -355,9 +343,9 @@ const GROUND_SIDE: SideHitIds = SideHitIds {
 /// game's rate as the old hand-written body did through `per_tick_60`.
 fn impact_accumulate(c: &mut Cpu, rider: u32, info: u32) {
     let normal = rdq(c, info.wrapping_add(INFO_NORMAL));
-    let impulse = rdq(c, rider.wrapping_add(IMPULSE));
+    let (impulse, acc_in) = read_rider(c, rider, |r| (lanes(r.impulse), r.impact_accum));
     let dot = FpuF32(vdot(normal, impulse).0);
-    let acc_in = FpuF32(rd32(c, rider.wrapping_add(IMPACT_ACCUM)));
+    let acc_in = FpuF32::from_f32(acc_in);
     let mut gain = FpuF32::ONE - dot.max(FpuF32::ZERO);
     let hz = ssx3_game_base::tick::rate(c);
     if hz != 60 {
@@ -365,7 +353,7 @@ fn impact_accumulate(c: &mut Cpu, rider: u32, info: u32) {
         gain = gain * factor;
     }
     let accum = acc_in + gain;
-    wr32(c, rider.wrapping_add(IMPACT_ACCUM), accum.0);
+    with_rider(c, rider, |r| r.impact_accum = accum.to_f32());
 }
 
 /// `AirPredictor_Prime(rider->airPredictor, getPosition(), getVelocity(),
@@ -381,9 +369,13 @@ fn impact_prime_air_predictor(c: &mut Cpu, rider: u32, iface_base: u32) -> R<()>
     let method = rd32(c, vt.wrapping_add(VT_GET_VELOCITY + 4));
     let vel = gcall64(c, method, &[addr_add(iface_base, delta as u32)])?;
 
-    let pred = c.lw(rider.wrapping_add(AIR_PREDICTOR));
-    c.f[12] = rd32(c, rider.wrapping_add(LAUNCH_ARG));
-    call_full(c, AIR_PREDICTOR_PRIME, [pred, pos, vel, 0, 0, 0, 0, 0])?;
+    let (pred, launch_arg) = read_rider(c, rider, |r| (r.air_predictor, r.terminal_velocity));
+    c.f[12] = launch_arg.to_bits();
+    call_full(
+        c,
+        AIR_PREDICTOR_PRIME,
+        [ssx3_ee_rt::cpu::sx(pred), pos, vel, 0, 0, 0, 0, 0],
+    )?;
     Ok(())
 }
 
@@ -404,7 +396,7 @@ fn impact_side_hit(
             ids.glance
         });
     }
-    let vel = rdq(c, rider.wrapping_add(VELOCITY));
+    let vel = read_rider(c, rider, |r| lanes(r.velocity));
     let speed = FpuF32(VuF32::sqrt(vdot(vel, vel)).0);
     let close = height.lt(FpuF32(0x4270_0000)); // 60.0
     let fast = gp_f32_pos(c, GP_FAST_SPEED_POS).lt(speed);
@@ -566,8 +558,8 @@ fn impact_pick(
     }
     let main2 = call_full(c, RIDER_GET_MAIN_STATE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
     if main2 != 1u64 {
-        let row2 = rdq(c, rider.wrapping_add(MATRIX_ROW2));
-        impact_pick_ground(c, rider, info, dots, height, FpuF32(row2[2].0))
+        let row2_z = read_rider(c, rider, |r| r.matrix[2][2]);
+        impact_pick_ground(c, rider, info, dots, height, FpuF32::from_f32(row2_z))
     } else {
         impact_pick_riding(c, rider, info, seq, dots, height)
     }
@@ -591,7 +583,7 @@ pub fn rider_handle_impact(
 
     impact_accumulate(c, rider, info);
     let normal = rdq(c, info.wrapping_add(INFO_NORMAL));
-    wrq(c, rider.wrapping_add(IMPULSE), normal);
+    with_rider(c, rider, |r| r.impulse = floats(normal));
     if surface_full != u64::MAX {
         let gp = c.g[GP][0] as u32;
         let world = rd32(c, gp.wrapping_sub(GP_SURFACE_WORLD));
@@ -616,14 +608,14 @@ pub fn rider_handle_impact(
 
     let main_state = call_full(c, RIDER_GET_MAIN_STATE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
     if main_state == 2u64 {
-        let handler = rd32(c, rider.wrapping_add(HANDLER));
+        let handler = read_rider(c, rider, |r| r.rider_handler);
         let mut handler_now = handler;
         if c.lw(handler.wrapping_add(HANDLER_AIR_STATE)) == 1 {
             impact_prime_air_predictor(c, rider, iface_base)?;
-            handler_now = rd32(c, rider.wrapping_add(HANDLER));
+            handler_now = read_rider(c, rider, |r| r.rider_handler);
         }
         c.sw(handler_now.wrapping_add(HANDLER_HIT_IN_AIR), 1);
-        let vel = rdq(c, rider.wrapping_add(VELOCITY));
+        let vel = read_rider(c, rider, |r| lanes(r.velocity));
         wrq(c, handler_now.wrapping_add(HANDLER_HIT_VELOCITY), vel);
         return Ok(());
     }
@@ -633,9 +625,13 @@ pub fn rider_handle_impact(
         impact_prime_air_predictor(c, rider, iface_base)?;
     }
 
-    let side_axis = rdq(c, rider.wrapping_add(AXIS_SIDE));
-    let forward_axis = rdq(c, rider.wrapping_add(AXIS_FORWARD));
-    let up_axis = rdq(c, rider.wrapping_add(AXIS_UP));
+    let (side_axis, forward_axis, up_axis) = read_rider(c, rider, |r| {
+        (
+            lanes(r.rider_root[0]),
+            lanes(r.rider_root[1]),
+            lanes(r.rider_root[2]),
+        )
+    });
     let normal = rdq(c, info.wrapping_add(INFO_NORMAL));
     let dots = ImpactDots {
         side: FpuF32(vdot(side_axis, normal).0),
@@ -643,7 +639,7 @@ pub fn rider_handle_impact(
         up: FpuF32(vdot(up_axis, normal).0),
     };
     let pos = rdq(c, info.wrapping_add(INFO_POS));
-    let origin = rdq(c, rider.wrapping_add(ORIGIN));
+    let origin = read_rider(c, rider, |r| lanes(r.rider_root[3]));
     let rel: V4 = [
         pos[0] - origin[0],
         pos[1] - origin[1],
@@ -652,7 +648,7 @@ pub fn rider_handle_impact(
     ];
     let height = FpuF32(vdot(rel, up_axis).0);
 
-    let anim_ptr = rd32(c, rider.wrapping_add(ANIM));
+    let anim_ptr = read_rider(c, rider, |r| r.rider_anim);
     let seq_full = gcall64(c, ANIM_LAYER_ANIM_ENTRY, &[anim_ptr, 2])?;
     let seq = seq_full as u32;
     let sub2 = call_full(c, RIDER_GET_SUB_STATE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -897,6 +893,20 @@ mod tests {
 
     // Private fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.
     const F: u32 = DATA + 0x174_0000;
+
+    /// Rider offsets the fixtures write raw (the layout the old body reads).
+    const AXIS_SIDE: u32 = 0x160;
+    const AXIS_FORWARD: u32 = 0x170;
+    const AXIS_UP: u32 = 0x180;
+    const ORIGIN: u32 = 0x190;
+    const MATRIX_ROW2: u32 = 0x1c0;
+    const VELOCITY: u32 = 0x1e0;
+    const LAUNCH_ARG: u32 = 0x2e4;
+    const IMPULSE: u32 = 0x3e0;
+    const IMPACT_ACCUM: u32 = 0x3f0;
+    const RIDER_HANDLER: u32 = 0x77c;
+    const ANIM: u32 = 0x784;
+    const AIR_PREDICTOR: u32 = 0x788;
 
     /// Shared fixture controls.
     const UNWIND: u32 = F + 0x0020;
@@ -1977,7 +1987,7 @@ mod tests {
         c.bus.write32(INFO + INFO_SPEED, info_speed.to_bits());
         c.bus.write32(HANDLER + HANDLER_AIR_STATE, air_state);
         c.bus.write32(RIDER + VTBL, RIDER_VT);
-        c.bus.write32(RIDER + HANDLER, HANDLER);
+        c.bus.write32(RIDER + RIDER_HANDLER, HANDLER);
         c.bus.write32(RIDER + ANIM, ANIM_PTR);
         c.bus.write32(RIDER + AIR_PREDICTOR, PRED_PTR);
 

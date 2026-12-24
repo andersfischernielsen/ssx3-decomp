@@ -27,11 +27,12 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::ps2f::{self, FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -110,16 +111,6 @@ const BOOST_MAX_COUNT: u32 = 0x3a4;
 const BOOST_IN_AIR: u32 = 0x3a8;
 const BOOST_POINTS: u32 = 0x3ac;
 
-/// Rider fields used by the streamer update.
-const RIDER_DIRECTION: u32 = 0x1a0;
-const RIDER_VELOCITY: u32 = 0x1e0;
-const RIDER_TIMER_2: u32 = 0x2e8;
-const RIDER_PHASE: u32 = 0x2f4;
-const RIDER_TIMER_1: u32 = 0x2fc;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE_A: u32 = 0x89c;
-const RIDER_BONE_B: u32 = 0x8b0;
-const RIDER_BONE_C: u32 = 0x8b8;
 const UPDATE_ENTRY: u32 = 0x002e_66b8;
 
 /// gp-relative `.lit4` scalars and global words of the streamer update.
@@ -151,6 +142,16 @@ fn gp_at(gp: u32, off: i32) -> u32 {
 #[inline]
 fn ldf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
+}
+
+/// The rider's boost strength and power-up boost timer, in that order.
+fn rider_boost_timers(c: &mut Cpu, rider: u32) -> (FpuF32, FpuF32) {
+    read_rider(c, rider, |r| {
+        (
+            FpuF32::from_f32(r.boost_strength),
+            FpuF32::from_f32(r.power_up_boost_timer),
+        )
+    })
 }
 
 fn quad(words: [u32; 4]) -> u128 {
@@ -560,7 +561,7 @@ pub fn c_speed_boost_streamer_fx_reset(c: &mut Cpu, this: u32) -> u64 {
     ] {
         c.bus.write32(this.wrapping_add(off), 0);
     }
-    let v = c.bus.read32(rider.wrapping_add(0x870));
+    let v = read_rider(c, rider, |r| r.view_index) as u32;
     c.bus.write32(this.wrapping_add(BOOST_IN_AIR), 0);
     let negative = ((v as i32) < 0) as u64;
     let max_count = if negative == 0 { 0x14 } else { 0x12 };
@@ -587,14 +588,9 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     if !in_air {
         let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
         let zero = FpuF32::ZERO;
-        let timer1 = ldf(c, rider.wrapping_add(RIDER_TIMER_1));
-        if zero.lt(timer1) {
+        let (timer1, timer2) = rider_boost_timers(c, rider);
+        if zero.lt(timer1) || zero.lt(timer2) {
             on = true;
-        } else {
-            let timer2 = ldf(c, rider.wrapping_add(RIDER_TIMER_2));
-            if zero.lt(timer2) {
-                on = true;
-            }
         }
     }
 
@@ -608,11 +604,15 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
 
     // Texture id (v0) and scroll rate (rate_scale).
     let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
-    let ty = c.bus.read32(rider.wrapping_add(RIDER_PHASE)) as i32 as i64;
+    let (ty, timer2) = read_rider(c, rider, |r| {
+        (
+            r.uber_level as i64,
+            FpuF32::from_f32(r.power_up_boost_timer),
+        )
+    });
     let (texture, rate_scale) = if ty == 11 {
         (0x3d, ldf(c, gp_at(gp, GP_TYPE11_SCALE)))
     } else {
-        let timer2 = ldf(c, rider.wrapping_add(RIDER_TIMER_2));
         let phase_scalar = ldf(c, gp_at(gp, GP_PHASE_THRESHOLD));
         let long = phase_scalar.lt(timer2);
         let flag_1640 = c.bus.read32(gp_at(gp, GP_FLAG_1640 as i32));
@@ -636,7 +636,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
 
     // speed = |rider velocity| in the VU0 FMAC/sqrt order.
     let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
-    let vel = load_q(c, rider.wrapping_add(RIDER_VELOCITY));
+    let vel = ps2f::lanes(read_rider(c, rider, |r| r.velocity));
     let mut sq = [VuF32::ZERO; 4];
     for l in 0..4 {
         sq[l] = vel[l] * vel[l];
@@ -648,8 +648,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
 
     if on {
         let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
-        let timer1 = ldf(c, rider.wrapping_add(RIDER_TIMER_1));
-        let timer2 = ldf(c, rider.wrapping_add(RIDER_TIMER_2));
+        let (timer1, timer2) = rider_boost_timers(c, rider);
         let zero = FpuF32::ZERO;
         let one = FpuF32::ONE;
         let max_timer = timer2.max(timer1);
@@ -662,7 +661,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         let divisor = ldf(c, gp_at(gp, GP_SPEED_DIVISOR));
         let fade = ((clamped * four_hundred) + four_hundred) * speed.div(divisor);
         c.bus.write32(fx.wrapping_add(BOOST_FADE), fade.0);
-        let phase = c.bus.read32(rider.wrapping_add(RIDER_PHASE)) as i32 as i64;
+        let phase = read_rider(c, rider, |r| r.uber_level) as i64;
         let width = if phase == 11 {
             FpuF32(0x4248_0000)
         } else {
@@ -689,7 +688,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
 
     if c.bus.read32(gp_at(gp, GP_STREAMERS_ENABLED as i32)) != 0 {
         let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
-        let direction = load_q(c, rider.wrapping_add(RIDER_DIRECTION));
+        let direction = ps2f::lanes(read_rider(c, rider, |r| r.matrix[0]));
         let due = ssx3_game_base::tick::frame60_due(c, fx, 0);
 
         let count_after: i64 = if !due {
@@ -756,10 +755,14 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
 
         if count_after > 0 {
             let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
-            let model = c.bus.read32(rider.wrapping_add(RIDER_MODEL));
-            let idx_a = c.bus.read32(rider.wrapping_add(RIDER_BONE_A));
-            let idx_b = c.bus.read32(rider.wrapping_add(RIDER_BONE_B));
-            let idx_c = c.bus.read32(rider.wrapping_add(RIDER_BONE_C));
+            let (model, idx_a, idx_b, idx_c) = read_rider(c, rider, |r| {
+                (
+                    r.anim_model,
+                    r.bone_hips as u32,
+                    r.l_hand_skel_index as u32,
+                    r.r_hand_skel_index as u32,
+                )
+            });
             let bone_a = bone_vec(c, model, idx_a);
             let bone_b = bone_vec(c, model, idx_b);
             let bone_c = bone_vec(c, model, idx_c);
@@ -884,6 +887,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Rider offsets the fixtures write raw.
+    const RIDER_DIRECTION: u32 = 0x1a0;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const RIDER_TIMER_2: u32 = 0x2e8;
+    const RIDER_PHASE: u32 = 0x2f4;
+    const RIDER_TIMER_1: u32 = 0x2fc;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_BONE_A: u32 = 0x89c;
+    const RIDER_BONE_B: u32 = 0x8b0;
+    const RIDER_BONE_C: u32 = 0x8b8;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;

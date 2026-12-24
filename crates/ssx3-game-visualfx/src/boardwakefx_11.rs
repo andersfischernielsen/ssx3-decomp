@@ -4,7 +4,7 @@
 //! render wrapper from `src/visualfx/boardwakefx.cpp`.
 //!
 //! Guest objects, the board-wake colour table (`0x004f_a398`, `0xf0`-byte records), the spray
-//! rider/emitter/bone layouts, the lens-FX layout and the renderer tables stay in guest RAM at
+//! emitter/bone layouts, the lens-FX layout and the renderer tables stay in guest RAM at
 //! their real addresses and layouts, reached through the named offsets below. Calls into code
 //! that is still register-level stay whole-64-bit `call_full` calls by address (same-unit calls
 //! included), so the call logs match the generated bodies'. `LensFX_DrawFlareSet` fills its
@@ -41,6 +41,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -94,9 +95,6 @@ const SPRAY_COLOUR: u32 = 0x90;
 const SPRAY_SPEED: u32 = 0xb8;
 const SPRAY_MODE: u32 = 0xd4;
 const SPRAY_SLOT_9: u32 = 0x1290;
-const RIDER_ANIM_MODEL: u32 = 0x780;
-const RIDER_IDLE_BONE: u32 = 0x89c;
-const RIDER_VELOCITY: u32 = 0x1e0;
 const SPRAY_RING_WRAP: i64 = 30;
 /// `gp - 0x3a4c`: the spray speed limit.
 const GP_SPRAY_SPEED_LIMIT: u32 = 0x3a4c;
@@ -160,10 +158,6 @@ const QUEUE_DIR: u32 = 0x100;
 const QUEUE_PARAM_A: u32 = 0x110;
 const QUEUE_PARAM_B: u32 = 0x114;
 const QUEUE_SHORT_RANGE: u32 = 0x124;
-const QUEUE_RIDER_CARVE_A: u32 = 0xac4;
-const QUEUE_RIDER_CARVE_BLOCK: u32 = 0xad0;
-const QUEUE_RIDER_CARVE_B: u32 = 0xafc;
-const QUEUE_RIDER_CARVE_C: u32 = 0xb00;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -453,7 +447,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         let bones = c.lw(fx.wrapping_add(SPRAY_BONES)) as u32;
         let bone = c.lw(bones.wrapping_add(ring.wrapping_shl(2))) as u32;
         let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
-        let model = c.lw(obj.wrapping_add(RIDER_ANIM_MODEL)) as u32;
+        let (model, velocity) = read_rider(c, obj, |x| (x.anim_model, x.velocity));
         let pos_quad = bone_position(c, model, bone);
         let curve = c.lw(fx.wrapping_add(SPRAY_CURVE)) as u32;
         let scale = rd_f32(c, curve.wrapping_add(0x900));
@@ -463,7 +457,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
             0
         };
         let vf3 = [scale.0, sign_ext, 0, 0];
-        let vel_src = obj.wrapping_add(RIDER_VELOCITY);
+        let vel_bits = velocity.map(f32::to_bits);
         let res = with_stack(c, 0x30, |c, base| -> R<u64> {
             let col_ptr = base;
             let pos_ptr = base.wrapping_add(0x10);
@@ -472,7 +466,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
             c.bus.write32(col_ptr.wrapping_add(0x0c), alpha.0);
             c.bus.write128(pos_ptr, pos_quad);
             c.vu0().set_vf(3, vf3);
-            c.lqc2(4, vel_src);
+            c.vu0().set_vf(4, vel_bits);
             c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
             let vel = c.vu0().vf(5);
             for (k, word) in vel.into_iter().enumerate() {
@@ -502,8 +496,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         Ok(2)
     } else {
         let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
-        let model = c.lw(obj.wrapping_add(RIDER_ANIM_MODEL)) as u32;
-        let bone_index = c.lw(obj.wrapping_add(RIDER_IDLE_BONE)) as u32;
+        let (model, bone_index) = read_rider(c, obj, |x| (x.anim_model, x.bone_hips as u32));
         let pos_quad = bone_position(c, model, bone_index);
         let dt = rd_f32(c, gp_at(gp, GP_SPRAY_DT_IDLE));
         with_stack(c, 0x10, |c, base| -> R<u64> {
@@ -866,17 +859,15 @@ pub fn dynamic_spray_queue_burst(
     let mut queue = range.lt(distance);
     if !queue {
         let rider = c.lw(this.wrapping_add(QUEUE_RIDER)) as u32;
-        let a = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_A));
-        if a != 0 {
-            let block = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_BLOCK));
-            if block == 0 {
-                let b = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_B));
-                if b != 0 {
-                    let cc = c.lw(rider.wrapping_add(QUEUE_RIDER_CARVE_C));
-                    queue = cc != 0;
-                }
-            }
-        }
+        let (in_nis, hidden_nis, show_board_fx, on_ground_nis) = read_rider(c, rider, |x| {
+            (
+                x.is_in_nis,
+                x.hidden_nis,
+                x.nis_show_board_visual_fx,
+                x.on_ground_nis,
+            )
+        });
+        queue = in_nis != 0 && hidden_nis == 0 && show_board_fx != 0 && on_ground_nis != 0;
     }
     if !queue {
         return;
@@ -1018,6 +1009,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_ANIM_MODEL: u32 = 0x780;
+    const RIDER_IDLE_BONE: u32 = 0x89c;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const QUEUE_RIDER_CARVE_A: u32 = 0xac4;
+    const QUEUE_RIDER_CARVE_BLOCK: u32 = 0xad0;
+    const QUEUE_RIDER_CARVE_B: u32 = 0xafc;
+    const QUEUE_RIDER_CARVE_C: u32 = 0xb00;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;

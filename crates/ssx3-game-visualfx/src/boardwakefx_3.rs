@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,12 +68,7 @@ const FX_ALPHA: u32 = 0x120;
 const FX_I124: u32 = 0x124;
 
 /// Rider fields reached from the spray objects.
-const RIDER_UP: u32 = 0x370;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_ANIM_MODEL: u32 = 0x784;
-const RIDER_VIEW_INDEX: u32 = 0x8a8;
 const RIDER_TABLE_6C0: u32 = 0x6c0;
-const RIDER_CARVE: u32 = 0xac4;
 
 /// Spray configuration fields.
 const SPRAY_CFG_ENABLED: u32 = 0x60;
@@ -227,6 +223,12 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     result
 }
 
+/// `lqc2 vf<reg>, rider.ground_normal`: the rider's up vector into a VU0 register.
+fn load_rider_up(c: &mut Cpu, reg: usize, rider: u32) {
+    let up = read_rider(c, rider, |r| r.ground_normal);
+    c.vu0().set_vf(reg, up.map(f32::to_bits));
+}
+
 /// Set VF3 from a scalar `mfc1`/`qmtc2` move: X is the value and Y is its sign extension; the
 /// stale Z/W lanes of the old GPR pair are not reproduced (only X is read by the old `Bc(3, X)`).
 #[inline]
@@ -291,8 +293,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         let owner = c.lw(fx) as u32;
         let emitter_field = c.lw(fx.wrapping_add(FX_EMITTERS)) as u32;
         let emitter_at = sx(emitter_field.wrapping_add(EMITTER4_BASE_840));
-        let ctrl = c.lw(owner.wrapping_add(RIDER_MODEL)) as u32;
-        let view_index = c.lw(owner.wrapping_add(RIDER_VIEW_INDEX)) as u32;
+        let (ctrl, view_index) = read_rider(c, owner, |r| (r.anim_model, r.bone_head as u32));
         let m = skel_matrix(c, ctrl, MODEL_SKEL, view_index).unwrap_or_else(|| {
             (c.hooks.fatal)(
                 c,
@@ -338,7 +339,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
 
         // Layer-2 animation state: 0x1e keeps the scale at 1.0.
         let owner_now = c.lw(fx) as u32;
-        let anim_model = c.lw(owner_now.wrapping_add(RIDER_ANIM_MODEL));
+        let anim_model = sx(read_rider(c, owner_now, |r| r.rider_anim));
         let anim_ret = call_full(c, GET_LAYER_ANIM_ENTRY, [anim_model, 2, 0, 0, 0, 0, 0, 0])?;
         let anim_target = if anim_ret == 0x1e {
             FpuF32::ONE
@@ -469,7 +470,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         let curve_scale2 = rd_f32(c, curves2.wrapping_add(0x47c));
         let owner3 = rd32(c, fx);
         set_vf3_scalar(c, curve_scale2.0);
-        c.lqc2(4, owner3.wrapping_add(RIDER_UP));
+        load_rider_up(c, 4, owner3);
         c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
         c.sqc2(5, frame.wrapping_add(0xa0));
         copy_quad(c, frame.wrapping_add(0xa0), frame.wrapping_add(0x90));
@@ -482,7 +483,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         let curve_scale3 = rd_f32(c, curves3.wrapping_add(0x480));
         let owner4 = rd32(c, fx);
         set_vf3_scalar(c, curve_scale3.0);
-        c.lqc2(4, owner4.wrapping_add(RIDER_UP));
+        load_rider_up(c, 4, owner4);
         c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
         c.sqc2(5, frame.wrapping_add(0xc0));
         let q_c0 = c.bus.read128(frame.wrapping_add(0xc0));
@@ -613,7 +614,7 @@ pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
         let frame_pos_u32 = fx.wrapping_add(FX_FRAME_POS);
         if slot_a == 5 {
             let owner = rd32(c, fx);
-            let carve = rd32(c, owner.wrapping_add(RIDER_CARVE));
+            let carve = read_rider(c, owner, |r| r.is_in_nis) as u32;
             if carve == 0 {
                 let speed_bits = rd_f32(c, fx.wrapping_add(FX_SPEED5)).0;
                 c.f[12] = speed_bits;
@@ -749,7 +750,7 @@ pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
         let owner3 = rd32(c, fx);
         let f1_075 = FpuF32(0x3f40_0000);
         c.lqc2(3, trail2 as u32);
-        c.lqc2(5, owner3.wrapping_add(RIDER_UP));
+        load_rider_up(c, 5, owner3);
         c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
         c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
         c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
@@ -760,7 +761,7 @@ pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
         let mut f2_val = rd_f32(c, gp_minus(gp, GP_E5_DOT_FACTOR));
         let scale_bits = (dot * f1_075).0;
         set_vf3_scalar(c, scale_bits);
-        c.lqc2(4, owner3.wrapping_add(RIDER_UP));
+        load_rider_up(c, 4, owner3);
         c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
         c.sqc2(5, frame.wrapping_add(0x30));
         copy_quad(c, frame.wrapping_add(0x30), frame.wrapping_add(0x20));
@@ -1065,6 +1066,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Rider offsets the fixtures write raw.
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_ANIM_MODEL: u32 = 0x784;
+    const RIDER_VIEW_INDEX: u32 = 0x8a8;
+    const RIDER_CARVE: u32 = 0xac4;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

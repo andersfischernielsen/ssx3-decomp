@@ -3,8 +3,8 @@
 //! `SSXAudioSystem_PlayRiderGrunt` and `SSXAudioSystem_RiderSay2083`.
 //!
 //! The audio system, the sound manager, the push-parameter block it holds (current slot,
-//! record template, per-slot pointer tables and inline tables), the rider fields and the
-//! embedded audio view object stay in guest RAM at their addresses and layouts because other
+//! record template, per-slot pointer tables and inline tables), the embedded audio view
+//! object stay in guest RAM at their addresses and layouts because other
 //! areas are still register-level. Fields are accessed through named offsets.
 //!
 //! Calls to every other function stay `gcall`s by address (same-shard aliases included) so the
@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -106,15 +107,8 @@ const SUB_7C: u32 = 0x7c;
 const SUB_80: u32 = 0x80;
 const SUB_84: u32 = 0x84;
 
-/// `Rider`: the finish time / falling speed (`+0x470`), the physics pointer (`+0x788`), the
-/// embedded audio view (`+0x6c0`), its view index (`+0x870`), human (`+0x874`) and local
-/// (`+0x87c`) flags.
-const RIDER_FINISH_TIME: u32 = 0x470;
+/// `Rider`: the embedded audio view (`+0x6c0`, not a named field).
 const RIDER_VIEW_OBJ: u32 = 0x6c0;
-const RIDER_PHYSICS: u32 = 0x788;
-const RIDER_VIEW_INDEX: u32 = 0x870;
-const RIDER_HUMAN: u32 = 0x874;
-const RIDER_LOCAL: u32 = 0x87c;
 
 /// The game-mode byte (`0x535c11`) and the gp-relative words the old bodies read: the slow
 /// threshold (`gp-0x4570`), the local-human radius (`gp-0x4574`), the view-in-range radius
@@ -176,12 +170,7 @@ pub fn ssx_audio_system_play_rider_grunt(
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let human = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let local_human = if human == 0 {
-        false
-    } else {
-        rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0
-    };
+    let local_human = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
     if !local_human && force == 0 {
         let character = gcall(c, RIDER_GET_CHARACTER, [rider])?;
         let _ = gcall(c, SSX_AUDIO_IS_CHARACTER_SPEAKING, [self_, character])?;
@@ -189,8 +178,8 @@ pub fn ssx_audio_system_play_rider_grunt(
             return Ok(());
         }
     }
-    let finish = rd32(c, rider.wrapping_add(RIDER_FINISH_TIME));
-    if FpuF32::ZERO.le(FpuF32(finish)) {
+    let finish = read_rider(c, rider, |x| FpuF32::from_f32(x.finish_time));
+    if FpuF32::ZERO.le(finish) {
         return Ok(());
     }
     let _ = gcall(c, SSX_AUDIO_IS_TRACKED_SOUND_PLAYING, [self_, 3, 0])?;
@@ -230,12 +219,7 @@ pub fn ssx_audio_system_play_rider_grunt(
     }
 
     // The split-view local human flag (also the radius choice later).
-    let human2 = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let local2 = if human2 == 0 {
-        0u32
-    } else {
-        (rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0) as u32
-    };
+    let local2 = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0) as u32;
     let mut fp = 0u32;
     if local2 != 0 {
         let _ = gcall(c, CBE_GET_BE, [self_])?;
@@ -379,12 +363,7 @@ pub fn ssx_audio_system_play_rider_grunt(
     wr32(c, base.wrapping_add(cur.wrapping_shl(2)), gain);
 
     // Radius and vanish: short (gp-0x4574) for a local human, 100 otherwise; vanish -1.
-    let human3 = rd32(c, rider.wrapping_add(RIDER_HUMAN));
-    let local3 = if human3 == 0 {
-        false
-    } else {
-        rd32(c, rider.wrapping_add(RIDER_LOCAL)) != 0
-    };
+    let local3 = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
     let holder_r = rd32(c, self_.wrapping_add(SELF_HOLDER));
     if local3 {
         let gp = c.g[GP][0] as u32;
@@ -422,7 +401,7 @@ pub fn ssx_audio_system_play_rider_grunt(
         let base = rd32(c, m.wrapping_add(MGR_P258));
         wr32(c, base.wrapping_add(cur.wrapping_shl(2)), 1);
         let h = rd32(c, self_.wrapping_add(SELF_HOLDER));
-        let idx = rd32(c, rider.wrapping_add(RIDER_VIEW_INDEX));
+        let idx = read_rider(c, rider, |x| x.view_index) as u32;
         let m = rd32(c, h);
         let cur = rd32(c, m.wrapping_add(MGR_CUR));
         let base = rd32(c, m.wrapping_add(MGR_P25C));
@@ -458,11 +437,11 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let speed = rd32(c, rider.wrapping_add(RIDER_FINISH_TIME));
-    if FpuF32::ZERO.le(FpuF32(speed)) {
+    let speed = read_rider(c, rider, |x| FpuF32::from_f32(x.finish_time));
+    if FpuF32::ZERO.le(speed) {
         return Ok(());
     }
-    let physics = rd32(c, rider.wrapping_add(RIDER_PHYSICS));
+    let physics = read_rider(c, rider, |x| x.air_predictor);
     let gp = c.g[GP][0] as u32;
     let limit = rd32(c, gp.wrapping_add(GP_SLOW_LIMIT as u32));
     let value = rd32(c, physics.wrapping_add(0x98));
@@ -481,7 +460,7 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     let mut s2 = 0u32;
     if method_ret != 0 {
         s2 = 1;
-    } else if rd32(c, rider.wrapping_add(RIDER_LOCAL)) == 0 {
+    } else if read_rider(c, rider, |x| x.is_local) == 0 {
         s2 = 1;
     }
     if s2 != 0 {
@@ -492,8 +471,8 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     }
 
     // Second falling check (also leaves f20 = 0 for the event context's f12).
-    let speed2 = rd32(c, rider.wrapping_add(RIDER_FINISH_TIME));
-    if FpuF32::ZERO.le(FpuF32(speed2)) {
+    let speed2 = read_rider(c, rider, |x| FpuF32::from_f32(x.finish_time));
+    if FpuF32::ZERO.le(speed2) {
         return Ok(());
     }
 
@@ -615,6 +594,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_FINISH_TIME: u32 = 0x470;
+    const RIDER_PHYSICS: u32 = 0x788;
+    const RIDER_VIEW_INDEX: u32 = 0x870;
+    const RIDER_HUMAN: u32 = 0x874;
+    const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;

@@ -48,7 +48,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_sys::printf::sprintf_guest_format;
 
 pub use crate::festatesskip_2::{Rect, Wrapped, with_stack};
@@ -215,12 +215,6 @@ pub mod meter {
     pub const STYLE: u32 = 0x88;
     /// F bit: draw the race time (style 1 or 2).
     pub const FLAG_RACE_TIME: u64 = 0x100000;
-}
-
-/// The rider fields the loop head reads.
-pub mod player {
-    pub const SCREEN: u32 = 0x790;
-    pub const INDEX: u32 = 0x870;
 }
 
 /// The rider's HUD screen: its item list.
@@ -1060,9 +1054,11 @@ fn meter_head(c: &mut Cpu, r: &mut HudRender) -> Res<bool> {
     }
     let player = sx(c.read_object::<Ai, _>(ai, |a| a.riders[slot as usize]));
     r.player = player;
-    let screen = word(c, player, player::SCREEN);
+    // `lw`: sign-extended words.
+    let (screen, index) = read_rider(c, player as u32, |x| (x.metrix, x.view_index));
+    let screen = sx(screen);
     r.screen = screen;
-    let index = word(c, player, player::INDEX);
+    let index = sx(index as u32);
     if (index as i64) >= r.players {
         return Ok(false);
     }
@@ -1271,6 +1267,12 @@ pub(crate) mod tests {
     use ssx3_ee_rt::cpu::reg::{S4, S5, S6, SP, V1};
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
+
+    /// The rider's raw offsets the fixture writes.
+    mod player {
+        pub const SCREEN: u32 = 0x790;
+        pub const INDEX: u32 = 0x870;
+    }
 
     pub(crate) const AREA: u32 = 0x0190_0000;
     const GATE: u32 = AREA + 0x08;

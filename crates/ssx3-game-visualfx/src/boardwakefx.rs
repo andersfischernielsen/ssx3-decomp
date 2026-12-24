@@ -2,7 +2,7 @@
 //! `list-n27-visualfx-boardwakefx-1`): the script-object unregister and the board-wake trail
 //! update.
 //!
-//! The script engine, its object-list v-table and the wake object, rider, race data, model,
+//! The script engine, its object-list v-table and the wake object, race data, model,
 //! matrices, strip slots, row rings and the gp `.lit4` constants stay in guest RAM at their real
 //! layouts, reached through the named offsets below. Calls into code that is still register-level
 //! go through `call_full` by address with whole 64-bit argument lanes, so the call logs match the
@@ -25,11 +25,11 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -102,18 +102,6 @@ const STRIP_AGE: u32 = 0x64;
 const POINT_STRIDE: u32 = 0x10;
 const ROW_STRIDE: u32 = 0x30;
 const ROW_VEC: u32 = 0x20;
-
-const RIDER_VIEW: u32 = 0x438;
-const RIDER_VEL: u32 = 0x1e0;
-const RIDER_UP: u32 = 0x370;
-const RIDER_A: u32 = 0x1f0;
-const RIDER_B: u32 = 0x214;
-const RIDER_208: u32 = 0x208;
-const RIDER_274: u32 = 0x274;
-const RIDER_GRIND: u32 = 0x320;
-const RIDER_R3: u32 = 0x3b0;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE: u32 = 0x8a4;
 
 const MATS_QUAD_0: u32 = 0x00;
 const MATS_QUAD_1: u32 = 0x20;
@@ -330,7 +318,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let world = c.bus.read32(gp_at(gp, GP_WORLD));
         let rider_word = c.lw(self_ptr);
         let game = c.bus.read32(world.wrapping_add(WORLD_GAME));
-        let view_idx = c.bus.read32((rider_word as u32).wrapping_add(RIDER_VIEW));
+        let view_idx = read_rider(c, rider_word as u32, |x| x.surface_type) as u32;
         let race_base = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
         let s3 = race_base.wrapping_add(view_idx.wrapping_mul(VIEW_DATA_STRIDE));
         let live = c.lw(self_ptr.wrapping_add(WAKE_LIVE)) as i64;
@@ -425,19 +413,23 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         // --- Per-frame rider transform, trail vectors and speed. ---
         let rider_word = c.lw(self_ptr);
         let rider = rider_word as u32;
-        let up_vec = rdq(c, rider.wrapping_add(RIDER_UP));
-        let f_a = rdf(c, rider.wrapping_add(RIDER_A));
-        let f_b = rdf(c, rider.wrapping_add(RIDER_B));
+        let (up_lanes, f_a, f_b) = read_rider(c, rider, |x| {
+            (
+                x.ground_normal,
+                FpuF32::from_f32(x.slewed[0].cur),
+                FpuF32::from_f32(x.slewed[3].cur),
+            )
+        });
+        let up_vec = lanes(up_lanes);
         wrq(c, frame.wrapping_add(FRAME_UP), up_vec);
         let one = FpuF32(K_ONE);
         let f2_1 = one - f_b.abs();
-        let model = c.bus.read32(rider.wrapping_add(RIDER_MODEL));
+        let (model, bone_idx) = read_rider(c, rider, |x| (x.anim_model, x.bone_board_child as u32));
         let f21 = -f_a;
-        let bone_idx = c.bus.read32(rider.wrapping_add(RIDER_BONE));
         let f1_a = f21.abs();
         let mut quad_vec = mat_row(c, model, MODEL_SKEL_SCALED, bone_idx, MATS_QUAD_0);
         wrq(c, frame.wrapping_add(FRAME_QUAD), quad_vec);
-        let grind = c.bus.read32(rider.wrapping_add(RIDER_GRIND));
+        let grind = read_rider(c, rider, |x| x.is_riding_fakie);
         let f22 = f1_a * f2_1;
         if grind != 0 {
             quad_vec = vscale(quad_vec, VuF32(K_NEG_ONE));
@@ -453,19 +445,19 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
         // Velocity magnitude clamped into [0, high threshold].
         let low = rdf(c, gp_at(gp, GP_SPEED_LOW));
-        let vel = rdq(c, rider.wrapping_add(RIDER_VEL));
+        let vel = lanes(read_rider(c, rider, |x| x.velocity));
         let len = FpuF32(vu_length(vel).0);
 
         let f6: FpuF32 = if low.lt(len) {
             let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
-            let vel2 = rdq(c, rider.wrapping_add(RIDER_VEL));
+            let vel2 = lanes(read_rider(c, rider, |x| x.velocity));
             let len2 = FpuF32(vu_length(vel2).0);
             if high.lt(len2) { high } else { len2 }
         } else if !FpuF32::ZERO.le(len) {
             FpuF32::ZERO
         } else {
             let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
-            let vel2 = rdq(c, rider.wrapping_add(RIDER_VEL));
+            let vel2 = lanes(read_rider(c, rider, |x| x.velocity));
             let len2 = FpuF32(vu_length(vel2).0);
             if high.lt(len2) { high } else { len2 }
         };
@@ -473,17 +465,21 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         // Distance and the board's two matrix rows.
         let distance = rdf(c, s3.wrapping_add(RACE_DISTANCE));
         let mut f4 = FpuF32(K_ONE);
-        if c.bus.read32(rider.wrapping_add(RIDER_GRIND)) != 0 {
+        let (grind_now, model, bone_idx, slew_208) = read_rider(c, rider, |x| {
+            (
+                x.is_riding_fakie,
+                x.anim_model,
+                x.bone_board_child as u32,
+                FpuF32::from_f32(x.slewed[2].cur),
+            )
+        });
+        if grind_now != 0 {
             f4 = FpuF32(K_NEG_ONE);
         }
-        let model = c.bus.read32(rider.wrapping_add(RIDER_MODEL));
-
-        let bone_idx = c.bus.read32(rider.wrapping_add(RIDER_BONE));
         let quad1 = mat_row(c, model, MODEL_SKEL, bone_idx, MATS_QUAD_2);
-        let f0_val = rdf(c, rider.wrapping_add(RIDER_208)).abs() * FpuF32(K_118) + FpuF32(K_NEG_40);
+        let f0_val = slew_208.abs() * FpuF32(K_118) + FpuF32(K_NEG_40);
         let f1_15 = FpuF32(K_15);
-        let model2 = c.bus.read32(rider.wrapping_add(RIDER_MODEL));
-        let bone_idx2 = c.bus.read32(rider.wrapping_add(RIDER_BONE));
+        let (model2, bone_idx2) = (model, bone_idx);
         let quad0 = mat_row(c, model2, MODEL_SKEL, bone_idx2, MATS_QUAD_0);
         let f21_lt_f5 = f21.lt(FpuF32::ZERO);
         let q0_scaled = vscale(quad0, VuF32(f0_val.0));
@@ -508,9 +504,10 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let f4_quarter = FpuF32(K_QUARTER);
         wrq(c, frame.wrapping_add(FRAME_POS), pos_vec);
 
-        let vel3 = rdq(c, rider.wrapping_add(RIDER_VEL));
+        let (vel3, r3_lanes) = read_rider(c, rider, |x| (x.velocity, x.ground_side));
+        let vel3 = lanes(vel3);
         let norm_vel = vu_normalize(vel3);
-        let r3 = rdq(c, rider.wrapping_add(RIDER_R3));
+        let r3 = lanes(r3_lanes);
         let dot = vu_dot(r3, norm_vel);
         let f0d = FpuF32(dot.0).abs() * f3_const;
         let f3 = (f0d + f1_mix).min(f2_one);
@@ -565,7 +562,9 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         } else {
             let rider_now = c.lw(self_ptr) as u32;
             let airborne_limit = rdf(c, gp_at(gp, GP_AIRBORNE_LIMIT));
-            if airborne_limit.lt(rdf(c, rider_now.wrapping_add(RIDER_274)).abs()) {
+            if airborne_limit
+                .lt(FpuF32::from_f32(read_rider(c, rider_now, |x| x.slewed[11].cur)).abs())
+            {
                 width = FpuF32::ZERO;
                 alive = false;
                 built_flag = c.lw(self_ptr.wrapping_add(WAKE_BUILT));
@@ -777,6 +776,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    const RIDER_VIEW: u32 = 0x438;
+    const RIDER_VEL: u32 = 0x1e0;
+    const RIDER_UP: u32 = 0x370;
+    const RIDER_A: u32 = 0x1f0;
+    const RIDER_B: u32 = 0x214;
+    const RIDER_208: u32 = 0x208;
+    const RIDER_274: u32 = 0x274;
+    const RIDER_GRIND: u32 = 0x320;
+    const RIDER_R3: u32 = 0x3b0;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_BONE: u32 = 0x8a4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;

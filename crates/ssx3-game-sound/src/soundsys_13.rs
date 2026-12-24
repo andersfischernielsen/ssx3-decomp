@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
-use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider};
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -101,18 +101,15 @@ const MON_TABLE_7C: u32 = 0x254;
 /// The 8-byte callback key the ambience loop is pushed with (`.data` 0x4a3680).
 const AMBIENCE_LOOP_KEY: u32 = 0x004a_3680;
 
-/// `Rider`: the scripting-object vtable pointer (`+0x6c0`), the progress float (`+0x470`) and the
-/// local-human flag (`+0x87c`).
+/// `Rider`: the scripting-object vtable pointer (`+0x6c0`, an embedded object the typed rider does
+/// not name).
 const RIDER_SCRIPT_OBJ: u32 = 0x6c0;
-const RIDER_PROGRESS: u32 = 0x470;
-const RIDER_LOCAL: u32 = 0x87c;
 
 /// Scripting-object vtable slots used here: `IsAI` (`+0x48`) and `GetPosition` (`+0x28`).
 const VT_IS_AI: u32 = 0x48;
 const VT_POSITION: u32 = 0x28;
-/// The scripting object's direction getter slot (`+0x10`) and the rider's heading (`+0x4cc`).
+/// The scripting object's direction getter slot (`+0x10`).
 const VT_DIRECTION: u32 = 0x10;
-const RIDER_HEADING: u32 = 0x4cc;
 /// `SSXAudioSystem`: the last-say time (`+0x582c`) and the world clock object field it is
 /// compared with (`clock + 0xc` -> `+8`).
 const AUDIO_LAST_SAY: u32 = 0x582c;
@@ -420,7 +417,7 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let progress = FpuF32(c.lw(rider.wrapping_add(RIDER_PROGRESS)) as u32);
+    let progress = FpuF32::from_f32(read_rider(c, rider, |x| x.finish_time));
     if FpuF32::ZERO.le(progress) {
         return Ok(());
     }
@@ -431,7 +428,7 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     let _ = gcall(c, target, [obj.wrapping_add(delta)])?;
     let mut ai_or_nonlocal = c.g[V0][0] != 0;
     if !ai_or_nonlocal {
-        let local = c.lw(rider.wrapping_add(RIDER_LOCAL)) as u32;
+        let local = read_rider(c, rider, |x| x.is_local);
         if local == 0 {
             ai_or_nonlocal = true;
         }
@@ -518,7 +515,7 @@ fn is_ai_or_nonlocal(c: &mut Cpu, rider: u32) -> R<bool> {
     if script_vcall(c, rider, VT_IS_AI)? != 0 {
         return Ok(true);
     }
-    Ok(c.lw(rider.wrapping_add(RIDER_LOCAL)) == 0)
+    Ok(read_rider(c, rider, |x| x.is_local) == 0)
 }
 
 /// `dir . *vec` as the old VU0 macro sequence computes it (`vmul`, then the x lane of
@@ -607,10 +604,10 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     if i64::from(now.wrapping_sub(last) as i32) < i64::from(gap) {
         return Ok(());
     }
-    if FpuF32::ZERO.le(FpuF32(c.lw(a.wrapping_add(RIDER_PROGRESS)) as u32)) {
+    if FpuF32::ZERO.le(FpuF32::from_f32(read_rider(c, a, |x| x.finish_time))) {
         return Ok(());
     }
-    if FpuF32::ZERO.le(FpuF32(c.lw(b.wrapping_add(RIDER_PROGRESS)) as u32)) {
+    if FpuF32::ZERO.le(FpuF32::from_f32(read_rider(c, b, |x| x.finish_time))) {
         return Ok(());
     }
     let a_self = is_ai_or_nonlocal(c, a)?;
@@ -640,7 +637,7 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
         return Ok(());
     }
     // Heading of b against both riders' directions.
-    let heading = FpuF32(c.lw(b.wrapping_add(RIDER_HEADING)) as u32);
+    let heading = FpuF32::from_f32(read_rider(c, b, |x| x.path_heading));
     let (sin, cos) = sin_cos(heading);
     let dir = [cos.0, sin.0, 0, 0];
     let dir_a = script_vcall(c, a, VT_DIRECTION)? as u32;
@@ -799,6 +796,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const RIDER_PROGRESS: u32 = 0x470;
+    const RIDER_LOCAL: u32 = 0x87c;
+    const RIDER_HEADING: u32 = 0x4cc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

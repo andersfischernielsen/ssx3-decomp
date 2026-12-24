@@ -3,7 +3,7 @@
 //! helper, the spray reset and the emitter reinitialisation.
 //!
 //! The wake object, the renderer's state stack and default state, the spray object, its emitter
-//! records/data, the rider object and the GP random-state word stay in guest RAM at their real
+//! records/data, the rider's vtable table at `+0x6c0` and the GP random-state word stay in guest RAM at their real
 //! layouts through the named offsets below. Calls into code that is still register-level (and
 //! v-table slots a fixture points at real functions) go through `call_full`/`call_ptr` by address
 //! with whole 64-bit argument lanes, so the call logs match the generated bodies'. The renderer
@@ -36,10 +36,11 @@ use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -120,8 +121,6 @@ const FX_ZERO_E0: u32 = 0xe0;
 const FX_ALPHA: u32 = 0x120;
 const FX_CONFIG_FLAG: u32 = 0x124;
 const FX_LEAN_SIDE: u32 = 0x12c;
-/// `self->obj + 0x870`: the rider mode word whose sign selects the configure flag.
-const RIDER_MODE_WORD: u32 = 0x870;
 
 /// `cDynamicSprayFX_SetupEmitters` fields and loop strides.
 const SETUP_REINIT_FLAG: u32 = 0x60;
@@ -412,14 +411,10 @@ const CURVE_398: u32 = 0x398;
 const CURVE_39C: u32 = 0x39c;
 
 /// Rider fields.
-const RIDER_EDGE_214: u32 = 0x214;
-const RIDER_UP: u32 = 0x370;
-const RIDER_AXIS: u32 = 0x3b0;
 const RIDER_VTABLE: u32 = 0x6c0;
 /// `{i16 delta; i16; u32 fn}` slot `+0x10` of the rider's `+0x6c0` sub-object: the trail point.
 const RIDER_VT_TRAIL: u32 = 0x10;
-/// The rider's spray flag chain `rider+0x88c -> +0xa0`.
-const RIDER_FLAG_PTR: u32 = 0x88c;
+/// The word `+0xa0` of the rider's attached emitter fx (`rider.attached_emitter_fx`).
 const FLAG_WORD: u32 = 0xa0;
 
 /// Spray config: emitter 0 enable word, emitter 3 spawn-interval limit.
@@ -465,6 +460,16 @@ fn vu_cross(a: V4, b: V4) -> V4 {
     [x, y, z, VuF32::ZERO]
 }
 
+/// The rider's up vector (its ground normal).
+fn rider_up(c: &mut Cpu, rider: u32) -> V4 {
+    ps2f::lanes(read_rider(c, rider, |r| r.ground_normal))
+}
+
+/// The rider's ground-side axis.
+fn rider_axis(c: &mut Cpu, rider: u32) -> V4 {
+    ps2f::lanes(read_rider(c, rider, |r| r.ground_side))
+}
+
 /// The rider's trail-point getter (virtual slot `+0x10` of `rider+0x6c0`): the address of the
 /// trail vector. The slot is re-read from the rider every call.
 fn rider_trail_point(c: &mut Cpu, fx: u32) -> R<u32> {
@@ -506,7 +511,7 @@ pub fn dynamic_spray_fx_update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
     let rider = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
     let has_emitter = c.lw(fx.wrapping_add(FX_B0)) as u32 != 0;
     let emitter = c.lw(fx.wrapping_add(FX_EMITTERS));
-    let flag_ptr = c.lw(rider.wrapping_add(RIDER_FLAG_PTR)) as u32;
+    let flag_ptr = read_rider(c, rider, |r| r.attached_emitter_fx);
     let flag = c.lw(flag_ptr.wrapping_add(FLAG_WORD)) as u32;
 
     let mut spawn = false;
@@ -539,12 +544,12 @@ pub fn dynamic_spray_fx_update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let dc = VuF32(c.bus.read32(curves.wrapping_add(CURVE_DC)));
         let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
-        let up_dc = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), dc);
+        let up_dc = vscale(rider_up(c, obj), dc);
         let sum = vadd(trail_v, up_dc);
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let e0 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_E0)));
         let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
-        let up_e0 = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), e0);
+        let up_e0 = vscale(rider_up(c, obj), e0);
         let speed = VuF32(c.bus.read32(fx.wrapping_add(FX_SPEED)));
         let vel = vadd(sum, vscale(up_e0, speed));
 
@@ -616,7 +621,7 @@ fn emitter3_spawn(c: &mut Cpu, gp: u32, fx: u32, slot: u64) -> R<()> {
 
         // f6 = min(|axis . forward| * 1.5, 1): the alignment ramp.
         let rider = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
-        let axis = rdq(c, rider.wrapping_add(RIDER_AXIS));
+        let axis = rider_axis(c, rider);
         let forward_c0 = rdq(c, fx.wrapping_add(FX_FORWARD_C0));
         let aligned = vu_dot(axis, forward_c0).abs() * FpuF32(0x3fc0_0000);
         let f6 = if aligned.lt(one) { aligned } else { one };
@@ -624,7 +629,8 @@ fn emitter3_spawn(c: &mut Cpu, gp: u32, fx: u32, slot: u64) -> R<()> {
         // The spawn-interval ramps.
         let l2 = rdf(c, gp.wrapping_sub(0x3b7c));
         let l3 = rdf(c, gp.wrapping_sub(0x3b78));
-        let edge = (rdf(c, rider.wrapping_add(RIDER_EDGE_214)).abs() - l2) * FpuF32(0x4040_0000);
+        let edge = (FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[3].cur)).abs() - l2)
+            * FpuF32(0x4040_0000);
         let l4 = rdf(c, gp.wrapping_sub(0x3b74));
         let lean = (rdf(c, fx.wrapping_add(FX_B4)).abs() - l3) * l4;
         let edge_ramp = if zero.le(edge) { edge.min(one) } else { zero };
@@ -655,7 +661,7 @@ fn emitter3_spawn(c: &mut Cpu, gp: u32, fx: u32, slot: u64) -> R<()> {
 
         // The side vector: forward x up, flipped for a negative `fx+0xb4`.
         let forward = rdq(c, fx.wrapping_add(FX_BOARD_FORWARD));
-        let up = rdq(c, rider.wrapping_add(RIDER_UP));
+        let up = rider_up(c, rider);
         let cross = vu_cross(forward, up);
         let side = if rdf(c, fx.wrapping_add(FX_B4)).lt(zero) {
             vscale(cross, VuF32(0xbf80_0000))
@@ -670,12 +676,12 @@ fn emitter3_spawn(c: &mut Cpu, gp: u32, fx: u32, slot: u64) -> R<()> {
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let s394 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_394)));
         let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
-        let up394 = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), s394);
+        let up394 = vscale(rider_up(c, obj), s394);
         let sum1 = vadd(trail_v, up394);
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
         let s398 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_398)));
         let obj = c.lw(fx.wrapping_add(FX_OBJ)) as u32;
-        let up398 = vscale(rdq(c, obj.wrapping_add(RIDER_UP)), s398);
+        let up398 = vscale(rider_up(c, obj), s398);
         let speed = VuF32(c.bus.read32(fx.wrapping_add(FX_SPEED)));
         let sum2 = vadd(sum1, vscale(up398, speed));
         let curves = c.lw(fx.wrapping_add(FX_SPRAY_DATA)) as u32;
@@ -725,7 +731,7 @@ pub fn dynamic_spray_fx_reset(c: &mut Cpu, this_full: u64) -> R<()> {
     c.sw(this.wrapping_add(FX_LEAN_SIDE), 0);
 
     let stored = c.lw(this.wrapping_add(FX_CONFIG_FLAG));
-    let mode = c.lw(obj.wrapping_add(RIDER_MODE_WORD)) as u32;
+    let mode = read_rider(c, obj, |r| r.view_index) as u32;
     let expected: u64 = if (mode & 0x8000_0000) == 0 { 1 } else { 0 };
     if stored != expected {
         call_full(
@@ -864,6 +870,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+
+    // Rider offsets the fixtures write raw.
+    const RIDER_MODE_WORD: u32 = 0x870;
+    const RIDER_EDGE_214: u32 = 0x214;
+    const RIDER_UP: u32 = 0x370;
+    const RIDER_AXIS: u32 = 0x3b0;
+    const RIDER_FLAG_PTR: u32 = 0x88c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;

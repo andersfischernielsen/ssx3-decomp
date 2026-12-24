@@ -4,7 +4,7 @@
 //! the air-streamer wake ribbon reset/update.
 //!
 //! The render-state table (`0x004f_a370`, `0xf0`-byte entries), the gp-relative globals
-//! and the air-streamer/rider/model/ring layouts stay in guest RAM at their real
+//! and the air-streamer/model/ring layouts stay in guest RAM at their real
 //! addresses and layouts, reached through the named offsets below. Calls into code that
 //! is still register-level go through [`call_full`] by address with whole 64-bit result
 //! capture (the virtual getters load their slot from the object's vtable and call it by
@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,13 +85,6 @@ const STREAMER_LEN_PLAYER: u32 = 0x19;
 const STREAMER_HEAD_MODULO: i32 = 25;
 /// 90.0f, the ribbon half-width scale.
 const AIR_NINETY_BITS: u32 = 0x42b4_0000;
-
-/// Rider fields read by the air-streamer update/reset.
-const RIDER_VIEW_INDEX: u32 = 0x870;
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE_HIPS: u32 = 0x89c;
-const RIDER_BONE_BOARD_CHILD: u32 = 0x8a4;
-const RIDER_VELOCITY: u32 = 0x1e0;
 
 /// `cAnimModel` (rider model) bone-matrix array pointers.
 /// Bone-matrix stride used by the ribbon read (`index << 6`).
@@ -332,8 +326,7 @@ pub fn world_painter_set_irradiance_override(c: &mut Cpu, name_full: u64) -> R<(
 /// view index was negative (the old body's `v0` compare result).
 pub fn c_air_streamer_fx_reset(c: &mut Cpu, this: u32) -> bool {
     let rider = c.lw(this) as u32;
-    let view = c.lw(rider.wrapping_add(RIDER_VIEW_INDEX)) as i64;
-    let negative = view < 0;
+    let negative = read_rider(c, rider, |x| x.view_index) < 0;
     let len = if negative {
         STREAMER_LEN_CPU
     } else {
@@ -363,7 +356,8 @@ fn air_streamer_length(c: &mut Cpu, this: u32, rider_lw: u64) {
     let gp = c.g[GP][0] as u32;
     let scroll_word = c.bus.read32(gp.wrapping_sub(GP_SCROLL_SCALE));
     let scroll = rate_step_60(c, FpuF32(scroll_word));
-    c.lqc2(3, (rider_lw as u32).wrapping_add(RIDER_VELOCITY));
+    let velocity = read_rider(c, rider_lw as u32, |x| x.velocity);
+    vu_set(c, 3, velocity.map(f32::to_bits));
     c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
     c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
     c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
@@ -399,17 +393,12 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
             .bus
             .read32((c.g[GP][0] as u32).wrapping_sub(GP_VECTOR_SCALE));
 
-        let model_a = c.lw(rider.wrapping_add(RIDER_MODEL)) as u32;
-        let bone_a = c.lw(rider.wrapping_add(RIDER_BONE_HIPS)) as u32;
-        let a = bone_row(c, model_a, MODEL_SKEL, bone_a, 3);
-
-        let model_b = c.lw(rider.wrapping_add(RIDER_MODEL)) as u32;
-        let bone_b = c.lw(rider.wrapping_add(RIDER_BONE_BOARD_CHILD)) as u32;
-        let b = bone_row(c, model_b, MODEL_SKEL, bone_b, 3);
-
-        let model_c = c.lw(rider.wrapping_add(RIDER_MODEL)) as u32;
-        let bone_c = c.lw(rider.wrapping_add(RIDER_BONE_BOARD_CHILD)) as u32;
-        let cv = bone_row(c, model_c, MODEL_SKEL_SCALED, bone_c, 0);
+        let (model, bone_hips, bone_child) = read_rider(c, rider, |x| {
+            (x.anim_model, x.bone_hips as u32, x.bone_board_child as u32)
+        });
+        let a = bone_row(c, model, MODEL_SKEL, bone_hips, 3);
+        let b = bone_row(c, model, MODEL_SKEL, bone_child, 3);
+        let cv = bone_row(c, model, MODEL_SKEL_SCALED, bone_child, 0);
 
         // d = b - a * scale
         vu_set(c, 4, a);
@@ -715,6 +704,12 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const RIDER_VIEW_INDEX: u32 = 0x870;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_BONE_HIPS: u32 = 0x89c;
+    const RIDER_BONE_BOARD_CHILD: u32 = 0x8a4;
+    const RIDER_VELOCITY: u32 = 0x1e0;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `renderstateman`).

@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,10 +56,6 @@ const AUDIO_SYS_PUSH_SAMPLE: u32 = 0x8;
 const AUDIO_SYS_SND_ROOT: u32 = 0x118;
 const BOOST_HANDLE: u32 = 0x59e0;
 const BOOST_COUNT: u32 = 0x59e4;
-
-/// `Rider`: boost active (`+0x874`) and boost amount (`+0x87c`).
-const RIDER_AUDIO_HUMAN: u32 = 0x874;
-const RIDER_AUDIO_LOCAL: u32 = 0x87c;
 
 /// The boost timer callback key (`D_004A36A8`, 8 bytes).
 const BOOST_TIMER_KEY: u32 = 0x004a_36a8;
@@ -322,12 +319,8 @@ pub fn ssx_audio_system_start_boost_sound(
     if replay != 0 {
         return Ok(());
     }
-    let active = c.lw(rider.wrapping_add(RIDER_AUDIO_HUMAN));
-    if active == 0 {
-        return Ok(());
-    }
-    let amount = c.lw(rider.wrapping_add(RIDER_AUDIO_LOCAL));
-    if amount == 0 {
+    let (human, local) = read_rider(c, rider, |x| (x.is_human, x.is_local));
+    if human == 0 || local == 0 {
         return Ok(());
     }
     let mgr = rd32(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
@@ -356,12 +349,8 @@ pub fn ssx_audio_system_play_boost_empty_sound(c: &mut Cpu, sys: u32, rider: u32
     if replay != 0 {
         return Ok(());
     }
-    let active = c.lw(rider.wrapping_add(RIDER_AUDIO_HUMAN));
-    if active == 0 {
-        return Ok(());
-    }
-    let amount = c.lw(rider.wrapping_add(RIDER_AUDIO_LOCAL));
-    if amount == 0 {
+    let (human, local) = read_rider(c, rider, |x| (x.is_human, x.is_local));
+    if human == 0 || local == 0 {
         return Ok(());
     }
     let mgr = rd32(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
@@ -432,6 +421,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const RIDER_AUDIO_HUMAN: u32 = 0x874;
+    const RIDER_AUDIO_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;

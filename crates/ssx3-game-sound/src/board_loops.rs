@@ -19,7 +19,7 @@ use crate::{soundsys_9, soundsys_14, soundsys_20, soundsys_21};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,18 +51,13 @@ const BANK_MONITOR_INSTANCE_SET_PITCH: u32 = 0x002a_be78;
 const INST_VOLUME: u32 = 0x64;
 const INST_RIDER: u32 = 0x80;
 
-/// `Rider`: the finish timer (negative while racing), the object with the sound-index virtual,
-/// the four audio factors, and what the loops remember between frames: the main state and the
-/// sound types the surface and edge loops play.
-const RIDER_FINISH_TIMER: u32 = 0x470;
+/// `Rider`: the object with the sound-index virtual (`cBeing`, left in guest RAM).
 const RIDER_OBJECT: u32 = 0x6c0;
-const RIDER_BRAKING: u32 = 0x750;
-const RIDER_EDGING: u32 = 0x754;
-const RIDER_PRESSURE: u32 = 0x758;
-const RIDER_SPEED: u32 = 0x75c;
-const RIDER_LOOP_STATE: u32 = 0x760;
-const RIDER_SURFACE_TYPE: u32 = 0x768;
-const RIDER_EDGE_TYPE: u32 = 0x76c;
+
+/// The index into `Rider::last_snow_type` of the sound type the surface loop and the edge loop
+/// play.
+const SURFACE_TYPE: usize = 0;
+const EDGE_TYPE: usize = 1;
 
 /// The virtual slot (`{ short delta; short; fn }`) that answers a rider's index.
 const SLOT_GET_INDEX: u32 = 0x38;
@@ -209,6 +204,11 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
+/// One float field of the rider.
+fn rider_f(c: &mut Cpu, rider: u32, field: impl FnOnce(&Rider) -> f32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, field))
+}
+
 /// The float constant `below` bytes under the calling job's `gp`.
 fn gp_float(c: &mut Cpu, below: u32) -> FpuF32 {
     let gp = c.g[GP][0] as u32;
@@ -302,7 +302,7 @@ pub fn calc_board_base_loop_params(c: &mut Cpu, rider: u32, volume: u32, pitch: 
 
 fn board_base_loop(c: &mut Cpu, rider: u32, out: &mut LoopOutput<'_>) -> R<()> {
     with_stack(c, CURVES_FRAME, |c, frame| {
-        let speed = rdf(c, rider.wrapping_add(RIDER_SPEED));
+        let speed = rider_f(c, rider, |x| x.audio_speed);
         copy_curve(c, BASE_VOLUME_CURVE, frame);
         copy_pitch_curve(c, BASE_PITCH_CURVE, frame);
         let volume = eval_curve(c, frame, speed)?;
@@ -494,10 +494,14 @@ pub fn calc_surface_loop_group0(
 fn surface_loop_group0(c: &mut Cpu, this: u32, rider: u32, out: &mut LoopOutput<'_>) -> R<()> {
     with_stack(c, CURVES_FRAME, |c, frame| {
         let limit = gp_float(c, GP_SURFACE_LIMIT);
-        let edging = rdf(c, rider.wrapping_add(RIDER_EDGING));
-        let braking = rdf(c, rider.wrapping_add(RIDER_BRAKING));
-        let speed = rdf(c, rider.wrapping_add(RIDER_SPEED));
-        let pressure = rdf(c, rider.wrapping_add(RIDER_PRESSURE));
+        let (edging, braking, speed, pressure) = read_rider(c, rider, |x| {
+            (
+                FpuF32::from_f32(x.audio_edging),
+                FpuF32::from_f32(x.audio_braking),
+                FpuF32::from_f32(x.audio_speed),
+                FpuF32::from_f32(x.audio_pressure),
+            )
+        });
         let mut level = pressure * (FpuF32::ONE - (edging + braking));
         if speed.lt(limit) {
             level = level * speed * F_TEN;
@@ -533,9 +537,13 @@ pub fn calc_edge_loop_group0(c: &mut Cpu, this: u32, rider: u32, volume: u64, pi
 
 fn edge_loop_group0(c: &mut Cpu, this: u32, rider: u32, out: &mut LoopOutput<'_>) -> R<()> {
     with_stack(c, EDGE_CURVES_FRAME, |c, frame| {
-        let pressure = rdf(c, rider.wrapping_add(RIDER_PRESSURE));
-        let edging = rdf(c, rider.wrapping_add(RIDER_EDGING));
-        let braking = rdf(c, rider.wrapping_add(RIDER_BRAKING));
+        let (pressure, edging, braking) = read_rider(c, rider, |x| {
+            (
+                FpuF32::from_f32(x.audio_pressure),
+                FpuF32::from_f32(x.audio_edging),
+                FpuF32::from_f32(x.audio_braking),
+            )
+        });
         let index = rider_index(c, rider, out)?;
         let limit = gp_float(c, GP_EDGE_LIMIT);
         let slot = this.wrapping_add(SYS_EDGE_LEVELS).wrapping_add(index << 2);
@@ -549,7 +557,7 @@ fn edge_loop_group0(c: &mut Cpu, this: u32, rider: u32, out: &mut LoopOutput<'_>
         let pitch = eval_curve(c, frame + FRAME_PITCH_CURVE, pressure)?;
         let slow = gp_float(c, GP_EDGE_SLOW);
         out.set_pitch(c, pitch_word(pitch));
-        let speed = rdf(c, rider.wrapping_add(RIDER_SPEED));
+        let speed = rider_f(c, rider, |x| x.audio_speed);
         if speed.lt(slow) {
             let volume = FpuF32::from_i32(out.volume(c) as i32);
             out.set_volume(c, (volume * speed * F_TEN).to_i32() as u32);
@@ -584,13 +592,23 @@ fn apply(c: &mut Cpu, inst: u64, mut params: LoopParams) -> R<u64> {
     call_words(c, BANK_MONITOR_INSTANCE_SET_PITCH, &args)
 }
 
+/// The sound type a loop last played (`SURFACE_TYPE` or `EDGE_TYPE`), as `lw` loads it.
+fn playing_type(c: &mut Cpu, rider: u64, which: usize) -> u64 {
+    read_rider(c, rider as u32, |x| x.last_snow_type[which]) as i64 as u64
+}
+
+fn set_playing_type(c: &mut Cpu, rider: u64, which: usize, sound_type: u32) {
+    with_rider(c, rider as u32, |x| {
+        x.last_snow_type[which] = sound_type as i32
+    });
+}
+
 /// Off the ground (in the air or in a handplant) a loop that last played a rail sound forgets
-/// its sound type (at `rider + type_field`), so that the next landing starts a new loop.
-fn forget_rail_type(c: &mut Cpu, this: u64, rider: u64, type_field: u32) -> R<()> {
-    let field = (rider as u32).wrapping_add(type_field);
-    let sound_type = c.lw(field);
+/// its sound type (`which`), so that the next landing starts a new loop.
+fn forget_rail_type(c: &mut Cpu, this: u64, rider: u64, which: usize) -> R<()> {
+    let sound_type = playing_type(c, rider, which);
     if call_words(c, GET_SURFACE_GROUP, &[this, sound_type, rider])? == GROUP_RAIL {
-        wr32(c, field, SOUND_TYPE_NONE);
+        set_playing_type(c, rider, which, SOUND_TYPE_NONE);
     }
     Ok(())
 }
@@ -611,7 +629,7 @@ pub fn update_board_base_loop(c: &mut Cpu, inst: u64) -> R<u64> {
         if main_state(c, rider)? == STATE_WIPEOUT {
             params.volume = 0;
         }
-        let finish_timer = rdf(c, (rider as u32).wrapping_add(RIDER_FINISH_TIMER));
+        let finish_timer = rider_f(c, rider as u32, |x| x.finish_time);
         if FpuF32::ZERO.le(finish_timer) {
             params.volume = 0;
         }
@@ -632,12 +650,11 @@ pub fn update_board_surface_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
         let state = remember_state(c, rider)?;
         let mut params = SILENT;
         if state == STATE_AIR || state == STATE_HANDPLANT {
-            forget_rail_type(c, this, rider, RIDER_SURFACE_TYPE)?;
+            forget_rail_type(c, this, rider, SURFACE_TYPE)?;
         } else {
-            let playing = (rider as u32).wrapping_add(RIDER_SURFACE_TYPE);
             let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-            if sound_type != c.lw(playing) {
-                wr32(c, playing, sound_type as u32);
+            if sound_type != playing_type(c, rider, SURFACE_TYPE) {
+                set_playing_type(c, rider, SURFACE_TYPE, sound_type as u32);
                 call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
                 call_words(c, START_BOARD_SURFACE_LOOP, &[this, rider, sound_type])?;
             } else {
@@ -657,9 +674,9 @@ pub fn update_board_surface_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
 /// The rider's main state, also kept in the rider for the loops (written only when it changed).
 fn remember_state(c: &mut Cpu, rider: u64) -> R<u64> {
     let state = main_state(c, rider)?;
-    let kept = (rider as u32).wrapping_add(RIDER_LOOP_STATE);
-    if state != c.lw(kept) {
-        wr32(c, kept, state as u32);
+    let kept = read_rider(c, rider as u32, |x| x.last_motion_type[0]) as i64 as u64;
+    if state != kept {
+        with_rider(c, rider as u32, |x| x.last_motion_type[0] = state as i32);
     }
     Ok(state)
 }
@@ -675,10 +692,9 @@ pub fn update_board_surface_loop_remote(c: &mut Cpu, this: u64, inst: u64) -> R<
         let state = remember_state(c, rider)?;
         let mut params = SILENT;
         if state == STATE_GROUND || state == STATE_RAILSLIDE {
-            let playing = (rider as u32).wrapping_add(RIDER_SURFACE_TYPE);
             let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-            if sound_type != c.lw(playing) {
-                wr32(c, playing, sound_type as u32);
+            if sound_type != playing_type(c, rider, SURFACE_TYPE) {
+                set_playing_type(c, rider, SURFACE_TYPE, sound_type as u32);
                 call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
                 let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
                 call_words(c, START_BOARD_SURFACE_LOOP, &[this, rider, sound_type])?;
@@ -702,12 +718,11 @@ pub fn update_board_edge_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
         let mut params = SILENT;
         let state = main_state(c, rider)?;
         if state == STATE_AIR || state == STATE_HANDPLANT {
-            forget_rail_type(c, this, rider, RIDER_EDGE_TYPE)?;
+            forget_rail_type(c, this, rider, EDGE_TYPE)?;
         } else {
-            let playing = (rider as u32).wrapping_add(RIDER_EDGE_TYPE);
             let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-            if sound_type != c.lw(playing) {
-                wr32(c, playing, sound_type as u32);
+            if sound_type != playing_type(c, rider, EDGE_TYPE) {
+                set_playing_type(c, rider, EDGE_TYPE, sound_type as u32);
                 call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
                 let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
                 call_words(c, START_BOARD_EDGE_LOOP, &[this, rider, sound_type])?;
@@ -872,6 +887,16 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 600;
+
+    // Raw rider offsets the fixtures write.
+    const RIDER_FINISH_TIMER: u32 = 0x470;
+    const RIDER_BRAKING: u32 = 0x750;
+    const RIDER_EDGING: u32 = 0x754;
+    const RIDER_PRESSURE: u32 = 0x758;
+    const RIDER_SPEED: u32 = 0x75c;
+    const RIDER_LOOP_STATE: u32 = 0x760;
+    const RIDER_SURFACE_TYPE: u32 = 0x768;
+    const RIDER_EDGE_TYPE: u32 = 0x76c;
 
     /// This module's gate word and magic, and its private fixture range (`DATA + 0x64_0000` ..
     /// `+ 0x65_0000`).

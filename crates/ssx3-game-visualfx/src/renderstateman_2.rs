@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::race::GameModule;
+use ssx3_game_base::race::{GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -154,11 +154,6 @@ const AIR_POINT_LOOP_HEAD: u32 = 0x002e_fb78;
 const AIR_SEGMENT_HEAD: u32 = 0x002e_fcc8;
 const AIR_EDGE_ITERATIONS: usize = 0x33;
 
-/// Rider/model/bone layout used by the air streamer.
-const RIDER_MODEL: u32 = 0x780;
-const RIDER_BONE_HIPS: u32 = 0x89c;
-const RIDER_BONE_BOARD: u32 = 0x8a4;
-const RIDER_SPEED: u32 = 0x2ec;
 const RENDER_ENTRY: u32 = 0x002e_f950;
 /// The rows of a bone matrix read: the hips' position (row 3) and the board's row 2.
 const BONE_HIPS_ROW: usize = 3;
@@ -373,7 +368,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
             true
         } else {
             let rider = rd32(c, this.wrapping_add(AIR_RIDER));
-            let speed = FpuF32(rd32(c, rider.wrapping_add(RIDER_SPEED)));
+            let speed = FpuF32(read_rider(c, rider, |r| r.power_up_trick_timer.to_bits()));
             FpuF32::ZERO.lt(speed)
         };
         let mut textured_state = 0u32;
@@ -432,8 +427,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let rider = rd32(c, this.wrapping_add(AIR_RIDER));
         let len = rd32(c, this.wrapping_add(AIR_LEN));
-        let model = rd32(c, rider.wrapping_add(RIDER_MODEL));
-        let hips = rd32(c, rider.wrapping_add(RIDER_BONE_HIPS));
+        let (model, hips) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
         let bone_row = bone_matrix_row(c, model, MODEL_SKEL, hips, BONE_HIPS_ROW);
         let scale = FpuF32(rd32(c, gp.wrapping_sub(GP_AIR_SCALE)));
         let offset = vu_mul_bc(bone_row, scale);
@@ -446,8 +440,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let mut color = [F32_ONE; 4];
         let rider2 = rd32(c, this.wrapping_add(AIR_RIDER));
         let mut size = FpuF32(F32_15);
-        let model2 = rd32(c, rider2.wrapping_add(RIDER_MODEL));
-        let board = rd32(c, rider2.wrapping_add(RIDER_BONE_BOARD));
+        let (model2, board) = read_rider(c, rider2, |r| (r.anim_model, r.bone_board_child as u32));
         let col = bone_matrix_row(c, model2, MODEL_SKEL_SCALED, board, BONE_BOARD_ROW);
         if textured_state != 0 {
             let k = rd32(c, gp.wrapping_add(GP_GLOW_K));
@@ -961,6 +954,10 @@ mod tests {
     const CFG_WEATHER_PTR: u32 = CFG + 0x18;
     const SELF: u32 = FIX + 0x1000;
     const RIDER: u32 = FIX + 0x2000;
+    const RIDER_MODEL: u32 = 0x780;
+    const RIDER_BONE_HIPS: u32 = 0x89c;
+    const RIDER_BONE_BOARD: u32 = 0x8a4;
+    const RIDER_SPEED: u32 = 0x2ec;
     const MODEL: u32 = FIX + 0x4000;
     const BONES_A: u32 = FIX + 0x5000;
     const BONES_B: u32 = FIX + 0x6000;

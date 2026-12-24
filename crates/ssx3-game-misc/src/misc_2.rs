@@ -2,8 +2,9 @@
 //! `HUD_AlignX`, `ComputerActorRider_SelectTargetRider`, `WPData_FindCellIndex`,
 //! `RiderBase_RenderAttackFX`, `Rider_SetSlew0Target` and `HUD_AlignY`.
 //!
-//! The objects, globals and gp-relative constants stay in guest RAM at their real layouts,
-//! reached through the named offsets below. Calls into code that is still register-level stay
+//! The rider is read and changed through its typed fields (`read_rider`/`with_rider`); the other
+//! objects, globals and gp-relative constants stay in guest RAM at their real layouts, reached
+//! through the named offsets below. Calls into code that is still register-level stay
 //! `gcall`s by address (the virtual `DrawSprite3D` call by the slot's function address) so the
 //! call logs match the old bodies'.
 //!
@@ -22,12 +23,13 @@
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -77,18 +79,6 @@ const GP_SLEW0_DT: u32 = 0x7c2c;
 /// `gp - 0x854`: the graphics manager singleton pointer.
 const GP_GFX: u32 = 0x854;
 
-/// `Rider` fields.
-const RIDER_VELOCITY: u32 = 0x1e0;
-const RIDER_PATH: u32 = 0x780;
-const RIDER_ANIM: u32 = 0x784;
-const RIDER_OVERLAP: u32 = 0x860;
-const RIDER_NODE: u32 = 0x8a0;
-const RIDER_PROBE_OFFSET: u32 = 0x9d0;
-const RIDER_SLEW0: u32 = 0x1f0;
-const RIDER_SLEW0_RATE: u32 = 0x1f4;
-const RIDER_SLEW0_TARGET: u32 = 0x1f8;
-const RIDER_MAIN_STATE: u32 = 0x438;
-
 /// `Rider` probe constants.
 const OUT_VEC_STRIDE: u32 = 0x10;
 const RAIL_MASK: u32 = 1;
@@ -100,14 +90,9 @@ const ANIM_KIND_14: u32 = 0x14;
 const SEQUENCE_FLAGS: u32 = 0xb0;
 const RAIL_BACK_EDGE: u32 = 0x0010_8bb4;
 
-/// `ComputerActorRider` fields (the actor and its AI view).
+/// `ComputerActorRider` fields (the actor; its view is a `Rider`).
 const ACTOR_VIEW: u32 = 0x18;
 const ACTOR_TARGET: u32 = 0xe70;
-const VIEW_ENTRY_SIZE: u32 = 0x24;
-const VIEW_ENTRY_DIST: u32 = 0x8;
-const VIEW_ENTRY_HEADING: u32 = 0xc;
-const VIEW_VELOCITY: u32 = 0x1b0;
-const VIEW_FINISH_DIST: u32 = 0x4c8;
 const ENTRY_COUNT: u32 = 6;
 const TARGET_LOOP_HEAD: u32 = 0x0010_be08;
 const FINISH_KEEP_DIST: u32 = 0x4416_0000; // 600.0
@@ -231,6 +216,35 @@ fn wr64u(c: &mut Cpu, a: u32, v: u64) {
     }
 }
 
+fn rider_velocity(c: &mut Cpu, rider: u32) -> V4 {
+    lanes(read_rider(c, rider, |r| r.velocity))
+}
+
+fn rider_anim(c: &mut Cpu, rider: u32) -> u32 {
+    read_rider(c, rider, |r| r.rider_anim)
+}
+
+/// One rival record of a rider (`relations[index]`): the valid word, the distance and the
+/// bearing. An index past the six records reads the words raw, where the old body read them.
+fn rival_entry(c: &mut Cpu, rider: u32, index: u32) -> (u32, FpuF32, FpuF32) {
+    let typed = read_rider(c, rider, |r| {
+        r.relations
+            .get(index as usize)
+            .map(|p| (p.valid as u32, p.distance, p.angle))
+    });
+    match typed {
+        Some((valid, dist, angle)) => (valid, FpuF32::from_f32(dist), FpuF32::from_f32(angle)),
+        None => {
+            let at = rider.wrapping_add(index.wrapping_mul(0x24));
+            (
+                rd32(c, at),
+                rdf(c, at.wrapping_add(8)),
+                rdf(c, at.wrapping_add(0xc)),
+            )
+        }
+    }
+}
+
 // --- Rider_FindRail (0x00108a48). --------------------------------------------------------------
 
 /// `int Rider_FindRail(Rider* self, sVec4 out[2])` (0x108a48): in the main states 0/1, look for
@@ -247,8 +261,7 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
         }
     }
     framed(c, 0x60, |c, buf| {
-        let path = rd32(c, rider.wrapping_add(RIDER_PATH));
-        let index = rd32(c, rider.wrapping_add(RIDER_NODE));
+        let (path, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
         // The model's skeleton bone (its position, words 0..4).
         let Some(bone) = skel_bone(c, path, index) else {
             c.fatal(
@@ -263,7 +276,7 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
             VuF32(bone[2]),
             VuF32(bone[3]),
         ];
-        let probe = rdq(c, rider.wrapping_add(RIDER_PROBE_OFFSET));
+        let probe = lanes(read_rider(c, rider, |r| r.model_offset));
         let p: V4 = [
             node[0] + probe[0],
             node[1] + probe[1],
@@ -272,7 +285,7 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
         ];
         wrq(c, buf, p);
         c.f[12] = FpuF32(RAIL_RADIUS).0;
-        let overlap = rd32(c, rider.wrapping_add(RIDER_OVERLAP));
+        let overlap = read_rider(c, rider, |r| r.overlap_list);
         let found = gcall(
             c,
             OVERLAP_LIST_FIND_NEAREST_RAIL,
@@ -283,7 +296,7 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
         }
 
         let threshold = gp_f(c, GP_RAIL_MIN_SPEED);
-        let velocity = rdq(c, rider.wrapping_add(RIDER_VELOCITY));
+        let velocity = rider_velocity(c, rider);
         let speed = vlength(velocity);
         if threshold.lt(FpuF32(speed.0)) {
             let p_mem = rdq(c, buf);
@@ -296,16 +309,16 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
             ];
             let factor = gp_f(c, GP_RAIL_BACK_FACTOR);
             let limit = FpuF32(speed.0) * factor;
-            let velocity = rdq(c, rider.wrapping_add(RIDER_VELOCITY));
+            let velocity = rider_velocity(c, rider);
             let dot = vdot(d, velocity);
             if FpuF32(dot.0).lt(limit) {
                 return Ok(0);
             }
         }
 
-        let anim = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim = rider_anim(c, rider);
         let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, ANIM_LAYER])?;
-        let anim_after = rd32(c, rider.wrapping_add(RIDER_ANIM));
+        let anim_after = rider_anim(c, rider);
         let probe_ok;
         if kind == ANIM_KIND_GRAB {
             let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after, ANIM_LAYER])?;
@@ -317,14 +330,14 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
             if flag2 != 0 {
                 probe_ok = true;
             } else {
-                let anim_again = rd32(c, rider.wrapping_add(RIDER_ANIM));
+                let anim_again = rider_anim(c, rider);
                 let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_again, ANIM_LAYER])?;
                 let flag0 = gcall(c, FLAGS64_TEST, [seq.wrapping_add(SEQUENCE_FLAGS), 0])?;
                 probe_ok = flag0 == 0;
             }
         } else {
             let kind2 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after, ANIM_LAYER])?;
-            let anim_after2 = rd32(c, rider.wrapping_add(RIDER_ANIM));
+            let anim_after2 = rider_anim(c, rider);
             if kind2 == ANIM_KIND_13 {
                 let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after2, ANIM_LAYER])?;
                 let flag2 = gcall(
@@ -339,7 +352,7 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
             } else {
                 let kind3 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after2, ANIM_LAYER])?;
                 if kind3 == ANIM_KIND_14 {
-                    let anim_again = rd32(c, rider.wrapping_add(RIDER_ANIM));
+                    let anim_again = rider_anim(c, rider);
                     let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_again, ANIM_LAYER])?;
                     let flag2 = gcall(
                         c,
@@ -444,16 +457,19 @@ impl RivalOut {
     }
 }
 
+fn rider_finish_dist(c: &mut Cpu, rider: u32) -> FpuF32 {
+    FpuF32::from_f32(read_rider(c, rider, |r| r.path_dist_xy))
+}
+
 fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
     let current = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
     if current >= 0 {
         let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
-        let entry = view.wrapping_add((current as u32).wrapping_mul(VIEW_ENTRY_SIZE));
         let max_dist = gp_f(c, GP_TARGET_RANGE);
-        let dist = rdf(c, entry.wrapping_add(VIEW_ENTRY_DIST));
+        let (_, dist, _) = rival_entry(c, view, current as u32);
         let mut drop = max_dist.lt(dist);
         if !drop {
-            let finish = rdf(c, view.wrapping_add(VIEW_FINISH_DIST));
+            let finish = rider_finish_dist(c, view);
             drop = FpuF32(FINISH_KEEP_DIST).lt(finish);
         }
         if !drop {
@@ -464,7 +480,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
     }
 
     let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
-    let finish = rdf(c, view.wrapping_add(VIEW_FINISH_DIST));
+    let finish = rider_finish_dist(c, view);
     if !finish.lt(FpuF32(FINISH_START_DIST)) {
         let target = c.lw(actor.wrapping_add(ACTOR_TARGET)) as u32 as i32;
         return Ok((target >= 0) as u32);
@@ -479,18 +495,15 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
     let pi = gp_f(c, GP_PI);
     let one = FpuF32::ONE;
     let mut index: u32 = 0;
-    let mut offset: u32 = 0;
     loop {
         let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
-        let entry = view.wrapping_add(offset);
-        let rider = c.lw(entry);
+        let (rider, dist, _) = rival_entry(c, view, index);
         if rider != 0 {
             let max_dist = FpuF32(ENTRY_RANGE);
-            let dist = rdf(c, entry.wrapping_add(VIEW_ENTRY_DIST));
             if !max_dist.lt(dist) {
                 let rival = gcall(c, IS_RIVAL_TARGET, [actor, index])?;
                 let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
-                let velocity = rdq(c, view.wrapping_add(VIEW_VELOCITY));
+                let velocity = lanes(read_rider(c, view, |r| r.matrix[1]));
                 let vy = FpuF32(velocity[1].0);
                 let vx = FpuF32(velocity[0].0);
 
@@ -517,8 +530,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 };
 
                 let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
-                let entry = view.wrapping_add(offset);
-                let entry_heading = rdf(c, entry.wrapping_add(VIEW_ENTRY_HEADING));
+                let (_, _, entry_heading) = rival_entry(c, view, index);
                 let diff = entry_heading - heading;
                 let inv_two_pi = gp_f(c, GP_INV_TWO_PI);
                 let scaled = diff * inv_two_pi;
@@ -547,7 +559,6 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
             }
         }
         index = index.wrapping_add(1);
-        offset = offset.wrapping_add(VIEW_ENTRY_SIZE);
         if !((index as i64) < ENTRY_COUNT as i64) {
             break;
         }
@@ -703,28 +714,31 @@ pub struct Slew0Out {
 /// tick.
 pub fn rider_set_slew0_target(c: &mut Cpu, rider: u32, input_target: FpuF32) -> Slew0Out {
     let full = gp_f(c, GP_SLEW0_FULL_SPEED);
-    let velocity = rdq(c, rider.wrapping_add(RIDER_VELOCITY));
+    let velocity = rider_velocity(c, rider);
     let speed = vlength(velocity);
     let ratio = FpuF32(speed.0).div(full);
     let mut target = input_target;
     if ratio.lt(FpuF32::ONE) {
         target = target * ratio;
     }
-    let cur = rdf(c, rider.wrapping_add(RIDER_SLEW0));
+    let (cur, state) = read_rider(c, rider, |r| {
+        (FpuF32::from_f32(r.slewed[0].cur), r.surface_type as u32)
+    });
     let scale = gp_f(c, GP_SLEW0_RATE_SCALE);
     let lo = gp_f(c, GP_SLEW0_RATE_MIN);
     let hi = gp_f(c, GP_SLEW0_RATE_MAX);
     let d = (target - cur).abs() * scale;
     let mut rate = if lo.le(d) { d.min(hi) } else { lo };
-    let state = rd32(c, rider.wrapping_add(RIDER_MAIN_STATE));
     if state == 2 || state == 3 || state == 13 {
         let factor = gp_f(c, GP_SLEW0_STATE_FACTOR);
         rate = rate * factor;
     }
     let dt = gp_f(c, GP_SLEW0_DT);
-    wr32(c, rider.wrapping_add(RIDER_SLEW0_TARGET), target.0);
     let per_tick = rate * dt;
-    wr32(c, rider.wrapping_add(RIDER_SLEW0_RATE), per_tick.0);
+    with_rider(c, rider, |r| {
+        r.slewed[0].target = target.to_f32();
+        r.slewed[0].rate = per_tick.to_f32();
+    });
     Slew0Out {
         target,
         rate,
@@ -862,6 +876,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(all(test, feature = "ee-reference"))]
 mod tests {
     use super::*;
+    const RIDER_VELOCITY: u32 = 0x1e0;
+    const RIDER_PATH: u32 = 0x780;
+    const RIDER_ANIM: u32 = 0x784;
+    const RIDER_OVERLAP: u32 = 0x860;
+    const RIDER_NODE: u32 = 0x8a0;
+    const RIDER_PROBE_OFFSET: u32 = 0x9d0;
+    const RIDER_SLEW0: u32 = 0x1f0;
+    const RIDER_MAIN_STATE: u32 = 0x438;
+    const VIEW_ENTRY_SIZE: u32 = 0x24;
+    const VIEW_ENTRY_DIST: u32 = 0x8;
+    const VIEW_ENTRY_HEADING: u32 = 0xc;
+    const VIEW_VELOCITY: u32 = 0x1b0;
+    const VIEW_FINISH_DIST: u32 = 0x4c8;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;
