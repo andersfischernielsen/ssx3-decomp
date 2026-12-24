@@ -3,6 +3,9 @@
 # recompiles anyway, so keep incremental off everywhere.
 [build]
 incremental = false
+# Warnings fail every build here, as in CI (`RUSTFLAGS: -D warnings` there, which overrides
+# this). Clippy's warnings too: `cargo lint` fails on any.
+rustflags = ["-D", "warnings"]
 
 # Setup and packaging from your disc image (crates/ssx3-tools).
 [alias]
@@ -11,3 +14,6 @@ bundle = "run --release -p ssx3-tools -- bundle"
 pack = "run --release -p ssx3-tools -- pack"
 extract = "run --release -p ssx3-tools -- extract"
 iso-ls = "run --release -p ssx3-tools -- iso-ls"
+# Clippy over every hand-written crate, as CI runs it (the lint policy: `[workspace.lints]`
+# in Cargo.toml). The generated crates and the archived ssx3-runtime prototype are left out.
+lint = "clippy --workspace --exclude ssx3-ee --exclude ssx3-iop-gen --exclude ssx3-runtime"
