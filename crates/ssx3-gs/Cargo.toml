@@ -9,3 +9,6 @@ license.workspace = true
 ssx3-core.workspace = true
 wgpu = "31.0.0"
 winit = "0.30"
+
+[lints]
+workspace = true

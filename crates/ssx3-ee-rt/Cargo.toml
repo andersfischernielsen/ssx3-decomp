@@ -20,3 +20,6 @@ calltrace = []
 census = []
 
 [dependencies]
+
+[lints]
+workspace = true

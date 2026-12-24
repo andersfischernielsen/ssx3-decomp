@@ -37,3 +37,6 @@ required-features = ["vu1-microcode"]
 name = "gs_replay"
 path = "src/bin/gs_replay/main.rs"
 required-features = ["emu-gs"]
+
+[lints]
+workspace = true

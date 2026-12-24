@@ -61,6 +61,25 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/andersfischernielsen/ssx3-decomp"
 
+# Clippy is required (`cargo lint`, CI): no warnings. These lints conflict with how the ports
+# are written and are allowed everywhere; every member inherits them (`[lints] workspace = true`).
+[workspace.lints.clippy]
+# A port keeps the original function's arguments.
+too_many_arguments = "allow"
+# Index loops mirror the original's walks over parallel arrays and guest offsets.
+needless_range_loop = "allow"
+# A port keeps the original's branches, even where two of them do the same.
+if_same_then_else = "allow"
+# `!(a < b)` keeps the original's NaN behaviour.
+neg_cmp_op_on_partial_ord = "allow"
+type_complexity = "allow"
+# Modules mirror the original source tree (`game/ai/ai.rs` is `ai.cpp`).
+module_inception = "allow"
+# Division by zero follows the MIPS rule (a defined result), written out as the original does.
+manual_checked_ops = "allow"
+# Its suggested fix does not compile with the `try_into` reads it would replace.
+chunks_exact_to_as_chunks = "allow"
+
 [workspace.dependencies]
 ssx3-core = { path = "crates/ssx3-core" }
 
