@@ -559,7 +559,7 @@ pub fn mem_dump_heap_info(c: &mut Cpu, thing: u64, fmt: u64, cb_full: u64) -> R<
                     let valid = call_full(c, MEM_VALIDATE_BLOCK, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
                     let next_raw = c.lw(node.wrapping_add(BLK_NEXT));
                     let span = sx((next_raw as u32).wrapping_sub(node));
-                    let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS)) as u64;
+                    let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS));
                     let state = state_name(c, valid, BLOCK_STATE_TABLE);
                     let size2 = c.lw(node.wrapping_add(BLK_SIZE));
                     last = call_callback(
@@ -588,7 +588,7 @@ pub fn mem_dump_heap_info(c: &mut Cpu, thing: u64, fmt: u64, cb_full: u64) -> R<
                     let valid = call_full(c, MEM_VALIDATE_BLOCK, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
                     let next_raw = c.lw(node.wrapping_add(BLK_NEXT));
                     let span = sx((next_raw as u32).wrapping_sub(node));
-                    let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS)) as u64;
+                    let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS));
                     let state = state_name(c, valid, BLOCK_STATE_TABLE);
                     last = call_callback(
                         c,

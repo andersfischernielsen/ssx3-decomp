@@ -5,10 +5,10 @@
 //! ([`quarter_turns`]), the sine of the remainder comes from its own odd polynomial (not the one
 //! of `Math_Sin`: the two differ in the last bit), the cosine is `sqrt(1 - sin^2)` (always
 //! >= +0), and the quadrant permutes and negates the pair. Every multiply and add keeps the
-//! compiled operation order on [`FpuF32`] (truncating, no rounding to nearest, no inf/NaN), since
-//! the results reach guest memory. The thin adapter [`TYPED`] reads `f12`/`a0`/`a1`, stores the
-//! sine at `a0` and then the cosine at `a1` (aliased outputs: the cosine wins, as in the old
-//! body) and returns through `ra`.
+//! > compiled operation order on [`FpuF32`] (truncating, no rounding to nearest, no inf/NaN), since
+//! > the results reach guest memory. The thin adapter [`TYPED`] reads `f12`/`a0`/`a1`, stores the
+//! > sine at `a0` and then the cosine at `a1` (aliased outputs: the cosine wins, as in the old
+//! > body) and returns through `ra`.
 //!
 //! `Math_Sin` (0x31bf60) and `Math_Cos` (0x31c040), `float f(float rad /*f12*/)`, are native here
 //! too ([`sin`], [`cos`]): the same [`quarter_turns`] reduction, then the quadrant picks the

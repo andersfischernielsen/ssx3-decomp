@@ -17,3 +17,6 @@ ssx3-core.workspace = true
 # The translated microcode, as the reference the native programs are tested
 # against (mat3.rs tests replay captured inputs through both).
 ssx3-vu = { path = "../ssx3-vu", features = ["microcode"] }
+
+[lints]
+workspace = true

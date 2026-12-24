@@ -94,13 +94,7 @@ impl DualShock2 {
             3 => wire as u8,
             4 => (wire >> 8) as u8,
             5..=8 => self.sticks[i - 5],
-            9..=20 => {
-                if self.buttons >> PRESSURE_BITS[i - 9] & 1 != 0 {
-                    0xFF
-                } else {
-                    0
-                }
-            }
+            9..=20 if self.buttons >> PRESSURE_BITS[i - 9] & 1 != 0 => 0xFF,
             _ => 0,
         }
     }

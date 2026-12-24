@@ -64,7 +64,7 @@ pub(super) fn hash8(k: u32) -> u32 {
 
 /// The bucket key of a state and a texture word (tex0 | tex1 << 16).
 fn tex_key(state: u32, tex: u32) -> u32 {
-    state ^ (tex as u16 as i16 as i32 as u32 | ((tex as i32 >> 16) + 2) as u32 * 0x1_0000)
+    state ^ (tex as u16 as i16 as i32 as u32 | (((tex as i32 >> 16) + 2) as u32 * 0x1_0000))
 }
 
 /// The bucket of (state, textures, matrix), created if needed.
@@ -529,7 +529,9 @@ fn matrix_pass(
     words.extend([0, 0, 0, 0x1400_0000 | r32(c, table + 0x40 + 8 * flag)]);
     words.resize(words.len().next_multiple_of(4), 0);
     let raw = words
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|w| q4([w[0], w[1], w[2], w[3]]))
         .collect();
     let start = r32(c, cursor);

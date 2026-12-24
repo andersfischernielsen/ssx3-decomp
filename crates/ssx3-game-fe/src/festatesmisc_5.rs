@@ -1843,7 +1843,7 @@ value_adapter!(
 
 /// Nothing is installed yet: the orchestrator registers the proven entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_1148, charselect_init_a, "cFEStateCharSelect_Init"),
     (
         0x0018_1238,

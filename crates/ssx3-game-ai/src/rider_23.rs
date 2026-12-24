@@ -590,7 +590,7 @@ const _: () = {
     assert!(PlaceScratch::LINE == PlaceScratch::HIT + PlaceScratch::HIT_SIZE);
     assert!(PlaceScratch::SIN_COS == PlaceScratch::LINE + PlaceScratch::LINE_SIZE);
     assert!(PlaceScratch::SIZE == PlaceScratch::SIN_COS + PlaceScratch::SIN_COS_SIZE);
-    assert!(PlaceScratch::SIZE % 16 == 0);
+    assert!(PlaceScratch::SIZE.is_multiple_of(16));
 };
 
 /// Run `f` with a [`PlaceScratch`] laid out below `sp`; the callees' frames lie below it and

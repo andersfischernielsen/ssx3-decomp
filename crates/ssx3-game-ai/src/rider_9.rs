@@ -159,18 +159,16 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
         let kind = rd32(c, r.wrapping_add(R_BOOST_KIND)) as i32;
         match kind {
             0 => wr32(c, r.wrapping_add(R_BOOST_SCALE), FpuF32::ONE.0),
-            1 | 2 => {
-                if gcall(c, GET_SUB_STATE, [r])? != SUB_STATE_NO_DECAY {
-                    let off = if kind == 1 {
-                        LIT_RATE_KIND1
-                    } else {
-                        LIT_RATE_KIND2
-                    };
-                    let rate = lit(c, off);
-                    let scale = rdf(c, r.wrapping_add(R_BOOST_SCALE));
-                    let dec = step * rate;
-                    wr32(c, r.wrapping_add(R_BOOST_SCALE), decay(scale, dec).0);
-                }
+            1 | 2 if gcall(c, GET_SUB_STATE, [r])? != SUB_STATE_NO_DECAY => {
+                let off = if kind == 1 {
+                    LIT_RATE_KIND1
+                } else {
+                    LIT_RATE_KIND2
+                };
+                let rate = lit(c, off);
+                let scale = rdf(c, r.wrapping_add(R_BOOST_SCALE));
+                let dec = step * rate;
+                wr32(c, r.wrapping_add(R_BOOST_SCALE), decay(scale, dec).0);
             }
             _ => {}
         }

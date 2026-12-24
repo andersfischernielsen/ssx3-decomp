@@ -1039,7 +1039,7 @@ pub fn popup_screen_pos_update(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
         let inside_x = sx((x as u32).wrapping_add(0x14)) < 0x29;
         let quiet = inside_x && {
             let y = rd(c, this, sp::SELECT_Y) as i64;
-            -20 <= y && y < 21
+            (-20..21).contains(&y)
         };
         if !quiet {
             play_cursor_sound(c, this, 4, default_player)?;
@@ -2450,7 +2450,7 @@ leaf_adapter!(
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_f2d0,
         debug_menu_module_update_cursor_trail_a,

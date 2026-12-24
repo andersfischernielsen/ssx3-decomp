@@ -114,7 +114,7 @@ const GP_STREAM_CLEARANCE_LIMIT: i32 = -0x516c;
 const APP_GAME: u32 = 0x84;
 const APP_MODE_MAN: u32 = 0xc0;
 
-/// `GameModule` fields.
+// `GameModule` fields.
 
 /// `World` field: the `cWorldCache*`.
 /// `cWorldCache`: view slot stride, active flag at +0x250, streamer object at +0x10.
@@ -476,7 +476,7 @@ fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
     let mode = rd8s(c, D_WORLD_EVENT_MODE);
     let app = c.lw(gp_at(c, GP_APP));
     let gm = c.lw((app as u32).wrapping_add(APP_MODE_MAN));
-    let restart = mode < 6 || mode > 11;
+    let restart = !(6..=11).contains(&mode);
     if restart {
         call_full(
             c,
@@ -736,7 +736,7 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
         );
         let game = c.lw((app as u32).wrapping_add(APP_GAME));
         let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
-        let player0 = c.read_object::<Ai, _>(race as u32, |a| sx(a.players[0] as u32));
+        let player0 = c.read_object::<Ai, _>(race as u32, |a| sx(a.players[0]));
         let rider = c.lw((player0 as u32).wrapping_add(PLAYER_RIDER));
         call_full(c, RIDER_START_POS, [sx(frame), rider, 0, 0, 0, 0, 0, 0])?;
         let cache = c.lw(world as u32);

@@ -451,7 +451,7 @@ pub fn ps2_graphics_man_emit_blended_fill(
     let y_i = y as i32;
     let m = div32(w_i);
     let step = idiv(w_i, m).wrapping_shl(4);
-    let grey_u = sx(grey as u32);
+    let grey_u = sx(grey);
     let grey_word = grey_u | (grey_u << 8) | (grey_u << 16) | GREY_HIGH;
 
     let p = gcall(

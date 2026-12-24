@@ -395,7 +395,7 @@ impl App {
     fn step(&mut self, event_loop: &ActiveEventLoop) -> bool {
         self.update_pad();
         let alive = self.engine.step();
-        if self.engine.frames() % 60 == 0 {
+        if self.engine.frames().is_multiple_of(60) {
             eprintln!(
                 "[{:6.1}s] {}",
                 self.started.elapsed().as_secs_f64(),
@@ -645,20 +645,19 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
         #[cfg(feature = "emu-gs")]
         pending_display: None,
         gpu_ctx: None,
-        menu: Menu::new(ssx3_engine::settings_menu::ITEMS.iter().cloned().collect()),
+        menu: Menu::new(ssx3_engine::settings_menu::ITEMS.to_vec()),
         menu_open: false,
         occluded: false,
         suspended: false,
         preview: 0,
         gilrs: gilrs::Gilrs::new()
-            .map(|g| {
+            .inspect(|g| {
                 let pads: Vec<String> = g.gamepads().map(|(_, p)| p.name().to_string()).collect();
                 // Controllers usually arrive a moment later, as Connected
                 // events (logged in `update_pad`).
                 if !pads.is_empty() {
                     eprintln!("[pad] controllers: {}", pads.join(", "));
                 }
-                g
             })
             .map_err(|e| eprintln!("no game controller support: {e}"))
             .ok(),

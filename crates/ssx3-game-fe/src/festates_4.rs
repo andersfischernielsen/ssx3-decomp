@@ -3132,7 +3132,7 @@ pub mod hud_draw {
 }
 
 /// The entries the orchestrator installs (each has a boundary test below).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_8800, options_init_a, "cFEStateOptions_Init"),
     (
         0x0018_8870,

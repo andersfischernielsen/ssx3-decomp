@@ -225,7 +225,7 @@ pub fn ssx_audio_system_is_race_type6_to11(c: &mut Cpu) -> R<u32> {
     let instance = gcall(c, BELIBRARY_GET_INSTANCE, [])?;
     gcall(c, BELIBRARY_GET_INTERFACE, [instance, 0])?;
     let race = c.lb(0x0053_5c12) as i64;
-    Ok((race >= 6 && race < 12) as u32)
+    Ok((6..12).contains(&race) as u32)
 }
 
 /// `void MusicPlayer_ClearLoopsActive(MusicPlayer* p)` (0x2b4708): clears the loops-active word
@@ -457,14 +457,12 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             MUSIC_PLAYER_GET_DUCK_TO_LOOPS,
             [sys.wrapping_add(PLAYER)],
         )?;
-        if duck == 1 {
-            if gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP2_EVENT, [sys])? == 0 {
-                if gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP3_EVENT, [sys])? == 0 {
-                    if gcall(c, SSX_AUDIO_SYSTEM_GET_MUSIC_TRIGGER, [sys])? == 0 {
-                        play = true;
-                    }
-                }
-            }
+        if duck == 1
+            && gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP2_EVENT, [sys])? == 0
+            && gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP3_EVENT, [sys])? == 0
+            && gcall(c, SSX_AUDIO_SYSTEM_GET_MUSIC_TRIGGER, [sys])? == 0
+        {
+            play = true;
         }
     }
 

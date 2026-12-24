@@ -1436,7 +1436,7 @@ adapter!(write_save_data_a, write_save_data, [], globals, void);
 adapter!(write_replay_save_block_a, write_replay_save_block, [key:0], globals, wide);
 adapter!(set_event_stat_text_a, set_event_stat_text, [text:0, profile:1, character:2, peak:3, kind:4, index:5], globals, void);
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001d_43f0,
         trophy_widget_a,

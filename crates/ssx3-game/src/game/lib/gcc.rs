@@ -84,15 +84,6 @@ pub(crate) mod throw_save {}
 // ---------------------------------------------------------------------------
 // 0x0040fcb0 __divdi3
 
-/// Native resume of `divdi3` (converted from the `entries` body): any entry
-/// other than 0x0040fcb0, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
 // ---------------------------------------------------------------------------
 // __ieee754_log_2 (0x41f3a8): the game's second copy of fdlibm's e_log.c on
 // the soft-float double ABI. Same algorithm and calls as `__ieee754_log`

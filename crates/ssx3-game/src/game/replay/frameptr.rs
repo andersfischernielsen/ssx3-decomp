@@ -992,7 +992,7 @@ pub fn replay_process_command(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
         c.pc = t;
-        return Ok(());
+        Ok(())
     });
 }
 

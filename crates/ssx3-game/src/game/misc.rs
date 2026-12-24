@@ -1471,7 +1471,7 @@ pub(crate) fn fseek_positioned(c: &mut Cpu) -> call::Flow {
                 c.cycles += 8;
                 c.g[V1][0] &= 0xffdf;
                 c.g[V0][0] = c.g[S3][0].wrapping_sub(c.g[S2][0]);
-                c.g[V0][0] = c.g[V0][0] << 32;
+                c.g[V0][0] <<= 32;
                 c.g[V0][0] = ((c.g[V0][0] as i64) >> 32) as u64;
                 c.sh((c.g[S0][0] as u32).wrapping_add(0xc), c.g[V1][0]);
                 c.g[A0][0] = sx((c.g[S1][0] as u32).wrapping_sub(c.g[V0][0] as u32));
@@ -1556,25 +1556,6 @@ pub(crate) fn fseek_positioned(c: &mut Cpu) -> call::Flow {
 // Kernel syscall stubs: each sets its code in `v1` and traps (return address
 // `ret`, trap at `ret - 4`), then a due-event check and `jr ra`.
 
-/// Native resume of `sce_fs_rcv_intr_handler` (converted from the `entries` body): any entry
-/// other than 0x00427590, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
-
-/// Native resume of `sce_mc_init` (converted from the `generated` body): any entry
-/// other than 0x00409940, after an unwound callee or event.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
 // ---------------------------------------------------------------------------
 // Small RPC reply callbacks and login steps.
 
@@ -1673,13 +1654,13 @@ pub(crate) fn floor_mask_small(c: &mut Cpu, frame: Frame) -> Flow {
     }
     c.cycles += 2;
     let s0_nonneg = (c.g[S0][0] as i64) >= 0;
-    c.g[V0][0] = !(0u64 | c.g[S4][0]);
+    c.g[V0][0] = !c.g[S4][0];
     if !s0_nonneg {
         c.cycles += 4;
         c.g[V0][0] = 0x100000;
         c.g[V0][0] = sx(((c.g[V0][0] as u32) as i32 >> ((c.g[S1][0] as u32) & 31)) as u32);
         c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[V0][0] = !(0u64 | c.g[S4][0]);
+        c.g[V0][0] = !c.g[S4][0];
     }
     c.cycles += 3;
     c.g[S2][0] = 0;
@@ -1720,7 +1701,7 @@ pub(crate) fn floor_mask_large(c: &mut Cpu, frame: Frame) -> Flow {
     }
     c.cycles += 2;
     let s0_nonneg = (c.g[S0][0] as i64) >= 0;
-    c.g[V0][0] = !(0u64 | c.g[S4][0]);
+    c.g[V0][0] = !c.g[S4][0];
     if !s0_nonneg {
         c.cycles += 3;
         c.g[V0][0] = 0x14;
@@ -1740,7 +1721,7 @@ pub(crate) fn floor_mask_large(c: &mut Cpu, frame: Frame) -> Flow {
             c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1));
         }
         c.cycles += 1;
-        c.g[V0][0] = !(0u64 | c.g[S4][0]);
+        c.g[V0][0] = !c.g[S4][0];
     }
     c.cycles += 1;
     c.g[S2][0] &= c.g[V0][0];
@@ -1822,7 +1803,7 @@ pub fn floor(c: &mut Cpu) {
                     c.g[V0][0] = 0x7fff0000;
                     c.cycles += 5;
                     c.g[V0][0] |= 0xffff;
-                    c.g[V0][0] = c.g[S0][0] & c.g[V0][0];
+                    c.g[V0][0] &= c.g[S0][0];
                     c.g[V0][0] |= c.g[S2][0];
                     if c.g[V0][0] == 0 {
                         floor_combine(c);
@@ -1888,7 +1869,7 @@ pub fn scalbnf(c: &mut Cpu) {
             c.cycles += 5;
             c.g[V0][0] = 0x7fff_0000;
             c.g[V0][0] |= 0xffff;
-            c.g[V0][0] = c.g[A2][0] & c.g[V0][0];
+            c.g[V0][0] &= c.g[A2][0];
             c.g[RA][0] = c.ld(c.g[SP][0] as u32);
             if c.g[V0][0] == 0 {
                 c.cycles += 3;
@@ -1971,7 +1952,7 @@ pub(crate) fn scalbnf_range(c: &mut Cpu) -> Flow {
         // Shifted exponent stays huge: saturate through `copysignf`.
         scalbnf_at_block(c);
         scalbnf_copysignf_path(c)?;
-        return Ok(());
+        Ok(())
     } else {
         // Small shift: check for a direct build first.
         c.cycles += 2;
@@ -1989,14 +1970,14 @@ pub(crate) fn scalbnf_range(c: &mut Cpu) -> Flow {
                 c.g[V0][0] = 0xffff_ffff_807f_0000;
                 c.g[V0][0] |= 0xffff;
                 c.g[V1][0] = sx((c.g[V1][0] as u32) << 23);
-                c.g[V0][0] = c.g[A2][0] & c.g[V0][0];
+                c.g[V0][0] &= c.g[A2][0];
                 c.g[A1][0] = c.g[V0][0] | c.g[V1][0];
                 c.g[AT][0] = 0x3300_0000;
                 c.mtc1(1, 0);
                 c.mtc1(5, 1);
                 c.mul_s(0, 1, 0);
                 scalbnf_join(c)?;
-                return Ok(());
+                Ok(())
             } else {
                 c.cycles += 6;
                 c.g[V0][0] = ((c.g[V0][0] as i64) < (c.g[A0][0] as i64)) as u64;
@@ -2008,7 +1989,7 @@ pub(crate) fn scalbnf_range(c: &mut Cpu) -> Flow {
                     scalbnf_at_block(c);
                 }
                 scalbnf_copysignf_path(c)?;
-                return Ok(());
+                Ok(())
             }
         } else {
             // Small positive shift: build the scaled value directly.
@@ -2016,11 +1997,11 @@ pub(crate) fn scalbnf_range(c: &mut Cpu) -> Flow {
             c.g[V0][0] = 0xffff_ffff_807f_0000;
             c.g[V1][0] = sx((c.g[V1][0] as u32) << 23);
             c.g[V0][0] |= 0xffff;
-            c.g[V0][0] = c.g[A2][0] & c.g[V0][0];
+            c.g[V0][0] &= c.g[A2][0];
             c.g[A1][0] = c.g[V0][0] | c.g[V1][0];
             c.mtc1(5, 0);
             c.lwc1(20, (c.g[SP][0] as u32).wrapping_add(0x10));
-            return Ok(());
+            Ok(())
         }
     }
 }

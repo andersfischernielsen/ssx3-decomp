@@ -742,7 +742,7 @@ pub fn lobby_menu_show_error(c: &mut Cpu, this: u64, error: u64) -> Flow {
                 show_error_mode(c, this, 0x15)
             }
         }
-        5 | 6 | 7 => show_error_mode(c, this, 0x16),
+        5..=7 => show_error_mode(c, this, 0x16),
         9 => show_error_mode(c, this, 0x17),
         11 => show_error_mode(c, this, 0x18),
         _ => Ok(()),
@@ -883,11 +883,9 @@ fn update_state_step(c: &mut Cpu, this: u64, state: u64) -> Flow {
                 wr(c, this, lm::STATE, 0xa);
             }
         }
-        24 => {
-            if call(c, callee::MENU_SYS_BUSY, &[menu])? == 0 {
-                push_page(c, this, lm::OCCUPANTS)?;
-                wr(c, this, lm::STATE, 0xc);
-            }
+        24 if call(c, callee::MENU_SYS_BUSY, &[menu])? == 0 => {
+            push_page(c, this, lm::OCCUPANTS)?;
+            wr(c, this, lm::STATE, 0xc);
         }
         _ => {}
     }
@@ -2199,7 +2197,7 @@ flow_adapter!(
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_d200,
         lobby_menu_init_message_page_a,

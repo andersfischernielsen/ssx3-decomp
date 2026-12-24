@@ -439,7 +439,7 @@ pub fn ssx_audio_system_is_race_type6_to8(c: &mut Cpu) -> R<u32> {
     let inst = call4(c, BE_GET_INSTANCE, [0, 0, 0, 0])?;
     let _ = call4(c, BE_GET_INTERFACE, [inst, 0, 0, 0])?;
     let b = c.lb(GLOBAL_RACE_TYPE) as i64;
-    Ok(((b >= 6) && (b < 9)) as u32)
+    Ok((6..9).contains(&b) as u32)
 }
 
 /// `bool SSXAudioSystem_IsRaceType9to11(self)` (0x2a4368): whether the signed race type byte is
@@ -448,7 +448,7 @@ pub fn ssx_audio_system_is_race_type9_to11(c: &mut Cpu) -> R<u32> {
     let inst = call4(c, BE_GET_INSTANCE, [0, 0, 0, 0])?;
     let _ = call4(c, BE_GET_INTERFACE, [inst, 0, 0, 0])?;
     let b = c.lb(GLOBAL_RACE_TYPE) as i64;
-    Ok(((b >= 9) && (b < 12)) as u32)
+    Ok((9..12).contains(&b) as u32)
 }
 
 // --- Race-result state. ------------------------------------------------------------------------
@@ -526,9 +526,9 @@ pub fn ssx_audio_system_store_race_result(
         let value = c.lw(state) as i64;
         early = value < limit;
     }
-    let base_a: u32;
-    if early {
-        base_a = rd32(c, this.wrapping_add(RR_ACC_A));
+
+    let base_a: u32 = if early {
+        rd32(c, this.wrapping_add(RR_ACC_A))
     } else {
         wr32(c, this.wrapping_add(RR_PENDING), 1);
         if flags != 0 && c.lw(state) == 3 {
@@ -540,8 +540,8 @@ pub fn ssx_audio_system_store_race_result(
         let info = call4(c, GET_TRACK_INFO, [iface, 0, 0, 0])?;
         let track = rd32(c, info as u32);
         wr32(c, this.wrapping_add(RR_TRACK), track);
-        base_a = rd32(c, this.wrapping_add(RR_ACC_A));
-    }
+        rd32(c, this.wrapping_add(RR_ACC_A))
+    };
     let base_b = rd32(c, this.wrapping_add(RR_ACC_B));
     let next_a = base_a.wrapping_add(add_a);
     let next_b = base_b.wrapping_add(add_b);

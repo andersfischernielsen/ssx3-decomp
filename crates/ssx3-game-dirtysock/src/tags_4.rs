@@ -169,11 +169,13 @@ pub(crate) struct Tm {
 pub(crate) fn seconds_to_calendar(c: &mut Cpu, secs: u32) -> Tm {
     let days_u = secs / 86400;
     let rem = secs % 86400;
-    let mut tm = Tm::default();
-    tm.sec = rem % 60;
     let rest = rem / 60;
-    tm.min = rest % 60;
-    tm.hour = rest / 60;
+    let mut tm = Tm {
+        sec: rem % 60,
+        min: rest % 60,
+        hour: rest / 60,
+        ..Tm::default()
+    };
     let mut days = days_u as i32;
     let mut y: i32 = 1970;
     let mut ylen: i32;
@@ -788,12 +790,9 @@ pub fn tag_field_get_date(c: &mut Cpu, data: u64, dflt: u64) -> R<u64> {
                         && mon_i < 13
                         && mday_i > 0
                         && mday_i < 32;
-                    let time_ok = hour_i >= 0
-                        && hour_i < 24
-                        && min_i >= 0
-                        && min_i < 60
-                        && sec_i >= 0
-                        && sec_i < 62;
+                    let time_ok = (0..24).contains(&hour_i)
+                        && (0..60).contains(&min_i)
+                        && (0..62).contains(&sec_i);
                     if date_ok && time_ok {
                         c.sw(local.wrapping_add(TM_SEC), sx(sec));
                         c.sw(local.wrapping_add(TM_MIN), sx(min));

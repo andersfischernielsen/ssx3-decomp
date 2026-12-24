@@ -298,8 +298,8 @@ pub fn libmpeg_decode_frame_pic(
     let dec = c.lw(mpeg.wrapping_add(MPEG_DECODER)) as u32;
     let dec_full = sx(dec);
     let mut flag: u64 = 0;
-    let ret: u64;
-    if arg2_full == u64::MAX || (arg1_full as i64) < (arg2_full as i64) {
+
+    let ret: u64 = if arg2_full == u64::MAX || (arg1_full as i64) < (arg2_full as i64) {
         let counted = c.lw(dec.wrapping_add(DEC_F8)) != 0;
         if !counted {
             c.sw(mpeg.wrapping_add(MPEG_FRAME_NO), 0);
@@ -311,13 +311,13 @@ pub fn libmpeg_decode_frame_pic(
             let r = call_full(c, LIBMPEG_DECODE_SLICES, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
             slices = (0u64 < r) as u64;
         }
-        ret = slices;
+        slices
     } else {
         let r = call_full(c, LIBMPEG_SETUP_REF_FRAMES, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
         flag = 1;
         call_full(c, LIBMPEG_CALLBACK_NODATA, [mpeg_full, 0, 0, 0, 0, 0, 0, 0])?;
-        ret = r;
-    }
+        r
+    };
     let frames = c.lw(dec.wrapping_add(DEC_FRAMES));
     let frame_count = c.lw(dec.wrapping_add(DEC_F4));
     call_full(

@@ -497,10 +497,8 @@ fn attached_emitter_fx_update_one(
     let off_z = off_z * scale_z;
     let zero = FpuF32::ZERO;
     let mut transform = true;
-    if off_x.eq_s(zero) {
-        if off_y.eq_s(zero) {
-            transform = !off_z.eq_s(zero);
-        }
+    if off_x.eq_s(zero) && off_y.eq_s(zero) {
+        transform = !off_z.eq_s(zero);
     }
     if transform {
         let rows = bone_matrix_rows(c, fx, model, point);

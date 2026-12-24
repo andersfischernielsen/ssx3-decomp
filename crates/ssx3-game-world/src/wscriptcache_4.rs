@@ -322,7 +322,7 @@ pub fn t_wscript_cache_relocate(
                     let more = i < count;
                     let hi = (word >> 16) as u16 as i16 as i64;
                     c.sw(o.wrapping_add(0x28), hi as u64);
-                    let a = (word & 0xffff) as u32;
+                    let a = word & 0xffff;
                     c.sw(o.wrapping_add(0x1c), (a.wrapping_shl(16) | a) as u64);
                     if !more {
                         break;

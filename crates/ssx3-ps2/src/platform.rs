@@ -83,6 +83,8 @@ pub fn machine_of(p: &mut Box<dyn Platform>) -> &mut Machine {
 
 /// Shared-reference form of [`machine_of`].
 #[inline]
+// The boxed `'static` object is what upcasts to `Any`.
+#[allow(clippy::borrowed_box)]
 pub fn machine_ref(p: &Box<dyn Platform>) -> &Machine {
     let any: &dyn std::any::Any = &**p;
     any.downcast_ref::<Machine>()
@@ -132,7 +134,7 @@ pub fn mmio_profile() -> Vec<(u32, bool, u64)> {
         .flat_map(|m| m.iter())
         .map(|(&(a, w), &n)| (a, w, n))
         .collect();
-    v.sort_by(|a, b| b.2.cmp(&a.2));
+    v.sort_by_key(|a| std::cmp::Reverse(a.2));
     v
 }
 

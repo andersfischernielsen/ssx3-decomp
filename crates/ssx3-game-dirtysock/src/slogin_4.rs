@@ -238,8 +238,8 @@ pub fn slogin_mc_init(c: &mut Cpu, devices: u32, record: u32, heap: u32) -> R<u3
             if count == 8 {
                 return Ok(12);
             }
-            let next;
-            if entry == 9 {
+
+            let next = if entry == 9 {
                 let iface_all = rd32(c, gp(c, MC_REQ_DRIVER_GP));
                 for bit in 0..8u32 {
                     let v = (c.lhu(iface_all) as u32) | (1u32.wrapping_shl(bit & 31));
@@ -248,14 +248,14 @@ pub fn slogin_mc_init(c: &mut Cpu, devices: u32, record: u32, heap: u32) -> R<u3
                         deliver_event_here(c, INIT_ALL_DEVICES_HEAD);
                     }
                 }
-                next = ptr.wrapping_add(4);
+                ptr.wrapping_add(4)
             } else {
                 let idx = c.lhu(ptr) as u32;
                 let bit = 1u32.wrapping_shl(idx & 31);
                 let v = (c.lhu(iface0) as u32) | bit;
                 c.sh(iface0, v as u64);
-                next = ptr.wrapping_add(4);
-            }
+                ptr.wrapping_add(4)
+            };
             count = (count.wrapping_add(1)) & 0xff;
             if c.lw(next) == u64::MAX {
                 break;

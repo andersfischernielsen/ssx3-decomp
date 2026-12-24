@@ -2737,7 +2737,7 @@ pub fn room_popup_v21_a(c: &mut Cpu) {
 
 /// This unit's replacements: none yet. The orchestrator installs a candidate only after its
 /// boundary test, its argument audit and the runtime gate pass.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001a_94d8,
         online_select_empty_child_handler_a,

@@ -197,7 +197,7 @@ pub fn gm_handler7_v06(c: &mut Cpu, self_full: u64) -> R<u32> {
     let iface = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
     let state = call_full(c, FUNC_144BE0, [iface, 0, 0, 0, 0, 0, 0, 0])?;
     let state_i = state as i64;
-    if state_i >= 17 && state_i < 22 {
+    if (17..22).contains(&state_i) {
         let a1 = c.lb(EVENT_MODE);
         let a2 = c.lh(self_low.wrapping_add(PH_OFFSET));
         let a3 = c.lhu(self_low.wrapping_add(PH_COUNT));

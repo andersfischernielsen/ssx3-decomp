@@ -1414,7 +1414,7 @@ fn ssxapp_boot_load_resume(c: &mut Cpu) {
                     c.g[A0][0] = c.g[V0][0];
                     c.g[A1][0] = sx((c.g[A1][0] as u32) >> 12);
                     c.g[RA][0] = sx(0x00228634);
-                    c.g[A1][0] = c.g[A1][0] & 0x3;
+                    c.g[A1][0] &= 0x3;
                     call_ptr(c, 0x00289d08, 0x00228634)?;
                     c.g[RA][0] = sx(0x0022863c);
                     c.g[A0][0] = c.g[V0][0];
@@ -1519,7 +1519,7 @@ fn ssxapp_boot_load_resume(c: &mut Cpu) {
                     c.sdr(8, c.g[V1][0] as u32);
                     c.g[A1][0] = c.lw(c.g[SP][0] as u32);
                     c.g[RA][0] = sx(0x00228700);
-                    c.g[A1][0] = c.g[A1][0] & 0xf;
+                    c.g[A1][0] &= 0xf;
                     call_ptr(c, 0x00287410, 0x00228700)?;
                     c.g[RA][0] = sx(0x00228708);
                     call_ptr(c, 0x0028b180, 0x00228708)?;
@@ -1621,7 +1621,7 @@ fn ssxapp_boot_load_resume(c: &mut Cpu) {
                     c.g[A1][0] = c.lw(c.g[SP][0] as u32);
                     c.g[A1][0] = sx((c.g[A1][0] as u32) >> 8);
                     c.g[RA][0] = sx(0x002287c4);
-                    c.g[A1][0] = c.g[A1][0] & 0xf;
+                    c.g[A1][0] &= 0xf;
                     call_ptr(c, 0x00287488, 0x002287c4)?;
                     c.g[RA][0] = sx(0x002287cc);
                     call_ptr(c, 0x0028b180, 0x002287cc)?;
@@ -1722,7 +1722,7 @@ fn ssxapp_boot_load_resume(c: &mut Cpu) {
                     c.sdr(9, c.g[V1][0] as u32);
                     c.g[A1][0] = c.lbu(c.g[SP][0] as u32);
                     c.g[RA][0] = sx(0x00228884);
-                    c.g[A1][0] = c.g[A1][0] >> 4;
+                    c.g[A1][0] >>= 4;
                     call_ptr(c, 0x00287520, 0x00228884)?;
                     c.g[RA][0] = sx(0x0022888c);
                     call_ptr(c, 0x0028b180, 0x0022888c)?;
@@ -1824,7 +1824,7 @@ fn ssxapp_boot_load_resume(c: &mut Cpu) {
                     c.g[A1][0] = c.lw(c.g[SP][0] as u32);
                     c.g[A1][0] = sx(((c.g[A1][0] as u32) as i32 >> 17) as u32);
                     c.g[RA][0] = sx(0x00228948);
-                    c.g[A1][0] = c.g[A1][0] & 0x1;
+                    c.g[A1][0] &= 0x1;
                     call_ptr(c, 0x00287558, 0x00228948)?;
                     c.g[RA][0] = sx(0x00228950);
                     c.g[S2][0] = sx((c.g[S7][0] as u32).wrapping_add(0x5610));
@@ -1925,7 +1925,7 @@ fn ssxapp_boot_load_resume(c: &mut Cpu) {
                     c.sdr(2, c.g[V1][0] as u32);
                     c.g[A1][0] = c.lh((c.g[SP][0] as u32).wrapping_add(0x2));
                     c.g[RA][0] = sx(0x00228a04);
-                    c.g[A1][0] = c.g[A1][0] & 0x1;
+                    c.g[A1][0] &= 0x1;
                     call_ptr(c, 0x002875d0, 0x00228a04)?;
                     c.g[RA][0] = sx(0x00228a0c);
                     call_ptr(c, 0x002b4b08, 0x00228a0c)?;
@@ -2239,7 +2239,7 @@ pub(crate) fn ssxapp_boot_load_body(c: &mut Cpu) -> Flow {
     c.g[A1][0] = c.lw((c.g[S7][0] as u32).wrapping_add(BOOT_BEOPT_OFF));
     c.g[A0][0] = c.g[V0][0];
     c.g[A1][0] = sx((c.g[A1][0] as u32) >> 12);
-    c.g[A1][0] = c.g[A1][0] & 0x3;
+    c.g[A1][0] &= 0x3;
     call_ptr(c, 0x0028_9d08, 0x0022_8634)?; // cSSXAudio_BEAudioModeToAudioMode
     c.g[A0][0] = c.g[V0][0];
     call_ptr(c, 0x0028_4bb0, 0x0022_863c)?; // SSXAUDIO_Init
@@ -2268,7 +2268,7 @@ pub(crate) fn ssxapp_boot_load_body(c: &mut Cpu) -> Flow {
     c.cycles += 15;
     boot_cfg_tail(c, 5, 2);
     c.g[A1][0] = sx((c.lw(sp(c)) as u32) >> 8);
-    c.g[A1][0] = c.g[A1][0] & 0xf;
+    c.g[A1][0] &= 0xf;
     call_ptr(c, 0x0028_7488, 0x0022_87c4)?; // cSSXAudio_SetSFXVolume (speechVol)
 
     // Cfg_82D0().musicVol: copy C, its tail, then func_00287520.
@@ -2289,7 +2289,7 @@ pub(crate) fn ssxapp_boot_load_body(c: &mut Cpu) -> Flow {
     c.cycles += 14;
     boot_cfg_tail(c, 5, 8);
     c.g[A1][0] = sx(((c.lw(sp(c)) as u32) as i32 >> 17) as u32);
-    c.g[A1][0] = c.g[A1][0] & 0x1;
+    c.g[A1][0] &= 0x1;
     call_ptr(c, 0x0028_7558, 0x0022_8948)?; // cSSXAudio_SetDJSpeech
 
     // Cfg_82D0().iUseArcadeSFX: copy E, its tail, then cSSXAudio_SetArcadeSFX.
@@ -2306,7 +2306,7 @@ pub(crate) fn ssxapp_boot_load_body(c: &mut Cpu) -> Flow {
     c.cycles += 15;
     boot_cfg_tail(c, 18, 2);
     c.g[A1][0] = c.lh(sp(c).wrapping_add(0x2));
-    c.g[A1][0] = c.g[A1][0] & 0x1;
+    c.g[A1][0] &= 0x1;
     call_ptr(c, 0x0028_75d0, 0x0022_8a04)?; // cSSXAudio_SetArcadeSFX
 
     // WORLDTRIGGERMANAGER_Init, then the command-line track.

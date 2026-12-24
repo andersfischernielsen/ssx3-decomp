@@ -73,7 +73,7 @@ const RIDER_BONE: u32 = 0x8a4;
 const RIDER_AI_DELTA: u32 = 0x38;
 const RIDER_AI_FN: u32 = 0x3c;
 
-/// `RiderModel::SkelMatricesScaled` and the `0x40`-byte matrix stride.
+// `RiderModel::SkelMatricesScaled` and the `0x40`-byte matrix stride.
 
 /// `cDynamicColourEmitter` fields: vtable pointer, rate and the restart method slot (`+0x18`).
 const EMITTER_RATE: u32 = 0x58;

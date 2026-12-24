@@ -397,7 +397,14 @@ impl Strips {
     fn finish(mut self) -> Option<Vec<u128>> {
         self.header?;
         self.close();
-        Some(self.data.chunks_exact(2).map(|d| qw(d[0], d[1])).collect())
+        Some(
+            self.data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|d| qw(d[0], d[1]))
+                .collect(),
+        )
     }
 }
 

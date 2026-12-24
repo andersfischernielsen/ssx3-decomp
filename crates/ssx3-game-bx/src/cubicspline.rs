@@ -326,7 +326,7 @@ pub fn mem_pool_alloc(c: &mut Cpu, size: u64, align: u64) -> R<u64> {
         a0 = 0x201;
         v0 = 7;
     } else {
-        let pad = (0u32.wrapping_sub((chosen as u32) & 3) & 3) as u32;
+        let pad = 0u32.wrapping_sub((chosen as u32) & 3) & 3;
         let size_sx = sx((chosen as u32).wrapping_add(pad));
         a0 = size_sx;
         if size_sx < 9 {

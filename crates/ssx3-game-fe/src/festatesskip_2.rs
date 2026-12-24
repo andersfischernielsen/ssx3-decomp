@@ -867,8 +867,8 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     c.f[12] = draw_pos[0].0;
     c.f[13] = draw_pos[1].0;
     with_stack(c, 0x10, |c, buf| {
-        c.sb(buf, u64::from(letter));
-        c.sb(buf + 1, u64::from(terminator));
+        c.sb(buf, letter);
+        c.sb(buf + 1, terminator);
         c.sb(buf + 2, 0);
         call(c, FONT_DRAW_TEXT, &[font, sx(buf)])
     })?;
@@ -2022,7 +2022,7 @@ pub fn hud_draw_rider_indicator_a(c: &mut Cpu) {
 /// This unit's replacements. The HUD getters, the measure and the alignment are owned results
 /// (`hud_elements`, `text_draw::measure_text_value`, `text_layout::font_measure_text_w`), so none
 /// of these bodies reads a callee-written stack vector back.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001f_1e28, hud_draw_text_lerp_a, "HUD_DrawTextLerp"),
     (0x001f_22e8, hud_draw_text_elem_w_a, "HUD_DrawTextElemW"),
     (0x001f_25e0, hud_draw_text_lerp_w_a, "HUD_DrawTextLerpW"),

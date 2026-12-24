@@ -1454,7 +1454,7 @@ pub mod peaktexts {
         )
     }
 
-    pub const ENTRIES: &[(u32, GuestFn, &'static str)] = &[(
+    pub const ENTRIES: &[(u32, GuestFn, &str)] = &[(
         0x0020_0de8,
         setup_peak_texts_a,
         "EventSelect_SetupPeakTexts",
@@ -2181,7 +2181,7 @@ pub mod widgetaction {
         finish_panels(c, this)
     }
 
-    pub const ENTRIES: &[(u32, GuestFn, &'static str)] =
+    pub const ENTRIES: &[(u32, GuestFn, &str)] =
         &[(0x0020_18a8, widget_action_a, "EventSelect_OnWidgetAction")];
 }
 
@@ -2904,7 +2904,7 @@ pub mod peaklist {
 
     value_adapter!(refresh_peak_list_a, refresh_peak_list, this = 0);
 
-    pub const ENTRIES: &[(u32, GuestFn, &'static str)] = &[(
+    pub const ENTRIES: &[(u32, GuestFn, &str)] = &[(
         0x0020_3d40,
         refresh_peak_list_a,
         "EventSelect_RefreshPeakList",
@@ -3689,7 +3689,7 @@ pub mod peakgoals {
 
     value_adapter!(refresh_peak_goals_a, refresh_peak_goals, this = 0);
 
-    pub const ENTRIES: &[(u32, GuestFn, &'static str)] = &[(
+    pub const ENTRIES: &[(u32, GuestFn, &str)] = &[(
         0x0020_5098,
         refresh_peak_goals_a,
         "EventSelect_RefreshPeakGoals",
@@ -4067,7 +4067,7 @@ pub mod eventpaths {
     value_adapter!(show_event_paths_a, show_event_paths, this = 0, name = 1);
 
     /// (address, adapter, our name) of the functions of this module.
-    pub const ENTRIES: &[(u32, GuestFn, &'static str)] = &[
+    pub const ENTRIES: &[(u32, GuestFn, &str)] = &[
         (0x0020_4ff0, get_medal_text_a, "EventSelect_GetMedalText"),
         (
             0x0020_6690,
@@ -4739,7 +4739,7 @@ pub mod eventlist {
     }
     value_adapter!(refresh_event_list_a, refresh_event_list, this = 0);
 
-    pub const ENTRIES: &[(u32, GuestFn, &'static str)] = &[(
+    pub const ENTRIES: &[(u32, GuestFn, &str)] = &[(
         0x0020_7430,
         refresh_event_list_a,
         "EventSelect_RefreshEventList",
@@ -5171,7 +5171,7 @@ pub mod mode {
     }
     value_adapter!(update_mode_panels_a, update_mode_panels, this = 0);
 
-    pub const ENTRIES: &[(u32, GuestFn, &'static str)] = &[
+    pub const ENTRIES: &[(u32, GuestFn, &str)] = &[
         (0x0020_30a0, set_mode_a, "EventSelect_SetMode"),
         (
             0x0020_2ad8,
@@ -5198,7 +5198,7 @@ pub use widgetaction::widget_action_a;
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0020_0700, init_a, "EventSelect_Init"),
     (
         0x0020_09d0,

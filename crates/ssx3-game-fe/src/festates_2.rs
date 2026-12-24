@@ -957,7 +957,7 @@ pub fn hud1p_draw_mission_status_a(c: &mut Cpu) {
 }
 
 /// This unit's replacements.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001e_9a30, hud1p_ctor_a, "cOVStateHUD1P_ctor"),
     (0x001e_c1f0, hud1p_handle_event_a, "cOVStateHUD1P_v24"),
     (0x0021_cba0, hud1p_ctor_2_a, "cOVStateHUD1P_ctor_2"),

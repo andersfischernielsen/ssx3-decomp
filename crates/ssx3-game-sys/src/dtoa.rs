@@ -2491,13 +2491,12 @@ fn dtoa_bignum(c: &mut Cpu, st: &mut Dtoa, g: &Bigs) -> R<Fin> {
     st.mlo = 0;
     let shortest = g.mode < 2;
     if g.leftright {
-        let i;
-        if shortest {
-            i = if g.denorm {
+        let i = if shortest {
+            if g.denorm {
                 g.be.wrapping_add(0x433)
             } else {
                 54 - g.bbits
-            };
+            }
         } else {
             let j = st.ilim.wrapping_sub(1);
             if m5 >= j {
@@ -2513,8 +2512,8 @@ fn dtoa_bignum(c: &mut Cpu, st: &mut Dtoa, g: &Bigs) -> R<Fin> {
                 m2 = m2.wrapping_sub(i0);
                 i0 = 0;
             }
-            i = i0;
-        }
+            i0
+        };
         b2 = b2.wrapping_add(i);
         s2 = s2.wrapping_add(i);
         st.mhi = callx(c, I2B, &[w(reent), 1])? as u32;

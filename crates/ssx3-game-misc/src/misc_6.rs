@@ -1318,13 +1318,10 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 fn a_logf(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let x = farg(c, 0);
-    match logf(c, x) {
-        Ok(v) => {
-            set_fret(c, v);
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-        Err(_) => {}
+    if let Ok(v) = logf(c, x) {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 

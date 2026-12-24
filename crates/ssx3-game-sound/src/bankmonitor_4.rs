@@ -457,7 +457,7 @@ pub fn path_select_branch(c: &mut Cpu, node: i64, lane_arg: i64) -> i32 {
     let record = node_base.wrapping_add(record_offset);
     let header = c.lw(record);
     let header32 = header as u32;
-    let tracker_table = net.wrapping_add(((header32 >> 14) & 0x7c) as u32);
+    let tracker_table = net.wrapping_add((header32 >> 14) & 0x7c);
     let tracker = rd32(c, tracker_table.wrapping_add(NET_TRACKERS));
     let tracker_node = c.lh(tracker.wrapping_add(TRACKER_NODE)) as i16 as i64;
     let branches = record.wrapping_add(NODE_BRANCHES);
@@ -510,8 +510,8 @@ pub fn path_select_branch(c: &mut Cpu, node: i64, lane_arg: i64) -> i32 {
             loop {
                 let lo = c.lb(cursor) as i32;
                 let hi = c.lb(cursor.wrapping_add(1)) as i32;
-                let mut d_lo = sx((lo as u32).wrapping_sub(lane32) as u32) as i64;
-                let mut d_hi = sx((hi as u32).wrapping_sub(lane32) as u32) as i64;
+                let mut d_lo = sx((lo as u32).wrapping_sub(lane32)) as i64;
+                let mut d_hi = sx((hi as u32).wrapping_sub(lane32)) as i64;
                 if !(-1i64 < d_lo) {
                     d_lo = sx(0u32.wrapping_sub(d_lo as u32) as u32) as i64;
                 }
@@ -757,12 +757,11 @@ fn set_track_values(c: &mut Cpu, mask: u32, value: u32) -> R<()> {
         let next_map = map_index.wrapping_add(1);
         if loaded != 0 {
             let flags = rd32(c, base.wrapping_add(MAP_FLAGS));
-            if ((flags & 0xf000_0000) & mask) != 0 {
-                if ((flags & 0x0f00_0000) & mask) != 0 {
-                    if gcall(c, PATH_SELECT_MAP, [map_index & 0xff])? != 0 {
-                        set_map_tracks(c, value)?;
-                    }
-                }
+            if ((flags & 0xf000_0000) & mask) != 0
+                && ((flags & 0x0f00_0000) & mask) != 0
+                && gcall(c, PATH_SELECT_MAP, [map_index & 0xff])? != 0
+            {
+                set_map_tracks(c, value)?;
             }
         }
         map_index = next_map;

@@ -365,7 +365,7 @@ pub fn history_find(c: &mut Cpu, table: u32, key: u32) -> u32 {
         .wrapping_add((w.wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc)
         .wrapping_add(cols * 4);
     let off = if flags & 0x80 != 0 {
-        (w + 7) / 8 + 1
+        w.div_ceil(8) + 1
     } else {
         0
     };
@@ -996,18 +996,18 @@ pub fn eval_part_choice(c: &mut Cpu, key: u32, event: u32, args: u32, negmask: u
             let tag = tags.wrapping_add(3 * j);
             let id = rb(c, tag);
             let index = rb(c, tag + 1);
-            let value;
-            if k == 20 {
+
+            let value = if k == 20 {
                 if index != 0 {
                     continue;
                 }
-                value = 0;
+                0
             } else {
                 if index != k {
                     continue;
                 }
-                value = rw(c, args.wrapping_add(k << 2));
-            }
+                rw(c, args.wrapping_add(k << 2))
+            };
             let mask = (1u32 << (7u32.wrapping_sub(j) & 31)) & 0xff;
             let hook = rw(c, HOOKS + HOOK_CONDITION);
             let answer = if hook == 0 {
@@ -1319,7 +1319,7 @@ pub fn history_push(c: &mut Cpu, table: u32, key: u32) {
         .wrapping_add((w.wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc)
         .wrapping_add(cols * 4);
     let extra = if flags & 0x80 != 0 {
-        (w + 7) / 8 + 1
+        w.div_ceil(8) + 1
     } else {
         0
     };
@@ -1774,7 +1774,7 @@ pub fn add_bank(c: &mut Cpu, table: u32) -> i32 {
         .wrapping_add(cols * 4);
     let subset = flags & 0x80 != 0;
     if history != 0 {
-        let extra = if subset { (w + 7) / 8 + 1 } else { 0 };
+        let extra = if subset { w.div_ceil(8) + 1 } else { 0 };
         let ring = rows_end.wrapping_add(extra);
         if rb(c, ring) != 0 {
             return -1;

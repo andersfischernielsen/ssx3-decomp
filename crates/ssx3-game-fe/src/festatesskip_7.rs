@@ -38,6 +38,7 @@
 //! - 14 virtual calls, `BEI_GetInstance/GetInterface`, `Font_FindLineBreak`, `TrickBuildName`,
 //!   `WScriptMan_GetHudTargetHeight`, `HUD_AlignX/Y`, `HUD_GetElemColorRotated` have no owned result;
 //! - no fixture bounds its 533 branches (HUD modes x rider states x message states x race types).
+//!
 //! A blind rewrite without a compiler and fixtures would be unverifiable, so none is authored.
 //!
 //! No typed body is installed here. `TYPED` is empty on purpose and no adapter is authored.
@@ -46,7 +47,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 /// Nothing is installed yet: the assigned entry remains legacy (reason and frontier in
 /// `target/gate/native/n19/festatesskip_7/report.txt` and `candidates.json`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[];
+pub const TYPED: &[(u32, GuestFn, &str)] = &[];
 
 /// Authored adapters: none (the entry is left legacy).
 #[cfg(test)]

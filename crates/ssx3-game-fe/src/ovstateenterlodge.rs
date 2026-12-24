@@ -997,7 +997,7 @@ pub fn bc_fail_ctor_a(c: &mut Cpu) {
     }
 }
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001f_7198, enter_lodge_init_a, "OVScreenEnterLodge_Init"),
     (
         0x001f_72b8,

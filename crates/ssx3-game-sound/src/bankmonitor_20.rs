@@ -191,7 +191,7 @@ pub fn func_003bed30(c: &mut Cpu, mode: u64, quality: u64, raw_buf: u32) -> u32 
         return 0xffff_ffff;
     };
     c.sb(base.wrapping_add(1), ch as u64);
-    c.sb(base, mode as u64);
+    c.sb(base, mode);
     wr32(c, base.wrapping_add(8), 0);
     let mut t0 = a2_m1.wrapping_add(0x99);
     let mut j: u32 = 0;

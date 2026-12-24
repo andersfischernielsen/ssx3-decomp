@@ -284,7 +284,7 @@ fn classify_box(c: &mut Cpu, node: u32, box_off: u32, sphere: u32, frustum: u32)
     let max0 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(0x0c));
     let max1 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(0x10));
     let max2 = c.bus.read32(node.wrapping_add(box_off).wrapping_add(0x14));
-    let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1) as u32);
+    let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1));
     c.vu0().set_vf(20, [min0, min1, min2, NASH_BOX_ONE]);
     c.vu0().set_vf(21, [max0, max1, max2, NASH_BOX_ONE]);
     c.lqc2(22, node.wrapping_add(sphere));
@@ -459,7 +459,7 @@ pub fn crowd_man2d_remove_by_type(c: &mut Cpu, this_full: u64, kind_full: u64) -
             .wrapping_add(i.wrapping_mul(4));
         let word = rd32(c, slot);
         if word != 0xffff_ffff {
-            let kind = c.lbu(slot) as u64;
+            let kind = c.lbu(slot);
             if kind == kind_full {
                 call_full(
                     c,
@@ -765,7 +765,7 @@ pub fn nash_classify_instance(
 ) -> R<()> {
     let cell = cell_full as u32;
     if node_full == 0 {
-        let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1) as u32);
+        let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1));
         return classify_insert(
             c,
             cell_full,
@@ -853,7 +853,7 @@ pub fn nash_classify_patch(
 ) -> R<()> {
     let cell = cell_full as u32;
     if node_full == 0 {
-        let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1) as u32);
+        let old_handle = sx(c.vu0().read_ctrl(NASH_VU_VI1));
         return classify_insert(
             c,
             cell_full,

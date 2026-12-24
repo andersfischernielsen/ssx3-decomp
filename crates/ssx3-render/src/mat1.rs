@@ -296,15 +296,7 @@ fn exec(
                 m.st_mask(slot, m.ld(tag), 0b0111);
             }
             let pos = m.ilw(LAST_TOP, 0);
-            draw(
-                &mut m,
-                grid,
-                pos,
-                top.wrapping_add(UV2),
-                false,
-                kick,
-                gpu.as_deref_mut(),
-            );
+            draw(&mut m, grid, pos, top.wrapping_add(UV2), false, kick, gpu);
         }
     }
     true
@@ -320,7 +312,7 @@ fn gpu_ok(m: &Mem, first: First, pass2: Pass2, g: Grid, top: u16) -> bool {
     let row = 2 * g.n;
     let tables =
         pk[0] == row * s.a && pk[1] == row * s.b && pk[2] == 3 * pk[0] && pk[3] == 3 * pk[1];
-    let rows = s.b_offset % g.n == 0 && s.b_offset / g.n + s.b < g.n && s.a < g.n;
+    let rows = s.b_offset.is_multiple_of(g.n) && s.b_offset / g.n + s.b < g.n && s.a < g.n;
     let pos = match first {
         First::Draw(_) => top,
         _ => m.ilw(LAST_TOP, 0),

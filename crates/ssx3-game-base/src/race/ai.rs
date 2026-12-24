@@ -73,7 +73,7 @@ impl Ai {
     /// `players[0]`); `None` outside the tables or off a word.
     pub fn table_word(&self, off: u32) -> Option<u32> {
         let at = |base: u32| ((off - base) / 4) as usize;
-        if off % 4 != 0 {
+        if !off.is_multiple_of(4) {
             return None;
         }
         match off {

@@ -6,7 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-pollster = "1.0.1"
 ssx3-core.workspace = true
 wgpu = "31.0.0"
 winit = "0.30"
+
+[lints]
+workspace = true

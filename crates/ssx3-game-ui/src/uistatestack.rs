@@ -160,15 +160,15 @@ pub fn ui_state_mgr_switch_state_immediate(
 ) -> R<u64> {
     let st_ptr = st as u32;
     let cur = call_full(c, GET_ACTIVE_STATE, [mgr, 0, 0, 0, 0, 0, 0, 0])?;
-    let bit;
-    if cur == 0 {
+
+    let bit = if cur == 0 {
         let word = rd32(c, st_ptr.wrapping_add(NODE_FLAGS));
         wr32(
             c,
             st_ptr.wrapping_add(NODE_FLAGS),
             (word & !NODE_ID_MASK) | NODE_B9,
         );
-        bit = 1u32;
+        1u32
     } else {
         let cur_ptr = cur as u32;
         let word = rd32(c, cur_ptr.wrapping_add(NODE_FLAGS));
@@ -177,8 +177,8 @@ pub fn ui_state_mgr_switch_state_immediate(
             let promoted = (promoted & !NODE_B7) | (((a3 as u32) & 1) << 7);
             wr32(c, cur_ptr.wrapping_add(NODE_FLAGS), promoted);
         }
-        bit = (a2 as u32) & 1;
-    }
+        (a2 as u32) & 1
+    };
     let _ = call_full(c, UI_LIST_PUSH_FRONT, [mgr, st, 0, 0, 0, 0, 0, 0])?;
     let word = rd32(c, st_ptr.wrapping_add(NODE_FLAGS));
     let final_word = (word & !NODE_B5) | ((bit & 1) << 5);
@@ -673,17 +673,17 @@ pub fn ui_state_mgr_push_popup(c: &mut Cpu, list: u64, state: u64) -> R<u64> {
     if popup == 0 {
         popup = call_full(c, UI_LIST_FIRST, [list, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let state_word;
-    if popup == 0 {
-        state_word = rd32(c, state_ptr.wrapping_add(STACK_FLAGS));
+
+    let state_word = if popup == 0 {
+        rd32(c, state_ptr.wrapping_add(STACK_FLAGS))
     } else {
         let popup_ptr = popup as u32;
         let word = rd32(c, popup_ptr.wrapping_add(STACK_FLAGS));
         let layer = (word >> 1) & 3;
         let new_popup = (word & !(NODE_B5 | NODE_LAYER_MASK)) | (((layer + 1) & 3) << 1);
         wr32(c, popup_ptr.wrapping_add(STACK_FLAGS), new_popup);
-        state_word = rd32(c, state_ptr.wrapping_add(STACK_FLAGS));
-    }
+        rd32(c, state_ptr.wrapping_add(STACK_FLAGS))
+    };
     wr32(
         c,
         state_ptr.wrapping_add(STACK_FLAGS),

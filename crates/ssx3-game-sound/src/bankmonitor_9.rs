@@ -577,9 +577,7 @@ pub fn music_player_start_song(
         c.sb(entry, byte as u64);
     }
 
-    let name_arg;
-    let cfg_idx;
-    if song_name != 0 {
+    let (name_arg, cfg_idx) = if song_name != 0 {
         let count = rd32(c, t.wrapping_add(MP_NUM_SONGS));
         let mut idx = count.wrapping_sub(1);
         loop {
@@ -601,16 +599,14 @@ pub fn music_player_start_song(
             }
         }
         wr32(c, t.wrapping_add(MP_CURRENT_SONG), idx);
-        name_arg = song_name;
-        cfg_idx = idx;
+        (song_name, idx)
     } else {
         let idx = rd32(c, t.wrapping_add(MP_CURRENT_SONG));
         let name_ptr = t
             .wrapping_add(MP_SONG_NAMES)
             .wrapping_add(idx.wrapping_mul(MP_NAME_STRIDE));
-        name_arg = sx(name_ptr);
-        cfg_idx = idx;
-    }
+        (sx(name_ptr), idx)
+    };
 
     let v0 = rd32(c, t);
     let bank = rd32(c, v0);

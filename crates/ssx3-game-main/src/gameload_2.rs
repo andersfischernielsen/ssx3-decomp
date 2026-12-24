@@ -98,7 +98,7 @@ mod layout {
 
 // --- GameModule fields and GP globals. ---------------------------------------------------------
 
-/// `GameModule_ProcessStateChange` state-machine fields.
+// `GameModule_ProcessStateChange` state-machine fields.
 
 /// The state objects for ids 1..16, relative to the `GameModule`.
 const PS_STATES: [u32; 16] = [
@@ -189,7 +189,7 @@ pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
         if (idx as i32) >= 0 && (idx as i32) < 16 {
             let target = rd32(c, PENDING_TABLE.wrapping_add(idx.wrapping_shl(2)));
             let d = target.wrapping_sub(PENDING_CASE0);
-            if d % 8 != 0 || d / 8 >= 16 {
+            if !d.is_multiple_of(8) || d / 8 >= 16 {
                 (c.hooks.fatal)(
                     c,
                     target,
@@ -233,7 +233,7 @@ pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
     if in_range {
         let target = rd32(c, NEXT_TABLE.wrapping_add(idx.wrapping_shl(2)));
         let d = target.wrapping_sub(NEXT_CASE0);
-        if d % 0xc != 0 || d / 0xc >= 16 {
+        if !d.is_multiple_of(0xc) || d / 0xc >= 16 {
             (c.hooks.fatal)(
                 c,
                 target,
@@ -515,16 +515,15 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
 fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     let m = m_full as u32;
     'tick: {
-        let mode: u32;
-        if input_sync == 0 {
-            mode = c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32;
+        let mode: u32 = if input_sync == 0 {
+            c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32
         } else {
             let ready = gcall(c, 0x0023_7950, [input_sync])? != 0;
             if !ready {
                 break 'tick;
             }
-            mode = c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32;
-        }
+            c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32
+        };
         if mode == 3 {
             call_full(c, 0x0023_0f40, [m_full, 0, 0, 0, 0, 0, 0, 0])?;
             gmu_process_list(c, 0x0035_4c98, 1)?;
@@ -564,10 +563,8 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     } else {
         let sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
         let mut missed = false;
-        if sync != 0 {
-            if gcall(c, 0x0023_79c8, [sync])? == 0 {
-                missed = true;
-            }
+        if sync != 0 && gcall(c, 0x0023_79c8, [sync])? == 0 {
+            missed = true;
         }
         if !missed {
             let playback = c.read_object::<GameModule, _>(m, |g| g.playback_man);

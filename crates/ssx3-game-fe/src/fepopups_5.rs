@@ -2862,7 +2862,7 @@ value_adapter!(peak_results_init_a, peak_results_init, this = 0);
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001c_a8a0,
         buy_popup_reset_params_a,

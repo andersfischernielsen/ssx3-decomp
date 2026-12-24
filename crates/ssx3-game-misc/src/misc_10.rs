@@ -616,7 +616,7 @@ pub fn rider_handle_impact(
     let method = rd32(c, vt.wrapping_add(VT_VIBRATION_BUMP + 4));
     // The vibration slot's `this` adjustment is relative to the rider, not the interface
     // subobject (`rider + 0x6c0` is only the base for the get-position/get-velocity calls).
-    gcall(c, method, &[addr_add(rider, delta as u32)])?;
+    gcall(c, method, [addr_add(rider, delta as u32)])?;
 
     let main_state = call_full(c, RIDER_GET_MAIN_STATE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
     if main_state == 2u64 {
@@ -804,7 +804,7 @@ pub fn world_obj_factory_anim_object(
     with_stack(c, 0xa0, |c, frame| -> R<()> {
         let block = frame.wrapping_add(0x10);
         wr32(c, block, u32::MAX);
-        gcall(c, MEM_COPY, &[block, WOFA_DEFAULTS, WOFA_BLOCK_BYTES])?;
+        gcall(c, MEM_COPY, [block, WOFA_DEFAULTS, WOFA_BLOCK_BYTES])?;
         Ok(())
     })?;
 

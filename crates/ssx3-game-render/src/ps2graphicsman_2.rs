@@ -199,18 +199,18 @@ pub fn tex_man_load_texture(
     use tex_load_man as tm;
     let stack = c.g[SP][0] as u32;
     let id_word = rd32(c, stack.wrapping_add(0x18));
-    let slot_id: u32;
-    if (id_word as i32) >= 0 {
+
+    let slot_id: u32 = if (id_word as i32) >= 0 {
         call_full(
             c,
             TEX_LOAD_B_ALLOC,
             [sx(man), sx(id_word), 0, 0, 0, 0, 0, 0],
         )?;
-        slot_id = id_word;
+        id_word
     } else {
         let v = call_full(c, TEX_LOAD_NB_ALLOC, [sx(man), 0, 0, 0, 0, 0, 0, 0])?;
-        slot_id = v as u32;
-    }
+        v as u32
+    };
     let tex = rd32(
         c,
         man.wrapping_add(slot_id.wrapping_shl(2))

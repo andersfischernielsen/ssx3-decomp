@@ -29,3 +29,6 @@ emu-gs = ["ssx3-ps2/emu-gs"]
 name = "fogprobe"
 path = "src/bin/fogprobe.rs"
 required-features = ["emu-gs"]
+
+[lints]
+workspace = true

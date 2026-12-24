@@ -288,10 +288,8 @@ pub fn libmpeg_setup_ref_frames(c: &mut Cpu, state: u32, second_field: u64) -> b
         if t1 == 3 {
             let c0r0 = ref_state_is_one(c, state, DEC_C0_REF0);
             let f1a4 = c.lw(state.wrapping_add(DEC_F1A4)) as u32;
-            if c0r0 || f1a4 != 0 {
-                if ref_state_is_one(c, state, DEC_C0_REF1) {
-                    t5 = 1;
-                }
+            if (c0r0 || f1a4 != 0) && ref_state_is_one(c, state, DEC_C0_REF1) {
+                t5 = 1;
             }
         } else {
             let c1r0 = ref_state_is_one(c, state, DEC_C1_REF0);
@@ -301,17 +299,15 @@ pub fn libmpeg_setup_ref_frames(c: &mut Cpu, state: u32, second_field: u64) -> b
                 false
             };
             let f1a4 = c.lw(state.wrapping_add(DEC_F1A4)) as u32;
-            if (c1r0 && c2r0) || f1a4 != 0 {
-                if two_refs_ready(c, state) {
-                    t5 = 1;
-                }
+            if ((c1r0 && c2r0) || f1a4 != 0) && two_refs_ready(c, state) {
+                t5 = 1;
             }
         }
     } else {
         // The non-B-picture path: optionally swap `ref0`/`ref1`, then `cur = ref1`.
-        let c0_ref1: u32;
-        if second_field != 0 {
-            c0_ref1 = c.lw(state.wrapping_add(DEC_C0_REF1)) as u32;
+
+        let c0_ref1: u32 = if second_field != 0 {
+            c.lw(state.wrapping_add(DEC_C0_REF1)) as u32
         } else {
             let old_c0r0 = c.lw(state.wrapping_add(DEC_C0_REF0));
             let old_c0r1 = c.lw(state.wrapping_add(DEC_C0_REF1));
@@ -325,8 +321,8 @@ pub fn libmpeg_setup_ref_frames(c: &mut Cpu, state: u32, second_field: u64) -> b
             c.sw(state.wrapping_add(DEC_C1_REF0), old_c1r1);
             c.sw(state.wrapping_add(DEC_C2_REF0), old_c2r1);
             c.sw(state.wrapping_add(DEC_C2_REF1), old_c2r0);
-            c0_ref1 = c.lw(state.wrapping_add(DEC_C0_REF1)) as u32;
-        }
+            c.lw(state.wrapping_add(DEC_C0_REF1)) as u32
+        };
         let c1_ref1 = c.lw(state.wrapping_add(DEC_C1_REF1)) as u32;
         let c2_ref1 = c.lw(state.wrapping_add(DEC_C2_REF1)) as u32;
         c.sw(state.wrapping_add(DEC_C0_CUR), c0_ref1 as u64);

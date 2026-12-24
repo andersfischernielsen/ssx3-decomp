@@ -2382,7 +2382,7 @@ fn a_mid_right_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
     ret(c);
 }
 
-/// The replacements of this unit: (address, adapter, name).
+// The replacements of this unit: (address, adapter, name).
 // --- List n6-camera-camera-4: the camera's construction and view update, the chase algorithm's
 // angles, output view, shake and heading, the streamer's view, the jitterer. -------------------
 
@@ -2429,7 +2429,7 @@ const ROT_BASE: u32 = 0x004f_f1a0;
 const ROT_PITCH_AXIS: u32 = 0x004f_f150;
 const VIEW_BASE_MATRIX: u32 = 0x004c_53a0;
 const CA_SPLINE_C: u32 = 0x334;
-/// The camera's view parameters and the rider index, the fields of the script camera.
+// The camera's view parameters and the rider index, the fields of the script camera.
 
 /// `float InputBinding_EvalFloat(InputBinding* this, int a1)` (0x320bf0): the binding's map
 /// (`+4`) evaluated with its code (`+0`) and `a1` (`InputMap_EvalFloat(map, code, a1)`; the

@@ -202,7 +202,7 @@ const HUD_MODE_5: u32 = 0x500;
 const OBJ_NODE_VTABLE: u32 = 0xc;
 const OBJ_NODE_OBJECT: u32 = 0x10;
 
-/// The game object (`cGame`, `self`) fields.
+// The game object (`cGame`, `self`) fields.
 
 /// Manager name strings (`0x0048_0000 - off`) and the ones in the `0x004a_0000` table.
 const STR_NASH: u32 = 0x004a_0000 + 0x2a58;

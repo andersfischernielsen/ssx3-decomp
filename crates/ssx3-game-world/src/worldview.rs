@@ -342,8 +342,8 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
     let dist = FpuF32(c.f[0]);
     let rec = view_record(wc, cam);
     let mut keep = rdf(c, rec.wrapping_add(VIEW_HULL_DIST));
-    let priority;
-    if dist.lt(FpuF32::ZERO) {
+
+    let priority = if dist.lt(FpuF32::ZERO) {
         let hull = c.lw(nd.wrapping_add(NODE_HULL));
         let cache = c.lw(wc);
         let id = c.lhu((hull as u32).wrapping_add(HULL_ID));
@@ -358,7 +358,7 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
         if resident == 0 {
             keep = FpuF32::ZERO;
         }
-        priority = inside_priority;
+        inside_priority
     } else {
         let range = rdf(c, rec.wrapping_add(VIEW_HULL_RANGE));
         if range.lt(dist) {
@@ -384,8 +384,8 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
                 keep = dist;
             }
         }
-        priority = prio;
-    }
+        prio
+    };
     if loaded != 0 {
         let rec2 = view_record(wc, cam);
         wrf(c, rec2.wrapping_add(VIEW_HULL_DIST), keep);

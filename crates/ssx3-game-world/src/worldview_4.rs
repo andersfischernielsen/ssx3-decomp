@@ -704,8 +704,8 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
         let mut entry = this.wrapping_add(STREAMER_ENTRIES);
         loop {
             let state = c.lw(entry);
-            let next_info;
-            if state == STATE_ACTIVE {
+
+            let next_info = if state == STATE_ACTIVE {
                 let secs = c.lw(this.wrapping_add(STREAMER_SECTIONS)) as u32;
                 let node = c.lw(secs.wrapping_add(off).wrapping_add(SECTION_TREE)) as u32;
                 let _ = call_full(
@@ -722,10 +722,10 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
                         0,
                     ],
                 )?;
-                next_info = c.lw(this.wrapping_add(STREAMER_INFO)) as u32;
+                c.lw(this.wrapping_add(STREAMER_INFO)) as u32
             } else {
-                next_info = c.lw(this.wrapping_add(STREAMER_INFO)) as u32;
-            }
+                c.lw(this.wrapping_add(STREAMER_INFO)) as u32
+            };
             index = sx((index as u32).wrapping_add(1)) as u64;
             off = sx(off.wrapping_add(SECTION_STRIDE)) as u32;
             let more = index < c.lw(next_info.wrapping_add(INFO_SECTION_COUNT));

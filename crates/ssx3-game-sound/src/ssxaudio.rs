@@ -132,7 +132,7 @@ pub fn ssx_audio_system_create(c: &mut Cpu) -> R<()> {
     let incoming = arg(c, 0);
     let singleton = gp(c).wrapping_add(0x410);
     if rd32(c, singleton) == 0 {
-        let alloc = gcall(c, EA_MEM_ALLOC_NAMED, [0x7780, 0x4828_b0, 0x8000_0400, 0])?;
+        let alloc = gcall(c, EA_MEM_ALLOC_NAMED, [0x7780, 0x0048_28b0, 0x8000_0400, 0])?;
         let built = gcall(c, AUDIO_SYSTEM_CTOR, [alloc, 1, 0x1c, 3, incoming])?;
         c.sw(singleton, built as u64);
     }
@@ -330,11 +330,11 @@ pub fn ssx_audio_system_compute_3d_pan_value(c: &mut Cpu, this: u32, emitter: u3
 }
 
 fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) -> R<FpuF32> {
-    let app = call_v0(c, SSX_AUDIO_SYSTEM_GET_APP, &[this])? as u32;
+    let app = call_v0(c, SSX_AUDIO_SYSTEM_GET_APP, [this])? as u32;
     if rd32(c, app.wrapping_add(0x84)) == 0 {
         return Ok(FpuF32::ONE);
     }
-    let module = call_v0(c, GET_GAME_MODULE, &[this])? as u32;
+    let module = call_v0(c, GET_GAME_MODULE, [this])? as u32;
     let player = rd32(c, emitter.wrapping_add(0x84));
     let players = c.read_object::<GameModule, _>(module, |g| g.view_man);
     let pos_ptr = rd32(c, emitter.wrapping_add(0x68));
@@ -504,7 +504,7 @@ pub fn ssx_audio_system_enter_game_init(c: &mut Cpu, this: u32) -> R<()> {
     let played = rd32(c, gp(c).wrapping_add(0x21e4));
     gcall(c, WORLD_TRIGGER_RESET_PLAYED, [played])?;
     gcall(c, RESTART_ALL_BOARD_LOOPS, [this])?;
-    let module = call_v0(c, GET_GAME_MODULE, &[this])? as u32;
+    let module = call_v0(c, GET_GAME_MODULE, [this])? as u32;
     let table = c.read_object::<GameModule, _>(module, |g| g.ai);
     let value = c.read_object::<Ai, _>(table, |a| a.tick);
     c.sw(this.wrapping_add(0x582c), value as u64);
@@ -527,21 +527,21 @@ fn a_ssx_audio_system_enter_game_init(c: &mut Cpu) {
 /// manager's track-group/event-mode checks allow it, restart the race sounds or track one.
 pub fn ssx_audio_system_on_reset_race(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, RESET_RACE_SOUNDS, [this])?;
-    let mut proceed = call_v0(c, IS_TRACK_GROUP_2_EVENT, &[this])? != 0;
+    let mut proceed = call_v0(c, IS_TRACK_GROUP_2_EVENT, [this])? != 0;
     if !proceed {
-        proceed = call_v0(c, IS_TRACK_GROUP_3_EVENT, &[this])? != 0;
+        proceed = call_v0(c, IS_TRACK_GROUP_3_EVENT, [this])? != 0;
     }
     if proceed {
-        let event_mode = call_v0(c, IS_EVENT_MODE_4, &[this])?;
+        let event_mode = call_v0(c, IS_EVENT_MODE_4, [this])?;
         if event_mode == 0 {
             let world = rd32(c, gp(c).wrapping_sub(0x848));
             let current = c.lw(this.wrapping_add(0x5824));
             let chain = rd32(c, world.wrapping_add(0xc0));
             let target = c.lw(chain.wrapping_add(0x70));
             if !((current as i64) < (target as i64)) {
-                let playing = call_v0(c, IS_TRACKED_SOUND_PLAYING, &[this, 0, 0])?;
+                let playing = call_v0(c, IS_TRACKED_SOUND_PLAYING, [this, 0, 0])?;
                 if playing == 0 {
-                    call_v0(c, TRACK_SOUND, &[this, 0, 0, 0xffff_ffff, 0, 0])?;
+                    call_v0(c, TRACK_SOUND, [this, 0, 0, 0xffff_ffff, 0, 0])?;
                 }
             }
         }
@@ -584,11 +584,9 @@ pub fn ssx_audio_system_set_music_volume(c: &mut Cpu, this: u32, level: u32) -> 
     gcall(c, SET_CHANNEL_VOLUME, [this, 1])?;
     c.f[12] = volume.0;
     gcall(c, SET_CHANNEL_VOLUME, [this, 8])?;
-    if rd32(c, this.wrapping_add(0x62b8)) != 0 {
-        if rd32(c, this.wrapping_add(0x608c)) != 2 {
-            c.f[12] = volume.0;
-            gcall(c, SET_CHANNEL_VOLUME, [this, 2])?;
-        }
+    if rd32(c, this.wrapping_add(0x62b8)) != 0 && rd32(c, this.wrapping_add(0x608c)) != 2 {
+        c.f[12] = volume.0;
+        gcall(c, SET_CHANNEL_VOLUME, [this, 2])?;
     }
     Ok(())
 }

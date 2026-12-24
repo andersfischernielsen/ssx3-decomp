@@ -268,7 +268,7 @@ fn ring_get(c: &mut Cpu, this: u32, idx: i64, write_snap: u32, read_snap: u32) -
     }
     let (_, slot_rem) = sdiv_rem(v1, size);
     let words = c.lw(this.wrapping_add(SYS_RING_WORDS)) as u32;
-    let addr = (slot_rem as u32).wrapping_shl(2).wrapping_add(words);
+    let addr = slot_rem.wrapping_shl(2).wrapping_add(words);
     c.lw(addr)
 }
 

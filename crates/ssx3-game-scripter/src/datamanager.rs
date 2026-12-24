@@ -890,8 +890,8 @@ pub fn script_list_check_next_ready(c: &mut Cpu, this: u32, a2: u32, a3: u32) ->
     Ok(())
 }
 
-/// `void tNISList::CheckOnLoading()` (0x277778, `ScriptList_PollLoading`): a loading list (state
-/// 1) becomes ready (2) once its head is a movie or its script's process is in state 2.
+/// `void tNISList::CheckOnLoading()` (0x277778, `ScriptList_PollLoading`): a loading list (state 1)
+/// becomes ready (2) once its head is a movie or its script's process is in state 2.
 /// `a2` / `a3` are passed on to every callee.
 pub fn script_list_poll_loading(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
     if rd(c, this, NL_STATE) != STATE_LOADING {

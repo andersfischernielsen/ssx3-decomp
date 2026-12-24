@@ -1008,7 +1008,7 @@ impl Vu {
             target,
             dest,
             value,
-            mac: Some(mac & (dest as u32 & 0xf) * 0x1111),
+            mac: Some(mac & ((dest as u32 & 0xf) * 0x1111)),
             clip: None,
         };
     }

@@ -221,8 +221,6 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
     FpuF32(gp_word(c, off))
 }
 
-/// A signed count word.
-
 /// A VU result as an FPU value (the bits move through `cfc2` / `mtc1`).
 fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)

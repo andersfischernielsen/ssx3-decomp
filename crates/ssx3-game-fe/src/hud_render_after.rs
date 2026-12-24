@@ -428,7 +428,7 @@ fn control_hint(c: &mut Cpu, r: &HudRender) -> Res<()> {
 }
 
 /// 3. The boost meter (`F & 0x200000`): the glowing sprite, its two stretched panels, the two
-/// bars, the position panels up to the ninth and the icon text.
+///    bars, the position panels up to the ninth and the icon text.
 fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let flags = r.flags as u32;
     let this = r.this;
@@ -559,7 +559,7 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
 }
 
 /// 6. The speed-boost sprite (`F & 0x10000000`): the element's own scale, the colour's red
-/// dimmed to a fifth while the player's two words are equal.
+///    dimmed to a fifth while the player's two words are equal.
 fn speed_boost_sprite(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let sprite = elem(r, ELEM_SPEED_BOOST);
     let mut colour = hud_elements::elem_colour_value(c, sprite as u32);
@@ -574,7 +574,7 @@ fn speed_boost_sprite(c: &mut Cpu, r: &HudRender) -> Res<()> {
 }
 
 /// 7. The progress meter: shown unless the global gate is set and the player's word is set and
-/// the flag word's bit 6 is clear.
+///    the flag word's bit 6 is clear.
 fn progress_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let instance = call(c, BE_LIBRARY_GET_INSTANCE, &[])?;
     call(c, BE_LIBRARY_GET_INTERFACE, &[instance, 7])?;

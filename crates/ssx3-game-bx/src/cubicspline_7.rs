@@ -295,9 +295,9 @@ pub fn dlheap_ialloc(
     }
     let same_size = (opts & 1) != 0;
     let mut s4: u64 = 0;
-    let s0: u64;
+
     let s6 = sx(rd32(c, av.wrapping_add(AV_N_MMAPS_MAX)));
-    if same_size {
+    let s0: u64 = if same_size {
         let v0 = sx(rd32(c, sizes as u32));
         let a0 = sx((v0 as u32).wrapping_add(0x13));
         if a0 < 0x10 {
@@ -306,7 +306,7 @@ pub fn dlheap_ialloc(
             s4 = a0 & 0xffff_ffff_ffff_fff0;
         }
         let lo = mult(c, n as u32, s4 as u32);
-        s0 = sx(lo);
+        sx(lo)
     } else {
         let mut sum: u64 = 0;
         let mut a2: u64 = 0;
@@ -326,8 +326,8 @@ pub fn dlheap_ialloc(
                 a0 = sx((a0 as u32).wrapping_add(4));
             }
         }
-        s0 = sum;
-    }
+        sum
+    };
     let a1 = sx((s0 as u32).wrapping_add(s7 as u32));
     wr32(c, av.wrapping_add(AV_N_MMAPS_MAX), 0);
     let alloc_arg = sx((a1 as u32).wrapping_sub(0xf));
@@ -374,7 +374,7 @@ pub fn dlheap_ialloc(
             if elem < 0x10 {
                 elem = 0x10;
             } else {
-                elem = elem & 0xffff_ffff_ffff_fff0;
+                elem &= 0xffff_ffff_ffff_fff0;
             }
         }
         let v0 = elem | 1;

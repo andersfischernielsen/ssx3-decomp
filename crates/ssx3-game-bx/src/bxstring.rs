@@ -377,16 +377,16 @@ pub fn bx_string_assign(c: &mut Cpu, this_full: u64, other_full: u64) -> R<u64> 
         return Ok(this_full);
     }
     let lhs_rc = lw(c, (lhs as u32).wrapping_add(REFCOUNT_BACK));
-    let copy;
-    if (lhs_rc as i64) >= 0 {
+
+    let copy = if (lhs_rc as i64) >= 0 {
         let rhs_rc = lw(c, (rhs as u32).wrapping_add(REFCOUNT_BACK));
-        copy = (rhs_rc as i64) < 0;
+        (rhs_rc as i64) < 0
     } else if lhs != sx(EMPTY_STRING) {
-        copy = true;
+        true
     } else {
         let rhs_rc = lw(c, (rhs as u32).wrapping_add(REFCOUNT_BACK));
-        copy = (rhs_rc as i64) < 0;
-    }
+        (rhs_rc as i64) < 0
+    };
     if copy {
         let rhs_text = lw(c, other);
         let len = lw(c, (rhs_text as u32).wrapping_add(LENGTH_BACK));
@@ -750,16 +750,16 @@ pub fn bx_string_assign_value(c: &mut Cpu, dst: u32, src: u32) -> R<u32> {
         return Ok(dst);
     }
     let lhs_rc = lw(c, dst.wrapping_add(REFCOUNT_BACK));
-    let copy;
-    if (lhs_rc as i64) >= 0 {
+
+    let copy = if (lhs_rc as i64) >= 0 {
         let rhs_rc = lw(c, src.wrapping_add(REFCOUNT_BACK));
-        copy = (rhs_rc as i64) < 0;
+        (rhs_rc as i64) < 0
     } else if dst != EMPTY_STRING {
-        copy = true;
+        true
     } else {
         let rhs_rc = lw(c, src.wrapping_add(REFCOUNT_BACK));
-        copy = (rhs_rc as i64) < 0;
-    }
+        (rhs_rc as i64) < 0
+    };
     if copy {
         let len = lw(c, src.wrapping_add(LENGTH_BACK));
         bx_string_assign_copy_value(c, dst, len, sx(src))

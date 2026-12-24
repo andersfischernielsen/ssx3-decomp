@@ -4346,7 +4346,7 @@ void_adapter!(save_records_v26_a, save_records_v26, this = 0);
 // Candidates.
 
 /// The typed entries (the orchestrator registers them in the override table).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_c0e8, options_hud_ctor_a, "cFEStateOptionsHUD_ctor"),
     (0x0018_c128, options_hud_init_a, "cFEStateOptionsHUD_Init"),
     (

@@ -245,7 +245,8 @@ fn vcross(a: V4, b: V4) -> V4 {
         VuF32::msub(acc[0], b[1], a[2]),
         VuF32::msub(acc[1], b[2], a[0]),
         VuF32::msub(acc[2], b[0], a[1]),
-        VuF32::ZERO - VuF32::ZERO,
+        // `vsub.w` of a lane with itself: +0 - +0 is +0.
+        VuF32::ZERO,
     ]
 }
 

@@ -681,13 +681,11 @@ pub fn benewraceint_get_event_target(c: &mut Cpu, this: u64, kind: u64) -> R<u64
     let kind = if kind == 0 { 1 } else { kind };
     for i in 0..EVENT_TABLE_COUNT {
         let entry = EVENT_TABLE.wrapping_add(i.wrapping_mul(EVENT_TABLE_STRIDE));
-        if c.lh(entry) == key {
-            if c.lh(entry.wrapping_add(2)) == kind {
-                if event_due(c) {
-                    deliver_event_here(c, EVENT_TARGET_FOUND_HEAD);
-                }
-                return Ok(c.lh(entry.wrapping_add(EVENT_TABLE_VALUE_OFF)));
+        if c.lh(entry) == key && c.lh(entry.wrapping_add(2)) == kind {
+            if event_due(c) {
+                deliver_event_here(c, EVENT_TARGET_FOUND_HEAD);
             }
+            return Ok(c.lh(entry.wrapping_add(EVENT_TABLE_VALUE_OFF)));
         }
         if i + 1 < EVENT_TABLE_COUNT && event_due(c) {
             deliver_event_here(c, EVENT_TARGET_FIRST_HEAD);
@@ -697,13 +695,11 @@ pub fn benewraceint_get_event_target(c: &mut Cpu, this: u64, kind: u64) -> R<u64
     let fallback_key = c.lw(gp.wrapping_sub(GP_EVENT_KEY_OFFSET));
     for i in 0..EVENT_TABLE_COUNT {
         let entry = EVENT_TABLE.wrapping_add(i.wrapping_mul(EVENT_TABLE_STRIDE));
-        if c.lh(entry) == fallback_key {
-            if c.lh(entry.wrapping_add(2)) == kind {
-                if event_due(c) {
-                    deliver_event_here(c, EVENT_TARGET_FOUND_HEAD);
-                }
-                return Ok(c.lh(entry.wrapping_add(EVENT_TABLE_VALUE_OFF)));
+        if c.lh(entry) == fallback_key && c.lh(entry.wrapping_add(2)) == kind {
+            if event_due(c) {
+                deliver_event_here(c, EVENT_TARGET_FOUND_HEAD);
             }
+            return Ok(c.lh(entry.wrapping_add(EVENT_TABLE_VALUE_OFF)));
         }
         if i + 1 < EVENT_TABLE_COUNT && event_due(c) {
             deliver_event_here(c, EVENT_TARGET_SECOND_HEAD);

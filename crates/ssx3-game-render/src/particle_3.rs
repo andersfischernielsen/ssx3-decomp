@@ -762,9 +762,8 @@ pub fn ps2_graphics_man_v27(c: &mut Cpu, this_full: u64, pos: u32, dist: FpuF32)
         )?;
     }
 
-    let depth;
-    if dist.eq_s(FpuF32::ZERO) {
-        depth = FpuF32::ZERO;
+    let depth = if dist.eq_s(FpuF32::ZERO) {
+        FpuF32::ZERO
     } else {
         let cam = c.lw(this.wrapping_add(GM_CAMERA)) as u32;
         // The camera direction: f2 = camera+0x28, f0 = camera+0x8, f1 = camera+0x18; the
@@ -799,13 +798,13 @@ pub fn ps2_graphics_man_v27(c: &mut Cpu, this_full: u64, pos: u32, dist: FpuF32)
         let f1 = FpuF32(proj1[2].0).div(FpuF32(proj1[3].0));
         let minus_one = FpuF32(MINUS_ONE_F32);
         let one = FpuF32::ONE;
-        depth = if minus_one.le(f2) && f2.le(one) && minus_one.le(f1) && f1.le(one) {
+        if minus_one.le(f2) && f2.le(one) && minus_one.le(f1) && f1.le(one) {
             let s = rd_fpu(c, this.wrapping_add(GM_F58E8));
             s * (f1 - f2)
         } else {
             FpuF32::ZERO
-        };
-    }
+        }
+    };
 
     let saved = rd_fpu(c, view.wrapping_add(VW_DEPTH));
     if !depth.eq_s(saved) {

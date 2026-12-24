@@ -1684,7 +1684,7 @@ pub fn peak_room_on_widget_action(
         let mode = rd(c, this, 0xe0);
         let value = rd(c, widget, 0x18);
         let object = rd(c, engine, 0);
-        let packed = sx(((mode as u32) << 16) as u32) | value;
+        let packed = sx((mode as u32) << 16) | value;
         let target = vcall(c, object, 4, 0x20, &[this, packed, object])?;
         let engine = rd(c, this, ENGINE);
         return Ok(Some(call(
@@ -1696,7 +1696,7 @@ pub fn peak_room_on_widget_action(
     if action == 6 {
         let mode = rd(c, this, 0xe0);
         let value = rd(c, widget, 0x18);
-        let packed = sx(((mode as u32) << 16) as u32) | value;
+        let packed = sx((mode as u32) << 16) | value;
         for slot in 0..4u32 {
             let w = rd(c, this, 0x48 + 4 * slot);
             if w != 0 {
@@ -1743,7 +1743,7 @@ pub fn peak_room_on_widget_notify(
     a3: u64,
 ) -> R<u64> {
     if event != 6 {
-        if event < 6 || event >= 10 {
+        if !(6..10).contains(&event) {
             return Ok(0x101);
         }
         return Ok(if event < 8 { 0x101 } else { 0x100 });
@@ -2777,7 +2777,7 @@ value_adapter!(
 // Candidates.
 
 /// The installed adapters (address, adapter, name).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_6b50, mem_card_init_a, "cFEStateMemCard_Init"),
     (
         0x0018_6c98,

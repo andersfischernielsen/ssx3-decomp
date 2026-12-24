@@ -31,3 +31,6 @@ path = "src/bin/recomp_ee.rs"
 [[bin]]
 name = "recomp-iop"
 path = "src/bin/recomp_iop.rs"
+
+[lints]
+workspace = true

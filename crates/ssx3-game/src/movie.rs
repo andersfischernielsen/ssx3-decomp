@@ -32,7 +32,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 
 /// Whether the native libmpeg is installed (`SSX3_NATIVE_MPEG`, default on).
 pub fn on() -> bool {
-    ssx3_core::config::var("SSX3_NATIVE_MPEG").map_or(true, |v| v != "0")
+    ssx3_core::config::var("SSX3_NATIVE_MPEG").is_none_or(|v| v != "0")
 }
 
 /// The replacements to install: the native libmpeg, or with

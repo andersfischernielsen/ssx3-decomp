@@ -8,3 +8,6 @@ publish = false
 
 [dependencies]
 ssx3-plugin = { path = "../../../crates/ssx3-plugin" }
+
+[lints]
+workspace = true

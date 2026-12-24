@@ -155,7 +155,7 @@ pub fn ea_mem_set(c: &mut Cpu, dst: u32, word: u32, n: i32) {
         let bulk = n as u32 & !3;
         if let Some(at) = ram_span(p, bulk) {
             let w = word.to_le_bytes();
-            for chunk in c.bus.ram[at..at + bulk as usize].chunks_exact_mut(4) {
+            for chunk in c.bus.ram[at..at + bulk as usize].as_chunks_mut::<4>().0 {
                 chunk.copy_from_slice(&w);
             }
             mark_span(c, at, bulk as usize);

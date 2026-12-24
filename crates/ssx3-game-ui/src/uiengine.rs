@@ -332,7 +332,7 @@ pub fn ui_engine_texture_set_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
             let delta = c.lh(vt.wrapping_add(RENDERER_RELEASE_SLOT)) as u32;
             let func = c.lw(vt.wrapping_add(RENDERER_RELEASE_SLOT + 4)) as u32;
             let arr = c.lw(p.wrapping_add(0x4)) as u32;
-            let tex = c.lw(arr.wrapping_add((i as u32).wrapping_mul(4))) as u64;
+            let tex = c.lw(arr.wrapping_add((i as u32).wrapping_mul(4)));
             call_guest(
                 c,
                 func,

@@ -122,7 +122,7 @@ impl FrameBuilder {
                 .iter()
                 .filter(|i| i.starts_with("chain cache"))
                 .count();
-            if bad > 0 || self.frames % 600 == 0 {
+            if bad > 0 || self.frames.is_multiple_of(600) {
                 eprintln!(
                     "[chain-cache] frame {}: hits/misses {:?}, {bad} replay mismatches",
                     self.frames, self.cache.stats
@@ -405,7 +405,7 @@ fn finish_publish(
     let n = PUBLISHED.fetch_add(1, Ordering::Relaxed);
     let t = web_time::Instant::now();
     let depth = if *SYNC
-        .get_or_init(|| ssx3_core::config::var("SSX3_DEPTH_SYNC").map_or(true, |v| v != "0"))
+        .get_or_init(|| ssx3_core::config::var("SSX3_DEPTH_SYNC").is_none_or(|v| v != "0"))
     {
         n.checked_sub(2).and_then(|f| s.sink.depth_of(f))
     } else {
@@ -468,7 +468,7 @@ fn threaded_build() -> bool {
     *ON.get_or_init(|| {
         cfg!(not(target_arch = "wasm32"))
             && dump_keep().is_none()
-            && ssx3_core::config::var("SSX3_BUILD_THREAD").map_or(true, |v| v != "0")
+            && ssx3_core::config::var("SSX3_BUILD_THREAD").is_none_or(|v| v != "0")
     })
 }
 
@@ -614,6 +614,7 @@ static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
 static PAGE_GEN: std::sync::OnceLock<Vec<AtomicU64>> = std::sync::OnceLock::new();
 
 /// Snapshot buffers handed back by sinks.
+#[allow(clippy::vec_box)] // buffers are handed back boxed; unboxing would move them
 static POOL: Mutex<Vec<Box<DumpMem>>> = Mutex::new(Vec::new());
 
 /// Per snapshot buffer (`DumpMem::id`): the RAM pages written since it was
@@ -982,17 +983,19 @@ pub fn load_dump(bytes: &[u8]) -> Result<(DumpMem, Carry), String> {
     if bytes.len() < o + nram + 0x4000 {
         return Err("truncated frame dump".into());
     }
-    let mut regs = ssx3_render::vif::VifRegs::default();
-    regs.cycle = w[0];
-    regs.mode = w[1];
-    regs.mask = w[2];
+    let mut regs = ssx3_render::vif::VifRegs {
+        cycle: w[0],
+        mode: w[1],
+        mask: w[2],
+        base: w[11],
+        ofst: w[12],
+        tops: w[13],
+        itops: w[14],
+        dbf: w[15] != 0,
+        ..Default::default()
+    };
     regs.row.copy_from_slice(&w[3..7]);
     regs.col.copy_from_slice(&w[7..11]);
-    regs.base = w[11];
-    regs.ofst = w[12];
-    regs.tops = w[13];
-    regs.itops = w[14];
-    regs.dbf = w[15] != 0;
     let carry = Carry {
         regs,
         matrix: w[16] as i32,
@@ -1049,7 +1052,7 @@ pub fn build_dump_cached(
 /// captures (`SSX3_DIRECT=0`, older frame dumps).
 pub fn native_frame(direct: &[ssx3_render::direct::Recorded]) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| ssx3_core::config::var("SSX3_NATIVE_FRAME").map_or(true, |v| v != "0"))
+    *ON.get_or_init(|| ssx3_core::config::var("SSX3_NATIVE_FRAME").is_none_or(|v| v != "0"))
         && !direct.is_empty()
 }
 

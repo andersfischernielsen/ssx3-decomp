@@ -194,7 +194,7 @@ pub fn world_trigger_instance_ctor(c: &mut Cpu, this: u64) -> u64 {
     wr32(c, t.wrapping_add(0x28), 0);
     wr32(c, t.wrapping_add(WTI_TOUCH), 0);
     wr32(c, t.wrapping_add(0x38), 0);
-    let armed = c.lbu(EMPTY_TRIGGER_NAME as u32) as u8;
+    let armed = c.lbu(EMPTY_TRIGGER_NAME) as u8;
     wr32(c, t.wrapping_add(WTI_LAST_FRAME), 0xbf80_0000);
     wr8(c, t.wrapping_add(WTI_SWAP_STRING), armed);
     wr32(c, t.wrapping_add(WTI_BANK_REF), 0);
@@ -233,7 +233,7 @@ pub fn world_trigger_instance_reset(c: &mut Cpu, this: u64) -> u32 {
     wr32(c, t.wrapping_add(WTI_IN_USE), 0);
     wr32(c, t.wrapping_add(WTI_AUDIO_HANDLE), 0xffff_ffff);
     wr32(c, t.wrapping_add(WTI_TOUCH), 0);
-    let armed = c.lbu(EMPTY_TRIGGER_NAME as u32) as u8;
+    let armed = c.lbu(EMPTY_TRIGGER_NAME) as u8;
     wr32(c, t.wrapping_add(WTI_LAST_FRAME), 0xbf80_0000);
     wr8(c, t.wrapping_add(WTI_SWAP_STRING), armed);
     wr32(c, t.wrapping_add(WTI_LAST_FRAME_DECREASE), 0);
@@ -823,22 +823,22 @@ pub fn world_trigger_manager_is_duplicate_active(
     let mut index: i32 = 0;
     loop {
         let active = rd32(c, p) == 1;
-        let more;
-        if !active {
+
+        let more = if !active {
             index = index.wrapping_add(1);
-            more = (index as i64) < 40;
+            (index as i64) < 40
         } else if sx(p) as u64 == except {
             index = index.wrapping_add(1);
-            more = (index as i64) < 40;
+            (index as i64) < 40
         } else if c.lw(p.wrapping_add(WTI_OBJECT_REF)) != a1 {
             index = index.wrapping_add(1);
-            more = (index as i64) < 40;
+            (index as i64) < 40
         } else if c.lw(p.wrapping_add(WTI_VOL_NUM)) != a2 {
             index = index.wrapping_add(1);
-            more = (index as i64) < 40;
+            (index as i64) < 40
         } else {
             return 1;
-        }
+        };
         p = sx(p.wrapping_add(WTI_SIZE)) as u32;
         if more {
             if event_due(c) {

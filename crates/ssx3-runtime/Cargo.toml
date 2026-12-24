@@ -11,3 +11,6 @@ ssx3-core.workspace = true
 [[bin]]
 name = "ssx3-run"
 path = "src/bin/ssx3_run.rs"
+
+[lints]
+workspace = true

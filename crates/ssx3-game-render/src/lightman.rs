@@ -462,7 +462,7 @@ fn spr_stream_set_mode_resume(c: &mut Cpu) -> R<()> {
 /// qwords from the scratchpad to `madr` through the DMA manager (`gp+0x2a94`).
 pub fn spr_stream_download(c: &mut Cpu, madr_full: u64, size: u32, flags_full: u64) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    let dma = lw64(c, gp.wrapping_add(GP_STREAM_CURSOR)) as u64;
+    let dma = lw64(c, gp.wrapping_add(GP_STREAM_CURSOR));
     let qwords = sx(((size as i32) >> 4) as u32) as u64;
     let _ = call_full(
         c,

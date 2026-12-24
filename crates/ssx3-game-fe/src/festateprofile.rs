@@ -1183,7 +1183,7 @@ flow_adapter!(
 value_adapter!(profile_load_ctor_2_adapter, profile_load_ctor_2, this = 0);
 
 /// Qualification, including the inherited backend frontier, is batch-wide.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0018_ead8,
         select_profile_init_adapter,

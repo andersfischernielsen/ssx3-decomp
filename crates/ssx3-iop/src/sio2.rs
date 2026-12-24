@@ -154,7 +154,7 @@ impl Sio2 {
             self.packet(&packet[..n]);
             if self.dma_block > 0 {
                 let pad = (self.dma_block - self.rx.len() % self.dma_block) % self.dma_block;
-                self.rx.extend(std::iter::repeat(0).take(pad));
+                self.rx.extend(std::iter::repeat_n(0, pad));
             }
         }
     }

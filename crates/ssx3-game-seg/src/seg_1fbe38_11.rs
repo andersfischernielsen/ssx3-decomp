@@ -274,7 +274,7 @@ pub fn wscript_fn_crowd3d_control(c: &mut Cpu, out_full: u64, count: u64, params
         read_words(c, CROWD_BLOCK, &mut block[..3]);
         let dst = frame.wrapping_add(0x10);
         c.sw(dst, 0xffff_ffff);
-        gcall(c, MEM_COPY, &[dst, CROWD_BLOCK, 0xc])?;
+        gcall(c, MEM_COPY, [dst, CROWD_BLOCK, 0xc])?;
         fill_args(c, &mut block, count, params as u32, CROWD_KINDS, CROWD_HEAD);
         let id = block[0];
         let obj = if id == u32::MAX {
@@ -431,7 +431,7 @@ fn pending_request(
         let mut block = [0u32; 4];
         read_words(c, cfg.block, &mut block[..3]);
         let dst = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[dst, cfg.block, 0xc])?;
+        gcall(c, MEM_COPY, [dst, cfg.block, 0xc])?;
         fill_args(c, &mut block, count, params as u32, cfg.kinds, cfg.head);
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         call_full(
@@ -504,7 +504,7 @@ pub fn wscript_fn_set_hud_height_target(
         read_words(c, block_addr, &mut block[..2]);
         let dst = frame.wrapping_add(0x10);
         c.sw(dst, 0xffff_ffff);
-        gcall(c, MEM_COPY, &[dst, block_addr, 8])?;
+        gcall(c, MEM_COPY, [dst, block_addr, 8])?;
         fill_args(c, &mut block, count, params as u32, HUD_KINDS, HUD_HEAD);
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
@@ -550,7 +550,7 @@ pub fn wscript_fn_game_mode_handler_v07(
         let mut block = [0u32; 4];
         read_words(c, block_addr, &mut block[..2]);
         let dst = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[dst, block_addr, 8])?;
+        gcall(c, MEM_COPY, [dst, block_addr, 8])?;
         fill_args(c, &mut block, count, params as u32, V07_KINDS, V07_HEAD);
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         let app = rd32(c, gp.wrapping_sub(GP_APP));

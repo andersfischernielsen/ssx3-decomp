@@ -355,7 +355,6 @@ pub fn replay_step_frame(c: &mut Cpu) {
     let t = c.g[RA][0] as u32;
     c.g[SP][0] = sx(at(c, SP, 0x40));
     c.pc = t;
-    return;
 }
 
 // ---------------------------------------------------------------------------
@@ -800,7 +799,7 @@ pub fn replay_write_save_block(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x40));
         c.pc = t;
-        return Ok(());
+        Ok(())
     });
 }
 

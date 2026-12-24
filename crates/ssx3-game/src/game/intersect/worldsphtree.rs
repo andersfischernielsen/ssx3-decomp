@@ -188,7 +188,7 @@ pub fn overlap_list_find_nearest_rail(c: &mut Cpu) {
                         c.cycles += 5;
                         c.g[V1][0] = Addr(p(c.g[A0][0] as u32, 0x68)).lw(c);
                         c.g[V0][0] = Addr(p(c.g[V1][0] as u32, 0x1c)).lw(c);
-                        c.g[V0][0] = c.g[V0][0] & c.g[S3][0];
+                        c.g[V0][0] &= c.g[S3][0];
                         let masked_out = c.g[V0][0] == 0;
                         c.g[A1][0] = c.g[SP][0];
                         if !masked_out {

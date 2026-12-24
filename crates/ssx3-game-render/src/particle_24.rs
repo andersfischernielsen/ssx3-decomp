@@ -518,10 +518,8 @@ fn build_found_packets(
         }
         list_ptr = list_ptr.wrapping_add(LIST_STRIDE);
         sub_ptr = sub_ptr.wrapping_add(SUB_STRIDE);
-        if sub_ptr != end_subs {
-            if event_due(c) {
-                deliver_event_here(c, HEAD_FOUND_SUB);
-            }
+        if sub_ptr != end_subs && event_due(c) {
+            deliver_event_here(c, HEAD_FOUND_SUB);
         }
     }
     Ok(cursor)
@@ -566,10 +564,8 @@ fn build_plain_packets(
             c.sd(p.wrapping_add(0x10), PACKET_TAG_DMA_END);
             c.sd(p.wrapping_add(0x18), prog_hi);
             cursor = cursor.wrapping_add(0x20);
-            if rp != end_refs {
-                if event_due(c) {
-                    deliver_event_here(c, HEAD_NOFOUND_REF);
-                }
+            if rp != end_refs && event_due(c) {
+                deliver_event_here(c, HEAD_NOFOUND_REF);
             }
         }
         let p = cursor;
@@ -580,10 +576,8 @@ fn build_plain_packets(
         cursor = cursor.wrapping_add(0x20);
         list_ptr = list_ptr.wrapping_add(LIST_STRIDE);
         sub_ptr = sub_ptr.wrapping_add(SUB_STRIDE);
-        if sub_ptr != end_subs {
-            if event_due(c) {
-                deliver_event_here(c, HEAD_NOFOUND_SUB);
-            }
+        if sub_ptr != end_subs && event_due(c) {
+            deliver_event_here(c, HEAD_NOFOUND_SUB);
         }
     }
     Ok(cursor)
@@ -657,17 +651,17 @@ pub fn ps2_graphics_man_v99(
     // Depth, with the old inner texReady check and recomputation only when the first result
     // does not clamp to 0x400.
     let d1 = depth(c, self_, v_a);
-    let z: u32;
-    if ((d1 as i64) + 0x10) < 1025 {
+
+    let z: u32 = if ((d1 as i64) + 0x10) < 1025 {
         let v_b = read_v4(c, bones.wrapping_add(BONE_ROW3));
         if c.lw(self_.wrapping_add(GM_TEX_READY)) == 0 {
             call_guest(c, UPDATE_VIEW_MATRICES, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         }
         let d2 = depth(c, self_, v_b);
-        z = d2.wrapping_add(0x10);
+        d2.wrapping_add(0x10)
     } else {
-        z = 0x400;
-    }
+        0x400
+    };
 
     if shadow != 0 {
         set_top_field(c, self_, RS_F0, 20, 8, 0);
@@ -691,8 +685,7 @@ pub fn ps2_graphics_man_v99(
             let top_after = read_top(c, self_);
             c.sh(top_after.wrapping_add(RS_TEX), tex_after);
 
-            let flags_full;
-            if shadow == 0 {
+            let flags_full = if shadow == 0 {
                 let f = c.lw(chunk.wrapping_add(CHUNK_FLAGS));
                 if (f & 0x8000) != 0 {
                     set_top_field(c, self_, RS_F4, 2, 5, 5);
@@ -714,10 +707,10 @@ pub fn ps2_graphics_man_v99(
                     set_top_field(c, self_, RS_F4, 20, 2, 0);
                     set_top_field(c, self_, RS_F4, 12, 8, 0x14);
                 }
-                flags_full = c.lw(chunk.wrapping_add(CHUNK_FLAGS));
+                c.lw(chunk.wrapping_add(CHUNK_FLAGS))
             } else {
-                flags_full = c.lw(chunk.wrapping_add(CHUNK_FLAGS));
-            }
+                c.lw(chunk.wrapping_add(CHUNK_FLAGS))
+            };
 
             let flags = flags_full as u32;
             if flags & 1 != 0 {
@@ -739,10 +732,8 @@ pub fn ps2_graphics_man_v99(
                     cursor = cursor.wrapping_add(0x10);
                     list_ptr = list_ptr.wrapping_add(LIST_STRIDE);
                     sub_ptr = sub_ptr.wrapping_add(SUB_STRIDE);
-                    if sub_ptr != end_subs {
-                        if event_due(c) {
-                            deliver_event_here(c, HEAD_FLAG1_SUB);
-                        }
+                    if sub_ptr != end_subs && event_due(c) {
+                        deliver_event_here(c, HEAD_FLAG1_SUB);
                     }
                 }
                 finish_packet(c, self_, cursor, buf, true);

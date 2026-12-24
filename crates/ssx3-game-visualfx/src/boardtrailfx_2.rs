@@ -560,8 +560,8 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let abs_st = st.abs();
     let zero = FpuF32::ZERO;
     let st_zero = abs_st.eq_s(zero);
-    let f12;
-    if !st_zero {
+
+    let f12 = if !st_zero {
         let ratio = abs_ft.div(abs_st);
         c.f[12] = ratio.0;
         call_full(c, ATAN_BLEND, [0, 0, 0, 0, 0, 0, 0, 0])?;
@@ -574,14 +574,14 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 a = a - rdf_gp(c, GP_ATAN_PI_SUB);
             }
         }
-        f12 = a;
+        a
     } else if abs_ft.eq_s(zero) {
-        f12 = abs_ft;
+        abs_ft
     } else if zero.le(abs_ft) {
-        f12 = rdf_gp(c, GP_ATAN_HALF_POS);
+        rdf_gp(c, GP_ATAN_HALF_POS)
     } else {
-        f12 = rdf_gp(c, GP_ATAN_HALF_NEG);
-    }
+        rdf_gp(c, GP_ATAN_HALF_NEG)
+    };
 
     let pi4 = rdf_gp(c, GP_ATAN_PI4);
     let one = FpuF32::ONE;

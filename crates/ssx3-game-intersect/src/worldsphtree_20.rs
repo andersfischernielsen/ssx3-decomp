@@ -49,6 +49,7 @@
 //! - `Cell_FindRailSubtree` (`0x3411b8`, typed in `worldsphtree_23`): `a0` and `a1` only (the old
 //!   body leaves stale `a2`/`a3` there).
 //! - this function, for a partly covered child: `a0..a3`, `t0` and `t1`.
+//!
 //! The old body leaves the x axis's four scaled bounds in `f12..f15` (`lo1`, the box's x
 //! minimum, `hi1`, `lo0`) at every call and nothing after the x arithmetic writes them; they are
 //! set once before the children and the journal of the test compares them, so what a callee

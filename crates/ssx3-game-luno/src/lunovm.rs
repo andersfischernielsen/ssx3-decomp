@@ -440,10 +440,8 @@ pub fn table_assign(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
     let old = rd32(c, this);
     let new = rd32(c, other);
     if old != new {
-        if old != 0 {
-            if table_mut(c, old).release_ref() {
-                gcall(c, TABLE_FREE_DATA, [this])?;
-            }
+        if old != 0 && table_mut(c, old).release_ref() {
+            gcall(c, TABLE_FREE_DATA, [this])?;
         }
         let new = rd32(c, other);
         wr32(c, this, new);
@@ -1054,7 +1052,7 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
             let (t, k, v) = (reg(c, st.vm, a), reg(c, st.vm, b), reg(c, st.vm, cc));
             gcall(c, TABLE_SET, [t, k, v])?;
         }
-        20 | 21 | 22 | 23 => {
+        20..=23 => {
             let k = imm(c, st, pc);
             let ty = match op {
                 20 => T_ID,
@@ -1202,7 +1200,7 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
                 *pc = target;
             }
         }
-        37 | 38 | 39 => {
+        37..=39 => {
             let k = imm(c, st, pc);
             let slot = st.args.wrapping_add(*depth << 4);
             wr32(c, slot, a);

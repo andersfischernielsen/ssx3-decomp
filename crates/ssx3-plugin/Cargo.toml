@@ -10,3 +10,6 @@ serde = { version = "1", features = ["derive"] }
 ssx3-core.workspace = true
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 toml = "1"
+
+[lints]
+workspace = true

@@ -368,7 +368,7 @@ pub fn world_memman_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         [this.wrapping_add(2 * MEMMAN_POOL_STRIDE), a1, a2],
     )?;
 
-    let mut at = this.wrapping_add(MEMMAN_ALLOCATORS + (MEMMAN_SLOTS as u32 - 1) * 4);
+    let mut at = this.wrapping_add(MEMMAN_ALLOCATORS + (MEMMAN_SLOTS - 1) * 4);
     // The old loop starts at self+0x138 and clears 64 words down to self+0x3c.
     let mut n: i32 = MEMMAN_SLOTS as i32;
     while n > 0 {
@@ -783,7 +783,7 @@ pub fn c_world_cache_flag_section_objects(c: &mut Cpu, this: u32, section: u32) 
         } else {
             0
         };
-        let value = ((c.lhu(target.wrapping_add(0xa)) as u32) | (FLAG_BIT as u32)) as u32;
+        let value = (c.lhu(target.wrapping_add(0xa)) as u32) | (FLAG_BIT as u32);
         i = i.wrapping_add(1);
         let more = i < count;
         c.sh(target.wrapping_add(0xa), value as u64);

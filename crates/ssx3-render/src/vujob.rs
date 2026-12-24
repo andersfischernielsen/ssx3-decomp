@@ -60,7 +60,7 @@ pub fn run_call(
     mem: &mut [u8; MEM],
 ) -> Option<CallOut> {
     if crate::gpu::enabled() {
-        let before = check_gpu().then(|| *mem);
+        let before = check_gpu().then_some(*mem);
         let kept = kept.filter(|_| src.is_some() && before.is_none());
         if let Some(mut g) = crate::gpu::plan(hash, entry, top, itop, kept, mem) {
             for c in g.iter_mut() {

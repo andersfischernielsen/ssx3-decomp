@@ -19,3 +19,6 @@ ee-threads = ["dep:ssx3-ee-threads"]
 ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference"]
 # The differential-test harness (enabled by the units' dev-dependencies).
 difftest = ["dep:ssx3-ps2", "ee-threads", "ssx3-ee-rt/dirty-pages", "ssx3-ee-rt/calltrace"]
+
+[lints]
+workspace = true

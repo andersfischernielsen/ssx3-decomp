@@ -741,14 +741,14 @@ pub fn rail_modifier_list_push_back(c: &mut Cpu, link: u32, item: u32) {
 /// list and clear both link words.
 pub fn rail_modifier_list_unlink(c: &mut Cpu, link: u32) {
     let next = c.lw(link.wrapping_add(LINK_NEXT));
-    let prev;
-    if next == 0 {
-        prev = c.lw(link.wrapping_add(LINK_PREV));
+
+    let prev = if next == 0 {
+        c.lw(link.wrapping_add(LINK_PREV))
     } else {
         let p = c.lw(link.wrapping_add(LINK_PREV));
         c.sw((next as u32).wrapping_add(LINK_PREV), p);
-        prev = c.lw(link.wrapping_add(LINK_PREV));
-    }
+        c.lw(link.wrapping_add(LINK_PREV))
+    };
     if prev == 0 {
         c.sw(link.wrapping_add(LINK_PREV), 0);
     } else {

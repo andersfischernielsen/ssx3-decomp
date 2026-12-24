@@ -397,7 +397,7 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
         let w = width_div64(width).wrapping_shl(16);
         let data = (fbp as u64) | w | FRAME_FBMSK;
         add_reg(c, pkt, data, 0x4c);
-        let data = ((zbp | 0x0100_0000) as u32 as u64) | (1u64 << 32);
+        let data = ((zbp | 0x0100_0000) as u64) | (1u64 << 32);
         add_reg(c, pkt, data, 0x4e);
         add_reg(c, pkt, 0x30000, 0x47);
         gif_end(c, pkt);

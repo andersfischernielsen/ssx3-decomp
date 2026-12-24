@@ -160,7 +160,7 @@ pub fn belibrary_load_char_db(c: &mut Cpu) {
                 'l_149c50: loop {
                     c.cycles += 8;
                     c.sb(c.g[S0][0] as u32, 0u64);
-                    c.g[V0][0] = c.g[V0][0] | 0x2;
+                    c.g[V0][0] |= 0x2;
                     c.sw((c.g[S0][0] as u32).wrapping_add(0x10), c.g[V0][0]);
                     c.sb((c.g[S0][0] as u32).wrapping_add(0x11), c.g[A0][0]);
                     c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(0x1c));
@@ -256,7 +256,7 @@ pub fn belibrary_load_char_db(c: &mut Cpu) {
                                 c.g[V1][0] = 0x4a0000;
                                 c.g[V0][0] = 0x10000;
                                 c.g[S0][0] = sx((c.g[V1][0] as u32).wrapping_add(0x6ca8));
-                                c.g[V0][0] = c.g[V0][0] | 0xd1f0;
+                                c.g[V0][0] |= 0xd1f0;
                                 c.g[S1][0] =
                                     sx((c.g[S0][0] as u32).wrapping_add(c.g[V0][0] as u32));
                                 c.g[A0][0] = c.g[S0][0];

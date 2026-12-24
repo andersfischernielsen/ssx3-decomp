@@ -346,7 +346,7 @@ pub fn shp_swizzle_addr_psmt8(x: u32, y: u32, base: u32) -> u32 {
     a2 = ((a2 as i32) >> 1) as u32;
     a2 = a2.wrapping_add(t1_new);
     let v0 = (v0 << 1).wrapping_add(t0 << 2);
-    a2 = a2 << 5;
+    a2 <<= 5;
     a2.wrapping_add(v0)
 }
 
@@ -375,7 +375,7 @@ pub fn shp_swizzle_addr_psmct16(x: u32, y: u32, base: u32) -> u32 {
     let mut v = product.wrapping_add(product >> 31);
     v = ((v as i32) >> 1) as u32;
     v = v.wrapping_add(out_x);
-    v = v << 5;
+    v <<= 5;
     v | lo
 }
 

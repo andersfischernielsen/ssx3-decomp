@@ -392,13 +392,13 @@ pub fn be_restore_char_profile_equip_flags(c: &mut Cpu, profile: u32) {
     let mut remaining = count as u64;
     let mut at = profile.wrapping_add(PROFILE_ITEMS);
     loop {
-        let flags = c.lhu(at.wrapping_add(ITEM_FLAGS as u32)) as u32;
+        let flags = c.lhu(at.wrapping_add(ITEM_FLAGS)) as u32;
         let next = if flags & (ITEM_RELATED as u32) != 0 {
             flags | (ITEM_EQUIPPED as u32)
         } else {
             flags & !(ITEM_EQUIPPED as u32)
         };
-        c.sh(at.wrapping_add(ITEM_FLAGS as u32), next as u64);
+        c.sh(at.wrapping_add(ITEM_FLAGS), next as u64);
         remaining = sx((remaining as u32).wrapping_sub(1));
         let more = remaining != 0;
         at = at.wrapping_add(4);
@@ -461,13 +461,13 @@ pub fn be_reset_char_rivalries(c: &mut Cpu, self_low: u32, index: u32) {
 /// (address 2 when the table entry is negative), and return the zero-extended written word.
 pub fn be_set_char_profile_bolt_owned(c: &mut Cpu, profile: u32, id: u32, on_full: u64) -> u32 {
     let item = profile_item(c, profile, id);
-    let flags = c.lhu(item.wrapping_add(ITEM_FLAGS as u32)) as u32;
+    let flags = c.lhu(item.wrapping_add(ITEM_FLAGS)) as u32;
     let next = if on_full == 0 {
         flags & ITEM_VISIBLE_MASK as u32
     } else {
         flags | ITEM_BOUGHT as u32
     };
-    c.sh(item.wrapping_add(ITEM_FLAGS as u32), next as u64);
+    c.sh(item.wrapping_add(ITEM_FLAGS), next as u64);
     next
 }
 
@@ -498,7 +498,7 @@ pub fn be_set_char_profile_bolt_equipped(
     let id = id_full as u32;
     let db = call_full(c, BOLTS_GET_DB, [0, 0, 0, 0, 0, 0, 0, 0])?;
     let db_low = db as u32;
-    let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+    let kind = c.lb(prof.wrapping_add(BOLT_KIND));
     let index = call_full(c, BOLTS_FIND_BOLT_INDEX, [db, kind, id_full, 0, 0, 0, 0, 0])?;
     let def = if (index as i64) >= 0 {
         let defs = c.lw(db_low.wrapping_add(BOLT_DB_DEFS)) as u32;
@@ -509,7 +509,7 @@ pub fn be_set_char_profile_bolt_equipped(
 
     let item = profile_item(c, prof, id);
     let def_flags = c.lw(def.wrapping_add(BOLT_DEF_FLAGS)) as u32;
-    let item_flags = c.lhu(item.wrapping_add(ITEM_FLAGS as u32)) as u32;
+    let item_flags = c.lhu(item.wrapping_add(ITEM_FLAGS)) as u32;
     let exclusive = def_flags & BOLT_DEF_EXCLUSIVE;
     let forced = def_flags & BOLT_DEF_FORCED != 0;
     let was_on = item_flags & ITEM_OWNED as u32 != 0;
@@ -518,7 +518,7 @@ pub fn be_set_char_profile_bolt_equipped(
     } else {
         item_flags & !(ITEM_OWNED as u32)
     };
-    c.sh(item.wrapping_add(ITEM_FLAGS as u32), next_flags as u64);
+    c.sh(item.wrapping_add(ITEM_FLAGS), next_flags as u64);
 
     if on_full != 0 {
         if was_on {
@@ -528,9 +528,9 @@ pub fn be_set_char_profile_bolt_equipped(
             return bolt_equip_apply_deps(c, prof_full, id_full, on_full);
         }
         let rel_id = c.lh(def.wrapping_add(BOLT_DEF_REL)) as u64;
-        let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+        let kind = c.lb(prof.wrapping_add(BOLT_KIND));
         let mut rel = call_full(c, BOLTS_FIND_FIRST_CHILD, [db, kind, rel_id, 0, 0, 0, 0, 0])?;
-        let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+        let kind = c.lb(prof.wrapping_add(BOLT_KIND));
         let count = call_full(c, BOLTS_COUNT_CHILDREN, [db, kind, rel_id, 0, 0, 0, 0, 0])?;
         let mut i: u64 = 0;
         if (0i64) < (count as i64) {
@@ -543,7 +543,7 @@ pub fn be_set_char_profile_bolt_equipped(
                     if child_index >= 0 {
                         let item_at = prof
                             .wrapping_add((child_index as u32).wrapping_shl(2))
-                            .wrapping_add(PROFILE_ITEMS + ITEM_FLAGS as u32);
+                            .wrapping_add(PROFILE_ITEMS + ITEM_FLAGS);
                         let equipped = c.lhu(item_at) as u32 & ITEM_OWNED as u32 != 0;
                         if equipped {
                             recurse = true;
@@ -582,13 +582,13 @@ pub fn be_set_char_profile_bolt_equipped(
     if !was_on && !forced {
         return Ok(1);
     }
-    let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+    let kind = c.lb(prof.wrapping_add(BOLT_KIND));
     let mut rel = call_full(
         c,
         BOLTS_FIND_FIRST_CHILD,
         [db, kind, id_full, 0, 0, 0, 0, 0],
     )?;
-    let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+    let kind = c.lb(prof.wrapping_add(BOLT_KIND));
     let count = call_full(c, BOLTS_COUNT_CHILDREN, [db, kind, id_full, 0, 0, 0, 0, 0])?;
     let mut i: u64 = 0;
     if (0i64) < (count as i64) {
@@ -632,9 +632,9 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
     let prof = self_full as u32;
     let db: u64 = BOLT_DB as u64;
 
-    let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+    let kind = c.lb(prof.wrapping_add(BOLT_KIND));
     let group_count = call_full(c, BOLTS_GET_CHAR_TABLE4_COUNT, [db, kind, 0, 0, 0, 0, 0, 0])?;
-    let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+    let kind = c.lb(prof.wrapping_add(BOLT_KIND));
     let mut group = call_full(c, BOLTS_GET_CHAR_TABLE4, [db, kind, 0, 0, 0, 0, 0, 0])?;
     if (group_count as i64) > 0 {
         let mut remaining = group_count;
@@ -662,9 +662,9 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
         let mut index: u64 = 0;
         let mut at = prof.wrapping_add(PROFILE_ITEMS);
         loop {
-            let flags = c.lhu(at.wrapping_add(ITEM_FLAGS as u32)) as u32;
+            let flags = c.lhu(at.wrapping_add(ITEM_FLAGS)) as u32;
             if flags & ITEM_OWNED as u32 != 0 {
-                c.sh(at.wrapping_add(ITEM_FLAGS as u32), (flags | 0x26) as u64);
+                c.sh(at.wrapping_add(ITEM_FLAGS), (flags | 0x26) as u64);
             }
             let count = c.lw(prof.wrapping_add(PROFILE_COUNT));
             index = sx((index as u32).wrapping_add(1));
@@ -679,9 +679,9 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
         }
     }
 
-    let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+    let kind = c.lb(prof.wrapping_add(BOLT_KIND));
     let mut remaining = call_full(c, BOLTS_GET_CHAR_BOLT_COUNT, [db, kind, 0, 0, 0, 0, 0, 0])?;
-    let kind = c.lb(prof.wrapping_add(BOLT_KIND)) as u64;
+    let kind = c.lb(prof.wrapping_add(BOLT_KIND));
     let mut def = call_full(c, BOLTS_GET_CHAR_BOLTS, [db, kind, 0, 0, 0, 0, 0, 0])?;
     let mut changed = false;
     if (remaining as i64) > 0 {
@@ -695,9 +695,9 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
             if price_v1 == 0 {
                 let id = c.lh((def as u32).wrapping_add(BOLT_DEF_ID)) as u64;
                 let item = profile_item(c, prof, id as u32);
-                let flags = c.lhu(item.wrapping_add(ITEM_FLAGS as u32)) as u32;
+                let flags = c.lhu(item.wrapping_add(ITEM_FLAGS)) as u32;
                 c.sh(
-                    item.wrapping_add(ITEM_FLAGS as u32),
+                    item.wrapping_add(ITEM_FLAGS),
                     (flags | ITEM_BOUGHT as u32) as u64,
                 );
             } else {
@@ -708,9 +708,9 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
                 if price_v0 == u64::MAX {
                     let id = c.lh((def as u32).wrapping_add(BOLT_DEF_ID)) as u64;
                     let item = profile_item(c, prof, id as u32);
-                    let flags = c.lhu(item.wrapping_add(ITEM_FLAGS as u32)) as u32;
+                    let flags = c.lhu(item.wrapping_add(ITEM_FLAGS)) as u32;
                     c.sh(
-                        item.wrapping_add(ITEM_FLAGS as u32),
+                        item.wrapping_add(ITEM_FLAGS),
                         (flags | ITEM_BOUGHT as u32) as u64,
                     );
                     call_full(
@@ -739,13 +739,13 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
             let mut index: u64 = 0;
             let mut at = prof.wrapping_add(PROFILE_ITEMS);
             loop {
-                let flags = c.lhu(at.wrapping_add(ITEM_FLAGS as u32)) as u32;
+                let flags = c.lhu(at.wrapping_add(ITEM_FLAGS)) as u32;
                 let next = if flags & ITEM_OWNED as u32 != 0 {
                     flags | 0x06
                 } else {
                     flags & !(ITEM_RELATED as u32)
                 };
-                c.sh(at.wrapping_add(ITEM_FLAGS as u32), next as u64);
+                c.sh(at.wrapping_add(ITEM_FLAGS), next as u64);
                 let count = c.lw(prof.wrapping_add(PROFILE_COUNT));
                 index = sx((index as u32).wrapping_add(1));
                 let more = (index as i64) < (count as i64);

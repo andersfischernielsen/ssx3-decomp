@@ -617,7 +617,7 @@ pub fn bebagt_int_init_default_tricks(c: &mut Cpu, mode: u64, entries: u64) -> R
         let mut cv = c.lhu(e.wrapping_add(INIT_ENTRY_C));
         let mut dv = c.lhu(e.wrapping_add(INIT_ENTRY_D));
         let shifted = sx(1u32.wrapping_shl((b as u32) & 31));
-        let mask = !(0u64 | shifted);
+        let mask = !shifted;
         cv &= 0xfffc;
         cv &= mask;
         dv &= 0xfffc;

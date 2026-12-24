@@ -855,14 +855,14 @@ pub fn voice_mix_ramp(c: &mut Cpu, voice: u32) -> R<u32> {
 /// reports a negative count has run out: the voice is finished.
 fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
     let mut skip = 0u32;
-    let left;
-    if rd8s(c, voice + V_GAIN_CHANGED) == 0 {
-        left = n;
+
+    let left = if rd8s(c, voice + V_GAIN_CHANGED) == 0 {
+        n
     } else {
         skip = gcall(c, VOICE_MIX_RAMP, [voice])?;
         wr8(c, voice + V_GAIN_CHANGED, 0);
-        left = n.wrapping_sub(skip);
-    }
+        n.wrapping_sub(skip)
+    };
     if left == 0 {
         return Ok(());
     }

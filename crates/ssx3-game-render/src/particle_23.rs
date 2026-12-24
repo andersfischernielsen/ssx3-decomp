@@ -237,9 +237,7 @@ pub fn ps2_graphics_man_v72(
         acc = a;
     }
     let res = [vf[12], vf[13], vf[14], vf[15]];
-    for k in 0..4usize {
-        vf[1 + k] = res[k];
-    }
+    vf[1..5].copy_from_slice(&res);
     for k in 0..4usize {
         write_quad(c, t4.wrapping_add(0x10 * k as u32), res[k]);
     }
@@ -280,7 +278,7 @@ pub fn ps2_graphics_man_v72(
         let mut t0_w = 0x0051_0000u64;
         t0_w |= 0x5151;
 
-        c.sd(t1_base as u32, a0);
+        c.sd(t1_base, a0);
         let mut t2 = 0u64;
         c.sd(t1_base.wrapping_add(0x18), v1);
         c.sd(t1_base.wrapping_add(0x20), v0);
@@ -402,12 +400,12 @@ pub fn ps2_graphics_man_v72(
         let a2_q = 0xeu64;
         let a3_q = 0x5bu64;
         let mut t0_w = 5u64;
-        t0_w = t0_w << 16;
+        t0_w <<= 16;
         t0_w |= 0x1251;
-        t0_w = t0_w << 16;
+        t0_w <<= 16;
         t0_w |= 0x2512;
 
-        c.sd(t1_base as u32, v0);
+        c.sd(t1_base, v0);
         c.sd(t1_base.wrapping_add(0x18), v1_q);
         c.sd(t1_base.wrapping_add(0x20), a0_q);
         c.sd(t1_base.wrapping_add(0x28), a2_q);

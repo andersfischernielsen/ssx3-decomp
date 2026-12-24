@@ -252,10 +252,10 @@ pub fn read(c: &mut Iop, a: u32, _size: u32) -> Option<u32> {
                 return Some([d.madr, d.bcr, d.chcr, d.tadr][reg as usize]);
             }
             // Root counters: report the IOP clock.
-            if (0x1F80_1100..0x1F80_1130).contains(&a) || (0x1F80_1480..0x1F80_14B0).contains(&a) {
-                if a & 0xF == 0 {
-                    return Some(c.cycles as u32);
-                }
+            if ((0x1F80_1100..0x1F80_1130).contains(&a) || (0x1F80_1480..0x1F80_14B0).contains(&a))
+                && a & 0xF == 0
+            {
+                return Some(c.cycles as u32);
             }
             return None;
         }

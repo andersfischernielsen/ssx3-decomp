@@ -87,7 +87,7 @@ pub fn fog_particles(c: &mut Cpu) {
             qw(0x56, 0),
             qw(n as u32 as u64 | 0x8000 | 0x5400_0000_0000_0000, 0x5_2512),
         ];
-        gif.extend(d.chunks_exact(2).map(|h| qw(h[0], h[1])));
+        gif.extend(d.as_chunks::<2>().0.iter().map(|h| qw(h[0], h[1])));
         let start = empty_packet(c, gm);
         record(start, Cmd::Vu(vec![Step::Gif(gif)]));
         add_record(c, gm, start, start, false);

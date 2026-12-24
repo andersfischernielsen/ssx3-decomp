@@ -217,7 +217,7 @@ pub fn ps2_graphics_man_emit_color_filter_packet(
 
     // Second width query (slot 10).
     let ret2 = view_call(c, this, VIEW_SLOT_WIDTH)?;
-    let p80 = ((((fbp as u32) << 5) as u64) | (((ret2 >> 6) as u64) << 14)) | (0xd500u64 << 19);
+    let p80 = (((fbp << 5) as u64) | (((ret2 >> 6) as u64) << 14)) | (0xd500u64 << 19);
     let f0 = sx((FpuF32(rd32(c, filter)) * SCALE_127_5).to_i32() as u32);
     let f1 = sx((FpuF32(rd32(c, filter.wrapping_add(0x04))) * SCALE_127_5).to_i32() as u32);
     let f2 = sx((FpuF32(rd32(c, filter.wrapping_add(0x08))) * SCALE_127_5).to_i32() as u32);
@@ -231,8 +231,8 @@ pub fn ps2_graphics_man_emit_color_filter_packet(
     p = p.wrapping_add(0xb0);
 
     if strips != 0 {
-        let x16 = sx((x as u32) << 4);
-        let y16 = sx((y as u32) << 4);
+        let x16 = sx(x << 4);
+        let y16 = sx(y << 4);
         let t1_0 = sx((x16 as u32).wrapping_add(8));
         let t7 = sx((y16 as u32).wrapping_add(8)) << 16;
         let bottom16 = sx((bottom as u32) << 4);
@@ -293,8 +293,8 @@ pub fn ps2_graphics_man_emit_color_filter_packet(
         c.sd(p.wrapping_add(0x18), 0);
         p = p.wrapping_add(0x30);
         if strips != 0 {
-            let x16 = sx((x as u32) << 4);
-            let y16 = sx((y as u32) << 4);
+            let x16 = sx(x << 4);
+            let y16 = sx(y << 4);
             let bottom16 = sx((bottom as u32) << 4);
             let v1_b = sx((s7 as u32).wrapping_add(bottom16 as u32));
             let v0_y = sx((s7 as u32).wrapping_add(y16 as u32));

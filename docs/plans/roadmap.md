@@ -106,30 +106,28 @@ Done when the game runs without the PS2 hardware models (they stay available for
 
 ## Delete the generated code ⬜
 
-Goal (`AGENTS.md`): no PS2 machine emulation in the codebase. Today `generated/ee`
-(13,306 functions) is both the fallback for the 2,068 functions not yet ported
-and the oracle of every differential test; the override machinery
-(`overrides.txt`, `install()`, `f_X` slots, `f_X__generated`) routes between the
-two. Deleting it is not a step we can take at the end of porting, it needs its
-own design:
+Goal (`AGENTS.md`): no PS2 machine emulation in the codebase. Every function runs as a
+typed port; `generated/ee` (13,306 functions) is now only the oracle of the boundary tests,
+reached through the override machinery (`overrides.txt`, `install()`, `f_X` slots,
+`f_X__generated`).
 
 1. ✅ Port every function. The generated code is no longer the runtime (`no-ee.md`).
-2. Decide the oracle's future (owner decision, not made yet). Options: keep
-   `generated/ee` as a dev/CI-only reference crate (never linked into a release
-   build) and keep the differential tests; or freeze each test's expected
-   results as recorded vectors and delete the crate (loses the ability to test
-   new fixtures). The recommendation is the first, until L3 (typed signatures)
-   is done: the tests are what makes the L1→L3 conversions safe.
-3. Remove the slot machinery from the release build: ports call each other
-   directly (needs the typed signatures of L3), `call_ptr`/`Callee` and the
-   function table go, `overrides.txt` and the `ocN` staging flow end.
-4. Delete the PS2 machine layer the generated code needs (`Cpu` register file,
-   guest RAM as the game's heap, the VU0/GS/DMA reference models) once nothing
-   executes generated code; it stays in the reference build until then (the
-   hardware-model items of phase 3).
+2. ✅ The oracle's future (owner decision, 2026-12-24): **freeze the expected results and
+   delete it**, so that `ssx3-ee` and `generated/ee` go completely. Each boundary test's
+   generated side becomes recorded vectors (inputs, the calls and arguments, the RAM writes,
+   the result) captured once from the current oracle; the typed side is checked against them.
+   New fixtures can no longer run against the original code, so a struct or signature change
+   that needs a new case is checked against the recorded behaviour, the events, the scenarios
+   and the replay gate instead.
+3. Record the vectors, switch the tests to them, delete `generated/ee`, the `ssx3-ee`
+   skeleton and the `ee-reference` features.
+4. Remove the slot machinery: ports call each other directly (typed signatures),
+   `call_ptr`/`Callee` and the function table go, `overrides.txt` and the `ocN` staging
+   flow end.
+5. Delete the PS2 machine layer the generated code needed (`Cpu` register file, guest RAM as
+   the game's heap, the VU0/GS/DMA reference models).
 
-Done when a release build contains no generated EE code and no register-file
-CPU, and the reference job (if kept) is the only user of `generated/`.
+Done when no generated EE code and no register-file CPU is left in the repository's build.
 
 ## Native temporal upscaling ⬜
 

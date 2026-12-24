@@ -18,3 +18,6 @@ microcode = []
 
 [dependencies]
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
+
+[lints]
+workspace = true

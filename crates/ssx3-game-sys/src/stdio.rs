@@ -1569,7 +1569,7 @@ pub fn vfprintf_insert_thousands_sep(
                 sb(c, at, b);
                 at -= 1;
                 if integer {
-                    if digits % 3 == 0 {
+                    if digits.is_multiple_of(3) {
                         let first = digits == 0;
                         digits += 1;
                         if !first {
@@ -1924,8 +1924,8 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
     if flags & 0x20 != 0 {
         return Ok(u32::MAX);
     }
-    let base;
-    if flags & 0x4 == 0 {
+
+    let base = if flags & 0x4 == 0 {
         if flags & 0x10 == 0 {
             return Ok(u32::MAX);
         }
@@ -1942,9 +1942,9 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
         } else {
             sh(c, fp + FP_FLAGS, flags | 0x4);
         }
-        base = lw(c, fp + FP_BF_BASE);
+        lw(c, fp + FP_BF_BASE)
     } else if lw(c, fp + FP_UB_BASE) == 0 {
-        base = lw(c, fp + FP_BF_BASE);
+        lw(c, fp + FP_BF_BASE)
     } else {
         let ur = lw(c, fp + FP_UR);
         sw(c, fp + FP_R, ur);
@@ -1953,8 +1953,8 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
             sw(c, fp + FP_P, up);
             return Ok(0);
         }
-        base = lw(c, fp + FP_BF_BASE);
-    }
+        lw(c, fp + FP_BF_BASE)
+    };
     if base == 0 {
         gcall(c, SMAKEBUF, [fp])?;
     }

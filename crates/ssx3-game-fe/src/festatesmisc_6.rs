@@ -1907,7 +1907,7 @@ value_adapter!(pause_freeride_init_a, pause_freeride_init, this = 0);
 
 /// The installed entries (the constructor `cFEStateTrophyRoom_ctor` calls `RequestTrophyImages`
 /// by address, so its register-level body stays reachable until that one is installed).
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x001c_ed90,
         trophy_query_reward_a,

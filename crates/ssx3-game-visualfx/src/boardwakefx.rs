@@ -455,20 +455,28 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let low = rdf(c, gp_at(gp, GP_SPEED_LOW));
         let vel = rdq(c, rider.wrapping_add(RIDER_VEL));
         let len = FpuF32(vu_length(vel).0);
-        let f6: FpuF32;
-        if low.lt(len) {
+
+        let f6: FpuF32 = if low.lt(len) {
             let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
             let vel2 = rdq(c, rider.wrapping_add(RIDER_VEL));
             let len2 = FpuF32(vu_length(vel2).0);
-            f6 = if high.lt(len2) { high } else { len2 };
+            if high.lt(len2) {
+                high
+            } else {
+                len2
+            }
         } else if !FpuF32::ZERO.le(len) {
-            f6 = FpuF32::ZERO;
+            FpuF32::ZERO
         } else {
             let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
             let vel2 = rdq(c, rider.wrapping_add(RIDER_VEL));
             let len2 = FpuF32(vu_length(vel2).0);
-            f6 = if high.lt(len2) { high } else { len2 };
-        }
+            if high.lt(len2) {
+                high
+            } else {
+                len2
+            }
+        };
 
         // Distance and the board's two matrix rows.
         let distance = rdf(c, s3.wrapping_add(RACE_DISTANCE));

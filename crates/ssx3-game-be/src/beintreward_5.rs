@@ -576,7 +576,7 @@ pub fn be_reward_int_find_requirement_tier_2(c: &mut Cpu, event_id: u64, locatio
                     false
                 } else {
                     let loc = c.lb(entry.wrapping_add(1));
-                    let special = event_id >= SPECIAL_EVENT_FIRST && event_id <= SPECIAL_EVENT_LAST;
+                    let special = (SPECIAL_EVENT_FIRST..=SPECIAL_EVENT_LAST).contains(&event_id);
                     if loc == location || special {
                         true
                     } else {
@@ -603,10 +603,8 @@ pub fn be_reward_int_find_requirement_tier_2(c: &mut Cpu, event_id: u64, locatio
                 deliver_event_here(c, TIER_J_LOOP_HEAD);
             }
         }
-        if i + 1 < 3 {
-            if event_due(c) {
-                deliver_event_here(c, TIER_I_LOOP_HEAD);
-            }
+        if i + 1 < 3 && event_due(c) {
+            deliver_event_here(c, TIER_I_LOOP_HEAD);
         }
     }
     u64::MAX

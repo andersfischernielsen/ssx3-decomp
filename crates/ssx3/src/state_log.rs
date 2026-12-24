@@ -29,7 +29,7 @@ impl StateLog {
     /// Log frame `f` (every `every`th one). Bytes inside `skip` (guest thread
     /// stacks: scheduler, not game, state) do not enter the hashes.
     pub fn frame(&mut self, f: u64, ram: &[u8], skip: &[(usize, usize)]) {
-        if f % self.every != 0 {
+        if !f.is_multiple_of(self.every) {
             return;
         }
         let mut rec = Vec::with_capacity(4 + 8 * (ram.len() / PAGE));

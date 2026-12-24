@@ -778,7 +778,7 @@ pub fn cworld_cache_release_resource(
 ) -> R<()> {
     let cache = cache_full as u32;
     let slot = handle_full & 0xff;
-    let index = ((handle_full as u32) >> 8) as u32;
+    let index = (handle_full as u32) >> 8;
     let table = if slot == SHARED_SLOT as u64 {
         c.lw(cache.wrapping_add(RELEASE_SHARED_TABLE))
     } else {

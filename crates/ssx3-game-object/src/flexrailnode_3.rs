@@ -196,7 +196,8 @@ fn vcross(a: V4, b: V4) -> V4 {
         VuF32::msub(acc_x, b[1], a[2]),
         VuF32::msub(acc_y, b[2], a[0]),
         VuF32::msub(acc_z, b[0], a[1]),
-        VuF32::ZERO - VuF32::ZERO,
+        // A lane minus itself: +0 - +0 is +0.
+        VuF32::ZERO,
     ]
 }
 
@@ -228,8 +229,8 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// `void cSpringRailNode_updateNodes(self)` (0x34a8c8, `SpringRail_v47`): one spring step of the
 /// rail's nodes. Reads `dt` from `World_GetSecondsPerTick` (`f0`), then for `NumNodes - 1`
 /// segments builds the force accumulator into the old frame's `f[]` array, adds the node force,
-/// updates `posA += posB * dt` and `posB += f * dt`, propagates `pos = pos + norm(vel + vel x acc)
-/// * len(vel)` into the next node while accumulating `posA`, and finally clears every node's
+/// updates `posA += posB * dt` and `posB += f * dt`, propagates `pos = pos + norm(vel + vel x acc) *
+/// len(vel)` into the next node while accumulating `posA`, and finally clears every node's
 /// force to the shared zero quad.
 pub fn spring_rail_node_update_nodes(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;

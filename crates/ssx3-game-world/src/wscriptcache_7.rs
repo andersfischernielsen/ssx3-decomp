@@ -655,7 +655,7 @@ pub fn shp_calc_total_size(c: &mut Cpu, shape_full: u64) -> R<u32> {
         let block_size = call_full(c, SHP_GET_BLOCK_SIZE, [cur_full, 0, 0, 0, 0, 0, 0, 0])?;
         let bs = block_size as u32;
         if size != 0 {
-            let fmt = c.lbu(cur_full as u32) as u64;
+            let fmt = c.lbu(cur_full as u32);
             let pal = call_full(c, SHP_IS_PALETTE_FORMAT, [fmt, 0, 0, 0, 0, 0, 0, 0])?;
             let diff = size.wrapping_sub(align);
             if pal == 0 {
@@ -732,8 +732,8 @@ fn refpack_sizes(c: &mut Cpu, p: u32) -> (u32, Option<u32>) {
 }
 
 /// `int SHP_GetBlockSize(const SHPHeader* block)` (0x3b3bb0): the bytes of one block of an image
-/// chain. "o": its size + 8; "|": 8 per entry + 8; "p": the long name + NUL + 4; "i": 16, or 16
-/// + its size (0 meaning 0xf0); images: the header and pixel data (`SHP_CalcPixelDataSize` from
+/// chain. "o": its size + 8; "|": 8 per entry + 8; "p": the long name + NUL + 4; "i": 16, or 16 +
+/// its size (0 meaning 0xf0); images: the header and pixel data (`SHP_CalcPixelDataSize` from
 /// the header's format, size, mip levels and swizzle flag bit 13), or for compressed images the
 /// RefPack stream's packed size + 16 (0 when its unpacked size is 0).
 pub fn shp_get_block_size(c: &mut Cpu, block_full: u64) -> R<u64> {
@@ -813,7 +813,7 @@ pub fn shp_relocate(c: &mut Cpu, dst_full: u64, src_full: u64) -> R<()> {
         let size_full = call_full(c, SHP_GET_BLOCK_SIZE, [cur_full, 0, 0, 0, 0, 0, 0, 0])?;
         let size_low = size_full as u32;
         if offset != 0 {
-            let fmt = c.lbu(cur_full as u32) as u64;
+            let fmt = c.lbu(cur_full as u32);
             let pal = call_full(c, SHP_IS_PALETTE_FORMAT, [fmt, 0, 0, 0, 0, 0, 0, 0])?;
             let diff = offset.wrapping_sub(align);
             if pal == 0 {

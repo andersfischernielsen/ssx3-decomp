@@ -374,7 +374,7 @@ pub fn world_painter_create_view_queries(c: &mut Cpu) -> R<u64> {
     let world = c.lw(gp.wrapping_sub(GP_WORLD));
     let world2 = c.lw((world as u32).wrapping_add(0x84));
     let world3 = c.read_object::<GameModule, _>(world2 as u32, |g| g.world);
-    let pm = c.lw((world3 as u32).wrapping_add(0x08));
+    let pm = c.lw(world3.wrapping_add(0x08));
     for i in 0..VIEW_COUNT {
         let gp_now = c.g[GP][0] as u32;
         let row = VIEW_TABLE.wrapping_add(i.wrapping_mul(VIEW_STRIDE));

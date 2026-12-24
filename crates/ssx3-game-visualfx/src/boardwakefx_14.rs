@@ -414,9 +414,7 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
         let _ = call_full(c, BOARD_WAKE_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
     })();
-    if let Err(e) = body {
-        return Err(e);
-    }
+    body?;
     if zero {
         c.g[SP][0] = saved_sp;
     }

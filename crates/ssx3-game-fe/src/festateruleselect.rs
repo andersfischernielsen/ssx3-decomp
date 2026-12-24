@@ -429,7 +429,7 @@ pub fn fill_rule_list(c: &mut Cpu, this: u64, first: i8) -> Flow {
             call(c, SET_TEXT, &[text, hash])?;
             call(c, LIST_CLEAR, &[list])?;
             c.sw(field(list, OBJECT_ID), rule);
-            if (kind as u64) < KIND_ENTRIES.len() as u64 {
+            if kind < KIND_ENTRIES.len() as u64 {
                 for entry in KIND_ENTRIES[kind as usize] {
                     match *entry {
                         Entry::Id(string, id) => {
@@ -671,7 +671,7 @@ pub fn hide_unused_rows(c: &mut Cpu, this: u64, screen: u64) -> Flow {
             names[name][offset] = b'1' + index as u8;
         }
         for which in [0, 1, 2, 3, 6, 7, 4, 5] {
-            let hash = sx(crate::ui_boundaries::str_hash_bytes(&names[which]));
+            let hash = sx(crate::ui_boundaries::str_hash_bytes(names[which]));
             let object = call(c, FIND_OBJECT, &[screen, hash])?;
             if object != 0 {
                 let (adjusted, target) = virtual_target(c, object, OBJECT_VTABLE, SET_VISIBLE_SLOT);
@@ -834,7 +834,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0019_13b8,
         fill_rule_list_a,

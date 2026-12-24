@@ -225,8 +225,8 @@ pub fn ps2_graphics_man_v46(
     let mut cls = 0u32;
     let mut pal = 0u32;
     let flags: u32;
-    let data_offset;
-    match format {
+
+    let data_offset = match format {
         1 | 2 => {
             let word = rd32(c, tex);
             let (base_fmt, alt_fmt) = if format == 1 {
@@ -254,23 +254,23 @@ pub fn ps2_graphics_man_v46(
             } else {
                 pal = palette.wrapping_add(TEX_DATA);
             }
-            data_offset = flags & TEXTURE_FLAG_OFFSET_DATA;
+            flags & TEXTURE_FLAG_OFFSET_DATA
         }
         3 => {
             fmt = 2;
             flags = rd32(c, tex.wrapping_add(TEX_FLAGS));
-            data_offset = flags & TEXTURE_FLAG_OFFSET_DATA;
+            flags & TEXTURE_FLAG_OFFSET_DATA
         }
         5 => {
             fmt = 0;
             flags = rd32(c, tex.wrapping_add(TEX_FLAGS));
-            data_offset = flags & TEXTURE_FLAG_OFFSET_DATA;
+            flags & TEXTURE_FLAG_OFFSET_DATA
         }
         _ => {
             flags = rd32(c, tex.wrapping_add(TEX_FLAGS));
-            data_offset = flags & TEXTURE_FLAG_OFFSET_DATA;
+            flags & TEXTURE_FLAG_OFFSET_DATA
         }
-    }
+    };
     let data = if data_offset != 0 {
         let rel = rd32(c, tex.wrapping_add(TEX_DATA));
         tex.wrapping_add(rel)
@@ -319,13 +319,7 @@ pub fn ps2_graphics_man_v46(
                 let neg = call_full(c, __SUBDF3, [0, m, 0, 0, 0, 0, 0, 0])?;
                 let scaled = call_full(c, __MULDF3, [neg, 0x8060u64 << 47, 0, 0, 0, 0, 0, 0])?;
                 let bias = call_full(c, DTOI, [scaled, 0, 0, 0, 0, 0, 0, 0])? as i64;
-                let k = if bias < -2047 {
-                    -2047i64
-                } else if bias > -135 {
-                    -135i64
-                } else {
-                    bias
-                };
+                let k = bias.clamp(-2047, -135);
                 let _ = call_full(
                     c,
                     PS2_GRAPHICS_MAN_SET_TEXTURE_FILTER,
@@ -370,8 +364,6 @@ pub fn dynamic_emitter_setup(c: &mut Cpu, this: u32, def: u32, time: FpuF32) -> 
             let delay = burst_f * unit;
             c.sw(this.wrapping_add(EMITTER_BURST_DELAY), delay.0 as u64);
         }
-        let this = this;
-
         let rate_a = c.lw(def.wrapping_add(DEF_RATE_A));
         c.sw(this.wrapping_add(EMITTER_RATE_A), rate_a);
         let rate_b = c.lw(def.wrapping_add(DEF_RATE_B));

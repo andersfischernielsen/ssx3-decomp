@@ -491,7 +491,7 @@ pub fn m_emitter_render(c: &mut Cpu, e_full: u64, blend: u32) -> R<()> {
     let new_b = (flags_b & !0x3e0) | (blend.wrapping_shl(5) & 0x3e0);
     c.sw(e.wrapping_add(EMITTER_FLAGS_A), new_a as u64);
     c.sw(e.wrapping_add(EMITTER_FLAGS_B), new_b as u64);
-    c.sh(e.wrapping_add(EMITTER_TEX), tex as u64);
+    c.sh(e.wrapping_add(EMITTER_TEX), tex);
 
     let top = c.lw(ctx.wrapping_add(CTX_TOP)) as u32;
     copy_render_state(c, top, top);

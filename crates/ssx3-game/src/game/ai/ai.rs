@@ -349,7 +349,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu) {
             c.g[A1][0] = c.lw(at(c, S1, PAD_BUTTONS));
             c.g[A0][0] = c.lw(at(c, S0, RIDER));
             c.g[A1][0] = sx(((c.g[A1][0] as u32) as i32 >> 12) as u32);
-            c.g[A1][0] = c.g[A1][0] & 0x1;
+            c.g[A1][0] &= 0x1;
             call_ptr(c, spin_callee::RIDER_CHECK_RESET_PATH, 0x00133364)?;
             if c.g[V0][0] != 0u64 {
                 frame.restore(c, S0, 0x60);
@@ -358,7 +358,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu) {
                 'b_1333d0: {
                     c.cycles += 4;
                     c.g[V0][0] = c.lw(at(c, S1, PAD_BUTTONS));
-                    c.g[V0][0] = c.g[V0][0] & 0x2000;
+                    c.g[V0][0] &= 0x2000;
                     let t = c.g[V0][0] == 0u64;
                     c.g[V0][0] = 0x3;
                     if t {
@@ -518,7 +518,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu) {
                                 'b_1334dc: {
                                     c.cycles += 4;
                                     c.g[V0][0] = c.lw(at(c, S1, PAD_BUTTONS));
-                                    c.g[V0][0] = c.g[V0][0] & 0x8000;
+                                    c.g[V0][0] &= 0x8000;
                                     let t = c.g[V0][0] == 0u64;
                                     c.g[V0][0] = 0x1;
                                     if t {
@@ -610,7 +610,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu) {
                         c.g[A1][0] = c.g[A0][0];
                         c.g[A0][0] = c.g[S0][0];
                         c.g[A2][0] = sx(((c.g[A2][0] as u32) as i32 >> 14) as u32);
-                        c.g[A2][0] = c.g[A2][0] & 0x1;
+                        c.g[A2][0] &= 0x1;
                         spin_callee::UPDATE_TRICK.call(c, 0x00133574)?;
                         c.g[S2][0] = c.g[V0][0];
                         if c.g[S2][0] != 0u64 {
@@ -819,7 +819,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu) {
                                         c.g[A1][0] = c.lw(at(c, V0, R_STANCE));
                                         c.g[V1][0] = c.lw(at(c, V0, R_STANCE_TAKEOFF));
                                         c.g[A0][0] = c.lw(at(c, V0, R_METRIX));
-                                        c.g[A1][0] = c.g[A1][0] ^ c.g[V1][0];
+                                        c.g[A1][0] ^= c.g[V1][0];
                                         c.g[A1][0] = (0u64 < c.g[A1][0]) as u64;
                                         call_ptr(
                                             c,

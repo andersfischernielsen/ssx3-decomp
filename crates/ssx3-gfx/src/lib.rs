@@ -801,6 +801,8 @@ impl Renderer {
 }
 
 impl ssx3_ps2::frame_sink::FrameSink for Renderer {
+    // The send error carries the whole frame; it is only tested, never stored.
+    #[allow(clippy::result_large_err)]
     fn frame(&mut self, f: ssx3_ps2::frame_sink::Published) {
         let tx = self.1.tx.lock().unwrap().clone();
         match tx {
@@ -824,7 +826,8 @@ impl ssx3_ps2::frame_sink::FrameSink for Renderer {
 
     fn depth(&mut self) -> Option<ssx3_ps2::frame_sink::Depth> {
         let mut q = self.1.depth.lock().unwrap();
-        q.drain(..).filter_map(|d| d.1).last()
+        let latest = q.drain(..).filter_map(|d| d.1).next_back();
+        latest
     }
 
     /// Frame `frame`'s depth for the light queries. With a render thread,
@@ -1115,11 +1118,7 @@ impl Inner {
         }
     }
 
-    /// Build the geometry of one frame.
     /// The texture for a TexInfo, and its largest texel alpha.
-    /// Plan the frame's VU1 calls: split into chunks (see `VuPlan`), each
-    /// with the VU memory it starts from.
-
     fn texture(&mut self, info: u32, texa: u64, mem: &dyn Mem) -> Option<(wgpu::TextureView, u8)> {
         let key = self.texkeys.key(mem, info, texa);
         let frame = self.stats.frames;
@@ -3814,7 +3813,7 @@ impl Build {
             b.gs.trace = None;
             let log = std::mem::take(&mut b.gs.trace_log);
             let path = &dbg.trace_out;
-            let _ = std::fs::write(&path, log.join("\n"));
+            let _ = std::fs::write(path, log.join("\n"));
             eprintln!(
                 "[gfx] frame {} traced: {} lines -> {path}",
                 b.frame,

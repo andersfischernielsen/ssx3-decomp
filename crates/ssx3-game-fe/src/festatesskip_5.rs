@@ -233,7 +233,7 @@ pub fn trophy_room_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u
                 call(
                     c,
                     tr::SET_EVENT_NAME,
-                    &[widget, peak, kind, sx((i as u32).wrapping_sub(1))],
+                    &[widget, peak, kind, sx(i.wrapping_sub(1))],
                 )?;
             }
         } else {
@@ -1099,7 +1099,7 @@ pub fn char_options_apply_cheat_code(c: &mut Cpu, code: u64) -> R<u64> {
         if byte == 0 {
             break;
         }
-        lowered.push(if (b'A'..=b'Z').contains(&byte) {
+        lowered.push(if byte.is_ascii_uppercase() {
             byte + 0x20
         } else {
             byte
@@ -1283,7 +1283,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0019_bfe8,
         char_equip_update_preview_camera_a,

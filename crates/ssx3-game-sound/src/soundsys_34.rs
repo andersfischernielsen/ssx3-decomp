@@ -236,10 +236,10 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
         let s1 = c.g[V0][0] as u32;
         let _ = gcall(c, GET_EVENT_BEST_PLACE, [s1, 0, ch, 4, s4])?;
         let first = c.g[V0][0];
-        let first_ok = !(0u64 | first) != 0;
+        let first_ok = !first != 0;
         let _ = gcall(c, GET_EVENT_BEST_PLACE, [s1, 0, ch, 5, s4])?;
         let second = c.g[V0][0];
-        let second_ok = !(0u64 | second) != 0;
+        let second_ok = !second != 0;
         if first_ok && second_ok {
             let m = rd32(c, this.wrapping_add(DJ_LINE_MASK)) | 0x8;
             wr32(c, this.wrapping_add(DJ_LINE_MASK), m);
@@ -320,14 +320,13 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
     let mut flags = [0u32; 3];
     let mut selected: i64 = 0;
     if rd32(c, this.wrapping_add(DJR_CANDIDATE_LIST)) != 0 {
-        let v04;
-        if c.lw(this.wrapping_add(DJR_CAND0)) != 0 {
-            v04 = c.lw(this.wrapping_add(DJR_CAND1)) as i64;
+        let v04 = if c.lw(this.wrapping_add(DJR_CAND0)) != 0 {
+            c.lw(this.wrapping_add(DJR_CAND1)) as i64
         } else {
             selected = 1;
             flags[0] = 1;
-            v04 = c.lw(this.wrapping_add(DJR_CAND1)) as i64;
-        }
+            c.lw(this.wrapping_add(DJR_CAND1)) as i64
+        };
         if !(v04 < 5) {
             selected = ((selected as u32).wrapping_add(1)) as i32 as i64;
             flags[1] = 1;

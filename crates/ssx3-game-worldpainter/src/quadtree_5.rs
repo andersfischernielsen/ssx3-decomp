@@ -890,10 +890,8 @@ pub fn surf_prop_cache_init_defaults(c: &mut Cpu, this: u32) -> R<()> {
             wr32(c, at, x);
             wr32(c, at.wrapping_add(4), y);
         }
-        if row + 1 < ROWS {
-            if event_due(c) {
-                deliver_event_here(c, LOOP_HEAD);
-            }
+        if row + 1 < ROWS && event_due(c) {
+            deliver_event_here(c, LOOP_HEAD);
         }
     }
     for (row, values) in TUNED_ROWS.iter().enumerate() {

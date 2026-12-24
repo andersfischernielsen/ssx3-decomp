@@ -27,6 +27,9 @@ pub struct FileEntry {
 /// image the user picked.
 pub trait Source: Send {
     fn len(&self) -> u64;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     /// Fill `buf` from byte offset `off`.
     fn read_at(&mut self, off: u64, buf: &mut [u8]) -> std::io::Result<()>;
 }

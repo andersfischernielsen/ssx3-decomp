@@ -622,7 +622,7 @@ impl RibbonInput {
     fn head(&mut self, n: i32, tag_lo: u64, regs: u64, alpha: FpuF32, step: FpuF32) {
         let n = n as u128;
         let q0 = (2 * n) | tag_lo as u128 | (regs as u128) << 64;
-        let q1 = 3 * n | n << 32 | (step.0 as u128) << 64 | (alpha.0 as u128) << 96;
+        let q1 = (3 * n) | (n << 32) | (step.0 as u128) << 64 | (alpha.0 as u128) << 96;
         match self.form {
             RibbonForm::Calls => self.cur.extend([(0, q0), (1, q1)]),
             RibbonForm::Steps => self.seg_cur.push((0, vec![q0, q1])),
@@ -1093,7 +1093,9 @@ fn parse_codes(words: &[u32], steps: &mut Vec<Step>) -> Option<()> {
                 let d = words.get(p..p + 4 * n)?;
                 p += 4 * n;
                 steps.push(Step::Gif(
-                    d.chunks_exact(4)
+                    d.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|w| (0..4).fold(0u128, |q, l| q | (w[l] as u128) << (32 * l)))
                         .collect(),
                 ));
@@ -1166,7 +1168,9 @@ fn parse_codes(words: &[u32], steps: &mut Vec<Step>) -> Option<()> {
                 let mut rest = words[p - 1..].to_vec();
                 rest.resize(rest.len().next_multiple_of(4), 0);
                 steps.push(Step::Raw(
-                    rest.chunks_exact(4)
+                    rest.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|w| (0..4).fold(0u128, |q, l| q | (w[l] as u128) << (32 * l)))
                         .collect(),
                 ));

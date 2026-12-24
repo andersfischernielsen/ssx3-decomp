@@ -398,7 +398,7 @@ pub fn world_obj_factory_particle_node(
         ],
     )?;
     let node = node_full as u32;
-    c.sw(node.wrapping_add(PARTICLE_NODE_OBJECT), 0xffff_ffff as u64);
+    c.sw(node.wrapping_add(PARTICLE_NODE_OBJECT), 0xffff_ffff_u64);
     copy_bytes(c, node, PARTICLE_TEMPLATE, PARTICLE_TEMPLATE_LEN);
     overlay_guest(c, node, PARTICLE_PARAM_TYPES, n_full, params_full as u32);
     let id = c.bus.read32(node.wrapping_add(PARTICLE_NODE_OBJECT));

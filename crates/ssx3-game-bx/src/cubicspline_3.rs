@@ -728,14 +728,14 @@ pub fn c_csi_cubic_spline_init(c: &mut Cpu, this_full: u64, points_full: u64) ->
 pub fn csi_cubic_spline_free(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
     let data = c.lw(this.wrapping_add(SPLINE_DATA));
-    let flags;
-    if data != 0 {
+
+    let flags = if data != 0 {
         call_full(c, EA_MEM_FREE, [data, 0, 0, 0, 0, 0, 0, 0])?;
         c.sw(this.wrapping_add(SPLINE_DATA), 0);
-        flags = c.lw(this.wrapping_add(SPLINE_FLAGS));
+        c.lw(this.wrapping_add(SPLINE_FLAGS))
     } else {
-        flags = c.lw(this.wrapping_add(SPLINE_FLAGS));
-    }
+        c.lw(this.wrapping_add(SPLINE_FLAGS))
+    };
     let v = (flags & 0xffff_ffff_ffff_fffd) & 0xffff_ffff_ffff_fffb;
     c.sw(this.wrapping_add(SPLINE_FLAGS), v);
     Ok(v)

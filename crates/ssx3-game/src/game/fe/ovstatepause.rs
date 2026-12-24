@@ -72,7 +72,7 @@ pub fn ov_screen_save_records_v39(c: &mut Cpu) {
         frame.save_ra(c, 0);
         c.g[S0][0] = c.g[A2][0];
         c.g[A0][0] = sx(abi::r32(c, A0).wrapping_add(0x2090));
-        c.g[S0][0] = c.g[S0][0] ^ 0x1;
+        c.g[S0][0] ^= 0x1;
         call_ptr(c, 0x0031_7670, 0x001f_f33c)?;
         c.g[A0][0] = Addr(c.g[S1][0] as u32).off(0x40).lw(c);
         c.g[A1][0] = c.g[V0][0];

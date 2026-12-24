@@ -409,7 +409,7 @@ fn md5_final(c: &mut Cpu, ctx: &mut impl Digest, out: u32, size: u64) -> R<u32> 
             a2b = sx((a2b as u32).wrapping_add(1));
         }
         let more = (a2b as i64) < 16;
-        word = (word as u32) >> 8;
+        word >>= 8;
         if more {
             if event_due(c) {
                 deliver_event_here(c, MD5_FINAL_DIGEST);

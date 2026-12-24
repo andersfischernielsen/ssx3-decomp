@@ -69,7 +69,7 @@ fn target(addr: u32) -> Target {
     match addr >> 28 {
         0x2 | 0x3 if addr & 0x0FFF_FFFF < 0x0200_0000 => Target::Ram((addr & 0x01FF_FFFF) as usize),
         0x7 => Target::Spr((addr & 0x3FFF) as usize),
-        0x8 | 0x9 | 0xA | 0xB => {
+        0x8..=0xB => {
             let p = addr & 0x1FFF_FFFF;
             if p < 0x0200_0000 {
                 Target::Ram(p as usize)

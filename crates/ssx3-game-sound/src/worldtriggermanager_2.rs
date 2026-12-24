@@ -253,7 +253,7 @@ pub fn world_sound_query_tree_node(
         }
         x = x.wrapping_sub(1);
         wr32(c, scratch + KEY_X, x);
-        let child = rd32(c, node + 1 * CHILD_PTR);
+        let child = rd32(c, node + CHILD_PTR);
         if child != 0 {
             gcall(
                 c,

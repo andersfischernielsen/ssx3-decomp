@@ -801,7 +801,7 @@ fn plan_draw(m: &mut Mem, top: u16, skin: Skin, kept: bool) -> Option<Vec<crate:
     let (batch_bone, batch_rot) = (header[1] as u16, header[2] as u16);
     // The bone windows: the bone count the setup (0x80) used, bounded by
     // the tables' room.
-    let nb = (m.ilw(BONE_COUNT, 0) as u16).min((RAW_ROT - BONES) / 4);
+    let nb = m.ilw(BONE_COUNT, 0).min((RAW_ROT - BONES) / 4);
     let rot_off = (gpu_skin::D_TABLES + 4 * nb as usize) as u32;
     let first = rot_off + 3 * nb as u32;
     let mut data = Vec::with_capacity(first as usize + if kept { 0 } else { 3 * total as usize });

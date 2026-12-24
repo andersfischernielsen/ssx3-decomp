@@ -430,7 +430,7 @@ pub fn utf8_translate_code_pt(
     let repl_nonzero = repl_byte != 0;
     let mut mapped = false;
     loop {
-        let end = c.lw(table.wrapping_add(UTF8_TRANSLATION_END as u32));
+        let end = c.lw(table.wrapping_add(UTF8_TRANSLATION_END));
         if (end as u32) == 0 {
             break;
         }
@@ -450,7 +450,7 @@ pub fn utf8_translate_code_pt(
             continue;
         }
         let base = c.lhu(table) as u32;
-        let map_ptr = c.lw(table.wrapping_add(UTF8_TRANSLATION_BYTES as u32)) as u32;
+        let map_ptr = c.lw(table.wrapping_add(UTF8_TRANSLATION_BYTES)) as u32;
         let index = a2.wrapping_sub(base) & 0xffff;
         let byte = c.lbu(map_ptr.wrapping_add(index)) as u32;
         if byte != UTF8_UNMAPPED_BYTE {

@@ -169,7 +169,7 @@ pub fn md5_value(data: &[u8]) -> [u8; 16] {
         padded.push(0);
     }
     padded.extend_from_slice(&bits.to_le_bytes());
-    for block in padded.chunks_exact(MD5_BLOCK) {
+    for block in padded.as_chunks::<MD5_BLOCK>().0 {
         let words: [u32; 16] = std::array::from_fn(|i| {
             u32::from_le_bytes([
                 block[4 * i],

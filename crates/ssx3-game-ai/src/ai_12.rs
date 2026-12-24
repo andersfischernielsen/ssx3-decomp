@@ -388,12 +388,10 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, speed: FpuF32) -> R<bool> {
     // Wait for layer 2 (the animations 0x1d and 0x19 go on at once).
     let finished = layer_finished(c, rider)?;
     let rider = rd32(c, this + UP2_RIDER);
-    if !finished {
-        if layer_entry(c, rider)? != 0x1d {
-            let rider = rd32(c, this + UP2_RIDER);
-            if layer_entry(c, rider)? != 0x19 {
-                return Ok(false);
-            }
+    if !finished && layer_entry(c, rider)? != 0x1d {
+        let rider = rd32(c, this + UP2_RIDER);
+        if layer_entry(c, rider)? != 0x19 {
+            return Ok(false);
         }
     }
 

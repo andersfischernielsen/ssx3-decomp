@@ -608,15 +608,15 @@ pub fn floating_node_build_matrices(c: &mut Cpu, this: u64, world: u64, out: u64
             let idx = c.lw(entries.wrapping_add(ENTRY_INDEX));
             let skip_root = idx == u64::MAX;
             let shifted = (idx as u32) << 6;
-            let count_now;
-            if !skip_root {
+
+            let count_now = if !skip_root {
                 let part_ptr = c.lw(entries.wrapping_add(ENTRY_PART)) as u32;
                 let part = rows_at(c, part_ptr);
                 let local = [part[0], part[1], part[2], scale_translation(part[3], scale)];
                 let parent = rows_at(c, out_lo.wrapping_add(shifted));
                 let product = vu_mul(parent, local);
                 write_matrix(c, t0, product);
-                count_now = c.lw(model.wrapping_add(MODEL_COUNT)) as i64;
+                c.lw(model.wrapping_add(MODEL_COUNT)) as i64
             } else {
                 let root = rows_at(c, world_lo);
                 let tt = vu_mul(root, m_rows);
@@ -625,8 +625,8 @@ pub fn floating_node_build_matrices(c: &mut Cpu, this: u64, world: u64, out: u64
                 let local = [part[0], part[1], part[2], scale_translation(part[3], scale)];
                 let product = vu_mul(tt, local);
                 write_matrix(c, t1, product);
-                count_now = c.lw(model.wrapping_add(MODEL_COUNT)) as i64;
-            }
+                c.lw(model.wrapping_add(MODEL_COUNT)) as i64
+            };
             t7 = t7.wrapping_add(1);
             t1 = t1.wrapping_add(MATRIX_BYTES);
             t0 = t0.wrapping_add(MATRIX_BYTES);
@@ -640,7 +640,7 @@ pub fn floating_node_build_matrices(c: &mut Cpu, this: u64, world: u64, out: u64
             }
         }
     }
-    let flags = (c.lhu(this_lo.wrapping_add(NODE_FLAGS)) & 0xfffe) as u64;
+    let flags = c.lhu(this_lo.wrapping_add(NODE_FLAGS)) & 0xfffe;
     c.sh(this_lo.wrapping_add(NODE_FLAGS), flags);
     Ok(flags)
 }

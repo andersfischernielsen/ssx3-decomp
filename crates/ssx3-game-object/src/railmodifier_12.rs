@@ -298,7 +298,7 @@ pub fn gs_pkt_add_alpha(c: &mut Cpu, pkt: u32, index: u64, value: u64, ctx: u64)
             // 0x362588
             17 => store_alpha_word(c, pkt, 0x58),
             // 0x3625a0, no tag
-            18 | 19 | 20 => {}
+            18..=20 => {}
             // 0x362594
             21 => store_alpha_word(c, pkt, 0x49),
             _ => {}

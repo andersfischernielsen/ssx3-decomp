@@ -220,7 +220,7 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
             // select a random song below
         }
     }
-    let already_playing = song != 0 && play_main == false;
+    let already_playing = song != 0 && !play_main;
     if !already_playing {
         // `b_2868dc`: select a random song, read the audio state byte, then either the
         // default tag 0 ("no music") or the main theme tag 0x24.

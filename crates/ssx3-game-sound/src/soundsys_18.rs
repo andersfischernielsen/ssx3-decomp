@@ -368,7 +368,7 @@ fn boost_meter_step_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// riders halts.
 fn race_rider(c: &mut Cpu, race: u32, slot_offset: u32) -> R<u32> {
     let index = (slot_offset / 4) as usize;
-    if slot_offset % 4 != 0 || index >= 6 {
+    if !slot_offset.is_multiple_of(4) || index >= 6 {
         c.fatal(
             UPDATE_BOOST_METER_SOUNDS,
             "SSXAudioSystem_UpdateBoostMeterSounds: rider slot past the AI's six riders",

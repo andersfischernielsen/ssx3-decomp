@@ -317,23 +317,22 @@ pub fn ssx_audio_system_on_race_position_change(
     }
 
     let ahead = (position as i64) < (limit as i64);
-    if position == 0 {
-        if gcall(c, IS_TRACKED_PLAYING, [sys, 1, 0])? == 0
-            && gcall(c, IS_REPLAY_PLAYING, [sys])? == 0
-        {
-            let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
-            push_play_record(c, monitor)?;
-            let sample_arr = push_bank_sample(c, sys, 0, 0x6d);
-            let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-            let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
-            let (monitor, gain_table) = store_gain(c, snd_root, gain);
-            let handle = gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
-            let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-            let monitor = rd(c, snd_root);
-            let time = rd(c, monitor.wrapping_add(MONITOR_PUSH_TIME));
-            let deadline = time.wrapping_add(0xc8);
-            gcall(c, TRACK_SOUND, [sys, 1, handle, deadline, 0, 0])?;
-        }
+    if position == 0
+        && gcall(c, IS_TRACKED_PLAYING, [sys, 1, 0])? == 0
+        && gcall(c, IS_REPLAY_PLAYING, [sys])? == 0
+    {
+        let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
+        push_play_record(c, monitor)?;
+        let sample_arr = push_bank_sample(c, sys, 0, 0x6d);
+        let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
+        let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
+        let (monitor, gain_table) = store_gain(c, snd_root, gain);
+        let handle = gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
+        let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
+        let monitor = rd(c, snd_root);
+        let time = rd(c, monitor.wrapping_add(MONITOR_PUSH_TIME));
+        let deadline = time.wrapping_add(0xc8);
+        gcall(c, TRACK_SOUND, [sys, 1, handle, deadline, 0, 0])?;
     }
 
     if ahead {

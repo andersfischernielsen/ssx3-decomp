@@ -251,7 +251,7 @@ impl SndDriver {
         self.seq = self.seq.wrapping_add(1);
         let status = self.status.clone();
         // The half mixed last tick plays now.
-        let half = std::mem::replace(&mut self.pending, Vec::new());
+        let half = std::mem::take(&mut self.pending);
         let mut audio = Vec::with_capacity(TICK_FRAMES * 2);
         for chunk in half.chunks(BATCH) {
             self.spu.push_input(0, chunk);

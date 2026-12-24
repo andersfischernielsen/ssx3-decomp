@@ -826,7 +826,7 @@ pub fn add_fdes(c: &mut Cpu, head: u32, acc: u32, lo_ptr: u32, hi_ptr: u32) -> R
                 }
             }
             let len = c.lw(node);
-            let next_base = sx((node as u32).wrapping_add(len as u32));
+            let next_base = sx(node.wrapping_add(len as u32));
             let next_len = c.lw((next_base as u32).wrapping_add(4));
             node = sx((next_base as u32).wrapping_add(4)) as u32;
             v0 = next_base;
@@ -1118,13 +1118,10 @@ fn a_mem_card_base_v74(c: &mut Cpu) {
 fn a_fmodf(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let (x, y) = (farg(c, 0), farg(c, 1));
-    match fmodf(c, x, y) {
-        Ok(v) => {
-            set_fret(c, v);
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-        Err(_) => {}
+    if let Ok(v) = fmodf(c, x, y) {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 
@@ -1138,13 +1135,10 @@ fn a_scalbnf(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let x = farg(c, 0);
     let n = arg64(c, 0);
-    match scalbnf(c, x, n) {
-        Ok(v) => {
-            set_fret(c, v);
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-        Err(_) => {}
+    if let Ok(v) = scalbnf(c, x, n) {
+        set_fret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 

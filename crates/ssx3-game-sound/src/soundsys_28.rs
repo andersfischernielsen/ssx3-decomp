@@ -277,13 +277,13 @@ pub fn ssx_audio_system_stop_tracked_sounds(c: &mut Cpu, this: u32, event: u64) 
         } else {
             fourth = u32::MAX;
         }
-        let fifth;
-        if a0 != a1 {
+
+        let fifth = if a0 != a1 {
             let tail_word = rd32(c, this.wrapping_add(RING_TAIL));
-            fifth = ring_pop(c, this, tail_word, a1.wrapping_add(1));
+            ring_pop(c, this, tail_word, a1.wrapping_add(1))
         } else {
-            fifth = u32::MAX;
-        }
+            u32::MAX
+        };
         if event == sx(event_id) {
             if fourth != 0 {
                 let root = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));

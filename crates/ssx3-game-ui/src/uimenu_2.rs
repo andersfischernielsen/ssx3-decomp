@@ -270,14 +270,14 @@ fn pair_direction_case(c: &mut Cpu, this_full: u64, pair: u32, listener: u64, di
             call_full(c, UI_SCREEN_START_THREAD, [screen, ev, 1, 0, 0, 0, 0, 0])?;
         }
     }
-    let sound;
-    if (move_flags & 1) != 0 {
-        sound = call_full(c, UI_OBJECT_GET_USER_DATA, [this_full, 1, 0, 0, 0, 0, 0, 0])?;
+
+    let sound = if (move_flags & 1) != 0 {
+        call_full(c, UI_OBJECT_GET_USER_DATA, [this_full, 1, 0, 0, 0, 0, 0, 0])?
     } else if (move_flags & 0x10) != 0 {
-        sound = call_full(c, UI_OBJECT_GET_USER_DATA, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(c, UI_OBJECT_GET_USER_DATA, [this_full, 0, 0, 0, 0, 0, 0, 0])?
     } else {
-        sound = 0;
-    }
+        0
+    };
     if listener != 0 {
         listener_notify(c, listener, sound)?;
     }

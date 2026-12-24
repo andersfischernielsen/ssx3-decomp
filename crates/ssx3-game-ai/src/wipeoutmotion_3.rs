@@ -145,8 +145,8 @@ fn launch(c: &mut Cpu, state: u32, rider: u32, max_speed: FpuF32) -> R<()> {
 // --- UpdateGround. -------------------------------------------------------------------------------
 
 /// `void RiderWipeoutState_UpdateGround(state)` (0x137d18): one tick of the tumbling rider on the
-/// ground (`dt = time scale / 60`). The spin vector eases toward `|vel| * 0.0125` (`len + (target
-/// - len) * 5 * dt`, rescaled when longer than 0.001); the sliding velocity (the rider's relative
+/// ground (`dt = time scale / 60`). The spin vector eases toward `|vel| * 0.0125` (`len + (target -
+/// len) * 5 * dt`, rescaled when longer than 0.001); the sliding velocity (the rider's relative
 /// to the ground's) loses its part along the ground normal and is slowed by the surface's
 /// friction curve (`curve(speed * 0.036) * 3 + 1.5`; blended toward 40 at low speed in the stick
 /// poses 0x1d / 0x19 or with the root pose overridden; times how flat the ground is, at most

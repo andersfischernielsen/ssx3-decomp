@@ -40,6 +40,7 @@ sh tools/census_runs.sh                      # census build, menu replay + four 
 C=target/gate/census
 python3 tools/census.py $C/replay $C/ev-ARA1 $C/ev-ASS1 $C/ev-ABA1 $C/ev-BHP1 --all > summary.tsv
 python3 tools/census.py $C/replay $C/ev-ARA1 --tag InputPad   # one struct: accessors, offsets
+python3 tools/census.py $C/replay $C/ev-ARA1 $C/ev-ASS1 $C/ev-ABA1 $C/ev-BHP1 --own   # structs by own accessors
 ```
 
 - Feature `census` (`crates/ssx3-ee-rt/src/census.rs`, `SSX3_CENSUS=<prefix>:<from>:<to>`): every

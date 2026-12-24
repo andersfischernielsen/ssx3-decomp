@@ -439,7 +439,7 @@ fn sext_char_u16(b: u8) -> u64 {
 /// full-width Shift-JIS halfwords (byte-swapped in memory), no terminator written.
 pub fn slogin_mc_ascii_to_sjis(c: &mut Cpu, src: u32, dst: u32) -> u64 {
     each_sjis_halfword(c, src, |c, count, halfword| {
-        let at = dst.wrapping_add((count << 1) & 0xffff_ffff);
+        let at = dst.wrapping_add(count << 1);
         c.sh(at, halfword);
     })
 }
@@ -573,7 +573,7 @@ pub fn slogin_mc_split_device_index(c: &mut Cpu, device: u64, out: u32) -> u64 {
             c.sb(out, port as u64);
             0x0049_73e0
         }
-        1 | 2 | 3 => {
+        1..=3 => {
             c.sb(out, port as u64);
             c.sb(out.wrapping_add(1), slot as u64);
             slot as u64

@@ -508,6 +508,8 @@ fn transform_root(c: &mut Cpu, xf: u32, src: u32, dst: u32) {
     ];
     // Plus xf.pos; the w lane is 0 + xf.pos.w.
     let t = rdv(c, xf);
+    // `w - w` on purpose: the VU's zero, signed as the original computes it.
+    #[allow(clippy::eq_op)]
     let zero_w = rot.w - rot.w;
     let out = Vec4 {
         x: rotated[0] + t.x,

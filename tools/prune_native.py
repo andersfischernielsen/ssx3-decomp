@@ -168,7 +168,7 @@ def table_entries(text, name):
             mask_rust(text),
         )
     }
-    pattern = r'\(\s*(0x[0-9a-fA-F_]+|\w+),\s*([\w:]+),\s*"([^"]+)"\s*,?\s*\)\s*,?'
+    pattern = r'\(\s*(0x[0-9a-fA-F_]+|\w+(?:\.\w+)?),\s*([\w:]+),\s*"([^"]+)"\s*,?\s*\)\s*,?'
     entries = []
     for m in re.finditer(pattern, text[opening:end]):
         token = m[1]
@@ -176,10 +176,28 @@ def table_entries(text, name):
             address = int(token.replace("_", ""), 0)
         elif token in constants:
             address = constants[token]
+        elif "." in token:
+            address = struct_field_constant(text, *token.split("."))
         else:
             raise ValueError(f"{name}: unresolved address constant {token}")
         entries.append((address, m[2], m[3], opening + m.start(), opening + m.end()))
+    # A row the pattern above cannot read would drop an installed entry without a word.
+    rows = re.findall(r'\(\s*[^,()\s][^,()]*,\s*[\w:]+,\s*"[^"]+"\s*,?\s*\)', text[opening:end])
+    if len(rows) != len(entries):
+        raise ValueError(f"{name}: {len(rows) - len(entries)} rows not understood")
     return entries
+
+
+def struct_field_constant(text, const, field):
+    """The integer `field` of `const CONST: T = T { field: 0x..., ... };` (an address in a struct)."""
+    match = re.search(rf"\bconst\s+{const}\s*:\s*\w+\s*=\s*\w+\s*\{{", mask_rust(text))
+    if not match:
+        raise ValueError(f"unresolved address constant {const}.{field}")
+    body = text[match.end():close_delimiter(mask_rust(text), match.end() - 1)]
+    value = re.search(rf"\b{field}\s*:\s*(0x[0-9a-fA-F_]+|[0-9_]+)\s*,", body)
+    if not value:
+        raise ValueError(f"unresolved address constant {const}.{field}")
+    return int(value[1].replace("_", ""), 0)
 
 
 def installed_typed_addresses(root=Path(".")):

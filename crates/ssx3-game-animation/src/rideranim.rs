@@ -869,8 +869,8 @@ pub fn play_seq_then_loop(
     let a3 = (intro_key << 2).wrapping_add(bank);
     let playing = rd32(c, seq + SEQ_ANIM0);
     let intro_id = rd32(c, a3.wrapping_add(BANK_IDS));
-    let a2;
-    if playing == intro_id {
+
+    let a2 = if playing == intro_id {
         // Play the intro once.
         gcall(c, SET_TRACK_LOOP, [seq, 0, 0, a3])?;
         let k = tick(c, TICK_PSTL_INTRO);
@@ -882,7 +882,7 @@ pub fn play_seq_then_loop(
         set_fcc(c, ended);
         let g = gp(c);
         let bank = rd32(c, g + GP_ANIM_BANK);
-        a2 = if ended {
+        if ended {
             // Switch to the looping animation from the start.
             let id = bank_id(c, bank, loop_key);
             gcall(c, SET_TRACK_ANIM, [seq, 0, id, a3])?;
@@ -892,13 +892,13 @@ pub fn play_seq_then_loop(
             1
         } else {
             0
-        };
+        }
     } else {
         let k = tick(c, TICK_PSTL_PLAIN);
         set_f12(c, dt * k);
         gcall(c, ADVANCE_TRACK, [seq, 0, seq, a3])?;
-        a2 = seq;
-    }
+        seq
+    };
     let k = tick(c, TICK_PSTL_FADE);
     fade_tail(c, list, seq, dt * k, 0, a2, a3)
 }

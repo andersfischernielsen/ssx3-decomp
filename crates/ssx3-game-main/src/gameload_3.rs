@@ -306,13 +306,10 @@ pub fn load_indicator_render(c: &mut Cpu, this: u32) -> R<u32> {
 fn a_load_indicator_render(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let this = c.g[A0][0] as u32;
-    match load_indicator_render(c, this) {
-        Ok(v) => {
-            set_ret(c, v);
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-        Err(_) => {}
+    if let Ok(v) = load_indicator_render(c, this) {
+        set_ret(c, v);
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 

@@ -276,7 +276,7 @@ pub fn c_bolt_on_fx_interface_ctor_2(
 pub fn c_bolt_on_fx_interface_clear_emitters(c: &mut Cpu, self_full: u64) -> u64 {
     let this = self_full as u32;
     let mut at = this.wrapping_add(FX_LAST_ID);
-    let mut remaining: u32 = (FX_ENTRY_COUNT - 1) as u32;
+    let mut remaining: u32 = FX_ENTRY_COUNT - 1;
     loop {
         c.sw(at, u64::MAX);
         remaining = remaining.wrapping_sub(1);

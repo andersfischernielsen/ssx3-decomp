@@ -234,7 +234,7 @@ impl Vif1 {
     pub fn recorded(&mut self) -> Option<Recording> {
         let mut r = self.rec.take()?;
         let tail = r.take(&self.mem);
-        (!r.bad && self.fifo.is_empty()).then(|| Recording {
+        (!r.bad && self.fifo.is_empty()).then_some(Recording {
             id: 0,
             calls: r.calls,
             tail,
@@ -374,7 +374,9 @@ impl Vif1 {
             }),
             0x50 | 0x51 => {
                 let qwords = data
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|c| {
                         c[0] as u128
                             | (c[1] as u128) << 32

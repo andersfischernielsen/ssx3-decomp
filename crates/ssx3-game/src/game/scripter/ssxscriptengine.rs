@@ -626,28 +626,6 @@ pub(crate) mod rider_activate_callee {}
 // ---------------------------------------------------------------------------
 // ScriptEngine_GetTargetPose (0x27a0d8)
 
-/// `void ScriptEngine_GetTargetPose(self, int id, obj, float* pos, int* flag,
-/// float* pitch, float* yaw)` (0x27a0d8): the position and orientation a
-/// script camera/object aims at, by target id. Clears `flag`, `pitch`,
-/// `yaw` and sets `pos = (0, 0, 0, 1)`, then (jump table at `0x481d00`,
-/// ids 1-60):
-/// - 40-60: the rider `id - 40` (`ScriptEngine_GetRiderPose`);
-/// - 1-18: the start point of rider `id + 2` (`GetRiderPathPose`);
-/// - 19-39 and 20-22: a locator by kind (`ScriptEngine_GetLocatorPose`, kind
-///   0-11, category 50 or 43 for the `ScriptData_GetInfo` objects), most of
-///   them dropped onto the ground (`pos.z` from the BXNash collision probe
-///   `0x3369d8`), 25 first lowering `pos.z` by 1000, 20-22 using the
-///   offsets of the static table at `0x4d3680` (built on first use).
-/// Written register for register (the jump table and its shared tails keep
-/// the generated block structure).
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unused_mut,
-    unreachable_code,
-    unused_parens
-)]
 // ---------------------------------------------------------------------------
 // Small leaves and wrappers.
 
@@ -656,13 +634,6 @@ pub(crate) mod rider_activate_callee {}
 
 // ---------------------------------------------------------------------------
 // ScriptEngine_GetTargetObject.
-#[allow(
-    unreachable_code,
-    unused_assignments,
-    unused_labels,
-    unused_mut,
-    unused_variables
-)]
 
 /// `base + off` as a 32-bit guest address.
 #[inline(always)]
@@ -1547,7 +1518,7 @@ fn script_engine_choose_script_resume(c: &mut Cpu) {
                     c.cycles += 5;
                     c.g[A0][0] = sx((c.g[SP][0] as u32).wrapping_add(c.g[V0][0] as u32));
                     c.g[V1][0] = c.lw(c.g[A0][0] as u32);
-                    c.g[V1][0] = c.g[V1][0] & c.g[A2][0];
+                    c.g[V1][0] &= c.g[A2][0];
 
                     if c.g[V1][0] != 0u64 {
                         c.g[A3][0] = sx((c.g[A3][0] as u32).wrapping_add(0x1));
@@ -1698,15 +1669,6 @@ fn script_engine_choose_script_resume(c: &mut Cpu) {
 
 // -- Trivial leaves -----------------------------------------------------------
 
-/// `ScriptEngine_QueueRaceCutscene` (0x0027ac60): `cSSXScriptEngine::AppendEndEventSequence`: for a finished race adds the winner script (by position and character) to script list 0 and, for peak events, the first-win scripts and the peak flag. A dispatcher: its loop back edges are resume points.
-#[allow(
-    unused_labels,
-    unused_assignments,
-    unused_variables,
-    unreachable_code,
-    unused_mut
-)]
-
 /// `ScriptEngine_SkipFinishScript` (0x0027a9f0): the normal entry, converted from the generated body
 /// (a `match pc` / labelled-block body: every register, cycle and call kept).
 /// Any other `pc` (a resume after an unwound callee or event) runs the
@@ -1805,7 +1767,7 @@ pub fn script_engine_skip_finish_script(c: &mut Cpu) {
         let t = c.g[RA][0] as u32;
         c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x30));
         c.pc = t;
-        return Ok(());
+        Ok(())
     });
 }
 
@@ -2803,8 +2765,8 @@ pub fn script_view_obj_tick(c: &mut Cpu) {
                                                     }
                                                 }
                                                 c.cycles += 5;
-                                                c.g[V0][0] = c.g[V0][0] & 0x1;
-                                                c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                                                c.g[V0][0] &= 0x1;
+                                                c.g[V0][0] |= c.g[V1][0];
                                                 c.mtc1(2, 0);
                                                 c.cvt_s_w(0, 0);
                                                 c.add_s(0, 0, 0);
@@ -2885,8 +2847,8 @@ pub fn script_view_obj_tick(c: &mut Cpu) {
                                                     }
                                                     c.cycles += 6;
                                                     c.g[V1][0] = sx((c.g[V0][0] as u32) >> 1);
-                                                    c.g[V0][0] = c.g[V0][0] & 0x1;
-                                                    c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                                                    c.g[V0][0] &= 0x1;
+                                                    c.g[V0][0] |= c.g[V1][0];
                                                     c.mtc1(2, 0);
                                                     c.cvt_s_w(0, 0);
                                                     c.add_s(0, 0, 0);
@@ -2940,7 +2902,7 @@ pub fn script_view_obj_tick(c: &mut Cpu) {
                                                         c.cycles += 6;
                                                         c.g[V1][0] = sx((c.g[A0][0] as u32) >> 1);
                                                         c.g[V0][0] = c.g[A0][0] & 0x1;
-                                                        c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                                                        c.g[V0][0] |= c.g[V1][0];
                                                         c.mtc1(2, 0);
                                                         c.cvt_s_w(0, 0);
                                                         c.add_s(0, 0, 0);
@@ -3078,8 +3040,8 @@ pub fn script_view_obj_tick(c: &mut Cpu) {
                                                             }
                                                         }
                                                         c.cycles += 5;
-                                                        c.g[V0][0] = c.g[V0][0] & 0x1;
-                                                        c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                                                        c.g[V0][0] &= 0x1;
+                                                        c.g[V0][0] |= c.g[V1][0];
                                                         c.mtc1(2, 0);
                                                         c.cvt_s_w(0, 0);
                                                         c.add_s(0, 0, 0);
@@ -3413,8 +3375,8 @@ fn script_view_obj_tick_resume(c: &mut Cpu) {
                 }
                 0x002817c0 => {
                     c.cycles += 5;
-                    c.g[V0][0] = c.g[V0][0] & 0x1;
-                    c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                    c.g[V0][0] &= 0x1;
+                    c.g[V0][0] |= c.g[V1][0];
                     c.mtc1(2, 0);
                     c.cvt_s_w(0, 0);
                     c.add_s(0, 0, 0);
@@ -3497,8 +3459,8 @@ fn script_view_obj_tick_resume(c: &mut Cpu) {
                 0x00281844 => {
                     c.cycles += 6;
                     c.g[V1][0] = sx((c.g[V0][0] as u32) >> 1);
-                    c.g[V0][0] = c.g[V0][0] & 0x1;
-                    c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                    c.g[V0][0] &= 0x1;
+                    c.g[V0][0] |= c.g[V1][0];
                     c.mtc1(2, 0);
                     c.cvt_s_w(0, 0);
                     c.add_s(0, 0, 0);
@@ -3558,7 +3520,7 @@ fn script_view_obj_tick_resume(c: &mut Cpu) {
                     c.cycles += 6;
                     c.g[V1][0] = sx((c.g[A0][0] as u32) >> 1);
                     c.g[V0][0] = c.g[A0][0] & 0x1;
-                    c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                    c.g[V0][0] |= c.g[V1][0];
                     c.mtc1(2, 0);
                     c.cvt_s_w(0, 0);
                     c.add_s(0, 0, 0);
@@ -3693,8 +3655,8 @@ fn script_view_obj_tick_resume(c: &mut Cpu) {
                 }
                 0x00281950 => {
                     c.cycles += 5;
-                    c.g[V0][0] = c.g[V0][0] & 0x1;
-                    c.g[V0][0] = c.g[V0][0] | c.g[V1][0];
+                    c.g[V0][0] &= 0x1;
+                    c.g[V0][0] |= c.g[V1][0];
                     c.mtc1(2, 0);
                     c.cvt_s_w(0, 0);
                     c.add_s(0, 0, 0);

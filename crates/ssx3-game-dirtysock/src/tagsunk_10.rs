@@ -335,7 +335,7 @@ pub fn c_setup_man_send_brag_msg6(c: &mut Cpu, this_full: u64, id: u32) -> R<u64
     let msg_type = if flag == 0 {
         7u32
     } else {
-        if state_i >= 5 && state_i < 7 {
+        if (5..7).contains(&state_i) {
             c.sw(this.wrapping_add(SETUP_STATE), 7);
         }
         6u32
@@ -389,7 +389,7 @@ pub fn c_setup_man_send_brag_msg8(c: &mut Cpu, this_full: u64, slot: u32, value:
     let msg_type = if flag == 0 {
         9u32
     } else {
-        if state_i >= 5 && state_i < 7 {
+        if (5..7).contains(&state_i) {
             c.sw(this.wrapping_add(SETUP_STATE), 7);
         }
         8u32
@@ -579,18 +579,14 @@ pub fn c_shared_login_man_mc_poll(c: &mut Cpu, status: u32, result: u32) -> R<u6
             return Ok(0);
         }
         let mode_i = mode_lw as i64;
-        let early_status2;
-        if mode_i < 11 {
-            if mode_lw == 3 {
-                early_status2 = true;
-            } else {
-                early_status2 = false;
-            }
+
+        let early_status2 = if mode_i < 11 {
+            mode_lw == 3
         } else if mode_i < 17 {
-            early_status2 = !(mode_i < 15);
+            !(mode_i < 15)
         } else {
-            early_status2 = false;
-        }
+            false
+        };
         if early_status2 {
             wr32(c, status_ptr, 2);
             return Ok(0);

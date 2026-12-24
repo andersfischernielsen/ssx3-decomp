@@ -435,15 +435,14 @@ pub fn u_str_from_escaped_ascii(c: &mut Cpu, dst_full: u64, src_full: u64) -> u6
                     let t0 = sx((src as u32).wrapping_add(4)) as u64;
                     let mut a2 = c.bus.read8((a3 as u32).wrapping_add(2)) as u32;
                     loop {
-                        let digit;
-                        if a2.wrapping_sub(0x30) < 10 {
-                            digit = a2.wrapping_sub(0x30);
+                        let digit = if a2.wrapping_sub(0x30) < 10 {
+                            a2.wrapping_sub(0x30)
                         } else if a2.wrapping_sub(0x61) < 6 {
-                            digit = a2.wrapping_sub(0x57);
+                            a2.wrapping_sub(0x57)
                         } else {
                             ok = false;
                             break;
-                        }
+                        };
                         acc = acc.wrapping_shl(4).wrapping_add(digit);
                         a3 = sx((a3 as u32).wrapping_add(1)) as u64;
                         if !((a3 as i64) < (t0 as i64)) {

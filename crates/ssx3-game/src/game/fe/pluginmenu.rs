@@ -899,14 +899,11 @@ fn on_widget_action(c: &mut Cpu) {
         return;
     }
     let (g, f) = (c.g, c.f);
-    match row_action(c, this, w, row, action, back) {
-        Ok(v0) => {
-            c.g = g;
-            c.f = f;
-            c.g[V0][0] = v0;
-            c.pc = back;
-        }
-        Err(Unwound) => {}
+    if let Ok(v0) = row_action(c, this, w, row, action, back) {
+        c.g = g;
+        c.f = f;
+        c.g[V0][0] = v0;
+        c.pc = back;
     }
 }
 

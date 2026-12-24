@@ -288,7 +288,7 @@ fn mtgs_enabled() -> bool {
         return false;
     }
     static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *E.get_or_init(|| ssx3_core::config::var("SSX3_MTGS").map_or(true, |v| v != "0"))
+    *E.get_or_init(|| ssx3_core::config::var("SSX3_MTGS").is_none_or(|v| v != "0"))
 }
 
 /// Check the guest-side mirrors against the GS at every sync (always in
@@ -296,6 +296,13 @@ fn mtgs_enabled() -> bool {
 fn mtgs_check() -> bool {
     static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(test) || *E.get_or_init(|| ssx3_core::config::var_os("SSX3_MTGS_CHECK").is_some())
+}
+
+#[cfg(not(feature = "emu-gs"))]
+impl Default for Mtgs {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Mtgs {
@@ -821,7 +828,7 @@ impl Mtgs {
         #[cfg(not(feature = "emu-gs"))]
         {
             let _ = max;
-            return Vec::new();
+            Vec::new()
         }
         #[cfg(feature = "emu-gs")]
         {

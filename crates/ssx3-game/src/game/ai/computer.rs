@@ -656,7 +656,7 @@ pub fn rider_add_boost(c: &mut Cpu) {
                 return;
             }
             c.g[V0][0] = c.lw(p(this, rider::BOOST_MASK));
-            c.g[V0][0] = c.g[S1][0] & c.g[V0][0];
+            c.g[V0][0] &= c.g[S1][0];
             if c.g[V0][0] == 0 {
                 return rider_add_boost_leave_early(c, &frame);
             }

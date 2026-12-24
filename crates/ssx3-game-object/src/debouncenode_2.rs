@@ -526,7 +526,7 @@ fn add_group_slot(c: &mut Cpu, group_lo: u32, id_full: u64, slot_head: u32) -> R
 /// (`id == -1`), initialises the group when its count is not positive (`CrowdMan3d_GroupInit`),
 /// redoes the lookup for the block flags (`clear bit 1, set bit 2`), stores the id, chooses the
 /// slot value (`rand % count` when the divisor at `+0x114` is non-zero, else 0), and increments
-/// the group count.
+/// > > the group count.
 pub fn crowd_man3d_add_instance(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
     let self_low = this_full as u32;
     let id = id_full as u32;

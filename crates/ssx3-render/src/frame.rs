@@ -1271,7 +1271,7 @@ fn chain_cache_mode() -> (bool, bool) {
     static M: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
     *M.get_or_init(|| {
         (
-            ssx3_core::config::var("SSX3_CHAIN_CACHE").map_or(true, |v| v != "0"),
+            ssx3_core::config::var("SSX3_CHAIN_CACHE").is_none_or(|v| v != "0"),
             ssx3_core::config::var_os("SSX3_CHAIN_CACHE_CHECK").is_some(),
         )
     })
@@ -1722,7 +1722,7 @@ pub fn build_cached(
             } else {
                 None
             };
-            w.feed(&q);
+            w.feed(q);
             if let Some(d) = bucket_call {
                 match called.get(next_called) {
                     Some(&want) if want == d => {}

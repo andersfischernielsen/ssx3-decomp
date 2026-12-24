@@ -127,7 +127,7 @@ fn flush(c: &mut Cpu, iop: &mut Iop) {
         }
         c.bus.write_bytes(a & 0x01FF_FFFF, &d);
     }
-    let packets: Vec<Vec<u8>> = iop.out.packets.drain(..).collect();
+    let packets: Vec<Vec<u8>> = std::mem::take(&mut iop.out.packets);
     for p in packets {
         crate::sif::send_raw(c, p);
     }

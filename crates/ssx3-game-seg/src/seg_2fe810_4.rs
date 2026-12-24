@@ -291,7 +291,7 @@ pub fn lib_mpeg_sequence_header(c: &mut Cpu, dec_full: u64) -> R<()> {
                 ((height_low.wrapping_add(0xf) as i32) >> 4) as u32
             } else {
                 let v = (height_low.wrapping_add(0x1f) as i32) >> 5;
-                ((v as u32) << 1) as u32
+                (v as u32) << 1
             }
         };
         c.sw(dec_ptr.wrapping_add(DEC_F130), mb_h as u64);

@@ -2721,7 +2721,7 @@ value_adapter!(credits_render_a, credits_render, this = 0);
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.
-pub const TYPED: &[(u32, GuestFn, &'static str)] = &[
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0018_5ba0,
         credits_on_activate_a,

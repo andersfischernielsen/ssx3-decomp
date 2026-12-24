@@ -540,8 +540,8 @@ pub fn crowd_man3d_group_remove_section(c: &mut Cpu, this_full: u64, section_ful
         let next_index = sx((index as u32).wrapping_add(1));
         let slot_base = this.wrapping_add((index as u32).wrapping_shl(3));
         let key_full = c.lw(slot_base.wrapping_add(GROUP_SLOTS));
-        let matches = key_full != u64::MAX
-            && (c.lbu(slot_base.wrapping_add(GROUP_SLOTS)) as u64) == section_full;
+        let matches =
+            key_full != u64::MAX && c.lbu(slot_base.wrapping_add(GROUP_SLOTS)) == section_full;
         if matches {
             let mut scan_ptr = this.wrapping_add(GROUP_SLOTS);
             let mut counter: u32 = 0;
