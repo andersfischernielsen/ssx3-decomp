@@ -29,7 +29,7 @@ use ssx3_game_animation::animmodel::{
     BoneRecord, MODEL_BONES, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
 };
 use ssx3_game_animation::animmodel::{
-    local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone, BoneRecord,
+    BoneRecord, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
 };
 
 type R<T> = Result<T, Unwound>;

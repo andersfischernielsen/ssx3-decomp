@@ -2025,7 +2025,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod record_tests {
-    use super::{expose_record, record, BonePose};
+    use super::{BonePose, expose_record, record};
     use ssx3_ee_rt::Cpu;
 
     #[test]
